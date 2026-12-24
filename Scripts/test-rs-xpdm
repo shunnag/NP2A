@@ -47,7 +47,8 @@ def inputs(path, out):
 
 
 def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False,
-                 modulate=False, interactive=False, direct3d8=False, hardware_tl=False, native_ddi8=False, vertex_shader=False, pixel_shader=False):
+                 modulate=False, interactive=False, direct3d8=False, hardware_tl=False,
+                 native_ddi8=False, vertex_shader=False, pixel_shader=False, rs_gpu=False):
     if interactive and (not guest or retire):
         raise ValueError("Only clean guest drivers may be exported")
     tools = llvm / "bin"
@@ -78,6 +79,10 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         if not vertex_shader:
             raise ValueError("Pixel programs require the programmable vertex profile")
         profile.append("-DRS_XPDM_PS=1")
+    if rs_gpu:
+        if not (pixel_shader and guest and interactive):
+            raise ValueError("RS-GPU requires the interactive shader-enabled driver")
+        profile.append("-DRS_XPDM_GPU=1")
     ddk += profile
     if guest:
         ddk += ["-DRS_XPDM_GUEST=1"]
@@ -111,8 +116,11 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         print(f"{name}: {len(files[name])} bytes, {', '.join(sorted(imports))}", flush=True)
 
     kernel = {"ntoskrnl.exe", "hal.dll"}
-    artifact("RS3D.SYS", [LAB / "card.c"], ddk, driver, ["ntoskrnl", "hal"], kernel)
-    artifact("RS2D.SYS", [BASE / "video.c", LAB / "bridge.c"], ddk, driver,
+    miniport = [BASE / "video.c", LAB / "process.c"]
+    if not rs_gpu:
+        artifact("RS3D.SYS", [LAB / "card.c"], ddk, driver, ["ntoskrnl", "hal"], kernel)
+        miniport.append(LAB / "bridge.c")
+    artifact("RS2D.SYS", miniport, ddk, driver,
              ["videoprt", "ntoskrnl", "hal"], {"videoprt.sys"} | kernel)
     artifact("RS2D.DLL", [BASE / "display.c"], ddk,
              [*native, "/entry:DrvEnableDriver@12", "/dll", "/export:DrvEnableDriver=_DrvEnableDriver@12"],
@@ -136,13 +144,15 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         artifact("DX.EXE", [LAB / "guest.c"], ["-iquote", BOARD], user, [*dx, "dxguid"], {s + ".dll" for s in dx})
     else:
         # The permanent drivers must not include the harness CPUID or emit reports.
-        for name in ("RS3D.SYS", "RS2D.SYS", "RS2D.DLL"):
+        for name in files.keys() & {"RS3D.SYS", "RS2D.SYS", "RS2D.DLL"}:
             if b"2DSR" in files[name] or b"SRD2" in files[name]:
                 raise SystemExit(f"Unexpected private host query in {name}")
     # Share the hardware IDs and services with the individual test drivers.
     # The XPDM pair has its own names, dialog checks and version resources.
     for source, old, new in ((BOARD / "RS3D.INF", "NP2A-RS Voodoo2 (RS3D)", "NP2A-RS Voodoo2 (Direct3D 7)"),
                              (BASE / "RS2D.INF", "NP2A-RS 2D Display Lab", "NP2A-RS NPDISP + Direct3D 7")):
+        if rs_gpu and source.name == "RS3D.INF":
+            continue
         text = source.read_text()
         if text.count(old) != 1:
             raise SystemExit(f"Review the adapter name in {source.name}")
@@ -153,6 +163,8 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         revision = "0.5.11.0" if hardware_tl else "0.5.0.0" if direct3d8 else "0.4.0.0"
         if native_ddi8:
             revision = "0.6.2.0" if pixel_shader else "0.6.1.0" if vertex_shader else "0.6.0.0"
+        if rs_gpu:
+            revision, new = "0.7.1.0", "NP2A-RS RS-GPU"
         date = "12/24/2026" if hardware_tl else "12/23/2026"
         text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer={date},{revision}",
                                 text.replace(old, new), flags=re.M)

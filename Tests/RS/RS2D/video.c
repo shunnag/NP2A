@@ -14,7 +14,9 @@ typedef struct {
     ULONG screenRefs, regRefs, current, available;
 #ifdef RS_XPDM_LAB
     struct { ULONG process; PVOID addr; } shares[16];
+#ifndef RS_XPDM_GPU
     Pair cards;
+#endif
 #endif
 } Adapter;
 
@@ -66,9 +68,14 @@ static VP_STATUS NTAPI find(PVOID extension, PVOID context, PWSTR arg,
     ULONG memory = VRAM;
     VideoPortSetRegistryParameters(a, L"HardwareInformation.MemorySize", &memory, sizeof(memory));
 #define IDENTIFY(field, name) VideoPortSetRegistryParameters(a, L"HardwareInformation." field, name, sizeof(name))
-    IDENTIFY(L"ChipType", L"NPDISP");
     IDENTIFY(L"DacType", L"Digital");
+#ifdef RS_XPDM_GPU
+    IDENTIFY(L"ChipType", L"RS-GPU");
+    IDENTIFY(L"AdapterString", L"NP2A-RS RS-GPU");
+#else
+    IDENTIFY(L"ChipType", L"NPDISP");
     IDENTIFY(L"AdapterString", L"NP2A-RS NPDISP");
+#endif
     IDENTIFY(L"BiosString", L"No video BIOS");
 #undef IDENTIFY
     a->available = 1;
@@ -124,7 +131,7 @@ static VP_STATUS release(Adapter *a, PVOID *target, PVIDEO_MEMORY m)
         --*refs;
         return NO_ERROR;
     }
-#ifdef RS_XPDM_LAB
+#if defined(RS_XPDM_LAB) && !defined(RS_XPDM_GPU)
     if (target == &a->screen) finish_cards(&a->cards);
 #endif
     VP_STATUS status = VideoPortUnmapMemory(a, *target, NULL);
@@ -167,7 +174,7 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
         if (length < sizeof(VIDEO_MODE)) return ERROR_INVALID_PARAMETER;
         ULONG index = ((PVIDEO_MODE)in)->RequestedMode & ~(VIDEO_MODE_MAP_MEM_LINEAR | VIDEO_MODE_NO_ZERO_MEMORY);
         if (index >= a->available) return ERROR_INVALID_PARAMETER;
-#ifdef RS_XPDM_LAB
+#if defined(RS_XPDM_LAB) && !defined(RS_XPDM_GPU)
         finish_cards(&a->cards);
 #endif
         const VIDEO_MODE_INFORMATION *m = &modes[index];
@@ -190,7 +197,7 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
         return NO_ERROR;
     }
     case IOCTL_VIDEO_RESET_DEVICE:
-#ifdef RS_XPDM_LAB
+#if defined(RS_XPDM_LAB) && !defined(RS_XPDM_GPU)
         finish_cards(&a->cards);
 #endif
         VideoPortWriteRegisterUlong(a->control+6, 2);

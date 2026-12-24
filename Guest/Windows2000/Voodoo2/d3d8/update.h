@@ -19,11 +19,15 @@ static DWORD revision(const char *path)
 static DWORD installed_version(void)
 {
     static char path[MAX_PATH];
-    const char *file[] = {"\\drivers\\RS3D.SYS", "\\drivers\\RS2D.SYS", "\\RS2D.DLL"};
+    const char *file[] = {
+#ifndef RS_XPDM_GPU
+        "\\drivers\\RS3D.SYS",
+#endif
+        "\\drivers\\RS2D.SYS", "\\RS2D.DLL"};
     UINT n = GetSystemDirectoryA(path, sizeof path);
     if (!n || n > sizeof path - 32) stop(L"Windows のシステムフォルダを確認できません。");
     DWORD current = 0;
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i < sizeof file / sizeof *file; ++i) {
         lstrcpyA(path + n, file[i]);
         DWORD value = revision(path);
         if (i && value != current)
@@ -58,7 +62,7 @@ static void check_root(void)
 static BOOL offer_update(void)
 {
     DISPLAY_DEVICEA device;
-    enum { other, dx7, dx8, tl, current } source = other;
+    enum { other, dx7, dx8, tl, ddi8, current } source = other;
     unsigned active = 0;
     for (DWORD i = 0; i < 16; ++i) {
         device.cb = sizeof device;
@@ -69,12 +73,16 @@ static BOOL offer_update(void)
         if (!lstrcmpiA(device.DeviceString, "NP2A-RS NPDISP + Direct3D 7")) source = dx7;
         if (!lstrcmpiA(device.DeviceString, "NP2A-RS NPDISP + Direct3D 8")) source = dx8;
         if (!lstrcmpiA(device.DeviceString, "NP2A-RS NPDISP + Direct3D 8 TL")) source = tl;
+        if (!lstrcmpiA(device.DeviceString, "NP2A-RS NPDISP + Direct3D 8 DDI")) source = ddi8;
         if (!lstrcmpiA(device.DeviceString, adapter)) source = current;
     }
     if (source == other) return FALSE;
     if (active != 1) stop(L"NPDISP だけを有効にして再起動してください。");
     DWORD old = installed_version();
-#ifdef RS_XPDM_PS
+#ifdef RS_XPDM_GPU
+    const DWORD target = 0x70001;
+#define RS_INSTALL_VER L"0.7.1"
+#elif defined(RS_XPDM_PS)
     const DWORD target = 0x60002;
 #define RS_INSTALL_VER L"0.6.2"
 #elif defined(RS_XPDM_VS)
@@ -90,10 +98,29 @@ static BOOL offer_update(void)
 #endif
     if (old == target && source == current) return FALSE;
     if (!((old == 0x40000 && source == dx7) || (old == 0x50000 && source == dx8) ||
+#ifdef RS_XPDM_GPU
+          (old >= 0x60000 && old <= 0x60002 && source == ddi8) ||
+          (old >= 0x70000 && old < target && source == current) ||
+#else
           (old >= 0x60000 && old < target && source == current) ||
+#endif
           ((old >= 0x50001 && old <= 0x5000b && old < target) && source == tl)))
         stop(L"このドライバからは更新できません。導入済みの版を確認してください。");
     check_root();
+#ifdef RS_XPDM_GPU
+    check_media();
+    if (revision("A:\\RS2D.SYS") != target || revision("A:\\RS2D.DLL") != target)
+        stop(L"このフロッピーに RS-GPU " RS_INSTALL_VER L" のファイルが揃っていません。");
+    confirm(L"現在の画面ドライバを RS-GPU " RS_INSTALL_VER L" に更新しますか？\n\n"
+            L"未署名の実験版です。検証用の複製でのみ使用してください。\n"
+            L"Windows を終了したら NPDISP と Voodoo2 なしで起動してください。");
+    BOOL restart = FALSE;
+    if (!UpdateDriverForPlugAndPlayDevicesA(NULL, screen, "A:\\RS2D.INF", INSTALLFLAG_FORCE, &restart))
+        stop(L"RS-GPU を登録できません。更新前の複製を確認してください。");
+    MessageBoxW(NULL, L"フロッピーを取り出して Windows を終了してください。\n"
+                      L"NPDISP と Voodoo2 なしで起動し、もう一度 A:\\RSSETUP.EXE を実行してください。",
+                title, MB_ICONINFORMATION);
+#else
     unsigned count = boards(TRUE);
     check_media();
     if (revision("A:\\RS3D.SYS") != target || revision("A:\\RS2D.SYS") != target ||
@@ -114,5 +141,6 @@ static BOOL offer_update(void)
     MessageBoxW(NULL, L"次の起動から新しいドライバを使います。\nフロッピーを取り出し、画面は NPDISP のまま"
                       L" Windows を再起動してください。\n再起動後にもう一度 A:\\RSSETUP.EXE を実行してください。",
                 title, MB_ICONINFORMATION);
+#endif
     return TRUE;
 }

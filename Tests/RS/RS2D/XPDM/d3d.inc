@@ -64,7 +64,9 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         return DDHAL_DRIVER_HANDLED;
     RECTL area = {0, 0, s->wWidth, s->wHeight};
     if (!video_surface(adapter, d->lpDDS, &area) || (!s->fpVidMem && !(caps & DDSCAPS_FLIP)) ||
+#ifndef RS_XPDM_GPU
         (adapter->cards == 1 && (s->wWidth > 800 || s->wHeight > 600)) ||
+#endif
         (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE)) ||
         !targets_valid(s->fpVidMem, s->wWidth, s->wHeight, s->lPitch, zg ? zg->fpVidMem : 0,
                        zg ? zg->lPitch : 0, rgb565))

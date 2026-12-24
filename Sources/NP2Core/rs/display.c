@@ -55,14 +55,27 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
     return value;
 }
 
+// The upper bit is outside the VRAM range. Only an initialized
+// integrated 3D target adds private planes to the NPDISP record.
+#define GPU_IMAGE 0x80000000u
+
 bool rs_nd2_save(STFLAGH file)
 {
     Header header = {rs_nd2.state, rs_nd2.written};
     if (!rs_nd2.pixels || !nd2_valid(&header.state) || header.size > ND2_SIZE) return false;
+    if (rs_nd2.gpu_used) {
+        if (!rs_nd2.gpu || !rs_nd2.gpu_finish) return false;
+        rs_nd2.gpu_finish();
+        header.size |= GPU_IMAGE;
+    }
     uint32_t crc = update_crc(UINT32_MAX, &header, sizeof(header));
-    crc = update_crc(crc, rs_nd2.pixels, header.size);
+    crc = update_crc(crc, rs_nd2.pixels, rs_nd2.written);
     if (statflag_write(file, &header, sizeof(header)) ||
-        (header.size && statflag_write(file, rs_nd2.pixels, header.size))) return false;
+        (rs_nd2.written && statflag_write(file, rs_nd2.pixels, rs_nd2.written))) return false;
+    if (rs_nd2.gpu_used) {
+        if (statflag_write(file, rs_nd2.gpu, ND2_GPU_BYTES)) return false;
+        crc = update_crc(crc, rs_nd2.gpu, ND2_GPU_BYTES);
+    }
     if (nd2_paged(header.state.active)) {
         uint32_t base = rs_nd2.scan_base;
         if (!rs_nd2.output || !nd2_scan_valid(&header.state, base) ||
@@ -83,18 +96,33 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
 {
     Header header;
     uint32_t crc;
-    if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header)) ||
-        header.size > ND2_SIZE || size < sizeof(header) + header.size + sizeof(crc) ||
+    if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header))) return false;
+    uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
+    bool gpu = !!(header.size & GPU_IMAGE);
+    header.size &= ~GPU_IMAGE;
+    unsigned bytes_gpu = gpu ? ND2_GPU_BYTES : 0;
+    if ((gpu && !rs_nd2.gpu) || header.size > ND2_SIZE ||
+        size < sizeof(header) + header.size + bytes_gpu + sizeof(crc) ||
         !nd2_valid(&header.state)) return false;
     // Even a failed restore may have overwritten part of the heap.
-    if (restore) rs_nd2.texture_epoch = 0;
-    unsigned extra = size - sizeof(header) - header.size - sizeof(crc);
-    uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
+    if (restore) {
+        if (rs_nd2.gpu_finish) rs_nd2.gpu_finish();
+        rs_nd2.texture_epoch = 0;
+    }
+    unsigned extra = size - sizeof(header) - header.size - bytes_gpu - sizeof(crc);
     uint8_t buf[16384];
     for (unsigned i = 0; i < header.size; ) {
         unsigned n = header.size - i;
         if (n > sizeof(buf)) n = sizeof(buf);
         uint8_t *out = restore ? (uint8_t *)rs_nd2.pixels + i : buf;
+        if (statflag_read(file, out, n)) return false;
+        sum = update_crc(sum, out, n);
+        i += n;
+    }
+    for (unsigned i = 0; i < bytes_gpu; ) {
+        unsigned n = bytes_gpu - i;
+        if (n > sizeof(buf)) n = sizeof(buf);
+        uint8_t *out = restore ? (uint8_t *)rs_nd2.gpu + i : buf;
         if (statflag_read(file, out, n)) return false;
         sum = update_crc(sum, out, n);
         i += n;
@@ -128,6 +156,9 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         // reset. Only the old high-water tail can contain stale pixels.
         if (header.size < rs_nd2.written)
             memset((uint8_t *)rs_nd2.pixels + header.size, 0, rs_nd2.written - header.size);
+        if (rs_nd2.display_event) rs_nd2.display_event(&rs_nd2, ND2_DISPLAY_MODE, 0);
+        if (rs_nd2.gpu && !gpu) memset(rs_nd2.gpu, 0, ND2_GPU_BYTES);
+        rs_nd2.gpu_used = gpu;
         rs_nd2.state = header.state;
         rs_nd2.written = header.size;
         rs_nd2.scan_base = base;

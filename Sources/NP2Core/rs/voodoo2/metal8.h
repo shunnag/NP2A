@@ -5,7 +5,7 @@
 
 static const unsigned rs8_sizes[] = {
     RS8_GROUP * sizeof(RS8Face), RS8_MATERIALS * sizeof(RS8Material),
-    RS8_SNAPSHOT, RS8_PIXELS * sizeof(uint32_t), RS8_METRICS * sizeof(uint32_t),
+    RS8_SNAPSHOT, 2 * RS8_PIXELS * sizeof(uint32_t), RS8_METRICS * sizeof(uint32_t),
     RS8_BINS * sizeof(uint32_t)
 };
 enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
@@ -111,7 +111,7 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
         // Every draw in the batch contributes its requirements. Use
         // specialised sampling only when every stage qualifies.
         unsigned kind;
-        switch (r->features) {
+        switch (r->features & ~RS8_WIDE_TARGET) {
         case 0:
         case RS8_NON_565:                    kind = RS8_BASE; break;
         case RS8_NEEDS_LAYERS:               kind = RS8_LAYER_565; break;

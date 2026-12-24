@@ -4,6 +4,7 @@
 // The driver delegates only the operations advertised in the flags.
 #include "nd2.h"
 #include "nd2_rect.h"
+_Static_assert((unsigned)ND2_DD_END <= ND2_SIZE, "DirectDraw heap exceeds NPDISP memory");
 #include <stdlib.h>
 #include <string.h>
 
@@ -45,6 +46,8 @@ bool nd2_create(ND2 *d, uint8_t *(*page)(void *, uint32_t, bool), void *context)
 
 void nd2_destroy(ND2 *d)
 {
+    if (d->gpu_finish) d->gpu_finish();
+    free(d->gpu);
     free(d->scratch);
     free(d->pixels);
     free(d->shape);
@@ -653,6 +656,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case 0x10: return !s->active ? s->depth : s->active == ND2_RGB565 ? 16 : 32;
     case 0x14: return !s->active ? s->stride : modes[s->mode].width * (s->active == ND2_RGB565 ? 2 : 4);
     case ND2_SCAN: return d->scan_base;
+    case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_HAS_XRGB: return d->output ? ND2_XRGB : 0;
     case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
     case 0x28:

@@ -9,7 +9,7 @@ typedef struct {
     RS8Workspace map;
     RS8Region region;
     V2Card *chip;
-    V2Surface view[2];
+    RS8View view[2];
     unsigned materials, used, width, height, refs;
     // One-based material/sampler indices. No guest pointers survive a draw.
     uint16_t recent[256];
@@ -69,12 +69,23 @@ static void rs8_plane(const RS8Queue *a, bool write)
     const RS8Region *p = &a->region;
     for (unsigned row = 0; row < p->height; ++row) {
         unsigned y = p->top + row, slot = y & (p->cards - 1);
-        const V2Surface *s = a->view + slot;
-        V2Card *c = a->chip + slot;
-        uint16_t *color = c->frame + v2_index(s, c->front ^ 1, p->left, y);
-        uint16_t *depth = c->frame + v2_index(s, 2, p->left, y);
+        const RS8View *s = a->view + slot;
+        unsigned start = (y / p->cards) * s->stride + p->left;
+        uint16_t *color = s->color + start;
+        uint16_t *depth = s->depth + start;
         uint32_t *pair = a->map.plane + p->width * row;
-        if (write) {
+        if (s->xrgb) {
+            // Keep both planes until completion. GPU failure can still
+            // replay the original batch without modifying its input.
+            uint32_t *aux = pair + RS8_PIXELS;
+            if (write) {
+                memcpy(s->xrgb + start, pair, 4 * p->width);
+                for (unsigned x = 0; x < p->width; ++x) depth[x] = (uint16_t)aux[x];
+            } else {
+                memcpy(pair, s->xrgb + start, 4 * p->width);
+                for (unsigned x = 0; x < p->width; ++x) aux[x] = depth[x];
+            }
+        } else if (write) {
             for (unsigned x = 0; x < p->width; ++x) {
                 color[x] = (uint16_t)pair[x];
                 depth[x] = (uint16_t)(pair[x] >> 16);
@@ -114,7 +125,7 @@ static void rs8_flush(void)
         rs8_plane(a, true);
         rs8_stats.batches++;
         rs8_stats.metal += r->faces;
-        for (unsigned i = 0; i < a->region.cards; ++i) {
+        for (unsigned i = 0; a->chip && i < a->region.cards; ++i) {
             V2Card *c = a->chip + i;
             unsigned pixels = stats[i], z = stats[i + 2], alpha = stats[i + 4];
             c->triangles += a->region.faces;
@@ -213,7 +224,9 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     if (bytes[0] + bytes[1] + bytes[2] > RS8_SNAPSHOT) return false;
     RS8Queue *a = &rs8_queue;
     RS8Region *b = &a->region;
-    if (rs8_pending() && (a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
+    if (rs8_pending() && (a->view[0].color != r->view[0].color ||
+                          a->view[0].xrgb != r->view[0].xrgb ||
+                          a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
         a->height != q->height || RS8_GROUP - b->faces < q->count ||
         a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush();
     const RS8Image *reuse[3] = {NULL};
@@ -233,6 +246,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     if (!rs8_pending()) {
         if (!rs8_metal_map(&a->map)) return false;
         b->cards = q->cards;
+        if (r->view[0].xrgb) b->features |= RS8_WIDE_TARGET;
         a->chip = r->chip;
         a->width = q->width;
         a->height = q->height;

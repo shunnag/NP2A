@@ -4,20 +4,33 @@
 #pragma once
 #include "xpdm.h"
 #include "../nd2.h"
+_Static_assert((unsigned)XPDM_BYTES <= ND2_SIZE, "XPDM transport exceeds NPDISP memory");
 static bool valid_copy(const CopyRequest *q, unsigned first, unsigned end)
 {
     return q && end <= XPDM_BYTES && q->version == XPDM_VERSION && q->size == sizeof(*q) &&
            xpdm_copy_op(q->code) && (q->cards == 1 || q->cards == 2) && q->width &&
            q->height && q->width <= 1024 && q->height <= 768 &&
-           q->pitch >= q->width * (q->code == XPDM_COPY ? 4 : 2) && q->pitch <= 4096 &&
+           q->pitch >= q->width * (q->code == XPDM_COPY || q->code == XPDM_XRGB ? 4 : 2) && q->pitch <= 4096 &&
            !((q->base | q->pitch) & 3) && q->base >= first && q->base <= end &&
            q->pitch * q->height <= end - q->base;
 }
+static void rs8_write_row(uint32_t *out, const uint16_t *src, const CopyRequest *q)
+{
+    if (q->code != XPDM_COPY) {
+        memcpy(out, src, q->width * sizeof(*src));
+        return;
+    }
+    for (unsigned x = 0; x < q->width; x++) {
+        unsigned r = src[x] >> 11, g = (src[x] >> 5) & 63, b = src[x] & 31;
+        out[x] = (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | (b << 3) | (b >> 2);
+    }
+}
+
 static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsigned capacity,
                       const CopyRequest *q)
 {
     unsigned first = q && q->code != XPDM_Z && !q->base ? 0 : XPDM_HEAP;
-    if (!pair || !vram || !valid_copy(q, first, capacity) || cards != q->cards ||
+    if (!pair || !vram || !valid_copy(q, first, capacity) || q->code == XPDM_XRGB || cards != q->cards ||
         (cards == 2 && !v2_linked(pair, pair + 1)))
         return false;
     V2Surface view[2];
@@ -36,14 +49,7 @@ static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsign
         const V2Card *c = pair + n;
         const uint16_t *src = c->frame + v2_index(view + n, q->code == XPDM_Z ? 2 : (c->front ^ 1), 0, y);
         uint32_t *out = vram + (q->base + y * q->pitch) / 4;
-        if (q->code != XPDM_COPY) {
-            memcpy(out, src, q->width * sizeof(*src));
-            continue;
-        }
-        for (unsigned x = 0; x < q->width; x++) {
-            unsigned r = src[x] >> 11, g = (src[x] >> 5) & 63, b = src[x] & 31;
-            out[x] = (((r << 3) | (r >> 2)) << 16) | (((g << 2) | (g >> 4)) << 8) | (b << 3) | (b >> 2);
-        }
+        rs8_write_row(out, src, q);
     }
     return true;
 }
@@ -55,7 +61,7 @@ static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned ca
 {
     CopyRequest q;
     unsigned w, h;
-    if (!pair || !cards || !xpdm_copy_op(op)) return ND2_UNSUPPORTED;
+    if ((!pair && !d->gpu) || !cards || !xpdm_copy_op(op)) return ND2_UNSUPPORTED;
     if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &q, sizeof q) ||
         q.code != op || !valid_copy(&q, 0, XPDM_BYTES)) return ND2_INVALID;
     if (nd2_paged(d->state.active)) {
@@ -66,7 +72,17 @@ static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned ca
         return ND2_INVALID;
     }
     d->texture_epoch = 0;
-    if (!pull_back(pair, cards, d->pixels, XPDM_BYTES, &q)) return ND2_UNSUPPORTED;
+    if (d->gpu) {
+        if (pair || cards != 1 || q.cards != 1 || !d->gpu_used ||
+            (op == XPDM_Z && q.base < XPDM_HEAP)) return ND2_UNSUPPORTED;
+        const uint16_t *plane = d->gpu + (op == XPDM_Z ? ND2_GPU_WORDS : 0);
+        for (unsigned y = 0; y < q.height; ++y) {
+            uint32_t *out = d->pixels + (q.base + y * q.pitch) / 4;
+            if (op == XPDM_XRGB)
+                memcpy(out, (uint32_t *)d->gpu + ND2_GPU_WORDS + y * ND2_GPU_PITCH, 4 * q.width);
+            else rs8_write_row(out, plane + y * ND2_GPU_PITCH, &q);
+        }
+    } else if (!pull_back(pair, cards, d->pixels, XPDM_BYTES, &q)) return ND2_UNSUPPORTED;
     unsigned end = q.base + q.pitch * q.height;
     if (d->written < end) d->written = end;
     if (d->display_event && op != XPDM_Z && q.width == w && q.height == h &&

@@ -1,5 +1,24 @@
 /* HwVidStartIO cases shared only by the isolated XPDM build.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#ifdef RS_XPDM_GPU
+// The integrated driver never opens WDM board handles. Keep the
+// ordinary 2D desktop available on hosts without the render extension.
+case TEST_QUERY: {
+    if (length || p->OutputBufferLength != sizeof(ULONG)) return ERROR_INVALID_PARAMETER;
+    *(ULONG *)out = VideoPortReadRegisterUlong(a->control + 20) == 0x31554752u;
+    p->StatusBlock->Information = sizeof(ULONG);
+    return NO_ERROR;
+}
+case TEST_BEGIN8: {
+    const RS3DMode *m = in;
+    if (!a->screen || !m || length != sizeof(*m) || p->OutputBufferLength ||
+        !m->width || m->width > 1024 || !m->height || m->height > 768)
+        return ERROR_INVALID_PARAMETER;
+    return VideoPortReadRegisterUlong(a->control + 20) == 0x31554752u ? NO_ERROR : ERROR_DEV_NOT_EXIST;
+}
+case TEST_END:
+    return length || p->OutputBufferLength ? ERROR_INVALID_PARAMETER : NO_ERROR;
+#else
 #ifdef RS_XPDM_DX8
 case TEST_BEGIN8: {
     const RS3DMode *m = in;
@@ -28,6 +47,7 @@ case TEST_QUERY: {
     p->StatusBlock->Information = sizeof(ULONG);
     return NO_ERROR;
 }
+#endif
 case IOCTL_VIDEO_SHARE_VIDEO_MEMORY: {
     VIDEO_SHARE_MEMORY *q = in;
     VIDEO_SHARE_MEMORY_INFORMATION *reply = out;

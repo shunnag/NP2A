@@ -254,7 +254,7 @@ static bool rs8_ps_enqueue(RS8Target *r, const RS8PSState *ps, const RS8PSBatch 
     }
     if (!rs8_enqueue(r, batch->position)) return false;
     RS8Queue *a = &rs8_queue;
-    a->region.features = RS8_PIXEL_PROGRAM;
+    a->region.features |= RS8_PIXEL_PROGRAM;
     RS8PSState *copy = (RS8PSState *)a->map.textures;
     *copy = *ps;
     unsigned uv = (unsigned)sizeof(RS8PSFace) * batch->visible;

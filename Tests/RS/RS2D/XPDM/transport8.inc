@@ -23,6 +23,9 @@ static BOOL open8(Frame *f, Display *p)
 {
     RS8Packet *q = &f->packet;
     q->version = RS8_VERSION;
+#ifdef RS_XPDM_GPU
+    if (!f->target.rgb565) q->version = RS8_VERSION_XRGB;
+#endif
     q->size = sizeof(*q);
     q->cards = p->cards;
     q->right = q->width = f->target.draw.width;
@@ -65,6 +68,9 @@ static BOOL present8(Frame *f)
     const Render *r = &f->target;
     CopyRequest q = {XPDM_VERSION, sizeof(q), r->rgb565 ? XPDM_565 : XPDM_COPY, primary->cards,
                      r->base, r->pitch, r->draw.width, r->draw.height};
+#ifdef RS_XPDM_GPU
+    if (!r->rgb565) q.code = XPDM_XRGB;
+#endif
     if (!send8(f, RS8_END) || !packet8(primary->registers, q.code, &q)) return FALSE;
     if (r->depth) {
         q.code = XPDM_Z;

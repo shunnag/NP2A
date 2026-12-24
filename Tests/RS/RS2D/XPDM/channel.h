@@ -8,6 +8,8 @@
 #include "stream.h"
 #if defined(RS_XPDM_LAB) && !defined(RS_XPDM_DX8)
 enum { VRAM = 16 * 1024 * 1024 };
+#elif defined(RS_XPDM_LAB) && !defined(RS_XPDM_GPU)
+enum { VRAM = 32 * 1024 * 1024 };
 #else
 enum { VRAM = XPDM_BYTES };
 #endif

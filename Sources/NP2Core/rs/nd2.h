@@ -14,7 +14,9 @@ enum { ND2_SIZE = 64 * 1024 * 1024, ND2_PAGE = 4096 };
 // Explicit opt-in to page flipping. Keep public NPDISP modes unchanged.
 enum {
     ND2_RGB565 = 0x565, ND2_XRGB = 0x888,
-    ND2_SCAN = 0x44, ND2_HAS_565 = 0x48, ND2_HAS_XRGB = 0x4c
+    ND2_SCAN = 0x44, ND2_HAS_565 = 0x48, ND2_HAS_XRGB = 0x4c,
+    ND2_HAS_GPU = 0x50, ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
+    ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
 
 static inline bool nd2_paged(uint32_t kind)
@@ -40,6 +42,11 @@ enum { ND2_OK = 1, ND2_INVALID, ND2_UNSUPPORTED };
 enum { ND2_DISPLAY_MODE, ND2_DISPLAY_FLIP, ND2_DISPLAY_COPY, ND2_DISPLAY_RENDER };
 typedef struct ND2 {
     ND2State state;
+    // Private colour and depth storage of the integrated adapter. Neither
+    // plane aliases the guest-visible heap or a PCI aperture.
+    uint16_t *gpu; // RGB565, Z16 and X8R8G8B8 planes in that order
+    void (*gpu_finish)(void);
+    bool gpu_used;
     void (*display_event)(struct ND2 *, unsigned kind, uint32_t source);
     unsigned (*extension)(struct ND2 *, uint32_t op);
     // Only ordinary memory on the calling CPU. The page callback never

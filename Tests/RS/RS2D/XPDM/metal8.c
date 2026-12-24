@@ -899,9 +899,13 @@ int main(void)
     color_stages(2, true);
     alternating(false);
     alternating(true);
-    pixel_programs(1, false);
-    pixel_programs(2, false);
-    pixel_programs(2, true);
+    pixel_programs(1, false, false, false);
+    pixel_programs(2, false, false, false);
+    pixel_programs(2, true, false, false);
+    pixel_programs(1, false, true, false);
+    pixel_programs(1, true, true, false);
+    pixel_programs(1, false, true, true);
+    pixel_programs(1, true, true, true);
     rs8_metal_close();
     rs_v2_metal_close();
     return 0;

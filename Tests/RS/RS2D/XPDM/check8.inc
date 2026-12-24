@@ -563,6 +563,67 @@ static void wide_dimensions(void)
     }
 }
 
+static void integrated_gpu(void)
+{
+    Machine m = {.cards = 1};
+    ND2 d;
+    assert(nd2_create(&d, fetch_page, &m));
+    d.extension = dispatch;
+    d.state.active = 1;
+    d.state.mode = 2;
+    assert(!nd2_read(&d, ND2_CONTROL + ND2_HAS_GPU, 4));
+    RS8Packet q = {
+        .size=sizeof(q), .version=RS8_VERSION, .cards=1,
+        .width=1024, .height=768, .clear=3, .right=1024, .bottom=768,
+        .clear_z=0x3f800000, .background=0xffff00ff
+    };
+    assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
+    d.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(d.gpu && nd2_read(&d, ND2_CONTROL + ND2_HAS_GPU, 4) == 0x31554752u);
+    CopyRequest r = {XPDM_VERSION, sizeof r, XPDM_COPY, 1, XPDM_HEAP, 4096, 1024, 768};
+    assert(issue(&d, XPDM_COPY, &r) == ND2_UNSUPPORTED);
+    assert(issue8(&d, &q, RS8_PS_PROBE) == ND2_OK);
+    assert(issue8(&d, &q, RS8_CLEAR) == ND2_OK);
+    assert(issue8(&d, &q, RS8_END) == ND2_OK);
+    for (unsigned i = 0; i < ND2_GPU_WORDS; i++) {
+        assert(d.gpu[i] == 0xf81f);
+        assert(d.gpu[ND2_GPU_WORDS + i] == 65535);
+    }
+    r.cards = 2;
+    assert(issue(&d, XPDM_COPY, &r) == ND2_UNSUPPORTED);
+    r.cards = 1;
+    assert(issue(&d, XPDM_COPY, &r) == ND2_OK);
+    for (unsigned i = 0; i < ND2_GPU_WORDS; ++i) assert(d.pixels[XPDM_HEAP/4 + i] == 0xff00ff);
+    q.version = RS8_VERSION_XRGB;
+    q.clear = 1;
+    q.background = 0xff123456;
+    assert(issue8(&d, &q, RS8_CLEAR) == ND2_OK);
+    assert(issue8(&d, &q, RS8_END) == ND2_OK);
+    r.code = XPDM_XRGB;
+    r.pitch = 2048;
+    assert(issue(&d, r.code, &r) == ND2_INVALID);
+    r.pitch = 4096;
+    assert(issue(&d, r.code, &r) == ND2_OK);
+    for (unsigned i = 0; i < ND2_GPU_WORDS; ++i) {
+        assert(d.pixels[XPDM_HEAP/4+i] == 0x123456);
+        assert(d.gpu[i] == 0xf81f);
+    }
+    r.code = XPDM_Z;
+    r.base = XPDM_BYTES - 2*ND2_GPU_WORDS;
+    r.pitch = 2048;
+    assert(issue(&d, XPDM_Z, &r) == ND2_OK);
+    for (unsigned i = 0; i < ND2_GPU_WORDS/2; ++i) assert(d.pixels[r.base/4 + i] == UINT32_MAX);
+    r.base += 4;
+    assert(issue(&d, XPDM_Z, &r) == ND2_INVALID);
+    q.width = 1025;
+    assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
+    q.width = 1024;
+    q.cards = m.cards = 2;
+    assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
+    nd2_destroy(&d);
+    puts("RS-GPU: no PCI, 1024x768 colour, depth and readback OK");
+}
+
 static void stream_test(V2Card *pair, unsigned cards)
 {
     wide_dimensions();

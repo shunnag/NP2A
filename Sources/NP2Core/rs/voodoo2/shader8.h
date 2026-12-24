@@ -4,6 +4,7 @@
 #pragma once
 _Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15, "Metal colour stage formats");
 #define MSL8(...) @#__VA_ARGS__
+_Static_assert(RS8_WIDE_TARGET == 32 && RS8_PIXELS == 786432, "Metal XRGB depth plane");
 static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     @"#pragma METAL fp contract(off)\n"
 #define RS8_BLOCK_CODE(...) MSL8(__VA_ARGS__)
@@ -209,7 +210,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint2 xy = id + uint2(r.left, r.top);
         int2 p = int2(xy) * 16;
         uint offset = id.y * r.width + id.x;
-        uint value = plane[offset], rgb = value & 65535, depth = value >> 16;
+        bool wide = (r.features & 32u) != 0;
+        uint value = plane[offset], rgb = wide ? value : value & 65535;
+        uint depth = wide ? plane[offset + 786432] : value >> 16;
         uint pixels = 0, rejected = 0, alpha = 0;
         // The list for an 8x8 or 16x16 tile preserves draw order. The flat
         // path avoids a second indirection on full-screen layers.
@@ -321,13 +324,19 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 }
             }
             if (s.blend) {
-                float4 dst = expand(rgb, 1);
+                float4 dst = wide ? rgba(rgb | 0xff000000u) : expand(rgb, 1);
                 src = src * weight(s.source, src, dst) + dst * weight(s.destination, src, dst);
             }
-            rgb = encode(src, xy, s.dither);
+            if (wide) {
+                uint3 v = uint3(saturate(src.rgb) * 255.0f + 0.5f);
+                rgb = (v.x << 16) | (v.y << 8) | v.z;
+            } else rgb = encode(src, xy, s.dither);
             ++pixels;
         }
-        plane[offset] = (depth << 16) | rgb;
+        if (wide) {
+            plane[offset] = rgb;
+            plane[offset + 786432] = depth;
+        } else plane[offset] = (depth << 16) | rgb;
         uint board = xy.y & (r.cards - 1);
         for (uint i = 0; i < r.cards; ++i) {
             count(stats + i, board == i ? pixels : 0);

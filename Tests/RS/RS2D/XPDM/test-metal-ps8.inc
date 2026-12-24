@@ -2,7 +2,7 @@
 // four samplers, kill, alpha/depth tests, cube orientation, and replay
 // after both the original geometry and texture bytes have changed.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void pixel_programs(unsigned cards, bool replay)
+static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wide)
 {
     enum { width = 256, height = 128, faces = 32 };
     V2Card *cpu = calloc(cards, sizeof *cpu), *gpu = calloc(cards, sizeof *gpu);
@@ -16,7 +16,28 @@ static void pixel_programs(unsigned cards, bool replay)
                    .style={.cull=1, .shade=2, .z=1, .compare_z=4, .write_z=1,
                            .test=1, .compare=7, .reference=80, .blend=1, .source=5, .destination=6}};
     RS8Target ref, test;
-    assert(rs8_target(&ref, cpu, cards, &d, &q) && rs8_target(&test, gpu, cards, &d, &q));
+    assert(rs8_target(&ref, cpu, cards, &d, &q));
+    assert(!wide || integrated);
+    if (integrated) {
+        if (wide) {
+            q.version = RS8_VERSION_XRGB;
+            assert(!rs8_target(&test, gpu, cards, &d, &q));
+            ref.view[0].xrgb = calloc(width * height, sizeof(uint32_t));
+            assert(ref.view[0].xrgb && ref.view[0].stride == width);
+        }
+        assert(cards == 1);
+        d.gpu = calloc(1, ND2_GPU_BYTES);
+        assert(d.gpu && rs8_target(&test, NULL, 1, &d, &q));
+        for (unsigned y = 0; y < height; ++y) {
+            unsigned from = y * ref.view[0].stride, to = y * test.view[0].stride;
+            if (wide) {
+                assert(test.view[0].xrgb);
+                for (unsigned x = 0; x < width; ++x)
+                    test.view[0].xrgb[to+x] = ref.view[0].xrgb[from+x] = (from+x) * 9631 & 0xffffff;
+            } else memcpy(test.view[0].color + to, ref.view[0].color + from, width * 2);
+            memcpy(test.view[0].depth + to, ref.view[0].depth + from, width * 2);
+        }
+    } else assert(rs8_target(&test, gpu, cards, &d, &q));
     enum { t = 0xb0e40000u, tex = 0xb00f0000u, out = 0x800f0000u,
            v0 = 0x90e40000u, c0 = 0xa0e40000u, r0 = 0x80e40000u };
     static const RS8PSCode programs[] = {
@@ -65,7 +86,8 @@ static void pixel_programs(unsigned cards, bool replay)
         }
         for (unsigned i = 0; i < faces; ++i) rs8_raster(&ref, v + 3*i, &env, extra+i);
         unsigned before = submissions;
-        assert(rs8_ps_enqueue(&test, &env, &batch) && rs8_queue.region.features == RS8_PIXEL_PROGRAM);
+        assert(rs8_ps_enqueue(&test, &env, &batch) && rs8_queue.region.features ==
+               (RS8_PIXEL_PROGRAM | (wide ? RS8_WIDE_TARGET : 0)));
         memset(v, 0, sizeof v);
         memset(extra, 0, sizeof extra);
         memset(&env, 0, sizeof env);
@@ -74,10 +96,22 @@ static void pixel_programs(unsigned cards, bool replay)
         rs8_flush();
         fail = false;
         assert(submissions == before + 1 && !rs8_pending());
-        same(cpu, gpu, cards, 801 + j);
+        if (integrated) {
+            for (unsigned y = 0; y < height; ++y) {
+                unsigned a = y * ref.view[0].stride, b = y * test.view[0].stride;
+                if (wide) assert(!memcmp(test.view[0].xrgb+b, ref.view[0].xrgb+a, width * 4));
+                else assert(!memcmp(test.view[0].color + b, ref.view[0].color + a, width * 2));
+                assert(!memcmp(test.view[0].depth + b, ref.view[0].depth + a, width * 2));
+            }
+        } else same(cpu, gpu, cards, 801 + j);
     }
-    printf("RS3D ps_1_1: %u cards, %s, six cube faces, DXT, four samplers, Z and counters exact\n",
-           cards, replay ? "replay" : "Metal");
+    printf("RS3D ps_1_1: %u cards, %s, six cube faces, DXT, four samplers and Z exact\n",
+           integrated ? 0 : cards, replay ? "replay" : "Metal");
+    if (wide) {
+        free(ref.view[0].xrgb);
+        puts("RS-GPU: four samplers, X8R8G8B8 blending and Z16 exact");
+    }
+    free(d.gpu);
     free(gpu);
     free(cpu);
     free(ram);

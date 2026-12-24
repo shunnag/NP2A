@@ -6,7 +6,11 @@
 #include <newdev.h>
 #include <setupapi.h>
 
-#ifdef RS_XPDM_TL
+#ifdef RS_XPDM_GPU
+static const WCHAR title[] = L"NP2A-RS  •  RS-GPU";
+static const char adapter[] = "NP2A-RS RS-GPU";
+#define DEMO L"A:\\RSDX8.EXE /ps で表示を確認できます。"
+#elif defined(RS_XPDM_TL)
 #ifdef RS_XPDM_DDI8
 static const WCHAR title[] = L"NP2A-RS  •  Direct3D 8 DDI";
 static const char adapter[] = "NP2A-RS NPDISP + Direct3D 8 DDI";
@@ -24,7 +28,9 @@ static const WCHAR title[] = L"NP2A-RS  •  Direct3D 7";
 static const char adapter[] = "NP2A-RS NPDISP + Direct3D 7";
 #define DEMO L"A:\\RSHAL.EXE でデモを開けます。"
 #endif
+#ifndef RS_XPDM_GPU
 static const char board[] = "PCI\\VEN_121A&DEV_0002&SUBSYS_5253121A";
+#endif
 static const char screen[] = "Root\\RS2DLAB\0";
 static const GUID display = {0x4d36e968, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
 
@@ -58,6 +64,7 @@ static BOOL has_id(HDEVINFO list, SP_DEVINFO_DATA *dev, const char *id)
     return FALSE;
 }
 
+#ifndef RS_XPDM_GPU
 static unsigned boards(BOOL installed)
 {
     HDEVINFO set = SetupDiGetClassDevsA(NULL, "PCI", NULL, DIGCF_PRESENT | DIGCF_ALLCLASSES);
@@ -81,6 +88,8 @@ static unsigned boards(BOOL installed)
         stop(L"NP2A-RS の仮想 Voodoo2 を 1 枚または 2 枚取り付けてください。");
     return count;
 }
+
+#endif
 
 static void check_display(void)
 {
@@ -131,7 +140,9 @@ static BOOL select_mode(void)
     }
     if (!primary[0]) return FALSE;
     if (active != 1) stop(L"画面が複数あります。コントロール パネルで NPDISP だけを使う設定にしてください。");
+#ifndef RS_XPDM_GPU
     boards(TRUE);
+#endif
     DEVMODEA mode;
     mode.dmSize = sizeof mode;
     if (!EnumDisplaySettingsA(primary, ENUM_CURRENT_SETTINGS, &mode))
@@ -152,14 +163,22 @@ static BOOL select_mode(void)
         }
         if (result != DISP_CHANGE_SUCCESSFUL) stop(L"画面の設定を変更できません。");
     }
+#ifdef RS_XPDM_GPU
+    MessageBoxW(NULL, L"RS-GPU の設定が完了しました。\n\n" DEMO, title,
+#else
     MessageBoxW(NULL, L"NPDISP と Voodoo2 の設定が完了しました。\n\n" DEMO, title,
+#endif
                 MB_ICONINFORMATION);
     return TRUE;
 }
 
 static void check_media(void)
 {
-    const char *media[] = {"A:\\RS2D.SYS", "A:\\RS2D.DLL", "A:\\RS2D.INF", "A:\\RS3D.SYS", "A:\\RS3D.INF"};
+    const char *media[] = {"A:\\RS2D.SYS", "A:\\RS2D.DLL", "A:\\RS2D.INF",
+#ifndef RS_XPDM_GPU
+                           "A:\\RS3D.SYS", "A:\\RS3D.INF",
+#endif
+    };
     for (unsigned i = 0; i < sizeof media / sizeof *media; ++i) {
         DWORD attrs = GetFileAttributesA(media[i]);
         if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
@@ -194,6 +213,12 @@ void start(void)
 #endif
     if (select_mode()) ExitProcess(0);
     check_display();
+#ifdef RS_XPDM_GPU
+    check_media();
+    confirm(L"RS-GPU を導入しますか？\n\n未署名の実験用ドライバです。検証用の複製でのみ使用してください。"
+            L"\n次回は NPDISP を選び、Voodoo2 は「なし」にして起動してください。");
+    if (!install_display()) stop(L"RS-GPU を登録できません。設定は変えずに元の複製を確認してください。");
+#else
     unsigned count = boards(FALSE);
     check_media();
 #define ASK                                                                                                  \
@@ -207,6 +232,7 @@ void start(void)
     if (!install_display())
         stop(L"Voodoo2 を登録しましたが、NPDISP "
              L"の導入は完了していません。\n画面設定を変更せず、新しい複製でやり直してください。");
+#endif
     MessageBoxW(NULL,
                 L"ドライバを登録しました。\n\n"
                 L"1. フロッピーを取り出し、Windows をシャットダウンします。\n"

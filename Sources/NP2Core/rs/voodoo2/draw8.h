@@ -1,6 +1,5 @@
-// Synchronous RS3D commands. Only screen-space vertices, on a started
-// pair (or one board) with a usable auxiliary plane. No code or shader
-// supplied by the guest reaches a host compiler.
+// RS-GPU and optional virtual PCI boards share the command decoder.
+// No guest code or shader text is passed to a host compiler.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 #include "stream.h"
@@ -12,8 +11,14 @@
 #include "gpu8.h"
 
 typedef struct {
+    uint16_t *color, *depth;
+    unsigned stride;
+    uint32_t *xrgb;
+} RS8View;
+
+typedef struct {
     V2Card *chip;
-    V2Surface view[2];
+    RS8View view[2];
     const uint8_t *ram;
     uint64_t epoch;
     const RS8Packet *q;
@@ -23,16 +28,24 @@ typedef struct {
 
 static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d, const RS8Packet *q)
 {
-    if (!pair || !d->pixels || !q->width || !q->height || q->width > 1024 || q->height > 768 ||
-        q->version != RS8_VERSION || q->size != sizeof(*q) || q->cards != count ||
-        (count != 1 && count != 2) || (count == 2 && !v2_linked(pair, pair + 1))) return false;
-    for (unsigned i = 0; i < count; ++i) {
-        const V2Card *c = pair + i;
-        V2Surface *s = r->view + i;
+    if (!d->pixels || !q->width || !q->height || q->width > 1024 || q->height > 768 ||
+        (q->version != RS8_VERSION && (pair || q->version != RS8_VERSION_XRGB)) ||
+        q->size != sizeof(*q) || q->cards != count ||
+        (count != 1 && count != 2)) return false;
+    if (!pair) {
+        if (!d->gpu || count != 1) return false;
+        r->view[0] = (RS8View){d->gpu, d->gpu + ND2_GPU_WORDS, ND2_GPU_PITCH,
+            q->version == RS8_VERSION_XRGB ? (uint32_t *)d->gpu + ND2_GPU_WORDS : NULL};
+    } else if (d->gpu || (count == 2 && !v2_linked(pair, pair + 1))) return false;
+    for (unsigned i = 0; pair && i < count; ++i) {
+        V2Card *c = pair + i;
+        V2Surface surface, *s = &surface;
         if (!c->enabled || c->front > 1 || c->front != pair->front || c->pending || c->reg[V2_INIT0/4] ||
             c->reg[V2_LFB_MODE/4] != 64 || c->reg[V2_CMD_DEPTH/4] || c->reg[V2_CMD_HOLES/4] ||
             !v2_surface(c, s) || s->width < q->width || s->height < q->height ||
             s->step != count || s->phase != i || s->words > V2_WORDS / 3) return false;
+        r->view[i] = (RS8View){c->frame + (c->front ^ 1) * s->words,
+                               c->frame + 2 * s->words, s->stride, NULL};
     }
     r->chip = pair;
     r->ram = (const uint8_t *)d->pixels;
@@ -312,14 +325,19 @@ static void rs8_clear(RS8Target *r)
     uint16_t z = (uint16_t)rs8_z(depth);
     for (unsigned y = q->top; y < q->bottom; ++y) {
         unsigned i = y & (q->cards - 1);
-        V2Card *c = r->chip + i;
-        V2Surface *s = r->view + i;
-        uint16_t *dst = c->frame + v2_index(s, c->front ^ 1, 0, y);
-        uint16_t *aux = c->frame + v2_index(s, 2, 0, y);
+        RS8View *s = r->view + i;
+        unsigned row = (y / q->cards) * s->stride;
+        uint16_t *dst = s->color + row;
+        uint16_t *aux = s->depth + row;
         if (q->clear & 1) {
-            for (unsigned x = q->left; x < q->right; ++x) dst[x] = rgb;
-            c->fragments += q->right - q->left;
-            v2_count(c, V2_PIX_OUT, q->right - q->left);
+            if (s->xrgb) {
+                for (unsigned x = q->left; x < q->right; ++x)
+                    s->xrgb[row + x] = q->background & 0xffffffu;
+            } else for (unsigned x = q->left; x < q->right; ++x) dst[x] = rgb;
+            if (r->chip) {
+                r->chip[i].fragments += q->right - q->left;
+                v2_count(r->chip + i, V2_PIX_OUT, q->right - q->left);
+            }
         }
         if (q->clear & 2) for (unsigned x = q->left; x < q->right; ++x) aux[x] = z;
     }
@@ -392,7 +410,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             uv2[j] *= v[j].rw;
         }
     }
-    for (unsigned i = 0; i < q->cards; ++i) {
+    for (unsigned i = 0; r->chip && i < q->cards; ++i) {
         ++r->chip[i].triangles;
         v2_count(r->chip + i, V2_TRI_OUT, 1);
     }
@@ -408,10 +426,10 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
         unsigned left = 0, right = q->width;
         if (!v2_span(grid, y * 16 + 8, &left, &right)) continue;
         unsigned i = y & (q->cards - 1);
-        V2Card *c = r->chip + i;
-        V2Surface *view = r->view + i;
-        uint16_t *out = c->frame + v2_index(view, c->front ^ 1, 0, y);
-        uint16_t *aux = c->frame + v2_index(view, 2, 0, y);
+        RS8View *view = r->view + i;
+        unsigned row = ((unsigned)y / q->cards) * view->stride;
+        uint16_t *out = view->color + row;
+        uint16_t *aux = view->depth + row;
         unsigned fail = 0, alpha = 0;
         for (unsigned x = left; x < right; ++x) {
             V2Point sample = {(int)x * 16 + 8, y * 16 + 8};
@@ -472,12 +490,16 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 src.w = a;
             }
             if (s->blend) {
-                RS8Color dst = rs8_rgba(v2_expand565(out[x]) | 0xff000000u);
+                unsigned dest = view->xrgb ? view->xrgb[row + x] : v2_expand565(out[x]);
+                RS8Color dst = rs8_rgba(dest | 0xff000000u);
                 src = src * rs8_blend_weight(s->source, src, dst) + dst * rs8_blend_weight(s->destination, src, dst);
             }
             uint32_t rgb = rs8_pack(src);
-            out[x] = s->dither ? v2_dither(rgb, x, y, false) : v2_rgb(rgb);
+            if (view->xrgb) view->xrgb[row + x] = rgb & 0xffffffu;
+            else out[x] = s->dither ? v2_dither(rgb, x, y, false) : v2_rgb(rgb);
         }
+        if (!r->chip) continue;
+        V2Card *c = r->chip + i;
         unsigned n = right - left, written = n - fail - alpha;
         c->fragments += written;
         c->rejected += fail;
@@ -612,6 +634,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     }
     default: return ND2_UNSUPPORTED;
     }
-    for (unsigned i = 0; i < count; ++i) ++pair[i].generation[pair[i].front ^ 1];
+    if (d->gpu) d->gpu_used = true;
+    else for (unsigned i = 0; i < count; ++i) ++pair[i].generation[pair[i].front ^ 1];
     return ND2_OK;
 }

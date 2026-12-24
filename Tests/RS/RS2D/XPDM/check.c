@@ -583,6 +583,7 @@ static void transfer(unsigned cards)
 int main(void)
 {
     (void)rs3dInterface;
+    integrated_gpu();
     (void)xpdmInterface;
     parser();
     depth_values();

@@ -20,6 +20,7 @@ uint8_t rs_v2_requested;
 unsigned rs_v2_count;
 uint8_t rs_v2_pages[256];
 static V2Card *v2_chip;
+static bool rs_gpu_active;
 #define RS8_METAL
 static void rs8_flush(void);
 #include "voodoo2/bump.h"
@@ -29,17 +30,18 @@ static void rs8_flush(void);
 
 unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
 {
-    if (!rs_v2_count || (op != RS8_COMMAND && !xpdm_copy_op(op))) return ND2_UNSUPPORTED;
+    unsigned count = d->gpu ? 1 : rs_v2_count;
+    if (!count || (op != RS8_COMMAND && !xpdm_copy_op(op))) return ND2_UNSUPPORTED;
     uint64_t start = d->display_event ? rs_boost_time() : 0;
     if (op != RS8_COMMAND || v2_submitted) v2_finish();
     if (op == RS8_COMMAND) {
         rs8_track(d);
-        unsigned result = rs8_issue(d, v2_chip, rs_v2_count);
+        unsigned result = rs8_issue(d, v2_chip, count);
         if (result != ND2_OK) rs8_stats.refused++;
         if (d->display_event) rs8_time.submit += rs_boost_time() - start;
         return result;
     }
-    unsigned result = v2_readback(d, op, v2_chip, rs_v2_count);
+    unsigned result = v2_readback(d, op, v2_chip, count);
     if (d->display_event) rs8_time.copy += rs_boost_time() - start;
     return result;
 }
@@ -108,6 +110,18 @@ void rs_v2_rebind(void)
 void rs_v2_reset(void)
 {
     rs_v2_destroy();
+    // The integrated RS-GPU uses the NPDISP transport directly. No
+    // emulated PCI function, 3dfx registers, WDM board driver or SLI.
+    if (!rs_v2_requested && rs_nd2.pixels) {
+        rs_nd2.gpu = calloc(1, ND2_GPU_BYTES);
+        if (rs_nd2.gpu) {
+            rs_gpu_active = true;
+            rs_nd2.gpu_finish = rs8_flush;
+            rs8_begin_timing(&rs_nd2);
+            rs8_metal_warm();
+        }
+        return;
+    }
     if (!pcidev.enable || !rs_v2_requested || rs_v2_requested > 2) return;
     for (unsigned i = 0; i < rs_v2_requested; ++i)
         if (v2_slot(i)->enable) return;
@@ -246,7 +260,7 @@ void rs_v2_retrace(void)
 void rs_v2_destroy(void)
 {
     v2_finish();
-    if (rs_v2_count) {
+    if (rs_v2_count || rs_gpu_active) {
         if ((rs8_stats.draws || rs8_stats.refused) && getenv("NP2A_RS_STATS")) {
             const RS8Stats *s = &rs8_stats;
             fprintf(stderr, "RS8 ends=%llu draws=%llu batches=%llu metal=%llu direct=%llu "
@@ -260,6 +274,11 @@ void rs_v2_destroy(void)
         rs8_metal_close();
         rs_v2_metal_close();
     }
+    rs_gpu_active = false;
+    free(rs_nd2.gpu);
+    rs_nd2.gpu = NULL;
+    rs_nd2.gpu_finish = NULL;
+    rs_nd2.gpu_used = false;
     rs_nd2.display_event = NULL;
     free(v2_work);
     v2_work = NULL;
