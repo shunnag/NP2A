@@ -25,6 +25,33 @@ def event(i):
 
 with TemporaryDirectory() as folder:
     log = Path(folder) / "app"
+    final = log.with_suffix(".png")
+    parse = app["extra_shots"]
+    assert parse([], 100, None) == {}
+    assert parse([f"50={log}=1.png", f"2={log}2.png"], 100, final) == {
+        50: Path(f"{log}=1.png"), 2: Path(f"{log}2.png")}
+    for items in ([f"0={log}1.png"], [f"100={log}1.png"], [f"1={log}1.log"],
+                  [f"22={final}"], [f"10={log}1.png", f"10={log}2.png"],
+                  [f"9={log}1.png", f"10={log}1.png"]):
+        try:
+            parse(items, 100, final)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(items)
+    # Timed captures must be in order, without an extra or repeated frame.
+    images = [log.parent / f"frame-{i:06d}.png" for i in (7, 19, 100)]
+    for image in images:
+        image.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d494844520000040000000300"))
+    check = app["check_frames"]
+    assert check(log.parent, images, 100, 100, (1024, 768), [19, 7]) == (1024, 768)
+    for invalid in (images[:-1], images[::-1], [images[0], images[0], images[2]]):
+        try:
+            check(log.parent, invalid, 100, 100, None, [19, 7])
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError(invalid)
     target = log.with_suffix(".log")
     frames = event(1) + event(2)
     mode = b"RS-GPU mode_after=2 refused=0\n"

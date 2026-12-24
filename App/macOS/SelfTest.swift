@@ -71,6 +71,7 @@ enum SelfTest {
           --mouse SCRIPT    playback only, FRAME:DX/DY or FRAME:@X/Y
                             (seamless 0...65535), FRAME:L[+HOLD] or FRAME:R[+HOLD]
           --shot-every N    write frame-NNNNNN.png every N frames
+          --shot-at N       also capture this frame during playback (repeatable)
           --sample-rate HZ  start the core at HZ (11025, 22050, 44100, 48000, 88200
                             or 96000; default 44100)
           --switch-rate HZ@FRAME
@@ -118,6 +119,7 @@ enum SelfTest {
         var keys = KeyScript(events: [])
         var mouse: MouseScript?
         var shotEvery = 0
+        var shotFrames = Set<UInt64>()
         var sampleRate: UInt32 = 44100
         var rateSwitch: (rate: UInt32, frame: UInt64)?
         var saveStateFrame: UInt64?
@@ -195,6 +197,10 @@ enum SelfTest {
                 } catch let error as ScriptError {
                     throw ParseError.message("--keys: \(error)")
                 }
+            case "--shot-at":
+                guard let n = UInt64(try value(arg)), n > 0, options.shotFrames.insert(n).inserted else {
+                    throw ParseError.message("--shot-at needs a distinct positive frame number")
+                }
             case "--shot-every":
                 guard let n = Int(try value(arg)), n > 0 else { throw ParseError.message("--shot-every needs a positive number") }
                 options.shotEvery = n
@@ -268,6 +274,10 @@ enum SelfTest {
         }
         if options.playbackOnly && options.machineTypeSwitch {
             throw ParseError.message("--playback-only cannot run the --switch checks")
+        }
+        if !options.shotFrames.isEmpty && (!options.playbackOnly || options.coreBench ||
+            options.shotFrames.contains(where: { $0 > UInt64(options.frames) })) {
+            throw ParseError.message("--shot-at requires playback only and a frame within --frames")
         }
         if options.mouse != nil && (!options.playbackOnly || options.coreBench) {
             throw ParseError.message("--mouse requires --playback-only")
@@ -637,6 +647,7 @@ enum SelfTest {
         }
         if let frame = options.fastUntil { stops.insert(frame) }
         if let frame = options.floppyFrame { stops.insert(frame) }
+        stops.formUnion(options.shotFrames)
         if options.shotEvery > 0 {
             stops.formUnion(stride(from: UInt64(options.shotEvery), to: frames, by: options.shotEvery))
         }
@@ -787,7 +798,8 @@ enum SelfTest {
                     failures.append("state save at frame \(frame): \(error.localizedDescription)")
                 }
             }
-            if options.shotEvery > 0, stop % UInt64(options.shotEvery) == 0 {
+            if options.shotFrames.contains(stop) ||
+                (options.shotEvery > 0 && stop % UInt64(options.shotEvery) == 0) {
                 let url = options.output.appending(path: String(format: "frame-%06llu.png", stop))
                 do {
                     let png = try await session.perform { core in try core.withFramebuffer { $0.pngData() } }

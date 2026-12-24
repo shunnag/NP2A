@@ -301,10 +301,31 @@ def screen_size(text):
     return tuple(map(int, match.groups()))
 
 
-def check_frames(result, shots, frames, period, expected):
+def extra_shots(items, frames, final):
+    if not items:
+        return {}
+    if not final:
+        raise ValueError("--shot-at requires --final-png")
+    shots = {}
+    paths = {final.resolve()}
+    for item in items:
+        number, sep, name = item.partition("=")
+        if not sep or not re.fullmatch(r"[1-9][0-9]{0,5}", number):
+            raise ValueError("--shot-at needs FRAME=FILE.png")
+        frame, path = int(number), Path(name)
+        if frame >= frames or frame in shots:
+            raise ValueError("--shot-at needs distinct frames before --frames")
+        if path.suffix.lower() != ".png" or os.path.lexists(path) or path.resolve() in paths:
+            raise ValueError("--shot-at needs a distinct unused .png output")
+        paths.add(path.resolve())
+        shots[frame] = path
+    return shots
+
+
+def check_frames(result, shots, frames, period, expected, extra=()):
     # Verify the actual framebuffer PNGs. The selected adapter and
     # window size alone do not tell us whether the driver switched mode.
-    indices = range(period, frames + 1, period)
+    indices = sorted(set(range(period, frames + 1, period)).union(extra))
     require(len(shots) == len(indices), "Missing frame captures")
     sizes = []
     for frame, shot in zip(indices, shots):
@@ -379,6 +400,8 @@ def playback(args, binary, path):
     period = 1000 if args.rshal_flip else 3000 if args.compare_app else args.frames
     if args.compare_app or args.expect_size or args.final_png:
         cmd += ["--shot-every", str(period)]
+        for at in args.shot_at:
+            cmd += ["--shot-at", str(at)]
     frame = args.rsinfo_fd or args.rsinfo or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd
     if args.fast_until:
         cmd += ["--fast-until", str(args.fast_until)]
@@ -461,14 +484,16 @@ def playback(args, binary, path):
         require(pointer.get("sent", 0) > 0 and pointer.get("skippedAfterLastFrame") == 0,
                 "Guest mouse script incomplete")
         print(f"Guest mouse events sent: {pointer['sent']}")
-    if args.final_png:
-        with private_output(args.final_png) as dest:
-            dest.write((result / f"frame-{args.frames:06d}.png").read_bytes())
     if args.gpu_log:
         count = save_timing(path / "log", args.gpu_log)
         print(f"RS-GPU presentations: {count}")
     if args.compare_app or args.expect_size or args.final_png:
-        resolution = check_frames(result, r.get("screenshots", []), args.frames, period, args.expect_size)
+        resolution = check_frames(result, r.get("screenshots", []), args.frames, period, args.expect_size,
+                                  args.shot_at)
+    if args.final_png:
+        for at, output in sorted({**args.shot_at, args.frames: args.final_png}.items()):
+            with private_output(output) as dest:
+                dest.write((result / f"frame-{at:06d}.png").read_bytes())
     if args.defaults:
         defaults = r["settingsDefaults"]
         require("rsWindows2000" not in r and defaults["cpuType"] == "RS-CPU (IA-32)" and
@@ -577,6 +602,8 @@ def main():
     p.add_argument("--frames", type=int, default=18000)
     p.add_argument("--mouse", help="script guest mouse input, e.g. 12000:@32768/32768,12012:L+5")
     p.add_argument("--final-png", type=Path, help="save the last guest screen privately, including desktop content")
+    p.add_argument("--shot-at", action="append", metavar="FRAME=FILE.png",
+                   help="also save this earlier guest screen privately (repeatable, with --final-png)")
     p.add_argument("--gpu-log", type=Path, help="save only host timing events for Scripts/report-rs-gpu")
     p.add_argument("--issue", action="store_true", help="enable the experimental RS-CPU instruction costs")
     p.add_argument("--slice", type=int, choices=(1, 4, 16, 64), help="set the single-active-CPU slice experiment")
@@ -652,6 +679,10 @@ def main():
     if args.final_png and (args.final_png.suffix.lower() != ".png" or os.path.lexists(args.final_png)
                            or args.rshal_png or args.rsdx8_png):
         p.error("--final-png requires one unused .png output")
+    try:
+        args.shot_at = extra_shots(args.shot_at, args.frames, args.final_png)
+    except ValueError as error:
+        p.error(str(error))
     if args.gpu_log and (args.gpu_log.suffix.lower() != ".log" or os.path.lexists(args.gpu_log)
                          or args.display not in ("rs-gpu", "npdisp")):
         p.error("--gpu-log requires an unused .log path and --display rs-gpu or npdisp")
