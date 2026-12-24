@@ -118,41 +118,6 @@
                 floor(secondary*255.f + .5f)*(1.f/255.f),
                 r[33], r[34], r[35], r[36], c.material, c.wide};
     }
-    inline float vsLod(float2 uv, device const Image &im) {
-        float2 t = uv * float2(im.width, im.height);
-        float2 dx = dfdx(t), dy = dfdy(t);
-        return .5f * log2(max(1.e-20f, max(dot(dx,dx), dot(dy,dy))));
-    }
-    inline float4 vsLayer(VSOutput v, device const Material &m, device const uchar *ram) {
-        device const Style &s = m.s;
-        float4 src = v.diffuse;
-        if (!activeStage(m.image) || s.t.color == 1) return src;
-        float2 uv = v.t0.xy, uv1 = v.t1.xy, uv2 = v.t2.xy;
-        float4 factor = rgba(s.factor);
-        float lod1 = vsLod(uv1, m.second), lod2 = vsLod(uv2, m.third);
-        float4 t = filtered(ram, m.image, s.t, uv, vsLod(uv, m.image));
-        float light = 1.f;
-        if (s.t.color == 22 || s.t.color == 23) {
-            uv1.x += t.x*m.bump[0] + t.y*m.bump[2];
-            uv1.y += t.x*m.bump[1] + t.y*m.bump[3];
-            if (s.t.color == 23) light = saturate(t.z*m.bump[4] + m.bump[5]);
-        } else src = combine(s.t, factor, v.diffuse, src, t, v.secondary);
-        if (!activeStage(m.second)) return src;
-        float4 other = filtered(ram, m.second, m.t1, uv1, lod1);
-        other.rgb *= light;
-        light = 1.f;
-        if (m.t1.color == 22 || m.t1.color == 23) {
-            uv2.x += other.x*m.bump[0] + other.y*m.bump[2];
-            uv2.y += other.x*m.bump[1] + other.y*m.bump[3];
-            if (m.t1.color == 23) light = saturate(other.z*m.bump[4] + m.bump[5]);
-        } else src = combine(m.t1, factor, v.diffuse, src, other, v.secondary);
-        if (activeStage(m.third)) {
-            float4 last = filtered(ram, m.third, m.t2, uv2, lod2);
-            last.rgb *= light;
-            src = combine(m.t2, factor, v.diffuse, src, last, v.secondary);
-        }
-        return src;
-    }
     fragment RasterColor rs8VSFragment(VSOutput v [[stage_in]], RasterColor pixel,
                                         device const Material *materials [[buffer(1)]],
                                         device const uchar *ram [[buffer(2)]]) {
@@ -172,7 +137,7 @@
             }
             src = v.diffuse;
             if (!rs8_ps_pixel(ram, ps, tc, lod, &src, v.secondary)) return pixel;
-        } else src = vsLayer(v, m, ram);
+        } else src = meshLayers(v.diffuse, v.secondary, v.t0.xy, v.t1.xy, v.t2.xy, m, ram);
         return meshFinish(s, pixel, src, v.secondary, v.position.xy, z, v.wide);
     }
     )

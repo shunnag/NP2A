@@ -67,7 +67,7 @@ bool rs8_metal_run(const RS8Region *, uint32_t counters[RS8_METRICS]);
 typedef float MeshVec __attribute__((ext_vector_type(4)));
 #define RS8_MESH_TYPES(...) __VA_ARGS__
 #include "mesh_layout8.h"
-_Static_assert(sizeof(RS8MeshState) == 1392, "indexed uniforms");
+_Static_assert(sizeof(RS8MeshState) == 1552, "indexed uniforms");
 typedef struct {
     unsigned data, indices, count, cull;
     unsigned x, y, width, height;

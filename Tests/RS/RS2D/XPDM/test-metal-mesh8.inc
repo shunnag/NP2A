@@ -90,6 +90,32 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
         ix[n++] = b; ix[n++] = a+1; ix[n++] = b+1;
     }
     assert(n == 3*q.count && ix[n-1] == 65535);
+    unsigned layers = program >= 3 ? program - 1 : 1;
+    if (layers > 1) program = 0;
+    RS8Second next = {0}, third = {0};
+    if (layers > 1) {
+        q.op = layers == 3 ? RS8_TRIPLE_MODEL : RS8_DUAL_MODEL;
+        next.layer = (RS8Layer){.image = q.image, .stage = q.style.stage};
+        next.layer.image.offset[0] = XPDM_HEAP + 4;
+        next.layer.image.width = 2;
+        next.layer.stage.color = 2;
+        next.transform = 2;
+        // Transform actual UVs and select a two-colour strip. Use a
+        // generated eye-space position on a separate third sampler.
+        for (unsigned k = 0; k < 4; ++k) next.texture[5*k] = 0x3f800000;
+        next.texture[8] = 0x3e800000; // +0.25 by homogeneous promotion
+        uint16_t strip[] = {0x07e0, 0xf800, 0, 0x001f};
+        memcpy(ram + XPDM_HEAP + 4, strip, sizeof strip);
+        reference.next = test.next = next.layer;
+        if (layers == 3) {
+            third = next;
+            third.layer.image.offset[0] += 4;
+            third.layer.stage.color = 7;
+            third.layer.stage.coord = 2u << 16;
+            third.transform = 0;
+            reference.third = test.third = third.layer;
+        }
+    }
     RS8VSDraw call = {.binding = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1}};
     call.triple.env.dual.model.tl = t;
     RS8VSCode *code = (RS8VSCode *)(input + 0xf0000);
@@ -133,7 +159,8 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
         free(batch.face);
     } else {
         RS8Vertex *v = program ? rs8_vs_vertices(&d, &check, &call) :
-                                 rs8_model_vertices(&d, &check, &t, NULL, NULL);
+                                 rs8_model_vertices(&d, &check, &t,
+                                      layers > 1 ? &next : NULL, layers == 3 ? &third : NULL);
         assert(v && check.count == q.count);
         for (unsigned i = 0; i < check.count; ++i) rs8_triangle(&reference, v + i*3);
         free(v);
@@ -141,6 +168,10 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     assert(cpu[ND2_GPU_WORDS + 11] == 16384);
     if (wide) assert(reference.view[0].xrgb[11] == 0x00ff00);
     else assert(cpu[11] == 0x07e0);
+    if (layers > 1) {
+        if (wide) assert(reference.view[0].xrgb[220] == (layers == 3 ? 0xff00ffu : 0xff0000u));
+        else assert(cpu[220] == (layers == 3 ? 0xf81fu : 0xf800u));
+    }
     ix[0] = bias - 1;
     const RS8VSBinding *binding = program ? &call.binding : NULL;
     assert(!rs8_mesh_triangles(&d, &test, &t, binding) && !rs8_pending());
@@ -160,7 +191,12 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     bool mixed = draws == 2;
     for (unsigned j = 0; j < draws; ++j) {
         if (mixed) mesh_overlay(&test, j, false);
-        assert(rs8_mesh_program(&d, &test, &t, binding, pixel ? &ps : NULL));
+        if (layers > 1) {
+            RS8Second bad = next;
+            bad.layer.stage.coord = 9;
+            assert(!rs8_mesh_batch(&d, &test, &t, NULL, NULL, &bad, NULL));
+            assert(rs8_mesh_batch(&d, &test, &t, NULL, NULL, &next, layers == 3 ? &third : NULL));
+        } else assert(rs8_mesh_program(&d, &test, &t, binding, pixel ? &ps : NULL));
     }
     if (mixed) {
         mesh_overlay(&test, 2, false);
@@ -174,7 +210,9 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     // Neither path can refer back to guest allocations.
     memset(input, 0xcc, MESH8_DATA);
     memset(&ps, 0, sizeof ps);
-    memset(ram + XPDM_HEAP, 0, 2);
+    memset(ram + XPDM_HEAP, 0, 12);
+    memset(&next, 0, sizeof next);
+    memset(&third, 0, sizeof third);
     rs8_flush();
     uint64_t end = now();
     mesh_error = false;
@@ -192,7 +230,8 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
             }
     }
     printf("RS-GPU indexed %s: %u triangles, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
-           pixel ? "VS + PS 1.1" : program ? "VS 1.1" : "T&L, 8 lights",
+           pixel ? "VS + PS 1.1" : program ? "VS 1.1" : layers == 3 ? "T&L, triple" :
+           layers == 2 ? "T&L, dual" : "T&L, 8 lights",
            q.count * draws, wide ? 32 : 16, recovery ? "recovery" : "native",
            (mid - start) * 1.e-6, (end - mid) * 1.e-6);
     free(input);

@@ -6,12 +6,12 @@
 #define RS8_MESH_TYPES(...) MSL8(__VA_ARGS__)
 #include "mesh_layout8.h"
     MSL8(
-    static_assert(sizeof(RS8MeshState) == 1392, "indexed uniforms");
+    static_assert(sizeof(RS8MeshState) == 1552, "indexed uniforms");
     struct MeshOutput {
         float4 position [[position]];
         float4 diffuse [[center_no_perspective]];
         float4 secondary [[center_no_perspective]];
-        float2 uv;
+        float2 uv, uv1, uv2;
         uint material [[flat]];
         uint wide [[flat]];
     };
@@ -93,22 +93,27 @@
         }
         out.diffuse = floor(saturate(diffuse)*255.f + 0.5f) * (1.f/255);
         out.secondary = floor(saturate(second)*255.f + 0.5f) * (1.f/255);
-        out.uv = float2(0.f);
-        if (c.sampled) {
+        float2 coords[3] = {};
+        for (unsigned j = 0; j < 3; ++j) {
+            if (!(c.sampled & (1u << j))) continue;
+            constant RS8MeshCoord &slot = c.slot[j];
             float4 tc;
-            if (!c.generate) {
-                tc = float4(v[c.coord], 1, 0, 0);
-                if (c.components > 1) tc.yz = float2(v[c.coord + 1], 1.f);
-                if (c.components > 2) tc.zw = float2(v[c.coord + 2], 1.f);
-                if (c.components > 3) tc.w = v[c.coord + 3];
+            if (!slot.generate) {
+                tc = float4(v[slot.coord], 1, 0, 0);
+                if (slot.components > 1) tc.yz = float2(v[slot.coord + 1], 1.f);
+                if (slot.components > 2) tc.zw = float2(v[slot.coord + 2], 1.f);
+                if (slot.components > 3) tc.w = v[slot.coord + 3];
             } else {
                 float3 incident = meshUnit(pos.xyz);
-                float3 uv = c.generate == 1 ? n : c.generate == 2 ? pos.xyz : incident - 2.f*dot(incident,n)*n;
+                float3 uv = slot.generate == 1 ? n : slot.generate == 2 ? pos.xyz : incident - 2.f*dot(incident,n)*n;
                 tc = float4(uv, 1.f);
             }
-            if (c.transform) tc = meshMap(tc, c.texture);
-            out.uv = tc.xy;
+            if (slot.transform) tc = meshMap(tc, slot.texture);
+            coords[j] = tc.xy;
         }
+        out.uv = coords[0];
+        out.uv1 = coords[1];
+        out.uv2 = coords[2];
         return out;
     }
 
@@ -169,21 +174,50 @@
         } else pixel.value.x = encode(src, uint2(position), s.dither);
         return pixel;
     }
+    inline float vsLod(float2 uv, device const Image &im) {
+        float2 t = uv * float2(im.width, im.height);
+        float2 dx = dfdx(t), dy = dfdy(t);
+        return .5f * log2(max(1.e-20f, max(dot(dx,dx), dot(dy,dy))));
+    }
+    inline float4 meshLayers(float4 diffuse, float4 second, float2 uv, float2 uv1, float2 uv2,
+                             device const Material &m, device const uchar *ram) {
+        device const Style &s = m.s;
+        float4 src = diffuse;
+        if (!activeStage(m.image) || s.t.color == 1) return src;
+        float4 factor = rgba(s.factor);
+        float lod1 = vsLod(uv1, m.second), lod2 = vsLod(uv2, m.third);
+        float4 t = filtered(ram, m.image, s.t, uv, vsLod(uv, m.image));
+        float light = 1.f;
+        if (s.t.color == 22 || s.t.color == 23) {
+            uv1.x += t.x*m.bump[0] + t.y*m.bump[2];
+            uv1.y += t.x*m.bump[1] + t.y*m.bump[3];
+            if (s.t.color == 23) light = saturate(t.z*m.bump[4] + m.bump[5]);
+        } else src = combine(s.t, factor, diffuse, src, t, second);
+        if (!activeStage(m.second)) return src;
+        float4 other = filtered(ram, m.second, m.t1, uv1, lod1);
+        other.rgb *= light;
+        light = 1.f;
+        if (m.t1.color == 22 || m.t1.color == 23) {
+            uv2.x += other.x*m.bump[0] + other.y*m.bump[2];
+            uv2.y += other.x*m.bump[1] + other.y*m.bump[3];
+            if (m.t1.color == 23) light = saturate(other.z*m.bump[4] + m.bump[5]);
+        } else src = combine(m.t1, factor, diffuse, src, other, second);
+        if (activeStage(m.third)) {
+            float4 last = filtered(ram, m.third, m.t2, uv2, lod2);
+            last.rgb *= light;
+            src = combine(m.t2, factor, diffuse, src, last, second);
+        }
+        return src;
+    }
     inline RasterColor meshShade(MeshOutput v, RasterColor pixel,
                                  device const Material *materials, device const uchar *ram) {
         device const Material &m = materials[v.material];
         device const Style &s = m.s;
-        float2 uv = select(float2(0.f), v.uv, isfinite(v.uv));
-        float2 texels = uv * float2(m.image.width, m.image.height);
-        float2 dx = dfdx(texels), dy = dfdy(texels);
+        if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
         uint z = uint(saturate(v.position.z - float(as_type<int>(s.bias))*(1.f/65535)) * 65535.f + .5f);
         if (s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
-        float4 src = v.diffuse, second = v.secondary;
-        if (activeStage(m.image) && s.t.color != 1) {
-            float lod = .5f * log2(max(1.e-20f, max(dot(dx,dx), dot(dy,dy))));
-            float4 t = filtered(ram, m.image, s.t, uv, lod);
-            src = combine(s.t, rgba(s.factor), src, src, t, second);
-        }
+        float4 second = v.secondary;
+        float4 src = meshLayers(v.diffuse, second, v.uv, v.uv1, v.uv2, m, ram);
         return meshFinish(s, pixel, src, second, v.position.xy, z, v.wide);
     }
     fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,
@@ -199,7 +233,7 @@
         // to select the preceding texel on odd-sized sprites.
         float2 uv = (point.position.xy - point.center.xy) * point.center.z + .5f;
         MeshOutput v = {point.position, point.diffuse, point.secondary,
-                        point.sprite ? uv : point.uv, point.material, point.wide};
+                        point.sprite ? uv : point.uv, float2(0.f), float2(0.f), point.material, point.wide};
         return meshShade(v, pixel, materials, ram);
     }
     )

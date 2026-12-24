@@ -8,6 +8,7 @@ typedef struct {
     RS8Packet packet;
     RS8Transform transform;
     RS8PointState point;
+    RS8Second next, third;
 } RS8MeshBackup;
 
 static RS8MeshBackup rs8_mesh_backup[RS8_MATERIALS];
@@ -24,8 +25,7 @@ static void rs8_mesh_uniforms_from(RS8MeshState *u, unsigned material, const RS8
         .stride = q->stride / 4, .fvf = q->fvf, .material = material,
         .wide = q->version == RS8_VERSION_XRGB, .lighting = c->lit,
         .count = c->lit ? t->count : 0, .local_viewer = t->local_viewer,
-        .normalize_normal = t->normalize, .coord = c->tex_offset[0] / 4,
-        .generate = c->generate[0], .transform = c->transform[0], .components = c->tex_size[0] / 4,
+        .normalize_normal = t->normalize,
         .specular_on = q->style.specular, .fog_mode = q->style.fog ? t->fog_mode : 0,
         .range_fog = t->range_fog, .sampled = c->sampled
     };
@@ -39,7 +39,14 @@ static void rs8_mesh_uniforms_from(RS8MeshState *u, unsigned material, const RS8
     memcpy(u->camera, &c->camera, sizeof u->camera);
     memcpy(u->projection, &c->projection, sizeof u->projection);
     memcpy(u->normal, &c->normal, sizeof u->normal);
-    memcpy(u->texture, &c->texture[0], sizeof u->texture);
+    for (unsigned j = 0; j < 3; ++j) if (c->sampled & (1u << j)) {
+        RS8MeshCoord *slot = &u->slot[j];
+        slot->coord = c->tex_offset[j] / 4;
+        slot->components = c->tex_size[j] / 4;
+        slot->generate = c->generate[j];
+        slot->transform = c->transform[j];
+        if (slot->transform) memcpy(slot->texture, &c->texture[j], sizeof slot->texture);
+    }
     for (unsigned j = 0; j < u->count; ++j) {
         const RS8Lamp *l = c->lights + j;
         u->lamps[j] = (RS8MeshLight){l->diffuse, l->specular, l->ambient, l->position,
@@ -80,8 +87,9 @@ static bool rs8_mesh_indices(const RS8Packet *q, const uint8_t *ix, uint32_t *in
 
 // Both vertex paths use the same checked index range and immutable
 // snapshot. The programmable path fetches only declared DWORD fields.
-static bool rs8_mesh_program(ND2 *d, const RS8Target *target, const RS8Transform *t,
-                             const RS8VSBinding *binding, const RS8PSState *ps)
+static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *t,
+                           const RS8VSBinding *binding, const RS8PSState *ps,
+                           const RS8Second *next, const RS8Second *third)
 {
     const RS8Packet *q = target->q;
     if (v2_unavailable || q->style.shade != 2) return false;
@@ -95,7 +103,8 @@ static bool rs8_mesh_program(ND2 *d, const RS8Target *target, const RS8Transform
         if (!rs8_vs_open(d, binding, q->stride, &vs)) return false;
         for (unsigned j = 0; j < vs.inputs; ++j)
             if (vs.input[j].offset % 4) return false;
-    } else if (q->count < 4096 || (q->fvf & 32) || !rs8_camera(&c, t, q, NULL, NULL)) return false;
+    } else if (q->count < (next ? 192u : 4096u) || (q->fvf & 32) ||
+               !rs8_camera(&c, t, q, next, third)) return false;
     if (c.z0 > c.z1) return false;
     RS8Queue *a = &rs8_queue;
     if (!a->mesh_bytes && !rs8_metal_mesh_map(&rs8_mesh_arena)) return false;
@@ -140,19 +149,31 @@ static bool rs8_mesh_program(ND2 *d, const RS8Target *target, const RS8Transform
     copy.start = 0;
     copy.vertices = copy.indices = 0;
     copy.index_stride = 6;
-    rs8_mesh_backup[i] = (RS8MeshBackup){copy, *t, {0}};
+    RS8MeshBackup *saved = rs8_mesh_backup + i;
+    *saved = (RS8MeshBackup){.packet = copy, .transform = *t};
+    // Keep the coordinate selectors and transforms with the immutable
+    // images. Recovery cannot consult the guest packet or stale offsets.
+    if (next) {
+        saved->next = *next;
+        saved->next.layer = a->map.materials[i].next;
+    }
+    if (third) {
+        saved->third = *third;
+        saved->third.layer = a->map.materials[i].third;
+    }
     return true;
+}
+
+static bool rs8_mesh_program(ND2 *d, const RS8Target *target, const RS8Transform *t,
+                             const RS8VSBinding *binding, const RS8PSState *ps)
+{
+    return rs8_mesh_batch(d, target, t, binding, ps, NULL, NULL);
 }
 
 static bool rs8_mesh_triangles(ND2 *d, const RS8Target *target, const RS8Transform *t,
                               const RS8VSBinding *binding)
 {
     return rs8_mesh_program(d, target, t, binding, NULL);
-}
-
-static bool rs8_mesh_submit(ND2 *d, const RS8Target *target, const RS8Transform *t)
-{
-    return rs8_mesh_triangles(d, target, t, NULL);
 }
 
 // The GPU receives raw XYZ point lists, never expanded triangles.
@@ -204,7 +225,7 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
     copy.bytes = length;
     copy.start = 0;
     copy.vertices = 1; // nonzero range tag, recovery uses only host bytes
-    rs8_mesh_backup[i] = (RS8MeshBackup){copy, *t, *p};
+    rs8_mesh_backup[i] = (RS8MeshBackup){.packet = copy, .transform = *t, .point = *p};
     return true;
 }
 
@@ -280,7 +301,15 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
             return rs8_mesh_recover_pixel(&target, &saved->transform, draw, c.program, ps);
         }
         c.sampled = target.q->image.levels || target.next.image.levels || target.third.image.levels;
-    } else if (!rs8_camera(&c, &saved->transform, target.q, NULL, NULL)) return false;
+    } else {
+        const RS8Material *m = a->map.materials + i;
+        target.next = m->next;
+        target.third = m->third;
+        memcpy(target.bump, m->bump, sizeof m->bump);
+        const RS8Second *next = rs8_active(&target.next.image) ? &saved->next : NULL;
+        const RS8Second *third = rs8_active(&target.third.image) ? &saved->third : NULL;
+        if (!rs8_camera(&c, &saved->transform, target.q, next, third)) return false;
+    }
     const uint32_t *words = (const uint32_t *)(rs8_mesh_arena.bytes + draw->indices);
     // Recovery is rare. Bound the temporary storage even for the
     // maximum clipping expansion and process triangles in input order.

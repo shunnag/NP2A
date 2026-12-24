@@ -7,7 +7,12 @@ RS8_MESH_TYPES(
         MeshVec attenuation, cone;
     } RS8MeshLight;
     typedef struct {
-        MeshVec camera[4], projection[4], normal[4], texture[4];
+        MeshVec texture[4];
+        unsigned coord, generate, transform, components;
+    } RS8MeshCoord;
+    typedef struct {
+        MeshVec camera[4], projection[4], normal[4];
+        RS8MeshCoord slot[3];
         MeshVec diffuse, specular, ambient, emissive, global;
         MeshVec fog;
         MeshVec point, attenuation, guard, viewport;
@@ -15,7 +20,6 @@ RS8_MESH_TYPES(
         unsigned stride, fvf, material, wide;
         unsigned lighting, count, local_viewer, normalize_normal;
         unsigned kd, ks, ka, ke;
-        unsigned coord, generate, transform, components;
         unsigned specular_on, fog_mode, range_fog, sampled;
     } RS8MeshState;
 )
