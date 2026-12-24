@@ -18,6 +18,9 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
     RS8Timing *t = &rs8_time;
     const RS8Stats *s = &rs8_stats;
     if (event == ND2_DISPLAY_MODE) {
+        if (t->frame)
+            fprintf(stderr, "RS-GPU mode_after=%" PRIu64 " refused=%" PRIu64 "\n",
+                    t->frame, s->refused);
         t->last_draw = s->draws;
         t->last_end = s->ends;
         t->pending = false;

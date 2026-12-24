@@ -34,4 +34,51 @@ for bad in ([], events[:2], [events[1].replace("width=1024 ", ""), events[2]],
     except ValueError:
         continue
     raise AssertionError("accepted invalid trace")
-print("RS-GPU timing: presentation intervals, gap and counter checks passed")
+
+
+def run_2001():
+    rows = []
+    ends = stamp = 0
+    for i in range(17):
+        for step, delta in enumerate([2 if i in (0, 16) else 5 if i == 15 else 6, 1, 2, 1, 1]):
+            ends += delta
+            # Include a slow frame in the middle and long stage loads.
+            stamp += 10**9 if step == 1 else 40_000_000 if (i, step) == (9, 3) else 10_000_000
+            n = len(rows) + 1
+            line = record(n, stamp).replace(f"ends={2*n} ", f"ends={ends} ")
+            rows.append(line + f" indexed={n*8} object_draws={n} points={n*4} batches={n}")
+    return rows
+
+
+fixture = run_2001()
+modes = {}
+data = list(report["load_trace"](report["observe_modes"](
+    fixture + ["RS-GPU mode_after=85 refused=0"], modes)))
+for tail in ("mode_after=86 refused=0", "mode_after=85 refused=-1", "mode_after=84 refused=0"):
+    try:
+        list(report["observe_modes"](fixture + ["RS-GPU " + tail], {}))
+    except ValueError:
+        continue
+    raise AssertionError("invalid display boundary")
+suite = report["suite_2001"]
+result = suite(data, modes)
+assert result["mode_change_after_last"] and result["intervals"] == 34
+assert result["late_60"] == 1 and result["worst_at"] == 49 and result["worst_ms"] == 40
+assert result["tests"][0]["first"] == 3 and result["tests"][-1]["last"] == 85
+assert result["tests"][0]["metal_triangles"] == 52 and result["tests"][0]["points"] == 8
+assert not suite(data, {})["mode_change_after_last"] and suite(data, {85: 1})["refused"]
+for bad, boundaries in ((data[:-5], {}), (data[:-2], {}), (data, {8: 0}),
+                        ([dict(d, ends=d["ends"] + (d["frame"] >= 25)) for d in data], {}),
+                        ([dict(d, bpp=16) for d in data], {})):
+    try:
+        suite(bad, boundaries)
+    except ValueError:
+        continue
+    raise AssertionError("ambiguous or partial 2001 run")
+for change in ("points=3", "points=59", "points=0", ""):
+    try:
+        parse([fixture[0], fixture[1].replace("points=8", change)])
+    except ValueError:
+        continue
+    raise AssertionError("invalid point counters")
+print("RS-GPU timing: presentation intervals, 17 tests, gap and counter checks passed")
