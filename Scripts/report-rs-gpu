@@ -204,6 +204,12 @@ def observe_modes(lines, modes):
         yield line
 
 
+def meets_deadline(result):
+    """Check timing integrity independently of the guest score and image review."""
+    return (not result["late_60"] and not result["refused"] and not result["replays"] and
+            result.get("mode_change_after_last", True))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path, help="stderr with NP2A_RS_GPU_TIMING=1")
@@ -212,7 +218,7 @@ def main():
     parser.add_argument("--suite-2001", action="store_true",
                         help="full 17-test SE timing, verify the actual results screen separately")
     parser.add_argument("--require-60", action="store_true",
-                        help="exit 1 if any interval exceeds 1/60 s or a command was refused")
+                        help="fail for any late interval, refused command, Metal replay or unconfirmed suite ending")
     args = parser.parse_args()
     if args.suite_2001 and (args.first is not None or args.last is not None):
         parser.error("suite measurement cannot be restricted to a frame range")
@@ -229,8 +235,7 @@ def main():
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))
-    return int(args.require_60 and bool(result["late_60"] or result["refused"] or
-                                        not result.get("mode_change_after_last", True)))
+    return int(args.require_60 and not meets_deadline(result))
 
 
 if __name__ == "__main__":

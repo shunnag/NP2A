@@ -103,6 +103,14 @@ assert result["tests"][9]["worst_delta"]["indexed"] == 8
 assert result["tests"][0]["first"] == 3 and result["tests"][-1]["last"] == 85
 assert result["tests"][0]["metal_triangles"] == 52 and result["tests"][0]["points"] == 8
 assert not suite(data, {})["mode_change_after_last"] and suite(data, {85: 1})["refused"]
+meets = report["meets_deadline"]
+assert not meets(result) and meets(parse(events[:3]))
+fast = [dict(row, ns=10_000_000 * row["frame"]) for row in data]
+assert meets(suite(fast, modes)) and not meets(suite(fast, {}))
+assert not meets(suite(fast, {85: 1}))
+# Even a recovered Metal failure in the loading screen must be reported.
+assert not meets(suite([dict(row, replays=1) for row in fast], modes))
+assert not meets(parse(events[:2] + [events[2].replace("replays=0", "replays=1")]))
 for bad, boundaries in ((data[:-5], {}), (data[:-2], {}), (data, {8: 0}),
                         ([dict(d, ends=d["ends"] + (d["frame"] >= 25)) for d in data], {}),
                         ([dict(d, bpp=16) for d in data], {})):

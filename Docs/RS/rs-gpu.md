@@ -46,11 +46,12 @@ NP2A_RS_GPU_TIMING=1 NP2A_RS_ISSUE=1 NP2A_RS_SLICE=4 \
     --windows-2000 "/path/to/Windows 2000 RS-GPU.hdi" \
     --display rs-gpu --pci --voodoo2 0 --memory-mb 256 \
     --cpu-multiplier 96 2>"$log"
-Scripts/report-rs-gpu --suite-2001 "$log"
+Scripts/report-rs-gpu --suite-2001 --require-60 "$log"
 ```
 
 - [計測点](../../Sources/NP2Core/rs/voodoo2/timing8.h)は、新しく描画したバッファをWindowsが表示に使ったときです。同一バッファの再表示、Metalの中間描画、モニターの走査、仮想CPUの時計はフレーム数に含めません。Macの物理パネルで実際に発光した時刻は測っていません。
 - [集計](../../Scripts/report-rs-gpu)は17個のロード画面と本編の境界を確認し、各本編の最初の表示から最後の表示までの全区間を調べます。ロード中は別扱いです。開始直後の停止も含め、1区間でも `経過ナノ秒 × 60 > 1,000,000,000` なら常時60 fpsには届きません。
+- `--require-60` は遅延が1区間でもある場合、コマンド拒否、Metal失敗後のCPU再実行、通し試験で最後のモード変更を確認できない場合に終了コード1を返します。全項目の集計にはロード中に起こった拒否・再実行も含みます。
 - 最後の画面モード変更の有無を `mode_change_after_last`、拒否数を `refused` で確認します。途中停止したログでも末尾が最後のテストに見える場合があります。必ずゲストで結果画面と17個の数値を確認します。画面崩れ、表示の欠落、描画順序は独立して確認します。
 - `NP2A_RS_ISSUE` は[試験用命令コスト](rs-cpu.md)、`NP2A_RS_SLICE` は一方が待機するときにまとめる時間の上限です。初期値と比較する場合は両方外します。倍率やスケジューラを変更した場合、Windowsとアプリが実行する仕事量も変わります。
 
