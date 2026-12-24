@@ -485,8 +485,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
-    if (!dual && q.op != RS8_DRAW && q.op != RS8_MODEL) rs8_flush();
+    bool program = q.op == RS8_VS_DRAW;
+    if (!program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) rs8_flush();
     switch (q.op) {
+    case RS8_VS_PROBE:
     case RS8_STREAM_PROBE:
     case RS8_COLOR_PROBE:
     case RS8_WIDE_PROBE:
@@ -507,6 +509,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             q.right > q.width || q.bottom > q.height) return ND2_INVALID;
         rs8_clear(&r);
         break;
+    case RS8_VS_DRAW:
     case RS8_TRIPLE:
     case RS8_TRIPLE_MODEL:
     case RS8_ENV:
@@ -517,25 +520,33 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     case RS8_MODEL: {
         if (!rs8_style_ok(&q)) return ND2_UNSUPPORTED;
         RS8Vertex *verts;
-        RS8Triple state;
-        RS8Dual *data = &state.env.dual;
+        RS8VSDraw draw;
+        RS8Triple *state = &draw.triple;
+        RS8Dual *data = &state->env.dual;
         bool first = rs8_bump(q.style.stage.color);
+        if (program) {
+            if (!nd2_request(d, &draw, sizeof draw) || !draw.binding.layers ||
+                draw.binding.layers > 3) return ND2_INVALID;
+            triple = draw.binding.layers == 3;
+            dual = draw.binding.layers >= 2;
+            env = dual && first;
+        }
         if (!triple && env != first) return ND2_UNSUPPORTED;
         if (dual) {
-            unsigned bytes = triple ? sizeof state : env ? sizeof state.env : sizeof *data;
-            if (!nd2_request(d, &state, bytes)) return ND2_INVALID;
+            unsigned bytes = triple ? sizeof *state : env ? sizeof state->env : sizeof *data;
+            if (!program && !nd2_request(d, state, bytes)) return ND2_INVALID;
             r.next = data->second.layer;
             bool middle = rs8_bump(r.next.stage.color);
             if (middle && (!triple || first)) return ND2_UNSUPPORTED;
             if (triple) {
-                r.third = state.third.layer;
+                r.third = state->third.layer;
                 if (r.third.stage.color <= 1 || rs8_bump(r.third.stage.color) ||
                     !rs8_layer_ok(&r.third.image, &r.third.stage)) return ND2_UNSUPPORTED;
             }
             if ((first && !r.next.image.levels) || (middle && !r.third.image.levels))
                 return ND2_UNSUPPORTED;
             if (first || middle) {
-                memcpy(r.bump, first ? state.env.bump : state.middle_bump, sizeof r.bump);
+                memcpy(r.bump, first ? state->env.bump : state->middle_bump, sizeof r.bump);
                 unsigned op = first ? q.style.stage.color : r.next.stage.color;
                 if (op == RS8_BUMP) r.bump[4] = r.bump[5] = 0;
                 for (unsigned i = 0; i < 6; ++i)
@@ -544,9 +555,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             if (!rs8_active(&q.image) || q.style.stage.color <= 1 || r.next.stage.color <= 1 ||
                 !rs8_layer_ok(&r.next.image, &r.next.stage)) return ND2_UNSUPPORTED;
         } else if (q.op == RS8_MODEL && !nd2_request(d, &data->model, sizeof data->model)) return ND2_INVALID;
-        if (q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL || q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL)
+        if (program) verts = rs8_vs_vertices(d, &q, &draw);
+        else if (q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL || q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL)
             verts = rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL,
-                                       triple ? &state.third : NULL);
+                                       triple ? &state->third : NULL);
         else verts = rs8_vertices(d, &q, &r.next, triple ? &r.third : NULL);
         if (!verts) return ND2_INVALID;
 #ifdef RS8_METAL

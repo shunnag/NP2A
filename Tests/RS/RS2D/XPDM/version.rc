@@ -2,7 +2,11 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include <winver.h>
 
-#ifdef RS_XPDM_DDI8
+#ifdef RS_XPDM_VS
+#define RS_VERSION "0.6.1.0"
+#define RS_NUMERIC 0,6,1,0
+#define RS_NAME "NP2A-RS Direct3D 8 DDI with VS 1.1"
+#elif defined(RS_XPDM_DDI8)
 #define RS_VERSION "0.6.0.0"
 #define RS_NUMERIC 0,6,0,0
 #define RS_NAME "NP2A-RS Direct3D 8 DDI"

@@ -263,12 +263,19 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     q->index_stride = step;
     unsigned op = RS8_DRAW;
 #ifdef RS_XPDM_TL
+#ifdef RS_XPDM_VS
+    if (f->active_vs && !f->active_vs->fvf && q->fvf == f->active_vs->handle) {
+        f->binding = (RS8VSBinding){f->layers ? f->layers : 1, address8(&f->active_vs->code),
+                                    address8(&f->constants)};
+        op = RS8_VS_DRAW;
+    } else
+#endif
     if ((q->fvf & 14) == 2) {
         if (f->vertex_blend || f->clip_mask) return FALSE;
         op = RS8_MODEL;
         f->tl.transform = f->transform;
     }
-    if (f->layers >= 2) {
+    if (f->layers >= 2 && (op == RS8_DRAW || op == RS8_MODEL)) {
         if (f->layers == 3) {
             op = op == RS8_MODEL ? RS8_TRIPLE_MODEL : RS8_TRIPLE;
         } else if (rs8_bump(q->style.stage.color)) op = op == RS8_MODEL ? RS8_ENV_MODEL : RS8_ENV;
@@ -282,6 +289,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 }
 
 #ifdef RS_XPDM_DDI8
+#ifdef RS_XPDM_VS
+#include "programs8.inc"
+#endif
 #include "streams8.inc"
 #endif
 
@@ -298,6 +308,13 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         const BYTE *p = data + off;
         switch (code) {
 #ifdef RS_XPDM_DDI8
+#ifdef RS_XPDM_VS
+        case CREATE_VS:
+        case DELETE_VS:
+        case CONSTANTS_VS:
+            if (!program_state8(f, code, n, data, &off, length)) return FALSE;
+            break;
+#endif
         case SET_VERTEX_SHADER:
         case SET_STREAM:
         case SET_USER_STREAM:

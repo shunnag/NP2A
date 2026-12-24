@@ -10,6 +10,16 @@ enum { DP2_COMMAND_BYTES = 65536, DP2_VERTICES = 32768 };
 #endif
 #ifdef RS_XPDM_DDI8
 typedef struct { DWORD base, size; } Buffer8;
+#ifdef RS_XPDM_VS
+#include "program8.h"
+enum { VS_HANDLES = 128 };
+typedef struct {
+    DWORD handle, fvf;
+    RS8VSCode code;
+    RS8VSConstants initial;
+    BYTE defined[RS8_VS_CONSTANTS];
+} VertexFunction8;
+#endif
 #endif
 typedef struct {
     Render target;
@@ -26,6 +36,9 @@ typedef struct {
     unsigned bump[6];
     RS8Second third;
     unsigned middle_bump[6];
+#ifdef RS_XPDM_VS
+    RS8VSBinding binding;
+#endif
     unsigned tex1, tex2, layers;
     // Image handles and cached binding identities are guest-local.
     // Keep them after the last byte of the shared draw packet.
@@ -37,6 +50,10 @@ typedef struct {
     unsigned enabled[RS8_LIGHTS], vertex_blend, clip_mask;
 #endif
 #ifdef RS_XPDM_DDI8
+#ifdef RS_XPDM_VS
+    VertexFunction8 *vs[VS_HANDLES], *active_vs;
+    RS8VSConstants constants;
+#endif
     Buffer8 buffers[RS8_HANDLES];
     struct { DWORD fvf, vb, stride, ib, index_size; BOOL user; } stream;
 #endif
@@ -51,8 +68,13 @@ _Static_assert(__builtin_offsetof(Frame, second) == __builtin_offsetof(Frame, pa
 _Static_assert(__builtin_offsetof(Frame, bump) == __builtin_offsetof(Frame, packet) + sizeof(RS8Dual),
                "contiguous environment state");
 _Static_assert(__builtin_offsetof(Frame, third) == __builtin_offsetof(Frame, packet) + sizeof(RS8Environment) &&
-               __builtin_offsetof(Frame, tex1) == __builtin_offsetof(Frame, packet) + sizeof(RS8Triple),
+               __builtin_offsetof(Frame, middle_bump) + 24 == __builtin_offsetof(Frame, packet) + sizeof(RS8Triple),
                "contiguous three-stage state");
+#ifdef RS_XPDM_VS
+_Static_assert(__builtin_offsetof(Frame, binding) == __builtin_offsetof(Frame, packet) + sizeof(RS8Triple) &&
+               __builtin_offsetof(Frame, tex1) == __builtin_offsetof(Frame, packet) + sizeof(RS8VSDraw),
+               "contiguous vertex program binding");
+#endif
 #endif
 typedef struct {
     const BYTE *v;

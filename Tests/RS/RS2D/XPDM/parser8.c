@@ -21,10 +21,23 @@ static void xpdm_report(unsigned code, unsigned data)
     (void)data;
     log_id = code;
 }
+#ifdef RS_XPDM_VS
+#define FL_ZERO_MEMORY 1
+#define EngAllocMem(flags, size, tag) calloc(1, (size))
+#define EngFreeMem(ptr) free(ptr)
+#endif
 #include "dp2.h"
 
 static BOOL send8(Frame *f, unsigned op)
 {
+#ifdef RS_XPDM_VS
+    if (op == RS8_VS_DRAW) {
+        assert(f->active_vs && f->binding.program && f->binding.constants);
+        f->packet.op = op;
+        ++pushes;
+        return TRUE;
+    }
+#endif
     assert(op == RS8_DRAW || op == RS8_CLEAR || op == RS8_MODEL ||
            op == RS8_DUAL || op == RS8_DUAL_MODEL || op == RS8_ENV || op == RS8_ENV_MODEL ||
            op == RS8_TRIPLE || op == RS8_TRIPLE_MODEL);
@@ -254,12 +267,18 @@ static void sparse_lights(void)
 
 #ifdef RS_XPDM_DDI8
 #include "test-streams8.inc"
+#ifdef RS_XPDM_VS
+#include "test-declaration8.inc"
+#endif
 #endif
 
 int main(void)
 {
 #ifdef RS_XPDM_DDI8
     stream_draws();
+#ifdef RS_XPDM_VS
+    program_draws();
+#endif
 #endif
     color_stages();
     sparse_lights();

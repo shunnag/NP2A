@@ -4,6 +4,7 @@
 // registers survive the synchronous call or need a save-state extension.
 #pragma once
 typedef RS8Color RS8Vec;
+typedef struct RS8VS RS8VS;
 typedef struct { RS8Vec row[4]; } RS8Matrix;
 typedef struct {
     unsigned kind;
@@ -19,6 +20,7 @@ typedef struct {
     float power, fog_start, fog_end, density, z0, z1;
     unsigned tex_offset[3], tex_size[3], generate[3], transform[3], layers, sampled;
     bool lit, normal_needed;
+    const RS8VS *program;
 } RS8Context;
 typedef struct {
     RS8Vec p, diffuse, secondary;
@@ -67,18 +69,23 @@ static inline RS8Vec rs8_cross(RS8Vec a, RS8Vec b)
     return a.yzxw * b.zxyw - a.zxyw * b.yzxw;
 }
 
-static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
-                       const RS8Second *next, const RS8Second *third)
+static bool rs8_viewport(RS8Context *c, const RS8Transform *t, const RS8Packet *q)
 {
     c->t = t;
     c->q = q;
     if (!t->width || !t->height || t->width > q->width || t->height > q->height ||
-        t->x > q->width - t->width || t->y > q->height - t->height ||
-        t->count > RS8_LIGHTS || t->fog_mode > 3 ||
-        t->diffuse > 2 || t->specular > 2 || t->ambient_source > 2 || t->emissive > 2) return false;
+        t->x > q->width - t->width || t->y > q->height - t->height) return false;
     c->z0 = rs8_float(t->near_z);
     c->z1 = rs8_float(t->far_z);
     if (!(c->z0 >= 0 && c->z0 <= 1 && c->z1 >= 0 && c->z1 <= 1)) return false;
+    return true;
+}
+
+static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
+                       const RS8Second *next, const RS8Second *third)
+{
+    if (!rs8_viewport(c, t, q) || t->count > RS8_LIGHTS || t->fog_mode > 3 ||
+        t->diffuse > 2 || t->specular > 2 || t->ambient_source > 2 || t->emissive > 2) return false;
     RS8Matrix world, view;
     memcpy(&world, t->world, 64);
     memcpy(&view, t->view, 64);
@@ -239,6 +246,8 @@ static unsigned rs8_outside(RS8Vec p)
     return (p.x < -p.w) | ((p.x > p.w) << 1) | ((p.y < -p.w) << 2) | ((p.y > p.w) << 3) |
            ((p.z < 0) << 4) | ((p.z > p.w) << 5) | ((p.w < 1.e-12f) << 6);
 }
+
+#include "vertex_program8.h"
 
 static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
 {
@@ -420,7 +429,9 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
                 if (span->source) {
                     src = span->source + index * q->stride;
                 } else if (!rs8_source(q, &reader, index, &src, split)) goto bad;
-                if (!rs8_transform(ctx, src, v)) goto bad;
+                if (ctx->program) {
+                    if (!rs8_vs_run(ctx->program, src, v, q->style.fog != 0)) goto bad;
+                } else if (!rs8_transform(ctx, src, v)) goto bad;
                 keys[slot] = index + 1;
             }
             mask |= v->outside;
@@ -542,15 +553,22 @@ static bool rs8_distribute(RS8Span *all, ND2 *d)
 }
 #endif
 
-static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t,
-                                     const RS8Second *next, const RS8Second *third)
+static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *t,
+                                     const RS8Second *next, const RS8Second *third,
+                                     const RS8VS *program)
 {
     RS8Context ctx = {0};
     unsigned size;
-    if (!rs8_camera(&ctx, t, q, next, third) || !rs8_input(d, q, q->stride, &size)) return NULL;
+    if (!rs8_input(d, q, q->stride, &size)) return NULL;
+    if (program) {
+        if (!rs8_viewport(&ctx, t, q)) return NULL;
+        ctx.program = program;
+        ctx.sampled = q->image.levels || (next && next->layer.image.levels) ||
+                      (third && third->layer.image.levels);
+    } else if (!rs8_camera(&ctx, t, q, next, third)) return NULL;
     // Lit vertices generate their own secondary color even when
     // there was none in the input stream.
-    if (!ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
+    if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
     uint8_t *ix = size ? malloc(size) : NULL;
     if (size && (!ix || !rs8_read(d, ix, q->indices, size))) {
         free(ix);
@@ -571,4 +589,20 @@ static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t
     free(ix);
     if (all.out) q->count = all.written;
     return all.out;
+}
+
+static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t,
+                                     const RS8Second *next, const RS8Second *third)
+{
+    return rs8_transform_batch(d, q, t, next, third, NULL);
+}
+
+static RS8Vertex *rs8_vs_vertices(ND2 *d, RS8Packet *q, const RS8VSDraw *state)
+{
+    RS8VS program;
+    if (!rs8_vs_open(d, &state->binding, q->stride, &program)) return NULL;
+    const RS8Dual *data = &state->triple.env.dual;
+    return rs8_transform_batch(d, q, &data->model.tl,
+                               state->binding.layers >= 2 ? &data->second : NULL,
+                               state->binding.layers >= 3 ? &state->triple.third : NULL, &program);
 }

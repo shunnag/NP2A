@@ -56,6 +56,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.MaxVertexIndex = RS8_MAX_VERTICES - 1;
         c.MaxStreams = 1;
         c.MaxStreamStride = RS8_MAX_STRIDE;
+#ifdef RS_XPDM_VS
+        c.VertexShaderVersion = 0xfffe0101;
+        c.MaxVertexShaderConst = RS8_VS_CONSTANTS;
+#endif
         d->dwActualSize = min(sizeof c, expected);
         vertex_copy8(args, &c, d->dwActualSize);
         break;

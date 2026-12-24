@@ -74,7 +74,10 @@ static BOOL offer_update(void)
     if (source == other) return FALSE;
     if (active != 1) stop(L"NPDISP だけを有効にして再起動してください。");
     DWORD old = installed_version();
-#ifdef RS_XPDM_DDI8
+#ifdef RS_XPDM_VS
+    const DWORD target = 0x60001;
+#define RS_INSTALL_VER L"0.6.1"
+#elif defined(RS_XPDM_DDI8)
     const DWORD target = 0x60000;
 #define RS_INSTALL_VER L"0.6.0"
 #else
@@ -84,6 +87,7 @@ static BOOL offer_update(void)
 #endif
     if (old == target && source == current) return FALSE;
     if (!((old == 0x40000 && source == dx7) || (old == 0x50000 && source == dx8) ||
+          (old == 0x60000 && old < target && source == current) ||
           ((old >= 0x50001 && old <= 0x5000b && old < target) && source == tl)))
         stop(L"このドライバからは更新できません。導入済みの版を確認してください。");
     check_root();

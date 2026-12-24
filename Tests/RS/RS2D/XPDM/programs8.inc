@@ -1,0 +1,217 @@
+// DirectX 8 programmable vertex state. Never dereference a shader handle;
+// DirectX 8 only guarantees that it is distinct from FVF codes. Keep the
+// live declarations and program constants in the owning Direct3D context.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+enum { CREATE_VS = 45, DELETE_VS = 46, CONSTANTS_VS = 48 };
+
+static void free_programs8(Frame *f)
+{
+    for (unsigned i = 0; i < VS_HANDLES; ++i) {
+        if (f->vs[i]) EngFreeMem(f->vs[i]);
+        f->vs[i] = NULL;
+    }
+    f->active_vs = NULL;
+}
+
+static VertexFunction8 **find_vertex8(Frame *f, DWORD handle, BOOL create)
+{
+    VertexFunction8 **empty = NULL;
+    for (unsigned i = 0; i < VS_HANDLES; ++i) {
+        if (f->vs[i]) {
+            if (f->vs[i]->handle == handle) return &f->vs[i];
+        } else if (!empty) empty = &f->vs[i];
+    }
+    return create ? empty : NULL;
+}
+
+static BOOL vs_declare8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
+{
+    BOOL stream = FALSE;
+    DWORD cursor = 0;
+    while (bytes >= 4) {
+        DWORD token = wide(p);
+        p += 4;
+        bytes -= 4;
+        if (token == 0xffffffffu) return !bytes && cursor;
+        if (!token) continue;
+        switch (token >> 29) {
+        case 1: // One independent stream. No tessellator.
+            if (stream || token != 0x20000000u) return FALSE;
+            stream = TRUE;
+            break;
+        case 2: {
+            if (!stream) return FALSE;
+            unsigned type = (token >> 16) & 15;
+            if (token & 0x10000000u) {
+                if ((token & 0x0ff0ffffu) || !type) return FALSE;
+                cursor += type * 4; // D3DVSD_SKIP counts DWORDs
+            } else {
+                unsigned reg = token & 31;
+                if ((token & 0x0ff0ffe0u) || reg >= RS8_VS_INPUTS || !rs8_vs_width(type) ||
+                    s->code.input[reg]) return FALSE;
+                s->code.input[reg] = (cursor << 8) | (type + 1);
+                cursor += rs8_vs_width(type);
+            }
+            if (cursor > RS8_MAX_STRIDE) return FALSE;
+            break;
+        }
+        case 4: {
+            unsigned first = token & 127, count = (token >> 25) & 15;
+            unsigned length = count * 16;
+            if ((token & 0x01ffff80u) || !count || first + count > RS8_VS_CONSTANTS ||
+                length > bytes) return FALSE;
+            vertex_copy8(s->initial.bits[first], p, length);
+            for (unsigned j = 0; j < count; ++j) s->defined[first + j] = 1;
+            p += length;
+            bytes -= length;
+            break;
+        }
+        default: return FALSE;
+        }
+    }
+    return FALSE;
+}
+
+// Strip comments and DEF data while the DP2 command buffer is pinned.
+// Only complete instructions from the supported register files survive.
+static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
+{
+    if (bytes < 8 || (wide(p) != 0xfffe0101u && wide(p) != 0xfffe0100u)) return FALSE;
+    p += 4;
+    bytes -= 4;
+    unsigned count = 0, mask = 0;
+    RS8VSCode *fn = &s->code;
+    while (bytes >= 4) {
+        DWORD op = wide(p);
+        if (op == 0xffff) return bytes == 4 && mask == 15;
+        if ((op & 0x8000ffffu) == 0xfffe) {
+            unsigned n = ((op >> 16) + 1) * 4;
+            if (n > bytes) return FALSE;
+            p += n;
+            bytes -= n;
+        } else if (op == 81) {
+            if (bytes < 24) return FALSE;
+            unsigned d = wide(p + 4), index = d & 0x7ff;
+            if ((d & ~0x7ffu) != 0xa00f0000u || index >= RS8_VS_CONSTANTS) return FALSE;
+            vertex_copy8(s->initial.bits[index], p + 8, 16);
+            s->defined[index] = 1;
+            p += 24;
+            bytes -= 24;
+        } else {
+            if (++count > RS8_VS_SLOTS) return FALSE;
+            if (!op) {
+                p += 4;
+                bytes -= 4;
+                continue;
+            }
+            unsigned n = 2 + rs8_vs_sources(op);
+            if (n * 4 > bytes || n + fn->size > RS8_VS_WORDS) return FALSE;
+            unsigned *words = fn->code + fn->size;
+            vertex_copy8(words, p, n * 4);
+            RS8VSInstruction inst;
+            if (!rs8_vs_decode(&inst, words, n)) return FALSE;
+            if (inst.result == RS8_VS_POS) mask |= inst.mask;
+            fn->size += n;
+            p += n * 4;
+            bytes -= n * 4;
+        }
+    }
+    return FALSE;
+}
+
+// A declaration with no code can still describe ordinary T&L. Only
+// accept layouts with an exact fixed-function representation.
+static BOOL vs_fixed8(VertexFunction8 *s)
+{
+    const unsigned *in = s->code.input;
+    if (in[0] != 3 || in[1] || in[2] || in[4] || in[15]) return FALSE;
+    unsigned fvf = 2, offset = 12;
+    if (in[3]) {
+        if (in[3] != offset * 256 + 3) return FALSE;
+        fvf |= 16;
+        offset += 12;
+    }
+    for (unsigned i = 5; i <= 6; ++i) if (in[i]) {
+        if (in[i] != offset * 256 + 5) return FALSE;
+        fvf |= i == 5 ? 64 : 128;
+        offset += 4;
+    }
+    unsigned count = 0;
+    for (unsigned i = 7; i <= 14; ++i) if (in[i]) {
+        unsigned components = in[i] & 255;
+        if (i != count + 7 || in[i] >> 8 != offset || components > 4) return FALSE;
+        fvf |= ((components + 2) & 3) << (16 + 2 * count);
+        offset += 4 * components;
+        ++count;
+    }
+    s->fvf = fvf | (count << 8);
+    return TRUE;
+}
+
+static BOOL set_vertex8(Frame *f, DWORD handle)
+{
+    VertexFunction8 **slot = handle ? find_vertex8(f, handle, FALSE) : NULL;
+    if (!slot && (handle & 1)) return FALSE;
+    f->active_vs = slot ? *slot : NULL;
+    if (slot) {
+        VertexFunction8 *s = *slot;
+        for (unsigned i = 0; i < RS8_VS_CONSTANTS; ++i)
+            if (s->defined[i]) vertex_copy8(f->constants.bits[i], s->initial.bits[i], 16);
+        f->stream.fvf = s->fvf ? s->fvf : handle;
+    } else f->stream.fvf = handle;
+    return TRUE;
+}
+
+static BOOL program_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD *off, DWORD length)
+{
+    if (!n || n > 65535) return FALSE;
+    unsigned header = code == CREATE_VS ? 12 : code == CONSTANTS_VS ? 8 : 4;
+    for (unsigned j = 0; j < n; ++j) {
+        if (!allow(*off, header, length)) return FALSE;
+        const BYTE *p = data + *off;
+        *off += header;
+        DWORD key = wide(p);
+        if (code == CONSTANTS_VS) {
+            DWORD count = wide(p + 4);
+            if (!count || !allow(key, count, RS8_VS_CONSTANTS) || !allow(*off, count * 16, length))
+                return FALSE;
+            vertex_copy8(f->constants.bits[key], p + 8, count * 16);
+            *off += count * 16;
+            continue;
+        }
+        if (!key) return FALSE;
+        VertexFunction8 **slot = find_vertex8(f, key, code == CREATE_VS);
+        if (!slot) return FALSE;
+        if (code == DELETE_VS) {
+            if (f->active_vs == *slot) {
+                f->active_vs = NULL;
+                f->stream.fvf = 0;
+            }
+            EngFreeMem(*slot);
+            *slot = NULL;
+        } else {
+            DWORD decl = wide(p + 4), size = wide(p + 8);
+            if (((decl | size) & 3) || !allow(*off, decl, length) ||
+                !allow(*off + decl, size, length)) return FALSE;
+            VertexFunction8 *s = EngAllocMem(FL_ZERO_MEMORY, sizeof(*s), 0x38565352);
+            if (!s) return FALSE;
+            s->handle = key;
+            if (!vs_declare8(s, p + 12, decl) ||
+                !(size ? vs_code8(s, p + 12 + decl, size) : vs_fixed8(s))) {
+                EngFreeMem(s);
+                return FALSE;
+            }
+            // Do not disturb a live shader on a malformed replacement.
+            if (*slot) {
+                if (f->active_vs == *slot) {
+                    f->active_vs = NULL;
+                    f->stream.fvf = 0;
+                }
+                EngFreeMem(*slot);
+            }
+            *slot = s;
+            *off += decl + size;
+        }
+    }
+    return TRUE;
+}

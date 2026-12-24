@@ -15,6 +15,9 @@ static void clear_context(void)
 {
     if (owner) {
         if (primary) request(primary->port, TEST_END, NULL, 0, NULL, 0);
+#ifdef RS_XPDM_VS
+        free_programs8(owner);
+#endif
         EngFreeMem(owner);
     }
     owner = NULL;

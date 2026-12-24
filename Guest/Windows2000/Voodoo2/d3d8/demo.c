@@ -66,6 +66,7 @@ static BOOL lock_texture(IDirect3DTexture8 *image, unsigned level, D3DLOCKED_REC
 #include "effects.h"
 #include "info.h"
 #include "compressed.h"
+#include "program.h"
 
 static DWORD texel(unsigned image, unsigned level)
 {
@@ -371,12 +372,13 @@ static BOOL mode(IDirect3D8 *api)
     } else if (effects ? !effect_textures() : !textures()) return FALSE;
     TRY("FVF", IDirect3DDevice8_SetVertexShader(dev, (dual ? D3DFVF_TEX2 : D3DFVF_TEX1) |
         (transform ? D3DFVF_XYZ | D3DFVF_NORMAL : D3DFVF_XYZRHW | D3DFVF_DIFFUSE)));
-    TRY("Lighting", IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, transform));
+    if (programmable && !setup_program(api)) return FALSE;
+    TRY("Lighting", IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, transform && !programmable));
     TRY("Cull", IDirect3DDevice8_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE));
     TRY("Z test", IDirect3DDevice8_SetRenderState(dev, D3DRS_ZENABLE, TRUE));
     TRY("Mip selection", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MIPFILTER, D3DTEXF_POINT));
     for (unsigned level = 0; level < 3; level++) {
-        if (transform && !lighting(level)) return FALSE;
+        if (transform && !(programmable ? set_lamp(level) : lighting(level))) return FALSE;
         if (color_only && !color_stages(level)) return FALSE;
         if (dual) {
             TRY("Second UV", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_TEXCOORDINDEX, 1));
@@ -417,6 +419,11 @@ static BOOL mode(IDirect3D8 *api)
 
 static void release(void)
 {
+    if (dev && vs_handle) {
+        IDirect3DDevice8_SetVertexShader(dev, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
+        IDirect3DDevice8_DeleteVertexShader(dev, vs_handle);
+        vs_handle = 0;
+    }
     if (ib) IDirect3DIndexBuffer8_Release(ib);
     if (vb) IDirect3DVertexBuffer8_Release(vb);
     ib = NULL;
@@ -476,14 +483,16 @@ void start(void)
     compressed = !lstrcmpiA(name, "dxt");
     software = !lstrcmpiA(name, "swbump") || !lstrcmpiA(name, "swtriple") ||
                !lstrcmpiA(name, "swwide") || !lstrcmpiA(name, "swcolor") || !lstrcmpiA(name, "swbuffer");
+    software = software || !lstrcmpiA(name, "swvs") || !lstrcmpiA(name, "swvsvb");
     mode = software ? name + 2 : name;
     large_map = !lstrcmpiA(mode, "wide");
     triple = large_map || !lstrcmpiA(mode, "triple");
     effects = triple || !lstrcmpiA(mode, "bump");
     dual = effects || !lstrcmpiA(mode, "dual");
     color_only = !lstrcmpiA(mode, "color");
-    buffered = !lstrcmpiA(mode, "buffer");
-    transform = buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
+    buffered = !lstrcmpiA(mode, "buffer") || !lstrcmpiA(mode, "vsvb");
+    programmable = !lstrcmpiA(mode, "vs") || !lstrcmpiA(mode, "vsvb");
+    transform = programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
     if (window) DestroyWindow(window);
@@ -492,12 +501,14 @@ void start(void)
     if (ok) wsprintfA(info, "Direct3D 8 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
+                      programmable ? (buffered ? "vs_1_1, VB and IB" : "vs_1_1, user vertices") :
                       compressed ? "DXT1-5, alpha test, 3 mip levels" :
                       buffered ? "System memory VB and IB with offsets" :
                       color_only ? "Unbound color stages, 1 UV set" :
                       large_map ? "1024x1024, 11 mips, 512x512 V8U8" :
                       triple ? "Base, bump, environment" :
                       effects ? "DOT3, BUMPENVMAP, BUMPENVMAPLUMINANCE" : "6 formats, 3 mip levels",
+                      programmable ? (software ? ", software VS" : ", HAL VS") :
                       software ? ", software T&L" : triple ? ", hardware T&L, triple textures" : dual ? ", hardware T&L, dual textures" : transform ? ", hardware T&L" : "");
     else wsprintfA(info, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
                    "Expected %04x, got %04x", operation, hr, width, height, bits, tests, samples, expected, actual);

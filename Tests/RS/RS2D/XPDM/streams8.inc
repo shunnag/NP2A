@@ -73,7 +73,7 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
     BOOL bytes = code == DRAW_PRIMITIVE_BYTES || code == DRAW_INDEXED_BYTES;
     DWORD kind = wide(p), count = wide(p + (indexed ? 20 : 8)), minimum = 0, first;
     if (kind < 4 || kind > 6 || !count || count > RS8_MAX_PRIMITIVES ||
-        !f->stream.fvf || (f->stream.fvf & 1)) return FALSE;
+        !f->stream.fvf) return FALSE;
     DWORD vertices = kind == 4 ? count * 3 : count + 2;
     StreamDraw8 draw = {.count = count, .primitive = kind - 3, .user = f->stream.user};
     if (indexed) {
@@ -126,15 +126,18 @@ static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
         DWORD value = wide(p);
         switch (code) {
         case SET_VERTEX_SHADER:
-            // Odd handles select a vertex program. Only FVF is supported.
+#ifdef RS_XPDM_VS
+            if (!set_vertex8(f, value)) return FALSE;
+#else
             if (value & 1) return FALSE;
+            f->stream.fvf = value;
+#endif
             // A null declaration invalidates stream sources. A later FVF
             // must not resurrect a buffer or a previous user pointer.
             if (!value) {
                 f->stream.vb = f->stream.stride = 0;
                 f->stream.user = FALSE;
             }
-            f->stream.fvf = value;
             break;
         case SET_PIXEL_SHADER:
             if (value) return FALSE;
