@@ -138,6 +138,7 @@
 | [0130](0130-ia32-movss.patch) | MOVSSでメモリから読み込むときだけ上位96ビットを消去 | Preserve the upper 96 bits on register-to-register MOVSS |
 | [0131](0131-ia32-packed-shift.patch) | SSE2シフトの入力を下位64ビットに限定し、PSRADの全4要素とMMX・SSE2の算術右シフトを修正 | Use the low qword for SSE2 shift counts and shift every arithmetic lane with a bounded count |
 | [0132](0132-ia32-pit-tsc.patch) | PITなどが実行中に割り込み期限を早めた後のRDTSCの逆行を防ぐ | Reconcile a shortened event deadline when reading the IA-32 timestamp counter |
+| [0133](0133-rs-user-map.patch) | RSのデータTLBにあるユーザーモードの直接読み書き許可をページ番号で参照 | Index live RS user data TLB permissions by linear page |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
