@@ -44,7 +44,9 @@ static int x87_link_check(void)
         0xd8,0xc8,         // FMUL st, st
         0xdd,0x1f,         // FSTP qword [edi]
         0xd9,0xe8,         // FLD1
-        0xdf,0xe0          // FNSTSW ax (GPR handoff)
+        0xdf,0xe0,         // FNSTSW ax (GPR handoff)
+        0xf6,0xc4,0x45,    // TEST ah, C0 | C2 | C3
+        0x7a,0x21          // JP taken on even parity
     };
     insttable_1byte[1][0xd9] = SF_ESC1;
     CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
@@ -70,12 +72,16 @@ static int x87_link_check(void)
     laddr2paddr(R, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
     RSBlock b = {0};
     rs_decode_block(&b, bytes, sizeof bytes, RS_OP32 | RS_AS32);
-    XCHECK(rs_x87_compile(&b) && b.plan.count == 5 && b.plan.size == 11 && !rs_region_node(&b));
-    unsigned coverage[6] = {0};
+    XCHECK(rs_x87_compile(&b) && b.plan.count == 8 && b.plan.size == sizeof bytes && !rs_region_node(&b));
+    RSBlock suffix = {0};
+    rs_decode_block(&suffix, bytes + 11, sizeof bytes - 11, RS_OP32 | RS_AS32);
+    XCHECK(rs_x87_compile(&suffix) && suffix.plan.count == 3);
+    unsigned coverage[9] = {0}, branches[2] = {0};
     for (unsigned i = 0; i < trials; ++i) {
         RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &b};
-        int start = (i & 128) ? 500 : 1 + (x87_sample() % 16);
+        int start = (i & 128) ? 500 : 1 + (x87_sample() % 50);
         CPU_REMCLOCK = x.frame.budget = start;
+        CPU_EAX = x.frame.r[RS_AX] = x87_sample();
         CPU_ESI = x.frame.r[RS_SI] = R;
         CPU_EDX = x.frame.r[RS_DX] = 1;
         CPU_ECX = x.frame.r[RS_CX] = R + ((i & 32) ? 4093 : 16);
@@ -97,6 +103,25 @@ static int x87_link_check(void)
         unsigned status = FPU_STATUSWORD;
         RSFloatRun run = {.next = x.pc};
         unsigned n = rs_x87_series(b.op, b.count, &run, x.code, b.size);
+        RSFlags input = {x87_sample() & 0xff, x87_sample() & 1}, want = input;
+        if (n == 5 && !run.stop) {
+            while (n < b.plan.count && run.clocks < start) {
+                const RSOp *o = b.op + n;
+                if (n == 5) {
+                    uint8_t *stored = NULL;
+                    XCHECK(rs_x87(o, run.next, &stored) && !stored);
+                } else if (n == 6) {
+                    rs_alu(RS_TEST, 1, CPU_AH, 0x45, &want);
+                } else {
+                    ++branches[rs_take(o, want, 0)];
+                }
+                run.next += o->len;
+                run.clocks += o->cycles;
+                ++n;
+            }
+        }
+        uint32_t eax = CPU_EAX;
+        CPU_EAX = ~eax;
         FPU_STAT_S after = FPU_STAT;
         unsigned flags = FPU_STATUSWORD;
         memcpy(expected, mem + P, sizeof expected);
@@ -108,7 +133,10 @@ static int x87_link_check(void)
         memcpy(mem + P, before, sizeof before);
         b.plan.native(&x);
         RSProgress stop = rs_unpack(x.frame.iterations);
-        XCHECK(stop.count == n && stop.size == run.next - x.pc && n < 6);
+        XCHECK(stop.count == n && stop.size == run.next - x.pc && n <= 8);
+        XCHECK(CPU_EAX == ~eax && x.frame.r[RS_AX] == eax && stop.writer == (n >= 7 ? 7 : 0));
+        RSFlags got = rs_exit_flags(&b, &x.frame, input, stop.writer);
+        XCHECK(got.low == want.low && got.ov == want.ov);
         XCHECK(x.frame.budget == start - run.clocks && CPU_REMCLOCK == 1);
         XCHECK(!memcmp(mem + P, expected, sizeof expected));
         XCHECK(flags == FPU_STATUSWORD && FPU_STAT.top == after.top);
@@ -117,6 +145,21 @@ static int x87_link_check(void)
         ++coverage[n];
     }
     XCHECK(coverage[0] && coverage[1] && coverage[4] && coverage[5]);
+    XCHECK(coverage[6] && coverage[7] && coverage[8] && branches[0] && branches[1]);
+    // Also enter at FNSTSW with no arithmetic prefix and a pending TS fault.
+    for (unsigned i = 0; i < 512; ++i) {
+        RSChain x = {.pc = 0x40802b, .code = mem + P + 75, .issue = &suffix};
+        x.frame.r[RS_AX] = 0xaabb1234;
+        x.frame.budget = 128;
+        FPU_STAT_TOP = i & 7;
+        FPU_STATUSWORD = i << 7;
+        if (i & 8) CPU_CR0 |= CPU_CR0_TS;
+        else CPU_CR0 &= ~CPU_CR0_TS;
+        suffix.plan.native(&x);
+        RSProgress stop = rs_unpack(x.frame.iterations);
+        XCHECK(stop.count == ((i & 8) ? 0 : 3));
+        XCHECK(x.frame.r[RS_AX] == ((i & 8) ? 0xaabb1234u : (0xaabb0000u | FPU_STATUSWORD)));
+    }
     printf("RS x87: %d linked prefixes with live GPRs, budgets, TS, page edges and code alias OK\n", trials);
     return 1;
 }

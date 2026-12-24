@@ -390,9 +390,34 @@ static void linked_x87(void *context)
     RSChain *x = context;
     const RSBlock *b = x->issue;
     RSFloatRun run = {.next = x->pc};
-    unsigned done = series(b->op, b->plan.count, &run, x->code, b->size, &x->frame);
-    x->frame.budget -= run.clocks;
-    x->frame.iterations = rs_pack((RSProgress){.count = done, .size = run.next - x->pc});
+    RSFrame *s = &x->frame;
+    unsigned count = b->plan.count;
+    unsigned done = 0, writer = 0;
+    if (b->op->dst != RS_AX) done = series(b->op, count, &run, x->code, b->size, s);
+    // FNSTSW AX is legal at a fresh block boundary as well as after
+    // a compare. A denied read, code store or timer ends the old prefix.
+    if (done < count && b->op[done].dst == RS_AX && !run.stop &&
+        run.clocks < s->budget && (done || ready(b->op))) {
+        FP_TOP_SET(FPU_STAT_TOP);
+        s->r[RS_AX] = (s->r[RS_AX] & 0xffff0000u) | (uint16_t)FPU_STATUSWORD;
+        run.next += b->op[done].len;
+        run.clocks += b->op[done++].cycles;
+        if (done < count && run.clocks < s->budget) {
+            // Preserve the original TEST operands for parity, sign and
+            // every other condition. chain.c owns the taken branch cost.
+            s->lhs = (uint8_t)(s->r[RS_AX] >> 8);
+            s->rhs = b->op[done].imm;
+            run.next += b->op[done].len;
+            run.clocks += b->op[done++].cycles;
+            writer = done;
+            if (done < count && run.clocks < s->budget) {
+                run.next += b->op[done].len;
+                run.clocks += b->op[done++].cycles;
+            }
+        }
+    }
+    s->budget -= run.clocks;
+    s->iterations = rs_pack((RSProgress){.count = done, .size = run.next - x->pc, .writer = writer});
 }
 
 bool rs_x87_compile(RSBlock *b)
@@ -401,6 +426,17 @@ bool rs_x87_compile(RSBlock *b)
     unsigned count = 0, size = 0;
     while (count < b->count && series_op(b->op + count, b->mode)) {
         size += b->op[count++].len;
+    }
+    if (count < b->count && b->op[count].kind == RS_X87 &&
+        b->op[count].dst == RS_AX && b->op[count].mode == b->mode) {
+        size += b->op[count++].len;
+        const RSOp *test = b->op + count;
+        if (count < b->count && test->kind == RS_TEST && test->mode == b->mode &&
+            test->width == 1 && test->dst == RS_AX + 4 && test->src == RS_IMM) {
+            size += b->op[count++].len;
+            if (count < b->count && b->op[count].kind == RS_JCC && b->op[count].mode == b->mode)
+                size += b->op[count++].len;
+        }
     }
     if (!count) return false;
     b->plan = (RSPlan){.path = RS_USER, .native = linked_x87, .count = count, .size = size,
