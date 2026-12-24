@@ -30,7 +30,7 @@ static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
 // Deliberately choose values that a RGB565 round trip cannot reproduce.
 static const DWORD exact_rgb[IMAGES] = {0x123456, 0xabcde1, 0x987654, 0x030507, 0x81d435, 0xfaf4f8};
-static BOOL exact_color, skin;
+static BOOL exact_color, skin, state_test;
 static BOOL buffered, small, transform, dual, effects, triple, compressed, software, large_map, color_only;
 static HWND window;
 static IDirect3DDevice8 *dev;
@@ -72,6 +72,7 @@ static BOOL lock_texture(IDirect3DTexture8 *image, unsigned level, D3DLOCKED_REC
 #include "program.h"
 #include "pixel.h"
 #include "target.h"
+#include "states.h"
 
 static DWORD texel(unsigned image, unsigned level)
 {
@@ -457,6 +458,7 @@ static BOOL mode(IDirect3D8 *api)
         if (transform && !(programmable ? set_lamp(level) : lighting(level))) return FALSE;
         if (pixel_program && !quad_test && !dependent && !pixel_lamp(level)) return FALSE;
         if (color_only && !color_stages(level)) return FALSE;
+        if (state_test && !state_blocks(level)) return FALSE;
         if (dual) {
             TRY("Second UV", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_TEXCOORDINDEX, 1));
             TRY("Second mip", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_MIPFILTER, D3DTEXF_POINT));
@@ -568,6 +570,8 @@ void start(void)
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
                !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat");
     mode = software ? name + 2 : name;
+    state_test = !lstrcmpiA(mode, "state");
+    if (state_test) mode = "psvb";
     large_map = !lstrcmpiA(mode, "wide");
     triple = large_map || !lstrcmpiA(mode, "triple");
     effects = triple || !lstrcmpiA(mode, "bump");
@@ -597,6 +601,7 @@ void start(void)
                       dependent ? "ps_1_1 TEXM3x3TEX, six cube faces" :
                       cube_test ? (pixel_program ? "ps_1_1, six cube faces" : "Fixed, six cube faces") :
                       quad_test ? (pixel_program ? "ps_1_1, four samplers" : "Four fixed-function stages") :
+                      state_test ? "All, vertex, pixel and recorded state blocks" :
                       pixel_program ? (buffered ? "vs_1_1 + ps_1_1, VB/IB" : "vs_1_1 + ps_1_1, UP") :
                       programmable ? (buffered ? "vs_1_1, VB and IB" : "vs_1_1, user vertices") :
                       compressed ? "DXT1-5, alpha test, 3 mip levels" :

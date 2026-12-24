@@ -113,6 +113,23 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
     return send_stream8(f, &draw);
 }
 
+static BOOL bind_vertex8(Frame *f, DWORD value)
+{
+#ifdef RS_XPDM_VS
+    if (!set_vertex8(f, value)) return FALSE;
+#else
+    if (value & 1) return FALSE;
+    f->stream.fvf = value;
+#endif
+    // A null declaration invalidates stream sources. A later FVF
+    // must not resurrect a buffer or a previous user pointer.
+    if (!value) {
+        f->stream.vb = f->stream.stride = 0;
+        f->stream.user = FALSE;
+    }
+    return TRUE;
+}
+
 static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
                      const BYTE *data, DWORD *off, DWORD length)
 {
@@ -136,18 +153,7 @@ static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
         DWORD value = wide(p);
         switch (code) {
         case SET_VERTEX_SHADER:
-#ifdef RS_XPDM_VS
-            if (!set_vertex8(f, value)) return FALSE;
-#else
-            if (value & 1) return FALSE;
-            f->stream.fvf = value;
-#endif
-            // A null declaration invalidates stream sources. A later FVF
-            // must not resurrect a buffer or a previous user pointer.
-            if (!value) {
-                f->stream.vb = f->stream.stride = 0;
-                f->stream.user = FALSE;
-            }
+            if (!bind_vertex8(f, value)) return FALSE;
             break;
         case SET_PIXEL_SHADER:
 #ifdef RS_XPDM_PS

@@ -48,7 +48,7 @@ def inputs(path, out):
 
 # A single value controls the installed binary checks, resource versions,
 # Windows INF and the installation guide for the integrated adapter.
-GPU_RELEASE = (0, 7, 10)
+GPU_RELEASE = (0, 7, 11)
 GPU_VERSION = ".".join(map(str, GPU_RELEASE))
 
 
@@ -185,7 +185,7 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
             revision = "0.6.2.0" if pixel_shader else "0.6.1.0" if vertex_shader else "0.6.0.0"
         if rs_gpu:
             revision, new = GPU_VERSION + ".0", "NP2A-RS RS-GPU"
-        date = "12/24/2026" if hardware_tl else "12/23/2026"
+        date = "12/25/2026" if rs_gpu else "12/24/2026" if hardware_tl else "12/23/2026"
         text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer={date},{revision}",
                                 text.replace(old, new), flags=re.M)
         if changes != 1:

@@ -6,7 +6,7 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.10 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.11 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -223,6 +223,17 @@ M4 Maxで `e30e5c2` 相当の署名済みRelease版、Windows 2000 Professional 
 | `commands` と `measured` | 区間内で発行したコマンドバッファ数と、有効な時刻を取得できた数 |
 
 GPUの実行時間はRS-CPUの処理や完了待ちと重なります。転送の途中で先行分の完了を待つ場合、先行分は描画と転送のそれぞれに一度だけ計上します。GPUの時間や完了待ちを加算すると二重に数えます。60 fpsの判定には、新しく描いた画面を表示できた時刻の差を使います。
+
+### 描画状態を保存して戻す
+
+RS-GPU 0.7.11で、通常のDirect3D 8デバイスの[ステートブロック](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/accelerated-state-management)に対応しました。ゲームが一時的に描画設定を変えた後、指定した項目だけを元に戻せます。Pureデバイスは公開していません。
+
+[署名済みアプリでの検査](#署名済みアプリで表示内容と記録を照合する)で `--rsdx8-psvb` を `--rsdx8-state` に替えます。ゲストから直接試す場合は、新しいドライバで再起動してからフロッピーの `A:\RSDX8.EXE /state` を実行します。
+
+- Windows 2000 SP4とDirectX 8.1bでは、全状態、頂点、ピクセルの各グループも、[記録開始と終了](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2stateset)の間に個別の設定が届きます。復元時は番号だけが届きます。番号を読み飛ばす試作は描画しても色が一致しませんでした。
+- [実装](../../Tests/RS/RS2D/XPDM/states8.inc)では通常の設定処理と同じ範囲を検査し、ドライバが扱う項目を記録します。再取得では項目を変えずに値だけを更新します。シェーダーとライトは番号で扱います。実行時のバッファやゲストのポインタは保存しません。1組の記録領域は64 KiBまで、1コンテキストに128組までです。
+- ピクセル状態だけを記録したとき、[定数の設定命令](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2setpixelshaderconst)はc0から16本をまとめて送信しました。全状態の記録では8本でした。記録中に限り前者も全長を確認し、[ps_1_xが参照できる8本](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-registers-ps-1-x)を残します。
+- [検査プログラム](../../Guest/Windows2000/Voodoo2/d3d8/states.h)は、深度比較、カリング、頂点とピクセルの定数を意図的に変えて戻します。さらに深度比較だけを手動で記録し、再取得、適用、削除を試します。署名済みRelease版と2 CPUのWindows 2000で3解像度と2色深度の計18画面、ゲストの442,368サンプルとMacの最終画像24,576画素が一致しました。新しい18画面ともMetalの送信と完了を記録し、再利用と拒否は0件でした。通常速度の区間で音声バッファの枯渇を28回記録しました。非表示の検査なので、実ディスプレイへの表示時刻やゲームのフレームレートは測っていません。
 
 ### ドライバでシェーダーを再選択する
 

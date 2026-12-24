@@ -87,11 +87,27 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
         *off += header;
         if (code == CONSTANTS_PS) {
             DWORD count = wide(p + 4);
+#ifdef RS_XPDM_GPU
+            // NT5 / DX8.1b emits 16 vectors from c0 when recording the
+            // pixel group, but only eight for ALL. Consume the complete
+            // record and retain only the eight registers visible to ps_1_x.
+            if (f->recording && !key && count == 16) {
+                if (!allow(*off, count * 16, length) ||
+                    !block_field8(f, f->pixel.constants, p + 8, sizeof(f->pixel.constants))) return FALSE;
+                *off += count * 16;
+                continue;
+            }
+#endif
             if (!allow(key, count, RS8_PS_CONSTANTS) || !allow(*off, count * 16, length))
                 return FALSE;
             // NT5 also emits an empty constant range when rebinding a shader.
             // The header was consumed. Do not evaluate a one-past-end register.
             if (!count) continue;
+#ifdef RS_XPDM_GPU
+            if (f->recording) {
+                if (!block_field8(f, f->pixel.constants[key], p + 8, count * 16)) return FALSE;
+            } else
+#endif
             vertex_copy8(f->pixel.constants[key], p + 8, count * 16);
             *off += count * 16;
             continue;

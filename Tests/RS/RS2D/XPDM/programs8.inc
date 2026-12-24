@@ -189,6 +189,11 @@ static BOOL program_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWOR
             DWORD count = wide(p + 4);
             if (!count || !allow(key, count, RS8_VS_CONSTANTS) || !allow(*off, count * 16, length))
                 return FALSE;
+#ifdef RS_XPDM_GPU
+            if (f->recording) {
+                if (!block_field8(f, f->constants.bits[key], p + 8, count * 16)) return FALSE;
+            } else
+#endif
             vertex_copy8(f->constants.bits[key], p + 8, count * 16);
             *off += count * 16;
             continue;

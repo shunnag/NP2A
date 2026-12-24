@@ -4,6 +4,25 @@
  * kernel mode and no writable pointers from the FIFO.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 static BOOL send8(Frame *, unsigned);
+#ifdef RS_XPDM_GPU
+enum { BLOCK_FIELD, BLOCK_VERTEX, BLOCK_PIXEL, BLOCK_LIGHT, BLOCK_ENABLE };
+static BOOL remember8(Frame *, unsigned, DWORD, const void *, unsigned);
+static BOOL block_field8(Frame *, const void *, const void *, unsigned);
+#endif
+
+// Use the same destination and normalization on the live and recorded
+// paths. DWORD and the wire format's unsigned are both four bytes.
+static BOOL scalar_state8(Frame *f, void *field, DWORD value)
+{
+#ifdef RS_XPDM_GPU
+    if (f->recording) return block_field8(f, field, &value, 4);
+#else
+    (void)f;
+#endif
+    __builtin_memcpy(field, &value, 4);
+    return TRUE;
+}
+
 #ifdef RS_XPDM_TL
 #include "vertex8.inc"
 #ifdef RS_XPDM_GPU
@@ -131,34 +150,41 @@ static DWORD address8(const void *p)
     return (DWORD)(ULONG_PTR)p;
 }
 
-static void state8(Frame *f, DWORD id, DWORD value)
+static BOOL state8(Frame *f, DWORD id, DWORD value)
 {
     RS8Style *s = &f->packet.style;
     switch (id) {
-    case 7: s->z = value; break;
-    case 8: f->fill = value; break;
-    case 9: s->shade = value; break;
-    case 14: s->write_z = value; break;
-    case 15: s->test = value; break;
-    case 19: s->source = value; break;
-    case 20: s->destination = value; break;
-    case 22: s->cull = value; break;
-    case 23: s->compare_z = value; break;
-    case 24: s->reference = value & 255; break;
-    case 25: s->compare = value; break;
-    case 26: s->dither = value; break;
-    case 27: s->blend = value; break;
-    case 28: s->fog = value; break;
-    case 29: s->specular = value; break;
-    case 34: s->fog_color = value; break;
-    case 47: s->bias = value; break;
-    case 52: f->stencil = value; break;
-    case 60: s->factor = value; break;
-    case 62: f->inside = !!value; break;
+    case 7: return scalar_state8(f, &s->z, value);
+    case 8: return scalar_state8(f, &f->fill, value);
+    case 9: return scalar_state8(f, &s->shade, value);
+    case 14: return scalar_state8(f, &s->write_z, value);
+    case 15: return scalar_state8(f, &s->test, value);
+    case 19: return scalar_state8(f, &s->source, value);
+    case 20: return scalar_state8(f, &s->destination, value);
+    case 22: return scalar_state8(f, &s->cull, value);
+    case 23: return scalar_state8(f, &s->compare_z, value);
+    case 24: return scalar_state8(f, &s->reference, value & 255);
+    case 25: return scalar_state8(f, &s->compare, value);
+    case 26: return scalar_state8(f, &s->dither, value);
+    case 27: return scalar_state8(f, &s->blend, value);
+    case 28: return scalar_state8(f, &s->fog, value);
+    case 29: return scalar_state8(f, &s->specular, value);
+    case 34: return scalar_state8(f, &s->fog_color, value);
+    case 47: return scalar_state8(f, &s->bias, value);
+    case 52: return scalar_state8(f, &f->stencil, value);
+    case 60: return scalar_state8(f, &s->factor, value);
+    case 62:
+        // SCENECAPTURE delimits command submission, not a drawable state.
+#ifdef RS_XPDM_GPU
+        if (f->recording) return FALSE;
+#endif
+        f->inside = !!value;
+        return TRUE;
 #ifdef RS_XPDM_TL
-    default: vertex_state8(f, id, value); break;
+    default: return vertex_state8(f, id, value);
 #endif
     }
+    return TRUE;
 }
 
 static BOOL stage8(Frame *f, const BYTE *p)
@@ -169,56 +195,49 @@ static BOOL stage8(Frame *f, const BYTE *p)
 #ifdef RS_XPDM_PS
     if ((stage == 2 || stage == 3) && ((state >= 7 && state <= 10) || state == 22 || state == 23)) {
         unsigned *matrix = stage == 2 ? f->pixel.bump2 : f->pixel.bump3;
-        matrix[state <= 10 ? state - 7 : state - 18] = v;
-        return TRUE;
+        return scalar_state8(f, &matrix[state <= 10 ? state - 7 : state - 18], v);
     }
     if (stage == 3) {
-        if (!state) { f->tex3 = v; return TRUE; }
-        if (state == 24) { f->pixel.fourth.transform = v; return TRUE; }
+        if (!state) return scalar_state8(f, &f->tex3, v);
+        if (state == 24) return scalar_state8(f, &f->pixel.fourth.transform, v);
         s = &f->pixel.fourth.layer.stage;
     } else
 #endif
     if (stage < 2 && ((state >= 7 && state <= 10) || state == 22 || state == 23)) {
         unsigned *matrix = stage ? f->middle_bump : f->bump;
-        matrix[state <= 10 ? state - 7 : state - 18] = v;
-        return TRUE;
+        return scalar_state8(f, &matrix[state <= 10 ? state - 7 : state - 18], v);
     } else if (stage == 1 || stage == 2) {
         RS8Second *extra = stage == 1 ? &f->second : &f->third;
-        if (!state) {
-            if (stage == 1) f->tex1 = v;
-            else f->tex2 = v;
-            return TRUE;
-        }
-        if (state == 24) { extra->transform = v; return TRUE; }
+        if (!state) return scalar_state8(f, stage == 1 ? &f->tex1 : &f->tex2, v);
+        if (state == 24) return scalar_state8(f, &extra->transform, v);
         s = &extra->layer.stage;
     } else
 #endif
     if (stage) return state != 0 || !v;
     switch (state) {
-    case 0: f->tex = v; break;
-    case 1: s->color = v; break;
-    case 2: s->color1 = v; break;
-    case 3: s->color2 = v; break;
-    case 4: s->alpha = v; break;
-    case 5: s->alpha1 = v; break;
-    case 6: s->alpha2 = v; break;
-    case 11: s->coord = v; break;
-    case 12: s->u = s->v = v; break;
-    case 13: s->u = v; break;
-    case 14: s->v = v; break;
-    case 16: s->mag = v; break;
-    case 17: s->min = v; break;
+    case 0: return scalar_state8(f, &f->tex, v);
+    case 1: return scalar_state8(f, &s->color, v);
+    case 2: return scalar_state8(f, &s->color1, v);
+    case 3: return scalar_state8(f, &s->color2, v);
+    case 4: return scalar_state8(f, &s->alpha, v);
+    case 5: return scalar_state8(f, &s->alpha1, v);
+    case 6: return scalar_state8(f, &s->alpha2, v);
+    case 11: return scalar_state8(f, &s->coord, v);
+    case 12: return scalar_state8(f, &s->u, v) && scalar_state8(f, &s->v, v);
+    case 13: return scalar_state8(f, &s->u, v);
+    case 14: return scalar_state8(f, &s->v, v);
+    case 16: return scalar_state8(f, &s->mag, v);
+    case 17: return scalar_state8(f, &s->min, v);
     case 18:
 #ifdef RS_XPDM_DDI8
         // D3DTEXF_NONE/POINT/LINEAR are 0/1/2 on DDI8. The wire
         // interface retains the 1/2/3 D3DTFP convention from DDI7.
         if (v > 2) return FALSE;
-        s->mip = v + 1;
+        return scalar_state8(f, &s->mip, v + 1);
 #else
-        s->mip = v;
+        return scalar_state8(f, &s->mip, v);
 #endif
-        break;
-    case 24: f->transform = v; break;
+    case 24: return scalar_state8(f, &f->transform, v);
     }
     return TRUE;
 }
@@ -360,6 +379,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #include "programs8.inc"
 #endif
 #include "streams8.inc"
+#ifdef RS_XPDM_GPU
+#include "states8.inc"
+#endif
 #endif
 
 static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *vp, DWORD *error)
@@ -373,6 +395,33 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         DWORD code = data[off], n = word(data + off + 2);
         off += 4;
         const BYTE *p = data + off;
+#ifdef RS_XPDM_GPU
+        if (code == 39) { // D3DHAL_DP2STATESET
+            if (!n || !allow(off, n * 12, length)) return FALSE;
+            for (unsigned i = 0; i < n; ++i, p += 12)
+                if (!block_operation8(f, wide(p), wide(p + 4))) return FALSE;
+            off += n * 12;
+            continue;
+        }
+        if (f->recording) {
+            switch (code) {
+            case SET_VERTEX_SHADER:
+            case SET_PIXEL_SHADER: {
+                if (!n || !allow(off, n * 4, length)) return FALSE;
+                unsigned kind = code == SET_VERTEX_SHADER ? BLOCK_VERTEX : BLOCK_PIXEL;
+                for (unsigned i = 0; i < n; ++i, p += 4)
+                    if (!remember8(f, kind, 0, p, 4)) return FALSE;
+                off += n * 4;
+                continue;
+            }
+            case CONSTANTS_VS:
+            case CONSTANTS_PS:
+            case 8: case 25: case 28: case 32: case 33: case 34: case 35: case 36:
+                break; // The ordinary parsers below also validate recorded state.
+            default: return FALSE; // Never draw, change targets or own resources here.
+            }
+        }
+#endif
         switch (code) {
 #ifdef RS_XPDM_DDI8
 #ifdef RS_XPDM_VS
@@ -406,8 +455,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         case 25:
             if (!allow(off, n * 8, length)) return FALSE;
             for (unsigned i = 0; i < n; ++i, p += 8) {
-                if (code == 8) state8(f, wide(p), wide(p + 4));
-                else if (!stage8(f, p)) return FALSE;
+                if (code == 8 ? !state8(f, wide(p), wide(p + 4)) : !stage8(f, p)) return FALSE;
             }
             off += n * 8;
             break;

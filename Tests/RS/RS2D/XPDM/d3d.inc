@@ -22,6 +22,9 @@ static void clear_context(void)
         free_programs8(owner);
 #ifdef RS_XPDM_PS
         free_pixels8(owner);
+#ifdef RS_XPDM_GPU
+        free_blocks8(owner);
+#endif
 #endif
 #endif
         EngFreeMem(owner);

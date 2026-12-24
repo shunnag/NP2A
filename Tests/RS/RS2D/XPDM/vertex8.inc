@@ -57,38 +57,39 @@ static void vertex_init8(Frame *f)
     for (unsigned i = 0; i < 4; ++i) t->surface.diffuse[i] = 0x3f800000;
 }
 
-static void vertex_state8(Frame *f, DWORD id, DWORD value)
+static BOOL vertex_state8(Frame *f, DWORD id, DWORD value)
 {
     RS8Transform *t = &f->tl;
     switch (id) {
-    case 36: t->fog_start = value; break;
-    case 37: t->fog_end = value; break;
-    case 38: t->density = value; break;
-    case 48: t->range_fog = value; break;
-    case 137: t->lighting = value; break;
-    case 139: t->ambient = value; break;
-    case 140: t->fog_mode = value; break;
-    case 141: t->color_vertex = value; break;
-    case 142: t->local_viewer = value; break;
-    case 143: t->normalize = value; break;
-    case 145: t->diffuse = value; break;
-    case 146: t->specular = value; break;
-    case 147: t->ambient_source = value; break;
-    case 148: t->emissive = value; break;
-    case 151: f->vertex_blend = value; break;
-    case 152: f->clip_mask = value; break;
+    case 36: return scalar_state8(f, &t->fog_start, value);
+    case 37: return scalar_state8(f, &t->fog_end, value);
+    case 38: return scalar_state8(f, &t->density, value);
+    case 48: return scalar_state8(f, &t->range_fog, value);
+    case 137: return scalar_state8(f, &t->lighting, value);
+    case 139: return scalar_state8(f, &t->ambient, value);
+    case 140: return scalar_state8(f, &t->fog_mode, value);
+    case 141: return scalar_state8(f, &t->color_vertex, value);
+    case 142: return scalar_state8(f, &t->local_viewer, value);
+    case 143: return scalar_state8(f, &t->normalize, value);
+    case 145: return scalar_state8(f, &t->diffuse, value);
+    case 146: return scalar_state8(f, &t->specular, value);
+    case 147: return scalar_state8(f, &t->ambient_source, value);
+    case 148: return scalar_state8(f, &t->emissive, value);
+    case 151: return scalar_state8(f, &f->vertex_blend, value);
+    case 152: return scalar_state8(f, &f->clip_mask, value);
 #ifdef RS_XPDM_GPU
-    case 154: f->point.size = value; break;
-    case 155: f->point.minimum = value; break;
-    case 156: f->point.sprite = !!value; break;
-    case 157: f->point.scale = !!value; break;
-    case 158: f->point.a = value; break;
-    case 159: f->point.b = value; break;
-    case 160: f->point.c = value; break;
-    case 166: f->point.maximum = value; break;
-    case 167: f->indexed_blend = !!value; break;
+    case 154: return scalar_state8(f, &f->point.size, value);
+    case 155: return scalar_state8(f, &f->point.minimum, value);
+    case 156: return scalar_state8(f, &f->point.sprite, !!value);
+    case 157: return scalar_state8(f, &f->point.scale, !!value);
+    case 158: return scalar_state8(f, &f->point.a, value);
+    case 159: return scalar_state8(f, &f->point.b, value);
+    case 160: return scalar_state8(f, &f->point.c, value);
+    case 166: return scalar_state8(f, &f->point.maximum, value);
+    case 167: return scalar_state8(f, &f->indexed_blend, !!value);
 #endif
     }
+    return TRUE;
 }
 
 // DP2's DWORD light indices are independent of the number of active
@@ -146,6 +147,34 @@ static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWO
         unsigned bytes = code == 28 ? 16 : code == 35 ? 4 : code == 33 || code == 36 ? 68 : 8;
         if (!allow(*off, bytes, length)) return FALSE;
         unsigned which = wide(p);
+#ifdef RS_XPDM_GPU
+        if (f->recording && code != 36) {
+            switch (code) {
+            case 28:
+                if (!block_field8(f, &t->x, p, 16)) return FALSE;
+                break;
+            case 32:
+                if (!block_field8(f, &t->near_z, p, 8)) return FALSE;
+                break;
+            case 33:
+                if (!block_field8(f, &t->surface, p, bytes)) return FALSE;
+                break;
+            case 34: {
+                DWORD action = wide(p + 4);
+                if (action == 2) {
+                    bytes += sizeof(RS8Light);
+                    if (!allow(*off, bytes, length) ||
+                        !remember8(f, BLOCK_LIGHT, which, p + 8, sizeof(RS8Light))) return FALSE;
+                } else if (action > 1 || !remember8(f, BLOCK_ENABLE, which, &action, 4)) return FALSE;
+                break;
+            }
+            case 35: break;
+            default: return FALSE;
+            }
+            *off += bytes;
+            continue;
+        }
+#endif
         switch (code) {
         case 28:
             t->x = which;
@@ -182,6 +211,13 @@ static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWO
             if (id >= 4 && id <= 6) m = f->extra_world[id - 4];
 #endif
             if (m) {
+#ifdef RS_XPDM_GPU
+                if (f->recording) {
+                    unsigned unit[16];
+                    if (which >> 31) identity8(unit);
+                    if (!block_field8(f, m, which >> 31 ? (const void *)unit : p + 4, 64)) return FALSE;
+                } else
+#endif
                 if (which >> 31) identity8(m);
                 else vertex_copy8(m, p + 4, 64);
             } else if (!(id >= 18 && id < 24) && !(id >= 4 && id <= 6) &&

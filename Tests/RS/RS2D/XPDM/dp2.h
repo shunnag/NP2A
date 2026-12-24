@@ -31,7 +31,7 @@ typedef struct {
 #endif
 #endif
 #ifdef RS_XPDM_GPU
-enum { RS8_TARGETS = 256 };
+enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
 typedef struct { DWORD key, base, pitch, width, height; BOOL depth; } Surface8;
 #endif
 typedef struct {
@@ -91,6 +91,8 @@ typedef struct {
 #ifdef RS_XPDM_GPU
     DWORD surfaces;
     Surface8 surface[RS8_TARGETS];
+    unsigned block_count;
+    struct StateBlock8 *blocks[BLOCK_HANDLES], *recording;
 #endif
     RS8Image images[RS8_HANDLES];
 #endif
