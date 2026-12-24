@@ -6,7 +6,7 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.9 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.10 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -114,6 +114,15 @@ Windows 2000、RS-GPU 0.7.9で画質検査だけを実行し、転送後の表�
 - `late_across_core_frames` は1/60秒を超えた表示区間のうち、途中でコアの呼び出しが切り替わった区間数です。原因を調べる手掛かりで、遅れを特定の処理に帰属させる数字ではありません。
 
 合否やfpsの計算には常にコアの外も含むMacの経過時間を使います。これらの項目のない記録は、値を補わずに従来の項目だけを集計します。
+
+### ページの切り替えとMacへの転送
+
+RS-GPU 0.7.10では、Windows側の [Flip](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_surfcb_flip) と [GetFlipStatus](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_surfcb_getflipstatus) に、Metalで処理中の表示ページの状態を伝えます。ホストとドライバの両方を更新してください。
+
+- [ドライバ](../../Tests/RS/RS2D/XPDM/flip8.h)はRS-GPUのレジスタ `0x54` を32ビットで読みます。表示ページの変更が未完了なら `DDERR_WASSTILLDRAWING` を返します。裏ページへの転送中でも、同じページへの切り替え要求を1件受け付けられます。
+- [ホスト](../../Sources/NP2Core/rs/nd2.c)は実行中のMetal処理を問い合わせます。完了していれば、失敗時の再描画と保留中の転送を済ませてから完了を通知します。RS-GPU以外の画面にはこの手順を使いません。
+- Macで試すときは上の起動例に `NP2A_RS_FLIPS=1` を加えます。テスト用スクリプトでは `--flips` です。通常速度では、PC-98の画面更新1回の間に複数の表示ページが完成しても、切り替わるたびに[Mac側の画面バッファ](../../Sources/NP2Kit/Session/FrameStore.swift)に渡します。Mac側は描画時点の最新の1枚を読みます。切り替え後の書き込みも次の画面更新で反映します。
+- Windows 2000の2 CPUで `--rsdx8-psvb` を実行し、ゲストで442,368サンプル、Macで24,576画素が一致しました。新規3D表示18回、ページ転送23回、デスクトップを含むMetalへのアップロード511回を別々に確認しました。fpsに使うのは新規3D表示の間隔です。
 
 ### どの区間を改善するか
 
