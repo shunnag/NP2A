@@ -93,8 +93,8 @@ static void buffer_ranges(void)
     assert(!commands(&f, direct, sizeof direct, &v, &error) && pushes == 3);
     assert(!draw_bytes8(&v, UINT32_MAX) && draw_bytes8(&v, 0) == v.bytes);
     assert(!vertex_extent8(320, 321, 32) && !vertex_extent8(320, 319, 32));
-    assert(!vertex_extent8(320, 0, 0) && !vertex_extent8(320, 0, 129));
-    assert(vertex_extent8(UINT32_MAX, 4113, 128) == DP2_VERTICES * 128);
+    assert(!vertex_extent8(320, 0, 0) && !vertex_extent8(320, 0, DP2_STRIDE + 1));
+    assert(vertex_extent8(UINT32_MAX, 4113, DP2_STRIDE) == DP2_VERTICES * DP2_STRIDE);
     v.extent = 0; // User-memory and immediate draws cannot expand the pin.
     assert(commands(&f, indexed, sizeof indexed, &v, &error) && f.packet.bytes == v.bytes);
     puts("RS3D VB offsets, counts, subranges and user memory OK");

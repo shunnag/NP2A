@@ -137,7 +137,7 @@ typedef struct {
 } RS8Reader;
 
 static bool rs8_source(const RS8Packet *q, RS8Reader *r, unsigned index,
-                        const uint8_t **out, uint8_t split[128])
+                        const uint8_t **out, uint8_t split[RS8_MAX_STRIDE])
 {
     if (index >= q->bytes / q->stride) return false;
     unsigned addr = q->vertices + q->stride * index, off = addr & (ND2_PAGE - 1);
@@ -150,7 +150,7 @@ static bool rs8_source(const RS8Packet *q, RS8Reader *r, unsigned index,
         }
         src = r->page + off;
     } else {
-        if (q->stride > 128 || !rs8_read(r->d, split, addr, q->stride)) return false;
+        if (q->stride > RS8_MAX_STRIDE || !rs8_read(r->d, split, addr, q->stride)) return false;
         src = split;
     }
     *out = src;
@@ -160,7 +160,7 @@ static bool rs8_source(const RS8Packet *q, RS8Reader *r, unsigned index,
 static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *next,
                               const RS8Layer *third, RS8Reader *r, unsigned index)
 {
-    uint8_t split[128];
+    uint8_t split[RS8_MAX_STRIDE];
     const uint8_t *src;
     if (!rs8_source(q, r, index, &src, split)) return false;
     memcpy(v, src, 16);

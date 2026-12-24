@@ -56,6 +56,15 @@ static void program_draws(void)
     assert(SEND(0x10031, 0, 1, 24) && SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_MODEL);
     assert(!SEND(0x1002d, 7, 16, 0, 0x20000000, 0x40020000, 0x40040009, UINT32_MAX));
     assert(!SEND(0x1002f, 7));
+    // Exercise an input ending at byte 256 and the first invalid DWORD.
+    VertexFunction8 wide = {0};
+    DWORD span[] = {0x20000000, 0x500f0000, 0x500f0000, 0x500f0000,
+                    0x500f0000, 0x50030000, 0x4000000f, UINT32_MAX};
+    assert(vs_declare8(&wide, (const BYTE *)span, sizeof span));
+    assert(wide.code.input[15] == ((252 << 8) | 1));
+    span[5] += 0x10000;
+    wide = (VertexFunction8){0};
+    assert(!vs_declare8(&wide, (const BYTE *)span, sizeof span));
     free_programs8(&f);
     free_programs8(&f);
     assert(!f.active_vs && !find_vertex8(&f, 5, FALSE));

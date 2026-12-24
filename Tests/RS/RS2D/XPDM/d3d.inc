@@ -341,7 +341,7 @@ static DWORD APIENTRY rs_dp2(D3DNTHAL_DRAWPRIMITIVES2DATA *d)
     DWORD supported = D3DNTHALDP2_USERMEMVERTICES | D3DNTHALDP2_SWAPVERTEXBUFFER |
                       D3DNTHALDP2_SWAPCOMMANDBUFFER | D3DNTHALDP2_REQVERTEXBUFSIZE |
                       D3DNTHALDP2_REQCOMMANDBUFSIZE;
-    if (d->dwFlags & ~supported || size > 128 || d->dwVertexLength > DP2_VERTICES ||
+    if (d->dwFlags & ~supported || size > DP2_STRIDE || d->dwVertexLength > DP2_VERTICES ||
         d->dwCommandLength > DP2_COMMAND_BYTES || !d->dwCommandLength)
         return DDHAL_DRIVER_HANDLED;
     Vertices vp = {.stride = size, .type = d->dwVertexType};

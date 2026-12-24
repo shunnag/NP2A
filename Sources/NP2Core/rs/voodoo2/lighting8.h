@@ -104,7 +104,7 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         stride += 4 * dim;
         offsets[i + 1] = stride;
     }
-    if (q->stride != stride || stride > 128) return false;
+    if (q->stride != stride || stride > RS8_MAX_STRIDE) return false;
 
     c->lit = t->lighting && (q->fvf & 16);
     c->normal_needed = c->lit;
@@ -449,7 +449,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             unsigned slot = index & (CACHE - 1);
             RS8Clip *v = cache + slot;
             if (keys[slot] != index + 1) {
-                uint8_t split[128];
+                uint8_t split[RS8_MAX_STRIDE];
                 const uint8_t *src;
                 if (span->source) {
                     src = span->source + index * q->stride;

@@ -87,7 +87,7 @@ static void stream_draws(void)
     assert(!TOKEN(0x1002f, 0x113));
     assert(!TOKEN(0x10038, 5));
     assert(!TOKEN(0x10031, 1, vb, pitch));
-    assert(!TOKEN(0x10031, 0, vb, 129));
+    assert(!TOKEN(0x10031, 0, vb, RS8_MAX_STRIDE + 1));
     assert(!TOKEN(0x10033, ib, 4));
     assert(pushes == before && TOKEN(0x10038, 0));
     assert(TOKEN(0x10035, 4, 0, 0, 1, 1188 - n * 3, n));

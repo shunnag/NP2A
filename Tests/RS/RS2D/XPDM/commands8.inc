@@ -449,7 +449,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             off += 16 + n * 16;
             break;
         case 23: { // TRIANGLEFAN_IMM. Skip edge flags, then DWORD-align vertex data.
-            if (!allow(off, 4, length) || !vp->stride || vp->stride > 128) return FALSE;
+            if (!allow(off, 4, length) || !vp->stride || vp->stride > DP2_STRIDE) return FALSE;
             off += 4;
             off += (0u - address8(data + off)) & 3u;
             DWORD bytes = (n + 2) * vp->stride;

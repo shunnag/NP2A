@@ -4,9 +4,9 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #ifdef RS_XPDM_TL
 #include "transform8.h"
-enum { DP2_COMMAND_BYTES = RS8_MAX_COMMAND, DP2_VERTICES = RS8_MAX_VERTICES };
+enum { DP2_COMMAND_BYTES = RS8_MAX_COMMAND, DP2_VERTICES = RS8_MAX_VERTICES, DP2_STRIDE = RS8_MAX_STRIDE };
 #else
-enum { DP2_COMMAND_BYTES = 65536, DP2_VERTICES = 32768 };
+enum { DP2_COMMAND_BYTES = 65536, DP2_VERTICES = 32768, DP2_STRIDE = 128 };
 #endif
 #ifdef RS_XPDM_DDI8
 typedef struct { DWORD base, size; } Buffer8;
@@ -118,7 +118,7 @@ typedef struct {
 // allocation size. Round the remainder down to whole vertices.
 static DWORD vertex_extent8(DWORD total, DWORD offset, DWORD stride)
 {
-    if (!stride || stride > 128 || offset >= total) return 0;
+    if (!stride || stride > DP2_STRIDE || offset >= total) return 0;
     DWORD n = (total - offset) / stride;
     return (n > DP2_VERTICES ? DP2_VERTICES : n) * stride;
 }

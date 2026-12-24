@@ -4,6 +4,7 @@
 #include <float.h>
 #include "program8.h"
 
+_Static_assert(RS8_MAX_STRIDE <= 256, "vertex input byte offsets");
 struct RS8VS {
     RS8Vec c[RS8_VS_CONSTANTS];
     RS8VSInstruction instruction[RS8_VS_SLOTS];

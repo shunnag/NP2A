@@ -170,7 +170,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
             unsigned index = rs8_vertex_index(q, ix, j, k), slot = index & (CACHE - 1);
             if (index >= q->bytes / q->stride) goto fail;
             if (screen || tags[slot] != index + 1) {
-                uint8_t bytes[128];
+                uint8_t bytes[RS8_MAX_STRIDE];
                 const uint8_t *src;
                 if (!rs8_source(q, &reader, index, &src, bytes)) goto fail;
                 if (screen) {
