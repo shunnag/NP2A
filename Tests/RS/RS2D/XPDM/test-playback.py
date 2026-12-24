@@ -91,7 +91,15 @@ with TemporaryDirectory() as folder:
     # All incompatible inputs must fail before a disk is read or an app is started.
     cmd = [sys.executable, root / "Scripts/test-rs-app-win2000", "--disk", log,
            "--display", "rs-gpu", "--desktop-16-fd", "10000", "--llvm-mingw", folder]
+    dummy = log.with_suffix(".hdi")
+    dummy.touch()
+    base_args = ["--disk", str(dummy), "--display", "rs-gpu", "--flips",
+                 "--gpu-log", str(log.with_suffix(".screen.log"))]
+    assert not app["options"](base_args).presentation_window
+    assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     for extra, key in [
+        (["--presentation-window"], b"requires --flips and --gpu-log"),
+        (["--presentation-window", "--flips"], b"requires --flips and --gpu-log"),
         ([], b"requires --display rs-gpu"),
         (["--mouse", "11499:L+2"], b"at least 1500 frames"),
         (["--mouse", "12500:L+2,11100:@0/0"], b"at least 1500 frames"),

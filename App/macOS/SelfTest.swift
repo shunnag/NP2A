@@ -14,12 +14,12 @@ import QuartzCore
 import SwiftUI
 
 /// Runs the real session, renderer and audio output for a number of frames
-/// without any window or interaction, then writes screen.png (rendered by
+/// without interaction, then writes screen.png (rendered by
 /// the Metal renderer at the default window size and read back) and
 /// report.json into the output directory, and exits: 0 on success, 1 on a
 /// failed check, 2 on bad arguments, 3 on a timeout. While the machine runs,
-/// the renderer presents every display refresh into a CAMetalLayer that is
-/// in no window, the same per-refresh path as the window's view. Audio runs
+/// the renderer presents into a detached CAMetalLayer by default. Only
+/// --presentation-window shows a nonactivating MTKView panel. Audio runs
 /// muted at the mixer; its level is measured in the render callback before
 /// the mute. Afterwards the main window's screen and status bar are laid out
 /// in a window that is never shown, to check the window sizing (the
@@ -46,6 +46,9 @@ enum SelfTest {
           --frames N        frames to run in real time (default 400)
           --playback-only   finish after the playback report and screenshot,
                             skipping the subsequent UI and device checks
+          --presentation-window
+                            show guest playback in a nonactivating Metal panel
+                            (requires --playback-only, hidden by default)
           --fast-until N    simulate the first input after N fast frames
                             (playback only, before any scripted keys)
           --floppy PATH     insert a floppy image (read-only) into drive 1
@@ -108,6 +111,7 @@ enum SelfTest {
         var output: URL
         var frames = 400
         var playbackOnly = false
+        var presentationWindow = false
         var fastUntil: UInt64?
         var floppy: URL?
         var floppyFrame: UInt64?
@@ -245,6 +249,8 @@ enum SelfTest {
                     throw ParseError.message("--core needs pc9821 or pc9801")
                 }
                 options.core = kind
+            case "--presentation-window":
+                options.presentationWindow = true
             case "--playback-only":
                 options.playbackOnly = true
             case "--switch":
@@ -271,6 +277,9 @@ enum SelfTest {
         }
         if options.rsProcessors != nil && options.core != .pc9821 {
             throw ParseError.message("--rs-cpus requires pc9821")
+        }
+        if options.presentationWindow && (!options.playbackOnly || options.coreBench) {
+            throw ParseError.message("--presentation-window requires --playback-only")
         }
         if options.playbackOnly && options.machineTypeSwitch {
             throw ParseError.message("--playback-only cannot run the --switch checks")
@@ -367,6 +376,37 @@ enum SelfTest {
         private var watchdog: Timer?
         private var linkRefreshes = 0
 
+        private var panel: NSPanel?
+        private var view: MTKView?
+        var drawableSize: CGSize { view?.drawableSize ?? layer.drawableSize }
+        var usedWindow: Bool { view != nil }
+
+        /// Use the same MTKView delegate and display cadence as the app.
+        /// Neither keyboard focus nor input is routed to the guest here.
+        func show() -> Bool {
+            guard let screen = NSScreen.main,
+                  NSApp.setActivationPolicy(.accessory) else { return false }
+            let area = screen.visibleFrame.insetBy(dx: 12, dy: 12)
+            let width = floor(min(1024 / max(1, screen.backingScaleFactor),
+                                  area.width, (area.height - 44) * 4 / 3))
+            guard width >= 128 else { return false }
+            let rect = NSRect(x: area.maxX - width, y: area.minY, width: width, height: floor(width * 0.75))
+            let window = NSPanel(contentRect: rect, styleMask: [.titled, .closable, .nonactivatingPanel],
+                                 backing: .buffered, defer: false)
+            window.isRestorable = false
+            window.isReleasedWhenClosed = false
+            window.hidesOnDeactivate = false
+            window.title = "RS-GPU"
+            let surface = MTKView(frame: CGRect(origin: .zero, size: rect.size), device: renderer.device)
+            window.contentView = surface
+            renderer.configure(surface)
+            window.orderFrontRegardless()
+            view = surface
+            panel = window
+            source = "MTKView (\(screen.maximumFramesPerSecond) Hz display)"
+            return true
+        }
+
         init(renderer: MetalScreenRenderer, drawableSize: CGSize) {
             self.renderer = renderer
             super.init()
@@ -403,6 +443,8 @@ enum SelfTest {
         }
 
         func stop() {
+            view?.isPaused = true
+            panel?.orderOut(nil)
             watchdog?.invalidate()
             watchdog = nil
             link?.invalidate()
@@ -735,7 +777,11 @@ enum SelfTest {
         let statusTask = Task { @MainActor in
             await statusSampler.run(session: session, keyboard: keyboard)
         }
-        driver?.start()
+        if options.presentationWindow {
+            if driver?.show() != true { failures.append("Cannot open the Metal presentation window") }
+        } else {
+            driver?.start()
+        }
         // Account for all threads (including audio and presentation) only
         // during active playback. Sample at existing stops, never per frame.
         var processCPU: UInt64 = 0
@@ -953,9 +999,12 @@ enum SelfTest {
                 "filter": info.filter, "aspect": info.aspect,
             ]
             if let driver, let presentation {
-                rendererReport["presentation"] = "CAMetalLayer in no window, one draw request per display refresh"
+                rendererReport["presentationWindow"] = driver.usedWindow
+                rendererReport["presentation"] = driver.usedWindow
+                    ? "MTKView in a nonactivating panel"
+                    : "CAMetalLayer in no window, one draw request per display refresh"
                 rendererReport["refreshSource"] = driver.source
-                rendererReport["drawableSize"] = [driver.layer.drawableSize.width, driver.layer.drawableSize.height]
+                rendererReport["drawableSize"] = [driver.drawableSize.width, driver.drawableSize.height]
                 rendererReport["refreshes"] = presentation.ticks
                 rendererReport["idleRefreshes"] = presentation.idleTicks
                 rendererReport["framesPublished"] = framesPublished
