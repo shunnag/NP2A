@@ -264,15 +264,17 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
         extract(e, b, a, 12, 20, false);
         op2(e, 0x8b001000, ptr, ram, b); // base + (linear >> 12) * 16
         access_reg(e, false, 8, ptr, ptr, write ? 8 : 0);
+        // Check the offset while the user map load is pending.
+        // Preserve the full linear address until the last add.
+        if (width != 1 || write) {
+            extract(e, b, a, 0, 12, false);
+            unsigned end = width == 1 ? 0x457 : 4096 - width;
+            put(e, 0x7100001f | (end << 10) | (b << 5));
+            guard_branch(e, side, width == 1 ? EQ : HI);
+        }
         if (side->guards >= 8) { e->failed = true; return; }
         side->guard[side->guards++] = put(e, 0xb4000000 | ptr); // CBZ Xptr
         op2(e, 0x8b204000, ptr, ptr, a); // ADD Xptr,Xptr,Wa,UXTW
-        if (width != 1 || write) {
-            extract(e, a, a, 0, 12, false);
-            unsigned end = width == 1 ? 0x457 : 4096 - width;
-            put(e, 0x7100001f | (end << 10) | (a << 5));
-            guard_branch(e, side, width == 1 ? EQ : HI);
-        }
         if (write) {
             op2(e, 0xcb000000, r, ptr, pc_base);
             if (width > 1) put(e, 0x91000000 | ((width - 1) << 10) | (r << 5) | r);

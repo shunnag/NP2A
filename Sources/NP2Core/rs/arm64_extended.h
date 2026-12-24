@@ -221,8 +221,9 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
             "subs xzr,x11,x13\n"
             "sbcs wzr,w16,w17\n"
             "csel w20,w12,w14,hs\n"
+            "sub w14,w16,w17\n"
             "csel w12,w16,w17,hs\n"
-            "csel w14,w17,w16,hs\n"
+            "cneg w14,w14,lo\n"
             "csel x16,x11,x13,hs\n"
             "csel x13,x13,x11,hs\n"
             "mov x11,x16\n"
@@ -231,14 +232,13 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
             "cbnz x11,7f\n"
             "bic w20,w20,w21\n" // -0 only for two negative zeros
             "b 7f\n"
-            "3: sub w14,w12,w14\n"
-            "cmp w14,#64\n"
+            "3: cmp w14,#64\n"
             "b.hs 4f\n"
             "lsr x16,x13,x14\n"
-            "neg w17,w14\n"
-            "lsl x15,x13,x17\n"
-            "cmp w14,#0\n"
-            "csel x15,xzr,x15,eq\n"
+            // Rotate the discarded fraction to the top and clear the
+            // aligned high word. At distance zero this also gives zero.
+            "ror x15,x13,x14\n"
+            "eor x15,x15,x16\n"
             // Select +/-B using two's complement across both words.
             // An unsigned carry normalizes only a sum, never a difference.
             "sbfx x17,x21,#15,#1\n"
@@ -247,21 +247,20 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
             "cmp x17,#1\n"
             "adcs x15,x15,xzr\n"
             "adcs x11,x11,x16\n"
-            "cset w14,cs\n"
-            "bic w14,w14,w17\n"
+            // Shift right only for a carry from an addition.
+            "ccmp x17,#0,#0,cs\n"
             "extr x16,x11,x15,#1\n"
             "lsr x17,x11,#1\n"
             "orr x17,x17,#0x8000000000000000\n"
-            "cmp w14,#0\n"
-            "csel x11,x11,x17,eq\n"
-            "csel x15,x15,x16,eq\n"
-            "add w12,w12,w14\n"
+            "csel x11,x17,x11,eq\n"
+            "csel x15,x16,x15,eq\n"
+            "cinc w12,w12,eq\n"
             "cbz x11,5f\n"
             "clz x17,x11\n"
-            "neg w16,w17\n"
-            "lsr x16,x15,x16\n"
-            "cmp w17,#0\n"
-            "csel x16,xzr,x16,eq\n"
+            // Shift by 1 then 63 - clz, allowing a full 64-bit shift.
+            "lsr x16,x15,#1\n"
+            "mvn w14,w17\n"
+            "lsr x16,x16,x14\n"
             "lsl x11,x11,x17\n"
             "orr x11,x11,x16\n"
             "lsl x15,x15,x17\n"
@@ -286,9 +285,8 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
     RS87_EMIT(
         "sub w16,w12,#1\n"
         "cmp x11,#0\n"
-        "csel w16,wzr,w16,eq\n"
         "mov w17,#0x7ffd\n"
-        "cmp w16,w17\n");
+        "ccmp w16,w17,#0,ne\n");
     fp_guard(f, put(e, 0x54000000 | CS));
     RS87_EMIT(
         "cbz x15,1f\n"
