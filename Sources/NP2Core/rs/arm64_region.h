@@ -33,7 +33,7 @@ static bool region_stack(const RSOp *o)
 bool rs_region_node(const RSBlock *b)
 {
     bool flat = b->plan.path >= RS_FLAT;
-    if ((b->mode & ~RS_386) != (flat ? RS_OP32 | RS_AS32 : 0) ||
+    if (b->plan.bank || (b->mode & ~RS_386) != (flat ? RS_OP32 | RS_AS32 : 0) ||
         b->plan.path < RS_REAL || b->plan.path > RS_SUPER_WP ||
         !b->plan.count || b->count > RS_MAX_OPS || b->plan.count > b->count || !b->plan.size ||
         b->tag > UINT32_MAX - b->plan.size) return false;
@@ -530,7 +530,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         Node *node = nodes + j;
         if (!rs_region_node(block) || block->plan.path != g->path ||
             ops + block->plan.count > RS_REGION_OPS) return false;
-        chain_flow(block, &node->flow, g->path);
+        chain_flow(block, &node->flow, g->path, RS_CHAIN_SCALAR);
         if (node->flow.count != block->plan.count) return false;
         writes |= node->flow.writes;
         g->ram |= node->flow.ram;

@@ -61,6 +61,7 @@ static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, b
 }
 #else
 #include "trace.h"
+#include "chain.h"
 #include <sys/mman.h>
 #include <unistd.h>
 static bool afp;
@@ -81,6 +82,43 @@ static RSNative compile(unsigned op, unsigned w, bool scalar, bool alias, bool c
     return run;
 }
 
+// An aligned load that fails its guard must retain exactly the earlier
+// arithmetic, including an old sticky flag from the preceding fragment.
+// Test through the linked-fragment ABI, independently of the trace ABI.
+static void linked(const RSFloat *input, const RSFloat *src, const RSFloat *expected,
+                   unsigned flags, unsigned op, unsigned w, bool scalar, bool alias, uint32_t csr)
+{
+    static RSNative forms[16][2][2][2];
+    RSNative *entry = &forms[op & 15][w == 8][scalar][alias];
+    if (!*entry) {
+        unsigned skip = !scalar && w == 4;
+        uint8_t code[] = {scalar ? (w == 4 ? 0xf3 : 0xf2) : 0x66, 0x0f, op, alias ? 0xc0 : 0xc1,
+                          0x43, 0x0f, 0x28, 0x1e, 0x41}; // INC EBX; MOVAPS XMM3,[ESI]; INC ECX
+        RSBlock b = {.tag = 0x2000};
+        RSCode out;
+        rs_decode_block(&b, code + skip, sizeof code - skip, RS_OP32 | RS_AS32);
+        assert(b.count == 4 && rs_lower_chain_target(&b, &out, RS_USER, RS_CHAIN_AFP));
+        assert(b.plan.bank == 16 && b.plan.floating && b.plan.count == 4);
+        *entry = rs_host_publish(out.words, out.bytes);
+        assert(*entry);
+    }
+    RSChain x = {.pc = 0x2000};
+    x.frame.guest_fpcr = rs_fp_jit_control(csr, false);
+    x.frame.guest_fpsr = 4;
+    x.frame.budget = 512;
+    x.frame.r[RS_SI] = 0x1003; // no valid mapping, alignment guard comes first
+    memcpy(&x.frame.vectors[0], input, 16);
+    memcpy(&x.frame.vectors[1], src, 16);
+    memcpy(&x.frame.vectors[3], input, 16);
+    (*entry)(&x);
+    RSProgress p = rs_unpack(x.frame.iterations);
+    assert(p.count == 2 && p.writer == 2 && x.frame.r[RS_BX] == 1 && !x.frame.r[RS_CX]);
+    assert(rs_fp_status(x.frame.guest_fpsr) == (flags | RSF_OE));
+    assert(!memcmp(&x.frame.vectors[0], expected, 16));
+    assert(!memcmp(&x.frame.vectors[1], src, 16));
+    assert(!memcmp(&x.frame.vectors[3], input, 16));
+}
+
 static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, bool scalar, uint32_t csr)
 {
     uint64_t a, b, c, d;
@@ -90,6 +128,7 @@ static unsigned reference(RSFloat *dst, RSFloat *src, unsigned op, unsigned w, b
     RSFloat x = *dst;
     unsigned f = afp ? rs_fp_arm(dst, src, op, w, scalar, csr)
                      : rs_fp_soft(dst, src, op, w, scalar, csr);
+    if (afp) linked(&x, src, dst, f, op, w, scalar, alias, csr);
     for (unsigned checked = !afp; checked < 2; ++checked) {
         RSNative *run = &forms[checked][op & 15][w == 8][scalar][alias];
         if (!*run) *run = compile(op, w, scalar, alias, checked);

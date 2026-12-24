@@ -681,6 +681,157 @@ static void permissions(void)
 // from the old register values, including the unmodified SP slot. A
 // split page, code alias on the last byte or read-only mapping must not
 // commit any part of a failed instruction, including the clock charge.
+// Simulate a paged user block with forwarding between GPRs, XMM
+// registers and memory. Reuse one translation while changing both TLB
+// permissions, addresses and aliases of the executing code.
+static void chain_vectors(void)
+{
+    uint32_t old = seed;
+    _Alignas(16) uint8_t in[4096], out[4096], wanted[4096];
+    TestTLB map[RS_TLB_COUNT] = {0};
+    RSCode native;
+    for (unsigned aligned = 0; aligned < 2; ++aligned) {
+        uint8_t bytes[] = {
+            0x01,0xc3,                 // ADD EBX,EAX
+            0x0f,0x10,0x0e,            // MOVUPS XMM1,[ESI]
+            0x0f,0x57,0xc8,            // XORPS XMM1,XMM0
+            0x0f,0x50,0xd1,            // MOVMSKPS EDX,XMM1
+            0x0f,0x11,0x0f,            // MOVUPS [EDI],XMM1
+            0x66,0x0f,0x6e,0xda,       // MOVD XMM3,EDX
+            0x66,0x0f,0x7e,0xd8,       // MOVD EAX,XMM3
+            0x0f,0x95,0xc1             // SETNE CL
+        };
+        if (aligned) { bytes[3] = 0x28; bytes[12] = 0x29; }
+        RSBlock b = {.tag = 0x3100};
+        rs_decode_block(&b, bytes, sizeof bytes, RS_OP32 | RS_AS32);
+        assert(b.count == 8);
+        assert(!rs_lower_chain_target(&b, &native, RS_SUPER, RS_CHAIN_AFP));
+        assert(!rs_lower_chain(&b, &native, RS_USER));
+        b.mode |= RS_386;
+        assert(!rs_lower_chain_target(&b, &native, RS_USER, RS_CHAIN_AFP));
+        b.mode &= ~RS_386;
+        assert(rs_lower_chain_target(&b, &native, RS_USER, RS_CHAIN_XMM));
+        assert(b.plan.count == 8 && b.plan.bank == 16 && !rs_region_node(&b));
+        RSNative fn = rs_host_publish(native.words, native.bytes);
+        assert(fn);
+        for (unsigned j = 0; j < 8192; ++j) {
+            unsigned src = (next() % 247) * 16 + 48;
+            unsigned dst = (next() % 247) * 16 + 48;
+            map[4] = (TestTLB){0x4001, 0, in, 0x31f};
+            map[5] = (TestTLB){0x5001, 0, out, 0x31f};
+            RSChain x = {.pc = b.tag, .ram = map, .code = bytes};
+            unsigned end = 8;
+            switch (j % 16) {
+            case 0: map[4].tag = 0; end = 1; break;
+            case 1: map[4].flags &= ~2u; end = 1; break;
+            case 2: map[5].flags &= ~16u; end = 4; break;
+            case 3: map[5].flags &= ~0x200u; end = 4; break;
+            case 4: map[5].tag ^= 0x1000; end = 4; break;
+            case 5: src = 4081 + next() % 15; end = 1; break;
+            case 6: dst = 4081 + next() % 15; end = 4; break;
+            case 7: src += 1 + next()%15; if (aligned) end = 1; break;
+            case 8: dst += 1 + next()%15; if (aligned) end = 4; break;
+            case 9: x.code = out + dst + 15; end = 4; break;
+            case 10: x.code = out + dst + 1 - sizeof bytes; end = 4; break;
+            case 11: x.code = out + dst + 16; break;
+            case 12: x.code = out + dst - sizeof bytes; break;
+            case 13: src = dst = 4080; break;
+            }
+            page_tag(map+4);
+            page_tag(map+5);
+            for (unsigned i = 0; i < 8; ++i) x.frame.r[i] = next();
+            if (j & 16) x.frame.r[RS_BX] = -x.frame.r[RS_AX];
+            x.frame.r[RS_SI] = 0x4000 + src;
+            x.frame.r[RS_DI] = 0x5000 + dst;
+            x.frame.budget = 5000;
+            for (unsigned i = 0; i < sizeof x.frame.vectors; ++i)
+                ((uint8_t *)x.frame.vectors)[i] = next();
+            for (unsigned i = 0; i < 16 && src+i < 4096; ++i) in[src+i] = next();
+            memset(out, 0x5a, sizeof out);
+            memcpy(wanted, out, sizeof out);
+            RSFrame ref = x.frame;
+            ref.r[RS_BX] += ref.r[RS_AX];
+            if (end > 1) {
+                uint8_t *r = (uint8_t *)&ref.vectors[1];
+                uint8_t *z = (uint8_t *)&ref.vectors[0];
+                for (unsigned i = 0; i < 16; ++i) r[i] = z[i] ^ in[src+i];
+                unsigned bits = (r[3] >> 7) | ((r[7] >> 7) << 1) |
+                                ((r[11] >> 7) << 2) | ((r[15] >> 7) << 3);
+                ref.r[RS_DX] = bits;
+                if (end > 4) {
+                    memcpy(wanted + dst, r, 16);
+                    memset(&ref.vectors[3], 0, 16);
+                    memcpy(&ref.vectors[3], &bits, 4);
+                    ref.r[RS_AX] = bits;
+                    ref.r[RS_CX] = (ref.r[RS_CX] & ~255u) | !!ref.r[RS_BX];
+                }
+            }
+            unsigned used = 0, size = 0;
+            for (unsigned i = 0; i < end; ++i) {
+                used += b.op[i].cycles;
+                size += b.op[i].len;
+            }
+            fn(&x);
+            RSProgress p = rs_unpack(x.frame.iterations);
+            assert(p.count == end && p.size == size && p.writer == 1);
+            assert(x.frame.budget == 5000 - (int)used);
+            assert(!memcmp(x.frame.r, ref.r, sizeof ref.r));
+            assert(!memcmp(x.frame.vectors, ref.vectors, sizeof ref.vectors));
+            assert(!memcmp(out, wanted, sizeof out));
+        }
+    }
+    seed = old;
+    puts("chain: 16384 GPR/XMM transfers, page/alignment/alias exits and flags OK");
+}
+
+// An exit before the divide must preserve the guest's sticky flags.
+// An exit on the following store must keep the divide's result, even
+// though no output reaches RAM. In both cases restore the host FP state.
+static void chain_fp_exit(void)
+{
+    const uint8_t code[] = {
+        0x0f,0x28,0xd0,    // MOVAPS XMM2,XMM0
+        0x0f,0x5e,0x16,    // DIVPS XMM2,[ESI]
+        0x0f,0x11,0x17,    // MOVUPS [EDI],XMM2
+        0x0f,0x28,0xea     // MOVAPS XMM5,XMM2
+    };
+    RSBlock b = {.tag = 0x3100};
+    RSCode native;
+    rs_decode_block(&b, code, sizeof code, RS_OP32 | RS_AS32);
+    assert(!rs_lower_chain_target(&b, &native, RS_USER, RS_CHAIN_XMM));
+    assert(rs_lower_chain_target(&b, &native, RS_USER, RS_CHAIN_AFP));
+    assert(b.plan.count == 4 && b.plan.bank == 16 && b.plan.floating);
+    RSNative fn = rs_host_publish(native.words, native.bytes);
+    assert(fn);
+    TestTLB map[RS_TLB_COUNT] = {0};
+    _Alignas(16) uint8_t page[4096] = {0};
+    map[4] = (TestTLB){0x4001, 0, page, 0x31f};
+    page_tag(map + 4);
+    const uint32_t in[] = {0x3f800000, 0xbf800000, 0x40000000, 0x40400000};
+    const uint32_t by[] = {0, 0, 0x40000000, 0x3f000000};
+    const uint32_t result[] = {0x7f800000, 0xff800000, 0x3f800000, 0x40c00000};
+    const uint8_t zeroes[16] = {0};
+    memcpy(page, by, sizeof by);
+    for (unsigned i = 0; i < 3; ++i) {
+        RSChain x = {.pc = b.tag, .ram = map, .code = code};
+        x.frame.r[RS_SI] = 0x4000 + (i == 0);
+        x.frame.r[RS_DI] = i == 1 ? 0x4ff1 : 0x4023;
+        x.frame.budget = 1000;
+        memcpy(x.frame.vectors, in, sizeof in);
+        x.frame.guest_fpsr = 16; // prior inexact
+        uint64_t save0, save1, now0, now1;
+        __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(save0), "=r"(save1));
+        fn(&x);
+        __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(now0), "=r"(now1));
+        assert(save0 == now0 && save1 == now1);
+        assert(rs_unpack(x.frame.iterations).count == (i == 2 ? 4 : i+1));
+        assert(rs_fp_status(x.frame.guest_fpsr) == (RSF_PE | (i ? RSF_ZE : 0)));
+        assert(!memcmp(&x.frame.vectors[2], i ? result : in, 16));
+        assert(!memcmp(&x.frame.vectors[5], i == 2 ? (const void *)result : zeroes, 16));
+        assert(!memcmp(page+35, i == 2 ? (const void *)result : zeroes, 16));
+    }
+}
+
 static void register_frames(void)
 {
     uint32_t saved_seed = seed;
@@ -1612,6 +1763,8 @@ int main(int argc, char **argv)
     alu_destinations();
     bios_hooks();
     permissions();
+    chain_vectors();
+    chain_fp_exit();
     control_transfers();
     virtual_dos();
     register_calls();

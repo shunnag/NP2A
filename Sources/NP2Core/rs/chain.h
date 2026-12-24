@@ -90,6 +90,13 @@ static inline RSProgress rs_unpack(uint32_t tag)
                         tag >> 17 & 63, tag >> 23 & 3, (tag >> 25 & 1) != 0, (tag >> 26 & 1) != 0};
 }
 RSPath rs_path(void);
-bool rs_lower_chain(RSBlock *, RSCode *, RSPath);
+// The scalar region compiler has no vector bank. A user-mode chain
+// may additionally use bitwise XMM instructions and, with AFP, math.
+typedef enum { RS_CHAIN_SCALAR, RS_CHAIN_XMM, RS_CHAIN_AFP } RSChainLevel;
+bool rs_lower_chain_target(RSBlock *, RSCode *, RSPath, RSChainLevel);
+static inline bool rs_lower_chain(RSBlock *b, RSCode *out, RSPath path)
+{
+    return rs_lower_chain_target(b, out, path, RS_CHAIN_SCALAR);
+}
 bool rs_chain_execute(RSBlock *, uint32_t pc, const uint8_t *code);
 #endif

@@ -260,19 +260,26 @@ static __attribute__((noinline)) bool compile(RSBlock *b)
 {
     RSCode code;
     RSPath path = rs_path();
+    RSChainLevel level = path != RS_USER || !rs_modern() ? RS_CHAIN_SCALAR :
+                         rs_runtime.afp ? RS_CHAIN_AFP : RS_CHAIN_XMM;
     if (!rs_lower_target(b, &code, b->plan.video, rs_runtime.afp && rs_modern(), false) ||
         (b->plan.count < 4 && !b->plan.loop)) {
-        if (!rs_lower_chain(b, &code, path)) return false;
+        if (!rs_lower_chain_target(b, &code, path, level)) return false;
     } else if (path && !b->plan.loop && !b->plan.conditional && !b->plan.video &&
-               !b->plan.bank && (path >= RS_FLAT ||
+               (!b->plan.bank || level != RS_CHAIN_SCALAR) &&
+               (path >= RS_FLAT ||
                (b->plan.nmem && b->op[b->plan.count - 1].kind >= RS_JMP))) {
-        // A short fragment leading out of a subroutine is likely to
-        // run between other linked fragments. Keep the same ABI.
+        // Keep short subroutines linkable. A SIMD trace is often part
+        // of a longer caller too, but never shorten it just to link it.
+        // The alternative emitter sets plan on success, so keep a copy
+        // in case the original trace covers more instructions.
         RSCode alternative;
-        if (rs_lower_chain(b, &alternative, path)) {
+        RSPlan trace = b->plan;
+        if (rs_lower_chain_target(b, &alternative, path, level) &&
+            (!trace.bank || b->plan.count >= trace.count)) {
             code.bytes = alternative.bytes;
             memcpy(code.words, alternative.words, code.bytes);
-        }
+        } else b->plan = trace;
     }
     RSPlan *p = &b->plan;
     if (p->path && (!rs_runtime.group || !rs_region_node(b)))

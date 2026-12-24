@@ -20,12 +20,23 @@ static bool replaces_flags(const RSOp *next)
            (next->kind <= RS_TEST || next->kind == RS_NEG);
 }
 
-static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path, const RSOp *next)
+static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path, const RSOp *next,
+                            RSChainLevel level)
 {
     unsigned k = o->kind;
     bool flat = path >= RS_FLAT;
     if (rs_locked(o)) return false;
     if (flat && rs_memory(o) && o->seg != RS_SS && o->seg != RS_DS) return false;
+    if (path == RS_USER && level >= RS_CHAIN_XMM && k == RS_PACK) {
+        // No MMX aliases, extra CPUID bits or masked moves.
+        unsigned cc = o->cc;
+        return (o->width == 16 && cc >= RSV_MOVE && cc <= RSV_LSLI && cc != RSV_ALIGNR) ||
+               cc == RSV_ALIGNED || cc == RSV_UNALIGNED || cc == RSV_LOW64 || cc == RSV_HIGH64 ||
+               (cc >= RSV_ANDPS && cc <= RSV_XORPS) || (level == RS_CHAIN_AFP && rs_fp_arithmetic(cc));
+    }
+    if (path == RS_USER && level >= RS_CHAIN_XMM && k == RS_XMM_DIRECT && o->dst < 8 && o->src < 8)
+        return o->cc == RSV_MOVMSK || (o->cc == RSV_BYTE_MASK && o->width == 16) ||
+               ((o->cc == RSV_LOAD32 || o->cc == RSV_STORE32) && o->extra);
     if (k < RS_IMUL) {
         if (k == RS_CMOV || k == RS_SET) return o->cc >= 2 && o->cc <= 7;
         return true;
@@ -65,6 +76,7 @@ typedef struct {
     unsigned count, reads, writes, incoming;
     uint8_t ram;
     bool alias, requires_if;
+    RSPlan simd;
     bool save[RS_MAX_OPS];
     uint8_t need[RS_MAX_OPS];
 } ChainFlow;
@@ -72,13 +84,13 @@ typedef struct {
 // A side exit consumes the last flag writer *before* the faulting
 // instruction. Save actual operands only for writers that can reach an
 // exit, and forward carry/zero only if a later instruction needs them.
-static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
+static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSChainLevel level)
 {
     RSProgress pos = {0};
     for (unsigned i = 0; i < block->count; ++i) {
         const RSOp *o = block->op + i;
         unsigned k = o->kind;
-        if (!chain_supported(o, &pos, path, i + 1 < block->count ? o + 1 : NULL)) break;
+        if (!chain_supported(o, &pos, path, i + 1 < block->count ? o + 1 : NULL, level)) break;
         // These forms require a live privilege guard before entry.
         if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS)))
             flow->requires_if = true;
@@ -113,6 +125,29 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path)
             if (rs_memory(o)) flow->ram |= rs_access(o->seg, rs_stores(o));
             if (pos.writer) flow->save[pos.writer - 1] = true;
             if (rs_stores(o) || push || call) flow->alias = true;
+        }
+        if (k == RS_PACK || k == RS_XMM_DIRECT) {
+            RSPlan *v = &flow->simd;
+            v->bank = 16;
+            v->xmm = true;
+            flow->reads |= rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
+            if (k == RS_PACK || o->cc == RSV_LOAD32) {
+                // Side exits save the whole output set, including destinations
+                // after the faulting guard. Always load their old values first.
+                if (o->dst < 8) {
+                    v->vector_inputs |= 1u << o->dst;
+                    v->vector_outputs |= 1u << o->dst;
+                }
+                if (k == RS_PACK) {
+                    if (o->src < 8) v->vector_inputs |= 1u << o->src;
+                    v->saturates |= rs_saturating(o->cc);
+                    v->floating |= rs_fp_arithmetic(o->cc);
+                } else flow->reads |= 1u << o->src;
+            } else {
+                v->vector_inputs |= 1u << o->src;
+                flow->writes |= 1u << o->dst;
+            }
+            continue;
         }
         if (stack) flow->writes |= 1u << RS_SP;
         unsigned src = rs_reg_mask(o->src, rs_src_width(o));
@@ -519,10 +554,16 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
         unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
         if (k == RS_LFAR) w += 2;
         address(e, o);
+        if (k == RS_PACK && rs_xmm_aligned(o)) {
+            put(e, 0x72000c1f | (a << 5)); // TST Wa,#15
+            guard_branch(e, side, NE);
+        }
         low_pointer(e, block, side, o->seg, w, rs_stores(o),
                     k == RS_MOV && (o->disp & 4095) == 0x20);
     }
-    if (k == RS_SSEG) {
+    if (k == RS_PACK) vector_op(e, o, ptr);
+    else if (k == RS_XMM_DIRECT) vector_gpr(e, o);
+    else if (k == RS_SSEG) {
         access_reg(e, false, 2, b, frame, CHAIN_SLOT(selector) + 2 * o->extra);
         if (o->dst == RS_MEM) access_reg(e, true, 2, b, ptr, 0);
         else write_reg(e, o->dst, o->width, b);
@@ -541,19 +582,20 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
     }
 }
 
-bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
+bool rs_lower_chain_target(RSBlock *block, RSCode *out, RSPath path, RSChainLevel level)
 {
     if (!path || (block->mode & ~RS_386) != (path >= RS_FLAT ? RS_OP32 | RS_AS32 : 0)) return false;
     Emit storage = { .words = out->words, .path = path };
     Emit *e = &storage;
     SideExit side[RS_MAX_OPS];
     ChainFlow flow = {0};
-    chain_flow(block, &flow, path);
+    chain_flow(block, &flow, path, block->mode & RS_386 ? RS_CHAIN_SCALAR : level);
     if (!flow.count || (flow.count < 3 && block->op[flow.count - 1].kind < RS_CALL)) return false;
     for (unsigned i = 0; i < 8; i += 2)
         if (flow.reads & (3u << i)) pair(e, false, 4*i, i+1, i+2);
     pair(e, false, SLOT(budget), budget, carry);
     if (flow.incoming & NEED_Z) access_reg(e, false, 4, zero, frame, SLOT(zero_value));
+    if (flow.simd.bank) vector_bank(e, &flow.simd, false);
     bool guard_ram = (flow.ram & ~RS_PRIVILEGED) != 0;
     if (guard_ram) {
         preserve(e, true);
@@ -584,6 +626,7 @@ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
     pair(e, true, SLOT(budget), budget, carry);
     if (pos.writer) pair(e, true, SLOT(lhs), lhs, rhs);
     pair(e, true, SLOT(taken), a, iterations);
+    if (flow.simd.bank) vector_bank(e, &flow.simd, true);
     if (guard_ram) preserve(e, false);
     put(e, 0xd65f03c0);
     for (unsigned i = 0; i < pos.count; ++i) {
@@ -595,7 +638,8 @@ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
         bind(e, jump, done);
     }
     if (e->failed) return false;
-    block->plan = (RSPlan){.path = path, .chain_ram = flow.ram, .count = pos.count, .size = pos.size,
+    block->plan = (RSPlan){.bank = flow.simd.bank, .xmm = flow.simd.xmm, .floating = flow.simd.floating,
+                           .path = path, .chain_ram = flow.ram, .count = pos.count, .size = pos.size,
                            .minimum = clocks + extra - last->cycles + 1, .requires_if = flow.requires_if};
     out->bytes = 4 * e->n;
     return true;
