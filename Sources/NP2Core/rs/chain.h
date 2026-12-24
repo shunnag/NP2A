@@ -76,7 +76,10 @@ typedef struct {
     const RSBlock *issue; // decoded x87 operands, valid only inside this chain
     // Private spill space for checked arithmetic. A failed leaf may
     // touch only these slots and the ordinary callee-save area.
-    uint64_t fp[9];
+    union {
+        uint64_t fp[9];
+        _Alignas(16) uint64_t extended_fp[9][2];
+    };
     uintptr_t fp_store[8];
     uint32_t fp_address, fp_status, fp_last;
 } RSChain;

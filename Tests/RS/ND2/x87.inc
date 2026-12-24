@@ -32,6 +32,71 @@ static uint64_t x87_operand(void)
 }
 
 
+// Verify extended range and exact midpoint carries without any trailing
+// narrowing store which could otherwise hide a missing fast path.
+static int extended_edges(void)
+{
+    enum { id = 32772 };
+    const uint64_t one = UINT64_C(1) << 63, a = one | (one >> 1);
+    const uint64_t c = one | (one >> 3);
+    struct Edge { uint8_t op; unsigned x, y, exponent; uint64_t u, v, result; bool rounded, fast; };
+    const struct Edge edges[] = {
+        {0xc9, 0x3fff,0x3fff,0x3fff, a,one+1,a+2, true,true},
+        {0xc9, 0x3fff,0x3fff,0x3fff, a,one+3,a+4, true,true},
+        {0xc9, 0x3fff,0x3fff,0x4000, a,a+2,c+2, true,true},
+        {0xc9, 0x3fff,0x3fff,0x4000, a,a+6,c+4, true,true},
+        {0xc9, 0xbffe,0x0002,0x8001, one,one,one, false,true},
+        {0xc9, 0x7ffd,0xbfff,0xfffd, one,one,one, false,true},
+        {0xc1, 0x3fff,0x3ffe,0x4000, a-1,one+1,one, true,true},
+        {0xc1, 0x7ffd,0x7ffc,0x7ffe, a-1,one+1,one, true,true},
+        {0xc1, 0x8001,0x8001,0x8002, one,one,one, false,true},
+        {0xe1, 0x3fff,0x3fbe,0x3ffe, one,a,UINT64_MAX, true,false},
+        {0xe1, 0x3fff,0x3fbd,0x3fff, one,UINT64_MAX,one, true,true},
+        {0xe1, 0x7ffd,0x0001,0x7ffd, one,one,one, true,true},
+        {0xe1, 0x3fff,0x3fff,0, a,a,0, false,true},
+        {0xc1, 0x8000,0x8000,0x8000, 0,0,0, false,true},
+    };
+    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    const FPU_STAT_S saved = FPU_STAT;
+    const __typeof__(FPU_REGS) regs = FPU_REGS;
+    unsigned previous = softfloat_exceptionFlags;
+    for (unsigned i = 0; i < sizeof edges / sizeof edges[0]; ++i) {
+        const struct Edge *t = edges + i;
+        uint8_t bytes[] = {0xd8,t->op,0xd9,0xc9,0xd9,0xc9};
+        RSBlock b = {0};
+        FPU_CTRLWORD = 0x037f;
+        FPU_STATUSWORD = 0;
+        FPU_STAT_TOP = i & 7;
+        for (unsigned j = 0; j < 2; ++j) {
+            unsigned slot = (i+j) & 7;
+            FPU_STAT.tag[slot] = TAG_Valid;
+            FPU_STAT.reg[slot].d = np2a_f80_words(j ? t->v : t->u, j ? t->y : t->x);
+        }
+        softfloat_exceptionFlags = 0;
+        rs_x87_select();
+        rs_decode_block(&b, bytes, sizeof bytes, RS_OP32 | RS_AS32);
+        XCHECK(rs_x87_compile(&b) && b.plan.stack.run);
+        RSChain x = {.issue=&b, .pc=0x418201, .code=bytes, .ram=cpu_rs_data_tlb()};
+        x.frame.budget = b.plan.stack.clocks - b.op[2].cycles + 1;
+        bool fast = stack_run(&x, &b);
+        XCHECK(fast == t->fast);
+        if (!fast) b.plan.native(&x);
+        sw_extFloat80_t out = FPU_STAT.reg[i & 7].d;
+        if (out.signExp != t->exponent || out.signif != t->result)
+            fprintf(stderr, "Extended case %u: %04x %016llx\n", i, out.signExp,
+                    (unsigned long long)out.signif);
+        XCHECK(out.signExp == t->exponent && out.signif == t->result);
+        XCHECK(!!(FPU_STATUSWORD & FP_PE_FLAG) == t->rounded);
+        XCHECK(softfloat_exceptionFlags == (t->rounded ? softfloat_flag_inexact : 0));
+        XCHECK(x.frame.budget == 1 - b.op[2].cycles && FPU_STAT_TOP == (i & 7));
+    }
+    FPU_STAT = saved;
+    FPU_REGS = regs;
+    softfloat_exceptionFlags = previous;
+    rs_x87_select();
+    return 1;
+}
+
 // Compare the linked interpreter and native execution on the same CPU,
 // including popped slots, operand scratch, and the exact failure edge.
 static int x87_stack_check(uint32_t linear, unsigned physical)
@@ -47,11 +112,23 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         {13, {0xd9,0xc0, 0xd8,0xc9, 0xd9,0x5f,4, 0xd9,0xe0, 0xd8,0x36, 0xdd,0xda}},
         {6, {0xd9,0xc9, 0xd9,0xc9, 0xd9,0xc9}},
         {6, {0xd9,0xe8, 0xd9,0xe8, 0xde,0xc1}},
-        {10, {0xd9,0x06, 0xd8,0x4e,4, 0xd8,0x76,4, 0xd9,0x1f}}
+        {10, {0xd9,0x06, 0xd8,0x4e,4, 0xd8,0x76,4, 0xd9,0x1f}},
+        // Full significands, precision boundaries, and stores on
+        // either side of the operation which resets the working flags.
+        {7, {0xd8,0xc1, 0xd9,0x17, 0xdd,0x57,8}},
+        {7, {0xd8,0xe1, 0xdd,0x17, 0xd9,0x57,8}},
+        {7, {0xd8,0xe9, 0xd9,0x17, 0xdd,0x57,8}},
+        {7, {0xd8,0xc9, 0xdd,0x17, 0xd9,0x57,8}},
+        {7, {0xdd,0x17, 0xde,0xc1, 0xd9,0x57,8}},
+        {7, {0xd9,0x17, 0xde,0xc9, 0xdd,0x57,8}},
+        {7, {0xdd,0x06, 0xdc,0x4e,8, 0xde,0xe9}},
+        {8, {0xdd,0x06, 0xdc,0x46,8, 0xdc,0x66,16}},
+        {8, {0xd8,0xc1, 0xd8,0xca, 0xd8,0xe1, 0xdd,0x1f}}
     };
     extern const void * MEMCALL cpu_rs_data_tlb(void);
     if (!rs_host_can_compile()) return 1;
-    unsigned ran = 0, declined = 0;
+    XCHECK(extended_edges());
+    unsigned ran = 0, declined = 0, wide = 0, restarts = 0;
     memp_write32(0x61010, physical | 7);
     tlb_flush_all();
     for (unsigned j = 0; j < 2; ++j) {
@@ -59,9 +136,11 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         laddr2paddr(linear + j*8192, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
     }
     for (unsigned kind = 0; kind < sizeof patterns / sizeof patterns[0]; ++kind)
-    for (unsigned mode = 0; mode < 2; ++mode) {
+    for (unsigned mode = 0; mode < 3; ++mode) {
         if (kind == 4 && !mode) continue;
-        unsigned cw = mode ? 0x027f : 0x007f;
+        if (kind >= 9 && mode != 2) continue;
+        if (mode == 2 && (kind == 4 || kind == 5 || kind == 8)) continue;
+        unsigned cw = mode == 2 ? 0x037f : mode ? 0x027f : 0x007f;
         FPU_CTRLWORD = cw;
         RSBlock b = {0};
         rs_decode_block(&b, patterns[kind].code, patterns[kind].size, RS_OP32 | RS_AS32);
@@ -78,6 +157,28 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                 unsigned k = (FPU_STAT_TOP + j) & 7;
                 FPU_STAT.tag[k] = TAG_Valid;
                 FPU_STAT.reg[k].d = np2a_f80_from_f32(0x3f000000 | (x87_sample() & 0x807fffff));
+                if (mode != 2) continue;
+                uint64_t one = UINT64_C(1) << 63;
+                uint64_t sig = one | ((uint64_t)x87_sample() << 32) | x87_sample();
+                unsigned exp = 0x3fff, sign = (x87_sample() & 1) << 15;
+                switch ((i >> 5) & 15) {
+                case 0: case 1: exp -= j ? i & 1 : 0; break;
+                case 2: sig = j ? one : UINT64_MAX; break;
+                case 3: sig = j ? UINT64_MAX : one; exp -= j ? 1 : 0; break;
+                case 4: sig = one; break;
+                case 5: if (!j) sig = exp = 0; break;
+                case 6: sig = exp = 0; break;
+                case 7: case 8: {
+                    unsigned shift = (i >> 5) & 1 ? 39 : 10;
+                    sig = one + ((uint64_t)(i & 1 ? 3 : 1) << shift);
+                    if (j) sig = exp = 0;
+                    break;
+                }
+                case 9: exp = (i & 1) ? 1 : 0x7ffe; break;
+                case 10: exp -= j ? 63 + (i & 1) : 0; break;
+                default: exp += (x87_sample() % 85) - 42; break;
+                }
+                FPU_STAT.reg[k].d = np2a_f80_words(sig, (uint16_t)(exp | sign));
             }
             if ((i & 31) == 9) FPU_STAT.tag[(FPU_STAT_TOP + 7) & 7] = TAG_Valid;
             uint8_t *base = mem + physical;
@@ -85,6 +186,13 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                 uint32_t word = x87_sample();
                 if (!(i & 1)) word = 0x3f000000 | (word & 0x807fffff);
                 memcpy(base + j*4, &word, 4);
+            }
+            if (mode == 2 && !(i & 1)) {
+                for (unsigned j = 0; j < 4; ++j) {
+                    uint64_t x = ((uint64_t)x87_sample() << 32) | x87_sample();
+                    x = (x & UINT64_C(0x800fffffffffffff)) | UINT64_C(0x3fe0000000000000);
+                    memcpy(base + j*8, &x, 8);
+                }
             }
             if ((i & 31) == 5) rs_write(base, 4, 0x7fc00002);
             if ((i & 31) == 7) rs_write(base, 4, 0x80000000);
@@ -139,8 +247,11 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             if (!fast) {
                 XCHECK(!memcmp(before, base, sizeof before) &&
                        !memcmp(x.frame.r, initial.frame.r, sizeof x.frame.r));
-                XCHECK(!memcmp(FPU_STAT.tag, original.tag, sizeof original.tag) &&
-                       FPU_STAT.top == original.top);
+                XCHECK(!memcmp(&FPU_STAT, &original, sizeof original) &&
+                       !memcmp(&FPU_REGS, &initial_regs, sizeof initial_regs));
+                XCHECK(softfloat_exceptionFlags == prior);
+                XCHECK(x.frame.budget == initial.frame.budget &&
+                       x.frame.iterations == initial.frame.iterations);
                 b.plan.native(&x);
                 ++declined;
             } else ++hits;
@@ -155,8 +266,10 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         }
         XCHECK(hits > N / 8);
         ran += hits;
+        if (mode == 2) { wide += hits; restarts += N - hits; }
     }
-    XCHECK(declined && ran);
+    XCHECK(declined && ran && wide && restarts);
+    printf("RS x87 PC64: %u exact runs, %u restarts, extended edge cases OK\n", wide, restarts);
     printf("RS x87 ARM stack: %u exact runs, %u guarded restarts\n", ran, declined);
     return 1;
 }

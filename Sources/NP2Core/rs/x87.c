@@ -446,7 +446,7 @@ unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const u
 static inline unsigned stack_precision(void)
 {
     unsigned cw = FPU_CTRLWORD & 0x0f3fu;
-    return cw == 0x003f ? 24 : cw == 0x023f ? 53 : 0;
+    return cw == 0x003f ? 24 : cw == 0x023f ? 53 : cw == 0x033f ? 64 : 0;
 }
 
 static inline bool stack_input(sw_extFloat80_t v, unsigned precision, uint64_t *bits)
@@ -470,7 +470,10 @@ static inline bool stack_input(sw_extFloat80_t v, unsigned precision, uint64_t *
 static bool stack_run(RSChain *x, const RSBlock *b)
 {
     const RSX87Plan *p = &b->plan.stack;
-    if (x->frame.budget < p->clocks || !x->ram || !x->code || (x->blocked & p->access) ||
+    // Only the final instruction can leave the budget non-positive.
+    // Every admitted instruction has a strictly positive cost.
+    int minimum = p->clocks - b->op[b->plan.count-1].cycles + 1;
+    if (x->frame.budget < minimum || !x->ram || !x->code || (x->blocked & p->access) ||
         p->precision != stack_precision() || !ready(b->op) || !CPU_STAT_PM ||
         !CPU_STAT_PAGING || CPU_STAT_CPL != 3 || CPU_STAT_VM86 || CPU_STAT_BP ||
         CPU_STAT_BP_EVENT || CPU_TRAP) return false;
@@ -479,8 +482,13 @@ static bool stack_run(RSChain *x, const RSBlock *b)
         if (FPU_STAT.tag[(top + __builtin_ctz(mask)) & 7] != TAG_Empty) return false;
     for (unsigned mask = p->required; mask; mask &= mask - 1) {
         unsigned slot = __builtin_ctz(mask), k = (top + slot) & 7;
-        if (FPU_STAT.tag[k] != TAG_Valid ||
-            !stack_input(FPU_STAT.reg[k].d, p->precision, x->fp + slot)) return false;
+        if (FPU_STAT.tag[k] != TAG_Valid) return false;
+        sw_extFloat80_t v = FPU_STAT.reg[k].d;
+        if (p->precision == 64) {
+            if (!np2a_f80_normal(v) && ((v.signExp & 0x7fff) || v.signif)) return false;
+            x->extended_fp[slot][0] = v.signif;
+            x->extended_fp[slot][1] = v.signExp;
+        } else if (!stack_input(v, p->precision, x->fp + slot)) return false;
     }
     x->fp_status = UINT32_MAX;
     p->run(x);
@@ -489,8 +497,10 @@ static bool stack_run(RSChain *x, const RSBlock *b)
     // the ninth memory operand are observable when saving this CPU.
     for (unsigned mask = p->written; mask; mask &= mask - 1) {
         unsigned slot = __builtin_ctz(mask), k = slot == 8 ? 8 : (top + slot) & 7;
-        FPU_STAT.reg[k].d = p->precision == 53 ? np2a_f80_from_f64(x->fp[slot]) :
-                                                np2a_f80_from_f32((uint32_t)x->fp[slot]);
+        if (p->precision == 64)
+            FPU_STAT.reg[k].d = np2a_f80_words(x->extended_fp[slot][0], (uint16_t)x->extended_fp[slot][1]);
+        else FPU_STAT.reg[k].d = p->precision == 53 ? np2a_f80_from_f64(x->fp[slot]) :
+                                                     np2a_f80_from_f32((uint32_t)x->fp[slot]);
     }
     for (unsigned mask = p->required | p->empty; mask; mask &= mask - 1) {
         unsigned slot = __builtin_ctz(mask);
