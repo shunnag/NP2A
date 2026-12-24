@@ -463,7 +463,7 @@ static void full_bins(uint32_t *bins, bool fine)
 
 // Interleaved subpixel rectangles and changing textures. Overlap each
 // layer to make reordering, losing a tile edge or an extra draw visible.
-enum { MIXED, SUBPIXEL, FINE, DENSE, LARGE };
+enum { MIXED, SUBPIXEL, FINE, DENSE, LARGE, FORMATS };
 static void geometry_test(unsigned cards, unsigned extra, bool replay, bool blocks, unsigned mode)
 {
     bool integrated = !cards;
@@ -502,7 +502,7 @@ static void geometry_test(unsigned cards, unsigned extra, bool replay, bool bloc
     if (dual) {
         // Give stage one a different format, pitch, mip layout and
         // lifetime. Never assume that both texture snapshots can share.
-        texture(&ref.next.image, ram + 524288, blocks ? RS8_DXT5 : RS8_1555, RS8_LODS);
+        texture(&ref.next.image, ram + 524288, mode == FORMATS ? RS8_8888 : blocks ? RS8_DXT5 : RS8_1555, RS8_LODS);
         for (unsigned i = 0; i < RS8_LODS; ++i) ref.next.image.offset[i] += 524288;
     }
     if (triple) {
@@ -548,7 +548,13 @@ static void geometry_test(unsigned cards, unsigned extra, bool replay, bool bloc
                 if (triple) a[5].u2 = -190000.75f;
             }
         }
-        if (blocks) texture(&q.image, ram, RS8_DXT1 + j % 5, RS8_LODS);
+        if (mode == FORMATS && j % 4) {
+            // Switch between ARGB, tint and DXT1 (+ ARGB) on the same
+            // projected pass. Include unsupported DXT flavours as well.
+            texture(&q.image, ram, j % 4 == 3 ? RS8_DXT1 : RS8_8888, RS8_LODS);
+            q.style.stage.mip = j % 4 == 1 ? 3 : 2;
+            if (j & 4) q.style.stage.alpha = 4;
+        } else if (blocks) texture(&q.image, ram, RS8_DXT1 + j % 5, RS8_LODS);
         ram[q.image.offset[0] + 1047] ^= 63;
         if (dual) {
             if (j & 1) ram[ref.next.image.offset[RS8_LODS - 1] + 1] ^= 63;
@@ -1123,6 +1129,11 @@ int main(void)
     mesh_grid(true, false, 2, 22);
     assert(rs8_metal_direct(true) > 0);
     mesh_grid(false, true, 1, 22);
+    geometry_test(0, 0, false, true, FORMATS);
+    geometry_test(0, 1, false, true, FORMATS);
+    geometry_test(0, 1, true, true, FORMATS);
+    extern unsigned rs8_metal_projected_formats(void);
+    assert(rs8_metal_projected_formats() == 15);
     rs8_metal_close();
     rs_v2_metal_close();
     rs8_metal_measure(NULL);

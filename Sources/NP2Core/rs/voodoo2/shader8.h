@@ -272,12 +272,16 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float4 diffuse = src, factor = rgba(s.factor);
             float4 t = filtered(ram, m.image, s.t, uv.xy, f.lod);
             float light = 1.0f;
-            if (s.t.color == 22 || s.t.color == 23) {
+            if (tintARGB) {
+                src = t * diffuse;
+                if (s.t.alpha == 2) src.w = t.w;
+                src = saturate(src);
+            } else if (s.t.color == 22 || s.t.color == 23) {
                 uv.z += t.x * m.bump[0] + t.y * m.bump[2];
                 uv.w += t.x * m.bump[1] + t.y * m.bump[3];
                 if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
             } else src = combine(s.t, factor, diffuse, src, t, second);
-            if (!baseOnly && activeStage(m.second)) {
+            if (!baseOnly && !tintARGB && activeStage(m.second)) {
                 float4 other = filtered(ram, m.second, m.t1, uv.zw, f.lod1);
                 other.rgb *= light;
                 bool bump = m.t1.color == 22 || m.t1.color == 23;

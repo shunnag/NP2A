@@ -117,7 +117,7 @@ void rs8_metal_close(void)
         DROP(rs8_render[i]);
         DROP(rs8_large_face[i]);
     }
-    DROP(rs8_render[RS8_DIRECT_DXT5]);
+    for (unsigned i = RS8_ONLY_DXT1; i <= RS8_DIRECT_DXT5; ++i) DROP(rs8_render[i]);
     for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
     for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_pipelines[i]);
     rs8_tried = false;
@@ -168,7 +168,10 @@ static void rs8_compile(id<MTLDevice> device)
                 rs8_large_face[i] = rs8_object_pipeline(library, @"rs8Vertex", @"rs8UniformFace", i);
         }
         if (rs8_render[RS8_PIXEL]) rs8_build_render(library, RS8_DIRECT_DXT5);
-        if (rs8_render[RS8_GENERAL]) rs8_build_mesh(library);
+        if (rs8_render[RS8_GENERAL]) {
+            for (unsigned i = RS8_ONLY_DXT1; i <= RS8_ARGB_TINT; ++i) rs8_build_render(library, i);
+            rs8_build_mesh(library);
+        }
         DROP(library);
     }
 }
@@ -249,6 +252,10 @@ bool rs8_metal_triangles(const RS8Region *r)
 // Mixing fixed texture stages and pixel programs in a single render pass
 // must not force all fragments through the largest shader. Changing the
 // pipeline preserves tile memory, draw order and the original vertex IDs.
+#ifdef RS8_VERIFY
+static unsigned rs8_projected_mask;
+unsigned rs8_metal_projected_formats(void) { return rs8_projected_mask; }
+#endif
 static unsigned rs8_material_pipeline(const RS8Material *m, unsigned fallback)
 {
     if (m->program) {
@@ -259,6 +266,13 @@ static unsigned rs8_material_pipeline(const RS8Material *m, unsigned fallback)
             return RS8_DIRECT_DXT5;
         }
         return RS8_PIXEL;
+    }
+    unsigned family = rs8_argb_tint(m) ? RS8_ARGB_TINT : rs8_formats(m);
+    if (family && rs8_render[family]) {
+#ifdef RS8_VERIFY
+        rs8_projected_mask |= 1u << (family - RS8_ONLY_DXT1);
+#endif
+        return family;
     }
     unsigned flags = 0;
     for (unsigned i = 0; i < 3; ++i) {
