@@ -58,6 +58,7 @@ static _Alignas(128) Processor slot[RS_CPUS];
 static uint32_t previous_mask;
 static uint64_t elapsed;
 static bool idle_enabled;
+static unsigned idle_quantum;
 
 // The read set is checked against the selected CPU's current TLB on
 // every reuse. No host pointer, TLB validity bit or speculative write
@@ -138,6 +139,14 @@ void rs_mp_reset(void)
     const char *idle = getenv("NP2A_RS_IDLE");
     const char *schedule = getenv("NP2A_RS_SMP");
     idle_enabled = (!idle || strcmp(idle, "0")) && (!schedule || strcmp(schedule, "serial"));
+    const char *period = getenv("NP2A_RS_SLICE");
+    idle_quantum = 0;
+    if (period && idle_enabled) {
+        if (!strcmp(period, "1")) idle_quantum = QUANTUM;
+        if (!strcmp(period, "4")) idle_quantum = 4 * QUANTUM;
+        if (!strcmp(period, "16")) idle_quantum = 16 * QUANTUM;
+        if (!strcmp(period, "64")) idle_quantum = 64 * QUANTUM;
+    }
     rs_mp_slices = rs_mp_ipis = rs_mp_starts = 0;
     rs_mp_id = 0;
     rs_mp_count = 1;
@@ -647,6 +656,31 @@ static bool paired_loop(void)
     return true;
 }
 
+// Alternate interleave for two processors. Complete several verified
+// idle loops while the user-mode peer is still parked. No guest or
+// device code runs between the proof and retirement. The resulting
+// time is debt if the peer subsequently shortens this dispatch.
+static unsigned idle_dispatch(unsigned peer, unsigned ticks, int32_t ahead)
+{
+    if (!idle_quantum || rs_mp_count != 2 || !rs_apic_active || !rs_runtime.jit ||
+        rs_runtime.vm || rs_runtime.mode != RS_AUTO || !ticks || ahead < 0 ||
+        g_nevent.waitevents || rs_mp_pic() || pccore.multiple != pccore.maxmultiple ||
+        bus.cpu[peer].state != RS_ONLINE || rs_lapic_pending(&bus.cpu[peer], true)) return 1;
+    const I386STAT *cpu = peer ? &slot[peer].state : &CPU_STATSAVE;
+    const CPU_STAT *s = &cpu->cpu_stat;
+    if (!s->protected_mode || !s->paging || !s->user_mode || s->vm86 || s->hlt ||
+        s->trap || s->bp || s->bp_ev || s->resetreq || !(cpu->cpu_regs.eflags.d & I_FLAG) ||
+        (cpu->cpu_regs.eflags.d & (T_FLAG | RF_FLAG))) return 1;
+    unsigned limit = CPU_BASECLOCK;
+    if (limit > idle_quantum) limit = idle_quantum;
+    for (unsigned i = 0; i < 2; ++i) {
+        uint64_t next = rs_local_deadline(&bus.cpu[i]);
+        if (next < limit) limit = (unsigned)next;
+    }
+    unsigned periods = rs_idle_group(ticks, (unsigned)ahead, limit);
+    return periods > 1 ? periods : 1;
+}
+
 void rs_mp_limit(void)
 {
     grouped = false;
@@ -658,6 +692,13 @@ void rs_mp_limit(void)
         int32_t budget = CPU_BASECLOCK > QUANTUM ? QUANTUM : CPU_BASECLOCK;
         int32_t ticks = idle_period(&CPU_STATSAVE, 0, ahead, budget, true);
         if (ticks) {
+            unsigned periods = idle_dispatch(1, (unsigned)ticks, ahead);
+            if (periods > 1) {
+                CPU_BASECLOCK = ahead + (int32_t)periods * ticks;
+                CPU_REMCLOCK = 0;
+                rs_runtime.idle_bsp += periods;
+                return;
+            }
             advance_idle(ahead, ticks);
             if (!ahead && !grouped && rs_mp_count == 2) {
                 pair.bsp_period = ticks;
@@ -843,9 +884,10 @@ void rs_mp_advance(void)
         if (ticks) {
             // Recheck after the preceding CPU. It may have changed the
             // data, code, mapping, reset state or sent an IPI.
-            done[i] = CPU_BASECLOCK = slot[i].ahead + ticks;
-            rs_mp_slices++;
-            rs_runtime.idle_ap++;
+            unsigned periods = idle_dispatch(0, (unsigned)ticks, slot[i].ahead);
+            done[i] = CPU_BASECLOCK = slot[i].ahead + (int32_t)periods * ticks;
+            rs_mp_slices += periods;
+            rs_runtime.idle_ap += periods;
             continue;
         }
         if (!saved) {

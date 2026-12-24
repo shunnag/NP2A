@@ -8,6 +8,14 @@
 #include "integer.h"
 #include <string.h>
 
+// Return only complete, side-effect-free periods in a dispatch. The
+// scheduler owns the outer deadline and any previous overrun ("ahead").
+static inline uint32_t rs_idle_group(uint32_t ticks, uint32_t ahead, uint32_t window)
+{
+    if (!ticks || window <= ahead) return 0;
+    return (window - ahead) / ticks;
+}
+
 enum { RS_IDLE_LIMIT = 32 };
 typedef struct {
     uint32_t linear;

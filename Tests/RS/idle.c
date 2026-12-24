@@ -112,6 +112,14 @@ static void spans(void)
 
 int main(void)
 {
+    for (unsigned ticks = 0; ticks < 80; ++ticks)
+        for (unsigned ahead = 0; ahead < 1026; ahead += 7)
+            for (unsigned limit = 0; limit <= 1024; ++limit) {
+                unsigned n = rs_idle_group(ticks, ahead, limit);
+                if (!ticks || ahead >= limit) assert(!n);
+                else assert(ahead + n*ticks <= limit && ahead + (n+1)*ticks > limit);
+            }
+    assert(rs_idle_group(1, 0, UINT32_MAX) == UINT32_MAX);
     intervals();
     spans();
     Image m = {0};
