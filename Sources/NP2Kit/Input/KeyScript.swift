@@ -113,6 +113,9 @@ public struct KeyScript: Sendable, Equatable {
                 hold = value
                 key = String(key[..<plus])
             }
+            guard hold <= UInt64.max - frame else {
+                throw ScriptError("\"\(entry)\": key release frame out of range")
+            }
             guard let code = PC98KeyNames.code(for: key) else {
                 throw ScriptError("\"\(entry)\": unknown key \"\(key)\"")
             }
@@ -162,11 +165,13 @@ public struct KeyScript: Sendable, Equatable {
 }
 
 /// Scripted mouse input: a comma-separated list of FRAME:DX/DY (move by a
-/// delta in mickeys) and FRAME:L[+HOLD] or FRAME:R[+HOLD] (hold a button,
+/// delta in mickeys), FRAME:@X/Y (seamless position, 0...65535 per axis)
+/// and FRAME:L[+HOLD] or FRAME:R[+HOLD] (hold a button,
 /// default 6 frames).
 public struct MouseScript: Sendable, Equatable {
     public enum Action: Sendable, Equatable {
         case move(dx: Int32, dy: Int32)
+        case position(x: UInt16, y: UInt16)
         case left(Bool)
         case right(Bool)
     }
@@ -198,10 +203,18 @@ public struct MouseScript: Sendable, Equatable {
             if entry.isEmpty { continue }
             let parts = entry.split(separator: ":", omittingEmptySubsequences: false)
             guard parts.count == 2, let frame = UInt64(parts[0].trimmingCharacters(in: .whitespaces)) else {
-                throw ScriptError("\"\(entry)\": expected FRAME:DX/DY or FRAME:L|R[+HOLD]")
+                throw ScriptError("\"\(entry)\": expected FRAME:DX/DY, FRAME:@X/Y or FRAME:L|R[+HOLD]")
             }
             let action = parts[1].trimmingCharacters(in: .whitespaces).uppercased()
             if let slash = action.firstIndex(of: "/") {
+                if action.hasPrefix("@") {
+                    guard let x = UInt16(action[..<slash].dropFirst()),
+                          let y = UInt16(action[action.index(after: slash)...]) else {
+                        throw ScriptError("\"\(entry)\": expected @X/Y with coordinates in 0...65535")
+                    }
+                    steps.append(Step(frame: frame, action: .position(x: x, y: y)))
+                    continue
+                }
                 guard let dx = Int32(action[..<slash]), let dy = Int32(action[action.index(after: slash)...]) else {
                     throw ScriptError("\"\(entry)\": expected DX/DY")
                 }
@@ -217,6 +230,9 @@ public struct MouseScript: Sendable, Equatable {
                 hold = value
                 button = String(action[..<plus])
             }
+            guard hold <= UInt64.max - frame else {
+                throw ScriptError("\"\(entry)\": button release frame out of range")
+            }
             switch button {
             case "L":
                 steps.append(Step(frame: frame, action: .left(true)))
@@ -231,6 +247,44 @@ public struct MouseScript: Sendable, Equatable {
         self.steps = steps.enumerated().sorted { a, b in
             a.element.frame != b.element.frame ? a.element.frame < b.element.frame : a.offset < b.offset
         }.map(\.element)
+    }
+
+    /// Feed only the guest. Finish even when a script is interrupted with
+    /// a held button or an active absolute pointer.
+    public struct Cursor: Sendable {
+        private let script: MouseScript?
+        private var left = false, right = false, absolute = false
+        public private(set) var sent = 0
+
+        public init(_ script: MouseScript?) { self.script = script }
+
+        public mutating func send(through frame: UInt64) {
+            for step in script?.steps(from: &sent, through: frame) ?? [] {
+                switch step.action {
+                case .move(let dx, let dy):
+                    if absolute { EmulatorCore.mousePosition(nil) }
+                    absolute = false
+                    EmulatorCore.mouseMove(dx: dx, dy: dy)
+                case .position(let x, let y):
+                    absolute = true
+                    EmulatorCore.mousePosition((x, y))
+                case .left(let down):
+                    left = down
+                    EmulatorCore.mouseButtons(left: left, right: right)
+                case .right(let down):
+                    right = down
+                    EmulatorCore.mouseButtons(left: left, right: right)
+                }
+            }
+        }
+
+        public mutating func finish() {
+            if left || right { EmulatorCore.mouseButtons(left: false, right: false) }
+            if absolute { EmulatorCore.mousePosition(nil) }
+            left = false
+            right = false
+            absolute = false
+        }
     }
 }
 

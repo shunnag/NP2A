@@ -68,6 +68,8 @@ enum SelfTest {
                             States/ and the generated font cache ROMs/font.tmp)
           --keys SCRIPT     scripted keys, FRAME:KEY[+HOLD],... (as np2a-headless),
                             typed through the app's keyboard controller
+          --mouse SCRIPT    playback only, FRAME:DX/DY or FRAME:@X/Y
+                            (seamless 0...65535), FRAME:L[+HOLD] or FRAME:R[+HOLD]
           --shot-every N    write frame-NNNNNN.png every N frames
           --sample-rate HZ  start the core at HZ (11025, 22050, 44100, 48000, 88200
                             or 96000; default 44100)
@@ -114,6 +116,7 @@ enum SelfTest {
         var blankHardDisk = false
         var baseDirectory: URL?
         var keys = KeyScript(events: [])
+        var mouse: MouseScript?
         var shotEvery = 0
         var sampleRate: UInt32 = 44100
         var rateSwitch: (rate: UInt32, frame: UInt64)?
@@ -180,6 +183,12 @@ enum SelfTest {
                 options.blankHardDisk = true
             case "--base-dir":
                 options.baseDirectory = URL(fileURLWithPath: try value(arg), isDirectory: true)
+            case "--mouse":
+                do {
+                    options.mouse = try MouseScript(try value(arg))
+                } catch {
+                    throw ParseError.message("--mouse: \(error)")
+                }
             case "--keys":
                 do {
                     options.keys = try KeyScript(try value(arg))
@@ -260,13 +269,17 @@ enum SelfTest {
         if options.playbackOnly && options.machineTypeSwitch {
             throw ParseError.message("--playback-only cannot run the --switch checks")
         }
+        if options.mouse != nil && (!options.playbackOnly || options.coreBench) {
+            throw ParseError.message("--mouse requires --playback-only")
+        }
         if let frame = options.floppyFrame, options.floppy == nil || frame >= UInt64(options.frames) {
             throw ParseError.message("--floppy-at requires --floppy and a frame before --frames")
         }
         if let frame = options.fastUntil {
             guard options.playbackOnly, !options.coreBench, options.rateSwitch == nil,
-                  frame < UInt64(options.frames), options.keys.steps.allSatisfy({ $0.frame >= frame }) else {
-                throw ParseError.message("--fast-until requires playback only, before --frames and no earlier keys or rate change")
+                  frame < UInt64(options.frames), options.keys.steps.allSatisfy({ $0.frame >= frame }),
+                  options.mouse?.steps.allSatisfy({ $0.frame >= frame }) != false else {
+                throw ParseError.message("--fast-until requires playback only, before --frames and no earlier input or rate change")
             }
         }
         if options.coreBench {
@@ -618,6 +631,10 @@ enum SelfTest {
         let frames = UInt64(options.frames)
         let keySteps = options.keys.steps.filter { $0.frame < frames }
         var stops = Set(keySteps.map(\.frame))
+        var mouse = MouseScript.Cursor(options.mouse)
+        if let script = options.mouse {
+            stops.formUnion(script.steps.lazy.map(\.frame).filter { $0 < frames })
+        }
         if let frame = options.fastUntil { stops.insert(frame) }
         if let frame = options.floppyFrame { stops.insert(frame) }
         if options.shotEvery > 0 {
@@ -743,6 +760,7 @@ enum SelfTest {
                 ] as [String: Any]
             }
             if stop == options.floppyFrame { await insertTestFloppy() }
+            mouse.send(through: stop < frames ? stop : frames - 1)
             while stepIndex < keySteps.count, keySteps[stepIndex].frame == stop {
                 let step = keySteps[stepIndex]
                 var path = "direct"
@@ -795,6 +813,10 @@ enum SelfTest {
         let elapsed = seconds(runTime)
         let framesRun = (try? await session.perform { $0.frameCount }) ?? session.frameCount
         keyboard.releaseAll()
+        mouse.finish()
+        if let script = options.mouse {
+            report["mouse"] = ["sent": mouse.sent, "skippedAfterLastFrame": script.steps.count - mouse.sent]
+        }
         report["framesRequested"] = options.frames
         report["framesRun"] = framesRun
         if let rs = try? await session.perform({ $0.rsStatus }) {

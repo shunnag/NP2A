@@ -78,7 +78,17 @@ struct ScriptTests {
         ])
         var position = 0
         #expect(script.steps(from: &position, through: 326).count == 3)
-        for bad in ["300:10", "300:X", "300:L+0", "a:L"] {
+        let seamless = try MouseScript("11:L+2,10:@0/65535,13:@1/2,14:4/-5")
+        #expect(seamless.steps == [
+            .init(frame: 10, action: .position(x: 0, y: 65535)),
+            .init(frame: 11, action: .left(true)),
+            .init(frame: 13, action: .left(false)),
+            .init(frame: 13, action: .position(x: 1, y: 2)),
+            .init(frame: 14, action: .move(dx: 4, dy: -5)),
+        ])
+        #expect(throws: ScriptError.self) { try KeyScript("\(UInt64.max):z") }
+        for bad in ["300:10", "300:X", "300:L+0", "a:L", "1:@1/-1", "2:@65536/0",
+                    "3:@/1", "4:@1/2/", "\(UInt64.max):L+1"] {
             #expect(throws: ScriptError.self, "\(bad)") { try MouseScript(bad) }
         }
     }
