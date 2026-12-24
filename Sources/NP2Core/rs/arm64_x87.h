@@ -10,6 +10,8 @@ typedef struct {
     RSX87Plan p;
     unsigned w, prec, stores, changed, nfix;
     uint8_t width[8];
+    unsigned last_data;
+    uint8_t reg[RS_MAX_OPS], span[RS_MAX_OPS], offset[RS_MAX_OPS];
     unsigned fix[RS_MAX_OPS * 16 + 8];
 } FPStack;
 
@@ -20,6 +22,51 @@ static void fp_guard(FPStack *f, unsigned branch)
 }
 
 #include "arm64_extended.h"
+
+// V28..V31 may each keep one direct host address during this leaf.
+// Preserving address inputs and the read/write class is mandatory.
+// The entire span must fit a single currently mapped page. Every
+// instruction still proves its own segment access and store aliases.
+static void fp_windows(FPStack *f, const RSBlock *block)
+{
+    const RSOp *ops = block->op;
+    unsigned n = block->plan.count;
+    f->last_data = RS_MAX_OPS;
+    for (unsigned j = 0; j < n; ++j)
+        if (ops[j].kind == RS_X87 && rs_memory(ops+j)) f->last_data = j;
+    unsigned available = 4;
+    for (unsigned i = 0; i < n && available; ++i) {
+        const RSOp *first = ops+i;
+        if (!rs_memory(first) || f->reg[i]) continue;
+        int64_t low = 0, high = first->width;
+        uint32_t group = 0;
+        for (unsigned j = i; j < n; ++j) {
+            const RSOp *o = ops+j;
+            if (!f->reg[j] && rs_memory(o) && o->base == first->base &&
+                o->index == first->index && o->scale == first->scale &&
+                o->seg == first->seg && rs_stores(o) == rs_stores(first)) {
+                int64_t d = (int64_t)o->disp - first->disp;
+                int64_t lo = d < low ? d : low;
+                int64_t hi = d + o->width > high ? d + o->width : high;
+                if (hi - lo <= 255) {
+                    low = lo;
+                    high = hi;
+                    group |= 1u << j;
+                }
+            }
+            if (o->kind == RS_MOV && o->dst < 8 && (o->dst == first->base || o->dst == first->index))
+                break;
+        }
+        if (!group || !(group & (group-1))) continue;
+        unsigned reg = 28 + --available;
+        f->span[i] = (uint8_t)(high-low);
+        for (; group; group &= group-1) {
+            unsigned j = __builtin_ctz(group);
+            f->reg[j] = reg;
+            f->offset[j] = (uint8_t)((int64_t)ops[j].disp - first->disp - low);
+        }
+    }
+}
 
 static void fp_input(FPStack *f, unsigned i)
 {
@@ -83,21 +130,28 @@ static void fp_load(FPStack *f, unsigned dst, unsigned width)
 // Every mapping is live for exactly this call. Read-after-write must
 // see the deferred value even through a different virtual address. On
 // an overlap, execute the entire run in the ordinary linked interpreter.
-static bool fp_address(FPStack *f, const RSOp *o, unsigned bytes)
+static bool fp_address(FPStack *f, const RSOp *o, unsigned bytes, unsigned i)
 {
     Emit *e = f->e;
     bool write = rs_stores(o);
     if ((o->width != 4 && o->width != 8) || (o->seg != RS_DS && o->seg != RS_SS) ||
         (write && f->stores >= 8)) return false;
     f->p.access |= rs_access(o->seg, write);
-    address(e, o);
-    if (o->kind == RS_X87) {
+    unsigned reg = f->reg[i], width = f->span[i], delta = f->offset[i];
+    bool probe = !reg || width;
+    if (probe || i == f->last_data) address(e, o);
+    if (i == f->last_data) {
         f->p.data = o->seg;
         access_reg(e, true, 4, a, frame, X87_SLOT(fp_address));
     }
-    SideExit side = {0};
-    page_pointer(e, bytes, &side, o->seg, o->width, write, false);
-    for (unsigned n = 0; n < side.guards; ++n) fp_guard(f, side.guard[n]);
+    if (probe) {
+        SideExit side = {0};
+        if (delta) add(e, a, a, -(int)delta);
+        page_pointer(e, bytes, &side, o->seg, width ? width : o->width, write, false);
+        for (unsigned n = 0; n < side.guards; ++n) fp_guard(f, side.guard[n]);
+        if (reg) put(e, 0x9e670000 | (ptr << 5) | reg); // FMOV Dn,Xptr
+    } else put(e, 0x9e660000 | (reg << 5) | ptr); // FMOV Xptr,Dn
+    if (delta) put(e, 0x91000000 | (delta << 10) | (ptr << 5) | ptr);
     if (write) {
         access_reg(e, true, 8, ptr, frame, X87_SLOT(fp_store) + 8*f->stores);
         f->width[f->stores] = o->width;
@@ -213,6 +267,7 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
     Emit *e = &emitter;
     FPStack f = {.e = e, .w = precision == 64 ? 16 : precision == 24 ? 4 : 8, .prec = precision == 24 ? 0 : 0x400000,
                  .p = {.precision = precision, .data = RS_NO_SEG}};
+    fp_windows(&f, block);
     // x9..x11 are private to this leaf. Host FPCR and FPSR are restored
     // on both exits. A guest word is never written to a system register.
     preserve(e, true);
@@ -245,7 +300,7 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
             put(e, 0xd51b443f);
         }
         unsigned prior = f.stores;
-        if (rs_memory(o) && !fp_address(&f, o, block->size)) return false;
+        if (rs_memory(o) && !fp_address(&f, o, block->size, i)) return false;
         if (o->kind == RS_MOV) {
             if (!fp_move(&f, o)) return false;
         } else if (o->kind == RS_X87 && o->dst != RS_AX) {
