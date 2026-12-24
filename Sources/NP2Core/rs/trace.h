@@ -67,6 +67,15 @@ static inline bool rs_fixed_accesses(const RSPlan *p)
 // successful lowering may be published. The caller checks the code
 // bytes, CS limit and budget again on every entry.
 void rs_decode_block(RSBlock *, const uint8_t *, unsigned size, unsigned mode);
+
+static inline void rs_decode_profile(RSBlock *b, const uint8_t *code, unsigned size,
+                                     unsigned mode, bool issue)
+{
+    rs_decode_block(b, code, size, mode);
+    if (issue && mode == (RS_OP32 | RS_AS32))
+        for (unsigned i = 0; i < b->count; ++i) b->op[i].cycles = rs_issue_cost(b->op + i);
+}
+
 // Checked FP traces can only write through promoted words or private
 // scratch. Never publish a trace that may need to undo a visible store.
 bool rs_lower_target(RSBlock *, RSCode *, bool video, bool afp, bool scratch);

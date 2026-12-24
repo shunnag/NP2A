@@ -36,7 +36,9 @@ static bool pixel_loop(const RSBlock *b, uint32_t pc)
     for (unsigned i = 0; i < 6; ++i) {
         const RSOp *op = load + i;
         if (op->head != 1 || op->mode != b->mode || op->width != 4) return false;
-        if (op != br) cost += op->cycles;
+        // The Xe10 aperture is a device. A single MOV [r],r reaches
+        // MOV_EdGd on the bus, even if ordinary RAM issues in one cycle.
+        if (op != br) cost += op == store ? 3 : op->cycles;
     }
     if (!rs_modern() || CPU_REMCLOCK < (int)cost || CPU_TRAP || CPU_STAT_BP ||
         CPU_RESETREQ || (CPU_EFLAG & (T_FLAG | RF_FLAG)) ||

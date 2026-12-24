@@ -97,6 +97,30 @@ static inline void relative(Stream *s, RSOp *op, unsigned bytes)
     op->imm = rs_sext(take(s, bytes), bytes);
 }
 
+// Optional issue cost for 32-bit RS-CPU blocks. An integer or vector
+// pipeline can accept a fresh simple operation each cycle. Neither
+// elapsed host time nor the identity of the caller enters this model.
+// Preserve separate device, string, locked and boundary accounting.
+uint8_t rs_issue_cost(const RSOp *o)
+{
+    unsigned k = o->kind;
+    if (!o->cycles || rs_locked(o)) return o->cycles;
+    if (k == RS_X87) {
+        if (o->extra == RS_FP_CONTROL) return 3;
+        if (o->opcode == 0xd9 && o->imm >= 0xf0)
+            return o->imm == 0xfa ? 16 : o->imm == 0xfc ? 3 : o->cycles;
+        if (!(o->opcode & 1) && ((o->imm >> 3) & 7) >= 6) return 16;
+        return 1;
+    }
+    if (k == RS_IMUL) return 2;
+    if (k <= RS_SAR) return rs_stores(o) && k != RS_MOV ? 2 : 1;
+    if (k == RS_PACK || k == RS_XMM_DIRECT || k == RS_SIGN) return 1;
+    if (k == RS_PUSH || k == RS_POP) return o->extra ? o->cycles : rs_memory(o) ? 2 : 1;
+    if (k == RS_CALL || k == RS_RET || k == RS_INDIRECT) return 2;
+    if (k >= RS_JMP && k <= RS_JCXZ) return 1;
+    return o->cycles;
+}
+
 unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defaults)
 {
     Stream s = {bytes, 0, avail < 15 ? (unsigned)avail : 15};

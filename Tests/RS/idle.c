@@ -144,6 +144,12 @@ int main(void)
     word(&m, 132, 71);
     word(&m, 36, 71);
     assert(rs_idle_period(&v) == 59);
+    // CLI + STI, indirect CALL, RET, two taken branches, LEA, MOV
+    // and both CMPs must charge the same clocks as a real idle slice.
+    v.issue = true;
+    m.reads = 0;
+    assert(rs_idle_period(&v) == 2 + 2 + 11 + 2 + 6);
+    v.issue = false;
     // Miss any code page, input, saved return address or stack permission.
     unsigned reads = m.reads;
     for (m.miss = 1; m.miss <= reads; m.miss++) {

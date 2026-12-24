@@ -1914,6 +1914,26 @@ int main(int argc, char **argv)
         else count = (unsigned)strtoul(argv[i], NULL, 10);
     }
     assert(rs_host_can_compile());
+    // Only the 32-bit RS-CPU profile changes timing. Check unchanged
+    // bus costs and unstretched branches as well as the fallback modes.
+    {
+        RSBlock b = {0};
+        const uint8_t code[] = {0x8b, 0x10, 0xd8, 0x0b, 0x75, 0xfa};
+        for (unsigned m = 0; m < 4; ++m) {
+            unsigned mode = m == 3 ? 3 : m == 2 ? 3 | RS_386 : m;
+            rs_decode_profile(&b, code, sizeof(code), mode, true);
+            assert(b.count == 3);
+            assert(b.op[0].cycles == (m == 3 ? 1 : 5));
+            assert(b.op[1].cycles == (m == 3 ? 1 : 6));
+            assert(b.op[2].cycles == (m == 3 ? 1 : 2));
+            assert(rs_branch_cost(&b.op[2]) == (m == 3 ? 1 : 7));
+        }
+        const uint8_t bus[] = {0xf0, 0x01, 0x10, 0xf3, 0xa5};
+        rs_decode_profile(&b, bus, sizeof(bus), 3, true);
+        assert(b.count && rs_locked(b.op) && b.op[0].cycles == 7);
+        rs_decode_profile(&b, bus + 3, 2, 3, true);
+        assert(b.count == 1 && b.op[0].kind == RS_STRING && !b.op[0].cycles);
+    }
     count_shifts();
     {
         // IMUL leaves the incoming ZF alone on the baseline path.
@@ -2082,6 +2102,9 @@ int main(int argc, char **argv)
     assert(!rs_lower(&block, &code)); // address depends on a prior write
     for (unsigned i = 0; i < count; i++) {
         generate(&block);
+        if (block.mode == (RS_OP32 | RS_AS32) && (i & 8))
+            for (unsigned j = 0; j < block.count; ++j)
+                block.op[j].cycles = rs_issue_cost(&block.op[j]);
         if (rs_lower_mode(&block, &code, next() & 1)) test(&block, &code, vm);
     }
     cached_words(vm, count / 32);

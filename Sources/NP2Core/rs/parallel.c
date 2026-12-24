@@ -37,6 +37,12 @@ static RSBlock tails[TAILS];
 // to try first, never the validity, length or outcome of a transaction.
 static uint64_t short_runs[128];
 
+void rs_clear_suffixes(void)
+{
+    memset(tails, 0, sizeof(tails));
+    memset(rs_backedge, 0, sizeof(rs_backedge));
+}
+
 static uint64_t *short_slot(const RSBlock *block)
 {
     return short_runs + ((block->tag ^ (block->tag >> 8)) & 127);
@@ -89,7 +95,7 @@ static const RSBlock *suffix(const RSBlock *b, unsigned offset)
     if (p->native && p->generation == rs_host_generation() && p->size == size &&
         (!p->floating || p->checked == b->plan.checked) &&
         t->size == size && rs_same(t, bytes)) return t;
-    rs_decode_block(t, bytes, size, b->mode);
+    rs_decode_profile(t, bytes, size, b->mode, rs_issue);
     RSCode code;
     if (t->size != size || !rs_lower_target(t, &code, false, !b->plan.checked, true) ||
         p->size != size ||

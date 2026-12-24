@@ -100,6 +100,9 @@ static inline unsigned rs_src_width(const RSOp *op)
 static inline unsigned rs_ip_mask(unsigned mode) { return (mode & RS_OP32) ? UINT32_MAX : UINT16_MAX; }
 static inline unsigned rs_branch_cost(const RSOp *op)
 {
+    // A one-cycle conditional also issues in a single cycle when
+    // taken. Legacy branches always have base costs of at least two.
+    if (op->cycles == 1 && op->kind >= RS_JMP && op->kind <= RS_JCXZ) return 1;
     return op->kind == RS_JCC ? 7 : op->kind == RS_JMP ? 7 : 8;
 }
 
@@ -107,6 +110,7 @@ static inline unsigned rs_branch_cost(const RSOp *op)
 // span. RS_SERVICE means only the prefix and primary opcode were consumed.
 // Neither case allows the decoder to pull in the next page speculatively.
 unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defaults);
+uint8_t rs_issue_cost(const RSOp *);
 bool rs_prefix(RSOp *op, uint8_t byte, unsigned defaults);
 
 #endif

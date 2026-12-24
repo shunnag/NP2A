@@ -12,6 +12,11 @@
 enum { SLOTS = 256, MIN_VISITS = 16 };
 static RSRegionCode entries[SLOTS];
 
+void rs_clear_regions(void)
+{
+    memset(entries, 0, sizeof(entries));
+}
+
 static RSRegionCode *entry(uint32_t pc)
 {
     return entries + ((pc * 2654435769u) >> 24);

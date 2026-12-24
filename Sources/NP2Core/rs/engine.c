@@ -434,13 +434,27 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
 
 RSBlock rs_blocks[RS_ENTRIES];
 RSBlock rs_victims[RS_VICTIMS];
+bool rs_issue;
+
+void rs_issue_select(bool enable)
+{
+    enable = enable && rs_modern();
+    if (enable == rs_issue) return;
+    rs_issue = enable;
+    // No persisted guest pointers or CPU state. Instructions, links,
+    // idle tails and graph edges must all use the new cost together.
+    memset(rs_blocks, 0, sizeof(rs_blocks));
+    memset(rs_victims, 0, sizeof(rs_victims));
+    rs_clear_suffixes();
+    rs_clear_regions();
+}
 
 static RSBlock *translate(RSBlock *block, const uint8_t *code, unsigned size, uint32_t key, unsigned mode)
 {
     RSBlock *hit = rs_recover(block, code, size, key, mode);
     if (hit) return hit;
     block->tag = key;
-    rs_decode_block(block, code, size, mode);
+    rs_decode_profile(block, code, size, mode, rs_issue);
     rs_runtime.decoded++;
     return block;
 }

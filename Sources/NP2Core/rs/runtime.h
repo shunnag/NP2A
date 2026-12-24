@@ -24,6 +24,12 @@ typedef struct {
 // Like the CPU itself, this state belongs to the serial emulation queue.
 // A vCPU, unlike its VM, may never outlive the call on its owner thread.
 extern RSRuntime rs_runtime;
+// The cost profile belongs to all decoded blocks, including cached
+// suffixes and regions. Only change it at a stopped CPU boundary.
+extern bool rs_issue;
+void rs_issue_select(bool enable);
+void rs_clear_suffixes(void);
+void rs_clear_regions(void);
 void rs_start(void);
 void rs_select(unsigned mode);
 void rs_frame_end(void);

@@ -85,6 +85,7 @@ static inline unsigned rs_idle_compact(RSIdleRead *reads, unsigned n, unsigned p
 
 typedef struct {
     uint32_t pc, reg[8], pci_entry;
+    bool issue;
     RSFlags flags;
     const void *context;
     // The caller guarantees flat 32-bit code and validates the live mapping,
@@ -129,6 +130,7 @@ static inline unsigned rs_idle_period(const RSIdleView *v)
             (o.mode & ~RS_OVERRIDE) != mode ||
             (o.head != 1 && !(o.head == 2 && (o.mode & RS_OVERRIDE)))) return 0;
         pc += o.len;
+        if (v->issue) o.cycles = rs_issue_cost(&o);
         ticks += o.cycles;
         if (o.kind == RS_FLAG) {
             if (o.head != 1) return 0;

@@ -222,16 +222,32 @@ __attribute__((visibility("default"))) int rs_pixel_check(void)
     const __typeof__(CPU_STATSAVE) start = CPU_STATSAVE;
     unsigned trials = 0;
     // Boundaries include a carry out of the last destination ADD,
-    // overflow on DEC and a final, cheaper, not-taken branch.
-    for (unsigned i = 0; i < 512; ++i) {
+    // overflow on DEC and the final not-taken branch. Repeat at the
+    // same PC across an issue profile change. No stale block may win.
+    PIXEL(!rs_issue);
+    i386cpuid.cpu_stepping ^= 1;
+    rs_issue_select(true);
+    PIXEL(!rs_issue);
+    i386cpuid.cpu_stepping ^= 1;
+    for (unsigned trial = 0; trial < 1024; ++trial) {
+        unsigned i = trial % 512;
+        if (!i) {
+            rs_issue_select(trial < 512);
+            PIXEL(rs_issue == (trial < 512));
+            PIXEL(!rs_slot(ip)->count);
+            rs_decode_profile(&b, code, sizeof(code), rs_defaults(), rs_issue);
+            unsigned period = rs_branch_cost(&b.op[5]);
+            for (unsigned j = 0; j < 5; j++) period += b.op[j].cycles;
+            PIXEL(period == (rs_issue ? 6 : 21));
+        }
         CPU_STATSAVE = start;
         CPU_ESI = ram + ((i * 173u) & 4092);
         CPU_EDI = vram + ((i * 203u) & 4092);
         CPU_ECX = i & 1 ? 1 + (i * 19u % 160u) : 0x80000000u;
         CPU_EFLAG = 2 | (i * 73u & 0xcd5);
         CPU_OV = i & 4 ? 0x800 : 0;
-        CPU_REMCLOCK = 21 + (i * 31u % 4096u);
-        if (i == 0) CPU_REMCLOCK = 21504;  // entire page
+        CPU_REMCLOCK = (rs_issue ? 8 : 21) + (i * 31u % 4096u);
+        if (i == 0) CPU_REMCLOCK = rs_issue ? 8192 : 21504;  // entire page
         if (i == 1) CPU_EDI = 0xfffffffc;
         const __typeof__(CPU_STATSAVE) before = CPU_STATSAVE;
         memset(pixels, 0xa3, 4096);

@@ -136,6 +136,8 @@ void rs_mp_shutdown_reset(void)
 
 void rs_mp_reset(void)
 {
+    const char *issue = getenv("NP2A_RS_ISSUE");
+    rs_issue_select(issue && !strcmp(issue, "1"));
     const char *idle = getenv("NP2A_RS_IDLE");
     const char *schedule = getenv("NP2A_RS_SMP");
     idle_enabled = (!idle || strcmp(idle, "0")) && (!schedule || strcmp(schedule, "serial"));
@@ -454,7 +456,7 @@ static void learn_idle(const I386STAT *cpu, unsigned id, int32_t ahead, int32_t 
     const uint8_t *prefix = cpu_rs_mp_page(id, pc - 2, CPU_PAGE_READ_CODE, s->page_wp);
     if (!prefix || prefix[0] != 0xfb || prefix[1] != 0x90) return;
     IdleCPU context = { s, id };
-    RSIdleView v = { .pc = pc, .flags = {r->eflags.d & 255, s->ovflag}, .pci_entry = pci,
+    RSIdleView v = { .pc = pc, .flags = {r->eflags.d & 255, s->ovflag}, .pci_entry = pci, .issue = rs_issue,
                      .context = &context, .borrow = idle_page };
     memcpy(v.reg, r->reg, sizeof(v.reg));
     proof->count = 0;
