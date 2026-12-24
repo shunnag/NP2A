@@ -316,6 +316,62 @@ static void comparison_status(void)
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)
+static void linked_conversions(void)
+{
+    static const uint32_t edge[] = {
+        0x4effffff,0x4f000000,0x4f000001,0xceffffff,0xcf000000,0xcf000001,
+        0x7fffffff,0x80000000,0x01000001,0xfeffffff,0x3fc00000,0xbfc00000
+    };
+    unsigned saved = seed, runs = 0, exits = 0;
+    RSUserPage pages[3] = {0};
+    _Alignas(16) uint8_t data[4096];
+    rs_user_grant(pages, 0x1000 | rs_user_bits(), data);
+    for (unsigned form = 0; form < 3; ++form)
+    for (unsigned src = 0; src < 3; ++src) {
+        uint8_t code[] = {form == 1 ? 0x66 : 0xf3,0x0f,0x5b,src == 2 ? 0x06 : 0xc0 + src,0x43,0x41};
+        RSBlock b = {.tag = 0x2000};
+        RSCode out;
+        rs_decode_block(&b, code + !form, sizeof code - !form, RS_OP32 | RS_AS32);
+        assert(b.count == 3 && !rs_lower_chain_target(&b, &out, RS_USER, RS_CHAIN_XMM));
+        assert(!rs_lower_chain_target(&b, &out, RS_SUPER, RS_CHAIN_AFP));
+        assert(rs_lower_chain_target(&b, &out, RS_USER, RS_CHAIN_AFP));
+        assert(b.plan.bank == 16 && b.plan.floating && b.plan.count == 3);
+        RSNative fn = rs_host_publish(out.words, out.bytes);
+        assert(fn);
+        RSConversion cvt = {form ? RSF_F32 : RSF_I32, form ? RSF_I32 : RSF_F32,
+                            4, form == 2 ? 3 : RSF_CURRENT};
+        for (unsigned mode = 0; mode < 16; ++mode)
+        for (unsigned t = 0; t < 2048; ++t) {
+            RSFloat v, a = {0}, expected;
+            for (unsigned j = 0; j < 4; ++j)
+                v.d[j] = t < 12 ? edge[(t + j) % 12] : (uint32_t)operand(t - 12 + j, 4);
+            if (!src) a = v;
+            bool miss = src == 2 && (t & 32);
+            uint32_t csr = RSF_MASKS | ((mode & 3) << 13) |
+                           (mode & 4 ? RSF_DAZ : 0) | (mode & 8 ? RSF_FTZ : 0);
+            RSChain x = {.pc = b.tag, .ram = pages};
+            x.frame.budget = 512;
+            x.frame.guest_fpsr = 4;
+            x.frame.guest_fpcr = rs_fp_control(csr);
+            x.frame.r[RS_SI] = !miss ? 0x1ff0 : (t & 64 ? 0x1001 : 0x2000);
+            memcpy(data + 4080, &v, 16);
+            memcpy(&x.frame.vectors[0], &a, 16);
+            memcpy(&x.frame.vectors[1], &v, 16);
+            expected = a;
+            unsigned flags = miss ? 0 : rs_fp_convert(&expected, &v, cvt, csr);
+            fn(&x);
+            assert(rs_unpack(x.frame.iterations).count == (miss ? 0 : 3));
+            assert(!memcmp(&x.frame.vectors[1], &v, 16));
+            assert(!memcmp(&x.frame.vectors[0], &expected, 16));
+            assert(rs_fp_status(x.frame.guest_fpsr) == (flags | RSF_OE));
+            exits += miss;
+            ++runs;
+        }
+    }
+    seed = saved;
+    printf("SSE packed conversions: %u AFP checks including %u guarded exits\n", runs, exits);
+}
+
 static void linked_masks(void)
 {
     unsigned saved = seed, runs = 0;
@@ -558,6 +614,7 @@ int main(int argc, char **argv)
 #if defined(__APPLE__) && defined(__aarch64__)
     if (afp) arithmetic_runs();
     if (afp) linked_masks();
+    if (afp) linked_conversions();
     reciprocals();
     packed_conversions();
 #endif
