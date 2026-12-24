@@ -1305,7 +1305,8 @@ static void virtual_dos(void)
         memcpy(stack, clean, 4096);
         memcpy(data, clean, 4096);
         unsigned index = next() % RS_TLB_COUNT;
-        unsigned address = 0x80000 + index * 4096;
+        // Different tag, same slot regardless of the configured TLB size.
+        unsigned address = (RS_TLB_COUNT + index) * 4096;
         unsigned slot = (index + 3) & RS_TLB_MASK;
         unsigned offset = 64 + (next() % 3900);
         TestTLB *d = &map[index], *s = &map[slot];
@@ -1471,7 +1472,12 @@ static void flat_protected(void)
             case 4: d->flags = 0x31f & ~read; want = 4; break;
             case 5: d->flags &= ~0x100u; want = 4; break;
             case 6: f->r[RS_DI] = frame + 4090; break;
-            case 7: f->r[RS_DI] = frame + 4093; break;
+            case 7:
+                // [EDI+4] starts on the following page. Do not let
+                // an earlier trial leave a valid tag for that mapping.
+                map[((frame >> 12) + 1) & RS_TLB_MASK].tag = 0;
+                f->r[RS_DI] = frame + 4093;
+                break;
             case 8: x.code = data + offset + 3; break;
             case 9: x.code = data + offset - (sizeof(program) - 1); break;
             case 10: x.code = data + offset + 4; want = 7; break;
