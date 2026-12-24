@@ -2,7 +2,7 @@
 // original order, including failed alpha/Z comparisons and 565 rounding.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
-_Static_assert(RS8_COLOR_ONLY == 15, "Metal colour stage format");
+_Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15, "Metal colour stage formats");
 #define MSL8(...) @#__VA_ARGS__
 static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     @"#pragma METAL fp contract(off)\n"
@@ -13,6 +13,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant uint variant [[function_constant(0)]];
     constant bool withDXT = variant == 1;
     constant bool baseOnly = variant == 2;
+    constant bool rgb565 = variant == 3;
+    constant bool levelZero = baseOnly || rgb565 || variant == 4;
     struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2; };
     struct Face { V v[3]; uint material; float inverse, lod, lod1, lod2; };
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
@@ -71,6 +73,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return expand(*(device const ushort *)p, f);
     }
     inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y) {
+        if (rgb565) return expand(*(device const ushort *)(p + pitch * y + 2 * x), 1);
         if (!withDXT || f < 10) {
             uint bytes = f == 5 || f == 6 || f == 9 ? 4 : 2;
             return texel(p + pitch * y + bytes * x, f);
@@ -108,7 +111,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (abs(uv.y) >= 8192.0f) uv.y = state.v == 3 ? float(uv.y > 0) : uv.y - floor(uv.y);
         bool linear = (lod > 0 ? state.minFilter : state.mag) == 2;
         uint last = im.levels - 1;
-        if (baseOnly || !(lod > 0) || !last || state.mip <= 1) return fetchMip(ram, im, state, uv, 0, linear);
+        if (levelZero || !(lod > 0) || !last || state.mip <= 1) return fetchMip(ram, im, state, uv, 0, linear);
         if (lod >= float(last)) return fetchMip(ram, im, state, uv, last, linear);
         if (state.mip == 2) return fetchMip(ram, im, state, uv, uint(lod + 0.5f), linear);
         uint i = uint(lod);

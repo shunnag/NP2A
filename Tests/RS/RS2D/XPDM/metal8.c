@@ -118,7 +118,11 @@ static int earlier(const void *a, const void *b)
 static void check_base(const RS8Queue *a)
 {
     const RS8Region *r = &a->region;
-    assert(!r->features && !r->tiled && r->faces == 128);
+    assert(!(r->features & ~(RS8_NEEDS_LAYERS | RS8_NON_565)) && !r->tiled);
+    const char *path = "base";
+    if (r->features & RS8_NEEDS_LAYERS)
+        path = (r->features & RS8_NON_565) ? "mixed layers" : "565 layers";
+    else assert(r->faces == 128);
     size_t size = r->width * r->height * sizeof(*a->map.plane);
     uint32_t *ref = malloc(size), stats[RS8_METRICS], expected[RS8_METRICS];
     assert(ref);
@@ -146,9 +150,76 @@ static void check_base(const RS8Queue *a)
     free(ref);
     for (unsigned i = 0; i < 2; ++i) {
         qsort(times[i], 2 * PAIRS, sizeof(uint64_t), earlier);
-        printf("RS3D %s median (%u runs) %.3f ms\n", i ? "base" : "general", 2 * PAIRS,
+        printf("RS3D %s median (%u runs) %.3f ms\n", i ? path : "general", 2 * PAIRS,
                (times[i][PAIRS - 1] + times[i][PAIRS]) / 2.e6);
     }
+}
+
+// Exercise level zero with multiple active stages, including perspective,
+// additive and source-alpha blending. A late request for mips on either
+// additional stage must switch the whole batch back to the general path.
+static void check_layers(unsigned variant)
+{
+    unsigned mipped = variant < 3 ? variant : 0;
+    enum { width = 640, height = 480, layers = 20 };
+    V2Card *cpu = calloc(2, sizeof *cpu), *gpu = calloc(2, sizeof *gpu);
+    uint8_t *ram = calloc(1, XPDM_BYTES);
+    assert(cpu && gpu && ram);
+    board(cpu, 2, width, height);
+    memcpy(gpu, cpu, 2 * sizeof *cpu);
+    ND2 d = {.pixels = (uint32_t *)ram};
+    RS8Stage stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                      .u = 1, .v = 1, .mag = 2, .min = 2, .mip = 1};
+    RS8Packet q = {.version = RS8_VERSION, .size = sizeof q, .cards = 2, .width = width, .height = height,
+                   .count = 2, .style = {.cull = 1, .shade = 2, .stage = stage, .blend = 1,
+                                         .source = 2, .destination = 2}};
+    RS8Target ref, test;
+    assert(rs8_target(&ref, cpu, 2, &d, &q) && rs8_target(&test, gpu, 2, &d, &q));
+    texture(&q.image, ram, RS8_565, 1);
+    for (unsigned slot = 1; slot <= 2; ++slot) {
+        RS8Layer *layer = slot == 1 ? &ref.next : &ref.third;
+        layer->stage = stage;
+        layer->stage.color = 7;
+        layer->stage.color2 = 1;
+        layer->stage.alpha1 = 1;
+        unsigned offset = slot * 512 * 1024;
+        texture(&layer->image, ram + offset, RS8_565, slot == mipped ? RS8_LODS : 1);
+        for (unsigned i = 0; i < layer->image.levels; ++i) layer->image.offset[i] += offset;
+    }
+    unsigned count = mipped ? 3 : layers;
+    for (unsigned j = 0; j < count; ++j) {
+        RS8Vertex v[6];
+        quad(v, 0, 0, width, height, 1 + j * .125f);
+        for (unsigned k = 0; k < 6; ++k) {
+            v[k].rw += v[k].x / (2 * width);
+            v[k].u1 *= 32;
+            v[k].v2 *= 8;
+        }
+        if (variant == 3 && j + 1 == count) texture(&q.image, ram, RS8_8888, 1);
+        q.style.dither = j & 1;
+        q.style.stage.color = j % 3 ? 2 : 4;
+        q.style.source = j % 3 ? 2 : 5;
+        q.style.destination = j % 3 ? 2 : 6;
+        if (j + 1 == count && mipped)
+            (mipped == 1 ? &ref.next : &ref.third)->stage.mip = 3;
+        test.next = ref.next;
+        test.third = ref.third;
+        assert(rs8_style_ok(&q) && rs8_layer_ok(&ref.next.image, &ref.next.stage) &&
+               rs8_layer_ok(&ref.third.image, &ref.third.stage));
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v + 3);
+        assert(rs8_enqueue(&test, v));
+        unsigned features = RS8_NEEDS_LAYERS | (mipped && j + 1 == count ? RS8_NEEDS_LEVELS : 0);
+        if (variant == 3 && j + 1 == count) features |= RS8_NON_565;
+        assert(rs8_queue.region.features == features);
+    }
+    assert(rs8_queue.region.faces == count * 2);
+    if (!mipped) check_base(&rs8_queue);
+    rs8_flush();
+    same(cpu, gpu, 2, mipped);
+    free(cpu);
+    free(gpu);
+    free(ram);
 }
 
 static void exercise(unsigned cards, bool fill)
@@ -207,7 +278,8 @@ static void exercise(unsigned cards, bool fill)
         assert(rs8_enqueue(&test, v));
         // A single image can still select a minification filter at
         // level zero. Once any draw samples mips the whole queue must.
-        if (!fill && j % 7 && j % 4 >= 2) required = RS8_NEEDS_LEVELS;
+        if (!fill && j % 7 && j % 4 >= 2) required |= RS8_NEEDS_LEVELS;
+        if (fill || j % 7 > 1) required |= RS8_NON_565;
         assert(rs8_queue.region.features == required);
         if (fill && j < 3) assert(rs8_queue.used == (1u + (j == 2)) * 256 * 1024);
         gpu_time += now() - mid;
@@ -579,7 +651,7 @@ static void color_stages(unsigned cards, bool replay)
         rs8_triangle(&ref, v);
         rs8_triangle(&ref, v + 3);
         assert(rs8_enqueue(&test, v));
-        assert(rs8_queue.region.features == (k ? RS8_NEEDS_LAYERS : 0));
+        assert(rs8_queue.region.features == (k ? RS8_NEEDS_LAYERS | RS8_NON_565 : 0));
         assert(rs8_queue.used == 4 * k);
         memset(ram + XPDM_HEAP, 0, 4);
         failed = false;
@@ -681,7 +753,7 @@ static void alternating(bool tracked)
         rs8_triangle(&ref, v);
         rs8_triangle(&ref, v + 3);
         assert(rs8_enqueue(&test, v));
-        assert(rs8_queue.region.features == RS8_NEEDS_LAYERS);
+        assert(rs8_queue.region.features == (RS8_NEEDS_LAYERS | RS8_NON_565));
         unsigned copies = 2 + (i >= 32) + (i >= 64) + (i >= 65);
         assert(rs8_queue.used == copies * bytes);
     }
@@ -791,6 +863,8 @@ int main(void)
         rs8_metal_close();
     }
     exercise(2, true);
+    for (unsigned i = 0; i < 4; ++i) check_layers(i);
+    puts("RS3D layered level-zero images and late mip selection exact");
     for (unsigned n = 0; n < 2; ++n) {
         geometry(1, n, false, false);
         geometry(2, n, false, false);

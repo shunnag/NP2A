@@ -10,7 +10,8 @@ static const unsigned rs8_sizes[] = {
 };
 enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
 static id<MTLBuffer> rs8_buffers[RS8Buffers];
-enum { RS8_GENERAL, RS8_DXT, RS8_BASE, RS8_VARIANTS };
+// Match the Metal function constants in shader8.h.
+enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_LAYERS = 4, RS8_VARIANTS };
 static id<MTLComputePipelineState> rs8_pipelines[RS8_VARIANTS];
 static bool rs8_tried;
 static dispatch_group_t rs8_building;
@@ -106,13 +107,19 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
             r->width > 1024 || r->left > 1024 - r->width ||
             r->height > 768 || r->top > 768 - r->height || (r->cards != 1 && r->cards != 2))
             return false;
-        // The zero mask is valid only if every material has at most
-        // one stage and samples level zero. Never reorder the batch.
-        unsigned kind = (r->features & RS8_NEEDS_DXT) ? RS8_DXT :
-                         !r->features ? RS8_BASE : RS8_GENERAL;
+        // Every draw in the batch contributes its requirements. Use
+        // specialised sampling only when every stage qualifies.
+        unsigned kind;
+        switch (r->features) {
+        case 0:
+        case RS8_NON_565:                    kind = RS8_BASE; break;
+        case RS8_NEEDS_LAYERS:               kind = RS8_LAYER_565; break;
+        case RS8_NEEDS_LAYERS | RS8_NON_565: kind = RS8_BASE_LAYERS; break;
+        default: kind = (r->features & RS8_NEEDS_DXT) ? RS8_DXT : RS8_GENERAL; break;
+        }
         id<MTLComputePipelineState> chosen = rs8_pipelines[kind];
 #ifndef RS8_VERIFY
-        if (!chosen && kind == RS8_BASE) chosen = rs8_pipelines[RS8_GENERAL];
+        if (!chosen && kind != RS8_DXT) chosen = rs8_pipelines[RS8_GENERAL];
 #endif
         if (!chosen) return false;
         memset(rs8_buffers[4].contents, 0, rs8_sizes[4]);
