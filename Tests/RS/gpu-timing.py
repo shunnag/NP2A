@@ -43,7 +43,16 @@ assert s["gpu_ms_per_frame"] == 3 and s["worst_delta"]["gpu_ns"] == 3000000
 assert "gpu_ms_per_frame" not in parse([start, stop.replace("measured=3", "measured=2")])
 assert "gpu_ms_per_frame" not in parse([start, start.replace("frame=1 ns=1", "frame=2 ns=2")
                                        .replace("ends=2 draws=90", "ends=3 draws=91")])
-for bad in ([start, stop.replace("measured=3", "measured=4")],
+assert "flush_ms_per_frame" not in parse(events)
+xfer = [events[1] + " flush_ns=100000", events[2] + " flush_ns=850000"]
+s = parse(xfer)
+assert s["copy_ms_per_frame"] == 1 and s["flush_ms_per_frame"] == .75
+assert s["transfer_ms_per_frame"] == .25 and s["worst_delta"]["flush_ns"] == 750000
+for bad in ([xfer[0], events[2]], [events[1], xfer[1]],
+            [xfer[0], events[2] + " flush_ns=0"],
+            [xfer[0], events[2] + " flush_ns=1100001"],
+            [events[1] + " flush_ns=1000001", xfer[1]],
+            [start, stop.replace("measured=3", "measured=4")],
             [start, stop.replace("measured=3", "measured=1")],
             [start, events[2]], [events[1], events[2] + " commands=2"],
             [start, stop.replace("waiting_ns=6000000", "waiting_ns=1000000")],

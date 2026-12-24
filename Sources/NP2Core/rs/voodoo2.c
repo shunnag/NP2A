@@ -44,6 +44,10 @@ unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
         if (d->display_event) rs8_time.submit += rs_boost_time() - start;
         return result;
     }
+    // Switching render targets can finish an entire render pass before
+    // the transfer begins. Report this subset of copy_ns separately so
+    // we can distinguish copy work from waiting for submitted geometry.
+    uint64_t flushed = d->display_event && !d->fence ? rs_boost_time() - start : 0;
     // A third or incompatible copy can force a pending pair to finish
     // inside v2_readback. Exclude that separately timed nested work.
     uint64_t accounted = rs8_time.submit + rs8_time.copy;
@@ -51,7 +55,11 @@ unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
     if (d->display_event) {
         uint64_t elapsed = rs_boost_time() - start;
         uint64_t nested = rs8_time.submit + rs8_time.copy - accounted;
-        if (elapsed >= nested) rs8_time.copy += elapsed - nested;
+        if (elapsed >= nested) {
+            uint64_t transfer = elapsed - nested;
+            rs8_time.copy += transfer;
+            if (flushed <= transfer) rs8_time.flush += flushed;
+        }
     }
     return result;
 }

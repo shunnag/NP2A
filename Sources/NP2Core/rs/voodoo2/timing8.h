@@ -7,7 +7,7 @@
 #include <inttypes.h>
 
 typedef struct {
-    uint64_t frame, last_draw, last_end, submit, copy;
+    uint64_t frame, last_draw, last_end, submit, copy, flush;
     RS8MetalTiming metal;
     uint32_t source;
     bool pending;
@@ -44,14 +44,14 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
     fprintf(stderr, "RS-GPU frame=%" PRIu64 " ns=%" PRIu64 " width=%u height=%u bpp=%u flip=%u"
             " ends=%" PRIu64 " draws=%" PRIu64 " batches=%" PRIu64 " metal=%" PRIu64
             " direct=%" PRIu64 " refused=%" PRIu64 " replays=%" PRIu64
-            " submit_ns=%" PRIu64 " copy_ns=%" PRIu64 " scalar=%" PRIu64 " runs=%" PRIu64
+            " submit_ns=%" PRIu64 " copy_ns=%" PRIu64 " flush_ns=%" PRIu64 " scalar=%" PRIu64 " runs=%" PRIu64
             " assists=%" PRIu64 " decoded=%" PRIu64 " links=%" PRIu64
             " indexed=%" PRIu64 " object_draws=%" PRIu64 " points=%" PRIu64
             " commands=%" PRIu64 " measured=%" PRIu64 " encoding_ns=%" PRIu64
             " waiting_ns=%" PRIu64 " gpu_ns=%" PRIu64 "\n",
             ++t->frame, now, w, h, d->state.active == ND2_RGB565 ? 16u : 32u,
             event == ND2_DISPLAY_FLIP ? 1u : 0u, s->ends, s->draws, s->batches, s->metal,
-            s->direct, s->refused, s->replays, t->submit, t->copy, rs_runtime.scalar,
+            s->direct, s->refused, s->replays, t->submit, t->copy, t->flush, rs_runtime.scalar,
             rs_runtime.runs, rs_runtime.assists, rs_runtime.decoded, rs_runtime.links,
             s->indexed, s->object_draws, s->points, t->metal.commands, t->metal.measured,
             t->metal.encoding, t->metal.waiting, t->metal.gpu);
