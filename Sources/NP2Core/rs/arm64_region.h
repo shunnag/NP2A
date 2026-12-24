@@ -879,14 +879,27 @@ bool rs_lower_region_as(const RSBlock *const blocks[], unsigned n, RSRegion *g, 
         if (node->taken) bind(e, node->taken, node->yes < n ? nodes[node->yes].start : done);
         if (node->next) bind(e, node->next, node->no < n ? nodes[node->no].start : done);
     }
+    unsigned no_progress = 0;
     for (unsigned i = 1; i <= ops; ++i) {
         SideExit *side = guards + i;
         if (!side->guards) continue;
         for (unsigned j = 0; j < side->guards; ++j) bind(e, side->guard[j], e->n);
         add(e, budget, budget, -(int)side->cycles);
+        unsigned exit = done;
         if (side->progress) imm(e, retired, side->progress);
+        else if (no_progress) exit = no_progress;
+        else {
+            // A guard before the first instruction of a successor
+            // keeps the PREV_EIP of the preceding node. Don't count
+            // this attempt as a second block when resuming there.
+            // With no retired instruction at all, preserve visits=1
+            // to distinguish a first-node guard from a frame probe.
+            no_progress = e->n;
+            bind(e, put(e, 0x34000000 | retired), done);
+            add(e, visits, visits, -1);
+        }
         unsigned jump = put(e, 0x14000000);
-        bind(e, jump, done);
+        bind(e, jump, exit);
     }
     if (e->failed) return false;
     out->bytes = 4 * e->n;

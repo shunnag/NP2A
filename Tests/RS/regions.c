@@ -898,7 +898,7 @@ static void dynamic_edges(void)
         {3,{0xc9,0xff,0xd0}},                    // leave; call eax
         {4,{0xff,0x54,0x8f,0xf0}},               // call [edi+4*ecx-16]
     };
-    unsigned successes = 0, blocked = 0, misses = 0;
+    unsigned successes = 0, blocked = 0, misses = 0, empty = 0, partial = 0;
     for (unsigned version = 0; version < sizeof variants / sizeof *variants; ++version) {
         const uint8_t entry[] = {0x43,0xff,0xe2};
         const uint8_t tail[] = {0x46,0xc3};
@@ -950,6 +950,7 @@ static void dynamic_edges(void)
             RSChain model = x;
             RSFrame *s = &model.frame;
             RSFlags f = {0}, flags = {0};
+            unsigned advanced = 0;
             uint32_t pc = start, prev = 0, next = start, before = 0;
             const RSOp *last = NULL;
             for (;;) {
@@ -962,8 +963,11 @@ static void dynamic_edges(void)
                     bool special = o->kind == RS_FRAME || o->kind == RS_INDIRECT;
                     if (!(special ? dynamic_step(o, s, &model, &pc) : execute(o, s, &f, &pc, &model))) {
                         blocked++;
+                        if (i) ++partial;
+                        else if (advanced) ++empty;
                         goto compare;
                     }
+                    if (!i) ++advanced;
                     before = old;
                     last = o;
                     if (o->kind == RS_RET || o->kind == RS_INDIRECT ||
@@ -979,6 +983,7 @@ compare:
             const RSOp *got = rs_region_finish(&g, &x, &next, &prev, &flags);
             assert((!got && !last) || (got && last && !memcmp(got, last, sizeof *got)));
             assert(pc == next && before == prev && x.frame.budget == s->budget);
+            if (got) assert(x.visits == advanced);
             assert(f.low == flags.low && f.ov == flags.ov);
             assert(!!model.recorded == !!x.recorded && model.prev_sp == x.prev_sp);
             assert(!memcmp(x.frame.r, s->r, sizeof s->r));
@@ -987,7 +992,8 @@ compare:
         }
     }
     memset(pages, 0, sizeof pages);
-    assert(successes && misses && blocked);
+    assert(successes && misses && blocked && empty && partial);
+    printf("RS dynamic visits: %u guards before first operation, %u after a prefix\n", empty, partial);
     printf("RS dynamic edges: %u hits, %u target changes, %u rejected accesses\n",
            successes, misses, blocked);
 }
