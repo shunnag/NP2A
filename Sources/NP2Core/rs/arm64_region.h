@@ -31,6 +31,11 @@ static bool region_stack(const RSOp *o)
     return o->kind == RS_PUSH || o->kind == RS_POP || o->kind == RS_CALL || o->kind == RS_RET;
 }
 
+static bool graph_product(const RSOp *o)
+{
+    return o->kind == RS_IMUL || o->kind == RS_WIDE || o->kind == RS_SIGN;
+}
+
 bool rs_region_node(const RSBlock *b)
 {
     bool flat = b->plan.path >= RS_FLAT;
@@ -57,6 +62,14 @@ bool rs_region_node(const RSBlock *b)
                 (o->kind == RS_PUSH && o->extra) ||
                 (o->kind == RS_POP && (o->extra || o->dst == RS_SP)) ||
                 (o->kind >= RS_CALL && i + 1 != b->plan.count)) return false;
+        } else if (graph_product(o)) {
+            // Accept only the straight-line register idiom in which a
+            // full flag writer must retire before any consumer or exit.
+            // Division has a separate error edge and must stay outside.
+            if (b->plan.path != RS_USER || (b->mode & RS_386) || o->width != 4 || rs_memory(o) ||
+                (o->kind == RS_WIDE && (o->extra < 4 || o->extra > 5)) ||
+                (o->kind != RS_SIGN && !replaced_in_registers(o + 1, b->plan.count - i - 1)))
+                return false;
         } else if (o->kind == RS_PACK || o->kind == RS_XMM_DIRECT) {
             if (!b->plan.bank) return false;
         } else if (o->kind > RS_NOP && !(o->kind >= RS_SHL && o->kind <= RS_SAR)) {
@@ -464,6 +477,12 @@ static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
         graph_stack(e, g, id, stop);
         return;
     }
+    if (graph_product(o)) {
+        RSProgress unused = {0};
+        if (f->save[i] || f->need[i]) { e->failed = true; return; }
+        chain_product(e, o, f, i, stop, &unused);
+        return;
+    }
     unsigned location = ptr;
     if (node->local.members & (1u << i)) {
         unsigned width = node->local.width[i], delta = node->local.delta[i];
@@ -558,6 +577,9 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             ops + block->plan.count > RS_REGION_OPS) return false;
         RSChainLevel level = block->plan.floating ? RS_CHAIN_AFP :
                              block->plan.bank ? RS_CHAIN_XMM : RS_CHAIN_SCALAR;
+        if (level == RS_CHAIN_SCALAR && g->path == RS_USER)
+            for (unsigned i = 0; i < block->plan.count; ++i)
+                if (graph_product(block->op+i)) level = RS_CHAIN_XMM;
         bool predicate = rs_region_predicate(block);
         if (predicate) {
             node->flow.count = block->plan.count;

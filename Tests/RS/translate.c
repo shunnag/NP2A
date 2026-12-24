@@ -684,6 +684,87 @@ static void permissions(void)
 // Simulate a paged user block with forwarding between GPRs, XMM
 // registers and memory. Reuse one translation while changing both TLB
 // permissions, addresses and aliases of the executing code.
+// Embed a multiply whose flags must be overwritten, including both
+// halves of EDX:EAX, between a live integer prefix and a counted exit.
+static void region_products(void)
+{
+    const uint32_t saved = seed;
+    const uint8_t head[] = {0x01,0xf7,0x74,0x52}; // ADD EDI,ESI / JZ outside
+    const uint8_t tail[] = {0xc1,0xfa,3,0x89,0xd0,0xc1,0xe8,31,0x01,0xc2,0x49,0x75,0};
+    const uint8_t multiply[][4] = {{2,0xf7,0xe3}, {2,0xf7,0xeb}, {3,0x0f,0xaf,0xd3},
+                                   {3,0x6b,0xd3,0x81}, {1,0x99}};
+    uint8_t bytes[32];
+    RSCode code;
+    for (unsigned k = 0; k < sizeof multiply / sizeof *multiply; ++k) {
+        unsigned len = multiply[k][0] + sizeof tail;
+        memcpy(bytes, head, sizeof head);
+        memcpy(bytes+4, multiply[k]+1, multiply[k][0]);
+        memcpy(bytes+4+multiply[k][0], tail, sizeof tail);
+        bytes[4+len-1] = (uint8_t)-len;
+        RSBlock a = {.tag = 0x4510}, b = {.tag = 0x4514};
+        const RSBlock *nodes[] = {&a, &b};
+        rs_decode_block(&a, bytes, sizeof head, RS_OP32|RS_AS32);
+        rs_decode_block(&b, bytes+4, len, RS_OP32|RS_AS32);
+        assert(rs_lower_chain(&a, &code, RS_USER));
+        assert(rs_lower_chain_target(&b, &code, RS_USER, RS_CHAIN_XMM) && b.count == b.plan.count);
+        RSRegion region = {0};
+        assert(rs_lower_region(nodes, 2, &region, &code));
+        RSNative run = rs_host_publish(code.words, code.bytes);
+        assert(run);
+        for (unsigned j = 0; j < 4096; ++j) {
+            RSChain x = {.pc = a.tag, .code = bytes};
+            RSFlags f = {next() & 255u, next()}, found = f;
+            for (unsigned i = 0; i < 8; ++i) x.frame.r[i] = next();
+            x.frame.r[RS_CX] = 1 + j % 9;
+            if (!(j % 31)) x.frame.r[RS_DI] = -x.frame.r[RS_SI];
+            x.frame.budget = j & 1 ? 9999 : 1 + j % 100;
+            x.frame.carry = f.low & RS_CF;
+            x.frame.zero_value = !(f.low & RS_ZF);
+            RSFrame ref = x.frame;
+            uint32_t *r = ref.r;
+            uint32_t pc = a.tag, prev = 0;
+            while (pc == a.tag || pc == b.tag) {
+                const RSBlock *leaf = pc == a.tag ? &a : &b;
+                if (ref.budget < leaf->plan.minimum) break;
+                for (unsigned i = 0; i < leaf->count; ++i) {
+                    const RSOp *o = leaf->op + i;
+                    prev = pc;
+                    pc += o->len;
+                    ref.budget -= o->cycles;
+                    if (o->kind == RS_JCC) {
+                        if (rs_take(o, f, r[RS_CX])) {
+                            pc += o->imm;
+                            ref.budget -= (int)rs_branch_cost(o) - o->cycles;
+                        }
+                    } else if (o->kind == RS_SIGN) r[RS_DX] = 0u - (r[RS_AX] >> 31);
+                    else if (o->kind == RS_WIDE) {
+                        uint64_t m = rs_product(4, o->extra & 1, r[RS_AX], r[RS_BX], &f);
+                        r[RS_AX] = (uint32_t)m;
+                        r[RS_DX] = m >> 32;
+                    } else if (rs_is_shift(o->kind)) r[o->dst] = rs_shift(o, r[o->dst], o->imm, &f);
+                    else {
+                        uint32_t lhs = o->kind == RS_IMUL && o->opcode != 0x0f ? o->imm : r[o->dst];
+                        r[o->dst] = rs_alu(o->kind, 4, lhs, o->src < 8 ? r[o->src] : o->imm, &f);
+                    }
+                }
+            }
+            run(&x);
+            assert(!!x.last == !!prev);
+            if (prev) {
+                uint32_t end, last;
+                assert(rs_region_finish(&region, &x, &end, &last, &found));
+                assert(end == pc && last == prev && f.low == found.low && f.ov == found.ov);
+            }
+            assert(ref.budget == x.frame.budget && !memcmp(r, x.frame.r, sizeof ref.r));
+        }
+        if (k != 4) {
+            b.op[1].kind = RS_ADC; // CF observed before full replacement
+            assert(!rs_region_node(&b));
+        }
+    }
+    seed = saved;
+}
+
 // Directly exercise the linked emitter, including faults before and
 // after an aliased operand. Compare exact NP2 carry and OV encodings,
 // preserved flags, both implicit registers and the retirement prefix.
@@ -2188,6 +2269,7 @@ int main(int argc, char **argv)
     bios_hooks();
     permissions();
     chain_products();
+    region_products();
     chain_vectors();
     chain_fp_exit();
     region_vectors();
