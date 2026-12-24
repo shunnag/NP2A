@@ -12,7 +12,7 @@
 
 // MAP_JIT is a process resource. Never request unsigned executable memory
 // as a second choice. Only the CPU thread writes, outside any worker batch.
-enum { arena_size = 8 * 1024 * 1024 };
+enum { arena_size = 64 * 1024 * 1024 };
 static unsigned char *arena;
 static size_t start;
 static uint32_t generation = 1;

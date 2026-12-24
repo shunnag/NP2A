@@ -7,8 +7,8 @@
 #include <arm_neon.h>
 #endif
 
-enum { RS_INDEX_BITS = 14, RS_ENTRIES = 1 << RS_INDEX_BITS,
-       RS_VICTIM_BITS = 11, RS_VICTIMS = 1 << RS_VICTIM_BITS };
+enum { RS_INDEX_BITS = 16, RS_ENTRIES = 1 << RS_INDEX_BITS,
+       RS_VICTIM_BITS = 13, RS_VICTIMS = 1 << RS_VICTIM_BITS };
 extern RSBlock rs_victims[RS_VICTIMS];
 extern RSBlock rs_blocks[RS_ENTRIES];
 static inline RSBlock *rs_slot(uint32_t key)

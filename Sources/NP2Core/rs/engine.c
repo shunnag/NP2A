@@ -466,7 +466,7 @@ static RSBlock *translate(RSBlock *block, const uint8_t *code, unsigned size, ui
 static inline bool warming_up(const RSBlock *b)
 {
     if (b->heat < 8) return true;
-    if (b->heat >= 64 || b->plan.native || rs_mp_count < 2 ||
+    if (b->heat >= 12 || b->plan.native || rs_mp_count < 2 ||
         !CPU_STAT_PAGING || rs_runtime.mode != RS_AUTO ||
         b->mode != (RS_OP32 | RS_AS32)) return false;
     const RSOp *last = &b->op[b->count - 1];

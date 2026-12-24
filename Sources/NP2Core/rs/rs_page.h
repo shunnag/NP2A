@@ -9,7 +9,7 @@ enum {
 #if defined(NP2A_RS_SMALL_TLB)
     RS_TLB_BITS = 6,
 #else
-    RS_TLB_BITS = 7,
+    RS_TLB_BITS = 10,
 #endif
     RS_TLB_COUNT = 1 << RS_TLB_BITS,
     RS_TLB_MASK = RS_TLB_COUNT - 1,

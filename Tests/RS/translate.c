@@ -2007,6 +2007,30 @@ static void bios_hooks(void)
     }
 }
 
+// Never depend on the code size distribution of the random sample
+// to exercise arena rollover. Publish a real, bounded translation with
+// trailing zero padding if the sample still fits in one generation.
+static void exercise_rollover(void)
+{
+    if (rs_host_generation() != 1) return;
+    const uint8_t bytes[] = {0x89,0xd8, 0x01,0xc8, 0x83,0xef,1, 0x75,0xf7};
+    RSBlock b = {0};
+    RSCode code = {0};
+    rs_decode_block(&b, bytes, sizeof bytes, RS_OP32 | RS_AS32);
+    assert(rs_lower(&b, &code) && b.plan.loop);
+    unsigned limit = (128u * 1024u * 1024u) / sizeof code.words;
+    RSNative fn = NULL;
+    while (rs_host_generation() == 1 && limit) {
+        --limit;
+        fn = rs_host_publish(code.words, sizeof code.words);
+        assert(fn);
+    }
+    assert(fn && rs_host_generation() == 2);
+    RSFrame frame = {.r = {[RS_BX] = 4, [RS_CX] = 13, [RS_DI] = 5}, .budget = 500};
+    fn(&frame);
+    assert(frame.r[RS_DI] == 0 && frame.r[RS_AX] == 17 && frame.iterations == 5);
+}
+
 int main(int argc, char **argv)
 {
     identity();
@@ -2214,6 +2238,7 @@ int main(int argc, char **argv)
     }
     cached_words(vm, count / 32);
     strides(vm);
+    if (count >= 40000) exercise_rollover();
     printf("Conditional splits=%u memory=%u last-branch=%u\n", repaired, repaired_memory, repaired_branch);
     assert(repaired && repaired_memory);
     printf("%u blocks (%u instructions), %u frames, %u loops, %u memory, %u video, "

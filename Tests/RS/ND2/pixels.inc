@@ -13,13 +13,28 @@ extern int rs_pixel_pair_test(uint32_t, uint32_t, uint32_t, uint32_t, unsigned);
 
 extern const void * MEMCALL cpu_rs_data_tlb(void);
 
+// A wider DTLB can place an alias in an earlier page directory
+// entry. Keep the directory at 60000h separate from all PTEs.
+// 61000h maps the top 4 MiB. Allocate the earlier tables above the
+// code, RAM and auxiliary test pages, with warm PDE access bits.
+static uint32_t pixel_source_entry(uint32_t linear, uint32_t table)
+{
+    unsigned pd = linear >> 22;
+    unsigned distance = 1023 - pd;
+    if (distance) {
+        table = 0x68000 + (distance - 1) * CPU_PAGE_SIZE;
+        memp_write32(0x60000 + pd * 4, table | 0x27);
+    }
+    return table + ((linear >> 10) & 4092);
+}
+
 // Each load displaces the write translation, which the store must
 // reproduce exactly. Use the same slot with varying virtual distances.
 static int check_pixel_conflict(const RSBlock *b, uint32_t ip, uint32_t table,
                                 uint32_t page, uint32_t vram, uint8_t *pixels)
 {
     const uint32_t stride = RS_TLB_COUNT * CPU_PAGE_SIZE;
-    const uint32_t alias = vram - stride, source = page - RS_TLB_COUNT * 4;
+    const uint32_t alias = vram - stride, source = pixel_source_entry(alias, table);
     const uint32_t dir = 0x60ffc, target = 0xf0000000;
     const I386STAT start = CPU_STATSAVE;
     const uint32_t pde = memp_read32(dir);
@@ -79,8 +94,8 @@ static int check_pixel_conflict(const RSBlock *b, uint32_t ip, uint32_t table,
 
     for (unsigned i = 0; i < 256; ++i) {
         const unsigned distance = 1 + i % 7;
-        const uint32_t at = page - 4 * distance * RS_TLB_COUNT;
         const uint32_t src = vram - distance * stride;
+        const uint32_t at = pixel_source_entry(src, table);
         const uint32_t read = 0x63021 | ((i & 7) << 1);
         const uint32_t write = w | (i & 8 ? CPU_PTE_USER_MODE : 0) | (i & 16 ? CPU_PTE_GLOBAL_PAGE : 0);
         CPU_STATSAVE = start;
@@ -273,10 +288,11 @@ __attribute__((visibility("default"))) int rs_pixel_check(void)
     CPU_STATSAVE = start;
     PIXEL(check_pixel_conflict(&b, ip, table, page, vram, pixels));
     // An alias of the idle peer's RAM that shares the Xe10 DTLB slot.
-    memp_write32(page - 4 * RS_TLB_COUNT, memp_read32(table + 28));
+    uint32_t slot = pixel_source_entry(vram - RS_TLB_COUNT * CPU_PAGE_SIZE, table);
+    memp_write32(slot, memp_read32(table + 28));
     PIXEL(rs_pixel_pair_test(ip, ram, vram, vram - RS_TLB_COUNT * CPU_PAGE_SIZE,
                              21 - b.op[0].cycles - b.op[1].cycles));
-    memp_write32(page - 4 * RS_TLB_COUNT, 0);
+    memp_write32(slot, 0);
     tlb_flush_page(vram);
     memp_write32(page, 0x64007);
     PIXEL(laddr2paddr(vram, CPU_PAGE_WRITE_DATA) == 0x64000);
