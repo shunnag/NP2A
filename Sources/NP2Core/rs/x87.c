@@ -784,7 +784,8 @@ static bool compile_predicate(RSBlock *b)
     // either operand width regardless of the active precision control.
     b->plan.stack = (RSX87Plan){.access = access, .clocks = clocks, .empty = 128,
                                 .live = 128, .top = 7, .compare = true, .written = 384,
-                                .last = prefix + 1, .status_tail = 3};
+                                .last = prefix + 1, .status_tail = 3,
+                                .data = o[1].seg, .clears_c1 = true};
     b->plan.native = linked_predicate;
     return true;
 }

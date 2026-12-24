@@ -452,7 +452,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
     uint8_t *data = mem + physical;
     laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
     laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
-    for (unsigned kind = 0; kind < 24; ++kind) {
+    for (unsigned kind = 0; kind < 28; ++kind) {
         uint8_t bytes[] = {
             0xd9,0x06,                  // FLD [ESI]
             0x83,0xc6,16,0x83,0xc7,8,0x8b,0xd0,
@@ -508,7 +508,17 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
                 cut[1] = 9;
                 cut[2] = 17;
             }
-            if (kind >= 22) {
+            if (kind >= 24) {
+                // Run a balanced predicate while another value is
+                // already on the stack. Its pop exposes that value.
+                static const uint8_t pair[] = {
+                    0xd9,0x86,0xf4,0xff,0xff,0xff, 0xd8,0x5e,0xf8
+                };
+                static const uint8_t product[] = {
+                    0xd9,0x46,0xf4, 0xd8,0x4e,0xf4, 0xd8,0x5e,0xf8
+                };
+                memcpy(bytes+10, kind < 26 ? pair : product, sizeof pair);
+            } else if (kind >= 22) {
                 // On lap two, branch past the pop. The join at DEC
                 // has two incoming TOPs and different tag sets. The
                 // next FLD must reject before any output is changed.
@@ -545,7 +555,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             b->tag = 0x408200 + cut[n];
             rs_decode_profile(b, bytes+cut[n], cut[n+1]-cut[n], 3, kind < 4 ? kind >> 1 : kind & 1);
             if (!(n & 1)) {
-                XCHECK(rs_x87_compile(b) && rs_region_stack(b));
+                XCHECK(rs_x87_compile(b) && (kind >= 24 && n == 2 ? rs_region_predicate(b) : rs_region_stack(b)));
                 reserve[n] = b->plan.stack.clocks - b->op[b->plan.count-1].cycles + 1;
             } else {
                 XCHECK(rs_lower_chain(b, &code, RS_USER));
@@ -598,12 +608,12 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             RSFlags flags = {0}, result = {0};
             uint32_t pc = x.pc, prev = 0;
             for (unsigned step = 0; step < 16; ++step) {
-                if (kind >= 22 && step == 7) break;
+                if ((kind >= 24 && step == 4) || (kind >= 22 && step == 7)) break;
                 unsigned n = kind >= 22 && step == 6 ? 3 : step & 3;
                 const RSBlock *b = nodes[n];
                 bool compare = kind >= 10;
                 bool fault = (!compare && (test == 2 || test == 3)) ||
-                             (test == 5 && (kind < 4 || (compare && kind < 16)));
+                             (test == 5 && (kind < 4 || (compare && (kind < 16 || kind >= 24))));
                 bool preloaded = kind == 20 || kind == 21;
                 unsigned nan_step = (kind < 4 || compare) && !preloaded ? 6 : 4;
                 if ((kind >= 8 && !compare && step == 4) || ref.frame.budget < reserve[n] ||

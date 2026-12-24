@@ -692,7 +692,11 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     Emit *e = &storage;
     SideExit guards[RS_REGION_OPS + 1];
     g->vectors = bank.bank != 0;
-    if ((g->vectors && rs_region_fp(g)) || (g->fp_stack && g->fp_empty)) return false;
+    if (g->vectors && rs_region_fp(g)) return false;
+    // A balanced load/compare can share the general stack transaction.
+    // Check its empty slots at the actual, possibly nonzero TOP. Retain
+    // the smaller predicate lowering for graphs of predicates alone.
+    if (g->fp_stack) g->fp_empty = 0;
     g->floating = bank.floating;
     graph_saved(e, true);
     if (g->vectors) {
@@ -741,7 +745,8 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             for (unsigned j = 0; j < n; ++j) {
                 if (!input[j].tops) continue;
                 FPInputs next = input[j];
-                if (rs_region_stack(blocks[j])) next = fp_success(next, blocks[j], top[j]);
+                if (rs_region_stack(blocks[j]) || rs_region_predicate(blocks[j]))
+                    next = fp_success(next, blocks[j], top[j]);
                 if (nodes[j].no < n) changed |= fp_join(input + nodes[j].no, next);
                 if (nodes[j].yes < n) changed |= fp_join(input + nodes[j].yes, next);
             }
@@ -770,7 +775,8 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             g->offset[id] = offset;
             guards[id] = (SideExit){ .cycles = (int)cycles - node->reserve,
                                      .progress = i ? id - 1 : 0 };
-            if (rs_region_stack(block) && (!block->plan.stack.compare || i + 2 < node->flow.count)) {
+            if (g->fp_stack && (rs_region_stack(block) || rs_region_predicate(block)) &&
+                (!block->plan.stack.compare || i + 2 < node->flow.count)) {
                 if (!i) graph_stack_fp(e, block, node->first, g->span, top[j], input[j], guards + id);
             } else if (block->plan.stack.compare && i + 2 < node->flow.count) {
                 if (!i) graph_predicate(e, block, node->first, g->span, guards + id);
