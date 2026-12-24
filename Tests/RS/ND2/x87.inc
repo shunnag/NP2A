@@ -1006,6 +1006,12 @@ static int user_page_view(void)
            write = CPU_PAGE_WRITE_DATA | CPU_PAGE_USER_MODE };
     extern const void * MEMCALL cpu_rs_user_map(void);
     unsigned saved = rs_mp_id;
+    __typeof__(i386cpuid) identity = i386cpuid;
+    i386cpuid.cpu_family = RS_FAMILY;
+    i386cpuid.cpu_model = RS_MODEL;
+    i386cpuid.cpu_stepping = RS_STEPPING;
+    XCHECK((rs_mp_features() & (CPU_FEATURE_PSE | CPU_FEATURE_PGE)) ==
+           (CPU_FEATURE_PSE | CPU_FEATURE_PGE));
     const unsigned u = R >> 12, v = C >> 12;
     rs_mp_id = 0;
     rs_mp_tlb_clear();
@@ -1039,18 +1045,28 @@ static int user_page_view(void)
     memp_write32(0x61008, P | CPU_PTE_GLOBAL_PAGE | 7);
     XCHECK(laddr2paddr(R, write) == P && b[u].read && b[u].write);
     tlb_flush();
-    XCHECK(!!b[u].read == !!(rs_mp_features() & CPU_FEATURE_PGE));
-    XCHECK(!!b[u].read == !!b[u].write);
+    XCHECK(b[u].read && b[u].write);
     CPU_CR4 &= ~CPU_CR4_PGE;
     tlb_flush();
     XCHECK(!b[u].read && !b[u].write && a[v].read && a[v].write);
+    // Populate two different 4 KiB slots through one 4 MiB mapping.
+    // INVLPG at a third offset must revoke both, on this CPU only.
+    CPU_CR4 |= CPU_CR4_PSE;
+    memp_write32(0x60000 + (C >> 22) * 4, CPU_PDE_PAGE_SIZE | 7);
+    XCHECK(laddr2paddr(C, write) == 0x2000 && b[v].read && b[v].write);
+    XCHECK(laddr2paddr(C + 4096, read) == 0x3000 && b[v+1].read && b[v+1].write);
+    tlb_flush_page(C + 8192);
+    XCHECK(!b[v].read && !b[v].write && !b[v+1].read && !b[v+1].write);
+    XCHECK(a[v].read && a[v].write);
+    CPU_CR4 &= ~CPU_CR4_PSE;
     rs_mp_tlb_clear();
+    i386cpuid = identity;
     XCHECK(!a[v].read && !a[v].write);
     rs_mp_id = saved;
     rs_mp_tlb_select();
     memp_write32(0x60000 + (C >> 22) * 4, 0);
     memp_write32(0x61008, P | 7);
-    puts("RS user pages: DTLB collisions, code fetch, SMP, device, D and PGE OK");
+    puts("RS user pages: DTLB collisions, code fetch, SMP, device, D, PGE and PSE OK");
     return 1;
 }
 
