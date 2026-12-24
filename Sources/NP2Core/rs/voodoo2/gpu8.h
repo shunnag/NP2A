@@ -37,6 +37,8 @@ typedef struct {
     // Zero for the fixed pipeline. Otherwise an offset + 1 into the
     // immutable texture snapshot and this command's first face.
     unsigned program, first;
+    // Host-only sampler hint. Never populated from the wire packet.
+    unsigned direct_dxt5;
 } RS8Material;
 
 typedef struct {
@@ -54,7 +56,7 @@ typedef struct {
 } RS8Workspace;
 
 _Static_assert(sizeof(RS8Vertex) == 48 && sizeof(RS8Face) == 164 &&
-               sizeof(RS8Material) == 508 && sizeof(RS8Region) == 32, "Metal draw layout");
+               sizeof(RS8Material) == 512 && sizeof(RS8Region) == 32, "Metal draw layout");
 
 // CPU owns these mappings outside GPU execution. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.

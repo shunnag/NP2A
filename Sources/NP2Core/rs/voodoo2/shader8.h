@@ -3,7 +3,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 _Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15 && RS8_Q8W8V8U8 == 16 && RS8_V16U16 == 17, "Metal colour stage formats");
-_Static_assert(RS8_DXT1 == 10 && RS8_8888 == 6, "Metal texture formats");
+_Static_assert(RS8_DXT1 == 10 && RS8_DXT5 == 14 && RS8_8888 == 6, "Metal texture formats");
 #define MSL8(...) @#__VA_ARGS__
 _Static_assert(RS8_WIDE_TARGET == 32 && RS8_PIXELS == 786432, "Metal XRGB depth plane");
 static NSString *const rs8_program = @"#include <metal_stdlib>\n"
@@ -14,7 +14,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     using namespace metal;
     constant uint variant [[function_constant(0)]];
     constant bool tintARGB = variant == 12;
-    constant bool usePS = variant == 5;
+    constant bool directDXT5 = variant == 13;
+    constant bool usePS = variant == 5 || directDXT5;
     constant bool withDXT = variant == 1 || usePS || variant == 6 || variant == 8 || variant == 9 || variant == 11;
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
@@ -32,8 +33,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint fog, fogColor, specular, factor, dither;
         Stage t;
     };
-    struct Material { Image image; Style s; Image second; Stage t1; Image third; Stage t2; float bump[6]; uint program, first; };
-    static_assert(sizeof(Material) == 508, "material layout");
+    struct Material { Image image; Style s; Image second; Stage t1; Image third; Stage t2; float bump[6]; uint program, first, direct; };
+    static_assert(sizeof(Material) == 512, "material layout");
     struct Region { uint left, top, width, height, cards, faces, tiled, features; };
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
@@ -62,7 +63,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return (c.r << 11) | (c.g << 5) | c.b;
     }
     inline uint addressTexel(int p, int n, uint mode) {
-        return uint(!tintARGB && mode == 3 ? clamp(p, 0, n - 1) : p & (n - 1));
+        return uint(!tintARGB && !directDXT5 && mode == 3 ? clamp(p, 0, n - 1) : p & (n - 1));
     }
     inline float4 texel(device const uchar *p, uint f) {
         if (f == 16)
@@ -82,6 +83,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return expand(*(device const ushort *)p, f);
     }
     inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y) {
+        if (directDXT5) f = 14;
         if (variant == 9) f = 10;
         if (tintARGB || variant == 10 || (variant == 11 && f != 10))
             return rgba(*(device const uint *)(p + pitch * y + 4 * x));
@@ -122,7 +124,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline float4 filtered(device const uchar *ram, I &im, S &state,
                            float2 uv, float lod) {
         if (!im.levels) return float4(0);
-        if (tintARGB) {
+        if (tintARGB || directDXT5) {
             if (abs(uv.x) >= 4096.f) uv.x -= floor(uv.x);
             if (abs(uv.y) >= 4096.f) uv.y -= floor(uv.y);
             uint level = lod > 0.f ? uint(min(lod, float(im.levels - 1)) + 0.5f) : 0u;
@@ -184,6 +186,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     static_assert(sizeof(RS8PSState) == 2960 && sizeof(RS8PSFace) == 208, "pixel layout");
     )
 #define RS8_PIXEL_CODE(...) MSL8(__VA_ARGS__)
+#define PS_DIRECT directDXT5
 #define PS_SHARED device
 #define PS_LOCAL thread
 #define PS_MATH

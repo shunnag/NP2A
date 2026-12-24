@@ -253,6 +253,25 @@ fail:
 }
 
 #ifdef RS8_METAL
+// A single linear wrap sample, an optional independent kill and one
+// ALU instruction. The CPU always interprets the full decoded program.
+// A projected face and a vertex program share this immutable snapshot.
+static bool rs8_ps_direct_dxt5(const RS8PSState *ps)
+{
+    const RS8PSProgram *p = &ps->program;
+    const RS8Stage *t = &ps->map[0].stage;
+    const RS8Image *im = &ps->map[0].face[0];
+    if (p->addressing != 1 && p->addressing != 2) return false;
+    if (p->count != p->addressing + 1 || ps->cubes || p->samples != 1 ||
+        p->inst[0].op != 66 || (p->inst[0].dst & 255) != RS8_PS_T) return false;
+    if (p->addressing == 2) {
+        unsigned unit = (p->inst[1].dst & 255) - RS8_PS_T;
+        if (p->inst[1].op != 65 || unit >= RS8_PS_SAMPLERS) return false;
+    }
+    return im->format == RS8_DXT5 && im->levels && t->u == 1 && t->v == 1 &&
+           t->min == 2 && t->mag == 2 && t->mip == 2;
+}
+
 // Keep all faces in issue order, even across fixed and programmable
 // draws. Preflight the whole packet before committing any queue entry.
 // The aligned program, extra vertex attributes and texels form an
@@ -286,6 +305,7 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
     a->region.features |= RS8_PIXEL_PROGRAM;
     a->used = (a->used + 15u) & ~15u;
     a->map.materials[a->materials - 1].program = a->used + 1;
+    a->map.materials[a->materials - 1].direct_dxt5 = rs8_ps_direct_dxt5(ps);
     RS8PSState *copy = (RS8PSState *)(a->map.textures + a->used);
     *copy = *ps;
     unsigned uv = (unsigned)sizeof(RS8PSFace) * faces;

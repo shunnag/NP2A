@@ -10,6 +10,7 @@
 #else
 #define PS_MATH
 #endif
+#define PS_DIRECT 0
 #define PS_LOCAL
 #define PS_SHARED
 #define PS_SPLAT(x) ((RS8Color)(x))
@@ -121,6 +122,24 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
     r[6] = PS_LIMIT(*src, 0.f, 1.f);
     r[7] = PS_LIMIT(secondary, 0.f, 1.f);
     for (unsigned j = 0; j < 8; ++j) r[8 + j] = m->constants[j];
+    if (PS_DIRECT) {
+        // Only the Metal variant selected after rs8_ps_direct_dxt5.
+        // No dependent coordinates. Retain all ALU argument modifiers,
+        // masks, shifts, saturation and zero-initialised components.
+        unsigned end = m->program.addressing;
+        if (end == 2) {
+            RS8Color kill = tc[(m->program.inst[1].dst & 255) - 2];
+            if (kill.x < 0 || kill.y < 0 || kill.z < 0) return false;
+        }
+        RS8Color tex = tc[0];
+        if (!(PS_ABS(tex.x) <= 1.e30f && PS_ABS(tex.y) <= 1.e30f && PS_ABS(tex.z) <= 1.e30f))
+            return false;
+        r[2] = PS_FILTER(ram, m->map, 0, tex.xy, lod.x);
+        PS_SHARED const RS8PSInstruction *i = m->program.inst + end;
+        rs8_ps_put(r, i->dst, rs8_ps_alu(r, i));
+        *src = PS_LIMIT(r[0], 0.f, 1.f);
+        return true;
+    }
     if (!m->program.count) {
         // Fixed-function cube maps and a fourth texture share the
         // full coordinates, without inventing a guest shader.
@@ -221,6 +240,7 @@ static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED 
 )
 #undef RS8_PIXEL_CODE
 #undef PS_MATH
+#undef PS_DIRECT
 #undef PS_LOCAL
 #undef PS_SHARED
 #undef PS_SPLAT

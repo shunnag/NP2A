@@ -48,7 +48,10 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
         {.size=15, .code={66,tex, 66,tex+1, 66,tex+2, 18,out,t,t+1,t+2, 5,out,r0,v0}},
         {.size=8, .code={64,tex, 1,0x80070000u,t, 0x40000001u,0x80080000u,0x90ff0000u}},
         {.size=14, .code={64,tex, 73,tex+1,t, 73,tex+2,t, 74,tex+3,t, 1,out,t+3}},
-        {.size=0}
+        {.size=0},
+        {.size=6, .code={66,tex, 5,out,t,v0}},
+        {.size=9, .code={66,tex,65,tex+1, 4,out,t,v0,c0}},
+        {.size=5, .code={66,tex, 1,0x80170000u,0xb11b0000u}}
     };
     RS8Vertex v[faces*3];
     RS8PSFace extra[faces];
@@ -77,6 +80,34 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
                 for (unsigned i = 0; i < 1024; ++i) ram[base+i] = random_word() >> 24;
             }
         }
+        if (j >= 8) {
+            RS8PSMap *s = env.map;
+            s->stage.v = 1;
+            s->face[0].format = RS8_DXT5;
+            assert(rs8_append_level(s->face, XPDM_HEAP + 256, 32));
+            assert(rs8_ps_direct_dxt5(&env));
+#define EXCLUDE_DIRECT(field, val) do { RS8PSState t = env; t.field = val; \
+                                        assert(!rs8_ps_direct_dxt5(&t)); } while (0)
+            EXCLUDE_DIRECT(program.addressing, 0);
+            EXCLUDE_DIRECT(program.addressing, 3);
+            EXCLUDE_DIRECT(program.count, 4);
+            EXCLUDE_DIRECT(program.samples, 3);
+            EXCLUDE_DIRECT(program.inst[0].op, 64);
+            EXCLUDE_DIRECT(program.inst[0].dst, 3);
+            if (j == 9) {
+                EXCLUDE_DIRECT(program.inst[1].op, 66);
+                EXCLUDE_DIRECT(program.inst[1].dst, 6);
+            }
+            EXCLUDE_DIRECT(cubes, 1);
+            EXCLUDE_DIRECT(map[0].face[0].format, RS8_DXT1);
+            EXCLUDE_DIRECT(map[0].face[0].levels, 0);
+            EXCLUDE_DIRECT(map[0].stage.v, 3);
+            EXCLUDE_DIRECT(map[0].stage.u, 3);
+            EXCLUDE_DIRECT(map[0].stage.mip, 3);
+            EXCLUDE_DIRECT(map[0].stage.min, 1);
+            EXCLUDE_DIRECT(map[0].stage.mag, 1);
+#undef EXCLUDE_DIRECT
+        }
         for (unsigned i = 0; i < faces; i += 2) quad(v + i * 3, (i/2 % 4) * 64, i/8 * 32, 64, 32, 1);
         for (unsigned i = 0; i < faces; ++i) {
             for (unsigned k = 0; k < 3; ++k) {
@@ -84,8 +115,9 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
                 float x = corner->x / width, y = corner->y / height;
                 corner->rw = j == 2 ? 1.f + x : 1.f;
                 RS8Color t0 = {x - .25f, y, .875f, 1};
+                if (j == 9) t0.xy *= 32;
                 if (!j) t0[(i/2 % 6) >> 1] = (i/2 & 1) ? -1 : 1;
-                extra[i].v[k] = (RS8PSUV){.t = {t0, {1,x,y,1}, {x,1,y,1}, {x,y,1,1}}};
+                extra[i].v[k] = (RS8PSUV){.t = {t0, {j == 9 ? x - .5f : 1.f,x,y,1}, {x,1,y,1}, {x,y,1,1}}};
             }
             assert(rs8_ps_coords(&env, v + 3*i, extra + i));
         }
@@ -108,6 +140,7 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
         }
         assert(rs8_ps_enqueue(&test, &env, &batch) && rs8_queue.region.features ==
                (RS8_PIXEL_PROGRAM | (wide ? RS8_WIDE_TARGET : 0)));
+        assert(rs8_queue.map.materials[rs8_queue.materials - 1].direct_dxt5 == (j >= 8));
         if (mixed && j == 0)
             assert(rs8_queue.used == 3 * (sizeof env + sizeof extra) + 7 * 1024);
         memset(v, 0, sizeof v);

@@ -12,9 +12,9 @@ enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
 static id<MTLBuffer> rs8_buffers[RS8Buffers];
 // Match the Metal function constants in shader8.h.
 enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_LAYERS = 4,
-       RS8_PIXEL = 5, RS8_VARIANTS };
+       RS8_PIXEL = 5, RS8_VARIANTS, RS8_DIRECT_DXT5 = 13 };
 static id<MTLComputePipelineState> rs8_pipelines[RS8_VARIANTS];
-static id<MTLRenderPipelineState> rs8_render[RS8_VARIANTS], rs8_large_face[RS8_VARIANTS];
+static id<MTLRenderPipelineState> rs8_render[RS8_DIRECT_DXT5 + 1], rs8_large_face[RS8_VARIANTS];
 static id<MTLTexture> rs8_target_image;
 // The emulation thread is the sole reader and writer. Only take
 // timestamps during explicit timing runs, after preparing the inputs.
@@ -117,6 +117,7 @@ void rs8_metal_close(void)
         DROP(rs8_render[i]);
         DROP(rs8_large_face[i]);
     }
+    DROP(rs8_render[RS8_DIRECT_DXT5]);
     for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
     for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_pipelines[i]);
     rs8_tried = false;
@@ -166,6 +167,7 @@ static void rs8_compile(id<MTLDevice> device)
             if (i != RS8_PIXEL)
                 rs8_large_face[i] = rs8_object_pipeline(library, @"rs8Vertex", @"rs8UniformFace", i);
         }
+        if (rs8_render[RS8_PIXEL]) rs8_build_render(library, RS8_DIRECT_DXT5);
         if (rs8_render[RS8_GENERAL]) rs8_build_mesh(library);
         DROP(library);
     }
@@ -249,7 +251,15 @@ bool rs8_metal_triangles(const RS8Region *r)
 // pipeline preserves tile memory, draw order and the original vertex IDs.
 static unsigned rs8_material_pipeline(const RS8Material *m, unsigned fallback)
 {
-    if (m->program) return RS8_PIXEL;
+    if (m->program) {
+        if (m->direct_dxt5 && rs8_render[RS8_DIRECT_DXT5]) {
+#ifdef RS8_VERIFY
+            ++rs8_direct_hits[0];
+#endif
+            return RS8_DIRECT_DXT5;
+        }
+        return RS8_PIXEL;
+    }
     unsigned flags = 0;
     for (unsigned i = 0; i < 3; ++i) {
         const RS8Image *im = i == 0 ? &m->image : i == 1 ? &m->next.image : &m->third.image;

@@ -345,6 +345,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     unsigned index = a->materials++;
     RS8Material *m = a->map.materials + index;
     m->program = 0;
+    m->direct_dxt5 = 0;
     m->first = b->faces;
     rs8_mesh_draws[index].count = 0;
     m->style = q->style;

@@ -1118,6 +1118,11 @@ int main(void)
     point_grid(true, false, 1, true);
     point_grid(true, true, 1, true);
     assert(rs8_metal_formats() == 127);
+    extern unsigned rs8_metal_direct(bool);
+    assert(rs8_metal_direct(false) > 0);
+    mesh_grid(true, false, 2, 22);
+    assert(rs8_metal_direct(true) > 0);
+    mesh_grid(false, true, 1, 22);
     rs8_metal_close();
     rs_v2_metal_close();
     rs8_metal_measure(NULL);

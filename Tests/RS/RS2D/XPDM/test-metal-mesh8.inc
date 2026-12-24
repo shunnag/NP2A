@@ -40,6 +40,8 @@ static void mesh_overlay(const RS8Target *target, unsigned stage, bool reference
 
 static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program)
 {
+    bool direct = program == 22;
+    if (direct) program = 2;
     // The last legal WORD index must not be mistaken for strip restart.
     const unsigned bias = 65536 - MESH8_VERTS;
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -229,6 +231,16 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
         assert(rs8_ps_decode(&ps.program, &fn));
         ps.map[0].face[0] = q.image;
         ps.map[0].stage = q.style.stage;
+        if (direct) {
+            RS8PSMap *m = ps.map;
+            m->face[0] = (RS8Image){.width=4, .height=4, .levels=1, .format=RS8_DXT5,
+                                    .offset={XPDM_HEAP}, .pitch={16}};
+            // The same opaque green used by the uncompressed reference.
+            const uint32_t bc3[4] = {0xff, 0, 0x07e007e0, 0};
+            memcpy(ram + XPDM_HEAP, bc3, sizeof bc3);
+            m->stage.min = m->stage.mag = m->stage.mip = 2;
+            assert(rs8_ps_direct_dxt5(&ps));
+        }
         q.image = (RS8Image){0};
     }
     RS8Packet check = q;
