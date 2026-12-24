@@ -141,6 +141,24 @@ static void vs_draw(ND2 *d, V2Card *pair, unsigned cards)
             assert(pair[i].frame[v2_index(&s, 2, x, y)] == 16384);
         }
     }
+    // Keep the triangle following a non-finite position. An out-of-
+    // range index must still fail, even on the invisible triangle.
+    const float list[6][3] = {{NAN,0,.5f},{0,1,.5f},{1,0,.5f},
+                               {-.5f,.5f,.5f},{.5f,.5f,.5f},{-.5f,-.5f,.5f}};
+    memcpy(ram + 1, list, sizeof list);
+    RS8Packet draw = model->packet;
+    draw.primitive = RS8_SINGLE;
+    draw.style.cull = 1;
+    draw.bytes = sizeof list;
+    RS8Vertex *shown = rs8_vs_vertices(d, &draw, &call);
+    assert(shown && draw.count == 1 && shown[0].z == .5f);
+    free(shown);
+    draw.count = 2;
+    draw.index_stride = 6;
+    draw.indices = 0x4080;
+    const unsigned short bad[6] = {0,1,6,3,4,5};
+    memcpy(ram + 128, bad, sizeof bad);
+    assert(!rs8_vs_vertices(d, &draw, &call));
     code.code[0] = 0x90000000;
     memcpy(ram + 0xdff, &code, sizeof code);
     assert(vs_issue(d, &call) == ND2_INVALID);

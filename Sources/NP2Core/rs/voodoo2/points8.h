@@ -119,7 +119,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
                 if (!rs8_attributes(&ctx, src, &clip, &tex)) return false;
                 if (ps && !ctx.lit && !(q->fvf & 128)) clip.secondary.xyz = 0.f;
             }
-            if (clip.p.w <= 0 || clip.p.z < 0 || clip.p.z > clip.p.w) continue;
+            if ((clip.outside & RS8_CLIP_NONFINITE) || clip.p.w <= 0 || clip.p.z < 0 || clip.p.z > clip.p.w) continue;
             RS8Vec ndc = clip.p / clip.p.w;
             if (!rs8_finite(ndc)) return false;
             v.x = t->x + (1.f + ndc.x) * (.5f * t->width);

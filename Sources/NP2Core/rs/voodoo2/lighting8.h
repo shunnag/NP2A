@@ -249,6 +249,9 @@ static unsigned rs8_outside(RS8Vec p)
            ((p.z < 0) << 4) | ((p.z > p.w) << 5) | ((p.w < 1.e-12f) << 6);
 }
 
+// The seven ordinary clip bits are intersected across the corners.
+// A non-finite shader position invalidates any primitive that refers to it.
+enum { RS8_CLIP_NONFINITE = 1u << 7 };
 #include "vertex_program8.h"
 
 static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
@@ -465,7 +468,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             reject &= v->outside;
             temp[0][i] = *v;
         }
-        if (reject) continue;
+        if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
         if (reuse && !mask && visible < capacity) {
             RS8Vertex *v = vertices + 3 * visible;
             for (unsigned i = 0; i < 3; ++i) {

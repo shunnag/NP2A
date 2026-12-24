@@ -203,7 +203,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
             reject &= cache[slot].outside;
         }
         if (!screen) {
-            if (reject) continue;
+            if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
             RS8Clip first = clip[0][0];
             while (mask && count >= 3) {
                 unsigned plane = __builtin_ctz(mask);

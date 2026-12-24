@@ -166,7 +166,12 @@ static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, b
     }
     if (size) *size = r[RS8_VS_SIZE].x;
     out->p = r[RS8_VS_POS];
-    if (!rs8_finite(out->p)) return false;
+    if (!rs8_finite(out->p)) {
+        // A bad oPos is a clipping result, not a failed DP2 buffer.
+        // Keep checked fetch, index and program errors separate.
+        *out = (RS8Clip){.outside=RS8_CLIP_NONFINITE};
+        return true;
+    }
     out->outside = rs8_outside(out->p);
     out->diffuse = rs8_normalize(r[RS8_VS_COLOR]);
     out->secondary = rs8_normalize(r[RS8_VS_COLOR + 1]);
