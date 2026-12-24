@@ -1160,8 +1160,47 @@ static int cache_frame(uint32_t linear, unsigned physical)
         } else XCHECK(!op && pc == h->tag && !prev && !x.frame.r[RS_AX] && !x.frame.r[RS_DX]);
         XCHECK(x.frame.r[RS_BX] == 0x55 && h->plan.visits == RS_LINKED);
     }
+    // Four consecutive loads form one local interval. Split it on the
+    // previously observed boundary. A later shift of BP can put either
+    // half across a different boundary and must be checked all over.
+    static const uint8_t across[] = {
+        0x8b,0x45,0xfc, 0x8b,0x55,0, 0x8b,0x5d,4, 0x8b,0x7d,8, 0xeb,0,
+        0x8b,0xf2, 0xeb,0
+    };
+    code += 128;
+    memcpy(code, across, sizeof across);
+    h = cache_leaf(linear + 1664, code, 14);
+    XCHECK(h && cache_leaf(linear + 1678, code + 14, 4));
+    h->plan.slot_misses = RS_SLOT_RETRY;
+    h->plan.slot_hint = ((RS_BP + 1) << 12) | 4092;
+    rs_region_build(h);
+    XCHECK(h->plan.visits == RS_LINKED && rs_region_cached(h));
+    XCHECK(rs_region_cached(h)->graph.slot_hint == h->plan.slot_hint);
+    uint32_t right[] = {0x3344,0x789a,0xacce};
+    memcpy(mem + physical + 1920, right, sizeof right);
+    map[page].read = (uintptr_t)(mem + physical) - linear;
+    for (unsigned i = 0; i < 2048; ++i, ++id) {
+        RSChain x = {.ram=map};
+        RSFlags flags = {0};
+        uint32_t pc = h->tag, prev = 0;
+        x.frame.budget = 80;
+        unsigned pos = i % 3;
+        x.frame.r[RS_BP] = linear + 4092 + (pos == 1 ? 4 : pos == 2 ? -4 : 0);
+        map[page+1].read = i & 8 ? (uintptr_t)(mem + physical + 1920) - linear - 4096 : 0;
+        const RSOp *op = rs_region_run(h, &x, code, &pc, &prev, &flags);
+        if (pos == 1) {
+            XCHECK(!op && !prev && pc == h->tag && !x.frame.r[RS_AX]);
+        } else if (pos == 2 || !(i & 8)) {
+            XCHECK(op && prev == h->tag + 3 && pc == h->tag + 6);
+            XCHECK(x.frame.r[RS_DX] == values[pos == 0] && !x.frame.r[RS_BX]);
+        } else {
+            XCHECK(op && prev == h->tag + 16 && pc == h->tag + sizeof across);
+            XCHECK(x.frame.r[RS_AX] == values[0] && x.frame.r[RS_DX] == values[1]);
+            XCHECK(x.frame.r[RS_BX] == right[0] && x.frame.r[RS_DI] == right[1]);
+        }
+    }
     free(map);
-    puts("RS regions: 2048 cross-page frame, timer, branch and revoked read cases OK");
+    puts("RS regions: 4096 cross-page frame, split, timer and revoked read cases OK");
     return 1;
 }
 

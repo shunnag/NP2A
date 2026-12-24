@@ -52,6 +52,7 @@ typedef struct {
     uint8_t fp_precision; // zero for precision-independent predicates
     uint8_t other_precision; // zero unless the alternate entry was published
     uint16_t minimum; // budget required to enter the first node
+    uint16_t slot_hint; // compilation hint, never authorizes an access
     // 1-based IDs. ID zero means no instruction or no flag change.
     uint16_t offset[RS_REGION_OPS + 1];
     RSOp op[RS_REGION_OPS + 1];

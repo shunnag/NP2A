@@ -37,6 +37,7 @@ typedef struct {
     uint8_t other_precision;
     uint8_t slot_misses; // consecutive failed entry probes in a user region
     uint8_t region_precision; // one additional x87 precision requested at run time
+    uint16_t slot_hint; // 1 + register index, then its low 12 bits at a failed probe
     RSX87Plan stack;
     RSNative alternate; // second precision, with the same checked commit plan
 } RSPlan;

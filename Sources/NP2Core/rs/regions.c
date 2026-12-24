@@ -204,8 +204,10 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
         // and a guard inside the first node do not count as a failed probe.
         if (g->path == RS_USER && g->base < 8 && !x->visits &&
             x->frame.budget >= g->minimum && b->plan.slot_misses < RS_SLOT_RETRY &&
-            ++b->plan.slot_misses == RS_SLOT_RETRY)
+            ++b->plan.slot_misses == RS_SLOT_RETRY) {
+            b->plan.slot_hint = ((g->base + 1) << 12) | (x->frame.r[g->base] & 4095);
             b->plan.visits = RS_HOT;
+        }
         return NULL;
     }
     if (g->base < 8 && b->plan.slot_misses) b->plan.slot_misses = 0;

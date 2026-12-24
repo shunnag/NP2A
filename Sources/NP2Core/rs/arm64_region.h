@@ -385,6 +385,12 @@ void rs_local_slots(RSLocalSlots *plan, const RSRegion *g, const RSOp *ops, unsi
                 int d = (int32_t)o->disp, end = d + (int)rs_src_width(o);
                 int low = lo < d ? lo : d, high = hi > end ? hi : end;
                 if (high - low > UINT8_MAX) break;
+                // Reusing the same overly broad interval in the very
+                // first node can make the replacement fail too. Split
+                // it around the observed boundary. Still check each
+                // resulting group against its current base at run time.
+                if (g->slot_hint >> 12 == first->base + 1 && j != i &&
+                    ((g->slot_hint + low) & 4095) + (high - low) > 4096) break;
                 slots |= 1u << j;
                 write |= rs_stores(o);
                 lo = low;
@@ -747,9 +753,11 @@ bool rs_lower_region_as(const RSBlock *const blocks[], unsigned n, RSRegion *g, 
     mov(e, rhs, zr);
     SideExit entry = {0};
     g->minimum = nodes[0].reserve;
-    if (g->path == RS_USER && blocks[0]->plan.slot_misses >= RS_SLOT_RETRY)
+    g->slot_hint = 0;
+    if (g->path == RS_USER && blocks[0]->plan.slot_misses >= RS_SLOT_RETRY) {
         g->base = RS_NONE; // local windows and per-access checks still apply
-    else graph_slots(e, g, ops, writes, &entry);
+        g->slot_hint = blocks[0]->plan.slot_hint;
+    } else graph_slots(e, g, ops, writes, &entry);
     graph_flow(g, nodes, blocks, n);
     unsigned top[RS_REGION_NODES] = {0};
     unsigned assigned = 1;
