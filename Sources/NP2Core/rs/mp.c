@@ -852,7 +852,7 @@ static void start(unsigned i)
     rs_mp_starts++;
 }
 
-// If the BSP has just finished an idle period, can the same AP run
+// If the BSP finished an idle period or halted, can the same AP run
 // the next slice without round-tripping both full register banks?
 // The AP may have modified anything. Re-prove the BSP after *each*
 // ia32() return. No guest code runs between this check and that slice.
@@ -861,8 +861,21 @@ static bool retain_ap(void)
 #if defined(SUPPORT_MULTITHREAD) || defined(SUPPORT_ASYNC_CPU) || defined(TRACE) || defined(NP2_WIN)
     return false;
 #else
-    int32_t ticks = pair.bsp_period;
-    if (!ticks || CPU_BASECLOCK != ticks || pair.extra_bsp || CPU_REMCLOCK > 0 ||
+    // When CPU 0 is sleeping the BSP cannot issue stores or IPIs.
+    // It still owns the board TSC prepayment and one tick of HLT debt.
+    bool halt = !pair.bsp_period;
+    int32_t ticks = halt ? QUANTUM : pair.bsp_period;
+    if (halt) {
+        const I386STAT *bsp = &slot[0].state;
+        if (!idle_enabled || !rs_runtime.jit || rs_runtime.mode != RS_AUTO ||
+            !bsp->cpu_stat.hlt || bsp->cpu_stat.resetreq ||
+            bsp->cpu_stat.trap || bsp->cpu_stat.bp || bsp->cpu_stat.bp_ev ||
+            (bsp->cpu_regs.eflags.d & (T_FLAG | RF_FLAG)) ||
+            bus.cpu[0].state != RS_ONLINE ||
+            rs_lapic_pending(&bus.cpu[0], true) || dmac.working ||
+            previous_mask != CPU_ADRSMASK || checks[0].pending) return false;
+    }
+    if (CPU_BASECLOCK != ticks || pair.extra_bsp || CPU_REMCLOCK > 0 ||
         CPU_REMCLOCK <= -ticks || !CPU_STAT_PM || !CPU_STAT_PAGING || !CPU_STAT_USER_MODE ||
         CPU_STAT_VM86 || CPU_TRAP || CPU_STATSAVE.cpu_stat.bp || CPU_STATSAVE.cpu_stat.bp_ev ||
         CPU_RESETREQ || CPU_STAT_HLT || CPU_PREV_EIP + 1 == CPU_EIP ||
@@ -885,7 +898,7 @@ static bool retain_ap(void)
         if (g_nevent.item[id].clock < 2 * ticks) return false;
         frame |= id == NEVENT_FLAMES;
     }
-    if (!frame || idle_period(&slot[0].state, 0, 0, ticks, false) != ticks) return false;
+    if (!frame || (!halt && idle_period(&slot[0].state, 0, 0, ticks, false) != ticks)) return false;
 
     // Same end-of-slice clocks as pccore_exec, then the same next
     // budget. The prepaid TSC adjustment cancels since baseclk == ticks.
@@ -893,7 +906,7 @@ static bool retain_ap(void)
     elapsed += (uint32_t)ticks;
     sync_timer(0, elapsed);
     sync_timer(1, elapsed);
-    CPU_REMCLOCK = 0;
+    CPU_REMCLOCK = halt ? -1 : 0;
 #ifdef SUPPORT_HRTIMER
     upd4990_hrtimer_count();
 #endif
@@ -907,8 +920,11 @@ static bool retain_ap(void)
 #endif
     select_context();
     rs_mp_tlb_select();
-    rs_runtime.idle_bsp++;
-    rs_runtime.idle_retained++;
+    if (halt) rs_runtime.halt_retained++;
+    else {
+        rs_runtime.idle_bsp++;
+        rs_runtime.idle_retained++;
+    }
     return true;
 #endif
 }
@@ -955,7 +971,8 @@ void rs_mp_advance(void)
             do {
                 rs_mp_slices++;
                 ia32();
-            } while (pair.bsp_period && retain_ap());
+            } while ((pair.bsp_period || (done[0] == QUANTUM + 1 &&
+                       slot[0].state.cpu_stat.hlt)) && retain_ap());
         }
         // If a device or IRQCHECKTERM shortened this event, time already
         // spent by its other CPUs is debited on their next dispatch.

@@ -90,6 +90,7 @@ void rs_stop(void)
             fprintf(stderr, "RS MP count=%u online=%u starts=%llu slices=%llu ipis=%llu\n",
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
         if (s.idle_retained) fprintf(stderr, "RS idle_retained=%llu\n", s.idle_retained);
+        if (s.halt_retained) fprintf(stderr, "RS halt_retained=%llu\n", s.halt_retained);
         if (s.halt_saved) fprintf(stderr, "RS halt_saved=%llu\n", s.halt_saved);
         if (s.idle_periods || s.idle_bsp || s.idle_ap)
             fprintf(stderr, "RS idle_periods=%llu idle_clocks=%llu idle_bsp=%llu idle_ap=%llu\n",

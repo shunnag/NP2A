@@ -14,9 +14,10 @@
     mov dword ptr [edx+0xfec], 0xfec00083
     mov cr3, edx
     mov eax, cr4
-    or eax, 16
 #ifdef IDLE_STAMP
-    or eax, 0x200
+    or eax, 0x210
+#else
+    or eax, 16
 #endif
     mov cr4, eax
     mov eax, cr0
@@ -38,6 +39,13 @@
 #endif
     lea edi, [ebx+36]
     mov dword ptr [ebx+12], 1
+#ifdef IDLE_HALT
+    /* The peer is a CPL3 worker throughout this first timer period.
+     * Wake via the local timer, then wait for the worker's own signal. */
+    sti
+    hlt
+    cli
+#endif
 again:
     lea ecx, [ebx+4]
     call dword ptr [ecx]

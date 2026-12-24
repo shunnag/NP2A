@@ -202,7 +202,7 @@ def idle_stamp(exe, temp, modes, frames, multiplier, *, vector=None):
                 if reference is None:
                     reference = records
                 require(reference == records, "AP retention changed memory, clocks or scheduling")
-                retained = stats.get("idle_retained", 0)
+                retained = stats.get("halt_retained" if vector == "HALT" else "idle_retained", 0)
                 active = (worker and mode == "auto" and scheduler is None and
                           os.environ.get("NP2A_RS_IDLE") != "0" and os.environ.get("NP2A_RS_SMP") != "serial")
                 require(bool(retained) == bool(active), "unexpected AP retention count")
@@ -507,7 +507,7 @@ def suite(temp, exe, args):
         return
     if 2 in counts:
         idle_stamp(exe, temp, modes, frames, args.multiplier)
-        for variant in ("XMM", "PACKED", "SHIFT"):
+        for variant in ("XMM", "PACKED", "SHIFT", "HALT"):
             idle_stamp(exe, temp, modes, frames, args.multiplier, vector=variant)
         for integer in (False, True):
             idle_pair(exe, temp, modes, frames, args.multiplier, integer=integer)
