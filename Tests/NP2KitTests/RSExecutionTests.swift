@@ -69,6 +69,34 @@ extension BootTests {
             }
         }
 
+        @Test func silentFastForwardSuspendsOnlyTheAdaptiveBoost() throws {
+            guard EmulatorCore.hasFeature(.rs, kind: .pc9821) else { return }
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let library = EmulatorLibrary(baseDirectory: base)
+            try library.prepare()
+            let configuration = library.configuration(for: .pc9821, rsBackend: .turbo)
+            let core = try EmulatorCore(configuration: configuration)
+            let start = core.frameCount
+            core.run(frames: 5)
+            let before = try #require(core.rsStatus)
+            #expect(before.requested == .turbo)
+            if before.jit { #expect(before.boost > 0) }
+            core.setAudioFastForward(true)
+            core.run(frames: 6)
+            let advancing = try #require(core.rsStatus)
+            #expect(advancing.requested == .turbo)
+            #expect(advancing.boost == 0)
+            #expect(advancing.boostSaved == before.boostSaved)
+            #expect(advancing.boostLimited == before.boostLimited)
+            core.setAudioFastForward(false)
+            core.runFrame()
+            let after = try #require(core.rsStatus)
+            #expect(after.requested == .turbo && after.jit == before.jit)
+            if after.jit { #expect(after.boost > 0) }
+            #expect(core.frameCount == start + 12)
+        }
+
         @Test func firstUseRespectsExistingTypes() throws {
             guard EmulatorCore.hasFeature(.rs, kind: .pc9821) else { return }
             let base = try BootTests.makeBaseDirectory()

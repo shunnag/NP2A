@@ -61,5 +61,15 @@ int main(void)
     rs_boost_begin(20);
     rs_boost_finish(42, 0, true);
     assert(!rs_boost.target);
+    rs_boost_begin(70);
+    rs_boost.saved = 12345;
+    uint64_t frames = rs_boost.frames, limited = rs_boost.limited;
+    unsigned high = rs_boost.high;
+    rs_boost_suspend();
+    assert(!rs_boost.active && !rs_boost.target && !rs_boost.shift);
+    assert(!rs_boost.last_period && rs_boost.saved == 12345);
+    assert(rs_boost.frames == frames && rs_boost.limited == limited && rs_boost.high == high);
+    rs_boost_begin(80);
+    assert(!rs_boost.shift && rs_boost.active);
     puts("RS turbo: 1100000 clock conversions, 8 independent phases, overload and idle controls OK");
 }

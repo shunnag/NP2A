@@ -21,6 +21,14 @@ void rs_boost_reset(void)
     rs_boost = (RSBoost){0};
 }
 
+// A period measured while pacing was enabled cannot predict capacity
+// after an unpaced run. Keep completed statistics visible across it.
+void rs_boost_suspend(void)
+{
+    rs_boost = (RSBoost){.high = rs_boost.high, .saved = rs_boost.saved,
+                         .frames = rs_boost.frames, .limited = rs_boost.limited};
+}
+
 void rs_boost_begin(uint64_t now)
 {
     rs_boost.active = true;

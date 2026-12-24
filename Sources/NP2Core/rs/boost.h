@@ -20,6 +20,7 @@ extern RSBoost rs_boost;
 // at frame edges and infrequently after *committing* translated work.
 uint64_t rs_boost_time(void);
 void rs_boost_reset(void);
+void rs_boost_suspend(void);
 void rs_boost_begin(uint64_t now);
 void rs_boost_finish(uint64_t now, uint64_t emulated, bool busy);
 void rs_boost_limit(uint64_t now);

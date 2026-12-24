@@ -785,7 +785,11 @@ void np2a_run_frame(void)
 #if defined(NP2A_RS)
 	if (rs_nd2.display_event) rs_nd2.display_event(&rs_nd2, ND2_CORE_ENTER, 0);
 	uint64_t start = 0;
-	if (rs_runtime.mode == RS_TURBO) {
+	/* During silent fast forward spend host headroom advancing the
+	   whole machine. Reconsider CPU-only headroom at normal speed. */
+	bool boost = rs_runtime.mode == RS_TURBO && !(np2a_sound_output_epoch() & 1u);
+	if (rs_runtime.mode == RS_TURBO && !boost && rs_boost.active) rs_boost_suspend();
+	if (boost) {
 		start = np2a_clock_emulated_ns();
 		rs_turbo_begin();
 	}
@@ -814,7 +818,7 @@ void np2a_run_frame(void)
 	np2a_sound_drain(clocks);
 	np2a_sysmng_frame();
 #if defined(NP2A_RS)
-	if (rs_runtime.mode == RS_TURBO) rs_turbo_end(np2a_clock_emulated_ns() - start);
+	if (boost) rs_turbo_end(np2a_clock_emulated_ns() - start);
 #endif
 	s_frames++;
 	s_frames_since_reset++;
