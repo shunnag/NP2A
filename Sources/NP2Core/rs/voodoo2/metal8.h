@@ -159,6 +159,27 @@ bool rs8_metal_triangles(const RS8Region *r)
     return rs8_target_image && rs8_render[rs8_variant(r)] && r->cards == 1;
 }
 
+// Mixing fixed texture stages and pixel programs in a single render pass
+// must not force all fragments through the largest shader. Changing the
+// pipeline preserves tile memory, draw order and the original vertex IDs.
+static unsigned rs8_material_pipeline(const RS8Material *m, unsigned fallback)
+{
+    if (m->program) return RS8_PIXEL;
+    unsigned flags = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        const RS8Image *im = i == 0 ? &m->image : i == 1 ? &m->next.image : &m->third.image;
+        if (i && rs8_active(im)) flags |= RS8_NEEDS_LAYERS;
+        if (!im->levels) continue;
+        if (rs8_block_bytes(im->format)) flags |= RS8_NEEDS_DXT;
+        if (im->format != RS8_565) flags |= RS8_NON_565;
+        const RS8Stage *stage = i == 0 ? &m->style.stage : i == 1 ? &m->next.stage : &m->third.stage;
+        if (im->levels > 1 && stage->mip > 1) flags |= RS8_NEEDS_LEVELS;
+    }
+    RS8Region local = {.features = flags};
+    unsigned kind = rs8_variant(&local);
+    return rs8_render[kind] ? kind : fallback;
+}
+
 static bool rs8_render_run(const RS8Region *r, unsigned kind)
 {
     if (!rs8_target_image || !rs8_render[kind] || r->cards != 1 || r->tiled) return false;
@@ -169,13 +190,32 @@ static bool rs8_render_run(const RS8Region *r, unsigned kind)
     id<MTLCommandBuffer> command = [queue commandBuffer];
     id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
     if (!encoder) return false;
-    [encoder setRenderPipelineState:rs8_render[kind]];
     [encoder setViewport:(MTLViewport){-512.0 - r->left, -512.0 - r->top, 2048, 2048, 0, 1}];
     [encoder setScissorRect:(MTLScissorRect){0, 0, r->width, r->height}];
     [encoder setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
     for (unsigned i = 0; i < 3; ++i) [encoder setFragmentBuffer:rs8_buffers[i] offset:0 atIndex:i];
     [encoder setFragmentBytes:r length:sizeof *r atIndex:6];
-    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:r->faces * 3];
+    if (kind == RS8_PIXEL || kind == RS8_DXT || kind == RS8_GENERAL) {
+        const RS8Face *faces = rs8_buffers[0].contents;
+        const RS8Material *materials = rs8_buffers[1].contents;
+        // The allocator appends one material for each nonempty draw.
+        unsigned last = faces[r->faces - 1].material;
+        unsigned first = 0, variant = rs8_material_pipeline(materials, kind);
+        for (unsigned i = 1; i <= last; ++i) {
+            unsigned next = rs8_material_pipeline(materials + i, kind);
+            if (next == variant) continue;
+            [encoder setRenderPipelineState:rs8_render[variant]];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:first*3
+                           vertexCount:(materials[i].first-first)*3];
+            first = materials[i].first;
+            variant = next;
+        }
+        [encoder setRenderPipelineState:rs8_render[variant]];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:first*3 vertexCount:(r->faces-first)*3];
+    } else {
+        [encoder setRenderPipelineState:rs8_render[kind]];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:r->faces*3];
+    }
     [encoder endEncoding];
     [command commit];
     [command waitUntilCompleted];
