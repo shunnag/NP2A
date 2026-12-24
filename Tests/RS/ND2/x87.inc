@@ -160,6 +160,60 @@ static int x87_link_check(void)
         XCHECK(stop.count == ((i & 8) ? 0 : 3));
         XCHECK(x.frame.r[RS_AX] == ((i & 8) ? 0xaabb1234u : (0xaabb0000u | FPU_STATUSWORD)));
     }
+    // Spill and reload the control word in unaligned guest RAM. WAIT
+    // remains a separate retirement. No operation here may update the
+    // address or opcode of the last arithmetic instruction.
+    static const uint8_t control[] = {0xd9,0x3f,0x9b,0xd9,0x2e,0xd9,0x39,0x9b};
+    RSBlock state = {0};
+    rs_decode_block(&state, control, sizeof control, RS_OP32 | RS_AS32);
+    XCHECK(rs_x87_compile(&state) && state.plan.count == 5 && state.plan.size == sizeof control);
+    XCHECK(state.op[1].opcode == 0x9b && state.op[1].len == 1 && state.op[1].cycles == 2);
+    unsigned reached[6] = {0};
+    for (unsigned i = 0; i < 4096; ++i) {
+        RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &state};
+        x.frame.r[RS_SI] = R + ((i & 64) ? 4095 : 1);
+        x.frame.r[RS_DI] = R + ((i & 128) ? 65 : 9);
+        x.frame.r[RS_CX] = R + 17;
+        x.frame.budget = (i & 32) ? 300 : 1 + (int)(x87_sample() % 22);
+        FPU_INSTPTR_OFFSET = 0x10203040;
+        FPU_DATAPTR_OFFSET = 0x708090a0;
+        FPU_LASTINSTOP = 0x345;
+        FPU_INSTPTR_SEG = 7;
+        FPU_DATAPTR_SEG = 11;
+        FPU_CTRLWORD = 0x037f;
+        FPU_STAT.round = ROUND_Nearest;
+        FPU_STATUSWORD = i & 1;
+        rs_x87_select();
+        CPU_CR0 &= ~(CPU_CR0_TS | CPU_CR0_EM);
+        if (i & 256) CPU_CR0 |= CPU_CR0_TS;
+        if (i & 512) CPU_CR0 |= CPU_CR0_EM;
+        uint16_t source = (uint16_t)((i & 15) << 8) | 0x807f;
+        if (i & 16) source &= ~1u;
+        memcpy(mem + P + 1, &source, 2);
+        memset(mem + P + 9, 0xac, 16);
+        memcpy(mem + P + 64, control, sizeof control);
+        int budget = x.frame.budget;
+        unsigned bytes = 0, n = 0;
+        if (!(i & 768)) while (n < 5 && budget > 0) {
+            if (n == 2 && (i & 64)) break;
+            bytes += state.op[n].len;
+            budget -= state.op[n++].cycles;
+            if ((n == 1 && (i & 128)) || (n == 3 && (i & 16))) break;
+        }
+        state.plan.native(&x);
+        RSProgress stop = rs_unpack(x.frame.iterations);
+        XCHECK(n == stop.count && stop.size == bytes && !stop.writer && x.frame.budget == budget);
+        XCHECK(FPU_INSTPTR_OFFSET == 0x10203040 && FPU_DATAPTR_OFFSET == 0x708090a0 &&
+               FPU_INSTPTR_SEG == 7 && FPU_DATAPTR_SEG == 11 && FPU_LASTINSTOP == 0x345);
+        XCHECK(FPU_STATUSWORD == (i & 1) && FPU_CTRLWORD == (n >= 3 ? source & 0x7fff : 0x037f));
+        XCHECK((unsigned)FPU_STAT.round == ((FPU_CTRLWORD >> 10) & 3));
+        if (n) XCHECK(rs_read(mem + P + ((i & 128) ? 65 : 9), 2) == 0x037f);
+        XCHECK(rs_read(mem + P + 17, 2) == (n >= 4 ? FPU_CTRLWORD : 0xacacu));
+        ++reached[n];
+    }
+    for (unsigned i = 0; i <= 5; ++i) XCHECK(reached[i]);
+    CPU_CR0 &= ~(CPU_CR0_TS | CPU_CR0_EM);
+    puts("RS x87: 4096 control word and WAIT sequences, precise aliases, unmasking and faults OK");
     printf("RS x87: %d linked prefixes with live GPRs, budgets, TS, page edges and code alias OK\n", trials);
     return 1;
 }

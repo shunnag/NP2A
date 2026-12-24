@@ -517,6 +517,10 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
         x.imm = take(&s, x.width);
         if (rs_memory(&x)) x.cycles = 7;
         break;
+    case 0x9b: // WAIT has its own exception and single-step boundary.
+        x.kind = RS_X87;
+        x.extra = RS_FP_WAIT;
+        break;
     case 0xd8: case 0xd9: case 0xda: case 0xdb:
     case 0xdc: case 0xdd: case 0xde: case 0xdf:
         m = take(&s, 1);
@@ -530,7 +534,12 @@ unsigned rs_decode(RSOp *out, const uint8_t *bytes, size_t avail, unsigned defau
             // truncating forms on the machine's faulting path.
             static const uint8_t width[] = { 4, 4, 8, 2 };
             x.width = width[(b >> 1) & 3];
-            if (b & 1) {
+            if (b == 0xd9 && (group == 5 || group == 7)) {
+                x.width = 2;
+                x.extra = RS_FP_CONTROL;
+                if (group == 5) x.src = rm(&s, &x, m);
+                else x.dst = rm(&s, &x, m);
+            } else if (b & 1) {
                 if ((b & 2) && (group == 5 || group == 7))
                     x.width = b == 0xdb ? 10 : 8;
                 else if (group != 0 && group != 2 && group != 3) goto assist;

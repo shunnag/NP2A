@@ -293,9 +293,28 @@ static inline uint8_t *operand(const RSOp *o, uint32_t offset)
     return rs_operand(o->seg, offset, o->width, rs_stores(o), false);
 }
 
+static inline void control_word(const RSOp *o, uint8_t *p)
+{
+    if (rs_stores(o)) {
+        uint16_t cw = FPU_CTRLWORD;
+        memcpy(p, &cw, sizeof cw);
+    } else {
+        uint16_t cw;
+        memcpy(&cw, p, sizeof cw);
+        // Keep the same reserved-bit treatment as SF_ESC1. Precision
+        // is sampled by arithmetic_begin, not fixed for the next block.
+        FPU_CTRLWORD = cw & 0x7fff;
+        FPU_STAT.round = (FP_RND)((cw >> 10) & 3);
+        rs_x87_select();
+    }
+}
+
 bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored)
 {
+    // More conservative than WAIT itself: any TS, EM or pending fault
+    // stays with FPU_FWAIT, which checks MP before raising #NM.
     if (!ready(o)) return false;
+    if (o->extra == RS_FP_WAIT) return true;
     if (o->dst == RS_AX) {
         // FNSTSW AX is a control instruction. Do not record it as FIP.
         FP_TOP_SET(FPU_STAT_TOP);
@@ -308,6 +327,11 @@ bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored)
         uint32_t offset = rs_offset(o);
         uint8_t *p = operand(o, offset);
         if (!p) return false;
+        if (o->extra == RS_FP_CONTROL) {
+            control_word(o, p);
+            if (rs_stores(o)) *stored = p;
+            return true;
+        }
         record(o, pc);
         FPU_DATAPTR_SEG = CPU_REGS_SREG(o->seg);
         FPU_DATAPTR_OFFSET = offset;
@@ -320,9 +344,9 @@ bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored)
     return true;
 }
 
-// Straight-line x87 arithmetic in a mixed integer block. There are no
-// loads of the control word, interrupt windows or changes of address
-// space in the accepted prefix. Do not read a later operand before a
+// Straight-line x87 arithmetic in a mixed integer block. A control
+// word that enables exceptions ends the prefix after the load. No
+// interrupt windows. Do not read a later operand before a
 // preceding store. Commit the exact instruction and data pointers at
 // the last completed operation, including an early exit.
 static inline bool series_op(const RSOp *o, unsigned mode)
@@ -339,6 +363,8 @@ static inline unsigned series(const RSOp *ops, unsigned count, RSFloatRun *run, 
     uint32_t mask = rs_sequential_mask(rs_defaults()), next = run->next;
     uint32_t data = 0;
     unsigned seg = RS_NO_SEG, n = 0;
+    const RSOp *last = NULL;
+    uint32_t fip = 0;
     int clocks = run->clocks;
     while (n < count) {
         const RSOp *o = ops + n;
@@ -350,22 +376,30 @@ static inline unsigned series(const RSOp *ops, unsigned count, RSFloatRun *run, 
             if (!rs_protected_span(o->seg, offset, addr, o->width, write)) break;
             uint8_t *p = cpu_rs_page(addr, write ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
             if (!p) break;
-            data = offset;
-            seg = o->seg;
-            memory(o, p);
+            if (o->extra == RS_FP_CONTROL) {
+                control_word(o, p);
+            } else {
+                data = offset;
+                seg = o->seg;
+                memory(o, p);
+            }
             if (write && rs_aliases(p, o->width, code, size)) run->stop = true;
-        } else {
+        } else if (o->extra != RS_FP_WAIT) {
             compute(o);
+        }
+        if (!o->extra) {
+            last = o;
+            fip = next;
         }
         run->previous = next;
         next = (next + o->len) & mask;
         clocks += o->cycles;
         ++n;
-        if (run->stop || clocks >= (frame ? frame->budget : CPU_REMCLOCK)) break;
+        if (run->stop || clocks >= (frame ? frame->budget : CPU_REMCLOCK) ||
+            (o->extra == RS_FP_CONTROL && (FPU_CTRLWORD & 0x3f) != 0x3f)) break;
     }
     if (n) {
-        const RSOp *last = ops + n - 1;
-        record(last, run->previous);
+        if (last) record(last, fip);
         if (seg != RS_NO_SEG) {
             FPU_DATAPTR_SEG = CPU_REGS_SREG(seg);
             FPU_DATAPTR_OFFSET = data;
@@ -383,7 +417,7 @@ unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const u
 
 // A linked x87 fragment keeps GPRs and EFLAGS in the caller's frame.
 // The FPU bank stays live across links and is still operated by the same
-// SoftFloat path. No FP control change, host approximation or page walk.
+// SoftFloat path. No host approximation or page walk.
 // A failed guard commits only the already retired prefix, if any.
 static void linked_x87(void *context)
 {
@@ -397,7 +431,7 @@ static void linked_x87(void *context)
     // FNSTSW AX is legal at a fresh block boundary as well as after
     // a compare. A denied read, code store or timer ends the old prefix.
     if (done < count && b->op[done].dst == RS_AX && !run.stop &&
-        run.clocks < s->budget && (done || ready(b->op))) {
+        run.clocks < s->budget && ready(b->op + done)) {
         FP_TOP_SET(FPU_STAT_TOP);
         s->r[RS_AX] = (s->r[RS_AX] & 0xffff0000u) | (uint16_t)FPU_STATUSWORD;
         run.next += b->op[done].len;
@@ -746,7 +780,7 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *co
     uint32_t at = (pc + (first ? ops->len : 0)) & mask, last = pc;
     bool ram = first;
     while (n < count && ops[n].kind == RS_X87 && ops[n].dst >= 8) {
-        if ((ops[n].mode ^ ops[first].mode) & RS_OP32) return false;
+        if (ops[n].extra || ((ops[n].mode ^ ops[first].mode) & RS_OP32)) return false;
         ram |= rs_memory(ops + n);
         cost += ops[n].cycles;
         last = at;

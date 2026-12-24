@@ -47,6 +47,9 @@ static inline bool rs_386_secondary(unsigned b)
 }
 enum { RS_CF = 1, RS_PF = 4, RS_AF = 16, RS_ZF = 64, RS_SF = 128 };
 
+// RS_X87 uses extra only for operations that do not record FIP/FDP.
+enum { RS_FP_CONTROL = 1, RS_FP_WAIT };
+
 typedef struct RSOp {
     uint32_t imm, disp;
     uint8_t kind, width, dst, src; // AH..BH use registers 4..7 only for width 1
