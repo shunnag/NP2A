@@ -161,7 +161,10 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
         return NULL;
     }
     if (g->padding && !rs_padding_safe(g->low - CS_BASE, g->span)) return NULL;
-    if (rs_region_fp(g) && !rs_x87_enter(x, g)) return NULL;
+    if (rs_region_fp(g)) {
+        rs_release_xmm(x);
+        if (!rs_x87_enter(x, g)) return NULL;
+    }
     if (g->vectors && !rs_chain_xmm(x, g->floating)) return NULL;
     x->overflow = flags->ov;
     e->run(x);

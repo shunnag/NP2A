@@ -38,6 +38,7 @@ typedef struct {
     uintptr_t dirty[RS_MAX_MEMORY];
     uint32_t plane_mask, waits;
     uint32_t host_fpsr, host_fpcr, guest_fpsr, guest_fpcr;
+    uint32_t fp_scope; // 0 = independent, 1 = may keep FP state, 2 = state is live
     int32_t direction; // +1 or -1 for single string instructions
     _Alignas(16) RSVector vectors[8];
 } RSFrame;

@@ -671,6 +671,7 @@ void rs_x87_alternate(RSBlock *b)
 static void linked_x87(void *context)
 {
     RSChain *x = context;
+    rs_release_xmm(x);
     const RSBlock *b = x->issue;
     if (b->plan.stack.run && stack_run(x, b)) return;
     RSFloatRun run = {.next = x->pc};
@@ -757,6 +758,7 @@ static bool predicate_run(RSChain *x, const RSBlock *b)
 static void linked_predicate(void *context)
 {
     RSChain *x = context;
+    rs_release_xmm(x);
     if (!predicate_run(x, x->issue)) linked_x87(context);
 }
 

@@ -51,9 +51,18 @@ static void vector_gpr(Emit *e, const RSOp *op)
 static void vector_bank(Emit *e, const RSPlan *p, bool store)
 {
     if (p->floating) {
-        // No calls, exceptions or early returns between the two banks.
-        // FPCR is derived from a fully masked MXCSR, never a guest word.
-        // Keep sticky bits from a preceding private suffix if present.
+        // Only keep the stable control register between leaves. A
+        // public helper may alter FPSR, even without an explicit FP
+        // operation, so guest status never lives through C dispatch.
+        if (store) {
+            put(e, 0xd53b4420 | r);
+            access_reg(e, true, 4, r, frame, SLOT(guest_fpsr));
+        }
+        unsigned bypass = 0;
+        if (e->path == RS_USER) {
+            access_reg(e, false, 4, r, frame, SLOT(fp_scope));
+            bypass = put(e, 0x37000000 | (1 << 19) | r); // TBNZ Wr,#1
+        }
         if (!store) {
             put(e, 0xd53b4400 | r); // MRS FPCR
             access_reg(e, true, 4, r, frame, SLOT(host_fpcr));
@@ -61,14 +70,15 @@ static void vector_bank(Emit *e, const RSPlan *p, bool store)
             access_reg(e, true, 4, r, frame, SLOT(host_fpsr));
             access_reg(e, false, 4, r, frame, SLOT(guest_fpcr));
             put(e, 0xd51b4400 | r);
-            access_reg(e, false, 4, r, frame, SLOT(guest_fpsr));
-            put(e, 0xd51b4420 | r);
         } else {
-            put(e, 0xd53b4420 | r);
-            access_reg(e, true, 4, r, frame, SLOT(guest_fpsr));
             access_reg(e, false, 4, r, frame, SLOT(host_fpcr));
             put(e, 0xd51b4400 | r);
             access_reg(e, false, 4, r, frame, SLOT(host_fpsr));
+            put(e, 0xd51b4420 | r);
+        }
+        if (e->path == RS_USER) bind(e, bypass, e->n);
+        if (!store) {
+            access_reg(e, false, 4, r, frame, SLOT(guest_fpsr));
             put(e, 0xd51b4420 | r);
         }
     } else if (p->saturates) {

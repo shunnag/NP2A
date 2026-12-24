@@ -89,10 +89,11 @@ static inline bool rs_chain_xmm(RSChain *x, bool floating)
     if ((!x->vectors && (!rs_xmm_context() || !rs_simd_ready(16))) ||
         (floating && (!rs_runtime.afp || (SSE_MXCSR & RSF_MASKS) != RSF_MASKS))) return false;
     if (!x->vectors) rs_simd_load(x->frame.vectors, 16);
-    if (floating && !x->arithmetic) {
+    if (floating && !x->arithmetic && x->frame.fp_scope != 2) {
         x->frame.guest_fpcr = rs_fp_jit_control(SSE_MXCSR, false);
         x->frame.guest_fpsr = 0;
     }
+    if (floating) rs_hold_xmm(x);
     return true;
 }
 #endif

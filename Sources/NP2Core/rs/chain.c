@@ -159,6 +159,7 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
     uint32_t push_mask = flat ? ALL_EFLAG & ~(RF_FLAG | VM_FLAG) : ALL_FLAG;
     unsigned segments = 0, runs = 0;
     x.vectors = x.arithmetic = 0;
+    s->fp_scope = path == RS_USER;
     x.recorded = 0;
     x.fp_request = NULL;
     RSBlock *request = NULL;
@@ -177,7 +178,6 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
             else if (b->plan.visits == RS_HOT && !request) request = b;
         }
         if (b->plan.bank && !rs_chain_xmm(&x, b->plan.floating)) {
-            if (!runs) return false;
             break;
         }
         x.pc = pc;
@@ -189,7 +189,6 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
         RSProgress stop = rs_unpack(s->iterations);
         if (!stop.count) {
             rs_runtime.rejected++;
-            if (!runs) return false;
             break;
         }
         runs++;
@@ -293,6 +292,8 @@ follow:
         if (!rs_same(b, code) || (b->padding && !rs_padding_safe(pc, b->size))) break;
     }
 
+    if (path == RS_USER) rs_release_xmm(&x);
+    if (!runs) return false;
     if (x.vectors) {
         rs_simd_save(s->vectors, 16);
         rs_runtime.simd_runs += x.vectors;

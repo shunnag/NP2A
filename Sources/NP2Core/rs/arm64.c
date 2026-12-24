@@ -482,6 +482,7 @@ static bool selectable(const RSOp *op, const RSFlow *flow, unsigned i, unsigned 
     return true;
 }
 
+#include "chain.h"
 #include "arm64_packed.h"
 
 // The low word of X19..X26 or V19..V26 holds a cached RAM value.

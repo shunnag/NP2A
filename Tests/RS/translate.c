@@ -1019,6 +1019,40 @@ static void chain_fp_exit(void)
         assert(!memcmp(&x.frame.vectors[5], i == 2 ? (const void *)result : zeroes, 16));
         assert(!memcmp(page+35, i == 2 ? (const void *)result : zeroes, 16));
     }
+    // Retain the guest environment over several blocks, including
+    // a failed first memory guard and a failure after DIVPS. No C
+    // floating-point operation is permitted inside this private span.
+    for (unsigned sample = 0; sample < 4096; ++sample) {
+        RSChain x = {.pc = b.tag, .code = code};
+        x.ram = test_user_view(map);
+        RSFrame *s = &x.frame;
+        s->budget = 10000;
+        s->guest_fpcr = ((sample >> 8) & 3) << 22;
+        s->guest_fpsr = (sample & 16) | ((sample >> 10) & 1);
+        s->fp_scope = 1;
+        memcpy(s->vectors, in, sizeof in);
+        uint32_t expected = s->guest_fpsr;
+        uint64_t f0, f1, s0, s1;
+        __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f0), "=r"(s0) :: "memory");
+        for (unsigned j = 0; j < 5; ++j) {
+            unsigned selector = (sample >> (2*j)) & 3;
+            s->r[RS_SI] = 0x4000 + (selector == 0);
+            s->r[RS_DI] = selector == 1 ? 0x4ff1 : 0x4023;
+            rs_hold_xmm(&x);
+            fn(&x);
+            if (selector) expected |= 2;
+            __asm__ volatile("msr fpsr, %0" :: "r"((uint64_t)0x9f) : "memory");
+            if ((sample >> (j+5)) & 1) rs_release_xmm(&x);
+            if (s->fp_scope == 1) assert(s->guest_fpsr == expected);
+            unsigned retired = rs_unpack(s->iterations).count;
+            assert(retired == (selector == 0 ? 1 : selector == 1 ? 2 : 4));
+        }
+        rs_release_xmm(&x);
+        rs_release_xmm(&x);
+        __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f1), "=r"(s1) :: "memory");
+        assert(f0 == f1 && s0 == s1 && s->fp_scope == 1 && s->guest_fpsr == expected);
+    }
+    puts("chain: 4096 repeated AFP saves, partial divides and sticky status cases OK");
 }
 
 // Interleave the no-status reciprocal instructions with a guest
@@ -1164,7 +1198,10 @@ static void region_vectors(void)
         uint64_t f0, f1, s0, s1;
         __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f0), "=r"(s0));
         x.ram = test_user_view(map);
+        s->fp_scope = (i >> 4) & 1;
+        rs_hold_xmm(&x);
         fn(&x);
+        rs_release_xmm(&x);
         __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f1), "=r"(s1));
         assert(f0 == f1 && s0 == s1);
         unsigned end = last & 255;

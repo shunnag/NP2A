@@ -95,7 +95,45 @@ typedef struct {
     // may change fp_address but cannot change these fields.
     uint32_t fp_dirty, fp_sw, fp_id, fp_offset, fp_segment;
     const RSBlock *fp_request; // compile a second precision after restoring the CPU
+    uint64_t fp_saved_control, fp_saved_status;
 } RSChain;
+
+// Keep the masked guest FP environment over a serial ring-3 chain.
+// Only integer dispatch, byte and permission checks and generated
+// leaves run between entry and release. The CPU thread never calls
+// the bus, publishes a fragment or switches processors in this span.
+static inline void rs_hold_xmm(RSChain *x)
+{
+#if defined(__aarch64__)
+    RSFrame *s = &x->frame;
+    if (s->fp_scope != 1) return;
+    uint64_t saved_control, saved_status;
+    __asm__ volatile("mrs %0, fpcr\n"
+                     "mrs %1, fpsr\n"
+                     "msr fpcr, %2"
+                     : "=&r"(saved_control), "=&r"(saved_status)
+                     : "r"((uint64_t)s->guest_fpcr) : "memory");
+    x->fp_saved_control = saved_control;
+    x->fp_saved_status = saved_status;
+    s->fp_scope = 2;
+#else
+    (void)x;
+#endif
+}
+
+static inline void rs_release_xmm(RSChain *x)
+{
+#if defined(__aarch64__)
+    RSFrame *s = &x->frame;
+    if (s->fp_scope != 2) return;
+    __asm__ volatile("msr fpcr, %0\n"
+                     "msr fpsr, %1"
+                     :: "r"(x->fp_saved_control), "r"(x->fp_saved_status) : "memory");
+    s->fp_scope = 1;
+#else
+    (void)x;
+#endif
+}
 
 bool rs_x87_compile(RSBlock *b);
 void rs_x87_alternate(RSBlock *b);
