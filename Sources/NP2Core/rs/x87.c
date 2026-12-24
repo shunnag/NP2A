@@ -355,8 +355,16 @@ static inline bool series_op(const RSOp *o, unsigned mode)
            (rs_memory(o) || o->opcode != 0xd9 || o->imm < 0xf0);
 }
 
+// Only plain DWORD transfers are transparent to the live x87 and
+// flags banks. Do not coalesce a load with any subsequent store.
+static inline bool x87_move(const RSOp *o, unsigned mode)
+{
+    return o->kind == RS_MOV && o->width == 4 && o->mode == mode &&
+           (o->dst < 8 || o->dst == RS_MEM) && (o->src < 8 || o->src == RS_IMM || o->src == RS_MEM);
+}
+
 static inline unsigned series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code,
-                              unsigned size, const RSFrame *frame)
+                              unsigned size, RSFrame *frame)
 {
     if ((FPU_CTRLWORD & 0x3f) != 0x3f || !ready(ops) || !CPU_STAT_PM || !CPU_STAT_PAGING || CPU_STAT_VM86 ||
         CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP) return 0;
@@ -368,7 +376,8 @@ static inline unsigned series(const RSOp *ops, unsigned count, RSFloatRun *run, 
     int clocks = run->clocks;
     while (n < count) {
         const RSOp *o = ops + n;
-        if (!series_op(o, ops->mode)) break;
+        bool move = frame && o->kind == RS_MOV; // admitted by x87_move
+        if (!move && !series_op(o, ops->mode)) break;
         if (rs_memory(o)) {
             uint32_t offset = frame ? rs_frame_offset(frame, o) : rs_offset(o);
             uint32_t addr = CPU_STAT_SREGBASE(o->seg) + offset;
@@ -376,7 +385,12 @@ static inline unsigned series(const RSOp *ops, unsigned count, RSFloatRun *run, 
             if (!rs_protected_span(o->seg, offset, addr, o->width, write)) break;
             uint8_t *p = cpu_rs_page(addr, write ? CPU_PAGE_WRITE_DATA : CPU_PAGE_READ_DATA);
             if (!p) break;
-            if (o->extra == RS_FP_CONTROL) {
+            if (move) {
+                if (write) {
+                    uint32_t a = o->src == RS_IMM ? o->imm : frame->r[o->src];
+                    memcpy(p, &a, 4);
+                } else memcpy(frame->r + o->dst, p, 4);
+            } else if (o->extra == RS_FP_CONTROL) {
                 control_word(o, p);
             } else {
                 data = offset;
@@ -384,10 +398,12 @@ static inline unsigned series(const RSOp *ops, unsigned count, RSFloatRun *run, 
                 memory(o, p);
             }
             if (write && rs_aliases(p, o->width, code, size)) run->stop = true;
+        } else if (move) {
+            frame->r[o->dst] = o->src == RS_IMM ? o->imm : frame->r[o->src];
         } else if (o->extra != RS_FP_WAIT) {
             compute(o);
         }
-        if (!o->extra) {
+        if (!move && !o->extra) {
             last = o;
             fip = next;
         }
@@ -427,10 +443,10 @@ static void linked_x87(void *context)
     RSFrame *s = &x->frame;
     unsigned count = b->plan.count;
     unsigned done = 0, writer = 0;
-    if (b->op->dst != RS_AX) done = series(b->op, count, &run, x->code, b->size, s);
+    if (b->op->kind != RS_X87 || b->op->dst != RS_AX) done = series(b->op, count, &run, x->code, b->size, s);
     // FNSTSW AX is legal at a fresh block boundary as well as after
     // a compare. A denied read, code store or timer ends the old prefix.
-    if (done < count && b->op[done].dst == RS_AX && !run.stop &&
+    if (done < count && b->op[done].kind == RS_X87 && b->op[done].dst == RS_AX && !run.stop &&
         run.clocks < s->budget && ready(b->op + done)) {
         FP_TOP_SET(FPU_STAT_TOP);
         s->r[RS_AX] = (s->r[RS_AX] & 0xffff0000u) | (uint16_t)FPU_STATUSWORD;
@@ -458,7 +474,8 @@ bool rs_x87_compile(RSBlock *b)
 {
     if (b->mode != (RS_OP32 | RS_AS32)) return false;
     unsigned count = 0, size = 0;
-    while (count < b->count && series_op(b->op + count, b->mode)) {
+    while (count < b->count && (series_op(b->op + count, b->mode) ||
+                                x87_move(b->op + count, b->mode))) {
         size += b->op[count++].len;
     }
     if (count < b->count && b->op[count].kind == RS_X87 &&
@@ -472,7 +489,7 @@ bool rs_x87_compile(RSBlock *b)
                 size += b->op[count++].len;
         }
     }
-    if (!count) return false;
+    if (!count || (b->op->kind == RS_MOV && count == 1)) return false;
     b->plan = (RSPlan){.path = RS_USER, .native = linked_x87, .count = count, .size = size,
                        .minimum = 1, .generation = rs_host_generation(), .visits = RS_DECLINED};
     return true;

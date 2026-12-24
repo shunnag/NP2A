@@ -260,8 +260,11 @@ static __attribute__((noinline)) bool compile(RSBlock *b)
 {
     RSCode code;
     RSPath path = rs_path();
-    if (path == RS_USER && b->op[0].kind == RS_X87 && rs_modern())
-        return rs_x87_compile(b);
+    if (path == RS_USER && rs_modern()) {
+        if (b->op[0].kind == RS_X87) return rs_x87_compile(b);
+        if (b->op[0].kind == RS_MOV && b->count > 1 && b->op[1].kind == RS_X87 &&
+            rs_x87_compile(b)) return true;
+    }
     RSChainLevel level = path != RS_USER || !rs_modern() ? RS_CHAIN_SCALAR :
                          rs_runtime.afp ? RS_CHAIN_AFP : RS_CHAIN_XMM;
     if (!rs_lower_target(b, &code, b->plan.video, rs_runtime.afp && rs_modern(), false) ||

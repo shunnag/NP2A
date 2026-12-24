@@ -214,6 +214,57 @@ static int x87_link_check(void)
     for (unsigned i = 0; i <= 5; ++i) XCHECK(reached[i]);
     CPU_CR0 &= ~(CPU_CR0_TS | CPU_CR0_EM);
     puts("RS x87: 4096 control word and WAIT sequences, precise aliases, unmasking and faults OK");
+    // A MOV into EAX must use the live source, even after an x87
+    // memory operand or a failed guard. Only arithmetic updates FIP.
+    static const uint8_t mixed[] = {
+        0x8b,0x06,       // mov eax,[esi]
+        0xd9,0x00,       // fld dword [eax]
+        0x8b,0xd0,       // mov edx,eax
+        0x89,0x17,       // mov [edi],edx
+        0xd9,0x5a,0x04,  // fstp dword [edx+4]
+        0x8b,0x42,0x04,  // mov eax,[edx+4]
+        0xdf,0xe0        // fnstsw ax
+    };
+    RSBlock transfers = {0};
+    rs_decode_block(&transfers, mixed, sizeof mixed, RS_OP32 | RS_AS32);
+    XCHECK(rs_x87_compile(&transfers) && transfers.plan.count == 7);
+    for (unsigned i = 0; i < 4096; ++i) {
+        RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &transfers};
+        x.frame.r[RS_AX] = 0xdeadbeefu;
+        x.frame.r[RS_SI] = R + ((i & 1) ? 4093 : 1);
+        x.frame.r[RS_DI] = R + ((i & 2) ? 65 : 24);
+        x.frame.budget = (i & 4) ? 300 : (int)(1 + x87_sample() % 34);
+        FPU_STAT_TOP = i & 7;
+        FPU_CTRLWORD = 0x037f;
+        FPU_STAT.round = ROUND_Nearest;
+        FPU_STATUSWORD = 0;
+        FPU_INSTPTR_OFFSET = FPU_DATAPTR_OFFSET = 0;
+        memset(FPU_STAT.tag, 0, sizeof FPU_STAT.tag);
+        rs_x87_select();
+        uint32_t address = R + 16, value = 0x3f000000 | (x87_sample() & 0x7fffff);
+        memcpy(mem + P + 1, &address, 4);
+        memcpy(mem + P + 16, &value, 4);
+        memset(mem + P + 20, 0xaa, 8);
+        memcpy(mem + P + 64, mixed, sizeof mixed);
+        unsigned n = 0, bytes = 0;
+        int budget = x.frame.budget;
+        while (!(i & 1) && n < 7 && budget > 0) {
+            bytes += transfers.op[n].len;
+            budget -= transfers.op[n++].cycles;
+            if (n == 4 && (i & 2)) break;
+        }
+        transfers.plan.native(&x);
+        RSProgress stop = rs_unpack(x.frame.iterations);
+        XCHECK(stop.count == n && stop.size == bytes && budget == x.frame.budget);
+        XCHECK(x.frame.r[RS_DX] == (n >= 3 ? address : 0));
+        XCHECK(x.frame.r[RS_AX] == (!n ? 0xdeadbeefu : n < 6 ? address :
+                                   n == 6 ? value : ((value & ~65535u) | FPU_STATUSWORD)));
+        XCHECK(rs_read(mem + P + 20, 4) == (n >= 5 ? value : 0xaaaaaaaau));
+        if (n >= 4) XCHECK(rs_read(mem + P + ((i & 2) ? 65 : 24), 4) == address);
+        XCHECK(FPU_INSTPTR_OFFSET == (n < 2 ? 0u : n < 5 ? x.pc + 2 : x.pc + 8));
+        XCHECK(FPU_DATAPTR_OFFSET == (n < 2 ? 0u : n < 5 ? address : address + 4));
+    }
+    puts("RS x87: 4096 interleaved MOV sequences preserve addresses, stores and partial state");
     printf("RS x87: %d linked prefixes with live GPRs, budgets, TS, page edges and code alias OK\n", trials);
     return 1;
 }
