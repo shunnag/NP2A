@@ -512,17 +512,24 @@ static void advance_idle(int32_t ahead, int32_t ticks)
     rs_runtime.idle_bsp++;
     if (g_nevent.waitevents || pccore.multiple != pccore.maxmultiple || limit - ahead < ticks * 2)
         return;
+    unsigned active = 0;
     for (unsigned i = 0; i < rs_mp_count; ++i) {
         uint64_t next = rs_local_deadline(&bus.cpu[i]);
         if (next < (unsigned)limit) limit = (int32_t)next;
         if (limit - ahead < ticks * 2) return;
-        if (i && (slot[i].ahead ||
-            idle_period(&slot[i].state, i, 0, ticks, false) != ticks)) return;
+        if (!i || bus.cpu[i].state == RS_WAIT_SIPI) continue;
+        if (slot[i].ahead || bus.cpu[i].state != RS_ONLINE) return;
+        // Match the serial dispatcher. A halted CPU without a pending
+        // wakeup retires no instructions. Its timer still bounds the
+        // window above and advances with every other local timer.
+        if (!runnable(i)) continue;
+        if (idle_period(&slot[i].state, i, 0, ticks, false) != ticks) return;
+        ++active;
     }
     unsigned periods = (unsigned)((limit - ahead) / ticks);
     CPU_BASECLOCK = (int32_t)periods * ticks;
     CPU_REMCLOCK = -ahead;
-    rs_mp_slices += (uint64_t)periods * (rs_mp_count - 1);
+    rs_mp_slices += (uint64_t)periods * active;
     rs_runtime.idle_periods += periods;
     rs_runtime.idle_clocks += CPU_BASECLOCK;
     grouped = true;

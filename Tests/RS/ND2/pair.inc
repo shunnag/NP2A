@@ -133,6 +133,31 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, uint32_t alias,
     g_nevent.readyevents = 1;
     g_nevent.level[0] = 0;
     g_nevent.item[0].clock = 8192;
+    {
+        // A parked peer does not need the BSP's idle period. Its
+        // timer, an existing wakeup and any debt must still be seen.
+        const Processor original = slot[1];
+        const uint64_t prior_slices = rs_mp_slices;
+        slot[1].state.cpu_stat.hlt = 1;
+        slot[1].state.cpu_regs.eflags.d |= I_FLAG;
+        for (unsigned mode = 0; mode < 6; ++mode) {
+            bus = initial;
+            slot[1].ahead = mode == 1 ? 1 : 0;
+            bus.cpu[1].current = 5 * ticks + 1;
+            if (mode == 2) bus.cpu[1].nmi = 1;
+            if (mode == 3) bus.cpu[1].state = RS_STARTING;
+            if (mode == 4) bus.cpu[1].state = RS_WAIT_SIPI;
+            if (mode == 5) bus.cpu[1].irr[3] = 1;
+            CPU_REMCLOCK = CPU_BASECLOCK = 12 * ticks;
+            grouped = false;
+            advance_idle(0, ticks);
+            PAIR_CHECK(grouped == (mode == 0 || mode == 4));
+            PAIR_CHECK(CPU_BASECLOCK == (mode == 0 ? 5 : mode == 4 ? 12 : 1) * ticks);
+            PAIR_CHECK(!CPU_REMCLOCK && rs_mp_slices == prior_slices);
+        }
+        bus = initial;
+        slot[1] = original;
+    }
     grouped = false;
     pair.limit = 8192;
     pair.initial = pair.bsp_period = ticks;
