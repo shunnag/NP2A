@@ -41,6 +41,7 @@ static void pixel_commands(void)
     assert(SEND(0x10036, 17, 44, 0xffff0101u, 81, 0xa00f0007, 4, 3, 2, 1,
                 1, 0x800f0000, 0xa0e40007, 0xffff));
     assert(SEND(0x10038, 17) && f.pixel.constants[7][2] == 2);
+    assert(SEND(0x10039, 7, 1, 1, 1, 1, 1) && SEND(0x10038, 17) && f.pixel.constants[7][2] == 2);
     assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_PS_DRAW);
     assert(SEND(0x10038, key) && SEND(0x10019, 0, 3));
     Surface face[6];
@@ -91,6 +92,21 @@ static void pixel_commands(void)
     assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_TRIPLE);
     free_pixels8(&f);
     free_pixels8(&f);
+    for (unsigned j = 0; j < PS_HANDLES; ++j)
+        assert(SEND(0x10036, key + j, 28, 0xffff0101u, 66, 0xb00f0000, 1, 0x800f0000, 0xb0e40000, 0xffff));
+    assert(f.ps_count == PS_HANDLES && SEND(0x10038, key + PS_HANDLES - 1));
+    PixelFunction8 *moved = f.active_ps;
+    assert(!SEND(0x10036, 17, 28, 0xffff0101u, 66, 0xb00f0000, 1, 0x800f0000, 0xb0e40000, 0xffff));
+    DWORD drop[] = {0x10037, key};
+    assert(commands(&f, (BYTE *)drop, sizeof drop, NULL, &error) && !f.ps[PS_HANDLES - 1] && f.active_ps == moved);
+    assert(!SEND(0x10038, key) && f.active_ps == moved && SEND(0x10038, 0));
+    assert(SEND(0x10038, key + PS_HANDLES - 1) && f.active_ps == moved);
+    assert(SEND(0x10036, key + PS_HANDLES - 1, 28, 0xffff0101u, 66, 0xb00f0000,
+                1, 0x800f0000, 0xb0e40000, 0xffff) && !f.active_ps && f.ps_count == PS_HANDLES - 1);
+    assert(SEND(0x10036, key, 28, 0xffff0101u, 66, 0xb00f0000, 1, 0x800f0000, 0xb0e40000, 0xffff));
+    assert(SEND(0x10038, key) && commands(&f, (BYTE *)drop, sizeof drop, NULL, &error) && !f.active_ps && !f.ps[PS_HANDLES - 1]);
+    free_pixels8(&f);
+    assert(!f.ps_count);
     pushes = 0;
     puts("Direct3D 8 DDI: pixel programs, four samplers, six faces and release order OK");
 #undef SEND

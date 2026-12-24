@@ -17,7 +17,7 @@ typedef struct {
     DWORD handle, fvf;
     RS8VSCode code;
     RS8VSConstants initial;
-    BYTE defined[RS8_VS_CONSTANTS];
+    DWORD defined[(RS8_VS_CONSTANTS + 31) / 32];
 } VertexFunction8;
 #ifdef RS_XPDM_PS
 #include "pixel_program8.h"
@@ -70,10 +70,14 @@ typedef struct {
 #endif
 #ifdef RS_XPDM_DDI8
 #ifdef RS_XPDM_VS
+    // Only slots below the count are live. Moving a slot never moves
+    // the separately allocated shader referenced by an active binding.
+    unsigned vs_count;
     VertexFunction8 *vs[VS_HANDLES], *active_vs;
     RS8VSConstants constants;
 #ifdef RS_XPDM_PS
     DWORD tex3, cubes, extended;
+    unsigned ps_count;
     PixelFunction8 *ps[PS_HANDLES], *active_ps;
     RS8Cube *cube[RS8_HANDLES];
 #endif

@@ -68,6 +68,37 @@ static void program_draws(void)
     free_programs8(&f);
     free_programs8(&f);
     assert(!f.active_vs && !find_vertex8(&f, 5, FALSE));
+    // Definitions may cross word boundaries and overwrite declarations.
+    DWORD sparse[] = {0x1002d, 23, 48, 68, 0x20000000, 0x40020000, 0x8400001f,
+                11, 12, 13, 14, 21, 22, 23, 24, UINT32_MAX,
+                0xfffe0101u, 81, 0xa00f0020, 31, 32, 33, 34,
+                81, 0xa00f005f, 41, 42, 43, 44, 1, 0xc00f0000, 0x90e40000, 0xffff};
+    assert(commands(&f, (BYTE *)sparse, sizeof sparse, NULL, &error));
+    assert(SEND(0x1002f, 23) && f.constants.bits[31][3] == 14 &&
+           f.constants.bits[32][0] == 31 && f.constants.bits[95][3] == 44);
+    assert(SEND(0x10030, 32, 1, 1, 1, 1, 1) && SEND(0x1002f, 23) &&
+           f.constants.bits[32][0] == 31);
+    DWORD drop[] = {0x1002e, 23};
+    assert(commands(&f, (BYTE *)drop, sizeof drop, NULL, &error) && !f.vs_count);
+    drop[1] = handle;
+    for (unsigned j = 0; j < VS_HANDLES; ++j) {
+        create[1] = handle + j;
+        create[8] = 0x82000000 + (j & 1 ? 64 : 63);
+        assert(commands(&f, (BYTE *)create, sizeof create, NULL, &error));
+        assert(SEND(0x1002f, create[1]) && f.constants.bits[create[8] & 127][2] == 3);
+    }
+    VertexFunction8 *moved = f.active_vs;
+    assert(f.vs_count == VS_HANDLES && !SEND(0x1002d, 5, 12, 0, 0x20000000, 0x40020000, UINT32_MAX));
+    assert(commands(&f, (BYTE *)drop, sizeof drop, NULL, &error) && f.vs_count == VS_HANDLES - 1 &&
+           f.active_vs == moved && !f.vs[VS_HANDLES - 1]);
+    assert(SEND(0x1002f, handle) && !f.active_vs && SEND(0x1002f, create[1]) && f.active_vs == moved);
+    assert(commands(&f, (BYTE *)create, sizeof create, NULL, &error) && !f.active_vs &&
+           f.vs_count == VS_HANDLES - 1);
+    create[1] = handle;
+    assert(commands(&f, (BYTE *)create, sizeof create, NULL, &error) && f.vs_count == VS_HANDLES);
+    assert(commands(&f, (BYTE *)drop, sizeof drop, NULL, &error) && !f.vs[VS_HANDLES - 1]);
+    free_programs8(&f);
+    assert(!f.vs_count);
     pushes = 0;
     puts("Direct3D 8 DDI: vertex shader declarations, definitions, constants and handles OK");
 #undef SEND

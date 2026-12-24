@@ -6,23 +6,20 @@ enum { CREATE_PS = 54, DELETE_PS = 55, CONSTANTS_PS = 57 };
 
 static void free_pixels8(Frame *f)
 {
-    for (unsigned i = 0; i < PS_HANDLES; ++i) {
-        if (f->ps[i]) EngFreeMem(f->ps[i]);
+    f->active_ps = NULL;
+    while (f->ps_count) {
+        unsigned i = --f->ps_count;
+        EngFreeMem(f->ps[i]);
         f->ps[i] = NULL;
     }
-    f->active_ps = NULL;
     for (unsigned i = 0; i < f->used; ++i) drop_cube8(f, i);
 }
 
 static PixelFunction8 **find_pixel8(Frame *f, DWORD handle, BOOL create)
 {
-    PixelFunction8 **empty = NULL;
-    for (unsigned i = 0; i < PS_HANDLES; ++i) {
-        if (f->ps[i]) {
-            if (f->ps[i]->handle == handle) return &f->ps[i];
-        } else if (!empty) empty = &f->ps[i];
-    }
-    return create ? empty : NULL;
+    for (unsigned i = 0; i < f->ps_count; ++i)
+        if (f->ps[i]->handle == handle) return &f->ps[i];
+    return create && f->ps_count < PS_HANDLES ? &f->ps[f->ps_count] : NULL;
 }
 
 static BOOL ps_code8(PixelFunction8 *s, const BYTE *p, unsigned bytes)
@@ -66,11 +63,16 @@ static BOOL ps_code8(PixelFunction8 *s, const BYTE *p, unsigned bytes)
 
 static BOOL set_pixel8(Frame *f, DWORD handle)
 {
-    PixelFunction8 **slot = handle ? find_pixel8(f, handle, FALSE) : NULL;
-    if (handle && !slot) return FALSE;
-    PixelFunction8 *s = f->active_ps = slot ? *slot : NULL;
-    if (s) for (unsigned i = 0; i < RS8_PS_CONSTANTS; ++i)
-        if (s->defined & (1u << i)) vertex_copy8(f->pixel.constants[i], s->initial[i], 16);
+    PixelFunction8 *s = f->active_ps;
+    if (!s || s->handle != handle) {
+        PixelFunction8 **slot = handle ? find_pixel8(f, handle, FALSE) : NULL;
+        if (handle && !slot) return FALSE;
+        f->active_ps = s = slot ? *slot : NULL;
+    }
+    if (s) for (unsigned mask = s->defined; mask; mask &= mask - 1) {
+        unsigned i = __builtin_ctz(mask);
+        vertex_copy8(f->pixel.constants[i], s->initial[i], 16);
+    }
     return TRUE;
 }
 
@@ -113,8 +115,13 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
         if (*slot) {
             if (f->active_ps == *slot) f->active_ps = NULL;
             EngFreeMem(*slot);
+        } else ++f->ps_count;
+        if (s) *slot = s;
+        else {
+            unsigned tail = --f->ps_count;
+            if (slot != &f->ps[tail]) *slot = f->ps[tail];
+            f->ps[tail] = NULL;
         }
-        *slot = s;
     }
     return TRUE;
 }

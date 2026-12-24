@@ -6,22 +6,19 @@ enum { CREATE_VS = 45, DELETE_VS = 46, CONSTANTS_VS = 48 };
 
 static void free_programs8(Frame *f)
 {
-    for (unsigned i = 0; i < VS_HANDLES; ++i) {
-        if (f->vs[i]) EngFreeMem(f->vs[i]);
+    f->active_vs = NULL;
+    while (f->vs_count) {
+        unsigned i = --f->vs_count;
+        EngFreeMem(f->vs[i]);
         f->vs[i] = NULL;
     }
-    f->active_vs = NULL;
 }
 
 static VertexFunction8 **find_vertex8(Frame *f, DWORD handle, BOOL create)
 {
-    VertexFunction8 **empty = NULL;
-    for (unsigned i = 0; i < VS_HANDLES; ++i) {
-        if (f->vs[i]) {
-            if (f->vs[i]->handle == handle) return &f->vs[i];
-        } else if (!empty) empty = &f->vs[i];
-    }
-    return create ? empty : NULL;
+    for (unsigned i = 0; i < f->vs_count; ++i)
+        if (f->vs[i]->handle == handle) return &f->vs[i];
+    return create && f->vs_count < VS_HANDLES ? &f->vs[f->vs_count] : NULL;
 }
 
 static BOOL vs_declare8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
@@ -61,7 +58,8 @@ static BOOL vs_declare8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
             if ((token & 0x01ffff80u) || !count || first + count > RS8_VS_CONSTANTS ||
                 length > bytes) return FALSE;
             vertex_copy8(s->initial.bits[first], p, length);
-            for (unsigned j = 0; j < count; ++j) s->defined[first + j] = 1;
+            for (unsigned j = first; j < first + count; ++j)
+                s->defined[j / 32] |= 1u << (j % 32);
             p += length;
             bytes -= length;
             break;
@@ -94,7 +92,7 @@ static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
             unsigned d = wide(p + 4), index = d & 0x7ff;
             if ((d & ~0x7ffu) != 0xa00f0000u || index >= RS8_VS_CONSTANTS) return FALSE;
             vertex_copy8(s->initial.bits[index], p + 8, 16);
-            s->defined[index] = 1;
+            s->defined[index / 32] |= 1u << (index % 32);
             p += 24;
             bytes -= 24;
         } else {
@@ -150,13 +148,19 @@ static BOOL vs_fixed8(VertexFunction8 *s)
 
 static BOOL set_vertex8(Frame *f, DWORD handle)
 {
-    VertexFunction8 **slot = handle ? find_vertex8(f, handle, FALSE) : NULL;
-    if (!slot && (handle & 1)) return FALSE;
-    f->active_vs = slot ? *slot : NULL;
-    if (slot) {
-        VertexFunction8 *s = *slot;
-        for (unsigned i = 0; i < RS8_VS_CONSTANTS; ++i)
-            if (s->defined[i]) vertex_copy8(f->constants.bits[i], s->initial.bits[i], 16);
+    VertexFunction8 *s = f->active_vs;
+    if (!s || s->handle != handle) {
+        VertexFunction8 **slot = handle ? find_vertex8(f, handle, FALSE) : NULL;
+        if (!slot && (handle & 1)) return FALSE;
+        f->active_vs = s = slot ? *slot : NULL;
+    }
+    if (s) {
+        // A rebind must still reload declared constants, including DEF overrides.
+        for (unsigned w = 0; w < (RS8_VS_CONSTANTS + 31) / 32; ++w)
+            for (unsigned mask = s->defined[w]; mask; mask &= mask - 1) {
+                unsigned i = w * 32 + __builtin_ctz(mask);
+                vertex_copy8(f->constants.bits[i], s->initial.bits[i], 16);
+            }
         f->stream.fvf = s->fvf ? s->fvf : handle;
     } else f->stream.fvf = handle;
     return TRUE;
@@ -188,7 +192,9 @@ static BOOL program_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWOR
                 f->stream.fvf = 0;
             }
             EngFreeMem(*slot);
-            *slot = NULL;
+            unsigned tail = --f->vs_count;
+            if (slot != &f->vs[tail]) *slot = f->vs[tail];
+            f->vs[tail] = NULL;
         } else {
             DWORD decl = wide(p + 4), size = wide(p + 8);
             if (((decl | size) & 3) || !allow(*off, decl, length) ||
@@ -208,7 +214,7 @@ static BOOL program_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWOR
                     f->stream.fvf = 0;
                 }
                 EngFreeMem(*slot);
-            }
+            } else ++f->vs_count;
             *slot = s;
             *off += decl + size;
         }
