@@ -346,7 +346,6 @@ static bool fp_condition(const RSOp *o)
 
 static bool fp_step(FPStack *f, const RSOp *o, unsigned i, unsigned end)
 {
-    Emit *e = f->e;
     if (f->product) {
         ext_load(f, 24, 4);
         f->p.written |= 256;
