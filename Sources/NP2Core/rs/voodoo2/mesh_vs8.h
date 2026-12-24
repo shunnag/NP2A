@@ -123,6 +123,7 @@
                                         device const uchar *ram [[buffer(2)]]) {
         device const Material &m = materials[v.material];
         device const Style &s = m.s;
+        Gradients g = {gradient(v.t0.xy), gradient(v.t1.xy), gradient(v.t2.xy), gradient(v.t3.xy)};
         uint z = uint(saturate(v.position.z - float(as_type<int>(s.bias))*(1.f/65535)) * 65535.f + .5f);
         if (s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         if (!all(isfinite(v.t0.xy)) || !all(isfinite(v.t1.xy)) || !all(isfinite(v.t2.xy))) return pixel;
@@ -130,14 +131,15 @@
         if (m.program) {
             device const RS8PSState *ps = reinterpret_cast<device const RS8PSState *>(ram + (m.program-1));
             float4 tc[4] = {v.t0, v.t1, v.t2, v.t3};
+            float4 grad[4] = {g.a, g.b, g.c, g.d};
             float4 lod = float4(0.f);
             for (uint j = 0; j < 4; ++j) {
                 if (!all(abs(tc[j]) <= 0x1p27f)) return pixel;
-                if (ps->program.samples & (1u << j)) lod[j] = vsLod(tc[j].xy, ps->map[j].face[0]);
+                if (ps->program.samples & (1u << j)) lod[j] = vsLod(grad[j], ps->map[j].face[0], ps->map[j].stage);
             }
             src = v.diffuse;
             if (!rs8_ps_pixel(ram, ps, tc, lod, &src, v.secondary)) return pixel;
-        } else src = meshLayers(v.diffuse, v.secondary, v.t0.xy, v.t1.xy, v.t2.xy, m, ram);
+        } else src = meshLayers(v.diffuse, v.secondary, v.t0.xy, v.t1.xy, v.t2.xy, g, m, ram);
         return meshFinish(s, pixel, src, v.secondary, v.position.xy, z, v.wide);
     }
     )

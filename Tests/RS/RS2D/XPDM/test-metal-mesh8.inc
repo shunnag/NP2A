@@ -61,6 +61,24 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
         .image = {.width = 1, .height = 1, .levels = 1, .format = RS8_565,
                   .offset = {XPDM_HEAP}, .pitch = {4}}};
     memset(ram + XPDM_HEAP, 0xff, 2);
+    // A single surviving lane per 2x2 quad must still sample the
+    // second mip (white). Both neighbours disagreeing in Z must
+    // not force a bogus derivative and pick black instead.
+    bool sparse = program == 5 || program == 6;
+    if (sparse) {
+        program = program == 5 ? 2 : 0;
+        q.style.stage.mip = 2;
+        q.image = (RS8Image){.width = 4, .height = 4, .levels = 2, .format = RS8_565,
+            .offset = {XPDM_HEAP, XPDM_HEAP + 32}, .pitch = {8, 4}};
+        memset(ram + XPDM_HEAP, 0, 32);
+        memset(ram + XPDM_HEAP + 32, 0xff, 8);
+        for (unsigned y = 0; y < q.height; ++y)
+            for (unsigned x = 0; x < q.width; ++x)
+                if ((y & 1) || !(x & 1)) {
+                    unsigned i = ND2_GPU_WORDS + y * ND2_GPU_PITCH + x;
+                    cpu[i] = d.gpu[i] = 0;
+                }
+    }
     RS8Target test, reference;
     assert(rs8_target(&test, NULL, 1, &d, &q));
     reference = test;
@@ -83,6 +101,10 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     for (unsigned y = 0; y <= GRID8; ++y) for (unsigned x = 0; x <= GRID8; ++x) {
         unsigned i = y * (GRID8+1) + x;
         float v[] = {(float)x/64 - 1, 1 - (float)y/64, .25f, 0,0,-1, x/128.f, y/128.f};
+        if (sparse) {
+            v[6] = x * 2.f;
+            v[7] = (float)y;
+        }
         memcpy(input + 4092 + i * 32, v, 32);
         if (x == GRID8 || y == GRID8) continue;
         unsigned a = i + bias, b = a + GRID8 + 1;
@@ -210,7 +232,7 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     // Neither path can refer back to guest allocations.
     memset(input, 0xcc, MESH8_DATA);
     memset(&ps, 0, sizeof ps);
-    memset(ram + XPDM_HEAP, 0, 12);
+    memset(ram + XPDM_HEAP, 0, sparse ? 40 : 12);
     memset(&next, 0, sizeof next);
     memset(&third, 0, sizeof third);
     rs8_flush();

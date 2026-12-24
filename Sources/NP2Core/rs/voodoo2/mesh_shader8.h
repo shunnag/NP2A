@@ -174,19 +174,25 @@
         } else pixel.value.x = encode(src, uint2(position), s.dither);
         return pixel;
     }
-    inline float vsLod(float2 uv, device const Image &im) {
-        float2 t = uv * float2(im.width, im.height);
-        float2 dx = dfdx(t), dy = dfdy(t);
+    // Derivatives require the entire fragment quad, including helpers
+    // at triangle boundaries. Capture them before the first depth,
+    // alpha or texture-dependent branch, then scale to the chosen mip.
+    struct Gradients { float4 a, b, c, d; };
+    inline float4 gradient(float2 uv) { return float4(dfdx(uv), dfdy(uv)); }
+    inline float vsLod(float4 g, device const Image &im, device const Stage &s) {
+        if (!im.levels || ((im.levels == 1 || s.mip <= 1) && s.minFilter == s.mag)) return 0.f;
+        float2 size = float2(im.width, im.height);
+        float2 dx = g.xy * size, dy = g.zw * size;
         return .5f * log2(max(1.e-20f, max(dot(dx,dx), dot(dy,dy))));
     }
     inline float4 meshLayers(float4 diffuse, float4 second, float2 uv, float2 uv1, float2 uv2,
-                             device const Material &m, device const uchar *ram) {
+                             Gradients g, device const Material &m, device const uchar *ram) {
         device const Style &s = m.s;
         float4 src = diffuse;
         if (!activeStage(m.image) || s.t.color == 1) return src;
         float4 factor = rgba(s.factor);
-        float lod1 = vsLod(uv1, m.second), lod2 = vsLod(uv2, m.third);
-        float4 t = filtered(ram, m.image, s.t, uv, vsLod(uv, m.image));
+        float lod1 = vsLod(g.b, m.second, m.t1), lod2 = vsLod(g.c, m.third, m.t2);
+        float4 t = filtered(ram, m.image, s.t, uv, vsLod(g.a, m.image, s.t));
         float light = 1.f;
         if (s.t.color == 22 || s.t.color == 23) {
             uv1.x += t.x*m.bump[0] + t.y*m.bump[2];
@@ -213,11 +219,12 @@
                                  device const Material *materials, device const uchar *ram) {
         device const Material &m = materials[v.material];
         device const Style &s = m.s;
+        Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
         uint z = uint(saturate(v.position.z - float(as_type<int>(s.bias))*(1.f/65535)) * 65535.f + .5f);
         if (s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         float4 second = v.secondary;
-        float4 src = meshLayers(v.diffuse, second, v.uv, v.uv1, v.uv2, m, ram);
+        float4 src = meshLayers(v.diffuse, second, v.uv, v.uv1, v.uv2, g, m, ram);
         return meshFinish(s, pixel, src, second, v.position.xy, z, v.wide);
     }
     fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,

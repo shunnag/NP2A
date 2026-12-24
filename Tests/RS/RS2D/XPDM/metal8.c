@@ -994,6 +994,10 @@ int main(void)
     mesh_grid(false, false, 1, 2);
     mesh_grid(true, false, 2, 2);
     mesh_grid(true, true, 2, 2);
+    for (unsigned mode = 5; mode <= 6; ++mode) {
+        mesh_grid(true, false, 1, mode);
+        mesh_grid(false, true, 1, mode);
+    }
     for (unsigned mode = 3; mode <= 4; ++mode) {
         mesh_grid(false, false, 1, mode);
         mesh_grid(true, false, 2, mode);
