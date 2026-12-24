@@ -654,7 +654,7 @@ np2a_result np2a_rs_get_status(np2a_rs_status *out)
 			.batches = s->batches, .parallel = s->parallel, .jobs = s->jobs,
 			.conflicts = s->conflicts, .user_batches = s->user_batches,
 			.user_parallel = s->user_parallel, .peak = s->peak,
-			.boost = rs_boost.active ? 1u << rs_boost.target : 0,
+			.boost = rs_boost.active ? rs_boost_ratio(rs_boost.next_cost) : 0,
 			.boost_saved = rs_boost.saved, .boost_limited = rs_boost.limited,
 			.text_session = rs_clip.enabled ? rs_clip.session : 0,
 			.text_limit = rs_clip.limit, .text_pending = rs_clip.offered,

@@ -265,6 +265,7 @@ bool rs_mp_msr(bool write)
 }
 
 bool rs_mp_pic(void) { return rs_lapic_pic(&bus); }
+bool rs_mp_idle_slices(void) { return idle_quantum && rs_apic_active && rs_mp_count == 2; }
 void rs_mp_line(unsigned irq, bool raised) { rs_ioapic_line(&bus, irq, raised); }
 
 uint32_t rs_mp_read(uint32_t address)
@@ -476,7 +477,7 @@ static inline int32_t idle_period(const I386STAT *cpu, unsigned id, int32_t ahea
     // needs restore() to invalidate borrowed translations after an A20
     // change. A one-CPU MPS board never switches contexts.
     if (r->prev_eip.d + 1 != r->eip.d || !(r->eflags.d & I_FLAG) || ahead < 0 || ahead >= window ||
-        !idle_enabled || !rs_runtime.jit || rs_boost.shift || !rs_modern() ||
+        !idle_enabled || !rs_runtime.jit || (rs_boost.shift && !rs_boost.sliced) || !rs_modern() ||
         CPU_ADRSMASK != UINT32_MAX || (rs_mp_count > 1 && previous_mask != CPU_ADRSMASK) || dmac.working ||
         bus.cpu[id].state != RS_ONLINE || rs_lapic_pending(&bus.cpu[id], true)) return 0;
     IdleCheck *proof = &checks[id];
@@ -575,7 +576,7 @@ bool rs_mp_idle_disjoint(unsigned id, const uint8_t *store, unsigned width)
 static int32_t pair_window(unsigned *room, bool pixels)
 {
     unsigned id = rs_mp_id;
-    if (rs_mp_count != 2 || !rs_apic_active || grouped || pair.limit < 2 * QUANTUM ||
+    if (rs_mp_count != 2 || !rs_apic_active || rs_boost.shift || grouped || pair.limit < 2 * QUANTUM ||
         CPU_REMCLOCK <= 0 || id != !!pair.bsp_period ||
         (!pixels && (CPU_REMCLOCK != pair.initial || !CPU_STAT_USER_MODE)) ||
         rs_runtime.vm || !CPU_STAT_PM || !CPU_STAT_PAGING ||
@@ -685,7 +686,8 @@ static bool paired_loop(void)
 static unsigned idle_dispatch(unsigned peer, unsigned ticks, int32_t ahead)
 {
     if (!idle_quantum || rs_mp_count != 2 || !rs_apic_active || !rs_runtime.jit ||
-        rs_runtime.vm || rs_runtime.mode != RS_AUTO || !ticks || ahead < 0 ||
+        rs_runtime.vm || (rs_runtime.mode != RS_AUTO && rs_runtime.mode != RS_TURBO) ||
+        !ticks || ahead < 0 ||
         g_nevent.waitevents || rs_mp_pic() || pccore.multiple != pccore.maxmultiple ||
         bus.cpu[peer].state != RS_ONLINE || rs_lapic_pending(&bus.cpu[peer], true)) return 1;
     const I386STAT *cpu = peer ? &slot[peer].state : &CPU_STATSAVE;
@@ -861,6 +863,7 @@ static bool retain_ap(void)
 #if defined(SUPPORT_MULTITHREAD) || defined(SUPPORT_ASYNC_CPU) || defined(TRACE) || defined(NP2_WIN)
     return false;
 #else
+    if (rs_boost.shift) return false;
     // When CPU 0 is sleeping the BSP cannot issue stores or IPIs.
     // It still owns the board TSC prepayment and one tick of HLT debt.
     bool halt = !pair.bsp_period;

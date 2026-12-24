@@ -90,7 +90,9 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
     RSChain x;
     RSFrame *s = &x.frame;
     memcpy(s->r, CPU_STATSAVE.cpu_regs.reg, sizeof(s->r));
-    int32_t budget = rs_boost.shift ? rs_boost_budget(rs_mp_id, CPU_REMCLOCK) : CPU_REMCLOCK;
+    bool scalable = rs_boost_scalable(rs_paged_path(path), path == RS_USER);
+    bool boost = rs_boost.shift && scalable;
+    int32_t budget = boost ? rs_boost_budget(rs_mp_id, CPU_REMCLOCK) : CPU_REMCLOCK;
     s->budget = budget;
     RSFlags f = {CPU_FLAGL, CPU_OV};
     // DS and SS warm independently after interrupt return. Recheck
@@ -312,7 +314,8 @@ follow:
     CPU_FLAG = (CPU_FLAG & ~(I_FLAG | D_FLAG)) | (flags & (I_FLAG | D_FLAG));
     CPU_FLAGL = (uint8_t)f.low;
     CPU_OV = f.ov;
-    if (rs_boost.shift) {
+    if (rs_boost.sliced && scalable) rs_boost.eligible += budget - s->budget;
+    if (boost) {
         CPU_REMCLOCK -= rs_boost_debit(rs_mp_id, budget - s->budget);
         rs_boost_check();
     } else CPU_REMCLOCK = s->budget;

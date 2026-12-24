@@ -700,7 +700,11 @@ static __attribute__((noinline)) int32_t attempt(RSParticipant *active, unsigned
     for (unsigned i = 0; i < n; ++i) {
         const RSParticipant *p = active + i;
         if (p->ahead < 0 || p->ahead >= window) return 0;
-        work[i] = ((window - p->ahead) << shift) - (shift ? rs_boost.fraction[p->id] : 0);
+        // All participants must use the same scale up to commit.
+        const CPU_STAT *s = &p->cpu->cpu_stat;
+        if (shift && !rs_boost_scalable(s->paging, s->user_mode && !s->vm86)) return 0;
+        int32_t ticks = window - p->ahead;
+        work[i] = shift ? (int32_t)rs_boost_work(p->id, ticks) : ticks;
         if (!prepare(&jobs[i], p->id, p->cpu, rs_backedge[p->id], work[i], false) ||
             generation != rs_host_generation()) return 0;
     }
@@ -739,7 +743,8 @@ static __attribute__((noinline)) int32_t attempt(RSParticipant *active, unsigned
                 if (predict) *short_slot(jobs[i].block) = (uint64_t)jobs[i].block->tag + 1;
                 return 0;
             }
-            complete = f->taken == RS_TAKEN && f->budget < (RS_QUANTUM << shift) && safe_tail(&jobs[i]);
+            int32_t tail = shift ? (int32_t)rs_boost_work(active[i].id, RS_QUANTUM) : RS_QUANTUM;
+            complete = f->taken == RS_TAKEN && f->budget < tail && safe_tail(&jobs[i]);
         }
         if (predict && local && !k) *short_slot(jobs[i].block) = 0;
         if (!complete) {
@@ -769,6 +774,9 @@ static __attribute__((noinline)) int32_t attempt(RSParticipant *active, unsigned
         stream |= jobs[i].stream;
         commit(&jobs[i], cpu, parallel);
         int32_t left = jobs[i].chain.frame.budget;
+        if (rs_boost.sliced && rs_boost_scalable(cpu->cpu_stat.paging,
+                cpu->cpu_stat.user_mode && !cpu->cpu_stat.vm86))
+            rs_boost.eligible += work[i] - left;
         active[i].ahead = shift ? active[i].ahead + rs_boost_debit(active[i].id, work[i] - left)
                                 : window - left;
     }

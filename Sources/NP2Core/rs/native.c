@@ -9,6 +9,7 @@
 #include "simd.h"
 #include "floating.h"
 #include "boost.h"
+#include <pccore.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -55,12 +56,15 @@ void rs_turbo_begin(void)
         return;
     }
     frame_iterations = rs_runtime.iterations;
+    rs_boost.sliced = rs_mp_idle_slices();
     rs_boost_begin(rs_boost_time());
 }
 
 void rs_turbo_end(uint64_t duration)
 {
-    rs_boost_finish(rs_boost_time(), duration, rs_runtime.iterations - frame_iterations >= 64);
+    bool busy = rs_boost.sliced ? rs_boost_busy(pccore.realclock, duration) :
+                                 rs_runtime.iterations - frame_iterations >= 64;
+    rs_boost_finish(rs_boost_time(), duration, busy);
 }
 
 void rs_start(void)
@@ -85,7 +89,7 @@ void rs_stop(void)
         RSRuntime s = rs_runtime;
         if (s.mode == RS_TURBO)
             fprintf(stderr, "RS boost_frames=%llu boost_high=%u boost_saved=%llu boost_limited=%llu\n",
-                    rs_boost.frames, 1u << rs_boost.high, rs_boost.saved, rs_boost.limited);
+                    rs_boost.frames, rs_boost.high, rs_boost.saved, rs_boost.limited);
         if (rs_apic_active)
             fprintf(stderr, "RS MP count=%u online=%u starts=%llu slices=%llu ipis=%llu\n",
                     rs_mp_count, rs_mp_online(), rs_mp_starts, rs_mp_slices, rs_mp_ipis);
@@ -371,7 +375,9 @@ static __attribute__((noinline)) bool run_trace(RSBlock *b, const uint8_t *code,
     if ((unsigned)CPU_REMCLOCK < p->minimum + state.waits) return false;
     memcpy(state.r, CPU_STATSAVE.cpu_regs.reg, sizeof(state.r));
     // Keep board waits and display timing in their original units.
-    bool boost = rs_boost.shift && !p->video && !p->locked;
+    bool scalable = !p->video && !p->locked &&
+                    rs_boost_scalable(CPU_STAT_PAGING, CPU_STAT_USER_MODE && !CPU_STAT_VM86);
+    bool boost = rs_boost.shift && scalable;
     int32_t budget = boost ? rs_boost_budget(rs_mp_id, CPU_REMCLOCK) : CPU_REMCLOCK;
     state.budget = budget;
     if (p->bank) rs_simd_load(state.vectors, p->bank);
@@ -410,6 +416,7 @@ static __attribute__((noinline)) bool run_trace(RSBlock *b, const uint8_t *code,
     memcpy(CPU_STATSAVE.cpu_regs.reg, state.r, sizeof(state.r));
     CPU_FLAGL = (uint8_t)f.low;
     CPU_OV = f.ov;
+    if (rs_boost.sliced && scalable) rs_boost.eligible += budget - state.budget;
     if (boost) {
         CPU_REMCLOCK -= rs_boost_debit(rs_mp_id, budget - state.budget);
         rs_boost_check();

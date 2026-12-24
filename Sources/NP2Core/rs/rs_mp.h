@@ -27,6 +27,7 @@ uint32_t rs_mp_pixel_copy(uint32_t from, uint32_t to, uint32_t last, uint32_t co
                           uint32_t tail, uint32_t *value, unsigned *excess);
 bool rs_mp_enter(void);
 bool rs_mp_pic(void);
+bool rs_mp_idle_slices(void);
 void rs_mp_line(unsigned irq, bool raised);
 uint32_t rs_mp_read(uint32_t address);
 void rs_mp_write(uint32_t address, uint32_t value);
