@@ -477,7 +477,12 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
     uint8_t *data = mem + physical;
     laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
     laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
-    for (unsigned kind = 0; kind < 28; ++kind) {
+    static const unsigned precision[] = {64, 53, 24};
+    for (unsigned trial = 0; trial < 3 * 28; ++trial) {
+        unsigned kind = trial % 28, pc_bits = precision[trial / 28];
+        // Binary32 cannot hold an arbitrary FLD m64 before the first
+        // arithmetic instruction. That case stays on the existing path.
+        if (pc_bits == 24 && ((kind & 1) || (kind >= 4 && kind < 10))) continue;
         uint8_t bytes[] = {
             0xd9,0x06,                  // FLD [ESI]
             0x83,0xc6,16,0x83,0xc7,8,0x8b,0xd0,
@@ -571,7 +576,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
         const RSBlock *nodes[4];
         RSCode code;
         RSRegion g = {0};
-        FPU_CTRLWORD = 0x37f;
+        FPU_CTRLWORD = pc_bits == 64 ? 0x37f : pc_bits == 53 ? 0x27f : 0x7f;
         rs_x87_select();
         int reserve[4];
         for (unsigned n = 0; n < 4; ++n) {
@@ -580,7 +585,8 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             b->tag = 0x408200 + cut[n];
             rs_decode_profile(b, bytes+cut[n], cut[n+1]-cut[n], 3, kind < 4 ? kind >> 1 : kind & 1);
             if (!(n & 1)) {
-                XCHECK(rs_x87_compile(b) && (kind >= 24 && n == 2 ? rs_region_predicate(b) : rs_region_stack(b)));
+                bool balanced = kind >= 24 && n == 2 && (pc_bits == 64 || kind < 26);
+                XCHECK(rs_x87_compile(b) && (balanced ? rs_region_predicate(b) : rs_region_stack(b)));
                 reserve[n] = b->plan.stack.clocks - b->op[b->plan.count-1].cycles + 1;
             } else {
                 XCHECK(rs_lower_chain(b, &code, RS_USER));
@@ -590,6 +596,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             XCHECK(b->plan.native && b->plan.count == b->count && b->plan.size == cut[n+1]-cut[n]);
         }
         XCHECK(rs_lower_region(nodes, 4, &g, &code) && g.fp_stack && g.span == sizeof bytes);
+        XCHECK(g.fp_precision == pc_bits);
         RSNative graph = rs_host_publish(code.words, code.bytes);
         XCHECK(graph);
         leaf[0].plan.stack.run = leaf[2].plan.stack.run = NULL;
@@ -602,6 +609,17 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
                 if (test == 1 && off == 16+4 && kind >= 4 && kind < 10) v = 0x7ff80000;
                 if (test == 6 && kind >= 10 && off % 16 != 4) v &= 0x80000000;
                 memcpy(data+off, &v, 4);
+            }
+            // Reject overflow/underflow after a successful FLD and
+            // integer node. No pending store or working flag can leak.
+            bool range = (test == 8 || test == 9) &&
+                         ((pc_bits == 24 && kind == 0) || (pc_bits == 53 && kind == 4));
+            if (range && pc_bits == 24) {
+                uint32_t operands[] = {test == 8 ? 0x7f7fffff : 0x00800001, test == 8 ? 0x40000000 : 0x3e800000};
+                memcpy(data, operands, sizeof operands);
+            } else if (range) {
+                uint64_t operand = test == 8 ? UINT64_C(0x7fefffffffffffff) : UINT64_C(0x0010000000000000);
+                memcpy(data, &operand, sizeof operand);
             }
             RSChain x = {.pc=leaf[0].tag, .code=data+512, .ram=cpu_rs_user_map()};
             x.frame.r[RS_SI] = linear;
@@ -644,7 +662,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
                 if ((kind >= 8 && !compare && step == 4) || ref.frame.budget < reserve[n] ||
                     ((test == 4 || (preloaded && test == 5)) && step == 0) ||
                     (test == 1 && kind < 22 && step == nan_step) ||
-                    (fault && step == 2)) break;
+                    ((range || fault) && step == 2)) break;
                 XCHECK(pc == b->tag);
                 ref.issue = b;
                 ref.pc = pc;
@@ -671,8 +689,25 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             FPU_STAT = original;
             FPU_REGS = regs;
             softfloat_exceptionFlags = softfloat_flag_invalid;
+            if (!(i & 31)) {
+                FPU_CTRLWORD ^= 0x200;
+                XCHECK(!rs_x87_enter(&x, &g));
+                FPU_CTRLWORD ^= 0x200;
+            }
             XCHECK(rs_x87_enter(&x, &g));
+#if defined(__aarch64__)
+            uint64_t fpcr, fpsr, control, status, after_control, after_status;
+            __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(fpcr), "=r"(fpsr) :: "memory");
+            control = fpcr ^ ((uint64_t)(i & 7) << 22);
+            status = fpsr ^ (i & 31);
+            __asm__ volatile("msr fpcr, %0\n" "msr fpsr, %1" :: "r"(control), "r"(status) : "memory");
+#endif
             graph(&x);
+#if defined(__aarch64__)
+            __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr\n" "msr fpcr, %2\n" "msr fpsr, %3"
+                             : "=&r"(after_control), "=&r"(after_status) : "r"(fpcr), "r"(fpsr) : "memory");
+            XCHECK(control == after_control && status == after_status);
+#endif
             if (x.fp_id) rs_x87_leave(&x, &g);
             XCHECK(!!x.last == !!prev);
             if (x.last) {

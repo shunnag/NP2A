@@ -546,12 +546,12 @@ static bool stack_run(RSChain *x, const RSBlock *b)
     return true;
 }
 
-// A graph of balanced predicates cannot change the x87 control word,
-// tags or TOP. Keep the overwritten (now empty) values until the final
-// exit, including an exit from a later failed transaction.
+// A graph cannot change the x87 control word. Convert live inputs
+// exactly or decline the whole graph. Keep even the values of popped
+// slots in the last successful checkpoint, including after a side exit.
 bool rs_x87_enter(RSChain *x, const RSRegion *g)
 {
-    if (!x->ram || (FPU_CTRLWORD & 0x3f) != 0x3f || (g->fp_math && stack_precision() != 64) ||
+    if (!x->ram || (FPU_CTRLWORD & 0x3f) != 0x3f || (g->fp_math && stack_precision() != g->fp_precision) ||
         !ready(g->op + 1) ||
         !CPU_STAT_PM || !CPU_STAT_PAGING || CPU_STAT_CPL != 3 || CPU_STAT_VM86 ||
         CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP || FPU_STAT.tag[8] > TAG_Zero) return false;
@@ -572,9 +572,11 @@ bool rs_x87_enter(RSChain *x, const RSRegion *g)
             if (FPU_STAT.tag[k] == TAG_Empty) continue;
             if (FPU_STAT.tag[k] != TAG_Valid) return false;
             sw_extFloat80_t v = FPU_STAT.reg[k].d;
-            if (!np2a_f80_normal(v) && ((v.signExp & 0x7fff) || v.signif)) return false;
-            x->extended_fp[i][0] = v.signif;
-            x->extended_fp[i][1] = v.signExp;
+            if (g->fp_precision == 64) {
+                if (!np2a_f80_normal(v) && ((v.signExp & 0x7fff) || v.signif)) return false;
+                x->extended_fp[i][0] = v.signif;
+                x->extended_fp[i][1] = v.signExp;
+            } else if (!stack_input(v, g->fp_precision, x->fp + i)) return false;
             x->fp_status |= 0x10001u << i; // live tags and a copy of the initial set
         }
         return true;
@@ -591,7 +593,9 @@ void rs_x87_leave(RSChain *x, const RSRegion *g)
 {
     for (unsigned mask = x->fp_dirty; mask; mask &= mask - 1) {
         unsigned slot = __builtin_ctz(mask), k = slot == 8 ? 8 : (FPU_STAT_TOP + slot) & 7;
-        FPU_STAT.reg[k].d = np2a_f80_words(x->extended_fp[slot][0], (uint16_t)x->extended_fp[slot][1]);
+        if (g->fp_precision == 24) FPU_STAT.reg[k].d = np2a_f80_from_f32((uint32_t)x->fp[slot]);
+        else if (g->fp_precision == 53) FPU_STAT.reg[k].d = np2a_f80_from_f64(x->fp[slot]);
+        else FPU_STAT.reg[k].d = np2a_f80_words(x->extended_fp[slot][0], (uint16_t)x->extended_fp[slot][1]);
     }
     if (g->fp_stack) {
         if ((uint8_t)x->fp_status != (x->fp_status >> 16)) {
@@ -816,7 +820,7 @@ bool rs_x87_compile(RSBlock *b)
                        .minimum = 1, .generation = rs_host_generation(), .visits = RS_DECLINED};
     if (count >= 3) {
         if (!compile_predicate(b)) compile_stack(b);
-    } else if (rs_runtime.group && stack_precision() == 64) compile_stack(b);
+    } else if (rs_runtime.group) compile_stack(b);
     if (rs_runtime.group && (rs_region_predicate(b) || rs_region_stack(b))) b->plan.visits = 0;
     return true;
 }

@@ -401,9 +401,9 @@ static bool fp_step(FPStack *f, const RSOp *o, unsigned i, unsigned end)
         fp_read(f, 4, 25);
         f->product = true;
     } else if (f->p.compare && i+1 == end) {
-        if (f->w == 16 && f->p.status_tail == 3 && o->opcode != 0xd9) {
+        if (f->p.status_tail == 3 && o->opcode != 0xd9) {
             // All inputs must have passed the tag, finite-value and
-            // normal-or-zero guards before the integer comparison.
+            // exponent guards before the region can compare them.
             fp_input(f, f->p.top);
             if (!rs_memory(o)) fp_input(f, (f->p.top + o->imm) & 7);
         }
@@ -515,9 +515,19 @@ static void graph_status(Emit *e, const RSBlock *block, const FPStack *f, unsign
 {
     const RSX87Plan *p = &block->plan.stack;
     const RSOp *o = block->op + p->last;
-    if (!rs_memory(o)) ext_copy(e, 24, fp_reg(f, (p->top + o->imm) & 7));
-    ext_copy(e, 23, fp_reg(f, p->top));
-    ext_predicate(e);
+    if (f->w == 16) {
+        if (!rs_memory(o)) ext_copy(e, 24, fp_reg(f, (p->top + o->imm) & 7));
+        ext_copy(e, 23, fp_reg(f, p->top));
+        ext_predicate(e);
+    } else {
+        unsigned left = fp_reg(f, p->top);
+        unsigned right = rs_memory(o) ? 24 : fp_reg(f, (p->top + o->imm) & 7);
+        put(e, 0x1e202000 | f->prec | (right << 16) | (left << 5)); // FCMP
+        cset(e, a, CC);
+        cset(e, b, EQ);
+        op2(e, 0x2a002000, a, zr, a); // C0 = less
+        op2(e, 0x2a003800, a, a, b);  // C3 = equal, including signed zeros
+    }
     access_reg(e, false, 4, b, frame, X87_SLOT(fp_sw));
     imm(e, r, 0x7f00); // C0, C1, C2, TOP, C3
     op2(e, 0x0a200000, b, b, r);
@@ -574,12 +584,43 @@ static FPInputs fp_success(FPInputs in, const RSBlock *block, unsigned origin)
     return in;
 }
 
-static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsigned bytes,
+// Capture arithmetic exceptions separately from FST rounding. A store
+// before the last arithmetic instruction cannot affect its working
+// flags. Test the combined range guards before exposing any writes.
+static void fp_narrow_status(FPStack *f, unsigned last, bool prior)
+{
+    Emit *e = f->e;
+    put(e, 0xd53b4420 | 10); // MRS X10,FPSR
+    if (prior) op2(e, 0x2a000000, 10, 10, 15);
+    bool before = false, after = false;
+    if (f->w == 8) for (unsigned i = 0; i < f->stores; ++i) {
+        before |= f->width[i] == (4|32);
+        if (f->width[i] == 4) {
+            put(e, 0x1e624000 | (i << 5) | i); // FCVT Si,Di
+            after = true;
+        }
+    }
+    if (after || prior) put(e, 0xd53b4420 | last);
+    else mov(e, last, 10);
+    if (before) {
+        for (unsigned i = 0; i < f->stores; ++i)
+            if (f->width[i] == (4|32)) put(e, 0x1e624000 | (i << 5) | i);
+        put(e, 0xd53b4420 | a);
+    } else mov(e, a, last);
+    if (prior) op2(e, 0x2a000000, a, a, 10);
+    extract(e, a, a, 0, 4, false); // retry in SoftFloat except for inexact
+    fp_guard(f, put(e, 0x35000000 | a));
+}
+
+static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, const RSRegion *g,
                            unsigned origin, FPInputs in, SideExit *side)
 {
     const RSX87Plan *p = &block->plan.stack;
-    FPStack f = {.e = e, .w = 16, .origin = origin, .resident = in.resident,
-                 .p = {.precision = 64, .data = RS_NO_SEG,
+    unsigned precision = g->fp_precision;
+    unsigned w = precision == 64 ? 16 : precision == 53 ? 8 : 4;
+    FPStack f = {.e = e, .w = w, .prec = w == 8 ? 0x400000u : 0,
+                 .origin = origin, .resident = in.resident,
+                 .p = {.precision = precision, .data = RS_NO_SEG,
                  .compare = p->compare, .status_tail = p->status_tail}};
     unsigned end = block->plan.count - p->status_tail;
     fp_windows(&f, block);
@@ -608,19 +649,36 @@ static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsign
         if (changes & (3u << i)) pair(e, true, 4*i, i+1, i+2);
     bool full = p->arithmetic || p->compare;
     fp_keep_edge(e, stores, full, true);
+    unsigned last_math = 0, math = 0;
     if (stores || p->arithmetic) {
-        imm(e, 9, 0);
-        imm(e, 10, 0);
+        if (w == 16) {
+            imm(e, 9, 0);
+            imm(e, 10, 0);
+        } else {
+            put(e, 0xd51b443f); // MSR FPSR,XZR
+            for (unsigned i = 0; i < end - p->compare; ++i)
+                if (block->op[i].kind == RS_X87 && !(block->op[i].opcode & 1)) {
+                    last_math = i;
+                    ++math;
+                }
+        }
     }
     for (unsigned i = 0; i < end; ++i) {
         const RSOp *o = block->op + i;
-        if ((rs_memory(o) && !fp_address(&f, o, bytes, i)) ||
+        if (math > 1 && i == last_math) {
+            put(e, 0xd53b4420 | 15);
+            put(e, 0xd51b443f);
+        }
+        unsigned prior = f.stores;
+        if ((rs_memory(o) && !fp_address(&f, o, g->span, i)) ||
             !(o->kind == RS_MOV ? fp_move(&f, o) :
               o->kind == RS_X87 && fp_step(&f, o, i, end))) {
             e->failed = true;
             return;
         }
+        if (f.stores != prior && i < last_math) f.width[prior] |= 32;
     }
+    if (w != 16 && (stores || p->arithmetic)) fp_narrow_status(&f, 9, math > 1);
     if (f.p.top != p->top || f.p.live != p->live || f.p.required != p->required ||
         f.p.empty != p->empty || f.p.written != p->written || f.p.access != p->access ||
         f.p.data != p->data || f.product || f.stores != stores || f.changed != changes) {
@@ -631,12 +689,15 @@ static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsign
     // overwrite the last completed floating point state.
     for (unsigned i = 0; i < f.stores; ++i) {
         access_reg(e, false, 8, ptr, frame, X87_SLOT(fp_store) + 8*i);
-        vector_transfer(e, true, f.width[i] & 15, i, ptr, 0);
+        unsigned width = f.width[i] & 15;
+        if (width == 8 && w == 4) put(e, 0x1e22c000 | (i << 5) | i);
+        vector_transfer(e, true, width, i, ptr, 0);
     }
     unsigned dirty = fp_rotate(p->written & 255, origin) | (p->written & 256);
     for (unsigned i = 0; i < 9; ++i) if (p->written & (1u << i)) {
         unsigned k = i == 8 ? 8 : (origin + i) & 7;
-        vector_transfer(e, true, 16, 16+k, frame, X87_SLOT(extended_fp) + 16*k);
+        unsigned stride = w == 16 ? 16 : 8;
+        vector_transfer(e, true, stride, 16+k, frame, X87_SLOT(fp) + stride*k);
     }
     // An arithmetic instruction replaces the temporary exception
     // flags. FST can independently set inexact while preserving them.
@@ -754,31 +815,16 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
         f.p.clocks += o->cycles;
         ip += o->len;
     }
-    bool short_stack = precision == 64 && ((!f.p.compare && !f.p.status_tail) ||
-                        (f.p.compare && f.p.status_tail == 3 && block->op[end-1].opcode != 0xd9));
+    bool short_stack = (!f.p.compare && !f.p.status_tail) ||
+                       (f.p.compare && f.p.status_tail == 3 && block->op[end-1].opcode != 0xd9);
     if (f.product || !count || (count < 3 && !short_stack) || ip != block->plan.size) return false;
     if (f.w == 16) {
         access_reg(e, true, 4, 9, frame, X87_SLOT(fp_last));
         for (unsigned i = 0; i < 9; ++i) if (f.p.written & (1u << i))
             vector_transfer(e, true, 16, 16+i, frame, X87_SLOT(extended_fp) + 16*i);
     } else {
-        // Inexact is the only hardware exception that can be committed.
-        // An extended exponent may be needed on *any* intermediate step.
-        put(e, 0xd53b4420 | 10);
-        if (f.p.arithmetic) op2(e, 0x2a000000, 10, 10, 15);
-        extract(e, a, 10, 0, 4, false);
-        fp_guard(&f, put(e, 0x35000000 | a)); // CBNZ Wa
-        // Narrowing a store may raise inexact in the working environment.
-        // Convert before committing any write, and restart on range edges.
-        for (unsigned i = 0; i < f.stores; ++i)
-            if (f.width[i] == 4 && f.w == 8) put(e, 0x1e624000 | (i << 5) | i);
-        put(e, 0xd53b4420 | 15);
+        fp_narrow_status(&f, 15, f.p.arithmetic);
         access_reg(e, true, 4, 15, frame, X87_SLOT(fp_last));
-        for (unsigned i = 0; i < f.stores; ++i)
-            if (f.width[i] == (4|32) && f.w == 8) put(e, 0x1e624000 | (i << 5) | i);
-        put(e, 0xd53b4420 | a);
-        extract(e, a, a, 0, 4, false);
-        fp_guard(&f, put(e, 0x35000000 | a));
         for (unsigned i = 0; i < 9; ++i) if (f.p.written & (1u << i))
             vector_transfer(e, true, 8, 16+i, frame, X87_SLOT(fp) + 8*i);
     }

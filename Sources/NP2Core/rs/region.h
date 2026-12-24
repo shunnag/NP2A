@@ -49,6 +49,7 @@ typedef struct {
     RSPath path;
     bool padding, vectors, floating, stack, fp_math, fp_stack;
     uint8_t ram, count, fp_empty;
+    uint8_t fp_precision; // zero for precision-independent predicates
     // 1-based IDs. ID zero means no instruction or no flag change.
     uint16_t offset[RS_REGION_OPS + 1];
     RSOp op[RS_REGION_OPS + 1];
@@ -96,7 +97,8 @@ static inline unsigned rs_region_pops(const RSBlock *b)
 static inline bool rs_region_stack(const RSBlock *b)
 {
     const RSX87Plan *p = &b->plan.stack;
-    if (p->precision != 64 || b->plan.path != RS_USER || b->mode != (RS_OP32 | RS_AS32) ||
+    if ((p->precision != 64 && p->precision != 53 && p->precision != 24) ||
+        b->plan.path != RS_USER || b->mode != (RS_OP32 | RS_AS32) ||
         !(p->empty || p->required) || p->last >= b->plan.count) return false;
     const RSOp *o = b->op + p->last;
     if (o->kind != RS_X87) return false;

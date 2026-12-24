@@ -616,7 +616,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     g->low = UINT32_MAX;
     g->path = blocks[0]->plan.path;
     g->padding = g->stack = g->fp_math = g->fp_stack = false;
-    g->ram = g->fp_empty = 0;
+    g->ram = g->fp_empty = g->fp_precision = 0;
     bool shadow = false;
     for (unsigned j = 0; j < n; ++j) {
         const RSBlock *block = blocks[j];
@@ -630,6 +630,11 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
                 if (graph_product(block->op+i)) level = RS_CHAIN_XMM;
         bool predicate = rs_region_predicate(block);
         bool fp = rs_region_stack(block);
+        if (fp || (predicate && block->plan.stack.arithmetic)) {
+            unsigned pc = block->plan.stack.precision;
+            if (g->fp_precision && g->fp_precision != pc) return false;
+            g->fp_precision = pc;
+        }
         if (fp) {
             node->flow.count = block->plan.count;
             if (block->plan.stack.compare) node->flow.writes = 1u << RS_AX;
@@ -701,6 +706,17 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     if (g->fp_stack) g->fp_empty = 0;
     g->floating = bank.floating;
     graph_saved(e, true);
+    // No vector bank or helper calls in a stack region. Narrow x87
+    // operations share one round-to-nearest, gradual-underflow scope.
+    // Restore the host even on an entry guard or a zero-visit timeout.
+    bool narrow = g->fp_precision == 24 || g->fp_precision == 53;
+    if (narrow) {
+        put(e, 0xd53b4400 | a); // MRS Xa,FPCR
+        put(e, 0xd53b4420 | b);
+        access_reg(e, true, 4, a, frame, SLOT(host_fpcr));
+        access_reg(e, true, 4, b, frame, SLOT(host_fpsr));
+        put(e, 0xd51b441f); // MSR FPCR,XZR
+    }
     if (g->vectors) {
         access_reg(e, true, 4, zr, frame, GRAPH_SLOT(vector_visit));
         access_reg(e, true, 4, zr, frame, GRAPH_SLOT(math_visit));
@@ -779,7 +795,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
                                      .progress = i ? id - 1 : 0 };
             if (g->fp_stack && (rs_region_stack(block) || rs_region_predicate(block)) &&
                 (!block->plan.stack.compare || i + 2 < node->flow.count)) {
-                if (!i) graph_stack_fp(e, block, node->first, g->span, top[j], input[j], guards + id);
+                if (!i) graph_stack_fp(e, block, node->first, g, top[j], input[j], guards + id);
             } else if (block->plan.stack.compare && i + 2 < node->flow.count) {
                 if (!i) graph_predicate(e, block, node->first, g->span, guards + id);
             } else graph_op(e, g, node, i, last, shadow, guards + id);
@@ -829,6 +845,12 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     access_reg(e, true, 4, visits, frame, GRAPH_SLOT(visits));
     if (shadow) access_reg(e, true, 4, overflow, frame, GRAPH_SLOT(overflow));
     if (g->vectors) vector_bank(e, &bank, true);
+    if (narrow) {
+        access_reg(e, false, 4, a, frame, SLOT(host_fpcr));
+        access_reg(e, false, 4, b, frame, SLOT(host_fpsr));
+        put(e, 0xd51b4400 | a);
+        put(e, 0xd51b4420 | b);
+    }
     graph_saved(e, false);
     put(e, 0xd65f03c0);
     for (unsigned j = 0; j < n; ++j) {
