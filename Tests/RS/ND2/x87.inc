@@ -4,6 +4,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include <stdio.h>
 #include "cache.h"
+#include "nd2.h"
 
 #define XCHECK(expr) do { if (!(expr)) { \
     fprintf(stderr, "%s:%d: case %u: %s\n", __FILE__, __LINE__, id, #expr); return 0; \
@@ -47,7 +48,7 @@ static uint64_t order_sample(uint64_t *word)
 
 static int extended_orders(void)
 {
-    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    extern const void * MEMCALL cpu_rs_user_map(void);
     const FPU_STAT_S saved = FPU_STAT;
     const __typeof__(FPU_REGS) regs = FPU_REGS;
     const unsigned previous = softfloat_exceptionFlags;
@@ -92,7 +93,7 @@ static int extended_orders(void)
             FPU_STAT.tag[top] = FPU_STAT.tag[next] = TAG_Valid;
             FPU_STAT.reg[top].d = u;
             FPU_STAT.reg[next].d = v;
-            RSChain x = {.issue=&b, .pc=0x418201, .code=code, .ram=cpu_rs_data_tlb()};
+            RSChain x = {.issue=&b, .pc=0x418201, .code=code, .ram=cpu_rs_user_map()};
             x.frame.budget = 400;
             if (!stack_run(&x, &b)) {
                 XCHECK(k != 1 && (gap == 64 || gap == 65 ||
@@ -140,7 +141,7 @@ static int extended_edges(void)
         {0xe1, 0x3fff,0x3fff,0, a,a,0, false,true},
         {0xc1, 0x8000,0x8000,0x8000, 0,0,0, false,true},
     };
-    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    extern const void * MEMCALL cpu_rs_user_map(void);
     const FPU_STAT_S saved = FPU_STAT;
     const __typeof__(FPU_REGS) regs = FPU_REGS;
     unsigned previous = softfloat_exceptionFlags;
@@ -160,7 +161,7 @@ static int extended_edges(void)
         rs_x87_select();
         rs_decode_block(&b, bytes, sizeof bytes, RS_OP32 | RS_AS32);
         XCHECK(rs_x87_compile(&b) && b.plan.stack.run);
-        RSChain x = {.issue=&b, .pc=0x418201, .code=bytes, .ram=cpu_rs_data_tlb()};
+        RSChain x = {.issue=&b, .pc=0x418201, .code=bytes, .ram=cpu_rs_user_map()};
         x.frame.budget = b.plan.stack.clocks - b.op[2].cycles + 1;
         bool fast = stack_run(&x, &b);
         XCHECK(fast == t->fast);
@@ -245,7 +246,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         {14,{0xd9,0x06, 0xdd,0x17, 0x8b,0x46,4, 0x89,0x47,2, 0x8b,0x0e, 0xd9,0xe0}},
         {12,{0xd9,0x06, 0xdd,0x1f, 0xd9,0x46,8, 0xd8,0x4e,0, 0xd9,0xe1}}
     };
-    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    extern const void * MEMCALL cpu_rs_user_map(void);
     if (!rs_host_can_compile()) return 1;
     XCHECK(extended_edges());
     XCHECK(extended_orders());
@@ -358,7 +359,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             }
             memcpy(base + 64, patterns[kind].code, patterns[kind].size);
             rs_x87_select();
-            RSChain x = {.issue = &b, .pc = 0x418201, .code = base + 64, .ram = cpu_rs_data_tlb()};
+            RSChain x = {.issue = &b, .pc = 0x418201, .code = base + 64, .ram = cpu_rs_user_map()};
             x.frame.budget = (i & 31) == 1 ? 2 : 600;
             x.frame.r[RS_SI] = linear;
             x.frame.r[RS_DI] = linear + ((i & 31) == 2 ? 65 : (i & 31) == 3 ? 8 : (i & 31) == 4 ? 4094 : 37);
@@ -441,7 +442,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
 {
     if (!rs_host_can_compile()) return 1;
     unsigned id = 65000, completed = 0, partial = 0, untouched = 0;
-    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    extern const void * MEMCALL cpu_rs_user_map(void);
     const FPU_STAT_S saved = FPU_STAT;
     const __typeof__(FPU_REGS) old = FPU_REGS;
     unsigned cr0 = CPU_CR0, exceptions = softfloat_exceptionFlags;
@@ -567,7 +568,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
                 if (test == 6 && kind >= 10 && off % 16 != 4) v &= 0x80000000;
                 memcpy(data+off, &v, 4);
             }
-            RSChain x = {.pc=leaf[0].tag, .code=data+512, .ram=cpu_rs_data_tlb()};
+            RSChain x = {.pc=leaf[0].tag, .code=data+512, .ram=cpu_rs_user_map()};
             x.frame.r[RS_SI] = linear;
             x.frame.r[RS_DI] = linear + (test == 2 ? 504 : test == 3 ? 4084 : 96);
             x.frame.r[RS_CX] = 4;
@@ -670,7 +671,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
 static int x87_graph_check(uint32_t linear, unsigned physical)
 {
     unsigned id = 32771, ran = 0, restarts = 0, later = 0;
-    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    extern const void * MEMCALL cpu_rs_user_map(void);
     if (!rs_host_can_compile()) return 1;
     CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
     laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
@@ -708,7 +709,7 @@ static int x87_graph_check(uint32_t linear, unsigned physical)
             id = 40000 + kind*4096 + i;
             unsigned test = i & 31, fault = test == 1 || test == 2 ? 0 : test == 3 || test == 4 ? 1 : 7;
             unsigned delta = test == 2 ? 4078 : 0;
-            RSChain x = {.pc = a.tag, .ram = cpu_rs_data_tlb(), .code = mem + physical + 192};
+            RSChain x = {.pc = a.tag, .ram = cpu_rs_user_map(), .code = mem + physical + 192};
             x.frame.r[RS_SI] = linear + delta;
             x.frame.r[RS_CX] = 4;
             x.frame.r[RS_AX] = x87_sample();
@@ -803,7 +804,7 @@ static int x87_predicate_check(uint32_t linear, unsigned physical)
 {
     enum { id = 32770 };
     unsigned hit = 0, retry = 0;
-    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    extern const void * MEMCALL cpu_rs_user_map(void);
     for (unsigned kind = 0; kind < 8; ++kind) {
         uint8_t bytes[] = {
             0x8b,0x37,           // MOV ESI,[EDI]
@@ -839,7 +840,7 @@ static int x87_predicate_check(uint32_t linear, unsigned physical)
         }
         for (unsigned i = 0; i < 4096; ++i) {
             RSChain x = {.pc = 0x408020, .code = mem + physical + 64, .issue = &b,
-                         .ram = (i & 31) == 2 ? NULL : cpu_rs_data_tlb()};
+                         .ram = (i & 31) == 2 ? NULL : cpu_rs_user_map()};
             x.frame.budget = i & 32 ? 200 : 1 + (int)(x87_sample() % 28);
             x.frame.r[RS_AX] = x87_sample();
             x.frame.r[RS_SI] = start ? linear : 0xdeadbeef;
@@ -995,6 +996,64 @@ static int cache_sets(uint32_t linear, unsigned physical)
     return 1;
 }
 
+// Use the real per-CPU DTLB. A user address must not survive a
+// conflicting data slot, a permission downgrade, or a device mapping.
+// The code TLB is separate and global retention follows CR4.PGE.
+static int user_page_view(void)
+{
+    enum { id = 32769, R = 0x80402000, C = R + 0x400000, P = 0x62000 };
+    enum { read = CPU_PAGE_READ_DATA | CPU_PAGE_USER_MODE,
+           write = CPU_PAGE_WRITE_DATA | CPU_PAGE_USER_MODE };
+    extern const void * MEMCALL cpu_rs_user_map(void);
+    unsigned saved = rs_mp_id;
+    const unsigned u = R >> 12, v = C >> 12;
+    rs_mp_id = 0;
+    rs_mp_tlb_clear();
+    const RSUserPage *a = cpu_rs_user_map();
+    XCHECK(a && !a[u].read && !a[u].write && !a[v].read && !a[v].write);
+    memp_write32(0x60000 + (C >> 22) * 4, 0x61007);
+    XCHECK(laddr2paddr(R, read) == P);
+    XCHECK(a[u].read + R == (uintptr_t)(mem + P) && !a[u].write);
+    XCHECK(laddr2paddr(R, write) == P && a[u].write == a[u].read);
+    XCHECK(laddr2paddr(C, CPU_PAGE_READ_CODE | CPU_PAGE_USER_MODE) == P);
+    XCHECK(a[u].read && a[u].write && !a[v].read && !a[v].write);
+    XCHECK(laddr2paddr(C, read) == P);
+    XCHECK(!a[u].read && !a[u].write && a[v].read && a[v].write);
+    rs_mp_id = 1;
+    rs_mp_tlb_select();
+    const RSUserPage *b = cpu_rs_user_map();
+    XCHECK(b && a != b && !b[v].read && !b[v].write);
+    memp_write32(0x61008, (P+4096) | 5);
+    XCHECK(laddr2paddr(C, read) == P+4096);
+    XCHECK(b[v].read + C == (uintptr_t)(mem + P+4096) && !b[v].write);
+    XCHECK(a[v].read + C == (uintptr_t)(mem + P) && a[v].write);
+    tlb_flush_page(C);
+    XCHECK(!b[v].read && !b[v].write && a[v].read && a[v].write);
+    memp_write32(0x61008, P | 3);
+    XCHECK(laddr2paddr(R, CPU_PAGE_READ_DATA) == P && !b[u].read && !b[u].write);
+    tlb_flush_all();
+    memp_write32(0x61008, ND2_BASE | 7);
+    XCHECK(laddr2paddr(R, write) == ND2_BASE && !b[u].read && !b[u].write);
+    tlb_flush_page(R);
+    CPU_CR4 |= CPU_CR4_PGE;
+    memp_write32(0x61008, P | CPU_PTE_GLOBAL_PAGE | 7);
+    XCHECK(laddr2paddr(R, write) == P && b[u].read && b[u].write);
+    tlb_flush();
+    XCHECK(!!b[u].read == !!(rs_mp_features() & CPU_FEATURE_PGE));
+    XCHECK(!!b[u].read == !!b[u].write);
+    CPU_CR4 &= ~CPU_CR4_PGE;
+    tlb_flush();
+    XCHECK(!b[u].read && !b[u].write && a[v].read && a[v].write);
+    rs_mp_tlb_clear();
+    XCHECK(!a[v].read && !a[v].write);
+    rs_mp_id = saved;
+    rs_mp_tlb_select();
+    memp_write32(0x60000 + (C >> 22) * 4, 0);
+    memp_write32(0x61008, P | 7);
+    puts("RS user pages: DTLB collisions, code fetch, SMP, device, D and PGE OK");
+    return 1;
+}
+
 static int x87_link_check(void)
 {
     enum { id = 32768, trials = 8192, R = 0x80402000, P = 0x62000 };
@@ -1028,6 +1087,7 @@ static int x87_link_check(void)
     memp_write32(0x60000 + (R >> 22) * 4, 0x61007);
     memp_write32(0x61008, P | 7);
     tlb_flush_all();
+    XCHECK(user_page_view());
     laddr2paddr(R, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
     laddr2paddr(R, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
     RSBlock b = {0};
@@ -1036,11 +1096,11 @@ static int x87_link_check(void)
     RSBlock suffix = {0};
     rs_decode_block(&suffix, bytes + 11, sizeof bytes - 11, RS_OP32 | RS_AS32);
     XCHECK(rs_x87_compile(&suffix) && suffix.plan.count == 3);
-    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    extern const void * MEMCALL cpu_rs_user_map(void);
     unsigned coverage[9] = {0}, branches[2] = {0};
     for (unsigned i = 0; i < trials; ++i) {
         RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &b,
-                     .ram = (i & 256) ? cpu_rs_data_tlb() : NULL};
+                     .ram = (i & 256) ? cpu_rs_user_map() : NULL};
         int start = (i & 128) ? 500 : 1 + (x87_sample() % 50);
         CPU_REMCLOCK = x.frame.budget = start;
         CPU_EAX = x.frame.r[RS_AX] = x87_sample();
@@ -1133,7 +1193,7 @@ static int x87_link_check(void)
     unsigned reached[6] = {0};
     for (unsigned i = 0; i < 4096; ++i) {
         RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &state,
-                     .ram = (i & 256) ? cpu_rs_data_tlb() : NULL};
+                     .ram = (i & 256) ? cpu_rs_user_map() : NULL};
         x.frame.r[RS_SI] = R + ((i & 64) ? 4095 : 1);
         x.frame.r[RS_DI] = R + ((i & 128) ? 65 : 9);
         x.frame.r[RS_CX] = R + 17;
@@ -1193,7 +1253,7 @@ static int x87_link_check(void)
     XCHECK(rs_x87_compile(&transfers) && transfers.plan.count == 7);
     for (unsigned i = 0; i < 4096; ++i) {
         RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &transfers,
-                     .ram = (i & 256) ? cpu_rs_data_tlb() : NULL};
+                     .ram = (i & 256) ? cpu_rs_user_map() : NULL};
         x.frame.r[RS_AX] = 0xdeadbeefu;
         x.frame.r[RS_SI] = R + ((i & 1) ? 4093 : 1);
         x.frame.r[RS_DI] = R + ((i & 2) ? 65 : 24);

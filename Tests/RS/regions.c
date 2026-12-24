@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "user-map.h"
 
 enum { BASE = 0x18000, NODES = 9, TRIALS = 64 };
 static RSBlock decoded[NODES];
@@ -356,6 +357,7 @@ static const RSOp *scalar(unsigned n, RSFrame *s, RSFlags *f, uint32_t *pc, uint
                 memcpy(job.frame.r, s->r, sizeof(s->r));
                 job.frame.budget = s->budget;
                 job.ram = edge_table;
+                if (g.path == RS_USER) job.ram = test_user_view(edge_table);
                 accepted = rs_edge_step(&g, o, &job, &e);
             }
             if (!execute(o, s, f, pc, model)) {
@@ -459,6 +461,7 @@ static void compare(RSNative run, unsigned n, unsigned graph, unsigned trial)
         if (before > 0xffff) wrapped++;
         before &= 0xffff;
     }
+    if (g.path == RS_USER) x.ram = test_user_view(pages);
     run(&x);
     const RSOp *got = rs_region_finish(&g, &x, &next, &prev, &f);
     bool same = next == before && previous == prev && ref.budget == s->budget &&
@@ -971,6 +974,7 @@ static void dynamic_edges(void)
                 }
             }
 compare:
+            x.ram = test_user_view(pages);
             run(&x);
             const RSOp *got = rs_region_finish(&g, &x, &next, &prev, &flags);
             assert((!got && !last) || (got && last && !memcmp(got, last, sizeof *got)));
@@ -1013,6 +1017,7 @@ static void push_before_branch(void)
         x.frame.r[RS_SP] = 0x10008200;
         x.frame.r[RS_DI] = 0x10008110;
         x.frame.budget = 100;
+        x.ram = test_user_view(pages);
         run(&x);
         assert(x.frame.r[RS_CX] == (t >> 1));
         assert(x.frame.r[RS_DX] == (t & 2 ? value : 0));

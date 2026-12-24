@@ -24,6 +24,13 @@ static inline uint8_t *rs_chain_address(RSPath path, const RSChain *x,
                                          uint32_t a, unsigned width, bool store)
 {
     if (!x->ram || path < RS_USER) return NULL;
+    if (path == RS_USER) {
+        const RSUserPage *p = (const RSUserPage *)x->ram + (a >> 12);
+        uintptr_t bias = store ? p->write : p->read;
+        unsigned off = a & 4095;
+        if (!bias || off > 4096 - width || (store && width == 1 && off == 0x457)) return NULL;
+        return (uint8_t *)(bias + a);
+    }
     const RSEdgePage *pages = x->ram;
     const RSEdgePage *p = &pages[(a >> 12) & RS_TLB_MASK];
     unsigned key = rs_page_key(path, store), offset = a & 4095;

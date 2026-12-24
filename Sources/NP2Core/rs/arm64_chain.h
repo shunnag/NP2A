@@ -252,6 +252,28 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
         op2(e, 0x0b000000, a, a, b);
     }
 
+    if (e->path == RS_USER) {
+        _Static_assert(sizeof(RSUserPage) == 16 && offsetof(RSUserPage, write) == 8, "user translations");
+        extract(e, b, a, 12, 20, false);
+        op2(e, 0x8b001000, ptr, ram, b); // base + (linear >> 12) * 16
+        access_reg(e, false, 8, ptr, ptr, write ? 8 : 0);
+        if (side->guards >= 8) { e->failed = true; return; }
+        side->guard[side->guards++] = put(e, 0xb4000000 | ptr); // CBZ Xptr
+        op2(e, 0x8b204000, ptr, ptr, a); // ADD Xptr,Xptr,Wa,UXTW
+        if (width != 1 || write) {
+            extract(e, a, a, 0, 12, false);
+            unsigned end = width == 1 ? 0x457 : 4096 - width;
+            put(e, 0x7100001f | (end << 10) | (a << 5));
+            guard_branch(e, side, width == 1 ? EQ : HI);
+        }
+        if (write) {
+            op2(e, 0xcb000000, r, ptr, pc_base);
+            if (width > 1) put(e, 0x91000000 | ((width - 1) << 10) | (r << 5) | r);
+            put(e, 0xf100001f | ((code_size + width - 1) << 10) | (r << 5));
+            guard_branch(e, side, CC);
+        }
+        return;
+    }
     extract(e, b, a, 12, RS_TLB_BITS, false);
     op2(e, 0x0b000400, b, b, b);
     op2(e, 0x8b000c00, ptr, ram, b); // DTLB + index * 24

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "user-map.h"
 
 RSBlock rs_blocks[RS_ENTRIES], rs_victims[RS_VICTIMS];
 
@@ -857,6 +858,7 @@ static void chain_products(void)
                 span += o->len;
                 ref.budget -= o->cycles;
             }
+            x.ram = test_user_view(map);
             run(&x);
             RSProgress done = rs_unpack(x.frame.iterations);
             RSFlags got = rs_exit_flags(&block, &x.frame, init, done.writer);
@@ -956,6 +958,7 @@ static void chain_vectors(void)
                 used += b.op[i].cycles;
                 size += b.op[i].len;
             }
+            x.ram = test_user_view(map);
             fn(&x);
             RSProgress p = rs_unpack(x.frame.iterations);
             assert(p.count == end && p.size == size && p.writer == 1);
@@ -1006,6 +1009,7 @@ static void chain_fp_exit(void)
         x.frame.guest_fpsr = 16; // prior inexact
         uint64_t save0, save1, now0, now1;
         __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(save0), "=r"(save1));
+        x.ram = test_user_view(map);
         fn(&x);
         __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(now0), "=r"(now1));
         assert(save0 == now0 && save1 == now1);
@@ -1071,6 +1075,7 @@ static void region_masks(void)
         memcpy(f->vectors+2, expected[0], 16);
         uint64_t f0, f1, s0, s1;
         __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f0), "=r"(s0));
+        x.ram = test_user_view(map);
         (loop ? region : leaf)(&x);
         __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f1), "=r"(s1));
         assert(f0 == f1 && s0 == s1);
@@ -1158,6 +1163,7 @@ static void region_vectors(void)
         page_tag(map+4);
         uint64_t f0, f1, s0, s1;
         __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f0), "=r"(s0));
+        x.ram = test_user_view(map);
         fn(&x);
         __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f1), "=r"(s1));
         assert(f0 == f1 && s0 == s1);
@@ -1228,6 +1234,7 @@ static void flat_call_region(void)
         page_tag(map + 4);
         s->r[RS_SP] = sp;
         memset(page, 0x42, sizeof page);
+        x.ram = test_user_view(map);
         fn(&x);
         unsigned n = last & 255;
         assert(x.last == last && !!x.recorded == (n >= 4));
@@ -1300,6 +1307,7 @@ static void register_frames(void)
                     }
                     regs[RS_SP] = (sp & ~mask) | ((addr - x.base[RS_SS] + (save ? 0 : n)) & mask);
                 }
+                if (path == RS_USER) x.ram = test_user_view(map);
                 run(&x);
                 RSProgress stop = rs_unpack(f->iterations);
                 assert(stop.count == ok && stop.prev == ok && stop.size == ok);
@@ -1476,6 +1484,7 @@ static void register_calls(void)
                 f->budget = 17;
                 uint32_t target = f->r[reg] & rs_mask(w);
                 memset(ram + address - 1, 0xcc, w + 2);
+                if (path == RS_USER) x.ram = test_user_view(map);
                 run(&x);
                 RSProgress stop = rs_unpack(f->iterations);
                 bool ok = !alias && !blocked;
@@ -1599,6 +1608,7 @@ static void memory_stack(void)
             f->r[RS_DI] = 19;
             f->r[RS_SI] = 0x5000 + src - 46;
             f->r[RS_SP] = sp;
+            if (path == RS_USER) x.ram = test_user_view(map);
             fn(&x);
             RSProgress p = rs_unpack(f->iterations);
             if (p.count != (ok ? block.count : 1) || p.size != (ok ? n : 1)) {
@@ -1911,6 +1921,7 @@ static void flat_protected(void)
             }
             page_tag(d);
             page_tag(s);
+            if (path == RS_USER) x.ram = test_user_view(map);
             run(&x);
             RSProgress stop = rs_unpack(f->iterations);
             assert(stop.count == want && stop.writer == (want == 7 ? 6 : want >= 3 ? 3 : 0));
@@ -1993,6 +2004,7 @@ static void local_id(void)
             unsigned clocks = 0;
             if (accept) for (unsigned j = 0; j < 4; ++j) clocks += block.op[j].cycles;
             page_tag(d);
+            if (path == RS_USER) x.ram = test_user_view(map);
             run(&x);
             assert(rs_unpack(f->iterations).count == (accept ? 4 : 0));
             assert(f->budget == 65 - (int)clocks);

@@ -11,6 +11,7 @@ _Static_assert(CPU_MEMWRITEMAX == RS_LOW_SIZE, "revisit the direct conventional 
 _Static_assert(CPU_SEGREG_NUM == 6, "check the real-mode frame");
 
 extern const void * MEMCALL cpu_rs_data_tlb(void);
+extern const void * MEMCALL cpu_rs_user_map(void);
 extern const unsigned int * MEMCALL memp_rs_banks(unsigned int *count);
 
 static const void *v86_pages(void)
@@ -44,6 +45,7 @@ RSPath rs_path(void)
 
 static const void *flat_pages(RSPath path)
 {
+    if (path == RS_USER) return cpu_rs_user_map();
     if (path == RS_FLAT) return (CPU_ADRSMASK & 0xfffff) == 0xfffff ? mem : NULL;
     return cpu_rs_data_tlb();
 }

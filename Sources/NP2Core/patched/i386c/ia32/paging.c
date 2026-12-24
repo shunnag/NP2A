@@ -280,7 +280,28 @@ typedef struct {
 #include <rs_voodoo2.h>
 static tlb_t rs_tlb[RS_CPUS][NTLB];
 #define tlb rs_tlb[rs_mp_id]
+static RSUserPage rs_user_pages[RS_CPUS][RS_USER_PAGES];
+
+static inline void rs_drop_user(unsigned cpu, UINT32 tag)
+{
+	if (tag & rs_user_bits())
+		rs_user_pages[cpu][tag >> TLB_ENTRY_SHIFT] = (RSUserPage){0};
+}
+
+static void rs_drop_all_user(unsigned cpu)
+{
+	unsigned i;
+	for (i = 0; i < NENTRY; ++i)
+		rs_drop_user(cpu, rs_tlb[cpu][0].entry[i].tag);
+}
+
+static inline void rs_invalidate_entry(struct tlb_entry *ep, int n)
+{
+	if (!n) rs_drop_user(rs_mp_id, ep->tag);
+	TLB_SET_INVALID(ep);
+}
 #else
+#define rs_invalidate_entry(ep, n) TLB_SET_INVALID(ep)
 static tlb_t tlb[NTLB];
 #endif
 
@@ -507,9 +528,8 @@ codefetch_cache_update(UINT32 laddr, int ucrw, struct tlb_entry *ep)
 
 
 #if defined(NP2A_RS)
-/* Read-only view for linked V86 and flat protected code. Invalidation stays in
- * this module: never copy a valid bit or a host pointer to a second
- * cache. Any layout or access policy change requires an emitter audit. */
+/* All linked views are owned and invalidated here. Changes to this
+ * layout or the access policy also require an emitter audit. */
 const void * MEMCALL cpu_rs_data_tlb(void)
 {
 #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
@@ -533,6 +553,13 @@ const void * MEMCALL cpu_rs_data_tlb(void)
 		return tlb[0].entry;
 #endif
 	return NULL;
+}
+
+/* No extra translations. A slot exists only while the corresponding
+ * entry in this processor's data TLB authorizes the direct access. */
+const void * MEMCALL cpu_rs_user_map(void)
+{
+	return cpu_rs_data_tlb() ? rs_user_pages[rs_mp_id] : NULL;
 }
 
 #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
@@ -1867,6 +1894,8 @@ void rs_mp_tlb_select(void)
 
 void rs_mp_tlb_clear(void)
 {
+	unsigned i;
+	for (i = 0; i < RS_CPUS; ++i) rs_drop_all_user(i);
 	memset(rs_tlb, 0, sizeof(rs_tlb));
 	rs_mp_tlb_select();
 }
@@ -1878,6 +1907,9 @@ tlb_init(void)
 	extern int np2a_test_active;
 	extern void np2a_test_reset(void);
 	if (np2a_test_active) np2a_test_reset();
+#if defined(NP2A_RS)
+	rs_drop_all_user(rs_mp_id);
+#endif
 	memset(tlb, 0, sizeof(tlb));
 	tlb_update_access_flags();
 #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
@@ -1908,6 +1940,7 @@ tlb_flush()
 
 #if defined(NP2A_RS)
 	if (!retain) {
+		rs_drop_all_user(rs_mp_id);
 		memset(tlb, 0, sizeof(tlb));
 		return;
 	}
@@ -1920,7 +1953,7 @@ tlb_flush()
 #else
 			if (TLB_IS_VALID(ep) && !TLB_IS_GLOBAL(ep)) {
 #endif
-				TLB_SET_INVALID(ep);
+				rs_invalidate_entry(ep, n);
 			}
 		}
 	}
@@ -1955,7 +1988,7 @@ tlb_flush_page(UINT32 laddr)
 				ep = &tlb[n].entry[i];
 				if (TLB_IS_VALID(ep) && ((ep->tag ^ laddr) &
 				    ((ep->tag & TLB_RS_LARGE) ? 0xffc00000u : 0xfffff000u)) == 0)
-					TLB_SET_INVALID(ep);
+					rs_invalidate_entry(ep, n);
 			}
 		}
 		return;
@@ -1971,7 +2004,7 @@ tlb_flush_page(UINT32 laddr)
 		ep = &tlb[n].entry[idx];
 		if (TLB_IS_VALID(ep)) {
 			if ((laddr & TLB_TAG_MASK) == TLB_GET_TAG_ADDR(ep)) {
-				TLB_SET_INVALID(ep);
+				rs_invalidate_entry(ep, n);
 			}
 		}
 	}
@@ -2029,6 +2062,10 @@ tlb_update(UINT32 laddr, UINT entry, int bit)
 		codefetch_cache_invalidate_page(laddr);
 	}
 #endif
+
+#if defined(NP2A_RS)
+	if (!n) rs_drop_user(rs_mp_id, ep->tag);
+#endif
 	TLB_SET_VALID(ep);
 	TLB_SET_TAG_ADDR(ep, laddr);
 	TLB_SET_TAG_FLAGS(ep, entry, bit);
@@ -2038,6 +2075,8 @@ tlb_update(UINT32 laddr, UINT entry, int bit)
 	ep->fast_flags = tlb_make_fast_flags(entry, bit, n, ep->host_page != NULL);
 #if defined(NP2A_RS)
 	ep->tag |= rs_direct_permissions(ep->fast_flags);
+	if (!n && (ep->tag & rs_user_bits()))
+		rs_user_grant(rs_user_pages[rs_mp_id], ep->tag, ep->host_page);
 #endif
 #endif
 	return ep;

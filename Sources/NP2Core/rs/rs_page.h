@@ -1,6 +1,6 @@
 // NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-// Contract with the paging code in 0079. Never cache separate copies
-// of the validity bits. TLB_SET_INVALID clears the complete tag.
+// Contract with 0079 and 0133. The user view belongs to the same DTLB.
+// Replacing or invalidating a tag must revoke both of its offsets.
 #ifndef NP2A_RS_PAGE_H
 #define NP2A_RS_PAGE_H
 #include <stdint.h>
@@ -30,5 +30,23 @@ static inline uint32_t rs_direct_permissions(uint32_t flags)
 static inline unsigned rs_direct_bit(unsigned permission)
 {
     return permission < 3 ? permission + 3 : permission + 6;
+}
+
+// The sparse backing has one pair of offsets per linear page. It
+// mirrors exactly the accessible user slots in this CPU's DTLB. Zero
+// always means retry. Keep read and write authorization independent.
+// Only update these offsets from the TLB fill and invalidation paths.
+enum { RS_USER_PAGES = 1u << 20 };
+typedef struct { uintptr_t read, write; } RSUserPage;
+static inline uint32_t rs_user_bits(void)
+{
+    return (1u << rs_direct_bit(1)) | (1u << rs_direct_bit(4));
+}
+static inline void rs_user_grant(RSUserPage *base, uint32_t tag, const void *host)
+{
+    uintptr_t offset = (uintptr_t)host - (tag & ~4095u);
+    RSUserPage *p = base + (tag >> 12);
+    p->read = (host && (tag & (1u << rs_direct_bit(1)))) ? offset : 0;
+    p->write = (host && (tag & (1u << rs_direct_bit(4)))) ? offset : 0;
 }
 #endif
