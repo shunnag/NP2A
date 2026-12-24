@@ -35,6 +35,7 @@ static void rs8_join(void)
 void rs8_metal_close(void)
 {
     rs8_join();
+    rs8_special_close();
     DROP(rs8_mesh_data);
     DROP(rs8_mesh_uniforms);
     DROP(rs8_mesh_pipeline);

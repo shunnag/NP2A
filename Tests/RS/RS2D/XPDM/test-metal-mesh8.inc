@@ -64,6 +64,8 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     // A single surviving lane per 2x2 quad must still sample the
     // second mip (white). Both neighbours disagreeing in Z must
     // not force a bogus derivative and pick black instead.
+    unsigned change = program >= 7 ? program - 6 : 0;
+    if (change) program = 1;
     bool sparse = program == 5 || program == 6;
     if (sparse) {
         program = program == 5 ? 2 : 0;
@@ -158,6 +160,22 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
         k[5] = (RS8Vec){1, .5f, 1, 1};
         k[6] = (RS8Vec){0, 1, 0, 0};
         k[7] = (RS8Vec){0, -.5f, 0, 0};
+        if (change == 1) { // same program, different constants
+            k[5].x = 0;
+            k[7].z = 1.f;
+        }
+        if (change == 2) code->code[17] = 0x80e40000; // replace the colour swizzle
+        if (change == 3) code->input[1] = (16 << 8) | 2;
+        if (change >= 4) {
+            // The last instruction changes the colour, including at the
+            // specialization boundary and one instruction beyond it.
+            unsigned n = change == 4 ? 64 : 65;
+            for (unsigned i = 6; i < n; ++i) {
+                code->code[code->size++] = 1;
+                code->code[code->size++] = i+1 == n ? 0xd00f0000 : 0x800f0001;
+                code->code[code->size++] = 0x80e40000;
+            }
+        }
     }
     RS8PSState ps = {0};
     bool pixel = program == 2;
@@ -188,7 +206,10 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
         free(v);
     }
     assert(cpu[ND2_GPU_WORDS + 11] == 16384);
-    if (wide) assert(reference.view[0].xrgb[11] == 0x00ff00);
+    if (change) {
+        unsigned expected = change == 1 ? 0x0000ff : change == 3 ? 0x00ff00 : 0xff0000;
+        assert(wide && reference.view[0].xrgb[11] == expected);
+    } else if (wide) assert(reference.view[0].xrgb[11] == 0x00ff00);
     else assert(cpu[11] == 0x07e0);
     if (layers > 1) {
         if (wide) assert(reference.view[0].xrgb[220] == (layers == 3 ? 0xff00ffu : 0xff0000u));

@@ -988,12 +988,21 @@ int main(void)
     mesh_test(false, false, 2);
     mesh_test(true, false, 2);
     mesh_test(true, true, 2);
+    extern unsigned rs8_metal_special_hits(void);
+    assert(!rs8_metal_special_hits());
     mesh_grid(false, false, 1, true);
     mesh_grid(true, false, 2, true);
     mesh_grid(true, true, 2, true);
     mesh_grid(false, false, 1, 2);
     mesh_grid(true, false, 2, 2);
     mesh_grid(true, true, 2, 2);
+    assert(rs8_metal_special_hits() >= 6);
+    for (unsigned variant = 7; variant <= 11; ++variant) {
+        unsigned hits = rs8_metal_special_hits();
+        mesh_grid(true, false, 2, variant);
+        unsigned expected = variant == 7 ? 2 : variant == 11 ? 0 : 1;
+        assert(rs8_metal_special_hits() == hits + expected);
+    }
     for (unsigned mode = 5; mode <= 6; ++mode) {
         mesh_grid(true, false, 1, mode);
         mesh_grid(false, true, 1, mode);

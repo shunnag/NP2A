@@ -61,6 +61,52 @@
     inline float vsDot(float4 a, float4 b) {
         return a.x*b.x + a.y*b.y + a.z*b.z;
     }
+    inline void vsStep(thread float4 *r, thread int &addr, constant VSProgram &vs, VSOp i) {
+        float4 a = vsRead(vs, r, addr, i.a);
+        float4 b = vsRead(vs, r, addr, i.b);
+        float4 v;
+        switch (i.op) {
+        case 1: v = a; break;
+        case 2: v = a + b; break;
+        case 3: v = a - b; break;
+        case 4: v = a * b + vsRead(vs, r, addr, i.c); break;
+        case 5: v = a * b; break;
+        case 6: case 7: case 14: case 15: case 78: case 79:
+            v = vsMath(i.op, a.w); break;
+        case 8: v = float4(vsDot(a,b)); break;
+        case 9: v = float4(vsDot(a,b) + a.w*b.w); break;
+        case 10: v = min(a,b); break;
+        case 11: v = max(a,b); break;
+        case 12: v = select(float4(0.f), float4(1.f), a < b); break;
+        case 13: v = select(float4(0.f), float4(1.f), a >= b); break;
+        case 16: {
+            float exponent = clamp(a.w, -127.99609375f, 127.99609375f);
+            float spec = a.x > 0.f && a.y > 0.f ? pow(a.y, exponent) : 0.f;
+            v = float4(1.f, max(a.x, 0.f), spec, 1.f);
+            break;
+        }
+        case 17: v = float4(1.f, a.y * b.y, a.z, b.w); break;
+        case 19: v = a - floor(a); break;
+        default:
+            v = float4(0.f);
+            for (uint j = 0; j < i.rows; ++j) {
+                if (j) b = vsRead(vs, r, addr, i.b + j);
+                v[j] = vsDot(a,b) + (i.op < 22 ? a.w*b.w : 0.f);
+            }
+        }
+        if (i.result == 41) addr = abs(v.x) <= 256.f ? int(rint(v.x)) : 257;
+        else if (i.mask == 15) r[i.result] = v;
+        else r[i.result] = select(r[i.result], v, (uint4(i.mask) & uint4(1,2,4,8)) != 0);
+    }
+    inline VSOutput vsExit(thread const float4 *r, constant RS8MeshState &c) {
+        float4 secondary = saturate(r[32]);
+        if (c.fog_mode) secondary.a = saturate(r[29].x);
+        // A NaN position discards its whole primitive in the rasterizer.
+        float4 p = all(isfinite(r[28])) ? r[28] : float4(as_type<float>(0x7fc00000u));
+        return {p, floor(saturate(r[31])*255.f + .5f)*(1.f/255.f),
+                floor(secondary*255.f + .5f)*(1.f/255.f),
+                r[33], r[34], r[35], r[36], c.material, c.wide};
+    }
     vertex VSOutput rs8VSVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
                                  constant RS8MeshState &c [[buffer(1)]],
                                  constant VSProgram &vs [[buffer(2)]]) {
@@ -72,51 +118,51 @@
             VSField f = vs.fields[j];
             r[f.target] = vsElement(base + (f.offset >> 2), f.type);
         }
-        for (uint pc = 0; pc < vs.count; ++pc) {
-            VSOp i = vs.op[pc];
-            float4 a = vsRead(vs, r, addr, i.a);
-            float4 b = vsRead(vs, r, addr, i.b);
-            float4 v;
-            switch (i.op) {
-            case 1: v = a; break;
-            case 2: v = a + b; break;
-            case 3: v = a - b; break;
-            case 4: v = a * b + vsRead(vs, r, addr, i.c); break;
-            case 5: v = a * b; break;
-            case 6: case 7: case 14: case 15: case 78: case 79:
-                v = vsMath(i.op, a.w); break;
-            case 8: v = float4(vsDot(a,b)); break;
-            case 9: v = float4(vsDot(a,b) + a.w*b.w); break;
-            case 10: v = min(a,b); break;
-            case 11: v = max(a,b); break;
-            case 12: v = select(float4(0.f), float4(1.f), a < b); break;
-            case 13: v = select(float4(0.f), float4(1.f), a >= b); break;
-            case 16: {
-                float exponent = clamp(a.w, -127.99609375f, 127.99609375f);
-                float spec = a.x > 0.f && a.y > 0.f ? pow(a.y, exponent) : 0.f;
-                v = float4(1.f, max(a.x, 0.f), spec, 1.f);
-                break;
-            }
-            case 17: v = float4(1.f, a.y * b.y, a.z, b.w); break;
-            case 19: v = a - floor(a); break;
-            default:
-                v = float4(0.f);
-                for (uint j = 0; j < i.rows; ++j) {
-                    if (j) b = vsRead(vs, r, addr, i.b + j);
-                    v[j] = vsDot(a,b) + (i.op < 22 ? a.w*b.w : 0.f);
-                }
-            }
-            if (i.result == 41) addr = abs(v.x) <= 256.f ? int(rint(v.x)) : 257;
-            else if (i.mask == 15) r[i.result] = v;
-            else r[i.result] = select(r[i.result], v, (uint4(i.mask) & uint4(1,2,4,8)) != 0);
-        }
-        float4 secondary = saturate(r[32]);
-        if (c.fog_mode) secondary.a = saturate(r[29].x);
-        // A NaN position discards its whole primitive in the rasterizer.
-        float4 p = all(isfinite(r[28])) ? r[28] : float4(as_type<float>(0x7fc00000u));
-        return {p, floor(saturate(r[31])*255.f + .5f)*(1.f/255.f),
-                floor(secondary*255.f + .5f)*(1.f/255.f),
-                r[33], r[34], r[35], r[36], c.material, c.wide};
+        for (uint pc = 0; pc < vs.count; ++pc) vsStep(r, addr, vs, vs.op[pc]);
+        return vsExit(r, c);
+    }
+    )
+
+// Specialize only the validated declaration and the decoded operands.
+// Constants set by the game stay in the ordinary per-draw uniform buffer.
+// Short programs may then use registers instead of a dynamically indexed
+// array. The ordinary path remains available while compiling or on failure.
+#define RS8_FIELDS(F) F(0) F(1) F(2) F(3) F(4) F(5) F(6) F(7) F(8) F(9) F(10) F(11) F(12) F(13) F(14) F(15)
+#define RS8_OPS(F) RS8_FIELDS(F) \
+    F(16) F(17) F(18) F(19) F(20) F(21) F(22) F(23) F(24) F(25) F(26) F(27) F(28) F(29) F(30) F(31) \
+    F(32) F(33) F(34) F(35) F(36) F(37) F(38) F(39) F(40) F(41) F(42) F(43) F(44) F(45) F(46) F(47) \
+    F(48) F(49) F(50) F(51) F(52) F(53) F(54) F(55) F(56) F(57) F(58) F(59) F(60) F(61) F(62) F(63)
+#define RS8_DECLARE_FIELD(N) MSL8(constant uint vsField##N [[function_constant(16 + N)]];)
+#define RS8_DECLARE_OP(N) MSL8(constant uint4 vsOp##N [[function_constant(64 + N)]];)
+    RS8_FIELDS(RS8_DECLARE_FIELD)
+    RS8_OPS(RS8_DECLARE_OP)
+#define RS8_FETCH(N) MSL8(if (vsField##N != 0) { \
+    uint f = vsField##N; \
+    r[f >> 16] = vsElement(base + ((f & 255) >> 2), (f >> 8) & 255); \
+})
+#define RS8_STEP(N) MSL8(if (vsOp##N.x != 0) { \
+    uint4 t = vsOp##N; \
+    vsStep(r, addr, vs, VSOp{uchar(t.x), uchar(t.x >> 8), uchar(t.x >> 16), uchar(t.x >> 24), t.y, t.z, t.w}); \
+})
+    MSL8(
+    vertex VSOutput rs8FastVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
+                                 constant RS8MeshState &c [[buffer(1)]],
+                                 constant VSProgram &vs [[buffer(2)]]) {
+        float4 r[41] = {};
+        int addr = 0;
+        r[29] = r[31] = float4(1.f);
+        device const uint *base = raw + id * c.stride;
+    )
+        RS8_FIELDS(RS8_FETCH)
+        RS8_OPS(RS8_STEP)
+#undef RS8_FETCH
+#undef RS8_STEP
+#undef RS8_DECLARE_FIELD
+#undef RS8_DECLARE_OP
+#undef RS8_FIELDS
+#undef RS8_OPS
+    MSL8(
+        return vsExit(r, c);
     }
     fragment RasterColor rs8VSFragment(VSOutput v [[stage_in]], RasterColor pixel,
                                         constant Material &m [[buffer(3)]],
