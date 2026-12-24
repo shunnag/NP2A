@@ -27,7 +27,8 @@ void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mo
     unsigned count = 0, bytes = 0;
     b->padding = false;
     b->return_hint = 0;
-    if (size > RS_MAX_BYTES) size = RS_MAX_BYTES;
+    bool capped = size > RS_MAX_BYTES;
+    if (capped) size = RS_MAX_BYTES;
     while (bytes < size && count < RS_MAX_OPS) {
         RSOp *op = &b->op[count];
         unsigned n = rs_decode(op, code + bytes, size - bytes, mode);
@@ -40,6 +41,11 @@ void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mo
             op->cycles = 0; // _NOP does not charge the PC-98 bus clock
             b->padding = true;
         }
+        // A short tail at our private byte limit can look like an
+        // unsupported opcode. Restart decoding it at the next block
+        // instead of charging the machine helper's clocks for a normal
+        // RS instruction. Preserve real page/segment fetch boundaries.
+        if (capped && op->kind == RS_SERVICE && size - bytes < 15) break;
         count++;
         bytes += n;
         if (op->kind == RS_JCC && op->imm > 0) {

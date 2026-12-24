@@ -2098,8 +2098,43 @@ static void exercise_rollover(void)
     assert(frame.r[RS_DI] == 0 && frame.r[RS_AX] == 17 && frame.iterations == 5);
 }
 
+// The same FMUL cannot cost six clocks merely because its displacement
+// straddles the translator's byte limit. A real truncated fetch continues
+// to use the ordinary bus service. Also check a whole final instruction.
+static void capped_decode(void)
+{
+    const uint8_t move[] = {0x8b,0x05,1,0,0,0};
+    const uint8_t mul[] = {0xd8,0x0d,2,0,0,0};
+    uint8_t code[RS_MAX_BYTES + sizeof mul];
+    for (unsigned left = 1; left <= sizeof mul; ++left) {
+        unsigned n = 0, offset = RS_MAX_BYTES - left, count = 0;
+        while (n + sizeof move <= offset) {
+            memcpy(code + n, move, sizeof move);
+            n += sizeof move;
+            ++count;
+        }
+        while (n < offset) { code[n++] = 0x40; ++count; } // INC EAX
+        assert(count < RS_MAX_OPS);
+        memcpy(code + offset, mul, sizeof mul);
+        for (unsigned issue = 0; issue < 2; ++issue) {
+            RSBlock b = {0};
+            rs_decode_profile(&b, code, n + sizeof mul, 3, issue);
+            if (left < sizeof mul) {
+                assert(b.count == count && b.size == offset);
+                rs_decode_profile(&b, code, RS_MAX_BYTES, 3, issue);
+                assert(b.count == count + 1 && b.op[count].kind == RS_SERVICE);
+                rs_decode_profile(&b, code + n, sizeof mul, 3, issue);
+                assert(b.count == 1 && b.size == sizeof mul);
+            } else assert(b.count == count + 1 && b.size == RS_MAX_BYTES);
+            const RSOp *op = b.op + b.count - 1;
+            assert(op->kind == RS_X87 && op->cycles == (issue ? 1 : 6));
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
+    capped_decode();
     identity();
     collisions();
     unsigned count = 40000;
