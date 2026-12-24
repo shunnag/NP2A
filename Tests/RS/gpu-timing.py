@@ -44,11 +44,23 @@ assert "gpu_ms_per_frame" not in parse([start, stop.replace("measured=3", "measu
 assert "gpu_ms_per_frame" not in parse([start, start.replace("frame=1 ns=1", "frame=2 ns=2")
                                        .replace("ends=2 draws=90", "ends=3 draws=91")])
 assert "flush_ms_per_frame" not in parse(events)
+calls = [line + f" core_frames={j} outside_ns={ns}" for line, j, ns in
+         zip(events[1:], (1, 1, 3), (0, 0, 15_000_000))]
+s = parse(calls)
+assert s["core_frames"] == 2 and s["outside_ms_per_frame"] == 7.5
+assert s["late_60"] == s["late_across_core_frames"] == 1 and s["worst_at"] == 3
+assert s["worst_delta"]["outside_ns"] == 15_000_000 and s["worst_ms"] == 16.666667
+s = parse([calls[1], events[3] + " core_frames=1 outside_ns=0"])
+assert s["late_60"] == 1 and not s["late_across_core_frames"]
 xfer = [events[1] + " flush_ns=100000", events[2] + " flush_ns=850000"]
 s = parse(xfer)
 assert s["copy_ms_per_frame"] == 1 and s["flush_ms_per_frame"] == .75
 assert s["transfer_ms_per_frame"] == .25 and s["worst_delta"]["flush_ns"] == 750000
-for bad in ([xfer[0], events[2]], [events[1], xfer[1]],
+for bad in ([calls[0], events[2]], [events[1], calls[1]], [calls[0], events[2] + " outside_ns=2"],
+            [calls[0], calls[1].replace("core_frames=1", "core_frames=0")],
+            [calls[0], calls[1].replace("outside_ns=0", "outside_ns=16666667")],
+            [calls[0].replace("outside_ns=0", "outside_ns=1"), calls[1]],
+            [xfer[0], events[2]], [events[1], xfer[1]],
             [xfer[0], events[2] + " flush_ns=0"],
             [xfer[0], events[2] + " flush_ns=1100001"],
             [events[1] + " flush_ns=1000001", xfer[1]],

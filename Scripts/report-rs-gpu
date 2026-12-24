@@ -11,6 +11,7 @@ REQUIRED = frozenset("frame ns width height bpp flip ends draws metal direct ref
                      "submit_ns copy_ns".split())
 OPTIONAL_TOTALS = ("batches", "indexed", "object_draws", "points")
 TRANSFER_TOTALS = ("flush_ns",)
+HOST_TOTALS = ("core_frames", "outside_ns")
 CPU_TOTALS = ("scalar", "runs", "assists", "decoded", "links")
 METAL_TOTALS = ("commands", "measured", "encoding_ns", "waiting_ns", "gpu_ns")
 TESTS_2001 = (
@@ -41,6 +42,12 @@ def load_trace(lines):
                 raise ValueError("invalid Metal timing counters")
             if not fields["measured"] and fields["gpu_ns"]:
                 raise ValueError("GPU time without a measured command")
+        if any(k in fields for k in HOST_TOTALS):
+            if not all(k in fields for k in HOST_TOTALS):
+                raise ValueError("incomplete host frame counters")
+            last = previous or {}
+            if fields["outside_ns"] - last.get("outside_ns", 0) > fields["ns"] - last.get("ns", 0):
+                raise ValueError("time between core calls exceeds elapsed host time")
         if "flush_ns" in fields:
             last = previous or {}
             if fields["flush_ns"] - last.get("flush_ns", 0) > fields["copy_ns"] - last.get("copy_ns", 0):
@@ -54,7 +61,7 @@ def load_trace(lines):
             for key in ("metal", "direct", "replays", "refused", "submit_ns", "copy_ns"):
                 if fields[key] < previous[key]:
                     raise ValueError("counter reset")
-            for key in OPTIONAL_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS:
+            for key in OPTIONAL_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS:
                 if (key in fields) != (key in previous) or fields.get(key, 0) < previous.get(key, 0):
                     raise ValueError("optional counter reset or missing")
             if "commands" in fields:
@@ -79,7 +86,7 @@ def summary(samples):
     j = delays.index(worst)
     before, after = samples[j:j+2]
     counters = ("draws", "metal", "direct", "replays", "refused", "submit_ns", "copy_ns")
-    counters += OPTIONAL_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS
+    counters += OPTIONAL_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS
     # Keep the deadline test in integer units. Fast frames must not
     # offset misses, even if a scene's overall mean exceeds 60 fps.
     streak = longest = excess = 0
@@ -131,6 +138,12 @@ def summary(samples):
         # device average. Encoding + waiting is inside submission time.
         if result["commands"] and result["measured"] == result["commands"]:
             result["gpu_ms_per_frame"] = (b["gpu_ns"] - a["gpu_ns"]) / (n * 1e6)
+    if "outside_ns" in a:
+        result["core_frames"] = b["core_frames"] - a["core_frames"]
+        result["outside_ms_per_frame"] = (b["outside_ns"] - a["outside_ns"]) / (n * 1e6)
+        result["late_across_core_frames"] = sum(
+            dt * 60 > 1_000_000_000 and x["core_frames"] != y["core_frames"]
+            for dt, x, y in zip(delays, samples, samples[1:]))
     if "flush_ns" in a:
         flush = b["flush_ns"] - a["flush_ns"]
         result["flush_ms_per_frame"] = flush / (n * 1e6)

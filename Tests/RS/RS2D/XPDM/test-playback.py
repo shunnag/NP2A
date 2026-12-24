@@ -19,7 +19,8 @@ assert layout(1) == (800, 600, 12)
 def event(i):
     return (f"RS-GPU frame={i} ns={i*20_000_000} width=1024 height=768 bpp=32 flip=1 "
             f"ends={i} draws={i*12} metal={i*384} direct=0 refused=0 replays=0 "
-            f"submit_ns={i*600} copy_ns={i*100} flush_ns={i*50}\n").encode()
+            f"submit_ns={i*600} copy_ns={i*100} flush_ns={i*50} "
+            f"core_frames={i} outside_ns={i*1000000}\n").encode()
 
 
 with TemporaryDirectory() as folder:

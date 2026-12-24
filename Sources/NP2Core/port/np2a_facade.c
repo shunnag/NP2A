@@ -783,6 +783,7 @@ void np2a_run_frame(void)
 	handle_exit_request();
 	s_msgbox_mark = np2a_msgbox_count;
 #if defined(NP2A_RS)
+	if (rs_nd2.display_event) rs_nd2.display_event(&rs_nd2, ND2_CORE_ENTER, 0);
 	uint64_t start = 0;
 	if (rs_runtime.mode == RS_TURBO) {
 		start = np2a_clock_emulated_ns();
@@ -818,6 +819,9 @@ void np2a_run_frame(void)
 	s_frames++;
 	s_frames_since_reset++;
 	handle_exit_request();
+#if defined(NP2A_RS)
+	if (rs_nd2.display_event) rs_nd2.display_event(&rs_nd2, ND2_CORE_LEAVE, 0);
+#endif
 }
 
 uint64_t np2a_frame_count(void)

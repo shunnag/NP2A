@@ -46,7 +46,8 @@ typedef struct {
 enum { ND2_OK = 1, ND2_INVALID, ND2_UNSUPPORTED };
 // Optional host observer. Only full-screen updates can present a
 // completed 3D image. Counters and callbacks are outside the saved state.
-enum { ND2_DISPLAY_MODE, ND2_DISPLAY_FLIP, ND2_DISPLAY_COPY, ND2_DISPLAY_RENDER };
+enum { ND2_DISPLAY_MODE, ND2_DISPLAY_FLIP, ND2_DISPLAY_COPY, ND2_DISPLAY_RENDER,
+       ND2_CORE_ENTER, ND2_CORE_LEAVE };
 typedef struct ND2 {
     ND2State state;
     // Private colour and depth storage of the integrated adapter. Neither

@@ -43,7 +43,7 @@ def save_timing(log, target):
     # frame and mode records. A broken record must invalidate the result.
     timing = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))
     allowed = timing["REQUIRED"].union(*(timing[group] for group in
-                                         ("OPTIONAL_TOTALS", "TRANSFER_TOTALS", "CPU_TOTALS", "METAL_TOTALS")))
+                                         ("OPTIONAL_TOTALS", "TRANSFER_TOTALS", "CPU_TOTALS", "METAL_TOTALS", "HOST_TOTALS")))
 
     def events(stream, output):
         for line in stream:
