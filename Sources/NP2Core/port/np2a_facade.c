@@ -824,6 +824,22 @@ void np2a_run_frame(void)
 #endif
 }
 
+void np2a_run_frame_with_flips(np2a_flip_callback callback, void *context)
+{
+#if defined(NP2A_RS)
+	rs_nd2.present = callback;
+	rs_nd2.present_context = context;
+#else
+	(void)callback;
+	(void)context;
+#endif
+	np2a_run_frame();
+#if defined(NP2A_RS)
+	rs_nd2.present = NULL;
+	rs_nd2.present_context = NULL;
+#endif
+}
+
 uint64_t np2a_frame_count(void)
 {
 	return s_frames;

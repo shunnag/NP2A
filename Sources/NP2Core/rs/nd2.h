@@ -56,6 +56,9 @@ typedef struct ND2 {
     void (*gpu_finish)(void);
     ND2Fence *fence;
     bool gpu_used;
+    // Optional synchronous sink, borrowed for a single core call.
+    void (*present)(void *, const uint32_t *, uint32_t, uint32_t);
+    void *present_context;
     void (*display_event)(struct ND2 *, unsigned kind, uint32_t source);
     unsigned (*extension)(struct ND2 *, uint32_t op);
     // Only ordinary memory on the calling CPU. The page callback never
@@ -90,6 +93,22 @@ bool nd2_scan_valid(const ND2State *, uint32_t offset);
 bool nd2_geometry(const ND2 *, unsigned *width, unsigned *height);
 unsigned nd2_pointer_size(const ND2Pointer *);
 const uint32_t *nd2_scanout(ND2 *);
+
+// Called after an immediate page switch or completion of a queued one.
+// A hidden page, an unfinished transfer and ordinary GDI writes still
+// use the regular framebuffer path. Never wait here for another frame.
+static inline void nd2_present_flip(ND2 *d)
+{
+    if (!d->present || !d->gpu || d->fence || !d->dirty ||
+        (d->state.active != ND2_XRGB && d->state.active != ND2_RGB565)) return;
+    unsigned w, h;
+    if (!nd2_geometry(d, &w, &h)) return;
+    const uint32_t *pixels = nd2_scanout(d);
+    if (!pixels) return;
+    d->present(d->present_context, pixels, w, h);
+    d->dirty = false;
+}
+
 // Caller has already validated the complete readable input span.
 bool nd2_copy_forward(ND2 *, uint32_t address, const uint8_t *source, unsigned bytes);
 uint32_t nd2_read(ND2 *, uint32_t address, unsigned bytes);

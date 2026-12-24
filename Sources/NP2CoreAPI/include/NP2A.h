@@ -1189,6 +1189,17 @@ typedef struct np2a_rgb565 {
 
 NP2A_API bool np2a_get_rgb565(np2a_rgb565 *frame);
 
+/** [core thread] A single run_frame, additionally delivering completed
+ * RS-GPU page flips as they become visible, including multiple flips
+ * within a PC-98 refresh interval. The callback receives tightly packed
+ * BGRX pixels valid only during the call. Do not re-enter the core.
+ * Delivery consumes the dirty flag for that picture only. Poll the usual
+ * framebuffer after the call for later writes, mode changes and non-RS
+ * displays. Neither pointer is retained after the function returns. */
+typedef void (*np2a_flip_callback)(void *context, const uint32_t *pixels,
+                                   uint32_t width, uint32_t height);
+NP2A_API void np2a_run_frame_with_flips(np2a_flip_callback callback, void *context);
+
 #ifdef __cplusplus
 }
 #endif

@@ -236,6 +236,7 @@ final class EmulationThread: Sendable {
 
     private func loop(_ context: EmulationContext) {
         let core = context.core
+        let deliverFlips = ProcessInfo.processInfo.environment["NP2A_RS_FLIPS"] == "1"
         var pacer = FramePacer()
         var trace = PacingTrace()
         var meter = SpeedMeter()
@@ -303,7 +304,11 @@ final class EmulationThread: Sendable {
             let queued = timing ? EmulatorCore.audioAvailable : 0
             let cpuStart = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
             let before = core.emulatedTimeNanoseconds
-            core.runFrame()
+            if deliverFlips && mode == .normal {
+                core.runFrame(deliveringFlipsTo: context.frameStore)
+            } else {
+                core.runFrame()
+            }
             let cpu = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpuStart : 0
             let coreDone = timing ? Self.now() : 0
             let duration = core.emulatedTimeNanoseconds &- before

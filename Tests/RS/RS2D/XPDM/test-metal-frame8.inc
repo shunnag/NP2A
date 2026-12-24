@@ -1,5 +1,17 @@
 // RS-GPU | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static unsigned frame_events;
+static unsigned frame_events, delivered;
+static uint32_t first_color;
+
+static void present_frame(void *opaque, const uint32_t *pixels, uint32_t width, uint32_t height)
+{
+    ND2 *d = opaque;
+    assert(d && d->dirty && !d->fence && !rs8_pending());
+    assert(width == 640 && height == 480 && pixels);
+    assert(pixels == (d->state.active == ND2_RGB565 ? d->output : d->pixels + d->scan_base / 4));
+    assert(frame_events % 10 == ND2_DISPLAY_FLIP);
+    if (!delivered) first_color = pixels[16 * width];
+    ++delivered;
+}
 
 static void frame_event(ND2 *d, unsigned event, uint32_t base)
 {
@@ -23,7 +35,10 @@ static void frame_test(bool wide, unsigned mode)
     d.gpu_finish = rs8_flush;
     d.gpu_used = true;
     d.display_event = frame_event;
-    frame_events = 0;
+    d.present = present_frame;
+    d.present_context = &d;
+    delivered = frame_events = 0;
+    first_color = UINT32_MAX;
 
     RS8Packet q = {.op = RS8_END, .version = wide ? RS8_VERSION_XRGB : RS8_VERSION,
         .cards = 1, .size = sizeof q, .width = W, .height = H,
@@ -87,13 +102,23 @@ static void frame_test(bool wide, unsigned mode)
         break;
     case 9:
         nd2_destroy(&d);
-        assert(!rs8_pending() && !rs8_metal_complete() && !rs8_owner && frame_events == 3);
+        assert(!rs8_pending() && !rs8_metal_complete() && !rs8_owner && frame_events == 3 && !delivered);
         free(cpu);
         free(input);
         return;
     }
     assert(!d.fence && !rs8_pending() && !rs8_metal_complete());
     assert(frame_events == (mode == 3 ? 311u : mode < 3 ? 31u : 3u));
+    assert(delivered == (mode == 3 ? 2u : mode < 3 ? 1u : 0u));
+    if (delivered) {
+        uint32_t c = ref.view[0].color[16 * ND2_GPU_PITCH];
+        uint32_t expected = wide ? ref.view[0].xrgb[16 * ND2_GPU_PITCH] :
+            (((c >> 11) * 33 >> 2) << 16) | ((((c >> 5) & 63) * 65 >> 4) << 8) | ((c & 31) * 33 >> 2);
+        assert(first_color == expected && !d.dirty);
+        nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, d.scan_base);
+        nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, 1);
+        assert(delivered == (mode == 3 ? 2u : 1u) && !d.dirty);
+    }
     assert(d.written >= Z + W * H * 2 && !d.texture_epoch);
     assert(!memcmp(d.gpu, cpu, ND2_GPU_BYTES) && rs8_stats.replays == replays + late_error);
     const uint8_t *color = wide ? (uint8_t *)ref.view[0].xrgb : (uint8_t *)cpu;

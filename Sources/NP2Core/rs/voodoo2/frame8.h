@@ -81,4 +81,5 @@ static void rs8_finish_frame(void)
         if (f.image) d->display_event(d, ND2_DISPLAY_RENDER, f.base);
         if (f.flipped) d->display_event(d, ND2_DISPLAY_FLIP, f.base);
     }
+    if (f.flipped) nd2_present_flip(d);
 }

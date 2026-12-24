@@ -714,6 +714,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             if (!defer && d->display_event) d->display_event(d, ND2_DISPLAY_FLIP, value);
             d->composited = false;
             d->dirty = true;
+            if (!defer) nd2_present_flip(d);
         }
         break;
     case 0x34: s->address = value; s->status = 0; break;

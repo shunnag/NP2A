@@ -441,6 +441,8 @@ def playback(args, binary, path, profile=None):
         env["LLVM_PROFILE_FILE"] = str(path / "cpu.profraw")
     if args.gpu_log:
         env["NP2A_RS_GPU_TIMING"] = "1"
+    if args.flips:
+        env["NP2A_RS_FLIPS"] = "1"
     if args.issue:
         env["NP2A_RS_ISSUE"] = "1"
     if args.slice:
@@ -487,6 +489,9 @@ def playback(args, binary, path, profile=None):
         require(pointer.get("sent", 0) > 0 and pointer.get("skippedAfterLastFrame") == 0,
                 "Guest mouse script incomplete")
         print(f"Guest mouse events sent: {pointer['sent']}")
+    if args.flips:
+        require(r.get("pageFlipsPublished", 0) > 0, "No RS-GPU page flips published to the Mac frame store")
+        print(f"RS-GPU page flips published: {r['pageFlipsPublished']}, Metal uploads: {r['renderer']['uploads']}")
     if args.gpu_log:
         count = save_timing(path / "log", args.gpu_log)
         print(f"RS-GPU presentations: {count}")
@@ -615,6 +620,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--final-png", type=Path, help="save the last guest screen privately, including desktop content")
     p.add_argument("--shot-at", action="append", metavar="FRAME=FILE.png",
                    help="also save this earlier guest screen privately (repeatable, with --final-png)")
+    p.add_argument("--flips", action="store_true", help="publish RS-GPU page flips inside each GDC interval")
     p.add_argument("--gpu-log", type=Path, help="save only host timing events for Scripts/report-rs-gpu")
     p.add_argument("--issue", action="store_true", help="enable the experimental RS-CPU instruction costs")
     p.add_argument("--slice", type=int, choices=(1, 4, 16, 64), help="set the single-active-CPU slice experiment")
@@ -705,6 +711,8 @@ def options(argv=None, *, training=False):
     if args.rsdx8_sw and args.rsdx8_mode not in ("buffer", "bump", "triple", "wide", "color",
                                                 "xrgb", "vs", "ps", "vsvb", "psvb", "cube"):
         p.error("--rsdx8-sw requires a scene with software vertex support")
+    if args.flips and (args.display != "rs-gpu" or args.compare_app):
+        p.error("--flips requires --display rs-gpu on a single build")
     if args.display == "rs-gpu" and args.voodoo2:
         p.error("--display rs-gpu uses the integrated GPU and requires --voodoo2 0")
     if args.rshal_light:

@@ -106,6 +106,7 @@ public final class FrameStore: Sendable {
         var height = 0
         var bytesPerRow = 0
         var sequence: UInt64 = 0
+        var flips: UInt64 = 0
         var pixels: [UInt8] = []
         var pool: MetalFramePool?
         var shared: MetalFrame?
@@ -131,6 +132,10 @@ public final class FrameStore: Sendable {
     /// Sequence number of the latest frame (0: none yet).
     public var sequence: UInt64 { storage.withLock { $0.sequence } }
 
+    /// RS-GPU page flips copied into the store. The display can refresh
+    /// less often. Do not count this as a renderer upload or a new 3D draw.
+    public var flips: UInt64 { storage.withLock { $0.flips } }
+
     /// Size of the latest frame in pixels (0 x 0: none yet).
     public var size: (width: Int, height: Int) {
         storage.withLock { ($0.width, $0.height) }
@@ -147,7 +152,7 @@ public final class FrameStore: Sendable {
     }
 
     /// Stores a copy of a frame. Called on the emulation thread.
-    func publish(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer) {
+    func publish(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer, flip: Bool = false) {
         guard width > 0, height > 0, width <= Int.max / 4 else { return }
         let rowBytes = width * 4
         guard bytesPerRow >= rowBytes, pixels.count >= rowBytes,
@@ -178,6 +183,7 @@ public final class FrameStore: Sendable {
             s.width = width
             s.height = height
             s.bytesPerRow = rowBytes
+            if flip { s.flips &+= 1 }
             s.sequence &+= 1
         }
     }

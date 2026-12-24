@@ -668,6 +668,7 @@ enum SelfTest {
         let sampler = Sampler()
         let startFrames = (try? await session.perform { $0.frameCount }) ?? 0
         let startSequence = session.frameStore.sequence
+        let startFlips = session.frameStore.flips
         let samplerTask = Task { @MainActor in
             var lastFrames = startFrames
             var lastTime = ContinuousClock.now
@@ -829,6 +830,7 @@ enum SelfTest {
         if let script = options.mouse {
             report["mouse"] = ["sent": mouse.sent, "skippedAfterLastFrame": script.steps.count - mouse.sent]
         }
+        report["pageFlipsPublished"] = session.frameStore.flips &- startFlips
         report["framesRequested"] = options.frames
         report["framesRun"] = framesRun
         if let rs = try? await session.perform({ $0.rsStatus }) {

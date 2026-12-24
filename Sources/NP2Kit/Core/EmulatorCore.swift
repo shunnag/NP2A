@@ -851,6 +851,21 @@ public final class EmulatorCore {
         api.pointee.run_frame()
     }
 
+    /// Give the renderer access to RS-GPU scanout even when there are
+    /// several completed page flips inside one GDC refresh interval.
+    /// The core borrows the store synchronously and never owns it.
+    func runFrame(deliveringFlipsTo store: FrameStore) {
+        withExtendedLifetime(store) {
+            api.pointee.run_frame_with_flips({ context, pixels, width, height in
+                guard let context, let pixels else { return }
+                let store = Unmanaged<FrameStore>.fromOpaque(context).takeUnretainedValue()
+                let stride = Int(width) * 4
+                store.publish(width: Int(width), height: Int(height), bytesPerRow: stride,
+                              pixels: UnsafeRawBufferPointer(start: pixels, count: stride * Int(height)), flip: true)
+            }, Unmanaged.passUnretained(store).toOpaque())
+        }
+    }
+
     /// Runs several frames.
     public func run(frames: Int) {
         let runFrame = api.pointee.run_frame
