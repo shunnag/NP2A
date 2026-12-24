@@ -230,6 +230,95 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, uint32_t alias,
         slot[1] = original;
     }
     {
+        // Prove the same loop independently on CPU 1. An optional slice
+        // should limit one idle peer, not two aligned, verified periods.
+        const Processor original = slot[1];
+        const unsigned cap = idle_quantum;
+        const uint64_t prior = rs_mp_slices;
+        int32_t base = CPU_BASECLOCK, rem = CPU_REMCLOCK;
+        slot[1].state = idle;
+        slot[1].ahead = 0;
+        restore(1);
+        memset(&checks[1], 0, sizeof(checks[1]));
+        CPU_BASECLOCK = CPU_REMCLOCK = QUANTUM;
+        PAIR_CHECK(!idle_period(&CPU_STATSAVE, 1, 0, QUANTUM, true));
+        PAIR_CHECK(checks[1].pending == ticks);
+        ia32();
+        retire_idle(1, CPU_BASECLOCK - CPU_REMCLOCK);
+        PAIR_CHECK(idle_period(&CPU_STATSAVE, 1, 0, QUANTUM, false) == ticks);
+        save(1);
+        restore(0);
+        idle_quantum = 4 * ticks;
+        const Processor proved = slot[1];
+        // Compare the aggregate with the two original dispatches.
+        // Cover every sub-period lead, every remainder and all three
+        // deadline sources, including equality at the last clock.
+        for (int32_t lead = 0; lead < ticks; ++lead) {
+            for (int32_t tail = 0; tail < ticks; ++tail) {
+                for (unsigned source = 0; source < 3; ++source) {
+                    bus = initial;
+                    int32_t limit = 11 * ticks + lead + tail;
+                    int32_t board = limit + (source ? 7 * ticks : 0);
+                    if (source) bus.cpu[source - 1].current = limit;
+                    int32_t elapsed_ticks = 0, debt = lead;
+                    unsigned dispatches = 0;
+                    while (limit - elapsed_ticks >= ticks + debt) {
+                        CPU_BASECLOCK = limit - elapsed_ticks;
+                        int32_t bsp = debt + (int32_t)idle_dispatch(1, ticks, debt) * ticks;
+                        CPU_BASECLOCK = bsp;
+                        int32_t ap = (int32_t)idle_dispatch(0, ticks, 0) * ticks;
+                        PAIR_CHECK(ap <= bsp && ap > 0 && ap <= limit - elapsed_ticks);
+                        elapsed_ticks += ap;
+                        debt = bsp - ap;
+                        dispatches += (unsigned)(ap / ticks);
+                    }
+                    CPU_BASECLOCK = board;
+                    CPU_REMCLOCK = board - lead;
+                    uint64_t before = rs_mp_slices;
+                    rs_mp_limit();
+                    PAIR_CHECK(grouped && CPU_BASECLOCK == elapsed_ticks &&
+                               CPU_REMCLOCK == -debt && debt == lead);
+                    PAIR_CHECK(rs_mp_slices == before + dispatches && dispatches == 11);
+                }
+            }
+        }
+        for (unsigned i = 0; i < 7; ++i) {
+            bus = initial;
+            slot[1] = proved;
+            CPU_BASECLOCK = CPU_REMCLOCK = 15 * ticks + 1;
+            // An earlier event, either CPU's debt, a changed register,
+            // or a changed byte must still be observed.
+            if (i == 1) bus.cpu[1].current = 7 * ticks + 1;
+            if (i == 2) slot[1].ahead = 1;
+            if (i == 3) CPU_REMCLOCK--;
+            if (i == 4) slot[1].state.cpu_regs.reg[0].d ^= 1;
+            if (i == 5) CPU_REMCLOCK -= ticks;
+            if (i == 6) mem[0x63010] ^= 1;
+            rs_mp_limit();
+            if (i == 6) mem[0x63010] ^= 1;
+            PAIR_CHECK(grouped == (i < 2 || i == 3));
+            if (i < 2) PAIR_CHECK(CPU_BASECLOCK == (i ? 7 : 15) * ticks && !CPU_REMCLOCK);
+            if (i == 2 || i == 4) PAIR_CHECK(CPU_BASECLOCK == 4 * ticks && !CPU_REMCLOCK);
+            if (i == 3) PAIR_CHECK(CPU_BASECLOCK == 15 * ticks && CPU_REMCLOCK == -1);
+            if (i == 5) PAIR_CHECK(CPU_BASECLOCK == 4 * ticks && !CPU_REMCLOCK);
+        }
+        // Re-learn the invalidated BSP proof by retiring an actual period.
+        CPU_BASECLOCK = CPU_REMCLOCK = QUANTUM;
+        memset(&checks[0], 0, sizeof(checks[0]));
+        PAIR_CHECK(!idle_period(&CPU_STATSAVE, 0, 0, QUANTUM, true));
+        ia32();
+        retire_idle(0, CPU_BASECLOCK - CPU_REMCLOCK);
+        PAIR_CHECK(idle_period(&CPU_STATSAVE, 0, 0, QUANTUM, false) == ticks);
+        memset(&checks[1], 0, sizeof(checks[1]));
+        CPU_BASECLOCK = base;
+        CPU_REMCLOCK = rem;
+        idle_quantum = cap;
+        rs_mp_slices = prior;
+        grouped = false;
+        bus = initial;
+        slot[1] = original;
+    }
+    {
         // A parked peer does not need the BSP's idle period. Its
         // timer, an existing wakeup and any debt must still be seen.
         const Processor original = slot[1];
@@ -246,7 +335,7 @@ int rs_pixel_pair_test(uint32_t ip, uint32_t ram, uint32_t vram, uint32_t alias,
             if (mode == 5) bus.cpu[1].irr[3] = 1;
             CPU_REMCLOCK = CPU_BASECLOCK = 12 * ticks;
             grouped = false;
-            advance_idle(0, ticks);
+            advance_idle(0, ticks, 1);
             PAIR_CHECK(grouped == (mode == 0 || mode == 4));
             PAIR_CHECK(CPU_BASECLOCK == (mode == 0 ? 5 : mode == 4 ? 12 : 1) * ticks);
             PAIR_CHECK(!CPU_REMCLOCK && rs_mp_slices == prior_slices);

@@ -504,26 +504,23 @@ static inline void retire_idle(unsigned id, int32_t used)
 // If every AP has the same period and no debt, all of the following
 // complete windows are identical. Include neither a partial period
 // nor any time beyond the earliest board or local timer event.
-static void advance_idle(int32_t ahead, int32_t ticks)
+static bool group_idle(int32_t ahead, int32_t ticks)
 {
     int32_t limit = CPU_BASECLOCK;
-    CPU_BASECLOCK = ahead + ticks;
-    CPU_REMCLOCK = 0;
-    rs_runtime.idle_bsp++;
     if (g_nevent.waitevents || pccore.multiple != pccore.maxmultiple || limit - ahead < ticks * 2)
-        return;
+        return false;
     unsigned active = 0;
     for (unsigned i = 0; i < rs_mp_count; ++i) {
         uint64_t next = rs_local_deadline(&bus.cpu[i]);
         if (next < (unsigned)limit) limit = (int32_t)next;
-        if (limit - ahead < ticks * 2) return;
+        if (limit - ahead < ticks * 2) return false;
         if (!i || bus.cpu[i].state == RS_WAIT_SIPI) continue;
-        if (slot[i].ahead || bus.cpu[i].state != RS_ONLINE) return;
+        if (slot[i].ahead || bus.cpu[i].state != RS_ONLINE) return false;
         // Match the serial dispatcher. A halted CPU without a pending
         // wakeup retires no instructions. Its timer still bounds the
         // window above and advances with every other local timer.
         if (!runnable(i)) continue;
-        if (idle_period(&slot[i].state, i, 0, ticks, false) != ticks) return;
+        if (idle_period(&slot[i].state, i, 0, ticks, false) != ticks) return false;
         ++active;
     }
     unsigned periods = (unsigned)((limit - ahead) / ticks);
@@ -532,7 +529,23 @@ static void advance_idle(int32_t ahead, int32_t ticks)
     rs_mp_slices += (uint64_t)periods * active;
     rs_runtime.idle_periods += periods;
     rs_runtime.idle_clocks += CPU_BASECLOCK;
+    rs_runtime.idle_bsp++;
     grouped = true;
+    return true;
+}
+
+static void advance_idle(int32_t ahead, int32_t ticks, unsigned count)
+{
+    // A long slice for one idle CPU need not prevent combining two
+    // identical, verified loops. A BSP lead shorter than one period
+    // is preserved: the AP completes as many whole periods and
+    // shortens the window by exactly that lead. Recheck the AP's
+    // inputs and both timer limits before skipping it.
+    if ((count == 1 || (ahead < ticks && !slot[1].ahead && checks[1].ticks == ticks)) &&
+        group_idle(ahead, ticks)) return;
+    CPU_BASECLOCK = ahead + (int32_t)count * ticks;
+    CPU_REMCLOCK = 0;
+    rs_runtime.idle_bsp += count;
 }
 
 // One dispatch only. No cached addresses, no state file dependency.
@@ -733,14 +746,8 @@ void rs_mp_limit(void)
         int32_t ticks = idle_period(&CPU_STATSAVE, 0, ahead, budget, true);
         if (ticks) {
             unsigned periods = idle_dispatch(1, (unsigned)ticks, ahead);
-            if (periods > 1) {
-                CPU_BASECLOCK = ahead + (int32_t)periods * ticks;
-                CPU_REMCLOCK = 0;
-                rs_runtime.idle_bsp += periods;
-                return;
-            }
-            advance_idle(ahead, ticks);
-            if (!ahead && !grouped && rs_mp_count == 2) {
+            advance_idle(ahead, ticks, periods);
+            if (periods == 1 && !ahead && !grouped && rs_mp_count == 2) {
                 pair.bsp_period = ticks;
                 pair.initial = ticks - slot[1].ahead;
             }
