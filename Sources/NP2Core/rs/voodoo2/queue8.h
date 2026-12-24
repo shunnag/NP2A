@@ -13,13 +13,16 @@ typedef struct {
     RS8Region region;
     V2Card *chip;
     RS8View view[2];
-    unsigned materials, used, width, height, refs, mesh_bytes;
+    unsigned materials, used, width, height, refs, mesh_bytes, mesh_primitives;
     // One-based material/sampler indices. No guest pointers survive a draw.
     uint16_t recent[256];
     uint32_t program_image[256]; // offset + 1 of a rebased sampler face
 } RS8Queue;
 
 static RS8Queue rs8_queue;
+// A zero count denotes an expanded draw. Its range in the independent
+// face arena starts at material.first, even between two indexed draws.
+static RS8MeshDraw rs8_mesh_draws[RS8_MATERIALS];
 
 // Only the serial bus owner issues commands or writes NPDISP VRAM.
 // The stamp is host-only and never supplied by a guest. Recreating
@@ -46,14 +49,14 @@ typedef struct {
     uint64_t indexed, object_draws, points;
 } RS8Stats;
 static RS8Stats rs8_stats;
-static bool rs8_pending(void) { return rs8_queue.region.faces != 0; }
+static bool rs8_pending(void) { return rs8_queue.materials != 0; }
 
-static void rs8_replay(const RS8Queue *a)
+static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end)
 {
     RS8Packet q = {.cards = a->region.cards, .width = a->width, .height = a->height};
     RS8Target r = {.chip = a->chip, .ram = a->map.textures, .q = &q};
     for (unsigned i = 0; i < q.cards; ++i) r.view[i] = a->view[i];
-    for (unsigned i = 0; i < a->region.faces; ++i) {
+    for (unsigned i = first; i < end; ++i) {
         const RS8Face *face = a->map.faces + i;
         const RS8Material *m = a->map.materials + face->material;
         q.style = m->style;
@@ -189,7 +192,7 @@ static void rs8_flush(void)
             v2_count(c, V2_ALPHA_FAIL, alpha);
         }
     } else {
-        rs8_replay(a);
+        rs8_replay(a, 0, r->faces);
         rs8_stats.replays++;
         rs8_stats.replayed += r->faces;
     }
@@ -241,11 +244,8 @@ static const RS8Image *rs8_recent(const RS8Queue *a, const RS8Target *r, const u
 static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
 {
     const RS8Packet *q = r->q;
-    // An indexed mesh and an expanded face batch can share the
-    // snapshot allocator, never the same render pass.
     bool mesh = vertices == NULL;
     if (v2_unavailable || !q->count || (!mesh && q->count > RS8_GROUP)) return false;
-    if (rs8_pending() && !!rs8_queue.mesh_bytes != mesh) rs8_flush();
     int x0 = (int)q->width, y0 = (int)q->height, x1 = 0, y1 = 0;
     uint64_t covered = 0;
     unsigned refs = 0;
@@ -327,6 +327,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     RS8Material *m = a->map.materials + index;
     m->program = 0;
     m->first = b->faces;
+    rs8_mesh_draws[index].count = 0;
     m->style = q->style;
     m->next.stage = r->next.stage;
     m->third.stage = r->third.stage;
@@ -362,7 +363,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         }
     }
     if (mesh) {
-        b->faces += q->count;
+        a->mesh_primitives += q->count;
         b->features |= RS8_RENDER;
         return true;
     }

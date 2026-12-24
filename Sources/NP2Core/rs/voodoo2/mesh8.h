@@ -10,7 +10,6 @@ typedef struct {
     RS8PointState point;
 } RS8MeshBackup;
 
-static RS8MeshDraw rs8_mesh_draws[RS8_MATERIALS];
 static RS8MeshBackup rs8_mesh_backup[RS8_MATERIALS];
 static RS8MeshArena rs8_mesh_arena;
 
@@ -92,7 +91,7 @@ static bool rs8_mesh_submit(ND2 *d, const RS8Target *target, const RS8Transform 
     unsigned words = q->count * 3;
     unsigned padded = (words * 4 + 15u) & ~15u;
     if (a->mesh_bytes > RS8_MESH_BYTES - padded - q->bytes ||
-        a->region.faces >= 1024u * 1024) rs8_flush();
+        a->mesh_primitives >= 1024u * 1024) rs8_flush();
     unsigned offset = a->mesh_bytes;
     uint8_t *data = rs8_mesh_arena.bytes;
     uint32_t *indices = (uint32_t *)(data + offset);
@@ -151,7 +150,7 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
     RS8Queue *queue = &rs8_queue;
     if ((!queue->mesh_bytes && !rs8_metal_mesh_map(&rs8_mesh_arena)) || !rs8_mesh_arena.points) return false;
     unsigned length = q->count * q->stride, padded = (length + 15u) & ~15u;
-    if (queue->mesh_bytes > RS8_MESH_BYTES - padded || queue->region.faces >= 1024u * 1024)
+    if (queue->mesh_bytes > RS8_MESH_BYTES - padded || queue->mesh_primitives >= 1024u * 1024)
         rs8_flush();
     unsigned offset = queue->mesh_bytes;
     if (!rs8_copy_pages(d, rs8_mesh_arena.bytes + offset, q->vertices + q->start * q->stride, length))
@@ -229,20 +228,27 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
 static void rs8_mesh_finish(RS8Queue *a)
 {
     rs8_plane(a, false);
-    if (rs8_metal_mesh_run(rs8_mesh_draws, a->materials)) {
+    if (rs8_metal_mesh_run(rs8_mesh_draws, a->materials, &a->region)) {
         rs8_plane(a, true);
         ++rs8_stats.batches;
-        rs8_stats.metal += a->region.faces;
+        rs8_stats.metal += a->region.faces + a->mesh_primitives;
         for (unsigned i = 0; i < a->materials; ++i) {
             const RS8MeshDraw *draw = &rs8_mesh_draws[i];
+            if (!draw->count) continue;
+            ++rs8_stats.object_draws;
             if (draw->indices == UINT32_MAX) rs8_stats.points += draw->count;
             else rs8_stats.indexed += draw->count / 3;
         }
-        rs8_stats.object_draws += a->materials;
     } else {
-        for (unsigned j = 0; j < a->materials; ++j)
-            if (!rs8_mesh_recover(a, j)) ++rs8_stats.refused;
+        for (unsigned j = 0; j < a->materials; ++j) {
+            if (rs8_mesh_draws[j].count) {
+                if (!rs8_mesh_recover(a, j)) ++rs8_stats.refused;
+            } else {
+                unsigned end = j+1 == a->materials ? a->region.faces : a->map.materials[j+1].first;
+                rs8_replay(a, a->map.materials[j].first, end);
+            }
+        }
         ++rs8_stats.replays;
-        rs8_stats.replayed += a->region.faces;
+        rs8_stats.replayed += a->region.faces + a->mesh_primitives;
     }
 }

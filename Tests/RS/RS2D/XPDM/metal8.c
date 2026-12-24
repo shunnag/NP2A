@@ -30,9 +30,9 @@ static bool checked(const RS8Region *r, uint32_t *stats)
     return !fail;
 }
 static bool mesh_error;
-static bool checked_mesh(const RS8MeshDraw *draw, unsigned count)
+static bool checked_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Region *r)
 {
-    assert(rs8_metal_mesh_run(draw, count));
+    assert(rs8_metal_mesh_run(draw, count, r));
     if (mesh_error) {
         RS8Workspace w;
         assert(rs8_metal_map(&w));
@@ -985,6 +985,9 @@ int main(void)
     mesh_test(false, false, 1);
     mesh_test(true, false, 32);
     mesh_test(true, true, 1);
+    mesh_test(false, false, 2);
+    mesh_test(true, false, 2);
+    mesh_test(true, true, 2);
     point_grid(false, false, 1);
     point_grid(true, false, 16);
     point_grid(true, true, 1);

@@ -80,7 +80,7 @@ typedef struct {
 } RS8MeshArena;
 enum { RS8_MESH_BYTES = 40 * 1024 * 1024 };
 bool rs8_metal_mesh_map(RS8MeshArena *);
-bool rs8_metal_mesh_run(const RS8MeshDraw *, unsigned);
+bool rs8_metal_mesh_run(const RS8MeshDraw *, unsigned, const RS8Region *);
 
 void rs8_metal_warm(void);
 void rs8_metal_close(void);

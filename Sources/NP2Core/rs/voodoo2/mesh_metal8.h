@@ -1,5 +1,5 @@
 // Reuse the shared color/depth texture, materials and samplers. One
-// render pass per contiguous group of object-space draws. The guest's
+// render pass for both expanded and object-space geometry. The guest's
 // vertex and index allocations may already be gone at submission time.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static id<MTLRenderPipelineState> rs8_mesh_pipeline, rs8_point_pipeline;
@@ -54,11 +54,18 @@ bool rs8_metal_mesh_map(RS8MeshArena *a)
     }
 }
 
-bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count)
+static unsigned rs8_variant(const RS8Region *);
+static unsigned rs8_material_pipeline(const RS8Material *, unsigned);
+
+bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region *r)
 {
     @autoreleasepool {
         if (!count || count > RS8_MATERIALS || !rs8_mesh_pipeline ||
             !rs8_mesh_data || !rs8_mesh_uniforms || !rs8_target_image) return false;
+        if (r->left || r->top || r->tiled || r->cards != 1 ||
+            (r->faces && !rs8_metal_triangles(r))) return false;
+        const RS8Material *materials = rs8_buffers[1].contents;
+        unsigned kind = rs8_variant(r);
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = rs8_target_image;
         pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
@@ -66,13 +73,39 @@ bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count)
         id<MTLCommandBuffer> command = [queue commandBuffer];
         id<MTLRenderCommandEncoder> e = [command renderCommandEncoderWithDescriptor:pass];
         if (!e) return false;
-        [e setVertexBuffer:rs8_mesh_data offset:0 atIndex:0];
+        bool object = false;
+        [e setFragmentBuffer:rs8_buffers[0] offset:0 atIndex:0];
+        [e setFragmentBytes:r length:sizeof *r atIndex:6];
         [e setVertexBuffer:rs8_mesh_uniforms offset:0 atIndex:1];
         [e setFragmentBuffer:rs8_buffers[1] offset:0 atIndex:1];
         [e setFragmentBuffer:rs8_buffers[2] offset:0 atIndex:2];
         [e setFrontFacingWinding:MTLWindingClockwise];
         for (unsigned i = 0; i < count; ++i) {
             const RS8MeshDraw *d = draw + i;
+            if (!d->count) {
+                // Resume the ordinary projected path with its own viewport,
+                // culling and face offsets. Never draw across an intervening
+                // object-space command, even for the same shader.
+                if (!i || object) {
+                    object = false;
+                    [e setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
+                    [e setViewport:(MTLViewport){-512., -512., 2048, 2048, 0, 1}];
+                    [e setScissorRect:(MTLScissorRect){0, 0, r->width, r->height}];
+                    [e setCullMode:MTLCullModeNone];
+                }
+                unsigned first = materials[i].first;
+                unsigned pipeline = rs8_material_pipeline(materials+i, kind);
+                while (i+1 < count && !draw[i+1].count &&
+                       rs8_material_pipeline(materials+i+1, kind) == pipeline) ++i;
+                unsigned end = i+1 == count ? r->faces : materials[i+1].first;
+                [e setRenderPipelineState:rs8_render[pipeline]];
+                [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:first*3 vertexCount:(end-first)*3];
+                continue;
+            }
+            if (!object) {
+                object = true;
+                [e setVertexBuffer:rs8_mesh_data offset:0 atIndex:0];
+            }
             // Pixel centres in D3D8 are integer coordinates. The
             // viewport shift accounts for Metal's half-pixel offset.
             bool points = d->indices == UINT32_MAX;

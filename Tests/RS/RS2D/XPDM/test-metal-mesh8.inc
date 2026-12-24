@@ -9,6 +9,35 @@ static uint8_t *mesh_page(void *ptr, uint32_t linear, bool write)
     return (uint8_t *)ptr + (linear - 0x100000);
 }
 
+// A whole draw between two meshes overlaps both at equal depth.
+// Treating it as a separate pass, skipping it, or replaying all
+// expanded draws last will change the colour or the packet counts.
+static void mesh_overlay(const RS8Target *target, unsigned stage, bool reference)
+{
+    RS8Packet q = *target->q;
+    q.count = 10;
+    q.style.compare_z = 4;
+    q.style.cull = 1;
+    RS8Target r = *target;
+    r.q = &q;
+    RS8Vertex v[30];
+    for (unsigned i = 0; i < 5; ++i) {
+        RS8Vertex *p = v + 6*i;
+        quad(p, (float)(8*i+stage*96), 16.f, 8.f, 32.f, 1.f);
+        for (unsigned k = 0; k < 6; ++k) {
+            p[k].z = .25f;
+            p[k].rw = 1.f;
+            p[k].diffuse = stage == 2 ? 0xff0000ffu : 0xffff0000u;
+            p[k].secondary = 0;
+        }
+        if (reference) {
+            rs8_triangle(&r, p);
+            rs8_triangle(&r, p + 3);
+        }
+    }
+    if (!reference) assert(rs8_enqueue(&r, v));
+}
+
 static void mesh_test(bool wide, bool recovery, unsigned draws)
 {
     // The last legal WORD index must not be mistaken for strip restart.
@@ -76,7 +105,19 @@ static void mesh_test(bool wide, bool recovery, unsigned draws)
     mesh_error = recovery;
     RS8Stats before = rs8_stats;
     uint64_t start = now();
-    for (unsigned j = 0; j < draws; ++j) assert(rs8_mesh_submit(&d, &test, &t));
+    bool mixed = draws == 2;
+    for (unsigned j = 0; j < draws; ++j) {
+        if (mixed) mesh_overlay(&test, j, false);
+        assert(rs8_mesh_submit(&d, &test, &t));
+    }
+    if (mixed) {
+        mesh_overlay(&test, 2, false);
+        reference.q = &q;
+        mesh_overlay(&reference, 2, true);
+        assert(rs8_queue.materials == 5 && rs8_queue.region.faces == 30);
+        assert(rs8_queue.mesh_primitives == 2*q.count);
+        assert(rs8_stats.batches == before.batches && rs8_stats.replays == before.replays);
+    }
     uint64_t mid = now();
     // Neither path can refer back to guest allocations.
     memset(input, 0xcc, MESH8_DATA);
@@ -86,7 +127,9 @@ static void mesh_test(bool wide, bool recovery, unsigned draws)
     mesh_error = false;
     assert(rs8_stats.refused == before.refused);
     assert(rs8_stats.replays == before.replays + recovery);
-    assert(rs8_stats.metal == before.metal + (recovery ? 0 : draws * q.count));
+    assert(rs8_stats.metal == before.metal + (recovery ? 0 : draws * q.count + (mixed ? 30 : 0)));
+    assert(rs8_stats.batches == before.batches + !recovery);
+    assert(rs8_stats.object_draws == before.object_draws + (recovery ? 0 : draws));
     if (memcmp(cpu, d.gpu, ND2_GPU_BYTES)) {
         for (unsigned i = 0; i < ND2_GPU_BYTES / 2; ++i)
             if (cpu[i] != d.gpu[i]) {
