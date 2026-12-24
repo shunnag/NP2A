@@ -605,7 +605,8 @@ static void graph_edge(Emit *e, Node *node, const RSOp *last, unsigned id, bool 
     }
 }
 
-bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSCode *out)
+bool rs_lower_region_as(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSCode *out,
+                        unsigned precision)
 {
     out->bytes = 0;
     if (!n || n > RS_REGION_NODES) return false;
@@ -616,7 +617,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     g->low = UINT32_MAX;
     g->path = blocks[0]->plan.path;
     g->padding = g->stack = g->fp_math = g->fp_stack = false;
-    g->ram = g->fp_empty = g->fp_precision = 0;
+    g->ram = g->fp_empty = g->fp_precision = g->other_precision = 0;
     bool shadow = false;
     for (unsigned j = 0; j < n; ++j) {
         const RSBlock *block = blocks[j];
@@ -704,6 +705,12 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     // Check its empty slots at the actual, possibly nonzero TOP. Retain
     // the smaller predicate lowering for graphs of predicates alone.
     if (g->fp_stack) g->fp_empty = 0;
+    // Keep the graph, node order and all side exits identical. The
+    // stack emitter rechecks the complete transaction for this width.
+    if (precision) {
+        if (!g->fp_stack || (precision != 24 && precision != 53 && precision != 64)) return false;
+        g->fp_precision = precision;
+    }
     g->floating = bank.floating;
     graph_saved(e, true);
     // No vector bank or helper calls in a stack region. Narrow x87

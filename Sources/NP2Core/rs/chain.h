@@ -94,6 +94,7 @@ typedef struct {
     // Committed x87 checkpoint in a mixed graph. A later FP guard
     // may change fp_address but cannot change these fields.
     uint32_t fp_dirty, fp_sw, fp_id, fp_offset, fp_segment;
+    uint32_t fp_precision; // actual width selected at region entry
     const RSBlock *fp_request; // compile a second precision after restoring the CPU
     uint64_t fp_saved_control, fp_saved_status;
 } RSChain;

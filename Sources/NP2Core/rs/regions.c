@@ -106,8 +106,23 @@ void rs_region_build(RSBlock *head)
         g.count = g.count * 4 / 5;
         if (g.count < 2) return;
     }
-    RSNative run = rs_host_publish(code.words, code.bytes);
+    RSNative run = rs_host_publish(code.words, code.bytes), alternate = NULL;
     if (!run) return;
+    unsigned pc = head->plan.region_precision;
+    if (region.fp_stack && pc && pc != region.fp_precision) {
+        // A second program shares all byte checks, offsets, retirement
+        // indices and exits with the first one. Do not borrow a pointer
+        // to the first program after a generation change.
+        uint32_t generation = rs_host_generation();
+        RSRegion other = region;
+        if (rs_lower_region_as(g.node, g.count, &other, &code, pc)) {
+            other.fp_precision = region.fp_precision;
+            if (!memcmp(&region, &other, sizeof(region)))
+                alternate = rs_host_publish(code.words, code.bytes);
+            if (generation != rs_host_generation()) return;
+            if (alternate) region.other_precision = pc;
+        }
+    }
     unsigned slot = select_slot(head);
     last_use[slot] = rs_runtime.region_runs;
     head->plan.region_slot = slot;
@@ -119,6 +134,7 @@ void rs_region_build(RSBlock *head)
     rs_region_cover(e, g.node, g.count);
     memcpy(e->bytes, g.bytes + (region.low - g.origin), region.span);
     e->run = run;
+    e->alternate = alternate;
     head->plan.visits = RS_LINKED;
     rs_runtime.regions++;
     rs_runtime.compiled++;
@@ -161,13 +177,24 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
         return NULL;
     }
     if (g->padding && !rs_padding_safe(g->low - CS_BASE, g->span)) return NULL;
+    RSNative run = e->run;
     if (rs_region_fp(g)) {
         rs_release_xmm(x);
-        if (!rs_x87_enter(x, g)) return NULL;
+        if (!rs_x87_enter(x, g)) {
+            // Rebuild once, on the serial CPU thread, if Windows
+            // switches between extended and narrow FP control words.
+            if (g->fp_stack && x->fp_precision && x->fp_precision != g->fp_precision &&
+                !b->plan.region_precision) {
+                b->plan.region_precision = x->fp_precision;
+                b->plan.visits = RS_HOT;
+            }
+            return NULL;
+        }
+        if (x->fp_precision != g->fp_precision) run = e->alternate;
     }
     if (g->vectors && !rs_chain_xmm(x, g->floating)) return NULL;
     x->overflow = flags->ov;
-    e->run(x);
+    run(x);
     if (!x->last) {
         // A frame can straddle two readable pages for an entire call.
         // An eager test of the whole frame then rejects every iteration,

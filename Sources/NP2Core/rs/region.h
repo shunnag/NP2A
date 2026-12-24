@@ -50,6 +50,7 @@ typedef struct {
     bool padding, vectors, floating, stack, fp_math, fp_stack;
     uint8_t ram, count, fp_empty;
     uint8_t fp_precision; // zero for precision-independent predicates
+    uint8_t other_precision; // zero unless the alternate entry was published
     uint16_t minimum; // budget required to enter the first node
     // 1-based IDs. ID zero means no instruction or no flag change.
     uint16_t offset[RS_REGION_OPS + 1];
@@ -129,7 +130,7 @@ void rs_local_slots(RSLocalSlots *, const RSRegion *, const RSOp *, unsigned);
 // Owned by the serial compiler. All workers return before the next
 // publication. The live mapping is validated separately for each CPU.
 typedef struct {
-    RSNative run;
+    RSNative run, alternate;
     uint32_t pc, generation, mode;
     uint16_t prefix, suffix;
     RSRegion graph;
@@ -173,7 +174,11 @@ const RSRegionCode *rs_region_cached(const RSBlock *);
 bool rs_region_node(const RSBlock *);
 void rs_region_build(RSBlock *);
 const RSOp *rs_region_run(RSBlock *, RSChain *, const uint8_t *, uint32_t *, uint32_t *, RSFlags *);
-bool rs_lower_region(const RSBlock *const nodes[], unsigned count, RSRegion *, RSCode *);
+bool rs_lower_region_as(const RSBlock *const [], unsigned, RSRegion *, RSCode *, unsigned);
+static inline bool rs_lower_region(const RSBlock *const nodes[], unsigned count, RSRegion *g, RSCode *out)
+{
+    return rs_lower_region_as(nodes, count, g, out, 0);
+}
 
 // A linear cache hit can have a different CS:IP. Do not permit
 // fallthrough or a taken edge to enter a block across an IP wrap.

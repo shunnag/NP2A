@@ -478,8 +478,11 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
     laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
     laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
     static const unsigned precision[] = {64, 53, 24};
-    for (unsigned trial = 0; trial < 3 * 28; ++trial) {
-        unsigned kind = trial % 28, pc_bits = precision[trial / 28];
+    for (unsigned trial = 0; trial < 2 * 3 * 28; ++trial) {
+        unsigned kind = trial % 28, pc_bits = precision[trial / 28 % 3];
+        bool alternate = trial >= 3 * 28;
+        unsigned source = !alternate ? pc_bits : pc_bits != 64 ? 64 :
+                          (kind & 1) || (kind >= 4 && kind < 10) ? 53 : 24;
         // Binary32 cannot hold an arbitrary FLD m64 before the first
         // arithmetic instruction. That case stays on the existing path.
         if (pc_bits == 24 && ((kind & 1) || (kind >= 4 && kind < 10))) continue;
@@ -576,7 +579,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
         const RSBlock *nodes[4];
         RSCode code;
         RSRegion g = {0};
-        FPU_CTRLWORD = pc_bits == 64 ? 0x37f : pc_bits == 53 ? 0x27f : 0x7f;
+        FPU_CTRLWORD = source == 64 ? 0x37f : source == 53 ? 0x27f : 0x7f;
         rs_x87_select();
         int reserve[4];
         for (unsigned n = 0; n < 4; ++n) {
@@ -585,7 +588,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             b->tag = 0x408200 + cut[n];
             rs_decode_profile(b, bytes+cut[n], cut[n+1]-cut[n], 3, kind < 4 ? kind >> 1 : kind & 1);
             if (!(n & 1)) {
-                bool balanced = kind >= 24 && n == 2 && (pc_bits == 64 || kind < 26);
+                bool balanced = kind >= 24 && n == 2 && (source == 64 || kind < 26);
                 XCHECK(rs_x87_compile(b) && (balanced ? rs_region_predicate(b) : rs_region_stack(b)));
                 reserve[n] = b->plan.stack.clocks - b->op[b->plan.count-1].cycles + 1;
             } else {
@@ -596,7 +599,17 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             XCHECK(b->plan.native && b->plan.count == b->count && b->plan.size == cut[n+1]-cut[n]);
         }
         XCHECK(rs_lower_region(nodes, 4, &g, &code) && g.fp_stack && g.span == sizeof bytes);
-        XCHECK(g.fp_precision == pc_bits);
+        XCHECK(g.fp_precision == source && !g.other_precision);
+        if (alternate) {
+            RSRegion other = g;
+            XCHECK(rs_lower_region_as(nodes, 4, &other, &code, pc_bits));
+            XCHECK(other.fp_precision == pc_bits);
+            other.fp_precision = source;
+            XCHECK(!memcmp(&g, &other, sizeof g));
+            g.other_precision = pc_bits;
+            FPU_CTRLWORD = pc_bits == 64 ? 0x37f : pc_bits == 53 ? 0x27f : 0x7f;
+            rs_x87_select();
+        }
         RSNative graph = rs_host_publish(code.words, code.bytes);
         XCHECK(graph);
         leaf[0].plan.stack.run = leaf[2].plan.stack.run = NULL;
@@ -690,11 +703,11 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             FPU_REGS = regs;
             softfloat_exceptionFlags = softfloat_flag_invalid;
             if (!(i & 31)) {
-                FPU_CTRLWORD ^= 0x200;
+                FPU_CTRLWORD ^= alternate ? 0x400 : 0x200;
                 XCHECK(!rs_x87_enter(&x, &g));
-                FPU_CTRLWORD ^= 0x200;
+                FPU_CTRLWORD ^= alternate ? 0x400 : 0x200;
             }
-            XCHECK(rs_x87_enter(&x, &g));
+            XCHECK(rs_x87_enter(&x, &g) && x.fp_precision == pc_bits);
 #if defined(__aarch64__)
             uint64_t fpcr, fpsr, control, status, after_control, after_status;
             __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(fpcr), "=r"(fpsr) :: "memory");
@@ -1007,6 +1020,87 @@ static RSBlock *cache_leaf(uint32_t tag, const uint8_t *bytes, unsigned count)
     return b->plan.native ? b : NULL;
 }
 
+// Exercise publication and selection through the ordinary cache. A
+// halfway addition must distinguish 24-bit and extended significands.
+static int cache_precisions(uint32_t linear, unsigned physical)
+{
+    unsigned id = 102000;
+    static const uint8_t bytes[] = {
+        0xd9,0x06, 0xd8,0x46,4, 0xdd,0x1f, // FLD, FADD, FSTP m64
+        0x8b,0x16, 0xeb,0                   // MOV EDX,[ESI], JMP next
+    };
+    uint8_t *code = mem + physical + 1728;
+    memcpy(code, bytes, sizeof bytes);
+    unsigned tag = linear + 1728;
+    unsigned cr0 = CPU_CR0, exceptions = softfloat_exceptionFlags;
+    const FPU_STAT_S saved = FPU_STAT;
+    const __typeof__(FPU_REGS) old = FPU_REGS;
+    bool group = rs_runtime.group;
+    rs_runtime.group = true;
+    CPU_CR0 &= ~(CPU_CR0_TS | CPU_CR0_EM);
+    FPU_CTRLWORD = 0x37f;
+    FPU_STATUSWORD = FPU_STAT_TOP = 0;
+    for (unsigned i = 0; i < 8; ++i) FPU_STAT.tag[i] = TAG_Empty;
+    FPU_STAT.tag[8] = TAG_Valid;
+    rs_x87_select();
+    RSBlock *head = rs_slot(tag);
+    *head = (RSBlock){.tag = tag};
+    rs_decode_block(head, code, 7, RS_OP32 | RS_AS32);
+    XCHECK(rs_x87_compile(head) && rs_region_stack(head));
+    head->plan.visits = RS_HOT;
+    XCHECK(cache_leaf(tag + 7, code + 7, 4));
+    rs_region_build(head);
+    XCHECK(head->plan.visits == RS_LINKED && rs_region_cached(head));
+    unsigned page = linear >> 12;
+    RSUserPage *map = calloc(page + 1, sizeof(*map));
+    XCHECK(map);
+    uintptr_t bias = (uintptr_t)(mem + physical) - linear;
+    map[page].read = map[page].write = bias;
+    uint32_t operands[] = {0x3f800000, 0x33800000};
+    memcpy(code+32, operands, sizeof operands);
+    for (unsigned i = 0; i <= 4096; ++i, ++id) {
+        RSChain x = {.ram=map};
+        RSFlags flags = {0};
+        uint32_t pc = tag, prev = 0;
+        x.frame.budget = 100;
+        x.frame.r[RS_SI] = tag + 32;
+        x.frame.r[RS_DI] = tag + 48;
+        FPU_CTRLWORD = (i & 1) ? 0x37f : 0x7f;
+        if ((i & 7) == 2) FPU_CTRLWORD = 0x27f; // third precision
+        if ((i & 7) == 3) FPU_CTRLWORD |= 0x400; // rounding down
+        map[page].write = (i & 7) == 4 ? 0 : bias;
+        rs_x87_select();
+        memset(code+48, 0, 8);
+        const RSOp *op = rs_region_run(head, &x, code, &pc, &prev, &flags);
+        uint64_t result;
+        memcpy(&result, code+48, 8);
+        if (!i) {
+            XCHECK(!op && !result && head->plan.visits == RS_HOT && head->plan.region_precision == 24);
+            rs_region_build(head);
+            const RSRegionCode *e = rs_region_cached(head);
+            XCHECK(e && e->run && e->alternate && e->graph.other_precision == 24);
+            continue;
+        }
+        if ((i & 7) >= 2 && (i & 7) <= 4) {
+            XCHECK(!op && !result && pc == tag && !prev && x.frame.budget == 100);
+        } else {
+            XCHECK(op && pc == tag + sizeof bytes && prev == tag + 9);
+            XCHECK(x.frame.r[RS_DX] == operands[0]);
+            XCHECK(result == ((i & 1) ? UINT64_C(0x3ff0000010000000) : UINT64_C(0x3ff0000000000000)));
+        }
+        XCHECK(head->plan.visits == RS_LINKED && FPU_STAT_TOP == 0);
+    }
+    free(map);
+    FPU_STAT = saved;
+    FPU_REGS = old;
+    CPU_CR0 = cr0;
+    softfloat_exceptionFlags = exceptions;
+    rs_runtime.group = group;
+    rs_x87_select();
+    puts("RS regions: 4096 alternating x87 entries, unsupported modes and revoked stores OK");
+    return 1;
+}
+
 // Two stack reads fit. A third one is beyond the page and might
 // never execute. Only failed entry probes can retire the eager plan.
 static int cache_frame(uint32_t linear, unsigned physical)
@@ -1125,6 +1219,7 @@ static int cache_sets(uint32_t linear, unsigned physical)
         if (i) p[5] ^= 1;
     }
     XCHECK(cache_frame(linear, physical));
+    XCHECK(cache_precisions(linear, physical));
     rs_clear_regions();
     CPU_STAT_SREG(RS_CS) = old_cs;
     puts("RS regions: four colliding roots, recency, eviction and mutable bytes OK");

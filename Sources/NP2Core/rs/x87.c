@@ -551,7 +551,9 @@ static bool stack_run(RSChain *x, const RSBlock *b)
 // slots in the last successful checkpoint, including after a side exit.
 bool rs_x87_enter(RSChain *x, const RSRegion *g)
 {
-    if (!x->ram || (FPU_CTRLWORD & 0x3f) != 0x3f || (g->fp_math && stack_precision() != g->fp_precision) ||
+    unsigned pc = x->fp_precision = g->fp_math ? stack_precision() : g->fp_precision;
+    if (g->fp_math && (!pc || (pc != g->fp_precision && pc != g->other_precision))) return false;
+    if (!x->ram || (FPU_CTRLWORD & 0x3f) != 0x3f ||
         !ready(g->op + 1) ||
         !CPU_STAT_PM || !CPU_STAT_PAGING || CPU_STAT_CPL != 3 || CPU_STAT_VM86 ||
         CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP || FPU_STAT.tag[8] > TAG_Zero) return false;
@@ -572,11 +574,11 @@ bool rs_x87_enter(RSChain *x, const RSRegion *g)
             if (FPU_STAT.tag[k] == TAG_Empty) continue;
             if (FPU_STAT.tag[k] != TAG_Valid) return false;
             sw_extFloat80_t v = FPU_STAT.reg[k].d;
-            if (g->fp_precision == 64) {
+            if (pc == 64) {
                 if (!np2a_f80_normal(v) && ((v.signExp & 0x7fff) || v.signif)) return false;
                 x->extended_fp[i][0] = v.signif;
                 x->extended_fp[i][1] = v.signExp;
-            } else if (!stack_input(v, g->fp_precision, x->fp + i)) return false;
+            } else if (!stack_input(v, pc, x->fp + i)) return false;
             x->fp_status |= 0x10001u << i; // live tags and a copy of the initial set
         }
         return true;
@@ -593,8 +595,8 @@ void rs_x87_leave(RSChain *x, const RSRegion *g)
 {
     for (unsigned mask = x->fp_dirty; mask; mask &= mask - 1) {
         unsigned slot = __builtin_ctz(mask), k = slot == 8 ? 8 : (FPU_STAT_TOP + slot) & 7;
-        if (g->fp_precision == 24) FPU_STAT.reg[k].d = np2a_f80_from_f32((uint32_t)x->fp[slot]);
-        else if (g->fp_precision == 53) FPU_STAT.reg[k].d = np2a_f80_from_f64(x->fp[slot]);
+        if (x->fp_precision == 24) FPU_STAT.reg[k].d = np2a_f80_from_f32((uint32_t)x->fp[slot]);
+        else if (x->fp_precision == 53) FPU_STAT.reg[k].d = np2a_f80_from_f64(x->fp[slot]);
         else FPU_STAT.reg[k].d = np2a_f80_words(x->extended_fp[slot][0], (uint16_t)x->extended_fp[slot][1]);
     }
     if (g->fp_stack) {
@@ -1215,7 +1217,7 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *co
 }
 #else
 void rs_x87_select(void) {}
-bool rs_x87_enter(RSChain *x, const RSRegion *g) { return false; }
+bool rs_x87_enter(RSChain *x, const RSRegion *g) { x->fp_precision = 0; return false; }
 void rs_x87_leave(RSChain *x, const RSRegion *g) {}
 unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code, unsigned size)
 { return 0; }
