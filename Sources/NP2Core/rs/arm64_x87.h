@@ -391,6 +391,12 @@ static bool fp_step(FPStack *f, const RSOp *o, unsigned i, unsigned end)
         fp_read(f, 4, 25);
         f->product = true;
     } else if (f->p.compare && i+1 == end) {
+        if (f->w == 16 && f->p.status_tail == 3 && o->opcode != 0xd9) {
+            // All inputs must have passed the tag, finite-value and
+            // normal-or-zero guards before the integer comparison.
+            fp_input(f, f->p.top);
+            if (!rs_memory(o)) fp_input(f, (f->p.top + o->imm) & 7);
+        }
         if (rs_memory(o)) {
             if (rs_stores(o)) return false;
             fp_load(f, 24, o->width);
@@ -492,11 +498,37 @@ static unsigned fp_rotate(unsigned mask, unsigned origin)
     return ((mask << origin) | (mask >> (8 - origin))) & 255;
 }
 
+// Only called after every effect of the current node is safe. V23/V24
+// can now be reused. Keep C0/C3, sticky PE and the last physical TOP in
+// the checkpoint. A later failed node must not alter the saved answer.
+static void graph_status(Emit *e, const RSBlock *block, unsigned top)
+{
+    const RSX87Plan *p = &block->plan.stack;
+    const RSOp *o = block->op + p->last;
+    if (!rs_memory(o)) ext_copy(e, 24, 16 + ((p->top + o->imm) & 7));
+    ext_copy(e, 23, 16 + p->top);
+    ext_predicate(e);
+    access_reg(e, false, 4, b, frame, X87_SLOT(fp_sw));
+    imm(e, r, 0x7f00); // C0, C1, C2, TOP, C3
+    op2(e, 0x0a200000, b, b, r);
+    op2(e, 0x2a000000, a, a, b);
+    extract(e, b, a, 16, 3, false);
+    if (top) add(e, b, b, top);
+    insert(e, a, b, 11, 3);
+    access_reg(e, false, 4, b, frame, X87_SLOT(fp_status));
+    extract(e, b, b, 13, 1, false);
+    op2(e, 0x2a001400, a, a, b); // sticky PE at bit 5
+    access_reg(e, true, 4, a, frame, X87_SLOT(fp_sw));
+    insert(e, RS_AX+1, a, 0, 16);
+}
+
 static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsigned bytes,
                            unsigned origin, SideExit *side)
 {
     const RSX87Plan *p = &block->plan.stack;
-    FPStack f = {.e = e, .w = 16, .origin = origin, .p = {.precision = 64, .data = RS_NO_SEG}};
+    FPStack f = {.e = e, .w = 16, .origin = origin, .p = {.precision = 64, .data = RS_NO_SEG,
+                 .compare = p->compare, .status_tail = p->status_tail}};
+    unsigned end = block->plan.count - p->status_tail;
     fp_windows(&f, block);
     e->relative = 0;
     unsigned need = fp_rotate(p->required, origin);
@@ -517,16 +549,17 @@ static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsign
     }
     for (unsigned i = 0; i < 8; i += 2)
         if (changes & (3u << i)) pair(e, true, 4*i, i+1, i+2);
-    fp_keep_edge(e, stores, p->arithmetic, true);
+    bool full = p->arithmetic || p->compare;
+    fp_keep_edge(e, stores, full, true);
     if (stores || p->arithmetic) {
         imm(e, 9, 0);
         imm(e, 10, 0);
     }
-    for (unsigned i = 0; i < block->plan.count; ++i) {
+    for (unsigned i = 0; i < end; ++i) {
         const RSOp *o = block->op + i;
         if ((rs_memory(o) && !fp_address(&f, o, bytes, i)) ||
             !(o->kind == RS_MOV ? fp_move(&f, o) :
-              o->kind == RS_X87 && fp_step(&f, o, i, block->plan.count))) {
+              o->kind == RS_X87 && fp_step(&f, o, i, end))) {
             e->failed = true;
             return;
         }
@@ -560,8 +593,10 @@ static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsign
     access_reg(e, false, 4, b, frame, X87_SLOT(fp_status));
     imm(e, r, tags | RS_FP_TOP);
     op2(e, 0x0a200000, b, b, r); // BIC: replace only this node's tags and TOP
-    imm(e, r, fp_rotate(p->live, origin) | (((origin + p->top) & 7) << 8) |
-        (p->popped ? RS_FP_POP : 0) | (p->clears_c1 ? RS_FP_C1 : 0) |
+    for (unsigned i = rs_region_pops(block); i; --i) fp_pop(&f);
+    unsigned top = (origin + f.p.top) & 7;
+    imm(e, r, fp_rotate(f.p.live, origin) | (top << 8) |
+        (f.p.popped ? RS_FP_POP : 0) | (p->clears_c1 ? RS_FP_C1 : 0) |
         (p->arithmetic ? RS_FP_MATH : 0));
     op2(e, 0x2a000000, b, b, r);
     if (p->arithmetic) op2(e, 0x2a002400, b, b, 10); // ORR Wb,Wb,W10,LSL #9 (sticky PE)
@@ -578,10 +613,11 @@ static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsign
     imm(e, r, dirty);
     op2(e, 0x2a000000, b, b, r);
     access_reg(e, true, 4, b, frame, X87_SLOT(fp_dirty));
-    fp_keep_edge(e, stores, p->arithmetic, false);
+    if (p->compare) graph_status(e, block, top);
+    fp_keep_edge(e, stores, full, false);
     unsigned ok = put(e, 0x14000000);
     for (unsigned i = 0; i < f.nfix; ++i) bind(e, f.fix[i], e->n);
-    fp_keep_edge(e, stores, p->arithmetic, false);
+    fp_keep_edge(e, stores, full, false);
     for (unsigned i = 0; i < 8; i += 2)
         if (changes & (3u << i)) pair(e, false, 4*i, i+1, i+2);
     side->guard[side->guards++] = put(e, 0x14000000);
@@ -659,8 +695,9 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
         f.p.clocks += o->cycles;
         ip += o->len;
     }
-    if (f.product || !count || (count < 3 && (precision != 64 || f.p.compare || f.p.status_tail)) ||
-        ip != block->plan.size) return false;
+    bool short_stack = precision == 64 && ((!f.p.compare && !f.p.status_tail) ||
+                        (f.p.compare && f.p.status_tail == 3 && block->op[end-1].opcode != 0xd9));
+    if (f.product || !count || (count < 3 && !short_stack) || ip != block->plan.size) return false;
     if (f.w == 16) {
         access_reg(e, true, 4, 9, frame, X87_SLOT(fp_last));
         for (unsigned i = 0; i < 9; ++i) if (f.p.written & (1u << i))

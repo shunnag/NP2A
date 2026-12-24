@@ -630,6 +630,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         bool fp = rs_region_stack(block);
         if (fp) {
             node->flow.count = block->plan.count;
+            if (block->plan.stack.compare) node->flow.writes = 1u << RS_AX;
             for (unsigned i = 0; i < block->plan.count; ++i)
                 if (block->op[i].kind == RS_MOV && block->op[i].dst < 8)
                     node->flow.writes |= 1u << block->op[i].dst;
@@ -721,7 +722,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     unsigned top[RS_REGION_NODES] = {0};
     unsigned assigned = 1;
     for (unsigned j = 0; g->fp_stack && j < n; ++j) {
-        unsigned after = (top[j] + blocks[j]->plan.stack.top) & 7;
+        unsigned after = (top[j] + blocks[j]->plan.stack.top + rs_region_pops(blocks[j])) & 7;
         const unsigned successors[] = {nodes[j].no, nodes[j].yes};
         for (unsigned i = 0; i < 2; ++i) {
             unsigned k = successors[i];
@@ -753,7 +754,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             g->offset[id] = offset;
             guards[id] = (SideExit){ .cycles = (int)cycles - node->reserve,
                                      .progress = i ? id - 1 : 0 };
-            if (rs_region_stack(block)) {
+            if (rs_region_stack(block) && (!block->plan.stack.compare || i + 2 < node->flow.count)) {
                 if (!i) graph_stack_fp(e, block, node->first, g->span, top[j], guards + id);
             } else if (block->plan.stack.compare && i + 2 < node->flow.count) {
                 if (!i) graph_predicate(e, block, node->first, g->span, guards + id);

@@ -559,6 +559,9 @@ bool rs_x87_enter(RSChain *x, const RSRegion *g)
     x->fp_last = UINT32_MAX;
     if (g->fp_stack) {
         x->fp_status = x->fp_last = 0;
+        // Keep the initial physical TOP separate from the image last
+        // returned by FNSTSW, even if more pushes or pops follow it.
+        x->fp_sw = (uint16_t)FPU_STATUSWORD | ((uint32_t)FPU_STAT_TOP << 16);
         x->fp_segment = RS_NO_SEG;
         static const FP_TAG empty[8] = {
             TAG_Empty, TAG_Empty, TAG_Empty, TAG_Empty, TAG_Empty, TAG_Empty, TAG_Empty, TAG_Empty
@@ -596,6 +599,7 @@ void rs_x87_leave(RSChain *x, const RSRegion *g)
                 FPU_STAT.tag[(FPU_STAT_TOP + i) & 7] = (x->fp_status & (1u << i)) ? TAG_Valid : TAG_Empty;
         }
         FPU_STAT_TOP = (FPU_STAT_TOP + (x->fp_status >> 8)) & 7;
+        FPU_STATUSWORD = (uint16_t)x->fp_sw;
         if (x->fp_status & RS_FP_POP) FPU_STAT.mmxenable = 0;
         if (x->fp_status & RS_FP_C1) FPU_STATUSWORD &= ~FP_C1_FLAG;
         if (x->fp_status & RS_FP_PE) FPU_STATUSWORD |= FP_PE_FLAG;
@@ -622,7 +626,7 @@ static void compile_stack(RSBlock *b)
     RSX87Plan p;
     unsigned prec = stack_precision();
     if (prec && rs_lower_x87(b, prec, &code, &p)) {
-        if (b->plan.count < 3) {
+        if (b->plan.count < 3 || (p.compare && p.status_tail == 3 && p.last < 2)) {
             b->plan.stack = p;
             return;
         }

@@ -451,7 +451,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
     uint8_t *data = mem + physical;
     laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
     laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
-    for (unsigned kind = 0; kind < 10; ++kind) {
+    for (unsigned kind = 0; kind < 18; ++kind) {
         uint8_t bytes[] = {
             0xd9,0x06,                  // FLD [ESI]
             0x83,0xc6,16,0x83,0xc7,8,0x8b,0xd0,
@@ -466,7 +466,27 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
         if (kind & 1) { bytes[0] = 0xdd; bytes[11] = 0x46; } // FLD f64 / FADD
         // A store can set the working inexact bit without replacing
         // the flags from a previous operation.
-        if (kind >= 4) {
+        if (kind >= 10) {
+            // Compare against an earlier stack node, possibly after an
+            // arithmetic instruction. Verify the AX image at FNSTSW and
+            // the separate TOP seen by the next iteration.
+            static const uint8_t reg[] = {
+                0xd8,0x4c,0x26,0xf4, 0xd9,0x46,0xf8, 0xde,0xd9,
+                0xdf,0xe0,0xf6,0xc4,0x41,0x75,0
+            };
+            static const uint8_t ram[] = {
+                0xd8,0x8e,0xf4,0xff,0xff,0xff, 0xd8,0x5e,0xf8,
+                0xdf,0xe0,0xf6,0xc4,0x41,0x75,0
+            };
+            memcpy(bytes+10, kind < 16 ? reg : ram, sizeof reg);
+            if (kind >= 12 && kind < 16) {
+                bytes[17] = 0xda; bytes[18] = 0xe9; // FUCOMPP
+            }
+            if (kind >= 14 && kind < 16) {
+                bytes[10] = 0x8b; bytes[11] = 0xda; // MOV EBX,EDX
+                bytes[12] = 0x8b; bytes[13] = 0xd3; // MOV EDX,EBX
+            }
+        } else if (kind >= 4) {
             const uint8_t narrow[] = {
                 0x8b,0x46,0xfc, 0xd9,0x1f, 0x89,0x47,4, // GPRs around FSTP f32
                 0x8b,0xd0,0x8b,0xc2,0x8b,0xd0,0x8b,0xc2
@@ -513,7 +533,8 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
                 uint32_t v = (x87_sample() & 0x807fffffu) | 0x3f800000u;
                 if (off % 16 == 4 && ((kind & 1) || kind >= 4)) v = 0x3ff00000 | (v & 0x800fffffu);
                 if (test == 1 && off == 16+8) v = 0x7fc00000;
-                if (test == 1 && off == 16+4 && kind >= 4) v = 0x7ff80000;
+                if (test == 1 && off == 16+4 && kind >= 4 && kind < 10) v = 0x7ff80000;
+                if (test == 6 && kind >= 10 && off % 16 != 4) v &= 0x80000000;
                 memcpy(data+off, &v, 4);
             }
             RSChain x = {.pc=leaf[0].tag, .code=data+512, .ram=cpu_rs_data_tlb()};
@@ -543,9 +564,12 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             for (unsigned step = 0; step < 16; ++step) {
                 unsigned n = step & 3;
                 const RSBlock *b = nodes[n];
-                if ((kind >= 8 && step == 4) || ref.frame.budget < reserve[n] ||
-                    (test == 4 && step == 0) || (test == 1 && step == (kind < 4 ? 6 : 4)) ||
-                    ((test == 2 || test == 3 || (test == 5 && kind < 4)) && step == 2)) break;
+                bool compare = kind >= 10;
+                bool fault = (!compare && (test == 2 || test == 3)) ||
+                             (test == 5 && (kind < 4 || (compare && kind < 16)));
+                if ((kind >= 8 && !compare && step == 4) || ref.frame.budget < reserve[n] ||
+                    (test == 4 && step == 0) || (test == 1 && step == (kind < 4 || compare ? 6 : 4)) ||
+                    (fault && step == 2)) break;
                 XCHECK(pc == b->tag);
                 ref.issue = b;
                 ref.pc = pc;

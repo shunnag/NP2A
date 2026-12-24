@@ -82,13 +82,28 @@ static inline bool rs_region_predicate(const RSBlock *b)
 // code verifies it even on a loop and on every other incoming edge.
 enum { RS_FP_TOP = 7u << 8, RS_FP_POP = 1u << 11, RS_FP_C1 = 1u << 12,
        RS_FP_PE = 1u << 13, RS_FP_MATH = 1u << 14 };
+// A final FCOM[P]/FUCOM[P] or FCOMPP/FUCOMPP retired with FNSTSW,
+// TEST and Jcc. The standalone plan still names the stack just before
+// the pop. Only a graph keeps the post-comparison bank live in its frame.
+static inline unsigned rs_region_pops(const RSBlock *b)
+{
+    const RSX87Plan *p = &b->plan.stack;
+    if (!p->compare) return 0;
+    const RSOp *o = b->op + p->last;
+    return o->opcode == 0xda || o->opcode == 0xde ? 2 : (o->imm >> 3) & 1;
+}
+
 static inline bool rs_region_stack(const RSBlock *b)
 {
     const RSX87Plan *p = &b->plan.stack;
-    return b->plan.path == RS_USER && b->mode == (RS_OP32 | RS_AS32) &&
-           p->precision == 64 && !p->status_tail && !p->compare &&
-           (p->empty || p->required) && p->last < b->plan.count &&
-           b->op[p->last].kind == RS_X87;
+    if (p->precision != 64 || b->plan.path != RS_USER || b->mode != (RS_OP32 | RS_AS32) ||
+        !(p->empty || p->required) || p->last >= b->plan.count) return false;
+    const RSOp *o = b->op + p->last;
+    if (o->kind != RS_X87) return false;
+    if (!p->compare) return !p->status_tail;
+    return o->opcode != 0xd9 && p->status_tail == 3 && p->last + 4u == b->plan.count &&
+           o[1].kind == RS_X87 && o[1].dst == RS_AX && o[2].kind == RS_TEST &&
+           o[3].kind == RS_JCC && !rs_region_predicate(b);
 }
 
 static inline bool rs_region_fp(const RSRegion *g)
