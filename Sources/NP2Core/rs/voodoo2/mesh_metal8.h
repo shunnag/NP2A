@@ -6,15 +6,16 @@ static id<MTLRenderPipelineState> rs8_mesh_pipeline, rs8_point_pipeline, rs8_vs_
 // The default pipelines accept every texture and program. Additional
 // variants only remove stages proven inactive in this draw's snapshot.
 enum { RS8_SINGLE_IMAGE = 6, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
-       RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_OBJECT_KINDS };
-_Static_assert(RS8_ONLY_DXT1 == 9 && RS8_ONLY_ARGB == 10 && RS8_DXT1_ARGB == 11,
+       RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT, RS8_OBJECT_KINDS };
+_Static_assert(RS8_ONLY_DXT1 == 9 && RS8_ONLY_ARGB == 10 && RS8_DXT1_ARGB == 11 &&
+               RS8_ARGB_TINT == 12,
                "Metal object texture variants");
 #ifdef RS8_VERIFY
 static unsigned rs8_format_mask;
 unsigned rs8_metal_formats(void) { return rs8_format_mask; }
 #endif
 static id<MTLRenderPipelineState> rs8_object_alt[2][RS8_OBJECT_KINDS];
-static id<MTLRenderPipelineState> rs8_point_argb;
+static id<MTLRenderPipelineState> rs8_point_argb, rs8_point_tint;
 static id<MTLBuffer> rs8_mesh_data, rs8_mesh_uniforms;
 
 static id<MTLRenderPipelineState> rs8_object_compile(id<MTLLibrary> lib, NSString *vert, NSString *entry,
@@ -59,8 +60,9 @@ static void rs8_build_mesh(id<MTLLibrary> lib)
     rs8_vs_pipeline = rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_DXT);
     if (rs8_vs_pipeline) rs8_special_open(lib);
     rs8_point_argb = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ONLY_ARGB);
+    rs8_point_tint = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ARGB_TINT);
     const unsigned variants[] = {RS8_BASE, RS8_SINGLE_IMAGE, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
-                                 RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB};
+                                 RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT};
     for (unsigned p = 0; p < 2; ++p) {
         for (unsigned j = 0; j < sizeof variants / sizeof variants[0]; ++j) {
             unsigned k = variants[j];
@@ -87,8 +89,31 @@ static unsigned rs8_formats(const RS8Material *m)
     return mask == 1 ? RS8_ONLY_DXT1 : mask == 2 ? RS8_ONLY_ARGB : mask ? RS8_DXT1_ARGB : 0;
 }
 
+// Stage zero starts with CURRENT == DIFFUSE. Only the plain argument
+// encodings are interchangeable. Reject complement/alpha replication,
+// color-only stages, additional samplers and pixel programs.
+static bool rs8_argb_tint(const RS8Material *m)
+{
+    const RS8Stage *s = &m->style.stage;
+    return !m->program && m->image.levels && m->image.format == RS8_8888 &&
+           !rs8_active(&m->next.image) && !rs8_active(&m->third.image) &&
+           s->u == 1 && s->v == 1 && s->min == 2 && s->mag == 2 && s->mip == 2 &&
+           s->color == 4 && s->color1 == 2 && s->color2 <= 1 && s->alpha1 == 2 &&
+           (s->alpha == 2 || (s->alpha == 4 && s->alpha2 <= 1));
+}
+
+#ifdef RS8_VERIFY
+bool rs8_metal_tint(const RS8Material *m) { return rs8_argb_tint(m); }
+#endif
+
 static id<MTLRenderPipelineState> rs8_point_select(const RS8Material *m)
 {
+    if (rs8_point_tint && rs8_argb_tint(m)) {
+#ifdef RS8_VERIFY
+        rs8_format_mask |= 16;
+#endif
+        return rs8_point_tint;
+    }
     if (!rs8_point_argb || m->program || rs8_formats(m) != RS8_ONLY_ARGB)
         return rs8_point_pipeline;
 #ifdef RS8_VERIFY
@@ -105,7 +130,12 @@ static id<MTLRenderPipelineState> rs8_object_select(const RS8Material *m, unsign
     unsigned k, format;
     if (m->program) k = RS8_DXT;
     else if (!rs8_active(&m->image) || m->style.stage.color == 1) k = RS8_DIFFUSE_ONLY;
-    else if ((format = rs8_formats(m)) && rs8_object_alt[vs][format]) {
+    else if (rs8_object_alt[vs][RS8_ARGB_TINT] && rs8_argb_tint(m)) {
+        k = RS8_ARGB_TINT;
+#ifdef RS8_VERIFY
+        rs8_format_mask |= vs ? 32 : 64;
+#endif
+    } else if ((format = rs8_formats(m)) && rs8_object_alt[vs][format]) {
         k = format;
 #ifdef RS8_VERIFY
         rs8_format_mask |= 1u << (format - RS8_ONLY_DXT1);

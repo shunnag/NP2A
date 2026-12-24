@@ -1082,11 +1082,42 @@ int main(void)
         mesh_grid(true, false, 2, mode);
         mesh_grid(false, true, 1, mode);
     }
-    point_grid(false, false, 1);
-    point_grid(true, false, 16);
-    point_grid(true, true, 1);
+    point_grid(false, false, 1, false);
+    point_grid(true, false, 16, false);
+    point_grid(true, true, 1, false);
     extern unsigned rs8_metal_formats(void);
     assert(rs8_metal_formats() == 15);
+    extern bool rs8_metal_tint(const RS8Material *);
+    RS8Material tint = {.image={.format=RS8_8888, .levels=2},
+                        .style.stage={.color=4, .color1=2, .alpha=4, .alpha1=2,
+                                      .u=1, .v=1, .min=2, .mag=2, .mip=2}};
+    assert(rs8_metal_tint(&tint));
+#define EXCLUDE_TINT(field, value) do { RS8Material other = tint; other.field = value; \
+    assert(!rs8_metal_tint(&other)); } while (0)
+    EXCLUDE_TINT(program, 1);
+    EXCLUDE_TINT(image.format, RS8_X8888);
+    EXCLUDE_TINT(image.levels, 0);
+    EXCLUDE_TINT(next.image.format, RS8_COLOR_ONLY);
+    EXCLUDE_TINT(third.image.levels, 1);
+    EXCLUDE_TINT(style.stage.u, 3);
+    EXCLUDE_TINT(style.stage.v, 3);
+    EXCLUDE_TINT(style.stage.min, 1);
+    EXCLUDE_TINT(style.stage.mag, 1);
+    EXCLUDE_TINT(style.stage.mip, 3);
+    EXCLUDE_TINT(style.stage.color, 2);
+    EXCLUDE_TINT(style.stage.color1, 18);
+    EXCLUDE_TINT(style.stage.color2, 32);
+    EXCLUDE_TINT(style.stage.alpha, 3);
+    EXCLUDE_TINT(style.stage.alpha1, 3);
+    EXCLUDE_TINT(style.stage.alpha2, 2);
+#undef EXCLUDE_TINT
+    for (unsigned mode = 16; mode <= 21; ++mode) {
+        mesh_grid(true, false, 1, mode);
+        mesh_grid(false, true, 1, mode);
+    }
+    point_grid(true, false, 1, true);
+    point_grid(true, true, 1, true);
+    assert(rs8_metal_formats() == 127);
     rs8_metal_close();
     rs_v2_metal_close();
     rs8_metal_measure(NULL);

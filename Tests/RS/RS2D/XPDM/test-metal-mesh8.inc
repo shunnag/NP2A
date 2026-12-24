@@ -70,7 +70,18 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
         // 565 image that must force the general sampler.
         program = format == 4 ? 4 : format == 3 ? 3 : format == 2 ? 1 : 0;
         q.image.pitch[0] = 8;
-        if (format == 2) {
+        if (format >= 5) {
+            program = (format - 5) & 1;
+            q.style.stage.color2 = format >= 7;
+            q.style.stage.alpha = format >= 7 ? 2 : 4;
+            q.style.stage.alpha2 = format >= 9;
+            q.style.stage.min = q.style.stage.mag = q.style.stage.mip = 2;
+            q.image.format = RS8_8888;
+            q.image.width = 2;
+            assert(rs8_append_level(&q.image, XPDM_HEAP + 8, 4));
+            const uint32_t pixels[] = {0xff228800, 0xff448822, 0xff6622ee};
+            memcpy(ram + XPDM_HEAP, pixels, sizeof pixels);
+        } else if (format == 2) {
             q.image.format = RS8_8888;
             q.image.width = 2;
             const uint32_t pixels[] = {0xffffffff, 0xffff00ff};
@@ -124,6 +135,11 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
         if (sparse) {
             v[6] = x * 2.f;
             v[7] = (float)y;
+        } else if (format >= 7) {
+            // Minification, wrapped negative coordinates and large
+            // offsets. Derivatives still select the second level.
+            v[6] = (format >= 9 ? -8192.f : 0.f) - x * 4.f;
+            v[7] = (format >= 9 ? 4096.f : 0.f) + y * 2.f;
         }
         memcpy(input + 4092 + i * 32, v, 32);
         if (x == GRID8 || y == GRID8) continue;
@@ -238,6 +254,10 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     if (change) {
         unsigned expected = change == 1 ? 0x0000ff : change == 3 ? 0x00ff00 : 0xff0000;
         assert(wide && reference.view[0].xrgb[11] == expected);
+    } else if (format >= 5) {
+        // Both base texels have G = 136. The second mip has G = 34.
+        if (wide) assert(reference.view[0].xrgb[11] == (format >= 7 ? 0x002200 : 0x008800));
+        else assert(cpu[11] == (format >= 7 ? 0x0100 : 0x0440));
     } else if (wide) assert(reference.view[0].xrgb[11] == 0x00ff00);
     else assert(cpu[11] == 0x07e0);
     if (layers > 1) {

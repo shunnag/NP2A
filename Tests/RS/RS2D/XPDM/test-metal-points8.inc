@@ -1,7 +1,7 @@
 // The grid includes a centre on the viewport boundary, clipped Z and
 // four distinct texels. It checks both the native point path and a
 // forced retry after the application has already reused its buffer.
-static void point_grid(bool wide, bool recovery, unsigned draws)
+static void point_grid(bool wide, bool recovery, unsigned draws, bool tint)
 {
     uint8_t *input = calloc(1, MESH8_DATA);
     uint8_t *ram = calloc(1, XPDM_BYTES);
@@ -29,6 +29,16 @@ static void point_grid(bool wide, bool recovery, unsigned draws)
         q->image.pitch[0] = 8;
         memcpy(ram + XPDM_HEAP, argb, sizeof argb);
     } else memcpy(ram + XPDM_HEAP, colors, sizeof colors);
+    if (tint) {
+        assert(wide);
+        q->style.stage = (RS8Stage){.color=4, .color1=2, .alpha=4, .alpha1=2,
+                                    .u=1, .v=1, .min=2, .mag=2, .mip=2};
+        q->style.test = 1;
+        q->style.compare = 7; // alpha >= 50
+        q->style.reference = 50;
+        assert(rs8_append_level(&q->image, XPDM_HEAP + 16, 4));
+        memset(ram + XPDM_HEAP + 16, 0x42, 4);
+    }
     model->tl = (RS8Transform){.width=q->width, .height=q->height, .far_z=0x3f800000};
     for (unsigned i=0; i<4; ++i)
         model->tl.world[5*i] = model->tl.view[5*i] = model->tl.projection[5*i] = 0x3f800000;
@@ -38,7 +48,7 @@ static void point_grid(bool wide, bool recovery, unsigned draws)
         float v[] = {(float)(i % 256)/128 - 1, 1 - (float)(i / 256)/64,
                      i==9 ? -1.f : .25f, 1.f + (float)((i/7) % 4)};
         memcpy(input + 4092 + i * 20, v, 16);
-        memset(input + 4092 + i * 20 + 16, 0xff, 4);
+        memset(input + 4092 + i * 20 + 16, tint ? 0x80 : 0xff, 4);
     }
     RS8Target test, ref;
     assert(rs8_target(&test, NULL, 1, &d, q));
@@ -57,7 +67,7 @@ static void point_grid(bool wide, bool recovery, unsigned draws)
     uint64_t start = now();
     for (unsigned j=0; j<draws; ++j) assert(rs8_mesh_points(&d, &test));
     memset(input, 0xcc, MESH8_DATA);
-    memset(ram + XPDM_HEAP, 0xff, wide ? sizeof argb : sizeof colors);
+    memset(ram + XPDM_HEAP, 0xff, tint ? sizeof argb + 4 : wide ? sizeof argb : sizeof colors);
     uint64_t mid = now();
     rs8_flush();
     uint64_t end = now();

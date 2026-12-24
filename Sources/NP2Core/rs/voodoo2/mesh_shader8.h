@@ -194,6 +194,11 @@
         float4 factor = rgba(s.factor);
         float lod1 = vsLod(g.b, m.second, m.t1), lod2 = vsLod(g.c, m.third, m.t2);
         float4 t = filtered(ram, m.image, s.t, uv, vsLod(g.a, m.image, s.t));
+        if (tintARGB) {
+            float4 c = t * diffuse;
+            if (s.t.alpha == 2) c.w = t.w;
+            return saturate(c);
+        }
         float light = 1.f;
         if (s.t.color == 22 || s.t.color == 23) {
             uv1.x += t.x*m.bump[0] + t.y*m.bump[2];

@@ -13,6 +13,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     MSL8(
     using namespace metal;
     constant uint variant [[function_constant(0)]];
+    constant bool tintARGB = variant == 12;
     constant bool usePS = variant == 5;
     constant bool withDXT = variant == 1 || usePS || variant == 6 || variant == 8 || variant == 9 || variant == 11;
     constant bool baseOnly = variant == 2;
@@ -61,7 +62,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return (c.r << 11) | (c.g << 5) | c.b;
     }
     inline uint addressTexel(int p, int n, uint mode) {
-        return uint(mode == 3 ? clamp(p, 0, n - 1) : p & (n - 1));
+        return uint(!tintARGB && mode == 3 ? clamp(p, 0, n - 1) : p & (n - 1));
     }
     inline float4 texel(device const uchar *p, uint f) {
         if (f == 16)
@@ -82,7 +83,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y) {
         if (variant == 9) f = 10;
-        if (variant == 10 || (variant == 11 && f != 10))
+        if (tintARGB || variant == 10 || (variant == 11 && f != 10))
             return rgba(*(device const uint *)(p + pitch * y + 4 * x));
         if (variant == 11) f = 10;
         if (rgb565) return expand(*(device const ushort *)(p + pitch * y + 2 * x), 1);
@@ -121,6 +122,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline float4 filtered(device const uchar *ram, I &im, S &state,
                            float2 uv, float lod) {
         if (!im.levels) return float4(0);
+        if (tintARGB) {
+            if (abs(uv.x) >= 4096.f) uv.x -= floor(uv.x);
+            if (abs(uv.y) >= 4096.f) uv.y -= floor(uv.y);
+            uint level = lod > 0.f ? uint(min(lod, float(im.levels - 1)) + 0.5f) : 0u;
+            return fetchMip(ram, im, state, uv, level, true);
+        }
         if (abs(uv.x) >= 4096.0f) uv.x = state.u == 3 ? float(uv.x > 0) : uv.x - floor(uv.x);
         if (abs(uv.y) >= 4096.0f) uv.y = state.v == 3 ? float(uv.y > 0) : uv.y - floor(uv.y);
         bool linear = (lod > 0 ? state.minFilter : state.mag) == 2;
