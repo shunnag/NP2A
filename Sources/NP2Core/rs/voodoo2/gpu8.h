@@ -56,7 +56,7 @@ typedef struct {
 _Static_assert(sizeof(RS8Vertex) == 48 && sizeof(RS8Face) == 164 &&
                sizeof(RS8Material) == 508 && sizeof(RS8Region) == 32, "Metal draw layout");
 
-// CPU owns these mappings except inside rs8_metal_run. The RGB and
+// CPU owns these mappings outside GPU execution. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.
 bool rs8_metal_map(RS8Workspace *);
 bool rs8_metal_triangles(const RS8Region *);
@@ -82,6 +82,11 @@ typedef struct {
 enum { RS8_MESH_BYTES = 40 * 1024 * 1024 };
 bool rs8_metal_mesh_map(RS8MeshArena *);
 bool rs8_metal_mesh_run(const RS8MeshDraw *, unsigned, const RS8Region *);
+
+// On success the complete arena stays pinned until rs8_metal_complete.
+// A null draw list selects expanded triangles. Compute is synchronous.
+bool rs8_metal_submit(const RS8MeshDraw *, unsigned, const RS8Region *);
+bool rs8_metal_complete(void);
 
 // Optional observer, owned by the serial bus thread through reset.
 typedef struct {

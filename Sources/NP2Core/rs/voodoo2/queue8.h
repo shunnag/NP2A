@@ -142,14 +142,50 @@ static void rs8_plane(const RS8Queue *a, bool write)
     }
 }
 
-static void rs8_mesh_finish(RS8Queue *);
+static void rs8_mesh_result(RS8Queue *, bool);
+#ifdef RS8_DEFER
+static ND2 *rs8_owner;
+static bool rs8_submit_end(ND2 *);
+static void rs8_finish_frame(void);
+#endif
+
+static void rs8_triangle_result(RS8Queue *a, bool ok, const uint32_t *stats)
+{
+    const RS8Region *r = &a->region;
+    if (ok) {
+        rs8_plane(a, true);
+        rs8_stats.batches++;
+        rs8_stats.metal += r->faces;
+        for (unsigned i = 0; a->chip && i < a->region.cards; ++i) {
+            V2Card *c = a->chip + i;
+            unsigned pixels = stats[i], z = stats[i + 2], alpha = stats[i + 4];
+            c->triangles += a->region.faces;
+            c->fragments += pixels;
+            c->rejected += z;
+            v2_count(c, V2_TRI_OUT, a->region.faces);
+            v2_count_pixels(c, pixels + z + alpha, z, pixels);
+            v2_count(c, V2_ALPHA_FAIL, alpha);
+        }
+    } else {
+        rs8_replay(a, 0, r->faces);
+        rs8_stats.replays++;
+        rs8_stats.replayed += r->faces;
+    }
+}
 
 static void rs8_flush(void)
 {
     RS8Queue *a = &rs8_queue;
     if (!rs8_pending()) return;
+#ifdef RS8_DEFER
+    if (rs8_owner) {
+        rs8_finish_frame();
+        return;
+    }
+#endif
     if (a->mesh_bytes) {
-        rs8_mesh_finish(a);
+        rs8_plane(a, false);
+        rs8_mesh_result(a, rs8_metal_mesh_run(rs8_mesh_draws, a->materials, &a->region));
         *a = (RS8Queue){0};
         return;
     }
@@ -177,25 +213,8 @@ static void rs8_flush(void)
         rs8_bin(a->map.bins, r->faces, fine);
     }
     rs8_plane(a, false);
-    if (rs8_metal_run(&a->region, stats)) {
-        rs8_plane(a, true);
-        rs8_stats.batches++;
-        rs8_stats.metal += r->faces;
-        for (unsigned i = 0; a->chip && i < a->region.cards; ++i) {
-            V2Card *c = a->chip + i;
-            unsigned pixels = stats[i], z = stats[i + 2], alpha = stats[i + 4];
-            c->triangles += a->region.faces;
-            c->fragments += pixels;
-            c->rejected += z;
-            v2_count(c, V2_TRI_OUT, a->region.faces);
-            v2_count_pixels(c, pixels + z + alpha, z, pixels);
-            v2_count(c, V2_ALPHA_FAIL, alpha);
-        }
-    } else {
-        rs8_replay(a, 0, r->faces);
-        rs8_stats.replays++;
-        rs8_stats.replayed += r->faces;
-    }
+    bool ok = rs8_metal_run(&a->region, stats);
+    rs8_triangle_result(a, ok, stats);
     *a = (RS8Queue){0};
 }
 

@@ -31,18 +31,17 @@ static uint64_t rs8_clock(void)
     return rs8_measure ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
 }
 
-static bool rs8_execute(id<MTLCommandBuffer> command, uint64_t start)
+// One integrated render pass can overlap ordinary guest execution.
+// Only the serial bus owner acquires a command and releases its arenas.
+static id<MTLCommandBuffer> rs8_submitted;
+
+static bool rs8_wait(id<MTLCommandBuffer> command, uint64_t start)
 {
-    uint64_t issue = rs8_clock();
-    [command commit];
     [command waitUntilCompleted];
     bool ok = command.status == MTLCommandBufferStatusCompleted;
     if (rs8_measure) {
-        ++rs8_measure->commands;
-        rs8_measure->encoding += issue - start;
-        rs8_measure->waiting += rs8_clock() - issue;
-        // The device's interval lies inside the host wait, not after
-        // it. Timestamps may be unavailable even for a valid command.
+        rs8_measure->waiting += rs8_clock() - start;
+        // Device time overlaps guest work and may exceed host wait time.
         double begin = command.GPUStartTime, end = command.GPUEndTime;
         double elapsed = (end - begin) * 1.e9;
         if (ok && begin > 0 && elapsed > 0 && elapsed < 0x1p64) {
@@ -51,6 +50,36 @@ static bool rs8_execute(id<MTLCommandBuffer> command, uint64_t start)
         }
     }
     return ok;
+}
+
+bool rs8_metal_complete(void)
+{
+    @autoreleasepool {
+        if (!rs8_submitted) return false;
+        bool ok = rs8_wait(rs8_submitted, rs8_clock());
+        DROP(rs8_submitted);
+        return ok;
+    }
+}
+
+static bool rs8_execute(id<MTLCommandBuffer> command, uint64_t start, bool defer)
+{
+    uint64_t issue = rs8_clock();
+    [command commit];
+    if (rs8_measure) {
+        ++rs8_measure->commands;
+        rs8_measure->encoding += issue - start;
+        // Commit and blocking waits are host work. Guest execution
+        // between the two is excluded from the accumulated wait.
+        if (defer) rs8_measure->waiting += rs8_clock() - issue;
+    }
+    if (!defer) return rs8_wait(command, issue);
+#if __has_feature(objc_arc)
+    rs8_submitted = command;
+#else
+    rs8_submitted = [command retain];
+#endif
+    return true;
 }
 
 #include "mesh_metal8.h"
@@ -71,6 +100,7 @@ static void rs8_join(void)
 
 void rs8_metal_close(void)
 {
+    if (rs8_submitted) (void)rs8_metal_complete();
     rs8_join();
     rs8_special_close();
     DROP(rs8_mesh_data);
@@ -178,6 +208,7 @@ static void rs8_prepare(void)
 bool rs8_metal_map(RS8Workspace *map)
 {
     @autoreleasepool {
+        if (rs8_submitted) return false;
         if (!rs8_buffers[0]) rs8_prepare();
         if (!rs8_buffers[0]) return false;
         *map = (RS8Workspace){rs8_buffers[0].contents, rs8_buffers[1].contents,
@@ -261,7 +292,7 @@ static bool rs8_face_uniforms(const RS8Region *r, unsigned kind)
     return large * 2 >= r->faces;
 }
 
-static bool rs8_render_run(const RS8Region *r, unsigned kind)
+static bool rs8_render_run(const RS8Region *r, unsigned kind, bool defer)
 {
     if (!rs8_target_image || !rs8_render[kind] || r->cards != 1 || r->tiled) return false;
     uint64_t start = rs8_clock();
@@ -310,10 +341,10 @@ static bool rs8_render_run(const RS8Region *r, unsigned kind)
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:r->faces*3];
     }
     [encoder endEncoding];
-    return rs8_execute(command, start);
+    return rs8_execute(command, start, defer);
 }
 
-bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
+static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS], bool defer)
 {
     @autoreleasepool {
         if ((r->tiled && r->tiled != 3 && r->tiled != 4) || !rs8_buffers[0] ||
@@ -324,7 +355,7 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
         unsigned kind = rs8_variant(r);
         if (r->features & RS8_RENDER) {
             memset(counters, 0, RS8_METRICS * sizeof *counters);
-            return rs8_render_run(r, kind);
+            return rs8_render_run(r, kind, defer);
         }
         id<MTLComputePipelineState> chosen = rs8_pipelines[kind];
 #ifndef RS8_VERIFY
@@ -343,8 +374,26 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
         [encoder dispatchThreads:MTLSizeMake(r->width, r->height, 1)
             threadsPerThreadgroup:MTLSizeMake(edge, edge, 1)];
         [encoder endEncoding];
-        if (!rs8_execute(command, start)) return false;
+        if (!rs8_execute(command, start, false)) return false;
         memcpy(counters, rs8_buffers[4].contents, rs8_sizes[4]);
         return true;
     }
+}
+
+bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
+{
+    return !rs8_submitted && rs8_encode_faces(r, counters, false);
+}
+
+bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region *r)
+{
+    return !rs8_submitted && rs8_encode_mesh(draw, count, r, false);
+}
+
+bool rs8_metal_submit(const RS8MeshDraw *draw, unsigned count, const RS8Region *r)
+{
+    if (rs8_submitted || r->cards != 1 || !(r->features & RS8_RENDER)) return false;
+    if (draw) return rs8_encode_mesh(draw, count, r, true);
+    uint32_t unused[RS8_METRICS];
+    return rs8_encode_faces(r, unused, true);
 }

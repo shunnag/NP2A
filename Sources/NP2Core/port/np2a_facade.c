@@ -10,6 +10,7 @@
 #include "np2a_port.h"
 #if defined(NP2A_RS)
 #include "../rs/runtime.h"
+#include "../rs/rs_display.h"
 #include "../rs/rs_mp.h"
 #include "../rs/boost.h"
 #include "../rs/clip.h"
@@ -798,6 +799,9 @@ void np2a_run_frame(void)
 #endif
 	pccore_exec(TRUE);
 #if defined(NP2A_RS)
+	/* Complete pending scene transfers even when the host does not
+	   request scanout. Never defer a flip into a later run_frame. */
+	nd2_sync(&rs_nd2);
 	rs_frame_end();
 #endif
 #if defined(SUPPORT_IDEIO)

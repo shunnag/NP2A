@@ -541,7 +541,12 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
     bool program = q.op == RS8_VS_DRAW;
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE;
-    if (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) rs8_flush();
+    if (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) {
+#ifdef RS8_DEFER
+        if (q.op != RS8_END || !rs8_submit_end(d))
+#endif
+            rs8_flush();
+    }
     switch (q.op) {
     case RS8_PS_CASCADE:
     case RS8_PS_DRAW: {

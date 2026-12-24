@@ -215,6 +215,7 @@ bool nd2_copy_forward(ND2 *d, uint32_t addr, const uint8_t *source, unsigned byt
     // Forward MOVS into its own source repeats the preceding pattern.
     // Never turn that case into a memmove.
     if ((uintptr_t)out > (uintptr_t)source && (uintptr_t)out - (uintptr_t)source < bytes) return false;
+    nd2_sync(d); // either end can alias a pending copy
     memmove(out, source, bytes);
     touched(d, off, off + bytes);
     return true;
@@ -595,6 +596,7 @@ static unsigned dd_rectangle(ND2 *d)
 
 static unsigned command(ND2 *d, unsigned op)
 {
+    if (op == ND2_RECT || op == SELECT || op == POINTER || op == BLIT || op == GDI) nd2_sync(d);
     if (op == ND2_RECT) return dd_rectangle(d);
     if (nd2_paged(d->state.active) && (op == POINTER ||
         ((op == BLIT || op == GDI) && (d->state.active == ND2_RGB565 || d->scan_base))))
@@ -676,6 +678,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
 static void reg_write(ND2 *d, unsigned offset, uint32_t value)
 {
     ND2State *s = &d->state;
+    if (offset >= 0x08 && offset <= 0x18) nd2_sync(d);
     switch (offset) {
     case 0x08: s->width = value; break;
     case 0x0c: s->height = value; break;
@@ -703,8 +706,12 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
         break;
     case ND2_SCAN:
         if (value != d->scan_base && nd2_scan_valid(s, value)) {
+            ND2Fence *f = d->fence;
+            bool defer = f && f->image && !f->flipped && f->base == value;
+            if (defer) f->flipped = true;
+            else nd2_sync(d);
             d->scan_base = value;
-            if (d->display_event) d->display_event(d, ND2_DISPLAY_FLIP, value);
+            if (!defer && d->display_event) d->display_event(d, ND2_DISPLAY_FLIP, value);
             d->composited = false;
             d->dirty = true;
         }
@@ -719,6 +726,7 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     if (!d->pixels || (n != 1 && n != 2 && n != 4)) return UINT32_MAX;
     uint32_t off = addr - ND2_BASE, value = 0;
     if (off <= ND2_SIZE - n) {
+        nd2_sync(d);
         memcpy(&value, (uint8_t *)d->pixels + off, n);
         return value;
     }
@@ -737,6 +745,7 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
     if (!d->pixels || (n != 1 && n != 2 && n != 4)) return;
     uint32_t off = addr - ND2_BASE;
     if (off <= ND2_SIZE - n) {
+        nd2_sync(d);
         memcpy((uint8_t *)d->pixels + off, &value, n);
         touched(d, off, off + n);
         return;

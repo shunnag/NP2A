@@ -106,6 +106,22 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     return ND2_OK;
 }
 
+static void rs8_write_image(ND2 *d, CopyRequest q)
+{
+    unsigned op = q.code;
+    const uint16_t *plane = d->gpu + (op == XPDM_Z ? ND2_GPU_WORDS : 0);
+    for (unsigned y = 0; y < q.height; ++y) {
+        uint32_t *out = d->pixels + (q.base + y * q.pitch) / 4;
+        if (op == XPDM_XRGB)
+            memcpy(out, (uint32_t *)d->gpu + ND2_GPU_WORDS + y * ND2_GPU_PITCH, 4 * q.width);
+        else rs8_write_row(out, plane + y * ND2_GPU_PITCH, &q);
+    }
+}
+
+#ifdef RS8_DEFER
+static bool rs8_defer_copy(ND2 *, CopyRequest, bool image);
+#endif
+
 // Visibility changes only on a later DirectDraw Blt or page flip.
 // Include the off-screen result in snapshots.
 static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned cards)
@@ -123,22 +139,20 @@ static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned ca
     } else if (w != 1024 || h != 768 || q.base < XPDM_HEAP || op == XPDM_565) {
         return ND2_INVALID;
     }
+    bool image = op != XPDM_Z && q.width == w && q.height == h &&
+        (op == XPDM_565) == (d->state.active == ND2_RGB565) && q.pitch == w * (op == XPDM_565 ? 2u : 4u);
     d->texture_epoch = 0;
     if (d->gpu) {
         if (pair || cards != 1 || q.cards != 1 || !d->gpu_used ||
             (op == XPDM_Z && q.base < XPDM_HEAP)) return ND2_UNSUPPORTED;
-        const uint16_t *plane = d->gpu + (op == XPDM_Z ? ND2_GPU_WORDS : 0);
-        for (unsigned y = 0; y < q.height; ++y) {
-            uint32_t *out = d->pixels + (q.base + y * q.pitch) / 4;
-            if (op == XPDM_XRGB)
-                memcpy(out, (uint32_t *)d->gpu + ND2_GPU_WORDS + y * ND2_GPU_PITCH, 4 * q.width);
-            else rs8_write_row(out, plane + y * ND2_GPU_PITCH, &q);
-        }
+#ifdef RS8_DEFER
+        if (d->fence && rs8_defer_copy(d, q, image)) return ND2_OK;
+#endif
+        rs8_write_image(d, q);
     } else if (!pull_back(pair, cards, d->pixels, XPDM_BYTES, &q)) return ND2_UNSUPPORTED;
     unsigned end = q.base + q.pitch * q.height;
     if (d->written < end) d->written = end;
-    if (d->display_event && op != XPDM_Z && q.width == w && q.height == h &&
-        (op == XPDM_565) == (d->state.active == ND2_RGB565) && q.pitch == w * (op == XPDM_565 ? 2u : 4u))
+    if (d->display_event && image)
         d->display_event(d, ND2_DISPLAY_RENDER, q.base);
     return ND2_OK;
 }

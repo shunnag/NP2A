@@ -61,6 +61,7 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 
 bool rs_nd2_save(STFLAGH file)
 {
+    nd2_sync(&rs_nd2); // a deferred transfer can extend written
     Header header = {rs_nd2.state, rs_nd2.written};
     if (!rs_nd2.pixels || !nd2_valid(&header.state) || header.size > ND2_SIZE) return false;
     if (rs_nd2.gpu_used) {

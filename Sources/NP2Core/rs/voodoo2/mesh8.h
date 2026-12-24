@@ -328,10 +328,9 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
     return true;
 }
 
-static void rs8_mesh_finish(RS8Queue *a)
+static void rs8_mesh_result(RS8Queue *a, bool ok)
 {
-    rs8_plane(a, false);
-    if (rs8_metal_mesh_run(rs8_mesh_draws, a->materials, &a->region)) {
+    if (ok) {
         rs8_plane(a, true);
         ++rs8_stats.batches;
         rs8_stats.metal += a->region.faces + a->mesh_primitives;

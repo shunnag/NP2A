@@ -34,6 +34,13 @@ typedef struct {
     uint16_t hot_x, hot_y, width, height, pitch, format;
 } ND2Pointer;
 
+// Only the bus owner sets this fence. A page may become the logical
+// front before its pixels can be consumed by the CPU or a host scan.
+typedef struct {
+    uint32_t base;
+    bool image, flipped;
+} ND2Fence;
+
 // Optional, synchronous extensions of the command register. The portable
 // device keeps returning unsupported until the host binds a handler.
 enum { ND2_OK = 1, ND2_INVALID, ND2_UNSUPPORTED };
@@ -46,6 +53,7 @@ typedef struct ND2 {
     // plane aliases the guest-visible heap or a PCI aperture.
     uint16_t *gpu; // RGB565, Z16 and X8R8G8B8 planes in that order
     void (*gpu_finish)(void);
+    ND2Fence *fence;
     bool gpu_used;
     void (*display_event)(struct ND2 *, unsigned kind, uint32_t source);
     unsigned (*extension)(struct ND2 *, uint32_t op);
@@ -67,6 +75,11 @@ typedef struct ND2 {
     unsigned changed_start, changed_end;
     bool pointer, composited;
 } ND2;
+
+static inline void nd2_sync(ND2 *d)
+{
+    if (d->fence) d->gpu_finish();
+}
 
 bool nd2_create(ND2 *, uint8_t *(*page)(void *, uint32_t, bool), void *context);
 void nd2_destroy(ND2 *);

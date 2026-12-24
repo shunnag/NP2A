@@ -285,7 +285,15 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     memset(ram + XPDM_HEAP, 0, 40);
     memset(&next, 0, sizeof next);
     memset(&third, 0, sizeof third);
-    rs8_flush();
+    if (mixed && !program) {
+        d.gpu_finish = rs8_flush;
+        d.state.active = wide ? ND2_XRGB : ND2_RGB565;
+        late_error = recovery;
+        assert(rs8_submit_end(&d) && d.fence);
+        nd2_sync(&d);
+        assert(!d.fence);
+        late_error = false;
+    } else rs8_flush();
     uint64_t end = now();
     mesh_error = false;
     assert(rs8_stats.refused == before.refused);

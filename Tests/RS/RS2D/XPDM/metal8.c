@@ -8,6 +8,7 @@
 #include <time.h>
 #include "voodoo2/raster.h"
 #include "voodoo2/metal.h"
+#define RS8_DEFER
 #include "voodoo2/transfer.h"
 #include "voodoo2/gpu8.h"
 
@@ -946,9 +947,27 @@ static void geometry(unsigned cards, unsigned extra, bool replay, bool blocks)
     geometry_test(cards, extra, replay, blocks, MIXED);
 }
 
+static struct { uint64_t submit, copy; } rs8_time;
+static bool late_error;
+static bool checked_complete(void)
+{
+    assert(rs8_metal_complete());
+    if (late_error) {
+        RS8Workspace w;
+        assert(rs8_metal_map(&w));
+        memset(w.plane, 0x9a, 2 * RS8_PIXELS * sizeof(uint32_t));
+    }
+    return !late_error;
+}
+#define rs8_metal_complete checked_complete
+#define rs_boost_time now
+#include "voodoo2/frame8.h"
+#undef rs_boost_time
+#undef rs8_metal_complete
 #include "test-metal-ps8.inc"
 #include "test-metal-mesh8.inc"
 #include "test-metal-points8.inc"
+#include "test-metal-frame8.inc"
 
 int main(void)
 {
@@ -1026,6 +1045,9 @@ int main(void)
     pixel_programs(1, false, true, true, true);
     pixel_programs(1, true, true, true, true);
     pixel_programs(2, false, false, false, true);
+    for (unsigned i = 0; i < 10; ++i)
+        for (unsigned wide = 0; wide < 2; ++wide) frame_test(wide, i);
+    puts("RS-GPU delayed pass: visibility, replay and dependency fences exact");
     mesh_test(false, false, 1);
     mesh_test(true, false, 32);
     mesh_test(true, true, 1);

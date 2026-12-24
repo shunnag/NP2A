@@ -22,18 +22,21 @@ uint8_t rs_v2_pages[256];
 static V2Card *v2_chip;
 static bool rs_gpu_active;
 #define RS8_METAL
+#define RS8_DEFER
 static void rs8_flush(void);
 #include "voodoo2/bump.h"
 #include "voodoo2/transfer.h"
 #include "voodoo2/draw8.h"
 #include "voodoo2/timing8.h"
+#include "voodoo2/frame8.h"
 
 unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
 {
     unsigned count = d->gpu ? 1 : rs_v2_count;
     if (!count || (op != RS8_COMMAND && !xpdm_copy_op(op) && !xpdm_target_op(op))) return ND2_UNSUPPORTED;
+    if (!xpdm_copy_op(op)) nd2_sync(d);
     uint64_t start = d->display_event ? rs_boost_time() : 0;
-    if (op != RS8_COMMAND || v2_submitted) v2_finish();
+    if ((op != RS8_COMMAND && !d->fence) || v2_submitted) v2_finish();
     if (op == RS8_COMMAND) {
         rs8_track(d);
         unsigned result = rs8_issue(d, v2_chip, count);
@@ -41,8 +44,15 @@ unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
         if (d->display_event) rs8_time.submit += rs_boost_time() - start;
         return result;
     }
+    // A third or incompatible copy can force a pending pair to finish
+    // inside v2_readback. Exclude that separately timed nested work.
+    uint64_t accounted = rs8_time.submit + rs8_time.copy;
     unsigned result = v2_readback(d, op, v2_chip, count);
-    if (d->display_event) rs8_time.copy += rs_boost_time() - start;
+    if (d->display_event) {
+        uint64_t elapsed = rs_boost_time() - start;
+        uint64_t nested = rs8_time.submit + rs8_time.copy - accounted;
+        if (elapsed >= nested) rs8_time.copy += elapsed - nested;
+    }
     return result;
 }
 

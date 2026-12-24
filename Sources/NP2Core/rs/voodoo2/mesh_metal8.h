@@ -142,7 +142,7 @@ bool rs8_metal_mesh_map(RS8MeshArena *a)
 static unsigned rs8_variant(const RS8Region *);
 static unsigned rs8_material_pipeline(const RS8Material *, unsigned);
 
-bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region *r)
+static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Region *r, bool defer)
 {
     @autoreleasepool {
         if (!count || count > RS8_MATERIALS || !rs8_mesh_pipeline ||
@@ -218,6 +218,6 @@ bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region
                          indexBuffer:rs8_mesh_data indexBufferOffset:d->indices];
         }
         [e endEncoding];
-        return rs8_execute(command, start);
+        return rs8_execute(command, start, defer);
     }
 }
