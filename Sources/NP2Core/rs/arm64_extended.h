@@ -139,17 +139,19 @@ static void ext_store(FPStack *f, unsigned dst, unsigned src, unsigned width)
             "mov w16,#0x7fd\n");
     }
     RS87_EMIT(
-        "cbnz x11,1f\n"
-        "mov x15,#0\n"
-        "mov w13,#0\n"
-        "1: cbz x14,2f\n"
-        "orr w9,w9,#16\n"
+        "cmp x11,#0\n"
+        "csel x15,x15,xzr,ne\n"
+        "csel w13,w13,wzr,ne\n"
+        // A narrowing store adds inexact to the last operation's
+        // working flags in w9. Leave cumulative arithmetic flags alone.
+        "cmp x14,#0\n"
+        "orr w17,w9,#16\n"
+        "csel w9,w17,w9,ne\n"
         "and x17,x11,#1\n"
-        "orr x14,x14,x17\n"
+        "cmp x17,#1\n"
         "mov x17,#0x8000000000000000\n"
-        "cmp x14,x17\n"
-        "cinc x11,x11,hi\n"
-        "2: add x11,x11,x15\n"
+        "sbcs xzr,x14,x17\n"
+        "adc x11,x11,x15\n"
         "orr x11,x11,x12\n"
         "cmp w13,w16\n");
     fp_guard(f, put(e, 0x54000000 | CS));
@@ -184,7 +186,6 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
     put(e, 0x0e143c00 | (u << 5) | 12); // UMOV W12,Vu.S[2]
     put(e, 0x9e660000 | (v << 5) | 13);
     put(e, 0x0e143c00 | (v << 5) | 14);
-    imm(e, 9, 0);
     if (group == 1) {
         RS87_EMIT(
             "eor w20,w12,w14\n"
@@ -247,14 +248,15 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
             "cmp x17,#1\n"
             "adcs x15,x15,xzr\n"
             "adcs x11,x11,x16\n"
-            // Shift right only for a carry from an addition.
-            "ccmp x17,#0,#0,cs\n"
-            "extr x16,x11,x15,#1\n"
-            "lsr x17,x11,#1\n"
-            "orr x17,x17,#0x8000000000000000\n"
-            "csel x11,x17,x11,eq\n"
-            "csel x15,x16,x15,eq\n"
-            "cinc w12,w12,eq\n"
+            // Normalize from a uniform 128-bit window. As |A|>=|B|,
+            // subtraction always produces a carry. Add that carry to
+            // its sign mask (-1 for a subtraction, 0 for an addition)
+            // to isolate bit 128 without a conditional select. The
+            // alignment shift was <=63: bit zero of the sum is exact 0.
+            "adc x16,x17,xzr\n"
+            "extr x15,x11,x15,#1\n"
+            "extr x11,x16,x11,#1\n"
+            "add w12,w12,#1\n"
             "cbz x11,5f\n"
             "clz x17,x11\n"
             // Shift by 1 then 63 - clz, allowing a full 64-bit shift.
@@ -269,15 +271,35 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
             // At a power of two the lower neighbour is only half
             // an ulp away. Only gaps of 66 or more are always sticky.
             "4: cmp w14,#66\n"
-            "b.lo 6f\n"
-            "mov x15,#1\n"
+            "b.hs 6f\n"
+            // Keep all 64 tail bits at gap 64. At gap 65 merge the
+            // lost low bit into sticky. A subtract below a power of
+            // two needs one more left shift before rounding.
+            "and x17,x13,#1\n"
+            "orr x17,x17,x13,lsr #1\n"
+            "cmp w14,#64\n"
+            "csel x15,x13,x17,eq\n"
+            "tbz w21,#15,7f\n"
+            "neg x15,x15\n"
+            "sub x11,x11,#1\n"
+            "tbnz x11,#63,7f\n"
+            "extr x11,x11,x15,#63\n"
+            "lsl x15,x15,#1\n"
+            "sub w12,w12,#1\n"
             "b 7f\n"
-            "5: cbnz x15,6f\n" // cancellation requiring >63 shifts
-            "mov w12,#0\n"
+            // Cancellation can leave the entire magnitude in the
+            // lower word. This path has no discarded bits either.
+            "5: cbz x15,0f\n"
+            "clz x14,x15\n"
+            "lsl x11,x15,x14\n"
+            "mov x15,#0\n"
+            "sub w12,w12,#64\n"
+            "sub w12,w12,w14\n"
+            "b 7f\n"
+            "0: mov w12,#0\n"
             "mov w20,#0\n" // exact cancellation is +0
             "b 7f\n"
-            "6: mov x11,#-1\n"
-            "mov w12,#-1\n" // out of range, retry in reference
+            "6: mov x15,#1\n"
             "7:\n");
     }
     // Reject an out-of-range normalized exponent before rounding.
@@ -289,18 +311,20 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
         "ccmp w16,w17,#0,ne\n");
     fp_guard(f, put(e, 0x54000000 | CS));
     RS87_EMIT(
-        "cbz x15,1f\n"
+        "cmp x15,#0\n"
         "mov w9,#16\n"
-        "orr w10,w10,#16\n"
+        "csel w9,w9,wzr,ne\n"
+        "orr w10,w10,w9\n"
+        // Round to nearest even. Borrow one at half for an even
+        // retained word. A carry out of its increment renormalizes.
         "and x16,x11,#1\n"
-        "orr x15,x15,x16\n"
         "mov x17,#0x8000000000000000\n"
-        "cmp x15,x17\n"
-        "cinc x11,x11,hi\n"
-        "cbnz x11,1f\n"
-        "mov x11,x17\n"
-        "add w12,w12,#1\n"
-        "1: and w20,w20,#0x8000\n"
+        "cmp x16,#1\n"
+        "sbcs xzr,x15,x17\n"
+        "adcs x11,x11,xzr\n"
+        "csel x11,x17,x11,cs\n"
+        "cinc w12,w12,cs\n"
+        "and w20,w20,#0x8000\n"
         "orr w12,w12,w20\n");
     put(e, 0x9e670000 | (11 << 5) | dst); // FMOV Dd,X11
     put(e, 0x4e181c00 | (12 << 5) | dst); // INS Vd.D[1],X12

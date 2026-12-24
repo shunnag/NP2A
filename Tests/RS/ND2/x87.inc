@@ -79,7 +79,7 @@ static int extended_orders(void)
     const unsigned previous = softfloat_exceptionFlags;
     const uint8_t kinds[] = {0xc1, 0xc9, 0xe1, 0xe9};
     const uint64_t one = UINT64_C(1) << 63;
-    unsigned id = 0, guarded = 0;
+    unsigned id = 0;
     uint64_t word = UINT64_C(0x9821005af20ab43d);
     FPU_CTRLWORD = 0x037f;
     rs_x87_select();
@@ -99,6 +99,14 @@ static int extended_orders(void)
             case 3: gap = 1; c |= 1; break;
             case 4: gap = 63; a = UINT64_MAX; break;
             case 5: a = one; break;
+            case 6: case 7: {
+                gap = 64 + ((i >> 12) & 1);
+                static const uint64_t small[] = {0, 1, (UINT64_C(1) << 62) - 1, UINT64_C(1) << 62,
+                                                 (UINT64_C(1) << 62) + 1, UINT64_MAX - 1, UINT64_MAX};
+                if (i & 8) a = one | small[(i >> 4) % 7];
+                if (i & 16) c = one | small[(i >> 7) % 7];
+                break;
+            }
             }
             sw_extFloat80_t u = np2a_f80_words(a, hi | ((i & 1) << 15));
             sw_extFloat80_t v = np2a_f80_words(c, (hi - gap) | ((i & 2) << 14));
@@ -120,12 +128,7 @@ static int extended_orders(void)
             FPU_STAT.reg[next].d = v;
             RSChain x = {.issue=&b, .pc=0x418201, .code=code, .ram=cpu_rs_user_map()};
             x.frame.budget = 400;
-            if (!stack_run(&x, &b)) {
-                XCHECK(k != 1 && (gap == 64 || gap == 65 ||
-                       (gap == 1 && a == one && c == UINT64_MAX)));
-                ++guarded;
-                b.plan.native(&x);
-            }
+            XCHECK(stack_run(&x, &b));
             sw_extFloat80_t out = FPU_STAT.reg[top].d;
             XCHECK(out.signExp == want.signExp && out.signif == want.signif);
             XCHECK(FPU_STAT.reg[next].d.signExp == v.signExp && FPU_STAT.reg[next].d.signif == v.signif);
@@ -138,7 +141,7 @@ static int extended_orders(void)
     FPU_REGS = regs;
     softfloat_exceptionFlags = previous;
     rs_x87_select();
-    printf("RS x87: %u full-precision operations match SoftFloat (%u guarded)\n", id, guarded);
+    printf("RS x87: %u full-precision operations match SoftFloat without restarts\n", id);
     return 1;
 }
 
@@ -160,7 +163,15 @@ static int extended_edges(void)
         {0xc1, 0x3fff,0x3ffe,0x4000, a-1,one+1,one, true,true},
         {0xc1, 0x7ffd,0x7ffc,0x7ffe, a-1,one+1,one, true,true},
         {0xc1, 0x8001,0x8001,0x8002, one,one,one, false,true},
-        {0xe1, 0x3fff,0x3fbe,0x3ffe, one,a,UINT64_MAX, true,false},
+        {0xe1, 0x3fff,0x3fbe,0x3ffe, one,a,UINT64_MAX, true,true},
+        {0xe1, 0x3fff,0x3fbe,0x3fff, one,one,one, true,true},
+        {0xe1, 0x3fff,0x3fbe,0x3ffe, one,one+1,UINT64_MAX, true,true},
+        {0xe1, 0x3fff,0x3fbf,0x3ffe, one,one,UINT64_MAX, false,true},
+        {0xe1, 0x3fff,0x3fbf,0x3ffe, one,a,UINT64_MAX-1, true,true},
+        {0xc1, 0x3fff,0x3fbf,0x3fff, one+1,one,one+2, true,true},
+        {0xe1, 0x3fff,0x3ffe,0x3fbf, one,UINT64_MAX,one, false,true},
+        // The exponent is checked before the final rounding step.
+        {0xc9, 0x7ffe,0x3fff,0x7ffe, one,one,one, false,false},
         {0xe1, 0x3fff,0x3fbd,0x3fff, one,UINT64_MAX,one, true,true},
         {0xe1, 0x7ffd,0x0001,0x7ffd, one,one,one, true,true},
         {0xe1, 0x3fff,0x3fff,0, a,a,0, false,true},
@@ -204,6 +215,62 @@ static int extended_edges(void)
     FPU_REGS = regs;
     softfloat_exceptionFlags = previous;
     rs_x87_select();
+    return 1;
+}
+
+// FST after an exact register exchange. Select the retained word and
+// its tail independently, including a carry out of the significand.
+static int extended_narrow(uint32_t linear, unsigned physical)
+{
+    extern const void * MEMCALL cpu_rs_user_map(void);
+    const FPU_STAT_S saved = FPU_STAT;
+    const __typeof__(FPU_REGS) regs = FPU_REGS;
+    unsigned previous = softfloat_exceptionFlags, id = 0;
+    FPU_CTRLWORD = 0x037f;
+    rs_x87_select();
+    for (unsigned wide = 0; wide < 2; ++wide) {
+        const uint8_t code[] = {0xd9,0xc9,0xd9,0xc9,wide ? 0xdd : 0xd9,0x17};
+        RSBlock b = {0};
+        rs_decode_block(&b, code, sizeof code, RS_OP32 | RS_AS32);
+        XCHECK(rs_x87_compile(&b) && b.plan.stack.run);
+        unsigned w = wide ? 8 : 4, lost = wide ? 11 : 40;
+        uint64_t one = UINT64_C(1) << (63 - lost), half = UINT64_C(1) << (lost - 1);
+        const uint64_t tails[] = {0, 1, half - 1, half, half + 1, 2 * half - 1};
+        uint8_t *dst = mem + physical + 16;
+        for (unsigned i = 0; i < 32; ++i)
+        for (unsigned j = 0; j < 6; ++j, ++id) {
+            unsigned top = i & 7, sign = (i >> 3) & 1;
+            uint64_t hi = i & 4 ? 2 * one - 1 : one + (i & 3);
+            uint64_t tail = tails[j], sig = (hi << lost) | tail;
+            uint64_t result = ((wide ? 1022u : 126u) * one) + hi;
+            result += tail > half || (tail == half && (hi & 1));
+            unsigned exp = 0x3fff;
+            if (i & 16) sig = tail = result = exp = 0;
+            result |= (uint64_t)sign << (8 * w - 1);
+            FPU_STAT_TOP = top;
+            FPU_STATUSWORD = 0;
+            FPU_STAT.tag[top] = FPU_STAT.tag[(top + 1) & 7] = TAG_Valid;
+            FPU_STAT.reg[top].d = np2a_f80_words(sig, exp | (sign << 15));
+            FPU_STAT.reg[(top + 1) & 7].d = np2a_f80_from_f32(0x3f800000);
+            softfloat_exceptionFlags = softfloat_flag_invalid;
+            RSChain x = {.pc = 0x418201, .code = code, .issue = &b, .ram = cpu_rs_user_map()};
+            x.frame.budget = 400;
+            x.frame.r[RS_DI] = linear + 16;
+            memset(dst, 0xa5, 9);
+            XCHECK(stack_run(&x, &b));
+            XCHECK(!memcmp(dst, &result, w) && dst[w] == 0xa5);
+            // NP2kai's SF_ESC stores leave the arithmetic status alone.
+            // The conversion can still add inexact to SoftFloat's flags.
+            XCHECK(FPU_STAT_TOP == top && !(FPU_STATUSWORD & FP_PE_FLAG));
+            XCHECK(softfloat_exceptionFlags == (softfloat_flag_invalid |
+                                                 (tail ? softfloat_flag_inexact : 0)));
+        }
+    }
+    FPU_STAT = saved;
+    FPU_REGS = regs;
+    rs_x87_select();
+    softfloat_exceptionFlags = previous;
+    printf("RS x87: %u signed f32 and f64 stores, ties and exponent carries OK\n", id);
     return 1;
 }
 
@@ -291,6 +358,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         laddr2paddr(linear + j*8192, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
         laddr2paddr(linear + j*8192, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
     }
+    XCHECK(extended_narrow(linear, physical));
     enum { dots = sizeof patterns / sizeof patterns[0] - 4 };
     for (unsigned kind = 0; kind < sizeof patterns / sizeof patterns[0]; ++kind)
     for (unsigned mode = 0; mode < 3; ++mode) {
