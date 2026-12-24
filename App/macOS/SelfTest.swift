@@ -49,6 +49,9 @@ enum SelfTest {
           --presentation-window
                             show guest playback in a nonactivating Metal panel
                             (requires --playback-only, hidden by default)
+          --presentation-start N
+                            show the panel after N frames, before the first
+                            timed flip (requires --presentation-window)
           --fast-until N    simulate the first input after N fast frames
                             (playback only, before any scripted keys)
           --floppy PATH     insert a floppy image (read-only) into drive 1
@@ -112,6 +115,7 @@ enum SelfTest {
         var frames = 400
         var playbackOnly = false
         var presentationWindow = false
+        var presentationStart: UInt64?
         var fastUntil: UInt64?
         var floppy: URL?
         var floppyFrame: UInt64?
@@ -251,6 +255,11 @@ enum SelfTest {
                 options.core = kind
             case "--presentation-window":
                 options.presentationWindow = true
+            case "--presentation-start":
+                guard let n = UInt64(try value(arg)), n > 0 else {
+                    throw ParseError.message("--presentation-start needs a positive frame number")
+                }
+                options.presentationStart = n
             case "--playback-only":
                 options.playbackOnly = true
             case "--switch":
@@ -277,6 +286,9 @@ enum SelfTest {
         }
         if options.rsProcessors != nil && options.core != .pc9821 {
             throw ParseError.message("--rs-cpus requires pc9821")
+        }
+        if let start = options.presentationStart, !options.presentationWindow || start >= UInt64(options.frames) {
+            throw ParseError.message("--presentation-start requires --presentation-window and a frame before the end")
         }
         if options.presentationWindow && (!options.playbackOnly || options.coreBench) {
             throw ParseError.message("--presentation-window requires --playback-only")
@@ -459,6 +471,7 @@ enum SelfTest {
         }
 
         private func draw() {
+            guard view == nil else { return }
             renderer.draw(to: layer)
         }
     }
@@ -688,6 +701,7 @@ enum SelfTest {
             stops.formUnion(script.steps.lazy.map(\.frame).filter { $0 < frames })
         }
         if let frame = options.fastUntil { stops.insert(frame) }
+        if let frame = options.presentationStart { stops.insert(frame) }
         if let frame = options.floppyFrame { stops.insert(frame) }
         stops.formUnion(options.shotFrames)
         if options.shotEvery > 0 {
@@ -777,7 +791,7 @@ enum SelfTest {
         let statusTask = Task { @MainActor in
             await statusSampler.run(session: session, keyboard: keyboard)
         }
-        if options.presentationWindow {
+        if options.presentationWindow && options.presentationStart == nil {
             if driver?.show() != true { failures.append("Cannot open the Metal presentation window") }
         } else {
             driver?.start()
@@ -803,6 +817,10 @@ enum SelfTest {
                 break
             }
             let pausedAt = ContinuousClock.now
+            if stop == options.presentationStart {
+                driver?.stop()
+                if driver?.show() != true { failures.append("Cannot open the Metal presentation window") }
+            }
             if stop == options.fastUntil {
                 if session.speedMode != .untilInput { failures.append("fast forward stopped early") }
                 session.resumeOnInput()
@@ -1000,6 +1018,7 @@ enum SelfTest {
             ]
             if let driver, let presentation {
                 rendererReport["presentationWindow"] = driver.usedWindow
+                if let start = options.presentationStart { rendererReport["presentationStart"] = start }
                 rendererReport["presentation"] = driver.usedWindow
                     ? "MTKView in a nonactivating panel"
                     : "CAMetalLayer in no window, one draw request per display refresh"

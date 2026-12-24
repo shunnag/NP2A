@@ -395,6 +395,8 @@ def playback(args, binary, path, profile=None):
            "--hdd", disk, "--frames", str(args.frames)]
     if args.presentation_window:
         cmd.append("--presentation-window")
+        if args.presentation_start is not None:
+            cmd += ["--presentation-start", str(args.presentation_start)]
     if not args.defaults:
         (base / "np2a.ini").write_text(test_settings(args, legacy))
         cmd += ["--base-dir", base]
@@ -500,6 +502,7 @@ def playback(args, binary, path, profile=None):
         print(f"Guest mouse events sent: {pointer['sent']}")
     if args.presentation_window:
         require(r["renderer"].get("presentationWindow"), "No Metal presentation window")
+        require(r["renderer"].get("presentationStart") == args.presentation_start, "Unexpected presentation start")
         print("Presentation window:", r["renderer"]["refreshSource"], r["renderer"]["drawableSize"])
     if args.flips:
         require(r.get("pageFlipsPublished", 0) > 0, "No RS-GPU page flips published to the Mac frame store")
@@ -633,6 +636,8 @@ def options(argv=None, *, training=False):
     p.add_argument("--shot-at", action="append", metavar="FRAME=FILE.png",
                    help="also save this earlier guest screen privately (repeatable, with --final-png)")
     p.add_argument("--flips", action="store_true", help="publish RS-GPU page flips inside each GDC interval")
+    p.add_argument("--presentation-start", type=int, metavar="FRAME",
+                   help="delay showing the panel until FRAME, before the first timed RS-GPU flip")
     p.add_argument("--presentation-window", action="store_true",
                    help="show the Windows guest on this Mac in a nonactivating MTKView panel for display timing")
     p.add_argument("--gpu-log", type=Path, help="save only host timing events for Scripts/report-rs-gpu")
@@ -725,6 +730,8 @@ def options(argv=None, *, training=False):
     if args.rsdx8_sw and args.rsdx8_mode not in ("buffer", "bump", "triple", "wide", "color",
                                                 "xrgb", "vs", "ps", "vsvb", "psvb", "cube"):
         p.error("--rsdx8-sw requires a scene with software vertex support")
+    if args.presentation_start is not None and not (args.presentation_window and 0 < args.presentation_start < args.frames):
+        p.error("--presentation-start requires --presentation-window and a positive frame before the end")
     if args.presentation_window and not (args.flips and args.gpu_log):
         p.error("--presentation-window requires --flips and --gpu-log")
     if args.flips and (args.display != "rs-gpu" or args.compare_app):

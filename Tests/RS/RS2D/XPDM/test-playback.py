@@ -2,6 +2,7 @@
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 import os
 from pathlib import Path
+import re
 import runpy
 from stat import S_IMODE
 import subprocess
@@ -11,6 +12,13 @@ from tempfile import TemporaryDirectory
 root = Path(__file__).resolve().parents[4]
 app = runpy.run_path(str(root / "Scripts/test-rs-app-win2000"))
 save = app["save_timing"]
+# Catch schema drift before spending a full guest run. No application
+# log is exported unless each field is known to the report reader.
+timing = (root / "Sources/NP2Core/rs/voodoo2/timing8.h").read_text()
+record = timing.split('"RS-GPU frame=', 1)[1].split("++t->frame", 1)[0]
+emitted = {"frame", *re.findall(r" ([a-z_]+)=%", record)}
+fields = runpy.run_path(str(root / "Scripts/report-rs-gpu"))["FRAME_FIELDS"]
+assert emitted == fields, emitted ^ fields
 layout = app["dx8_layout"]
 assert layout(0) == layout(2) == (1024, 768, 18)
 assert layout(1) == (800, 600, 12)
@@ -77,6 +85,14 @@ with TemporaryDirectory() as folder:
     log.write_bytes(timed + mode)
     assert save(log, with_board) == 2
     assert with_board.read_bytes() == timed + mode and S_IMODE(with_board.stat().st_mode) == 0o600
+    window_log = log.with_suffix(".window.log")
+    visible = b"".join(event(i)[:-1] + f" thread_ns={i*8000000}\n".encode()
+                       + f"RS-Metal queue={i} ns={i*10000000} window=1\n".encode()
+                       + f"RS-Metal presented={i} ns={i*10000000+1000}\n".encode()
+                       + f"RS-Metal complete={i} ns={i*10000000+10}\n".encode() for i in (1, 2))
+    log.write_bytes(visible + mode)
+    assert save(log, window_log) == 2
+    assert window_log.read_bytes() == visible + mode
     log.write_bytes(b"guest path\xff\n" + frames + b"RS-GPU adapter private-name\n" + mode)
     assert save(log, target) == 2
     assert target.read_bytes() == frames + mode
@@ -97,7 +113,12 @@ with TemporaryDirectory() as folder:
                  "--gpu-log", str(log.with_suffix(".screen.log"))]
     assert not app["options"](base_args).presentation_window
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
+    delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
+    assert delayed.presentation_start == 75
     for extra, key in [
+        (["--presentation-start", "1"], b"requires --presentation-window"),
+        (["--presentation-window", "--presentation-start", "0"], b"a positive frame"),
+        (["--presentation-window", "--presentation-start", "12000", "--frames", "12000"], b"a positive frame"),
         (["--presentation-window"], b"requires --flips and --gpu-log"),
         (["--presentation-window", "--flips"], b"requires --flips and --gpu-log"),
         ([], b"requires --display rs-gpu"),
