@@ -1007,6 +1007,70 @@ static RSBlock *cache_leaf(uint32_t tag, const uint8_t *bytes, unsigned count)
     return b->plan.native ? b : NULL;
 }
 
+// Two stack reads fit. A third one is beyond the page and might
+// never execute. Only failed entry probes can retire the eager plan.
+static int cache_frame(uint32_t linear, unsigned physical)
+{
+    unsigned id = 98400;
+    static const uint8_t bytes[] = {
+        0x8b,0x45,0xfc, 0x8b,0x55,0, 0x85,0xc9, 0x75,5, // MOV, MOV, TEST, JNZ
+        0x8b,0x5d,4, 0xeb,0                            // MOV EBX,[EBP+4], JMP next
+    };
+    uint8_t *code = mem + physical + 1536;
+    memcpy(code, bytes, sizeof bytes);
+    RSBlock *h = cache_leaf(linear + 1536, code, 10);
+    XCHECK(h && cache_leaf(linear + 1546, code + 10, 5));
+    rs_region_build(h);
+    XCHECK(h->plan.visits == RS_LINKED && rs_region_cached(h));
+    const RSRegion *g = &rs_region_cached(h)->graph;
+    XCHECK(g->base == RS_BP && g->minimum == h->plan.minimum);
+    uint32_t values[] = {0x13579,0x2468a};
+    memcpy(mem + physical + 4088, values, sizeof values);
+    unsigned page = linear >> 12;
+    RSUserPage *map = calloc(page + 2, sizeof(*map));
+    XCHECK(map);
+    map[page].read = (uintptr_t)(mem + physical) - linear;
+    for (unsigned i = 0; i < RS_SLOT_RETRY + 3; ++i, ++id) {
+        RSChain x = {.ram=map};
+        RSFlags flags = {0};
+        uint32_t pc = h->tag, prev = 0;
+        x.frame.r[RS_BP] = linear + (i == 2 ? 64 : 4092);
+        x.frame.r[RS_CX] = 1;
+        int budget = i == 1 ? h->plan.minimum - 1 : 100;
+        x.frame.budget = budget;
+        const RSOp *op = rs_region_run(h, &x, code, &pc, &prev, &flags);
+        if (i == 2) {
+            XCHECK(op && !h->plan.slot_misses && pc == h->tag + sizeof bytes);
+        } else {
+            XCHECK(!op && pc == h->tag && !prev && x.frame.budget == budget);
+            XCHECK(h->plan.slot_misses == (i < 2 ? 1 : i - 2));
+        }
+    }
+    XCHECK(h->plan.visits == RS_HOT);
+    rs_region_build(h);
+    XCHECK(h->plan.visits == RS_LINKED && rs_region_cached(h));
+    XCHECK(rs_region_cached(h)->graph.base == RS_NONE);
+    for (unsigned i = 0; i < 2048; ++i, ++id) {
+        RSChain x = {.ram=map};
+        RSFlags flags = {0};
+        uint32_t pc = h->tag, prev = 0;
+        x.frame.r[RS_BP] = linear + 4092;
+        x.frame.r[RS_CX] = i & 1;
+        x.frame.r[RS_BX] = 0x55;
+        x.frame.budget = (i & 4) ? 100 : h->plan.minimum - 1;
+        map[page].read = i & 2 ? (uintptr_t)(mem + physical) - linear : 0;
+        const RSOp *op = rs_region_run(h, &x, code, &pc, &prev, &flags);
+        if ((i & 6) == 6) {
+            XCHECK(op && prev == h->tag + 8 && pc == h->tag + ((i & 1) ? 15 : 10));
+            XCHECK(x.frame.r[RS_AX] == values[0] && x.frame.r[RS_DX] == values[1]);
+        } else XCHECK(!op && pc == h->tag && !prev && !x.frame.r[RS_AX] && !x.frame.r[RS_DX]);
+        XCHECK(x.frame.r[RS_BX] == 0x55 && h->plan.visits == RS_LINKED);
+    }
+    free(map);
+    puts("RS regions: 2048 cross-page frame, timer, branch and revoked read cases OK");
+    return 1;
+}
+
 static int cache_sets(uint32_t linear, unsigned physical)
 {
     unsigned id = 98000;
@@ -1060,6 +1124,7 @@ static int cache_sets(uint32_t linear, unsigned physical)
         XCHECK(!h->plan.visits && pc == h->tag && !prev && x.frame.budget == 100);
         if (i) p[5] ^= 1;
     }
+    XCHECK(cache_frame(linear, physical));
     rs_clear_regions();
     CPU_STAT_SREG(RS_CS) = old_cs;
     puts("RS regions: four colliding roots, recency, eviction and mutable bytes OK");

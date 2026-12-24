@@ -739,7 +739,10 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     mov(e, lhs, zr);
     mov(e, rhs, zr);
     SideExit entry = {0};
-    graph_slots(e, g, ops, writes, &entry);
+    g->minimum = nodes[0].reserve;
+    if (g->path == RS_USER && blocks[0]->plan.slot_misses >= RS_SLOT_RETRY)
+        g->base = RS_NONE; // local windows and per-access checks still apply
+    else graph_slots(e, g, ops, writes, &entry);
     graph_flow(g, nodes, blocks, n);
     unsigned top[RS_REGION_NODES] = {0};
     unsigned assigned = 1;

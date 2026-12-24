@@ -168,7 +168,20 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
     if (g->vectors && !rs_chain_xmm(x, g->floating)) return NULL;
     x->overflow = flags->ov;
     e->run(x);
-    if (!x->last) return NULL;
+    if (!x->last) {
+        // A frame can straddle two readable pages for an entire call.
+        // An eager test of the whole frame then rejects every iteration,
+        // even when the executed path uses only a few slots. Ask the
+        // serial compiler for one replacement without that assumption.
+        // Keep the ordinary leaf until the next publication. A timeout
+        // and a guard inside the first node do not count as a failed probe.
+        if (g->path == RS_USER && g->base < 8 && !x->visits &&
+            x->frame.budget >= g->minimum && b->plan.slot_misses < RS_SLOT_RETRY &&
+            ++b->plan.slot_misses == RS_SLOT_RETRY)
+            b->plan.visits = RS_HOT;
+        return NULL;
+    }
+    if (g->base < 8 && b->plan.slot_misses) b->plan.slot_misses = 0;
     if (rs_region_fp(g) && x->fp_id) rs_x87_leave(x, g);
     if (g->vectors) {
         x->vectors += !!x->vector_visit;

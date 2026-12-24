@@ -50,6 +50,7 @@ typedef struct {
     bool padding, vectors, floating, stack, fp_math, fp_stack;
     uint8_t ram, count, fp_empty;
     uint8_t fp_precision; // zero for precision-independent predicates
+    uint16_t minimum; // budget required to enter the first node
     // 1-based IDs. ID zero means no instruction or no flag change.
     uint16_t offset[RS_REGION_OPS + 1];
     RSOp op[RS_REGION_OPS + 1];
@@ -167,6 +168,7 @@ static inline void rs_region_cover(RSRegionCode *e, const RSBlock *const *blocks
 }
 
 enum { RS_HOT = 512, RS_LINKED, RS_DECLINED };
+enum { RS_SLOT_RETRY = 4 };
 const RSRegionCode *rs_region_cached(const RSBlock *);
 bool rs_region_node(const RSBlock *);
 void rs_region_build(RSBlock *);
