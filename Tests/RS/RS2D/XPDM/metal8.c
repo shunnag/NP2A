@@ -1054,6 +1054,8 @@ int main(void)
     for (unsigned i = 0; i < 10; ++i)
         for (unsigned wide = 0; wide < 2; ++wide) frame_test(wide, i);
     puts("RS-GPU delayed pass: visibility, replay and dependency fences exact");
+    mesh_perspective(4, false);
+    mesh_perspective(4, true);
     mesh_test(false, false, 1);
     mesh_test(true, false, 32);
     mesh_test(true, true, 1);

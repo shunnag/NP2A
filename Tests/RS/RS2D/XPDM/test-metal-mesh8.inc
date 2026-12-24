@@ -352,6 +352,90 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     free(d.gpu);
 }
 
+// Independent screen-space check. A perspective grid exactly covers an
+// offset viewport. Adjacent columns alternate between w = 1 and w = 2.
+// Depth varies linearly across each strip, u varies as a ratio. Choose
+// coordinates away from texel boundaries to distinguish the
+// right perspective divide from either affine or double correction.
+static void mesh_perspective(unsigned cell, bool recovery)
+{
+    enum { W = 256, H = 128, LEFT = 9, TOP = 13 };
+    assert(cell == 4 || cell == 16);
+    unsigned cols = W / cell, rows = H / cell;
+    uint8_t *input = calloc(1, MESH8_DATA), *ram = calloc(1, XPDM_BYTES);
+    ND2 d = {.pixels = (uint32_t *)ram, .page = mesh_page, .context = input,
+             .gpu = malloc(ND2_GPU_BYTES)};
+    assert(input && ram && d.gpu);
+    memset(d.gpu, 0xff, ND2_GPU_BYTES);
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = 320, .height = 160,
+        .vertices = 0x100ffc, .indices = 0x180000, .index_stride = 6,
+        .bytes = (cols+1)*(rows+1)*20, .count = cols*rows*2,
+        .primitive = RS8_SINGLE, .stride = 20, .fvf = 0x102,
+        .style = {.z = 1, .write_z = 1, .compare_z = 4, .cull = 3, .shade = 2,
+                  .stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                            .u = 1, .v = 1, .min = 1, .mag = 1, .mip = 1}},
+        .image = {.width = 8, .height = 1, .levels = 1, .format = RS8_8888,
+                  .offset = {XPDM_HEAP}, .pitch = {32}}};
+    RS8Transform t = {.x = LEFT, .y = TOP, .width = W, .height = H, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    // (x,y,z,1) -> (x,y,0.5,z)
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[14] = 0x3f000000;
+    const uint32_t colors[] = {0xff1122ee,0xff44cc22,0xffcc3311,0xff8800ee,
+                               0xff776633,0xff44aa77,0xff009922,0xff00bbdd};
+    memcpy(ram + XPDM_HEAP, colors, sizeof colors);
+    uint16_t *ix = (uint16_t *)(input + 0x80000);
+    unsigned n = 0;
+    for (unsigned y = 0; y <= rows; ++y) for (unsigned x = 0; x <= cols; ++x) {
+        unsigned i = y*(cols+1)+x;
+        float w = 1+(x&1);
+        float v[] = {(x*2.f/cols - 1.f)*w, (1.f - y*2.f/rows)*w, w,
+                     (x&1) ? 31.f/32 : 1.f/32, .5f};
+        memcpy(input + 4092 + i*20, v, sizeof v);
+        if (x == cols || y == rows) continue;
+        unsigned b = i + cols + 1;
+        ix[n++] = i; ix[n++] = i+1; ix[n++] = b;
+        ix[n++] = b; ix[n++] = i+1; ix[n++] = b+1;
+    }
+    RS8Target target;
+    assert(n == 3*q.count && rs8_target(&target, NULL, 1, &d, &q));
+    RS8Stats before = rs8_stats;
+    mesh_error = recovery;
+    assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+    memset(input, 0xcc, MESH8_DATA);
+    memset(ram + XPDM_HEAP, 0, sizeof colors);
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + recovery);
+    assert(rs8_stats.metal == before.metal + (recovery ? 0 : q.count));
+    assert(rs8_stats.object_draws == before.object_draws + !recovery);
+    for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x) {
+        uint32_t color = 0xffffff, z = 65535;
+        if (x - LEFT < W && y - TOP < H) {
+            unsigned u = x - LEFT;
+            unsigned i = u/cell & 1 ? cell - u%cell : u%cell;
+            // w=1 weight (cell-i), w=2 weight i/2. All inputs are exact.
+            unsigned texel = (2*(cell-i) + 31*i) / (4*(2*cell-i));
+            assert(texel < sizeof colors / sizeof *colors);
+            color = colors[texel] & 0xffffff;
+            z = ((2*cell-i)*65535u + 2*cell)/(4*cell);
+        }
+        unsigned at = y*ND2_GPU_PITCH + x;
+        uint32_t got = target.view[0].xrgb[at] & 0xffffff;
+        if (got != color || target.view[0].depth[at] != z) {
+            fprintf(stderr, "perspective %u (%u,%u): expected %06x/%u, got %06x/%u\n",
+                    cell, x, y, color, z, got, target.view[0].depth[at]);
+            abort();
+        }
+    }
+    printf("RS-GPU perspective: %u triangles, %s, viewport, texture and depth OK\n",
+           q.count, recovery ? "recovery" : "Metal");
+    free(input);
+    free(ram);
+    free(d.gpu);
+}
+
 static void mesh_test(bool wide, bool recovery, unsigned draws)
 {
     mesh_grid(wide, recovery, draws, false);
