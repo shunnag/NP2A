@@ -3,6 +3,9 @@
 #define NP2A_RS_CACHE_H
 #include "block.h"
 #include <string.h>
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+#include <arm_neon.h>
+#endif
 
 enum { RS_INDEX_BITS = 14, RS_ENTRIES = 1 << RS_INDEX_BITS,
        RS_VICTIM_BITS = 11, RS_VICTIMS = 1 << RS_VICTIM_BITS };
@@ -20,8 +23,24 @@ static inline bool rs_same_span(const uint8_t *a, const uint8_t *b, unsigned n)
 {
     if (n >= 16 && n <= 32)
         return !memcmp(a, b, 16) && !memcmp(a + n - 16, b + n - 16, 16);
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+    // Recheck every byte even on a linked hit. The last two loads
+    // may overlap the previous pair but never read past the mapping.
+    if (n > 32 && n <= 128) {
+        uint8x16_t d0 = veorq_u8(vld1q_u8(a), vld1q_u8(b));
+        uint8x16_t d1 = veorq_u8(vld1q_u8(a + 16), vld1q_u8(b + 16));
+        for (unsigned i = 32; i < n - 32; i += 32) {
+            d0 = vorrq_u8(d0, veorq_u8(vld1q_u8(a + i), vld1q_u8(b + i)));
+            d1 = vorrq_u8(d1, veorq_u8(vld1q_u8(a + i + 16), vld1q_u8(b + i + 16)));
+        }
+        d0 = vorrq_u8(d0, veorq_u8(vld1q_u8(a + n - 32), vld1q_u8(b + n - 32)));
+        d1 = vorrq_u8(d1, veorq_u8(vld1q_u8(a + n - 16), vld1q_u8(b + n - 16)));
+        return vmaxvq_u8(vorrq_u8(d0, d1)) == 0;
+    }
+#else
     if (n > 32 && n <= 64)
         return !memcmp(a, b, 32) && !memcmp(a + n - 32, b + n - 32, 32);
+#endif
     return !memcmp(a, b, n);
 }
 
