@@ -128,7 +128,7 @@
         if (s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         if (!all(isfinite(v.t0.xy)) || !all(isfinite(v.t1.xy)) || !all(isfinite(v.t2.xy))) return pixel;
         float4 src;
-        if (m.program) {
+        if (variant == 1 && m.program) {
             device const RS8PSState *ps = reinterpret_cast<device const RS8PSState *>(ram + (m.program-1));
             float4 tc[4] = {v.t0, v.t1, v.t2, v.t3};
             float4 grad[4] = {g.a, g.b, g.c, g.d};

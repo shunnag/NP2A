@@ -13,7 +13,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     using namespace metal;
     constant uint variant [[function_constant(0)]];
     constant bool usePS = variant == 5;
-    constant bool withDXT = variant == 1 || usePS;
+    constant bool withDXT = variant == 1 || usePS || variant == 6 || variant == 8;
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
     constant bool levelZero = baseOnly || rgb565 || variant == 4;

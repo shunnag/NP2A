@@ -3,12 +3,16 @@
 // vertex and index allocations may already be gone at submission time.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static id<MTLRenderPipelineState> rs8_mesh_pipeline, rs8_point_pipeline, rs8_vs_pipeline;
+// The default pipelines accept every texture and program. Additional
+// variants only remove stages proven inactive in this draw's snapshot.
+enum { RS8_SINGLE_IMAGE = 6, RS8_DIFFUSE_ONLY, RS8_FIXED_VS, RS8_OBJECT_KINDS };
+static id<MTLRenderPipelineState> rs8_object_alt[2][RS8_OBJECT_KINDS];
 static id<MTLBuffer> rs8_mesh_data, rs8_mesh_uniforms;
 
-static id<MTLRenderPipelineState> rs8_object_pipeline(id<MTLLibrary> lib, NSString *vert, NSString *entry)
+static id<MTLRenderPipelineState> rs8_object_pipeline(id<MTLLibrary> lib, NSString *vert, NSString *entry,
+                                                     unsigned kind)
 {
     MTLFunctionConstantValues *values = [[MTLFunctionConstantValues alloc] init];
-    unsigned kind = RS8_DXT; // all fixed-function formats and mip levels
     [values setConstantValue:&kind type:MTLDataTypeUInt atIndex:0];
     NSError *error = nil;
     id<MTLRenderPipelineState> result = nil;
@@ -33,9 +37,32 @@ static id<MTLRenderPipelineState> rs8_object_pipeline(id<MTLLibrary> lib, NSStri
 
 static void rs8_build_mesh(id<MTLLibrary> lib)
 {
-    rs8_mesh_pipeline = rs8_object_pipeline(lib, @"rs8MeshVertex", @"rs8MeshFragment");
-    rs8_point_pipeline = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment");
-    rs8_vs_pipeline = rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment");
+    rs8_mesh_pipeline = rs8_object_pipeline(lib, @"rs8MeshVertex", @"rs8MeshFragment", RS8_DXT);
+    rs8_point_pipeline = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_DXT);
+    rs8_vs_pipeline = rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_DXT);
+    const unsigned variants[] = {RS8_BASE, RS8_SINGLE_IMAGE, RS8_DIFFUSE_ONLY, RS8_FIXED_VS};
+    for (unsigned p = 0; p < 2; ++p) {
+        for (unsigned j = 0; j < sizeof variants / sizeof variants[0]; ++j) {
+            unsigned k = variants[j];
+            if (!p && k == RS8_FIXED_VS) continue;
+            rs8_object_alt[p][k] = rs8_object_pipeline(lib, p ? @"rs8VSVertex" : @"rs8MeshVertex",
+                                                       p ? @"rs8VSFragment" : @"rs8MeshFragment", k);
+        }
+    }
+}
+
+static id<MTLRenderPipelineState> rs8_object_select(const RS8Material *m, bool vs)
+{
+    id<MTLRenderPipelineState> full = vs ? rs8_vs_pipeline : rs8_mesh_pipeline;
+    if (m->program) return full;
+    unsigned k;
+    if (!rs8_active(&m->image) || m->style.stage.color == 1) k = RS8_DIFFUSE_ONLY;
+    else if (!rs8_active(&m->next.image)) {
+        bool levels = m->image.levels > 1 && m->style.stage.mip > 1;
+        k = levels || rs8_block_bytes(m->image.format) ? RS8_SINGLE_IMAGE : RS8_BASE;
+    } else if (vs) k = RS8_FIXED_VS;
+    else return full;
+    return rs8_object_alt[vs][k] ? rs8_object_alt[vs][k] : full;
 }
 
 bool rs8_metal_mesh_map(RS8MeshArena *a)
@@ -113,8 +140,8 @@ bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region
             double pad = points ? 128. : 0.;
             if (d->program)
                 [e setVertexBuffer:rs8_mesh_data offset:d->program - 1 atIndex:2];
-            [e setRenderPipelineState:d->program ? rs8_vs_pipeline :
-                                      points ? rs8_point_pipeline : rs8_mesh_pipeline];
+            [e setRenderPipelineState:points ? rs8_point_pipeline :
+                                      rs8_object_select(materials+i, d->program != 0)];
             [e setViewport:(MTLViewport){d->x + .5 - pad, d->y + .5 - pad, d->width + pad*2,
                                          d->height + pad*2, d->near_z, d->far_z}];
             [e setScissorRect:(MTLScissorRect){d->x, d->y, d->width, d->height}];

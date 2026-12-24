@@ -189,7 +189,7 @@
                              Gradients g, device const Material &m, device const uchar *ram) {
         device const Style &s = m.s;
         float4 src = diffuse;
-        if (!activeStage(m.image) || s.t.color == 1) return src;
+        if (variant == 7 || !activeStage(m.image) || s.t.color == 1) return src;
         float4 factor = rgba(s.factor);
         float lod1 = vsLod(g.b, m.second, m.t1), lod2 = vsLod(g.c, m.third, m.t2);
         float4 t = filtered(ram, m.image, s.t, uv, vsLod(g.a, m.image, s.t));
@@ -199,7 +199,7 @@
             uv1.y += t.x*m.bump[1] + t.y*m.bump[3];
             if (s.t.color == 23) light = saturate(t.z*m.bump[4] + m.bump[5]);
         } else src = combine(s.t, factor, diffuse, src, t, second);
-        if (!activeStage(m.second)) return src;
+        if (baseOnly || variant == 6 || !activeStage(m.second)) return src;
         float4 other = filtered(ram, m.second, m.t1, uv1, lod1);
         other.rgb *= light;
         light = 1.f;
