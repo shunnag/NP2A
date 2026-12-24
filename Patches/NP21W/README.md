@@ -101,9 +101,9 @@ python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
 - `--bin` ではホストの `mousemng.cpp`、`np2.cpp`、`np2sysp.c` をWin32・x64用に変更前後でコンパイルしました。いずれも追加警告なしで、増えた外部関数はマウス関連の3つです。ホスト本体のリンクとWindows上のUI動作は未確認です。ゲスト用のドライバは通常版とデバッグ版をx86用にリンクしました。
 - `--hdi` は[RSの試験と同じ環境](../../Docs/RS/windows2000-wheel.md)で、公開ソースからその場で作ったNPMOUSEを複製にのみ導入します。ホストはMac用RSです。Windows 2000 SP4・2 CPUで4回のホイール入力が先頭行1→4→10→4→1に対応し、入力位置は変わりませんでした。ボタンの押下と解放、キャプチャ中の抑止、元のドライバへの復元も確認しました。`--legacy` はホストから新しいコマンドを外す試験です。
 
-## エミュレータ本体の11ファイルをWindows向けにコンパイルする
+## エミュレータ本体の14ファイルをWindows向けにコンパイルする
 
-本体用の12件を対象にします。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSEの2件も併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
+本体用の14件を対象にします。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
@@ -126,8 +126,11 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 | `io/pcidev.c` | 0 → 0 | 1 → 1 | 12 |
 | `i386c/ia32/instructions/sse/sse.c` | 0 → 0 | 1 → 1 | 72 |
 | `i386c/ia32/instructions/sse2/sse2.c` | 5 → 5 | 6 → 6 | 138 |
+| `i386c/ia32/instructions/mmx/mmx.c` | 13 → 13 | 14 → 14 | 52 |
+| `i386c/ia32/instructions/system_inst.c` | 0 → 0 | 1 → 1 | 36 |
+| `pccore.c` | 4 → 4 | 5 → 5 | 15 → 16 |
 
-22組すべてでCOFFの対象CPU、命令を含むセクションの変化、既存の外部関数名の維持、警告内容の追加がないことを確認しました。新規の外部関数はGDIから呼ぶ `npdisp_w2k_hostCallEffects` のみです。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+28組すべてでCOFFの対象CPU、命令を含むセクションの変化、既存の外部関数名の維持、警告内容の追加がないことを確認しました。新規の外部関数はGDIが呼ぶ `npdisp_w2k_hostCallEffects` と、RDTSCが呼ぶ `pccore_tsc_now` です。後者は `system_inst.c` からの参照名と `pccore.c` が定義する名前がWin32とx64の両方で一致することも検査しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
 
 ## 複数の可視領域をまたぐスクロール
 

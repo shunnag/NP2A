@@ -19,11 +19,13 @@ PROJECT = "win9x/np21vs2019.vcxproj"
 SOURCES = ("statsave.c", "generic/hostdrvnt.c", "wab/cirrus_vga.c", "wab/npdisp2k/npdisp_w2k_blt.cpp",
            "bios/bios1a.c", "io/pcidev.c", "wab/npdisp2k/npdisp_w2k.cpp",
            "wab/npdisp2k/npdisp_w2k_gdi.cpp", "wab/npdisp2k/npdisp_w2k_stretch.cpp",
-           "i386c/ia32/instructions/sse/sse.c", "i386c/ia32/instructions/sse2/sse2.c")
+           "i386c/ia32/instructions/sse/sse.c", "i386c/ia32/instructions/sse2/sse2.c",
+           "i386c/ia32/instructions/mmx/mmx.c", "i386c/ia32/instructions/system_inst.c", "pccore.c")
 PATCHES = ("rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-npdisp-row.patch",
            "rev108b7-cirrus-packed.patch", "rev108b7-pci-find.patch", "rev108b7-pci-header.patch",
            "rev108b7-pci-function.patch", "rev108b7-npdisp-effects.patch", "rev108b7-npdisp-scale.patch", "rev108b7-npdisp-regions.patch",
-           "rev108b7-sse-alias.patch", "rev108b7-movss.patch")
+           "rev108b7-sse-alias.patch", "rev108b7-movss.patch", "rev108b7-packed-shift.patch",
+           "rev108b7-pit-tsc.patch")
 TARGETS = {"Win32": ("i686", 0x14c), "x64": ("x86_64", 0x8664)}
 
 
@@ -94,7 +96,7 @@ def code(path, machine):
     return sections
 
 
-def build(root, tools, platform, source, params):
+def build(root, tools, platform, source, params, *, tsc_call=None):
     arch, machine = TARGETS[platform]
     cxx = source.endswith(".cpp")
     cc = tools / (arch + "-w64-mingw32-clang" + ("++" if cxx else ""))
@@ -114,6 +116,14 @@ def build(root, tools, platform, source, params):
     warnings = Counter(re.findall(r"warning: (.+)", proc.stderr))
     nm = subprocess.check_output([tools / "llvm-nm", "-g", "--defined-only", obj], text=True)
     functions = set(re.findall(r"^\S+\s+T\s+(\S+)$", nm, re.M))
+    if tsc_call is not None:
+        # Check that the callers use the actual object-level name, with
+        # the platform's C decoration. Preserve the shared build() API.
+        undefined = subprocess.check_output([tools / "llvm-nm", "-g", "--undefined-only", obj], text=True)
+        used = set(re.findall(r"^\s*U\s+(\S+)$", undefined, re.M))
+        symbol = ("_" if platform == "Win32" else "") + "pccore_tsc_now"
+        if (symbol in used) != tsc_call:
+            raise SystemExit(f"{platform} {source}: unexpected reference to {symbol}")
     if not functions:
         raise SystemExit(f"{source}: no external functions found")
     return code(obj, machine), functions, warnings
@@ -137,13 +147,18 @@ def main():
             for source in SOURCES:
                 if "../" + source not in units:
                     raise SystemExit(f"{source} not in the Visual Studio project")
-                a, names, old = build(base, args.bin.resolve(), platform, source, params)
-                b, current, new = build(patched, args.bin.resolve(), platform, source, params)
+                check_tsc = source == "i386c/ia32/instructions/system_inst.c"
+                a, names, old = build(base, args.bin.resolve(), platform, source, params,
+                                      tsc_call=False if check_tsc else None)
+                b, current, new = build(patched, args.bin.resolve(), platform, source, params,
+                                        tsc_call=True if check_tsc else None)
                 expected = names.copy()
                 if source.endswith("/npdisp_w2k_stretch.cpp"):
                     # The dispatcher now calls one additional internal function.
                     extra, = (s for s in current - names if "npdisp_w2k_hostCallEffects" in s)
                     expected.add(extra)
+                if source == "pccore.c":
+                    expected.add(("_" if platform == "Win32" else "") + "pccore_tsc_now")
                 if a == b or current != expected or new - old:
                     raise SystemExit(f"{platform} {source} unchanged={a == b} "
                                      f"symbols={names ^ current} added warnings={new - old}")
