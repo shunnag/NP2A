@@ -66,6 +66,47 @@ static void ext_load(FPStack *f, unsigned dst, unsigned width)
     ext_copy(e, dst, 26);
 }
 
+// FLD m32, FMUL m32. The product needs at most 48 significand
+// bits. The two source exponents cannot exhaust the extended range.
+// Keep the first operand's bits in S25 until both addresses pass.
+// ext_load has already materialized the second value in Q24 (the
+// architectural scratch operand) and x11/w12. Never contract an add.
+static void ext_product(FPStack *f, unsigned dst)
+{
+    Emit *e = f->e;
+    RS87_EMIT(
+        "fmov w13,s25\n"
+        "ubfx w14,w13,#23,#8\n"
+        "lsr w20,w13,#31\n"
+        "eor w20,w12,w20,lsl #15\n"
+        "and w20,w20,#0x8000\n"
+        "lsl x13,x13,#40\n"
+        "cmp w14,#255\n");
+    fp_guard(f, put(e, 0x54000000 | EQ));
+    RS87_EMIT(
+        "cmp x13,#0\n"
+        "ccmp w14,#0,#0,ne\n");
+    fp_guard(f, put(e, 0x54000000 | EQ)); // subnormal first factor
+    RS87_EMIT(
+        "mov w9,#0\n"
+        "cbz w14,1f\n"
+        "cbz x11,1f\n"
+        "orr x13,x13,#0x8000000000000000\n"
+        "umulh x11,x11,x13\n"
+        "and w12,w12,#0x7fff\n"
+        "add w12,w12,w14\n"
+        "sub w12,w12,#126\n"
+        "clz x15,x11\n"
+        "lsl x11,x11,x15\n"
+        "sub w12,w12,w15\n"
+        "orr w20,w20,w12\n"
+        "b 2f\n"
+        "1: mov x11,#0\n"
+        "2: fmov d26,x11\n"
+        "mov v26.d[1],x20\n");
+    ext_copy(e, dst, 26);
+}
+
 // Convert once at the original store, holding the bits in a private
 // D register through commit. Conversion adds to the working exception
 // flags only. Decline exponent edges, including possible overflow.

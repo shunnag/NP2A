@@ -137,7 +137,11 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         {6,  {0xd9,0x06, 0xd9,0xe8, 0xde,0xd9}},
         {8,  {0xd9,0x06, 0xd8,0xc9, 0xda,0xe9, 0xdf,0xe0}},
         {8,  {0xd9,0xc0, 0xd8,0xc9, 0xdd,0xe9, 0xdf,0xe0}},
-        {8,  {0xd9,0xe0, 0xd9,0xe1, 0xd8,0xc9, 0xdf,0xe0}}
+        {8,  {0xd9,0xe0, 0xd9,0xe1, 0xd8,0xc9, 0xdf,0xe0}},
+        // Widened products without a trailing store cover the largest
+        // and smallest finite operands and every combination of signs.
+        {7,  {0xd9,0x06, 0xd8,0x4e,4, 0xd9,0xe1}},
+        {11, {0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,4, 0xd8,0x4e,8}}
     };
     extern const void * MEMCALL cpu_rs_data_tlb(void);
     if (!rs_host_can_compile()) return 1;
@@ -207,6 +211,11 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                     x = (x & UINT64_C(0x800fffffffffffff)) | UINT64_C(0x3fe0000000000000);
                     memcpy(base + j*8, &x, 8);
                 }
+            }
+            if (kind >= 28 && !(i & 1)) {
+                const uint32_t edge[] = {0,0x00800000,0x7f7fffff,0x3f800000,0x3fffffff,1,0x7f800000,0x7fcabcde};
+                for (unsigned j = 0; j < 3; ++j)
+                    rs_write(base+4*j, 4, edge[(i >> (j*3+1)) & 7] | (((i >> (9+j)) & 1) << 31));
             }
             if ((i & 31) == 5) rs_write(base, 4, 0x7fc00002);
             if ((i & 31) == 7) rs_write(base, 4, 0x80000000);

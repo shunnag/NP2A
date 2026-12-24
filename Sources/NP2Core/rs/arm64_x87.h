@@ -318,6 +318,7 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
         if (block->op[i].kind == RS_X87 && !(block->op[i].opcode & 1)) last_math = (int)i;
     f.p.arithmetic = last_math >= 0;
     unsigned ip = 0, count = 0;
+    bool product = false;
     for (unsigned i = 0; i < block->plan.count; ++i) {
         const RSOp *o = block->op + i;
         if (i >= end) {
@@ -338,7 +339,19 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
         if (o->kind == RS_MOV) {
             if (!fp_move(&f, o)) return false;
         } else if (o->kind == RS_X87 && o->dst != RS_AX) {
-            if (f.p.compare && i+1 == end) {
+            if (product) {
+                ext_load(&f, 24, 4);
+                f.p.written |= 256;
+                ext_product(&f, 16 + f.p.top);
+                product = false;
+            } else if (f.w == 16 && o->opcode == 0xd9 && !(o->imm & 0x38) &&
+                       o->src == RS_MEM && o->width == 4 && i+1 < end &&
+                       o[1].kind == RS_X87 && o[1].opcode == 0xd8 && (o[1].imm & 0x38) == 8 &&
+                       o[1].src == RS_MEM && o[1].width == 4) {
+                fp_push(&f);
+                vector_transfer(e, false, 4, 25, ptr, 0);
+                product = true;
+            } else if (f.p.compare && i+1 == end) {
                 if (rs_memory(o)) {
                     if (rs_stores(o)) return false;
                     fp_load(&f, 24, o->width);
@@ -354,7 +367,7 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
         f.p.clocks += o->cycles;
         ip += o->len;
     }
-    if (count < 3 || ip != block->plan.size) return false;
+    if (product || count < 3 || ip != block->plan.size) return false;
     if (f.w == 16) {
         access_reg(e, true, 4, 9, frame, X87_SLOT(fp_last));
         for (unsigned i = 0; i < 9; ++i) if (f.p.written & (1u << i))
