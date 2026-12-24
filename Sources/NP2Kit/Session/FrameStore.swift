@@ -111,6 +111,17 @@ struct FramePublisher {
 /// shared with the renderer when available. A renderer can retain a shared
 /// frame past the lock. Other readers use the pixels only under the lock.
 public final class FrameStore: Sendable {
+    // A page can be replaced before the next refresh, even by an
+    // ordinary GDI update. Pin just that shared texture, never guest RAM.
+    private struct PreviousPage: Sendable {
+        let frame: MetalFrame
+        let width: Int
+        let height: Int
+        let renderID: UInt64
+        let sequence: UInt64
+        let deadline: ContinuousClock.Instant
+    }
+
     private struct Storage {
         var width = 0
         var height = 0
@@ -118,6 +129,12 @@ public final class FrameStore: Sendable {
         var sequence: UInt64 = 0
         var flips: UInt64 = 0
         var renderID: UInt64 = 0
+        // One nominal 60 Hz interval from publication. A renderer
+        // waking from a long pause must not flash an old page.
+        var hold: Duration = .nanoseconds(16_666_667)
+        var deadline: ContinuousClock.Instant?
+        var supplied: UInt64 = 0
+        var previous: PreviousPage?
         var pixels: [UInt8] = []
         var pool: MetalFramePool?
         var shared: MetalFrame?
@@ -125,11 +142,37 @@ public final class FrameStore: Sendable {
         var packed: MetalFrame?
         var interleaved = false
         var expanded = false
+
+        // A screen mode change can switch straight from an XRGB flip
+        // to a packed RGB565 desktop. Keep the previous texture under
+        // the same rule whichever format the next publisher uses.
+        mutating func beginPublication() {
+            // Preserve the first unseen page in a burst, including several
+            // plain flips and a desktop publication during mode teardown.
+            // Keep only one reference and discard it on catch-up or expiry.
+            if let deadline, sequence == supplied &+ 1, let shared, .now < deadline {
+                previous = PreviousPage(frame: shared, width: width, height: height, renderID: renderID,
+                                        sequence: sequence, deadline: deadline)
+            } else if let page = previous, page.sequence != supplied &+ 1 || .now >= page.deadline {
+                previous = nil
+            }
+            deadline = nil
+            shared = nil
+            packed = nil
+        }
+
+        func briefFlip(after last: UInt64, presenting: Bool) -> PreviousPage? {
+            guard presenting, let previous, previous.sequence == last &+ 1,
+                  .now < previous.deadline else { return nil }
+            return previous
+        }
     }
 
-    private let storage = Mutex(Storage())
+    private let storage: Mutex<Storage>
 
-    public init() {}
+    public init() { storage = Mutex(Storage()) }
+
+    init(flipHold: Duration) { storage = Mutex(Storage(hold: flipHold)) }
 
     func enableSharing(_ pool: MetalFramePool) {
         storage.withLock { s in
@@ -181,10 +224,7 @@ public final class FrameStore: Sendable {
             }
         }
         storage.withLock { s in
-            // Unobserved frames can be reused immediately. A reader or
-            // command buffer still holding the old frame keeps it busy.
-            s.shared = nil
-            s.packed = nil
+            s.beginPublication()
             s.shared = s.pool?.write(width: width, height: height, copy)
             if s.shared == nil {
                 if s.pixels.count < needed {
@@ -195,7 +235,10 @@ public final class FrameStore: Sendable {
             s.width = width
             s.height = height
             s.bytesPerRow = rowBytes
-            if flip { s.flips &+= 1 }
+            if flip {
+                s.flips &+= 1
+                if s.shared != nil { s.deadline = .now + s.hold }
+            }
             s.renderID = flip ? renderID : 0
             s.sequence &+= 1
         }
@@ -205,8 +248,7 @@ public final class FrameStore: Sendable {
         guard (1...1024).contains(width), (1...768).contains(height),
               (width...1024).contains(native.pitch) else { return }
         storage.withLock { s in
-            s.shared = nil
-            s.packed = nil
+            s.beginPublication()
             s.packed = s.packedPool?.write(width: width, height: height) { dest in
                 native.copyPacked(width: width, height: height, to: dest)
             }
@@ -223,9 +265,12 @@ public final class FrameStore: Sendable {
         }
     }
 
-    func packedFrame(newerThan sequence: UInt64) -> (frame: MetalFrame, interleaved: Bool, sequence: UInt64)? {
+    func packedFrame(newerThan sequence: UInt64, presenting: Bool = false)
+        -> (frame: MetalFrame, interleaved: Bool, sequence: UInt64)? {
         storage.withLock { s in
-            guard s.sequence != sequence, let packed = s.packed else { return nil }
+            guard s.sequence != sequence, let packed = s.packed,
+                  s.briefFlip(after: sequence, presenting: presenting) == nil else { return nil }
+            if presenting { s.supplied = s.sequence }
             return (packed, s.interleaved, s.sequence)
         }
     }
@@ -242,10 +287,22 @@ public final class FrameStore: Sendable {
         }
     }
 
-    func withStoredFrame<Result: Sendable>(newerThan sequence: UInt64,
+    func withStoredFrame<Result: Sendable>(newerThan sequence: UInt64, presenting: Bool = false,
                                             _ body: (FrameView, MetalFrame?) -> Result) -> Result? {
         storage.withLock { s -> Result? in
             guard s.sequence != 0, s.sequence != sequence, s.width > 0 else { return nil }
+            // Only a refresh immediately following this page's predecessor
+            // can take it. A delayed renderer catches up to the latest frame.
+            // Snapshots and hashes always use the newest publication.
+            if let page = s.briefFlip(after: sequence, presenting: presenting),
+               let pixels = page.frame.pixels {
+                s.supplied = page.sequence
+                let size = page.width * page.height * 4
+                return body(FrameView(width: page.width, height: page.height, bytesPerRow: page.width * 4,
+                                      sequence: page.sequence, renderID: page.renderID,
+                                      pixels: UnsafeRawBufferPointer(rebasing: pixels.prefix(size))), page.frame)
+            }
+            if presenting { s.supplied = s.sequence }
             if !s.expanded, let pixels = s.packed?.pixels, let start = pixels.baseAddress {
                 let first = start.assumingMemoryBound(to: UInt16.self)
                 let odd = s.interleaved ? first + ((s.height + 1) / 2) * s.width : nil

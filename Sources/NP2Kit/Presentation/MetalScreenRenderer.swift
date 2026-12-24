@@ -194,14 +194,14 @@ public final class MetalScreenRenderer: NSObject {
     /// Acquires the store's frame if it is newer than the last one. Returns
     /// true when there is a texture to draw.
     @discardableResult
-    func uploadIfNeeded() -> Bool {
-        if let source = frameStore.packedFrame(newerThan: lastSequence),
+    func uploadIfNeeded(presenting: Bool = false) -> Bool {
+        if let source = frameStore.packedFrame(newerThan: lastSequence, presenting: presenting),
            expand(source.frame, interleaved: source.interleaved) {
             statistics.rgb565Frames += 1
             uploaded(source.sequence)
             return true
         }
-        _ = frameStore.withStoredFrame(newerThan: lastSequence) { frame, shared in
+        _ = frameStore.withStoredFrame(newerThan: lastSequence, presenting: presenting) { frame, shared in
             if let shared, shared.texture.device === device {
                 currentFrame = shared
                 statistics.sharedFrames += 1
@@ -481,7 +481,7 @@ extension MetalScreenRenderer {
     private func drawRefresh(drawableSize: CGSize, window: Bool,
                              acquire: () -> (MTLRenderPassDescriptor, any MTLDrawable)?) {
         statistics.ticks += 1
-        uploadIfNeeded()
+        uploadIfNeeded(presenting: true)
         if drawableSize != lastDrawableSize {
             lastDrawableSize = drawableSize
             needsRedraw = true

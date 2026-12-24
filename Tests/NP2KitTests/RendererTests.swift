@@ -27,6 +27,90 @@ struct RendererTests {
         #expect(store.withStoredFrame(newerThan: 0) { frame, _ in frame.renderID } == 0)
     }
 
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
+    func aBriefFlipSurvivesASequenceOfNewerPublications() throws {
+        let store = FrameStore(flipHold: .seconds(60))
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        func publish(_ value: UInt8, flip: Bool = true, width: Int = 640) {
+            [UInt8](repeating: value, count: width * 32 * 4).withUnsafeBytes {
+                store.publish(width: width, height: 32, bytesPerRow: width * 4, pixels: $0,
+                              flip: flip, renderID: UInt64(value) + 100)
+            }
+        }
+        func read(_ after: UInt64, _ presenting: Bool = true) -> [UInt64]? {
+            store.withStoredFrame(newerThan: after, presenting: presenting) { frame, shared in
+                [frame.sequence, frame.renderID, UInt64(frame.width),
+                 UInt64(frame.pixels.count), UInt64(frame.pixels[0]), shared == nil ? 0 : 1]
+            }
+        }
+        publish(1)
+        publish(2, flip: false, width: 800)
+        // A screenshot always sees the latest pixels. Neither the snapshot
+        // nor an older reader consumes the renderer's page.
+        #expect(read(0, false) == [2, 0, 800, 800 * 32 * 4, 2, 1])
+        #expect(read(0) == [1, 101, 640, 640 * 32 * 4, 1, 1])
+        #expect(read(1) == [2, 0, 800, 800 * 32 * 4, 2, 1])
+        #expect(read(2) == nil)
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.uploads == 2)
+        #expect(renderer.statistics.framesNotShown == 0)
+
+        publish(3)
+        publish(4)
+        publish(5)
+        // Only the first and latest page of a short burst survive.
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.framesNotShown == 0)
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.framesNotShown == 1)
+        #expect(read(5) == nil)
+        publish(6, flip: false)
+        publish(7, flip: false)
+        #expect(read(5)?.first == 7)
+        #expect(store.sequence == 7)
+        #expect(store.flips == 4)
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
+    func lastFlipSurvivesReturnToPackedDesktop() throws {
+        let store = FrameStore(flipHold: .seconds(60))
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        [UInt8](repeating: 42, count: 1024 * 4 * 32).withUnsafeBytes {
+            store.publish(width: 1024, height: 32, bytesPerRow: 4096, pixels: $0, flip: true, renderID: 21)
+        }
+        let desktop = publish565(to: store, width: 512, height: 24, pitch: 512, sli: false)
+        #expect(store.packedFrame(newerThan: 0)?.sequence == 2)
+        #expect(store.packedFrame(newerThan: 0, presenting: true) == nil)
+        let first = store.withStoredFrame(newerThan: 0, presenting: true) { view, _ in
+            [view.sequence, view.renderID, UInt64(view.width), UInt64(view.pixels[0])]
+        }
+        #expect(first == [1, 21, 1024, 42])
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.sharedFrames == 1)
+        #expect(renderer.statistics.rgb565Frames == 0)
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.rgb565Frames == 1)
+        #expect(renderer.statistics.framesNotShown == 0)
+        let current = store.withStoredFrame(newerThan: 0) { view, _ in Data(view.pixels) }
+        #expect(current == desktop)
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
+    func rendererCatchesUpAfterFlipExpires() throws {
+        let store = FrameStore(flipHold: .zero)
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        for id in [UInt64(12), 13] {
+            [UInt8](repeating: 1, count: 640 * 4).withUnsafeBytes {
+                store.publish(width: 640, height: 1, bytesPerRow: 2560, pixels: $0, flip: true, renderID: id)
+            }
+        }
+        #expect(store.withStoredFrame(newerThan: 0, presenting: true) { frame, _ in frame.renderID } == 13)
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.uploads == 1)
+    }
+
     private static func publish(_ store: FrameStore, value: UInt8) {
         let pixels = [UInt8](repeating: value, count: 640 * 400 * 4)
         pixels.withUnsafeBytes { store.publish(width: 640, height: 400, bytesPerRow: 640 * 4, pixels: $0) }
