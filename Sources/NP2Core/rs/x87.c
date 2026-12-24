@@ -547,11 +547,30 @@ bool rs_x87_enter(RSChain *x, const RSRegion *g)
         !ready(g->op + 1) ||
         !CPU_STAT_PM || !CPU_STAT_PAGING || CPU_STAT_CPL != 3 || CPU_STAT_VM86 ||
         CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP || FPU_STAT.tag[8] > TAG_Zero) return false;
+    x->fp_id = x->fp_dirty = 0;
+    x->fp_last = UINT32_MAX;
+    if (g->fp_stack) {
+        x->fp_status = x->fp_last = 0;
+        x->fp_segment = RS_NO_SEG;
+        static const FP_TAG empty[8] = {
+            TAG_Empty, TAG_Empty, TAG_Empty, TAG_Empty, TAG_Empty, TAG_Empty, TAG_Empty, TAG_Empty
+        };
+        if (!memcmp(FPU_STAT.tag, empty, sizeof empty)) return true;
+        for (unsigned i = 0; i < 8; ++i) {
+            unsigned k = (FPU_STAT_TOP + i) & 7;
+            if (FPU_STAT.tag[k] == TAG_Empty) continue;
+            if (FPU_STAT.tag[k] != TAG_Valid) return false;
+            sw_extFloat80_t v = FPU_STAT.reg[k].d;
+            if (!np2a_f80_normal(v) && ((v.signExp & 0x7fff) || v.signif)) return false;
+            x->extended_fp[i][0] = v.signif;
+            x->extended_fp[i][1] = v.signExp;
+            x->fp_status |= 0x10001u << i; // live tags and a copy of the initial set
+        }
+        return true;
+    }
     for (unsigned mask = g->fp_empty; mask; mask &= mask - 1)
         if (FPU_STAT.tag[(FPU_STAT_TOP + __builtin_ctz(mask)) & 7] != TAG_Empty) return false;
     _Static_assert(FP_C0_FLAG == 256 && FP_C3_FLAG == 16384 && FP_PE_FLAG == 32, "predicate ABI");
-    x->fp_dirty = 0;
-    x->fp_last = UINT32_MAX; // No arithmetic retired yet.
     x->fp_status = (FPU_STATUSWORD & ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG | FP_TOP_FLAG)) |
                    (FPU_STAT_TOP << FP_TOP_SHIFT);
     return true;
@@ -563,14 +582,30 @@ void rs_x87_leave(RSChain *x, const RSRegion *g)
         unsigned slot = __builtin_ctz(mask), k = slot == 8 ? 8 : (FPU_STAT_TOP + slot) & 7;
         FPU_STAT.reg[k].d = np2a_f80_words(x->extended_fp[slot][0], (uint16_t)x->extended_fp[slot][1]);
     }
-    FPU_STAT.mmxenable = 0;
-    FPU_STATUSWORD = (uint16_t)x->fp_sw;
-    if (x->fp_last != UINT32_MAX)
+    if (g->fp_stack) {
+        if ((uint8_t)x->fp_status != (x->fp_status >> 16)) {
+            for (unsigned i = 0; i < 8; ++i)
+                FPU_STAT.tag[(FPU_STAT_TOP + i) & 7] = (x->fp_status & (1u << i)) ? TAG_Valid : TAG_Empty;
+        }
+        FPU_STAT_TOP = (FPU_STAT_TOP + (x->fp_status >> 8)) & 7;
+        if (x->fp_status & RS_FP_POP) FPU_STAT.mmxenable = 0;
+        if (x->fp_status & RS_FP_C1) FPU_STATUSWORD &= ~FP_C1_FLAG;
+        if (x->fp_status & RS_FP_PE) FPU_STATUSWORD |= FP_PE_FLAG;
+        if (x->fp_status & RS_FP_MATH) softfloat_exceptionFlags = 0;
+        if (x->fp_last & 16) softfloat_exceptionFlags |= softfloat_flag_inexact;
+    } else {
+        FPU_STAT.mmxenable = 0;
+        FPU_STATUSWORD = (uint16_t)x->fp_sw;
+    }
+    if (!g->fp_stack && x->fp_last != UINT32_MAX)
         softfloat_exceptionFlags = x->fp_last & 16 ? softfloat_flag_inexact : 0;
     const RSOp *last = g->op + x->fp_id;
     record(last, g->low + g->offset[x->fp_id]);
-    FPU_DATAPTR_SEG = CPU_REGS_SREG(last->seg);
-    FPU_DATAPTR_OFFSET = x->fp_offset;
+    unsigned seg = g->fp_stack ? x->fp_segment : last->seg;
+    if (seg != RS_NO_SEG) {
+        FPU_DATAPTR_SEG = CPU_REGS_SREG(seg);
+        FPU_DATAPTR_OFFSET = x->fp_offset;
+    }
 }
 
 static void compile_stack(RSBlock *b)
@@ -579,6 +614,10 @@ static void compile_stack(RSBlock *b)
     RSX87Plan p;
     unsigned prec = stack_precision();
     if (prec && rs_lower_x87(b, prec, &code, &p)) {
+        if (b->plan.count < 3) {
+            b->plan.stack = p;
+            return;
+        }
         p.run = rs_host_publish(code.words, code.bytes);
         if (p.run) {
             b->plan.stack = p;
@@ -734,8 +773,10 @@ bool rs_x87_compile(RSBlock *b)
     if (!count || (b->op->kind == RS_MOV && count == 1)) return false;
     b->plan = (RSPlan){.path = RS_USER, .native = linked_x87, .count = count, .size = size,
                        .minimum = 1, .generation = rs_host_generation(), .visits = RS_DECLINED};
-    if (count >= 3 && !compile_predicate(b)) compile_stack(b);
-    if (rs_runtime.group && rs_region_predicate(b)) b->plan.visits = 0;
+    if (count >= 3) {
+        if (!compile_predicate(b)) compile_stack(b);
+    } else if (rs_runtime.group && stack_precision() == 64) compile_stack(b);
+    if (rs_runtime.group && (rs_region_predicate(b) || rs_region_stack(b))) b->plan.visits = 0;
     return true;
 }
 

@@ -3,12 +3,13 @@
 // or stack contents enter the instruction stream. V24 is the ninth operand.
 // V0..V7 defer visible writes until the *last* guard has passed.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include "region.h"
 #define X87_SLOT(member) ((unsigned)offsetof(RSChain, member))
 
 typedef struct {
     Emit *e;
     RSX87Plan p;
-    unsigned w, prec, stores, changed, nfix;
+    unsigned w, prec, stores, changed, nfix, origin;
     uint8_t width[8];
     const RSOp *producer[8], *load;
     unsigned last_data;
@@ -151,7 +152,7 @@ static void fp_input(FPStack *f, unsigned i)
     f->p.required |= bit;
     f->p.live |= bit;
     unsigned stride = f->w == 16 ? 16 : 8;
-    vector_transfer(f->e, false, f->w, 16 + i, frame, X87_SLOT(fp) + stride*i);
+    vector_transfer(f->e, false, f->w, 16 + i, frame, X87_SLOT(fp) + stride*((i + f->origin) & 7));
 }
 
 static unsigned fp_push(FPStack *f)
@@ -370,14 +371,14 @@ static bool fp_step(FPStack *f, const RSOp *o, unsigned i, unsigned end)
 }
 
 // These registers are live on an integer edge, including an exit at
-// the first x87 guard. D0..D5 are otherwise unused in a graph with
-// neither vector operations nor deferred stores.
-static void fp_edge(Emit *e, bool save)
+// the first x87 guard. Reserve the low D registers used by the
+// current transaction's deferred stores.
+static void fp_edge(Emit *e, unsigned offset, bool save)
 {
     static const unsigned reg[] = { budget, carry, zero, iterations, lhs, rhs };
     for (unsigned d = 0; d < sizeof reg / sizeof reg[0]; ++d) {
-        if (save) put(e, 0x9e670000 | (reg[d] << 5) | d);
-        else put(e, 0x9e660000 | (d << 5) | reg[d]);
+        if (save) put(e, 0x9e670000 | (reg[d] << 5) | (offset+d));
+        else put(e, 0x9e660000 | ((offset+d) << 5) | reg[d]);
     }
 }
 
@@ -388,7 +389,7 @@ static void graph_predicate(Emit *e, const RSBlock *block, unsigned first,
     FPStack f = {.e = e, .w = 16, .p = {.precision = 64, .data = RS_NO_SEG, .compare = true}};
     fp_windows(&f, block);
     e->relative = 0;
-    fp_edge(e, true);
+    fp_edge(e, 0, true);
     unsigned prefix = block->op->kind == RS_MOV ? block->op->dst + 1 : 0;
     if (prefix) put(e, 0x9e670000 | (prefix << 5) | 6);
     imm(e, 9, 0);
@@ -427,18 +428,138 @@ static void graph_predicate(Emit *e, const RSBlock *block, unsigned first,
     imm(e, r, p->written);
     op2(e, 0x2a000000, b, b, r);
     access_reg(e, true, 4, b, frame, X87_SLOT(fp_dirty));
-    fp_edge(e, false);
+    fp_edge(e, 0, false);
     unsigned ok = put(e, 0x14000000);
     for (unsigned i = 0; i < f.nfix; ++i) bind(e, f.fix[i], e->n);
-    fp_edge(e, false);
+    fp_edge(e, 0, false);
     if (prefix) put(e, 0x9e660000 | (6 << 5) | prefix);
+    side->guard[side->guards++] = put(e, 0x14000000);
+    bind(e, ok, e->n);
+}
+
+// A graph checkpoint can be followed by a different integer path.
+// Deferred stores occupy V0..V7, so spill the integer edge to the frame
+// when they are present. The previous RET target and ADC carry-in must
+// survive a rejected first operand.
+static void fp_keep_edge(Emit *e, unsigned stores, bool math, bool save)
+{
+    if (!math && !stores) {
+        // Loads and exchanges use W11 as scratch. W9, W10 and the
+        // integer flag operands remain live throughout this form.
+        put(e, save ? 0x9e670000 | (zero << 5) : 0x9e660000 | zero);
+        return;
+    }
+    if (stores <= 2) { fp_edge(e, stores, save); return; }
+    pair(e, save, SLOT(budget), budget, carry);
+    pair(e, save, SLOT(lhs), lhs, rhs);
+    access_reg(e, save, 4, zero, frame, SLOT(zero_value));
+    access_reg(e, save, 4, iterations, frame, SLOT(iterations));
+}
+
+static unsigned fp_rotate(unsigned mask, unsigned origin)
+{
+    return ((mask << origin) | (mask >> (8 - origin))) & 255;
+}
+
+static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsigned bytes,
+                           unsigned origin, SideExit *side)
+{
+    const RSX87Plan *p = &block->plan.stack;
+    FPStack f = {.e = e, .w = 16, .origin = origin, .p = {.precision = 64, .data = RS_NO_SEG}};
+    fp_windows(&f, block);
+    e->relative = 0;
+    unsigned need = fp_rotate(p->required, origin);
+    unsigned tags = need | fp_rotate(p->empty, origin);
+    access_reg(e, false, 4, a, frame, X87_SLOT(fp_status));
+    imm(e, b, tags | RS_FP_TOP);
+    op2(e, 0x0a000000, a, a, b);
+    imm(e, b, need | (origin << 8));
+    op2(e, 0x6b000000, zr, a, b);
+    guard_branch(e, side, NE);
+
+    unsigned changes = 0;
+    unsigned stores = 0;
+    for (unsigned i = 0; i < block->plan.count; ++i) {
+        const RSOp *o = block->op + i;
+        if (o->kind == RS_MOV && o->dst < 8) changes |= 1u << o->dst;
+        stores += rs_stores(o);
+    }
+    for (unsigned i = 0; i < 8; i += 2)
+        if (changes & (3u << i)) pair(e, true, 4*i, i+1, i+2);
+    fp_keep_edge(e, stores, p->arithmetic, true);
+    if (stores || p->arithmetic) {
+        imm(e, 9, 0);
+        imm(e, 10, 0);
+    }
+    for (unsigned i = 0; i < block->plan.count; ++i) {
+        const RSOp *o = block->op + i;
+        if ((rs_memory(o) && !fp_address(&f, o, bytes, i)) ||
+            !(o->kind == RS_MOV ? fp_move(&f, o) :
+              o->kind == RS_X87 && fp_step(&f, o, i, block->plan.count))) {
+            e->failed = true;
+            return;
+        }
+    }
+    if (f.p.top != p->top || f.p.live != p->live || f.p.required != p->required ||
+        f.p.empty != p->empty || f.p.written != p->written || f.p.access != p->access ||
+        f.p.data != p->data || f.product || f.stores != stores || f.changed != changes) {
+        e->failed = true;
+        return;
+    }
+    // No later guard in this node can fail. Only now expose memory and
+    // overwrite the last completed floating point state.
+    for (unsigned i = 0; i < f.stores; ++i) {
+        access_reg(e, false, 8, ptr, frame, X87_SLOT(fp_store) + 8*i);
+        vector_transfer(e, true, f.width[i] & 15, i, ptr, 0);
+    }
+    unsigned dirty = fp_rotate(p->written & 255, origin) | (p->written & 256);
+    for (unsigned i = 0; i < 9; ++i) if (p->written & (1u << i)) {
+        unsigned k = i == 8 ? 8 : (origin + i) & 7;
+        vector_transfer(e, true, 16, 16+i, frame, X87_SLOT(extended_fp) + 16*k);
+    }
+    // An arithmetic instruction replaces the temporary exception
+    // flags. FST can independently set inexact while preserving them.
+    if (p->arithmetic || stores) {
+        if (!p->arithmetic) {
+            access_reg(e, false, 4, b, frame, X87_SLOT(fp_last));
+            op2(e, 0x2a000000, 9, 9, b);
+        }
+        access_reg(e, true, 4, 9, frame, X87_SLOT(fp_last));
+    }
+    access_reg(e, false, 4, b, frame, X87_SLOT(fp_status));
+    imm(e, r, tags | RS_FP_TOP);
+    op2(e, 0x0a200000, b, b, r); // BIC: replace only this node's tags and TOP
+    imm(e, r, fp_rotate(p->live, origin) | (((origin + p->top) & 7) << 8) |
+        (p->popped ? RS_FP_POP : 0) | (p->clears_c1 ? RS_FP_C1 : 0) |
+        (p->arithmetic ? RS_FP_MATH : 0));
+    op2(e, 0x2a000000, b, b, r);
+    if (p->arithmetic) op2(e, 0x2a002400, b, b, 10); // ORR Wb,Wb,W10,LSL #9 (sticky PE)
+    access_reg(e, true, 4, b, frame, X87_SLOT(fp_status));
+    imm(e, r, first + p->last);
+    access_reg(e, true, 4, r, frame, X87_SLOT(fp_id));
+    if (p->data != RS_NO_SEG) {
+        imm(e, r, p->data);
+        access_reg(e, true, 4, r, frame, X87_SLOT(fp_segment));
+        access_reg(e, false, 4, b, frame, X87_SLOT(fp_address));
+        access_reg(e, true, 4, b, frame, X87_SLOT(fp_offset));
+    }
+    access_reg(e, false, 4, b, frame, X87_SLOT(fp_dirty));
+    imm(e, r, dirty);
+    op2(e, 0x2a000000, b, b, r);
+    access_reg(e, true, 4, b, frame, X87_SLOT(fp_dirty));
+    fp_keep_edge(e, stores, p->arithmetic, false);
+    unsigned ok = put(e, 0x14000000);
+    for (unsigned i = 0; i < f.nfix; ++i) bind(e, f.fix[i], e->n);
+    fp_keep_edge(e, stores, p->arithmetic, false);
+    for (unsigned i = 0; i < 8; i += 2)
+        if (changes & (3u << i)) pair(e, false, 4*i, i+1, i+2);
     side->guard[side->guards++] = put(e, 0x14000000);
     bind(e, ok, e->n);
 }
 
 bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Plan *plan)
 {
-    if ((precision != 24 && precision != 53 && precision != 64) || block->plan.count < 3 ||
+    if ((precision != 24 && precision != 53 && precision != 64) || !block->plan.count ||
         block->plan.count > block->count || block->count > RS_MAX_OPS ||
         block->mode != (RS_OP32 | RS_AS32)) return false;
     Emit emitter = {.words = out->words, .path = RS_USER};
@@ -507,7 +628,8 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
         f.p.clocks += o->cycles;
         ip += o->len;
     }
-    if (f.product || count < 3 || ip != block->plan.size) return false;
+    if (f.product || !count || (count < 3 && (precision != 64 || f.p.compare || f.p.status_tail)) ||
+        ip != block->plan.size) return false;
     if (f.w == 16) {
         access_reg(e, true, 4, 9, frame, X87_SLOT(fp_last));
         for (unsigned i = 0; i < 9; ++i) if (f.p.written & (1u << i))

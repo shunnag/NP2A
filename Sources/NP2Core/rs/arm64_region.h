@@ -48,7 +48,7 @@ bool rs_region_node(const RSBlock *b)
     if (!rs_paged_path(b->plan.path)) {
         if (b->tag > RS_LOW_SIZE - b->plan.size) return false;
     } else if ((b->tag & 4095u) + b->plan.size > 4096) return false;
-    if (rs_region_predicate(b)) return true;
+    if (rs_region_predicate(b) || rs_region_stack(b)) return true;
     const RSOp *writer = NULL;
     for (unsigned i = 0; i < b->plan.count; i++) {
         const RSOp *o = b->op + i;
@@ -567,7 +567,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     uint32_t high = 0;
     g->low = UINT32_MAX;
     g->path = blocks[0]->plan.path;
-    g->padding = g->stack = g->fp_math = false;
+    g->padding = g->stack = g->fp_math = g->fp_stack = false;
     g->ram = g->fp_empty = 0;
     bool shadow = false;
     for (unsigned j = 0; j < n; ++j) {
@@ -581,7 +581,15 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             for (unsigned i = 0; i < block->plan.count; ++i)
                 if (graph_product(block->op+i)) level = RS_CHAIN_XMM;
         bool predicate = rs_region_predicate(block);
-        if (predicate) {
+        bool fp = rs_region_stack(block);
+        if (fp) {
+            node->flow.count = block->plan.count;
+            for (unsigned i = 0; i < block->plan.count; ++i)
+                if (block->op[i].kind == RS_MOV && block->op[i].dst < 8)
+                    node->flow.writes |= 1u << block->op[i].dst;
+            node->flow.ram = block->plan.stack.access;
+            g->fp_stack = g->fp_math = true;
+        } else if (predicate) {
             node->flow.count = block->plan.count;
             node->flow.writes = 1u << RS_AX;
             if (block->op->kind == RS_MOV) node->flow.writes |= 1u << block->op->dst;
@@ -622,7 +630,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         }
         const RSOp *last = g->op + ops;
         if (size != block->plan.size || !size ||
-            (!predicate && block->plan.minimum != clocks - last->cycles + 1)) return false;
+            (!predicate && !fp && block->plan.minimum != clocks - last->cycles + 1)) return false;
         node->reserve = clocks - last->cycles + 1;
         node->fallthrough = block->tag + size;
         node->target = last->kind == RS_RET ? block->return_hint : node->fallthrough + last->imm;
@@ -637,7 +645,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     Emit *e = &storage;
     SideExit guards[RS_REGION_OPS + 1];
     g->vectors = bank.bank != 0;
-    if (g->vectors && g->fp_empty) return false;
+    if ((g->vectors && rs_region_fp(g)) || (g->fp_stack && g->fp_empty)) return false;
     g->floating = bank.floating;
     graph_saved(e, true);
     if (g->vectors) {
@@ -664,6 +672,18 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     SideExit entry = {0};
     graph_slots(e, g, ops, writes, &entry);
     graph_flow(g, nodes, blocks, n);
+    unsigned top[RS_REGION_NODES] = {0};
+    unsigned assigned = 1;
+    for (unsigned j = 0; g->fp_stack && j < n; ++j) {
+        unsigned after = (top[j] + blocks[j]->plan.stack.top) & 7;
+        const unsigned successors[] = {nodes[j].no, nodes[j].yes};
+        for (unsigned i = 0; i < 2; ++i) {
+            unsigned k = successors[i];
+            if (k >= n || (assigned & (1u << k))) continue;
+            assigned |= 1u << k;
+            top[k] = after;
+        }
+    }
     g->header = 0;
     g->repeat = graph_repeat(g, nodes, n);
     // Keep the budget relative to the first cycle on which this node's
@@ -687,7 +707,9 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             g->offset[id] = offset;
             guards[id] = (SideExit){ .cycles = (int)cycles - node->reserve,
                                      .progress = i ? id - 1 : 0 };
-            if (block->plan.stack.compare && i + 2 < node->flow.count) {
+            if (rs_region_stack(block)) {
+                if (!i) graph_stack_fp(e, block, node->first, g->span, top[j], guards + id);
+            } else if (block->plan.stack.compare && i + 2 < node->flow.count) {
                 if (!i) graph_predicate(e, block, node->first, g->span, guards + id);
             } else graph_op(e, g, node, i, last, shadow, guards + id);
             cycles += g->op[id].cycles;

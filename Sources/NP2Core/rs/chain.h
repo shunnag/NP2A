@@ -84,7 +84,7 @@ typedef struct {
     uint32_t fp_address, fp_status, fp_last;
     // Committed x87 checkpoint in a mixed graph. A later FP guard
     // may change fp_address but cannot change these fields.
-    uint32_t fp_dirty, fp_sw, fp_id, fp_offset;
+    uint32_t fp_dirty, fp_sw, fp_id, fp_offset, fp_segment;
 } RSChain;
 
 bool rs_x87_compile(RSBlock *b);

@@ -47,7 +47,7 @@ typedef struct {
     uint32_t low, span;
     uint32_t base, disp; // invariant frame register, lowest slot displacement
     RSPath path;
-    bool padding, vectors, floating, stack, fp_math;
+    bool padding, vectors, floating, stack, fp_math, fp_stack;
     uint8_t ram, count, fp_empty;
     // 1-based IDs. ID zero means no instruction or no flag change.
     uint16_t offset[RS_REGION_OPS + 1];
@@ -75,6 +75,25 @@ static inline bool rs_region_predicate(const RSBlock *b)
     for (unsigned i = prefix; i <= p->last; ++i)
         if (b->op[i].kind != RS_X87 || rs_stores(b->op + i)) return false;
     return true;
+}
+
+// Stack coordinates in a graph are always relative to entry TOP.
+// The first incoming edge suggests the height at each node. Generated
+// code verifies it even on a loop and on every other incoming edge.
+enum { RS_FP_TOP = 7u << 8, RS_FP_POP = 1u << 11, RS_FP_C1 = 1u << 12,
+       RS_FP_PE = 1u << 13, RS_FP_MATH = 1u << 14 };
+static inline bool rs_region_stack(const RSBlock *b)
+{
+    const RSX87Plan *p = &b->plan.stack;
+    return b->plan.path == RS_USER && b->mode == (RS_OP32 | RS_AS32) &&
+           p->precision == 64 && !p->status_tail && !p->compare &&
+           (p->empty || p->required) && p->last < b->plan.count &&
+           b->op[p->last].kind == RS_X87;
+}
+
+static inline bool rs_region_fp(const RSRegion *g)
+{
+    return g->fp_stack || g->fp_empty;
 }
 
 bool rs_x87_enter(RSChain *, const RSRegion *);

@@ -398,6 +398,173 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
     return 1;
 }
 
+// The x87 stack survives unrelated integer operations and a backedge.
+// A late non-finite load or invalid store must leave all earlier nodes
+// committed and every effect of the current node unobservable.
+static int x87_mixed_check(uint32_t linear, unsigned physical)
+{
+    if (!rs_host_can_compile()) return 1;
+    unsigned id = 65000, completed = 0, partial = 0, untouched = 0;
+    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    const FPU_STAT_S saved = FPU_STAT;
+    const __typeof__(FPU_REGS) old = FPU_REGS;
+    unsigned cr0 = CPU_CR0, exceptions = softfloat_exceptionFlags;
+    bool grouping = rs_runtime.group;
+    rs_runtime.group = true;
+    CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
+    uint8_t *data = mem + physical;
+    laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+    laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
+    for (unsigned kind = 0; kind < 10; ++kind) {
+        uint8_t bytes[] = {
+            0xd9,0x06,                  // FLD [ESI]
+            0x83,0xc6,16,0x83,0xc7,8,0x8b,0xd0,
+            0xd8,0x4e,0xf4,            // FMUL [ESI-12]
+            0xd9,0x46,0xf8,0xde,0xc1,  // FLD [ESI-8] / FADDP
+            0x8b,0x46,0xfc,            // MOV EAX,[ESI-4]
+            0xd9,0x1f,0x89,0x47,4,     // FSTP [EDI] / MOV [EDI+4],EAX
+            0x49,0x75,0                 // DEC ECX / JNZ FLD
+        };
+        const unsigned cut[] = {0,2,10,26,sizeof bytes};
+        bytes[sizeof bytes-1] = (uint8_t)(0u - sizeof bytes);
+        if (kind & 1) { bytes[0] = 0xdd; bytes[11] = 0x46; } // FLD f64 / FADD
+        // A store can set the working inexact bit without replacing
+        // the flags from a previous operation.
+        if (kind >= 4) {
+            const uint8_t narrow[] = {
+                0x8b,0x46,0xfc, 0xd9,0x1f, 0x89,0x47,4, // GPRs around FSTP f32
+                0x8b,0xd0,0x8b,0xc2,0x8b,0xd0,0x8b,0xc2
+            };
+            bytes[0] = 0xdd;
+            memcpy(bytes+10, narrow, sizeof narrow);
+            if (kind >= 6) {
+                // More than two deferred stores, then a forwarded load.
+                static const uint8_t tail[] = {0x89,0x17,0x89,0x07,0x8b,0x17,0x8b,0xd2};
+                memcpy(bytes + 18, tail, sizeof tail);
+            }
+            if (kind >= 8) bytes[14] = 0x17; // FST, leaves a different TOP on the backedge
+        }
+        memcpy(data+512, bytes, sizeof bytes);
+        RSBlock leaf[4] = {0};
+        const RSBlock *nodes[4];
+        RSCode code;
+        RSRegion g = {0};
+        FPU_CTRLWORD = 0x37f;
+        rs_x87_select();
+        int reserve[4];
+        for (unsigned n = 0; n < 4; ++n) {
+            RSBlock *b = &leaf[n];
+            nodes[n] = b;
+            b->tag = 0x408200 + cut[n];
+            rs_decode_profile(b, bytes+cut[n], cut[n+1]-cut[n], 3, kind < 4 ? kind >> 1 : kind & 1);
+            if (!(n & 1)) {
+                XCHECK(rs_x87_compile(b) && rs_region_stack(b));
+                reserve[n] = b->plan.stack.clocks - b->op[b->plan.count-1].cycles + 1;
+            } else {
+                XCHECK(rs_lower_chain(b, &code, RS_USER));
+                b->plan.native = rs_host_publish(code.words, code.bytes);
+                reserve[n] = b->plan.minimum;
+            }
+            XCHECK(b->plan.native && b->plan.count == b->count && b->plan.size == cut[n+1]-cut[n]);
+        }
+        XCHECK(rs_lower_region(nodes, 4, &g, &code) && g.fp_stack && g.span == sizeof bytes);
+        RSNative graph = rs_host_publish(code.words, code.bytes);
+        XCHECK(graph);
+        leaf[0].plan.stack.run = leaf[2].plan.stack.run = NULL;
+        for (unsigned i = 0; i < 4096; ++i, ++id) {
+            unsigned test = i & 31;
+            for (unsigned off = 0; off < 192; off += 4) {
+                uint32_t v = (x87_sample() & 0x807fffffu) | 0x3f800000u;
+                if (off % 16 == 4 && ((kind & 1) || kind >= 4)) v = 0x3ff00000 | (v & 0x800fffffu);
+                if (test == 1 && off == 16+8) v = 0x7fc00000;
+                if (test == 1 && off == 16+4 && kind >= 4) v = 0x7ff80000;
+                memcpy(data+off, &v, 4);
+            }
+            RSChain x = {.pc=leaf[0].tag, .code=data+512, .ram=cpu_rs_data_tlb()};
+            x.frame.r[RS_SI] = linear;
+            x.frame.r[RS_DI] = linear + (test == 2 ? 504 : test == 3 ? 4084 : 96);
+            x.frame.r[RS_CX] = 4;
+            x.frame.r[RS_AX] = x87_sample();
+            x.frame.budget = test < 6 || (i & 32) ? 600 : 1 + x87_sample() % 90;
+            FPU_STATUSWORD = x87_sample() & 0x7f3f;
+            FPU_STAT_TOP = (i >> 5) & 7;
+            FPU_STAT.mmxenable = 0;
+            for (unsigned j = 0; j < 8; ++j) FPU_STAT.tag[j] = TAG_Empty;
+            FPU_STAT.tag[8] = TAG_Valid;
+            if (test == 4 || test == 5) {
+                unsigned j = (FPU_STAT_TOP + (test == 4 ? 7 : 6)) & 7;
+                FPU_STAT.tag[j] = TAG_Valid;
+                FPU_STAT.reg[j].d = np2a_f80_from_f32(0x3f800000);
+            }
+            softfloat_exceptionFlags = softfloat_flag_invalid;
+            uint8_t before[192], expected[192];
+            memcpy(before, data, sizeof before);
+            RSChain ref = x;
+            FPU_STAT_S original = FPU_STAT;
+            __typeof__(FPU_REGS) regs = FPU_REGS;
+            RSFlags flags = {0}, result = {0};
+            uint32_t pc = x.pc, prev = 0;
+            for (unsigned step = 0; step < 16; ++step) {
+                unsigned n = step & 3;
+                const RSBlock *b = nodes[n];
+                if ((kind >= 8 && step == 4) || ref.frame.budget < reserve[n] ||
+                    (test == 4 && step == 0) || (test == 1 && step == (kind < 4 ? 6 : 4)) ||
+                    ((test == 2 || test == 3 || (test == 5 && kind < 4)) && step == 2)) break;
+                XCHECK(pc == b->tag);
+                ref.issue = b;
+                ref.pc = pc;
+                ref.code = x.code + cut[n];
+                ref.frame.carry = flags.low & RS_CF;
+                ref.frame.zero_value = !(flags.low & RS_ZF);
+                b->plan.native(&ref);
+                RSProgress stop = rs_unpack(ref.frame.iterations);
+                XCHECK(stop.count == b->count);
+                flags = rs_exit_flags(b, &ref.frame, flags, stop.writer);
+                pc += stop.size;
+                const RSOp *end = b->op + b->count-1;
+                prev = pc - end->len;
+                if (end->kind == RS_JCC && rs_take(end, flags, ref.frame.r[RS_CX])) {
+                    pc += end->imm;
+                    ref.frame.budget -= (int)rs_branch_cost(end) - end->cycles;
+                }
+            }
+            FPU_STAT_S after = FPU_STAT;
+            __typeof__(FPU_REGS) final = FPU_REGS;
+            unsigned flags_after = softfloat_exceptionFlags;
+            memcpy(expected, data, sizeof expected);
+            memcpy(data, before, sizeof before);
+            FPU_STAT = original;
+            FPU_REGS = regs;
+            softfloat_exceptionFlags = softfloat_flag_invalid;
+            XCHECK(rs_x87_enter(&x, &g));
+            graph(&x);
+            if (x.fp_id) rs_x87_leave(&x, &g);
+            XCHECK(!!x.last == !!prev);
+            if (x.last) {
+                uint32_t next, last;
+                XCHECK(rs_region_finish(&g, &x, &next, &last, &result));
+                XCHECK(next == pc && last == prev && result.low == flags.low && result.ov == flags.ov);
+                if (next == g.low + g.span) ++completed;
+                else ++partial;
+            } else ++untouched;
+            XCHECK(!memcmp(x.frame.r, ref.frame.r, sizeof x.frame.r));
+            XCHECK(x.frame.budget == ref.frame.budget);
+            XCHECK(!memcmp(expected, data, sizeof expected) && !memcmp(bytes, data+512, sizeof bytes));
+            XCHECK(!memcmp(&FPU_REGS, &final, sizeof final));
+            XCHECK(!memcmp(&FPU_STAT, &after, sizeof after));
+            XCHECK(softfloat_exceptionFlags == flags_after);
+        }
+    }
+    XCHECK(completed && partial && untouched);
+    FPU_STAT = saved;
+    FPU_REGS = old;
+    CPU_CR0 = cr0;
+    softfloat_exceptionFlags = exceptions;
+    rs_runtime.group = grouping;
+    printf("RS x87 mixed: %u loops, %u partial exits, %u restarts\n", completed, partial, untouched);
+    return 1;
+}
+
 // Cross an x87/integer backedge, including a bad operand on the next
 // lap after a successful FCOMP. The reference executes only whole nodes
 // with the existing linked SoftFloat path and the scalar integer leaf.
@@ -891,6 +1058,7 @@ static int x87_link_check(void)
     puts("RS x87: 4096 interleaved MOV sequences preserve addresses, stores and partial state");
     XCHECK(x87_stack_check(R, P));
     XCHECK(x87_graph_check(R, P));
+    XCHECK(x87_mixed_check(R, P));
     XCHECK(x87_predicate_check(R, P));
     printf("RS x87: %d linked prefixes with live GPRs, budgets, TS, page edges and code alias OK\n", trials);
     return 1;

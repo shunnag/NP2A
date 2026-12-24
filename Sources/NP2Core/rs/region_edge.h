@@ -156,7 +156,7 @@ static inline bool rs_trace_edge(const RSBlock *b, RSChain *x, RSEdge *e, bool p
 
 static inline bool rs_walk_edge(const RSRegion *g, RSChain *x, RSEdge *e, bool prefix)
 {
-    if (g->path < RS_FLAT || g->padding || g->fp_empty || (g->ram && g->path == RS_FLAT)) return false;
+    if (g->path < RS_FLAT || g->padding || rs_region_fp(g) || (g->ram && g->path == RS_FLAT)) return false;
     uint32_t head = g->low + g->offset[1];
     unsigned id = 1, left = 96;
     while (prefix ? e->pc != head : x->frame.budget > 0) {
