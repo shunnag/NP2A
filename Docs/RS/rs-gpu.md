@@ -124,6 +124,20 @@ RS-GPU 0.7.10では、Windows側の [Flip](https://learn.microsoft.com/en-us/win
 - Macで試すときは上の起動例に `NP2A_RS_FLIPS=1` を加えます。テスト用スクリプトでは `--flips` です。通常速度では、PC-98の画面更新1回の間に複数の表示ページが完成しても、切り替わるたびに[Mac側の画面バッファ](../../Sources/NP2Kit/Session/FrameStore.swift)に渡します。Mac側は描画時点の最新の1枚を読みます。切り替え後の書き込みも次の画面更新で反映します。
 - Windows 2000の2 CPUで `--rsdx8-psvb` を実行し、ゲストで442,368サンプル、Macで24,576画素が一致しました。新規3D表示18回、ページ転送23回、デスクトップを含むMetalへのアップロード511回を別々に確認しました。fpsに使うのは新規3D表示の間隔です。
 
+#### Metalへの送信と画面に出た時刻を確認する
+
+上のウインドウでの起動例に `NP2A_RS_FLIPS=1` を追加して、終了後に次のように調べます。計測を有効にすると、3Dの表示ページと一緒に一意な番号が[描画処理](../../Sources/NP2Kit/Presentation/MetalScreenRenderer.swift)まで届きます。
+
+```sh
+Scripts/report-rs-gpu --suite-2001 --delivery "$log"
+Scripts/report-rs-gpu --suite-2001 --require-display-60 "$log"
+```
+
+- 各項目の `delivery` に、ゲストが表示を要求した新規の画面数（`rendered`）、Macが描画を送信した数（`submitted`）、正常に完了した数（`completed`）、[Metalが表示時刻を返した数](https://developer.apple.com/documentation/metal/mtldrawable/presentedtime)（`shown`）が出ます。別の画面に置き換わって送信されなかった分は `not_submitted`、送信したものの表示時刻が0だった分は `skipped` です。同じテクスチャの再表示は数えません。
+- `--require-display-60` は `--require-60` の条件をすべて確認します。さらに、本編の各画面について送信・完了・表示時刻がそろい、すべての表示間隔が1/60秒以内だった場合だけ成功します。コールバックの到着順に依存せず、表示時刻同士の差を取ります。
+- 自動試験用の `--flips` と `--gpu-log` でも送信と完了は調べられます。ウインドウに接続していないレイヤー（`detached`）では、画面に出た時刻を確認できないため、表示の判定には合格しません。
+- 2 CPUのWindows 2000 ProfessionalとRS-GPU 0.7.10で `--rsdx8-psvb` を使うと、18枚の新規3D表示について18枚とも送信と完了を確認できました。ゲスト側442,368サンプルとMac側24,576画素も一致しました。ウインドウがないため `shown` は0、`all_shown_at_60` は偽です。
+
 ### どの区間を改善するか
 
 各項目の `p50_ms`、`p95_ms`、`p99_ms` は表示間隔を短い順に並べ、件数に割合を掛けて切り上げた順位の実測値です。`longest_late_run` は連続して1/60秒を超えた最長の区間数です。テストが切り替わると数え直します。`over_budget_ms` は各区間で1/60秒を超えた分だけを合計します。短い区間で相殺しないため、平均60 fpsを超えている場面でも改善に必要な時間が分かります。
