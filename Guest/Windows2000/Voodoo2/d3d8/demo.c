@@ -38,6 +38,31 @@ static unsigned tests, samples, expected, actual, width, height, bits;
 static HRESULT hr;
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
+// A request for the full chain can still yield a single level. Some
+// early runtimes do not reject an out-of-range LockRect cleanly.
+static BOOL check_levels(IDirect3DTexture8 *image, unsigned levels)
+{
+    unsigned count = image ? IDirect3DTexture8_GetLevelCount(image) : 0;
+    if (count == levels) return TRUE;
+    operation = "Texture level count";
+    expected = levels;
+    actual = count;
+    hr = E_FAIL;
+    return FALSE;
+}
+
+static BOOL lock_texture(IDirect3DTexture8 *image, unsigned level, D3DLOCKED_RECT *lock,
+                         unsigned row_bytes, unsigned rows, unsigned alignment)
+{
+    TRY("Lock texture", IDirect3DTexture8_LockRect(image, level, lock, NULL, 0));
+    if (lock->pBits && lock->Pitch >= (int)row_bytes && !(lock->Pitch & (alignment - 1)) &&
+        (unsigned)lock->Pitch <= 0x7fffffff / rows) return TRUE;
+    IDirect3DTexture8_UnlockRect(image, level);
+    operation = "Texture row pitch";
+    hr = E_FAIL;
+    return FALSE;
+}
+
 #include "effects.h"
 #include "info.h"
 #include "compressed.h"
@@ -60,9 +85,11 @@ static BOOL textures(void)
     for (unsigned n = 0; n < IMAGES; n++) {
         TRY("CreateTexture", IDirect3DDevice8_CreateTexture(dev, 128, 128, 0, 0, formats[n],
                                                             D3DPOOL_MANAGED, images + n));
+        if (!check_levels(images[n], 8)) return FALSE;
+        unsigned bytes = n < 4 ? 2 : 4;
         for (unsigned level = 0, size = 128; size; level++, size >>= 1) {
             D3DLOCKED_RECT rect;
-            TRY("Lock texture", IDirect3DTexture8_LockRect(images[n], level, &rect, NULL, 0));
+            if (!lock_texture(images[n], level, &rect, size * bytes, size, bytes)) return FALSE;
             DWORD value = texel(n, level);
             for (unsigned y = 0; y < size; y++) {
                 BYTE *row = (BYTE *)rect.pBits + y * rect.Pitch;
@@ -242,6 +269,14 @@ static BOOL pixels(unsigned level)
 {
     D3DLOCKED_RECT rect;
     TRY("Lock back buffer", IDirect3DSurface8_LockRect(back, &rect, NULL, D3DLOCK_READONLY));
+    unsigned bytes = bits / 8;
+    if (!rect.pBits || rect.Pitch < (int)(width * bytes) || (rect.Pitch & (bytes - 1)) ||
+        (unsigned)rect.Pitch > 0x7fffffff / height) {
+        IDirect3DSurface8_UnlockRect(back);
+        operation = "Back buffer row pitch";
+        hr = E_FAIL;
+        return FALSE;
+    }
     for (unsigned n = 0; n < IMAGES; n++) {
         expected = colors[(n + level) % IMAGES];
         if (compressed && transparent(n, level)) expected = 0xffff;

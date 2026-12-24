@@ -9,7 +9,8 @@ static BOOL effect_texture(IDirect3DTexture8 **dst, D3DFORMAT fmt, DWORD color, 
     D3DLOCKED_RECT lock;
     unsigned side = large_map && dst == &delta[0][0] ? 512 : 4;
     TRY("Bump texture", IDirect3DDevice8_CreateTexture(dev, side, side, 1, 0, fmt, D3DPOOL_MANAGED, dst));
-    TRY("Bump lock", IDirect3DTexture8_LockRect(*dst, 0, &lock, NULL, 0));
+    unsigned bytes = fmt == D3DFMT_V8U8 || fmt == D3DFMT_L6V5U5 ? 2 : 4;
+    if (!check_levels(*dst, 1) || !lock_texture(*dst, 0, &lock, side * bytes, side, bytes)) return FALSE;
     for (unsigned y = 0; y < side; ++y) {
         BYTE *row = (BYTE *)lock.pBits + y * lock.Pitch;
         for (unsigned x = 0; x < side; ++x) {
@@ -33,9 +34,10 @@ static BOOL wide_base(void)
 {
     TRY("Large texture", IDirect3DDevice8_CreateTexture(dev, 1024, 1024, 11, 0,
                                                        D3DFMT_X8R8G8B8, D3DPOOL_MANAGED, &base_map));
+    if (!check_levels(base_map, 11)) return FALSE;
     for (unsigned i = 0, side = 1024; side; ++i, side >>= 1) {
         D3DLOCKED_RECT lock;
-        TRY("Large lock", IDirect3DTexture8_LockRect(base_map, i, &lock, NULL, 0));
+        if (!lock_texture(base_map, i, &lock, side * 4, side, 4)) return FALSE;
         DWORD rgb = !i ? 0xff402010 : i == 9 ? 0xff204010 : i == 10 ? 0xff102040 : 0xffff00ff;
         for (unsigned y = 0; y < side; ++y) {
             DWORD *row = (DWORD *)((BYTE *)lock.pBits + y * lock.Pitch);

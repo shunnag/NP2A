@@ -18,16 +18,11 @@ static BOOL compressed_textures(IDirect3D8 *api)
                                                    D3DRTYPE_TEXTURE, fmt));
         TRY("Create DXT texture", IDirect3DDevice8_CreateTexture(dev, 128, 128, 0, 0, fmt,
                                                                  D3DPOOL_MANAGED, images + n));
+        if (!check_levels(images[n], 8)) return FALSE;
         for (unsigned level = 0, size = 128; size; level++, size >>= 1) {
             D3DLOCKED_RECT rect;
-            TRY("Lock DXT", IDirect3DTexture8_LockRect(images[n], level, &rect, NULL, 0));
             unsigned blocks = (size + 3) / 4, words = fmt == D3DFMT_DXT1 ? 2 : 4;
-            if (!rect.pBits || rect.Pitch < (int)(blocks * words * 4) || (rect.Pitch & 3)) {
-                IDirect3DTexture8_UnlockRect(images[n], level);
-                operation = "Compressed pitch";
-                hr = E_FAIL;
-                return FALSE;
-            }
+            if (!lock_texture(images[n], level, &rect, blocks * words * 4, blocks, 4)) return FALSE;
             DWORD rgb = colors[(n + level) % IMAGES];
             BOOL hidden = transparent(n, level);
             for (unsigned y = 0; y < blocks; ++y) {
