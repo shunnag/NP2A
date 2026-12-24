@@ -13,6 +13,7 @@ typedef struct {
     unsigned materials, used, width, height, refs;
     // One-based material/sampler indices. No guest pointers survive a draw.
     uint16_t recent[256];
+    uint32_t program_image[256]; // offset + 1 of a rebased sampler face
 } RS8Queue;
 
 static RS8Queue rs8_queue;
@@ -56,10 +57,10 @@ static void rs8_replay(const RS8Queue *a)
         r.next = m->next;
         r.third = m->third;
         memcpy(r.bump, m->bump, sizeof r.bump);
-        if (a->region.features & RS8_PIXEL_PROGRAM) {
-            const RS8PSState *ps = (const RS8PSState *)a->map.textures;
+        if (m->program) {
+            const RS8PSState *ps = (const RS8PSState *)(a->map.textures + (m->program - 1));
             const RS8PSFace *extra = (const RS8PSFace *)(ps + 1);
-            rs8_raster(&r, face->v, ps, extra + i);
+            rs8_raster(&r, face->v, ps, extra + (i - m->first));
         } else rs8_triangle(&r, face->v);
     }
 }
@@ -73,6 +74,21 @@ static void rs8_plane(const RS8Queue *a, bool write)
         unsigned start = (y / p->cards) * s->stride + p->left;
         uint16_t *color = s->color + start;
         uint16_t *depth = s->depth + start;
+        if (p->features & RS8_RENDER) {
+            // The render target aliases the buffer as RG32Uint. It is
+            // private until successful completion, just like compute.
+            uint32_t *dst = a->map.plane + 2 * 1024 * row;
+            if (write) {
+                if (s->xrgb) for (unsigned x = 0; x < p->width; ++x) s->xrgb[start+x] = dst[x*2];
+                else for (unsigned x = 0; x < p->width; ++x) color[x] = (uint16_t)dst[x*2];
+                for (unsigned x = 0; x < p->width; ++x) depth[x] = (uint16_t)dst[x*2+1];
+            } else {
+                if (s->xrgb) for (unsigned x = 0; x < p->width; ++x) dst[x*2] = s->xrgb[start+x];
+                else for (unsigned x = 0; x < p->width; ++x) dst[x*2] = color[x];
+                for (unsigned x = 0; x < p->width; ++x) dst[x*2+1] = depth[x];
+            }
+            continue;
+        }
         uint32_t *pair = a->map.plane + p->width * row;
         if (s->xrgb) {
             // Keep both planes until completion. GPU failure can still
@@ -104,7 +120,9 @@ static void rs8_flush(void)
     // tests. Flat layers keep their direct shader walk.
     const RS8Region *r = &a->region;
     unsigned tiles = ((r->width + 15) / 16) * ((r->height + 15) / 16);
-    if (r->faces > 128 || a->refs * 3 < tiles * r->faces) {
+    if (!a->chip && rs8_metal_triangles(r)) {
+        a->region.features |= RS8_RENDER;
+    } else if (r->faces > 128 || a->refs * 3 < tiles * r->faces) {
         // Each 16x16 reference expands to at most four 8x8 references.
         // Bound capacity before binning and keep the coarser lists for
         // large faces or small batches that cannot amortise a bigger index.
@@ -264,6 +282,8 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     a->refs += refs;
     unsigned index = a->materials++;
     RS8Material *m = a->map.materials + index;
+    m->program = 0;
+    m->first = b->faces;
     m->style = q->style;
     m->next.stage = r->next.stage;
     m->third.stage = r->third.stage;

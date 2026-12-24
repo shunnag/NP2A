@@ -13,10 +13,11 @@
 
 static bool v2_unavailable;
 static bool fail, failed;
-static unsigned submissions, tiled, last_shift;
+static unsigned submissions, tiled, last_shift, rendered;
 static bool checked(const RS8Region *r, uint32_t *stats)
 {
     ++submissions;
+    rendered += !!(r->features & RS8_RENDER);
     tiled += !!r->tiled;
     last_shift = r->tiled;
     assert(rs8_metal_run(r, stats));
@@ -395,20 +396,35 @@ static void full_bins(uint32_t *bins, bool fine)
 enum { MIXED, SUBPIXEL, FINE, DENSE, LARGE };
 static void geometry_test(unsigned cards, unsigned extra, bool replay, bool blocks, unsigned mode)
 {
+    bool integrated = !cards;
+    if (integrated) cards = 1;
     bool dual = extra > 0, triple = extra == 2;
     enum { layers = 32, per_layer = 1024 };
-    unsigned w = cards == 2 ? 1024 : 640, h = cards == 2 ? 768 : 480;
+    unsigned w = cards == 2 || integrated ? 1024 : 640, h = cards == 2 || integrated ? 768 : 480;
     V2Card *cpu = calloc(cards, sizeof *cpu), *gpu = calloc(cards, sizeof *gpu);
     uint8_t *ram = calloc(1, XPDM_BYTES);
     RS8Vertex *v = malloc(3 * per_layer * sizeof *v);
     assert(cpu && gpu && ram && v);
-    board(cpu, cards, w, h);
-    memcpy(gpu, cpu, cards * sizeof *cpu);
+    if (!integrated) {
+        board(cpu, cards, w, h);
+        memcpy(gpu, cpu, cards * sizeof *cpu);
+    }
     ND2 d = {.pixels = (uint32_t *)ram};
     RS8Packet q = {.version = RS8_VERSION, .size = sizeof q, .cards = cards, .width = w, .height = h,
                    .count = per_layer};
     RS8Target ref, test;
-    assert(rs8_target(&ref, cpu, cards, &d, &q) && rs8_target(&test, gpu, cards, &d, &q));
+    unsigned draws = rendered;
+    uint16_t *base = NULL;
+    if (integrated) {
+        if (blocks) q.version = RS8_VERSION_XRGB;
+        base = malloc(ND2_GPU_BYTES);
+        d.gpu = base;
+        assert(base && rs8_target(&ref, NULL, 1, &d, &q));
+        memset(base, 0xc1, ND2_GPU_BYTES);
+        d.gpu = malloc(ND2_GPU_BYTES);
+        assert(d.gpu && rs8_target(&test, NULL, 1, &d, &q));
+        memcpy(d.gpu, base, ND2_GPU_BYTES);
+    } else assert(rs8_target(&ref, cpu, cards, &d, &q) && rs8_target(&test, gpu, cards, &d, &q));
     uint64_t tc = 0, tg = 0;
     unsigned before = submissions, bins = tiled;
     RS8Stats totals = rs8_stats;
@@ -527,11 +543,21 @@ static void geometry_test(unsigned cards, unsigned extra, bool replay, bool bloc
     assert(rs8_stats.metal == totals.metal + (replay ? 0 : layers * per_layer));
     assert(rs8_stats.replayed == totals.replayed + (replay ? layers * per_layer : 0));
     assert(rs8_stats.direct == totals.direct);
-    assert(submissions == before + 1 && tiled == bins + 1);
-    assert(last_shift == (mode == LARGE ? 4 : 3));
-    same(cpu, gpu, cards, layers);
-    printf("RS3D tiles %ux%u%s %ux%u cards=%u layers=%u geometry=%u CPU=%.2fms %s=%.2fms VRAM, Z, counters exact\n",
+    assert(submissions == before + 1);
+    if (integrated) {
+        assert(rendered == draws + 1 && tiled == bins && !last_shift);
+        assert(!memcmp(base, d.gpu, ND2_GPU_BYTES));
+        printf("RS-GPU triangles mode=%u stages=%u %s geometry=%u CPU=%.2fms %s=%.2fms full colour and depth exact\n",
+               mode, extra + 1, blocks ? "DXT XRGB" : "565", layers * per_layer, tc / 1.e6,
+               replay ? "replay" : "render", tg / 1.e6);
+        free(base);
+        free(d.gpu);
+    } else {
+        assert(tiled == bins + 1 && last_shift == (mode == LARGE ? 4 : 3));
+        same(cpu, gpu, cards, layers);
+        printf("RS3D tiles %ux%u%s %ux%u cards=%u layers=%u geometry=%u CPU=%.2fms %s=%.2fms VRAM, Z, counters exact\n",
            1u << last_shift, 1u << last_shift, blocks ? " DXT" : "", w, h, cards, extra + 1, layers * per_layer, tc / 1.e6, replay ? "replay" : "Metal", tg / 1.e6);
+    }
     free(cpu);
     free(gpu);
     free(ram);
@@ -890,6 +916,13 @@ int main(void)
     }
     geometry_test(2, 0, true, false, SUBPIXEL);
     geometry_test(2, 0, false, false, LARGE);
+    for (unsigned mode = MIXED; mode <= LARGE; ++mode) {
+        state = 13283;
+        geometry_test(0, 0, false, false, mode);
+    }
+    geometry_test(0, 2, false, false, MIXED);
+    geometry_test(0, 2, false, true, MIXED);
+    geometry_test(0, 2, true, true, SUBPIXEL);
     mip_lookup();
     large_mips(1, false);
     large_mips(2, false);
@@ -899,14 +932,22 @@ int main(void)
     color_stages(2, true);
     alternating(false);
     alternating(true);
-    pixel_programs(1, false, false, false);
-    pixel_programs(2, false, false, false);
-    pixel_programs(2, true, false, false);
-    pixel_programs(1, false, true, false);
-    pixel_programs(1, true, true, false);
-    pixel_programs(1, false, true, true);
-    pixel_programs(1, true, true, true);
+    pixel_programs(1, false, false, false, false);
+    pixel_programs(2, false, false, false, false);
+    pixel_programs(2, true, false, false, false);
+    pixel_programs(1, false, true, false, false);
+    pixel_programs(1, true, true, false, false);
+    // Reproduces a green-channel rounding difference at (202,98)
+    // when the host contracts the ps.1.1 multiply and add.
+    state = 3506384744u;
+    pixel_programs(1, false, true, true, false);
+    pixel_programs(1, true, true, true, false);
+    pixel_programs(1, false, true, true, true);
+    pixel_programs(1, true, true, true, true);
+    pixel_programs(2, false, false, false, true);
     rs8_metal_close();
     rs_v2_metal_close();
+    printf("RS-GPU hardware triangles: %u batches\n", rendered);
+    assert(rendered >= 4);
     return 0;
 }

@@ -15,6 +15,7 @@ PCI の Voodoo2 と RS3D.SYS は必要ありません。
 
 描画確認
 A:\RSDX8.EXE /info     ドライバの機能
+A:\RSDX8.EXE /xrgb     32 ビット表示の色を下位ビットまで検査
 A:\RSDX8.EXE /vs       頂点シェーダー
 A:\RSDX8.EXE /ps       頂点とピクセルのシェーダー
 A:\RSDX8.EXE /cube     キューブマップ

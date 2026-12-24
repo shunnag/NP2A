@@ -232,14 +232,17 @@ fail:
 }
 
 #ifdef RS8_METAL
-// Program draws own the entire queue for one dispatch. Its existing
-// snapshot stores state, per-triangle attributes, then packed texture
-// levels. If it cannot hold all bytes, fall back before committing a
-// single face. A GPU failure replays the very same immutable data.
+// Keep all faces in issue order, even across fixed and programmable
+// draws. Preflight the whole packet before committing any queue entry.
+// The aligned program, extra vertex attributes and texels form an
+// immutable snapshot for both Metal and recovery on the CPU.
 static bool rs8_ps_enqueue(RS8Target *r, const RS8PSState *ps, const RS8PSBatch *batch)
 {
-    if (rs8_pending() || batch->visible != r->q->count || !batch->visible ||
-        batch->visible > RS8_GROUP || rs8_active(&r->q->image)) return false;
+    if (batch->visible != r->q->count || !batch->visible ||
+        batch->visible > RS8_GROUP || rs8_active(&r->q->image) ||
+        rs8_active(&r->next.image) || rs8_active(&r->third.image)) return false;
+    _Static_assert(sizeof(RS8PSState) + sizeof(RS8PSFace)*RS8_GROUP <= RS8_SNAPSHOT,
+                   "a batch of untextured faces must fit");
     unsigned used = sizeof(*ps) + sizeof(RS8PSFace) * batch->visible;
     unsigned sizes[4][6][RS8_WIDE_LODS];
     for (unsigned i = 0; i < 4; ++i) for (unsigned k = 0; k < 6; ++k) {
@@ -252,16 +255,34 @@ static bool rs8_ps_enqueue(RS8Target *r, const RS8PSState *ps, const RS8PSBatch 
             used += (bytes + 3) & ~3u;
         }
     }
-    if (!rs8_enqueue(r, batch->position)) return false;
     RS8Queue *a = &rs8_queue;
+    if (used > RS8_SNAPSHOT - ((a->used + 15u) & ~15u)) rs8_flush();
+    // The ordinary allocator can flush on a size, mode or bin limit.
+    // Recompute offsets and consult snapshot indices only after it.
+    if (!rs8_enqueue(r, batch->position)) return false;
     a->region.features |= RS8_PIXEL_PROGRAM;
-    RS8PSState *copy = (RS8PSState *)a->map.textures;
+    a->used = (a->used + 15u) & ~15u;
+    a->map.materials[a->materials - 1].program = a->used + 1;
+    RS8PSState *copy = (RS8PSState *)(a->map.textures + a->used);
     *copy = *ps;
     unsigned uv = (unsigned)sizeof(RS8PSFace) * batch->visible;
     memcpy(copy + 1, batch->face, uv);
-    a->used = sizeof(*copy) + uv;
+    a->used += sizeof(*copy) + uv;
     for (unsigned i = 0; i < 4; ++i) for (unsigned k = 0; k < 6; ++k) {
         RS8Image *im = copy->map[i].face + k;
+        if (!im->levels) continue;
+        // A repeated guest address is a hint, never proof of identity.
+        // Compare every used level including padding before sharing.
+        unsigned slot = rs8_slot(im);
+        unsigned at = a->program_image[slot];
+        if (at) {
+            const RS8Image *old = (const RS8Image *)(a->map.textures + (at - 1));
+            if (rs8_same_image(a, r, sizes[i][k], im, old)) {
+                *im = *old;
+                continue;
+            }
+        }
+        a->program_image[slot] = (unsigned)((uint8_t *)im - a->map.textures) + 1;
         for (unsigned j = 0; j < im->levels; ++j) {
             unsigned bytes = sizes[i][k][j];
             memcpy(a->map.textures + a->used, r->ram + rs8_offset_at(im, j), bytes);
@@ -292,8 +313,10 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
 #ifdef RS8_METAL
         rs8_stats.draws++;
         submitted = rs8_ps_enqueue(r, &state, &batch);
-        if (submitted) rs8_flush();
-        else rs8_stats.direct += q->count;
+        if (!submitted && q->count) {
+            rs8_stats.direct += q->count;
+            rs8_flush();
+        }
 #endif
         if (!submitted) for (unsigned j = 0; j < q->count; ++j)
             rs8_raster(r, batch.position + 3*j, &state, batch.face + j);

@@ -28,6 +28,9 @@ static const D3DFORMAT formats[] = {
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
+// Deliberately choose values that a RGB565 round trip cannot reproduce.
+static const DWORD exact_rgb[IMAGES] = {0x123456, 0xabcde1, 0x987654, 0x030507, 0x81d435, 0xfaf4f8};
+static BOOL exact_color;
 static BOOL buffered, small, transform, dual, effects, triple, compressed, software, large_map, color_only;
 static HWND window;
 static IDirect3DDevice8 *dev;
@@ -240,6 +243,7 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
     if (color_only) {
         static const DWORD rgb[IMAGES] = {0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff};
         DWORD factor = level == 2 ? 0xffff00ff : level == 1 ? 0xffff0000 : 0xff000000 | rgb[index];
+        if (exact_color && bits == 32 && level == 0) factor = 0xff000000 | exact_rgb[index];
         TRY("Texture factor", IDirect3DDevice8_SetRenderState(dev, D3DRS_TEXTUREFACTOR, factor));
         TRY("Middle texture", IDirect3DDevice8_SetTexture(dev, 1, level == 2 ? (IDirect3DBaseTexture8 *)first : NULL));
         if (level != 1) first = NULL;
@@ -302,17 +306,19 @@ static BOOL pixels(unsigned level)
         }
         if (triple) expected = third_result(n, level);
         else if (effects) expected = effect_result(n, level);
+        BOOL exact = exact_color && bits == 32 && level == 0;
+        if (exact) expected = exact_rgb[n];
         for (unsigned y = 0; y < 64; ++y) {
             const BYTE *row = (BYTE *)rect.pBits + (top(n) + y) * rect.Pitch;
             for (unsigned x = left(n); x < left(n) + 64; ++x) {
                 if (bits == 16) actual = ((const WORD *)row)[x];
                 else {
                     DWORD c = ((const DWORD *)row)[x];
-                    actual = (c >> 8 & 0xf800) | (c >> 5 & 0x07e0) | (c >> 3 & 31);
+                    actual = exact ? c & 0xffffff : (c >> 8 & 0xf800) | (c >> 5 & 0x07e0) | (c >> 3 & 31);
                 }
                 if (actual != expected) {
                     IDirect3DSurface8_UnlockRect(back);
-                    operation = "RGB565 comparison";
+                    operation = exact ? "X8R8G8B8 comparison" : "RGB565 comparison";
                     hr = E_FAIL;
                     return FALSE;
                 }
@@ -495,7 +501,7 @@ void start(void)
     compressed = !lstrcmpiA(name, "dxt");
     software = !lstrcmpiA(name, "swbump") || !lstrcmpiA(name, "swtriple") ||
                !lstrcmpiA(name, "swwide") || !lstrcmpiA(name, "swcolor") || !lstrcmpiA(name, "swbuffer");
-    software = software || !lstrcmpiA(name, "swvs") || !lstrcmpiA(name, "swvsvb");
+    software = software || !lstrcmpiA(name, "swxrgb") || !lstrcmpiA(name, "swvs") || !lstrcmpiA(name, "swvsvb");
     software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
                !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat");
@@ -504,7 +510,8 @@ void start(void)
     triple = large_map || !lstrcmpiA(mode, "triple");
     effects = triple || !lstrcmpiA(mode, "bump");
     dual = effects || !lstrcmpiA(mode, "dual");
-    color_only = !lstrcmpiA(mode, "color");
+    exact_color = !lstrcmpiA(mode, "xrgb");
+    color_only = exact_color || !lstrcmpiA(mode, "color");
     dependent = !lstrcmpiA(mode, "psmat");
     cube_test = dependent || !lstrcmpiA(mode, "cube") || !lstrcmpiA(mode, "cubef");
     quad_test = !lstrcmpiA(mode, "ps4") || !lstrcmpiA(mode, "quad");
@@ -528,6 +535,7 @@ void start(void)
                       programmable ? (buffered ? "vs_1_1, VB and IB" : "vs_1_1, user vertices") :
                       compressed ? "DXT1-5, alpha test, 3 mip levels" :
                       buffered ? "System memory VB and IB with offsets" :
+                      exact_color ? "X8R8G8B8 exact color and RGB565" :
                       color_only ? "Unbound color stages, 1 UV set" :
                       large_map ? "1024x1024, 11 mips, 512x512 V8U8" :
                       triple ? "Base, bump, environment" :

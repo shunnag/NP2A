@@ -2,7 +2,7 @@
 // four samplers, kill, alpha/depth tests, cube orientation, and replay
 // after both the original geometry and texture bytes have changed.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wide)
+static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wide, bool mixed)
 {
     enum { width = 256, height = 128, faces = 32 };
     V2Card *cpu = calloc(cards, sizeof *cpu), *gpu = calloc(cards, sizeof *gpu);
@@ -53,6 +53,7 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
     RS8Vertex v[faces*3];
     RS8PSFace extra[faces];
     RS8PSBatch batch = {.position=v, .face=extra, .visible=faces, .capacity=faces};
+    unsigned before = submissions;
     for (unsigned j = 0; j < sizeof programs / sizeof *programs; ++j) {
         RS8PSState env = {0};
         if (programs[j].size) assert(rs8_ps_decode(&env.program, programs + j));
@@ -85,17 +86,39 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
             assert(rs8_ps_coords(&env, v + 3*i, extra + i));
         }
         for (unsigned i = 0; i < faces; ++i) rs8_raster(&ref, v + 3*i, &env, extra+i);
-        unsigned before = submissions;
+        if (mixed && j == 0) {
+            // A fixed-function command in the middle of a group must
+            // ignore older programs even when the batch uses PS 1.1.
+            assert(rs8_ps_enqueue(&test, &env, &batch));
+            unsigned size = rs8_queue.used;
+            unsigned attributes = sizeof env + sizeof extra;
+            for (unsigned i = 0; i < faces; ++i) rs8_triangle(&ref, v + 3*i);
+            assert(rs8_enqueue(&test, v));
+            assert(rs8_queue.map.materials[1].program == 0);
+            for (unsigned i = 0; i < faces; ++i) rs8_raster(&ref, v + 3*i, &env, extra+i);
+            assert(rs8_ps_enqueue(&test, &env, &batch));
+            assert(rs8_queue.used == size + attributes);
+            // Rebinding a mutable cube must resnapshot the changed face only.
+            memset(ram + XPDM_HEAP, 0x8f, 1024);
+            for (unsigned i = 0; i < faces; ++i) rs8_raster(&ref, v + 3*i, &env, extra+i);
+        }
         assert(rs8_ps_enqueue(&test, &env, &batch) && rs8_queue.region.features ==
                (RS8_PIXEL_PROGRAM | (wide ? RS8_WIDE_TARGET : 0)));
+        if (mixed && j == 0)
+            assert(rs8_queue.used == 3 * (sizeof env + sizeof extra) + 7 * 1024);
         memset(v, 0, sizeof v);
         memset(extra, 0, sizeof extra);
         memset(&env, 0, sizeof env);
         memset(ram + XPDM_HEAP, 0, 24 * 1024);
+        if (mixed && j + 1 < sizeof programs / sizeof *programs) {
+            assert(submissions == before);
+            continue;
+        }
         fail = replay;
         rs8_flush();
         fail = false;
         assert(submissions == before + 1 && !rs8_pending());
+        before = submissions;
         if (integrated) {
             for (unsigned y = 0; y < height; ++y) {
                 unsigned a = y * ref.view[0].stride, b = y * test.view[0].stride;
@@ -107,6 +130,7 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
     }
     printf("RS3D ps_1_1: %u cards, %s, six cube faces, DXT, four samplers and Z exact\n",
            integrated ? 0 : cards, replay ? "replay" : "Metal");
+    if (mixed) puts("RS-GPU: 11 fixed and programmable draws in one submission, texture rebinding exact");
     if (wide) {
         free(ref.view[0].xrgb);
         puts("RS-GPU: four samplers, X8R8G8B8 blending and Z16 exact");

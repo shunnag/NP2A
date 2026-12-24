@@ -34,6 +34,9 @@ typedef struct {
     RS8Style style;
     RS8Layer next, third;
     float bump[6];
+    // Zero for the fixed pipeline. Otherwise an offset + 1 into the
+    // immutable texture snapshot and this command's first face.
+    unsigned program, first;
 } RS8Material;
 
 typedef struct {
@@ -41,7 +44,7 @@ typedef struct {
     unsigned left, top, width, height, cards, faces, tiled, features;
 } RS8Region;
 enum { RS8_NEEDS_DXT = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
-       RS8_WIDE_TARGET = 32 };
+       RS8_WIDE_TARGET = 32, RS8_RENDER = 64 };
 
 typedef struct {
     RS8Face *faces;
@@ -51,11 +54,12 @@ typedef struct {
 } RS8Workspace;
 
 _Static_assert(sizeof(RS8Vertex) == 48 && sizeof(RS8Face) == 164 &&
-               sizeof(RS8Material) == 500 && sizeof(RS8Region) == 32, "Metal draw layout");
+               sizeof(RS8Material) == 508 && sizeof(RS8Region) == 32, "Metal draw layout");
 
 // CPU owns these mappings except inside rs8_metal_run. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.
 bool rs8_metal_map(RS8Workspace *);
+bool rs8_metal_triangles(const RS8Region *);
 bool rs8_metal_run(const RS8Region *, uint32_t counters[RS8_METRICS]);
 void rs8_metal_warm(void);
 void rs8_metal_close(void);

@@ -14,6 +14,8 @@ static id<MTLBuffer> rs8_buffers[RS8Buffers];
 enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_LAYERS = 4,
        RS8_PIXEL = 5, RS8_VARIANTS };
 static id<MTLComputePipelineState> rs8_pipelines[RS8_VARIANTS];
+static id<MTLRenderPipelineState> rs8_render[RS8_VARIANTS];
+static id<MTLTexture> rs8_target_image;
 static bool rs8_tried;
 static dispatch_group_t rs8_building;
 
@@ -32,9 +34,35 @@ static void rs8_join(void)
 void rs8_metal_close(void)
 {
     rs8_join();
+    DROP(rs8_target_image);
+    for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_render[i]);
     for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
     for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_pipelines[i]);
     rs8_tried = false;
+}
+
+static void rs8_build_render(id<MTLLibrary> lib, unsigned variant)
+{
+    MTLFunctionConstantValues *values = [[MTLFunctionConstantValues alloc] init];
+    [values setConstantValue:&variant type:MTLDataTypeUInt atIndex:0];
+    NSError *err = nil;
+    id<MTLFunction> vertex = [lib newFunctionWithName:@"rs8Vertex"];
+    id<MTLFunction> fragment = [lib newFunctionWithName:@"rs8Fragment" constantValues:values error:&err];
+    DROP(values);
+    if (vertex && fragment) {
+        MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
+        d.vertexFunction = vertex;
+        d.fragmentFunction = fragment;
+        d.colorAttachments[0].pixelFormat = MTLPixelFormatRG32Uint;
+        rs8_render[variant] = [lib.device newRenderPipelineStateWithDescriptor:d error:&err];
+        DROP(d);
+    }
+    DROP(vertex);
+    DROP(fragment);
+#ifdef RS8_VERIFY
+    if (!rs8_render[variant]) fprintf(stderr, "RS-GPU render pipeline %u: %s\n",
+                                      variant, err.localizedDescription.UTF8String ?: "missing shader");
+#endif
 }
 
 static void rs8_compile(id<MTLDevice> device)
@@ -53,6 +81,7 @@ static void rs8_compile(id<MTLDevice> device)
         for (unsigned i = 0; i < RS8_VARIANTS; ++i) {
             rs8_pipelines[i] = newPipeline(library, @"rs8Raster", MTLDataTypeUInt, &i);
             if (!i && !rs8_pipelines[i]) break;
+            rs8_build_render(library, i);
         }
         DROP(library);
     }
@@ -86,6 +115,11 @@ static void rs8_prepare(void)
             return;
         }
     }
+    MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Uint
+                                      width:1024 height:768 mipmapped:NO];
+    desc.storageMode = MTLStorageModeShared;
+    desc.usage = MTLTextureUsageRenderTarget;
+    rs8_target_image = [rs8_buffers[3] newTextureWithDescriptor:desc offset:0 bytesPerRow:1024 * 8];
 }
 
 bool rs8_metal_map(RS8Workspace *map)
@@ -100,6 +134,54 @@ bool rs8_metal_map(RS8Workspace *map)
     }
 }
 
+static unsigned rs8_variant(const RS8Region *r)
+{
+    // Every draw in the batch contributes its requirements. Use
+    // specialised sampling only when every stage qualifies.
+    unsigned kind;
+    switch (r->features & ~(RS8_WIDE_TARGET | RS8_RENDER)) {
+    case 0:
+    case RS8_NON_565:                    kind = RS8_BASE; break;
+    case RS8_NEEDS_LAYERS:               kind = RS8_LAYER_565; break;
+    case RS8_NEEDS_LAYERS | RS8_NON_565: kind = RS8_BASE_LAYERS; break;
+    default:
+        kind = (r->features & RS8_PIXEL_PROGRAM) ? RS8_PIXEL :
+               (r->features & RS8_NEEDS_DXT) ? RS8_DXT : RS8_GENERAL;
+        break;
+    }
+    return kind;
+}
+
+// The PCI boards expose hardware event counters. Only the independent
+// GPU can skip reduction of the per-pixel Z, alpha and fragment counts.
+bool rs8_metal_triangles(const RS8Region *r)
+{
+    return rs8_target_image && rs8_render[rs8_variant(r)] && r->cards == 1;
+}
+
+static bool rs8_render_run(const RS8Region *r, unsigned kind)
+{
+    if (!rs8_target_image || !rs8_render[kind] || r->cards != 1 || r->tiled) return false;
+    MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+    pass.colorAttachments[0].texture = rs8_target_image;
+    pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+    pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+    id<MTLCommandBuffer> command = [queue commandBuffer];
+    id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
+    if (!encoder) return false;
+    [encoder setRenderPipelineState:rs8_render[kind]];
+    [encoder setViewport:(MTLViewport){-512.0 - r->left, -512.0 - r->top, 2048, 2048, 0, 1}];
+    [encoder setScissorRect:(MTLScissorRect){0, 0, r->width, r->height}];
+    [encoder setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
+    for (unsigned i = 0; i < 3; ++i) [encoder setFragmentBuffer:rs8_buffers[i] offset:0 atIndex:i];
+    [encoder setFragmentBytes:r length:sizeof *r atIndex:6];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:r->faces * 3];
+    [encoder endEncoding];
+    [command commit];
+    [command waitUntilCompleted];
+    return command.status == MTLCommandBufferStatusCompleted;
+}
+
 bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
 {
     @autoreleasepool {
@@ -108,18 +190,10 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
             r->width > 1024 || r->left > 1024 - r->width ||
             r->height > 768 || r->top > 768 - r->height || (r->cards != 1 && r->cards != 2))
             return false;
-        // Every draw in the batch contributes its requirements. Use
-        // specialised sampling only when every stage qualifies.
-        unsigned kind;
-        switch (r->features & ~RS8_WIDE_TARGET) {
-        case 0:
-        case RS8_NON_565:                    kind = RS8_BASE; break;
-        case RS8_NEEDS_LAYERS:               kind = RS8_LAYER_565; break;
-        case RS8_NEEDS_LAYERS | RS8_NON_565: kind = RS8_BASE_LAYERS; break;
-        default:
-            kind = (r->features & RS8_PIXEL_PROGRAM) ? RS8_PIXEL :
-                   (r->features & RS8_NEEDS_DXT) ? RS8_DXT : RS8_GENERAL;
-            break;
+        unsigned kind = rs8_variant(r);
+        if (r->features & RS8_RENDER) {
+            memset(counters, 0, RS8_METRICS * sizeof *counters);
+            return rs8_render_run(r, kind);
         }
         id<MTLComputePipelineState> chosen = rs8_pipelines[kind];
 #ifndef RS8_VERIFY

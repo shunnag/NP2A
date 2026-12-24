@@ -3,6 +3,13 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #ifndef RS8_PIXEL_CODE
 #define RS8_PIXEL_CODE(...) __VA_ARGS__
+// Match Metal's explicit fp contract(off). An FMA can shift a filtered
+// channel across a rounding or alpha-test boundary.
+#if defined(__clang__)
+#define PS_MATH _Pragma("clang fp contract(off)")
+#else
+#define PS_MATH
+#endif
 #define PS_LOCAL
 #define PS_SHARED
 #define PS_SPLAT(x) ((RS8Color)(x))
@@ -39,11 +46,13 @@ static inline RS8Color rs8_ps_arg(PS_LOCAL const RS8Color *r, unsigned a)
 
 static inline float rs8_ps_dot(RS8Color a, RS8Color b)
 {
+    PS_MATH
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
 static inline RS8Color rs8_ps_alu(PS_LOCAL const RS8Color *r, PS_SHARED const RS8PSInstruction *i)
 {
+    PS_MATH
     unsigned op = i->op & 255;
     RS8Color a = rs8_ps_arg(r, i->src[0]), v = a;
     if (op != 1) {
@@ -104,6 +113,7 @@ static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED 
                                    PS_SHARED const RS8PSFace *f, RS8Color weights,
                                    PS_LOCAL RS8Color *src, RS8Color secondary)
 {
+    PS_MATH
     RS8Color r[16], tc[4];
     for (unsigned j = 0; j < 6; ++j) r[j] = PS_SPLAT(0.f);
     r[6] = PS_LIMIT(*src, 0.f, 1.f);
@@ -199,6 +209,7 @@ static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED 
 }
 )
 #undef RS8_PIXEL_CODE
+#undef PS_MATH
 #undef PS_LOCAL
 #undef PS_SHARED
 #undef PS_SPLAT

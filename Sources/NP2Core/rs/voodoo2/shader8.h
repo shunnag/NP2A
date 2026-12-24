@@ -30,7 +30,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint fog, fogColor, specular, factor, dither;
         Stage t;
     };
-    struct Material { Image image; Style s; Image second; Stage t1; Image third; Stage t2; float bump[6]; };
+    struct Material { Image image; Style s; Image second; Stage t1; Image third; Stage t2; float bump[6]; uint program, first; };
+    static_assert(sizeof(Material) == 508, "material layout");
     struct Region { uint left, top, width, height, cards, faces, tiled, features; };
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
@@ -167,6 +168,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define RS8_PIXEL_CODE(...) MSL8(__VA_ARGS__)
 #define PS_SHARED device
 #define PS_LOCAL thread
+#define PS_MATH
 #define PS_SPLAT(x) float4(x)
 #define PS_LIMIT(x, lo, hi) clamp(x, lo, hi)
 #define PS_ABS(x) abs(x)
@@ -195,6 +197,140 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         int e = d.x * r.y - d.y * r.x;
         return e == 0 && (d.y > 0 || (d.y == 0 && d.x <= 0)) ? -1 : e;
     }
+    // The compute path also counts PCI board events. The render path
+    // runs exactly this depth, pixel-program and blend math in tile memory.
+    inline uint shadeFragment(device const Face &f, device const Material *materials,
+                              device const uchar *ram, uint index, uint2 xy, bool wide,
+                              thread uint &rgb, thread uint &depth) {
+        int2 p = int2(xy) * 16;
+        device const V *v = f.v;
+        int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
+        int3 e = int3(side(b, c, p), side(c, a, p), side(a, b, p));
+        if (any(e < 0)) return 0;
+        float3 w = float3(e) * f.inverse;
+        device const Material &m = materials[f.material];
+        device const Style &s = m.s;
+        uint z = 0;
+        if (s.z) {
+            float dz = float(as_type<int>(s.bias)) * (1.0f / 65535);
+            z = uint(saturate(w.x * v[0].z + w.y * v[1].z + w.z * v[2].z - dz) * 65535.0f + 0.5f);
+            if (!compare(s.compareZ, z, depth)) {
+                return 2;
+            }
+        }
+        uint j = s.shade == 1 ? 0 : 1, k = j * 2;
+        float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
+        float4 second = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
+        if (usePS && m.program) {
+            device const RS8PSState *ps = reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1));
+            device const RS8PSFace *uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
+            float4 weights = float4(w, 0.f);
+            if (v[0].rw != v[1].rw || v[1].rw != v[2].rw) {
+                weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
+                weights /= weights.x + weights.y + weights.z;
+            }
+            if (!rs8_ps_fragment(ram, ps, uv + (index - m.first), weights, &src, second)) {
+                return 3;
+            }
+        } else if (activeStage(m.image) && s.t.color != 1) {
+            float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);
+            float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
+            float4 u2 = float4(v[2].u, v[2].v, v[2].u1, v[2].v1);
+            bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
+            if (!affine) {
+                u0 *= v[0].rw;
+                u1 *= v[1].rw;
+                u2 *= v[2].rw;
+            }
+            float4 uv = w.x * u0 + w.y * u1 + w.z * u2;
+            if (!affine) {
+                float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
+                float4 q = uv / d;
+                uv = fma(fma(-q, float4(d), uv), float4(1.0f / d), q);
+            }
+            float4 diffuse = src, factor = rgba(s.factor);
+            float4 t = filtered(ram, m.image, s.t, uv.xy, f.lod);
+            float light = 1.0f;
+            if (s.t.color == 22 || s.t.color == 23) {
+                uv.z += t.x * m.bump[0] + t.y * m.bump[2];
+                uv.w += t.x * m.bump[1] + t.y * m.bump[3];
+                if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
+            } else src = combine(s.t, factor, diffuse, src, t, second);
+            if (!baseOnly && activeStage(m.second)) {
+                float4 other = filtered(ram, m.second, m.t1, uv.zw, f.lod1);
+                other.rgb *= light;
+                bool bump = m.t1.color == 22 || m.t1.color == 23;
+                if (!bump) src = combine(m.t1, factor, diffuse, src, other, second);
+                if (activeStage(m.third)) {
+                    float2 a2 = float2(v[0].u2, v[0].v2);
+                    float2 b2 = float2(v[1].u2, v[1].v2);
+                    float2 c2 = float2(v[2].u2, v[2].v2);
+                    if (!affine) {
+                        a2 *= v[0].rw;
+                        b2 *= v[1].rw;
+                        c2 *= v[2].rw;
+                    }
+                    float2 tc = w.x * a2 + w.y * b2 + w.z * c2;
+                    if (!affine) {
+                        float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
+                        float2 q = tc / d;
+                        tc = fma(fma(-q, float2(d), tc), float2(1.0f / d), q);
+                    }
+                    light = 1.0f;
+                    if (bump) {
+                        tc.x += other.x * m.bump[0] + other.y * m.bump[2];
+                        tc.y += other.x * m.bump[1] + other.y * m.bump[3];
+                        if (m.t1.color == 23) light = saturate(other.z * m.bump[4] + m.bump[5]);
+                    }
+                    float4 tex = filtered(ram, m.third, m.t2, tc, f.lod2);
+                    tex.rgb *= light;
+                    src = combine(m.t2, factor, diffuse, src, tex, second);
+                }
+            }
+        }
+        if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
+            return 3;
+        }
+        if (s.z && s.writeZ) depth = z;
+        if (s.specular || s.fog) {
+            if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
+            if (s.fog) {
+                float3 fog = rgba(s.fogColor).rgb;
+                src.rgb = fog + (src.rgb - fog) * second.w;
+            }
+        }
+        if (s.blend) {
+            float4 dst = wide ? rgba(rgb | 0xff000000u) : expand(rgb, 1);
+            src = src * weight(s.source, src, dst) + dst * weight(s.destination, src, dst);
+        }
+        if (wide) {
+            uint3 v = uint3(saturate(src.rgb) * 255.0f + 0.5f);
+            rgb = (v.x << 16) | (v.y << 8) | v.z;
+        } else rgb = encode(src, xy, s.dither);
+        return 1;
+    }
+
+    // All vertices are snapped to the guest 1/16 grid before setup.
+    // Within a 2048-square viewport the full guard band fits, including
+    // negative coordinates. Shift integer sample centres to half integers.
+    struct RasterVertex { float4 position [[position]]; uint face [[flat]]; };
+    vertex RasterVertex rs8Vertex(uint n [[vertex_id]], device const Face *faces [[buffer(0)]]) {
+        uint face = n / 3;
+        int2 g = grid(faces[face].v[n - face * 3]);
+        float2 pos = float2(g - int2(8184)) * float2(1.0f / 16384, -1.0f / 16384);
+        return {float4(pos, 0.f, 1.f), face};
+    }
+    struct RasterColor { uint2 value [[color(0), raster_order_group(0)]]; };
+    fragment RasterColor rs8Fragment(RasterVertex v [[stage_in]], RasterColor pixel,
+                                     device const Face *faces [[buffer(0)]],
+                                     device const Material *materials [[buffer(1)]],
+                                     device const uchar *ram [[buffer(2)]],
+                                     constant Region &r [[buffer(6)]]) {
+        uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
+        uint rgb = pixel.value.x, z = pixel.value.y;
+        shadeFragment(faces[v.face], materials, ram, v.face, xy, (r.features & 32u) != 0, rgb, z);
+        return {uint2(rgb, z)};
+    }
     inline void count(device atomic_uint *dst, uint n) {
         uint group = simd_sum(n);
         if (simd_is_first() && group) atomic_fetch_add_explicit(dst, group, memory_order_relaxed);
@@ -208,7 +344,6 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                           constant Region &r [[buffer(6)]],
                           uint2 id [[thread_position_in_grid]]) {
         uint2 xy = id + uint2(r.left, r.top);
-        int2 p = int2(xy) * 16;
         uint offset = id.y * r.width + id.x;
         bool wide = (r.features & 32u) != 0;
         uint value = plane[offset], rgb = wide ? value : value & 65535;
@@ -223,115 +358,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             end = bins[tile + 1];
         }
         for (uint i = first; i < end; ++i) {
-            device const Face &f = faces[r.tiled ? bins[i] : i];
-            device const V *v = f.v;
-            int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
-            int3 e = int3(side(b, c, p), side(c, a, p), side(a, b, p));
-            if (any(e < 0)) continue;
-            float3 w = float3(e) * f.inverse;
-            device const Material &m = materials[f.material];
-            device const Style &s = m.s;
-            uint z = 0;
-            if (s.z) {
-                float dz = float(as_type<int>(s.bias)) * (1.0f / 65535);
-                z = uint(saturate(w.x * v[0].z + w.y * v[1].z + w.z * v[2].z - dz) * 65535.0f + 0.5f);
-                if (!compare(s.compareZ, z, depth)) {
-                    ++rejected;
-                    continue;
-                }
-            }
-            uint j = s.shade == 1 ? 0 : 1, k = j * 2;
-            float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
-            float4 second = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
-            if (usePS) {
-                device const RS8PSState *ps = reinterpret_cast<device const RS8PSState *>(ram);
-                device const RS8PSFace *uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
-                float4 weights = float4(w, 0.f);
-                if (v[0].rw != v[1].rw || v[1].rw != v[2].rw) {
-                    weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
-                    weights /= weights.x + weights.y + weights.z;
-                }
-                if (!rs8_ps_fragment(ram, ps, uv + (r.tiled ? bins[i] : i), weights, &src, second)) {
-                    ++alpha;
-                    continue;
-                }
-            } else if (activeStage(m.image) && s.t.color != 1) {
-                float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);
-                float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
-                float4 u2 = float4(v[2].u, v[2].v, v[2].u1, v[2].v1);
-                bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
-                if (!affine) {
-                    u0 *= v[0].rw;
-                    u1 *= v[1].rw;
-                    u2 *= v[2].rw;
-                }
-                float4 uv = w.x * u0 + w.y * u1 + w.z * u2;
-                if (!affine) {
-                    float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
-                    float4 q = uv / d;
-                    uv = fma(fma(-q, float4(d), uv), float4(1.0f / d), q);
-                }
-                float4 diffuse = src, factor = rgba(s.factor);
-                float4 t = filtered(ram, m.image, s.t, uv.xy, f.lod);
-                float light = 1.0f;
-                if (s.t.color == 22 || s.t.color == 23) {
-                    uv.z += t.x * m.bump[0] + t.y * m.bump[2];
-                    uv.w += t.x * m.bump[1] + t.y * m.bump[3];
-                    if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
-                } else src = combine(s.t, factor, diffuse, src, t, second);
-                if (!baseOnly && activeStage(m.second)) {
-                    float4 other = filtered(ram, m.second, m.t1, uv.zw, f.lod1);
-                    other.rgb *= light;
-                    bool bump = m.t1.color == 22 || m.t1.color == 23;
-                    if (!bump) src = combine(m.t1, factor, diffuse, src, other, second);
-                    if (activeStage(m.third)) {
-                        float2 a2 = float2(v[0].u2, v[0].v2);
-                        float2 b2 = float2(v[1].u2, v[1].v2);
-                        float2 c2 = float2(v[2].u2, v[2].v2);
-                        if (!affine) {
-                            a2 *= v[0].rw;
-                            b2 *= v[1].rw;
-                            c2 *= v[2].rw;
-                        }
-                        float2 tc = w.x * a2 + w.y * b2 + w.z * c2;
-                        if (!affine) {
-                            float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
-                            float2 q = tc / d;
-                            tc = fma(fma(-q, float2(d), tc), float2(1.0f / d), q);
-                        }
-                        light = 1.0f;
-                        if (bump) {
-                            tc.x += other.x * m.bump[0] + other.y * m.bump[2];
-                            tc.y += other.x * m.bump[1] + other.y * m.bump[3];
-                            if (m.t1.color == 23) light = saturate(other.z * m.bump[4] + m.bump[5]);
-                        }
-                        float4 tex = filtered(ram, m.third, m.t2, tc, f.lod2);
-                        tex.rgb *= light;
-                        src = combine(m.t2, factor, diffuse, src, tex, second);
-                    }
-                }
-            }
-            if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
-                ++alpha;
-                continue;
-            }
-            if (s.z && s.writeZ) depth = z;
-            if (s.specular || s.fog) {
-                if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
-                if (s.fog) {
-                    float3 fog = rgba(s.fogColor).rgb;
-                    src.rgb = fog + (src.rgb - fog) * second.w;
-                }
-            }
-            if (s.blend) {
-                float4 dst = wide ? rgba(rgb | 0xff000000u) : expand(rgb, 1);
-                src = src * weight(s.source, src, dst) + dst * weight(s.destination, src, dst);
-            }
-            if (wide) {
-                uint3 v = uint3(saturate(src.rgb) * 255.0f + 0.5f);
-                rgb = (v.x << 16) | (v.y << 8) | v.z;
-            } else rgb = encode(src, xy, s.dither);
-            ++pixels;
+            uint index = r.tiled ? bins[i] : i;
+            uint event = shadeFragment(faces[index], materials, ram, index, xy, wide, rgb, depth);
+            pixels += event == 1;
+            rejected += event == 2;
+            alpha += event == 3;
         }
         if (wide) {
             plane[offset] = rgb;
