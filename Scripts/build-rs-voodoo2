@@ -70,13 +70,13 @@ def build(tmp, llvm, *, d3d7=False, d3d8=False, hold_last=False):
     return files
 
 
-def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False):
+def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_ddi8=False):
     # Build the same display / PCI pair as --save-d3d7-hdi, without its
     # unattended lab executable. The guest program always asks the user.
     xpdm = runpy.run_path(str(ROOT / "Scripts/test-rs-xpdm"))
     xpdm["inputs"](headers, work / "sdk")
     files = xpdm["driver_files"](work, llvm, work / "sdk", 2, 12, guest=True, interactive=True,
-                                 direct3d8=d3d8, hardware_tl=hardware_tl)
+                                 direct3d8=d3d8, hardware_tl=hardware_tl, native_ddi8=native_ddi8)
     expected = {"RS3D.SYS", "RS3D.INF", "RS2D.SYS", "RS2D.INF", "RS2D.DLL", "RSSETUP.EXE"}
     if set(files) != expected:
         raise SystemExit("Unexpected setup file list")
@@ -84,6 +84,12 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False):
         files.update(build(work, llvm, d3d8=True))
         guide = "setup-tl-ja.txt" if hardware_tl else "setup-ja.txt"
         docs = (SOURCE / "d3d8" / guide).read_text()
+        if native_ddi8:
+            setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
+            setup = setup.replace("Direct3D 8 TL", "Direct3D 8 DDI").replace("0.5.11", "0.6.0")
+            docs = ("DirectX 8.1b 用の実験版です。固定機能と 1 ストリームの FVF に対応します。\n"
+                    "シェーダーは非対応です。必ず検証用の複製で試してください。\n\n"
+                    + setup + "以前の自作ドライバを更新する場合" + updates.replace("0.5.10", "0.5.11"))
     else:
         demo = build(work, llvm, d3d7=True)
         files["RSHAL.EXE"] = demo["RSHAL.EXE"]
@@ -105,9 +111,15 @@ def main():
     mode.add_argument("--d3d8-setup", action="store_true",
                       help="build the experimental Direct3D 8 setup and test, without Microsoft files")
     p.add_argument("--transform-and-lighting", action="store_true",
-                   help="enable fixed-function T&L and two texture stages in the RS Direct3D 8 driver")
+                   help="enable fixed-function T&L and three texture stages in the RS Direct3D 8 driver")
+    p.add_argument("--native-ddi8", action="store_true",
+                   help="experiment with the NT5 Direct3D 8 stream interface (includes T&L)")
     p.add_argument("--ddi-headers", type=Path, help="directory with the three verified NT5 DDI headers")
     args = p.parse_args()
+    if args.native_ddi8:
+        if not args.d3d8_setup:
+            p.error("--native-ddi8 requires --d3d8-setup")
+        args.transform_and_lighting = True
     if args.transform_and_lighting and not args.d3d8_setup:
         p.error("--transform-and-lighting requires --d3d8-setup")
     if (args.d3d7_setup or args.d3d8_setup) != bool(args.ddi_headers):
@@ -117,7 +129,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="rs3d-") as work:
         if args.d3d7_setup or args.d3d8_setup:
             files = setup_files(Path(work), args.llvm_mingw.resolve(), args.ddi_headers.resolve(),
-                                d3d8=args.d3d8_setup, hardware_tl=args.transform_and_lighting)
+                                d3d8=args.d3d8_setup, hardware_tl=args.transform_and_lighting,
+                                native_ddi8=args.native_ddi8)
         else:
             files = build(Path(work), args.llvm_mingw.resolve(), d3d7=args.d3d7)
         for name, blob in files.items():

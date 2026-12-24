@@ -41,6 +41,9 @@ static RS8Image *replace8(Frame *f, DWORD key)
         f->keys[slot - 1] = key;
         *link = slot;
     }
+#ifdef RS_XPDM_DDI8
+    f->buffers[*link - 1] = (Buffer8){0};
+#endif
     f->checked[*link - 1] = 0;
     RS8Image *s = &f->images[*link - 1];
     // Unused LOD fields also travel over the FIFO. Do not retain the
@@ -59,6 +62,13 @@ static void forget8(Frame *f, DWORD key, DWORD base)
     if (!*link) return;
     unsigned i = *link - 1;
     if (base && f->images[i].offset[0] != base) return;
+#ifdef RS_XPDM_DDI8
+    if (f->buffers[i].size) {
+        if (key == f->stream.vb) f->stream.vb = 0;
+        if (key == f->stream.ib) f->stream.ib = 0;
+        f->buffers[i] = (Buffer8){0};
+    }
+#endif
     invalidate8(f, key);
     *link = f->next[i];
     f->next[i] = f->spare;
@@ -158,7 +168,16 @@ static BOOL stage8(Frame *f, const BYTE *p)
     case 14: s->v = v; break;
     case 16: s->mag = v; break;
     case 17: s->min = v; break;
-    case 18: s->mip = v; break;
+    case 18:
+#ifdef RS_XPDM_DDI8
+        // D3DTEXF_NONE/POINT/LINEAR are 0/1/2 on DDI8. The wire
+        // interface retains the 1/2/3 D3DTFP convention from DDI7.
+        if (v > 2) return FALSE;
+        s->mip = v + 1;
+#else
+        s->mip = v;
+#endif
+        break;
     case 24: f->transform = v; break;
     }
     return TRUE;
@@ -262,6 +281,10 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     return TRUE;
 }
 
+#ifdef RS_XPDM_DDI8
+#include "streams8.inc"
+#endif
+
 static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *vp, DWORD *error)
 {
     if (!data || !length || length > DP2_COMMAND_BYTES || f->failed) return FALSE;
@@ -274,6 +297,19 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         off += 4;
         const BYTE *p = data + off;
         switch (code) {
+#ifdef RS_XPDM_DDI8
+        case SET_VERTEX_SHADER:
+        case SET_STREAM:
+        case SET_USER_STREAM:
+        case SET_INDICES:
+        case DRAW_PRIMITIVE:
+        case DRAW_INDEXED:
+        case SET_PIXEL_SHADER:
+        case DRAW_PRIMITIVE_BYTES:
+        case DRAW_INDEXED_BYTES:
+            if (!streams8(f, vp, code, n, data, &off, length)) return FALSE;
+            break;
+#endif
         case 8:
         case 25:
             if (!allow(off, n * 8, length)) return FALSE;

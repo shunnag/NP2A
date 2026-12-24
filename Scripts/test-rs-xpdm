@@ -47,7 +47,7 @@ def inputs(path, out):
 
 
 def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False,
-                 modulate=False, interactive=False, direct3d8=False, hardware_tl=False):
+                 modulate=False, interactive=False, direct3d8=False, hardware_tl=False, native_ddi8=False):
     if interactive and (not guest or retire):
         raise ValueError("Only clean guest drivers may be exported")
     tools = llvm / "bin"
@@ -66,6 +66,10 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         if not direct3d8:
             raise ValueError("RS transform and lighting requires the DX8 profile")
         profile.append("-DRS_XPDM_TL=1")
+    if native_ddi8:
+        if not hardware_tl:
+            raise ValueError("NT5 Direct3D 8 streams require the T&L profile")
+        profile.append("-DRS_XPDM_DDI8=1")
     ddk += profile
     if guest:
         ddk += ["-DRS_XPDM_GUEST=1"]
@@ -137,8 +141,10 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         if direct3d8:
             new = new.replace("Direct3D 7", "Direct3D 8")
         if hardware_tl:
-            new = new.replace("Direct3D 8", "Direct3D 8 TL")
+            new = new.replace("Direct3D 8", "Direct3D 8 DDI" if native_ddi8 else "Direct3D 8 TL")
         revision = "0.5.11.0" if hardware_tl else "0.5.0.0" if direct3d8 else "0.4.0.0"
+        if native_ddi8:
+            revision = "0.6.0.0"
         date = "12/24/2026" if hardware_tl else "12/23/2026"
         text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer={date},{revision}",
                                 text.replace(old, new), flags=re.M)
@@ -347,6 +353,7 @@ def compare(tmp, args, installed, boot):
 def check(tmp):
     for name in ("check", "parser8"):
         check_parser(tmp, name)
+    check_parser(tmp, "parser8", native_ddi8=True)
 
 
 def check_metal8(tmp):
@@ -358,13 +365,14 @@ def check_metal8(tmp):
     subprocess.run([exe], check=True)
 
 
-def check_parser(tmp, name):
-    exe = tmp / name
+def check_parser(tmp, name, *, native_ddi8=False):
+    exe = tmp / (name + "-ddi8" if native_ddi8 else name)
+    flags = ["-DRS_XPDM_DDI8=1"] if native_ddi8 else []
     subprocess.run(["cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                     "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                     "-I", ROOT / "Sources/NP2Core/rs", "-iquote", BOARD,
                     "-iquote", ROOT / "Sources/NP2Core/rs/voodoo2",
-                    LAB / (name + ".c"), ROOT / "Sources/NP2Core/rs/nd2.c", "-o", exe],
+                    *flags, LAB / (name + ".c"), ROOT / "Sources/NP2Core/rs/nd2.c", "-o", exe],
                    check=True)
     subprocess.run([exe], check=True)
 

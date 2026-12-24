@@ -58,7 +58,7 @@ static void check_root(void)
 static BOOL offer_update(void)
 {
     DISPLAY_DEVICEA device;
-    enum { other, dx7, dx8, tl } source = other;
+    enum { other, dx7, dx8, tl, current } source = other;
     unsigned active = 0;
     for (DWORD i = 0; i < 16; ++i) {
         device.cb = sizeof device;
@@ -68,24 +68,32 @@ static BOOL offer_update(void)
         if (!(device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)) continue;
         if (!lstrcmpiA(device.DeviceString, "NP2A-RS NPDISP + Direct3D 7")) source = dx7;
         if (!lstrcmpiA(device.DeviceString, "NP2A-RS NPDISP + Direct3D 8")) source = dx8;
-        if (!lstrcmpiA(device.DeviceString, adapter)) source = tl;
+        if (!lstrcmpiA(device.DeviceString, "NP2A-RS NPDISP + Direct3D 8 TL")) source = tl;
+        if (!lstrcmpiA(device.DeviceString, adapter)) source = current;
     }
     if (source == other) return FALSE;
     if (active != 1) stop(L"NPDISP だけを有効にして再起動してください。");
     DWORD old = installed_version();
+#ifdef RS_XPDM_DDI8
+    const DWORD target = 0x60000;
+#define RS_INSTALL_VER L"0.6.0"
+#else
     const DWORD target = 0x5000b;
-    if (old == target && source == tl) return FALSE;
+#define RS_INSTALL_VER L"0.5.11"
+    if (source == current && old < target) source = tl;
+#endif
+    if (old == target && source == current) return FALSE;
     if (!((old == 0x40000 && source == dx7) || (old == 0x50000 && source == dx8) ||
-          ((old >= 0x50001 && old < target) && source == tl)))
+          ((old >= 0x50001 && old <= 0x5000b && old < target) && source == tl)))
         stop(L"このドライバからは更新できません。導入済みの版を確認してください。");
     check_root();
     unsigned count = boards(TRUE);
     check_media();
     if (revision("A:\\RS3D.SYS") != target || revision("A:\\RS2D.SYS") != target ||
         revision("A:\\RS2D.DLL") != target)
-        stop(L"このディスクに必要な 0.5.11 のドライバが揃っていません。");
+        stop(L"このディスクに必要な " RS_INSTALL_VER L" のドライバが揃っていません。");
     static WCHAR question[320];
-    wsprintfW(question, L"Voodoo2 × %u と NPDISP を 0.%u.%u から 0.5.11 に更新しますか？\n\n"
+    wsprintfW(question, L"Voodoo2 × %u と NPDISP を 0.%u.%u から " RS_INSTALL_VER L" に更新しますか？\n\n"
                        L"未署名の実験用ドライバです。元の仮想 HDD を残し、必ず検証用の複製で実行してください。\n"
                        L"DirectX 8.1b の導入と、更新後の再起動が必要です。",
               count, (unsigned)HIWORD(old), (unsigned)LOWORD(old));

@@ -112,6 +112,7 @@ typedef struct {
     unsigned version, size, op, cards;
     unsigned width, height;
     unsigned clear, background, clear_z, left, top, right, bottom;
+    // Indexed streams may use a negative start (0u - minimum WORD index).
     unsigned vertices, bytes, stride, fvf, indices, index_stride, start, count, primitive;
     RS8Image image;
     RS8Style style;

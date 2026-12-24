@@ -1,0 +1,121 @@
+// Test the real stream commands with synthetic addresses. The host
+// never dereferences a guest VA here. Model and transformed draws are
+// checked separately by the MMIO tests in model8.inc and check8.inc.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static StreamDraw8 sent;
+static BOOL send_stream8(Frame *f, const StreamDraw8 *s)
+{
+    sent = *s;
+    Vertices v = {.v = (const BYTE *)(uintptr_t)s->vertices, .bytes = s->bytes,
+                  .stride = f->stream.stride, .type = f->stream.fvf};
+    return submit8(f, &v, s->count, s->primitive, s->start, s->indices, s->step);
+}
+
+static BOOL token8(Frame *f, const Vertices *user, const DWORD *words, unsigned size)
+{
+    BYTE raw[64];
+    assert(size <= sizeof raw - 4);
+    BOOL ok = FALSE;
+    for (unsigned a = 0; a < 4; ++a) {
+        DWORD offset = 777;
+        memcpy(raw + a, words, size);
+        unsigned before = pushes;
+        for (unsigned n = 0; n < size; ++n)
+            assert(!commands(f, raw + a, n, user, &offset));
+        assert(before == pushes);
+        BOOL done = commands(f, raw + a, size, user, &offset);
+        if (a) assert(ok == done);
+        ok = done;
+    }
+    return ok;
+}
+
+static void stream_draws(void)
+{
+    static Frame f;
+    f.fill = 3;
+    const Vertices *v = NULL;
+    DWORD vb = 0xf0012000u, ib = 0xf0012001u;
+    enum { va = 0x770000, ia = 0x810000, n = 32, pitch = 32 };
+    register_buffer8(&f, vb, va, 39936);
+    register_buffer8(&f, ib, ia, 2376);
+    assert(!binding8(&f, 0, vb, 2, &f.packet.image));
+#define TOKEN(...) token8(&f, v, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}))
+    assert(TOKEN(0x1002f, 0x112));                 // XYZ, normal, one UV set
+    assert(TOKEN(0x10031, 0, vb, pitch));
+    assert(TOKEN(0x10033, ib, 2));
+    assert(TOKEN(0x10035, 4, 109, 3, 25, 102, n));
+    RS8Packet *q = &f.packet;
+    assert(sent.vertices == va + 112 * pitch && sent.bytes == 25 * pitch && !sent.user);
+    assert(sent.indices == ia + 204 && sent.index_bytes == n * 6 && sent.start == 0u - 3);
+    assert(q->op == RS8_MODEL && q->vertices == sent.vertices && q->bytes == sent.bytes &&
+           q->indices == sent.indices && q->index_stride == 6 && q->start == sent.start);
+    assert(TOKEN(0x1003c, 4, 109 * pitch, 3, 25, 204, n));
+    assert(sent.vertices == va + 112 * pitch && sent.indices == ia + 204);
+    assert(TOKEN(0x10034, 4, 112, n));
+    assert(sent.vertices == va + 112 * pitch && sent.bytes == 3 * n * pitch && !sent.indices);
+    assert(TOKEN(0x1003b, 6, 112 * pitch + 2, n));
+    assert(sent.vertices == va + 112 * pitch + 2 && sent.bytes == (n + 2) * pitch &&
+           sent.primitive == RS8_FAN);
+    // Negative base vertex and negative byte offset. A byte offset
+    // need not be divisible by the stride of the new stream.
+    assert(TOKEN(0x10035, 5, 0u - 3, 3, 25, 0, n));
+    assert(sent.vertices == va && sent.primitive == RS8_STRIP && sent.index_bytes == (n + 2) * 2);
+    assert(TOKEN(0x1003c, 6, 0u - (pitch * 3 - 4), 3, 25, 2, n));
+    assert(sent.vertices == va + 4 && sent.indices == ia + 2 && sent.step == 2);
+    unsigned before = pushes;
+    assert(!TOKEN(0x10035, 4, 0u - 4, 3, 25, 0, n));
+    assert(!TOKEN(0x1003c, 4, 0u - (pitch * 3 + 1), 3, 25, 0, n));
+    assert(!TOKEN(0x10035, 4, 0x80000000u, 3, 25, 0, n));
+    assert(!TOKEN(0x10035, 4, 0x7fffffffu, 3, 25, 0, n));
+    assert(!TOKEN(0x10035, 4, 0, 65535, 2, 0, n));
+    assert(!TOKEN(0x10035, 4, 0, 0, 0, 0, n));
+    assert(!TOKEN(0x10035, 4, 0, 0, 1, UINT32_MAX, n));
+    assert(!TOKEN(0x1003c, 4, 0, 0, 1, 2376 - n * 6 + 1, n));
+    assert(!TOKEN(0x10034, 4, 39936 / pitch - 3 * n + 1, n));
+    assert(!TOKEN(0x10034, 4, UINT32_MAX, 1));
+    assert(!TOKEN(0x10034, 4, 0, UINT32_MAX));
+    assert(!TOKEN(0x10034, 3, 0, 1));
+    assert(!TOKEN(0x1002f, 0x113));
+    assert(!TOKEN(0x10038, 5));
+    assert(!TOKEN(0x10031, 1, vb, pitch));
+    assert(!TOKEN(0x10031, 0, vb, 129));
+    assert(!TOKEN(0x10033, ib, 4));
+    assert(pushes == before && TOKEN(0x10038, 0));
+    assert(TOKEN(0x10035, 4, 0, 0, 1, 1188 - n * 3, n));
+    assert(TOKEN(0x10034, 4, 39936 / pitch - 3 * n, n));
+    // Release of the previous allocation cannot remove its replacement.
+    register_buffer8(&f, vb, va + 256, 3 * pitch);
+    release_buffer8(&f, vb, va);
+    assert(TOKEN(0x10034, 4, 0, 1) && sent.vertices == va + 256);
+    release_buffer8(&f, vb, va + 256);
+    assert(!TOKEN(0x10034, 4, 0, 1));
+    register_buffer8(&f, vb, va, 3 * pitch);
+    assert(!TOKEN(0x10034, 4, 0, 1)); // new handle needs a fresh bind
+    assert(TOKEN(0x10031, 0, vb, pitch) && TOKEN(0x10034, 4, 0, 1));
+    register_buffer8(&f, vb, 0x7fff0000, 3 * pitch);
+    assert(!TOKEN(0x10034, 4, 0, 1));
+    assert(TOKEN(0x10032, 0, 28) && TOKEN(0x1002f, 0x144));
+    assert(!TOKEN(0x10034, 4, 0, 1));
+    Vertices um = {.v = (const BYTE *)(uintptr_t)va, .bytes = 112, .stride = 28};
+    v = &um;
+    assert(TOKEN(0x10034, 4, 1, 1) && sent.vertices == va + 28 && sent.bytes == 84 && sent.user);
+    assert(!TOKEN(0x10034, 4, 2, 1));
+    assert(TOKEN(0x1003c, 4, 0, 1, 3, 10, 1) && sent.vertices == va + 28);
+    assert(!TOKEN(0x1003c, 4, 1, 1, 3, 10, 1));
+    register_buffer8(&f, ib, 0, 0);
+    assert(!TOKEN(0x1003c, 4, 0, 1, 3, 10, 1));
+    assert(TOKEN(0x1002f, 0) && !f.stream.stride && !f.stream.user);
+    assert(TOKEN(0x1002f, 0x144) && !TOKEN(0x10034, 4, 0, 1));
+    register_buffer8(&f, vb, va, 3 * pitch);
+    assert(TOKEN(0x10031, 0, vb, pitch) && TOKEN(0x10034, 4, 0, 1));
+    assert(TOKEN(0x1002f, 0) && !f.stream.vb);
+    assert(TOKEN(0x1002f, 0x112) && !TOKEN(0x10034, 4, 0, 1));
+    assert(TOKEN(0x10019, 18u << 16, 0) && q->style.stage.mip == 1);
+    assert(TOKEN(0x10019, 18u << 16, 1) && q->style.stage.mip == 2);
+    assert(TOKEN(0x10019, (18u << 16) | 2, 2) && f.third.layer.stage.mip == 3);
+    assert(!TOKEN(0x10019, 18u << 16, 3));
+#undef TOKEN
+    pushes = 0;
+    puts("Direct3D 8 DDI: VB, IB, UM, byte and element offsets, signed bases and mip enums OK");
+}

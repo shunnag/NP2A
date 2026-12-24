@@ -8,6 +8,9 @@ enum { DP2_COMMAND_BYTES = RS8_MAX_COMMAND, DP2_VERTICES = RS8_MAX_VERTICES };
 #else
 enum { DP2_COMMAND_BYTES = 65536, DP2_VERTICES = 32768 };
 #endif
+#ifdef RS_XPDM_DDI8
+typedef struct { DWORD base, size; } Buffer8;
+#endif
 typedef struct {
     Render target;
     DWORD id, handle, zHandle, indexed;
@@ -32,6 +35,10 @@ typedef struct {
     unsigned defined_lights, light_keys[RS8_LIGHT_HANDLES];
     RS8Light sources[RS8_LIGHT_HANDLES];
     unsigned enabled[RS8_LIGHTS], vertex_blend, clip_mask;
+#endif
+#ifdef RS_XPDM_DDI8
+    Buffer8 buffers[RS8_HANDLES];
+    struct { DWORD fvf, vb, stride, ib, index_size; BOOL user; } stream;
 #endif
     RS8Image images[RS8_HANDLES];
 #endif

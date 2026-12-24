@@ -402,11 +402,15 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
     bool reuse = q->style.shade == 2 && (ix || q->primitive != RS8_SINGLE);
     RS8Reader reader = {.d = d};
     unsigned budget = RS8_AREA_LIMIT, visible = 0, capacity = span->end - span->start;
+    const unsigned available = q->bytes / q->stride;
     for (unsigned j = span->start; j < span->end; ++j) {
         RS8Clip temp[2][RS8_CLIP_MAX];
         unsigned corner[3], mask = 0, reject = 127;
         for (unsigned i = 0; i < 3; ++i) {
             unsigned index = rs8_vertex_index(q, ix, j, i);
+            // Validate before using index + 1 as a cache tag. A
+            // negative bias can make an invalid index equal UINT_MAX.
+            if (index >= available) goto bad;
             corner[i] = index;
             unsigned slot = index & (CACHE - 1);
             RS8Clip *v = cache + slot;
@@ -414,7 +418,6 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
                 uint8_t split[128];
                 const uint8_t *src;
                 if (span->source) {
-                    if (index >= q->bytes / q->stride) goto bad;
                     src = span->source + index * q->stride;
                 } else if (!rs8_source(q, &reader, index, &src, split)) goto bad;
                 if (!rs8_transform(ctx, src, v)) goto bad;

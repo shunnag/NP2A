@@ -252,8 +252,15 @@ static void sparse_lights(void)
     puts("Direct3D 8: sparse light creation, definition and activation OK");
 }
 
+#ifdef RS_XPDM_DDI8
+#include "test-streams8.inc"
+#endif
+
 int main(void)
 {
+#ifdef RS_XPDM_DDI8
+    stream_draws();
+#endif
     color_stages();
     sparse_lights();
     copies();

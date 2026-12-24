@@ -46,6 +46,7 @@ static void color_test(ND2 *d, V2Card *pair, unsigned cards, const RS8Dual *init
     RS8Triple packet = {.env.dual = *initial};
     RS8Packet *q = &packet.env.dual.model.packet;
     RS8Layer *middle = &packet.env.dual.second.layer, *last = &packet.third.layer;
+    assert(issue8(d, q, RS8_STREAM_PROBE) == ND2_OK);
     assert(issue8(d, q, RS8_COLOR_PROBE) == ND2_OK);
     q->op = RS8_TRIPLE;
     q->fvf = 0x104;

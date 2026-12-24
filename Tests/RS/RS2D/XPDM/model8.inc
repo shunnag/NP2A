@@ -46,6 +46,31 @@ static void model_reuse(RS8Model model)
             RS8Vertex *vb = rs8_model_vertices(&d, &b, &model.tl, NULL, NULL);
             assert(va && vb && a.count == b.count && a.count >= 4);
             assert(!memcmp(va, vb, a.count * 3 * sizeof(*va)));
+            // Restrict the input span to the records after a positive
+            // MinIndex. Both the lower and the upper bound must hold
+            // before an empty projection-cache tag can match.
+            RS8Packet biased = model.packet;
+            biased.style = a.style;
+            biased.primitive = RS8_SINGLE;
+            biased.count = 4;
+            biased.bytes = 257 * 24;
+            biased.indices = a.indices;
+            biased.index_stride = a.index_stride;
+            biased.start = 0u - 3;
+            uint16_t shifted[12];
+            for (unsigned i = 0; i < 12; ++i) shifted[i] = ix[i] + 3;
+            memcpy(ram + 0x1fe1, shifted, sizeof shifted);
+            RS8Packet saved = biased;
+            RS8Vertex *vc = rs8_model_vertices(&d, &biased, &model.tl, NULL, NULL);
+            assert(vc && biased.count == a.count && !memcmp(va, vc, a.count * 3 * sizeof(*va)));
+            free(vc);
+            for (unsigned i = 0; i < 2; ++i) {
+                shifted[0] = i ? 260 : 2;
+                memcpy(ram + 0x1fe1, shifted, sizeof shifted);
+                biased = saved;
+                assert(!rs8_model_vertices(&d, &biased, &model.tl, NULL, NULL));
+            }
+            memcpy(ram + 0x1fe1, ix, sizeof ix);
             free(va);
             free(vb);
         }

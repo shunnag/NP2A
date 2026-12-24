@@ -121,6 +121,13 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
     DWORD handle = s && s->lpSurfMore ? s->lpSurfMore->dwSurfaceHandle : 0;
     EngAcquireSemaphore(lock);
     if (owner && local == d->lpDDLcl && g && handle) {
+#ifdef RS_XPDM_DDI8
+        DWORD flags = s->ddsCaps.dwCaps;
+        const DWORD execute = DDSCAPS_SYSTEMMEMORY | DDSCAPS_EXECUTEBUFFER;
+        if ((flags & (execute | DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY)) == execute)
+            register_buffer8(owner, handle, g->fpVidMem, g->dwLinearSize);
+        else register_buffer8(owner, handle, 0, 0);
+#endif
         if (!g->fpVidMem && !(s->ddsCaps.dwCaps & DDSCAPS_FLIP) &&
             (owner->handle == handle || owner->zHandle == handle)) {
             clear_context();
@@ -160,6 +167,10 @@ static DWORD APIENTRY rs_destroy(PDD_DESTROYSURFACEDATA d)
     PDD_SURFACE_LOCAL s = d->lpDDSurface;
     DWORD base = s && s->lpGbl ? s->lpGbl->fpVidMem : 0;
     EngAcquireSemaphore(lock);
+#ifdef RS_XPDM_DDI8
+    if (owner && s && s->lpSurfMore && (s->ddsCaps.dwCaps & DDSCAPS_EXECUTEBUFFER))
+        release_buffer8(owner, s->lpSurfMore->dwSurfaceHandle, base);
+#endif
     if (owner && s && s->lpGbl && (base || (s->ddsCaps.dwCaps & DDSCAPS_FLIP))) {
         if (owner->target.base == base || (base && owner->target.depth == base))
             clear_context();
@@ -249,6 +260,23 @@ static const BYTE *surface_block(PDD_SURFACE_LOCAL s, DWORD offset, DWORD size)
         return NULL;
     return block(s->lpGbl->fpVidMem, offset, size);
 }
+#ifdef RS_XPDM_DDI8
+// A UM stream already belongs to the secured DP2 call. A handle names
+// only a user span. Pin the exact referenced subrange for this draw,
+// never across a flip, unlock or return to the runtime.
+static BOOL send_stream8(Frame *f, const StreamDraw8 *draw)
+{
+    Vertices v = {.v = (const BYTE *)draw->vertices, .bytes = draw->bytes,
+                  .stride = f->stream.stride, .type = f->stream.fvf};
+    HANDLE vertices = NULL, indices = NULL;
+    if (!draw->user && !(vertices = EngSecureMem((PVOID)v.v, v.bytes))) return FALSE;
+    BOOL ok = !draw->indices || (indices = EngSecureMem((PVOID)draw->indices, draw->index_bytes));
+    if (ok) ok = submit8(f, &v, draw->count, draw->primitive, draw->start, draw->indices, draw->step);
+    if (indices) EngUnsecureMem(indices);
+    if (vertices) EngUnsecureMem(vertices);
+    return ok;
+}
+#endif
 static DWORD APIENTRY rs_dp2(D3DNTHAL_DRAWPRIMITIVES2DATA *d)
 {
     // dwVertexSize and ddrval share storage.
@@ -326,6 +354,9 @@ static BOOL same(const GUID *left, const GUID *right)
         if (((const BYTE *)left)[i] != ((const BYTE *)right)[i]) return FALSE;
     return TRUE;
 }
+#ifdef RS_XPDM_DDI8
+#include "caps8.inc"
+#endif
 static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
 {
     static DD_MISCELLANEOUS2CALLBACKS ext = {.dwSize = sizeof(ext),
@@ -389,6 +420,17 @@ static DWORD APIENTRY rs_info(PDD_GETDRIVERINFODATA d)
     // runtime. Inspect the actual Z surface again at context creation.
     static const DD_NTCALLBACKS nt = {
         .dwSize = sizeof(nt), .dwFlags = DDHAL_NTCB32_FLIPTOGDISURFACE, .FlipToGDISurface = rs_flip_gdi};
+#ifdef RS_XPDM_DDI8
+    // NT reuses GUID_DDStereoMode for GetDriverInfo2. Older stereo
+    // queries have a different second DWORD, and are not capabilities.
+    if (same(id, &GUID_DDStereoMode) && d->lpvData && ((const DWORD *)d->lpvData)[1] == 0xffffffffu) {
+        if (!query_caps8(d, &x)) {
+            d->ddRVal = DDERR_CURRENTLYNOTAVAIL;
+            d->dwActualSize = 0;
+        }
+        return DDHAL_DRIVER_HANDLED;
+    }
+#endif
     if (same(id, &GUID_NTCallbacks)) {
         p = &nt;
         size = sizeof(nt);
@@ -512,4 +554,8 @@ static void init_d3d(DD_HALINFO *info)
     info->lpD3DHALCallbacks = &b;
     info->dwFlags = DDHALINFO_GETDRIVERINFOSET;
     info->GetDriverInfo = rs_info;
+#ifdef RS_XPDM_DDI8
+    legacy8 = h;
+    info->dwFlags |= DDHALINFO_GETDRIVERINFO2;
+#endif
 }

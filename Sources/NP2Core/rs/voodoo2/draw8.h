@@ -231,10 +231,15 @@ static unsigned rs8_vertex_index(const RS8Packet *q, const uint8_t *ix, unsigned
 static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigned *size)
 {
     bool list = q->primitive == RS8_SINGLE;
+    // An indexed DDI8 stream starts at the first pinned vertex. Its
+    // WORD indices are relative to a possibly earlier base. A negative
+    // bias is encoded modulo 2^32 and bounded by the largest WORD index.
+    // An index below the minimum will remain out of range after addition.
+    if (q->start > 65535 && (!q->indices || q->start < 0u - 65535u)) return false;
     if (stride != q->stride || !stride || stride > RS8_MAX_STRIDE || !d->page ||
         !rs8_range(q->vertices, q->bytes) || q->bytes < stride || q->bytes % stride ||
         q->bytes > RS8_MAX_VERTICES * stride ||
-        q->count > RS8_MAX_PRIMITIVES || !q->count || q->start > 65535 ||
+        q->count > RS8_MAX_PRIMITIVES || !q->count ||
         q->primitive < RS8_SINGLE || q->primitive > RS8_FAN ||
         (q->indices ? list ? q->index_stride != 6 && q->index_stride != 8 : q->index_stride != 2
                     : q->index_stride != 0)) return false;
@@ -482,6 +487,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
     if (!dual && q.op != RS8_DRAW && q.op != RS8_MODEL) rs8_flush();
     switch (q.op) {
+    case RS8_STREAM_PROBE:
     case RS8_COLOR_PROBE:
     case RS8_WIDE_PROBE:
     case RS8_TRIPLE_PROBE:
