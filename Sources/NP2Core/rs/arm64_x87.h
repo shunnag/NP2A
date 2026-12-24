@@ -9,7 +9,7 @@
 typedef struct {
     Emit *e;
     RSX87Plan p;
-    unsigned w, prec, stores, changed, nfix, origin;
+    unsigned w, prec, stores, changed, nfix, origin, resident;
     uint8_t width[8];
     const RSOp *producer[8], *load;
     unsigned last_data;
@@ -175,6 +175,14 @@ static void fp_windows(FPStack *f, const RSBlock *block)
     }
 }
 
+// In a region keep the same vector register for each physical slot,
+// even when a push or a pop changes the next node's relative TOP.
+// Q24 holds the ninth (memory) operand independently of TOP.
+static unsigned fp_reg(const FPStack *f, unsigned i)
+{
+    return i == 8 ? 24 : 16 + ((i + f->origin) & 7);
+}
+
 static void fp_input(FPStack *f, unsigned i)
 {
     unsigned bit = 1u << i;
@@ -182,8 +190,10 @@ static void fp_input(FPStack *f, unsigned i)
     if ((f->p.required | f->p.empty) & bit) { f->e->failed = true; return; }
     f->p.required |= bit;
     f->p.live |= bit;
+    unsigned k = (i + f->origin) & 7;
+    if (f->resident & (1u << k)) return;
     unsigned stride = f->w == 16 ? 16 : 8;
-    vector_transfer(f->e, false, f->w, 16 + i, frame, X87_SLOT(fp) + stride*((i + f->origin) & 7));
+    vector_transfer(f->e, false, f->w, 16 + k, frame, X87_SLOT(fp) + stride*k);
 }
 
 static unsigned fp_push(FPStack *f)
@@ -296,11 +306,11 @@ static bool fp_op(FPStack *f, const RSOp *o)
     if (rs_memory(o)) {
         if (op & 2) return false; // integer and extended memory formats
         if (op & 1) {
-            if (group == 0) fp_load(f, 16 + fp_push(f), o->width);
+            if (group == 0) fp_load(f, fp_reg(f, fp_push(f)), o->width);
             else if (group == 2 || group == 3) {
                 fp_input(f, top);
-                if (f->w == 16) ext_store(f, f->stores++, 16 + top, o->width);
-                else fp_copy(f, f->stores++, 16 + top);
+                if (f->w == 16) ext_store(f, f->stores++, fp_reg(f, top), o->width);
+                else fp_copy(f, f->stores++, fp_reg(f, top));
                 if (group == 3) fp_pop(f);
             } else return false;
             return !e->failed;
@@ -311,23 +321,23 @@ static bool fp_op(FPStack *f, const RSOp *o)
     } else if (op == 0xd9) {
         if (m < 0xc8) {
             fp_input(f, other);
-            fp_copy(f, 16 + fp_push(f), 16 + other);
+            fp_copy(f, fp_reg(f, fp_push(f)), fp_reg(f, other));
         } else if (m < 0xd0) {
             fp_input(f, top);
             fp_input(f, other);
-            fp_copy(f, 25, 16 + top);
-            fp_copy(f, 16 + top, 16 + other);
-            fp_copy(f, 16 + other, 25);
+            fp_copy(f, 25, fp_reg(f, top));
+            fp_copy(f, fp_reg(f, top), fp_reg(f, other));
+            fp_copy(f, fp_reg(f, other), 25);
             f->p.written |= (1u << top) | (1u << other);
         } else if (m == 0xe8) {
-            unsigned slot = 16 + fp_push(f);
+            unsigned slot = fp_reg(f, fp_push(f));
             if (f->w == 16) ext_unary(e, slot, m);
             else put(e, 0x1e2e1000 | f->prec | slot); // FMOV #1.0
         } else if (m == 0xe0 || m == 0xe1) {
             fp_input(f, top);
-            if (f->w == 16) ext_unary(e, 16 + top, m);
+            if (f->w == 16) ext_unary(e, fp_reg(f, top), m);
             else put(e, (m == 0xe0 ? 0x1e214000 : 0x1e20c000) | f->prec |
-                         ((16 + top) << 5) | (16 + top));
+                         ((fp_reg(f, top)) << 5) | (fp_reg(f, top)));
             f->p.written |= 1u << top;
         } else return false;
         return !e->failed;
@@ -335,7 +345,7 @@ static bool fp_op(FPStack *f, const RSOp *o)
         fp_input(f, top);
         // Conservatively avoid changing the tag of an unknown entry.
         fp_input(f, other);
-        fp_copy(f, 16 + other, 16 + top);
+        fp_copy(f, fp_reg(f, other), fp_reg(f, top));
         f->p.written |= 1u << other;
         if (group == 3) fp_pop(f);
         return !e->failed;
@@ -351,8 +361,8 @@ static bool fp_op(FPStack *f, const RSOp *o)
                     group < 6 ? 0x1e203800 : 0x1e201800;
     if (f->w == 16) {
         if (group >= 6) return false;
-        ext_binary(f, group, 16 + dst, 16 + (rev ? src : dst), 16 + (rev ? dst : src));
-    } else op2(e, insn | f->prec, 16 + dst, 16 + (rev ? src : dst), 16 + (rev ? dst : src));
+        ext_binary(f, group, fp_reg(f, dst), fp_reg(f, rev ? src : dst), fp_reg(f, rev ? dst : src));
+    } else op2(e, insn | f->prec, fp_reg(f, dst), fp_reg(f, rev ? src : dst), fp_reg(f, rev ? dst : src));
     f->p.written |= 1u << dst;
     if (op == 0xde) fp_pop(f);
     return !e->failed;
@@ -381,7 +391,7 @@ static bool fp_step(FPStack *f, const RSOp *o, unsigned i, unsigned end)
     if (f->product) {
         ext_load(f, 24, 4);
         f->p.written |= 256;
-        ext_product(f, 16 + f->p.top);
+        ext_product(f, fp_reg(f, f->p.top));
         f->product = false;
     } else if (f->w == 16 && o->opcode == 0xd9 && !(o->imm & 0x38) &&
                o->src == RS_MEM && o->width == 4 && i+1 < end &&
@@ -501,12 +511,12 @@ static unsigned fp_rotate(unsigned mask, unsigned origin)
 // Only called after every effect of the current node is safe. V23/V24
 // can now be reused. Keep C0/C3, sticky PE and the last physical TOP in
 // the checkpoint. A later failed node must not alter the saved answer.
-static void graph_status(Emit *e, const RSBlock *block, unsigned top)
+static void graph_status(Emit *e, const RSBlock *block, const FPStack *f, unsigned top)
 {
     const RSX87Plan *p = &block->plan.stack;
     const RSOp *o = block->op + p->last;
-    if (!rs_memory(o)) ext_copy(e, 24, 16 + ((p->top + o->imm) & 7));
-    ext_copy(e, 23, 16 + p->top);
+    if (!rs_memory(o)) ext_copy(e, 24, fp_reg(f, (p->top + o->imm) & 7));
+    ext_copy(e, 23, fp_reg(f, p->top));
     ext_predicate(e);
     access_reg(e, false, 4, b, frame, X87_SLOT(fp_sw));
     imm(e, r, 0x7f00); // C0, C1, C2, TOP, C3
@@ -522,23 +532,70 @@ static void graph_status(Emit *e, const RSBlock *block, unsigned top)
     insert(e, RS_AX+1, a, 0, 16);
 }
 
-static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsigned bytes,
-                           unsigned origin, SideExit *side)
+// Entry TOPs are a union. All other facts must hold on every
+// incoming edge, including the back edge of a loop. Only a successful
+// transaction has a successor. A failed transaction still leaves
+// through its ordinary checkpoint with the preceding values in RAM.
+typedef struct { unsigned tops, known, live, resident, dirty; } FPInputs;
+
+static bool fp_join(FPInputs *state, FPInputs next)
+{
+    if (state->tops) {
+        next.tops |= state->tops;
+        next.known &= state->known & ~(state->live ^ next.live);
+        next.live &= next.known;
+        next.resident &= state->resident & next.live;
+        next.dirty &= state->dirty;
+        if (next.tops == state->tops && next.known == state->known &&
+            next.live == state->live && next.resident == state->resident &&
+            next.dirty == state->dirty) return false;
+    }
+    *state = next;
+    return true;
+}
+
+static FPInputs fp_success(FPInputs in, const RSBlock *block, unsigned origin)
 {
     const RSX87Plan *p = &block->plan.stack;
-    FPStack f = {.e = e, .w = 16, .origin = origin, .p = {.precision = 64, .data = RS_NO_SEG,
+    unsigned touched = fp_rotate(p->required | p->empty, origin);
+    unsigned after = (origin + p->top) & 7;
+    in.known |= touched;
+    in.live = (in.live & ~touched) | fp_rotate(p->live, origin);
+    for (unsigned i = rs_region_pops(block); i; --i) {
+        in.live &= ~(1u << after);
+        after = (after + 1) & 7;
+    }
+    in.tops = 1u << after;
+    // Every live slot touched was either produced here or read as an
+    // input. graph_status consumes Q23 as scratch after checkpointing.
+    in.resident = (in.resident | touched) & in.live;
+    if (p->compare) in.resident &= ~128u;
+    in.dirty |= fp_rotate(p->written & 255, origin) | (p->written & 256);
+    return in;
+}
+
+static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsigned bytes,
+                           unsigned origin, FPInputs in, SideExit *side)
+{
+    const RSX87Plan *p = &block->plan.stack;
+    FPStack f = {.e = e, .w = 16, .origin = origin, .resident = in.resident,
+                 .p = {.precision = 64, .data = RS_NO_SEG,
                  .compare = p->compare, .status_tail = p->status_tail}};
     unsigned end = block->plan.count - p->status_tail;
     fp_windows(&f, block);
     e->relative = 0;
     unsigned need = fp_rotate(p->required, origin);
     unsigned tags = need | fp_rotate(p->empty, origin);
-    access_reg(e, false, 4, a, frame, X87_SLOT(fp_status));
-    imm(e, b, tags | RS_FP_TOP);
-    op2(e, 0x0a000000, a, a, b);
-    imm(e, b, need | (origin << 8));
-    op2(e, 0x6b000000, zr, a, b);
-    guard_branch(e, side, NE);
+    unsigned prove = in.known & ~(need ^ in.live);
+    unsigned check = (tags & ~prove) | (in.tops == (1u << origin) ? 0 : RS_FP_TOP);
+    if (check) {
+        access_reg(e, false, 4, a, frame, X87_SLOT(fp_status));
+        imm(e, b, check);
+        op2(e, 0x0a000000, a, a, b);
+        imm(e, b, (need | (origin << 8)) & check);
+        op2(e, 0x6b000000, zr, a, b);
+        guard_branch(e, side, NE);
+    }
 
     unsigned changes = 0;
     unsigned stores = 0;
@@ -579,7 +636,7 @@ static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsign
     unsigned dirty = fp_rotate(p->written & 255, origin) | (p->written & 256);
     for (unsigned i = 0; i < 9; ++i) if (p->written & (1u << i)) {
         unsigned k = i == 8 ? 8 : (origin + i) & 7;
-        vector_transfer(e, true, 16, 16+i, frame, X87_SLOT(extended_fp) + 16*k);
+        vector_transfer(e, true, 16, 16+k, frame, X87_SLOT(extended_fp) + 16*k);
     }
     // An arithmetic instruction replaces the temporary exception
     // flags. FST can independently set inexact while preserving them.
@@ -609,11 +666,13 @@ static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, unsign
         access_reg(e, false, 4, b, frame, X87_SLOT(fp_address));
         access_reg(e, true, 4, b, frame, X87_SLOT(fp_offset));
     }
-    access_reg(e, false, 4, b, frame, X87_SLOT(fp_dirty));
-    imm(e, r, dirty);
-    op2(e, 0x2a000000, b, b, r);
-    access_reg(e, true, 4, b, frame, X87_SLOT(fp_dirty));
-    if (p->compare) graph_status(e, block, top);
+    if (dirty & ~in.dirty) {
+        access_reg(e, false, 4, b, frame, X87_SLOT(fp_dirty));
+        imm(e, r, dirty);
+        op2(e, 0x2a000000, b, b, r);
+        access_reg(e, true, 4, b, frame, X87_SLOT(fp_dirty));
+    }
+    if (p->compare) graph_status(e, block, &f, top);
     fp_keep_edge(e, stores, full, false);
     unsigned ok = put(e, 0x14000000);
     for (unsigned i = 0; i < f.nfix; ++i) bind(e, f.fix[i], e->n);

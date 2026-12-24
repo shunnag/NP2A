@@ -451,7 +451,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
     uint8_t *data = mem + physical;
     laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
     laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
-    for (unsigned kind = 0; kind < 18; ++kind) {
+    for (unsigned kind = 0; kind < 24; ++kind) {
         uint8_t bytes[] = {
             0xd9,0x06,                  // FLD [ESI]
             0x83,0xc6,16,0x83,0xc7,8,0x8b,0xd0,
@@ -461,7 +461,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             0xd9,0x1f,0x89,0x47,4,     // FSTP [EDI] / MOV [EDI+4],EAX
             0x49,0x75,0                 // DEC ECX / JNZ FLD
         };
-        const unsigned cut[] = {0,2,10,26,sizeof bytes};
+        unsigned cut[] = {0,2,10,26,sizeof bytes};
         bytes[sizeof bytes-1] = (uint8_t)(0u - sizeof bytes);
         if (kind & 1) { bytes[0] = 0xdd; bytes[11] = 0x46; } // FLD f64 / FADD
         // A store can set the working inexact bit without replacing
@@ -485,6 +485,36 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             if (kind >= 14 && kind < 16) {
                 bytes[10] = 0x8b; bytes[11] = 0xda; // MOV EBX,EDX
                 bytes[12] = 0x8b; bytes[13] = 0xd3; // MOV EDX,EBX
+            }
+            if (kind == 18 || kind == 19) {
+                // FCOMP ST(1) takes a register borrowed from outside the
+                // graph. No additional memory operand at comparison time.
+                const uint8_t tail[] = {
+                    0xd8,0x4c,0x26,0xf8, 0x8b,0x46,0xfc, 0xd8,0xd9
+                };
+                memcpy(bytes+10, tail, sizeof tail);
+            }
+            if (kind == 20 || kind == 21) {
+                // Both inputs to the standalone comparison are carried
+                // across the integer node with a nonzero relative TOP.
+                const uint8_t preload[] = {
+                    0xd8,0x4c,0x26,4, 0xd9,0x46,8
+                };
+                memmove(bytes+9, bytes+2, 8);
+                memcpy(bytes+2, preload, sizeof preload);
+                bytes[17] = kind == 20 ? 0xde : 0xda;
+                bytes[18] = kind == 20 ? 0xd9 : 0xe9;
+                cut[1] = 9;
+                cut[2] = 17;
+            }
+            if (kind >= 22) {
+                // On lap two, branch past the pop. The join at DEC
+                // has two incoming TOPs and different tag sets. The
+                // next FLD must reject before any output is changed.
+                const uint8_t branch[] = {
+                    0x83,0xc6,16, 0x83,0xf9,3, 0x74,16
+                };
+                memcpy(bytes+2, branch, sizeof branch);
             }
         } else if (kind >= 4) {
             const uint8_t narrow[] = {
@@ -553,6 +583,11 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
                 FPU_STAT.tag[j] = TAG_Valid;
                 FPU_STAT.reg[j].d = np2a_f80_from_f32(0x3f800000);
             }
+            if (kind == 18 || kind == 19) {
+                FPU_STAT.tag[FPU_STAT_TOP] = TAG_Valid;
+                FPU_STAT.reg[FPU_STAT_TOP].d = np2a_f80_from_f32(
+                    test == 6 ? UINT32_C(0x80000000) : UINT32_C(0x3f800000));
+            }
             softfloat_exceptionFlags = softfloat_flag_invalid;
             uint8_t before[192], expected[192];
             memcpy(before, data, sizeof before);
@@ -562,13 +597,17 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             RSFlags flags = {0}, result = {0};
             uint32_t pc = x.pc, prev = 0;
             for (unsigned step = 0; step < 16; ++step) {
-                unsigned n = step & 3;
+                if (kind >= 22 && step == 7) break;
+                unsigned n = kind >= 22 && step == 6 ? 3 : step & 3;
                 const RSBlock *b = nodes[n];
                 bool compare = kind >= 10;
                 bool fault = (!compare && (test == 2 || test == 3)) ||
                              (test == 5 && (kind < 4 || (compare && kind < 16)));
+                bool preloaded = kind == 20 || kind == 21;
+                unsigned nan_step = (kind < 4 || compare) && !preloaded ? 6 : 4;
                 if ((kind >= 8 && !compare && step == 4) || ref.frame.budget < reserve[n] ||
-                    (test == 4 && step == 0) || (test == 1 && step == (kind < 4 || compare ? 6 : 4)) ||
+                    ((test == 4 || (preloaded && test == 5)) && step == 0) ||
+                    (test == 1 && kind < 22 && step == nan_step) ||
                     (fault && step == 2)) break;
                 XCHECK(pc == b->tag);
                 ref.issue = b;

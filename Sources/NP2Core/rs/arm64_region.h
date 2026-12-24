@@ -731,6 +731,22 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             top[k] = after;
         }
     }
+    FPInputs input[RS_REGION_NODES];
+    if (g->fp_stack) {
+        for (unsigned j = 0; j < n; ++j) input[j] = (FPInputs){0};
+        input[0].tops = 1;
+        bool changed;
+        do {
+            changed = false;
+            for (unsigned j = 0; j < n; ++j) {
+                if (!input[j].tops) continue;
+                FPInputs next = input[j];
+                if (rs_region_stack(blocks[j])) next = fp_success(next, blocks[j], top[j]);
+                if (nodes[j].no < n) changed |= fp_join(input + nodes[j].no, next);
+                if (nodes[j].yes < n) changed |= fp_join(input + nodes[j].yes, next);
+            }
+        } while (changed);
+    }
     g->header = 0;
     g->repeat = graph_repeat(g, nodes, n);
     // Keep the budget relative to the first cycle on which this node's
@@ -755,7 +771,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             guards[id] = (SideExit){ .cycles = (int)cycles - node->reserve,
                                      .progress = i ? id - 1 : 0 };
             if (rs_region_stack(block) && (!block->plan.stack.compare || i + 2 < node->flow.count)) {
-                if (!i) graph_stack_fp(e, block, node->first, g->span, top[j], guards + id);
+                if (!i) graph_stack_fp(e, block, node->first, g->span, top[j], input[j], guards + id);
             } else if (block->plan.stack.compare && i + 2 < node->flow.count) {
                 if (!i) graph_predicate(e, block, node->first, g->span, guards + id);
             } else graph_op(e, g, node, i, last, shadow, guards + id);
