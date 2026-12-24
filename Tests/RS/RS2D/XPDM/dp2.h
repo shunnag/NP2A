@@ -54,6 +54,9 @@ typedef struct {
 #endif
 #ifdef RS_XPDM_PS
     RS8PSBinding pixel;
+#ifdef RS_XPDM_GPU
+    RS8PointState point;
+#endif
 #endif
     unsigned tex1, tex2, layers;
     // Image handles and cached binding identities are guest-local.
@@ -100,7 +103,12 @@ _Static_assert(__builtin_offsetof(Frame, binding) == __builtin_offsetof(Frame, p
                "contiguous vertex program binding");
 #ifdef RS_XPDM_PS
 _Static_assert(__builtin_offsetof(Frame, pixel) == __builtin_offsetof(Frame, packet) + sizeof(RS8VSDraw) &&
+#ifdef RS_XPDM_GPU
+               __builtin_offsetof(Frame, point) == __builtin_offsetof(Frame, packet) + sizeof(RS8PSDraw) &&
+               __builtin_offsetof(Frame, tex1) == __builtin_offsetof(Frame, packet) + sizeof(RS8PointDraw),
+#else
                __builtin_offsetof(Frame, tex1) == __builtin_offsetof(Frame, packet) + sizeof(RS8PSDraw),
+#endif
                "contiguous pixel program binding");
 #endif
 #endif

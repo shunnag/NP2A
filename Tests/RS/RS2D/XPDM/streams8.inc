@@ -76,10 +76,15 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
     BOOL clipped = code == CLIPPED_FAN;
     BOOL bytes = clipped || code == DRAW_PRIMITIVE_BYTES || code == DRAW_INDEXED_BYTES;
     DWORD kind = clipped ? 6 : wide(p), count = wide(p + (indexed ? 20 : 8)), minimum = 0, first;
-    if (kind < 4 || kind > 6 || !count || count > RS8_MAX_PRIMITIVES ||
+    BOOL points = FALSE;
+#ifdef RS_XPDM_GPU
+    // D3D8 has no indexed point lists.
+    points = kind == 1 && !indexed;
+#endif
+    if ((!points && (kind < 4 || kind > 6)) || !count || count > RS8_MAX_PRIMITIVES ||
         !f->stream.fvf) return FALSE;
-    DWORD vertices = kind == 4 ? count * 3 : count + 2;
-    StreamDraw8 draw = {.count = count, .primitive = kind - 3, .user = f->stream.user};
+    DWORD vertices = points ? count : kind == 4 ? count * 3 : count + 2;
+    StreamDraw8 draw = {.count = count, .primitive = points ? RS8_POINTS : kind - 3, .user = f->stream.user};
     if (indexed) {
         DWORD offset = wide(p + 16), span = wide(p + 12);
         minimum = wide(p + 8);

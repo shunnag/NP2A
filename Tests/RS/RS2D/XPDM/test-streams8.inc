@@ -60,6 +60,14 @@ static void stream_draws(void)
     assert(pushes == previous + 8 && sent.vertices == va + 39936 - 4*pitch);
     assert(!TOKEN(0x1003a, 39937 - 4*pitch, 0, 2));
     assert(!TOKEN(0x1003a, 0, 0, 0) && !TOKEN(0x1003a, UINT32_MAX, 0, 1));
+#ifdef RS_XPDM_GPU
+    assert(TOKEN(0x10034, 1, 112, n));
+    assert(sent.vertices == va + 112 * pitch && sent.bytes == n * pitch && sent.primitive == RS8_POINTS);
+    assert(TOKEN(0x1003b, 1, 112 * pitch + 2, n));
+    assert(sent.vertices == va + 112 * pitch + 2 && sent.bytes == n * pitch);
+    assert(!TOKEN(0x10035, 1, 0, 0, 1, 0, 1));
+    assert(TOKEN(0x20008, 156, 1, 160, 0x3f800000) && f.point.sprite && f.point.c == 0x3f800000);
+#endif
     assert(TOKEN(0x10034, 4, 112, n));
     assert(sent.vertices == va + 112 * pitch && sent.bytes == 3 * n * pitch && !sent.indices);
     assert(TOKEN(0x1003b, 6, 112 * pitch + 2, n));

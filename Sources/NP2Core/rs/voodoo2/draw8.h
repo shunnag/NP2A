@@ -546,6 +546,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (result != ND2_OK) return result;
         break;
     }
+    case RS8_POINT_PROBE:
     case RS8_TARGET_PROBE:
         return d->gpu && !pair ? ND2_OK : ND2_UNSUPPORTED;
     case RS8_PS_PROBE:
@@ -616,7 +617,15 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             if (!rs8_active(&q.image) || q.style.stage.color <= 1 || r.next.stage.color <= 1 ||
                 !rs8_layer_ok(&r.next.image, &r.next.stage)) return ND2_UNSUPPORTED;
         } else if (q.op == RS8_MODEL && !nd2_request(d, &data->model, sizeof data->model)) return ND2_INVALID;
-        if (program) verts = rs8_vs_vertices(d, &q, &draw);
+        if (q.primitive == RS8_POINTS) {
+            RS8PSBatch points = {.budget = RS8_AREA_LIMIT};
+            if (!rs8_points(d, &q, &points, NULL, program, dual, triple)) {
+                free(points.position);
+                return ND2_INVALID;
+            }
+            verts = points.position;
+            q.count = points.visible;
+        } else if (program) verts = rs8_vs_vertices(d, &q, &draw);
         else if (q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL || q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL)
             verts = rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL,
                                        triple ? &state->third : NULL);

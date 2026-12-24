@@ -96,8 +96,8 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         if (!rs8_finite(c->camera.row[i]) || !rs8_finite(c->projection.row[i])) return false;
     }
     unsigned sets = (q->fvf >> 8) & 15;
-    if (sets > 8 || (q->fvf & 0xf02fu) != 2 || (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
-    unsigned stride = 12 + !!(q->fvf & 16) * 12 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4;
+    if (sets > 8 || (q->fvf & 0xf00fu) != 2 || (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
+    unsigned stride = 12 + !!(q->fvf & 16) * 12 + !!(q->fvf & 32) * 4 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4;
     unsigned offsets[9] = {stride};
     for (unsigned i = 0; i < sets; ++i) {
         unsigned dim = ((q->fvf >> (16 + 2 * i)) + 1) % 4 + 1;
@@ -275,6 +275,7 @@ static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, 
         }
         arg += 12;
     }
+    if (q->fvf & 32) arg += 4;
     unsigned diffuse = 0xffffffffu, secondary = 0xffffffffu;
     if (q->fvf & 64) {
         memcpy(&diffuse, arg, 4);

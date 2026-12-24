@@ -116,11 +116,12 @@ static inline RS8Vec rs8_vs_scalar(unsigned op, float x)
     }
 }
 
-static bool rs8_vs_attributes(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool fog,
-                              RS8PSUV *uv)
+static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool fog,
+                            RS8PSUV *uv, float *size)
 {
     RS8Vec r[RS8_VS_ADDR] = {0};
     int address = 0;
+    if (size) r[RS8_VS_SIZE].x = *size;
     r[RS8_VS_COLOR] = r[RS8_VS_FOG] = (RS8Vec)1.f;
     for (unsigned j = 0; j < vs->inputs; ++j)
         r[vs->input[j].target] = rs8_vs_element(src + vs->input[j].offset, vs->input[j].type);
@@ -163,6 +164,7 @@ static bool rs8_vs_attributes(const RS8VS *vs, const uint8_t *src, RS8Clip *out,
             address = fabsf(v.x) <= 256 ? (int)__builtin_roundevenf(v.x) : 257;
         } else rs8_write_mask(r + i->result, v, i->mask);
     }
+    if (size) *size = r[RS8_VS_SIZE].x;
     out->p = r[RS8_VS_POS];
     if (!rs8_finite(out->p)) return false;
     out->outside = rs8_outside(out->p);
@@ -173,6 +175,12 @@ static bool rs8_vs_attributes(const RS8VS *vs, const uint8_t *src, RS8Clip *out,
     out->uv2 = r[RS8_VS_UV + 2].xy;
     if (uv) for (unsigned i = 0; i < 4; ++i) uv->t[i] = r[RS8_VS_UV + i];
     return rs8_finite(out->uv) && isfinite(out->uv2.x) && isfinite(out->uv2.y);
+}
+
+static bool rs8_vs_attributes(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool fog,
+                              RS8PSUV *uv)
+{
+    return rs8_vs_evaluate(vs, src, out, fog, uv, NULL);
 }
 
 static bool rs8_vs_run(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool fog)

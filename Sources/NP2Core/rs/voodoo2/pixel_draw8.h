@@ -63,22 +63,29 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PSState *ps, bool casc
 
 // DP2 may contain software-transformed XYZRHW data even with a pixel
 // shader. Derive each set's own width from FVF, including 3D directions.
-static bool rs8_ps_layout(RS8Context *ctx, const RS8PSState *ps, const RS8Packet *q)
+static bool rs8_screen_layout(RS8Context *ctx, const RS8Packet *q, unsigned mask, const unsigned coord_set[4])
 {
     unsigned sets = (q->fvf >> 8) & 15;
-    if (sets > 8 || (q->fvf & 0xf03fu) != 4 || (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
-    unsigned offset[9] = {16 + 4 * (!!(q->fvf & 64) + !!(q->fvf & 128))};
+    if (sets > 8 || (q->fvf & 0xf01fu) != 4 || (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
+    unsigned offset[9] = {16 + 4 * (!!(q->fvf & 32) + !!(q->fvf & 64) + !!(q->fvf & 128))};
     for (unsigned i = 0; i < sets; ++i)
         offset[i + 1] = offset[i] + 4 * ((((q->fvf >> (16 + 2*i)) + 1) & 3) + 1);
     if (q->stride != offset[sets]) return false;
     for (unsigned j = 0; j < 4; ++j) {
-        if (!(ps->program.coords & (1u << j))) continue;
-        unsigned coord = ps->map[j].stage.coord;
+        if (!(mask & (1u << j))) continue;
+        unsigned coord = coord_set[j];
         if (coord >= sets) return false;
         ctx->tex_offset[j] = offset[coord];
         ctx->tex_size[j] = offset[coord + 1] - offset[coord];
     }
     return true;
+}
+
+static bool rs8_ps_layout(RS8Context *ctx, const RS8PSState *ps, const RS8Packet *q)
+{
+    unsigned set[4];
+    for (unsigned i = 0; i < 4; ++i) set[i] = ps->map[i].stage.coord;
+    return rs8_screen_layout(ctx, q, ps->program.coords, set);
 }
 
 static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8_t *src,
@@ -87,8 +94,9 @@ static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8
     *v = (RS8Vertex){.diffuse = 0xffffffffu, .secondary = 0xff000000u};
     memcpy(v, src, 16);
     if (!(fabsf(v->x) <= 8192.f && fabsf(v->y) <= 8192.f && fabsf(v->z) <= 65536.f)) return false;
-    if (q->fvf & 64) memcpy(&v->diffuse, src + 16, 4);
-    if (q->fvf & 128) memcpy(&v->secondary, src + 16 + 4 * !!(q->fvf & 64), 4);
+    unsigned color = 16 + 4 * !!(q->fvf & 32);
+    if (q->fvf & 64) memcpy(&v->diffuse, src + color, 4);
+    if (q->fvf & 128) memcpy(&v->secondary, src + color + 4 * !!(q->fvf & 64), 4);
     for (unsigned j = 0; j < 4; ++j)
         uv->t[j] = rs8_vector(src + ctx->tex_offset[j], ctx->tex_size[j], 1.f);
     return true;
@@ -134,6 +142,8 @@ static bool rs8_ps_grow(RS8PSBatch *batch, unsigned n)
     batch->capacity = n;
     return true;
 }
+
+#include "points8.h"
 
 static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                             const RS8PSState *ps, RS8PSBatch *batch)
@@ -305,7 +315,9 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
     bool cascade = q->op == RS8_PS_CASCADE;
     if (!rs8_style_ok(q) || !nd2_request(d, &call, sizeof call) || !rs8_ps_open(d, &call, &state, cascade))
         return ND2_INVALID;
-    bool ok = rs8_ps_geometry(d, q, &call, &state, &batch);
+    bool ok = q->primitive == RS8_POINTS
+                  ? rs8_points(d, q, &batch, &state, call.vertex.binding.program != 0, true, true)
+                  : rs8_ps_geometry(d, q, &call, &state, &batch);
     if (ok) {
         if (!cascade) q->style.specular = 0;
         q->count = batch.visible;

@@ -448,6 +448,14 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             f->dirty = TRUE;
             off += 16 + n * 16;
             break;
+#ifdef RS_XPDM_GPU
+        case 1: // D3DHAL_DP2POINTS: n runs of (count, first vertex)
+            if (!n || !allow(off, 4 * n, length)) return FALSE;
+            for (unsigned i = 0; i < n; ++i, p += 4)
+                if (!word(p) || !submit8(f, vp, word(p), RS8_POINTS, word(p + 2), 0, 0)) return FALSE;
+            off += 4 * n;
+            break;
+#endif
         case 23: { // TRIANGLEFAN_IMM. Skip edge flags, then DWORD-align vertex data.
             if (!allow(off, 4, length) || !vp->stride || vp->stride > DP2_STRIDE) return FALSE;
             off += 4;

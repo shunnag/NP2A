@@ -18,7 +18,11 @@ typedef struct {
     unsigned program, maps[4], cubes, constants[8][4];
 } RS8PSBinding;
 typedef struct { RS8VSDraw vertex; RS8PSBinding pixel; } RS8PSDraw;
-_Static_assert(sizeof(RS8PSDraw) <= 4096 && sizeof(RS8PSCode) <= 4096 &&
+// POINTLIST alone extends the packet. Earlier draw prefixes are unchanged.
+// NT forwards the D3DRS float bit patterns without using the guest FPU.
+typedef struct { unsigned size, minimum, sprite, scale, a, b, c, maximum; } RS8PointState;
+typedef struct { RS8PSDraw shader; RS8PointState state; } RS8PointDraw;
+_Static_assert(sizeof(RS8PointDraw) <= 4096 && sizeof(RS8PSCode) <= 4096 &&
                sizeof(RS8Cube) <= 4096, "RS3D pixel program transport");
 
 typedef struct { unsigned op, dst, src[3]; } RS8PSInstruction;

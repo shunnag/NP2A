@@ -42,6 +42,10 @@ static void vertex_init8(Frame *f)
     f->pixel.fourth.layer.stage = *next;
     f->pixel.fourth.layer.stage.coord = 3;
 #endif
+#ifdef RS_XPDM_GPU
+    f->point = (RS8PointState){.size=0x3f800000, .minimum=0x3f800000, .a=0x3f800000,
+                               .maximum=0x43800000}; // 256 px
+#endif
     t->width = f->packet.width;
     t->height = f->packet.height;
     t->far_z = t->fog_end = t->density = 0x3f800000;
@@ -71,6 +75,16 @@ static void vertex_state8(Frame *f, DWORD id, DWORD value)
     case 148: t->emissive = value; break;
     case 151: f->vertex_blend = value; break;
     case 152: f->clip_mask = value; break;
+#ifdef RS_XPDM_GPU
+    case 154: f->point.size = value; break;
+    case 155: f->point.minimum = value; break;
+    case 156: f->point.sprite = !!value; break;
+    case 157: f->point.scale = !!value; break;
+    case 158: f->point.a = value; break;
+    case 159: f->point.b = value; break;
+    case 160: f->point.c = value; break;
+    case 166: f->point.maximum = value; break;
+#endif
     }
 }
 
