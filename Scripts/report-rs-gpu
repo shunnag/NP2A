@@ -123,7 +123,8 @@ def summary(samples):
         for key in ("encoding", "waiting"):
             result[key + "_ms_per_frame"] = (b[key + "_ns"] - a[key + "_ns"]) / (n * 1e6)
         # Missing or failed command buffers must not lower the reported
-        # device average. Encoding + waiting is inside submission time.
+        # device average. A transfer can also flush outstanding work,
+        # so encoding and waiting can overlap either host counter.
         if result["commands"] and result["measured"] == result["commands"]:
             result["gpu_ms_per_frame"] = (b["gpu_ns"] - a["gpu_ns"]) / (n * 1e6)
     for key in ("submit", "copy"):
