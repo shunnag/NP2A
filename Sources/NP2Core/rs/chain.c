@@ -76,9 +76,8 @@ static const RSOp *wrapped_pair(RSChain *x, RSFlags *flags, uint32_t *pc)
 #if defined(__clang__)
 __attribute__((no_sanitize("function")))
 #endif
-bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
+static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t pc, const uint8_t *code, RSPath path)
 {
-    RSPath path = b->plan.path;
     unsigned mode = b->mode;
     bool flat = path >= RS_FLAT;
     uint32_t mask = flat ? UINT32_MAX : UINT16_MAX;
@@ -176,7 +175,8 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         }
         x.pc = pc;
         x.code = code;
-        x.push_flags = ((flags | f.low | (f.ov ? O_FLAG : 0)) & push_mask) | 2;
+        if (path != RS_USER || b->plan.reads_flags)
+            x.push_flags = ((flags | f.low | (f.ov ? O_FLAG : 0)) & push_mask) | 2;
         x.issue = b;
         b->plan.native(&x);
         RSProgress stop = rs_unpack(s->iterations);
@@ -201,7 +201,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
             x.vectors += touched;
             x.arithmetic += math;
         }
-        segments |= stop.segments;
+        if (!flat) segments |= stop.segments;
         if (stop.prev) x.recorded = 1;
         if (stop.cli) flags &= ~I_FLAG;
         if (stop.direction == RS_DF_SET) flags |= D_FLAG;
@@ -214,7 +214,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         if (o->kind == RS_RET || o->kind == RS_INDIRECT || rs_call_indirect(o)) {
             pc = s->taken;
             if (o->kind == RS_RET) b->return_hint = CS_BASE + pc;
-        } else if (rs_far_link(o) || o->kind == RS_INT || o->kind == RS_IRET) {
+        } else if (!flat && (rs_far_link(o) || o->kind == RS_INT || o->kind == RS_IRET)) {
             if (o->kind == RS_INT) {
                 rs_save_interrupt(x.interrupt, (uint16_t)pc, flags, f);
                 flags &= ~(T_FLAG | I_FLAG | AC_FLAG | RF_FLAG);
@@ -227,12 +227,12 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
             pc = (uint16_t)s->taken;
             request = NULL; // any pending region was relative to the old CS
             if (o->kind == RS_IRET) break; // restore FLAGS and reschedule below
-        } else if (o->kind == RS_WRITE_CR) {
+        } else if (path != RS_USER && o->kind == RS_WRITE_CR) {
             if (o->extra == 3) set_cr3(s->taken);
             else CPU_CR2 = s->taken;
             rs_runtime.control++;
             break; // the snapshot and address space may both be stale
-        } else if (o->kind == RS_INVLPG) {
+        } else if (path != RS_USER && o->kind == RS_INVLPG) {
             // This block has ended. Even the very next byte may have
             // changed mapping. The link below probes the live ITLB.
             tlb_flush_page(s->taken);
@@ -262,7 +262,7 @@ follow:
             rs_runtime.wrapped++;
             if (s->budget <= 0 || pc == UINT16_MAX) break;
         }
-        uint32_t key = CS_BASE + pc;
+        uint32_t key = flat ? pc : CS_BASE + pc;
         uint32_t prior = b->tag;
         b = rs_slot(key);
         if (b->mode != mode || b->plan.path != path || b->tag != key || b->plan.generation != generation ||
@@ -270,7 +270,8 @@ follow:
             (b->plan.requires_if && !rs_can_set_if()) || !b->plan.native ||
             s->budget < b->plan.minimum || b->size - 1u > mask - pc) break;
         if (path == RS_REAL && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;
-        else if (path >= RS_USER && (key ^ prior) < CPU_PAGE_SIZE && o->kind != RS_INVLPG &&
+        else if (path >= RS_USER && (key ^ prior) < CPU_PAGE_SIZE &&
+                 (path == RS_USER || o->kind != RS_INVLPG) &&
                  b->size <= CPU_PAGE_SIZE - (key & CPU_PAGE_MASK)) {
             // Flat paged code shares the live 4 KiB mapping with the
             // current block. No table walk, device callback, change of
@@ -311,7 +312,7 @@ follow:
     CPU_EIP = pc;
     rs_set_context(o, true);
     if (o->kind == RS_POPF) rs_finish_popf(o->width, s->taken);
-    if (o->kind == RS_IRET) {
+    if (!flat && o->kind == RS_IRET) {
         set_eflags(x.interrupt, I_FLAG | IOPL_FLAG);
         IRQCHECKTERM();
     }
@@ -320,4 +321,13 @@ follow:
     rs_runtime.links += runs - 1;
     if (request) rs_region_build(request);
     return true;
+}
+
+// A flat paged CPL3 chain never enters far real-mode gates or executes
+// privileged control-register writes. Keep that hot loop separate while
+// sharing every mapping, instruction identity, timer and exit guard.
+bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
+{
+    if (b->plan.path == RS_USER) return run_path(b, pc, code, RS_USER);
+    return run_path(b, pc, code, b->plan.path);
 }

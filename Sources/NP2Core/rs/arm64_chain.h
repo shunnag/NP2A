@@ -712,6 +712,7 @@ bool rs_lower_chain_target(RSBlock *block, RSCode *out, RSPath path, RSChainLeve
         const RSOp *o = block->op + i;
         side[i] = (SideExit){.cycles = clocks, .progress = rs_pack(pos)};
         chain_op(e, block, i, &flow, &side[i], &pos);
+        if (o->kind == RS_PUSH && o->extra == RS_STACK_FLAGS) flow.simd.reads_flags = true;
         clocks += o->cycles;
         if (rs_variable_shift(o)) extra += 31;
     }
@@ -738,7 +739,8 @@ bool rs_lower_chain_target(RSBlock *block, RSCode *out, RSPath path, RSChainLeve
     if (e->failed) return false;
     block->plan = (RSPlan){.bank = flow.simd.bank, .xmm = flow.simd.xmm, .floating = flow.simd.floating,
                            .path = path, .chain_ram = flow.ram, .count = pos.count, .size = pos.size,
-                           .minimum = clocks + extra - last->cycles + 1, .requires_if = flow.requires_if};
+                           .minimum = clocks + extra - last->cycles + 1, .requires_if = flow.requires_if,
+                           .reads_flags = flow.simd.reads_flags};
     out->bytes = 4 * e->n;
     return true;
 }
