@@ -119,10 +119,9 @@
                 r[33], r[34], r[35], r[36], c.material, c.wide};
     }
     fragment RasterColor rs8VSFragment(VSOutput v [[stage_in]], RasterColor pixel,
-                                        device const Material *materials [[buffer(1)]],
+                                        constant Material &m [[buffer(3)]],
                                         device const uchar *ram [[buffer(2)]]) {
-        device const Material &m = materials[v.material];
-        device const Style &s = m.s;
+        constant Style &s = m.s;
         Gradients g = {gradient(v.t0.xy), gradient(v.t1.xy), gradient(v.t2.xy), gradient(v.t3.xy)};
         uint z = uint(saturate(v.position.z - float(as_type<int>(s.bias))*(1.f/65535)) * 65535.f + .5f);
         if (s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;

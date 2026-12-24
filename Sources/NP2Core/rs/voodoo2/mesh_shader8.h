@@ -155,7 +155,7 @@
         return {v.position, max(1.f/16, size), v.diffuse, v.secondary, v.uv,
                 v.material, v.wide, uint(c.point.w), float3(center, size > 0.f ? 1.f/size : 0.f)};
     }
-    inline RasterColor meshFinish(device const Style &s, RasterColor pixel, float4 src, float4 second,
+    inline RasterColor meshFinish(constant Style &s, RasterColor pixel, float4 src, float4 second,
                                   float2 position, uint z, uint wide) {
         if (s.test && !compare(s.cmp, uint(src.w * 255.f + .5f), s.reference)) return pixel;
         if (s.z && s.writeZ) pixel.value.y = z;
@@ -179,15 +179,16 @@
     // alpha or texture-dependent branch, then scale to the chosen mip.
     struct Gradients { float4 a, b, c, d; };
     inline float4 gradient(float2 uv) { return float4(dfdx(uv), dfdy(uv)); }
-    inline float vsLod(float4 g, device const Image &im, device const Stage &s) {
+    template<class I, class S>
+    inline float vsLod(float4 g, I &im, S &s) {
         if (!im.levels || ((im.levels == 1 || s.mip <= 1) && s.minFilter == s.mag)) return 0.f;
         float2 size = float2(im.width, im.height);
         float2 dx = g.xy * size, dy = g.zw * size;
         return .5f * log2(max(1.e-20f, max(dot(dx,dx), dot(dy,dy))));
     }
     inline float4 meshLayers(float4 diffuse, float4 second, float2 uv, float2 uv1, float2 uv2,
-                             Gradients g, device const Material &m, device const uchar *ram) {
-        device const Style &s = m.s;
+                             Gradients g, constant Material &m, device const uchar *ram) {
+        constant Style &s = m.s;
         float4 src = diffuse;
         if (variant == 7 || !activeStage(m.image) || s.t.color == 1) return src;
         float4 factor = rgba(s.factor);
@@ -216,9 +217,8 @@
         return src;
     }
     inline RasterColor meshShade(MeshOutput v, RasterColor pixel,
-                                 device const Material *materials, device const uchar *ram) {
-        device const Material &m = materials[v.material];
-        device const Style &s = m.s;
+                                 constant Material &m, device const uchar *ram) {
+        constant Style &s = m.s;
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
         uint z = uint(saturate(v.position.z - float(as_type<int>(s.bias))*(1.f/65535)) * 65535.f + .5f);
@@ -228,20 +228,20 @@
         return meshFinish(s, pixel, src, second, v.position.xy, z, v.wide);
     }
     fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,
-                                          device const Material *materials [[buffer(1)]],
+                                          constant Material &m [[buffer(3)]],
                                           device const uchar *ram [[buffer(2)]]) {
-        return meshShade(v, pixel, materials, ram);
+        return meshShade(v, pixel, m, ram);
     }
     fragment RasterColor rs8PointFragment(PointOutput point [[stage_in]],
                                             RasterColor pixel,
-                                            device const Material *materials [[buffer(1)]],
+                                            constant Material &m [[buffer(3)]],
                                             device const uchar *ram [[buffer(2)]]) {
         // Native point_coord loses enough precision at exactly 0.5
         // to select the preceding texel on odd-sized sprites.
         float2 uv = (point.position.xy - point.center.xy) * point.center.z + .5f;
         MeshOutput v = {point.position, point.diffuse, point.secondary,
                         point.sprite ? uv : point.uv, float2(0.f), float2(0.f), point.material, point.wide};
-        return meshShade(v, pixel, materials, ram);
+        return meshShade(v, pixel, m, ram);
     }
     )
 #include "mesh_vs8.h"

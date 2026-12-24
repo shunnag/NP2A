@@ -20,7 +20,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2; };
     struct Face { V v[3]; uint material; float inverse, lod, lod1, lod2; };
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
-    inline bool activeStage(device const Image &im) { return im.levels || im.format == 15; }
+    template<class I> inline bool activeStage(I &im) { return im.levels || im.format == 15; }
     struct Stage {
         uint color, color1, color2, alpha, alpha1, alpha2, u, v, mag, minFilter, mip, coord;
     };
@@ -91,7 +91,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (f == 10) return rgba(rs8_decode_block(1, 0, 0, d[0], d[1], i));
         return rgba(rs8_decode_block(f - 9, d[0], d[1], d[2], d[3], i));
     }
-    inline float4 fetchMip(device const uchar *ram, device const Image &im, device const Stage &state,
+    template<class I, class S>
+    inline float4 fetchMip(device const uchar *ram, I &im, S &state,
                            float2 uv, uint level, bool linear) {
         int2 dim = max(int2(im.width, im.height) >> level, int2(1));
         float2 pos = uv * float2(dim) - (linear ? 0.5f : 0.0f);
@@ -111,7 +112,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         b += (readTexel(base, im.format, pitch, right, below) - b) * t.x;
         return a + (b - a) * t.y;
     }
-    inline float4 filtered(device const uchar *ram, device const Image &im, device const Stage &state,
+    template<class I, class S>
+    inline float4 filtered(device const uchar *ram, I &im, S &state,
                            float2 uv, float lod) {
         if (!im.levels) return float4(0);
         if (abs(uv.x) >= 4096.0f) uv.x = state.u == 3 ? float(uv.x > 0) : uv.x - floor(uv.x);
@@ -149,7 +151,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         default: return a;
         }
     }
-    inline float4 combine(device const Stage &t, float4 f, float4 diffuse, float4 a, float4 b, float4 second) {
+    template<class S> inline float4 combine(S &t, float4 f, float4 diffuse, float4 a, float4 b, float4 second) {
         float4 c = operation(t.color, arg(t.color1, diffuse, a, b, f, second), arg(t.color2, diffuse, a, b, f, second));
         c.w = t.alpha <= 1 ? a.w : operation(t.alpha, arg(t.alpha1, diffuse, a, b, f, second), arg(t.alpha2, diffuse, a, b, f, second)).w;
         return saturate(c);

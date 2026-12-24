@@ -107,6 +107,11 @@ bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region
         [e setVertexBuffer:rs8_mesh_uniforms offset:0 atIndex:1];
         [e setFragmentBuffer:rs8_buffers[1] offset:0 atIndex:1];
         [e setFragmentBuffer:rs8_buffers[2] offset:0 atIndex:2];
+        // Projected faces may index different materials in a single
+        // draw. Indexed meshes and point draws share one fixed record
+        // across all fragments. Keep the original base bound at slot 1.
+        _Static_assert(sizeof(RS8Material) % 4 == 0, "Apple GPU constant offset");
+        [e setFragmentBuffer:rs8_buffers[1] offset:0 atIndex:3];
         [e setFrontFacingWinding:MTLWindingClockwise];
         for (unsigned i = 0; i < count; ++i) {
             const RS8MeshDraw *d = draw + i;
@@ -146,6 +151,7 @@ bool rs8_metal_mesh_run(const RS8MeshDraw *draw, unsigned count, const RS8Region
                                          d->height + pad*2, d->near_z, d->far_z}];
             [e setScissorRect:(MTLScissorRect){d->x, d->y, d->width, d->height}];
             [e setCullMode:d->cull == 2 ? MTLCullModeFront : d->cull == 3 ? MTLCullModeBack : MTLCullModeNone];
+            [e setFragmentBufferOffset:i * sizeof(RS8Material) atIndex:3];
             [e setVertexBufferOffset:d->data atIndex:0];
             [e setVertexBufferOffset:i * sizeof(RS8MeshState) atIndex:1];
             if (points)
