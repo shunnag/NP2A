@@ -779,7 +779,13 @@ int main(void)
         fprintf(stderr, "No usable Apple GPU or RS3D Metal pipeline\n");
         return 1;
     }
+    // Exercise synchronous, cancelled-at-reset and asynchronous startup.
+    rs8_metal_close();
+    rs8_metal_warm();
+    rs8_metal_close();
     for (unsigned cards = 1; cards <= 2; ++cards) {
+        rs8_metal_warm();
+        rs8_metal_warm();
         failed = false;
         exercise(cards, false);
         rs8_metal_close();

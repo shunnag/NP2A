@@ -56,4 +56,5 @@ _Static_assert(sizeof(RS8Vertex) == 48 && sizeof(RS8Face) == 164 &&
 // auxiliary planes remain untouched if a submission needs CPU replay.
 bool rs8_metal_map(RS8Workspace *);
 bool rs8_metal_run(const RS8Region *, uint32_t counters[RS8_METRICS]);
+void rs8_metal_warm(void);
 void rs8_metal_close(void);

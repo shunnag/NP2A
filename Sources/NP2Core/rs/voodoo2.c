@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include "NP2A.h"
 #include "rs_voodoo2.h"
+#include "rs_display.h"
 #define V2_BATCH
 #include "voodoo2/raster.h"
 
@@ -142,6 +143,7 @@ void rs_v2_reset(void)
     v2_decode();
     pcidev_updateRoutingTable();
     v2_prepare();
+    if (!v2_unavailable && rs_nd2.pixels) rs8_metal_warm();
 }
 
 // The CPU may split a transfer, or issue byte/word accesses. Each aligned

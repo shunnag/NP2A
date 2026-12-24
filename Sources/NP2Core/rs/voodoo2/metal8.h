@@ -12,48 +12,70 @@ enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
 static id<MTLBuffer> rs8_buffers[RS8Buffers];
 enum { RS8_GENERAL, RS8_DXT, RS8_BASE, RS8_VARIANTS };
 static id<MTLComputePipelineState> rs8_pipelines[RS8_VARIANTS];
-static bool rs8_compiled[RS8_VARIANTS];
-static id<MTLLibrary> rs8_library;
 static bool rs8_tried;
+static dispatch_group_t rs8_building;
+
+// The serial owner creates and joins the group. Its worker captures only
+// the device, builds immutable pipelines and never reads guest state.
+static void rs8_join(void)
+{
+    if (!rs8_building) return;
+    dispatch_group_wait(rs8_building, DISPATCH_TIME_FOREVER);
+#if !__has_feature(objc_arc)
+    dispatch_release(rs8_building);
+#endif
+    rs8_building = NULL;
+}
 
 void rs8_metal_close(void)
 {
+    rs8_join();
     for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
-    for (int i = 0; i < RS8_VARIANTS; ++i) {
-        DROP(rs8_pipelines[i]);
-        rs8_compiled[i] = false;
-    }
-    DROP(rs8_library);
+    for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_pipelines[i]);
     rs8_tried = false;
 }
 
-static id<MTLComputePipelineState> rs8_pipeline(unsigned kind)
+static void rs8_compile(id<MTLDevice> device)
 {
-    if (!rs8_compiled[kind]) {
-        rs8_compiled[kind] = true;
-        rs8_pipelines[kind] = newPipeline(rs8_library, @"rs8Raster", MTLDataTypeUInt, &kind);
-    }
-    return rs8_pipelines[kind];
-}
-
-static void rs8_prepare(void)
-{
-    rs8_tried = true;
-    if (!prepare()) return;
     MTLCompileOptions *options = [[MTLCompileOptions alloc] init];
     // Match the CPU's separate multiply/add rounding for depth and filtering.
     options.mathMode = MTLMathModeSafe;
     options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
     NSError *error = nil;
-    rs8_library = [queue.device newLibraryWithSource:rs8_program options:options error:&error];
+    id<MTLLibrary> library = [device newLibraryWithSource:rs8_program options:options error:&error];
     DROP(options);
-    if (!rs8_pipeline(RS8_GENERAL)) {
 #ifdef RS8_VERIFY
-        if (error) fprintf(stderr, "RS3D Metal: %s\n", error.localizedDescription.UTF8String);
+    if (!library && error) fprintf(stderr, "RS3D Metal: %s\n", error.localizedDescription.UTF8String);
 #endif
-        DROP(rs8_library);
-        return;
+    if (library) {
+        for (unsigned i = 0; i < RS8_VARIANTS; ++i) {
+            rs8_pipelines[i] = newPipeline(library, @"rs8Raster", MTLDataTypeUInt, &i);
+            if (!i && !rs8_pipelines[i]) break;
+        }
+        DROP(library);
     }
+}
+
+// Only NPDISP and an enabled Metal device use this path. Move the first
+// shader compilation off the audio deadline. Leave all large buffers lazy.
+void rs8_metal_warm(void)
+{
+    if (rs8_tried || !queue) return;
+    rs8_tried = true;
+    id<MTLDevice> device = queue.device;
+    rs8_building = dispatch_group_create();
+    dispatch_group_async(rs8_building, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        @autoreleasepool { rs8_compile(device); }
+    });
+}
+
+static void rs8_prepare(void)
+{
+    if (!rs8_tried) {
+        rs8_tried = true;
+        if (prepare()) rs8_compile(queue.device);
+    } else rs8_join();
+    if (!rs8_pipelines[RS8_GENERAL]) return;
     for (unsigned i = 0; i < RS8Buffers; ++i) {
         rs8_buffers[i] = [queue.device newBufferWithLength:rs8_sizes[i] options:MTLResourceStorageModeShared];
         if (!rs8_buffers[i]) {
@@ -67,8 +89,8 @@ static void rs8_prepare(void)
 bool rs8_metal_map(RS8Workspace *map)
 {
     @autoreleasepool {
-        if (!rs8_tried) rs8_prepare();
-        if (!rs8_pipelines[RS8_GENERAL]) return false;
+        if (!rs8_buffers[0]) rs8_prepare();
+        if (!rs8_buffers[0]) return false;
         *map = (RS8Workspace){rs8_buffers[0].contents, rs8_buffers[1].contents,
                               rs8_buffers[2].contents, rs8_buffers[3].contents,
                               rs8_buffers[5].contents};
@@ -79,7 +101,7 @@ bool rs8_metal_map(RS8Workspace *map)
 bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
 {
     @autoreleasepool {
-        if ((r->tiled && r->tiled != 3 && r->tiled != 4) || !rs8_pipelines[RS8_GENERAL] ||
+        if ((r->tiled && r->tiled != 3 && r->tiled != 4) || !rs8_buffers[0] ||
             !r->faces || r->faces > RS8_GROUP || !r->width || !r->height ||
             r->width > 1024 || r->left > 1024 - r->width ||
             r->height > 768 || r->top > 768 - r->height || (r->cards != 1 && r->cards != 2))
@@ -88,7 +110,7 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
         // one stage and samples level zero. Never reorder the batch.
         unsigned kind = (r->features & RS8_NEEDS_DXT) ? RS8_DXT :
                          !r->features ? RS8_BASE : RS8_GENERAL;
-        id<MTLComputePipelineState> chosen = rs8_pipeline(kind);
+        id<MTLComputePipelineState> chosen = rs8_pipelines[kind];
 #ifndef RS8_VERIFY
         if (!chosen && kind == RS8_BASE) chosen = rs8_pipelines[RS8_GENERAL];
 #endif

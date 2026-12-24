@@ -358,6 +358,7 @@ bool rs_v2_metal_finish(unsigned cards, unsigned n, RSv2Result *out)
 
 #include "metal8.h"
 #else
+void rs8_metal_warm(void) {}
 void rs8_metal_close(void) {}
 bool rs8_metal_map(RS8Workspace *map) { (void)map; return false; }
 bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
