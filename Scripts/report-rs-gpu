@@ -13,6 +13,7 @@ REQUIRED = frozenset("frame ns width height bpp flip ends draws metal direct ref
 OPTIONAL_TOTALS = ("batches", "indexed", "object_draws", "points")
 TRANSFER_TOTALS = ("flush_ns",)
 HOST_TOTALS = ("core_frames", "outside_ns")
+BOARD_TOTALS = ("guest_ns", "between_guest_ns")
 CPU_TOTALS = ("scalar", "runs", "assists", "decoded", "links")
 METAL_TOTALS = ("commands", "measured", "encoding_ns", "waiting_ns", "gpu_ns")
 TESTS_2001 = (
@@ -49,6 +50,15 @@ def load_trace(lines):
             last = previous or {}
             if fields["outside_ns"] - last.get("outside_ns", 0) > fields["ns"] - last.get("ns", 0):
                 raise ValueError("time between core calls exceeds elapsed host time")
+        if any(k in fields for k in BOARD_TOTALS):
+            if not all(k in fields for k in BOARD_TOTALS + HOST_TOTALS):
+                raise ValueError("incomplete guest clock counters")
+            last = previous or {}
+            elapsed = fields["guest_ns"] - last.get("guest_ns", 0)
+            between = fields["between_guest_ns"] - last.get("between_guest_ns", 0)
+            calls = fields["core_frames"] - last.get("core_frames", 0)
+            if between > elapsed or (not calls and elapsed) or (previous and calls < 2 and between):
+                raise ValueError("invalid guest period between presentations")
         if "flush_ns" in fields:
             last = previous or {}
             if fields["flush_ns"] - last.get("flush_ns", 0) > fields["copy_ns"] - last.get("copy_ns", 0):
@@ -62,7 +72,7 @@ def load_trace(lines):
             for key in ("metal", "direct", "replays", "refused", "submit_ns", "copy_ns"):
                 if fields[key] < previous[key]:
                     raise ValueError("counter reset")
-            for key in OPTIONAL_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS:
+            for key in OPTIONAL_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS + BOARD_TOTALS:
                 if (key in fields) != (key in previous) or fields.get(key, 0) < previous.get(key, 0):
                     raise ValueError("optional counter reset or missing")
             if "commands" in fields:
@@ -87,7 +97,7 @@ def summary(samples):
     j = delays.index(worst)
     before, after = samples[j:j+2]
     counters = ("draws", "metal", "direct", "replays", "refused", "submit_ns", "copy_ns")
-    counters += OPTIONAL_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS
+    counters += OPTIONAL_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS + BOARD_TOTALS
     # Keep the deadline test in integer units. Fast frames must not
     # offset misses, even if a scene's overall mean exceeds 60 fps.
     streak = longest = excess = 0
@@ -145,6 +155,20 @@ def summary(samples):
         result["late_across_core_frames"] = sum(
             dt * 60 > 1_000_000_000 and x["core_frames"] != y["core_frames"]
             for dt, x, y in zip(delays, samples, samples[1:]))
+    if "guest_ns" in a:
+        # Counterfactual lower bound only, for normal uninterrupted
+        # playback with the default FramePacer. Discard both endpoint
+        # calls. Allow its full 5% correction, one ns of truncation per
+        # inner call and 100 ms catch-up. Never adjust the observed fps.
+        floors = []
+        for x, y in zip(samples, samples[1:]):
+            interior = y["between_guest_ns"] - x["between_guest_ns"]
+            count = max(0, y["core_frames"] - x["core_frames"] - 1)
+            floors.append(max(0, interior * 95 // 100 - count - 100_000_000))
+        result["guest_ms_per_frame"] = (b["guest_ns"] - a["guest_ns"]) / (n * 1e6)
+        result["normal_pacing_floor_ms"] = max(floors) / 1e6
+        result["normal_pacing_floor_at"] = samples[1 + floors.index(max(floors))]["frame"]
+        result["normal_pacing_floor_late_60"] = sum(v * 60 > 1_000_000_000 for v in floors)
     if "flush_ns" in a:
         flush = b["flush_ns"] - a["flush_ns"]
         result["flush_ms_per_frame"] = flush / (n * 1e6)

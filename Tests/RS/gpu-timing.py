@@ -52,11 +52,34 @@ assert s["late_60"] == s["late_across_core_frames"] == 1 and s["worst_at"] == 3
 assert s["worst_delta"]["outside_ns"] == 15_000_000 and s["worst_ms"] == 16.666667
 s = parse([calls[1], events[3] + " core_frames=1 outside_ns=0"])
 assert s["late_60"] == 1 and not s["late_across_core_frames"]
+# Same-call flips and consecutive calls have no full period between them.
+# Give the pacer every possible adjustment. A synthetic guest-clock gap
+# never changes any host measurement or the reported number of late frames.
+def timed(i, core, elapsed, empty):
+    return (record(i, i * 8_000_000) + f" core_frames={core} outside_ns=0"
+            f" guest_ns={elapsed} between_guest_ns={empty}")
+
+
+paced = [timed(1, 5, 60_000_000, 30_000_000), timed(2, 5, 60_000_000, 30_000_000),
+         timed(3, 6, 84_000_000, 30_000_000), timed(4, 16, 244_000_000, 174_000_000)]
+s = parse(paced)
+assert s["worst_ms"] == 8 and s["average_fps"] == 125 and not s["late_60"]
+assert abs(s["guest_ms_per_frame"] - 184/3) < 1e-9
+assert s["normal_pacing_floor_ms"] == 36.799991 and s["normal_pacing_floor_at"] == 4
+assert s["normal_pacing_floor_late_60"] == 1
+assert s["worst_delta"]["between_guest_ns"] == 0
+assert "normal_pacing_floor_ms" not in parse(calls)
 xfer = [events[1] + " flush_ns=100000", events[2] + " flush_ns=850000"]
 s = parse(xfer)
 assert s["copy_ms_per_frame"] == 1 and s["flush_ms_per_frame"] == .75
 assert s["transfer_ms_per_frame"] == .25 and s["worst_delta"]["flush_ns"] == 750000
-for bad in ([calls[0], events[2]], [events[1], calls[1]], [calls[0], events[2] + " outside_ns=2"],
+for bad in ([paced[0], calls[1]], [calls[0], paced[1]],
+            [paced[0], timed(2, 5, 61_000_000, 30_000_000)],
+            [paced[0], timed(2, 6, 61_000_000, 31_000_000)],
+            [paced[0], timed(2, 8, 61_000_000, 32_000_000)],
+            [paced[0], timed(2, 8, 61_000_000, 29_000_000)],
+            [paced[0], timed(2, 8, 59_000_000, 31_000_000)],
+            [calls[0], events[2]], [events[1], calls[1]], [calls[0], events[2] + " outside_ns=2"],
             [calls[0], calls[1].replace("core_frames=1", "core_frames=0")],
             [calls[0], calls[1].replace("outside_ns=0", "outside_ns=16666667")],
             [calls[0].replace("outside_ns=0", "outside_ns=1"), calls[1]],

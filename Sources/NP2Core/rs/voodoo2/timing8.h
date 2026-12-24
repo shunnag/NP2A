@@ -9,6 +9,8 @@
 typedef struct {
     uint64_t frame, last_draw, last_end, submit, copy, flush;
     uint64_t calls, left, outside;
+    uint64_t entered, prior_frame, guest, between;
+    bool in_call;
     RS8MetalTiming metal;
     uint32_t source;
     bool pending;
@@ -24,12 +26,25 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
     // core calls (publishing, pacing, scripted input, pauses, etc.) to
     // the next presentation. Never subtract it from the frame time.
     if (event == ND2_CORE_LEAVE) {
+        // The board clock advances at frame end. Charge only complete
+        // calls. Neither call containing an endpoint belongs to the
+        // time strictly between two observed presentations.
+        uint64_t end = np2a_emulated_time_ns();
+        if (t->in_call && end >= t->entered) {
+            uint64_t duration = end - t->entered;
+            t->guest += duration;
+            if (t->frame == t->prior_frame) t->between += duration;
+        }
+        t->in_call = false;
         t->left = rs_boost_time();
         return;
     }
     if (event == ND2_CORE_ENTER) {
         if (t->left) t->outside += rs_boost_time() - t->left;
         t->left = 0;
+        t->entered = np2a_emulated_time_ns();
+        t->prior_frame = t->frame;
+        t->in_call = true;
         ++t->calls;
         return;
     }
@@ -65,13 +80,14 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
             " indexed=%" PRIu64 " object_draws=%" PRIu64 " points=%" PRIu64
             " commands=%" PRIu64 " measured=%" PRIu64 " encoding_ns=%" PRIu64
             " waiting_ns=%" PRIu64 " gpu_ns=%" PRIu64
-            " core_frames=%" PRIu64 " outside_ns=%" PRIu64 "\n",
+            " core_frames=%" PRIu64 " outside_ns=%" PRIu64
+            " guest_ns=%" PRIu64 " between_guest_ns=%" PRIu64 "\n",
             ++t->frame, now, w, h, d->state.active == ND2_RGB565 ? 16u : 32u,
             event == ND2_DISPLAY_FLIP ? 1u : 0u, s->ends, s->draws, s->batches, s->metal,
             s->direct, s->refused, s->replays, t->submit, t->copy, t->flush, rs_runtime.scalar,
             rs_runtime.runs, rs_runtime.assists, rs_runtime.decoded, rs_runtime.links,
             s->indexed, s->object_draws, s->points, t->metal.commands, t->metal.measured,
-            t->metal.encoding, t->metal.waiting, t->metal.gpu, t->calls, outside);
+            t->metal.encoding, t->metal.waiting, t->metal.gpu, t->calls, outside, t->guest, t->between);
     if (event == ND2_DISPLAY_FLIP) d->render_id = t->frame;
 }
 
