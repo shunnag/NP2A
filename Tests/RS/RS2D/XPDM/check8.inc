@@ -565,6 +565,38 @@ static void wide_dimensions(void)
     }
 }
 
+// Compare the contiguous clear and a partial row with the same expected
+// rectangle. All untouched planes and pixels must retain their old bits.
+static void check_clear_planes(ND2 *d, RS8Packet q)
+{
+    for (unsigned wide = 0; wide < 2; ++wide) {
+        q.version = wide ? RS8_VERSION_XRGB : RS8_VERSION;
+        for (unsigned mask = 1; mask <= 3; ++mask) {
+            q.clear = mask;
+            for (unsigned i = 0; i < 4; ++i) {
+                q.right = q.width - (i == 3);
+                q.top = i == 2 ? 0 : q.height - 3;
+                q.bottom = q.height - (i == 1);
+                q.background = (i & 1) ? 0xffff00ff : 0xff000000;
+                q.clear_z = i == 0 ? 0 : i == 2 ? 0x3f800000 : 0x3f000000;
+                unsigned z = i == 0 ? 0 : i == 2 ? 65535 : 32768;
+                memset(d->gpu, 0xa5, ND2_GPU_BYTES);
+                assert(issue8(d, &q, RS8_CLEAR) == ND2_OK);
+                const uint32_t *xrgb = (const uint32_t *)d->gpu + ND2_GPU_WORDS;
+                for (unsigned j = 0; j < ND2_GPU_WORDS; ++j) {
+                    unsigned x = j % ND2_GPU_PITCH, y = j / ND2_GPU_PITCH;
+                    bool hit = x < q.right && y >= q.top && y < q.bottom;
+                    bool rgb = hit && (mask & 1);
+                    assert(d->gpu[j] == (rgb && !wide ? (i & 1 ? 0xf81f : 0) : 0xa5a5));
+                    assert(xrgb[j] == (rgb && wide ? (q.background & 0xffffff) : 0xa5a5a5a5));
+                    assert(d->gpu[ND2_GPU_WORDS + j] == (hit && (mask & 2) ? z : 0xa5a5));
+                }
+            }
+        }
+    }
+    memset(d->gpu, 0, ND2_GPU_BYTES);
+}
+
 #include "test-exchange8.inc"
 #include "test-points8.inc"
 #include "test-skin8.inc"
@@ -588,6 +620,7 @@ static void integrated_gpu(void)
     assert(d.gpu && nd2_read(&d, ND2_CONTROL + ND2_HAS_GPU, 4) == 0x31554752u);
     CopyRequest r = {XPDM_VERSION, sizeof r, XPDM_COPY, 1, XPDM_HEAP, 4096, 1024, 768};
     assert(issue(&d, XPDM_COPY, &r) == ND2_UNSUPPORTED);
+    check_clear_planes(&d, q);
     assert(issue8(&d, &q, RS8_PS_PROBE) == ND2_OK);
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_OK);
     assert(issue8(&d, &q, RS8_END) == ND2_OK);

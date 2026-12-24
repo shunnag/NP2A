@@ -323,6 +323,31 @@ static void rs8_clear(RS8Target *r)
     float depth;
     memcpy(&depth, &q->clear_z, 4);
     uint16_t z = (uint16_t)rs8_z(depth);
+    // The RS-GPU planes have a fixed pitch. A full-width clear
+    // needs no row walks or per-pixel loads of packet fields. The
+    // counters and alternating scan lines belong to the V2 path.
+    const RS8View *v = r->view;
+    if (!r->chip && !q->left && q->right == v->stride) {
+        unsigned at = q->top * v->stride, n = (q->bottom - q->top) * v->stride;
+        if (q->clear & 1) {
+            if (v->xrgb) {
+                uint32_t color = q->background & 0xffffffu;
+                uint32_t *out = v->xrgb + at;
+                if (!color) memset(out, 0, n * sizeof(*out));
+                else for (unsigned i = 0; i < n; ++i) out[i] = color;
+            } else {
+                uint16_t *out = v->color + at;
+                if (!rgb) memset(out, 0, n * sizeof(*out));
+                else for (unsigned i = 0; i < n; ++i) out[i] = rgb;
+            }
+        }
+        if (q->clear & 2) {
+            uint16_t *out = v->depth + at;
+            if (z == 65535 || !z) memset(out, z & 255, n * sizeof(*out));
+            else for (unsigned i = 0; i < n; ++i) out[i] = z;
+        }
+        return;
+    }
     for (unsigned y = q->top; y < q->bottom; ++y) {
         unsigned i = y & (q->cards - 1);
         RS8View *s = r->view + i;
