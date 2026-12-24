@@ -52,6 +52,11 @@ assert s["late_60"] == s["late_across_core_frames"] == 1 and s["worst_at"] == 3
 assert s["worst_delta"]["outside_ns"] == 15_000_000 and s["worst_ms"] == 16.666667
 s = parse([calls[1], events[3] + " core_frames=1 outside_ns=0"])
 assert s["late_60"] == 1 and not s["late_across_core_frames"]
+assert "thread_ms_per_frame" not in s
+threaded = [line + f" thread_ns={ns}" for line, ns in zip(calls, (100, 2_000_100, 3_000_100))]
+s = parse(threaded)
+assert s["thread_ms_per_frame"] == 1.5 and s["worst_delta"]["thread_ns"] == 1_000_000
+assert s["late_60"] == 1 and s["worst_ms"] == 16.666667
 # Same-call flips and consecutive calls have no full period between them.
 # Give the pacer every possible adjustment. A synthetic guest-clock gap
 # never changes any host measurement or the reported number of late frames.
@@ -79,6 +84,9 @@ for bad in ([paced[0], calls[1]], [calls[0], paced[1]],
             [paced[0], timed(2, 8, 61_000_000, 32_000_000)],
             [paced[0], timed(2, 8, 61_000_000, 29_000_000)],
             [paced[0], timed(2, 8, 59_000_000, 31_000_000)],
+            [events[1] + " thread_ns=0", events[2] + " thread_ns=1"],
+            [threaded[0], calls[1]], [calls[0], threaded[1]],
+            [threaded[0], calls[1] + " thread_ns=99"],
             [calls[0], events[2]], [events[1], calls[1]], [calls[0], events[2] + " outside_ns=2"],
             [calls[0], calls[1].replace("core_frames=1", "core_frames=0")],
             [calls[0], calls[1].replace("outside_ns=0", "outside_ns=16666667")],

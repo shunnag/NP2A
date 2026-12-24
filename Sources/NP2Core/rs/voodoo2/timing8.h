@@ -5,10 +5,12 @@
 #include "../boost.h"
 #include "../runtime.h"
 #include <inttypes.h>
+#include <time.h>
 
 typedef struct {
     uint64_t frame, last_draw, last_end, submit, copy, flush;
     uint64_t calls, left, outside;
+    uint64_t thread, thread_start;
     uint64_t entered, prior_frame, guest, between;
     bool in_call;
     RS8MetalTiming metal;
@@ -16,6 +18,26 @@ typedef struct {
     bool pending;
 } RS8Timing;
 static RS8Timing rs8_time;
+
+// Sample only within a single core invocation. Its owner is stable
+// until the matching leave, even if a later call uses a new thread.
+static uint64_t rs8_thread_now(void)
+{
+#if defined(__APPLE__)
+    return clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+#else
+    struct timespec ts;
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts)) return 0;
+    return (uint64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+#endif
+}
+
+static uint64_t rs8_thread_total(const RS8Timing *t)
+{
+    if (!t->in_call || !t->thread_start) return t->thread;
+    uint64_t current = rs8_thread_now();
+    return current >= t->thread_start ? t->thread + current - t->thread_start : t->thread;
+}
 
 static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
 {
@@ -35,6 +57,7 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
             t->guest += duration;
             if (t->frame == t->prior_frame) t->between += duration;
         }
+        t->thread = rs8_thread_total(t);
         t->in_call = false;
         t->left = rs_boost_time();
         return;
@@ -44,6 +67,7 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
         t->left = 0;
         t->entered = np2a_emulated_time_ns();
         t->prior_frame = t->frame;
+        t->thread_start = rs8_thread_now();
         t->in_call = true;
         ++t->calls;
         return;
@@ -81,13 +105,14 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
             " commands=%" PRIu64 " measured=%" PRIu64 " encoding_ns=%" PRIu64
             " waiting_ns=%" PRIu64 " gpu_ns=%" PRIu64
             " core_frames=%" PRIu64 " outside_ns=%" PRIu64
-            " guest_ns=%" PRIu64 " between_guest_ns=%" PRIu64 "\n",
+            " guest_ns=%" PRIu64 " between_guest_ns=%" PRIu64 " thread_ns=%" PRIu64 "\n",
             ++t->frame, now, w, h, d->state.active == ND2_RGB565 ? 16u : 32u,
             event == ND2_DISPLAY_FLIP ? 1u : 0u, s->ends, s->draws, s->batches, s->metal,
             s->direct, s->refused, s->replays, t->submit, t->copy, t->flush, rs_runtime.scalar,
             rs_runtime.runs, rs_runtime.assists, rs_runtime.decoded, rs_runtime.links,
             s->indexed, s->object_draws, s->points, t->metal.commands, t->metal.measured,
-            t->metal.encoding, t->metal.waiting, t->metal.gpu, t->calls, outside, t->guest, t->between);
+            t->metal.encoding, t->metal.waiting, t->metal.gpu, t->calls, outside, t->guest, t->between,
+            rs8_thread_total(t));
     if (event == ND2_DISPLAY_FLIP) d->render_id = t->frame;
 }
 

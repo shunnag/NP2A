@@ -16,7 +16,7 @@ HOST_TOTALS = ("core_frames", "outside_ns")
 BOARD_TOTALS = ("guest_ns", "between_guest_ns")
 CPU_TOTALS = ("scalar", "runs", "assists", "decoded", "links")
 METAL_TOTALS = ("commands", "measured", "encoding_ns", "waiting_ns", "gpu_ns")
-OPTIONAL_TOTALS = PRIMITIVE_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS + BOARD_TOTALS
+OPTIONAL_TOTALS = PRIMITIVE_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS + BOARD_TOTALS + ("thread_ns",)
 FRAME_FIELDS = REQUIRED.union(OPTIONAL_TOTALS)
 TESTS_2001 = (
     "Car Chase Low", "Car Chase High", "Dragothic Low", "Dragothic High",
@@ -52,6 +52,8 @@ def load_trace(lines):
             last = previous or {}
             if fields["outside_ns"] - last.get("outside_ns", 0) > fields["ns"] - last.get("ns", 0):
                 raise ValueError("time between core calls exceeds elapsed host time")
+        if "thread_ns" in fields and "core_frames" not in fields:
+            raise ValueError("missing core clock for thread timing")
         if any(k in fields for k in BOARD_TOTALS):
             if not all(k in fields for k in BOARD_TOTALS + HOST_TOTALS):
                 raise ValueError("incomplete guest clock counters")
@@ -151,6 +153,8 @@ def summary(samples):
         # device average. Encoding + waiting is inside submission time.
         if result["commands"] and result["measured"] == result["commands"]:
             result["gpu_ms_per_frame"] = (b["gpu_ns"] - a["gpu_ns"]) / (n * 1e6)
+    if "thread_ns" in a:
+        result["thread_ms_per_frame"] = (b["thread_ns"] - a["thread_ns"]) / (n * 1e6)
     if "outside_ns" in a:
         result["core_frames"] = b["core_frames"] - a["core_frames"]
         result["outside_ms_per_frame"] = (b["outside_ns"] - a["outside_ns"]) / (n * 1e6)
