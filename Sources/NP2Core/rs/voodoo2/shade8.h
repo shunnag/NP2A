@@ -37,6 +37,16 @@ static inline int rs8_wrap(int i, int n, unsigned mode)
 // code and its neighbour both map to -1 in a signed normalized format.
 static inline RS8Color rs8_delta(unsigned v, unsigned format)
 {
+    // D3DFMT_Q8W8V8U8 stores U in the low byte, followed by V, W and Q.
+    // These are signed normal components. W is not a luminance factor.
+    if (format == RS8_Q8W8V8U8) {
+        RS8Color c = {(int8_t)v, (int8_t)(v >> 8), (int8_t)(v >> 16), (int8_t)(v >> 24)};
+        c *= 1.f / 127;
+        return __builtin_elementwise_max(c, (RS8Color)-1.f);
+    }
+    if (format == RS8_V16U16)
+        return (RS8Color){fmaxf(-1.f, (int16_t)v * (1.f / 32767)),
+                          fmaxf(-1.f, (int16_t)(v >> 16) * (1.f / 32767)), 0, 1};
     bool small = format == RS8_L6V5U5;
     unsigned bits = small ? 5 : 8, bias = 1u << (bits - 1), mask = bias * 2 - 1;
     int du = (int)((v & mask) ^ bias) - (int)bias;
@@ -50,7 +60,7 @@ static inline RS8Color rs8_texel(const uint8_t *p, unsigned format)
 {
     uint32_t c = 0;
     if (format >= RS8_V8U8) {
-        memcpy(&c, p, format == RS8_X8L8V8U8 ? 4 : 2);
+        memcpy(&c, p, rs8_pixel_bytes(format));
         return rs8_delta(c, format);
     }
     if (format >= RS8_X8888) {
@@ -103,7 +113,7 @@ static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const R
     int x = (int)floorf(pos.x), y = (int)floorf(pos.y);
     unsigned step = rs8_pixel_bytes(m->format), pitch = rs8_pitch_at(m, level);
     const uint8_t *p = ram + rs8_offset_at(m, level);
-    if (m->format >= RS8_DXT1) return rs8_blocks(p, m->format, pitch, stage, w, h, pos, linear);
+    if (rs8_block_bytes(m->format)) return rs8_blocks(p, m->format, pitch, stage, w, h, pos, linear);
     unsigned x0 = rs8_wrap(x, w, stage->u) * step, y0 = rs8_wrap(y, h, stage->v) * pitch;
     RS8Color top = rs8_texel(p + x0 + y0, m->format);
     if (!linear) return top;

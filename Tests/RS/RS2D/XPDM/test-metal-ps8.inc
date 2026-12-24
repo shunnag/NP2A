@@ -67,6 +67,10 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
             s->bump[0] = s->bump[3] = .0625f;
             for (unsigned k = 0; k < ((env.cubes & (1u << unit)) ? 6u : 1u); ++k) {
                 unsigned format = j == 3 && !unit ? RS8_V8U8 : j == 2 ? RS8_DXT5 : RS8_8888;
+                if (integrated && unit == 1) {
+                    if (j == 1) format = RS8_Q8W8V8U8;
+                    if (j == 4) format = RS8_V16U16;
+                }
                 unsigned base = XPDM_HEAP + (unit * 6 + k) * 1024;
                 s->face[k] = (RS8Image){.width=16, .height=16, .format=format, .levels=1,
                                          .pitch={64}, .offset={base}};

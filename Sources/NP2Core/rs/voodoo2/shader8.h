@@ -2,7 +2,7 @@
 // original order, including failed alpha/Z comparisons and 565 rounding.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
-_Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15, "Metal colour stage formats");
+_Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15 && RS8_Q8W8V8U8 == 16 && RS8_V16U16 == 17, "Metal colour stage formats");
 #define MSL8(...) @#__VA_ARGS__
 _Static_assert(RS8_WIDE_TARGET == 32 && RS8_PIXELS == 786432, "Metal XRGB depth plane");
 static NSString *const rs8_program = @"#include <metal_stdlib>\n"
@@ -63,6 +63,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return uint(mode == 3 ? clamp(p, 0, n - 1) : p & (n - 1));
     }
     inline float4 texel(device const uchar *p, uint f) {
+        if (f == 16)
+            return max(float4(*(device const char4 *)p) * (1.0f / 127), -1.0f);
+        if (f == 17)
+            return float4(max(float2(*(device const short2 *)p) * (1.0f / 32767), -1.0f), 0, 1);
         if (f >= 7) {
             uint v = f == 9 ? *(device const uint *)p : *(device const ushort *)p;
             uint bits = f == 8 ? 5 : 8, bias = 1u << (bits - 1), mask = bias * 2 - 1;
@@ -77,8 +81,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y) {
         if (rgb565) return expand(*(device const ushort *)(p + pitch * y + 2 * x), 1);
-        if (!withDXT || f < 10) {
-            uint bytes = f == 5 || f == 6 || f == 9 ? 4 : 2;
+        if (!withDXT || f < 10 || f > 14) {
+            uint bytes = f == 5 || f == 6 || f == 9 || f > 15 ? 4 : 2;
             return texel(p + pitch * y + bytes * x, f);
         }
         uint bytes = f == 10 ? 8 : 16;

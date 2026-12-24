@@ -3,6 +3,14 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static void ps_math(void)
 {
+    // Two encodings for -1, independent signs and RGBA order.
+    RS8Color normal = rs8_delta(0x007f8180u, RS8_Q8W8V8U8);
+    assert(normal.x == -1 && normal.y == -1 && normal.z == 1 && !normal.w);
+    normal = rs8_delta(0xff4001c0u, RS8_Q8W8V8U8);
+    assert(normal.x == -64.f / 127 && normal.y == 1.f / 127 &&
+           normal.z == 64.f / 127 && normal.w == -1.f / 127);
+    normal = rs8_delta(0x80007fffu, RS8_V16U16);
+    assert(normal.x == 1 && normal.y == -1 && !normal.z && normal.w == 1);
     RS8PSState env = {0};
     enum { r0 = 0x80e40000u, v0 = 0x90e40000u, c0 = 0xa0e40000u, t0 = 0xb0e40000u,
            out = 0x800f0000u, tex = 0xb00f0000u };

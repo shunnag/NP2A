@@ -1,4 +1,4 @@
-RS-GPU 0.7.4   Windows 2000 Professional PC-9800 シリーズ用
+RS-GPU @VERSION@   Windows 2000 Professional PC-9800 シリーズ用
 
 NP2A-RS の実験用ドライバです。実機では利用できません。
 DirectX 8.1b を導入した検証用 HDD の複製を用意してください。

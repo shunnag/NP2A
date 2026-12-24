@@ -14,7 +14,12 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     DWORD *args = d->lpvData;
     // DDNT_GETDRIVERINFO2DATA, followed by a type-specific payload.
     // The outer DD_GETDRIVERINFODATA.dwExpectedSize is undefined here.
-    enum { GET_CAPS = 1, FORMAT_COUNT, GET_FORMAT, DX_VERSION, FORMATS = RS8_FORMATS + 1 };
+#ifdef RS_XPDM_GPU
+    enum { SIGNED_TEXTURES = 2 };
+#else
+    enum { SIGNED_TEXTURES = 0 };
+#endif
+    enum { GET_CAPS = 1, FORMAT_COUNT, GET_FORMAT, DX_VERSION, FORMATS = RS8_FORMATS + SIGNED_TEXTURES + 1 };
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
     switch (type) {
@@ -91,6 +96,11 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         if (format == FORMATS) {
             f.dwFourCC = 80; // D3DFMT_D16
             f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
+        } else if (format > RS8_FORMATS) {
+            // Programmable samples only. Do not request an RGB target,
+            // a legacy bump/luminance stage or a cube on this surface.
+            f.dwFourCC = format == RS8_FORMATS + 1 ? 63 : 64;
+            f.dwOperations = D3DFORMAT_OP_TEXTURE;
         } else {
             f.dwFourCC = format < RS8_DXT1 ? formats[format - 1] :
                          RS8_DXT_FIRST + ((format - RS8_DXT1) << 24);

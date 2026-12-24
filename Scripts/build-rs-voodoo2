@@ -89,7 +89,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
         guide = "setup-tl-ja.txt" if hardware_tl else "setup-ja.txt"
         docs = (SOURCE / "d3d8" / guide).read_text()
         if rs_gpu:
-            docs = (SOURCE / "d3d8/setup-gpu-ja.txt").read_text()
+            docs = (SOURCE / "d3d8/setup-gpu-ja.txt").read_text().replace("@VERSION@", xpdm["GPU_VERSION"])
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"

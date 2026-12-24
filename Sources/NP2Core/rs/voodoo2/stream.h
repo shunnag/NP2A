@@ -74,7 +74,8 @@ typedef struct {
 // A live colour stage may use just CURRENT, DIFFUSE, SPECULAR or
 // TFACTOR. Do not sample a dummy image or require a UV for it. The
 // runtime terminates the cascade if COLORARG1 is an absent texture.
-enum { RS8_COLOR_ONLY = 15 };
+// Keep the original DXT and no-texture codes stable on the wire.
+enum { RS8_COLOR_ONLY = 15, RS8_Q8W8V8U8, RS8_V16U16 };
 static inline int rs8_untextured_op(unsigned op, unsigned a, unsigned b)
 {
     if (op <= 1) return 1;
@@ -121,6 +122,7 @@ _Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layou
 
 static inline unsigned rs8_pixel_bytes(unsigned format)
 {
+    if (format == RS8_Q8W8V8U8 || format == RS8_V16U16) return 4;
     if (format < RS8_565 || format > RS8_X8L8V8U8) return 0;
     return format == RS8_X8888 || format == RS8_8888 || format == RS8_X8L8V8U8 ? 4 : 2;
 }

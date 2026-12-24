@@ -40,6 +40,17 @@ static DWORD format8(const DDPIXELFORMAT *p)
 {
     if (p->dwSize != sizeof(*p)) return 0;
 #ifdef RS_XPDM_TL
+#ifdef RS_XPDM_GPU
+    // NT5 can describe a DX8 signed texture by masks or numeric FOURCC.
+    if (p->dwFlags == DDPF_BUMPDUDV && p->dwRGBBitCount == 32) {
+        if (p->dwRBitMask == 255 && p->dwGBitMask == 0xff00 &&
+            p->dwBBitMask == 0xff0000 && p->dwRGBAlphaBitMask == 0xff000000) return RS8_Q8W8V8U8;
+        if (p->dwRBitMask == 65535 && p->dwGBitMask == 0xffff0000 &&
+            !p->dwBBitMask && !p->dwRGBAlphaBitMask) return RS8_V16U16;
+    }
+    if (p->dwFlags == DDPF_FOURCC && (p->dwFourCC == 63 || p->dwFourCC == 64))
+        return p->dwFourCC == 63 ? RS8_Q8W8V8U8 : RS8_V16U16;
+#endif
     if (p->dwFlags & DDPF_FOURCC) {
         unsigned code = p->dwFourCC - RS8_DXT_FIRST;
         if ((code & 0xffffffu) || (code >> 24) > 4 || (p->dwFlags & ~(DDPF_FOURCC | DDPF_ALPHAPREMULT)))
