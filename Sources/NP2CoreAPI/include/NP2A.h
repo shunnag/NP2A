@@ -170,7 +170,7 @@ extern "C" {
 #endif
 
 /** Version of this interface. Bumped on incompatible changes. */
-#define NP2A_API_VERSION 8
+#define NP2A_API_VERSION 9
 
 /** Result codes. Zero is success; all errors are negative. */
 typedef enum np2a_result {
@@ -1195,9 +1195,11 @@ NP2A_API bool np2a_get_rgb565(np2a_rgb565 *frame);
  * BGRX pixels valid only during the call. Do not re-enter the core.
  * Delivery consumes the dirty flag for that picture only. Poll the usual
  * framebuffer after the call for later writes, mode changes and non-RS
- * displays. Neither pointer is retained after the function returns. */
+ * displays. With RS-GPU timing enabled, render_id identifies a newly
+ * rendered frame in that trace. Other flips carry zero. Neither pointer
+ * is retained after the function returns. */
 typedef void (*np2a_flip_callback)(void *context, const uint32_t *pixels,
-                                   uint32_t width, uint32_t height);
+                                   uint32_t width, uint32_t height, uint64_t render_id);
 NP2A_API void np2a_run_frame_with_flips(np2a_flip_callback callback, void *context);
 
 #ifdef __cplusplus

@@ -47,6 +47,13 @@ def save_timing(log, target):
 
     def events(stream, output):
         for line in stream:
+            if line.startswith(b"RS-Metal "):
+                require(line.isascii() and line.endswith(b"\n"), "Malformed renderer timing record")
+                # Validate the exact numeric format and corresponding flip
+                # before this private temporary buffer is copied out.
+                output.write(line)
+                yield line.decode("ascii")
+                continue
             if not line.startswith((b"RS-GPU frame=", b"RS-GPU mode_after=")):
                 continue
             require(re.fullmatch(rb"RS-GPU (?:frame|mode_after)=\d+(?: [a-zA-Z_]+=\d+)*\n", line),
@@ -58,7 +65,8 @@ def save_timing(log, target):
     # but syntactically valid prefix would risk hiding the last missed frames.
     with log.open("rb") as stream, tempfile.TemporaryFile() as out:
         try:
-            data = timing["observe_modes"](events(stream, out), {})
+            rendered = timing["observe_delivery"](events(stream, out), {})
+            data = timing["observe_modes"](rendered, {})
             count = 0
             for count, frame in enumerate(timing["load_trace"](data), 1):
                 require(frame["frame"] == count and frame.keys() <= allowed,

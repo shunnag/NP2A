@@ -856,12 +856,13 @@ public final class EmulatorCore {
     /// The core borrows the store synchronously and never owns it.
     func runFrame(deliveringFlipsTo store: FrameStore) {
         withExtendedLifetime(store) {
-            api.pointee.run_frame_with_flips({ context, pixels, width, height in
+            api.pointee.run_frame_with_flips({ context, pixels, width, height, renderID in
                 guard let context, let pixels else { return }
                 let store = Unmanaged<FrameStore>.fromOpaque(context).takeUnretainedValue()
                 let stride = Int(width) * 4
                 store.publish(width: Int(width), height: Int(height), bytesPerRow: stride,
-                              pixels: UnsafeRawBufferPointer(start: pixels, count: stride * Int(height)), flip: true)
+                              pixels: UnsafeRawBufferPointer(start: pixels, count: stride * Int(height)),
+                              flip: true, renderID: renderID)
             }, Unmanaged.passUnretained(store).toOpaque())
         }
     }

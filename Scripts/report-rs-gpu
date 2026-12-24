@@ -3,6 +3,7 @@
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 import argparse
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -229,6 +230,65 @@ def quality_2001(data, modes):
             "refused": max(data[-1]["refused"], *modes.values()), "check_pixels": True}
 
 
+def observe_delivery(lines, journal):
+    """Bind asynchronous renderer events to a unique earlier rendered flip."""
+    available = set()
+    last_id = last_ns = 0
+    window = None
+    for line in lines:
+        if line.startswith("RS-GPU frame="):
+            if "flip=1" in line.split():
+                available.add(int(line.split()[1].split("=")[1]))
+        if not line.startswith("RS-Metal "):
+            yield line
+            continue
+        match = re.fullmatch(r"RS-Metal (queue|complete|presented)=([0-9]+) ns=([0-9]+)(?: window=([01]))?\n?", line)
+        if not match:
+            raise ValueError("invalid Metal presentation record")
+        kind, number, time, surface = match.groups()
+        i, ns = int(number), int(time)
+        if kind == "queue":
+            if (i not in available or i <= last_id or ns <= last_ns or surface is None
+                    or (window is not None and surface != window)):
+                raise ValueError("missing flip, duplicate submission or changed Metal surface")
+            last_id, last_ns, window = i, ns, surface
+            journal[i] = {"queue": ns, "window": window == "1"}
+        else:
+            event = journal.get(i)
+            if event is None or kind in event or surface is not None:
+                raise ValueError("orphan or duplicate Metal callback")
+            if kind == "presented" and not event["window"]:
+                raise ValueError("a detached layer cannot confirm screen presentation")
+            if kind == "complete" and ns and ns < event["queue"]:
+                raise ValueError("Metal completion precedes submission")
+            event[kind] = ns
+
+
+def delivery(first, last, journal):
+    """Keep GPU completion and actual window display in separate time domains."""
+    events = [journal[i] for i in range(first, last + 1) if i in journal]
+    frames = last - first + 1
+    window = events[0]["window"] if events else None
+    shown = [e["presented"] for e in events if e.get("presented")]
+    times = [b - a for a, b in zip(shown, shown[1:])]
+    if any(t <= 0 for t in times):
+        raise ValueError("unordered or repeated Metal display time")
+    complete = sum(bool(e.get("complete")) for e in events)
+    failed = sum(e.get("complete") == 0 for e in events)
+    misses = sum(t * 60 > 1_000_000_000 for t in times)
+    return {
+        "surface": "window" if window else "detached" if events else "none",
+        "rendered": frames, "submitted": len(events), "not_submitted": frames - len(events),
+        "completed": complete, "failed": failed, "pending": len(events) - complete - failed,
+        "shown": len(shown), "skipped": sum(e.get("presented") == 0 for e in events),
+        "display_intervals": len(times),
+        "display_late_60": misses if times else None,
+        "display_worst_ms": max(times) / 1e6 if times else None,
+        "display_average_fps": len(times) * 1e9 / sum(times) if times else None,
+        "all_shown_at_60": bool(window and times and complete == frames == len(shown) and not misses),
+    }
+
+
 def observe_modes(lines, modes):
     frame_count = 0
     for line in lines:
@@ -263,15 +323,23 @@ def main():
                         help="full 17-test SE timing, verify the actual results screen separately")
     parser.add_argument("--require-60", action="store_true",
                         help="fail for any late interval, refused command, Metal replay or unconfirmed suite ending")
+    parser.add_argument("--delivery", action="store_true",
+                        help="compare timed flips to Mac submissions, completions and window presentation")
+    parser.add_argument("--require-display-60", action="store_true",
+                        help="also require a successful, timely on-screen presentation for every measured frame")
     args = parser.parse_args()
-    if args.quality_2001 and (args.suite_2001 or args.require_60):
+    if args.require_display_60:
+        args.delivery = args.require_60 = True
+    if args.quality_2001 and (args.suite_2001 or args.require_60 or args.delivery):
         parser.error("run the four still images separately from timing measurements")
     if (args.suite_2001 or args.quality_2001) and (args.first is not None or args.last is not None):
         parser.error("suite measurement cannot be restricted to a frame range")
     try:
         modes = {}
         with args.log.open(encoding="utf-8", errors="replace") as f:
-            data = [event for event in load_trace(observe_modes(f, modes))
+            journal = {}
+            stream = observe_delivery(f, journal) if args.delivery else f
+            data = [event for event in load_trace(observe_modes(stream, modes))
                     if (args.first is None or event["frame"] >= args.first) and
                     (args.last is None or event["frame"] <= args.last)]
         if args.quality_2001:
@@ -282,9 +350,15 @@ def main():
         if ((args.first is not None and args.first != result["first"]) or
                 (args.last is not None and args.last != result["last"])):
             raise ValueError("requested range was not recorded in full")
+        sections = result.get("tests", [result])
+        if args.delivery:
+            for section in sections:
+                section["delivery"] = delivery(section["first"], section["last"], journal)
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))
+    if args.require_display_60 and not all(t["delivery"]["all_shown_at_60"] for t in sections):
+        return 1
     return int(args.require_60 and not meets_deadline(result))
 
 

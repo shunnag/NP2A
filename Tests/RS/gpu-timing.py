@@ -161,4 +161,42 @@ for rows, boundaries in [(stills[:-1], changes), (stills[1:], changes),
     except ValueError:
         continue
     raise AssertionError("ambiguous or incomplete image tests")
-print("RS-GPU timing: presentation intervals, 17 tests, 4 stills, gap and counter checks passed")
+
+
+def deliveries(lines):
+    journal = {}
+    frames = list(report["load_trace"](report["observe_delivery"](lines, journal)))
+    return report["delivery"](1, len(frames), journal)
+
+
+a, b, c = [record(i, i * 10_000_000).replace("flip=0", "flip=1") for i in range(1, 4)]
+q1, q2, q3 = [f"RS-Metal queue={i} ns={i*10_000_000+1} window=1" for i in range(1, 4)]
+d1, d2, d3 = [f"RS-Metal complete={i} ns={i*10_000_000+2}" for i in range(1, 4)]
+s1, s2, s3 = [f"RS-Metal presented={i} ns={i*10_000_000+3}" for i in range(1, 4)]
+# The callbacks may arrive on different threads, so match by source, not log order.
+panel = [a, q1, b, q2, d1, d2, s2, c, q3, d3, s1, s3]
+assert deliveries(panel)["all_shown_at_60"]
+assert deliveries(panel)["display_average_fps"] == 100
+late = deliveries(panel[:-1] + ["RS-Metal presented=3 ns=36666670"])
+assert not late["all_shown_at_60"] and late["display_late_60"] == 1
+assert deliveries([a, b, c])["surface"] == "none"
+headless = deliveries([a, q1[:-1]+"0", b, d1, c, q3[:-1]+"0", d3])
+assert headless["surface"] == "detached" and headless["completed"] == 2
+assert headless["not_submitted"] == 1 and not headless["all_shown_at_60"]
+assert headless["display_intervals"] == 0 and headless["display_late_60"] is None
+skipped = deliveries([a, q1, s1, b, q2, "RS-Metal complete=2 ns=0",
+                      "RS-Metal presented=2 ns=0", c, q3, d3, s3])
+assert skipped["shown"] == 2 and skipped["skipped"] == skipped["failed"] == skipped["pending"] == 1
+assert skipped["display_late_60"] == 1 and not skipped["all_shown_at_60"]
+for bad in ([a, q2], [a, q1, q1], [a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1],
+            [a, q1, b, q2[:-1]+"0"], [a, q1, b, q2, s2, "RS-Metal presented=1 ns=20000003"],
+            [a, q1, "RS-Metal complete=1 ns=1"], [a, q1+" path=private"], [record(2, 1), q2]):
+    try:
+        deliveries(bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(bad)
+
+
+print("RS-GPU timing: presentation intervals, Metal delivery, 17 tests, 4 stills, gap and counter checks passed")

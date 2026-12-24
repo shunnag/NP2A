@@ -19,6 +19,7 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
 {
     RS8Timing *t = &rs8_time;
     const RS8Stats *s = &rs8_stats;
+    d->render_id = 0;
     // Only the host can send these markers. Attribute the gap between
     // core calls (publishing, pacing, scripted input, pauses, etc.) to
     // the next presentation. Never subtract it from the frame time.
@@ -71,6 +72,7 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
             rs_runtime.runs, rs_runtime.assists, rs_runtime.decoded, rs_runtime.links,
             s->indexed, s->object_draws, s->points, t->metal.commands, t->metal.measured,
             t->metal.encoding, t->metal.waiting, t->metal.gpu, t->calls, outside);
+    if (event == ND2_DISPLAY_FLIP) d->render_id = t->frame;
 }
 
 static void rs8_begin_timing(ND2 *d)

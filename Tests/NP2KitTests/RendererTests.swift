@@ -12,6 +12,21 @@ import Testing
 
 @MainActor
 struct RendererTests {
+    @Test func aTimingIDBelongsToJustOneCompletedFlip() {
+        let store = FrameStore()
+        let pixels = [UInt8](repeating: 12, count: 4)
+        for (flip, id) in [(true, UInt64(0x1_0000_0001)), (false, 99), (true, 0), (true, 2)] {
+            pixels.withUnsafeBytes {
+                store.publish(width: 1, height: 1, bytesPerRow: 4, pixels: $0, flip: flip, renderID: id)
+            }
+            let current = store.withStoredFrame(newerThan: 0) { frame, _ in frame.renderID }
+            #expect(current == (flip ? id : 0))
+        }
+        #expect(store.flips == 3)
+        _ = publish565(to: store, width: 4, height: 2, pitch: 4, sli: false)
+        #expect(store.withStoredFrame(newerThan: 0) { frame, _ in frame.renderID } == 0)
+    }
+
     private static func publish(_ store: FrameStore, value: UInt8) {
         let pixels = [UInt8](repeating: value, count: 640 * 400 * 4)
         pixels.withUnsafeBytes { store.publish(width: 640, height: 400, bytesPerRow: 640 * 4, pixels: $0) }

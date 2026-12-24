@@ -62,7 +62,8 @@ typedef struct ND2 {
     ND2Fence *fence;
     bool gpu_used;
     // Optional synchronous sink, borrowed for a single core call.
-    void (*present)(void *, const uint32_t *, uint32_t, uint32_t);
+    uint64_t render_id; // zero unless this flip was counted by the timing sink
+    void (*present)(void *, const uint32_t *, uint32_t, uint32_t, uint64_t);
     void *present_context;
     void (*display_event)(struct ND2 *, unsigned kind, uint32_t source);
     unsigned (*extension)(struct ND2 *, uint32_t op);
@@ -110,7 +111,7 @@ static inline void nd2_present_flip(ND2 *d)
     if (!nd2_geometry(d, &w, &h)) return;
     const uint32_t *pixels = nd2_scanout(d);
     if (!pixels) return;
-    d->present(d->present_context, pixels, w, h);
+    d->present(d->present_context, pixels, w, h, d->display_event ? d->render_id : 0);
     d->dirty = false;
 }
 

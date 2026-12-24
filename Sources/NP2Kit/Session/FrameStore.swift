@@ -63,6 +63,9 @@ public struct FrameView {
     public let bytesPerRow: Int
     /// Increases with every published frame.
     public let sequence: UInt64
+    /// Optional identifier for one timed, rendered page. Snapshot under
+    /// the same lock as the pixels, never sample it from a later frame.
+    let renderID: UInt64
     /// Pixels: 32 bits each, bytes B, G, R, X (X undefined).
     public let pixels: UnsafeRawBufferPointer
 }
@@ -114,6 +117,7 @@ public final class FrameStore: Sendable {
         var bytesPerRow = 0
         var sequence: UInt64 = 0
         var flips: UInt64 = 0
+        var renderID: UInt64 = 0
         var pixels: [UInt8] = []
         var pool: MetalFramePool?
         var shared: MetalFrame?
@@ -159,7 +163,8 @@ public final class FrameStore: Sendable {
     }
 
     /// Stores a copy of a frame. Called on the emulation thread.
-    func publish(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer, flip: Bool = false) {
+    func publish(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer,
+                 flip: Bool = false, renderID: UInt64 = 0) {
         guard width > 0, height > 0, width <= Int.max / 4 else { return }
         let rowBytes = width * 4
         guard bytesPerRow >= rowBytes, pixels.count >= rowBytes,
@@ -191,6 +196,7 @@ public final class FrameStore: Sendable {
             s.height = height
             s.bytesPerRow = rowBytes
             if flip { s.flips &+= 1 }
+            s.renderID = flip ? renderID : 0
             s.sequence &+= 1
         }
     }
@@ -209,6 +215,7 @@ public final class FrameStore: Sendable {
                 native.expand(width: width, height: height, into: &s.pixels)
             }
             s.interleaved = native.odd != nil
+            s.renderID = 0
             s.width = width
             s.height = height
             s.bytesPerRow = width * 4
@@ -249,7 +256,7 @@ public final class FrameStore: Sendable {
             func read(_ pixels: UnsafeRawBufferPointer) -> Result {
                 let visible = UnsafeRawBufferPointer(rebasing: pixels.prefix(s.bytesPerRow * s.height))
                 return body(FrameView(width: s.width, height: s.height, bytesPerRow: s.bytesPerRow,
-                                      sequence: s.sequence, pixels: visible), s.shared)
+                                      sequence: s.sequence, renderID: s.renderID, pixels: visible), s.shared)
             }
             if let pixels = s.shared?.pixels { return read(pixels) }
             return s.pixels.withUnsafeBytes { read($0) }

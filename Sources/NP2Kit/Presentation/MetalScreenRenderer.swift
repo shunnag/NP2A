@@ -92,6 +92,7 @@ public final class MetalScreenRenderer: NSObject {
     private var currentFrame: MetalFrame?
     private var currentTexture: (any MTLTexture)? { currentFrame?.texture }
     private var lastSequence: UInt64 = 0
+    private var timedRender: UInt64 = 0
     private var needsRedraw = true
     private var lastDrawableSize = CGSize.zero
     private let inFlight = DispatchSemaphore(value: 3)
@@ -212,12 +213,13 @@ public final class MetalScreenRenderer: NSObject {
                                      withBytes: frame.pixels.baseAddress!, bytesPerRow: frame.bytesPerRow)
                 currentFrame = copy
             }
-            uploaded(frame.sequence)
+            uploaded(frame.sequence, renderID: frame.renderID)
         }
         return currentTexture != nil
     }
 
-    private func uploaded(_ sequence: UInt64) {
+    private func uploaded(_ sequence: UInt64, renderID: UInt64 = 0) {
+        timedRender = renderID
         if lastSequence != 0, sequence > lastSequence, sequence - lastSequence > 1 {
             statistics.framesNotShown += Int(sequence - lastSequence - 1)
         }
@@ -276,15 +278,17 @@ public final class MetalScreenRenderer: NSObject {
 
     /// Encodes the picture into a render pass whose target is targetSize
     /// pixels.
-    private func encode(into pass: MTLRenderPassDescriptor, targetSize: CGSize, commandBuffer: any MTLCommandBuffer) {
+    @discardableResult
+    private func encode(into pass: MTLRenderPassDescriptor, targetSize: CGSize,
+                        commandBuffer: any MTLCommandBuffer) -> Bool {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = clearColor
-        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         defer { encoder.endEncoding() }
-        guard let texture = currentTexture else { return }
+        guard let texture = currentTexture else { return false }
         let rect = viewport(in: targetSize)
-        guard rect.width >= 1, rect.height >= 1 else { return }
+        guard rect.width >= 1, rect.height >= 1 else { return false }
         encoder.setViewport(MTLViewport(originX: rect.minX, originY: rect.minY,
                                         width: rect.width, height: rect.height, znear: 0, zfar: 1))
         var uniforms = Uniforms(
@@ -297,6 +301,7 @@ public final class MetalScreenRenderer: NSObject {
         encoder.setFragmentSamplerState(filter == .nearest ? nearestSampler : linearSampler, index: 0)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        return true
     }
 
     // MARK: Offscreen rendering
@@ -421,7 +426,7 @@ extension MetalScreenRenderer: MTKViewDelegate {
     }
 
     private func drawFrame(in view: MTKView) {
-        drawRefresh(drawableSize: view.drawableSize) {
+        drawRefresh(drawableSize: view.drawableSize, window: true) {
             guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable else { return nil }
             return (pass, drawable)
         }
@@ -434,7 +439,7 @@ extension MetalScreenRenderer {
     /// (upload a newer frame, draw only when something changed, at most
     /// three draws on the GPU, present). For self-tests without a window.
     public func draw(to layer: CAMetalLayer) {
-        drawRefresh(drawableSize: layer.drawableSize) {
+        drawRefresh(drawableSize: layer.drawableSize, window: false) {
             guard let drawable = layer.nextDrawable() else { return nil }
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = drawable.texture
@@ -448,9 +453,32 @@ extension MetalScreenRenderer {
         for _ in 0..<3 { inFlight.signal() }
     }
 
+    // Only enabled for timed RS-GPU flips. The self-test's detached
+    // layer has no screen. Its GPU completion can never prove display.
+    private static func observe(_ id: UInt64, window: Bool, command: any MTLCommandBuffer,
+                                drawable: any MTLDrawable) {
+        let queued = DispatchTime.now().uptimeNanoseconds
+        writeTiming("queue=\(id) ns=\(queued) window=\(window ? 1 : 0)")
+        command.addCompletedHandler { buffer in
+            let ended = buffer.status == .completed ? DispatchTime.now().uptimeNanoseconds : 0
+            writeTiming("complete=\(id) ns=\(ended)")
+        }
+        if window {
+            drawable.addPresentedHandler { shown in
+                let ns = shown.presentedTime * 1_000_000_000
+                let time = ns > 0 && ns < Double(UInt64.max) ? UInt64(ns) : 0
+                writeTiming("presented=\(id) ns=\(time)")
+            }
+        }
+    }
+
+    private nonisolated static func writeTiming(_ event: String) {
+        FileHandle.standardError.write(Data("RS-Metal \(event)\n".utf8))
+    }
+
     /// One display refresh. acquire returns the render pass and drawable to
     /// present, or nil when there is no drawable.
-    private func drawRefresh(drawableSize: CGSize,
+    private func drawRefresh(drawableSize: CGSize, window: Bool,
                              acquire: () -> (MTLRenderPassDescriptor, any MTLDrawable)?) {
         statistics.ticks += 1
         uploadIfNeeded()
@@ -475,7 +503,13 @@ extension MetalScreenRenderer {
         commandBuffer.addCompletedHandler { [currentFrame] _ in
             withExtendedLifetime(currentFrame) { _ = semaphore.signal() }
         }
-        encode(into: pass, targetSize: drawableSize, commandBuffer: commandBuffer)
+        let drew = encode(into: pass, targetSize: drawableSize, commandBuffer: commandBuffer)
+        if drew && timedRender != 0 {
+            // A resize, idle tick or filter change can draw the same texture
+            // again. Observe only the first submission for this source.
+            Self.observe(timedRender, window: window, command: commandBuffer, drawable: drawable)
+            timedRender = 0
+        }
         commandBuffer.present(drawable)
         commandBuffer.commit()
         needsRedraw = false
