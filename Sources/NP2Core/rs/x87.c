@@ -352,7 +352,10 @@ bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored)
 static inline bool series_op(const RSOp *o, unsigned mode)
 {
     return o->kind == RS_X87 && o->dst != RS_AX && !((o->mode ^ mode) & RS_OP32) &&
-           (rs_memory(o) || o->opcode != 0xd9 || o->imm < 0xf0);
+           // FSQRT and FRNDINT use the same masked SoftFloat path as
+           // individual instructions. Keep the other D9 helpers separate.
+           (rs_memory(o) || o->opcode != 0xd9 || o->imm < 0xf0 ||
+            o->imm == 0xfa || o->imm == 0xfc);
 }
 
 // Only plain DWORD transfers are transparent to the live x87 and

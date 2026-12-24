@@ -1575,6 +1575,56 @@ static int x87_link_check(void)
         XCHECK(FPU_DATAPTR_OFFSET == (n < 2 ? 0u : n < 5 ? address : address + 4));
     }
     puts("RS x87: 4096 interleaved MOV sequences preserve addresses, stores and partial state");
+    // A variable-cost unary operation between a load and a store must
+    // still see the current control word. A timer can cut off any suffix.
+    for (unsigned id = 0; id < 8192; ++id) {
+        uint8_t code[] = {0xdd,0x06, 0xd9,(id & 1) ? 0xfa : 0xfc, 0xdd,0x1f};
+        RSBlock b = {0};
+        rs_decode_block(&b, code, sizeof code, RS_OP32 | RS_AS32);
+        XCHECK(rs_x87_compile(&b) && b.plan.count == 3 && b.plan.size == sizeof code);
+        uint64_t a = x87_operand();
+        memcpy(mem + P + 8, &a, sizeof a);
+        memset(mem + P + 24, 0xab, 8);
+        RSChain x = {.pc = 0x408020, .code = code, .issue = &b,
+                     .ram = (id & 128) ? cpu_rs_user_map() : NULL};
+        x.frame.r[RS_SI] = CPU_ESI = R + 8;
+        x.frame.r[RS_DI] = CPU_EDI = R + 24;
+        int budget = x.frame.budget = id & 64 ? 256 : 1 + (int)(x87_sample() % 65);
+        FPU_STAT_TOP = (id >> 8) & 7;
+        FPU_CTRLWORD = 0x7f | (((id >> 1) & 15) << 8);
+        FPU_STAT.round = (FP_RND)(FPU_CTRLWORD >> 10);
+        FPU_STATUSWORD = x87_sample() & 0x473f;
+        CPU_CR0 &= ~(CPU_CR0_TS | CPU_CR0_EM);
+        if (id & 32) CPU_CR0 |= CPU_CR0_TS;
+        rs_x87_select();
+        FPU_STAT_S initial = FPU_STAT;
+        __typeof__(FPU_REGS) start_regs = FPU_REGS;
+        softfloat_exceptionFlags = 0;
+        unsigned n = 0, bytes = 0;
+        while (budget > 0 && n < 3) {
+            uint8_t *out = NULL;
+            if (!rs_x87(b.op + n, x.pc + bytes, &out)) break;
+            budget -= b.op[n].cycles;
+            bytes += b.op[n++].len;
+        }
+        FPU_STAT_S expected = FPU_STAT;
+        __typeof__(FPU_REGS) expected_regs = FPU_REGS;
+        unsigned flags = softfloat_exceptionFlags;
+        uint8_t written[8];
+        memcpy(written, mem + P + 24, 8);
+        memset(mem + P + 24, 0xab, 8);
+        FPU_STAT = initial;
+        FPU_REGS = start_regs;
+        softfloat_exceptionFlags = 0;
+        b.plan.native(&x);
+        RSProgress stop = rs_unpack(x.frame.iterations);
+        XCHECK(n == stop.count && bytes == stop.size && x.frame.budget == budget);
+        XCHECK(!memcmp(written, mem + P + 24, 8));
+        XCHECK(!memcmp(&expected_regs, &FPU_REGS, sizeof expected_regs));
+        XCHECK(flags == softfloat_exceptionFlags && !memcmp(&expected, &FPU_STAT, sizeof expected));
+    }
+    CPU_CR0 &= ~CPU_CR0_TS;
+    puts("RS x87: 8192 linked FSQRT and FRNDINT sequences match individual instructions");
     XCHECK(x87_stack_check(R, P));
     XCHECK(x87_graph_check(R, P));
     XCHECK(x87_mixed_check(R, P));
