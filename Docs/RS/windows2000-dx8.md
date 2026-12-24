@@ -2,7 +2,9 @@
 
 [カードの設定](rs3d.md) · [PCIで起動できるHDDを作る](windows2000-pci.md) · [Direct3D 7](windows2000-xpdm.md) · [DOSのGlide](glide-at.md)
 
-NP2A-RSでは、NPDISPがデスクトップを、仮想Voodoo2が3D描画を担当します。自作の表示ドライバRS2DとPCIドライバRS3Dを対で使います。**DirectX 8.1bは別途必要です**。3dfxのドライバは使いません。
+**シェーダーを試したい場合は[RS-GPUの手順](rs-gpu.md)へ。** Voodoo2を「なし」にして、専用ドライバを入れます。DirectX 8.1bの導入手順とビルド環境はこのページと共通です。
+
+このページでは、NPDISPがデスクトップを、仮想Voodoo2が3D描画を担当する構成を扱います。自作の表示ドライバRS2DとPCIドライバRS3Dを対で使います。**DirectX 8.1bは別途必要です**。3dfxのドライバは使いません。
 
 | 試したいこと | セットアップ用FD | 実行するプログラム |
 | --- | --- | --- |

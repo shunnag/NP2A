@@ -15,6 +15,8 @@ Windows 2000 で試せる機能
 | PCIなしで入れたWindowsを別のHDDでPCI対応にする | [PCIの準備](windows2000-pci.md) |
 | 可視領域の一括転送を開発用の複製で試す | [試作ドライバRS2D](windows2000-rs2d.md) |
 | 標準Direct3D 7のHALで「Tiles」を動かす | [RS2DとRS3Dの連携](windows2000-xpdm.md) |
+| RS-GPUでDirect3D 8のシェーダーを使う | [ドライバの導入と3DMark2001 SEの実測](rs-gpu.md) |
+| RS-CPUの命令変換を試す | [命令コストとx87](rs-cpu.md) |
 | DirectX 8.1bを導入してDirect3D 8の描画を試す | [表示ドライバの選び方と検証](windows2000-dx8.md) |
 | PC/AT用のDOSソフトからGlideで描画する | [Fatal Racingの走行試験専用ビルド](glide-at.md) |
 | Voodoo2を1枚または2枚接続し、Windowsで自作ドライバを使う | [設定とデモ](rs3d.md)・[PCI、SLI、Metalの試験](voodoo2.md) |

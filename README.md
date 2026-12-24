@@ -4,7 +4,7 @@
 
 [English](Docs/English.md) · [設定と試し方](Docs/RS/README.md) · [設計](Docs/RS/core.md) · [実測](Docs/RS/results.md) · [本流への移植](Docs/RS/port.md)
 
-**Appleシリコンで、最大8 CPUのPC-9821を動かす実験版です。** [NP2A](https://github.com/shunnag/NP2A/tree/main)のPC-9821用に、独自のx86コア「RS」とArm64 JITを開発しています。PC-9801は従来のV30／80286コアで動きます。
+**Appleシリコンで、最大8 CPUのPC-9821を動かす実験版です。** [NP2A](https://github.com/shunnag/NP2A/tree/main)のPC-9821用に、独自のx86コア「RS-CPU」とArm64 JIT、Metalを使う「RS-GPU」を開発しています。PC-9801は従来のV30／80286コアで動きます。
 
 [NP2A 0.86.104.260905.16](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.16) をベースにしています。標準版と別のアプリとしてビルドでき、設定とステートも分かれます。[ビルド16での検証結果](Docs/RS/build16.md)
 
@@ -13,6 +13,8 @@
 PC-9821の初期設定は **2 CPU・64 MB・Xe10・86音源** です。以前の設定を使っている場合は「設定 → マシン → 2 CPUの設定を確認… → デフォルトに戻す」で構成を確認してから「適用」を押します。リセットの前にWindowsをシャットダウンしてください。
 
 **[Windows 2000を2 CPUで使う](Docs/RS/windows2000-desktop.md)**　NP21/Wのドライバでシームレスマウスや86音源を使えます。普段の設定と接続ディスクを変えずに[コマンドラインから起動](Docs/RS/windows2000-desktop.md#コマンドラインから起動する)することもできます。[速度と待機時の測定](Docs/RS/windows2000-performance.md)
+
+**[RS-GPUでDirectX 8.1を試す](Docs/RS/rs-gpu.md)**　Windows 2000内の3DMark2001 SEで17項目の数値を確認しました。Macの実時間での常時60 fpsは未達です。
 
 **RSの実験**　[大きな画面で文字や画像を速く描く](Docs/RS/windows2000-nd2.md) · [ホイールをWindowsに送る](Docs/RS/windows2000-wheel.md) · [PCI対応のHDIコピーを作る](Docs/RS/windows2000-pci.md) · [Voodoo2を追加する](Docs/RS/rs3d.md)
 
