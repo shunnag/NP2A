@@ -66,6 +66,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
     const RS8Dual *layers = &draw->triple.env.dual;
     const RS8Transform *t = &layers->model.tl;
     RS8Context ctx = {0};
+    RS8Skin skin;
     RS8VS vs;
     bool screen = !program && (q->fvf & 14) == 4;
     bool scale = p->scale && !screen && !program;
@@ -86,7 +87,8 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
                            draw->triple.third.layer.stage.coord, 0};
         if (ps) for (unsigned j = 0; j < 4; ++j) set[j] = ps->map[j].stage.coord;
         if (!rs8_screen_layout(&ctx, q, mask, set)) return false;
-    } else if (!rs8_camera_stages(&ctx, t, q, &layers->second, &draw->triple.third,
+    } else if (!rs8_skin_open(source ? NULL : d, &ctx, &skin, q) ||
+               !rs8_camera_stages(&ctx, t, q, &layers->second, &draw->triple.third,
                                   &call->shader.pixel.fourth, mask)) return false;
     if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
     q->style.cull = 1;
@@ -105,7 +107,11 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
         if (source) src = source + (q->start + i) * q->stride;
         else if (!rs8_source(q, &reader, q->start + i, &src, split)) return false;
         float size = rs8_float(p->size);
-        if (!program && (q->fvf & 32)) memcpy(&size, src + (screen ? 16 : (q->fvf & 16) ? 24 : 12), 4);
+        if (!program && (q->fvf & 32)) {
+            unsigned offset = screen ? 16 : (q->fvf & 16) ? 24 : 12;
+            if (ctx.skin) offset += 4 * ctx.skin->fields;
+            memcpy(&size, src + offset, 4);
+        }
         RS8Vertex v = {0};
         RS8PSUV tex = {0};
         if (screen) {
@@ -128,7 +134,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
             v.diffuse = rs8_pack(clip.diffuse);
             v.secondary = rs8_pack(clip.secondary);
             if (scale) {
-                RS8Vec eye = rs8_mul(rs8_vector(src, 12, 1), &ctx.camera);
+                RS8Vec eye = rs8_weighted(&ctx, src, rs8_vector(src, 12, 1), false);
                 float d2 = rs8_dot(eye, eye);
                 float denom = a + b * sqrtf(d2) + c * d2;
                 if (!isfinite(denom)) return false;

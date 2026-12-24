@@ -43,6 +43,8 @@ static void vertex_init8(Frame *f)
     f->pixel.fourth.layer.stage.coord = 3;
 #endif
 #ifdef RS_XPDM_GPU
+    for (unsigned i = 0; i < 3; ++i) identity8(f->extra_world[i]);
+    f->vertex_blend = f->indexed_blend = 0;
     f->point = (RS8PointState){.size=0x3f800000, .minimum=0x3f800000, .a=0x3f800000,
                                .maximum=0x43800000}; // 256 px
 #endif
@@ -84,6 +86,7 @@ static void vertex_state8(Frame *f, DWORD id, DWORD value)
     case 159: f->point.b = value; break;
     case 160: f->point.c = value; break;
     case 166: f->point.maximum = value; break;
+    case 167: f->indexed_blend = !!value; break;
 #endif
     }
 }
@@ -173,6 +176,10 @@ static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWO
                           id == 18 ? f->third.texture : NULL;
 #ifdef RS_XPDM_PS
             if (id == 19) m = f->pixel.fourth.texture;
+#endif
+#ifdef RS_XPDM_GPU
+            if (id >= 257 && id <= 259) m = f->extra_world[id - 257];
+            if (id >= 4 && id <= 6) m = f->extra_world[id - 4];
 #endif
             if (m) {
                 if (which >> 31) identity8(m);

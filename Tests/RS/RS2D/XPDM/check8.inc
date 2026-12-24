@@ -567,6 +567,7 @@ static void wide_dimensions(void)
 
 #include "test-exchange8.inc"
 #include "test-points8.inc"
+#include "test-skin8.inc"
 
 static void integrated_gpu(void)
 {
@@ -627,6 +628,8 @@ static void integrated_gpu(void)
     target_exchange(&d);
     assert(issue8(&d, &q, RS8_POINT_PROBE) == ND2_OK);
     point_draw(&d);
+    assert(issue8(&d, &q, RS8_SKIN_PROBE) == ND2_OK);
+    skin_draw(&d);
     q.cards = m.cards = 2;
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
     nd2_destroy(&d);

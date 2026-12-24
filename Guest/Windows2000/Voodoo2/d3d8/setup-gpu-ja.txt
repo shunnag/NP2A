@@ -18,6 +18,7 @@ Voodoo2 と RS3D.SYS は必要ありません。
 A:\RSDX8.EXE /info     ドライバの機能
 A:\RSDX8.EXE /xrgb     32 ビット表示の色を下位ビットまで検査
 A:\RSDX8.EXE /vs       頂点シェーダー
+A:\RSDX8.EXE /skin     複数の行列を使った頂点の変形
 A:\RSDX8.EXE /ps       頂点とピクセルのシェーダー
 A:\RSDX8.EXE /cube     キューブマップ
 A:\RSDX8.EXE /rtt      描画先の切り替えと深度の復元

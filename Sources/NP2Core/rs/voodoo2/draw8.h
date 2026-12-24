@@ -554,6 +554,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (result != ND2_OK) return result;
         break;
     }
+    case RS8_SKIN_PROBE:
     case RS8_POINT_PROBE:
     case RS8_TARGET_PROBE:
         return d->gpu && !pair ? ND2_OK : ND2_UNSUPPORTED;

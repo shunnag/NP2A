@@ -30,7 +30,7 @@ static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
 // Deliberately choose values that a RGB565 round trip cannot reproduce.
 static const DWORD exact_rgb[IMAGES] = {0x123456, 0xabcde1, 0x987654, 0x030507, 0x81d435, 0xfaf4f8};
-static BOOL exact_color;
+static BOOL exact_color, skin;
 static BOOL buffered, small, transform, dual, effects, triple, compressed, software, large_map, color_only;
 static HWND window;
 static IDirect3DDevice8 *dev;
@@ -178,6 +178,41 @@ static BOOL buffered_tile(unsigned slot, unsigned level, const Model *vertices, 
     return TRUE;
 }
 
+// Each successive matrix translates the mesh by another width/16.
+// Undo that shift in the input, using weights that alternate on the
+// grid. The normal hardware T&L image is therefore the pixel oracle.
+static BOOL skin_tile(unsigned fields, const Model *model, const WORD *indices)
+{
+    static float data[11*VERTICES];
+    static const DWORD kinds[] = {D3DFVF_XYZB1, D3DFVF_XYZB2, D3DFVF_XYZB3};
+    unsigned step = 8 + fields;
+    for (unsigned i = 0; i < VERTICES; ++i) {
+        float *p = data + step*i;
+        const Model *m = model+i;
+        float weight = 1, offset = 0;
+        for (unsigned j = 0; j < fields; ++j) {
+            float w = j ? .125f : (i & 1) ? .5f : .25f;
+            p[3+j] = w;
+            weight -= w;
+            offset += w * (float)j;
+        }
+        p[0] = m->x - (offset + weight * (float)fields) * ((float)width / 16.f);
+        p[1] = m->y;
+        p[2] = m->z;
+        p += 3 + fields;
+        p[0] = m->nx;
+        p[1] = m->ny;
+        p[2] = m->nz;
+        p[3] = m->u;
+        p[4] = m->v;
+    }
+    TRY("XYZB", IDirect3DDevice8_SetVertexShader(dev, kinds[fields-1] | D3DFVF_NORMAL | D3DFVF_TEX1));
+    TRY("Vertex weights", IDirect3DDevice8_SetRenderState(dev, D3DRS_VERTEXBLEND, fields));
+    TRY("Weighted draw", IDirect3DDevice8_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST,
+        0, VERTICES, TRIANGLES, indices, D3DFMT_INDEX16, data, step * sizeof(float)));
+    return TRUE;
+}
+
 static BOOL tile(unsigned n, unsigned level, BOOL behind)
 {
     // A grid tests shared edges and produces a batch large enough for
@@ -272,6 +307,7 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         vertices = dot;
         stride = sizeof(DotVertex);
     }
+    if (skin) return skin_tile(n % 3 + 1, model, indices);
     if (buffered) return buffered_tile(2 * n + !!behind, level, model, indices);
     TRY("Indexed draw", IDirect3DDevice8_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST, 0, VERTICES, TRIANGLES,
                                                                indices, D3DFMT_INDEX16, vertices,
@@ -353,6 +389,12 @@ static BOOL lighting(unsigned level)
     light.Direction.z = 1;
     material.Diffuse.r = material.Diffuse.g = material.Diffuse.b = material.Diffuse.a = 1;
     TRY("World matrix", IDirect3DDevice8_SetTransform(dev, D3DTS_WORLD, &world));
+    if (skin) {
+        for (unsigned i = 1; i < 4; ++i) {
+            world._41 = -1 + (float)i * .125f;
+            TRY("Blending matrix", IDirect3DDevice8_SetTransform(dev, D3DTS_WORLDMATRIX(i), &world));
+        }
+    }
     TRY("Material", IDirect3DDevice8_SetMaterial(dev, &material));
     if (!dual && !compressed && level) {
         // Sum eight equal lamps. Replacing an enabled handle also checks
@@ -388,6 +430,15 @@ static BOOL mode(IDirect3D8 *api)
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
         transform && !software ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
+    if (skin) {
+        D3DCAPS8 caps;
+        TRY("Blending caps", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
+        if (caps.MaxVertexBlendMatrices < 4) {
+            operation = "Four world matrices";
+            hr = E_FAIL;
+            return FALSE;
+        }
+    }
     if (buffered && !buffers()) return FALSE;
     if (texture_target && !setup_target()) return FALSE;
     if (!texture_target && !cube_test && !pixel_program && !color_only && !buffered && (large_map || software) && !effect_caps(api)) return FALSE;
@@ -531,7 +582,8 @@ void start(void)
                     !lstrcmpiA(mode, "ps") || !lstrcmpiA(mode, "psvb");
     programmable = (pixel_program && !cube_test && !quad_test) || !lstrcmpiA(mode, "vs") || !lstrcmpiA(mode, "vsvb");
     texture_target = !lstrcmpiA(mode, "rtt");
-    transform = texture_target || cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
+    skin = !lstrcmpiA(mode, "skin");
+    transform = skin || texture_target || cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
     if (window) DestroyWindow(window);
@@ -540,6 +592,7 @@ void start(void)
     if (ok) wsprintfA(info, "Direct3D 8 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
+                      skin ? "XYZB1, XYZB2 and XYZB3" :
                       texture_target ? "Render to texture and restore Z" :
                       dependent ? "ps_1_1 TEXM3x3TEX, six cube faces" :
                       cube_test ? (pixel_program ? "ps_1_1, six cube faces" : "Fixed, six cube faces") :

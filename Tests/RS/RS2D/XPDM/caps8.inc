@@ -71,6 +71,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.TextureCaps |= D3DPTEXTURECAPS_CUBEMAP | D3DPTEXTURECAPS_CUBEMAP_POW2 | D3DPTEXTURECAPS_MIPCUBEMAP;
         c.CubeTextureFilterCaps = c.TextureFilterCaps;
 #ifdef RS_XPDM_GPU
+        c.MaxVertexBlendMatrices = 4;
+        c.MaxVertexBlendMatrixIndex = 0;
         c.MaxPointSize = RS8_MAX_POINT_SIZE;
         c.FVFCaps |= D3DFVFCAPS_PSIZE;
 #endif

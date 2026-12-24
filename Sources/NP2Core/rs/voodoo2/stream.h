@@ -6,6 +6,7 @@
 enum {
     RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000, RS8_VERSION_XRGB = 0x10001,
     RS8_PROBE = 0, RS8_CLEAR, RS8_DRAW, RS8_END, RS8_TARGET_PROBE = 24, RS8_POINT_PROBE,
+    RS8_SKIN_PROBE,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
     RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
@@ -116,12 +117,21 @@ typedef struct {
 typedef struct {
     unsigned version, size, op, cards;
     unsigned width, height;
-    unsigned clear, background, clear_z, left, top, right, bottom;
+    // These two clear values are unused on a draw. Only XYZB1..3
+    // model vertices can carry the second interpretation.
+    union { unsigned clear; unsigned weights; };
+    union { unsigned background; unsigned extra_world; };
+    unsigned clear_z, left, top, right, bottom;
     // Indexed streams may use a negative start (0u - minimum WORD index).
     unsigned vertices, bytes, stride, fvf, indices, index_stride, start, count, primitive;
     RS8Image image;
     RS8Style style;
 } RS8Packet;
+static inline unsigned rs8_weight_fields(unsigned fvf)
+{
+    unsigned kind = fvf & 0xf00fu; // no LASTBETA_UBYTE4 or indexed palette
+    return kind == 6 || kind == 8 || kind == 10 ? (kind - 4) / 2 : 0;
+}
 _Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layout");
 
 static inline unsigned rs8_pixel_bytes(unsigned format)

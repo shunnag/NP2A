@@ -7,6 +7,10 @@ typedef RS8Color RS8Vec;
 typedef struct RS8VS RS8VS;
 typedef struct { RS8Vec row[4]; } RS8Matrix;
 typedef struct {
+    unsigned fields, count;
+    RS8Matrix camera[3], normal[3];
+} RS8Skin;
+typedef struct {
     unsigned kind;
     RS8Vec diffuse, specular, ambient, position, direction;
     float range, falloff, a0, a1, a2, inner, outer;
@@ -21,6 +25,7 @@ typedef struct {
     unsigned tex_offset[4], tex_size[4], generate[4], transform[4], layers, sampled;
     bool lit, normal_needed;
     const RS8VS *program;
+    RS8Skin *skin;
 } RS8Context;
 typedef struct {
     RS8Vec p, diffuse, secondary;
@@ -81,6 +86,44 @@ static bool rs8_viewport(RS8Context *c, const RS8Transform *t, const RS8Packet *
     return true;
 }
 
+// Non-indexed vertex blending. The initial world matrix lives in
+// the base packet. Snapshot the remaining matrices in draw-local
+// storage before the first vertex or any parallel work. Never retain
+// guest pointers or fetch a palette for an ordinary XYZ vertex.
+static bool rs8_skin_open(ND2 *d, RS8Context *c, RS8Skin *skin, const RS8Packet *q)
+{
+    unsigned fields = rs8_weight_fields(q->fvf);
+    if (!fields) return true;
+    if (!d || !d->gpu || q->weights > fields) return false;
+    skin->fields = fields;
+    skin->count = q->weights;
+    if (skin->count) {
+        // The XPDM context is kernel memory, like the VS constants.
+        // Use the same fixed-size ND2 read as a vertex program.
+        ND2 cmd = *d;
+        cmd.state.address = q->extra_world;
+        if (!nd2_request(&cmd, skin->camera, sizeof(RS8Matrix) * skin->count)) return false;
+    }
+    c->skin = skin;
+    return true;
+}
+
+static bool rs8_normal_matrix(RS8Matrix *dst, const RS8Matrix *camera)
+{
+    // Inverse transpose of the world-view linear part. Translating a
+    // normal or multiplying directly by a non-uniform scale is wrong.
+    const RS8Vec *r = camera->row;
+    RS8Vec *a = dst->row;
+    a[0] = rs8_cross(r[1], r[2]);
+    a[1] = rs8_cross(r[2], r[0]);
+    a[2] = rs8_cross(r[0], r[1]);
+    float determinant = rs8_dot(r[0], a[0]);
+    if (!isfinite(determinant) || fabsf(determinant) < 1.e-30f) return false;
+    for (unsigned i = 0; i < 3; ++i) a[i] *= 1.f / determinant;
+    a[3] = (RS8Vec)0.f;
+    return true;
+}
+
 static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
                               const RS8Second *next, const RS8Second *third,
                               const RS8Second *fourth, unsigned coords)
@@ -96,8 +139,11 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         if (!rs8_finite(c->camera.row[i]) || !rs8_finite(c->projection.row[i])) return false;
     }
     unsigned sets = (q->fvf >> 8) & 15;
-    if (sets > 8 || (q->fvf & 0xf00fu) != 2 || (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
+    unsigned fields = c->skin ? c->skin->fields : 0;
+    if (sets > 8 || (q->fvf & 0xf00fu) != (fields ? 4+2*fields : 2) ||
+        (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
     unsigned stride = 12 + !!(q->fvf & 16) * 12 + !!(q->fvf & 32) * 4 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4;
+    stride += fields * 4;
     unsigned offsets[9] = {stride};
     for (unsigned i = 0; i < sets; ++i) {
         unsigned dim = ((q->fvf >> (16 + 2 * i)) + 1) % 4 + 1;
@@ -131,18 +177,16 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         c->transform[i] = matrix;
         if (matrix) memcpy(&c->texture[i], i ? extra->texture : t->texture, 64);
     }
-    if (c->normal_needed) {
-        // Inverse transpose of the world-view linear part. Translating a
-        // normal or multiplying directly by a non-uniform scale is wrong.
-        const RS8Vec *r = c->camera.row;
-        RS8Vec *a = c->normal.row;
-        a[0] = rs8_cross(r[1], r[2]);
-        a[1] = rs8_cross(r[2], r[0]);
-        a[2] = rs8_cross(r[0], r[1]);
-        float determinant = rs8_dot(r[0], a[0]);
-        if (!isfinite(determinant) || fabsf(determinant) < 1.e-30f) return false;
-        for (unsigned i = 0; i < 3; ++i) a[i] *= 1.f / determinant;
-        a[3] = (RS8Vec)0.f;
+    if (c->normal_needed && !rs8_normal_matrix(&c->normal, &c->camera)) return false;
+    if (c->skin) {
+        for (unsigned m = 0; m < c->skin->count; ++m) {
+            RS8Matrix *matrix = c->skin->camera + m;
+            for (unsigned i = 0; i < 4; ++i) {
+                matrix->row[i] = rs8_mul(matrix->row[i], &view);
+                if (!rs8_finite(matrix->row[i])) return false;
+            }
+            if (c->normal_needed && !rs8_normal_matrix(c->skin->normal+m, matrix)) return false;
+        }
     }
     if (q->style.fog && t->fog_mode) {
         c->fog_start = rs8_float(t->fog_start);
@@ -260,19 +304,40 @@ static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
     return rs8_camera_stages(c, t, q, next, third, NULL, 0);
 }
 
+// A vertex provides n explicit weights for n+1 world matrices.
+// Only the last coefficient is implicit. Normals are blended with
+// their respective inverse transposes, then optionally normalized.
+static inline RS8Vec rs8_weighted(const RS8Context *c, const uint8_t *src, RS8Vec v, bool normal)
+{
+    const RS8Matrix *base = normal ? &c->normal : &c->camera;
+    RS8Vec out = rs8_mul(v, base);
+    const RS8Skin *skin = c->skin;
+    if (!skin || !skin->count) return out;
+    float weights[3];
+    memcpy(weights, src + 12, sizeof(float) * skin->count);
+    out *= weights[0];
+    float remaining = 1.f - weights[0];
+    const RS8Matrix *more = normal ? skin->normal : skin->camera;
+    for (unsigned i = 1; i < skin->count; ++i) {
+        out += rs8_mul(v, &more[i-1]) * weights[i];
+        remaining -= weights[i];
+    }
+    return out + rs8_mul(v, &more[skin->count-1]) * remaining;
+}
+
 static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, RS8PSUV *tex)
 {
     const RS8Packet *q = c->q;
     const RS8Transform *t = c->t;
-    RS8Vec pos = rs8_mul(rs8_vector(src, 12, 1), &c->camera);
+    RS8Vec pos = rs8_weighted(c, src, rs8_vector(src, 12, 1), false);
     o->p = rs8_mul(pos, &c->projection);
     if (!rs8_finite(pos) || !rs8_finite(o->p)) return false;
     o->outside = rs8_outside(o->p);
     RS8Vec normal = (RS8Vec)0.f;
-    const uint8_t *arg = src + 12;
+    const uint8_t *arg = src + 12 + (c->skin ? 4*c->skin->fields : 0);
     if (q->fvf & 16) {
         if (c->normal_needed) {
-            normal = rs8_mul(rs8_vector(arg, 12, 0), &c->normal);
+            normal = rs8_weighted(c, src, rs8_vector(arg, 12, 0), true);
             if (!rs8_finite(normal)) return false;
             if (t->normalize) normal = rs8_unit(normal);
         }
@@ -588,6 +653,7 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
                                      const RS8VS *program)
 {
     RS8Context ctx = {0};
+    RS8Skin skin;
     unsigned size;
     if (!rs8_input(d, q, q->stride, &size)) return NULL;
     if (program) {
@@ -595,7 +661,8 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
         ctx.program = program;
         ctx.sampled = q->image.levels || (next && next->layer.image.levels) ||
                       (third && third->layer.image.levels);
-    } else if (!rs8_camera(&ctx, t, q, next, third)) return NULL;
+    } else if (!rs8_skin_open(d, &ctx, &skin, q) ||
+               !rs8_camera(&ctx, t, q, next, third)) return NULL;
     // Lit vertices generate their own secondary color even when
     // there was none in the input stream.
     if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;

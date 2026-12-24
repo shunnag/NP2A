@@ -321,8 +321,18 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         op = RS8_VS_DRAW;
     } else
 #endif
-    if ((q->fvf & 14) == 2) {
-        if (f->vertex_blend || f->clip_mask) return FALSE;
+    if ((q->fvf & 14) == 2 || rs8_weight_fields(q->fvf)) {
+#ifdef RS_XPDM_GPU
+        unsigned fields = rs8_weight_fields(q->fvf);
+        if (f->vertex_blend > fields || (f->indexed_blend && f->vertex_blend) || f->clip_mask)
+            return FALSE;
+        if (fields) {
+            q->weights = f->vertex_blend;
+            q->extra_world = address8(f->extra_world);
+        }
+#else
+        if (rs8_weight_fields(q->fvf) || f->vertex_blend || f->clip_mask) return FALSE;
+#endif
         op = RS8_MODEL;
         f->tl.transform = f->transform;
     }

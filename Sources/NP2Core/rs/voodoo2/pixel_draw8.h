@@ -161,6 +161,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
     unsigned size = 0;
     if (!saved && !rs8_input(d, q, q->stride, &size)) return false;
     RS8Context ctx = {0};
+    RS8Skin skin;
     RS8VS vs;
     bool program = state->binding.program != 0, screen = !program && (q->fvf & 14) == 4;
     if (program) {
@@ -169,7 +170,8 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         ctx.sampled = ps->program.coords;
     } else if (screen) {
         if (!rs8_ps_layout(&ctx, ps, q)) return false;
-    } else if (!rs8_camera_stages(&ctx, &dual->model.tl, q, &dual->second,
+    } else if (!rs8_skin_open(saved ? NULL : d, &ctx, &skin, q) ||
+               !rs8_camera_stages(&ctx, &dual->model.tl, q, &dual->second,
                                   &state->triple.third, &call->pixel.fourth, ps->program.coords)) return false;
     if (!rs8_ps_grow(batch, q->count)) return false;
     RS8Reader reader = {.d = d};

@@ -312,7 +312,7 @@ int main(void)
     static Frame f;
     f.fill = 3;
     DWORD error;
-    _Alignas(4) BYTE data[160] = {0};
+    _Alignas(4) BYTE data[192] = {0};
     Vertices v = {data, 112, 28, 0x144, 0};
     RS8Packet *q = &f.packet;
     // Test every alignment, including an unaligned command after a
@@ -378,6 +378,47 @@ int main(void)
     assert(commands(&f, matrix, sizeof matrix, &v, &error) && f.tl.world[0] == 0x40000000);
     matrix[7] = 128;
     assert(commands(&f, matrix, sizeof matrix, &v, &error) && f.tl.world[0] == 0x3f800000);
+#ifdef RS_XPDM_GPU
+    for (unsigned i = 0; i < 3; ++i) {
+        // DX8 and earlier transform identifiers name the same array.
+        matrix[4] = i + 1;
+        matrix[5] = 1;
+        matrix[7] = 0;
+        assert(commands(&f, matrix, sizeof matrix, &v, &error));
+        assert(f.extra_world[i][0] == 0x40000000);
+        matrix[4] = 4+i;
+        matrix[5] = 0;
+        matrix[7] = 128;
+        assert(commands(&f, matrix, sizeof matrix, &v, &error));
+        assert(f.extra_world[i][0] == 0x3f800000);
+        VertexFunction8 fixed = {0};
+        unsigned *a = fixed.code.input;
+        a[0] = 3;
+        a[1] = 12*256 + 1 + i;
+        a[3] = (16+4*i)*256 + 3;
+        a[7] = (28+4*i)*256 + 2;
+        assert(vs_fixed8(&fixed) && fixed.fvf == 0x116 + 2*i);
+        a[2] = 4;
+        assert(!vs_fixed8(&fixed));
+        a[2] = 0;
+        a[1]++;
+        assert(!vs_fixed8(&fixed));
+        v.type = fixed.fvf;
+        v.stride = 36+4*i;
+        v.bytes = 4*v.stride;
+        vertex_state8(&f, 151, i+1);
+        assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_MODEL);
+        assert(q->weights == i+1 && q->extra_world == address8(f.extra_world));
+        vertex_state8(&f, 167, 1);
+        assert(!commands(&f, ix, sizeof ix, &v, &error));
+        vertex_state8(&f, 167, 0);
+        vertex_state8(&f, 151, i+2);
+        assert(!commands(&f, ix, sizeof ix, &v, &error));
+        vertex_state8(&f, 151, 0);
+        assert(commands(&f, ix, sizeof ix, &v, &error) && !q->weights);
+    }
+    puts("RS-GPU: XYZB1..3 DP2 world matrices, declarations, toggles and unsupported indices OK");
+#endif
     v.type = 0x112;
     v.stride = 32;
     v.bytes = 128;

@@ -122,8 +122,18 @@ static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
 static BOOL vs_fixed8(VertexFunction8 *s)
 {
     const unsigned *in = s->code.input;
-    if (in[0] != 3 || in[1] || in[2] || in[4] || in[15]) return FALSE;
+    if (in[0] != 3 || in[2] || in[4] || in[15]) return FALSE;
     unsigned fvf = 2, offset = 12;
+    if (in[1]) {
+#ifdef RS_XPDM_GPU
+        unsigned fields = in[1] & 255;
+        if ((in[1] >> 8) != offset || !fields || fields > 3) return FALSE;
+        fvf = 4 + 2 * fields;
+        offset += 4 * fields;
+#else
+        return FALSE;
+#endif
+    }
     if (in[3]) {
         if (in[3] != offset * 256 + 3) return FALSE;
         fvf |= 16;

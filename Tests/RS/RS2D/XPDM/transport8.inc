@@ -71,7 +71,7 @@ static BOOL open8(Frame *f, Display *p)
     RS3DMode mode = {q->width, q->height};
     if (!request(p->port, TEST_BEGIN8, &mode, sizeof(mode), NULL, 0)) return FALSE;
 #ifdef RS_XPDM_GPU
-    return send8(f, RS8_POINT_PROBE);
+    return send8(f, RS8_SKIN_PROBE);
 #elif defined(RS_XPDM_PS)
     return send8(f, RS8_PS_PROBE);
 #elif defined(RS_XPDM_VS)

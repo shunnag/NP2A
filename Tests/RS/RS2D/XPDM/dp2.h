@@ -67,6 +67,9 @@ typedef struct {
     unsigned defined_lights, light_keys[RS8_LIGHT_HANDLES];
     RS8Light sources[RS8_LIGHT_HANDLES];
     unsigned enabled[RS8_LIGHTS], vertex_blend, clip_mask;
+#ifdef RS_XPDM_GPU
+    unsigned extra_world[3][16], indexed_blend;
+#endif
 #endif
 #ifdef RS_XPDM_DDI8
 #ifdef RS_XPDM_VS
