@@ -906,6 +906,7 @@ static void geometry(unsigned cards, unsigned extra, bool replay, bool blocks)
 
 #include "test-metal-ps8.inc"
 #include "test-metal-mesh8.inc"
+#include "test-metal-points8.inc"
 
 int main(void)
 {
@@ -984,6 +985,9 @@ int main(void)
     mesh_test(false, false, 1);
     mesh_test(true, false, 32);
     mesh_test(true, true, 1);
+    point_grid(false, false, 1);
+    point_grid(true, false, 16);
+    point_grid(true, true, 1);
     rs8_metal_close();
     rs_v2_metal_close();
     printf("RS-GPU hardware triangles: %u batches\n", rendered);

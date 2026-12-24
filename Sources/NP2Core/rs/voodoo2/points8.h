@@ -49,18 +49,20 @@ static bool rs8_point_quad(const RS8Packet *q, const RS8Transform *t, RS8PSBatch
     return true;
 }
 
-static bool rs8_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState *ps,
-                       bool program, bool dual, bool triple)
+static bool rs8_point_range(const RS8Packet *q)
 {
-    RS8PointDraw call;
-    if (!d->gpu || !d->page || !nd2_request(d, &call, sizeof call) ||
-        q->indices || q->index_stride || !q->stride || q->stride > RS8_MAX_STRIDE ||
+    return !(q->indices || q->index_stride || !q->stride || q->stride > RS8_MAX_STRIDE ||
         !q->count || q->count > RS8_MAX_PRIMITIVES || !rs8_range(q->vertices, q->bytes) ||
         q->bytes % q->stride || q->bytes / q->stride > RS8_MAX_VERTICES ||
-        q->count > q->bytes / q->stride || q->start > q->bytes / q->stride - q->count) return false;
+        q->count > q->bytes / q->stride || q->start > q->bytes / q->stride - q->count);
+}
 
-    const RS8PointState *p = &call.state;
-    const RS8VSDraw *draw = &call.shader.vertex;
+static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState *ps,
+                             bool program, bool dual, bool triple, const RS8PointDraw *call,
+                             const uint8_t *source)
+{
+    const RS8PointState *p = &call->state;
+    const RS8VSDraw *draw = &call->shader.vertex;
     const RS8Dual *layers = &draw->triple.env.dual;
     const RS8Transform *t = &layers->model.tl;
     RS8Context ctx = {0};
@@ -85,7 +87,7 @@ static bool rs8_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState
         if (ps) for (unsigned j = 0; j < 4; ++j) set[j] = ps->map[j].stage.coord;
         if (!rs8_screen_layout(&ctx, q, mask, set)) return false;
     } else if (!rs8_camera_stages(&ctx, t, q, &layers->second, &draw->triple.third,
-                                  &call.shader.pixel.fourth, mask)) return false;
+                                  &call->shader.pixel.fourth, mask)) return false;
     if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
     q->style.cull = 1;
     // Even a maximally sized DP2 range has bounded temporary storage.
@@ -100,7 +102,8 @@ static bool rs8_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState
     for (unsigned i = 0; i < q->count; ++i) {
         uint8_t split[RS8_MAX_STRIDE];
         const uint8_t *src;
-        if (!rs8_source(q, &reader, q->start + i, &src, split)) return false;
+        if (source) src = source + (q->start + i) * q->stride;
+        else if (!rs8_source(q, &reader, q->start + i, &src, split)) return false;
         float size = rs8_float(p->size);
         if (!program && (q->fvf & 32)) memcpy(&size, src + (screen ? 16 : (q->fvf & 16) ? 24 : 12), 4);
         RS8Vertex v = {0};
@@ -139,4 +142,13 @@ static bool rs8_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState
         if (size > 0 && !rs8_point_quad(q, t, batch, ps, &v, &tex, size, p->sprite)) return false;
     }
     return true;
+}
+
+static bool rs8_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState *ps,
+                       bool program, bool dual, bool triple)
+{
+    RS8PointDraw call;
+    if (!d->gpu || !d->page || !rs8_point_range(q) || !nd2_request(d, &call, sizeof call))
+        return false;
+    return rs8_point_source(d, q, batch, ps, program, dual, triple, &call, NULL);
 }

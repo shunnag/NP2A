@@ -10,6 +10,7 @@ RS8_MESH_TYPES(
         MeshVec camera[4], projection[4], normal[4], texture[4];
         MeshVec diffuse, specular, ambient, emissive, global;
         MeshVec fog;
+        MeshVec point, attenuation, guard, viewport;
         RS8MeshLight lamps[8];
         unsigned stride, fvf, material, wide;
         unsigned lighting, count, local_viewer, normalize_normal;

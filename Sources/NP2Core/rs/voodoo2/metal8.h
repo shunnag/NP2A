@@ -38,6 +38,7 @@ void rs8_metal_close(void)
     DROP(rs8_mesh_data);
     DROP(rs8_mesh_uniforms);
     DROP(rs8_mesh_pipeline);
+    DROP(rs8_point_pipeline);
     DROP(rs8_target_image);
     for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_render[i]);
     for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);

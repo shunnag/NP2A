@@ -43,7 +43,7 @@ static RS8Origin rs8_origin[256];
 // directly to the CPU is different from replay of an uncommitted batch.
 typedef struct {
     uint64_t ends, draws, batches, metal, direct, replays, replayed, refused;
-    uint64_t indexed, object_draws;
+    uint64_t indexed, object_draws, points;
 } RS8Stats;
 static RS8Stats rs8_stats;
 static bool rs8_pending(void) { return rs8_queue.region.faces != 0; }

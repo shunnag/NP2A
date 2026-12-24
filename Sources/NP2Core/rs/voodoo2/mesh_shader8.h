@@ -6,7 +6,7 @@
 #define RS8_MESH_TYPES(...) MSL8(__VA_ARGS__)
 #include "mesh_layout8.h"
     MSL8(
-    static_assert(sizeof(RS8MeshState) == 1328, "indexed uniforms");
+    static_assert(sizeof(RS8MeshState) == 1392, "indexed uniforms");
     struct MeshOutput {
         float4 position [[position]];
         float4 diffuse [[center_no_perspective]];
@@ -25,11 +25,12 @@
     inline float4 meshSource(uint source, float4 material, float4 a, float4 b) {
         return source == 1 ? a : source == 2 ? b : material;
     }
-    vertex MeshOutput rs8MeshVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
-                                    constant RS8MeshState &c [[buffer(1)]]) {
+    inline MeshOutput meshAttributes(uint id, device const uint *raw,
+                                     constant RS8MeshState &c, thread float4 &eyePosition) {
         device const uint *p = raw + id * c.stride;
         device const float *v = reinterpret_cast<device const float *>(p);
         float4 pos = meshMap(float4(v[0], v[1], v[2], 1.f), c.camera);
+        eyePosition = pos;
         MeshOutput out;
         out.position = meshMap(pos, c.projection);
         out.material = c.material;
@@ -39,7 +40,7 @@
             n = meshMap(float4(v[3], v[4], v[5], 0.f), c.normal).xyz;
             if (c.normalize_normal) n = meshUnit(n);
         }
-        uint a = c.fvf & 16 ? 6 : 3;
+        uint a = (c.fvf & 16 ? 6 : 3) + uint(bool(c.fvf & 32));
         float4 diffuse = float4(1.f), second = float4(1.f);
         if (c.fvf & 64) diffuse = rgba(p[a++]);
         if (c.fvf & 128) second = rgba(p[a]);
@@ -111,9 +112,46 @@
         return out;
     }
 
-    fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,
-                                          device const Material *materials [[buffer(1)]],
-                                          device const uchar *ram [[buffer(2)]]) {
+    vertex MeshOutput rs8MeshVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
+                                    constant RS8MeshState &c [[buffer(1)]]) {
+        float4 eye;
+        return meshAttributes(id, raw, c, eye);
+    }
+    struct PointOutput {
+        float4 position [[position]];
+        float size [[point_size]];
+        float4 diffuse;
+        float4 secondary;
+        float2 uv;
+        uint material [[flat]];
+        uint wide [[flat]];
+        uint sprite [[flat]];
+        float3 center [[flat]];
+    };
+    vertex PointOutput rs8PointVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
+                                      constant RS8MeshState &c [[buffer(1)]]) {
+        float4 eye;
+        MeshOutput v = meshAttributes(id, raw, c, eye);
+        float size = c.point.x;
+        if (c.fvf & 32) size = as_type<float>(raw[id * c.stride + ((c.fvf & 16) ? 6 : 3)]);
+        if (c.attenuation.w > 0) {
+            float d2 = dot(eye.xyz, eye.xyz);
+            float q = c.attenuation.x + c.attenuation.y * sqrt(d2) + c.attenuation.z * d2;
+            size = q > 0.f ? c.attenuation.w * size / sqrt(q) : c.point.z;
+        }
+        size = clamp(size, c.point.y, c.point.z);
+        // The viewport includes a 128 px guard on each side. Clip
+        // only behind the eye or past near/far, then scissor the square.
+        float2 ndc = v.position.xy / v.position.w;
+        float2 center = c.viewport.xy + (float2(ndc.x,-ndc.y) + 1.f) * c.viewport.zw;
+        v.position.xy *= c.guard.xy;
+        if (!(size > 0) || !all(isfinite(v.position)) || v.position.w <= 0.f)
+            v.position = float4(0,0,-1,1);
+        return {v.position, max(1.f/16, size), v.diffuse, v.secondary, v.uv,
+                v.material, v.wide, uint(c.point.w), float3(center, size > 0.f ? 1.f/size : 0.f)};
+    }
+    inline RasterColor meshShade(MeshOutput v, RasterColor pixel,
+                                 device const Material *materials, device const uchar *ram) {
         device const Material &m = materials[v.material];
         device const Style &s = m.s;
         float2 uv = select(float2(0.f), v.uv, isfinite(v.uv));
@@ -143,5 +181,21 @@
             pixel.value.x = (col.x << 16) | (col.y << 8) | col.z;
         } else pixel.value.x = encode(src, uint2(v.position.xy), s.dither);
         return pixel;
+    }
+    fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,
+                                          device const Material *materials [[buffer(1)]],
+                                          device const uchar *ram [[buffer(2)]]) {
+        return meshShade(v, pixel, materials, ram);
+    }
+    fragment RasterColor rs8PointFragment(PointOutput point [[stage_in]],
+                                            RasterColor pixel,
+                                            device const Material *materials [[buffer(1)]],
+                                            device const uchar *ram [[buffer(2)]]) {
+        // Native point_coord loses enough precision at exactly 0.5
+        // to select the preceding texel on odd-sized sprites.
+        float2 uv = (point.position.xy - point.center.xy) * point.center.z + .5f;
+        MeshOutput v = {point.position, point.diffuse, point.secondary,
+                        point.sprite ? uv : point.uv, point.material, point.wide};
+        return meshShade(v, pixel, materials, ram);
     }
     )
