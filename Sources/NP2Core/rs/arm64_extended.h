@@ -180,14 +180,11 @@ static void ext_unary(Emit *e, unsigned dst, unsigned m)
 static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, unsigned v)
 {
     Emit *e = f->e;
-    ext_copy(e, 26, u);
-    ext_copy(e, 27, v);
-    RS87_EMIT(
-        "fmov x11,d26\n"
-        "umov w12,v26.s[2]\n"
-        "fmov x13,d27\n"
-        "umov w14,v27.s[2]\n"
-        "mov w9,#0\n");
+    put(e, 0x9e660000 | (u << 5) | 11); // FMOV X11,Du
+    put(e, 0x0e143c00 | (u << 5) | 12); // UMOV W12,Vu.S[2]
+    put(e, 0x9e660000 | (v << 5) | 13);
+    put(e, 0x0e143c00 | (v << 5) | 14);
+    imm(e, 9, 0);
     if (group == 1) {
         RS87_EMIT(
             "eor w20,w12,w14\n"
@@ -200,12 +197,12 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
             "add w12,w12,w14\n"
             "mov w17,#0x3fff\n"
             "sub w12,w12,w17\n"
-            "mov x11,x16\n"
-            "tbnz x16,#63,2f\n"
             "extr x11,x16,x15,#63\n"
-            "lsl x15,x15,#1\n"
-            "b 3f\n"
-            "2: add w12,w12,#1\n"
+            "lsl x17,x15,#1\n"
+            "tst x16,#0x8000000000000000\n"
+            "csel x11,x16,x11,ne\n"
+            "csel x15,x15,x17,ne\n"
+            "cinc w12,w12,ne\n"
             "b 3f\n"
             "1: mov x11,#0\n"
             "mov x15,#0\n"
@@ -217,68 +214,68 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
         // case, adding the two integer bits always generates a carry.
         RS87_EMIT(
             "eor w21,w12,w14\n"
-            "mov w20,w12\n"
-            "and w12,w12,#0x7fff\n"
-            "and w14,w14,#0x7fff\n"
-            "cmp w12,w14\n"
-            "b.hi 2f\n"
-            "b.lo 1f\n"
-            "cmp x11,x13\n"
-            "b.hs 2f\n"
-            "1: eor w20,w20,w21\n"
-            "mov x16,x11\n"
-            "mov x11,x13\n"
-            "mov x13,x16\n"
-            "mov w16,w12\n"
-            "mov w12,w14\n"
-            "mov w14,w16\n"
-            "2: mov x15,#0\n"
+            "and w16,w12,#0x7fff\n"
+            "and w17,w14,#0x7fff\n"
+            // Subtract the concatenated magnitudes to compare both
+            // words, including a tie on the exponent, with one carry.
+            "subs xzr,x11,x13\n"
+            "sbcs wzr,w16,w17\n"
+            "csel w20,w12,w14,hs\n"
+            "csel w12,w16,w17,hs\n"
+            "csel w14,w17,w16,hs\n"
+            "csel x16,x11,x13,hs\n"
+            "csel x13,x13,x11,hs\n"
+            "mov x11,x16\n"
+            "mov x15,#0\n"
             "cbnz x13,3f\n"
             "cbnz x11,7f\n"
             "bic w20,w20,w21\n" // -0 only for two negative zeros
             "b 7f\n"
-            "3: subs w14,w12,w14\n"
-            "b.ne 1f\n"
-            "tbnz w21,#15,4f\n"
-            "add x11,x11,x13\n"
-            "b 2f\n"
-            // At a power of two the lower neighbour is only half
-            // an ulp away. For a gap of 65 subtracting can therefore
-            // round down. Only gaps of 66 or more are always sticky.
-            "1: cmp w14,#66\n"
-            "b.lo 1f\n"
-            "mov x15,#1\n"
-            "b 7f\n"
-            "1: cmp w14,#64\n"
-            "b.hs 6f\n"
+            "3: sub w14,w12,w14\n"
+            "cmp w14,#64\n"
+            "b.hs 4f\n"
             "lsr x16,x13,x14\n"
-            "neg w14,w14\n"
-            "lsl x15,x13,x14\n"
-            "tbnz w21,#15,3f\n"
-            "adds x11,x11,x16\n"
-            "b.cc 7f\n"
-            "2: extr x15,x11,x15,#1\n"
-            "lsr x11,x11,#1\n"
-            "orr x11,x11,#0x8000000000000000\n"
-            "add w12,w12,#1\n"
-            "b 7f\n"
-            "3: negs x15,x15\n"
-            "sbc x11,x11,x16\n"
-            "cbz x11,6f\n" // cancellation requiring >63 shifts
-            "b 5f\n"
-            "4: subs x11,x11,x13\n"
-            "b.ne 5f\n"
-            "mov w12,#0\n"
-            "mov w20,#0\n" // exact cancellation is +0
-            "b 7f\n"
-            "5: clz x17,x11\n"
-            "cbz x17,7f\n"
-            "sub w12,w12,w17\n"
-            "lsl x11,x11,x17\n"
+            "neg w17,w14\n"
+            "lsl x15,x13,x17\n"
+            "cmp w14,#0\n"
+            "csel x15,xzr,x15,eq\n"
+            // Select +/-B using two's complement across both words.
+            // An unsigned carry normalizes only a sum, never a difference.
+            "sbfx x17,x21,#15,#1\n"
+            "eor x16,x16,x17\n"
+            "eor x15,x15,x17\n"
+            "cmp x17,#1\n"
+            "adcs x15,x15,xzr\n"
+            "adcs x11,x11,x16\n"
+            "cset w14,cs\n"
+            "bic w14,w14,w17\n"
+            "extr x16,x11,x15,#1\n"
+            "lsr x17,x11,#1\n"
+            "orr x17,x17,#0x8000000000000000\n"
+            "cmp w14,#0\n"
+            "csel x11,x11,x17,eq\n"
+            "csel x15,x15,x16,eq\n"
+            "add w12,w12,w14\n"
+            "cbz x11,5f\n"
+            "clz x17,x11\n"
             "neg w16,w17\n"
             "lsr x16,x15,x16\n"
+            "cmp w17,#0\n"
+            "csel x16,xzr,x16,eq\n"
+            "lsl x11,x11,x17\n"
             "orr x11,x11,x16\n"
             "lsl x15,x15,x17\n"
+            "sub w12,w12,w17\n"
+            "b 7f\n"
+            // At a power of two the lower neighbour is only half
+            // an ulp away. Only gaps of 66 or more are always sticky.
+            "4: cmp w14,#66\n"
+            "b.lo 6f\n"
+            "mov x15,#1\n"
+            "b 7f\n"
+            "5: cbnz x15,6f\n" // cancellation requiring >63 shifts
+            "mov w12,#0\n"
+            "mov w20,#0\n" // exact cancellation is +0
             "b 7f\n"
             "6: mov x11,#-1\n"
             "mov w12,#-1\n" // out of range, retry in reference
@@ -306,10 +303,9 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
         "mov x11,x17\n"
         "add w12,w12,#1\n"
         "1: and w20,w20,#0x8000\n"
-        "orr w12,w12,w20\n"
-        "fmov d26,x11\n"
-        "mov v26.d[1],x12\n");
-    ext_copy(e, dst, 26);
+        "orr w12,w12,w20\n");
+    put(e, 0x9e670000 | (11 << 5) | dst); // FMOV Dd,X11
+    put(e, 0x4e181c00 | (12 << 5) | dst); // INS Vd.D[1],X12
 }
 
 // Both operands are finite normals or signed zeros. Sign-extend

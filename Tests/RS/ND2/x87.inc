@@ -32,6 +32,89 @@ static uint64_t x87_operand(void)
 }
 
 
+// Feed complete 64-bit significands to native x87 math, then compare
+// its 80-bit result and sticky inexact flag with upstream SoftFloat.
+// Explicitly include equal exponents, both operand orders, ties, wide
+// alignment gaps, exact cancellation and a 64-bit normalization shift.
+static uint64_t order_sample(uint64_t *word)
+{
+    *word ^= *word << 13;
+    *word ^= *word >> 7;
+    *word ^= *word << 17;
+    return *word;
+}
+
+static int extended_orders(void)
+{
+    extern const void * MEMCALL cpu_rs_data_tlb(void);
+    const FPU_STAT_S saved = FPU_STAT;
+    const __typeof__(FPU_REGS) regs = FPU_REGS;
+    const unsigned previous = softfloat_exceptionFlags;
+    const uint8_t kinds[] = {0xc1, 0xc9, 0xe1, 0xe9};
+    const uint64_t one = UINT64_C(1) << 63;
+    unsigned id = 0, guarded = 0;
+    uint64_t word = UINT64_C(0x9821005af20ab43d);
+    FPU_CTRLWORD = 0x037f;
+    rs_x87_select();
+    for (unsigned k = 0; k < sizeof kinds; ++k) {
+        uint8_t code[] = {0xd8,kinds[k],0xd9,0xc9,0xd9,0xc9};
+        RSBlock b = {0};
+        rs_decode_block(&b, code, sizeof code, RS_OP32 | RS_AS32);
+        XCHECK(rs_x87_compile(&b) && b.plan.stack.run);
+        for (unsigned i = 0; i < 65536; ++i, ++id) {
+            uint64_t a = one | order_sample(&word), c = one | order_sample(&word);
+            unsigned gap = (i >> 3) & 127;
+            unsigned hi = 0x3800 + (order_sample(&word) & 4095);
+            switch (i >> 12) {
+            case 0: gap = 0; c = a; break;
+            case 1: gap = 1; a = one; c = UINT64_MAX; break;
+            case 2: gap = 0; c = a ^ 1; break;
+            case 3: gap = 1; c |= 1; break;
+            case 4: gap = 63; a = UINT64_MAX; break;
+            case 5: a = one; break;
+            }
+            sw_extFloat80_t u = np2a_f80_words(a, hi | ((i & 1) << 15));
+            sw_extFloat80_t v = np2a_f80_words(c, (hi - gap) | ((i & 2) << 14));
+            if (i & 4) {
+                sw_extFloat80_t t = v;
+                v = u;
+                u = t;
+            }
+            softfloat_exceptionFlags = 0;
+            sw_extFloat80_t want = k == 0 ? extF80_add(u, v) : k == 1 ? extF80_mul(u, v) :
+                                    k == 2 ? extF80_sub(u, v) : extF80_sub(v, u);
+            unsigned flags = softfloat_exceptionFlags;
+            softfloat_exceptionFlags = 0;
+            unsigned top = (i ^ (i >> 6)) & 7, next = (top + 1) & 7;
+            FPU_STATUSWORD = 0;
+            FPU_STAT_TOP = top;
+            FPU_STAT.tag[top] = FPU_STAT.tag[next] = TAG_Valid;
+            FPU_STAT.reg[top].d = u;
+            FPU_STAT.reg[next].d = v;
+            RSChain x = {.issue=&b, .pc=0x418201, .code=code, .ram=cpu_rs_data_tlb()};
+            x.frame.budget = 400;
+            if (!stack_run(&x, &b)) {
+                XCHECK(k != 1 && (gap == 64 || gap == 65 ||
+                       (gap == 1 && a == one && c == UINT64_MAX)));
+                ++guarded;
+                b.plan.native(&x);
+            }
+            sw_extFloat80_t out = FPU_STAT.reg[top].d;
+            XCHECK(out.signExp == want.signExp && out.signif == want.signif);
+            XCHECK(FPU_STAT.reg[next].d.signExp == v.signExp && FPU_STAT.reg[next].d.signif == v.signif);
+            XCHECK(softfloat_exceptionFlags == flags);
+            XCHECK(!!(FPU_STATUSWORD & FP_PE_FLAG) == !!(flags & softfloat_flag_inexact));
+            XCHECK(FPU_STAT_TOP == top && x.frame.budget == 400 - b.plan.stack.clocks);
+        }
+    }
+    FPU_STAT = saved;
+    FPU_REGS = regs;
+    softfloat_exceptionFlags = previous;
+    rs_x87_select();
+    printf("RS x87: %u full-precision operations match SoftFloat (%u guarded)\n", id, guarded);
+    return 1;
+}
+
 // Verify extended range and exact midpoint carries without any trailing
 // narrowing store which could otherwise hide a missing fast path.
 static int extended_edges(void)
@@ -155,6 +238,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
     extern const void * MEMCALL cpu_rs_data_tlb(void);
     if (!rs_host_can_compile()) return 1;
     XCHECK(extended_edges());
+    XCHECK(extended_orders());
     unsigned ran = 0, declined = 0, wide = 0, restarts = 0;
     memp_write32(0x61010, physical | 7);
     tlb_flush_all();
