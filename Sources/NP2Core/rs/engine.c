@@ -252,9 +252,8 @@ static inline Result wide_alu(const RSOp *o, uint32_t src, RSFlags *f)
 // leaves the arithmetic flags untouched. Keep access checks before
 // retirement and stop after a write to any byte in the decoded block.
 static inline Result move_value(RSRun *s, const RSOp *o, uint32_t next,
-                                const uint8_t *code, unsigned size)
+                                const uint8_t *code, unsigned size, unsigned w)
 {
-    unsigned w = o->width;
     bool store = o->dst == RS_MEM;
     uint8_t *addr = NULL;
     if (rs_memory(o)) {
@@ -302,7 +301,7 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         s->pc = next;
         return rs_aliases(p, w, code, size) ? END : MORE;
     }
-    if (k == RS_MOV) return move_value(s, o, next, code, size);
+    if (k == RS_MOV) return move_value(s, o, next, code, size, w);
     if (k == RS_COUNTER) {
         if (!rs_runtime.jit || !rs_modern() || CPU_REMCLOCK > CPU_BASECLOCK ||
             ((CPU_CR4 & CPU_CR4_TSD) && CPU_STAT_PM && (CPU_STAT_VM86 || CPU_STAT_CPL)))
@@ -519,6 +518,21 @@ static RSShadow execute_block(bool step)
         const RSOp *op = &block->op[i];
         bool implicit = op->kind == RS_CURSOR;
         Result status;
+        // Keep plain DWORD moves in program order. The shared scalar
+        // operation still checks each mapping and stops on code writes.
+        if (op->kind == RS_MOV && op->width == 4 && !rs_locked(op) && rs_runtime.jit) {
+            for (;;) {
+                status = move_value(&run, op, (prev + op->len) & mask, code, block->size, 4);
+                if (status == ASSIST) goto retire;
+                run.cycles += op->cycles;
+                if (status != MORE || run.cycles >= CPU_REMCLOCK || i + 1 == n) goto retire;
+                if (op[1].kind != RS_MOV || op[1].width != 4 || rs_locked(op + 1)) break;
+                ++i;
+                ++op;
+                prev = run.pc;
+            }
+            continue;
+        }
         if ((op->kind == RS_X87 || (op->kind == RS_PACK && rs_runtime.afp &&
              rs_fp_arithmetic(op->cc))) && i + 1 < n && op[1].kind == op->kind && rs_runtime.jit) {
             RSFloatRun batch = {.next = prev, .clocks = run.cycles};
