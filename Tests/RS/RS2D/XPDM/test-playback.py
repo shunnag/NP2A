@@ -1,8 +1,11 @@
 """Check signed-app timing exports without a guest installation."""
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+import os
 from pathlib import Path
 import runpy
 from stat import S_IMODE
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 root = Path(__file__).resolve().parents[4]
@@ -48,4 +51,17 @@ with TemporaryDirectory() as folder:
         assert target.read_bytes() == frames + mode
     else:
         raise AssertionError("overwrote an existing trace")
+    # All incompatible inputs must fail before a disk is read or an app is started.
+    cmd = [sys.executable, root / "Scripts/test-rs-app-win2000", "--disk", log,
+           "--display", "rs-gpu", "--desktop-16-fd", "10000", "--llvm-mingw", folder]
+    for extra, key in [
+        ([], b"requires --display rs-gpu"),
+        (["--mouse", "11499:L+2"], b"at least 1500 frames"),
+        (["--mouse", "12500:L+2,11100:@0/0"], b"at least 1500 frames"),
+        (["--mouse", "12500:L+2", "--voodoo2", "1"], b"integrated GPU"),
+        (["--mouse", "12500:L+2", "--rsdx8-fd", "10000"], b"not allowed"),
+    ]:
+        bad = subprocess.run([*cmd, *extra], capture_output=True,
+                             env={**os.environ, "LC_ALL": "C"})
+        assert bad.returncode == 2 and key in bad.stderr, bad.stderr
 print("signed-app RS-GPU layouts and private timing exports OK")

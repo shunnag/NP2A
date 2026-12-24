@@ -15,7 +15,7 @@ SOURCE = ROOT / "Guest/Windows2000/Voodoo2"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def build(tmp, llvm, *, d3d7=False, d3d8=False, hold_last=False):
+def build(tmp, llvm, *, d3d7=False, d3d8=False, hold_last=False, desktop16=False):
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     if not (sdk / "include/ddk/ntddk.h").is_file():
@@ -34,6 +34,12 @@ def build(tmp, llvm, *, d3d7=False, d3d8=False, hold_last=False):
         if hold_last:
             flags.append("-DRS8_HOLD_LAST")
         programs = (("RSDX8.EXE", "d3d8/demo.c"),)
+    if desktop16:
+        # Test-only disk. Never include the unattended mode change with
+        # drivers or with the interactive guest utilities.
+        if d3d7 or d3d8 or hold_last:
+            raise ValueError("desktop test requires a separate floppy")
+        programs = (("MODE16.EXE", ROOT / "Tests/RS/RS2D/XPDM/desktop16.c"),)
     for name, src in programs:
         kernel = name.endswith(".SYS")
         extra = []
@@ -45,7 +51,7 @@ def build(tmp, llvm, *, d3d7=False, d3d8=False, hold_last=False):
         else:
             mode = ["/subsystem:windows,5.00", "/entry:start"]
             libs = ["kernel32", "user32", "setupapi"]
-            if d3d8:
+            if d3d8 or desktop16:
                 libs = ["kernel32", "user32"]
             elif d3d7:
                 libs = ["kernel32", "user32", "gdi32", "ddraw", "dxguid"]
@@ -61,7 +67,7 @@ def build(tmp, llvm, *, d3d7=False, d3d8=False, hold_last=False):
         if not deps or deps - allowed:
             raise SystemExit(f"{name} unexpected imports {sorted(deps)}")
         files[name] = exe.read_bytes()
-    if d3d8:
+    if d3d8 or desktop16:
         return files
     docs = (("README.TXT", "d3d7/readme-ja.txt", "cp932"),) if d3d7 else (
         ("RS3D.INF", "RS3D.INF", "ascii"), ("README.TXT", "readme-ja.txt", "cp932"))

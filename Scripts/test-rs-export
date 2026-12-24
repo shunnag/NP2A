@@ -250,7 +250,7 @@ def main():
                          "Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
                          "Scripts/benchmark-rs-xpdm", "Tests/RS/RS2D/XPDM/bindings.c",
                          "Tests/RS/RS2D/XPDM/test-copy.py", "Sources/NP2Core/rs/voodoo2/transfer.h",
-                         "Tests/RS/RS2D/XPDM/test-playback.py",
+                         "Tests/RS/RS2D/XPDM/test-playback.py", "Tests/RS/RS2D/XPDM/desktop16.c",
                          "Tests/RS/RS2D/XPDM/retire.inc", "Tests/RS/RS2D/XPDM/version.rc",
                          "Tests/RS/RS2D/XPDM/ddraw.inc",
                          "Tests/RS/RS2D/XPDM/d3d.inc", "Tests/RS/RS2D/XPDM/observe.inc",

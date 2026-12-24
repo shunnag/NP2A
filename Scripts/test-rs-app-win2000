@@ -95,12 +95,15 @@ def probe_floppy(path):
     return image
 
 
-def tiles_floppy(path, llvm, d3d8=False):
+def tiles_floppy(path, llvm, d3d8=False, desktop16=False):
     # Only run the freshly built user application. No installation files.
     build = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
     work = path / "build"
     work.mkdir()
-    if d3d8:
+    if desktop16:
+        files = build["build"](work, llvm.resolve(), desktop16=True)
+        expected = {"MODE16.EXE"}
+    elif d3d8:
         files = build["build"](work, llvm.resolve(), d3d8=True, hold_last=True)
         expected = {"RSDX8.EXE"}
     else:
@@ -376,11 +379,12 @@ def playback(args, binary, path):
     period = 1000 if args.rshal_flip else 3000 if args.compare_app else args.frames
     if args.compare_app or args.expect_size or args.final_png:
         cmd += ["--shot-every", str(period)]
-    frame = args.rsinfo_fd or args.rsinfo or args.rshal_fd or args.rsdx8_fd
+    frame = args.rsinfo_fd or args.rsinfo or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd
     if args.fast_until:
         cmd += ["--fast-until", str(args.fast_until)]
-    if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd:
-        image = probe_floppy(path) if args.rsinfo_fd else tiles_floppy(path, args.llvm_mingw, bool(args.rsdx8_fd))
+    if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd:
+        image = probe_floppy(path) if args.rsinfo_fd else tiles_floppy(
+            path, args.llvm_mingw, bool(args.rsdx8_fd), bool(args.desktop_16_fd))
         cmd += ["--floppy", image, "--floppy-at", str(frame)]
     if args.rshal_fd:
         # Reset a running animation to a known frame, then inspect its pixels.
@@ -403,6 +407,8 @@ def playback(args, binary, path):
         mode += "800" if args.voodoo2 == 1 else ""
         suffix = " /" + mode if mode else ""
         cmd += ["--keys", launch(frame, "a", "rsdx8.exe" + suffix)]
+    elif args.desktop_16_fd:
+        cmd += ["--keys", launch(frame, "a", "mode16.exe")]
     elif frame:
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
@@ -534,7 +540,7 @@ def playback(args, binary, path):
         if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
             print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
                   "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"])
-    if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd:
+    if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd:
         fd = r["floppy"]
         require(r.get("floppyInsertedAt") == frame and fd["ready"] and fd["readOnly"] and
                 fd["inserted"] and Path(fd["path"]).samefile(image), "Test FD not mounted as requested")
@@ -551,7 +557,7 @@ def playback(args, binary, path):
         if args.rsdx8_png:
             with private_output(args.rsdx8_png) as dest:
                 dest.write(capture.read_bytes())
-    elif frame:
+    elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
         require(peak > 0, "No signal during the probe interval. Check login, audio driver and RSINFO path.")
@@ -595,6 +601,8 @@ def main():
     probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
     probe.add_argument("--rshal-fd", type=int, metavar="FRAME", help="build and run the Direct3D 7 demonstration")
     probe.add_argument("--rsdx8-fd", type=int, metavar="FRAME", help="build and run the Direct3D 8 pixel checks")
+    probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
+                       help="set the temporary RS-GPU desktop to 1024x768x16 before guest mouse input")
     p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
     scene = p.add_mutually_exclusive_group()
     for mode, description in (
@@ -684,8 +692,16 @@ def main():
         p.error("--rsdx8-renderer requires --rsdx8-fd")
     elif args.rsdx8_mode or args.rsdx8_png:
         p.error("Direct3D 8 modes and --rsdx8-png require --rsdx8-fd")
+    elif args.desktop_16_fd is not None:
+        if args.display != "rs-gpu" or not args.llvm_mingw or not args.mouse:
+            p.error("--desktop-16-fd requires --display rs-gpu, --llvm-mingw and --mouse")
+        for step in args.mouse.split(","):
+            when = step.partition(":")[0]
+            if (not when.isascii() or not when.isdecimal() or len(when) > 20 or
+                    not args.desktop_16_fd + 1500 <= int(when) < args.frames):
+                p.error("allow at least 1500 frames between --desktop-16-fd and the first mouse event")
     elif args.llvm_mingw and args.rshal_fd is None:
-        p.error("--llvm-mingw requires --rshal-fd or --rsdx8-fd")
+        p.error("--llvm-mingw requires --rshal-fd, --rsdx8-fd or --desktop-16-fd")
     if args.voodoo2 and (not args.pci or args.compare_app):
         p.error("--voodoo2 requires --pci on a single app")
     if args.defaults and (args.pci or args.compare_app or args.mode != "auto" or args.audio != "86"
@@ -702,6 +718,8 @@ def main():
         frame = args.rshal_fd
     if args.rsdx8_fd is not None:
         frame = args.rsdx8_fd
+    if args.desktop_16_fd is not None:
+        frame = args.desktop_16_fd
     if frame is not None and not 1 <= frame <= args.frames - 1500:
         p.error("allow at least 1500 frames after launching the probe")
     if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):
