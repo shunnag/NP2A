@@ -35,11 +35,17 @@ static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle)
 {
     if (!owner) return;
     Render *r = &owner->target;
+#ifdef RS_XPDM_GPU
+    flip_surface8(owner, oldFront, newFront);
+#endif
     if (r->base != newFront) return;
     if (owner->dirty || owner->inside) owner->failed = TRUE;
     owner->cleared = FALSE;
     r->base = oldFront;
     if (backHandle) owner->handle = backHandle;
+#ifdef RS_XPDM_GPU
+    keep_surface8(owner, owner->handle, r->base, r->pitch, r->draw.width, r->draw.height, FALSE);
+#endif
     if (!targets_valid(r->base, r->draw.width, r->draw.height, r->pitch, r->depth, r->zPitch, r->rgb565) ||
         (r->image && !image_valid(r, r->image)))
         owner->failed = TRUE;
@@ -138,6 +144,21 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
         if ((flags & (execute | DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY)) == execute)
             register_buffer8(owner, handle, g->fpVidMem, g->dwLinearSize);
         else register_buffer8(owner, handle, 0, 0);
+#ifdef RS_XPDM_GPU
+        // Record only complete local surface descriptions. Remove an
+        // old role even when the same handle returns in a different pool.
+        release_surface8(owner, handle, 0);
+        if ((flags & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY | DDSCAPS_NONLOCALVIDMEM)) ==
+            DDSCAPS_VIDEOMEMORY && (g->fpVidMem || (flags & DDSCAPS_FLIP))) {
+            if (flags & DDSCAPS_ZBUFFER) {
+                if ((s->dwFlags & DDRAWISURF_HASPIXELFORMAT) && is_z16(&g->ddpfSurface))
+                    keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, TRUE);
+            } else if ((flags & (DDSCAPS_3DDEVICE | DDSCAPS_FLIP)) &&
+                       local_format(primary, s) == (owner->target.rgb565 ? RS8_565 : RS8_X8888)) {
+                keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, FALSE);
+            }
+        }
+#endif
 #endif
         if (!g->fpVidMem && !(s->ddsCaps.dwCaps & DDSCAPS_FLIP) &&
             (owner->handle == handle || owner->zHandle == handle)) {
@@ -188,6 +209,9 @@ static DWORD APIENTRY rs_destroy(PDD_DESTROYSURFACEDATA d)
         release_buffer8(owner, s->lpSurfMore->dwSurfaceHandle, base);
 #endif
     if (owner && s && s->lpGbl && (base || (s->ddsCaps.dwCaps & DDSCAPS_FLIP))) {
+#ifdef RS_XPDM_GPU
+        release_surface8(owner, 0, base);
+#endif
         if (owner->target.base == base || (base && owner->target.depth == base))
             clear_context();
 #ifdef RS_XPDM_DX8
@@ -224,7 +248,7 @@ static DWORD APIENTRY rs_free_local(PDD_DESTROYDDLOCALDATA d)
 static DWORD APIENTRY rs_set(D3DNTHAL_SETRENDERTARGETDATA *d)
 {
     // Older runtimes describe the surfaces instead of sending DP2
-    // handles. Allow the current validated pair only.
+    // handles. Keep the current pair or resolve a registered GPU pair.
     d->ddrval = DDERR_UNSUPPORTED;
     EngAcquireSemaphore(lock);
     DD_SURFACE_GLOBAL *color = d->lpDDS ? d->lpDDS->lpGbl : NULL;
@@ -237,6 +261,18 @@ static DWORD APIENTRY rs_set(D3DNTHAL_SETRENDERTARGETDATA *d)
                         : (z && r->depth && z->fpVidMem == r->depth && z->lPitch == (LONG)r->zPitch &&
                            z->wWidth == r->draw.width && z->wHeight == r->draw.height)))
             d->ddrval = DD_OK;
+#ifdef RS_XPDM_GPU
+        else if (d->lpDDS->lpSurfMore && (!d->lpDDSZ || (z && d->lpDDSZ->lpSurfMore))) {
+            DWORD handle = d->lpDDS->lpSurfMore->dwSurfaceHandle;
+            DWORD depth = z ? d->lpDDSZ->lpSurfMore->dwSurfaceHandle : 0;
+            Surface8 *a = surface8(owner, handle), *b = surface8(owner, depth);
+            if (a && a->base == color->fpVidMem && a->pitch == (DWORD)color->lPitch &&
+                a->width == color->wWidth && a->height == color->wHeight &&
+                (!z || (b && b->base == z->fpVidMem && b->pitch == (DWORD)z->lPitch &&
+                        b->width == z->wWidth && b->height == z->wHeight)) &&
+                select_target8(owner, handle, depth)) d->ddrval = DD_OK;
+        }
+#endif
     }
     EngReleaseSemaphore(lock);
     return DDHAL_DRIVER_HANDLED;

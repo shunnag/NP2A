@@ -31,7 +31,7 @@ static void rs8_flush(void);
 unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
 {
     unsigned count = d->gpu ? 1 : rs_v2_count;
-    if (!count || (op != RS8_COMMAND && !xpdm_copy_op(op))) return ND2_UNSUPPORTED;
+    if (!count || (op != RS8_COMMAND && !xpdm_copy_op(op) && !xpdm_target_op(op))) return ND2_UNSUPPORTED;
     uint64_t start = d->display_event ? rs_boost_time() : 0;
     if (op != RS8_COMMAND || v2_submitted) v2_finish();
     if (op == RS8_COMMAND) {

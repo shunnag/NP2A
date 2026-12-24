@@ -80,8 +80,8 @@ static BOOL offer_update(void)
     if (active != 1) stop(L"NPDISP だけを有効にして再起動してください。");
     DWORD old = installed_version();
 #ifdef RS_XPDM_GPU
-    const DWORD target = 0x70001;
-#define RS_INSTALL_VER L"0.7.1"
+    const DWORD target = 0x70002;
+#define RS_INSTALL_VER L"0.7.2"
 #elif defined(RS_XPDM_PS)
     const DWORD target = 0x60002;
 #define RS_INSTALL_VER L"0.6.2"
@@ -113,12 +113,12 @@ static BOOL offer_update(void)
         stop(L"このフロッピーに RS-GPU " RS_INSTALL_VER L" のファイルが揃っていません。");
     confirm(L"現在の画面ドライバを RS-GPU " RS_INSTALL_VER L" に更新しますか？\n\n"
             L"未署名の実験版です。検証用の複製でのみ使用してください。\n"
-            L"Windows を終了したら NPDISP と Voodoo2 なしで起動してください。");
+            L"次回は画面を RS-GPU、Voodoo2 を「なし」にして起動します。");
     BOOL restart = FALSE;
     if (!UpdateDriverForPlugAndPlayDevicesA(NULL, screen, "A:\\RS2D.INF", INSTALLFLAG_FORCE, &restart))
         stop(L"RS-GPU を登録できません。更新前の複製を確認してください。");
     MessageBoxW(NULL, L"フロッピーを取り出して Windows を終了してください。\n"
-                      L"NPDISP と Voodoo2 なしで起動し、もう一度 A:\\RSSETUP.EXE を実行してください。",
+                      L"画面を RS-GPU、Voodoo2 を「なし」にして起動し、もう一度 A:\\RSSETUP.EXE を実行してください。",
                 title, MB_ICONINFORMATION);
 #else
     unsigned count = boards(TRUE);

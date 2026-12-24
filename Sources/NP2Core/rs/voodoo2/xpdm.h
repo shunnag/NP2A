@@ -12,6 +12,20 @@ typedef struct {
 } CopyRequest;
 _Static_assert(sizeof(CopyRequest) == 32, "NT5 transfer layout");
 
+// Flush the current render target into display memory or restore a
+// validated pair. Neither direction publishes a frame to scanout.
+enum { XPDM_BIND = 0x42565352u, XPDM_STORE = 0x53565352u };
+typedef struct {
+    unsigned version, size, code, format;
+    unsigned base, pitch, depth, z_pitch, width, height;
+} XpdmTarget;
+_Static_assert(sizeof(XpdmTarget) == 40, "NT5 render target layout");
+
+static inline int xpdm_target_op(unsigned op)
+{
+    return op == XPDM_BIND || op == XPDM_STORE;
+}
+
 static inline int xpdm_copy_op(unsigned op)
 {
     return op == XPDM_COPY || op == XPDM_Z || op == XPDM_565 || op == XPDM_XRGB;

@@ -71,6 +71,7 @@ static BOOL lock_texture(IDirect3DTexture8 *image, unsigned level, D3DLOCKED_REC
 #include "compressed.h"
 #include "program.h"
 #include "pixel.h"
+#include "target.h"
 
 static DWORD texel(unsigned image, unsigned level)
 {
@@ -248,6 +249,10 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         TRY("Middle texture", IDirect3DDevice8_SetTexture(dev, 1, level == 2 ? (IDirect3DBaseTexture8 *)first : NULL));
         if (level != 1) first = NULL;
     }
+    if (texture_target) {
+        if (!paint_target((index + level) % IMAGES)) return FALSE;
+        first = target_image;
+    }
     TRY("SetTexture", IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8 *)first));
     if (dual) TRY("Texture 1", IDirect3DDevice8_SetTexture(dev, 1, (IDirect3DBaseTexture8 *)second));
     if (triple) TRY("Texture 2", IDirect3DDevice8_SetTexture(dev, 2, (IDirect3DBaseTexture8 *)environment));
@@ -290,6 +295,9 @@ static BOOL pixels(unsigned level)
         expected = colors[(n + level) % IMAGES];
         if (compressed && transparent(n, level)) expected = 0xffff;
         if (quad_test) {
+            // Fixed-function lighting modulates stage zero. The later
+            // ADD may restore blue. The shader modulates its final color.
+            if (!pixel_program && level == 2) expected &= 0xffe0;
             unsigned j = n + level;
             expected = ((expected & colors[(j + 1) % IMAGES]) | colors[(j + 2) % IMAGES]) & colors[(j + 3) % IMAGES];
         }
@@ -297,7 +305,7 @@ static BOOL pixels(unsigned level)
         if (color_only) {
             if (level == 1) expected |= 0xf800;
             if (level == 2) expected = 0xffff ^ (expected & 0xf81f);
-        } else if (transform && !compressed && level == 2) expected &= 0xffe0; // Dim the blue lamp.
+        } else if (transform && !compressed && level == 2 && (!quad_test || pixel_program)) expected &= 0xffe0; // Dim the blue lamp.
         if (dual) {
             // These texels use only full channels. Saturated add is
             // bitwise OR, and modulation is AND in RGB565.
@@ -381,10 +389,11 @@ static BOOL mode(IDirect3D8 *api)
     TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
         transform && !software ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
     if (buffered && !buffers()) return FALSE;
-    if (!cube_test && !pixel_program && !color_only && !buffered && (large_map || software) && !effect_caps(api)) return FALSE;
+    if (texture_target && !setup_target()) return FALSE;
+    if (!texture_target && !cube_test && !pixel_program && !color_only && !buffered && (large_map || software) && !effect_caps(api)) return FALSE;
     if (compressed) {
         if (!compressed_textures(api)) return FALSE;
-    } else if (!cube_test && (effects ? !effect_textures() : !textures())) return FALSE;
+    } else if (!texture_target && !cube_test && (effects ? !effect_textures() : !textures())) return FALSE;
     TRY("FVF", IDirect3DDevice8_SetVertexShader(dev, (dual ? D3DFVF_TEX2 : D3DFVF_TEX1) |
         (transform ? D3DFVF_XYZ | D3DFVF_NORMAL : D3DFVF_XYZRHW | D3DFVF_DIFFUSE)));
     if (programmable && !setup_program(api)) return FALSE;
@@ -436,6 +445,7 @@ static BOOL mode(IDirect3D8 *api)
 
 static void release(void)
 {
+    release_target();
     if (dev) release_pixel();
     if (dev && vs_handle) {
         IDirect3DDevice8_SetVertexShader(dev, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
@@ -501,6 +511,7 @@ void start(void)
     compressed = !lstrcmpiA(name, "dxt");
     software = !lstrcmpiA(name, "swbump") || !lstrcmpiA(name, "swtriple") ||
                !lstrcmpiA(name, "swwide") || !lstrcmpiA(name, "swcolor") || !lstrcmpiA(name, "swbuffer");
+    software = software || !lstrcmpiA(name, "swrtt");
     software = software || !lstrcmpiA(name, "swxrgb") || !lstrcmpiA(name, "swvs") || !lstrcmpiA(name, "swvsvb");
     software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
@@ -519,7 +530,8 @@ void start(void)
     pixel_program = dependent || !lstrcmpiA(mode, "cube") || !lstrcmpiA(mode, "ps4") ||
                     !lstrcmpiA(mode, "ps") || !lstrcmpiA(mode, "psvb");
     programmable = (pixel_program && !cube_test && !quad_test) || !lstrcmpiA(mode, "vs") || !lstrcmpiA(mode, "vsvb");
-    transform = cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
+    texture_target = !lstrcmpiA(mode, "rtt");
+    transform = texture_target || cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
     if (window) DestroyWindow(window);
@@ -528,6 +540,7 @@ void start(void)
     if (ok) wsprintfA(info, "Direct3D 8 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
+                      texture_target ? "Render to texture and restore Z" :
                       dependent ? "ps_1_1 TEXM3x3TEX, six cube faces" :
                       cube_test ? (pixel_program ? "ps_1_1, six cube faces" : "Fixed, six cube faces") :
                       quad_test ? (pixel_program ? "ps_1_1, four samplers" : "Four fixed-function stages") :

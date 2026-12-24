@@ -77,7 +77,9 @@ static BOOL setup_pixel(IDirect3D8 *api)
     static const DWORD four[] = {
         D3DPS_VERSION(1,1), D3DSIO_TEX, 0xb00f0000, D3DSIO_TEX, 0xb00f0001,
         D3DSIO_TEX, 0xb00f0002, D3DSIO_TEX, 0xb00f0003,
-        D3DSIO_MAD, 0x801f0000, 0xb0e40000, 0xb0e40001, 0xb0e40002,
+        // ps_1_1 permits only two distinct texture inputs per ALU instruction.
+        D3DSIO_MUL, 0x800f0000, 0xb0e40000, 0xb0e40001,
+        D3DSIO_ADD, 0x801f0000, 0x80e40000, 0xb0e40002,
         D3DSIO_MUL, 0x800f0000, 0x80e40000, 0xb0e40003,
         D3DSIO_MUL, 0x800f0000, 0x80e40000, 0x90e40000,
         D3DPS_END()

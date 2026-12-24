@@ -164,7 +164,7 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         if native_ddi8:
             revision = "0.6.2.0" if pixel_shader else "0.6.1.0" if vertex_shader else "0.6.0.0"
         if rs_gpu:
-            revision, new = "0.7.1.0", "NP2A-RS RS-GPU"
+            revision, new = "0.7.2.0", "NP2A-RS RS-GPU"
         date = "12/24/2026" if hardware_tl else "12/23/2026"
         text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer={date},{revision}",
                                 text.replace(old, new), flags=re.M)
@@ -376,6 +376,7 @@ def check(tmp):
     check_parser(tmp, "parser8", native_ddi8=True)
     check_parser(tmp, "parser8", native_ddi8=True, vertex_shader=True)
     check_parser(tmp, "parser8", native_ddi8=True, vertex_shader=True, pixel_shader=True)
+    check_parser(tmp, "parser8", native_ddi8=True, vertex_shader=True, pixel_shader=True, gpu=True)
 
 
 def check_metal8(tmp):
@@ -387,7 +388,7 @@ def check_metal8(tmp):
     subprocess.run([exe], check=True)
 
 
-def check_parser(tmp, name, *, native_ddi8=False, vertex_shader=False, pixel_shader=False):
+def check_parser(tmp, name, *, native_ddi8=False, vertex_shader=False, pixel_shader=False, gpu=False):
     exe = tmp / (name + "-ddi8" if native_ddi8 else name)
     flags = ["-DRS_XPDM_DDI8=1"] if native_ddi8 else []
     if vertex_shader:
@@ -396,6 +397,9 @@ def check_parser(tmp, name, *, native_ddi8=False, vertex_shader=False, pixel_sha
     if pixel_shader:
         flags.append("-DRS_XPDM_PS=1")
         exe = tmp / (name + "-ps")
+    if gpu:
+        flags.append("-DRS_XPDM_GPU=1")
+        exe = tmp / (name + "-gpu")
     subprocess.run(["cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
                     "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                     "-I", ROOT / "Sources/NP2Core/rs", "-iquote", BOARD,

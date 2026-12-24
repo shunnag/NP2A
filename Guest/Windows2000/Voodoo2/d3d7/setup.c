@@ -216,7 +216,7 @@ void start(void)
 #ifdef RS_XPDM_GPU
     check_media();
     confirm(L"RS-GPU を導入しますか？\n\n未署名の実験用ドライバです。検証用の複製でのみ使用してください。"
-            L"\n次回は NPDISP を選び、Voodoo2 は「なし」にして起動してください。");
+            L"\n次回は画面を RS-GPU にし、Voodoo2 は「なし」にして起動してください。");
     if (!install_display()) stop(L"RS-GPU を登録できません。設定は変えずに元の複製を確認してください。");
 #else
     unsigned count = boards(FALSE);
@@ -236,7 +236,11 @@ void start(void)
     MessageBoxW(NULL,
                 L"ドライバを登録しました。\n\n"
                 L"1. フロッピーを取り出し、Windows をシャットダウンします。\n"
+#ifdef RS_XPDM_GPU
+                L"2. NP2A-RS で画面を RS-GPU、Voodoo2 を「なし」にして起動します。\n"
+#else
                 L"2. NP2A-RS で画面を Xe10 から NPDISP に変更して起動します。\n"
+#endif
                 L"3. もう一度フロッピーを入れ、A:\\RSSETUP.EXE を実行します。",
                 title, MB_ICONINFORMATION);
     ExitProcess(0);

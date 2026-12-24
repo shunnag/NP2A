@@ -283,8 +283,15 @@ static void sparse_lights(void)
 #endif
 #endif
 
+#ifdef RS_XPDM_GPU
+#include "test-target8.inc"
+#endif
+
 int main(void)
 {
+#ifdef RS_XPDM_GPU
+    test_targets8();
+#endif
 #ifdef RS_XPDM_DDI8
     stream_draws();
 #ifdef RS_XPDM_VS

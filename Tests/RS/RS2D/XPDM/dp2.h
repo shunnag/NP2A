@@ -30,6 +30,10 @@ typedef struct {
 #endif
 #endif
 #endif
+#ifdef RS_XPDM_GPU
+enum { RS8_TARGETS = 256 };
+typedef struct { DWORD key, base, pitch, width, height; BOOL depth; } Surface8;
+#endif
 typedef struct {
     Render target;
     DWORD id, handle, zHandle, indexed;
@@ -73,6 +77,10 @@ typedef struct {
 #endif
     Buffer8 buffers[RS8_HANDLES];
     struct { DWORD fvf, vb, stride, ib, index_size; BOOL user; } stream;
+#endif
+#ifdef RS_XPDM_GPU
+    DWORD surfaces;
+    Surface8 surface[RS8_TARGETS];
 #endif
     RS8Image images[RS8_HANDLES];
 #endif

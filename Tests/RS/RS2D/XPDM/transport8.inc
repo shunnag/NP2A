@@ -16,8 +16,25 @@ static BOOL send8(Frame *f, unsigned op)
 {
     RS8Packet *q = &f->packet;
     q->op = op;
+#ifdef RS_XPDM_GPU
+    // The runtime may leave ZENABLE set when detaching the Z surface.
+    DWORD z = q->style.z;
+    if (!f->target.depth) q->style.z = 0;
+    BOOL ok = packet8(primary->registers, RS8_COMMAND, q);
+    q->style.z = z;
+    return ok;
+#else
     return packet8(primary->registers, RS8_COMMAND, q);
+#endif
 }
+
+#ifdef RS_XPDM_GPU
+static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
+{
+    (void)f;
+    return packet8(primary->registers, op, t);
+}
+#endif
 
 static BOOL open8(Frame *f, Display *p)
 {
@@ -48,9 +65,14 @@ static BOOL open8(Frame *f, Display *p)
 #ifdef RS_XPDM_TL
     vertex_init8(f);
 #endif
+#ifdef RS_XPDM_GPU
+    attach_initial8(f);
+#endif
     RS3DMode mode = {q->width, q->height};
     if (!request(p->port, TEST_BEGIN8, &mode, sizeof(mode), NULL, 0)) return FALSE;
-#ifdef RS_XPDM_PS
+#ifdef RS_XPDM_GPU
+    return send8(f, RS8_TARGET_PROBE);
+#elif defined(RS_XPDM_PS)
     return send8(f, RS8_PS_PROBE);
 #elif defined(RS_XPDM_VS)
     return send8(f, RS8_VS_PROBE);

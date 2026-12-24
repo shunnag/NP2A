@@ -6,6 +6,9 @@
 static BOOL send8(Frame *, unsigned);
 #ifdef RS_XPDM_TL
 #include "vertex8.inc"
+#ifdef RS_XPDM_GPU
+#include "targets8.inc"
+#endif
 
 // A surface handle is a DWORD assigned by the runtime. Bound the number
 // of *live* images, not the numeric value of the handle. Bucket and free
@@ -419,8 +422,13 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             off += n * 8;
             break;
         case 41:
-            if (n != 1 || !allow(off, 8, length) || !f->handle || wide(p) != f->handle ||
-                wide(p + 4) != f->zHandle || !!f->target.depth != !!f->zHandle) return FALSE;
+            if (n != 1 || !allow(off, 8, length)) return FALSE;
+#ifdef RS_XPDM_GPU
+            if (!select_target8(f, wide(p), wide(p + 4))) return FALSE;
+#else
+            if (!f->handle || wide(p) != f->handle || wide(p + 4) != f->zHandle ||
+                !!f->target.depth != !!f->zHandle) return FALSE;
+#endif
             off += 8;
             break;
         case 42: // D3DHAL_DP2CLEAR, one or more clipped rectangles.

@@ -55,12 +55,64 @@ static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsign
 }
 
 // The private operation accepts only a guest packet in ordinary memory.
+// The GPU's private planes can be reused for another render target.
+// Validate both surfaces and their disjointness before touching either.
+// Only same-format colour targets and optional 16-bit Z are supported.
+// Do not count this as a frame, even for a full-screen texture.
+static unsigned rs8_exchange(ND2 *d, uint32_t op)
+{
+    if (!d->gpu || !d->pixels || (op == XPDM_STORE && !d->gpu_used)) return ND2_UNSUPPORTED;
+    unsigned w, h;
+    XpdmTarget t;
+    if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &t, sizeof t) ||
+        t.version != XPDM_VERSION || t.size != sizeof t || t.code != op) return ND2_INVALID;
+    unsigned bytes = d->state.active == ND2_RGB565 ? 2 : 4;
+    if (t.format != (bytes == 2 ? XPDM_565 : XPDM_XRGB)) return ND2_INVALID;
+    if (!nd2_paged(d->state.active) && (w != 1024 || h != 768 || t.base < XPDM_HEAP)) return ND2_INVALID;
+    CopyRequest surface = {XPDM_VERSION, sizeof surface, t.format, 1, t.base, t.pitch, t.width, t.height};
+    if (!valid_copy(&surface, 0, XPDM_BYTES) ||
+        !xpdm_hidden(t.format, t.base, t.pitch, t.width, t.height, w, h, d->scan_base, bytes))
+        return ND2_INVALID;
+    unsigned end = t.base + t.pitch * t.height;
+    if (t.depth) {
+        surface.code = XPDM_Z;
+        surface.base = t.depth;
+        surface.pitch = t.z_pitch;
+        if (!valid_copy(&surface, XPDM_HEAP, XPDM_BYTES) ||
+            !xpdm_hidden(XPDM_Z, t.depth, t.z_pitch, t.width, t.height, w, h, d->scan_base, bytes))
+            return ND2_INVALID;
+        unsigned bottom = t.depth + t.z_pitch * t.height;
+        if (t.depth < end && bottom > t.base) return ND2_INVALID;
+        if (bottom > end) end = bottom;
+    } else if (t.z_pitch) return ND2_INVALID;
+    uint8_t *color = bytes == 2 ? (uint8_t *)d->gpu : (uint8_t *)((uint32_t *)d->gpu + ND2_GPU_WORDS);
+    uint16_t *z = d->gpu + ND2_GPU_WORDS;
+    for (unsigned y = 0; y < t.height; ++y) {
+        unsigned i = y * ND2_GPU_PITCH;
+        uint8_t *row = (uint8_t *)d->pixels + t.base + y * t.pitch;
+        uint8_t *depth = (uint8_t *)d->pixels + t.depth + y * t.z_pitch;
+        if (op == XPDM_STORE) {
+            memcpy(row, color + i * bytes, t.width * bytes);
+            if (t.depth) memcpy(depth, z + i, 2 * t.width);
+        } else {
+            memcpy(color + i * bytes, row, t.width * bytes);
+            if (t.depth) memcpy(z + i, depth, 2 * t.width);
+        }
+    }
+    if (op == XPDM_STORE) {
+        d->texture_epoch = 0;
+        if (end > d->written) d->written = end;
+    } else d->gpu_used = true;
+    return ND2_OK;
+}
+
 // Visibility changes only on a later DirectDraw Blt or page flip.
 // Include the off-screen result in snapshots.
 static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned cards)
 {
     CopyRequest q;
     unsigned w, h;
+    if (xpdm_target_op(op)) return !pair && cards == 1 ? rs8_exchange(d, op) : ND2_UNSUPPORTED;
     if ((!pair && !d->gpu) || !cards || !xpdm_copy_op(op)) return ND2_UNSUPPORTED;
     if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &q, sizeof q) ||
         q.code != op || !valid_copy(&q, 0, XPDM_BYTES)) return ND2_INVALID;

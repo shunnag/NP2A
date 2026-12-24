@@ -3,8 +3,8 @@
 #include <winver.h>
 
 #ifdef RS_XPDM_GPU
-#define RS_VERSION "0.7.1.0"
-#define RS_NUMERIC 0,7,1,0
+#define RS_VERSION "0.7.2.0"
+#define RS_NUMERIC 0,7,2,0
 #define RS_NAME "NP2A-RS RS-GPU"
 #elif defined(RS_XPDM_PS)
 #define RS_VERSION "0.6.2.0"
