@@ -38,9 +38,32 @@ static bool fp_shared_base(const RSOp *store, const RSOp *load)
     return true;
 }
 
-static void fp_forward(FPStack *f, unsigned width, unsigned dst, unsigned i)
+// A DWORD fetched from inside an earlier FST m64 must see the
+// little-endian bits of the rounded double. For dissimilar address
+// expressions, Xb still holds the checked physical byte displacement.
+enum { FP_RUNTIME_OFFSET = 8 };
+static void fp_forward(FPStack *f, unsigned width, unsigned dst, unsigned i, unsigned offset)
 {
     Emit *e = f->e;
+    if (width == 4 && (f->width[i] & 15) == 8) {
+        if (f->w == 4) {
+            put(e, 0x1e22c000 | (i << 5) | 26); // FCVT D26,Si, exact as at commit
+            i = 26;
+        }
+        if (!offset) {
+            if (dst == 25) op2(e, 0x4ea01c00, dst, i, i);
+            else put(e, 0x1e260000 | (i << 5) | dst);
+            return;
+        }
+        put(e, 0x9e660000 | (i << 5) | r); // FMOV Xr,Di
+        if (offset == FP_RUNTIME_OFFSET) {
+            put(e, 0x531d7000 | (b << 5) | b); // LSL Wb,Wb,#3
+            op2(e, 0x9ac02400, r, r, b); // LSRV Xr,Xr,Xb
+        } else put(e, 0xd340fc00 | ((offset * 8) << 16) | (r << 5) | r);
+        if (dst == 25) put(e, 0x1e270000 | (r << 5) | dst);
+        else mov(e, dst, r);
+        return;
+    }
     if (width == 4 && f->w == 8 && !(f->width[i] & 16)) {
         // FST m32 holds a double until commit. Reproduce its exact
         // rounding for this read only. Commit still applies the store's
@@ -58,40 +81,48 @@ static void fp_forward(FPStack *f, unsigned width, unsigned dst, unsigned i)
 // Resolve the newest overlapping store before reading any bytes.
 // The page probe still checks read permission even on a forwarded hit.
 // Compare translated pointers for different expressions: two virtual
-// pages can be aliases. On a partial overlap or an unsupported format
-// retry in program order.
+// pages can be aliases. If the newest overlapping store does not
+// cover the entire load, retry in program order.
 static void fp_read(FPStack *f, unsigned width, unsigned dst)
 {
     Emit *e = f->e;
     unsigned edges[8], sources[8], n = 0;
     int known = -1;
+    unsigned offset = 0;
     for (unsigned k = f->stores; k > 0; --k) {
         unsigned i = k - 1, size = f->width[i] & 15;
-        bool forward = size == width && width <= f->w;
+        bool exact = size == width && width <= f->w;
+        bool part = size == 8 && width == 4;
         const RSOp *store = f->producer[i], *load = f->load;
         if (fp_shared_base(store, load)) {
             uint32_t delta = load->disp - store->disp;
             if ((delta & 4095u) >= size && (delta & 4095u) <= 4096 - width) continue;
-            if (!delta && forward) { known = (int)i; break; }
+            if ((!delta && exact) || (part && delta <= 4)) {
+                known = (int)i;
+                offset = delta;
+                break;
+            }
         }
         access_reg(e, false, 8, b, frame, X87_SLOT(fp_store) + 8*i);
-        op2(e, forward ? 0xeb000000 : 0xcb000000, b, ptr, b);
-        if (forward) {
+        op2(e, exact ? 0xeb000000 : 0xcb000000, b, ptr, b);
+        if (exact || part) {
+            // Unsigned distance in [0,4] covers every legal DWORD.
+            if (part) put(e, 0xf100001f | (5 << 10) | (b << 5));
             sources[n] = i;
-            edges[n++] = put(e, 0x54000000 | EQ);
+            edges[n++] = put(e, 0x54000000 | (part ? CC : EQ));
         }
         // ptr - old + readSize - 1 < oldSize + readSize - 1
         put(e, 0x91000000 | ((width - 1) << 10) | (b << 5) | b);
         put(e, 0xf100001f | ((size + width - 1) << 10) | (b << 5));
         fp_guard(f, put(e, 0x54000000 | CC));
     }
-    if (known >= 0) fp_forward(f, width, dst, (unsigned)known);
+    if (known >= 0) fp_forward(f, width, dst, (unsigned)known, offset);
     else if (dst == 25) vector_transfer(e, false, width, dst, ptr, 0);
     else access_reg(e, false, width, dst, ptr, 0);
     for (unsigned j = 0; j < n; ++j) {
         unsigned done = put(e, 0x14000000);
         bind(e, edges[j], e->n);
-        fp_forward(f, width, dst, sources[j]);
+        fp_forward(f, width, dst, sources[j], FP_RUNTIME_OFFSET);
         edges[j] = done;
     }
     for (unsigned j = 0; j < n; ++j) bind(e, edges[j], e->n);
