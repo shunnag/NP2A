@@ -567,7 +567,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     uint32_t high = 0;
     g->low = UINT32_MAX;
     g->path = blocks[0]->plan.path;
-    g->padding = g->stack = false;
+    g->padding = g->stack = g->fp_math = false;
     g->ram = g->fp_empty = 0;
     bool shadow = false;
     for (unsigned j = 0; j < n; ++j) {
@@ -584,6 +584,8 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         if (predicate) {
             node->flow.count = block->plan.count;
             node->flow.writes = 1u << RS_AX;
+            if (block->op->kind == RS_MOV) node->flow.writes |= 1u << block->op->dst;
+            g->fp_math |= block->plan.stack.arithmetic;
             node->flow.ram = block->plan.stack.access;
             g->fp_empty |= block->plan.stack.empty;
         } else chain_flow(block, &node->flow, g->path, level);
@@ -685,7 +687,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             g->offset[id] = offset;
             guards[id] = (SideExit){ .cycles = (int)cycles - node->reserve,
                                      .progress = i ? id - 1 : 0 };
-            if (block->plan.stack.run && i + 2 < node->flow.count) {
+            if (block->plan.stack.compare && i + 2 < node->flow.count) {
                 if (!i) graph_predicate(e, block, node->first, g->span, guards + id);
             } else graph_op(e, g, node, i, last, shadow, guards + id);
             cycles += g->op[id].cycles;

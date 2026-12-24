@@ -389,12 +389,15 @@ static void graph_predicate(Emit *e, const RSBlock *block, unsigned first,
     fp_windows(&f, block);
     e->relative = 0;
     fp_edge(e, true);
+    unsigned prefix = block->op->kind == RS_MOV ? block->op->dst + 1 : 0;
+    if (prefix) put(e, 0x9e670000 | (prefix << 5) | 6);
     imm(e, 9, 0);
     imm(e, 10, 0);
     unsigned end = p->last + 1;
     for (unsigned i = 0; i < end; ++i) {
         const RSOp *o = block->op + i;
-        if ((rs_memory(o) && !fp_address(&f, o, bytes, i)) || !fp_step(&f, o, i, end)) {
+        if ((rs_memory(o) && !fp_address(&f, o, bytes, i)) ||
+            !(o->kind == RS_MOV ? fp_move(&f, o) : fp_step(&f, o, i, end))) {
             e->failed = true;
             return;
         }
@@ -409,7 +412,7 @@ static void graph_predicate(Emit *e, const RSBlock *block, unsigned first,
     for (unsigned i = 0; i < 9; ++i) if (p->written & (1u << i))
         vector_transfer(e, true, 16, 16+i, frame, X87_SLOT(extended_fp) + 16*i);
     ext_predicate(e);
-    access_reg(e, true, 4, 9, frame, X87_SLOT(fp_last));
+    if (p->arithmetic) access_reg(e, true, 4, 9, frame, X87_SLOT(fp_last));
     access_reg(e, false, 4, b, frame, X87_SLOT(fp_status));
     op2(e, 0x2a000400, b, b, 10); // sticky PE from the cumulative inexact bit
     access_reg(e, true, 4, b, frame, X87_SLOT(fp_status));
@@ -428,6 +431,7 @@ static void graph_predicate(Emit *e, const RSBlock *block, unsigned first,
     unsigned ok = put(e, 0x14000000);
     for (unsigned i = 0; i < f.nfix; ++i) bind(e, f.fix[i], e->n);
     fp_edge(e, false);
+    if (prefix) put(e, 0x9e660000 | (6 << 5) | prefix);
     side->guard[side->guards++] = put(e, 0x14000000);
     bind(e, ok, e->n);
 }

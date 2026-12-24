@@ -552,7 +552,25 @@ static int x87_predicate_check(uint32_t linear, unsigned physical)
         unsigned start = kind & 4 ? 0 : 2;
         RSBlock b = {0};
         rs_decode_block(&b, bytes + start, sizeof bytes - start, RS_OP32 | RS_AS32);
+        b.tag = 0x408020;
         XCHECK(rs_x87_compile(&b) && b.plan.native == linked_predicate);
+        // The taken and sequential exits both leave this graph. Include
+        // an unrelated second node so each compiled path is exercised
+        // with a non-trivial graph span and the original live budget.
+        const uint8_t suffix[] = {0x49,0x75,0x43};
+        RSBlock tail = {.tag = 0x408040};
+        rs_decode_block(&tail, suffix, sizeof suffix, RS_OP32 | RS_AS32);
+        RSCode code;
+        RSRegion g = {0};
+        RSNative graph = NULL;
+        unsigned native = 0, exit = 0;
+        if (rs_host_can_compile()) {
+            const RSBlock *nodes[] = {&b, &tail};
+            XCHECK(rs_lower_chain(&tail, &code, RS_USER));
+            XCHECK(rs_lower_region(nodes, 2, &g, &code) && g.fp_empty == 128 && !g.fp_math);
+            graph = rs_host_publish(code.words, code.bytes);
+            XCHECK(graph);
+        }
         for (unsigned i = 0; i < 4096; ++i) {
             RSChain x = {.pc = 0x408020, .code = mem + physical + 64, .issue = &b,
                          .ram = (i & 31) == 2 ? NULL : cpu_rs_data_tlb()};
@@ -582,6 +600,36 @@ static int x87_predicate_check(uint32_t linear, unsigned physical)
             FPU_STAT = original;
             FPU_REGS = regs;
             softfloat_exceptionFlags = 0;
+            RSChain test = x;
+            if (graph && rs_x87_enter(&test, &g)) {
+                softfloat_exceptionFlags = softfloat_flag_inexact;
+                graph(&test);
+                if (test.last) {
+                    ++native;
+                    XCHECK(test.fp_dirty == 384);
+                    rs_x87_leave(&test, &g);
+                    XCHECK(softfloat_exceptionFlags == softfloat_flag_inexact);
+                    XCHECK(!memcmp(test.frame.r, expected.frame.r, sizeof test.frame.r));
+                    XCHECK(!memcmp(FPU_STAT.tag, after.tag, sizeof after.tag) && FPU_STAT.top == after.top);
+                    for (unsigned j = 0; j < 9; ++j)
+                        XCHECK(!memcmp(FPU_STAT.reg[j].b, after.reg[j].b, 10));
+                    XCHECK(!memcmp(&FPU_REGS, &final, sizeof final));
+                    const RSOp *last = b.op + b.plan.count - 1;
+                    RSFlags f = rs_exit_flags(&b, &expected.frame, (RSFlags){0}, b.plan.count - 1);
+                    bool branch = rs_take(last, f, expected.frame.r[RS_CX]);
+                    XCHECK(!!(test.last & RS_REGION_TAKEN) == branch);
+                    XCHECK(test.frame.budget == expected.frame.budget -
+                           (branch ? (int)rs_branch_cost(last) - last->cycles : 0));
+                } else {
+                    ++exit;
+                    XCHECK(!test.fp_dirty && test.frame.budget == x.frame.budget);
+                    XCHECK(!memcmp(test.frame.r, x.frame.r, sizeof test.frame.r));
+                    XCHECK(!memcmp(&FPU_REGS, &regs, sizeof regs));
+                }
+                FPU_STAT = original;
+                FPU_REGS = regs;
+                softfloat_exceptionFlags = 0;
+            }
             if (predicate_run(&x, &b)) ++hit;
             else {
                 XCHECK(!memcmp(&FPU_REGS, &regs, sizeof regs));
@@ -597,6 +645,7 @@ static int x87_predicate_check(uint32_t linear, unsigned physical)
             for (unsigned j = 0; j < 9; ++j) XCHECK(!memcmp(FPU_STAT.reg[j].b, after.reg[j].b, 10));
             XCHECK(!memcmp(&FPU_REGS, &final, sizeof final));
         }
+        XCHECK(!graph || (native && exit));
     }
     XCHECK(hit && retry);
     printf("RS x87 predicates: %u exact, %u split at guards\n", hit, retry);

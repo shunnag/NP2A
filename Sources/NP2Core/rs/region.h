@@ -47,7 +47,7 @@ typedef struct {
     uint32_t low, span;
     uint32_t base, disp; // invariant frame register, lowest slot displacement
     RSPath path;
-    bool padding, vectors, floating, stack;
+    bool padding, vectors, floating, stack, fp_math;
     uint8_t ram, count, fp_empty;
     // 1-based IDs. ID zero means no instruction or no flag change.
     uint16_t offset[RS_REGION_OPS + 1];
@@ -60,8 +60,8 @@ typedef struct {
 static inline bool rs_region_predicate(const RSBlock *b)
 {
     const RSX87Plan *p = &b->plan.stack;
-    if (!p->run || p->precision != 64 || p->required || !p->empty ||
-        !p->arithmetic || !p->compare || p->top != 7 || p->live != 128 ||
+    if (p->required || !p->empty || !p->compare || p->top != 7 || p->live != 128 ||
+        (p->arithmetic ? (!p->run || p->precision != 64) : (p->run || p->last > 2)) ||
         p->status_tail != 3 || p->last + 4u != b->plan.count ||
         b->plan.path != RS_USER || b->mode != (RS_OP32 | RS_AS32)) return false;
     const RSOp *o = b->op + p->last;
@@ -69,7 +69,10 @@ static inline bool rs_region_predicate(const RSBlock *b)
         o->src != RS_MEM || (o->imm & 0x38) != 0x18 ||
         o[1].kind != RS_X87 || o[1].dst != RS_AX ||
         o[2].kind != RS_TEST || o[3].kind != RS_JCC) return false;
-    for (unsigned i = 0; i <= p->last; ++i)
+    unsigned prefix = b->op->kind == RS_MOV;
+    if (prefix && (b->op->dst >= 8 || p->arithmetic)) return false;
+    if (!p->arithmetic && p->last != prefix + 1) return false;
+    for (unsigned i = prefix; i <= p->last; ++i)
         if (b->op[i].kind != RS_X87 || rs_stores(b->op + i)) return false;
     return true;
 }

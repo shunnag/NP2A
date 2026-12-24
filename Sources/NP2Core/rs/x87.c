@@ -543,13 +543,15 @@ static bool stack_run(RSChain *x, const RSBlock *b)
 // exit, including an exit from a later failed transaction.
 bool rs_x87_enter(RSChain *x, const RSRegion *g)
 {
-    if (!x->ram || stack_precision() != 64 || !ready(g->op + 1) ||
+    if (!x->ram || (FPU_CTRLWORD & 0x3f) != 0x3f || (g->fp_math && stack_precision() != 64) ||
+        !ready(g->op + 1) ||
         !CPU_STAT_PM || !CPU_STAT_PAGING || CPU_STAT_CPL != 3 || CPU_STAT_VM86 ||
         CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP || FPU_STAT.tag[8] > TAG_Zero) return false;
     for (unsigned mask = g->fp_empty; mask; mask &= mask - 1)
         if (FPU_STAT.tag[(FPU_STAT_TOP + __builtin_ctz(mask)) & 7] != TAG_Empty) return false;
     _Static_assert(FP_C0_FLAG == 256 && FP_C3_FLAG == 16384 && FP_PE_FLAG == 32, "predicate ABI");
     x->fp_dirty = 0;
+    x->fp_last = UINT32_MAX; // No arithmetic retired yet.
     x->fp_status = (FPU_STATUSWORD & ~(FP_C0_FLAG | FP_C1_FLAG | FP_C2_FLAG | FP_C3_FLAG | FP_TOP_FLAG)) |
                    (FPU_STAT_TOP << FP_TOP_SHIFT);
     return true;
@@ -563,7 +565,8 @@ void rs_x87_leave(RSChain *x, const RSRegion *g)
     }
     FPU_STAT.mmxenable = 0;
     FPU_STATUSWORD = (uint16_t)x->fp_sw;
-    softfloat_exceptionFlags = x->fp_last & 16 ? softfloat_flag_inexact : 0;
+    if (x->fp_last != UINT32_MAX)
+        softfloat_exceptionFlags = x->fp_last & 16 ? softfloat_flag_inexact : 0;
     const RSOp *last = g->op + x->fp_id;
     record(last, g->low + g->offset[x->fp_id]);
     FPU_DATAPTR_SEG = CPU_REGS_SREG(last->seg);
@@ -700,8 +703,11 @@ static bool compile_predicate(RSBlock *b)
         }
         clocks += op->cycles;
     }
-    b->plan.stack.access = access;
-    b->plan.stack.clocks = clocks;
+    // A load and compare require no rounding. The graph can handle
+    // either operand width regardless of the active precision control.
+    b->plan.stack = (RSX87Plan){.access = access, .clocks = clocks, .empty = 128,
+                                .live = 128, .top = 7, .compare = true, .written = 384,
+                                .last = prefix + 1, .status_tail = 3};
     b->plan.native = linked_predicate;
     return true;
 }
