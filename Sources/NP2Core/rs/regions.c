@@ -6,6 +6,7 @@
 #include "region.h"
 #include "runtime.h"
 #include "parallel.h"
+#include "simd.h"
 #include "rs_mp.h"
 
 enum { SLOTS = 256, MIN_VISITS = 16 };
@@ -136,14 +137,19 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
         return NULL;
     }
     if (g->padding && !rs_padding_safe(g->low - CS_BASE, g->span)) return NULL;
+    if (g->vectors && !rs_chain_xmm(x, g->floating)) return NULL;
     x->overflow = flags->ov;
     e->run(x);
     if (!x->last) return NULL;
+    if (g->vectors) {
+        x->vectors += !!x->vector_visit;
+        x->arithmetic += !!x->math_visit;
+    }
     // A slice can begin in a rarely taken arm. Prefer a translation
     // rooted at the counted loop header so the next job can enter it
     // within one lap. This pointer is only a hint. The scheduler must
     // still validate the complete candidate against the active CPU.
-    if (rs_mp_count > 1 && g->path >= RS_FLAT && x->visits >= 16) {
+    if (!g->vectors && rs_mp_count > 1 && g->path >= RS_FLAT && x->visits >= 16) {
         const RSBlock *next = b;
         if (g->repeat.period && b->tag != g->header) {
             const RSBlock *h = rs_slot(g->header);

@@ -17,6 +17,7 @@ typedef struct {
     uint32_t target, fallthrough;
     int reserve;
     RSLocalSlots local;
+    unsigned vector_first, math_first; // 1-based, after all guards for this instruction
     unsigned prefix; // base cycles up to the last op, without variable shift counts
 } Node;
 
@@ -33,7 +34,9 @@ static bool region_stack(const RSOp *o)
 bool rs_region_node(const RSBlock *b)
 {
     bool flat = b->plan.path >= RS_FLAT;
-    if (b->plan.bank || (b->mode & ~RS_386) != (flat ? RS_OP32 | RS_AS32 : 0) ||
+    if (b->plan.bank && (b->plan.bank != 16 || !b->plan.xmm || b->plan.path != RS_USER ||
+                         (b->mode & RS_386))) return false;
+    if ((b->mode & ~RS_386) != (flat ? RS_OP32 | RS_AS32 : 0) ||
         b->plan.path < RS_REAL || b->plan.path > RS_SUPER_WP ||
         !b->plan.count || b->count > RS_MAX_OPS || b->plan.count > b->count || !b->plan.size ||
         b->tag > UINT32_MAX - b->plan.size) return false;
@@ -55,6 +58,8 @@ bool rs_region_node(const RSBlock *b)
                 (o->kind == RS_PUSH && o->extra) ||
                 (o->kind == RS_POP && (o->extra || o->dst == RS_SP)) ||
                 (o->kind >= RS_CALL && i + 1 != b->plan.count)) return false;
+        } else if (o->kind == RS_PACK || o->kind == RS_XMM_DIRECT) {
+            if (!b->plan.bank) return false;
         } else if (o->kind > RS_NOP && !(o->kind >= RS_SHL && o->kind <= RS_SAR)) {
             return false;
         }
@@ -80,7 +85,9 @@ static void graph_saved(Emit *e, bool save)
 static bool fixed_address(const RSOp *o)
 {
     int32_t disp = (int32_t)o->disp;
-    return rs_memory(o) && (o->mode & RS_AS32) && o->index == RS_NONE &&
+    // Scalar slots guarantee at most four bytes and do not enforce
+    // SSE alignment. Keep all vector accesses on the full page probe.
+    return o->kind != RS_PACK && rs_memory(o) && (o->mode & RS_AS32) && o->index == RS_NONE &&
            o->base < 8 && disp >= -4095 && disp <= 4095;
 }
 
@@ -176,6 +183,10 @@ static unsigned graph_memory(Emit *e, const RSRegion *g, const RSOp *o, SideExit
     }
     if (rs_paged_path(e->path)) {
         address(e, o);
+        if (o->kind == RS_PACK && rs_xmm_aligned(o)) {
+            put(e, 0x72000c1f | (a << 5)); // TST Wa,#15
+            guard_branch(e, stop, NE);
+        }
         unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
         page_pointer(e, g->span, stop, o->seg, w, rs_stores(o), false);
         return ptr;
@@ -461,6 +472,15 @@ static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
         e->relative = local_base;
         e->displacement = delta;
     } else if (rs_memory(o)) location = graph_memory(e, g, o, stop);
+    if (o->kind == RS_PACK || o->kind == RS_XMM_DIRECT) {
+        if (o->kind == RS_PACK) vector_op(e, o, ptr);
+        else vector_gpr(e, o);
+        // The final PC alone cannot distinguish a skipped arm from a
+        // retired prefix. Visits is nonzero at every successful issue.
+        if (id == node->vector_first) access_reg(e, true, 4, visits, frame, GRAPH_SLOT(vector_visit));
+        if (id == node->math_first) access_reg(e, true, 4, visits, frame, GRAPH_SLOT(math_visit));
+        return;
+    }
     bool save = f->save[i];
     bool outgoing = save && node->writer == i + 1;
     bool signed_test = outgoing && rs_host_condition(branch);
@@ -518,6 +538,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     out->bytes = 0;
     if (!n || n > RS_REGION_NODES) return false;
     Node nodes[RS_REGION_NODES] = {0};
+    RSPlan bank = {0};
     unsigned ops = 0, writes = 0;
     uint32_t high = 0;
     g->low = UINT32_MAX;
@@ -530,8 +551,19 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         Node *node = nodes + j;
         if (!rs_region_node(block) || block->plan.path != g->path ||
             ops + block->plan.count > RS_REGION_OPS) return false;
-        chain_flow(block, &node->flow, g->path, RS_CHAIN_SCALAR);
-        if (node->flow.count != block->plan.count) return false;
+        RSChainLevel level = block->plan.floating ? RS_CHAIN_AFP :
+                             block->plan.bank ? RS_CHAIN_XMM : RS_CHAIN_SCALAR;
+        chain_flow(block, &node->flow, g->path, level);
+        const RSPlan *v = &node->flow.simd;
+        if (node->flow.count != block->plan.count || v->bank != block->plan.bank ||
+            v->floating != block->plan.floating) return false;
+        // Every output also belongs to the input set. A branch or
+        // a failed guard can skip any number of the predicted writes.
+        bank.bank |= v->bank;
+        bank.vector_inputs |= v->vector_inputs;
+        bank.vector_outputs |= v->vector_outputs;
+        bank.saturates |= v->saturates;
+        bank.floating |= v->floating;
         writes |= node->flow.writes;
         g->ram |= node->flow.ram;
         if (block->tag < g->low) g->low = block->tag;
@@ -540,6 +572,10 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
         for (unsigned i = 0; i < node->flow.count; ++i) {
             const RSOp *o = block->op + i;
             g->op[++ops] = *o;
+            if (!node->vector_first && (o->kind == RS_PACK || o->kind == RS_XMM_DIRECT))
+                node->vector_first = ops;
+            if (!node->math_first && o->kind == RS_PACK && rs_fp_arithmetic(o->cc))
+                node->math_first = ops;
             if (rs_sets(o)) node->writer = i + 1;
             if (node->flow.save[i] && rs_is_shift(o->kind) && o->imm != 1 &&
                 !(o->mode & RS_386)) shadow = true;
@@ -564,7 +600,14 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     Emit storage = { .words = out->words, .path = g->path, .indexed = !paged, .data_base = ram };
     Emit *e = &storage;
     SideExit guards[RS_REGION_OPS + 1];
+    g->vectors = bank.bank != 0;
+    g->floating = bank.floating;
     graph_saved(e, true);
+    if (g->vectors) {
+        access_reg(e, true, 4, zr, frame, GRAPH_SLOT(vector_visit));
+        access_reg(e, true, 4, zr, frame, GRAPH_SLOT(math_visit));
+        vector_bank(e, &bank, false);
+    }
     for (unsigned i = 0; i < 8; i += 2) pair(e, false, 4*i, i+1, i+2);
     pair(e, false, SLOT(budget), budget, carry);
     access_reg(e, false, 4, zero, frame, SLOT(zero_value));
@@ -651,6 +694,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     access_reg(e, true, 4, iterations, frame, GRAPH_SLOT(writer));
     access_reg(e, true, 4, visits, frame, GRAPH_SLOT(visits));
     if (shadow) access_reg(e, true, 4, overflow, frame, GRAPH_SLOT(overflow));
+    if (g->vectors) vector_bank(e, &bank, true);
     graph_saved(e, false);
     put(e, 0xd65f03c0);
     for (unsigned j = 0; j < n; ++j) {

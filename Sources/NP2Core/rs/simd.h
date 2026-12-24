@@ -5,6 +5,8 @@
 #define NP2A_RS_SIMD_H
 #include "machine.h"
 #include "packed.h"
+#include "chain.h"
+#include "runtime.h"
 
 static inline bool rs_extensions(unsigned set)
 {
@@ -78,5 +80,19 @@ static inline void rs_simd_save(const RSVector *bank, unsigned w)
         rs_mmx_tags();
         for (unsigned i = 0; i < 8; i++) memcpy(FPU_STAT.reg[i].b, bank[i].lane, 8);
     }
+}
+/* Serial fragments and regions share one bank until the CPU commits.
+ * A declined graph can still retry its scalar head. Never eagerly mark
+ * a floating operation as retired on that path. */
+static inline bool rs_chain_xmm(RSChain *x, bool floating)
+{
+    if ((!x->vectors && (!rs_xmm_context() || !rs_simd_ready(16))) ||
+        (floating && (!rs_runtime.afp || (SSE_MXCSR & RSF_MASKS) != RSF_MASKS))) return false;
+    if (!x->vectors) rs_simd_load(x->frame.vectors, 16);
+    if (floating && !x->arithmetic) {
+        x->frame.guest_fpcr = rs_fp_jit_control(SSE_MXCSR, false);
+        x->frame.guest_fpsr = 0;
+    }
+    return true;
 }
 #endif

@@ -711,7 +711,7 @@ static void chain_vectors(void)
         assert(!rs_lower_chain_target(&b, &native, RS_USER, RS_CHAIN_AFP));
         b.mode &= ~RS_386;
         assert(rs_lower_chain_target(&b, &native, RS_USER, RS_CHAIN_XMM));
-        assert(b.plan.count == 8 && b.plan.bank == 16 && !rs_region_node(&b));
+        assert(b.plan.count == 8 && b.plan.bank == 16 && rs_region_node(&b));
         RSNative fn = rs_host_publish(native.words, native.bytes);
         assert(fn);
         for (unsigned j = 0; j < 8192; ++j) {
@@ -830,6 +830,97 @@ static void chain_fp_exit(void)
         assert(!memcmp(&x.frame.vectors[5], i == 2 ? (const void *)result : zeroes, 16));
         assert(!memcmp(page+35, i == 2 ? (const void *)result : zeroes, 16));
     }
+}
+
+// One scalar entry, one vector loop. A rejected memory access can
+// leave the guest before the first XMM instruction, between a vector
+// transfer and a divide, or between the divide and the store.
+static void region_vectors(void)
+{
+    static const uint8_t bytes[] = {
+        0x85,0xdb,            // TEST EBX,EBX
+        0x75,0x28,            // JNZ outside
+        0x0f,0x28,0x16,       // MOVAPS XMM2,[ESI]
+        0x0f,0x50,0xd2,       // MOVMSKPS EDX,XMM2
+        0x0f,0x5e,0x55,0,     // DIVPS XMM2,[EBP]
+        0x0f,0x11,0x17,       // MOVUPS [EDI],XMM2
+        0x66,0x0f,0x6e,0xda,  // MOVD XMM3,EDX
+        0x49,                 // DEC ECX
+        0x75,0xec             // JNZ MOVAPS
+    };
+    RSBlock head = {.tag = 0x3100}, body = {.tag = 0x3104};
+    const RSBlock *nodes[] = {&head, &body};
+    RSRegion graph = {0};
+    RSCode native;
+    rs_decode_block(&head, bytes, 4, RS_OP32 | RS_AS32);
+    rs_decode_block(&body, bytes + 4, sizeof(bytes) - 4, RS_OP32 | RS_AS32);
+    assert(rs_lower_chain(&head, &native, RS_USER));
+    assert(rs_lower_chain_target(&body, &native, RS_USER, RS_CHAIN_AFP));
+    assert(head.plan.count == 2 && body.plan.count == 7);
+    assert(rs_lower_region(nodes, 2, &graph, &native));
+    assert(graph.vectors && graph.floating && graph.span == sizeof(bytes) && graph.base == RS_NONE);
+    RSNative fn = rs_host_publish(native.words, native.bytes);
+    assert(fn);
+    TestTLB map[RS_TLB_COUNT] = {0};
+    _Alignas(16) uint8_t page[4096] = {0};
+    const uint32_t in[4] = {0x3f800000, 0xbf800000, 0x40000000, 0x40400000};
+    const uint32_t by[4] = {0, 0, 0x40000000, 0x3f000000};
+    const uint32_t result[4] = {0x7f800000, 0xff800000, 0x3f800000, 0x40c00000};
+    const uint32_t mask[4] = {2,0,0,0}, old[4] = {9,8,7,6};
+    memcpy(page, in, 16);
+    memcpy(page+16, by, 16);
+    for (unsigned i = 0; i < 2048; ++i) {
+        unsigned trial = i % 16, loops = 1 + i % 73;
+        RSChain x = {.pc = head.tag, .ram = map, .code = bytes,
+                     .vector_visit = 123, .math_visit = 123};
+        RSFrame *s = &x.frame;
+        s->r[RS_CX] = loops;
+        s->r[RS_DX] = 99;
+        s->r[RS_SI] = 0x4000;
+        s->r[RS_BP] = 0x4010;
+        s->r[RS_DI] = 0x4023;
+        s->guest_fpsr = 16;
+        s->budget = 100000;
+        memcpy(&s->vectors[2], old, 16);
+        memcpy(&s->vectors[3], old, 16);
+        memcpy(page+35, old, 16);
+        map[4] = (TestTLB){0x4001, 0, page, 0x31f};
+        unsigned last = 9;
+        switch (trial) {
+        case 0: s->budget = head.plan.minimum - 1; last = 0; break;
+        case 1: s->r[RS_BX] = 1; last = RS_REGION_TAKEN | 2; break;
+        case 2: s->budget = head.plan.minimum; last = 2; break;
+        case 3: s->r[RS_SI]++; last = 2; break;
+        case 4: s->r[RS_SI] = 0x4ff1; last = 2; break;
+        case 5: map[4].flags &= ~2u; last = 2; break;
+        case 6: map[4].tag ^= 0x1000; last = 2; break;
+        case 7: s->r[RS_BP]++; last = 4; break;
+        case 8: s->r[RS_BP] = 0x5000; last = 4; break;
+        case 9: s->r[RS_DI] = 0x4ff1; last = 5; break;
+        case 10: map[4].flags &= ~16u; last = 5; break;
+        case 11: x.code = page + 35 + 15; last = 5; break;
+        case 12: x.code = page + 35 - sizeof(bytes) + 1; last = 5; break;
+        case 13: x.code = page + 35 + 16; break;
+        case 14: x.code = page + 35 - sizeof(bytes); break;
+        }
+        page_tag(map+4);
+        uint64_t f0, f1, s0, s1;
+        __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f0), "=r"(s0));
+        fn(&x);
+        __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(f1), "=r"(s1));
+        assert(f0 == f1 && s0 == s1);
+        unsigned end = last & 255;
+        assert(x.last == last && x.writer == (end == 9 ? 8 : !!end));
+        assert(!!x.vector_visit == (end >= 4) && !!x.math_visit == (end >= 5));
+        assert(s->r[RS_DX] == (end >= 4 ? 2 : 99));
+        assert(s->r[RS_CX] == (end == 9 ? 0 : loops));
+        assert(!memcmp(&s->vectors[2], end >= 5 ? result : end >= 4 ? in : old, 16));
+        assert(!memcmp(&s->vectors[3], end == 9 ? mask : old, 16));
+        assert(!memcmp(page+35, end == 9 ? result : old, 16));
+        assert(rs_fp_status(s->guest_fpsr) == (RSF_PE | (end >= 5 ? RSF_ZE : 0)));
+        if (end == 9) assert(x.visits == loops + 1 && x.math_visit == x.visits);
+    }
+    puts("region: 2048 gated XMM loops, precise AFP status, partial stores and host FP state OK");
 }
 
 static void register_frames(void)
@@ -1771,6 +1862,7 @@ int main(int argc, char **argv)
     permissions();
     chain_vectors();
     chain_fp_exit();
+    region_vectors();
     control_transfers();
     virtual_dos();
     register_calls();

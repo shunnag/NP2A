@@ -152,7 +152,8 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
     const RSOp *o = NULL;
     uint32_t prev = pc, flags = CPU_EFLAG & ~(O_FLAG | 255u);
     uint32_t push_mask = flat ? ALL_EFLAG & ~(RF_FLAG | VM_FLAG) : ALL_FLAG;
-    unsigned segments = 0, runs = 0, vectors = 0, arithmetic = 0;
+    unsigned segments = 0, runs = 0;
+    x.vectors = x.arithmetic = 0;
     x.recorded = 0;
     RSBlock *request = NULL;
     for (;;) {
@@ -169,20 +170,9 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
             } else if (b->plan.visits < RS_HOT) b->plan.visits++;
             else if (b->plan.visits == RS_HOT && !request) request = b;
         }
-        if (b->plan.bank) {
-            // Each fragment can leave before any memory access. All
-            // guards unwind to the same epilogue, so the guest XMM
-            // state only needs to be copied at chain entry and exit.
-            if ((!vectors && (!rs_xmm_context() || !rs_simd_ready(16))) ||
-                (b->plan.floating && (!rs_runtime.afp || (SSE_MXCSR & RSF_MASKS) != RSF_MASKS))) {
-                if (!runs) return false;
-                break;
-            }
-            if (!vectors) rs_simd_load(s->vectors, 16);
-            if (b->plan.floating && !arithmetic) {
-                s->guest_fpcr = rs_fp_jit_control(SSE_MXCSR, false);
-                s->guest_fpsr = 0;
-            }
+        if (b->plan.bank && !rs_chain_xmm(&x, b->plan.floating)) {
+            if (!runs) return false;
+            break;
         }
         x.pc = pc;
         x.code = code;
@@ -207,8 +197,8 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
                     math |= op->kind == RS_PACK && rs_fp_arithmetic(op->cc);
                 }
             }
-            vectors += touched;
-            arithmetic += math;
+            x.vectors += touched;
+            x.arithmetic += math;
         }
         segments |= stop.segments;
         if (stop.prev) x.recorded = 1;
@@ -294,13 +284,13 @@ follow:
         if (!rs_same(b, code) || (b->padding && !rs_padding_safe(pc, b->size))) break;
     }
 
-    if (vectors) {
+    if (x.vectors) {
         rs_simd_save(s->vectors, 16);
-        rs_runtime.simd_runs += vectors;
-        if (arithmetic) {
+        rs_runtime.simd_runs += x.vectors;
+        if (x.arithmetic) {
             SSE_MXCSR |= rs_fp_status(s->guest_fpsr);
-            rs_runtime.afp_runs += arithmetic;
-            rs_runtime.afp_jit += arithmetic;
+            rs_runtime.afp_runs += x.arithmetic;
+            rs_runtime.afp_jit += x.arithmetic;
         }
     }
     memcpy(CPU_STATSAVE.cpu_regs.reg, s->r, sizeof(s->r));

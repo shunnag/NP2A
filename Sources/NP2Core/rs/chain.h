@@ -70,6 +70,8 @@ typedef struct {
     const uint8_t *extended;
     uint32_t local_address, local_value; // CPU-local read-only ID, valid for this chain only
     uint32_t last, writer, visits, overflow; // multiple-block outcome (region.h)
+    uint32_t vectors, arithmetic; // chain-wide counts of fragments using the live XMM state
+    uint32_t vector_visit, math_visit; // nonzero if reached in this graph invocation
     unsigned blocked; // data accesses forbidden at this chain entry
 } RSChain;
 
@@ -90,8 +92,8 @@ static inline RSProgress rs_unpack(uint32_t tag)
                         tag >> 17 & 63, tag >> 23 & 3, (tag >> 25 & 1) != 0, (tag >> 26 & 1) != 0};
 }
 RSPath rs_path(void);
-// The scalar region compiler has no vector bank. A user-mode chain
-// may additionally use bitwise XMM instructions and, with AFP, math.
+// Only user-mode chains and their serial regions may use the XMM bank.
+// Arithmetic also requires masked exceptions and an AFP-capable host.
 typedef enum { RS_CHAIN_SCALAR, RS_CHAIN_XMM, RS_CHAIN_AFP } RSChainLevel;
 bool rs_lower_chain_target(RSBlock *, RSCode *, RSPath, RSChainLevel);
 static inline bool rs_lower_chain(RSBlock *b, RSCode *out, RSPath path)
