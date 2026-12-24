@@ -137,9 +137,9 @@ dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margi
 <section id="math" hidden>
 <div class="flex"><h2>1 CPUで同じ処理を実行</h2>
 <select id="profile" aria-label="CPU設定と比較元">
-<option value="arithmetic">RS (IA-32) ／ 丸め・桁合わせの変更</option>
+<option value="arithmetic">RS-CPU (IA-32) ／ 丸め・桁合わせの変更</option>
 <option value="shared">NP2kai ／ 共通の演算コードだけを変更</option>
-<option value="modern">RS (IA-32) ／ 旧RSと比較</option>
+<option value="modern">RS-CPU (IA-32) ／ 旧RSと比較</option>
 <option value="common">Intel Core i Gen 1 ／ 旧RSと比較</option>
 <option value="legacy">Intel Core i Gen 1 ／ 従来のNP2Aと比較</option>
 <option value="register">レジスタの変更だけを比較</option>
@@ -156,7 +156,7 @@ dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margi
 </section>
 <section id="round" hidden>
 <div class="flex"><h2>3精度と4つの丸め方向</h2><select id="roundref" aria-label="丸め方向の比較元">
-<option value="roundarithmetic">RS (IA-32) ／ 丸め・桁合わせの変更</option>
+<option value="roundarithmetic">RS-CPU (IA-32) ／ 丸め・桁合わせの変更</option>
 <option value="roundshared">NP2kai ／ 共通の演算コードだけを変更</option>
 <option value="roundrepeatshared">NP2kai ／ 共通の演算コードを再測定（20回）</option>
 <option value="roundall">旧RSと比較</option><option value="roundreg">レジスタの変更だけを比較</option>
@@ -172,7 +172,7 @@ dialog img{display:block;max-width:100%;max-height:81vh;object-fit:contain;margi
 <h2>再現条件</h2>
 <div class="notes"><h3>測定環境</h3>
 <ul><li>Apple M4 Max、macOS 27.4、Xcode 27.3、Releaseビルド</li>
-<li>PC-9821、内蔵BIOS、RS (IA-32)、音声44,100 Hz。共通CPU設定を選んだ場合はIntel Core i Gen 1を使用</li>
+<li>PC-9821、内蔵BIOS、RS-CPU (IA-32)、音声44,100 Hz。共通CPU設定を選んだ場合はIntel Core i Gen 1を使用</li>
 <li>Windows 2000は倍率16、拡張メモリ64 MiB、16ビットI/Oを使用。各更新段階で同じディスクを起動ごとに複製し、1 CPUでも2 CPUでもAPICとマルチプロセッサ用HALを使用</li>
 <li>専用の演算試験は倍率8。起動480フレームを除き1,200フレームを比較。実行順を入れ替え、Macで計った時間の中央値を使用</li></ul>
 </div>

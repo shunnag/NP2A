@@ -1131,7 +1131,7 @@ NP2A_API np2a_result np2a_rs_select(np2a_rs_backend mode);
 NP2A_API np2a_result np2a_rs_get_status(np2a_rs_status *out);
 
 /** Request 1, 2, 4 or 8 processors at next reset. Multiple processors
- * require the RS (IA-32) preset and simulated BIOS. Check processors
+ * require the RS-CPU (IA-32) preset and simulated BIOS. Check processors
  * after reset and online_mask after the guest has started the APs.
  * Processor zero, the bootstrap processor, is always online. */
 NP2A_API np2a_result np2a_rs_processors(uint32_t count);

@@ -72,7 +72,7 @@ Scripts/test-rs-lab --build-only --write-disk out/CPU-Lab.hdm
 open out/NP2A-RS.app
 ```
 
-1. In **Settings → Machine**, choose **PC-9821**, **RS (IA-32)**, **2 CPUs** and **Automatic (Arm64 JIT)**. Use the built-in BIOS with a PC-9801VX or VM compatibility model.
+1. In **Settings → Machine**, choose **PC-9821**, **RS-CPU (IA-32)**, **2 CPUs** and **Automatic (Arm64 JIT)**. Use the built-in BIOS with a PC-9801VX or VM compatibility model.
 2. Drop `CPU-Lab.hdm` on FDD1 and reset with **⌥⌘R**. Check the per-CPU results and the shared ticket count. Use a fresh filename to rebuild the disk.
 3. Try four or eight processors. **Started CPUs** counts the CPUs your guest has brought online. A single-threaded DOS guest normally starts just one.
 

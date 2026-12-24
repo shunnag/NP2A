@@ -80,7 +80,7 @@ enum SelfTest {
                             directory) as Machine > Save State does, then check
                             that the sound goes on after it
           --core TYPE       the machine type to run: pc9821 (default) or pc9801
-          --rs-cpus N       start the RS (IA-32) guest profile with 1, 2, 4 or 8 CPUs
+          --rs-cpus N       start the RS-CPU (IA-32) guest profile with 1, 2, 4 or 8 CPUs
           --rs-apic         keep the APIC board with --rs-cpus 1
           --rs-windows2000  apply the two-CPU setup from Machine settings with primary IDE
           --cpu-multiplier N, --memory-mb N
@@ -548,7 +548,7 @@ enum SelfTest {
                     ] as [String: Any]
                 } else {
                     let catalog = editor.catalog
-                    guard let index = catalog.cpuPresets.firstIndex(of: "RS (IA-32)"),
+                    guard let index = catalog.cpuPresets.firstIndex(of: "RS-CPU (IA-32)"),
                           let preset = catalog.cpuPresetSettings(index) else { throw EmulatorError.invalidState }
                     for (key, value) in preset { editor.settings[value: key] = value }
                     editor.settings[number: "rs_cpus"] = count

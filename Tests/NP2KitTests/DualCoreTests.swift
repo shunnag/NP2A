@@ -43,7 +43,7 @@ extension BootTests {
                 #expect(CoreKind(api: kind.api) == kind)
                 #expect(!api.is_initialized())
                 // One build: the same optional features and NP2kai version.
-                #expect(EmulatorCore.hasFeature(.rs, kind: kind) == EmulatorCore.cpuPresets(kind: kind).contains("RS (IA-32)"))
+                #expect(EmulatorCore.hasFeature(.rs, kind: kind) == EmulatorCore.cpuPresets(kind: kind).contains("RS-CPU (IA-32)"))
                 for feature in CoreFeature.allCases where feature != .rs {
                     #expect(EmulatorCore.hasFeature(feature, kind: kind) == EmulatorCore.hasFeature(feature, kind: .pc9821))
                 }

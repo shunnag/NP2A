@@ -399,7 +399,7 @@ def playback(args, binary, path):
         resolution = check_frames(result, r.get("screenshots", []), args.frames, period, args.expect_size)
     if args.defaults:
         defaults = r["settingsDefaults"]
-        require("rsWindows2000" not in r and defaults["cpuType"] == "RS (IA-32)" and
+        require("rsWindows2000" not in r and defaults["cpuType"] == "RS-CPU (IA-32)" and
                 len(defaults["panes"]) == 8 and set(defaults["panes"].values()) == {"at defaults"},
                 "Expected a fresh launch with no preset or saved configuration")
         print("First launch: all 8 panes at defaults, no INI or CPU override")

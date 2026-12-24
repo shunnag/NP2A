@@ -210,7 +210,7 @@ int main(int argc, char **argv)
     api->set_save_on_terminate(false);
     CHECK(api->rs_processors(2) == NP2A_OK);
     size_t preset = 0;
-    while (preset < api->cpu_preset_count() && strcmp(api->cpu_preset_name(preset), "RS (IA-32)")) preset++;
+    while (preset < api->cpu_preset_count() && strcmp(api->cpu_preset_name(preset), "RS-CPU (IA-32)")) preset++;
     CHECK(preset < api->cpu_preset_count() && api->cpu_preset_apply(preset) == NP2A_OK);
     CHECK(api->hdd_set(NP2A_HDD_IDE0, argv[3]) == NP2A_OK);
     api->reset();

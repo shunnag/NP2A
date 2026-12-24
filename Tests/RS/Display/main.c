@@ -38,7 +38,7 @@ int main(int argc, char **argv)
     if (processors) {
         REQUIRE(api->rs_processors(processors) == NP2A_OK);
         size_t i = 0;
-        while (i < api->cpu_preset_count() && strcmp(api->cpu_preset_name(i), "RS (IA-32)")) i++;
+        while (i < api->cpu_preset_count() && strcmp(api->cpu_preset_name(i), "RS-CPU (IA-32)")) i++;
         REQUIRE(i < api->cpu_preset_count() && api->cpu_preset_apply(i) == NP2A_OK);
         api->reset();
     }

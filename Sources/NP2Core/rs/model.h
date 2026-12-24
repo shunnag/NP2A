@@ -11,7 +11,7 @@ enum {
     RS_BMI1 = 1 << 3, RS_BMI2 = 1 << 8, RS_ADX = 1 << 19,
     RS_MOVBE = 1 << 22, RS_LZCNT = 1 << 5, RS_RDTSCP = 1 << 27
 };
-#define RS_PRESET_NAME "RS (IA-32)"
-#define RS_BRAND "NP2A-RS PC-9821 CPU (IA-32)"
+#define RS_PRESET_NAME "RS-CPU (IA-32)"
+#define RS_BRAND "NP2A-RS PC-9821 RS-CPU (IA-32)"
 
 #endif

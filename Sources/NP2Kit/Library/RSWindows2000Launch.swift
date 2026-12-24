@@ -293,7 +293,7 @@ public struct RSWindows2000Launch: Sendable {
     }
 
     public var summary: String {
-        "PC-9821 RS CPUs=2 APIC=on RAM=\(settings.memoryMB)MB multiplier=\(settings.multiplier) IDE0=\(format.rawValue.uppercased()) PCI=\(pci ? "on" : "off") " +
+        "PC-9821 RS-CPU CPUs=2 APIC=on RAM=\(settings.memoryMB)MB multiplier=\(settings.multiplier) IDE0=\(format.rawValue.uppercased()) PCI=\(pci ? "on" : "off") " +
         "display=\(display.rawValue) audio=\(audio.rawValue) seamless=\(seamless ? "on" : "off") " +
         "rsmouse=\(mouseWheel ? "on" : "off") " +
         "fast-start=\(fastStart ? "on" : "off") audio-buffer-ms=\(audioBuffer.rawValue) voodoo2=\(settings[number: "rs_v2"])"

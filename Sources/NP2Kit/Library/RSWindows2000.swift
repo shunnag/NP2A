@@ -89,7 +89,7 @@ public struct RSWindows2000: Sendable {
         guard current.kind == .pc9821 else { return nil }
         let catalog = CoreCatalog(.pc9821)
         guard catalog.hasFeature(.rs), catalog.has("rs_cpus"), catalog.has("rs_apic"),
-              let index = catalog.cpuPresets.firstIndex(of: "RS (IA-32)"),
+              let index = catalog.cpuPresets.firstIndex(of: "RS-CPU (IA-32)"),
               let preset = catalog.cpuPresetSettings(index) else { return nil }
         original = current
         var next = MachineSettings(values: current.values.merging(preset) { _, new in new }, kind: .pc9821)

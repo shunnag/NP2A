@@ -240,7 +240,7 @@ def main():
             legacy = B["build"](tmp / "legacy", False, False, rs=False)
             compare(tmp / "common", "Intel Core i Gen 1", {"NP2A": legacy, **engines}, options)
         if args.profile != "common":
-            compare(tmp / "modern", "RS (IA-32)", engines, options)
+            compare(tmp / "modern", "RS-CPU (IA-32)", engines, options)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ CPUと機械の境界は意図的に残しています。NP2kaiと同じレジ�
 
 ### 従来の命令表を呼ぶ頻度
 
-[既存の測定](measurements/helpers.tsv)では[計測スクリプト](../../Scripts/test-rs-helpers)でRS (IA-32) を選び、RSからNP2kaiの命令表に直接処理を渡した回数を数えました。例えばLinux/98の8 CPU試験では、インタープリタで命令処理に入った157,349,561回のうち、命令表を呼んだのは458,474回（0.29%）です。JITを使う「自動」でも455,828回は呼び出しています。
+[既存の測定](measurements/helpers.tsv)では[計測スクリプト](../../Scripts/test-rs-helpers)でRS-CPU (IA-32) を選び、RSからNP2kaiの命令表に直接処理を渡した回数を数えました。例えばLinux/98の8 CPU試験では、インタープリタで命令処理に入った157,349,561回のうち、命令表を呼んだのは458,474回（0.29%）です。JITを使う「自動」でも455,828回は呼び出しています。
 
 | 起動ディスク | CPU | インタープリタで処理を開始した回数 | うち命令表を呼んだ回数 | 割合 | 自動で命令表を呼んだ回数 |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -26,7 +26,7 @@ CPUと機械の境界は意図的に残しています。NP2kaiと同じレジ�
 
 ## ゲストに見える世代
 
-`RS (IA-32)` は仮想の32ビット機種です。[CPU設定](../../Sources/NP2Core/port/np2a_cpu_presets.c)では従来のCore i系で利用できる機能を土台にしました。識別値はFamily 6、Model 3Dh、Stepping 4です。ブランド名は `NP2A-RS PC-9821 CPU (IA-32)` です。特定の市販CPUの全命令、キャッシュ構成、電力管理、クロック単位の挙動は再現していません。
+`RS-CPU (IA-32)` は仮想の32ビット機種です。[CPU設定](../../Sources/NP2Core/port/np2a_cpu_presets.c)では従来のCore i系で利用できる機能を土台にしました。識別値はFamily 6、Model 3Dh、Stepping 4です。ブランド名は `NP2A-RS PC-9821 RS-CPU (IA-32)` です。特定の市販CPUの全命令、キャッシュ構成、電力管理、クロック単位の挙動は再現していません。
 
 | 機能 | ゲストでの使い方と実装 |
 | --- | --- |
@@ -43,7 +43,7 @@ CPU判定で動作を変えるソフトでは、従来の機種名の設定も�
 
 ### OSとの高速な呼び出し
 
-RS (IA-32) はCPUIDのSEPビットで [SYSENTER](https://www.felixcloutier.com/x86/sysenter) と [SYSEXIT](https://www.felixcloutier.com/x86/sysexit) を知らせます。OSが設定したMSR `174h〜176h` は各CPUのもので、保存・復元、APの初期化、タスクの切り替えで区別します。
+RS-CPU (IA-32) はCPUIDのSEPビットで [SYSENTER](https://www.felixcloutier.com/x86/sysenter) と [SYSEXIT](https://www.felixcloutier.com/x86/sysexit) を知らせます。OSが設定したMSR `174h〜176h` は各CPUのもので、保存・復元、APの初期化、タスクの切り替えで区別します。
 
 [実行処理](../../Sources/NP2Core/rs/extended.c)では、保護モードと仮想8086モードからOSへ入り、32ビットのフラットなCS・SSを作ります。セレクタからGDTを読み出す手順はありません。`SYSEXIT` はECXのスタックとEDXの再開位置を使ってユーザー権限に戻ります。12クロックはRSで選んだ値です。
 
@@ -246,7 +246,7 @@ XMMで16バイト境界を要求する演算では、先頭のリニアアドレ
 
 ## DOSから見えるメモリの境界
 
-RS (IA-32) では、物理RAMに収まるアクセスでも、現在のセグメント範囲とアクセス幅を検査します。設定画面で次に使うCPUを選択してもリセットするまで実行中のCPUの規則を保持します。基準は[実行中の機種番号と記述子](../../Sources/NP2Core/rs/rs_real.h)です。
+RS-CPU (IA-32) では、物理RAMに収まるアクセスでも、現在のセグメント範囲とアクセス幅を検査します。設定画面で次に使うCPUを選択してもリセットするまで実行中のCPUの規則を保持します。基準は[実行中の機種番号と記述子](../../Sources/NP2Core/rs/rs_real.h)です。
 
 - [0081](../../Patches/NP2kai/0081-rs-real-operands.patch) とRSの直接アクセスは、実モードのアドレス幅を32ビットにしても、64 KiBのセグメントを自動的には広げません。最後の1バイトに16ビットのデータを置こうとするとSSなら `#SS`、通常のデータなら `#GP` です。`BOUND` は下限・上限の両方を検査します。REPでは完了した分を維持して次の要素で止めます。
 - 最初は実モードに戻ってからDSとESを再設定するたび、上限を `FFFFh` に戻していました。FreeDOSのHimemXで失敗しました。保護モードで上限4 GiBの記述子をロードし、CR0.PEを落とし、セレクタを再設定して `REP MOVSD` で上位メモリへコピーするためです。[0082](../../Patches/NP2kai/0082-rs-unreal-data-limits.patch) では、実モードのデータセグメント再設定で基底を更新しつつ、直前の上限を保持します。[特性の解説](https://www.rcollins.org/ddj/Aug98/Aug98.html)も参照してください。CSや保護属性の全組み合わせを試したわけではありません。

@@ -115,7 +115,7 @@ struct RSExecutionSection: View {
                         if status.boost > 0 {
                             Text(verbatim: "×\(status.boost)").monospacedDigit()
                         } else {
-                            Text("Requires RS (IA-32) and JIT").foregroundStyle(.secondary)
+                            Text("Requires RS-CPU (IA-32) and JIT").foregroundStyle(.secondary)
                         }
                     }
                     .settingsHelp(Text("The target applies to translated computations in registers and RAM. It changes with the load. It is neither a measured speed nor the PC-98 clock."))
@@ -168,7 +168,7 @@ struct RSWindows2000Sheet: View {
                 Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 9) {
                     GridRow {
                         Text("CPU type").foregroundStyle(.secondary)
-                        Text(verbatim: "2 × RS (IA-32)  ·  APIC  ·  SoftFloat")
+                        Text(verbatim: "2 × RS-CPU (IA-32)  ·  APIC  ·  SoftFloat")
                     }
                     GridRow {
                         Text("CPU clock").foregroundStyle(.secondary)
@@ -285,7 +285,7 @@ struct RSProcessorsRow: View {
         }
         .settingsHelp(supportsMP
             ? Text("Use 1 for classic software. More CPUs require the emulated BIOS and an SMP guest. For dual-CPU Windows 2000, select 2 before installing. Reset to apply.")
-            : Text("For multiple CPUs choose RS (IA-32), a PC-9801VX or VM compatibility model and the emulated BIOS. Other profiles run with one CPU."))
+            : Text("For multiple CPUs choose RS-CPU (IA-32), a PC-9801VX or VM compatibility model and the emulated BIOS. Other profiles run with one CPU."))
         if supportsMP && count.wrappedValue == 1 {
             Toggle("Keep APIC enabled with one CPU", isOn: editor.bool("rs_apic"))
                 .settingsHelp(Text("Turn this on for MPS guests, including Windows 2000 installed with two CPUs. Two or more CPUs always use APIC. Reset to apply."))
@@ -311,7 +311,7 @@ struct RSProcessorsRow: View {
             }
             .settingsHelp(Text("Filled icons show CPUs started by the guest, including halted ones. The total is the running configuration. A saved state restores its own CPU count."))
             if count.wrappedValue > 1 && status.processors == 1 && !model.resetPending {
-                Label("Multiple CPUs require RS (IA-32) and the emulated PC-98 BIOS.", systemImage: "info.circle")
+                Label("Multiple CPUs require RS-CPU (IA-32) and the emulated PC-98 BIOS.", systemImage: "info.circle")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }

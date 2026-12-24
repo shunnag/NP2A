@@ -74,7 +74,7 @@ def check_mp(ram, n, apic=False):
     require(not any(ram[ROM+16+length:ROM+512]), "unexpected MP tail")
 
 
-def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)",
+def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS-CPU (IA-32)",
          action="physical", state=None, restore=None, scheduler=None, apic=False, restore_apic=False):
     env = dict(os.environ, NP2A_TEST_CPU=preset, NP2A_TEST_CPUS=str(n),
                NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
@@ -101,7 +101,7 @@ def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS (IA-32)",
     require(valid_length and trace[-1].split()[:2] ==
             [b"memory", f"{zlib.crc32(ram):08x}".encode()], "truncated trace")
     s = {k: int(v) for k, v in re.findall(r"([a-z_]+)=(\d+)", err)}
-    actual = restore if restore else n if preset == "RS (IA-32)" else 1
+    actual = restore if restore else n if preset == "RS-CPU (IA-32)" else 1
     require(s.get("processors") == actual and s.get("jit") == (mode != "portable") and
             s.get("vm") == (mode in ("hvf", "tso")) and s.get("tso") == (mode == "tso") and
             not s["vm_errors"], "wrong backend or CPU count\n" + err)
@@ -537,7 +537,7 @@ def suite(temp, exe, args):
                 continue
             require(B["disk_hash"](source) == B["SYSTEMS"][case], "unexpected image: " + str(source))
             disk.write_bytes(source.read_bytes())
-        for preset in (["RS (IA-32)", "Intel Pentium III"] if case == "alu" else ["RS (IA-32)"]):
+        for preset in (["RS-CPU (IA-32)", "Intel Pentium III"] if case == "alu" else ["RS-CPU (IA-32)"]):
             def run(n):
                 return boot(exe, temp, modes[0], n, disk, B["SYSTEM_FRAMES"].get(case, frames),
                             args.multiplier, preset=preset)

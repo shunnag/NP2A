@@ -50,7 +50,7 @@ def compile_probe(folder):
     edit("extended.c",
          ("insttable_G7[group](m);", "++tally_group; insttable_G7[group](m);", 1),
          ("fn();", "++tally_second; fn();", 3))
-    # No 386-only paths are reachable under the RS (IA-32) profile.
+    # No 386-only paths are reachable under the RS-CPU (IA-32) profile.
     edit("native.c", ("RSRuntime s = rs_runtime;", r'''RSRuntime s = rs_runtime;
         fprintf(stderr, "route_op=%llu route_services=%llu route_first=%llu route_second=%llu "
                 "route_group=%llu route_split=%llu route_float=%llu\n", tally_op, tally_services,

@@ -73,7 +73,7 @@ Scripts/test-rs-lab --build-only --write-disk out/CPU-Lab.hdm
 open out/NP2A-RS.app
 ```
 
-1. 「設定」→「マシン」で **PC-9821** を選び、「CPUの種類」を **RS (IA-32)** にします。
+1. 「設定」→「マシン」で **PC-9821** を選び、「CPUの種類」を **RS-CPU (IA-32)** にします。
 2. まずは **2 CPU** と **自動（Arm64 JIT）** を選びます。互換機種はVXまたはVMにし、内蔵BIOSを使います。
 3. 作成した `CPU-Lab.hdm` をFDD1へドロップし、**⌥⌘R** でリセットします。各CPUの計算結果と共有カウンタを画面で確認できます。
 

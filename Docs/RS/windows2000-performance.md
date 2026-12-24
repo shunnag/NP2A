@@ -4,7 +4,7 @@
 
 [設定とドライバ](windows2000-desktop.md) · [セットアップとHAL](windows2000.md) · [移植](port.md) · [測定値](windows2000-desktop.tsv)
 
-Apple M4 Max、macOS 27.4、Xcode 27.3。PC-9800版 Windows 2000 Professional 日本語版 SP4＋KB891861 v2を、PC-9800 MPSマルチプロセッサHALで起動しました。RS (IA-32)、自動のArm64 JIT、内蔵BIOS、VX、2.4576 MHz × 32、拡張メモリ64 MiB、2 CPU、APIC、SoftFloat、PCIなし、16ビットI/Oです。Windowsのイメージはシャットダウン後に複製し、起動ごとに作り直しています。配布物とリポジトリにゲストのファイルは含みません。
+Apple M4 Max、macOS 27.4、Xcode 27.3。PC-9800版 Windows 2000 Professional 日本語版 SP4＋KB891861 v2を、PC-9800 MPSマルチプロセッサHALで起動しました。RS-CPU (IA-32)、自動のArm64 JIT、内蔵BIOS、VX、2.4576 MHz × 32、拡張メモリ64 MiB、2 CPU、APIC、SoftFloat、PCIなし、16ビットI/Oです。Windowsのイメージはシャットダウン後に複製し、起動ごとに作り直しています。配布物とリポジトリにゲストのファイルは含みません。
 
 **Xe10・86音源で2 CPUを使う場合**　標準速度のアプリで約5分の起動と待機を各版2回ずつ測ると、MacのCPU時間は77.69秒から71.64秒へ約7.8%減りました。両方とも約60.2 fpsです。コア単体で256回描画する処理は約7.25倍になりました。測った範囲と比較した版はそれぞれ異なります。
 

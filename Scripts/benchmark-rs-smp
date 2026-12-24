@@ -17,7 +17,7 @@ B = W["BENCH"]
 
 
 def run(exe, temp, disk, n, groups, multiplier, scheduler, expected, backend):
-    env = dict(os.environ, NP2A_TEST_CPU="RS (IA-32)", NP2A_TEST_CPUS=str(n),
+    env = dict(os.environ, NP2A_TEST_CPU="RS-CPU (IA-32)", NP2A_TEST_CPUS=str(n),
                NP2A_RS_ENGINE=backend, NP2A_RS_STATS="1", NP2A_RS_SMP=scheduler)
     # Start adaptive boosting at the same point in the workload.
     env.pop("NP2A_TEST_BOOST", None)

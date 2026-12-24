@@ -12,7 +12,7 @@ int vectors_i286(int v30);
 int main(int argc, char **argv)
 {
 	if (argc != 3) return 2;
-	const char *preset = !strcmp(argv[1], "rs-faults") ? "RS (IA-32)" :
+	const char *preset = !strcmp(argv[1], "rs-faults") ? "RS-CPU (IA-32)" :
 	                     !strcmp(argv[1], "rs386-faults") ? "Intel 80386" : NULL;
 	int faults = preset || !strcmp(argv[1], "80386-faults");
 	int extended = faults ? 2 : !strcmp(argv[1], "80386-full");

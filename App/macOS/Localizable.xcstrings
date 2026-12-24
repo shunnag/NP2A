@@ -6061,12 +6061,12 @@
         }
       }
     },
-    "Requires RS (IA-32) and JIT" : {
+    "Requires RS-CPU (IA-32) and JIT" : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "RS（IA-32）とJITが必要です"
+            "value" : "RS-CPU（IA-32）とJITが必要です"
           }
         }
       }
@@ -6281,12 +6281,12 @@
         }
       }
     },
-    "For multiple CPUs choose RS (IA-32), a PC-9801VX or VM compatibility model and the emulated BIOS. Other profiles run with one CPU." : {
+    "For multiple CPUs choose RS-CPU (IA-32), a PC-9801VX or VM compatibility model and the emulated BIOS. Other profiles run with one CPU." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "複数のCPUを使うには、CPUの種類を RS（IA-32）、互換機種を PC-9801VX または VM に設定し、内蔵の互換BIOSを使います。それ以外では1 CPUで動作します。"
+            "value" : "複数のCPUを使うには、CPUの種類を RS-CPU（IA-32）、互換機種を PC-9801VX または VM に設定し、内蔵の互換BIOSを使います。それ以外では1 CPUで動作します。"
           }
         }
       }
@@ -6311,12 +6311,12 @@
         }
       }
     },
-    "Multiple CPUs require RS (IA-32) and the emulated PC-98 BIOS." : {
+    "Multiple CPUs require RS-CPU (IA-32) and the emulated PC-98 BIOS." : {
       "localizations" : {
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "複数のCPUには RS（IA-32）と内蔵の互換BIOSが必要です。"
+            "value" : "複数のCPUには RS-CPU（IA-32）と内蔵の互換BIOSが必要です。"
           }
         }
       }

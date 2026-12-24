@@ -8,7 +8,7 @@ RSではCPU数を **1・2・4・8** から選べます。2 CPU以上のときは
 
 ### 1 CPUで割り込み方式を切り替える
 
-新しいPC-9821は2 CPUで起動します。RS (IA-32) のCPU数を1に減らしてもAPICを残す設定です。従来のPICのみで試すときは「1 CPUでもAPICを有効にする」をオフにしてリセットします。
+新しいPC-9821は2 CPUで起動します。RS-CPU (IA-32) のCPU数を1に減らしてもAPICを残す設定です。従来のPICのみで試すときは「1 CPUでもAPICを有効にする」をオフにしてリセットします。
 
 [PC-9800版Windows 2000](windows2000.md)は、1 CPUでも従来の機種とMPS対応機種で異なるHALを使います。**1 CPUでもAPICを有効にする** は、CPU数の変更と割り込み方式の変更を別々に検証するための設定です。APICを実装している場合は、1 CPUでもローカルタイマーとRDTSCが同じ時計を使います。
 
@@ -46,7 +46,7 @@ Scripts/test-rs-linux98 --fetch --cache out/RS-tests/linux-inputs \
   --write-disk out/RS-tests/Linux98.hdm
 ```
 
-内蔵BIOS、RS (IA-32)、32 MiB、2.4576 MHz基準で倍率16を選び、FDD1に入れてリセットします。入力は不要です。`CPL3` のビットが各CPUに対応します。8 CPUなら `255`（16進で `ff`）が必要です。`LOC` は各CPUのローカルタイマー割り込みです。
+内蔵BIOS、RS-CPU (IA-32)、32 MiB、2.4576 MHz基準で倍率16を選び、FDD1に入れてリセットします。入力は不要です。`CPL3` のビットが各CPUに対応します。8 CPUなら `255`（16進で `ff`）が必要です。`LOC` は各CPUのローカルタイマー割り込みです。
 
 ![Linux/98で8 CPUがユーザープログラムを実行した画面](../images/rs-linux98.png)
 
@@ -96,7 +96,7 @@ Scripts/test-rs-xv6 --source out/RS-tests/xv6.zip --sysenter --compute 8 --sched
 
 ## PC-98側の仕組み
 
-1. リセット時にCPUの種類と台数を調べます。2 CPU以上はRS (IA-32)、内蔵BIOS、非EPSON機で、物理アドレス `FBE00h–FBFFFh` の512バイトがすべて空いている場合に限ります。外部BIOSや使用済みの領域には書き込まず、1 CPUで続行します。
+1. リセット時にCPUの種類と台数を調べます。2 CPU以上はRS-CPU (IA-32)、内蔵BIOS、非EPSON機で、物理アドレス `FBE00h–FBFFFh` の512バイトがすべて空いている場合に限ります。外部BIOSや使用済みの領域には書き込まず、1 CPUで続行します。
 2. [MPテーブル](../../Sources/NP2Core/rs/mptable.c)はIntel MP 1.4形式です。バス識別子はLinux/98が認識する `NEC98 ` とし、ATのIRQ0とIRQ2の入れ替えを避け、PC-98のカスケードIRQ7は除外します。1 CPUでは通常、MPテーブルとAPICを出しません。**1 CPUでもAPICを有効にする**（`rs_apic=true`）を選ぶと、起動CPUだけが載ったMPテーブルを用意し、CPUIDのAPICビットを有効にします。HTTビットは立てません。2 CPU以上ではこの設定に関係なくAPICを使います。
 3. [割り込み制御](../../Sources/NP2Core/rs/apic.c)は各CPUにローカルAPIC（`FEE00000h`）、基板上に16入力のI/O APIC（`FEC00000h`、ID 8）を持ちます。起動直後は8259からCPU 0のLINT0へ割り込みが届きます。OSは経路を変更し、INITとSTARTUP IPIを使って追加CPUを起動します。重複するSTARTUPで走行中のCPUを再起動しません。
 4. ローカルタイマー、優先度、割り込みの受付と完了、固定・最低優先度配送、NMI、IPIを扱います。APICアドレスは固定です。x2APICやACPIによる列挙、ホットプラグ、NUMAには対応していません。

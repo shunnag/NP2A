@@ -82,7 +82,7 @@ extension BootTests {
             let profile = try #require(RSWindows2000.defaults)
             #expect(fresh.initialSettings.map(\.key) == profile.changes(from: catalog.defaults).map(\.key))
             let names = CoreCatalog(.pc9821).cpuPresets
-            let rs = try #require(names.firstIndex(of: "RS (IA-32)"))
+            let rs = try #require(names.firstIndex(of: "RS-CPU (IA-32)"))
             let original = try #require(names.firstIndex(of: "Intel Pentium III"))
             do {
                 let core = try EmulatorCore(configuration: fresh)

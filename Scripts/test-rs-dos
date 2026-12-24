@@ -122,7 +122,7 @@ def run(exe, tmp, disk, cfg, mode, timed, modern=False):
     with tempfile.TemporaryDirectory(dir=tmp) as work:
         (Path(work) / "np2a.ini").write_text("[NP2A]\n")
         env = dict(os.environ, NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1",
-                   NP2A_TEST_CPU="RS (IA-32)" if modern else "Intel Core i Gen 1")
+                   NP2A_TEST_CPU="RS-CPU (IA-32)" if modern else "Intel Core i Gen 1")
         proc = subprocess.run([exe, "pc9821", work, disk, "time" if timed else "check",
                                "0", str(FRAMES), "8", "44100"], env=env, cwd=work,
                               capture_output=True, text=True, timeout=120)
@@ -168,7 +168,7 @@ def compare(paths, root, disk, cfg, repeat, modern):
         if modern:
             # A different CPUID may legitimately change a driver's execution.
             _, count = run(exe, root, disk, cfg, mode, False, modern=True)
-            print(f"{cfg:9} {mode:9} RS (IA-32), {count[0]} VM86, {count[1]} CPL3/32, {label} and DOS exit OK", flush=True)
+            print(f"{cfg:9} {mode:9} RS-CPU (IA-32), {count[0]} VM86, {count[1]} CPL3/32, {label} and DOS exit OK", flush=True)
     times = {mode: [] for mode in paths}
     client = {mode: [] for mode in paths}
     reference = None

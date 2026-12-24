@@ -111,7 +111,7 @@ def assemble(work, nasm, i386=False):
     return roms
 
 
-def execute(binary, work, mode, rom, cpu="RS (IA-32)"):
+def execute(binary, work, mode, rom, cpu="RS-CPU (IA-32)"):
     env = dict(os.environ, NP2A_RS_ENGINE=mode)
     with tempfile.TemporaryDirectory(dir=work) as tmp:
         (Path(tmp) / "np2a.ini").write_text("[NP2A]\n")
@@ -142,7 +142,7 @@ def arithmetic(data, reference):
 
 
 def check(binary, work, roms, strict, i386=False):
-    cpu = "Intel 80386" if i386 else "RS (IA-32)"
+    cpu = "Intel 80386" if i386 else "RS-CPU (IA-32)"
     halt = 0xffc4 if i386 else 0xff5c
     print(f"CPU {cpu}  TEST_UNDEF={int(i386)}", flush=True)
     reference = (work / "test386-EE-reference.txt").read_bytes()

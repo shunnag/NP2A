@@ -292,7 +292,7 @@ struct MachinePane: View {
     }
 
     private var rsProfile: Bool {
-        catalog.hasFeature(.rs) && cpuPreset.map { catalog.cpuPresets[$0] == "RS (IA-32)" } == true
+        catalog.hasFeature(.rs) && cpuPreset.map { catalog.cpuPresets[$0] == "RS-CPU (IA-32)" } == true
     }
 
     private var memoryChoices: [Int] {

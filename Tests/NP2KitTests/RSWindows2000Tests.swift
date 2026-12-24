@@ -154,7 +154,7 @@ struct RSWindows2000Tests {
         #expect(next[number: "rs_cpus"] == 2 && next[bool: "rs_apic"])
         #expect(!next[bool: "USE_BIOS"])
         let i = try #require(EmulatorCore.cpuPreset(matching: next.values, kind: .pc9821))
-        #expect(catalog.cpuPresets[i] == "RS (IA-32)")
+        #expect(catalog.cpuPresets[i] == "RS-CPU (IA-32)")
         let allowed = Set(SettingsPane.cpuPresetKeys + ["rs_cpus", "rs_apic", "pc_model", "clk_base",
                                                       "clk_mult", "FPU_TYPE", "USE_BIOS", "SYSIOMSK"])
         #expect(Set(next.changes(from: current).map(\.key)).isSubset(of: allowed))

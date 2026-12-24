@@ -84,7 +84,7 @@ int main(int argc, char **argv)
     api->set_save_on_terminate(false);
     CHECK(api->rs_processors(cpus));
     size_t i = 0;
-    while (i < api->cpu_preset_count() && strcmp(api->cpu_preset_name(i), "RS (IA-32)")) i++;
+    while (i < api->cpu_preset_count() && strcmp(api->cpu_preset_name(i), "RS-CPU (IA-32)")) i++;
     if (i == api->cpu_preset_count()) return 1;
     CHECK(api->cpu_preset_apply(i));
     api->reset();

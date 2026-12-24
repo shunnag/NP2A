@@ -47,7 +47,7 @@ def run(exe, disk, backend, jit, vm, tso, *, reply=None):
     base = exe.parent / (reply or backend)
     base.mkdir()
     (base / "np2a.ini").write_text("[NP2A]\n")
-    env = dict(os.environ, NP2A_RS_ENGINE=backend, NP2A_RS_STATS="1", NP2A_TEST_CPU="RS (IA-32)")
+    env = dict(os.environ, NP2A_RS_ENGINE=backend, NP2A_RS_STATS="1", NP2A_TEST_CPU="RS-CPU (IA-32)")
     env.pop("NP2A_TEST_HVF_REPLY", None)
     if reply:
         env["NP2A_TEST_HVF_REPLY"] = reply

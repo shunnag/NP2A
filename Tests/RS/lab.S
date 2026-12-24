@@ -430,7 +430,7 @@ failure: .asciz "FAIL    Check CPU startup, APIC ID, x87 result or shared counte
 success: .asciz "PASS    All processors match the reference. Shared counter verified."
 failure: .asciz "FAIL    Processor startup, checksum or shared counter mismatch."
 #endif
-legacy:  .asciz "SELECT  RS (IA-32) in PC-9821 settings, then reset the machine."
+legacy:  .asciz "SELECT  RS-CPU (IA-32) in PC-9821 settings, then reset the machine."
 #ifdef LAB_X87
 #include "Work/win32-x87.S"
 #endif

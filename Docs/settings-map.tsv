@@ -416,7 +416,7 @@ NP2A	keyrepeat_interval	-	keyrepeat_interval	advanced	key repeat of the emulated
 NP2A	KEY_MODE	menu	KEY_MODE	pane:Input	Input > PC-98 keyboard > Keys as a joystick; live: the facade calls keystat_resetjoykey; Windows sets it from Device > Keyboard but does not save it	live	live
 NP2A	XSHIFT	menu	XSHIFT	pane:Input	Input > PC-98 keyboard > SHIFT, CTRL, GRPH locks; live: the facade releases the keys whose lock changed (keystat_forcerelease), as windows/np2.cpp does; Windows sets it from Device > Keyboard (SHIFT, CTRL, GRPH lock) but does not save it	live	live
 NP2A	sf2_file	-	sf2_file	pane:Devices	SoundFont of the built-in MIDI synthesizer, one for both machine types: the app keeps the standard or custom source and the custom bookmark (SoundFontStore), and sets the active path in whichever core starts, Restore Defaults keeps it; live: the facade opens it and connects the MIDI boards (np2a_midi.c); Windows has host MIDI devices instead	live	live
-NP2A	rs_cpus	-	rs_cpus	pane:Machine	Guest CPU count at reset for RS (IA-32) with the emulated PC-98 BIOS. rs_mp_reset preserves a single CPU for other profiles.	live	absent
+NP2A	rs_cpus	-	rs_cpus	pane:Machine	Guest CPU count at reset for RS-CPU (IA-32) with the emulated PC-98 BIOS. rs_mp_reset preserves a single CPU for other profiles.	live	absent
 NP2A	rs_apic	-	rs_apic	pane:Machine	Keep the APIC board with one RS processor at reset. More than one CPU always uses the board.	live	absent
 NP2A	rs_v2	-	rs_v2	pane:Machine	Optional Voodoo2 PCI boards on PC-9821 RS. Attach none, one 12 MB card or a linked pair at reset only if PCI is enabled.	live	absent
 NP2A	rs_nd2	-	rs_nd2	pane:Display	Optional Windows 2000 display adapter for the PC-9821 RS build. Requires the NP21/W guest driver.	live	absent
