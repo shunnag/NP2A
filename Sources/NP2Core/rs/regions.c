@@ -149,7 +149,7 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
     // rooted at the counted loop header so the next job can enter it
     // within one lap. This pointer is only a hint. The scheduler must
     // still validate the complete candidate against the active CPU.
-    if (!g->vectors && rs_mp_count > 1 && g->path >= RS_FLAT && x->visits >= 16) {
+    if (!g->vectors && !g->stack && rs_mp_count > 1 && g->path >= RS_FLAT && x->visits >= 16) {
         const RSBlock *next = b;
         if (g->repeat.period && b->tag != g->header) {
             const RSBlock *h = rs_slot(g->header);

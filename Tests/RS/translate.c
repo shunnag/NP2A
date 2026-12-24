@@ -923,6 +923,83 @@ static void region_vectors(void)
     puts("region: 2048 gated XMM loops, precise AFP status, partial stores and host FP state OK");
 }
 
+// Windows flat SS. A saved local address cannot survive a PUSH, and
+// the return address on the stack can differ from the recorded hint.
+static void flat_call_region(void)
+{
+    const uint32_t start = 0x81000020u;
+    const uint8_t call[] = {0x8b,0x14,0x24, 0x50, 0x8b,0x1c,0x24, 0xe8,8,0,0,0};
+    const uint8_t body[] = {0x51,0x5e, 0x8b,0x44,0x24,4, 0x89,0x3c,0x24, 0xc2,4,0};
+    const uint8_t end[] = {0x01,0xd8, 0x85,0xf6, 0x75,0x40};
+    const uint32_t back = start + sizeof call;
+    RSBlock a = {.tag = start}, b = {.tag = back + 8}, c = {.tag = back};
+    const RSBlock *list[] = {&a, &b, &c};
+    RSCode bin;
+    RSRegion g = {0};
+    rs_decode_block(&a, call, sizeof call, RS_OP32 | RS_AS32);
+    rs_decode_block(&b, body, sizeof body, RS_OP32 | RS_AS32);
+    rs_decode_block(&c, end, sizeof end, RS_OP32 | RS_AS32);
+    assert(rs_lower_chain(&a, &bin, RS_USER) && a.plan.count == 4);
+    assert(rs_lower_chain(&b, &bin, RS_USER) && b.plan.count == 5);
+    assert(rs_lower_chain(&c, &bin, RS_USER) && c.plan.count == 3);
+    b.return_hint = back;
+    assert(rs_lower_region(list, 3, &g, &bin));
+    assert(g.stack && !g.vectors && g.base == RS_NONE);
+    RSNative fn = rs_host_publish(bin.words, bin.bytes);
+    assert(fn);
+    TestTLB map[RS_TLB_COUNT] = {0};
+    uint8_t page[4096];
+    for (unsigned i = 0; i < 4096; ++i) {
+        RSChain x = {.ram = map, .code = call};
+        RSFrame *s = &x.frame;
+        x.control[1] = 0xabcd1234; // never a CS base
+        s->budget = 1000;
+        s->r[RS_AX] = 0x12340000 + i;
+        s->r[RS_CX] = (i & 16) == 0;
+        s->r[RS_DI] = back;
+        unsigned sp = 0x4800;
+        map[4] = (TestTLB){0x4001, 0, page, 0x31f};
+        unsigned last = 12 | (s->r[RS_CX] ? RS_REGION_TAKEN : 0);
+        switch (i & 15) {
+        case 0: map[4].tag = 0; last = 0; break;
+        case 1: map[4].flags &= ~16u; last = 1; break;
+        case 2: sp = 0x4004; last = 3; break;
+        case 3: sp = 0x4008; last = 4 | RS_REGION_TAKEN; break;
+        case 4: x.code = page + 0x7ff; last = 1; break;
+        case 5: x.code = page + 0x7fc - g.span; last = 3; break;
+        case 6: x.code = page + 0x7f8 - g.span; last = 4 | RS_REGION_TAKEN; break;
+        case 7: s->r[RS_DI] = 0x90001234; last = 9; break;
+        case 8: s->budget = a.plan.minimum; last = 4 | RS_REGION_TAKEN; break;
+        case 9: sp = 0x4ffe; last = 0; break;
+        default: sp += i & 1023; break;
+        }
+        page_tag(map + 4);
+        s->r[RS_SP] = sp;
+        memset(page, 0x42, sizeof page);
+        fn(&x);
+        unsigned n = last & 255;
+        assert(x.last == last && !!x.recorded == (n >= 4));
+        assert(s->r[RS_SP] == sp - (n == 3 ? 4 : n == 4 ? 8 : 0));
+        assert(s->r[RS_DX] == (n ? 0x42424242 : 0));
+        assert(s->r[RS_BX] == (n >= 3 ? 0x12340000 + i : 0));
+        assert(s->r[RS_AX] == (0x12340000 + i) * (n == 12 ? 2u : 1u));
+        assert(s->r[RS_SI] == (n >= 9 ? s->r[RS_CX] : 0));
+        if (n >= 4) {
+            uint32_t word;
+            memcpy(&word, page+(sp&4095)-8, 4);
+            assert(x.prev_sp == sp - (n == 4 ? 4 : 8));
+            assert(word == (n == 4 ? back : s->r[RS_DI]));
+        }
+        RSFlags f = {0};
+        uint32_t pc = start, prev = start;
+        rs_region_finish(&g, &x, &pc, &prev, &f);
+        if (n == 4) assert(pc == b.tag && prev == back - 5);
+        if (n == 9) assert(pc == s->r[RS_DI] && prev == b.tag + sizeof body - 3);
+        if (n == 12) assert(pc == back + sizeof end + (s->r[RS_CX] ? 64 : 0));
+    }
+    puts("region: 4096 paged SS calls, return predictions, stack aliases and side exits OK");
+}
+
 static void register_frames(void)
 {
     uint32_t saved_seed = seed;
@@ -1863,6 +1940,7 @@ int main(int argc, char **argv)
     chain_vectors();
     chain_fp_exit();
     region_vectors();
+    flat_call_region();
     control_transfers();
     virtual_dos();
     register_calls();

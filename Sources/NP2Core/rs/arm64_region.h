@@ -50,11 +50,9 @@ bool rs_region_node(const RSBlock *b)
             if (i + 1 != b->plan.count || ((o->mode ^ b->mode) & RS_OP32)) return false;
             if (rs_host_condition(o) && (!writer || writer->kind > RS_NEG)) return false;
         } else if (region_stack(o)) {
-            // Keep 32-bit call frames separate. In particular, an
-            // unrelated prologue would invalidate an entire loop's
-            // fixed EBP/ESP slots. Only ordinary 16-bit near calls,
-            // returns, GPRs and immediates join a region.
-            if (flat || o->width != 2 || rs_memory(o) ||
+            // Only ordinary near calls, returns, GPRs and immediates.
+            // A flat stack needs a paged SS guard and a 32-bit offset.
+            if ((flat && b->plan.path != RS_USER) || o->width != (flat ? 4 : 2) || rs_memory(o) ||
                 (o->kind == RS_PUSH && o->extra) ||
                 (o->kind == RS_POP && (o->extra || o->dst == RS_SP)) ||
                 (o->kind >= RS_CALL && i + 1 != b->plan.count)) return false;
@@ -215,13 +213,14 @@ static unsigned graph_memory(Emit *e, const RSRegion *g, const RSOp *o, SideExit
 static void graph_stack(Emit *e, const RSRegion *g, unsigned id, SideExit *stop)
 {
     const RSOp *o = &g->op[id];
-    unsigned k = o->kind, w = 2, sp = RS_SP + 1;
+    bool flat = g->path >= RS_FLAT;
+    unsigned k = o->kind, w = o->width, sp = RS_SP + 1;
     bool load = k == RS_POP || k == RS_RET;
     e->relative = 0;
     add(e, a, sp, load ? 0 : -(int)w);
-    extract(e, a, a, 0, 16, false);
+    if (!flat) extract(e, a, a, 0, 16, false);
     unsigned p = a;
-    if (e->path == RS_V86) {
+    if (rs_paged_path(e->path)) {
         page_pointer(e, g->span, stop, RS_SS, w, !load, false);
         p = ptr;
     } else {
@@ -248,8 +247,10 @@ static void graph_stack(Emit *e, const RSRegion *g, unsigned id, SideExit *stop)
         unsigned value = b;
         if (k == RS_CALL) {
             imm(e, b, g->low + g->offset[id] + o->len);
-            access_reg(e, false, 4, r, frame, GRAPH_SLOT(base) + 4 * RS_CS);
-            op2(e, 0x4b000000, b, b, r);
+            if (!flat) {
+                access_reg(e, false, 4, r, frame, GRAPH_SLOT(base) + 4 * RS_CS);
+                op2(e, 0x4b000000, b, b, r);
+            }
         } else if (o->src == RS_IMM) imm(e, b, o->imm);
         else value = o->src + 1;
         operand(e, true, w, value, p);
@@ -330,7 +331,10 @@ void rs_local_slots(RSLocalSlots *plan, const RSRegion *g, const RSOp *ops, unsi
                 hi = high;
                 last = j;
             }
-            if ((rs_reg_mask(o->dst, o->width) & input) ||
+            // Stack operations update ESP implicitly. Any access via
+            // an old cached stack pointer must stop before that update.
+            if ((first->base == RS_SP && region_stack(o)) ||
+                (rs_reg_mask(o->dst, o->width) & input) ||
                 (o->kind == RS_XCHG && (rs_reg_mask(o->src, o->width) & input))) break;
         }
         if (last == i) continue;
@@ -543,7 +547,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
     uint32_t high = 0;
     g->low = UINT32_MAX;
     g->path = blocks[0]->plan.path;
-    g->padding = false;
+    g->padding = g->stack = false;
     g->ram = 0;
     bool shadow = false;
     for (unsigned j = 0; j < n; ++j) {
@@ -580,6 +584,7 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             if (node->flow.save[i] && rs_is_shift(o->kind) && o->imm != 1 &&
                 !(o->mode & RS_386)) shadow = true;
             if (o->opcode == 0x90) g->padding = true;
+            if (region_stack(o)) g->stack = true;
             size += o->len;
             clocks += o->cycles + (rs_variable_shift(o) ? 31 : 0);
             if (i + 1 < node->flow.count) node->prefix += o->cycles;
@@ -663,8 +668,10 @@ bool rs_lower_region(const RSBlock *const blocks[], unsigned n, RSRegion *g, RSC
             // with the sole prevalidated successor, or leave the graph.
             imm(e, retired, last_id);
             if (node->yes < n) {
-                access_reg(e, false, 4, a, frame, GRAPH_SLOT(base) + 4 * RS_CS);
-                op2(e, 0x0b000000, b, b, a);
+                if (g->path < RS_FLAT) {
+                    access_reg(e, false, 4, a, frame, GRAPH_SLOT(base) + 4 * RS_CS);
+                    op2(e, 0x0b000000, b, b, a);
+                }
                 imm(e, a, node->target);
                 op2(e, 0x6b000000, zr, b, a);
                 unsigned miss = put(e, 0x54000000 | NE);

@@ -47,7 +47,7 @@ typedef struct {
     uint32_t low, span;
     uint32_t base, disp; // invariant frame register, lowest slot displacement
     RSPath path;
-    bool padding, vectors, floating;
+    bool padding, vectors, floating, stack;
     uint8_t ram, count;
     // 1-based IDs. ID zero means no instruction or no flag change.
     uint16_t offset[RS_REGION_OPS + 1];
