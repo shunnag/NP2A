@@ -13,7 +13,8 @@ typedef struct {
     uint8_t width[8];
     const RSOp *producer[8], *load;
     unsigned last_data;
-    bool product;
+    bool product, allow_dot;
+    unsigned gather, last_operand;
     uint8_t reg[RS_MAX_OPS], span[RS_MAX_OPS], offset[RS_MAX_OPS];
     unsigned fix[RS_MAX_OPS * 16 + 8];
 } FPStack;
@@ -139,8 +140,14 @@ static void fp_windows(FPStack *f, const RSBlock *block)
     const RSOp *ops = block->op;
     unsigned n = block->plan.count;
     f->last_data = RS_MAX_OPS;
-    for (unsigned j = 0; j < n; ++j)
-        if (ops[j].kind == RS_X87 && rs_memory(ops+j)) f->last_data = j;
+    f->allow_dot = f->w == 16 && n >= 8;
+    for (unsigned j = 0; j < n; ++j) {
+        if (ops[j].kind == RS_MOV || rs_stores(ops+j)) f->allow_dot = false;
+        if (ops[j].kind == RS_X87 && rs_memory(ops+j)) {
+            f->last_data = j;
+            if (ops[j].opcode == 0xd8 || ops[j].opcode == 0xdc) f->last_operand = j;
+        }
+    }
     unsigned available = 4;
     for (unsigned i = 0; i < n && available; ++i) {
         const RSOp *first = ops+i;
@@ -386,9 +393,48 @@ static bool fp_condition(const RSOp *o)
     }
 }
 
+// The stack actions must be FLD/FMUL, FLD/FMUL, FADDP ST(1),
+// FLD/FMUL, FADDP ST(1). No reordering across guest instructions.
+// Only the widths and register operands matter, never a guest address.
+static bool fp_dot(const RSOp *o)
+{
+    for (unsigned k = 0; k != 8; ++k) {
+        const RSOp *p = o + k;
+        if (p->kind != RS_X87) return false;
+        if (k == 4 || k == 7) {
+            if (p->opcode != 0xde || p->imm != 0xc1 || rs_memory(p)) return false;
+        } else {
+            bool mul = k == 1 || k == 3 || k == 6;
+            if (p->src != RS_MEM || p->width != 4 || p->opcode != (mul ? 0xd8 : 0xd9) ||
+                (p->imm & 0x38) != (mul ? 8u : 0u)) return false;
+        }
+    }
+    return true;
+}
+
 static bool fp_step(FPStack *f, const RSOp *o, unsigned i, unsigned end)
 {
-    if (f->product) {
+    if (f->gather || (f->allow_dot && end - i >= 8 && fp_dot(o))) {
+        unsigned k = f->gather++;
+        if (k == 4 || k == 7) {
+            unsigned prev = fp_reg(f, f->p.top);
+            fp_pop(f);
+            if (k == 7) {
+                bool replace = i+1 < end && o[1].kind == RS_X87 && o[1].opcode == 0xd9 &&
+                               o[1].src == RS_MEM && !(o[1].imm & 0x38);
+                ext_dot(f, fp_reg(f, f->p.top), replace ? 0 : prev, i > f->last_operand);
+                f->gather = 0;
+            }
+        } else {
+            unsigned lane = k < 2 ? 0 : k < 4 ? 1 : 2;
+            bool mul = k == 1 || k == 3 || k == 6;
+            if (mul) f->p.written |= 256;
+            else fp_push(f);
+            fp_read(f, 4, 11);
+            uint32_t op = lane ? 0x4e041c00 | (lane << 19) : 0x4e040c00; // INS or DUP
+            put(f->e, op | (11 << 5) | (mul ? 26 : 25));
+        }
+    } else if (f->product) {
         ext_load(f, 24, 4);
         f->p.written |= 256;
         ext_product(f, fp_reg(f, f->p.top));
@@ -451,7 +497,7 @@ static void graph_predicate(Emit *e, const RSBlock *block, unsigned first,
         }
     }
     if (f.p.top != p->top || f.p.live != p->live || f.p.empty != p->empty ||
-        f.p.written != p->written || f.p.access != p->access || f.p.required || f.product || f.stores) {
+        f.p.written != p->written || f.p.access != p->access || f.p.required || f.gather || f.product || f.stores) {
         e->failed = true;
         return;
     }
@@ -681,7 +727,7 @@ static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, const 
     if (w != 16 && (stores || p->arithmetic)) fp_narrow_status(&f, 9, math > 1);
     if (f.p.top != p->top || f.p.live != p->live || f.p.required != p->required ||
         f.p.empty != p->empty || f.p.written != p->written || f.p.access != p->access ||
-        f.p.data != p->data || f.product || f.stores != stores || f.changed != changes) {
+        f.p.data != p->data || f.gather || f.product || f.stores != stores || f.changed != changes) {
         e->failed = true;
         return;
     }
@@ -817,7 +863,7 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
     }
     bool short_stack = (!f.p.compare && !f.p.status_tail) ||
                        (f.p.compare && f.p.status_tail == 3 && block->op[end-1].opcode != 0xd9);
-    if (f.product || !count || (count < 3 && !short_stack) || ip != block->plan.size) return false;
+    if (f.gather || f.product || !count || (count < 3 && !short_stack) || ip != block->plan.size) return false;
     if (f.w == 16) {
         access_reg(e, true, 4, 9, frame, X87_SLOT(fp_last));
         for (unsigned i = 0; i < 9; ++i) if (f.p.written & (1u << i))

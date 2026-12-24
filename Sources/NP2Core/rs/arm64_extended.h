@@ -338,4 +338,123 @@ static void ext_predicate(Emit *e)
         "orr w12,w12,w13,lsl #14\n");
 }
 
+// Sum of three m32 products at PC64. The three pairs are gathered
+// with their original DTLB checks into lanes 0..2 of Q25 and Q26.
+// Lane 3 duplicates lane 0 for the reductions. Q6/Q7 are available
+// only in a transaction with neither deferred stores nor a MOV prefix.
+// Use integer NEON operations only, including on signed zeros.
+static void ext_dot(FPStack *f, unsigned dst, unsigned popped, bool keep)
+{
+    Emit *e = f->e;
+    if (keep) { RS87_EMIT("umov w21,v26.s[2]\n"); }
+    // Strip the sign, rotate E=255 and E=0 to the lowest two bins.
+    // Exempt exact signed zeros. Reject every other value in the bins.
+    RS87_EMIT(
+        "shl v6.4s,v25.4s,#1\n"
+        "shl v7.4s,v26.4s,#1\n"
+        "movi v27.4s,#1,lsl #24\n"
+        "cmeq v24.4s,v6.4s,#0\n"
+        "add v6.4s,v6.4s,v27.4s\n"
+        "orr v6.16b,v6.16b,v24.16b\n"
+        "cmeq v24.4s,v7.4s,#0\n"
+        "add v7.4s,v7.4s,v27.4s\n"
+        "orr v7.16b,v7.16b,v24.16b\n"
+        "umin v27.4s,v6.4s,v7.4s\n"
+        "uminv s27,v27.4s\n"
+        "fmov w11,s27\n"
+        "lsr w11,w11,#25\n");
+    fp_guard(f, put(e, 0x34000000 | 11)); // CBZ W11
+    // E is the maximum exponent sum of nonzero products. Their
+    // unsigned 24x24-bit mantissas scale by 2^(13 - (E - ei)).
+    // Hence even the sum of three magnitudes fits a signed int64,
+    // and no bit in either scalar FADDP could have rounded.
+    RS87_EMIT(
+        "ushr v6.4s,v25.4s,#23\n"
+        "ushr v7.4s,v26.4s,#23\n"
+        "bic v6.4s,#1,lsl #8\n"
+        "bic v7.4s,#1,lsl #8\n"
+        "umin v24.4s,v6.4s,v7.4s\n"
+        "add v6.4s,v6.4s,v7.4s\n"
+        "cmeq v24.4s,v24.4s,#0\n"
+        "bic v6.16b,v6.16b,v24.16b\n"
+        "umaxv s7,v6.4s\n"
+        "fmov w12,s7\n"
+        "dup v7.4s,v7.s[0]\n"
+        "sub v7.4s,v7.4s,v6.4s\n"
+        "bic v7.16b,v7.16b,v24.16b\n"
+        "umaxv s27,v7.4s\n"
+        "fmov w11,s27\n"
+        "cmp w11,#13\n");
+    fp_guard(f, put(e, 0x54000000 | HI));
+    RS87_EMIT(
+        "eor v6.16b,v25.16b,v26.16b\n"
+        "sshr v6.4s,v6.4s,#31\n"
+        "shl v25.4s,v25.4s,#9\n"
+        "shl v26.4s,v26.4s,#9\n"
+        "ushr v25.4s,v25.4s,#9\n"
+        "ushr v26.4s,v26.4s,#9\n"
+        "orr v25.4s,#0x80,lsl #16\n"
+        "orr v26.4s,#0x80,lsl #16\n"
+        "bic v25.16b,v25.16b,v24.16b\n"
+        "eor v25.16b,v25.16b,v6.16b\n"
+        "sub v25.4s,v25.4s,v6.4s\n"
+        "movi v27.4s,#13\n"
+        "sub v7.4s,v27.4s,v7.4s\n"
+        "smull v27.2d,v25.2s,v26.2s\n"
+        "smull2 v26.2d,v25.4s,v26.4s\n"
+        "ushll v25.2d,v7.2s,#0\n"
+        "ushll2 v7.2d,v7.4s,#0\n"
+        "sshl v27.2d,v27.2d,v25.2d\n"
+        "sshl v26.2d,v26.2d,v7.2d\n"
+        "addp d27,v27.2d\n"
+        "uminv s24,v6.4s\n"
+        "fmov w17,s24\n"
+        "fmov x11,d27\n"
+        "fmov x13,d26\n"
+        // Each signed term is now multiplied by 2^(E - 313).
+        "mov w15,#0x3f05\n" // 16383 + 63 - 313
+        "add w12,w12,w15\n"
+        "adds x11,x11,x13\n"
+        "asr x15,x11,#63\n"
+        "csel w17,w17,w15,eq\n" // -0 only for three negative zeros
+        "cneg x11,x11,mi\n"
+        "and w17,w17,#0x8000\n"
+        "clz x15,x11\n"
+        "lsl x11,x11,x15\n"
+        "sub w14,w12,w15\n"
+        "csel w14,wzr,w14,eq\n"
+        "orr w14,w14,w17\n"
+        "mov w9,#0\n");
+    put(e, 0x9e670000 | (11 << 5) | dst);
+    put(e, 0x4e181c00 | (14 << 5) | dst);
+    // Restore the last popped product, even an exact negative zero.
+    if (popped) {
+        RS87_EMIT(
+            "umov w15,v6.s[2]\n"
+            "cmp x13,#0\n"
+            "cneg x13,x13,mi\n"
+            "clz x16,x13\n"
+            "lsl x13,x13,x16\n"
+            "sub w12,w12,w16\n"
+            "csel w12,wzr,w12,eq\n"
+            "and w15,w15,#0x8000\n"
+            "orr w12,w12,w15\n");
+        put(e, 0x9e670000 | (13 << 5) | popped);
+        put(e, 0x4e181c00 | (12 << 5) | popped);
+    }
+    if (keep) {
+        RS87_EMIT(
+            "ubfx w12,w21,#23,#8\n"
+            "lsr w13,w21,#31\n"
+            "lsl x11,x21,#40\n"
+            "mov w14,#0x3f80\n"
+            "cbz w12,1f\n"
+            "orr x11,x11,#0x8000000000000000\n"
+            "add w12,w12,w14\n"
+            "1: orr w12,w12,w13,lsl #15\n"
+            "fmov d24,x11\n"
+            "mov v24.d[1],x12\n");
+    }
+}
+
 #undef RS87_EMIT

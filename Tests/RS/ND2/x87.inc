@@ -212,7 +212,7 @@ static int extended_edges(void)
 static int x87_stack_check(uint32_t linear, unsigned physical)
 {
     enum { id = 32769, N = 4096 };
-    static const struct { unsigned size; uint8_t code[32]; } patterns[] = {
+    static const struct { unsigned size; uint8_t code[64]; } patterns[] = {
         {15, {0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,8, 0xd8,0x4e,12, 0xde,0xc1, 0xd9,0x1f}},
         {18, {0xd9,0x06, 0xd9,0x46,4, 0xd9,0xc9, 0xd9,0xe0, 0xde,0xe1, 0xd9,0x17,
               0xdd,0x5f,8, 0xd9,0xe8}},
@@ -269,7 +269,16 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         {12,{0xd9,0x06, 0xdd,0x1f, 0xd9,0x46,8, 0xd8,0x4e,4, 0xd9,0xe1}},
         {15,{0xd9,0x06, 0xdd,0x17, 0x8b,0x46,4, 0x89,0x47,2, 0x8b,0x4f,2, 0xd9,0xe0}},
         {14,{0xd9,0x06, 0xdd,0x17, 0x8b,0x46,4, 0x89,0x47,2, 0x8b,0x0e, 0xd9,0xe0}},
-        {12,{0xd9,0x06, 0xdd,0x1f, 0xd9,0x46,8, 0xd8,0x4e,0, 0xd9,0xe1}}
+        {12,{0xd9,0x06, 0xdd,0x1f, 0xd9,0x46,8, 0xd8,0x4e,0, 0xd9,0xe1}},
+        // Three m32 products and both intermediate FADDPs. Observe
+        // the popped slot, its replacement and the ninth operand.
+#define RS_TEST_DOT 0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,8, 0xd8,0x4e,12, \
+                    0xde,0xc1, 0xd9,0x46,16, 0xd8,0x4e,20, 0xde,0xc1
+        {21,{RS_TEST_DOT}},
+        {25,{RS_TEST_DOT, 0xd9,0x06, 0xde,0xc1}},
+        {31,{RS_TEST_DOT, 0xd8,0x5e,24, 0xdf,0xe0, 0xf6,0xc4,0x41, 0x75,0}},
+        {54,{RS_TEST_DOT, RS_TEST_DOT, 0xde,0xe9, 0xd8,0x5e,24, 0xdf,0xe0, 0xf6,0xc4,0x41, 0x75,0}}
+#undef RS_TEST_DOT
     };
     extern const void * MEMCALL cpu_rs_user_map(void);
     if (!rs_host_can_compile()) return 1;
@@ -282,8 +291,10 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         laddr2paddr(linear + j*8192, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
         laddr2paddr(linear + j*8192, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
     }
+    enum { dots = sizeof patterns / sizeof patterns[0] - 4 };
     for (unsigned kind = 0; kind < sizeof patterns / sizeof patterns[0]; ++kind)
     for (unsigned mode = 0; mode < 3; ++mode) {
+        if (kind >= dots && mode != 2) continue;
         if ((kind == 4 || kind == 31) && !mode) continue;
         if (kind >= 9 && kind < 21 && mode != 2) continue;
         if (mode == 2 && (kind == 4 || kind == 5 || kind == 8)) continue;
@@ -382,6 +393,30 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                 const uint32_t samples[] = {0x3f000000,0x40000000,0xbf400000,0x3fe00000};
                 memcpy(base, samples, sizeof samples);
             }
+            if (kind >= dots) {
+                unsigned test = i & 31;
+                // The second form adds another unscaled m32 after the
+                // dot. Keep that addition outside its own 64/65-bit
+                // rounding guard when checking the vector path.
+                unsigned e = kind == dots + 1 ? 120 + (i / 32) % 16 : 1 + (i / 32) * 239 / 128;
+                for (unsigned j = 0; j < 6; ++j) {
+                    uint32_t v = (e << 23) | (x87_sample() & 0x807fffffu);
+                    if (test >= 2 && test <= 4 && j == 4) v += (test + 10) << 23;
+                    if (test == 5) v = 0x7f7fffffu;
+                    if (test == 6) v = 0x00800000u;
+                    if (test == 7 || test == 8) v = !(j & 1) ? 0x80000000u : 0x3f800000u;
+                    if (test == 8 && j == 2) v = 0;
+                    if (test == 10 || test == 12) {
+                        v = j == 2 ? 0xbf800000u : 0x3f800000u;
+                        if (j == 4) v = test == 10 ? 0 : 0xb9800000;
+                    }
+                    if (test >= 13 && test <= 15 && j == ((i >> 5) % 6))
+                        v = test == 13 ? 1 : test == 14 ? 0x7f800000 : 0xffc00001;
+                    if (test >= 20 && (i >> (j + 5) & 1)) v &= 0x80000000u;
+                    rs_write(base + 4*j, 4, v);
+                }
+                rs_write(base + 24, 4, 0x3f000000u);
+            }
             memcpy(base + 64, patterns[kind].code, patterns[kind].size);
             rs_x87_select();
             RSChain x = {.issue = &b, .pc = 0x418201, .code = base + 64, .ram = cpu_rs_user_map()};
@@ -422,6 +457,10 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             XCHECK(fpcr == fpcr2 && fpsr == fpsr2);
 #endif
             if (kind >= 30 && (i & 31) == 18) XCHECK(fast);
+            if (kind >= dots) {
+                if ((i & 31) == 4 || ((i & 31) >= 13 && (i & 31) <= 15)) XCHECK(!fast);
+                if ((i & 31) >= 2 && (i & 31) <= 8 && (i & 31) != 4) XCHECK(fast);
+            }
             // FST starts at byte 7. Reads at 12 and 4 straddle an
             // edge. The factor at 0 does not overlap the store.
             if ((kind == 37 || kind == 38 || kind == 41) && (i & 31) == 19)
@@ -758,8 +797,8 @@ static int x87_graph_check(uint32_t linear, unsigned physical)
     if (!rs_host_can_compile()) return 1;
     CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
     laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
-    for (unsigned kind = 0; kind < 4; ++kind) {
-        uint8_t bytes[] = {
+    for (unsigned kind = 0; kind < 5; ++kind) {
+        uint8_t bytes[37] = {
             0xd9,0x06,        // FLD [ESI]
             0xd8,0x4e,8,      // FMUL [ESI+8]
             0xd8,0x5e,16,     // FCOMP [ESI+16]
@@ -770,24 +809,37 @@ static int x87_graph_check(uint32_t linear, unsigned physical)
         };
         if (kind & 1) { bytes[0] = 0xdd; bytes[2] = 0xdc; }
         if (kind & 2) { bytes[5] = 0xdc; bytes[12] = 0x45; bytes[13] = 0x7a; }
-        RSBlock a = {.tag = 0x408020}, b = {.tag = 0x40802f};
+        unsigned split = 15;
+        if (kind == 4) {
+            // Keep the integer edge live across three products, FCOMP
+            // and a failed access or numeric guard on the next lap.
+            const uint8_t dot[] = {
+                0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,8, 0xd8,0x4e,12,
+                0xde,0xc1, 0xd9,0x46,16, 0xd8,0x4e,20, 0xde,0xc1
+            };
+            memmove(bytes + sizeof dot, bytes + 5, 16);
+            memcpy(bytes, dot, sizeof dot);
+            split = sizeof dot + 10;
+            bytes[split + 5] = (uint8_t)(0u - split - 6);
+        }
+        RSBlock a = {.tag = 0x408020}, b = {.tag = 0x408020 + split};
         const RSBlock *nodes[] = {&a, &b};
         RSCode code;
         RSRegion g = {0};
         FPU_CTRLWORD = 0x37f;
         rs_x87_select();
-        rs_decode_block(&a, bytes, 15, RS_OP32 | RS_AS32);
-        rs_decode_block(&b, bytes + 15, 6, RS_OP32 | RS_AS32);
+        rs_decode_block(&a, bytes, split, RS_OP32 | RS_AS32);
+        rs_decode_block(&b, bytes + split, 6, RS_OP32 | RS_AS32);
         XCHECK(rs_x87_compile(&a) && rs_region_predicate(&a));
         XCHECK(rs_lower_chain(&b, &code, RS_USER));
         b.plan.native = rs_host_publish(code.words, code.bytes);
         XCHECK(b.plan.native && rs_lower_region(nodes, 2, &g, &code));
-        XCHECK(g.fp_empty == 128 && !g.vectors && g.ram && g.span == sizeof bytes);
+        XCHECK(g.fp_empty == (kind == 4 ? 192u : 128u) && !g.vectors && g.ram && g.span == split + 6);
         RSNative graph = rs_host_publish(code.words, code.bytes);
         XCHECK(graph);
         int reserve = a.plan.stack.clocks - a.op[a.plan.count-1].cycles + 1;
         a.plan.stack.run = NULL;
-        memcpy(mem + physical + 192, bytes, sizeof bytes);
+        memcpy(mem + physical + 192, bytes, split + 6);
         for (unsigned i = 0; i < 4096; ++i) {
             id = 40000 + kind*4096 + i;
             unsigned test = i & 31, fault = test == 1 || test == 2 ? 0 : test == 3 || test == 4 ? 1 : 7;
@@ -802,6 +854,7 @@ static int x87_graph_check(uint32_t linear, unsigned physical)
             FPU_STATUSWORD = x87_sample() & 0x473f;
             FPU_STAT_TOP = x87_sample() & 7;
             FPU_STAT.tag[(FPU_STAT_TOP + 7) & 7] = test == 6 ? TAG_Valid : TAG_Empty;
+            if (kind == 4) FPU_STAT.tag[(FPU_STAT_TOP + 6) & 7] = TAG_Empty;
             FPU_STAT.tag[8] = test == 7 ? TAG_Empty : TAG_Valid;
             if (test == 8) CPU_CR0 |= CPU_CR0_TS;
             else CPU_CR0 &= ~CPU_CR0_TS;
@@ -825,6 +878,10 @@ static int x87_graph_check(uint32_t linear, unsigned physical)
                 if (test == 12 && k == 2) v = 0;
                 if (j == fault * 3 + 2)
                     v = test == 4 ? 1 : wide ? UINT64_C(0x7ff8000000000000) : 0x7fc00000;
+                if (kind == 4) {
+                    unsigned factor = test <= 4 ? 0x3f800000u : 0x3f800000u | (x87_sample() & 0x807fffffu);
+                    v |= (uint64_t)factor << 32;
+                }
                 memcpy(mem + physical + 8*j, &v, 8);
             }
             FPU_STAT_S original = FPU_STAT;
