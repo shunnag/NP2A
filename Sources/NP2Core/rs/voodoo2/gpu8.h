@@ -40,7 +40,7 @@ typedef struct {
     // tiled is zero for a flat list or log2(tile width) for a grid.
     unsigned left, top, width, height, cards, faces, tiled, features;
 } RS8Region;
-enum { RS8_NEEDS_DXT = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8 };
+enum { RS8_NEEDS_DXT = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16 };
 
 typedef struct {
     RS8Face *faces;

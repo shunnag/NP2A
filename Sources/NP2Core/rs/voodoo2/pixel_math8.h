@@ -1,0 +1,208 @@
+// The CPU and Metal compile this same, bounded ps_1_1 evaluator. Only
+// storage qualifiers, vector builtins and texture reads are platform-specific.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef RS8_PIXEL_CODE
+#define RS8_PIXEL_CODE(...) __VA_ARGS__
+#define PS_LOCAL
+#define PS_SHARED
+#define PS_SPLAT(x) ((RS8Color)(x))
+#define PS_LIMIT(x, lo, hi) __builtin_elementwise_max(PS_SPLAT(lo), __builtin_elementwise_min((x), PS_SPLAT(hi)))
+#define PS_ABS(x) fabsf(x)
+#define PS_COMBINE(m, f, d, a, b, second) rs8_combine(&(m)->stage, f, d, a, b, second)
+#define PS_FILTER(ram, m, i, uv, lod) rs8_filter(ram, &(m)->face[i], &(m)->stage, uv, lod)
+#endif
+RS8_PIXEL_CODE(
+static inline RS8Color rs8_ps_arg(PS_LOCAL const RS8Color *r, unsigned a)
+{
+    RS8Color value = r[a & 255];
+    unsigned sw = (a >> 16) & 255;
+    if (sw != 0xe4) {
+        RS8Color b;
+        b.x = value[sw & 3];
+        b.y = value[(sw >> 2) & 3];
+        b.z = value[(sw >> 4) & 3];
+        b.w = value[(sw >> 6) & 3];
+        value = b;
+    }
+    switch (a >> 24) {
+    case 1: return -value;
+    case 2: return value - .5f;
+    case 3: return .5f - value;
+    case 4: return 2.f * value - 1.f;
+    case 5: return 1.f - 2.f * value;
+    case 6: return 1.f - value;
+    case 7: return 2.f * value;
+    case 8: return -2.f * value;
+    default: return value;
+    }
+}
+
+static inline float rs8_ps_dot(RS8Color a, RS8Color b)
+{
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+static inline RS8Color rs8_ps_alu(PS_LOCAL const RS8Color *r, PS_SHARED const RS8PSInstruction *i)
+{
+    unsigned op = i->op & 255;
+    RS8Color a = rs8_ps_arg(r, i->src[0]), v = a;
+    if (op != 1) {
+        RS8Color b = rs8_ps_arg(r, i->src[1]);
+        switch (op) {
+        case 2: v = a + b; break;
+        case 3: v = a - b; break;
+        case 4: v = a * b + rs8_ps_arg(r, i->src[2]); break;
+        case 5: v = a * b; break;
+        case 8: v = PS_SPLAT(rs8_ps_dot(a, b)); break;
+        case 18: v = a * b + (1.f - a) * rs8_ps_arg(r, i->src[2]); break;
+        case 80: v = a.w > .5f ? b : rs8_ps_arg(r, i->src[2]); break;
+        }
+    }
+    unsigned shift = i->dst >> 24;
+    if (shift) v *= shift == 1 ? 2.f : shift == 2 ? 4.f : .5f;
+    if (i->dst & 0x100000u) return PS_LIMIT(v, 0.f, 1.f);
+    return PS_LIMIT(v, -8.f, 8.f);
+}
+
+static inline void rs8_ps_put(PS_LOCAL RS8Color *r, unsigned dst, RS8Color v)
+{
+    PS_LOCAL RS8Color *d = r + (dst & 255);
+    if (dst & 0x10000u) d->x = v.x;
+    if (dst & 0x20000u) d->y = v.y;
+    if (dst & 0x40000u) d->z = v.z;
+    if (dst & 0x80000u) d->w = v.w;
+}
+
+// Direct3D face order +X, -X, +Y, -Y, +Z, -Z. Positive V is down.
+static inline unsigned rs8_ps_cube(RS8Color t, PS_LOCAL RS8UV *st)
+{
+    float x = PS_ABS(t.x), y = PS_ABS(t.y), z = PS_ABS(t.z);
+    float major;
+    unsigned face;
+    if (x >= y && x >= z) {
+        major = x;
+        face = t.x < 0 ? 1 : 0;
+        st->x = t.x < 0 ? t.z : -t.z;
+        st->y = -t.y;
+    } else if (y >= z) {
+        major = y;
+        face = t.y < 0 ? 3 : 2;
+        st->x = t.x;
+        st->y = t.y < 0 ? -t.z : t.z;
+    } else {
+        major = z;
+        face = t.z < 0 ? 5 : 4;
+        st->x = t.z < 0 ? -t.x : t.x;
+        st->y = -t.y;
+    }
+    if (major > 0) *st /= major;
+    *st = (*st + 1.f) * .5f;
+    return face;
+}
+
+static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                                   PS_SHARED const RS8PSFace *f, RS8Color weights,
+                                   PS_LOCAL RS8Color *src, RS8Color secondary)
+{
+    RS8Color r[16], tc[4];
+    for (unsigned j = 0; j < 6; ++j) r[j] = PS_SPLAT(0.f);
+    r[6] = PS_LIMIT(*src, 0.f, 1.f);
+    r[7] = PS_LIMIT(secondary, 0.f, 1.f);
+    for (unsigned j = 0; j < 8; ++j) r[8 + j] = m->constants[j];
+    for (unsigned j = 0; j < 4; ++j)
+        tc[j] = weights.x * f->v[0].t[j] + weights.y * f->v[1].t[j] + weights.z * f->v[2].t[j];
+    if (!m->program.count) {
+        // Fixed-function cube maps and a fourth texture share the
+        // full coordinates, without inventing a guest shader.
+        RS8Color result = *src;
+        float light = 1.f;
+        for (unsigned j = 0; j < m->program.addressing; ++j) {
+            PS_SHARED const RS8PSMap *s = m->map + j;
+            RS8UV uv = tc[j].xy;
+            unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tc[j], &uv) : 0;
+            RS8Color t = PS_FILTER(ram, s, face, uv, f->lod[j]);
+            t.xyz *= light;
+            light = 1.f;
+            unsigned op = s->stage.color;
+            if (op == 22 || op == 23) {
+                tc[j+1].x += t.x * s->bump[0] + t.y * s->bump[2];
+                tc[j+1].y += t.x * s->bump[1] + t.y * s->bump[3];
+                if (op == 23) light = PS_LIMIT(t * s->bump[4] + s->bump[5], 0.f, 1.f).z;
+            } else result = PS_COMBINE(s, m->constants[0], *src, result, t, secondary);
+        }
+        *src = result;
+        return true;
+    }
+    RS8Color normal = PS_SPLAT(0.f);
+    unsigned row = 0;
+    for (unsigned k = 0; k < m->program.addressing; ++k) {
+        PS_SHARED const RS8PSInstruction *i = m->program.inst + k;
+        unsigned target = i->dst & 255, j = target - 2;
+        RS8Color tex = tc[j];
+        unsigned op = i->op;
+        if (op == 64) {
+            tex.w = 1;
+            r[target] = PS_LIMIT(tex, 0.f, 1.f);
+            continue;
+        }
+        if (op == 65) {
+            if (tex.x < 0 || tex.y < 0 || tex.z < 0) return false;
+            continue;
+        }
+        PS_SHARED const RS8PSMap *s = m->map + j;
+        float light = 1.f;
+        if (op != 66) {
+            RS8Color arg = rs8_ps_arg(r, i->src[0]);
+            if (op == 67 || op == 68) {
+                tex.x += arg.x * s->bump[0] + arg.y * s->bump[2];
+                tex.y += arg.x * s->bump[1] + arg.y * s->bump[3];
+                if (op == 68) light = arg.z * s->bump[4] + s->bump[5];
+            } else if (op == 69) tex.xy = arg.wx;
+            else if (op == 70) tex.xy = arg.yz;
+            else {
+                normal[row++] = rs8_ps_dot(tex, arg);
+                if (op == 71 || op == 73) continue;
+                tex = normal;
+                if (op == 76 || op == 77) {
+                    RS8Color eye;
+                    if (op == 76) eye = rs8_ps_arg(r, i->src[1]);
+                    else {
+                        eye.x = tc[j - 2].w;
+                        eye.y = tc[j - 1].w;
+                        eye.z = tc[j].w;
+                        eye.w = 0;
+                    }
+                    float norm = rs8_ps_dot(tex, tex);
+                    if (norm > 1.e-20f) tex = (2.f * rs8_ps_dot(tex, eye) / norm) * tex - eye;
+                }
+                row = 0;
+            }
+        }
+        if (!(PS_ABS(tex.x) <= 1.e30f && PS_ABS(tex.y) <= 1.e30f && PS_ABS(tex.z) <= 1.e30f))
+            return false;
+        RS8UV uv = tex.xy;
+        unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tex, &uv) : 0;
+        r[target] = PS_FILTER(ram, s, face, uv, f->lod[j]) * light;
+    }
+    for (unsigned k = m->program.addressing; k < m->program.count; ++k) {
+        PS_SHARED const RS8PSInstruction *i = m->program.inst + k;
+        RS8Color v = rs8_ps_alu(r, i);
+        if (k + 1 < m->program.count && (i[1].op & 0x40000000u)) {
+            RS8Color paired = rs8_ps_alu(r, i + 1);
+            rs8_ps_put(r, i[1].dst, paired);
+            ++k;
+        }
+        rs8_ps_put(r, i->dst, v);
+    }
+    *src = PS_LIMIT(r[0], 0.f, 1.f);
+    return true;
+}
+)
+#undef RS8_PIXEL_CODE
+#undef PS_LOCAL
+#undef PS_SHARED
+#undef PS_SPLAT
+#undef PS_LIMIT
+#undef PS_ABS
+#undef PS_FILTER
+#undef PS_COMBINE

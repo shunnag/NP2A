@@ -1,0 +1,116 @@
+// DX8 pixel program transport. Instruction count, register indices,
+// relative texture reads and modifier fields are bounded independently
+// by the display driver and host. No dynamic control flow or shader JIT.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+#include "program8.h"
+
+enum {
+    RS8_PS_PROBE = 21, RS8_PS_DRAW, RS8_PS_CASCADE,
+    RS8_PS_CONSTANTS = 8, RS8_PS_SAMPLERS = 4, RS8_PS_WORDS = 96,
+    RS8_PS_SLOTS = 20, RS8_PS_T = 2, RS8_PS_V = 6, RS8_PS_C = 8
+};
+typedef struct { unsigned size, code[RS8_PS_WORDS]; } RS8PSCode;
+typedef struct { RS8Image face[6]; } RS8Cube;
+typedef struct {
+    RS8Second fourth;
+    unsigned bump2[6], bump3[6];
+    unsigned program, maps[4], cubes, constants[8][4];
+} RS8PSBinding;
+typedef struct { RS8VSDraw vertex; RS8PSBinding pixel; } RS8PSDraw;
+_Static_assert(sizeof(RS8PSDraw) <= 4096 && sizeof(RS8PSCode) <= 4096 &&
+               sizeof(RS8Cube) <= 4096, "RS3D pixel program transport");
+
+typedef struct { unsigned op, dst, src[3]; } RS8PSInstruction;
+typedef struct {
+    unsigned count, addressing, coords, samples;
+    RS8PSInstruction inst[RS8_PS_SLOTS];
+} RS8PSProgram;
+
+// Word count including opcode and destination. High bit 30 joins
+// disjoint RGB/alpha instructions that read the same old registers.
+static inline unsigned rs8_ps_length(unsigned token)
+{
+    switch (token & ~0x40000000u) {
+    case 64: case 65: case 66: return 2;
+    case 1: case 67: case 68: case 69: case 70: case 71: case 72: case 73:
+    case 74: case 77: return 3;
+    case 2: case 3: case 5: case 8: case 76: return 4;
+    case 4: case 18: case 80: return 5;
+    default: return 0;
+    }
+}
+
+// Normalize four small register files to r0..r1, t0..t3, v0..v1, c0..c7.
+static inline unsigned rs8_ps_reg(unsigned arg)
+{
+    unsigned bank = (arg >> 28) & 7, n = arg & 0x7ff;
+    if ((arg >> 31) && !(arg & 0xf800u)) {
+        if (bank == 0 && n < 2) return n;
+        if (bank == 1 && n < 2) return RS8_PS_V + n;
+        if (bank == 2 && n < 8) return RS8_PS_C + n;
+        if (bank == 3 && n < 4) return RS8_PS_T + n;
+    }
+    return 16;
+}
+
+static inline int rs8_ps_decode(RS8PSProgram *out, const RS8PSCode *fn)
+{
+    unsigned arithmetic = 0, matrix = 0, written = 0, results = 0;
+    out->count = out->addressing = out->coords = out->samples = 0;
+    if (fn->size > RS8_PS_WORDS) return 0;
+    for (unsigned pc = 0; pc < fn->size;) {
+        const unsigned *p = fn->code + pc;
+        unsigned n = rs8_ps_length(*p);
+        if (!n || n > fn->size - pc || out->count == RS8_PS_SLOTS) return 0;
+        pc += n;
+        unsigned op = *p & ~0x40000000u, together = *p & 0x40000000u;
+        unsigned dst = rs8_ps_reg(p[1]), mask = (p[1] >> 16) & 15;
+        unsigned shift = (p[1] >> 24) & 15;
+        if (dst >= RS8_PS_V || !mask || (p[1] & 0xe00000u) ||
+            (shift > 2 && shift != 15)) return 0;
+        RS8PSInstruction *i = out->inst + out->count;
+        i->op = *p;
+        i->dst = dst | (p[1] & 0x0f1f0000u);
+        for (unsigned j = 0; j + 2 < n; ++j) {
+            unsigned a = p[j + 2], r = rs8_ps_reg(a);
+            if (r == 16 || ((a >> 24) & 15) > 8) return 0;
+            i->src[j] = r | (a & 0x0fff0000u);
+        }
+        if (op >= 64 && op <= 77) {
+            if (out->addressing != out->count || out->addressing == 4 ||
+                dst < RS8_PS_T || together || mask != 15 || (p[1] & 0x0f100000u)) return 0;
+            unsigned unit = dst - RS8_PS_T;
+            if (n > 2) {
+                unsigned src = i->src[0] & 255;
+                if (src < RS8_PS_T || src >= dst || !(written & (1u << src))) return 0;
+                if (n > 3 && (i->src[1] & 255) < RS8_PS_C) return 0;
+            }
+            // Dependent reads use the original coordinates of the
+            // destination. Matrix rows have to be consecutive.
+            if (matrix && (unit != ((out->inst[out->count-1].dst & 255) - RS8_PS_T + 1) ||
+                (matrix == 1 ? op != 72 : matrix == 2 ? op != 73 :
+                    (op != 74 && op != 76 && op != 77)))) return 0;
+            if (op == 71) matrix = 1;
+            else if (op == 73) matrix = matrix == 2 ? 3 : 2;
+            else {
+                if ((op == 72 && matrix != 1) || (op >= 74 && matrix != 3)) return 0;
+                matrix = 0;
+            }
+            if (op != 69 && op != 70) out->coords |= 1u << unit;
+            if (op != 64 && op != 65 && op != 71 && op != 73) out->samples |= 1u << unit;
+            if (op != 65) written |= 1u << dst;
+            ++out->addressing;
+        } else {
+            if (matrix) return 0;
+            if (together) {
+                if (out->count == out->addressing) return 0;
+                RS8PSInstruction *prev = i - 1;
+                if ((prev->op & 0x40000000u) || ((prev->dst >> 16) & mask)) return 0;
+            } else if (++arithmetic > 8) return 0;
+            if (dst == 0) results |= mask;
+        }
+        ++out->count;
+    }
+    return !matrix && (results & 7);
+}

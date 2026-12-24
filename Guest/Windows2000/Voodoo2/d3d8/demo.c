@@ -67,6 +67,7 @@ static BOOL lock_texture(IDirect3DTexture8 *image, unsigned level, D3DLOCKED_REC
 #include "info.h"
 #include "compressed.h"
 #include "program.h"
+#include "pixel.h"
 
 static DWORD texel(unsigned image, unsigned level)
 {
@@ -225,6 +226,9 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
     }
     // Leave both draws transparent when checking alpha rejection.
     unsigned index = compressed && transparent(n, level) ? n : (n + behind) % IMAGES;
+    if (cube_test) return cube_tile((index + level) % IMAGES, model, indices);
+    if (quad_test) for (unsigned i = 1; i < 4; ++i)
+        TRY("Four textures", IDirect3DDevice8_SetTexture(dev, i, (IDirect3DBaseTexture8 *)images[(index + i) % IMAGES]));
     IDirect3DTexture8 *first = images[index], *second = images[(index + 1) % IMAGES];
     if (triple) {
         first = base_map;
@@ -281,6 +285,11 @@ static BOOL pixels(unsigned level)
     for (unsigned n = 0; n < IMAGES; n++) {
         expected = colors[(n + level) % IMAGES];
         if (compressed && transparent(n, level)) expected = 0xffff;
+        if (quad_test) {
+            unsigned j = n + level;
+            expected = ((expected & colors[(j + 1) % IMAGES]) | colors[(j + 2) % IMAGES]) & colors[(j + 3) % IMAGES];
+        }
+        if (pixel_program && !quad_test && !dependent && level == 1) expected &= 0xf81f;
         if (color_only) {
             if (level == 1) expected |= 0xf800;
             if (level == 2) expected = 0xffff ^ (expected & 0xf81f);
@@ -366,19 +375,21 @@ static BOOL mode(IDirect3D8 *api)
     TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
         transform && !software ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
     if (buffered && !buffers()) return FALSE;
-    if (!color_only && !buffered && (large_map || software) && !effect_caps(api)) return FALSE;
+    if (!cube_test && !pixel_program && !color_only && !buffered && (large_map || software) && !effect_caps(api)) return FALSE;
     if (compressed) {
         if (!compressed_textures(api)) return FALSE;
-    } else if (effects ? !effect_textures() : !textures()) return FALSE;
+    } else if (!cube_test && (effects ? !effect_textures() : !textures())) return FALSE;
     TRY("FVF", IDirect3DDevice8_SetVertexShader(dev, (dual ? D3DFVF_TEX2 : D3DFVF_TEX1) |
         (transform ? D3DFVF_XYZ | D3DFVF_NORMAL : D3DFVF_XYZRHW | D3DFVF_DIFFUSE)));
     if (programmable && !setup_program(api)) return FALSE;
+    if ((pixel_program || quad_test || cube_test) && !setup_pixel(api)) return FALSE;
     TRY("Lighting", IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, transform && !programmable));
     TRY("Cull", IDirect3DDevice8_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE));
     TRY("Z test", IDirect3DDevice8_SetRenderState(dev, D3DRS_ZENABLE, TRUE));
     TRY("Mip selection", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MIPFILTER, D3DTEXF_POINT));
     for (unsigned level = 0; level < 3; level++) {
         if (transform && !(programmable ? set_lamp(level) : lighting(level))) return FALSE;
+        if (pixel_program && !quad_test && !dependent && !pixel_lamp(level)) return FALSE;
         if (color_only && !color_stages(level)) return FALSE;
         if (dual) {
             TRY("Second UV", IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_TEXCOORDINDEX, 1));
@@ -419,6 +430,7 @@ static BOOL mode(IDirect3D8 *api)
 
 static void release(void)
 {
+    if (dev) release_pixel();
     if (dev && vs_handle) {
         IDirect3DDevice8_SetVertexShader(dev, D3DFVF_XYZ | D3DFVF_NORMAL | D3DFVF_TEX1);
         IDirect3DDevice8_DeleteVertexShader(dev, vs_handle);
@@ -484,15 +496,23 @@ void start(void)
     software = !lstrcmpiA(name, "swbump") || !lstrcmpiA(name, "swtriple") ||
                !lstrcmpiA(name, "swwide") || !lstrcmpiA(name, "swcolor") || !lstrcmpiA(name, "swbuffer");
     software = software || !lstrcmpiA(name, "swvs") || !lstrcmpiA(name, "swvsvb");
+    software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
+               !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
+               !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat");
     mode = software ? name + 2 : name;
     large_map = !lstrcmpiA(mode, "wide");
     triple = large_map || !lstrcmpiA(mode, "triple");
     effects = triple || !lstrcmpiA(mode, "bump");
     dual = effects || !lstrcmpiA(mode, "dual");
     color_only = !lstrcmpiA(mode, "color");
-    buffered = !lstrcmpiA(mode, "buffer") || !lstrcmpiA(mode, "vsvb");
-    programmable = !lstrcmpiA(mode, "vs") || !lstrcmpiA(mode, "vsvb");
-    transform = programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
+    dependent = !lstrcmpiA(mode, "psmat");
+    cube_test = dependent || !lstrcmpiA(mode, "cube") || !lstrcmpiA(mode, "cubef");
+    quad_test = !lstrcmpiA(mode, "ps4") || !lstrcmpiA(mode, "quad");
+    buffered = !lstrcmpiA(mode, "buffer") || !lstrcmpiA(mode, "vsvb") || !lstrcmpiA(mode, "psvb");
+    pixel_program = dependent || !lstrcmpiA(mode, "cube") || !lstrcmpiA(mode, "ps4") ||
+                    !lstrcmpiA(mode, "ps") || !lstrcmpiA(mode, "psvb");
+    programmable = (pixel_program && !cube_test && !quad_test) || !lstrcmpiA(mode, "vs") || !lstrcmpiA(mode, "vsvb");
+    transform = cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
     if (window) DestroyWindow(window);
@@ -501,6 +521,10 @@ void start(void)
     if (ok) wsprintfA(info, "Direct3D 8 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
+                      dependent ? "ps_1_1 TEXM3x3TEX, six cube faces" :
+                      cube_test ? (pixel_program ? "ps_1_1, six cube faces" : "Fixed, six cube faces") :
+                      quad_test ? (pixel_program ? "ps_1_1, four samplers" : "Four fixed-function stages") :
+                      pixel_program ? (buffered ? "vs_1_1 + ps_1_1, VB/IB" : "vs_1_1 + ps_1_1, UP") :
                       programmable ? (buffered ? "vs_1_1, VB and IB" : "vs_1_1, user vertices") :
                       compressed ? "DXT1-5, alpha test, 3 mip levels" :
                       buffered ? "System memory VB and IB with offsets" :

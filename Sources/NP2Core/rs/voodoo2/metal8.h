@@ -11,7 +11,8 @@ static const unsigned rs8_sizes[] = {
 enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
 static id<MTLBuffer> rs8_buffers[RS8Buffers];
 // Match the Metal function constants in shader8.h.
-enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_LAYERS = 4, RS8_VARIANTS };
+enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_LAYERS = 4,
+       RS8_PIXEL = 5, RS8_VARIANTS };
 static id<MTLComputePipelineState> rs8_pipelines[RS8_VARIANTS];
 static bool rs8_tried;
 static dispatch_group_t rs8_building;
@@ -115,11 +116,14 @@ bool rs8_metal_run(const RS8Region *r, uint32_t counters[RS8_METRICS])
         case RS8_NON_565:                    kind = RS8_BASE; break;
         case RS8_NEEDS_LAYERS:               kind = RS8_LAYER_565; break;
         case RS8_NEEDS_LAYERS | RS8_NON_565: kind = RS8_BASE_LAYERS; break;
-        default: kind = (r->features & RS8_NEEDS_DXT) ? RS8_DXT : RS8_GENERAL; break;
+        default:
+            kind = (r->features & RS8_PIXEL_PROGRAM) ? RS8_PIXEL :
+                   (r->features & RS8_NEEDS_DXT) ? RS8_DXT : RS8_GENERAL;
+            break;
         }
         id<MTLComputePipelineState> chosen = rs8_pipelines[kind];
 #ifndef RS8_VERIFY
-        if (!chosen && kind != RS8_DXT) chosen = rs8_pipelines[RS8_GENERAL];
+        if (!chosen && kind != RS8_DXT && kind != RS8_PIXEL) chosen = rs8_pipelines[RS8_GENERAL];
 #endif
         if (!chosen) return false;
         memset(rs8_buffers[4].contents, 0, rs8_sizes[4]);

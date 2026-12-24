@@ -56,7 +56,11 @@ static void rs8_replay(const RS8Queue *a)
         r.next = m->next;
         r.third = m->third;
         memcpy(r.bump, m->bump, sizeof r.bump);
-        rs8_triangle(&r, face->v);
+        if (a->region.features & RS8_PIXEL_PROGRAM) {
+            const RS8PSState *ps = (const RS8PSState *)a->map.textures;
+            const RS8PSFace *extra = (const RS8PSFace *)(ps + 1);
+            rs8_raster(&r, face->v, ps, extra + i);
+        } else rs8_triangle(&r, face->v);
     }
 }
 

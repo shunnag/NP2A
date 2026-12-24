@@ -6,6 +6,7 @@
 #include "stream.h"
 #include "transform8.h"
 #include "shade8.h"
+#include "pixel_state8.h"
 #include <stdlib.h>
 
 #include "gpu8.h"
@@ -175,7 +176,8 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
 // Perform culling before evaluating attributes. Software T&L may leave
 // unused texture coordinates undefined on a back face. Never interpolate
 // an invalid coordinate on a visible face, even in a deferred draw.
-static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep)
+static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
+                           RS8PSUV *attr)
 {
     V2Point p[3];
     int left = (int)q->width, top = (int)q->height, right = 0, bottom = 0;
@@ -214,9 +216,19 @@ static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *k
         RS8Vertex swap = v[1];
         v[1] = v[2];
         v[2] = swap;
+        if (attr) {
+            RS8PSUV temp = attr[1];
+            attr[1] = attr[2];
+            attr[2] = temp;
+        }
     }
     *keep = true;
     return true;
+}
+
+static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep)
+{
+    return rs8_order_face(q, v, budget, keep, NULL);
 }
 
 // Both transformed and object-space draws use the same DP2 order.
@@ -348,7 +360,8 @@ static RS8UV rs8_perturb(RS8UV uv, RS8Color t, const float m[6], unsigned op, fl
     return uv;
 }
 
-static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
+static inline __attribute__((always_inline)) void
+rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const RS8PSFace *face)
 {
 #pragma clang fp contract(off)
     const RS8Packet *q = r->q;
@@ -412,7 +425,17 @@ static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
             }
             RS8Color src = w0 * color[0] + w1 * color[1] + w2 * color[2];
             RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
-            if (rs8_active(&q->image) && s->stage.color != 1) {
+            if (ps) {
+                RS8Color w = {w0, w1, w2, 0};
+                if (!affine) {
+                    w *= (RS8Color){v[0].rw, v[1].rw, v[2].rw, 0};
+                    w /= w.x + w.y + w.z;
+                }
+                if (!rs8_ps_fragment(r->ram, ps, face, w, &src, second)) {
+                    ++alpha;
+                    continue;
+                }
+            } else if (rs8_active(&q->image) && s->stage.color != 1) {
                 RS8Color location = w0 * uv[0] + w1 * uv[1] + w2 * uv[2];
                 if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
                 RS8Color diffuse = src, factor = rs8_rgba(s->factor);
@@ -463,6 +486,11 @@ static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
     }
 }
 
+static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
+{
+    rs8_raster(r, vertices, NULL, NULL);
+}
+
 #ifdef RS8_METAL
 #include "queue8.h"
 #else
@@ -476,6 +504,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *v)
 #endif
 
 #include "lighting8.h"
+#include "pixel_draw8.h"
 
 static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 {
@@ -488,6 +517,13 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool program = q.op == RS8_VS_DRAW;
     if (!program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) rs8_flush();
     switch (q.op) {
+    case RS8_PS_CASCADE:
+    case RS8_PS_DRAW: {
+        unsigned result = rs8_ps_draw(d, &r, &q);
+        if (result != ND2_OK) return result;
+        break;
+    }
+    case RS8_PS_PROBE:
     case RS8_VS_PROBE:
     case RS8_STREAM_PROBE:
     case RS8_COLOR_PROBE:

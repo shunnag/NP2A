@@ -140,7 +140,11 @@ static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
             }
             break;
         case SET_PIXEL_SHADER:
+#ifdef RS_XPDM_PS
+            if (!set_pixel8(f, value)) return FALSE;
+#else
             if (value) return FALSE;
+#endif
             break;
         case SET_STREAM:
         case SET_USER_STREAM:

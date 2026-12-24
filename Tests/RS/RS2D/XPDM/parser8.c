@@ -31,6 +31,14 @@ static void xpdm_report(unsigned code, unsigned data)
 static BOOL send8(Frame *f, unsigned op)
 {
 #ifdef RS_XPDM_VS
+#ifdef RS_XPDM_PS
+    if (op == RS8_PS_DRAW || op == RS8_PS_CASCADE) {
+        assert(op == RS8_PS_CASCADE || (f->active_ps && f->pixel.program));
+        f->packet.op = op;
+        ++pushes;
+        return TRUE;
+    }
+#endif
     if (op == RS8_VS_DRAW) {
         assert(f->active_vs && f->binding.program && f->binding.constants);
         f->packet.op = op;
@@ -269,6 +277,9 @@ static void sparse_lights(void)
 #include "test-streams8.inc"
 #ifdef RS_XPDM_VS
 #include "test-declaration8.inc"
+#ifdef RS_XPDM_PS
+#include "test-pixelstate8.inc"
+#endif
 #endif
 #endif
 
@@ -278,6 +289,9 @@ int main(void)
     stream_draws();
 #ifdef RS_XPDM_VS
     program_draws();
+#ifdef RS_XPDM_PS
+    pixel_commands();
+#endif
 #endif
 #endif
     color_stages();

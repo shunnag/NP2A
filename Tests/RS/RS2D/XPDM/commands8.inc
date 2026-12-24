@@ -26,12 +26,26 @@ static void invalidate8(Frame *f, DWORD key)
         if (f->copied[i] == key) f->copied[i] = 0;
 }
 
+#ifdef RS_XPDM_PS
+static void drop_cube8(Frame *f, unsigned slot)
+{
+    if (f->cube[slot]) {
+        EngFreeMem(f->cube[slot]);
+        f->cube[slot] = NULL;
+        --f->cubes;
+    }
+}
+#endif
+
 static RS8Image *replace8(Frame *f, DWORD key)
 {
     if (!key) return NULL;
     unsigned short *link = image_link8(f, key);
     if (*link) {
         invalidate8(f, key);
+#ifdef RS_XPDM_PS
+        drop_cube8(f, *link - 1);
+#endif
     } else {
         unsigned slot = f->spare;
         if (slot) f->spare = f->next[slot - 1];
@@ -61,6 +75,18 @@ static void forget8(Frame *f, DWORD key, DWORD base)
     unsigned short *link = image_link8(f, key);
     if (!*link) return;
     unsigned i = *link - 1;
+#ifdef RS_XPDM_PS
+    if (f->cube[i]) {
+        BOOL owns = !base;
+        for (unsigned j = 0; !owns && j < 6; ++j) {
+            const RS8Image *face = &f->cube[i]->face[j];
+            for (unsigned k = 0; k < face->levels; ++k)
+                if (base == rs8_offset_at(face, k)) owns = TRUE;
+        }
+        if (!owns) return;
+        drop_cube8(f, i);
+    } else
+#endif
     if (base && f->images[i].offset[0] != base) return;
 #ifdef RS_XPDM_DDI8
     if (f->buffers[i].size) {
@@ -137,12 +163,23 @@ static BOOL stage8(Frame *f, const BYTE *p)
     DWORD stage = word(p), state = word(p + 2), v = wide(p + 4);
     RS8Stage *s = &f->packet.style.stage;
 #ifdef RS_XPDM_TL
+#ifdef RS_XPDM_PS
+    if ((stage == 2 || stage == 3) && ((state >= 7 && state <= 10) || state == 22 || state == 23)) {
+        unsigned *matrix = stage == 2 ? f->pixel.bump2 : f->pixel.bump3;
+        matrix[state <= 10 ? state - 7 : state - 18] = v;
+        return TRUE;
+    }
+    if (stage == 3) {
+        if (!state) { f->tex3 = v; return TRUE; }
+        if (state == 24) { f->pixel.fourth.transform = v; return TRUE; }
+        s = &f->pixel.fourth.layer.stage;
+    } else
+#endif
     if (stage < 2 && ((state >= 7 && state <= 10) || state == 22 || state == 23)) {
         unsigned *matrix = stage ? f->middle_bump : f->bump;
         matrix[state <= 10 ? state - 7 : state - 18] = v;
         return TRUE;
-    }
-    if (stage == 1 || stage == 2) {
+    } else if (stage == 1 || stage == 2) {
         RS8Second *extra = stage == 1 ? &f->second : &f->third;
         if (!state) {
             if (stage == 1) f->tex1 = v;
@@ -195,12 +232,23 @@ static BOOL layer8(Frame *f, unsigned stage, DWORD key, DWORD transform, const R
 }
 #endif
 
+#ifdef RS_XPDM_PS
+#include "pixels8.inc"
+#endif
+
 static BOOL texture_ok(Frame *f)
 {
     // For XYZRHW the software vertex pipeline has already applied the
     // texture matrix. For XYZ the RS model-space path applies it.
     // Projected coordinates require a different vertex layout.
 #ifdef RS_XPDM_TL
+#ifdef RS_XPDM_PS
+    f->extended = 0;
+    if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1) {
+        if (!pixel_images8(f)) return FALSE;
+        if (f->extended) return TRUE;
+    }
+#endif
     const RS8Stage *first = &f->packet.style.stage;
     const RS8Stage *second = &f->second.layer.stage;
     const RS8Stage *third = &f->third.layer.stage;
@@ -275,6 +323,12 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         op = RS8_MODEL;
         f->tl.transform = f->transform;
     }
+#ifdef RS_XPDM_PS
+    if (f->extended) {
+        if (op != RS8_VS_DRAW) f->binding = (RS8VSBinding){f->layers, 0, 0};
+        op = f->active_ps ? RS8_PS_DRAW : RS8_PS_CASCADE;
+    } else
+#endif
     if (f->layers >= 2 && (op == RS8_DRAW || op == RS8_MODEL)) {
         if (f->layers == 3) {
             op = op == RS8_MODEL ? RS8_TRIPLE_MODEL : RS8_TRIPLE;
@@ -309,6 +363,13 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         switch (code) {
 #ifdef RS_XPDM_DDI8
 #ifdef RS_XPDM_VS
+#ifdef RS_XPDM_PS
+        case CREATE_PS:
+        case DELETE_PS:
+        case CONSTANTS_PS:
+            if (!pixel_state8(f, code, n, data, &off, length)) return FALSE;
+            break;
+#endif
         case CREATE_VS:
         case DELETE_VS:
         case CONSTANTS_VS:

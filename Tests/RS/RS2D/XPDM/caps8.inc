@@ -59,6 +59,13 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
 #ifdef RS_XPDM_VS
         c.VertexShaderVersion = 0xfffe0101;
         c.MaxVertexShaderConst = RS8_VS_CONSTANTS;
+#ifdef RS_XPDM_PS
+        c.PixelShaderVersion = 0xffff0101u;
+        c.MaxPixelShaderValue = 8;
+        c.MaxSimultaneousTextures = c.MaxTextureBlendStages = c.FVFCaps = 4;
+        c.TextureCaps |= D3DPTEXTURECAPS_CUBEMAP | D3DPTEXTURECAPS_CUBEMAP_POW2 | D3DPTEXTURECAPS_MIPCUBEMAP;
+        c.CubeTextureFilterCaps = c.TextureFilterCaps;
+#endif
 #endif
         d->dwActualSize = min(sizeof c, expected);
         vertex_copy8(args, &c, d->dwActualSize);
@@ -88,6 +95,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             f.dwFourCC = format < RS8_DXT1 ? formats[format - 1] :
                          RS8_DXT_FIRST + ((format - RS8_DXT1) << 24);
             f.dwOperations = D3DFORMAT_OP_TEXTURE;
+#ifdef RS_XPDM_PS
+            if (rs8_matches_image(2, format)) f.dwOperations |= D3DFORMAT_OP_CUBETEXTURE;
+#endif
             if (format == RS8_565 || format == RS8_X8888)
                 f.dwOperations |= D3DFORMAT_OP_DISPLAYMODE | D3DFORMAT_OP_3DACCELERATION |
                                   D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET;

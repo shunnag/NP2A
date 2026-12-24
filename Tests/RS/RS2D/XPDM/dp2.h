@@ -19,6 +19,15 @@ typedef struct {
     RS8VSConstants initial;
     BYTE defined[RS8_VS_CONSTANTS];
 } VertexFunction8;
+#ifdef RS_XPDM_PS
+#include "pixel_program8.h"
+enum { PS_HANDLES = 128 };
+typedef struct {
+    DWORD handle, defined, samples;
+    RS8PSCode code;
+    unsigned initial[RS8_PS_CONSTANTS][4];
+} PixelFunction8;
+#endif
 #endif
 #endif
 typedef struct {
@@ -39,6 +48,9 @@ typedef struct {
 #ifdef RS_XPDM_VS
     RS8VSBinding binding;
 #endif
+#ifdef RS_XPDM_PS
+    RS8PSBinding pixel;
+#endif
     unsigned tex1, tex2, layers;
     // Image handles and cached binding identities are guest-local.
     // Keep them after the last byte of the shared draw packet.
@@ -53,6 +65,11 @@ typedef struct {
 #ifdef RS_XPDM_VS
     VertexFunction8 *vs[VS_HANDLES], *active_vs;
     RS8VSConstants constants;
+#ifdef RS_XPDM_PS
+    DWORD tex3, cubes, extended;
+    PixelFunction8 *ps[PS_HANDLES], *active_ps;
+    RS8Cube *cube[RS8_HANDLES];
+#endif
 #endif
     Buffer8 buffers[RS8_HANDLES];
     struct { DWORD fvf, vb, stride, ib, index_size; BOOL user; } stream;
@@ -71,9 +88,13 @@ _Static_assert(__builtin_offsetof(Frame, third) == __builtin_offsetof(Frame, pac
                __builtin_offsetof(Frame, middle_bump) + 24 == __builtin_offsetof(Frame, packet) + sizeof(RS8Triple),
                "contiguous three-stage state");
 #ifdef RS_XPDM_VS
-_Static_assert(__builtin_offsetof(Frame, binding) == __builtin_offsetof(Frame, packet) + sizeof(RS8Triple) &&
-               __builtin_offsetof(Frame, tex1) == __builtin_offsetof(Frame, packet) + sizeof(RS8VSDraw),
+_Static_assert(__builtin_offsetof(Frame, binding) == __builtin_offsetof(Frame, packet) + sizeof(RS8Triple),
                "contiguous vertex program binding");
+#ifdef RS_XPDM_PS
+_Static_assert(__builtin_offsetof(Frame, pixel) == __builtin_offsetof(Frame, packet) + sizeof(RS8VSDraw) &&
+               __builtin_offsetof(Frame, tex1) == __builtin_offsetof(Frame, packet) + sizeof(RS8PSDraw),
+               "contiguous pixel program binding");
+#endif
 #endif
 #endif
 typedef struct {

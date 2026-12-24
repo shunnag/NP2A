@@ -1,0 +1,143 @@
+// Compare programmed, fixed and dependent reads using known colors.
+// Each test runs through the public Direct3D 8 interfaces without D3DX.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static BOOL pixel_program, cube_test, quad_test, dependent;
+static DWORD ps_handle;
+static IDirect3DCubeTexture8 *cube;
+
+static BOOL create_cube(void)
+{
+    TRY("CreateCubeTexture", IDirect3DDevice8_CreateCubeTexture(dev, 16, 1, 0, D3DFMT_R5G6B5,
+                                                               D3DPOOL_MANAGED, &cube));
+    if (IDirect3DCubeTexture8_GetLevelCount(cube) != 1) {
+        operation = "Cube levels";
+        hr = E_FAIL;
+        return FALSE;
+    }
+    for (unsigned j = 0; j < IMAGES; ++j) {
+        D3DLOCKED_RECT r;
+        TRY("Lock cube face", IDirect3DCubeTexture8_LockRect(cube, (D3DCUBEMAP_FACES)j, 0, &r, NULL, 0));
+        BOOL valid = r.pBits && r.Pitch >= 32 && r.Pitch <= 0x7ffffff && !(r.Pitch & 1);
+        if (valid) for (unsigned y = 0; y < 16; ++y) {
+            WORD *row = (WORD *)((BYTE *)r.pBits + r.Pitch * y);
+            for (unsigned x = 0; x < 16; ++x) row[x] = (WORD)colors[j];
+        }
+        TRY("Unlock cube face", IDirect3DCubeTexture8_UnlockRect(cube, (D3DCUBEMAP_FACES)j, 0));
+        if (!valid) {
+            operation = "Cube pitch";
+            hr = E_FAIL;
+            return FALSE;
+        }
+        if (dependent) {
+            TRY("Normal map", IDirect3DDevice8_CreateTexture(dev, 1, 1, 1, 0, D3DFMT_A8R8G8B8,
+                                                              D3DPOOL_MANAGED, images + j));
+            if (!check_levels(images[j], 1) || !lock_texture(images[j], 0, &r, 4, 1, 4)) return FALSE;
+            unsigned shift = 16 - 8 * (j / 2);
+            *(DWORD *)r.pBits = (0xff808080u & ~(255u << shift)) | ((j & 1 ? 0u : 255u) << shift);
+            TRY("Unlock normal", IDirect3DTexture8_UnlockRect(images[j], 0));
+        }
+    }
+    DWORD fvf = D3DFVF_XYZ | D3DFVF_NORMAL;
+    if (dependent) fvf |= D3DFVF_TEX4 | D3DFVF_TEXCOORDSIZE3(1) |
+                          D3DFVF_TEXCOORDSIZE3(2) | D3DFVF_TEXCOORDSIZE3(3);
+    else fvf |= D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE3(0);
+    TRY("Cube FVF", IDirect3DDevice8_SetVertexShader(dev, fvf));
+    TRY("Bind cube", IDirect3DDevice8_SetTexture(dev, dependent ? 3 : 0, (IDirect3DBaseTexture8 *)cube));
+    return TRUE;
+}
+
+static BOOL setup_pixel(IDirect3D8 *api)
+{
+    D3DCAPS8 caps;
+    TRY("Pixel caps", IDirect3D8_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, &caps));
+    if ((pixel_program && caps.PixelShaderVersion < D3DPS_VERSION(1,1)) ||
+        (cube_test && !(caps.TextureCaps & D3DPTEXTURECAPS_CUBEMAP)) ||
+        ((quad_test || dependent) && caps.MaxSimultaneousTextures < 4)) {
+        operation = "Texture or PS 1.1 caps";
+        hr = D3DERR_NOTAVAILABLE;
+        return FALSE;
+    }
+    if (cube_test && !create_cube()) return FALSE;
+    if (quad_test) for (unsigned i = 1; i < 4; ++i) {
+        TRY("UV index", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_TEXCOORDINDEX, 0));
+        TRY("Stage mip", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_MIPFILTER, D3DTEXF_POINT));
+        if (!pixel_program) {
+            TRY("Stage op", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_COLOROP,
+                                                               i == 2 ? D3DTOP_ADD : D3DTOP_MODULATE));
+            TRY("Stage alpha", IDirect3DDevice8_SetTextureStageState(dev, i, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2));
+        }
+    }
+    if (!pixel_program) return TRUE;
+    static const DWORD single[] = {
+        D3DPS_VERSION(1,1), D3DSIO_TEX, 0xb00f0000,
+        D3DSIO_MUL, 0x800f0000, 0xb0e40000, 0x90e40000,   // texture * vertex color
+        D3DSIO_MUL, 0x800f0000, 0x80e40000, 0xa0e40000,   // * changing pixel constant
+        D3DPS_END()
+    };
+    static const DWORD four[] = {
+        D3DPS_VERSION(1,1), D3DSIO_TEX, 0xb00f0000, D3DSIO_TEX, 0xb00f0001,
+        D3DSIO_TEX, 0xb00f0002, D3DSIO_TEX, 0xb00f0003,
+        D3DSIO_MAD, 0x801f0000, 0xb0e40000, 0xb0e40001, 0xb0e40002,
+        D3DSIO_MUL, 0x800f0000, 0x80e40000, 0xb0e40003,
+        D3DSIO_MUL, 0x800f0000, 0x80e40000, 0x90e40000,
+        D3DPS_END()
+    };
+    static const DWORD reflect[] = {
+        D3DPS_VERSION(1,1), D3DSIO_TEX, 0xb00f0000,
+        D3DSIO_TEXM3x3PAD, 0xb00f0001, 0xb4e40000,
+        D3DSIO_TEXM3x3PAD, 0xb00f0002, 0xb4e40000,
+        D3DSIO_TEXM3x3TEX, 0xb00f0003, 0xb4e40000,
+        D3DSIO_MUL, 0x800f0000, 0xb0e40003, 0x90e40000,
+        D3DPS_END()
+    };
+    TRY("CreatePixelShader", IDirect3DDevice8_CreatePixelShader(dev, dependent ? reflect : quad_test ? four : single, &ps_handle));
+    TRY("SetPixelShader", IDirect3DDevice8_SetPixelShader(dev, ps_handle));
+    return TRUE;
+}
+
+static BOOL pixel_lamp(unsigned level)
+{
+    float tint[4] = {1, level == 1 ? 0 : 1, 1, 1};
+    TRY("PS constant", IDirect3DDevice8_SetPixelShaderConstant(dev, 0, tint, 1));
+    return TRUE;
+}
+
+static BOOL cube_tile(unsigned face, const Model *model, const WORD *indices)
+{
+    static float positions[VERTICES][17];
+    for (unsigned i = 0; i < VERTICES; ++i) {
+        float *p = positions[i];
+        p[0] = model[i].x; p[1] = model[i].y; p[2] = model[i].z;
+        p[3] = p[4] = 0; p[5] = -1;
+        if (dependent) {
+            p[6] = p[7] = .5f;
+            for (unsigned j = 0; j < 9; ++j) p[8+j] = (j % 4) == 0 ? 1 : 0;
+        } else {
+            for (unsigned j = 0; j < 3; ++j)
+                p[6+j] = face / 2 == j ? (face & 1 ? -1.f : 1.f) : 0;
+        }
+    }
+    if (dependent)
+        TRY("Bind normal", IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8 *)images[face]));
+    // Use an exactly packed stream for each declaration.
+    static float simple[VERTICES][9];
+    if (!dependent) for (unsigned i = 0; i < VERTICES; ++i)
+        for (unsigned j = 0; j < 9; ++j) simple[i][j] = positions[i][j];
+    TRY("Cube draw", IDirect3DDevice8_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST, 0,
+        VERTICES, TRIANGLES, indices, D3DFMT_INDEX16,
+        dependent ? (const void *)positions : (const void *)simple, dependent ? 68 : 36));
+    return TRUE;
+}
+
+static void release_pixel(void)
+{
+    if (ps_handle) {
+        IDirect3DDevice8_SetPixelShader(dev, 0);
+        IDirect3DDevice8_DeletePixelShader(dev, ps_handle);
+        ps_handle = 0;
+    }
+    if (cube) {
+        IDirect3DCubeTexture8_Release(cube);
+        cube = NULL;
+    }
+}

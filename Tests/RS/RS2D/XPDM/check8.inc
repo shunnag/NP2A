@@ -3,6 +3,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "model8.inc"
 #include "test-program8.inc"
+#include "test-pixel8.inc"
 
 static unsigned issue8(ND2 *d, const RS8Packet *q, unsigned op)
 {
@@ -690,6 +691,7 @@ static void stream_test(V2Card *pair, unsigned cards)
         static const uint32_t red[] = {0xf800, 0x7c00, 0xfc00, 0xff00, 0x00ff0000, 0xffff0000};
         assert(rs8_pack(rs8_texel((const uint8_t *)&red[i], i + 1)) == 0xffff0000);
     }
+    pixel_draw(&d, pair, cards);
     vs_draw(&d, pair, cards);
     model_test(&d, pair, cards);
     dual_test(&d, pair, cards);

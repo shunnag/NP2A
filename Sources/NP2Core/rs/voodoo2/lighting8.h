@@ -14,11 +14,11 @@ typedef struct {
 typedef struct {
     const RS8Transform *t;
     const RS8Packet *q;
-    RS8Matrix camera, projection, normal, texture[3];
+    RS8Matrix camera, projection, normal, texture[4];
     RS8Vec diffuse, ambient, specular, emissive, global;
     RS8Lamp lights[RS8_LIGHTS];
     float power, fog_start, fog_end, density, z0, z1;
-    unsigned tex_offset[3], tex_size[3], generate[3], transform[3], layers, sampled;
+    unsigned tex_offset[4], tex_size[4], generate[4], transform[4], layers, sampled;
     bool lit, normal_needed;
     const RS8VS *program;
 } RS8Context;
@@ -81,8 +81,9 @@ static bool rs8_viewport(RS8Context *c, const RS8Transform *t, const RS8Packet *
     return true;
 }
 
-static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
-                       const RS8Second *next, const RS8Second *third)
+static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
+                              const RS8Second *next, const RS8Second *third,
+                              const RS8Second *fourth, unsigned coords)
 {
     if (!rs8_viewport(c, t, q) || t->count > RS8_LIGHTS || t->fog_mode > 3 ||
         t->diffuse > 2 || t->specular > 2 || t->ambient_source > 2 || t->emissive > 2) return false;
@@ -108,16 +109,17 @@ static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
     c->lit = t->lighting && (q->fvf & 16);
     c->normal_needed = c->lit;
     if (third && !next) return false;
-    c->layers = third ? 3 : next ? 2 : !!q->image.levels;
+    c->layers = fourth ? 4 : third ? 3 : next ? 2 : !!q->image.levels;
     c->sampled = 0;
     for (unsigned i = 0; i < c->layers; ++i) {
-        const RS8Second *extra = i == 2 ? third : next;
-        if (!(i ? extra->layer.image.levels : q->image.levels)) continue;
+        const RS8Second *extra = i == 3 ? fourth : i == 2 ? third : next;
+        if (fourth ? !(coords & (1u << i)) : !(i ? extra->layer.image.levels : q->image.levels)) continue;
         c->sampled |= 1u << i;
         unsigned coord = i ? extra->layer.stage.coord : q->style.stage.coord;
         unsigned gen = coord >> 16, matrix = i ? extra->transform : t->transform;
         coord &= 65535;
-        if (gen > 3 || (!gen && coord >= sets) || (matrix && matrix != 2)) return false;
+        if (gen > 3 || (!gen && coord >= sets) ||
+            (fourth ? matrix > 4 : (matrix && matrix != 2))) return false;
         if (!gen) {
             c->tex_offset[i] = offsets[coord];
             c->tex_size[i] = offsets[coord + 1] - offsets[coord];
@@ -249,7 +251,13 @@ static unsigned rs8_outside(RS8Vec p)
 
 #include "vertex_program8.h"
 
-static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
+static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
+                       const RS8Second *next, const RS8Second *third)
+{
+    return rs8_camera_stages(c, t, q, next, third, NULL, 0);
+}
+
+static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, RS8PSUV *tex)
 {
     const RS8Packet *q = c->q;
     const RS8Transform *t = c->t;
@@ -306,11 +314,17 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
             uv.w = 1.f;
         }
         if (c->transform[i]) uv = rs8_mul(uv, &c->texture[i]);
-        if (i == 2) o->uv2 = uv.xy;
+        if (tex) tex->t[i] = uv;
+        else if (i == 2) o->uv2 = uv.xy;
         else if (i == 1) o->uv.zw = uv.xy;
         else o->uv.xy = uv.xy;
     }
     return true;
+}
+
+static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
+{
+    return rs8_attributes(c, src, o, NULL);
 }
 
 // Clip before the perspective divide. Interpolate attributes in homogeneous
@@ -330,7 +344,8 @@ static inline float rs8_clip_distance(RS8Vec v, unsigned plane)
 }
 
 enum { RS8_CLIP_MAX = 12 };
-static unsigned rs8_clip_plane(const RS8Clip *v, unsigned count, RS8Clip *out, unsigned plane)
+static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *out, unsigned plane,
+                                     const RS8PSUV *before, RS8PSUV *after)
 {
     const RS8Clip *a = v + count - 1;
     float da = rs8_clip_distance(a->p, plane);
@@ -347,16 +362,26 @@ static unsigned rs8_clip_plane(const RS8Clip *v, unsigned count, RS8Clip *out, u
             p->secondary = a->secondary + (b->secondary - a->secondary) * k;
             p->uv = a->uv + (b->uv - a->uv) * k;
             p->uv2 = a->uv2 + (b->uv2 - a->uv2) * k;
+            if (before) for (unsigned j = 0; j < 4; ++j) {
+                RS8Vec uv = before[a - v].t[j];
+                after[n - 1].t[j] = uv + (before[i].t[j] - uv) * k;
+            }
             p->outside = 0;
         }
         if (db >= 0) {
             if (n == RS8_CLIP_MAX) return RS8_CLIP_MAX + 1;
+            if (before) after[n] = before[i];
             out[n++] = *b;
         }
         a = b;
         da = db;
     }
     return n;
+}
+
+static unsigned rs8_clip_plane(const RS8Clip *v, unsigned count, RS8Clip *out, unsigned plane)
+{
+    return rs8_clip_attributes(v, count, out, plane, NULL, NULL);
 }
 
 static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *first, RS8Vertex *v)

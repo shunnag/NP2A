@@ -115,7 +115,8 @@ static inline RS8Vec rs8_vs_scalar(unsigned op, float x)
     }
 }
 
-static bool rs8_vs_run(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool fog)
+static bool rs8_vs_attributes(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool fog,
+                              RS8PSUV *uv)
 {
     RS8Vec r[RS8_VS_ADDR] = {0};
     int address = 0;
@@ -169,5 +170,11 @@ static bool rs8_vs_run(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool f
     if (fog) out->secondary.w = fminf(1, fmaxf(0, r[RS8_VS_FOG].x));
     out->uv = (RS8Vec){r[RS8_VS_UV].x, r[RS8_VS_UV].y, r[RS8_VS_UV + 1].x, r[RS8_VS_UV + 1].y};
     out->uv2 = r[RS8_VS_UV + 2].xy;
+    if (uv) for (unsigned i = 0; i < 4; ++i) uv->t[i] = r[RS8_VS_UV + i];
     return rs8_finite(out->uv) && isfinite(out->uv2.x) && isfinite(out->uv2.y);
+}
+
+static bool rs8_vs_run(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool fog)
+{
+    return rs8_vs_attributes(vs, src, out, fog, NULL);
 }

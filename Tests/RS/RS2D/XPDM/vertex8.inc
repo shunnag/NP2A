@@ -37,6 +37,11 @@ static void vertex_init8(Frame *f)
     identity8(f->third.texture);
     f->third.layer.stage = *next;
     f->third.layer.stage.coord = 2;
+#ifdef RS_XPDM_PS
+    identity8(f->pixel.fourth.texture);
+    f->pixel.fourth.layer.stage = *next;
+    f->pixel.fourth.layer.stage.coord = 3;
+#endif
     t->width = f->packet.width;
     t->height = f->packet.height;
     t->far_z = t->fog_end = t->density = 0x3f800000;
@@ -152,6 +157,9 @@ static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWO
             unsigned *m = id == 1 || id == 256 ? t->world : id == 2 ? t->view :
                           id == 3 ? t->projection : id == 16 ? t->texture : id == 17 ? f->second.texture :
                           id == 18 ? f->third.texture : NULL;
+#ifdef RS_XPDM_PS
+            if (id == 19) m = f->pixel.fourth.texture;
+#endif
             if (m) {
                 if (which >> 31) identity8(m);
                 else vertex_copy8(m, p + 4, 64);

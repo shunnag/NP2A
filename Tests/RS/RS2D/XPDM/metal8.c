@@ -844,6 +844,8 @@ static void geometry(unsigned cards, unsigned extra, bool replay, bool blocks)
     geometry_test(cards, extra, replay, blocks, MIXED);
 }
 
+#include "test-metal-ps8.inc"
+
 int main(void)
 {
     RS8Workspace w;
@@ -897,6 +899,9 @@ int main(void)
     color_stages(2, true);
     alternating(false);
     alternating(true);
+    pixel_programs(1, false);
+    pixel_programs(2, false);
+    pixel_programs(2, true);
     rs8_metal_close();
     rs_v2_metal_close();
     return 0;

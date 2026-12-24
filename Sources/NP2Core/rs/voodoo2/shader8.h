@@ -11,7 +11,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     MSL8(
     using namespace metal;
     constant uint variant [[function_constant(0)]];
-    constant bool withDXT = variant == 1;
+    constant bool usePS = variant == 5;
+    constant bool withDXT = variant == 1 || usePS;
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
     constant bool levelZero = baseOnly || rgb565 || variant == 4;
@@ -147,6 +148,31 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         c.w = t.alpha <= 1 ? a.w : operation(t.alpha, arg(t.alpha1, diffuse, a, b, f, second), arg(t.alpha2, diffuse, a, b, f, second)).w;
         return saturate(c);
     }
+    typedef float4 RS8Color;
+    typedef float2 RS8UV;
+    struct RS8PSInstruction { uint op, dst, src[3]; };
+    struct RS8PSProgram { uint count, addressing, coords, samples; RS8PSInstruction inst[20]; };
+    struct RS8PSMap { Image face[6]; Stage stage; float bump[6]; };
+    struct RS8PSState {
+        RS8PSProgram program;
+        uint cubes, reserved[3];
+        RS8PSMap map[4];
+        float4 constants[8];
+    };
+    struct RS8PSUV { float4 t[4]; };
+    struct RS8PSFace { RS8PSUV v[3]; float4 lod; };
+    static_assert(sizeof(RS8PSState) == 2960 && sizeof(RS8PSFace) == 208, "pixel layout");
+    )
+#define RS8_PIXEL_CODE(...) MSL8(__VA_ARGS__)
+#define PS_SHARED device
+#define PS_LOCAL thread
+#define PS_SPLAT(x) float4(x)
+#define PS_LIMIT(x, lo, hi) clamp(x, lo, hi)
+#define PS_ABS(x) abs(x)
+#define PS_COMBINE(m, f, d, a, b, second) combine((m)->stage, f, d, a, b, second)
+#define PS_FILTER(ram, m, i, uv, lod) filtered(ram, (m)->face[i], (m)->stage, uv, lod)
+#include "pixel_math8.h"
+    MSL8(
     inline float4 weight(uint op, float4 a, float4 b) {
         switch (op) {
         case 1: return 0.0f;
@@ -214,7 +240,19 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             uint j = s.shade == 1 ? 0 : 1, k = j * 2;
             float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
             float4 second = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
-            if (activeStage(m.image) && s.t.color != 1) {
+            if (usePS) {
+                device const RS8PSState *ps = reinterpret_cast<device const RS8PSState *>(ram);
+                device const RS8PSFace *uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
+                float4 weights = float4(w, 0.f);
+                if (v[0].rw != v[1].rw || v[1].rw != v[2].rw) {
+                    weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
+                    weights /= weights.x + weights.y + weights.z;
+                }
+                if (!rs8_ps_fragment(ram, ps, uv + (r.tiled ? bins[i] : i), weights, &src, second)) {
+                    ++alpha;
+                    continue;
+                }
+            } else if (activeStage(m.image) && s.t.color != 1) {
                 float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);
                 float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
                 float4 u2 = float4(v[2].u, v[2].v, v[2].u1, v[2].v1);

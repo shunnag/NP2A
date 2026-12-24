@@ -4,6 +4,9 @@
 #include "dp2.h"
 #ifdef RS_XPDM_DX8
 #include "transport8.inc"
+#ifdef RS_XPDM_PS
+#include "cubes8.inc"
+#endif
 #endif
 
 static Frame *owner;
@@ -17,6 +20,9 @@ static void clear_context(void)
         if (primary) request(primary->port, TEST_END, NULL, 0, NULL, 0);
 #ifdef RS_XPDM_VS
         free_programs8(owner);
+#ifdef RS_XPDM_PS
+        free_pixels8(owner);
+#endif
 #endif
         EngFreeMem(owner);
     }
@@ -138,6 +144,11 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
 #ifdef RS_XPDM_DX8
 #ifdef RS_XPDM_TL
             RS8Image *tex = replace8(owner, handle);
+#ifdef RS_XPDM_PS
+            if (tex && (cube_flags8(s) & DDSCAPS2_CUBEMAP)) {
+                if (!register_cube8(owner, primary, s, tex)) forget8(owner, handle, 0);
+            } else
+#endif
             if (tex && !record_image(primary, s, tex)) forget8(owner, handle, 0);
 #else
             if (handle < RS8_HANDLES) {
