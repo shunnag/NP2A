@@ -73,7 +73,10 @@ typedef struct {
     uint32_t vectors, arithmetic; // chain-wide counts of fragments using the live XMM state
     uint32_t vector_visit, math_visit; // nonzero if reached in this graph invocation
     unsigned blocked; // data accesses forbidden at this chain entry
+    const RSBlock *issue; // decoded x87 operands, valid only inside this chain
 } RSChain;
+
+bool rs_x87_compile(RSBlock *b);
 
 // Constant at each guard. "writer" is a 1-based index. Segments is
 // the set that must be reloaded through the machine's descriptor ABI.

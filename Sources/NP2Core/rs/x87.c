@@ -3,7 +3,7 @@
 // control and directed rounding even on machines where long double = double.
 #include "machine.h"
 #include "runtime.h"
-#include "block.h"
+#include "region.h"
 #include "rs_fpu.h"
 #include "rs_mp.h"
 #include <i386c/ia32/instructions/fpu/fp.h>
@@ -325,7 +325,14 @@ bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored)
 // space in the accepted prefix. Do not read a later operand before a
 // preceding store. Commit the exact instruction and data pointers at
 // the last completed operation, including an early exit.
-unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code, unsigned size)
+static inline bool series_op(const RSOp *o, unsigned mode)
+{
+    return o->kind == RS_X87 && o->dst != RS_AX && !((o->mode ^ mode) & RS_OP32) &&
+           (rs_memory(o) || o->opcode != 0xd9 || o->imm < 0xf0);
+}
+
+static inline unsigned series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code,
+                              unsigned size, const RSFrame *frame)
 {
     if ((FPU_CTRLWORD & 0x3f) != 0x3f || !ready(ops) || !CPU_STAT_PM || !CPU_STAT_PAGING || CPU_STAT_VM86 ||
         CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP) return 0;
@@ -335,9 +342,9 @@ unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const u
     int clocks = run->clocks;
     while (n < count) {
         const RSOp *o = ops + n;
-        if (o->kind != RS_X87 || o->dst == RS_AX || ((o->mode ^ ops->mode) & RS_OP32)) break;
+        if (!series_op(o, ops->mode)) break;
         if (rs_memory(o)) {
-            uint32_t offset = rs_offset(o);
+            uint32_t offset = frame ? rs_frame_offset(frame, o) : rs_offset(o);
             uint32_t addr = CPU_STAT_SREGBASE(o->seg) + offset;
             bool write = rs_stores(o);
             if (!rs_protected_span(o->seg, offset, addr, o->width, write)) break;
@@ -348,14 +355,13 @@ unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const u
             memory(o, p);
             if (write && rs_aliases(p, o->width, code, size)) run->stop = true;
         } else {
-            if (o->opcode == 0xd9 && o->imm >= 0xf0) break;
             compute(o);
         }
         run->previous = next;
         next = (next + o->len) & mask;
         clocks += o->cycles;
         ++n;
-        if (run->stop || clocks >= CPU_REMCLOCK) break;
+        if (run->stop || clocks >= (frame ? frame->budget : CPU_REMCLOCK)) break;
     }
     if (n) {
         const RSOp *last = ops + n - 1;
@@ -368,6 +374,38 @@ unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const u
         run->next = next;
     }
     return n;
+}
+
+unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code, unsigned size)
+{
+    return series(ops, count, run, code, size, NULL);
+}
+
+// A linked x87 fragment keeps GPRs and EFLAGS in the caller's frame.
+// The FPU bank stays live across links and is still operated by the same
+// SoftFloat path. No FP control change, host approximation or page walk.
+// A failed guard commits only the already retired prefix, if any.
+static void linked_x87(void *context)
+{
+    RSChain *x = context;
+    const RSBlock *b = x->issue;
+    RSFloatRun run = {.next = x->pc};
+    unsigned done = series(b->op, b->plan.count, &run, x->code, b->size, &x->frame);
+    x->frame.budget -= run.clocks;
+    x->frame.iterations = rs_pack((RSProgress){.count = done, .size = run.next - x->pc});
+}
+
+bool rs_x87_compile(RSBlock *b)
+{
+    if (b->mode != (RS_OP32 | RS_AS32)) return false;
+    unsigned count = 0, size = 0;
+    while (count < b->count && series_op(b->op + count, b->mode)) {
+        size += b->op[count++].len;
+    }
+    if (!count) return false;
+    b->plan = (RSPlan){.path = RS_USER, .native = linked_x87, .count = count, .size = size,
+                       .minimum = 1, .generation = rs_host_generation(), .visits = RS_DECLINED};
+    return true;
 }
 
 // Limit a series of same-width transfers to one segment and one
@@ -762,6 +800,7 @@ bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *co
 void rs_x87_select(void) {}
 unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const uint8_t *code, unsigned size)
 { return 0; }
+bool rs_x87_compile(RSBlock *b) { return false; }
 bool rs_x87(const RSOp *o, uint32_t pc, uint8_t **stored) { return false; }
 bool rs_x87_loop(const RSOp *ops, unsigned count, uint32_t pc, const uint8_t *code, unsigned size)
 { return false; }

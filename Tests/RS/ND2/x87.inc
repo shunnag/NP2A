@@ -31,6 +31,96 @@ static uint64_t x87_operand(void)
     return (uint64_t)a << 32 | b;
 }
 
+
+// Retire the same FP prefix twice. The second execution starts with
+// *different* architectural GPRs and budget. Only the live chain frame
+// contains the real address and remaining cycles.
+static int x87_link_check(void)
+{
+    enum { id = 32768, trials = 8192, R = 0x80402000, P = 0x62000 };
+    const uint8_t bytes[] = {
+        0xdd,0x04,0xd6,    // FLD  qword [esi + edx*8]
+        0xdc,0x01,         // FADD qword [ecx]
+        0xd8,0xc8,         // FMUL st, st
+        0xdd,0x1f,         // FSTP qword [edi]
+        0xd9,0xe8,         // FLD1
+        0xdf,0xe0          // FNSTSW ax (GPR handoff)
+    };
+    insttable_1byte[1][0xd9] = SF_ESC1;
+    CPU_CR0 &= ~(CPU_CR0_EM | CPU_CR0_TS);
+    CPU_CR4 = CPU_STAT_VM86 = CPU_STAT_WP = 0;
+    CPU_STAT_CPL = 3;
+    CPU_STAT_USER_MODE = CPU_PAGE_USER_MODE;
+    CPU_STAT_PM = CPU_STAT_PAGING = CPU_STAT_SS32 = 1;
+    CPU_ADRSMASK = CPU_EIPMASK = UINT32_MAX;
+    CPU_CR3 = CPU_STAT_PDE_BASE = 0x60000;
+    CPU_STATSAVE.cpu_inst_default.op_32 = CPU_STATSAVE.cpu_inst_default.as_32 = 1;
+    CPU_INST_AS32 = CPU_INST_OP32 = 1;
+    CPU_INST_SEGUSE = CPU_TRAP = CPU_STAT_BP = CPU_STAT_BP_EVENT = 0;
+    descriptor_t *d = &CPU_STAT_SREG(RS_DS);
+    memset(d, 0, sizeof(*d));
+    d->s = d->valid = d->d = d->p = d->u.seg.wr = 1;
+    d->u.seg.limit = UINT32_MAX;
+    d->flag = CPU_DESC_FLAG_WHOLEADR | CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WRITABLE;
+    memset(mem + 0x60000, 0, 0x3000);
+    memp_write32(0x60000 + (R >> 22) * 4, 0x61007);
+    memp_write32(0x61008, P | 7);
+    tlb_flush_all();
+    laddr2paddr(R, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+    laddr2paddr(R, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
+    RSBlock b = {0};
+    rs_decode_block(&b, bytes, sizeof bytes, RS_OP32 | RS_AS32);
+    XCHECK(rs_x87_compile(&b) && b.plan.count == 5 && b.plan.size == 11 && !rs_region_node(&b));
+    unsigned coverage[6] = {0};
+    for (unsigned i = 0; i < trials; ++i) {
+        RSChain x = {.pc = 0x408020, .code = mem + P + 64, .issue = &b};
+        int start = (i & 128) ? 500 : 1 + (x87_sample() % 16);
+        CPU_REMCLOCK = x.frame.budget = start;
+        CPU_ESI = x.frame.r[RS_SI] = R;
+        CPU_EDX = x.frame.r[RS_DX] = 1;
+        CPU_ECX = x.frame.r[RS_CX] = R + ((i & 32) ? 4093 : 16);
+        CPU_EDI = x.frame.r[RS_DI] = R + ((i & 64) ? 64 : 24);
+        uint64_t data[2] = {x87_operand(), x87_operand()};
+        memcpy(mem + P + 8, data, sizeof data);
+        memcpy(mem + P + 64, bytes, sizeof bytes);
+        memset(mem + P + 24, 0, 8);
+        uint8_t before[80], expected[80];
+        memcpy(before, mem + P, sizeof before);
+        FPU_CTRLWORD = 0x7f | ((i & 15) << 8);
+        if (i & 16) FPU_CTRLWORD &= ~1;
+        if (i & 256) CPU_CR0 |= CPU_CR0_TS;
+        else CPU_CR0 &= ~CPU_CR0_TS;
+        FPU_STATUSWORD = x87_sample() & 0x473f;
+        FPU_STAT_TOP = x87_sample() & 7;
+        rs_x87_select();
+        FPU_STAT_S initial = FPU_STAT;
+        unsigned status = FPU_STATUSWORD;
+        RSFloatRun run = {.next = x.pc};
+        unsigned n = rs_x87_series(b.op, b.count, &run, x.code, b.size);
+        FPU_STAT_S after = FPU_STAT;
+        unsigned flags = FPU_STATUSWORD;
+        memcpy(expected, mem + P, sizeof expected);
+
+        FPU_STAT = initial;
+        FPU_STATUSWORD = status;
+        CPU_ESI = CPU_EDX = CPU_ECX = CPU_EDI = 0;
+        CPU_REMCLOCK = 1;
+        memcpy(mem + P, before, sizeof before);
+        b.plan.native(&x);
+        RSProgress stop = rs_unpack(x.frame.iterations);
+        XCHECK(stop.count == n && stop.size == run.next - x.pc && n < 6);
+        XCHECK(x.frame.budget == start - run.clocks && CPU_REMCLOCK == 1);
+        XCHECK(!memcmp(mem + P, expected, sizeof expected));
+        XCHECK(flags == FPU_STATUSWORD && FPU_STAT.top == after.top);
+        XCHECK(!memcmp(after.tag, FPU_STAT.tag, sizeof after.tag));
+        for (unsigned j = 0; j < 9; ++j) XCHECK(!memcmp(FPU_STAT.reg[j].b, after.reg[j].b, 10));
+        ++coverage[n];
+    }
+    XCHECK(coverage[0] && coverage[1] && coverage[4] && coverage[5]);
+    printf("RS x87: %d linked prefixes with live GPRs, budgets, TS, page edges and code alias OK\n", trials);
+    return 1;
+}
+
 __attribute__((visibility("default"))) int rs_x87_loop_check(void)
 {
     static const uint8_t groups[] = {0, 1, 4, 5, 6, 7};
@@ -117,5 +207,5 @@ __attribute__((visibility("default"))) int rs_x87_loop_check(void)
         XCHECK(!memcmp(bytes, expected, sizeof(bytes)));
     }
     printf("RS x87: %d masked register and RAM loops match individual instructions\n", trials);
-    return 1;
+    return x87_link_check();
 }

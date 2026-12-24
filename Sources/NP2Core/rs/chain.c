@@ -177,6 +177,7 @@ bool rs_chain_execute(RSBlock *b, uint32_t pc, const uint8_t *code)
         x.pc = pc;
         x.code = code;
         x.push_flags = ((flags | f.low | (f.ov ? O_FLAG : 0)) & push_mask) | 2;
+        x.issue = b;
         b->plan.native(&x);
         RSProgress stop = rs_unpack(s->iterations);
         if (!stop.count) {
