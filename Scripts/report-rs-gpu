@@ -10,6 +10,7 @@ import sys
 REQUIRED = frozenset("frame ns width height bpp flip ends draws metal direct refused replays "
                      "submit_ns copy_ns".split())
 OPTIONAL_TOTALS = ("batches", "indexed", "object_draws", "points")
+CPU_TOTALS = ("scalar", "runs", "assists", "decoded", "links")
 TESTS_2001 = (
     "Car Chase Low", "Car Chase High", "Dragothic Low", "Dragothic High",
     "Lobby Low", "Lobby High", "Nature", "Fill Rate Single", "Fill Rate Multi",
@@ -42,7 +43,7 @@ def load_trace(lines):
             for key in ("metal", "direct", "replays", "refused", "submit_ns", "copy_ns"):
                 if fields[key] < previous[key]:
                     raise ValueError("counter reset")
-            for key in OPTIONAL_TOTALS:
+            for key in OPTIONAL_TOTALS + CPU_TOTALS:
                 if (key in fields) != (key in previous) or fields.get(key, 0) < previous.get(key, 0):
                     raise ValueError("optional counter reset or missing")
         if fields.get("indexed", 0) + fields.get("points", 0) > fields["metal"]:
@@ -59,6 +60,21 @@ def summary(samples):
     delays = [y["ns"] - x["ns"] for x, y in zip(samples, samples[1:])]
     n = len(delays)
     worst = max(delays)
+    j = delays.index(worst)
+    before, after = samples[j:j+2]
+    counters = ("draws", "metal", "direct", "replays", "refused", "submit_ns", "copy_ns")
+    counters += OPTIONAL_TOTALS + CPU_TOTALS
+    # Keep the deadline test in integer units. Fast frames must not
+    # offset misses, even if a scene's overall mean exceeds 60 fps.
+    streak = longest = excess = 0
+    for delta in delays:
+        over = delta * 60 - 1_000_000_000
+        if over > 0:
+            excess += over
+            streak += 1
+            longest = max(streak, longest)
+        else:
+            streak = 0
     # Round up to an actual interval. Never interpolate away a late frame.
     ordered = sorted(delays)
     result = {
@@ -67,9 +83,14 @@ def summary(samples):
         "average_fps": 1e9 * n / elapsed,
         "worst_fps": 1e9 / worst,
         "worst_ms": worst / 1e6,
-        "worst_at": samples[delays.index(worst) + 1]["frame"],
+        "worst_at": after["frame"],
+        "worst_delta": {k: after[k] - before[k] for k in counters if k in before},
+        "p50_ms": ordered[(50*n-1)//100] / 1e6,
+        "p95_ms": ordered[(95*n-1)//100] / 1e6,
         "p99_ms": ordered[(99*n-1)//100] / 1e6,
         "late_60": sum(60 * x > 1_000_000_000 for x in delays),
+        "longest_late_run": longest,
+        "over_budget_ms": excess / 60_000_000,
         "flips": sum(x["flip"] for x in samples[1:]),
         "modes": sorted(set(f"{x['width']}x{x['height']}x{x['bpp']}" for x in samples)),
     }
@@ -82,7 +103,7 @@ def summary(samples):
         result["metal_triangles"] = result["metal"] - result["points"]
         if result["metal_triangles"] < result.get("indexed", 0):
             raise ValueError("impossible Metal primitive delta")
-    for key in ("scalar", "runs", "assists", "decoded", "links"):
+    for key in CPU_TOTALS:
         if key in a and key in b:
             result[key + "_per_frame"] = (b[key] - a[key]) / n
     for key in ("submit", "copy"):
@@ -128,6 +149,9 @@ def suite_2001(data, modes):
         "tests": tests, "intervals": sum(t["intervals"] for t in tests),
         "late_60": sum(t["late_60"] for t in tests), "worst_ms": worst["worst_ms"],
         "worst_at": worst["worst_at"], "worst_test": worst["name"],
+        "longest_late_run": max(t["longest_late_run"] for t in tests),
+        "over_budget_ms": sum(t["over_budget_ms"] for t in tests),
+        "replays": data[-1]["replays"],
         "refused": max([data[-1]["refused"], *modes.values()]),
         "mode_change_after_last": data[-1]["frame"] in modes,
         "check_results_screen": True,

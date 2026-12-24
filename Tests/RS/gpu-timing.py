@@ -24,7 +24,18 @@ assert s["late_60"] == 1 and s["worst_at"] == 3 and s["flips"] == 1
 assert s["submit_ms_per_frame"] == 7 and s["copy_ms_per_frame"] == 1
 s = parse(events + [record(4, 1_033_333_334)])
 assert s["worst_fps"] == 1 and s["late_60"] == 2 and s["p99_ms"] == 1000
-for bad in ([], events[:2], [events[1].replace("width=1024 ", ""), events[2]],
+assert s["longest_late_run"] == 2 and s["worst_delta"]["draws"] == 90
+assert s["worst_delta"]["copy_ns"] == 1_000_000 and s["p50_ms"] == 16.666667
+assert abs(s["over_budget_ms"] - (1_016_666_667 - 2e9/60) / 1e6) < 1e-9
+# A short fast interval separates two late streaks. Equal worst
+# intervals must identify the first occurrence and its own counters.
+times = [0, 20, 40, 41, 61, 63, 65, 67, 69]
+s = parse([record(i+1, t*1_000_000) + f" runs={i*i}" for i, t in enumerate(times)])
+assert s["average_fps"] > 60 and s["late_60"] == 3 and s["longest_late_run"] == 2
+assert s["worst_at"] == 2 and s["worst_delta"]["runs"] == 1 and s["over_budget_ms"] == 10
+assert s["p50_ms"] == 2 and s["p95_ms"] == 20
+for bad in ([events[1] + " scalar=2", events[2] + " scalar=1"],
+            [events[1] + " decoded=5", events[2]], [], events[:2], [events[1].replace("width=1024 ", ""), events[2]],
             [events[1], events[2].replace("draws=180", "draws=90")],
             [events[1], events[2].replace("metal=60", "metal=29")],
             [events[1].replace("flip=1", "flip=2"), events[2]], events + [events[2]], events + [record(4, 3)],
@@ -64,6 +75,9 @@ suite = report["suite_2001"]
 result = suite(data, modes)
 assert result["mode_change_after_last"] and result["intervals"] == 34
 assert result["late_60"] == 1 and result["worst_at"] == 49 and result["worst_ms"] == 40
+assert result["longest_late_run"] == 1 and result["replays"] == 0
+assert abs(result["over_budget_ms"] - 70/3) < 1e-9
+assert result["tests"][9]["worst_delta"]["indexed"] == 8
 assert result["tests"][0]["first"] == 3 and result["tests"][-1]["last"] == 85
 assert result["tests"][0]["metal_triangles"] == 52 and result["tests"][0]["points"] == 8
 assert not suite(data, {})["mode_change_after_last"] and suite(data, {85: 1})["refused"]
