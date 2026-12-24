@@ -523,20 +523,22 @@ static void long_indices(void)
     free(m);
 }
 
-// Address 9 and 10 of a long mip chain share the old fixed pitch
+// Addresses 9, 10 and 11 of a long mip chain share the old fixed pitch
 // area. Exercise every format, including the last complete DXT block.
 static void wide_dimensions(void)
 {
-    assert(!rs8_dimension(0) && !rs8_dimension(513) && !rs8_dimension(2048));
-    for (unsigned format = RS8_565; format <= RS8_DXT5; ++format) {
+    assert(!rs8_dimension(0) && !rs8_dimension(513) && rs8_dimension(2048) && !rs8_dimension(4096));
+    for (unsigned format = RS8_565; format <= RS8_V16U16; ++format) {
+        if (format == RS8_COLOR_ONLY) continue;
         unsigned block = rs8_block_bytes(format);
         const unsigned step = block ? block : rs8_pixel_bytes(format);
-        for (unsigned shape = 0; shape < 4; ++shape) {
-            unsigned w = shape == 2 ? 1 : shape == 0 ? 512 : 1024;
-            unsigned h = shape == 1 ? 1 : shape == 0 ? 512 : 1024;
+        for (unsigned shape = 0; shape < 7; ++shape) {
+            unsigned size = !shape ? 512 : shape <= 3 ? 1024 : 2048;
+            unsigned w = shape % 3 == 2 ? 1 : size;
+            unsigned h = shape % 3 == 1 ? 1 : size;
             RS8Image m = {.width = w, .height = h, .format = format};
             unsigned at = XPDM_HEAP;
-            const unsigned n = shape == 0 ? 10 : 11;
+            const unsigned n = !shape ? 10 : shape <= 3 ? 11 : 12;
             for (unsigned i = 0; i < n; ++i) {
                 unsigned pitch = (block ? (w + 3) / 4 : w) * step;
                 if (pitch < 4000) pitch += step * (i % 3);

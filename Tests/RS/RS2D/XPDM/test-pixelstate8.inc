@@ -30,6 +30,10 @@ static void pixel_commands(void)
     assert(SEND(0x10038, key) && f.active_ps && f.active_ps->samples == 1);
     assert(!SEND(0x10034, 4, 0, 1));
     assert(SEND(0x10039, 7, 1, 1, 2, 3, 4) && f.pixel.constants[7][2] == 3);
+    // NT5 can send c0..c0 (exclusive) followed by another header.
+    assert(SEND(0x20039, 0, 0, 6, 1, 9, 8, 7, 6) && f.pixel.constants[6][2] == 7);
+    assert(SEND(0x10039, RS8_PS_CONSTANTS, 0) && f.pixel.constants[7][2] == 3);
+    assert(!SEND(0x10039, RS8_PS_CONSTANTS + 1, 0) && !SEND(0x10039, 0, 1, 1, 2, 3));
     assert(!SEND(0x10039, 7, 2, 1, 2, 3, 4, 5, 6, 7, 8) && !SEND(0x10039, 0, UINT32_MAX));
     assert(!SEND(0x10036, key, 0xfffffffcu) && !SEND(0x10036, key, 8, 0xffff0101u, 0xffff));
     assert(!SEND(0x10036, key, 20, 0xffff0104u, 1, 0x800f0000, 0x90e40000, 0xffff));

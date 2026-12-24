@@ -17,7 +17,8 @@ enum {
     RS8_MAX_COMMAND = 1024 * 1024, RS8_MAX_PRIMITIVES = 65535,
     RS8_MAX_VERTICES = 65536, RS8_MAX_STRIDE = 256,
     RS8_MAX_INDICES = RS8_MAX_PRIMITIVES * 8,
-    RS8_LODS = 9, RS8_WIDE_LODS = 11, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 1024
+    RS8_LODS = 9, RS8_WIDE_LODS = 12, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 2048,
+    RS8_TEXTURE_PITCH = 4 * RS8_TEXTURE_MAX
 };
 
 // Each mip level is a separate DirectDraw allocation. A single
@@ -27,12 +28,13 @@ typedef struct {
     unsigned offset[RS8_LODS];
     union {
         unsigned pitch[RS8_LODS];
-        // Above 256 texels, keep all eleven possible addresses contiguous.
-        // Two extra offsets and eleven 16-bit strides fit in nine words.
-        // A stride is at most 4096 bytes. The wire layout stays at 88 bytes.
+        // Retain the 512/1024 layout. Addresses 9 and 10 immediately follow
+        // offset[], 12 halfword strides use six words, and the address for
+        // level 11 occupies the last free word. Metal uses the same indices.
         struct {
             unsigned tail[2];
             unsigned short pitch[RS8_WIDE_LODS];
+            unsigned last;
         } large;
     };
 } RS8Image;
@@ -44,6 +46,7 @@ static inline int rs8_large(const RS8Image *s)
 }
 static inline unsigned rs8_offset_at(const RS8Image *s, unsigned i)
 {
+    if (i == RS8_WIDE_LODS - 1) return s->large.last;
     return i < RS8_LODS ? s->offset[i] : s->large.tail[i - RS8_LODS];
 }
 static inline unsigned rs8_pitch_at(const RS8Image *s, unsigned i)
@@ -53,12 +56,13 @@ static inline unsigned rs8_pitch_at(const RS8Image *s, unsigned i)
 static inline void rs8_assign_offset(RS8Image *s, unsigned i, unsigned address)
 {
     if (i < RS8_LODS) s->offset[i] = address;
+    else if (i == RS8_WIDE_LODS - 1) s->large.last = address;
     else s->large.tail[i - RS8_LODS] = address;
 }
 static inline int rs8_append_level(RS8Image *s, unsigned address, unsigned pitch)
 {
     unsigned i = s->levels;
-    if (i >= (rs8_large(s) ? RS8_WIDE_LODS : RS8_LODS) || pitch > 4096) return 0;
+    if (i >= (rs8_large(s) ? RS8_WIDE_LODS : RS8_LODS) || pitch > RS8_TEXTURE_PITCH) return 0;
     rs8_assign_offset(s, i, address);
     if (rs8_large(s)) s->large.pitch[i] = (unsigned short)pitch;
     else s->pitch[i] = pitch;
@@ -168,7 +172,7 @@ static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned en
         unsigned base = rs8_offset_at(s, i), pitch = rs8_pitch_at(s, i);
         unsigned columns = block ? (w + 3) / 4 : w;
         if (base < first || base > end || (base & ((block ? 4 : step) - 1)) || (pitch & (step - 1)) ||
-            pitch < columns * step || pitch > 4096 ||
+            pitch < columns * step || pitch > RS8_TEXTURE_PITCH ||
             pitch * rs8_rows(s->format, h) > end - base) return 0;
         if (w == 1 && h == 1 && i + 1 < s->levels) return 0;
         if (w > 1) w >>= 1;

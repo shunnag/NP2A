@@ -130,12 +130,12 @@ static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const R
 {
 #pragma clang fp contract(off)
     if (!m->levels) return (RS8Color)0.f;
-    // At 8192 repeats of a 1024-wide texture the float texel offset
+    // At 4096 repeats of a 2048-wide texture the float texel offset
     // can no longer retain the linear filter's half-texel bias. Reduce
     // only after interpolation, independently on each axis. This also
     // keeps the integer conversion in range for far larger coordinates.
-    if (fabsf(uv.x) >= 8192.f) uv.x = s->u == 3 ? (uv.x > 0) : uv.x - floorf(uv.x);
-    if (fabsf(uv.y) >= 8192.f) uv.y = s->v == 3 ? (uv.y > 0) : uv.y - floorf(uv.y);
+    if (fabsf(uv.x) >= 4096.f) uv.x = s->u == 3 ? (uv.x > 0) : uv.x - floorf(uv.x);
+    if (fabsf(uv.y) >= 4096.f) uv.y = s->v == 3 ? (uv.y > 0) : uv.y - floorf(uv.y);
     unsigned last = m->levels - 1;
     bool linear = (lod > 0 ? s->min : s->mag) == 2;
     if (!(lod > 0) || !last || s->mip <= 1) return rs8_sample(ram, m, s, uv, 0, linear);

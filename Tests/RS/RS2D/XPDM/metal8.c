@@ -586,7 +586,7 @@ static void large_mips(unsigned cards, bool replay)
     RS8Target ref, test;
     assert(rs8_target(&ref, cpu, cards, &d, &q) && rs8_target(&test, gpu, cards, &d, &q));
     unsigned before = submissions;
-    for (unsigned k = 0; k < 2; ++k) {
+    for (unsigned k = 0; k < 3; ++k) {
         unsigned n = 512 << k, at = XPDM_HEAP, bytes = 0;
         RS8Image *im = &q.image;
         *im = (RS8Image){.width = n, .height = n, .format = k ? RS8_8888 : RS8_DXT1};
@@ -635,7 +635,7 @@ static void large_mips(unsigned cards, bool replay)
         same(cpu, gpu, cards, n);
         d.texture_epoch = 0;
     }
-    puts("RS3D 512/1024 DXT and RGBA mip tails, snapshots, VRAM and counters exact");
+    puts("RS3D 512/1024/2048 DXT and RGBA mip tails, snapshots, VRAM and counters exact");
     free(cpu);
     free(gpu);
     free(ram);

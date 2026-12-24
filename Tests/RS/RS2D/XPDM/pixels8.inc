@@ -85,8 +85,11 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
         *off += header;
         if (code == CONSTANTS_PS) {
             DWORD count = wide(p + 4);
-            if (!count || !allow(key, count, RS8_PS_CONSTANTS) || !allow(*off, count * 16, length))
+            if (!allow(key, count, RS8_PS_CONSTANTS) || !allow(*off, count * 16, length))
                 return FALSE;
+            // NT5 also emits an empty constant range when rebinding a shader.
+            // The header was consumed. Do not evaluate a one-past-end register.
+            if (!count) continue;
             vertex_copy8(f->pixel.constants[key], p + 8, count * 16);
             *off += count * 16;
             continue;
