@@ -85,7 +85,7 @@ static bool fixed_address(const RSOp *o)
     int32_t disp = (int32_t)o->disp;
     // Scalar slots guarantee at most four bytes and do not enforce
     // SSE alignment. Keep all vector accesses on the full page probe.
-    return o->kind != RS_PACK && rs_memory(o) && (o->mode & RS_AS32) && o->index == RS_NONE &&
+    return !rs_chain_vector(o) && rs_memory(o) && (o->mode & RS_AS32) && o->index == RS_NONE &&
            o->base < 8 && disp >= -4095 && disp <= 4095;
 }
 
@@ -181,7 +181,7 @@ static unsigned graph_memory(Emit *e, const RSRegion *g, const RSOp *o, SideExit
     }
     if (rs_paged_path(e->path)) {
         address(e, o);
-        if (o->kind == RS_PACK && rs_xmm_aligned(o)) {
+        if (rs_chain_vector(o) && rs_xmm_aligned(o)) {
             put(e, 0x72000c1f | (a << 5)); // TST Wa,#15
             guard_branch(e, stop, NE);
         }
@@ -477,7 +477,7 @@ static void graph_op(Emit *e, const RSRegion *g, const Node *node, unsigned i,
         e->displacement = delta;
     } else if (rs_memory(o)) location = graph_memory(e, g, o, stop);
     if (o->kind == RS_PACK || o->kind == RS_XMM_DIRECT) {
-        if (o->kind == RS_PACK) vector_op(e, o, ptr);
+        if (rs_chain_vector(o)) vector_op(e, o, ptr);
         else vector_gpr(e, o);
         // The final PC alone cannot distinguish a skipped arm from a
         // retired prefix. Visits is nonzero at every successful issue.

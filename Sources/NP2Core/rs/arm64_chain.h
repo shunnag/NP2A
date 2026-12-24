@@ -50,10 +50,11 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
     bool flat = path >= RS_FLAT;
     if (rs_locked(o)) return false;
     if (flat && rs_memory(o) && o->seg != RS_SS && o->seg != RS_DS) return false;
-    if (path == RS_USER && level >= RS_CHAIN_XMM && k == RS_PACK) {
+    if (path == RS_USER && level >= RS_CHAIN_XMM && rs_chain_vector(o)) {
         // No MMX aliases, extra CPUID bits or masked moves.
         unsigned cc = o->cc;
-        return (o->width == 16 && cc >= RSV_MOVE && cc <= RSV_LSLI && cc != RSV_ALIGNR) ||
+        return cc == RSF_RCP || cc == RSF_RSQRT ||
+               (o->width == 16 && cc >= RSV_MOVE && cc <= RSV_LSLI && cc != RSV_ALIGNR) ||
                cc == RSV_ALIGNED || cc == RSV_UNALIGNED || cc == RSV_LOW64 || cc == RSV_HIGH64 ||
                (cc >= RSV_ANDPS && cc <= RSV_XORPS) || (level == RS_CHAIN_AFP && rs_fp_arithmetic(cc));
     }
@@ -167,14 +168,14 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
             v->bank = 16;
             v->xmm = true;
             flow->reads |= rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
-            if (k == RS_PACK || o->cc == RSV_LOAD32) {
+            if (rs_chain_vector(o) || o->cc == RSV_LOAD32) {
                 // Side exits save the whole output set, including destinations
                 // after the faulting guard. Always load their old values first.
                 if (o->dst < 8) {
                     v->vector_inputs |= 1u << o->dst;
                     v->vector_outputs |= 1u << o->dst;
                 }
-                if (k == RS_PACK) {
+                if (rs_chain_vector(o)) {
                     if (o->src < 8) v->vector_inputs |= 1u << o->src;
                     v->saturates |= rs_saturating(o->cc);
                     v->floating |= rs_fp_arithmetic(o->cc);
@@ -646,7 +647,7 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
         unsigned w = o->src == RS_MEM ? rs_src_width(o) : o->width;
         if (k == RS_LFAR) w += 2;
         address(e, o);
-        if (k == RS_PACK && rs_xmm_aligned(o)) {
+        if (rs_chain_vector(o) && rs_xmm_aligned(o)) {
             put(e, 0x72000c1f | (a << 5)); // TST Wa,#15
             guard_branch(e, side, NE);
         }
@@ -654,7 +655,7 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
                     k == RS_MOV && (o->disp & 4095) == 0x20);
     }
     if (k == RS_WIDE || k == RS_SIGN || k == RS_IMUL) chain_product(e, o, flow, i, side, out);
-    else if (k == RS_PACK) vector_op(e, o, ptr);
+    else if (rs_chain_vector(o)) vector_op(e, o, ptr);
     else if (k == RS_XMM_DIRECT) vector_gpr(e, o);
     else if (k == RS_SSEG) {
         access_reg(e, false, 2, b, frame, CHAIN_SLOT(selector) + 2 * o->extra);

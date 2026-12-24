@@ -316,6 +316,32 @@ static void comparison_status(void)
 }
 
 #if defined(__APPLE__) && defined(__aarch64__)
+static void linked_recip(RSFloat dst, RSFloat src, RSFloat expected, bool root, bool scalar, bool alias)
+{
+    static RSNative leaf[2][2][2];
+    RSNative *fn = &leaf[root][scalar][alias];
+    if (!*fn) {
+        const uint8_t program[] = {0xf3,0x0f,root ? 0x52 : 0x53,alias ? 0xc0 : 0xc1,0x43,0x41};
+        RSBlock b = {.tag = 0x2000};
+        RSCode out;
+        rs_decode_block(&b, program + !scalar, sizeof program - !scalar, RS_OP32 | RS_AS32);
+        assert(b.count == 3 && rs_lower_chain_target(&b, &out, RS_USER, RS_CHAIN_XMM));
+        assert(b.plan.bank == 16 && !b.plan.floating && b.plan.count == 3);
+        *fn = rs_host_publish(out.words, out.bytes);
+        assert(*fn);
+    }
+    RSChain x = {.pc = 0x2000};
+    x.frame.budget = 512;
+    x.frame.guest_fpsr = 0x81;
+    memcpy(&x.frame.vectors[0], &dst, 16);
+    memcpy(&x.frame.vectors[1], &src, 16);
+    (*fn)(&x);
+    assert(rs_unpack(x.frame.iterations).count == 3);
+    assert(x.frame.guest_fpsr == 0x81 && x.frame.r[RS_BX] == 1 && x.frame.r[RS_CX] == 1);
+    assert(!memcmp(&x.frame.vectors[1], &src, 16));
+    assert(!memcmp(&x.frame.vectors[0], &expected, 16));
+}
+
 static void reciprocals(void)
 {
     static const uint32_t edge[][3] = {
@@ -342,6 +368,7 @@ static void reciprocals(void)
             assert(rc == softfloat_roundingMode && flags == softfloat_exceptionFlags);
             uint64_t before, old, after, current;
             __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(before), "=r"(old) :: "memory");
+            linked_recip(b, src, a, root, scalar, input == &a);
             rs_recip_arm(&b, input == &a ? &b : &src, root, scalar);
             __asm__ volatile("mrs %0, fpcr\nmrs %1, fpsr" : "=r"(after), "=r"(current) :: "memory");
             assert(before == after && current == old);
@@ -364,6 +391,7 @@ static void reciprocals(void)
             RSFloat src = {.d = {u, u + 1, u + 2, u + 3}}, a, b;
             for (unsigned root = 0; root < 2; ++root) {
                 rs_recip_soft(&a, &src, root, false);
+                linked_recip(src, src, a, root, false, false);
                 rs_recip_arm(&b, &src, root, false);
                 for (unsigned j = 0; j < 4; ++j) {
                     if (a.d[j] != b.d[j]) {

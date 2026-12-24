@@ -37,6 +37,14 @@ static inline bool rs_shuffle(unsigned cc)
     return cc >= RSV_ALIGNR && cc <= RSV_SHUFPD;
 }
 
+// Direct opcodes with two XMM operands use the ordinary vector
+// bank in a mixed chain. The loop compiler still admits only RS_PACK.
+static inline bool rs_chain_vector(const RSOp *o)
+{
+    return o->kind == RS_PACK || (o->kind == RS_XMM_DIRECT &&
+           (o->cc == RSF_RCP || o->cc == RSF_RSQRT));
+}
+
 static inline bool rs_xmm_aligned(const RSOp *op)
 {
     return op->width == 16 && (!op->rep || rs_fp_horizontal_op(op->cc) || rs_shuffle(op->cc)) &&

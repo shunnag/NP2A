@@ -275,6 +275,39 @@ static void vector_horizontal(Emit *e, const RSOp *o, unsigned d, unsigned s)
     if (o->cc == RSF_DOT) mask_lanes(e, d, o->extra, o->imm);
 }
 
+// RCP and RSQRT ignore MXCSR rounding, flush tiny inputs and
+// outputs, and leave the sticky flags alone. Match rs_recip_soft's
+// division and double-precision square root exactly. In particular,
+// negative nonzero roots produce the negative indefinite NaN. FZ
+// is selected only for this leaf sequence, also inside an AFP chain.
+static void vector_recip(Emit *e, const RSOp *o, unsigned d, unsigned s)
+{
+    put(e, 0xd53b4400 | a); // MRS FPCR
+    put(e, 0xd53b4420 | b); // MRS FPSR
+    imm(e, r, 1u << 24);
+    put(e, 0xd51b4400 | r);
+    if (o->cc == RSF_RSQRT) {
+        put(e, 0x0e617811 | (s << 5)); // FCVTL V17.2D,Vn.2S
+        put(e, 0x4e617812 | (s << 5)); // FCVTL2 V18.2D,Vn.4S
+        put(e, 0x6ee1fa31);            // FSQRT V17.2D,V17.2D
+        put(e, 0x6ee1fa52);
+        put(e, 0x6f03f61b);            // FMOV V27.2D,#1
+        put(e, 0x6e71ff71);            // FDIV V17.2D,V27.2D,V17.2D
+        put(e, 0x6e72ff72);
+        put(e, 0x0e616a31);            // FCVTN V17.2S,V17.2D
+        put(e, 0x4e616a51);            // FCVTN2 V17.4S,V18.2D
+        put(e, 0x6f210412 | (s << 5)); // USHR V18.4S,Vn.4S,#31
+        put(e, 0x6f3f5651);            // SLI V17.4S,V18.4S,#31
+    } else {
+        put(e, 0x4f03f611); // FMOV V17.4S,#1
+        op2(e, 0x6e20fc00, 17, 17, s);
+    }
+    put(e, 0xd51b4400 | a);
+    put(e, 0xd51b4420 | b);
+    if (o->rep) put(e, 0x6e040400 | (17 << 5) | d);
+    else op2(e, 0x4ea01c00, d, 17, 17);
+}
+
 static void vector_float(Emit *e, const RSOp *o, unsigned d, unsigned s)
 {
     bool scalar = o->rep != 0;
@@ -292,6 +325,7 @@ static void vector_float(Emit *e, const RSOp *o, unsigned d, unsigned s)
         return;
     }
     switch (o->cc) {
+    case RSF_RCP: case RSF_RSQRT: vector_recip(e, o, d, s); return;
     case RSV_LOW64:  put(e, 0x6e084400 | (s << 5) | d); return; // INS D[0], D[1]
     case RSV_HIGH64: put(e, 0x6e180400 | (s << 5) | d); return; // INS D[1], D[0]
     case RSV_ANDPS:  op2(e, 0x4e201c00, d, d, s); return;
