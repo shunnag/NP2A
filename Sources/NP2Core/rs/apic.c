@@ -44,8 +44,18 @@ bool rs_lapic_pic(const RSFabric *f)
 
 static int top(const uint32_t bits[8])
 {
+#if defined(__aarch64__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    // Keep the APIC register layout. Look at adjacent bitmap words in
+    // one load, without requiring 64-bit alignment or changing aliasing.
+    uint64_t pair[4];
+    memcpy(pair, bits, sizeof(pair));
+    if (!(pair[0] | pair[1] | pair[2] | pair[3])) return -1;
+    for (int i = 3; i >= 0; --i)
+        if (pair[i]) return i * 64 + 63 - __builtin_clzll(pair[i]);
+#else
     for (int i = 7; i >= 0; --i)
         if (bits[i]) return i * 32 + 31 - __builtin_clz(bits[i]);
+#endif
     return -1;
 }
 

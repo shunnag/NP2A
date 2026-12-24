@@ -232,8 +232,41 @@ static void timers(void)
     }
 }
 
+// Check vector ordering across every pair of bitmap words, including
+// the top bit. All requests start pending, then the ISR alone holds
+// them. EOI must retire exactly the highest in-service vector.
+static void vector_order(void)
+{
+    assert(rs_fabric_init(&f, 2));
+    RSLocal *c = &f.cpu[0];
+    write_local(0, 0xf0, 0x1ff);
+    for (unsigned i = 16; i < 256; ++i) c->irr[i >> 5] |= 1u << (i & 31);
+    for (int v = 255; v >= 16; --v) {
+        write_local(0, 0x80, v & 0xf0);
+        assert(!rs_lapic_pending(c, true) && rs_lapic_ack(&f, 0, true) == -1);
+        write_local(0, 0x80, (v & 0xf0) - 1);
+        assert(!rs_lapic_pending(c, false) && rs_lapic_pending(c, true));
+        assert(rs_lapic_ack(&f, 0, true) == v);
+        assert(!rs_lapic_pending(c, true) && read_local(0, 0xa0) == (unsigned)(v & 0xf0));
+        write_local(0, 0xb0, 0);
+    }
+    assert(!rs_lapic_pending(c, true) && rs_lapic_ack(&f, 0, true) == -1);
+    write_local(0, 0x80, 0);
+    for (unsigned i = 16; i < 256; ++i) c->isr[i >> 5] |= 1u << (i & 31);
+    for (int v = 255; v >= 16; --v) {
+        unsigned word = v >> 5;
+        uint32_t bits = c->isr[word], bit = 1u << (v & 31);
+        assert(bits & bit);
+        assert(read_local(0, 0xa0) == (unsigned)(v & 0xf0));
+        write_local(0, 0xb0, 0);
+        assert(c->isr[word] == (bits & ~bit));
+    }
+    assert(read_local(0, 0xa0) == 0);
+}
+
 int main(void)
 {
+    vector_order();
     assert(!rs_fabric_init(&f, 3) && !rs_fabric_init(&f, 0) && !rs_fabric_init(&f, 16));
     const unsigned sizes[] = {0, 1, 14, 15, 16, 64, 256, 4095};
     for (unsigned n = 1; n <= RS_CPUS; n *= 2)
