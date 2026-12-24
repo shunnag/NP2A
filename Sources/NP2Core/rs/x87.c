@@ -512,13 +512,29 @@ static bool stack_run(RSChain *x, const RSBlock *b)
     if (p->arithmetic) softfloat_exceptionFlags = 0;
     if (x->fp_last & 16) softfloat_exceptionFlags |= softfloat_flag_inexact;
     if (x->fp_status & 16) FPU_STATUSWORD |= FP_PE_FLAG;
-    record(b->op + p->last, x->pc + p->ip);
+    const RSOp *last = b->op + p->last;
+    if (p->compare) {
+        if (rs_memory(last)) compare(FPU_STAT_TOP, 8, (last->imm >> 3) & 1);
+        else compute(last);
+    }
+    record(last, x->pc + p->ip);
     if (p->data != RS_NO_SEG) {
         FPU_DATAPTR_SEG = CPU_REGS_SREG(p->data);
         FPU_DATAPTR_OFFSET = x->fp_address;
     }
+    unsigned writer = 0;
+    if (p->status_tail) {
+        RSFrame *s = &x->frame;
+        FP_TOP_SET(FPU_STAT_TOP);
+        s->r[RS_AX] = (s->r[RS_AX] & 0xffff0000u) | (uint16_t)FPU_STATUSWORD;
+        if (p->status_tail >= 2) {
+            writer = b->plan.count - p->status_tail + 2;
+            s->lhs = (uint8_t)(s->r[RS_AX] >> 8);
+            s->rhs = b->op[writer-1].imm;
+        }
+    }
     x->frame.budget -= p->clocks;
-    x->frame.iterations = rs_pack((RSProgress){.count = b->plan.count, .size = b->plan.size});
+    x->frame.iterations = rs_pack((RSProgress){.count = b->plan.count, .size = b->plan.size, .writer = writer});
     return true;
 }
 

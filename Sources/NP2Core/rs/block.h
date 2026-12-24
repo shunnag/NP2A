@@ -13,7 +13,8 @@ typedef struct {
     RSNative run;
     uint16_t clocks, written;
     uint8_t precision, required, empty, live, access, last, data, top, ip;
-    bool popped, arithmetic, clears_c1;
+    uint8_t status_tail;
+    bool popped, arithmetic, clears_c1, compare;
 } RSX87Plan;
 typedef struct {
     RSNative native;

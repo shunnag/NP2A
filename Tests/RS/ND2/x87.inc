@@ -128,7 +128,16 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         // after a deferred write through the other virtual alias.
         {12, {0xd9,0x46,12, 0xd8,0x46,8, 0xd8,0x4e,4, 0xd9,0x5f,4}},
         {12, {0xd9,0x06, 0xd8,0x4e,4, 0x8b,0xf7, 0xd8,0x46,4, 0xd9,0x1f}},
-        {13, {0xd9,0x06, 0xd9,0x57,4, 0xd8,0x4e,8, 0xd8,0x46,12, 0xd9,0x1f}}
+        {13, {0xd9,0x06, 0xd9,0x57,4, 0xd8,0x4e,8, 0xd8,0x46,12, 0xd9,0x1f}},
+        // Final ordered, unordered, memory and zero comparisons. Include
+        // each status suffix and both pop counts with varied entry TOP.
+        {15, {0xd9,0x06, 0xd8,0x4e,4, 0xd8,0x5e,8, 0xdf,0xe0, 0xf6,0xc4,0x41, 0x75,0}},
+        {11, {0xd9,0x06, 0xd9,0xe1, 0xd8,0xd1, 0xdf,0xe0, 0xf6,0xc4,0x05}},
+        {8,  {0xd9,0xc1, 0xd9,0xe0, 0xd9,0xe4, 0xdf,0xe0}},
+        {6,  {0xd9,0x06, 0xd9,0xe8, 0xde,0xd9}},
+        {8,  {0xd9,0x06, 0xd8,0xc9, 0xda,0xe9, 0xdf,0xe0}},
+        {8,  {0xd9,0xc0, 0xd8,0xc9, 0xdd,0xe9, 0xdf,0xe0}},
+        {8,  {0xd9,0xe0, 0xd9,0xe1, 0xd8,0xc9, 0xdf,0xe0}}
     };
     extern const void * MEMCALL cpu_rs_data_tlb(void);
     if (!rs_host_can_compile()) return 1;
@@ -143,7 +152,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
     for (unsigned kind = 0; kind < sizeof patterns / sizeof patterns[0]; ++kind)
     for (unsigned mode = 0; mode < 3; ++mode) {
         if (kind == 4 && !mode) continue;
-        if (kind >= 9 && mode != 2) continue;
+        if (kind >= 9 && kind < 21 && mode != 2) continue;
         if (mode == 2 && (kind == 4 || kind == 5 || kind == 8)) continue;
         unsigned cw = mode == 2 ? 0x037f : mode ? 0x027f : 0x007f;
         FPU_CTRLWORD = cw;
@@ -263,6 +272,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             XCHECK(!memcmp(base, expected, sizeof expected));
             XCHECK(!memcmp(want.frame.r, x.frame.r, sizeof x.frame.r));
             XCHECK(want.frame.budget == x.frame.budget && want.frame.iterations == x.frame.iterations);
+            XCHECK(want.frame.lhs == x.frame.lhs && want.frame.rhs == x.frame.rhs);
             XCHECK(FPU_STAT.top == after.top && !memcmp(FPU_STAT.tag, after.tag, sizeof after.tag));
             XCHECK(FPU_STAT.mmxenable == after.mmxenable);
             for (unsigned j = 0; j < 9; ++j) XCHECK(!memcmp(FPU_STAT.reg[j].b, after.reg[j].b, 10));

@@ -258,6 +258,24 @@ static bool fp_op(FPStack *f, const RSOp *o)
     return !e->failed;
 }
 
+// A final compare consumes the just-generated stack. Retain both
+// operands until commit so the ordinary x87 tag/NaN rules and both
+// pops of FCOMPP stay identical. No compare changes the working
+// precision/inexact bits of the preceding arithmetic.
+static bool fp_condition(const RSOp *o)
+{
+    if (o->kind != RS_X87 || o->extra || o->dst == RS_AX) return false;
+    unsigned m = o->imm;
+    switch (o->opcode) {
+    case 0xd8: case 0xdc: return (m & 0x30) == 0x10;
+    case 0xd9: return m == 0xe4;
+    case 0xda: return m == 0xe9;
+    case 0xdd: return (m & 0xf0) == 0xe0;
+    case 0xde: return m == 0xd9;
+    default: return false;
+    }
+}
+
 bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Plan *plan)
 {
     if ((precision != 24 && precision != 53 && precision != 64) || block->plan.count < 3 ||
@@ -267,6 +285,16 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
     Emit *e = &emitter;
     FPStack f = {.e = e, .w = precision == 64 ? 16 : precision == 24 ? 4 : 8, .prec = precision == 24 ? 0 : 0x400000,
                  .p = {.precision = precision, .data = RS_NO_SEG}};
+    // Only the suffix admitted by rs_x87_compile may follow FNSTSW.
+    unsigned end = block->plan.count;
+    if (end && block->op[end-1].kind == RS_JCC) --end;
+    if (end && block->op[end-1].kind == RS_TEST) --end;
+    if (end && block->op[end-1].kind == RS_X87 && block->op[end-1].dst == RS_AX) {
+        --end;
+        f.p.status_tail = block->plan.count - end;
+    } else if (end != block->plan.count) return false;
+    if (!end) return false;
+    f.p.compare = fp_condition(block->op + end-1);
     fp_windows(&f, block);
     // x9..x11 are private to this leaf. Host FPCR and FPSR are restored
     // on both exits. A guest word is never written to a system register.
@@ -286,12 +314,18 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
     // The SoftFloat working flags contain just the last arithmetic
     // operation and subsequent stores. The status word accumulates all.
     int last_math = -1;
-    for (unsigned i = 0; i < block->plan.count; ++i)
+    for (unsigned i = 0; i < end - f.p.compare; ++i)
         if (block->op[i].kind == RS_X87 && !(block->op[i].opcode & 1)) last_math = (int)i;
     f.p.arithmetic = last_math >= 0;
     unsigned ip = 0, count = 0;
     for (unsigned i = 0; i < block->plan.count; ++i) {
         const RSOp *o = block->op + i;
+        if (i >= end) {
+            if (o->mode != block->mode || !o->cycles || rs_memory(o)) return false;
+            f.p.clocks += o->cycles;
+            ip += o->len;
+            continue;
+        }
         if (o->mode != block->mode || o->extra || !o->cycles ||
             (o->base >= 8 && o->base != RS_NONE) || (o->index >= 8 && o->index != RS_NONE) ||
             o->scale > 3) return false;
@@ -304,7 +338,13 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
         if (o->kind == RS_MOV) {
             if (!fp_move(&f, o)) return false;
         } else if (o->kind == RS_X87 && o->dst != RS_AX) {
-            if (!fp_op(&f, o)) return false;
+            if (f.p.compare && i+1 == end) {
+                if (rs_memory(o)) {
+                    if (rs_stores(o)) return false;
+                    fp_load(&f, 24, o->width);
+                    f.p.written |= 256;
+                }
+            } else if (!fp_op(&f, o)) return false;
             if (o->opcode != 0xd9 || o->imm < 0xc8 || o->imm >= 0xd0) f.p.clears_c1 = true;
             if (f.stores != prior && (int)i < last_math) f.width[prior] |= 32;
             f.p.last = i;
