@@ -210,12 +210,22 @@ def suite_2001(data, modes):
             raise ValueError(f"unexpected display mode for {name}")
         if any(frames[0]["frame"] <= f < frames[-1]["frame"] for f in modes):
             raise ValueError(f"display reset within {name}")
+        # Cover the entire capture exactly once. Keep transfers between
+        # scenes and loading stalls separate from animation deadlines.
+        def gap(j):
+            return data[j]["ns"] - data[j-1]["ns"]
+        peak = max(range(start+1, begin+1), key=gap)
         tests.append({"name": name, "loading_first": data[start]["frame"],
+                      "switch_ms": gap(start) / 1e6 if start else None,
+                      "loading_ms": (frames[0]["ns"] - data[start]["ns"]) / 1e6,
+                      "loading_worst_ms": gap(peak) / 1e6,
+                      "loading_worst_at": data[peak]["frame"],
                       "opening_ms": (frames[0]["ns"] - data[begin-1]["ns"]) / 1e6,
                       **summary(frames)})
     worst = max(tests, key=lambda x: x["worst_ms"])
     return {
         "tests": tests, "intervals": sum(t["intervals"] for t in tests),
+        "capture_s": (data[-1]["ns"] - data[0]["ns"]) / 1e9,
         "late_60": sum(t["late_60"] for t in tests), "worst_ms": worst["worst_ms"],
         "worst_at": worst["worst_at"], "worst_test": worst["name"],
         "longest_late_run": max(t["longest_late_run"] for t in tests),

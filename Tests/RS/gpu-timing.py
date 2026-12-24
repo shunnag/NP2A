@@ -135,6 +135,21 @@ assert result["late_60"] == 1 and result["worst_at"] == 49 and result["worst_ms"
 assert result["longest_late_run"] == 1 and result["replays"] == 0
 assert abs(result["over_budget_ms"] - 70/3) < 1e-9
 assert result["tests"][9]["worst_delta"]["indexed"] == 8
+assert result["tests"][0]["switch_ms"] is None
+for i, scene in enumerate(result["tests"]):
+    assert scene["loading_ms"] == 1010 and scene["opening_ms"] == 10
+    assert scene["loading_worst_ms"] == 1000 and scene["loading_worst_at"] == 5*i+2
+    if i:
+        assert scene["switch_ms"] == 10
+capture = sum((scene["switch_ms"] or 0) + scene["loading_ms"] + 1000*scene["elapsed_s"]
+              for scene in result["tests"])
+assert abs(result["capture_s"] * 1000 - capture) < 1e-8
+# The first animation frame can itself take the longest time to load.
+slow = [dict(row) for row in data]
+slow[1]["ns"] = slow[0]["ns"] + 1
+opening = suite(slow, modes)["tests"][0]
+assert opening["loading_worst_at"] == 3 and opening["loading_worst_ms"] == opening["opening_ms"]
+assert opening["late_60"] == 0 and opening["intervals"] == 2
 assert result["tests"][0]["first"] == 3 and result["tests"][-1]["last"] == 85
 assert result["tests"][0]["metal_triangles"] == 52 and result["tests"][0]["points"] == 8
 assert not suite(data, {})["mode_change_after_last"] and suite(data, {85: 1})["refused"]
