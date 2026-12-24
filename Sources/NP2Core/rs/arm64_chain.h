@@ -20,8 +20,31 @@ static bool replaces_flags(const RSOp *next)
            (next->kind <= RS_TEST || next->kind == RS_NEG);
 }
 
+// An immediate shift by more than one bit inherits undefined OF.
+// Suppress a partial writer only when a compulsory full writer is
+// reachable without a fault, branch, callback or live flags consumer.
+// A whole chain reserves its clocks before entry.
+static bool replaced_in_registers(const RSOp *o, unsigned count)
+{
+    for (; count; --count, ++o) {
+        if (rs_memory(o) || rs_locked(o)) return false;
+        unsigned k = o->kind;
+        if (k == RS_ADC || k == RS_SBB) return false;
+        if (k <= RS_TEST || k == RS_NEG) return true;
+        if ((k >= RS_MOV && k <= RS_BSWAP) || k == RS_NOT || k == RS_NOP) continue;
+        if (k >= RS_SHL && k <= RS_SAR && o->src == RS_IMM && o->imm) continue;
+        return false;
+    }
+    return false;
+}
+
+static unsigned chain_sets(const RSOp *o)
+{
+    return o->kind == RS_WIDE && o->extra < 6 ? NEED_C : rs_sets(o);
+}
+
 static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path, const RSOp *next,
-                            RSChainLevel level)
+                            RSChainLevel level, unsigned rest)
 {
     unsigned k = o->kind;
     bool flat = path >= RS_FLAT;
@@ -40,6 +63,14 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
     if (k < RS_IMUL) {
         if (k == RS_CMOV || k == RS_SET) return o->cc >= 2 && o->cc <= 7;
         return true;
+    }
+    if (path == RS_USER && level != RS_CHAIN_SCALAR && o->width == 4) {
+        if (k == RS_SIGN) return true;
+        if (k == RS_WIDE && o->extra >= 6) return true;
+        if (k == RS_WIDE || k == RS_IMUL)
+            return !prior->writer || replaced_in_registers(next, rest);
+        if (k >= RS_SHL && k <= RS_SAR && o->src == RS_IMM && o->imm > 1 &&
+            prior->writer && replaced_in_registers(next, rest)) return true;
     }
     if (rs_variable_shift(o)) return !prior->writer || replaces_flags(next);
     if (rs_is_shift(k))
@@ -90,7 +121,8 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
     for (unsigned i = 0; i < block->count; ++i) {
         const RSOp *o = block->op + i;
         unsigned k = o->kind;
-        if (!chain_supported(o, &pos, path, i + 1 < block->count ? o + 1 : NULL, level)) break;
+        unsigned rest = block->count - i - 1;
+        if (!chain_supported(o, &pos, path, rest ? o + 1 : NULL, level, rest)) break;
         // These forms require a live privilege guard before entry.
         if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS)))
             flow->requires_if = true;
@@ -126,6 +158,10 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
             if (pos.writer) flow->save[pos.writer - 1] = true;
             if (rs_stores(o) || push || call) flow->alias = true;
         }
+        if (k == RS_WIDE) {
+            flow->writes |= (1u << RS_AX) | (1u << RS_DX);
+            if (o->extra >= 6 && pos.writer) flow->save[pos.writer - 1] = true;
+        }
         if (k == RS_PACK || k == RS_XMM_DIRECT) {
             RSPlan *v = &flow->simd;
             v->bank = 16;
@@ -155,7 +191,7 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
         flow->reads |= src | dst | rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
         if (k != RS_CMP && k != RS_TEST && k != RS_PUSH) flow->writes |= dst;
         if (k == RS_XCHG) flow->writes |= src;
-        if (rs_sets(o)) pos.writer = i + 1;
+        if (chain_sets(o)) pos.writer = i + 1;
         if (k == RS_FLAG && o->opcode == 0xfa) {
             pos.cli = true;
             if (path != RS_REAL) flow->requires_if = true;
@@ -170,9 +206,9 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
         const RSOp *o = block->op + i;
         if (o->kind >= RS_JMP) continue; // resolved after materializing flags on exit
         if (flow->save[i] && (o->kind == RS_INC || o->kind == RS_DEC)) live |= NEED_C;
-        flow->need[i] = live & rs_sets(o);
+        flow->need[i] = live & chain_sets(o);
         // A masked zero count forwards the old C and Z.
-        if (!rs_variable_shift(o)) live &= ~rs_sets(o);
+        if (!rs_variable_shift(o)) live &= ~chain_sets(o);
         live |= rs_uses(o);
     }
     flow->incoming = live;
@@ -504,6 +540,62 @@ static void chain_registers(Emit *e, const RSBlock *block, const RSOp *o,
     write_reg(e, RS_SP, w, r);
 }
 
+// DWORD multiply and divide. Read the opcode operand before updating
+// EAX or EDX, including the two aliasing register forms. Preserve all
+// candidate flag operands and architectural registers on a #DE edge.
+// Integer DIV has no flag effect for the RS-CPU identity.
+static void chain_product(Emit *e, const RSOp *o, const ChainFlow *flow, unsigned i,
+                          SideExit *side, RSProgress *out)
+{
+    const unsigned ax = RS_AX + 1, dx = RS_DX + 1;
+    if (o->kind == RS_SIGN) {
+        extract(e, dx, ax, 31, 1, true);
+        return;
+    }
+    if (o->src == RS_MEM) access_reg(e, false, 4, b, ptr, 0);
+    else mov(e, b, o->src + 1);
+    if (o->kind == RS_WIDE && o->extra >= 6) {
+        bool sign = o->extra == 7;
+        if (sign) {
+            put(e, 0x7100001f | (b << 5)); // CMP Wb,#0
+            guard_branch(e, side, EQ);
+            put(e, 0x93407c00 | (b << 5) | b); // SXTW
+        } else {
+            op2(e, 0x6b000000, zr, dx, b);
+            guard_branch(e, side, CS); // high >= divisor (also catches zero)
+        }
+        op2(e, 0xaa008000, a, ax, dx); // ORR Xa,Xax,Xdx,LSL #32
+        op2(e, sign ? 0x9ac00c00 : 0x9ac00800, r, a, b); // SDIV / UDIV
+        if (sign) {
+            // This test also rejects INT64_MIN / -1 on Arm.
+            op2(e, 0xeb20c000, zr, r, r); // CMP Xr,Wr,SXTW
+            guard_branch(e, side, NE);
+        }
+        op2(e, 0x1b008000 | (a << 10), dx, r, b); // MSUB Wdx,Wr,Wb,Wa
+        mov(e, ax, r);
+        return;
+    }
+    bool both = o->kind == RS_WIDE, sign = !both || o->extra == 5;
+    unsigned x = ax;
+    if (!both) {
+        if (o->opcode == 0x0f) x = o->dst + 1;
+        else { imm(e, a, o->imm); x = a; }
+    }
+    if (flow->save[i]) {
+        mov(e, lhs, x);
+        mov(e, rhs, b);
+        out->writer = i + 1;
+    }
+    op2(e, sign ? 0x9b207c00 : 0x9ba07c00, r, x, b); // SMULL / UMULL
+    if (both) put(e, 0xd360fc00 | (r << 5) | dx); // LSR Xdx,Xr,#32
+    if (flow->need[i] & NEED_C) {
+        if (sign) op2(e, 0xeb20c000, zr, r, r); // CMP Xr,Wr,SXTW
+        else put(e, 0x7100001f | (dx << 5)); // CMP Wdx,#0
+        put(e, 0x1a9f07e0 | carry); // CSET Wcarry,NE
+    }
+    mov(e, both ? ax : o->dst + 1, r);
+}
+
 static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow *flow,
                     SideExit *side, RSProgress *out)
 {
@@ -561,7 +653,8 @@ static void chain_op(Emit *e, const RSBlock *block, unsigned i, const ChainFlow 
         low_pointer(e, block, side, o->seg, w, rs_stores(o),
                     k == RS_MOV && (o->disp & 4095) == 0x20);
     }
-    if (k == RS_PACK) vector_op(e, o, ptr);
+    if (k == RS_WIDE || k == RS_SIGN || k == RS_IMUL) chain_product(e, o, flow, i, side, out);
+    else if (k == RS_PACK) vector_op(e, o, ptr);
     else if (k == RS_XMM_DIRECT) vector_gpr(e, o);
     else if (k == RS_SSEG) {
         access_reg(e, false, 2, b, frame, CHAIN_SLOT(selector) + 2 * o->extra);

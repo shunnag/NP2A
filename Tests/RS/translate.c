@@ -684,6 +684,110 @@ static void permissions(void)
 // Simulate a paged user block with forwarding between GPRs, XMM
 // registers and memory. Reuse one translation while changing both TLB
 // permissions, addresses and aliases of the executing code.
+// Directly exercise the linked emitter, including faults before and
+// after an aliased operand. Compare exact NP2 carry and OV encodings,
+// preserved flags, both implicit registers and the retirement prefix.
+static void chain_products(void)
+{
+    const uint32_t saved = seed;
+    static const uint32_t edges[] = {0,1,2,0x7fffffff,0x80000000,0xfffffffe,0xffffffff};
+    TestTLB map[RS_TLB_COUNT] = {0};
+    uint8_t page[4096];
+    RSCode native;
+    for (unsigned n = 0; n < 24; ++n) {
+        const bool pair = n < 16, memory = pair && n % 4 == 3;
+        const unsigned group = pair ? 4 + n / 4 : 5;
+        const bool cdq = n == 20, before = n >= 20;
+        unsigned r = pair ? n % 4 : RS_CX;
+        uint8_t bytes[24];
+        unsigned size = 0;
+        if (before) { bytes[size++] = 0x01; bytes[size++] = 0xf7; } // ADD EDI,ESI
+        if (cdq) bytes[size++] = 0x99;
+        if (pair || before) {
+            bytes[size++] = 0xf7;
+            bytes[size++] = ((cdq ? 7 : n == 21 ? 6 : group) << 3) |
+                            (memory ? RS_SI : 0xc0 + r);
+        } else if (n & 1) {
+            bytes[size++] = 0x6b; bytes[size++] = 0xc1; bytes[size++] = 0x81;
+        } else {
+            bytes[size++] = 0x0f; bytes[size++] = 0xaf; bytes[size++] = 0xc1;
+        }
+        if (n >= 22) {
+            // Keep both multi-bit shifts only when the ADD must run.
+            bytes[size++] = 0xc1; bytes[size++] = 0xfa; bytes[size++] = 3;
+            bytes[size++] = 0x89; bytes[size++] = 0xd0;
+            bytes[size++] = 0xc1; bytes[size++] = 0xe8; bytes[size++] = 31;
+            bytes[size++] = 0x01; bytes[size++] = n == 22 ? 0xc2 : 0x06;
+        } else {
+            bytes[size++] = 0x0f; bytes[size++] = 0x92; bytes[size++] = 0xc3;
+            bytes[size++] = 0x0f; bytes[size++] = 0x94; bytes[size++] = 0xc7;
+        }
+        RSBlock block = {0};
+        rs_decode_block(&block, bytes, size, RS_OP32 | RS_AS32);
+        assert(!rs_lower_chain_target(&block, &native, RS_USER, RS_CHAIN_SCALAR));
+        bool ok = rs_lower_chain_target(&block, &native, RS_USER, RS_CHAIN_XMM);
+        if (n == 23) { assert(!ok); continue; }
+        assert(ok && block.plan.count == block.count);
+        RSNative run = rs_host_publish(native.words, native.bytes);
+        assert(run);
+        for (unsigned j = 0; j < 4096; ++j) {
+            RSChain x = {.ram = map, .code = bytes};
+            RSFlags init = {next() & 255u, next()}, f = init;
+            for (unsigned i = 0; i < 8; ++i) x.frame.r[i] = next();
+            if (j < 343) for (unsigned i = 0, k = j; i < 3; ++i, k /= 7)
+                x.frame.r[i] = edges[k % 7];
+            x.frame.carry = f.low & RS_CF;
+            x.frame.zero_value = !(f.low & RS_ZF);
+            x.frame.budget = 999;
+            uint32_t *g = x.frame.r;
+            bool miss = memory && !(j & 7);
+            g[RS_SI] = 0x4ffc;
+            map[4] = (TestTLB){0x4001, 0, page, miss ? 0u : 0x31fu};
+            page_tag(map + 4);
+            memcpy(page + 4092, g + RS_CX, 4);
+            RSFrame ref = x.frame;
+            g = ref.r;
+            unsigned count = 0, span = 0;
+            for (; count < block.count; ++count) {
+                const RSOp *o = block.op + count;
+                if (o->kind == RS_WIDE) {
+                    if (miss) break;
+                    uint32_t v = memory ? g[RS_CX] : g[r];
+                    if (o->extra >= 6) {
+                        if (!rs_divide(4, o->extra & 1, g[RS_DX], g[RS_AX], v,
+                                       g + RS_AX, g + RS_DX)) break;
+                    } else {
+                        uint64_t m = rs_product(4, o->extra & 1, g[RS_AX], v, &f);
+                        g[RS_AX] = (uint32_t)m;
+                        g[RS_DX] = (uint32_t)(m >> 32);
+                    }
+                } else if (o->kind == RS_SIGN) g[RS_DX] = 0u - (g[RS_AX] >> 31);
+                else if (o->kind == RS_SET) {
+                    uint32_t shift = o->dst == RS_BX ? 0 : 8;
+                    unsigned val = !!(f.low & (shift ? RS_ZF : RS_CF));
+                    g[RS_BX] = (g[RS_BX] & ~(255u << shift)) | (val << shift);
+                } else if (o->kind == RS_MOV) g[o->dst] = g[o->src];
+                else if (rs_is_shift(o->kind))
+                    g[o->dst] = rs_shift(o, g[o->dst], o->imm, &f);
+                else {
+                    uint32_t lhs = o->opcode == 0x6b ? o->imm : g[o->dst];
+                    g[o->dst] = rs_alu(o->kind, 4, lhs, g[o->src], &f);
+                }
+                span += o->len;
+                ref.budget -= o->cycles;
+            }
+            run(&x);
+            RSProgress done = rs_unpack(x.frame.iterations);
+            RSFlags got = rs_exit_flags(&block, &x.frame, init, done.writer);
+            assert(done.count == count && done.size == span && ref.budget == x.frame.budget);
+            assert(!memcmp(g, x.frame.r, sizeof ref.r));
+            assert(got.low == f.low && got.ov == f.ov);
+        }
+    }
+    seed = saved;
+    puts("chain: 94208 exact multiply, CDQ, quotient and guarded divide frames OK");
+}
+
 static void chain_vectors(void)
 {
     uint32_t old = seed;
@@ -1957,6 +2061,7 @@ int main(int argc, char **argv)
     alu_destinations();
     bios_hooks();
     permissions();
+    chain_products();
     chain_vectors();
     chain_fp_exit();
     region_vectors();

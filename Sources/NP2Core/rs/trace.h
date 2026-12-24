@@ -97,6 +97,10 @@ static inline RSFlags rs_writer_flags(const RSOp *op, const RSFrame *s, RSFlags 
         rs_shift(op, s->lhs, op->src == RS_CX ? s->rhs : op->imm, &f);
         return f;
     }
+    if (op->kind == RS_WIDE) {
+        rs_product(op->width, op->extra & 1, s->lhs, s->rhs, &f);
+        return f;
+    }
     if (op->kind == RS_IMUL && (op->mode & RS_386)) {
         rs_imul_386(op->opcode, op->width, s->lhs, s->rhs, &f);
         return f;
