@@ -54,8 +54,13 @@ with TemporaryDirectory() as folder:
             raise AssertionError(invalid)
     target = log.with_suffix(".log")
     frames = event(1) + event(2)
+    timed = b"".join(event(i)[:-1] + f" guest_ns={16_000_000*i} between_guest_ns=0\n".encode()
+                     for i in (1, 2))
     mode = b"RS-GPU mode_after=2 refused=0\n"
     for invalid in (b"", b"no presentation\n", event(2), event(1) + event(3),
+                    timed.replace(b" between_guest_ns=0", b""),
+                    timed.replace(b"guest_ns=32000000", b"guest_ns=1"),
+                    timed.replace(b"between_guest_ns=0", b"between_guest_ns=1", 1),
                     frames + mode[:-1], frames + mode.replace(b"after=2", b"after=3"),
                     frames + event(3)[:-1] + b" account=123\n",
                     frames + event(3)[:-1] + b" path=/private\n",
@@ -68,6 +73,10 @@ with TemporaryDirectory() as folder:
             assert not target.exists()
         else:
             raise AssertionError("incomplete or invalid export")
+    with_board = log.with_suffix(".board.log")
+    log.write_bytes(timed + mode)
+    assert save(log, with_board) == 2
+    assert with_board.read_bytes() == timed + mode and S_IMODE(with_board.stat().st_mode) == 0o600
     log.write_bytes(b"guest path\xff\n" + frames + b"RS-GPU adapter private-name\n" + mode)
     assert save(log, target) == 2
     assert target.read_bytes() == frames + mode

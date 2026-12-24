@@ -42,8 +42,7 @@ def save_timing(log, target):
     # Never copy the app log, which can include private paths. Keep both
     # frame and mode records. A broken record must invalidate the result.
     timing = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))
-    allowed = timing["REQUIRED"].union(*(timing[group] for group in
-                                         ("OPTIONAL_TOTALS", "TRANSFER_TOTALS", "CPU_TOTALS", "METAL_TOTALS", "HOST_TOTALS")))
+    allowed = timing["FRAME_FIELDS"]
 
     def events(stream, output):
         for line in stream:

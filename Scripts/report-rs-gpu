@@ -10,12 +10,14 @@ import sys
 
 REQUIRED = frozenset("frame ns width height bpp flip ends draws metal direct refused replays "
                      "submit_ns copy_ns".split())
-OPTIONAL_TOTALS = ("batches", "indexed", "object_draws", "points")
+PRIMITIVE_TOTALS = ("batches", "indexed", "object_draws", "points")
 TRANSFER_TOTALS = ("flush_ns",)
 HOST_TOTALS = ("core_frames", "outside_ns")
 BOARD_TOTALS = ("guest_ns", "between_guest_ns")
 CPU_TOTALS = ("scalar", "runs", "assists", "decoded", "links")
 METAL_TOTALS = ("commands", "measured", "encoding_ns", "waiting_ns", "gpu_ns")
+OPTIONAL_TOTALS = PRIMITIVE_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS + BOARD_TOTALS
+FRAME_FIELDS = REQUIRED.union(OPTIONAL_TOTALS)
 TESTS_2001 = (
     "Car Chase Low", "Car Chase High", "Dragothic Low", "Dragothic High",
     "Lobby Low", "Lobby High", "Nature", "Fill Rate Single", "Fill Rate Multi",
@@ -72,7 +74,7 @@ def load_trace(lines):
             for key in ("metal", "direct", "replays", "refused", "submit_ns", "copy_ns"):
                 if fields[key] < previous[key]:
                     raise ValueError("counter reset")
-            for key in OPTIONAL_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS + BOARD_TOTALS:
+            for key in OPTIONAL_TOTALS:
                 if (key in fields) != (key in previous) or fields.get(key, 0) < previous.get(key, 0):
                     raise ValueError("optional counter reset or missing")
             if "commands" in fields:
@@ -97,7 +99,7 @@ def summary(samples):
     j = delays.index(worst)
     before, after = samples[j:j+2]
     counters = ("draws", "metal", "direct", "replays", "refused", "submit_ns", "copy_ns")
-    counters += OPTIONAL_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS + BOARD_TOTALS
+    counters += OPTIONAL_TOTALS
     # Keep the deadline test in integer units. Fast frames must not
     # offset misses, even if a scene's overall mean exceeds 60 fps.
     streak = longest = excess = 0
@@ -130,7 +132,7 @@ def summary(samples):
     }
     for key in ("draws", "ends", "metal", "direct", "replays", "refused"):
         result[key] = b[key] - a[key]
-    for key in OPTIONAL_TOTALS:
+    for key in PRIMITIVE_TOTALS:
         if key in a:
             result[key] = b[key] - a[key]
     if "points" in result:
