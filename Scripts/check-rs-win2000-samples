@@ -549,7 +549,7 @@ def write_gpu_table(host_path, guest_path, destination):
 
 
 def check_gpu():
-    for name in ("suite17.tsv",):
+    for name in ("suite17.tsv", "suite17-71ab77b.tsv"):
         t = gpu_totals(DOCS / "measurements" / name)
         print(f"{name}: 17 tests, {t['late_60']}/{t['intervals']} late, "
               f"{t['over_budget_ms']/1000:.3f} s over budget, {t['average_60']} averaging 60 fps, "
