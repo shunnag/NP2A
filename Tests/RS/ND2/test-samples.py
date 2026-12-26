@@ -68,6 +68,41 @@ class LinkSamples(unittest.TestCase):
             self.read(rows)
 
 
+class GPUSamples(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "gpu.tsv"
+        source = CHECK["DOCS"] / "measurements/suite17.tsv"
+        self.rows = source.read_text(encoding="utf-8").splitlines()
+
+    def totals(self, rows):
+        self.path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        return CHECK["gpu_totals"](self.path)
+
+    def test_delivery_and_deadlines(self):
+        totals = self.totals(self.rows)
+        self.assertEqual((totals["intervals"], totals["late_60"], totals["all_60"],
+                          totals["average_60"]), (72113, 4870, 7, 11))
+        self.assertEqual((totals["rendered"], totals["submitted"], totals["completed"],
+                          totals["not_submitted"]), (72130, 48076, 48076, 24054))
+        self.assertAlmostEqual(totals["over_budget_ms"] / 1000, 105.135, places=3)
+
+    def test_ranges_rates_and_delivery(self):
+        columns = self.rows[0].split("\t")
+        for name, value in (("name", "Nature"), ("guest_unit", "MSprites/s"), ("switch_ms", "1"),
+                            ("intervals", "1"), ("loading_first", "2"), ("average_fps", "60"),
+                            ("late_60", "1"), ("over_budget_ms", "0"), ("p95_ms", "1"),
+                            ("gpu_ms_per_frame", "nan"), ("pending", "1"), ("not_submitted", "1")):
+            first = self.rows[1].split("\t")
+            first[columns.index(name)] = value
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.totals([self.rows[0], "\t".join(first), *self.rows[2:]])
+        for rows in (self.rows[:-1], self.rows + self.rows[-1:], self.rows[:1] + self.rows[2:]):
+            with self.assertRaises(ValueError):
+                self.totals(rows)
+
+
 class Measurements(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()

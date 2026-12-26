@@ -5,8 +5,10 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 import argparse
 from collections import defaultdict
 import csv
+from math import isclose, isfinite
 from pathlib import Path
 import re
+import runpy
 from statistics import geometric_mean, mean, median
 
 DOCS = Path(__file__).resolve().parents[1] / "Docs/RS"
@@ -15,14 +17,14 @@ OLD, REGISTER, FINAL = "161632b", "71d47eb", "63779cb"
 PROBES = ("rssmp", "rsx87")
 
 
-def records(path, fields):
+def records(path, fields, optional=()):
     with path.open(encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
         if reader.fieldnames != fields:
             raise ValueError(f"{path.name}: unexpected columns")
         for row in reader:
             where = f"{path.name}:{reader.line_num}"
-            if None in row or any(not v for v in row.values()):
+            if None in row or any(v is None or (not v and k not in optional) for k, v in row.items()):
                 raise ValueError(f"{where}: malformed row")
             yield where, row
 
@@ -402,6 +404,79 @@ def check_links(verbose=False):
                 print(name, *("0.00%" if not round(value * 100, 2) else f"{value:+.2%}"
                               for value in link_changes(samples, name)),
                       f"{pairs}/{runs}", f"{scenes}/{len(LINK_SCENES)}")
+
+
+def gpu_totals(path):
+    """Verify the published 17-test table without assuming every render reached Metal."""
+    names = runpy.run_path(str(Path(__file__).with_name("report-rs-gpu")))["TESTS_2001"]
+    units = {"Fill Rate Single": "MTexels/s", "Fill Rate Multi": "MTexels/s",
+             "High Polygon 1": "MTriangles/s", "High Polygon 8": "MTriangles/s",
+             "Point Sprites": "MSprites/s"}
+    fields = ("name guest_value guest_unit loading_first first last intervals elapsed_s switch_ms "
+              "loading_ms average_fps p50_ms p95_ms worst_ms late_60 over_budget_ms "
+              "normal_pacing_floor_late_60 thread_ms_per_frame gpu_ms_per_frame refused replays "
+              "rendered submitted completed failed pending not_submitted").split()
+    counts = ("loading_first first last intervals late_60 normal_pacing_floor_late_60 refused "
+              "replays rendered submitted completed failed pending not_submitted").split()
+    rows = records(path, fields, optional=("switch_ms",))
+    totals = defaultdict(int)
+    previous = 0
+    for name in names:
+        try:
+            where, row = next(rows)
+        except StopIteration:
+            raise ValueError(f"{path.name}: missing {name}") from None
+        if row["name"] != name or row["guest_unit"] != units.get(name, "fps"):
+            raise ValueError(f"{where}: unexpected test order or unit")
+        if bool(previous) != bool(row["switch_ms"]):
+            raise ValueError(f"{where}: expected a switch only between tests")
+        v = {k: int(x) if k in counts else float(x or 0)
+             for k, x in row.items() if k not in ("name", "guest_unit")}
+        if not all(0 <= x < 2**64 if k in counts else isfinite(x) and x >= 0 for k, x in v.items()):
+            raise ValueError(f"{where}: invalid time or count")
+        n, late = v["intervals"], v["late_60"]
+        if not (previous + 1 == v["loading_first"] < v["first"] < v["last"] and
+                v["last"] - v["first"] == n and v["rendered"] == n + 1 and
+                late <= n and v["normal_pacing_floor_late_60"] <= n):
+            raise ValueError(f"{where}: inconsistent capture range")
+        previous = v["last"]
+        if (v["completed"] + v["failed"] + v["pending"] != v["submitted"] or
+                v["submitted"] + v["not_submitted"] != v["rendered"]):
+            raise ValueError(f"{where}: inconsistent Metal delivery counts")
+        if not (v["loading_ms"] and (v["switch_ms"] or name == names[0]) and
+                isclose(v["elapsed_s"] * v["average_fps"], n) and
+                0 < v["p50_ms"] <= v["p95_ms"] <= v["worst_ms"]):
+            raise ValueError(f"{where}: inconsistent duration, rate or percentiles")
+        budget = 1000 / 60
+        worst = max(0, v["worst_ms"] - budget)
+        excess = v["over_budget_ms"]
+        for percent in (50, 95):
+            rank = (percent * n + 99) // 100
+            if (v[f"p{percent}_ms"] > budget) != (rank > n - late):
+                raise ValueError(f"{where}: percentile disagrees with late count")
+        if (bool(worst) != bool(late) or bool(excess) != bool(late)
+                or excess + 1e-6 < max(worst, 1000 * v["elapsed_s"] - n * budget)
+                or excess > late * worst + 1e-6):
+            raise ValueError(f"{where}: inconsistent late intervals")
+        for key in ("intervals", "late_60", "over_budget_ms", "rendered", "submitted", "completed",
+                    "not_submitted", "failed", "pending", "refused", "replays"):
+            totals[key] += v[key]
+        totals["average_60"] += v["average_fps"] >= 60
+        totals["all_60"] += not late
+    if next(rows, None) is not None:
+        raise ValueError(f"{path.name}: extra tests")
+    return dict(totals)
+
+
+def check_gpu():
+    for name in ("suite17.tsv",):
+        t = gpu_totals(DOCS / "measurements" / name)
+        print(f"{name}: 17 tests, {t['late_60']}/{t['intervals']} late, "
+              f"{t['over_budget_ms']/1000:.3f} s over budget, {t['average_60']} averaging 60 fps, "
+              f"{t['all_60']} within every deadline")
+        print(f"Rendered {t['rendered']}, submitted {t['submitted']}, completed {t['completed']}, "
+              f"not submitted {t['not_submitted']}, failed {t['failed']}, pending {t['pending']}, "
+              f"refused {t['refused']}, replays {t['replays']}")
 
 
 def check_pair():
@@ -799,10 +874,15 @@ if __name__ == "__main__":
                         help="write an offline comparison of the verified samples to a new HTML file")
     output.add_argument("--links", action="store_true",
                         help="only check the linked CPU workloads and print changes relative to each baseline")
+    output.add_argument("--gpu", action="store_true",
+                        help="only check the 17-test RS-GPU tables and total late intervals and Metal delivery")
     args = parser.parse_args()
     try:
-        check_links(args.links)
-        if args.links:
+        if not args.gpu:
+            check_links(args.links)
+        if not args.links:
+            check_gpu()
+        if args.links or args.gpu:
             raise SystemExit(0)
         check(verbose=True)
         apps = check_app()
