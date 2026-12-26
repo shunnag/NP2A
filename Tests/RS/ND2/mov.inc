@@ -37,6 +37,49 @@ static void mov_setup(bool pm)
     tlb_flush_all();
 }
 
+// Step through the same cached MOV after changing the physical page.
+// Edits to the trailing JMP must also invalidate the decode. Bytes
+// beyond it, including all of a vector's unused lanes, must not.
+static int mov_fetch_window(uint32_t end, uint32_t tail, uint32_t pte)
+{
+    unsigned trial = 0;
+    uint8_t code[] = {0xb8,0,0,0,0,0xeb,0}; // MOV EAX,imm32 or MOV ECX,imm32, JMP
+    const uint32_t page = tail & ~4095u;
+    for (unsigned room = sizeof code; room <= 64; ++room) {
+        uint32_t pc = end + 1 - room;
+        for (unsigned i = 0; i < 64; ++i, ++trial) {
+            unsigned delta = (i & 1) * 4096;
+            uint8_t *p = mem + tail + 1 + delta - room;
+            if (i % 4 == 0) code[0] ^= 1;
+            if (i % 4 == 2) ++code[1 + ((i >> 2) & 3)];
+            if (i % 4 == 3) ++code[6];
+            memcpy(p, code, sizeof code);
+            memset(p + sizeof code, i, room - sizeof code);
+            memp_write32(pte, (page + delta) | 7);
+            tlb_flush_page(pc);
+            if (i & 2) MOV_CHECK(laddr2paddr(pc, CPU_PAGE_READ_CODE | CPU_PAGE_USER_MODE)
+                                 == tail + 1 + delta - room);
+            CPU_EIP = CPU_PREV_EIP = pc;
+            CPU_BASECLOCK = CPU_REMCLOCK = 1;
+            CPU_EAX = CPU_ECX = UINT32_MAX;
+            uint64_t before = rs_runtime.decoded;
+            MOV_CHECK(execute_block(true) == RS_NO_SHADOW);
+            uint32_t value;
+            memcpy(&value, code + 1, 4);
+            MOV_CHECK(CPU_EAX == (code[0] == 0xb8 ? value : UINT32_MAX));
+            MOV_CHECK(CPU_ECX == (code[0] == 0xb9 ? value : UINT32_MAX));
+            MOV_CHECK(CPU_EIP == pc + 5 && CPU_PREV_EIP == pc && !CPU_REMCLOCK);
+            MOV_CHECK(rs_runtime.decoded == before + (i % 4 != 1));
+            const RSBlock *b = rs_slot(pc);
+            MOV_CHECK(b->tag == pc && b->size == sizeof code && !memcmp(b->original, code, sizeof code));
+        }
+    }
+    memp_write32(pte, page | 7);
+    tlb_flush_all();
+    printf("RS fetch: %u remaps, whole-block edits and ignored tails OK\n", trial);
+    return 1;
+}
+
 // A JIT link can end before the final instruction on a code page.
 // Enter on the preceding MOV, on the last byte directly with a cold
 // ITLB, or by stepping through warmed code. The next PTE is valid so
@@ -58,6 +101,9 @@ static int mov_page_end(void)
     memp_write32(DIR + 4, TABLE | 7);
     memp_write32(TABLE + 24, (TAIL & ~4095u) | 7);
     memp_write32(TABLE + 32, (STACK & ~4095u) | 7);
+    memp_write32(TABLE + 28, NEXT | 7);
+    MOV_CHECK(mov_fetch_window(IP, TAIL, TABLE + 24));
+    MOV_CHECK(memp_read32(TABLE + 28) == (NEXT | 7));
     memp_write32(STACK, 0x4832da10u);
     mem[TAIL - 2] = 0x8b;
     mem[TAIL - 1] = 0xf2; // MOV ESI,EDX
