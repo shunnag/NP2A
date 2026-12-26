@@ -321,6 +321,8 @@ cmp Docs/core-vectors.tsv out/core-vectors.tsv
 
 ## 変換と並列実行
 
+[ユーザーモードのメモリ転送試験](../../Tests/RS/translate.c)は、AL・AX・EAX、MOVUPS・MOVLPS・MOVHPS・MOVSS・MOVSDを扱います。各転送の読み書き、4種類のページ先頭、許可と拒否、4,096通りのオフセットの組合せは524,288件です。アドレス空間の最後のページ、命令と書き込み先が重なる場合、上位のレーンを残す命令とゼロにする命令を含みます。単体で実行するときは `Scripts/test-rs-translate --sanitize` を使います。
+
 負荷を上げる例です。`--require-` で指定した機能が使えないホストでは、その試験が失敗します。アプリの起動要件は[Mac版の説明](README.md)を参照してください。
 
 ```sh

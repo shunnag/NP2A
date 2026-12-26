@@ -1038,16 +1038,30 @@ static void user_spans(void)
 {
     static RSUserPage pages[RS_USER_PAGES];
     static const uint32_t bases[] = {0, 0x7ffff000, 0x80000000, 0xfffff000};
-    static const unsigned widths[] = {1, 2, 4, 16};
+    // MOVLPS and MOVHPS replace just one lane. MOVSS and MOVSD from
+    // memory clear the upper bytes even when the source ends at 0xfff.
+    static const struct {
+        uint8_t width, prefix, load, store, offset;
+        bool xmm, clear_upper;
+    } moves[] = {
+        { 1,    0, 0x8a, 0x88, 0, false, false}, // AL
+        { 2, 0x66, 0x8b, 0x89, 0, false, false}, // AX
+        { 4,    0, 0x8b, 0x89, 0, false, false}, // EAX
+        {16,    0, 0x10, 0x11, 0, true,  false}, // MOVUPS
+        { 8,    0, 0x12, 0x13, 0, true,  false}, // MOVLPS
+        { 8,    0, 0x16, 0x17, 8, true,  false}, // MOVHPS
+        { 4, 0xf3, 0x10, 0x11, 0, true,  true }, // MOVSS
+        { 8, 0xf2, 0x10, 0x11, 0, true,  true }, // MOVSD
+    };
     uint8_t page[4096], expected[4096];
     unsigned cases = 0;
-    for (unsigned k = 0; k < 4; ++k) for (unsigned write = 0; write < 2; ++write) {
-        uint8_t bytes[7];
-        unsigned w = widths[k], n = 0;
-        if (w == 2) bytes[n++] = 0x66;
-        if (w == 16) bytes[n++] = 0x0f;
-        bytes[n++] = w == 16 ? 0x10 + write : (write ? 0x88 : 0x8a) + (w > 1);
-        bytes[n++] = 7; // MOV [EDI],AL/AX/EAX/XMM0, or the reverse
+    for (unsigned k = 0; k < sizeof moves / sizeof *moves; ++k) for (unsigned write = 0; write < 2; ++write) {
+        uint8_t bytes[8];
+        unsigned w = moves[k].width, n = 0;
+        if (moves[k].prefix) bytes[n++] = moves[k].prefix;
+        if (moves[k].xmm) bytes[n++] = 0x0f;
+        bytes[n++] = write ? moves[k].store : moves[k].load;
+        bytes[n++] = 7; // [EDI] and register 0
         bytes[n++] = 0x89; bytes[n++] = 0xc9; // MOV ECX,ECX
         bytes[n++] = 0x89; bytes[n++] = 0xd2; // MOV EDX,EDX
         RSBlock b = {.tag = 0x3199};
@@ -1071,14 +1085,18 @@ static void user_spans(void)
                 x.frame.r[RS_DI] = base + pos;
                 x.frame.r[RS_AX] = 0x89abcdef;
                 memset(x.frame.vectors, 0x82, sizeof x.frame.vectors);
+                for (unsigned i = 0; i < 16; ++i) ((uint8_t *)x.frame.vectors)[i] = 0x80 + i;
                 x.frame.budget = 100;
                 RSFrame want = x.frame;
                 bool ok = allow && pos <= 4096 - w &&
                     !(write && ((w == 1 && pos == 0x457) || (pos < pc + n && pos + w > pc)));
                 if (ok) {
-                    void *reg = w == 16 ? (void *)want.vectors : (void *)want.r;
+                    uint8_t *reg = moves[k].xmm ? (uint8_t *)want.vectors + moves[k].offset : (uint8_t *)want.r;
                     if (write) memcpy(expected + pos, reg, w);
-                    else memcpy(reg, expected + pos, w);
+                    else {
+                        memcpy(reg, expected + pos, w);
+                        if (moves[k].clear_upper) memset(reg + w, 0, 16 - w);
+                    }
                     want.budget -= cycles;
                 }
                 fn(&x);
