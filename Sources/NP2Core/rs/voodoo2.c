@@ -136,7 +136,10 @@ void rs_v2_reset(void)
             rs_gpu_active = true;
             rs_nd2.gpu_finish = rs8_flush;
             rs8_begin_timing(&rs_nd2);
-            rs8_metal_warm();
+            // The integrated path also needs the host command queue
+            // before warm-up, and must honour the CPU-only setting.
+            v2_prepare();
+            if (!v2_unavailable) rs8_metal_warm();
         }
         return;
     }

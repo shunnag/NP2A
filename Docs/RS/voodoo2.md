@@ -171,7 +171,7 @@ Scripts/test-rs-voodoo2 --benchmark-upload --textures --verify-metal
 
 ### 最初の描画と音声
 
-Voodoo2を有効にした場合だけ、カードの初期化時に頂点色用とテクスチャ用の[パイプラインを準備](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/PersistentObjects.html)します。大きな共有バッファは対応する描画が初めて発生したときに割り当てます。CPUだけで比較する場合は、起動前に `NP2A_RS_VOODOO2_METAL=0` を指定します。
+Voodoo2と[RS-GPU](rs-gpu.md)は、デバイスの初期化時にMetalのコマンドキューと[パイプラインを準備](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/PersistentObjects.html)します。大きな共有バッファは対応する描画が初めて発生したときに割り当てます。CPUだけで比較する場合は、起動前に `NP2A_RS_VOODOO2_METAL=0` を指定します。Macへの画面表示は引き続きMetalを使います。
 
 通常版の署名済みRSアプリで、2 CPU・SLIの同じ複製から「Tiles」を開きました。初めて描画したフレームでコアが使った実時間は31.67 msから10.81 ms、スレッドのCPU時間は8.19 msから6.86 msになりました。変更前に別の起動で音声バッファが空になることがありました。変更後の確認では、1枚とSLIの各1回、全画面への切り替えと復帰を含め、音声バッファの枯渇とフレームの欠落は0回でした。Macの負荷とキャッシュの影響を受けるため、毎回の所要時間や音切れの有無を保証する測定ではありません。
 
