@@ -289,6 +289,7 @@ def main():
                          "Tests/RS/xmm-moves.inc", "Tests/RS/xmm-words.inc", "Scripts/test-rs-app-win2000",
                          "Tests/RS/RS2D/XPDM/vertex8.inc", "Tests/RS/RS2D/XPDM/metal8.c",
                          "Sources/NP2Core/rs/voodoo2/lighting8.h", "Sources/NP2Core/rs/voodoo2/shader8.h",
+                         "Sources/NP2Core/rs/voodoo2/gradient8.h", "Tests/RS/RS2D/XPDM/test-metal-lod8.inc",
                          "Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
                          "Scripts/benchmark-rs-xpdm", "Tests/RS/RS2D/XPDM/bindings.c",
                          "Tests/RS/RS2D/XPDM/test-copy.py", "Sources/NP2Core/rs/voodoo2/transfer.h",

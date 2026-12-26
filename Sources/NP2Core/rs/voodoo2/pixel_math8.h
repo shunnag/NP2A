@@ -11,6 +11,8 @@
 #define PS_MATH
 #endif
 #define PS_DIRECT 0
+#define PS_MIN_FILTER(t) ((t).min)
+#define PS_DIVIDE(v, d) ((v) / (d))
 #define PS_LOCAL
 #define PS_SHARED
 #define PS_SPLAT(x) ((RS8Color)(x))
@@ -227,18 +229,40 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
     return true;
 }
 
+static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                                      PS_SHARED const RS8PSFace *f, RS8Color weights,
+                                      PS_LOCAL RS8Color *src, RS8Color secondary,
+                                      int perspective, RS8Color step)
+{
+    PS_MATH
+    RS8Color tc[4];
+    RS8Color lod = f->lod;
+    float denominator = weights.x + weights.y + weights.z;
+    for (unsigned j = 0; j < 4; ++j) {
+        // Divide after interpolation. Normalizing each weight separately
+        // can turn a constant 0.5 into the texel just before the boundary.
+        tc[j] = weights.x * f->v[0].t[j] + weights.y * f->v[1].t[j] + weights.z * f->v[2].t[j];
+        if (perspective) tc[j] = PS_DIVIDE(tc[j], denominator);
+        if (perspective && (m->program.samples & (1u << j))) {
+            PS_SHARED const RS8PSMap *map = m->map + j;
+            if (rs8_lod_varies(map->face[0].levels, map->stage.mip, PS_MIN_FILTER(map->stage), map->stage.mag))
+                lod[j] = rs8_quad_lod(step, f->v[0].t[j].xy, f->v[1].t[j].xy, f->v[2].t[j].xy,
+                                      map->face[0].width, map->face[0].height);
+        }
+    }
+    return rs8_ps_pixel(ram, m, tc, lod, src, secondary);
+}
+
 static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                    PS_SHARED const RS8PSFace *f, RS8Color weights,
                                    PS_LOCAL RS8Color *src, RS8Color secondary)
 {
-    PS_MATH
-    RS8Color tc[4];
-    for (unsigned j = 0; j < 4; ++j)
-        tc[j] = weights.x * f->v[0].t[j] + weights.y * f->v[1].t[j] + weights.z * f->v[2].t[j];
-    return rs8_ps_pixel(ram, m, tc, f->lod, src, secondary);
+    return rs8_ps_fragment_at(ram, m, f, weights, src, secondary, false, PS_SPLAT(0.f));
 }
 )
 #undef RS8_PIXEL_CODE
+#undef PS_MIN_FILTER
+#undef PS_DIVIDE
 #undef PS_MATH
 #undef PS_DIRECT
 #undef PS_LOCAL

@@ -1030,6 +1030,7 @@ static bool checked_complete(void)
 #undef rs8_metal_complete
 #include "test-metal-ps8.inc"
 #include "test-metal-mesh8.inc"
+#include "test-metal-lod8.inc"
 #include "test-metal-points8.inc"
 #include "test-metal-frame8.inc"
 
@@ -1090,6 +1091,12 @@ int main(void)
     geometry_test(0, 2, false, true, MIXED);
     geometry_test(0, 2, true, true, SUBPIXEL);
     mip_lookup();
+    for (unsigned sampler = 0; sampler < 4; ++sampler) {
+        for (unsigned mip = 1; mip <= 3; ++mip) {
+            perspective_mips(sampler, mip, false);
+            perspective_mips(sampler, mip, true);
+        }
+    }
     large_mips(1, false);
     large_mips(2, false);
     large_mips(2, true);

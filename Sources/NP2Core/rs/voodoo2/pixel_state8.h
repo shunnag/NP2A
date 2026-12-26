@@ -18,4 +18,5 @@ typedef struct { RS8Color t[4]; } RS8PSUV;
 typedef struct { RS8PSUV v[3]; RS8Color lod; } RS8PSFace;
 _Static_assert(sizeof(RS8PSMap) == 600 && sizeof(RS8PSState) == 2960 &&
                sizeof(RS8PSFace) == 208, "RS3D programmed fragment layout");
+#include "gradient8.h"
 #include "pixel_math8.h"

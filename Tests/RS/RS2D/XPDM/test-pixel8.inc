@@ -3,6 +3,17 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static void ps_math(void)
 {
+    // Compare to the double-precision definition across all mip
+    // transitions and every binary exponent in the sampler's range.
+    assert(!rs8_footprint_lod(0) && !rs8_footprint_lod(1) && rs8_footprint_lod(INFINITY) == 12);
+    for (unsigned e = 0; e < 24; ++e) for (unsigned i = 0; i <= 4096; ++i) {
+        float square = ldexpf(1.f + (float)i / 4096.f, (int)e);
+        double exact = .5 * log2((double)square);
+        assert(fabs(rs8_footprint_lod(square) - exact) < 1.e-6);
+    }
+    // A previous trilinear bump-map difference ended up one green
+    // level apart in RGB565, with identical squared footprints.
+    assert(fabs(rs8_footprint_lod(0x1.b335b2p+3f) - 1.8827835) < 1.e-7);
     // Two encodings for -1, independent signs and RGBA order.
     RS8Color normal = rs8_delta(0x007f8180u, RS8_Q8W8V8U8);
     assert(normal.x == -1 && normal.y == -1 && normal.z == 1 && !normal.w);

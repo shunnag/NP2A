@@ -1,0 +1,81 @@
+// Perspective derivatives for CPU rasterization and projected Metal
+// faces. Native meshes use the fragment quad directly in mesh_shader8.h.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef RS8_GRADIENT
+#define RS8_GRADIENT(...) __VA_ARGS__
+#define GRAD_MATH _Pragma("clang fp contract(off)")
+#define GRAD_MAX fmaxf
+#define GRAD_BITS(x) __builtin_bit_cast(unsigned, x)
+#define GRAD_RECIP(x) (1.f / (x))
+#endif
+RS8_GRADIENT(
+static inline int rs8_lod_varies(unsigned levels, unsigned mip, unsigned min_filter, unsigned mag)
+{
+    return levels && ((levels > 1 && mip > 1) || min_filter != mag);
+}
+
+// w is the screen-space barycentric vector. D = sum(w[i] * rhw[i]).
+// For perspective weight b[i] = w[i] * rhw[i] / D, its finite difference
+// across a pixel pair is (dw[i] * rhw[i] - b[i] * dD) / D_other.
+// The two independent weights give gradients for every texture stage.
+// Evaluate the neighbour on this face even if it fails coverage or depth.
+static inline RS8Color rs8_quad_steps(unsigned x, unsigned y, RS8Color w, RS8Color rhw,
+                                      float x1, float y1, float x2, float y2, float inverse)
+{
+    GRAD_MATH
+    float d = w.x * rhw.x + w.y * rhw.y + w.z * rhw.z;
+    float ax = y2 * inverse, bx = -y1 * inverse;
+    float ay = -x2 * inverse, by = x1 * inverse;
+    float dx = ax * (rhw.y - rhw.x) + bx * (rhw.z - rhw.x);
+    float dy = ay * (rhw.y - rhw.x) + by * (rhw.z - rhw.x);
+    float nx = d + ((x & 1) ? -dx : dx), ny = d + ((y & 1) ? -dy : dy);
+    // A helper lane can lie across the projection pole. Use the local
+    // derivative there instead of dividing by zero or a negative W.
+    float sx = GRAD_RECIP(nx > 0.f ? nx : d), sy = GRAD_RECIP(ny > 0.f ? ny : d);
+    float inv = GRAD_RECIP(d);
+    float a = w.y * rhw.y * inv, b = w.z * rhw.z * inv;
+    RS8Color step = {(ax * rhw.y - a * dx) * sx, (bx * rhw.z - b * dx) * sx,
+                     (ay * rhw.y - a * dy) * sy, (by * rhw.z - b * dy) * sy};
+    return step;
+}
+
+// Compute half log2 of the squared footprint. All samplers treat LOD
+// <= 0 as magnification and clamp at the last of at most 12 levels.
+// CPU log2f and Metal log2 differ by one bit on some identical inputs.
+// Trilinear filtering of a bump map can amplify that in the next stage.
+static inline float rs8_footprint_lod(float square)
+{
+    GRAD_MATH
+    if (!(square > 1.f)) return 0.f;
+    if (square >= 16777216.f) return 12.f;
+    unsigned bits = GRAD_BITS(square);
+    int exponent = (int)(bits >> 23) - 127;
+    float m = 1.f + (float)(bits & 0x7fffffu) * (1.f / 8388608.f);
+    if (m > 1.41421356f) {
+        m *= .5f;
+        ++exponent;
+    }
+    // m is in [1/sqrt(2), sqrt(2)]. The odd series for half ln(m)
+    // has |t| <= 0.172, so terms after t^9 contribute < 1e-9 to LOD.
+    float t = (m - 1.f) * GRAD_RECIP(m + 1.f);
+    float z = t * t;
+    float p = 1.f/3.f + z * (1.f/5.f + z * (1.f/7.f + z * (1.f/9.f)));
+    return .5f * exponent + (1.44269504f * t) * (1.f + z * p);
+}
+
+static inline float rs8_quad_lod(RS8Color step, RS8UV uv0, RS8UV uv1, RS8UV uv2,
+                                 unsigned width, unsigned height)
+{
+    GRAD_MATH
+    RS8UV a = uv1 - uv0, b = uv2 - uv0, size = {(float)width, (float)height};
+    RS8UV dx = (a * step.x + b * step.y) * size;
+    RS8UV dy = (a * step.z + b * step.w) * size;
+    float xx = dx.x * dx.x + dx.y * dx.y, yy = dy.x * dy.x + dy.y * dy.y;
+    return rs8_footprint_lod(GRAD_MAX(xx, yy));
+}
+)
+#undef RS8_GRADIENT
+#undef GRAD_MATH
+#undef GRAD_BITS
+#undef GRAD_RECIP
+#undef GRAD_MAX

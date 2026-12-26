@@ -184,8 +184,26 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     struct RS8PSUV { float4 t[4]; };
     struct RS8PSFace { RS8PSUV v[3]; float4 lod; };
     static_assert(sizeof(RS8PSState) == 2960 && sizeof(RS8PSFace) == 208, "pixel layout");
+    // Match the CPU reciprocal before reducing perspective differences.
+    // A one-bit change can cross a mip or RGB565 rounding boundary.
+    inline float gradientReciprocal(float d) {
+        float r = 1.f / d;
+        return fma(fma(-r, d, 1.f), r, r);
+    }
+    template<class T> inline T projectedDivide(T numerator, float d) {
+        T q = numerator / d;
+        return fma(fma(-q, T(d), numerator), T(1.f / d), q);
+    }
     )
+#define RS8_GRADIENT(...) MSL8(__VA_ARGS__)
+#define GRAD_MATH
+#define GRAD_BITS(x) as_type<uint>(x)
+#define GRAD_RECIP gradientReciprocal
+#define GRAD_MAX max
+#include "gradient8.h"
 #define RS8_PIXEL_CODE(...) MSL8(__VA_ARGS__)
+#define PS_MIN_FILTER(t) ((t).minFilter)
+#define PS_DIVIDE projectedDivide
 #define PS_DIRECT directDXT5
 #define PS_SHARED device
 #define PS_LOCAL thread
@@ -218,6 +236,17 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         int e = d.x * r.y - d.y * r.x;
         return e == 0 && (d.y > 0 || (d.y == 0 && d.x <= 0)) ? -1 : e;
     }
+    template<class F>
+    inline float4 projectedSteps(F &f, float3 w, uint2 xy) {
+        auto &v = f.v;
+        return rs8_quad_steps(xy.x, xy.y, float4(w, 0.f), float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
+                              v[1].x - v[0].x, v[1].y - v[0].y, v[2].x - v[0].x, v[2].y - v[0].y,
+                              f.inverse * 256.f);
+    }
+    template<class I, class S>
+    inline bool varyingLod(I &im, S &s) {
+        return rs8_lod_varies(im.levels, s.mip, s.minFilter, s.mag);
+    }
     // The compute path also counts PCI board events. The render path
     // runs exactly this depth, pixel-program and blend math in tile memory.
     template<class F, class M>
@@ -242,23 +271,35 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint j = s.shade == 1 ? 0 : 1, k = j * 2;
         float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
         float4 second = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
+        bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
         if (usePS && m.program) {
             device const RS8PSState *ps = reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1));
             device const RS8PSFace *uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
             float4 weights = float4(w, 0.f);
-            if (v[0].rw != v[1].rw || v[1].rw != v[2].rw) {
+            float4 step = float4(0.f);
+            if (!affine) {
+                step = projectedSteps(f, w, xy);
                 weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
-                weights /= weights.x + weights.y + weights.z;
             }
-            if (!rs8_ps_fragment(ram, ps, uv + (index - m.first), weights, &src, second)) {
+            if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second, !affine, step)) {
                 return 3;
             }
         } else if (activeStage(m.image) && s.t.color != 1) {
             float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);
             float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
             float4 u2 = float4(v[2].u, v[2].v, v[2].u1, v[2].v1);
-            bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
+            float lod = f.lod, lod1 = f.lod1, lod2 = f.lod2;
             if (!affine) {
+                bool vary0 = varyingLod(m.image, s.t);
+                bool vary1 = !baseOnly && !tintARGB && varyingLod(m.second, m.t1);
+                bool vary2 = !baseOnly && !tintARGB && varyingLod(m.third, m.t2);
+                if (vary0 || vary1 || vary2) {
+                    float4 step = projectedSteps(f, w, xy);
+                    if (vary0) lod = rs8_quad_lod(step, u0.xy, u1.xy, u2.xy, m.image.width, m.image.height);
+                    if (vary1) lod1 = rs8_quad_lod(step, u0.zw, u1.zw, u2.zw, m.second.width, m.second.height);
+                    if (vary2) lod2 = rs8_quad_lod(step, float2(v[0].u2, v[0].v2), float2(v[1].u2, v[1].v2),
+                                                  float2(v[2].u2, v[2].v2), m.third.width, m.third.height);
+                }
                 u0 *= v[0].rw;
                 u1 *= v[1].rw;
                 u2 *= v[2].rw;
@@ -266,11 +307,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float4 uv = w.x * u0 + w.y * u1 + w.z * u2;
             if (!affine) {
                 float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
-                float4 q = uv / d;
-                uv = fma(fma(-q, float4(d), uv), float4(1.0f / d), q);
+                uv = projectedDivide(uv, d);
             }
             float4 diffuse = src, factor = rgba(s.factor);
-            float4 t = filtered(ram, m.image, s.t, uv.xy, f.lod);
+            float4 t = filtered(ram, m.image, s.t, uv.xy, lod);
             float light = 1.0f;
             if (tintARGB) {
                 src = t * diffuse;
@@ -282,7 +322,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
             } else src = combine(s.t, factor, diffuse, src, t, second);
             if (!baseOnly && !tintARGB && activeStage(m.second)) {
-                float4 other = filtered(ram, m.second, m.t1, uv.zw, f.lod1);
+                float4 other = filtered(ram, m.second, m.t1, uv.zw, lod1);
                 other.rgb *= light;
                 bool bump = m.t1.color == 22 || m.t1.color == 23;
                 if (!bump) src = combine(m.t1, factor, diffuse, src, other, second);
@@ -298,8 +338,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                     float2 tc = w.x * a2 + w.y * b2 + w.z * c2;
                     if (!affine) {
                         float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
-                        float2 q = tc / d;
-                        tc = fma(fma(-q, float2(d), tc), float2(1.0f / d), q);
+                        tc = projectedDivide(tc, d);
                     }
                     light = 1.0f;
                     if (bump) {
@@ -307,7 +346,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         tc.y += other.x * m.bump[1] + other.y * m.bump[3];
                         if (m.t1.color == 23) light = saturate(other.z * m.bump[4] + m.bump[5]);
                     }
-                    float4 tex = filtered(ram, m.third, m.t2, tc, f.lod2);
+                    float4 tex = filtered(ram, m.third, m.t2, tc, lod2);
                     tex.rgb *= light;
                     src = combine(m.t2, factor, diffuse, src, tex, second);
                 }
