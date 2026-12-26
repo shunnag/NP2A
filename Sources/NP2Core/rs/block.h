@@ -49,6 +49,7 @@ typedef struct {
     uint8_t original[RS_MAX_BYTES];
     RSPlan plan;
     bool padding; // byte 90h requires a live BIOS hook check at entry
+    uint16_t next_slot; // previous direct slot, a prefetch hint only
     uint32_t return_hint; // last observed linear indirect target, never trusted by generated code
     RSOp op[RS_MAX_OPS];
 } RSBlock;

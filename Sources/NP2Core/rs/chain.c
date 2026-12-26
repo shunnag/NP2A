@@ -166,6 +166,10 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
     x.fp_request = NULL;
     RSBlock *request = NULL;
     for (;;) {
+#if defined(__aarch64__) && defined(__clang__)
+        _Static_assert(RS_ENTRIES == 65536, "all hint values must select a slot");
+        if (path == RS_USER) __builtin_prefetch(&rs_blocks[b->next_slot].tag, 0, 3);
+#endif
         s->carry = f.low & RS_CF;
         s->zero_value = !(f.low & RS_ZF);
         if (b->plan.visits != RS_DECLINED) {
@@ -288,7 +292,13 @@ follow:
         }
         uint32_t key = flat ? pc : CS_BASE + pc;
         uint32_t prior = b->tag;
-        b = rs_slot(key);
+        RSBlock *next = rs_slot(key);
+#if defined(__aarch64__) && defined(__clang__)
+        // Only warm the decoder's metadata, never guest memory. The
+        // actual target and every permission/byte guard remain live.
+        if (path == RS_USER) b->next_slot = (uint16_t)(next - rs_blocks);
+#endif
+        b = next;
         if (b->mode != mode || b->plan.path != path || b->tag != key || b->plan.generation != generation ||
             (x.blocked & b->plan.chain_ram) ||
             (b->plan.requires_if && !rs_can_set_if()) || !b->plan.native ||

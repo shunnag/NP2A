@@ -27,6 +27,7 @@ void rs_decode_block(RSBlock *b, const uint8_t *code, unsigned size, unsigned mo
     unsigned count = 0, bytes = 0;
     b->padding = false;
     b->return_hint = 0;
+    b->next_slot = 0;
     bool capped = size > RS_MAX_BYTES;
     if (capped) size = RS_MAX_BYTES;
     while (bytes < size && count < RS_MAX_OPS) {

@@ -1820,6 +1820,50 @@ static int cache_frame(uint32_t linear, unsigned physical)
     return 1;
 }
 
+// A stale predictor may point anywhere in the decode table. Run every
+// index, including 0xffff, and change the real target on alternating
+// visits. Failed identity checks must stop before the very first INC.
+static int cache_prefetch(uint32_t linear, unsigned physical)
+{
+    unsigned id = 104000;
+    const I386STAT initial = CPU_STATSAVE;
+    static const uint8_t bytes[] = {
+        0x42, 0x89,0xd0, 0xeb,0,    // INC EDX, MOV EAX,EDX, JMP next
+        0x46, 0x89,0xf1, 0xeb,0x1d  // INC ESI, MOV ECX,ESI, JMP out
+    };
+    uint8_t *p = mem + physical + 2688;
+    uint32_t pc = linear + 2688;
+    memcpy(p, bytes, sizeof bytes);
+    RSBlock *head = cache_leaf(pc, p, 5);
+    RSBlock *tail = cache_leaf(pc + 5, p + 5, 5);
+    XCHECK(head && tail);
+    head->plan.visits = tail->plan.visits = RS_DECLINED;
+    for (unsigned i = 0; i <= UINT16_MAX; ++i, ++id) {
+        head->next_slot = (uint16_t)i;
+        tail->next_slot = (uint16_t)~i;
+        CPU_EDX = i;
+        CPU_ESI = i + 10;
+        CPU_ECX = 0;
+        CPU_EIP = pc;
+        CPU_BASECLOCK = CPU_REMCLOCK = 100;
+        if (i & 1) p[5] ^= 1;
+        XCHECK(rs_chain_execute(head, pc, p));
+        if (i & 1) p[5] ^= 1;
+        XCHECK(CPU_EAX == i + 1 && CPU_EDX == i + 1);
+        XCHECK(CPU_EIP == pc + ((i & 1) ? 5 : 10 + 0x1d));
+        XCHECK(CPU_PREV_EIP == pc + ((i & 1) ? 3 : 8));
+        XCHECK(CPU_ESI == i + ((i & 1) ? 10 : 11));
+        XCHECK(CPU_ECX == ((i & 1) ? 0 : i + 11));
+#if defined(__aarch64__) && defined(__clang__)
+        XCHECK(head->next_slot == (uint16_t)(tail - rs_blocks));
+#endif
+    }
+    head->plan = tail->plan = (RSPlan){0};
+    CPU_STATSAVE = initial;
+    puts("RS chain: 65536 prefetch indices with a mutable target OK");
+    return 1;
+}
+
 static int cache_sets(uint32_t linear, unsigned physical)
 {
     unsigned id = 98000;
@@ -1873,6 +1917,7 @@ static int cache_sets(uint32_t linear, unsigned physical)
         XCHECK(!h->plan.visits && pc == h->tag && !prev && x.frame.budget == 100);
         if (i) p[5] ^= 1;
     }
+    XCHECK(cache_prefetch(linear, physical));
     XCHECK(cache_mmx(linear, physical));
     XCHECK(cache_emms(linear, physical));
     XCHECK(cache_frame(linear, physical));
