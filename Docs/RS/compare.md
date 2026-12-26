@@ -59,13 +59,13 @@ Scripts/benchmark-rs-suite --output out/measurement-full \
 
 ```sh
 mkdir -p out
-Scripts/report-rs --release Docs/RS/measurements/release16.txt --output out/RS-16.html
+Scripts/report-rs --release Docs/RS/measurements/release17.txt --output out/RS-17.html
 Scripts/report-rs out/measurement --output out/check.html
 Scripts/report-rs out/measurement-full --app out/rs-app.tsv \
   --release out/rs-release.txt --output out/NP2A-RS.html
 ```
 
-最初の `Scripts/report-rs` は[ビルド16の記録](build16.md)だけを表示します。`--release` に `Scripts/test-rs-release --repeat 8 --show-samples > out/rs-release.txt` で作った自分の記録を指定することもできます。2つ目は一括計測の例です。3つ目は一括計測に `--app` でアプリ再生試験、`--release` で[公開版との比較](tests.md#公開版と直接比較する)を追加します。`--app` も単独で指定できます。公開版とアプリの版はそれぞれのログから読み取り、比較表の末尾に各ファイルのSHA-256を表示します。比較する2つの方式を選び、行を開くと測定値をすべて確認できます。棒の長さは行単位で正規化します。時間が増えた項目だけを表示することもできます。
+最初の `Scripts/report-rs` は[ビルド17の記録](build17.md)だけを表示します。`--release` に `Scripts/test-rs-release --repeat 8 --show-samples > out/rs-release.txt` で作った自分の記録を指定することもできます。2つ目は一括計測の例です。3つ目は一括計測に `--app` でアプリ再生試験、`--release` で[公開版との比較](tests.md#公開版と直接比較する)を追加します。`--app` も単独で指定できます。公開版とアプリの版はそれぞれのログから読み取り、比較表の末尾に各ファイルのSHA-256を表示します。比較する2つの方式を選び、行を開くと測定値をすべて確認できます。棒の長さは行単位で正規化します。時間が増えた項目だけを表示することもできます。
 
 ## 1 CPUで何を計るか
 

@@ -2,9 +2,9 @@
 
 [操作](README.md) · [ビルド17の結果](build17.md) · [コア](core.md) · [測定結果](results.md) · [試験](tests.md) · [上流へのパッチ一覧](../../Patches/NP2kai/README.md)
 
-基点は[NP2A 0.86.104.260905.17](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.17) の `befdca29352f8840b96681558cbd757640d0a86f` です。RSの統合コミットの第1親がこのリリース、第2親が[移行前のRS](https://github.com/shunnag/NP2A/tree/3780c888d596b8614b80426ec35981abd7d2bae2)です。双方の履歴を保ち、リリースとの差分だけを取り出せます。
+基点は[NP2A 0.86.104.260905.17](https://github.com/shunnag/NP2A/releases/tag/v0.86.104.260905.17) の `befdca29352f8840b96681558cbd757640d0a86f` です。統合コミット `dda3fc8` の第1親がこのリリース、第2親が移行前のRS `3780c88` です。双方の履歴を保ち、リリースとの差分だけを取り出せます。
 
-依存先は両ブランチともNP2kai `5939e0c`、NeiroKit 0.48.0、ymfm-fix `7c4ea3a` です。ビルド16向けの `pci`、`frames`、`cirrus`、`sse`、`clock` は今回すべて本流に入ったため、追加の適用は不要です。古い基点に移す場合は[ビルド16用の手順](https://github.com/shunnag/NP2A/blob/3780c888d596b8614b80426ec35981abd7d2bae2/Docs/RS/port.md)を使ってください。
+依存先は両ブランチともNP2kai `5939e0c`、NeiroKit 0.48.0、ymfm-fix `7c4ea3a` です。ビルド16向けの `pci`、`frames`、`cirrus`、`sse`、`clock` は今回すべて本流に入ったため、追加の適用は不要です。古い基点に移す場合は `git show 3780c88:Docs/RS/port.md` でビルド16用の手順を確認できます。
 
 ## どれを選ぶか
 
