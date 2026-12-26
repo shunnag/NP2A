@@ -43,8 +43,13 @@ def run(cwd, *args, data=None, **variables):
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode:
         output = result.stdout.decode(errors="replace")
-        issues = [line for line in output.splitlines() if "✘" in line or "error:" in line]
-        raise SystemExit(f"{args} exited {result.returncode}\n" + "\n".join(issues[:30]) + "\n" + output[-5000:])
+        # A swift-frontend crash ends with a command line longer than the
+        # whole log tail. Keep its compiler version and failing pass visible.
+        details = ("✘", "error:", "Apple Swift version", "While emitting", "While evaluating",
+                   "While running", "Please submit a bug report")
+        issues = [line[:600] for line in output.splitlines() if any(s in line for s in details)]
+        tail = "\n".join(line[:600] for line in output.splitlines()[-30:])
+        raise SystemExit(f"{args} exited {result.returncode}\n" + "\n".join(issues[:30]) + "\n" + tail[-5000:])
     return result.stdout
 
 
