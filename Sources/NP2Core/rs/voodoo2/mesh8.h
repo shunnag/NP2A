@@ -103,8 +103,12 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
         if (!rs8_vs_open(d, binding, q->stride, &vs)) return false;
         for (unsigned j = 0; j < vs.inputs; ++j)
             if (vs.input[j].offset % 4) return false;
-    } else if (q->count < (next ? 192u : 4096u) || (q->fvf & 32) ||
-               !rs8_camera(&c, t, q, next, third)) return false;
+    } else {
+        // Multipass materials can change the texture count while reusing
+        // geometry and depth. Snapping screen coordinates on just one
+        // pass breaks both EQUAL and LESSEQUAL. Use one threshold.
+        if (q->count < 192u || (q->fvf & 32) || !rs8_camera(&c, t, q, next, third)) return false;
+    }
     if (c.z0 > c.z1) return false;
     RS8Queue *a = &rs8_queue;
     if (!a->mesh_bytes && !rs8_metal_mesh_map(&rs8_mesh_arena)) return false;

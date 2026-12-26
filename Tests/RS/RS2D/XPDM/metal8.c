@@ -1116,6 +1116,10 @@ int main(void)
     puts("RS-GPU delayed pass: visibility, busy and deterministic status, replay and dependency fences exact");
     mesh_perspective(4, false);
     mesh_perspective(4, true);
+    mesh_multipass(true, false, false);
+    mesh_multipass(false, true, false);
+    mesh_multipass(true, true, true);
+    mesh_multipass(false, false, true);
     mesh_test(false, false, 1);
     mesh_test(true, false, 32);
     mesh_test(true, true, 1);

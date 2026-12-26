@@ -436,6 +436,83 @@ static void mesh_perspective(unsigned cell, bool recovery)
     free(d.gpu);
 }
 
+// Modulate a white surface with green at the original depth. Snapping
+// the sloped surface to sixteenths only on one pass leaves white holes.
+static void mesh_multipass(bool wide, bool reverse, bool recovery)
+{
+    enum { NX = 24, NY = 16, COUNT = 2 * NX * NY, VERTS = (NX + 1) * (NY + 1) };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = malloc(ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    memset(d.gpu, 0xff, ND2_GPU_BYTES);
+    RS8Transform t = {.width = 384, .height = 256, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i)
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    RS8Packet q = {.version = wide ? RS8_VERSION_XRGB : RS8_VERSION,
+        .size = sizeof q, .width = t.width, .height = t.height, .cards = 1,
+        .vertices = 0x100000, .bytes = VERTS*20, .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = COUNT, .fvf = 0x102, .stride = 20,
+        .style = {.z = 1, .compare_z = 4, .cull = 3, .shade = 2,
+                  .stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                            .u = 1, .v = 1, .min = 1, .mag = 1, .mip = 1}},
+        .image = {.width = 1, .height = 1, .levels = 1, .format = RS8_565,
+                  .offset = {XPDM_HEAP}, .pitch = {4}}};
+    RS8Second second = {.layer = {.image = q.image, .stage = q.style.stage}};
+    second.layer.stage.color = 4;
+    second.layer.stage.color2 = 1;
+    uint16_t *ix = (uint16_t *)(input + (q.indices - q.vertices));
+    for (unsigned y = 0; y <= NY; ++y) for (unsigned x = 0; x <= NX; ++x) {
+        unsigned i = y*(NX+1) + x, j = i + NX + 1;
+        float dx = x && x < NX ? .023f : 0;
+        float v[] = {(16*x+dx) / (t.width*.5f) - 1, 1 - 2.f*y/NY,
+                     x & 1 ? .74f : .23f, 0, 0};
+        memcpy(input + i*sizeof v, v, sizeof v);
+        if (x == NX || y == NY) continue;
+        *ix++ = i; *ix++ = i+1; *ix++ = j;
+        *ix++ = j; *ix++ = i+1; *ix++ = j+1;
+    }
+    const uint16_t texels[] = {0xffff, 0, 0x07e0, 0};
+    memcpy((uint8_t *)d.pixels + XPDM_HEAP, texels, sizeof texels);
+    RS8Stats before = rs8_stats;
+    RS8Target target;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        bool dual = reverse ? pass == 1 : pass == 0;
+        q.op = dual ? RS8_DUAL_MODEL : RS8_MODEL;
+        q.image.offset[0] = XPDM_HEAP + pass*4;
+        q.style.write_z = !pass;
+        q.style.compare_z = pass && reverse ? 3 : 4;
+        q.style.blend = pass;
+        q.style.source = 9; // DESTCOLOR
+        q.style.destination = 1;
+        assert(rs8_target(&target, NULL, 1, &d, &q));
+        if (dual) target.next = second.layer;
+        if (!rs8_mesh_batch(&d, &target, &t, NULL, NULL, dual ? &second : NULL, NULL)) {
+            RS8Packet copy = q;
+            RS8Vertex *v = rs8_model_vertices(&d, &copy, &t, dual ? &second : NULL, NULL);
+            assert(v && copy.count == COUNT && rs8_enqueue(&target, v));
+            free(v);
+        }
+    }
+    memset(input, 0xcc, MESH8_DATA);
+    mesh_error = recovery;
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + recovery);
+    unsigned missed = 0;
+    for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x) {
+        unsigned at = y*ND2_GPU_PITCH + x;
+        missed += wide ? target.view[0].xrgb[at] != 0x00ff00 : target.view[0].color[at] != 0x07e0;
+        assert(target.view[0].depth[at] < 65535);
+    }
+    printf("RS-GPU multipass: %s, %s, %s, %u of %u missed\n", wide ? "XRGB" : "565",
+           reverse ? "equal" : "less/equal", recovery ? "recovery" : "Metal", missed, q.width*q.height);
+    assert(!missed);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 static void mesh_test(bool wide, bool recovery, unsigned draws)
 {
     mesh_grid(wide, recovery, draws, false);
