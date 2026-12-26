@@ -121,6 +121,64 @@ static void quad(RS8Vertex v[6], float x, float y, float w, float h, float repea
 
 static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
 
+// A stream of textured sprites can consist entirely of two-triangle
+// packets. Vary the texture in place and destroy the caller's vertex
+// memory after each packet. Repeat after forcing a late GPU failure.
+static void sprite_stream(bool wide, bool replay)
+{
+    enum { count = 191, w = 640, h = 480, side = 32 };
+    uint32_t saved = state;
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES)};
+    uint16_t *cpu = malloc(ND2_GPU_BYTES);
+    assert(d.pixels && cpu);
+    RS8Packet q = {.version = wide ? RS8_VERSION_XRGB : RS8_VERSION,
+        .size = sizeof q, .cards = 1, .width = w, .height = h, .count = 2,
+        .style = {.z = 1, .compare_z = 4, .write_z = 1, .cull = 1, .shade = 2,
+                  .test = 1, .compare = 5, .reference = 74, .blend = 1, .source = 5, .destination = 6,
+                  .stage = {.color = 4, .color1 = 2, .color2 = 0, .alpha = 2, .alpha1 = 2,
+                            .u = 1, .v = 1, .mag = 1, .min = 1, .mip = 1}},
+        .image = {.width = side, .height = side, .levels = 1, .format = RS8_1555,
+                  .offset = {XPDM_HEAP}, .pitch = {2 * side}}};
+    RS8Target ref, test;
+    d.gpu = cpu;
+    assert(rs8_target(&ref, NULL, 1, &d, &q));
+    d.gpu = malloc(ND2_GPU_BYTES);
+    assert(d.gpu && rs8_target(&test, NULL, 1, &d, &q));
+    memset(cpu, 0xff, ND2_GPU_BYTES);
+    memset(d.gpu, 0xff, ND2_GPU_BYTES);
+    unsigned before = submissions;
+    uint16_t *pixels = (uint16_t *)(d.pixels + XPDM_HEAP / 4);
+    assert(!rs8_pending() && rs8_style_ok(&q));
+    for (unsigned i = 0; i < count; ++i) {
+        for (unsigned k = 0; k < side * side; ++k) pixels[k] = random_word() >> 16;
+        q.style.stage.mag = q.style.stage.min = 1 + (i & 1);
+        RS8Vertex v[6];
+        quad(v, (float)(i * 41 % w) - 4.5f, (float)(i * 17 % h) + .25f, 37, 29, .75f);
+        if (!i) {
+            v2_unavailable = true;
+            assert(!rs8_enqueue(&test, v) && !rs8_pending());
+            v2_unavailable = false;
+        }
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v + 3);
+        assert(rs8_enqueue(&test, v));
+        memset(v, 0xa5, sizeof v);
+    }
+    assert(rs8_queue.materials == count && rs8_queue.region.faces == count * 2);
+    memset(pixels, 0, 2 * side * side);
+    assert(memcmp(cpu, d.gpu, ND2_GPU_BYTES));
+    failed = false;
+    fail = replay;
+    rs8_flush();
+    fail = false;
+    assert(failed == replay && submissions == before + 1 && !rs8_pending());
+    assert(!memcmp(cpu, d.gpu, ND2_GPU_BYTES));
+    free(cpu);
+    free(d.gpu);
+    free(d.pixels);
+    state = saved;
+}
+
 // Feed the same plane, draw list and textures to both pipelines. Compare
 // before touching card state. Timings include the command and wait, not
 // restoration of the input or readback checks. No time-based pass gate.
@@ -996,6 +1054,8 @@ int main(void)
         rs8_metal_close();
     }
     exercise(2, true);
+    for (unsigned i = 0; i < 4; ++i) sprite_stream(i & 1, i & 2);
+    puts("RS-GPU 191 sprite packets in one batch, 565 and XRGB, colour and depth exact including replay");
     for (unsigned i = 0; i < 4; ++i) check_layers(i);
     puts("RS3D layered level-zero images and late mip selection exact");
     for (unsigned n = 0; n < 2; ++n) {

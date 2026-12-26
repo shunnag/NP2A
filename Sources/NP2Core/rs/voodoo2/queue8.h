@@ -276,7 +276,11 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         if (!rs8_bounds(q, vertices + 3*i, rs8_batch + i, &refs, &x0, &y0, &x1, &y1)) return false;
         covered += rs8_batch[i].area;
     }
-    if (!mesh && !rs8_pending() && q->count <= 8 &&
+    // A whole integrated frame can arrive as individual quads. Start
+    // the pass with the first one, so each subsequent draw can share
+    // the same ordered snapshots and the frame fence. PCI boards still
+    // have to reduce per-pixel hardware counters for small batches.
+    if (!mesh && r->chip && !rs8_pending() && q->count <= 8 &&
         (covered < 65536u * 512u || (x1 - x0) * (y1 - y0) < 65536)) return false;
     const RS8Image *image[3] = {&q->image, &r->next.image, &r->third.image};
     unsigned sizes[3][RS8_WIDE_LODS], bytes[3] = {0};
