@@ -220,16 +220,23 @@ def check_d3d8(image, cards, mode, software):
         color = rgb.to_bytes(3, "little")
         require(all(row[x*3:(x+64)*3] == color * 64 for row in rows[y:y+64]),
                 f"RSDX8 tile {i} failed. Check the driver, desktop, login and frame budget.")
+    if mode == "keep":
+        for y in range(24, 56):
+            stripe = (0x030507 if y & 1 else 0x987654).to_bytes(3, "little")
+            require(rows[y][16*3:80*3] == stripe * 16 + b"\xff" * 48 + stripe * 32,
+                    f"Back-buffer writes or the partial clear differ on row {y}")
     detail = {"vs": "vertex shader", "ps": "vertex and pixel shaders", "cube": "cube map",
+              "keep": "locked background, depth-only and partial clears",
               "skin": "vertex blending with 2, 3 and 4 world matrices",
               "state": "all, vertex, pixel and recorded state blocks",
               "vsvb": "vertex shader with VB/IB", "psvb": "vertex and pixel shaders with VB/IB",
               "xrgb": "8-bit RGB channels", "buffer": "VB and IB offsets",
               "color": "unbound color stages", "wide": "11 mip levels",
               "triple": "three textures", "dxt": "DXT1-5", "bump": "bump mapping", "dual": "dual textures"}
+    area = 6 * 64 * 64 + (64 * 32 if mode == "keep" else 0)
     print("Direct3D 8 HAL:", "hardware T&L" if mode and not software else "software vertex processing",
           detail.get(mode, "single texture") + ",",
-          f"{frames} frames, {frames*6*64*64:,} guest samples, 24,576 displayed pixels match")
+          f"{frames} frames, {frames*area:,} guest samples, {area:,} displayed pixels match")
 
 
 def check_tiles(image, first=None, cards=0, light=False):
@@ -683,6 +690,7 @@ def options(argv=None, *, training=False):
         ("vsvb", "check a vertex shader with vertex and index buffers"),
         ("psvb", "check vertex and pixel shaders with vertex and index buffers"),
         ("state", "check Direct3D 8 state blocks on RS-GPU"),
+        ("keep", "preserve locked back-buffer pixels through draws and partial clears (RS-GPU 0.7.12)"),
         ("skin", "check XYZB1..3 non-indexed vertex blending (RS-GPU 0.7.9)"),
         ("cube", "check cube map sampling"),
     ):
@@ -757,7 +765,7 @@ def options(argv=None, *, training=False):
     elif args.rshal_png or args.rshal_flip:
         p.error("--rshal-png, --rshal-flip, --rshal-modes and --rshal-light require --rshal-fd")
     if args.rsdx8_fd is not None:
-        if args.rsdx8_mode in ("skin", "state") and args.display != "rs-gpu":
+        if args.rsdx8_mode in ("skin", "state", "keep") and args.display != "rs-gpu":
             p.error(f"--rsdx8-{args.rsdx8_mode} requires --display rs-gpu")
         size = dx8_layout(args.voodoo2)[:2]
         if (not (args.display == "rs-gpu" or (args.display == "npdisp" and args.voodoo2)) or not args.llvm_mingw

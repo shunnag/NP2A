@@ -42,6 +42,7 @@ static void test_targets8(void)
     assert(f.handle == back && f.target.base == flat && f.dirty);
     reject_exchange = 0;
     assert(commands(&f, (BYTE *)cmd, sizeof cmd, NULL, &error) && f.inside && !f.dirty);
+    assert(!f.reload_target);
     assert(f.target.base == 3 * FB_SIZE && f.target.pitch == 516 && f.zHandle == zi);
     assert(f.packet.width == 128 && f.packet.height == 128 && f.tl.width == 128 && f.tl.height == 128);
     assert(select_target8(&f, tex, 0) && !f.target.depth && !f.target.zPitch);
@@ -64,4 +65,56 @@ static void test_targets8(void)
     assert(!keep_surface8(&f, 9000, 4 * FB_SIZE, 16, 4, 2, FALSE));
     assert(keep_surface8(&f, 3, 4 * FB_SIZE, 16, 4, 2, FALSE));
     puts("RS-GPU: target switches, larger shared Z, flips, handles and failed binds OK");
+}
+
+static void test_reload8(void)
+{
+    static Frame f;
+    DWORD error, both[] = {42, 3, 0, 0x3f800000, 0};
+    DWORD partial[] = {0x1002a, 3, 0, 0x3f800000, 0, 0, 1, 640, 480};
+    for (unsigned b = 0; b < 2; ++b) {
+        memset(&f, 0, sizeof f);
+        f.target.rgb565 = b;
+        f.target.base = FB_SIZE;
+        f.target.pitch = b ? 1280 : 2560;
+        f.packet.width = f.target.draw.width = 640;
+        f.packet.height = f.target.draw.height = 480;
+        f.target.depth = 2 * FB_SIZE;
+        f.target.zPitch = 1280;
+        stores = binds = 0;
+        attach_initial8(&f);
+        assert(f.reload_target && prepare_target8(&f, FALSE) && binds == 1);
+        assert(prepare_target8(&f, FALSE) && binds == 1);
+        f.reload_target = TRUE;
+        assert(commands(&f, (BYTE *)both, sizeof both, NULL, &error));
+        assert(!f.reload_target && f.dirty && binds == 1);
+        // Partial clears and colour-only or depth-only clears must
+        // import the untouched pixels before writing anything.
+        for (unsigned i = 0; i < 3; ++i) {
+            f.dirty = FALSE;
+            f.reload_target = TRUE;
+            partial[1] = i ? i : 3;
+            partial[6] = i ? 0 : 1;
+            assert(commands(&f, (BYTE *)partial, sizeof partial, NULL, &error));
+            assert(f.dirty && !f.reload_target && binds == i + 2);
+            assert(prepare_target8(&f, FALSE) && binds == i + 2);
+        }
+        f.target.depth = f.target.zPitch = 0;
+        f.dirty = FALSE;
+        f.reload_target = TRUE;
+        partial[1] = 1;
+        assert(commands(&f, (BYTE *)partial, sizeof partial, NULL, &error));
+        assert(!f.reload_target && f.dirty && binds == 4);
+        f.dirty = FALSE;
+        f.reload_target = TRUE;
+        reject_exchange = XPDM_BIND;
+        partial[5] = 1;
+        unsigned sent = pushes;
+        assert(!commands(&f, (BYTE *)partial, sizeof partial, NULL, &error));
+        assert(f.reload_target && !f.dirty && pushes == sent && binds == 5 && !stores);
+        partial[5] = reject_exchange = 0;
+        assert(prepare_target8(&f, FALSE) && binds == 6);
+    }
+    stores = binds = pushes = 0;
+    puts("RS-GPU: preserve DirectDraw colour and depth, skip only complete clears OK");
 }

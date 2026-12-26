@@ -47,6 +47,7 @@ static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle)
     r->base = oldFront;
     if (backHandle) owner->handle = backHandle;
 #ifdef RS_XPDM_GPU
+    owner->reload_target = TRUE;
     keep_surface8(owner, owner->handle, r->base, r->pitch, r->draw.width, r->draw.height, FALSE);
 #endif
     if (!targets_valid(r->base, r->draw.width, r->draw.height, r->pitch, r->depth, r->zPitch, r->rgb565) ||

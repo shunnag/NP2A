@@ -368,6 +368,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         else op = op == RS8_MODEL ? RS8_DUAL_MODEL : RS8_DUAL;
     }
 #endif
+#ifdef RS_XPDM_GPU
+    if (!prepare_target8(f, FALSE)) return FALSE;
+#endif
     if (!send8(f, op)) return FALSE;
     if (indices) f->indexed += n;
     f->dirty = TRUE;
@@ -501,6 +504,9 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 q->top = n ? wide(p + 16 * i + 4) : 0;
                 q->right = n ? wide(p + 16 * i + 8) : q->width;
                 q->bottom = n ? wide(p + 16 * i + 12) : q->height;
+#ifdef RS_XPDM_GPU
+                if (!prepare_target8(f, TRUE)) return FALSE;
+#endif
                 if (!send8(f, RS8_CLEAR)) return FALSE;
             }
             f->dirty = TRUE;

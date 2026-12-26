@@ -41,8 +41,29 @@ static BOOL keep_surface8(Frame *f, DWORD key, DWORD base, DWORD pitch,
 static void attach_initial8(Frame *f)
 {
     const Render *r = &f->target;
+    f->reload_target = TRUE;
     keep_surface8(f, f->handle, r->base, r->pitch, r->draw.width, r->draw.height, FALSE);
     if (r->depth) keep_surface8(f, f->zHandle, r->depth, r->zPitch, r->draw.width, r->draw.height, TRUE);
+}
+
+// DirectDraw may have filled, blitted or locked the back buffer since
+// the last scene. Its local heap, not the previous GPU plane, now holds
+// the image. Defer the read until the first draw or partial clear so
+// that a full colour + Z clear needs no extra transfer or GPU wait.
+static BOOL prepare_target8(Frame *f, BOOL clearing)
+{
+    if (!f->reload_target) return TRUE;
+    const Render *r = &f->target;
+    const RS8Packet *q = &f->packet;
+    DWORD all = r->depth ? 3 : 1;
+    if (!clearing || (q->clear & all) != all || q->left || q->top ||
+        q->right != r->draw.width || q->bottom != r->draw.height) {
+        XpdmTarget t = {XPDM_VERSION, sizeof t, XPDM_BIND, r->rgb565 ? XPDM_565 : XPDM_XRGB,
+                        r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
+        if (!exchange8(f, XPDM_BIND, &t)) return FALSE;
+    }
+    f->reload_target = FALSE;
+    return TRUE;
 }
 
 static void flip_surface8(Frame *f, DWORD oldFront, DWORD newFront)
@@ -81,6 +102,7 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     if (!exchange8(f, XPDM_BIND, &t)) return FALSE;
     f->handle = handle;
     f->zHandle = zHandle;
+    f->reload_target = FALSE;
     f->dirty = f->cleared = FALSE;
     r->base = color->base;
     r->pitch = color->pitch;

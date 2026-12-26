@@ -30,7 +30,7 @@ static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
 // Deliberately choose values that a RGB565 round trip cannot reproduce.
 static const DWORD exact_rgb[IMAGES] = {0x123456, 0xabcde1, 0x987654, 0x030507, 0x81d435, 0xfaf4f8};
-static BOOL exact_color, skin, state_test;
+static BOOL exact_color, skin, state_test, keep_test;
 static BOOL buffered, small, transform, dual, effects, triple, compressed, software, large_map, color_only;
 static HWND window;
 static IDirect3DDevice8 *dev;
@@ -316,6 +316,46 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
     return TRUE;
 }
 
+// Mix a CPU write with the ordinary HAL grid. Test three transitions:
+// draw directly, clear only Z, then replace part of the pattern.
+static unsigned stripe(unsigned level, unsigned y)
+{
+    unsigned i = level + (y & 1);
+    return bits == 16 ? colors[i] : exact_rgb[i];
+}
+
+static BOOL write_stripes(unsigned level)
+{
+    D3DLOCKED_RECT lock;
+    TRY("Get CPU target", IDirect3DDevice8_GetBackBuffer(dev, 0, D3DBACKBUFFER_TYPE_MONO, &back));
+    TRY("Lock CPU target", IDirect3DSurface8_LockRect(back, &lock, NULL, 0));
+    unsigned bytes = bits / 8;
+    if (!lock.pBits || lock.Pitch < (int)(width * bytes) || (lock.Pitch & (bytes - 1)) ||
+        (unsigned)lock.Pitch > 0x7fffffff / height) {
+        IDirect3DSurface8_UnlockRect(back);
+        operation = "CPU target pitch";
+        hr = E_FAIL;
+        return FALSE;
+    }
+    for (unsigned y = 24; y < 56; ++y) {
+        BYTE *row = (BYTE *)lock.pBits + y * lock.Pitch;
+        for (unsigned x = 16; x < 80; ++x) {
+            if (bits == 16) ((WORD *)row)[x] = (WORD)stripe(level, y);
+            else ((DWORD *)row)[x] = stripe(level, y);
+        }
+    }
+    TRY("Unlock CPU target", IDirect3DSurface8_UnlockRect(back));
+    IDirect3DSurface8_Release(back);
+    back = NULL;
+    if (level == 1) {
+        TRY("Clear only Z", IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_ZBUFFER, 0, 1, 0));
+    } else if (level == 2) {
+        D3DRECT rect = {32, 24, 48, 56};
+        TRY("Clear part", IDirect3DDevice8_Clear(dev, 1, &rect, D3DCLEAR_TARGET, 0xffffffff, 1, 0));
+    }
+    return TRUE;
+}
+
 static BOOL pixels(unsigned level)
 {
     D3DLOCKED_RECT rect;
@@ -327,6 +367,20 @@ static BOOL pixels(unsigned level)
         operation = "Back buffer row pitch";
         hr = E_FAIL;
         return FALSE;
+    }
+    if (keep_test) for (unsigned y = 24; y < 56; ++y) {
+        const BYTE *row = (BYTE *)rect.pBits + y * rect.Pitch;
+        for (unsigned x = 16; x < 80; ++x) {
+            expected = level == 2 && x >= 32 && x < 48 ? (bits == 16 ? 0xffff : 0xffffff) : stripe(level, y);
+            actual = bits == 16 ? ((const WORD *)row)[x] : ((const DWORD *)row)[x] & 0xffffff;
+            if (actual != expected) {
+                IDirect3DSurface8_UnlockRect(back);
+                operation = "Preserve CPU background";
+                hr = E_FAIL;
+                return FALSE;
+            }
+            samples++;
+        }
     }
     for (unsigned n = 0; n < IMAGES; n++) {
         expected = colors[(n + level) % IMAGES];
@@ -472,6 +526,7 @@ static BOOL mode(IDirect3D8 *api)
         if (effects && !(triple ? third_stage(level) : effect_stage(level))) return FALSE;
         TRY("Clear", IDirect3DDevice8_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
                                              compressed ? 0xffffffff : 0xff182034, 1, 0));
+        if (keep_test && !write_stripes(level)) return FALSE;
         TRY("BeginScene", IDirect3DDevice8_BeginScene(dev));
         BOOL ok = TRUE;
         for (unsigned n = 0; n < IMAGES && ok; n++)
@@ -488,7 +543,8 @@ static BOOL mode(IDirect3D8 *api)
 #ifdef RS8_HOLD_LAST
         // Only the app test waits here. It reads the presented screen
         // independently after the last successful back-buffer check.
-        if (tests == (small ? 12u : 18u) && samples == tests * IMAGES * 64u * 64u)
+        unsigned per_frame = IMAGES * 64u * 64u + (keep_test ? 64u * 32u : 0u);
+        if (tests == (small ? 12u : 18u) && samples == tests * per_frame)
             Sleep(120000);
 #endif
         Sleep(160);
@@ -572,6 +628,8 @@ void start(void)
     mode = software ? name + 2 : name;
     state_test = !lstrcmpiA(mode, "state");
     if (state_test) mode = "psvb";
+    keep_test = !lstrcmpiA(mode, "keep");
+    if (keep_test) mode = "tl";
     large_map = !lstrcmpiA(mode, "wide");
     triple = large_map || !lstrcmpiA(mode, "triple");
     effects = triple || !lstrcmpiA(mode, "bump");
@@ -597,6 +655,7 @@ void start(void)
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       skin ? "XYZB1, XYZB2 and XYZB3" :
+                      keep_test ? "CPU background, Z-only and partial clears" :
                       texture_target ? "Render to texture and restore Z" :
                       dependent ? "ps_1_1 TEXM3x3TEX, six cube faces" :
                       cube_test ? (pixel_program ? "ps_1_1, six cube faces" : "Fixed, six cube faces") :

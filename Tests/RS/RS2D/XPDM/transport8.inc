@@ -101,5 +101,8 @@ static BOOL present8(Frame *f)
         if (!packet8(primary->registers, q.code, &q)) return FALSE;
     }
     f->dirty = FALSE;
+#ifdef RS_XPDM_GPU
+    f->reload_target = TRUE;
+#endif
     return TRUE;
 }

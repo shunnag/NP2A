@@ -6,7 +6,7 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.11 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.12 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -34,6 +34,25 @@ out/NP2A-RS.app/Contents/MacOS/NP2A-RS \
 ```
 
 5. もう一度フロッピーを入れ、`A:\RSSETUP.EXE` で認識を確認します。[ディスク内の手順](../../Guest/Windows2000/Voodoo2/d3d8/setup-gpu-ja.txt)に沿って、`A:\RSDX8.EXE` に `/info`、`/xrgb`、`/vs`、`/skin`、`/ps`、`/cube`、`/rtt` を順に指定して試します。戻す場合は導入前のHDDと画面設定を組み合わせます。
+
+## DirectDrawで描いた背景をDirect3Dに引き継ぐ
+
+0.7.11では、CPUで書いた背景の上に3Dで文字を描くと、黒い背景や前の画面の文字が残りました。RS-GPUの作業用バッファが前回の描画結果を保持したまま、DirectDrawのバックバッファを上書きしていました。描画要求の拒否数はこの場合も0です。
+
+0.7.12では、描画先を作成したとき、結果を書き戻したとき、表示ページを交換したときに、[次の描画で読み直す印](../../Tests/RS/RS2D/XPDM/targets8.inc)を付けます。最初の描画または部分消去の前に、既存の `XPDM_BIND` で色と接続中の深度面を復元します。最初に全画素の全対象を消去する場合と、切り替え時に既に読み込んだ場合は転送を省けます。ゲストドライバ内の変更で、仮想機器の通信形式は従来と同じです。
+
+セットアップ用FDの `A:\RSDX8.EXE /keep` で試せます。描画先をロックして64×32画素の縞を書き込み、そのまま描く場合、深度だけを消す場合、縞の中央16列だけを白で消す場合を調べます。640×480、800×600、1024×768の16・32ビットで、縞と重ならない位置の6枚のタイルも検査します。0.7.11では最初の赤い画素が `f800` から `1906` に化け、0.7.12では18回の合計479,232画素が一致しました。Mac側でも最終画面の26,624画素を確認できます。
+
+```sh
+work="$(mktemp -d)"
+Scripts/test-rs-app-win2000 --disk "$disk" --display rs-gpu --pci \
+    --memory-mb 256 --cpu-multiplier 96 --issue --slice 4 --audio-buffer-ms 100 \
+    --frames 18600 --fast-until 12900 --rsdx8-fd 13600 --rsdx8-keep \
+    --rsdx8-renderer metal --llvm-mingw "$llvm" \
+    --gpu-log "$work/keep.log" --final-png "$work/keep.png"
+```
+
+GTA2 v9.6のDirect3D、640×480全画面で、タイトルの左278列を手元の背景画像と各色上位5ビットで比較しました。133,440画素のうち0.7.11では5,322画素、0.7.12では全画素が一致しました。プレイヤー選択、最初の街での移動、ポーズと終了時の成績画面も目視で確認しました。ゲームや画像は含めていません。
 
 ## Macの実時間で測る
 

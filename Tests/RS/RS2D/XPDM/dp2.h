@@ -89,6 +89,7 @@ typedef struct {
     struct { DWORD fvf, vb, stride, ib, index_size; BOOL user; } stream;
 #endif
 #ifdef RS_XPDM_GPU
+    BOOL reload_target;
     DWORD surfaces;
     Surface8 surface[RS8_TARGETS];
     unsigned block_count;

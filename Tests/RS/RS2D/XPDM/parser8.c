@@ -292,6 +292,7 @@ int main(void)
 {
 #ifdef RS_XPDM_GPU
     test_targets8();
+    test_reload8();
     test_blocks8();
 #endif
 #ifdef RS_XPDM_DDI8

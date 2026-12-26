@@ -23,5 +23,6 @@ A:\RSDX8.EXE /ps       頂点とピクセルのシェーダー
 A:\RSDX8.EXE /state    描画状態の記録、再取得と復元
 A:\RSDX8.EXE /cube     キューブマップ
 A:\RSDX8.EXE /rtt      描画先の切り替えと深度の復元
+A:\RSDX8.EXE /keep     CPU で描いた背景と部分消去の境界
 
 不具合が起きた場合は、導入前の HDD と画面設定に戻してください。
