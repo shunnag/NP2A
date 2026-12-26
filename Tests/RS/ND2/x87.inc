@@ -1498,13 +1498,14 @@ static int x87_predicate_check(uint32_t linear, unsigned physical)
 // contains the real address and remaining cycles.
 // Exercise real decoded slots and the paged entry path. A slot
 // number alone never authorizes execution after eviction or remapping.
-static RSBlock *cache_leaf_profile(uint32_t tag, const uint8_t *bytes, unsigned count, bool issue)
+static RSBlock *cache_leaf_profile(uint32_t tag, const uint8_t *bytes, unsigned count, bool issue,
+                                   RSPath path)
 {
     RSBlock *b = rs_slot(tag);
     *b = (RSBlock){.tag = tag};
     rs_decode_profile(b, bytes, count, RS_OP32 | RS_AS32, issue);
     RSCode code;
-    if (b->size != count || !rs_lower_chain(b, &code, RS_USER)) return NULL;
+    if (b->size != count || !rs_lower_chain(b, &code, path)) return NULL;
     b->plan.native = rs_host_publish(code.words, code.bytes);
     b->plan.generation = rs_host_generation();
     b->plan.visits = RS_HOT;
@@ -1513,7 +1514,7 @@ static RSBlock *cache_leaf_profile(uint32_t tag, const uint8_t *bytes, unsigned 
 
 static RSBlock *cache_leaf(uint32_t tag, const uint8_t *bytes, unsigned count)
 {
-    return cache_leaf_profile(tag, bytes, count, false);
+    return cache_leaf_profile(tag, bytes, count, false, RS_USER);
 }
 
 // Exercise publication and selection through the ordinary cache. A
@@ -1947,12 +1948,22 @@ static int cache_prefetch(uint32_t linear, unsigned physical)
 // A data hit alone grants nothing. Exercise a missing translation,
 // another address in the very same slot, a supervisor mapping,
 // INVLPG after the first fetch and a switch to the other CPU.
-static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigned room)
+static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigned room, RSPath path)
 {
     const I386STAT saved = CPU_STATSAVE;
     const unsigned cpu = rs_mp_id;
-    enum { fetch = CPU_PAGE_READ_CODE | CPU_PAGE_USER_MODE };
-    unsigned id = 250000;
+    const bool user = path == RS_USER;
+    const unsigned access = user ? CPU_PAGE_USER_MODE : 0;
+    const unsigned fetch = CPU_PAGE_READ_CODE | access;
+    unsigned id = 250000, local_links = 0;
+    if (!user) {
+        CPU_STAT_CPL = CPU_STAT_USER_MODE = 0;
+        if (path == RS_SUPER_WP) CPU_CR0 |= CPU_CR0_WP;
+        else CPU_CR0 &= ~CPU_CR0_WP;
+        CPU_STAT_WP = (CPU_CR0 & CPU_CR0_WP) ? 0x10 : 0;
+    }
+    rs_mp_tlb_clear();
+    XCHECK(rs_path() == path && laddr2paddr(linear, fetch) == physical);
     uint32_t pc = linear + 3072, target = page + (4096 - room);
     uint32_t alias = page ^ 0x400000;
     uint32_t dir = 0x60000 + (page >> 22) * 4, other = 0x60000 + (alias >> 22) * 4;
@@ -1966,9 +1977,9 @@ static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigne
     uint32_t rel = target - pc - sizeof bytes;
     memcpy(bytes + 4, &rel, 4);
     memcpy(p, bytes, sizeof bytes);
-    RSBlock *a = cache_leaf(pc, p, sizeof bytes);
-    RSBlock *b = cache_leaf(target, end, sizeof end);
-    RSBlock *adjacent = cache_leaf(target - sizeof step, step, sizeof step);
+    RSBlock *a = cache_leaf_profile(pc, p, sizeof bytes, false, path);
+    RSBlock *b = cache_leaf_profile(target, end, sizeof end, false, path);
+    RSBlock *adjacent = cache_leaf_profile(target - sizeof step, step, sizeof step, false, path);
     XCHECK(a && b && adjacent && a != b && a != adjacent && b != adjacent);
     a->plan.visits = b->plan.visits = adjacent->plan.visits = RS_DECLINED;
     memp_write32(dir, 0x61007);
@@ -1989,7 +2000,7 @@ static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigne
         tlb_flush_page(page);
         memp_write32(entry, pa | (kind == 1 ? 3 : 7));
         if (kind == 0)
-            XCHECK(laddr2paddr(page, CPU_PAGE_READ_DATA | CPU_PAGE_USER_MODE) == pa);
+            XCHECK(laddr2paddr(page, CPU_PAGE_READ_DATA | access) == pa);
         else XCHECK(laddr2paddr(page, kind == 1 ? CPU_PAGE_READ_CODE : fetch) == pa);
         if (kind == 2) tlb_flush_page(page);
         if (kind == 3) XCHECK(laddr2paddr(alias, fetch) == pa);
@@ -2000,9 +2011,11 @@ static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigne
             rs_mp_tlb_select();
             tlb_flush_page(page);
         }
-        // Only a live user fetch allows entry on the target page.
-        bool mapped = kind == 4 || kind == 5 || kind == 7;
+        // The supervisor-only mapping is valid with either CR0.WP setting.
+        bool valid = kind == 7 || (kind == 1 && !user);
+        bool mapped = kind == 4 || kind == 5 || valid;
         for (unsigned local = 0; local < (mapped ? 2u : 1u); ++local) {
+            local_links += local;
             RSBlock *head = local ? adjacent : a;
             CPU_EDX = i;
             CPU_ESI = i + 10;
@@ -2010,7 +2023,7 @@ static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigne
             CPU_EIP = head->tag;
             CPU_BASECLOCK = CPU_REMCLOCK = 100;
             XCHECK(rs_chain_execute(head, head->tag, local ? q - sizeof step : p));
-            bool ok = kind == 7 && room >= sizeof end;
+            bool ok = valid && room >= sizeof end;
             XCHECK(CPU_EDX == i + 1 && CPU_EAX == i + 1);
             XCHECK(CPU_ESI == i + 10 + ok && CPU_ECX == (ok ? i + 11 : 0));
             XCHECK(CPU_EIP == target + (ok ? 5 + 0x1d : 0));
@@ -2019,16 +2032,17 @@ static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigne
         if (room < sizeof end) q[4] = last;
     }
     rs_mp_id = cpu;
-    rs_mp_tlb_clear();
     memp_write32(dir, prior);
     memp_write32(other, collision);
     memp_write32(entry, slot);
     CPU_STATSAVE = saved;
+    rs_mp_tlb_clear();
     a->plan = b->plan = adjacent->plan = (RSPlan){0};
-    XCHECK(laddr2paddr(linear, fetch) == physical);
+    XCHECK(laddr2paddr(linear, CPU_PAGE_READ_CODE | CPU_PAGE_USER_MODE) == physical);
     XCHECK(laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_PAGE_USER_MODE) == physical);
-    printf("RS chain: 32768 ITLB probes and 12288 same-page links at %08x OK\n",
-           target);
+    XCHECK(local_links == (user ? 12288u : 16384u));
+    printf("RS chain: 32768 ITLB probes and %u same-page links at %08x path %u OK\n",
+           local_links, target, (unsigned)path);
     return 1;
 }
 
@@ -2085,12 +2099,14 @@ static int cache_sets(uint32_t linear, unsigned physical)
         XCHECK(!h->plan.visits && pc == h->tag && !prev && x.frame.budget == 100);
         if (i) p[5] ^= 1;
     }
-    XCHECK(cache_itlb(linear, physical, linear + 4096, 5));
-    XCHECK(cache_itlb(linear, physical, linear + 4096, 31));
-    XCHECK(cache_itlb(linear, physical, linear + 4096, 32));
-    XCHECK(cache_itlb(linear, physical, linear + 4096, 33));
-    XCHECK(cache_itlb(linear, physical, 0xfffff000, 4));
-    XCHECK(cache_itlb(linear, physical, 0xfffff000, 5));
+    for (RSPath path = RS_USER; path <= RS_SUPER_WP; ++path) {
+        XCHECK(cache_itlb(linear, physical, linear + 4096, 5, path));
+        XCHECK(cache_itlb(linear, physical, linear + 4096, 31, path));
+        XCHECK(cache_itlb(linear, physical, linear + 4096, 32, path));
+        XCHECK(cache_itlb(linear, physical, linear + 4096, 33, path));
+        XCHECK(cache_itlb(linear, physical, 0xfffff000, 4, path));
+        XCHECK(cache_itlb(linear, physical, 0xfffff000, 5, path));
+    }
     XCHECK(cache_prefetch(linear, physical));
     XCHECK(cache_mmx(linear, physical));
     XCHECK(cache_emms(linear, physical));
@@ -2220,7 +2236,7 @@ static int cache_integer_exits(uint32_t linear, unsigned physical)
                 if (j == 3) { p[n++] = 0x89; p[n++] = 0xda; }
                 p[n] = j == 3 ? 0x72 + (w % 6) : 0xeb;
                 p[n+1] = step - n - 2;
-                nodes[j] = cache_leaf_profile(tag + j * step, p, n + 2, issue);
+                nodes[j] = cache_leaf_profile(tag + j * step, p, n + 2, issue, RS_USER);
                 XCHECK(nodes[j] && nodes[j]->plan.count == nodes[j]->count);
                 nodes[j]->plan.visits = 0;
             }
