@@ -37,6 +37,10 @@
 
 
 #include <np2a_test_regs.h>
+#if defined(NP2A_RS)
+#include <rs_mp.h>
+#include <rs_real.h>
+#endif
 
 /* Single CPU 386/486 diagnostics. Never expose the emulator's own
  * translation caches or the addresses they contain. */
@@ -389,6 +393,14 @@ MOV_CdRd(void)
 			 * 0 = VME (VM8086 mode extention)
 			 */
 			reg = CPU_CR4_PCE;		/* allow bit */
+#if defined(NP2A_RS)
+			/* RS advertises its paging extensions through CPUID leaf 1. */
+			if (rs_modern()) {
+				UINT32 features = rs_mp_features();
+				if (features & CPU_FEATURE_PSE) reg |= CPU_CR4_PSE;
+				if (features & CPU_FEATURE_PGE) reg |= CPU_CR4_PGE;
+			}
+#endif
 			if (i386cpuid.cpu_feature & CPU_FEATURE_PGE) {
 				reg |= CPU_CR4_PGE;
 			}

@@ -233,6 +233,42 @@ static int mov_guards(unsigned trial)
     return 1;
 }
 
+// Windows 2000 enables large pages, then toggles PGE to invalidate
+// global translations. A warning for each change blocks the Mac UI.
+static int mov_cr4_diagnostics(void)
+{
+    extern UINT32 np2a_msgbox_count;
+    static const struct { unsigned bits; bool legacy, warn; } cases[] = {
+        {0x010, false, false}, {0x090, false, false}, {0x290, false, false},
+        {0x690, false, false}, {0x610, false, false}, {0x690, false, false},
+        {CPU_CR4_PGE, false, false}, {CPU_CR4_PSE | CPU_CR4_PAE, false, true},
+        {CPU_CR4_PSE, true, true}, {CPU_CR4_PGE, true, true},
+    };
+    __typeof__(i386cpuid) identity = i386cpuid;
+    mov_setup(true);
+    i386cpuid.cpu_feature = CPU_FEATURE_FXSR | CPU_FEATURE_SSE;
+    const uint8_t code[] = {0x0f, 0x22, 0xe0}; // MOV CR4,EAX
+    memcpy(mem + MOV_RAM + MOV_IP, code, sizeof code);
+    for (unsigned trial = 0; trial < sizeof cases / sizeof cases[0]; ++trial) {
+        if (cases[trial].legacy) {
+            i386cpuid.cpu_family = CPU_PENTIUM_FAMILY;
+            i386cpuid.cpu_model = CPU_PENTIUM_MODEL;
+            i386cpuid.cpu_feature = 0;
+        }
+        CPU_EIP = CPU_PREV_EIP = MOV_IP;
+        CPU_EAX = cases[trial].bits;
+        UINT32 before = np2a_msgbox_count;
+        MOV_CHECK(rs_boundary(true, -1) == RS_NO_SHADOW);
+        MOV_CHECK(CPU_EIP == MOV_IP + sizeof code && CPU_CR4 == cases[trial].bits);
+        MOV_CHECK(np2a_msgbox_count - before == cases[trial].warn);
+    }
+    i386cpuid = identity;
+    CPU_CR4 = 0;
+    tlb_flush_all();
+    puts("RS CR4: Windows paging writes, unsupported bits and legacy warnings OK");
+    return 1;
+}
+
 __attribute__((visibility("default"))) int rs_mov_check(void)
 {
     unsigned trial = 0;
@@ -291,7 +327,7 @@ __attribute__((visibility("default"))) int rs_mov_check(void)
             }
         }
     }
-    if (!mov_guards(trial) || !mov_page_end()) return 0;
+    if (!mov_guards(trial) || !mov_page_end() || !mov_cr4_diagnostics()) return 0;
     printf("RS MOV: %u bus comparisons, access guards and self-modifying code OK\n", trial);
     return 1;
 }
