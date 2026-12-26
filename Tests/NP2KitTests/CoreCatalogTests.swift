@@ -163,7 +163,7 @@ import Testing
         let preferences = AppPreferences(store: MemoryPreferenceStore())
         preferences.machineMode = kind
         preferences.remountFloppies.toggle()
-        let defaults = CoreCatalog(kind).defaults
+        let defaults = CoreCatalog(kind).appDefaults
         var settings = defaults
         switch kind {
         case .pc9801: settings[bool: "USE144FD"].toggle()
@@ -190,7 +190,7 @@ import Testing
         let preferences = AppPreferences(store: MemoryPreferenceStore())
         preferences.machineMode = kind
         let unused = catalog.keys.filter { catalog.availability(of: $0) == .unused }
-        var saved = catalog.defaults
+        var saved = catalog.appDefaults
         for key in unused {
             let original = try #require(saved[value: key], "\(key)")
             let replacement: String = try #require(SettingValue.alternative(to: original, for: key, kind: kind), "\(key)")

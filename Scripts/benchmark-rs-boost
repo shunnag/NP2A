@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Run the same 8 jobs at a fixed board frequency, with and without adaptive boosting.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from pathlib import Path
+import runpy
+from statistics import median
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+S = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-smp"))
+W, B = S["W"], S["B"]
+
+
+def suite(tmp, exe, args):
+    ref = W["compile_reference"](tmp)
+    worst_pcm = 0
+    print(f"8 jobs x {args.groups} x 65536 iterations, board 2.4576 MHz x {args.multiplier}, audio 44100 Hz")
+    print("case      CPUs  auto frames   boosted frames   guest ratio    host ms (auto/boost)  peak")
+    for case in args.case or W["CASES"]:
+        expected = []
+        for job in range(8):
+            expected += subprocess.check_output([ref, case, str(args.groups-1), str(job)], text=True).split()[2:]
+        for n in args.cpus or (1, 2, 4, 8):
+            disk = tmp / (case + ".hdm")
+            disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", [
+                "-DMP_WORK", "-DMP_FIXED", f"-DCPUS={n}", *W["defines"](case), f"-DGROUPS={args.groups}"]))
+            times = {"auto": [], "turbo": []}
+            for i in range(args.repeat):
+                for mode in list(times)[::1 if i % 2 == 0 else -1]:
+                    frames, ms, s = S["run"](exe, tmp, disk, n, args.groups * 8 // n, args.multiplier,
+                                             "auto", expected, mode)
+                    duration = s["guest_ns"]
+                    period = duration / frames
+                    delta = abs(s["pcm_frames"] - duration * 44100 / 1e9)
+                    # The core drains PCM in integral 256-frame packets.
+                    # Only the two endpoints may straddle a packet.
+                    if not 17720000 < period < 17726000 or delta > 257:
+                        raise SystemExit(f"{case}/{n}/{mode}: frame {period} ns, PCM drift {delta} samples")
+                    worst_pcm = max(worst_pcm, delta)
+                    if (bool(s.get("boost_saved")) != (mode == "turbo") or
+                            (mode == "turbo" and s.get("boost_frames") != frames)):
+                        raise SystemExit(f"{case}/{n}/{mode}: boost accounting failure {s}")
+                    times[mode].append((frames, ms, s.get("peak", 0)))
+            base, turbo = (median(x[0] for x in samples) for samples in times.values())
+            a, b = (median(x[1] for x in samples) for samples in times.values())
+            peak = max(x[2] for x in times["turbo"])
+            print(f"{case:9} {n:4} {base:12g} {turbo:16g} {base/turbo:12.2f}x  {a:10.3f} / {b:8.3f}  {peak:3}",
+                  flush=True)
+            if args.show_samples:
+                for key, samples in times.items():
+                    print(f"  {key} (frames, ms, peak) {samples}")
+    print(f"Maximum deviation from 44.1 kHz over each interval: {worst_pcm:.2f} sample frames")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--binary", type=Path)
+    p.add_argument("--case", action="append", choices=W["CASES"])
+    p.add_argument("--cpus", type=int, action="append", choices=(1, 2, 4, 8))
+    p.add_argument("--groups", type=int, default=32)
+    p.add_argument("--repeat", type=int, default=1)
+    p.add_argument("--multiplier", type=int, choices=(4, 8, 16, 20), default=8)
+    p.add_argument("--show-samples", action="store_true")
+    args = p.parse_args()
+    if not 32 <= args.groups <= 4096 or not 1 <= args.repeat <= 100:
+        p.error("expected 32..4096 groups and 1..100 repetitions")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-boost-") as d:
+        tmp = Path(d)
+        subprocess.run([ROOT / "Scripts/test-rs-boost"], check=True)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True)
+            exe = B["build"](tmp / "after", False, False, rs=True)
+        suite(tmp, exe, args)
+
+
+if __name__ == "__main__":
+    main()

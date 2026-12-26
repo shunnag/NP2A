@@ -1,0 +1,46 @@
+/* Private copy operation for NP2A-RS NPDISP and Voodoo2. The
+ * miniport supplies an offset into its heap, never a user pointer.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#pragma once
+enum {
+    XPDM_BYTES = 64 * 1024 * 1024, XPDM_HEAP = 3 * 1024 * 1024,
+    XPDM_COPY = 0x32565352u, XPDM_Z = 0x5a565352u, XPDM_565 = 0x46565352u,
+    XPDM_XRGB = 0x58565352u, XPDM_VERSION = 0x10000
+};
+typedef struct {
+    unsigned version, size, code, cards, base, pitch, width, height;
+} CopyRequest;
+_Static_assert(sizeof(CopyRequest) == 32, "NT5 transfer layout");
+
+// Flush the current render target into display memory or restore a
+// validated pair. Neither direction publishes a frame to scanout.
+enum { XPDM_BIND = 0x42565352u, XPDM_STORE = 0x53565352u };
+typedef struct {
+    unsigned version, size, code, format;
+    unsigned base, pitch, depth, z_pitch, width, height;
+} XpdmTarget;
+_Static_assert(sizeof(XpdmTarget) == 40, "NT5 render target layout");
+
+static inline int xpdm_target_op(unsigned op)
+{
+    return op == XPDM_BIND || op == XPDM_STORE;
+}
+
+static inline int xpdm_copy_op(unsigned op)
+{
+    return op == XPDM_COPY || op == XPDM_Z || op == XPDM_565 || op == XPDM_XRGB;
+}
+
+// The initial GDI page can be a back buffer only when the other page
+// is being scanned out. Neither the colour nor Z copy may touch the
+// visible page. Check only after validating the dimensions and pitches.
+static inline int xpdm_hidden(unsigned code, unsigned base, unsigned pitch, unsigned w, unsigned h,
+                              unsigned screen_w, unsigned screen_h, unsigned scan, unsigned pixel_bytes)
+{
+    if (code != XPDM_Z && (pixel_bytes == 2 ? code != XPDM_565 :
+                           code != XPDM_COPY && code != XPDM_XRGB)) return 0;
+    if (base < XPDM_HEAP &&
+        (code == XPDM_Z || base || w != screen_w || h != screen_h || pitch != w * pixel_bytes))
+        return 0;
+    return base + pitch * h <= scan || base >= scan + screen_w * screen_h * pixel_bytes;
+}

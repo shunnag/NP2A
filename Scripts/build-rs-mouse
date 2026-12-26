@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Build RSMOUSE, its reversible selector and a Windows 2000 wheel test.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tempfile
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Guest/Windows2000/Mouse"
+TEST = ROOT / "Tests/RS/Mouse"
+MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
+
+
+def build(tmp, llvm, *, trial=False, trial_driver=None, scroll=False):
+    llvm = Path(llvm).resolve()
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32"
+    if not (sdk / "include/ddk/ntddk.h").is_file():
+        raise SystemExit("Pass the root of an LLVM-MinGW distribution with x86 DDK headers.")
+    flags = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx",
+             "-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-Oz",
+             "-Wall", "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500",
+             "-DNTDDI_VERSION=0x05000000"]
+    link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
+            "/osversion:5.00", "/timestamp:0", "/release"]
+    files = {}
+
+    def binary(name, src, libs, extra=(), *, kernel=False):
+        obj = tmp / (name + ".obj")
+        out = tmp / name
+        if kernel:
+            # In the 20261215 WDM headers the declaration is guarded by
+            # NTDDI_VISTA but the reference uses the undefined NTDDI_WINVISTA.
+            # Exclude both when targeting NT 5.0. Do not patch any SDK headers.
+            args = ["-isystem", sdk / "include/ddk", "-D_X86_=1", "-DNTDDI_WINVISTA=NTDDI_VISTA"]
+            mode = ["/subsystem:native,5.00", "/entry:DriverEntry@8", "/driver", "/safeseh:no"]
+        else:
+            args = ["-I", TEST]
+            mode = ["/subsystem:windows,5.00", "/entry:start"]
+        subprocess.run([*flags, *args, *extra, "-c", SOURCE / src, "-o", obj], check=True)
+        subprocess.run([*link, *mode, "/out:" + str(out), obj,
+                        *(sdk / f"lib/lib{n}.a" for n in libs)], check=True)
+        imports = subprocess.check_output([tools / "llvm-readobj", "--coff-imports", out], text=True)
+        deps = {n.lower() for n in re.findall(r"^\s+Name: (\S+)", imports, re.M)}
+        allowed = {"ntoskrnl.exe", "hal.dll"} if kernel else {"kernel32.dll", "user32.dll", "advapi32.dll"}
+        if scroll and name == "RSWCHECK.EXE":
+            allowed.add("gdi32.dll")  # complete GdiFlush before the paint timing marker
+        if not deps or not deps <= allowed:
+            raise SystemExit(f"Review imports of {name}: {deps}")
+        files[name] = out.read_bytes()
+
+    if scroll:
+        if not trial or trial_driver is not None:
+            raise ValueError("scroll probes require an installed driver on a disposable test system")
+        binary("RSWCHECK.EXE", "scroll.c", ["kernel32", "user32", "gdi32"], ["-DRS_MONITOR", "-DRS_SCROLL"])
+        return files
+    if trial_driver is None:
+        binary("RSMOUSE.SYS", "rsmouse.c", ["ntoskrnl", "hal"], kernel=True)
+    elif trial and isinstance(trial_driver, bytes) and trial_driver:
+        # Private VM test of the independently built NP21/W candidate.
+        files["RSMOUSE.SYS"] = trial_driver
+    else:
+        raise ValueError("driver substitution is restricted to disposable test media")
+    driver = files["RSMOUSE.SYS"]
+    ids = [f"-DRS_SYS_SIZE={len(driver)}", f"-DRS_SYS_CRC={zlib.crc32(driver)}UL"]
+    tools_lib = ["kernel32", "user32", "advapi32"]
+    binary("RSWSET.EXE", "setup.c", tools_lib, ids)
+    binary("RSWTEST.EXE", "scroll.c", tools_lib)
+    if trial:
+        for restore, name in enumerate(("RSWON.EXE", "RSWOFF.EXE")):
+            binary(name, "setup.c", tools_lib, [*ids, "-DRS_TRIAL", f"-DRS_EXPECT_RESTORE={restore}"])
+        binary("RSWCHECK.EXE", "scroll.c", tools_lib, ["-DRS_MONITOR"])
+    return files
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--llvm-mingw", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True, help="new directory")
+    args = p.parse_args()
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory() as work:
+        files = build(Path(work), args.llvm_mingw)
+    files["README.TXT"] = (SOURCE / "readme-ja.txt").read_text().replace("\n", "\r\n").encode("cp932")
+    files["LICENSE.TXT"] = (ROOT / "LICENSE").read_bytes().split(b"\nThis licence covers")[0].replace(b"\n", b"\r\n")
+    disk = MEDIA["floppy"](files)
+    if MEDIA["read_disk"](disk) != files:
+        raise SystemExit("Unexpected FAT12 contents")
+    args.output.mkdir(parents=True, exist_ok=False)
+    files["RSMOUSE.HDM"] = disk
+    for name, data in files.items():
+        (args.output / name).write_bytes(data)
+        print(f"{hashlib.sha256(data).hexdigest()}  {name}")
+
+
+if __name__ == "__main__":
+    main()

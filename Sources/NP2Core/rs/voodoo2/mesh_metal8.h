@@ -1,0 +1,259 @@
+// Reuse the shared color/depth texture, materials and samplers. One
+// render pass for both expanded and object-space geometry. The guest's
+// vertex and index allocations may already be gone at submission time.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static id<MTLRenderPipelineState> rs8_mesh_pipeline, rs8_point_pipeline, rs8_vs_pipeline;
+// The default pipelines accept every texture and program. Additional
+// variants only remove stages proven inactive in this draw's snapshot.
+enum { RS8_SINGLE_IMAGE = 6, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
+       RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT, RS8_OBJECT_KINDS = RS8_DIRECT_DXT5 + 1 };
+_Static_assert(RS8_ONLY_DXT1 == 9 && RS8_ONLY_ARGB == 10 && RS8_DXT1_ARGB == 11 &&
+               RS8_ARGB_TINT == 12 && RS8_DIRECT_DXT5 == 13,
+               "Metal object texture variants");
+#ifdef RS8_VERIFY
+static unsigned rs8_format_mask, rs8_direct_hits[2];
+unsigned rs8_metal_direct(bool object) { return rs8_direct_hits[object]; }
+unsigned rs8_metal_formats(void) { return rs8_format_mask; }
+#endif
+static id<MTLRenderPipelineState> rs8_object_alt[2][RS8_OBJECT_KINDS];
+static id<MTLRenderPipelineState> rs8_point_argb, rs8_point_tint;
+static id<MTLBuffer> rs8_mesh_data, rs8_mesh_uniforms;
+
+static id<MTLRenderPipelineState> rs8_object_compile(id<MTLLibrary> lib, NSString *vert, NSString *entry,
+                                                    unsigned kind, MTLFunctionConstantValues *vs)
+{
+    MTLFunctionConstantValues *values = [[MTLFunctionConstantValues alloc] init];
+    [values setConstantValue:&kind type:MTLDataTypeUInt atIndex:0];
+    NSError *error = nil;
+    id<MTLRenderPipelineState> result = nil;
+    id<MTLFunction> vertex = vs ? [lib newFunctionWithName:vert constantValues:vs error:&error] :
+                                  [lib newFunctionWithName:vert];
+    id<MTLFunction> fragment = [lib newFunctionWithName:entry constantValues:values error:&error];
+    if (vertex && fragment) {
+        MTLRenderPipelineDescriptor *d = [[MTLRenderPipelineDescriptor alloc] init];
+        d.vertexFunction = vertex;
+        d.fragmentFunction = fragment;
+        d.colorAttachments[0].pixelFormat = MTLPixelFormatRG32Uint;
+        result = [lib.device newRenderPipelineStateWithDescriptor:d error:&error];
+        DROP(d);
+    }
+#ifdef RS8_VERIFY
+    if (!result && error) fprintf(stderr, "RS-GPU indexed: %s\n", error.localizedDescription.UTF8String);
+#endif
+    DROP(vertex);
+    DROP(fragment);
+    DROP(values);
+    return result;
+}
+
+static id<MTLRenderPipelineState> rs8_object_pipeline(id<MTLLibrary> lib, NSString *vert, NSString *entry,
+                                                     unsigned kind)
+{
+    return rs8_object_compile(lib, vert, entry, kind, nil);
+}
+
+#include "special_metal8.h"
+
+static void rs8_build_mesh(id<MTLLibrary> lib)
+{
+    rs8_mesh_pipeline = rs8_object_pipeline(lib, @"rs8MeshVertex", @"rs8MeshFragment", RS8_DXT);
+    rs8_point_pipeline = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_DXT);
+    rs8_vs_pipeline = rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_DXT);
+    if (rs8_vs_pipeline) rs8_special_open(lib);
+    rs8_point_argb = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ONLY_ARGB);
+    rs8_point_tint = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ARGB_TINT);
+    const unsigned variants[] = {RS8_BASE, RS8_SINGLE_IMAGE, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
+                                 RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT, RS8_DIRECT_DXT5};
+    for (unsigned p = 0; p < 2; ++p) {
+        for (unsigned j = 0; j < sizeof variants / sizeof variants[0]; ++j) {
+            unsigned k = variants[j];
+            if (!p && (k == RS8_FIXED_VS || k == RS8_DIRECT_DXT5)) continue;
+            rs8_object_alt[p][k] = rs8_object_pipeline(lib, p ? @"rs8VSVertex" : @"rs8MeshVertex",
+                                                       p ? @"rs8VSFragment" : @"rs8MeshFragment", k);
+        }
+    }
+}
+
+// Format checks cover all live stages, including the third when
+// the second stage computes texture coordinates. The shader's active
+// and filter tests still apply to each individual image and mip.
+static unsigned rs8_formats(const RS8Material *m)
+{
+    const RS8Image *im[] = {&m->image, &m->next.image, &m->third.image};
+    unsigned mask = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        if (!rs8_active(im[i])) continue;
+        if (im[i]->format == RS8_DXT1) mask |= 1;
+        else if (im[i]->format == RS8_8888) mask |= 2;
+        else return 0;
+    }
+    return mask == 1 ? RS8_ONLY_DXT1 : mask == 2 ? RS8_ONLY_ARGB : mask ? RS8_DXT1_ARGB : 0;
+}
+
+// Stage zero starts with CURRENT == DIFFUSE. Only the plain argument
+// encodings are interchangeable. Reject complement/alpha replication,
+// color-only stages, additional samplers and pixel programs.
+static bool rs8_argb_tint(const RS8Material *m)
+{
+    const RS8Stage *s = &m->style.stage;
+    return !m->program && m->image.levels && m->image.format == RS8_8888 &&
+           !rs8_active(&m->next.image) && !rs8_active(&m->third.image) &&
+           s->u == 1 && s->v == 1 && s->min == 2 && s->mag == 2 && s->mip == 2 &&
+           s->color == 4 && s->color1 == 2 && s->color2 <= 1 && s->alpha1 == 2 &&
+           (s->alpha == 2 || (s->alpha == 4 && s->alpha2 <= 1));
+}
+
+#ifdef RS8_VERIFY
+bool rs8_metal_tint(const RS8Material *m) { return rs8_argb_tint(m); }
+#endif
+
+static id<MTLRenderPipelineState> rs8_point_select(const RS8Material *m)
+{
+    if (rs8_point_tint && rs8_argb_tint(m)) {
+#ifdef RS8_VERIFY
+        rs8_format_mask |= 16;
+#endif
+        return rs8_point_tint;
+    }
+    if (!rs8_point_argb || m->program || rs8_formats(m) != RS8_ONLY_ARGB)
+        return rs8_point_pipeline;
+#ifdef RS8_VERIFY
+    rs8_format_mask |= 8;
+#endif
+    return rs8_point_argb;
+}
+
+static id<MTLRenderPipelineState> rs8_object_select(const RS8Material *m, unsigned program)
+{
+    bool vs = program != 0;
+    id<MTLRenderPipelineState> full = vs ? rs8_vs_pipeline : rs8_mesh_pipeline;
+    if (m->program && !vs) return full;
+    unsigned k, format;
+    if (m->program && m->direct_dxt5 && rs8_object_alt[vs][RS8_DIRECT_DXT5]) {
+        k = RS8_DIRECT_DXT5;
+#ifdef RS8_VERIFY
+        ++rs8_direct_hits[1];
+#endif
+    } else if (m->program) k = RS8_DXT;
+    else if (!rs8_active(&m->image) || m->style.stage.color == 1) k = RS8_DIFFUSE_ONLY;
+    else if (rs8_object_alt[vs][RS8_ARGB_TINT] && rs8_argb_tint(m)) {
+        k = RS8_ARGB_TINT;
+#ifdef RS8_VERIFY
+        rs8_format_mask |= vs ? 32 : 64;
+#endif
+    } else if ((format = rs8_formats(m)) && rs8_object_alt[vs][format]) {
+        k = format;
+#ifdef RS8_VERIFY
+        rs8_format_mask |= 1u << (format - RS8_ONLY_DXT1);
+#endif
+    } else if (!rs8_active(&m->next.image)) {
+        bool levels = m->image.levels > 1 && m->style.stage.mip > 1;
+        k = levels || rs8_block_bytes(m->image.format) ? RS8_SINGLE_IMAGE : RS8_BASE;
+    } else if (vs) k = RS8_FIXED_VS;
+    else return full;
+    if (vs) {
+        id<MTLRenderPipelineState> fast = rs8_special_pipeline(program - 1, k);
+        if (fast) return fast;
+    }
+    return rs8_object_alt[vs][k] ? rs8_object_alt[vs][k] : full;
+}
+
+bool rs8_metal_mesh_map(RS8MeshArena *a)
+{
+    @autoreleasepool {
+        RS8Workspace map;
+        if (!rs8_metal_map(&map) || !rs8_target_image || !rs8_mesh_pipeline) return false;
+        if (!rs8_mesh_data)
+            rs8_mesh_data = [queue.device newBufferWithLength:RS8_MESH_BYTES options:MTLResourceStorageModeShared];
+        if (!rs8_mesh_uniforms)
+            rs8_mesh_uniforms = [queue.device newBufferWithLength:RS8_MATERIALS * sizeof(RS8MeshState)
+                                                         options:MTLResourceStorageModeShared];
+        if (!rs8_mesh_data || !rs8_mesh_uniforms) return false;
+        *a = (RS8MeshArena){rs8_mesh_data.contents, rs8_mesh_uniforms.contents,
+                            rs8_point_pipeline != nil, rs8_vs_pipeline != nil};
+        return true;
+    }
+}
+
+static unsigned rs8_variant(const RS8Region *);
+static unsigned rs8_material_pipeline(const RS8Material *, unsigned);
+
+static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Region *r, bool defer)
+{
+    @autoreleasepool {
+        if (!count || count > RS8_MATERIALS || !rs8_mesh_pipeline ||
+            !rs8_mesh_data || !rs8_mesh_uniforms || !rs8_target_image) return false;
+        if (r->left || r->top || r->tiled || r->cards != 1 ||
+            (r->faces && !rs8_metal_triangles(r))) return false;
+        const RS8Material *materials = rs8_buffers[1].contents;
+        unsigned kind = rs8_variant(r);
+        uint64_t start = rs8_clock();
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = rs8_target_image;
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLCommandBuffer> command = [queue commandBuffer];
+        id<MTLRenderCommandEncoder> e = [command renderCommandEncoderWithDescriptor:pass];
+        if (!e) return false;
+        bool object = false;
+        [e setFragmentBuffer:rs8_buffers[0] offset:0 atIndex:0];
+        [e setFragmentBytes:r length:sizeof *r atIndex:6];
+        [e setVertexBuffer:rs8_mesh_uniforms offset:0 atIndex:1];
+        [e setFragmentBuffer:rs8_buffers[1] offset:0 atIndex:1];
+        [e setFragmentBuffer:rs8_buffers[2] offset:0 atIndex:2];
+        // Projected faces may index different materials in a single
+        // draw. Indexed meshes and point draws share one fixed record
+        // across all fragments. Keep the original base bound at slot 1.
+        _Static_assert(sizeof(RS8Material) % 4 == 0, "Apple GPU constant offset");
+        [e setFragmentBuffer:rs8_buffers[1] offset:0 atIndex:3];
+        [e setFrontFacingWinding:MTLWindingClockwise];
+        for (unsigned i = 0; i < count; ++i) {
+            const RS8MeshDraw *d = draw + i;
+            if (!d->count) {
+                // Resume the ordinary projected path with its own viewport,
+                // culling and face offsets. Never draw across an intervening
+                // object-space command, even for the same shader.
+                if (!i || object) {
+                    object = false;
+                    [e setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
+                    [e setViewport:(MTLViewport){-512., -512., 2048, 2048, 0, 1}];
+                    [e setScissorRect:(MTLScissorRect){0, 0, r->width, r->height}];
+                    [e setCullMode:MTLCullModeNone];
+                }
+                unsigned first = materials[i].first;
+                unsigned pipeline = rs8_material_pipeline(materials+i, kind);
+                while (i+1 < count && !draw[i+1].count &&
+                       rs8_material_pipeline(materials+i+1, kind) == pipeline) ++i;
+                unsigned end = i+1 == count ? r->faces : materials[i+1].first;
+                [e setRenderPipelineState:rs8_render[pipeline]];
+                [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:first*3 vertexCount:(end-first)*3];
+                continue;
+            }
+            if (!object) {
+                object = true;
+                [e setVertexBuffer:rs8_mesh_data offset:0 atIndex:0];
+            }
+            // Pixel centres in D3D8 are integer coordinates. The
+            // viewport shift accounts for Metal's half-pixel offset.
+            bool points = d->indices == UINT32_MAX;
+            double pad = points ? 128. : 0.;
+            if (d->program)
+                [e setVertexBuffer:rs8_mesh_data offset:d->program - 1 atIndex:2];
+            [e setRenderPipelineState:points ? rs8_point_select(materials+i) :
+                                      rs8_object_select(materials+i, d->program)];
+            [e setViewport:(MTLViewport){d->x + .5 - pad, d->y + .5 - pad, d->width + pad*2,
+                                         d->height + pad*2, d->near_z, d->far_z}];
+            [e setScissorRect:(MTLScissorRect){d->x, d->y, d->width, d->height}];
+            [e setCullMode:d->cull == 2 ? MTLCullModeFront : d->cull == 3 ? MTLCullModeBack : MTLCullModeNone];
+            [e setFragmentBufferOffset:i * sizeof(RS8Material) atIndex:3];
+            [e setVertexBufferOffset:d->data atIndex:0];
+            [e setVertexBufferOffset:i * sizeof(RS8MeshState) atIndex:1];
+            if (points)
+                [e drawPrimitives:MTLPrimitiveTypePoint vertexStart:0 vertexCount:d->count];
+            else [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:d->count indexType:MTLIndexTypeUInt32
+                         indexBuffer:rs8_mesh_data indexBufferOffset:d->indices];
+        }
+        [e endEncoding];
+        return rs8_execute(command, start, defer);
+    }
+}

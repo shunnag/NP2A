@@ -39,6 +39,9 @@
 
 
 #include <pccore.h>
+#if defined(NP2A_RS)
+#include <rs_mp.h>
+#endif
 #include <io/iocore.h>
 #include <mem/dmax86.h>
 #include <bios/bios.h>
@@ -180,6 +183,9 @@ ia32(void)
 {
 	switch (sigsetjmp(exec_1step_jmpbuf, 1)) {
 	case 0:
+#if defined(NP2A_RS)
+		if (rs_apic_active && !rs_mp_enter()) return;
+#endif
 		break;
 
 	case 1:
@@ -194,6 +200,18 @@ ia32(void)
 		VERBOSE(("ia32: return from unknown cause"));
 		break;
 	}
+#if defined(NP2A_RS)
+	if (rs_mp_id) {
+		if (!CPU_TRAP) {
+			exec_allstep();
+		} else {
+			do {
+				np2a_debug_step();
+			} while (CPU_REMCLOCK > 0);
+		}
+		return;
+	}
+#endif
 	if (!CPU_TRAP && !dmac.working) {
 		if (CPU_STAT_HLT) CPU_HALT();
 		else exec_allstep();

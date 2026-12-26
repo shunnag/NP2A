@@ -98,6 +98,8 @@ public struct EmulatorConfiguration: Sendable {
     /// A value the core rejects keeps the setting as np2a.ini or the default
     /// had it. Empty: nothing is set and there is no extra reset.
     public var initialSettings: [SettingsFile.Entry] = []
+    /// nil keeps the process default, including NP2A_RS_ENGINE for tools.
+    public var rsBackend: RSBackend?
     /// The SoundFont the machine starts with (sf2_file): a path, or "" for
     /// none, set right after the core has read np2a.ini and before the
     /// machine runs (and before a state is loaded into it), with no reset:
@@ -630,12 +632,15 @@ public enum CoreFeature: CaseIterable, Sendable {
     /// MIDI output through NeiroKit's SoundFont synthesizer; left out by
     /// NP2A_MIDI=0.
     case midi
+    /// Experimental RS processor, PC-9821 only.
+    case rs
 
     var cValue: np2a_feature {
         switch self {
         case .fmgen: NP2A_FEATURE_FMGEN
         case .soundBlaster16: NP2A_FEATURE_SB16
         case .midi: NP2A_FEATURE_MIDI
+        case .rs: NP2A_FEATURE_RS
         }
     }
 }
@@ -720,6 +725,9 @@ public final class EmulatorCore {
         public var pixels: UnsafeRawBufferPointer
         public var isDirty: Bool
         public var sizeChanged: Bool
+        // Only set by the internal presentation path. Public callers always
+        // receive a contiguous BGRX view from withFramebuffer.
+        var native: RGB565Planes?
     }
 
     public let configuration: EmulatorConfiguration
@@ -786,6 +794,9 @@ public final class EmulatorCore {
             throw EmulatorError(result) ?? .failed
         }
         NP2AActiveCoreSet(api)
+        if let mode = configuration.rsBackend, api.pointee.has_feature(NP2A_FEATURE_RS) {
+            _ = api.pointee.rs_select(mode.cValue)
+        }
         if !configuration.initialSettings.isEmpty {
             // Rejected values keep what np2a.ini or the default gave.
             for entry in configuration.initialSettings {
@@ -840,6 +851,22 @@ public final class EmulatorCore {
         api.pointee.run_frame()
     }
 
+    /// Give the renderer access to RS-GPU scanout even when there are
+    /// several completed page flips inside one GDC refresh interval.
+    /// The core borrows the store synchronously and never owns it.
+    func runFrame(deliveringFlipsTo store: FrameStore) {
+        withExtendedLifetime(store) {
+            api.pointee.run_frame_with_flips({ context, pixels, width, height, renderID in
+                guard let context, let pixels else { return }
+                let store = Unmanaged<FrameStore>.fromOpaque(context).takeUnretainedValue()
+                let stride = Int(width) * 4
+                store.publish(width: Int(width), height: Int(height), bytesPerRow: stride,
+                              pixels: UnsafeRawBufferPointer(start: pixels, count: stride * Int(height)),
+                              flip: true, renderID: renderID)
+            }, Unmanaged.passUnretained(store).toOpaque())
+        }
+    }
+
     /// Runs several frames.
     public func run(frames: Int) {
         let runFrame = api.pointee.run_frame
@@ -871,6 +898,18 @@ public final class EmulatorCore {
             isDirty: fb.dirty,
             sizeChanged: fb.size_changed)
         return try body(frame)
+    }
+
+    func withPresentationFramebuffer(_ body: (Framebuffer) -> Void) throws {
+        var raw = np2a_rgb565()
+        if api.pointee.get_rgb565(&raw), let primary = raw.primary {
+            let planes = RGB565Planes(primary: primary, odd: raw.odd, pitch: Int(raw.pitch))
+            body(Framebuffer(width: Int(raw.width), height: Int(raw.height), bytesPerRow: 0,
+                             pixels: UnsafeRawBufferPointer(start: nil, count: 0),
+                             isDirty: raw.dirty, sizeChanged: raw.size_changed, native: planes))
+        } else {
+            try withFramebuffer(body)
+        }
     }
 
     // MARK: Audio
@@ -925,12 +964,19 @@ public final class EmulatorCore {
     static var mousePositionUsed: Bool {
         NP2AActiveCoreGet()?.pointee.mouse_position_used() ?? false
     }
+
+    static func mouseWheel(steps: Int32) {
+        NP2AActiveCoreGet()?.pointee.mouse_wheel(steps)
+    }
     public static func mouseButtons(left: Bool, right: Bool) {
         NP2AActiveCoreGet()?.pointee.mouse_buttons(left, right)
     }
     /// State of the pad on the joystick port. Any thread.
     public static func setJoystick(connected: Bool, buttons: JoystickButtons) {
         NP2AActiveCoreGet()?.pointee.joystick_set(connected, buttons.rawValue)
+    }
+    static func sampleJoystick(buttons: JoystickButtons, x: UInt16, y: UInt16, face: UInt8) {
+        NP2AActiveCoreGet()?.pointee.joystick_sample(true, buttons.rawValue, x, y, face)
     }
 
     public func keyDown(_ code: UInt8) { api.pointee.key_down(code) }
@@ -1387,6 +1433,7 @@ public final class EmulatorCore {
                 guard let path else { return NP2A_ERROR_INVALID_ARGUMENT }
                 return api.pointee.state_save(path)
             }
+            if result == NP2A_ERROR_SHARED_FOLDER_BUSY { throw RSSharedFolderBusy() }
             try EmulatorError.check(result)
             // Check the final record before committing the slot. In
             // particular a short final write must leave the old slot intact.

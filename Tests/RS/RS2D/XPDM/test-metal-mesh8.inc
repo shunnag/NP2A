@@ -1,0 +1,442 @@
+// Native indexed T&L on a real Apple GPU. No Windows media or DDK.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+enum { GRID8 = 128, MESH8_VERTS = (GRID8 + 1) * (GRID8 + 1), MESH8_FACES = 2*GRID8*GRID8,
+       MESH8_DATA = 1024 * 1024 };
+static uint8_t *mesh_page(void *ptr, uint32_t linear, bool write)
+{
+    assert(!write && !(linear & 4095));
+    if (linear < 0x100000 || linear >= 0x100000 + MESH8_DATA) return NULL;
+    return (uint8_t *)ptr + (linear - 0x100000);
+}
+
+// A whole draw between two meshes overlaps both at equal depth.
+// Treating it as a separate pass, skipping it, or replaying all
+// expanded draws last will change the colour or the packet counts.
+static void mesh_overlay(const RS8Target *target, unsigned stage, bool reference)
+{
+    RS8Packet q = *target->q;
+    q.count = 10;
+    q.style.compare_z = 4;
+    q.style.cull = 1;
+    RS8Target r = *target;
+    r.q = &q;
+    RS8Vertex v[30];
+    for (unsigned i = 0; i < 5; ++i) {
+        RS8Vertex *p = v + 6*i;
+        quad(p, (float)(8*i+stage*96), 16.f, 8.f, 32.f, 1.f);
+        for (unsigned k = 0; k < 6; ++k) {
+            p[k].z = .25f;
+            p[k].rw = 1.f;
+            p[k].diffuse = stage == 2 ? 0xff0000ffu : 0xffff0000u;
+            p[k].secondary = 0;
+        }
+        if (reference) {
+            rs8_triangle(&r, p);
+            rs8_triangle(&r, p + 3);
+        }
+    }
+    if (!reference) assert(rs8_enqueue(&r, v));
+}
+
+static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program)
+{
+    bool direct = program == 22;
+    if (direct) program = 2;
+    // The last legal WORD index must not be mistaken for strip restart.
+    const unsigned bias = 65536 - MESH8_VERTS;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    uint8_t *ram = calloc(1, XPDM_BYTES);
+    uint16_t *cpu = malloc(ND2_GPU_BYTES);
+    ND2 d = {.pixels = (uint32_t *)ram, .page = mesh_page, .context = input,
+             .gpu = malloc(ND2_GPU_BYTES)};
+    assert(input && ram && cpu && d.gpu);
+    memset(d.gpu, 0xff, ND2_GPU_BYTES);
+    memset(cpu, 0xff, ND2_GPU_BYTES);
+    RS8Packet q = {.op = RS8_MODEL, .version = wide ? RS8_VERSION_XRGB : RS8_VERSION,
+        .cards = 1, .size = sizeof q, .width = 512, .height = 256,
+        .vertices = 0x100000 + 4092, .indices = 0x100000 + 768 * 1024,
+        .index_stride = 6, .start = 0u - bias, .bytes = MESH8_VERTS * 32,
+        .count = MESH8_FACES, .primitive = RS8_SINGLE, .stride = 32, .fvf = 0x112,
+        .style = {.z = 1, .write_z = 1, .compare_z = 4, .cull = 3, .shade = 2,
+                  .stage = {.color = 4, .color1 = 2, .color2 = 1, .alpha = 2,
+                            .alpha1 = 2, .u = 1, .v = 1, .min = 1, .mag = 1, .mip = 1}},
+        .image = {.width = 1, .height = 1, .levels = 1, .format = RS8_565,
+                  .offset = {XPDM_HEAP}, .pitch = {4}}};
+    memset(ram + XPDM_HEAP, 0xff, 2);
+    // A single surviving lane per 2x2 quad must still sample the
+    // second mip (white). Both neighbours disagreeing in Z must
+    // not force a bogus derivative and pick black instead.
+    unsigned format = program >= 12 ? program - 11 : 0;
+    if (format) {
+        // One DXT block, native ARGB, both together, or a third
+        // 565 image that must force the general sampler.
+        program = format == 4 ? 4 : format == 3 ? 3 : format == 2 ? 1 : 0;
+        q.image.pitch[0] = 8;
+        if (format >= 5) {
+            program = (format - 5) & 1;
+            q.style.stage.color2 = format >= 7;
+            q.style.stage.alpha = format >= 7 ? 2 : 4;
+            q.style.stage.alpha2 = format >= 9;
+            q.style.stage.min = q.style.stage.mag = q.style.stage.mip = 2;
+            q.image.format = RS8_8888;
+            q.image.width = 2;
+            assert(rs8_append_level(&q.image, XPDM_HEAP + 8, 4));
+            const uint32_t pixels[] = {0xff228800, 0xff448822, 0xff6622ee};
+            memcpy(ram + XPDM_HEAP, pixels, sizeof pixels);
+        } else if (format == 2) {
+            q.image.format = RS8_8888;
+            q.image.width = 2;
+            const uint32_t pixels[] = {0xffffffff, 0xffff00ff};
+            memcpy(ram + XPDM_HEAP, pixels, sizeof pixels);
+        } else {
+            q.image.format = RS8_DXT1;
+            q.image.width = q.image.height = 4;
+            const uint32_t blocks[] = {0x0000ffff, 0x55550000};
+            memcpy(ram + XPDM_HEAP, blocks, sizeof blocks);
+        }
+    }
+    unsigned change = program >= 7 ? program - 6 : 0;
+    if (change) program = 1;
+    bool sparse = program == 5 || program == 6;
+    if (sparse) {
+        program = program == 5 ? 2 : 0;
+        q.style.stage.mip = 2;
+        q.image = (RS8Image){.width = 4, .height = 4, .levels = 2, .format = RS8_565,
+            .offset = {XPDM_HEAP, XPDM_HEAP + 32}, .pitch = {8, 4}};
+        memset(ram + XPDM_HEAP, 0, 32);
+        memset(ram + XPDM_HEAP + 32, 0xff, 8);
+        for (unsigned y = 0; y < q.height; ++y)
+            for (unsigned x = 0; x < q.width; ++x)
+                if ((y & 1) || !(x & 1)) {
+                    unsigned i = ND2_GPU_WORDS + y * ND2_GPU_PITCH + x;
+                    cpu[i] = d.gpu[i] = 0;
+                }
+    }
+    RS8Target test, reference;
+    assert(rs8_target(&test, NULL, 1, &d, &q));
+    reference = test;
+    reference.view[0].color = cpu;
+    reference.view[0].depth = cpu + ND2_GPU_WORDS;
+    reference.view[0].xrgb = wide ? (uint32_t *)cpu + ND2_GPU_WORDS : NULL;
+    RS8Transform t = {.width = q.width, .height = q.height, .far_z = 0x3f800000,
+                        .lighting = 1, .count = 8, .normalize = 1};
+    for (unsigned i = 0; i < 4; ++i) {
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+        t.surface.diffuse[i] = 0x3f800000;
+    }
+    for (unsigned i = 0; i < t.count; ++i) {
+        t.lights[i].kind = 3;
+        t.lights[i].direction[2] = 0x3f800000;
+        t.lights[i].diffuse[1] = 0x3e000000; // 1/8
+    }
+    uint16_t *ix = (uint16_t *)(input + (q.indices - 0x100000));
+    unsigned n = 0;
+    for (unsigned y = 0; y <= GRID8; ++y) for (unsigned x = 0; x <= GRID8; ++x) {
+        unsigned i = y * (GRID8+1) + x;
+        float v[] = {(float)x/64 - 1, 1 - (float)y/64, .25f, 0,0,-1, x/128.f, y/128.f};
+        if (sparse) {
+            v[6] = x * 2.f;
+            v[7] = (float)y;
+        } else if (format >= 7) {
+            // Minification, wrapped negative coordinates and large
+            // offsets. Derivatives still select the second level.
+            v[6] = (format >= 9 ? -8192.f : 0.f) - x * 4.f;
+            v[7] = (format >= 9 ? 4096.f : 0.f) + y * 2.f;
+        }
+        memcpy(input + 4092 + i * 32, v, 32);
+        if (x == GRID8 || y == GRID8) continue;
+        unsigned a = i + bias, b = a + GRID8 + 1;
+        ix[n++] = a; ix[n++] = a+1; ix[n++] = b;
+        ix[n++] = b; ix[n++] = a+1; ix[n++] = b+1;
+    }
+    assert(n == 3*q.count && ix[n-1] == 65535);
+    unsigned layers = program >= 3 ? program - 1 : 1;
+    if (layers > 1) program = 0;
+    RS8Second next = {0}, third = {0};
+    if (layers > 1) {
+        q.op = layers == 3 ? RS8_TRIPLE_MODEL : RS8_DUAL_MODEL;
+        next.layer = (RS8Layer){.image = q.image, .stage = q.style.stage};
+        next.layer.image.offset[0] = XPDM_HEAP + 4;
+        next.layer.image.width = 2;
+        next.layer.stage.color = 2;
+        next.transform = 2;
+        // Transform actual UVs and select a two-colour strip. Use a
+        // generated eye-space position on a separate third sampler.
+        for (unsigned k = 0; k < 4; ++k) next.texture[5*k] = 0x3f800000;
+        next.texture[8] = 0x3e800000; // +0.25 by homogeneous promotion
+        uint16_t strip[] = {0x07e0, 0xf800, 0, 0x001f};
+        if (format) {
+            next.layer.image.format = RS8_8888;
+            next.layer.image.offset[0] = XPDM_HEAP + 8;
+            next.layer.image.height = 1;
+            const uint32_t pair[] = {0xff00ff00, 0xffff0000};
+            memcpy(ram + XPDM_HEAP + 8, pair, sizeof pair);
+        } else memcpy(ram + XPDM_HEAP + 4, strip, sizeof strip);
+        reference.next = test.next = next.layer;
+        if (layers == 3) {
+            third = next;
+            if (format) {
+                third.layer.image.format = RS8_565;
+                third.layer.image.pitch[0] = 4;
+                third.layer.image.offset[0] = XPDM_HEAP + 16;
+                memcpy(ram + XPDM_HEAP + 16, strip + 2, 4);
+            } else third.layer.image.offset[0] += 4;
+            third.layer.stage.color = 7;
+            third.layer.stage.coord = 2u << 16;
+            third.transform = 0;
+            reference.third = test.third = third.layer;
+        }
+    }
+    RS8VSDraw call = {.binding = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1}};
+    call.triple.env.dual.model.tl = t;
+    RS8VSCode *code = (RS8VSCode *)(input + 0xf0000);
+    if (program) {
+        // m4x4, relative constant read, masked multiply-add, swizzle and UV.
+        q.op = program == 2 ? RS8_PS_DRAW : RS8_VS_DRAW;
+        *code = (RS8VSCode){.input = {3, (24 << 8) | 2}, .size = 21, .code = {
+            20, 0xc00f0000, 0x90e40000, 0xa0e40000,
+            1,  0xb0010000, 0xa0000004,
+            1,  0x800f0000, 0xa0e42004,
+            4,  0x80060000, 0x80e40000, 0xa0e40006, 0xa0e40007,
+            1,  0xd00f0000, 0x80e10000,
+            1,  0xe00f0000, 0x90e40001
+        }};
+        RS8Vec *k = (RS8Vec *)(input + 0xf1000);
+        for (unsigned i = 0; i < 4; ++i) k[i][i] = 1.f;
+        k[4].x = 1.f;
+        k[5] = (RS8Vec){1, .5f, 1, 1};
+        k[6] = (RS8Vec){0, 1, 0, 0};
+        k[7] = (RS8Vec){0, -.5f, 0, 0};
+        if (change == 1) { // same program, different constants
+            k[5].x = 0;
+            k[7].z = 1.f;
+        }
+        if (change == 2) code->code[17] = 0x80e40000; // replace the colour swizzle
+        if (change == 3) code->input[1] = (16 << 8) | 2;
+        if (change >= 4) {
+            // The last instruction changes the colour, including at the
+            // specialization boundary and one instruction beyond it.
+            unsigned n = change == 4 ? 64 : 65;
+            for (unsigned i = 6; i < n; ++i) {
+                code->code[code->size++] = 1;
+                code->code[code->size++] = i+1 == n ? 0xd00f0000 : 0x800f0001;
+                code->code[code->size++] = 0x80e40000;
+            }
+        }
+    }
+    RS8PSState ps = {0};
+    bool pixel = program == 2;
+    if (pixel) {
+        RS8PSCode fn = {.size = 6, .code = {66, 0xb00f0000, 5, 0x800f0000, 0xb0e40000, 0x90e40000}};
+        assert(rs8_ps_decode(&ps.program, &fn));
+        ps.map[0].face[0] = q.image;
+        ps.map[0].stage = q.style.stage;
+        if (direct) {
+            RS8PSMap *m = ps.map;
+            m->face[0] = (RS8Image){.width=4, .height=4, .levels=1, .format=RS8_DXT5,
+                                    .offset={XPDM_HEAP}, .pitch={16}};
+            // The same opaque green used by the uncompressed reference.
+            const uint32_t bc3[4] = {0xff, 0, 0x07e007e0, 0};
+            memcpy(ram + XPDM_HEAP, bc3, sizeof bc3);
+            m->stage.min = m->stage.mag = m->stage.mip = 2;
+            assert(rs8_ps_direct_dxt5(&ps));
+        }
+        q.image = (RS8Image){0};
+    }
+    RS8Packet check = q;
+    reference.q = &check;
+    if (pixel) {
+        RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
+        RS8PSDraw full = {.vertex = call};
+        assert(rs8_ps_geometry(&d, &check, &full, &ps, &batch, NULL));
+        assert(batch.visible == q.count);
+        for (unsigned i = 0; i < batch.visible; ++i)
+            rs8_raster(&reference, batch.position + 3*i, &ps, batch.face + i);
+        free(batch.position);
+        free(batch.face);
+    } else {
+        RS8Vertex *v = program ? rs8_vs_vertices(&d, &check, &call) :
+                                 rs8_model_vertices(&d, &check, &t,
+                                      layers > 1 ? &next : NULL, layers == 3 ? &third : NULL);
+        assert(v && check.count == q.count);
+        for (unsigned i = 0; i < check.count; ++i) rs8_triangle(&reference, v + i*3);
+        free(v);
+    }
+    assert(cpu[ND2_GPU_WORDS + 11] == 16384);
+    if (change) {
+        unsigned expected = change == 1 ? 0x0000ff : change == 3 ? 0x00ff00 : 0xff0000;
+        assert(wide && reference.view[0].xrgb[11] == expected);
+    } else if (format >= 5) {
+        // Both base texels have G = 136. The second mip has G = 34.
+        if (wide) assert(reference.view[0].xrgb[11] == (format >= 7 ? 0x002200 : 0x008800));
+        else assert(cpu[11] == (format >= 7 ? 0x0100 : 0x0440));
+    } else if (wide) assert(reference.view[0].xrgb[11] == 0x00ff00);
+    else assert(cpu[11] == 0x07e0);
+    if (layers > 1) {
+        if (wide) assert(reference.view[0].xrgb[220] == (layers == 3 ? 0xff00ffu : 0xff0000u));
+        else assert(cpu[220] == (layers == 3 ? 0xf81fu : 0xf800u));
+    }
+    ix[0] = bias - 1;
+    const RS8VSBinding *binding = program ? &call.binding : NULL;
+    assert(!rs8_mesh_triangles(&d, &test, &t, binding) && !rs8_pending());
+    if (program) {
+        ix[0] = bias;
+        code->code[3] += 93; // matrix would exceed c95
+        assert(!rs8_mesh_triangles(&d, &test, &t, binding) && !rs8_pending());
+        code->code[3] -= 93;
+        code->input[0] += 256; // unaligned declaration uses the interpreter
+        assert(!rs8_mesh_triangles(&d, &test, &t, binding) && !rs8_pending());
+        code->input[0] -= 256;
+    }
+    ix[0] = bias;
+    mesh_error = recovery;
+    RS8Stats before = rs8_stats;
+    uint64_t start = now();
+    bool mixed = draws == 2;
+    for (unsigned j = 0; j < draws; ++j) {
+        if (mixed) mesh_overlay(&test, j, false);
+        if (layers > 1) {
+            RS8Second bad = next;
+            bad.layer.stage.coord = 9;
+            assert(!rs8_mesh_batch(&d, &test, &t, NULL, NULL, &bad, NULL));
+            assert(rs8_mesh_batch(&d, &test, &t, NULL, NULL, &next, layers == 3 ? &third : NULL));
+        } else assert(rs8_mesh_program(&d, &test, &t, binding, pixel ? &ps : NULL));
+    }
+    if (mixed) {
+        mesh_overlay(&test, 2, false);
+        reference.q = &q;
+        mesh_overlay(&reference, 2, true);
+        assert(rs8_queue.materials == 5 && rs8_queue.region.faces == 30);
+        assert(rs8_queue.mesh_primitives == 2*q.count);
+        assert(rs8_stats.batches == before.batches && rs8_stats.replays == before.replays);
+    }
+    uint64_t mid = now();
+    // Neither path can refer back to guest allocations.
+    memset(input, 0xcc, MESH8_DATA);
+    memset(&ps, 0, sizeof ps);
+    memset(ram + XPDM_HEAP, 0, 40);
+    memset(&next, 0, sizeof next);
+    memset(&third, 0, sizeof third);
+    if (mixed && !program) {
+        d.gpu_finish = rs8_flush;
+        d.state.active = wide ? ND2_XRGB : ND2_RGB565;
+        late_error = recovery;
+        assert(rs8_submit_end(&d) && d.fence);
+        nd2_sync(&d);
+        assert(!d.fence);
+        late_error = false;
+    } else rs8_flush();
+    uint64_t end = now();
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused);
+    assert(rs8_stats.replays == before.replays + recovery);
+    assert(rs8_stats.metal == before.metal + (recovery ? 0 : draws * q.count + (mixed ? 30 : 0)));
+    assert(rs8_stats.batches == before.batches + !recovery);
+    assert(rs8_stats.object_draws == before.object_draws + (recovery ? 0 : draws));
+    if (memcmp(cpu, d.gpu, ND2_GPU_BYTES)) {
+        for (unsigned i = 0; i < ND2_GPU_BYTES / 2; ++i)
+            if (cpu[i] != d.gpu[i]) {
+                fprintf(stderr, "Indexed draw: wide=%u recovery=%u at %u: CPU=%04x Metal=%04x\n",
+                        wide, recovery, i, cpu[i], d.gpu[i]);
+                abort();
+            }
+    }
+    printf("RS-GPU indexed %s: %u triangles, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
+           pixel ? "VS + PS 1.1" : program ? "VS 1.1" : layers == 3 ? "T&L, triple" :
+           layers == 2 ? "T&L, dual" : "T&L, 8 lights",
+           q.count * draws, wide ? 32 : 16, recovery ? "recovery" : "native",
+           (mid - start) * 1.e-6, (end - mid) * 1.e-6);
+    free(input);
+    free(ram);
+    free(cpu);
+    free(d.gpu);
+}
+
+// Independent screen-space check. A perspective grid exactly covers an
+// offset viewport. Adjacent columns alternate between w = 1 and w = 2.
+// Depth varies linearly across each strip, u varies as a ratio. Choose
+// coordinates away from texel boundaries to distinguish the
+// right perspective divide from either affine or double correction.
+static void mesh_perspective(unsigned cell, bool recovery)
+{
+    enum { W = 256, H = 128, LEFT = 9, TOP = 13 };
+    assert(cell == 4 || cell == 16);
+    unsigned cols = W / cell, rows = H / cell;
+    uint8_t *input = calloc(1, MESH8_DATA), *ram = calloc(1, XPDM_BYTES);
+    ND2 d = {.pixels = (uint32_t *)ram, .page = mesh_page, .context = input,
+             .gpu = malloc(ND2_GPU_BYTES)};
+    assert(input && ram && d.gpu);
+    memset(d.gpu, 0xff, ND2_GPU_BYTES);
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = 320, .height = 160,
+        .vertices = 0x100ffc, .indices = 0x180000, .index_stride = 6,
+        .bytes = (cols+1)*(rows+1)*20, .count = cols*rows*2,
+        .primitive = RS8_SINGLE, .stride = 20, .fvf = 0x102,
+        .style = {.z = 1, .write_z = 1, .compare_z = 4, .cull = 3, .shade = 2,
+                  .stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                            .u = 1, .v = 1, .min = 1, .mag = 1, .mip = 1}},
+        .image = {.width = 8, .height = 1, .levels = 1, .format = RS8_8888,
+                  .offset = {XPDM_HEAP}, .pitch = {32}}};
+    RS8Transform t = {.x = LEFT, .y = TOP, .width = W, .height = H, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    // (x,y,z,1) -> (x,y,0.5,z)
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[14] = 0x3f000000;
+    const uint32_t colors[] = {0xff1122ee,0xff44cc22,0xffcc3311,0xff8800ee,
+                               0xff776633,0xff44aa77,0xff009922,0xff00bbdd};
+    memcpy(ram + XPDM_HEAP, colors, sizeof colors);
+    uint16_t *ix = (uint16_t *)(input + 0x80000);
+    unsigned n = 0;
+    for (unsigned y = 0; y <= rows; ++y) for (unsigned x = 0; x <= cols; ++x) {
+        unsigned i = y*(cols+1)+x;
+        float w = 1+(x&1);
+        float v[] = {(x*2.f/cols - 1.f)*w, (1.f - y*2.f/rows)*w, w,
+                     (x&1) ? 31.f/32 : 1.f/32, .5f};
+        memcpy(input + 4092 + i*20, v, sizeof v);
+        if (x == cols || y == rows) continue;
+        unsigned b = i + cols + 1;
+        ix[n++] = i; ix[n++] = i+1; ix[n++] = b;
+        ix[n++] = b; ix[n++] = i+1; ix[n++] = b+1;
+    }
+    RS8Target target;
+    assert(n == 3*q.count && rs8_target(&target, NULL, 1, &d, &q));
+    RS8Stats before = rs8_stats;
+    mesh_error = recovery;
+    assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+    memset(input, 0xcc, MESH8_DATA);
+    memset(ram + XPDM_HEAP, 0, sizeof colors);
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + recovery);
+    assert(rs8_stats.metal == before.metal + (recovery ? 0 : q.count));
+    assert(rs8_stats.object_draws == before.object_draws + !recovery);
+    for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x) {
+        uint32_t color = 0xffffff, z = 65535;
+        if (x - LEFT < W && y - TOP < H) {
+            unsigned u = x - LEFT;
+            unsigned i = u/cell & 1 ? cell - u%cell : u%cell;
+            // w=1 weight (cell-i), w=2 weight i/2. All inputs are exact.
+            unsigned texel = (2*(cell-i) + 31*i) / (4*(2*cell-i));
+            assert(texel < sizeof colors / sizeof *colors);
+            color = colors[texel] & 0xffffff;
+            z = ((2*cell-i)*65535u + 2*cell)/(4*cell);
+        }
+        unsigned at = y*ND2_GPU_PITCH + x;
+        uint32_t got = target.view[0].xrgb[at] & 0xffffff;
+        if (got != color || target.view[0].depth[at] != z) {
+            fprintf(stderr, "perspective %u (%u,%u): expected %06x/%u, got %06x/%u\n",
+                    cell, x, y, color, z, got, target.view[0].depth[at]);
+            abort();
+        }
+    }
+    printf("RS-GPU perspective: %u triangles, %s, viewport, texture and depth OK\n",
+           q.count, recovery ? "recovery" : "Metal");
+    free(input);
+    free(ram);
+    free(d.gpu);
+}
+
+static void mesh_test(bool wide, bool recovery, unsigned draws)
+{
+    mesh_grid(wide, recovery, draws, false);
+}

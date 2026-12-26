@@ -1,0 +1,110 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// RS-V2PCI v1. V2Card is pointer-free. Store only nonzero 4 KiB pages
+// (including partially published command packets), with a CRC over the
+// header, presence map and payload. No frame cache or PCI callback on disk.
+#ifndef RS_V2_STATE_H
+#define RS_V2_STATE_H
+
+enum { V2_BLOCK = 4096, V2_BLOCKS = (sizeof(V2Card) + V2_BLOCK - 1) / V2_BLOCK };
+typedef struct {
+    uint32_t count, bytes;
+    uint32_t map[(2 * V2_BLOCKS + 31) / 32];
+} V2Header;
+
+static uint32_t v2_crc(uint32_t crc, const void *ptr, unsigned bytes)
+{
+    const uint8_t *data = ptr;
+    for (unsigned i = 0; i < bytes; i += 4) {
+        uint32_t word;
+        memcpy(&word, data + i, 4);
+        crc = rs_crc32c(crc, word, 4);
+    }
+    return crc;
+}
+
+static bool v2_valid(const V2Card *c)
+{
+    const V2Fifo *q = &c->fifo;
+    if (c->front > 1 || c->pending > 1 || c->enabled > 1 || !v2_host_valid(c) ||
+        ((c->texbase[0] | c->texbase[1]) & 3) || c->texbase[0] >= V2_WORDS ||
+        c->texbase[1] >= V2_WORDS || (q->base & 4095) || q->base > 2 * V2_WORDS ||
+        q->capacity > 65536 || q->base + 4 * q->capacity > 2 * V2_WORDS ||
+        q->read > q->capacity || q->high > q->capacity ||
+        q->stored > q->capacity - q->read) return false;
+    for (unsigned i = 0; i < 2; ++i) {
+        V2Point p = q->previous[i].at;
+        if (p.x != (int16_t)p.x || p.y != (int16_t)p.y) return false;
+    }
+    if (!(c->reg[V2_INIT7/4] & V2_EN)) return true;
+    unsigned depth = c->reg[V2_CMD_DEPTH/4], stored = 0;
+    if (!q->capacity || depth > q->stored || depth > 65535) return false;
+    for (unsigned i = 0; i < 65536; ++i) {
+        bool present = q->valid[i / 32] & (1u << (i & 31));
+        if (present && (i < q->read || i >= q->capacity)) return false;
+        if (!present && i >= q->read && i < q->read + depth) return false;
+        stored += present;
+    }
+    return stored == q->stored;
+}
+
+bool rs_v2_save(STFLAGH file)
+{
+    v2_finish();
+    _Static_assert(sizeof(V2Card) % 4 == 0, "CRC word alignment");
+    static const uint8_t empty[V2_BLOCK];
+    if (!rs_v2_count) return false;
+    V2Header h = {rs_v2_count, sizeof(V2Card), {0}};
+    const uint8_t *p = (const uint8_t *)v2_chip;
+    unsigned bytes = h.count * h.bytes;
+    for (unsigned i = 0, off = 0; off < bytes; ++i, off += V2_BLOCK) {
+        unsigned n = bytes - off < V2_BLOCK ? bytes - off : V2_BLOCK;
+        if (memcmp(p + off, empty, n)) h.map[i/32] |= 1u << (i & 31);
+    }
+    if (statflag_write(file, &h, sizeof h)) return false;
+    uint32_t crc = v2_crc(~0u, &h, sizeof h);
+    for (unsigned i = 0, off = 0; off < bytes; ++i, off += V2_BLOCK) {
+        if (!(h.map[i/32] & (1u << (i & 31)))) continue;
+        unsigned n = bytes - off < V2_BLOCK ? bytes - off : V2_BLOCK;
+        if (statflag_write(file, p + off, n)) return false;
+        crc = v2_crc(crc, p + off, n);
+    }
+    return !statflag_write(file, &crc, sizeof crc);
+}
+
+bool rs_v2_load(STFLAGH file, unsigned size, bool restore)
+{
+    v2_finish();
+    V2Header h;
+    uint32_t expected;
+    if (!rs_v2_count || size < sizeof h + sizeof expected ||
+        statflag_read(file, &h, sizeof h) || h.bytes != sizeof(V2Card) ||
+        h.count != rs_v2_count) return false;
+    size -= sizeof h + sizeof expected;
+    V2Card *copy = calloc(h.count, h.bytes);
+    if (!copy) return false;
+    uint8_t *p = (uint8_t *)copy;
+    unsigned bytes = h.bytes * h.count;
+    uint32_t crc = v2_crc(~0u, &h, sizeof h);
+    bool ok = false;
+    for (unsigned i = 0, off = 0; i < 32 * (sizeof h.map / sizeof h.map[0]); ++i, off += V2_BLOCK) {
+        if (!(h.map[i/32] & (1u << (i & 31)))) continue;
+        if (off >= bytes) goto done;
+        unsigned n = bytes - off < V2_BLOCK ? bytes - off : V2_BLOCK;
+        if (n > size || statflag_read(file, p + off, n)) goto done;
+        size -= n;
+        crc = v2_crc(crc, p + off, n);
+    }
+    if (size || statflag_read(file, &expected, sizeof expected) || crc != expected) goto done;
+    for (unsigned i = 0; i < h.count; ++i) if (!v2_valid(copy + i)) goto done;
+    if (restore) {
+        free(v2_chip);
+        v2_chip = copy;
+        copy = NULL;
+        rs_v2_invalidate();
+    }
+    ok = true;
+done:
+    free(copy);
+    return ok;
+}
+#endif

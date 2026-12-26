@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Check exceptions and, optionally, all instructions from a real 386EX on an isolated bus.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from collections import Counter, defaultdict
+from pathlib import Path
+import runpy
+import struct
+import subprocess
+import tempfile
+
+V = runpy.run_path(str(Path(__file__).resolve().with_name("test-core-vectors")))
+REGS = V["ORDER"]
+NORMAL = 258  # no EXCP record
+INT = 256  # explicit software interrupt, no synchronous exception unwind
+NAMES = {0: "#DE", 5: "#BR", 6: "#UD", 12: "#SS", 13: "#GP", INT: "INT", NORMAL: "normal"}
+PREFIX = {0x26, 0x2e, 0x36, 0x3e, 0x64, 0x65, 0x66, 0x67, 0xf0, 0xf2, 0xf3}
+
+
+def port_trace(op, code, i, a, b, before, fault):
+    """Compute the expected I/O independently of the virtual PC-98 bus."""
+    port, digest = a["dx"] & 65535, 2166136261
+    string = 0x6c <= op <= 0x6f
+    immediate = 0xe4 <= op <= 0xe7
+    if not (string or immediate or 0xec <= op <= 0xef):
+        return port, 0, digest
+    if immediate:
+        port = code[i + 1]
+    mask = 0xffffffff if 0x67 in code[:i] else 65535
+    width = 1 if not op & 1 else 4 if 0x66 in code[:i] else 2
+    repeat = string and (0xf2 in code[:i] or 0xf3 in code[:i])
+    count = (a["cx"] - b["cx"]) & mask if repeat else int(not fault)
+    if count > 65536:
+        raise ValueError("Unexpected port transfer length")
+    if not count:
+        return port, 0, digest
+    if op & 2:
+        sel = {0x26: "es", 0x2e: "cs", 0x36: "ss", 0x3e: "ds", 0x64: "fs", 0x65: "gs"}
+        seg = next((sel[x] for x in reversed(code[:i]) if x in sel), "ds")
+        step = -width if a["fl"] & 0x400 else width
+        for n in range(count):
+            if string:
+                start = (a[seg] << 4) + ((a["si"] + n * step) & mask)
+                value = sum(before.get(start + j, 0) << (8 * j) for j in range(width))
+            else:
+                value = a["ax"] & ((1 << (width * 8)) - 1)
+            digest = ((digest ^ value) * 16777619) & 0xffffffff
+    return port, (count << 4) | width | (8 if op & 2 else 0), digest
+
+
+def recordings(paths, counts, normal, *, i386=False):
+    for name, path in paths.items():
+        op = V["opcode_number"](name)
+        rows = Counter()
+        records = V["moo_records"](path, "80386", rows, exceptions=None if normal else True)
+        for a, b, before, after, code, file_mask, exc in records:
+            i = 0
+            while i < len(code) and code[i] in PREFIX:
+                i += 1
+            if i >= len(code):
+                counts["prefix"] += 1
+                continue
+            pc = 16 * a["cs"] + a["ip"]
+            if any(before.get(pc + n) != value for n, value in enumerate(code)):
+                counts["fetch"] += 1
+                continue
+            if max(max(before), max(after, default=0)) >= 0x110000:
+                counts["mapping"] += 1
+                continue
+            vector, saved = struct.unpack("<BI", exc) if exc else (NORMAL, 0)
+            if op == 0xcc and vector == 3 or op == 0xcd and vector == code[i+1] or op == 0xce and vector == 4:
+                vector = INT
+            if vector not in NAMES:
+                raise ValueError((name, rows["total"], vector))
+            # A sequential fetch past the last byte can fault after the
+            # arithmetic instruction retired. Then the opcode's defined
+            # flag mask also applies to the copy on the interrupt stack.
+            j = i + (op > 255)
+            if int.from_bytes(code[i:j+1], "big") != op:
+                raise ValueError((name, code.hex()))
+            flags = 0xed5
+            # On the Intel 80386 preset compare all six arithmetic
+            # flags, even those marked undefined, as well as DF and IF.
+            # Other presets can legitimately differ by generation.
+            if not i386:
+                if vector == NORMAL or (vector == 13 and a["ip"] + len(code) == 0x10000):
+                    flags = V["flag_mask"](op, code, j, a, file_mask, True) | 0x200
+                elif vector == 0:
+                    flags = 0x400
+            stacked = (after.get(saved, before.get(saved, 0)) |
+                       after.get(saved + 1, before.get(saved + 1, 0)) << 8)
+            b["fl"] &= flags if vector == NORMAL else 0xed5
+            string = 0x6c <= op <= 0x6f or op in V["STRINGS"] or op in (0xac, 0xad)
+            repeat = string and (0xf2 in code[:i] or 0xf3 in code[:i])
+            port, io, digest = port_trace(op, code, i, a, b, before, bool(exc))
+            # CLTS with TS initially set verifies the otherwise invisible
+            # effect. A successful shadow consumes the rig's HLT marker.
+            shadow = op in (0x17, 0xfb) or op == 0x8e and code[i + 1] & 0x38 == 0x10
+            control = int(not exc and (op == 0xf4 or shadow)) | (2 if op == 0xf06 and exc else 0)
+            if op == 0xf06:
+                port |= 0x10000
+            # The rig cannot inject a new HLT over bytes that are
+            # already part of the instruction. A self-return repeats
+            # RET imm16. A near Jcc targeting its own 0F escape then
+            # executes a second Jcc (this time without 66). Require
+            # both the original opcode and the actual first target.
+            if not exc and code[:1] == b"\xc2":
+                port |= 0x20000
+            if (not exc and code[:2] == b"\x66\x0f" and 0xf80 <= op <= 0xf8f
+                    and int.from_bytes(code[3:], "little", signed=True) == -6):
+                port |= 0x40000
+            # Fund a complete ordinary REP, including a store into its
+            # own instruction. Exceptions are tested across short slices.
+            budget = 16 * 65536 + 16 if repeat and not exc else 1
+            data = struct.pack("<21I", *(a[k] for k in REGS), budget, repeat, len(before), len(after), port)
+            for part in (before, after):
+                data += struct.pack(f"<{len(part)}I", *((k << 8) | v for k, v in part.items()))
+            yield (name, rows["total"], vector, saved, stacked, flags, (io, digest, control),
+                   [b[k] for k in REGS], (op, code, j, a["cx"])), data
+        counts["records"] += rows["total"] if normal else rows["exceptions"]
+
+
+def difference(vector, outcome, actual, regs, state, target, ram, details):
+    """Account for differences by mechanism. Never turn any into a match."""
+    op, code, j, cx = details
+    if outcome == "flags":
+        return "divide-flags" if vector == 0 else "end-fetch-flags"
+    if vector in (5, 0) and outcome == "state":
+        # The saved frame overwrites the interrupt vector itself.
+        frame = target[13] * 16 + (target[7] & 65535)
+        if frame < 4 * vector + 4 and frame + 6 > 4 * vector:
+            return "ivt-overlap"
+    if vector == 12 and op in (0x60, 0x61) and outcome == "state":
+        return "partial-stack"
+    if V["scaled_no_index"](op, code, j):
+        return "386-sib"
+    if vector == NORMAL and outcome == "state":
+        if V["double_overshift"](op, code, j, cx):
+            return "wide-shift"
+        if (op == 0x61 and 0x66 in code[:j] and regs == ["sp"] and not ram and
+                (state[7] ^ target[7]) & 65535 == 0):
+            return "popad-high"
+        if op == 0xe5 and code[j+1] in (0x1f, 0x21) and regs == ["ax"] and not ram:
+            return "remapcfg"
+    if vector == NORMAL and outcome == "delivery":
+        if op == 0xf6 and code[j+1] & 0x38 == 0x38 and actual == 0 and target[0] & 255 == 128:
+            return "idiv8"
+        if (op in (0x62, 0xc4, 0xc5, 0xfb2, 0xfb4, 0xfb5) or
+                op == 0xff and (code[j+1] & 0x38) in (0x18, 0x28)):
+            if 0x67 not in code[:j] and actual in (12, 13):
+                return "pair-wrap"
+    return "review"
+
+
+def check(outputs, records, counts, report, causes):
+    offset = 0
+    for name, index, vector, saved, stacked, flags, io, target, details in records:
+        state = list(struct.unpack_from("<17I", outputs, offset))
+        actual = state.pop()
+        observed_io = struct.unpack_from("<3I", outputs, offset + 68)
+        offset += 80
+        ram = {}
+        while True:
+            word, = struct.unpack_from("<I", outputs, offset)
+            offset += 4
+            if word == 0xffffffff:
+                break
+            ram[word >> 8] = word & 255
+        if actual == 257:
+            raise SystemExit(f"{name}:{index} CPU panic")
+        if vector == NORMAL:
+            state[9] &= flags
+            if actual == INT:
+                actual = NORMAL
+        changed = [k for k, a, b in zip(REGS, state, target) if a != b]
+        if observed_io != io:
+            for k, a, b in zip(("io", "out", "halt-ts"), observed_io, io):
+                if a != b:
+                    changed.append(f"{k}({a:x}/{b:x})")
+        if actual != vector:
+            outcome = "delivery"
+        elif not changed and not ram:
+            outcome = "exact"
+        elif (vector != NORMAL and changed == ["fl"] and not ((state[9] ^ target[9]) & flags)
+              and set(ram) <= {saved, saved + 1}):
+            # Keep these raw mismatches in the report. A 386EX may
+            # stack intermediate arithmetic flags on a divide fault.
+            # Unrelated bits, including IF and reserved bits, must match.
+            observed = (ram.get(saved, stacked & 255) | ram.get(saved + 1, stacked >> 8) << 8)
+            outcome = "state" if (observed ^ stacked) & ~(0xcd5 & ~flags) else "flags"
+        else:
+            outcome = "state"
+        counts[vector][outcome] += 1
+        if outcome == "exact":
+            continue
+        reason = difference(vector, outcome, actual, changed, state, target, ram, details)
+        causes[reason] += 1
+        if report is not None:
+            report.write(f"{name}\t{index}\t{NAMES[vector]}\t{actual}\t{outcome}\t"
+                         f"{','.join(changed)}\t{len(ram)}\t{reason}\n")
+    if offset != len(outputs):
+        raise ValueError("Unexpected output length")
+
+
+def compare(binary, legacy, paths, report=None, normal=False, *, i386=False):
+    counts, total, causes = defaultdict(Counter), Counter(), Counter()
+    mode = "80386-faults" if legacy else "rs386-faults" if i386 else "rs-faults"
+    with tempfile.TemporaryDirectory(prefix="np2a-faults-") as tmp:
+        (Path(tmp) / "np2a.ini").write_text("[NP2A]\n")
+        def submit():
+            result = subprocess.check_output([binary, mode, tmp], input=blob, timeout=90)
+            check(result, records, counts, report, causes)
+
+        records, blob = [], bytearray()
+        for key, data in recordings(paths, total, normal, i386=i386):
+            records.append(key)
+            blob += data
+            if len(records) == 2048:
+                submit()
+                records, blob = [], bytearray()
+        if records:
+            submit()
+    tested = sum(sum(c.values()) for c in counts.values())
+    omitted = {k: total[k] for k in ("prefix", "fetch", "mapping")}
+    if tested == 0 or tested + sum(omitted.values()) != total["records"]:
+        raise SystemExit("Incomplete exception accounting")
+    print(f"{mode}  {tested} / {total['records']} recordings, skipped {omitted}")
+    print("type     total     exact  delivery     flags     state")
+    for vector in sorted(counts):
+        row = counts[vector]
+        values = "".join(f"{row[k]:10}" for k in ("exact", "delivery", "flags", "state"))
+        print(f"{NAMES[vector]:5} {sum(row.values()):8}{values}")
+    print("Disjoint differences:", dict(sorted(causes.items())))
+    # Count each difference once. Also enforce the separate vector and
+    # state budgets below. A better match on one type of instruction
+    # must not buy headroom for another.
+    allowed = {"divide-flags": 976, "end-fetch-flags": 21, "ivt-overlap": 5,
+               "partial-stack": 11, "386-sib": 254}
+    if normal:
+        allowed.update({"386-sib": 6508, "wide-shift": 7310, "popad-high": 2205,
+                        "idiv8": 9, "pair-wrap": 11, "remapcfg": 6})
+    if i386:
+        allowed = {"remapcfg": 6} if normal else {}
+    if not legacy and any(n > allowed.get(k, 0) for k, n in causes.items()):
+        raise SystemExit("New or increased differences; see --report")
+    return counts
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data", type=Path, required=True, help="pinned SingleStepTests directory")
+    parser.add_argument("--download", action="store_true", help="fetch missing files from the pinned revision")
+    parser.add_argument("--all", action="store_true", help="include ordinary instructions and port transfers")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--legacy", action="store_true", help="measure the reference IA-32 dispatcher")
+    profile.add_argument("--i386", action="store_true", help="select the RS Intel 80386 preset")
+    parser.add_argument("--report", type=Path, help="write all hardware differences to a new TSV file")
+    parser.add_argument("--strict", action="store_true", help="fail on every hardware difference")
+    options = parser.parse_args()
+    if options.report and options.report.exists():
+        parser.error(f"report already exists: {options.report}")
+    paths = V["corpus"](options.data, "80386", options.download, True)
+    options.ram_bus = True
+    subprocess.run([V["ROOT"] / "Scripts/patch-upstream", "--check"], cwd=V["ROOT"], check=True)
+    with tempfile.TemporaryDirectory(prefix="np2a-faults-build-") as tmp:
+        binary = V["build"](Path(tmp) / "core", options, not options.legacy)
+        if options.report:
+            with options.report.open("x") as output:
+                output.write("opcode\tindex\texpected\tobserved\tcategory\tregisters\tchanged_bytes\treason\n")
+                counts = compare(binary, options.legacy, paths, output, options.all, i386=options.i386)
+        else:
+            counts = compare(binary, options.legacy, paths, normal=options.all, i386=options.i386)
+    # These are upper bounds on each class of known difference, not a
+    # tolerance on a combined percentage. Don't allow a new lost #UD
+    # to be hidden by improving another instruction or skipping input.
+    limits = {0: (996, 0, 976, 2), 5: (1846, 0, 0, 3), 6: (34870, 0, 0, 0),
+              12: (16566, 113, 0, 11), 13: (93259, 141, 21, 0), INT: (2767, 0, 0, 0)}
+    if options.all:
+        limits[NORMAL] = (1608396, 557, 0, 15238)
+    if options.i386:
+        limits = {k: (v[0], 0, 0, 0) for k, v in limits.items()}
+        if options.all:
+            limits[NORMAL] = (1608396, 0, 0, 6)
+    for vector, (total, delivery, flags, state) in limits.items():
+        c = counts[vector]
+        if sum(c.values()) != total or (not options.legacy and
+                (c["delivery"] > delivery or c["flags"] > flags or c["state"] > state)):
+            raise SystemExit(f"Review delivery of {NAMES[vector]}: {c}")
+    if options.strict and any(sum(c.values()) != c["exact"] for c in counts.values()):
+        raise SystemExit("Hardware differences")
+
+
+if __name__ == "__main__":
+    main()

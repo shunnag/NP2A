@@ -1,0 +1,782 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// An NPDISP implementation for the PC-9800 Windows 2000 driver.
+// Request words have the little-endian layout of the guest and the Mac.
+// The driver delegates only the operations advertised in the flags.
+#include "nd2.h"
+#include "nd2_rect.h"
+_Static_assert((unsigned)ND2_DD_END <= ND2_SIZE, "DirectDraw heap exceeds NPDISP memory");
+#include <stdlib.h>
+#include <string.h>
+
+enum {
+    TEST = 1, INFO, MODE, SELECT, BLIT = 0x10, GDI = 0x12, POINTER = 0x16,
+    OK = ND2_OK, INVALID = ND2_INVALID, UNSUPPORTED = ND2_UNSUPPORTED,
+    PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16, TEXT = 64,
+    STRETCH = 0x80, EFFECTS = 0x100, LINES = 0x200, HOST_POINTER = 0x1000, HOST_ALPHA = 0x10000,
+    COMMAND_VERSION = 0x10000
+};
+
+typedef struct { unsigned width, height; } Size;
+// Mode numbers are persistent in Windows and in snapshots. Append only.
+static const Size modes[] = {
+    {640, 480}, {800, 600}, {1024, 768}, {1152, 864}, {1280, 720},
+    {1280, 960}, {1280, 1024}, {1600, 900}, {1600, 1200}, {1920, 1080},
+    {1280, 800}, {1360, 768}, {1440, 900}, {1680, 1050}, {1920, 1200},
+    {2048, 1152}, {2560, 1440}
+};
+enum { MODE_COUNT = sizeof(modes) / sizeof(modes[0]) };
+
+bool nd2_create(ND2 *d, uint8_t *(*page)(void *, uint32_t, bool), void *context)
+{
+    *d = (ND2){.pixels = calloc(1, ND2_SIZE), .page = page, .context = context,
+               .accelerate = true, .movsd = true, .regions = true, .text = true, .effects = true, .scale = true,
+               .state = {.width = 640, .height = 480, .depth = 32, .stride = 2560}};
+    if (!d->pixels) return false;
+    // No pages of the composite display need to be touched until
+    // the guest actually requests its first pointer.
+    unsigned largest = 0;
+    for (unsigned i = 0; i < MODE_COUNT; ++i) {
+        unsigned n = modes[i].width * modes[i].height;
+        if (n > largest) largest = n;
+    }
+    d->output = malloc(largest * sizeof(uint32_t));
+    d->pointer = d->output != NULL;
+    return true;
+}
+
+void nd2_destroy(ND2 *d)
+{
+    if (d->gpu_finish) d->gpu_finish();
+    free(d->gpu);
+    free(d->scratch);
+    free(d->pixels);
+    free(d->shape);
+    free(d->output);
+    *d = (ND2){0};
+}
+
+bool nd2_valid(const ND2State *s)
+{
+    // Pending register writes do not describe the live scanout.
+    return (s->active <= 1 || (nd2_paged(s->active) && s->mode <= 2)) &&
+           s->status <= UNSUPPORTED && s->mode < MODE_COUNT &&
+           modes[s->mode].width * modes[s->mode].height <= ND2_SIZE / 4;
+}
+
+bool nd2_scan_valid(const ND2State *s, uint32_t offset)
+{
+    // A flip can select the primary or one complete, aligned page in
+    // the miniport's private DirectDraw heap. Ignore pending geometry.
+    if (!nd2_paged(s->active) || !nd2_valid(s)) return false;
+    Size m = modes[s->mode];
+    return !offset || (!(offset & 3) && offset >= ND2_DD_FIRST &&
+                       offset <= ND2_DD_END - m.width * m.height * (s->active == ND2_RGB565 ? 2 : 4));
+}
+
+bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
+{
+    if (!d->pixels || !d->state.active || !nd2_valid(&d->state)) return false;
+    if (nd2_paged(d->state.active) && (!d->output || !nd2_scan_valid(&d->state, d->scan_base)))
+        return false;
+    *width = modes[d->state.mode].width;
+    *height = modes[d->state.mode].height;
+    return true;
+}
+
+static void select_mode(ND2 *d, unsigned i, unsigned kind)
+{
+    const Size size = modes[i];
+    if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
+    d->state.mode = i;
+    d->state.active = kind;
+    d->scan_base = 0;
+    d->composited = false;
+    if (nd2_paged(kind)) {
+        free(d->shape);
+        d->shape = NULL;
+        d->cursor = (ND2Pointer){0};
+    }
+    d->state.width = size.width;
+    d->state.height = size.height;
+    d->state.depth = kind == ND2_RGB565 ? 16 : 32;
+    d->state.stride = size.width * (d->state.depth / 8);
+    d->dirty = d->resized = true;
+}
+
+// A command packet fits in one page but its start may be unaligned.
+// Resolve both halves before committing a reply. These spans are valid
+// only during the synchronous MMIO transaction.
+typedef struct { uint8_t *a, *b; unsigned first, last; } Span;
+
+static bool map(ND2 *d, Span *span, uint32_t addr, unsigned n, bool write)
+{
+    if (!addr || !n || n > ND2_PAGE || n - 1 > UINT32_MAX - addr || !d->page) return false;
+    uint32_t offset = addr & (ND2_PAGE - 1);
+    uint8_t *a = d->page(d->context, addr - offset, write);
+    if (!a) return false;
+    unsigned first = ND2_PAGE - offset;
+    if (n <= first) {
+        *span = (Span){a + offset, NULL, n, 0};
+        return true;
+    }
+    uint8_t *b = d->page(d->context, addr + first, write);
+    if (!b) return false;
+    *span = (Span){a + offset, b, first, n - first};
+    return true;
+}
+
+static void receive(Span s, void *buffer)
+{
+    memcpy(buffer, s.a, s.first);
+    if (s.last) memcpy((uint8_t *)buffer + s.first, s.b, s.last);
+}
+
+static void reply(Span s, const void *buffer)
+{
+    memcpy(s.a, buffer, s.first);
+    if (s.last) memcpy(s.b, (const uint8_t *)buffer + s.first, s.last);
+}
+
+static bool fetch(ND2 *d, uint32_t addr, void *buffer, unsigned size)
+{
+    Span span;
+    if (!map(d, &span, addr, size, false)) return false;
+    receive(span, buffer);
+    return true;
+}
+
+typedef struct { int32_t left, top, right, bottom; } Rect;
+typedef struct { int32_t x, y; } Point;
+typedef struct {
+    uint32_t version, size, command, flags;
+    uint32_t dst, src, mask, clip, translate;
+    uint32_t rect, point, mask_point, brush, brush_point, rop;
+    Point dst_origin, src_origin;
+    uint32_t clip_type, count;
+    Rect bounds;
+} Blit;
+typedef struct {
+    uint32_t handles[4];
+    int32_t width, height;
+    uint32_t bytes, bits, scan0;
+    int32_t stride;
+    uint32_t unique, format;
+    uint16_t type, flags;
+} Bitmap;
+_Static_assert(sizeof(Blit) == 100 && sizeof(Bitmap) == 52, "review NPDISP guest ABI");
+
+static bool reserve(ND2 *d, unsigned pixels)
+{
+    if (pixels > ND2_SIZE / 4) return false;
+    if (pixels > d->capacity) {
+        uint32_t *p = realloc(d->scratch, 4 * pixels);
+        if (!p) return false;
+        d->scratch = p;
+        d->capacity = pixels;
+    }
+    return true;
+}
+
+// Copy only visible source pixels, including bottom-up bitmaps. No
+// destination byte is changed when a later source row cannot be mapped.
+static bool bitmap(ND2 *d, uint32_t address, int64_t x, int64_t y, unsigned w, unsigned h, unsigned offset)
+{
+    Bitmap b;
+    if (!fetch(d, address, &b, sizeof(b)) || b.type || b.format != 6 ||
+        !b.scan0 || !b.stride || x < 0 || y < 0 || x + w > b.width || y + h > b.height ||
+        !reserve(d, offset + w * h)) return false;
+    for (unsigned i = 0; i < h; ++i) {
+        int64_t p = (int64_t)b.scan0 + (y + i) * b.stride + 4 * x;
+        if (p <= 0 || p > UINT32_MAX - (4 * w - 1)) return false;
+        for (unsigned off = 0; off < w; off += ND2_PAGE / 4) {
+            unsigned n = w - off;
+            if (n > ND2_PAGE / 4) n = ND2_PAGE / 4;
+            if (!fetch(d, (uint32_t)p + 4 * off, d->scratch + offset + w * i + off, 4 * n)) return false;
+        }
+    }
+    return true;
+}
+
+static void touched(ND2 *d, unsigned start, unsigned end)
+{
+    d->texture_epoch = 0;
+    if (end > d->written) d->written = end;
+    if (start < d->changed_start) d->changed_start = start;
+    if (end > d->changed_end) d->changed_end = end;
+    d->dirty = true;
+}
+
+bool nd2_copy_forward(ND2 *d, uint32_t addr, const uint8_t *source, unsigned bytes)
+{
+    uint32_t off = addr - ND2_BASE;
+    if (!d->pixels || !source || !bytes || bytes > ND2_PAGE || ((bytes | off) & 3) ||
+        off > ND2_SIZE - bytes || (off & (ND2_PAGE - 1)) > ND2_PAGE - bytes) return false;
+    uint8_t *out = (uint8_t *)d->pixels + off;
+    // Forward MOVS into its own source repeats the preceding pattern.
+    // Never turn that case into a memmove.
+    if ((uintptr_t)out > (uintptr_t)source && (uintptr_t)out - (uintptr_t)source < bytes) return false;
+    nd2_sync(d); // either end can alias a pending copy
+    memmove(out, source, bytes);
+    touched(d, off, off + bytes);
+    return true;
+}
+
+// Repeated nibbles in ROP3 describe a Boolean function of S and D
+// independent of the brush. Dispatch once per line so the compiler can
+// vectorize the common cases. No source pixel is overwritten before use.
+static void source_row(uint32_t *dst, const uint32_t *src, unsigned w, unsigned rop)
+{
+    switch (rop) {
+    case 0x11: for (unsigned x = 0; x < w; ++x) dst[x] = ~(src[x] | dst[x]); break;
+    case 0x22: for (unsigned x = 0; x < w; ++x) dst[x] &= ~src[x]; break;
+    case 0x33: for (unsigned x = 0; x < w; ++x) dst[x] = ~src[x]; break;
+    case 0x44: for (unsigned x = 0; x < w; ++x) dst[x] = src[x] & ~dst[x]; break;
+    case 0x66: for (unsigned x = 0; x < w; ++x) dst[x] ^= src[x]; break;
+    case 0x77: for (unsigned x = 0; x < w; ++x) dst[x] = ~(src[x] & dst[x]); break;
+    case 0x88: for (unsigned x = 0; x < w; ++x) dst[x] &= src[x]; break;
+    case 0x99: for (unsigned x = 0; x < w; ++x) dst[x] = ~(src[x] ^ dst[x]); break;
+    case 0xbb: for (unsigned x = 0; x < w; ++x) dst[x] |= ~src[x]; break;
+    case 0xcc: memmove(dst, src, 4 * w); break;
+    case 0xdd: for (unsigned x = 0; x < w; ++x) dst[x] = src[x] | ~dst[x]; break;
+    case 0xee: for (unsigned x = 0; x < w; ++x) dst[x] |= src[x]; break;
+    }
+}
+
+static int clamp_axis(int64_t p, unsigned limit)
+{
+    return p <= 0 ? 0 : p >= limit ? (int)limit : (int)p;
+}
+
+static Rect visible(Rect r, Point offset, unsigned w, unsigned h)
+{
+    return (Rect){clamp_axis((int64_t)r.left + offset.x, w),
+                  clamp_axis((int64_t)r.top + offset.y, h),
+                  clamp_axis((int64_t)r.right + offset.x, w),
+                  clamp_axis((int64_t)r.bottom + offset.y, h)};
+}
+
+static bool intersect(Rect a, Rect b, Rect *out)
+{
+    *out = (Rect){a.left > b.left ? a.left : b.left, a.top > b.top ? a.top : b.top,
+                  a.right < b.right ? a.right : b.right, a.bottom < b.bottom ? a.bottom : b.bottom};
+    return out->left < out->right && out->top < out->bottom;
+}
+
+enum { MAX_CLIPS = 64 };
+
+// The guest supplies disjoint visible rectangles. Clip in 64-bit coordinates
+// and check disjointness before allocating scratch space or changing VRAM.
+static bool regions(Rect *boxes, unsigned *count, Point origin, Rect target, unsigned w, unsigned h)
+{
+    unsigned n = 0;
+    for (unsigned i = 0; i < *count; ++i) {
+        Rect box, overlap;
+        if (!intersect(target, visible(boxes[i], origin, w, h), &box)) continue;
+        for (unsigned j = 0; j < n; ++j) {
+            if (intersect(boxes[j], box, &overlap)) return false;
+        }
+        boxes[n++] = box;
+    }
+    *count = n;
+    return true;
+}
+
+// Reverse the rows for a downward scroll. An in-place logical operation
+// moving right within a scanline needs the old row.
+static unsigned screen_copy(ND2 *d, Rect box, const uint32_t *src, unsigned sx, unsigned sy,
+                            unsigned width, unsigned rop)
+{
+    unsigned w = box.right - box.left, h = box.bottom - box.top;
+    unsigned top = box.top, left = box.left;
+    uint32_t *dst = d->pixels + top * width + left;
+    bool snapshot = rop != 0xcc && sy == top && sx < left && sx + w > left;
+    if (snapshot && !reserve(d, w)) return UNSUPPORTED;
+    for (unsigned i = 0; i < h; ++i) {
+        unsigned row = (sy < top ? h - 1 - i : i) * width;
+        if (snapshot) memcpy(d->scratch, src + row, 4 * w);
+        source_row(dst + row, snapshot ? d->scratch : src + row, w, rop);
+    }
+    touched(d, top * width * 4, (unsigned)box.bottom * width * 4);
+    return OK;
+}
+
+// The driver replays an unsupported request in software. Stage all reads
+// before the first write, even if only the last rectangle is inaccessible.
+static unsigned blit(ND2 *d)
+{
+    unsigned width, height;
+    if (!d->accelerate || !nd2_geometry(d, &width, &height)) return UNSUPPORTED;
+    Blit q;
+    if (!fetch(d, d->state.address, &q, sizeof(q))) return INVALID;
+    if (q.version != COMMAND_VERSION || q.command != BLIT || q.size < sizeof(q) ||
+        q.size - 1 > UINT32_MAX - d->state.address || !q.dst || !(q.flags & 1) ||
+        q.mask || q.clip_type > 2 || q.rop > 0xffff || (q.rop >> 8) != (q.rop & 255))
+        return UNSUPPORTED;
+    Rect rect, clip[MAX_CLIPS];
+    if (!fetch(d, q.rect, &rect, sizeof(rect))) return INVALID;
+    int64_t x = (int64_t)q.dst_origin.x + rect.left, y = (int64_t)q.dst_origin.y + rect.top;
+    unsigned count = 1;
+    if (q.clip_type == 1 && !intersect(rect, q.bounds, &rect)) return OK;
+    Rect target = visible(rect, q.dst_origin, width, height);
+    if (q.clip_type == 2) {
+        if (!d->regions || !q.count || q.count > MAX_CLIPS ||
+            q.size - sizeof(q) < q.count * sizeof(Rect)) return UNSUPPORTED;
+        count = q.count;
+        if (!fetch(d, d->state.address + sizeof(q), clip, count * sizeof(Rect))) return INVALID;
+        if (!regions(clip, &count, q.dst_origin, target, width, height)) return UNSUPPORTED;
+        if (!count) return OK;
+    } else {
+        if (target.left >= target.right || target.top >= target.bottom) return OK;
+        clip[0] = target;
+    }
+    unsigned rop = q.rop & 255;
+    uint32_t color = 0;
+    switch (rop) {
+    case 0xaa: return OK;
+    case 0x00: case 0xff: case 0x55: break;
+    case 0xf0: case 0x5a:
+        if (!fetch(d, q.brush, &color, sizeof(color)) || color == UINT32_MAX) return UNSUPPORTED;
+        break;
+    default: {
+        Point origin;
+        if ((rop >> 4) != (rop & 15) || !(q.flags & 8) || !q.src ||
+            !fetch(d, q.point, &origin, sizeof(origin))) return UNSUPPORTED;
+        unsigned used = 0;
+        if (count > 1) {
+            unsigned total = 0;
+            for (unsigned i = 0; i < count; ++i)
+                total += (clip[i].right - clip[i].left) * (clip[i].bottom - clip[i].top);
+            if (!reserve(d, total)) return UNSUPPORTED;
+        }
+        for (unsigned i = 0; i < count; ++i) {
+            Rect box = clip[i];
+            unsigned w = box.right - box.left, h = box.bottom - box.top;
+            int64_t sx = (int64_t)origin.x + box.left - x, sy = (int64_t)origin.y + box.top - y;
+            if (q.flags & 2) {
+                sx += q.src_origin.x;
+                sy += q.src_origin.y;
+                if (sx < 0 || sy < 0 || sx + w > width || sy + h > height) return UNSUPPORTED;
+                const uint32_t *src = d->pixels + sy * width + sx;
+                if (count == 1)
+                    return screen_copy(d, box, src, (unsigned)sx, (unsigned)sy, width, rop);
+                // The source can straddle the gap and include pixels
+                // that another rectangle is about to overwrite.
+                for (unsigned row = 0; row < h; ++row)
+                    memcpy(d->scratch + used + row*w, src + row*width, w*4);
+            } else if (!bitmap(d, q.src, sx, sy, w, h, used)) return UNSUPPORTED;
+            used += w*h;
+        }
+        break;
+    }
+    }
+    unsigned offset = 0;
+    for (unsigned k = 0; k < count; ++k) {
+        Rect box = clip[k];
+        unsigned w = box.right - box.left;
+        for (int y = box.top; y < box.bottom; ++y, offset += w) {
+            uint32_t *out = d->pixels + y * width + box.left;
+            switch (rop) {
+            case 0x00: case 0xff: memset(out, rop, 4 * w); break;
+            default: source_row(out, d->scratch + offset, w, rop); break;
+            case 0xf0:
+                for (unsigned j = 0; j < w; ++j) out[j] = color;
+                break;
+            case 0x55: case 0x5a: {
+                uint32_t mask = rop == 0x55 ? UINT32_MAX : color;
+                for (unsigned j = 0; j < w; ++j) out[j] ^= mask;
+                break;
+            }
+            }
+        }
+        touched(d, box.top * width * 4, box.bottom * width * 4);
+    }
+    return OK;
+}
+
+// NPDISP 0.3 forwards DrvTextOut after Windows has positioned the
+// glyphs. Use only the shapes supplied by the guest. All incoming
+// addresses and structure sizes below refer to the 32-bit guest ABI.
+typedef struct {
+    uint32_t version, size, command, operation, surfaces;
+    Point dst_origin, src_origin;
+    uint32_t clip_type, count, offset;
+    Rect bounds;
+    uint32_t arg[12], value[8], extra, glyphs, stride;
+} Gdi;
+typedef struct { uint32_t handle, definition; Point pos; } GlyphPos;
+typedef struct { Point origin; int32_t width, height; } GlyphBits;
+typedef struct { int64_t x, y; unsigned width, height, offset; } Glyph;
+_Static_assert(sizeof(Gdi) == 156 && sizeof(GlyphPos) == 16 && sizeof(GlyphBits) == 16,
+               "review NPDISP text ABI");
+
+static bool packet_part(const Gdi *q, uint32_t off, unsigned bytes)
+{
+    return off >= sizeof(*q) && off <= q->size && bytes <= q->size - off;
+}
+
+// Stage every bitmap before touching the surface. If a later glyph
+// cannot be read, GDI may redraw the entire request in software.
+static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *used)
+{
+    GlyphBits shape;
+    uint32_t base;
+    if (!fetch(d, p.definition, &base, 4) || !fetch(d, base, &shape, sizeof(shape)) ||
+        (unsigned)shape.width > 256 || (unsigned)shape.height > 256) return false;
+    *g = (Glyph){(int64_t)p.pos.x + shape.origin.x + origin.x,
+                 (int64_t)p.pos.y + shape.origin.y + origin.y,
+                 (unsigned)shape.width, (unsigned)shape.height, *used};
+    unsigned n = ((g->width + 7) / 8) * g->height;
+    if (!n) return true;
+    if (sizeof(shape) + n - 1 > UINT32_MAX - base || n > 1024*1024 - *used) return false;
+    unsigned words = (*used + n + 3) / 4;
+    if (words > d->capacity && !reserve(d, words > 2*d->capacity ? words : 2*d->capacity)) return false;
+    for (unsigned i = 0; i < n; i += ND2_PAGE) {
+        unsigned size = n - i < ND2_PAGE ? n - i : ND2_PAGE;
+        if (!fetch(d, base + (uint32_t)sizeof(shape) + i, (uint8_t *)d->scratch + *used + i, size))
+            return false;
+    }
+    *used += n;
+    return true;
+}
+
+#include "nd2_effects.h"
+
+static unsigned gdi(ND2 *d)
+{
+    enum { MAX_GLYPHS = 256, COPY_PEN = 13 };
+    unsigned w, h;
+    if ((!d->text && !d->effects && !d->scale) || !nd2_geometry(d, &w, &h)) return UNSUPPORTED;
+    uint32_t address = d->state.address;
+    Gdi q;
+    if (!fetch(d, address, &q, sizeof(q)) || q.version != COMMAND_VERSION || q.command != GDI ||
+        q.size < sizeof(q) || q.size > 0x1000000 || q.size - 1 > UINT32_MAX - address) return INVALID;
+    if (!(q.surfaces & 1) || q.clip_type > 2) return UNSUPPORTED;
+    if (q.operation == 1) {
+        // Solid COPY_PEN on the screen, with an optional opaque background.
+        if (!d->text || q.arg[3] || (q.value[0] & 255) != COPY_PEN ||
+            q.value[2] == UINT32_MAX || (q.arg[4] && q.value[3] == UINT32_MAX) ||
+            q.value[4] > 1 || q.glyphs > MAX_GLYPHS || q.glyphs != q.value[1] ||
+            q.stride != sizeof(GlyphPos)) return UNSUPPORTED;
+    } else if (q.operation == STRETCH_BLT || q.operation == STRETCH_ROP) {
+        if (!d->scale || !q.arg[0]) return UNSUPPORTED;
+    } else if (!d->effects || !q.arg[0] ||
+               (q.operation != LINE_TO && q.operation != GRADIENT &&
+                q.operation != COLOR_KEY && q.operation != ALPHA_BLEND))
+        return UNSUPPORTED;
+    Rect clip[MAX_CLIPS], opaque = {0};
+    unsigned count = 1;
+    if (!q.clip_type) clip[0] = (Rect){0, 0, (int)w, (int)h};
+    else if (q.clip_type == 1) clip[0] = visible(q.bounds, q.dst_origin, w, h);
+    else {
+        if (!q.count) return OK;
+        if (q.count > MAX_CLIPS) return UNSUPPORTED;
+        unsigned bytes = q.count * sizeof(Rect);
+        if (!packet_part(&q, q.offset, bytes) || !fetch(d, address + q.offset, clip, bytes)) return INVALID;
+        count = q.count;
+        if (!regions(clip, &count, q.dst_origin, (Rect){0, 0, (int)w, (int)h}, w, h)) return UNSUPPORTED;
+        if (!count) return OK;
+    }
+    if (q.operation == STRETCH_BLT || q.operation == STRETCH_ROP)
+        return stretch(d, &q, w, h, clip, count);
+    if (q.operation == LINE_TO) return solid_line(d, &q, w, clip, count);
+    if (q.operation == GRADIENT) return gradient(d, &q, w, h, clip, count);
+    if (q.operation != 1) return composite(d, &q, w, h, clip, count);
+    if (q.arg[4]) {
+        if (!fetch(d, q.arg[4], &opaque, sizeof(opaque))) return INVALID;
+        opaque = visible(opaque, q.dst_origin, w, h);
+    }
+    GlyphPos pos[MAX_GLYPHS];
+    Glyph glyphs[MAX_GLYPHS];
+    unsigned bytes = q.glyphs * sizeof(GlyphPos), used = 0;
+    if (bytes) {
+        if (!q.value[4] && !packet_part(&q, q.extra, bytes)) return INVALID;
+        if (!fetch(d, q.value[4] ? q.arg[10] : address + q.extra, pos, bytes)) return INVALID;
+        for (unsigned i = 0; i < q.glyphs; ++i)
+            if (!stage_glyph(d, &glyphs[i], pos[i], q.dst_origin, &used)) return UNSUPPORTED;
+    }
+
+    for (unsigned i = 0; i < count; ++i) {
+        Rect box;
+        if (intersect(clip[i], opaque, &box)) {
+            for (int y = box.top; y < box.bottom; ++y) {
+                uint32_t *row = d->pixels + y*w;
+                for (int x = box.left; x < box.right; ++x) row[x] = q.value[3];
+            }
+            touched(d, box.top * w * 4, box.bottom * w * 4);
+        }
+        for (unsigned j = 0; j < q.glyphs; ++j) {
+            const Glyph *g = &glyphs[j];
+            Rect r = {clamp_axis(g->x, w), clamp_axis(g->y, h),
+                      clamp_axis(g->x + g->width, w), clamp_axis(g->y + g->height, h)};
+            if (!intersect(clip[i], r, &box)) continue;
+            unsigned stride = (g->width + 7) / 8;
+            for (int y = box.top; y < box.bottom; ++y) {
+                const uint8_t *bits = (const uint8_t *)d->scratch + g->offset + (y - g->y)*stride;
+                uint32_t *row = d->pixels + y*w;
+                for (int x = box.left; x < box.right; ++x) {
+                    unsigned bit = (unsigned)(x - g->x);
+                    if (bits[bit >> 3] & (128u >> (bit & 7))) row[x] = q.value[2];
+                }
+            }
+            touched(d, box.top * w * 4, box.bottom * w * 4);
+        }
+    }
+    return OK;
+}
+
+#include "nd2_cursor.h"
+
+bool nd2_request(ND2 *d, void *packet, unsigned bytes)
+{
+    return packet && fetch(d, d->state.address, packet, bytes);
+}
+
+static bool plane_bounds(const ND2Plane *p, const ND2Rect *r, unsigned w, unsigned h)
+{
+    const unsigned step = r->bits / 8;
+    if (!p->width || !p->height || p->width > 1024 || p->height > 768 ||
+        p->pitch < p->width * step || p->pitch > 4096 || ((p->pitch | p->base) & 3) ||
+        p->x >= p->width || p->y >= p->height || r->width > p->width - p->x ||
+        r->height > p->height - p->y) return false;
+    if (!p->base) return p->width == w && p->height == h && p->pitch == w * step;
+    return p->base >= ND2_DD_FIRST && p->base <= ND2_DD_END - p->pitch * p->height;
+}
+
+// DirectDraw's display and off-screen surfaces share one local heap.
+// Validate the whole request before writing. Distinct allocations must
+// not alias, but a scroll within a single surface is well-defined.
+static unsigned dd_rectangle(ND2 *d)
+{
+    unsigned w, h;
+    if (!d->accelerate || !nd2_geometry(d, &w, &h)) return UNSUPPORTED;
+    bool packed = d->state.active == ND2_RGB565;
+    if (!nd2_paged(d->state.active) && (w != 1024 || h != 768)) return UNSUPPORTED;
+    ND2Rect q;
+    if (!nd2_request(d, &q, sizeof q) || q.version != ND2_RECT_VERSION || q.size != sizeof q ||
+        q.bits != (packed ? 16u : 32u) || !q.width || !q.height ||
+        !plane_bounds(&q.target, &q, w, h)) return INVALID;
+    ND2Plane dst = q.target, src = q.source;
+    unsigned step = q.bits / 8, span = q.width * step;
+    unsigned top = dst.base + dst.y * dst.pitch + dst.x * step;
+    unsigned end = top + (q.height - 1) * dst.pitch + span;
+    uint8_t *ram = (uint8_t *)d->pixels;
+    if (q.operation == ND2_RECT_COPY) {
+        if (!plane_bounds(&src, &q, w, h)) return INVALID;
+        if (src.base == dst.base) {
+            if (src.pitch != dst.pitch || src.width != dst.width || src.height != dst.height)
+                return INVALID;
+        } else if (src.base < dst.base + dst.pitch * dst.height &&
+                   dst.base < src.base + src.pitch * src.height) return INVALID;
+        bool reverse = dst.base == src.base && dst.y > src.y;
+        unsigned from = src.base + src.y * src.pitch + src.x * step;
+        for (unsigned i = 0; i < q.height; ++i) {
+            unsigned y = reverse ? q.height - i - 1 : i;
+            memmove(ram + top + y * dst.pitch, ram + from + y * src.pitch, span);
+        }
+    } else if (q.operation == ND2_RECT_FILL) {
+        for (unsigned y = 0; y < q.height; ++y) {
+            uint8_t *row = ram + top + y * dst.pitch;
+            if (packed) {
+                for (unsigned x = 0; x < q.width; ++x) memcpy(row + 2*x, &q.color, 2);
+            } else {
+                for (unsigned x = 0; x < q.width; ++x) memcpy(row + 4*x, &q.color, 4);
+            }
+        }
+    } else return UNSUPPORTED;
+    if (d->display_event && q.operation == ND2_RECT_COPY && top == d->scan_base &&
+        q.width == w && q.height == h && span == dst.pitch && src.base != dst.base &&
+        !src.x && !src.y && src.pitch == span)
+        d->display_event(d, ND2_DISPLAY_COPY, src.base);
+    // An off-screen DirectDraw allocation may also contain texels.
+    d->texture_epoch = 0;
+    if (end > d->scan_base && top < d->scan_base + w*h*step) touched(d, top, end);
+    else if (end > d->written) d->written = end;
+    return OK;
+}
+
+static unsigned command(ND2 *d, unsigned op)
+{
+    if (op == ND2_RECT || op == SELECT || op == POINTER || op == BLIT || op == GDI) nd2_sync(d);
+    if (op == ND2_RECT) return dd_rectangle(d);
+    if (nd2_paged(d->state.active) && (op == POINTER ||
+        ((op == BLIT || op == GDI) && (d->state.active == ND2_RGB565 || d->scan_base))))
+        return UNSUPPORTED;
+    if (op == BLIT) return blit(d);
+    if (op == GDI) return gdi(d);
+    if (op == POINTER) return pointer_command(d);
+    unsigned size;
+    switch (op) {
+    case TEST: size = 20; break;
+    case INFO: size = 16; break;
+    case MODE: size = 52; break;
+    case SELECT: size = 12; break;
+    default: return d->extension ? d->extension(d, op) : UNSUPPORTED;
+    }
+    uint32_t data[13];
+    Span packet;
+    if (!map(d, &packet, d->state.address, size, op != SELECT)) return INVALID;
+    receive(packet, data);
+    if (data[0] != COMMAND_VERSION || data[1] != size) return INVALID;
+    if (op == TEST) {
+        Span other;
+        uint32_t pair[2];
+        if (!map(d, &other, data[4], sizeof(pair), true)) return INVALID;
+        receive(other, pair);
+        // The driver's standard transport self-test.
+        data[3] = data[2] ^ 0xa5a55a5au;
+        pair[1] = pair[0] ^ 0xa5a55a5au;
+        reply(packet, data);
+        reply(other, pair);
+        return OK;
+    }
+    if (op == INFO) {
+        data[2] = MODE_COUNT;
+        data[3] = d->state.mode;
+    } else {
+        unsigned i = data[2];
+        if (i >= MODE_COUNT || modes[i].width * modes[i].height > ND2_SIZE / 4) return INVALID;
+        if (op == SELECT) {
+            select_mode(d, i, 1);
+            return OK;
+        }
+        const uint32_t format[] = {modes[i].width, modes[i].height, 32, modes[i].width * 4,
+                                   0xff0000, 0xff00, 0xff, 8, 8, 8};
+        memcpy(data + 3, format, sizeof(format));
+    }
+    reply(packet, data);
+    return OK;
+}
+
+static uint32_t reg_read(const ND2 *d, unsigned offset)
+{
+    const ND2State *s = &d->state;
+    switch (offset) {
+    case 0x00: return 0x3244504e;
+    case 0x04: return 0x10003;
+    case 0x08: return s->active ? modes[s->mode].width : s->width;
+    case 0x0c: return s->active ? modes[s->mode].height : s->height;
+    case 0x10: return !s->active ? s->depth : s->active == ND2_RGB565 ? 16 : 32;
+    case 0x14: return !s->active ? s->stride : modes[s->mode].width * (s->active == ND2_RGB565 ? 2 : 4);
+    case ND2_SCAN: return d->scan_base;
+    case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
+    case ND2_HAS_XRGB: return d->output ? ND2_XRGB : 0;
+    case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
+    case 0x28:
+        if (s->active == ND2_RGB565) return PRESENT | ENABLED | MODES;
+        return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
+                      (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) | (d->scale ? STRETCH : 0) |
+                      (d->effects ? EFFECTS | LINES : 0) | (d->pointer && s->active != ND2_XRGB ? HOST_POINTER | HOST_ALPHA : 0);
+    case 0x2c: return ND2_BASE;
+    case 0x30: return ND2_SIZE;
+    case 0x34: return s->address;
+    case 0x3c: return s->status;
+    case 0x40: return 1;
+    default: return 0;
+    }
+}
+
+static void reg_write(ND2 *d, unsigned offset, uint32_t value)
+{
+    ND2State *s = &d->state;
+    if (offset >= 0x08 && offset <= 0x18) nd2_sync(d);
+    switch (offset) {
+    case 0x08: s->width = value; break;
+    case 0x0c: s->height = value; break;
+    case 0x10: s->depth = value; break;
+    case 0x14: s->stride = value; break;
+    case 0x18:
+        if (value == 2) {
+            if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
+            s->active = 0;
+            d->scan_base = 0;
+            d->composited = false;
+            d->resized = d->dirty = true;
+        } else if ((value == 1 && s->depth == 32) ||
+                   (value == ND2_XRGB && d->output && s->depth == 32) ||
+                   (value == ND2_RGB565 && d->output && s->depth == 16)) {
+            for (unsigned i = 0; i < MODE_COUNT; ++i) {
+                if (modes[i].width == s->width && modes[i].height == s->height &&
+                    modes[i].width * (s->depth / 8) == s->stride &&
+                    (!nd2_paged(value) || i <= 2)) {
+                    select_mode(d, i, value);
+                    break;
+                }
+            }
+        }
+        break;
+    case ND2_SCAN:
+        if (value != d->scan_base && nd2_scan_valid(s, value)) {
+            ND2Fence *f = d->fence;
+            bool defer = f && f->image && !f->flipped && f->base == value;
+            if (defer) f->flipped = true;
+            else nd2_sync(d);
+            d->scan_base = value;
+            if (!defer && d->display_event) d->display_event(d, ND2_DISPLAY_FLIP, value);
+            d->composited = false;
+            d->dirty = true;
+            if (!defer) nd2_present_flip(d);
+        }
+        break;
+    case 0x34: s->address = value; s->status = 0; break;
+    case 0x38: s->status = command(d, value); break;
+    }
+}
+
+uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
+{
+    if (!d->pixels || (n != 1 && n != 2 && n != 4)) return UINT32_MAX;
+    uint32_t off = addr - ND2_BASE, value = 0;
+    if (off <= ND2_SIZE - n) {
+        nd2_sync(d);
+        memcpy(&value, (uint8_t *)d->pixels + off, n);
+        return value;
+    }
+    off = addr - ND2_CONTROL;
+    if (off > ND2_PAGE - n) return UINT32_MAX;
+    if (off == ND2_GPU_STATE && n == 4 && d->fence) {
+        const ND2Fence *f = d->fence;
+        // In deterministic runs the host GPU's scheduling must not
+        // decide which path the guest takes. Keep submission async,
+        // then fence on a status read, just as for a VRAM read.
+        if (!d->sync_status && f->busy && f->busy()) {
+            if (f->flipped) return ND2_GPU_FLIP;
+            return f->image ? ND2_GPU_IMAGE | f->base : ND2_GPU_DRAW;
+        }
+        // A completed or failed pass must still commit (or replay)
+        // its copies and notify scanout before we report idle.
+        nd2_sync(d);
+        return 0;
+    }
+    if (n == 4 && !(off & 3)) return reg_read(d, off);
+    for (unsigned i = 0; i < n; ++i) {
+        uint32_t reg = reg_read(d, (off + i) & ~3u);
+        value |= (uint32_t)(uint8_t)(reg >> (8 * ((off + i) & 3))) << (8 * i);
+    }
+    return value;
+}
+
+void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
+{
+    if (!d->pixels || (n != 1 && n != 2 && n != 4)) return;
+    uint32_t off = addr - ND2_BASE;
+    if (off <= ND2_SIZE - n) {
+        nd2_sync(d);
+        memcpy((uint8_t *)d->pixels + off, &value, n);
+        touched(d, off, off + n);
+        return;
+    }
+    off = addr - ND2_CONTROL;
+    if (off > ND2_PAGE - n) return;
+    if (n == 4 && !(off & 3)) {
+        reg_write(d, off, value);
+        return;
+    }
+    for (unsigned i = 0; i < n; ++i) {
+        unsigned index = (off + i) & ~3u;
+        // A byte lane cannot launch a command or switch scanout.
+        if (index == 0x18 || index == 0x38 || index == ND2_SCAN) continue;
+        unsigned shift = 8 * ((off + i) & 3);
+        uint32_t next = (uint32_t)(uint8_t)(value >> (8 * i));
+        reg_write(d, index, (reg_read(d, index) & ~(255u << shift)) | (next << shift));
+    }
+}

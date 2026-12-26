@@ -1,0 +1,105 @@
+/* Synchronous NT5 display-driver transport for transformed draws.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+static BOOL packet8(volatile ULONG *port, DWORD op, const void *p)
+{
+    if (!port) return FALSE;
+    __asm__ volatile("" ::: "memory");
+    port[13] = (ULONG)p;
+    port[14] = op;
+    ULONG status = port[15];
+    __asm__ volatile("" ::: "memory");
+    if (status != 1) xpdm_report(186, status);
+    return status == 1;
+}
+
+static BOOL send8(Frame *f, unsigned op)
+{
+    RS8Packet *q = &f->packet;
+    q->op = op;
+#ifdef RS_XPDM_GPU
+    // The runtime may leave ZENABLE set when detaching the Z surface.
+    DWORD z = q->style.z;
+    if (!f->target.depth) q->style.z = 0;
+    BOOL ok = packet8(primary->registers, RS8_COMMAND, q);
+    q->style.z = z;
+    return ok;
+#else
+    return packet8(primary->registers, RS8_COMMAND, q);
+#endif
+}
+
+#ifdef RS_XPDM_GPU
+static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
+{
+    (void)f;
+    return packet8(primary->registers, op, t);
+}
+#endif
+
+static BOOL open8(Frame *f, Display *p)
+{
+    RS8Packet *q = &f->packet;
+    q->version = RS8_VERSION;
+#ifdef RS_XPDM_GPU
+    if (!f->target.rgb565) q->version = RS8_VERSION_XRGB;
+#endif
+    q->size = sizeof(*q);
+    q->cards = p->cards;
+    q->right = q->width = f->target.draw.width;
+    q->bottom = q->height = f->target.draw.height;
+    RS8Style *s = &q->style;
+    s->z = s->write_z = !!f->target.depth;
+    s->compare_z = 4;
+    s->shade = 2;
+    s->cull = 3;
+    s->source = 2;
+    s->destination = 1;
+    s->compare = 8;
+    s->factor = 0xffffffffu;
+    RS8Stage *st = &s->stage;
+    st->color = 4;
+    st->alpha = 2;
+    st->color1 = st->alpha1 = 2;
+    st->color2 = st->alpha2 = 1;
+    st->u = st->v = st->mag = st->min = st->mip = 1;
+#ifdef RS_XPDM_TL
+    vertex_init8(f);
+#endif
+#ifdef RS_XPDM_GPU
+    attach_initial8(f);
+#endif
+    RS3DMode mode = {q->width, q->height};
+    if (!request(p->port, TEST_BEGIN8, &mode, sizeof(mode), NULL, 0)) return FALSE;
+#ifdef RS_XPDM_GPU
+    return send8(f, RS8_SKIN_PROBE);
+#elif defined(RS_XPDM_PS)
+    return send8(f, RS8_PS_PROBE);
+#elif defined(RS_XPDM_VS)
+    return send8(f, RS8_VS_PROBE);
+#elif defined(RS_XPDM_DDI8)
+    return send8(f, RS8_STREAM_PROBE);
+#elif defined(RS_XPDM_TL)
+    return send8(f, RS8_COLOR_PROBE);
+#else
+    return send8(f, RS8_PROBE);
+#endif
+}
+
+static BOOL present8(Frame *f)
+{
+    const Render *r = &f->target;
+    CopyRequest q = {XPDM_VERSION, sizeof(q), r->rgb565 ? XPDM_565 : XPDM_COPY, primary->cards,
+                     r->base, r->pitch, r->draw.width, r->draw.height};
+#ifdef RS_XPDM_GPU
+    if (!r->rgb565) q.code = XPDM_XRGB;
+#endif
+    if (!send8(f, RS8_END) || !packet8(primary->registers, q.code, &q)) return FALSE;
+    if (r->depth) {
+        q.code = XPDM_Z;
+        q.base = r->depth;
+        q.pitch = r->zPitch;
+        if (!packet8(primary->registers, q.code, &q)) return FALSE;
+    }
+    f->dirty = FALSE;
+    return TRUE;
+}

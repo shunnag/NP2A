@@ -206,6 +206,9 @@ struct tlb_entry {
 /*	pde & pte & CPU_PTE_USER_MODE	(1 << 2)	*/
 #define	TLB_ENTRY_TAG_DIRTY		CPU_PTE_DIRTY		/* (1 << 6) */
 #define	TLB_ENTRY_TAG_GLOBAL		CPU_PTE_GLOBAL_PAGE	/* (1 << 8) */
+#if defined(NP2A_RS)
+#define TLB_RS_LARGE 0x80u
+#endif
 #define	TLB_ENTRY_TAG_MAX_SHIFT		12
 	UINT32	paddr;	/* physical address */
 #if IA32_MEMORY_FAST_PATH
@@ -259,14 +262,48 @@ do { \
 #endif
 
 #define	NTLB		2	/* 0: DTLB, 1: ITLB */
+#if defined(NP2A_RS)
+#include <rs_page.h>
+#define NENTRY RS_TLB_COUNT
+#else
 #define	NENTRY		(1 << 6)
+#endif
 #define	TLB_ENTRY_SHIFT	12
 #define	TLB_ENTRY_MASK	(NENTRY - 1)
 
 typedef struct {
 	struct tlb_entry entry[NENTRY];
 } tlb_t;
+#if defined(NP2A_RS)
+#include <rs_mp.h>
+#include <rs_display.h>
+#include <rs_voodoo2.h>
+static tlb_t rs_tlb[RS_CPUS][NTLB];
+#define tlb rs_tlb[rs_mp_id]
+static RSUserPage rs_user_pages[RS_CPUS][RS_USER_PAGES];
+
+static inline void rs_drop_user(unsigned cpu, UINT32 tag)
+{
+	if (tag & rs_user_bits())
+		rs_user_pages[cpu][tag >> TLB_ENTRY_SHIFT] = (RSUserPage){0};
+}
+
+static void rs_drop_all_user(unsigned cpu)
+{
+	unsigned i;
+	for (i = 0; i < NENTRY; ++i)
+		rs_drop_user(cpu, rs_tlb[cpu][0].entry[i].tag);
+}
+
+static inline void rs_invalidate_entry(struct tlb_entry *ep, int n)
+{
+	if (!n) rs_drop_user(rs_mp_id, ep->tag);
+	TLB_SET_INVALID(ep);
+}
+#else
+#define rs_invalidate_entry(ep, n) TLB_SET_INVALID(ep)
 static tlb_t tlb[NTLB];
+#endif
 
 #if IA32_MEMORY_FAST_PATH
 #if defined(__GNUC__)
@@ -489,6 +526,211 @@ codefetch_cache_update(UINT32 laddr, int ucrw, struct tlb_entry *ep)
 }
 #endif
 
+
+#if defined(NP2A_RS)
+/* All linked views are owned and invalidated here. Changes to this
+ * layout or the access policy also require an emitter audit. */
+const void * MEMCALL cpu_rs_data_tlb(void)
+{
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
+	_Static_assert(CPU_PAGE_SIZE == 4096 && NENTRY == RS_TLB_COUNT && TLB_ENTRY_SHIFT == 12 &&
+	    TLB_ENTRY_MASK == RS_TLB_MASK && TLB_TAG_SHIFT == 12 &&
+	    TLB_ENTRY_TAG_VALID == 1 && TLBF_USER_READ == 2 && TLBF_USER_WRITE == 16 &&
+	    TLBF_SUPER_READ == 1 && TLBF_SUPER_WRITE == 4 && TLBF_SUPER_WRITE_WP == 8 &&
+	    TLBF_DIRECT_READ == 256 && TLBF_DIRECT_WRITE == 512, "check RS page masks");
+	_Static_assert(!(RS_TLB_DIRECT_MASK & (TLB_ENTRY_TAG_VALID | CPU_PTE_WRITABLE |
+	    CPU_PTE_USER_MODE | TLB_ENTRY_TAG_DIRTY | TLB_ENTRY_TAG_GLOBAL |
+	    TLB_RS_LARGE | TLB_TAG_MASK)), "RS direct permission bits overlap TLB state");
+	_Static_assert(sizeof(struct tlb_entry) == 24 &&
+	    __builtin_offsetof(struct tlb_entry, tag) == 0 &&
+	    __builtin_offsetof(struct tlb_entry, paddr) == 4 &&
+	    __builtin_offsetof(struct tlb_entry, host_page) == 8 &&
+	    __builtin_offsetof(struct tlb_entry, fast_flags) == 16, "check RS data TLB layout");
+	if (tlb_data_read_fast_flags[0] == TLBF_SUPER_READ &&
+	    tlb_data_write_fast_flags[0] == (CPU_STAT_WP ? TLBF_SUPER_WRITE_WP : TLBF_SUPER_WRITE) &&
+	    tlb_data_read_fast_flags[1] == TLBF_USER_READ &&
+	    tlb_data_write_fast_flags[1] == TLBF_USER_WRITE)
+		return tlb[0].entry;
+#endif
+	return NULL;
+}
+
+/* No extra translations. A slot exists only while the corresponding
+ * entry in this processor's data TLB authorizes the direct access. */
+const void * MEMCALL cpu_rs_user_map(void)
+{
+	return cpu_rs_data_tlb() ? rs_user_pages[rs_mp_id] : NULL;
+}
+
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
+/* Read only an ordinary, already accessed 4 KiB mapping. A walk which
+ * would update A/D, consult MMIO or require a permission decision stays
+ * with the ordinary engine. This helper never populates the TLB. */
+static int
+rs_pixel_pte(UINT32 linear, UINT32 *pde, UINT32 *pte)
+{
+	const UINT8 *page = memp_get_direct_host_page(CPU_STAT_PDE_BASE);
+	if (!page) return 0;
+	*pde = LOADINTELDWORD(page + ((linear >> 20) & 0xffc));
+	if ((*pde & (CPU_PDE_PRESENT | CPU_PDE_ACCESS | CPU_PDE_PAGE_SIZE)) !=
+	    (CPU_PDE_PRESENT | CPU_PDE_ACCESS)) return 0;
+	page = memp_get_direct_host_page(*pde & CPU_PDE_BASEADDR_MASK);
+	if (!page) return 0;
+	*pte = LOADINTELDWORD(page + ((linear >> 10) & 0xffc));
+	return (*pte & (CPU_PTE_PRESENT | CPU_PTE_ACCESS)) ==
+	       (CPU_PTE_PRESENT | CPU_PTE_ACCESS);
+}
+
+/* The two pages can occupy the same DTLB slot. Each ordinary iteration
+ * would evict the destination and then recreate the very same entry.
+ * Verify both walks and the exact final entry, including permissions
+ * and global flags, before omitting that cycle. Only VRAM is written. */
+static const UINT8 *
+rs_pixel_conflict(UINT32 from, UINT32 to, const struct tlb_entry *w)
+{
+	UINT32 pde, pte, bit;
+	struct tlb_entry final;
+	if (((from ^ to) & (TLB_ENTRY_MASK << TLB_ENTRY_SHIFT)) ||
+	    CPU_STAT_CPL || CPU_STAT_USER_MODE || !CPU_STAT_PAGING || CPU_STAT_VM86 ||
+	    (CPU_CR4 & CPU_CR4_PAE) || (CPU_STAT_PDE_BASE & CPU_PAGE_MASK) ||
+	    !rs_pixel_pte(to, &pde, &pte) || !(pte & CPU_PTE_DIRTY) ||
+	    !(pde & pte & CPU_PTE_WRITABLE) ||
+	    (pte & CPU_PTE_BASEADDR_MASK) != w->paddr || w->host_page ||
+	    memp_get_direct_host_page(w->paddr)) return NULL;
+	bit = pde & pte & (CPU_PTE_WRITABLE | CPU_PTE_USER_MODE);
+	TLB_SET_VALID(&final);
+	TLB_SET_TAG_ADDR(&final, to);
+	TLB_SET_TAG_FLAGS(&final, pte, bit);
+	if (final.tag != w->tag || tlb_make_fast_flags(pte, bit, 0, 0) != w->fast_flags ||
+	    !rs_pixel_pte(from, &pde, &pte)) return NULL;
+	return memp_get_direct_host_page(pte & CPU_PTE_BASEADDR_MASK);
+}
+#endif
+
+/* Neither translation may need a fault or A/D update. In
+ * particular, never write to a new page before the bus
+ * has set its dirty bit. Each range stays within a single 4 KiB page. */
+int MEMCALL cpu_rs_pixels(UINT32 from, UINT32 to, UINT bytes, UINT32 *last)
+{
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
+	extern int MEMCALL memp_rs_pixels(UINT32, const UINT8 *, UINT);
+	const struct tlb_entry *r, *w;
+	const UINT8 *src;
+	if (!bytes || bytes > CPU_PAGE_SIZE || ((from | to | bytes) & 3) ||
+	    TLB_PAGE_OFFSET(from) > CPU_PAGE_SIZE - bytes ||
+	    TLB_PAGE_OFFSET(to) > CPU_PAGE_SIZE - bytes ||
+	    CPU_ADRSMASK != 0xffffffffu || !cpu_rs_data_tlb()) return 0;
+	r = tlb_lookup_data_read_fast(from, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+	w = tlb_lookup_data_write_fast(to, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
+	if (!w || (w->fast_flags & TLBF_DIRECT_WRITE)) return 0;
+	if (!r) {
+		src = rs_pixel_conflict(from, to, w);
+		if (!src) return 0;
+	} else {
+		if (!(r->fast_flags & TLBF_DIRECT_READ)) return 0;
+		src = r->host_page;
+	}
+	src += TLB_PAGE_OFFSET(from);
+	if (!memp_rs_pixels(w->paddr + TLB_PAGE_OFFSET(to), src, bytes)) return 0;
+	*last = LOADINTELDWORD(src + bytes - 4);
+	return 1;
+#else
+	return 0;
+#endif
+}
+
+/* A REP MOVSD run may borrow two warm pages on the bus owner. Keep
+ * display memory out of direct RAM flags and out of speculative workers.
+ * Do not walk for missing permissions, accessed bits or a first write. */
+int MEMCALL cpu_rs_display_movsd(UINT32 dst, UINT32 src, UINT bytes)
+{
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
+	const struct tlb_entry *r, *w;
+	const UINT8 *source;
+	if (bytes < 16 || bytes > CPU_PAGE_SIZE || ((src | dst | bytes) & 3) ||
+	    TLB_PAGE_OFFSET(dst) > CPU_PAGE_SIZE - bytes ||
+	    TLB_PAGE_OFFSET(src) > CPU_PAGE_SIZE - bytes ||
+	    !CPU_STAT_PAGING ||
+	    CPU_ADRSMASK != 0xffffffffu || !cpu_rs_data_tlb()) return 0;
+	w = tlb_lookup_data_write_fast(dst, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
+	r = tlb_lookup_data_read_fast(src, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+	if (!w || !r) return 0;
+	if (rs_v2_mmio(w->paddr)) {
+		if (w->host_page || !(r->fast_flags & TLBF_DIRECT_READ) || !r->host_page) return 0;
+		return rs_v2_movsd(w->paddr + TLB_PAGE_OFFSET(dst),
+		                   r->host_page + TLB_PAGE_OFFSET(src), bytes);
+	}
+	if (!rs_nd2.pixels || !rs_nd2.movsd) return 0;
+	if (r->fast_flags & TLBF_DIRECT_READ) {
+		if (!r->host_page || (w->fast_flags & TLBF_DIRECT_WRITE)) return 0;
+		source = r->host_page;
+	} else {
+		if (r->host_page || r->paddr - ND2_BASE > ND2_SIZE - CPU_PAGE_SIZE) return 0;
+		source = (const UINT8 *)rs_nd2.pixels + (r->paddr - ND2_BASE);
+		if (w->fast_flags & TLBF_DIRECT_WRITE) {
+			if (!w->host_page || w->paddr < CPU_PAGE_SIZE) return 0;
+			memcpy(w->host_page + TLB_PAGE_OFFSET(dst), source + TLB_PAGE_OFFSET(src), bytes);
+			return 1;
+		}
+	}
+	if (w->host_page || w->paddr - ND2_BASE > ND2_SIZE - CPU_PAGE_SIZE) return 0;
+	return nd2_copy_forward(&rs_nd2, w->paddr + TLB_PAGE_OFFSET(dst),
+	                     source + TLB_PAGE_OFFSET(src), bytes);
+#else
+	return 0;
+#endif
+}
+
+UINT8 * MEMCALL
+cpu_rs_mp_page(unsigned id, UINT32 addr, int access, int wp)
+{
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
+	const int code = (access & CPU_PAGE_CODE) != 0;
+	const int user = (access & CPU_PAGE_USER_MODE) != 0;
+	const int write = (access & CPU_PAGE_WRITE) != 0;
+	const int index = (addr >> TLB_ENTRY_SHIFT) & TLB_ENTRY_MASK;
+	const struct tlb_entry *ep;
+	UINT32 flags;
+	if (id >= rs_mp_count) return NULL;
+	ep = &rs_tlb[id][code].entry[index];
+	if (!TLB_IS_VALID(ep) || TLB_GET_TAG_ADDR(ep) != TLB_PAGE_BASE(addr) ||
+	    !ep->host_page || ep->paddr < CPU_PAGE_SIZE) return NULL;
+	if (code)
+		flags = TLBF_DIRECT_READ | (user ? TLBF_CODE_USER : TLBF_CODE_SUPER);
+	else if (write)
+		flags = TLBF_DIRECT_WRITE | (user ? TLBF_USER_WRITE :
+		    wp ? TLBF_SUPER_WRITE_WP : TLBF_SUPER_WRITE);
+	else
+		flags = TLBF_DIRECT_READ | (user ? TLBF_USER_READ : TLBF_SUPER_READ);
+	if ((ep->fast_flags & flags) == flags)
+		return ep->host_page + TLB_PAGE_OFFSET(addr);
+#endif
+	return NULL;
+}
+
+/* RS may borrow exactly one warm page, with the same access key as
+ * the real instruction. Never walk, set accessed/dirty bits, or hold
+ * pointers to banked memory in the TLB. */
+UINT8 * MEMCALL
+cpu_rs_page(UINT32 addr, int access)
+{
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
+	struct tlb_entry *ep = tlb_lookup_fast(addr, access | CPU_STAT_USER_MODE);
+	UINT32 off = TLB_PAGE_OFFSET(addr);
+	if (ep == NULL) return NULL;
+	if (ep->fast_flags & ((access & CPU_PAGE_WRITE) ? TLBF_DIRECT_WRITE : TLBF_DIRECT_READ))
+		return ep->host_page + off;
+#if defined(__aarch64__) && defined(__clang__) && !defined(NP2_MEMORY_ASM)
+	if (ep->paddr >= 0x100000 && ep->paddr < USE_HIMEM &&
+	    (CPU_ADRSMASK & 0x1fffff) == 0x1fffff) {
+		extern UINT8 * MEMCALL memp_live_operand(UINT32, UINT, int, int);
+		return memp_live_operand(ep->paddr + off, 1, (access & CPU_PAGE_WRITE) != 0, FALSE);
+	}
+#endif
+#endif
+	return NULL;
+}
+#endif
 
 /* Probe without walking: an A/D update, a fault or a page crossing
  * must occur in the scalar loop at the exact element that caused it. */
@@ -1534,6 +1776,24 @@ paging_walk(UINT32 laddr, int ucrw, struct tlb_entry **cached_ep)
 		err = 0;
 		goto pf_exception;
 	}
+#if defined(NP2A_RS)
+	/* PSE-36 and PAT are absent. Check reserved bits before A/D. */
+	if ((CPU_CR4 & CPU_CR4_PSE) && (pde & CPU_PDE_PAGE_SIZE) &&
+	    (rs_mp_features() & CPU_FEATURE_PSE)) {
+		if (pde & 0x003ff000u) {
+			err = 9; /* present, reserved bit */
+			goto pf_exception;
+		}
+		if (!(pde & CPU_PDE_ACCESS)) {
+			pde |= CPU_PDE_ACCESS;
+			cpu_memorywrite_d_paging(pde_addr, pde);
+		}
+		pte = pde;
+		pte_addr = pde_addr;
+		paddr = (pde & CPU_PDE_4M_BASEADDR_MASK) | (laddr & 0x003fffffu);
+		goto check_leaf;
+	}
+#endif
 	if (!(pde & CPU_PDE_ACCESS)) {
 		pde |= CPU_PDE_ACCESS;
 		cpu_memorywrite_d_paging(pde_addr, pde);
@@ -1569,6 +1829,9 @@ paging_walk(UINT32 laddr, int ucrw, struct tlb_entry **cached_ep)
 		/* make physical address */
 		paddr = (pte & CPU_PTE_BASEADDR_MASK) + (laddr & CPU_PAGE_MASK);
 
+#if defined(NP2A_RS)
+check_leaf:
+#endif
 		bit = ucrw & (CPU_PAGE_WRITE | CPU_PAGE_USER_MODE);
 		bit |= (pde & pte & (CPU_PTE_WRITABLE | CPU_PTE_USER_MODE));
 		bit |= CPU_STAT_WP;
@@ -1592,7 +1855,16 @@ paging_walk(UINT32 laddr, int ucrw, struct tlb_entry **cached_ep)
 			cpu_memorywrite_d_paging(pte_addr, pte);
 		}
 
+#if defined(NP2A_RS)
+		/* Store a subpage base in the TLB, never in the guest PDE. */
+		pte = (paddr & CPU_PTE_BASEADDR_MASK) | (pte & CPU_PAGE_MASK);
+#endif
 		ep = tlb_update(laddr, pte, (bit & (CPU_PTE_WRITABLE | CPU_PTE_USER_MODE)) + ((ucrw & CPU_PAGE_CODE) ? 1 : 0));
+#if defined(NP2A_RS)
+		if ((pde & CPU_PDE_PAGE_SIZE) && (CPU_CR4 & CPU_CR4_PSE) &&
+		    (rs_mp_features() & CPU_FEATURE_PSE))
+			ep->tag |= TLB_RS_LARGE;
+#endif
 		if (cached_ep != NULL) {
 			*cached_ep = ep;
 		}
@@ -1611,12 +1883,33 @@ pf_exception:
 /* 
  * TLB
  */
+#if defined(NP2A_RS)
+void rs_mp_tlb_select(void)
+{
+	tlb_update_access_flags();
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
+	codefetch_cache_invalidate();
+#endif
+}
+
+void rs_mp_tlb_clear(void)
+{
+	unsigned i;
+	for (i = 0; i < RS_CPUS; ++i) rs_drop_all_user(i);
+	memset(rs_tlb, 0, sizeof(rs_tlb));
+	rs_mp_tlb_select();
+}
+#endif
+
 void
 tlb_init(void)
 {
 	extern int np2a_test_active;
 	extern void np2a_test_reset(void);
 	if (np2a_test_active) np2a_test_reset();
+#if defined(NP2A_RS)
+	rs_drop_all_user(rs_mp_id);
+#endif
 	memset(tlb, 0, sizeof(tlb));
 	tlb_update_access_flags();
 #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
@@ -1634,6 +1927,10 @@ tlb_flush()
 	int i;
 	int n;
 
+#if defined(NP2A_RS)
+	UINT32 retain = (CPU_CR4 & CPU_CR4_PGE) && (rs_mp_features() & CPU_FEATURE_PGE)
+	    ? TLB_ENTRY_TAG_GLOBAL : 0;
+#endif
 	/* Keep the precomputed CR0.WP-dependent write flag synchronized. */
 	tlb_update_access_flags();
 
@@ -1641,11 +1938,22 @@ tlb_flush()
 	codefetch_cache_invalidate();
 #endif
 
+#if defined(NP2A_RS)
+	if (!retain) {
+		rs_drop_all_user(rs_mp_id);
+		memset(tlb, 0, sizeof(tlb));
+		return;
+	}
+#endif
 	for (n = 0; n < NTLB; n++) {
 		for (i = 0; i < NENTRY ; i++) {
 			ep = &tlb[n].entry[i];
+#if defined(NP2A_RS)
+			if (TLB_IS_VALID(ep) && !(ep->tag & retain)) {
+#else
 			if (TLB_IS_VALID(ep) && !TLB_IS_GLOBAL(ep)) {
-				TLB_SET_INVALID(ep);
+#endif
+				rs_invalidate_entry(ep, n);
 			}
 		}
 	}
@@ -1667,6 +1975,25 @@ tlb_flush_page(UINT32 laddr)
 	int idx;
 	int n;
 
+#if defined(NP2A_RS)
+	/* The old mapping determines the invalidation span. Include
+	 * global translations, but leave other linear ranges alone. */
+	if ((CPU_CR4 & CPU_CR4_PSE) && (rs_mp_features() & CPU_FEATURE_PSE)) {
+		int i;
+#if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
+		codefetch_cache_invalidate();
+#endif
+		for (n = 0; n < NTLB; ++n) {
+			for (i = 0; i < NENTRY; ++i) {
+				ep = &tlb[n].entry[i];
+				if (TLB_IS_VALID(ep) && ((ep->tag ^ laddr) &
+				    ((ep->tag & TLB_RS_LARGE) ? 0xffc00000u : 0xfffff000u)) == 0)
+					rs_invalidate_entry(ep, n);
+			}
+		}
+		return;
+	}
+#endif
 #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM)
 	codefetch_cache_invalidate_page(laddr);
 #endif
@@ -1677,7 +2004,7 @@ tlb_flush_page(UINT32 laddr)
 		ep = &tlb[n].entry[idx];
 		if (TLB_IS_VALID(ep)) {
 			if ((laddr & TLB_TAG_MASK) == TLB_GET_TAG_ADDR(ep)) {
-				TLB_SET_INVALID(ep);
+				rs_invalidate_entry(ep, n);
 			}
 		}
 	}
@@ -1735,6 +2062,10 @@ tlb_update(UINT32 laddr, UINT entry, int bit)
 		codefetch_cache_invalidate_page(laddr);
 	}
 #endif
+
+#if defined(NP2A_RS)
+	if (!n) rs_drop_user(rs_mp_id, ep->tag);
+#endif
 	TLB_SET_VALID(ep);
 	TLB_SET_TAG_ADDR(ep, laddr);
 	TLB_SET_TAG_FLAGS(ep, entry, bit);
@@ -1742,6 +2073,11 @@ tlb_update(UINT32 laddr, UINT entry, int bit)
 #if IA32_MEMORY_FAST_PATH
 	ep->host_page = memp_get_direct_host_page(ep->paddr);
 	ep->fast_flags = tlb_make_fast_flags(entry, bit, n, ep->host_page != NULL);
+#if defined(NP2A_RS)
+	ep->tag |= rs_direct_permissions(ep->fast_flags);
+	if (!n && (ep->tag & rs_user_bits()))
+		rs_user_grant(rs_user_pages[rs_mp_id], ep->tag, ep->host_page);
+#endif
 #endif
 	return ep;
 }

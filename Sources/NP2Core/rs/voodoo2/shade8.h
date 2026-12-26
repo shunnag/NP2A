@@ -1,0 +1,208 @@
+// Software implementation of the private RS3D fixed-function stream.
+// Colours are normalized in RGBA order. Texture storage is little-endian.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+#include <math.h>
+#include "block8.h"
+
+typedef unsigned RS8Lanes __attribute__((ext_vector_type(4)));
+typedef float RS8Color __attribute__((ext_vector_type(4)));
+typedef float RS8UV __attribute__((ext_vector_type(2)));
+
+static inline RS8Color rs8_normalize(RS8Color v)
+{
+    return __builtin_elementwise_min(__builtin_elementwise_max(v, (RS8Color)0.0f), (RS8Color)1.0f);
+}
+
+static inline RS8Color rs8_rgba(uint32_t c)
+{
+    return __builtin_convertvector((RS8Lanes){
+        (c >> 16) & 255, (c >> 8) & 255, c & 255, c >> 24}, RS8Color) * (1.0f / 255);
+}
+
+static inline uint32_t rs8_pack(RS8Color c)
+{
+#pragma clang fp contract(off)
+    RS8Lanes v = __builtin_convertvector(rs8_normalize(c) * 255.f + 0.5f, RS8Lanes);
+    return v.w << 24 | v.x << 16 | v.y << 8 | v.z;
+}
+
+static inline int rs8_wrap(int i, int n, unsigned mode)
+{
+    if (mode == 3) return i < 0 ? 0 : i < n ? i : n - 1;
+    return i & (n - 1);
+}
+
+// Decode signed components *before* interpolation. The most negative
+// code and its neighbour both map to -1 in a signed normalized format.
+static inline RS8Color rs8_delta(unsigned v, unsigned format)
+{
+    // D3DFMT_Q8W8V8U8 stores U in the low byte, followed by V, W and Q.
+    // These are signed normal components. W is not a luminance factor.
+    if (format == RS8_Q8W8V8U8) {
+        RS8Color c = {(int8_t)v, (int8_t)(v >> 8), (int8_t)(v >> 16), (int8_t)(v >> 24)};
+        c *= 1.f / 127;
+        return __builtin_elementwise_max(c, (RS8Color)-1.f);
+    }
+    if (format == RS8_V16U16)
+        return (RS8Color){fmaxf(-1.f, (int16_t)v * (1.f / 32767)),
+                          fmaxf(-1.f, (int16_t)(v >> 16) * (1.f / 32767)), 0, 1};
+    bool small = format == RS8_L6V5U5;
+    unsigned bits = small ? 5 : 8, bias = 1u << (bits - 1), mask = bias * 2 - 1;
+    int du = (int)((v & mask) ^ bias) - (int)bias;
+    int dv = (int)(((v >> bits) & mask) ^ bias) - (int)bias;
+    float scale = small ? 1.f / 15 : 1.f / 127;
+    float l = small ? (v >> 10) * (1.f / 63) : ((v >> 16) & 255) * (1.f / 255);
+    return (RS8Color){fmaxf(-1.f, du * scale), fmaxf(-1.f, dv * scale), l, 1.f};
+}
+
+static inline RS8Color rs8_texel(const uint8_t *p, unsigned format)
+{
+    uint32_t c = 0;
+    if (format >= RS8_V8U8) {
+        memcpy(&c, p, rs8_pixel_bytes(format));
+        return rs8_delta(c, format);
+    }
+    if (format >= RS8_X8888) {
+        memcpy(&c, p, 4);
+        if (format == RS8_X8888) c |= 0xff000000;
+    } else {
+        uint16_t v;
+        memcpy(&v, p, 2);
+        if (format == RS8_X1555) v |= 0x8000;
+        c = v2_argb(format == RS8_565 ? V2_565 : format == RS8_4444 ? V2_4444 : V2_1555, v);
+    }
+    return rs8_rgba(c);
+}
+
+static inline RS8Color rs8_compressed(const uint8_t *p, unsigned format, unsigned pitch, unsigned x, unsigned y)
+{
+    unsigned kind = format - RS8_DXT1 + 1, words[4] = {0};
+    p += (y / 4) * pitch;
+    if (kind == 1) memcpy(words + 2, p + (x / 4) * 8, 8);
+    else memcpy(words, p + (x / 4) * 16, 16);
+    return rs8_rgba(rs8_decode_block(kind, words[0], words[1], words[2], words[3], (y & 3) * 4 + (x & 3)));
+}
+
+// Keep the four palette lookups off the ordinary RGB sampling path.
+static __attribute__((noinline)) RS8Color rs8_blocks(const uint8_t *p, unsigned f, unsigned stride,
+                                                    const RS8Stage *s, int w, int h, RS8UV pos, bool linear)
+{
+#pragma clang fp contract(off)
+    int x = (int)floorf(pos.x), y = (int)floorf(pos.y);
+    unsigned x0 = rs8_wrap(x, w, s->u), y0 = rs8_wrap(y, h, s->v);
+    RS8Color a = rs8_compressed(p, f, stride, x0, y0);
+    if (!linear) return a;
+    unsigned x1 = rs8_wrap(x + 1, w, s->u), y1 = rs8_wrap(y + 1, h, s->v);
+    float sx = pos.x - (float)x, sy = pos.y - (float)y;
+    a += (rs8_compressed(p, f, stride, x1, y0) - a) * sx;
+    RS8Color b = rs8_compressed(p, f, stride, x0, y1);
+    b += (rs8_compressed(p, f, stride, x1, y1) - b) * sx;
+    return a + (b - a) * sy;
+}
+
+static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const RS8Stage *stage,
+                                  RS8UV uv, unsigned level,
+                                  bool linear)
+{
+#pragma clang fp contract(off)
+    int w = (int)(m->width >> level), h = (int)(m->height >> level);
+    if (!w) w = 1;
+    if (!h) h = 1;
+    RS8UV pos = uv * (RS8UV){(float)w, (float)h} - (linear ? 0.5f : 0.f);
+    int x = (int)floorf(pos.x), y = (int)floorf(pos.y);
+    unsigned step = rs8_pixel_bytes(m->format), pitch = rs8_pitch_at(m, level);
+    const uint8_t *p = ram + rs8_offset_at(m, level);
+    if (rs8_block_bytes(m->format)) return rs8_blocks(p, m->format, pitch, stage, w, h, pos, linear);
+    unsigned x0 = rs8_wrap(x, w, stage->u) * step, y0 = rs8_wrap(y, h, stage->v) * pitch;
+    RS8Color top = rs8_texel(p + x0 + y0, m->format);
+    if (!linear) return top;
+    unsigned x1 = rs8_wrap(x + 1, w, stage->u) * step, y1 = rs8_wrap(y + 1, h, stage->v) * pitch;
+    float sx = pos.x - (float)x, sy = pos.y - (float)y;
+    top += (rs8_texel(p + x1 + y0, m->format) - top) * sx;
+    RS8Color bottom = rs8_texel(p + x0 + y1, m->format);
+    bottom += (rs8_texel(p + x1 + y1, m->format) - bottom) * sx;
+    return top + (bottom - top) * sy;
+}
+
+static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
+                                  RS8UV uv, float lod)
+{
+#pragma clang fp contract(off)
+    if (!m->levels) return (RS8Color)0.f;
+    // At 4096 repeats of a 2048-wide texture the float texel offset
+    // can no longer retain the linear filter's half-texel bias. Reduce
+    // only after interpolation, independently on each axis. This also
+    // keeps the integer conversion in range for far larger coordinates.
+    if (fabsf(uv.x) >= 4096.f) uv.x = s->u == 3 ? (uv.x > 0) : uv.x - floorf(uv.x);
+    if (fabsf(uv.y) >= 4096.f) uv.y = s->v == 3 ? (uv.y > 0) : uv.y - floorf(uv.y);
+    unsigned last = m->levels - 1;
+    bool linear = (lod > 0 ? s->min : s->mag) == 2;
+    if (!(lod > 0) || !last || s->mip <= 1) return rs8_sample(ram, m, s, uv, 0, linear);
+    if (lod >= last) return rs8_sample(ram, m, s, uv, last, linear);
+    if (s->mip == 2) return rs8_sample(ram, m, s, uv, (unsigned)(lod + .5f), linear);
+    unsigned l = (unsigned)lod;
+    RS8Color a = rs8_sample(ram, m, s, uv, l, linear);
+    return a + (rs8_sample(ram, m, s, uv, l + 1, linear) - a) * (lod - l);
+}
+
+static inline RS8Color rs8_arg(unsigned arg, RS8Color diffuse, RS8Color current, RS8Color texel,
+                               RS8Color factor, RS8Color second)
+{
+    RS8Color src = (arg & 15) == 2 ? texel : (arg & 15) == 3 ? factor :
+                   (arg & 15) == 4 ? second : (arg & 15) == 1 ? current : diffuse;
+    if (arg & 32) src = src.wwww;
+    return arg & 16 ? 1.f - src : src;
+}
+
+static inline RS8Color rs8_op(unsigned op, RS8Color a, RS8Color b)
+{
+#pragma clang fp contract(off)
+    switch (op) {
+    case 2: return a;
+    case 3: return b;
+    case 4: return a * b;
+    case 5: return 2.f * a * b;
+    case 6: return 4.f * a * b;
+    case 7: return a + b;
+    case 8: return a + b - .5f;
+    case 9: return 2.f * (a + b - .5f);
+    case 10: return a - b;
+    case 11: return a + (1.f - a) * b;
+    case RS8_DOT3: {
+        // Decode signed RGB. The fixed-function DP2 combiner selects
+        // the alpha result independently. Do not dot the alpha inputs.
+        RS8Color p = (2.f * a - 1.f) * (2.f * b - 1.f);
+        return (RS8Color)(p.x + p.y + p.z);
+    }
+    default: return a;
+    }
+}
+
+static inline RS8Color rs8_combine(const RS8Stage *t, RS8Color f, RS8Color diffuse,
+                                   RS8Color a, RS8Color b, RS8Color second)
+{
+    RS8Color c = rs8_op(t->color, rs8_arg(t->color1, diffuse, a, b, f, second), rs8_arg(t->color2, diffuse, a, b, f, second));
+    c.w = t->alpha <= 1 ? a.w :
+          rs8_op(t->alpha, rs8_arg(t->alpha1, diffuse, a, b, f, second), rs8_arg(t->alpha2, diffuse, a, b, f, second)).w;
+    return rs8_normalize(c);
+}
+
+static inline RS8Color rs8_blend_weight(unsigned op, RS8Color a, RS8Color b)
+{
+    switch (op) {
+    case 1: return (RS8Color)0.0f;
+    case 3: return a;
+    case 4: return 1.f - a;
+    case 5: return a.wwww;
+    case 6: return 1.f - a.wwww;
+    case 9: return b;
+    case 10: return 1.f - b;
+    default: return (RS8Color)1.0f;
+    }
+}
+
+static inline bool rs8_compare(unsigned op, unsigned x, unsigned y)
+{
+    return (op - 1) & (x < y ? 1 : x == y ? 2 : 4);
+}

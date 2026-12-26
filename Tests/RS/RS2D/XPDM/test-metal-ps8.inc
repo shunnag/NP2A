@@ -1,0 +1,179 @@
+// GPU/CPU agreement for the programmable fragment path. Exercise all
+// four samplers, kill, alpha/depth tests, cube orientation, and replay
+// after both the original geometry and texture bytes have changed.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wide, bool mixed)
+{
+    enum { width = 256, height = 128, faces = 32 };
+    V2Card *cpu = calloc(cards, sizeof *cpu), *gpu = calloc(cards, sizeof *gpu);
+    uint8_t *ram = calloc(1, XPDM_BYTES);
+    assert(cpu && gpu && ram);
+    board(cpu, cards, width, height);
+    memcpy(gpu, cpu, cards * sizeof *cpu);
+    ND2 d = {.pixels = (uint32_t *)ram};
+    RS8Packet q = {.version=RS8_VERSION, .size=sizeof q, .cards=cards,
+                   .width=width, .height=height, .count=faces,
+                   .style={.cull=1, .shade=2, .z=1, .compare_z=4, .write_z=1,
+                           .test=1, .compare=7, .reference=80, .blend=1, .source=5, .destination=6}};
+    RS8Target ref, test;
+    assert(rs8_target(&ref, cpu, cards, &d, &q));
+    assert(!wide || integrated);
+    if (integrated) {
+        if (wide) {
+            q.version = RS8_VERSION_XRGB;
+            assert(!rs8_target(&test, gpu, cards, &d, &q));
+            ref.view[0].xrgb = calloc(width * height, sizeof(uint32_t));
+            assert(ref.view[0].xrgb && ref.view[0].stride == width);
+        }
+        assert(cards == 1);
+        d.gpu = calloc(1, ND2_GPU_BYTES);
+        assert(d.gpu && rs8_target(&test, NULL, 1, &d, &q));
+        for (unsigned y = 0; y < height; ++y) {
+            unsigned from = y * ref.view[0].stride, to = y * test.view[0].stride;
+            if (wide) {
+                assert(test.view[0].xrgb);
+                for (unsigned x = 0; x < width; ++x)
+                    test.view[0].xrgb[to+x] = ref.view[0].xrgb[from+x] = (from+x) * 9631 & 0xffffff;
+            } else memcpy(test.view[0].color + to, ref.view[0].color + from, width * 2);
+            memcpy(test.view[0].depth + to, ref.view[0].depth + from, width * 2);
+        }
+    } else assert(rs8_target(&test, gpu, cards, &d, &q));
+    enum { t = 0xb0e40000u, tex = 0xb00f0000u, out = 0x800f0000u,
+           v0 = 0x90e40000u, c0 = 0xa0e40000u, r0 = 0x80e40000u };
+    static const RS8PSCode programs[] = {
+        {.size=5, .code={66,tex, 1,out,t}},
+        {.size=10, .code={65,tex, 66,tex+1, 66,tex+2, 5,out,t+1,t+2}},
+        {.size=13, .code={66,tex, 66,tex+1, 66,tex+2, 66,tex+3, 4,out,t+1,t+2,t+3}},
+        {.size=9, .code={66,tex, 67,tex+1,t, 2,out,t+1,c0}},
+        {.size=15, .code={66,tex, 66,tex+1, 66,tex+2, 18,out,t,t+1,t+2, 5,out,r0,v0}},
+        {.size=8, .code={64,tex, 1,0x80070000u,t, 0x40000001u,0x80080000u,0x90ff0000u}},
+        {.size=14, .code={64,tex, 73,tex+1,t, 73,tex+2,t, 74,tex+3,t, 1,out,t+3}},
+        {.size=0},
+        {.size=6, .code={66,tex, 5,out,t,v0}},
+        {.size=9, .code={66,tex,65,tex+1, 4,out,t,v0,c0}},
+        {.size=5, .code={66,tex, 1,0x80170000u,0xb11b0000u}}
+    };
+    RS8Vertex v[faces*3];
+    RS8PSFace extra[faces];
+    RS8PSBatch batch = {.position=v, .face=extra, .visible=faces, .capacity=faces};
+    unsigned before = submissions;
+    for (unsigned j = 0; j < sizeof programs / sizeof *programs; ++j) {
+        RS8PSState env = {0};
+        if (programs[j].size) assert(rs8_ps_decode(&env.program, programs + j));
+        else env.program = (RS8PSProgram){.addressing=4, .samples=15, .coords=15};
+        env.constants[0] = (RS8Color).125f;
+        if (!j || j == 6) env.cubes = env.program.samples;
+        for (unsigned unit = 0; unit < 4; ++unit) if (env.program.samples & (1u << unit)) {
+            RS8PSMap *s = env.map + unit;
+            s->stage = (RS8Stage){.u=1,.v=3,.mag=2,.min=2,.mip=2,.color=unit == 2 ? 7 : 4,
+                                   .color1=1,.color2=2,.alpha=2,.alpha1=1};
+            s->bump[0] = s->bump[3] = .0625f;
+            for (unsigned k = 0; k < ((env.cubes & (1u << unit)) ? 6u : 1u); ++k) {
+                unsigned format = j == 3 && !unit ? RS8_V8U8 : j == 2 ? RS8_DXT5 : RS8_8888;
+                if (integrated && unit == 1) {
+                    if (j == 1) format = RS8_Q8W8V8U8;
+                    if (j == 4) format = RS8_V16U16;
+                }
+                unsigned base = XPDM_HEAP + (unit * 6 + k) * 1024;
+                s->face[k] = (RS8Image){.width=16, .height=16, .format=format, .levels=1,
+                                         .pitch={64}, .offset={base}};
+                for (unsigned i = 0; i < 1024; ++i) ram[base+i] = random_word() >> 24;
+            }
+        }
+        if (j >= 8) {
+            RS8PSMap *s = env.map;
+            s->stage.v = 1;
+            s->face[0].format = RS8_DXT5;
+            assert(rs8_append_level(s->face, XPDM_HEAP + 256, 32));
+            assert(rs8_ps_direct_dxt5(&env));
+#define EXCLUDE_DIRECT(field, val) do { RS8PSState t = env; t.field = val; \
+                                        assert(!rs8_ps_direct_dxt5(&t)); } while (0)
+            EXCLUDE_DIRECT(program.addressing, 0);
+            EXCLUDE_DIRECT(program.addressing, 3);
+            EXCLUDE_DIRECT(program.count, 4);
+            EXCLUDE_DIRECT(program.samples, 3);
+            EXCLUDE_DIRECT(program.inst[0].op, 64);
+            EXCLUDE_DIRECT(program.inst[0].dst, 3);
+            if (j == 9) {
+                EXCLUDE_DIRECT(program.inst[1].op, 66);
+                EXCLUDE_DIRECT(program.inst[1].dst, 6);
+            }
+            EXCLUDE_DIRECT(cubes, 1);
+            EXCLUDE_DIRECT(map[0].face[0].format, RS8_DXT1);
+            EXCLUDE_DIRECT(map[0].face[0].levels, 0);
+            EXCLUDE_DIRECT(map[0].stage.v, 3);
+            EXCLUDE_DIRECT(map[0].stage.u, 3);
+            EXCLUDE_DIRECT(map[0].stage.mip, 3);
+            EXCLUDE_DIRECT(map[0].stage.min, 1);
+            EXCLUDE_DIRECT(map[0].stage.mag, 1);
+#undef EXCLUDE_DIRECT
+        }
+        for (unsigned i = 0; i < faces; i += 2) quad(v + i * 3, (i/2 % 4) * 64, i/8 * 32, 64, 32, 1);
+        for (unsigned i = 0; i < faces; ++i) {
+            for (unsigned k = 0; k < 3; ++k) {
+                RS8Vertex *corner = v + 3*i + k;
+                float x = corner->x / width, y = corner->y / height;
+                corner->rw = j == 2 ? 1.f + x : 1.f;
+                RS8Color t0 = {x - .25f, y, .875f, 1};
+                if (j == 9) t0.xy *= 32;
+                if (!j) t0[(i/2 % 6) >> 1] = (i/2 & 1) ? -1 : 1;
+                extra[i].v[k] = (RS8PSUV){.t = {t0, {j == 9 ? x - .5f : 1.f,x,y,1}, {x,1,y,1}, {x,y,1,1}}};
+            }
+            assert(rs8_ps_coords(&env, v + 3*i, extra + i));
+        }
+        for (unsigned i = 0; i < faces; ++i) rs8_raster(&ref, v + 3*i, &env, extra+i);
+        if (mixed && j == 0) {
+            // A fixed-function command in the middle of a group must
+            // ignore older programs even when the batch uses PS 1.1.
+            assert(rs8_ps_enqueue(&test, &env, &batch));
+            unsigned size = rs8_queue.used;
+            unsigned attributes = sizeof env + sizeof extra;
+            for (unsigned i = 0; i < faces; ++i) rs8_triangle(&ref, v + 3*i);
+            assert(rs8_enqueue(&test, v));
+            assert(rs8_queue.map.materials[1].program == 0);
+            for (unsigned i = 0; i < faces; ++i) rs8_raster(&ref, v + 3*i, &env, extra+i);
+            assert(rs8_ps_enqueue(&test, &env, &batch));
+            assert(rs8_queue.used == size + attributes);
+            // Rebinding a mutable cube must resnapshot the changed face only.
+            memset(ram + XPDM_HEAP, 0x8f, 1024);
+            for (unsigned i = 0; i < faces; ++i) rs8_raster(&ref, v + 3*i, &env, extra+i);
+        }
+        assert(rs8_ps_enqueue(&test, &env, &batch) && rs8_queue.region.features ==
+               (RS8_PIXEL_PROGRAM | (wide ? RS8_WIDE_TARGET : 0)));
+        assert(rs8_queue.map.materials[rs8_queue.materials - 1].direct_dxt5 == (j >= 8));
+        if (mixed && j == 0)
+            assert(rs8_queue.used == 3 * (sizeof env + sizeof extra) + 7 * 1024);
+        memset(v, 0, sizeof v);
+        memset(extra, 0, sizeof extra);
+        memset(&env, 0, sizeof env);
+        memset(ram + XPDM_HEAP, 0, 24 * 1024);
+        if (mixed && j + 1 < sizeof programs / sizeof *programs) {
+            assert(submissions == before);
+            continue;
+        }
+        fail = replay;
+        rs8_flush();
+        fail = false;
+        assert(submissions == before + 1 && !rs8_pending());
+        before = submissions;
+        if (integrated) {
+            for (unsigned y = 0; y < height; ++y) {
+                unsigned a = y * ref.view[0].stride, b = y * test.view[0].stride;
+                if (wide) assert(!memcmp(test.view[0].xrgb+b, ref.view[0].xrgb+a, width * 4));
+                else assert(!memcmp(test.view[0].color + b, ref.view[0].color + a, width * 2));
+                assert(!memcmp(test.view[0].depth + b, ref.view[0].depth + a, width * 2));
+            }
+        } else same(cpu, gpu, cards, 801 + j);
+    }
+    printf("RS3D ps_1_1: %u cards, %s, six cube faces, DXT, four samplers and Z exact\n",
+           integrated ? 0 : cards, replay ? "replay" : "Metal");
+    if (mixed) puts("RS-GPU: 11 fixed and programmable draws in one submission, texture rebinding exact");
+    if (wide) {
+        free(ref.view[0].xrgb);
+        puts("RS-GPU: four samplers, X8R8G8B8 blending and Z16 exact");
+    }
+    free(d.gpu);
+    free(gpu);
+    free(cpu);
+    free(ram);
+}

@@ -219,8 +219,19 @@ struct SettingsPaneFooter: View {
         .disabled(!canRestore(scope))
     }
 
-    private func canRestore(_ scope: SettingsPane.RestoreScope) -> Bool {
-        (scope == .shared || editor.isLoaded) && !pane.isAtDefaults(editor.settings, model.preferences, scope: scope)
+    private var includesRSBackend: Bool {
+        pane == .machine && editor.catalog.hasFeature(.rs)
+    }
+
+    func canRestore(_ scope: SettingsPane.RestoreScope) -> Bool {
+        if scope != .shared {
+            guard editor.isLoaded else { return false }
+            if includesRSBackend {
+                guard !model.isSwitchingRSBackend else { return false }
+                if model.preferences.rsBackend != AppPreferences.defaults.rsBackend { return true }
+            }
+        }
+        return !pane.isAtDefaults(editor.settings, model.preferences, scope: scope)
     }
 
     private func requestRestore(_ scope: SettingsPane.RestoreScope) {
@@ -253,6 +264,9 @@ struct SettingsPaneFooter: View {
         let pending = Set(model.pendingResetChanges)
         guard !pending.isEmpty else { return false }
         if !pending.isDisjoint(with: pane.resetKeys) { return true }
+        if includesRSBackend && (pending.contains("USE_BIOS") || !pending.isDisjoint(with: model.windows2000Changes)) {
+            return true
+        }
         if pane == .advanced {
             return !pending.isDisjoint(with: SettingsPane.advancedAlsoShows)
         }
@@ -272,10 +286,13 @@ struct SettingsPaneFooter: View {
         }
     }
 
-    private func restore(_ scope: SettingsPane.RestoreScope) {
+    func restore(_ scope: SettingsPane.RestoreScope) {
         guard canRestore(scope) else { return }
         let resetFont = pane == .general && scope != .shared && !editor.settings[text: "fontfile"].isEmpty
         editor.restoreDefaults(pane, preferences: model.preferences, scope: scope)
+        if scope != .shared && includesRSBackend {
+            Task { await model.selectRSBackend(AppPreferences.defaults.rsBackend) }
+        }
         if scope != .machine { model.applyPreferences() }
         if resetFont { model.useROMFolderFont() }
     }

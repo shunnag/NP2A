@@ -27,6 +27,10 @@
 #include <i386c/ia32/cpu.h>
 #include <i386c/ia32/ia32.mcr>
 
+#if defined(NP2A_RS)
+#include <rs_real.h>
+#endif
+
 #if defined(__APPLE__) && !defined(SUPPORT_IA32_HAXM) && !defined(SUPPORT_WAB_NPDISP)
 /* exec_1step_jmpbuf only handles synchronous guest exceptions and
  * panics on the emulation thread. On Darwin, saving the signal mask
@@ -264,6 +268,14 @@ interrupt(int num, int intrtype, int errorp, int error_code)
 			EXCEPTION(GP_EXCEPTION, idt_idx + 2);
 		}
 
+#if defined(NP2A_RS)
+		/* The 386 latches the IVT before a potentially aliasing stack. */
+		const BOOL early_vector = rs_386();
+		if (early_vector) {
+			new_ip = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx);
+			new_cs = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx + 2);
+		}
+#endif
 		REGPUSH0(REAL_FLAGREG);
 		REGPUSH0(CPU_CS);
 		REGPUSH0(CPU_IP);
@@ -271,8 +283,13 @@ interrupt(int num, int intrtype, int errorp, int error_code)
 		CPU_EFLAG &= ~(T_FLAG | I_FLAG | AC_FLAG | RF_FLAG);
 		CPU_TRAP = 0;
 
-		new_ip = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx);
-		new_cs = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx + 2);
+#if defined(NP2A_RS)
+		if (!early_vector)
+#endif
+		{
+			new_ip = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx);
+			new_cs = cpu_memoryread_w(CPU_IDTR_BASE + idt_idx + 2);
+		}
 		LOAD_SEGREG(CPU_CS_INDEX, new_cs);
 		CPU_EIP = new_ip;
 	} else {

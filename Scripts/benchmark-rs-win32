@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Export three PC-9821 integer kernels and three FPU tests for a Win32 NT guest.
+Use a new directory. Outputs include a non-bootable 1232 KiB PC-98 FAT12 data disk.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+from io import BytesIO
+import os
+from pathlib import Path
+import runpy
+import shutil
+import struct
+import subprocess
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
+TOOLS = W["WORK"]
+MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
+floppy = MEDIA["floppy"]
+APIS = {"GetStdHandle": 4, "WriteFile": 20, "ExitProcess": 4, "GetTickCount": 0,
+        "CreateThread": 24, "WaitForSingleObject": 8, "GetExitCodeThread": 8, "CloseHandle": 4,
+        "GetCurrentProcess": 0, "GetCurrentThread": 0, "GetSystemInfo": 4,
+        "GetProcessAffinityMask": 12, "SetThreadAffinityMask": 8,
+        "CreateEventA": 16, "SetEvent": 4, "GetVersionExA": 4,
+        "IsProcessorFeaturePresent": 4}
+PROGRAMS = {"integer": "RSINT.EXE", "ram": "RSRAM.EXE", "branch": "RSJUMP.EXE"}
+DESKTOP_APIS = {
+    "kernel32": {**APIS, "Sleep": 4, "GetCommandLineW": 0, "GetTempPathA": 8, "GetDiskFreeSpaceExA": 16,
+                 "GetCurrentProcessId": 0, "CreateFileA": 28, "ReadFile": 20,
+                 "FlushFileBuffers": 4, "SetFilePointer": 16},
+    "user32": {"GetDC": 4, "ReleaseDC": 8, "GetSystemMetrics": 4,
+               "CreateWindowExA": 48, "DestroyWindow": 4, "UpdateWindow": 4},
+    "gdi32": {"GetDeviceCaps": 8, "CreateCompatibleDC": 4, "CreateCompatibleBitmap": 12,
+              "SelectObject": 8, "DeleteObject": 4, "DeleteDC": 4, "PatBlt": 24,
+              "BitBlt": 36, "GetPixel": 12, "GdiFlush": 0, "CreateDIBSection": 24,
+              "CreateSolidBrush": 4, "Ellipse": 20, "SaveDC": 4, "RestoreDC": 8,
+              "IntersectClipRect": 20, "ExcludeClipRect": 20,
+              "TextOutW": 20, "ExtTextOutW": 32, "CreateFontW": 56,
+              "SetTextColor": 8, "SetBkColor": 8, "SetBkMode": 8,
+              "StretchBlt": 44, "SetStretchBltMode": 8,
+              "CreatePen": 12, "MoveToEx": 16, "LineTo": 12},
+    "msimg32": {"AlphaBlend": 44, "TransparentBlt": 44, "GradientFill": 24},
+    "winmm": {"waveOutGetNumDevs": 0, "waveOutGetDevCapsA": 12, "waveOutOpen": 24,
+              "waveOutPrepareHeader": 12, "waveOutWrite": 12, "waveOutReset": 4,
+              "waveOutUnprepareHeader": 12, "waveOutClose": 4, "midiOutGetNumDevs": 0,
+              "midiOutGetDevCapsA": 12, "midiOutOpen": 20, "midiOutShortMsg": 8,
+              "midiOutReset": 4, "midiOutClose": 4},
+}
+# SHA-256 of each unmodified HDM on the official NP21/W downloads page.
+# Keep optional, user-supplied media separate from our own tools.
+DRIVERS = {
+    "hstdrvnt/hstdrvnt.hdm": ("HSTDRVNT.HDM", "17f3aadc588941d7fe89792b582e3d3c71b959d04d216b3e8a732e563f7c206e"),
+    "npjoy.hdm": ("NPJOY.HDM", "9368a4b92438d8f8b6ce192a28852898c95371d2a525e13ec61218e43212d673"),
+    "npstor/npstor.hdm": ("NPSTOR.HDM", "697169ea6fe20dfb6f9cad48a8021efe49ee387da0d7fb7ee20c12b2ac0dd850"),
+    "npdisp2k.hdm": ("NPDISP2K.HDM", "1637ede25d54c524b98233a7eb566a14f494300f79ae9a3710d2f3b3323596e0"),
+    "npmouse/npmouse.hdm": ("NPMOUSE.HDM", "aa14c386d0750cc1531594b533f86db01d5dcd5059b20eaa7d78ceab2ddad622"),
+    "snd86wdm.hdm": ("SND86WDM.HDM", "0462cf56dbb13f4d88a4c529925f56b6f9cf65bf414870d0703659278a029a9d"),
+    "npsysprt/npsysprt.HDM": ("NPSYSPRT.HDM", "f5863fde12b31db349f125e3fbe9e4e2ba27dbf3616f647c3024e6c87e193486"),
+}
+
+
+def driver_disk(path):
+    # These two archives provide patch tools only. The guest's own CAB and
+    # the generated Windows drivers never pass through the disk builder.
+    audio = {
+        29175: ("MPUWDM", "6daf0f96f4c7403a753433da089858bfc68081616a860b8537f544520ef09f09"),
+        32623: ("SB16WDM", "08d2f4ccaeb6a6153eaf88370a3f64d4c5c0140f37d8bba36fce8d6355ddf557"),
+    }
+    size = path.stat().st_size
+    if size in audio:
+        name, digest = audio[size]
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() == digest:
+            with zipfile.ZipFile(BytesIO(raw)) as archive:
+                return name + ".HDM", MEDIA["audio_tools"](name, archive)
+    # NPCLIP 0.1.1 ships loose DOS, Win16, Win32 and NT files. Only
+    # the NT set is suitable for this disk. Admit the exact archive
+    # before reading the fixed names. Never extract paths to the host.
+    if size == 50578:
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() == "0dfb41e759af448e807bc2eebf58b149fd4fcafb3c37d1930c2f0821995909cd":
+            with zipfile.ZipFile(BytesIO(raw)) as archive:
+                names = ("nt/INSTINF.EXE", "nt/NPCLIP.EXE", "nt/NPCLIP.INF", "nt/npclip.sys", "readme.txt")
+                return "NPCLIP.HDM", floppy({Path(k).name.upper(): archive.read(k) for k in names})
+    with zipfile.ZipFile(path) as archive:
+        disks = [x for x in archive.infolist() if x.filename in DRIVERS]
+        if len(disks) != 1 or disks[0].file_size != 1232 * 1024:
+            raise ValueError(f"Expected one supported NP21/W disk in {path}")
+        name, expected = DRIVERS[disks[0].filename]
+        raw = archive.read(disks[0])
+        if hashlib.sha256(raw).hexdigest() != expected:
+            raise ValueError(f"Unrecognised revision of {name}. Check the official archive and documentation.")
+        return name, raw
+
+
+def linker():
+    if os.getenv("LLD_LINK") or shutil.which("lld-link"):
+        return [os.getenv("LLD_LINK") or "lld-link"]
+    if shutil.which("rustc"):
+        tools = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
+        for path in tools.glob("lib/rustlib/*/bin/rust-lld"):
+            return [str(path), "-flavor", "link"]
+    raise SystemExit("Set LLD_LINK to lld-link or install Rust with rust-lld.")
+
+
+def imports(tmp, apis):
+    link = linker()
+    libs, aliases = [], []
+    for dll, entries in apis.items():
+        (tmp / f"{dll}.def").write_text(f"LIBRARY {dll.upper()}.dll\nEXPORTS\n" + "\n".join(entries) + "\n")
+        subprocess.run([*link, "/lib", "/machine:x86", f"/def:{dll}.def",
+                        f"/out:{dll}.lib"], cwd=tmp, check=True)
+        libs.append(f"{dll}.lib")
+        aliases += [f"/alternatename:__imp__{name}@{size}=__imp__{name}" for name, size in entries.items()]
+    return libs + aliases
+
+
+def desktop_tools(tmp, *, timing=False):
+    api = imports(tmp, DESKTOP_APIS)
+    flags = ["-DRS_TEST_TIMING"] if timing else []
+    files = {}
+    pcm = runpy.run_path(str(TOOLS.parent / "Linux98/build.py"))
+    (tmp / "pcm-values.h").write_bytes(pcm["pcm_header"]("fir"))
+    for case, exe in (("info", "RSINFO.EXE"), ("desktop", "RSDESK.EXE"), ("gdi", "RSGDI.EXE"),
+                      ("text", "RSTEXT.EXE"), ("fx", "RSFX.EXE"),
+                      ("scale", "RSSCALE.EXE"), ("copy", "RSCOPY.EXE"), ("pcm", "RSPCM.EXE")):
+        header = ["-include", "pcm-values.h"] if case == "pcm" else []
+        subprocess.run(["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-march=i386",
+                        "-ffreestanding", "-fno-builtin", "-O2", "-Wall", "-Wextra", "-Werror",
+                        "-Wno-unused-function", *flags, *header, "-c", TOOLS / f"win32-{case}.c", "-o", "desktop.obj"],
+                       cwd=tmp, check=True)
+        subprocess.run([*linker(), "/machine:x86", "/nodefaultlib", "/subsystem:console,4.00",
+                        "/osversion:4.00", "/timestamp:0", "/entry:mainCRTStartup",
+                        "/out:" + exe, "desktop.obj", *api], cwd=tmp, check=True)
+        files[exe] = (tmp / exe).read_bytes()
+    return files
+
+
+def build(tmp, groups, rounds, *, timing=False, desktop=False, loops=False):
+    def run(*args):
+        subprocess.run(args, cwd=tmp, check=True)
+
+    link = linker()
+    api = imports(tmp, {"kernel32": APIS})
+    ref = W["compile_reference"](tmp)
+    data = {}
+    guide = ["NP2A-RS   PC-9821 / Win32 console", "",
+             "Run each EXE at the command prompt. RSJUMP requires CMOV.",
+             f"{groups} x 65536 iterations after warm-up. Repeat {rounds} times.",
+             "Use HOST time from BEGIN to OK. guest_ms is the guest clock.",
+             "Compare only equal counts, matching results and the same OS.", ""]
+
+    def compile_case(key, filename, stem, expected, *extra):
+        target = ["xcrun", "clang", "-target", "i386-pc-windows-msvc", "-D" + key.upper()]
+        timed_loop = timing and loops and key in PROGRAMS
+        if timing and (key in ("x87", "smp", "ctx") or timed_loop):
+            target.append("-DRS_TEST_TIMING")
+        assembly = "win32-x87" if key == "smp" else stem
+        run(*target, "-c", TOOLS / (assembly + ".S"), "-o", "kernel.obj")
+        run(*target, "-c", TOOLS / (stem + ".c"), "-O2", "-march=i386", "-ffreestanding", "-fno-builtin",
+            "-Wall", "-Wextra", "-Werror", "-DNAME=" + key,
+            f"-DGROUPS={groups}", f"-DROUNDS={1 if timed_loop else rounds}", "-DEXPECTED=" + expected,
+            "-o", "console.obj")
+        run(*link, "/machine:x86", "/nodefaultlib", "/subsystem:console,4.00", "/osversion:4.00",
+            "/timestamp:0", "/entry:mainCRTStartup", "/out:" + filename,
+            "kernel.obj", "console.obj", *extra, *api)
+        data[filename] = (tmp / filename).read_bytes()
+
+    for key, filename in PROGRAMS.items():
+        disk, expected = W["make_case"](ref, tmp, key, groups)
+        compile_case(key, filename, "win32", ",".join("0x" + n for n in expected))
+        sector = disk.read_bytes()
+        body = sector[512:sector.index(bytes.fromhex("ff0500600200"), 512)]
+        if len(body) < 6 or body[-2:] != bytes([0x75, 256 - len(body)]) or data[filename].count(body) != 1:
+            raise SystemExit("Different IA-32 loop in " + filename)
+        guide.append(f"{filename:12} {key:10} expected OK {expected[0].upper()}")
+    oracle = runpy.run_path(str(TOOLS.parent / "x87-round.py"))
+    table = oracle["answers"]()
+    run("xcrun", "clang", "-target", "i386-pc-windows-msvc", "-c",
+        TOOLS.parent / "x87-round.S", "-o", "rounds.obj")
+    compile_case("x87", "RSX87.EXE", "win32-x87", ",".join(map(str, table)), "rounds.obj")
+    if len(table) != 12 * 26 or data["RSX87.EXE"].count(table) != 1:
+        raise SystemExit("Missing x87 rounding table")
+    for bits, rc, cw in ((64, 0, 0x037f), (24, 2, 0x087f)):
+        result = struct.pack("<IQQ", cw, oracle["madd"](bits, rc), oracle["madd"](bits, rc, spill=True))
+        if data["RSX87.EXE"].count(result) != 1:
+            raise SystemExit("Incorrect x87 thread test constants")
+    modes = oracle["madd_table"]()
+    compile_case("smp", "RSSMP.EXE", "win32-smp", ",".join(map(str, struct.unpack("<60I", modes))))
+    if data["RSSMP.EXE"].count(modes) != 1:
+        raise SystemExit("Missing x87 multiprocessor test answers")
+    kernel = oracle["madd_code"](W["BENCH"]["assemble_text"])
+    if any(data[name].count(kernel) != 1 for name in ("RSX87.EXE", "RSSMP.EXE")):
+        raise SystemExit("Windows and CPU Lab x87 instructions differ")
+    compile_case("ctx", "RSCTX.EXE", "win32-ctx", "")
+    guide += ["", "RSX87.EXE    x87        expected OK 52539821",
+              "Shows the Windows processor count and active/process CPU masks.",
+              "Checks 12 modes and two threads before timing a single thread.",
+              "Uses two distinct CPUs when the process is allowed to do so.",
+              f"{groups} x 400 updates in registers and in memory. Repeat {rounds} times.", "",
+              "RSSMP.EXE    RS only, CPUID required. One thread per allowed CPU (0 to 7).",
+              "Shows guest build and service pack when reported by Windows.",
+              f"Checks all 12 modes on every thread, {groups} pairs per mode.",
+              "With all CPUs enabled, expect OK APIC mask 00000001, 03, 0F or FF.", "",
+              "RSCTX.EXE    Windows 2000. Two threads take turns on each CPU.",
+              "Checks x87 and, if Windows reports SSE, MXCSR and XMM0/7.",
+              "OK CPU mask should match process_mask (hex vs decimal).",
+              "Waiting for thread switches is intentional. Do not time this test."]
+    if desktop:
+        data.update(desktop_tools(tmp, timing=timing))
+        guide += ["", "Windows 2000 desktop checks. Start Windows before inserting the disk.",
+                  "RSINFO.EXE   CPU masks, video, waveOut and MIDI. Plays two test tones.",
+                  "             RSINFO - - lists devices silently. RSINFO 0 - tests PCM #0.",
+                  "             RSINFO - 1 tests only MIDI #1 if listed. Use the numbers above.",
+                  "RSDESK.EXE   Keep its window visible. Draws 256 frames, then writes",
+                  "             and verifies a new 2 MiB temporary file in %TEMP%.",
+                  "             Requires 16 MiB free. The file is deleted when closed.",
+                  "A:\\CHECK.BAT runs both checks and waits for a key at the end.",
+                  "RSGDI.EXE    Compare every screen pixel with a 32-bit DIB at each step.",
+                  "             Use 16/24/32-bit color. Keep the test window visible.",
+                  "A:\\DRAW.BAT runs RSGDI separately and waits for a key.",
+                  "RSTEXT.EXE   Check Japanese and Latin text, then draw 512 lines.",
+                  "A:\\TEXT.BAT runs it on a visible 16/24/32-bit desktop and waits.",
+                  "RSFX.EXE     Check gradients, colour keys, alpha and lines in 32-bit colour.",
+                  "A:\\FX.BAT runs it on a visible desktop and waits.",
+                  "RSSCALE.EXE  Check clipped and overlapping image scaling in 32-bit colour.",
+                  "A:\\SCALE.BAT runs it on a visible desktop and waits.",
+                  "RSCOPY.EXE   Check copies across visible regions in 32-bit colour.",
+                  "A:\\REGIONS.BAT runs it on a visible desktop and waits.",
+                  "RSPCM.EXE    Checks 16 PCM blocks split across the active CPUs.",
+                  "A:\\PCM.BAT runs it and waits. Expect OK 16/16, APIC mask 3 for two CPUs."]
+        data["CHECK.BAT"] = (b"@echo off\r\nA:\\RSINFO.EXE\r\nA:\\RSDESK.EXE\r\npause\r\n")
+        data["DRAW.BAT"] = b"@echo off\r\nA:\\RSGDI.EXE\r\npause\r\n"
+        data["TEXT.BAT"] = b"@echo off\r\nA:\\RSTEXT.EXE\r\npause\r\n"
+        data["FX.BAT"] = b"@echo off\r\nA:\\RSFX.EXE\r\npause\r\n"
+        data["REGIONS.BAT"] = b"@echo off\r\nA:\\RSCOPY.EXE\r\npause\r\n"
+        data["SCALE.BAT"] = b"@echo off\r\nA:\\RSSCALE.EXE\r\npause\r\n"
+        data["PCM.BAT"] = b"@echo off\r\nA:\\RSPCM.EXE\r\npause\r\n"
+    data["README.TXT"] = ("\r\n".join(guide) + "\r\n").encode("ascii")
+    return data
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--groups", type=int, default=512, help="groups per round, as in benchmark-rs")
+    p.add_argument("--rounds", type=int, default=16, help="repeat the same input for a longer host interval")
+    p.add_argument("--desktop", action="store_true", help="add Windows 2000 display, audio, FIR and disk tests")
+    p.add_argument("--driver", type=Path, action="append", default=[], metavar="ZIP",
+                   help="make a separate disk from an original NP21/W archive for local use")
+    p.add_argument("--kit", action="store_true",
+                   help="add RSSETUP.HDM with desktop tests and local copies of the selected drivers")
+    args = p.parse_args()
+    if args.kit and not args.driver:
+        p.error("--kit requires at least one --driver ZIP")
+    if args.output.exists() or not 1 <= args.groups <= 65534 or not 1 <= args.rounds <= 256:
+        p.error("choose a new directory, 1..65534 groups and 1..256 rounds")
+    try:
+        drivers = dict(driver_disk(path) for path in args.driver)
+    except (ValueError, OSError, zipfile.BadZipFile, RuntimeError) as error:
+        p.error(str(error))
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as d:
+        files = build(Path(d).resolve(), args.groups, args.rounds, desktop=args.desktop or args.kit)
+    disks = {"RSWIN32.HDM": floppy(files)}
+    if args.kit:
+        disks["RSSETUP.HDM"] = MEDIA["setup_disk"](files, drivers)
+    files.update(disks)
+    files.update(drivers)
+    args.output.mkdir(parents=True)
+    for name, raw in files.items():
+        with (args.output / name).open("xb") as target:
+            target.write(raw)
+    print("Verified three loop bodies and both x87 tables. Use RSWIN32.HDM as a data disk.", flush=True)
+    if args.kit:
+        print("For local use only. Open START.TXT on RSSETUP.HDM after Windows starts.")
+
+
+if __name__ == "__main__":
+    main()

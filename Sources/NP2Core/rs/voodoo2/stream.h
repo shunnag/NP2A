@@ -1,0 +1,192 @@
+// Private fixed-function extension of the RS PCI pair. Bytes in guest
+// memory are valid only during a synchronous command. No host pointers.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+
+enum {
+    RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000, RS8_VERSION_XRGB = 0x10001,
+    RS8_PROBE = 0, RS8_CLEAR, RS8_DRAW, RS8_END, RS8_TARGET_PROBE = 24, RS8_POINT_PROBE,
+    RS8_SKIN_PROBE,
+    RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
+    RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
+    RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
+    RS8_V8U8, RS8_L6V5U5, RS8_X8L8V8U8,
+    RS8_DXT1, RS8_DXT2, RS8_DXT3, RS8_DXT4, RS8_DXT5,
+    // DP2 records use a 16-bit count, not a 16-bit byte length.
+    // A list can carry three WORD indices and a WORD of edge flags
+    // per triangle. A vertex buffer may address indices 0..65535.
+    RS8_MAX_COMMAND = 1024 * 1024, RS8_MAX_PRIMITIVES = 65535,
+    RS8_MAX_VERTICES = 65536, RS8_MAX_STRIDE = 256,
+    RS8_MAX_INDICES = RS8_MAX_PRIMITIVES * 8,
+    RS8_LODS = 9, RS8_WIDE_LODS = 12, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 2048,
+    RS8_TEXTURE_PITCH = 4 * RS8_TEXTURE_MAX
+};
+
+// Each mip level is a separate DirectDraw allocation. A single
+// chain uses one format and halves both dimensions down to 1.
+typedef struct {
+    unsigned width, height, format, levels;
+    unsigned offset[RS8_LODS];
+    union {
+        unsigned pitch[RS8_LODS];
+        // Retain the 512/1024 layout. Addresses 9 and 10 immediately follow
+        // offset[], 12 halfword strides use six words, and the address for
+        // level 11 occupies the last free word. Metal uses the same indices.
+        struct {
+            unsigned tail[2];
+            unsigned short pitch[RS8_WIDE_LODS];
+            unsigned last;
+        } large;
+    };
+} RS8Image;
+
+_Static_assert(sizeof(RS8Image) == 88 && sizeof(unsigned short) == 2, "RS3D image layout");
+static inline int rs8_large(const RS8Image *s)
+{
+    return (s->width | s->height) >= 512;
+}
+static inline unsigned rs8_offset_at(const RS8Image *s, unsigned i)
+{
+    if (i == RS8_WIDE_LODS - 1) return s->large.last;
+    return i < RS8_LODS ? s->offset[i] : s->large.tail[i - RS8_LODS];
+}
+static inline unsigned rs8_pitch_at(const RS8Image *s, unsigned i)
+{
+    return rs8_large(s) ? s->large.pitch[i] : s->pitch[i];
+}
+static inline void rs8_assign_offset(RS8Image *s, unsigned i, unsigned address)
+{
+    if (i < RS8_LODS) s->offset[i] = address;
+    else if (i == RS8_WIDE_LODS - 1) s->large.last = address;
+    else s->large.tail[i - RS8_LODS] = address;
+}
+static inline int rs8_append_level(RS8Image *s, unsigned address, unsigned pitch)
+{
+    unsigned i = s->levels;
+    if (i >= (rs8_large(s) ? RS8_WIDE_LODS : RS8_LODS) || pitch > RS8_TEXTURE_PITCH) return 0;
+    rs8_assign_offset(s, i, address);
+    if (rs8_large(s)) s->large.pitch[i] = (unsigned short)pitch;
+    else s->pitch[i] = pitch;
+    ++s->levels;
+    return 1;
+}
+
+typedef struct {
+    unsigned color, color1, color2, alpha, alpha1, alpha2;
+    unsigned u, v, mag, min, mip, coord;
+} RS8Stage;
+
+// A live colour stage may use just CURRENT, DIFFUSE, SPECULAR or
+// TFACTOR. Do not sample a dummy image or require a UV for it. The
+// runtime terminates the cascade if COLORARG1 is an absent texture.
+// Keep the original DXT and no-texture codes stable on the wire.
+enum { RS8_COLOR_ONLY = 15, RS8_Q8W8V8U8, RS8_V16U16 };
+static inline int rs8_untextured_op(unsigned op, unsigned a, unsigned b)
+{
+    if (op <= 1) return 1;
+    if (op > 11 && op != RS8_DOT3) return 0;
+    return (op == 3 || (a & 15) != 2) && (op == 2 || (b & 15) != 2);
+}
+
+static inline int rs8_untextured(const RS8Stage *t)
+{
+    return t->color > 1 && (t->color1 & 15) != 2 &&
+           rs8_untextured_op(t->color, t->color1, t->color2) &&
+           rs8_untextured_op(t->alpha, t->alpha1, t->alpha2);
+}
+
+static inline int rs8_active(const RS8Image *image)
+{
+    return image->levels || image->format == RS8_COLOR_ONLY;
+}
+
+// A second sampler and combiner. Never extend the original wire packet
+// in place. Older drivers submit exactly its 292 original bytes.
+typedef struct {
+    RS8Image image;
+    RS8Stage stage;
+} RS8Layer;
+
+typedef struct {
+    unsigned cull, shade, z, write_z, compare_z, bias;
+    unsigned test, compare, reference, blend, source, destination;
+    unsigned fog, fog_color, specular, factor, dither;
+    RS8Stage stage;
+} RS8Style;
+
+typedef struct {
+    unsigned version, size, op, cards;
+    unsigned width, height;
+    // These two clear values are unused on a draw. Only XYZB1..3
+    // model vertices can carry the second interpretation.
+    union { unsigned clear; unsigned weights; };
+    union { unsigned background; unsigned extra_world; };
+    unsigned clear_z, left, top, right, bottom;
+    // Indexed streams may use a negative start (0u - minimum WORD index).
+    unsigned vertices, bytes, stride, fvf, indices, index_stride, start, count, primitive;
+    RS8Image image;
+    RS8Style style;
+} RS8Packet;
+static inline unsigned rs8_weight_fields(unsigned fvf)
+{
+    unsigned kind = fvf & 0xf00fu; // no LASTBETA_UBYTE4 or indexed palette
+    return kind == 6 || kind == 8 || kind == 10 ? (kind - 4) / 2 : 0;
+}
+_Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layout");
+
+static inline unsigned rs8_pixel_bytes(unsigned format)
+{
+    if (format == RS8_Q8W8V8U8 || format == RS8_V16U16) return 4;
+    if (format < RS8_565 || format > RS8_X8L8V8U8) return 0;
+    return format == RS8_X8888 || format == RS8_8888 || format == RS8_X8L8V8U8 ? 4 : 2;
+}
+
+// DXT pitch is in bytes per 4x4 block row. Mips smaller than one
+// block still reserve a whole block, even for a 1x1 tail.
+static inline unsigned rs8_block_bytes(unsigned format)
+{
+    if (format < RS8_DXT1 || format > RS8_DXT5) return 0;
+    return format == RS8_DXT1 ? 8 : 16;
+}
+
+static inline unsigned rs8_rows(unsigned format, unsigned height)
+{
+    return rs8_block_bytes(format) ? (height + 3) / 4 : height;
+}
+
+static inline int rs8_bump(unsigned op)
+{
+    return op == RS8_BUMP || op == RS8_BUMP_LUMINANCE;
+}
+
+static inline int rs8_matches_image(unsigned op, unsigned format)
+{
+    if (rs8_bump(op))
+        return format >= (op == RS8_BUMP_LUMINANCE ? RS8_L6V5U5 : RS8_V8U8) && format <= RS8_X8L8V8U8;
+    return (format >= RS8_565 && format <= RS8_8888) || rs8_block_bytes(format);
+}
+
+static inline int rs8_dimension(unsigned n)
+{
+    return n && n <= RS8_TEXTURE_MAX && !(n & (n - 1));
+}
+
+static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned end)
+{
+    unsigned step = rs8_pixel_bytes(s->format), w = s->width, h = s->height;
+    const unsigned block = rs8_block_bytes(s->format);
+    if (block) step = block;
+    if (!step || !rs8_dimension(w) || !rs8_dimension(h) || !s->levels || s->levels > (rs8_large(s) ? RS8_WIDE_LODS : RS8_LODS))
+        return 0;
+    for (unsigned i = 0; i < s->levels; ++i) {
+        unsigned base = rs8_offset_at(s, i), pitch = rs8_pitch_at(s, i);
+        unsigned columns = block ? (w + 3) / 4 : w;
+        if (base < first || base > end || (base & ((block ? 4 : step) - 1)) || (pitch & (step - 1)) ||
+            pitch < columns * step || pitch > RS8_TEXTURE_PITCH ||
+            pitch * rs8_rows(s->format, h) > end - base) return 0;
+        if (w == 1 && h == 1 && i + 1 < s->levels) return 0;
+        if (w > 1) w >>= 1;
+        if (h > 1) h >>= 1;
+    }
+    return 1;
+}

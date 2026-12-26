@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Prepare a private copy of a shut-down two-CPU Windows 2000 SP4 HDI.
+Requires the Japanese PC-98 installation, automatic administrator logon,
+800x600 Xe10 and the original NPDISP2K.HDM 0.3. Confirms only the matching
+Japanese unsigned-driver prompt on this temporary copy. Optionally add RSMOUSE
+on top of the existing NPMOUSE 1.1. No copy is kept without --output.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TEST = runpy.run_path(str(ROOT / "Scripts/test-rs-mouse"))
+VD = TEST["VD"]
+WIN = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
+
+
+def media(tmp, llvm, disk):
+    data = disk.read_bytes()
+    if hashlib.sha256(data).hexdigest() != WIN["DRIVERS"]["npdisp2k.hdm"][1]:
+        raise SystemExit("Expected the original Windows 2000 NPDISP 0.3 disk (NPDISP2K.HDM)")
+    files = WIN["MEDIA"]["read_disk"](data)
+    tools, lib = llvm / "bin", llvm / "i686-w64-mingw32/lib"
+    obj, exe = tmp / "ndset.obj", tmp / "NDSET.EXE"
+    subprocess.run([tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx", "-Oz",
+                    "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
+                    "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500", "-DNTDDI_VERSION=0x05000000",
+                    "-c", ROOT / "Tests/RS/ND2/setup.c", "-o", obj], check=True)
+    libraries = ("kernel32", "user32", "advapi32", "newdev", "setupapi")
+    subprocess.run([tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no", "/osversion:5.00",
+                    "/timestamp:0", "/release", "/subsystem:windows,5.00", "/entry:start", "/out:" + str(exe),
+                    obj, *(lib / ("lib" + name + ".a") for name in libraries)], check=True)
+    # Preserve the original INF and binaries. Only the temporary read-only
+    # setup disk includes the guest selector. It is never exported.
+    floppy = tmp / "trial.hdm"
+    floppy.write_bytes(WIN["MEDIA"]["floppy"]({**files, "NDSET.EXE": exe.read_bytes()}))
+    return floppy
+
+
+def prepare(tmp, host, floppy, disk, pci, *, adapter="NPDISP"):
+    def boot(mode, source, dedicated):
+        folder = tmp / mode
+        folder.mkdir(mode=0o700)
+        copy = folder / "system.hdi"
+        VD["duplicate_hdi"](source, copy)
+        (folder / "np2a.ini").write_text(TEST["configuration"](dedicated, pci))
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("NP2A_TEST_", "NP2A_RS_"))}
+        if dedicated:
+            env["NP2A_TEST_ND2"] = "1"
+        subprocess.run([host, folder, floppy, copy, "--" + mode + "-display"],
+                       cwd=folder, timeout=1200, check=True, env=env)
+        return copy
+
+    # Save only a clean reboot state. Test the resulting configuration on
+    # another copy to keep the verified disk free of a partial shutdown.
+    installed = boot("install", disk, False)
+    configured = boot("select", installed, True)
+    boot("verify", configured, True)
+    print(f"Verified one primary {adapter} display, 1024x768x32, two processors", flush=True)
+    return configured
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--hdi", type=Path, required=True, help="powered-off Xe10 source")
+    p.add_argument("--driver", type=Path, required=True, help="original NPDISP2K.HDM")
+    p.add_argument("--llvm-mingw", type=Path, required=True)
+    p.add_argument("--pci", action="store_true", help="use only for a PCI-ready source")
+    p.add_argument("--install-wheel", action="store_true", help="also install RSMOUSE, test and check rollback")
+    p.add_argument("--output", type=Path, help="keep a new .hdi after successful cold boot and verification")
+    args = p.parse_args()
+    if args.output:
+        args.output = args.output.expanduser()
+    disk, llvm = args.hdi.expanduser().resolve(), args.llvm_mingw.expanduser().resolve()
+    if not disk.is_file() or disk.suffix.lower() != ".hdi":
+        p.error("expected an installed HDI")
+    if args.output and (args.output.suffix.lower() != ".hdi" or os.path.lexists(args.output)
+                        or not args.output.parent.is_dir()):
+        p.error("--output requires an unused .hdi in an existing directory")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="rs-display-") as tmp:
+        root = Path(tmp).resolve()
+        floppy = media(root, llvm, args.driver.expanduser())
+        host = TEST["build_host"](root / "host")
+        original = VD["digest"](disk)
+        try:
+            prepared = prepare(root, host, floppy, disk, args.pci)
+            if args.install_wheel:
+                target = root / "combined.hdi" if args.output else None
+                TEST["run_trial"](host, root / "wheel", llvm, prepared, pci=args.pci, npdisp=True, output=target)
+                prepared = target
+        finally:
+            if VD["digest"](disk) != original:
+                raise SystemExit("Source HDI changed")
+            print("Source HDI verified unchanged", flush=True)
+        if args.output:
+            VD["publish_hdi"](prepared, args.output)
+            print(f"New HDI: {args.output}")
+            print(f"Guest settings: 2 CPUs, NPDISP, PCI={'on' if args.pci else 'off'}, "
+                  f"RSMOUSE={'on' if args.install_wheel else 'off'}")
+
+
+if __name__ == "__main__":
+    main()

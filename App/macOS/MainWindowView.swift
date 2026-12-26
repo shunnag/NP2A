@@ -142,7 +142,7 @@ struct MainWindowView: View {
         guard let window, !isFullScreen else { return }
         let chrome = chrome(window)
         // Previews and the self-test leave the person's saved size alone.
-        if !model.isPreview, let width = WindowSizing.savedScreenWidth, picture.width > 0 {
+        if !model.isPreview, model.windowsLaunch == nil, let width = WindowSizing.savedScreenWidth, picture.width > 0 {
             WindowSizing.zoom(window, picture: picture, chrome: chrome, factor: width / picture.width, animate: false)
         } else {
             let visible = window.screen?.visibleFrame.size ?? NSScreen.main?.visibleFrame.size
@@ -158,7 +158,7 @@ struct MainWindowView: View {
 
     /// Saves the screen's width, for the next launch.
     private func rememberSize() {
-        guard let window, !isFullScreen, !model.isPreview else { return }
+        guard let window, !isFullScreen, !model.isPreview, model.windowsLaunch == nil else { return }
         WindowSizing.savedScreenWidth = WindowSizing.screenWidth(window)
     }
 

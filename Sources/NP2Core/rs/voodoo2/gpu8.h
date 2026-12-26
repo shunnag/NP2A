@@ -1,0 +1,100 @@
+// Fixed-size, host-owned input and output buffers. No CPU mapping, guest
+// address, PCI state or OS handle crosses the compute interface.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+#include "stream.h"
+#include <stdint.h>
+#include <stdbool.h>
+
+enum {
+    RS8_GROUP = 32768,
+    RS8_MATERIALS = 1024,
+    RS8_COLUMNS = 1024 / 16, RS8_TILES = RS8_COLUMNS * (768 / 16),
+    RS8_REFS = 1 << 20, RS8_BINS = 4 * RS8_TILES + 1 + RS8_REFS,
+    RS8_PIXELS = 1024 * 768,
+    RS8_SNAPSHOT = 64 * 1024 * 1024,
+    RS8_METRICS = 6
+};
+
+// Coordinates follow the Direct3D convention (pixel centres at integers).
+typedef struct {
+    float x, y, z, rw;
+    uint32_t diffuse, secondary;
+    float u, v, u1, v1, u2, v2;
+} RS8Vertex;
+
+typedef struct {
+    RS8Vertex v[3];
+    unsigned material;
+    float inverse, lod, lod1, lod2;
+} RS8Face;
+
+typedef struct {
+    RS8Image image;
+    RS8Style style;
+    RS8Layer next, third;
+    float bump[6];
+    // Zero for the fixed pipeline. Otherwise an offset + 1 into the
+    // immutable texture snapshot and this command's first face.
+    unsigned program, first;
+    // Host-only sampler hint. Never populated from the wire packet.
+    unsigned direct_dxt5;
+} RS8Material;
+
+typedef struct {
+    // tiled is zero for a flat list or log2(tile width) for a grid.
+    unsigned left, top, width, height, cards, faces, tiled, features;
+} RS8Region;
+enum { RS8_NEEDS_DXT = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
+       RS8_WIDE_TARGET = 32, RS8_RENDER = 64 };
+
+typedef struct {
+    RS8Face *faces;
+    RS8Material *materials;
+    uint8_t *textures;
+    uint32_t *plane, *bins;
+} RS8Workspace;
+
+_Static_assert(sizeof(RS8Vertex) == 48 && sizeof(RS8Face) == 164 &&
+               sizeof(RS8Material) == 512 && sizeof(RS8Region) == 32, "Metal draw layout");
+
+// CPU owns these mappings outside GPU execution. The RGB and
+// auxiliary planes remain untouched if a submission needs CPU replay.
+bool rs8_metal_map(RS8Workspace *);
+bool rs8_metal_triangles(const RS8Region *);
+bool rs8_metal_run(const RS8Region *, uint32_t counters[RS8_METRICS]);
+
+// Raw, immutable object-space draws for the integrated device. These
+// buffers are not mapped into guest memory and are never serialized.
+typedef float MeshVec __attribute__((ext_vector_type(4)));
+#define RS8_MESH_TYPES(...) __VA_ARGS__
+#include "mesh_layout8.h"
+_Static_assert(sizeof(RS8MeshState) == 1552, "indexed uniforms");
+typedef struct {
+    unsigned data, indices, count, cull;
+    unsigned x, y, width, height;
+    float near_z, far_z;
+    unsigned program; // byte offset + 1 into the checked mesh arena
+} RS8MeshDraw;
+typedef struct {
+    unsigned char *bytes;
+    RS8MeshState *uniforms;
+    bool points, programs;
+} RS8MeshArena;
+enum { RS8_MESH_BYTES = 40 * 1024 * 1024 };
+bool rs8_metal_mesh_map(RS8MeshArena *);
+bool rs8_metal_mesh_run(const RS8MeshDraw *, unsigned, const RS8Region *);
+
+// On success the complete arena stays pinned until rs8_metal_complete.
+// A null draw list selects expanded triangles. Compute is synchronous.
+bool rs8_metal_submit(const RS8MeshDraw *, unsigned, const RS8Region *);
+bool rs8_metal_busy(void);
+bool rs8_metal_complete(void);
+
+// Optional observer, owned by the serial bus thread through reset.
+typedef struct {
+    uint64_t commands, measured, encoding, waiting, gpu;
+} RS8MetalTiming;
+void rs8_metal_measure(RS8MetalTiming *);
+void rs8_metal_warm(void);
+void rs8_metal_close(void);

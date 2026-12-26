@@ -80,8 +80,30 @@ struct DisplayPane: View {
             }
             .disabled(!editor.isLoaded)
             Section("Window accelerator", scope: .machine(editor.kind)) {
-                Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
-                Button("Window Accelerator Options…") { showAccelerator = true }
+                if editor.catalog.has("rs_nd2") {
+                    Picker("Board", selection: $editor.settings.rsWindowAccelerator) {
+                        Text("Off").tag(RSWindowAccelerator.off)
+                        Text(verbatim: "Cirrus").tag(RSWindowAccelerator.cirrus)
+                        Text(verbatim: editor.settings.rsUsesPCI3D ? "NPDISP" : "RS-GPU").tag(RSWindowAccelerator.npdisp)
+                    }
+                    .pickerStyle(.segmented)
+                    .settingsHelp(editor.settings.rsUsesPCI3D
+                        ? Text("Install the matching Windows driver before switching to NPDISP. For Direct3D 7 use the RS2D and RS3D pair. Shut down Windows before resetting.")
+                        : Text("RS-GPU uses NPDISP for the desktop and Metal for 3D. Install the matching driver before switching. Keep the PCI setting used to install Windows."))
+                    if editor.settings.rsWindowAccelerator == .npdisp {
+                        if editor.settings.rsUsesPCI3D {
+                            RSVoodooGuide()
+                        } else {
+                            RSGPUDriverGuide()
+                            RSDriverLink()
+                        }
+                    } else if editor.settings.rsWindowAccelerator == .cirrus {
+                        Button("Window Accelerator Options…") { showAccelerator = true }
+                    }
+                } else {
+                    Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
+                    Button("Window Accelerator Options…") { showAccelerator = true }
+                }
             }
             .disabled(!editor.isLoaded)
         }
@@ -172,7 +194,9 @@ struct WindowAcceleratorSheet: View {
         SettingsSheet(title: "Window Accelerator", restoreTitle: "Restore Accelerator Defaults",
                       keys: Self.keys, editor: editor) {
             Section {
-                Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
+                if !editor.catalog.has("rs_nd2") {
+                    Toggle("Window accelerator board (Cirrus Logic GD54xx)", isOn: editor.bool("USE_CLGD"))
+                }
                 Picker("Board", selection: editor.number("CLGDTYPE")) {
                     ForEach(Self.boards, id: \.id) { board in
                         // The PCI CL-GD5446 needs the PCI bus of PC-9821 mode

@@ -1,0 +1,286 @@
+# Neko Project 21/W への提案用パッチ
+
+[配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β7 本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
+
+| 提案する差分 | 確認する動作 | 個別試験 |
+| --- | --- | --- |
+| [PITとRDTSC](rev108b7-pit-tsc.patch) | タイマーを早めた直後の時刻、リセット、倍率の計算 | [test-pit-tsc.py](test-pit-tsc.py) |
+| [SSEとSSE2](rev108b7-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタを読み書きするときの順序 | [test-sse-alias.py](test-sse-alias.py) |
+| [MMXとSSE2のシフト](rev108b7-packed-shift.patch) | PSRADの上位2要素、シフト量と境界値 | [test-sse-alias.py](test-sse-alias.py) |
+| [MOVSS](rev108b7-movss.patch) | 32ビットの転送で宛先上位を保持するレジスタ形と消去するメモリ読み込み | [test-sse-alias.py](test-sse-alias.py) |
+| [保存と復元](rev108b7-device-state.patch) | 転送前のCirrusとPCIにホストのアドレスを残さない | [test-state.py](test-state.py) |
+| [NT共有ドライブ](rev108b7-hostdrvnt.patch) | 一覧の最後の1件とバッファ不足時の再試行 | [test-hostdrive.py](test-hostdrive.py) |
+| [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
+| [NPDISPの複数領域](rev108b7-npdisp-regions.patch) | 離れた可視領域の間にある隙間を読み出さずに一括退避 | [test-regions.py](test-regions.py) |
+| [NPDISPの拡大縮小](rev108b7-npdisp-scale.patch) | COLORONCOLORで各出力画素の中心を転送元へ写す | [修正前と修正後の比較](test-effects.py) |
+| [NPDISPの線と色](rev108b7-npdisp-effects.patch) | 単色の線、グラデーション、透過色、半透明合成を32ビットの画面に描く | [test-effects.py](test-effects.py) |
+| [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
+| [PCI BIOS](rev108b7-pci-find.patch) | 同一型番の2枚目を検索し、3枚目で終了 | [test-pci-find.py](test-pci-find.py) |
+| [PCIのファンクションと構成書き込み](rev108b7-pci-function.patch) | 同じ1枚への応答を機能0に限り、BIOS経由の書き込みでもレジスタを保護 | [test-pci-function.py](test-pci-function.py) |
+| [PCI 構成ヘッダー](rev108b7-pci-header.patch) | 割り込み情報が機器固有レジスタに重ならない | [test-pci-header.py](test-pci-header.py) |
+| [NPMOUSEの初期化](rev108b7-npmouse-lock.patch) | NP2の識別に失敗してもロックと割り込みレベルを元に戻す | [test-npmouse.py](test-npmouse.py) |
+| [NPMOUSEのビルド](rev108b7-npmouse-kdprint.patch) | WDMのKdPrintマクロで通常版とデバッグ版をビルドする | [test-npmouse.py](test-npmouse.py) の `--bin` |
+| [Windowsホスト](rev108b7-wheel-host.patch)と[NPMOUSE](rev108b7-npmouse-wheel.patch) | シームレス操作中に縦ホイールをWindows 2000へ渡す | [test-wheel.py](test-wheel.py) |
+
+各試験は上記のソースZIPをそのまま受け取り、一時フォルダで対象の差分だけを適用します。MacではPython 3.9以降、Git、ClangとClang++を用意し、リポジトリのルートで次のように実行します。Windowsのディスクやゲスト用ドライバは不要です。
+
+```sh
+src="/path/to/np21w-src-rev108-scanlines-v2.zip"
+python3 Patches/NP21W/test-pit-tsc.py "$src"
+python3 Patches/NP21W/test-state.py "$src"
+python3 Patches/NP21W/test-hostdrive.py "$src"
+python3 Patches/NP21W/test-npdisp.py "$src" --sanitize
+python3 Patches/NP21W/test-regions.py "$src" --sanitize
+python3 Patches/NP21W/test-regions.py "$src" --timing
+python3 Patches/NP21W/test-effects.py "$src" --sanitize
+python3 Patches/NP21W/test-packed.py "$src"
+python3 Patches/NP21W/test-sse-alias.py "$src" --np2kai
+python3 Patches/NP21W/test-pci-find.py "$src"
+python3 Patches/NP21W/test-pci-header.py "$src"
+python3 Patches/NP21W/test-pci-function.py "$src"
+python3 Patches/NP21W/test-npmouse.py "$src"
+python3 Patches/NP21W/test-wheel.py "$src"
+```
+
+## PITとRDTSC
+
+PC-9821で実行中のプログラムがPITの期限を早めると、`nevent_set` は実行区間の長さと残り時間を同じだけ減らします。区間に入った時点で時刻に足した値は変わらないため、直後に残り時間だけを引くと時刻が先に進み、区間を抜けると元に戻ります。
+
+[提案](rev108b7-pit-tsc.patch)では、読み出し時にも区間終了時と同じ計算で加算分を置き換えます。クロック倍率を掛ける前に64ビットに広げ、`CPU_SHUT` がカウンターを消去した場合は差し引く予定の加算分だけを復元します。HAXMとWHPXがホストのカウンターを読むコードには手を加えていません。
+
+[試験](test-pit-tsc.py)はZIPから取り出した `nevent_set`、`RDTSC`、区間の入り口・リセット・終了の計算を使います。4,096クロックの区間で96クロック経過後に16クロック後のイベントを予約し、次の区間の16クロック目と比較すると、修正前は4,080 → 128、修正後は96 → 128でした。`CONSTTSC` の両設定で、倍率比が整数の8,192区間と端数を含む4,096区間をASan・UBSan付きで確認しました。
+
+試験用に外側のループと機器、リセットによるカウンター消去を模擬しています。NP21/WのWindows実行ファイルでは未検証です。NP2A側は[起動セクタ](../../Tests/CoreBench/pit-interval.S)から実際にPITを書き換えます。[移植方法と試験結果](../../Docs/RS/port.md)も参照してください。
+
+## 同一レジスタの並べ替え
+
+`UNPCKLPS xmm0,xmm0` の低位から2要素が A, B なら、結果は A, A, B, B です。元のコードは2番目の値を先に書き換え、最後も A にします。`SHUFPD xmm0,xmm0,1` は64ビットずつ入れ替えるところ、高位が両方に入ります。差分は必要な値を読む順番と一時退避だけを変え、ビットをそのまま移します。アドレス計算、例外判定、消費クロックには触れません。
+
+試験は [NP2Aと共通のハーネス](../../Tests/CoreBench/sse-alias.c) に、元のオペランド読み込み関数と命令本体を組み込みます。宛先8本、入力8本とメモリ、SHUFPDの即値256通りを検査します。18,504件中、元の両コアでUNPCKLPSが8件、SHUFPDが512件失敗し、修正後は全件一致しました。NP21/Wは配布ソースから切り出した処理の試験です。NP2A側では [実際のゲスト命令](../../Tests/RS/sse-alias.inc) でも検査します。
+
+[MOVSSの旧形式](https://www.felixcloutier.com/x86/movss) では、レジスタからレジスタに転送したとき、宛先の上位96ビットは残ります。メモリからの読み込みでのみ消去します。元の `F3 0F 10` はどちらでも消去していたので、読み込み元によって処理を分けました。逆方向の `F3 0F 11` も含め整数のまま値を移します。別パッチで単独適用できます。両コアとも144件中64件の不一致が解消し、[実行中のページ境界での確認](../../Tests/RS/media-pages.inc) もNP2AのCore i設定で通りました。
+
+## パック整数のシフト
+
+[シフト用の差分](rev108b7-packed-shift.patch)は、MMXとSSE2の演算部分に適用します。並べ替えとMOVSSの修正は前提になりません。
+
+- `PSRAD xmm0,xmm1` で、xmm0を下位から `81234567 12345678 f0000000 76543210`、xmm1を4とします。[Intelの仕様](https://intel.github.io/SDM/instruction/PSRAW-PSRAD-PSRAQ.html)による結果は `f8123456 01234567 ff000000 07654321` です。従来はループの上限が2で、後ろの2個が元の値のまま残りました。
+- SSE2の可変シフトは[入力の下位64ビット](https://clang.llvm.org/doxygen/emmintrin_8h.html)でシフト量を指定します。従来は上位64ビットのどこかが1でも過大な値と判定していました。メモリの読み込みは128ビットのまま維持します。入力と出力が重なるときもシフト量は先に決定します。
+- 算術右シフトは16ビットなら15、32ビットなら31を上限にできます。負数は各ビットを反転して論理右シフトし、再度反転します。シフト量0から最大値までCでビット幅以上のシフトを行わず、負の符号付き整数の右シフトにも依存しません。
+
+[共通の試験](../../Tests/CoreBench/packed-shift.c)で修正前の上位2要素の不一致を16件、シフト量の不一致を96件確認しました。修正後は両コアとも180,992件が1ビットずつ求めた答えと一致しました。即値全256通り、レジスタ、メモリ、同一レジスタ、32ビットに収まらない量を含みます。NP21/W用はrev108β7の該当関数を切り出した検査です。[PC-9821の起動ディスク試験](../../Tests/RS/sse-shifts.inc)はNP2A-RSで実行できます。
+
+## Windows 2000用NPMOUSEを確認する
+
+`np2tool/npmouse/w2k/npmouse.c` の `SendNP2Check` は「NP2」の照合途中で戻るときにロックを解放していません。[取得前のIRQLを使って解放](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kereleasespinlock)する差分を用意しました。元の関数を使い、初期IRQL 0・1・2と、正常応答・先頭・中央・末尾の不一致を組み合わせた模擬ポート試験で、解放漏れは12件中9件から0件になりました。通常の初期化はIRQL 0で行います。既に起動したゲストの速度への効果は見込んでいません。
+
+もう一つの差分は[二重の括弧を要求するKdPrint](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/wdm/nf-wdm-kdprint)に合わせます。下のコマンドで未修正のマクロ展開エラーを再現し、修正後は `DBG=0` と `DBG=1` の両方でx86向けにリンクします。インポートは `ntoskrnl.exe` と `HAL.dll` だけで、デバッグ時だけ `DbgPrint` を参照します。確認したのは配布ZIPに含まれるソースで、既存の配布バイナリへの適用状況は不明です。
+
+```sh
+python3 Patches/NP21W/test-npmouse.py "$src" --bin /path/to/llvm-mingw/bin
+```
+
+### 任意機能として縦ホイールを渡す
+
+この組み合わせでのみ、ホストとゲストの両方を更新します。初期化とビルドの修正は単独でも使えます。Windowsホストへの変更は `rev108b7-wheel-host.patch` だけです。NPMOUSEをビルドするときは `npmouse-lock`、`npmouse-kdprint`、`npmouse-wheel` の順に適用します。元のCP932のまま `git apply` を使ってください。
+
+ホストでキャプチャなしの操作を有効にし、終了後に設定ファイルの `WHEELACT` を `5` にします。ShiftまたはCtrlを押した時も渡したい場合に限って `WHEELAC2` も `5` にします。既存の0〜4の意味と既定値は維持しています。現段階で5を選べるメニューはありません。
+
+[07EFh の問い合わせ](../../Docs/RS/windows2000-wheel.md#np21w-に提案できる部分)が成立するまで移動は発生しません。ウィンドウが前面にあり、表示領域内でキャプチャしていないときにだけ、[WM_MOUSEWHEELの符号付き差分](https://learn.microsoft.com/en-us/windows/win32/inputdev/wm-mousewheel)を受け取ります。半目盛りを保持し、フォーカスを失ったときや画面外へ出たときには破棄します。キャプチャ時にも未送信の入力を捨てますが、相対座標での `mw1` によるドライバの認識はポートのリセットまで維持します。ゲストには1回の読み出しで±31目盛りまで渡せます。ゲスト側には元の `getmpos` も残ります。
+
+```sh
+bin=/path/to/llvm-mingw/bin
+python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin"
+# 以下はNP2A-RSのチェックアウトと、電源を切った検証用HDIが必要
+python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk"
+python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
+```
+
+- オプションなしでは、差分を適用した実際の関数を模擬ポートで接続します。全65,536座標、目盛りの累積、相殺、壊れた返信、複数ボタン、移動の重複をASan・UBSanで検査します。
+- 初期の提案では、相対座標でのゲスト起動時の問い合わせを記録せず、画面に入ってすぐの最初の1目盛りを捨てていました。模擬ポートで再現し、修正後は最初の1目盛りだけを正しい符号で送り、ゲストが未対応のままなら余分なマウス移動を起こさないことを確認しました。
+- `--bin` ではホストの `mousemng.cpp`、`np2.cpp`、`np2sysp.c` をWin32・x64用に変更前後でコンパイルしました。いずれも追加警告なしで、増えた外部関数はマウス関連の3つです。ホスト本体のリンクとWindows上のUI動作は未確認です。ゲスト用のドライバは通常版とデバッグ版をx86用にリンクしました。
+- `--hdi` は[RSの試験と同じ環境](../../Docs/RS/windows2000-wheel.md)で、公開ソースからその場で作ったNPMOUSEを複製にのみ導入します。ホストはMac用RSです。Windows 2000 SP4・2 CPUで4回のホイール入力が先頭行1→4→10→4→1に対応し、入力位置は変わりませんでした。ボタンの押下と解放、キャプチャ中の抑止、元のドライバへの復元も確認しました。`--legacy` はホストから新しいコマンドを外す試験です。
+
+## エミュレータ本体の14ファイルをWindows向けにコンパイルする
+
+本体用の14件を対象にします。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
+
+```sh
+python3 Patches/NP21W/test-win-objects.py \
+  /path/to/np21w-src-rev108-scanlines-v2.zip \
+  --bin /path/to/llvm-mingw/bin
+```
+
+M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcxproj` のReleaseの定義とヘッダ検索順を使用しました。Clang用にCP932をUTF-8に変換し、元のMSVC側と同じ `sigjmp_buf` の別名を指定しました。Cではさらに空の引数リストを引数なしとして扱うC23と `tchar.h` を使いました。Cirrusと共有ドライブに元からあるポインタ型の不一致は警告として両方で比較しました。別のソース版に差し替えた場合は照合を中止します。
+
+| ファイル | Win32の警告数 | x64の警告数 | 外部関数名の数（各対象） |
+| --- | ---: | ---: | ---: |
+| `statsave.c` | 6 → 6 | 7 → 7 | 6 |
+| `generic/hostdrvnt.c` | 11 → 11 | 12 → 12 | 11 |
+| `wab/cirrus_vga.c` | 17 → 17 | 18 → 18 | 113 |
+| `wab/npdisp2k/npdisp_w2k_blt.cpp` | 0 → 0 | 1 → 1 | 9 |
+| `wab/npdisp2k/npdisp_w2k.cpp` | 0 → 0 | 1 → 1 | 31 |
+| `wab/npdisp2k/npdisp_w2k_gdi.cpp` | 0 → 0 | 1 → 1 | 1 |
+| `wab/npdisp2k/npdisp_w2k_stretch.cpp` | 0 → 0 | 1 → 1 | 11 → 12 |
+| `bios/bios1a.c` | 0 → 0 | 1 → 1 | 5 |
+| `io/pcidev.c` | 0 → 0 | 1 → 1 | 12 |
+| `i386c/ia32/instructions/sse/sse.c` | 0 → 0 | 1 → 1 | 72 |
+| `i386c/ia32/instructions/sse2/sse2.c` | 5 → 5 | 6 → 6 | 138 |
+| `i386c/ia32/instructions/mmx/mmx.c` | 13 → 13 | 14 → 14 | 52 |
+| `i386c/ia32/instructions/system_inst.c` | 0 → 0 | 1 → 1 | 36 |
+| `pccore.c` | 4 → 4 | 5 → 5 | 15 → 16 |
+
+28組すべてでCOFFの対象CPU、命令を含むセクションの変化、既存の外部関数名の維持、警告内容の追加がないことを確認しました。新規の外部関数はGDIが呼ぶ `npdisp_w2k_hostCallEffects` と、RDTSCが呼ぶ `pccore_tsc_now` です。後者は `system_inst.c` からの参照名と `pccore.c` が定義する名前がWin32とx64の両方で一致することも検査しました。これは変更対象をファイルごとにビルドした結果です。WindowsでのMSVCによる全体のリンクと起動、実際のユーザー操作の確認は残ります。各動作の試験は以下の項目を参照してください。
+
+## 複数の可視領域をまたぐスクロール
+
+対象は画面から同じ画面への転送で、書き込み先が転送元と重なる場合です。元のコードは可視部分を囲む長方形を丸ごと保存します。左上と右下しか見えていないときも、その間の画素を読みます。一方、矩形ごとに読み書きを交互に行うと、後で読みたい画素が既に前の矩形の描画で変わっている可能性があります。
+
+[提案](rev108b7-npdisp-regions.patch)では描画順を維持し、最初の書き込みに先立って全領域の転送元を確保します。複数の矩形が外接長方形の半分以下を占める場合だけ、行ごとに詰めて保存します。常に詰める案ではほぼ全画面の場合に169.33から207.27 µsへ悪化したので、密な場合は連続した長い行を従来どおり読み出します。半分という境界は今回の試験用の目安です。
+
+| 四隅の領域 | 要求する作業領域のバイト数 | 適用前 | 適用後 |
+|---|---:|---:|---:|
+| 最大32×32 | 3,103,884 → 16,384 | 71.17 µs | 1.17 µs |
+| 最大256×256 | 3,103,884 → 1,048,576 | 103.20 µs | 46.23 µs |
+| ほぼ全画面 | 3,103,884 → 3,103,884 | 171.70 µs | 169.80 µs |
+
+M4 Max、Clang `-O2` で[元のBitBlt関数とパッチ適用後の関数](test-regions.cpp)をそれぞれ呼びました。1024×768、32ビット、右へ7・下へ5画素のXORです。1標本は32回の平均で、適用前、後、後、前の順を5組実行した各10標本の中央値です。表は単独適用での結果です。Windows全体の速度や常駐メモリの変化はこの試験では分かりません。
+
+画素の比較では8・16・24・32ビット、15通りの移動、3通りの面積、全256種類の3入力論理演算で、行末の余白まで46,080面が一致しました。単一矩形の[行退避パッチ](rev108b7-npdisp-row.patch)の有無を切り替えて同じ試験を行います。ゲストメモリの読み出し、時間計上、画面の更新通知はテスト用です。単色ブラシを使います。
+
+### 日本語版Windows 2000 SP4からの要求
+
+[RS2D試験ドライバ](../../Docs/RS/windows2000-rs2d.md)の出した同じ128要求を、NP21/Wの元のBitBlt関数、提案を適用した関数、NP2A-RSのC実装の順に独立した画面で処理し、毎回1024×768画素すべてを照合しました。3通りで差分はありませんでした。画面間の退避を詰めた37要求、従来どおり退避した37要求、退避不要の54要求で、要求した退避量の合計は6,131,988から3,792,452バイトになりました。計時用ビルドとは分けています。
+
+```sh
+# NP2A-RSのチェックアウト内。Xe10でセットアップ済み、電源オフの検証用HDIを使用
+Scripts/test-rs-2d --hdi "$disk" --llvm-mingw "$llvm" --np21w-source "$src"
+```
+
+公開版NPDISP 0.3はこの条件で可視領域の一覧を送りませんでした。提案を利用するには、ゲスト側から複数矩形をまとめて送る変更も必要です。WindowsホストでのNP21/W全体の動作と速度は未検証です。
+
+## Windows 2000で拡大縮小後の色を合わせる
+
+[対象の差分](rev108b7-npdisp-scale.patch)だけでrev108β7に適用できます。変更は `npdisp_w2k_stretch.cpp` の座標計算だけです。`COLORONCOLOR` の転送で、出力先の各画素の中心を転送元に写します。[MicrosoftのDrvStretchBltの矩形定義](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvstretchblt)と日本語版SP4の32ビット表示を照合しました。たとえば横4画素を2画素に縮める場合、左から0番と2番を選ぶとずれます。1番と3番を選ぶとWindowsの結果と合います。
+
+```text
+転送元の位置 = floor((2 × 出力先矩形内の位置 + 1) × 元の長さ / (2 × 出力先の長さ))
+```
+
+クリップ前の矩形を基準にして、乗算前に64ビットへ拡張します。元の画像の退避、画面の更新範囲、ROPの判定、クロック計算は既存のままです。
+
+下記の `test-effects.py` はパッチ適用前の関数も別の名前空間で呼びます。負の行間隔、パディング、左上のクリップを含む8・16・24・32ビットの単体試験では、画素中心から別途計算した41,740画素に対する不一致が21,052から0になりました。
+
+`--hdi` を付けた場合は、[RSSCALE](../../Tests/RS/Work/win32-scale.c)の各要求について修正前の処理を画面の複製に、修正後を実際の出力に適用します。32ビットで受理した事前検査286件のうち280件、続く128件のすべてで出力に差がありました。修正後の画面はクリップ、重なる領域などを含め、Windowsが独立に描いたDIBと全271,128画素で一致しました。チェックサムは `cb9ac722` です。8・16・24ビットは単体試験までです。2つの処理の比較を含むため、このモードは速度評価には使えません。
+
+## Windows 2000のNPDISPで線、透過色、半透明、グラデーションを処理する
+
+0.3のゲストドライバとrev108β7の通信定義にはこの4種類があります。[差分](rev108b7-npdisp-effects.patch)では、32ビット時に `HOST_LINE` と `HOST_EFFECTS` を返し、`npdisp_w2k_hostCallGdi` から既存の転送処理と同じファイルに渡します。追加の依存やWindows側ドライバの再インストールは不要です。CPUクロックは既存の `npdisp_w2k_chargePixels` を通します。
+
+単色の水平・垂直・45度の線は終点を除きます。矩形のグラデーションでは減少方向の補間の切り下げが重要です。透過色と半透明は拡大縮小なし、色変換なしのコピーを扱います。転送元を先に保存するため、同じ画面上で矩形が重なる場合や、負の行間隔をたどった最後のページを読めない場合も、途中まで描いた状態でWindowsに戻りません。原点の移動、複数矩形のクリップ、半透明度の2種類の同時指定などはWindows側に任せます。RS固有のNEON処理は含めていません。
+
+`test-effects.py` はソースZIPの照合後に線と色、拡大縮小の2つの差分を適用します。まず実際の構造体、ディスパッチャ、矩形の交差、転送元の退避と描画関数を抜き出して[単体試験](test-effects.cpp)を実行します。NP2A-RSのチェックアウトがあれば、さらに[ゲストのRSFX試験](../../Tests/RS/Work/win32-fx.c)が行えます。
+
+```sh
+export LLD_LINK=/path/to/llvm-mingw/bin/lld-link
+python3 Patches/NP21W/test-effects.py "$src" --sanitize --hdi "/path/to/NPDISP.hdi"
+```
+
+`--hdi` は自動ログオンできる日本語版SP4、2 CPU、PCIなし、86音源、NPDISP 0.3で1024×768、32ビットの終了済みディスクが対象です。複製を作り、一時ビルドしたRSで動かします。4操作と拡大縮小はパッチ適用後のC++を通し、ゲストページの読み取り、画面出力、CPU、文字描画はRSが担当します。`--sanitize` は前半の単体試験に適用されます。
+
+実測では検査区間で線11件、透過色1件、半透明1件、グラデーション145件を処理しました。続く128件は透過色26件、半透明50件、グラデーション52件を処理し、Windowsのメモリ上のビットマップと合計271,128画素で差分0、RGBのチェックサムは `8adbd2ee` でした。実際のNP21/Wのページ変換、表示、クロック、速度はWindowsホストで改めて確認が必要です。
+
+## PCIの割り込み設定とボード固有のレジスタ
+
+[標準ヘッダーの配置](https://github.com/torvalds/linux/blob/master/include/uapi/linux/pci_regs.h)では、Type 00h は64バイトで、34h に1バイトの Capabilities Pointer、3Ch に Interrupt Line、3Dh に Interrupt Pin が入ります。`io/pcidev.h` の `capsptr` が2バイトなので、直後の予約領域3バイトとアラインメントを合わせると、割り込み情報は40hと41hへずれます。Voodoo2なら40hは `initEnable` です。
+
+[1行の変更](rev108b7-pci-header.patch)でヘッダーが68バイトから64バイトになります。テストでは元の型をそのままコンパイルし、40hに `D0800801h` を置いたあとに割り込みとレイテンシの4バイトを設定します。変更前は40hの値が壊れ、変更後は3Ch〜3Fhだけが変わります。設定領域全体は256バイトの共用体で、サイズはそのままです。旧ステート内の誤った位置の値を移動する処理はありません。採用時は各内蔵ブリッジ・Cirrusの初期値とPCIルーティング表もコールドブートで確認してください。
+
+## PCIで同一型番を2枚探す
+
+[PCI BIOS 2.1 §4.1.2](https://www-online.kek.jp/~yasu/Parallel-CAMAC/bios21spec.pdf#page=13) の Find PCI Device（AX=B102h）はSIで一致順を指定します。元の処理は毎回先頭を返すため、SIを増やして列挙するプログラムが終了できません。クラス検索と同様に、有効でベンダーとデバイスの両IDが一致したときだけ番号を減らします。DX=FFFFh には BAD_VENDOR_ID を返します。
+
+スロット5と28の両方に `121A:0002` を置いた試験では、SI=0ならBX=0028h、1なら00E0h、2以降ならCF=1、AH=86hになります。SI全域と不正なベンダーIDの計65,537件で、不一致が65,536件から0件になりました。NP21/Wでは配布ソースの該当分岐を抽出して検査し、[NP2kai版](../NP2kai/0121-pci-find.patch)では実際のコアに対し16ビットとBIOS32の両方の呼び出しを試しています。どのカードを有効にするかは変更しません。PC-98側の割り込み入口やWindowsのPnPがこの関数を利用するかは別途確認が必要です。
+
+## PCIの同じカードを重複して数えない
+
+機能番号0〜7をすべて調べると、現状は同じ構成空間が8回見えます。[提案する変更](rev108b7-pci-function.patch)は1スロットに1機能分の設定しか持たないこの版で、機能0だけを有効にします。将来マルチファンクション機器を実装する場合は、それぞれの機能に構成空間を持たせてから追加します。
+
+[個別試験](test-pci-function.py)では元のソースZIPからポート処理、構成ヘッダー、BIOS分岐を取り出し、スロット12の1枚を検査します。ポートとBIOSの検出は両方とも8件から1件になり、未実装機能への書き込み通知は21回から0回になりました。BIOSの1、2、4バイト書き込みではすべて読み出し専用ビットを維持し、デバイスへ各1回通知し、CF8hのアドレスを元に戻しました。機能1の書き込みでD000領域の設定が変わらないことも確認しました。
+
+[NP2kai版](../NP2kai/0127-pci-function.patch)では同じ問題を[通常コアの機器試験](../../Tests/CoreBench/Devices/cirrus.inc)で確認できます。NP21/W用の変更は仮想カードを追加せず、上記の2枚目検索と構成ヘッダーの差分から独立して適用できます。
+
+## 保存中のホストアドレスをなくす
+
+Windows 2000の同じ処理を複数回再生したところ、CirrusとPCIの保存内容にプロセスごとの差がありました。[差分](rev108b7-device-state.patch)は次の2点を変更します。
+
+- Cirrusの初回BitBLT前は転送位置のポインタがNULLになり得ます。そこで配列先頭との差を求めるとCの動作が未定義です。未開始時は2個のゼロを書き、復元時も開始位置が終了位置より後ろの場合や、終了位置がバッファ末尾を超える場合は先頭に戻します。転送中の有効なオフセットと末尾の直後は保存できます。
+- PCIの構造体をそのまま保存するとレジスタ書き込み関数のアドレスが残ります。保存時は複製上で各スロットの `regwfn` を消します。復元時も旧ファイルの値を消し、従来の `pcidev_bind` と `pc98_cirrus_vga_load` で実行中の関数を設定します。
+
+レコード長、バージョン、PCI設定空間、関数の再登録順を維持します。ポインタ幅が異なるビルド間の互換性や、転送の途中で保存した場合のROPの再現は別件です。
+
+## 再現方法
+
+配布物の中にあるソースZIPのSHA-256は `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482` です。リポジトリのルートで以下を実行します。
+
+```sh
+python3 Patches/NP21W/test-state.py /path/to/np21w-src-rev108-scanlines-v2.zip
+```
+
+Python 3、Git、Clangが必要です。テストは対象5ファイルの内容を照合し、一時ディレクトリで差分を適用します。変更したCの処理、元のPCI型、転送位置を進めるマクロを取り出し、メモリ上の入出力でASanとUBSanを有効にして実行します。Windowsやゲストディスクは不要です。対象版と異なるファイルは自動で更新せず、再登録経路と構造体を再確認してください。
+
+M4 Max上で全32スロット、旧形式、メモリ確保失敗、PCI以外のレコード、転送前と8,193通りの位置、範囲外3例を確認しました。対応するNP2kai版では [0108](../NP2kai/0108-device-state.patch) と [実際のコアを使う試験](../../Scripts/test-core-devices)に加えて、Windows 2000を起動して復元を確認しています。
+
+**上流での確認項目**　NP21/WのWindows版全体は未ビルドです。採用前にWindowsの32ビット版・64ビット版で、PCIの有無と内蔵Cirrusの有無を変えて保存し、別プロセスで復元してからPCI設定の読み書きと画面転送を確認してください。
+
+## NT共有ドライブの一覧とバッファの境界
+
+[Hostdrv for Windows NT 1.5](https://simk98.github.io/np21w/help/hostdrv.html) でWindows 2000から共有ドライブを開くと、Mac版ではドライブが見えても一覧が空になりました。長さの判定がホストの `MAX_PATH` に依存し、Windows向けの616バイトがMac上で8,288バイトになっていました。さらに、元の複数件処理は長さが1件分と一致すると0件、2件分なら1件しか返せません。この境界条件はWindowsで `MAX_PATH=260` でも発生します。
+
+[差分](rev108b7-hostdrvnt.patch)はWin32版の従来の固定長を保ちます。ファイル名の開始位置94バイトと260個のUTF-16コード単位を合わせ、[Microsoftの配置規則](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_both_dir_information)に従い8の倍数に切り上げます。616はこのドライバとの取り決めで、NT一般の固定長ではありません。
+
+- 1件指定のときは長さを確かめてから検索を進めます。容量不足で再試行したとき先頭の1件を失いません。
+- 複数件のときは残り領域と1件の長さが同じなら格納します。各件のサイズと名前の末尾をクリアし、最後のレコードの先頭4バイトだけをゼロにします。
+
+```sh
+python3 Patches/NP21W/test-hostdrive.py /path/to/np21w-src-rev108-scanlines-v2.zip
+```
+
+テストは公式ソースのハッシュを確認し、差分の適用後に実際の型、長さの計算、初期化、単独・複数の格納ループをコンパイルします。検索カーソルとゲストメモリはテスト用です。両方のパス長について615、616、1,231〜1,848バイトの境界と再試行を確認しました。WindowsホストではNTFSの短縮名、長い名前、空ディレクトリ、エクスプローラの再読み込みも確認してください。
+
+RSのフォルダ選択、読み取り専用の実装、ポートの接続は [0116](../NP2kai/0116-rs-hostdrive.patch) と [ntshare.c](../../Sources/NP2Core/rs/ntshare.c) に分離しています。
+
+## NPDISPの画面内転送で退避する範囲を減らす
+
+rev108β7は、重なった領域に対する論理演算で転送元を事前に保存しています。[差分](rev108b7-npdisp-row.patch)は結果を保ったまま、ブラシを使わない単一矩形で必要な退避を最大1行に抑えます。複数の矩形が絡む場合やブラシが必要な場合には従来の経路を使います。ゲストのクロック計算、描画範囲の通知、ドライバとの通信は変更しません。
+
+- 下へ移動する場合は下の行から、上へ移動する場合は上の行から処理します。
+- 同じ行を右へ移動する論理演算で、未処理の画素に上書きする場合だけ元の1行を保存します。単純コピーは従来の `memmove` で処理します。
+- 1024×768・32ビットの矩形を右に1画素ずらしてXORする例では、バッファの要求サイズが3,145,728バイトから4,096バイトになります。すでに確保済みの領域が解放されることや、プロセスの常駐メモリがその分減ることは意味しません。
+
+```sh
+python3 Patches/NP21W/test-npdisp.py /path/to/np21w-src-rev108-scanlines-v2.zip --sanitize
+```
+
+公式ソースをハッシュで照合し、元の矩形退避とパッチ後の処理を同じプログラムに組み込みます。M4 Maxで8・16・24・32ビット、転送元を使う12演算、全方向の重なり、幅の広い行など14,161例を比較し、行の余白も含めて一致しました。対象は転送関数です。Windowsホストの本体では、クリッピングやフレーム更新も含めた確認が必要です。
+
+ゲスト側で確認するには [Windows 2000用の試験ディスク](../../Docs/RS/windows2000-desktop.md#動作を確かめる) の `DRAW.BAT` を使います。PC-9800版SP4では、同一ビットマップ上の重なるXORで、比較用のメモリ描画も転送前の値から求めた結果と異なることがありました。この操作だけは元の画素を別に保存して判定し、`screen=0` が正解です。RSの結果は[測定記録](../../Docs/RS/windows2000-performance.md)に記載しています。
+
+## Cirrusの画素書き込みの判定をまとめる
+
+PC-9800版Windows 2000 SP4でXe10を使うと、ドライバがMMIOを有効にしたまま、制御レジスタから離れた画素にも32ビット単位で書き込みます。従来はバイトごとに同じモードと転送先を調べていました。[差分](rev108b7-cirrus-packed.patch)は、連続した通常の画素に収まる16・32ビット書き込みだけ、最初に一度判定します。メモリの境界、MMIO、プレーナ、色展開、BitBLTへのデータ転送、ビッグエンディアンでは元の処理を使います。5446用の特例と更新通知の呼び出し順も維持します。
+
+```sh
+python3 Patches/NP21W/test-packed.py /path/to/np21w-src-rev108-scanlines-v2.zip --timing
+```
+
+このリポジトリ内で `--np2kai` も付けると、[0118](../NP2kai/0118-perf-cirrus-packed.patch) の適用前後も調べます。各ソースにつき通常と `TARGET_WORDS_BIGENDIAN` の2通りでそれぞれ2,621,440例をASan・UBSan付きで比較しました。VRAMと更新フラグ、模擬したMMIO・BitBLTなどの呼び出し記録が全例で一致しました。ビッグエンディアンは条件コンパイルの試験です。
+
+| rev108β7の書き込み幅 | 位置 | 変更前 | 変更後 |
+| --- | --- | ---: | ---: |
+| 16ビット | 整列 | 57.381 ms | 26.135 ms |
+| 16ビット | 1バイトずらす | 57.212 ms | 26.196 ms |
+| 32ビット | 整列 | 55.296 ms | 13.853 ms |
+| 32ビット | 1バイトずらす | 57.279 ms | 13.834 ms |
+
+`--timing` はM4 Max・Clang `-O3` で関数だけを計測した例です。1行1,600バイトの画面で320×192画素・16ビット色の矩形を256回書き込み、前後の順序を交互に変えた10試行の中央値です。`cpu_physical_memory_set_dirty` は対象ソースと同じ空の関数です。各試行で4 MiB全体も比較しています。Windowsホストでのアプリ全体の速度は別途測定が必要です。

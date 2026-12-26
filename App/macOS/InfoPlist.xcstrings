@@ -25,13 +25,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NP2A"
+            "value" : "NP2A-RS"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NP2A"
+            "value" : "NP2A-RS"
           }
         }
       }
@@ -42,13 +42,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NP2A"
+            "value" : "NP2A-RS"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "NP2A"
+            "value" : "NP2A-RS"
           }
         }
       }

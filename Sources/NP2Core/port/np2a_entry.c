@@ -97,10 +97,20 @@ const np2a_core_api *NP2A_CORE_ENTRY(void)
 		.calendar_set = np2a_calendar_set,
 		.initialize_with_soundfont = np2a_initialize_with_soundfont,
 		.neirokit_version = np2a_neirokit_version,
+		.rs_select = np2a_rs_select,
+		.rs_get_status = np2a_rs_get_status,
+		.rs_processors = np2a_rs_processors,
+		.rs_text_send = np2a_rs_text_send,
+		.rs_text_receive = np2a_rs_text_receive,
+		.joystick_sample = np2a_joystick_sample,
 		.mouse_position = np2a_mouse_position,
 		.mouse_position_used = np2a_mouse_position_used,
+		.rs_share_folder = np2a_rs_share_folder,
 		.audio_fast_forward = np2a_audio_fast_forward,
 		.audio_output_epoch = np2a_audio_output_epoch,
+		.mouse_wheel = np2a_mouse_wheel,
+		.get_rgb565 = np2a_get_rgb565,
+		.run_frame_with_flips = np2a_run_frame_with_flips,
 	};
 	return &api;
 }

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build a locally signed NP2A.app from this checkout.
+# Build a locally signed NP2A-RS.app from this checkout.
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -22,10 +22,12 @@ if (( refresh )); then Scripts/patch-upstream; fi
 Scripts/patch-upstream --check
 Scripts/gen-core-api --check
 
-bundle=io.github.shunnag.NP2A
+bundle=io.github.shunnag.NP2A.RS
+export NP2A_RS=1
+expected_rs=1
 case "$NP2A_FMGEN" in
-    0) derived="$PWD/.build/NP2A-mac"; destination="$PWD/out/NP2A.app" ;;
-    1) derived="$PWD/.build/NP2A-mac-fmgen"; destination="$PWD/out/fmgen/NP2A.app"; bundle+=.fmgen ;;
+    0) derived="$PWD/.build/NP2A-RS-mac"; destination="$PWD/out/NP2A-RS.app" ;;
+    1) derived="$PWD/.build/NP2A-RS-mac-fmgen"; destination="$PWD/out/fmgen/NP2A-RS.app"; bundle+=.fmgen ;;
     *) echo "NP2A_FMGEN must be 0 or 1." >&2; exit 2 ;;
 esac
 if [[ -e Vendor/NP2kai/.git ]]; then
@@ -36,9 +38,16 @@ fi
 xcodebuild -project NP2A.xcodeproj -scheme NP2A -configuration Release \
     -destination 'platform=macOS,arch=arm64' -derivedDataPath "$derived" NP2A_FMGEN="$NP2A_FMGEN" -quiet build
 products="$derived/Build/Products/Release"
+Scripts/check-core-isolation "$products"
 # Catch an Xcode package cache that reused the other manifest configuration.
 for core in NP2Core NP2Core98; do
     symbols=$(nm -U -j "$products/$core.o")
+    if [[ "$core" == NP2Core ]] && (( expected_rs )); then
+        grep -Fxq _rs_start <<< "$symbols" || { echo "Missing RS in PC-9821" >&2; exit 1; }
+    elif grep -Fxq _rs_start <<< "$symbols"; then
+        echo "Unexpected RS in $core" >&2
+        exit 1
+    fi
     fmgen=0
     if grep -Fxq _OPNA_Construct <<< "$symbols"; then fmgen=1; fi
     if ! grep -Fxq _np2_ymfm_render <<< "$symbols" || (( fmgen != NP2A_FMGEN )); then
@@ -46,16 +55,16 @@ for core in NP2Core NP2Core98; do
         exit 1
     fi
 done
-product="$products/NP2A.app"
+product="$products/NP2A-RS.app"
 if [[ "$(plutil -extract NP2AVersion raw "$product/Contents/Info.plist")" != "$version" ||
       "$(plutil -extract CFBundleIdentifier raw "$product/Contents/Info.plist")" != "$bundle" ]]; then
-    echo "Expected NP2A $version. Check App/Version.xcconfig and the fmgen build setting." >&2
+    echo "Expected NP2A-RS $version. Check App/Version.xcconfig and the fmgen build setting." >&2
     exit 1
 fi
-echo "NP2A $version"
+echo "NP2A-RS $version"
 if [[ -e "$product/Contents/Frameworks/Sparkle.framework" ]] ||
    plutil -extract SUFeedURL raw "$product/Contents/Info.plist" >/dev/null 2>&1 ||
-   otool -L "$product/Contents/MacOS/NP2A" | grep -q 'Sparkle.framework'; then
+   otool -L "$product/Contents/MacOS/NP2A-RS" | grep -q 'Sparkle.framework'; then
     echo "Local builds must not include the release updater." >&2
     exit 1
 fi
@@ -66,8 +75,8 @@ codesign --verify --strict --deep "$product"
 mkdir -p "$(dirname "$destination")"
 if [[ -e "$destination" || -L "$destination" ]]; then
     existing=$(plutil -extract CFBundleIdentifier raw "$destination/Contents/Info.plist" 2>/dev/null || true)
-    if [[ -L "$destination" || ( "$existing" != "$bundle" && "$existing" != io.github.shunnag.NP2A ) ]]; then
-        echo "Cannot replace $destination. It is not a local NP2A bundle." >&2
+    if [[ -L "$destination" || "$existing" != "$bundle" ]]; then
+        echo "Cannot replace $destination. It is not a local NP2A-RS bundle." >&2
         exit 1
     fi
 fi
@@ -75,16 +84,16 @@ fi
 # create a .DS_Store in directories under out/ while the tests are running.
 stage=$(mktemp -d "$derived/Staging-XXXXXXXX")
 previous=
-ditto "$product" "$stage/NP2A.app"
-codesign --verify --strict --deep "$stage/NP2A.app"
-if (( test_app )); then Scripts/test-mac "$stage/NP2A.app"; fi
+ditto "$product" "$stage/NP2A-RS.app"
+codesign --verify --strict --deep "$stage/NP2A-RS.app"
+if (( test_app )); then Scripts/test-mac "$stage/NP2A-RS.app"; fi
 if [[ -e "$destination" ]]; then
     previous=$(mktemp -d "$derived/Previous-XXXXXXXX")
-    mv "$destination" "$previous/NP2A.app"
-    echo "Previous build: $previous/NP2A.app"
+    mv "$destination" "$previous/NP2A-RS.app"
+    echo "Previous build: $previous/NP2A-RS.app"
 fi
-if ! mv "$stage/NP2A.app" "$destination"; then
-    if [[ -n "$previous" ]]; then mv "$previous/NP2A.app" "$destination"; fi
+if ! mv "$stage/NP2A-RS.app" "$destination"; then
+    if [[ -n "$previous" ]]; then mv "$previous/NP2A-RS.app" "$destination"; fi
     exit 1
 fi
 rmdir "$stage" 2>/dev/null || true

@@ -57,6 +57,8 @@ public final class AppPreferences {
         /// The machine type (CoreKind's raw value: pc9821 or pc9801). No
         /// pane's Restore Defaults returns it.
         case machineMode
+        /// The RS backend is host policy, separate from the machine's reset defaults.
+        case rsBackend
 
         var storeKey: String { "NP2A." + rawValue }
     }
@@ -109,6 +111,7 @@ public final class AppPreferences {
         public var gamepadDPad = true
         /// The machine type NP2A starts on launch.
         public var machineMode = CoreKind.pc9821
+        public var rsBackend = RSBackend.automatic
 
         public init() {}
 
@@ -143,6 +146,7 @@ public final class AppPreferences {
             case .gamepadButtons: gamepadButtons.rawValue
             case .gamepadDPad: gamepadDPad
             case .machineMode: machineMode.rawValue
+            case .rsBackend: rsBackend.rawValue
             }
         }
     }
@@ -183,6 +187,7 @@ public final class AppPreferences {
     /// Written only when the machine type is switched (AppModel); reading it
     /// writes nothing.
     public var machineMode: CoreKind { didSet { save(.machineMode) } }
+    public var rsBackend: RSBackend { didSet { save(.rsBackend) } }
 
     /// Reads the preferences from UserDefaults.standard.
     public convenience init() {
@@ -230,6 +235,7 @@ public final class AppPreferences {
         gamepadButtons = string(.gamepadButtons, d.gamepadButtons)
         gamepadDPad = bool(.gamepadDPad, d.gamepadDPad)
         machineMode = string(.machineMode, d.machineMode)
+        rsBackend = string(.rsBackend, d.rsBackend)
     }
 
     /// The current preferences.
@@ -262,6 +268,7 @@ public final class AppPreferences {
         v.gamepadButtons = gamepadButtons
         v.gamepadDPad = gamepadDPad
         v.machineMode = machineMode
+        v.rsBackend = rsBackend
         return v
     }
 
@@ -297,6 +304,7 @@ public final class AppPreferences {
             case .gamepadButtons: gamepadButtons = d.gamepadButtons
             case .gamepadDPad: gamepadDPad = d.gamepadDPad
             case .machineMode: machineMode = d.machineMode
+            case .rsBackend: rsBackend = d.rsBackend
             }
         }
     }

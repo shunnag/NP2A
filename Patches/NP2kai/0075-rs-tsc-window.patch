@@ -1,0 +1,37 @@
+Subject: ia32: retain the scheduler credit during an RS clock window
+Upstream-Status: port-specific
+
+What: Tell the RS uniprocessor the number of cycles credited before
+dispatch. Drop the credit after the actual length has been reconciled.
+
+Why: A device can shorten the active window from an I/O handler without
+returning to pccore_exec. Subtracting only the new remaining count from
+the provisional TSC would jump ahead of time and then back. The clock
+and state layout of ordinary NP2kai CPU presets stay unchanged.
+
+--- a/pccore.c
++++ b/pccore.c
+@@ -1917,8 +1917,11 @@
+ #endif
+ #if defined(USE_TSC)
+     baseclk = pccore_tsc_clocks(CPU_BASECLOCK);
+     CPU_MSR_TSC += baseclk;
++#if defined(NP2A_RS)
++    rs_tsc_credit = baseclk;
++#endif
+ #endif
+ #if defined(NP2A_RS)
+     if (rs_mp_count == 1 || rs_mp_pic())
+ #endif
+@@ -1999,8 +2002,11 @@
+     if (rs_mp_count > 1) rs_mp_advance();
+ #endif
+ #if defined(USE_TSC)
+     CPU_MSR_TSC = CPU_MSR_TSC - baseclk + pccore_tsc_clocks(CPU_BASECLOCK);
++#if defined(NP2A_RS)
++    rs_tsc_credit = 0;
++#endif
+ #endif
+ #if defined(SUPPORT_HRTIMER)
+     upd4990_hrtimer_count();
+ #endif

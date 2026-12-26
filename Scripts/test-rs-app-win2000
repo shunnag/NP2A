@@ -1,0 +1,840 @@
+#!/usr/bin/env python3
+"""Run the normal signed Mac app with a private copy of a two-CPU Windows 2000 HDI or NHD.
+
+Pass a powered-off PC-9800 MPS installation matching the selected boards.
+No guest input by default. For the audio probe the guest must log in to
+Explorer. Use --rsinfo-fd for a fresh read-only test disk at A: or
+--rsinfo for the trusted probe already installed at C:\\RSINFO.EXE.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import runpy
+import shutil
+from statistics import median
+import struct
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+SETUP = runpy.run_path(str(ROOT / "Scripts/test-rs-win2000"))
+check_backend = runpy.run_path(str(ROOT / "Scripts/test-rs-app"))["check_backend"]
+AUDIO = {"86": 0x04, "wss": 0x60, "sb16": 0x41}
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def private_output(path):
+    # The screen can include an account name or part of the desktop.
+    return open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
+
+
+def save_timing(log, target):
+    # Never copy the app log, which can include private paths. Keep both
+    # frame and mode records. A broken record must invalidate the result.
+    timing = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))
+    allowed = timing["FRAME_FIELDS"]
+
+    def events(stream, output):
+        for line in stream:
+            if line.startswith(b"RS-Metal "):
+                require(line.isascii() and line.endswith(b"\n"), "Malformed renderer timing record")
+                # Validate the exact numeric format and corresponding flip
+                # before this private temporary buffer is copied out.
+                output.write(line)
+                yield line.decode("ascii")
+                continue
+            if not line.startswith((b"RS-GPU frame=", b"RS-GPU mode_after=")):
+                continue
+            require(re.fullmatch(rb"RS-GPU (?:frame|mode_after)=\d+(?: [a-zA-Z_]+=\d+)*\n", line),
+                    "Malformed timing event")
+            output.write(line)
+            yield line.decode("ascii")
+
+    # Validate the entire stream before creating a visible trace. A partial
+    # but syntactically valid prefix would risk hiding the last missed frames.
+    with log.open("rb") as stream, tempfile.TemporaryFile() as out:
+        try:
+            rendered = timing["observe_delivery"](events(stream, out), {})
+            data = timing["observe_modes"](rendered, {})
+            count = 0
+            for count, frame in enumerate(timing["load_trace"](data), 1):
+                require(frame["frame"] == count and frame.keys() <= allowed,
+                        "Unexpected frame number or counter")
+        except ValueError as error:
+            raise SystemExit(f"Invalid timing trace: {error}") from error
+        require(count, "No RS-GPU presentations. Check the guest, input and frame budget.")
+        out.seek(0)
+        with private_output(target) as dest:
+            shutil.copyfileobj(out, dest)
+    return count
+
+
+def launch(frame, drive, program="rsinfo.exe"):
+    # Use physical PC-98 key names. Never send events to other Mac apps.
+    actions = [f"{frame}:ctrl+12", f"{frame+4}:esc+5", f"{frame+254}:r+3"]
+    names = {":": "colon", "\\": "yen", ".": "period", " ": "space", "/": "slash"}
+    t = frame + 505
+    for key in drive + ":\\" + program:
+        actions.append(f"{t}:{names.get(key, key)}+3")
+        t += 9
+    return ",".join(actions + [f"{t+4}:return+3"])
+
+
+def probe_floppy(path):
+    # Build the probe from this checkout. Never run a program from a user-supplied FD.
+    win = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
+    work = path / "build"
+    work.mkdir()
+    exe = win["desktop_tools"](work)["RSINFO.EXE"]
+    image = path / "RSINFO.HDM"
+    image.write_bytes(win["floppy"]({"RSINFO.EXE": exe}))
+    image.chmod(0o400)
+    return image
+
+
+def tiles_floppy(path, llvm, d3d8=False, desktop16=False):
+    # Only run the freshly built user application. No installation files.
+    build = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
+    work = path / "build"
+    work.mkdir()
+    if desktop16:
+        files = build["build"](work, llvm.resolve(), desktop16=True)
+        expected = {"MODE16.EXE"}
+    elif d3d8:
+        files = build["build"](work, llvm.resolve(), d3d8=True, hold_last=True)
+        expected = {"RSDX8.EXE"}
+    else:
+        files = build["build"](work, llvm.resolve(), d3d7=True)
+        expected = {"RSHAL.EXE", "README.TXT"}
+    require(set(files) == expected, "Unexpected Direct3D demo contents")
+    image = path / "TILES.HDM"
+    image.write_bytes(build["MEDIA"]["floppy"](files))
+    image.chmod(0o400)
+    return image
+
+
+def screen_rows(image, w, h):
+    # Decode BGR rows using macOS. Do not include padding or alpha.
+    with tempfile.TemporaryDirectory() as tmp:
+        bmp = Path(tmp) / "screen.bmp"
+        subprocess.run(["sips", "-s", "format", "bmp", image, "--out", bmp],
+                       check=True, stdout=subprocess.DEVNULL)
+        data = bmp.read_bytes()
+    require(data[:2] == b"BM" and len(data) >= 54, "Image decoder failure")
+    start, header, screen_width, screen_height, planes, bits, compression = struct.unpack_from("<IIiiHHI", data, 10)
+    require(header >= 40 and screen_width == w and abs(screen_height) == h and planes == 1
+            and bits in (24, 32) and compression in (0, 3), f"Expected an NT5 {w}x{h} screen")
+    pixel = bits // 8
+    stride = (w * pixel + 3) & ~3
+    require(len(data) >= start + stride * h, "Truncated desktop")
+    for y in range(h):
+        row = h - 1 - y if screen_height > 0 else y
+        offset = start + row * stride
+        bgr = data[offset:offset + pixel * w]
+        if pixel == 4:
+            packed = bytearray(3 * w)
+            for k in range(3):
+                packed[k::3] = bgr[k::4]
+            bgr = packed
+        yield bgr
+
+
+def tile_pixels(image, fullscreen_width=0):
+    # Compare the client or full RGB565 output without borders.
+    width = fullscreen_width or 640
+    height = width * 3 // 4
+    w, h, left, top = (width, height, 0, 0) if fullscreen_width else (1024, 768, 191, 126)
+    result = hashlib.sha256()
+    for y, bgr in enumerate(screen_rows(image, w, h)):
+        if top <= y < top + height:
+            result.update(bgr[left*3:(left+width)*3])
+    return result.hexdigest()
+
+
+def dx8_layout(boards):
+    # RSDX8 uses the /800 suffix for one 12 MiB board only. The integrated
+    # RS-GPU and a pair of boards both exercise all three resolutions.
+    return (800, 600, 12) if boards == 1 else (1024, 768, 18)
+
+
+def check_raster(path, boards, renderer):
+    # Keep private file paths and unrelated app output out of test logs.
+    rows = re.findall(rb"^RS8 ends=(\d+) draws=(\d+) batches=(\d+) metal=(\d+) direct=(\d+) "
+                      rb"replays=(\d+) replayed=(\d+) refused=(\d+)$", (path / "log").read_bytes(), re.M)
+    if not rows and renderer == "auto":
+        return  # Older apps still provide the on-screen test.
+    require(len(rows) == 1, "Expected one RS8 diagnostic interval")
+    ends, draws, batches, metal, direct, replays, replayed, refused = map(int, rows[0])
+    _, _, frames = dx8_layout(boards)
+    faces = frames * 6 * 2 * 32
+    print(f"RS8 ends={ends} draws={draws} batches={batches} metal={metal} direct={direct} "
+          f"replays={replays} replayed={replayed} refused={refused}")
+    require(ends >= frames and draws >= 12 * frames and metal + direct + replayed == faces and not refused,
+            "Incomplete Direct3D 8 draw stream")
+    if renderer == "metal":
+        require(metal == faces and batches and not replays, "Metal did not commit every test triangle")
+    elif renderer == "cpu":
+        require(direct == faces and not (batches or replays), "Unexpected Metal submission in CPU mode")
+
+
+def check_d3d8(image, cards, mode, software):
+    # The probe pauses only after presenting the last XRGB frame and
+    # verifying all six textures in all modes. Check it a second time
+    # on the Mac, independently of Direct3D's locked surface.
+    width, height, frames = dx8_layout(cards)
+    rows = list(screen_rows(image, width, height))
+    # Level two starts on blue. The last directional light has no blue.
+    for i, rgb in enumerate((0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xff0000, 0x00ff00)):
+        x = width // 2 - 144 + i % 3 * 112
+        y = height // 2 - 88 + i // 3 * 112
+        if mode == "dxt":
+            # White background behind the transparent DXT1 block.
+            if i == 5:
+                rgb = 0xffffff
+        elif mode in ("color", "xrgb"):
+            # The two unbound stages mask green, then invert CURRENT.
+            rgb = 0xffffff ^ (rgb & 0xff00ff)
+        elif mode:
+            rgb &= 0xffff00
+        if mode == "dual":
+            rgb |= (0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xff0000)[i]
+        elif mode == "bump":
+            # The two dim swatches are RGB565 (0,0,8) and (0,16,0).
+            rgb = (0xff0000, 0x0000ff, 0x00ff00, 0xffffff, 0x000042, 0x004100)[i]
+        elif mode == "triple":
+            # RGB565 expanded to XRGB after adding the #402010 base.
+            rgb = (0xff2010, 0x4220ff, 0x42ff10, 0xffffff, 0x422052, 0x426110)[i]
+        elif mode == "wide":
+            # The final 1x1 base level is #102040, with the same reflections.
+            rgb = (0xff2042, 0x1020ff, 0x10ff42, 0xffffff, 0x102084, 0x106142)[i]
+        color = rgb.to_bytes(3, "little")
+        require(all(row[x*3:(x+64)*3] == color * 64 for row in rows[y:y+64]),
+                f"RSDX8 tile {i} failed. Check the driver, desktop, login and frame budget.")
+    detail = {"vs": "vertex shader", "ps": "vertex and pixel shaders", "cube": "cube map",
+              "skin": "vertex blending with 2, 3 and 4 world matrices",
+              "state": "all, vertex, pixel and recorded state blocks",
+              "vsvb": "vertex shader with VB/IB", "psvb": "vertex and pixel shaders with VB/IB",
+              "xrgb": "8-bit RGB channels", "buffer": "VB and IB offsets",
+              "color": "unbound color stages", "wide": "11 mip levels",
+              "triple": "three textures", "dxt": "DXT1-5", "bump": "bump mapping", "dual": "dual textures"}
+    print("Direct3D 8 HAL:", "hardware T&L" if mode and not software else "software vertex processing",
+          detail.get(mode, "single texture") + ",",
+          f"{frames} frames, {frames*6*64*64:,} guest samples, 24,576 displayed pixels match")
+
+
+def check_tiles(image, first=None, cards=0, light=False):
+    reference = "4994022c1d296096999cb7a8b8c85167df1c9ccdcf7dfae7135ca4f3b43bad2b"
+    result = tile_pixels(image)
+    require(result == reference, f"The RSHAL window differs from the DP2 reference: {result}")
+    print("Windows 2000 Direct3D 7 HAL: 307,200 Z16-tested, textured pixels match the reference")
+    if first is not None:
+        def sample(i, width=0):
+            return tile_pixels(image.parent / f"frame-{first+1000*i:06d}.png", width)
+        require(sample(0) == sample(1, 640) == reference, "Mismatch entering 640x480x16")
+        other = sample(2, 640)
+        require(other != reference and other == sample(3), "Colour change or return to 32-bit failed")
+        print("RSHAL: both palettes match across 1024x768x32 -> 640x480x16 -> 1024x768x32")
+        if cards:
+            require(sample(4) == reference, "Incorrect reset after colour change")
+            # Reference frames from the CPU rasterizer for the same geometry.
+            medium = "67d6ed09e2054b7cea77c42df7e6436f231038f8fd32acdef8bd49064834b4b1"
+            require(sample(5, 800) == medium, "Incorrect 800x600 render")
+            if cards == 2:
+                high = "05efb76f2cde6e9182aba6cc61a261161661789e74a11701171a2cccb44b6055"
+                require(sample(6, 1024) == high, "Incorrect SLI render")
+            else:
+                require(sample(6) == reference, "Single card did not return to the desktop")
+            require(sample(7) == reference, "Did not restore the window")
+            print("RSHAL: 800x600 plus", "1024x768 SLI" if cards == 2 else "single-board fallback", "OK")
+            if light:
+                lit = "95585be45662e51aa661ef6eec4041f779b838bfe0fcbea37510e05bbeecca50"
+                require(sample(8) == sample(9, 640) == sample(10) == lit,
+                        "Texture modulation differs from the reference across DirectDraw modes")
+                require(sample(11) == reference, "The unlit texture was not restored")
+                print("RSHAL: D3DTOP_MODULATE in window and fullscreen OK", lit)
+
+
+def cpu_seconds(pid):
+    # Only this child. Sample cumulative CPU time rather than ps's decaying %cpu.
+    proc = subprocess.run(["/bin/ps", "-p", str(pid), "-o", "time="], text=True, capture_output=True)
+    fields = proc.stdout.strip().split(":")
+    if proc.returncode or not fields[0]:
+        return None
+    return sum(float(n) * 60 ** power for power, n in enumerate(reversed(fields)))
+
+
+def sample_cpu(proc, elapsed, samples):
+    # The app may terminate while ps runs. A final time of 0:00.00
+    # for an exiting process must never become a negative idle load.
+    cpu = cpu_seconds(proc.pid)
+    if cpu is None or proc.poll() is not None:
+        return
+    require(cpu >= 0 and (not samples or cpu >= samples[-1][1]), "Process CPU time went backwards")
+    samples.append((elapsed, cpu))
+
+
+def check_execution(rs, mode):
+    """Fail a performance comparison if the application fell back to a different engine."""
+    require(rs["requestedProcessors"] == rs["processors"] == 2 and rs["apic"] and
+            rs["onlineMask"] == 3 and rs["starts"] > 0, "Both guest CPUs must be online")
+    print(f"Engine {rs['requested']}, JIT runs {rs['runs']}, VM runs {rs['virtualRuns']}, "
+          f"TSO {rs['tso']}, VM errors {rs['virtualErrors']}, "
+          f"boost target {rs['boost']}, saved {rs['boostSaved']}")
+    check_backend(rs, mode)
+
+
+def checked_app(path):
+    app = path.expanduser().resolve()
+    subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+    info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+    ident = info["CFBundleIdentifier"]
+    require(ident == "io.github.shunnag.NP2A.RS" and info["CFBundleExecutable"] == "NP2A-RS",
+            "Use the standard RS app")
+    return app / "Contents/MacOS/NP2A-RS", ident, info["NP2AVersion"]
+
+
+def screen_size(text):
+    match = re.fullmatch(r"([1-9][0-9]{0,4})x([1-9][0-9]{0,4})", text)
+    if not match:
+        raise argparse.ArgumentTypeError("use WIDTHxHEIGHT, for example 800x600")
+    return tuple(map(int, match.groups()))
+
+
+def extra_shots(items, frames, final):
+    if not items:
+        return {}
+    if not final:
+        raise ValueError("--shot-at requires --final-png")
+    shots = {}
+    paths = {final.resolve()}
+    for item in items:
+        number, sep, name = item.partition("=")
+        if not sep or not re.fullmatch(r"[1-9][0-9]{0,5}", number):
+            raise ValueError("--shot-at needs FRAME=FILE.png")
+        frame, path = int(number), Path(name)
+        if frame >= frames or frame in shots:
+            raise ValueError("--shot-at needs distinct frames before --frames")
+        if path.suffix.lower() != ".png" or os.path.lexists(path) or path.resolve() in paths:
+            raise ValueError("--shot-at needs a distinct unused .png output")
+        paths.add(path.resolve())
+        shots[frame] = path
+    return shots
+
+
+def check_frames(result, shots, frames, period, expected, extra=()):
+    # Verify the actual framebuffer PNGs. The selected adapter and
+    # window size alone do not tell us whether the driver switched mode.
+    indices = sorted(set(range(period, frames + 1, period)).union(extra))
+    require(len(shots) == len(indices), "Missing frame captures")
+    sizes = []
+    for frame, shot in zip(indices, shots):
+        image = result / f"frame-{frame:06d}.png"
+        require(image.is_file() and not image.is_symlink() and Path(shot).resolve() == image.resolve(),
+                f"Unexpected capture at frame {frame}")
+        with image.open("rb") as f:
+            header = f.read(24)
+        require(len(header) == 24 and header[:16] == b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR",
+                f"Missing PNG dimensions at frame {frame}")
+        width, height = struct.unpack_from(">II", header, 16)
+        require(width and height, f"Empty framebuffer at frame {frame}")
+        sizes.append((width, height))
+    require(sizes, "No framebuffer dimensions")
+    print("Framebuffer:", " ".join(f"{w}x{h}" for w, h in sizes))
+    if expected:
+        require(sizes[-1] == expected, f"Last capture does not match {expected[0]}x{expected[1]}")
+    return sizes[-1]
+
+
+def compare(runs):
+    """The final minute is an interval of Mac process time, not guest CPU utilisation."""
+    require(len(runs) == 4, "Expected four separate boots")
+    require(len({size for _, _, size in runs}) == 1, "Different final screen modes")
+    for name, pair in (("candidate", (runs[0], runs[3])), ("reference", (runs[1], runs[2]))):
+        cpu, tail = median(x[0] for x in pair), median(x[1] for x in pair)
+        print(f"{name}: median CPU {cpu:.3f} s, last minute {tail:.2f}% of one Mac core")
+
+
+def test_settings(args, legacy):
+    settings = SETUP["SETTINGS"] + "SYSIOMSK=ff00\nrs_apic=true\n"
+    if args.pci:
+        settings = settings.replace("USE98PCI=false", "USE98PCI=true")
+        settings += f"rs_v2={args.voodoo2}\n"
+    if args.display == "xe10":
+        settings = settings.replace("USE_CLGD=false", "USE_CLGD=true\nCLGDTYPE=005b\nCLGDFCUR=false")
+    if args.display in ("npdisp", "rs-gpu"):
+        settings += "rs_nd2=true\n"
+    settings += f"SNDboard={AUDIO[args.audio]:02x}\n"
+    if args.audio == "sb16":
+        settings += "USEMPU98=false\noptsb16p=d2\noptsb16i=5\noptsb16d=3\noptsb16A=false\n"
+    # In normal tests verify that the preset actually changes x4 to x32.
+    # To compare to build 15 before the preset existed, give both apps
+    # the same hardware and use the original CPU selection interface
+    # for native graphics. Test the guest adapter preset on both builds
+    # when a display driver is required.
+    multiplier = 32 if legacy else 4
+    return settings + f"clk_base=2457600\nclk_mult={multiplier}\n"
+
+
+def playback(args, binary, path, profile=None):
+    base, result = path / "base", path / "result"
+    base.mkdir()
+    result.mkdir()
+    disk = base / ("system" + args.disk.suffix.lower())
+    SETUP["duplicate_hdi"](args.disk, disk)
+    legacy = args.compare_app is not None and args.display == "native"
+    cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
+           "--hdd", disk, "--frames", str(args.frames)]
+    if args.presentation_window:
+        cmd.append("--presentation-window")
+        if args.presentation_start is not None:
+            cmd += ["--presentation-start", str(args.presentation_start)]
+    if not args.defaults:
+        (base / "np2a.ini").write_text(test_settings(args, legacy))
+        cmd += ["--base-dir", base]
+        cmd += ["--rs-cpus", "2"] if legacy else ["--rs-windows2000"]
+    if args.audio_buffer_ms is not None:
+        cmd += ["--audio-buffer-ms", str(args.audio_buffer_ms)]
+    if args.cpu_multiplier is not None:
+        cmd += ["--cpu-multiplier", str(args.cpu_multiplier)]
+    if args.memory_mb is not None:
+        cmd += ["--memory-mb", str(args.memory_mb)]
+    if args.mouse:
+        cmd += ["--mouse", args.mouse]
+    period = 1000 if args.rshal_flip else 3000 if args.compare_app else args.frames
+    if args.compare_app or args.expect_size or args.final_png:
+        cmd += ["--shot-every", str(period)]
+        for at in args.shot_at:
+            cmd += ["--shot-at", str(at)]
+    frame = args.rsinfo_fd or args.rsinfo or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd
+    if args.fast_until:
+        cmd += ["--fast-until", str(args.fast_until)]
+    if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd:
+        image = probe_floppy(path) if args.rsinfo_fd else tiles_floppy(
+            path, args.llvm_mingw, bool(args.rsdx8_fd), bool(args.desktop_16_fd))
+        cmd += ["--floppy", image, "--floppy-at", str(frame)]
+    if args.rshal_fd:
+        # Reset a running animation to a known frame, then inspect its pixels.
+        keys = launch(frame, "a", "rshal.exe") + f",{frame+1250}:0+5"
+        first = None
+        if args.rshal_flip:
+            # Compare two palettes across real DirectDraw mode changes.
+            first = args.frames - (12000 if args.rshal_light else 8000 if args.rshal_modes else 4000)
+            keys += f",{first+100}:f+5,{first+1100}:c+5,{first+2100}:f+5,{first+3100}:0+5"
+            if args.rshal_modes:
+                restore = "f" if args.voodoo2 == 2 else "0"
+                keys += f",{first+4100}:2+5,{first+5100}:3+5,{first+6100}:{restore}+5,{first+7100}:0+5"
+                if args.rshal_light:
+                    keys += f",{first+7600}:m+5,{first+8100}:f+5,{first+9100}:f+5,{first+10100}:m+5"
+        cmd += ["--keys", keys]
+    elif args.rsdx8_fd:
+        mode = args.rsdx8_mode
+        if args.rsdx8_sw:
+            mode = "sw" + mode
+        mode += "800" if args.voodoo2 == 1 else ""
+        suffix = " /" + mode if mode else ""
+        cmd += ["--keys", launch(frame, "a", "rsdx8.exe" + suffix)]
+    elif args.desktop_16_fd:
+        cmd += ["--keys", launch(frame, "a", "mode16.exe")]
+    elif frame:
+        cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
+    env["NP2A_RS_STATS"] = "1"
+    if profile is not None:
+        env["LLVM_PROFILE_FILE"] = str(path / "cpu.profraw")
+    if args.gpu_log:
+        env["NP2A_RS_GPU_TIMING"] = "1"
+    if args.flips:
+        env["NP2A_RS_FLIPS"] = "1"
+    if args.issue:
+        env["NP2A_RS_ISSUE"] = "1"
+    if args.slice:
+        env["NP2A_RS_SLICE"] = str(args.slice)
+    if args.rsdx8_renderer == "cpu":
+        env["NP2A_RS_VOODOO2_METAL"] = "0"
+    if not args.defaults:
+        env.update(NP2A_RS_ENGINE=args.mode, NP2A_RS_SMP="auto")
+    if args.trace_pacing:
+        env["NP2A_TRACE_PACING"] = "1"
+    samples = []
+    with (path / "log").open("wb") as log:
+        with subprocess.Popen(cmd, cwd=path, env=env, stdout=log, stderr=log) as proc:
+            start = time.monotonic()
+            try:
+                while proc.poll() is None:
+                    elapsed = time.monotonic() - start
+                    require(elapsed < args.timeout, "Playback timed out")
+                    sample_cpu(proc, elapsed, samples)
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
+                time_at_exit = time.monotonic() - start
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+    report = result / "report.json"
+    require(proc.returncode == 0 and report.is_file(), "Playback failed or did not produce a report")
+    r = json.loads(report.read_bytes())
+    require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
+            r["playbackOnly"] and r["machineType"] == "pc9821" and r["configuration"] == "Release" and
+            r["baseDirectoryKind"] == ("temporary" if args.defaults else "given") and
+            Path(r["hardDisks"][0]["path"]).samefile(disk),
+            "Unexpected app session or disk")
+    rs = r["rs"]
+    check_execution(rs, args.mode)
+    if args.mouse:
+        pointer = r.get("mouse", {})
+        require(pointer.get("sent", 0) > 0 and pointer.get("skippedAfterLastFrame") == 0,
+                "Guest mouse script incomplete")
+        print(f"Guest mouse events sent: {pointer['sent']}")
+    if args.presentation_window:
+        require(r["renderer"].get("presentationWindow"), "No Metal presentation window")
+        require(r["renderer"].get("presentationStart") == args.presentation_start, "Unexpected presentation start")
+        print("Presentation window:", r["renderer"]["refreshSource"], r["renderer"]["drawableSize"])
+    if args.flips:
+        require(r.get("pageFlipsPublished", 0) > 0, "No RS-GPU page flips published to the Mac frame store")
+        print(f"RS-GPU page flips published: {r['pageFlipsPublished']}, Metal uploads: {r['renderer']['uploads']}")
+    if args.gpu_log:
+        count = save_timing(path / "log", args.gpu_log)
+        print(f"RS-GPU presentations: {count}")
+    if args.compare_app or args.expect_size or args.final_png:
+        resolution = check_frames(result, r.get("screenshots", []), args.frames, period, args.expect_size,
+                                  args.shot_at)
+    if args.final_png:
+        for at, output in sorted({**args.shot_at, args.frames: args.final_png}.items()):
+            with private_output(output) as dest:
+                dest.write((result / f"frame-{at:06d}.png").read_bytes())
+    if args.defaults:
+        defaults = r["settingsDefaults"]
+        require("rsWindows2000" not in r and defaults["cpuType"] == "RS-CPU (IA-32)" and
+                len(defaults["panes"]) == 8 and set(defaults["panes"].values()) == {"at defaults"},
+                "Expected a fresh launch with no preset or saved configuration")
+        print("First launch: all 8 panes at defaults, no INI or CPU override")
+    elif not legacy:
+        hw = r.get("rsWindows2000")
+        require(hw, "This app does not support the requested Windows 2000 preset")
+        require(hw["multiplier"] == (args.cpu_multiplier or 32) and hw["memoryMB"] == (args.memory_mb or 64)
+                and hw["ioMask"] == 0xff00 and hw["ide"]
+                and hw["pci"] == args.pci and hw.get("voodoo2", 0) == args.voodoo2
+                and hw["cirrus"] == (args.display == "xe10")
+                and hw["npdisp"] == (args.display in ("npdisp", "rs-gpu")) and hw["soundBoard"] == AUDIO[args.audio],
+                "Unexpected Windows 2000 preset")
+        if args.cpu_multiplier is not None or args.memory_mb is not None:
+            print(f"Windows 2000 RAM={hw['memoryMB']}MB multiplier={hw['multiplier']}")
+    require(r["audio"]["muted"] and r["renderer"]["uploads"] and r["intervals"], "No playback measurements")
+    rate = r["audio"]["sampleRate"]
+    target = int(rate * ((args.audio_buffer_ms or 50) / 1000))
+    require(rate > 0 and r["audio"]["targetQueuedFrames"] == target, "Wrong Mac audio queue target")
+    print(f"Audio target: {target} frames at {rate} Hz ({args.audio_buffer_ms or 50} ms)")
+    rows = r["intervals"]
+    print(f"2 CPUs online, {r['framesRun']} frames, {r['framesPerSecond']:.3f} fps, "
+          f"process CPU {r['processCPUSeconds']:.3f} s")
+    print(f"Mac overlap peak {rs['peak']}, parallel user batches "
+          f"{rs['userParallel']}/{rs['userBatches']} eligible")
+    if args.fast_until:
+        fast = r["fastForward"]
+        paced = r["elapsedSeconds"] - fast["seconds"]
+        require(fast["frames"] == args.fast_until and 0 < fast["seconds"] and paced > 0,
+                "Missing fast forward boundary")
+        require(fast["skippedAudioFrames"] > 0, "Fast forward left the playback queue enabled")
+        print(f"Silent fast forward: {fast['frames']} frames in {fast['seconds']:.3f} s, "
+              f"process CPU {fast['processCPUSeconds']:.3f} s, "
+              f"{fast['skippedAudioFrames']} audio frames intentionally skipped, "
+              f"{fast['underruns']} underruns, {fast['droppedFrames']} frames dropped")
+        print(f"Normal speed: {(args.frames - fast['frames']) / paced:.3f} fps, "
+              f"{r['audio']['underruns'] - fast['underruns']} underruns, "
+              f"{r['audio']['droppedFrames'] - fast['droppedFrames']} frames dropped")
+    last = [s for s in samples if s[0] >= samples[-1][0] - 60]
+    if args.compare_app:
+        require(last and 0 <= time_at_exit - last[-1][0] <= 5, "Missing CPU samples near app exit")
+    if len(last) > 1:
+        elapsed = last[-1][0] - last[0][0]
+        print(f"Last {elapsed:.1f} s: {100 * (last[-1][1] - last[0][1]) / elapsed:.2f}% of one Mac core")
+    print(f"Muted playback: {r['audio']['underruns']} underruns, {r['audio']['droppedFrames']} frames dropped")
+    if args.compare_app:
+        require(len(last) > 1 and 55 <= elapsed <= 60, "Not enough final-minute CPU samples")
+        require(98 <= r["speedPercent"] <= 102, "Playback could not keep up with the guest clock")
+        start_ms, end_ms = (round(s[0] * 1000) for s in (last[0], last[-1]))
+        start_cs, end_cs = (round(s[1] * 100) for s in (last[0], last[-1]))
+        print("frames online_mask wall_us process_us start_ms start_cpu_cs end_ms end_cpu_cs "
+              "underruns dropped resyncs")
+        print("sample", r["framesRun"], rs["onlineMask"], round(r["elapsedSeconds"] * 1e6),
+              round(r["processCPUSeconds"] * 1e6), start_ms, start_cs, end_ms, end_cs,
+              r["audio"]["underruns"], r["audio"]["droppedFrames"], r["pacerResyncs"], flush=True)
+        return r["processCPUSeconds"], 1000 * (end_cs - start_cs) / (end_ms - start_ms), resolution
+    if args.trace_pacing:
+        # Only expose numeric diagnostics from the private run.
+        samples = re.findall(rb"^NP2A_PACING ((?:[0-9]+ ){8}[0-9]+)$", (path / "log").read_bytes(), re.M)
+        require(bool(samples), "No frame timings found in app output")
+        for line in dict.fromkeys(samples):
+            index, late, run, cpu, publish, before, queued, target, count = map(int, line.split())
+            print(f"Frame {index} late {late/1e6:.2f} ms, core {run/1e6:.2f} ms, "
+                  f"thread CPU {cpu/1e6:.2f} ms, publish {publish/1e6:.2f} ms, "
+                  f"audio {before}->{queued}/{target}, underruns {count}")
+    for row in rows:
+        if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
+            print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
+                  "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"])
+    if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd:
+        fd = r["floppy"]
+        require(r.get("floppyInsertedAt") == frame and fd["ready"] and fd["readOnly"] and
+                fd["inserted"] and Path(fd["path"]).samefile(image), "Test FD not mounted as requested")
+    if args.rshal_fd:
+        capture = result / f"frame-{args.frames:06d}.png"
+        if args.rshal_png:
+            with private_output(args.rshal_png) as dest:
+                dest.write(capture.read_bytes())
+        check_tiles(capture, first, args.voodoo2 if args.rshal_modes else 0, args.rshal_light)
+    elif args.rsdx8_fd:
+        capture = result / f"frame-{args.frames:06d}.png"
+        check_d3d8(capture, args.voodoo2, args.rsdx8_mode, args.rsdx8_sw)
+        check_raster(path, args.voodoo2, args.rsdx8_renderer)
+        if args.rsdx8_png:
+            with private_output(args.rsdx8_png) as dest:
+                dest.write(capture.read_bytes())
+    elif frame and not args.desktop_16_fd:
+        peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
+                    <= frame + 1500), default=0)
+        require(peak > 0, "No signal during the probe interval. Check login, audio driver and RSINFO path.")
+        print(f"Peak during probe window: {peak:.5f} before mute")
+
+    if profile is not None:
+        # Clang writes on process exit. Keep profiles local to the
+        # disposable build, outside both the guest and the application.
+        raw = path / "cpu.profraw"
+        require(raw.is_file() and raw.stat().st_size, "Training app produced no CPU profile")
+        with raw.open("rb") as src, private_output(profile) as dest:
+            shutil.copyfileobj(src, dest)
+
+
+def options(argv=None, *, training=False):
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--app", type=Path, default=None if training else ROOT / "out/NP2A-RS.app")
+    p.add_argument("--compare-app", type=Path, metavar="REFERENCE.app",
+                   help="four normal-speed boots with 86 audio in candidate/reference/reference/candidate order")
+    p.add_argument("--expect-size", type=screen_size, metavar="WIDTHxHEIGHT",
+                   help="require this framebuffer size at the last capture (every 3000 frames for --compare-app)")
+    p.add_argument("--disk", "--hdi", type=Path, required=True, help="powered-off test HDI or NHD")
+    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), default="auto",
+                   help="require the selected engine to run, without a fallback")
+    p.add_argument("--frames", type=int, default=18000)
+    p.add_argument("--mouse", help="script guest mouse input, e.g. 12000:@32768/32768,12012:L+5")
+    p.add_argument("--final-png", type=Path, help="save the last guest screen privately, including desktop content")
+    p.add_argument("--shot-at", action="append", metavar="FRAME=FILE.png",
+                   help="also save this earlier guest screen privately (repeatable, with --final-png)")
+    p.add_argument("--flips", action="store_true", help="publish RS-GPU page flips inside each GDC interval")
+    p.add_argument("--presentation-start", type=int, metavar="FRAME",
+                   help="delay showing the panel until FRAME, before the first timed RS-GPU flip")
+    p.add_argument("--presentation-window", action="store_true",
+                   help="show the Windows guest on this Mac in a nonactivating MTKView panel for display timing")
+    p.add_argument("--gpu-log", type=Path, help="save only host timing events for Scripts/report-rs-gpu")
+    p.add_argument("--issue", action="store_true", help="enable the experimental RS-CPU instruction costs")
+    p.add_argument("--slice", type=int, choices=(1, 4, 16, 64), help="set the single-active-CPU slice experiment")
+    p.add_argument("--trace-pacing", action="store_true", help="report maximum frame costs and underrun timings")
+    p.add_argument("--fast-until", type=int, default=0, metavar="FRAME",
+                   help="end silent fast forward at this frame, then measure normal playback separately")
+    p.add_argument("--timeout", type=int, default=720)
+    p.add_argument("--cpu-multiplier", type=int, help="match a Windows 2000 launch (1..1747, default 32)")
+    p.add_argument("--memory-mb", type=int, help="match a Windows 2000 launch (1..4000, default 64)")
+    p.add_argument("--defaults", action="store_true",
+                   help="start with the app's first-run settings, without an INI or preset (Xe10, 86, no PCI)")
+    p.add_argument("--display", choices=("native", "xe10", "npdisp", "rs-gpu"),
+                   help="default: native, or xe10 with --defaults")
+    p.add_argument("--audio", choices=tuple(AUDIO), default="86")
+    p.add_argument("--audio-buffer-ms", type=int, choices=(50, 80, 100),
+                   help="select and verify a Mac playback target for one app (default 50)")
+    p.add_argument("--pci", action="store_true", help="only for Windows installed with PCI")
+    p.add_argument("--voodoo2", type=int, choices=(0, 1, 2), default=0,
+                   help="number of optional 12 MiB boards, requires --pci")
+    probe = p.add_mutually_exclusive_group()
+    probe.add_argument("--rsinfo-fd", type=int, metavar="FRAME", help="build and insert a test FD at FRAME, run A:\\RSINFO.EXE")
+    probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
+    probe.add_argument("--rshal-fd", type=int, metavar="FRAME", help="build and run the Direct3D 7 demonstration")
+    probe.add_argument("--rsdx8-fd", type=int, metavar="FRAME", help="build and run the Direct3D 8 pixel checks")
+    probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
+                       help="set the temporary RS-GPU desktop to 1024x768x16 before guest mouse input")
+    p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
+    scene = p.add_mutually_exclusive_group()
+    for mode, description in (
+        ("buffer", "check vertex and index buffer offsets (v0.5.11)"),
+        ("dual", "check both texture stages (v0.5.2)"),
+        ("bump", "check DOT3 and environment mapping (v0.5.3)"),
+        ("dxt", "check DXT1-5 and alpha test (v0.5.5)"),
+        ("triple", "check base, bump and environment textures (v0.5.6)"),
+        ("wide", "check full 1024 mip chain and 512 V8U8 (v0.5.7)"),
+        ("color", "check stages without a bound texture (v0.5.10)"),
+        ("xrgb", "check all eight bits of each RGB channel"),
+        ("vs", "check a vertex shader"),
+        ("ps", "check vertex and pixel shaders"),
+        ("vsvb", "check a vertex shader with vertex and index buffers"),
+        ("psvb", "check vertex and pixel shaders with vertex and index buffers"),
+        ("state", "check Direct3D 8 state blocks on RS-GPU"),
+        ("skin", "check XYZB1..3 non-indexed vertex blending (RS-GPU 0.7.9)"),
+        ("cube", "check cube map sampling"),
+    ):
+        scene.add_argument("--rsdx8-" + mode, dest="rsdx8_mode", action="store_const",
+                           const=mode, help=description)
+    p.add_argument("--rsdx8-sw", action="store_true",
+                   help="use software vertex processing for a supported Direct3D 8 scene")
+    p.add_argument("--rsdx8-renderer", choices=("auto", "metal", "cpu"), default="auto",
+                   help="verify actual GPU completion or run the same grid entirely on CPU")
+    p.add_argument("--rsdx8-png", type=Path, help="save the verified final full-screen Direct3D 8 image")
+    p.add_argument("--rshal-flip", action="store_true", help="check two palettes in both window and fullscreen")
+    p.add_argument("--rshal-modes", action="store_true",
+                   help="also check 800x600 and the 1024x768 SLI limit (includes --rshal-flip)")
+    p.add_argument("--rshal-light", action="store_true",
+                   help="verify diffuse texture modulation on the v0.4 HAL (includes --rshal-modes)")
+    p.add_argument("--rshal-png", type=Path, help="optional private 1024x768 screenshot, including the desktop")
+    p.add_argument("--llvm-mingw", type=Path, help="cross compiler for the Direct3D demonstration")
+    args = p.parse_args(argv)
+    if training and (args.app or args.compare_app or args.gpu_log or args.trace_pacing):
+        p.error("training chooses its own app and cannot be used for performance comparisons")
+    if args.cpu_multiplier is not None or args.memory_mb is not None:
+        if args.defaults or args.compare_app:
+            p.error("custom clock and memory require the Windows 2000 preset on a single build")
+        if args.cpu_multiplier is not None and not 1 <= args.cpu_multiplier <= 1747:
+            p.error("--cpu-multiplier must be 1..1747")
+        if args.memory_mb is not None and not 1 <= args.memory_mb <= 4000:
+            p.error("--memory-mb must be 1..4000")
+    if args.compare_app and (args.mouse or args.final_png or args.gpu_log or args.issue or args.slice):
+        p.error("manual playback, timing and CPU experiments require a single app")
+    if args.defaults and (args.issue or args.slice):
+        p.error("--defaults cannot select CPU experiments")
+    if args.mouse is not None and (not args.mouse or any(f is not None for f in
+                                                        (args.rsinfo_fd, args.rsinfo, args.rshal_fd, args.rsdx8_fd))):
+        p.error("--mouse requires a script and no other probe")
+    if args.final_png and (args.final_png.suffix.lower() != ".png" or os.path.lexists(args.final_png)
+                           or args.rshal_png or args.rsdx8_png):
+        p.error("--final-png requires one unused .png output")
+    try:
+        args.shot_at = extra_shots(args.shot_at, args.frames, args.final_png)
+    except ValueError as error:
+        p.error(str(error))
+    if args.gpu_log and (args.gpu_log.suffix.lower() != ".log" or os.path.lexists(args.gpu_log)
+                         or args.display not in ("rs-gpu", "npdisp")):
+        p.error("--gpu-log requires an unused .log path and --display rs-gpu or npdisp")
+    if not args.rsdx8_mode:
+        args.rsdx8_mode = "tl" if args.rsdx8_tl else ""
+    if args.rsdx8_sw and args.rsdx8_mode not in ("buffer", "bump", "triple", "wide", "color",
+                                                "xrgb", "vs", "ps", "vsvb", "psvb", "cube"):
+        p.error("--rsdx8-sw requires a scene with software vertex support")
+    if args.presentation_start is not None and not (args.presentation_window and 0 < args.presentation_start < args.frames):
+        p.error("--presentation-start requires --presentation-window and a positive frame before the end")
+    if args.presentation_window and not (args.flips and args.gpu_log):
+        p.error("--presentation-window requires --flips and --gpu-log")
+    if args.flips and (args.display != "rs-gpu" or args.compare_app):
+        p.error("--flips requires --display rs-gpu on a single build")
+    if args.display == "rs-gpu" and args.voodoo2:
+        p.error("--display rs-gpu uses the integrated GPU and requires --voodoo2 0")
+    if args.rshal_light:
+        args.rshal_modes = True
+    if args.rshal_modes:
+        args.rshal_flip = True
+    if args.rshal_fd is not None:
+        if (args.display != "npdisp" or not args.voodoo2 or not args.llvm_mingw
+                or args.expect_size not in (None, (1024, 768)) or args.rshal_fd < 1):
+            p.error("--rshal-fd requires --display npdisp --pci --voodoo2 1 or 2 --llvm-mingw PATH")
+        args.expect_size = (1024, 768)
+        if args.rshal_png and (os.path.lexists(args.rshal_png) or args.rshal_png.suffix.lower() != ".png"):
+            p.error("--rshal-png requires an unused .png path")
+        duration = 13500 if args.rshal_light else 9500 if args.rshal_modes else 5500
+        if args.rshal_flip and (args.frames % 1000 or args.frames - args.rshal_fd < duration):
+            p.error(f"use a multiple of 1000 frames, at least {duration} frames after the FD")
+    elif args.rshal_png or args.rshal_flip:
+        p.error("--rshal-png, --rshal-flip, --rshal-modes and --rshal-light require --rshal-fd")
+    if args.rsdx8_fd is not None:
+        if args.rsdx8_mode in ("skin", "state") and args.display != "rs-gpu":
+            p.error(f"--rsdx8-{args.rsdx8_mode} requires --display rs-gpu")
+        size = dx8_layout(args.voodoo2)[:2]
+        if (not (args.display == "rs-gpu" or (args.display == "npdisp" and args.voodoo2)) or not args.llvm_mingw
+                or args.expect_size not in (None, size)):
+            p.error("--rsdx8-fd requires --llvm-mingw PATH with --display rs-gpu or --display npdisp --pci --voodoo2 1 or 2")
+        args.expect_size = size
+        if args.rsdx8_png and (os.path.lexists(args.rsdx8_png) or args.rsdx8_png.suffix.lower() != ".png"):
+            p.error("--rsdx8-png requires an unused .png path")
+        if not 2000 <= args.frames - args.rsdx8_fd <= 7000:
+            p.error("allow 2000..7000 frames after inserting the RSDX8 floppy")
+    elif args.rsdx8_renderer != "auto":
+        p.error("--rsdx8-renderer requires --rsdx8-fd")
+    elif args.rsdx8_mode or args.rsdx8_png:
+        p.error("Direct3D 8 modes and --rsdx8-png require --rsdx8-fd")
+    elif args.desktop_16_fd is not None:
+        if args.display != "rs-gpu" or not args.llvm_mingw or not args.mouse:
+            p.error("--desktop-16-fd requires --display rs-gpu, --llvm-mingw and --mouse")
+        for step in args.mouse.split(","):
+            when = step.partition(":")[0]
+            if (not when.isascii() or not when.isdecimal() or len(when) > 20 or
+                    not args.desktop_16_fd + 1500 <= int(when) < args.frames):
+                p.error("allow at least 1500 frames between --desktop-16-fd and the first mouse event")
+    elif args.llvm_mingw and args.rshal_fd is None:
+        p.error("--llvm-mingw requires --rshal-fd, --rsdx8-fd or --desktop-16-fd")
+    if args.voodoo2 and (not args.pci or args.compare_app):
+        p.error("--voodoo2 requires --pci on a single app")
+    if args.defaults and (args.pci or args.compare_app or args.mode != "auto" or args.audio != "86"
+                          or args.display not in (None, "xe10") or args.audio_buffer_ms is not None):
+        p.error("--defaults uses Automatic, Xe10, 86, no PCI and the default audio buffer on a single build")
+    args.display = args.display or ("xe10" if args.defaults else "native")
+    args.disk = args.disk.expanduser().resolve()
+    if not args.disk.is_file() or args.disk.suffix.lower() not in (".hdi", ".nhd"):
+        p.error("pass a powered-off Windows 2000 test HDI or NHD")
+    if not 1000 <= args.frames <= 300000 or args.timeout < 1:
+        p.error("choose a positive timeout and 1000..300000 frames")
+    frame = args.rsinfo_fd if args.rsinfo_fd is not None else args.rsinfo
+    if args.rshal_fd is not None:
+        frame = args.rshal_fd
+    if args.rsdx8_fd is not None:
+        frame = args.rsdx8_fd
+    if args.desktop_16_fd is not None:
+        frame = args.desktop_16_fd
+    if frame is not None and not 1 <= frame <= args.frames - 1500:
+        p.error("allow at least 1500 frames after launching the probe")
+    if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):
+        p.error("end fast forward before the probe and allow at least 1000 normal frames")
+    if args.compare_app and args.audio_buffer_ms is not None:
+        p.error("--compare-app uses the default audio target on both builds")
+    if args.compare_app and (args.frames < 6000 or args.audio != "86"
+                             or args.mode != "auto" or args.trace_pacing or args.fast_until or frame):
+        p.error("--compare-app requires 86, auto and at least 6000 frames without input or tracing")
+    return args
+
+
+def run(args, *, profile=None):
+    binary, ident, version = checked_app(args.app)
+    apps = [(binary, version)]
+    if args.compare_app:
+        other, _, ref_version = checked_app(args.compare_app)
+        require(not other.samefile(binary), "Expected two different application builds")
+        apps = [apps[0], (other, ref_version), (other, ref_version), apps[0]]
+    sandbox = Path.home() / "Library/Containers" / ident / "Data/tmp"
+    require(sandbox.is_dir(), "Run Scripts/build-mac --test first")
+    digest = SETUP["B"]["disk_hash"]
+    before = digest(args.disk)
+    runs = []
+    try:
+        for i, (exe, build) in enumerate(apps, 1):
+            print(f"Boot {i}/{len(apps)} NP2A-RS", build, "2 CPUs", args.mode, args.display, args.audio,
+                  "temporary", args.disk.suffix[1:].upper(), flush=True)
+            with tempfile.TemporaryDirectory(dir=sandbox, prefix="NP2A-RS-win-") as tmp:
+                runs.append(playback(args, exe, Path(tmp), profile))
+    finally:
+        require(before == digest(args.disk), "The source disk changed during the test")
+    if args.compare_app:
+        compare(runs)
+
+
+if __name__ == "__main__":
+    run(options())

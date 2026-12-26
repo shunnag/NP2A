@@ -1,0 +1,553 @@
+/* D3D8 software vertex processing emits DX7-era transformed primitives.
+ * Keep each draw's state and image binding with that draw. Submit while
+ * the runtime's command/vertex pages are secured. No floating point in
+ * kernel mode and no writable pointers from the FIFO.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+static BOOL send8(Frame *, unsigned);
+#ifdef RS_XPDM_GPU
+enum { BLOCK_FIELD, BLOCK_VERTEX, BLOCK_PIXEL, BLOCK_LIGHT, BLOCK_ENABLE };
+static BOOL remember8(Frame *, unsigned, DWORD, const void *, unsigned);
+static BOOL block_field8(Frame *, const void *, const void *, unsigned);
+#endif
+
+// Use the same destination and normalization on the live and recorded
+// paths. DWORD and the wire format's unsigned are both four bytes.
+static BOOL scalar_state8(Frame *f, void *field, DWORD value)
+{
+#ifdef RS_XPDM_GPU
+    if (f->recording) return block_field8(f, field, &value, 4);
+#else
+    (void)f;
+#endif
+    __builtin_memcpy(field, &value, 4);
+    return TRUE;
+}
+
+#ifdef RS_XPDM_TL
+#include "vertex8.inc"
+#ifdef RS_XPDM_GPU
+#include "targets8.inc"
+#endif
+
+// A surface handle is a DWORD assigned by the runtime. Bound the number
+// of *live* images, not the numeric value of the handle. Bucket and free
+// list links are one-based so a zero-initialized context is ready to use.
+_Static_assert(RS8_HANDLES < 65536 && !(RS8_HANDLES & (RS8_HANDLES - 1)), "image links");
+
+static unsigned short *image_link8(Frame *f, DWORD key)
+{
+    unsigned hash = key ^ (key >> 12) ^ (key >> 24);
+    unsigned short *link = &f->heads[hash & (RS8_HANDLES - 1)];
+    while (*link && f->keys[*link - 1] != key) link = &f->next[*link - 1];
+    return link;
+}
+
+static void invalidate8(Frame *f, DWORD key)
+{
+    for (unsigned i = 0; i < 3; ++i)
+        if (f->copied[i] == key) f->copied[i] = 0;
+}
+
+#ifdef RS_XPDM_PS
+static void drop_cube8(Frame *f, unsigned slot)
+{
+    if (f->cube[slot]) {
+        EngFreeMem(f->cube[slot]);
+        f->cube[slot] = NULL;
+        --f->cubes;
+    }
+}
+#endif
+
+static RS8Image *replace8(Frame *f, DWORD key)
+{
+    if (!key) return NULL;
+    unsigned short *link = image_link8(f, key);
+    if (*link) {
+        invalidate8(f, key);
+#ifdef RS_XPDM_PS
+        drop_cube8(f, *link - 1);
+#endif
+    } else {
+        unsigned slot = f->spare;
+        if (slot) f->spare = f->next[slot - 1];
+        else if (f->used < RS8_HANDLES) slot = ++f->used;
+        else return NULL;
+        f->next[slot - 1] = 0;
+        f->keys[slot - 1] = key;
+        *link = slot;
+    }
+#ifdef RS_XPDM_DDI8
+    f->buffers[*link - 1] = (Buffer8){0};
+#endif
+    f->checked[*link - 1] = 0;
+    RS8Image *s = &f->images[*link - 1];
+    // Unused LOD fields also travel over the FIFO. Do not retain the
+    // tail of a longer mip chain when reusing an image slot.
+    static const RS8Image empty;
+    vertex_copy8(s, &empty, sizeof(*s));
+    return s;
+}
+
+// Releasing the old allocation after a managed texture has moved must
+// leave the replacement intact. A failed registration drops it outright.
+static void forget8(Frame *f, DWORD key, DWORD base)
+{
+    if (!key) return;
+    unsigned short *link = image_link8(f, key);
+    if (!*link) return;
+    unsigned i = *link - 1;
+#ifdef RS_XPDM_PS
+    if (f->cube[i]) {
+        BOOL owns = !base;
+        for (unsigned j = 0; !owns && j < 6; ++j) {
+            const RS8Image *face = &f->cube[i]->face[j];
+            for (unsigned k = 0; k < face->levels; ++k)
+                if (base == rs8_offset_at(face, k)) owns = TRUE;
+        }
+        if (!owns) return;
+        drop_cube8(f, i);
+    } else
+#endif
+    if (base && f->images[i].offset[0] != base) return;
+#ifdef RS_XPDM_DDI8
+    if (f->buffers[i].size) {
+        if (key == f->stream.vb) f->stream.vb = 0;
+        if (key == f->stream.ib) f->stream.ib = 0;
+        f->buffers[i] = (Buffer8){0};
+    }
+#endif
+    invalidate8(f, key);
+    *link = f->next[i];
+    f->next[i] = f->spare;
+    f->spare = i + 1;
+}
+
+// Only the 88-byte description is stable. Never cache guest pointers
+// or assume the texels are unchanged. The host still validates every
+// wire message and checks for writes to the underlying memory.
+static BOOL binding8(Frame *f, unsigned stage, DWORD key, unsigned op, RS8Image *out)
+{
+    if (!key) return FALSE;
+    if (f->copied[stage] != key) {
+        unsigned slot = *image_link8(f, key);
+        if (!slot) return FALSE;
+        // A registration cannot change between replace8 and forget8.
+        // Changing samplers alone never changes its layout.
+        if (!f->checked[slot - 1]) {
+            if (!rs8_image_valid(&f->images[slot - 1], FB_SIZE, VRAM)) return FALSE;
+            f->checked[slot - 1] = 1;
+        }
+        vertex_copy8(out, &f->images[slot - 1], sizeof(*out));
+        f->copied[stage] = key;
+    }
+    return rs8_matches_image(op, out->format);
+}
+#endif
+
+static DWORD address8(const void *p)
+{
+    return (DWORD)(ULONG_PTR)p;
+}
+
+static BOOL state8(Frame *f, DWORD id, DWORD value)
+{
+    RS8Style *s = &f->packet.style;
+    switch (id) {
+    case 7: return scalar_state8(f, &s->z, value);
+    case 8: return scalar_state8(f, &f->fill, value);
+    case 9: return scalar_state8(f, &s->shade, value);
+    case 14: return scalar_state8(f, &s->write_z, value);
+    case 15: return scalar_state8(f, &s->test, value);
+    case 19: return scalar_state8(f, &s->source, value);
+    case 20: return scalar_state8(f, &s->destination, value);
+    case 22: return scalar_state8(f, &s->cull, value);
+    case 23: return scalar_state8(f, &s->compare_z, value);
+    case 24: return scalar_state8(f, &s->reference, value & 255);
+    case 25: return scalar_state8(f, &s->compare, value);
+    case 26: return scalar_state8(f, &s->dither, value);
+    case 27: return scalar_state8(f, &s->blend, value);
+    case 28: return scalar_state8(f, &s->fog, value);
+    case 29: return scalar_state8(f, &s->specular, value);
+    case 34: return scalar_state8(f, &s->fog_color, value);
+    case 47: return scalar_state8(f, &s->bias, value);
+    case 52: return scalar_state8(f, &f->stencil, value);
+    case 60: return scalar_state8(f, &s->factor, value);
+    case 62:
+        // SCENECAPTURE delimits command submission, not a drawable state.
+#ifdef RS_XPDM_GPU
+        if (f->recording) return FALSE;
+#endif
+        f->inside = !!value;
+        return TRUE;
+#ifdef RS_XPDM_TL
+    default: return vertex_state8(f, id, value);
+#endif
+    }
+    return TRUE;
+}
+
+static BOOL stage8(Frame *f, const BYTE *p)
+{
+    DWORD stage = word(p), state = word(p + 2), v = wide(p + 4);
+    RS8Stage *s = &f->packet.style.stage;
+#ifdef RS_XPDM_TL
+#ifdef RS_XPDM_PS
+    if ((stage == 2 || stage == 3) && ((state >= 7 && state <= 10) || state == 22 || state == 23)) {
+        unsigned *matrix = stage == 2 ? f->pixel.bump2 : f->pixel.bump3;
+        return scalar_state8(f, &matrix[state <= 10 ? state - 7 : state - 18], v);
+    }
+    if (stage == 3) {
+        if (!state) return scalar_state8(f, &f->tex3, v);
+        if (state == 24) return scalar_state8(f, &f->pixel.fourth.transform, v);
+        s = &f->pixel.fourth.layer.stage;
+    } else
+#endif
+    if (stage < 2 && ((state >= 7 && state <= 10) || state == 22 || state == 23)) {
+        unsigned *matrix = stage ? f->middle_bump : f->bump;
+        return scalar_state8(f, &matrix[state <= 10 ? state - 7 : state - 18], v);
+    } else if (stage == 1 || stage == 2) {
+        RS8Second *extra = stage == 1 ? &f->second : &f->third;
+        if (!state) return scalar_state8(f, stage == 1 ? &f->tex1 : &f->tex2, v);
+        if (state == 24) return scalar_state8(f, &extra->transform, v);
+        s = &extra->layer.stage;
+    } else
+#endif
+    if (stage) return state != 0 || !v;
+    switch (state) {
+    case 0: return scalar_state8(f, &f->tex, v);
+    case 1: return scalar_state8(f, &s->color, v);
+    case 2: return scalar_state8(f, &s->color1, v);
+    case 3: return scalar_state8(f, &s->color2, v);
+    case 4: return scalar_state8(f, &s->alpha, v);
+    case 5: return scalar_state8(f, &s->alpha1, v);
+    case 6: return scalar_state8(f, &s->alpha2, v);
+    case 11: return scalar_state8(f, &s->coord, v);
+    case 12: return scalar_state8(f, &s->u, v) && scalar_state8(f, &s->v, v);
+    case 13: return scalar_state8(f, &s->u, v);
+    case 14: return scalar_state8(f, &s->v, v);
+    case 16: return scalar_state8(f, &s->mag, v);
+    case 17: return scalar_state8(f, &s->min, v);
+    case 18:
+#ifdef RS_XPDM_DDI8
+        // D3DTEXF_NONE/POINT/LINEAR are 0/1/2 on DDI8. The wire
+        // interface retains the 1/2/3 D3DTFP convention from DDI7.
+        if (v > 2) return FALSE;
+        return scalar_state8(f, &s->mip, v + 1);
+#else
+        return scalar_state8(f, &s->mip, v);
+#endif
+    case 24: return scalar_state8(f, &f->transform, v);
+    }
+    return TRUE;
+}
+
+#ifdef RS_XPDM_TL
+static BOOL layer8(Frame *f, unsigned stage, DWORD key, DWORD transform, const RS8Stage *t, RS8Image *image)
+{
+    if (key) return (!transform || transform == 2) && binding8(f, stage, key, t->color, image);
+    if (!rs8_untextured(t)) return FALSE;
+    f->copied[stage] = 0;
+    image->format = RS8_COLOR_ONLY;
+    image->levels = 0;
+    return TRUE;
+}
+#endif
+
+#ifdef RS_XPDM_PS
+#include "pixels8.inc"
+#endif
+
+static BOOL texture_ok(Frame *f)
+{
+    // For XYZRHW the software vertex pipeline has already applied the
+    // texture matrix. For XYZ the RS model-space path applies it.
+    // Projected coordinates require a different vertex layout.
+#ifdef RS_XPDM_TL
+#ifdef RS_XPDM_PS
+    f->extended = 0;
+    if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1) {
+        if (!pixel_images8(f)) return FALSE;
+        if (f->extended) return TRUE;
+    }
+#endif
+    const RS8Stage *first = &f->packet.style.stage;
+    const RS8Stage *second = &f->second.layer.stage;
+    const RS8Stage *third = &f->third.layer.stage;
+    f->layers = 0;
+    if (!f->tex && !rs8_untextured(first)) {
+        f->copied[0] = 0;
+        f->packet.image.levels = f->packet.image.format = 0;
+        return TRUE;
+    }
+    BOOL dual = first->color > 1 && second->color > 1 && (f->tex1 || rs8_untextured(second));
+    BOOL triple = dual && third->color > 1 && (f->tex2 || rs8_untextured(third));
+    // Bump mapping perturbs a real sample in the following stage.
+    if (rs8_bump(first->color) && (!dual || !f->tex1 || rs8_bump(second->color))) return FALSE;
+    if (dual && rs8_bump(second->color) && (!triple || !f->tex2)) return FALSE;
+    if (triple && (rs8_bump(third->color) ||
+        !layer8(f, 2, f->tex2, f->third.transform, third, &f->third.layer.image))) return FALSE;
+    if (dual && !layer8(f, 1, f->tex1, f->second.transform, second, &f->second.layer.image)) return FALSE;
+    if (!layer8(f, 0, f->tex, f->transform, first, &f->packet.image)) return FALSE;
+    f->layers = triple ? 3 : dual ? 2 : 1;
+    return TRUE;
+#else
+    return f->tex < RS8_HANDLES && (f->transform == 0 || f->transform == 2) &&
+           rs8_matches_image(f->packet.style.stage.color, f->images[f->tex].format) &&
+           rs8_image_valid(&f->images[f->tex], FB_SIZE, VRAM);
+#endif
+}
+
+static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD start, DWORD indices, DWORD step)
+{
+    if (!vp || !vp->v || !vp->stride || f->stencil || f->fill != 3) return FALSE;
+    RS8Packet *q = &f->packet;
+#ifdef RS_XPDM_TL
+    if (!texture_ok(f)) {
+        xpdm_report(187, f->tex);
+        return FALSE;
+    }
+#else
+    if (f->tex) {
+        if (!texture_ok(f)) {
+            xpdm_report(187, f->tex);
+            return FALSE;
+        }
+        const RS8Image *tex = &f->images[f->tex];
+        for (unsigned i = 0; i < sizeof(*tex); ++i) ((BYTE *)&q->image)[i] = ((const BYTE *)tex)[i];
+    } else q->image.levels = 0;
+#endif
+    q->vertices = address8(vp->v);
+#ifdef RS_XPDM_TL
+    q->bytes = draw_bytes8(vp, start);
+    if (!q->bytes) return FALSE;
+#else
+    q->bytes = vp->bytes;
+#endif
+    q->stride = vp->stride;
+    q->fvf = vp->type;
+    q->start = start;
+    q->count = n;
+    q->primitive = kind;
+    q->indices = indices;
+    q->index_stride = step;
+    unsigned op = RS8_DRAW;
+#ifdef RS_XPDM_TL
+#ifdef RS_XPDM_VS
+    if (f->active_vs && !f->active_vs->fvf && q->fvf == f->active_vs->handle) {
+        f->binding = (RS8VSBinding){f->layers ? f->layers : 1, address8(&f->active_vs->code),
+                                    address8(&f->constants)};
+        op = RS8_VS_DRAW;
+    } else
+#endif
+    if ((q->fvf & 14) == 2 || rs8_weight_fields(q->fvf)) {
+#ifdef RS_XPDM_GPU
+        unsigned fields = rs8_weight_fields(q->fvf);
+        if (f->vertex_blend > fields || (f->indexed_blend && f->vertex_blend) || f->clip_mask)
+            return FALSE;
+        if (fields) {
+            q->weights = f->vertex_blend;
+            q->extra_world = address8(f->extra_world);
+        }
+#else
+        if (rs8_weight_fields(q->fvf) || f->vertex_blend || f->clip_mask) return FALSE;
+#endif
+        op = RS8_MODEL;
+        f->tl.transform = f->transform;
+    }
+#ifdef RS_XPDM_PS
+    if (f->extended) {
+        if (op != RS8_VS_DRAW) f->binding = (RS8VSBinding){f->layers, 0, 0};
+        op = f->active_ps ? RS8_PS_DRAW : RS8_PS_CASCADE;
+    } else
+#endif
+    if (f->layers >= 2 && (op == RS8_DRAW || op == RS8_MODEL)) {
+        if (f->layers == 3) {
+            op = op == RS8_MODEL ? RS8_TRIPLE_MODEL : RS8_TRIPLE;
+        } else if (rs8_bump(q->style.stage.color)) op = op == RS8_MODEL ? RS8_ENV_MODEL : RS8_ENV;
+        else op = op == RS8_MODEL ? RS8_DUAL_MODEL : RS8_DUAL;
+    }
+#endif
+    if (!send8(f, op)) return FALSE;
+    if (indices) f->indexed += n;
+    f->dirty = TRUE;
+    return TRUE;
+}
+
+#ifdef RS_XPDM_DDI8
+#ifdef RS_XPDM_VS
+#include "programs8.inc"
+#endif
+#include "streams8.inc"
+#ifdef RS_XPDM_GPU
+#include "states8.inc"
+#endif
+#endif
+
+static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *vp, DWORD *error)
+{
+    if (!data || !length || length > DP2_COMMAND_BYTES || f->failed) return FALSE;
+    RS8Packet *q = &f->packet;
+    DWORD off = 0;
+    while (off < length) {
+        *error = off;
+        if (!allow(off, 4, length)) return FALSE;
+        DWORD code = data[off], n = word(data + off + 2);
+        off += 4;
+        const BYTE *p = data + off;
+#ifdef RS_XPDM_GPU
+        if (code == 39) { // D3DHAL_DP2STATESET
+            if (!n || !allow(off, n * 12, length)) return FALSE;
+            for (unsigned i = 0; i < n; ++i, p += 12)
+                if (!block_operation8(f, wide(p), wide(p + 4))) return FALSE;
+            off += n * 12;
+            continue;
+        }
+        if (f->recording) {
+            switch (code) {
+            case SET_VERTEX_SHADER:
+            case SET_PIXEL_SHADER: {
+                if (!n || !allow(off, n * 4, length)) return FALSE;
+                unsigned kind = code == SET_VERTEX_SHADER ? BLOCK_VERTEX : BLOCK_PIXEL;
+                for (unsigned i = 0; i < n; ++i, p += 4)
+                    if (!remember8(f, kind, 0, p, 4)) return FALSE;
+                off += n * 4;
+                continue;
+            }
+            case CONSTANTS_VS:
+            case CONSTANTS_PS:
+            case 8: case 25: case 28: case 32: case 33: case 34: case 35: case 36:
+                break; // The ordinary parsers below also validate recorded state.
+            default: return FALSE; // Never draw, change targets or own resources here.
+            }
+        }
+#endif
+        switch (code) {
+#ifdef RS_XPDM_DDI8
+#ifdef RS_XPDM_VS
+#ifdef RS_XPDM_PS
+        case CREATE_PS:
+        case DELETE_PS:
+        case CONSTANTS_PS:
+            if (!pixel_state8(f, code, n, data, &off, length)) return FALSE;
+            break;
+#endif
+        case CREATE_VS:
+        case DELETE_VS:
+        case CONSTANTS_VS:
+            if (!program_state8(f, code, n, data, &off, length)) return FALSE;
+            break;
+#endif
+        case SET_VERTEX_SHADER:
+        case SET_STREAM:
+        case SET_USER_STREAM:
+        case SET_INDICES:
+        case DRAW_PRIMITIVE:
+        case DRAW_INDEXED:
+        case SET_PIXEL_SHADER:
+        case CLIPPED_FAN:
+        case DRAW_PRIMITIVE_BYTES:
+        case DRAW_INDEXED_BYTES:
+            if (!streams8(f, vp, code, n, data, &off, length)) return FALSE;
+            break;
+#endif
+        case 8:
+        case 25:
+            if (!allow(off, n * 8, length)) return FALSE;
+            for (unsigned i = 0; i < n; ++i, p += 8) {
+                if (code == 8 ? !state8(f, wide(p), wide(p + 4)) : !stage8(f, p)) return FALSE;
+            }
+            off += n * 8;
+            break;
+#ifdef RS_XPDM_TL
+        case 28:
+        case 32:
+        case 33:
+        case 34:
+        case 35:
+        case 36:
+            if (!vertex_command8(f, code, n, data, length, &off)) return FALSE;
+            break;
+#else
+        case 28: // Viewports precede transformed, already clipped coordinates.
+            if (!allow(off, n * 16, length)) return FALSE;
+            off += n * 16;
+            break;
+        case 32:
+#endif
+        case 29:
+        case 40:
+            if (!allow(off, n * 8, length)) return FALSE;
+            off += n * 8;
+            break;
+        case 41:
+            if (n != 1 || !allow(off, 8, length)) return FALSE;
+#ifdef RS_XPDM_GPU
+            if (!select_target8(f, wide(p), wide(p + 4))) return FALSE;
+#else
+            if (!f->handle || wide(p) != f->handle || wide(p + 4) != f->zHandle ||
+                !!f->target.depth != !!f->zHandle) return FALSE;
+#endif
+            off += 8;
+            break;
+        case 42: // D3DHAL_DP2CLEAR, one or more clipped rectangles.
+            if (!allow(off, 16 + n * 16, length)) return FALSE;
+            q->clear = wide(p);
+            q->background = wide(p + 4);
+            q->clear_z = wide(p + 8);
+            p += 16;
+            for (DWORD i = 0; i < (n ? n : 1); ++i) {
+                q->left = n ? wide(p + 16 * i) : 0;
+                q->top = n ? wide(p + 16 * i + 4) : 0;
+                q->right = n ? wide(p + 16 * i + 8) : q->width;
+                q->bottom = n ? wide(p + 16 * i + 12) : q->height;
+                if (!send8(f, RS8_CLEAR)) return FALSE;
+            }
+            f->dirty = TRUE;
+            off += 16 + n * 16;
+            break;
+#ifdef RS_XPDM_GPU
+        case 1: // D3DHAL_DP2POINTS: n runs of (count, first vertex)
+            if (!n || !allow(off, 4 * n, length)) return FALSE;
+            for (unsigned i = 0; i < n; ++i, p += 4)
+                if (!word(p) || !submit8(f, vp, word(p), RS8_POINTS, word(p + 2), 0, 0)) return FALSE;
+            off += 4 * n;
+            break;
+#endif
+        case 23: { // TRIANGLEFAN_IMM. Skip edge flags, then DWORD-align vertex data.
+            if (!allow(off, 4, length) || !vp->stride || vp->stride > DP2_STRIDE) return FALSE;
+            off += 4;
+            off += (0u - address8(data + off)) & 3u;
+            DWORD bytes = (n + 2) * vp->stride;
+            if (!allow(off, bytes, length)) return FALSE;
+            Vertices immediate = {data + off, bytes, vp->stride, .type = vp->type};
+            if (!submit8(f, &immediate, n, RS8_FAN, 0, 0, 0)) return FALSE;
+            off += bytes;
+            break;
+        }
+        case 18:
+        case 19:
+        case 21:
+            if (!allow(off, 2, length) ||
+                !submit8(f, vp, n, code == 18 ? RS8_SINGLE : code == 19 ? RS8_STRIP : RS8_FAN,
+                         word(p), 0, 0)) return FALSE;
+            off += 2;
+            break;
+        case 3:
+        case 20:
+        case 22:
+        case 26: {
+            DWORD step = code == 3 ? 8 : code == 26 ? 6 : 2;
+            DWORD len = step * n + (code == 3 ? 0 : code == 26 ? 2 : 6);
+            if (!allow(off, len, length) ||
+                !submit8(f, vp, n, code == 20 ? RS8_STRIP : code == 22 ? RS8_FAN : RS8_SINGLE,
+                         code == 3 ? 0 : word(p), address8(p) + (code == 3 ? 0 : 2), step)) return FALSE;
+            off += len;
+            break;
+        }
+        default: return FALSE;
+        }
+    }
+    *error = 0;
+    return TRUE;
+}

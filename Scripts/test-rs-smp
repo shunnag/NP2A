@@ -1,0 +1,589 @@
+#!/usr/bin/env python3
+"""Boot the same PC-9821 guest on 2, 4 or 8 RS CPUs. Optionally test uniprocessor OSes.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import runpy
+import struct
+import subprocess
+import tempfile
+import zlib
+
+ROOT = Path(__file__).resolve().parents[1]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
+ROM = 0xfbe00
+DMI = ROM - 1536
+RAM_SIZE = 0x200000
+SUCCESS = 0x52539821
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def check_smbios(rom, n):
+    require(rom[:4] == b"_SM_" and rom[5:8] == bytes((31, 2, 3)) and not sum(rom[:31]) % 256 and
+            rom[16:21] == b"_DMI_" and not sum(rom[16:31]) % 256 and
+            all(not sum(rom[k::2]) % 256 for k in (0, 1)), "bad SMBIOS or PC-98 ROM checksum")
+    size, address, count = struct.unpack_from("<HIH", rom, 22)
+    end = 32 + size
+    require(address == DMI + 32 and 32 < end <= len(rom) - 2 and not any(rom[end:-2]),
+            "invalid SMBIOS range or non-empty padding")
+    pos, cpus, longest = 32, 0, 0
+    for _ in range(count):
+        require(pos + 4 <= end, "truncated SMBIOS record")
+        kind, length = rom[pos:pos+2]
+        require(length >= 4 and pos + length <= end, "invalid SMBIOS record size")
+        stop = rom.find(b"\0\0", pos + length, end)
+        require(stop >= 0 and (kind == 127) == (stop + 2 == end), "invalid SMBIOS terminator")
+        if kind == 4:
+            require(length >= 25 and struct.unpack_from("<I", rom, pos+8)[0] == 0x306d4 and
+                    rom[pos+24] == 0x41, "unexpected SMBIOS processor")
+            cpus += 1
+        longest = max(longest, stop + 2 - pos)
+        pos = stop + 2
+    require(pos == end and cpus == n and longest == struct.unpack_from("<H", rom, 8)[0],
+            "inconsistent SMBIOS inventory")
+
+
+def check_mp(ram, n, apic=False):
+    if n == 1 and not apic:
+        require(not any(ram[DMI:ROM+512]), "unexpected SMBIOS or MP ROM without APIC")
+        return
+    check_smbios(ram[DMI:ROM], n)
+    p, h = ram[ROM:ROM+16], ram[ROM+16:ROM+60]
+    require(p[:4] == b"_MP_" and int.from_bytes(p[4:8], "little") == ROM+16 and
+            p[8:10] == b"\x01\x04" and not sum(p) % 256, "bad MP floating pointer")
+    length, = struct.unpack_from("<H", h, 4)
+    table = ram[ROM+16:ROM+16+length]
+    require(h[:4] == b"PCMP" and h[6] == 4 and 44 < length <= 496 and not sum(table) % 256,
+            "bad MP checksum")
+    require(struct.unpack_from("<HI", h, 34) == (n+19, 0xfee00000), "wrong entry count or APIC base")
+    for i in range(n):
+        entry = struct.unpack_from("<BBBBII", table, 44 + i*20)
+        require(entry[:5] == (0, i, 0x14, 1 if i else 3, 0x306d4) and entry[5] & 0x200
+                and bool(entry[5] & 1 << 28) == (n > 1),
+                f"bad processor entry {entry}")
+    offset = 44 + n * 20
+    require(table[offset:offset+8] == b"\x01\x00NEC98 ", "expected PC-98 MP bus")
+    require(not any(ram[ROM+16+length:ROM+512]), "unexpected MP tail")
+
+
+def boot(exe, temp, mode, n, disk, frames, multiplier, *, preset="RS-CPU (IA-32)",
+         action="physical", state=None, restore=None, scheduler=None, apic=False, restore_apic=False):
+    env = dict(os.environ, NP2A_TEST_CPU=preset, NP2A_TEST_CPUS=str(n),
+               NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
+    if scheduler is not None:
+        env["NP2A_RS_SMP"] = scheduler
+    with tempfile.TemporaryDirectory(dir=temp) as d:
+        path = Path(d)
+        ini = "[NP2A]\n" + ("ExMemory=32\n" if action in ("linux98", "freebsd") else "")
+        (path / "np2a.ini").write_text(ini + ("rs_apic=true\n" if apic else ""))
+        if action == "freebsd":
+            for i in range(6):
+                (path / f"disk{i}.hdm").write_bytes(disk.with_name(f"disk{i}.hdm").read_bytes())
+            disk = path / "disk0.hdm"
+        cmd = [exe, "pc9821", path, disk, action, "0", str(frames), str(multiplier), "44100"]
+        if state:
+            cmd.append(state)
+        p = subprocess.run(cmd, env=env, cwd=path, capture_output=True, timeout=180)
+    err = p.stderr.decode(errors="replace")
+    require(not p.returncode and len(p.stdout) > RAM_SIZE,
+            f"{disk.name} {mode} {n} CPUs: failed ({p.returncode})\n{err[-2048:]}")
+    trace = p.stdout[:-RAM_SIZE].splitlines()
+    ram = p.stdout[-RAM_SIZE:]
+    valid_length = 1 < len(trace) <= frames+1 if action in ("xv6", "linux98", "freebsd") else len(trace) == frames+1
+    require(valid_length and trace[-1].split()[:2] ==
+            [b"memory", f"{zlib.crc32(ram):08x}".encode()], "truncated trace")
+    s = {k: int(v) for k, v in re.findall(r"([a-z_]+)=(\d+)", err)}
+    actual = restore if restore else n if preset == "RS-CPU (IA-32)" else 1
+    require(s.get("processors") == actual and s.get("jit") == (mode != "portable") and
+            s.get("vm") == (mode in ("hvf", "tso")) and s.get("tso") == (mode == "tso") and
+            not s["vm_errors"], "wrong backend or CPU count\n" + err)
+    check_mp(ram, actual, restore_apic if restore else apic)
+    return trace, ram, s
+
+
+def smp(ram, stats, n):
+    result = struct.unpack_from("<10I", ram, 0x26000)
+    tickets = struct.unpack_from("<8I", ram, 0x26100)
+    mask, total = (1 << n) - 1, n * 32768
+    expected = (SUCCESS, total, mask, mask-1, mask-1, mask, mask, n, ROM)
+    require(result[:9] == expected, "SMP guest failed: " + " ".join(f"{v:08x}" for v in result))
+    require(all(tickets[:n]) and not any(tickets[n:]) and
+            sum(tickets) & 0xffffffff == (total*(total-1)//2) & 0xffffffff, f"bad tickets: {tickets}")
+    require(stats["online"] == mask and stats["starts"] == n-1 and stats["ipis"] == 5
+            and stats["slices"] >= n-1, "incorrect AP lifecycle")
+
+
+def pages(ram, stats, n):
+    mask = (1 << n) - 1
+    require(struct.unpack_from("<9I", ram, 0x26000) ==
+            (SUCCESS, 0, mask, mask, mask, mask, 0, n, ROM), "paging or #PF restart failed")
+    for i in range(n):
+        for base, value in ((0x50000, 0), (0x58000, 0x12345678)):
+            require(struct.unpack_from("<III", ram, base + i*4096) == (i, 8192, value),
+                    f"CPU {i}: private data at {base:x} changed")
+    require(stats["online"] == mask and stats["starts"] == n-1 and stats["ipis"] == 4,
+            "unexpected startup during paging test")
+
+
+def debug_steps(ram, stats, n):
+    require(struct.unpack_from("<4I", ram, 0x26000) == (SUCCESS, 0, n, n),
+            "not every CPU completed single stepping")
+    for i in range(8):
+        k = 512 + i if i < n else 0
+        require(struct.unpack_from("<I", ram, 0x26100 + 4*i) == (k,), f"CPU {i}: wrong #DB count")
+        begin = 0x40000 + i*4096
+        require(ram[begin:begin+4*k] == struct.pack("<I", 0x98210000+i) * k,
+                f"CPU {i}: incorrect REP result")
+    require(stats["online"] == (1 << n)-1 and stats["starts"] == n-1, "CPU lost while tracing")
+
+
+def halted(ram, stats, n):
+    result = struct.unpack_from("<5I", ram, 0x26000)
+    require(result == (SUCCESS, 1, 1, 0x1ff01, 0x1ff23),
+            "code replacement woke halted CPU or incorrect IPI return: " + " ".join(f"{x:08x}" for x in result))
+    require(ram[0x1ff00] == ram[0x1ff22] == 0x90, "missing writes to both halted instructions")
+    require(stats["online"] == (1 << n)-1 and stats["starts"] == n-1 and stats["ipis"] == 6,
+            "missing wakeup or unexpected AP lifecycle")
+
+
+def timer_results(ram, stats, n):
+    # Each timer toggles bit 4 of the shared indirect target once.
+    target = 0x1ff80 ^ ((n & 1) << 4)
+    require(struct.unpack_from("<5I", ram, 0x26000) == (SUCCESS, target, n, n, n),
+            "idle path missed a timer or shared update")
+    stamps = struct.unpack_from("<8I", ram, 0x26100)
+    require(stamps[0] and all(b > a for a, b in zip(stamps[:n-1], stamps[1:n])) and
+            not any(stamps[n:]), "missing or out-of-order wakeup")
+
+    if n == 1:
+        require(not (stats["slices"] or stats.get("idle_ap")), "one CPU dispatched an AP")
+
+
+def idle_halt(ram, stats, n):
+    timer_results(ram, stats, n)
+    enabled = os.environ.get("NP2A_RS_IDLE") != "0" and os.environ.get("NP2A_RS_SMP") != "serial"
+    require(bool(stats.get("halt_saved")) == enabled, "unexpected HLT dispatch")
+
+
+def idle(ram, stats, n):
+    timer_results(ram, stats, n)
+    enabled = stats["jit"] and os.environ.get("NP2A_RS_IDLE") != "0" and \
+        os.environ.get("NP2A_RS_SMP") != "serial"
+    key = "idle_ap" if n > 1 else "idle_periods"
+    require(bool(stats.get(key, 0)) == bool(enabled), "unexpected idle dispatch")
+
+
+def idle_stamp(exe, temp, modes, frames, multiplier, *, vector=None):
+    # Exactly the same TSC-derived stream of writes and both CPU clocks
+    # with the BSP waiting or working. Cross a local interrupt in the loop.
+    disk = temp / "idle-stamp.hdm"
+    for worker in (0, 1):
+        flags = [f"-DMP_IDLE_PAIR={worker}", "-DIDLE_STAMP=130049"]
+        if vector:
+            flags.append(f"-DIDLE_{vector}")
+        disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
+        reference = None
+        for mode in modes:
+            for scheduler in (("serial", None) if mode == "auto" else (None,)):
+                trace, ram, stats = boot(exe, temp, mode, 2, disk, frames, multiplier, scheduler=scheduler)
+                words = struct.unpack_from("<16I", ram, 0x26000)
+                require(words[0] == SUCCESS and words[6] == 60000 and words[15] and
+                        words[5] < words[2] < words[12] and abs(words[4] - words[12]) <= 2048,
+                        "bad timestamp stream, floating point result or alias wake-up")
+                records = trace, ram, tuple(stats[k] for k in ("ipis", "starts", "slices"))
+                if reference is None:
+                    reference = records
+                require(reference == records, "AP retention changed memory, clocks or scheduling")
+                retained = stats.get("halt_retained" if vector == "HALT" else "idle_retained", 0)
+                active = (worker and mode == "auto" and scheduler is None and
+                          os.environ.get("NP2A_RS_IDLE") != "0" and os.environ.get("NP2A_RS_SMP") != "serial")
+                require(bool(retained) == bool(active), "unexpected AP retention count")
+                if vector == "XMM":
+                    require(struct.unpack_from("<4f", ram, 0x2f010) == (60000.,) * 4,
+                            "SSE arithmetic did not retire all lanes")
+                if vector == "SHIFT":
+                    require(struct.unpack_from("<QIIQQ", ram, 0x2f010) ==
+                            (0xfc1e03e0049ffb60, 0x96, 0x0202, 0x007c00030004807b, 0x007c00030004807b),
+                            "packed shifts changed a lane or byte mask")
+                if vector == "PACKED":
+                    require(struct.unpack_from("<4I", ram, 0x2f010) == (60000, 120000, 180000, 240000),
+                            "mixed packed shuffle or conversion did not retire all lanes")
+                case = f"idle-{vector.lower()}" if vector else "idle-stamp"
+                print(f"{case} {mode:8} worker={worker} retained={retained} OK", flush=True)
+
+
+def idle_pair(exe, temp, modes, frames, multiplier, *, integer):
+    kind = "jit" if integer else "fp"
+    for worker in (0, 1):
+        warm = 0
+        cases = [(False, False), (True, False)]
+        if integer:
+            cases.append((False, True))
+        for alias, miss in cases:
+            flags = [f"-DMP_IDLE_PAIR={worker}"] + (["-DALIAS_INPUT"] if alias else [])
+            if integer:
+                flags.append("-DIDLE_INTEGER")
+            if miss:
+                flags.append("-DIDLE_TLB_MISS")
+            disk = temp / "idle-pair.hdm"
+            disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
+            reference = None
+            for mode in modes:
+                trace, ram, stats = boot(exe, temp, mode, 2, disk, frames, multiplier)
+                words = struct.unpack_from("<14I", ram, 0x26000)
+                timer, wake, start, reg_end, mem_end = (words[i] for i in (2, 4, 5, 11, 12))
+                total = 16000 if integer else 24000
+                require(words[0] == SUCCESS and words[6] == 24000 and
+                        words[9:11] == ((total, 0) if alias else (1, total)),
+                        f"{kind} register or memory result differs")
+                if integer:
+                    require(words[13] == 2000, "early exit lost or duplicated a write")
+                require(start < timer < reg_end < mem_end, "waiter missed a timer")
+                if integer and alias:
+                    duration = mem_end - reg_end
+                    require(duration // 4 < wake - reg_end < duration // 2, "late aliased write")
+                else:
+                    require(abs(wake - (reg_end if alias else mem_end)) <= 2048,
+                            "waiter missed the first visible write")
+                enabled = mode == "auto" and os.environ.get("NP2A_RS_IDLE") != "0" and \
+                    os.environ.get("NP2A_RS_SMP") != "serial"
+                key = f"idle_{kind}_" + ("ap" if worker else "bsp")
+                require(bool(stats.get(key)) == enabled, f"{mode}: unexpected {key} count")
+                if enabled:
+                    if alias or miss:
+                        require(stats[key] < warm, f"{key} did not distinguish private RAM from alias or miss")
+                    else:
+                        warm = stats[key]
+                records = trace, ram, tuple(stats[k] for k in ("ipis", "starts", "slices"))
+                if mode == "auto":
+                    oracle, memory, counters = boot(exe, temp, mode, 2, disk, frames, multiplier, scheduler="serial")
+                    require(not counters.get(key) and records == (
+                        oracle, memory, tuple(counters[k] for k in ("ipis", "starts", "slices"))),
+                        f"idle {kind} changed guest state, clock or AP dispatches")
+                if reference is None:
+                    reference = records
+                require(reference == records, f"idle {kind} differs between {modes[0]} and {mode}")
+                print(f"idle-{kind} {mode:8} worker={worker} alias={alias} miss={miss} periods={stats.get(key, 0)} OK",
+                      flush=True)
+
+
+def irq(ram, stats, n):
+    mask = (1 << n) - 1
+    require(struct.unpack_from("<9I", ram, 0x26000) ==
+            (SUCCESS, 1, mask-1, 1, 1, 1, 0, n, ROM), "PIT, I/O APIC, IPI or AP reset failed")
+    require(stats["online"] == mask and stats["starts"] == n and stats["ipis"] == 8,
+            "AP 1 did not restart exactly once")
+
+
+def cas(ram, stats, n):
+    total = n << 14
+    require(struct.unpack_from("<6I", ram, 0x26000) ==
+            (SUCCESS, total, n, n, total, (-total) & 0xffffffff), "torn compare-exchange pair")
+    differences = struct.unpack_from("<8I", ram, 0x26100)
+    require(not any(differences[n:]) and sum(differences) & 0xffffffff == 0,
+            "different 32-bit and 64-bit ticket sums")
+    require(stats["online"] == (1 << n)-1 and stats["starts"] == n-1, "incorrect AP lifecycle")
+
+
+def waits(ram, stats, n):
+    require(struct.unpack_from("<4I", ram, 0x26000) == (SUCCESS, 0x76543210, n, n),
+            "timestamp delay or release/acquire handoff failed")
+    ticks = struct.unpack_from("<8I", ram, 0x26100)
+    elapsed = struct.unpack_from("<8I", ram, 0x26400)
+    require(min(ticks[:n]) > 80 and not any(ticks[n:]), "missing local timers during delay")
+    require(min(elapsed[:n]) >= 394947 and max(elapsed[:n]) < 400000, "unexpected TSC delta")
+    for key in ("barriers", "delays"):
+        require(bool(stats.get(key, 0)) == bool(stats["jit"]), f"unexpected {key} dispatch")
+
+
+def spin(ram, stats, n):
+    require(struct.unpack_from("<4I", ram, 0x26000) == (SUCCESS, 96*n, n, n),
+            "concurrent update in protected section")
+    require(not struct.unpack_from("<I", ram, 0x26024)[0], "lock was not released")
+    ticks = struct.unpack_from("<8I", ram, 0x26100)
+    require(min(ticks[:n]) > 20 and not any(ticks[n:]), "missing local timers in wait loop")
+    require(bool(stats.get("spins", 0)) == bool(stats["jit"]), "unexpected spin dispatch")
+
+
+def uniprocessor(before, after, label):
+    ta, a, _ = before
+    tb, b, s = after
+    require(ta[:-1] == tb[:-1] and ta[-1].split()[2] == tb[-1].split()[2],
+            label + ": frame or extended memory differences")
+    require(a[:DMI] == b[:DMI] and a[ROM+512:] == b[ROM+512:],
+            label + ": unexpected differences outside the checked SMBIOS and MP tables")
+    require(s["online"] == 1 and s["starts"] == s["slices"] == s["ipis"] == 0,
+            label + ": a uniprocessor guest unexpectedly started another CPU")
+    print(f"{label}: {len(ta)-1} frames, APs parked, only {sum(x!=y for x,y in zip(a,b))} "
+          "bytes differ in the SMBIOS and MP tables", flush=True)
+
+
+def damaged_states(temp, blob):
+    start = blob.index(b"RS-MP" + bytes(5))
+    size, = struct.unpack_from("<I", blob, start + 12)
+    end = start + 16 + size
+    damaged = bytearray(blob)
+    damaged[end - 1] ^= 1
+    duplicate = blob[:start] + blob[start:(end+15) & ~15] + blob[start:]
+    for name, data in (("checksum", damaged), ("duplicate", duplicate), ("truncated", blob[:end-1])):
+        target = temp / f"{name}.np2s"
+        target.write_bytes(data)
+        yield target
+
+
+def single_state(exe, temp, mode, n, frames, multiplier):
+    disk = temp / "alu.hdm"
+    disk.write_bytes(B["boot_image"]("alu"))
+    state = temp / "single.np2s"
+    boot(exe, temp, mode, 1, disk, frames, multiplier, action="save", state=state)
+    require(b"RS-MP" + bytes(5) not in state.read_bytes(), "MP section in single CPU state")
+    before = boot(exe, temp, mode, 1, disk, 84, multiplier, action="resume", state=state)
+    after = boot(exe, temp, mode, n, disk, 84, multiplier, action="resume", state=state, restore=1)
+    require(before[:2] == after[:2] and after[2]["online"] == 1,
+            "unexpected APs or memory after loading a single-CPU state")
+    print(f"resume   {mode:8} {n} → 1 CPU: 84 frames match", flush=True)
+
+
+def state_test(exe, temp, modes, n, frames, multiplier):
+    disk = temp / "live.hdm"
+    flags = ["-DMP_LIVE"] + (["-DMP_SINGLE_APIC"] if n == 1 else [])
+    disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
+    span = 84
+    full, goal, _ = boot(exe, temp, modes[0], n, disk, frames + span, multiplier, apic=True)
+    state = temp / "running.np2s"
+    clean = boot(exe, temp, modes[0], n, disk, frames, multiplier, action="save", state=state, apic=True)
+    initial = clean[1]
+    code, = struct.unpack_from("<I", initial, 0x26000)
+    cpu, = struct.unpack_from("<I", initial, 0x26024)
+    require(code == SUCCESS, f"Live CPU {cpu} failed at {code:08x}")
+    require(initial[0x4f1:0x4f4] != initial[0x26028:0x2602b], "high-resolution timer failed to restart")
+    for damaged in damaged_states(temp, state.read_bytes()):
+        rejected = boot(exe, temp, modes[0], n, disk, frames, multiplier, action="reject", state=damaged, apic=True)
+        require(rejected[:2] == clean[:2], f"boot changed after {damaged.name}")
+    print(f"reject   {modes[0]:8} {n} CPUs: checksum, duplicate and truncated, boot unchanged", flush=True)
+    reference = None
+    for mode in modes:
+        trace, ram, stats = boot(exe, temp, mode, 1, disk, span, multiplier, action="resume",
+                                 state=state, restore=n, restore_apic=True)
+        require(stats["online"] == (1 << n)-1 and stats["starts"] == n-1, "AP missing on resume")
+        require(struct.unpack_from("<I", ram, 0x26000)[0] == SUCCESS, "running guest failed")
+        for i in range(n):
+            count = 0x26100 + i*4
+            require(struct.unpack_from("<I", ram, count) > struct.unpack_from("<I", initial, count),
+                    f"CPU {i} did not advance on resume")
+        require(goal[0x26000:0x26500] == ram[0x26000:0x26500],
+                "CPU counters or timestamps differ from uninterrupted execution")
+        # Frame numbers and the framebuffer refresh on load belong to the
+        # host. The CPU and conventional RAM must have no discontinuity.
+        for k in range(span):
+            require(trace[k].split()[8:10] == full[k+frames].split()[8:10],
+                    f"CPU/RAM after restore differs at {k}: {trace[k]} vs {full[k+frames]}")
+        if reference is None:
+            reference = trace
+        require(reference == trace, f"{mode} trace after load differs")
+        print(f"resume   {mode:8} {n} CPUs: {span} frames match continuous CPU/RAM", flush=True)
+
+
+WORKER_TESTS = {
+    "graph": ["-DMP_GRAPH"],
+    "pg-graph": ["-DMP_GRAPH", "-DMP_PAGED_WORK"],
+    "tree": ["-DMP_GRAPH", "-DMP_TREE", "-DMP_PAGED_WORK"],
+    "tree-mix": ["-DMP_GRAPH", "-DMP_TREE", "-DMP_PAGED_WORK", "-DMP_MIXED"],
+    "tree-code": ["-DMP_GRAPH", "-DMP_TREE", "-DMP_PAGED_WORK", "-DMP_CODE"],
+    "tree-mirror": ["-DMP_GRAPH", "-DMP_TREE", "-DMP_PAGED_WORK", "-DMP_MIRROR"],
+    "tree-alias": ["-DMP_GRAPH", "-DMP_TREE", "-DMP_PAGED_WORK", "-DMP_ALIAS"],
+    "tree-edge": ["-DMP_GRAPH", "-DMP_PAGED_WORK", "-DMP_EDGE", "-DMP_STREAM", "-DMP_CROSS"],
+    "paged": ["-DRAM", "-DMP_PAGED_WORK"],
+    "sleep": ["-DRAM", "-DMP_PAGED_WORK", "-DMP_SLEEP"],
+    "alias": ["-DRAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"],
+    "table": ["-DMP_TABLE", "-DMP_PAGED_WORK"],
+    "stream": ["-DMP_STREAM", "-DMP_PAGED_WORK"],
+    "mirror": ["-DMP_STREAM", "-DMP_PAGED_WORK", "-DMP_MIRROR"],
+    "cross": ["-DMP_STREAM", "-DMP_CROSS"],
+    "edge": ["-DMP_STREAM", "-DMP_CROSS", "-DMP_EDGE"],
+    "pg-edge": ["-DMP_STREAM", "-DMP_CROSS", "-DMP_EDGE", "-DMP_PAGED_WORK"],
+    "clash": ["-DMP_STREAM", "-DMP_PAGED_WORK", "-DMP_ALIAS"],
+    "sparse": ["-DMP_SPARSE"],
+    "partial": ["-DMP_PARTIAL"],
+    "vectors": ["-DPIXELS", "-DMP_PAGED_WORK"],
+    "floating": ["-DFLOATING", "-DMP_PAGED_WORK"],
+    "fp-stream": ["-DFLOATING", "-DMP_PAGED_WORK", "-DMP_STREAM"],
+    "dot": ["-DDOT", "-DMP_PAGED_WORK"],
+    "shuffle": ["-DSHUFFLE", "-DMP_PAGED_WORK"],
+    "integer": ["-DINTEGER"],
+    "ram": ["-DRAM"],
+    "branch": ["-DBRANCH"],
+    "pixels": ["-DPIXELS"],
+    "skew": ["-DINTEGER", "-DMP_SKEW"],
+    "overlap": ["-DRAM", "-DMP_OVERLAP"],
+}
+
+
+def workers(temp, exe, counts, args):
+    peak = 0
+    for name, flags in WORKER_TESTS.items():
+        if args.worker_case and name not in args.worker_case:
+            continue
+        for n in counts:
+            conflict = name in ("overlap", "alias", "partial", "clash", "tree-alias", "tree-code")
+            disk = temp / (name + ".hdm")
+            groups = 8
+            disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S",
+                                          flags + ["-DMP_WORK", f"-DCPUS={n}", f"-DGROUPS={groups}"]))
+            frames = max(550, 380 + 4608 // args.multiplier)
+            def run(policy):
+                result = boot(exe, temp, "auto", n, disk, frames, args.multiplier, scheduler=policy)
+                marker = struct.unpack_from("<4I", result[1], 0x26000)
+                require(marker == (0x52530001 + groups, n, 0x9821, n), f"{name} {policy}: {marker}")
+                if "-DMP_PAGED_WORK" in flags:
+                    timers = struct.unpack_from("<8I", result[1], 0x26400)
+                    require(min(timers[:n]) >= 5 and not any(timers[n:]), f"{name} timers: {timers}")
+                if name == "sleep":
+                    mask, = struct.unpack_from("<I", result[1], 0x26600)
+                    require(mask == (0xaa & ((1 << n)-1)) and min(timers[1:n:2]) >= 40,
+                            f"unexpected AP wakeup: {mask:x} timers {timers}")
+                return result
+            ref = run("serial")
+            if name in ("floating", "fp-stream", "dot"):
+                key = "afp_jit" if args.require_afp or ref[2].get("afp_jit", 0) else "checked_fp"
+                require(ref[2].get(key, 0), f"no {key} floating-point trace")
+            for scheduler in ("parallel", "pool", "auto", "batch"):
+                tr, ram, stats = run(scheduler)
+                if tr != ref[0]:
+                    k = next(i for i, line in enumerate(tr) if line != ref[0][i])
+                    raise SystemExit(f"{name} {scheduler} {n} CPUs: trace differs at {k}: {tr[k]} vs {ref[0][k]}")
+                require(ram == ref[1], f"{name} {scheduler} {n} CPUs: memory differs")
+                tested = stats.get("batches", 0)
+                require((tested > 0) == (not conflict), f"{name} {scheduler}: unexpected batches={tested}")
+                # A discarded trial can span two disjoint barrier words
+                # (2600c vs 26000) after the overlapping kernel has returned.
+                # Check that the actual data conflict was seen and no group committed.
+                if conflict:
+                    require(stats.get("conflicts", 0) > 0, "data conflict was not detected")
+                if "-DMP_GRAPH" in flags and not conflict:
+                    require(stats.get("graph_jobs", 0) > 0, f"{name} {scheduler}: no committed graph")
+                    if name == "tree-mix":
+                        require(stats["graph_jobs"] < stats["jobs"], "missing ordinary loop")
+                    if scheduler in ("parallel", "pool"):
+                        require(stats.get("graph_parallel", 0) > 0, "no concurrent graph")
+                if "-DMP_STREAM" in flags or "-DMP_TREE" in flags:
+                    streamed = stats.get("stream_jobs", 0)
+                    require((streamed > 0) == (not conflict),
+                            f"{name} {scheduler}: unexpected stream_jobs={streamed}")
+                if name == "sleep" and n >= 4:
+                    require(stats["jobs"] < tested * n, "no work executed with odd CPUs parked")
+                if scheduler in ("parallel", "pool"):
+                    require(conflict or stats.get("parallel", 0) > 0, "no parallel trial")
+                    peak = max(peak, stats.get("peak", 0))
+            print(f"{name:8} {n} CPUs: {frames} frames and RAM match all 5 schedulers, {tested} batches", flush=True)
+    print("Maximum overlapping JIT calls:", peak)
+    if args.require_overlap:
+        require(peak > 1, "did not observe overlapping execution on this host")
+
+
+def suite(temp, exe, args):
+    modes = args.mode or ["auto", "portable"]
+    counts = args.cpus or [2, 4, 8]
+    if any(m in ("hvf", "tso") for m in modes):
+        exe = W["admit_vm"](temp, exe)
+    frames = max(540, 320 + 2304 // args.multiplier)
+    if args.workers or args.worker_case or args.require_overlap or args.require_afp:
+        require(not args.mode and not args.states, "worker test uses the direct JIT only")
+        workers(temp, exe, counts, args)
+        return
+    if args.states:
+        state_test(exe, temp, modes, 1, frames, args.multiplier)
+        for n in counts:
+            state_test(exe, temp, modes, n, frames, args.multiplier)
+            single_state(exe, temp, modes[0], n, frames, args.multiplier)
+        return
+    if 2 in counts:
+        idle_stamp(exe, temp, modes, frames, args.multiplier)
+        for variant in ("XMM", "PACKED", "SHIFT", "HALT"):
+            idle_stamp(exe, temp, modes, frames, args.multiplier, vector=variant)
+        for integer in (False, True):
+            idle_pair(exe, temp, modes, frames, args.multiplier, integer=integer)
+    for case, flags, validate in (("smp", [], smp), ("paging", ["-DMP_PAGES"], pages),
+                                  ("mp-irq", ["-DMP_IRQ"], irq), ("mp-trace", ["-DMP_TRACE"], debug_steps),
+                                  ("mp-halt", ["-DMP_HALT"], halted),
+                                  ("up-idle", ["-DMP_IDLE", "-DMP_SINGLE_APIC"], idle),
+                                  ("mp-idle", ["-DMP_IDLE"], idle),
+                                  ("up-timer", ["-DMP_IDLE", "-DMP_IDLE_HALT", "-DMP_SINGLE_APIC"], idle_halt),
+                                  ("mp-timer", ["-DMP_IDLE", "-DMP_IDLE_HALT"], idle_halt),
+                                  ("spin", ["-DMP_SPIN"], spin),
+                                  ("waits", ["-DMP_WAIT"], waits), ("cas", ["-DMP_CAS"], cas)):
+        disk = temp / (case + ".hdm")
+        disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
+        single_apic = "-DMP_SINGLE_APIC" in flags
+        for n in ([1] if single_apic else counts):
+            reference = None
+            for mode in modes:
+                trace, ram, stats = boot(exe, temp, mode, n, disk, frames, args.multiplier, apic=single_apic)
+                validate(ram, stats, n)
+                if validate is idle_halt or (validate is idle and stats["jit"]):
+                    oracle, memory, counters = boot(exe, temp, mode, n, disk, frames, args.multiplier,
+                                                     scheduler="serial", apic=single_apic)
+                    require(not (counters.get("idle_ap") or counters.get("idle_bsp") or
+                                 counters.get("halt_saved")) and
+                            (trace, ram) == (oracle, memory) and
+                            all(stats[key] == counters[key] for key in ("ipis", "starts", "slices")),
+                            f"{mode} {n} CPUs: changed idle clock, IRQ delivery or architectural state")
+                if reference is None:
+                    reference = trace
+                require(reference == trace, f"{mode} {n} CPUs: trace differs from {modes[0]}")
+                print(f"{case:8} {mode:8} {n} CPUs: {stats['starts']} AP starts, "
+                      f"{stats['ipis']} IPIs, {len(trace)-1} frames OK", flush=True)
+    for case in ("alu", "freedos", "elks"):
+        disk = temp / (case + ".hdm")
+        if case == "alu":
+            disk.write_bytes(B["boot_image"](case))
+        else:
+            source = getattr(args, case)
+            if not source:
+                continue
+            require(B["disk_hash"](source) == B["SYSTEMS"][case], "unexpected image: " + str(source))
+            disk.write_bytes(source.read_bytes())
+        for preset in (["RS-CPU (IA-32)", "Intel Pentium III"] if case == "alu" else ["RS-CPU (IA-32)"]):
+            def run(n):
+                return boot(exe, temp, modes[0], n, disk, B["SYSTEM_FRAMES"].get(case, frames),
+                            args.multiplier, preset=preset)
+            before = run(1)
+            for n in counts:
+                uniprocessor(before, run(n), f"{case} {preset} request={n}")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--binary", type=Path)
+    p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso"), action="append")
+    p.add_argument("--cpus", type=int, choices=(2,4,8), action="append")
+    p.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], default=8, metavar="1..1747")
+    p.add_argument("--states", action="store_true", help="compare resume to uninterrupted execution")
+    p.add_argument("--require-afp", action="store_true", help="require Arm FEAT_AFP for the floating-point kernel")
+    p.add_argument("--workers", action="store_true", help="check parallel execution against serial traces")
+    p.add_argument("--worker-case", action="append", choices=tuple(WORKER_TESTS),
+                   help="run a specific worker workload (repeatable, implies --workers)")
+    p.add_argument("--require-overlap", action="store_true", help="also require simultaneous native calls")
+    p.add_argument("--freedos", type=Path)
+    p.add_argument("--elks", type=Path)
+    args = p.parse_args()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-smp-") as d:
+        tmp = Path(d)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            exe = B["build"](tmp / "after", False, False, rs=True)
+        suite(tmp, exe, args)
+
+
+if __name__ == "__main__":
+    main()

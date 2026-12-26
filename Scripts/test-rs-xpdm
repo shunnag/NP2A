@@ -1,0 +1,512 @@
+#!/usr/bin/env python3
+"""Exercise an experimental NT5 Direct3D 7 HAL on a disposable RS PC-9821.
+Provide a powered-off, PCI-ready Japanese SP4 Xe10 disk (800x600,
+administrator auto-logon). Each boot runs on a new local copy. Only
+--save-d3d7-hdi keeps a clone, after a separate boot in the signed Mac app.
+The default test drivers require the test host. For a manual, interactive
+setup disk use Scripts/build-rs-voodoo2 --d3d7-setup.
+See Docs/RS/windows2000-xpdm.md for the exact three SDK input files.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+from statistics import median
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+DISPLAY = runpy.run_path(str(ROOT / "Scripts/test-rs-2d"))
+HOST = DISPLAY["HOST"]
+VD, MEDIA = HOST["VD"], DISPLAY["MEDIA"]
+V2 = runpy.run_path(str(ROOT / "Scripts/test-rs-voodoo2"))
+BASE = DISPLAY["SOURCE"]
+LAB = BASE / "XPDM"
+BOARD = ROOT / "Guest/Windows2000/Voodoo2"
+# microsoft/win32metadata d6d7983138d82991cdaf76f855dc0ab3b70bb8a5
+HEADERS = {
+    "d3dnthal.h": "f1422a98f137ffdf99700ae5238916f7b4b9ba5d6841563f479fbd2468561b4f",
+    "ddrawint.h": "725d19789b949c8c3a57490bdb4d17a8d96bb1965feff1fbc9b82e041f2d5adb",
+    "dvp.h": "9656456ed60e5038ebe21862228fbfd871c8151105cf76a7cd9de626f3c412d2",
+}
+
+
+def inputs(path, out):
+    # Include only the verified headers, never the caller's entire SDK tree.
+    out.mkdir()
+    for name, expected in HEADERS.items():
+        data = (path / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise SystemExit(f"Review the Windows DDI revision of {name} first.")
+        (out / name).write_bytes(data)
+
+
+# A single value controls the installed binary checks, resource versions,
+# Windows INF and the installation guide for the integrated adapter.
+GPU_RELEASE = (0, 7, 11)
+GPU_VERSION = ".".join(map(str, GPU_RELEASE))
+
+
+def gpu_revision(tmp):
+    major, minor, build = GPU_RELEASE
+    if major or not (0 <= minor <= 65535 and 0 <= build <= 65535):
+        raise ValueError("Review the installer encoding for the next driver series")
+    path = tmp / "gpu-version"
+    path.mkdir(exist_ok=True)
+    (path / "rs_gpu_revision.h").write_text(
+        f'#define RS_NUMERIC {major},{minor},{build},0\n'
+        f'#define RS_VERSION "{GPU_VERSION}.0"\n'
+        f'#define RS_INSTALL_VER L"{GPU_VERSION}"\n'
+        f'#define RS_INSTALL_TARGET 0x{minor:04x}{build:04x}u\n', encoding="ascii")
+    return path
+
+
+def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False,
+                 modulate=False, interactive=False, direct3d8=False, hardware_tl=False,
+                 native_ddi8=False, vertex_shader=False, pixel_shader=False, rs_gpu=False):
+    if interactive and (not guest or retire):
+        raise ValueError("Only clean guest drivers may be exported")
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32"
+    cc = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx", "-Oz",
+          "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
+          "-Wno-unused-parameter", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500", "-DNTDDI_VERSION=0x05000000",
+          "-DRS_XPDM_LAB=1", f"-DRS_XPDM_CARDS={cards}", f"-DRS_XPDM_FRAMES={frames}",
+          f"-DRS_XPDM_TEXTURE={int(texture)}", f"-DRS_XPDM_MODULATE={int(modulate)}"]
+    # Board's private "wdm.h" must not shadow the DDK's <wdm.h>.
+    ddk = ["-iquote", BOARD, "-iquote", ROOT / "Sources/NP2Core/rs/voodoo2",
+           "-iquote", ROOT / "Sources/NP2Core/rs", "-I", headers, "-isystem", sdk / "include/ddk",
+           "-D_X86_=1", "-DNTDDI_WINVISTA=NTDDI_VISTA"]
+    profile = ["-DRS_XPDM_DX8=1"] if direct3d8 else []
+    if hardware_tl:
+        if not direct3d8:
+            raise ValueError("RS transform and lighting requires the DX8 profile")
+        profile.append("-DRS_XPDM_TL=1")
+    if native_ddi8:
+        if not hardware_tl:
+            raise ValueError("NT5 Direct3D 8 streams require the T&L profile")
+        profile.append("-DRS_XPDM_DDI8=1")
+    if vertex_shader:
+        if not native_ddi8:
+            raise ValueError("Vertex programs require the NT5 Direct3D 8 stream interface")
+        profile.append("-DRS_XPDM_VS=1")
+    if pixel_shader:
+        if not vertex_shader:
+            raise ValueError("Pixel programs require the programmable vertex profile")
+        profile.append("-DRS_XPDM_PS=1")
+    if rs_gpu:
+        if not (pixel_shader and guest and interactive):
+            raise ValueError("RS-GPU requires the interactive shader-enabled driver")
+        profile.extend(["-DRS_XPDM_GPU=1", "-I", gpu_revision(tmp)])
+    ddk += profile
+    if guest:
+        ddk += ["-DRS_XPDM_GUEST=1"]
+    link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no", "/osversion:5.00",
+            "/timestamp:0", "/release"]
+    native = ["/subsystem:native,5.00", "/safeseh:no"]
+    driver = [*native, "/entry:DriverEntry@8", "/driver"]
+    user = ["/subsystem:windows,5.00", "/entry:start"]
+    files = {}
+
+    def artifact(name, sources, flags, mode, libs, allowed):
+        objs = []
+        for src in sources:
+            obj = tmp / (src.name + ".obj")
+            subprocess.run([*cc, *flags, "-c", src, "-o", obj], check=True)
+            objs.append(obj)
+        component = {"RS3D.SYS": "PCI", "RS2D.SYS": "MINIPORT", "RS2D.DLL": "DISPLAY"}.get(name)
+        if component:
+            resource = tmp / (name + ".res")
+            subprocess.run([tools / "i686-w64-mingw32-windres", "-DRS_D3D_" + component, *profile,
+                            "-O", "res", "-i", LAB / "version.rc", "-o", resource], check=True)
+            objs.append(resource)
+        dest = tmp / name
+        subprocess.run([*link, *mode, "/out:" + str(dest), *objs,
+                        *(sdk / f"lib/lib{lib}.a" for lib in libs)], check=True)
+        deps = subprocess.check_output([tools / "llvm-readobj", "--coff-imports", dest], text=True)
+        imports = {n.lower() for n in re.findall(r"^\s+Name: (\S+)", deps, re.M)}
+        if not imports or not imports <= allowed:
+            raise SystemExit(f"Review NT5 imports of {name}: {imports}")
+        files[name] = dest.read_bytes()
+        print(f"{name}: {len(files[name])} bytes, {', '.join(sorted(imports))}", flush=True)
+
+    kernel = {"ntoskrnl.exe", "hal.dll"}
+    miniport = [BASE / "video.c", LAB / "process.c"]
+    if not rs_gpu:
+        artifact("RS3D.SYS", [LAB / "card.c"], ddk, driver, ["ntoskrnl", "hal"], kernel)
+        miniport.append(LAB / "bridge.c")
+    artifact("RS2D.SYS", miniport, ddk, driver,
+             ["videoprt", "ntoskrnl", "hal"], {"videoprt.sys"} | kernel)
+    artifact("RS2D.DLL", [BASE / "display.c"], ddk,
+             [*native, "/entry:DrvEnableDriver@12", "/dll", "/export:DrvEnableDriver=_DrvEnableDriver@12"],
+             ["win32k"], {"win32k.sys"})
+    helpers = ["kernel32", "user32", "advapi32", "newdev", "setupapi"]
+    setup = ["-DRS2D_LAB=1"]
+    if retire:
+        setup.append("-DRS_RETIRE_XE10")
+        helpers.append("cfgmgr32")
+    if interactive:
+        libraries = ["kernel32", "user32", "newdev", "setupapi"]
+        if hardware_tl:
+            libraries.append("version")
+        artifact("RSSETUP.EXE", [BOARD / "d3d7/setup.c"], profile, user,
+                 libraries, {s + ".dll" for s in libraries})
+    else:
+        artifact("NDSET.EXE", [BASE.parent / "ND2/setup.c"], setup, user,
+                 helpers, {s + ".dll" for s in helpers})
+    dx = ["kernel32", "user32", "gdi32", "ddraw"]
+    if not guest:
+        artifact("DX.EXE", [LAB / "guest.c"], ["-iquote", BOARD], user, [*dx, "dxguid"], {s + ".dll" for s in dx})
+    else:
+        # The permanent drivers must not include the harness CPUID or emit reports.
+        for name in files.keys() & {"RS3D.SYS", "RS2D.SYS", "RS2D.DLL"}:
+            if b"2DSR" in files[name] or b"SRD2" in files[name]:
+                raise SystemExit(f"Unexpected private host query in {name}")
+    # Share the hardware IDs and services with the individual test drivers.
+    # The XPDM pair has its own names, dialog checks and version resources.
+    for source, old, new in ((BOARD / "RS3D.INF", "NP2A-RS Voodoo2 (RS3D)", "NP2A-RS Voodoo2 (Direct3D 7)"),
+                             (BASE / "RS2D.INF", "NP2A-RS 2D Display Lab", "NP2A-RS NPDISP + Direct3D 7")):
+        if rs_gpu and source.name == "RS3D.INF":
+            continue
+        text = source.read_text()
+        if text.count(old) != 1:
+            raise SystemExit(f"Review the adapter name in {source.name}")
+        if direct3d8:
+            new = new.replace("Direct3D 7", "Direct3D 8")
+        if hardware_tl:
+            new = new.replace("Direct3D 8", "Direct3D 8 DDI" if native_ddi8 else "Direct3D 8 TL")
+        revision = "0.5.11.0" if hardware_tl else "0.5.0.0" if direct3d8 else "0.4.0.0"
+        if native_ddi8:
+            revision = "0.6.2.0" if pixel_shader else "0.6.1.0" if vertex_shader else "0.6.0.0"
+        if rs_gpu:
+            revision, new = GPU_VERSION + ".0", "NP2A-RS RS-GPU"
+        date = "12/25/2026" if rs_gpu else "12/24/2026" if hardware_tl else "12/23/2026"
+        text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer={date},{revision}",
+                                text.replace(old, new), flags=re.M)
+        if changes != 1:
+            raise SystemExit(f"Review XPDM version in {source.name}")
+        files[source.name] = text.replace("\n", "\r\n").encode("ascii")
+    return files
+
+
+def build(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False, modulate=False):
+    files = driver_files(tmp, llvm, headers, cards, frames, texture, guest=guest, retire=retire, modulate=modulate)
+    floppy = tmp / "test.hdm"
+    floppy.write_bytes(MEDIA["floppy"](files))
+    floppy.chmod(0o400)
+    if MEDIA["read_disk"](floppy.read_bytes()) != files:
+        raise SystemExit("Unexpected XPDM test media contents")
+    return floppy
+
+
+def instrument(project):
+    """Build lab instrumentation in a copy. The RS app stays unchanged."""
+    core = project / "Sources/NP2Core"
+    bench = project / "Bench"
+    shutil.copy2(LAB / "host.inc", bench)
+    insert = DISPLAY["insert"]
+
+    def edit(name, apply):
+        path = core / name
+        if project not in path.resolve().parents:
+            raise SystemExit("Expected a private host")
+        path.write_text(apply(path.read_text()))
+
+    V2["observe_bus"](edit, (LAB / "observe.inc").read_text())
+    hook = "        rs_nd2.extension = rs_v2_transfer;"
+    insert(project, core / "rs/display.c", hook,
+           '        if (!getenv("XPDM_SLOW")) rs_nd2.extension = rs_v2_transfer;\n')
+    # Decline only the optional DirectDraw packet. GDI, CPU, PCI and
+    # the transfer from the board are identical on both runs.
+    hook = "    if (op == ND2_RECT) return dd_rectangle(d);"
+    insert(project, core / "rs/nd2.c", hook,
+           '    if (op == ND2_RECT && getenv("XPDM_GDI")) return UNSUPPORTED;\n' + hook)
+    leaf = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
+    insert(project, core / "rs/extended.c", leaf, leaf + """
+    if (leaf == 0x52534432u && CPU_EBX == 0x32445253u &&
+        CPU_STAT_PM && CPU_STAT_CPL == 0 && !CPU_STAT_VM86) {
+        extern void xpdm_kernel(unsigned, unsigned);
+        xpdm_kernel(sub, CPU_EDX);
+        CPU_EAX = 0x52534433u;
+        CPU_WORKCLOCK(12);
+        return;
+    }""")
+    # Reuse display installation, keyboard, desktop and clean restart.
+    # No driver signing policy changes. See Tests/RS/Win32/dialog.h.
+    main = bench / "main.c"
+    main.write_text("#define RS2D_LAB 1\n#define RS_XPDM_LAB 1\n" + main.read_text())
+    hook = "/* Reports originate in the temporary CPL3 test programs only. */"
+    insert(project, main, hook, '#include "host.inc"\n' + hook)
+    hook = "    CHECK(id < sizeof(names)"
+    insert(project, main, hook, "    if(id>=32){xpdm_user(id,value);return;}\n" + hook)
+    insert(project, main, "        frames++;",
+           "        frames++;\n        if(screenshot && frames==screenshot) scene_capture();")
+    insert(project, main, "    int confirmed = 0;", "    int confirmed = 0;\n    unsigned graphics=0;")
+    hook = "        if (step == 1 && !confirmed && !(f % 40) && driver_prompt(device)) {"
+    insert(project, main, hook, """        if (step==1 && !confirmed && !(f%40) && graphics<cards &&
+            driver_prompt(0x92f0d3cc)) {
+            printf("RS3D on the copy, prompt %u of %u\\n",++graphics,cards);
+            key(0x1c);
+            run(90);
+        }
+""" + hook)
+    hook = "    CHECK(seen[15] == 1 && status[15] == step);"
+    insert(project, main, hook, hook + "\n    CHECK(step!=1 || (confirmed && graphics==cards));")
+    insert(project, main, "    api->reset();", """    cards=(unsigned)atoi(getenv("XPDM_CARDS"));
+    requested=(unsigned)atoi(getenv("XPDM_FRAMES"));
+    CHECK(api->setting_set("rs_v2",getenv("XPDM_CARDS"))==NP2A_OK);
+    api->reset();
+    xpdm_inventory(cards);
+    if(display==3){
+        desktop(argv[2],15000);
+        launch("a:\\\\dx.exe",12);
+        for(unsigned k=0;!finished && k<16000+240*requested;k++)run(1);
+        xpdm_summary();
+        api->terminate();
+        return 0;
+    }""")
+
+
+def windows(tmp, host, floppy, args):
+    output = args.save_d3d7_hdi
+    if output and (args.cards not in (1, 2) or output.suffix.lower() != ".hdi" or os.path.lexists(output)):
+        raise ValueError("Expected one or two cards and a new output HDI")
+    source = args.hdi.resolve(strict=True)
+    original = VD["digest"](source)
+
+    def boot(name, mode, disk, *, slow=False, blit=True, scalar=False):
+        folder = tmp / name
+        folder.mkdir(mode=0o700)
+        copy = folder / "system.hdi"
+        VD["duplicate_hdi"](disk, copy)
+        testing = mode != "install"
+        (folder / "np2a.ini").write_text(HOST["configuration"](testing, True))
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("NP2A_TEST_", "NP2A_RS_", "XPDM_"))}
+        env.update(XPDM_CARDS=str(args.cards), XPDM_FRAMES=str(args.frames))
+        if args.texture:
+            env["XPDM_TEXTURE"] = "1"
+        if args.modulate:
+            env["XPDM_MODULATE"] = "1"
+        if testing:
+            env["NP2A_TEST_ND2"] = "1"
+        if slow:
+            env["XPDM_SLOW"] = "1"
+        if not blit:
+            env["XPDM_GDI"] = "1"
+        if args.compare_upload and mode == "verify":
+            env["XPDM_UPLOAD"] = "1"
+            if scalar:
+                env["XPDM_SCALAR"] = "1"
+        if args.verify_metal:
+            env["NP2A_RS_VERIFY_V2_METAL"] = "1"
+        elif args.cpu:
+            env["NP2A_RS_VOODOO2_METAL"] = "0"
+        subprocess.run([host, folder, floppy, copy, "--" + mode + "-display"],
+                       cwd=folder, timeout=1200, env=env, check=True)
+        return copy
+
+    saved = None
+    try:
+        ready = source
+        if args.prepare_pci:
+            pci = V2["PCI"]
+            trial = tmp / "migration"
+            trial.mkdir(mode=0o700)
+            ready = tmp / "pci.hdi"
+            pci["windows"](pci["build_host"](trial / "host"), trial, args.llvm_mingw.resolve(),
+                           source, output=ready)
+        drivers = boot("setup", "install", ready)
+        # NT5 selects 640x480x16 for a new multi-mode adapter. Use
+        # ChangeDisplaySettingsEx in a new copy, then verify a cold boot.
+        installed = boot("desktop", "select", drivers)
+        if args.save_d3d7_hdi:
+            # The setup host stops at firmware after ExitWindowsEx. Verify
+            # a duplicate with the regular app and a fresh, demo-only disk.
+            saved = VD["digest"](installed)
+            cmd = [ROOT / "Scripts/test-rs-app-win2000", "--app", args.app, "--hdi", installed,
+                   "--pci", "--voodoo2", str(args.cards), "--display", "npdisp",
+                   "--llvm-mingw", args.llvm_mingw, "--rshal-fd", "18500",
+                   "--fast-until", "18500", "--frames", "32000", "--rshal-light"]
+            if args.png:
+                cmd += ["--rshal-png", args.png]
+            subprocess.run(cmd, check=True)
+            if VD["digest"](installed) != saved:
+                raise SystemExit("The driver installation changed during verification")
+        else:
+            compare(tmp, args, installed, boot)
+    finally:
+        if VD["digest"](source) != original:
+            raise SystemExit("Source disk changed during the test")
+    if args.save_d3d7_hdi and saved:
+        VD["publish_hdi"](installed, args.save_d3d7_hdi)
+        print(f"Verified private Direct3D 7 HDI: {args.save_d3d7_hdi}")
+        print(f"Use --windows-2000 <HDI> --display npdisp --pci --voodoo2 {args.cards}")
+
+
+def compare(tmp, args, installed, boot):
+    fast = boot("fast", "verify", installed).parent
+
+    def measure(variant, slow):
+        print(f"Comparing {variant} against the accelerated path")
+        if VD["digest"](fast / "plain.rgb") != VD["digest"](slow / "plain.rgb"):
+            raise SystemExit(f"{variant} changed visible pixels")
+        for i, label in enumerate(("Plain", "Indexed, Z16"), 2):
+            old, new = [int((folder / "result.txt").read_text().split()[i]) for folder in (slow, fast)]
+            if min(old, new) <= 0:
+                raise SystemExit("Missing interval count")
+            print(f"{label}, {args.frames} identical images. First to last present: {old} -> {new} "
+                  f"guest retraces ({old/new:.2f}x). Not a wall-clock frame rate.")
+
+    if args.compare_upload:
+        scalar = boot("scalar", "verify", installed, scalar=True).parent
+        measure("individual PCI writes", scalar)
+
+        def intervals(folder):
+            data = (folder / "thread-ns.txt").read_text().splitlines()
+            rows = [[int(v) for v in line.split()] for line in data]
+            if len(rows) != args.frames - 1 or any(len(r) != 2 or min(r) <= 0 for r in rows):
+                raise SystemExit("Missing CPU intervals")
+            return [median(series) / 1000 for series in zip(*rows)]
+
+        print("Median Mac core-thread CPU time between presentations, including checks")
+        for label, old, new in zip(("Plain", "Indexed, Z16"), intervals(scalar), intervals(fast)):
+            print(f"{label}: scalar {old:.0f} us, batched {new:.0f} us, {old/new:.2f}x")
+    if args.compare_transfer:
+        measure("WDM readback", boot("reference", "verify", installed, slow=True).parent)
+    if args.compare_blit:
+        measure("guest CPU blit", boot("blit", "verify", installed, blit=False).parent)
+    if args.png:
+        out = tmp / "result.png"
+        subprocess.run(["sips", "-s", "format", "png", fast / "scene.ppm", "--out", out],
+                       check=True, stdout=subprocess.DEVNULL)
+        with args.png.open("xb") as dest:
+            dest.write(out.read_bytes())
+        print(f"Verified guest screenshot: {args.png}")
+
+
+def check(tmp):
+    for name in ("check", "parser8"):
+        check_parser(tmp, name)
+    check_parser(tmp, "parser8", native_ddi8=True)
+    check_parser(tmp, "parser8", native_ddi8=True, vertex_shader=True)
+    check_parser(tmp, "parser8", native_ddi8=True, vertex_shader=True, pixel_shader=True)
+    check_parser(tmp, "parser8", native_ddi8=True, vertex_shader=True, pixel_shader=True, gpu=True)
+
+
+def check_metal8(tmp):
+    rs = ROOT / "Sources/NP2Core/rs"
+    exe = tmp / "metal8"
+    subprocess.run(["cc", "-std=c11", "-O3", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                    "-DRS8_VERIFY", "-I", rs, "-iquote", BOARD, LAB / "metal8.c", rs / "nd2.c", rs / "voodoo2/metal.m",
+                    "-framework", "Foundation", "-framework", "Metal", "-o", exe], check=True)
+    subprocess.run([exe], check=True)
+
+
+def check_parser(tmp, name, *, native_ddi8=False, vertex_shader=False, pixel_shader=False, gpu=False):
+    exe = tmp / (name + "-ddi8" if native_ddi8 else name)
+    flags = ["-DRS_XPDM_DDI8=1"] if native_ddi8 else []
+    if vertex_shader:
+        flags.append("-DRS_XPDM_VS=1")
+        exe = tmp / (name + "-vs")
+    if pixel_shader:
+        flags.append("-DRS_XPDM_PS=1")
+        exe = tmp / (name + "-ps")
+    if gpu:
+        flags.append("-DRS_XPDM_GPU=1")
+        exe = tmp / (name + "-gpu")
+    subprocess.run(["cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
+                    "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                    "-I", ROOT / "Sources/NP2Core/rs", "-iquote", BOARD,
+                    "-iquote", ROOT / "Sources/NP2Core/rs/voodoo2",
+                    *flags, LAB / (name + ".c"), ROOT / "Sources/NP2Core/rs/nd2.c", "-o", exe],
+                   check=True)
+    subprocess.run([exe], check=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--check", action="store_true", help="host checks alone, no Windows SDK required")
+    p.add_argument("--llvm-mingw", type=Path)
+    p.add_argument("--ddi-headers", type=Path)
+    p.add_argument("--cards", type=int, choices=(0, 1, 2), default=2)
+    p.add_argument("--hdi", type=Path, help="PCI-ready Xe10 disk, never booted directly")
+    p.add_argument("--prepare-pci", action="store_true",
+                   help="install the Windows PCI bus service in a copy of a PCI-off Xe10 HDI first")
+    p.add_argument("--retire-xe10", action="store_true",
+                   help="remove only the known failed legacy Cirrus display on the private NPDISP copy")
+    p.add_argument("--save-d3d7-hdi", type=Path, metavar="NEW.hdi",
+                   help="build the independent RS guest drivers and keep a verified private clone")
+    p.add_argument("--app", type=Path, help="signed RS app for --save-d3d7-hdi (default out/NP2A-RS.app)")
+    p.add_argument("--modulate", action="store_true", help="multiply the RGB565 texture by vertex colours")
+    p.add_argument("--texture", action="store_true", help="use a single 256x256 RGB565 video texture via Direct3D 7")
+    p.add_argument("--frames", type=int, default=12)
+    p.add_argument("--compare-transfer", action="store_true", help="compare with WDM readback over PCI")
+    p.add_argument("--compare-upload", action="store_true", help="compare PCI REP MOVSD with scalar writes")
+    p.add_argument("--compare-blit", action="store_true", help="compare DirectDraw against the NT5 CPU blit")
+    p.add_argument("--png", type=Path, help="new PNG path for the verified final screen")
+    gpu = p.add_mutually_exclusive_group()
+    gpu.add_argument("--verify-metal", action="store_true", help="require real Metal and compare frames, or verify RS3D dispatch with --check")
+    gpu.add_argument("--cpu", action="store_true", help="disable the Metal rasterizer")
+    args = p.parse_args()
+    if args.modulate:
+        args.texture = True
+    if args.check and (args.hdi or args.llvm_mingw or args.ddi_headers or args.texture):
+        p.error("use --check alone for the host checks")
+    if not args.check and not (args.llvm_mingw and args.ddi_headers):
+        p.error("provide --llvm-mingw and --ddi-headers or use --check")
+    if args.retire_xe10 and not args.hdi:
+        p.error("--retire-xe10 requires a private installation with --hdi")
+    if args.prepare_pci and not args.hdi:
+        p.error("--prepare-pci needs a PCI-off HDI")
+    if args.save_d3d7_hdi:
+        output = args.save_d3d7_hdi
+        if (not args.cards or not args.hdi or args.hdi.suffix.lower() != ".hdi" or
+                output.suffix.lower() != ".hdi" or os.path.lexists(output) or not output.parent.is_dir()):
+            p.error("--save-d3d7-hdi requires --hdi, 1 or 2 cards and an unused .hdi in an existing directory")
+        if (args.cpu or args.verify_metal or args.compare_transfer or args.compare_blit
+                or args.compare_upload or args.texture or args.frames != 12):
+            p.error("--save-d3d7-hdi runs the interactive textured demo with the app's normal settings")
+        args.app = args.app or ROOT / "out/NP2A-RS.app"
+        runpy.run_path(str(ROOT / "Scripts/test-rs-app-win2000"))["checked_app"](args.app)
+    elif args.app:
+        p.error("--app requires --save-d3d7-hdi")
+    if args.compare_upload and not (args.texture and args.hdi):
+        p.error("--compare-upload requires --texture and --hdi")
+    if args.compare_blit and not (args.texture and args.hdi):
+        p.error("--compare-blit requires --texture and --hdi")
+    if args.texture and not args.cards:
+        p.error("--texture requires a card")
+    if not 2 <= args.frames <= 240:
+        p.error("use 2 to 240 frames")
+    if ((args.verify_metal and not args.check) or args.cpu or args.compare_transfer or args.png) and not (args.hdi and args.cards):
+        p.error("GPU, transfer and screenshot tests need an HDI and at least one card")
+    if args.png and (args.png.exists() or args.png.is_symlink() or args.png.suffix.lower() != ".png"):
+        p.error("--png needs an unused .png path")
+    if args.hdi and not args.hdi.is_file():
+        p.error("expected an existing, powered-off HDI")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="rs-xpdm-") as folder:
+        tmp = Path(folder).resolve()
+        check(tmp)
+        if args.check:
+            if args.verify_metal:
+                check_metal8(tmp)
+            subprocess.run([sys.executable, LAB / "test-copy.py"], check=True)
+            subprocess.run([sys.executable, LAB / "test-playback.py"], check=True)
+            return
+        inputs(args.ddi_headers, tmp / "headers")
+        disk = build(tmp, args.llvm_mingw.resolve(), tmp / "headers", args.cards, args.frames, args.texture,
+                     guest=bool(args.save_d3d7_hdi), retire=args.retire_xe10, modulate=args.modulate)
+        if args.hdi:
+            host = HOST["build_host"](tmp / "host", instrument=instrument)
+            windows(tmp, host, disk, args)
+
+
+if __name__ == "__main__":
+    main()

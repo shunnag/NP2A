@@ -1,0 +1,41 @@
+; For the NP2A-RS virtual board only. No vendor software.
+; Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+[Version]
+Signature="$Windows NT$"
+Class=MEDIA
+ClassGUID={4D36E96C-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=12/23/2026,0.2.0.0
+
+[Manufacturer]
+%Provider%=Devices
+
+[Devices]
+%Board%=Install,PCI\VEN_121A&DEV_0002&SUBSYS_5253121A
+
+[Install.NT]
+CopyFiles=@RS3D.SYS
+
+[Install.NT.Services]
+AddService=RS3D,2,Service
+
+[Service]
+DisplayName=%Board%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\RS3D.SYS
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[SourceDisksNames]
+1=%Media%,,,
+
+[SourceDisksFiles]
+RS3D.SYS=1
+
+[Strings]
+Board="NP2A-RS Voodoo2 (RS3D)"
+Media="NP2A-RS RS3D"
+Provider="NP2A-RS"

@@ -1,0 +1,276 @@
+/* NT5 test display DLL. Use a GDI-managed bitmap and punt all
+ * operations unless the destination and the parameters are supported.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#define WIN32_LEAN_AND_MEAN
+#include <stddef.h>
+#include <windows.h>
+#include <winioctl.h>
+#include <ntddvdeo.h>
+#ifdef RS_XPDM_LAB
+#define DIRECT3D_VERSION 0x0700
+#define DIRECTDRAW_VERSION 0x0700
+#include <initguid.h>
+#endif
+#include <winddi.h>
+#include "lab.h"
+
+typedef struct {
+    HANDLE port;
+    HDEV device;
+    HSURF surface;
+    HPALETTE palette;
+    ULONG mode, width, height, bpp, pitch;
+#ifdef RS_XPDM_LAB
+    ULONG cards;
+#endif
+    void *bits;
+    volatile ULONG *registers;
+} Display;
+
+/* One adapter, a single physical command address register. Never follow
+ * an arbitrary DIB or another driver's dhpdev. Serialize only our packet
+ * and mapping lifetimes. GDI fallback runs after releasing the lock. */
+static HSEMAPHORE lock;
+static Display *primary;
+#ifdef RS_XPDM_LAB
+static void clear_context(void);
+#endif
+
+static BOOL request(HANDLE port, ULONG code, void *in, ULONG n, void *out, ULONG size)
+{
+    ULONG done = 0;
+    ULONG error = EngDeviceIoControl(port, code, in, n, out, size, &done);
+    return !error && done >= size;
+}
+
+enum { MODE_LIMIT = 6 };
+
+static ULONG read_modes(HANDLE port, VIDEO_MODE_INFORMATION *table)
+{
+    VIDEO_NUM_MODES count;
+    if (!request(port, IOCTL_VIDEO_QUERY_NUM_AVAIL_MODES, NULL, 0, &count, sizeof(count)) ||
+        !count.NumModes || count.NumModes > MODE_LIMIT || count.ModeInformationLength != sizeof(*table))
+        return 0;
+    if (!request(port, IOCTL_VIDEO_QUERY_AVAIL_MODES, NULL, 0, table, count.NumModes * sizeof(*table)))
+        return 0;
+    for (ULONG i = 0; i < count.NumModes; ++i) {
+        const VIDEO_MODE_INFORMATION *v = table + i;
+        if (v->ModeIndex != i || v->Length != sizeof(*v) || v->NumberOfPlanes != 1 ||
+            !v->VisScreenWidth || v->VisScreenWidth > XRES || !v->VisScreenHeight || v->VisScreenHeight > YRES ||
+            (v->BitsPerPlane != 32 && v->BitsPerPlane != 16) ||
+            v->ScreenStride != v->VisScreenWidth * (v->BitsPerPlane / 8)) return 0;
+    }
+    return count.NumModes;
+}
+
+ULONG APIENTRY DrvGetModes(HANDLE port, ULONG bytes, DEVMODEW *m)
+{
+    VIDEO_MODE_INFORMATION table[MODE_LIMIT];
+    ULONG n = read_modes(port, table);
+    if (!m) return n * sizeof(*m);
+    n = min(n, bytes / sizeof(*m));
+    for (ULONG i = 0; i < n; ++i, ++m) {
+        *m = (DEVMODEW){0};
+        m->dmDeviceName[0] = 'R';
+        m->dmDeviceName[1] = 'S';
+        m->dmDeviceName[2] = '2';
+        m->dmDeviceName[3] = 'D';
+        m->dmSpecVersion = DM_SPECVERSION;
+        m->dmDriverVersion = 1;
+        m->dmSize = sizeof(*m);
+        m->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYFLAGS;
+        m->dmBitsPerPel = table[i].BitsPerPlane;
+        m->dmPelsWidth = table[i].VisScreenWidth;
+        m->dmPelsHeight = table[i].VisScreenHeight;
+        m->dmDisplayFrequency = table[i].Frequency;
+    }
+    return n * sizeof(*m);
+}
+
+DHPDEV APIENTRY DrvEnablePDEV(DEVMODEW *m, LPWSTR address, ULONG count, HSURF *patterns,
+                              ULONG caps, ULONG *out, ULONG bytes, DEVINFO *di, HDEV device,
+                              LPWSTR name, HANDLE port)
+{
+    VIDEO_MODE_INFORMATION table[MODE_LIMIT];
+    ULONG n = read_modes(port, table);
+    const VIDEO_MODE_INFORMATION *info = NULL;
+    for (ULONG i = 0; i < n; ++i) {
+        const VIDEO_MODE_INFORMATION *v = table + i;
+        if ((!m->dmPelsWidth || m->dmPelsWidth == v->VisScreenWidth) &&
+            (!m->dmPelsHeight || m->dmPelsHeight == v->VisScreenHeight) &&
+            (!m->dmBitsPerPel || m->dmBitsPerPel == v->BitsPerPlane) &&
+            (m->dmDisplayFrequency <= 1 || m->dmDisplayFrequency == v->Frequency)) {
+            info = v;
+            break;
+        }
+    }
+    if (!info) return NULL;
+    GDIINFO g = {0};
+    g.ulVersion = GDI_DRIVER_VERSION;
+    g.ulTechnology = DT_RASDISPLAY;
+    g.ulHorzSize = info->XMillimeter;
+    g.ulVertSize = info->YMillimeter;
+    g.ulHorzRes = g.ulPanningHorzRes = info->VisScreenWidth;
+    g.ulVertRes = g.ulPanningVertRes = info->VisScreenHeight;
+    g.cBitsPixel = info->BitsPerPlane;
+    g.cPlanes = 1;
+    g.ulNumColors = (ULONG)-1;
+    g.ulLogPixelsX = g.ulLogPixelsY = m->dmLogPixels ? m->dmLogPixels : 96;
+    g.ulDACRed = info->NumberRedBits;
+    g.ulDACGreen = info->NumberGreenBits;
+    g.ulDACBlue = info->NumberBlueBits;
+    g.ulAspectX = g.ulAspectY = 36;
+    g.ulAspectXY = 51;
+    g.xStyleStep = g.yStyleStep = 1;
+    g.denStyleStep = 3;
+    g.ulPrimaryOrder = PRIMARY_ORDER_CBA;
+    g.ulHTPatternSize = HT_PATSIZE_4x4_M;
+    g.ulHTOutputFormat = g.cBitsPixel == 16 ? HT_FORMAT_16BPP : HT_FORMAT_32BPP;
+    g.flHTFlags = HT_FLAG_ADDITIVE_PRIMS;
+    g.ulVRefresh = 60;
+    DEVINFO d = {0};
+    d.iDitherFormat = g.cBitsPixel == 16 ? BMF_16BPP : BMF_32BPP;
+    d.lfDefaultFont.lfHeight = 16;
+    d.lfDefaultFont.lfWeight = FW_NORMAL;
+    d.lfDefaultFont.lfCharSet = DEFAULT_CHARSET;
+    d.lfAnsiVarFont = d.lfDefaultFont;
+    d.lfAnsiFixFont = d.lfDefaultFont;
+    d.lfAnsiFixFont.lfPitchAndFamily = FIXED_PITCH;
+    if (caps < offsetof(GDIINFO, ulVRefresh)+sizeof(ULONG) || bytes < offsetof(DEVINFO, flGraphicsCaps2))
+        return NULL;
+    Display *p = EngAllocMem(FL_ZERO_MEMORY, sizeof(Display), 0x44325352u);
+    if (!p) return NULL;
+    d.hpalDefault = p->palette = EngCreatePalette(PAL_BITFIELDS, 0, NULL,
+                                                    info->RedMask, info->GreenMask, info->BlueMask);
+    if (!p->palette) { EngFreeMem(p); return NULL; }
+    p->port = port;
+    p->mode = info->ModeIndex;
+    p->width = info->VisScreenWidth;
+    p->height = info->VisScreenHeight;
+    p->bpp = info->BitsPerPlane;
+    p->pitch = info->ScreenStride;
+    /* Build the DLL against win32k.sys only. In particular, an additional
+     * ntoskrnl.exe!memcpy import prevented W2K from loading the DLL. */
+    for (ULONG i = 0; i < min(caps, sizeof(g)); ++i) ((BYTE *)out)[i] = ((BYTE *)&g)[i];
+    for (ULONG i = 0; i < min(bytes, sizeof(d)); ++i) ((BYTE *)di)[i] = ((BYTE *)&d)[i];
+    return (DHPDEV)p;
+}
+
+void APIENTRY DrvCompletePDEV(DHPDEV display, HDEV dev)
+{
+    ((Display *)display)->device = dev;
+}
+
+BOOL APIENTRY DrvAssertMode(DHPDEV display, BOOL enable)
+{
+    Display *p = (Display *)display;
+    VIDEO_MODE mode = {p->mode};
+    EngAcquireSemaphore(lock);
+    BOOL ok = enable ? request(p->port, IOCTL_VIDEO_SET_CURRENT_MODE, &mode, sizeof(mode), NULL, 0) :
+                       request(p->port, IOCTL_VIDEO_RESET_DEVICE, NULL, 0, NULL, 0);
+    if (ok) {
+        // GDI can reactivate an existing PDEV without calling EnableSurface.
+        Display *active = enable && p->surface ? p : NULL;
+#ifdef RS_XPDM_LAB
+        if (primary != active) clear_context();
+#endif
+        primary = active;
+    }
+    EngReleaseSemaphore(lock);
+    return ok;
+}
+
+void APIENTRY DrvDisableSurface(DHPDEV display)
+{
+    Display *p = (Display *)display;
+    EngAcquireSemaphore(lock);
+    if (primary == p) {
+#ifdef RS_XPDM_LAB
+        clear_context();
+#endif
+        primary = NULL;
+    }
+    EngReleaseSemaphore(lock);
+    if (p->surface) EngDeleteSurface(p->surface);
+    if (p->registers) {
+        VIDEO_MEMORY m = {(PVOID)p->registers};
+        request(p->port, IOCTL_VIDEO_FREE_PUBLIC_ACCESS_RANGES, &m, sizeof(m), NULL, 0);
+    }
+    if (p->bits) {
+        VIDEO_MEMORY m = {p->bits};
+        request(p->port, IOCTL_VIDEO_UNMAP_VIDEO_MEMORY, &m, sizeof(m), NULL, 0);
+    }
+    p->surface = NULL;
+    p->registers = NULL;
+    p->bits = NULL;
+}
+
+HSURF APIENTRY DrvEnableSurface(DHPDEV display)
+{
+    Display *p = (Display *)display;
+    VIDEO_MEMORY req = {0};
+    VIDEO_MEMORY_INFORMATION memory;
+    VIDEO_PUBLIC_ACCESS_RANGES ranges;
+    SIZEL size = {(LONG)p->width, (LONG)p->height};
+    if (!DrvAssertMode(display, TRUE)) return NULL;
+    if (!request(p->port, IOCTL_VIDEO_MAP_VIDEO_MEMORY, &req, sizeof(req), &memory, sizeof(memory))) goto fail;
+    p->bits = memory.FrameBufferBase;
+    if (!p->bits || memory.FrameBufferLength != VRAM) goto fail;
+    if (!request(p->port, IOCTL_VIDEO_QUERY_PUBLIC_ACCESS_RANGES, NULL, 0, &ranges, sizeof(ranges))) goto fail;
+    p->registers = ranges.VirtualAddress;
+    if (!p->registers || p->registers[0] != 0x3244504e) goto fail;
+    ULONG format = p->bpp == 16 ? BMF_16BPP : BMF_32BPP;
+    ULONG hooks = p->bpp == 16 || p->pitch != STRIDE ? 0 : HOOK_BITBLT | HOOK_COPYBITS;
+    p->surface = (HSURF)EngCreateBitmap(size, p->pitch, format, BMF_TOPDOWN, p->bits);
+    if (!p->surface || !EngAssociateSurface(p->surface, p->device, hooks)) goto fail;
+    EngAcquireSemaphore(lock);
+    primary = p;
+    EngReleaseSemaphore(lock);
+    return p->surface;
+fail:
+    DrvDisableSurface(display);
+    DrvAssertMode(display, FALSE);
+    return NULL;
+}
+
+void APIENTRY DrvDisablePDEV(DHPDEV display)
+{
+    Display *p = (Display *)display;
+    EngDeletePalette(p->palette);
+    EngFreeMem(p);
+}
+
+void APIENTRY DrvDisableDriver(void)
+{
+    if (lock) EngDeleteSemaphore(lock);
+    lock = NULL;
+}
+#include "blt.h"
+#ifdef RS_XPDM_LAB
+#include "XPDM/ddraw.inc"
+#endif
+BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
+{
+    /* The NT5 dispatch table erases the individual winddi.h signatures. */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
+    static DRVFN entry[] = {
+#define DRIVER(name) {INDEX_##name, (PFN)name}
+        DRIVER(DrvEnablePDEV), DRIVER(DrvCompletePDEV), DRIVER(DrvDisablePDEV),
+        DRIVER(DrvEnableSurface), DRIVER(DrvDisableSurface), DRIVER(DrvAssertMode),
+#ifdef RS_XPDM_LAB
+        DRIVER(DrvEnableDirectDraw), DRIVER(DrvDisableDirectDraw), DRIVER(DrvGetDirectDrawInfo),
+#endif
+        DRIVER(DrvDisableDriver), DRIVER(DrvGetModes), DRIVER(DrvBitBlt), DRIVER(DrvCopyBits)
+#undef DRIVER
+    };
+#pragma clang diagnostic pop
+    if (!test_machine()) return FALSE;
+    if (version < DDI_DRIVER_VERSION_NT5 || size < sizeof(*out)) return FALSE;
+    lock = EngCreateSemaphore();
+    if (!lock) return FALSE;
+    out->iDriverVersion = DDI_DRIVER_VERSION_NT5;
+    out->c = sizeof(entry) / sizeof(entry[0]);
+    out->pdrvfn = entry;
+    return TRUE;
+}

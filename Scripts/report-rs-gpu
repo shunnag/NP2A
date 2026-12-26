@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+"""Inspect the host timestamps of newly presented full-screen RS-GPU frames."""
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+import argparse
+import json
+import re
+from pathlib import Path
+import sys
+
+
+REQUIRED = frozenset("frame ns width height bpp flip ends draws metal direct refused replays "
+                     "submit_ns copy_ns".split())
+PRIMITIVE_TOTALS = ("batches", "indexed", "object_draws", "points")
+TRANSFER_TOTALS = ("flush_ns",)
+HOST_TOTALS = ("core_frames", "outside_ns")
+BOARD_TOTALS = ("guest_ns", "between_guest_ns")
+CPU_TOTALS = ("scalar", "runs", "assists", "decoded", "links")
+METAL_TOTALS = ("commands", "measured", "encoding_ns", "waiting_ns", "gpu_ns")
+OPTIONAL_TOTALS = PRIMITIVE_TOTALS + CPU_TOTALS + METAL_TOTALS + TRANSFER_TOTALS + HOST_TOTALS + BOARD_TOTALS + ("thread_ns",)
+FRAME_FIELDS = REQUIRED.union(OPTIONAL_TOTALS)
+TESTS_2001 = (
+    "Car Chase Low", "Car Chase High", "Dragothic Low", "Dragothic High",
+    "Lobby Low", "Lobby High", "Nature", "Fill Rate Single", "Fill Rate Multi",
+    "High Polygon 1", "High Polygon 8", "Environment Bump Mapping", "DOT3",
+    "Vertex Shader", "Pixel Shader", "Advanced Pixel Shader", "Point Sprites",
+)
+
+
+def load_trace(lines):
+    previous = None
+    for line in lines:
+        if not line.startswith("RS-GPU frame="):
+            continue
+        fields = {}
+        for part in line.split()[1:]:
+            name, value = part.split("=")
+            if not value.isdecimal() or name in fields:
+                raise ValueError("invalid RS-GPU event")
+            fields[name] = int(value)
+        if not REQUIRED <= fields.keys() or fields["flip"] > 1 or fields["bpp"] not in (16, 32):
+            raise ValueError("incomplete or invalid RS-GPU event")
+        if not all(fields[k] for k in ("frame", "width", "height", "ends", "draws")):
+            raise ValueError("no rendered frame")
+        if any(k in fields for k in METAL_TOTALS):
+            if not all(k in fields for k in METAL_TOTALS) or fields["measured"] > fields["commands"]:
+                raise ValueError("invalid Metal timing counters")
+            if not fields["measured"] and fields["gpu_ns"]:
+                raise ValueError("GPU time without a measured command")
+        if any(k in fields for k in HOST_TOTALS):
+            if not all(k in fields for k in HOST_TOTALS):
+                raise ValueError("incomplete host frame counters")
+            last = previous or {}
+            if fields["outside_ns"] - last.get("outside_ns", 0) > fields["ns"] - last.get("ns", 0):
+                raise ValueError("time between core calls exceeds elapsed host time")
+        if "thread_ns" in fields and "core_frames" not in fields:
+            raise ValueError("missing core clock for thread timing")
+        if any(k in fields for k in BOARD_TOTALS):
+            if not all(k in fields for k in BOARD_TOTALS + HOST_TOTALS):
+                raise ValueError("incomplete guest clock counters")
+            last = previous or {}
+            elapsed = fields["guest_ns"] - last.get("guest_ns", 0)
+            between = fields["between_guest_ns"] - last.get("between_guest_ns", 0)
+            calls = fields["core_frames"] - last.get("core_frames", 0)
+            if between > elapsed or (not calls and elapsed) or (previous and calls < 2 and between):
+                raise ValueError("invalid guest period between presentations")
+        if "flush_ns" in fields:
+            last = previous or {}
+            if fields["flush_ns"] - last.get("flush_ns", 0) > fields["copy_ns"] - last.get("copy_ns", 0):
+                raise ValueError("flush time exceeds total transfer request time")
+        if previous is not None:
+            if previous["frame"] + 1 != fields["frame"] or previous["ns"] >= fields["ns"]:
+                raise ValueError("lost frames, clock discontinuity or more than one run")
+            for key in ("draws", "ends"):
+                if fields[key] <= previous[key]:
+                    raise ValueError("no new draw or scene")
+            for key in ("metal", "direct", "replays", "refused", "submit_ns", "copy_ns"):
+                if fields[key] < previous[key]:
+                    raise ValueError("counter reset")
+            for key in OPTIONAL_TOTALS:
+                if (key in fields) != (key in previous) or fields.get(key, 0) < previous.get(key, 0):
+                    raise ValueError("optional counter reset or missing")
+            if "commands" in fields:
+                count = fields["commands"] - previous["commands"]
+                measured = fields["measured"] - previous["measured"]
+                if measured > count or (not measured and fields["gpu_ns"] != previous["gpu_ns"]):
+                    raise ValueError("inconsistent Metal timing delta")
+        if fields.get("indexed", 0) + fields.get("points", 0) > fields["metal"]:
+            raise ValueError("inconsistent Metal primitive counters")
+        previous = fields
+        yield fields
+
+
+def summary(samples):
+    if len(samples) < 2:
+        raise ValueError("need at least two presented frames")
+    a, b = samples[0], samples[-1]
+    elapsed = b["ns"] - a["ns"]
+    delays = [y["ns"] - x["ns"] for x, y in zip(samples, samples[1:])]
+    n = len(delays)
+    worst = max(delays)
+    j = delays.index(worst)
+    before, after = samples[j:j+2]
+    counters = ("draws", "metal", "direct", "replays", "refused", "submit_ns", "copy_ns")
+    counters += OPTIONAL_TOTALS
+    # Keep the deadline test in integer units. Fast frames must not
+    # offset misses, even if a scene's overall mean exceeds 60 fps.
+    streak = longest = excess = 0
+    for delta in delays:
+        over = delta * 60 - 1_000_000_000
+        if over > 0:
+            excess += over
+            streak += 1
+            longest = max(streak, longest)
+        else:
+            streak = 0
+    # Round up to an actual interval. Never interpolate away a late frame.
+    ordered = sorted(delays)
+    result = {
+        "first": a["frame"], "last": b["frame"], "intervals": n,
+        "elapsed_s": elapsed / 1e9,
+        "average_fps": 1e9 * n / elapsed,
+        "worst_fps": 1e9 / worst,
+        "worst_ms": worst / 1e6,
+        "worst_at": after["frame"],
+        "worst_delta": {k: after[k] - before[k] for k in counters if k in before},
+        "p50_ms": ordered[(50*n-1)//100] / 1e6,
+        "p95_ms": ordered[(95*n-1)//100] / 1e6,
+        "p99_ms": ordered[(99*n-1)//100] / 1e6,
+        "late_60": sum(60 * x > 1_000_000_000 for x in delays),
+        "longest_late_run": longest,
+        "over_budget_ms": excess / 60_000_000,
+        "flips": sum(x["flip"] for x in samples[1:]),
+        "modes": sorted(set(f"{x['width']}x{x['height']}x{x['bpp']}" for x in samples)),
+    }
+    for key in ("draws", "ends", "metal", "direct", "replays", "refused"):
+        result[key] = b[key] - a[key]
+    for key in PRIMITIVE_TOTALS:
+        if key in a:
+            result[key] = b[key] - a[key]
+    if "points" in result:
+        result["metal_triangles"] = result["metal"] - result["points"]
+        if result["metal_triangles"] < result.get("indexed", 0):
+            raise ValueError("impossible Metal primitive delta")
+    for key in CPU_TOTALS:
+        if key in a and key in b:
+            result[key + "_per_frame"] = (b[key] - a[key]) / n
+    if "commands" in a:
+        for key in ("commands", "measured"):
+            result[key] = b[key] - a[key]
+        for key in ("encoding", "waiting"):
+            result[key + "_ms_per_frame"] = (b[key + "_ns"] - a[key + "_ns"]) / (n * 1e6)
+        # Missing or failed command buffers must not lower the reported
+        # device average. Encoding + waiting is inside submission time.
+        if result["commands"] and result["measured"] == result["commands"]:
+            result["gpu_ms_per_frame"] = (b["gpu_ns"] - a["gpu_ns"]) / (n * 1e6)
+    if "thread_ns" in a:
+        result["thread_ms_per_frame"] = (b["thread_ns"] - a["thread_ns"]) / (n * 1e6)
+    if "outside_ns" in a:
+        result["core_frames"] = b["core_frames"] - a["core_frames"]
+        result["outside_ms_per_frame"] = (b["outside_ns"] - a["outside_ns"]) / (n * 1e6)
+        result["late_across_core_frames"] = sum(
+            dt * 60 > 1_000_000_000 and x["core_frames"] != y["core_frames"]
+            for dt, x, y in zip(delays, samples, samples[1:]))
+    if "guest_ns" in a:
+        # Counterfactual lower bound only, for normal uninterrupted
+        # playback with the default FramePacer. Discard both endpoint
+        # calls. Allow its full 5% correction, one ns of truncation per
+        # inner call and 100 ms catch-up. Never adjust the observed fps.
+        floors = []
+        for x, y in zip(samples, samples[1:]):
+            interior = y["between_guest_ns"] - x["between_guest_ns"]
+            count = max(0, y["core_frames"] - x["core_frames"] - 1)
+            floors.append(max(0, interior * 95 // 100 - count - 100_000_000))
+        result["guest_ms_per_frame"] = (b["guest_ns"] - a["guest_ns"]) / (n * 1e6)
+        result["normal_pacing_floor_ms"] = max(floors) / 1e6
+        result["normal_pacing_floor_at"] = samples[1 + floors.index(max(floors))]["frame"]
+        result["normal_pacing_floor_late_60"] = sum(v * 60 > 1_000_000_000 for v in floors)
+    if "flush_ns" in a:
+        flush = b["flush_ns"] - a["flush_ns"]
+        result["flush_ms_per_frame"] = flush / (n * 1e6)
+        result["transfer_ms_per_frame"] = (b["copy_ns"] - a["copy_ns"] - flush) / (n * 1e6)
+    for key in ("submit", "copy"):
+        result[key + "_ms_per_frame"] = (b[key + "_ns"] - a[key + "_ns"]) / (n * 1e6)
+    return result
+
+
+def selected_2001(value):
+    """One-based ordinal numbers from the Custom list, in playback order."""
+    if not re.fullmatch(r"[1-9][0-9]?(,[1-9][0-9]?)*", value):
+        raise argparse.ArgumentTypeError("use comma-separated test numbers, for example 12,14,15")
+    ids = tuple(int(part) for part in value.split(","))
+    if (max(ids) > len(TESTS_2001) or tuple(sorted(set(ids))) != ids or
+            len(ids) == len(TESTS_2001)):
+        raise argparse.ArgumentTypeError("select a proper subset of tests 1..17 once each in ascending order")
+    return ids
+
+
+def suite_2001(data, modes, selected=None):
+    """Segment the observed SE run by scene transitions, never by frame time.
+
+    Require a fresh, continuous trace. The first loading screen and
+    Point Sprites start with two ends, the others with five or six. The
+    following double end starts the timed animation. Never search for
+    the fastest interval or drop individual stalls inside the animation.
+    """
+    if not data or data[0]["frame"] != 1 or data[0]["ends"] != 2:
+        raise ValueError("expected a fresh 2001 SE capture")
+    markers = [(0, 2)]
+    for i, (a, b) in enumerate(zip(data, data[1:]), 1):
+        n = b["ends"] - a["ends"]
+        if n != 1:
+            markers.append((i, n))
+    ids = selected if selected is not None else range(1, len(TESTS_2001) + 1)
+    if len(markers) != 2 * len(ids):
+        raise ValueError(f"expected a loading screen and animation for each of {len(ids)} tests")
+    tests = []
+    markers.append((len(data), 0))
+    for i, number in enumerate(ids):
+        name = TESTS_2001[number - 1]
+        (start, lead), (begin, transition), (end, _) = markers[2*i:2*i+3]
+        allowed = (2,) if i == 0 or number == len(TESTS_2001) else (5, 6)
+        if lead not in allowed or transition != 2 or begin <= start + 1:
+            raise ValueError(f"ambiguous scene boundaries for {name}")
+        frames = data[begin:end]
+        if any((f["width"], f["height"], f["bpp"]) != (1024, 768, 32) for f in frames):
+            raise ValueError(f"unexpected display mode for {name}")
+        if any(frames[0]["frame"] <= f < frames[-1]["frame"] for f in modes):
+            raise ValueError(f"display reset within {name}")
+        # Cover the entire capture exactly once. Keep transfers between
+        # scenes and loading stalls separate from animation deadlines.
+        def gap(j):
+            return data[j]["ns"] - data[j-1]["ns"]
+        peak = max(range(start+1, begin+1), key=gap)
+        tests.append({"name": name, "loading_first": data[start]["frame"],
+                      "switch_ms": gap(start) / 1e6 if start else None,
+                      "loading_ms": (frames[0]["ns"] - data[start]["ns"]) / 1e6,
+                      "loading_worst_ms": gap(peak) / 1e6,
+                      "loading_worst_at": data[peak]["frame"],
+                      "opening_ms": (frames[0]["ns"] - data[begin-1]["ns"]) / 1e6,
+                      **summary(frames)})
+    worst = max(tests, key=lambda x: x["worst_ms"])
+    return {
+        # Boundaries do not encode identities. For subsets the caller
+        # must verify the selection in the Windows dialog.
+        "full_suite": selected is None, "selected_2001": list(ids),
+        "tests": tests, "intervals": sum(t["intervals"] for t in tests),
+        "capture_s": (data[-1]["ns"] - data[0]["ns"]) / 1e9,
+        "late_60": sum(t["late_60"] for t in tests), "worst_ms": worst["worst_ms"],
+        "worst_at": worst["worst_at"], "worst_test": worst["name"],
+        "longest_late_run": max(t["longest_late_run"] for t in tests),
+        "over_budget_ms": sum(t["over_budget_ms"] for t in tests),
+        "replays": data[-1]["replays"],
+        "refused": max([data[-1]["refused"], *modes.values()]),
+        "mode_change_after_last": data[-1]["frame"] in modes,
+        "check_results_screen": True,
+    }
+
+
+def quality_2001(data, modes):
+    """Identify the four isolated SE image tests. Stills have no FPS."""
+    names = ("Car Chase", "Dragothic", "Lobby", "Nature")
+    if len(modes) != len(names) or not data or data[0]["frame"] != 1 or len(data) not in modes:
+        raise ValueError("expected four complete image tests from a fresh SE run")
+    first = 0
+    images = []
+    for name, stop in zip(names, sorted(modes)):
+        # One loading sequence and one double-End image per display mode.
+        if not first + 3 <= stop <= len(data):
+            raise ValueError(f"incomplete image test for {name}")
+        ends = data[first - 1]["ends"] if first else 0
+        for i in range(first, stop):
+            f = data[i]
+            expected = 2 if i in (first, stop - 1) else 1
+            if (f["ends"] - ends != expected or
+                    (f["width"], f["height"], f["bpp"], f["flip"]) != (1024, 768, 32, 1)):
+                raise ValueError(f"ambiguous image boundary or unexpected mode for {name}")
+            ends = f["ends"]
+        image, previous = data[stop - 1], data[stop - 2]
+        images.append({"name": name, "frame": image["frame"],
+                       "draws": image["draws"] - previous["draws"],
+                       "metal": image["metal"] - previous["metal"],
+                       "direct": image["direct"] - previous["direct"]})
+        first = stop
+    return {"images": images, "replays": data[-1]["replays"],
+            "refused": max(data[-1]["refused"], *modes.values()), "check_pixels": True}
+
+
+def observe_delivery(lines, journal):
+    """Bind asynchronous renderer events to a unique earlier rendered flip."""
+    available = set()
+    last_id = last_ns = 0
+    window = None
+    for line in lines:
+        if line.startswith("RS-GPU frame="):
+            if "flip=1" in line.split():
+                available.add(int(line.split()[1].split("=")[1]))
+        if not line.startswith("RS-Metal "):
+            yield line
+            continue
+        match = re.fullmatch(r"RS-Metal (queue|complete|presented)=([0-9]+) ns=([0-9]+)(?: window=([01]))?\n?", line)
+        if not match:
+            raise ValueError("invalid Metal presentation record")
+        kind, number, time, surface = match.groups()
+        i, ns = int(number), int(time)
+        if kind == "queue":
+            if (i not in available or i <= last_id or ns <= last_ns or surface is None
+                    or (window is not None and surface != window)):
+                raise ValueError("missing flip, duplicate submission or changed Metal surface")
+            last_id, last_ns, window = i, ns, surface
+            journal[i] = {"queue": ns, "window": window == "1"}
+        else:
+            event = journal.get(i)
+            if event is None or kind in event or surface is not None:
+                raise ValueError("orphan or duplicate Metal callback")
+            if kind == "presented" and not event["window"]:
+                raise ValueError("a detached layer cannot confirm screen presentation")
+            if kind == "complete" and ns and ns < event["queue"]:
+                raise ValueError("Metal completion precedes submission")
+            event[kind] = ns
+
+
+def delivery(first, last, journal):
+    """Keep GPU completion and actual window display in separate time domains."""
+    submitted = [i for i in range(first, last + 1) if i in journal]
+    events = [journal[i] for i in submitted]
+    frames = last - first + 1
+    window = events[0]["window"] if events else None
+    shown = [i for i in submitted if journal[i].get("presented")]
+    times = [journal[b]["presented"] - journal[a]["presented"] for a, b in zip(shown, shown[1:])]
+    if any(t <= 0 for t in times):
+        raise ValueError("unordered or repeated Metal display time")
+    peak = times.index(max(times)) if times else None
+    ordered = sorted(times)
+    # Submission and completion both use DispatchTime. presentedTime
+    # belongs to the display clock and never enters this subtraction.
+    latency = sorted(e["complete"] - e["queue"] for e in events if e.get("complete"))
+    complete = len(latency)
+    failed = sum(e.get("complete") == 0 for e in events)
+    misses = sum(t * 60 > 1_000_000_000 for t in times)
+    return {
+        "surface": "window" if window else "detached" if events else "none",
+        "rendered": frames, "submitted": len(events), "not_submitted": frames - len(events),
+        "completed": complete, "failed": failed, "pending": len(events) - complete - failed,
+        "shown": len(shown), "skipped": sum(e.get("presented") == 0 for e in events),
+        "queue_to_complete_p95_ms": latency[(95*complete-1)//100] / 1e6 if complete else None,
+        "display_pending": sum("presented" not in e for e in events) if window else None,
+        "display_intervals": len(times),
+        "display_late_60": misses if times else None,
+        "display_p95_ms": ordered[(95*len(times)-1)//100] / 1e6 if times else None,
+        "display_worst_ms": times[peak] / 1e6 if times else None,
+        "display_worst_from": shown[peak] if times else None,
+        "display_worst_at": shown[peak+1] if times else None,
+        "display_average_fps": len(times) * 1e9 / sum(times) if times else None,
+        "all_shown_at_60": bool(window and times and complete == frames == len(shown) and not misses),
+    }
+
+
+def observe_modes(lines, modes):
+    frame_count = 0
+    for line in lines:
+        if line.startswith("RS-GPU frame="):
+            frame_count += 1
+        elif line.startswith("RS-GPU mode_after="):
+            _, frame, refused = line.split()
+            if not refused.startswith("refused="):
+                raise ValueError("incomplete display event")
+            index = int(frame.split("=")[1])
+            count = int(refused.split("=")[1])
+            if index != frame_count or index < 1 or count < 0:
+                raise ValueError("invalid display boundary")
+            modes[index] = max(modes.get(index, 0), count)
+        yield line
+
+
+def meets_deadline(result):
+    """Check timing integrity independently of the guest score and image review."""
+    return (not result["late_60"] and not result["refused"] and not result["replays"] and
+            result.get("mode_change_after_last", True))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path, help="stderr with NP2A_RS_GPU_TIMING=1")
+    parser.add_argument("--first", type=int, help="first frame number, inclusive")
+    parser.add_argument("--last", type=int, help="last frame number, inclusive")
+    capture = parser.add_mutually_exclusive_group()
+    capture.add_argument("--selected-2001", type=selected_2001, metavar="N[,N...]",
+                         help="measure a separate run of selected Custom tests (1..17, in order). "
+                              "Verify test numbers against the actual selection and results in Windows")
+    capture.add_argument("--quality-2001", action="store_true",
+                         help="locate the four SE image tests run alone, without a frame rate")
+    capture.add_argument("--suite-2001", action="store_true",
+                         help="full 17-test SE timing, verify the actual results screen separately")
+    parser.add_argument("--require-60", action="store_true",
+                        help="fail for any late interval, refused command, Metal replay or unconfirmed suite ending")
+    parser.add_argument("--delivery", action="store_true",
+                        help="compare timed flips to Mac submissions, completions and window presentation")
+    parser.add_argument("--require-display-60", action="store_true",
+                        help="also require a successful, timely on-screen presentation for every measured frame")
+    args = parser.parse_args()
+    if args.require_display_60:
+        args.delivery = args.require_60 = True
+    scenes = args.suite_2001 or args.selected_2001 is not None
+    if args.quality_2001 and (args.require_60 or args.delivery):
+        parser.error("run the four still images separately from timing measurements")
+    if (scenes or args.quality_2001) and (args.first is not None or args.last is not None):
+        parser.error("suite measurement cannot be restricted to a frame range")
+    try:
+        modes = {}
+        with args.log.open(encoding="utf-8", errors="replace") as f:
+            journal = {}
+            stream = observe_delivery(f, journal) if args.delivery else f
+            data = [event for event in load_trace(observe_modes(stream, modes))
+                    if (args.first is None or event["frame"] >= args.first) and
+                    (args.last is None or event["frame"] <= args.last)]
+        if args.quality_2001:
+            result = quality_2001(data, modes)
+            print(json.dumps(result, indent=2))
+            return int(bool(result["refused"] or result["replays"]))
+        result = suite_2001(data, modes, args.selected_2001) if scenes else summary(data)
+        if ((args.first is not None and args.first != result["first"]) or
+                (args.last is not None and args.last != result["last"])):
+            raise ValueError("requested range was not recorded in full")
+        sections = result.get("tests", [result])
+        if args.delivery:
+            for section in sections:
+                section["delivery"] = delivery(section["first"], section["last"], journal)
+    except (OSError, ValueError, KeyError) as exc:
+        parser.error(str(exc))
+    print(json.dumps(result, indent=2))
+    if args.require_display_60 and not all(t["delivery"]["all_shown_at_60"] for t in sections):
+        return 1
+    return int(args.require_60 and not meets_deadline(result))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

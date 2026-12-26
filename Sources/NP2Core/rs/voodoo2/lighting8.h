@@ -1,0 +1,705 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Fixed-function transform and lighting in camera space. A model draw
+// supplies its entire state. No cached guest mappings or hidden transform
+// registers survive the synchronous call or need a save-state extension.
+#pragma once
+typedef RS8Color RS8Vec;
+typedef struct RS8VS RS8VS;
+typedef struct { RS8Vec row[4]; } RS8Matrix;
+typedef struct {
+    unsigned fields, count;
+    RS8Matrix camera[3], normal[3];
+} RS8Skin;
+typedef struct {
+    unsigned kind;
+    RS8Vec diffuse, specular, ambient, position, direction;
+    float range, falloff, a0, a1, a2, inner, outer;
+} RS8Lamp;
+typedef struct {
+    const RS8Transform *t;
+    const RS8Packet *q;
+    RS8Matrix camera, projection, normal, texture[4];
+    RS8Vec diffuse, ambient, specular, emissive, global;
+    RS8Lamp lights[RS8_LIGHTS];
+    float power, fog_start, fog_end, density, z0, z1;
+    unsigned tex_offset[4], tex_size[4], generate[4], transform[4], layers, sampled;
+    bool lit, normal_needed;
+    const RS8VS *program;
+    RS8Skin *skin;
+} RS8Context;
+typedef struct {
+    RS8Vec p, diffuse, secondary;
+    RS8Vec uv;
+    RS8UV uv2;
+    unsigned outside;
+} RS8Clip;
+
+static float rs8_float(unsigned word)
+{
+    float v;
+    memcpy(&v, &word, sizeof v);
+    return v;
+}
+
+static RS8Vec rs8_vector(const void *p, unsigned bytes, float w)
+{
+    RS8Vec v = {0, 0, 0, w};
+    memcpy(&v, p, bytes);
+    return v;
+}
+
+static bool rs8_finite(RS8Vec v)
+{
+    return isfinite(v.x) && isfinite(v.y) && isfinite(v.z) && isfinite(v.w);
+}
+
+static inline RS8Vec rs8_mul(RS8Vec v, const RS8Matrix *m)
+{
+    return v.x * m->row[0] + v.y * m->row[1] + v.z * m->row[2] + v.w * m->row[3];
+}
+
+static inline float rs8_dot(RS8Vec a, RS8Vec b)
+{
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+static RS8Vec rs8_unit(RS8Vec v)
+{
+    float d = rs8_dot(v, v);
+    return d > 0 && isfinite(d) ? v * (1.f / sqrtf(d)) : (RS8Vec)0.f;
+}
+
+static inline RS8Vec rs8_cross(RS8Vec a, RS8Vec b)
+{
+    return a.yzxw * b.zxyw - a.zxyw * b.yzxw;
+}
+
+static bool rs8_viewport(RS8Context *c, const RS8Transform *t, const RS8Packet *q)
+{
+    c->t = t;
+    c->q = q;
+    if (!t->width || !t->height || t->width > q->width || t->height > q->height ||
+        t->x > q->width - t->width || t->y > q->height - t->height) return false;
+    c->z0 = rs8_float(t->near_z);
+    c->z1 = rs8_float(t->far_z);
+    if (!(c->z0 >= 0 && c->z0 <= 1 && c->z1 >= 0 && c->z1 <= 1)) return false;
+    return true;
+}
+
+// Non-indexed vertex blending. The initial world matrix lives in
+// the base packet. Snapshot the remaining matrices in draw-local
+// storage before the first vertex or any parallel work. Never retain
+// guest pointers or fetch a palette for an ordinary XYZ vertex.
+static bool rs8_skin_open(ND2 *d, RS8Context *c, RS8Skin *skin, const RS8Packet *q)
+{
+    unsigned fields = rs8_weight_fields(q->fvf);
+    if (!fields) return true;
+    if (!d || !d->gpu || q->weights > fields) return false;
+    skin->fields = fields;
+    skin->count = q->weights;
+    if (skin->count) {
+        // The XPDM context is kernel memory, like the VS constants.
+        // Use the same fixed-size ND2 read as a vertex program.
+        ND2 cmd = *d;
+        cmd.state.address = q->extra_world;
+        if (!nd2_request(&cmd, skin->camera, sizeof(RS8Matrix) * skin->count)) return false;
+    }
+    c->skin = skin;
+    return true;
+}
+
+static bool rs8_normal_matrix(RS8Matrix *dst, const RS8Matrix *camera)
+{
+    // Inverse transpose of the world-view linear part. Translating a
+    // normal or multiplying directly by a non-uniform scale is wrong.
+    const RS8Vec *r = camera->row;
+    RS8Vec *a = dst->row;
+    a[0] = rs8_cross(r[1], r[2]);
+    a[1] = rs8_cross(r[2], r[0]);
+    a[2] = rs8_cross(r[0], r[1]);
+    float determinant = rs8_dot(r[0], a[0]);
+    if (!isfinite(determinant) || fabsf(determinant) < 1.e-30f) return false;
+    for (unsigned i = 0; i < 3; ++i) a[i] *= 1.f / determinant;
+    a[3] = (RS8Vec)0.f;
+    return true;
+}
+
+static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
+                              const RS8Second *next, const RS8Second *third,
+                              const RS8Second *fourth, unsigned coords)
+{
+    if (!rs8_viewport(c, t, q) || t->count > RS8_LIGHTS || t->fog_mode > 3 ||
+        t->diffuse > 2 || t->specular > 2 || t->ambient_source > 2 || t->emissive > 2) return false;
+    RS8Matrix world, view;
+    memcpy(&world, t->world, 64);
+    memcpy(&view, t->view, 64);
+    memcpy(&c->projection, t->projection, 64);
+    for (unsigned i = 0; i < 4; ++i) {
+        c->camera.row[i] = rs8_mul(world.row[i], &view);
+        if (!rs8_finite(c->camera.row[i]) || !rs8_finite(c->projection.row[i])) return false;
+    }
+    unsigned sets = (q->fvf >> 8) & 15;
+    unsigned fields = c->skin ? c->skin->fields : 0;
+    if (sets > 8 || (q->fvf & 0xf00fu) != (fields ? 4+2*fields : 2) ||
+        (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
+    unsigned stride = 12 + !!(q->fvf & 16) * 12 + !!(q->fvf & 32) * 4 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4;
+    stride += fields * 4;
+    unsigned offsets[9] = {stride};
+    for (unsigned i = 0; i < sets; ++i) {
+        unsigned dim = ((q->fvf >> (16 + 2 * i)) + 1) % 4 + 1;
+        stride += 4 * dim;
+        offsets[i + 1] = stride;
+    }
+    if (q->stride != stride || stride > RS8_MAX_STRIDE) return false;
+
+    c->lit = t->lighting && (q->fvf & 16);
+    c->normal_needed = c->lit;
+    if (third && !next) return false;
+    c->layers = fourth ? 4 : third ? 3 : next ? 2 : !!q->image.levels;
+    c->sampled = 0;
+    for (unsigned i = 0; i < c->layers; ++i) {
+        const RS8Second *extra = i == 3 ? fourth : i == 2 ? third : next;
+        if (fourth ? !(coords & (1u << i)) : !(i ? extra->layer.image.levels : q->image.levels)) continue;
+        c->sampled |= 1u << i;
+        unsigned coord = i ? extra->layer.stage.coord : q->style.stage.coord;
+        unsigned gen = coord >> 16, matrix = i ? extra->transform : t->transform;
+        coord &= 65535;
+        if (gen > 3 || (!gen && coord >= sets) ||
+            (fourth ? matrix > 4 : (matrix && matrix != 2))) return false;
+        if (!gen) {
+            c->tex_offset[i] = offsets[coord];
+            c->tex_size[i] = offsets[coord + 1] - offsets[coord];
+        } else if (gen != 2) {
+            if (!(q->fvf & 16)) return false;
+            c->normal_needed = true;
+        }
+        c->generate[i] = gen;
+        c->transform[i] = matrix;
+        if (matrix) memcpy(&c->texture[i], i ? extra->texture : t->texture, 64);
+    }
+    if (c->normal_needed && !rs8_normal_matrix(&c->normal, &c->camera)) return false;
+    if (c->skin) {
+        for (unsigned m = 0; m < c->skin->count; ++m) {
+            RS8Matrix *matrix = c->skin->camera + m;
+            for (unsigned i = 0; i < 4; ++i) {
+                matrix->row[i] = rs8_mul(matrix->row[i], &view);
+                if (!rs8_finite(matrix->row[i])) return false;
+            }
+            if (c->normal_needed && !rs8_normal_matrix(c->skin->normal+m, matrix)) return false;
+        }
+    }
+    if (q->style.fog && t->fog_mode) {
+        c->fog_start = rs8_float(t->fog_start);
+        c->fog_end = rs8_float(t->fog_end);
+        c->density = rs8_float(t->density);
+        if (!isfinite(c->fog_start) || !isfinite(c->fog_end) || !isfinite(c->density)) return false;
+    }
+    if (!c->lit) return true;
+    c->diffuse = rs8_vector(t->surface.diffuse, 16, 0);
+    c->specular = rs8_vector(t->surface.specular, 16, 0);
+    c->ambient = rs8_vector(t->surface.ambient, 16, 0);
+    c->emissive = rs8_vector(t->surface.emissive, 16, 0);
+    c->power = rs8_float(t->surface.power);
+    c->global = rs8_rgba(t->ambient);
+    if (!rs8_finite(c->diffuse) || !rs8_finite(c->specular) || !rs8_finite(c->ambient) ||
+        !rs8_finite(c->emissive) || !isfinite(c->power) || c->power < 0) return false;
+    for (unsigned i = 0; i < t->count; ++i) {
+        const RS8Light *l = t->lights + i;
+        RS8Lamp *s = c->lights + i;
+        if (l->kind < 1 || l->kind > 3) return false;
+        s->kind = l->kind;
+        s->diffuse = rs8_vector(l->diffuse, 16, 0);
+        s->specular = rs8_vector(l->specular, 16, 0);
+        s->ambient = rs8_vector(l->ambient, 16, 0);
+        if (!rs8_finite(s->diffuse) || !rs8_finite(s->specular) || !rs8_finite(s->ambient)) return false;
+        if (s->kind != 1) {
+            s->direction = -rs8_unit(rs8_mul(rs8_vector(l->direction, 12, 0), &view));
+        }
+        if (s->kind == 3) continue;
+        s->position = rs8_mul(rs8_vector(l->position, 12, 1), &view);
+        s->range = rs8_float(l->range);
+        s->a0 = rs8_float(l->attenuation[0]);
+        s->a1 = rs8_float(l->attenuation[1]);
+        s->a2 = rs8_float(l->attenuation[2]);
+        if (!rs8_finite(s->position) || !isfinite(s->range) || !isfinite(s->a0) ||
+            !isfinite(s->a1) || !isfinite(s->a2) || s->range < 0) return false;
+        if (s->kind == 2) {
+            s->inner = cosf(.5f * rs8_float(l->theta));
+            s->outer = cosf(.5f * rs8_float(l->phi));
+            s->falloff = rs8_float(l->falloff);
+            if (!isfinite(s->inner) || !isfinite(s->outer) || !isfinite(s->falloff) ||
+                s->falloff < 0 || s->inner < s->outer) return false;
+        }
+    }
+    return true;
+}
+
+static RS8Vec rs8_source_color(const RS8Context *c, unsigned which, RS8Vec surface, RS8Vec a, RS8Vec b)
+{
+    if (c->t->color_vertex) {
+        if (which == 1 && (c->q->fvf & 64)) return a;
+        if (which == 2 && (c->q->fvf & 128)) return b;
+    }
+    return surface;
+}
+
+static void rs8_light(const RS8Context *c, RS8Clip *out, RS8Vec pos, RS8Vec normal)
+{
+    const RS8Transform *t = c->t;
+    RS8Vec a = out->diffuse, b = out->secondary;
+    RS8Vec kd = rs8_source_color(c, t->diffuse, c->diffuse, a, b);
+    RS8Vec ks = rs8_source_color(c, t->specular, c->specular, a, b);
+    RS8Vec ka = rs8_source_color(c, t->ambient_source, c->ambient, a, b);
+    RS8Vec ke = rs8_source_color(c, t->emissive, c->emissive, a, b);
+    RS8Vec diffuse = ke + ka * c->global, specular = (RS8Vec)0.f;
+    RS8Vec eye = t->local_viewer ? -rs8_unit(pos) : (RS8Vec){0,0,-1,0};
+    for (unsigned i = 0; i < t->count; ++i) {
+        const RS8Lamp *s = c->lights + i;
+        float weight = 1;
+        RS8Vec direction;
+        if (s->kind == 3) direction = s->direction;
+        else {
+            direction = s->position - pos;
+            float square = rs8_dot(direction, direction);
+            float distance = sqrtf(square);
+            if (distance > s->range) continue;
+            float attenuation = s->a0 + distance * s->a1 + square * s->a2;
+            if (!(attenuation > 0)) continue;
+            weight = 1.f / attenuation;
+            if (distance > 0) direction *= 1.f / distance;
+            if (s->kind == 2) {
+                float angle = rs8_dot(direction, s->direction);
+                if (angle < s->outer) continue;
+                if (angle < s->inner)
+                    weight *= powf((angle - s->outer) / (s->inner - s->outer), s->falloff);
+            }
+        }
+        float nl = fmaxf(rs8_dot(normal, direction), 0.f);
+        diffuse += weight * (ka * s->ambient + nl * kd * s->diffuse);
+        if (c->q->style.specular && nl > 0) {
+            float nh = fmaxf(0, rs8_dot(normal, rs8_unit(direction + eye)));
+            specular += weight * powf(nh, c->power) * ks * s->specular;
+        }
+    }
+    diffuse.w = kd.w;
+    specular.w = 1;
+    out->diffuse = rs8_normalize(diffuse);
+    out->secondary = rs8_normalize(specular);
+}
+
+static unsigned rs8_outside(RS8Vec p)
+{
+    return (p.x < -p.w) | ((p.x > p.w) << 1) | ((p.y < -p.w) << 2) | ((p.y > p.w) << 3) |
+           ((p.z < 0) << 4) | ((p.z > p.w) << 5) | ((p.w < 1.e-12f) << 6);
+}
+
+// The seven ordinary clip bits are intersected across the corners.
+// A non-finite shader position invalidates any primitive that refers to it.
+enum { RS8_CLIP_NONFINITE = 1u << 7 };
+#include "vertex_program8.h"
+
+static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
+                       const RS8Second *next, const RS8Second *third)
+{
+    return rs8_camera_stages(c, t, q, next, third, NULL, 0);
+}
+
+// A vertex provides n explicit weights for n+1 world matrices.
+// Only the last coefficient is implicit. Normals are blended with
+// their respective inverse transposes, then optionally normalized.
+static inline RS8Vec rs8_weighted(const RS8Context *c, const uint8_t *src, RS8Vec v, bool normal)
+{
+    const RS8Matrix *base = normal ? &c->normal : &c->camera;
+    RS8Vec out = rs8_mul(v, base);
+    const RS8Skin *skin = c->skin;
+    if (!skin || !skin->count) return out;
+    float weights[3];
+    memcpy(weights, src + 12, sizeof(float) * skin->count);
+    out *= weights[0];
+    float remaining = 1.f - weights[0];
+    const RS8Matrix *more = normal ? skin->normal : skin->camera;
+    for (unsigned i = 1; i < skin->count; ++i) {
+        out += rs8_mul(v, &more[i-1]) * weights[i];
+        remaining -= weights[i];
+    }
+    return out + rs8_mul(v, &more[skin->count-1]) * remaining;
+}
+
+static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, RS8PSUV *tex)
+{
+    const RS8Packet *q = c->q;
+    const RS8Transform *t = c->t;
+    RS8Vec pos = rs8_weighted(c, src, rs8_vector(src, 12, 1), false);
+    o->p = rs8_mul(pos, &c->projection);
+    if (!rs8_finite(pos) || !rs8_finite(o->p)) return false;
+    o->outside = rs8_outside(o->p);
+    RS8Vec normal = (RS8Vec)0.f;
+    const uint8_t *arg = src + 12 + (c->skin ? 4*c->skin->fields : 0);
+    if (q->fvf & 16) {
+        if (c->normal_needed) {
+            normal = rs8_weighted(c, src, rs8_vector(arg, 12, 0), true);
+            if (!rs8_finite(normal)) return false;
+            if (t->normalize) normal = rs8_unit(normal);
+        }
+        arg += 12;
+    }
+    if (q->fvf & 32) arg += 4;
+    unsigned diffuse = 0xffffffffu, secondary = 0xffffffffu;
+    if (q->fvf & 64) {
+        memcpy(&diffuse, arg, 4);
+        arg += 4;
+    }
+    if (q->fvf & 128) memcpy(&secondary, arg, 4);
+    o->diffuse = rs8_rgba(diffuse);
+    o->secondary = rs8_rgba(secondary);
+    if (c->lit) rs8_light(c, o, pos, normal);
+    if (q->style.fog && t->fog_mode) {
+        float d = t->range_fog ? sqrtf(rs8_dot(pos, pos)) : fabsf(pos.z);
+        float fog;
+        if (t->fog_mode == 3) {
+            float range = c->fog_end - c->fog_start;
+            fog = range ? (c->fog_end - d) / range : d < c->fog_end;
+        } else {
+            float x = d * c->density;
+            fog = expf(t->fog_mode == 2 ? -(x * x) : -x);
+        }
+        o->secondary.w = fminf(1, fmaxf(0, fog));
+    }
+    o->uv = (RS8Vec)0.f;
+    o->uv2 = (RS8UV)0.f;
+    for (unsigned i = 0; i < c->layers; ++i) {
+        if (!(c->sampled & (1u << i))) continue;
+        RS8Vec uv;
+        if (!c->generate[i]) {
+            uv = rs8_vector(src + c->tex_offset[i], c->tex_size[i], 0);
+            if (c->tex_size[i] < 16) uv[c->tex_size[i] / 4] = 1;
+        } else {
+            if (c->generate[i] == 1) uv = normal;
+            else if (c->generate[i] == 2) uv = pos;
+            else {
+                RS8Vec incident = rs8_unit(pos);
+                uv = incident - (2.f * rs8_dot(incident, normal)) * normal;
+            }
+            uv.w = 1.f;
+        }
+        if (c->transform[i]) uv = rs8_mul(uv, &c->texture[i]);
+        if (tex) tex->t[i] = uv;
+        else if (i == 2) o->uv2 = uv.xy;
+        else if (i == 1) o->uv.zw = uv.xy;
+        else o->uv.xy = uv.xy;
+    }
+    return true;
+}
+
+static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
+{
+    return rs8_attributes(c, src, o, NULL);
+}
+
+// Clip before the perspective divide. Interpolate attributes in homogeneous
+// space, then emit a fan in the original winding order, using the original
+// provoking vertex even if that vertex itself was clipped away.
+static inline float rs8_clip_distance(RS8Vec v, unsigned plane)
+{
+    switch (plane) {
+    case 0: return v.w + v.x;
+    case 1: return v.w - v.x;
+    case 2: return v.w + v.y;
+    case 3: return v.w - v.y;
+    case 4: return v.z;
+    case 5: return v.w - v.z;
+    default: return v.w - 1.e-12f;
+    }
+}
+
+enum { RS8_CLIP_MAX = 12 };
+static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *out, unsigned plane,
+                                     const RS8PSUV *before, RS8PSUV *after)
+{
+    const RS8Clip *a = v + count - 1;
+    float da = rs8_clip_distance(a->p, plane);
+    unsigned n = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const RS8Clip *b = v + i;
+        float db = rs8_clip_distance(b->p, plane);
+        if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+            if (n == RS8_CLIP_MAX) return RS8_CLIP_MAX + 1;
+            float k = da / (da - db);
+            RS8Clip *p = out + n++;
+            p->p = a->p + (b->p - a->p) * k;
+            p->diffuse = a->diffuse + (b->diffuse - a->diffuse) * k;
+            p->secondary = a->secondary + (b->secondary - a->secondary) * k;
+            p->uv = a->uv + (b->uv - a->uv) * k;
+            p->uv2 = a->uv2 + (b->uv2 - a->uv2) * k;
+            if (before) for (unsigned j = 0; j < 4; ++j) {
+                RS8Vec uv = before[a - v].t[j];
+                after[n - 1].t[j] = uv + (before[i].t[j] - uv) * k;
+            }
+            p->outside = 0;
+        }
+        if (db >= 0) {
+            if (n == RS8_CLIP_MAX) return RS8_CLIP_MAX + 1;
+            if (before) after[n] = before[i];
+            out[n++] = *b;
+        }
+        a = b;
+        da = db;
+    }
+    return n;
+}
+
+static unsigned rs8_clip_plane(const RS8Clip *v, unsigned count, RS8Clip *out, unsigned plane)
+{
+    return rs8_clip_attributes(v, count, out, plane, NULL, NULL);
+}
+
+static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *first, RS8Vertex *v)
+{
+    if (!(p->p.w > 0) || !rs8_finite(p->p)) return false;
+    const RS8Transform *t = c->t;
+    float rw = 1.f / p->p.w;
+    if (!(rw > 1.e-18f && rw <= 1.e18f)) return false;
+    RS8Vec ndc = p->p * rw;
+    if (!rs8_finite(ndc) || fabsf(ndc.x) > 1.01f || fabsf(ndc.y) > 1.01f) return false;
+    v->x = t->x + (ndc.x + 1.f) * (.5f * t->width);
+    v->y = t->y + (1.f - ndc.y) * (.5f * t->height);
+    v->z = c->z0 + (c->z1 - c->z0) * fmaxf(0.f, fminf(1.f, ndc.z));
+    v->rw = c->sampled ? rw : 1.f;
+    v->u = p->uv.x;
+    v->v = p->uv.y;
+    v->u1 = p->uv.z;
+    v->v1 = p->uv.w;
+    v->u2 = p->uv2.x;
+    v->v2 = p->uv2.y;
+    const RS8Clip *attr = c->q->style.shade == 1 ? first : p;
+    v->diffuse = rs8_pack(attr->diffuse);
+    v->secondary = rs8_pack(attr->secondary);
+    return true;
+}
+
+// Staging runs on the only CPU allowed to read guest memory. Helpers
+// see immutable host data and write disjoint spans in primitive order.
+// If clipping grows a span, retry serially with the normal growable buffer.
+enum { RS8_AREA_LIMIT = 128 * 1024 * 1024 };
+typedef struct {
+    const RS8Context *ctx;
+    const uint8_t *ix, *source;
+    RS8Vertex *out;
+    unsigned start, end, written, cost, capacity;
+} RS8Span;
+
+static bool rs8_project_span(RS8Span *span, ND2 *d)
+{
+    const RS8Context *ctx = span->ctx;
+    const RS8Packet *q = ctx->q;
+    const uint8_t *ix = span->ix;
+    RS8Vertex *vertices = span->out;
+    enum { CACHE = 256 };
+    unsigned keys[CACHE] = {0};
+    RS8Clip cache[CACHE];
+    // Projection and color packing are shared by adjacent indexed
+    // triangles only when clipping has not created new vertices.
+    // Keep separate tags: two corners can collide in the clip cache.
+    unsigned ready[CACHE] = {0};
+    RS8Vertex screen[CACHE];
+    bool reuse = q->style.shade == 2 && (ix || q->primitive != RS8_SINGLE);
+    RS8Reader reader = {.d = d};
+    unsigned budget = RS8_AREA_LIMIT, visible = 0, capacity = span->end - span->start;
+    if (span->capacity) capacity = span->capacity;
+    const unsigned available = q->bytes / q->stride;
+    for (unsigned j = span->start; j < span->end; ++j) {
+        RS8Clip temp[2][RS8_CLIP_MAX];
+        unsigned corner[3], mask = 0, reject = 127;
+        for (unsigned i = 0; i < 3; ++i) {
+            unsigned index = rs8_vertex_index(q, ix, j, i);
+            // Validate before using index + 1 as a cache tag. A
+            // negative bias can make an invalid index equal UINT_MAX.
+            if (index >= available) goto bad;
+            corner[i] = index;
+            unsigned slot = index & (CACHE - 1);
+            RS8Clip *v = cache + slot;
+            if (keys[slot] != index + 1) {
+                uint8_t split[RS8_MAX_STRIDE];
+                const uint8_t *src;
+                if (span->source) {
+                    src = span->source + index * q->stride;
+                } else if (!rs8_source(q, &reader, index, &src, split)) goto bad;
+                if (ctx->program) {
+                    if (!rs8_vs_run(ctx->program, src, v, q->style.fog != 0)) goto bad;
+                } else if (!rs8_transform(ctx, src, v)) goto bad;
+                keys[slot] = index + 1;
+            }
+            mask |= v->outside;
+            reject &= v->outside;
+            temp[0][i] = *v;
+        }
+        if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
+        if (reuse && !mask && visible < capacity) {
+            RS8Vertex *v = vertices + 3 * visible;
+            for (unsigned i = 0; i < 3; ++i) {
+                unsigned slot = corner[i] & (CACHE - 1);
+                if (ready[slot] != corner[i] + 1) {
+                    if (!rs8_project(ctx, temp[0] + i, temp[0], screen + slot)) goto bad;
+                    ready[slot] = corner[i] + 1;
+                }
+                v[i] = screen[slot];
+            }
+            bool keep;
+            if (!rs8_face(q, v, &budget, &keep)) goto bad;
+            visible += keep;
+            continue;
+        }
+        RS8Clip first = temp[0][0];
+        unsigned side = 0, count = 3;
+        while (mask && count >= 3) {
+            unsigned plane = __builtin_ctz(mask);
+            mask &= mask - 1;
+            count = rs8_clip_plane(temp[side], count, temp[side ^ 1], plane);
+            if (count > RS8_CLIP_MAX) goto bad;
+            side ^= 1;
+        }
+        if (count < 3) continue;
+        RS8Vertex poly[RS8_CLIP_MAX];
+        for (unsigned i = 0; i < count; ++i)
+            if (!rs8_project(ctx, temp[side] + i, &first, poly + i)) goto bad;
+        for (unsigned i = 2; i < count; ++i) {
+            if (visible == capacity) {
+                if (span->source || capacity >= 65536) goto bad;
+                capacity = capacity > 32768 ? 65536 : capacity * 2;
+                RS8Vertex *more = realloc(vertices, 3 * capacity * sizeof(*vertices));
+                if (!more) goto bad;
+                span->out = vertices = more;
+            }
+            RS8Vertex *v = vertices + 3 * visible;
+            v[0] = poly[0];
+            v[1] = poly[i - 1];
+            v[2] = poly[i];
+            bool keep;
+            if (!rs8_face(q, v, &budget, &keep)) goto bad;
+            visible += keep;
+        }
+    }
+    span->written = visible;
+    span->cost = RS8_AREA_LIMIT - budget;
+    return true;
+bad:
+    return false;
+}
+
+#if defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#include <fenv.h>
+typedef struct {
+    RS8Span span[6];
+    fenv_t env;
+} RS8Team;
+
+static void rs8_span_worker(void *opaque, size_t i)
+{
+    RS8Team *team = opaque;
+    RS8Span *s = &team->span[i];
+    fenv_t saved;
+    fegetenv(&saved);
+    fesetenv(&team->env);
+    if (!rs8_project_span(s, NULL)) s->out = NULL;
+    fesetenv(&saved);
+}
+
+static bool rs8_distribute(RS8Span *all, ND2 *d)
+{
+    const RS8Packet *q = all->ctx->q;
+    // Sparse draws and small batches cost less with the page reader.
+    if (q->count < 4096 || q->bytes > 2 * 1024 * 1024 || q->bytes / q->stride > q->count * 2)
+        return false;
+    uint8_t *snapshot = malloc(q->bytes);
+    if (!snapshot) return false;
+    // guest_page is a non-faulting, read-only translation. An unused
+    // hole may be unmapped, so a failed staging read must fall back.
+    if (!rs8_copy_pages(d, snapshot, q->vertices, q->bytes)) {
+        free(snapshot);
+        return false;
+    }
+    RS8Team team;
+    unsigned n = q->count / 2048;
+    const unsigned max = sizeof team.span / sizeof team.span[0];
+    if (n > max) n = max;
+    fegetenv(&team.env);
+    for (unsigned i = 0; i < n; ++i) {
+        RS8Span *s = &team.span[i];
+        *s = *all;
+        s->start = i * q->count / n;
+        s->end = (i + 1) * q->count / n;
+        s->source = snapshot;
+        s->out += s->start * 3;
+    }
+    dispatch_apply_f(n, DISPATCH_APPLY_AUTO, &team, rs8_span_worker);
+    free(snapshot);
+    unsigned count = 0, budget = RS8_AREA_LIMIT;
+    for (unsigned i = 0; i < n; ++i) {
+        const RS8Span *s = &team.span[i];
+        if (!s->out || s->cost > budget) return false;
+        budget -= s->cost;
+        if (count != s->start)
+            memmove(all->out + count * 3, s->out, s->written * 3 * sizeof(*s->out));
+        count += s->written;
+    }
+    all->written = count;
+    return true;
+}
+#endif
+
+static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *t,
+                                     const RS8Second *next, const RS8Second *third,
+                                     const RS8VS *program)
+{
+    RS8Context ctx = {0};
+    RS8Skin skin;
+    unsigned size;
+    if (!rs8_input(d, q, q->stride, &size)) return NULL;
+    if (program) {
+        if (!rs8_viewport(&ctx, t, q)) return NULL;
+        ctx.program = program;
+        ctx.sampled = q->image.levels || (next && next->layer.image.levels) ||
+                      (third && third->layer.image.levels);
+    } else if (!rs8_skin_open(d, &ctx, &skin, q) ||
+               !rs8_camera(&ctx, t, q, next, third)) return NULL;
+    // Lit vertices generate their own secondary color even when
+    // there was none in the input stream.
+    if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
+    uint8_t *ix = size ? malloc(size) : NULL;
+    if (size && (!ix || !rs8_read(d, ix, q->indices, size))) {
+        free(ix);
+        return NULL;
+    }
+    RS8Span all = {.ctx = &ctx, .ix = ix, .end = q->count};
+    all.out = malloc(3 * q->count * sizeof(*all.out));
+    if (all.out) {
+        bool projected = false;
+#if defined(__APPLE__)
+        projected = rs8_distribute(&all, d);
+#endif
+        if (!projected && !rs8_project_span(&all, d)) {
+            free(all.out);
+            all.out = NULL;
+        }
+    }
+    free(ix);
+    if (all.out) q->count = all.written;
+    return all.out;
+}
+
+static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t,
+                                     const RS8Second *next, const RS8Second *third)
+{
+    return rs8_transform_batch(d, q, t, next, third, NULL);
+}
+
+static RS8Vertex *rs8_vs_vertices(ND2 *d, RS8Packet *q, const RS8VSDraw *state)
+{
+    RS8VS program;
+    if (!rs8_vs_open(d, &state->binding, q->stride, &program)) return NULL;
+    const RS8Dual *data = &state->triple.env.dual;
+    return rs8_transform_batch(d, q, &data->model.tl,
+                               state->binding.layers >= 2 ? &data->second : NULL,
+                               state->binding.layers >= 3 ? &state->triple.third : NULL, &program);
+}

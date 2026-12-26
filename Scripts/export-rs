@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Make a verified patch from committed RS work (NP2A 0.86.104.260905.17).
+No checkout, worktree update, branch change, or write to the repository index.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = "0.86.104.260905.17"
+BASE = "befdca29352f8840b96681558cbd757640d0a86f"  # v0.86.104.260905.17^{}
+# Standalone components do not require the SwiftPM build. The floating
+# experiment links the same SoftFloat sources in the existing submodule.
+PARTS = {
+    "boost": ("boost.c boost.h", "boost", ""),
+    "floating": ("afp.c floating.c", "floating", "floating-x86.inc floating-horizontal.inc compare-tcg.S compare-tcg.py tcg.py Work/boot.inc"),
+    "host": ("host.c host.h virtual.c vm_priv.h", "host ordering", "host.entitlements host-options.c ordering.S"),
+    "isa": ("isa.h decode.c integer.h arith386.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
+    "nd2": ("nd2.c nd2.h nd2_cursor.h nd2_effects.h nd2_rect.h", "nd2", "ND2/blend.c"),
+    "clip": ("clip.c clip.h", "clip", ""),
+    "apic": ("apic.c apic.h model.h mptable.c smbios.c workers.c workers.h", "apic workers", ""),
+    "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h arm64_x87.h arm64_extended.h "
+            "region.h region_edge.h block.h cache.h chain.h lower.h "
+            "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd",
+            "idle.c packed.c user-map.h media-vectors.inc shuffle-vectors.inc packed-immediate.inc packed-transfer.inc"),
+}
+CHOICES = (*PARTS, "core", "settings", "full")
+TARGETS = {name: {name} for name in CHOICES}
+TARGETS["modules"] = set(PARTS)
+LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
+WINDOWS_LAUNCH = ("6495e3c3ec01fafba05b99426f30d1f8c7fbcd84",  # HDI startup
+                  "76d34a8b40584e9b17371ac3522de91118248605",  # add NHD
+                  "d08dd57b0ae49d5e03e5e5ec6f217d53005645cc", # per-launch audio buffer
+                  "d4a3691e843cf65c676fa6cf190d8762137f94fd", # per-launch RSMOUSE
+                  "619c1375563d8ded663f095ae2f8e7a7d215b1b6") # isolated RAM/clock replay options
+
+
+def require(ok, reason):
+    if not ok:
+        raise SystemExit(reason)
+
+
+def replace(data, old, new, n=1):
+    require(data.count(old) == n, "Review the export rule for " + repr(old))
+    return data.replace(old, new)
+
+
+def source_rows(manifest):
+    """Only the sorted, one-path-per-line Swift set may be merged by membership."""
+    start = b'let patchedSources: Set<String> = [\n'
+    end = b']\n// END NP2A-PATCHED-SOURCES'
+    require(manifest.count(start) == manifest.count(end) == 1, "Review patchedSources markers")
+    rows = manifest.split(start)[1].partition(end)[0].splitlines(keepends=True)
+    require(rows and sorted(set(rows)) == rows and
+            all(r.startswith(b'    "') and r.endswith(b'",\n') and r.count(b'"') == 2 for r in rows),
+            "Review patchedSources order or format")
+    return set(rows)
+
+
+def export(parts, work):
+    environment = {k: v for k, v in os.environ.items()
+                   if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+                                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES")}
+
+    def git(*args, data=None):
+        return subprocess.run(["git", *args], cwd=ROOT, input=data, env=environment,
+                              stdout=subprocess.PIPE, check=True).stdout
+
+    tip = git("rev-parse", "--verify", "HEAD").strip().decode()
+    require(tip != BASE, "Run this on NP2A-RS, not on the upstream base.")
+    git("merge-base", "--is-ancestor", BASE, tip)
+    require(parts and parts <= set(CHOICES), "Unknown or empty RS selection")
+    # A port must never upgrade a submodule as an accidental side effect.
+    require(not git("diff", "--name-only", BASE, tip, "--", "Vendor", ".gitmodules"),
+            "Review dependencies and choose a matching NP2A base before exporting")
+    objects = (ROOT / git("rev-parse", "--git-path", "objects").decode().strip()).resolve()
+    (work / "objects").mkdir()
+    environment.update(GIT_INDEX_FILE=str(work / "index"), GIT_OBJECT_DIRECTORY=str(work / "objects"),
+                       GIT_ALTERNATE_OBJECT_DIRECTORIES=str(objects))
+    git("read-tree", BASE)
+    changed = set(git("diff", "--name-only", "--no-renames", "-z", BASE, tip).decode().split("\0")[:-1])
+
+    def read(path, rev=tip):
+        return git("show", f"{rev}:{path}")
+
+    def stage(path, content, mode="100644"):
+        blob = git("hash-object", "-w", "--stdin", data=content).decode().strip()
+        git("update-index", "--add", "--cacheinfo", f"{mode},{blob},{path}")
+
+    def take(names):
+        require(names <= changed, "Missing RS files: " + str(sorted(names - changed)))
+        if names:
+            git("restore", "--staged", "--source=" + tip, "--", *sorted(names))
+
+    def without_launch(path):
+        # The isolated CLI depends on a different @main and launch delegate.
+        # Undo its contribution to shared UI files in the export index,
+        # preserving later edits and failing if a three-way merge conflicts.
+        stage(path, read(path))
+        for commit in reversed(WINDOWS_LAUNCH):
+            git("merge-base", "--is-ancestor", commit, tip)
+            patch = git("diff", "--no-ext-diff", "--binary", "--full-index",
+                        commit, commit + "^", "--", path)
+            if patch:
+                git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=patch)
+        return git("show", ":" + path)
+
+    if "full" in parts:
+        git("read-tree", tip)
+    elif parts & {"core", "settings"}:
+        paths = {p for p in changed if p.startswith((
+            "Sources/", "Tests/", "Patches/NP2kai/", "Scripts/test-rs-", "Scripts/benchmark-rs",
+            "Guest/Windows2000/Mouse/", "Scripts/build-rs-mouse", "Scripts/prepare-rs-win2000-pci",
+            "Scripts/prepare-rs-win2000-display"
+        ))}
+        # Keep the report that reads the caller's logs. The FPU report
+        # and table verifier need the full branch's Docs/RS data and
+        # screenshots, which are not part of either opt-in code patch.
+        paths.update(("Scripts/benchmark-core", "Scripts/benchmark-sound", "Scripts/test-core-vectors",
+                      "Scripts/export-core-patch",
+                      "Scripts/report-rs", "Scripts/report-rs-gpu", "Scripts/lib/rs-report.html",
+                      "Scripts/check-licenses", "Scripts/check-settings-map", "Docs/settings-map.tsv"))
+        paths.difference_update(("Scripts/test-rs-export", "Scripts/test-rs-release", "Scripts/test-rs-app",
+                                 "Scripts/test-rs-voodoo2", "Scripts/test-rs-2d", "Scripts/test-rs-xpdm",
+                                 "Scripts/benchmark-rs-xpdm", "Scripts/test-rs-at-glide", "Tests/RS/ND2/test-samples.py",
+                                 "Scripts/test-rs-app-display", "Scripts/test-rs-app-win2000", "Scripts/test-rs-app-cli",
+                                 "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
+                                 "Tests/NP2KitTests/RSWindows2000LaunchTests.swift",
+                                 "Tests/RS/Display/pixels.c"))
+        # Keep the guest graphics labs and their external tools in full.
+        paths = {p for p in paths if not p.startswith(("Tests/RS/Voodoo2/", "Tests/RS/RS2D/"))}
+        if "settings" not in parts:
+            # Avoid adding an unused GUI preference to the headless
+            # library. The stable app exhaustively switches on these keys.
+            paths.difference_update(("Sources/NP2Kit/Library/AppPreferences.swift",
+                                     "Sources/NP2Kit/Input/InputController.swift",
+                                     "Sources/NP2Kit/Presentation/ScreenView+AppKit.swift",
+                                     "Tests/NP2KitTests/SeamlessWheelTests.swift",
+                                     "Tests/NP2KitTests/LibraryTests.swift"))
+        take(paths)
+        # An opt-in core must not silently move a user's library, change the
+        # release configuration, grant entitlements, or replace the normal CPU.
+        switch = b'let withRS = Context.environment["NP2A_RS"] != "0"'
+        value = replace(read("Package.swift"), switch, switch.replace(b'!= "0"', b'== "1"'))
+        value = replace(value, b"// The NP2A-RS branch replaces only the PC-9821 dispatcher. Reference\n"
+                               b"// builds intentionally omit the new engine, HVF and its compile flag.",
+                        b"// Set NP2A_RS=1 for the experimental PC-9821 CPU. Disabled by default.")
+        stage("Package.swift", value)
+        stage(LIBRARY, replace(read(LIBRARY), b"NP2A-RS", b"NP2A", 2))
+        if "settings" in parts:
+            take({"App/macOS/Settings/MachinePane.swift", "App/macOS/Settings/RSExecutionSection.swift",
+                  "App/macOS/Settings/MachineSettingsEditor.swift", "App/macOS/Settings/AdvancedPane.swift",
+                  "App/macOS/Settings/SettingsView.swift", "App/macOS/Settings/SettingsPreviews.swift",
+                  "App/macOS/Settings/MIDIPreviews.swift",
+                  "App/macOS/Settings/DisplayPane.swift", "App/macOS/Settings/DrivesPane.swift",
+                  "App/macOS/Settings/InputPane.swift",
+                  "App/macOS/Settings/DevicesPane.swift",
+                  "App/macOS/QuickStartView.swift"})
+            commands = "App/macOS/AppCommands.swift"
+            stage(commands, replace(read(commands), b"NP2A-RS", b"NP2A", 2))
+            model = "App/macOS/AppModel.swift"
+            value = replace(without_launch(model), b"NP2A-RS", b"NP2A", 3)
+            value = replace(value, 'return "NP2A — \\(name)"'.encode(), b"return name")
+            stage(model, value)
+            test = "App/macOS/SelfTest.swift"
+            stage(test, replace(without_launch(test), b"NP2A-RS Help", b"NP2A Help"))
+            loc = "App/macOS/Localizable.xcstrings"
+            stage(loc, replace(without_launch(loc), b"NP2A-RS", b"NP2A", 6))
+        else:
+            # Without the RS controls the stable app starts the core with
+            # no backend override. Keep Restore Defaults on that same profile.
+            profile = "Sources/NP2Kit/Library/RSWindows2000.swift"
+            stage(profile, replace(read(profile), b"var hasRSSettings: Bool { hasFeature(.rs) }",
+                                   b"var hasRSSettings: Bool { false }"))
+            test = "Tests/NP2KitTests/SettingsTests.swift"
+            stage(test, replace(read(test), b", .machineMode, .rsBackend]", b", .machineMode]"))
+            path = "Docs/settings-map.tsv"
+            # Machine owns these keys for storage and Reset Defaults even
+            # when the picker itself is omitted from the app export.
+            value = read(path)
+            for key, pane in (("rs_cpus", "Machine"), ("rs_apic", "Machine"), ("rs_v2", "Machine"),
+                              ("rs_nd2", "Display"), ("USENP2ST", "Drives"), ("rs_clip", "Input"),
+                              ("rs_joy", "Input"), ("usehdrvn", "Devices")):
+                row = f"\t{key}\tpane:{pane}\t".encode()
+                value = replace(value, row, row + b"Optional settings UI. ")
+            stage(path, value)
+    else:
+        names = set()
+        dependencies = parts | ({"jit"} if "floating" in parts else set())
+        if "jit" in dependencies:
+            dependencies.update({"host", "isa"})
+        for part in dependencies & PARTS.keys():
+            sources, tests, extras = PARTS[part]
+            names.update("Sources/NP2Core/rs/" + s for s in sources.split())
+            names.update("Scripts/test-rs-" + t for t in tests.split())
+            names.update("Tests/RS/" + t + ".c" for t in tests.split() if t != "simd")
+            names.update("Tests/RS/" + s for s in extras.split())
+        take(names)
+
+
+    target = git("write-tree").strip()
+    diff = git("diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff",
+               "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", BASE)
+    require(diff, "No changes")
+    header = ("Subject: NP2A-RS " + ", ".join(sorted(parts)) + "\nBase-commit: " + BASE +
+              "\nSource-commit: " + tip + "\n\n").encode()
+    patch = header + diff
+    # Replay the exact artifact on the base, not the user's worktree.
+    git("read-tree", BASE)
+    git("apply", "--cached", "--whitespace=nowarn", "-", data=patch)
+    require(git("write-tree").strip() == target, "Patch replay changed the target tree")
+    if parts & {"core", "settings", "full"}:
+        prefix = "Sources/NP2Core/patched/"
+        installed = git("ls-files", "-z", "--", prefix).split(b"\0")[:-1]
+        expected = {b'    "' + p[len(prefix):] + b'",\n' for p in installed}
+        require(source_rows(git("show", ":Package.swift")) == expected,
+                "Exported patchedSources does not match the generated NP2kai files")
+    if "full" in parts:
+        require(target == git("rev-parse", tip + "^{tree}").strip(), "Incomplete branch export")
+    return patch
+
+
+def bundle(folder):
+    # The alternatives overlap. Each diff starts at BASE. Do not
+    # apply the files consecutively as if they were a patch queue.
+    files = {}
+    source = None
+    for label, parts in TARGETS.items():
+        with tempfile.TemporaryDirectory(prefix="np2a-rs-export-") as tmp:
+            patch = export(parts, Path(tmp).resolve())
+        tip = patch.split(b"\n", 3)[2].split()[-1].decode()
+        require(source is None or tip == source, "HEAD changed while preparing exports")
+        source = tip
+        files[label + ".patch"] = patch
+    files["README.txt"] = (
+        f"NP2A-RS\nNP2A    {VERSION}\nBase    {BASE}\nSource  {source}\n\n"
+        f"全{len(TARGETS)}本（研究モジュール{len(PARTS)}本、一式{len(TARGETS) - len(PARTS)}本）\n"
+        "各パッチは同じ基点から適用します。連続適用はできません。\n"
+        "すべてを適用する場合は full.patch だけを使用します。\n"
+        "複数の変更を選ぶ場合は Scripts/export-rs の --component を繰り返します。\n\n"
+        "研究モジュールの一式      modules.patch\n  " + "  ".join(PARTS) + "\n"
+        "PCI・早送りの最終画面・Cirrusカーソル・SSEとMMX・PITの時刻修正は基点に含まれます。\n"
+        "CPUを選択できるパッケージ  core.patch\n"
+        "CPUとMac版の設定画面      settings.patch\n"
+        "実験版のツリー全体        full.patch\n\n"
+        "確認例\n  shasum -a 256 -c SHA256SUMS\n"
+        "適用手順は上記 Source の Docs/RS/port.md を参照してください。\n"
+    ).encode()
+    files["SHA256SUMS"] = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+                                  for name, data in files.items()).encode()
+    folder.mkdir(parents=True, exist_ok=False)
+    for name, data in files.items():
+        with (folder / name).open("xb") as out:
+            out.write(data)
+    print(f"Exported {len(TARGETS)} alternatives from {source} to {folder}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    choice = parser.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--bundle", type=Path, help="write all verified alternatives to a NEW directory")
+    choice.add_argument("--component", action="append", choices=CHOICES,
+                        help="repeat to combine. floating includes jit, jit includes host and isa, settings includes core")
+    parser.add_argument("--output", type=Path, help="write a NEW patch file (default: stdout)")
+    args = parser.parse_args()
+    if args.bundle:
+        if args.output or args.bundle.exists():
+            parser.error("--bundle requires a new directory and cannot be combined with --output")
+        bundle(args.bundle)
+        return
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-export-") as tmp:
+        data = export(set(args.component), Path(tmp).resolve())
+    if args.output:
+        if args.output.exists():
+            parser.error("output already exists: " + str(args.output))
+        with args.output.open("xb") as output:
+            output.write(data)
+    else:
+        sys.stdout.buffer.write(data)
+
+
+if __name__ == "__main__":
+    main()

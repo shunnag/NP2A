@@ -1,0 +1,491 @@
+/* DirectX 7 DP2 commands to a bounded RS3D frame. Command values follow
+ * the public D3DNTHAL_DP2OPERATION definitions. No DDK or COM dependency
+ * in this parser, so it can also be exercised under host sanitizers.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#ifdef RS_XPDM_TL
+#include "transform8.h"
+enum { DP2_COMMAND_BYTES = RS8_MAX_COMMAND, DP2_VERTICES = RS8_MAX_VERTICES, DP2_STRIDE = RS8_MAX_STRIDE };
+#else
+enum { DP2_COMMAND_BYTES = 65536, DP2_VERTICES = 32768, DP2_STRIDE = 128 };
+#endif
+#ifdef RS_XPDM_DDI8
+typedef struct { DWORD base, size; } Buffer8;
+#ifdef RS_XPDM_VS
+#include "program8.h"
+enum { VS_HANDLES = 128 };
+typedef struct {
+    DWORD handle, fvf;
+    RS8VSCode code;
+    RS8VSConstants initial;
+    DWORD defined[(RS8_VS_CONSTANTS + 31) / 32];
+} VertexFunction8;
+#ifdef RS_XPDM_PS
+#include "pixel_program8.h"
+enum { PS_HANDLES = 128 };
+typedef struct {
+    DWORD handle, defined, samples;
+    RS8PSCode code;
+    unsigned initial[RS8_PS_CONSTANTS][4];
+} PixelFunction8;
+#endif
+#endif
+#endif
+#ifdef RS_XPDM_GPU
+enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
+typedef struct { DWORD key, base, pitch, width, height; BOOL depth; } Surface8;
+#endif
+typedef struct {
+    Render target;
+    DWORD id, handle, zHandle, indexed;
+    DWORD cull, fill, shade, z, zWrite, zFunc, zBias, alpha, alphaTest, tex, fog, stencil;
+    DWORD imageHandle, imageBase, selected, colorOp, arg1, arg2;
+    DWORD addressU, addressV, minFilter, magFilter, mip, coord, transform, perspective;
+    BOOL cleared, dirty, inside, failed;
+#ifdef RS_XPDM_DX8
+    RS8Packet packet;
+#ifdef RS_XPDM_TL
+    RS8Transform tl;
+    RS8Second second;
+    unsigned bump[6];
+    RS8Second third;
+    unsigned middle_bump[6];
+#ifdef RS_XPDM_VS
+    RS8VSBinding binding;
+#endif
+#ifdef RS_XPDM_PS
+    RS8PSBinding pixel;
+#ifdef RS_XPDM_GPU
+    RS8PointState point;
+#endif
+#endif
+    unsigned tex1, tex2, layers;
+    // Image handles and cached binding identities are guest-local.
+    // Keep them after the last byte of the shared draw packet.
+    DWORD copied[3], keys[RS8_HANDLES];
+    BYTE checked[RS8_HANDLES];
+    unsigned short heads[RS8_HANDLES], next[RS8_HANDLES], used, spare;
+    unsigned defined_lights, light_keys[RS8_LIGHT_HANDLES];
+    RS8Light sources[RS8_LIGHT_HANDLES];
+    unsigned enabled[RS8_LIGHTS], vertex_blend, clip_mask;
+#ifdef RS_XPDM_GPU
+    unsigned extra_world[3][16], indexed_blend;
+#endif
+#endif
+#ifdef RS_XPDM_DDI8
+#ifdef RS_XPDM_VS
+    // Only slots below the count are live. Moving a slot never moves
+    // the separately allocated shader referenced by an active binding.
+    unsigned vs_count;
+    VertexFunction8 *vs[VS_HANDLES], *active_vs;
+    RS8VSConstants constants;
+#ifdef RS_XPDM_PS
+    DWORD tex3, cubes, extended;
+    unsigned ps_count;
+    PixelFunction8 *ps[PS_HANDLES], *active_ps;
+    RS8Cube *cube[RS8_HANDLES];
+#endif
+#endif
+    Buffer8 buffers[RS8_HANDLES];
+    struct { DWORD fvf, vb, stride, ib, index_size; BOOL user; } stream;
+#endif
+#ifdef RS_XPDM_GPU
+    DWORD surfaces;
+    Surface8 surface[RS8_TARGETS];
+    unsigned block_count;
+    struct StateBlock8 *blocks[BLOCK_HANDLES], *recording;
+#endif
+    RS8Image images[RS8_HANDLES];
+#endif
+} Frame;
+#ifdef RS_XPDM_TL
+_Static_assert(__builtin_offsetof(Frame, tl) == __builtin_offsetof(Frame, packet) + sizeof(RS8Packet),
+               "contiguous vertex state");
+_Static_assert(__builtin_offsetof(Frame, second) == __builtin_offsetof(Frame, packet) + sizeof(RS8Model),
+               "contiguous second sampler");
+_Static_assert(__builtin_offsetof(Frame, bump) == __builtin_offsetof(Frame, packet) + sizeof(RS8Dual),
+               "contiguous environment state");
+_Static_assert(__builtin_offsetof(Frame, third) == __builtin_offsetof(Frame, packet) + sizeof(RS8Environment) &&
+               __builtin_offsetof(Frame, middle_bump) + 24 == __builtin_offsetof(Frame, packet) + sizeof(RS8Triple),
+               "contiguous three-stage state");
+#ifdef RS_XPDM_VS
+_Static_assert(__builtin_offsetof(Frame, binding) == __builtin_offsetof(Frame, packet) + sizeof(RS8Triple),
+               "contiguous vertex program binding");
+#ifdef RS_XPDM_PS
+_Static_assert(__builtin_offsetof(Frame, pixel) == __builtin_offsetof(Frame, packet) + sizeof(RS8VSDraw) &&
+#ifdef RS_XPDM_GPU
+               __builtin_offsetof(Frame, point) == __builtin_offsetof(Frame, packet) + sizeof(RS8PSDraw) &&
+               __builtin_offsetof(Frame, tex1) == __builtin_offsetof(Frame, packet) + sizeof(RS8PointDraw),
+#else
+               __builtin_offsetof(Frame, tex1) == __builtin_offsetof(Frame, packet) + sizeof(RS8PSDraw),
+#endif
+               "contiguous pixel program binding");
+#endif
+#endif
+#endif
+typedef struct {
+    const BYTE *v;
+    DWORD bytes, stride, type;
+#ifdef RS_XPDM_TL
+    DWORD extent;
+#endif
+} Vertices;
+#ifdef RS_XPDM_TL
+// NT's DX8 runtime can report the number of usable vertices relative
+// to wVStart. Only a system-memory execute surface gives us an independent
+// allocation size. Round the remainder down to whole vertices.
+static DWORD vertex_extent8(DWORD total, DWORD offset, DWORD stride)
+{
+    if (!stride || stride > DP2_STRIDE || offset >= total) return 0;
+    DWORD n = (total - offset) / stride;
+    return (n > DP2_VERTICES ? DP2_VERTICES : n) * stride;
+}
+
+static DWORD draw_bytes8(const Vertices *v, DWORD start)
+{
+    // The host checks every referenced index against this prefix.
+    // A user pointer or inline vertices have no independent extent.
+    if (!v->extent || !start) return v->bytes;
+    if (!v->stride || start >= v->extent / v->stride) return 0;
+    DWORD first = start * v->stride;
+    return v->bytes < v->extent - first ? first + v->bytes : v->extent;
+}
+#endif
+static int allow(DWORD position, DWORD n, DWORD limit)
+{
+    return n <= limit && position <= limit - n;
+}
+// The test machine uses a 2 GiB address space per process.
+static BOOL process_range(DWORD base, DWORD offset, DWORD length)
+{
+    return base >= 0x10000 && length && allow(base, offset, 0x7fff0000u) &&
+           allow(base + offset, length, 0x7fff0000u);
+}
+static DWORD word(const BYTE *p)
+{
+    return (DWORD)p[0] | ((DWORD)p[1] << 8);
+}
+static DWORD wide(const BYTE *p)
+{
+    return word(p) | (word(p + 2) << 16);
+}
+#ifndef RS_XPDM_DX8
+// Input is IEEE binary32, screen space. Use the same 12.4 truncation
+// as the Voodoo2 setup engine. Never borrow an application's x87 state.
+static int grid(DWORD bits, unsigned limit)
+{
+    if (bits > 0x44800000u) return -1; // also rejects negatives, NaNs and infinity
+    unsigned e = bits >> 23;
+    if (e < 115) return 0;
+    unsigned m = 0x800000u | (bits & 0x7fffffu), shift = 146 - e;
+    unsigned p = m >> shift;
+    if (p > 16 * limit || (p == 16 * limit && (m & ((1u << shift) - 1)))) return -1;
+    return (int)p;
+}
+// Screen space Z in [0, 1] maps to [0, 65535]. Form the binary32
+// product in integer registers, including ties-to-even rounding, without
+// touching the process FPU. Tiny values vanish even at 20.12 precision.
+static BOOL scale_z(DWORD bits, DWORD *result)
+{
+    if (bits == 0x80000000u) bits = 0;
+    if (bits > 0x3f800000u) return FALSE;
+    DWORD e = bits >> 23;
+    if (e < 96) {
+        *result = 0;
+        return TRUE;
+    }
+    unsigned long long p = ((bits & 0x7fffffu) | 0x800000u) * 65535ull;
+    DWORD shift = p >= (1ull << 39) ? 16 : 15;
+    DWORD m = (DWORD)(p >> shift);
+    DWORD tail = (DWORD)p & ((1u << shift) - 1), half = 1u << (shift - 1);
+    if (tail > half || (tail == half && (m & 1))) ++m;
+    *result = ((e + shift - 1) << 23) + m;
+    return TRUE;
+}
+// Clear uses the same scale and truncation to Z16 as a constant plane.
+static BOOL clear_depth(DWORD bits, ULONG *value)
+{
+    DWORD scaled;
+    if (!scale_z(bits, &scaled)) return FALSE;
+    unsigned e = scaled >> 23;
+    *value = e < 127 ? 0 : ((scaled & 0x7fffffu) | 0x800000u) >> (150 - e);
+    return TRUE;
+}
+// Map normalized texture coordinates to 14.18 setup inputs without
+// borrowing the process FPU. The two binary32 significands have 48
+// product bits at most. Round once, to nearest with ties to even.
+static BOOL texture_axis(DWORD uv, DWORD rw, DWORD *result)
+{
+    DWORD v = uv & 0x7fffffffu;
+    if (v > 0x40000000u || rw < 0x3b800000u || rw > 0x3fc00000u) return FALSE;
+    if ((v >> 23) < 96) {
+        *result = 0; // below one setup LSB even at the maximum reciprocal W
+        return TRUE;
+    }
+    unsigned long long product = ((v & 0x7fffffu) | 0x800000ull) * ((rw & 0x7fffffu) | 0x800000u);
+    DWORD shift = product >= (1ull << 47) ? 24 : 23;
+    DWORD m = (DWORD)(product >> shift), tail = (DWORD)product & ((1u << shift) - 1);
+    DWORD half = 1u << (shift - 1);
+    if (tail > half || (tail == half && (m & 1))) ++m;
+    DWORD e = (v >> 23) + (rw >> 23) - 127 + 8 + (shift - 23);
+    *result = (uv & 0x80000000u) | (((e - 1) << 23) + m);
+    return TRUE;
+}
+
+static BOOL texture_ok(const Frame *f)
+{
+    // At stage zero, D3DTA_CURRENT uses the same input as D3DTA_DIFFUSE.
+    // No argument modifiers or additional texture stages are supported.
+    BOOL select = (f->colorOp == 2 && f->arg1 == 2) || (f->colorOp == 3 && f->arg2 == 2);
+    BOOL modulate = f->colorOp == 4 && ((f->arg1 == 2 && f->arg2 <= 1) || (f->arg2 == 2 && f->arg1 <= 1));
+    return f->tex && f->tex == f->imageHandle && image_valid(&f->target, f->imageBase) &&
+           (select || modulate) && f->addressU == 1 && f->addressV == 1 && f->minFilter == 2 &&
+           f->magFilter == 2 && f->mip == 1 && !f->coord && !f->transform && f->perspective;
+}
+
+static BOOL primitive(Frame *f, const Vertices *vp, ULONG a, ULONG b, ULONG c)
+{
+    RS3DScene *scene = &f->target.draw.scene;
+    if (f->target.depth ? (f->z != 1 || !f->zWrite || f->zFunc < 1 || f->zFunc > 8 || f->zBias) : f->z != 0)
+        return FALSE;
+    // One immutable depth mode per submitted batch. Do not reinterpret
+    // earlier triangles after a change to D3DRENDERSTATE_ZFUNC.
+    DWORD test = f->target.depth ? f->zFunc : 2;
+    if (scene->triangles && f->target.draw.zFunc != test) return FALSE;
+    if (!vp || !f->cleared || f->alpha || f->alphaTest || f->fog || f->stencil || f->fill != 3 ||
+        (f->shade != 1 && f->shade != 2) || !f->cull || f->cull > 3 || !vp->v ||
+        scene->triangles >= RS3D_MAX_TRIANGLES)
+        return FALSE;
+    BOOL uv = (vp->type == 0x1c4 && vp->stride == 32) || (vp->type == 0x144 && vp->stride == 28);
+    if (!(uv || (vp->type == 0x44 && vp->stride == 20) || (vp->type == 0xc4 && vp->stride == 24)))
+        return FALSE;
+    if (f->tex && (!uv || !texture_ok(f))) return FALSE;
+    // One texture binding per clear. Do not reinterpret vertices that
+    // have already been queued when an application changes stages.
+    ULONG modulate = f->tex && f->colorOp == 4;
+    if (scene->triangles && (f->tex != f->selected || (f->tex && f->target.image != f->imageBase) ||
+                             modulate != f->target.draw.modulate))
+        return FALSE;
+    // Opaque painter order for a surface without an attached Z buffer.
+    int x[3], y[3];
+    RS3DVertex triangle[3];
+    ULONG layer = 0x477ffe00u - scene->triangles * 256u;
+    for (ULONG i = 0; i < 3; i++) {
+        ULONG index = i == 0 ? a : i == 1 ? b : c;
+        if (index >= vp->bytes / vp->stride) return FALSE;
+        const BYTE *src = vp->v + index * vp->stride;
+        RS3DVertex *dest = triangle + i;
+        dest->x = wide(src);
+        dest->y = wide(src + 4);
+        if (dest->x == 0x80000000u) dest->x = 0;
+        if (dest->y == 0x80000000u) dest->y = 0;
+        x[i] = grid(dest->x, f->target.draw.width);
+        y[i] = grid(dest->y, f->target.draw.height);
+        if (x[i] < 0 || y[i] < 0) return FALSE;
+        dest->color = (f->shade == 1 && i) ? triangle[0].color : wide(src + 16);
+        dest->z = layer;
+        if (f->target.depth && !scale_z(wide(src + 8), &dest->z)) return FALSE;
+        if (f->tex) {
+            DWORD rw = wide(src + 12);
+            const BYTE *coords = src + vp->stride - 8;
+            DWORD s, t;
+            if (!texture_axis(wide(coords), rw, &s) || !texture_axis(wide(coords + 4), rw, &t)) return FALSE;
+            ULONG slot = 3 * scene->triangles + i;
+            if (modulate)
+                f->target.draw.lit.v[slot] = (LitVertex){dest->x, dest->y, dest->color, dest->z, rw, s, t};
+            else
+                f->target.draw.mapped.v[slot] = (RS3DTexVertex){dest->x, dest->y, dest->z, rw, s, t};
+        }
+    }
+    int area = (x[1] - x[0]) * (y[2] - y[0]) - (y[1] - y[0]) * (x[2] - x[0]);
+    if (!area || (f->cull == 2 && area > 0) || (f->cull == 3 && area < 0)) return TRUE;
+    if (!f->tex)
+        for (unsigned i = 0; i < 3; ++i) scene->v[3 * scene->triangles + i] = triangle[i];
+    f->target.draw.zFunc = test;
+    f->target.draw.modulate = modulate;
+    f->selected = f->tex;
+    f->target.image = f->tex ? f->imageBase : 0;
+    scene->triangles++;
+    f->dirty = TRUE;
+    return TRUE;
+}
+// Only byte loads. Commands following a start vertex can be 2-byte
+// aligned. Counts and lengths are validated before touching an operand.
+// This accepts no shaders, arbitrary packets or unclipped geometry.
+static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *vp, DWORD *error)
+{
+    DWORD off = 0;
+    if (!data || !length || length > 65536 || f->failed) return FALSE;
+    while (off < length) {
+        *error = off;
+        if (!allow(off, 4, length)) return FALSE;
+        DWORD code = data[off], n = word(data + off + 2);
+
+        off += 4;
+        const BYTE *p = data + off;
+        switch (code) {
+        case 8: // RenderState
+            if (!allow(off, 8 * n, length)) return FALSE;
+            for (ULONG i = 0; i < n; i++, p += 8) {
+                DWORD id = wide(p), v = wide(p + 4);
+                switch (id) {
+                case 4:
+                    f->perspective = v;
+                    break;
+                case 7:
+                    f->z = v;
+                    break;
+                case 8:
+                    f->fill = v;
+                    break;
+                case 9:
+                    f->shade = v;
+                    break;
+                case 14:
+                    f->zWrite = v;
+                    break;
+                case 23:
+                    f->zFunc = v;
+                    break;
+                case 47:
+                    f->zBias = v;
+                    break;
+                case 15:
+                    f->alphaTest = v;
+                    break;
+                case 22:
+                    f->cull = v;
+                    break;
+                case 27:
+                    f->alpha = v;
+                    break;
+                case 28:
+                    f->fog = v;
+                    break;
+                case 52:
+                    f->stencil = v;
+                    break;
+                case 62:
+                    f->inside = !!v;
+                    break;
+                }
+            }
+            off += 8 * n;
+            break;
+        case 25: // TextureStageState
+            if (!allow(off, 8 * n, length)) return FALSE;
+            for (ULONG i = 0; i < n; i++, p += 8) {
+                DWORD stage = word(p), state = word(p + 2), v = wide(p + 4);
+                if (stage) {
+                    if (state == 0 && v) return FALSE;
+                    continue;
+                }
+                switch (state) {
+                case 0:
+                    f->tex = v;
+                    break;
+                case 1:
+                    f->colorOp = v;
+                    break;
+                case 2:
+                    f->arg1 = v;
+                    break;
+                case 3:
+                    f->arg2 = v;
+                    break;
+                case 11:
+                    f->coord = v;
+                    break;
+                case 12:
+                    f->addressU = f->addressV = v;
+                    break;
+                case 13:
+                    f->addressU = v;
+                    break;
+                case 14:
+                    f->addressV = v;
+                    break;
+                case 16:
+                    f->magFilter = v;
+                    break;
+                case 17:
+                    f->minFilter = v;
+                    break;
+                case 18:
+                    f->mip = v;
+                    break;
+                case 24:
+                    f->transform = v;
+                    break;
+                }
+            }
+            off += 8 * n;
+            break;
+        case 28: // ViewportInfo
+            if (n != 1 || !allow(off, 16, length) || wide(p) || wide(p + 4) ||
+                wide(p + 8) != f->target.draw.width || wide(p + 12) != f->target.draw.height)
+                return FALSE;
+            off += 16;
+            break;
+        case 29:
+        case 32:
+            if (!allow(off, 8 * n, length)) return FALSE;
+            off += 8 * n;
+            break;
+        case 41: // SetRenderTarget. DdFlip has already selected the next back buffer.
+            if (n != 1 || !allow(off, 8, length) || !f->handle || wide(p) != f->handle ||
+                wide(p + 4) != f->zHandle || !!f->target.depth != !!f->zHandle)
+                return FALSE;
+            off += 8;
+            break;
+        case 42: // Clear
+            if (n != 1 || !allow(off, 32, length) || wide(p) != (f->target.depth ? 3u : 1u) || wide(p + 16) ||
+                wide(p + 20) || wide(p + 24) != f->target.draw.width || wide(p + 28) != f->target.draw.height)
+                return FALSE;
+            f->target.draw.clearZ = 65535;
+            if (f->target.depth && !clear_depth(wide(p + 8), &f->target.draw.clearZ)) return FALSE;
+            f->target.draw.zFunc = 2;
+            f->target.draw.scene.background = wide(p + 4);
+            f->target.draw.modulate = 0;
+            f->target.draw.scene.triangles = f->indexed = f->selected = f->target.image = 0;
+            f->dirty = f->cleared = TRUE;
+            off += 32;
+            break;
+        case 18: { // TriangleList
+            if (!allow(off, 2, length) || n > RS3D_MAX_TRIANGLES) return FALSE;
+            ULONG s = word(p);
+            for (ULONG i = 0; i < n; i++, s += 3)
+                if (!primitive(f, vp, s, s + 1, s + 2)) return FALSE;
+            off += 2;
+            break;
+        }
+        case 19:
+        case 21: { // TriangleStrip or TriangleFan
+            if (!allow(off, 2, length) || n > RS3D_MAX_TRIANGLES) return FALSE;
+            ULONG s = word(p);
+            for (ULONG i = 0; i < n; i++) {
+                ULONG a = code == 21 ? s : s + i + (i & 1), b = code == 21 ? s + i + 1 : s + i + 1 - (i & 1);
+                if (!primitive(f, vp, a, b, s + i + 2)) return FALSE;
+            }
+            off += 2;
+            break;
+        }
+        case 26: { // IndexedTriangleList2
+            if (!allow(off, 2 + 6 * n, length) || n > RS3D_MAX_TRIANGLES) return FALSE;
+            DWORD s = word(p);
+            p += 2;
+            for (ULONG i = 0; i < n; i++, p += 6)
+                if (!primitive(f, vp, s + word(p), s + word(p + 2), s + word(p + 4))) return FALSE;
+            f->indexed += n;
+            off += 2 + 6 * n;
+            break;
+        }
+        default:
+            return FALSE;
+        }
+    }
+    *error = 0;
+    return TRUE;
+}
+#else
+#include "commands8.inc"
+#endif

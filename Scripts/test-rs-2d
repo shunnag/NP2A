@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Build and test RS2D for an isolated Japanese Windows 2000 SP4 PC-98.
+No output install disk or VM. With --hdi, use a shut-down Xe10 test disk
+(800x600, auto-logon as administrator). Confirm only the exact RS2D prompt
+on the copy. A normal build of NP2A-RS cannot load this test driver.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from functools import partial
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Tests/RS/RS2D"
+SETUP = runpy.run_path(str(ROOT / "Scripts/prepare-rs-win2000-display"))
+HOST = SETUP["TEST"]
+MEDIA = SETUP["WIN"]["MEDIA"]
+
+
+def build(tmp, llvm):
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32"
+    if not (sdk / "include/ddk/video.h").is_file():
+        raise SystemExit("Expected LLVM-MinGW with x86 DDK headers")
+    cc = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx", "-Oz",
+          "-ffreestanding", "-fno-builtin", "-fno-stack-protector", "-Wall", "-Wextra", "-Werror",
+          "-Wno-unused-parameter", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500", "-DNTDDI_VERSION=0x05000000"]
+    link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no", "/osversion:5.00",
+            "/timestamp:0", "/release"]
+    # Same guard mismatch in the 20261215 SDK as the mouse mini-driver.
+    # The test includes forward declarations only for unused DirectX types.
+    ddk = ["-I", SOURCE, "-isystem", sdk / "include/ddk", "-D_X86_=1", "-DNTDDI_WINVISTA=NTDDI_VISTA"]
+    native = ["/subsystem:native,5.00", "/safeseh:no"]
+    files = {}
+
+    def artifact(name, source, flags, mode, libs, allowed):
+        obj, dest = tmp / (name + ".obj"), tmp / name
+        subprocess.run([*cc, *flags, "-c", source, "-o", obj], check=True)
+        subprocess.run([*link, *mode, "/out:" + str(dest), obj,
+                        *(sdk / f"lib/lib{lib}.a" for lib in libs)], check=True)
+        deps = subprocess.check_output([tools / "llvm-readobj", "--coff-imports", dest], text=True)
+        imports = {n.lower() for n in re.findall(r"^\s+Name: (\S+)", deps, re.M)}
+        if not imports or not imports <= allowed:
+            raise SystemExit(f"Review NT5 imports of {name}: {imports}")
+        files[name] = dest.read_bytes()
+        print(f"{name}: {len(files[name])} bytes, {', '.join(sorted(imports))}", flush=True)
+
+    artifact("RS2D.SYS", SOURCE / "video.c", ddk, [*native, "/entry:DriverEntry@8", "/driver"],
+             ["videoprt"], {"videoprt.sys"})
+    artifact("RS2D.DLL", SOURCE / "display.c", ddk,
+             [*native, "/entry:DrvEnableDriver@12", "/dll", "/export:DrvEnableDriver=_DrvEnableDriver@12"],
+             ["win32k"], {"win32k.sys"})
+    helpers = ["kernel32", "user32", "advapi32", "newdev", "setupapi"]
+    artifact("NDSET.EXE", SOURCE.parent / "ND2/setup.c", ["-DRS2D_LAB=1"],
+             ["/subsystem:windows,5.00", "/entry:start"], helpers, {s + ".dll" for s in helpers})
+    files["RS2D.INF"] = (SOURCE / "RS2D.INF").read_text().replace("\n", "\r\n").encode("ascii")
+    disk = tmp / "lab.hdm"
+    disk.write_bytes(MEDIA["floppy"](files))
+    disk.chmod(0o400)
+    if MEDIA["read_disk"](disk.read_bytes()) != files:
+        raise SystemExit("Unexpected RS2D disk contents")
+    return disk
+
+
+def insert(project, path, old, new):
+    code = path.read_text()
+    if project not in path.resolve().parents or code.count(old) != 1:
+        raise SystemExit(f"Review RS2D probe placement in {path.name}")
+    path.write_text(code.replace(old, new))
+
+
+def authorize(project):
+    """Recognize the lab only in the private boot and measurement binaries."""
+    start = "    uint32_t leaf = CPU_EAX, sub = CPU_ECX;"
+    insert(project, project / "Sources/NP2Core/rs/extended.c", start, start + """
+    if (leaf == 0x52534432u && CPU_EBX == 0x32445253u && !sub && !CPU_EDX &&
+        CPU_STAT_PM && CPU_STAT_CPL == 0 && !CPU_STAT_VM86) {
+        CPU_EAX = 0x52534433u;
+        CPU_WORKCLOCK(12);
+        return;
+    }""")
+
+
+def installer(project):
+    authorize(project)
+    main = project / "Bench/main.c"
+    main.write_text("#define RS2D_LAB 1\n" + main.read_text())
+
+
+def reference(project, archive):
+    """Compile two independent copies of the NP21/W BitBlt body in the disposable host."""
+    upstream = ROOT / "Patches/NP21W"
+    src = project / "Sources/NP2Core/rs"
+    with tempfile.TemporaryDirectory(prefix="np21w-compare-") as folder:
+        tmp = Path(folder)
+        runpy.run_path(str(upstream / "test-regions.py"))["prepare"](tmp, archive)
+        for name in ("records.inc", "old.inc", "compact.inc"):
+            with (src / name).open("xb") as dest:
+                dest.write((tmp / name).read_bytes())
+    with (src / "np21_regions.cpp").open("x") as dest:
+        dest.write("#define TRIAL_RS 1\n" + (upstream / "test-regions.cpp").read_text())
+    hook = "static unsigned command(ND2 *d, unsigned op)"
+    insert(project, src / "nd2.c", hook, """
+#define RS2D_COMPARE 1
+extern int np21_regions(void *, int (*)(void *, uint32_t, void *, uint32_t),
+                        uint32_t, uint32_t *, int, int);
+extern void np21_compare(const uint32_t *, unsigned, unsigned);
+extern int rs2d_testing(void);
+static int rs2d_read(void *ctx, uint32_t addr, void *dst, uint32_t n)
+{
+    if (!n || n - 1 > UINT32_MAX - addr) return 0;
+    while (n) {
+        unsigned len = n > ND2_PAGE ? ND2_PAGE : n;
+        if (!fetch((ND2 *)ctx, addr, dst, len)) return 0;
+        addr += len;
+        dst = (uint8_t *)dst + len;
+        n -= len;
+    }
+    return 1;
+}
+""" + hook)
+
+
+def measure(project, harness, *, archive=None):
+    """Count actual multi-rectangle packets only between the two RSCOPY markers."""
+    authorize(project)
+    if archive:
+        reference(project, archive)
+    tools = project / "Probe"
+    tools.mkdir()
+    for name in ("main.c", "inspect.c"):
+        shutil.copyfile(harness / name, tools / name)
+    marker = "uint64_t rs_test_win32_batched;"
+    insert(project, tools / "inspect.c", marker, marker + "\n" + (SOURCE / "counts.inc").read_text())
+    marker = "    if (graphics_done()) {"
+    insert(project, tools / "inspect.c", marker, "    if (phase == 55 && !rs2d_result()) return 1;\n" + marker)
+    insert(project, project / "Sources/NP2Core/rs/nd2.c", "    if (op == BLIT) return blit(d);", """
+    if (op == BLIT) {
+        extern void rs2d_observe(unsigned, bool);
+        Blit q;
+        bool list = fetch(d, d->state.address, &q, sizeof(q)) && q.clip_type == 2;
+#ifdef RS2D_COMPARE
+        bool compare = list && rs2d_testing();
+        unsigned w = 0, h = 0;
+        if (compare && (!nd2_geometry(d, &w, &h) ||
+            !np21_regions(d, rs2d_read, d->state.address, d->pixels, w, h))) abort();
+#endif
+        unsigned result = blit(d);
+#ifdef RS2D_COMPARE
+        if (compare) np21_compare(d->pixels, w, h);
+#endif
+        if (list) rs2d_observe(result, d->regions);
+        return result;
+    }""")
+    return tools
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--llvm-mingw", type=Path, required=True, help="toolchain with x86 winddi.h and video.h")
+    p.add_argument("--hdi", type=Path, help="offline test disk, copied before starting Windows")
+    p.add_argument("--pci", action="store_true", help="only if the source Windows was installed with PCI")
+    p.add_argument("--compare", action="store_true", help="compare RS/GDI/GDI/RS with the same trial driver")
+    p.add_argument("--np21w-source", type=Path, metavar="ZIP",
+                   help="verify entire screens against NP21/W rev108 beta 7, before and after its patch")
+    p.add_argument("--repeat", type=int, default=3, help="measurements per comparison boot")
+    args = p.parse_args()
+    if not args.hdi and (args.compare or args.pci or args.np21w_source):
+        p.error("--compare, --np21w-source and --pci require --hdi")
+    archive = args.np21w_source.expanduser().resolve() if args.np21w_source else None
+    if archive and (args.compare or not archive.is_file() or os.getenv("NP2A_RS_NPDISP_REGIONS") == "0"):
+        p.error("--np21w-source expects an existing ZIP, enabled regions and no timing comparison")
+    if not 1 <= args.repeat <= 20:
+        p.error("--repeat expects 1..20")
+    llvm = args.llvm_mingw.expanduser().resolve()
+    disk = args.hdi.expanduser().resolve() if args.hdi else None
+    if disk and (not disk.is_file() or disk.suffix.lower() != ".hdi"):
+        p.error("expected a shut-down .hdi test image")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(prefix="np2a-rs2d-") as folder:
+        tmp = Path(folder).resolve()
+        floppy = build(tmp, llvm)
+        if not disk:
+            print("RS2D build and floppy verified. Supply --hdi to run Windows.")
+            return
+        host = HOST["build_host"](tmp / "host", instrument=installer)
+        original = SETUP["VD"]["digest"](disk)
+        try:
+            configured = SETUP["prepare"](tmp, host, floppy, disk, args.pci, adapter="RS2D")
+            bench = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win2000"))
+            os.environ["LLD_LINK"] = str(llvm / "bin/lld-link")
+            argv = ["--hdi", str(configured), "--display", "npdisp", "--audio", "86", "--cpus", "2",
+                    "--desktop", "--pixels", "--boot-frames", "18000"]
+            if args.pci:
+                argv.append("--pci")
+            argv += ["--compare-gdi", "regions", "--repeat", str(args.repeat)] if args.compare else [
+                "--regions", "--repeat", "1"]
+            if archive:
+                print("Comparing complete frames with NP21/W. Ignore timing for this run.", flush=True)
+            bench["main"](argv, instrument=partial(measure, archive=archive))
+            if archive:
+                print("128 RS2D requests matched original and patched NP21/W BitBlt, including gaps")
+        finally:
+            if SETUP["VD"]["digest"](disk) != original:
+                raise SystemExit("Source HDI changed")
+            print("Source HDI verified unchanged", flush=True)
+
+
+if __name__ == "__main__":
+    main()

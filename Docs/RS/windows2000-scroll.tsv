@@ -1,0 +1,11 @@
+path	display	boot	text	wheel	flush	visible	burst_messages
+interpolated	Xe10	1	Windows	2x94,3x2	3x95,4x1	2x45,3x50,4x1	-
+interpolated	NPDISP	1	RS	2x94,3x2	2x40,3x56	2x51,3x45	-
+interpolated	NPDISP	2	Windows	2x92,3x4	9x34,10x62	2x45,3x3,9x7,10x41	-
+interpolated	NPDISP	3	Windows	2x92,3x4	9x34,10x62	2x45,3x3,9x7,10x41	-
+interpolated	NPDISP	4	RS	2x94,3x2	2x40,3x56	2x51,3x45	-
+pending	Xe10	1	Windows	1x94,2x2	2x94,3x2	1x45,2x50,3x1	96
+pending	NPDISP	1	RS	1x94,2x2	1x40,2x56	1x51,2x45	96
+pending	NPDISP	2	Windows	1x93,2x3	8x35,9x58,10x3	1x48,8x7,9x39,10x2	17
+pending	NPDISP	3	Windows	1x93,2x3	8x35,9x58,10x3	1x48,8x7,9x39,10x2	17
+pending	NPDISP	4	RS	1x94,2x2	1x40,2x56	1x51,2x45	96

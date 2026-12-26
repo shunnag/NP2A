@@ -12,9 +12,178 @@ import Testing
 
 @MainActor
 struct RendererTests {
+    @Test func aTimingIDBelongsToJustOneCompletedFlip() {
+        let store = FrameStore()
+        let pixels = [UInt8](repeating: 12, count: 4)
+        for (flip, id) in [(true, UInt64(0x1_0000_0001)), (false, 99), (true, 0), (true, 2)] {
+            pixels.withUnsafeBytes {
+                store.publish(width: 1, height: 1, bytesPerRow: 4, pixels: $0, flip: flip, renderID: id)
+            }
+            let current = store.withStoredFrame(newerThan: 0) { frame, _ in frame.renderID }
+            #expect(current == (flip ? id : 0))
+        }
+        #expect(store.flips == 3)
+        _ = publish565(to: store, width: 4, height: 2, pitch: 4, sli: false)
+        #expect(store.withStoredFrame(newerThan: 0) { frame, _ in frame.renderID } == 0)
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
+    func aBriefFlipSurvivesASequenceOfNewerPublications() throws {
+        let store = FrameStore(flipHold: .seconds(60))
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        func publish(_ value: UInt8, flip: Bool = true, width: Int = 640) {
+            [UInt8](repeating: value, count: width * 32 * 4).withUnsafeBytes {
+                store.publish(width: width, height: 32, bytesPerRow: width * 4, pixels: $0,
+                              flip: flip, renderID: UInt64(value) + 100)
+            }
+        }
+        func read(_ after: UInt64, _ presenting: Bool = true) -> [UInt64]? {
+            store.withStoredFrame(newerThan: after, presenting: presenting) { frame, shared in
+                [frame.sequence, frame.renderID, UInt64(frame.width),
+                 UInt64(frame.pixels.count), UInt64(frame.pixels[0]), shared == nil ? 0 : 1]
+            }
+        }
+        publish(1)
+        publish(2, flip: false, width: 800)
+        // A screenshot always sees the latest pixels. Neither the snapshot
+        // nor an older reader consumes the renderer's page.
+        #expect(read(0, false) == [2, 0, 800, 800 * 32 * 4, 2, 1])
+        #expect(read(0) == [1, 101, 640, 640 * 32 * 4, 1, 1])
+        #expect(read(1) == [2, 0, 800, 800 * 32 * 4, 2, 1])
+        #expect(read(2) == nil)
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.uploads == 2)
+        #expect(renderer.statistics.framesNotShown == 0)
+
+        publish(3)
+        publish(4)
+        publish(5)
+        // Only the first and latest page of a short burst survive.
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.framesNotShown == 0)
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.framesNotShown == 1)
+        #expect(read(5) == nil)
+        publish(6, flip: false)
+        publish(7, flip: false)
+        #expect(read(5)?.first == 7)
+        #expect(store.sequence == 7)
+        #expect(store.flips == 4)
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
+    func lastFlipSurvivesReturnToPackedDesktop() throws {
+        let store = FrameStore(flipHold: .seconds(60))
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        [UInt8](repeating: 42, count: 1024 * 4 * 32).withUnsafeBytes {
+            store.publish(width: 1024, height: 32, bytesPerRow: 4096, pixels: $0, flip: true, renderID: 21)
+        }
+        let desktop = publish565(to: store, width: 512, height: 24, pitch: 512, sli: false)
+        #expect(store.packedFrame(newerThan: 0)?.sequence == 2)
+        #expect(store.packedFrame(newerThan: 0, presenting: true) == nil)
+        let first = store.withStoredFrame(newerThan: 0, presenting: true) { view, _ in
+            [view.sequence, view.renderID, UInt64(view.width), UInt64(view.pixels[0])]
+        }
+        #expect(first == [1, 21, 1024, 42])
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.sharedFrames == 1)
+        #expect(renderer.statistics.rgb565Frames == 0)
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.rgb565Frames == 1)
+        #expect(renderer.statistics.framesNotShown == 0)
+        let current = store.withStoredFrame(newerThan: 0) { view, _ in Data(view.pixels) }
+        #expect(current == desktop)
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
+    func rendererCatchesUpAfterFlipExpires() throws {
+        let store = FrameStore(flipHold: .zero)
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        for id in [UInt64(12), 13] {
+            [UInt8](repeating: 1, count: 640 * 4).withUnsafeBytes {
+                store.publish(width: 640, height: 1, bytesPerRow: 2560, pixels: $0, flip: true, renderID: id)
+            }
+        }
+        #expect(store.withStoredFrame(newerThan: 0, presenting: true) { frame, _ in frame.renderID } == 13)
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        #expect(renderer.statistics.uploads == 1)
+    }
+
     private static func publish(_ store: FrameStore, value: UInt8) {
         let pixels = [UInt8](repeating: value, count: 640 * 400 * 4)
         pixels.withUnsafeBytes { store.publish(width: 640, height: 400, bytesPerRow: 640 * 4, pixels: $0) }
+    }
+
+    private func publish565(to store: FrameStore, width: Int, height: Int, pitch: Int, sli: Bool) -> Data {
+        var planes = [UInt16](repeating: 0x55aa, count: pitch * height)
+        var expected = [UInt32](repeating: 0, count: width * height)
+        for y in 0..<height {
+            let row = sli ? y / 2 + (y & 1) * ((height + 1) / 2) : y
+            for x in 0..<width {
+                let v = UInt32(truncatingIfNeeded: y * width + x) & 0xffff
+                planes[row * pitch + x] = UInt16(v)
+                let r = v >> 11, g = (v >> 5) & 63, b = v & 31
+                let red = (r * 8 + r / 4) << 16
+                let green = (g * 4 + g / 16) << 8
+                expected[y * width + x] = red | green | (b * 8 + b / 4)
+            }
+        }
+        planes.withUnsafeBufferPointer { buffer in
+            let first = buffer.baseAddress!
+            let other = sli ? first + pitch * ((height + 1) / 2) : nil
+            store.publish(width: width, height: height,
+                          native: RGB565Planes(primary: first, odd: other, pitch: pitch))
+        }
+        return expected.withUnsafeBytes { Data($0) }
+    }
+
+    @Test func rgb565WithoutMetal() {
+        let store = FrameStore()
+        for sli in [false, true] {
+            let expected = publish565(to: store, width: 512, height: 129, pitch: 576, sli: sli)
+            #expect(store.packedFrame(newerThan: 0) == nil)
+            let sequence = store.withFrame(newerThan: 0) { frame in
+                #expect(Data(frame.pixels) == expected)
+            }
+            #expect(sequence == store.sequence)
+        }
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
+    func metalWeavesAndExpandsRGB565() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let store = FrameStore(), reference = FrameStore()
+        let renderer = try MetalScreenRenderer(frameStore: store, device: device)
+        let copied = try MetalScreenRenderer(frameStore: reference, device: device, shareFrames: false)
+        let alignment = device.minimumLinearTextureAlignment(for: .r16Uint)
+        for (width, height, pitch, sli) in [(512, 128, 512, false), (512, 129, 576, true),
+                                             (800, 600, 832, false), (1024, 768, 1024, true),
+                                             (633, 401, 640, true)] {
+            let before = renderer.statistics.rgb565Frames
+            let data = publish565(to: store, width: width, height: height, pitch: pitch, sli: sli)
+            data.withUnsafeBytes { bytes in
+                reference.publish(width: width, height: height, bytesPerRow: width * 4, pixels: bytes)
+            }
+            for filter in ScreenFilter.allCases {
+                renderer.filter = filter
+                copied.filter = filter
+                let size = CGSize(width: width, height: height)
+                let actual = try #require(renderer.renderImage(pixelSize: size)?.dataProvider?.data)
+                let expected = try #require(copied.renderImage(pixelSize: size)?.dataProvider?.data)
+                #expect((actual as Data) == (expected as Data))
+            }
+            let accelerated = device.hasUnifiedMemory && (width * 2) % alignment == 0
+            #expect(renderer.statistics.rgb565Frames - before == (accelerated ? 1 : 0))
+            #expect(store.contentHash() == reference.contentHash())
+            let saved = try #require(store.makeCGImage()?.dataProvider?.data)
+            #expect((saved as Data) == data)
+        }
+        Self.publish(store, value: 0x91)
+        Self.publish(reference, value: 0x91)
+        #expect(store.contentHash() == reference.contentHash())
+        #expect(renderer.uploadIfNeeded())
     }
 
     @Test func validatesStorageAndIgnoresPadding() throws {

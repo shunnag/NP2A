@@ -1,0 +1,401 @@
+// Pack draws in submission order, without holding guest
+// pages past DP2. A GPU failure can replay every draw, including blends,
+// because the visible board state is committed only after completion.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+#include "tiles8.h"
+#if defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
+typedef struct {
+    RS8Workspace map;
+    RS8Region region;
+    V2Card *chip;
+    RS8View view[2];
+    unsigned materials, used, width, height, refs, mesh_bytes, mesh_primitives;
+    // One-based material/sampler indices. No guest pointers survive a draw.
+    uint16_t recent[256];
+    uint32_t program_image[256]; // offset + 1 of a rebased sampler face
+} RS8Queue;
+
+static RS8Queue rs8_queue;
+// A zero count denotes an expanded draw. Its range in the independent
+// face arena starts at material.first, even between two indexed draws.
+static RS8MeshDraw rs8_mesh_draws[RS8_MATERIALS];
+
+// Only the serial bus owner issues commands or writes NPDISP VRAM.
+// The stamp is host-only and never supplied by a guest. Recreating
+// a display doesn't restart the counter. On exhaustion keep using
+// byte comparisons for all subsequent bindings.
+static void rs8_track(ND2 *d)
+{
+    static uint64_t serial;
+    if (!d->texture_epoch && serial != UINT64_MAX) d->texture_epoch = ++serial;
+}
+
+// Each entry is readable only through a nonzero recent[] index in
+// the current queue. A flush clears those indices, not the payload.
+typedef struct {
+    uint64_t epoch;
+    RS8Image image;
+} RS8Origin;
+static RS8Origin rs8_origin[256];
+
+// Host diagnostics only, never part of a save state. A small draw sent
+// directly to the CPU is different from replay of an uncommitted batch.
+typedef struct {
+    uint64_t ends, draws, batches, metal, direct, replays, replayed, refused;
+    uint64_t indexed, object_draws, points;
+} RS8Stats;
+static RS8Stats rs8_stats;
+static bool rs8_pending(void) { return rs8_queue.materials != 0; }
+
+static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end)
+{
+    RS8Packet q = {.cards = a->region.cards, .width = a->width, .height = a->height};
+    RS8Target r = {.chip = a->chip, .ram = a->map.textures, .q = &q};
+    for (unsigned i = 0; i < q.cards; ++i) r.view[i] = a->view[i];
+    for (unsigned i = first; i < end; ++i) {
+        const RS8Face *face = a->map.faces + i;
+        const RS8Material *m = a->map.materials + face->material;
+        q.style = m->style;
+        q.image = m->image;
+        r.next = m->next;
+        r.third = m->third;
+        memcpy(r.bump, m->bump, sizeof r.bump);
+        if (m->program) {
+            const RS8PSState *ps = (const RS8PSState *)(a->map.textures + (m->program - 1));
+            const RS8PSFace *extra = (const RS8PSFace *)(ps + 1);
+            rs8_raster(&r, face->v, ps, extra + (i - m->first));
+        } else rs8_triangle(&r, face->v);
+    }
+}
+
+static void rs8_plane(const RS8Queue *a, bool write)
+{
+    const RS8Region *p = &a->region;
+    for (unsigned row = 0; row < p->height; ++row) {
+        unsigned y = p->top + row, slot = y & (p->cards - 1);
+        const RS8View *s = a->view + slot;
+        unsigned start = (y / p->cards) * s->stride + p->left;
+        uint16_t *color = s->color + start;
+        uint16_t *depth = s->depth + start;
+        if (p->features & RS8_RENDER) {
+            // The render target aliases the buffer as RG32Uint. It is
+            // private until successful completion, just like compute.
+            uint32_t *dst = a->map.plane + 2 * 1024 * row;
+            // Interleave color and depth in one pass. Storing a whole
+            // pair avoids reading back half-written texture cache lines.
+            uint32_t *wide = s->xrgb ? s->xrgb + start : NULL;
+            unsigned x = 0, width = p->width;
+#if defined(__aarch64__) && defined(__ARM_NEON)
+            if (write) {
+                for (; x + 4 <= width; x += 4) {
+                    uint32x4x2_t pair = vld2q_u32(dst + 2*x);
+                    if (wide) vst1q_u32(wide + x, pair.val[0]);
+                    else vst1_u16(color + x, vmovn_u32(pair.val[0]));
+                    vst1_u16(depth + x, vmovn_u32(pair.val[1]));
+                }
+            } else {
+                for (; x + 4 <= width; x += 4) {
+                    uint32x4x2_t pair;
+                    pair.val[0] = wide ? vld1q_u32(wide + x) : vmovl_u16(vld1_u16(color + x));
+                    pair.val[1] = vmovl_u16(vld1_u16(depth + x));
+                    vst2q_u32(dst + 2*x, pair);
+                }
+            }
+#endif
+            if (write) {
+                for (; x < width; ++x) {
+                    if (wide) wide[x] = dst[2*x];
+                    else color[x] = (uint16_t)dst[2*x];
+                    depth[x] = (uint16_t)dst[2*x+1];
+                }
+            } else {
+                for (; x < width; ++x) {
+                    dst[2*x] = wide ? wide[x] : color[x];
+                    dst[2*x+1] = depth[x];
+                }
+            }
+            continue;
+        }
+        uint32_t *pair = a->map.plane + p->width * row;
+        if (s->xrgb) {
+            // Keep both planes until completion. GPU failure can still
+            // replay the original batch without modifying its input.
+            uint32_t *aux = pair + RS8_PIXELS;
+            if (write) {
+                memcpy(s->xrgb + start, pair, 4 * p->width);
+                for (unsigned x = 0; x < p->width; ++x) depth[x] = (uint16_t)aux[x];
+            } else {
+                memcpy(pair, s->xrgb + start, 4 * p->width);
+                for (unsigned x = 0; x < p->width; ++x) aux[x] = depth[x];
+            }
+        } else if (write) {
+            for (unsigned x = 0; x < p->width; ++x) {
+                color[x] = (uint16_t)pair[x];
+                depth[x] = (uint16_t)(pair[x] >> 16);
+            }
+        } else for (unsigned x = 0; x < p->width; ++x)
+            pair[x] = color[x] | ((uint32_t)depth[x] << 16);
+    }
+}
+
+static void rs8_mesh_result(RS8Queue *, bool);
+#ifdef RS8_DEFER
+static ND2 *rs8_owner;
+static bool rs8_submit_end(ND2 *);
+static void rs8_finish_frame(void);
+#endif
+
+static void rs8_triangle_result(RS8Queue *a, bool ok, const uint32_t *stats)
+{
+    const RS8Region *r = &a->region;
+    if (ok) {
+        rs8_plane(a, true);
+        rs8_stats.batches++;
+        rs8_stats.metal += r->faces;
+        for (unsigned i = 0; a->chip && i < a->region.cards; ++i) {
+            V2Card *c = a->chip + i;
+            unsigned pixels = stats[i], z = stats[i + 2], alpha = stats[i + 4];
+            c->triangles += a->region.faces;
+            c->fragments += pixels;
+            c->rejected += z;
+            v2_count(c, V2_TRI_OUT, a->region.faces);
+            v2_count_pixels(c, pixels + z + alpha, z, pixels);
+            v2_count(c, V2_ALPHA_FAIL, alpha);
+        }
+    } else {
+        rs8_replay(a, 0, r->faces);
+        rs8_stats.replays++;
+        rs8_stats.replayed += r->faces;
+    }
+}
+
+static void rs8_flush(void)
+{
+    RS8Queue *a = &rs8_queue;
+    if (!rs8_pending()) return;
+#ifdef RS8_DEFER
+    if (rs8_owner) {
+        rs8_finish_frame();
+        return;
+    }
+#endif
+    if (a->mesh_bytes) {
+        rs8_plane(a, false);
+        rs8_mesh_result(a, rs8_metal_mesh_run(rs8_mesh_draws, a->materials, &a->region));
+        *a = (RS8Queue){0};
+        return;
+    }
+    uint32_t stats[RS8_METRICS];
+    // For sparse geometry the grid cuts thousands of off-pixel edge
+    // tests. Flat layers keep their direct shader walk.
+    const RS8Region *r = &a->region;
+    unsigned tiles = ((r->width + 15) / 16) * ((r->height + 15) / 16);
+    if (!a->chip && rs8_metal_triangles(r)) {
+        a->region.features |= RS8_RENDER;
+    } else if (r->faces > 128 || a->refs * 3 < tiles * r->faces) {
+        // Each 16x16 reference expands to at most four 8x8 references.
+        // Bound capacity before binning and keep the coarser lists for
+        // large faces or small batches that cannot amortise a bigger index.
+        bool fine = r->faces >= 512 && a->refs <= RS8_REFS / 4 && a->refs <= r->faces * 8;
+        unsigned shift = fine ? 3 : 4;
+        unsigned mask = (1u << shift) - 1;
+        // One threadgroup reads one list. Extend only towards the
+        // origin and copy unmodified pixels back with the same planes.
+        a->region.width += r->left & mask;
+        a->region.height += r->top & mask;
+        a->region.left &= ~mask;
+        a->region.top &= ~mask;
+        a->region.tiled = shift;
+        rs8_bin(a->map.bins, r->faces, fine);
+    }
+    rs8_plane(a, false);
+    bool ok = rs8_metal_run(&a->region, stats);
+    rs8_triangle_result(a, ok, stats);
+    *a = (RS8Queue){0};
+}
+
+// A DP2 draw may refer to a mutable surface, even at exactly the same
+// guest address. Share an immutable snapshot only on a full byte
+// match, including row padding and all mip levels.
+static bool rs8_same_image(const RS8Queue *a, const RS8Target *r, const unsigned *sizes,
+                           const RS8Image *img, const RS8Image *old)
+{
+    if (old->width != img->width || old->height != img->height ||
+        old->format != img->format || old->levels != img->levels) return false;
+    for (unsigned j = 0; j < img->levels; ++j)
+        if (rs8_pitch_at(old, j) != rs8_pitch_at(img, j) ||
+            memcmp(a->map.textures + rs8_offset_at(old, j), r->ram + rs8_offset_at(img, j), sizes[j])) return false;
+    return true;
+}
+
+// A material often returns after a different texture, or on the other
+// sampler. The guest offset only supplies a candidate. Skip the byte
+// comparison only for the exact same validated layout and contents.
+static unsigned rs8_slot(const RS8Image *s)
+{
+    return (s->offset[0] * 0x9e3779b1u) >> 24;
+}
+
+static const RS8Image *rs8_recent(const RS8Queue *a, const RS8Target *r, const unsigned *sizes,
+                                  const RS8Image *img, const RS8Image *prev)
+{
+    unsigned slot = rs8_slot(img), code = a->recent[slot];
+    const RS8Image *other = NULL;
+    if (code) {
+        const RS8Material *m = a->map.materials + ((code - 1) / 3);
+        unsigned sampler = (code - 1) % 3;
+        other = sampler == 2 ? &m->third.image : sampler == 1 ? &m->next.image : &m->image;
+        const RS8Origin *src = rs8_origin + slot;
+        // Compare the original descriptor. The snapshot itself contains
+        // relocated addresses, including the tail of a large mip chain.
+        if (r->epoch && r->epoch == src->epoch && !memcmp(img, &src->image, sizeof(*img))) return other;
+    }
+    if (rs8_same_image(a, r, sizes, img, prev)) return prev;
+    if (!other) return NULL;
+    if (other == prev || !rs8_same_image(a, r, sizes, img, other)) return NULL;
+    return other;
+}
+
+static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
+{
+    const RS8Packet *q = r->q;
+    bool mesh = vertices == NULL;
+    if (v2_unavailable || !q->count || (!mesh && q->count > RS8_GROUP)) return false;
+    int x0 = (int)q->width, y0 = (int)q->height, x1 = 0, y1 = 0;
+    uint64_t covered = 0;
+    unsigned refs = 0;
+    if (mesh) {
+        x0 = y0 = 0;
+        x1 = (int)q->width;
+        y1 = (int)q->height;
+    } else for (unsigned i = 0; i < q->count; ++i) {
+        if (!rs8_bounds(q, vertices + 3*i, rs8_batch + i, &refs, &x0, &y0, &x1, &y1)) return false;
+        covered += rs8_batch[i].area;
+    }
+    if (!mesh && !rs8_pending() && q->count <= 8 &&
+        (covered < 65536u * 512u || (x1 - x0) * (y1 - y0) < 65536)) return false;
+    const RS8Image *image[3] = {&q->image, &r->next.image, &r->third.image};
+    unsigned sizes[3][RS8_WIDE_LODS], bytes[3] = {0};
+    unsigned source[3] = {0, 1, 2};
+    for (unsigned i = 0; i < 3; ++i) {
+        // All samplers in this draw observe the same instant. When
+        // their entire original layouts agree, snapshot the pixels
+        // once, keeping coordinates, filters and blend state separate.
+        if (i && image[i]->levels) {
+            for (unsigned k = 0; k < i; ++k) {
+                if (image[k]->offset[0] == image[i]->offset[0] &&
+                    !memcmp(image[k], image[i], sizeof(RS8Image))) {
+                    source[i] = k;
+                    break;
+                }
+            }
+            if (source[i] != i) continue;
+        }
+        for (unsigned j = 0; j < image[i]->levels; ++j) {
+            unsigned h = image[i]->height >> j;
+            sizes[i][j] = rs8_pitch_at(image[i], j) * rs8_rows(image[i]->format, h ? h : 1);
+            bytes[i] += (sizes[i][j] + 3) & ~3u;
+        }
+    }
+    if (bytes[0] + bytes[1] + bytes[2] > RS8_SNAPSHOT) return false;
+    RS8Queue *a = &rs8_queue;
+    RS8Region *b = &a->region;
+    if (rs8_pending() && (a->view[0].color != r->view[0].color ||
+                          a->view[0].xrgb != r->view[0].xrgb ||
+                          a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
+        a->height != q->height || (!mesh && RS8_GROUP - b->faces < q->count) ||
+        a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush();
+    const RS8Image *reuse[3] = {NULL};
+    if (a->materials) {
+        const RS8Material *old = &a->map.materials[a->materials - 1];
+        // Reuse each snapshot independently. A capacity flush also
+        // invalidates matches for every other sampler.
+        if (bytes[0]) reuse[0] = rs8_recent(a, r, sizes[0], image[0], &old->image);
+        if (bytes[1]) reuse[1] = rs8_recent(a, r, sizes[1], image[1], &old->next.image);
+        if (bytes[2]) reuse[2] = rs8_recent(a, r, sizes[2], image[2], &old->third.image);
+        unsigned need = (reuse[0] ? 0 : bytes[0]) + (reuse[1] ? 0 : bytes[1]) + (reuse[2] ? 0 : bytes[2]);
+        if (need > RS8_SNAPSHOT - a->used) {
+            rs8_flush();
+            reuse[0] = reuse[1] = reuse[2] = NULL;
+        }
+    }
+    if (!rs8_pending()) {
+        if (!rs8_metal_map(&a->map)) return false;
+        b->cards = q->cards;
+        if (r->view[0].xrgb) b->features |= RS8_WIDE_TARGET;
+        a->chip = r->chip;
+        a->width = q->width;
+        a->height = q->height;
+        for (unsigned i = 0; i < q->cards; ++i) a->view[i] = r->view[i];
+    } else {
+        if (x0 > (int)b->left) x0 = (int)b->left;
+        if (y0 > (int)b->top) y0 = (int)b->top;
+        if (x1 < (int)(b->left + b->width)) x1 = (int)(b->left + b->width);
+        if (y1 < (int)(b->top + b->height)) y1 = (int)(b->top + b->height);
+    }
+    b->left = (unsigned)x0;
+    b->top = (unsigned)y0;
+    b->width = (unsigned)(x1 - x0);
+    b->height = (unsigned)(y1 - y0);
+    a->refs += refs;
+    unsigned index = a->materials++;
+    RS8Material *m = a->map.materials + index;
+    m->program = 0;
+    m->direct_dxt5 = 0;
+    m->first = b->faces;
+    rs8_mesh_draws[index].count = 0;
+    m->style = q->style;
+    m->next.stage = r->next.stage;
+    m->third.stage = r->third.stage;
+    memcpy(m->bump, r->bump, sizeof m->bump);
+    for (unsigned i = 0; i < 3; ++i) {
+        if (image[i]->levels && rs8_block_bytes(image[i]->format)) b->features |= RS8_NEEDS_DXT;
+        if (i && rs8_active(image[i])) b->features |= RS8_NEEDS_LAYERS;
+        if (image[i]->levels && image[i]->format != RS8_565) b->features |= RS8_NON_565;
+        const RS8Stage *stage = i == 2 ? &m->third.stage : i == 1 ? &m->next.stage : &m->style.stage;
+        if (image[i]->levels > 1 && stage->mip > 1) b->features |= RS8_NEEDS_LEVELS;
+        RS8Image *copy = i == 2 ? &m->third.image : i == 1 ? &m->next.image : &m->image;
+        _Static_assert(RS8_MATERIALS * 3 <= UINT16_MAX, "snapshot cache index");
+        if (bytes[i]) {
+            unsigned slot = rs8_slot(image[i]);
+            a->recent[slot] = (uint16_t)(3 * index + i + 1);
+            RS8Origin *src = rs8_origin + slot;
+            src->epoch = r->epoch;
+            if (r->epoch) src->image = *image[i];
+        }
+        if (source[i] != i) {
+            *copy = source[i] ? m->next.image : m->image;
+            continue;
+        }
+        if (reuse[i]) {
+            *copy = *reuse[i];
+            continue;
+        }
+        *copy = *image[i];
+        for (unsigned j = 0; j < image[i]->levels; ++j) {
+            memcpy(a->map.textures + a->used, r->ram + rs8_offset_at(image[i], j), sizes[i][j]);
+            rs8_assign_offset(copy, j, a->used);
+            a->used += (sizes[i][j] + 3) & ~3u;
+        }
+    }
+    if (mesh) {
+        a->mesh_primitives += q->count;
+        b->features |= RS8_RENDER;
+        return true;
+    }
+    for (unsigned i = 0; i < q->count; ++i) {
+        rs8_tiles[b->faces] = rs8_batch[i].tiles;
+        RS8Face *face = a->map.faces + b->faces++;
+        memcpy(face->v, vertices + 3*i, sizeof(face->v));
+        face->material = index;
+        face->inverse = 1.f / (float)rs8_batch[i].area;
+        face->lod = rs8_lod(image[0], face->v, 256.f * face->inverse, 0);
+        face->lod1 = rs8_lod(image[1], face->v, 256.f * face->inverse, 1);
+        face->lod2 = rs8_lod(image[2], face->v, 256.f * face->inverse, 2);
+    }
+    return true;
+}

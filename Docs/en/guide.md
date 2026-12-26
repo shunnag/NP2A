@@ -2,7 +2,7 @@
 
 [NP2A](../English.md) · [All documentation](../README.md) · [日本語](../ja/guide.md)
 
-Start by [installing the official app](../English.md#install) or [building with fmgen](fmgen.md). **Help → NP2A Help** (⇧⌘/) covers the basics offline.
+On this branch, [build NP2A-RS](../English.md#try-it-on-a-mac). For the mainline app, see [installation](https://github.com/shunnag/NP2A/blob/v0.86.104.260905.17/Docs/English.md#install) or [building with fmgen](fmgen.md). **Help → NP2A Help** (⇧⌘/) covers the basics offline.
 
 ## Boot from a disk
 
@@ -42,7 +42,7 @@ Both machines share this setting. **Settings → Input** has the same switch, pl
 
 ### Seamless mouse in Windows 2000
 
-Use a Windows 2000 installation set up for the standard single CPU. A disk set up for two CPUs in NP2A-RS still requires an APIC with one CPU. [Boot that disk in RS](https://github.com/shunnag/NP2A/blob/NP2A-RS/Docs/RS/windows2000.md#2-cpuでインストールした後に1-cpuで起動する) with APIC enabled.
+Use a Windows 2000 installation set up for the standard single CPU. A disk set up for two CPUs in NP2A-RS still requires an APIC with one CPU. [Boot that disk in RS](../RS/windows2000.md#2-cpuでインストールした後に1-cpuで起動する) with APIC enabled.
 
 1. Shut down Windows and duplicate the virtual hard disk. Try the driver on the copy first.
 2. Get the seamless mouse driver for WinNT (npmouse) from the [NP21/W downloads](https://simk98.github.io/np21w/download.html). In Windows 2000, open the supplied disk and run `W2K\INSTALL.BAT`. Follow the included instructions and restart Windows.

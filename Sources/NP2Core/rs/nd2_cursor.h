@@ -1,0 +1,204 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// The NPDISP 0.3 Windows 2000 pointer protocol. Included by nd2.c.
+// All pointer pixels are separate from the linear framebuffer. A GDI
+// screen-to-memory copy must never pick up our mouse pointer.
+#ifndef NP2A_RS_ND2_CURSOR_H
+#define NP2A_RS_ND2_CURSOR_H
+
+enum { SET_SHAPE = 1, MOVE = 2, HIDE = 3, CLEAR = 4, SET_ALPHA = 5 };
+enum { ALPHA = 0x2000, MONO = 0x0101, BGR24 = 0x1801, BGRX = 0x2001 };
+
+typedef struct {
+    uint32_t version, size, command, operation;
+    int32_t x, y;
+    uint32_t offset, bytes;
+} PointerCommand;
+_Static_assert(sizeof(PointerCommand) == 32 && sizeof(ND2Pointer) == 16,
+               "review NPDISP pointer ABI");
+
+// The AND plane and monochrome XOR rows are padded to whole words.
+// Colour XOR rows are padded to DWORDs. Only alpha uses the wire pitch.
+static inline unsigned mask_pitch(unsigned width)
+{
+    return (width + 15) / 16 * 2;
+}
+
+static inline unsigned xor_pitch(const ND2Pointer *p)
+{
+    if (p->format == MONO) return mask_pitch(p->width);
+    return (p->width * (p->format >> 8) + 31) / 32 * 4;
+}
+
+unsigned nd2_pointer_size(const ND2Pointer *p)
+{
+    unsigned w = p->width, h = p->height;
+    if (!w || w > 256 || !h || h > 256 || p->hot_x >= w || p->hot_y >= h) return 0;
+    if (p->format == ALPHA) return p->pitch == w * 4 ? w * h * 4 : 0;
+    if (p->format != MONO && p->format != BGR24 && p->format != BGRX) return 0;
+    return (mask_pitch(w) + xor_pitch(p)) * h;
+}
+
+static void move_pointer(ND2 *d, unsigned x, unsigned y)
+{
+    ND2Pointer *p = &d->cursor;
+    if (p->x == x && p->y == y) return;
+    p->x = (uint16_t)x;
+    p->y = (uint16_t)y;
+    if (d->shape) d->dirty = true;
+}
+
+static unsigned pointer_command(ND2 *d)
+{
+    PointerCommand q;
+    uint32_t address = d->state.address;
+    if (!d->pointer) return UNSUPPORTED;
+    if (!fetch(d, address, &q, sizeof q) || q.version != COMMAND_VERSION || q.command != POINTER ||
+        q.size < sizeof q || q.size - 1 > UINT32_MAX - address) return INVALID;
+    if (q.operation == SET_SHAPE || q.operation == SET_ALPHA) {
+        // The 12-byte shape header begins at hot_x. Snapshot the entire
+        // payload before retiring the old shape, even across page faults.
+        ND2Pointer next = {.x = UINT16_MAX, .y = UINT16_MAX};
+        if (q.x >= 0) {
+            unsigned limit = q.operation == SET_ALPHA ? UINT16_MAX - 1 : UINT16_MAX;
+            if ((unsigned)q.x > limit || (unsigned)q.y > limit) return INVALID;
+            next.x = (uint16_t)q.x;
+            next.y = (uint16_t)q.y;
+        }
+        if (q.offset < sizeof q || q.offset > q.size || q.bytes > q.size - q.offset ||
+            (q.operation == SET_ALPHA && q.bytes != q.size - q.offset) ||
+            q.bytes < 12 || !fetch(d, address + q.offset, (uint8_t *)&next + 4, 12)) return INVALID;
+        unsigned bytes = nd2_pointer_size(&next);
+        if (!bytes || (q.operation == SET_ALPHA) != (next.format == ALPHA)) return UNSUPPORTED;
+        if (q.bytes != 12 + bytes) return INVALID;
+        uint8_t *shape = malloc(bytes);
+        if (!shape) return UNSUPPORTED;
+        for (unsigned i = 0; i < bytes; i += ND2_PAGE) {
+            unsigned n = bytes - i < ND2_PAGE ? bytes - i : ND2_PAGE;
+            if (!fetch(d, address + q.offset + 12 + i, shape + i, n)) {
+                free(shape);
+                return INVALID;
+            }
+        }
+        free(d->shape);
+        d->shape = shape;
+        d->cursor = next;
+        d->dirty = true;
+        return OK;
+    }
+    if (q.size != sizeof q) return INVALID;
+    switch (q.operation) {
+    case MOVE:
+        if ((uint32_t)q.x > UINT16_MAX || (uint32_t)q.y > UINT16_MAX) return INVALID;
+        move_pointer(d, q.x, q.y);
+        break;
+    case HIDE:
+        move_pointer(d, UINT16_MAX, UINT16_MAX);
+        break;
+    case CLEAR:
+        free(d->shape);
+        d->shape = NULL;
+        d->cursor = (ND2Pointer){0};
+        d->dirty = true;
+        break;
+    default: return UNSUPPORTED;
+    }
+    return OK;
+}
+
+// Windows SPS_ALPHA and AC_SRC_ALPHA supply premultiplied BGRA.
+static inline unsigned blend_pointer(unsigned src, unsigned dst, unsigned scale)
+{
+    unsigned v = (src & 255) + ((dst & 255) * scale + 127) / 255;
+    return v > 255 ? 255 : v;
+}
+
+static unsigned pointer_pixel(const ND2 *d, unsigned x, unsigned y, uint32_t bg)
+{
+    const ND2Pointer *p = &d->cursor;
+    const uint8_t *bits = d->shape;
+    if (p->format == ALPHA) {
+        const uint8_t *s = bits + y * p->pitch + 4 * x;
+        unsigned scale = 255 - s[3];
+        return blend_pointer(s[0], bg, scale) |
+               (blend_pointer(s[1], bg >> 8, scale) << 8) |
+               (blend_pointer(s[2], bg >> 16, scale) << 16);
+    }
+    unsigned pitch = mask_pitch(p->width);
+    unsigned mask = 128u >> (x & 7);
+    unsigned value = (bits[y * pitch + x / 8] & mask) ? bg & 0xffffff : 0;
+    bits += p->height * pitch + y * xor_pitch(p);
+    if (p->format == MONO) return (bits[x / 8] & mask) ? value ^ 0xffffff : value;
+    bits += (p->format == BGR24 ? 3 : 4) * x;
+    return value ^ (bits[0] | (bits[1] << 8) | (bits[2] << 16));
+}
+
+// RGB565 belongs only to the RS miniport. Preserve both guest buffers
+// across flips. Expand just the changed words (including byte stores).
+static const uint32_t *rgb565_scanout(ND2 *d, unsigned count)
+{
+    if (d->composited && !d->dirty && !d->resized) return d->output;
+    unsigned base = d->scan_base, first = 0, last = count;
+    if (d->composited && !d->resized) {
+        if (d->changed_start > base) first = (d->changed_start - base) / 2;
+        if (d->changed_end < base + count * 2)
+            last = d->changed_end <= base ? 0 : (d->changed_end - base + 1) / 2;
+    }
+    const uint8_t *src = (const uint8_t *)d->pixels + base;
+    for (unsigned i = first; i < last; ++i) {
+        uint16_t p;
+        memcpy(&p, src + i * 2, 2);
+        unsigned r = p >> 11, g = (p >> 5) & 63, b = p & 31;
+        d->output[i] = ((r * 33 >> 2) << 16) | ((g * 65 >> 4) << 8) | (b * 33 >> 2);
+    }
+    d->composited = true;
+    d->changed_start = ND2_SIZE;
+    d->changed_end = 0;
+    return d->output;
+}
+
+// A static desktop needs only the previous cursor rectangle restored
+// and the new one painted. Keep a separate dirty range for VRAM writes.
+const uint32_t *nd2_scanout(ND2 *d)
+{
+    unsigned w, h;
+    if (!nd2_geometry(d, &w, &h)) return NULL;
+    // All queued transfers targeted hidden pages when issued.
+    if (d->fence && d->fence->flipped) nd2_sync(d);
+    if (d->state.active == ND2_RGB565) return rgb565_scanout(d, w * h);
+    if (d->state.active == ND2_XRGB) return d->pixels + d->scan_base / 4;
+    if (!d->shape) {
+        d->composited = false;
+        return d->pixels;
+    }
+    if (d->composited && !d->dirty && !d->resized) return d->output;
+    unsigned bytes = w * h * 4;
+    if (!d->composited || d->resized) {
+        memcpy(d->output, d->pixels, bytes);
+        d->composited = true;
+    } else {
+        unsigned end = d->changed_end < bytes ? d->changed_end : bytes;
+        unsigned start = d->changed_start;
+        if (start < end)
+            memcpy((uint8_t *)d->output + start, (uint8_t *)d->pixels + start, end - start);
+        for (unsigned y = d->top; y < d->bottom; ++y) {
+            unsigned off = y * w + d->left;
+            memcpy(d->output + off, d->pixels + off, (d->right - d->left) * 4);
+        }
+    }
+    d->changed_start = ND2_SIZE;
+    d->changed_end = 0;
+    ND2Pointer p = d->cursor;
+    int x0 = p.x - p.hot_x, y0 = p.y - p.hot_y;
+    d->left = clamp_axis(x0, w);
+    d->right = clamp_axis(x0 + p.width, w);
+    d->top = clamp_axis(y0, h);
+    d->bottom = clamp_axis(y0 + p.height, h);
+    for (unsigned y = d->top; y < d->bottom; ++y) {
+        for (unsigned x = d->left; x < d->right; ++x) {
+            unsigned pos = y * w + x, bg = d->pixels[pos];
+            d->output[pos] = (bg & 0xff000000u) | pointer_pixel(d, x - x0, y - y0, bg);
+        }
+    }
+    return d->output;
+}
+#endif

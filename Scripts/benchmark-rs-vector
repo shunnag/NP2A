@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Compare mixed SIMD loops on a guest PC-9821 with two CPUs.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from functools import lru_cache
+from pathlib import Path
+import runpy
+from statistics import median
+import struct
+import subprocess
+import tempfile
+from time import monotonic_ns
+
+ROOT = Path(__file__).resolve().parents[1]
+SMP = runpy.run_path(str(ROOT / "Scripts/test-rs-smp"))
+B = SMP["B"]
+CASES = {"shuffle": (1, 860000, 85000), "convert": (2, 720000, 116000),
+         "shift": (3, 720001, 116001), "reciprocal": (4, 720000, 116000),
+         "rgb565": (5, 960001, 121001), "transfer": (6, 810001, 103001),
+         "alias": (7, 340001, 80001), "disjoint": (8, 340001, 80001)}
+TIMERS = (97, 641, 4094, 4095, 4096, 57780, 130788, 511969)
+
+
+@lru_cache(maxsize=2)
+def ramps(count):
+    # Independent of the guest's shifts and intermediate register values.
+    steps = (0x2343, 0x0a11, 0x3fff, 0x3366, 0xd033, 0x8001, 0xff00, 0x00ab)
+    final, sums = [], []
+    for step in steps:
+        total = 0
+        for i in range(1, count + 1):
+            level = (step * i) % 65536
+            red = blue = level // 2048
+            green = level // 1024
+            color = red * 2048 + green * 32 + blue
+            total += color
+        final.append(color)
+        sums.append(total % 65536)
+    return struct.pack("<24H", *steps, *sums, *final)
+
+
+@lru_cache(maxsize=2)
+def transfers(count):
+    # Each vector XORs four copies of the same 32-bit input with
+    # a constant. Sum bit counts, not the masks computed by the CPU.
+    ons = [0] * 4
+    words = union = 0
+    for i in range(1, count + 1):
+        value = i * 0x9e3779b1 & 0xffffffff
+        words += value ^ 0x0a112343
+        union |= value
+        for b in range(4):
+            ons[b] += value >> (8*b+7) & 1
+    pattern = 0x00abff008001d03333663fff0a112343
+    def total(width):
+        n = 0
+        for i in range(16 // width):
+            byte = (i+1)*width - 1
+            ones = ons[byte % 4]
+            if pattern >> (byte*8+7) & 1:
+                ones = count - ones
+            n += ones << i
+        return n & 0xffffffff
+    return struct.pack("<5I12x", total(1), total(4), total(8), words & 0xffffffff, union)
+
+
+def measure(tmp, name, programs, *, worker=1, timer=130049, short=False):
+    code, long_count, short_count = CASES[name]
+    count = short_count if short else long_count
+    flags = [f"-DMP_IDLE_PAIR={worker}", f"-DIDLE_STAMP={timer}",
+             f"-DIDLE_BENCH={code}", f"-DVECTOR_REPEAT={count}"]
+    disk = tmp / (name + ".hdm")
+    disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
+    times = {}
+    reference = None
+    for key, exe, mode in programs:
+        start = monotonic_ns()
+        trace, ram, stats = SMP["boot"](exe, tmp, mode, 2, disk, 650, 112)
+        times.setdefault(key, []).append((monotonic_ns() - start) / 1e6)
+        words = struct.unpack_from("<16I", ram, 0x26000)
+        label = f"{name} CPU{worker} timer={timer} {key}"
+        SMP["require"](words[0] == SMP["SUCCESS"] and words[2] and words[12] and words[15],
+                       label + " incomplete work or interrupt")
+        if name == "rgb565":
+            expect = ramps(count)
+            SMP["require"](expect == ram[0x2f000:0x2f030],
+                           label + " incorrect RGB565 input, sum or final pixels")
+        if name == "transfer":
+            SMP["require"](transfers(count) == ram[0x2f000:0x2f020],
+                           label + " incorrect mask sums or MOVD upper lanes")
+        if name in ("alias", "disjoint"):
+            offset = 0x26020 if name == "alias" else 0x26040
+            wake = 1 if name == "alias" else 0xffffffff
+            store = struct.pack("<4I", 0xffffffff, wake, 0xffffffff, 0xffffffff)
+            observed = 0xffffffff if name == "alias" else 1
+            SMP["require"](words[4] == observed
+                           and ram[offset:offset+16] == store,
+                           label + " wrong peer wakeup or vector store")
+        if key == "after" and name in ("transfer", "alias", "disjoint"):
+            pairs = stats.get("idle_jit_ap" if worker else "idle_jit_bsp", 0)
+            enabled = os.environ.get("NP2A_RS_IDLE") != "0" and os.environ.get("NP2A_RS_SMP") != "serial"
+            if not short or name == "alias":
+                SMP["require"](bool(pairs) == (enabled and name != "alias"),
+                               label + " unexpected number of paired periods " + str(pairs))
+        result = trace, ram, tuple(stats[k] for k in ("ipis", "starts", "slices"))
+        if reference is None:
+            reference = result
+        for field, a, b in zip(("frame trace", "RAM", "scheduler"), reference, result):
+            SMP["require"](a == b, label + " mismatch in " + field)
+    summary = " ".join(f"{key}={median(t):.2f}ms (n={len(t)})" for key, t in times.items())
+    print(f"{name} CPU{worker} timer={timer} loops={count} OK {summary}", flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--binary", type=Path, help="existing RS core-bench, otherwise build")
+    p.add_argument("--before", type=Path, help="second RS core-bench for A/B comparison")
+    p.add_argument("--case", choices=CASES, action="append", help="repeatable, default all")
+    p.add_argument("--timers", action="store_true", help="run shorter loops on both CPUs at 8 IRQ positions")
+    args = p.parse_args()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-vector-") as work:
+        tmp = Path(work)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            exe = B["build"](tmp / "after", False, False, rs=True)
+        runs = [("after", exe, "auto")]
+        if args.before:
+            runs.insert(0, ("before", args.before.resolve(), "auto"))
+        portable = ("portable", exe, "portable")
+        for case in args.case or CASES:
+            if args.timers:
+                for cpu in (1, 0):
+                    for timer in TIMERS:
+                        measure(tmp, case, [*runs, portable], worker=cpu, timer=timer, short=True)
+            else:
+                measure(tmp, case, (runs + runs[::-1]) * 2 + [portable])
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,356 @@
+// Send object-space meshes to Metal without expanding every index to a
+// transformed vertex on the emulation thread. Only host-owned snapshots
+// survive a command. Keep a CPU fallback for a failed command buffer.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+
+typedef struct {
+    RS8Packet packet;
+    RS8Transform transform;
+    RS8PointState point;
+    RS8Second next, third;
+} RS8MeshBackup;
+
+static RS8MeshBackup rs8_mesh_backup[RS8_MATERIALS];
+static RS8MeshArena rs8_mesh_arena;
+
+static void rs8_mesh_uniforms_from(RS8MeshState *u, unsigned material, const RS8Context *c)
+{
+    const RS8Packet *q = c->q;
+    const RS8Transform *t = c->t;
+    *u = (RS8MeshState){
+        .diffuse = c->diffuse, .specular = c->specular, .ambient = c->ambient,
+        .emissive = c->emissive, .global = c->global,
+        .fog = {c->fog_start, c->fog_end, c->density, c->power},
+        .stride = q->stride / 4, .fvf = q->fvf, .material = material,
+        .wide = q->version == RS8_VERSION_XRGB, .lighting = c->lit,
+        .count = c->lit ? t->count : 0, .local_viewer = t->local_viewer,
+        .normalize_normal = t->normalize,
+        .specular_on = q->style.specular, .fog_mode = q->style.fog ? t->fog_mode : 0,
+        .range_fog = t->range_fog, .sampled = c->sampled
+    };
+    if (t->color_vertex) {
+        unsigned source[] = {0, q->fvf & 64 ? 1u : 0u, q->fvf & 128 ? 2u : 0u};
+        u->kd = source[t->diffuse];
+        u->ks = source[t->specular];
+        u->ka = source[t->ambient_source];
+        u->ke = source[t->emissive];
+    }
+    memcpy(u->camera, &c->camera, sizeof u->camera);
+    memcpy(u->projection, &c->projection, sizeof u->projection);
+    memcpy(u->normal, &c->normal, sizeof u->normal);
+    for (unsigned j = 0; j < 3; ++j) if (c->sampled & (1u << j)) {
+        RS8MeshCoord *slot = &u->slot[j];
+        slot->coord = c->tex_offset[j] / 4;
+        slot->components = c->tex_size[j] / 4;
+        slot->generate = c->generate[j];
+        slot->transform = c->transform[j];
+        if (slot->transform) memcpy(slot->texture, &c->texture[j], sizeof slot->texture);
+    }
+    for (unsigned j = 0; j < u->count; ++j) {
+        const RS8Lamp *l = c->lights + j;
+        u->lamps[j] = (RS8MeshLight){l->diffuse, l->specular, l->ambient, l->position,
+            l->direction, {l->a0, l->a1, l->a2, l->range}, {l->inner, l->outer, l->falloff, (float)l->kind}};
+    }
+}
+
+// Index validation precedes every vertex read. Keep all 65536 possible
+// WORD indices including 0xffff by widening to Metal UInt32. The runtime
+// can supply a negative base (encoded modulo 2^32).
+static bool rs8_mesh_indices(const RS8Packet *q, const uint8_t *ix, uint32_t *indices,
+                             unsigned *base, unsigned *length)
+{
+    unsigned low = UINT32_MAX, high = 0, n = q->count * 3;
+    if (q->primitive == RS8_SINGLE && ix && q->index_stride == 6) {
+        for (unsigned i = 0; i < n; ++i) {
+            unsigned v = rs8_index16(ix + i*2) + q->start;
+            if (v < low) low = v;
+            if (v > high) high = v;
+            indices[i] = v;
+        }
+    } else {
+        for (unsigned j = 0; j < q->count; ++j) {
+            for (unsigned i = 0; i < 3; ++i) {
+                unsigned v = rs8_vertex_index(q, ix, j, i);
+                if (v < low) low = v;
+                if (v > high) high = v;
+                indices[3*j+i] = v;
+            }
+        }
+    }
+    if (high >= q->bytes / q->stride) return false;
+    if (low) for (unsigned i = 0; i < n; ++i) indices[i] -= low;
+    *base = low * q->stride;
+    *length = (high - low + 1) * q->stride;
+    return true;
+}
+
+// Both vertex paths use the same checked index range and immutable
+// snapshot. The programmable path fetches only declared DWORD fields.
+static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *t,
+                           const RS8VSBinding *binding, const RS8PSState *ps,
+                           const RS8Second *next, const RS8Second *third)
+{
+    const RS8Packet *q = target->q;
+    if (v2_unavailable || q->style.shade != 2) return false;
+    RS8Context c = {0};
+    RS8VS vs;
+    unsigned size, extra = binding ? sizeof vs : 0;
+    if (!rs8_input(d, q, q->stride, &size)) return false;
+    if (binding) {
+        if (q->count < 64 || q->stride % 4 || !rs8_viewport(&c, t, q)) return false;
+        memset(&vs, 0, sizeof vs);
+        if (!rs8_vs_open(d, binding, q->stride, &vs)) return false;
+        for (unsigned j = 0; j < vs.inputs; ++j)
+            if (vs.input[j].offset % 4) return false;
+    } else if (q->count < (next ? 192u : 4096u) || (q->fvf & 32) ||
+               !rs8_camera(&c, t, q, next, third)) return false;
+    if (c.z0 > c.z1) return false;
+    RS8Queue *a = &rs8_queue;
+    if (!a->mesh_bytes && !rs8_metal_mesh_map(&rs8_mesh_arena)) return false;
+    if (binding && !rs8_mesh_arena.programs) return false;
+    unsigned words = q->count * 3;
+    unsigned padded = (words * 4 + 15u) & ~15u;
+    _Static_assert(RS8_MAX_PRIMITIVES * 12u + RS8_MAX_VERTICES * RS8_MAX_STRIDE +
+                   sizeof(RS8VS) + 30 <= RS8_MESH_BYTES, "one indexed draw");
+    if (a->mesh_bytes > RS8_MESH_BYTES - padded - extra - ((q->bytes + 15u) & ~15u) ||
+        a->mesh_primitives >= 1024u * 1024) rs8_flush();
+    unsigned offset = a->mesh_bytes;
+    uint8_t *data = rs8_mesh_arena.bytes;
+    uint32_t *indices = (uint32_t *)(data + offset);
+    static uint8_t ix[RS8_MAX_INDICES];
+    unsigned base, length;
+    if ((size && !rs8_read(d, ix, q->indices, size)) ||
+        !rs8_mesh_indices(q, size ? ix : NULL, indices, &base, &length) ||
+        !rs8_copy_pages(d, data + offset + padded, q->vertices + base, length)) return false;
+    RS8Packet copy = *q;
+    if (!binding && !c.lit && !(q->fvf & 128)) copy.style.specular = 0;
+    RS8Target r = *target;
+    r.q = &copy;
+    // The allocator may flush for a texture or mode change. Offsets
+    // remain valid in this case: submission is synchronous and neither
+    // the normal queue nor recovery writes to the staged mesh data.
+    if (!(ps ? rs8_ps_enqueue(&r, ps, NULL) : rs8_enqueue(&r, NULL))) return false;
+    unsigned i = a->materials - 1;
+    a->mesh_bytes = offset + padded + ((length + 15u) & ~15u);
+    RS8MeshState *u = rs8_mesh_arena.uniforms + i;
+    rs8_mesh_draws[i] = (RS8MeshDraw){offset + padded, offset, words, q->style.cull,
+        t->x, t->y, t->width, t->height, c.z0, c.z1, 0};
+    if (binding) {
+        *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
+                           .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog};
+        rs8_mesh_draws[i].program = a->mesh_bytes + 1;
+        memcpy(data + a->mesh_bytes, &vs, sizeof vs);
+        a->mesh_bytes += extra;
+    } else rs8_mesh_uniforms_from(u, i, &c);
+    copy.image = a->map.materials[i].image;
+    copy.bytes = length;
+    copy.primitive = RS8_SINGLE;
+    copy.start = 0;
+    copy.vertices = copy.indices = 0;
+    copy.index_stride = 6;
+    RS8MeshBackup *saved = rs8_mesh_backup + i;
+    *saved = (RS8MeshBackup){.packet = copy, .transform = *t};
+    // Keep the coordinate selectors and transforms with the immutable
+    // images. Recovery cannot consult the guest packet or stale offsets.
+    if (next) {
+        saved->next = *next;
+        saved->next.layer = a->map.materials[i].next;
+    }
+    if (third) {
+        saved->third = *third;
+        saved->third.layer = a->map.materials[i].third;
+    }
+    return true;
+}
+
+static bool rs8_mesh_program(ND2 *d, const RS8Target *target, const RS8Transform *t,
+                             const RS8VSBinding *binding, const RS8PSState *ps)
+{
+    return rs8_mesh_batch(d, target, t, binding, ps, NULL, NULL);
+}
+
+static bool rs8_mesh_triangles(ND2 *d, const RS8Target *target, const RS8Transform *t,
+                              const RS8VSBinding *binding)
+{
+    return rs8_mesh_program(d, target, t, binding, NULL);
+}
+
+// The GPU receives raw XYZ point lists, never expanded triangles.
+// Copy only the referenced run. Input coordinates and colors are live
+// until this call returns and must not be read from a worker later.
+static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
+{
+    const RS8Packet *q = target->q;
+    RS8PointDraw call;
+    if (v2_unavailable || q->count < 256 || !d->gpu || !d->page ||
+        !rs8_point_range(q) || !nd2_request(d, &call, sizeof call)) return false;
+    RS8Context c = {0};
+    const RS8Transform *t = &call.shader.vertex.triple.env.dual.model.tl;
+    const RS8PointState *p = &call.state;
+    RS8Packet copy = *q;
+    // Generated sprite coordinates need no FVF texture data.
+    if (p->sprite) copy.image = (RS8Image){0};
+    if (!rs8_camera(&c, t, &copy, NULL, NULL) || c.z0 > c.z1) return false;
+    copy.image = q->image;
+    if (!c.lit && !(q->fvf & 128)) copy.style.specular = 0;
+    float size = rs8_float(p->size), lo = rs8_float(p->minimum), hi = rs8_float(p->maximum);
+    float a = rs8_float(p->a), b = rs8_float(p->b), k = rs8_float(p->c);
+    if (!isfinite(size) || !(lo >= 0 && hi >= 0) || !isfinite(lo + hi) ||
+        (p->scale && (!(a >= 0 && b >= 0 && k >= 0) || !isfinite(a+b+k)))) return false;
+    hi = fminf(hi, RS8_MAX_POINT_SIZE);
+    lo = fminf(hi, lo);
+    RS8Queue *queue = &rs8_queue;
+    if ((!queue->mesh_bytes && !rs8_metal_mesh_map(&rs8_mesh_arena)) || !rs8_mesh_arena.points) return false;
+    unsigned length = q->count * q->stride, padded = (length + 15u) & ~15u;
+    if (queue->mesh_bytes > RS8_MESH_BYTES - padded || queue->mesh_primitives >= 1024u * 1024)
+        rs8_flush();
+    unsigned offset = queue->mesh_bytes;
+    if (!rs8_copy_pages(d, rs8_mesh_arena.bytes + offset, q->vertices + q->start * q->stride, length))
+        return false;
+    RS8Target r = *target;
+    r.q = &copy;
+    if (!rs8_enqueue(&r, NULL)) return false;
+    unsigned i = queue->materials - 1;
+    queue->mesh_bytes = offset + padded;
+    RS8MeshState *u = rs8_mesh_arena.uniforms + i;
+    rs8_mesh_uniforms_from(u, i, &c);
+    u->point = (MeshVec){size, lo, hi, !!p->sprite};
+    u->attenuation = (MeshVec){a, b, k, p->scale ? (float)t->height : 0.f};
+    u->viewport = (MeshVec){t->x + .5f, t->y + .5f, t->width * .5f, t->height * .5f};
+    u->guard = (MeshVec){t->width / (t->width + 256.f), t->height / (t->height + 256.f), 0, 0};
+    rs8_mesh_draws[i] = (RS8MeshDraw){offset, UINT32_MAX, q->count, 1,
+        t->x, t->y, t->width, t->height, c.z0, c.z1, 0};
+    copy.image = queue->map.materials[i].image;
+    copy.bytes = length;
+    copy.start = 0;
+    copy.vertices = 1; // nonzero range tag, recovery uses only host bytes
+    rs8_mesh_backup[i] = (RS8MeshBackup){.packet = copy, .transform = *t, .point = *p};
+    return true;
+}
+
+static bool rs8_recover_points(RS8Target *r, const RS8MeshBackup *saved, const uint8_t *source)
+{
+    RS8PointDraw call = {.state = saved->point};
+    call.shader.vertex.triple.env.dual.model.tl = saved->transform;
+    RS8Packet q = saved->packet;
+    r->q = &q;
+    // Bound the temporary vertices independently of the total point count.
+    for (unsigned first = 0; first < saved->packet.count; first += 1024) {
+        q.start = first;
+        q.count = saved->packet.count - first;
+        if (q.count > 1024) q.count = 1024;
+        RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
+        if (!rs8_point_source(NULL, &q, &batch, NULL, false, false, false, &call, source)) {
+            free(batch.position);
+            return false;
+        }
+        for (unsigned k = 0; k < batch.visible; ++k) rs8_triangle(r, batch.position + 3*k);
+        free(batch.position);
+    }
+    return true;
+}
+
+static bool rs8_mesh_recover_pixel(RS8Target *target, const RS8Transform *t,
+                                   const RS8MeshDraw *draw, const RS8VS *vs, const RS8PSState *ps)
+{
+    RS8PSDraw call = {0};
+    call.vertex.triple.env.dual.model.tl = *t;
+    call.vertex.binding.program = 1; // replay selects the host program
+    RS8Packet q = *target->q;
+    const unsigned total = q.count;
+    target->q = &q;
+    RS8PSReplay saved = {vs, (const uint32_t *)(rs8_mesh_arena.bytes + draw->indices),
+                         rs8_mesh_arena.bytes + draw->data};
+    RS8PSBatch batch = {0};
+    bool ok = true;
+    for (unsigned i = 0; i < total; i += q.count) {
+        q.count = total - i < 256 ? total - i : 256;
+        batch.budget = RS8_AREA_LIMIT;
+        batch.visible = 0;
+        if (!rs8_ps_geometry(NULL, &q, &call, ps, &batch, &saved)) {
+            ok = false;
+            break;
+        }
+        for (unsigned j = 0; j < batch.visible; ++j)
+            rs8_raster(target, batch.position + 3*j, ps, batch.face + j);
+        saved.indices += q.count * 3;
+    }
+    free(batch.position);
+    free(batch.face);
+    return ok;
+}
+
+static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
+{
+    const RS8MeshBackup *saved = rs8_mesh_backup + i;
+    const RS8MeshDraw *draw = rs8_mesh_draws + i;
+    RS8Target target = {.q = &saved->packet, .view = {a->view[0]}, .ram = a->map.textures};
+    RS8Context c = {0};
+    if (draw->indices == UINT32_MAX)
+        return rs8_recover_points(&target, saved, rs8_mesh_arena.bytes + draw->data);
+    if (draw->program) {
+        const RS8Material *m = a->map.materials + i;
+        target.next = m->next;
+        target.third = m->third;
+        memcpy(target.bump, m->bump, sizeof m->bump);
+        if (!rs8_viewport(&c, &saved->transform, target.q)) return false;
+        c.program = (const RS8VS *)(rs8_mesh_arena.bytes + (draw->program - 1));
+        if (m->program) {
+            const RS8PSState *ps = (const RS8PSState *)(target.ram + (m->program - 1));
+            return rs8_mesh_recover_pixel(&target, &saved->transform, draw, c.program, ps);
+        }
+        c.sampled = target.q->image.levels || target.next.image.levels || target.third.image.levels;
+    } else {
+        const RS8Material *m = a->map.materials + i;
+        target.next = m->next;
+        target.third = m->third;
+        memcpy(target.bump, m->bump, sizeof m->bump);
+        const RS8Second *next = rs8_active(&target.next.image) ? &saved->next : NULL;
+        const RS8Second *third = rs8_active(&target.third.image) ? &saved->third : NULL;
+        if (!rs8_camera(&c, &saved->transform, target.q, next, third)) return false;
+    }
+    const uint32_t *words = (const uint32_t *)(rs8_mesh_arena.bytes + draw->indices);
+    // Recovery is rare. Bound the temporary storage even for the
+    // maximum clipping expansion and process triangles in input order.
+    enum { STEP = 8, CAPACITY = STEP * RS8_CLIP_MAX };
+    uint16_t ix[3 * STEP];
+    RS8Vertex vertices[3 * CAPACITY];
+    RS8Span span = {.ctx = &c, .ix = (const uint8_t *)ix, .out = vertices,
+                    .source = rs8_mesh_arena.bytes + draw->data, .capacity = CAPACITY};
+    for (unsigned n = 0; n < target.q->count; n += STEP) {
+        unsigned count = target.q->count - n;
+        span.end = count < STEP ? count : STEP;
+        for (unsigned k = 0; k < span.end * 3; ++k) ix[k] = (uint16_t)words[n * 3 + k];
+        if (!rs8_project_span(&span, NULL)) return false;
+        for (unsigned k = 0; k < span.written; ++k) rs8_triangle(&target, vertices + 3*k);
+    }
+    return true;
+}
+
+static void rs8_mesh_result(RS8Queue *a, bool ok)
+{
+    if (ok) {
+        rs8_plane(a, true);
+        ++rs8_stats.batches;
+        rs8_stats.metal += a->region.faces + a->mesh_primitives;
+        for (unsigned i = 0; i < a->materials; ++i) {
+            const RS8MeshDraw *draw = &rs8_mesh_draws[i];
+            if (!draw->count) continue;
+            ++rs8_stats.object_draws;
+            if (draw->indices == UINT32_MAX) rs8_stats.points += draw->count;
+            else rs8_stats.indexed += draw->count / 3;
+        }
+    } else {
+        for (unsigned j = 0; j < a->materials; ++j) {
+            if (rs8_mesh_draws[j].count) {
+                if (!rs8_mesh_recover(a, j)) ++rs8_stats.refused;
+            } else {
+                unsigned end = j+1 == a->materials ? a->region.faces : a->map.materials[j+1].first;
+                rs8_replay(a, a->map.materials[j].first, end);
+            }
+        }
+        ++rs8_stats.replays;
+        rs8_stats.replayed += a->region.faces + a->mesh_primitives;
+    }
+}

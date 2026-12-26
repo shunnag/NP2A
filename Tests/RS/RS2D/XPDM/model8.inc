@@ -1,0 +1,232 @@
+// Check clipped, lit geometry through the same unaligned MMIO packet
+// as the NT5 driver, with no Microsoft headers.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static unsigned object8(ND2 *d, RS8Model *model)
+{
+    Machine *m = d->context;
+    memcpy((BYTE *)m->pages + ND2_PAGE - sizeof(RS8Packet) - 1, model, sizeof(*model));
+    nd2_write(d, ND2_CONTROL + 0x34, 4, 0x5000 - sizeof(RS8Packet) - 1);
+    nd2_write(d, ND2_CONTROL + 0x38, 4, RS8_COMMAND);
+    return nd2_read(d, ND2_CONTROL + 0x3c, 4);
+}
+
+// Compare an indexed stream against the same primitives expanded as
+// an unindexed list. Corners 0 and 256 alias in both transform caches.
+// Move a corner outside the viewport to mix clipped and shared vertices.
+static void model_reuse(RS8Model model)
+{
+    Machine m = {0};
+    ND2 d = {.page = fetch_page, .context = &m};
+    static const uint16_t ix[] = {0,256,1, 1,256,2, 2,256,0, 0,1,2};
+    float p[4][6] = {{-.8f,.8f,.5f,0,0,-1}, {.8f,.8f,.2f,1,0,-1},
+                     {-.8f,-.8f,.3f,1,0,0}, {.8f,-.8f,.4f,0,1,-1}};
+    BYTE *ram = (BYTE *)m.pages;
+    memcpy(ram + 0x1fe1, ix, sizeof ix);
+    for (unsigned clip = 0; clip < 2; ++clip) {
+        p[0][0] = clip ? -2 : -.8f;
+        for (unsigned i = 0; i < 12; ++i) {
+            const float *v = p[ix[i] == 256 ? 1 : ix[i] ? ix[i] + 1 : 0];
+            memcpy(ram + 1 + ix[i]*24, v, 24);
+            memcpy(ram + 301 + i*24, v, 24);
+        }
+        for (unsigned shade = 1; shade <= 2; ++shade) {
+            RS8Packet a = model.packet;
+            a.style.shade = shade;
+            a.style.cull = 1;
+            a.primitive = RS8_SINGLE;
+            a.count = 4;
+            a.bytes = 257 * 24;
+            a.indices = 0x5fe1;
+            a.index_stride = 6;
+            RS8Packet b = a;
+            b.vertices = 0x4000 + 301;
+            b.bytes = 12 * 24;
+            b.indices = b.index_stride = 0;
+            RS8Vertex *va = rs8_model_vertices(&d, &a, &model.tl, NULL, NULL);
+            RS8Vertex *vb = rs8_model_vertices(&d, &b, &model.tl, NULL, NULL);
+            assert(va && vb && a.count == b.count && a.count >= 4);
+            assert(!memcmp(va, vb, a.count * 3 * sizeof(*va)));
+            // Restrict the input span to the records after a positive
+            // MinIndex. Both the lower and the upper bound must hold
+            // before an empty projection-cache tag can match.
+            RS8Packet biased = model.packet;
+            biased.style = a.style;
+            biased.primitive = RS8_SINGLE;
+            biased.count = 4;
+            biased.bytes = 257 * 24;
+            biased.indices = a.indices;
+            biased.index_stride = a.index_stride;
+            biased.start = 0u - 3;
+            uint16_t shifted[12];
+            for (unsigned i = 0; i < 12; ++i) shifted[i] = ix[i] + 3;
+            memcpy(ram + 0x1fe1, shifted, sizeof shifted);
+            RS8Packet saved = biased;
+            RS8Vertex *vc = rs8_model_vertices(&d, &biased, &model.tl, NULL, NULL);
+            assert(vc && biased.count == a.count && !memcmp(va, vc, a.count * 3 * sizeof(*va)));
+            free(vc);
+            for (unsigned i = 0; i < 2; ++i) {
+                shifted[0] = i ? 260 : 2;
+                memcpy(ram + 0x1fe1, shifted, sizeof shifted);
+                biased = saved;
+                assert(!rs8_model_vertices(&d, &biased, &model.tl, NULL, NULL));
+            }
+            memcpy(ram + 0x1fe1, ix, sizeof ix);
+            free(va);
+            free(vb);
+        }
+    }
+}
+
+#if defined(__APPLE__)
+// Worker boundaries fall between triangles, not necessarily between
+// strips or fans. Compare the complete stream after culling and compaction.
+static void model_spans(RS8Model model)
+{
+    Machine m = {0};
+    ND2 d = {.page = fetch_page, .context = &m};
+    const float p[4][6] = {{-.8f,.8f,.5f,0,0,-1}, {.8f,.8f,.2f,1,0,-1},
+                            {-.8f,-.8f,.3f,1,0,0}, {.8f,-.8f,.4f,0,1,-1}};
+    memcpy(m.pages[0] + 1, p, sizeof p);
+    RS8Packet *q = &model.packet;
+    q->style.cull = 1;
+    q->bytes = sizeof p;
+    q->count = 12347;
+    unsigned room = 3 * q->count;
+    uint8_t *ix = malloc(room * 2);
+    assert(ix);
+    for (unsigned i = 0; i < room; ++i) {
+        ix[2*i] = (i % 31 == 1) ? 0 : i & 3;
+        ix[2*i+1] = 0;
+    }
+    RS8Context ctx = {0};
+    assert(rs8_camera(&ctx, &model.tl, q, NULL, NULL));
+    RS8Span a = {.ctx = &ctx, .ix = ix, .end = q->count, .out = malloc(room * sizeof(RS8Vertex))};
+    RS8Span b = a;
+    b.out = malloc(room * sizeof(RS8Vertex));
+    assert(a.out && b.out);
+    for (unsigned prim = RS8_SINGLE; prim <= RS8_FAN; ++prim) {
+        q->primitive = prim;
+        q->index_stride = prim == RS8_SINGLE ? 6 : 2;
+        assert(rs8_project_span(&a, &d) && rs8_distribute(&b, &d));
+        assert(a.written && a.written < q->count && a.written == b.written);
+        assert(!memcmp(a.out, b.out, 3 * a.written * sizeof(*a.out)));
+    }
+    // An unreferenced hole prevents bulk staging but not ordinary drawing.
+    q->bytes = ND2_PAGE;
+    m.deny = 1;
+    assert(!rs8_distribute(&b, &d) && rs8_project_span(&a, &d));
+    q->bytes = sizeof p;
+    m.deny = 0;
+    ix[room/3] = 9;
+    assert(!rs8_distribute(&b, &d) && !rs8_project_span(&a, &d));
+    // Each worker stays below the area limit. The complete draw must fail.
+    q->primitive = RS8_SINGLE;
+    q->index_stride = 6;
+    q->count = a.end = b.end = 4096;
+    for (unsigned i = 0; i < 3 * q->count; ++i) {
+        ix[2*i] = i % 3;
+        ix[2*i+1] = 0;
+    }
+    q->width = q->height = model.tl.width = model.tl.height = 256;
+    model.tl.x = model.tl.y = 0;
+    assert(rs8_camera(&ctx, &model.tl, q, NULL, NULL));
+    assert(!rs8_distribute(&b, &d) && !rs8_project_span(&a, &d));
+    free(a.out);
+    free(b.out);
+    free(ix);
+}
+#endif
+
+static void model_test(ND2 *d, V2Card *pair, unsigned cards)
+{
+    const unsigned one = 0x3f800000;
+    RS8Model model = {
+        .packet = {
+            .size = sizeof(RS8Packet), .version = RS8_VERSION, .cards = cards, .op = RS8_MODEL_PROBE,
+            .width = 8, .height = 8, .vertices = 0x4001, .bytes = 96, .stride = 24, .fvf = 0x12,
+            .primitive = RS8_STRIP, .count = 2,
+            .style = {.cull = 3, .shade = 2, .z = 1, .write_z = 1, .compare_z = 8}
+        },
+        .tl = {.x = 1, .y = 1, .width = 6, .height = 6, .far_z = one, .lighting = 1,
+               .count = 1, .normalize = 1}
+    };
+    Machine *m = d->context;
+    RS8Transform *t = &model.tl;
+    RS8Packet *q = &model.packet;
+    for (unsigned i = 0; i < 16; i += 5)
+        t->world[i] = t->view[i] = t->projection[i] = t->texture[i] = one;
+    t->surface.diffuse[0] = t->surface.diffuse[3] = one;
+    RS8Light *l = t->lights;
+    l->kind = 3;
+    l->direction[2] = one;
+    l->diffuse[0] = one;
+    float vertices[4][6] = {{-2,2,.5f,0,0,-2}, {2,2,.5f,0,0,-2},
+                            {-2,-2,.5f,0,0,-2}, {2,-2,.5f,0,0,-2}};
+    memcpy(m->pages[0] + 1, vertices, sizeof(vertices));
+    assert(object8(d, &model) == ND2_OK);
+    q->op = RS8_MODEL;
+    model_reuse(model);
+#if defined(__APPLE__)
+    model_spans(model);
+#endif
+    m->deny = 1;
+    assert(object8(d, &model) == ND2_INVALID);
+    m->deny = 0;
+    uint64_t written = pair[0].fragments + pair[cards - 1].fragments * (cards == 2);
+    assert(object8(d, &model) == ND2_OK);
+    assert(pair[0].fragments + pair[cards - 1].fragments * (cards == 2) - written == 36);
+    for (unsigned i = 0; i < cards; ++i) {
+        V2Surface s;
+        assert(v2_surface(pair + i, &s));
+        for (unsigned y = i; y < 8; y += cards) for (unsigned x = 1; x < 7; ++x) {
+            if (!y || y == 7) continue;
+            assert(pair[i].frame[v2_index(&s, pair[i].front ^ 1, x, y)] == 0xf800);
+            assert(pair[i].frame[v2_index(&s, 2, x, y)] == 32768);
+        }
+    }
+    uint64_t before = pair->fragments;
+    t->count = RS8_LIGHTS + 1;
+    assert(object8(d, &model) == ND2_INVALID);
+    t->count = 1;
+    t->view[0] = 0x7fc00000;
+    assert(object8(d, &model) == ND2_INVALID);
+    t->view[0] = one;
+    t->projection[14] = 0xbf800000; // Entirely behind z = 0
+    assert(object8(d, &model) == ND2_OK);
+    assert(pair->fragments == before);
+    t->projection[14] = 0;
+    t->world[0] = 0x40000000;
+    t->lighting = 1;
+    RS8Context c = {0};
+    RS8Clip o;
+    assert(rs8_camera(&c, t, q, NULL, NULL));
+    vertices[0][3] = 4;
+    assert(rs8_transform(&c, (BYTE *)vertices, &o));
+    assert(fabsf(o.diffuse.x - sqrtf(.5f)) < .00001f); // inverse transpose
+    t->world[0] = one;
+    t->fog_start = 0;
+    t->fog_end = one;
+    t->fog_mode = 3;
+    q->style.fog = 1;
+    q->image.levels = 1;
+    q->style.stage.coord = 1 << 16;
+    t->transform = 2;
+    t->texture[12] = 0x3f000000;
+    vertices[0][3] = 0;
+    l->kind = 2; // Spotlight along +z, eye at origin
+    l->range = one;
+    l->attenuation[0] = one;
+    l->attenuation[1] = 0x40000000;
+    l->theta = 0x3f000000;
+    l->phi = one;
+    l->falloff = one;
+    vertices[0][0] = vertices[0][1] = 0;
+    assert(rs8_camera(&c, t, q, NULL, NULL) && rs8_transform(&c, (BYTE *)vertices, &o));
+    assert(o.diffuse.x == .5f && o.uv.x == .5f && o.secondary.w == .5f);
+    vertices[0][0] = 1;
+    assert(rs8_transform(&c, (BYTE *)vertices, &o) && o.diffuse.x == 0);
+    l->kind = 1;
+    l->range = 0x40000000;
+    assert(rs8_camera(&c, t, q, NULL, NULL) && rs8_transform(&c, (BYTE *)vertices, &o));
+    assert(o.diffuse.x > .13f && o.diffuse.x < .15f);
+}

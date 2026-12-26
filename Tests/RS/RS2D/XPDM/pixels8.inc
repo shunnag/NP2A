@@ -1,0 +1,175 @@
+// Pixel programs are independent of the current vertex program and FVF.
+// The only per-surface shader data retained by the driver are descriptions
+// of the six faces of a registered cube. No DirectDraw pointer survives.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+enum { CREATE_PS = 54, DELETE_PS = 55, CONSTANTS_PS = 57 };
+
+static void free_pixels8(Frame *f)
+{
+    f->active_ps = NULL;
+    while (f->ps_count) {
+        unsigned i = --f->ps_count;
+        EngFreeMem(f->ps[i]);
+        f->ps[i] = NULL;
+    }
+    for (unsigned i = 0; i < f->used; ++i) drop_cube8(f, i);
+}
+
+static PixelFunction8 **find_pixel8(Frame *f, DWORD handle, BOOL create)
+{
+    for (unsigned i = 0; i < f->ps_count; ++i)
+        if (f->ps[i]->handle == handle) return &f->ps[i];
+    return create && f->ps_count < PS_HANDLES ? &f->ps[f->ps_count] : NULL;
+}
+
+static BOOL ps_code8(PixelFunction8 *s, const BYTE *p, unsigned bytes)
+{
+    if (bytes < 8 || (wide(p) != 0xffff0101u && wide(p) != 0xffff0100u)) return FALSE;
+    p += 4;
+    bytes -= 4;
+    RS8PSCode *fn = &s->code;
+    while (bytes >= 4) {
+        DWORD op = wide(p);
+        if (op == 0xffff) {
+            RS8PSProgram decoded;
+            if (bytes != 4 || !rs8_ps_decode(&decoded, fn)) return FALSE;
+            s->samples = decoded.samples;
+            return TRUE;
+        }
+        unsigned length;
+        if ((op & 0x8000ffffu) == 0xfffe) {
+            length = ((op >> 16) + 1) * 4;
+            if (length > bytes) return FALSE;
+        } else if (op == 81) {
+            if (bytes < 24) return FALSE;
+            unsigned d = wide(p + 4), i = d & 0x7ff;
+            if ((d & ~0x7ffu) != 0xa00f0000u || i >= RS8_PS_CONSTANTS) return FALSE;
+            s->defined |= 1u << i;
+            vertex_copy8(s->initial[i], p + 8, 16);
+            length = 24;
+        } else if (!op) length = 4;
+        else {
+            unsigned n = rs8_ps_length(op);
+            length = n * 4;
+            if (!n || length > bytes || n + fn->size > RS8_PS_WORDS) return FALSE;
+            vertex_copy8(fn->code + fn->size, p, length);
+            fn->size += n;
+        }
+        p += length;
+        bytes -= length;
+    }
+    return FALSE;
+}
+
+static BOOL set_pixel8(Frame *f, DWORD handle)
+{
+    PixelFunction8 *s = f->active_ps;
+    if (!s || s->handle != handle) {
+        PixelFunction8 **slot = handle ? find_pixel8(f, handle, FALSE) : NULL;
+        if (handle && !slot) return FALSE;
+        f->active_ps = s = slot ? *slot : NULL;
+    }
+    if (s) for (unsigned mask = s->defined; mask; mask &= mask - 1) {
+        unsigned i = __builtin_ctz(mask);
+        vertex_copy8(f->pixel.constants[i], s->initial[i], 16);
+    }
+    return TRUE;
+}
+
+static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD *off, DWORD length)
+{
+    if (!n || n > 65535) return FALSE;
+    unsigned header = code == DELETE_PS ? 4 : 8;
+    for (unsigned j = 0; j < n; ++j) {
+        if (!allow(*off, header, length)) return FALSE;
+        const BYTE *p = data + *off;
+        DWORD key = wide(p);
+        *off += header;
+        if (code == CONSTANTS_PS) {
+            DWORD count = wide(p + 4);
+#ifdef RS_XPDM_GPU
+            // NT5 / DX8.1b emits 16 vectors from c0 when recording the
+            // pixel group, but only eight for ALL. Consume the complete
+            // record and retain only the eight registers visible to ps_1_x.
+            if (f->recording && !key && count == 16) {
+                if (!allow(*off, count * 16, length) ||
+                    !block_field8(f, f->pixel.constants, p + 8, sizeof(f->pixel.constants))) return FALSE;
+                *off += count * 16;
+                continue;
+            }
+#endif
+            if (!allow(key, count, RS8_PS_CONSTANTS) || !allow(*off, count * 16, length))
+                return FALSE;
+            // NT5 also emits an empty constant range when rebinding a shader.
+            // The header was consumed. Do not evaluate a one-past-end register.
+            if (!count) continue;
+#ifdef RS_XPDM_GPU
+            if (f->recording) {
+                if (!block_field8(f, f->pixel.constants[key], p + 8, count * 16)) return FALSE;
+            } else
+#endif
+            vertex_copy8(f->pixel.constants[key], p + 8, count * 16);
+            *off += count * 16;
+            continue;
+        }
+        if (!key) return FALSE;
+        PixelFunction8 **slot = find_pixel8(f, key, code == CREATE_PS);
+        if (!slot) return FALSE;
+        PixelFunction8 *s = NULL;
+        if (code == CREATE_PS) {
+            DWORD bytes = wide(p + 4);
+            if ((bytes & 3) || !allow(*off, bytes, length)) return FALSE;
+            s = EngAllocMem(FL_ZERO_MEMORY, sizeof(*s), 0x38505352);
+            if (!s) return FALSE;
+            s->handle = key;
+            if (!ps_code8(s, p + 8, bytes)) {
+                EngFreeMem(s);
+                return FALSE;
+            }
+            *off += bytes;
+        }
+        if (*slot) {
+            if (f->active_ps == *slot) f->active_ps = NULL;
+            EngFreeMem(*slot);
+        } else ++f->ps_count;
+        if (s) *slot = s;
+        else {
+            unsigned tail = --f->ps_count;
+            if (slot != &f->ps[tail]) *slot = f->ps[tail];
+            f->ps[tail] = NULL;
+        }
+    }
+    return TRUE;
+}
+
+// Unused samplers may be null or contain a stale binding. Only sampled
+// stages must resolve. A four-stage fixed cascade or any live cube uses
+// the extended coordinate path; ordinary draws keep the small packet.
+static BOOL pixel_images8(Frame *f)
+{
+    const DWORD tex[] = {f->tex, f->tex1, f->tex2, f->tex3};
+    const RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage,
+                               &f->third.layer.stage, &f->pixel.fourth.layer.stage};
+    RS8PSBinding *p = &f->pixel;
+    p->cubes = 0;
+    p->program = f->active_ps ? address8(&f->active_ps->code) : 0;
+    unsigned layers = 0;
+    for (unsigned j = 0; j < 4; ++j) {
+        p->maps[j] = 0;
+        if (f->active_ps) {
+            if (!(f->active_ps->samples & (1u << j))) continue;
+        } else {
+            if (layers != j || stage[j]->color <= 1 || (!tex[j] && !rs8_untextured(stage[j]))) continue;
+            ++layers;
+            if (!tex[j]) continue;
+        }
+        unsigned slot = tex[j] ? *image_link8(f, tex[j]) : 0;
+        if (!slot || !f->images[slot - 1].levels) return FALSE;
+        RS8Cube *cube = f->cube[slot - 1];
+        if (cube) p->cubes |= 1u << j;
+        p->maps[j] = cube ? address8(cube) : address8(f->images + slot - 1);
+    }
+    f->extended = !!f->active_ps || p->cubes || layers == 4;
+    f->layers = f->active_ps ? 4 : layers;
+    return TRUE;
+}

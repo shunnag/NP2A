@@ -1,0 +1,361 @@
+#!/usr/bin/env python3
+"""Exercise RS transfers on a pristine archive, without checking out main.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from itertools import combinations
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import subprocess
+import tempfile
+
+X = runpy.run_path(str(Path(__file__).resolve().with_name("export-rs")))
+ROOT, BASE, require = X["ROOT"], X["BASE"], X["require"]
+# These files already ship with the base. Changes here deserve a separate
+# review instead of quietly becoming part of a CPU import.
+SHARED = {
+    "Sources/NP2Core/port/include/np2a_x87_math.h", "Tests/CoreBench/x87.c",
+    "Docs/ja/x87.md", "Docs/en/x87.md", "Scripts/test-core-devices",
+    "Docs/port-contract.txt", "Docs/port-contract-i286.txt",
+    "Patches/NP2kai/0108-device-state.patch", "Patches/NP2kai/0109-absolute-mouse.patch",
+    "Patches/NP2kai/0110-cirrus-scanout.patch", "Patches/NP2kai/0111-perf-disabled-cirrus.patch",
+    "Patches/NP2kai/0117-ide-init.patch", "Patches/NP2kai/0118-perf-cirrus-packed.patch",
+    "Scripts/patch-upstream", "Scripts/test-core-clocks", "Scripts/test-core-sse",
+    "Scripts/benchmark-cirrus-scanout", "Tests/CoreBench/Scanout/main.c",
+    "Tests/CoreBench/Devices/cirrus.inc", "Tests/CoreBench/Devices/scanout.inc",
+    "Tests/CoreBench/pit-interval.S", "Tests/CoreBench/packed-shift.c", "Tests/CoreBench/sse-alias.c",
+    "Sources/NP2Core/port/np2a_cirrus.c",
+    "Sources/NP2Core/patched/i386c/ia32/instructions/mmx/mmx.c",
+    "Sources/NP2Core/patched/i386c/ia32/instructions/sse/sse.c",
+    "Sources/NP2Core/patched/i386c/ia32/instructions/sse2/sse2.c",
+    "Sources/NP2Core/patched/i386c/ia32/instructions/system_inst.c",
+    "Sources/NP2Kit/Input/KeyScript.swift", "Tests/NP2KitTests/ScriptTests.swift",
+    "Sources/np2a-headless/main.swift",
+}
+
+
+def run(cwd, *args, data=None, **variables):
+    env = dict(os.environ, **variables)
+    result = subprocess.run(args, cwd=cwd, env=env, input=data,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode:
+        output = result.stdout.decode(errors="replace")
+        issues = [line for line in output.splitlines() if "✘" in line or "error:" in line]
+        raise SystemExit(f"{args} exited {result.returncode}\n" + "\n".join(issues[:30]) + "\n" + output[-5000:])
+    return result.stdout
+
+
+def unpack(work, patch, *, revision=BASE):
+    tree = work / "source"
+    tree.mkdir()
+    run(tree, "/usr/bin/tar", "-xf", "-", data=run(ROOT, "git", "archive", revision))
+    run(tree, "git", "init", "-q")
+    if patch is not None:
+        run(tree, "git", "apply", "--whitespace=nowarn", "-", data=patch)
+    vendor = tree / "Vendor"
+    vendor.mkdir(exist_ok=True)
+    for name in ("NP2kai", "NeiroKit", "ymfm-fix"):
+        entry = vendor / name
+        if entry.is_dir():
+            entry.rmdir()  # Empty archive gitlink.
+        if name == "NeiroKit":
+            # Xcode can load a symlinked package under two identities.
+            shutil.copytree(ROOT / "Vendor" / name, entry,
+                            ignore=shutil.ignore_patterns(".git", ".build", ".swiftpm", ".DS_Store"))
+        else:
+            entry.symlink_to(ROOT / "Vendor" / name)
+    return tree
+
+
+def test_build(tree, label):
+    def verify(*args, **env):
+        print(f"  {label} {' '.join(args)}", flush=True)
+        out = run(tree, *args, **env).decode(errors="replace").splitlines()
+        if out:
+            print("   ", out[-1][:200], flush=True)
+
+    if label == "modules" or label in X["PARTS"]:
+        # Test the minimal archive as well as the combination. Building
+        # everything together can conceal a missing header or fixture.
+        options = {"ordering": ["20000"], "translate": ["--sanitize", "25000"], "nd2": ["--sanitize"],
+                   "clip": ["--sanitize"],
+                   "regions": ["--sanitize", "32768"], "simd": ["256"],
+                   "floating": ["--qemu", "256"] if shutil.which("qemu-system-i386") else ["256"]}
+        names = X["PARTS"] if label == "modules" else [label]
+        for name in names:
+            for script in X["PARTS"][name][1].split():
+                verify("Scripts/test-rs-" + script, *options.get(script, []))
+        return
+    verify("Scripts/patch-upstream", "--check")
+    verify("Scripts/port-contract", "--check", "ia32")
+    verify("Scripts/test-core-x87")
+    if label in ("core", "settings"):
+        # The offline replay check and HLT control disk both depend on
+        # shared code outside the CPU folder. Neither needs Windows media.
+        verify("python3", "Tests/RS/Win32/replay.py")
+        verify("python3", "Tests/RS/gpu-timing.py")
+        verify("Scripts/test-rs-nd2-core")
+        verify("Scripts/test-rs-lab", "--x87", "--build-only", "--write-disk", str(tree.parent / "lab.hdm"))
+        standalone = run(tree, "Scripts/export-core-patch")
+        included = [s for s in standalone.splitlines() if s.startswith(b"Included: ")]
+        require(included and all(b"-rs-" not in s for s in included), "RS hook in upstream export")
+    verify("Scripts/gen-core-api", "--check")
+    verify("Scripts/check-settings-map")
+    verify("Scripts/port-contract", "--check", "i286")
+    verify("Scripts/check-menu-map")
+    verify("Scripts/test-core-devices")
+    for mode in ("0", "1"):
+        print(f"  {label} NP2A_RS={mode}", flush=True)
+        env = dict(NP2A_RS=mode, NP2A_FMGEN="0")
+        args = ["--scratch-path", ".build/test" + mode, "-c", "release"]
+        verify("swift", "test", *args, **env)
+        if label == "settings":
+            # Build, never launch an app with the stable bundle ID.
+            # Keep a fresh derived directory for each manifest.
+            verify("Scripts/build-mac", **env)
+            derived = tree / ".build/NP2A-mac"
+            products = derived / "Build/Products/Release"
+            verify("Scripts/check-licenses", str(products), **env)
+        else:
+            path = run(tree, "swift", "build", *args, "--show-bin-path", **env)
+            products = Path(path.decode().strip().splitlines()[-1])
+        verify("Scripts/check-core-isolation", str(products))
+        for core in ("NP2Core", "NP2Core98"):
+            symbols = run(tree, "nm", "-U", "-j", products / (core + ".o")).splitlines()
+            expected = mode == "1" and core == "NP2Core"
+            require((b"_rs_start" in symbols) == expected, f"{label}/{mode}: wrong CPU in {core}")
+        if label == "settings" and mode == "0":
+            derived.rename(derived.with_name("stable-build"))
+
+
+def files_in(patch):
+    """Compare complete per-path diffs, including permissions and full object IDs."""
+    changes = {}
+    for chunk in patch.split(b"\ndiff --git ")[1:]:
+        key = chunk.split(b"\n", 1)[0].split(b" b/")[-1].decode()
+        require(key not in changes, "Duplicate file: " + key)
+        changes[key] = chunk.rstrip(b"\n")
+    require(changes, "Empty patch")
+    return changes
+
+
+def check_patched_sources(files):
+    """Build 17 owns PCI. Only RS brings the wheel and interrupt controller hooks."""
+    manifest = set(files["Package.swift"].splitlines())
+    for path in ("bios/bios1a.c", "io/iocore.h", "io/pcidev.h", "io/pcidev.c", "io/pegc.c", "io/printif.c"):
+        require(not any(f'{op}    "{path}",'.encode() in manifest for op in "+-") and
+                "Sources/NP2Core/patched/" + path not in files, f"Rewrote shared PCI source {path}")
+    for path in ("io/mouseif.c", "io/pic.c"):
+        require(f'+    "{path}",'.encode() in manifest and
+                "Sources/NP2Core/patched/" + path in files, f"Missing RS source {path}")
+
+
+def check_guide(text):
+    """Keep the module table and pinned base in sync with the exporter."""
+    sections = text.split("| `--component` |")
+    require(len(sections) == 2, "Missing component table in Docs/RS/port.md")
+    rows = re.findall(r"^\| `([^`]+)` \|", sections[1].split("\n\n", 1)[0], re.M)
+    require(sorted(rows) == sorted(X["PARTS"]), "Review the module table in Docs/RS/port.md")
+    require(BASE in text and X["VERSION"] in text, "Wrong base in Docs/RS/port.md")
+    for label in X["TARGETS"].keys() - X["PARTS"].keys():
+        require(f"`{label}.patch`" in text, f"Missing {label}.patch in Docs/RS/port.md")
+
+
+def check_combinations(units):
+    # Compare the complete per-file diffs, including object IDs. Shared
+    # module dependencies must be identical whichever way they are reached.
+    checked = total = 0
+    for count in range(2, len(units) + 1):
+        for names in combinations(units, count):
+            expected = {}
+            for name in names:
+                for path, data in units[name].items():
+                    require(expected.setdefault(path, data) == data, "Overlapping edits to " + path)
+            with tempfile.TemporaryDirectory(prefix="np2a-rs-mixed-") as tmp:
+                patch = X["export"](set(names), Path(tmp).resolve())
+            require(files_in(patch) == expected, "Unexpected contents in " + " ".join(names))
+            total += len(expected)
+            checked += 1
+        print(f"Replayed all {count}-module selections", flush=True)
+    print(f"{len(units)} single modules, {checked} combinations, {total} combined file diffs checked")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--combinations", action="store_true",
+                        help="replay every nonempty subset of the standalone modules")
+    parser.add_argument("--build", action="append", choices=(*(k for k in X["TARGETS"] if k != "full"), "all"),
+                        help="also run tests or compile selected exports in fresh archives")
+    args = parser.parse_args()
+    check_guide((ROOT / "Docs/RS/port.md").read_text(encoding="utf-8"))
+    units = {}
+    released = set(run(ROOT, "git", "ls-tree", "-r", "--name-only", BASE).decode().splitlines())
+    require(SHARED <= released, "Review shared files missing from the release")
+    stable_test = run(ROOT, "git", "show", BASE + ":App/macOS/SelfTest.swift")
+    for line in (b"NSApp.appearance = originalAppearance", b'case "--mouse":', b'case "--shot-at":',
+                 b"if options.shotEvery > 0 || !options.shotFrames.isEmpty"):
+        require(line in stable_test, f"Missing shared self-test behaviour {line!r}")
+    # A successful export must keep every released patch, including when
+    # a file was renamed or a patch was accidentally marked RS-specific.
+    fixed = SHARED | {p for p in released if p.startswith("Patches/NP2kai/") and p.endswith(".patch")}
+    for label, parts in X["TARGETS"].items():
+        with tempfile.TemporaryDirectory(prefix="np2a-rs-transfer-") as tmp:
+            work = Path(tmp).resolve()
+            patch = X["export"](parts, work)
+            files = files_in(patch)
+            paths = set(files)
+            if label in ("core", "settings", "full"):
+                check_patched_sources(files)
+            if label in X["PARTS"]:
+                units[label] = files
+            require(not fixed & paths, label + " rewrote shared files: " + str(sorted(fixed & paths)))
+            if label in X["PARTS"] or label == "modules":
+                require(all(p.startswith(("Sources/NP2Core/rs/", "Tests/RS/", "Scripts/test-rs-"))
+                            for p in paths), label + " is not isolated")
+            # Include files used by standalone SIMD tests can be missed
+            # when only building a full checkout. Check the actual patch.
+            for fixture in ("Tests/RS/packed.c", "Tests/RS/floating.c"):
+                if fixture in files:
+                    for inc in re.findall(rb'^\+#include "([^"\n]+\.inc)"', files[fixture], re.M):
+                        required = str(Path(fixture).with_name(inc.decode()))
+                        require(required in files, f"{label} missing {required} used by {fixture}")
+            launch = {"App/macOS/RSCommandLine.swift", "Scripts/test-rs-app-cli",
+                      "Sources/NP2Kit/Library/RSWindows2000Launch.swift",
+                      "Tests/NP2KitTests/RSWindows2000LaunchTests.swift"}
+            if label in ("core", "settings", "full"):
+                require({"Scripts/report-rs-gpu", "Tests/RS/gpu-timing.py"} <= paths,
+                        label + " missing GPU timing dependencies")
+            if label in ("settings", "full"):
+                replay = files["App/macOS/SelfTest.swift"]
+                for flag in (b"--cpu-multiplier", b"--memory-mb", b"RSWindows2000Launch.Resources"):
+                    require((flag in replay) == (label == "full"),
+                            f"{label} has unexpected replay option coverage for {flag!r}")
+                removed = {line[1:].strip() for line in replay.splitlines() if line.startswith(b"-")}
+                require(b"NSApp.appearance = originalAppearance" not in removed and
+                        b"if options.shotEvery > 0 || !options.shotFrames.isEmpty {" not in removed,
+                        label + " dropped shared self-test behaviour")
+            if label == "full":
+                require({"Scripts/test-rs-at-glide", "Tests/RS/Voodoo2/AT/media.py",
+                         "Tests/RS/Voodoo2/AT/main.c", "Tests/RS/Voodoo2/AT/io.inc", "Tests/RS/Voodoo2/AT/preview.inc",
+                         "Tests/RS/Voodoo2/AT/vbe.S", "Tests/RS/Voodoo2/AT/profile.inc", "Docs/RS/glide-at.md",
+                         "Guest/Windows2000/Voodoo2/d3d8/demo.c", "Guest/Windows2000/Voodoo2/d3d8/setup-ja.txt",
+                         "Guest/Windows2000/Voodoo2/d3d8/setup-tl-ja.txt", "Guest/Windows2000/Voodoo2/d3d8/info.h",
+                         "Guest/Windows2000/Voodoo2/d3d8/update.h", "Guest/Windows2000/Voodoo2/d3d8/effects.h",
+                         "Guest/Windows2000/Voodoo2/d3d8/compressed.h", "Sources/NP2Core/rs/voodoo2/block8.h",
+                         "Docs/RS/windows2000-dx8.md", "Docs/RS/direct3d8-performance.md",
+                         "Tests/RS/xmm-moves.inc", "Tests/RS/xmm-words.inc", "Scripts/test-rs-app-win2000",
+                         "Tests/RS/RS2D/XPDM/vertex8.inc", "Tests/RS/RS2D/XPDM/metal8.c",
+                         "Sources/NP2Core/rs/voodoo2/lighting8.h", "Sources/NP2Core/rs/voodoo2/shader8.h",
+                         "Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
+                         "Scripts/benchmark-rs-xpdm", "Tests/RS/RS2D/XPDM/bindings.c",
+                         "Tests/RS/RS2D/XPDM/test-copy.py", "Sources/NP2Core/rs/voodoo2/transfer.h",
+                         "Tests/RS/RS2D/XPDM/test-playback.py", "Tests/RS/RS2D/XPDM/desktop16.c",
+                         "Tests/RS/RS2D/XPDM/retire.inc", "Tests/RS/RS2D/XPDM/version.rc",
+                         "Tests/RS/RS2D/XPDM/ddraw.inc",
+                         "Tests/RS/RS2D/XPDM/d3d.inc", "Tests/RS/RS2D/XPDM/observe.inc",
+                         "Guest/Windows2000/Voodoo2/d3d7/demo.c", "Guest/Windows2000/Voodoo2/d3d7/tiles.h",
+                         "Guest/Windows2000/Voodoo2/d3d7/setup.c", "Guest/Windows2000/Voodoo2/d3d7/setup-ja.txt",
+                         "Scripts/test-rs-2d", "Tests/RS/RS2D/display.c", "Tests/RS/RS2D/video.c",
+                         "Scripts/test-rs-voodoo2", "Sources/NP2Core/rs/voodoo2/texture.h",
+                         "Sources/NP2Core/rs/voodoo2/texmap.h", "Sources/NP2Core/rs/voodoo2/posted.h",
+                         "Tests/RS/Voodoo2/upload-test.inc", "Tests/RS/Voodoo2/upload-live.inc",
+                         "Tests/RS/Voodoo2/directx.h", "Guest/Windows2000/Voodoo2/rs3d.c",
+                         "Guest/Windows2000/Voodoo2/dxdemo.c", "Scripts/build-rs-voodoo2"} <= paths,
+                        "Full export lost display experiments")
+                require(launch <= paths and b"windowsLaunch" in patch and b"RSBootDiskLock" in patch
+                        and b"--audio-buffer-ms" in patch and b"--rsmouse" in patch,
+                        "Full export lost CLI startup or disk locking")
+            else:
+                require(not launch & paths and b"windowsLaunch" not in patch and b"RSBootDiskLock" not in patch
+                        and b"--audio-buffer-ms" not in patch and b"--rsmouse" not in patch
+                        and b"RSWindows2000Launch" not in patch,
+                        label + " includes parts of the RS-only command line")
+            if label != "full":
+                require(not any(p.startswith(("App/Version", "NP2A.xcodeproj/", "Vendor/", "Patches/NP21W/")) or
+                                p in (".gitmodules", "Scripts/release-mac", "App/Updates.plist", "Scripts/build-mac") or
+                                p.endswith(("Info.plist", ".entitlements")) and p.startswith("App/")
+                                for p in paths), label + " changed app identity, release, signing or upstream proposals")
+                if label != "settings":
+                    require(not any(p.startswith("App/") for p in paths), label + " changed UI")
+            if label == "full":
+                require("Scripts/build-rs-pgo" in paths, "Missing private build workflow")
+            if label in ("core", "settings", "full"):
+                require(b"NP2A_RS_FLIPS" in patch and
+                        b"pageFlipsAreIndependentOfGDCRefreshes" in files["Tests/NP2KitTests/FramePublisherTests.swift"],
+                        label + " lost page flips with the shared frame publisher")
+                require({"Tests/RS/sse-alias.inc", "Tests/RS/sse-shifts.inc"} <= paths and
+                        b'sse-shifts.inc' in files["Tests/RS/modern.S"] and
+                        b'"SHIFTS"' in files["Scripts/test-rs-cpu"] and
+                        b'sse-alias.inc' in files["Tests/RS/media.inc"],
+                        label + " lost RS instruction comparisons against the shared CPU fixes")
+            if label in ("core", "settings"):
+                require({"Patches/NP2kai/0122-rs-seamless-wheel.patch", "Guest/Windows2000/Mouse/packet.h",
+                         "Patches/NP2kai/0124-rs-wheel-latency.patch", "Sources/NP2Core/patched/io/mouseif.c",
+                         "Tests/RS/Mouse/scroll.h", "Tests/RS/ND2/wheel.inc",
+                         "Scripts/build-rs-mouse", "Scripts/test-rs-mouse", "Tests/RS/Mouse/packet.c"} <= paths,
+                        label + " lost the guest filter or mouse tests")
+                require({"Scripts/prepare-rs-win2000-display", "Tests/RS/ND2/setup.c",
+                         "Patches/NP2kai/0125-rs-nd2-movsd.patch", "Tests/RS/ND2/span.inc",
+                         "Tests/RS/ND2/test-setup.py", "Tests/RS/Win32/dialog.h",
+                         "Tests/RS/Mouse/trial.h", "Tests/RS/Work/win32-text.c",
+                         "Tests/RS/Work/win32-fx.c", "Tests/RS/Work/win32-scale.c",
+                         "Tests/RS/Work/win32-copy.c"} <= paths,
+                        label + " lost NPDISP setup or live Windows checks")
+                require({"Patches/NP2kai/0126-rs-voodoo2.patch", "Sources/NP2Core/rs/voodoo2.c",
+                         "Patches/NP2kai/0128-rs-voodoo2-movsd.patch", "Sources/NP2Core/rs/voodoo2/upload.h",
+                         "Sources/NP2Core/rs/nd2_rect.h", "Sources/NP2Core/rs/voodoo2/transfer.h",
+                         "Sources/NP2Core/rs/voodoo2/fifo.h", "Sources/NP2Core/rs/voodoo2/metal.m"} <= paths,
+                        label + " lost the Voodoo2 decoder or accelerator")
+                thread = files["Sources/NP2Kit/Session/EmulationThread.swift"]
+                require(thread.count(b"try? core.withPresentationFramebuffer") == 2 and
+                        b"publisher.publish(fb," in thread and b"context.publisher.offer(fb," in thread,
+                        label + " lost native presentation")
+                require(not {"Scripts/test-rs-voodoo2", "Scripts/test-rs-2d",
+                             "Scripts/test-rs-xpdm", "Scripts/test-rs-at-glide",
+                             "Scripts/benchmark-rs-xpdm", "Tests/RS/RS2D/XPDM/bindings.c",
+                             "Scripts/build-rs-voodoo2"} & paths and
+                        not any(p.startswith(("Tests/RS/Voodoo2/", "Tests/RS/RS2D/",
+                                              "Guest/Windows2000/Voodoo2/")) for p in paths),
+                        label + " included standalone graphics labs")
+                require({"Scripts/report-rs", "Scripts/lib/rs-report.html", "Scripts/check-licenses"} <= paths,
+                        label + " lost the measurement or licence checks")
+                require("Sources/NP2Core/rs/isolation.S" in paths,
+                        label + " lost the native input for the RS relocatable link")
+                require(not ({"Scripts/check-rs-win2000-samples", "Scripts/report-rs-fpu", "Tests/RS/ND2/test-samples.py",
+                              "Scripts/lib/rs-fpu-report.html", "Scripts/lib/rs-win2000-report.html"} & paths),
+                        label + " includes report tools without their research data")
+                require({"Patches/NP2kai/0112-rs-npdisp2k.patch", "Patches/NP2kai/0113-rs-storage.patch",
+                         "Patches/NP2kai/0114-rs-npclip.patch", "Patches/NP2kai/0115-rs-npjoy.patch",
+                         "Patches/NP2kai/0116-rs-hostdrive.patch", "Patches/NP2kai/0119-rs-xe10-copy.patch",
+                         "Patches/NP2kai/0120-rs-xe10-dtlb.patch",
+                         "Sources/NP2Core/rs/pixel_loop.h", "Tests/RS/ND2/pixels.inc", "Tests/RS/ND2/xe10.inc",
+                         "Tests/RS/ND2/pair.inc", "Tests/RS/ND2/x87.inc", "Tests/RS/ND2/mov.inc",
+                         "Scripts/test-rs-nd2-core",
+                         "Tests/RS/Work/win32-draw.h"} <= paths, label + " lost Windows device hooks or tests")
+                require("Scripts/test-rs-helpers" in paths and
+                        not ({"Scripts/test-rs-app", "Scripts/test-rs-app-display", "Scripts/test-rs-app-win2000",
+                              "Tests/RS/Display/pixels.c"} & paths),
+                        label + " must keep helper counts and exclude RS bundle-specific playback")
+                require(("App/macOS/QuickStartView.swift" in paths) == (label == "settings"),
+                        label + " should move the help page together with machine settings")
+                require(("App/macOS/Settings/DisplayPane.swift" in paths) == (label == "settings"),
+                        label + " should move the NPDISP picker together with machine settings")
+                require(b'+let withRS = Context.environment["NP2A_RS"] == "1"' in patch and
+                        b'path: "NP2A-RS"' not in patch, label + " changed defaults")
+                require(all("-rs-" in p for p in paths if p.endswith(".patch")),
+                        label + " rewrote a released NP2kai patch")
+            print(f"{label:12} {len(paths):3} paths, {len(patch):7} bytes, replay OK", flush=True)
+            if label == "full":
+                continue  # The exporter checks the complete Git tree including binaries.
+            group = "modules" if label in X["PARTS"] else label
+            if args.build and ("all" in args.build or group in args.build or label in args.build):
+                test_build(unpack(work, patch), label)
+    if args.combinations:
+        check_combinations(units)
+
+
+if __name__ == "__main__":
+    main()

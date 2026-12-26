@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Run fixed independent jobs simultaneously on an RS PC-9821 and check every processor against C.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import runpy
+from statistics import median
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+W = runpy.run_path(str(ROOT / "Scripts/benchmark-rs"))
+B = W["BENCH"]
+
+
+def run(exe, temp, disk, n, groups, multiplier, scheduler, expected, backend):
+    env = dict(os.environ, NP2A_TEST_CPU="RS-CPU (IA-32)", NP2A_TEST_CPUS=str(n),
+               NP2A_RS_ENGINE=backend, NP2A_RS_STATS="1", NP2A_RS_SMP=scheduler)
+    # Start adaptive boosting at the same point in the workload.
+    env.pop("NP2A_TEST_BOOST", None)
+    if backend == "turbo":
+        env.update(NP2A_RS_ENGINE="auto", NP2A_TEST_BOOST="1")
+    with tempfile.TemporaryDirectory(dir=temp) as work:
+        (Path(work) / "np2a.ini").write_text("[NP2A]\n")
+        p = subprocess.run([exe, "pc9821", work, disk, "scale", "0", str(groups), str(multiplier), "44100"],
+                           capture_output=True, text=True, env=env, timeout=300)
+    if p.returncode:
+        raise SystemExit(f"{disk.name} {n} CPUs {scheduler}: failed ({p.returncode})\n{p.stderr[-2048:]}")
+    frames, ns, *words = p.stdout.split()
+    if words != expected or int(ns) <= 0:
+        raise SystemExit(f"{disk.name} {n} CPUs {scheduler}: mismatch\nexpected {expected}\nobserved {words}")
+    stats = {k: int(v) for k, v in re.findall(r"([a-z_]+)=(\d+)", p.stderr)}
+    if (stats.get("jit") != (backend != "portable") or stats.get("vm") != (backend in ("tso", "hvf")) or
+            stats.get("tso") != (backend == "tso") or stats.get("vm_errors") or
+            (n > 1 and (stats.get("starts") != n-1 or stats.get("online") != (1 << n)-1))):
+        raise SystemExit("Wrong backend or AP startup\n" + p.stderr)
+    return int(frames), int(ns) / 1e6, stats
+
+
+def suite(temp, exe, args):
+    ref = W["compile_reference"](temp)
+    if args.mode in ("hvf", "tso"):
+        exe = W["admit_vm"](temp, exe)
+    distribution = "8 fixed jobs" if args.fixed else "one job per CPU"
+    print(f"{args.mode}  {distribution}, {args.groups} × 65536 iterations per job, multiplier {args.multiplier}")
+    print("case      CPUs scheduler    frames   median_ms   Miter/s  vs_serial   vs_1cpu      slices")
+    for case in args.case or W["CASES"]:
+        iterations = args.groups * 65536
+        one = None
+        for n in sorted(set([1] + (args.cpus or [2, 4, 8]))):
+            disk = temp / f"{case}.hdm"
+            jobs = 8 if args.fixed else n
+            flags = ["-DMP_WORK", f"-DCPUS={n}", f"-DGROUPS={args.groups}"]
+            if case == "fp-stream":
+                flags.extend(["-DFLOATING", "-DMP_STREAM"])
+            else:
+                flags.extend(W["defines"](case if case in W["CASES"] else "mp_" + case))
+            if case == "tree":
+                flags.extend(["-DMP_GRAPH", "-DMP_PAGED_WORK", "-DMP_NOIRQ"])
+            if args.fixed:
+                flags.append("-DMP_FIXED")
+            disk.write_bytes(B["assemble"](ROOT / "Tests/RS/smp.S", flags))
+            expected = []
+            # The C reference computes groups + one warm-up. Fixed jobs
+            # restart from their seeds after timing begins.
+            groups = args.groups - int(args.fixed)
+            for job in range(jobs):
+                expected += subprocess.check_output([ref, case, str(groups), str(job)], text=True).split()[2:]
+            schedules = ["serial"] if n == 1 else list(dict.fromkeys(["serial"] + (args.scheduler or ["auto"])))
+            samples = {k: [] for k in schedules}
+            diagnostics = {}
+            frames = None
+            for i in range(args.repeat):
+                for key in schedules[::1 if not i % 2 else -1]:
+                    f, ms, stats = run(exe, temp, disk, n, args.groups * jobs // n,
+                                       args.multiplier, key, expected, args.mode)
+                    if frames is not None and f != frames:
+                        raise SystemExit(f"{case} {n} CPUs {key}: frame count differs {frames} vs {f}")
+                    frames = f
+                    samples[key].append(ms)
+                    diagnostics[key] = stats
+            for key in schedules:
+                ms = median(samples[key])
+                stats = diagnostics[key]
+                if n == 1:
+                    one = ms
+                print(f"{case:9} {n:4} {key:11} {frames:7} {ms:11.3f} {jobs*iterations/1000/ms:9.2f} "
+                      f"{median(samples['serial'])/ms:9.3f}x {(1 if args.fixed else n)*one/ms:8.3f}x {stats.get('slices',0):11}", flush=True)
+                if args.show_samples:
+                    print("  ms:", " ".join(f"{t:.3f}" for t in samples[key]))
+                    print("  RS:", " ".join(k + "=" + str(stats.get(k, 0)) for k in
+                                           ("runs", "iterations", "scalar", "assist", "batches", "parallel", "jobs", "stream_jobs",
+                                            "region_blocks", "graph_jobs", "graph_parallel", "peak")))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--binary", type=Path)
+    p.add_argument("--mode", choices=("auto", "portable", "tso", "hvf"), default="auto")
+    p.add_argument("--scheduler", action="append", choices=("serial", "batch", "parallel", "pool", "auto"))
+    p.add_argument("--case", action="append", choices=(*W["CASES"], "table", "sparse", "stream", "fp-stream", "graph", "tree"),
+                   help="repeat for multiple kernels. graph, tree, table, sparse, stream and fp-stream are SMP tests")
+    p.add_argument("--cpus", type=int, action="append", choices=(1, 2, 4, 8))
+    p.add_argument("--multiplier", type=int, choices=B["CLOCK_CHOICES"], metavar="1..1747", default=8)
+    p.add_argument("--groups", type=int, default=64)
+    p.add_argument("--repeat", type=int, default=3)
+    p.add_argument("--show-samples", action="store_true")
+    p.add_argument("--fixed", action="store_true", help="divide the same eight seeded jobs between CPUs")
+    args = p.parse_args()
+    if not 8 <= args.groups <= 4096 or not 1 <= args.repeat <= 100:
+        p.error("expected 8..4096 groups and 1..100 repetitions")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-scale-") as d:
+        temp = Path(d)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True)
+            exe = B["build"](temp / "after", False, False, rs=True)
+        suite(temp, exe, args)
+
+
+if __name__ == "__main__":
+    main()

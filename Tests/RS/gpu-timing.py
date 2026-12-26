@@ -1,0 +1,277 @@
+"""Host timestamps only, including every stall between two presented frames."""
+# Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+from pathlib import Path
+import runpy
+
+report = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Scripts/report-rs-gpu"))
+
+
+def record(i, time):
+    return (f"RS-GPU frame={i} ns={time} width=1024 height=768 bpp=32 flip={i%2} "
+            f"ends={i*2} draws={i*90} refused=0 metal={i*30} direct=0 replays=0 "
+            f"submit_ns={i*7000000} copy_ns={i*1000000}")
+
+
+def parse(lines):
+    return report["summary"](list(report["load_trace"](lines)))
+
+
+events = ["ordinary log", record(1, 1), record(2, 16_666_667), record(3, 33_333_334)]
+s = parse(events[:3])
+assert not s["late_60"] and s["intervals"] == 1 and s["ends"] == 2
+s = parse(events)
+assert s["late_60"] == 1 and s["worst_at"] == 3 and s["flips"] == 1
+assert s["submit_ms_per_frame"] == 7 and s["copy_ms_per_frame"] == 1
+s = parse(events + [record(4, 1_033_333_334)])
+assert s["worst_fps"] == 1 and s["late_60"] == 2 and s["p99_ms"] == 1000
+assert s["longest_late_run"] == 2 and s["worst_delta"]["draws"] == 90
+assert s["worst_delta"]["copy_ns"] == 1_000_000 and s["p50_ms"] == 16.666667
+assert abs(s["over_budget_ms"] - (1_016_666_667 - 2e9/60) / 1e6) < 1e-9
+# A short fast interval separates two late streaks. Equal worst
+# intervals must identify the first occurrence and its own counters.
+times = [0, 20, 40, 41, 61, 63, 65, 67, 69]
+s = parse([record(i+1, t*1_000_000) + f" runs={i*i}" for i, t in enumerate(times)])
+assert s["average_fps"] > 60 and s["late_60"] == 3 and s["longest_late_run"] == 2
+assert s["worst_at"] == 2 and s["worst_delta"]["runs"] == 1 and s["over_budget_ms"] == 10
+assert s["p50_ms"] == 2 and s["p95_ms"] == 20
+start = events[1] + " commands=2 measured=1 encoding_ns=200000 waiting_ns=2000000 gpu_ns=1400000"
+stop = events[2] + " commands=4 measured=3 encoding_ns=450000 waiting_ns=6000000 gpu_ns=4400000"
+s = parse([start, stop])
+assert s["commands"] == s["measured"] == 2
+assert s["encoding_ms_per_frame"] == .25 and s["waiting_ms_per_frame"] == 4
+assert s["gpu_ms_per_frame"] == 3 and s["worst_delta"]["gpu_ns"] == 3000000
+assert "gpu_ms_per_frame" not in parse([start, stop.replace("measured=3", "measured=2")])
+assert "gpu_ms_per_frame" not in parse([start, start.replace("frame=1 ns=1", "frame=2 ns=2")
+                                       .replace("ends=2 draws=90", "ends=3 draws=91")])
+assert "flush_ms_per_frame" not in parse(events)
+calls = [line + f" core_frames={j} outside_ns={ns}" for line, j, ns in
+         zip(events[1:], (1, 1, 3), (0, 0, 15_000_000))]
+s = parse(calls)
+assert s["core_frames"] == 2 and s["outside_ms_per_frame"] == 7.5
+assert s["late_60"] == s["late_across_core_frames"] == 1 and s["worst_at"] == 3
+assert s["worst_delta"]["outside_ns"] == 15_000_000 and s["worst_ms"] == 16.666667
+s = parse([calls[1], events[3] + " core_frames=1 outside_ns=0"])
+assert s["late_60"] == 1 and not s["late_across_core_frames"]
+assert "thread_ms_per_frame" not in s
+threaded = [line + f" thread_ns={ns}" for line, ns in zip(calls, (100, 2_000_100, 3_000_100))]
+s = parse(threaded)
+assert s["thread_ms_per_frame"] == 1.5 and s["worst_delta"]["thread_ns"] == 1_000_000
+assert s["late_60"] == 1 and s["worst_ms"] == 16.666667
+# Same-call flips and consecutive calls have no full period between them.
+# Give the pacer every possible adjustment. A synthetic guest-clock gap
+# never changes any host measurement or the reported number of late frames.
+def timed(i, core, elapsed, empty):
+    return (record(i, i * 8_000_000) + f" core_frames={core} outside_ns=0"
+            f" guest_ns={elapsed} between_guest_ns={empty}")
+
+
+paced = [timed(1, 5, 60_000_000, 30_000_000), timed(2, 5, 60_000_000, 30_000_000),
+         timed(3, 6, 84_000_000, 30_000_000), timed(4, 16, 244_000_000, 174_000_000)]
+s = parse(paced)
+assert s["worst_ms"] == 8 and s["average_fps"] == 125 and not s["late_60"]
+assert abs(s["guest_ms_per_frame"] - 184/3) < 1e-9
+assert s["normal_pacing_floor_ms"] == 36.799991 and s["normal_pacing_floor_at"] == 4
+assert s["normal_pacing_floor_late_60"] == 1
+assert s["worst_delta"]["between_guest_ns"] == 0
+assert "normal_pacing_floor_ms" not in parse(calls)
+xfer = [events[1] + " flush_ns=100000", events[2] + " flush_ns=850000"]
+s = parse(xfer)
+assert s["copy_ms_per_frame"] == 1 and s["flush_ms_per_frame"] == .75
+assert s["transfer_ms_per_frame"] == .25 and s["worst_delta"]["flush_ns"] == 750000
+for bad in ([paced[0], calls[1]], [calls[0], paced[1]],
+            [paced[0], timed(2, 5, 61_000_000, 30_000_000)],
+            [paced[0], timed(2, 6, 61_000_000, 31_000_000)],
+            [paced[0], timed(2, 8, 61_000_000, 32_000_000)],
+            [paced[0], timed(2, 8, 61_000_000, 29_000_000)],
+            [paced[0], timed(2, 8, 59_000_000, 31_000_000)],
+            [events[1] + " thread_ns=0", events[2] + " thread_ns=1"],
+            [threaded[0], calls[1]], [calls[0], threaded[1]],
+            [threaded[0], calls[1] + " thread_ns=99"],
+            [calls[0], events[2]], [events[1], calls[1]], [calls[0], events[2] + " outside_ns=2"],
+            [calls[0], calls[1].replace("core_frames=1", "core_frames=0")],
+            [calls[0], calls[1].replace("outside_ns=0", "outside_ns=16666667")],
+            [calls[0].replace("outside_ns=0", "outside_ns=1"), calls[1]],
+            [xfer[0], events[2]], [events[1], xfer[1]],
+            [xfer[0], events[2] + " flush_ns=0"],
+            [xfer[0], events[2] + " flush_ns=1100001"],
+            [events[1] + " flush_ns=1000001", xfer[1]],
+            [start, stop.replace("measured=3", "measured=4")],
+            [start, stop.replace("measured=3", "measured=1")],
+            [start, events[2]], [events[1], events[2] + " commands=2"],
+            [start, stop.replace("waiting_ns=6000000", "waiting_ns=1000000")],
+            [events[1] + " scalar=2", events[2] + " scalar=1"],
+            [events[1] + " decoded=5", events[2]], [], events[:2], [events[1].replace("width=1024 ", ""), events[2]],
+            [events[1], events[2].replace("draws=180", "draws=90")],
+            [events[1], events[2].replace("metal=60", "metal=29")],
+            [events[1].replace("flip=1", "flip=2"), events[2]], events + [events[2]], events + [record(4, 3)],
+            events + [record(5, 50_000_000)], events + [events[3] + " ns=4"]):
+    try:
+        parse(bad)
+    except ValueError:
+        continue
+    raise AssertionError("accepted invalid trace")
+
+
+def run_2001():
+    rows = []
+    ends = stamp = 0
+    for i in range(17):
+        for step, delta in enumerate([2 if i in (0, 16) else 5 if i == 15 else 6, 1, 2, 1, 1]):
+            ends += delta
+            # Include a slow frame in the middle and long stage loads.
+            stamp += 10**9 if step == 1 else 40_000_000 if (i, step) == (9, 3) else 10_000_000
+            n = len(rows) + 1
+            line = record(n, stamp).replace(f"ends={2*n} ", f"ends={ends} ")
+            rows.append(line + f" indexed={n*8} object_draws={n} points={n*4} batches={n}")
+    return rows
+
+
+fixture = run_2001()
+modes = {}
+data = list(report["load_trace"](report["observe_modes"](
+    fixture + ["RS-GPU mode_after=85 refused=0"], modes)))
+for tail in ("mode_after=86 refused=0", "mode_after=85 refused=-1", "mode_after=84 refused=0"):
+    try:
+        list(report["observe_modes"](fixture + ["RS-GPU " + tail], {}))
+    except ValueError:
+        continue
+    raise AssertionError("invalid display boundary")
+suite = report["suite_2001"]
+result = suite(data, modes)
+assert result["mode_change_after_last"] and result["intervals"] == 34
+assert result["full_suite"] and result["selected_2001"] == list(range(1, 18))
+select = report["selected_2001"]
+piece = suite(data[:15], {15: 0}, select("12,14,15"))
+assert not piece["full_suite"] and piece["selected_2001"] == [12, 14, 15]
+assert [s["name"] for s in piece["tests"]] == ["Environment Bump Mapping", "Vertex Shader", "Pixel Shader"]
+assert piece["mode_change_after_last"] and piece["intervals"] == 6
+assert suite(data[:5], {5: 0}, select("2"))["tests"][0]["name"] == "Car Chase High"
+points = data[:5] + [dict(r, ends=r["ends"] - 4) for r in data[5:10]]
+assert suite(points, {10: 0}, select("2,17"))["tests"][-1]["name"] == "Point Sprites"
+for bad in ("", "1,", "02", "a", "0", "18", "2,1", "1,1", ",".join(map(str, range(1, 18)))):
+    try:
+        select(bad)
+    except report["argparse"].ArgumentTypeError:
+        continue
+    raise AssertionError("accepted ambiguous selection")
+for bad, chosen in ((data[:15], None), (data, select("2")), (data[:15], select("12,14,17"))):
+    try:
+        suite(bad, {len(bad): 0}, chosen)
+    except ValueError:
+        continue
+    raise AssertionError("accepted unverified suite boundaries")
+assert result["late_60"] == 1 and result["worst_at"] == 49 and result["worst_ms"] == 40
+assert result["longest_late_run"] == 1 and result["replays"] == 0
+assert abs(result["over_budget_ms"] - 70/3) < 1e-9
+assert result["tests"][9]["worst_delta"]["indexed"] == 8
+assert result["tests"][0]["switch_ms"] is None
+for i, scene in enumerate(result["tests"]):
+    assert scene["loading_ms"] == 1010 and scene["opening_ms"] == 10
+    assert scene["loading_worst_ms"] == 1000 and scene["loading_worst_at"] == 5*i+2
+    if i:
+        assert scene["switch_ms"] == 10
+capture = sum((scene["switch_ms"] or 0) + scene["loading_ms"] + 1000*scene["elapsed_s"]
+              for scene in result["tests"])
+assert abs(result["capture_s"] * 1000 - capture) < 1e-8
+# The first animation frame can itself take the longest time to load.
+slow = [dict(row) for row in data]
+slow[1]["ns"] = slow[0]["ns"] + 1
+opening = suite(slow, modes)["tests"][0]
+assert opening["loading_worst_at"] == 3 and opening["loading_worst_ms"] == opening["opening_ms"]
+assert opening["late_60"] == 0 and opening["intervals"] == 2
+assert result["tests"][0]["first"] == 3 and result["tests"][-1]["last"] == 85
+assert result["tests"][0]["metal_triangles"] == 52 and result["tests"][0]["points"] == 8
+assert not suite(data, {})["mode_change_after_last"] and suite(data, {85: 1})["refused"]
+meets = report["meets_deadline"]
+assert not meets(result) and meets(parse(events[:3]))
+fast = [dict(row, ns=10_000_000 * row["frame"]) for row in data]
+assert meets(suite(fast, modes)) and not meets(suite(fast, {}))
+assert not meets(suite(fast, {85: 1}))
+# Even a recovered Metal failure in the loading screen must be reported.
+assert not meets(suite([dict(row, replays=1) for row in fast], modes))
+assert not meets(parse(events[:2] + [events[2].replace("replays=0", "replays=1")]))
+for bad, boundaries in ((data[:-5], {}), (data[:-2], {}), (data, {8: 0}),
+                        ([dict(d, ends=d["ends"] + (d["frame"] >= 25)) for d in data], {}),
+                        ([dict(d, bpp=16) for d in data], {})):
+    try:
+        suite(bad, boundaries)
+    except ValueError:
+        continue
+    raise AssertionError("ambiguous or partial 2001 run")
+for change in ("points=3", "points=59", "points=0", ""):
+    try:
+        parse([fixture[0], fixture[1].replace("points=8", change)])
+    except ValueError:
+        continue
+    raise AssertionError("invalid point counters")
+# These are stills. The many loading frames cannot count towards frame rate.
+quality = report["quality_2001"]
+stills = []
+ends = 0
+for i in range(16):
+    ends += 2 if i % 4 in (0, 3) else 1
+    stills.append(dict(data[i], ends=ends, flip=1))
+changes = {4: 0, 8: 0, 12: 0, 16: 0}
+images = quality(stills, changes)
+assert [x["frame"] for x in images["images"]] == list(changes)
+assert [x["draws"] for x in images["images"]] == [90] * 4
+assert images["check_pixels"] and "late_60" not in images and "average_fps" not in images
+assert quality(stills, {**changes, 12: 2})["refused"] == 2
+assert quality(stills[:-1] + [dict(stills[-1], replays=1)], changes)["replays"] == 1
+for rows, boundaries in [(stills[:-1], changes), (stills[1:], changes),
+                         (stills, {**changes, 13: 0}), (stills, {4: 0, 8: 0, 12: 0}),
+                         (stills, {4: 0, 9: 0, 12: 0, 16: 0}), (data, modes),
+                         ([dict(row, bpp=16) for row in stills], changes),
+                         (stills[:-1] + [dict(stills[-1], flip=0)], changes)]:
+    try:
+        quality(rows, boundaries)
+    except ValueError:
+        continue
+    raise AssertionError("ambiguous or incomplete image tests")
+
+
+def deliveries(lines):
+    journal = {}
+    frames = list(report["load_trace"](report["observe_delivery"](lines, journal)))
+    return report["delivery"](1, len(frames), journal)
+
+
+a, b, c = [record(i, i * 10_000_000).replace("flip=0", "flip=1") for i in range(1, 4)]
+q1, q2, q3 = [f"RS-Metal queue={i} ns={i*10_000_000+1} window=1" for i in range(1, 4)]
+d1, d2, d3 = [f"RS-Metal complete={i} ns={i*10_000_000+2}" for i in range(1, 4)]
+s1, s2, s3 = [f"RS-Metal presented={i} ns={i*10_000_000+3}" for i in range(1, 4)]
+# The callbacks may arrive on different threads, so match by source, not log order.
+panel = [a, q1, b, q2, d1, d2, s2, c, q3, d3, s1, s3]
+assert deliveries(panel)["all_shown_at_60"]
+assert deliveries(panel)["display_average_fps"] == 100
+assert deliveries(panel)["display_p95_ms"] == 10
+assert deliveries(panel)["queue_to_complete_p95_ms"] == 0.000001
+assert deliveries(panel)["display_pending"] == 0
+assert deliveries(panel[:-1])["display_pending"] == 1
+assert not deliveries(panel[:-1])["all_shown_at_60"]
+late = deliveries(panel[:-1] + ["RS-Metal presented=3 ns=36666670"])
+assert not late["all_shown_at_60"] and late["display_late_60"] == 1
+assert deliveries([a, b, c])["surface"] == "none"
+headless = deliveries([a, q1[:-1]+"0", b, d1, c, q3[:-1]+"0", d3])
+assert headless["surface"] == "detached" and headless["completed"] == 2
+assert headless["not_submitted"] == 1 and not headless["all_shown_at_60"]
+assert headless["display_intervals"] == 0 and headless["display_late_60"] is None
+assert headless["display_pending"] is None and headless["display_worst_at"] is None
+skipped = deliveries([a, q1, s1, b, q2, "RS-Metal complete=2 ns=0",
+                      "RS-Metal presented=2 ns=0", c, q3, d3, s3])
+assert skipped["shown"] == 2 and skipped["skipped"] == skipped["failed"] == skipped["pending"] == 1
+assert skipped["display_late_60"] == 1 and not skipped["all_shown_at_60"]
+assert (skipped["display_worst_from"], skipped["display_worst_at"]) == (1, 3)
+assert skipped["display_pending"] == 0 and skipped["display_worst_ms"] == 20
+for bad in ([a, q2], [a, q1, q1], [a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1],
+            [a, q1, b, q2[:-1]+"0"], [a, q1, b, q2, s2, "RS-Metal presented=1 ns=20000003"],
+            [a, q1, "RS-Metal complete=1 ns=1"], [a, q1+" path=private"], [record(2, 1), q2]):
+    try:
+        deliveries(bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(bad)
+
+
+print("RS-GPU timing: presentation intervals, Metal delivery, 17 tests, 4 stills, gap and counter checks passed")

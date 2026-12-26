@@ -1,0 +1,23 @@
+native   plain           1        0.8 ns/block    0.783 ns/increment
+native   plain        4096     1349.5 ns/block    0.329 ns/increment
+native   LDAR/STLR    4096     7330.2 ns/block    1.790 ns/increment
+native   DMB ISH      4096     4809.8 ns/block    1.174 ns/increment
+HVF+Arm  plain           1      759.7 ns/block  759.667 ns/increment
+HVF+Arm  plain        4096     1814.0 ns/block    0.443 ns/increment
+HVF+Arm  LDAR/STLR    4096     8073.3 ns/block    1.971 ns/increment
+HVF+Arm  DMB ISH      4096     5575.5 ns/block    1.361 ns/increment
+HVF+TSO  plain           1      767.9 ns/block  767.917 ns/increment
+HVF+TSO  plain        4096     1834.5 ns/block    0.448 ns/increment
+HVF+TSO  LDAR/STLR    4096     8103.4 ns/block    1.978 ns/increment
+HVF+TSO  DMB ISH      4096     5588.0 ns/block    1.364 ns/increment
+
+native   plain         117.30 ns/round trip  stale=19/7000000
+native   STLR/LDAR     116.09 ns/round trip  stale=0/7000000
+native   DMB ISH       165.54 ns/round trip  stale=0/7000000
+HVF+Arm  plain         113.41 ns/round trip  stale=4/7000000
+HVF+Arm  STLR/LDAR     124.79 ns/round trip  stale=0/7000000
+HVF+Arm  DMB ISH       183.65 ns/round trip  stale=0/7000000
+HVF+TSO  plain         117.69 ns/round trip  stale=0/7000000
+HVF+TSO  STLR/LDAR     118.46 ns/round trip  stale=0/7000000
+HVF+TSO  DMB ISH       163.42 ns/round trip  stale=0/7000000
+Zero stale observations alone do not prove ordering.

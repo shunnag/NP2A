@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Compare warmed real and protected-mode paths with both CPUs' step functions and optimized NP2A.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BENCH = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+
+
+def run(binary, tmp, count, mode, suite):
+    base = tmp / f"{suite}-{mode}"
+    base.mkdir()
+    env = dict(os.environ, NP2A_RS_ENGINE=mode, NP2A_RS_STATS="1")
+    env.pop("NP2A_TEST_CPU", None)
+    result = subprocess.run([binary, "pc9821", base, "-", suite, "0", str(count), "8", "44100"],
+                            capture_output=True, text=True, env=env, timeout=300)
+    if result.returncode:
+        raise SystemExit(f"{mode} exited {result.returncode}\n{result.stderr[-4096:]}")
+    rows = result.stdout.splitlines()
+    if len(rows) != count or not rows[-1].startswith(f"{suite} {count-1} "):
+        raise SystemExit(f"Missing samples in {mode}")
+    return rows, result.stderr
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--samples", type=int, default=25000)
+    parser.add_argument("--suite", action="append", choices=("hot", "x87", "simd", "strings", "rep-pages", "egc-fill", "exits", "irqflags", "far", "wrapped", "flat", "locked", "ports", "links"))
+    parser.add_argument("--asan", action="store_true")
+    parser.add_argument("--baseline", type=Path, help="prebuilt optimized NP2A core-bench")
+    parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench")
+    args = parser.parse_args()
+    if not (0 < args.samples <= 1000000):
+        parser.error("expected 1 to 1000000 samples")
+    if args.asan and (args.baseline or args.binary):
+        parser.error("--asan requires clean builds")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-hot-") as work:
+        tmp = Path(work)
+        if not (args.baseline and args.binary):
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], check=True)
+        baseline = args.baseline or BENCH["build"](tmp / "before", False, args.asan, rs=False)
+        binary = args.binary or BENCH["build"](tmp / "after", False, args.asan, rs=True)
+        for suite in args.suite or ("hot", "x87", "simd", "strings", "rep-pages", "egc-fill", "exits", "irqflags", "far", "wrapped", "flat", "locked", "ports", "links"):
+            expected, diagnostics = run(baseline.resolve(), tmp, args.samples, "reference", suite)
+            if "RS mode=" in diagnostics:
+                raise SystemExit("The reference unexpectedly contains RS")
+            if suite == "ports":
+                reference = re.search(r"^ports remaps=(\d+)$", diagnostics, re.M)
+                if not reference:
+                    raise SystemExit("Rebuild the reference to test code page changes during IN")
+            for mode in ("portable", "auto"):
+                actual, diagnostics = run(binary.resolve(), tmp, args.samples, mode, suite)
+                stats = dict(re.findall(r"([a-z_]+)=(\d+)", diagnostics))
+                if "runs" not in stats or int(stats["jit"]) != int(mode == "auto"):
+                    raise SystemExit("The requested execution mode was unavailable\n" + diagnostics)
+                if suite == "hot" and mode == "auto" and args.samples >= 100 and int(stats["runs"]) < args.samples // 2:
+                    raise SystemExit("Not enough native execution\n" + diagnostics)
+                if suite == "simd" and mode == "auto" and args.samples >= 100 and int(stats["simd"]) < args.samples // 4:
+                    raise SystemExit("Not enough native SIMD execution\n" + diagnostics)
+                if suite == "simd" and mode == "auto" and args.samples >= 512:
+                    if not all(int(stats.get(key, 0)) for key in ("checked_fp", "fp_retries")):
+                        raise SystemExit("Missing packed SSE completion or retry\n" + diagnostics)
+                if suite == "ports" and mode == "auto" and args.samples >= 256 and not int(stats.get("polls", 0)):
+                    raise SystemExit("No polling tails executed\n" + diagnostics)
+                if suite == "locked" and mode == "auto" and args.samples >= 100 and int(stats.get("locked", 0)) < args.samples:
+                    raise SystemExit("Not enough native locked execution\n" + diagnostics)
+                if suite == "wrapped" and mode == "auto" and args.samples >= 256 and int(stats.get("wrapped", 0)) < args.samples // 3:
+                    raise SystemExit("Not enough split instructions executed\n" + diagnostics)
+                if suite in ("flat", "links") and mode == "auto" and args.samples >= 100 and int(stats["links"]) < args.samples:
+                    raise SystemExit("Not enough chained execution\n" + diagnostics)
+                for a, b in zip(expected, actual):
+                    if a != b:
+                        raise SystemExit(f"{mode} mismatch\nNP2A {a}\nRS   {b}")
+                extra = ""
+                if suite == "ports":
+                    if stats.get("remaps") != reference[1]:
+                        raise SystemExit("Different count of code page changes during IN")
+                    extra = f", {reference[1]} page changes during IN"
+                print(f"{suite} {mode}: {len(actual)} CPU/RAM snapshots match, {stats['runs']} native runs{extra}")
+
+
+if __name__ == "__main__":
+    main()

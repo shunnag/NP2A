@@ -1,0 +1,50 @@
+; NP2A-RS Windows 2000 lab only
+; Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+[Version]
+Signature="$Windows NT$"
+Class=Display
+ClassGUID={4D36E968-E325-11CE-BFC1-08002BE10318}
+Provider=%maker%
+DriverVer=12/23/2026,0.1.0.0
+
+[Manufacturer]
+%maker%=Devices
+[Devices]
+%adapter%=Lab,Root\RS2DLAB
+
+[SourceDisksNames]
+1=%disk%,,,
+[SourceDisksFiles]
+rs2d.sys=1
+rs2d.dll=1
+[DestinationDirs]
+Kernel=12
+GDI=11
+
+[Lab]
+CopyFiles=Kernel,GDI
+[Kernel]
+rs2d.sys
+[GDI]
+rs2d.dll
+
+[Lab.Services]
+AddService=rs2d,0x00000002,Video
+[Video]
+DisplayName=%adapter%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\rs2d.sys
+LoadOrderGroup=Video
+
+[Lab.SoftwareSettings]
+AddReg=Software
+[Software]
+HKR,,InstalledDisplayDrivers,0x00010000,"rs2d"
+HKR,,VgaCompatible,0x00010001,0
+
+[Strings]
+maker="NP2A-RS"
+adapter="NP2A-RS 2D Display Lab"
+disk="NP2A-RS Display Trial"

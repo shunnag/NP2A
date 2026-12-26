@@ -1,0 +1,65 @@
+// The switch command spans two guest pages. Surface rows leave guard
+// bytes behind them. Check all destinations before moving either plane.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static unsigned target_request(ND2 *d, DWORD op, XpdmTarget t)
+{
+    Machine *m = d->context;
+    t.code = op;
+    memcpy((BYTE *)m->pages + ND2_PAGE - 11, &t, sizeof t);
+    nd2_write(d, ND2_CONTROL + 0x34, 4, 0x5000 - 11);
+    nd2_write(d, ND2_CONTROL + 0x38, 4, op);
+    return nd2_read(d, ND2_CONTROL + 0x3c, 4);
+}
+
+static void target_exchange(ND2 *d)
+{
+    for (unsigned b = 2; b <= 4; b += 2) {
+        d->state.active = b == 2 ? ND2_RGB565 : ND2_XRGB;
+        d->state.mode = 2;
+        d->scan_base = 0;
+        XpdmTarget t = {XPDM_VERSION, sizeof t, 0, b == 2 ? XPDM_565 : XPDM_XRGB,
+                        XPDM_HEAP, 60, XPDM_BYTES - 3 * 32, 32, 13, 3};
+        BYTE *data = (BYTE *)d->pixels;
+        BYTE *color = b == 2 ? (BYTE *)d->gpu : (BYTE *)((DWORD *)d->gpu + ND2_GPU_WORDS);
+        uint16_t *depth = d->gpu + ND2_GPU_WORDS;
+        memset(data + t.base, 0x65, 180);
+        memset(data + t.depth, 0xe2, 96);
+        memset(d->gpu, 0x11, ND2_GPU_BYTES);
+        d->texture_epoch = 33;
+        assert(target_request(d, XPDM_BIND, t) == ND2_OK && d->texture_epoch == 33);
+        for (unsigned y = 0; y < t.height; ++y) {
+            unsigned k = ND2_GPU_PITCH * y;
+            assert(!memcmp(color + k*b, data + t.base + y*t.pitch, t.width*b));
+            assert(color[(k+t.width)*b] == 0x11 && depth[k+12] == 0xe2e2 && depth[k+13] == 0x1111);
+            memset(color + k*b, 0x34 + y, t.width*b);
+            memset(depth + k, 0x76 + y, t.width*2);
+        }
+        XpdmTarget bad = t;
+        bad.depth += 4;
+        assert(target_request(d, XPDM_STORE, bad) == ND2_INVALID && data[t.base] == 0x65);
+        bad.depth = t.base + 4;
+        assert(target_request(d, XPDM_BIND, bad) == ND2_INVALID && color[0] == 0x34);
+        bad = t;
+        bad.base = 0;
+        assert(target_request(d, XPDM_STORE, bad) == ND2_INVALID);
+        bad = t;
+        bad.format = b == 2 ? XPDM_XRGB : XPDM_565;
+        assert(target_request(d, XPDM_BIND, bad) == ND2_INVALID);
+        d->scan_base = t.base;
+        assert(target_request(d, XPDM_STORE, t) == ND2_INVALID && d->texture_epoch == 33);
+        d->scan_base = 0;
+        assert(target_request(d, XPDM_STORE, t) == ND2_OK && d->written == XPDM_BYTES && !d->texture_epoch);
+        for (unsigned y = 0; y < t.height; ++y) {
+            unsigned k = ND2_GPU_PITCH * y;
+            assert(!memcmp(color + k*b, data + t.base + y*t.pitch, t.width*b));
+            assert(!memcmp(depth + k, data + t.depth + y*t.z_pitch, t.width*2));
+            assert(data[t.base+y*t.pitch+t.width*b] == 0x65 && data[t.depth+y*t.z_pitch+t.width*2] == 0xe2);
+        }
+        t.depth = 0;
+        assert(target_request(d, XPDM_BIND, t) == ND2_INVALID);
+        t.z_pitch = 0;
+        depth[0] = 0x1111;
+        assert(target_request(d, XPDM_BIND, t) == ND2_OK && depth[0] == 0x1111);
+    }
+    puts("RS-GPU: RGB565 and XRGB render-target save and restore, depth and guard rows OK");
+}

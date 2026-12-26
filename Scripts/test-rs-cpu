@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Boot the virtual CPU and a legacy preset from synthetic PC-98 disks.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+import re
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+TASKS = ("TASKMAP", "VMGATE", "TASK16", "VME", "ENTERPAGE", "ENTERWORD")
+SYSTEM = ("SYS386", "SYS486", "SYS486SX", "SYSMODERN")
+PRIVILEGE = ("PRIV386", "PRIV486")
+PORT_MASKS = {"IOALIAS": "00d1", "IO16": "ff00"}
+TESTS = (*SYSTEM, *PRIVILEGE, "LEGACY", "MODEL", "TRACE", "TRACE386", "HALT", "SEP", "SEPV86", "COUNT", "BMI1", "BMI2", "ADX", "VECTORS", "STATE", "GUARDS", "SSEFLOAT", "XMMMOVES", "XMMPAGES", "XMMWORDS", "RECIP", "SHIFTS", "MEDIA", "MEDIAPAGES", "ALIGNVECTOR", "HORIZONTAL", "TEXTCMP", "TEXTBASE", "TEXTFAULT", "FPLOOP", "FPSTRIDE", "FPTRAPS", "CVT", "FXSTATE", "FXPAGES", "X87PAGES", "X87ROUND", "LAZY", "PRECISION", "RESETTSC", "TIMESTAMPS", "MATH", "PSE", "ATOMIC", "LOCKS", "PGE", "MAPSELF", "CR3SELF", "KERNELCS", "KERNELPG", "BIOSBYTE", "REPPAGES", "I386", "NEW386", "ALIGN", "PORTS", *PORT_MASKS, *TASKS, "REALREGIONS", "V86REGIONS", "LIMITS", "COLDREGIONS", "NULLREGIONS", "STACKREGIONS", "READREGIONS", "FETCH", "REGIONS", "PGREGIONS", "FRAMES", "FAULTS")
+
+
+def run(exe, tmp, name, mode, reference=False):
+    disk = tmp / (name.lower() + ".hdm")
+    base = tmp / (name.lower() + "-" + mode)
+    base.mkdir()
+    setting = f"SYSIOMSK={PORT_MASKS[name]}\n" if name in PORT_MASKS else ""
+    (base / "np2a.ini").write_text("[NP2A]\n" + setting)
+    if not disk.exists() and name == "X87ROUND":
+        x87 = runpy.run_path(str(ROOT / "Tests/RS/x87-round.py"))
+        disk.write_bytes(x87["sector"](B["assemble"]))
+    elif not disk.exists():
+        source = "segmented.S" if name in ("REALREGIONS", "V86REGIONS") else "modern.S"
+        if name in SYSTEM:
+            source = "system.S"
+        if name in ("TRACE", "TRACE386"):
+            source = "trace-step.S"
+        if name in PORT_MASKS:
+            source = "io-alias.S"
+        if name == "RESETTSC":
+            source = "reset-tsc.S"
+        if name == "HALT":
+            source = "halt.S"
+        if name == "LIMITS":
+            source = "real-limits.S"
+        if name in ("I386", "NEW386"):
+            source = "386.S"
+        if name == "BIOSBYTE":
+            source = "bda.S"
+        disk.write_bytes(B["assemble"](ROOT / "Tests/RS" / source, ["-D" + name]))
+    env = dict(os.environ, NP2A_RS_ENGINE=mode,
+               NP2A_TEST_CPU="Intel 80386" if name in ("I386", "SYS386", "PRIV386", "TRACE386") else
+               "Intel i486DX" if name in ("SYS486", "PRIV486") else
+               "Intel i486SX" if name == "SYS486SX" else
+               "Intel Core i Gen 1" if name == "TEXTBASE" or (reference and name in (*TASKS, *PORT_MASKS, "RESETTSC", "REPPAGES", "X87PAGES", "HALT", "TRACE", "SYSMODERN", "KERNELCS", "KERNELPG", "XMMMOVES", "SHIFTS", "MEDIA", "MEDIAPAGES", "ALIGNVECTOR")) else
+               "Intel Pentium III" if name in ("LEGACY", "BIOSBYTE") else "RS-CPU (IA-32)")
+    path = {"COLDREGIONS": "flat", "NULLREGIONS": "flat", "STACKREGIONS": "flat", "READREGIONS": "flat", "FETCH": "flat", "REGIONS": "flat", "PGREGIONS": "paged", "REALREGIONS": "real", "LIMITS": "real", "V86REGIONS": "v86"}.get(name)
+    thresholds = {}
+    if mode == "auto" and not reference:
+        if path and env.get("NP2A_RS_REGIONS") != "0":
+            thresholds[path + "_nodes"] = 1000
+        if name == "MAPSELF":
+            thresholds["invalidated"] = 3000
+        elif name == "CR3SELF":
+            thresholds["control"] = 3000
+        elif name in ("KERNELCS", "KERNELPG"):
+            thresholds.update(kernel_far=12000, kernel_iret=4000)
+        elif name == "PRIV486":
+            thresholds.update(invalidated=64, control=64)
+    if thresholds:
+        env["NP2A_RS_STATS"] = "1"
+    result = subprocess.run([exe, "pc9821", base, disk, "time", "480", "3", "8", "44100"],
+                            env=env, cwd=base, timeout=60, check=True, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE if thresholds else None)
+    for key, minimum in thresholds.items():
+        count = re.search(rb"\b" + key.encode() + rb"=(\d+)", result.stderr)
+        if not count or int(count[1]) < minimum:
+            raise SystemExit(f"{name}: expected {key} >= {minimum}: " + result.stderr.decode())
+    progress = int(result.stdout.split()[-1])
+    print(f"{mode:9} {name:8} {progress:08x}", flush=True)
+    return progress == 0x52539821
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", type=Path, help="prebuilt RS core-bench for local iteration")
+    parser.add_argument("--case", action="append", choices=TESTS, help="run only these boot sectors (repeatable)")
+    parser.add_argument("--reference", action="store_true", help="select Core i Gen 1 for shared task tests")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-cpu-") as work:
+        tmp = Path(work)
+        if args.binary:
+            exe = args.binary.resolve()
+        else:
+            subprocess.run([ROOT / "Scripts/patch-upstream", "--check"], cwd=ROOT, check=True)
+            exe = B["build"](tmp / "after", False, False, rs=True)
+        results = [run(exe, tmp, k, m, args.reference) for m in ("auto", "portable") for k in (args.case or TESTS)]
+        if not all(results):
+            raise SystemExit("CPU instruction test failed, see the checkpoint above")
+
+
+if __name__ == "__main__":
+    main()

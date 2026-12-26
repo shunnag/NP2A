@@ -1,0 +1,231 @@
+/* Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include <NP2ACoreAPI.h>
+#include <stdio.h>
+#include <string.h>
+
+#define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); return 1; } } while (0)
+extern int nd2_board(void);
+extern int rs_pixel_check(void);
+extern int rs_wheel_check(void);
+extern int rs_mov_check(void);
+extern int rs_x87_loop_check(void);
+extern int nd2_map_test(void);
+extern int nd2_span_test(void);
+extern int nd2_shape_test(int clear);
+extern int nd2_draw_test(int phase);
+extern int storage_test(int phase);
+extern int joy_status(void);
+extern int nt_active(void);
+extern int nt_read_sample(void);
+extern int nt_open_file(void);
+extern void nt_cleanup(void);
+extern int nt_cached(void);
+extern void nt_begin_request(void);
+extern int joy_report(unsigned x, unsigned y);
+extern int clip_version(int enabled);
+extern int clip_connect(uint32_t session);
+extern int clip_copy(const uint8_t *text, unsigned n);
+
+int main(int argc, char **argv)
+{
+    REQUIRE(argc >= 4);
+    const np2a_core_api *api = np2a_core_ia32();
+    np2a_config config;
+    api->config_init(&config);
+    config.base_dir = argv[1];
+    config.deterministic = true;
+    REQUIRE(api->initialize(&config) == NP2A_OK);
+    api->set_save_on_terminate(false);
+    api->run_frame();
+    if (!strcmp(argv[2], "wheel")) {
+        REQUIRE(rs_wheel_check());
+    } else if (!strcmp(argv[2], "pixels")) {
+        REQUIRE(rs_pixel_check());
+    } else if (!strcmp(argv[2], "movsd")) {
+        REQUIRE(nd2_span_test());
+    } else if (!strcmp(argv[2], "mov")) {
+        REQUIRE(rs_mov_check());
+    } else if (!strcmp(argv[2], "x87")) {
+        REQUIRE(rs_x87_loop_check());
+    } else if (!strcmp(argv[2], "nt")) {
+        REQUIRE(argc == 6 && !nt_active());
+        REQUIRE(api->setting_set("hdrvroot", argv[4]) == NP2A_OK);
+        REQUIRE(api->setting_set("use_hdrv", "true") == NP2A_OK);
+        REQUIRE(api->setting_set("hdrv_acc", "1") == NP2A_OK);
+        REQUIRE(api->setting_set("usehdrvn", "true") == NP2A_OK);
+        api->reset();
+        REQUIRE(!nt_active() && !nt_read_sample());
+        REQUIRE(api->rs_share_folder(argv[5]) && !nt_active());
+        REQUIRE(api->rs_share_folder(argv[4]) && nt_active() && nt_read_sample());
+        REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        nt_begin_request();
+        REQUIRE(api->state_save(argv[3]) == NP2A_ERROR_SHARED_FOLDER_BUSY);
+        api->reset();
+        REQUIRE(nt_active() && nt_open_file());
+        REQUIRE(api->rs_share_folder(argv[4]));
+        REQUIRE(api->state_save(argv[3]) == NP2A_ERROR_SHARED_FOLDER_BUSY);
+        nt_cleanup();
+        REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        api->reset();
+        REQUIRE(nt_active() && !nt_cached());
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK && nt_active() && nt_cached());
+        REQUIRE(nt_read_sample());
+        REQUIRE(api->rs_share_folder(NULL) && !nt_active() && !nt_read_sample());
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK && !nt_active());
+        REQUIRE(nt_cached() && !nt_read_sample());
+        REQUIRE(api->rs_share_folder(argv[4]) && nt_active());
+        REQUIRE(api->setting_set("hdrv_acc", "3") == NP2A_OK);
+        REQUIRE(!nt_active() && !nt_read_sample());
+        REQUIRE(api->setting_set("hdrv_acc", "1") == NP2A_OK);
+        REQUIRE(nt_active() && !api->rs_share_folder("") && !nt_active());
+        REQUIRE(api->setting_set("usehdrvn", "false") == NP2A_OK);
+        api->reset();
+        REQUIRE(api->rs_share_folder(argv[4]) && !nt_active());
+    } else if (!strcmp(argv[2], "ntbad")) {
+        REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
+        REQUIRE(api->setting_set("usehdrvn", "true") == NP2A_OK);
+        api->reset();
+        for (int i = 4; i < argc; ++i) {
+            REQUIRE(api->state_load(argv[i]) == NP2A_ERROR_FAILED);
+            REQUIRE(!nt_cached() && !nt_active());
+        }
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK && nt_cached() && !nt_active());
+    } else if (!strcmp(argv[2], "joy")) {
+        int detached = joy_status();
+        REQUIRE(api->setting_set("rs_joy", "true") == NP2A_OK);
+        REQUIRE(joy_status() == detached);
+        api->reset();
+        REQUIRE(joy_status() == 0xa0 && joy_report(32768, 32768));
+        api->joystick_sample(true, NP2A_JOY_BUTTON2, 0x1234, 0xabcd, 0xf5);
+        REQUIRE(joy_status() == 0xb5);
+        api->joystick_set(false, 0xff);
+        REQUIRE(joy_report(0x1234, 0xabcd));
+        REQUIRE(joy_status() == 0xa0 && joy_report(32768, 32768));
+        api->joystick_set(true, NP2A_JOY_LEFT | NP2A_JOY_DOWN | NP2A_JOY_RAPID2);
+        REQUIRE(joy_status() == 0xb8 && joy_report(0, 65535));
+        api->joystick_sample(true, 0, 65535, 0, 10);
+        REQUIRE(joy_status() == 0xba && joy_status() == 0xba && joy_report(65535, 0));
+        REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        api->joystick_set(false, 0);
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK);
+        REQUIRE(joy_status() == 0xa0 && joy_report(32768, 32768));
+        REQUIRE(api->setting_set("rs_joy", "false") == NP2A_OK);
+        api->reset();
+        REQUIRE(joy_status() == detached);
+    } else if (!strcmp(argv[2], "clip")) {
+        static const uint8_t text[] = {0xe5, 0x65, 0x2c, 0x67, 0x9e, 0x8a, 13, 0, 10, 0};
+        uint8_t out[sizeof(text)];
+        np2a_rs_status s;
+        REQUIRE(api->rs_get_status(&s) == NP2A_OK && !s.text_session);
+        REQUIRE(clip_version(0));
+        REQUIRE(api->setting_set("rs_clip", "true") == NP2A_OK);
+        REQUIRE(clip_version(0));
+        api->reset();
+        REQUIRE(clip_version(1));
+        REQUIRE(api->rs_get_status(&s) == NP2A_OK && s.text_session && !s.text_limit);
+        REQUIRE(clip_connect(s.text_session));
+        REQUIRE(api->rs_get_status(&s) == NP2A_OK && s.text_limit == 1024);
+        uint32_t original = s.text_session;
+        REQUIRE(api->rs_text_send(original, text, sizeof(text)));
+        REQUIRE(clip_copy(text, sizeof(text)));
+        REQUIRE(api->rs_get_status(&s) == NP2A_OK && s.text_received && s.text_bytes == sizeof(text));
+        REQUIRE(api->rs_text_receive(original, s.text_received, out, sizeof(out)));
+        REQUIRE(!memcmp(out, text, sizeof(text)));
+        REQUIRE(!api->rs_text_receive(original, s.text_received, out, sizeof(out)));
+        REQUIRE(api->rs_text_send(original, text, sizeof(text)));
+        REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK);
+        REQUIRE(api->rs_get_status(&s) == NP2A_OK && s.text_session != original && s.text_session);
+        REQUIRE(!s.text_limit && !s.text_pending && !s.text_received && !s.text_bytes);
+        REQUIRE(!api->rs_text_send(original, text, sizeof(text)));
+        REQUIRE(clip_version(1) && clip_connect(s.text_session));
+        REQUIRE(api->setting_set("rs_clip", "false") == NP2A_OK);
+        api->reset();
+        REQUIRE(clip_version(0));
+    } else if (!strncmp(argv[2], "storage", 7)) {
+        REQUIRE(argc >= 5);
+        REQUIRE(storage_test(-1));
+        REQUIRE(api->setting_set("USENP2ST", "true") == NP2A_OK);
+        api->reset();
+        REQUIRE(storage_test(-1));
+        REQUIRE(api->hdd_set(NP2A_HDD_SCSI0, argv[4]) == NP2A_OK);
+        api->reset();
+        if (!strcmp(argv[2], "storage")) {
+            REQUIRE(storage_test(0));
+            REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        } else {
+            for (int i = 5; i < argc; ++i)
+                REQUIRE(api->state_load(argv[i]) == NP2A_ERROR_FAILED);
+            REQUIRE(api->setting_set("USENP2ST", "false") == NP2A_OK);
+            REQUIRE(api->state_load(argv[3]) == NP2A_OK);
+            REQUIRE(storage_test(1));
+            api->reset();
+            REQUIRE(storage_test(-1));
+            REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
+        }
+    } else if (!strcmp(argv[2], "other")) {
+        REQUIRE(!nd2_board());
+        REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
+    } else {
+        REQUIRE(nd2_board());
+        REQUIRE(nd2_map_test());
+        REQUIRE(nd2_draw_test(0));
+        int pointer = strstr(argv[2], "-pointer") != NULL;
+        if (pointer) REQUIRE(nd2_shape_test(0));
+        np2a_framebuffer fb;
+        REQUIRE(api->get_framebuffer(&fb) == NP2A_OK);
+        REQUIRE(fb.width == 1024 && fb.height == 768 && fb.bytes_per_row == 4096);
+        REQUIRE(fb.dirty && fb.size_changed);
+        if (pointer) REQUIRE(!memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
+        REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !fb.dirty && !fb.size_changed);
+        if (!strcmp(argv[2], "save-565") || !strcmp(argv[2], "save-xrgb")) {
+            REQUIRE(nd2_draw_test(!strcmp(argv[2], "save-565") ? 3 : 4));
+            REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
+            REQUIRE(!memcmp(fb.pixels, "\x00\xff\x00", 3));
+            REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        } else if (!strcmp(argv[2], "save") || !strcmp(argv[2], "save-pointer")) {
+            REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        } else {
+            for (int i = 4; i < argc; ++i) {
+                REQUIRE(api->state_load(argv[i]) == NP2A_ERROR_FAILED);
+                REQUIRE(nd2_draw_test(2));
+                REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !fb.dirty && !fb.size_changed);
+            }
+            if (pointer) {
+                REQUIRE(nd2_shape_test(1));
+                REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !memcmp(fb.pixels, "\x78\x56\x34\x12", 4));
+            }
+            REQUIRE(nd2_draw_test(1));
+            REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width != 1024 && fb.size_changed);
+            // A pending preference must not replace the active display on load.
+            REQUIRE(api->setting_set("rs_nd2", "false") == NP2A_OK);
+            REQUIRE(api->state_load(argv[3]) == NP2A_OK);
+            if (!strcmp(argv[2], "restore-565") || !strcmp(argv[2], "restore-xrgb")) {
+                REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
+                REQUIRE(fb.dirty && fb.size_changed && !memcmp(fb.pixels, "\x00\xff\x00", 3));
+            } else {
+                REQUIRE(nd2_draw_test(2));
+                REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 1024 && fb.dirty && fb.size_changed);
+                if (pointer) REQUIRE(!memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
+            }
+            api->reset();
+            REQUIRE(!nd2_board());
+        }
+    }
+    api->terminate();
+    api = np2a_core_i286();
+    api->config_init(&config);
+    config.base_dir = argv[1];
+    config.deterministic = true;
+    REQUIRE(api->initialize(&config) == NP2A_OK);
+    api->set_save_on_terminate(false);
+    char value[16];
+    REQUIRE(api->setting_get("rs_nd2", value, sizeof(value)) != NP2A_OK);
+    REQUIRE(api->setting_get("USENP2ST", value, sizeof(value)) != NP2A_OK);
+    REQUIRE(api->setting_get("rs_clip", value, sizeof(value)) != NP2A_OK);
+    REQUIRE(api->setting_get("rs_joy", value, sizeof(value)) != NP2A_OK);
+    REQUIRE(api->setting_get("usehdrvn", value, sizeof(value)) != NP2A_OK);
+    REQUIRE(!api->rs_share_folder(NULL));
+    api->terminate();
+    return 0;
+}

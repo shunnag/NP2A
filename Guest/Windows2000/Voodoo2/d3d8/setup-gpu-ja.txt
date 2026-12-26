@@ -1,0 +1,27 @@
+RS-GPU @VERSION@   Windows 2000 Professional PC-9800 シリーズ用
+
+NP2A-RS の実験用ドライバです。実機では利用できません。
+DirectX 8.1b を導入した検証用 HDD の複製を用意してください。
+PCI の設定は Windows のインストール時と同じにしてください。
+Voodoo2 と RS3D.SYS は必要ありません。
+
+導入方法
+1. Windows を起動し、フロッピー 1 にこのディスクを入れます。
+   以前の RS 用 Direct3D ドライバがある場合は、今の画面設定で開始します。
+2. 管理者として A:\RSSETUP.EXE を実行します。未署名です。
+   対象が NP2A-RS RS-GPU であることを確認して続けます。
+3. フロッピーを取り出し、Windows をシャットダウンします。
+4. NP2A-RS で Voodoo2 を「なし」にし、画面を RS-GPU にして起動します。
+5. もう一度フロッピーを入れ、A:\RSSETUP.EXE で表示を確認します。
+
+描画確認
+A:\RSDX8.EXE /info     ドライバの機能
+A:\RSDX8.EXE /xrgb     32 ビット表示の色を下位ビットまで検査
+A:\RSDX8.EXE /vs       頂点シェーダー
+A:\RSDX8.EXE /skin     複数の行列を使った頂点の変形
+A:\RSDX8.EXE /ps       頂点とピクセルのシェーダー
+A:\RSDX8.EXE /state    描画状態の記録、再取得と復元
+A:\RSDX8.EXE /cube     キューブマップ
+A:\RSDX8.EXE /rtt      描画先の切り替えと深度の復元
+
+不具合が起きた場合は、導入前の HDD と画面設定に戻してください。

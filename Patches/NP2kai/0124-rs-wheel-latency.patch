@@ -1,0 +1,31 @@
+Subject: ia32: present a negotiated wheel step at the next bus mouse sample
+Upstream-Status: port-specific
+
+What: In RS builds, retire only a one-unit absolute wake-up step before
+motion interpolation, only while the mw1 filter has a wheel sample to read.
+
+Why: Fractional distribution rounds this synthetic step to zero until
+the next frame. Do not change the mouse clock or inject an interrupt.
+
+--- a/io/mouseif.c
++++ b/io/mouseif.c
+@@ -44,6 +44,19 @@
+   }
+   mouseif.rx = mouseif.sx;
+   mouseif.ry = mouseif.sy;
++#if defined(NP2A_RS)
++  /* A negotiated wheel step wakes the NT filter. It is not relative
++     motion to distribute across the frame. Leave the bus timer, IRQ,
++     button bits, latch and any previous unread motion alone. */
++  if (mousemng_wheel_pending() && np2cfg.KEY_MODE != 3 &&
++      !mouseif.x && !mouseif.y && mouseif.sx >= -1 && mouseif.sx <= 1 &&
++      mouseif.sy >= -1 && mouseif.sy <= 1) {
++    mouseif.x = mouseif.sx;
++    mouseif.y = mouseif.sy;
++    mouseif.sx = mouseif.rx = 0;
++    mouseif.sy = mouseif.ry = 0;
++  }
++#endif
+ 
+ #if defined(VAEG_FIX)
+   mouseif.lastc = CPU_CLOCK + CPU_BASECLOCK - CPU_REMCLOCK;

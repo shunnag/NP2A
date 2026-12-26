@@ -1,0 +1,105 @@
+// Exercise the real POINTLIST command path including its wire layout,
+// texture mapping and clipping. The first vertex straddles a page.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static unsigned point_issue(ND2 *d, const RS8PointDraw *call)
+{
+    Machine *m = d->context;
+    assert(1 + sizeof(*call) <= ND2_PAGE - 3);
+    memcpy((BYTE *)m->pages + 1, call, sizeof *call);
+    nd2_write(d, ND2_CONTROL + 0x34, 4, 0x4001);
+    nd2_write(d, ND2_CONTROL + 0x38, 4, RS8_COMMAND);
+    return nd2_read(d, ND2_CONTROL + 0x3c, 4);
+}
+
+static void point_draw(ND2 *d)
+{
+    Machine *m = d->context;
+    BYTE *data = (BYTE *)m->pages + ND2_PAGE - 3;
+    const unsigned one = 0x3f800000;
+    RS8PointDraw call = {.state={.size=one, .minimum=one, .maximum=0x43800000,
+                                 .sprite=1, .scale=1, .a=one}};
+    RS8Model *model = &call.shader.vertex.triple.env.dual.model;
+    RS8Packet *q = &model->packet;
+    *q = (RS8Packet){.version=RS8_VERSION_XRGB, .size=sizeof(*q), .cards=1,
+        .op=RS8_DRAW, .width=16, .height=16, .vertices=0x4ffd, .fvf=0x64,
+        .stride=24, .bytes=24, .count=1, .primitive=RS8_POINTS,
+        .style={.cull=2, .shade=2, .z=1, .write_z=1, .compare_z=8,
+                .stage={.color=2, .color1=2, .color2=1, .alpha=2, .alpha1=2,
+                        .u=3, .v=3, .min=1, .mag=1, .mip=1}},
+        .image={.width=2, .height=2, .format=RS8_8888, .offset={XPDM_HEAP}, .levels=1, .pitch={8}}};
+    RS8Transform *t = &model->tl;
+    *t = (RS8Transform){.width=16, .height=16, .far_z=one};
+    for (unsigned i = 0; i < 4; ++i) t->world[5*i] = t->view[5*i] = t->projection[5*i] = one;
+    const unsigned color[4] = {0xff123456, 0xff987654, 0xff12ee12, 0xffdd1011};
+    memcpy(d->pixels + XPDM_HEAP / 4, color, sizeof color);
+    float tl[] = {8,8,.25f,1,4,0};
+    memcpy(data, tl, sizeof tl);
+    m->deny = 1;
+    assert(point_issue(d, &call) == ND2_INVALID);
+    m->deny = 0;
+    unsigned *plane = (unsigned *)d->gpu + ND2_GPU_WORDS;
+    for (unsigned i = 0; i < 16; ++i) memset(plane + i * 1024, 0, 16*4);
+    assert(point_issue(d, &call) == ND2_OK);
+    for (unsigned y = 0; y < 16; ++y) for (unsigned x = 0; x < 16; ++x) {
+        unsigned inside = x >= 6 && x < 10 && y >= 6 && y < 10;
+        unsigned texel = color[2 * (y >= 8) + (x >= 8)];
+        assert((plane[1024*y+x] & 0xffffff) == (inside ? texel & 0xffffff : 0));
+        if (inside) assert(d->gpu[ND2_GPU_WORDS + 1024*y + x] == 16384);
+    }
+    q->start = 1;
+    assert(point_issue(d, &call) == ND2_INVALID);
+    q->start = 0;
+    q->count = 2;
+    q->bytes = 48;
+    tl[0] = 12;
+    memcpy(data, tl, sizeof tl);
+    tl[4] = NAN;
+    memcpy(data + 24, tl, sizeof tl);
+    assert(point_issue(d, &call) == ND2_INVALID && !plane[1024*8+12]);
+    // XYZ, per-vertex size and distance attenuation. Eye z = 1/2.
+    // 16 * 1/8 / (1/2) gives a 4-pixel side. Test clip-space
+    // rejection, clamping, and a centre outside the viewport as well.
+    q->fvf = 0x22;
+    q->stride = 16;
+    q->bytes = 32;
+    q->op = RS8_MODEL;
+    call.state.a = 0;
+    call.state.c = one;
+    float points[8] = {0,0,.5f,.125f, 0,0,-1,3};
+    memcpy(data, points, sizeof points);
+    for (unsigned i = 0; i < 16; ++i) memset(plane + i * 1024, 0, 16*4);
+    assert(point_issue(d, &call) == ND2_OK);
+    assert(plane[1024*6+6] && plane[1024*9+9] && !plane[1024*5+5] && !plane[1024*10+10]);
+    points[0] = -1.125f;
+    points[3] = 100;
+    call.state.maximum = 0x40800000;
+    memcpy(data, points, sizeof points);
+    assert(point_issue(d, &call) == ND2_OK);
+    assert((plane[1024*6] & 0xffffff) == (color[1] & 0xffffff) && !plane[1024*6+1]);
+    call.state.a = 0xbf800000;
+    assert(point_issue(d, &call) == ND2_INVALID);
+    // Vertex shader output oPts overrides the render-state size. Keep
+    // the program, input and constants at disjoint guest addresses.
+    RS8VSCode code = {.input={3}, .size=6, .code={
+        1,0xc00f0000,0x90e40000, 1,0xc0010002,0xa0000000
+    }};
+    RS8VSConstants ct = {0};
+    ct.bits[0][0] = 0x41000000;
+    q->vertices = 0x4d00;
+    data = (BYTE *)m->pages + 0xd00;
+    assert(1 + sizeof call <= 0xd00 && 0xdff + sizeof code <= 0x18ff &&
+           0x18ff + sizeof ct <= sizeof m->pages);
+    memcpy((BYTE *)m->pages + 0xdff, &code, sizeof code);
+    memcpy((BYTE *)m->pages + 0x18ff, &ct, sizeof ct);
+    call.shader.vertex.binding = (RS8VSBinding){1,0x4dff,0x58ff};
+    call.state.a = one;
+    call.state.maximum = 0x43800000;
+    q->op = RS8_VS_DRAW;
+    q->count = 1;
+    q->stride = q->bytes = 12;
+    points[0] = 0;
+    memcpy(data, points, 12);
+    assert(point_issue(d, &call) == ND2_OK);
+    assert(plane[1024*4+4] && plane[1024*11+11] && !plane[1024*3+3] && !plane[1024*12+12]);
+    puts("RS-GPU: DP2 points, four texels, Z, eye distance, clipping and oPts OK");
+}

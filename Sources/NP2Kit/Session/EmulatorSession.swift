@@ -57,6 +57,10 @@ public final class EmulatorSession {
     public private(set) var cdDrive: Int?
     /// Image in the CD-ROM drive.
     public private(set) var cdPath: String?
+    /// Actual RS execution paths, sampled on the emulation thread.
+    public private(set) var rsStatus: RSStatus?
+    /// A menu binding independent of the continuously changing CPU counters.
+    public private(set) var textTransfer: RSTextTransfer?
     /// Emulated speed relative to real time (1 = 100 %).
     public private(set) var speed: Double = 0
     /// Emulated frames per host second.
@@ -241,6 +245,8 @@ public final class EmulatorSession {
         audioOptions = nil
         runState = .stopped
         speed = 0
+        rsStatus = nil
+        textTransfer = nil
         framesPerSecond = 0
         midi = MIDISummary()
         midiBytes = 0
@@ -470,6 +476,11 @@ public final class EmulatorSession {
         }
     }
 
+    /// Only the owner thread may switch execution services.
+    public func selectRSBackend(_ mode: RSBackend) async throws {
+        try await perform { core in _ = try core.selectRSBackend(mode) }
+    }
+
     /// Index into the running core's `CoreCatalog.cpuPresets` of the preset the CPUID
     /// settings match, or nil (custom).
     public func currentCPUPreset() async throws -> Int? {
@@ -548,6 +559,8 @@ public final class EmulatorSession {
         if driveStatus != status.driveStatus { driveStatus = status.driveStatus }
         if cdDrive != status.cdDrive { cdDrive = status.cdDrive }
         if cdPath != status.cdPath { cdPath = status.cdPath }
+        if rsStatus != status.rsStatus { rsStatus = status.rsStatus }
+        if textTransfer != status.rsStatus?.textTransfer { textTransfer = status.rsStatus?.textTransfer }
         if speed != status.speed { speed = status.speed }
         if framesPerSecond != status.framesPerSecond { framesPerSecond = status.framesPerSecond }
         frameCount = status.frameCount

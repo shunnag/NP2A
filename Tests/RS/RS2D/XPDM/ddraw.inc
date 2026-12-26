@@ -1,0 +1,388 @@
+/* NT5 HAL. Expose off-screen heap memory and report acceleration only
+ * after a round trip through all started WDM devices.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+static void zero_bytes(void *p, unsigned n)
+{
+    unsigned char *v = p;
+    while (n--) *v++ = 0;
+}
+static DWORD APIENTRY rs_map(PDD_MAPMEMORYDATA q)
+{
+    Display *p = q->lpDD->dhpdev;
+    VIDEO_SHARE_MEMORY in = {0};
+    VIDEO_SHARE_MEMORY_INFORMATION out;
+    in.ProcessHandle = q->hProcess;
+    in.ViewSize = VRAM;
+    BOOL ok;
+    if (q->bMap) {
+        ok = request(p->port, IOCTL_VIDEO_SHARE_VIDEO_MEMORY, &in, sizeof(in), &out, sizeof(out));
+        q->fpProcess = ok ? (FLATPTR)out.VirtualAddress : 0;
+    } else {
+        in.RequestedVirtualAddress = (PVOID)q->fpProcess;
+        ok = request(p->port, IOCTL_VIDEO_UNSHARE_VIDEO_MEMORY, &in, sizeof(in), NULL, 0);
+    }
+    xpdm_report(q->bMap ? XP_MAP : XP_UNMAP, !!ok);
+    q->ddRVal = ok ? DD_OK : DDERR_GENERIC;
+    return DDHAL_DRIVER_HANDLED;
+}
+static BOOL is_z16(const DDPIXELFORMAT *p)
+{
+    return p->dwSize == sizeof(*p) && p->dwFlags == DDPF_ZBUFFER && p->dwZBufferBitDepth == 16 &&
+           p->dwZBitMask == 65535;
+}
+#ifdef RS_XPDM_DX8
+#include "images8.inc"
+#define UNSUPPORTED_IMAGE_CAPS (DDSCAPS_ZBUFFER | DDSCAPS_PRIMARYSURFACE)
+#else
+#define UNSUPPORTED_IMAGE_CAPS (DDSCAPS_MIPMAP | DDSCAPS_ZBUFFER | DDSCAPS_PRIMARYSURFACE)
+static BOOL is_image(const DDPIXELFORMAT *p, DWORD w, DWORD h)
+{
+    return w == 256 && h == 256 && p->dwSize == sizeof(*p) && p->dwFlags == DDPF_RGB &&
+           p->dwRGBBitCount == 16 && p->dwRBitMask == 0xf800 && p->dwGBitMask == 0x07e0 &&
+           p->dwBBitMask == 0x1f && !p->dwRGBAlphaBitMask;
+}
+static BOOL texture_surface(const Display *p, PDD_SURFACE_LOCAL s)
+{
+    const DD_SURFACE_GLOBAL *g = s->lpGbl;
+    // DirectDraw omits the optional format on a display-native surface.
+    // Do not even access ddpfSurface unless it is present.
+    if (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) return is_image(&g->ddpfSurface, g->wWidth, g->wHeight);
+    return p && p->bpp == 16 && g->wWidth == 256 && g->wHeight == 256;
+}
+#endif
+static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
+{
+    const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
+    if (s && (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE))
+        d->ddRVal = is_image(&s->ddpfPixelFormat, s->dwWidth, s->dwHeight) &&
+                            !(s->ddsCaps.dwCaps & UNSUPPORTED_IMAGE_CAPS)
+                        ? DD_OK
+                        : DDERR_INVALIDPIXELFORMAT;
+    else if (s && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
+        d->ddRVal = is_z16(&s->ddpfPixelFormat) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
+    else
+        d->ddRVal = d->bIsDifferentPixelFormat ? DDERR_INVALIDPIXELFORMAT : DD_OK;
+    return DDHAL_DRIVER_HANDLED;
+}
+static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
+{
+    Display *display = d->lpDD->dhpdev;
+    if (!display || display != primary) return DDHAL_DRIVER_NOTHANDLED;
+    for (unsigned i = 0; i < d->dwSCnt; i++) {
+        PDD_SURFACE_LOCAL p = d->lplpSList[i];
+        PDD_SURFACE_GLOBAL g = p->lpGbl;
+        if (p->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_SYSTEMMEMORY)) continue;
+        unsigned max_x = XRES, max_y = YRES;
+#ifdef RS_XPDM_TL
+        // No change to primary, depth or blit limits.
+        if (p->ddsCaps.dwCaps & DDSCAPS_TEXTURE) max_x = max_y = IMAGE_LIMIT;
+#endif
+        if (!g->wWidth || !g->wHeight || g->wWidth > max_x || g->wHeight > max_y) {
+            d->ddRVal = DDERR_INVALIDPARAMS;
+            return DDHAL_DRIVER_HANDLED;
+        }
+        BOOL z = !!(p->ddsCaps.dwCaps & DDSCAPS_ZBUFFER);
+        BOOL tex = !!(p->ddsCaps.dwCaps & DDSCAPS_TEXTURE);
+        if ((tex && (z || !texture_surface(display, p))) ||
+            (z && (!(p->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !is_z16(&g->ddpfSurface)))) {
+            d->ddRVal = DDERR_INVALIDPIXELFORMAT;
+            return DDHAL_DRIVER_HANDLED;
+        }
+        unsigned bytes = z || tex || display->bpp == 16 ? 2 : 4;
+#ifdef RS_XPDM_DX8
+        if (tex) {
+            DWORD format = local_format(display, p);
+#ifdef RS_XPDM_TL
+            unsigned block = rs8_block_bytes(format);
+            if (block) {
+                // One allocation per mip in the DirectDraw local heap.
+                g->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;
+                g->lPitch = ((g->wWidth + 3) / 4) * block;
+                g->dwBlockSizeX = g->lPitch;
+                g->dwBlockSizeY = rs8_rows(format, g->wHeight);
+                continue;
+            }
+#endif
+            bytes = rs8_pixel_bytes(format);
+        }
+#endif
+        g->lPitch = (g->wWidth * bytes + 15) & ~15;
+        g->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;
+        g->dwBlockSizeX = g->lPitch;
+        g->dwBlockSizeY = g->wHeight;
+    }
+    d->ddRVal = DD_OK;
+    return DDHAL_DRIVER_NOTHANDLED;
+}
+
+// Only same-format unscaled rectangles in this adapter's VRAM.
+// Never follow a DD application address or use a primary's pitch for a
+// different surface. Unknown operations return to the runtime.
+static PDD_SURFACE_GLOBAL video_surface(const Display *p, PDD_SURFACE_LOCAL s, const RECTL *r)
+{
+    if (!s || !s->lpGbl || !(s->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) ||
+        (s->ddsCaps.dwCaps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE)))
+        return NULL;
+    PDD_SURFACE_GLOBAL g = s->lpGbl;
+    if (r->left < 0 || r->top < 0 || r->right <= r->left || r->bottom <= r->top ||
+        (DWORD)r->right > g->wWidth || (DWORD)r->bottom > g->wHeight)
+        return NULL;
+    if ((s->dwFlags & DDRAWISURF_HASPIXELFORMAT) &&
+        (g->ddpfSurface.dwFlags != DDPF_RGB || g->ddpfSurface.dwRGBBitCount != p->bpp))
+        return NULL;
+    if (!g->fpVidMem) {
+        // A flip can put the initial primary address on a back buffer.
+        if (!(s->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP))) return NULL;
+        return g->lPitch == (LONG)p->pitch && g->wWidth == p->width && g->wHeight == p->height ? g : NULL;
+    }
+    return heap_valid(g->fpVidMem, g->wWidth, g->wHeight, g->lPitch, p->bpp / 8) ? g : NULL;
+}
+static BYTE *pixel(Display *p, PDD_SURFACE_GLOBAL g, LONG x, LONG y)
+{
+    return (BYTE *)p->bits + g->fpVidMem + y * g->lPitch + x * (p->bpp / 8);
+}
+static BOOL can_flip(const Display *p)
+{
+    return p && p == primary && p->registers &&
+           (p->bpp == 16 || (p->bpp == 32 && p->registers[19] == 0x888));
+}
+static BOOL scan_page(Display *p, DWORD base)
+{
+    if (!can_flip(p)) return FALSE;
+    p->registers[17] = base;
+    return p->registers[17] == base;
+}
+#ifdef RS_XPDM_GPU
+#include "flip8.h"
+#endif
+static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle);
+static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
+{
+    Display *p = d->lpDD->dhpdev;
+    if (!can_flip(p) ||
+        (d->dwFlags & ~(DDFLIP_WAIT | DDFLIP_DONOTWAIT | DDFLIP_NOVSYNC)))
+        return DDHAL_DRIVER_NOTHANDLED;
+    RECTL full = {0, 0, (LONG)p->width, (LONG)p->height};
+    PDD_SURFACE_GLOBAL front = video_surface(p, d->lpSurfCurr, &full);
+    PDD_SURFACE_GLOBAL back = video_surface(p, d->lpSurfTarg, &full);
+    d->ddRVal = DDERR_INVALIDPARAMS;
+    if (!front || !back || front->lPitch != (LONG)p->pitch || back->lPitch != (LONG)p->pitch ||
+        front->wHeight != p->height || back->wHeight != p->height || front->wWidth != p->width ||
+        back->wWidth != p->width ||
+        (front->fpVidMem < back->fpVidMem + p->height * p->pitch &&
+         back->fpVidMem < front->fpVidMem + p->height * p->pitch))
+        return DDHAL_DRIVER_HANDLED;
+    EngAcquireSemaphore(lock);
+#ifdef RS_XPDM_GPU
+    if (!rs_can_switch(p->registers[ND2_GPU_STATE / 4], back->fpVidMem, d->dwFlags & DDFLIP_DONOTWAIT)) {
+        d->ddRVal = DDERR_WASSTILLDRAWING;
+        EngReleaseSemaphore(lock);
+        return DDHAL_DRIVER_HANDLED;
+    }
+#endif
+    if (scan_page(p, back->fpVidMem)) {
+        PDD_SURFACE_MORE more = d->lpSurfCurr->lpSurfMore;
+        flip_target(front->fpVidMem, back->fpVidMem, more ? more->dwSurfaceHandle : 0);
+        d->ddRVal = DD_OK;
+    }
+    EngReleaseSemaphore(lock);
+    return DDHAL_DRIVER_HANDLED;
+}
+static DWORD APIENTRY rs_flip_status(PDD_GETFLIPSTATUSDATA d)
+{
+    d->ddRVal = DDERR_INVALIDPARAMS;
+    if (d->dwFlags != DDGFS_CANFLIP && d->dwFlags != DDGFS_ISFLIPDONE) return DDHAL_DRIVER_HANDLED;
+#ifdef RS_XPDM_GPU
+    Display *p = d->lpDD->dhpdev;
+    EngAcquireSemaphore(lock);
+    if (can_flip(p)) {
+        ULONG state = p->registers[ND2_GPU_STATE / 4];
+        d->ddRVal = rs_flip_ready(state, d->dwFlags == DDGFS_CANFLIP) ? DD_OK : DDERR_WASSTILLDRAWING;
+    }
+    EngReleaseSemaphore(lock);
+#else
+    d->ddRVal = DD_OK;
+#endif
+    return DDHAL_DRIVER_HANDLED;
+}
+static DWORD APIENTRY rs_flip_gdi(PDD_FLIPTOGDISURFACEDATA d)
+{
+    Display *p = d->lpDD->dhpdev;
+    EngAcquireSemaphore(lock);
+    d->ddRVal =
+        !d->dwToGDI || (p && p == primary && (!can_flip(p) || scan_page(p, 0))) ? DD_OK : DDERR_GENERIC;
+    EngReleaseSemaphore(lock);
+    return DDHAL_DRIVER_HANDLED;
+}
+#include "nd2_rect.h"
+
+static ND2Plane plane(PDD_SURFACE_GLOBAL g, RECTL crop)
+{
+    return (ND2Plane){g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, crop.left, crop.top};
+}
+
+// Local video memory only. The host consumes this bounded request
+// synchronously, with the same mapping lock used by GDI and D3D.
+// Older cores can decline it, leaving the in-guest path available.
+static BOOL submit_rectangle(Display *p, ND2Rect *q)
+{
+    q->version = ND2_RECT_VERSION;
+    q->size = sizeof(*q);
+    q->bits = p->bpp;
+    ULONG status = 0;
+    EngAcquireSemaphore(lock);
+    if (p == primary && p->registers) {
+        __asm__ volatile("" ::: "memory");
+        p->registers[13] = (ULONG)q;
+        p->registers[14] = ND2_RECT;
+        status = p->registers[15];
+        __asm__ volatile("" ::: "memory");
+    }
+    EngReleaseSemaphore(lock);
+    return status == 1;
+}
+static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
+{
+    Display *p = d->lpDD->dhpdev;
+    DWORD format = d->dwFlags & ~DDBLT_WAIT;
+    if (!p || p != primary || !p->bits || d->IsClipped) return DDHAL_DRIVER_NOTHANDLED;
+    RECTL r = d->rDest;
+    PDD_SURFACE_GLOBAL target = video_surface(p, d->lpDDDestSurface, &r);
+    if (!target) return DDHAL_DRIVER_NOTHANDLED;
+    LONG w = r.right - r.left, h = r.bottom - r.top;
+    ND2Rect q = {.width = w, .height = h, .target = plane(target, r)};
+    if (format == DDBLT_COLORFILL) {
+        q.operation = ND2_RECT_FILL;
+        q.color = d->bltFX.dwFillColor;
+        if (!submit_rectangle(p, &q)) {
+            for (LONG y = 0; y < h; y++) {
+                BYTE *row = pixel(p, target, r.left, r.top + y);
+                if (p->bpp == 16) {
+                    for (LONG x = 0; x < w; x++) ((USHORT *)row)[x] = (USHORT)d->bltFX.dwFillColor;
+                } else {
+                    for (LONG x = 0; x < w; x++) ((ULONG *)row)[x] = d->bltFX.dwFillColor;
+                }
+            }
+        }
+    } else if (format == DDBLT_ROP &&
+               (d->bltFX.dwROP == SRCCOPY || d->bltFX.dwROP == (SRCCOPY & 0xffff0000u))) {
+        // The NT 5 runtime can pass just the ROP3 byte (0xcc0000).
+        RECTL s = d->rSrc;
+        PDD_SURFACE_GLOBAL source = video_surface(p, d->lpDDSrcSurface, &s);
+        if (!source || s.right - s.left != w || s.bottom - s.top != h) return DDHAL_DRIVER_NOTHANDLED;
+        if (source->fpVidMem == target->fpVidMem) {
+            if (source->lPitch != target->lPitch || source->wWidth != target->wWidth ||
+                source->wHeight != target->wHeight)
+                return DDHAL_DRIVER_NOTHANDLED;
+        } else if (source->fpVidMem < target->fpVidMem + target->lPitch * target->wHeight &&
+                   target->fpVidMem < source->fpVidMem + source->lPitch * source->wHeight)
+            return DDHAL_DRIVER_NOTHANDLED;
+        q.operation = ND2_RECT_COPY;
+        q.source = plane(source, s);
+        BOOL submitted = submit_rectangle(p, &q);
+        if (!submitted) {
+            BOOL backwards = source->fpVidMem == target->fpVidMem &&
+                             (s.top < r.top || (s.top == r.top && s.left < r.left));
+            for (LONG i = 0; i < h; i++) {
+                LONG y = backwards ? h - i - 1 : i;
+                BYTE *out = pixel(p, target, r.left, r.top + y);
+                const BYTE *in = pixel(p, source, s.left, s.top + y);
+                unsigned bytes = w * (p->bpp / 8);
+                if (backwards) {
+                    for (unsigned x = bytes; x > 0; --x) out[x - 1] = in[x - 1];
+                } else {
+                    unsigned count = bytes / 4;
+                    __asm__ volatile("rep movsl" : "+D"(out), "+S"(in), "+c"(count) : : "memory");
+                    if (bytes & 2) *(USHORT *)out = *(const USHORT *)in;
+                }
+            }
+        }
+        if (!target->fpVidMem) {
+            xpdm_report(XP_RECT, submitted);
+            xpdm_report(XP_PRESENT, ((ULONG)h << 16) | (ULONG)w);
+        }
+    } else
+        return DDHAL_DRIVER_NOTHANDLED;
+    d->ddRVal = DD_OK;
+    return DDHAL_DRIVER_HANDLED;
+}
+#include "d3d.inc"
+BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOMEMORY *mem, DWORD *fourcc,
+                                   DWORD *codes)
+{
+    Display *p = (Display *)dh;
+    if (!p || p != primary || !p->bits) return FALSE;
+    ULONG cards = 0;
+    BOOL yes = request(p->port, TEST_QUERY, NULL, 0, &cards, 4);
+    if (!yes || !cards || cards > 2) return FALSE;
+    p->cards = cards;
+    *n = 1;
+    *fourcc = 0;
+    if (mem) {
+        zero_bytes(mem, sizeof(*mem));
+        mem->dwFlags = VIDMEM_ISLINEAR;
+        mem->fpStart = FB_SIZE;
+        mem->fpEnd = VRAM - 1;
+    }
+    zero_bytes(info, sizeof(*info));
+    info->dwSize = sizeof(*info);
+    VIDEOMEMORYINFO *v = &info->vmiData;
+    v->fpPrimary = 0;
+    v->pvPrimary = p->bits;
+    v->dwDisplayWidth = p->width;
+    v->dwDisplayHeight = p->height;
+    v->lDisplayPitch = p->pitch;
+    v->dwOffscreenAlign = v->dwZBufferAlign = v->dwTextureAlign = v->dwOverlayAlign = v->dwAlphaAlign = 16;
+    v->ddpfDisplay.dwSize = sizeof(DDPIXELFORMAT);
+    v->ddpfDisplay.dwFlags = DDPF_RGB;
+    v->ddpfDisplay.dwRGBBitCount = p->bpp;
+    v->ddpfDisplay.dwRBitMask = p->bpp == 16 ? 0xf800 : 0xff0000;
+    v->ddpfDisplay.dwGBitMask = p->bpp == 16 ? 0x7e0 : 0x00ff00;
+    v->ddpfDisplay.dwBBitMask = p->bpp == 16 ? 0x1f : 0x0000ff;
+    DDNTCORECAPS *c = &info->ddCaps;
+    c->dwSize = sizeof(*c);
+    c->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_3D;
+    c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED;
+    c->dwZBufferBitDepths = DDBD_16;
+    c->ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE |
+                        DDSCAPS_VIDEOMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE;
+    if (can_flip(p))
+        c->ddsCaps.dwCaps |= DDSCAPS_FLIP | DDSCAPS_COMPLEX | DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER;
+#ifdef RS_XPDM_DX8
+    c->ddsCaps.dwCaps |= DDSCAPS_MIPMAP | DDSCAPS_COMPLEX;
+#endif
+    c->dwVidMemTotal = VRAM;
+    c->dwVidMemFree = VRAM - FB_SIZE;
+    c->dwRops[0xcc >> 5] |= 1u << (0xcc & 31);
+    init_d3d(info);
+    return TRUE;
+}
+BOOL APIENTRY DrvEnableDirectDraw(DHPDEV dh, DD_CALLBACKS *drv, DD_SURFACECALLBACKS *surface,
+                                  DD_PALETTECALLBACKS *palette)
+{
+    drv->dwSize = sizeof(*drv);
+    drv->dwFlags = DDHAL_CB32_MAPMEMORY | DDHAL_CB32_CANCREATESURFACE | DDHAL_CB32_CREATESURFACE;
+    drv->MapMemory = rs_map;
+    drv->CanCreateSurface = rs_can;
+    drv->CreateSurface = rs_create;
+    surface->dwSize = sizeof(*surface);
+    surface->dwFlags = DDHAL_SURFCB32_BLT | DDHAL_SURFCB32_DESTROYSURFACE;
+    surface->DestroySurface = rs_destroy;
+    surface->Blt = rs_blt;
+    if (can_flip((Display *)dh)) {
+        surface->dwFlags |= DDHAL_SURFCB32_FLIP | DDHAL_SURFCB32_GETFLIPSTATUS;
+        surface->Flip = rs_flip;
+        surface->GetFlipStatus = rs_flip_status;
+    }
+    palette->dwSize = sizeof(*palette);
+    return TRUE;
+}
+void APIENTRY DrvDisableDirectDraw(DHPDEV dh)
+{
+    EngAcquireSemaphore(lock);
+    if (primary == (Display *)dh) {
+        scan_page(primary, 0);
+        clear_context();
+    }
+    EngReleaseSemaphore(lock);
+}

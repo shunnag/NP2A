@@ -1,0 +1,126 @@
+// NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Windows 2000 linear display protocol documented in NP21/W's
+// wab/npdisp2k/npdisp_w2k.h. The device has no host graphics or CPU ABI.
+#ifndef NP2A_RS_ND2_H
+#define NP2A_RS_ND2_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define ND2_BASE 0xc0000000u
+#define ND2_CONTROL 0xefff0000u
+enum { ND2_SIZE = 64 * 1024 * 1024, ND2_PAGE = 4096 };
+
+// Explicit opt-in to page flipping. Keep public NPDISP modes unchanged.
+enum {
+    ND2_RGB565 = 0x565, ND2_XRGB = 0x888,
+    ND2_SCAN = 0x44, ND2_HAS_565 = 0x48, ND2_HAS_XRGB = 0x4c,
+    ND2_HAS_GPU = 0x50, ND2_GPU_STATE = 0x54, ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
+    ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
+};
+
+// Aligned, read-only status. A queued offscreen transfer can accept
+// a flip to that same page without waiting for the GPU.
+enum { ND2_GPU_DRAW = 1u << 26, ND2_GPU_IMAGE = 1u << 27, ND2_GPU_FLIP = 1u << 28 };
+
+static inline bool nd2_paged(uint32_t kind)
+{
+    return kind == ND2_RGB565 || kind == ND2_XRGB;
+}
+
+typedef struct {
+    uint32_t active, mode, address, status;
+    uint32_t width, height, depth, stride;
+} ND2State;
+
+typedef struct {
+    uint16_t x, y;
+    uint16_t hot_x, hot_y, width, height, pitch, format;
+} ND2Pointer;
+
+// Only the bus owner sets this fence. A page may become the logical
+// front before its pixels can be consumed by the CPU or a host scan.
+typedef struct {
+    uint32_t base;
+    bool image, flipped;
+    bool (*busy)(void);
+} ND2Fence;
+
+// Optional, synchronous extensions of the command register. The portable
+// device keeps returning unsupported until the host binds a handler.
+enum { ND2_OK = 1, ND2_INVALID, ND2_UNSUPPORTED };
+// Optional host observer. Only full-screen updates can present a
+// completed 3D image. Counters and callbacks are outside the saved state.
+enum { ND2_DISPLAY_MODE, ND2_DISPLAY_FLIP, ND2_DISPLAY_COPY, ND2_DISPLAY_RENDER,
+       ND2_CORE_ENTER, ND2_CORE_LEAVE };
+typedef struct ND2 {
+    ND2State state;
+    // Private colour and depth storage of the integrated adapter. Neither
+    // plane aliases the guest-visible heap or a PCI aperture.
+    uint16_t *gpu; // RGB565, Z16 and X8R8G8B8 planes in that order
+    void (*gpu_finish)(void);
+    ND2Fence *fence;
+    bool gpu_used, sync_status; // host test policy, outside ND2State
+    // Optional synchronous sink, borrowed for a single core call.
+    uint64_t render_id; // zero unless this flip was counted by the timing sink
+    void (*present)(void *, const uint32_t *, uint32_t, uint32_t, uint64_t);
+    void *present_context;
+    void (*display_event)(struct ND2 *, unsigned kind, uint32_t source);
+    unsigned (*extension)(struct ND2 *, uint32_t op);
+    // Only ordinary memory on the calling CPU. The page callback never
+    // walks a device or exposes a guest pointer as a host address.
+    uint8_t *(*page)(void *context, uint32_t linear, bool write);
+    void *context;
+    uint32_t *pixels, *scratch;
+    // A host-only texture snapshot is reusable until the next VRAM
+    // write. Zero means that no proof of unchanged contents exists.
+    uint64_t texture_epoch;
+    unsigned capacity, written;
+    uint32_t scan_base;
+    bool dirty, resized, accelerate, movsd, regions, text, effects, scale;
+    ND2Pointer cursor;
+    uint8_t *shape;
+    uint32_t *output;
+    unsigned left, top, right, bottom;
+    unsigned changed_start, changed_end;
+    bool pointer, composited;
+} ND2;
+
+static inline void nd2_sync(ND2 *d)
+{
+    if (d->fence) d->gpu_finish();
+}
+
+bool nd2_create(ND2 *, uint8_t *(*page)(void *, uint32_t, bool), void *context);
+void nd2_destroy(ND2 *);
+bool nd2_request(ND2 *, void *packet, unsigned bytes);
+bool nd2_valid(const ND2State *);
+bool nd2_scan_valid(const ND2State *, uint32_t offset);
+bool nd2_geometry(const ND2 *, unsigned *width, unsigned *height);
+unsigned nd2_pointer_size(const ND2Pointer *);
+const uint32_t *nd2_scanout(ND2 *);
+
+// Called after an immediate page switch or completion of a queued one.
+// A hidden page, an unfinished transfer and ordinary GDI writes still
+// use the regular framebuffer path. Never wait here for another frame.
+static inline void nd2_present_flip(ND2 *d)
+{
+    if (!d->present || !d->gpu || d->fence || !d->dirty ||
+        (d->state.active != ND2_XRGB && d->state.active != ND2_RGB565)) return;
+    unsigned w, h;
+    if (!nd2_geometry(d, &w, &h)) return;
+    const uint32_t *pixels = nd2_scanout(d);
+    if (!pixels) return;
+    d->present(d->present_context, pixels, w, h, d->display_event ? d->render_id : 0);
+    d->dirty = false;
+}
+
+// Caller has already validated the complete readable input span.
+bool nd2_copy_forward(ND2 *, uint32_t address, const uint8_t *source, unsigned bytes);
+uint32_t nd2_read(ND2 *, uint32_t address, unsigned bytes);
+void nd2_write(ND2 *, uint32_t address, unsigned bytes, uint32_t value);
+static inline bool nd2_contains(uint32_t address)
+{
+    return address - ND2_BASE < ND2_SIZE || address - ND2_CONTROL < ND2_PAGE;
+}
+#endif

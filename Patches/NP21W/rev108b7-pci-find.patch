@@ -1,0 +1,29 @@
+Subject: bios: honour SI when finding PCI devices with the same IDs
+Upstream-Status: proposed
+
+PCI BIOS 2.1 section 4.1.2, Find PCI Device, defines a zero-based
+index in SI. Decrement only on a match, just as Find PCI Class Code
+does. A second card must not be confused with the first, and the
+iteration must terminate. Reserve vendor FFFFh for BAD_VENDOR_ID.
+
+--- a/bios/bios1a.c
++++ b/bios/bios1a.c
+@@ -121,10 +121,17 @@
+ 
+ 		case 0x02: // FIND PCI DEVICE
+ 			// デバイスを探す
++			if (CPU_DX == 0xffff) {
++				CPU_AH = PCIBIOS_STATUS_BAD_VENDOR_ID;
++				CPU_FLAGL |= C_FLAG;
++				break;
++			}
++			idx = CPU_SI;
+ 			for(i=0;i<PCI_DEVICES_MAX;i++){
+ 				if(pcidev.devices[i].enable){
+ 					if(pcidev.devices[i].header.deviceID == CPU_CX && pcidev.devices[i].header.vendorID == CPU_DX){
+-						break;
++						if (idx == 0) break;
++						idx--;
+ 					}
+ 				}
+ 			}

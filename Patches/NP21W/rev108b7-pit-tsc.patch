@@ -1,0 +1,118 @@
+Subject: ia32: reconcile RDTSC with the current event deadline
+Upstream-Status: proposed
+
+nevent_set() can shorten the current slice and the remaining time together.
+The initial TSC credit is still based on the original slice. Reading that
+credit minus only the new remainder overstates elapsed time until dispatch
+returns. Read the same corrected credit that will be committed on exit.
+
+Keep the credit across CPU_SHUT (ia32_initreg clears the MSR) and widen
+the clock products before division. Preserve the -1 sentinel, the two
+guest counter modes and the HAXM and WHPX counter paths.
+
+--- a/pccore.h
++++ b/pccore.h
+@@ -494,6 +494,9 @@
+ void pccore_init(void);
+ void pccore_term(void);
+ void pccore_reset(void);
++#if defined(USE_TSC)
++UINT64 pccore_tsc_now(void);
++#endif
+ void pccore_exec(BOOL draw);
+ 
+ void pccore_postevent(UINT32 event);
+--- a/pccore.c
++++ b/pccore.c
+@@ -1573,10 +1573,30 @@
+ }
+ #endif
+ 
++#if defined(USE_TSC)
++/* Keep the dispatch credit in static storage across setjmp/longjmp. */
++static UINT64 tsc_credit;
++
++static UINT64 pccore_tsc_clocks(SINT32 clocks) {
++	if (pccore.multiple == pccore.maxmultiple) return clocks;
++	return (SINT64)clocks * pccore.maxmultiple / pccore.multiple;
++}
++
++UINT64 pccore_tsc_now(void) {
++	UINT64 now = CPU_MSR_TSC;
++	if (tsc_credit) {
++		now = now - tsc_credit + pccore_tsc_clocks(CPU_BASECLOCK);
++	}
++	if (CPU_REMCLOCK != -1) {
++		now -= pccore_tsc_clocks(CPU_REMCLOCK);
++	}
++	return now;
++}
++#endif
++
+ void pccore_exec(BOOL draw) {
+ 
+ 	// ここでローカル変数を使うとsetjmp周りの最適化で破壊される可能性があるので注意
+-	static UINT32 baseclk = 0;
+ 	//UINT32 lastclock;
+ 	//UINT32 mflag = 0;
+ 
+@@ -1617,8 +1637,8 @@
+ 		resetcnt++;
+ #endif
+ #if defined(USE_TSC)
+-		CPU_MSR_TSC += CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
+-		baseclk = CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
++		tsc_credit = pccore_tsc_clocks(CPU_BASECLOCK);
++		CPU_MSR_TSC += tsc_credit;
+ #endif
+ 		pic_irq();
+ #if defined(SUPPORT_IA32_HAXM)
+@@ -1690,6 +1710,9 @@
+ 			}
+ #endif
+ 			CPU_SHUT();
++#if defined(USE_TSC)
++			CPU_MSR_TSC = tsc_credit;
++#endif
+ 		}
+ #if defined(SUPPORT_IA32_HAXM)
+ 		if (np2hax.enable) {
+@@ -1718,7 +1741,8 @@
+ #endif
+ 		}
+ #if defined(USE_TSC)
+-		CPU_MSR_TSC = CPU_MSR_TSC - baseclk + CPU_BASECLOCK * pccore.maxmultiple / pccore.multiple;
++		CPU_MSR_TSC = CPU_MSR_TSC - tsc_credit + pccore_tsc_clocks(CPU_BASECLOCK);
++		tsc_credit = 0;
+ #endif
+ #if defined(SUPPORT_HRTIMER)
+ 		upd4990_hrtimer_count();
+--- a/i386c/ia32/instructions/system_inst.c
++++ b/i386c/ia32/instructions/system_inst.c
+@@ -1245,24 +1245,14 @@
+ #if !defined(SUPPORT_IA32_HAXM) && !defined(SUPPORT_IA32_WHPX)
+ 	if(np2cfg.consttsc){
+ 		// CPUクロックに依存しないカウンタ値にする
+-		UINT64 tsc_tmp;
+-		if(CPU_REMCLOCK != -1){
+-			tsc_tmp = CPU_MSR_TSC - CPU_REMCLOCK * pccore.maxmultiple / pccore.multiple;
+-		}else{
+-			tsc_tmp = CPU_MSR_TSC;
+-		}
++		UINT64 tsc_tmp = pccore_tsc_now();
+ 		CPU_EDX = ((tsc_tmp >> 32) & 0xffffffff);
+ 		CPU_EAX = (tsc_tmp & 0xffffffff);
+ 	}else{
+ 		// CPUクロックに依存するカウンタ値にする
+ 		static UINT64 tsc_last = 0;
+ 		static UINT64 tsc_cur = 0;
+-		UINT64 tsc_tmp;
+-		if(CPU_REMCLOCK != -1){
+-			tsc_tmp = CPU_MSR_TSC - CPU_REMCLOCK * pccore.maxmultiple / pccore.multiple;
+-		}else{
+-			tsc_tmp = CPU_MSR_TSC;
+-		}
++		UINT64 tsc_tmp = pccore_tsc_now();
+ 		tsc_cur += (tsc_tmp - tsc_last) * pccore.multiple / pccore.maxmultiple;
+ 		tsc_last = tsc_tmp;
+ 		CPU_EDX = ((tsc_cur >> 32) & 0xffffffff);

@@ -1,0 +1,699 @@
+// RS-GPU and optional virtual PCI boards share the command decoder.
+// No guest code or shader text is passed to a host compiler.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+#include "stream.h"
+#include "transform8.h"
+#include "shade8.h"
+#include "pixel_state8.h"
+#include <stdlib.h>
+
+#include "gpu8.h"
+
+typedef struct {
+    uint16_t *color, *depth;
+    unsigned stride;
+    uint32_t *xrgb;
+} RS8View;
+
+typedef struct {
+    V2Card *chip;
+    RS8View view[2];
+    const uint8_t *ram;
+    uint64_t epoch;
+    const RS8Packet *q;
+    RS8Layer next, third;
+    float bump[6];
+} RS8Target;
+
+static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d, const RS8Packet *q)
+{
+    if (!d->pixels || !q->width || !q->height || q->width > 1024 || q->height > 768 ||
+        (q->version != RS8_VERSION && (pair || q->version != RS8_VERSION_XRGB)) ||
+        q->size != sizeof(*q) || q->cards != count ||
+        (count != 1 && count != 2)) return false;
+    if (!pair) {
+        if (!d->gpu || count != 1) return false;
+        r->view[0] = (RS8View){d->gpu, d->gpu + ND2_GPU_WORDS, ND2_GPU_PITCH,
+            q->version == RS8_VERSION_XRGB ? (uint32_t *)d->gpu + ND2_GPU_WORDS : NULL};
+    } else if (d->gpu || (count == 2 && !v2_linked(pair, pair + 1))) return false;
+    for (unsigned i = 0; pair && i < count; ++i) {
+        V2Card *c = pair + i;
+        V2Surface surface, *s = &surface;
+        if (!c->enabled || c->front > 1 || c->front != pair->front || c->pending || c->reg[V2_INIT0/4] ||
+            c->reg[V2_LFB_MODE/4] != 64 || c->reg[V2_CMD_DEPTH/4] || c->reg[V2_CMD_HOLES/4] ||
+            !v2_surface(c, s) || s->width < q->width || s->height < q->height ||
+            s->step != count || s->phase != i || s->words > V2_WORDS / 3) return false;
+        r->view[i] = (RS8View){c->frame + (c->front ^ 1) * s->words,
+                               c->frame + 2 * s->words, s->stride, NULL};
+    }
+    r->chip = pair;
+    r->ram = (const uint8_t *)d->pixels;
+    r->epoch = d->texture_epoch;
+    r->q = q;
+    r->next = r->third = (RS8Layer){0};
+    memset(r->bump, 0, sizeof r->bump);
+    return true;
+}
+
+static bool rs8_range(unsigned addr, unsigned size)
+{
+    return addr && addr < 0x80000000u && size <= 0x80000000u - addr;
+}
+
+// Callers bound the copy by stream kind before requesting any pages.
+static bool rs8_copy_pages(ND2 *d, void *dest, unsigned addr, unsigned size)
+{
+    if (!rs8_range(addr, size) || !d->page) return false;
+    uint8_t *out = dest;
+    while (size) {
+        unsigned off = addr & (ND2_PAGE - 1);
+        unsigned n = ND2_PAGE - off < size ? ND2_PAGE - off : size;
+        const uint8_t *page = d->page(d->context, addr - off, false);
+        if (!page) return false;
+        memcpy(out, page + off, n);
+        out += n;
+        addr += n;
+        size -= n;
+    }
+    return true;
+}
+
+static bool rs8_read(ND2 *d, void *dest, unsigned addr, unsigned size)
+{
+    return size <= RS8_MAX_INDICES && rs8_copy_pages(d, dest, addr, size);
+}
+
+static bool rs8_blend_op(unsigned op)
+{
+    return (op >= 1 && op <= 6) || op == 9 || op == 10;
+}
+
+static bool rs8_argument(unsigned a)
+{
+    // DIFFUSE through SPECULAR plus COMPLEMENT and ALPHAREPLICATE.
+    // TEMP (5) needs a separate register, it is not CURRENT.
+    return !(a & ~0x3fu) && (a & 15) <= 4;
+}
+
+static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
+{
+    bool unbound = image->format == RS8_COLOR_ONLY;
+    bool valid = unbound ? !image->levels && rs8_untextured(t) :
+                           rs8_image_valid(image, XPDM_HEAP, XPDM_BYTES) &&
+                           rs8_matches_image(t->color, image->format);
+    return valid &&
+           t->color >= 1 && (t->color <= 11 || t->color == RS8_DOT3 || rs8_bump(t->color)) &&
+           (t->alpha <= 11 || t->alpha == RS8_DOT3) && (t->u == 1 || t->u == 3) &&
+           (t->v == 1 || t->v == 3) && t->mag >= 1 && t->mag <= 2 && t->min >= 1 && t->min <= 2 &&
+           t->mip <= 3 && rs8_argument(t->color1) && rs8_argument(t->color2) &&
+           rs8_argument(t->alpha1) && rs8_argument(t->alpha2);
+}
+
+static bool rs8_style_ok(const RS8Packet *q)
+{
+    const RS8Style *s = &q->style;
+    if (s->cull < 1 || s->cull > 3 || s->shade < 1 || s->shade > 2 || s->z > 1 ||
+        (s->z && (s->compare_z < 1 || s->compare_z > 8)) ||
+        (s->test && (s->compare < 1 || s->compare > 8 || s->reference > 255)) ||
+        (s->blend && (!rs8_blend_op(s->source) || !rs8_blend_op(s->destination)))) return false;
+    return !rs8_active(&q->image) || rs8_layer_ok(&q->image, &s->stage);
+}
+
+static uint16_t rs8_index16(const uint8_t *p)
+{
+    uint16_t n;
+    memcpy(&n, p, 2);
+    return n;
+}
+
+// The runtime often reuses a large vertex buffer for many small draws.
+// Keep a translation only while the current CPU is in this synchronous
+// call. A vertex crossing a page must be copied from two validated pages.
+typedef struct {
+    ND2 *d;
+    const uint8_t *page;
+    unsigned base;
+} RS8Reader;
+
+static bool rs8_source(const RS8Packet *q, RS8Reader *r, unsigned index,
+                        const uint8_t **out, uint8_t split[RS8_MAX_STRIDE])
+{
+    if (index >= q->bytes / q->stride) return false;
+    unsigned addr = q->vertices + q->stride * index, off = addr & (ND2_PAGE - 1);
+    const uint8_t *src;
+    if (off + q->stride <= ND2_PAGE) {
+        if (!r->page || r->base != addr - off) {
+            r->base = addr - off;
+            r->page = r->d->page(r->d->context, r->base, false);
+            if (!r->page) return false;
+        }
+        src = r->page + off;
+    } else {
+        if (q->stride > RS8_MAX_STRIDE || !rs8_read(r->d, split, addr, q->stride)) return false;
+        src = split;
+    }
+    *out = src;
+    return true;
+}
+
+static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *next,
+                              const RS8Layer *third, RS8Reader *r, unsigned index)
+{
+    uint8_t split[RS8_MAX_STRIDE];
+    const uint8_t *src;
+    if (!rs8_source(q, r, index, &src, split)) return false;
+    memcpy(v, src, 16);
+    if (!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->z) ||
+        fabsf(v->x) > 8192.f || fabsf(v->y) > 8192.f || fabsf(v->z) > 65536.f) return false;
+    src += 16;
+    v->diffuse = 0xffffffffu;
+    v->secondary = 0xffffffffu;
+    if (q->fvf & 64) {
+        memcpy(&v->diffuse, src, 4);
+        src += 4;
+    }
+    if (q->fvf & 128) {
+        memcpy(&v->secondary, src, 4);
+        src += 4;
+    }
+    v->u = v->v = v->u1 = v->v1 = v->u2 = v->v2 = 0;
+    if (third && third->image.levels) memcpy(&v->u2, src + 8 * third->stage.coord, 8);
+    if (next->image.levels) memcpy(&v->u1, src + 8 * next->stage.coord, 8);
+    if (q->image.levels) {
+        memcpy(&v->u, src + 8 * q->style.stage.coord, 8);
+    } else if (!next->image.levels && !(third && third->image.levels)) v->rw = 1.f;
+    return true;
+}
+
+// Perform culling before evaluating attributes. Software T&L may leave
+// unused texture coordinates undefined on a back face. Never interpolate
+// an invalid coordinate on a visible face, even in a deferred draw.
+static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
+                           RS8PSUV *attr)
+{
+    V2Point p[3];
+    int left = (int)q->width, top = (int)q->height, right = 0, bottom = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        int x = (int)roundf(v[i].x * 16.f), y = (int)roundf(v[i].y * 16.f);
+        p[i] = (V2Point){x, y};
+        v[i].x = x * .0625f;
+        v[i].y = y * .0625f;
+        if (x / 16 < left) left = x / 16;
+        if (y / 16 < top) top = y / 16;
+        if ((x + 15) / 16 > right) right = (x + 15) / 16;
+        if ((y + 15) / 16 > bottom) bottom = (y + 15) / 16;
+    }
+    int64_t area = v2_side(p[0], p[1], p[2]);
+    *keep = false;
+    if (!area || (area > 0 && q->style.cull == 2) || (area < 0 && q->style.cull == 3)) return true;
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (right > (int)q->width) right = (int)q->width;
+    if (bottom > (int)q->height) bottom = (int)q->height;
+    if (right <= left || bottom <= top) return true;
+    unsigned cost = (unsigned)(right - left) * (unsigned)(bottom - top);
+    if (cost > *budget) return false;
+    *budget -= cost;
+    // A nearly singular projection can give one corner a very large UV
+    // even on a small, visible triangle. Keep derivatives bounded here.
+    // The sampler reduces the interpolated result before texel indexing.
+    if (rs8_active(&q->image)) for (unsigned i = 0; i < 3; ++i) {
+        if (!isfinite(v[i].u) || !isfinite(v[i].v) || !isfinite(v[i].u1) || !isfinite(v[i].v1) ||
+            !isfinite(v[i].u2) || !isfinite(v[i].v2) ||
+            fabsf(v[i].u2) > 0x1p27f || fabsf(v[i].v2) > 0x1p27f ||
+            fabsf(v[i].u1) > 0x1p27f || fabsf(v[i].v1) > 0x1p27f || fabsf(v[i].u) > 0x1p27f ||
+            fabsf(v[i].v) > 0x1p27f || !(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
+    }
+    if (area < 0) {
+        RS8Vertex swap = v[1];
+        v[1] = v[2];
+        v[2] = swap;
+        if (attr) {
+            RS8PSUV temp = attr[1];
+            attr[1] = attr[2];
+            attr[2] = temp;
+        }
+    }
+    *keep = true;
+    return true;
+}
+
+static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep)
+{
+    return rs8_order_face(q, v, budget, keep, NULL);
+}
+
+// Both transformed and object-space draws use the same DP2 order.
+static unsigned rs8_vertex_index(const RS8Packet *q, const uint8_t *ix, unsigned j, unsigned i)
+{
+    if (q->primitive == RS8_SINGLE)
+        return q->start + (ix ? rs8_index16(ix + q->index_stride * j + 2 * i) : 3 * j + i);
+    unsigned n = q->primitive == RS8_FAN ? (i ? j + i : 0) : j + (i < 2 ? (i ^ (j & 1)) : 2);
+    return q->start + (ix ? rs8_index16(ix + 2 * n) : n);
+}
+
+static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigned *size)
+{
+    bool list = q->primitive == RS8_SINGLE;
+    // An indexed DDI8 stream starts at the first pinned vertex. Its
+    // WORD indices are relative to a possibly earlier base. A negative
+    // bias is encoded modulo 2^32 and bounded by the largest WORD index.
+    // An index below the minimum will remain out of range after addition.
+    if (q->start > 65535 && (!q->indices || q->start < 0u - 65535u)) return false;
+    if (stride != q->stride || !stride || stride > RS8_MAX_STRIDE || !d->page ||
+        !rs8_range(q->vertices, q->bytes) || q->bytes < stride || q->bytes % stride ||
+        q->bytes > RS8_MAX_VERTICES * stride ||
+        q->count > RS8_MAX_PRIMITIVES || !q->count ||
+        q->primitive < RS8_SINGLE || q->primitive > RS8_FAN ||
+        (q->indices ? list ? q->index_stride != 6 && q->index_stride != 8 : q->index_stride != 2
+                    : q->index_stride != 0)) return false;
+    *size = q->index_stride * (q->count + (list ? 0 : 2));
+    return *size <= RS8_MAX_INDICES;
+}
+
+// Validate an entire draw before touching either frame buffer. No pointer
+// into a CPU page survives this function, even if the draw is deferred.
+static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const RS8Layer *third)
+{
+    unsigned coords = (q->fvf >> 8) & 15;
+    // An absent SPECULAR is white as a texture argument. It must
+    // not add a white highlight after the texture cascade.
+    if (!(q->fvf & 128)) q->style.specular = 0;
+    unsigned stride = 16 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4 + coords * 8;
+    unsigned size;
+    if ((q->fvf & ~0xfc0u) != 4 || coords > 8 || (q->image.levels && q->style.stage.coord >= coords) ||
+        (next->image.levels && next->stage.coord >= coords) || (third && third->image.levels && third->stage.coord >= coords) ||
+        !rs8_input(d, q, stride, &size)) return NULL;
+    unsigned out = 3 * q->count * sizeof(RS8Vertex);
+    RS8Vertex *verts = malloc(out + size);
+    if (!verts) return NULL;
+    uint8_t *ix = (uint8_t *)verts + out;
+    RS8Reader reader = {.d = d};
+    if (size && !rs8_read(d, ix, q->indices, size)) goto bad;
+    // Cap worst-case overdraw independently of the vertex/index byte cap.
+    unsigned budget = 128 * 1024 * 1024, visible = 0;
+    for (unsigned j = 0; j < q->count; ++j) {
+        RS8Vertex *v = verts + 3 * visible;
+        for (unsigned i = 0; i < 3; ++i) {
+            unsigned n = rs8_vertex_index(q, size ? ix : NULL, j, i);
+            if (!rs8_decode_vertex(v + i, q, next, third, &reader, n)) goto bad;
+        }
+        bool keep;
+        if (!rs8_face(q, v, &budget, &keep)) goto bad;
+        visible += keep;
+    }
+    q->count = visible;
+    return verts;
+bad:
+    free(verts);
+    return NULL;
+}
+
+static inline unsigned rs8_z(float z)
+{
+#pragma clang fp contract(off)
+    return (unsigned)(fminf(1.f, fmaxf(0.f, z)) * 65535.f + .5f);
+}
+
+static void rs8_clear(RS8Target *r)
+{
+    const RS8Packet *q = r->q;
+    uint16_t rgb = v2_rgb(q->background);
+    float depth;
+    memcpy(&depth, &q->clear_z, 4);
+    uint16_t z = (uint16_t)rs8_z(depth);
+    // The RS-GPU planes have a fixed pitch. A full-width clear
+    // needs no row walks or per-pixel loads of packet fields. The
+    // counters and alternating scan lines belong to the V2 path.
+    const RS8View *v = r->view;
+    if (!r->chip && !q->left && q->right == v->stride) {
+        unsigned at = q->top * v->stride, n = (q->bottom - q->top) * v->stride;
+        if (q->clear & 1) {
+            if (v->xrgb) {
+                uint32_t color = q->background & 0xffffffu;
+                uint32_t *out = v->xrgb + at;
+                if (!color) memset(out, 0, n * sizeof(*out));
+                else for (unsigned i = 0; i < n; ++i) out[i] = color;
+            } else {
+                uint16_t *out = v->color + at;
+                if (!rgb) memset(out, 0, n * sizeof(*out));
+                else for (unsigned i = 0; i < n; ++i) out[i] = rgb;
+            }
+        }
+        if (q->clear & 2) {
+            uint16_t *out = v->depth + at;
+            if (z == 65535 || !z) memset(out, z & 255, n * sizeof(*out));
+            else for (unsigned i = 0; i < n; ++i) out[i] = z;
+        }
+        return;
+    }
+    for (unsigned y = q->top; y < q->bottom; ++y) {
+        unsigned i = y & (q->cards - 1);
+        RS8View *s = r->view + i;
+        unsigned row = (y / q->cards) * s->stride;
+        uint16_t *dst = s->color + row;
+        uint16_t *aux = s->depth + row;
+        if (q->clear & 1) {
+            if (s->xrgb) {
+                for (unsigned x = q->left; x < q->right; ++x)
+                    s->xrgb[row + x] = q->background & 0xffffffu;
+            } else for (unsigned x = q->left; x < q->right; ++x) dst[x] = rgb;
+            if (r->chip) {
+                r->chip[i].fragments += q->right - q->left;
+                v2_count(r->chip + i, V2_PIX_OUT, q->right - q->left);
+            }
+        }
+        if (q->clear & 2) for (unsigned x = q->left; x < q->right; ++x) aux[x] = z;
+    }
+}
+
+// Perspective-correct normalized coordinates. Estimate mip LOD at the
+// centroid from the derivatives of the two rational planes.
+static float rs8_lod(const RS8Image *m, const RS8Vertex *v, float inverse, unsigned layer)
+{
+    if (!m->levels) return 0.f;
+    RS8UV size = {(float)m->width, (float)m->height};
+    RS8UV p[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        RS8UV uv = layer == 2 ? (RS8UV){v[i].u2, v[i].v2} :
+                   layer == 1 ? (RS8UV){v[i].u1, v[i].v1} : (RS8UV){v[i].u, v[i].v};
+        p[i] = uv * size * v[i].rw;
+    }
+    float w = v[0].rw + v[1].rw + v[2].rw;
+    RS8UV center = (p[0] + p[1] + p[2]) / w;
+    RS8UV a = p[1] - p[0] - center * (v[1].rw - v[0].rw);
+    RS8UV b = p[2] - p[0] - center * (v[2].rw - v[0].rw);
+    RS8UV dx = a * (v[2].y - v[0].y) - b * (v[1].y - v[0].y);
+    RS8UV dy = b * (v[1].x - v[0].x) - a * (v[2].x - v[0].x);
+    float scale = 3.f * inverse / w;
+    dx *= scale;
+    dy *= scale;
+    return .5f * log2f(fmaxf(1.e-20f, fmaxf(dx.x * dx.x + dx.y * dx.y, dy.x * dy.x + dy.y * dy.y)));
+}
+
+// A bump stage changes only the following lookup. CURRENT keeps the
+// previous colour, including the base layer of a three-stage material.
+static RS8UV rs8_perturb(RS8UV uv, RS8Color t, const float m[6], unsigned op, float *light)
+{
+#pragma clang fp contract(off)
+    uv.x += t.x * m[0] + t.y * m[2];
+    uv.y += t.x * m[1] + t.y * m[3];
+    *light = op == RS8_BUMP_LUMINANCE ? fminf(1.f, fmaxf(0.f, t.z * m[4] + m[5])) : 1.f;
+    return uv;
+}
+
+static inline __attribute__((always_inline)) void
+rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const RS8PSFace *face)
+{
+#pragma clang fp contract(off)
+    const RS8Packet *q = r->q;
+    const RS8Style *s = &q->style;
+    V2Point grid[3];
+    const RS8Vertex *v = vertices;
+    bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
+    int first_y = (int)q->height, end_y = 0;
+    for (unsigned j = 0; j < 3; ++j) {
+        int x = (int)(v[j].x * 16), y = (int)(v[j].y * 16);
+        grid[j] = (V2Point){x + 8, y + 8};
+        if (y / 16 < first_y) first_y = y / 16;
+        if ((y + 15) / 16 > end_y) end_y = (y + 15) / 16;
+    }
+    int64_t area = v2_side(grid[0], grid[1], grid[2]);
+    if (first_y < 0) first_y = 0;
+    if (end_y > (int)q->height) end_y = (int)q->height;
+    RS8Color color[3], extra[3];
+    RS8Color uv[3];
+    RS8UV uv2[3];
+    for (unsigned j = 0; j < 3; ++j) {
+        color[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].diffuse);
+        extra[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].secondary);
+        uv[j] = (RS8Color){v[j].u, v[j].v, v[j].u1, v[j].v1};
+        uv2[j] = (RS8UV){v[j].u2, v[j].v2};
+        if (!affine) {
+            uv[j] *= v[j].rw;
+            uv2[j] *= v[j].rw;
+        }
+    }
+    for (unsigned i = 0; r->chip && i < q->cards; ++i) {
+        ++r->chip[i].triangles;
+        v2_count(r->chip + i, V2_TRI_OUT, 1);
+    }
+    float inverse = 1.f / (float)area;
+    float lod = rs8_lod(&q->image, v, inverse * 256.f, 0);
+    const RS8Layer *next = &r->next;
+    float lod1 = rs8_lod(&next->image, v, inverse * 256.f, 1);
+    const RS8Layer *last = &r->third;
+    float lod2 = rs8_lod(&last->image, v, inverse * 256.f, 2);
+    float dz = (float)(int32_t)s->bias * (1.f / 65535.f);
+    RS8Color fog = rs8_rgba(s->fog_color);
+    for (int y = first_y; y < end_y; ++y) {
+        unsigned left = 0, right = q->width;
+        if (!v2_span(grid, y * 16 + 8, &left, &right)) continue;
+        unsigned i = y & (q->cards - 1);
+        RS8View *view = r->view + i;
+        unsigned row = ((unsigned)y / q->cards) * view->stride;
+        uint16_t *out = view->color + row;
+        uint16_t *aux = view->depth + row;
+        unsigned fail = 0, alpha = 0;
+        for (unsigned x = left; x < right; ++x) {
+            V2Point sample = {(int)x * 16 + 8, y * 16 + 8};
+            float w0 = (float)v2_side(grid[1], grid[2], sample) * inverse;
+            float w1 = (float)v2_side(grid[2], grid[0], sample) * inverse;
+            float w2 = (float)v2_side(grid[0], grid[1], sample) * inverse;
+            unsigned z = rs8_z(w0 * v[0].z + w1 * v[1].z + w2 * v[2].z - dz);
+            if (s->z && !rs8_compare(s->compare_z, z, aux[x])) {
+                ++fail;
+                continue;
+            }
+            RS8Color src = w0 * color[0] + w1 * color[1] + w2 * color[2];
+            RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
+            if (ps) {
+                RS8Color w = {w0, w1, w2, 0};
+                if (!affine) {
+                    w *= (RS8Color){v[0].rw, v[1].rw, v[2].rw, 0};
+                    w /= w.x + w.y + w.z;
+                }
+                if (!rs8_ps_fragment(r->ram, ps, face, w, &src, second)) {
+                    ++alpha;
+                    continue;
+                }
+            } else if (rs8_active(&q->image) && s->stage.color != 1) {
+                RS8Color location = w0 * uv[0] + w1 * uv[1] + w2 * uv[2];
+                if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
+                RS8Color diffuse = src, factor = rs8_rgba(s->factor);
+                RS8Color t = rs8_filter(r->ram, &q->image, &s->stage, location.xy, lod);
+                float light = 1;
+                if (rs8_bump(s->stage.color))
+                    location.zw = rs8_perturb(location.zw, t, r->bump, s->stage.color, &light);
+                else src = rs8_combine(&s->stage, factor, diffuse, src, t, second);
+                if (rs8_active(&next->image)) {
+                    RS8Color other = rs8_filter(r->ram, &next->image, &next->stage, location.zw, lod1);
+                    other.xyz *= light;
+                    bool bump = rs8_bump(next->stage.color);
+                    if (!bump) src = rs8_combine(&next->stage, factor, diffuse, src, other, second);
+                    if (rs8_active(&last->image)) {
+                        RS8UV tc = w0 * uv2[0] + w1 * uv2[1] + w2 * uv2[2];
+                        if (!affine) tc /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
+                        light = 1.f;
+                        if (bump) tc = rs8_perturb(tc, other, r->bump, next->stage.color, &light);
+                        RS8Color tex = rs8_filter(r->ram, &last->image, &last->stage, tc, lod2);
+                        tex.xyz *= light;
+                        src = rs8_combine(&last->stage, factor, diffuse, src, tex, second);
+                    }
+                }
+            }
+            if (s->test && !rs8_compare(s->compare, (unsigned)(src.w * 255.f + .5f), s->reference)) {
+                ++alpha;
+                continue;
+            }
+            if (s->z && s->write_z) aux[x] = (uint16_t)z;
+            if (s->specular || s->fog) {
+                float a = src.w;
+                if (s->specular) src = rs8_normalize(src + second);
+                if (s->fog) src = fog + (src - fog) * second.w;
+                src.w = a;
+            }
+            if (s->blend) {
+                unsigned dest = view->xrgb ? view->xrgb[row + x] : v2_expand565(out[x]);
+                RS8Color dst = rs8_rgba(dest | 0xff000000u);
+                src = src * rs8_blend_weight(s->source, src, dst) + dst * rs8_blend_weight(s->destination, src, dst);
+            }
+            uint32_t rgb = rs8_pack(src);
+            if (view->xrgb) view->xrgb[row + x] = rgb & 0xffffffu;
+            else out[x] = s->dither ? v2_dither(rgb, x, y, false) : v2_rgb(rgb);
+        }
+        if (!r->chip) continue;
+        V2Card *c = r->chip + i;
+        unsigned n = right - left, written = n - fail - alpha;
+        c->fragments += written;
+        c->rejected += fail;
+        v2_count_pixels(c, n, fail, written);
+        v2_count(c, V2_ALPHA_FAIL, alpha);
+    }
+}
+
+static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
+{
+    rs8_raster(r, vertices, NULL, NULL);
+}
+
+#ifdef RS8_METAL
+#include "queue8.h"
+#else
+static void rs8_flush(void) {}
+static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *v)
+{
+    (void)r;
+    (void)v;
+    return false;
+}
+#endif
+
+#include "lighting8.h"
+#include "pixel_draw8.h"
+#ifdef RS8_METAL
+#include "mesh8.h"
+#endif
+
+static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
+{
+    RS8Packet q;
+    RS8Target r;
+    if (!nd2_request(d, &q, sizeof q) || !rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
+    bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
+    bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
+    bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
+    bool program = q.op == RS8_VS_DRAW;
+    bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE;
+    if (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) {
+#ifdef RS8_DEFER
+        if (q.op != RS8_END || !rs8_submit_end(d))
+#endif
+            rs8_flush();
+    }
+    switch (q.op) {
+    case RS8_PS_CASCADE:
+    case RS8_PS_DRAW: {
+        unsigned result = rs8_ps_draw(d, &r, &q);
+        if (result != ND2_OK) return result;
+        break;
+    }
+    case RS8_SKIN_PROBE:
+    case RS8_POINT_PROBE:
+    case RS8_TARGET_PROBE:
+        return d->gpu && !pair ? ND2_OK : ND2_UNSUPPORTED;
+    case RS8_PS_PROBE:
+    case RS8_VS_PROBE:
+    case RS8_STREAM_PROBE:
+    case RS8_COLOR_PROBE:
+    case RS8_WIDE_PROBE:
+    case RS8_TRIPLE_PROBE:
+    case RS8_DXT_PROBE:
+    case RS8_EFFECTS_PROBE:
+    case RS8_DUAL_PROBE:
+    case RS8_MODEL_PROBE:
+    case RS8_PROBE:
+        return ND2_OK;
+    case RS8_END:
+#ifdef RS8_METAL
+        rs8_stats.ends++;
+#endif
+        return ND2_OK;
+    case RS8_CLEAR:
+        if (!q.clear || q.clear > 3 || q.left >= q.right || q.top >= q.bottom ||
+            q.right > q.width || q.bottom > q.height) return ND2_INVALID;
+        rs8_clear(&r);
+        break;
+    case RS8_VS_DRAW:
+    case RS8_TRIPLE:
+    case RS8_TRIPLE_MODEL:
+    case RS8_ENV:
+    case RS8_ENV_MODEL:
+    case RS8_DUAL:
+    case RS8_DUAL_MODEL:
+    case RS8_DRAW:
+    case RS8_MODEL: {
+        if (!rs8_style_ok(&q)) return ND2_UNSUPPORTED;
+        RS8Vertex *verts;
+        RS8VSDraw draw;
+        RS8Triple *state = &draw.triple;
+        RS8Dual *data = &state->env.dual;
+        bool first = rs8_bump(q.style.stage.color);
+        if (program) {
+            if (!nd2_request(d, &draw, sizeof draw) || !draw.binding.layers ||
+                draw.binding.layers > 3) return ND2_INVALID;
+            triple = draw.binding.layers == 3;
+            dual = draw.binding.layers >= 2;
+            env = dual && first;
+        }
+        if (!triple && env != first) return ND2_UNSUPPORTED;
+        if (dual) {
+            unsigned bytes = triple ? sizeof *state : env ? sizeof state->env : sizeof *data;
+            if (!program && !nd2_request(d, state, bytes)) return ND2_INVALID;
+            r.next = data->second.layer;
+            bool middle = rs8_bump(r.next.stage.color);
+            if (middle && (!triple || first)) return ND2_UNSUPPORTED;
+            if (triple) {
+                r.third = state->third.layer;
+                if (r.third.stage.color <= 1 || rs8_bump(r.third.stage.color) ||
+                    !rs8_layer_ok(&r.third.image, &r.third.stage)) return ND2_UNSUPPORTED;
+            }
+            if ((first && !r.next.image.levels) || (middle && !r.third.image.levels))
+                return ND2_UNSUPPORTED;
+            if (first || middle) {
+                memcpy(r.bump, first ? state->env.bump : state->middle_bump, sizeof r.bump);
+                unsigned op = first ? q.style.stage.color : r.next.stage.color;
+                if (op == RS8_BUMP) r.bump[4] = r.bump[5] = 0;
+                for (unsigned i = 0; i < 6; ++i)
+                    if (!(fabsf(r.bump[i]) <= 32768.f)) return ND2_INVALID;
+            }
+            if (!rs8_active(&q.image) || q.style.stage.color <= 1 || r.next.stage.color <= 1 ||
+                !rs8_layer_ok(&r.next.image, &r.next.stage)) return ND2_UNSUPPORTED;
+        } else if (q.op == RS8_MODEL && !nd2_request(d, &data->model, sizeof data->model)) return ND2_INVALID;
+#ifdef RS8_METAL
+        if (!pair && ((program && q.primitive != RS8_POINTS &&
+                       rs8_mesh_triangles(d, &r, &data->model.tl, &draw.binding)) ||
+                      (q.op == RS8_MODEL && (q.primitive == RS8_POINTS ? rs8_mesh_points(d, &r) :
+                                            rs8_mesh_triangles(d, &r, &data->model.tl, NULL))) ||
+                      (q.primitive != RS8_POINTS && (q.op == RS8_DUAL_MODEL ||
+                       q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL) &&
+                       rs8_mesh_batch(d, &r, &data->model.tl, NULL, NULL,
+                                      &data->second, triple ? &state->third : NULL)))) {
+            rs8_stats.draws++;
+            break;
+        }
+#endif
+        if (q.primitive == RS8_POINTS) {
+            RS8PSBatch points = {.budget = RS8_AREA_LIMIT};
+            if (!rs8_points(d, &q, &points, NULL, program, dual, triple)) {
+                free(points.position);
+                return ND2_INVALID;
+            }
+            verts = points.position;
+            q.count = points.visible;
+        } else if (program) verts = rs8_vs_vertices(d, &q, &draw);
+        else if (q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL || q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL)
+            verts = rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL,
+                                       triple ? &state->third : NULL);
+        else verts = rs8_vertices(d, &q, &r.next, triple ? &r.third : NULL);
+        if (!verts) return ND2_INVALID;
+#ifdef RS8_METAL
+        rs8_stats.draws++;
+#endif
+        if (q.count && !rs8_enqueue(&r, verts)) {
+#ifdef RS8_METAL
+            rs8_stats.direct += q.count;
+#endif
+            rs8_flush();
+            for (unsigned i = 0; i < q.count; ++i) rs8_triangle(&r, verts + i * 3);
+        }
+        free(verts);
+        break;
+    }
+    default: return ND2_UNSUPPORTED;
+    }
+    if (d->gpu) d->gpu_used = true;
+    else for (unsigned i = 0; i < count; ++i) ++pair[i].generation[pair[i].front ^ 1];
+    return ND2_OK;
+}
