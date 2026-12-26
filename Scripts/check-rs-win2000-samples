@@ -391,6 +391,9 @@ def check_links(verbose=False):
                             "write-base write-base-window-indexed layout-window-registers"),
         ("user-compare17", 4, "base layout layout-window write-base-window-indexed bounds "
                               "first-difference prefetch bounds-indexed bounds-indexed-registers"),
+        ("user-index17", 4, "base layout-window first-difference position-only second-prefetch "
+                            "position-write position-indexed indexed-prefetch position-registers "
+                            "expanded"),
     ]
     for table, passes, names in series:
         variants = names.split()
