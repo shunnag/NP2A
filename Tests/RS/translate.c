@@ -1075,6 +1075,68 @@ static void chain_products(void)
     puts("chain: 94208 exact multiply, CDQ, quotient and guarded divide frames OK");
 }
 
+// FLD [EDI], FSTP [ESI], FLD [EBX], FSTP [EDX]. The middle pair
+// uses two guest pages backed by the same RAM. An exact alias must see
+// the pending store, a partial alias must retry the entire transaction,
+// and even a forwarded read needs its own live permission.
+static void user_x87_spans(RSUserMap *pages)
+{
+    uint8_t src[4096], middle[4096], dst[4096], expected[4096], result[4096];
+    const uint32_t in = 0xfffff000, first = 0x70001000, second = 0x80002000, out = 0x3000;
+    const unsigned at = 37;
+    unsigned cases = 0;
+    for (unsigned i = 0; i < sizeof src; ++i) src[i] = 0x30 + (i & 15);
+    for (unsigned w = 4; w <= 8; w += 4) {
+        uint8_t op = w == 4 ? 0xd9 : 0xdd;
+        uint8_t bytes[] = {op, 7, op, 0x1e, op, 3, op, 0x1a};
+        RSBlock block = {0};
+        rs_decode_block(&block, bytes, sizeof bytes, RS_OP32 | RS_AS32);
+        assert(block.count == 4 && block.size == sizeof bytes);
+        block.plan.count = block.count;
+        block.plan.size = block.size;
+        RSCode code;
+        RSX87Plan plan;
+        assert(rs_lower_x87(&block, w == 4 ? 24 : 53, &code, &plan));
+        RSNative fn = rs_host_publish(code.words, code.bytes);
+        assert(fn);
+        for (unsigned mask = 0; mask < 16; ++mask) {
+            rs_user_grant(pages, in     | 1 | (mask & 1 ? 0x010 : 0), src);
+            rs_user_grant(pages, first  | 1 | (mask & 2 ? 0x400 : 0), middle);
+            rs_user_grant(pages, second | 1 | (mask & 4 ? 0x010 : 0), middle);
+            rs_user_grant(pages, out    | 1 | (mask & 8 ? 0x400 : 0), dst);
+            for (unsigned kind = 0; kind < 3; ++kind) {
+                unsigned delta = kind == 2 ? w : kind;
+                for (unsigned pos = 0; pos < 4096; ++pos) {
+                    memset(middle, 0x52, sizeof middle);
+                    memset(dst, 0xa5, sizeof dst);
+                    memcpy(expected, middle, sizeof middle);
+                    memcpy(result, dst, sizeof dst);
+                    RSChain x = {.ram = pages, .code = bytes, .fp_status = UINT32_MAX};
+                    x.frame.r[RS_DI] = in + pos;
+                    x.frame.r[RS_SI] = first + at;
+                    x.frame.r[RS_BX] = second + at + delta;
+                    x.frame.r[RS_DX] = out + 4096 - w;
+                    bool ok = mask == 15 && pos <= 4096 - w && delta != 1;
+                    if (ok) {
+                        memcpy(expected + at, src + pos, w);
+                        memcpy(result + 4096 - w, expected + at + delta, w);
+                    }
+                    fn(&x);
+                    assert((x.fp_status != UINT32_MAX) == ok);
+                    assert(!memcmp(middle, expected, sizeof middle));
+                    assert(!memcmp(dst, result, sizeof dst));
+                    ++cases;
+                }
+            }
+        }
+    }
+    rs_user_revoke(pages, in >> 12);
+    rs_user_revoke(pages, first >> 12);
+    rs_user_revoke(pages, second >> 12);
+    rs_user_revoke(pages, out >> 12);
+    printf("User x87: %u page-end reads, store aliases and access masks OK\n", cases);
+}
+
 // Exhaust the page offset, including the very last page of the linear
 // address space. Code and operands alias through distinct guest pages.
 // The restricted byte at 0457h must still take the device-aware path.
@@ -1166,6 +1228,7 @@ static void user_spans(void)
         }
     }
     printf("User mappings: %u exact spans, code aliases, permissions and address wraps OK\n", cases);
+    user_x87_spans(&pages);
 }
 
 static void chain_vectors(void)
