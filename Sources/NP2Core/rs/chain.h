@@ -160,6 +160,18 @@ RSPath rs_path(void);
 // Only user-mode chains and their serial regions may use the XMM bank.
 // Arithmetic also requires masked exceptions and an AFP-capable host.
 typedef enum { RS_CHAIN_SCALAR, RS_CHAIN_XMM, RS_CHAIN_AFP } RSChainLevel;
+// A loop keeps its back edge. For long, non-looping user traces,
+// let a linked caller reach the first internal Jcc directly. Short
+// traces benefit more from keeping the join in one translation.
+static inline bool rs_link_candidate(const RSBlock *b, RSPath path, RSChainLevel level)
+{
+    const RSPlan *p = &b->plan;
+    if (!path || p->loop || p->video) return false;
+    if (p->conditional && (path != RS_USER || level == RS_CHAIN_SCALAR ||
+                           p->escape || p->count < 8)) return false;
+    if (p->bank && level == RS_CHAIN_SCALAR) return false;
+    return path >= RS_FLAT || (p->nmem && p->count && b->op[p->count - 1].kind >= RS_JMP);
+}
 bool rs_lower_chain_target(RSBlock *, RSCode *, RSPath, RSChainLevel);
 static inline bool rs_lower_chain(RSBlock *b, RSCode *out, RSPath path)
 {

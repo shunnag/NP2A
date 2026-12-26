@@ -276,10 +276,7 @@ static __attribute__((noinline)) bool compile(RSBlock *b)
     if (!rs_lower_target(b, &code, b->plan.video, rs_runtime.afp && rs_modern(), false) ||
         (b->plan.count < 4 && !b->plan.loop)) {
         if (!rs_lower_chain_target(b, &code, path, level)) return false;
-    } else if (path && !b->plan.loop && !b->plan.conditional && !b->plan.video &&
-               (!b->plan.bank || level != RS_CHAIN_SCALAR) &&
-               (path >= RS_FLAT ||
-               (b->plan.nmem && b->op[b->plan.count - 1].kind >= RS_JMP))) {
+    } else if (rs_link_candidate(b, path, level)) {
         // Keep short subroutines linkable. A SIMD trace is often part
         // of a longer caller too, but never shorten it just to link it.
         // The alternative emitter sets plan on success, so keep a copy

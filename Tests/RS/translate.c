@@ -766,6 +766,77 @@ static void region_products(void)
     seed = saved;
 }
 
+// A long user trace can also be linked at the first Jcc. Test the
+// prefix itself, including its early fault. The flag writer after
+// the internal join must never supply flags for the first branch.
+static void chain_branch(void)
+{
+    const uint32_t saved = seed;
+    TestTLB map[RS_TLB_COUNT] = {0};
+    uint8_t page[4096] = {0};
+    RSCode code;
+    uint8_t bytes[] = {
+        0x01,0xd0,          // ADD EAX,EDX
+        0x8b,0x1e,          // MOV EBX,[ESI]
+        0x39,0xd8,          // CMP EAX,EBX
+        0x74,0x02,          // Jcc join
+        0x89,0xd9,          // MOV ECX,EBX
+        0x01,0xca,          // join: ADD EDX,ECX
+        0x89,0xd1,          // MOV ECX,EDX
+        0x31,0xc0           // XOR EAX,EAX
+    };
+    for (unsigned cc = 0; cc < 16; ++cc) {
+        bytes[6] = 0x70 + cc;
+        RSBlock b = {.tag = 0x3100};
+        rs_decode_block(&b, bytes, sizeof bytes - 2, RS_OP32 | RS_AS32);
+        assert(rs_lower(&b, &code) && b.plan.conditional && b.plan.count == 7);
+        assert(!rs_link_candidate(&b, RS_USER, RS_CHAIN_AFP));
+        rs_decode_block(&b, bytes, sizeof bytes, RS_OP32 | RS_AS32);
+        assert(rs_lower(&b, &code) && b.plan.conditional && b.plan.count == 8);
+        assert(!rs_link_candidate(&b, RS_USER, RS_CHAIN_SCALAR));
+        assert(!rs_link_candidate(&b, RS_SUPER, RS_CHAIN_AFP));
+        assert(rs_link_candidate(&b, RS_USER, RS_CHAIN_XMM));
+        assert(rs_lower_chain_target(&b, &code, RS_USER, RS_CHAIN_XMM));
+        assert(b.plan.path == RS_USER && b.plan.count == 4 && b.plan.size == 8);
+        RSNative fn = rs_host_publish(code.words, code.bytes);
+        assert(fn);
+        unsigned outcomes = 0;
+        for (unsigned i = 0; i < 1024; ++i) {
+            const bool miss = !(i & 3);
+            map[4] = (TestTLB){0x4001, 0, page, miss ? 0u : 0x31fu};
+            page_tag(map + 4);
+            RSFlags entry = {next() & 255u, next()}, f = entry;
+            RSChain x = {.code = bytes, .ram = test_user_view(map)};
+            for (unsigned j = 0; j < 8; ++j) x.frame.r[j] = next();
+            x.frame.r[RS_SI] = 0x4ffc;
+            x.frame.carry = f.low & RS_CF;
+            x.frame.zero_value = !(f.low & RS_ZF);
+            x.frame.budget = b.plan.minimum;
+            RSFrame ref = x.frame;
+            ref.r[RS_AX] = rs_alu(RS_ADD, 4, ref.r[RS_AX], ref.r[RS_DX], &f);
+            uint32_t data = (i & 4) ? ref.r[RS_AX] : next();
+            memcpy(page + 4092, &data, 4);
+            if (!miss) {
+                ref.r[RS_BX] = data;
+                rs_alu(RS_CMP, 4, ref.r[RS_AX], data, &f);
+                outcomes |= 1u << rs_condition(cc, f);
+            }
+            unsigned count = miss ? 1 : 4;
+            for (unsigned j = 0; j < count; ++j) ref.budget -= b.op[j].cycles;
+            fn(&x);
+            RSProgress done = rs_unpack(x.frame.iterations);
+            RSFlags got = rs_exit_flags(&b, &x.frame, entry, done.writer);
+            assert(done.count == count && done.size == 2 * count);
+            assert(ref.budget == x.frame.budget && !memcmp(ref.r, x.frame.r, sizeof ref.r));
+            assert(got.low == f.low && got.ov == f.ov);
+            assert(miss || rs_condition(cc, got) == rs_condition(cc, f));
+        }
+        assert(outcomes == 3);
+    }
+    seed = saved;
+    puts("User Jcc links: 16384 first branches, prior flag writers and load faults OK");
+}
+
 // A short user block can be the whole instruction stream or fall
 // through to an operation that the next plan has to handle separately.
 // Feed the same code different virtual aliases of the executing page.
@@ -2458,6 +2529,7 @@ int main(int argc, char **argv)
     bios_hooks();
     permissions();
     chain_short();
+    chain_branch();
     chain_products();
     region_products();
     chain_vectors();
