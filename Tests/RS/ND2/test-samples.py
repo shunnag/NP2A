@@ -31,6 +31,20 @@ class LinkSamples(unittest.TestCase):
         self.assertEqual([round(100 * x, 2) for x in CHECK["link_changes"](rows, "layout")],
                          [-0.37, -0.85, -0.85, -0.87, -0.89, -0.82])
 
+    def test_paired_cpu_times(self):
+        samples = self.read(self.rows)
+        self.assertEqual(CHECK["link_faster"](samples, "base"), (0, 64, 0))
+        for scene in CHECK["LINK_SCENES"]:
+            # One win, one loss, identical mean. Wall times go the other way.
+            samples["base", scene] = [(1, 1, 4, 8), (1, 1, 10, 12)]
+            samples["layout", scene] = [(1, 1, 5, 5), (1, 1, 9, 15)]
+        self.assertEqual(CHECK["link_faster"](samples, "layout"), (8, 16, 0))
+        samples["layout", "high"][0] = (1, 1, 3, 10)
+        self.assertEqual(CHECK["link_faster"](samples, "layout"), (9, 16, 1))
+        samples["layout", "high"].pop()
+        with self.assertRaisesRegex(ValueError, "unpaired"):
+            CHECK["link_faster"](samples, "layout")
+
     def test_changed_work(self):
         for field, value in enumerate(("2", "2", "layout", "high", "191", "1", "0", "-1", "0", "1")):
             rows = self.rows.copy()

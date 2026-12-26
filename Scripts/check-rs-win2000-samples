@@ -366,22 +366,42 @@ def link_changes(samples, variant, baseline="base"):
     return [ratio(i, mean) for i in range(4)] + [ratio(i, median) for i in (2, 3)]
 
 
+def link_faster(samples, variant, baseline="base"):
+    """Count strictly shorter CPU runs paired by pass, then compare each scene's mean."""
+    column = LINK_METRICS.index("thread_ns")
+    pairs = runs = scenes = 0
+    for scene in LINK_SCENES:
+        old = [row[column] for row in samples[baseline, scene]]
+        new = [row[column] for row in samples[variant, scene]]
+        if len(old) != len(new) or not old:
+            raise ValueError(f"{scene}: unpaired CPU samples")
+        pairs += sum(b < a for a, b in zip(old, new))
+        runs += len(old)
+        scenes += mean(new) < mean(old)
+    return pairs, runs, scenes
+
+
 def check_links(verbose=False):
     series = [
         ("user-links17", 4, "base split-all bias-window split window fold bias-edge-window fold-window edge-window edge"),
         ("user-layout17", 8, "base layout"),
         ("user-loads17", 4, "base layout layout-window layout-window-indexed split-all "
                             "write-base write-base-window-indexed layout-window-registers"),
+        ("user-compare17", 4, "base layout layout-window write-base-window-indexed bounds "
+                              "first-difference prefetch bounds-indexed bounds-indexed-registers"),
     ]
     for table, passes, names in series:
         variants = names.split()
         samples = link_samples(DOCS / "measurements" / f"{table}.tsv", variants, passes)
         print(f"{table}: {len(samples) * passes} replays, paired order and workloads verified")
         if verbose:
-            print("variant  instructions  cycles  thread  wall  median_thread  median_wall")
+            print("variant  instructions  cycles  thread  wall  median_thread  median_wall  "
+                  "faster_thread_pairs  faster_thread_scenes")
             for name in variants[1:]:
+                pairs, runs, scenes = link_faster(samples, name)
                 print(name, *("0.00%" if not round(value * 100, 2) else f"{value:+.2%}"
-                              for value in link_changes(samples, name)))
+                              for value in link_changes(samples, name)),
+                      f"{pairs}/{runs}", f"{scenes}/{len(LINK_SCENES)}")
 
 
 def check_pair():
