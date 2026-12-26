@@ -47,9 +47,16 @@ struct RendererTests {
         publish(2, flip: false, width: 800)
         // A screenshot always sees the latest pixels. Neither the snapshot
         // nor an older reader consumes the renderer's page.
-        #expect(read(0, false) == [2, 0, 800, 800 * 32 * 4, 2, 1])
-        #expect(read(0) == [1, 101, 640, 640 * 32 * 4, 1, 1])
-        #expect(read(1) == [2, 0, 800, 800 * 32 * 4, 2, 1])
+        // Give both sides the same concrete type. In an optimized test
+        // Swift 6.4.4 can crash lowering an AnyHashable comparison here.
+        let latest: [UInt64] = [2, 0, 800, 800 * 32 * 4, 2, 1]
+        let held: [UInt64] = [1, 101, 640, 640 * 32 * 4, 1, 1]
+        let snapshot = try #require(read(0, false))
+        #expect(snapshot == latest)
+        let first = try #require(read(0))
+        #expect(first == held)
+        let next = try #require(read(1))
+        #expect(next == latest)
         #expect(read(2) == nil)
         #expect(renderer.uploadIfNeeded(presenting: true))
         #expect(renderer.uploadIfNeeded(presenting: true))
@@ -85,7 +92,9 @@ struct RendererTests {
         let first = store.withStoredFrame(newerThan: 0, presenting: true) { view, _ in
             [view.sequence, view.renderID, UInt64(view.width), UInt64(view.pixels[0])]
         }
-        #expect(first == [1, 21, 1024, 42])
+        let shown = try #require(first)
+        let expected: [UInt64] = [1, 21, 1024, 42]
+        #expect(shown == expected)
         #expect(renderer.uploadIfNeeded(presenting: true))
         #expect(renderer.statistics.sharedFrames == 1)
         #expect(renderer.statistics.rgb565Frames == 0)
