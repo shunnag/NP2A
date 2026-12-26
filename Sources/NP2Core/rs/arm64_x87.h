@@ -340,6 +340,11 @@ static bool fp_op(FPStack *f, const RSOp *o)
             unsigned slot = fp_reg(f, fp_push(f));
             if (f->w == 16) ext_unary(e, slot, m);
             else put(e, 0x1e2e1000 | f->prec | slot); // FMOV #1.0
+        } else if ((m == 0xfa || m == 0xfc) && f->w == 16) {
+            fp_input(f, top);
+            if (m == 0xfa) ext_sqrt(f, fp_reg(f, top));
+            else ext_round(e, fp_reg(f, top));
+            f->p.written |= 1u << top;
         } else if (m == 0xe0 || m == 0xe1) {
             fp_input(f, top);
             if (f->w == 16) ext_unary(e, fp_reg(f, top), m);
@@ -367,7 +372,6 @@ static bool fp_op(FPStack *f, const RSOp *o)
     uint32_t insn = group == 0 ? 0x1e202800 : group == 1 ? 0x1e200800 :
                     group < 6 ? 0x1e203800 : 0x1e201800;
     if (f->w == 16) {
-        if (group >= 6) return false;
         ext_binary(f, group, fp_reg(f, dst), fp_reg(f, rev ? src : dst), fp_reg(f, rev ? dst : src));
     } else op2(e, insn | f->prec, fp_reg(f, dst), fp_reg(f, rev ? src : dst), fp_reg(f, rev ? dst : src));
     f->p.written |= 1u << dst;
@@ -829,7 +833,9 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
     // operation and subsequent stores. The status word accumulates all.
     int last_math = -1;
     for (unsigned i = 0; i < end - f.p.compare; ++i)
-        if (block->op[i].kind == RS_X87 && !(block->op[i].opcode & 1)) last_math = (int)i;
+        if (block->op[i].kind == RS_X87 && (!(block->op[i].opcode & 1) ||
+            (block->op[i].opcode == 0xd9 && !rs_memory(block->op + i) &&
+             (block->op[i].imm == 0xfa || block->op[i].imm == 0xfc)))) last_math = (int)i;
     f.p.arithmetic = last_math >= 0;
     unsigned ip = 0, count = 0;
     for (unsigned i = 0; i < block->plan.count; ++i) {

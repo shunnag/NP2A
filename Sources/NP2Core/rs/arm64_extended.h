@@ -176,6 +176,212 @@ static void ext_unary(Emit *e, unsigned dst, unsigned m)
     ext_copy(e, dst, 26);
 }
 
+// Host sqrt and an approximate reciprocal only seed the integer
+// calculation. For the original 128-bit radicand N, certify q^2 <= N
+// and N < (q+1)^2. Rounding up then means N-q^2 > q, with no tie.
+// As in np2a_f80_sqrt, only a normal double in [1,4) reaches the FPU.
+static void ext_sqrt(FPStack *f, unsigned dst)
+{
+    Emit *e = f->e;
+    put(e, 0x9e660000 | (dst << 5) | 11); // FMOV X11,Dd
+    put(e, 0x0e143c00 | (dst << 5) | 12); // UMOV W12,Vd.S[2]
+    imm(e, 9, 0);
+    unsigned zero = put(e, 0xb4000000 | 11); // preserve the sign of zero
+    fp_guard(f, put(e, 0x37780000 | 12)); // TBNZ W12,#15
+    RS87_EMIT("mrs x13,fpcr\n");
+    fp_guard(f, put(e, 0x37600000 | 13)); // TBNZ W13,#12 (inexact trap)
+    RS87_EMIT(
+        "and w16,w12,#1\n"
+        "mov w13,#1024\n"
+        "sub w13,w13,w16\n"
+        "ubfx x14,x11,#11,#52\n"
+        "orr x13,x14,x13,lsl #52\n"
+        "mrs x21,fpsr\n"
+        "fmov d25,x13\n"
+        "fsqrt d26,d25\n"
+        "frsqrte d27,d25\n"
+        "fmul d25,d25,d27\n"
+        "frsqrts d25,d25,d27\n"
+        "fmul d27,d27,d25\n"
+        "msr fpsr,x21\n"
+        // x11:x14 = a.signif << (64 - odd)
+        "lsl x14,x11,#63\n"
+        "cmp w16,#0\n"
+        "csel x14,xzr,x14,eq\n"
+        "lsr x17,x11,#1\n"
+        "csel x11,x11,x17,eq\n"
+        "fmov x15,d26\n"
+        "fmov x16,d27\n"
+        "lsl x15,x15,#11\n"
+        "sub x15,x15,#4096\n"
+        "ubfx x16,x16,#21,#31\n"
+        "orr x16,x16,#0x80000000\n"
+        "mul x20,x15,x15\n"
+        "umulh x21,x15,x15\n"
+        "subs x20,x14,x20\n"
+        "sbc x21,x11,x21\n"
+        "extr x17,x21,x20,#32\n"
+        "umulh x17,x17,x16\n"
+        "add x15,x15,x17\n"
+        "mul x20,x15,x15\n"
+        "umulh x21,x15,x15\n"
+        "subs x20,x14,x20\n"
+        "sbc x21,x11,x21\n"
+        // Try one more unit, retaining the full 65-bit residual.
+        "lsl x13,x15,#1\n"
+        "orr x13,x13,#1\n"
+        "lsr x14,x15,#63\n"
+        "subs x17,x20,x13\n"
+        "sbcs x16,x21,x14\n"
+        "cinc x15,x15,hs\n"
+        "csel x20,x17,x20,hs\n"
+        "csel x21,x16,x21,hs\n"
+        "lsl x13,x15,#1\n"
+        "orr x13,x13,#1\n"
+        "lsr x14,x15,#63\n"
+        "cmp x20,x13\n"
+        "sbcs xzr,x21,x14\n");
+    fp_guard(f, put(e, 0x54000000 | CS));
+    fp_guard(f, put(e, 0xb6f80000 | 15)); // TBZ X15,#63
+    RS87_EMIT(
+        "orr x16,x20,x21\n"
+        "cmp x16,#0\n"
+        "mov w9,#16\n"
+        "csel w9,w9,wzr,ne\n"
+        "orr w10,w10,w9\n"
+        "cmp x15,x20\n"
+        "sbcs xzr,xzr,x21\n"
+        "cinc x11,x15,lo\n"
+        "mov w13,#0x3fff\n"
+        "add w12,w12,w13\n"
+        "lsr w12,w12,#1\n");
+    put(e, 0x9e670000 | (11 << 5) | dst);
+    put(e, 0x4e181c00 | (12 << 5) | dst);
+    bind(e, zero, e->n);
+}
+
+// FRNDINT with nearest-even control. Clear the discarded fraction at
+// its original scale, then add a unit when the tail and last bit say
+// to round up. A carry out of bit 63 raises the exponent by one.
+static void ext_round(Emit *e, unsigned dst)
+{
+    put(e, 0x9e660000 | (dst << 5) | 11);
+    put(e, 0x0e143c00 | (dst << 5) | 12);
+    RS87_EMIT(
+        "mov w9,#0\n"
+        "cbz x11,3f\n"
+        "and w13,w12,#0x7fff\n"
+        "mov w14,#0x403e\n" // bias + 63
+        "subs w13,w14,w13\n"
+        "b.le 3f\n"
+        "mov x14,#0x8000000000000000\n"
+        "cmp w13,#64\n"
+        "b.hs 2f\n"
+        "neg w15,w13\n"
+        "lsl x16,x11,x15\n"
+        "cbz x16,3f\n"
+        "lsr x11,x11,x13\n"
+        "and x17,x11,#1\n"
+        "cmp x17,#1\n"
+        "sbcs xzr,x16,x14\n"
+        "cinc x11,x11,hs\n"
+        "lsl x11,x11,x13\n"
+        "cmp x11,#0\n"
+        "csel x11,x11,x14,ne\n"
+        "cinc w12,w12,eq\n"
+        "b 1f\n"
+        // |x| < 1. Only the interval strictly above 0.5 rounds to 1.
+        "2: ccmp x11,x14,#4,eq\n"
+        "csel x11,x14,xzr,hi\n"
+        "and w12,w12,#0x8000\n"
+        "orr w13,w12,#0x3fff\n"
+        "csel w12,w13,w12,hi\n"
+        "1: mov w9,#16\n"
+        "orr w10,w10,w9\n"
+        "3:\n");
+    put(e, 0x9e670000 | (11 << 5) | dst);
+    put(e, 0x4e181c00 | (12 << 5) | dst);
+}
+
+// Input significands are normalized or zero. Use the same integer
+// residual refinement as np2a_f80_div. Only the final exact remainder
+// determines rounding. On an unrepresentable exponent or a zero divisor
+// leave the complete x87 expression to the machine's ordinary handler.
+static void ext_divide(FPStack *f)
+{
+    Emit *e = f->e;
+    fp_guard(f, put(e, 0xb4000000 | 13)); // CBZ X13
+    RS87_EMIT("eor w20,w12,w14\n");
+    unsigned zero_input = put(e, 0xb4000000 | 11);
+    RS87_EMIT(
+        "lsr x16,x13,#32\n"
+        "add x16,x16,#1\n"
+        "mov x15,#0x8000000000000000\n"
+        "udiv x16,x15,x16\n"
+        "and w12,w12,#0x7fff\n"
+        "and w14,w14,#0x7fff\n"
+        "mov w17,#0x3fff\n"
+        "sub w12,w12,w14\n"
+        "add w12,w12,w17\n"
+        // Initial quotient in X15, 128-bit numerator in X11:X14.
+        "umulh x17,x11,x16\n"
+        "mul x15,x11,x16\n"
+        "extr x21,x17,x15,#31\n"
+        "extr x15,x17,x15,#32\n"
+        "cmp x11,x13\n"
+        "csel x15,x21,x15,lo\n"
+        "sbc w12,w12,wzr\n"
+        "lsl x14,x11,#63\n"
+        "csel x14,xzr,x14,lo\n"
+        "lsr x17,x11,#1\n"
+        "csel x11,x11,x17,lo\n"
+        // First correction from the upper part of a < 2^99 residual.
+        "mul x21,x15,x13\n"
+        "umulh x17,x15,x13\n"
+        "subs x21,x14,x21\n"
+        "sbc x17,x11,x17\n"
+        "extr x17,x17,x21,#36\n"
+        "mul x21,x17,x16\n"
+        "umulh x17,x17,x16\n"
+        "extr x17,x17,x21,#59\n"
+        "add x15,x15,x17\n"
+        // Refine once more. This product fits in one word.
+        "mul x21,x15,x13\n"
+        "umulh x17,x15,x13\n"
+        "subs x21,x14,x21\n"
+        "sbc x17,x11,x17\n"
+        "extr x17,x17,x21,#60\n"
+        "mul x17,x17,x16\n"
+        "add x15,x15,x17,lsr #35\n"
+        // Resolve a possible last unit and certify 0 <= rem < divisor.
+        "mul x21,x15,x13\n"
+        "umulh x17,x15,x13\n"
+        "subs x21,x14,x21\n"
+        "sbc x17,x11,x17\n"
+        "subs x14,x21,x13\n"
+        "sbcs x17,x17,xzr\n"
+        "cinc x11,x15,hs\n"
+        "csel x21,x14,x21,hs\n"
+        "csel x17,x17,xzr,hs\n"
+        "cmp x17,#0\n"
+        "ccmp x21,x13,#2,eq\n");
+    fp_guard(f, put(e, 0x54000000 | CS));
+    fp_guard(f, put(e, 0xb6f80000 | 11)); // TBZ X11,#63
+    // rem compared with divisor - rem avoids overflowing 2 * rem.
+    RS87_EMIT(
+        "sub x14,x13,x21\n"
+        "cmp x21,x14\n"
+        "cset x15,hs\n"
+        "lsl x15,x15,#63\n"
+        "ccmp x21,#0,#4,ne\n"
+        "cinc x15,x15,ne\n");
+    unsigned done = put(e, 0x14000000);
+    bind(e, zero_input, e->n);
+    imm(e, 12, 0);
+    imm(e, 15, 0);
+    bind(e, done, e->n);
+}
+
 // A and B use x11/w12 and x13/w14. Form the upper word of the
 // normalized result in x11, its tail in x15, exponent in w12 and
 // sign in bit 15 of w20. Keep all 128 bits up to the final rounding.
@@ -186,7 +392,9 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
     put(e, 0x0e143c00 | (u << 5) | 12); // UMOV W12,Vu.S[2]
     put(e, 0x9e660000 | (v << 5) | 13);
     put(e, 0x0e143c00 | (v << 5) | 14);
-    if (group == 1) {
+    if (group >= 6) {
+        ext_divide(f);
+    } else if (group == 1) {
         RS87_EMIT(
             "eor w20,w12,w14\n"
             "cbz x11,1f\n"

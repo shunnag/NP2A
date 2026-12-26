@@ -71,20 +71,77 @@ static uint64_t order_sample(uint64_t *word)
     return *word;
 }
 
+// A failed division or sqrt must not commit an earlier exchange,
+// clocks or any change to the x87 environment. Retry through the
+// ordinary handler, comparing its masked exception and the full bank.
+static int extended_faults(void)
+{
+    extern const void * MEMCALL cpu_rs_user_map(void);
+    const FPU_STAT_S original = FPU_STAT;
+    const __typeof__(FPU_REGS) regs = FPU_REGS;
+    unsigned previous = softfloat_exceptionFlags;
+    FPU_CTRLWORD = 0x037f;
+    rs_x87_select();
+    for (unsigned id = 0; id < 512; ++id) {
+        unsigned k = id & 3, top = (id >> 2) & 7, next = (top + 1) & 7;
+        uint8_t code[] = {0xd9,0xc9, 0xd9,0xe0, k == 3 ? 0xd9 : 0xd8,
+                          k == 3 ? 0xfa : k == 1 ? 0xf9 : 0xf1};
+        RSBlock b = {0};
+        rs_decode_block(&b, code, sizeof code, RS_OP32 | RS_AS32);
+        XCHECK(rs_x87_compile(&b) && b.plan.stack.run);
+        FPU_STAT_TOP = top;
+        FPU_STATUSWORD = FP_C1_FLAG;
+        FPU_STAT.tag[top] = FPU_STAT.tag[next] = TAG_Valid;
+        sw_extFloat80_t one = np2a_f80_words(UINT64_C(1) << 63, 0x3fff);
+        sw_extFloat80_t zero = np2a_f80_words(0, (id & 32) << 10);
+        FPU_STAT.reg[top].d = k == 1 ? one : zero;
+        FPU_STAT.reg[next].d = k == 0 || k == 3 ? one : zero;
+        softfloat_exceptionFlags = softfloat_flag_inexact;
+        FPU_STAT_S before = FPU_STAT;
+        __typeof__(FPU_REGS) start = FPU_REGS;
+        RSChain x = {.issue=&b, .pc=0x418201, .code=code, .ram=cpu_rs_user_map()};
+        x.frame.budget = 400;
+        XCHECK(!stack_run(&x, &b) && x.frame.budget == 400);
+        XCHECK(!memcmp(&before, &FPU_STAT, sizeof before) && !memcmp(&start, &FPU_REGS, sizeof start));
+        XCHECK(softfloat_exceptionFlags == softfloat_flag_inexact);
+        for (unsigned j = 0; j < 3; ++j) {
+            record(b.op + j, x.pc + 2*j);
+            compute(b.op + j);
+        }
+        FPU_STAT_S expected = FPU_STAT;
+        __typeof__(FPU_REGS) after = FPU_REGS;
+        unsigned raised = softfloat_exceptionFlags;
+        XCHECK(raised & (k < 2 ? softfloat_flag_infinite : softfloat_flag_invalid));
+        FPU_STAT = before;
+        FPU_REGS = start;
+        softfloat_exceptionFlags = softfloat_flag_inexact;
+        b.plan.native(&x);
+        XCHECK(rs_unpack(x.frame.iterations).count == 3 && x.frame.budget == 400 - b.plan.stack.clocks);
+        XCHECK(!memcmp(&expected, &FPU_STAT, sizeof expected) && !memcmp(&after, &FPU_REGS, sizeof after));
+        XCHECK(softfloat_exceptionFlags == raised);
+    }
+    FPU_STAT = original;
+    FPU_REGS = regs;
+    softfloat_exceptionFlags = previous;
+    rs_x87_select();
+    puts("RS x87: 512 masked zero divisors, negative roots and clean restarts OK");
+    return 1;
+}
+
 static int extended_orders(void)
 {
     extern const void * MEMCALL cpu_rs_user_map(void);
     const FPU_STAT_S saved = FPU_STAT;
     const __typeof__(FPU_REGS) regs = FPU_REGS;
     const unsigned previous = softfloat_exceptionFlags;
-    const uint8_t kinds[] = {0xc1, 0xc9, 0xe1, 0xe9};
+    const uint8_t kinds[] = {0xc1, 0xc9, 0xe1, 0xe9, 0xf1, 0xf9, 0xfa, 0xfc};
     const uint64_t one = UINT64_C(1) << 63;
     unsigned id = 0;
     uint64_t word = UINT64_C(0x9821005af20ab43d);
     FPU_CTRLWORD = 0x037f;
     rs_x87_select();
     for (unsigned k = 0; k < sizeof kinds; ++k) {
-        uint8_t code[] = {0xd8,kinds[k],0xd9,0xc9,0xd9,0xc9};
+        uint8_t code[] = {k >= 6 ? 0xd9 : 0xd8,kinds[k],0xd9,0xc9,0xd9,0xc9};
         RSBlock b = {0};
         rs_decode_block(&b, code, sizeof code, RS_OP32 | RS_AS32);
         XCHECK(rs_x87_compile(&b) && b.plan.stack.run);
@@ -115,9 +172,25 @@ static int extended_orders(void)
                 v = u;
                 u = t;
             }
+            if (k >= 6) {
+                unsigned exponent = i % 0x7ffe + 1;
+                if (k == 7 && i < 49152) exponent = 0x3ffd + ((i >> 2) % 68);
+                if (!(i & 63)) u = np2a_f80_words(0, (i & 64) << 9);
+                else {
+                    if ((i & 3) == 1) a = one;
+                    if ((i & 3) == 2) a = UINT64_MAX;
+                    if ((i & 3) == 3 && exponent - 0x3fff < 63) {
+                        unsigned n = 62 - (exponent - 0x3fff);
+                        a = (a >> n | 1) << n;
+                    }
+                    u = np2a_f80_words(a, exponent | (k == 7 ? (i & 256) << 7 : 0));
+                }
+            }
             softfloat_exceptionFlags = 0;
             sw_extFloat80_t want = k == 0 ? extF80_add(u, v) : k == 1 ? extF80_mul(u, v) :
-                                    k == 2 ? extF80_sub(u, v) : extF80_sub(v, u);
+                                    k == 2 ? extF80_sub(u, v) : k == 3 ? extF80_sub(v, u) :
+                                    k == 4 ? extF80_div(u, v) : k == 5 ? extF80_div(v, u) :
+                                    k == 6 ? extF80_sqrt(u) : extF80_roundToInt(u, softfloat_round_near_even, true);
             unsigned flags = softfloat_exceptionFlags;
             softfloat_exceptionFlags = 0;
             unsigned top = (i ^ (i >> 6)) & 7, next = (top + 1) & 7;
@@ -128,7 +201,14 @@ static int extended_orders(void)
             FPU_STAT.reg[next].d = v;
             RSChain x = {.issue=&b, .pc=0x418201, .code=code, .ram=cpu_rs_user_map()};
             x.frame.budget = 400;
-            XCHECK(stack_run(&x, &b));
+            uint64_t control, status, got_control, got_status;
+            __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(control), "=r"(status) :: "memory");
+            uint64_t alt = control ^ ((uint64_t)(i & 7) << 22), initial = status ^ (i & 31);
+            __asm__ volatile("msr fpcr, %0\n" "msr fpsr, %1" :: "r"(alt), "r"(initial) : "memory");
+            bool ok = stack_run(&x, &b);
+            __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr\n" "msr fpcr, %2\n" "msr fpsr, %3"
+                             : "=&r"(got_control), "=&r"(got_status) : "r"(control), "r"(status) : "memory");
+            XCHECK(ok && got_control == alt && got_status == initial);
             sw_extFloat80_t out = FPU_STAT.reg[top].d;
             XCHECK(out.signExp == want.signExp && out.signif == want.signif);
             XCHECK(FPU_STAT.reg[next].d.signExp == v.signExp && FPU_STAT.reg[next].d.signif == v.signif);
@@ -170,6 +250,14 @@ static int extended_edges(void)
         {0xe1, 0x3fff,0x3fbf,0x3ffe, one,a,UINT64_MAX-1, true,true},
         {0xc1, 0x3fff,0x3fbf,0x3fff, one+1,one,one+2, true,true},
         {0xe1, 0x3fff,0x3ffe,0x3fbf, one,UINT64_MAX,one, false,true},
+        // An exact quotient, both directions, and signed zero.
+        {0xf1, 0xbfff,0xc000,0x3ffe, a,one,a, false,true},
+        {0xf9, 0x3fff,0xc000,0xc000, one,a,a, false,true},
+        {0xf1, 0,0xbfff,0x8000, 0,one,0, false,true},
+        {0xf9, 0xbfff,0x8000,0, one,0,0, false,true},
+        {0xf1, 0x3fff,0x3fff,0x3ffe, one,a,UINT64_C(0xaaaaaaaaaaaaaaab), true,true},
+        {0xf9, 0xbfff,0x3fff,0xbffe, a,one,UINT64_C(0xaaaaaaaaaaaaaaab), true,true},
+        {0xf1, 0x7ffe,0x3fff,0x7ffe, one,one,one, false,false},
         // The exponent is checked before the final rounding step.
         {0xc9, 0x7ffe,0x3fff,0x7ffe, one,one,one, false,false},
         {0xe1, 0x3fff,0x3fbd,0x3fff, one,UINT64_MAX,one, true,true},
@@ -351,6 +439,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
     if (!rs_host_can_compile()) return 1;
     XCHECK(extended_edges());
     XCHECK(extended_orders());
+    XCHECK(extended_faults());
     unsigned ran = 0, declined = 0, wide = 0, restarts = 0;
     memp_write32(0x61010, physical | 7);
     tlb_flush_all();
@@ -365,7 +454,6 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         if (kind >= dots && mode != 2) continue;
         if ((kind == 4 || kind == 31) && !mode) continue;
         if (kind >= 9 && kind < 21 && mode != 2) continue;
-        if (mode == 2 && (kind == 4 || kind == 5 || kind == 8)) continue;
         unsigned cw = mode == 2 ? 0x037f : mode ? 0x027f : 0x007f;
         FPU_CTRLWORD = cw;
         RSBlock b = {0};
