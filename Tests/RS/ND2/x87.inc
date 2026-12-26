@@ -424,7 +424,8 @@ static int narrow_rounding(uint32_t linear, unsigned physical)
 // including popped slots, operand scratch, and the exact failure edge.
 static int x87_stack_check(uint32_t linear, unsigned physical)
 {
-    enum { id = 32769, N = 4096 };
+    enum { N = 4096 };
+    unsigned id = 32769;
     static const struct { unsigned size; uint8_t code[64]; } patterns[] = {
         {15, {0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,8, 0xd8,0x4e,12, 0xde,0xc1, 0xd9,0x1f}},
         {18, {0xd9,0x06, 0xd9,0x46,4, 0xd9,0xc9, 0xd9,0xe0, 0xde,0xe1, 0xd9,0x17,
@@ -500,8 +501,32 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         {21,{RS_TEST_DOT}},
         {25,{RS_TEST_DOT, 0xd9,0x06, 0xde,0xc1}},
         {31,{RS_TEST_DOT, 0xd8,0x5e,24, 0xdf,0xe0, 0xf6,0xc4,0x41, 0x75,0}},
-        {54,{RS_TEST_DOT, RS_TEST_DOT, 0xde,0xe9, 0xd8,0x5e,24, 0xdf,0xe0, 0xf6,0xc4,0x41, 0x75,0}}
+        {54,{RS_TEST_DOT, RS_TEST_DOT, 0xde,0xe9, 0xd8,0x5e,24, 0xdf,0xe0, 0xf6,0xc4,0x41, 0x75,0}},
 #undef RS_TEST_DOT
+        // Repeated squaring eventually exhausts the m64 exponent proof.
+        // Exercise both FMUL and FDIVR, cancellation, a live-in via
+        // FXCH, and two narrow products flowing into a register add.
+        {12,{0xdd,0x06, 0xd8,0xc8, 0xd8,0xc8, 0xd8,0xc8, 0xd8,0xc8, 0xd8,0xc8}},
+        {10,{0xdd,0x06, 0xdd,0x46,8, 0xde,0xf1, 0xdc,0x4e,16}},
+        {10,{0xdd,0x06, 0xdd,0x46,8, 0xde,0xe9, 0xdc,0x46,16}},
+        {10,{0xdd,0x06, 0xd9,0xc9, 0xd8,0xc8, 0xd9,0xc9, 0xde,0xc1}},
+        {13,{0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,8, 0xd8,0x4e,12, 0xde,0xc1}},
+        {10,{0xdd,0x06, 0xd9,0xc0, 0xd8,0xc9, 0xd9,0xc9, 0xde,0xe9}},
+        // Each significand fits a single or double. Check both sides of
+        // the fixed-point alignment limit, including signed zero,
+        // cancellation and reversed operands.
+        {7, {0xd9,0x06, 0xd9,0x46,4, 0xde,0xc1}},
+        {7, {0xd9,0x06, 0xd9,0x46,4, 0xde,0xe9}},
+        {7, {0xd9,0x06, 0xd9,0x46,4, 0xde,0xe1}},
+        {7, {0xd9,0x06, 0xd9,0x46,4, 0xde,0xc9}},
+        {9, {0xd9,0x06, 0xd9,0x46,4, 0xde,0xc9, 0xdd,0x1f}},
+        {8, {0xd9,0x06, 0xd9,0xc0, 0xd8,0xc9, 0xd9,0xe0}},
+        {7, {0xdd,0x06, 0xdd,0x46,8, 0xde,0xc1}},
+        {7, {0xdd,0x06, 0xdd,0x46,8, 0xde,0xe1}},
+        {8, {0xdd,0x06, 0xd9,0xe8, 0xd9,0xc9, 0xde,0xc9}},
+        {9, {0xdd,0x06, 0xd9,0x46,8, 0xd9,0xc9, 0xde,0xe9}},
+        {9, {0xd9,0x06, 0xd9,0x46,4, 0xde,0xc9, 0xd8,0xc0}},
+        {13,{0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,8, 0xd8,0x4e,12, 0xde,0xe9}}
     };
     extern const void * MEMCALL cpu_rs_user_map(void);
     if (!rs_host_can_compile()) return 1;
@@ -517,9 +542,12 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
     }
     XCHECK(extended_narrow(linear, physical));
     XCHECK(narrow_rounding(linear, physical));
-    enum { dots = sizeof patterns / sizeof patterns[0] - 4, integers = dots - 7 };
+    enum { pairs = sizeof patterns / sizeof patterns[0] - 12, bounds = pairs - 6,
+           dots = bounds - 4, integers = dots - 7 };
     for (unsigned kind = 0; kind < sizeof patterns / sizeof patterns[0]; ++kind)
     for (unsigned mode = 0; mode < 3; ++mode) {
+        // Keep a distinct case number for each program and precision.
+        id = 32769 + (kind * 3 + mode) * N;
         bool integer = kind >= integers && kind < dots;
         if (integer && (mode == 2 || (!mode && kind == dots-1))) continue;
         if (kind >= dots && mode != 2) continue;
@@ -553,6 +581,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             XCHECK(b.plan.alternate == other);
         }
         for (unsigned i = 0; i < N; ++i) {
+            id = 32769 + (kind * 3 + mode) * N + i;
             bool second = !kind && (i & 32);
             unsigned active = second ? alt : cw;
             // A published narrow leaf is reusable across all four RC
@@ -620,7 +649,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                 rs_write(base, 4, 0x00800000);
                 rs_write(base + 4, 4, 0x3f7fffff); // rounds up to smallest normal
             }
-            if (kind >= 30 && ((i & 31) == 16 || (i & 31) == 18 || (i & 31) == 19)) {
+            if (kind >= 30 && kind < bounds && ((i & 31) == 16 || (i & 31) == 18 || (i & 31) == 19)) {
                 const uint32_t samples[] = {0x3f000000,0x40000000,0xbf400000,0x3fe00000};
                 memcpy(base, samples, sizeof samples);
             }
@@ -650,7 +679,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                     memcpy(base, values+sample, 8);
                 }
             }
-            if (kind >= dots) {
+            if (kind >= dots && kind < bounds) {
                 unsigned test = i & 31;
                 // The second form adds another unscaled m32 after the
                 // dot. Keep that addition outside its own 64/65-bit
@@ -673,6 +702,44 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                     rs_write(base + 4*j, 4, v);
                 }
                 rs_write(base + 24, 4, 0x3f000000u);
+            }
+            if (kind >= bounds && kind < pairs && (i & 1)) {
+                static const uint64_t edges[] = {
+                    0, 1, UINT64_C(0x0010000000000000), UINT64_C(0x7fefffffffffffff),
+                    UINT64_C(0x7ff0000000000000), UINT64_C(0x3ff0000000000000),
+                    UINT64_C(0x3ff0000000000001), UINT64_C(0x3fefffffffffffff)
+                };
+                for (unsigned j = 0; j < 3; ++j) {
+                    uint64_t v = edges[(i >> (1+3*j)) & 7];
+                    v ^= (uint64_t)((i >> (9+j)) & 1) << 63;
+                    memcpy(base + 8*j, &v, sizeof v);
+                }
+            }
+            if (kind >= pairs) {
+                const unsigned gaps[] = {0, 1, 8, 9, 10, 13, 14, 15, 37, 38, 39, 63, 64, 65, 66, 87};
+                unsigned gap = gaps[(i >> 4) & 15];
+                for (unsigned j = 0; j < 4; ++j) {
+                    unsigned shift = j == ((i >> 8) & 1) ? gap : 0;
+                    unsigned sign = (i >> j) & 1;
+                    uint32_t single = (127u - shift) << 23;
+                    if (i & 512) single |= x87_sample() & 0x7fffff;
+                    if (((i >> 10) & 3) == (j & 1)) single = 0;
+                    single |= sign << 31;
+                    memcpy(base+4*j, &single, sizeof single);
+                }
+                if (kind >= pairs+6 && kind <= pairs+9) {
+                    for (unsigned j = 0; j < 2; ++j) {
+                        uint64_t shift = j == ((i >> 8) & 1) ? gap : 0;
+                        uint64_t dbl = (UINT64_C(1023) - shift) << 52;
+                        if (i & 512) {
+                            dbl |= x87_sample();
+                            dbl |= (uint64_t)(x87_sample() & 0xfffff) << 32;
+                        }
+                        if (((i >> 10) & 3) == j) dbl = 0;
+                        dbl |= ((uint64_t)((i >> j) & 1)) << 63;
+                        memcpy(base+8*j, &dbl, sizeof dbl);
+                    }
+                }
             }
             memcpy(base + 64, patterns[kind].code, patterns[kind].size);
             rs_x87_select();
@@ -713,8 +780,8 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(fpcr2), "=r"(fpsr2) :: "memory");
             XCHECK(fpcr == fpcr2 && fpsr == fpsr2);
 #endif
-            if (kind >= 30 && (i & 31) == 18) XCHECK(fast);
-            if (kind >= dots) {
+            if (kind >= 30 && kind < bounds && (i & 31) == 18) XCHECK(fast);
+            if (kind >= dots && kind < bounds) {
                 if ((i & 31) == 4 || ((i & 31) >= 13 && (i & 31) <= 15)) XCHECK(!fast);
                 if ((i & 31) >= 2 && (i & 31) <= 8 && (i & 31) != 4) XCHECK(fast);
             }
@@ -746,7 +813,10 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             XCHECK(!memcmp(&FPU_REGS, &final_regs, sizeof final_regs));
             XCHECK(result_flags == softfloat_exceptionFlags);
         }
-        XCHECK(hits > N / 8 && (kind || switched > N / 16));
+        if (hits <= N / 8 || (!kind && switched <= N / 16)) {
+            fprintf(stderr, "x87 pattern %u CW=%04x, hits=%u switched=%u\n", kind, cw, hits, switched);
+            return 0;
+        }
         ran += hits;
         if (mode == 2) { wide += hits; restarts += N - hits; }
     }
@@ -1998,6 +2068,59 @@ compare_integer:
     return 1;
 }
 
+// The tag snapshot and dirty masks remain relative to the original
+// TOP. Test all physical tags on entry and every valid/empty change.
+static int x87_tag_check(void)
+{
+    I386STAT initial = CPU_STATSAVE;
+    unsigned accepted = 0, exits = 0;
+    RSRegion g = {.fp_stack = true, .fp_precision = 64};
+    g.op[1] = (RSOp){.mode = RS_OP32 | RS_AS32, .opcode = 0xd9, .imm = 0xe0};
+    RSChain x = {.ram = cpu_rs_user_map()};
+    FPU_CTRLWORD = 0x37f;
+    FPU_STATUSWORD = 0;
+    FPU_STAT.tag[8] = TAG_Zero;
+    for (unsigned i = 0; i < 8; ++i) {
+        FPU_STAT.reg[i].d = np2a_f80_words(UINT64_C(0x8000000000000000) | i, 0x3fff);
+    }
+    for (unsigned id = 0; id < 8 * 65536; ++id) {
+        unsigned top = id >> 16, live = 0;
+        bool valid = true;
+        FPU_STAT_TOP = top;
+        for (unsigned j = 0; j < 8; ++j) {
+            FP_TAG tag = (id >> (2 * j)) & 3;
+            FPU_STAT.tag[(top + j) & 7] = tag;
+            if (tag == TAG_Valid) live |= 1u << j;
+            else if (tag != TAG_Empty) valid = false;
+        }
+        XCHECK(rs_x87_enter(&x, &g) == valid);
+        if (!valid) continue;
+        ++accepted;
+        XCHECK(x.fp_status == 0x10001u * live);
+        for (unsigned j = 0; j < 8; ++j)
+            if (live & (1u << j))
+                XCHECK(x.extended_fp[j][0] == FPU_STAT.reg[(top + j) & 7].d.signif);
+        for (unsigned out = 0; out < 256; ++out) {
+            for (unsigned j = 0; j < 8; ++j)
+                FPU_STAT.tag[(top + j) & 7] = live & (1u << j) ? TAG_Valid : TAG_Empty;
+            unsigned move = (live ^ out) & 7;
+            FPU_STAT_TOP = top;
+            x.fp_status = (live << 16) | out | (move << 8);
+            x.fp_id = 1;
+            rs_x87_leave(&x, &g);
+            XCHECK(FPU_STAT_TOP == ((top + move) & 7) && FPU_STAT.tag[8] == TAG_Zero);
+            for (unsigned j = 0; j < 8; ++j) {
+                FP_TAG want = out & (1u << j) ? TAG_Valid : TAG_Empty;
+                XCHECK(FPU_STAT.tag[(top + j) & 7] == want);
+            }
+            ++exits;
+        }
+    }
+    CPU_STATSAVE = initial;
+    printf("RS x87 tags: %u admitted inputs, %u physical stack transitions OK\n", accepted, exits);
+    return accepted == 8 * 256 && exits == 8 * 65536;
+}
+
 static int x87_link_check(void)
 {
     enum { id = 32768, trials = 8192, R = 0x80402000, P = 0x62000 };
@@ -2033,6 +2156,7 @@ static int x87_link_check(void)
     tlb_flush_all();
     XCHECK(user_fs_permissions());
     XCHECK(user_page_view());
+    XCHECK(x87_tag_check());
     laddr2paddr(R, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
     laddr2paddr(R, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
     RSBlock b = {0};
