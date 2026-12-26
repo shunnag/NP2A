@@ -303,21 +303,23 @@ follow:
             (x.blocked & b->plan.chain_ram) ||
             (b->plan.requires_if && !rs_can_set_if()) || !b->plan.native ||
             s->budget < b->plan.minimum || b->size - 1u > mask - pc) break;
+        unsigned available = CPU_PAGE_SIZE - (key & CPU_PAGE_MASK);
         if (path == RS_REAL && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;
         else if (path >= RS_USER && (key ^ prior) < CPU_PAGE_SIZE &&
                  (path == RS_USER || o->kind != RS_INVLPG) &&
-                 b->size <= CPU_PAGE_SIZE - (key & CPU_PAGE_MASK)) {
+                 b->size <= available) {
             // Flat paged code shares the live 4 KiB mapping with the
             // current block. No table walk, device callback, change of
             // CPL or CR write is possible between these two probes.
             // Still compare every byte after stores by the guest.
             code = code - (prior & CPU_PAGE_MASK) + (key & CPU_PAGE_MASK);
         } else {
-            unsigned available = 0;
             code = rs_fetch_window(pc, &available);
             if (!code || available < b->size) break;
         }
-        if (!rs_same(b, code) || (b->padding && !rs_padding_safe(pc, b->size))) break;
+        bool same = path == RS_USER ?
+            rs_same_window(b, code, available) : rs_same(b, code);
+        if (!same || (b->padding && !rs_padding_safe(pc, b->size))) break;
     }
 
     if (path == RS_USER) rs_release_xmm(&x);

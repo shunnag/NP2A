@@ -38,6 +38,32 @@ static void identity(void)
             free(allocation);
         }
     }
+    // End the allocation at the limit of the direct fetch. Bytes
+    // between the block and that limit must not affect identity.
+    unsigned windows = 0;
+    for (unsigned n = 0; n <= RS_MAX_BYTES; ++n) {
+        block.size = n;
+        for (unsigned i = 0; i < sizeof block.original; ++i) block.original[i] = 31 * i + 11;
+        for (unsigned room = 0; room <= RS_MAX_BYTES + 32; ++room) {
+            unsigned offset = 1 + ((room + n) & 15);
+            uint8_t *buf = malloc(room + offset);
+            assert(buf);
+            uint8_t *code = buf + offset;
+            if (n && n <= room) {
+                memset(code, 0, room);
+                memcpy(code, block.original, n);
+                assert(rs_same_window(&block, code, room));
+                for (unsigned j = 0; j < room; ++j) {
+                    code[j] ^= 1u << (j % 8);
+                    assert(rs_same_window(&block, code, room) == (j >= n));
+                    code[j] ^= 1u << (j % 8);
+                    ++windows;
+                }
+            } else assert(!rs_same_window(&block, code, room));
+            free(buf);
+        }
+    }
+    printf("User window: %u in-range mutations and masked tails OK\n", windows);
     // Regions may cover more than one block. Include the fallback
     // through the maximum even if RS_MAX_BYTES changes in the future.
     uint8_t original[RS_REGION_BYTES];

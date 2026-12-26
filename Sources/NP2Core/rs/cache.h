@@ -71,6 +71,32 @@ static inline bool rs_same(const RSBlock *b, const uint8_t *p)
            (n != 3 || p[2] == b->original[2]);
 }
 
+// The direct fetch view covers 'room' bytes of plain readable RAM.
+// Compare exactly the block's instructions. Nothing outside the window
+// may be loaded, even by lanes excluded from the identity check.
+static inline bool rs_same_window(const RSBlock *b, const uint8_t *p, unsigned room)
+{
+    unsigned n = b->size;
+    if (!n || n > room) return false;
+#if defined(__aarch64__) && !defined(RS_NO_NEON)
+    if (n <= 32 && room >= 32) {
+        _Static_assert(RS_MAX_BYTES >= 32, "short block window");
+        // The 32 bytes starting at 32 - n keep the first n lanes.
+        // The second half of the table is implicitly zero.
+        static const uint8_t valid[64] = {
+            255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
+            255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
+        };
+        uint8x16_t first = veorq_u8(vld1q_u8(p), vld1q_u8(b->original));
+        uint8x16_t last = veorq_u8(vld1q_u8(p + 16), vld1q_u8(b->original + 16));
+        first = vandq_u8(first, vld1q_u8(valid + (32 - n)));
+        last = vandq_u8(last, vld1q_u8(valid + (48 - n)));
+        return vmaxvq_u8(vorrq_u8(first, last)) == 0;
+    }
+#endif
+    return rs_same(b, p);
+}
+
 // Leave the hot direct lookup and linked transfers alone. A displaced
 // warm block gets a second home with an independent hash. This also
 // handles remapping the same linear address between two programs.
