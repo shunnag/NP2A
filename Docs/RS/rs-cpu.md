@@ -522,6 +522,26 @@ Windows 2000でAdvanced Pixel Shaderの読み込みを調べたところ、仮�
 
 描画中の2地点では命令数がほとんど変わらず、短い区間のCPU時間は変動します。保存処理を別に行い、通常の6区間、High冒頭を延長した区間、読み込みの3地点、Vertex ShaderとEnvironment Bump Mappingの計12区間で画像、音声の検査値、描画記録、保存状態と仮想HDDのSHA-256が一致しました。
 
+### FEX-Emuから試したx87のスタック操作と復帰先の再利用
+
+[FEX-Emuの2026年12月23日の版](https://github.com/FEX-Emu/FEX/tree/1a5f14aa06f4afc078faaf7ac24455f6da3680b3)を読み、次の3案をRS-CPUの変換器で試作しました。FEXは主にLinux上のユーザーモードのプログラムを対象とします。RS-CPUはWindowsのカーネル、割り込み、ページの権限、もう一方のCPUも扱うので、状態を持ち越せる範囲を限定しました。FEXへのビルド依存はありません。
+
+- [仮想スタック](https://github.com/FEX-Emu/FEX/blob/1a5f14aa06f4afc078faaf7ac24455f6da3680b3/FEXCore/Source/Interface/IR/Passes/x87StackOptimizationPass.cpp#L18-L31)の考え方を `FXCH` に使いました。式の末尾で各値が入るレジスタを先に求め、変換中は番号の対応だけを入れ替えます。途中でポップした位置のデータも逐次処理と照合します。
+- [同じ幅のメモリ転送](https://github.com/FEX-Emu/FEX/blob/1a5f14aa06f4afc078faaf7ac24455f6da3680b3/FEXCore/Source/Interface/IR/Passes/x87StackOptimizationPass.cpp#L999-L1083)を参考に、`FLD` で読んだ有限値のビット列をレジスタに残しました。値を変えずに同じ幅で `FST` や `FSTP` するときに再変換を省けます。元のメモリは途中で変わり得るので読み直しません。x87側の値・タグ・例外状態は維持します。
+- [復帰先の予測](https://github.com/FEX-Emu/FEX/blob/1a5f14aa06f4afc078faaf7ac24455f6da3680b3/FEXCore/Source/Interface/Core/JIT/BranchOps.cpp#L97-L110)では、ユーザーモードで連続実行する間だけ、直近の戻り先と呼び出し元ページの対応を1件保持しました。`RET` が実際にスタックから読んだ位置と一致しても、呼び出し元の命令が書き換えられていないか毎回確認します。CPUの交代やページの再変換をまたいで保持しません。
+
+基準は `bb9c195` です。前述の6区間にVertex Shaderの65回、Environment Bump Mappingの53回を加え、各構成を4回ずつ、計128回測りました。数値は区間ごとの平均の比を幾何平均したものです。CPU時間はRSを動かすスレッドの時間で、Macの実時間にはこのスレッドが待っている時間も含みます。
+
+| 試作 | Macの命令数 | CPU時間 | 実時間 |
+| --- | ---: | ---: | ---: |
+| `FXCH` をレジスタ割り当てで処理 | −0.03% | +1.28% | +1.18% |
+| 同じ幅での保存に元のビット列を使用 | −0.04% | +1.99% | +1.80% |
+| 復帰先のページを1件保持 | −0.24% | +1.57% | +1.32% |
+
+別途、4構成の8区間で終了画像、音声の検査値、描画記録、保存状態と仮想HDDのSHA-256が区間ごとに一致しました。3案とも命令数の減少は小さく、時間の短縮は確認できませんでした。
+
+[FEXの精度を下げる設定](https://github.com/FEX-Emu/FEX/blob/1a5f14aa06f4afc078faaf7ac24455f6da3680b3/FEXCore/Source/Interface/Config/Config.json.in#L668-L675)は既定で無効で、描画に影響する可能性が明記されています。RSでも[仮数を53ビットに制限した試験](#ページをまたぐ分岐と短い命令列の再検査)で出力が変わりました。メモリ転送やスタック位置の最適化と演算精度の変更は分けて検証します。
+
 ## SSEと2 CPUの実験
 
 旧SSEの比較命令は8種類の条件、NaNの扱い、スカラー演算の上位レーンと例外を照合します。`RCP` と `RSQRT` は従来のソフトウェア実装と同じ値に揃え、呼び出し元の浮動小数点環境を復元します。全仮数を試すには下の `RS_TEST_ALL_RECIP` を使います。
