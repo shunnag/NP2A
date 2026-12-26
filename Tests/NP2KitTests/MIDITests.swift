@@ -496,6 +496,23 @@ extension BootTests {
             #expect(throws: EmulatorError.invalidArgument) { try core.setSetting("mpu98mod", to: "10") }
         }
 
+        /// RPN 0 sets the bend range. GM honours CC38's cents, while
+        /// GS and XG receivers use only CC6's whole semitones.
+        @Test(arguments: CoreKind.allCases)
+        func guestBendRange(kind: CoreKind) throws {
+            let base = try BootTests.makeBaseDirectory()
+            defer { try? FileManager.default.removeItem(at: base) }
+            let core = try Self.core(base: base, soundFont: Self.soundFont(in: base), kind: kind)
+            for module in [1, 4, 6, 8] { // GM, SC-88, XG, XGlite
+                try core.setSetting("mpu98mod", to: String(module))
+                try Self.send(core, [0xb0, 91, 0, 93, 0, 101, 0, 100, 0, 6, 0, 38, 50, 0xe0, 127, 127] + Self.noteOn)
+                let capture = AudioRateTests.capture(core, frames: 20)
+                let hz = try #require(capture.frequency(from: 2, to: 19))
+                let expected = module == 1 ? 452.893 : Self.a4Frequency
+                #expect(abs(hz - expected) < 2, "\(kind), module \(module), measured \(hz) Hz")
+            }
+        }
+
         /// GS and XG use the upper seven bits of MIDI master volume.
         /// A guest fade must reach silence without moving the host mixer.
         @Test(arguments: CoreKind.allCases)

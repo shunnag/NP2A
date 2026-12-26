@@ -82,6 +82,8 @@ NeiroKit [0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0)への更新�
 
 [0.34.0](https://github.com/shunnag/NeiroKit/releases/tag/0.34.0)への更新には、同時発音数の上限に達した後の和音処理と、XGのVL音色で鍵域に合わせて音量や明るさを変える制御が含まれます。NP2AはゲストのMIDIバイト列を直接渡すため、ライブ演奏用の `refreshesInputDuringRender` は使いません。VLのキースケーリングを初期値から変更するとスナップショットに4バイトの設定が加わります。`vlKeyScalingAcrossBankAndState` はこの設定を変更してからSoundFontを切り替え、保存したステートを両機種で読み直します。
 
+[0.48.0](https://github.com/shunnag/NeiroKit/releases/tag/0.48.0)では、GS・XGのピッチベンド幅に半音単位の値を使います。`guestBendRange` はGMのセント指定も含めて実際の出力周波数を測ります。`sgPartAssignmentAcrossBankAndState` はXGでSGのパート割り当てを変更し、全スロットをオフにした場合も含めてSoundFontの切り替えとステート復元を両機種で検査します。
+
 次のコマンドでテスト用のSoundFontと演奏中のステートを作れます。更新前に保存し、同じフォルダを指定して更新後に読み込みます。
 
 ```sh
@@ -113,6 +115,11 @@ Scripts/port-contract --check
 Scripts/check-settings-map
 Scripts/check-menu-map
 Scripts/check-appcast
+Scripts/test-core-devices
+Scripts/test-core-sse
+Scripts/test-core-pcmp
+Scripts/test-core-x87
+Scripts/test-core-clocks
 swift build
 Scripts/check-core-isolation
 Scripts/check-licenses
@@ -133,9 +140,11 @@ swift test
 
 設定表の`pc9821`・`pc9801`列は、使用（`live`）、保存のみ（`unused`）、テーブルにない（`absent`）を区別します。`status`は表示パネル、未対応、非表示などを示します。メニュー表の`status`は`present`、`missing`、`not-applicable`です。各スクリプトの`--list`で照合元の一覧を確認できます。
 
+PCIとCirrusは `Scripts/test-core-devices`、レジスタが重なる命令とパックシフトは `Scripts/test-core-sse`、タイマー変更後のRDTSCは `Scripts/test-core-clocks` で検査します。ビルド16の履歴がある場合は `Scripts/benchmark-cirrus-scanout --asan` でカーソル移動前後の画素を旧版と比較できます。
+
 GitHub Actionsはどちらも手動実行（`workflow_dispatch`）で、対応するセルフホストのAppleシリコンランナーが必要です。プッシュ、プルリクエスト、定期実行のトリガーはありません。
 
-- [CI](../../.github/workflows/ci.yml)は標準構成、fmgen追加構成、NeiroKitを取得しない`NP2A_MIDI=0`構成でパッケージをビルド・テストします。単体用に書き出した高速化パッチについても、上流のLibretro版で演奏の進行や部分描画など8種類を2つの画素形式で比較します。Macアプリはローカルで別途テストします。
+- [CI](../../.github/workflows/ci.yml)は標準構成、fmgen追加構成、NeiroKitを取得しない`NP2A_MIDI=0`構成でパッケージをビルド・テストします。単体用に書き出した高速化パッチについても、上流のLibretro版で演奏の進行や部分描画など12種類を2つの画素形式で比較します。Macアプリはローカルで別途テストします。
 - [Upstream watch](../../.github/workflows/upstream-watch.yml)は上流更新を試し、既定の`head`では依存関係の比較結果も記録します。
 
 ## 公式アプリをリリースする

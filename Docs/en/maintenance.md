@@ -82,6 +82,8 @@ The update to [NeiroKit 0.29.0](https://github.com/shunnag/NeiroKit/tree/0.29.0)
 
 [0.34.0](https://github.com/shunnag/NeiroKit/releases/tag/0.34.0) includes faster voice replacement for dense chords and key scaling for level and brightness on XG VL voices. NP2A sends the guest’s MIDI byte stream directly and leaves the live performance option `refreshesInputDuringRender` unused. Changing VL key scaling from its defaults adds four bytes of settings to the snapshot. `vlKeyScalingAcrossBankAndState` edits these parameters, switches SoundFonts and reloads a state on each machine.
 
+With [0.48.0](https://github.com/shunnag/NeiroKit/releases/tag/0.48.0), GS and XG use whole semitones for pitch bend range. `guestBendRange` measures the output frequency, including cents in GM. `sgPartAssignmentAcrossBankAndState` changes the SG part assignment in XG and checks bank switches and state restoration on each machine, including explicitly disabling all slots.
+
 Use these commands with the same directory to save a held note with a generated test SoundFont before an update and load it afterwards.
 
 ```sh
@@ -113,6 +115,11 @@ Scripts/port-contract --check
 Scripts/check-settings-map
 Scripts/check-menu-map
 Scripts/check-appcast
+Scripts/test-core-devices
+Scripts/test-core-sse
+Scripts/test-core-pcmp
+Scripts/test-core-x87
+Scripts/test-core-clocks
 swift build
 Scripts/check-core-isolation
 Scripts/check-licenses
@@ -133,9 +140,11 @@ swift test
 
 The `pc9821` and `pc9801` columns of the settings map distinguish `live` (in use), `unused` (saved only) and `absent` (missing from that core’s table). Its `status` describes the pane, unavailable features and hidden settings. Menu rows use `present`, `missing` or `not-applicable`. Each map script can list its inputs with `--list`.
 
+Run `Scripts/test-core-devices` for PCI and Cirrus, `Scripts/test-core-sse` for register aliasing and packed shifts and `Scripts/test-core-clocks` for RDTSC after a timer change. With build 16 in the local Git history, `Scripts/benchmark-cirrus-scanout --asan` compares cursor redraws pixel by pixel against that build.
+
 Both GitHub Actions workflows run manually via `workflow_dispatch` and need a matching self-hosted Apple silicon runner. There are no push, pull request or scheduled triggers.
 
-- [CI](../../.github/workflows/ci.yml) builds and tests the default package, the optional fmgen build and an `NP2A_MIDI=0` configuration without a NeiroKit checkout. It also checks the exported performance patch against upstream Libretro in two pixel formats across eight workloads, including playback progress and partial screen updates. Test the Mac app separately on a local machine.
+- [CI](../../.github/workflows/ci.yml) builds and tests the default package, the optional fmgen build and an `NP2A_MIDI=0` configuration without a NeiroKit checkout. It also checks the exported performance patch against upstream Libretro in two pixel formats across twelve workloads, including playback progress and partial screen updates. Test the Mac app separately on a local machine.
 - [Upstream watch](../../.github/workflows/upstream-watch.yml) performs a dry run. For the default `head` target it also reports dependency differences.
 
 ## Publish the official app

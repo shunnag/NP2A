@@ -119,6 +119,16 @@ extension BootTests.MIDITests {
             clear: [0xf0, 0x43, 0x10, 0x57, 9, 0, 0x17, 60, 64, 60, 64, 0xf7])
     }
 
+    @Test(arguments: CoreKind.allCases) func sgPartAssignmentAcrossBankAndState(kind: CoreKind) throws {
+        // An explicit SG assignment (even all slots off) differs from
+        // the implicit routing restored by XG System On.
+        for part: UInt8 in [15, 127] {
+            try Self.checkSnapshotEdit(kind: kind, profile: "6",
+                edit:  [0xf0, 0x43, 0x10, 0x4c, 0x70, 1, 7, part, 0xf7],
+                clear: [0xf0, 0x43, 0x10, 0x4c, 0, 0, 0x7e, 0, 0xf7])
+        }
+    }
+
     @Test(arguments: CoreKind.allCases) func gsReverbFilterAcrossBankAndState(kind: CoreKind) throws {
         // SC-88Pro, reverb pre-filter 6, then off. The last data byte is the GS checksum.
         try Self.checkSnapshotEdit(kind: kind, profile: "5",
