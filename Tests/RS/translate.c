@@ -2472,8 +2472,39 @@ static void capped_decode(void)
     }
 }
 
+// Exit reconstruction must match the scalar ALU, including the bit
+// position of OF. Cover all byte pairs and the wrap/sign boundaries
+// at each wider width, with both possible input carry states.
+static void writer_operands(void)
+{
+    const unsigned kinds[] = {RS_TEST, RS_AND, RS_CMP, RS_SUB, RS_ADD};
+    RSFrame s = {0};
+    for (unsigned w = 1; w <= 4; w *= 2) {
+        unsigned mask = rs_mask(w), sign = rs_sign(w);
+        const unsigned edge[] = {0, 1, 15, 16, sign - 1, sign, sign + 1, mask - 1, mask};
+        unsigned count = w == 1 ? 256 : sizeof edge / sizeof edge[0];
+        for (unsigned j = 0; j < count; ++j) {
+            for (unsigned k = 0; k < count; ++k) {
+                s.lhs = w == 1 ? j : edge[j];
+                s.rhs = w == 1 ? k : edge[k];
+                for (unsigned i = 0; i < sizeof kinds / sizeof kinds[0]; ++i) {
+                    RSOp op = {.kind = kinds[i], .width = w};
+                    for (unsigned c = 0; c < 2; ++c) {
+                        RSFlags expected = {0xd4 | c, sign};
+                        RSFlags got = rs_writer_flags(&op, &s, expected);
+                        rs_alu(op.kind, w, s.lhs, s.rhs, &expected);
+                        assert(got.low == expected.low && got.ov == expected.ov);
+                    }
+                }
+            }
+        }
+    }
+    puts("RS ALU exit flags: all byte operands and wide sign/carry boundaries OK");
+}
+
 int main(int argc, char **argv)
 {
+    writer_operands();
     capped_decode();
     identity();
     collisions();

@@ -94,6 +94,21 @@ bool rs_spin(const RSBlock *, uint32_t, const uint8_t *);
 bool rs_native(RSBlock *, const uint8_t *code, uint32_t pc);
 static inline RSFlags rs_writer_flags(const RSOp *op, const RSFrame *s, RSFlags f)
 {
+    // Keep the frequent exit paths small. TEST and AND set identical
+    // flags, as do CMP and SUB. Preserve the full-width overflow bit
+    // by using the same scalar ALU with a constant opcode.
+    if (op->kind == RS_TEST || op->kind == RS_AND) {
+        rs_alu(RS_TEST, op->width, s->lhs, s->rhs, &f);
+        return f;
+    }
+    if ((op->kind == RS_CMP || op->kind == RS_SUB) && op->width == 4) {
+        rs_alu(RS_CMP, 4, s->lhs, s->rhs, &f);
+        return f;
+    }
+    if (op->kind == RS_ADD && op->width == 4) {
+        rs_alu(RS_ADD, 4, s->lhs, s->rhs, &f);
+        return f;
+    }
     if (rs_is_shift(op->kind)) {
         rs_shift(op, s->lhs, op->src == RS_CX ? s->rhs : op->imm, &f);
         return f;
