@@ -370,6 +370,8 @@ def check_links(verbose=False):
     series = [
         ("user-links17", 4, "base split-all bias-window split window fold bias-edge-window fold-window edge-window edge"),
         ("user-layout17", 8, "base layout"),
+        ("user-loads17", 4, "base layout layout-window layout-window-indexed split-all "
+                            "write-base write-base-window-indexed layout-window-registers"),
     ]
     for table, passes, names in series:
         variants = names.split()
