@@ -269,10 +269,13 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
             access_reg(e, false, 4, b, frame, CHAIN_SLOT(user_fs));
             op2(e, 0x0b000000, a, a, b);
         }
-        _Static_assert(sizeof(RSUserPage) == 16 && offsetof(RSUserPage, write) == 8, "user translations");
+        // A store selects the second array by setting bit 20 of the
+        // index. A load uses the page number unchanged.
+        _Static_assert(sizeof(uintptr_t) == 8 && RS_USER_PAGES == (1u << 20) &&
+                       offsetof(RSUserMap, write) == RS_USER_PAGES * 8, "user translations");
         extract(e, b, a, 12, 20, false);
-        op2(e, 0x8b001000, ptr, ram, b); // base + (linear >> 12) * 16
-        access_reg(e, false, 8, ptr, ptr, write ? 8 : 0);
+        if (write) put(e, 0x11440000 | (b << 5) | b); // ADD Wb,Wb,#256,LSL #12
+        op2(e, 0xf8605800, ptr, ram, b); // LDR Xptr,[Xram,Wb,UXTW #3]
         // Check the offset while the user map load is pending.
         // Preserve the full linear address until the last add.
         if (width != 1 || write) {

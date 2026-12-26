@@ -25,8 +25,8 @@ static inline uint8_t *rs_chain_address(RSPath path, const RSChain *x,
 {
     if (!x->ram || path < RS_USER) return NULL;
     if (path == RS_USER) {
-        const RSUserPage *p = (const RSUserPage *)x->ram + (a >> 12);
-        uintptr_t bias = store ? p->write : p->read;
+        const RSUserMap *p = x->ram;
+        uintptr_t bias = (store ? p->write : p->read)[a >> 12];
         unsigned off = a & 4095;
         if (!bias || off > 4096 - width || (store && width == 1 && off == 0x457)) return NULL;
         return (uint8_t *)(bias + a);

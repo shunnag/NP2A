@@ -1548,10 +1548,10 @@ static int cache_precisions(uint32_t linear, unsigned physical)
     rs_region_build(head);
     XCHECK(head->plan.visits == RS_LINKED && rs_region_cached(head));
     unsigned page = linear >> 12;
-    RSUserPage *map = calloc(page + 1, sizeof(*map));
+    RSUserMap *map = calloc(1, sizeof(*map));
     XCHECK(map);
     uintptr_t bias = (uintptr_t)(mem + physical) - linear;
-    map[page].read = map[page].write = bias;
+    map->read[page] = map->write[page] = bias;
     uint32_t operands[] = {0x3f800000, 0x33800000};
     memcpy(code+32, operands, sizeof operands);
     for (unsigned i = 0; i <= 4096; ++i, ++id) {
@@ -1564,7 +1564,7 @@ static int cache_precisions(uint32_t linear, unsigned physical)
         FPU_CTRLWORD = (i & 1) ? 0x37f : 0x7f;
         if ((i & 7) == 2) FPU_CTRLWORD = 0x27f; // third precision
         if ((i & 7) == 3) FPU_CTRLWORD |= 0x400; // rounding down
-        map[page].write = (i & 7) == 4 ? 0 : bias;
+        map->write[page] = (i & 7) == 4 ? 0 : bias;
         rs_x87_select();
         memset(code+48, 0, 8);
         const RSOp *op = rs_region_run(head, &x, code, &pc, &prev, &flags);
@@ -1814,9 +1814,9 @@ static int cache_frame(uint32_t linear, unsigned physical)
     uint32_t values[] = {0x13579,0x2468a};
     memcpy(mem + physical + 4088, values, sizeof values);
     unsigned page = linear >> 12;
-    RSUserPage *map = calloc(page + 2, sizeof(*map));
+    RSUserMap *map = calloc(1, sizeof(*map));
     XCHECK(map);
-    map[page].read = (uintptr_t)(mem + physical) - linear;
+    map->read[page] = (uintptr_t)(mem + physical) - linear;
     for (unsigned i = 0; i < RS_SLOT_RETRY + 3; ++i, ++id) {
         RSChain x = {.ram=map};
         RSFlags flags = {0};
@@ -1845,7 +1845,7 @@ static int cache_frame(uint32_t linear, unsigned physical)
         x.frame.r[RS_CX] = i & 1;
         x.frame.r[RS_BX] = 0x55;
         x.frame.budget = (i & 4) ? 100 : h->plan.minimum - 1;
-        map[page].read = i & 2 ? (uintptr_t)(mem + physical) - linear : 0;
+        map->read[page] = i & 2 ? (uintptr_t)(mem + physical) - linear : 0;
         const RSOp *op = rs_region_run(h, &x, code, &pc, &prev, &flags);
         if ((i & 6) == 6) {
             XCHECK(op && prev == h->tag + 8 && pc == h->tag + ((i & 1) ? 15 : 10));
@@ -1871,7 +1871,7 @@ static int cache_frame(uint32_t linear, unsigned physical)
     XCHECK(rs_region_cached(h)->graph.slot_hint == h->plan.slot_hint);
     uint32_t right[] = {0x3344,0x789a,0xacce};
     memcpy(mem + physical + 1920, right, sizeof right);
-    map[page].read = (uintptr_t)(mem + physical) - linear;
+    map->read[page] = (uintptr_t)(mem + physical) - linear;
     for (unsigned i = 0; i < 2048; ++i, ++id) {
         RSChain x = {.ram=map};
         RSFlags flags = {0};
@@ -1879,7 +1879,7 @@ static int cache_frame(uint32_t linear, unsigned physical)
         x.frame.budget = 80;
         unsigned pos = i % 3;
         x.frame.r[RS_BP] = linear + 4092 + (pos == 1 ? 4 : pos == 2 ? -4 : 0);
-        map[page+1].read = i & 8 ? (uintptr_t)(mem + physical + 1920) - linear - 4096 : 0;
+        map->read[page+1] = i & 8 ? (uintptr_t)(mem + physical + 1920) - linear - 4096 : 0;
         const RSOp *op = rs_region_run(h, &x, code, &pc, &prev, &flags);
         if (pos == 1) {
             XCHECK(!op && !prev && pc == h->tag && !x.frame.r[RS_AX]);
@@ -2094,53 +2094,53 @@ static int user_page_view(void)
     const unsigned u = R >> 12, v = C >> 12;
     rs_mp_id = 0;
     rs_mp_tlb_clear();
-    const RSUserPage *a = cpu_rs_user_map();
-    XCHECK(a && !a[u].read && !a[u].write && !a[v].read && !a[v].write);
+    const RSUserMap *a = cpu_rs_user_map();
+    XCHECK(a && !a->read[u] && !a->write[u] && !a->read[v] && !a->write[v]);
     memp_write32(0x60000 + (C >> 22) * 4, 0x61007);
     XCHECK(laddr2paddr(R, read) == P);
-    XCHECK(a[u].read + R == (uintptr_t)(mem + P) && !a[u].write);
-    XCHECK(laddr2paddr(R, write) == P && a[u].write == a[u].read);
+    XCHECK(a->read[u] + R == (uintptr_t)(mem + P) && !a->write[u]);
+    XCHECK(laddr2paddr(R, write) == P && a->write[u] == a->read[u]);
     XCHECK(laddr2paddr(C, CPU_PAGE_READ_CODE | CPU_PAGE_USER_MODE) == P);
-    XCHECK(a[u].read && a[u].write && !a[v].read && !a[v].write);
+    XCHECK(a->read[u] && a->write[u] && !a->read[v] && !a->write[v]);
     XCHECK(laddr2paddr(C, read) == P);
-    XCHECK(!a[u].read && !a[u].write && a[v].read && a[v].write);
+    XCHECK(!a->read[u] && !a->write[u] && a->read[v] && a->write[v]);
     rs_mp_id = 1;
     rs_mp_tlb_select();
-    const RSUserPage *b = cpu_rs_user_map();
-    XCHECK(b && a != b && !b[v].read && !b[v].write);
+    const RSUserMap *b = cpu_rs_user_map();
+    XCHECK(b && a != b && !b->read[v] && !b->write[v]);
     memp_write32(0x61008, (P+4096) | 5);
     XCHECK(laddr2paddr(C, read) == P+4096);
-    XCHECK(b[v].read + C == (uintptr_t)(mem + P+4096) && !b[v].write);
-    XCHECK(a[v].read + C == (uintptr_t)(mem + P) && a[v].write);
+    XCHECK(b->read[v] + C == (uintptr_t)(mem + P+4096) && !b->write[v]);
+    XCHECK(a->read[v] + C == (uintptr_t)(mem + P) && a->write[v]);
     tlb_flush_page(C);
-    XCHECK(!b[v].read && !b[v].write && a[v].read && a[v].write);
+    XCHECK(!b->read[v] && !b->write[v] && a->read[v] && a->write[v]);
     memp_write32(0x61008, P | 3);
-    XCHECK(laddr2paddr(R, CPU_PAGE_READ_DATA) == P && !b[u].read && !b[u].write);
+    XCHECK(laddr2paddr(R, CPU_PAGE_READ_DATA) == P && !b->read[u] && !b->write[u]);
     tlb_flush_all();
     memp_write32(0x61008, ND2_BASE | 7);
-    XCHECK(laddr2paddr(R, write) == ND2_BASE && !b[u].read && !b[u].write);
+    XCHECK(laddr2paddr(R, write) == ND2_BASE && !b->read[u] && !b->write[u]);
     tlb_flush_page(R);
     CPU_CR4 |= CPU_CR4_PGE;
     memp_write32(0x61008, P | CPU_PTE_GLOBAL_PAGE | 7);
-    XCHECK(laddr2paddr(R, write) == P && b[u].read && b[u].write);
+    XCHECK(laddr2paddr(R, write) == P && b->read[u] && b->write[u]);
     tlb_flush();
-    XCHECK(b[u].read && b[u].write);
+    XCHECK(b->read[u] && b->write[u]);
     CPU_CR4 &= ~CPU_CR4_PGE;
     tlb_flush();
-    XCHECK(!b[u].read && !b[u].write && a[v].read && a[v].write);
+    XCHECK(!b->read[u] && !b->write[u] && a->read[v] && a->write[v]);
     // Populate two different 4 KiB slots through one 4 MiB mapping.
     // INVLPG at a third offset must revoke both, on this CPU only.
     CPU_CR4 |= CPU_CR4_PSE;
     memp_write32(0x60000 + (C >> 22) * 4, CPU_PDE_PAGE_SIZE | 7);
-    XCHECK(laddr2paddr(C, write) == 0x2000 && b[v].read && b[v].write);
-    XCHECK(laddr2paddr(C + 4096, read) == 0x3000 && b[v+1].read && b[v+1].write);
+    XCHECK(laddr2paddr(C, write) == 0x2000 && b->read[v] && b->write[v]);
+    XCHECK(laddr2paddr(C + 4096, read) == 0x3000 && b->read[v+1] && b->write[v+1]);
     tlb_flush_page(C + 8192);
-    XCHECK(!b[v].read && !b[v].write && !b[v+1].read && !b[v+1].write);
-    XCHECK(a[v].read && a[v].write);
+    XCHECK(!b->read[v] && !b->write[v] && !b->read[v+1] && !b->write[v+1]);
+    XCHECK(a->read[v] && a->write[v]);
     CPU_CR4 &= ~CPU_CR4_PSE;
     rs_mp_tlb_clear();
     i386cpuid = identity;
-    XCHECK(!a[v].read && !a[v].write);
+    XCHECK(!a->read[v] && !a->write[v]);
     rs_mp_id = saved;
     rs_mp_tlb_select();
     memp_write32(0x60000 + (C >> 22) * 4, 0);

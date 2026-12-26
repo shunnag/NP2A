@@ -31,7 +31,7 @@ enum { PRIVATE_SIZE = RS_MAX_MEMORY * CPU_PAGE_SIZE };
 _Static_assert(PRIVATE_SIZE - 1 <= UINT16_MAX, "worker offsets must fit");
 static _Alignas(128) uint8_t scratch[RS_CPUS][PRIVATE_SIZE];
 static _Alignas(128) RSEdgePage private_pages[RS_CPUS][RS_TLB_COUNT];
-static RSUserPage private_map[RS_CPUS][RS_USER_PAGES];
+static RSUserMap private_map[RS_CPUS];
 static unsigned prior_page[RS_CPUS][RS_MAX_MEMORY], prior_pages[RS_CPUS];
 static unsigned policy;
 static RSBlock tails[TAILS];
@@ -293,10 +293,10 @@ static bool graph_pages(Job *j, const CPU_STAT *c)
     const RSRegion *g = j->graph;
     if (g->path < RS_USER || (rs_flat_blocked(c) & g->ram)) return false;
     RSEdgePage *pages = private_pages[j->cpu];
-    RSUserPage *bank = private_map[j->cpu];
+    RSUserMap *bank = &private_map[j->cpu];
     if (g->path == RS_USER) {
         for (unsigned i = 0; i < prior_pages[j->cpu]; ++i)
-            bank[prior_page[j->cpu][i]] = (RSUserPage){0};
+            rs_user_revoke(bank, prior_page[j->cpu][i]);
         prior_pages[j->cpu] = 0;
     } else memset(pages, 0, sizeof(private_pages[0]));
     unsigned read = 1u << rs_direct_bit(rs_page_key(g->path, false));

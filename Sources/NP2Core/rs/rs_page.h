@@ -32,21 +32,27 @@ static inline unsigned rs_direct_bit(unsigned permission)
     return permission < 3 ? permission + 3 : permission + 6;
 }
 
-// The sparse backing has one pair of offsets per linear page. It
-// mirrors exactly the accessible user slots in this CPU's DTLB. Zero
-// always means retry. Keep read and write authorization independent.
-// Only update these offsets from the TLB fill and invalidation paths.
+// The sparse arrays mirror the user permissions in one CPU's DTLB.
+// Each holds one offset per linear page so a scaled pointer load can
+// index it directly. Zero always means retry. Only the DTLB fill and
+// invalidation paths grant or revoke these offsets.
 enum { RS_USER_PAGES = 1u << 20 };
-typedef struct { uintptr_t read, write; } RSUserPage;
+typedef struct { uintptr_t read[RS_USER_PAGES], write[RS_USER_PAGES]; } RSUserMap;
+
+static inline void rs_user_revoke(RSUserMap *base, unsigned page)
+{
+    base->read[page] = base->write[page] = 0;
+}
+
 static inline uint32_t rs_user_bits(void)
 {
     return (1u << rs_direct_bit(1)) | (1u << rs_direct_bit(4));
 }
-static inline void rs_user_grant(RSUserPage *base, uint32_t tag, const void *host)
+static inline void rs_user_grant(RSUserMap *base, uint32_t tag, const void *host)
 {
     uintptr_t offset = (uintptr_t)host - (tag & ~4095u);
-    RSUserPage *p = base + (tag >> 12);
-    p->read = (host && (tag & (1u << rs_direct_bit(1)))) ? offset : 0;
-    p->write = (host && (tag & (1u << rs_direct_bit(4)))) ? offset : 0;
+    unsigned page = tag >> 12;
+    base->read[page] = (host && (tag & (1u << rs_direct_bit(1)))) ? offset : 0;
+    base->write[page] = (host && (tag & (1u << rs_direct_bit(4)))) ? offset : 0;
 }
 #endif

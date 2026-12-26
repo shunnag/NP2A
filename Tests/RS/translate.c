@@ -1036,7 +1036,7 @@ static void chain_products(void)
 // The restricted byte at 0457h must still take the device-aware path.
 static void user_spans(void)
 {
-    static RSUserPage pages[RS_USER_PAGES];
+    static RSUserMap pages;
     static const uint32_t bases[] = {0, 0x7ffff000, 0x80000000, 0xfffff000};
     // MOVLPS and MOVHPS replace just one lane. MOVSS and MOVSD from
     // memory clear the upper bytes even when the source ends at 0xfff.
@@ -1072,16 +1072,20 @@ static void user_spans(void)
         RSNative fn = rs_host_publish(code.words, code.bytes);
         assert(fn);
         unsigned cycles = b.op[0].cycles + b.op[1].cycles + b.op[2].cycles;
-        for (unsigned j = 0; j < 4; ++j) for (unsigned allow = 0; allow < 2; ++allow) {
+        // Vary UR and UW independently, including the transition from
+        // read-only to write-only without an intervening invalidation.
+        for (unsigned j = 0; j < 4; ++j) for (unsigned mask = 0; mask < 4; ++mask) {
             uint32_t base = bases[j];
-            uintptr_t offset = (uintptr_t)page - base;
-            pages[base >> 12] = (RSUserPage){(allow || write) ? offset : 0, allow ? offset : 0};
+            unsigned vpn = base >> 12;
+            uint32_t tag = base | 1 | (mask & 1 ? 1u << 4 : 0) | (mask & 2 ? 1u << 10 : 0);
+            bool allow = (mask & (1u << write)) != 0;
+            rs_user_grant(&pages, tag, page);
             for (unsigned pos = 0; pos < 4096; ++pos) {
                 const unsigned pc = 0x199;
                 memset(page, 0x56, sizeof page);
                 memcpy(page + pc, bytes, n);
                 memcpy(expected, page, sizeof page);
-                RSChain x = {.ram = pages, .code = page + pc};
+                RSChain x = {.ram = &pages, .code = page + pc};
                 x.frame.r[RS_DI] = base + pos;
                 x.frame.r[RS_AX] = 0x89abcdef;
                 memset(x.frame.vectors, 0x82, sizeof x.frame.vectors);
@@ -1108,7 +1112,13 @@ static void user_spans(void)
                 assert(!memcmp(page, expected, sizeof page));
                 ++cases;
             }
-            pages[base >> 12] = (RSUserPage){0};
+            if (mask == 3) {
+                rs_user_grant(&pages, tag, NULL);
+                assert(!pages.read[vpn] && !pages.write[vpn]);
+                rs_user_grant(&pages, tag, page);
+                rs_user_revoke(&pages, vpn);
+                assert(!pages.read[vpn] && !pages.write[vpn]);
+            }
         }
     }
     printf("User mappings: %u exact spans, code aliases, permissions and address wraps OK\n", cases);
@@ -2368,14 +2378,14 @@ static void user_segment(void)
     assert((b.plan.chain_ram & RS_USER_FS) && !rs_region_node(&b));
     RSNative fn = rs_host_publish(out.words, out.bytes);
     assert(fn);
-    RSUserPage pages[6] = {0};
+    static RSUserMap pages;
     uint8_t ram[3][4096] = {0}, original[4096] = {0};
     for (unsigned i = 0; i < 3; ++i)
-        rs_user_grant(pages, (i+1) * 4096 | rs_user_bits(), ram[i]);
-    rs_user_grant(pages, 0x5000 | rs_user_bits(), original);
+        rs_user_grant(&pages, (i+1) * 4096 | rs_user_bits(), ram[i]);
+    rs_user_grant(&pages, 0x5000 | rs_user_bits(), original);
     for (unsigned i = 0; i < 1024; ++i) {
         unsigned slot = i % 3;
-        RSChain x = {.ram = pages, .user_fs = (slot + 1) * 4096, .code = original};
+        RSChain x = {.ram = &pages, .user_fs = (slot + 1) * 4096, .code = original};
         x.frame.r[RS_CX] = 0x32100000 + i;
         x.frame.budget = 500;
         uint32_t a = 0x11110000 + i, z = 0;

@@ -323,9 +323,9 @@ static void linked_conversions(void)
         0x7fffffff,0x80000000,0x01000001,0xfeffffff,0x3fc00000,0xbfc00000
     };
     unsigned saved = seed, runs = 0, exits = 0;
-    RSUserPage pages[3] = {0};
+    static RSUserMap pages;
     _Alignas(16) uint8_t data[4096];
-    rs_user_grant(pages, 0x1000 | rs_user_bits(), data);
+    rs_user_grant(&pages, 0x1000 | rs_user_bits(), data);
     for (unsigned form = 0; form < 3; ++form)
     for (unsigned src = 0; src < 3; ++src) {
         uint8_t code[] = {form == 1 ? 0x66 : 0xf3,0x0f,0x5b,src == 2 ? 0x06 : 0xc0 + src,0x43,0x41};
@@ -349,7 +349,7 @@ static void linked_conversions(void)
             bool miss = src == 2 && (t & 32);
             uint32_t csr = RSF_MASKS | ((mode & 3) << 13) |
                            (mode & 4 ? RSF_DAZ : 0) | (mode & 8 ? RSF_FTZ : 0);
-            RSChain x = {.pc = b.tag, .ram = pages};
+            RSChain x = {.pc = b.tag, .ram = &pages};
             x.frame.budget = 512;
             x.frame.guest_fpsr = 4;
             x.frame.guest_fpcr = rs_fp_control(csr);

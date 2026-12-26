@@ -280,12 +280,12 @@ typedef struct {
 #include <rs_voodoo2.h>
 static tlb_t rs_tlb[RS_CPUS][NTLB];
 #define tlb rs_tlb[rs_mp_id]
-static RSUserPage rs_user_pages[RS_CPUS][RS_USER_PAGES];
+static RSUserMap rs_user_pages[RS_CPUS];
 
 static inline void rs_drop_user(unsigned cpu, UINT32 tag)
 {
 	if (tag & rs_user_bits())
-		rs_user_pages[cpu][tag >> TLB_ENTRY_SHIFT] = (RSUserPage){0};
+		rs_user_revoke(&rs_user_pages[cpu], tag >> TLB_ENTRY_SHIFT);
 }
 
 static void rs_drop_all_user(unsigned cpu)
@@ -559,7 +559,7 @@ const void * MEMCALL cpu_rs_data_tlb(void)
  * entry in this processor's data TLB authorizes the direct access. */
 const void * MEMCALL cpu_rs_user_map(void)
 {
-	return cpu_rs_data_tlb() ? rs_user_pages[rs_mp_id] : NULL;
+	return cpu_rs_data_tlb() ? &rs_user_pages[rs_mp_id] : NULL;
 }
 
 #if IA32_MEMORY_FAST_PATH && !defined(SUPPORT_IA32_HAXM) && defined(__aarch64__)
@@ -2076,7 +2076,7 @@ tlb_update(UINT32 laddr, UINT entry, int bit)
 #if defined(NP2A_RS)
 	ep->tag |= rs_direct_permissions(ep->fast_flags);
 	if (!n && (ep->tag & rs_user_bits()))
-		rs_user_grant(rs_user_pages[rs_mp_id], ep->tag, ep->host_page);
+		rs_user_grant(&rs_user_pages[rs_mp_id], ep->tag, ep->host_page);
 #endif
 #endif
 	return ep;

@@ -5,16 +5,16 @@
 #pragma once
 static const void *test_user_view(const void *entries)
 {
-    static RSUserPage pages[RS_USER_PAGES];
+    static RSUserMap pages;
     static unsigned used[RS_TLB_COUNT], count;
-    while (count) pages[used[--count]] = (RSUserPage){0};
+    while (count) rs_user_revoke(&pages, used[--count]);
     for (unsigned i = 0; i < RS_TLB_COUNT; ++i) {
         RSEdgePage p;
         memcpy(&p, (const uint8_t *)entries + sizeof p * i, sizeof p);
         unsigned vpn = p.tag >> 12;
         if ((vpn & RS_TLB_MASK) != i || !(p.tag & 1) || !(p.tag & rs_user_bits())) continue;
         used[count++] = vpn;
-        rs_user_grant(pages, p.tag, p.host);
+        rs_user_grant(&pages, p.tag, p.host);
     }
-    return pages;
+    return &pages;
 }
