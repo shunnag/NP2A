@@ -1,0 +1,57 @@
+Subject: pci: keep the type 0 configuration header within 64 bytes
+Upstream-Status: proposed
+
+The capabilities pointer at 34h is one byte. With a UINT16 followed
+by three reserved bytes, alignment moves Interrupt Line from 3Ch
+to 40h and Interrupt Pin to 41h. Writing either then changes the
+first chip-specific register (e.g. Voodoo2 initEnable). Keep the
+device-specific 256-byte register array and its ABI intact.
+
+For the NP2A out-of-tree build, include the two reviewed headers
+through the common search path, even from adjacent C files. An
+in-place upstream build needs only the change to io/pcidev.h.
+
+--- a/io/pcidev.h
++++ b/io/pcidev.h
+@@ -70,7 +70,7 @@
+ 	UINT16 subsysventorID;
+ 	UINT16 subsysID;
+ 	UINT32 expROMbaseaddr;
+-	UINT16 capsptr;
++	UINT8 capsptr;
+ 	UINT8 reserved1[3];
+ 	UINT32 reserved2;
+ 	UINT8 interruptline;
+--- a/io/iocore.h
++++ b/io/iocore.h
+@@ -36,7 +36,7 @@
+ 
+ 
+ #if defined(SUPPORT_PC9821)
+-#include "pcidev.h"
++#include <io/pcidev.h>
+ #endif
+ #if defined(SUPPORT_PEGC)
+ #include "pegc.h"
+--- a/io/pegc.c
++++ b/io/pegc.c
+@@ -1,7 +1,7 @@
+ #include	"compiler.h"
+ #include	"cpucore.h"
+ #include	"pccore.h"
+-#include	"iocore.h"
++#include	<io/iocore.h>
+ #include	<mem/memegc.h>
+ #include	<vram/vram.h>
+ 
+--- a/io/printif.c
++++ b/io/printif.c
+@@ -1,7 +1,7 @@
+ #include "commng.h"
+ #include "compiler.h"
+ #include "cpucore.h"
+-#include "iocore.h"
++#include <io/iocore.h>
+ #include "pccore.h"
+ 
+ #if 0

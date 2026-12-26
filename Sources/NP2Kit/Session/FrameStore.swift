@@ -21,6 +21,34 @@ public struct FrameView {
     public let pixels: UnsafeRawBufferPointer
 }
 
+/// Used only on the emulation thread. Reading a core frame consumes its
+/// dirty flag, even when throttling prevents a copy. Retain that obligation
+/// until the next copy, never the borrowed pixels or an intermediate frame.
+struct FramePublisher {
+    let store: FrameStore
+    private var lastCopy: UInt64?
+    private(set) var pending = false
+
+    init(_ store: FrameStore) { self.store = store }
+
+    mutating func offer(_ frame: EmulatorCore.Framebuffer, mode: SpeedMode, at now: UInt64,
+                        sizeChanged: Bool) {
+        guard pending || frame.isDirty || sizeChanged || lastCopy == nil else { return }
+        if mode != .normal, !sizeChanged, let lastCopy, now &- lastCopy < 8_000_000 {
+            pending = true
+            return
+        }
+        publish(frame, at: now)
+    }
+
+    mutating func publish(_ frame: EmulatorCore.Framebuffer, at now: UInt64) {
+        store.publish(width: frame.width, height: frame.height,
+                      bytesPerRow: frame.bytesPerRow, pixels: frame.pixels)
+        lastCopy = now
+        pending = false
+    }
+}
+
 /// Holds a copy of the most recent completed frame.
 ///
 /// The facade's framebuffer pointer is only valid until the next

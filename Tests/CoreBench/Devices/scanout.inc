@@ -172,6 +172,25 @@ __attribute__((visibility("default"))) int check_display(void)
     cirrus_scanout(&frame);
     np2a_scrn_get(&fb);
     SCREEN(fb.dirty && displayed_pixel(&fb, 2, 0) == 0);
+    /* Moving by one pixel must erase the previous inversion before
+       applying the new mask. Also change the shape without moving. */
+    frame.cursor_x = 1;
+    cirrus_scanout(&frame);
+    np2a_scrn_get(&fb);
+    SCREEN(fb.dirty && displayed_pixel(&fb, 1, 0) == 0xffff00);
+    SCREEN(displayed_pixel(&fb, 2, 0) == 0xff && displayed_pixel(&fb, 3, 0) == 0);
+    v[size - 256] = 0x90;
+    cirrus_scanout(&frame);
+    np2a_scrn_get(&fb);
+    SCREEN(fb.dirty && displayed_pixel(&fb, 1, 0) == 0xff);
+    SCREEN(displayed_pixel(&fb, 2, 0) == 0xffff00 && displayed_pixel(&fb, 4, 0) == 0xff00);
+    frame.cursor_y = 1;
+    v[35 + 1] = 0;
+    cirrus_scanout(&frame);
+    np2a_scrn_get(&fb);
+    SCREEN(fb.dirty && displayed_pixel(&fb, 1, 0) == 0xffff00);
+    SCREEN(displayed_pixel(&fb, 1, 1) == 0xffffff);
+    v[35 + 1] = 1;
     frame.cursor_size = 64;
     frame.cursor_x = -63;
     frame.cursor_y = -63;

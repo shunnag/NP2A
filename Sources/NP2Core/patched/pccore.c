@@ -1861,17 +1861,30 @@ static void pccore_asynccpu() {
 }
 #endif
 
+/* Provisional TSC credit for one pccore_exec dispatch. Static across
+ * setjmp/longjmp, zero when stepping outside the scheduler. */
+static UINT32 baseclk;
 #if defined(USE_TSC)
 static UINT32 pccore_tsc_clocks(UINT32 clocks) {
   if (pccore.multiple == pccore.maxmultiple) return clocks;
   return (UINT32)((UINT64)clocks * pccore.maxmultiple / pccore.multiple);
+}
+
+UINT64 pccore_tsc_now(void) {
+  UINT64 now = CPU_MSR_TSC;
+  if (baseclk) {
+    now = now - baseclk + pccore_tsc_clocks(CPU_BASECLOCK);
+  }
+  if (CPU_REMCLOCK != -1) {
+    now -= (SINT64)CPU_REMCLOCK * pccore.maxmultiple / pccore.multiple;
+  }
+  return now;
 }
 #endif
 
 void pccore_exec(BOOL draw) {
 
   // ここでローカル変数を使うとsetjmp周りの最適化で破壊される可能性があるので注意
-  static UINT32 baseclk = 0;
   // UINT32 lastclock;
   // UINT32 mflag = 0;
 
@@ -1990,6 +2003,7 @@ void pccore_exec(BOOL draw) {
 #if defined(USE_TSC)
     CPU_MSR_TSC = CPU_MSR_TSC - baseclk + pccore_tsc_clocks(CPU_BASECLOCK);
 #endif
+    baseclk = 0;
 #if defined(SUPPORT_HRTIMER)
     upd4990_hrtimer_count();
 #endif

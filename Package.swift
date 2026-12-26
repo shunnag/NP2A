@@ -265,10 +265,11 @@ let upstreamSources: [String] = [
 // copy, Sources/NP2Core/patched/<path> (NP2Core98 reaches it through a
 // symlink), instead of Vendor/NP2kai/<path>: the product of the patches in
 // Patches/NP2kai, kept in step by Scripts/patch-upstream. They stay in the
-// lists above and below, which say what is compiled; this one says from
-// where.
+// lists above and below, which say what is compiled. Also list the two
+// PCI headers resolved by the patched-before-upstream search order.
 // BEGIN NP2A-PATCHED-SOURCES
 let patchedSources: Set<String> = [
+    "bios/bios1a.c",
     "bios/bios1b.c",
     "bios/sxsibios.c",
     "cbus/board118.c",
@@ -306,6 +307,7 @@ let patchedSources: Set<String> = [
     "i386c/ia32/instructions/fpu/softfloat3/s_normRoundPackToExtF80.c",
     "i386c/ia32/instructions/fpu/softfloat3/s_normSubnormalExtF80Sig.c",
     "i386c/ia32/instructions/misc_inst.c",
+    "i386c/ia32/instructions/mmx/mmx.c",
     "i386c/ia32/instructions/sse/sse.c",
     "i386c/ia32/instructions/sse2/sse2.c",
     "i386c/ia32/instructions/sse3/sse3.c",
@@ -321,8 +323,13 @@ let patchedSources: Set<String> = [
     "i386c/ia32/task.c",
     "io/gdc.c",
     "io/iocore.c",
+    "io/iocore.h",
     "io/np2sysp.c",
+    "io/pcidev.c",
+    "io/pcidev.h",
+    "io/pegc.c",
     "io/pit.c",
+    "io/printif.c",
     "io/upd4990.c",
     "mem/memvram.c",
     "nevent.c",
@@ -876,6 +883,7 @@ let coreHeaderPaths: [String] = [
     "port/include",
     "ymfm",
     "ymfm-src",
+    "patched",
     "upstream",
 ]
 // END NP2A-HEADER-PATHS

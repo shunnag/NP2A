@@ -55,7 +55,8 @@ struct EmulationCommand: Sendable {
 /// leaves the thread.
 final class EmulationContext {
     let core: EmulatorCore
-    let frameStore: FrameStore
+    var publisher: FramePublisher
+    var frameStore: FrameStore { publisher.store }
     /// Set by commands that change what the session shows (drives, screen).
     var statusDirty = true
     /// Set by commands that make the pacing schedule meaningless (reset,
@@ -64,13 +65,13 @@ final class EmulationContext {
 
     init(core: EmulatorCore, frameStore: FrameStore) {
         self.core = core
-        self.frameStore = frameStore
+        publisher = FramePublisher(frameStore)
     }
 
     /// Copies the current frame into the frame store.
     func publishFrame() {
         try? core.withFramebuffer { fb in
-            frameStore.publish(width: fb.width, height: fb.height, bytesPerRow: fb.bytesPerRow, pixels: fb.pixels)
+            publisher.publish(fb, at: DispatchTime.now().uptimeNanoseconds)
         }
     }
 
@@ -108,8 +109,6 @@ final class EmulationThread: Sendable {
     let frameStore: FrameStore
     private let onEvent: @Sendable (EmulationThread, EmulationEvent) -> Void
 
-    /// Copy at most this often in no-wait mode (frames still run).
-    private static let noWaitPublishInterval: UInt64 = 8_000_000
     /// Longest single sleep, so that mode changes are seen promptly.
     private static let maxSleep: UInt64 = 50_000_000
 
@@ -241,7 +240,6 @@ final class EmulationThread: Sendable {
         var meter = SpeedMeter()
         var status = EmulationStatus()
         var lastDriveBits: UInt32 = .max
-        var lastPublish: UInt64 = 0
         var wasPaused = false
         var silent = false
 
@@ -266,10 +264,12 @@ final class EmulationThread: Sendable {
                 meter.restartWindow()
                 context.scheduleInvalid = false
             }
+            if (paused || stopping) && context.publisher.pending { context.publishFrame() }
             if stopping { break }
 
             if !paused, let reached = takeBreakpoint(reachedAt: core.frameCount) {
                 // Paused exactly at the requested frame count.
+                if context.publisher.pending { context.publishFrame() }
                 reached.resume(returning: true)
                 continue
             }
@@ -306,11 +306,7 @@ final class EmulationThread: Sendable {
             var sizeChanged = false
             try? core.withFramebuffer { fb in
                 sizeChanged = fb.sizeChanged || fb.width != status.screenWidth || fb.height != status.screenHeight
-                let due = mode == .normal || sizeChanged || frameStart &- lastPublish >= Self.noWaitPublishInterval
-                if (fb.isDirty || sizeChanged || frameStore.sequence == 0) && due {
-                    frameStore.publish(width: fb.width, height: fb.height, bytesPerRow: fb.bytesPerRow, pixels: fb.pixels)
-                    lastPublish = frameStart
-                }
+                context.publisher.offer(fb, mode: mode, at: frameStart, sizeChanged: sizeChanged)
             }
             while let message = core.pollMessage() {
                 onEvent(self, .message(message))

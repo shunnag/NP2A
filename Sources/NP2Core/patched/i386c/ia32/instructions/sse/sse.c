@@ -915,47 +915,40 @@ void SSE_MOVSSmem2xmm(void)
 {
 	UINT32 op;
 	UINT idx, sub;
-	SSEREG data2buf;
-	float *data1, *data2;
-	
+
 	SSE_check_NM_EXCEPTION();
 	SSE_setTag();
 	CPU_SSEWORKCLOCK;
 	GET_MODRM_PCBYTE((op));
 	idx = (op >> 3) & 7;
-	sub = (op & 7);
-	data1 = (float*)(&(FPU_STAT.xmm_reg[idx]));
-	if ((op) >= 0xc0) {
-		data2 = (float*)(&(FPU_STAT.xmm_reg[sub]));
+	sub = op & 7;
+	if (op >= 0xc0) {
+		SSE_XMMREG(idx).ul32[0] = SSE_XMMREG(sub).ul32[0];
 	} else {
-		UINT32 maddr;
-		maddr = calc_ea_dst((op));
-		data2buf.d[0] = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr+ 0);
-		data2 = data2buf.f32;
+		UINT32 maddr = calc_ea_dst(op);
+		UINT32 value = cpu_vmemoryread_d(CPU_INST_SEGREG_INDEX, maddr);
+		SSE_XMMREG(idx).ul32[0] = value;
+		SSE_XMMREG(idx).ul32[1] = 0;
+		SSE_XMMREG(idx).ul32[2] = 0;
+		SSE_XMMREG(idx).ul32[3] = 0;
 	}
-	data1[0] = data2[0];
-	*(UINT32*)(data1+1) = *(UINT32*)(data1+2) = *(UINT32*)(data1+3) = 0;
 }
 void SSE_MOVSSxmm2mem(void)
 {
 	UINT32 op;
 	UINT idx, sub;
-	float *data1, *data2;
-	
+
 	SSE_check_NM_EXCEPTION();
 	SSE_setTag();
 	CPU_SSEWORKCLOCK;
 	GET_MODRM_PCBYTE((op));
 	idx = (op >> 3) & 7;
-	sub = (op & 7);
-	data1 = (float*)(&(FPU_STAT.xmm_reg[idx]));
-	if ((op) >= 0xc0) {
-		data2 = (float*)(&(FPU_STAT.xmm_reg[sub]));
-		data2[0] = data1[0];
+	sub = op & 7;
+	if (op >= 0xc0) {
+		SSE_XMMREG(sub).ul32[0] = SSE_XMMREG(idx).ul32[0];
 	} else {
-		UINT32 madr;
-		madr = calc_ea_dst(op);
-		cpu_vmemorywrite_d(CPU_INST_SEGREG_INDEX, madr+ 0, *((UINT32*)(data1+ 0)));
+		UINT32 maddr = calc_ea_dst(op);
+		cpu_vmemorywrite_d(CPU_INST_SEGREG_INDEX, maddr, SSE_XMMREG(idx).ul32[0]);
 	}
 }
 void SSE_MOVUPSmem2xmm(void)
@@ -1123,19 +1116,14 @@ void SSE_UNPCKHPS(void)
 }
 void SSE_UNPCKLPS(void)
 {
-	float data1buf[4];
 	float data2buf[4];
 	float *data1, *data2;
-	int i;
-	
+
 	SSE_PART_GETDATA1DATA2_P(&data1, &data2, data2buf);
-	for(i=0;i<4;i++){
-		data1buf[i] = data1[i];
-	}
-	data1[0] = data1buf[0];
-	data1[1] = data2[0];
-	data1[2] = data1buf[1];
-	data1[3] = data2[1];
+	/* Consume lane 1 before replacing it, even if data2 == data1. */
+	memcpy(data1 + 3, data2 + 1, sizeof(*data1));
+	memcpy(data1 + 2, data1 + 1, sizeof(*data1));
+	memcpy(data1 + 1, data2, sizeof(*data1));
 }
 void SSE_XORPS(void)
 {

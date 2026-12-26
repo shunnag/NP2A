@@ -94,6 +94,13 @@
 | [0111](0111-perf-disabled-cirrus.patch) | 0022のHMA判定でCirrusが無効なときだけ残存するPCIアドレスを除外 | Ignore stale BARs in 0022’s HMA check when Cirrus is disabled |
 | [0117](0117-ide-init.patch) | IDE初期化時に未定義の引数を渡さない。NP21/W rev108β7と同じ修正 | Initialize the device pointer for the BIOS command 8300h |
 | [0118](0118-perf-cirrus-packed.patch) | Cirrusの通常の画面メモリに限り16・32ビット書き込みのモード判定を共有 | Check the mode once for packed Cirrus word and dword stores |
+| [0121](0121-pci-find.patch) | PCI BIOS B102hで指定された一致番号の機器を返し、同型の2枚目と検索終了を識別 | Respect SI and reject vendor FFFFh in Find PCI Device |
+| [0123](0123-pci-header.patch) | PCI Type 00h の割り込み線とピンを 3Ch・3Dh に置き、40h 以降の機器レジスタを保護 | Keep Type 00h IRQ fields at 3Ch–3Dh, outside chip registers |
+| [0127](0127-pci-function.patch) | 未実装のPCI機能への応答を止め、BIOS経由でも構成書き込みの保護と機器通知を有効化 | Decode PCI function zero once and route BIOS writes through the device mask and callback |
+| [0129](0129-ia32-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタの上書き前の値を使う | Preserve source lanes when UNPCKLPS or SHUFPD names the same register twice |
+| [0130](0130-ia32-movss.patch) | MOVSSでメモリから読み込むときだけ上位96ビットを消去 | Preserve the upper 96 bits on register-to-register MOVSS |
+| [0131](0131-ia32-packed-shift.patch) | SSE2シフトの入力を下位64ビットに限定し、PSRADの全4要素とMMX・SSE2の算術右シフトを修正 | Use the low qword for SSE2 shift counts and shift every arithmetic lane with a bounded count |
+| [0132](0132-ia32-pit-tsc.patch) | PITなどが実行中に割り込み期限を早めた後のRDTSCの逆行を防ぐ | Reconcile a shortened event deadline when reading the IA-32 timestamp counter |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
@@ -172,7 +179,7 @@ Run [Scripts/test-core-patch](../../Scripts/test-core-patch) from the NP2A root 
 
 ## パッチを追加する
 
-1. 移植固有の機能は[移植層](../../Sources/NP2Core/port/)に実装します。不具合の修正や高速化は目的ごとに分け、コアが直接コンパイルするソースだけを対象にします。ヘッダーなどのインクルードファイルは対象外です。`sound/fmgen`で許可するパッチは、[変更表記](../../Notices/fmgen/NP2A.txt)のある0028と0032に限定しています。
+1. 移植固有の機能は[移植層](../../Sources/NP2Core/port/)に実装します。不具合の修正や高速化は目的ごとに分け、原則としてコアが直接コンパイルするソースを対象にします。ヘッダーの変更は、参照元と検索順を `Scripts/patch-upstream` が個別に検査するものに限ります。`sound/fmgen`で許可するパッチは、[変更表記](../../Notices/fmgen/NP2A.txt)のある0028と0032に限定しています。
 2. 元ファイルを作業用にコピーし、既存のパッチが同じファイルを変更している場合は先に適用します。この状態と修正後の差分を上流と同じ改行で作ります。ファイル名順に適用できるよう`NNNN-what.patch`とし、[下記の共通書式](#format)で英語のヘッダーを付けます。
 3. [Package.swift](../../Package.swift)の`NP2A-PATCHED-SOURCES`に上流ルートからの相対パスを1回だけ追加します。
 4. リポジトリのルートで[下記の検査](#checks)を実行します。パッチ、適用済みコピー、ソース一覧と生成ファイルの差分を一緒に確認します。
@@ -198,7 +205,7 @@ The [patch index above](#パッチ一覧) lists local fixes and optimisations fo
 
 Name performance-only patches `NNNN-perf-what.patch`. The [comparison suite](../../Docs/en/performance.md) omits only those patches when building the reference in a temporary directory. Both builds include the V30 reset and repeated single-step fixes.
 
-1. Put port-specific features in the [port layer](../../Sources/NP2Core/port/). Use one patch per fix or optimisation. Only directly compiled sources are eligible. Exclude headers and other included files. The only accepted changes in `sound/fmgen` are 0028 and 0032, accompanied by their [change notice](../../Notices/fmgen/NP2A.txt).
+1. Put port-specific features in the [port layer](../../Sources/NP2Core/port/). Use one patch per fix or optimisation. Target directly compiled sources. A header requires explicit checks of all includers and search paths in `Scripts/patch-upstream`. The only accepted changes in `sound/fmgen` are 0028 and 0032, accompanied by their [change notice](../../Notices/fmgen/NP2A.txt).
 2. Work on a scratch copy. Apply earlier patches touching the file first. Diff that baseline against your fix, preserving upstream line endings. Choose a `NNNN-what.patch` filename in application order and prepend the English header below.
 3. List each affected path once in `NP2A-PATCHED-SOURCES` in [Package.swift](../../Package.swift), relative to the upstream root.
 4. Run the [checks](#checks) from the repository root. Review the patch, copies, source list and generated files together.

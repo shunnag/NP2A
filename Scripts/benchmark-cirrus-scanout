@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Compare two versions of packed Cirrus scanout, including cursor movement.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+BASE = "a8e6414dad714412e35fa638d8dd48d11ce7db3d"  # NP2A build 16
+SOURCE = "Sources/NP2Core/port/np2a_cirrus.c"
+
+
+def options(cpu, asan):
+    manifest = (ROOT / "Package.swift").read_text()
+
+    def entries(block):
+        contents = manifest.split("// BEGIN NP2A-" + block + "\n")[1].split("// END NP2A-" + block)[0]
+        return re.findall(r'^\s*"([^"]+)",', contents, re.M)
+
+    flags = ["-std=gnu11", "-Wall", "-Werror", "-O3"]
+    if asan:
+        flags += ["-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+    for prefix in (("", "IA32-") if cpu == "IA32" else ("",)):
+        flags.extend("-D" + x for x in entries(prefix + "DEFINES"))
+    for prefix in ("", cpu + "-"):
+        flags.extend("-I" + str(ROOT / "Sources/NP2Core" / x) for x in entries(prefix + "HEADER-PATHS"))
+    return flags
+
+
+def check(tmp, cpu, asan, timing):
+    flags = options(cpu, asan)
+    old = tmp / "reference.c"
+    old.write_bytes(subprocess.check_output(["git", "show", BASE + ":" + SOURCE], cwd=ROOT))
+    obj = tmp / "reference.o"
+    exe = tmp / "compare"
+    subprocess.run(["clang", *flags, "-Dcirrus_scanout=old_scanout",
+                    "-Dnp2a_cirrus_invalidate=old_invalidate", "-c", old, "-o", obj], check=True)
+    subprocess.run(["clang", *flags, obj, ROOT / SOURCE, ROOT / "Tests/CoreBench/Scanout/main.c",
+                    "-o", exe], check=True)
+    print(cpu, "vs build 16", flush=True)
+    subprocess.run([exe, *(["time"] if timing else [])], check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--asan", action="store_true", help="enable ASan and UBSan")
+    group.add_argument("--benchmark", action="store_true", help="also report 800x600 timing in microseconds")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="np2a-cirrus-") as folder:
+        for cpu in ("IA32", "I286"):
+            check(Path(folder), cpu, args.asan, args.benchmark and cpu == "IA32")

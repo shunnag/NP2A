@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Check SSE operands and MMX/SSE2 shifts against the pinned IA-32 sources.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+HANDLERS = {
+    "i386c/ia32/instructions/sse/sse.c": ("static INLINE void SSE_PART_GETDATA1DATA2_P",
+                                      "void SSE_UNPCKLPS", "void SSE_MOVSSmem2xmm", "void SSE_MOVSSxmm2mem"),
+    "i386c/ia32/instructions/sse2/sse2.c": ("static INLINE void SSE_PART_GETDATA1DATA2_PD",
+                                        "void SSE2_SHUFPD"),
+}
+SHIFTS = {
+    "i386c/ia32/instructions/sse2/sse2.c": (
+        "static INLINE void SSE_PART_GETDATA1DATA2_PD", "static INLINE void SSE_PART_GETDATA1DATA2_PD_UINT64",
+        "void SSE2_PSLLW", "void SSE2_PSLLD", "void SSE2_PSLLQ",
+        "void SSE2_PSRLW", "void SSE2_PSRLD", "void SSE2_PSRLQ",
+        "void SSE2_PSRAW", "void SSE2_PSRAD", "void SSE2_PSxxWimm", "void SSE2_PSxxDimm", "void SSE2_PSxxQimm"),
+    "i386c/ia32/instructions/mmx/mmx.c": (
+        "void MMX_PSLLW", "void MMX_PSLLD", "void MMX_PSLLQ", "void MMX_PSRLW", "void MMX_PSRLD",
+        "void MMX_PSRLQ", "void MMX_PSRAW", "void MMX_PSRAD", "void MMX_PSxxW_imm8",
+        "void MMX_PSxxD_imm8", "void MMX_PSxxQ_imm8"),
+}
+
+
+def handlers(root, prefix="", selected=HANDLERS):
+    result = []
+    for path, functions in selected.items():
+        source = (root / path).read_text(encoding="latin1")
+        for name in functions:
+            start = source.index(name + "(")
+            body = source[start:source.index("\n}", start) + 2]
+            for function in functions:
+                symbol = function.split()[-1]
+                body = body.replace(symbol + "(", prefix + symbol + "(")
+            result.append(body)
+    return "\n".join(result) + "\n"
+
+
+def check(tmp, before, after, source="sse-alias.c"):
+    (tmp / "before.inc").write_text(before, encoding="latin1")
+    (tmp / "after.inc").write_text(after, encoding="latin1")
+    binary = tmp / "test"
+    subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-O2", "-fno-strict-aliasing",
+                    "-Wall", "-Wextra", "-Werror", "-fsanitize=address,undefined",
+                    "-fno-sanitize-recover=all", "-I", tmp, ROOT / "Tests/CoreBench" / source,
+                    "-o", binary], check=True)
+    subprocess.run([binary], check=True)
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="np2kai-sse-") as folder:
+        check(Path(folder).resolve(), handlers(ROOT / "Vendor/NP2kai", "before_"),
+              handlers(ROOT / "Sources/NP2Core/patched"))
+        check(Path(folder).resolve(), handlers(ROOT / "Vendor/NP2kai", "before_", SHIFTS),
+              handlers(ROOT / "Sources/NP2Core/patched", selected=SHIFTS), "packed-shift.c")
+
+
+if __name__ == "__main__":
+    main()
