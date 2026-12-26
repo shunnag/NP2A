@@ -1075,6 +1075,19 @@ static void chain_products(void)
     puts("chain: 94208 exact multiply, CDQ, quotient and guarded divide frames OK");
 }
 
+// Count LDR [Xn, Wm, UXTW] without fixing the register allocation.
+// The user-map load uses a scaled index and must not match here.
+static unsigned indexed_reads(const RSCode *code, unsigned width)
+{
+    assert(width == 1 || width == 2 || width == 4 || width == 8);
+    uint32_t load = width == 1 ? 0x38604800u : width == 2 ? 0x78604800u :
+                    width == 4 ? 0xb8604800u : 0xf8604800u;
+    unsigned count = 0;
+    for (unsigned i = 0; i < code->bytes / sizeof(code->words[0]); ++i)
+        count += (code->words[i] & 0xffe0fc00u) == load;
+    return count;
+}
+
 // FLD [EDI], FSTP [ESI], FLD [EBX], FSTP [EDX]. The middle pair
 // uses two guest pages backed by the same RAM. An exact alias must see
 // the pending store, a partial alias must retry the entire transaction,
@@ -1097,6 +1110,9 @@ static void user_x87_spans(RSUserMap *pages)
         RSCode code;
         RSX87Plan plan;
         assert(rs_lower_x87(&block, w == 4 ? 24 : 53, &code, &plan));
+        // Only the first read can fold the address. The second needs
+        // its full pointer for comparison with the outstanding store.
+        assert(indexed_reads(&code, w) == 1);
         RSNative fn = rs_host_publish(code.words, code.bytes);
         assert(fn);
         for (unsigned mask = 0; mask < 16; ++mask) {
@@ -1175,6 +1191,9 @@ static void user_spans(void)
         RSCode code;
         assert(b.count == 3 && rs_lower_chain_target(&b, &code, RS_USER, RS_CHAIN_XMM));
         assert(b.plan.count == 3);
+        // A plain scalar read consumes the linear address directly.
+        // Stores need the complete pointer for the code overlap check.
+        if (!moves[k].xmm) assert(indexed_reads(&code, w) == !write);
         RSNative fn = rs_host_publish(code.words, code.bytes);
         assert(fn);
         unsigned cycles = b.op[0].cycles + b.op[1].cycles + b.op[2].cycles;

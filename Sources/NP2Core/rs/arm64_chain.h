@@ -269,13 +269,13 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
             access_reg(e, false, 4, b, frame, CHAIN_SLOT(user_fs));
             op2(e, 0x0b000000, a, a, b);
         }
-        // A store selects the second array by setting bit 20 of the
-        // index. A load uses the page number unchanged.
+        // Select the write array in parallel with extracting the page.
+        // Both paths use the same unmodified 20-bit page number.
         _Static_assert(sizeof(uintptr_t) == 8 && RS_USER_PAGES == (1u << 20) &&
                        offsetof(RSUserMap, write) == RS_USER_PAGES * 8, "user translations");
         extract(e, b, a, 12, 20, false);
-        if (write) put(e, 0x11440000 | (b << 5) | b); // ADD Wb,Wb,#256,LSL #12
-        op2(e, 0xf8605800, ptr, ram, b); // LDR Xptr,[Xram,Wb,UXTW #3]
+        if (write) put(e, 0x91600000 | (ram << 5) | ptr); // ADD Xptr,Xram,#2048,LSL #12
+        op2(e, 0xf8605800, ptr, write ? ptr : ram, b); // LDR Xptr,[Xbase,Wb,UXTW #3]
         // Check the offset while the user map load is pending.
         // Preserve the full linear address until the last add.
         if (width != 1 || write) {
@@ -286,7 +286,8 @@ static void page_pointer(Emit *e, unsigned code_size, SideExit *side,
         }
         if (side->guards >= 8) { e->failed = true; return; }
         side->guard[side->guards++] = put(e, 0xb4000000 | ptr); // CBZ Xptr
-        op2(e, 0x8b204000, ptr, ptr, a); // ADD Xptr,Xptr,Wa,UXTW
+        put(e, user_add(ptr));
+        if (!write) e->user_add_end = e->n;
         if (write) {
             op2(e, 0xcb000000, r, ptr, pc_base);
             if (width > 1) put(e, 0x91000000 | ((width - 1) << 10) | (r << 5) | r);

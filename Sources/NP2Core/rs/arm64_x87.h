@@ -123,7 +123,7 @@ static void fp_read(FPStack *f, unsigned width, unsigned dst)
     }
     if (known >= 0) fp_forward(f, width, dst, (unsigned)known, offset);
     else if (dst == 25) vector_transfer(e, false, width, dst, ptr, 0);
-    else access_reg(e, false, width, dst, ptr, 0);
+    else if (!fold_user_load(e, ptr, width, dst)) access_reg(e, false, width, dst, ptr, 0);
     for (unsigned j = 0; j < n; ++j) {
         unsigned done = put(e, 0x14000000);
         bind(e, edges[j], e->n);

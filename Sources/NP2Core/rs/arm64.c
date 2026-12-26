@@ -18,6 +18,7 @@ typedef struct {
     bool failed, promoted, checked;
     unsigned path, data_base, relative, displacement;
     bool indexed;
+    unsigned user_add_end;
 } Emit;
 _Static_assert(sizeof(RSFrame) <= RS_HOST_MAX_FRAME, "frame does not fit");
 _Static_assert(offsetof(RSFrame, window) == 64, "check frame layout");
@@ -328,6 +329,30 @@ static void parity_flags(Emit *e, unsigned value)
     put(e, 0x7200001f | (a << 5)); // tst w12, #1
 }
 
+static uint32_t user_add(unsigned p)
+{
+    return 0x8b204000 | (a << 16) | (p << 5) | p; // ADD Xp,Xp,Wa,UXTW
+}
+
+// Only a single-use scalar read may consume a pending address.
+// Reuse the ADD slot without moving any previously bound branch.
+// A saved pointer, alias check or intervening operation ends the match.
+static bool fold_user_load(Emit *e, unsigned p, unsigned width, unsigned dst)
+{
+    if (e->failed || !e->n || e->n != e->user_add_end ||
+        e->words[e->n - 1] != user_add(p)) return false;
+    uint32_t op;
+    switch (width) {
+    case 1: op = 0x38604800; break;
+    case 2: op = 0x78604800; break;
+    case 4: op = 0xb8604800; break;
+    case 8: op = 0xf8604800; break;
+    default: return false;
+    }
+    e->words[e->n - 1] = op | (a << 16) | (p << 5) | dst; // LDR [Xp,Wa,UXTW]
+    return true;
+}
+
 // A region can retain the validated 32-bit guest offset and its
 // separate RAM base. Fold their sum into the load/store addressing
 // mode. Ordinary chains and promoted words keep their pointer ABI.
@@ -339,6 +364,7 @@ static void operand(Emit *e, bool store, unsigned w, unsigned reg, unsigned p)
         return;
     }
     if (!e->indexed) {
+        if (!store && fold_user_load(e, p, w, reg)) return;
         access_reg(e, store, w, reg, p, 0);
         return;
     }

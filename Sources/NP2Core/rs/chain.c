@@ -168,7 +168,11 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
     for (;;) {
 #if defined(__aarch64__) && defined(__clang__)
         _Static_assert(RS_ENTRIES == 65536, "all hint values must select a slot");
-        if (path == RS_USER) __builtin_prefetch(&rs_blocks[b->next_slot].tag, 0, 3);
+        if (path == RS_USER) {
+            const RSBlock *hint = &rs_blocks[b->next_slot];
+            __builtin_prefetch(&hint->tag, 0, 3);
+            __builtin_prefetch(&hint->plan.generation, 0, 3);
+        }
 #endif
         s->carry = f.low & RS_CF;
         s->zero_value = !(f.low & RS_ZF);
@@ -302,12 +306,16 @@ follow:
         if (b->mode != mode || b->plan.path != path || b->tag != key || b->plan.generation != generation ||
             (x.blocked & b->plan.chain_ram) ||
             (b->plan.requires_if && !rs_can_set_if()) || !b->plan.native ||
-            s->budget < b->plan.minimum || b->size - 1u > mask - pc) break;
-        unsigned available = CPU_PAGE_SIZE - (key & CPU_PAGE_MASK);
-        if (path == RS_REAL && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) code = mem + key;
-        else if (path >= RS_USER && (key ^ prior) < CPU_PAGE_SIZE &&
-                 (path == RS_USER || o->kind != RS_INVLPG) &&
-                 b->size <= available) {
+            s->budget < b->plan.minimum || (path < RS_USER && b->size - 1u > mask - pc)) break;
+        // For flat paged code the remaining mapping also bounds the IP
+        // at the top of the 32-bit address space. Check the size once.
+        unsigned available;
+        if (path == RS_REAL && key < RS_LOW_SIZE && b->size <= RS_LOW_SIZE - key) {
+            code = mem + key;
+            available = RS_LOW_SIZE - key;
+        } else if (path >= RS_USER && (key ^ prior) < CPU_PAGE_SIZE &&
+                   (path == RS_USER || o->kind != RS_INVLPG)) {
+            available = CPU_PAGE_SIZE - (key & CPU_PAGE_MASK);
             // Flat paged code shares the live 4 KiB mapping with the
             // current block. No table walk, device callback, change of
             // CPL or CR write is possible between these two probes.
@@ -315,10 +323,10 @@ follow:
             code = code - (prior & CPU_PAGE_MASK) + (key & CPU_PAGE_MASK);
         } else {
             code = rs_fetch_window(pc, &available);
-            if (!code || available < b->size) break;
+            if (!code) break;
         }
-        bool same = path == RS_USER ?
-            rs_same_window(b, code, available) : rs_same(b, code);
+        bool same = path == RS_USER ? rs_same_window(b, code, available) :
+                    b->size <= available && rs_same(b, code);
         if (!same || (b->padding && !rs_padding_safe(pc, b->size))) break;
     }
 

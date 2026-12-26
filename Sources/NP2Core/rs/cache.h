@@ -77,24 +77,23 @@ static inline bool rs_same(const RSBlock *b, const uint8_t *p)
 static inline bool rs_same_window(const RSBlock *b, const uint8_t *p, unsigned room)
 {
     unsigned n = b->size;
-    if (!n || n > room) return false;
 #if defined(__aarch64__) && !defined(RS_NO_NEON)
-    if (n <= 32 && room >= 32) {
+    if (n - 1u < 32 && room >= 32) {
         _Static_assert(RS_MAX_BYTES >= 32, "short block window");
-        // The 32 bytes starting at 32 - n keep the first n lanes.
-        // The second half of the table is implicitly zero.
-        static const uint8_t valid[64] = {
-            255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,
-            255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255
+        // Matching bytes become 255. Other lanes keep their position.
+        // The first mismatch must lie outside the instruction stream.
+        static const uint8_t index[32] = {
+             0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10,11,12,13,14,15,
+            16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
         };
-        uint8x16_t first = veorq_u8(vld1q_u8(p), vld1q_u8(b->original));
-        uint8x16_t last = veorq_u8(vld1q_u8(p + 16), vld1q_u8(b->original + 16));
-        first = vandq_u8(first, vld1q_u8(valid + (32 - n)));
-        last = vandq_u8(last, vld1q_u8(valid + (48 - n)));
-        return vmaxvq_u8(vorrq_u8(first, last)) == 0;
+        uint8x16_t lo = vceqq_u8(vld1q_u8(p), vld1q_u8(b->original));
+        uint8x16_t hi = vceqq_u8(vld1q_u8(p + 16), vld1q_u8(b->original + 16));
+        lo = vorrq_u8(lo, vld1q_u8(index));
+        hi = vorrq_u8(hi, vld1q_u8(index + 16));
+        return vminvq_u8(vminq_u8(lo, hi)) >= n;
     }
 #endif
-    return rs_same(b, p);
+    return n <= room && rs_same(b, p);
 }
 
 // Leave the hot direct lookup and linked transfers alone. A displaced
