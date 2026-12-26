@@ -505,7 +505,19 @@ static void reciprocals(void)
                 rs_recip_soft(&a, &src, root, false);
                 linked_recip(src, src, a, root, false, false);
                 rs_recip_arm(&b, &src, root, false);
+                // Match the low lane of every packed result using a
+                // scalar instruction. Alternate in-place and distinct
+                // registers, including exceptional ignored inputs.
                 for (unsigned j = 0; j < 4; ++j) {
+                    RSFloat x = {.d = {u+j, 0xff800123u, 1, 0x80000000u}};
+                    RSFloat d = x;
+                    if (j & 1) {
+                        d.d[0] ^= UINT32_MAX;
+                        d.d[2] = 0x7f800000u;
+                    }
+                    RSFloat expected = d;
+                    expected.d[0] = a.d[j];
+                    linked_recip(d, x, expected, root, true, !(j & 1));
                     if (a.d[j] != b.d[j]) {
                         fprintf(stderr, "mantissa %x root %u soft %x native %x\n",
                                 u + j, root, a.d[j], b.d[j]);
@@ -514,7 +526,7 @@ static void reciprocals(void)
                 }
             }
         }
-        puts("RCP and RSQRT: all mantissas, both exponent parities OK");
+        puts("RCP and RSQRT: all mantissas, both exponent parities, packed and scalar OK");
     }
     seed = saved;
 }
