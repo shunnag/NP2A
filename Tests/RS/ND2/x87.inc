@@ -526,7 +526,24 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         {8, {0xdd,0x06, 0xd9,0xe8, 0xd9,0xc9, 0xde,0xc9}},
         {9, {0xdd,0x06, 0xd9,0x46,8, 0xd9,0xc9, 0xde,0xe9}},
         {9, {0xd9,0x06, 0xd9,0x46,4, 0xde,0xc9, 0xd8,0xc0}},
-        {13,{0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,8, 0xd8,0x4e,12, 0xde,0xe9}}
+        {13,{0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,8, 0xd8,0x4e,12, 0xde,0xe9}},
+        // Exercise products outside the FLD/FMUL memory peephole.
+        // Include copies, changed signs, an unknown live-in via FXCH,
+        // sqrt invalidating a narrow input and a third factor (>64 bits).
+        {7, {0xd9,0x06, 0xd9,0x46,4, 0xde,0xc9}},
+        {6, {0xd9,0x06, 0xd8,0xc8, 0xd9,0xe0}},
+        {8, {0xd9,0x06, 0xdd,0xd1, 0xd9,0xe0, 0xde,0xc9}},
+        {7, {0xd9,0x06, 0xd9,0xfa, 0xd8,0x4e,4}},
+        {7, {0xd9,0x06, 0xd9,0xfc, 0xd8,0x4e,4}},
+        {10,{0xd9,0x06, 0xd9,0xe1, 0xd8,0x4e,4, 0xd8,0x4e,8}},
+        {8, {0xd9,0x06, 0xd9,0xc9, 0xd8,0xc8, 0xde,0xc9}},
+        {8, {0xd9,0x06, 0xd8,0xc8, 0xd9,0x1f, 0xdd,0x06}},
+        // A tie followed by an exact multiply, odd and even ties,
+        // carry into the exponent and repeated squaring of FLD1.
+        {9, {0xd9,0xe8, 0xdc,0x06, 0xd9,0x46,16, 0xd8,0xc8}},
+        {7, {0xd9,0xe8, 0xdc,0x06, 0xdc,0x46,8}},
+        {7, {0xd9,0xe8, 0xdc,0x26, 0xdc,0x46,8}},
+        {16,{0xd9,0xe8, 0xd8,0xc8, 0xd8,0xc8, 0xd8,0xc8, 0xd8,0xc8, 0xd8,0xc8, 0xd8,0xc8, 0xd8,0xc8}}
     };
     extern const void * MEMCALL cpu_rs_user_map(void);
     if (!rs_host_can_compile()) return 1;
@@ -542,10 +559,13 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
     }
     XCHECK(extended_narrow(linear, physical));
     XCHECK(narrow_rounding(linear, physical));
-    enum { pairs = sizeof patterns / sizeof patterns[0] - 12, bounds = pairs - 6,
+    enum { products = sizeof patterns / sizeof patterns[0] - 12,
+           pairs = products - 12, bounds = pairs - 6,
            dots = bounds - 4, integers = dots - 7 };
+    uint32_t product_seed = 0;
     for (unsigned kind = 0; kind < sizeof patterns / sizeof patterns[0]; ++kind)
     for (unsigned mode = 0; mode < 3; ++mode) {
+        if (kind == products && !mode) product_seed = x87_seed;
         // Keep a distinct case number for each program and precision.
         id = 32769 + (kind * 3 + mode) * N;
         bool integer = kind >= integers && kind < dots;
@@ -740,7 +760,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                     memcpy(base + 8*j, &v, sizeof v);
                 }
             }
-            if (kind >= pairs) {
+            if (kind >= pairs && kind < products) {
                 const unsigned gaps[] = {0, 1, 8, 9, 10, 13, 14, 15, 37, 38, 39, 63, 64, 65, 66, 87};
                 unsigned gap = gaps[(i >> 4) & 15];
                 for (unsigned j = 0; j < 4; ++j) {
@@ -764,6 +784,34 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                         dbl |= ((uint64_t)((i >> j) & 1)) << 63;
                         memcpy(base+8*j, &dbl, sizeof dbl);
                     }
+                }
+            }
+            if (kind >= products) {
+                static const uint32_t values[] = {
+                    0, 0x00800000u, 0x7f7fffffu, 0x3f800000u,
+                    0x3f800001u, 0x3fffffffu, 0x3fc00000u, 0x3f000001u
+                };
+                for (unsigned j = 0; j < 5; ++j) {
+                    uint32_t v = values[(i >> (3*j % 8)) & 7];
+                    if (i & 2048) {
+                        v = (1u + x87_sample() % 254) << 23;
+                        v |= x87_sample() & 0x7fffff;
+                    }
+                    v |= ((i >> (6 + j)) & 1u) << 31;
+                    rs_write(base + 4*j, 4, v);
+                }
+                if (kind == products+7 && (i & 1)) {
+                    // The reload must fail after the pending store.
+                    rs_write(base + 4, 4, 0x7ff80000u);
+                }
+                if (kind >= products+8) {
+                    unsigned test = kind - products;
+                    unsigned shift = test == 9 ? 63 : 64;
+                    uint64_t first = (uint64_t)(1023 - shift) << 52;
+                    uint64_t second_add = (uint64_t)(1022 - shift) << 52;
+                    if (i & 32) second_add += (i & 64) ? 1 : UINT64_MAX;
+                    memcpy(base, &first, 8);
+                    memcpy(base+8, &second_add, 8);
                 }
             }
             memcpy(base + 64, patterns[kind].code, patterns[kind].size);
@@ -805,6 +853,8 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(fpcr2), "=r"(fpsr2) :: "memory");
             XCHECK(fpcr == fpcr2 && fpsr == fpsr2);
 #endif
+            if (kind == products+7 && (i & 1)) XCHECK(!fast);
+            if (kind >= products+8 && (i & 31) == 0) XCHECK(fast);
             if (i < N && kind >= 30 && kind < bounds && (i & 31) == 18) XCHECK(fast);
             if (i < N && kind >= dots && kind < bounds) {
                 if ((i & 31) == 4 || ((i & 31) >= 13 && (i & 31) <= 15)) XCHECK(!fast);
@@ -846,6 +896,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         ran += hits;
         if (mode == 2) { wide += hits; restarts += N + extra - hits; }
     }
+    x87_seed = product_seed; // Preserve all following randomized test vectors.
     XCHECK(declined && ran && wide && restarts);
     printf("RS x87 PC64: %u exact runs, %u restarts, extended edge cases OK\n", wide, restarts);
     printf("RS x87 ARM stack: %u exact runs, %u guarded restarts\n", ran, declined);
