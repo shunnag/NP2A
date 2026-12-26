@@ -37,6 +37,70 @@ static void mov_setup(bool pm)
     tlb_flush_all();
 }
 
+// A JIT link can end before the final instruction on a code page.
+// Enter on the preceding MOV, on the last byte directly with a cold
+// ITLB, or by stepping through warmed code. The next PTE is valid so
+// that an unintended fetch is observable through its accessed bit.
+static int mov_page_end(void)
+{
+    enum { IP = 0x00406fff, SP = 0x00408100, DIR = 0x60000, TABLE = 0x61000,
+           TAIL = 0x62fff, NEXT = 0x65000, STACK = 0x64100 };
+    unsigned trial = 0;
+    mov_setup(true);
+    rs_issue_select(true);
+    MOV_CHECK(rs_issue);
+    CPU_STAT_PAGING = 1;
+    CPU_STAT_CPL = 3;
+    CPU_STAT_USER_MODE = CPU_PAGE_USER_MODE;
+    for (unsigned i = RS_CS; i <= RS_DS; ++i) CPU_STAT_SREG(i).u.seg.segbase = 0;
+    CPU_CR3 = CPU_STAT_PDE_BASE = DIR;
+    memset(mem + DIR, 0, 0x6000);
+    memp_write32(DIR + 4, TABLE | 7);
+    memp_write32(TABLE + 24, (TAIL & ~4095u) | 7);
+    memp_write32(TABLE + 32, (STACK & ~4095u) | 7);
+    memp_write32(STACK, 0x4832da10u);
+    mem[TAIL - 2] = 0x8b;
+    mem[TAIL - 1] = 0xf2; // MOV ESI,EDX
+    mem[TAIL] = 0x5e;     // POP ESI
+    mem[NEXT] = 0x5e;
+    for (; trial < 96; ++trial) {
+        unsigned route = trial % 3;
+        memp_write32(TABLE + 28, NEXT | 7);
+        tlb_flush_all();
+        CPU_EIP = CPU_PREV_EIP = IP - (route == 0 ? 2 : 0);
+        CPU_ESP = SP;
+        CPU_ESI = 0xbffe0042u;
+        CPU_EDX = 0x12345678;
+        CPU_BASECLOCK = CPU_REMCLOCK = route == 0 ? 2 : 1;
+        MOV_CHECK(laddr2paddr(SP, CPU_PAGE_READ_DATA | CPU_PAGE_USER_MODE) == STACK);
+        if (route == 2) MOV_CHECK(laddr2paddr(IP, CPU_PAGE_READ_CODE | CPU_PAGE_USER_MODE) == TAIL);
+        MOV_CHECK(execute_block(route == 2) == RS_NO_SHADOW);
+        if (route == 0 && CPU_EIP == IP) {
+            MOV_CHECK(CPU_REMCLOCK == 1);
+            MOV_CHECK(execute_block(false) == RS_NO_SHADOW);
+        }
+        MOV_CHECK(CPU_EIP == IP + 1 && CPU_PREV_EIP == IP && CPU_REMCLOCK == 0);
+        MOV_CHECK(CPU_ESI == 0x4832da10u && CPU_ESP == SP + 4);
+        MOV_CHECK(memp_read32(TABLE + 28) == (NEXT | 7));
+    }
+
+    // The same byte can change into a prefix. Only then must the next
+    // page be fetched. The 16-bit POP preserves the upper half of ESI.
+    mem[TAIL] = 0x66;
+    CPU_EIP = CPU_PREV_EIP = IP;
+    CPU_ESI = 0xbffe0042u;
+    CPU_ESP = SP;
+    CPU_BASECLOCK = CPU_REMCLOCK = 100;
+    MOV_CHECK(execute_block(true) == RS_NO_SHADOW);
+    MOV_CHECK(CPU_EIP == IP + 2 && CPU_PREV_EIP == IP && CPU_REMCLOCK < 100);
+    MOV_CHECK(CPU_ESI == 0xbffeda10u && CPU_ESP == SP + 2);
+    MOV_CHECK(memp_read32(TABLE + 28) & 0x20);
+    rs_issue_select(false);
+    tlb_flush_all();
+    puts("RS issue timing: page-final POP and split prefix OK");
+    return 1;
+}
+
 static int mov_compare(unsigned trial, unsigned len)
 {
     uint8_t *ram = mem + MOV_RAM, *code = ram + MOV_IP;
@@ -181,7 +245,7 @@ __attribute__((visibility("default"))) int rs_mov_check(void)
             }
         }
     }
-    if (!mov_guards(trial)) return 0;
+    if (!mov_guards(trial) || !mov_page_end()) return 0;
     printf("RS MOV: %u bus comparisons, access guards and self-modifying code OK\n", trial);
     return 1;
 }

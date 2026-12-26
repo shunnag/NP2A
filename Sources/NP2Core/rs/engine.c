@@ -479,7 +479,12 @@ static RSShadow execute_block(bool step)
     CPU_PREV_EIP = pc;
     unsigned available = 0;
     const uint8_t *code = rs_fetch_window(pc, &available);
-    if (!code && available > 1 && CPU_STAT_PM && CPU_STAT_PAGING) {
+    // A single byte may be a complete 32-bit-mode instruction, such
+    // as POP ESI after a linked x87 prefix. Charge the same issue cost
+    // whether the previous block retired it or stopped just before it.
+    // A lone prefix still goes through rs_boundary after decode below.
+    const bool bus_tail = available == 1 && (!rs_issue || rs_defaults() != (RS_OP32 | RS_AS32));
+    if (!code && available && !bus_tail && CPU_STAT_PM && CPU_STAT_PAGING) {
         // This is the next architectural byte, after the segment check,
         // never a speculative link. A page walk can deliver a precise
         // fault or touch the guest page tables. Reuse the translation
@@ -493,10 +498,7 @@ static RSShadow execute_block(bool step)
             return rs_boundary(step, cpu_memoryread_codefetch(phys));
         }
     }
-    // A lone byte cannot share a block with a successor. The exact
-    // reader knows which operand widths cross a page or wrap at the
-    // legacy IP boundary and will not consume any speculative bytes.
-    if (!code || available == 1) {
+    if (!code || bus_tail) {
         rs_runtime.boundary++;
         return rs_boundary(step, code ? *code : -1);
     }
