@@ -7,7 +7,7 @@ from collections import defaultdict
 import csv
 from pathlib import Path
 import re
-from statistics import median
+from statistics import geometric_mean, mean, median
 
 DOCS = Path(__file__).resolve().parents[1] / "Docs/RS"
 SYSTEMS = {"RTM": ("初期版", 0, 18700), "SP4": ("SP4", 4, 23500), "KB": ("SP4＋KB891861 v2", 4, 24000)}
@@ -311,6 +311,75 @@ def check_intervals(table, builds, repetitions):
         line = "| " + " | ".join([name, str(matched[key][0]), *values]) + " |"
         if published.count(line) != 1:
             raise ValueError(f"Missing or inconsistent {table} measurement: " + line)
+
+
+LINK_SCENES = {
+    "early": (192, 0), "high": (118, 9), "low1": (90, 38), "drago": (106, 83),
+    "lobby": (106, 84), "nature": (98, 104), "vertex": (65, 25), "embm": (53, 34),
+}
+LINK_METRICS = ("instructions", "cycles", "thread_ns", "wall_ns")
+
+
+def link_samples(path, variants, passes):
+    """Each build runs all eight workloads in order. Every return pass reverses the builds."""
+    fields = "pass position variant scene frames presentations".split() + list(LINK_METRICS)
+    rows = records(path, fields)
+    samples = defaultdict(list)
+    for trial in range(1, passes + 1):
+        order = []
+        for position in range(1, len(variants) + 1):
+            variant = None
+            for scene, work in LINK_SCENES.items():
+                try:
+                    where, row = next(rows)
+                except StopIteration:
+                    raise ValueError(f"{path.name}: missing pass {trial}, position {position}, {scene}") from None
+                if (int(row["pass"]), int(row["position"]), row["scene"]) != (trial, position, scene):
+                    raise ValueError(f"{where}: unexpected replay order")
+                if variant is None:
+                    variant = row["variant"]
+                    if variant not in variants or variant in order:
+                        raise ValueError(f"{where}: unexpected or repeated variant")
+                    order.append(variant)
+                if row["variant"] != variant or (int(row["frames"]), int(row["presentations"])) != work:
+                    raise ValueError(f"{where}: mismatched workload")
+                values = tuple(int(row[k]) for k in LINK_METRICS)
+                if min(values) <= 0 or values[3] < values[2]:
+                    raise ValueError(f"{where}: invalid counter or duration")
+                samples[variant, scene].append(values)
+        if trial % 2:
+            reverse = order[::-1]
+        elif order != reverse:
+            raise ValueError(f"{path.name}: pass {trial} did not reverse the preceding pass")
+    if next(rows, None) is not None:
+        raise ValueError(f"{path.name}: extra measurements")
+    return samples
+
+
+def link_changes(samples, variant, baseline="base"):
+    """Give each scene the same weight regardless of its duration."""
+    def ratio(column, summary):
+        def value(build, scene):
+            return summary(row[column] for row in samples[build, scene])
+        return geometric_mean(value(variant, scene) / value(baseline, scene) for scene in LINK_SCENES) - 1
+
+    return [ratio(i, mean) for i in range(4)] + [ratio(i, median) for i in (2, 3)]
+
+
+def check_links(verbose=False):
+    series = [
+        ("user-links17", 4, "base split-all bias-window split window fold bias-edge-window fold-window edge-window edge"),
+        ("user-layout17", 8, "base layout"),
+    ]
+    for table, passes, names in series:
+        variants = names.split()
+        samples = link_samples(DOCS / "measurements" / f"{table}.tsv", variants, passes)
+        print(f"{table}: {len(samples) * passes} replays, paired order and workloads verified")
+        if verbose:
+            print("variant  instructions  cycles  thread  wall  median_thread  median_wall")
+            for name in variants[1:]:
+                print(name, *("0.00%" if not round(value * 100, 2) else f"{value:+.2%}"
+                              for value in link_changes(samples, name)))
 
 
 def check_pair():
@@ -703,10 +772,16 @@ def render(data):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--html", type=Path, metavar="NEW_FILE",
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--html", type=Path, metavar="NEW_FILE",
                         help="write an offline comparison of the verified samples to a new HTML file")
+    output.add_argument("--links", action="store_true",
+                        help="only check the linked CPU workloads and print changes relative to each baseline")
     args = parser.parse_args()
     try:
+        check_links(args.links)
+        if args.links:
+            raise SystemExit(0)
         check(verbose=True)
         apps = check_app()
         display = check_desktop()

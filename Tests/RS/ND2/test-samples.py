@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reject incomplete or self-contradictory GDI and wheel measurements.
+"""Reject incomplete or self-contradictory graphics, wheel and CPU measurements.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 from pathlib import Path
@@ -11,6 +11,47 @@ from unittest.mock import patch
 
 
 CHECK = runpy.run_path(str(Path(__file__).resolve().parents[3] / "Scripts/check-rs-win2000-samples"))
+
+
+class LinkSamples(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "samples.tsv"
+        source = CHECK["DOCS"] / "measurements/user-layout17.tsv"
+        self.rows = source.read_text(encoding="utf-8").splitlines()
+
+    def read(self, rows):
+        self.path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        return CHECK["link_samples"](self.path, ["base", "layout"], 8)
+
+    def test_ratios(self):
+        rows = self.read(self.rows)
+        self.assertEqual(len(rows), 16)
+        self.assertEqual([round(100 * x, 2) for x in CHECK["link_changes"](rows, "layout")],
+                         [-0.37, -0.85, -0.85, -0.87, -0.89, -0.82])
+
+    def test_changed_work(self):
+        for field, value in enumerate(("2", "2", "layout", "high", "191", "1", "0", "-1", "0", "1")):
+            rows = self.rows.copy()
+            first = rows[1].split("\t")
+            first[field] = value
+            rows[1] = "\t".join(first)
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.read(rows)
+
+    def test_order_and_completeness(self):
+        for rows in (self.rows[:-1], self.rows + self.rows[-1:], self.rows[:9] + self.rows[1:]):
+            with self.subTest(length=len(rows)), self.assertRaises(ValueError):
+                self.read(rows)
+        # All rows and positions present, both builds in the same order on both passes.
+        rows = self.rows.copy()
+        for i in range(17, 33):
+            fields = rows[i].split("\t")
+            fields[2] = "base" if i < 25 else "layout"
+            rows[i] = "\t".join(fields)
+        with self.assertRaisesRegex(ValueError, "reverse"):
+            self.read(rows)
 
 
 class Measurements(unittest.TestCase):
