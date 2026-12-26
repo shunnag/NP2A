@@ -74,6 +74,10 @@ def play(options, binary, sandbox, ref, disk, reader, frames):
                 "--rs-cpus", str(options.cpus), "--base-dir", base, "--frames", str(frames),
                 "--shot-every", str(options.every), "--sample-rate", str(options.rate),
                 "--hdd" if options.hdi else "--floppy", copy]
+        if options.presentation_window:
+            args.append("--presentation-window")
+            if options.presentation_start is not None:
+                args += ["--presentation-start", str(options.presentation_start)]
         env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
         env.update(NP2A_RS_ENGINE=options.engine, NP2A_RS_STATS="1", NP2A_RS_SMP="auto")
         proc = subprocess.run(args, cwd=path, env=env, capture_output=True, text=True, timeout=options.timeout)
@@ -85,6 +89,13 @@ def play(options, binary, sandbox, ref, disk, reader, frames):
                 r["machineType"] == "pc9821" and r["configuration"] == "Release", "unexpected session")
         require(r["audio"]["muted"] and r["audio"]["sampleRate"] == options.rate and r["renderer"]["uploads"],
                 "missing renderer updates or wrong audio setup")
+        renderer = r["renderer"]
+        require(renderer["presentationWindow"] == options.presentation_window, "unexpected presentation target")
+        if options.presentation_window:
+            require(renderer.get("windowPresented") and renderer.get("windowRefreshes", 0) > 0
+                    and renderer.get("windowDraws", 0) > 0, "no guest picture presented in the window")
+            print(f"  window: {renderer['windowRefreshes']} refreshes, {renderer['windowDraws']} draws, "
+                  "presentation confirmed", flush=True)
         if options.hdi:
             require(Path(r["hardDisks"][0]["path"]).samefile(copy), "wrong HDI")
         else:
@@ -110,11 +121,18 @@ def main():
     parser.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), default=1)
     parser.add_argument("--rate", type=int, choices=(44100, 48000, 96000), default=44100)
     parser.add_argument("--engine", choices=("auto", "portable"), default="auto")
+    parser.add_argument("--presentation-window", action="store_true",
+                        help="show the guest in a nonactivating panel and verify on-screen presentation")
+    parser.add_argument("--presentation-start", type=int,
+                        help="switch from offscreen playback to the panel after this frame")
     parser.add_argument("--timeout", type=int, default=300, help="per run, in seconds")
     args = parser.parse_args()
     if bool(args.hdi) != bool(args.case):
         parser.error("provide --hdi and --case together or omit both")
     cases = args.case or [(40, 6, 900)]
+    if args.presentation_start is not None and (not args.presentation_window or
+                                                not 0 < args.presentation_start < min(n for _, _, n in cases)):
+        parser.error("--presentation-start requires --presentation-window and a positive frame before the end")
     if args.same and len(cases) < 2:
         parser.error("--same requires at least two cases")
     if args.timeout <= 0 or not 1 <= args.every <= min(n for _, _, n in cases):

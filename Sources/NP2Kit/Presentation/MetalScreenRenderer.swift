@@ -63,6 +63,9 @@ public final class MetalScreenRenderer: NSObject {
         public var framesNotShown = 0
         /// Pictures encoded and handed to the drawable for presentation.
         public var draws = 0
+        /// First nonzero presentation time on the current window surface.
+        /// Clears, offscreen rendering and detached layers do not count.
+        public var firstWindowPresentationTime: CFTimeInterval?
         /// Refreshes with something new that could not draw because three
         /// earlier draws were still on the GPU.
         public var droppedBusy = 0
@@ -94,6 +97,8 @@ public final class MetalScreenRenderer: NSObject {
     private var lastSequence: UInt64 = 0
     private var timedRender: UInt64 = 0
     private var needsRedraw = true
+    private var windowGeneration: UInt64 = 0
+    private var retriedWindowFrame = false
     private var lastDrawableSize = CGSize.zero
     private let inFlight = DispatchSemaphore(value: 3)
 
@@ -157,20 +162,33 @@ public final class MetalScreenRenderer: NSObject {
     /// the display's rate).
     public static let preferredFramesPerSecond = 120
 
+    func resetWindowPresentation() {
+        windowGeneration &+= 1
+        retriedWindowFrame = false
+        statistics.firstWindowPresentationTime = nil
+        needsRedraw = true
+    }
+
     /// Prepares a view for this renderer and makes the renderer its delegate.
     public func configure(_ view: MTKView) {
+        configure(view, automaticRefresh: true)
+    }
+
+    /// A view with its own display link calls MTKView.draw() explicitly.
+    func configure(_ view: MTKView, automaticRefresh: Bool) {
         view.device = device
         view.colorPixelFormat = Self.pixelFormat
         view.framebufferOnly = true
         view.clearColor = clearColor
         view.preferredFramesPerSecond = Self.preferredFramesPerSecond
         view.enableSetNeedsDisplay = false
-        view.isPaused = false
+        view.isPaused = !automaticRefresh
         view.autoResizeDrawable = true
         if let layer = view.layer as? CAMetalLayer {
             Self.configureLayer(layer)
         }
         view.delegate = self
+        resetWindowPresentation()
     }
 
     /// Prepares a stand-alone layer the way configure(_:) prepares a view's,
@@ -426,7 +444,7 @@ extension MetalScreenRenderer: MTKViewDelegate {
     }
 
     private func drawFrame(in view: MTKView) {
-        drawRefresh(drawableSize: view.drawableSize, window: true) {
+        drawRefresh(drawableSize: view.drawableSize, window: view.window != nil) {
             guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable else { return nil }
             return (pass, drawable)
         }
@@ -476,6 +494,27 @@ extension MetalScreenRenderer {
         FileHandle.standardError.write(Data("RS-Metal \(event)\n".utf8))
     }
 
+    // A new layer can skip its first drawable even in a visible window.
+    // Retry a static picture once. A newer submission already replaces it,
+    // and an old window's notifications must not affect its replacement.
+    private func observeFirstPicture(_ drawable: any MTLDrawable) {
+        let generation = windowGeneration
+        let draw = statistics.draws + 1
+        drawable.addPresentedHandler { [weak self] shown in
+            let time = shown.presentedTime
+            Task { @MainActor [weak self] in
+                guard let self, self.windowGeneration == generation,
+                      self.statistics.firstWindowPresentationTime == nil else { return }
+                if time > 0 {
+                    self.statistics.firstWindowPresentationTime = time
+                } else if self.statistics.draws == draw && !self.retriedWindowFrame {
+                    self.retriedWindowFrame = true
+                    self.needsRedraw = true
+                }
+            }
+        }
+    }
+
     /// One display refresh. acquire returns the render pass and drawable to
     /// present, or nil when there is no drawable.
     private func drawRefresh(drawableSize: CGSize, window: Bool,
@@ -504,6 +543,9 @@ extension MetalScreenRenderer {
             withExtendedLifetime(currentFrame) { _ = semaphore.signal() }
         }
         let drew = encode(into: pass, targetSize: drawableSize, commandBuffer: commandBuffer)
+        if drew && window && statistics.firstWindowPresentationTime == nil {
+            observeFirstPicture(drawable)
+        }
         if drew && timedRender != 0 {
             // A resize, idle tick or filter change can draw the same texture
             // again. Observe only the first submission for this source.

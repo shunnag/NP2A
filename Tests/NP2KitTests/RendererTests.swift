@@ -6,6 +6,7 @@
 
 import Foundation
 import Metal
+import MetalKit
 import QuartzCore
 import Testing
 @testable import NP2Kit
@@ -332,6 +333,42 @@ struct RendererTests {
         renderer.waitForDraws()
         #expect(renderer.statistics.uploads > 1)
     }
+
+    #if os(macOS)
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
+    func reattachingAViewRedrawsAnUnchangedFrame() throws {
+        let store = FrameStore()
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        let size = CGSize(width: 640, height: 400)
+        let layer = CAMetalLayer()
+        renderer.configure(layer, drawableSize: size)
+        Self.publish(store, value: 0x60)
+        renderer.draw(to: layer)
+        renderer.waitForDraws()
+        renderer.draw(to: layer)
+        #expect(renderer.statistics.idleTicks == 1)
+        #expect(renderer.statistics.firstWindowPresentationTime == nil)
+
+        // Same pixels and drawable dimensions, but the new view still needs
+        // its first picture. Nothing in the store forces another upload.
+        let view = MTKView(frame: CGRect(origin: .zero, size: size), device: renderer.device)
+        view.autoResizeDrawable = false
+        view.drawableSize = size
+        renderer.configure(view, automaticRefresh: false)
+        #expect(view.isPaused && !view.enableSetNeedsDisplay)
+        #expect(view.delegate === renderer)
+        view.draw()
+        renderer.waitForDraws()
+        #expect(renderer.statistics.draws == 2)
+        #expect(renderer.statistics.uploads == 1)
+        #expect(renderer.statistics.ticks == 3)
+        view.draw()
+        #expect(renderer.statistics.idleTicks == 2)
+        renderer.configure(view)
+        #expect(!view.isPaused)
+        view.isPaused = true
+    }
+    #endif
 
     /// Draws into a CAMetalLayer the way the window's view does: a refresh
     /// uploads a newer frame and draws, and draws nothing otherwise.

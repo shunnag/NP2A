@@ -390,10 +390,11 @@ enum SelfTest {
 
         private var panel: NSPanel?
         private var view: MTKView?
+        private(set) var windowStart: MetalScreenRenderer.Statistics?
         var drawableSize: CGSize { view?.drawableSize ?? layer.drawableSize }
         var usedWindow: Bool { view != nil }
 
-        /// Use the same MTKView delegate and display cadence as the app.
+        /// Exercise the app's SwiftUI host and display link as well as Metal.
         /// Neither keyboard focus nor input is routed to the guest here.
         func show() -> Bool {
             guard let screen = NSScreen.main,
@@ -409,13 +410,21 @@ enum SelfTest {
             window.isReleasedWhenClosed = false
             window.hidesOnDeactivate = false
             window.title = "RS-GPU"
-            let surface = MTKView(frame: CGRect(origin: .zero, size: rect.size), device: renderer.device)
-            window.contentView = surface
-            renderer.configure(surface)
+            let input = InputController(keyboard: KeyboardController(mapping: KeyMapping(layout: .jis)) { _, _ in })
+            input.clickToCapture = false
+            let host = NSHostingView(rootView: ScreenArea(renderer: renderer, input: input, startupError: nil)
+                .allowsHitTesting(false))
+            windowStart = renderer.statistics
+            window.contentView = host
+            host.layoutSubtreeIfNeeded()
+            guard let surface = SelfTest.metalView(in: host), surface.delegate === renderer else {
+                window.close()
+                return false
+            }
             window.orderFrontRegardless()
             view = surface
             panel = window
-            source = "MTKView (\(screen.maximumFramesPerSecond) Hz display)"
+            source = "EmulatorScreenView display link (\(screen.maximumFramesPerSecond) Hz display)"
             return true
         }
 
@@ -455,8 +464,8 @@ enum SelfTest {
         }
 
         func stop() {
-            view?.isPaused = true
             panel?.orderOut(nil)
+            panel?.contentView = nil
             watchdog?.invalidate()
             watchdog = nil
             link?.invalidate()
@@ -883,10 +892,19 @@ enum SelfTest {
         }
         samplerTask.cancel()
         statusTask.cancel()
+        let runTime = ContinuousClock.now - runStart - pausedTime
+        // A short playback may have just queued its first picture. Let the
+        // display report it before hiding the panel, outside the timed run.
+        if let driver, driver.usedWindow {
+            let end = ContinuousClock.now + .milliseconds(500)
+            while driver.renderer.statistics.firstWindowPresentationTime == nil,
+                  ContinuousClock.now < end, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
         driver?.stop()
         let framesPublished = session.frameStore.sequence &- startSequence
         let presentation = renderer?.statistics
-        let runTime = ContinuousClock.now - runStart - pausedTime
         let elapsed = seconds(runTime)
         let framesRun = (try? await session.perform { $0.frameCount }) ?? session.frameCount
         keyboard.releaseAll()
@@ -1018,6 +1036,15 @@ enum SelfTest {
             ]
             if let driver, let presentation {
                 rendererReport["presentationWindow"] = driver.usedWindow
+                if let start = driver.windowStart {
+                    rendererReport["windowRefreshes"] = presentation.ticks - start.ticks
+                    rendererReport["windowDraws"] = presentation.draws - start.draws
+                    rendererReport["windowPresented"] = presentation.firstWindowPresentationTime != nil
+                    if presentation.ticks == start.ticks || presentation.draws == start.draws
+                        || presentation.firstWindowPresentationTime == nil {
+                        failures.append("No picture was presented in the emulator window")
+                    }
+                }
                 if let start = options.presentationStart { rendererReport["presentationStart"] = start }
                 rendererReport["presentation"] = driver.usedWindow
                     ? "MTKView in a nonactivating panel"
