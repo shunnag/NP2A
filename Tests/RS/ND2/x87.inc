@@ -35,13 +35,13 @@ static int user_fs_permissions(void)
     return 1;
 }
 
+static uint32_t x87_seed = 0x98212000;
 static uint32_t x87_sample(void)
 {
-    static uint32_t word = 0x98212000;
-    word ^= word << 13;
-    word ^= word >> 17;
-    word ^= word << 5;
-    return word;
+    x87_seed ^= x87_seed << 13;
+    x87_seed ^= x87_seed >> 17;
+    x87_seed ^= x87_seed << 5;
+    return x87_seed;
 }
 
 static uint64_t x87_operand(void)
@@ -580,8 +580,12 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             rs_x87_alternate(&b);
             XCHECK(b.plan.alternate == other);
         }
-        for (unsigned i = 0; i < N; ++i) {
-            id = 32769 + (kind * 3 + mode) * N + i;
+        unsigned extra = kind >= dots && kind < bounds ? 32768 : 0;
+        uint32_t resume = 0;
+        for (unsigned i = 0; i < N + extra; ++i) {
+            if (i == N) resume = x87_seed; // Keep the next pattern's original samples.
+            id = i < N ? 32769 + (kind * 3 + mode) * N + i :
+                         2000000 + (kind - dots) * extra + i - N;
             bool second = !kind && (i & 32);
             unsigned active = second ? alt : cw;
             // A published narrow leaf is reusable across all four RC
@@ -684,7 +688,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                 // The second form adds another unscaled m32 after the
                 // dot. Keep that addition outside its own 64/65-bit
                 // rounding guard when checking the vector path.
-                unsigned e = kind == dots + 1 ? 120 + (i / 32) % 16 : 1 + (i / 32) * 239 / 128;
+                unsigned e = kind == dots + 1 ? 120 + (i / 32) % 16 : 1 + (i % N / 32) * 239 / 128;
                 for (unsigned j = 0; j < 6; ++j) {
                     uint32_t v = (e << 23) | (x87_sample() & 0x807fffffu);
                     if (test >= 2 && test <= 4 && j == 4) v += (test + 10) << 23;
@@ -696,9 +700,30 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
                         v = j == 2 ? 0xbf800000u : 0x3f800000u;
                         if (j == 4) v = test == 10 ? 0 : 0xb9800000;
                     }
+                    if (i >= N) {
+                        // Test all 507 possible differences between the
+                        // sums of two normal m32 exponents. Rotate the
+                        // smallest product through all three positions.
+                        unsigned gap = ((i - N) >> 5) % 507;
+                        unsigned lane = (j/2 + test) % 3;
+                        bool edge = i >= N + 16384;
+                        if (edge) gap = ((i - N - 16384) >> 5) % 19;
+                        unsigned shift = lane == 0 ? gap : (edge || lane == 1) ? 0 : gap/2;
+                        if (edge && test >= 24) {
+                            // Two same-sign large products and the third
+                            // at the selected distance. Exercise overflow
+                            // in each addition, cancellation and low bits.
+                            v = (test & 1) ? 0x7fffff : 0;
+                            if ((j & 1) && ((test & 2) || ((test & 4) && lane == 1)))
+                                v |= 0x80000000;
+                        }
+                        unsigned sub = (shift + (j & 1)) >> 1;
+                        v = ((254 - sub) << 23) | (v & 0x807fffffu);
+                        if (test == 16 || test == 17) v &= 0xff800000;
+                    }
                     if (test >= 13 && test <= 15 && j == ((i >> 5) % 6))
                         v = test == 13 ? 1 : test == 14 ? 0x7f800000 : 0xffc00001;
-                    if (test >= 20 && (i >> (j + 5) & 1)) v &= 0x80000000u;
+                    if (i < N && test >= 20 && (i >> (j + 5) & 1)) v &= 0x80000000u;
                     rs_write(base + 4*j, 4, v);
                 }
                 rs_write(base + 24, 4, 0x3f000000u);
@@ -780,8 +805,8 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             __asm__ volatile("mrs %0, fpcr\n" "mrs %1, fpsr" : "=r"(fpcr2), "=r"(fpsr2) :: "memory");
             XCHECK(fpcr == fpcr2 && fpsr == fpsr2);
 #endif
-            if (kind >= 30 && kind < bounds && (i & 31) == 18) XCHECK(fast);
-            if (kind >= dots && kind < bounds) {
+            if (i < N && kind >= 30 && kind < bounds && (i & 31) == 18) XCHECK(fast);
+            if (i < N && kind >= dots && kind < bounds) {
                 if ((i & 31) == 4 || ((i & 31) >= 13 && (i & 31) <= 15)) XCHECK(!fast);
                 if ((i & 31) >= 2 && (i & 31) <= 8 && (i & 31) != 4) XCHECK(fast);
             }
@@ -813,12 +838,13 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             XCHECK(!memcmp(&FPU_REGS, &final_regs, sizeof final_regs));
             XCHECK(result_flags == softfloat_exceptionFlags);
         }
-        if (hits <= N / 8 || (!kind && switched <= N / 16)) {
+        if (extra) x87_seed = resume;
+        if (hits <= (N + extra) / 8 || (!kind && switched <= N / 16)) {
             fprintf(stderr, "x87 pattern %u CW=%04x, hits=%u switched=%u\n", kind, cw, hits, switched);
             return 0;
         }
         ran += hits;
-        if (mode == 2) { wide += hits; restarts += N - hits; }
+        if (mode == 2) { wide += hits; restarts += N + extra - hits; }
     }
     XCHECK(declined && ran && wide && restarts);
     printf("RS x87 PC64: %u exact runs, %u restarts, extended edge cases OK\n", wide, restarts);
