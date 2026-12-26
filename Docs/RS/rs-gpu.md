@@ -159,7 +159,16 @@ Scripts/report-rs-gpu --suite-2001 --require-display-60 "$log"
 
 ##### 実画面での計測
 
-`Scripts/test-rs-app-win2000` に `--flips --gpu-log <新しいファイル> --presentation-window` を指定すると、Windowsの画面をMacの右下に表示します。テスト用の小窓では通常のMetal描画処理と同じ `MTKView` を使い、キーボードのフォーカスは移しません。ゲストのデスクトップも表示されるため、画面共有中や撮影中は注意してください。
+`Scripts/test-rs-app-win2000` に `--flips --gpu-log <新しいファイル> --presentation-window` を指定すると、Windowsの画面をMacの右下に表示します。小窓には通常版と同じSwiftUIの画面、Metalビュー、画面更新用のディスプレイリンクを使います。キーボードのフォーカスは移しません。ゲストのデスクトップも表示されるため、画面共有中や撮影中は注意してください。
+
+Windowsのディスクを使わずに画面更新を試すには、通常版をビルドして次を実行します。1行目は最初から表示し、2行目は全900フレームの最後の1フレームだけを小窓に出します。静止画の最初の送信で表示時刻が0になった場合は、新しい描画がなければ同じ画像を1回だけ再送します。
+
+```sh
+Scripts/test-rs-app-display --cpus 2 --presentation-window
+Scripts/test-rs-app-display --cpus 2 --presentation-window --presentation-start 899
+```
+
+小窓の表示を始めてからの描画要求数を `windowRefreshes`、描画の送信数を `windowDraws` に記録します。ゲストの映像を描いたフレームに対してMetalが正の表示時刻を返すと `windowPresented` が真になります。切り替え前の描画、初期の画面消去、PNGの保存だけでは合格しません。
 
 起動中のデスクトップを見せずに測る場合は、表示開始を `--presentation-start N` で遅らせます。`N` はエミュレータのフレーム数で、1以上、`--frames` 未満にします。小窓を出す前の表示と後の表示を同じ計測に混ぜないよう、最初の3D描画より前に指定してください。記録中に表示先が変わるとログ検査が失敗します。
 
