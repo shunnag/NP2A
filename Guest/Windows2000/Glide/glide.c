@@ -1,0 +1,222 @@
+/* NP2A-RS. Application-local Glide compatibility for Windows 2000.
+ * Build an ordinary, lockable Direct3D 8 HAL surface on the guest.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
+#include <windows.h>
+#include <d3d8.h>
+#include "layout.h"
+
+int _fltused;
+_Static_assert(sizeof(void *) == 4 && sizeof(Texture2) == 20 && sizeof(Mapping2) == 20, "Win32 ABI");
+_Static_assert(sizeof(Vertex2) == 60 && sizeof(Board2) == 40, "two texture slots");
+
+void *memcpy(void *dest, const void *src, size_t n)
+{
+    void *out = dest;
+    __asm__ volatile("rep movsb" : "+D"(dest), "+S"(src), "+c"(n) :: "memory");
+    return out;
+}
+
+void *memset(void *dest, int value, size_t n)
+{
+    void *out = dest;
+    __asm__ volatile("rep stosb" : "+D"(dest), "+c"(n) : "a"(value) : "memory");
+    return out;
+}
+
+#ifndef GLIDE_EVENT
+#define GLIDE_EVENT(...) ((void)0)
+#endif
+
+typedef struct {
+    float x, y, z, rhw;
+    DWORD color, specular;
+    float u, v;
+} TL;
+
+typedef struct { unsigned op, factor, local, other, invert; } Combine;
+typedef struct {
+    unsigned width, height, order, origin, selected;
+    unsigned left, top, right, bottom, cull;
+    unsigned depth, compare, write_z, test, reference, src, dst, mask;
+    unsigned min, mag, clamp_u, clamp_v, mip;
+    unsigned hints, fog, fog_color;
+    BYTE fog_table[64];
+    unsigned constant, key, chroma;
+    Combine rgb, alpha;
+    unsigned tex_rgb, tex_alpha, invert_rgb, invert_alpha;
+    unsigned address;
+    Layout layout;
+    BOOL bound;
+} State;
+
+enum { MAX_BATCH = 3 * 512 };
+static struct {
+    IDirect3D8 *api;
+    IDirect3DDevice8 *dev;
+    D3DPRESENT_PARAMETERS pp;
+    IDirect3DSurface8 *locked;
+    D3DLOCKED_RECT rect;
+    unsigned lock_type, lock_target, lock_origin, lock_format;
+    BOOL scene, dirty, texture_dirty, lost;
+    unsigned inputs;
+    State state;
+    TL list[MAX_BATCH];
+    unsigned used;
+} g;
+
+static BOOL success(HRESULT hr)
+{
+    if (SUCCEEDED(hr)) return TRUE;
+    if (hr == D3DERR_DEVICELOST || hr == D3DERR_DEVICENOTRESET) g.lost = TRUE;
+    GLIDE_EVENT("HRESULT %08lx", hr);
+    return FALSE;
+}
+
+static BOOL flush(void);
+static BOOL end_scene(void);
+static void invalidate(void)
+{
+    flush();
+    g.dirty = TRUE;
+    g.inputs = 0;
+}
+
+static void invalidate_image(void)
+{
+    flush();
+    g.texture_dirty = TRUE;
+}
+
+#include "textures.inc"
+#include "draw.inc"
+#include "framebuffer.inc"
+
+// Import Direct3DCreate8 via the PE import table. The runtime must stay
+// mapped for the lifetime of this DLL, across hardware queries and closes.
+static void close_device(void)
+{
+    if (g.locked) unlock_surface();
+    end_scene();
+    free_images();
+    if (g.dev) IDirect3DDevice8_Release(g.dev);
+    if (g.api) IDirect3D8_Release(g.api);
+    memset(&g, 0, sizeof g);
+}
+
+void WINAPI grGlideInit(void)
+{
+    GLIDE_EVENT("init");
+    close_device();
+}
+
+void WINAPI grGlideShutdown(void)
+{
+    GLIDE_EVENT("shutdown");
+    close_device();
+}
+
+BOOL WINAPI grSstQueryBoards(Board2 *boards)
+{
+    GLIDE_EVENT("query");
+    if (!boards) return FALSE;
+    boards->count = 0;
+    IDirect3D8 *api = g.api ? g.api : Direct3DCreate8(D3D_SDK_VERSION);
+    D3DCAPS8 caps;
+    BOOL ok = api && SUCCEEDED(IDirect3D8_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, &caps)) &&
+              (caps.DevCaps & D3DDEVCAPS_HWRASTERIZATION) &&
+              SUCCEEDED(IDirect3D8_CheckDeviceType(api, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_R5G6B5, FALSE));
+    if (api && api != g.api) IDirect3D8_Release(api);
+    if (ok) *boards = (Board2){1, 0, 4, 2, 1, 0, {{1, MEM_BYTES >> 20}, {0, 0}}};
+    return ok;
+}
+
+BOOL WINAPI grSstQueryHardware(Board2 *boards) { return grSstQueryBoards(boards); }
+void WINAPI grSstSelect(int index) { g.state.selected = index; }
+
+BOOL WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned order, unsigned origin,
+                         int colors, int aux)
+{
+    GLIDE_EVENT("open %lu %u %u %u %u %d %d", (DWORD)window, mode, rate, order, origin, colors, aux);
+    (void)rate;
+    unsigned w, h;
+    if (g.state.selected || order > 3 || origin > 1 || colors < 1 || colors > 3 ||
+        aux < 0 || aux > 1 || !resolution(mode, &w, &h)) return FALSE;
+    if (!window) window = GetActiveWindow();
+    if (!window || !IsWindow(window)) return FALSE;
+    close_device();
+    g.api = Direct3DCreate8(D3D_SDK_VERSION);
+    g.pp = (D3DPRESENT_PARAMETERS){
+        .BackBufferWidth = w, .BackBufferHeight = h, .BackBufferFormat = D3DFMT_R5G6B5,
+        .BackBufferCount = 1, .SwapEffect = D3DSWAPEFFECT_DISCARD, .hDeviceWindow = window,
+        .EnableAutoDepthStencil = !!aux, .AutoDepthStencilFormat = D3DFMT_D16,
+        .Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER
+    };
+    if (!g.api || !success(IDirect3D8_CreateDevice(g.api, 0, D3DDEVTYPE_HAL, window,
+             D3DCREATE_HARDWARE_VERTEXPROCESSING | D3DCREATE_FPU_PRESERVE, &g.pp, &g.dev))) {
+        close_device();
+        return FALSE;
+    }
+    g.state = (State){.width = w, .height = h, .right = w, .bottom = h, .order = order, .origin = origin,
+        .compare = 1, .test = 7, .src = 4, .mask = 1, .constant = 0xffffffffu,
+        .rgb = {1, 0, 0, 0, 0}, .alpha = {1, 0, 0, 0, 0}, .tex_rgb = 1, .tex_alpha = 1};
+    g.dirty = TRUE;
+    GLIDE_EVENT("opened %u x %u", w, h);
+    return TRUE;
+}
+
+void WINAPI grSstWinClose(void) { close_device(); }
+unsigned WINAPI grSstScreenWidth(void) { return g.state.width; }
+unsigned WINAPI grSstScreenHeight(void) { return g.state.height; }
+void WINAPI grSstIdle(void) { end_scene(); }
+BOOL WINAPI grSstIsBusy(void) { return FALSE; }
+unsigned WINAPI grBufferNumPending(void) { return 0; }
+
+static BOOL available(void)
+{
+    if (!g.dev || g.locked) return FALSE;
+    if (!g.lost) return TRUE;
+    HRESULT hr = IDirect3DDevice8_TestCooperativeLevel(g.dev);
+    if (hr == D3DERR_DEVICENOTRESET) {
+        g.scene = FALSE;
+        g.used = 0;
+        hr = IDirect3DDevice8_Reset(g.dev, &g.pp);
+    }
+    if (!success(hr)) return FALSE;
+    g.lost = FALSE;
+    g.dirty = TRUE;
+    g.inputs = 0;
+    return TRUE;
+}
+
+BOOL WINAPI grSstControl(unsigned code)
+{
+    GLIDE_EVENT("control %u", code);
+    (void)code;
+    return available();
+}
+
+void WINAPI grBufferSwap(int interval)
+{
+    GLIDE_EVENT("swap %d", interval);
+    (void)interval;
+    if (!end_scene() || !available()) return;
+    success(IDirect3DDevice8_Present(g.dev, NULL, NULL, NULL, NULL));
+}
+
+void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
+{
+    GLIDE_EVENT("clear %08lx %d %u", color, alpha, depth);
+    (void)alpha;
+    if (!end_scene() || !available()) return;
+    State *s = &g.state;
+    DWORD flags = s->mask ? D3DCLEAR_TARGET : 0;
+    if (s->write_z && g.pp.EnableAutoDepthStencil) flags |= D3DCLEAR_ZBUFFER;
+    if (!flags || s->left >= s->right || s->top >= s->bottom) return;
+    D3DRECT r = {s->left, s->top, s->right, s->bottom};
+    success(IDirect3DDevice8_Clear(g.dev, 1, &r, flags, pack_color(s->order, color),
+                                  (depth & 65535) * (1.f / 65535.f), 0));
+}
+
+#include "state.inc"

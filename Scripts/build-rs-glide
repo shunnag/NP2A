@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Build the optional application-local Glide adapter for PC-98 Windows 2000.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Guest/Windows2000/Glide"
+MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
+
+
+def build(tmp, llvm, *, hold_last=False):
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32"
+    if not (sdk / "include/d3d8.h").is_file():
+        raise SystemExit("Pass the root of LLVM-MinGW with x86 Direct3D 8 headers.")
+    flags = [tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx",
+             "-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-O2",
+             "-Wall", "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500",
+             "-DNTDDI_VERSION=0x05000000"]
+    link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
+            "/osversion:5.00", "/subsystem:windows,5.00", "/timestamp:0", "/release"]
+    files = {}
+
+    def program(name, source, libraries, definition=None, *, local=()):
+        obj, target = tmp / (name + ".obj"), tmp / name
+        mode = (["/dll", "/noentry", "/def:" + str(SOURCE / definition),
+                 "/implib:" + str(tmp / (target.stem + ".lib"))]
+                if definition else ["/entry:start"])
+        options = ["-DRS_GLIDE_HOLD"] if local and hold_last else []
+        subprocess.run([*flags, *options, "-c", SOURCE / source, "-o", obj], check=True)
+        subprocess.run([*link, *mode, "/out:" + str(target), obj,
+                        *(tmp / (lib + ".lib") for lib in local),
+                        *(sdk / f"lib/lib{lib}.a" for lib in libraries)], check=True)
+        read = [tools / "llvm-readobj", "--coff-imports", target]
+        imports = subprocess.check_output(read, text=True)
+        deps = {n.lower() for n in re.findall(r"^\s+Name: (\S+)", imports, re.M)}
+        required = {lib.lower() + ".dll" for lib in local}
+        if not deps or not required <= deps or deps - required - {lib + ".dll" for lib in libraries}:
+            raise SystemExit(f"{name}: unexpected dependencies {sorted(deps)}")
+        if definition:
+            # A load/unload cycle around each hardware query or window can
+            # leave callbacks dangling when the application exits.
+            if "d3d8.dll" not in deps or "Direct3DCreate8" not in imports:
+                raise SystemExit(f"{name} must import Direct3DCreate8")
+            raw = subprocess.check_output([tools / "llvm-readobj", "--coff-exports", target], text=True)
+            exported = re.findall(r"^\s+Name: (\S+)", raw, re.M)
+            expected = (SOURCE / definition).read_text().split("EXPORTS\n", 1)[1].split()
+            if (sorted(exported) != sorted(expected) or len(set(expected)) != len(expected) or
+                    not all(re.fullmatch(r"_g[ru]\w+@\d+", sym) for sym in exported)):
+                raise SystemExit(f"{name}: wrong stdcall exports")
+        files[name] = target.read_bytes()
+
+    program("GLIDE2X.DLL", "glide.c", ("kernel32", "user32", "d3d8"), "glide2x.def")
+    program("RSGLTEST.EXE", "check.c", ("kernel32", "user32"), local=("GLIDE2X",))
+    if hold_last:
+        return files
+    program("RSGTA2.EXE", "rsgta2.c", ("kernel32", "user32", "advapi32"))
+    files["README.TXT"] = (SOURCE / "readme-ja.txt").read_text().replace("\n", "\r\n").encode("cp932")
+    return files
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--llvm-mingw", required=True, type=Path)
+    p.add_argument("--output", required=True, type=Path, help="unused .hdm path")
+    args = p.parse_args()
+    if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
+        p.error("--output must be a new .hdm file")
+    with tempfile.TemporaryDirectory(prefix="rs-glide-") as work:
+        files = build(Path(work), args.llvm_mingw.resolve())
+        data = MEDIA["floppy"](files)
+        if MEDIA["read_disk"](data) != files:
+            raise SystemExit("Glide disk verification failed")
+        for name, contents in files.items():
+            print(f"{name:12} {len(contents):6} bytes  {hashlib.sha256(contents).hexdigest()}")
+        with args.output.open("xb") as f:
+            f.write(data)
+        print(f"{args.output}  SHA-256 {hashlib.sha256(data).hexdigest()}")
+
+
+if __name__ == "__main__":
+    main()

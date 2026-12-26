@@ -1,0 +1,159 @@
+/* Windows x86 Glide API data used by the RS adapter.
+ * Original declarations for the public 32-bit ABI. No vendor headers.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#pragma once
+#include <stdint.h>
+
+typedef struct {
+    float s, t, q;
+} Projected;
+
+typedef struct {
+    float x, y, z, r, g, b, ooz, a, oow;
+    Projected uv[2];
+} Vertex2;
+
+typedef struct {
+    int32_t small, large, aspect, format;
+    const void *pixels;
+} Texture2;
+
+typedef struct {
+    uint32_t size;
+    void *pixels;
+    uint32_t stride, format, origin;
+} Mapping2;
+
+typedef struct {
+    int32_t count, type, frame_mb, revision, units, sli;
+    struct { int32_t revision, mb; } texture[2];
+} Board2;
+
+enum {
+    FRONT = 0, BACK = 1, READ_BUFFER = 0, WRITE_BUFFER = 1,
+    RGB332 = 0, A8 = 2, I8, AI44, PAL8, ARGB8332 = 8, RGB565 = 10, ARGB1555, ARGB4444, AI88, AP88,
+    MEM_BYTES = 4 * 1024 * 1024, LOD_COUNT = 9
+};
+
+typedef struct {
+    unsigned width, height, row, offset, input;
+} Mip;
+
+typedef struct {
+    unsigned count, bytes, format, mask, aspect, large, small;
+    Mip level[LOD_COUNT];
+} Layout;
+
+static inline unsigned color_bytes(unsigned format)
+{
+    switch (format) {
+    case RGB332: case A8: case I8: case AI44: case PAL8:
+        return 1;
+    case ARGB8332: case RGB565: case ARGB1555: case ARGB4444: case AI88: case AP88:
+        return 2;
+    default: return 0;
+    }
+}
+
+// The caller supplies packed texels for every level. TMU memory instead
+// has a 2x2 minimum footprint, and may omit either parity of levels.
+// Keep the two address spaces distinct, including for the 1x1 tail.
+#define ABSENT_MIP UINT32_MAX
+static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned mask)
+{
+    if (!layout || !spec || spec->large < 0 || spec->large > spec->small ||
+        spec->small >= LOD_COUNT || (unsigned)spec->aspect > 6 || !mask || mask > 3) return 0;
+    unsigned unit = color_bytes(spec->format);
+    if (!unit) return 0;
+    unsigned a = spec->aspect;
+    unsigned x = a > 3 ? a - 3 : 0, y = a < 3 ? 3 - a : 0;
+    unsigned count = 0, bytes = 0, packed = 0;
+    for (int lod = spec->large; lod <= spec->small; ++lod) {
+        unsigned w = 256u >> (x + lod), h = 256u >> (y + lod);
+        if (!w) w = 1;
+        if (!h) h = 1;
+        unsigned selected = mask & (1u << (lod & 1));
+        layout->level[count++] = (Mip){w, h, w * unit, selected ? bytes : ABSENT_MIP, packed};
+        packed += w * h * unit;
+        if (selected) bytes += (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * unit;
+    }
+    layout->count = count;
+    layout->format = spec->format;
+    layout->mask = mask;
+    layout->large = spec->large;
+    layout->small = spec->small;
+    layout->aspect = a;
+    layout->bytes = (bytes + 7) & ~7u;
+    return layout->bytes;
+}
+
+static inline const Mip *sampled_mip(const Layout *layout, unsigned level)
+{
+    const Mip *m = layout->level + level;
+    // A split chain has a populated neighbour on at least one side.
+    if (m->offset != ABSENT_MIP) return m;
+    return level ? m - 1 : m + 1;
+}
+
+static inline unsigned mip_coordinate(unsigned i, unsigned src, unsigned dst)
+{
+    return src == dst ? i : src < dst ? i / 2 : 2 * i;
+}
+
+static inline unsigned component(float v)
+{
+    if (!(v > 0)) return 0;
+    return v >= 255.f ? 255 : (unsigned)(v + .5f);
+}
+
+static inline uint32_t pack_color(unsigned order, uint32_t value)
+{
+    // ARGB, ABGR, RGBA, BGRA
+    if (order & 2) value = (value >> 8) | (value << 24);
+    if (order & 1) value = (value & 0xff00ff00) | ((value & 255) << 16) | ((value >> 16) & 255);
+    return value;
+}
+
+static inline uint16_t pixel565(uint32_t rgb)
+{
+    return (uint16_t)(((rgb >> 8) & 0xf800u) | ((rgb >> 5) & 0x7e0u) | ((rgb >> 3) & 31));
+}
+
+// 4-bit exponent, 12-bit complement of the significand. As in the
+// legacy rasterizer, q=1 is near and a halving is 4096 depth units.
+static inline uint16_t depth_w(float q)
+{
+    if (q >= 1.f || q < 0.f) return 0;
+    if (!(q >= 1.f / 65536.f)) return 65535;
+    union { float f; uint32_t u; } x = {.f = q};
+    unsigned e = 127u - (x.u >> 23);
+    unsigned mantissa = (x.u >> 11) & 4095;
+    unsigned d = e * 4096u - mantissa;
+    return (uint16_t)(d > 65535 ? 65535 : d);
+}
+
+static inline int resolution(unsigned mode, unsigned *w, unsigned *h)
+{
+    if (mode != 7 && mode != 8 && mode != 12) return 0;
+    *w = mode == 7 ? 640 : mode == 8 ? 800 : 1024;
+    *h = *w * 3 / 4;
+    return 1;
+}
+
+static inline float fog_w(unsigned index)
+{
+    return index >= 64 ? 65536.f : (float)(8u << (index / 4)) / (8u - index % 4);
+}
+
+// Glide spaces its four samples per octave uniformly in reciprocal W.
+static inline unsigned table_fog(const uint8_t table[64], float reciprocal_w)
+{
+    if (reciprocal_w >= 1.f) return table[0];
+    if (!(reciprocal_w > 1.f / 65536.f)) return table[63];
+    union { float f; uint32_t u; } q = {.f = reciprocal_w};
+    unsigned power = 126u - (q.u >> 23);
+    float pos = (float)(4 * power + 8) - reciprocal_w * (float)(8u << power);
+    unsigned i = (unsigned)pos;
+    if (i >= 63) return table[63];
+    return component(table[i] + (table[i+1] - table[i]) * (pos - i));
+}

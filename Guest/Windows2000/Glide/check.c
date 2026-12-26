@@ -1,0 +1,261 @@
+/* Independent Win32 consumer of the DLL's decorated exports. The checks
+ * run on the lockable HAL surface, not on a shadow of the expected image.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include "layout.h"
+
+int _fltused;
+#define API(result, name, ...) __declspec(dllimport) result WINAPI name(__VA_ARGS__)
+API(void, grGlideInit, void);
+API(void, grGlideShutdown, void);
+API(BOOL, grSstQueryHardware, Board2 *);
+API(void, grSstSelect, int);
+API(BOOL, grSstWinOpen, HWND, unsigned, unsigned, unsigned, unsigned, int, int);
+API(void, grSstWinClose, void);
+API(void, grSstOrigin, unsigned);
+API(void, grClipWindow, unsigned, unsigned, unsigned, unsigned);
+API(void, grBufferSwap, int);
+API(void, grBufferClear, DWORD, BYTE, unsigned);
+API(void, grDepthBufferMode, unsigned);
+API(void, grDepthBufferFunction, unsigned);
+API(void, grDepthMask, BOOL);
+API(void, grDrawTriangle, const Vertex2 *, const Vertex2 *, const Vertex2 *);
+API(void, grColorCombine, unsigned, unsigned, unsigned, unsigned, BOOL);
+API(void, grAlphaCombine, unsigned, unsigned, unsigned, unsigned, BOOL);
+API(void, grConstantColorValue, DWORD);
+API(void, grAlphaBlendFunction, unsigned, unsigned, unsigned, unsigned);
+API(void, grAlphaTestFunction, unsigned);
+API(void, grAlphaTestReferenceValue, BYTE);
+API(void, grFogMode, unsigned);
+API(void, grFogColorValue, DWORD);
+API(void, grFogTable, const BYTE *);
+API(void, grTexSource, unsigned, unsigned, unsigned, const Texture2 *);
+API(void, grTexDownloadMipMap, unsigned, unsigned, unsigned, const Texture2 *);
+API(void, grTexDownloadMipMapLevelPartial, unsigned, unsigned, int, int, int, int,
+    unsigned, const void *, int, int);
+API(void, grTexDownloadTable, unsigned, unsigned, const void *);
+API(void, grTexDownloadTablePartial, unsigned, unsigned, const void *, int, int);
+API(void, grTexFilterMode, unsigned, unsigned, unsigned);
+API(unsigned, grTexTextureMemRequired, unsigned, const Texture2 *);
+API(BOOL, grLfbLock, unsigned, unsigned, unsigned, unsigned, BOOL, Mapping2 *);
+API(BOOL, grLfbUnlock, unsigned, unsigned);
+API(BOOL, grLfbWriteRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, int, const void *);
+API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *);
+
+enum { SIDE = 32, W = SIDE * 8, H = SIDE * 4, LEFT = 16, TOP = 24 };
+static WORD pixels[H][W + 1], column[SIDE][SIDE + 1];
+static DWORD palette[256];
+static unsigned samples, width, failed_x, failed_y, wanted, actual;
+static unsigned frames;
+static const char *step;
+
+// Each group has eight 32x32 tiles. Two triangles per tile share a
+// diagonal. Checking the diagonal also catches cracks and double blends.
+static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BOOL flip)
+{
+    Vertex2 p[4];
+    for (unsigned i = 0; i < 4; ++i) {
+        unsigned x = LEFT + SIDE * ((at % 8) + (i & 1));
+        unsigned y = TOP + SIDE * ((at / 8) + (i >> 1));
+        p[i].x = (float)x;
+        p[i].y = (float)(flip ? width * 3 / 4 - y : y);
+        p[i].r = (float)((rgba >> 16) & 255);
+        p[i].g = (float)((rgba >> 8) & 255);
+        p[i].b = (float)(rgba & 255);
+        p[i].a = (float)(rgba >> 24);
+        p[i].ooz = z;
+        p[i].oow = q;
+        p[i].uv[0] = (Projected){u * q, v * q, 0};
+    }
+    grDrawTriangle(p, p+1, p+2);
+    grDrawTriangle(p+2, p+1, p+3);
+}
+
+static void tile(unsigned i, DWORD color)
+{
+    draw(i, color, 0, 1, 64, 64, FALSE);
+}
+
+static BOOL scene(void)
+{
+    static const WORD reference[] = {
+        0xf800, 0x07e0, 0x001f, 0xffff, 0x07ff, 0x001f, 0xf81f, 0xffe0,
+        // Alpha 128 over opaque blue leaves 127 blue. 128:0:127 -> 16:0:15.
+        0xf800, 0x07e0, 0x001f, 0xffff, 0x800f, 0x001f, 0xf800, 0x07e0,
+        0x07ff, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x07e0, 0xf81f, 0x001f,
+        0x0000, 0xf800, 0x07e0, 0xffe0, 0x001f, 0xf81f, 0x07ff, 0xffff
+    };
+    grDepthMask(TRUE);
+    grBufferClear(0, 0, 65535);
+    grDepthMask(FALSE);
+    step = "LFB stride / lock";
+    for (unsigned y = 0; y < SIDE; ++y)
+        for (unsigned x = 0; x < SIDE; ++x) column[y][x] = 0xf800;
+    if (!grLfbWriteRegion(BACK, LEFT, TOP, 0, SIDE, SIDE, sizeof column[0], column)) return FALSE;
+    Mapping2 m = {.size = sizeof m};
+    if (!grLfbLock(WRITE_BUFFER, BACK, 2, 1, FALSE, &m)) return FALSE;
+    for (unsigned y = TOP; y < TOP + SIDE; ++y) {
+        WORD *row = (WORD *)((BYTE *)m.pixels + (width * 3 / 4 - y - 1) * m.stride);
+        for (unsigned x = LEFT + SIDE; x < LEFT + 2 * SIDE; ++x) row[x] = 0x83e0;
+    }
+    if (!grLfbUnlock(WRITE_BUFFER, BACK) || grLfbUnlock(WRITE_BUFFER, BACK)) return FALSE;
+    grColorCombine(1, 0, 0, 0, FALSE);
+    tile(2, 0xff0000ff);
+    // Submit enough consecutive faces to also test the Metal path.
+    for (unsigned i = 0; i < 8; ++i) {
+        DWORD color = (i & 1 ? 0xff0000 : 0) | (i & 2 ? 0xff00 : 0) | (i & 4 ? 0xff : 0);
+        tile(24 + i, color | 0xff000000);
+    }
+    grSstOrigin(1);
+    draw(3, 0xffffffff, 0, 1, 0, 0, TRUE);
+    grSstOrigin(0);
+    grConstantColorValue(0xff00ffff);
+    grColorCombine(1, 0, 1, 0, FALSE);
+    tile(4, 0xff000000);
+    grColorCombine(1, 0, 0, 0, FALSE);
+    tile(5, 0xff0000ff);
+    grClipWindow(LEFT + 6 * SIDE, TOP, LEFT + 7 * SIDE, TOP + SIDE);
+    tile(5, 0xffff0000);
+    tile(6, 0xffff00ff);
+    grClipWindow(0, 0, width, width * 3 / 4);
+    grFogColorValue(0xffffff00);
+    grFogMode(1);
+    tile(7, 0xff00ffff);
+    grFogMode(0);
+
+    step = "Texture upload / overlapping writes";
+    WORD texels[4] = {0xfc00, 0x83e0, 0x801f, 0xffff};
+    Texture2 map = {7, 7, 3, ARGB1555, texels};
+    if (grTexTextureMemRequired(3, &map) != 8) return FALSE;
+    grTexDownloadMipMap(0, 0, 3, &map);
+    grTexSource(0, 0, 3, &map);
+    grColorCombine(3, 1, 0, 1, FALSE);
+    grAlphaCombine(3, 8, 1, 1, FALSE);
+    for (unsigned i = 0; i < 4; ++i)
+        draw(8 + i, 0xffffffff, 0, .25f, (i & 1) ? 192 : 64, (i & 2) ? 192 : 64, FALSE);
+    grColorCombine(1, 0, 0, 0, FALSE);
+    tile(12, 0xff0000ff);
+    tile(13, 0xff0000ff);
+    grColorCombine(3, 1, 0, 1, FALSE);
+    grAlphaTestReferenceValue(16);
+    grAlphaTestFunction(4);
+    grAlphaBlendFunction(1, 5, 4, 0);
+    grAlphaCombine(3, 3, 0, 1, FALSE);
+    tile(12, 0x80ffffff);
+    tile(13, 0x10ffffff);
+    grAlphaTestFunction(7);
+    grAlphaBlendFunction(4, 0, 4, 0);
+    tile(14, 0xffffffff);
+    WORD row[2] = {0x83e0, 0xfc00};
+    grTexDownloadMipMapLevelPartial(0, 0, 7, 7, 3, ARGB1555, 3, row, 0, 0);
+    tile(15, 0xffffffff);
+
+    BYTE indices[4] = {97, 97, 97, 97};
+    map.format = PAL8;
+    map.pixels = indices;
+    palette[97] = 0x00ffff;
+    grTexDownloadTable(0, 2, palette);
+    grTexDownloadMipMap(0, 0, 3, &map);
+    grTexSource(0, 0, 3, &map);
+    grTexFilterMode(0, 1, 1);
+    tile(16, 0xffffffff);
+    palette[97] = 0xff00ff;
+    grTexDownloadTablePartial(0, 2, palette, 97, 97);
+    tile(17, 0xffffffff);
+
+    step = "Z / W / fog";
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    grDepthMask(TRUE);
+    grDepthBufferFunction(1);
+    grDepthBufferMode(1);
+    draw(18, 0xff0000ff, 1000, 1, 0, 0, FALSE);
+    draw(18, 0xffff0000, 5000, 1, 0, 0, FALSE);
+    grDepthBufferMode(2);
+    draw(19, 0xff0000ff, 0, .25f, 0, 0, FALSE);
+    draw(19, 0xffff0000, 0, .5f, 0, 0, FALSE);
+    grDepthMask(FALSE);
+    grDepthBufferMode(0);
+    BYTE table[64];
+    for (unsigned i = 0; i < 64; ++i) table[i] = i == 4 ? 255 : 0;
+    grFogTable(table);
+    grFogMode(2);
+    draw(20, 0xff00ff00, 0, .5f, 0, 0, FALSE);
+    draw(21, 0xff00ff00, 0, .25f, 0, 0, FALSE);
+    grFogMode(0);
+    tile(22, 0xffff00ff);
+    tile(23, 0xff0000ff);
+
+    step = "LFB read";
+    for (unsigned y = 0; y < H; ++y) pixels[y][W] = 0x49c3;
+    if (!grLfbReadRegion(BACK, LEFT, TOP, W, H, sizeof pixels[0], pixels)) return FALSE;
+    step = "RGB565";
+    for (unsigned y = 0; y < H; ++y) {
+        if (pixels[y][W] != 0x49c3) return FALSE;
+        for (unsigned x = 0; x < W; ++x) {
+            unsigned slot = x / SIDE + 8 * (y / SIDE);
+            wanted = reference[slot];
+            actual = pixels[y][x];
+            if (actual != wanted) {
+                failed_x = x;
+                failed_y = y;
+                return FALSE;
+            }
+            ++samples;
+        }
+    }
+    grBufferSwap(1);
+    ++frames;
+    return TRUE;
+}
+
+static BOOL test(HWND window)
+{
+    Board2 hw;
+    step = "Hardware";
+    if (!grSstQueryHardware(&hw) || hw.count != 1) return FALSE;
+    grSstSelect(0);
+    static const unsigned modes[] = {7, 8, 12};
+    static const unsigned widths[] = {640, 800, 1024};
+    for (unsigned i = 0; i < 3; ++i) {
+        width = widths[i];
+        step = "Open";
+        if (!grSstWinOpen(window, modes[i], 0, 0, 0, 2, 1)) return FALSE;
+        BOOL ok = scene() && scene();
+#ifdef RS_GLIDE_HOLD
+        if (ok && i == 2) {
+            MSG msg;
+            while (GetMessageA(&msg, NULL, 0, 0) > 0 && msg.message != WM_CLOSE &&
+                   !(msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE))
+                DispatchMessageA(&msg);
+        }
+#endif
+        grSstWinClose();
+        if (!ok) return FALSE;
+    }
+    return TRUE;
+}
+
+void start(void)
+{
+    // A STATIC control repaints its background on WM_PAINT after a
+    // mode change, overwriting the front buffer while the test waits.
+    WNDCLASSA wc = {.lpfnWndProc = DefWindowProcA, .hInstance = GetModuleHandleA(NULL),
+                    .lpszClassName = "RSGlideCheck"};
+    if (!RegisterClassA(&wc)) ExitProcess(2);
+    HWND window = CreateWindowExA(0, wc.lpszClassName, "NP2A-RS Glide", WS_POPUP | WS_VISIBLE,
+                                  0, 0, 1024, 768, NULL, NULL, wc.hInstance, NULL);
+    if (!window) ExitProcess(2);
+    UpdateWindow(window);
+    grGlideInit();
+    BOOL ok = test(window);
+    grGlideShutdown();
+    DestroyWindow(window);
+    char message[256];
+    if (ok) wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 RGB565", frames, samples);
+    else wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %04x, got %04x",
+                   step, width, frames + 1, failed_x, failed_y, wanted, actual);
+    MessageBoxA(NULL, message, "RS Glide 2", MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONERROR));
+    ExitProcess(ok ? 0 : 1);
+}

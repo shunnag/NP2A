@@ -1,0 +1,181 @@
+/* Translate the public Glide state setters without forcing a device
+ * round trip on each redundant state change.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+static void set_state(unsigned *p, unsigned value)
+{
+    if (*p != value) {
+        invalidate();
+        *p = value;
+    }
+}
+
+void WINAPI grSstOrigin(unsigned origin)
+{
+    GLIDE_EVENT("origin %u", origin);
+    if (origin < 2) set_state(&g.state.origin, origin);
+}
+
+void WINAPI grCullMode(unsigned mode) { set_state(&g.state.cull, mode); }
+
+void WINAPI grHints(unsigned type, unsigned mask)
+{
+    if (type == 0) set_state(&g.state.hints, mask & 2);
+}
+
+void WINAPI grFogMode(unsigned mode)
+{
+    set_state(&g.state.fog, mode & 3);
+}
+
+void WINAPI grFogColorValue(DWORD color)
+{
+    set_state(&g.state.fog_color, pack_color(g.state.order, color) & 0xffffff);
+}
+
+void WINAPI grFogTable(const BYTE *entries)
+{
+    if (!entries) return;
+    invalidate();
+    memcpy(g.state.fog_table, entries, sizeof g.state.fog_table);
+}
+
+float WINAPI guFogTableIndexToW(int index) { return fog_w(index); }
+
+void WINAPI guFogGenerateLinear(BYTE *entries, float start, float stop)
+{
+    if (!entries || !(stop > start)) return;
+    for (unsigned i = 0; i < 64; ++i) {
+        float fraction = (fog_w(i) - start) / (stop - start);
+        entries[i] = (BYTE)component(fraction * 255.f);
+    }
+}
+
+void WINAPI grClipWindow(unsigned left, unsigned top, unsigned right, unsigned bottom)
+{
+    GLIDE_EVENT("clip %u %u %u %u", left, top, right, bottom);
+    State *s = &g.state;
+    if (left > s->width) left = s->width;
+    if (right > s->width) right = s->width;
+    if (top > s->height) top = s->height;
+    if (bottom > s->height) bottom = s->height;
+    if (s->origin) {
+        unsigned y = s->height - bottom;
+        bottom = s->height - top;
+        top = y;
+    }
+    set_state(&s->left, left);
+    set_state(&s->right, right);
+    set_state(&s->top, top);
+    set_state(&s->bottom, bottom);
+}
+
+void WINAPI grDepthBufferMode(unsigned mode)
+{
+    GLIDE_EVENT("z mode %u", mode);
+    set_state(&g.state.depth, mode);
+}
+
+void WINAPI grDepthBufferFunction(unsigned mode)
+{
+    GLIDE_EVENT("z func %u", mode);
+    if (mode <= 7) set_state(&g.state.compare, mode);
+}
+
+void WINAPI grDepthMask(BOOL enabled)
+{
+    GLIDE_EVENT("z write %d", enabled);
+    set_state(&g.state.write_z, !!enabled);
+}
+
+void WINAPI grColorMask(BOOL rgb, BOOL alpha)
+{
+    (void)alpha;
+    set_state(&g.state.mask, !!rgb);
+}
+
+void WINAPI grAlphaTestFunction(unsigned mode)
+{
+    GLIDE_EVENT("alpha func %u", mode);
+    if (mode <= 7) set_state(&g.state.test, mode);
+}
+
+void WINAPI grAlphaTestReferenceValue(BYTE value)
+{
+    GLIDE_EVENT("alpha ref %u", value);
+    set_state(&g.state.reference, value);
+}
+
+void WINAPI grAlphaBlendFunction(unsigned src, unsigned dest, unsigned asrc, unsigned adest)
+{
+    GLIDE_EVENT("blend %u %u %u %u", src, dest, asrc, adest);
+    // The RGB565 target has no alpha channel to write.
+    (void)asrc;
+    (void)adest;
+    set_state(&g.state.src, src);
+    set_state(&g.state.dst, dest);
+}
+
+void WINAPI grConstantColorValue(DWORD value) { set_state(&g.state.constant, pack_color(g.state.order, value)); }
+void WINAPI grChromakeyValue(DWORD key) { set_state(&g.state.key, pack_color(g.state.order, key) & 0xffffff); }
+void WINAPI grChromakeyMode(unsigned mode) { set_state(&g.state.chroma, !!mode); }
+
+static void set_combine(Combine *slot, unsigned op, unsigned f, unsigned a, unsigned b, BOOL inv)
+{
+    if (slot->op == op && slot->factor == f && slot->local == a && slot->other == b && slot->invert == !!inv)
+        return;
+    invalidate();
+    *slot = (Combine){op, f, a, b, !!inv};
+}
+
+void WINAPI grColorCombine(unsigned op, unsigned f, unsigned a, unsigned b, BOOL inv)
+{
+    GLIDE_EVENT("rgb %u %u %u %u %d", op, f, a, b, inv);
+    set_combine(&g.state.rgb, op, f, a, b, inv);
+}
+
+void WINAPI grAlphaCombine(unsigned op, unsigned f, unsigned a, unsigned b, BOOL inv)
+{
+    GLIDE_EVENT("alpha %u %u %u %u %d", op, f, a, b, inv);
+    set_combine(&g.state.alpha, op, f, a, b, inv);
+}
+
+void WINAPI grTexCombine(unsigned unit, unsigned rgb, unsigned rf, unsigned alpha, unsigned af,
+                         BOOL invert_rgb, BOOL invert_alpha)
+{
+    GLIDE_EVENT("tmu %u %u %u %u %u %d %d", unit, rgb, rf, alpha, af, invert_rgb, invert_alpha);
+    (void)rf;
+    (void)af;
+    if (unit) return;
+    set_state(&g.state.tex_rgb, rgb);
+    set_state(&g.state.tex_alpha, alpha);
+    set_state(&g.state.invert_rgb, !!invert_rgb);
+    set_state(&g.state.invert_alpha, !!invert_alpha);
+}
+
+void WINAPI grTexClampMode(unsigned unit, unsigned u, unsigned v)
+{
+    GLIDE_EVENT("clamp %u %u %u", unit, u, v);
+    if (unit) return;
+    set_state(&g.state.clamp_u, u);
+    set_state(&g.state.clamp_v, v);
+}
+
+void WINAPI grTexFilterMode(unsigned unit, unsigned minification, unsigned magnification)
+{
+    GLIDE_EVENT("filter %u %u %u", unit, minification, magnification);
+    if (unit) return;
+    set_state(&g.state.min, minification);
+    set_state(&g.state.mag, magnification);
+}
+
+void WINAPI grTexMipMapMode(unsigned unit, unsigned mode, BOOL blend)
+{
+    GLIDE_EVENT("mip %u %u %d", unit, mode, blend);
+    if (!unit) set_state(&g.state.mip, !mode ? 0 : blend ? 2 : 1);
+}
+
+void WINAPI grGammaCorrectionValue(float gamma)
+{
+    // Never alter the desktop or the Mac display gamma table.
+    (void)gamma;
+}

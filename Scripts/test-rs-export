@@ -268,6 +268,13 @@ def main():
                         label + " dropped shared self-test behaviour")
             if label == "full":
                 require({"Scripts/test-rs-at-glide", "Tests/RS/Voodoo2/AT/media.py",
+                         "Scripts/build-rs-glide", "Scripts/test-rs-glide", "Tests/RS/Voodoo2/Glide/layout.c",
+                         "Guest/Windows2000/Glide/glide.c", "Guest/Windows2000/Glide/glide2x.def",
+                         "Guest/Windows2000/Glide/layout.h", "Guest/Windows2000/Glide/draw.inc",
+                         "Guest/Windows2000/Glide/state.inc", "Guest/Windows2000/Glide/framebuffer.inc",
+                         "Guest/Windows2000/Glide/textures.inc", "Guest/Windows2000/Glide/readme-ja.txt",
+                         "Guest/Windows2000/Glide/check.c", "Guest/Windows2000/Glide/rsgta2.c",
+                         "Docs/RS/glide-windows.md",
                          "Tests/RS/Voodoo2/AT/main.c", "Tests/RS/Voodoo2/AT/io.inc", "Tests/RS/Voodoo2/AT/preview.inc",
                          "Tests/RS/Voodoo2/AT/vbe.S", "Tests/RS/Voodoo2/AT/profile.inc", "Docs/RS/glide-at.md",
                          "Guest/Windows2000/Voodoo2/d3d8/demo.c", "Guest/Windows2000/Voodoo2/d3d8/setup-ja.txt",
@@ -344,10 +351,11 @@ def main():
                         label + " lost native presentation")
                 require(not {"Scripts/test-rs-voodoo2", "Scripts/test-rs-2d",
                              "Scripts/test-rs-xpdm", "Scripts/test-rs-at-glide",
+                             "Scripts/build-rs-glide", "Scripts/test-rs-glide",
                              "Scripts/benchmark-rs-xpdm", "Tests/RS/RS2D/XPDM/bindings.c",
                              "Scripts/build-rs-voodoo2"} & paths and
                         not any(p.startswith(("Tests/RS/Voodoo2/", "Tests/RS/RS2D/",
-                                              "Guest/Windows2000/Voodoo2/")) for p in paths),
+                                              "Guest/Windows2000/Voodoo2/", "Guest/Windows2000/Glide/")) for p in paths),
                         label + " included standalone graphics labs")
                 require({"Scripts/report-rs", "Scripts/lib/rs-report.html", "Scripts/check-licenses"} <= paths,
                         label + " lost the measurement or licence checks")

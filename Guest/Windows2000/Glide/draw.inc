@@ -1,0 +1,280 @@
+/* Glide to Direct3D 8 fixed-function state. Batch consecutive triangles
+ * only while the state and all sampled texels are unchanged.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+static BOOL available(void);
+
+typedef struct { DWORD op, first, second; } Layer;
+
+static Layer combine_layer(const State *s, const Combine *c, BOOL alpha)
+{
+    DWORD local = c->local == 1 ? D3DTA_TFACTOR : D3DTA_DIFFUSE;
+    DWORD texture = D3DTA_TEXTURE;
+    if (alpha ? s->invert_alpha : s->invert_rgb) texture |= D3DTA_COMPLEMENT;
+    DWORD other = c->other == 2 ? D3DTA_TFACTOR : c->other == 1 ? texture : D3DTA_DIFFUSE;
+    Layer l = {D3DTOP_SELECTARG1, local, D3DTA_DIFFUSE};
+    DWORD rep = alpha ? 0 : D3DTA_ALPHAREPLICATE;
+    DWORD f;
+    switch (c->factor & 7) {
+    case 1: f = local; break;
+    case 2: f = other | rep; break;
+    case 3: f = local | rep; break;
+    case 4: f = D3DTA_TEXTURE | rep | (s->invert_alpha ? D3DTA_COMPLEMENT : 0); break;
+    case 5: f = texture; break;
+    default: f = D3DTA_DIFFUSE; break;
+    }
+    if (c->factor & 8) f ^= D3DTA_COMPLEMENT;
+    if (c->op == 0 || (c->op == 3 && !c->factor)) {
+        if (c->invert) return (Layer){D3DTOP_ADD, D3DTA_DIFFUSE, D3DTA_DIFFUSE | D3DTA_COMPLEMENT};
+        return (Layer){D3DTOP_SUBTRACT, D3DTA_DIFFUSE, D3DTA_DIFFUSE};
+    }
+    if (c->op == 2) l.first |= rep;
+    else if (c->op == 3) {
+        l.first = other;
+        if (c->factor != 8) {
+            l.op = D3DTOP_MODULATE;
+            l.second = f;
+        }
+    } else if (c->op == 4 || c->op == 5) {
+        if (c->op == 5) l.first |= rep;
+        if (c->factor) {
+            l.op = D3DTOP_ADD;
+            l.second = other;
+        }
+    } else if (c->op == 7 && c->factor == 8) l.first = other;
+    if (c->invert && l.op == D3DTOP_SELECTARG1) l.first ^= D3DTA_COMPLEMENT;
+    return l;
+}
+
+static DWORD blend_factor(unsigned value, BOOL source)
+{
+    switch (value) {
+    case 1: return D3DBLEND_SRCALPHA;
+    case 2: return source ? D3DBLEND_DESTCOLOR : D3DBLEND_SRCCOLOR;
+    case 3: case 4: return D3DBLEND_ONE;
+    case 5: return D3DBLEND_INVSRCALPHA;
+    case 6: return source ? D3DBLEND_INVDESTCOLOR : D3DBLEND_INVSRCCOLOR;
+    default: return D3DBLEND_ZERO;
+    }
+}
+
+enum { HAVE_INPUTS = 1, USE_IMAGE = 2, USE_RGB = 4, USE_ALPHA = 8 };
+
+static unsigned argument_inputs(DWORD a, BOOL alpha)
+{
+    if ((a & 15) == D3DTA_TEXTURE) return USE_IMAGE;
+    if ((a & 15) != D3DTA_DIFFUSE) return 0;
+    return alpha || (a & D3DTA_ALPHAREPLICATE) ? USE_ALPHA : USE_RGB;
+}
+
+static unsigned required_inputs(void)
+{
+    if (g.inputs) return g.inputs;
+    const State *s = &g.state;
+    Layer rgb = combine_layer(s, &s->rgb, FALSE);
+    Layer alpha = combine_layer(s, &s->alpha, TRUE);
+    unsigned used = HAVE_INPUTS | argument_inputs(rgb.first, FALSE);
+    if (rgb.op != D3DTOP_SELECTARG1) used |= argument_inputs(rgb.second, FALSE);
+    if (s->test != 7 || s->src == 1 || s->src == 5 || s->dst == 1 || s->dst == 5) {
+        used |= argument_inputs(alpha.first, TRUE);
+        if (alpha.op != D3DTOP_SELECTARG1) used |= argument_inputs(alpha.second, TRUE);
+    }
+    if (s->fog == 1) used |= USE_ALPHA;
+    return g.inputs = used;
+}
+
+static BOOL apply_texture(void)
+{
+    State *s = &g.state;
+    IDirect3DTexture8 *image = NULL;
+    if ((required_inputs() & USE_IMAGE) && (!s->bound || !(image = get_image(s)))) return FALSE;
+    if (!success(IDirect3DDevice8_SetTexture(g.dev, 0, (IDirect3DBaseTexture8 *)image))) return FALSE;
+    g.texture_dirty = FALSE;
+    return TRUE;
+}
+
+static BOOL apply_state(void)
+{
+    State *s = &g.state;
+    Layer rgb = combine_layer(s, &s->rgb, FALSE), alpha = combine_layer(s, &s->alpha, TRUE);
+    if (s->test == 7 && s->src != 1 && s->src != 5 && s->dst != 1 && s->dst != 5)
+        alpha = (Layer){D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE};
+    if (!apply_texture()) return FALSE;
+    IDirect3DDevice8 *d = g.dev;
+#define CHECK(expr) do { if (!success(expr)) return FALSE; } while (0)
+#define R(key, v) CHECK(IDirect3DDevice8_SetRenderState(d, D3DRS_##key, (v)))
+#define T(key, v) CHECK(IDirect3DDevice8_SetTextureStageState(d, 0, D3DTSS_##key, (v)))
+    CHECK(IDirect3DDevice8_SetVertexShader(d, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX1));
+    R(LIGHTING, FALSE);
+    R(CULLMODE, D3DCULL_NONE);
+    R(ZENABLE, g.pp.EnableAutoDepthStencil && s->depth);
+    R(ZWRITEENABLE, s->write_z);
+    R(ZFUNC, s->compare + 1);
+    R(ALPHATESTENABLE, s->test != 7);
+    R(ALPHAFUNC, s->test + 1);
+    R(ALPHAREF, s->reference);
+    R(ALPHABLENDENABLE, !s->mask || s->src != 4 || s->dst != 0);
+    R(SRCBLEND, s->mask ? blend_factor(s->src, TRUE) : D3DBLEND_ZERO);
+    R(DESTBLEND, s->mask ? blend_factor(s->dst, FALSE) : D3DBLEND_ONE);
+    R(TEXTUREFACTOR, s->constant);
+    R(FOGENABLE, !!s->fog);
+    if (s->fog) R(FOGCOLOR, s->fog_color);
+    T(ADDRESSU, s->clamp_u ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP);
+    T(ADDRESSV, s->clamp_v ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP);
+    T(MAGFILTER, s->mag ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+    T(MINFILTER, s->min ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+    T(MIPFILTER, !s->mip ? D3DTEXF_NONE : s->mip == 1 ? D3DTEXF_POINT : D3DTEXF_LINEAR);
+    T(COLOROP, rgb.op);
+    T(COLORARG1, rgb.first);
+    T(COLORARG2, rgb.second);
+    T(ALPHAOP, alpha.op);
+    T(ALPHAARG1, alpha.first);
+    T(ALPHAARG2, alpha.second);
+#undef T
+#undef R
+#undef CHECK
+    g.dirty = FALSE;
+    return TRUE;
+}
+
+static BOOL flush(void)
+{
+    unsigned count = g.used;
+    g.used = 0;
+    if (!count) return TRUE;
+    if (!available()) return FALSE;
+    if (g.dirty && !apply_state()) return FALSE;
+    if (g.texture_dirty && !apply_texture()) return FALSE;
+    if (!g.scene) {
+        if (!success(IDirect3DDevice8_BeginScene(g.dev))) return FALSE;
+        g.scene = TRUE;
+    }
+    return success(IDirect3DDevice8_DrawPrimitiveUP(g.dev, D3DPT_TRIANGLELIST, count / 3, g.list, sizeof(TL)));
+}
+
+static BOOL end_scene(void)
+{
+    BOOL ok = flush();
+    if (g.scene) {
+        g.scene = FALSE;
+        if (!success(IDirect3DDevice8_EndScene(g.dev))) ok = FALSE;
+    }
+    return ok;
+}
+
+static TL project(const Vertex2 *v)
+{
+    const State *s = &g.state;
+    unsigned used = required_inputs();
+    BOOL textured = (used & USE_IMAGE) && s->bound;
+    BOOL w_buffer = s->depth == 2 && g.pp.EnableAutoDepthStencil;
+    // Unused vertex fields in old applications need not be initialized.
+    // TMU0 shares the FBI's reciprocal W unless STWHINT says otherwise.
+    float q = !textured ? 1.f : (s->hints & 2) ? v->uv[0].q : v->oow;
+    if (!(q > 0.f && q < 65536.f)) q = 1.f;
+    float depth = w_buffer ? depth_w(v->oow) :
+                  s->depth && g.pp.EnableAutoDepthStencil ? v->ooz : 0.f;
+    float u = 0, t = 0;
+    if (textured) {
+        unsigned a = s->layout.aspect;
+        float scale = (1.f / 256.f) / q;
+        u = v->uv[0].s * scale * (1u << (a > 3 ? a - 3 : 0));
+        t = v->uv[0].t * scale * (1u << (a < 3 ? 3 - a : 0));
+    }
+    if (!(u > -65536 && u < 65536)) u = 0;
+    if (!(t > -65536 && t < 65536)) t = 0;
+    unsigned alpha = used & USE_ALPHA ? component(v->a) : 255;
+    DWORD rgb = used & USE_RGB ? (component(v->r) << 16) | (component(v->g) << 8) | component(v->b) : 0xffffff;
+    unsigned fog = s->fog == 1 ? alpha : s->fog == 2 ? table_fog(s->fog_table, v->oow) :
+                   s->fog == 3 ? component(v->ooz * (1.f / 257.f)) : 0;
+    // Glide samples at half-integers. D3D8's first pixel is (0,0).
+    float x = v->x - .5f;
+    float y = (s->origin ? s->height - v->y : v->y) - .5f;
+    return (TL){x, y, !(depth > 0) ? 0 : depth >= 65535 ? 1 : depth * (1.f / 65535.f),
+                q, (alpha << 24) | rgb, (255 - fog) << 24, u, t};
+}
+
+static void emit(const TL *a, const TL *b, const TL *c)
+{
+    if (g.used == MAX_BATCH && !flush()) return;
+    g.list[g.used++] = *a;
+    g.list[g.used++] = *b;
+    g.list[g.used++] = *c;
+}
+
+static TL crossing(TL a, TL b, float t)
+{
+    float q = a.rhw + (b.rhw - a.rhw) * t;
+    float w = q > 0 ? t * b.rhw / q : t;
+    DWORD rgba = 0;
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+        float x = (a.color >> shift) & 255, y = (b.color >> shift) & 255;
+        rgba |= component(x + (y - x) * t) << shift;
+    }
+    float start = a.specular >> 24, end = b.specular >> 24;
+    return (TL){a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
+                q, rgba, component(start + (end - start) * t) << 24,
+                a.u + (b.u - a.u) * w, a.v + (b.v - a.v) * w};
+}
+
+static void clipped(TL a, TL b, TL c)
+{
+    const State *s = &g.state;
+    float edge[4] = {s->left - .5f, s->right - .5f, s->top - .5f, s->bottom - .5f};
+    TL polygon[2][8] = {{a, b, c}};
+    unsigned n = 3;
+    for (unsigned k = 0; k < 4 && n >= 3; ++k) {
+        TL *p = polygon[k & 1], *out = polygon[1 - (k & 1)];
+        TL prev = p[n-1];
+        float last = (k < 2 ? prev.x : prev.y) - edge[k];
+        unsigned m = 0;
+        for (unsigned i = 0; i < n; ++i) {
+            float d = (k < 2 ? p[i].x : p[i].y) - edge[k];
+            if ((last < 0 && d > 0) || (last > 0 && d < 0)) {
+                if (m == 8) return;
+                out[m++] = crossing(prev, p[i], last / (last - d));
+            }
+            if (k & 1 ? d <= 0 : d >= 0) {
+                if (m == 8) return;
+                out[m++] = p[i];
+            }
+            prev = p[i];
+            last = d;
+        }
+        n = m;
+    }
+    for (unsigned i = 2; i < n; ++i) emit(polygon[0], polygon[0] + i-1, polygon[0] + i);
+}
+
+void WINAPI grDrawTriangle(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *v2)
+{
+    State *s = &g.state;
+    if (!g.dev || !v0 || !v1 || !v2 || s->left >= s->right || s->top >= s->bottom || g.locked) return;
+    TL a = project(v0), b = project(v1), c = project(v2);
+    float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (!area || (s->cull == 1 && area < 0) || (s->cull == 2 && area > 0)) return;
+    if (s->left || s->top || s->right != s->width || s->bottom != s->height)
+        clipped(a, b, c);
+    else emit(&a, &b, &c);
+}
+
+void WINAPI guDrawTriangleWithClip(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c)
+{
+    grDrawTriangle(a, b, c);
+}
+
+void WINAPI grDrawPoint(const Vertex2 *v)
+{
+    if (!v || !g.dev || g.locked) return;
+    TL a = project(v);
+    if (!(a.x >= g.state.left - .5f && a.y >= g.state.top - .5f &&
+          a.x < g.state.right - .5f && a.y < g.state.bottom - .5f)) return;
+    a.x = (float)(int)(a.x + .5f) - .5f;
+    a.y = (float)(int)(a.y + .5f) - .5f;
+    TL b = a, c = a, d = a;
+    b.x += 1;
+    c.y += 1;
+    d.x += 1;
+    d.y += 1;
+    emit(&a, &b, &c);
+    emit(&c, &b, &d);
+}
