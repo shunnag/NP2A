@@ -38,6 +38,8 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--blank-hdd` | 出力先に空の5 MBの`blank.hdi`を作り、先頭に接続。フロッピーなしでハードディスクのアクセスランプを検査 |
 | `--base-dir DIR` | 既存の`np2a.ini`と`ROMs/`を使用。設定は保存しませんが、`ROMs/README.txt`、`States/`、`ROMs/font.tmp`が作られることがあります |
 | `--keys SCRIPT` | アプリのキーボード処理を通して指定したフレームで入力 |
+| `--mouse SCRIPT` | 指定したフレームでゲストにマウス入力を送信。アプリでは`--playback-only`が必要 |
+| `--shot-at N` | 指定フレームの画面を保存。`--playback-only`が必要。1から`--frames`までの異なる番号を複数指定可能 |
 | `--shot-every N` | NフレームごとにPC-98画面を`frame-NNNNNN.png`に出力 |
 | `--sample-rate HZ` | 11025、22050、44100、48000、88200、96000 Hz。初期値は44100 |
 | `--switch-rate HZ@FRAME` | 指定時点でレートを変更してリセット。変更は保存しません |
@@ -103,7 +105,9 @@ M4 Maxの120 Hz画面でPC-9801の `mixed` を各4回、順序を入れ替えて
 | テンキー | `KP0`〜`KP9`、`KPPLUS KPMINUS KPASTERISK KPSLASH KPEQUALS KPCOMMA KPPERIOD` |
 | 記号 | `MINUS CARET YEN AT LBRACKET RBRACKET SEMICOLON COLON COMMA PERIOD SLASH UNDERSCORE` |
 
-`np2a-headless`では`--mouse`も使えます。移動は`FRAME:DX/DY`、クリックは`FRAME:L[+HOLD]`または`FRAME:R[+HOLD]`です。
+アプリと`np2a-headless`の`--mouse`は同じ書式です。相対移動は`FRAME:DX/DY`、シームレスマウスの絶対位置は`FRAME:@X/Y`（各軸0〜65535）、ボタンは`FRAME:L[+HOLD]`または`FRAME:R[+HOLD]`で指定します。押下期間の既定は6フレームです。
+
+アプリに`--playback-only --frames 90 --mouse '12:@32768/32768,15:L+2,33:4/-5' --shot-at 45 --shot-at 90`を渡すと、中央でクリックしてから相対移動し、45・90フレーム目を保存します。`--shot-every`と重なるフレームは1枚だけ保存します。`--mouse`と`--shot-at`は`--core-bench`と併用できません。
 
 ## 結果の読み方
 
@@ -116,6 +120,7 @@ M4 Maxの120 Hz画面でPC-9801の `mixed` を各4回、順序を入れ替えて
 | `machineType`、`coreVersion`、`apiVersion`、`neiroKitVersion` | 実行した機種と各バージョン |
 | `processCPUSeconds`、`elapsedSeconds` | 実行中にアプリ全体が使ったCPU時間と経過時間（秒）。CPU時間は描画・音声を含む全スレッドの合計。開始前の準備、一時停止中の作業、GPUの実行時間は除外 |
 | `framesRun`、`speedPercent`、`screen`、`keys` | フレーム数、速度、テキスト画面、送信イベント。上の例では12行目に`NP2A BOOT TEST OK`、14行目に`np2aok` |
+| `mouse`、`screenshots` | マウスの送信済みイベント数と最終フレーム以降の未送信数、保存した画面のパス一覧 |
 | `intervals` | 約1秒ごとの`endFrame`、`frames`、`seconds`、`framesPerSecond`、描画回数と消音前の`audioPeak`・`audioRMS`（1.0がフルスケール） |
 | `renderer` | リフレッシュ、フレームの更新、アップロード、描画、表示できなかった回数 |
 | `audio.rateSwitch` | 変更前後のコアと出力のレート、出力キューとペーサの目標値の一致。音声統計は変更後が対象 |

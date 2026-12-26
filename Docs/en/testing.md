@@ -38,6 +38,8 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--blank-hdd` | Create a blank 5 MB `blank.hdi` in the output directory and attach it first. Omit floppies to test the hard disk lamp. |
 | `--base-dir DIR` | Read existing `np2a.ini` and `ROMs/`. Settings are not saved. NP2A may add `ROMs/README.txt`, `States/` and `ROMs/font.tmp`. |
 | `--keys SCRIPT` | Send input at specific frames through the app’s keyboard controller. |
+| `--mouse SCRIPT` | Send mouse input to the guest at specific frames. Requires `--playback-only` in the app. |
+| `--shot-at N` | Capture a frame. Requires `--playback-only`. Repeat for distinct numbers from 1 through `--frames`. |
 | `--shot-every N` | Write the PC-98 framebuffer to `frame-NNNNNN.png` every N frames. |
 | `--sample-rate HZ` | Select 11025, 22050, 44100, 48000, 88200 or 96000 Hz. Default 44100. |
 | `--switch-rate HZ@FRAME` | Change the rate and reset at the specified frame without saving the change. |
@@ -103,7 +105,9 @@ Overlap holds to make chords, as in `100:SHIFT+12,102:1`. Key names are case-ins
 | Keypad | `KP0`–`KP9`, `KPPLUS KPMINUS KPASTERISK KPSLASH KPEQUALS KPCOMMA KPPERIOD` |
 | Punctuation | `MINUS CARET YEN AT LBRACKET RBRACKET SEMICOLON COLON COMMA PERIOD SLASH UNDERSCORE` |
 
-`np2a-headless` also accepts `--mouse` with `FRAME:DX/DY` for movement and `FRAME:L[+HOLD]` or `FRAME:R[+HOLD]` for clicks.
+The app and `np2a-headless` share the same `--mouse` syntax. Use `FRAME:DX/DY` for relative motion, `FRAME:@X/Y` for a seamless pointer position (0–65535 per axis) and `FRAME:L[+HOLD]` or `FRAME:R[+HOLD]` to hold a button for six frames by default.
+
+In the app, `--playback-only --frames 90 --mouse '12:@32768/32768,15:L+2,33:4/-5' --shot-at 45 --shot-at 90` clicks at the centre, moves by a relative offset and captures frames 45 and 90. A frame that also matches `--shot-every` is saved once. Both `--mouse` and `--shot-at` are incompatible with `--core-bench`.
 
 ## Read the results
 
@@ -116,6 +120,7 @@ Overlap holds to make chords, as in `100:SHIFT+12,102:1`. Key names are case-ins
 | `machineType`, `coreVersion`, `apiVersion`, `neiroKitVersion` | Machine and component versions |
 | `processCPUSeconds`, `elapsedSeconds` | CPU time across all app threads during active playback, including rendering and audio, and elapsed wall time in seconds. CPU time excludes setup, work during pauses and execution on the GPU. |
 | `framesRun`, `speedPercent`, `screen`, `keys` | Frames, speed, text screen and input. The example shows `NP2A BOOT TEST OK` on row 12 and `np2aok` on row 14. |
+| `mouse`, `screenshots` | Counts of mouse events sent and skipped at or after the last frame, and paths of saved frames |
 | `intervals` | Roughly once per second, `endFrame`, `frames`, `seconds`, `framesPerSecond`, display counts and pre-mute `audioPeak` and `audioRMS` (1.0 is full scale) |
 | `renderer` | Refresh, publication, upload, draw and missed presentation counts |
 | `audio.rateSwitch` | Agreement between the core and output rates and between the queue and pacer targets before and after a switch. Audio statistics cover the period after the switch. |

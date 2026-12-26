@@ -118,3 +118,23 @@ PY
 
 run_machine pc9821 --switch
 run_machine pc9801
+
+# Explicit screenshot requests must be reported even without --shot-every.
+# Finish with the right button down. Events at the frame limit are skipped.
+playback=$(NP2A_SELFTEST_REPORT_STDOUT=1 "$binary" --selftest - --core pc9821 \
+    --playback-only --test-floppy --frames 90 --shot-at 45 --shot-at 90 \
+    --mouse '12:@0/65535,15:L+2,33:4/-5,89:R+1,90:1/1')
+/usr/bin/python3 - 3<<<"$playback" <<'PY'
+import json
+import os
+from pathlib import Path
+
+with os.fdopen(3, encoding="utf-8") as lines:
+    r = json.loads(next(line.split("=", 1)[1] for line in lines if line.startswith("NP2A_SELFTEST_REPORT=")))
+shots = [Path(path).name for path in r.get("screenshots", [])]
+if (r.get("result") != "pass" or r.get("framesRun") != 90 or
+        r.get("mouse") != {"sent": 5, "skippedAfterLastFrame": 2} or
+        shots != ["frame-000045.png", "frame-000090.png"]):
+    raise SystemExit(f"Playback failed: {r.get('failures')}, {r.get('mouse')}, {shots}")
+print("Scripted mouse and requested frames OK")
+PY

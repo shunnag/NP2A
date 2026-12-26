@@ -68,7 +68,8 @@ let usage = """
                           FRAME frames have run and stays down HOLD frames,
                           default 6; KEY is a PC-98 key name or 0xNN)
       --mouse SCRIPT      scripted mouse: FRAME:DX/DY (move), FRAME:L[+HOLD] or
-                          FRAME:R[+HOLD] (button), comma-separated
+                          FRAME:R[+HOLD] (button), FRAME:@X/Y (seamless position,
+                          0...65535 per axis), comma-separated
       --wav PATH          record all audio the core produced to a 16-bit WAV file
       --shot-every N      write a PNG every N frames (into --shot-dir)
       --shot-dir DIR      directory for --shot-every (default: shots)
@@ -389,9 +390,7 @@ func run(options: Options, baseURL: URL) -> Int32 {
 
     var keys = KeyScript.Cursor(options.keys)
     let mouseSteps = options.mouse?.steps ?? []
-    var nextMouse = 0
-    var mouseLeft = false
-    var mouseRight = false
+    var mouse = MouseScript.Cursor(options.mouse)
     var shots: [String] = []
 
     var audio = [Int16](repeating: 0, count: 8192 * 2)
@@ -406,18 +405,7 @@ func run(options: Options, baseURL: URL) -> Int32 {
         for step in keys.take(through: ran) {
             if step.isDown { EmulatorCore.keyDown(step.code) } else { EmulatorCore.keyUp(step.code) }
         }
-        for step in options.mouse?.steps(from: &nextMouse, through: ran) ?? [] {
-            switch step.action {
-            case .move(let dx, let dy):
-                EmulatorCore.mouseMove(dx: dx, dy: dy)
-            case .left(let down):
-                mouseLeft = down
-                EmulatorCore.mouseButtons(left: mouseLeft, right: mouseRight)
-            case .right(let down):
-                mouseRight = down
-                EmulatorCore.mouseButtons(left: mouseLeft, right: mouseRight)
-            }
-        }
+        mouse.send(through: ran)
 
         let before = core.emulatedTimeNanoseconds
         core.runFrame()
@@ -470,7 +458,7 @@ func run(options: Options, baseURL: URL) -> Int32 {
     let elapsed = Date().timeIntervalSince(start)
     // Release what the scripts still hold.
     EmulatorCore.releaseAllKeys()
-    if mouseLeft || mouseRight { EmulatorCore.mouseButtons(left: false, right: false) }
+    mouse.finish()
     do {
         try wav?.close()
     } catch {
@@ -515,7 +503,7 @@ func run(options: Options, baseURL: URL) -> Int32 {
             print("keys: \(options.keys.events.count) strokes, \(keys.position) of \(keys.steps.count) key events sent")
         }
         if !mouseSteps.isEmpty {
-            print("mouse: \(nextMouse) of \(mouseSteps.count) events sent")
+            print("mouse: \(mouse.sent) of \(mouseSteps.count) events sent")
         }
         if let path = options.wav, !failed {
             print("wrote \(path)")

@@ -50,6 +50,12 @@ struct ScriptTests {
         }
     }
 
+    @Test func boundsDirectKeyEvents() {
+        let script = KeyScript(events: [.init(frame: UInt64.max - 1, code: PC98Key.space)])
+        #expect(script.lastFrame == UInt64.max)
+        #expect(script.steps.last == .init(frame: .max, code: PC98Key.space, isDown: false))
+    }
+
     @Test func stepsReleaseBeforePressing() throws {
         // A key typed twice in a row: release first at the shared frame.
         let script = try KeyScript("606:A,600:A")
@@ -67,6 +73,24 @@ struct ScriptTests {
         #expect(cursor.isFinished)
     }
 
+    @Test func keepsButtonsHeldAcrossMouseModes() throws {
+        var cursor = try MouseScript.Cursor(MouseScript("0:@20/30,1:L+4,2:R+2,3:1/-2"))
+        var left = false, right = false
+        var moves = 0
+        for frame: UInt64 in 0...5 {
+            cursor.send(through: frame, move: { _, _ in
+                #expect(left && right)
+                moves += 1
+            }, position: { point in
+                if point == nil { left = false; right = false }
+            }, buttons: { left = $0; right = $1 })
+            #expect(left == (1..<5).contains(frame))
+            #expect(right == (2..<4).contains(frame))
+        }
+        #expect(moves == 1)
+        #expect(cursor.sent == 6)
+    }
+
     @Test func parsesMouseScripts() throws {
         let script = try MouseScript("300:10/-5, 320:L, 340:r+10")
         #expect(script.steps == [
@@ -78,7 +102,17 @@ struct ScriptTests {
         ])
         var position = 0
         #expect(script.steps(from: &position, through: 326).count == 3)
-        for bad in ["300:10", "300:X", "300:L+0", "a:L"] {
+        let seamless = try MouseScript("11:L+2,10:@0/65535,13:@1/2,14:4/-5")
+        #expect(seamless.steps == [
+            .init(frame: 10, action: .position(x: 0, y: 65535)),
+            .init(frame: 11, action: .left(true)),
+            .init(frame: 13, action: .left(false)),
+            .init(frame: 13, action: .position(x: 1, y: 2)),
+            .init(frame: 14, action: .move(dx: 4, dy: -5)),
+        ])
+        #expect(throws: ScriptError.self) { try KeyScript("\(UInt64.max):z") }
+        for bad in ["300:10", "300:X", "300:L+0", "a:L", "1:@1/-1", "2:@65536/0",
+                    "3:@/1", "4:@1/2/", "\(UInt64.max):L+1"] {
             #expect(throws: ScriptError.self, "\(bad)") { try MouseScript(bad) }
         }
     }
