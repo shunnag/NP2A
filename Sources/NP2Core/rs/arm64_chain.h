@@ -715,12 +715,15 @@ bool rs_lower_chain_target(RSBlock *block, RSCode *out, RSPath path, RSChainLeve
     SideExit side[RS_MAX_OPS];
     ChainFlow flow = {0};
     chain_flow(block, &flow, path, block->mode & RS_386 ? RS_CHAIN_SCALAR : level);
-    // A short integer prefix can leave all eight GPRs in the same
-    // live frame as its following x87 fragment. Outside a user-mode
-    // link the extra dispatch costs more than interpreting the pair.
-    if (!flow.count || (flow.count < 3 && block->op[flow.count - 1].kind < RS_CALL &&
-        !(path == RS_USER && level != RS_CHAIN_SCALAR && flow.count < block->count &&
-          block->op[flow.count].kind == RS_X87))) return false;
+    // A short integer prefix can keep all eight GPRs in the same
+    // frame as its successor, including a separately translated suffix.
+    // Keep the original threshold for SIMD and the other CPU modes.
+    if (!flow.count) return false;
+    if (flow.count < 3 && block->op[flow.count - 1].kind < RS_CALL) {
+        if (path != RS_USER || level == RS_CHAIN_SCALAR) return false;
+        bool before_x87 = flow.count < block->count && block->op[flow.count].kind == RS_X87;
+        if (!before_x87 && (flow.simd.bank || (block->mode & RS_386))) return false;
+    }
     for (unsigned i = 0; i < 8; i += 2)
         if (flow.reads & (3u << i)) pair(e, false, 4*i, i+1, i+2);
     pair(e, false, SLOT(budget), budget, carry);

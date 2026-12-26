@@ -766,6 +766,92 @@ static void region_products(void)
     seed = saved;
 }
 
+// A short user block can be the whole instruction stream or fall
+// through to an operation that the next plan has to handle separately.
+// Feed the same code different virtual aliases of the executing page.
+static void chain_short(void)
+{
+    const uint32_t saved = seed;
+    TestTLB map[RS_TLB_COUNT] = {0};
+    uint8_t page[4096], expected[4096];
+    RSCode code;
+    for (unsigned k = 0; k < 8; ++k) {
+        bool prefix = k & 4, store = k & 2, pair = k & 1;
+        uint8_t bytes[7];
+        unsigned n = 0;
+        if (store && pair) { bytes[n++] = 0x01; bytes[n++] = 0xd0; } // ADD EAX,EDX
+        bytes[n++] = store ? 0x89 : 0x8b;
+        bytes[n++] = store ? 0x07 : 0x06; // MOV [EDI],EAX or MOV EAX,[ESI]
+        if (!store && pair) { bytes[n++] = 0x11; bytes[n++] = 0xc3; } // ADC EBX,EAX
+        if (prefix) { bytes[n++] = 15; bytes[n++] = 0x9a; bytes[n++] = 0xc1; } // SETP CL
+        RSBlock b = {.tag = 0x3100};
+        rs_decode_block(&b, bytes, n, RS_OP32 | RS_AS32);
+        assert(b.count == 1 + pair + prefix);
+        assert(!rs_lower_chain(&b, &code, RS_USER));
+        assert(!rs_lower_chain_target(&b, &code, RS_SUPER, RS_CHAIN_AFP));
+        b.mode |= RS_386;
+        assert(!rs_lower_chain_target(&b, &code, RS_USER, RS_CHAIN_XMM));
+        b.mode &= ~RS_386;
+        assert(rs_lower_chain_target(&b, &code, RS_USER, RS_CHAIN_XMM));
+        assert(b.plan.count == 1 + pair && b.plan.size == n - 3 * prefix);
+        assert(b.plan.minimum == (pair ? b.op[0].cycles + 1 : 1));
+        RSNative fn = rs_host_publish(code.words, code.bytes);
+        assert(fn);
+        unsigned hit = 0, denied = 0;
+        for (unsigned i = 0; i < 4096; ++i) {
+            unsigned offset = i % 12, pos = offset < 4 ? 4092 + offset :
+                offset < 10 ? 252 + offset - 4 : 256 + n - (offset & 1);
+            bool permitted = !!(i & 16);
+            uint32_t value = next();
+            memset(page, 0xa5, sizeof page);
+            if (pos <= 4092) memcpy(page + pos, &value, sizeof value);
+            memcpy(page + 256, bytes, n);
+            memcpy(expected, page, sizeof page);
+            map[4] = (TestTLB){0x4001, 0, page, permitted ? 0x31fu : store ? 0x103u : 0u};
+            page_tag(map + 4);
+            RSFlags f = {next() & 255u, next()}, initial = f;
+            RSChain x = {.code = page + 256, .ram = test_user_view(map)};
+            for (unsigned j = 0; j < 8; ++j) x.frame.r[j] = next();
+            x.frame.r[store ? RS_DI : RS_SI] = 0x4000 + pos;
+            x.frame.budget = i & 32 ? 100 : b.plan.minimum;
+            x.frame.carry = f.low & RS_CF;
+            x.frame.zero_value = !(f.low & RS_ZF);
+            RSFrame ref = x.frame;
+            if (store && pair)
+                ref.r[RS_AX] = rs_alu(RS_ADD, 4, ref.r[RS_AX], ref.r[RS_DX], &f);
+            bool valid = permitted && pos <= 4092 && !(store && pos + 4 > 256 && pos < 256 + n);
+            if (valid) {
+                if (store) memcpy(expected + pos, ref.r + RS_AX, 4);
+                else {
+                    memcpy(ref.r + RS_AX, expected + pos, 4);
+                    if (pair) ref.r[RS_BX] = rs_alu(RS_ADC, 4, ref.r[RS_BX], ref.r[RS_AX], &f);
+                }
+                hit++;
+            } else denied++;
+            unsigned count = valid ? 1 + pair : store && pair;
+            for (unsigned j = 0; j < count; ++j) ref.budget -= b.op[j].cycles;
+            fn(&x);
+            RSProgress done = rs_unpack(x.frame.iterations);
+            RSFlags got = rs_exit_flags(&b, &x.frame, initial, done.writer);
+            assert(done.count == count && done.size == 2 * count);
+            assert(ref.budget == x.frame.budget && got.low == f.low && got.ov == f.ov);
+            assert(!memcmp(ref.r, x.frame.r, sizeof ref.r) && !memcmp(expected, page, sizeof page));
+        }
+        assert(hit && denied);
+    }
+    // The existing XMM-to-x87 transition remains valid. Other short
+    // vector fragments stay on their original path.
+    static const uint8_t mixed[] = {0x0f,0x28,0xd0, 0xd9,0xe8}; // MOVAPS XMM2,XMM0 / FLD1
+    RSBlock b = {0};
+    rs_decode_block(&b, mixed, 3, RS_OP32 | RS_AS32);
+    assert(!rs_lower_chain_target(&b, &code, RS_USER, RS_CHAIN_XMM));
+    rs_decode_block(&b, mixed, sizeof mixed, RS_OP32 | RS_AS32);
+    assert(rs_lower_chain_target(&b, &code, RS_USER, RS_CHAIN_XMM));
+    assert(b.plan.count == 1 && b.plan.bank == 16);
+    seed = saved;
+    puts("Short user links: 32768 complete blocks and partial exits, flags, aliases and faults OK");
+}
+
 // Directly exercise the linked emitter, including faults before and
 // after an aliased operand. Compare exact NP2 carry and OV encodings,
 // preserved flags, both implicit registers and the retirement prefix.
@@ -808,8 +894,11 @@ static void chain_products(void)
         rs_decode_block(&block, bytes, size, RS_OP32 | RS_AS32);
         assert(!rs_lower_chain_target(&block, &native, RS_USER, RS_CHAIN_SCALAR));
         bool ok = rs_lower_chain_target(&block, &native, RS_USER, RS_CHAIN_XMM);
-        if (n == 23) { assert(!ok); continue; }
-        assert(ok && block.plan.count == block.count);
+        // In the last case the final ADD through memory can fault.
+        // Only the first ADD may retire. IMUL must stay outside the
+        // short prefix so an exit can recover that ADD's flags.
+        unsigned limit = n == 23 ? 1 : block.count;
+        assert(ok && block.plan.count == limit);
         RSNative run = rs_host_publish(native.words, native.bytes);
         assert(run);
         for (unsigned j = 0; j < 4096; ++j) {
@@ -830,7 +919,7 @@ static void chain_products(void)
             RSFrame ref = x.frame;
             g = ref.r;
             unsigned count = 0, span = 0;
-            for (; count < block.count; ++count) {
+            for (; count < limit; ++count) {
                 const RSOp *o = block.op + count;
                 if (o->kind == RS_WIDE) {
                     if (miss) break;
@@ -2368,6 +2457,7 @@ int main(int argc, char **argv)
     alu_destinations();
     bios_hooks();
     permissions();
+    chain_short();
     chain_products();
     region_products();
     chain_vectors();
