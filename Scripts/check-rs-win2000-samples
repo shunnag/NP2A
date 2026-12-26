@@ -5,11 +5,13 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 import argparse
 from collections import defaultdict
 import csv
+import json
 from math import isclose, isfinite
 from pathlib import Path
 import re
 import runpy
 from statistics import geometric_mean, mean, median
+from tempfile import TemporaryDirectory
 
 DOCS = Path(__file__).resolve().parents[1] / "Docs/RS"
 SYSTEMS = {"RTM": ("初期版", 0, 18700), "SP4": ("SP4", 4, 23500), "KB": ("SP4＋KB891861 v2", 4, 24000)}
@@ -411,19 +413,22 @@ def check_links(verbose=False):
                       f"{pairs}/{runs}", f"{scenes}/{len(LINK_SCENES)}")
 
 
+GPU_TIMING = ("loading_first first last intervals elapsed_s switch_ms loading_ms average_fps "
+              "p50_ms p95_ms worst_ms late_60 over_budget_ms normal_pacing_floor_late_60 "
+              "thread_ms_per_frame gpu_ms_per_frame refused replays").split()
+GPU_DELIVERY = "rendered submitted completed failed pending not_submitted".split()
+GPU_COLUMNS = ["name", "guest_value", "guest_unit", *GPU_TIMING, *GPU_DELIVERY]
+
+
 def gpu_totals(path):
     """Verify the published 17-test table without assuming every render reached Metal."""
     names = runpy.run_path(str(Path(__file__).with_name("report-rs-gpu")))["TESTS_2001"]
     units = {"Fill Rate Single": "MTexels/s", "Fill Rate Multi": "MTexels/s",
              "High Polygon 1": "MTriangles/s", "High Polygon 8": "MTriangles/s",
              "Point Sprites": "MSprites/s"}
-    fields = ("name guest_value guest_unit loading_first first last intervals elapsed_s switch_ms "
-              "loading_ms average_fps p50_ms p95_ms worst_ms late_60 over_budget_ms "
-              "normal_pacing_floor_late_60 thread_ms_per_frame gpu_ms_per_frame refused replays "
-              "rendered submitted completed failed pending not_submitted").split()
     counts = ("loading_first first last intervals late_60 normal_pacing_floor_late_60 refused "
               "replays rendered submitted completed failed pending not_submitted").split()
-    rows = records(path, fields, optional=("switch_ms",))
+    rows = records(path, GPU_COLUMNS, optional=("switch_ms",))
     totals = defaultdict(int)
     previous = 0
     for name in names:
@@ -455,22 +460,91 @@ def gpu_totals(path):
         budget = 1000 / 60
         worst = max(0, v["worst_ms"] - budget)
         excess = v["over_budget_ms"]
-        for percent in (50, 95):
+        elapsed = 1000 * v["elapsed_s"]
+        # Nearest-rank percentiles bound the sum even without raw frame
+        # times. At rank k, at least n-k+1 intervals reach that duration
+        # and at least k are no longer. Allow 1 ns for rounding.
+        for percent in (50, 95, 100):
             rank = (percent * n + 99) // 100
-            if (v[f"p{percent}_ms"] > budget) != (rank > n - late):
+            duration = v["worst_ms"] if percent == 100 else v[f"p{percent}_ms"]
+            if (duration > budget) != (rank > n - late):
                 raise ValueError(f"{where}: percentile disagrees with late count")
-        if (bool(worst) != bool(late) or bool(excess) != bool(late)
-                or excess + 1e-6 < max(worst, 1000 * v["elapsed_s"] - n * budget)
+            if not (n - rank + 1) * duration - 1e-6 <= elapsed <= (
+                    rank * duration + (n - rank) * v["worst_ms"] + 1e-6):
+                raise ValueError(f"{where}: percentile disagrees with elapsed time")
+        # Deduct the complete duration of late intervals. The remaining
+        # time must fit the on-time intervals, including an empty set.
+        on_time = elapsed - late * budget - excess
+        if (bool(excess) != bool(late) or not -1e-6 <= on_time <= (n - late) * budget + 1e-6
+                or excess + 1e-6 < worst
                 or excess > late * worst + 1e-6):
             raise ValueError(f"{where}: inconsistent late intervals")
         for key in ("intervals", "late_60", "over_budget_ms", "rendered", "submitted", "completed",
-                    "not_submitted", "failed", "pending", "refused", "replays"):
+                    "not_submitted", "failed", "pending", "refused", "replays", "elapsed_s",
+                    "loading_ms", "switch_ms", "normal_pacing_floor_late_60"):
             totals[key] += v[key]
+        if name in names[:7]:
+            totals["game_over_ms"] += excess
+        if v["worst_ms"] > totals["worst_ms"]:
+            totals["worst_ms"] = v["worst_ms"]
+            totals["worst_test"] = name
         totals["average_60"] += v["average_fps"] >= 60
         totals["all_60"] += not late
     if next(rows, None) is not None:
         raise ValueError(f"{path.name}: extra tests")
+    totals["capture_s"] = totals["elapsed_s"] + (totals["loading_ms"] + totals["switch_ms"]) / 1000
     return dict(totals)
+
+
+def write_gpu_table(host_path, guest_path, destination):
+    """Join the detached Metal report with a transcription of the guest results."""
+    host = json.loads(host_path.read_text(encoding="utf-8"))
+    guest = json.loads(guest_path.read_text(encoding="utf-8"))
+    if not (isinstance(host, dict) and host.get("full_suite") is True and
+            host.get("mode_change_after_last") is True and
+            host.get("selected_2001") == list(range(1, 18)) and
+            isinstance(host.get("tests"), list) and len(host["tests"]) == 17):
+        raise ValueError("Expected a full --suite-2001 --delivery report and final mode change")
+    if not (isinstance(guest, dict) and type(guest.get("score")) is int and guest["score"] > 0 and
+            isinstance(guest.get("results"), list) and len(guest["results"]) == 17):
+        raise ValueError("Expected a positive guest score and all 17 result pairs")
+
+    # Check the complete table before creating a new file. Only export
+    # named numeric counters, test names and units, never the input logs.
+    with TemporaryDirectory() as work:
+        path = Path(work) / "suite.tsv"
+        with path.open("x", encoding="utf-8", newline="") as output:
+            writer = csv.writer(output, delimiter="\t", lineterminator="\n")
+            writer.writerow(GPU_COLUMNS)
+            for i, (test, pair) in enumerate(zip(host["tests"], guest["results"]), 1):
+                if not (isinstance(test, dict) and isinstance(pair, list) and len(pair) == 2 and
+                        all(isinstance(x, str) for x in pair) and pair[0] == test.get("name")):
+                    raise ValueError(f"Test {i}: expected matching host and guest names")
+                value = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)(?: ([A-Za-z]+/s|fps))?", pair[1])
+                if not value:
+                    raise ValueError(f"Test {i}: invalid guest result")
+                delivery = test.get("delivery")
+                if not (isinstance(delivery, dict) and delivery.get("surface") == "detached" and
+                        delivery.get("shown") == 0):
+                    raise ValueError(f"Test {i}: expected detached Metal delivery counters")
+                counters = []
+                for source, keys in ((test, GPU_TIMING), (delivery, GPU_DELIVERY)):
+                    for key in keys:
+                        if key not in source or (type(source[key]) not in (int, float) and
+                                not (i == 1 and key == "switch_ms" and source[key] is None)):
+                            raise ValueError(f"Test {i}: missing or invalid {key}")
+                        counters.append(source[key])
+                writer.writerow([pair[0], value[1], value[2] or "fps", *counters])
+        totals = gpu_totals(path)
+        for key in ("intervals", "late_60", "replays", "refused", "worst_test", "worst_ms"):
+            if totals[key] != host.get(key):
+                raise ValueError(f"Host {key} disagrees with the 17 tests")
+        for key in ("capture_s", "over_budget_ms"):
+            if type(host.get(key)) not in (int, float) or not isclose(totals[key], host[key]):
+                raise ValueError(f"Host {key} disagrees with the 17 tests")
+        with destination.open("xb") as output:
+            output.write(path.read_bytes())
+    return guest["score"]
 
 
 def check_gpu():
@@ -479,6 +553,11 @@ def check_gpu():
         print(f"{name}: 17 tests, {t['late_60']}/{t['intervals']} late, "
               f"{t['over_budget_ms']/1000:.3f} s over budget, {t['average_60']} averaging 60 fps, "
               f"{t['all_60']} within every deadline")
+        print(f"Capture {t['capture_s']:.3f} s, tests {t['elapsed_s']:.3f} s, "
+              f"loading {t['loading_ms']/1000:.3f} s, switching {t['switch_ms']/1000:.3f} s")
+        print(f"Game tests {t['game_over_ms']/1000:.3f} s over budget, "
+              f"worst {t['worst_test']} {t['worst_ms']:.3f} ms, "
+              f"{t['normal_pacing_floor_late_60']} intervals over budget at normal guest speed")
         print(f"Rendered {t['rendered']}, submitted {t['submitted']}, completed {t['completed']}, "
               f"not submitted {t['not_submitted']}, failed {t['failed']}, pending {t['pending']}, "
               f"refused {t['refused']}, replays {t['replays']}")
@@ -881,8 +960,14 @@ if __name__ == "__main__":
                         help="only check the linked CPU workloads and print changes relative to each baseline")
     output.add_argument("--gpu", action="store_true",
                         help="only check the 17-test RS-GPU tables and total late intervals and Metal delivery")
+    output.add_argument("--gpu-table", type=Path, nargs=3, metavar=("HOST_JSON", "GUEST_JSON", "NEW_TSV"),
+                        help="combine a complete detached --suite-2001 --delivery report and guest results")
     args = parser.parse_args()
     try:
+        if args.gpu_table:
+            score = write_gpu_table(*args.gpu_table)
+            print(f"Wrote {args.gpu_table[2]} (guest score {score})")
+            raise SystemExit(0)
         if not args.gpu:
             check_links(args.links)
         if not args.links:
