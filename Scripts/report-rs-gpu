@@ -92,6 +92,54 @@ def load_trace(lines):
         yield fields
 
 
+def normal_pacing_floor(x, y):
+    # Lower bound in ns for normal uninterrupted playback with the
+    # default FramePacer. Discard both endpoint calls and allow its full
+    # 5% correction, one ns of truncation per inner call and 100 ms catch-up.
+    interior = y["between_guest_ns"] - x["between_guest_ns"]
+    count = max(0, y["core_frames"] - x["core_frames"] - 1)
+    return max(0, interior * 95 // 100 - count - 100_000_000)
+
+
+def add_late_breakdown(result, data):
+    """Group actual misses by overlapping clock thresholds, never by presumed cause."""
+    if "thread_ns" not in data[0] or "guest_ns" not in data[0]:
+        raise ValueError("late breakdown requires thread and guest clocks")
+
+    labels = {(False, False): "neither", (True, False): "thread_only",
+              (False, True): "pacing_only", (True, True): "both"}
+
+    def format_groups(counts, excess):
+        return {k: {"intervals": counts[k], "over_budget_ms": excess[k] / 60_000_000}
+                for k in counts}
+
+    totals = dict.fromkeys(labels.values(), 0)
+    total_excess = totals.copy()
+    for section in result.get("tests", [result]):
+        counts = dict.fromkeys(labels.values(), 0)
+        excess = counts.copy()
+        # Only adjacent frames inside the same animation count.
+        first = section["first"] - data[0]["frame"]
+        last = section["last"] - data[0]["frame"]
+        for i in range(first, last):
+            x, y = data[i], data[i+1]
+            over = (y["ns"] - x["ns"]) * 60 - 1_000_000_000
+            if over <= 0:
+                continue
+            thread = (y["thread_ns"] - x["thread_ns"]) * 60 > 1_000_000_000
+            pacing = normal_pacing_floor(x, y) * 60 > 1_000_000_000
+            key = labels[thread, pacing]
+            counts[key] += 1
+            excess[key] += over
+        section["late_breakdown"] = format_groups(counts, excess)
+        if "tests" in result:
+            for key in counts:
+                totals[key] += counts[key]
+                total_excess[key] += excess[key]
+    if "tests" in result:
+        result["late_breakdown"] = format_groups(totals, total_excess)
+
+
 def summary(samples):
     if len(samples) < 2:
         raise ValueError("need at least two presented frames")
@@ -164,15 +212,7 @@ def summary(samples):
             dt * 60 > 1_000_000_000 and x["core_frames"] != y["core_frames"]
             for dt, x, y in zip(delays, samples, samples[1:]))
     if "guest_ns" in a:
-        # Counterfactual lower bound only, for normal uninterrupted
-        # playback with the default FramePacer. Discard both endpoint
-        # calls. Allow its full 5% correction, one ns of truncation per
-        # inner call and 100 ms catch-up. Never adjust the observed fps.
-        floors = []
-        for x, y in zip(samples, samples[1:]):
-            interior = y["between_guest_ns"] - x["between_guest_ns"]
-            count = max(0, y["core_frames"] - x["core_frames"] - 1)
-            floors.append(max(0, interior * 95 // 100 - count - 100_000_000))
+        floors = [normal_pacing_floor(x, y) for x, y in zip(samples, samples[1:])]
         result["guest_ms_per_frame"] = (b["guest_ns"] - a["guest_ns"]) / (n * 1e6)
         result["normal_pacing_floor_ms"] = max(floors) / 1e6
         result["normal_pacing_floor_at"] = samples[1 + floors.index(max(floors))]["frame"]
@@ -395,6 +435,8 @@ def main():
                          help="full 17-test SE timing, verify the actual results screen separately")
     parser.add_argument("--require-60", action="store_true",
                         help="fail for any late interval, refused command, Metal replay or unconfirmed suite ending")
+    parser.add_argument("--late-breakdown", action="store_true",
+                        help="group missed 60 fps deadlines by thread time and normal pacing floor")
     parser.add_argument("--delivery", action="store_true",
                         help="compare timed flips to Mac submissions, completions and window presentation")
     parser.add_argument("--require-display-60", action="store_true",
@@ -403,7 +445,7 @@ def main():
     if args.require_display_60:
         args.delivery = args.require_60 = True
     scenes = args.suite_2001 or args.selected_2001 is not None
-    if args.quality_2001 and (args.require_60 or args.delivery):
+    if args.quality_2001 and (args.require_60 or args.delivery or args.late_breakdown):
         parser.error("run the four still images separately from timing measurements")
     if (scenes or args.quality_2001) and (args.first is not None or args.last is not None):
         parser.error("suite measurement cannot be restricted to a frame range")
@@ -425,6 +467,8 @@ def main():
                 (args.last is not None and args.last != result["last"])):
             raise ValueError("requested range was not recorded in full")
         sections = result.get("tests", [result])
+        if args.late_breakdown:
+            add_late_breakdown(result, data)
         if args.delivery:
             for section in sections:
                 section["delivery"] = delivery(section["first"], section["last"], journal)

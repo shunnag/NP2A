@@ -1,6 +1,7 @@
 """Host timestamps only, including every stall between two presented frames."""
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 import gzip
+import json
 from pathlib import Path
 import runpy
 import subprocess
@@ -79,6 +80,42 @@ assert s["normal_pacing_floor_ms"] == 36.799991 and s["normal_pacing_floor_at"] 
 assert s["normal_pacing_floor_late_60"] == 1
 assert s["worst_delta"]["between_guest_ns"] == 0
 assert "normal_pacing_floor_ms" not in parse(calls)
+
+
+# All four combinations of CPU time and pacing floor. A fifth interval
+# is on time on the host despite the synthetic guest clock jump.
+def clocks(i, ns, thread, guest):
+    return (record(i, ns) + f" core_frames={i*2} outside_ns=0 thread_ns={thread}"
+            f" guest_ns={guest} between_guest_ns={guest}")
+
+
+split = [clocks(21, 0, 0, 0), clocks(22, 16_666_667, 16_666_666, 0),
+         clocks(23, 36_666_667, 33_333_333, 0), clocks(24, 76_666_667, 33_333_333, 144_000_000),
+         clocks(25, 126_666_667, 53_333_333, 288_000_000),
+         clocks(26, 143_333_333, 53_333_333, 432_000_000)]
+split_data = list(report["load_trace"](split))
+diagnose = report["add_late_breakdown"]
+sample = report["summary"](split_data)
+assert "late_breakdown" not in sample and sample["normal_pacing_floor_late_60"] == 3
+diagnose(sample, split_data)
+bands = sample["late_breakdown"]
+assert sum(v["intervals"] for v in bands.values()) == sample["late_60"] == 4
+assert abs(sum(v["over_budget_ms"] for v in bands.values()) - sample["over_budget_ms"]) < 1e-9
+for key, duration in [("neither", 16_666_667), ("thread_only", 20_000_000),
+                      ("pacing_only", 40_000_000), ("both", 50_000_000)]:
+    assert bands[key]["intervals"] == 1
+    assert abs(bands[key]["over_budget_ms"] - (duration - 1e9/60) / 1e6) < 1e-9
+assert not report["meets_deadline"](sample)
+
+# Crossing the pacing threshold by one ns moves the same host delay to
+# another group. It does not change the duration, count or deadline test.
+for dt, key in [(122_807_018, "neither"), (122_807_019, "pacing_only")]:
+    rows = list(report["load_trace"]([clocks(1, 0, 0, 0), clocks(2, 20_000_000, 0, dt)]))
+    sample = report["summary"](rows)
+    diagnose(sample, rows)
+    assert sample["late_breakdown"][key] == {"intervals": 1, "over_budget_ms": 10/3}
+    assert not report["meets_deadline"](sample)
+
 xfer = [events[1] + " flush_ns=100000", events[2] + " flush_ns=850000"]
 s = parse(xfer)
 assert s["copy_ms_per_frame"] == 1 and s["flush_ms_per_frame"] == .75
@@ -145,6 +182,15 @@ suite = report["suite_2001"]
 result = suite(data, modes)
 assert result["mode_change_after_last"] and result["intervals"] == 34
 assert result["full_suite"] and result["selected_2001"] == list(range(1, 18))
+# The long loading screens must be absent from the per-test and combined counts.
+tracked = [dict(row, thread_ns=0, core_frames=i, guest_ns=0, between_guest_ns=0, outside_ns=0)
+           for i, row in enumerate(data)]
+diagnostic = suite(tracked, modes)
+diagnose(diagnostic, tracked)
+assert sum(t["late_breakdown"]["neither"]["intervals"] for t in diagnostic["tests"]) == 1
+assert diagnostic["late_breakdown"]["neither"]["intervals"] == diagnostic["late_60"] == 1
+assert diagnostic["late_breakdown"]["neither"]["over_budget_ms"] == diagnostic["over_budget_ms"]
+assert diagnostic["late_breakdown"] == diagnostic["tests"][9]["late_breakdown"]
 select = report["selected_2001"]
 piece = suite(data[:15], {15: 0}, select("12,14,15"))
 assert not piece["full_suite"] and piece["selected_2001"] == [12, 14, 15]
@@ -284,6 +330,24 @@ with TemporaryDirectory() as tmp:
     plain = Path(tmp) / "events.log"
     packed = Path(tmp) / "events.log.gz"
     cli = [sys.executable, str(script), "--require-display-60"]
+    timing = [sys.executable, str(script), "--late-breakdown", "--require-60"]
+    plain.write_text("\n".join(split) + "\n", encoding="utf-8")
+    part = subprocess.run([*timing, "--first", "23", "--last", "25", plain], capture_output=True)
+    assert part.returncode == 1
+    group = json.loads(part.stdout)["late_breakdown"]
+    assert group["pacing_only"] == bands["pacing_only"] and group["both"] == bands["both"]
+    assert group["thread_only"]["intervals"] == group["neither"]["intervals"] == 0
+    packed.write_bytes(gzip.compress(plain.read_bytes(), mtime=0))
+    early = subprocess.run([*timing, "--first", "25", packed], capture_output=True)
+    assert early.returncode == 0
+    assert all(v == {"intervals": 0, "over_budget_ms": 0}
+               for v in json.loads(early.stdout)["late_breakdown"].values())
+    bad = subprocess.run([*timing[:-1], "--quality-2001", packed], capture_output=True)
+    assert bad.returncode == 2 and not bad.stdout and b"still images" in bad.stderr
+    for old in (threaded, paced):
+        plain.write_text("\n".join(old) + "\n", encoding="utf-8")
+        bad = subprocess.run([*timing, plain], capture_output=True)
+        assert bad.returncode == 2 and not bad.stdout and b"thread and guest clocks" in bad.stderr
     for lines, expected in ((panel, 0), (panel[:-1], 1)):
         plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
         packed.write_bytes(gzip.compress(plain.read_bytes(), mtime=0))
