@@ -76,6 +76,8 @@ Choose **Machine → Save State** and pick a slot. Restore it with **Machine →
 
 Enable **Settings → General → Resume the machine where it stopped** to continue from the previous session. This is off by default. NP2A discards the resume record once used. If it cannot restore the record, it displays a notice and starts normally. Settings waiting for a reset remain pending.
 
+**Updating from build 16 or earlier** — If you use PCI on PC-9821, turn off automatic resume and shut down the guest OS before updating. Boot from disk afterwards. An older state may retain the old PCI configuration.
+
 ## Display and status bar
 
 Use the toolbar to swap disks and adjust the volume. Resizing the window preserves the picture’s aspect ratio.
