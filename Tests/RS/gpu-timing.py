@@ -1,9 +1,14 @@
 """Host timestamps only, including every stall between two presented frames."""
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+import gzip
 from pathlib import Path
 import runpy
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
 
-report = runpy.run_path(str(Path(__file__).resolve().parents[2] / "Scripts/report-rs-gpu"))
+script = Path(__file__).resolve().parents[2] / "Scripts/report-rs-gpu"
+report = runpy.run_path(str(script))
 
 
 def record(i, time):
@@ -274,4 +279,19 @@ for bad in ([a, q2], [a, q1, q1], [a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1]
         raise AssertionError(bad)
 
 
-print("RS-GPU timing: presentation intervals, Metal delivery, 17 tests, 4 stills, gap and counter checks passed")
+# Even a complete sequence of events needs a valid archive trailer.
+with TemporaryDirectory() as tmp:
+    plain = Path(tmp) / "events.log"
+    packed = Path(tmp) / "events.log.gz"
+    cli = [sys.executable, str(script), "--require-display-60"]
+    for lines, expected in ((panel, 0), (panel[:-1], 1)):
+        plain.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        packed.write_bytes(gzip.compress(plain.read_bytes(), mtime=0))
+        a = subprocess.run([*cli, plain], capture_output=True)
+        b = subprocess.run([*cli, packed], capture_output=True)
+        assert a.returncode == b.returncode == expected and a.stdout == b.stdout and a.stdout
+    packed.write_bytes(packed.read_bytes()[:-4])
+    bad = subprocess.run([*cli, packed], capture_output=True)
+    assert bad.returncode == 2 and not bad.stdout and b"Traceback" not in bad.stderr
+
+print("RS-GPU timing: presentation intervals, Metal delivery, 17 tests, 4 stills, archives and counter checks passed")

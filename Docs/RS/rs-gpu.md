@@ -49,6 +49,8 @@ NP2A_RS_GPU_TIMING=1 NP2A_RS_ISSUE=1 NP2A_RS_SLICE=4 \
 Scripts/report-rs-gpu --suite-2001 --require-60 "$log"
 ```
 
+`Scripts/report-rs-gpu` はテキストのログとgzip圧縮した `.gz` の両方を読み込めます。保存したログからMetalへの転送を再集計するときは `Scripts/report-rs-gpu --suite-2001 --delivery timing.log.gz` を使います。圧縮データが途中で切れている場合は結果を出力しません。
+
 - [計測点](../../Sources/NP2Core/rs/voodoo2/timing8.h)は、新しく描画したバッファをWindowsが表示に使ったときです。同一バッファの再表示、Metalの中間描画、モニターの走査、仮想CPUの時計はフレーム数に含めません。Macの物理パネルで実際に発光した時刻は測っていません。
 - [集計](../../Scripts/report-rs-gpu)は17個のロード画面と本編の境界を確認し、各本編の最初の表示から最後の表示までの全区間を調べます。ロード中は別扱いです。開始直後の停止も含め、1区間でも `経過ナノ秒 × 60 > 1,000,000,000` なら常時60 fpsには届きません。
 - `capture_s` は最初のロード画面から最終項目の最後の画面までの実時間です。前の本編からロード画面への移行が `switch_ms`、ロード画面から本編の1枚目までが `loading_ms`、本編が `elapsed_s` です。ロード中の最長間隔とその終点が `loading_worst_ms` と `loading_worst_at` です。最後のロード画面から本編の1枚目までの `opening_ms` は `loading_ms` に含みます。

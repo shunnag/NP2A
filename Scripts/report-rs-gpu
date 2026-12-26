@@ -2,10 +2,12 @@
 """Inspect the host timestamps of newly presented full-screen RS-GPU frames."""
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 import argparse
+import gzip
 import json
 import re
 from pathlib import Path
 import sys
+import zlib
 
 
 REQUIRED = frozenset("frame ns width height bpp flip ends draws metal direct refused replays "
@@ -380,7 +382,7 @@ def meets_deadline(result):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("log", type=Path, help="stderr with NP2A_RS_GPU_TIMING=1")
+    parser.add_argument("log", type=Path, help="stderr with NP2A_RS_GPU_TIMING=1, plain text or .gz")
     parser.add_argument("--first", type=int, help="first frame number, inclusive")
     parser.add_argument("--last", type=int, help="last frame number, inclusive")
     capture = parser.add_mutually_exclusive_group()
@@ -407,7 +409,8 @@ def main():
         parser.error("suite measurement cannot be restricted to a frame range")
     try:
         modes = {}
-        with args.log.open(encoding="utf-8", errors="replace") as f:
+        opener = gzip.open if args.log.suffix.lower() == ".gz" else open
+        with opener(args.log, "rt", encoding="utf-8", errors="replace") as f:
             journal = {}
             stream = observe_delivery(f, journal) if args.delivery else f
             data = [event for event in load_trace(observe_modes(stream, modes))
@@ -425,7 +428,7 @@ def main():
         if args.delivery:
             for section in sections:
                 section["delivery"] = delivery(section["first"], section["last"], journal)
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, EOFError, zlib.error, ValueError, KeyError) as exc:
         parser.error(str(exc))
     print(json.dumps(result, indent=2))
     if args.require_display_60 and not all(t["delivery"]["all_shown_at_60"] for t in sections):
