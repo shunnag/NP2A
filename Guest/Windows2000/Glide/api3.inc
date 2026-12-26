@@ -1,0 +1,164 @@
+/* Windows Glide 3 context, query and vertex-layout interface. One
+ * application-local device, with new handles on each successful open.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+typedef struct { int mode, refresh, colors, auxiliary; } Mode3;
+
+unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
+{
+    const Transform3 *v = &g.state.transform;
+    int data[4] = {0};
+    unsigned n = 1;
+    if (!out) return 0;
+    switch (id) {
+    case 0x01: data[0] = g.dev && !g.pp.EnableAutoDepthStencil ? 0 : 16; break;
+    case 0x02: n = 4; data[0] = data[2] = 5; data[1] = 6; break;
+    case 0x04: data[0] = 64; break;
+    case 0x06: data[0] = sizeof(SavedState); break;
+    case 0x07: data[0] = sizeof(Layout3); break;
+    case 0x08: data[0] = !!g.used; break;
+    case 0x09: case 0x0e: case 0x10: case 0x14: case 0x23: break;
+    case 0x0a: data[0] = 256; break;
+    case 0x0b: data[0] = 3; break;
+    case 0x0c: data[0] = 4 << 20; break;
+    case 0x0d: data[0] = MEM_BYTES; break;
+    case 0x0f: {
+        Board2 board;
+        data[0] = grSstQueryBoards(&board) ? board.count : 0;
+        break;
+    }
+    case 0x11: case 0x13: case 0x16: data[0] = 1; break;
+    case 0x15: data[0] = 2; break;
+    case 0x17: data[0] = g.lines; break;
+    case 0x1e: data[0] = g.points; break;
+    case 0x1f: data[0] = g.incoming; break;
+    case 0x20: data[0] = g.submitted; break;
+    case 0x24: data[0] = 8; break;
+    case 0x26:
+        n = 4;
+        data[0] = v->x;
+        data[1] = v->y;
+        data[2] = v->width;
+        data[3] = v->height;
+        break;
+    case 0x27: n = 2; data[1] = 65535; break;
+    case 0x28: n = 2; data[0] = 65535; break;
+    default: return 0;
+    }
+    if (bytes != n * sizeof(int)) return 0;
+    memcpy(out, data, bytes);
+    return bytes;
+}
+
+const char *WINAPI grGetString(unsigned id)
+{
+    switch (id) {
+    case 0xa0: return "";
+    case 0xa1: return "RS-GPU";
+    case 0xa2: return "NP2A-RS Glide (Direct3D 8)";
+    case 0xa3: return "NP2A-RS";
+    case 0xa4: return "3.10 (NP2A-RS compatibility)";
+    default: return NULL;
+    }
+}
+
+FARPROC WINAPI grGetProcAddress(const char *name)
+{
+    if (!name || *name != 'g') return NULL;
+    // The public lookup takes bare names. The Windows imports use
+    // stdcall decoration. Generate this table from the same .def file.
+    static const struct { const char *name, *symbol; } table[] = {
+#include "glide3-symbols.inc"
+    };
+    for (unsigned i = 0; i < sizeof table / sizeof *table; ++i)
+        if (!lstrcmpA(table[i].name, name)) {
+            HMODULE module = GetModuleHandleA("glide3x.dll");
+            return module ? GetProcAddress(module, table[i].symbol) : NULL;
+        }
+    return NULL;
+}
+
+int WINAPI grQueryResolutions(const Mode3 *filter, Mode3 *out)
+{
+    static const int modes[] = {7, 8, 12};
+    if (!filter) return 0;
+    Mode3 f = *filter;
+    unsigned count = 0;
+    if ((f.refresh != -1 && f.refresh != 0) || (f.colors != -1 && f.colors != 2)) return 0;
+    for (unsigned i = 0; i < sizeof modes / sizeof *modes; ++i) {
+        if (f.mode != -1 && f.mode != modes[i]) continue;
+        for (int aux = 0; aux <= 1; ++aux) {
+            if (f.auxiliary != -1 && f.auxiliary != aux) continue;
+            if (out) out[count] = (Mode3){modes[i], 0, 2, aux};
+            ++count;
+        }
+    }
+    return (int)(count * sizeof(Mode3));
+}
+
+BOOL WINAPI grReset(unsigned what)
+{
+    switch (what) {
+    case 0x17: g.lines = 0; break;
+    case 0x1e: g.points = 0; break;
+    case 0x21: g.incoming = g.submitted = 0; break;
+    case 0x29:
+        g.state.transform.layout = (Layout3){0};
+        g.chain.count = 0;
+        break;
+    default: return FALSE;
+    }
+    return TRUE;
+}
+
+void WINAPI grFlush(void) { flush(); }
+void WINAPI grFinish(void)
+{
+    Mapping2 view = {.size = sizeof view};
+    if (grLfbLock(READ_BUFFER, BACK, 0, 0, FALSE, &view)) grLfbUnlock(READ_BUFFER, BACK);
+}
+
+void WINAPI grVertexLayout(unsigned param, int offset, unsigned mode)
+{
+    if (set_layout3(&g.state.transform.layout, param, offset, mode)) g.chain.count = 0;
+}
+
+void WINAPI grGlideGetVertexLayout(void *out)
+{
+    if (out) memcpy(out, &g.state.transform.layout, sizeof(Layout3));
+}
+
+void WINAPI grGlideSetVertexLayout(const void *ptr)
+{
+    if (!ptr) return;
+    Layout3 data;
+    memcpy(&data, ptr, sizeof data);
+    if (layout_fits3(&data, 65536)) {
+        g.state.transform.layout = data;
+        g.chain.count = 0;
+    }
+}
+
+void WINAPI grViewport(int x, int y, int width, int height)
+{
+    if (width <= 0 || height <= 0) return;
+    Transform3 *v = &g.state.transform;
+    v->x = x;
+    v->y = y;
+    v->width = width;
+    v->height = height;
+}
+
+void WINAPI grDepthRange(float near_z, float far_z)
+{
+    g.state.transform.near_z = near_z;
+    g.state.transform.far_z = far_z;
+}
+
+void WINAPI grCoordinateSpace(unsigned clip)
+{
+    if (clip > 1) return;
+    g.state.transform.clip = clip;
+    g.chain.count = 0;
+}
+
+#include "array3.inc"

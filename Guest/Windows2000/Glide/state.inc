@@ -24,7 +24,12 @@ void WINAPI grHints(unsigned type, unsigned mask)
 
 void WINAPI grFogMode(unsigned mode)
 {
+#ifdef RS_GLIDE3
+    mode &= 255;
+    if (mode <= 4) set_state(&g.state.fog, mode == 1 ? 4 : mode == 4 ? 1 : mode);
+#else
     set_state(&g.state.fog, mode & 3);
+#endif
 }
 
 void WINAPI grFogColorValue(DWORD color)
@@ -179,3 +184,31 @@ void WINAPI grGammaCorrectionValue(float gamma)
     // Never alter the desktop or the Mac display gamma table.
     (void)gamma;
 }
+
+void WINAPI grDitherMode(unsigned mode)
+{
+    if (mode <= 2) set_state(&g.state.dither, mode);
+}
+
+void WINAPI grDepthBiasLevel(short bias)
+{
+    // Bias is included in the projected vertices.
+    g.state.bias = bias;
+}
+
+void WINAPI grDisableAllEffects(void)
+{
+    grAlphaBlendFunction(4, 0, 4, 0);
+    grAlphaTestFunction(7);
+    grChromakeyMode(0);
+    grDepthBiasLevel(0);
+    grDepthBufferMode(0);
+    grFogMode(0);
+}
+
+#ifndef RS_GLIDE3
+void WINAPI grGlideGetVersion(char *text)
+{
+    if (text) lstrcpyA(text, "2.60 (NP2A-RS Glide compatibility)");
+}
+#endif

@@ -5,7 +5,11 @@
 #define COBJMACROS
 #include <windows.h>
 #include <d3d8.h>
+#include <stddef.h>
 #include "layout.h"
+#ifdef RS_GLIDE3
+#include "vertex3.h"
+#endif
 
 int _fltused;
 _Static_assert(sizeof(void *) == 4 && sizeof(Texture2) == 20 && sizeof(Mapping2) == 20, "Win32 ABI");
@@ -40,6 +44,8 @@ typedef struct {
     unsigned width, height, order, origin, selected;
     unsigned left, top, right, bottom, cull;
     unsigned depth, compare, write_z, test, reference, src, dst, mask;
+    unsigned dither;
+    int bias;
     unsigned min, mag, clamp_u, clamp_v, mip;
     unsigned hints, fog, fog_color;
     BYTE fog_table[64];
@@ -47,6 +53,9 @@ typedef struct {
     Combine rgb, alpha;
     unsigned tex_rgb, tex_alpha, invert_rgb, invert_alpha;
     unsigned address;
+#ifdef RS_GLIDE3
+    Transform3 transform;
+#endif
     Layout layout;
     BOOL bound;
 } State;
@@ -61,6 +70,11 @@ static struct {
     unsigned lock_type, lock_target, lock_origin, lock_format;
     BOOL scene, dirty, texture_dirty, lost;
     unsigned inputs;
+#ifdef RS_GLIDE3
+    unsigned context;
+    unsigned points, lines, incoming, submitted;
+    struct { unsigned mode, count; Vertex3 a, b; } chain;
+#endif
     State state;
     TL list[MAX_BATCH];
     unsigned used;
@@ -135,8 +149,8 @@ BOOL WINAPI grSstQueryBoards(Board2 *boards)
 BOOL WINAPI grSstQueryHardware(Board2 *boards) { return grSstQueryBoards(boards); }
 void WINAPI grSstSelect(int index) { g.state.selected = index; }
 
-BOOL WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned order, unsigned origin,
-                         int colors, int aux)
+unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned order, unsigned origin,
+                             int colors, int aux)
 {
     GLIDE_EVENT("open %lu %u %u %u %u %d %d", (DWORD)window, mode, rate, order, origin, colors, aux);
     (void)rate;
@@ -163,10 +177,29 @@ BOOL WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned ord
         .rgb = {1, 0, 0, 0, 0}, .alpha = {1, 0, 0, 0, 0}, .tex_rgb = 1, .tex_alpha = 1};
     g.dirty = TRUE;
     GLIDE_EVENT("opened %u x %u", w, h);
+#ifdef RS_GLIDE3
+    static unsigned serial;
+    g.state.transform = (Transform3){.width = w, .height = h, .far_z = 1};
+    g.state.hints = 2;
+    if (!++serial) ++serial;
+    return g.context = serial;
+#else
+    return TRUE;
+#endif
+}
+
+#ifdef RS_GLIDE3
+BOOL WINAPI grSstWinClose(unsigned context)
+{
+    if (!context || context != g.context) return FALSE;
+    close_device();
     return TRUE;
 }
 
+BOOL WINAPI grSelectContext(unsigned context) { return context && context == g.context; }
+#else
 void WINAPI grSstWinClose(void) { close_device(); }
+#endif
 unsigned WINAPI grSstScreenWidth(void) { return g.state.width; }
 unsigned WINAPI grSstScreenHeight(void) { return g.state.height; }
 void WINAPI grSstIdle(void) { end_scene(); }
@@ -220,3 +253,7 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 }
 
 #include "state.inc"
+#include "snapshot.inc"
+#ifdef RS_GLIDE3
+#include "api3.inc"
+#endif

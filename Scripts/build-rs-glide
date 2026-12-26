@@ -15,7 +15,9 @@ SOURCE = ROOT / "Guest/Windows2000/Glide"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def build(tmp, llvm, *, hold_last=False):
+def build(tmp, llvm, *, hold_last=False, api=2):
+    if api not in (2, 3):
+        raise ValueError("Choose Glide 2 or 3")
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     if not (sdk / "include/d3d8.h").is_file():
@@ -28,12 +30,20 @@ def build(tmp, llvm, *, hold_last=False):
             "/osversion:5.00", "/subsystem:windows,5.00", "/timestamp:0", "/release"]
     files = {}
 
-    def program(name, source, libraries, definition=None, *, local=()):
+    def program(name, source, libraries, definition=None, *, local=(), glide3=False):
         obj, target = tmp / (name + ".obj"), tmp / name
         mode = (["/dll", "/noentry", "/def:" + str(SOURCE / definition),
                  "/implib:" + str(tmp / (target.stem + ".lib"))]
                 if definition else ["/entry:start"])
         options = ["-DRS_GLIDE_HOLD"] if local and hold_last else []
+        if glide3:
+            options += ["-DRS_GLIDE3", "-I", tmp]
+        if glide3 and definition:
+            exports = (SOURCE / definition).read_text().split("EXPORTS\n", 1)[1].split()
+            if not all(re.fullmatch(r"_g[ru]\w+@\d+", name) for name in exports):
+                raise SystemExit("Invalid Glide 3 export")
+            (tmp / "glide3-symbols.inc").write_text(
+                "".join('{"%s", "%s"},\n' % (sym[1:].split("@")[0], sym) for sym in exports))
         subprocess.run([*flags, *options, "-c", SOURCE / source, "-o", obj], check=True)
         subprocess.run([*link, *mode, "/out:" + str(target), obj,
                         *(tmp / (lib + ".lib") for lib in local),
@@ -57,8 +67,12 @@ def build(tmp, llvm, *, hold_last=False):
                 raise SystemExit(f"{name}: wrong stdcall exports")
         files[name] = target.read_bytes()
 
-    program("GLIDE2X.DLL", "glide.c", ("kernel32", "user32", "d3d8"), "glide2x.def")
-    program("RSGLTEST.EXE", "check.c", ("kernel32", "user32"), local=("GLIDE2X",))
+    if not hold_last or api == 2:
+        program("GLIDE2X.DLL", "glide.c", ("kernel32", "user32", "d3d8"), "glide2x.def")
+        program("RSGLTEST.EXE", "check.c", ("kernel32", "user32"), local=("GLIDE2X",))
+    if not hold_last or api == 3:
+        program("GLIDE3X.DLL", "glide.c", ("kernel32", "user32", "d3d8"), "glide3x.def", glide3=True)
+        program("RSGL3TST.EXE", "check.c", ("kernel32", "user32"), local=("GLIDE3X",), glide3=True)
     if hold_last:
         return files
     program("RSGTA2.EXE", "rsgta2.c", ("kernel32", "user32", "advapi32"))

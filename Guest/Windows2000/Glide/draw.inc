@@ -106,6 +106,7 @@ static BOOL apply_state(void)
     CHECK(IDirect3DDevice8_SetVertexShader(d, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX1));
     R(LIGHTING, FALSE);
     R(CULLMODE, D3DCULL_NONE);
+    R(DITHERENABLE, !!s->dither);
     R(ZENABLE, g.pp.EnableAutoDepthStencil && s->depth);
     R(ZWRITEENABLE, s->write_z);
     R(ZFUNC, s->compare + 1);
@@ -166,13 +167,14 @@ static TL project(const Vertex2 *v)
     const State *s = &g.state;
     unsigned used = required_inputs();
     BOOL textured = (used & USE_IMAGE) && s->bound;
-    BOOL w_buffer = s->depth == 2 && g.pp.EnableAutoDepthStencil;
+    BOOL w_buffer = (s->depth == 2 || s->depth == 4) && g.pp.EnableAutoDepthStencil;
     // Unused vertex fields in old applications need not be initialized.
     // TMU0 shares the FBI's reciprocal W unless STWHINT says otherwise.
     float q = !textured ? 1.f : (s->hints & 2) ? v->uv[0].q : v->oow;
     if (!(q > 0.f && q < 65536.f)) q = 1.f;
     float depth = w_buffer ? depth_w(v->oow) :
                   s->depth && g.pp.EnableAutoDepthStencil ? v->ooz : 0.f;
+    if (s->depth) depth += s->bias;
     float u = 0, t = 0;
     if (textured) {
         unsigned a = s->layout.aspect;
@@ -185,7 +187,8 @@ static TL project(const Vertex2 *v)
     unsigned alpha = used & USE_ALPHA ? component(v->a) : 255;
     DWORD rgb = used & USE_RGB ? (component(v->r) << 16) | (component(v->g) << 8) | component(v->b) : 0xffffff;
     unsigned fog = s->fog == 1 ? alpha : s->fog == 2 ? table_fog(s->fog_table, v->oow) :
-                   s->fog == 3 ? component(v->ooz * (1.f / 257.f)) : 0;
+                   s->fog == 3 ? component(v->ooz * (1.f / 257.f)) :
+                   s->fog == 4 ? table_fog(s->fog_table, v->z) : 0;
     // Glide samples at half-integers. D3D8's first pixel is (0,0).
     float x = v->x - .5f;
     float y = (s->origin ? s->height - v->y : v->y) - .5f;
@@ -245,24 +248,41 @@ static void clipped(TL a, TL b, TL c)
     for (unsigned i = 2; i < n; ++i) emit(polygon[0], polygon[0] + i-1, polygon[0] + i);
 }
 
-void WINAPI grDrawTriangle(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *v2)
+static BOOL draw_triangle(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *v2)
 {
     State *s = &g.state;
-    if (!g.dev || !v0 || !v1 || !v2 || s->left >= s->right || s->top >= s->bottom || g.locked) return;
+    if (!g.dev || !v0 || !v1 || !v2 || s->left >= s->right || s->top >= s->bottom || g.locked) return FALSE;
     TL a = project(v0), b = project(v1), c = project(v2);
     float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-    if (!area || (s->cull == 1 && area < 0) || (s->cull == 2 && area > 0)) return;
+    if (!area || (s->cull == 1 && area < 0) || (s->cull == 2 && area > 0)) return FALSE;
     if (s->left || s->top || s->right != s->width || s->bottom != s->height)
         clipped(a, b, c);
     else emit(&a, &b, &c);
+    return TRUE;
 }
 
-void WINAPI guDrawTriangleWithClip(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c)
+static void draw_line(const Vertex2 *v0, const Vertex2 *v1)
 {
-    grDrawTriangle(a, b, c);
+    if (!g.dev || !v0 || !v1 || g.locked) return;
+    TL a = project(v0), b = project(v1);
+    float dx = b.x - a.x, dy = b.y - a.y;
+    if (!dx && !dy) return;
+    BOOL horizontal = __builtin_fabsf(dx) >= __builtin_fabsf(dy);
+    float x = horizontal ? 0 : .5f, y = horizontal ? .5f : 0;
+    a.x -= x;
+    b.x -= x;
+    a.y -= y;
+    b.y -= y;
+    TL c = a, d = b;
+    c.x += 2*x;
+    c.y += 2*y;
+    d.x += 2*x;
+    d.y += 2*y;
+    clipped(a, b, c);
+    clipped(c, b, d);
 }
 
-void WINAPI grDrawPoint(const Vertex2 *v)
+static void draw_point(const Vertex2 *v)
 {
     if (!v || !g.dev || g.locked) return;
     TL a = project(v);
@@ -278,3 +298,33 @@ void WINAPI grDrawPoint(const Vertex2 *v)
     emit(&a, &b, &c);
     emit(&c, &b, &d);
 }
+
+#ifndef RS_GLIDE3
+void WINAPI grDrawTriangle(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c)
+{
+    draw_triangle(a, b, c);
+}
+
+void WINAPI guDrawTriangleWithClip(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c)
+{
+    draw_triangle(a, b, c);
+}
+
+void WINAPI grDrawPoint(const Vertex2 *v) { draw_point(v); }
+void WINAPI grDrawLine(const Vertex2 *a, const Vertex2 *b) { draw_line(a, b); }
+
+void WINAPI grDrawPolygonVertexList(int count, const Vertex2 *list)
+{
+    if (!list || count < 3 || (unsigned)count > 0x7fffffffu / sizeof *list) return;
+    for (int i = 2; i < count; ++i) draw_triangle(list, list+i-1, list+i);
+}
+
+void WINAPI grDrawPolygon(int count, const int *indices, const Vertex2 *list)
+{
+    if (!list || !indices || count < 3 || (unsigned)count > 0x7fffffffu / sizeof *indices) return;
+    for (int i = 0; i < count; ++i) {
+        if ((unsigned)indices[i] >= 0x7fffffffu / sizeof *list) return;
+        if (i >= 2) draw_triangle(list+indices[0], list+indices[i-1], list+indices[i]);
+    }
+}
+#endif

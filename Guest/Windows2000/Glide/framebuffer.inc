@@ -83,8 +83,15 @@ static BOOL rectangle_ok(unsigned x, unsigned y, unsigned w, unsigned h, int pit
 }
 
 BOOL WINAPI grLfbWriteRegion(unsigned buffer, unsigned x, unsigned y, unsigned format,
-                            unsigned w, unsigned h, int pitch, const void *data)
+                            unsigned w, unsigned h,
+#ifdef RS_GLIDE3
+                            BOOL pipeline,
+#endif
+                            int pitch, const void *data)
 {
+#ifdef RS_GLIDE3
+    if (pipeline) return FALSE;
+#endif
     GLIDE_EVENT("write %u %u %u %u %u %u %d", buffer, x, y, format, w, h, pitch);
     Mapping2 view = {.size = sizeof view};
     unsigned bytes = format >= 4 ? 4 : 2;

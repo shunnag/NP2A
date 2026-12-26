@@ -3,11 +3,15 @@ NP2A-RS  Windows 2000 用 Glide 互換 DLL（実験版）
 PC-98 用 Windows 2000 に DirectX 8.1b と RS-GPU 0.7.12 以降を導入して
 から、複製した HDD で試してください。追加の Voodoo2 は不要です。
 このディスクにゲーム、Windows、DirectX、3dfx のソフトは含まれません。
-旧版 Glide API の一部を、ゲストの Direct3D 8 に変換します。
+Glide 2 と Glide 3 の一部を、ゲストの Direct3D 8 に変換します。
 
-最初にフロッピーから RSGLTEST.EXE を実行します。解像度が 3 回変わり、
-元の画面に戻って PASS が出れば描画試験は完了です。FAIL の場合は
-エラーの出た項目、位置と色の値を控えてください。
+最初にフロッピーから使いたい版の描画試験を実行します。
+  Glide 2  GLIDE2X.DLL  RSGLTEST.EXE (GTA2 はこちら)
+  Glide 3  GLIDE3X.DLL  RSGL3TST.EXE
+解像度が 3 回変わり、元の画面に戻って PASS が出れば試験は完了です。
+FAIL の場合はエラーの出た項目、位置と色の値を控えてください。
+DLL は必要なものだけを対象ソフトのフォルダに置いてください。
+Windows のシステムフォルダへのコピーや DLL の改名は避けてください。
 
 GTA2 v9.6 の例
 

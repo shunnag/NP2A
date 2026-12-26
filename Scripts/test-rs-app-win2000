@@ -102,15 +102,15 @@ def probe_floppy(path):
     return image
 
 
-def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=False):
+def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0):
     # Only run the freshly built user application. No installation files.
     build = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
     work = path / "build"
     work.mkdir()
     if glide:
         build = runpy.run_path(str(ROOT / "Scripts/build-rs-glide"))
-        files = build["build"](work, llvm.resolve(), hold_last=True)
-        expected = {"GLIDE2X.DLL", "RSGLTEST.EXE"}
+        files = build["build"](work, llvm.resolve(), hold_last=True, api=glide)
+        expected = {"GLIDE3X.DLL", "RSGL3TST.EXE"} if glide == 3 else {"GLIDE2X.DLL", "RSGLTEST.EXE"}
     elif desktop16:
         files = build["build"](work, llvm.resolve(), desktop16=True)
         expected = {"MODE16.EXE"}
@@ -193,7 +193,7 @@ def check_raster(path, boards, renderer, *, glide=False):
         require(direct == faces and not (batches or replays), "Unexpected Metal submission in CPU mode")
 
 
-def check_glide(image):
+def check_glide(image, api=2):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -207,7 +207,7 @@ def check_glide(image):
                     rgb = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)
                     if rgb != palette[code]:
                         raise SystemExit(f"Glide pixel ({x}, {y}): expected {palette[code]:04x}, got {rgb:04x}")
-    print("Glide 2: 6 frames, 196,608 guest samples, 32,768 displayed pixels match")
+    print(f"Glide {api}: 6 frames, 196,608 guest samples, 32,768 displayed pixels match")
 
 
 def check_d3d8(image, cards, mode, software):
@@ -452,7 +452,8 @@ def playback(args, binary, path, profile=None):
         cmd += ["--fast-until", str(args.fast_until)]
     if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd or args.glide_fd:
         image = probe_floppy(path) if args.rsinfo_fd else tiles_floppy(
-            path, args.llvm_mingw, bool(args.rsdx8_fd), bool(args.desktop_16_fd), bool(args.glide_fd))
+            path, args.llvm_mingw, bool(args.rsdx8_fd), bool(args.desktop_16_fd),
+            args.glide_api if args.glide_fd else 0)
         cmd += ["--floppy", image, "--floppy-at", str(frame)]
     if args.rshal_fd:
         # Reset a running animation to a known frame, then inspect its pixels.
@@ -476,7 +477,7 @@ def playback(args, binary, path, profile=None):
         suffix = " /" + mode if mode else ""
         cmd += ["--keys", launch(frame, "a", "rsdx8.exe" + suffix)]
     elif args.glide_fd:
-        cmd += ["--keys", launch(frame, "a", "rsgltest.exe")]
+        cmd += ["--keys", launch(frame, "a", "rsgl3tst.exe" if args.glide_api == 3 else "rsgltest.exe")]
     elif args.desktop_16_fd:
         cmd += ["--keys", launch(frame, "a", "mode16.exe")]
     elif frame:
@@ -647,7 +648,7 @@ def playback(args, binary, path, profile=None):
             with private_output(args.rsdx8_png) as dest:
                 dest.write(capture.read_bytes())
     elif args.glide_fd:
-        check_glide(result / f"frame-{args.frames:06d}.png")
+        check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api)
         check_raster(path, 0, args.rsdx8_renderer, glide=True)
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
@@ -710,6 +711,7 @@ def options(argv=None, *, training=False):
     probe.add_argument("--rshal-fd", type=int, metavar="FRAME", help="build and run the Direct3D 7 demonstration")
     probe.add_argument("--rsdx8-fd", type=int, metavar="FRAME", help="build and run the Direct3D 8 pixel checks")
     probe.add_argument("--glide-fd", type=int, metavar="FRAME", help="test the app-local Glide adapter on RS-GPU")
+    p.add_argument("--glide-api", type=int, choices=(2, 3), help="Glide generation for --glide-fd (default 2)")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
                        help="set the temporary RS-GPU desktop to 1024x768x16 before guest mouse input")
     p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
@@ -760,6 +762,9 @@ def options(argv=None, *, training=False):
         p.error("manual playback, timing and CPU experiments require a single app")
     if args.defaults and (args.issue or args.slice):
         p.error("--defaults cannot select CPU experiments")
+    if args.glide_api is not None and args.glide_fd is None:
+        p.error("--glide-api requires --glide-fd")
+    args.glide_api = args.glide_api or 2
     if args.keys is not None and (not args.keys.strip() or any(f is not None for f in
             (args.rsinfo_fd, args.rsinfo, args.rshal_fd, args.rsdx8_fd, args.glide_fd, args.desktop_16_fd))):
         p.error("--keys requires a script and no other probe")

@@ -21,9 +21,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="rs-glide-tests-") as tmp:
         work = Path(tmp)
         flags = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] if args.sanitize else []
-        subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
-                        *flags, "-I", SOURCE, LAB / "layout.c", "-o", work / "layout"], check=True)
-        subprocess.run([work / "layout"], check=True)
+        for name in ("layout", "vertex3"):
+            subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                            *flags, "-I", SOURCE, LAB / (name + ".c"), "-o", work / name], check=True)
+            subprocess.run([work / name], check=True)
         if args.llvm_mingw:
             llvm = args.llvm_mingw.resolve()
             build = runpy.run_path(str(ROOT / "Scripts/build-rs-glide"))

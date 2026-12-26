@@ -130,10 +130,24 @@ static void write_texels(unsigned addr, unsigned n, const void *p)
 unsigned WINAPI grTexMinAddress(unsigned unit) { (void)unit; return 0; }
 unsigned WINAPI grTexMaxAddress(unsigned unit) { return unit ? 0 : MEM_BYTES - 8; }
 
+// Internally LOD zero denotes a 256-pixel edge. Glide 3 passes
+// log2(size) and log2(width / height) instead. The parity is unchanged.
+static unsigned api_layout(Layout *l, const Texture2 *info, unsigned mask)
+{
+#ifdef RS_GLIDE3
+    if (!info || (unsigned)info->large > 8 || (unsigned)info->small > 8 ||
+        info->aspect < -3 || info->aspect > 3) return 0;
+    Texture2 legacy = {8 - info->small, 8 - info->large, 3 - info->aspect, info->format, NULL};
+    return mip_layout(l, &legacy, mask);
+#else
+    return mip_layout(l, info, mask);
+#endif
+}
+
 unsigned WINAPI grTexTextureMemRequired(unsigned mask, const Texture2 *info)
 {
     Layout l;
-    return mip_layout(&l, info, mask);
+    return api_layout(&l, info, mask);
 }
 
 unsigned WINAPI grTexCalcMemRequired(int small_lod, int large_lod, int aspect, int format)
@@ -147,7 +161,7 @@ void WINAPI grTexDownloadMipMap(unsigned unit, unsigned address, unsigned mask, 
     Layout l;
     if (!info || !info->pixels || unit) return;
     GLIDE_EVENT("tex %x %x %d %d %d %d", address, mask, info->small, info->large, info->aspect, info->format);
-    unsigned n = mip_layout(&l, info, mask);
+    unsigned n = api_layout(&l, info, mask);
     if (!n || address > MEM_BYTES - n) return;
     for (unsigned i = 0; i < l.count; ++i) {
         const Mip *m = l.level + i;
@@ -161,7 +175,7 @@ static void write_level(unsigned unit, unsigned address, int lod, int large, int
 {
     Texture2 spec = {lod, large, aspect, format, NULL};
     Layout l;
-    unsigned n = mip_layout(&l, &spec, mask);
+    unsigned n = api_layout(&l, &spec, mask);
     if (unit || !data || !n || address > MEM_BYTES - n) return;
     const Mip *m = l.level + l.count - 1;
     if (full) last = (int)m->height - 1;
@@ -181,9 +195,9 @@ void WINAPI grTexDownloadMipMapLevelPartial(unsigned unit, unsigned address, int
     write_level(unit, address, lod, large, aspect, format, mask, data, first, last, FALSE);
 }
 
-void WINAPI grTexDownloadTablePartial(unsigned unit, unsigned table, const void *data, int first, int last)
+static void upload_table(unsigned table, const void *data, int first, int last)
 {
-    if (unit || table != 2 || !data || first < 0 || first > last || last >= 256) return;
+    if (table != 2 || !data || first < 0 || first > last || last >= 256) return;
     invalidate_image();
     memcpy(tm.palette + first, (const BYTE *)data + 4 * first, (last - first + 1) * 4);
     for (unsigned i = 0; i < tm.count; ++i) {
@@ -191,17 +205,34 @@ void WINAPI grTexDownloadTablePartial(unsigned unit, unsigned table, const void 
     }
 }
 
+#ifdef RS_GLIDE3
+void WINAPI grTexDownloadTablePartial(unsigned table, const void *data, int first, int last)
+{
+    upload_table(table, data, first, last);
+}
+
+void WINAPI grTexDownloadTable(unsigned table, const void *data)
+{
+    upload_table(table, data, 0, 255);
+}
+#else
+void WINAPI grTexDownloadTablePartial(unsigned unit, unsigned table, const void *data, int first, int last)
+{
+    if (!unit) upload_table(table, data, first, last);
+}
+
 void WINAPI grTexDownloadTable(unsigned unit, unsigned table, const void *data)
 {
-    grTexDownloadTablePartial(unit, table, data, 0, 255);
+    if (!unit) upload_table(table, data, 0, 255);
 }
+#endif
 
 void WINAPI grTexSource(unsigned unit, unsigned address, unsigned mask, const Texture2 *info)
 {
     State *s = &g.state;
     if (unit) return;
     Layout l = {0};
-    unsigned n = mip_layout(&l, info, mask);
+    unsigned n = api_layout(&l, info, mask);
     if (!n || address > MEM_BYTES - n) {
         GLIDE_EVENT("bad source %x %x", address, mask);
         invalidate_image();
