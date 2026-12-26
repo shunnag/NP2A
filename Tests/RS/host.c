@@ -55,19 +55,22 @@ static void test(RSVirtual *v, unsigned n, unsigned kind)
 // the limit before permitting the host or the VM to copy any bytes.
 static void full_size(RSVirtual *v)
 {
-    enum { count = RS_HOST_MAX_CODE / 4, last = RS_HOST_MAX_FRAME / 4 - 1 };
-    _Static_assert(count <= 8192 && last < 4096, "TBZ and STR immediate ranges");
-    uint32_t text[count + 1] = {0}, state[last + 1] = {0};
+    enum { capacity = RS_HOST_MAX_CODE / 4, last = RS_HOST_MAX_FRAME / 4 - 1 };
+    _Static_assert(RS_VM_MAX_CODE <= RS_HOST_MAX_CODE && capacity <= 8192 && last < 4096,
+                   "text, TBZ and STR immediate ranges");
+    uint32_t text[capacity + 1] = {0}, state[last + 1] = {0};
+    unsigned limit = v ? RS_VM_MAX_CODE : RS_HOST_MAX_CODE;
+    unsigned count = limit / 4;
     text[0] = 0x52800541;                       // mov w1,#42
     text[1] = 0x36000001 | ((count - 3) << 5);  // tbz w1,#0,store
     text[count - 2] = 0xb9000001 | (last << 10);
     text[count - 1] = 0xd65f03c0;
     if (v) {
-        assert(!rs_vm_run(v, text, sizeof(text), state, sizeof(state)));
-        assert(rs_vm_run(v, text, RS_HOST_MAX_CODE, state, sizeof(state)));
+        assert(!rs_vm_run(v, text, limit + 4, state, sizeof(state)));
+        assert(rs_vm_run(v, text, limit, state, sizeof(state)));
     } else {
-        assert(!rs_host_publish(text, sizeof(text)));
-        RSNative fn = rs_host_publish(text, RS_HOST_MAX_CODE);
+        assert(!rs_host_publish(text, limit + 4));
+        RSNative fn = rs_host_publish(text, limit);
         assert(fn);
         fn(state);
     }

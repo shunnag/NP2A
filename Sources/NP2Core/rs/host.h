@@ -10,7 +10,10 @@
 typedef void (*RSNative)(void *frame);
 typedef struct RSVirtual RSVirtual;
 
-enum { RS_HOST_MAX_CODE = 12288, RS_HOST_MAX_FRAME = 16384, RS_VM_FRAME_ADDRESS = 0xc000 };
+// The native arena can use a full 16 KiB per translation. In the
+// optional VM, its entry and exception vectors share the text page.
+enum { RS_HOST_MAX_CODE = 16384, RS_VM_MAX_CODE = 12288,
+       RS_HOST_MAX_FRAME = 16384, RS_VM_FRAME_ADDRESS = 0xc000 };
 
 // A single producer may lend published code to synchronous workers. All
 // calls must return before publishing more or recycling a generation.

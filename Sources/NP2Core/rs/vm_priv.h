@@ -14,7 +14,7 @@ enum {
     entry = 4096, return_stub = 2048
 };
 
-_Static_assert(entry + RS_HOST_MAX_CODE <= page, "VM text layout");
+_Static_assert(entry + RS_VM_MAX_CODE <= page, "VM text layout");
 _Static_assert(data == RS_VM_FRAME_ADDRESS && RS_HOST_MAX_FRAME <= page, "VM data layout");
 struct RSVirtual {
     uint8_t *ram;
@@ -27,7 +27,7 @@ struct RSVirtual {
 
 static inline bool rs_vm_enter(RSVirtual *v, unsigned offset)
 {
-    if (!v || !v->attached || offset >= RS_HOST_MAX_CODE || (offset & 3)) return false;
+    if (!v || !v->attached || offset >= RS_VM_MAX_CODE || (offset & 3)) return false;
     hv_vcpu_t cpu = v->id;
     if (hv_vcpu_set_reg(cpu, HV_REG_PC, code + entry + offset) ||
         hv_vcpu_set_reg(cpu, HV_REG_CPSR, 0x3c5) || // EL1h, DAIF masked

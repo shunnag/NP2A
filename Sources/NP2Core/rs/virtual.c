@@ -109,7 +109,7 @@ bool rs_vm_run(RSVirtual *v, const uint32_t *words, size_t length,
                void *frame, size_t frame_size)
 {
     if (!v || !v->attached || !words || !length || length % 4 ||
-        length > RS_HOST_MAX_CODE || !frame || !frame_size ||
+        length > RS_VM_MAX_CODE || !frame || !frame_size ||
         frame_size > RS_HOST_MAX_FRAME) return false;
     uint8_t *text = v->ram + page + entry;
     if (v->length != length || memcmp(text, words, length)) {

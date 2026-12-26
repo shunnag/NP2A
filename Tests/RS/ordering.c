@@ -118,7 +118,7 @@ int main(int argc, char **argv)
         }
     }
     uintptr_t length = (uintptr_t)rs_mp_end - (uintptr_t)rs_mp_start;
-    assert(length > 0 && length <= RS_HOST_MAX_CODE && !(length & 3));
+    assert(length > 0 && length <= RS_VM_MAX_CODE && length <= RS_HOST_MAX_CODE && !(length & 3));
     RSNative fn = rs_host_publish((const uint32_t *)(const void *)rs_mp_start, length);
     RSVirtual *vm = rs_vm_create();
     if (vm) {
