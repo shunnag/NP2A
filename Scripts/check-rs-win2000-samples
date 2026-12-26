@@ -322,13 +322,15 @@ LINK_SCENES = {
     "lobby": (106, 84), "nature": (98, 104), "vertex": (65, 25), "embm": (53, 34),
 }
 LINK_METRICS = ("instructions", "cycles", "thread_ns", "wall_ns")
+BOOST_METRICS = ("boost_saved", "boost_limited", "runs", "iterations", "ipis")
 
 
-def link_samples(path, variants, passes):
+def replay_rows(path, variants, passes, *, boost=False):
     """Each build runs all eight workloads in order. Every return pass reverses the builds."""
     fields = "pass position variant scene frames presentations".split() + list(LINK_METRICS)
+    if boost:
+        fields.extend(BOOST_METRICS)
     rows = records(path, fields)
-    samples = defaultdict(list)
     for trial in range(1, passes + 1):
         order = []
         for position in range(1, len(variants) + 1):
@@ -345,19 +347,70 @@ def link_samples(path, variants, passes):
                     if variant not in variants or variant in order:
                         raise ValueError(f"{where}: unexpected or repeated variant")
                     order.append(variant)
-                if row["variant"] != variant or (int(row["frames"]), int(row["presentations"])) != work:
+                frames, pictures = int(row["frames"]), int(row["presentations"])
+                if (row["variant"] != variant or frames != work[0] or
+                        (not boost and pictures != work[1])):
                     raise ValueError(f"{where}: mismatched workload")
                 values = tuple(int(row[k]) for k in LINK_METRICS)
                 if min(values) <= 0 or values[3] < values[2]:
                     raise ValueError(f"{where}: invalid counter or duration")
-                samples[variant, scene].append(values)
+                yield where, variant, scene, values, row
         if trial % 2:
             reverse = order[::-1]
         elif order != reverse:
             raise ValueError(f"{path.name}: pass {trial} did not reverse the preceding pass")
     if next(rows, None) is not None:
         raise ValueError(f"{path.name}: extra measurements")
+
+
+def link_samples(path, variants, passes):
+    samples = defaultdict(list)
+    for _, variant, scene, values, _ in replay_rows(path, variants, passes):
+        samples[variant, scene].append(values)
     return samples
+
+
+def boost_samples(path):
+    """A fixed guest frame count with host-dependent CPU work and presentations."""
+    variants = ("base", "production")
+    totals = defaultdict(lambda: defaultdict(int))
+    pictures = defaultdict(dict)
+    for where, variant, scene, values, row in replay_rows(path, variants, 8, boost=True):
+        counters = {k: int(row[k]) for k in ("frames", "presentations", *BOOST_METRICS)}
+        if (not all(0 <= v < 2**64 for v in counters.values()) or
+                counters["boost_limited"] > counters["frames"] or
+                not counters["runs"] or not counters["iterations"]):
+            raise ValueError(f"{where}: invalid boost counters")
+        pictures[int(row["pass"]), scene][variant] = counters["presentations"]
+        counts = totals[variant, scene]
+        for k, v in counters.items():
+            counts[k] += v
+        counts["thread_ns"] += values[2]
+        counts["wall_ns"] += values[3]
+    for variant in variants:
+        if not any(totals[variant, scene]["boost_saved"] for scene in LINK_SCENES):
+            raise ValueError(f"{path.name}: no boosted work for {variant}")
+    changes = [p["production"] - p["base"] for p in pictures.values()]
+    return totals, (sum(x > 0 for x in changes), changes.count(0), sum(x < 0 for x in changes))
+
+
+def check_boost(verbose=False):
+    samples, (more, equal, fewer) = boost_samples(DOCS / "measurements/boost17.tsv")
+    print("boost17: 128 replays, paired order and adaptive CPU counters verified")
+    if verbose:
+        print("scene variant frames presentations thread_ms wall_ms boost_saved boost_limited runs iterations ipis")
+        for scene in LINK_SCENES:
+            for name in ("base", "production"):
+                t = samples[name, scene]
+                print(scene, name, t["frames"], t["presentations"], f"{t['thread_ns']/1e6:.2f}",
+                      f"{t['wall_ns']/1e6:.2f}", *(t[k] for k in BOOST_METRICS))
+        for name in ("base", "production"):
+            total = {k: sum(samples[name, s][k] for s in LINK_SCENES)
+                     for k in ("frames", "presentations", "thread_ns", "wall_ns", "boost_limited")}
+            print(f"{name}: {total['frames']} frames, {total['presentations']} presentations, "
+                  f"{total['thread_ns']/1e9:.3f} s thread, {total['wall_ns']/1e9:.3f} s wall, "
+                  f"{total['boost_limited']} limited frames")
+        print(f"Presentations per paired replay: {more} more, {equal} unchanged, {fewer} fewer")
 
 
 def link_changes(samples, variant, baseline="base"):
@@ -959,6 +1012,8 @@ if __name__ == "__main__":
                         help="write an offline comparison of the verified samples to a new HTML file")
     output.add_argument("--links", action="store_true",
                         help="only check the linked CPU workloads and print changes relative to each baseline")
+    output.add_argument("--boost", action="store_true",
+                        help="only check CPU boost replays and print totals for each scene and build")
     output.add_argument("--gpu", action="store_true",
                         help="only check the 17-test RS-GPU tables and total late intervals and Metal delivery")
     output.add_argument("--gpu-table", type=Path, nargs=3, metavar=("HOST_JSON", "GUEST_JSON", "NEW_TSV"),
@@ -969,12 +1024,16 @@ if __name__ == "__main__":
             score = write_gpu_table(*args.gpu_table)
             print(f"Wrote {args.gpu_table[2]} (guest score {score})")
             raise SystemExit(0)
+        if args.boost:
+            check_boost(True)
+            raise SystemExit(0)
         if not args.gpu:
             check_links(args.links)
         if not args.links:
             check_gpu()
         if args.links or args.gpu:
             raise SystemExit(0)
+        check_boost()
         check(verbose=True)
         apps = check_app()
         display = check_desktop()

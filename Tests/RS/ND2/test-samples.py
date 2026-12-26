@@ -68,6 +68,49 @@ class LinkSamples(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reverse"):
             self.read(rows)
 
+    def test_boost_work_is_variable_only_in_boost_mode(self):
+        # Keep the frame range and order but permit a different number of
+        # presentations as the controller adjusts guest instruction costs.
+        rows = [self.rows[0] + "\tboost_saved\tboost_limited\truns\titerations\tipis"]
+        for line in self.rows[1:]:
+            parts = line.split("\t")
+            if parts[2] == "layout":
+                parts[2] = "production"
+                parts[5] = str(int(parts[5]) + 1)
+            rows.append("\t".join(parts) + "\t13\t1\t9\t11\t0")
+        self.path.write_text("\n".join(rows) + "\n", encoding="utf-8")
+        data, pairs = CHECK["boost_samples"](self.path)
+        self.assertEqual(pairs, (64, 0, 0))
+        self.assertEqual(data["base", "high"]["frames"], 118 * 8)
+        self.assertEqual(data["base", "high"]["presentations"], 9 * 8)
+        self.assertEqual(data["production", "high"]["presentations"], 10 * 8)
+        self.assertEqual(data["base", "high"]["boost_saved"], 13 * 8)
+        self.assertEqual(data["production", "high"]["boost_limited"], 8)
+        self.assertEqual(data["base", "high"]["wall_ns"],
+                         sum(int(r.split("\t")[9]) for r in rows if "\tbase\thigh\t" in r))
+        # Compare matching passes even when production runs first.
+        changed = rows.copy()
+        for i, value in ((2, "10"), (26, "11")):
+            fields = changed[i].split("\t")
+            self.assertEqual(fields[2:4], ["base", "high"])
+            fields[5] = value
+            changed[i] = "\t".join(fields)
+        self.path.write_text("\n".join(changed) + "\n", encoding="utf-8")
+        self.assertEqual(CHECK["boost_samples"](self.path)[1], (62, 1, 1))
+        for field, bad in [(4, "193"), (5, "-1"), (10, "-1"), (11, "193"),
+                           (12, "0"), (13, "0"), (14, str(2**64))]:
+            changed = rows.copy()
+            parts = rows[1].split("\t")
+            parts[field] = bad
+            changed[1] = "\t".join(parts)
+            self.path.write_text("\n".join(changed) + "\n", encoding="utf-8")
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                CHECK["boost_samples"](self.path)
+        self.path.write_text("\n".join(r.replace("\t13\t1\t9\t11\t0", "\t0\t0\t9\t11\t0")
+                                       if "\tbase\t" in r else r for r in rows), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "no boosted work for base"):
+            CHECK["boost_samples"](self.path)
+
 
 class GPUSamples(unittest.TestCase):
     def setUp(self):
