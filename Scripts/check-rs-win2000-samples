@@ -398,6 +398,7 @@ def check_links(verbose=False):
                             "expanded"),
         ("user-entry17", 4, "base first-difference indexed-prefetch write-base-window-indexed entry "
                             "direct outline narrow"),
+        ("user-product17", 8, "base production"),
     ]
     for table, passes, names in series:
         variants = names.split()
