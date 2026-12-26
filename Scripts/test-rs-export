@@ -14,6 +14,8 @@ import tempfile
 
 X = runpy.run_path(str(Path(__file__).resolve().with_name("export-rs")))
 ROOT, BASE, require = X["ROOT"], X["BASE"], X["require"]
+CR4_SOURCE = "Sources/NP2Core/patched/i386c/ia32/instructions/system_inst.c"
+CR4_PATCH = "Patches/NP2kai/0134-rs-cr4-pages.patch"
 # These files already ship with the base. Changes here deserve a separate
 # review instead of quietly becoming part of a CPU import.
 SHARED = {
@@ -31,7 +33,7 @@ SHARED = {
     "Sources/NP2Core/patched/i386c/ia32/instructions/mmx/mmx.c",
     "Sources/NP2Core/patched/i386c/ia32/instructions/sse/sse.c",
     "Sources/NP2Core/patched/i386c/ia32/instructions/sse2/sse2.c",
-    "Sources/NP2Core/patched/i386c/ia32/instructions/system_inst.c",
+    CR4_SOURCE,
     "Sources/NP2Kit/Input/KeyScript.swift", "Tests/NP2KitTests/ScriptTests.swift",
     "Sources/np2a-headless/main.swift",
 }
@@ -148,6 +150,24 @@ def files_in(patch):
     return changes
 
 
+def check_cr4_export(work, patch, files):
+    """Removing just the exported RS diagnostics must restore the released CPU file."""
+    require({CR4_SOURCE, CR4_PATCH, "Tests/RS/ND2/mov.inc"} <= files.keys()
+            and b"mov_cr4_diagnostics" in files["Tests/RS/ND2/mov.inc"],
+            "Missing CR4 diagnostics or Windows paging cases")
+    tree = work / "cr4"
+    tree.mkdir()
+    run(tree, "git", "init", "-q")
+    run(tree, "/usr/bin/tar", "-xf", "-", data=run(ROOT, "git", "archive", BASE, CR4_SOURCE))
+    source = tree / CR4_SOURCE
+    original = source.read_bytes(), source.stat().st_mode
+    run(tree, "git", "apply", "--whitespace=nowarn", "--include=" + CR4_SOURCE,
+        "--include=" + CR4_PATCH, "-", data=patch)
+    run(tree, "git", "apply", "--reverse", "--directory=Sources/NP2Core/patched", CR4_PATCH)
+    require((source.read_bytes(), source.stat().st_mode) == original,
+            "Changed shared system instructions outside the RS CR4 patch")
+
+
 def check_patched_sources(files):
     """Build 17 owns PCI. Only RS brings the wheel and interrupt controller hooks."""
     manifest = set(files["Package.swift"].splitlines())
@@ -213,11 +233,14 @@ def main():
             patch = X["export"](parts, work)
             files = files_in(patch)
             paths = set(files)
+            shared = fixed & paths
             if label in ("core", "settings", "full"):
                 check_patched_sources(files)
+                check_cr4_export(work, patch, files)
+                shared.remove(CR4_SOURCE)
             if label in X["PARTS"]:
                 units[label] = files
-            require(not fixed & paths, label + " rewrote shared files: " + str(sorted(fixed & paths)))
+            require(not shared, label + " rewrote shared files: " + str(sorted(shared)))
             if label in X["PARTS"] or label == "modules":
                 require(all(p.startswith(("Sources/NP2Core/rs/", "Tests/RS/", "Scripts/test-rs-"))
                             for p in paths), label + " is not isolated")
