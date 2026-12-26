@@ -98,10 +98,11 @@ def test_build(tree, label):
     verify("Scripts/port-contract", "--check", "ia32")
     verify("Scripts/test-core-x87")
     if label in ("core", "settings"):
-        # The offline replay check and HLT control disk both depend on
-        # shared code outside the CPU folder. Neither needs Windows media.
+        # Replay, disk isolation and the HLT control disk depend on shared
+        # code outside the CPU folder. None requires Windows media.
         verify("python3", "Tests/RS/Win32/replay.py")
         verify("python3", "Tests/RS/gpu-timing.py")
+        verify("Scripts/benchmark-rs-checkpoint", "--self-test")
         verify("Scripts/test-rs-nd2-core")
         verify("Scripts/test-rs-lab", "--x87", "--build-only", "--write-disk", str(tree.parent / "lab.hdm"))
         standalone = run(tree, "Scripts/export-core-patch")

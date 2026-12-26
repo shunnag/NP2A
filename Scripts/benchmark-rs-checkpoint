@@ -134,12 +134,12 @@ def main():
     p.add_argument("--start", type=int, help="frame to save (default 5000)")
     p.add_argument("--frames", type=int, help="length of replay (default 1000)")
     p.add_argument("--suite", action="store_true", help="replay all five fixed boot and desktop intervals")
-    p.add_argument("--repeat", type=int, default=4, help="samples per CPU, even for ABBA")
+    p.add_argument("--repeat", type=int, help="samples per CPU (default 4), even for ABBA")
     p.add_argument("--baseline", choices=(*W["CANDIDATES"], *CHAIN_BASES))
     args = p.parse_args()
     os.umask(0o077)
     if args.self_test:
-        if args.suite or args.baseline or args.start is not None or args.frames is not None:
+        if args.suite or args.baseline or any(v is not None for v in (args.start, args.frames, args.repeat)):
             p.error("--self-test uses fixed replay settings")
         with tempfile.TemporaryDirectory(prefix="rs-checkpoint-") as name:
             tmp = Path(name).resolve()
@@ -149,6 +149,8 @@ def main():
         p.error("Supply a local Windows 2000 SP4 HDI")
     if args.suite and (args.start is not None or args.frames is not None):
         p.error("--suite sets its own --start and --frames")
+    if args.repeat is None:
+        args.repeat = 4
     start = 5000 if args.start is None else args.start
     frames = 1000 if args.frames is None else args.frames
     if not (0 < start <= 50000 and 0 < frames <= 50000 and 2 <= args.repeat <= 100):
