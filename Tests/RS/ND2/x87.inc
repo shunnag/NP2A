@@ -1351,17 +1351,22 @@ static int x87_predicate_check(uint32_t linear, unsigned physical)
 // contains the real address and remaining cycles.
 // Exercise real decoded slots and the paged entry path. A slot
 // number alone never authorizes execution after eviction or remapping.
-static RSBlock *cache_leaf(uint32_t tag, const uint8_t *bytes, unsigned count)
+static RSBlock *cache_leaf_profile(uint32_t tag, const uint8_t *bytes, unsigned count, bool issue)
 {
     RSBlock *b = rs_slot(tag);
     *b = (RSBlock){.tag = tag};
-    rs_decode_block(b, bytes, count, RS_OP32 | RS_AS32);
+    rs_decode_profile(b, bytes, count, RS_OP32 | RS_AS32, issue);
     RSCode code;
     if (b->size != count || !rs_lower_chain(b, &code, RS_USER)) return NULL;
     b->plan.native = rs_host_publish(code.words, code.bytes);
     b->plan.generation = rs_host_generation();
     b->plan.visits = RS_HOT;
     return b->plan.native ? b : NULL;
+}
+
+static RSBlock *cache_leaf(uint32_t tag, const uint8_t *bytes, unsigned count)
+{
+    return cache_leaf_profile(tag, bytes, count, false);
 }
 
 // Exercise publication and selection through the ordinary cache. A
@@ -1882,6 +1887,117 @@ static int user_page_view(void)
     return 1;
 }
 
+// Keep the first two and last two blocks independently linkable. A trap
+// before or after the third block's writer must replay neither prefix.
+static int cache_integer_exits(uint32_t linear, unsigned physical)
+{
+    unsigned id = 0, guards = 0, partial = 0, branches = 0, graphs = 0;
+    I386STAT initial = CPU_STATSAVE;
+    CPU_STAT_SREG(RS_CS) = CPU_STAT_SREG(RS_DS);
+    CPU_STAT_SREG(RS_CS).u.seg.c = 1;
+    CPU_STAT_CPL = initial.cpu_stat.sreg[RS_CS].rpl;
+    XCHECK(CPU_STAT_CPL == 3 && !CS_BASE);
+    static const uint8_t writers[][2] = {
+        {0x01,0xd8}, {0x39,0xd8}, {0x85,0xd2}, {0x30,0xe0},
+        {0x29,0xd8}, {0x08,0xd8}, {0x21,0xd8}, {0xf7,0xd8}
+    };
+    static const uint8_t consumers[][4] = {
+        {2,0x11,0xd3}, {2,0x19,0xd3}, {1,0x43}, {1,0x4b},
+        {2,0xd3,0xe3}, {3,0xc1,0xeb,2}, {3,0x0f,0x94,0xc2}, {2,0x89,0xd3},
+        {2,0x01,0xd3}, {2,0x39,0xd3}, {2,0x85,0xd3}, {2,0x29,0xd3}
+    };
+    enum { start = 2176, step = 32 };
+    uint8_t *code = mem + physical + start;
+    uint32_t tag = linear + start;
+    XCHECK(laddr2paddr(tag, CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE) == physical + start);
+    laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+    // Repeat each writer under both the original and RS issue costs.
+    for (unsigned q = 0; q < 2 * (sizeof writers / sizeof *writers); ++q) {
+        unsigned w = q / 2;
+        bool issue = (q & 1) != 0;
+        for (unsigned r = 0; r < sizeof consumers / sizeof *consumers; ++r) {
+            RSBlock *nodes[4];
+            for (unsigned j = 0; j < 4; ++j) {
+                uint8_t *p = code + j * step;
+                unsigned n = 0;
+                if (j == 0) { memcpy(p, writers[w], 2); n = 2; }
+                if (j == 1) { p[n++] = 0x89; p[n++] = 0xd5; }
+                if (j == 2) {
+                    p[n++] = 0x8b; p[n++] = 0x16; // MOV edx,[esi]
+                    memcpy(p + n, consumers[r] + 1, consumers[r][0]);
+                    n += consumers[r][0];
+                    p[n++] = 0x8b; p[n++] = 0x2f; // MOV ebp,[edi]
+                }
+                if (j == 3) { p[n++] = 0x89; p[n++] = 0xda; }
+                p[n] = j == 3 ? 0x72 + (w % 6) : 0xeb;
+                p[n+1] = step - n - 2;
+                nodes[j] = cache_leaf_profile(tag + j * step, p, n + 2, issue);
+                XCHECK(nodes[j] && nodes[j]->plan.count == nodes[j]->count);
+                nodes[j]->plan.visits = 0;
+            }
+            for (unsigned pair = 0; pair < 2; ++pair) {
+                RSBlock *head = nodes[2*pair];
+                head->plan.visits = nodes[2*pair+1]->plan.visits = RS_HOT;
+                rs_region_build(head);
+                XCHECK(head->plan.visits == RS_LINKED);
+                nodes[2*pair+1]->plan.visits = RS_DECLINED;
+                ++graphs;
+            }
+            for (unsigned i = 0; i < 1024; ++i, ++id) {
+                nodes[0]->plan.visits = (i & 1) ? RS_LINKED : RS_DECLINED;
+                nodes[2]->plan.visits = (i & 2) ? RS_LINKED : RS_DECLINED;
+                RSChain ref = {0};
+                RSFrame *s = &ref.frame;
+                for (unsigned k = 0; k < 8; ++k) s->r[k] = x87_sample();
+                s->r[RS_CX] = (s->r[RS_CX] & ~31u) | (i >> 4 & 31);
+                s->r[RS_SI] = linear + ((i & 12) == 4 ? 4093 : 80);
+                s->r[RS_DI] = linear + ((i & 12) == 8 ? 4095 : 84);
+                uint32_t data[2] = {x87_sample(), x87_sample()};
+                memcpy(mem + physical + 80, data, sizeof data);
+                if (i & 128) s->r[RS_AX] = s->r[RS_BX] = i & 256 ? 0x80000000u : 0;
+                memcpy(CPU_STATSAVE.cpu_regs.reg, s->r, sizeof s->r);
+                CPU_EIP = tag;
+                CPU_FLAGL = (x87_sample() & 0xd5) | 2;
+                CPU_OV = (i & 32) ? 0x80000000u : 0;
+                CPU_BASECLOCK = CPU_REMCLOCK = s->budget = nodes[0]->plan.minimum +
+                    ((i & 512) ? 127 : (i >> 2) % 64);
+                RSEdge state = {.pc = tag, .flags = {CPU_FLAGL, CPU_OV}};
+                for (unsigned j = 0; j < 4 && s->budget >= nodes[j]->plan.minimum; ++j) {
+                    RSBlock *b = nodes[j];
+                    XCHECK(state.pc == b->tag);
+                    for (unsigned k = 0; k < b->plan.count; ++k) {
+                        const RSOp *o = b->op + k;
+                        uint8_t *operand = NULL;
+                        if (rs_memory(o)) {
+                            unsigned offset = s->r[o->base] - linear;
+                            if (offset > 4092) {
+                                ++guards;
+                                if (k) ++partial;
+                                goto compare_integer;
+                            }
+                            operand = mem + physical + offset;
+                        }
+                        XCHECK(rs_edge_op(o, &ref, &state, operand));
+                        if (o->kind == RS_JCC) ++branches;
+                    }
+                }
+compare_integer:
+                XCHECK(rs_chain_execute(nodes[0], tag, code));
+                XCHECK(CPU_EIP == state.pc && CPU_PREV_EIP == state.prev);
+                XCHECK(CPU_FLAGL == state.flags.low && CPU_OV == state.flags.ov);
+                XCHECK(CPU_REMCLOCK == s->budget);
+                XCHECK(!memcmp(CPU_STATSAVE.cpu_regs.reg, s->r, sizeof s->r));
+            }
+            for (unsigned i = 0; i < 4; i++) nodes[i]->plan = (RSPlan){0};
+        }
+    }
+    XCHECK(guards && partial && branches);
+    CPU_STATSAVE = initial;
+    printf("RS chain flags: %u trials, %u graphs, %u guards, %u partial, %u conditional exits OK\n",
+           id, graphs, guards, partial, branches);
+    return 1;
+}
+
 static int x87_link_check(void)
 {
     enum { id = 32768, trials = 8192, R = 0x80402000, P = 0x62000 };
@@ -2173,6 +2289,7 @@ static int x87_link_check(void)
     XCHECK(x87_mixed_check(R, P));
     XCHECK(x87_predicate_check(R, P));
     XCHECK(cache_sets(R, P));
+    XCHECK(cache_integer_exits(R, P));
     printf("RS x87: %d linked prefixes with live GPRs, budgets, TS, page edges and code alias OK\n", trials);
     return 1;
 }
