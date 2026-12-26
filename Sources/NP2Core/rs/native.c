@@ -67,11 +67,12 @@ void rs_turbo_end(uint64_t duration)
     rs_boost_finish(rs_boost_time(), duration, busy);
 }
 
-void rs_start(void)
+void rs_start(bool deterministic)
 {
     const char *mode = getenv("NP2A_RS_ENGINE");
     rs_batch_start();
-    rs_runtime = (RSRuntime){.diagnostics = getenv("NP2A_RS_STATS") != NULL};
+    rs_runtime = (RSRuntime){.diagnostics = getenv("NP2A_RS_STATS") != NULL,
+                             .deterministic = deterministic};
     const char *group = getenv("NP2A_RS_REGIONS");
     rs_runtime.group = !group || strcmp(group, "0");
     rs_select(mode && !strcmp(mode, "portable") ? RS_PORTABLE :

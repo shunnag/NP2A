@@ -67,7 +67,7 @@ static void frame_test(bool wide, unsigned mode)
     assert(cpu[ND2_GPU_WORDS + ND2_GPU_PITCH * 16] != 0xffff);
     mesh_overlay(&test, 0, false);
     uint64_t replays = rs8_stats.replays;
-    late_error = mode == 1 || mode == 11;
+    late_error = mode == 1 || (mode >= 10 && (mode & 1));
     memcpy(input, &q, sizeof q);
     assert(rs8_issue(&d, NULL, 1) == ND2_OK && d.fence && rs8_pending());
     RS8Workspace w;
@@ -94,11 +94,26 @@ static void frame_test(bool wide, unsigned mode)
     memset(input, 0xaa, 4096);
     assert(nd2_scanout(&d) && d.fence && !frame_events && !d.pixels[XPDM_HEAP / 4]);
     if (mode >= 10) assert(nd2_read(&d, STATUS, 4) == (ND2_GPU_IMAGE | XPDM_HEAP));
-    if (mode <= 3 || mode >= 10) {
+    if (mode <= 3 || (mode >= 10 && mode < 14)) {
         nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, XPDM_HEAP);
         assert(nd2_read(&d, ND2_CONTROL + ND2_SCAN, 4) == XPDM_HEAP && d.fence && !frame_events);
     }
     switch (mode) {
+    case 14: case 15:
+        // Reading the image status, as XPDM does just before the
+        // switch, must complete both copies without presenting early.
+        d.sync_status = true;
+        assert(!nd2_read(&d, STATUS, 4) && !d.fence && frame_events == 3 && !delivered);
+        nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, XPDM_HEAP);
+        assert(!nd2_read(&d, STATUS, 4) && delivered == 1);
+        break;
+    case 12: case 13:
+        // Even a deliberately busy Metal command must be committed
+        // (or replayed) before a deterministic read returns idle.
+        d.sync_status = true;
+        assert(!nd2_read(&d, STATUS, 4) && !d.fence && delivered == 1);
+        assert(!nd2_read(&d, STATUS, 4) && delivered == 1);
+        break;
     case 10: case 11: {
         assert(nd2_read(&d, STATUS, 4) == ND2_GPU_FLIP && !frame_events);
         d.fence->busy = rs8_metal_busy;

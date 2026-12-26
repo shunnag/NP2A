@@ -498,7 +498,7 @@ np2a_result np2a_initialize_with_soundfont(const np2a_config *config, const char
 	sysmng_initialize();
 	taskmng_initialize();
 #if defined(NP2A_RS)
-	rs_start();
+	rs_start(config->deterministic);
 #endif
 	pccore_init();
 	S98_init();

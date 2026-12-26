@@ -60,7 +60,7 @@ typedef struct ND2 {
     uint16_t *gpu; // RGB565, Z16 and X8R8G8B8 planes in that order
     void (*gpu_finish)(void);
     ND2Fence *fence;
-    bool gpu_used;
+    bool gpu_used, sync_status; // host test policy, outside ND2State
     // Optional synchronous sink, borrowed for a single core call.
     uint64_t render_id; // zero unless this flip was counted by the timing sink
     void (*present)(void *, const uint32_t *, uint32_t, uint32_t, uint64_t);

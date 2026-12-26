@@ -13,7 +13,7 @@ typedef struct {
     uint64_t batches, parallel, jobs, conflicts, user_batches, user_parallel, stream_jobs;
     uint64_t user_stream, user_stream_parallel, graph_jobs, graph_parallel;
     uint64_t user_graph, user_graph_parallel;
-    bool jit, vm, tso, diagnostics, afp, group;
+    bool jit, vm, tso, diagnostics, afp, group, deterministic;
     uint64_t regions, region_runs, region_blocks, by_path[4];
     uint64_t afp_runs, afp_jit, checked_runs, fp_retries;
     uint64_t kernel_iret, kernel_far;
@@ -30,7 +30,7 @@ extern bool rs_issue;
 void rs_issue_select(bool enable);
 void rs_clear_suffixes(void);
 void rs_clear_regions(void);
-void rs_start(void);
+void rs_start(bool deterministic);
 void rs_select(unsigned mode);
 void rs_frame_end(void);
 void rs_turbo_begin(void);

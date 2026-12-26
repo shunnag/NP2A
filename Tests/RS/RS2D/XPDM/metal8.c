@@ -1051,9 +1051,9 @@ int main(void)
     pixel_programs(1, false, true, true, true);
     pixel_programs(1, true, true, true, true);
     pixel_programs(2, false, false, false, true);
-    for (unsigned i = 0; i < 12; ++i)
+    for (unsigned i = 0; i < 16; ++i)
         for (unsigned wide = 0; wide < 2; ++wide) frame_test(wide, i);
-    puts("RS-GPU delayed pass: visibility, busy status, replay and dependency fences exact");
+    puts("RS-GPU delayed pass: visibility, busy and deterministic status, replay and dependency fences exact");
     mesh_perspective(4, false);
     mesh_perspective(4, true);
     mesh_test(false, false, 1);

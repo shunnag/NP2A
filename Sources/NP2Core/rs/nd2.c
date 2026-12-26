@@ -735,7 +735,10 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     if (off > ND2_PAGE - n) return UINT32_MAX;
     if (off == ND2_GPU_STATE && n == 4 && d->fence) {
         const ND2Fence *f = d->fence;
-        if (f->busy && f->busy()) {
+        // In deterministic runs the host GPU's scheduling must not
+        // decide which path the guest takes. Keep submission async,
+        // then fence on a status read, just as for a VRAM read.
+        if (!d->sync_status && f->busy && f->busy()) {
             if (f->flipped) return ND2_GPU_FLIP;
             return f->image ? ND2_GPU_IMAGE | f->base : ND2_GPU_DRAW;
         }
