@@ -41,9 +41,9 @@ static void identity(void)
     // End the allocation at the limit of the direct fetch. Bytes
     // between the block and that limit must not affect identity.
     unsigned windows = 0;
+    for (unsigned i = 0; i < sizeof block.original; ++i) block.original[i] = 31 * i + 11;
     for (unsigned n = 0; n <= RS_MAX_BYTES; ++n) {
         block.size = n;
-        for (unsigned i = 0; i < sizeof block.original; ++i) block.original[i] = 31 * i + 11;
         for (unsigned room = 0; room <= RS_MAX_BYTES + 32; ++room) {
             unsigned offset = 1 + ((room + n) & 15);
             uint8_t *buf = malloc(room + offset);
@@ -63,7 +63,25 @@ static void identity(void)
             free(buf);
         }
     }
-    printf("User window: %u in-range mutations and masked tails OK\n", windows);
+    // The earlier edit must win even when both vectors differ in
+    // the same lane, or only the second edit is outside the block.
+    uint8_t bytes[32];
+    unsigned pairs = 0;
+    memcpy(bytes, block.original, sizeof bytes);
+    for (unsigned i = 0; i < sizeof bytes; ++i) {
+        bytes[i] ^= 0x80;
+        for (unsigned j = i + 1; j < sizeof bytes; ++j) {
+            bytes[j] ^= 1;
+            for (unsigned n = 1; n <= sizeof bytes; ++n) {
+                block.size = n;
+                assert(rs_same_window(&block, bytes, sizeof bytes) == (i >= n));
+                ++pairs;
+            }
+            bytes[j] ^= 1;
+        }
+        bytes[i] ^= 0x80;
+    }
+    printf("User window: %u single edits, %u paired edits and ignored tails OK\n", windows, pairs);
     // Regions may cover more than one block. Include the fallback
     // through the maximum even if RS_MAX_BYTES changes in the future.
     uint8_t original[RS_REGION_BYTES];

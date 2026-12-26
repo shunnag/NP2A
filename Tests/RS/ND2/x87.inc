@@ -1941,7 +1941,7 @@ static int cache_prefetch(uint32_t linear, unsigned physical)
     return 1;
 }
 
-// Change a target near the end of a different page. At the top of
+// Reach the same target from its own page and from another. At the top of
 // the address space a five-byte block can end at FFFFFFFFh, but may
 // not use a byte from address zero to complete a linked fetch.
 // A data hit alone grants nothing. Exercise a missing translation,
@@ -1960,22 +1960,28 @@ static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigne
     uint32_t prior = memp_read32(dir), collision = memp_read32(other), slot = memp_read32(entry);
     uint8_t *p = mem + physical + 3072;
     uint8_t bytes[] = {0x42,0x89,0xd0,0xe9,0,0,0,0};
+    uint8_t step[] = {0x42,0x89,0xd0,0xeb,0};
     uint8_t end[] = {0x46,0x89,0xf1,0xeb,0x1d};
-    XCHECK(room && room < sizeof end + 0x1d);
+    XCHECK(room >= sizeof end - 1 && room < sizeof end + 0x1d);
     uint32_t rel = target - pc - sizeof bytes;
     memcpy(bytes + 4, &rel, 4);
     memcpy(p, bytes, sizeof bytes);
     RSBlock *a = cache_leaf(pc, p, sizeof bytes);
     RSBlock *b = cache_leaf(target, end, sizeof end);
-    XCHECK(a && b && a != b);
-    a->plan.visits = b->plan.visits = RS_DECLINED;
+    RSBlock *adjacent = cache_leaf(target - sizeof step, step, sizeof step);
+    XCHECK(a && b && adjacent && a != b && a != adjacent && b != adjacent);
+    a->plan.visits = b->plan.visits = adjacent->plan.visits = RS_DECLINED;
     memp_write32(dir, 0x61007);
     memp_write32(other, 0x61007);
     for (unsigned i = 0; i < 32768; ++i, ++id) {
         unsigned kind = i & 7;
         unsigned pa = 0x64000 + ((i >> 3) & 1) * 4096;
         uint8_t *q = mem + pa + 4096 - room;
-        memcpy(q, end, room < sizeof end ? room : sizeof end);
+        // Even if the next physical byte matches, it cannot complete a
+        // truncated instruction at the end of the linear address space.
+        uint8_t last = q[4];
+        memcpy(q - sizeof step, step, sizeof step);
+        memcpy(q, end, sizeof end);
         // Vary every ignored byte even on valid linked hits.
         if (room > sizeof end) memset(q + sizeof end, (i >> 3) & 255, room - sizeof end);
         rs_mp_id = (i >> 4) & 1;
@@ -1994,17 +2000,23 @@ static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigne
             rs_mp_tlb_select();
             tlb_flush_page(page);
         }
-        CPU_EDX = i;
-        CPU_ESI = i + 10;
-        CPU_ECX = 0;
-        CPU_EIP = pc;
-        CPU_BASECLOCK = CPU_REMCLOCK = 100;
-        XCHECK(rs_chain_execute(a, pc, p));
-        bool ok = kind == 7 && room >= sizeof end;
-        XCHECK(CPU_EDX == i + 1 && CPU_EAX == i + 1);
-        XCHECK(CPU_ESI == i + 10 + ok && CPU_ECX == (ok ? i + 11 : 0));
-        XCHECK(CPU_EIP == target + (ok ? 5 + 0x1d : 0));
-        XCHECK(CPU_PREV_EIP == (ok ? target : pc) + 3);
+        // Only a live user fetch allows entry on the target page.
+        bool mapped = kind == 4 || kind == 5 || kind == 7;
+        for (unsigned local = 0; local < (mapped ? 2u : 1u); ++local) {
+            RSBlock *head = local ? adjacent : a;
+            CPU_EDX = i;
+            CPU_ESI = i + 10;
+            CPU_ECX = 0;
+            CPU_EIP = head->tag;
+            CPU_BASECLOCK = CPU_REMCLOCK = 100;
+            XCHECK(rs_chain_execute(head, head->tag, local ? q - sizeof step : p));
+            bool ok = kind == 7 && room >= sizeof end;
+            XCHECK(CPU_EDX == i + 1 && CPU_EAX == i + 1);
+            XCHECK(CPU_ESI == i + 10 + ok && CPU_ECX == (ok ? i + 11 : 0));
+            XCHECK(CPU_EIP == target + (ok ? 5 + 0x1d : 0));
+            XCHECK(CPU_PREV_EIP == (ok ? target : head->tag) + 3);
+        }
+        if (room < sizeof end) q[4] = last;
     }
     rs_mp_id = cpu;
     rs_mp_tlb_clear();
@@ -2012,10 +2024,10 @@ static int cache_itlb(uint32_t linear, unsigned physical, uint32_t page, unsigne
     memp_write32(other, collision);
     memp_write32(entry, slot);
     CPU_STATSAVE = saved;
-    a->plan = b->plan = (RSPlan){0};
+    a->plan = b->plan = adjacent->plan = (RSPlan){0};
     XCHECK(laddr2paddr(linear, fetch) == physical);
     XCHECK(laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_PAGE_USER_MODE) == physical);
-    printf("RS chain: 32768 ITLB permissions, collisions, revocations, code edits and CPU switches at %08x OK\n",
+    printf("RS chain: 32768 ITLB probes and 12288 same-page links at %08x OK\n",
            target);
     return 1;
 }
