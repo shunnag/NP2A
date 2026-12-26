@@ -305,13 +305,53 @@ static bool fp_move(FPStack *f, const RSOp *o)
     return true;
 }
 
+// FIST and FISTP clear the previous working flags and contribute to
+// the sticky status even though their output is an integer store.
+static bool fp_integer_store(const RSOp *o)
+{
+    return o->opcode == 0xdb && o->width == 4 && rs_stores(o);
+}
+
+static bool fp_integer32(FPStack *f, const RSOp *o, unsigned group)
+{
+    Emit *e = f->e;
+    if (f->w == 16 || o->width != 4) return false;
+    if (!group && o->src == RS_MEM) {
+        unsigned dst = fp_reg(f, fp_push(f));
+        fp_read(f, 4, a);
+        if (f->w == 4) {
+            // FILD always loads the exact integer, regardless of PC.
+            // Decline larger magnitudes, even if individually exact.
+            put(e, 0x7100001f | (a << 5)); // CMP Wa,#0
+            put(e, 0x5a805400 | (a << 16) | (a << 5) | b); // CNEG Wb,Wa,MI
+            imm(e, r, 1u << 24);
+            op2(e, 0x6b000000, zr, b, r);
+            fp_guard(f, put(e, 0x54000000 | HI));
+        }
+        put(e, 0x1e220000 | f->prec | (a << 5) | dst); // SCVTF Sd/W or Dd/W
+    } else if ((group == 2 || group == 3) && o->dst == RS_MEM) {
+        unsigned top = f->p.top;
+        fp_input(f, top);
+        unsigned dst = f->stores++;
+        // FRINTX uses the guest's RC and raises inexact. Invalid
+        // FCVTZS (including out of range) forces a complete retry.
+        put(e, 0x1e274000 | f->prec | (fp_reg(f, top) << 5) | dst);
+        put(e, 0x1e380000 | f->prec | (dst << 5) | a);
+        put(e, 0x1e270000 | (a << 5) | dst);
+        f->width[dst] |= 16; // raw DWORD for forwarding and commit
+        if (group == 3) fp_pop(f);
+    } else return false;
+    return !e->failed;
+}
+
 static bool fp_op(FPStack *f, const RSOp *o)
 {
     Emit *e = f->e;
     unsigned op = o->opcode, m = o->imm, group = (m >> 3) & 7;
     unsigned top = f->p.top, other = (top + m) & 7;
     if (rs_memory(o)) {
-        if (op & 2) return false; // integer and extended memory formats
+        if (op == 0xdb) return fp_integer32(f, o, group);
+        if (op & 2) return false; // other integer and extended memory formats
         if (op & 1) {
             if (group == 0) fp_load(f, fp_reg(f, fp_push(f)), o->width);
             else if (group == 2 || group == 3) {
@@ -716,7 +756,8 @@ static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, const 
         } else {
             put(e, 0xd51b443f); // MSR FPSR,XZR
             for (unsigned i = 0; i < end - p->compare; ++i)
-                if (block->op[i].kind == RS_X87 && !(block->op[i].opcode & 1)) {
+                if (block->op[i].kind == RS_X87 &&
+                    (!(block->op[i].opcode & 1) || fp_integer_store(block->op+i))) {
                     last_math = i;
                     ++math;
                 }
@@ -842,7 +883,7 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
     // operation and subsequent stores. The status word accumulates all.
     int last_math = -1;
     for (unsigned i = 0; i < end - f.p.compare; ++i)
-        if (block->op[i].kind == RS_X87 && (!(block->op[i].opcode & 1) ||
+        if (block->op[i].kind == RS_X87 && (!(block->op[i].opcode & 1) || fp_integer_store(block->op+i) ||
             (block->op[i].opcode == 0xd9 && !rs_memory(block->op + i) &&
              (block->op[i].imm == 0xfa || block->op[i].imm == 0xfc)))) last_math = (int)i;
     f.p.arithmetic = last_math >= 0;

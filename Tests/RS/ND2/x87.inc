@@ -483,6 +483,16 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         {15,{0xd9,0x06, 0xdd,0x17, 0x8b,0x46,4, 0x89,0x47,2, 0x8b,0x4f,2, 0xd9,0xe0}},
         {14,{0xd9,0x06, 0xdd,0x17, 0x8b,0x46,4, 0x89,0x47,2, 0x8b,0x0e, 0xd9,0xe0}},
         {12,{0xd9,0x06, 0xdd,0x1f, 0xd9,0x46,8, 0xd8,0x4e,0, 0xd9,0xe1}},
+        // FILD/FIST(P) m32. Read the integer back as a raw MOV, or
+        // convert it again before commit. Include earlier inexact
+        // arithmetic, integer range failures, and a late memory fault.
+        {6,  {0xdb,0x06, 0xd9,0xe0, 0xdb,0x1f}}, // FILD, FCHS, FISTP
+        {6,  {0xd9,0x06, 0xdb,0x17, 0x8b,0x07}},
+        {9,  {0xd9,0x06, 0xdb,0x1f, 0xdb,0x07, 0xd9,0x5f,4}},
+        {12, {0xd9,0x06, 0xd8,0x4e,4, 0xdb,0x17, 0xd8,0x46,8, 0xdb,0x1f}},
+        {9,  {0xd9,0x06, 0xd9,0x17, 0xdb,0x5f,4, 0x8b,0x07}},
+        {10, {0xd9,0x06, 0xdb,0x1f, 0xdb,0x46,8, 0xdb,0x5f,4}},
+        {9,  {0xdd,0x06, 0xdb,0x17, 0x8b,0x07, 0xd9,0x5f,4}},
         // Three m32 products and both intermediate FADDPs. Observe
         // the popped slot, its replacement and the ninth operand.
 #define RS_TEST_DOT 0xd9,0x06, 0xd8,0x4e,4, 0xd9,0x46,8, 0xd8,0x4e,12, \
@@ -507,9 +517,11 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
     }
     XCHECK(extended_narrow(linear, physical));
     XCHECK(narrow_rounding(linear, physical));
-    enum { dots = sizeof patterns / sizeof patterns[0] - 4 };
+    enum { dots = sizeof patterns / sizeof patterns[0] - 4, integers = dots - 7 };
     for (unsigned kind = 0; kind < sizeof patterns / sizeof patterns[0]; ++kind)
     for (unsigned mode = 0; mode < 3; ++mode) {
+        bool integer = kind >= integers && kind < dots;
+        if (integer && (mode == 2 || (!mode && kind == dots-1))) continue;
         if (kind >= dots && mode != 2) continue;
         if ((kind == 4 || kind == 31) && !mode) continue;
         if (kind >= 9 && kind < 21 && mode != 2) continue;
@@ -611,6 +623,32 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
             if (kind >= 30 && ((i & 31) == 16 || (i & 31) == 18 || (i & 31) == 19)) {
                 const uint32_t samples[] = {0x3f000000,0x40000000,0xbf400000,0x3fe00000};
                 memcpy(base, samples, sizeof samples);
+            }
+            if (integer) {
+                static const uint32_t ints[] = {
+                    0, 1, -1u, 0x1000000, 0xff000000, 0xffffff, 0xff000001,
+                    0x1000001, 0xfeffffff, 0x7fffffff, 0x80000000, 0x2000000
+                };
+                static const uint32_t floats[] = {
+                    0, 0x80000000, 0x3effffff, 0x3f000000, 0x3f000001,
+                    0xbfc00000, 0x40200000, 0x4effffff, 0x4f000000,
+                    0xcf000000, 0xcf000001, 0x7fc00001
+                };
+                unsigned sample = (i & 31) == 18 ? 1 : (i >> 2) % 12;
+                rs_write(base, 4, kind == integers ? ints[sample] : floats[sample]);
+                rs_write(base+4, 4, 0x3fc00000);
+                rs_write(base+8, 4, kind == integers+5 ? ints[sample] : 0x3e800000);
+                if (kind == dots-1) {
+                    const uint64_t values[] = {
+                        0, UINT64_C(0x3ff8000000000000), UINT64_C(0xbfe0000000000000),
+                        UINT64_C(0x41dfffffffe00000), UINT64_C(0x41dffffffff00000),
+                        UINT64_C(0x41e0000000000000), UINT64_C(0xc1e0000000000000),
+                        UINT64_C(0xc1e0000000100000), UINT64_C(0x7ff0000000000000),
+                        UINT64_C(0x3ff0000000000001), UINT64_C(0x3fffffffffffffff),
+                        UINT64_C(0x8000000000000000)
+                    };
+                    memcpy(base, values+sample, 8);
+                }
             }
             if (kind >= dots) {
                 unsigned test = i & 31;
@@ -736,9 +774,13 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
     laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
     laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
     static const unsigned precision[] = {64, 53, 24};
-    for (unsigned trial = 0; trial < 2 * 3 * 28; ++trial) {
-        unsigned kind = trial % 28, pc_bits = precision[trial / 28 % 3];
-        bool alternate = trial >= 3 * 28;
+    enum { real_trials = 2 * 3 * 28 };
+    for (unsigned trial = 0; trial < real_trials + 8; ++trial) {
+        bool integer = trial >= real_trials;
+        bool load_integer = integer && (trial & 1);
+        unsigned kind = integer ? trial & 2 : trial % 28;
+        unsigned pc_bits = integer ? (trial & 4 ? 53 : 24) : precision[trial / 28 % 3];
+        bool alternate = !integer && trial >= 3 * 28;
         unsigned source = !alternate ? pc_bits : pc_bits != 64 ? 64 :
                           (kind & 1) || (kind >= 4 && kind < 10) ? 53 : 24;
         // Binary32 cannot hold an arbitrary FLD m64 before the first
@@ -755,6 +797,10 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
         };
         unsigned cut[] = {0,2,10,26,sizeof bytes};
         bytes[sizeof bytes-1] = (uint8_t)(0u - sizeof bytes);
+        if (integer) {
+            if (load_integer) bytes[0] = 0xdb; // FILD m32
+            bytes[21] = 0xdb; // FISTP m32
+        }
         if (kind & 1) { bytes[0] = 0xdd; bytes[11] = 0x46; } // FLD f64 / FADD
         // A store can set the working inexact bit without replacing
         // the flags from a previous operation.
@@ -887,7 +933,13 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             }
             // Reject overflow/underflow after a successful FLD and
             // integer node. No pending store or working flag can leak.
-            bool range = (test == 8 || test == 9) &&
+            if (load_integer) {
+                for (unsigned off = 0; off < 64; off += 16) {
+                    int32_t q = (int32_t)(x87_sample() & 0x3fffff) - 0x200000;
+                    memcpy(data+off, &q, 4);
+                }
+            }
+            bool range = !load_integer && (test == 8 || test == 9) &&
                          ((pc_bits == 24 && kind == 0) || (pc_bits == 53 && kind == 4));
             if (range && pc_bits == 24) {
                 uint32_t operands[] = {test == 8 ? 0x7f7fffff : 0x00800001, test == 8 ? 0x40000000 : 0x3e800000};
@@ -896,6 +948,15 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
                 uint64_t operand = test == 8 ? UINT64_C(0x7fefffffffffffff) : UINT64_C(0x0010000000000000);
                 memcpy(data, &operand, sizeof operand);
             }
+            // An invalid second-node integer conversion may not
+            // retire any part of the node, including its MOV.
+            if (integer && test == 10) {
+                uint32_t too_large[] = {load_integer ? 2u : 0x40000000u, 0x4e800000, 0};
+                memcpy(data, too_large, sizeof too_large);
+                range = true;
+            }
+            bool inexact_load = load_integer && test == 11 && pc_bits == 24;
+            if (inexact_load) rs_write(data, 4, 0x1000001);
             RSChain x = {.pc=leaf[0].tag, .code=data+512, .ram=cpu_rs_user_map()};
             x.frame.r[RS_SI] = linear;
             x.frame.r[RS_DI] = linear + (test == 2 ? 504 : test == 3 ? 4084 : 96);
@@ -935,7 +996,7 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
                 bool preloaded = kind == 20 || kind == 21;
                 unsigned nan_step = (kind < 4 || compare) && !preloaded ? 6 : 4;
                 if ((kind >= 8 && !compare && step == 4) || ref.frame.budget < reserve[n] ||
-                    ((test == 4 || (preloaded && test == 5)) && step == 0) ||
+                    ((test == 4 || inexact_load || (preloaded && test == 5)) && step == 0) ||
                     (test == 1 && kind < 22 && step == nan_step) ||
                     ((range || fault) && step == 2)) break;
                 XCHECK(pc == b->tag);
