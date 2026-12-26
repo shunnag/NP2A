@@ -1941,6 +1941,75 @@ static int cache_prefetch(uint32_t linear, unsigned physical)
     return 1;
 }
 
+// Change a target ending at the last byte of a different page.
+// A data hit alone grants nothing. Exercise a missing translation,
+// another address in the very same slot, a supervisor mapping,
+// INVLPG after the first fetch and a switch to the other CPU.
+static int cache_itlb(uint32_t linear, unsigned physical)
+{
+    const I386STAT saved = CPU_STATSAVE;
+    const unsigned cpu = rs_mp_id;
+    enum { fetch = CPU_PAGE_READ_CODE | CPU_PAGE_USER_MODE };
+    unsigned id = 250000;
+    uint32_t pc = linear + 3072, page = linear + 4096, target = page + 4091;
+    uint32_t table = 0x60000 + ((page + 0x400000) >> 22) * 4;
+    uint32_t prior = memp_read32(table), slot = memp_read32(0x6100c);
+    uint8_t *p = mem + physical + 3072;
+    uint8_t bytes[] = {0x42,0x89,0xd0,0xe9,0,0,0,0};
+    uint8_t end[] = {0x46,0x89,0xf1,0xeb,0x1d};
+    uint32_t rel = target - pc - sizeof bytes;
+    memcpy(bytes + 4, &rel, 4);
+    memcpy(p, bytes, sizeof bytes);
+    RSBlock *a = cache_leaf(pc, p, sizeof bytes);
+    RSBlock *b = cache_leaf(target, end, sizeof end);
+    XCHECK(a && b && a != b);
+    a->plan.visits = b->plan.visits = RS_DECLINED;
+    memp_write32(table, 0x61007);
+    for (unsigned i = 0; i < 32768; ++i, ++id) {
+        unsigned kind = i & 7;
+        unsigned pa = 0x64000 + ((i >> 3) & 1) * 4096;
+        uint8_t *q = mem + pa + 4091;
+        memcpy(q, end, sizeof end);
+        rs_mp_id = (i >> 4) & 1;
+        rs_mp_tlb_select();
+        tlb_flush_page(page);
+        memp_write32(0x6100c, pa | (kind == 1 ? 3 : 7));
+        if (kind == 0)
+            XCHECK(laddr2paddr(page, CPU_PAGE_READ_DATA | CPU_PAGE_USER_MODE) == pa);
+        else XCHECK(laddr2paddr(page, kind == 1 ? CPU_PAGE_READ_CODE : fetch) == pa);
+        if (kind == 2) tlb_flush_page(page);
+        if (kind == 3) XCHECK(laddr2paddr(page + 0x400000, fetch) == pa);
+        if (kind == 4) q[0] ^= 1;
+        if (kind == 5) q[4] ^= 1;
+        if (kind == 6) {
+            rs_mp_id ^= 1;
+            rs_mp_tlb_select();
+            tlb_flush_page(page);
+        }
+        CPU_EDX = i;
+        CPU_ESI = i + 10;
+        CPU_ECX = 0;
+        CPU_EIP = pc;
+        CPU_BASECLOCK = CPU_REMCLOCK = 100;
+        XCHECK(rs_chain_execute(a, pc, p));
+        bool ok = kind == 7;
+        XCHECK(CPU_EDX == i + 1 && CPU_EAX == i + 1);
+        XCHECK(CPU_ESI == i + 10 + ok && CPU_ECX == (ok ? i + 11 : 0));
+        XCHECK(CPU_EIP == target + (ok ? 5 + 0x1d : 0));
+        XCHECK(CPU_PREV_EIP == (ok ? target : pc) + 3);
+    }
+    rs_mp_id = cpu;
+    rs_mp_tlb_clear();
+    memp_write32(table, prior);
+    memp_write32(0x6100c, slot);
+    CPU_STATSAVE = saved;
+    a->plan = b->plan = (RSPlan){0};
+    XCHECK(laddr2paddr(linear, fetch) == physical);
+    XCHECK(laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_PAGE_USER_MODE) == physical);
+    puts("RS chain: 32768 ITLB permissions, collisions, revocations, code edits and CPU switches OK");
+    return 1;
+}
+
 static int cache_sets(uint32_t linear, unsigned physical)
 {
     unsigned id = 98000;
@@ -1994,6 +2063,7 @@ static int cache_sets(uint32_t linear, unsigned physical)
         XCHECK(!h->plan.visits && pc == h->tag && !prev && x.frame.budget == 100);
         if (i) p[5] ^= 1;
     }
+    XCHECK(cache_itlb(linear, physical));
     XCHECK(cache_prefetch(linear, physical));
     XCHECK(cache_mmx(linear, physical));
     XCHECK(cache_emms(linear, physical));
