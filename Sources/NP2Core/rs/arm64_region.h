@@ -728,7 +728,7 @@ bool rs_lower_region_as(const RSBlock *const blocks[], unsigned n, RSRegion *g, 
         put(e, 0xd53b4420 | b);
         access_reg(e, true, 4, a, frame, SLOT(host_fpcr));
         access_reg(e, true, 4, b, frame, SLOT(host_fpsr));
-        put(e, 0xd51b441f); // MSR FPCR,XZR
+        fp_narrow_control(e);
     }
     if (g->vectors) {
         access_reg(e, true, 4, zr, frame, GRAPH_SLOT(vector_visit));

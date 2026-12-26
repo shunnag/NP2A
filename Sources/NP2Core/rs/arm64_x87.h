@@ -662,6 +662,15 @@ static void fp_narrow_status(FPStack *f, unsigned last, bool prior)
     fp_guard(f, put(e, 0x35000000 | a));
 }
 
+// Install only the two validated rounding bits, keeping traps, flush
+// modes and default-NaN handling disabled. Both exits restore the caller.
+static void fp_narrow_control(Emit *e)
+{
+    access_reg(e, false, 4, a, frame, X87_SLOT(fp_round));
+    put(e, 0x53000000 | (10 << 16) | (1 << 10) | (a << 5) | a); // UBFIZ Wa,Wa,#22,#2
+    put(e, 0xd51b4400 | a); // MSR FPCR,Xa
+}
+
 static void graph_stack_fp(Emit *e, const RSBlock *block, unsigned first, const RSRegion *g,
                            unsigned origin, FPInputs in, SideExit *side)
 {
@@ -826,7 +835,7 @@ bool rs_lower_x87(const RSBlock *block, unsigned precision, RSCode *out, RSX87Pl
     } else {
         put(e, 0xd53b4400 | 9);
         put(e, 0xd53b4420 | 11);
-        put(e, 0xd51b441f);
+        fp_narrow_control(e);
         put(e, 0xd51b443f);
     }
     // The SoftFloat working flags contain just the last arithmetic

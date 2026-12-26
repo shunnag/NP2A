@@ -95,6 +95,7 @@ typedef struct {
     // may change fp_address but cannot change these fields.
     uint32_t fp_dirty, fp_sw, fp_id, fp_offset, fp_segment;
     uint32_t fp_precision; // actual width selected at region entry
+    uint32_t fp_round; // Arm RMode only, independent of the live SSE bank
     const RSBlock *fp_request; // compile a second precision after restoring the CPU
     uint64_t fp_saved_control, fp_saved_status;
 } RSChain;

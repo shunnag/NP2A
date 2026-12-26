@@ -362,6 +362,64 @@ static int extended_narrow(uint32_t linear, unsigned physical)
     return 1;
 }
 
+// +/-1 plus another value of the same sign, just below, on or
+// above a half-ulp. Check a single published leaf in all four modes
+// against bit patterns independent of both SoftFloat and the host ALU.
+static int narrow_rounding(uint32_t linear, unsigned physical)
+{
+    extern const void * MEMCALL cpu_rs_user_map(void);
+    unsigned id = 0;
+    const FPU_STAT_S saved = FPU_STAT;
+    const __typeof__(FPU_REGS) regs = FPU_REGS;
+    unsigned prior = softfloat_exceptionFlags;
+    uint8_t *data = mem + physical;
+    for (unsigned wide = 0; wide <= 1; ++wide) {
+        unsigned cw = wide ? 0x27f : 0x7f;
+        unsigned width = wide ? 8 : 4;
+        uint8_t bytes[] = {wide ? 0xdd : 0xd9,0x06, wide ? 0xdc : 0xd8,0x46,8,
+                           wide ? 0xdd : 0xd9,0x1f};
+        RSBlock b = {0};
+        // Compile with truncation selected, then change RC both ways.
+        FPU_CTRLWORD = cw | 0xc00;
+        rs_decode_block(&b, bytes, sizeof bytes, RS_OP32 | RS_AS32);
+        XCHECK(rs_x87_compile(&b) && b.plan.stack.run);
+        for (unsigned sign = 0; sign < 2; ++sign)
+        for (unsigned odd = 0; odd < 2; ++odd)
+        for (unsigned step = 0; step < 3; ++step)
+        for (unsigned rc = 0; rc < 4; ++rc, ++id) {
+            uint64_t high = (uint64_t)sign << (width*8 - 1);
+            uint64_t one = wide ? UINT64_C(0x3ff0000000000000) : 0x3f800000;
+            uint64_t half = wide ? UINT64_C(0x3ca0000000000000) : 0x33800000;
+            uint64_t a = (high | one) + odd, b2 = (high | half) + step - 1;
+            uint64_t expected = a + (!rc ? (step == 2 || (step == 1 && odd)) :
+                                      rc == 1 ? sign : rc == 2 ? !sign : 0);
+            memcpy(data, &a, width);
+            memcpy(data+8, &b2, width);
+            memset(data+16, 0xa5, width+1);
+            FPU_CTRLWORD = cw | (rc << 10);
+            FPU_STATUSWORD = 0;
+            FPU_STAT_TOP = id & 7;
+            for (unsigned j = 0; j < 8; ++j) FPU_STAT.tag[j] = TAG_Empty;
+            softfloat_exceptionFlags = softfloat_flag_invalid;
+            rs_x87_select();
+            RSChain x = {.pc = 0x418201, .code = bytes, .issue = &b, .ram = cpu_rs_user_map()};
+            x.frame.r[RS_SI] = linear;
+            x.frame.r[RS_DI] = linear + 16;
+            x.frame.budget = 400;
+            XCHECK(stack_run(&x, &b));
+            XCHECK(!memcmp(&expected, data+16, width) && data[16+width] == 0xa5);
+            XCHECK(FPU_STAT_TOP == (id & 7) && (FPU_STATUSWORD & FP_PE_FLAG));
+            XCHECK(softfloat_exceptionFlags == softfloat_flag_inexact);
+        }
+    }
+    FPU_STAT = saved;
+    FPU_REGS = regs;
+    rs_x87_select();
+    softfloat_exceptionFlags = prior;
+    printf("RS x87 rounding: %u signed halfway neighborhoods across all four RC modes OK\n", id);
+    return 1;
+}
+
 // Compare the linked interpreter and native execution on the same CPU,
 // including popped slots, operand scratch, and the exact failure edge.
 static int x87_stack_check(uint32_t linear, unsigned physical)
@@ -448,6 +506,7 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         laddr2paddr(linear + j*8192, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
     }
     XCHECK(extended_narrow(linear, physical));
+    XCHECK(narrow_rounding(linear, physical));
     enum { dots = sizeof patterns / sizeof patterns[0] - 4 };
     for (unsigned kind = 0; kind < sizeof patterns / sizeof patterns[0]; ++kind)
     for (unsigned mode = 0; mode < 3; ++mode) {
@@ -483,7 +542,11 @@ static int x87_stack_check(uint32_t linear, unsigned physical)
         }
         for (unsigned i = 0; i < N; ++i) {
             bool second = !kind && (i & 32);
-            FPU_CTRLWORD = (second ? alt : cw) | ((i & 31) == 11 ? 0x400 : 0);
+            unsigned active = second ? alt : cw;
+            // A published narrow leaf is reusable across all four RC
+            // values. Directed PC64 still must decline without changes.
+            unsigned rounding = active == 0x37f ? ((i & 31) == 11) : (i >> 6) & 3;
+            FPU_CTRLWORD = active | (rounding << 10);
             CPU_CR0 &= ~(CPU_CR0_TS | CPU_CR0_EM);
             FPU_STATUSWORD = x87_sample() & 0x473f;
             FPU_STAT_TOP = x87_sample() & 7;
@@ -810,6 +873,10 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
         leaf[0].plan.stack.run = leaf[2].plan.stack.run = NULL;
         for (unsigned i = 0; i < 4096; ++i, ++id) {
             unsigned test = i & 31;
+            if (pc_bits != 64) {
+                FPU_CTRLWORD = (FPU_CTRLWORD & ~0xc00u) | (((i >> 5) & 3) << 10);
+                rs_x87_select();
+            }
             for (unsigned off = 0; off < 192; off += 4) {
                 uint32_t v = (x87_sample() & 0x807fffffu) | 0x3f800000u;
                 if (off % 16 == 4 && ((kind & 1) || kind >= 4)) v = 0x3ff00000 | (v & 0x800fffffu);
@@ -898,9 +965,12 @@ static int x87_mixed_check(uint32_t linear, unsigned physical)
             FPU_REGS = regs;
             softfloat_exceptionFlags = softfloat_flag_invalid;
             if (!(i & 31)) {
-                FPU_CTRLWORD ^= alternate ? 0x400 : 0x200;
+                // Without an alternate, request the other precision.
+                // Otherwise use directed PC64 or unmask an exception.
+                unsigned reject = !alternate ? 0x200 : pc_bits == 64 ? 0x400 : 1;
+                FPU_CTRLWORD ^= reject;
                 XCHECK(!rs_x87_enter(&x, &g));
-                FPU_CTRLWORD ^= alternate ? 0x400 : 0x200;
+                FPU_CTRLWORD ^= reject;
             }
             XCHECK(rs_x87_enter(&x, &g) && x.fp_precision == pc_bits);
 #if defined(__aarch64__)

@@ -449,7 +449,18 @@ unsigned rs_x87_series(const RSOp *ops, unsigned count, RSFloatRun *run, const u
 static inline unsigned stack_precision(void)
 {
     unsigned cw = FPU_CTRLWORD & 0x0f3fu;
-    return cw == 0x003f ? 24 : cw == 0x023f ? 53 : cw == 0x033f ? 64 : 0;
+    // Narrow hardware arithmetic uses the live rounding control. The
+    // extended integer sequences require round-to-nearest-even.
+    if ((cw & 0x033f) == 0x003f) return 24;
+    if ((cw & 0x033f) == 0x023f) return 53;
+    return cw == 0x033f ? 64 : 0;
+}
+
+static inline unsigned stack_round(void)
+{
+    // RC orders down and up oppositely to AArch64 FPCR.RMode.
+    unsigned rc = FPU_CTRLWORD >> 10;
+    return ((rc & 1) << 1) | ((rc >> 1) & 1);
 }
 
 static inline bool stack_input(sw_extFloat80_t v, unsigned precision, uint64_t *bits)
@@ -502,6 +513,7 @@ static bool stack_run(RSChain *x, const RSBlock *b)
         } else if (!stack_input(v, precision, x->fp + slot)) return false;
     }
     x->fp_status = UINT32_MAX;
+    if (precision != 64) x->fp_round = stack_round();
     leaf(x);
     if (x->fp_status == UINT32_MAX) return false;
     // Nothing below can abort. Even the values in popped registers and
@@ -560,6 +572,7 @@ bool rs_x87_enter(RSChain *x, const RSRegion *g)
         !ready(g->op + 1) ||
         !CPU_STAT_PM || !CPU_STAT_PAGING || CPU_STAT_CPL != 3 || CPU_STAT_VM86 ||
         CPU_STAT_BP || CPU_STAT_BP_EVENT || CPU_TRAP || FPU_STAT.tag[8] > TAG_Zero) return false;
+    if (pc != 64) x->fp_round = stack_round();
     x->fp_id = x->fp_dirty = 0;
     x->fp_last = UINT32_MAX;
     if (g->fp_stack) {
