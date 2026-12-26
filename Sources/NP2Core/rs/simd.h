@@ -35,6 +35,17 @@ static inline bool rs_simd_ready(unsigned w)
            !(CPU_CR0 & (CPU_CR0_TS | CPU_CR0_EM));
 }
 
+// Match NP2kai's EMMS, including its reset of TOP and MMX mode. Leave
+// the register payloads and the ninth (x87 memory) operand untouched.
+static inline void rs_empty_mmx(void)
+{
+    _Static_assert(FPU_REG_NUM == 8, "MMX register count");
+    for (unsigned i = 0; i < FPU_REG_NUM; ++i) FPU_STAT.tag[i] = TAG_Empty;
+    FPU_STAT_TOP = 0;
+    FPU_STATUSWORD &= ~0x3800;
+    FPU_STAT.mmxenable = 0;
+}
+
 static inline void rs_mmx_tags(void)
 {
     if (!FPU_STAT.mmxenable) {

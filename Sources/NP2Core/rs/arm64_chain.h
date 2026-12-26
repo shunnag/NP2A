@@ -53,8 +53,11 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
         return path == RS_USER && k == RS_MOV && o->seg == RS_FS && o->width == 4 &&
                (o->mode & RS_AS32) && o->base == RS_NONE && o->index == RS_NONE && o->disp <= 4092;
     if (path == RS_USER && level >= RS_CHAIN_XMM && rs_chain_vector(o)) {
-        // No MMX aliases, extra CPUID bits or masked moves.
         unsigned cc = o->cc;
+        // Integer MMX only. No SSSE3/SSE4 instructions with extra feature bits.
+        if (k == RS_PACK && o->width == 8 && !rs_xmm_encoding(cc)) {
+            return cc >= RSV_MOVE && cc <= RSV_LSLI && !rs_vector_extension(cc);
+        }
         return cc == RSF_RCP || cc == RSF_RSQRT ||
                (o->width == 16 && cc >= RSV_MOVE && cc <= RSV_LSLI && cc != RSV_ALIGNR) ||
                cc == RSV_ALIGNED || cc == RSV_UNALIGNED || cc == RSV_LOW64 || cc == RSV_HIGH64 ||
@@ -79,6 +82,9 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
     if (rs_is_shift(k))
         return (k >= RS_SHL || (k <= RS_ROR && !prior->writer)) &&
                o->src == RS_IMM && (o->imm == 1 || (flat && !prior->writer && o->imm));
+    // The host commits a terminal EMMS only after every guard preceding
+    // it has passed. Do not include the next use of the x87 stack.
+    if (k == RS_EMMS) return path == RS_USER && level != RS_CHAIN_SCALAR && !rest;
     if (k == RS_FLAG) return o->opcode == 0xfa || o->opcode == 0xfc || o->opcode == 0xfd;
     if (k == RS_READ_CR || k == RS_WRITE_CR)
         return path == RS_FLAT || path >= RS_SUPER;
@@ -126,6 +132,9 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
         unsigned k = o->kind;
         unsigned rest = block->count - i - 1;
         if (!chain_supported(o, &pos, path, rest ? o + 1 : NULL, level, rest)) break;
+        unsigned bank = k == RS_PACK && o->width == 8 && !rs_xmm_encoding(o->cc) ? 8 : 16;
+        if ((k == RS_PACK || k == RS_XMM_DIRECT) && flow->simd.bank && flow->simd.bank != bank)
+            break;
         // These forms require a live privilege guard before entry.
         if (path == RS_V86 && (k == RS_POPF || (k == RS_PUSH && o->extra == RS_STACK_FLAGS)))
             flow->requires_if = true;
@@ -168,8 +177,8 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
         }
         if (k == RS_PACK || k == RS_XMM_DIRECT) {
             RSPlan *v = &flow->simd;
-            v->bank = 16;
-            v->xmm = true;
+            v->bank = bank;
+            v->xmm = bank == 16;
             flow->reads |= rs_reg_mask(o->base, 4) | rs_reg_mask(o->index, 4);
             if (rs_chain_vector(o) || o->cc == RSV_LOAD32) {
                 // Side exits save the whole output set, including destinations
@@ -774,6 +783,7 @@ bool rs_lower_chain_target(RSBlock *block, RSCode *out, RSPath path, RSChainLeve
     if (e->failed) return false;
     block->plan = (RSPlan){.bank = flow.simd.bank, .xmm = flow.simd.xmm, .floating = flow.simd.floating,
                            .path = path, .chain_ram = flow.ram, .count = pos.count, .size = pos.size,
+                           .emms = last->kind == RS_EMMS,
                            .minimum = clocks + extra - last->cycles + 1, .requires_if = flow.requires_if,
                            .reads_flags = flow.simd.reads_flags};
     out->bytes = 4 * e->n;

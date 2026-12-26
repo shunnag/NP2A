@@ -158,7 +158,8 @@ static inline RSProgress rs_unpack(uint32_t tag)
                         tag >> 17 & 63, tag >> 23 & 3, (tag >> 25 & 1) != 0, (tag >> 26 & 1) != 0};
 }
 RSPath rs_path(void);
-// Only user-mode chains and their serial regions may use the XMM bank.
+// Only user-mode chains and their serial regions may use SIMD.
+// RS_CHAIN_XMM also admits guarded integer MMX, in a separate bank.
 // Arithmetic also requires masked exceptions and an AFP-capable host.
 typedef enum { RS_CHAIN_SCALAR, RS_CHAIN_XMM, RS_CHAIN_AFP } RSChainLevel;
 // A loop keeps its back edge. For long, non-looping user traces,

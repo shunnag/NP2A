@@ -314,6 +314,14 @@ static inline Result scalar(RSRun *s, const RSOp *o, uint32_t next,
         s->pc = next;
         return MORE;
     }
+    if (k == RS_EMMS) {
+        // Leave feature checks and the #UD / #NM order to the native
+        // library whenever the guest cannot execute the instruction.
+        if (!rs_runtime.jit || !rs_xmm_context() || !rs_simd_ready(8)) return ASSIST;
+        rs_empty_mmx();
+        s->pc = next;
+        return END;
+    }
     if (k == RS_NOP) {
         if (o->opcode == 0x90 && !rs_padding_safe(s->pc, 1)) return ASSIST;
         s->pc = next;

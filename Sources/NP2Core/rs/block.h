@@ -22,7 +22,7 @@ typedef struct {
     uint16_t minimum, bytes;
     uint8_t count, size, writer, loop;
     uint8_t nmem, memory[RS_MAX_MEMORY];
-    bool video, conditional, requires_if, locked, reads_flags;
+    bool video, conditional, requires_if, locked, reads_flags, emms;
     uint8_t chain_ram; // required access mask (rs_access)
     uint8_t path; // RSPath for linked fragments, zero for loop traces
     uint8_t bank, vector_inputs, vector_outputs, extensions;

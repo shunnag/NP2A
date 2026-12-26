@@ -47,7 +47,9 @@ typedef struct {
     uint32_t low, span;
     uint32_t base, disp; // invariant frame register, lowest slot displacement
     RSPath path;
-    bool padding, vectors, floating, stack, fp_math, fp_stack;
+    bool padding;
+    uint8_t vectors; // none, 8-byte MMX or 16-byte XMM, never mixed
+    bool floating, stack, fp_math, fp_stack;
     uint8_t ram, count, fp_empty;
     uint8_t fp_precision; // zero for precision-independent predicates
     uint8_t other_precision; // zero unless the alternate entry was published

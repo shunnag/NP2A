@@ -48,7 +48,8 @@ bool rs_region_node(const RSBlock *b)
     // Region address folding and speculative workers use flat offsets.
     if (b->plan.chain_ram & RS_USER_FS) return false;
     bool flat = b->plan.path >= RS_FLAT;
-    if (b->plan.bank && (b->plan.bank != 16 || !b->plan.xmm || b->plan.path != RS_USER ||
+    if (b->plan.bank && ((b->plan.bank != 8 && b->plan.bank != 16) ||
+                         b->plan.xmm != (b->plan.bank == 16) || b->plan.path != RS_USER ||
                          (b->mode & RS_386))) return false;
     if ((b->mode & ~RS_386) != (flat ? RS_OP32 | RS_AS32 : 0) ||
         b->plan.path < RS_REAL || b->plan.path > RS_SUPER_WP ||
@@ -663,6 +664,7 @@ bool rs_lower_region_as(const RSBlock *const blocks[], unsigned n, RSRegion *g, 
             v->floating != block->plan.floating) return false;
         // Every output also belongs to the input set. A branch or
         // a failed guard can skip any number of the predicted writes.
+        if (bank.bank && v->bank && bank.bank != v->bank) return false;
         bank.bank |= v->bank;
         bank.vector_inputs |= v->vector_inputs;
         bank.vector_outputs |= v->vector_outputs;
@@ -705,7 +707,7 @@ bool rs_lower_region_as(const RSBlock *const blocks[], unsigned n, RSRegion *g, 
     Emit storage = { .words = out->words, .path = g->path, .indexed = !paged, .data_base = ram };
     Emit *e = &storage;
     SideExit guards[RS_REGION_OPS + 1];
-    g->vectors = bank.bank != 0;
+    g->vectors = bank.bank;
     if (g->vectors && rs_region_fp(g)) return false;
     // A balanced load/compare can share the general stack transaction.
     // Check its empty slots at the actual, possibly nonzero TOP. Retain

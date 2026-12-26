@@ -1445,6 +1445,203 @@ static int cache_precisions(uint32_t linear, unsigned physical)
     return 1;
 }
 
+// Check both dispatch paths against byte arithmetic. Reject the
+// overlapping code and partial-page stores after the earlier MMX ops.
+static int cache_mmx(uint32_t linear, unsigned physical)
+{
+    unsigned id = 98400;
+    I386STAT initial = CPU_STATSAVE;
+    __typeof__(i386cpuid) identity = i386cpuid;
+    i386cpuid.cpu_family = RS_FAMILY;
+    i386cpuid.cpu_model = RS_MODEL;
+    i386cpuid.cpu_stepping = RS_STEPPING;
+    i386cpuid.cpu_feature |= CPU_FEATURE_MMX | CPU_FEATURE_SSE | CPU_FEATURE_SSE2;
+    CPU_CR0 &= ~(CPU_CR0_TS | CPU_CR0_EM);
+    uint8_t *code = mem + physical + 2312;
+    uint32_t tag = linear + 2312;
+    static const uint8_t bytes[] = {
+        0x0f,0x6f,0x06, 0x0f,0xdc,0xc1, 0x0f,0x7f,0x07, 0xeb,0,
+        0x0f,0xef,0xc2, 0x0f,0x7f,0x47,8, 0xeb,0x1a
+    };
+    memcpy(code, bytes, sizeof bytes);
+    RSBlock *nodes[] = {rs_slot(tag), rs_slot(tag + 11)};
+    for (unsigned n = 0; n < 2; ++n) {
+        RSBlock *b = nodes[n];
+        unsigned pos = n ? 11 : 0, length = n ? sizeof bytes - 11 : 11;
+        *b = (RSBlock){.tag = tag + pos};
+        rs_decode_block(b, code + pos, length, RS_OP32 | RS_AS32);
+        RSCode text;
+        XCHECK(b->size == length);
+        XCHECK(rs_lower_chain_target(b, &text, RS_USER, RS_CHAIN_XMM) && b->plan.bank == 8);
+        b->plan.native = rs_host_publish(text.words, text.bytes);
+        b->plan.generation = rs_host_generation();
+        b->plan.visits = RS_HOT;
+        XCHECK(b->plan.native && b->count == b->plan.count);
+    }
+    XCHECK(laddr2paddr(tag, CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE) == physical + 2312);
+    laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+    laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
+    rs_region_build(nodes[0]);
+    XCHECK(nodes[0]->plan.visits == RS_LINKED && rs_region_cached(nodes[0]));
+    nodes[1]->plan.visits = RS_DECLINED;
+    for (unsigned i = 0; i < 16384; ++i, ++id) {
+        nodes[0]->plan.visits = i & 8 ? RS_LINKED : RS_DECLINED;
+        unsigned test = i & 7;
+        CPU_CR0 = (CPU_CR0 & ~CPU_CR0_TS) | (test == 6 ? CPU_CR0_TS : 0);
+        i386cpuid.cpu_feature |= CPU_FEATURE_MMX;
+        if (test == 7) i386cpuid.cpu_feature &= ~CPU_FEATURE_MMX;
+        unsigned src = test == 2 ? 4089 : 128 + (i >> 5 & 31);
+        unsigned dst = test == 3 ? 4090 : test == 4 ? 2312 : test == 5 ? 4088 : 320 + (i >> 4 & 63);
+        FPU_STAT.mmxenable = 0;
+        FPU_STAT_TOP = (i >> 4) & 7;
+        FPU_STATUSWORD = i ^ 0x3f38;
+        uint8_t sum[8], out[8], a[8];
+        for (unsigned k = 0; k < 8; k++) {
+            FPU_STAT.tag[k] = k & 1 ? TAG_Empty : TAG_Valid;
+            a[k] = (i * 41 + k * 7) & 255;
+            FPU_STAT.reg[1].b[k] = (i / 17 + k * 53) & 255;
+            FPU_STAT.reg[2].b[k] = (i / 31 + k * 23) & 255;
+            unsigned c = a[k] + FPU_STAT.reg[1].b[k];
+            sum[k] = c > 255 ? 255 : c;
+            out[k] = sum[k] ^ FPU_STAT.reg[2].b[k];
+        }
+        if (test != 2) memcpy(mem + physical + src, a, 8);
+        FPU_STAT_S after = FPU_STAT;
+        CPU_EIP = tag;
+        CPU_ESI = linear + src;
+        CPU_EDI = linear + dst;
+        CPU_BASECLOCK = CPU_REMCLOCK = 512;
+        bool run = test != 2 && test < 6;
+        XCHECK(rs_chain_execute(nodes[0], tag, code) == run);
+        if (run) {
+            after.mmxenable = 1;
+            for (unsigned k = 0; k < 8; k++) {
+                after.tag[k] = TAG_Valid;
+                after.reg[k].ul.ext = 0xffff;
+            }
+            memcpy(after.reg[0].b, test == 3 || test == 4 ? sum : out, 8);
+            XCHECK(!FPU_STAT_TOP && !(FPU_STATUSWORD & 0x3800));
+        }
+        XCHECK(CPU_EIP == tag + (!run ? 0 : (test == 3 || test == 4) ? 6 :
+                                     test == 5 ? 14 : sizeof bytes + 0x1a));
+        XCHECK(!memcmp(code, bytes, sizeof bytes));
+        XCHECK(!memcmp(after.reg, FPU_STAT.reg, sizeof after.reg));
+        XCHECK(!memcmp(after.tag, FPU_STAT.tag, sizeof after.tag));
+        XCHECK(FPU_STAT.mmxenable == after.mmxenable);
+        if (test == 5 || test < 2) XCHECK(!memcmp(sum, mem + physical + dst, 8));
+        if (test < 2) XCHECK(!memcmp(out, mem + physical + dst + 8, 8));
+    }
+    for (unsigned n = 0; n < 2; ++n) nodes[n]->plan = (RSPlan){0};
+    CPU_STATSAVE = initial;
+    i386cpuid = identity;
+    puts("RS MMX: 16384 comparisons with x87 aliases, late guards and TS OK");
+    return 1;
+}
+
+// Standalone EMMS, a pair of MOVQ transfers, then integer MOVs.
+// Only a complete EMMS can make the x87 registers empty.
+static int cache_emms(uint32_t linear, unsigned physical)
+{
+    unsigned id = 0;
+    I386STAT initial = CPU_STATSAVE;
+    __typeof__(i386cpuid) identity = i386cpuid;
+    i386cpuid.cpu_family = RS_FAMILY;
+    i386cpuid.cpu_model = RS_MODEL;
+    i386cpuid.cpu_stepping = RS_STEPPING;
+    static const uint8_t bytes[][9] = {
+        {2, 0x0f,0x77},
+        {8, 0x0f,0x6f,0x06, 0x0f,0x7f,0x07, 0x0f,0x77},
+        {6, 0x89,0xd8, 0x8b,0x0e, 0x0f,0x77}
+    };
+    static const uint8_t prefix[] = {0x66,0x67,0x26,0x2e,0x36,0x3e,0x64,0x65,0xf0,0xf2,0xf3};
+    RSOp op;
+    for (unsigned j = 0; j < sizeof prefix; ++j) {
+        uint8_t data[] = {prefix[j],0x0f,0x77};
+        XCHECK(rs_decode(&op, data, 3, 3) && op.kind == RS_SERVICE);
+    }
+    XCHECK(rs_decode(&op, bytes[0] + 1, 1, 3) == 1 && op.kind == RS_SERVICE);
+    XCHECK(rs_decode(&op, bytes[0] + 1, 2, 0) == 1 && op.kind == RS_SERVICE);
+    XCHECK(rs_decode(&op, bytes[0] + 1, 2, 3) == 2 && op.kind == RS_EMMS && op.cycles == 2);
+    uint32_t tag = linear + 2608;
+    uint8_t *code = mem + physical + 2608;
+    XCHECK(laddr2paddr(tag, CPU_PAGE_READ_CODE | CPU_STAT_USER_MODE) == physical + 2608);
+    laddr2paddr(linear, CPU_PAGE_READ_DATA | CPU_STAT_USER_MODE);
+    laddr2paddr(linear, CPU_PAGE_WRITE_DATA | CPU_STAT_USER_MODE);
+    for (unsigned seq = 0; seq < 3; ++seq) {
+        RSBlock *b = rs_slot(tag);
+        unsigned len = bytes[seq][0];
+        memcpy(code, bytes[seq] + 1, len);
+        *b = (RSBlock){.tag = tag};
+        rs_decode_block(b, code, len, RS_OP32 | RS_AS32);
+        RSCode text;
+        XCHECK(b->size == len && b->op[b->count - 1].kind == RS_EMMS);
+        XCHECK(rs_lower_chain_target(b, &text, RS_USER, RS_CHAIN_XMM));
+        XCHECK(b->plan.emms && b->plan.count == b->count && !rs_region_node(b));
+        b->plan.native = rs_host_publish(text.words, text.bytes);
+        XCHECK(b->plan.native);
+        b->plan.generation = rs_host_generation();
+        b->plan.visits = RS_DECLINED;
+        for (unsigned i = 0; i < 4096; ++i, ++id) {
+            unsigned gate = i & 7;
+            CPU_CR0 &= ~(CPU_CR0_TS | CPU_CR0_EM);
+            if (gate == 0 || gate == 1) CPU_CR0 |= CPU_CR0_TS;
+            if (gate == 0 || gate == 2) CPU_CR0 |= CPU_CR0_EM;
+            i386cpuid.cpu_feature |= CPU_FEATURE_MMX | CPU_FEATURE_SSE | CPU_FEATURE_SSE2;
+            if (gate == 3) i386cpuid.cpu_feature &= ~CPU_FEATURE_MMX;
+            if (gate == 4) i386cpuid.cpu_feature &= ~CPU_FEATURE_SSE2;
+            CPU_EIP = tag;
+            CPU_ESI = linear + ((i & 8) ? 4095 : 160);
+            CPU_EDI = linear + ((i & 16) ? 4091 : 256);
+            CPU_BASECLOCK = CPU_REMCLOCK = 128;
+            FPU_STAT.mmxenable = (i >> 5) & 1;
+            FPU_STAT_TOP = (i >> 6) & 7;
+            FPU_STATUSWORD = x87_sample();
+            for (unsigned k = 0; k < 9; ++k) {
+                FPU_STAT.tag[k] = x87_sample() & 3;
+                for (unsigned j = 0; j < 8; ++j) FPU_STAT.reg[k].b[j] = x87_sample();
+            }
+            FPU_STAT_S want = FPU_STAT;
+            __typeof__(FPU_REGS) regs = FPU_REGS;
+            bool valid = gate >= 5, fetched = valid && !(i & 8);
+            unsigned count = valid ? b->count : 0;
+            if (seq == 1 && valid && !fetched) count = 0;
+            if (seq == 1 && fetched && (i & 16)) count = 1;
+            if (seq == 2 && valid && !fetched) count = 1;
+            if (seq == 1 && fetched) {
+                memcpy(want.reg[0].b, mem + physical + 160, 8);
+                if (!want.mmxenable) for (unsigned k = 0; k < 8; ++k) {
+                    want.tag[k] = TAG_Valid;
+                    want.reg[k].ul.ext = 0xffff;
+                }
+                want.mmxenable = 1;
+                want.top = 0;
+                regs.status &= ~0x3800;
+            }
+            if (count == b->count) {
+                for (unsigned k = 0; k < 8; ++k) want.tag[k] = TAG_Empty;
+                want.mmxenable = 0;
+                want.top = 0;
+                regs.status &= ~0x3800;
+            }
+            XCHECK(rs_chain_execute(b, tag, code) == (count != 0));
+            XCHECK(!memcmp(&want, &FPU_STAT, sizeof want));
+            XCHECK(!memcmp(&regs, &FPU_REGS, sizeof regs));
+            unsigned pc = tag, cycles = 0;
+            for (unsigned k = 0; k < count; ++k) {
+                XCHECK(k + 1 != count || CPU_PREV_EIP == pc);
+                pc += b->op[k].len;
+                cycles += b->op[k].cycles;
+            }
+            XCHECK(CPU_EIP == pc && CPU_REMCLOCK == 128 - (int)cycles);
+        }
+        b->plan = (RSPlan){0};
+    }
+    i386cpuid = identity;
+    CPU_STATSAVE = initial;
+    puts("RS EMMS: 12288 complete, declined and partial exits OK");
+    return 1;
+}
+
 // Two stack reads fit. A third one is beyond the page and might
 // never execute. Only failed entry probes can retire the eager plan.
 static int cache_frame(uint32_t linear, unsigned physical)
@@ -1601,6 +1798,8 @@ static int cache_sets(uint32_t linear, unsigned physical)
         XCHECK(!h->plan.visits && pc == h->tag && !prev && x.frame.budget == 100);
         if (i) p[5] ^= 1;
     }
+    XCHECK(cache_mmx(linear, physical));
+    XCHECK(cache_emms(linear, physical));
     XCHECK(cache_frame(linear, physical));
     XCHECK(cache_precisions(linear, physical));
     rs_clear_regions();

@@ -179,7 +179,15 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
             } else if (b->plan.visits < RS_HOT) b->plan.visits++;
             else if (b->plan.visits == RS_HOT && !request) request = b;
         }
-        if (b->plan.bank && !rs_chain_xmm(&x, b->plan.floating)) {
+        // MMX aliases x87. Never overwrite an XMM bank that still
+        // belongs to a previous fragment. Commit touched MMX values
+        // before any later instruction can observe x87 or run EMMS.
+        if (path == RS_USER && b->plan.emms && (!rs_xmm_context() || !rs_simd_ready(8))) break;
+        if (b->plan.bank == 8) {
+            if (x.vectors || path != RS_USER || !rs_xmm_context() || !rs_simd_ready(8)) break;
+            rs_release_xmm(&x);
+            rs_simd_load(s->vectors, 8);
+        } else if (b->plan.bank && !rs_chain_xmm(&x, b->plan.floating)) {
             break;
         }
         x.pc = pc;
@@ -206,8 +214,15 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
                     math |= rs_chain_math(op);
                 }
             }
-            x.vectors += touched;
-            x.arithmetic += math;
+            if (b->plan.bank == 8) {
+                if (touched) {
+                    rs_simd_save(s->vectors, 8);
+                    rs_runtime.simd_runs++;
+                }
+            } else {
+                x.vectors += touched;
+                x.arithmetic += math;
+            }
         }
         if (!flat) segments |= stop.segments;
         if (stop.prev) x.recorded = 1;
@@ -258,6 +273,7 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
             }
         }
         if (stop.count != b->plan.count) break;
+        if (path == RS_USER && o->kind == RS_EMMS) rs_empty_mmx();
 follow:
         if (s->budget <= 0 || o->kind == RS_POPF || pc > mask) break;
         if (pc == UINT16_MAX && path == RS_REAL && advance == UINT16_MAX &&

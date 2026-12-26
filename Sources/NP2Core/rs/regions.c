@@ -192,7 +192,11 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
         }
         if (x->fp_precision != g->fp_precision) run = e->alternate;
     }
-    if (g->vectors && !rs_chain_xmm(x, g->floating)) return NULL;
+    if (g->vectors == 8) {
+        if (x->vectors || !rs_xmm_context() || !rs_simd_ready(8)) return NULL;
+        rs_release_xmm(x);
+        rs_simd_load(x->frame.vectors, 8);
+    } else if (g->vectors && !rs_chain_xmm(x, g->floating)) return NULL;
     x->overflow = flags->ov;
     run(x);
     if (!x->last) {
@@ -212,7 +216,12 @@ const RSOp *rs_region_run(RSBlock *b, RSChain *x, const uint8_t *code,
     }
     if (g->base < 8 && b->plan.slot_misses) b->plan.slot_misses = 0;
     if (rs_region_fp(g) && x->fp_id) rs_x87_leave(x, g);
-    if (g->vectors) {
+    if (g->vectors == 8) {
+        if (x->vector_visit) {
+            rs_simd_save(x->frame.vectors, 8);
+            rs_runtime.simd_runs++;
+        }
+    } else if (g->vectors) {
         x->vectors += !!x->vector_visit;
         x->arithmetic += !!x->math_visit;
     }
