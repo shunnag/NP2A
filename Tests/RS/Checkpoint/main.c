@@ -1,6 +1,7 @@
 /* Reproduce a Windows 2000 time slice on a temporary HDI. Nothing here
  * is compiled into the app. Copyright (c) 2026 shunnag. MIT licence. */
 #include <NP2ACoreAPI.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +37,19 @@ int main(int argc, char **argv)
     api->reset();
     int playback = strcmp(argv[3], "-");
     if (playback) OK(api->state_load(argv[3]));
+    /* A state can reopen an absolute path independently of hdd_set.
+     * Check the actual media, including any unexpected additional drives,
+     * before the first guest instruction. hdd_get reports configuration. */
+    char expected[PATH_MAX + 16], mounted[sizeof(expected)];
+    int length = snprintf(expected, sizeof(expected), "ide0\thdd\t%s\n", argv[2]);
+    if (length < 0 || (size_t)length >= sizeof(expected) ||
+        api->images_in_use(mounted, sizeof(mounted)) != NP2A_OK || strcmp(mounted, expected) ||
+        lstat(argv[2], &hd) || !S_ISREG(hd.st_mode) || hd.st_nlink != 1 ||
+        hd.st_dev != local.st_dev || hd.st_ino != local.st_ino) {
+        fprintf(stderr, "Expected only the current temporary system.hdi in IDE0\n");
+        api->terminate();
+        return 3;
+    }
     unsigned frames = (unsigned)atoi(argv[4]);
     uLong sound = 0;
     int16_t pcm[8192];

@@ -46,6 +46,7 @@ def main():
             subprocess.run([sys.executable, ROOT / "Tests/RS/Win32/replay.py"], cwd=ROOT, check=True)
             if (ROOT / "Scripts/check-rs-win2000-samples").is_file():
                 subprocess.run([sys.executable, ROOT / "Tests/RS/ND2/test-samples.py"], cwd=ROOT, check=True)
+            subprocess.run([ROOT / "Scripts/benchmark-rs-checkpoint", "--self-test"], cwd=ROOT, check=True)
             check("lab", "--x87")
             for test in ("test-rs-pcmp", "test-core-x87", "test-rs-nd2-core"):
                 subprocess.run([ROOT / "Scripts" / test], cwd=ROOT, check=True)

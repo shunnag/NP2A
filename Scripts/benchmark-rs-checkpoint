@@ -10,6 +10,7 @@ from pathlib import Path
 import runpy
 import shutil
 import statistics
+import struct
 import subprocess
 import tempfile
 
@@ -99,15 +100,51 @@ def compare(tmp, tests, hdi, start, frames, repeat):
         print(f"{label}: median CPU {cpu:.2f} ms, wall {wall:.2f} ms")
 
 
+def test_disk_path(tmp, binary):
+    """Exercise both a normal replay and a state that reopens another VM's disk."""
+    blank = tmp / "blank.hdi"
+    with blank.open("xb") as disk:
+        disk.write(struct.pack("<8I", 0, 0, 4096, 1048576, 512, 32, 8, 8))
+        disk.truncate(4096 + 1048576)
+    compare(tmp, [("current", binary)], blank, 8, 8, 2)
+
+    vm = tmp / "vm"
+    other = tmp / "other"
+    other.mkdir()
+    shutil.copyfile(vm / "np2a.ini", other / "np2a.ini")
+    disks = [directory / "system.hdi" for directory in (vm, other)]
+    for path in disks:
+        VD["duplicate_hdi"](tmp / "input.hdi", path)
+        os.utime(path, (946771200, 946771200))
+    before = [(digest(path), path.stat().st_mtime_ns) for path in disks]
+    output = other / "unexpected.s0"
+    result = subprocess.run([binary, other, disks[1], tmp / "input.s0", "8", output],
+                            cwd=other, timeout=120, text=True, capture_output=True)
+    if (result.returncode != 3 or "Expected only the current temporary system.hdi" not in result.stderr
+            or output.exists() or before != [(digest(p), p.stat().st_mtime_ns) for p in disks]):
+        raise SystemExit(f"Wrong-disk replay was not rejected cleanly: {result}")
+    print("Rejected a relocated state before running the guest. Both HDIs unchanged.")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--hdi", type=Path, required=True, help="shut-down Xe10 + 86 desktop")
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--hdi", type=Path, help="shut-down Xe10 + 86 desktop")
+    source.add_argument("--self-test", action="store_true", help="test disk isolation with a generated HDI")
     p.add_argument("--start", type=int, help="frame to save (default 5000)")
     p.add_argument("--frames", type=int, help="length of replay (default 1000)")
     p.add_argument("--suite", action="store_true", help="replay all five fixed boot and desktop intervals")
     p.add_argument("--repeat", type=int, default=4, help="samples per CPU, even for ABBA")
     p.add_argument("--baseline", choices=(*W["CANDIDATES"], *CHAIN_BASES))
     args = p.parse_args()
+    os.umask(0o077)
+    if args.self_test:
+        if args.suite or args.baseline or args.start is not None or args.frames is not None:
+            p.error("--self-test uses fixed replay settings")
+        with tempfile.TemporaryDirectory(prefix="rs-checkpoint-") as name:
+            tmp = Path(name).resolve()
+            test_disk_path(tmp, build(tmp))
+        return
     if not args.hdi.is_file() or args.hdi.suffix.lower() != ".hdi":
         p.error("Supply a local Windows 2000 SP4 HDI")
     if args.suite and (args.start is not None or args.frames is not None):
@@ -116,7 +153,6 @@ def main():
     frames = 1000 if args.frames is None else args.frames
     if not (0 < start <= 50000 and 0 < frames <= 50000 and 2 <= args.repeat <= 100):
         p.error("Use 1-50000 frames and 2-100 samples")
-    os.umask(0o077)
     original = digest(args.hdi)
     try:
         with tempfile.TemporaryDirectory(prefix="rs-checkpoint-") as name:

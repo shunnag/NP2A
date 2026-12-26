@@ -38,6 +38,10 @@ Scripts/test-rs-app-win2000 --disk "$nd2_pci" --display npdisp --pci --expect-si
 
 調整前後で Windows の処理が変わると、単純な時間の差を高速化と判断できません。[再生試験](../../Scripts/benchmark-rs-checkpoint)は起動途中で保存し、各回に同じ状態・同じパスの HDI 複製・新しいプロセスを使います。上記の構成でシャットダウン済みの HDI を指定してください。入力は複製専用です。保存状態と中間ディスクは一時フォルダから外に持ち出しません。
 
+保存状態にはHDIの絶対パスも記録されます。別のフォルダに同名の複製を置いても、復元時に元のパスのディスクが開きます。各回の複製は保存時と同じ一時パスに用意してください。[試験プログラム](../../Tests/RS/Checkpoint/main.c)は復元直後、ゲストを動かす前に `images_in_use` で実際の接続先を調べます。IDE0が今回の複製と一致し、ほかにイメージを開いていないことが条件です。`hdd_get` は設定上のパスを返すため、これだけでは確認できません。
+
+`Scripts/benchmark-rs-checkpoint --self-test` は1 MiBの空ディスクを作り、同じ場所での再生2回が一致すること、別の場所から再生しようとすると両方のHDIを変えずに停止することを確かめます。Windowsは不要です。
+
 ```sh
 Scripts/benchmark-rs-checkpoint --hdi "$SYSTEM_DISK" --start 10000 --frames 550 --repeat 4 --baseline e512bad
 ```
