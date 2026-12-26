@@ -1031,6 +1031,71 @@ static void chain_products(void)
     puts("chain: 94208 exact multiply, CDQ, quotient and guarded divide frames OK");
 }
 
+// Exhaust the page offset, including the very last page of the linear
+// address space. Code and operands alias through distinct guest pages.
+// The restricted byte at 0457h must still take the device-aware path.
+static void user_spans(void)
+{
+    static RSUserPage pages[RS_USER_PAGES];
+    static const uint32_t bases[] = {0, 0x7ffff000, 0x80000000, 0xfffff000};
+    static const unsigned widths[] = {1, 2, 4, 16};
+    uint8_t page[4096], expected[4096];
+    unsigned cases = 0;
+    for (unsigned k = 0; k < 4; ++k) for (unsigned write = 0; write < 2; ++write) {
+        uint8_t bytes[7];
+        unsigned w = widths[k], n = 0;
+        if (w == 2) bytes[n++] = 0x66;
+        if (w == 16) bytes[n++] = 0x0f;
+        bytes[n++] = w == 16 ? 0x10 + write : (write ? 0x88 : 0x8a) + (w > 1);
+        bytes[n++] = 7; // MOV [EDI],AL/AX/EAX/XMM0, or the reverse
+        bytes[n++] = 0x89; bytes[n++] = 0xc9; // MOV ECX,ECX
+        bytes[n++] = 0x89; bytes[n++] = 0xd2; // MOV EDX,EDX
+        RSBlock b = {.tag = 0x3199};
+        rs_decode_block(&b, bytes, n, RS_OP32 | RS_AS32);
+        RSCode code;
+        assert(b.count == 3 && rs_lower_chain_target(&b, &code, RS_USER, RS_CHAIN_XMM));
+        assert(b.plan.count == 3);
+        RSNative fn = rs_host_publish(code.words, code.bytes);
+        assert(fn);
+        unsigned cycles = b.op[0].cycles + b.op[1].cycles + b.op[2].cycles;
+        for (unsigned j = 0; j < 4; ++j) for (unsigned allow = 0; allow < 2; ++allow) {
+            uint32_t base = bases[j];
+            uintptr_t offset = (uintptr_t)page - base;
+            pages[base >> 12] = (RSUserPage){(allow || write) ? offset : 0, allow ? offset : 0};
+            for (unsigned pos = 0; pos < 4096; ++pos) {
+                const unsigned pc = 0x199;
+                memset(page, 0x56, sizeof page);
+                memcpy(page + pc, bytes, n);
+                memcpy(expected, page, sizeof page);
+                RSChain x = {.ram = pages, .code = page + pc};
+                x.frame.r[RS_DI] = base + pos;
+                x.frame.r[RS_AX] = 0x89abcdef;
+                memset(x.frame.vectors, 0x82, sizeof x.frame.vectors);
+                x.frame.budget = 100;
+                RSFrame want = x.frame;
+                bool ok = allow && pos <= 4096 - w &&
+                    !(write && ((w == 1 && pos == 0x457) || (pos < pc + n && pos + w > pc)));
+                if (ok) {
+                    void *reg = w == 16 ? (void *)want.vectors : (void *)want.r;
+                    if (write) memcpy(expected + pos, reg, w);
+                    else memcpy(reg, expected + pos, w);
+                    want.budget -= cycles;
+                }
+                fn(&x);
+                RSProgress out = rs_unpack(x.frame.iterations);
+                assert(out.count == (ok ? 3 : 0) && out.size == (ok ? n : 0));
+                assert(!out.writer && x.frame.budget == want.budget);
+                assert(!memcmp(x.frame.r, want.r, sizeof want.r));
+                assert(!memcmp(x.frame.vectors, want.vectors, sizeof want.vectors));
+                assert(!memcmp(page, expected, sizeof page));
+                ++cases;
+            }
+            pages[base >> 12] = (RSUserPage){0};
+        }
+    }
+    printf("User mappings: %u exact spans, code aliases, permissions and address wraps OK\n", cases);
+}
+
 static void chain_vectors(void)
 {
     uint32_t old = seed;
@@ -2563,6 +2628,7 @@ int main(int argc, char **argv)
     chain_branch();
     chain_products();
     region_products();
+    user_spans();
     chain_vectors();
     chain_fp_exit();
     region_vectors();
