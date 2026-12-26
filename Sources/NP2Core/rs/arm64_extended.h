@@ -35,6 +35,8 @@ static void ext_load(FPStack *f, unsigned dst, unsigned width)
 {
     Emit *e = f->e;
     fp_read(f, width, 11);
+    f->magnitude[dst] = width == 4 ? 128 : 1024;
+    f->significant[dst] = width == 4 ? 24 : 53;
     if (width == 4) {
         RS87_EMIT(
             "ubfx w12,w11,#23,#8\n"
@@ -73,6 +75,8 @@ static void ext_load(FPStack *f, unsigned dst, unsigned width)
 // architectural scratch operand) and x11/w12. Never contract an add.
 static void ext_product(FPStack *f, unsigned dst)
 {
+    f->magnitude[dst] = 256;
+    f->significant[dst] = 48;
     Emit *e = f->e;
     RS87_EMIT(
         "fmov w13,s25\n"
@@ -392,6 +396,41 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
     put(e, 0x0e143c00 | (u << 5) | 12); // UMOV W12,Vu.S[2]
     put(e, 0x9e660000 | (v << 5) | 13);
     put(e, 0x0e143c00 | (v << 5) | 14);
+    // For finite nonzero values track |unbiased exponent| locally.
+    // Products and quotients combine the bounds with room for rounding.
+    // Addition cannot cancel below the smaller operand's least unit
+    // (its exponent minus 63). A signed zero needs no range bound.
+    unsigned a_exp = f->magnitude[u], b_exp = f->magnitude[v];
+    unsigned bound = group == 1 || group >= 6 ? a_exp + b_exp + 2 :
+                     (a_exp > b_exp ? a_exp : b_exp) + 64;
+    unsigned a_bits = f->significant[u], b_bits = f->significant[v];
+    f->significant[dst] = 0;
+    bool proven = a_exp && b_exp && bound < 16382;
+    if (group == 1 && proven && a_bits && b_bits && a_bits + b_bits <= 64) {
+        // All product bits are in UMULH. A zero input has CLZ=64 and
+        // a zero output, with the independent XOR sign preserved.
+        f->significant[dst] = a_bits + b_bits;
+        f->magnitude[dst] = (uint16_t)bound;
+        RS87_EMIT(
+            "umulh x11,x11,x13\n"
+            "eor w20,w12,w14\n"
+            "and w12,w12,#0x7fff\n"
+            "and w14,w14,#0x7fff\n"
+            "add w12,w12,w14\n"
+            "mov w16,#0x3ffe\n"
+            "sub w12,w12,w16\n"
+            "clz x15,x11\n"
+            "lsl x11,x11,x15\n"
+            "sub w12,w12,w15\n"
+            "and w20,w20,#0x8000\n"
+            "cmp x11,#0\n"
+            "csel w12,w12,wzr,ne\n"
+            "orr w12,w12,w20\n"
+            "mov w9,#0\n");
+        put(e, 0x9e670000 | (11 << 5) | dst);
+        put(e, 0x4e181c00 | (12 << 5) | dst);
+        return;
+    }
     if (group >= 6) {
         ext_divide(f);
     } else if (group == 1) {
@@ -510,14 +549,17 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
             "6: mov x15,#1\n"
             "7:\n");
     }
-    // Reject an out-of-range normalized exponent before rounding.
-    // A sticky inexact bit is not a rounding bit at an exact tie.
-    RS87_EMIT(
-        "sub w16,w12,#1\n"
-        "cmp x11,#0\n"
-        "mov w17,#0x7ffd\n"
-        "ccmp w16,w17,#0,ne\n");
-    fp_guard(f, put(e, 0x54000000 | CS));
+    if (!proven) {
+        f->magnitude[dst] = 0;
+        // Reject an out-of-range normalized exponent before rounding.
+        // A sticky inexact bit is not a rounding bit at an exact tie.
+        RS87_EMIT(
+            "sub w16,w12,#1\n"
+            "cmp x11,#0\n"
+            "mov w17,#0x7ffd\n"
+            "ccmp w16,w17,#0,ne\n");
+        fp_guard(f, put(e, 0x54000000 | CS));
+    } else f->magnitude[dst] = (uint16_t)bound;
     RS87_EMIT(
         "cmp x15,#0\n"
         "mov w9,#16\n"
@@ -525,9 +567,10 @@ static void ext_binary(FPStack *f, unsigned group, unsigned dst, unsigned u, uns
         "orr w10,w10,w9\n"
         // Round to nearest even. Borrow one at half for an even
         // retained word. A carry out of its increment renormalizes.
-        "and x16,x11,#1\n"
+        // X11 is normalized or zero. Adding its low bit shifted
+        // into the integer bit puts exactly that low bit into C.
         "mov x17,#0x8000000000000000\n"
-        "cmp x16,#1\n"
+        "adds xzr,x11,x11,lsl #63\n"
         "sbcs xzr,x15,x17\n"
         "adcs x11,x11,xzr\n"
         "csel x11,x17,x11,cs\n"
@@ -577,6 +620,12 @@ static void ext_predicate(Emit *e)
 // Use integer NEON operations only, including on signed zeros.
 static void ext_dot(FPStack *f, unsigned dst, unsigned popped, bool keep)
 {
+    f->magnitude[dst] = 384;
+    f->significant[dst] = 0;
+    if (popped) f->significant[popped] = 48;
+    f->significant[24] = keep ? 24 : 0;
+    if (popped) f->magnitude[popped] = 256;
+    f->magnitude[24] = keep ? 128 : 0;
     Emit *e = f->e;
     if (keep) { RS87_EMIT("umov w21,v26.s[2]\n"); }
     // Strip the sign, rotate E=255 and E=0 to the lowest two bins.

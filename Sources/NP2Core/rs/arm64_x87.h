@@ -11,6 +11,10 @@ typedef struct {
     RSX87Plan p;
     unsigned w, prec, stores, changed, nfix, origin, resident;
     uint8_t width[8];
+    // Per Arm vector in this straight-line expression only. Zero means
+    // unknown, including every guest live-in and every region join.
+    uint16_t magnitude[26];
+    uint8_t significant[26];
     const RSOp *producer[8], *load;
     unsigned last_data;
     bool product, allow_dot;
@@ -222,8 +226,11 @@ static void fp_pop(FPStack *f)
 
 static void fp_copy(FPStack *f, unsigned dst, unsigned src)
 {
-    if (f->w == 16) ext_copy(f->e, dst, src);
-    else if (dst != src) put(f->e, 0x1e204000 | f->prec | (src << 5) | dst);
+    if (f->w == 16) {
+        f->magnitude[dst] = f->magnitude[src];
+        f->significant[dst] = f->significant[src];
+        ext_copy(f->e, dst, src);
+    } else if (dst != src) put(f->e, 0x1e204000 | f->prec | (src << 5) | dst);
 }
 
 static void fp_load(FPStack *f, unsigned dst, unsigned width)
@@ -378,10 +385,15 @@ static bool fp_op(FPStack *f, const RSOp *o)
             f->p.written |= (1u << top) | (1u << other);
         } else if (m == 0xe8) {
             unsigned slot = fp_reg(f, fp_push(f));
-            if (f->w == 16) ext_unary(e, slot, m);
-            else put(e, 0x1e2e1000 | f->prec | slot); // FMOV #1.0
+            if (f->w == 16) {
+                f->magnitude[slot] = 1;
+                f->significant[slot] = 1;
+                ext_unary(e, slot, m);
+            } else put(e, 0x1e2e1000 | f->prec | slot); // FMOV #1.0
         } else if ((m == 0xfa || m == 0xfc) && f->w == 16) {
             fp_input(f, top);
+            f->magnitude[fp_reg(f, top)] = 0;
+            f->significant[fp_reg(f, top)] = 0;
             if (m == 0xfa) ext_sqrt(f, fp_reg(f, top));
             else ext_round(e, fp_reg(f, top));
             f->p.written |= 1u << top;
