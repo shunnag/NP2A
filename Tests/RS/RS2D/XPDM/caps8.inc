@@ -103,6 +103,11 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         // NT5 stops sending texture bindings at the fixed-function
         // limit even for ps_1_4. Offer six stages on both paths.
         if (primary && primary->ps13) c.PixelShaderVersion = RS8_PS13;
+        if (primary && primary->output_ops) {
+            c.PrimitiveMiscCaps |= D3DPMISCCAPS_COLORWRITEENABLE | D3DPMISCCAPS_BLENDOP;
+            c.SrcBlendCaps |= D3DPBLENDCAPS_DESTALPHA | D3DPBLENDCAPS_INVDESTALPHA | D3DPBLENDCAPS_SRCALPHASAT;
+            c.DestBlendCaps |= D3DPBLENDCAPS_DESTALPHA | D3DPBLENDCAPS_INVDESTALPHA;
+        }
         if (primary && primary->ps14) {
             c.PixelShaderVersion = RS8_PS14;
             c.MaxSimultaneousTextures = c.MaxTextureBlendStages = c.FVFCaps = RS8_PS14_SAMPLERS;

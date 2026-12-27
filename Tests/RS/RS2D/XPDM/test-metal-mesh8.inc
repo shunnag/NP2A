@@ -723,7 +723,7 @@ static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture)
 
 // Modulate a white surface with green at the original depth. Snapping
 // the sloped surface to sixteenths only on one pass leaves white holes.
-static void mesh_multipass(bool wide, bool reverse, bool recovery, bool shaders)
+static void mesh_overlay_test(bool wide, bool reverse, bool recovery, bool shaders, bool masked)
 {
     enum { NX = 24, NY = 16, COUNT = 2 * NX * NY, VERTS = (NX + 1) * (NY + 1) };
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -779,6 +779,12 @@ static void mesh_multipass(bool wide, bool reverse, bool recovery, bool shaders)
         q.style.blend = pass;
         q.style.source = 9; // DESTCOLOR
         q.style.destination = 1;
+        // On the green pass, MIN with two zero factors still keeps
+        // green. Retaining red from the white pass must give yellow.
+        if (masked && pass) {
+            q.style.blend = 4 | 8;
+            q.style.source = 1;
+        }
         if (shaders) {
             q.op = dual ? RS8_PS14_DRAW : RS8_PS_DRAW;
             RS8PSState ps = {0};
@@ -814,16 +820,24 @@ static void mesh_multipass(bool wide, bool reverse, bool recovery, bool shaders)
     unsigned missed = 0;
     for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x) {
         unsigned at = y*ND2_GPU_PITCH + x;
-        missed += wide ? target.view[0].xrgb[at] != 0x00ff00 : target.view[0].color[at] != 0x07e0;
+        missed += wide ? target.view[0].xrgb[at] != (masked ? 0xffff00 : 0x00ff00) :
+                         target.view[0].color[at] != (masked ? 0xffe0 : 0x07e0);
         assert(target.view[0].depth[at] < 65535);
     }
-    printf("RS-GPU multipass: %s, %s, %s, %s, %u of %u missed\n",
+    printf("RS-GPU multipass: %s, %s, %s, %s%s, %u of %u missed\n",
            shaders ? "PS 1.1/1.4" : "fixed", wide ? "XRGB" : "565",
-           reverse ? "equal" : "less/equal", recovery ? "recovery" : "Metal", missed, q.width*q.height);
+           reverse ? "equal" : "less/equal", recovery ? "recovery" : "Metal",
+           masked ? ", keep red" : "", missed, q.width*q.height);
     assert(!missed);
     free(input);
     free(d.pixels);
     free(d.gpu);
+}
+
+static void mesh_multipass(bool wide, bool reverse, bool recovery, bool shaders)
+{
+    mesh_overlay_test(wide, reverse, recovery, shaders, false);
+    mesh_overlay_test(wide, reverse, recovery, shaders, true);
 }
 
 static void mesh_test(bool wide, bool recovery, unsigned draws)

@@ -37,10 +37,10 @@ WindowsやDirectXを自動変更する処理はエミュレータにも表示ド
 ```sh
 Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --llvm-mingw "$llvm" --ddi-headers "$headers" \
-    --output "$WORK/rs806.hdm"
+    --output "$WORK/rs807.hdm"
 ```
 
-このFDには0.8.6の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
+このFDには0.8.7の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -169,6 +169,18 @@ Windows 2000から [`ps_2_0` の命令](https://learn.microsoft.com/en-us/window
 手元のPC-9821版Windows 2000で、ハードウェアとソフトウェアの頂点処理をそれぞれ試し、各108画面で1,794,048画素が一致しました。5回の再設定を含み、ピクセルシェーダー2.0の描画は各24回でした。描画命令の拒否、再実行はありません。直前のMac版でも同じドライバを入れたWindowsを電源投入から起動し、`/npot` の90画面を検査しました。旧版が拒否したのは2.0対応の問い合わせ14回です。
 
 通常版での試験には下記のMac側のコマンドに `--rsdx9-ps20` を追加し、`--frames 23000` に延ばします。`--gpu-log` にログの保存先を指定すると、従来のシェーダーと深度出力に加え、`vs20_draws`、`ps20_draws` も照合します。
+
+### 0.8.7の色の書き込み制限と合成
+
+例えば、先に車の奥行きだけを書き込んでから背景を描くときは、色を変更せずに手前の画素の深度を残す必要があります。RS-GPUでは `D3DRS_COLORWRITEENABLE` でRGBの各成分を個別に保護できます。XRGBとRGB565にはアルファを保存する場所がないため、アルファだけを選んでも画面の色は変わりません。クリアにはこの制限を適用しません。
+
+[Mac側が対応すると回答したとき](../../Tests/RS/RS2D/XPDM/ddraw.inc)だけ、ドライバが色の書き込み制限と `D3DRS_BLENDOP` を有効にします。`D3DPMISCCAPS_COLORWRITEENABLE` の値には[SDK側の定義](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/d3d9caps.h#L290)の `0x80` を使います。[Learnの表](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dpmisccaps)では `0x100` ですが、SDKではこちらは `D3DPMISCCAPS_CLIPPLANESCALEDPOINTS` です。
+
+[CPUとMetalで共通の計算](../../Sources/NP2Core/rs/voodoo2/blend8.h)では、加算、減算、逆減算、最小値、最大値を扱います。最小値と最大値は係数を掛ける前の色を比べます。書き込み先のアルファは1とし、RGB565ではディザ処理と量子化を終えてから、保護した成分を元のビットで置き換えます。
+
+`A:\RSDX9.EXE /output` と `/outputsw` の[試験](../../Guest/Windows2000/Voodoo2/d3d9/output.inc)では、書き込み禁止中のクリア、奥行きだけの描画、赤・緑・青それぞれの更新、5種類の合成を検査します。両方の頂点処理で各120画面、1,990,656画素が一致しました。通常版の自動試験は `--rsdx9-output --frames 24100` を使います。Mac側を1世代前の `089475b` に戻し、0.8.7を入れたWindowsを電源投入から起動した場合も、従来の `/ps20` の108画面を描けました。
+
+[CPUでの照合](../../Tests/RS/RS2D/XPDM/test-output8.inc)は16通りのマスクとディザの有無を組み合わせ、2種類の画面で4,096画素と深度を検査します。[Metalの重ね描き試験](../../Tests/RS/RS2D/XPDM/test-metal-mesh8.inc)では、白に緑を重ねるときに赤だけを保護し、最小値を選ぶと黄色が残ることを確認します。Metalへの送信後に失敗したときのCPUでの再描画も対象です。
 
 ## RS-GPU 0.7.13で直した問題
 

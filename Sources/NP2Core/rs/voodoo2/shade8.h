@@ -190,20 +190,7 @@ static inline RS8Color rs8_combine(const RS8Stage *t, RS8Color f, RS8Color diffu
     return rs8_normalize(c);
 }
 
-static inline RS8Color rs8_blend_weight(unsigned op, RS8Color a, RS8Color b)
-{
-    switch (op) {
-    case 1: return (RS8Color)0.0f;
-    case 3: return a;
-    case 4: return 1.f - a;
-    case 5: return a.wwww;
-    case 6: return 1.f - a.wwww;
-    case 9: return b;
-    case 10: return 1.f - b;
-    default: return (RS8Color)1.0f;
-    }
-}
-
+#include "blend8.h"
 static inline bool rs8_compare(unsigned op, unsigned x, unsigned y)
 {
     return (op - 1) & (x < y ? 1 : x == y ? 2 : 4);

@@ -30,6 +30,10 @@ static void xpdm_report(unsigned code, unsigned data)
 
 static BOOL send8(Frame *f, unsigned op)
 {
+#ifdef RS_XPDM_GPU
+    unsigned output = op & RS8_OUTPUT;
+    op &= ~RS8_OUTPUT;
+#endif
 #ifdef RS_XPDM_VS
 #ifdef RS_XPDM_PS
     if (op == RS8_PS_DRAW || op == RS8_PS14_DRAW || op == RS8_PS20_DRAW ||
@@ -37,6 +41,9 @@ static BOOL send8(Frame *f, unsigned op)
         assert(op == RS8_PS_CASCADE || (op == RS8_CASCADE6 && f->pixel.program) ||
                (f->active_ps && f->pixel.program));
         f->packet.op = op;
+#ifdef RS_XPDM_GPU
+        f->packet.op |= output;
+#endif
         ++pushes;
         return TRUE;
     }

@@ -1,0 +1,69 @@
+// Verify protected bits in the actual destination, including re-dithering
+// hazards and a depth write in the absence of any writable color channel.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static void output_test(ND2 *d)
+{
+    Machine *m = d->context;
+    typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
+    Vertex v[4] = {{0,0,.25f,1,0}, {8,0,.25f,1,0}, {0,8,.25f,1,0}, {8,8,.25f,1,0}};
+    RS8Packet q = {.size=sizeof q, .version=RS8_VERSION, .cards=1, .width=8, .height=8,
+                   .fvf=0x44, .vertices=0x5201, .bytes=sizeof v, .stride=sizeof *v,
+                   .primitive=RS8_STRIP, .count=2, .style={.z=1,.write_z=1,.compare_z=8,.shade=2,.cull=1}};
+    assert(issue8(d, &q, RS8_OUTPUT_PROBE) == ND2_OK);
+    assert(issue8(d, &q, RS8_OUTPUT | RS8_CLEAR) == ND2_INVALID);
+    assert(issue8(d, &q, RS8_OUTPUT | RS8_END) == ND2_INVALID);
+    for (unsigned i = 0; i < 4; ++i) v[i].color = 0xffed5c97;
+    memcpy(m->pages[1] + 0x201, v, sizeof v);
+    unsigned command = RS8_DRAW | RS8_OUTPUT;
+    for (unsigned wide = 0; wide < 2; ++wide) {
+        q.version = wide ? RS8_VERSION_XRGB : RS8_VERSION;
+        uint32_t *xrgb = (uint32_t *)d->gpu + ND2_GPU_WORDS;
+        unsigned initial = wide ? 0x264365 : 0x2a2c;
+        for (unsigned bits = 0; bits < 32; ++bits) {
+            unsigned enabled = bits & 15;
+            q.style.dither = bits >> 4;
+            q.output = enabled | 16;
+            unsigned rgb = (enabled & 1 ? (wide ? 0xff0000 : 0xf800) : 0) |
+                           (enabled & 2 ? (wide ? 0xff00 : 0x7e0) : 0) |
+                           (enabled & 4 ? (wide ? 0xff : 0x1f) : 0);
+            for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+                unsigned at = y*ND2_GPU_PITCH+x;
+                if (wide) xrgb[at] = initial;
+                else d->gpu[at] = (uint16_t)initial;
+                d->gpu[ND2_GPU_WORDS+at] = 0xffff;
+            }
+            assert(issue8(d, &q, command) == ND2_OK);
+            for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+                unsigned at = y*ND2_GPU_PITCH+x;
+                unsigned value = wide ? xrgb[at] : d->gpu[at];
+                unsigned src = wide ? 0xed5c97 : q.style.dither ?
+                    v2_dither(0xed5c97, x, y, false) : v2_rgb(0xed5c97);
+                assert(value == ((src & rgb) | (initial & ~rgb)));
+                assert(d->gpu[ND2_GPU_WORDS+at] == 16384);
+            }
+        }
+    }
+    q.output = 0xf;
+    assert(issue8(d, &q, command) == ND2_INVALID);
+    q.output = 0x6f;
+    assert(issue8(d, &q, command) == ND2_INVALID);
+    q.output = 0x8000001f;
+    assert(issue8(d, &q, command) == ND2_INVALID);
+    assert(issue8(d, &q, RS8_DRAW) == ND2_OK); // stale clear depth on a legacy draw
+    for (unsigned i = 0; i < 4; ++i) v[i].color = 0xff60c020;
+    memcpy(m->pages[1] + 0x201, v, sizeof v);
+    const unsigned expected[] = {0x80f060,0x409000,0x20,0x203020,0x60c040};
+    for (unsigned j = 0; j < 5; ++j) {
+        uint32_t *xrgb = (uint32_t *)d->gpu + ND2_GPU_WORDS;
+        xrgb[0] = 0x203040;
+        q.style.blend = 1;
+        q.style.source = j >= 3 ? 1 : 7;
+        q.style.destination = j >= 3 ? 1 : 2;
+        q.output = ((j+1) << 4) | 15;
+        assert(issue8(d, &q, command) == ND2_OK && xrgb[0] == expected[j]);
+    }
+    RS8Color a = {.25f,.75f,.5f,.625f}, b = {.25f,.25f,.25f,.5f};
+    assert(rs8_blend_weight(7,a,b).x == .5f && rs8_blend_weight(8,b,a).w == .375f);
+    assert(rs8_blend_weight(11,a,b).x == .5f && rs8_blend_weight(11,a,b).w == 1.f);
+    puts("RS-GPU: 4096 masked pixels, retained D16, dither and five color operations OK");
+}

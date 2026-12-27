@@ -48,6 +48,8 @@ static void vertex_init8(Frame *f)
     }
 #endif
 #ifdef RS_XPDM_GPU
+    f->color_write = 15;
+    f->blend_op = 1;
     for (unsigned i = 0; i < 3; ++i) identity8(f->extra_world[i]);
     for (unsigned i = 0; i < 2; ++i) identity8(f->texture20[i]);
     for (unsigned i = RS8_PS14_SAMPLERS; i < RS8_PS20_SAMPLERS; ++i) {

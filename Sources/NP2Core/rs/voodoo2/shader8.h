@@ -246,18 +246,22 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_COMBINE(m, f, d, a, b, second) combine((m)->stage, f, d, a, b, second)
 #define PS_FILTER(ram, m, i, uv, lod) filtered(ram, (m)->face[i], (m)->stage, uv, lod)
 #include "pixel_math8.h"
+#define RS8_BLEND_CODE(...) MSL8(__VA_ARGS__)
+#define BLEND_SPLAT(v) float4(v)
+#define BLEND_MIN min
+#define BLEND_MAX max
+#include "blend8.h"
     MSL8(
-    inline float4 weight(uint op, float4 a, float4 b) {
-        switch (op) {
-        case 1: return 0.0f;
-        case 3: return a;
-        case 4: return 1.0f - a;
-        case 5: return a.wwww;
-        case 6: return 1.0f - a.wwww;
-        case 9: return b;
-        case 10: return 1.0f - b;
-        default: return 1.0f;
-        }
+    template<class S> inline uint finishColor(S &s, float4 src, uint dst, bool wide, uint2 xy) {
+        uint op = s.blend & 7;
+        if (op) src = rs8_blend_result(op, s.source, s.destination, src,
+                                       wide ? rgba(dst | 0xff000000u) : expand(dst, 1));
+        uint rgb;
+        if (wide) {
+            uint3 v = uint3(saturate(src.rgb) * 255.f + .5f);
+            rgb = (v.x << 16) | (v.y << 8) | v.z;
+        } else rgb = encode(src, xy, s.dither);
+        return rs8_color_write(s.blend, dst, rgb, wide);
     }
     template<class T> inline int2 grid(T &v) {
         return int2(float2(v.x, v.y) * 16.0f);
@@ -425,14 +429,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 src.rgb = fog + (src.rgb - fog) * factor;
             }
         }
-        if (s.blend) {
-            float4 dst = wide ? rgba(rgb | 0xff000000u) : expand(rgb, 1);
-            src = src * weight(s.source, src, dst) + dst * weight(s.destination, src, dst);
-        }
-        if (wide) {
-            uint3 v = uint3(saturate(src.rgb) * 255.0f + 0.5f);
-            rgb = (v.x << 16) | (v.y << 8) | v.z;
-        } else rgb = encode(src, xy, s.dither);
+        rgb = finishColor(s, src, rgb, wide, xy);
         return 1;
     }
 

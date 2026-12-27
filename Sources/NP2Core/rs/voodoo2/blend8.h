@@ -1,0 +1,58 @@
+// D3D8/9 render-target math for the CPU and both Metal paths. Mask
+// *encoded* pixels: decoding a protected RGB565 channel and dithering
+// a second time can change it even with an exact source blend.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef RS8_BLEND_CODE
+#define RS8_BLEND_CODE(...) __VA_ARGS__
+#define BLEND_SPLAT(v) ((RS8Color)(v))
+#define BLEND_MIN __builtin_elementwise_min
+#define BLEND_MAX __builtin_elementwise_max
+#endif
+RS8_BLEND_CODE(
+static inline RS8Color rs8_blend_weight(unsigned op, RS8Color a, RS8Color b)
+{
+    switch (op) {
+    case 1: return BLEND_SPLAT(0.f);
+    case 3: return a;
+    case 4: return 1.f - a;
+    case 5: return a.wwww;
+    case 6: return 1.f - a.wwww;
+    case 7: return b.wwww;
+    case 8: return 1.f - b.wwww;
+    case 9: return b;
+    case 10: return 1.f - b;
+    case 11: {
+        float f = a.w < 1.f - b.w ? a.w : 1.f - b.w;
+        RS8Color v = {f, f, f, 1.f};
+        return v;
+    }
+    default: return BLEND_SPLAT(1.f);
+    }
+}
+
+static inline RS8Color rs8_blend_result(unsigned op, unsigned source, unsigned destination,
+                                         RS8Color src, RS8Color dst)
+{
+    if (op == 4) return BLEND_MIN(src, dst);
+    if (op == 5) return BLEND_MAX(src, dst);
+    RS8Color a = src * rs8_blend_weight(source, src, dst);
+    RS8Color b = dst * rs8_blend_weight(destination, src, dst);
+    return op == 2 ? a - b : op == 3 ? b - a : a + b;
+}
+
+// The private normalized style uses bits 0..2 for the operation
+// (0 = disabled), and 3..5 for channels to preserve. Both supported
+// targets lack stored alpha, so alpha-only writes can update Z only.
+static inline unsigned rs8_color_write(unsigned blend, unsigned old, unsigned color, int wide)
+{
+    if (blend < 8) return color;
+    unsigned mask = (blend & 8 ? (wide ? 0xff0000u : 0xf800u) : 0) |
+                    (blend & 16 ? (wide ? 0xff00u : 0x7e0u) : 0) |
+                    (blend & 32 ? (wide ? 0xffu : 0x1fu) : 0);
+    return (old & mask) | (color & ~mask);
+}
+)
+#undef RS8_BLEND_CODE
+#undef BLEND_SPLAT
+#undef BLEND_MIN
+#undef BLEND_MAX

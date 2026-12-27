@@ -88,7 +88,7 @@ static bool rs8_read(ND2 *d, void *dest, unsigned addr, unsigned size)
 
 static bool rs8_blend_op(unsigned op)
 {
-    return (op >= 1 && op <= 6) || op == 9 || op == 10;
+    return op >= 1 && op <= 11;
 }
 
 static bool rs8_argument(unsigned a)
@@ -118,7 +118,7 @@ static bool rs8_style_ok(const RS8Packet *q)
     if (s->cull < 1 || s->cull > 3 || s->shade < 1 || s->shade > 2 || s->z > 1 ||
         (s->z && (s->compare_z < 1 || s->compare_z > 8)) ||
         (s->test && (s->compare < 1 || s->compare > 8 || s->reference > 255)) ||
-        (s->blend && (!rs8_blend_op(s->source) || !rs8_blend_op(s->destination)))) return false;
+        ((s->blend & 7) && (!rs8_blend_op(s->source) || !rs8_blend_op(s->destination)))) return false;
     return !rs8_active(&q->image) || rs8_layer_ok(&q->image, &s->stage);
 }
 
@@ -664,14 +664,21 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 }
                 src.w = a;
             }
+            unsigned old = 0;
             if (s->blend) {
-                unsigned dest = view->xrgb ? view->xrgb[row + x] : v2_expand565(out[x]);
-                RS8Color dst = rs8_rgba(dest | 0xff000000u);
-                src = src * rs8_blend_weight(s->source, src, dst) + dst * rs8_blend_weight(s->destination, src, dst);
+                old = view->xrgb ? view->xrgb[row + x] : out[x];
+                if (s->blend & 7) {
+                    unsigned dest = view->xrgb ? old : v2_expand565((uint16_t)old);
+                    RS8Color dst = rs8_rgba(dest | 0xff000000u);
+                    src = rs8_blend_result(s->blend & 7, s->source, s->destination, src, dst);
+                }
             }
             uint32_t rgb = rs8_pack(src);
-            if (view->xrgb) view->xrgb[row + x] = rgb & 0xffffffu;
-            else out[x] = s->dither ? v2_dither(rgb, x, y, false) : v2_rgb(rgb);
+            if (view->xrgb) view->xrgb[row + x] = rs8_color_write(s->blend, old, rgb & 0xffffffu, 1);
+            else {
+                unsigned packed = s->dither ? v2_dither(rgb, x, y, false) : v2_rgb(rgb);
+                out[x] = (uint16_t)rs8_color_write(s->blend, old, packed, 0);
+            }
         }
         if (!r->chip) continue;
         V2Card *c = r->chip + i;
@@ -714,7 +721,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool clipped = (q.op & RS8_SCISSOR) != 0;
     bool gather = (q.op & RS8_GATHER) != 0;
     bool separate = (q.op & RS8_SEPARATE_FOG) != 0;
-    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG);
+    bool output = (q.op & RS8_OUTPUT) != 0;
+    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
@@ -722,7 +730,15 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
-    if ((gather || separate) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
+    if ((gather || separate || output) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
+    // Legacy packets pass a Boolean, and their last clear depth may
+    // still occupy the output word. Normalize before snapshotting.
+    q.style.blend = !!q.style.blend;
+    if (output) {
+        unsigned op = q.output >> 4;
+        if (!op || op > 5) return ND2_INVALID;
+        q.style.blend = (q.style.blend ? op : 0) | ((~q.output & 7) << 3);
+    }
     if (q.style.fog) q.style.fog = separate ? RS8_FOG_FACTOR : 1;
     if (drawing && (q.vertices >> 31) != gather) return ND2_INVALID;
     if (clipped) {
@@ -749,6 +765,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (result != ND2_OK) return result;
         break;
     }
+    case RS8_OUTPUT_PROBE:
     case RS8_PS20_PROBE:
     case RS8_NPOT_PROBE:
     case RS8_VS20_PROBE:

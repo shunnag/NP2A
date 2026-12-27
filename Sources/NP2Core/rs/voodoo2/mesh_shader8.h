@@ -164,14 +164,7 @@
             float3 fog = rgba(s.fogColor).rgb;
             src.rgb = fog + (src.rgb - fog) * second.w;
         }
-        if (s.blend) {
-            float4 dst = wide ? rgba(pixel.value.x | 0xff000000u) : expand(pixel.value.x, 1);
-            src = src * weight(s.source, src, dst) + dst * weight(s.destination, src, dst);
-        }
-        if (wide) {
-            uint3 col = uint3(saturate(src.rgb)*255.f + 0.5f);
-            pixel.value.x = (col.x << 16) | (col.y << 8) | col.z;
-        } else pixel.value.x = encode(src, uint2(position), s.dither);
+        pixel.value.x = finishColor(s, src, pixel.value.x, wide, uint2(position));
         return pixel;
     }
     // Derivatives require the entire fragment quad, including helpers

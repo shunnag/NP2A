@@ -255,6 +255,20 @@ static void test_ps9(void)
     assert(f.active_ps && f.active_ps->handle == 19);
     assert(PS9(0x10037, 19) && !f.active_ps);
     assert(PS9(0x10038, 18, 0x10034, 4, 0, 1) && f.packet.op == RS8_PS_DRAW);
+    // Earlier hosts must never see a new modifier. The same color
+    // channel state must also survive a recorded block and a clear.
+    assert(PS9(0x10008, 168, 0, 0x10008, 171, 2));
+    assert(f.color_write == 15 && f.blend_op == 1);
+    f.output_ops = TRUE;
+    assert(!PS9(0x10008, 171, 0) && !PS9(0x10008, 171, 6));
+    assert(PS9(0x10027, 0, 7, 0, 0x10008, 168, 0xf1, 0x10008, 171, 3, 0x10027, 1, 7, 0));
+    assert(f.color_write == 15 && f.blend_op == 1);
+    assert(PS9(0x10027, 3, 7, 0, 0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT));
+    assert(f.packet.output == 0x31);
+    assert(PS9(0x2a, 3, 0, 0x3f800000, 0) && f.packet.op == RS8_CLEAR && f.packet.clear_z == 0x3f800000);
+    assert(PS9(0x10034, 4, 0, 1) && f.packet.output == 0x31);
+    assert(PS9(0x10008, 168, 15, 0x10034, 4, 0, 1) && f.packet.op == RS8_PS_DRAW);
+    assert(PS9(0x10008, 27, 1, 0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT));
     free_blocks8(&f);
     free_pixels8(&f);
 #undef PS9

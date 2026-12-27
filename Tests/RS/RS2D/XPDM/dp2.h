@@ -141,7 +141,8 @@ typedef struct {
     VertexFunction9 *functions[VS_HANDLES], *function;
     union { RS8VSConstants local_vs; RS8VS20Constants local_vs20; };
     unsigned vs_int[16][4], vs_bool[16];
-    BOOL split_constants, ps13, ps14, vs20, ps20;
+    BOOL split_constants, ps13, ps14, vs20, ps20, output_ops;
+    DWORD color_write, blend_op;
     unsigned global_ps[RS8_PS20_CONSTANTS][4];
     DWORD tex20[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
     RS8Stage sampler20[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];

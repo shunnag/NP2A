@@ -17,6 +17,7 @@ static unsigned issue8(ND2 *d, const RS8Packet *q, unsigned op)
     nd2_write(d, ND2_CONTROL + 0x38, 4, RS8_COMMAND);
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
 }
+#include "test-output8.inc"
 
 // Keep the base message and both textures in range, then remove only
 // the second state's page. A rejected draw must not touch either card.
@@ -696,6 +697,7 @@ static void integrated_gpu(void)
     vs20_draw(&d);
     pixel_draw14(&d);
     pixel_draw20(&d);
+    output_test(&d);
     point_draw(&d);
     assert(issue8(&d, &q, RS8_SKIN_PROBE) == ND2_OK);
     skin_draw(&d);

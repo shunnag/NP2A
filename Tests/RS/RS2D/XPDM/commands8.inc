@@ -207,6 +207,10 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     case 60: return scalar_state8(f, &s->factor, value);
 #ifdef RS_XPDM_GPU
     case SCISSOR_TEST_ENABLE: return scalar_state8(f, &f->scissor, !!value);
+    case 168: // D3DRS_COLORWRITEENABLE
+        return !f->output_ops || scalar_state8(f, &f->color_write, value & 15);
+    case 171: // D3DRS_BLENDOP
+        return !f->output_ops || (value >= 1 && value <= 5 && scalar_state8(f, &f->blend_op, value));
 #endif
     case 62:
         // SCENECAPTURE delimits command submission, not a drawable state.
@@ -448,6 +452,10 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         (f->split_constants && !f->active_vs && (q->fvf & 14) != 4 && f->tl.fog_mode)))
         op |= RS8_SEPARATE_FOG;
     if (!prepare_target8(f, FALSE)) return FALSE;
+    if (f->output_ops && ((f->color_write & 7) != 7 || (q->style.blend && f->blend_op != 1))) {
+        q->output = f->color_write | (f->blend_op << 4);
+        op |= RS8_OUTPUT;
+    }
 #endif
     if (!send8(f, op)) return FALSE;
     if (indices) f->indexed += n;
