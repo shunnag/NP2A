@@ -1041,6 +1041,7 @@ static bool checked_complete(void)
 #undef rs_boost_time
 #undef rs8_metal_complete
 #include "test-metal-ps8.inc"
+#include "test-metal-ps20.inc"
 #include "test-metal-mesh8.inc"
 #include "test-metal-lod8.inc"
 #include "test-metal-points8.inc"
@@ -1132,6 +1133,8 @@ int main(void)
     pixel_programs(1, false, true, true, true);
     pixel_programs(1, true, true, true, true);
     pixel_programs(2, false, false, false, true);
+    for (unsigned i = 0; i < 4; ++i) pixel_program20(i & 1, i & 2);
+    puts("RS-GPU ps_2_0: mixed draw, projective NPOT, cube and biased dependent mip exact including replay");
     for (unsigned i = 0; i < 16; ++i)
         for (unsigned wide = 0; wide < 2; ++wide) frame_test(wide, i);
     puts("RS-GPU delayed pass: visibility, busy and deterministic status, replay and dependency fences exact");

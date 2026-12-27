@@ -226,6 +226,35 @@ static void test_ps9(void)
     assert(PS9(0x10027, 0, 5, 0, 0x10039, 7, 1, 1, 1, 1, 1, 0x10027, 1, 5, 0));
     assert(PS9(0x10027, 4, 5, 0, 0x10039, 7, 1, 3, 3, 3, 3, 0x10027, 3, 5, 0));
     assert(PS9(0x10038, 18, 0x10034, 4, 0, 1) && f.pixel.constants[7][2] == 8);
+    assert(!PS9(0x10036, 19, 20, RS8_PS20, 0x02000001, 0x800f0800, 0xa0e40000, 0xffff));
+    assert(!PS9(0x10019, 15, 9));
+    f.ps13 = f.ps14 = f.ps20 = TRUE;
+    assert(!PS9(0x10039, 31, 2, 1, 2, 3, 4, 5, 6, 7, 8));
+    assert(!PS9(0x10036, 19, 28, RS8_PS20, 0x05000051, 0xa00f001f, 1, 2, 3, 0xffff));
+    assert(!PS9(0x10036, 19, 20, RS8_PS20, 0x0004fffe, 0x800f0800, 0xa0e40000, 0xffff));
+    assert(PS9(0x10036, 19, 92, RS8_PS20, 0x0001fffe, 0x0000ffff,
+               0x0200001f, 0x80000000, 0xb00f0007, 0x0200001f, 0x90000000, 0xa00f080f,
+               0x05000051, 0xa00f001f, 9, 8, 7, 6,
+               0x03000042, 0x800f000b, 0xb0e40007, 0xa0e4080f,
+               0x02000001, 0x800f0800, 0x80e4000b, 0xffff));
+    assert(PS9(0x10038, 19) && f.active_ps->ps20 && f.active_ps->samples == 0x8000);
+    assert(!PS9(0x10034, 4, 0, 1));
+    assert(!PS9(0x10019, 16, 9));
+    RS8Image *im = replace8(&f, 9);
+    *im = (RS8Image){1,1,RS8_565,1,.offset={FB_SIZE},.pitch={4}};
+    assert(PS9(0x10039, 31, 1, 1, 2, 3, 4, 0x10019, 15, 9));
+    assert(PS9(0x10027, 0, 6, 0, 0x10039, 31, 1, 7, 6, 5, 4, 0x10019, 15 | (18 << 16), 2,
+               0x10027, 1, 6, 0));
+    assert(f.global_ps[31][0] == 1 && PS9(0x10027, 3, 6, 0));
+    assert(PS9(0x10034, 4, 0, 1) && f.packet.op == RS8_PS20_DRAW && f.binding.layers == 8);
+    RS8PS20Code *page = &((PixelFunction20 *)f.active_ps)->page;
+    assert(page->size == 13 && page->stages[7].coord == 7 && page->stages[15].mip == 3);
+    assert(f.pixel.program == address8(page) && page->maps[15] == address8(im));
+    assert(page->constants[31][0] == 9 && f.global_ps[31][0] == 7);
+    assert(!PS9(0x10036, 19, 20, RS8_PS20, 0x02000001, 0x800f0800, 0xa0e40020, 0xffff));
+    assert(f.active_ps && f.active_ps->handle == 19);
+    assert(PS9(0x10037, 19) && !f.active_ps);
+    assert(PS9(0x10038, 18, 0x10034, 4, 0, 1) && f.packet.op == RS8_PS_DRAW);
     free_blocks8(&f);
     free_pixels8(&f);
 #undef PS9

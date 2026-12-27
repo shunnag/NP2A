@@ -3,6 +3,9 @@
 // of the six faces of a registered cube. No DirectDraw pointer survives.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 enum { CREATE_PS = 54, DELETE_PS = 55, CONSTANTS_PS = 57 };
+#ifdef RS_XPDM_GPU
+#include "pixels20.inc"
+#endif
 
 static void free_pixels8(Frame *f)
 {
@@ -93,7 +96,7 @@ static BOOL set_pixel8(Frame *f, DWORD handle)
 #ifdef RS_XPDM_GPU
     if (f->split_constants) return TRUE;
 #endif
-    if (s) pixel_def8(f, s);
+    if (s && !s->ps20) pixel_def8(f, s);
     return TRUE;
 }
 
@@ -108,20 +111,22 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
         *off += header;
         if (code == CONSTANTS_PS) {
             DWORD count = wide(p + 4);
+            unsigned limit = RS8_PS_CONSTANTS;
             unsigned (*constants)[4] = f->pixel.constants;
 #ifdef RS_XPDM_GPU
             if (f->split_constants) constants = f->global_ps;
+            if (f->split_constants && f->ps20) limit = RS8_PS20_CONSTANTS;
             // NT5 / DX8.1b emits 16 vectors from c0 when recording the
             // pixel group, but only eight for ALL. Consume the complete
             // record and retain only the eight registers visible to ps_1_x.
-            if (f->recording && !key && count == 16) {
+            if (f->recording && limit == RS8_PS_CONSTANTS && !key && count == 16) {
                 if (!allow(*off, count * 16, length) ||
                     !block_field8(f, constants, p + 8, sizeof(f->pixel.constants))) return FALSE;
                 *off += count * 16;
                 continue;
             }
 #endif
-            if (!allow(key, count, RS8_PS_CONSTANTS) || !allow(*off, count * 16, length))
+            if (!allow(key, count, limit) || !allow(*off, count * 16, length))
                 return FALSE;
             // NT5 also emits an empty constant range when rebinding a shader.
             // The header was consumed. Do not evaluate a one-past-end register.
@@ -142,14 +147,29 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
         if (code == CREATE_PS) {
             DWORD bytes = wide(p + 4);
             if ((bytes & 3) || !allow(*off, bytes, length)) return FALSE;
-            s = EngAllocMem(FL_ZERO_MEMORY, sizeof(*s), 0x38505352);
+            unsigned size = sizeof(*s);
+#ifdef RS_XPDM_GPU
+            BOOL sm2 = bytes >= 8 && wide(p + 8) == RS8_PS20;
+            if (sm2 && !f->ps20) return FALSE;
+            if (sm2) size = sizeof(PixelFunction20);
+#endif
+            s = EngAllocMem(FL_ZERO_MEMORY, size, 0x38505352);
             if (!s) return FALSE;
             s->handle = key;
             DWORD limit = 0xffff0101u;
+            BOOL ok;
 #ifdef RS_XPDM_GPU
             if (f->ps13) limit = f->ps14 ? RS8_PS14 : RS8_PS13;
+            if (sm2) {
+                ok = pixel_code20((PixelFunction20 *)s, p + 12, bytes - 4);
+                if (ok && !f->split_constants) {
+                    vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->pixel.constants);
+                    f->split_constants = TRUE;
+                }
+            } else
 #endif
-            if (!ps_code8(s, p + 8, bytes, limit)) {
+            ok = ps_code8(s, p + 8, bytes, limit);
+            if (!ok) {
                 EngFreeMem(s);
                 return FALSE;
             }
@@ -180,6 +200,7 @@ static BOOL pixel_images8(Frame *f)
                                &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage};
     RS8PSBinding *p = &f->pixel;
 #ifdef RS_XPDM_GPU
+    if (f->active_ps && f->active_ps->ps20) return pixel_images20(f, tex, stage);
     // DEF in a DDI 9 program overrides the global value just for its
     // execution. Captured state blocks must still refer to global_ps.
     if (f->active_ps && f->split_constants) {

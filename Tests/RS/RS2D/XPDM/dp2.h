@@ -50,10 +50,18 @@ typedef struct {
 enum { PS_HANDLES = 128 };
 typedef struct {
     DWORD handle, defined, samples;
-    BOOL ps14;
+    BOOL ps14, ps20;
     union { RS8PSCode code; RS8PS14Code full; };
     unsigned initial[RS8_PS_CONSTANTS][4];
 } PixelFunction8;
+#ifdef RS_XPDM_GPU
+#include "pixel_program20.h"
+typedef struct {
+    PixelFunction8 shader;
+    RS8PS20Code page;
+    unsigned initial[RS8_PS20_CONSTANTS][4];
+} PixelFunction20;
+#endif
 #endif
 #endif
 #endif
@@ -133,8 +141,11 @@ typedef struct {
     VertexFunction9 *functions[VS_HANDLES], *function;
     union { RS8VSConstants local_vs; RS8VS20Constants local_vs20; };
     unsigned vs_int[16][4], vs_bool[16];
-    BOOL split_constants, ps13, ps14, vs20;
-    unsigned global_ps[RS8_PS_CONSTANTS][4];
+    BOOL split_constants, ps13, ps14, vs20, ps20;
+    unsigned global_ps[RS8_PS20_CONSTANTS][4];
+    DWORD tex20[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
+    RS8Stage sampler20[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
+    unsigned transform20[2], texture20[2][16];
     BOOL scissor;
     RS8Rect rect;
     DWORD surfaces;

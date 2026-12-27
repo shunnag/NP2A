@@ -119,10 +119,10 @@ with TemporaryDirectory() as folder:
             assert faces == 132 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 144
-    for sw, ps14, vs20, npot in ((sw, *features) for sw in (False, True) for features in (
-            (False, False, False), (True, False, False), (True, True, False), (True, True, True))):
-        extra = 12 * (ps14 + vs20 + 2*npot)
-        draws = (84 if sw else 78) + 2 * extra
+    for sw, level in ((sw, level) for sw in (False, True) for level in range(5)):
+        ps14, vs20, npot, ps20 = (level >= n for n in range(1, 5))
+        extra = 12 * (ps14 + vs20 + 2*npot) + 18*ps20
+        draws = (84 if sw else 78) + 2 * extra - 12*ps20
         ends = 36 + extra
         for late, off, diff in ((0, 0, 0), (1, 0, 0), (0, -1, 0), (0, 0, -2), (0, 0, 2)):
             n = ends - late
@@ -130,7 +130,7 @@ with TemporaryDirectory() as folder:
                                       "direct=0 replays=0 replayed=0 refused=0\n")
             try:
                 app["check_raster"](path, 0, "metal", d3d9=True, ddi9=True, surfaces=True,
-                                    software=sw, ps13=True, ps14=ps14, vs20=vs20, npot=npot)
+                                    software=sw, ps13=True, ps14=ps14, vs20=vs20, npot=npot, ps20=ps20)
             except SystemExit as error:
                 assert (late or off or diff) and "Incomplete RS8 draw stream" in str(error)
             else:
@@ -198,6 +198,18 @@ with TemporaryDirectory() as folder:
             assert "vs_2_0 draw count" in str(error)
         else:
             raise AssertionError("unexpected vertex processing path")
+        count = 0 if sw else 36
+        shader_log.write_bytes(event(1)[:-1].replace(b"draws=12", b"draws=198") +
+                               b" pixel_shaders=84 two_phase=12 shader_depth=18 six_samplers=6" +
+                               f" vs20_draws={count} ps20_draws=24\n".encode())
+        app["check_shader_draws"](shader_log, True, sw, True)
+        shader_log.write_bytes(shader_log.read_bytes().replace(b"ps20_draws=24", b"ps20_draws=12"))
+        try:
+            app["check_shader_draws"](shader_log, True, sw, True)
+        except SystemExit as error:
+            assert "ps_2_0 draw count" in str(error)
+        else:
+            raise AssertionError("missing paired shaders")
     timed = b"".join(event(i)[:-1] + f" guest_ns={16_000_000*i} between_guest_ns=0\n".encode()
                      for i in (1, 2))
     mode = b"RS-GPU mode_after=2 refused=0\n"
@@ -207,6 +219,8 @@ with TemporaryDirectory() as folder:
                     timed.replace(b"between_guest_ns=0", b"between_guest_ns=1", 1),
                     frames + mode[:-1], frames + mode.replace(b"after=2", b"after=3"),
                     event(1)[:-1] + b" vs20_draws=13\n",
+                    event(1)[:-1] + b" ps20_draws=1\n",
+                    event(1)[:-1] + b" pixel_shaders=1 two_phase=0 shader_depth=0 six_samplers=0 ps20_draws=2\n",
                     frames + event(3)[:-1] + b" account=123\n",
                     frames + event(3)[:-1] + b" path=/private\n",
                     frames + event(3).replace(b"draws=36", b"draws=24"),
@@ -268,6 +282,9 @@ with TemporaryDirectory() as folder:
     odd = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                           "--rsdx9-npot", "--rsdx9-sw"])
     assert odd.rsdx9_npot and odd.rsdx9_vs20 and odd.rsdx9_ps14 and odd.rsdx9_ddi9 and odd.rsdx9_sw
+    assert not odd.rsdx9_ps20
+    pixel = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-ps20"])
+    assert pixel.rsdx9_ps20 and pixel.rsdx9_npot and pixel.rsdx9_vs20 and pixel.rsdx9_ps14 and pixel.rsdx9_ddi9
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -293,6 +310,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-ps14"], b"--rsdx9-ps14 requires"),
         (["--rsdx9-vs20"], b"--rsdx9-vs20 requires"),
         (["--rsdx9-npot"], b"--rsdx9-npot requires"),
+        (["--rsdx9-ps20"], b"--rsdx9-ps20 requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})

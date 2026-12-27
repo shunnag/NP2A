@@ -293,6 +293,7 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
 
 )
 #include "pixel_math14.h"
+#include "pixel_math20.h"
 RS8_PIXEL_CODE(
 static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                       PS_SHARED const RS8PSFace *f, RS8Color weights,

@@ -48,7 +48,7 @@ typedef struct {
     RS8Rect scissor; // Absolute coordinates. Zero right edge disables the test.
 } RS8Region;
 enum { RS8_NEEDS_DXT = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
-       RS8_WIDE_TARGET = 32, RS8_RENDER = 64 };
+       RS8_WIDE_TARGET = 32, RS8_RENDER = 64, RS8_PIXEL_PROGRAM20 = 128 };
 
 typedef struct {
     RS8Face *faces;

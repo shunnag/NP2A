@@ -13,7 +13,7 @@ import zlib
 
 REQUIRED = frozenset("frame ns width height bpp flip ends draws metal direct refused replays "
                      "submit_ns copy_ns".split())
-PRIMITIVE_TOTALS = ("batches", "indexed", "object_draws", "points", "vs20_draws")
+PRIMITIVE_TOTALS = ("batches", "indexed", "object_draws", "points", "vs20_draws", "ps20_draws")
 SHADER_TOTALS = ("pixel_shaders", "two_phase", "shader_depth", "six_samplers")
 TRANSFER_TOTALS = ("flush_ns",)
 HOST_TOTALS = ("core_frames", "outside_ns")
@@ -95,11 +95,13 @@ def load_trace(lines):
             last = previous or {}
             if fields["vs20_draws"] - last.get("vs20_draws", 0) > fields["draws"] - last.get("draws", 0):
                 raise ValueError("inconsistent vertex shader counters")
-        if any(k in fields for k in SHADER_TOTALS):
+        if "ps20_draws" in fields or any(k in fields for k in SHADER_TOTALS):
             if not all(k in fields for k in SHADER_TOTALS):
                 raise ValueError("incomplete pixel shader counters")
             last = previous or {}
             shaders = fields["pixel_shaders"] - last.get("pixel_shaders", 0)
+            if fields.get("ps20_draws", 0) - last.get("ps20_draws", 0) > shaders:
+                raise ValueError("inconsistent pixel shader 2.0 counters")
             if shaders > fields["draws"] - last.get("draws", 0) or any(
                     fields[k] - last.get(k, 0) > shaders for k in SHADER_TOTALS[1:]):
                 raise ValueError("inconsistent pixel shader counters")

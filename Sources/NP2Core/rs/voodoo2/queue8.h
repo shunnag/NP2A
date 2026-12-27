@@ -47,7 +47,7 @@ static RS8Origin rs8_origin[256];
 typedef struct {
     uint64_t ends, draws, batches, metal, direct, replays, replayed, refused;
     uint64_t indexed, object_draws, points;
-    uint64_t pixel_shaders, two_phase, shader_depth, six_samplers, vs20_draws;
+    uint64_t pixel_shaders, two_phase, shader_depth, six_samplers, vs20_draws, ps20_draws;
 } RS8Stats;
 static RS8Stats rs8_stats;
 static bool rs8_pending(void) { return rs8_queue.materials != 0; }
@@ -67,7 +67,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end)
         memcpy(r.bump, m->bump, sizeof r.bump);
         if (m->program) {
             const RS8PSState *ps = (const RS8PSState *)(a->map.textures + (m->program - 1));
-            const RS8PSFace *extra = (const RS8PSFace *)(ps + 1);
+            const RS8PSFace *extra = (const RS8PSFace *)((const uint8_t *)ps + rs8_ps_bytes(ps));
             rs8_raster(&r, face->v, ps, extra + (i - m->first));
         } else rs8_triangle(&r, face->v);
     }

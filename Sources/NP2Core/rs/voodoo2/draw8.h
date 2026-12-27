@@ -223,7 +223,7 @@ static void rs8_texture_planes(RS8Vertex *v, RS8PSUV *attr, const double a[3], c
         for (unsigned j = 0; j < 3; ++j) w[i][j] *= scale;
     }
     RS8PSUV out[3];
-    for (unsigned s = 0; s < (attr ? RS8_PS14_SAMPLERS : 2u); ++s) {
+    for (unsigned s = 0; s < (attr ? RS8_PS20_COORDS : 2u); ++s) {
         RS8Color t[3];
         for (unsigned i = 0; i < 3; ++i) {
             if (attr) {
@@ -587,11 +587,11 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             RS8Color src = w0 * color[0] + w1 * color[1] + w2 * color[2];
             RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
             RS8Color step = (RS8Color)0.f;
-            if ((ps && (!affine || ps->program.phase14)) || vary0 || vary1 || vary2) {
+            if ((ps && (!affine || ps->program.phase14 || ps->model20)) || vary0 || vary1 || vary2) {
                 RS8Color w = {w0, w1, w2, 0}, rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
                 step = rs8_quad_steps(x, y, w, rhw, v[1].x - v[0].x, v[1].y - v[0].y,
                                       v[2].x - v[0].x, v[2].y - v[0].y, inverse * 256.f);
-                if (ps && ps->program.phase14) {
+                if (ps && (ps->program.phase14 || ps->model20)) {
                     if (x & 1) step.xy = -step.xy;
                     if (y & 1) step.zw = -step.zw;
                 }
@@ -600,7 +600,16 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 RS8Color w = {w0, w1, w2, 0};
                 if (!affine) w *= (RS8Color){v[0].rw, v[1].rw, v[2].rw, 0};
                 float depth = 0.f;
-                if (!rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth)) {
+                int keep;
+                if (ps->model20) {
+                    const RS8PS20State *wide = (const RS8PS20State *)ps;
+                    RS8PS20Steps colors = {0};
+                    if (wide->helpers) colors = rs8_ps20_colors(color[1]-color[0], color[2]-color[0],
+                        extra[1]-extra[0], extra[2]-extra[0], v[1].x-v[0].x, v[1].y-v[0].y,
+                        v[2].x-v[0].x, v[2].y-v[0].y, inverse * 256.f, x, y);
+                    keep = rs8_ps20_fragment(r->ram, wide, face, w, &src, second, !affine, step, &depth, colors);
+                } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth);
+                if (!keep) {
                     ++alpha;
                     continue;
                 }
@@ -711,7 +720,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
     bool program = q.op == RS8_VS_DRAW;
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
-                 q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6;
+                 q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
     if ((gather || separate) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
     if (q.style.fog) q.style.fog = separate ? RS8_FOG_FACTOR : 1;
@@ -730,6 +739,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     }
     switch (q.op) {
     case RS8_CASCADE6:
+    case RS8_PS20_DRAW:
     case RS8_PS14_DRAW:
         if (!d->gpu || pair) return ND2_UNSUPPORTED;
         /* fall through */
@@ -739,6 +749,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (result != ND2_OK) return result;
         break;
     }
+    case RS8_PS20_PROBE:
     case RS8_NPOT_PROBE:
     case RS8_VS20_PROBE:
     case RS8_PS14_PROBE:

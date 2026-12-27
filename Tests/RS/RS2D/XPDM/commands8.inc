@@ -233,6 +233,14 @@ static BOOL stage8(Frame *f, const BYTE *p)
                            stage == 3 ? f->pixel.bump3 : f->high.bump[stage-4];
         return scalar_state8(f, &matrix[state <= 10 ? state - 7 : state - 18], v);
     }
+#ifdef RS_XPDM_GPU
+    if (f->ps20 && stage >= RS8_PS14_SAMPLERS && stage < RS8_PS20_SAMPLERS) {
+        unsigned index = stage - RS8_PS14_SAMPLERS;
+        if (!state) return scalar_state8(f, &f->tex20[index], v);
+        if (state == 24) return index >= 2 || scalar_state8(f, &f->transform20[index], v);
+        s = &f->sampler20[index];
+    } else
+#endif
     if (stage == 4 || stage == 5) {
         unsigned index = stage - 4;
         if (!state) {
@@ -414,7 +422,8 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #ifdef RS_XPDM_PS
     if (f->extended) {
         if (op != RS8_VS_DRAW) f->binding = (RS8VSBinding){f->layers, 0, 0};
-        if (f->active_ps) op = f->active_ps->ps14 ? RS8_PS14_DRAW : RS8_PS_DRAW;
+        if (f->active_ps) op = f->active_ps->ps20 ? RS8_PS20_DRAW :
+                               f->active_ps->ps14 ? RS8_PS14_DRAW : RS8_PS_DRAW;
         else op = f->layers > 4 ? RS8_CASCADE6 : RS8_PS_CASCADE;
     } else
 #endif
@@ -476,7 +485,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         if (!f->split_constants && !f->recording && ((code >= CREATE_DECL9 && code <= SET_FUNC9) ||
             code == SET_STREAM2 || code == SET_TARGET9 || code == SET_DEPTH9 ||
             code == CONSTANTS_VSI || code == CONSTANTS_VSB)) {
-            vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->global_ps);
+            vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->pixel.constants);
             f->split_constants = TRUE;
         }
         if (code == 39) { // D3DHAL_DP2STATESET

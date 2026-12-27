@@ -29,7 +29,7 @@ static bool rs8_point_quad(const RS8Packet *q, const RS8Transform *t, RS8PSBatch
             float h = (v[k].y - top) / size;
             if (face) {
                 if (sprite)
-                    for (unsigned m = 0; m < RS8_PS14_SAMPLERS; ++m) face->v[k].t[m] = (RS8Vec){s,h,0,1};
+                    for (unsigned m = 0; m < RS8_PS20_COORDS; ++m) face->v[k].t[m] = (RS8Vec){s,h,0,1};
                 else face->v[k] = *tex;
             } else if (sprite) {
                 v[k].u = v[k].u1 = v[k].u2 = s;
@@ -85,9 +85,9 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
         if (!rs8_vs_open(d, &draw->binding, q->stride, &vs, &vs20)) return false;
         batch->vs20 = vs.extended != NULL;
     } else if (screen) {
-        unsigned set[RS8_PS14_SAMPLERS] = {q->style.stage.coord, layers->second.layer.stage.coord,
+        unsigned set[RS8_PS20_COORDS] = {q->style.stage.coord, layers->second.layer.stage.coord,
                                            draw->triple.third.layer.stage.coord};
-        if (ps) for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j) set[j] = ps->map[j].stage.coord;
+        if (ps) for (unsigned j = 0; j < (ps->model20 ? RS8_PS20_COORDS : RS8_PS14_SAMPLERS); ++j) set[j] = rs8_ps_map(ps, j)->stage.coord;
         if (!rs8_screen_layout(&ctx, q, mask, set)) return false;
     } else if (!rs8_skin_open(source ? NULL : d, &ctx, &skin, q) ||
                !rs8_camera_stages(&ctx, t, q, &layers->second, &draw->triple.third,

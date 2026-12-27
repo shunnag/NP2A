@@ -5,6 +5,7 @@
 #include "test-program8.inc"
 #include "test-program20.inc"
 #include "test-pixel8.inc"
+#include "test-pixel20.inc"
 
 static unsigned issue8(ND2 *d, const RS8Packet *q, unsigned op)
 {
@@ -691,8 +692,10 @@ static void integrated_gpu(void)
     assert(issue8(&d, &q, RS8_PS14_PROBE) == ND2_OK);
     assert(issue8(&d, &q, RS8_VS20_PROBE) == ND2_OK);
     assert(issue8(&d, &q, RS8_NPOT_PROBE) == ND2_OK);
+    assert(issue8(&d, &q, RS8_PS20_PROBE) == ND2_OK);
     vs20_draw(&d);
     pixel_draw14(&d);
+    pixel_draw20(&d);
     point_draw(&d);
     assert(issue8(&d, &q, RS8_SKIN_PROBE) == ND2_OK);
     skin_draw(&d);

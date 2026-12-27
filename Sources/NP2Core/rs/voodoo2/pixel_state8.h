@@ -3,6 +3,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 #include "pixel_program8.h"
+#include "pixel_program20.h"
 typedef struct {
     RS8Image face[6];
     RS8Stage stage;
@@ -10,14 +11,40 @@ typedef struct {
 } RS8PSMap;
 typedef struct {
     RS8PSProgram program;
-    unsigned cubes, transform[2], reserved;
+    unsigned cubes, transform[2], model20;
     unsigned texture[2][16];
     RS8PSMap map[RS8_PS14_SAMPLERS];
     RS8Color constants[8];
 } RS8PSState;
-typedef struct { RS8Color t[RS8_PS14_SAMPLERS]; } RS8PSUV;
+// Only ps_2_0 pays for the larger register file, instructions and
+// independent samplers. Keep the old prefix for geometry and replay.
+typedef struct {
+    RS8PSState base;
+    RS8PSInstruction inst[RS8_PS20_SLOTS];
+    RS8Color constants[RS8_PS20_CONSTANTS];
+    RS8PSMap extra[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
+    unsigned texture[2][16], transform[2], helpers, padding;
+} RS8PS20State;
+typedef struct { RS8Color t[RS8_PS20_COORDS]; } RS8PSUV;
 typedef struct { RS8PSUV v[3]; RS8Color lod; } RS8PSFace;
 _Static_assert(sizeof(RS8PSMap) == 600 && sizeof(RS8PSState) == 4784 &&
-               sizeof(RS8PSFace) == 304, "RS3D programmed fragment layout");
+               sizeof(RS8PS20State) == 13360 && sizeof(RS8PSFace) == 400,
+               "RS3D programmed fragment layout");
+static inline unsigned rs8_ps_bytes(const RS8PSState *s)
+{
+    return s->model20 ? sizeof(RS8PS20State) : sizeof(*s);
+}
+
+static inline const RS8PSMap *rs8_ps_map(const RS8PSState *s, unsigned i)
+{
+    return i < RS8_PS14_SAMPLERS ? s->map + i :
+        ((const RS8PS20State *)s)->extra + (i - RS8_PS14_SAMPLERS);
+}
+
+static inline RS8PSMap *rs8_ps_mutable(RS8PSState *s, unsigned i)
+{
+    return i < RS8_PS14_SAMPLERS ? s->map + i :
+        ((RS8PS20State *)s)->extra + (i - RS8_PS14_SAMPLERS);
+}
 #include "gradient8.h"
 #include "pixel_math8.h"

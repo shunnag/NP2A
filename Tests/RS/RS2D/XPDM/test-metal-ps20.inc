@@ -1,0 +1,101 @@
+// Direct, projected and dependent reads. A full-register overwrite must
+// use the old coordinates of every helper lane, even after the source
+// textures and program have been overwritten for a later frame.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static void pixel_program20(bool replay, bool wide)
+{
+    enum { width = 128, height = 64 };
+    uint8_t *ram = calloc(1, XPDM_BYTES);
+    ND2 a = {.pixels=(uint32_t *)ram, .gpu=calloc(1, ND2_GPU_BYTES)};
+    ND2 b = {.pixels=(uint32_t *)ram, .gpu=calloc(1, ND2_GPU_BYTES)};
+    assert(ram && a.gpu && b.gpu);
+    RS8Packet q = {.version=wide ? RS8_VERSION_XRGB : RS8_VERSION, .size=sizeof q, .cards=1,
+                   .width=width, .height=height, .count=2, .style={.cull=1, .shade=2}};
+    RS8Target ref, test;
+    assert(rs8_target(&ref, NULL, 1, &a, &q) && rs8_target(&test, NULL, 1, &b, &q));
+    RS8Vertex v[6];
+    quad(v, 0, 0, width, height, 1);
+    unsigned before = submissions, passes = rendered;
+    for (unsigned j = 0; j < 6; ++j) v[j].diffuse = 0xff112233;
+    for (unsigned j = 0; j < 2; ++j) rs8_triangle(&ref, v + 3*j);
+    assert(rs8_enqueue(&test, v));
+    q.style.z = q.style.write_z = 1;
+    q.style.compare_z = 8;
+    RS8PS20State s = {.base.model20=1};
+    const unsigned words[] = {
+        0x0200001f, 0x80000000, 0xb00f0007, 0x0200001f, 0x80000000, 0xb00f0006,
+        0x0200001f, 0x90000000, 0xa00f080f, 0x0200001f, 0x90000000, 0xa00f0806,
+        0x0200001f, 0x98000000, 0xa00f0800,
+        0x01000041, 0xb00f0006,                         // texkill t6
+        0x03010042, 0x800f0000, 0xb0e40007, 0xa0e4080f, // texldp r0,t7,s15
+        0x03000005, 0x800f0001, 0x80e40000, 0xa0e4001e, // mul r1,r0,c30
+        0x03020042, 0x800f0001, 0x80e40001, 0xa0e40806, // texldb r1,r1,s6
+        0x03000042, 0x800f0002, 0xb0e40006, 0xa0e40800, // texld r2,t6,s0
+        0x04000012, 0x800f000b, 0xa0e4001f, 0x80e40001, 0x80e40002, // lrp r11,c31,r1,r2
+        0x02000001, 0x900f0800, 0xb0aa0006,             // mov oDepth,t6.z
+        0x02000001, 0x800f0800, 0x80e4000b
+    };
+    RS8PS20Code code = {.size = sizeof words / 4};
+    memcpy(code.code, words, sizeof words);
+    RS8PS20Info info;
+    assert(rs8_ps20_decode(&info, s.inst, &code));
+    assert(info.coords == 0xc0 && info.samples == 0x8041 && info.cubes == 1 &&
+           info.dependent == 0x40 && info.writes_depth);
+    s.base.program.count = info.count;
+    s.base.program.coords = info.coords;
+    s.base.program.samples = info.samples;
+    s.base.program.writes_depth = info.writes_depth;
+    s.base.cubes = info.cubes;
+    s.helpers = info.dependent;
+    s.constants[30] = (RS8Color){4, 3, 1, 1};
+    s.constants[31] = (RS8Color){.75f, .5f, .25f, 1};
+    unsigned head = XPDM_HEAP;
+    for (unsigned i = 0; i < 16; ++i) if (info.samples & (1u << i)) {
+        RS8PSMap *map = rs8_ps_mutable(&s.base, i);
+        map->stage = (RS8Stage){.u=1, .v=1, .min=1, .mag=1, .mip=2};
+        for (unsigned j = 0; j < (i ? 1u : 6u); ++j) {
+            RS8Image *im = &map->face[j];
+            *im = (RS8Image){.width=i == 15 ? 5 : 8, .height=i == 15 ? 3 : 8,
+                             .format=RS8_565, .levels=i == 6 ? 4 : 1};
+            for (unsigned level = 0; level < im->levels; ++level) {
+                im->offset[level] = head;
+                im->pitch[level] = 2 * (im->width >> level);
+                for (unsigned t = 0; t < (im->height >> level) * (im->width >> level); ++t) {
+                    uint16_t color = (uint16_t)(0x1234 + 0x1065*t + j*743 + 17*i + 1265*level);
+                    memcpy(ram + head, &color, sizeof color);
+                    head += 2;
+                }
+                head = (head + 3) & ~3u;
+            }
+        }
+    }
+    RS8PSFace extra[2] = {0};
+    for (unsigned i = 0; i < 6; ++i) {
+        RS8PSUV *t = &extra[i/3].v[i%3];
+        float x = v[i].x / width, y = v[i].y / height;
+        t->t[6] = (RS8Color){x, y, .25f, x-.25f};
+        t->t[7] = (RS8Color){4*x-.25f, 2*y, 0, 2};
+    }
+    for (unsigned j = 0; j < 2; ++j) {
+        assert(rs8_ps_coords(&s.base, v + 3*j, extra+j));
+        rs8_raster(&ref, v + 3*j, &s.base, extra+j);
+    }
+    RS8PSBatch batch = {.position=v, .face=extra, .visible=2, .capacity=2};
+    assert(rs8_ps_enqueue(&test, &s.base, &batch) && submissions == before);
+    memset(ram + XPDM_HEAP, 0xff, head - XPDM_HEAP);
+    memset(&s, 0, sizeof s);
+    memset(v, 0, sizeof v);
+    memset(extra, 0, sizeof extra);
+    fail = replay;
+    rs8_flush();
+    fail = false;
+    assert(submissions == before+1 && rendered == passes+1 && !rs8_pending());
+    assert(!memcmp(a.gpu, b.gpu, ND2_GPU_BYTES));
+    unsigned n = 0;
+    for (unsigned y = 0; y < height; ++y)
+        for (unsigned x = 0; x < width; ++x) n += test.view[0].depth[test.view[0].stride * y + x] == 16384;
+    assert(n == width * height * 3 / 4);
+    free(a.gpu);
+    free(b.gpu);
+    free(ram);
+}

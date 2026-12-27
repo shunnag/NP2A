@@ -116,7 +116,9 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /vs20     頂点シェーダー 2.0、8本の入力、霧と反射色も検査\n"
                          "A:\\RSDX9.EXE /vs20sw   同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /npot     11x7 と 8x4 の管理テクスチャ、縮小段と継ぎ目も検査\n"
-                         "A:\\RSDX9.EXE /npotsw   同じ試験をソフトウェア頂点処理で実行\n")
+                         "A:\\RSDX9.EXE /npotsw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /ps20     ピクセルシェーダー 2.0、投影、奥行き、霧も検査\n"
+                         "A:\\RSDX9.EXE /ps20sw   同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"

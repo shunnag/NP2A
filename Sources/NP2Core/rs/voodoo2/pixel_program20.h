@@ -1,0 +1,159 @@
+// ps_2_0 is straight-line code. Check the stream independently on both
+// sides of the PCI interface. No guest pointers survive an accepted draw.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+#include "pixel_program8.h"
+#include "program20.h"
+
+enum {
+    RS8_PS20 = 0xffff0200u, RS8_PS20_CONSTANTS = 32, RS8_PS20_SAMPLERS = 16,
+    RS8_PS20_COORDS = 8, RS8_PS20_TEMPS = 12,
+    RS8_PS20_ALU = 64, RS8_PS20_TEX = 32, RS8_PS20_SLOTS = RS8_PS20_ALU + RS8_PS20_TEX,
+    // Up to 26 declarations, one destination and up to three sources.
+    // DEF is applied to the constant page. Comments and END are stripped.
+    RS8_PS20_WORDS = 26*3 + RS8_PS20_ALU*5 + RS8_PS20_TEX*4,
+    RS8_PS20_COLOR = 12, RS8_PS20_DEPTH = 13, RS8_PS20_V = 14,
+    RS8_PS20_T = 16, RS8_PS20_C = 24
+};
+
+typedef struct {
+    unsigned size, code[RS8_PS20_WORDS];
+    unsigned constants[RS8_PS20_CONSTANTS][4];
+    unsigned maps[RS8_PS20_SAMPLERS];
+    RS8Stage stages[RS8_PS20_SAMPLERS];
+    unsigned transform[4], texture[4][16]; // fixed vertex stages 4..7
+} RS8PS20Code;
+_Static_assert(sizeof(RS8PS20Code) <= 4096, "RS-GPU 2.0 pixel program transport");
+
+typedef struct {
+    unsigned count, coords, samples, cubes, writes_depth, dependent;
+} RS8PS20Info;
+
+static inline unsigned rs8_ps20_args(unsigned op)
+{
+    switch (op) {
+    case 1: case 6: case 7: case 14: case 15: case 19: case 35: case 36: return 1;
+    case 2: case 3: case 5: case 8: case 9: case 10: case 11:
+    case 20: case 21: case 22: case 23: case 24: case 32: case 33: case 66: return 2;
+    case 4: case 18: case 37: case 88: case 90: return 3;
+    default: return 0;
+    }
+}
+
+// Fold read-only bank indices into the low byte. Check the entire
+// consecutive span for matrix operations before adding any row offset.
+static inline unsigned rs8_ps20_source(unsigned token, unsigned rows, unsigned declared,
+                                        RS8PS20Info *out)
+{
+    unsigned n = token & 0x7ff;
+    if (!(token >> 31) || (token & 0x0e00e000u)) return ~0u;
+    switch (rs8_sm2_bank(token)) {
+    case 0: if (n + rows > RS8_PS20_TEMPS) return ~0u; break;
+    case 1:
+        if (n + rows > 2) return ~0u;
+        n += RS8_PS20_V;
+        break;
+    case 2:
+        if (n + rows > RS8_PS20_CONSTANTS) return ~0u;
+        n += RS8_PS20_C;
+        break;
+    case 3:
+        if (n + rows > RS8_PS20_COORDS) return ~0u;
+        out->coords |= ((1u << rows) - 1) << n;
+        n += RS8_PS20_T;
+        break;
+    default: return ~0u;
+    }
+    if (n >= RS8_PS20_V && n < RS8_PS20_C) {
+        unsigned mask = ((1u << rows) - 1) << (n - RS8_PS20_V);
+        if ((declared & mask) != mask) return ~0u;
+    }
+    return (token & 0x01ff0000u) | n;
+}
+
+static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructions,
+                                   const RS8PS20Code *code)
+{
+    if (code->size > RS8_PS20_WORDS) return 0;
+    *out = (RS8PS20Info){0};
+    unsigned declared = 0, samplers = 0, output = 0, alu = 0, tex = 0;
+    for (unsigned at = 0; at < code->size;) {
+        unsigned token = code->code[at++], op = token & 0xffff, len = token >> 24;
+        if (len > 4 || len > code->size - at) return 0;
+        const unsigned *a = code->code + at;
+        at += len;
+        unsigned control = (token >> 16) & 255;
+        if (control && (op != 66 || control > 2)) return 0;
+        if (op == 31) { // DCL, including optional partial precision / centroid
+            if (alu || tex || len != 2 || !(a[0] >> 31) ||
+                !(a[1] >> 31) || (a[1] & 0x0f90e000u) || !(a[1] & 0xf0000)) return 0;
+            unsigned bank = rs8_sm2_bank(a[1]), n = a[1] & 0x7ff;
+            if (bank == 10) {
+                unsigned type = (a[0] >> 27) & 15;
+                if ((type != 2 && type != 3) || n >= RS8_PS20_SAMPLERS ||
+                    (samplers & (1u << n))) return 0;
+                samplers |= 1u << n;
+                if (type == 3) out->cubes |= 1u << n;
+            } else {
+                if (bank == 3 && n < RS8_PS20_COORDS) n += 2;
+                else if (bank != 1 || n >= 2) return 0;
+                if (declared & (1u << n)) return 0;
+                declared |= 1u << n;
+            }
+            continue;
+        }
+        if (!op) {
+            if (len || ++alu > RS8_PS20_ALU) return 0;
+            continue;
+        }
+        unsigned args = rs8_ps20_args(op);
+        if (op == 65 || op == 66) {
+            if (++tex > RS8_PS20_TEX) return 0;
+        } else {
+            alu += op == 90 ? 2 : rs8_vs20_cost(op);
+            if (!args || alu > RS8_PS20_ALU) return 0;
+        }
+        if (len != args + 1 || !(a[0] >> 31) || (a[0] & 0x0fc0e000u) ||
+            !(a[0] & 0xf0000)) return 0;
+        unsigned dst = a[0] & 0x7ff, bank = rs8_sm2_bank(a[0]);
+        RS8PSInstruction i = {.op = op | (control << 16)};
+        if (op == 65) {
+            if (bank != 0 && bank != 3) return 0;
+            dst = rs8_ps20_source((a[0] & 0xf0001fffu) | 0xe40000u, 1, declared, out);
+            if (dst == ~0u) return 0;
+            dst &= 255;
+        } else if (bank == 0) {
+            if (dst >= RS8_PS20_TEMPS) return 0;
+        } else if (bank == 8 && !dst && op != 66) {
+            dst = RS8_PS20_COLOR;
+            output = 1;
+        } else if (bank == 9 && !dst && op != 66) {
+            dst = RS8_PS20_DEPTH;
+            out->writes_depth = 1;
+        } else return 0;
+        i.dst = (a[0] & 0x001f0000u) | dst;
+        for (unsigned j = 0; j < args; ++j) {
+            unsigned src = a[j+1];
+            if (op == 66) {
+                if ((src & 0x8fffe000u) != 0x80e40000u) return 0;
+                if (j == 1) {
+                    unsigned unit = src & 0x7ff;
+                    if (rs8_sm2_bank(src) != 10 || unit >= RS8_PS20_SAMPLERS ||
+                        !(samplers & (1u << unit))) return 0;
+                    i.src[1] = unit;
+                    out->samples |= 1u << unit;
+                    if ((i.src[0] & 255) < RS8_PS20_TEMPS) out->dependent |= 1u << unit;
+                    break;
+                }
+                if (rs8_sm2_bank(src) != 0 && rs8_sm2_bank(src) != 3) return 0;
+            }
+            unsigned rows = j == 1 && op >= 20 && op <= 24 ? rs8_vs20_cost(op) : 1;
+            i.src[j] = rs8_ps20_source(src, rows, declared, out);
+            if (i.src[j] == ~0u) return 0;
+        }
+        if (instructions) instructions[out->count] = i;
+        ++out->count;
+    }
+    out->cubes &= out->samples;
+    return output || out->writes_depth;
+}

@@ -1,0 +1,71 @@
+// ps_2_0 has a different register file and explicit instruction lengths.
+// Only allocate this payload for a version 2 program. The host validates
+// the normalized stream again, before reading any texture descriptions.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes)
+{
+    RS8PS20Code *page = &s->page;
+    while (bytes >= 4) {
+        DWORD token = wide(p);
+        if (token == 0xffff) {
+            RS8PS20Info info;
+            if (bytes != 4 || !rs8_ps20_decode(&info, NULL, page)) return FALSE;
+            s->shader.samples = info.samples;
+            s->shader.ps20 = TRUE;
+            return TRUE;
+        }
+        unsigned words;
+        if ((token & 0x8000ffffu) == 0xfffe) {
+            words = (token >> 16) + 1;
+            if (words > bytes / 4) return FALSE;
+        } else if (token == 0x05000051) {
+            if (bytes < 24) return FALSE;
+            unsigned d = wide(p + 4), i = d & 0x7ff;
+            if ((d & ~0x7ffu) != 0xa00f0000u || i >= RS8_PS20_CONSTANTS) return FALSE;
+            s->shader.defined |= 1u << i;
+            vertex_copy8(s->initial[i], p + 8, 16);
+            words = 6;
+        } else {
+            words = 1 + (token >> 24);
+            if (words > bytes / 4 || words > RS8_PS20_WORDS - page->size) return FALSE;
+            vertex_copy8(page->code + page->size, p, words * 4);
+            page->size += words;
+        }
+        p += words * 4;
+        bytes -= words * 4;
+    }
+    return FALSE;
+}
+
+static BOOL pixel_images20(Frame *f, const DWORD *tex, const RS8Stage *const *stages)
+{
+    PixelFunction20 *s = (PixelFunction20 *)f->active_ps;
+    RS8PS20Code *page = &s->page;
+    vertex_copy8(page->constants, f->global_ps, sizeof page->constants);
+    for (unsigned mask = s->shader.defined; mask; mask &= mask - 1) {
+        unsigned i = __builtin_ctz(mask);
+        vertex_copy8(page->constants[i], s->initial[i], 16);
+    }
+    for (unsigned j = 0; j < 2; ++j) {
+        page->transform[j] = f->high.extra[j].transform;
+        vertex_copy8(page->texture[j], f->high.extra[j].texture, 64);
+        page->transform[j+2] = f->transform20[j];
+        vertex_copy8(page->texture[j+2], f->texture20[j], 64);
+    }
+    f->pixel.cubes = 0;
+    for (unsigned j = 0; j < RS8_PS20_SAMPLERS; ++j) {
+        page->stages[j] = j < RS8_PS14_SAMPLERS ? *stages[j] : f->sampler20[j-RS8_PS14_SAMPLERS];
+        page->maps[j] = 0;
+        if (!(s->shader.samples & (1u << j))) continue;
+        DWORD handle = j < RS8_PS14_SAMPLERS ? tex[j] : f->tex20[j-RS8_PS14_SAMPLERS];
+        unsigned slot = handle ? *image_link8(f, handle) : 0;
+        if (!slot || !f->images[slot-1].levels) return FALSE;
+        RS8Cube *cube = f->cube[slot-1];
+        if (cube) f->pixel.cubes |= 1u << j;
+        page->maps[j] = cube ? address8(cube) : address8(f->images + slot - 1);
+    }
+    f->pixel.program = address8(page);
+    f->extended = TRUE;
+    f->layers = RS8_PS20_COORDS;
+    return TRUE;
+}

@@ -49,6 +49,12 @@ static void vertex_init8(Frame *f)
 #endif
 #ifdef RS_XPDM_GPU
     for (unsigned i = 0; i < 3; ++i) identity8(f->extra_world[i]);
+    for (unsigned i = 0; i < 2; ++i) identity8(f->texture20[i]);
+    for (unsigned i = RS8_PS14_SAMPLERS; i < RS8_PS20_SAMPLERS; ++i) {
+        RS8Stage *stage = &f->sampler20[i - RS8_PS14_SAMPLERS];
+        *stage = *next;
+        stage->coord = i;
+    }
     f->vertex_blend = f->indexed_blend = 0;
     f->rect = (RS8Rect){0, 0, f->packet.width, f->packet.height};
     f->point = (RS8PointState){.size=0x3f800000, .minimum=0x3f800000, .a=0x3f800000,
@@ -215,6 +221,7 @@ static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWO
 #endif
 #ifdef RS_XPDM_GPU
             if (id >= 257 && id <= 259) m = f->extra_world[id - 257];
+            if (id == 22 || id == 23) m = f->texture20[id-22];
             if (id >= 4 && id <= 6) m = f->extra_world[id - 4];
 #endif
             if (m) {

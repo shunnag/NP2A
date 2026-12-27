@@ -35,7 +35,7 @@ static void model_clip_attributes(void)
             RS8Vec c = n*.125f + .5f;
             v[0][i] = (RS8Clip){.p = p, .diffuse = c, .secondary = c.wzyx,
                                  .uv = p, .uv2 = p.yx};
-            for (unsigned k = 0; k < 4; ++k) uv[0][i].t[k] = p*(float)(k+1);
+            for (unsigned k = 0; k < RS8_PS20_COORDS; ++k) uv[0][i].t[k] = p*(float)(k+1);
             mask |= rs8_outside(p);
         }
         unsigned count = rs8_clip_polygon(v, uv, mask, &side);
@@ -48,7 +48,7 @@ static void model_clip_attributes(void)
                 assert(fabsf(o->diffuse[k] - c[k]) < 2.e-6f);
                 assert(fabsf(o->secondary[k] - c[3-k]) < 2.e-6f);
                 assert(o->uv[k] == o->p[k]);
-                for (unsigned s = 0; s < 4; ++s)
+                for (unsigned s = 0; s < RS8_PS20_COORDS; ++s)
                     assert(fabsf(uv[side][i].t[s][k] - o->p[k]*(s+1)) < 2.e-5f);
             }
             assert(o->uv2.x == o->p.y && o->uv2.y == o->p.x);
@@ -94,7 +94,7 @@ static void model_depth_plane(void)
 }
 
 // Use 1/W and each T/W as independent planes. After snapping the
-// three fixed-function UV sets and the four shader inputs should
+// three fixed-function UV sets and the eight shader inputs should
 // still evaluate to the same rational functions, in either winding.
 static void model_texture_plane(void)
 {
@@ -113,7 +113,7 @@ static void model_texture_plane(void)
             RS8Color t = (RS8Color){p.x, p.y, p.x-p.y, p.x+p.y} / r;
             v[i] = (RS8Vertex){.x = p.x, .y = p.y, .rw = r, .u = t.x, .v = t.y,
                                 .u1 = t.z, .v1 = t.w, .u2 = -t.x, .v2 = -t.y};
-            for (unsigned k = 0; k < 4; ++k) uv[i].t[k] = t*(k+1.f);
+            for (unsigned k = 0; k < RS8_PS20_COORDS; ++k) uv[i].t[k] = t*(k+1.f);
         }
         assert(rs8_order_face(&q, v, &budget, &keep, ps ? uv : NULL) && keep);
         for (unsigned i = 0; i < 3; ++i) {
@@ -121,7 +121,7 @@ static void model_texture_plane(void)
             assert(v[i].rw == r);
             RS8Color t = (RS8Color){x, y, x-y, x+y} / r;
             if (ps) {
-                for (unsigned k = 0; k < 4; ++k) for (unsigned j = 0; j < 4; ++j)
+                for (unsigned k = 0; k < RS8_PS20_COORDS; ++k) for (unsigned j = 0; j < 4; ++j)
                     assert(fabsf(uv[i].t[k][j] - t[j]*(k+1.f)) < 1.e-5f);
             } else {
                 assert(fabsf(v[i].u - t.x) < 1.e-6f && fabsf(v[i].v - t.y) < 1.e-6f);

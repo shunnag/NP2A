@@ -185,7 +185,7 @@ static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, u
     if (fog == 1) out->secondary.w = fminf(1, fmaxf(0, r[RS8_VS_FOG].x));
     out->uv = (RS8Vec){r[RS8_VS_UV].x, r[RS8_VS_UV].y, r[RS8_VS_UV + 1].x, r[RS8_VS_UV + 1].y};
     out->uv2 = r[RS8_VS_UV + 2].xy;
-    if (uv) for (unsigned i = 0; i < RS8_PS14_SAMPLERS; ++i) uv->t[i] = r[RS8_VS_UV + i];
+    if (uv) for (unsigned i = 0; i < RS8_PS20_COORDS; ++i) uv->t[i] = r[RS8_VS_UV + i];
     return rs8_finite(out->uv) && isfinite(out->uv2.x) && isfinite(out->uv2.y);
 }
 

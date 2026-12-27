@@ -8,7 +8,7 @@ static IDirect3DVertexShader9 *vertex20;
 // 1.5 across the quad and must saturate *after* interpolation. v1.a
 // in the pixel shader still contains the separate specular alpha.
 static IDirect3DVertexShader9 *fog_vs;
-static IDirect3DPixelShader9 *fog_ps;
+static IDirect3DPixelShader9 *fog_ps, *pair_ps;
 static IDirect3DVertexDeclaration9 *fog_decl;
 static IDirect3DVertexBuffer9 *fog_stream[8];
 
@@ -25,7 +25,7 @@ static unsigned fog20_color(unsigned x)
     return (x < 32 ? 0 : x >= 96 ? 128 : 2*x - 63) * 0x010101;
 }
 
-static BOOL draw_fog20(void)
+static BOOL draw_fog20(BOOL paired)
 {
     static const DWORD vertex[] = {
         D3DVS_VERSION(2, 0),
@@ -54,6 +54,22 @@ static BOOL draw_fog20(void)
         D3DPS_VERSION(1, 1), D3DSIO_TEX, 0xb00f0000,
         D3DSIO_MUL, 0x800f0000, 0xb0e40000, 0x90ff0001, D3DPS_END()
     };
+    // Compute the same ramp with a 2.0 program. The signed temporary
+    // and the local c31 override must both survive the vertex bindings.
+    static const DWORD pair[] = {
+        D3DPS_VERSION(2, 0),
+        0x0200001f, 0x80000000, 0x900f0001, // dcl v1
+        0x0200001f, 0x80000000, 0xb0030000, // dcl t0.xy
+        0x0200001f, 0x90000000, 0xa00f0800, // dcl_2d s0
+        0x05000051, 0xa00f001f, 0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000,
+        0x03000042, 0x800f000b, 0xb0e40000, 0xa0e40800, // texld r11, t0, s0
+        0x03000002, 0x800f0000, 0x90ff0001, 0xa1e4001f, // add r0, v1.a, -c31
+        0x02000023, 0x800f0000, 0x80e40000, // abs r0, r0
+        // The NT5 runtime rejects a raw D3DSIO_SUB in this ps_2_0
+        // program. Encode the difference with a negated ADD operand.
+        0x03000002, 0x800f0001, 0x80e4000b, 0x81e40000, // add r1, r11, -r0
+        0x02000001, 0x800f0800, 0x80e40001, D3DPS_END()
+    };
     static const D3DVERTEXELEMENT9 layout[] = {
         {0,0,D3DDECLTYPE_FLOAT3,0,D3DDECLUSAGE_POSITION,0},
         {1,0,D3DDECLTYPE_D3DCOLOR,0,D3DDECLUSAGE_COLOR,0},
@@ -66,10 +82,11 @@ static BOOL draw_fog20(void)
     };
     if (!fog_decl) TRY("Fog declaration", IDirect3DDevice9_CreateVertexDeclaration(dev, layout, &fog_decl));
     if (!fog_vs) TRY("Fog vertex shader", IDirect3DDevice9_CreateVertexShader(dev, vertex, &fog_vs));
-    if (!fog_ps) TRY("Fog pixel shader", IDirect3DDevice9_CreatePixelShader(dev, pixel, &fog_ps));
+    if (paired && !pair_ps) TRY("Pair ps_2_0", IDirect3DDevice9_CreatePixelShader(dev, pair, &pair_ps));
+    if (!paired && !fog_ps) TRY("Fog pixel shader", IDirect3DDevice9_CreatePixelShader(dev, pixel, &fog_ps));
     TRY("Set fog declaration", IDirect3DDevice9_SetVertexDeclaration(dev, fog_decl));
     TRY("Set fog vertex shader", IDirect3DDevice9_SetVertexShader(dev, fog_vs));
-    TRY("Set fog pixel shader", IDirect3DDevice9_SetPixelShader(dev, fog_ps));
+    TRY("Set fog pixel shader", IDirect3DDevice9_SetPixelShader(dev, paired ? pair_ps : fog_ps));
     TRY("Set fog", IDirect3DDevice9_SetRenderState(dev, D3DRS_FOGENABLE, TRUE));
     TRY("Fog texture", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)texture));
     for (unsigned i = 0; i < 8; ++i) {

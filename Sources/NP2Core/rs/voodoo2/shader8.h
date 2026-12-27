@@ -16,7 +16,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant bool tintARGB = variant == 12;
     constant bool directDXT5 = variant == 13;
     constant bool indexedPS14 = variant == 14;
-    constant bool usePS = variant == 5 || directDXT5 || indexedPS14;
+    constant bool hasPS20 = variant == 15;
+    constant bool usePS = variant == 5 || directDXT5 || indexedPS14 || hasPS20;
     constant bool withDXT = variant == 1 || usePS || variant == 6 || variant == 8 || variant == 9 || variant == 11;
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
@@ -187,19 +188,27 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     struct RS8PSMap { Image face[6]; Stage stage; float bump[6]; };
     struct RS8PSState {
         RS8PSProgram program;
-        uint cubes, transform[2], reserved;
+        uint cubes, transform[2], model20;
         uint textureMatrices[2][16];
         RS8PSMap map[6];
         float4 constants[8];
     };
-    struct RS8PSUV { float4 t[6]; };
+    struct RS8PS20State {
+        RS8PSState base;
+        RS8PSInstruction inst[96];
+        float4 constants[32];
+        RS8PSMap extra[10];
+        uint textureMatrices[2][16], transform[2], helpers, padding;
+    };
+    struct RS8PSUV { float4 t[8]; };
     struct RS8PSFace { RS8PSUV v[3]; float4 lod; };
     // Indexed draws receive interpolated quad values, while projected
     // triangles use the device-space overload in pixel_math14.h.
     inline float4 rs8_ps14_coord(thread const RS8PSUV *q, uint unit, float4, int, float4, uint lane) {
         return q[lane].t[unit];
     }
-    static_assert(sizeof(RS8PSState) == 4784 && sizeof(RS8PSFace) == 304, "pixel layout");
+    static_assert(sizeof(RS8PSState) == 4784 && sizeof(RS8PS20State) == 13360 &&
+                  sizeof(RS8PSFace) == 400, "pixel layout");
     // Match the CPU reciprocal before reducing perspective differences.
     // A one-bit change can cross a mip or RGB565 rounding boundary.
     inline float gradientReciprocal(float d) {
@@ -223,6 +232,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_DIRECT directDXT5
 #define PS14_TEMPLATE template<class CoordSource>
 #define PS14_SOURCE CoordSource
+#define PS20_CALL(op) op
+#define PS20_MIN min
+#define PS20_MAX max
+#define PS20_ABS abs
+#define PS20_FLOOR floor
 #define PS_SHARED device
 #define PS_LOCAL thread
 #define PS_MATH
@@ -295,18 +309,37 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             second.w = w.x * rgba(v[0].secondary).w + w.y * rgba(v[1].secondary).w + w.z * rgba(v[2].secondary).w;
         bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
         if (ps) {
-            device const RS8PSFace *uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
+            bool wide = hasPS20 && ps->model20;
             float4 weights = float4(w, 0.f);
             float4 step = float4(0.f);
-            if (!affine || ps->program.phase14) step = projectedSteps(f, w, xy);
+            if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, w, xy);
             if (!affine) weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
-            if (ps->program.phase14) {
+            if (ps->program.phase14 || wide) {
                 if (xy.x & 1) step.xy = -step.xy;
                 if (xy.y & 1) step.zw = -step.zw;
             }
             float shaderDepth = 0.f;
-            if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second, !affine, step, &shaderDepth)) {
-                return 3;
+            if (wide) {
+                auto state = reinterpret_cast<device const RS8PS20State *>(ps);
+                auto uv = reinterpret_cast<device const RS8PSFace *>(state + 1);
+                RS8PS20Steps colors = {};
+                if (state->helpers) {
+                    float4 x = rgba(v[j].secondary) - rgba(v[0].secondary);
+                    float4 y = rgba(v[k].secondary) - rgba(v[0].secondary);
+                    if (s.shade == 1 && s.fog == 1) {
+                        x.w = rgba(v[1].secondary).w - rgba(v[0].secondary).w;
+                        y.w = rgba(v[2].secondary).w - rgba(v[0].secondary).w;
+                    }
+                    colors = rs8_ps20_colors(rgba(v[j].diffuse)-rgba(v[0].diffuse),
+                        rgba(v[k].diffuse)-rgba(v[0].diffuse), x, y, v[1].x-v[0].x, v[1].y-v[0].y,
+                        v[2].x-v[0].x, v[2].y-v[0].y, f.inverse * 256.f, xy.x, xy.y);
+                }
+                if (!rs8_ps20_fragment(ram, state, uv + (index - m.first), weights, &src, second,
+                                        !affine, step, &shaderDepth, colors)) return 3;
+            } else {
+                auto uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
+                if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second,
+                                        !affine, step, &shaderDepth)) return 3;
             }
             if (s.z && ps->program.writes_depth) {
                 z = uint(shaderDepth * 65535.f + .5f);

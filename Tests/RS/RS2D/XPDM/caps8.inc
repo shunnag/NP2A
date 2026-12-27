@@ -144,6 +144,14 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 out.vs20[3] = RS8_VS20_DEPTH;
                 out.maxVS = RS8_VS20_EXEC;
             }
+            if (primary && primary->ps20) {
+                // The fixed-function stage limit and DDI 8 capabilities
+                // do not change. DDI 9 has sixteen independent samplers.
+                out.common.PixelShaderVersion = RS8_PS20;
+                out.common.FVFCaps = (out.common.FVFCaps & ~0xffffu) | RS8_PS20_COORDS;
+                out.ps20[2] = RS8_PS20_TEMPS;
+                out.ps20[4] = out.maxPS = RS8_PS20_SLOTS;
+            }
             d->dwActualSize = min(sizeof out, expected);
             vertex_copy8(args, &out, d->dwActualSize);
             break;

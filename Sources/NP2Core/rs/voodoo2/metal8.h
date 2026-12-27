@@ -12,9 +12,9 @@ enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
 static id<MTLBuffer> rs8_buffers[RS8Buffers];
 // Match the Metal function constants in shader8.h.
 enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_LAYERS = 4,
-       RS8_PIXEL = 5, RS8_VARIANTS, RS8_DIRECT_DXT5 = 13 };
-static id<MTLComputePipelineState> rs8_pipelines[RS8_VARIANTS];
-static id<MTLRenderPipelineState> rs8_render[RS8_DIRECT_DXT5 + 1], rs8_large_face[RS8_VARIANTS];
+       RS8_PIXEL = 5, RS8_VARIANTS, RS8_DIRECT_DXT5 = 13, RS8_PIXEL20 = 15 };
+static id<MTLComputePipelineState> rs8_pipelines[RS8_PIXEL20 + 1];
+static id<MTLRenderPipelineState> rs8_render[RS8_PIXEL20 + 1], rs8_large_face[RS8_VARIANTS];
 static id<MTLTexture> rs8_target_image;
 // The emulation thread is the sole reader and writer. Only take
 // timestamps during explicit timing runs, after preparing the inputs.
@@ -143,6 +143,8 @@ void rs8_metal_close(void)
         DROP(rs8_large_face[i]);
     }
     for (unsigned i = RS8_ONLY_DXT1; i <= RS8_DIRECT_DXT5; ++i) DROP(rs8_render[i]);
+    DROP(rs8_render[RS8_PIXEL20]);
+    DROP(rs8_pipelines[RS8_PIXEL20]);
     for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
     for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_pipelines[i]);
     rs8_tried = false;
@@ -196,6 +198,12 @@ static void rs8_compile(id<MTLDevice> device)
         if (rs8_render[RS8_GENERAL]) {
             for (unsigned i = RS8_ONLY_DXT1; i <= RS8_ARGB_TINT; ++i) rs8_build_render(library, i);
             rs8_build_mesh(library);
+        }
+        // Keep the larger ps_2_0 register file out of earlier pipelines.
+        if (rs8_pipelines[RS8_PIXEL]) {
+            unsigned i = RS8_PIXEL20;
+            rs8_pipelines[i] = newPipeline(library, @"rs8Raster", MTLDataTypeUInt, &i);
+            rs8_build_render(library, i);
         }
         DROP(library);
     }
@@ -260,7 +268,8 @@ static unsigned rs8_variant(const RS8Region *r)
     case RS8_NEEDS_LAYERS:               kind = RS8_LAYER_565; break;
     case RS8_NEEDS_LAYERS | RS8_NON_565: kind = RS8_BASE_LAYERS; break;
     default:
-        kind = (r->features & RS8_PIXEL_PROGRAM) ? RS8_PIXEL :
+        kind = (r->features & RS8_PIXEL_PROGRAM20) ? RS8_PIXEL20 :
+               (r->features & RS8_PIXEL_PROGRAM) ? RS8_PIXEL :
                (r->features & RS8_NEEDS_DXT) ? RS8_DXT : RS8_GENERAL;
         break;
     }
@@ -290,7 +299,7 @@ static unsigned rs8_material_pipeline(const RS8Material *m, unsigned fallback)
 #endif
             return RS8_DIRECT_DXT5;
         }
-        return RS8_PIXEL;
+        return fallback == RS8_PIXEL20 ? RS8_PIXEL20 : RS8_PIXEL;
     }
     unsigned family = rs8_argb_tint(m) ? RS8_ARGB_TINT : rs8_formats(m);
     if (family && rs8_render[family]) {
@@ -331,7 +340,7 @@ static bool rs8_face_uniforms(const RS8Region *r, unsigned kind)
 #ifdef RS8_VERIFY
     if (rs8_no_uniform) return false;
 #endif
-    if (!rs8_large_face[kind] || r->faces > 256 || r->width * r->height < 65536) return false;
+    if (kind >= RS8_VARIANTS || !rs8_large_face[kind] || r->faces > 256 || r->width * r->height < 65536) return false;
     const RS8Face *f = rs8_buffers[0].contents;
     unsigned large = 0;
     for (unsigned i = 0; i < r->faces; ++i) {
@@ -372,7 +381,7 @@ static bool rs8_render_run(const RS8Region *r, unsigned kind, bool defer)
             [encoder setFragmentBufferOffset:f[i].material * sizeof(RS8Material) atIndex:1];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:i*3 vertexCount:3];
         }
-    } else if (kind == RS8_PIXEL || kind == RS8_DXT || kind == RS8_GENERAL) {
+    } else if (kind == RS8_PIXEL20 || kind == RS8_PIXEL || kind == RS8_DXT || kind == RS8_GENERAL) {
         const RS8Face *faces = rs8_buffers[0].contents;
         const RS8Material *materials = rs8_buffers[1].contents;
         // The allocator appends one material for each nonempty draw.
@@ -412,7 +421,8 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
         }
         id<MTLComputePipelineState> chosen = rs8_pipelines[kind];
 #ifndef RS8_VERIFY
-        if (!chosen && kind != RS8_DXT && kind != RS8_PIXEL) chosen = rs8_pipelines[RS8_GENERAL];
+        if (!chosen && kind != RS8_DXT && kind != RS8_PIXEL && kind != RS8_PIXEL20)
+            chosen = rs8_pipelines[RS8_GENERAL];
 #endif
         if (!chosen) return false;
         memset(rs8_buffers[4].contents, 0, rs8_sizes[4]);

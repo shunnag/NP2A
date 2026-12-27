@@ -16,13 +16,13 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13, ps14, vs20, npot;
+static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
 enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX, VERTEX20, FOG20,
-       ODD, ODD_MIP, ODD_LOD, EVEN_MIP };
+       ODD, ODD_MIP, ODD_LOD, EVEN_MIP, PIXEL20, LOOKUP20, PAIR20 };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -133,6 +133,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "ps14.inc"
 #include "vs20.inc"
 #include "npot.inc"
+#include "ps20.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -154,8 +155,9 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass >= ODD && pass <= EVEN_MIP) rgb = odd_color(pass, x, y);
-            else if (pass == FOG20) rgb = fog20_color(x);
+            if (pass == PIXEL20 || pass == LOOKUP20) rgb = pixel20_color(pass, x, y);
+            else if (pass >= ODD && pass <= EVEN_MIP) rgb = odd_color(pass, x, y);
+            else if (pass == FOG20 || pass == PAIR20) rgb = fog20_color(x);
             else if (pass == VERTEX20) rgb = vs20_color(x, y);
             else if (pass == SIX) rgb = six_color(x, y);
             else if (pass == SHADER14) rgb = shader14_color(x, y);
@@ -251,12 +253,14 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {ODD, ODD_MIP, ODD_LOD, EVEN_MIP, FOG20, VERTEX20, SIX, SHADER14, SHADER13,
+    static const unsigned tests[] = {PIXEL20, LOOKUP20, PAIR20, ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
+                                     FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned start = npot ? 0 : vs20 ? 4 : ps14 ? 6 : ps13 ? 8 : extended ? 9 : 10;
+    unsigned start = ps20 ? 0 : npot ? 3 : vs20 ? 7 : ps14 ? 9 : ps13 ? 11 : extended ? 12 : 13;
     for (unsigned step = start; step < sizeof tests / sizeof tests[0]; ++step) {
         unsigned pass = tests[step];
-        BOOL shader = pass == SHADER13 || pass == SHADER14;
+        BOOL pixel = pass == PIXEL20 || pass == LOOKUP20;
+        BOOL shader = pass == SHADER13 || pass == SHADER14 || pixel;
         if (!pump(FALSE)) return fail("Cancelled");
         if (pass == FLAT || pass == SCREEN) {
             TRY("Shade mode", IDirect3DDevice9_SetRenderState(dev, D3DRS_SHADEMODE,
@@ -273,8 +277,9 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
                                            0xff203040, shader ? .5f : pass == DYNAMIC ? 0.25f : 1.f, 0));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = odd ? draw_odd(pass) :
-                  pass == FOG20 ? draw_fog20() : pass == VERTEX20 ? draw_vs20() : pass == SIX ? draw_six() :
+        BOOL ok = pixel ? draw_pixel20(pass) : odd ? draw_odd(pass) :
+                  pass == FOG20 || pass == PAIR20 ? draw_fog20(pass == PAIR20) :
+                  pass == VERTEX20 ? draw_vs20() : pass == SIX ? draw_six() :
                   pass == SHADER14 ? draw_shader14() : pass == SHADER13 ? draw_shader13() :
                   pass == DYNAMIC ? draw_dynamic() :
                   pass == FLAT ? draw_flat() : draw(pass, FALSE) && draw(pass, TRUE);
@@ -306,6 +311,9 @@ static BOOL run(IDirect3D9 *api)
     if (npot && (caps.TextureCaps & (D3DPTEXTURECAPS_POW2 | D3DPTEXTURECAPS_NONPOW2CONDITIONAL)))
         return fail("Unrestricted 2D texture size");
     if (ps14 && caps.PixelShaderVersion < D3DPS_VERSION(1, 4)) return fail("Pixel shader 1.4 caps");
+    if (ps20 && (caps.PixelShaderVersion < D3DPS_VERSION(2, 0) || caps.PS20Caps.NumTemps < 12 ||
+                 caps.PS20Caps.NumInstructionSlots < 96 || caps.MaxPShaderInstructionsExecuted < 96))
+        return fail("Pixel shader 2.0 caps");
     if (ps14 && (caps.MaxSimultaneousTextures < 6 || caps.MaxTextureBlendStages < 6))
         return fail("Six fixed stages");
     if (ps13 && caps.PixelShaderVersion < D3DPS_VERSION(1, 3)) return fail("Pixel shader 1.3 caps");
@@ -354,6 +362,8 @@ void start(void)
         if (!lstrcmpiA(p+1, "/vs20sw")) vs20 = ps14 = ps13 = surfaces = extended = software = TRUE;
         if (!lstrcmpiA(p+1, "/npot")) npot = vs20 = ps14 = ps13 = surfaces = extended = TRUE;
         if (!lstrcmpiA(p+1, "/npotsw")) npot = vs20 = ps14 = ps13 = surfaces = extended = software = TRUE;
+        if (!lstrcmpiA(p+1, "/ps20")) ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = TRUE;
+        if (!lstrcmpiA(p+1, "/ps20sw")) ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = software = TRUE;
     }
     operation = "Direct3D 9 runtime";
     hr = D3DERR_NOTAVAILABLE;
@@ -365,6 +375,8 @@ void start(void)
     if (matrix_ps) IDirect3DPixelShader9_Release(matrix_ps);
     if (depth14) IDirect3DPixelShader9_Release(depth14);
     if (color14) IDirect3DPixelShader9_Release(color14);
+    if (depth20) IDirect3DPixelShader9_Release(depth20);
+    if (lookup20) IDirect3DPixelShader9_Release(lookup20);
     if (vs) IDirect3DVertexShader9_Release(vs);
     if (vertex20) IDirect3DVertexShader9_Release(vertex20);
     if (odd_texture) IDirect3DTexture9_Release(odd_texture);
@@ -372,6 +384,7 @@ void start(void)
     if (fog_decl) IDirect3DVertexDeclaration9_Release(fog_decl);
     if (fog_vs) IDirect3DVertexShader9_Release(fog_vs);
     if (fog_ps) IDirect3DPixelShader9_Release(fog_ps);
+    if (pair_ps) IDirect3DPixelShader9_Release(pair_ps);
     if (texture) IDirect3DTexture9_Release(texture);
     if (dev) IDirect3DDevice9_Release(dev);
     if (api) IDirect3D9_Release(api);
@@ -383,7 +396,8 @@ void start(void)
                       "D16, %s T&L, %s + %s, 5 device resets",
                       frames, samples, software ? "software" : "hardware",
                       vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
-                      ps14 ? "ps_1_1 to ps_1_4" : ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1");
+                      ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
+                      ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1");
     else {
         int n = wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
                           "VS %04lx PS %04lx", operation, hr, width, height, bits, frames, samples,
