@@ -712,11 +712,18 @@ static void mesh_target_alpha(void)
                    .vertices=0x100000, .bytes=P*P*sizeof(Vertex), .indices=0x110000, .index_stride=6,
                    .primitive=RS8_SINGLE, .count=2*N*N, .stride=sizeof(Vertex), .fvf=0x42,
                    .style={.cull=1, .source=7, .destination=1, .stage={.color=1, .alpha=1}}};
-    for (unsigned k = 0; k < 12; ++k) {
+    // RGBA uses destination alpha as the color weight. Override only
+    // the alpha equation and then protect alpha again on odd passes.
+    static const struct { unsigned op, src, dst, result; } alpha[] = {
+        {0,0,0,32}, {1,2,2,192}, {2,2,2,64}, {3,1,2,64}, {4,1,1,64}, {5,1,1,128}
+    };
+    for (unsigned k = 0; k < 12 * (sizeof alpha/sizeof *alpha); ++k) {
         bool mask = k & 1, replay = k & 2;
-        compute_only = k >= 8;
-        q.style.shade = k >= 4 ? 1 : 2;
-        q.style.blend = RS8_DEST_ALPHA | 1 | (mask ? RS8_KEEP_ALPHA | 8 : 0);
+        compute_only = k % 12 >= 8;
+        q.style.shade = k % 12 >= 4 ? 1 : 2;
+        unsigned n = k / 12;
+        q.style.blend = RS8_DEST_ALPHA | 1 | (mask ? RS8_KEEP_ALPHA | 8 : 0) |
+                        rs8_alpha_channels(alpha[n].op, alpha[n].src, alpha[n].dst);
         uint16_t *ix = (uint16_t *)(input+0x10000);
         for (unsigned y = 0; y < P; ++y) for (unsigned x = 0; x < P; ++x) {
             unsigned i = y*P+x;
@@ -729,7 +736,7 @@ static void mesh_target_alpha(void)
         for (unsigned i = 0; i < W*ND2_GPU_PITCH; ++i) p[i] = 0x40204080;
         RS8View v = mesh_ramp_draw(&d, &q, &t, replay);
         for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x)
-            assert(v.xrgb[y*v.stride+x] == (mask ? 0x40202000 : 0x20402000));
+            assert(v.xrgb[y*v.stride+x] == (mask ? 0x40202000 : (alpha[n].result << 24) | 0x402000));
     }
     compute_only = false;
     free(input);

@@ -300,6 +300,19 @@ static void test_ps9(void)
     assert(PS9(0x10008, 168, 7, 0x10034, 4, 0, 1));
     assert(f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT | RS8_ARGB) && (f.packet.output & 15) == 7);
     assert(PS9(0x10008, 168, 15, 0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_ARGB));
+    assert(PS9(0x10008, 206, 1, 0x10008, 207, 5, 0x10008, 208, 7, 0x10008, 209, 2));
+    assert(!f.separate_alpha && f.alpha_op == 1 && f.alpha_source == 2 && f.alpha_dest == 1);
+    f.alpha_blend = TRUE;
+    assert(!PS9(0x10008, 207, 0) && !PS9(0x10008, 207, 13) && !PS9(0x10008, 208, 16));
+    assert(!PS9(0x10008, 209, 6) && !PS9(0x10008, 209, 0));
+    assert(PS9(0x10027, 0, 11, 0, 0x10008, 206, 1, 0x10008, 207, 14, 0x10008, 208, 2,
+               0x10008, 209, 3, 0x10027, 1, 11, 0));
+    assert(!f.separate_alpha && f.alpha_op == 1);
+    assert(PS9(0x10027, 3, 11, 0, 0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_ARGB));
+    assert(PS9(0x10008, 27, 1, 0x10034, 4, 0, 1));
+    assert(f.packet.op == (RS8_PS_DRAW | RS8_ARGB | RS8_OUTPUT9) && f.output_state.channels == 0x2e33f);
+    assert(PS9(0x10008, 168, 7, 0x10034, 4, 0, 1) && f.packet.output == 0x37);
+    assert(PS9(0x10008, 168, 15));
     f.alpha_target = FALSE;
     assert(PS9(0x10008, 27, 1, 0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT));
     assert(!PS9(0x2a, 4, 0, 0, 0));
@@ -321,6 +334,10 @@ static void test_ps9(void)
     assert(PS9(0x10034, 4, 0, 1) && f.stencil);
     RS8Depth9 ds = {1, 5, 2, 3, 4, 0xa7, 0x3f, 0xf0};
     assert(!memcmp(&ds, &f.packed_output.depth, sizeof ds) && f.packed_output.output.channels == 0x3f);
+    f.alpha_target = TRUE;
+    assert(PS9(0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB));
+    assert(f.packed_output.output.channels == 0x2e33f && !memcmp(&ds, &f.packed_output.depth, sizeof ds));
+    assert(PS9(0x10008, 206, 0, 0x10034, 4, 0, 1) && f.packed_output.output.channels == 0x3f);
     free_blocks8(&f);
     free_pixels8(&f);
 #undef PS9

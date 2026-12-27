@@ -144,6 +144,8 @@ typedef struct {
     unsigned vs_int[16][4], vs_bool[16];
     BOOL split_constants, ps13, ps14, vs20, ps20, output_ops, output9;
     DWORD color_write, blend_op;
+    BOOL alpha_blend, separate_alpha;
+    DWORD alpha_op, alpha_source, alpha_dest;
     RS8Output9 output_state;
     BOOL d24s8, packed_depth;
     BOOL argb, alpha_target;

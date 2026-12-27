@@ -13,6 +13,7 @@
 RS8_BLEND_CODE(
 // Normalized blend state internal to the host. Bits 0..2 select the
 // operation, 3..6 protect R/G/B/A, and 7 enables stored target alpha.
+// Bits 8..19 retain the optional alpha equation from RS8Output9.
 enum { RS8_KEEP_ALPHA = 64, RS8_KEEP_CHANNELS = 15 << 3, RS8_DEST_ALPHA = 128 };
 
 static inline unsigned rs8_opaque_mask(unsigned blend)
@@ -53,14 +54,26 @@ static inline RS8Color rs8_blend_weight(unsigned op, RS8Color a, RS8Color b, uns
     }
 }
 
-static inline RS8Color rs8_blend_result(unsigned op, unsigned source, unsigned destination,
-                                         RS8Color src, RS8Color dst, unsigned factor)
+static inline RS8Color rs8_blend_equation(unsigned op, unsigned source, unsigned destination,
+                                          RS8Color src, RS8Color dst, unsigned factor)
 {
     if (op == 4) return BLEND_MIN(src, dst);
     if (op == 5) return BLEND_MAX(src, dst);
     RS8Color a = src * rs8_blend_weight(source, src, dst, factor);
     RS8Color b = dst * rs8_blend_weight(destination, src, dst, factor);
     return op == 2 ? a - b : op == 3 ? b - a : a + b;
+}
+
+static inline RS8Color rs8_blend_result(unsigned blend, unsigned source, unsigned destination,
+                                        RS8Color src, RS8Color dst, unsigned factor)
+{
+    RS8Color result = rs8_blend_equation(blend & 7, source, destination, src, dst, factor);
+    // Both equations read the original fragments, including when
+    // color depends on destination alpha and alpha depends on source.
+    if (blend >> 8)
+        result.w = rs8_blend_equation((blend >> 8) & 15, (blend >> 12) & 15, blend >> 16,
+                                      src, dst, factor).w;
+    return result;
 }
 
 // RGB565 and XRGB do not store alpha. For those targets an alpha-only

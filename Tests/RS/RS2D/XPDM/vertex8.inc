@@ -50,6 +50,10 @@ static void vertex_init8(Frame *f)
 #ifdef RS_XPDM_GPU
     f->color_write = 15;
     f->blend_op = 1;
+    f->separate_alpha = FALSE;
+    f->alpha_op = 1;      // ADD
+    f->alpha_source = 2;  // ONE
+    f->alpha_dest = 1;    // ZERO
     f->output_state = (RS8Output9){.factor = 0xffffffffu};
     f->stencil_state = (RS8Depth9){1, 8, 1, 1, 1, 0, 255, 255};
     for (unsigned i = 0; i < 3; ++i) identity8(f->extra_world[i]);

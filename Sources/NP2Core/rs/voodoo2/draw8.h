@@ -101,11 +101,6 @@ static float rs8_float(unsigned word)
     return v;
 }
 
-static bool rs8_blend_op(unsigned op)
-{
-    return (op >= 1 && op <= 11) || op == 14 || op == 15;
-}
-
 static bool rs8_argument(unsigned a)
 {
     // DIFFUSE through SPECULAR plus COMPLEMENT and ALPHAREPLICATE.
@@ -133,7 +128,7 @@ static bool rs8_style_ok(const RS8Packet *q)
     if (s->cull < 1 || s->cull > 3 || s->shade < 1 || s->shade > 2 || s->z > 1 ||
         (s->z && (s->compare_z < 1 || s->compare_z > 8)) ||
         (s->test && (s->compare < 1 || s->compare > 8 || s->reference > 255)) ||
-        ((s->blend & 7) && (!rs8_blend_op(s->source) || !rs8_blend_op(s->destination)))) return false;
+        ((s->blend & 7) && (!rs8_blend_factor(s->source) || !rs8_blend_factor(s->destination)))) return false;
     return !rs8_active(&q->image) || rs8_layer_ok(&q->image, &s->stage);
 }
 
@@ -627,7 +622,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 if (s->blend & 7) {
                     unsigned dest = view->xrgb ? old : v2_expand565((uint16_t)old);
                     RS8Color dst = rs8_rgba(dest | rs8_opaque_mask(s->blend));
-                    src = rs8_blend_result(s->blend & 7, s->source, s->destination, src, dst, r->output.factor);
+                    src = rs8_blend_result(s->blend, s->source, s->destination, src, dst, r->output.factor);
                 }
             }
             uint32_t rgb = rs8_pack(src);
@@ -726,9 +721,17 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     // still occupy the output word. Normalize before snapshotting.
     q.style.blend = !!q.style.blend;
     if (output || extended) {
-        unsigned op = q.output >> 4;
+        unsigned op = (q.output >> 4) & 15;
         if (!op || op > 5) return ND2_INVALID;
+        unsigned equation = q.output & ~255u;
+        if (equation) {
+            unsigned a = (equation >> 8) & 15;
+            if (!alpha || !extended || !q.style.blend || !a || a > 5 ||
+                !rs8_blend_factor((equation >> 12) & 15) ||
+                !rs8_blend_factor(equation >> 16)) return ND2_INVALID;
+        }
         q.style.blend = (q.style.blend ? op : 0) | ((~q.output & (alpha ? 15 : 7)) << 3);
+        q.style.blend |= equation;
     }
     if (alpha) q.style.blend |= RS8_DEST_ALPHA;
     if (q.style.fog) q.style.fog = separate ? RS8_FOG_FACTOR : 1;

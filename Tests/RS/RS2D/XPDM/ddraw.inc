@@ -366,6 +366,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     DWORD features = p->output9 ? p->registers[ND2_GPU_FEATURES / 4] : 0;
     p->d24s8 = nd2_features(features, ND2_D24S8);
     p->argb = nd2_features(features, ND2_ARGB_TARGET);
+    p->alpha_blend = nd2_features(features, ND2_ARGB_TARGET | ND2_SEPARATE_ALPHA);
     EngReleaseSemaphore(lock);
 #endif
     *n = 1;

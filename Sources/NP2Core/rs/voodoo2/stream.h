@@ -143,6 +143,19 @@ typedef struct { unsigned left, top, right, bottom; } RS8Rect;
 // of an inline mask. The depth states are IEEE 754 binary32 words.
 typedef struct { unsigned channels, bias, slope, factor; } RS8Output9;
 
+// Only on a negotiated RS8_OUTPUT9 draw to an ARGB surface. Three
+// additional nibbles select the alpha operation and its two factors.
+// Zero in all three keeps the original common blend equation.
+static inline unsigned rs8_alpha_channels(unsigned op, unsigned src, unsigned dst)
+{
+    return (op << 8) | (src << 12) | (dst << 16);
+}
+
+static inline int rs8_blend_factor(unsigned value)
+{
+    return (value >= 1 && value <= 11) || value == 14 || value == 15;
+}
+
 // A D24S8 draw uses the extended output packet. A zero comparison
 // disables the stencil test while preserving all eight stencil bits.
 typedef struct {

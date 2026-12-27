@@ -43,7 +43,37 @@ static void alpha_target_test(ND2 *d)
             assert(p[y*1024+x] == ((0x20402000 & mask) | (0x40204080 & ~mask)));
     }
     assert(issue8(d, &q, RS8_DRAW) == ND2_OK && p[0] == 0xff8000);
+    // The red and green channels use the original destination alpha.
+    // Exercise all alpha operations separately and both constant factors.
+    static const struct { unsigned op, src, dst, result; } cases[] = {
+        {1,2,2,192}, {2,2,2,64}, {3,1,2,64}, {4,1,1,64}, {5,1,1,128},
+        {1,14,15,96}, {1,7,5,64}, {2,2,14,96}, {3,2,1,0}, {1,11,1,128}
+    };
+    RS8Output9 ext = {.factor=0x80502010};
+    q.output = 0x5343;
+    unsigned command = RS8_DRAW | RS8_OUTPUT9 | RS8_ARGB;
+    for (unsigned n = 0; n < sizeof cases/sizeof *cases; ++n) {
+        ext.channels = 0x1f | rs8_alpha_channels(cases[n].op, cases[n].src, cases[n].dst);
+        memcpy(m->pages[1] + 0x343, &ext, sizeof ext);
+        for (unsigned i = 0; i < 8*1024; ++i) p[i] = 0x40204080;
+        assert(issue8(d, &q, command) == ND2_OK);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x)
+            assert(p[y*1024+x] == ((cases[n].result << 24) | 0x402000));
+    }
+    assert(issue8(d, &q, command & ~RS8_ARGB) == ND2_INVALID);
+    q.output = ext.channels;
+    assert(issue8(d, &q, RS8_DRAW | RS8_OUTPUT | RS8_ARGB) == ND2_INVALID);
+    q.output = 0x5343;
+    const unsigned invalid[] = {0x1201f, 0x1261f, 0x1011f, 0x1d11f, 0xc211f, 0x8021211f, 0x1219f};
+    for (unsigned i = 0; i < sizeof invalid/sizeof *invalid; ++i) {
+        ext.channels = invalid[i];
+        memcpy(m->pages[1] + 0x343, &ext, sizeof ext);
+        assert(issue8(d, &q, command) == ND2_INVALID);
+    }
     q.style.blend = 0;
+    ext.channels = 0x1211f;
+    memcpy(m->pages[1] + 0x343, &ext, sizeof ext);
+    assert(issue8(d, &q, command) == ND2_INVALID);
     assert(issue8(d, &q, RS8_DRAW | RS8_ARGB) == ND2_OK && p[0] == 0x80ff8000);
     d->state.active = active;
     puts("RS-GPU A8R8G8B8 clears, destination alpha, 1024 masked samples and XRGB switch OK");

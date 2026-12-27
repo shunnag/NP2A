@@ -153,6 +153,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 out.common.SrcBlendCaps |= 0x2000u;
                 out.common.DestBlendCaps |= 0x2000u;
             }
+            // D3DPMISCCAPS_SEPARATEALPHABLEND is a DDI 9 capability.
+            if (primary && primary->alpha_blend) out.common.PrimitiveMiscCaps |= 0x20000u;
             if (primary && primary->vs20) {
                 out.common.MaxStreams = RS8_STREAMS;
                 // Receive the unclamped factor between specular and

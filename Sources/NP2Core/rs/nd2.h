@@ -22,7 +22,10 @@ enum {
 
 // Newer RS-GPU capabilities can be read without submitting an unknown
 // rendering command to older hosts. Reject zero and open-bus values.
-enum { ND2_FEATURE_TAG = 0x52530000, ND2_D24S8 = 1, ND2_ARGB_TARGET = 2 };
+enum {
+    ND2_FEATURE_TAG = 0x52530000, ND2_D24S8 = 1,
+    ND2_ARGB_TARGET = 2, ND2_SEPARATE_ALPHA = 4
+};
 
 static inline bool nd2_features(uint32_t value, uint32_t bits)
 {

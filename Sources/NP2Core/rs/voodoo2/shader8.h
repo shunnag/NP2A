@@ -283,7 +283,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     template<class M> inline uint finishColor(M &m, float4 src, uint dst, bool wide, uint2 xy) {
         auto &s = m.s;
         uint op = s.blend & 7;
-        if (op) src = rs8_blend_result(op, s.source, s.destination, src,
+        if (op) src = rs8_blend_result(s.blend, s.source, s.destination, src,
                                        wide ? rgba(dst | rs8_opaque_mask(s.blend)) : expand(dst, 1), m.output.factor);
         uint rgb;
         if (wide) {

@@ -229,6 +229,14 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
         return scalar_state8(f, id == 175 ? &f->output_state.slope : &f->output_state.bias, value);
     case 193: // D3DRS_BLENDFACTOR
         return !f->output9 || scalar_state8(f, &f->output_state.factor, value);
+    case 206: // D3DRS_SEPARATEALPHABLENDENABLE
+        return !f->alpha_blend || scalar_state8(f, &f->separate_alpha, !!value);
+    case 207: // D3DRS_SRCBLENDALPHA
+    case 208: // D3DRS_DESTBLENDALPHA
+        return !f->alpha_blend || (rs8_blend_factor(value) &&
+            scalar_state8(f, id == 207 ? &f->alpha_source : &f->alpha_dest, value));
+    case 209: // D3DRS_BLENDOPALPHA
+        return !f->alpha_blend || (value >= 1 && value <= 5 && scalar_state8(f, &f->alpha_op, value));
 #endif
     case 62:
         // SCENECAPTURE delimits command submission, not a drawable state.
@@ -473,20 +481,23 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         op |= RS8_SEPARATE_FOG;
     if (!prepare_target8(f, FALSE)) return FALSE;
     if (f->alpha_target) op |= RS8_ARGB;
+    DWORD channels = f->color_write | (f->blend_op << 4);
+    if (f->alpha_target && f->separate_alpha && q->style.blend && (f->color_write & 8))
+        channels |= rs8_alpha_channels(f->alpha_op, f->alpha_source, f->alpha_dest);
     if (f->packed_depth) {
         f->packed_output.output = f->output_state;
-        f->packed_output.output.channels = f->color_write | (f->blend_op << 4);
+        f->packed_output.output.channels = channels;
         f->packed_output.depth = f->stencil ? f->stencil_state : (RS8Depth9){.d24s8 = 1};
         q->output = address8(&f->packed_output);
         op |= RS8_D24S8 | RS8_OUTPUT9;
-    } else if (f->output9 && (((f->output_state.bias | f->output_state.slope) & 0x7fffffffu) ||
+    } else if (f->output9 && ((channels >> 8) || ((f->output_state.bias | f->output_state.slope) & 0x7fffffffu) ||
                        (q->style.blend && (q->style.source >= 14 || q->style.destination >= 14)))) {
-        f->output_state.channels = f->color_write | (f->blend_op << 4);
+        f->output_state.channels = channels;
         q->output = address8(&f->output_state);
         op |= RS8_OUTPUT9;
     } else if (f->output_ops && ((f->color_write & 7) != 7 || (f->alpha_target && !(f->color_write & 8)) ||
                                  (q->style.blend && f->blend_op != 1))) {
-        q->output = f->color_write | (f->blend_op << 4);
+        q->output = channels;
         op |= RS8_OUTPUT;
     }
 #endif

@@ -55,7 +55,55 @@ static BOOL rt_draws(void)
     return TRUE;
 }
 
-static BOOL rt_check_alpha(void)
+// The color equation always uses DESTALPHA and ZERO. Exercise each
+// operation on alpha while keeping the color inputs and weights fixed.
+static const BYTE alpha_expected[] = {128, 192, 64, 48, 64, 128, 72, 32};
+
+static unsigned alpha_color(unsigned x)
+{
+    unsigned a = alpha_expected[x/16];
+    return ((64*a + 127) / 255 << 16) | ((32*a + 127) / 255 << 8);
+}
+
+static BOOL alpha_draws(void)
+{
+    static const struct { D3DBLENDOP op; D3DBLEND src, dst; } equations[] = {
+        {D3DBLENDOP_ADD, D3DBLEND_ONE, D3DBLEND_ZERO},
+        {D3DBLENDOP_ADD, D3DBLEND_ONE, D3DBLEND_ONE},
+        {D3DBLENDOP_SUBTRACT, D3DBLEND_ONE, D3DBLEND_ONE},
+        {D3DBLENDOP_REVSUBTRACT, D3DBLEND_BLENDFACTOR, D3DBLEND_ONE},
+        {D3DBLENDOP_MIN, D3DBLEND_ZERO, D3DBLEND_ZERO},
+        {D3DBLENDOP_MAX, D3DBLEND_ZERO, D3DBLEND_ZERO},
+        {D3DBLENDOP_ADD, D3DBLEND_BLENDFACTOR, D3DBLEND_INVBLENDFACTOR}
+    };
+    TRY("Attach alpha target", IDirect3DDevice9_SetRenderTarget(dev, 0, target));
+    TRY("Clear alpha target", IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0x40204080, 1, 0));
+    TRY("Separate alpha", IDirect3DDevice9_SetRenderState(dev, D3DRS_SEPARATEALPHABLENDENABLE, TRUE));
+    TRY("Blend color", IDirect3DDevice9_SetRenderState(dev, D3DRS_SRCBLEND, D3DBLEND_DESTALPHA));
+    TRY("RT factor", IDirect3DDevice9_SetRenderState(dev, D3DRS_BLENDFACTOR, 0x20abcdef));
+    TRY("Blend both", IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, TRUE));
+    for (unsigned i = 0; i < sizeof equations / sizeof equations[0]; ++i) {
+        if (i) { // Verify the defaults in the first column.
+            TRY("Source alpha", IDirect3DDevice9_SetRenderState(dev, D3DRS_SRCBLENDALPHA, equations[i].src));
+            TRY("Dest alpha", IDirect3DDevice9_SetRenderState(dev, D3DRS_DESTBLENDALPHA, equations[i].dst));
+            TRY("Alpha op", IDirect3DDevice9_SetRenderState(dev, D3DRS_BLENDOPALPHA, equations[i].op));
+        }
+        if (!rt_rect(8*i, 0, 8, 64, 0x80ff8000)) return FALSE;
+    }
+    TRY("Common blend", IDirect3DDevice9_SetRenderState(dev, D3DRS_SEPARATEALPHABLENDENABLE, FALSE));
+    if (!rt_rect(56, 0, 8, 64, 0x80ff8000)) return FALSE;
+    TRY("Return to back buffer", IDirect3DDevice9_SetRenderTarget(dev, 0, back));
+    TRY("Sample alpha target", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)rt_texture));
+    TRY("Use alpha", IDirect3DDevice9_SetRenderState(dev, D3DRS_SRCBLEND, D3DBLEND_SRCALPHA));
+    if (!rt_rect((width-SIDE)/2, (height-SIDE)/2, SIDE, SIDE, 0xffffffff)) return FALSE;
+    TRY("Alpha off", IDirect3DDevice9_SetRenderState(dev, D3DRS_ALPHABLENDENABLE, FALSE));
+    TRY("Detach alpha target", IDirect3DDevice9_SetTexture(dev, 0, NULL));
+    TRY("Reset RT factor", IDirect3DDevice9_SetRenderState(dev, D3DRS_BLENDFACTOR, 0xffffffff));
+    TRY("Restore source", IDirect3DDevice9_SetRenderState(dev, D3DRS_SRCBLEND, D3DBLEND_ONE));
+    return TRUE;
+}
+
+static BOOL rt_check_alpha(BOOL separate)
 {
     TRY("Create ARGB readback", IDirect3DDevice9_CreateOffscreenPlainSurface(dev, 64, 64,
         D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &readback, NULL));
@@ -66,7 +114,8 @@ static BOOL rt_check_alpha(void)
     for (unsigned y = 0; y < 64 && match; ++y) {
         const DWORD *row = (const DWORD *)((const BYTE *)r.pBits + r.Pitch * y);
         for (unsigned x = 0; x < 64; ++x) {
-            expected = y < 32 ? 0xc00000c0 : 0x20ffff00;
+            expected = separate ? ((unsigned)alpha_expected[x/8] << 24) | 0x402000 :
+                       y < 32 ? 0xc00000c0 : 0x20ffff00;
             actual = row[x];
             if (expected != actual) {
                 bad_x = x;
@@ -82,7 +131,7 @@ static BOOL rt_check_alpha(void)
     return TRUE;
 }
 
-static BOOL rt_pass(D3DFORMAT format)
+static BOOL rt_pass(D3DFORMAT format, BOOL separate)
 {
     D3DFORMAT rt_format = bits == 32 ? D3DFMT_A8R8G8B8 : format;
     TRY("Create RT texture", IDirect3DDevice9_CreateTexture(dev, 64, 64, 1, D3DUSAGE_RENDERTARGET,
@@ -90,17 +139,18 @@ static BOOL rt_pass(D3DFORMAT format)
     TRY("Get RT level", IDirect3DTexture9_GetSurfaceLevel(rt_texture, 0, &target));
     TRY("Get RT back", IDirect3DDevice9_GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back));
     TRY("Get RT depth", IDirect3DDevice9_GetDepthStencilSurface(dev, &depth));
-    TRY("RT depth off", IDirect3DDevice9_SetDepthStencilSurface(dev, NULL));
+    // Cover both the compact output state and the D24S8 combination.
+    if (!separate) TRY("RT depth off", IDirect3DDevice9_SetDepthStencilSurface(dev, NULL));
     TRY("RT Z off", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZENABLE, D3DZB_FALSE));
     TRY("RT FVF", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1));
     TRY("Clear RT screen", IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xff203040, 1, 0));
     TRY("Begin RT", IDirect3DDevice9_BeginScene(dev));
-    BOOL ok = rt_draws();
+    BOOL ok = separate ? alpha_draws() : rt_draws();
     HRESULT end = IDirect3DDevice9_EndScene(dev);
     if (!ok) return FALSE;
     TRY("End RT", end);
-    if (bits == 32 && !rt_check_alpha()) return FALSE;
-    TRY("Restore RT depth", IDirect3DDevice9_SetDepthStencilSurface(dev, depth));
+    if (bits == 32 && !rt_check_alpha(separate)) return FALSE;
+    if (!separate) TRY("Restore RT depth", IDirect3DDevice9_SetDepthStencilSurface(dev, depth));
     TRY("Restore RT Z", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZENABLE, D3DZB_TRUE));
     IDirect3DSurface9_Release(back);
     back = NULL;

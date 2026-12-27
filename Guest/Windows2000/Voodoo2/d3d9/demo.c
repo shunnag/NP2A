@@ -16,14 +16,15 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, output_ops, multipass, bias, stencil, rtt;
+static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
+static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
 enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX, VERTEX20, FOG20,
        ODD, ODD_MIP, ODD_LOD, EVEN_MIP, PIXEL20, LOOKUP20, PAIR20, COLOR_MASK, BLENDING, OVERLAY, EQUAL_Z,
-       BIASED, CONSTANT_BLEND, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH, RT_TEXTURE };
+       BIASED, CONSTANT_BLEND, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH, RT_TEXTURE, RT_ALPHA };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -176,6 +177,7 @@ static BOOL check(unsigned pass)
             else if (pass == SHADER13) rgb = shader13_color(x, y);
             else if (pass == SURFACE) rgb = stretched_color(x, y);
             else if (pass == RT_TEXTURE) rgb = rt_color(x, y);
+            else if (pass == RT_ALPHA) rgb = alpha_color(x);
             else if (pass == DYNAMIC) rgb = dynamic_color(x, y);
             else if (pass == FLAT) {
                 if (x < SIDE/2) rgb = y << (2*x + y < SIDE ? 16 : 8);
@@ -277,9 +279,10 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    if (rtt) {
+    for (unsigned pass = RT_TEXTURE; rtt && pass <= RT_ALPHA; ++pass) {
+        if (pass == RT_ALPHA && (!separate_alpha || bits != 32)) break;
         if (!pump(FALSE)) return fail("Cancelled");
-        if (!rt_pass(pp.BackBufferFormat) || !check(RT_TEXTURE)) return FALSE;
+        if (!rt_pass(pp.BackBufferFormat, pass == RT_ALPHA) || !check(pass)) return FALSE;
         release_surfaces();
         TRY("Present RT", IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL));
         ++frames;
@@ -339,7 +342,8 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
 #ifdef RS9_HOLD_LAST
         unsigned total = MODES * (sizeof tests / sizeof tests[0] - start + surfaces + rtt);
-        unsigned reads = surfaces * MODES + rtt * (MODES / 2);
+        total += separate_alpha * (MODES / 2);
+        unsigned reads = surfaces * MODES + (rtt + separate_alpha) * (MODES / 2);
         if (frames == total && samples == total * SIDE * SIDE + reads * 64 * 64) pump(TRUE);
 #endif
         Sleep(160);
@@ -359,6 +363,8 @@ static BOOL run(IDirect3D9 *api)
         return fail("Unrestricted 2D texture size");
     if (ps14 && caps.PixelShaderVersion < D3DPS_VERSION(1, 4)) return fail("Pixel shader 1.4 caps");
     if (stencil && (caps.StencilCaps & 255) != 255) return fail("Stencil operations");
+    if (separate_alpha && !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_SEPARATEALPHABLEND))
+        return fail("Separate alpha caps");
     if (bias && (!(caps.RasterCaps & D3DPRASTERCAPS_DEPTHBIAS) ||
                  !(caps.RasterCaps & D3DPRASTERCAPS_SLOPESCALEDEPTHBIAS) ||
                  !(caps.SrcBlendCaps & D3DPBLENDCAPS_BLENDFACTOR) ||
@@ -410,7 +416,8 @@ void start(void)
         PROBE("ddi9", extended), PROBE("surface", surfaces), PROBE("ps13", ps13),
         PROBE("ps14", ps14), PROBE("vs20", vs20), PROBE("npot", npot),
         PROBE("ps20", ps20), PROBE("output", output_ops), PROBE("mesh", multipass),
-        PROBE("bias", bias), PROBE("stencil", stencil), PROBE("rtt", rtt)
+        PROBE("bias", bias), PROBE("stencil", stencil), PROBE("rtt", rtt),
+        PROBE("alpha", separate_alpha)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
