@@ -54,6 +54,9 @@ def build(tmp, llvm, *, hold_last=False, api=2):
         required = {lib.lower() + ".dll" for lib in local}
         if not deps or not required <= deps or deps - required - {lib + ".dll" for lib in libraries}:
             raise SystemExit(f"{name}: unexpected dependencies {sorted(deps)}")
+        if name == "RSGTA2.EXE" and ("winmm.dll" not in deps or
+                                     not all(symbol in imports for symbol in ("timeBeginPeriod", "timeEndPeriod"))):
+            raise SystemExit("RSGTA2.EXE must import both timer period functions")
         if definition:
             # A load/unload cycle around each hardware query or window can
             # leave callbacks dangling when the application exits.
@@ -75,7 +78,7 @@ def build(tmp, llvm, *, hold_last=False, api=2):
         program("RSGL3TST.EXE", "check.c", ("kernel32", "user32"), local=("GLIDE3X",), glide3=True)
     if hold_last:
         return files
-    program("RSGTA2.EXE", "rsgta2.c", ("kernel32", "user32", "advapi32"))
+    program("RSGTA2.EXE", "rsgta2.c", ("kernel32", "user32", "advapi32", "winmm"))
     files["README.TXT"] = (SOURCE / "readme-ja.txt").read_text().replace("\n", "\r\n").encode("cp932")
     return files
 

@@ -3,6 +3,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mmsystem.h>
 
 static const WCHAR title[] = L"NP2A-RS  /  GTA2";
 static const WCHAR *const names[] = {L"videoname", L"rendername"};
@@ -110,12 +111,18 @@ static const WCHAR *run(void)
             STARTUPINFOW si = {.cb = sizeof si};
             PROCESS_INFORMATION pi;
             error = L"GTA2.EXE を起動できませんでした。";
+            // On NT5 the multimedia timer resolution is system-wide.
+            // With Mate-X PCM, coarse ticks can stretch the game's
+            // 33 ms frame limit to 3 x 15.625 ms. Pair each successful
+            // request even when process creation or the wait fails.
+            BOOL fine = timeBeginPeriod(1) == TIMERR_NOERROR;
             if (CreateProcessW(game, NULL, NULL, NULL, FALSE, 0, NULL, folder, &si, &pi)) {
                 CloseHandle(pi.hThread);
                 error = WaitForSingleObject(pi.hProcess, INFINITE) == WAIT_OBJECT_0
                       ? NULL : L"GTA2 の終了を確認できませんでした。";
                 CloseHandle(pi.hProcess);
             }
+            if (fine) timeEndPeriod(1);
         }
     }
     while (changed) {
