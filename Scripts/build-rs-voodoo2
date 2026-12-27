@@ -132,7 +132,9 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /alpha    色とアルファを別々に合成する機能も検査\n"
                          "A:\\RSDX9.EXE /alphasw  同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /twoside  表と裏で異なるステンシル演算も検査\n"
-                         "A:\\RSDX9.EXE /twosidesw 同じ試験をソフトウェア頂点処理で実行\n")
+                         "A:\\RSDX9.EXE /twosidesw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /address  テクスチャ反転、境界色と補間も検査\n"
+                         "A:\\RSDX9.EXE /addresssw 同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"

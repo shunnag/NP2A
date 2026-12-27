@@ -540,6 +540,10 @@ static void wide_dimensions(void)
             int p = i*n + j;
             assert(rs8_wrap(p, n, 1) == (p + 4*n) % n);
             assert(rs8_wrap(p, n, 3) == (p < 0 ? 0 : p < n ? p : n - 1));
+            int mirrored = (p + 4*n) % (2*n), reflected = p < 0 ? -p - 1 : p;
+            assert(rs8_wrap(p, n, 2) == (mirrored < n ? mirrored : n*2 - 1 - mirrored));
+            assert(rs8_wrap(p, n, 4) == (p < 0 || p >= n ? -1 : p));
+            assert(rs8_wrap(p, n, 5) == (reflected < n ? reflected : n - 1));
         }
     }
     for (unsigned format = RS8_565; format <= RS8_V16U16; ++format) {
@@ -613,6 +617,7 @@ static void check_clear_planes(ND2 *d, RS8Packet q)
 
 #include "test-exchange8.inc"
 #include "test-depth9.inc"
+#include "test-address8.inc"
 #include "test-points8.inc"
 #include "test-skin8.inc"
 
@@ -657,6 +662,7 @@ static void integrated_gpu(void)
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_D24S8 | ND2_ARGB_TARGET));
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_SEPARATE_ALPHA));
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_D24S8 | ND2_TWO_SIDED));
+    assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_ADDRESS_MODES));
     CopyRequest r = {XPDM_VERSION, sizeof r, XPDM_COPY, 1, XPDM_HEAP, 4096, 1024, 768};
     assert(issue(&d, XPDM_COPY, &r) == ND2_UNSUPPORTED);
     check_clear_planes(&d, q);
@@ -722,6 +728,7 @@ static void integrated_gpu(void)
 static void stream_test(V2Card *pair, unsigned cards)
 {
     wide_dimensions();
+    check_address_modes();
     long_indices();
     block_test();
     combiner_test();

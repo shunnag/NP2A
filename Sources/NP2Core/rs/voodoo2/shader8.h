@@ -11,6 +11,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     @"#pragma METAL fp contract(off)\n"
 #define RS8_BLOCK_CODE(...) MSL8(__VA_ARGS__)
 #include "block8.h"
+#define RS8_ADDRESS_CODE(...) MSL8(__VA_ARGS__)
+#include "address8.h"
     MSL8(
     using namespace metal;
     constant uint variant [[function_constant(0)]];
@@ -74,10 +76,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return (c.r << 11) | (c.g << 5) | c.b;
     }
     inline uint addressTexel(int p, int n, uint mode) {
-        if (!tintARGB && !directDXT5 && mode == 3) return uint(clamp(p, 0, n - 1));
-        if (!(n & (n - 1))) return uint(p & (n - 1));
-        int wrapped = p % n;
-        return uint(wrapped < 0 ? wrapped + n : wrapped);
+        return uint(rs8_wrap(p, n, tintARGB || directDXT5 ? 1u : mode));
     }
     inline float4 texel(device const uchar *p, uint f) {
         if (f == 16)
@@ -96,7 +95,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (f >= 5) return rgba(*(device const uint *)p | (f == 5 ? 0xff000000u : 0u));
         return expand(*(device const ushort *)p, f);
     }
-    inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y) {
+    inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y, uint border) {
+        if (!tintARGB && !directDXT5 && (x == ~0u || y == ~0u)) return rgba(border);
         if (directDXT5) f = 14;
         if (variant == 9) f = 10;
         if (tintARGB || variant == 10 || (variant == 11 && f != 10))
@@ -124,14 +124,15 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint x = addressTexel(p.x, dim.x, state.u);
         uint y = addressTexel(p.y, dim.y, state.v);
         device const uchar *base = ram + (level < 9 ? im.offset[level] : im.pitch[level == 11 ? 8 : level - 9]);
-        float4 a = readTexel(base, im.format, pitch, x, y);
+        uint border = rs8_border(state.u, state.v);
+        float4 a = readTexel(base, im.format, pitch, x, y, border);
         if (!linear) return a;
         uint right = addressTexel(p.x + 1, dim.x, state.u);
         uint below = addressTexel(p.y + 1, dim.y, state.v);
         float2 t = pos - float2(p);
-        a += (readTexel(base, im.format, pitch, right, y) - a) * t.x;
-        float4 b = readTexel(base, im.format, pitch, x, below);
-        b += (readTexel(base, im.format, pitch, right, below) - b) * t.x;
+        a += (readTexel(base, im.format, pitch, right, y, border) - a) * t.x;
+        float4 b = readTexel(base, im.format, pitch, x, below, border);
+        b += (readTexel(base, im.format, pitch, right, below, border) - b) * t.x;
         return a + (b - a) * t.y;
     }
     template<class I, class S>
@@ -144,8 +145,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             uint level = lod > 0.f ? uint(min(lod, float(im.levels - 1)) + 0.5f) : 0u;
             return fetchMip(ram, im, state, uv, level, true);
         }
-        if (abs(uv.x) >= 4096.0f) uv.x = state.u == 3 ? float(uv.x > 0) : uv.x - floor(uv.x);
-        if (abs(uv.y) >= 4096.0f) uv.y = state.v == 3 ? float(uv.y > 0) : uv.y - floor(uv.y);
+        if (abs(uv.x) >= 4096.0f) uv.x = rs8_reduce(uv.x, state.u);
+        if (abs(uv.y) >= 4096.0f) uv.y = rs8_reduce(uv.y, state.v);
         bool linear = (lod > 0 ? state.minFilter : state.mag) == 2;
         uint last = im.levels - 1;
         if (levelZero || !(lod > 0) || !last || state.mip <= 1) return fetchMip(ram, im, state, uv, 0, linear);

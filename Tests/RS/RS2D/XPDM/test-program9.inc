@@ -265,6 +265,22 @@ static void test_ps9(void)
     assert(page->size == 13 && page->stages[7].coord == 7 && page->stages[15].mip == 3);
     assert(f.pixel.program == address8(page) && page->maps[15] == address8(im));
     assert(page->constants[31][0] == 9 && f.global_ps[31][0] == 7);
+    assert(PS9(0x10019, (15 << 16) | 15, 0xffffffffu) && !f.has_border);
+    f.address_modes = TRUE;
+    assert(!PS9(0x10019, (13 << 16) | 15, 0x10004u));
+    assert(PS9(0x10019, (13 << 16) | 15, 4, 0x10019, (14 << 16) | 15, 5,
+               0x10019, (15 << 16) | 15, 0x98675432u, 0x10034, 4, 0, 1));
+    assert(page->stages[15].u == 0x54320004u && page->stages[15].v == 0x98670005u);
+    // Capture only U at the first sampler after it has already carried
+    // a border. Replaying it must use the current colour, not the old one.
+    assert(PS9(0x10019, 13 << 16, 4, 0x10019, 14 << 16, 1, 0x10019, 15 << 16, 0x11223344u, 0x10034, 4, 0, 1));
+    assert(f.packet.style.stage.u == 0x33440004u && f.packet.style.stage.v == 0x11220001u);
+    assert(PS9(0x10027, 0, 7, 0, 0x10019, 13 << 16, 2, 0x10027, 1, 7, 0,
+               0x10027, 4, 7, 0, 0x10019, 13 << 16, 1, 0x10034, 4, 0, 1));
+    assert(f.packet.style.stage.u == 1 && f.packet.style.stage.v == 1);
+    assert(PS9(0x10019, 15 << 16, 0xa0b0c0d0u, 0x10027, 3, 7, 0, 0x10034, 4, 0, 1));
+    assert(f.packet.style.stage.u == 0xc0d00004u && f.packet.style.stage.v == 0xa0b00001u);
+    assert(PS9(0x10019, 12 << 16, 1, 0x10019, (12 << 16) | 15, 1, 0x10027, 2, 7, 0));
     assert(!PS9(0x10036, 19, 20, RS8_PS20, 0x02000001, 0x800f0800, 0xa0e40020, 0xffff));
     assert(f.active_ps && f.active_ps->handle == 19);
     assert(PS9(0x10037, 19) && !f.active_ps);

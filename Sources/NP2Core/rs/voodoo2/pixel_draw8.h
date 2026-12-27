@@ -8,7 +8,7 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
         if (!(ps->program.samples & (1u << j))) continue;
         RS8PSMap *m = rs8_ps_mutable(ps, j);
         const RS8Stage *s = &m->stage;
-        if ((s->u != 1 && s->u != 3) || (s->v != 1 && s->v != 3) ||
+        if (!rs8_address_valid(s) ||
             s->mag < 1 || s->mag > 2 || s->min < 1 || s->min > 2 || s->mip > 3) return false;
         unsigned faces = ps->cubes & (1u << j) ? 6 : 1;
         request.state.address = maps[j];

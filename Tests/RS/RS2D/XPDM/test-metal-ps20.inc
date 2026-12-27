@@ -61,6 +61,14 @@ static void pixel_program20(bool replay, bool wide, bool two_sided)
     for (unsigned i = 0; i < 16; ++i) if (info.samples & (1u << i)) {
         RS8PSMap *map = rs8_ps_mutable(&s.base, i);
         map->stage = (RS8Stage){.u=1, .v=1, .min=1, .mag=1, .mip=2};
+        if (two_sided && i == 15) {
+            map->stage.u = 4;
+            map->stage.v = 2;
+            rs8_set_border(&map->stage, 0x807f21b3);
+        } else if (two_sided && i == 6) {
+            map->stage.u = 5;
+            map->stage.v = 2;
+        }
         for (unsigned j = 0; j < (i ? 1u : 6u); ++j) {
             RS8Image *im = &map->face[j];
             *im = (RS8Image){.width=i == 15 ? 5 : 8, .height=i == 15 ? 3 : 8,

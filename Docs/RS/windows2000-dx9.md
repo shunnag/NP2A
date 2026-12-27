@@ -4,7 +4,7 @@
 
 PC-9821版Windows 2000 SP4上で、Microsoftの `Direct3DCreate9` から `D3DDEVTYPE_HAL` を開きます。[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/demo.c)はシステムディレクトリの `d3d9.dll` を明示的に読み込みます。参照ラスタライザやD3DXは使いません。ランタイムがなければエラーを表示して終了します。
 
-Windowsのランタイムと表示ドライバの間のインターフェイスをDDIと呼びます。RS-GPU 0.7系はDirect3D 9の[以前のDDIを扱う経路](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_dd_getddiversiondata)を使います。0.8系では[DDI 9](#ddi-9の実験版)を選べます。両方で固定機能、頂点・ピクセルシェーダー1.1、単一のカラーターゲットとD16を検査します。対応するMac版では、0.8.6から頂点・ピクセルシェーダー2.0を、0.8.9から24ビット深度と8ビットのステンシルを、0.8.10からアルファを持つ描画先を、0.8.11から色とアルファの個別の合成を、0.8.12から両面ステンシルを試せます。シェーダーモデル3や複数の同時描画先など、DirectX 9.0cには未対応の機能が残っています。
+Windowsのランタイムと表示ドライバの間のインターフェイスをDDIと呼びます。RS-GPU 0.7系はDirect3D 9の[以前のDDIを扱う経路](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_dd_getddiversiondata)を使います。0.8系では[DDI 9](#ddi-9の実験版)を選べます。両方で固定機能、頂点・ピクセルシェーダー1.1、単一のカラーターゲットとD16を検査します。対応するMac版では、0.8.6から頂点・ピクセルシェーダー2.0を、0.8.9から24ビット深度と8ビットのステンシルを、0.8.10からアルファを持つ描画先を、0.8.11から色とアルファの個別の合成を、0.8.12から両面ステンシルを、0.8.13からテクスチャの反転と境界色を試せます。シェーダーモデル3や複数の同時描画先など、DirectX 9.0cには未対応の機能が残っています。
 
 ## PC-9821版Windows 2000 SP4での導入記録
 
@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs812.hdm"
 ```
 
-このFDには0.8.12の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
+このFDには0.8.13の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -245,6 +245,16 @@ PC-9821版Windows 2000で、頂点処理2種とMetal／CPU描画の組み合わ�
 - [Windowsの試験](../../Guest/Windows2000/Voodoo2/d3d9/stencil.inc)では、表の合格、裏の合格、裏のステンシル不一致、裏の深度不一致を横に並べます。ソフトウェア頂点処理で変換済み頂点の深度をすべて1にすると、その三角形が描画命令に残らない場合がありました。両面の試験では深度を0.75でクリアして0.5と0.875で描き、比較に失敗した画素の深度が0.75のままかも調べます。
 
 `A:\RSDX9.EXE /twoside` と `/twosidesw` は `/alpha` に6画面を追加します。通常版の試験では `--rsdx9-twoside --frames 20000` を使います。PC-9821版Windows 2000で頂点処理2種とMetal／CPU描画の全4通りで、各177画面、2,949,120画素が一致しました。ハードウェア頂点処理で4,260面、ソフトウェア頂点処理で4,329面を描き、拒否と再実行はありませんでした。
+
+### 0.8.13のテクスチャの反転と境界色
+
+画像の外をどう描くかは、横と縦で別々に[5種類の方法](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dtextureaddress)から選べます。例えば `MIRROR` は画像を交互に折り返し、`MIRRORONCE` は負の座標を一度反転した後に両端の色を引き延ばします。
+
+- [CPUとMetalの共通処理](../../Sources/NP2Core/rs/voodoo2/address8.h)は縮小段階を選んでから、補間に使う各画素の位置を決めます。`BORDER` では画像の外に出た画素だけを[設定色](https://learn.microsoft.com/en-us/windows/win32/direct3d9/border-color-texture-address-mode)で置き換え、アルファも一緒に補間します。圧縮テクスチャの外ではブロックを読みません。
+- [表示ドライバ](../../Tests/RS/RS2D/XPDM/commands8.inc)は境界色を16個のサンプラーごとに保持します。座標の扱いだけをステートブロックから復元したときも、描画時点の境界色を使います。Mac側が対応を通知したときに限り、Direct3D 8と9に新しい機能を知らせます。
+- [Metalの試験](../../Tests/RS/RS2D/XPDM/test-metal-address8.inc)では縦横の組み合わせ25通りで、5×3の画像とDXT5の画像を拡大・反復し、点または線形補間で読み出します。計1,638,400画素をCPUと照合し、描画、計算、失敗時の再描画で全画素が一致しました。
+
+`A:\RSDX9.EXE /address` と `/addresssw` は `/twoside` に[8本の帯を描く試験](../../Guest/Windows2000/Voodoo2/d3d9/address.inc)を6画面追加します。通常版の試験には `--rsdx9-address --frames 21000` を使います。PC-9821版Windows 2000で頂点処理2種とMetal／CPU描画の全4通りで、各183画面、3,047,424画素が一致しました。ハードウェア頂点処理で4,356面、ソフトウェア頂点処理で4,425面を描き、拒否と再実行はありませんでした。
 
 ### 画面端の奥行きと描画の復旧
 

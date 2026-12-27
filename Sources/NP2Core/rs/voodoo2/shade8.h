@@ -27,14 +27,7 @@ static inline uint32_t rs8_pack(RS8Color c)
     return v.w << 24 | v.x << 16 | v.y << 8 | v.z;
 }
 
-static inline int rs8_wrap(int i, int n, unsigned mode)
-{
-    if (mode == 3) return i < 0 ? 0 : i < n ? i : n - 1;
-    if (!(n & (n - 1))) return i & (n - 1);
-    int wrapped = i % n;
-    return wrapped < 0 ? wrapped + n : wrapped;
-}
-
+#include "address8.h"
 // Decode signed components *before* interpolation. The most negative
 // code and its neighbour both map to -1 in a signed normalized format.
 static inline RS8Color rs8_delta(unsigned v, unsigned format)
@@ -86,20 +79,29 @@ static inline RS8Color rs8_compressed(const uint8_t *p, unsigned format, unsigne
     return rs8_rgba(rs8_decode_block(kind, words[0], words[1], words[2], words[3], (y & 3) * 4 + (x & 3)));
 }
 
+static inline RS8Color rs8_tap(const uint8_t *p, unsigned format, unsigned pitch, unsigned step,
+                               int x, int y, unsigned border)
+{
+    if (x < 0 || y < 0) return rs8_rgba(border);
+    if (!step) return rs8_compressed(p, format, pitch, x, y);
+    return rs8_texel(p + x * step + y * pitch, format);
+}
+
 // Keep the four palette lookups off the ordinary RGB sampling path.
 static __attribute__((noinline)) RS8Color rs8_blocks(const uint8_t *p, unsigned f, unsigned stride,
                                                     const RS8Stage *s, int w, int h, RS8UV pos, bool linear)
 {
 #pragma clang fp contract(off)
     int x = (int)floorf(pos.x), y = (int)floorf(pos.y);
-    unsigned x0 = rs8_wrap(x, w, s->u), y0 = rs8_wrap(y, h, s->v);
-    RS8Color a = rs8_compressed(p, f, stride, x0, y0);
+    unsigned border = rs8_border(s->u, s->v);
+    int x0 = rs8_wrap(x, w, s->u), y0 = rs8_wrap(y, h, s->v);
+    RS8Color a = rs8_tap(p, f, stride, 0, x0, y0, border);
     if (!linear) return a;
-    unsigned x1 = rs8_wrap(x + 1, w, s->u), y1 = rs8_wrap(y + 1, h, s->v);
+    int x1 = rs8_wrap(x + 1, w, s->u), y1 = rs8_wrap(y + 1, h, s->v);
     float sx = pos.x - (float)x, sy = pos.y - (float)y;
-    a += (rs8_compressed(p, f, stride, x1, y0) - a) * sx;
-    RS8Color b = rs8_compressed(p, f, stride, x0, y1);
-    b += (rs8_compressed(p, f, stride, x1, y1) - b) * sx;
+    a += (rs8_tap(p, f, stride, 0, x1, y0, border) - a) * sx;
+    RS8Color b = rs8_tap(p, f, stride, 0, x0, y1, border);
+    b += (rs8_tap(p, f, stride, 0, x1, y1, border) - b) * sx;
     return a + (b - a) * sy;
 }
 
@@ -116,14 +118,15 @@ static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const R
     unsigned step = rs8_pixel_bytes(m->format), pitch = rs8_pitch_at(m, level);
     const uint8_t *p = ram + rs8_offset_at(m, level);
     if (rs8_block_bytes(m->format)) return rs8_blocks(p, m->format, pitch, stage, w, h, pos, linear);
-    unsigned x0 = rs8_wrap(x, w, stage->u) * step, y0 = rs8_wrap(y, h, stage->v) * pitch;
-    RS8Color top = rs8_texel(p + x0 + y0, m->format);
+    unsigned border = rs8_border(stage->u, stage->v);
+    int x0 = rs8_wrap(x, w, stage->u), y0 = rs8_wrap(y, h, stage->v);
+    RS8Color top = rs8_tap(p, m->format, pitch, step, x0, y0, border);
     if (!linear) return top;
-    unsigned x1 = rs8_wrap(x + 1, w, stage->u) * step, y1 = rs8_wrap(y + 1, h, stage->v) * pitch;
+    int x1 = rs8_wrap(x + 1, w, stage->u), y1 = rs8_wrap(y + 1, h, stage->v);
     float sx = pos.x - (float)x, sy = pos.y - (float)y;
-    top += (rs8_texel(p + x1 + y0, m->format) - top) * sx;
-    RS8Color bottom = rs8_texel(p + x0 + y1, m->format);
-    bottom += (rs8_texel(p + x1 + y1, m->format) - bottom) * sx;
+    top += (rs8_tap(p, m->format, pitch, step, x1, y0, border) - top) * sx;
+    RS8Color bottom = rs8_tap(p, m->format, pitch, step, x0, y1, border);
+    bottom += (rs8_tap(p, m->format, pitch, step, x1, y1, border) - bottom) * sx;
     return top + (bottom - top) * sy;
 }
 
@@ -136,8 +139,8 @@ static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const R
     // can no longer retain the linear filter's half-texel bias. Reduce
     // only after interpolation, independently on each axis. This also
     // keeps the integer conversion in range for far larger coordinates.
-    if (fabsf(uv.x) >= 4096.f) uv.x = s->u == 3 ? (uv.x > 0) : uv.x - floorf(uv.x);
-    if (fabsf(uv.y) >= 4096.f) uv.y = s->v == 3 ? (uv.y > 0) : uv.y - floorf(uv.y);
+    if (fabsf(uv.x) >= 4096.f) uv.x = rs8_reduce(uv.x, s->u);
+    if (fabsf(uv.y) >= 4096.f) uv.y = rs8_reduce(uv.y, s->v);
     unsigned last = m->levels - 1;
     bool linear = (lod > 0 ? s->min : s->mag) == 2;
     if (!(lod > 0) || !last || s->mip <= 1) return rs8_sample(ram, m, s, uv, 0, linear);

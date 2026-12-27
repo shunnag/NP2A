@@ -79,6 +79,11 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.TextureCaps = t->dwTextureCaps | D3DPTEXTURECAPS_MIPMAP;
         c.TextureFilterCaps = t->dwTextureFilterCaps;
         c.TextureAddressCaps = t->dwTextureAddressCaps;
+#ifdef RS_XPDM_DDI9
+        if (primary && primary->address_modes)
+            c.TextureAddressCaps |= D3DPTADDRESSCAPS_MIRROR | D3DPTADDRESSCAPS_BORDER |
+                                    D3DPTADDRESSCAPS_MIRRORONCE;
+#endif
         c.MaxTextureWidth = x->dwMaxTextureWidth;
         c.MaxTextureHeight = x->dwMaxTextureHeight;
         c.MaxTextureRepeat = x->dwMaxTextureRepeat;

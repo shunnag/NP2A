@@ -306,6 +306,9 @@ static BOOL stage8(Frame *f, const BYTE *p)
     } else
 #endif
     if (stage) return state != 0 || !v;
+    // The upper halves of legal U/V values are reserved for the
+    // driver. Do not let a state value inject part of a border colour.
+    if (state >= 12 && state <= 14 && v > 5) return FALSE;
     switch (state) {
     case 0: return scalar_state8(f, &f->tex, v);
     case 1: return scalar_state8(f, &s->color, v);
@@ -318,6 +321,12 @@ static BOOL stage8(Frame *f, const BYTE *p)
     case 12: return scalar_state8(f, &s->u, v) && scalar_state8(f, &s->v, v);
     case 13: return scalar_state8(f, &s->u, v);
     case 14: return scalar_state8(f, &s->v, v);
+#ifdef RS_XPDM_GPU
+    case 15:
+        if (!f->address_modes) return TRUE;
+        if (v) f->has_border = TRUE;
+        return scalar_state8(f, &f->border[stage], v);
+#endif
     case 16: return scalar_state8(f, &s->mag, v);
     case 17: return scalar_state8(f, &s->min, v);
     case 18:
@@ -358,6 +367,18 @@ static BOOL texture_ok(Frame *f)
 #ifdef RS_XPDM_TL
 #ifdef RS_XPDM_PS
     f->extended = 0;
+#ifdef RS_XPDM_GPU
+    // State blocks can restore U, V and BORDERCOLOR independently.
+    // Repack before copying any stage into the live draw descriptor.
+    if (f->has_border) {
+        rs8_set_border(&f->packet.style.stage, f->border[0]);
+        rs8_set_border(&f->second.layer.stage, f->border[1]);
+        rs8_set_border(&f->third.layer.stage, f->border[2]);
+        rs8_set_border(&f->pixel.fourth.layer.stage, f->border[3]);
+        for (unsigned j = 0; j < 2; ++j)
+            rs8_set_border(&f->high.extra[j].layer.stage, f->border[4 + j]);
+    }
+#endif
     if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1) {
         if (!pixel_images8(f)) return FALSE;
         if (f->extended) return TRUE;

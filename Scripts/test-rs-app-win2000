@@ -192,6 +192,7 @@ DX9_PROBES = {
     "rtt": (6, "render to texture and sample it twice, including ARGB readback"),
     "alpha": (3, "independent RGB and alpha blending"),
     "twoside": (6, "clockwise and counterclockwise stencil tests in the same draw"),
+    "address": (6, "independent mirror, mirror once and interpolated border colour"),
 }
 
 
@@ -259,6 +260,9 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # Eight triangles in one list and four two-triangle strips.
         minimum_draws += (5 - calls) * n["twoside"]
         faces += (16 - per_frame) * n["twoside"]
+    if n["address"]:
+        minimum_draws += (8 - calls) * n["address"]
+        faces += (16 - per_frame) * n["address"]
     if n["surfaces"]:
         # The offscreen pass goes through XPDM_STORE before the blits.
         # Only the other passes issue an RS8_END for the active target.

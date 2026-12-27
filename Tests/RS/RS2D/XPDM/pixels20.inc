@@ -55,6 +55,7 @@ static BOOL pixel_images20(Frame *f, const DWORD *tex, const RS8Stage *const *st
     f->pixel.cubes = 0;
     for (unsigned j = 0; j < RS8_PS20_SAMPLERS; ++j) {
         page->stages[j] = j < RS8_PS14_SAMPLERS ? *stages[j] : f->sampler20[j-RS8_PS14_SAMPLERS];
+        if (j >= RS8_PS14_SAMPLERS && f->has_border) rs8_set_border(&page->stages[j], f->border[j]);
         page->maps[j] = 0;
         if (!(s->shader.samples & (1u << j))) continue;
         DWORD handle = j < RS8_PS14_SAMPLERS ? tex[j] : f->tex20[j-RS8_PS14_SAMPLERS];

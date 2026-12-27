@@ -119,14 +119,14 @@ with TemporaryDirectory() as folder:
             assert faces == 132 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 144
-    for sw, level in ((sw, level) for sw in (False, True) for level in range(12)):
-        ps14, vs20, npot, ps20, output, mesh, bias, stencil, rtt, alpha, twoside = (
-            level >= n for n in range(1, 12))
+    for sw, level in ((sw, level) for sw in (False, True) for level in range(13)):
+        ps14, vs20, npot, ps20, output, mesh, bias, stencil, rtt, alpha, twoside, address = (
+            level >= n for n in range(1, 13))
         extra = 12 * (ps14 + vs20 + 2*npot + output + mesh + bias) + 18*(ps20 + stencil) + 6*rtt
-        extra += 3*alpha + 6*twoside
+        extra += 3*alpha + 6*(twoside + address)
         draws = (84 if sw else 78) + 2 * extra - 12*ps20 + 36*output + 24*bias + 150*stencil
         draws += (30 if sw else 15)*rtt + (45 if sw else 21)*alpha
-        draws += 18*twoside
+        draws += 18*twoside + 36*address
         faces = draws * 2 + 3024*mesh - (21 if sw else 0)*alpha + 36*twoside
         ends = 36 + extra
         for late, off, diff in ((0, 0, 0), (1, 0, 0), (0, -1, 0), (0, 0, -2), (0, 0, 2)):
@@ -137,7 +137,7 @@ with TemporaryDirectory() as folder:
                 app["check_raster"](path, 0, "metal", d3d9=True, ddi9=True, surfaces=True,
                                     software=sw, ps13=True, ps14=ps14, vs20=vs20, npot=npot, ps20=ps20,
                                     output=output, mesh=mesh, bias=bias, stencil=stencil, rtt=rtt, alpha=alpha,
-                                    twoside=twoside)
+                                    twoside=twoside, address=address)
             except SystemExit as error:
                 assert (late or off or diff) and "Incomplete RS8 draw stream" in str(error)
             else:
@@ -329,8 +329,11 @@ with TemporaryDirectory() as folder:
     assert alpha.rsdx9_rtt and not alpha.rsdx9_twoside
     sides = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-twoside"])
     assert sides.rsdx9_mode == "twoside" and not sides.rsdx9_sw
-    assert all(getattr(sides, "rsdx9_" + name) for name in app["DX9_PROBES"])
-    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 177-24
+    assert not sides.rsdx9_address
+    addr = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-address"])
+    assert addr.rsdx9_mode == "address" and addr.rsdx9_twoside
+    assert all(getattr(addr, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 183-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -364,6 +367,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-rtt"], b"--rsdx9-rtt requires"),
         (["--rsdx9-alpha"], b"--rsdx9-alpha requires"),
         (["--rsdx9-twoside"], b"--rsdx9-twoside requires"),
+        (["--rsdx9-address"], b"--rsdx9-address requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})

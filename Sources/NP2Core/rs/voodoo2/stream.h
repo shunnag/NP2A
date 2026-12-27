@@ -99,6 +99,25 @@ typedef struct {
     unsigned u, v, mag, min, mip, coord;
 } RS8Stage;
 
+// Keep the stage layout and the original WRAP and CLAMP words intact.
+// BORDER shares its ARGB across the unused high halves of the two axes.
+static inline void rs8_set_border(RS8Stage *s, unsigned argb)
+{
+    s->u &= 65535u;
+    s->v &= 65535u;
+    if (s->u == 4 || s->v == 4) {
+        s->u |= argb << 16;
+        s->v |= argb & 0xffff0000u;
+    }
+}
+
+static inline int rs8_address_valid(const RS8Stage *s)
+{
+    unsigned u = s->u & 65535u, v = s->v & 65535u;
+    return u >= 1 && u <= 5 && v >= 1 && v <= 5 &&
+           (u == 4 || v == 4 || ((s->u | s->v) >> 16) == 0);
+}
+
 // A live colour stage may use just CURRENT, DIFFUSE, SPECULAR or
 // TFACTOR. Do not sample a dummy image or require a UV for it. The
 // runtime terminates the cascade if COLORARG1 is an absent texture.
