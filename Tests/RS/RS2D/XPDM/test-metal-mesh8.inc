@@ -817,6 +817,56 @@ static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture, bool 
     free(d.gpu);
 }
 
+// Odd-sized cells make the reciprocal of the area inexact. All three
+// vertices of a cell still have identical Z. Even at a D16 half step
+// no sample may move in front of or behind the rest of the plane.
+static void mesh_constant_depth(bool packed, bool projected, bool recovery)
+{
+    typedef struct { float x, y, z; uint32_t color; } Vertex;
+    enum { COLS = 16, ROWS = 8, W = 29, H = 27, N = COLS * ROWS };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width = COLS*W, .height = ROWS*H, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i)
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    RS8Packet q = {.op = RS8_MODEL | (packed ? RS8_D24S8 : 0), .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = t.width, .height = t.height,
+        .vertices = 0x100000, .bytes = 4*N*sizeof(Vertex), .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*N, .stride = sizeof(Vertex), .fvf = 0x42,
+        .style = {.cull = 1, .shade = projected ? 1 : 2, .stage = {.color = 1, .alpha = 1},
+                  .z = 1, .write_z = 1, .compare_z = 8}};
+    Vertex *v = (Vertex *)input;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < N; ++i) {
+        unsigned col = i % COLS, row = i / COLS;
+        for (unsigned k = 0; k < 4; ++k) {
+            float x = (col + (k & 1)) * (2.f/COLS) - 1.f, y = 1.f - (row + (k >> 1)) * (2.f/ROWS);
+            *v++ = (Vertex){x, y, (row + 1.f)/ROWS, 0xffffffff};
+        }
+        unsigned j = 4*i;
+        *ix++ = j; *ix++ = j+1; *ix++ = j+2;
+        *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
+    }
+    RS8View view = mesh_ramp_draw(&d, &q, &t, recovery);
+    unsigned errors = 0;
+    for (unsigned y = 0; y < t.height; ++y) {
+        unsigned z = (unsigned)((y/H+1) * (packed ? 16777215. : 65535.) / ROWS + .5);
+        for (unsigned x = 0; x < t.width; ++x) {
+            unsigned i = y*view.stride + x;
+            assert(view.xrgb[i] == 0xffffff);
+            errors += packed ? view.d24s8[i] != (z << 8) : view.depth[i] != z;
+        }
+    }
+    if (errors) fprintf(stderr, "Constant Z: %u mismatches, packed=%u projected=%u replay=%u\n",
+                        errors, packed, projected, recovery);
+    assert(!errors);
+    free(input);
+    free(d.gpu);
+    free(d.pixels);
+}
+
 static void mesh_overlay_target(RS8Target *target, ND2 *d, RS8Packet *q, bool packed, unsigned pass)
 {
     if (packed) q->op |= RS8_D24S8;

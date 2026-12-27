@@ -336,7 +336,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (m.output.slope)
                 dz += as_type<float>(m.output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
                     v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, f.inverse * 65536.f);
-            z = encodeDepth(m, w.x * v[0].z + w.y * v[1].z + w.z * v[2].z + dz);
+            z = encodeDepth(m, rs8_depth_plane(v[0].z, v[1].z, v[2].z, w.x, w.y, w.z) + dz);
             if (!m.depth.d24s8 && !compare(s.compareZ, z, depth)) {
                 return 2;
             }

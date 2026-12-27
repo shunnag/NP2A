@@ -3,8 +3,22 @@
 #ifndef RS8_DEPTH_CODE
 #define RS8_DEPTH_CODE(...) __VA_ARGS__
 #define DS_COMPARE rs8_compare
+#define DS_PRECISE _Pragma("clang fp contract(off)")
+#else
+#define DS_PRECISE
 #endif
 RS8_DEPTH_CODE(
+// Rounded edge weights need not sum to one. Interpolate differences
+// from the smallest vertex Z to keep constant planes exact and avoid
+// subtracting large, nearly equal numbers close to the near plane.
+static inline float rs8_depth_plane(float a, float b, float c, float u, float v, float w)
+{
+    DS_PRECISE
+    if (a <= b && a <= c) return a + ((b-a)*v + (c-a)*w);
+    if (b <= c) return b + ((a-b)*u + (c-b)*w);
+    return c + ((a-c)*u + (b-c)*v);
+}
+
 static inline unsigned rs8_z24(float z)
 {
     if (!(z > 0.f)) return 0;
@@ -53,4 +67,5 @@ static inline RS8DepthResult rs8_test_ds(RS8Depth9 s, unsigned old, unsigned z,
 }
 )
 #undef DS_COMPARE
+#undef DS_PRECISE
 #undef RS8_DEPTH_CODE

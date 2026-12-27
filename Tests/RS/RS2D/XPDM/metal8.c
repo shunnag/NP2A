@@ -1168,6 +1168,11 @@ int main(void)
     for (unsigned mask = 0; mask < 8; ++mask)
         mesh_band_edges(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU 1/256 edge ownership, 524288 indexed and projected samples exact on Metal and replay");
+    for (unsigned mask = 0; mask < 8; ++mask) mesh_constant_depth(mask & 1, mask & 2, mask & 4);
+    compute_only = true;
+    for (unsigned packed = 0; packed < 2; ++packed) mesh_constant_depth(packed, true, false);
+    compute_only = false;
+    puts("RS-GPU constant D16 and D24S8 on odd-size triangles, 1002240 exact depths");
     for (unsigned mask = 0; mask < 8; ++mask) metal_depth9(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");
     mesh_multipass(true, false, false, false);

@@ -530,7 +530,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             float w0 = (float)v2_side(grid[1], grid[2], sample) * inverse;
             float w1 = (float)v2_side(grid[2], grid[0], sample) * inverse;
             float w2 = (float)v2_side(grid[0], grid[1], sample) * inverse;
-            float interp = w0 * v[0].z + w1 * v[1].z + w2 * v[2].z + dz;
+            float interp = rs8_depth_plane(v[0].z, v[1].z, v[2].z, w0, w1, w2) + dz;
             unsigned z = packed ? rs8_z24(interp) : rs8_z(interp);
             if (!packed && s->z && !(ps && ps->program.writes_depth) && !rs8_compare(s->compare_z, z, aux[x])) {
                 ++fail;
