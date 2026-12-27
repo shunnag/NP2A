@@ -154,12 +154,8 @@ static bool rs8_screen_layout(RS8Context *ctx, const RS8Packet *q, unsigned mask
                               const unsigned coord_set[RS8_PS20_COORDS])
 {
     unsigned sets = (q->fvf >> 8) & 15;
-    if (sets > 8 || (q->fvf & (0xf01fu & ~RS8_FVF_FOG)) != 4 || (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
-    unsigned offset[9] = {16 + 4 * (!!(q->fvf & 32) + !!(q->fvf & 64) + !!(q->fvf & 128))};
-    if (q->fvf & RS8_FVF_FOG) offset[0] += 4;
-    for (unsigned i = 0; i < sets; ++i)
-        offset[i + 1] = offset[i] + 4 * ((((q->fvf >> (16 + 2*i)) + 1) & 3) + 1);
-    if (q->stride != offset[sets]) return false;
+    unsigned offset[9];
+    if (!rs8_screen_offsets(q, offset)) return false;
     for (unsigned j = 0; j < RS8_PS20_COORDS; ++j) {
         if (!(mask & (1u << j))) continue;
         unsigned coord = coord_set[j];

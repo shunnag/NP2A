@@ -202,8 +202,29 @@ static bool rs8_source(const RS8Packet *q, RS8Reader *r, unsigned index,
     return true;
 }
 
+// XYZRHW may include a point size and one to four floats per set even
+// when the current fixed-function stage samples only U and V. Compute
+// the byte boundaries once per draw for both screen-space decoders.
+static bool rs8_screen_offsets(const RS8Packet *q, unsigned offset[9])
+{
+    unsigned sets = (q->fvf >> 8) & 15;
+    if (sets > 8 || (q->fvf & (0xf01fu & ~RS8_FVF_FOG)) != 4 ||
+        (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
+    offset[0] = 16 + 4 * (!!(q->fvf & 32) + !!(q->fvf & 64) + !!(q->fvf & 128) + !!(q->fvf & RS8_FVF_FOG));
+    for (unsigned i = 0; i < sets; ++i)
+        offset[i+1] = offset[i] + 4 * ((((q->fvf >> (16 + 2*i)) + 1) & 3) + 1);
+    return q->stride == offset[sets];
+}
+
+static inline void rs8_screen_uv(float *uv, const uint8_t *src, const unsigned offset[9], unsigned set)
+{
+    // The destination has already been zeroed. A 1D set supplies U only.
+    if (offset[set+1] - offset[set] == 4) memcpy(uv, src + offset[set], 4);
+    else memcpy(uv, src + offset[set], 8);
+}
+
 static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *next,
-                              const RS8Layer *third, RS8Reader *r, unsigned index)
+                              const RS8Layer *third, RS8Reader *r, unsigned index, const unsigned offset[9])
 {
     uint8_t split[RS8_MAX_STRIDE];
     const uint8_t *src;
@@ -211,29 +232,28 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
     memcpy(v, src, 16);
     if (!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->z) ||
         fabsf(v->x) > 8192.f || fabsf(v->y) > 8192.f || fabsf(v->z) > 65536.f) return false;
-    src += 16;
+    const uint8_t *attributes = src + 16 + 4 * !!(q->fvf & 32);
     v->diffuse = 0xffffffffu;
     v->secondary = 0xffffffffu;
     if (q->fvf & 64) {
-        memcpy(&v->diffuse, src, 4);
-        src += 4;
+        memcpy(&v->diffuse, attributes, 4);
+        attributes += 4;
     }
     if (q->fvf & 128) {
-        memcpy(&v->secondary, src, 4);
-        src += 4;
+        memcpy(&v->secondary, attributes, 4);
+        attributes += 4;
     }
     v->fog = 0.f;
     if (q->fvf & RS8_FVF_FOG) {
-        memcpy(&v->fog, src, 4);
+        memcpy(&v->fog, attributes, 4);
         if (!isfinite(v->fog)) return false;
         if (q->style.fog != RS8_FOG_FACTOR) v->far_z = 0.f;
-        src += 4;
     }
     v->u = v->v = v->u1 = v->v1 = v->u2 = v->v2 = 0;
-    if (third && third->image.levels) memcpy(&v->u2, src + 8 * third->stage.coord, 8);
-    if (next->image.levels) memcpy(&v->u1, src + 8 * next->stage.coord, 8);
+    if (third && third->image.levels) rs8_screen_uv(&v->u2, src, offset, third->stage.coord);
+    if (next->image.levels) rs8_screen_uv(&v->u1, src, offset, next->stage.coord);
     if (q->image.levels) {
-        memcpy(&v->u, src + 8 * q->style.stage.coord, 8);
+        rs8_screen_uv(&v->u, src, offset, q->style.stage.coord);
     } else if (!next->image.levels && !(third && third->image.levels)) v->rw = 1.f;
     return true;
 }
@@ -365,12 +385,10 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
     // An absent SPECULAR is white as a texture argument. It must
     // not add a white highlight after the texture cascade.
     if (!(q->fvf & 128)) q->style.specular = 0;
-    unsigned stride = 16 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4 + coords * 8;
-    if (q->fvf & RS8_FVF_FOG) stride += 4;
-    unsigned size;
-    if ((q->fvf & ~(0xfc0u | RS8_FVF_FOG)) != 4 || coords > 8 || (q->image.levels && q->style.stage.coord >= coords) ||
+    unsigned size, offset[9];
+    if (!rs8_screen_offsets(q, offset) || (q->image.levels && q->style.stage.coord >= coords) ||
         (next->image.levels && next->stage.coord >= coords) || (third && third->image.levels && third->stage.coord >= coords) ||
-        !rs8_input(d, q, stride, &size)) return NULL;
+        !rs8_input(d, q, offset[coords], &size)) return NULL;
     unsigned out = 3 * q->count * sizeof(RS8Vertex);
     RS8Vertex *verts = malloc(out + size);
     if (!verts) return NULL;
@@ -383,7 +401,7 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
         RS8Vertex *v = verts + 3 * visible;
         for (unsigned i = 0; i < 3; ++i) {
             unsigned n = rs8_vertex_index(q, size ? ix : NULL, j, i);
-            if (!rs8_decode_vertex(v + i, q, next, third, &reader, n)) goto bad;
+            if (!rs8_decode_vertex(v + i, q, next, third, &reader, n, offset)) goto bad;
         }
         bool keep;
         if (!rs8_face(q, v, &budget, &keep)) goto bad;

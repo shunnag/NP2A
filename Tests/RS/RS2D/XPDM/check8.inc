@@ -484,6 +484,54 @@ static BYTE *long_page(void *data, uint32_t addr, bool write)
     return m->index + (addr - 0x10000);
 }
 
+// Every FVF width sequence, including all eight sets and an unaligned
+// vertex split between pages. The stages use non-consecutive UV sets.
+static void screen_sets8(void)
+{
+    LongStream *m = calloc(1, sizeof *m);
+    assert(m);
+    m->last = 0x11000;
+    ND2 d = {.context = m, .page = long_page};
+    RS8Reader r = {.d = &d};
+    unsigned offset[9], expected[9];
+    RS8Packet q = {.vertices=0x10fed, .image.levels=1, .style.fog=RS8_FOG_FACTOR};
+    RS8Layer next = {.image.levels=1}, third = {.image.levels=1};
+    q.style.stage.coord = 7;
+    next.stage.coord = 3;
+    third.stage.coord = 0;
+    RS8Vertex v = {0};
+    for (unsigned code = 0; code < 65536; ++code) {
+        static const unsigned size[] = {2,3,4,1};
+        float raw[41] = {1,2,.75f,1, 32,0,0,.375f};
+        uint32_t colors[] = {0xff103050,0x80402010};
+        memcpy(raw + 5, colors, sizeof colors);
+        unsigned words = 8;
+        for (unsigned j = 0; j < 8; ++j) {
+            expected[j] = words*4;
+            for (unsigned k = 0; k < size[(code >> (2*j)) & 3]; ++k)
+                raw[words++] = (float)(10*j + k + 1);
+        }
+        expected[8] = words*4;
+        q.bytes = q.stride = words*4;
+        q.fvf = (code << 16) | RS8_FVF_FOG | 0x8e4;
+        memcpy(m->index + 0xfed, raw, q.stride);
+        assert(rs8_screen_offsets(&q, offset) && !memcmp(offset, expected, sizeof offset));
+        assert(rs8_decode_vertex(&v, &q, &next, &third, &r, 0, offset));
+        assert(v.diffuse == colors[0] && v.secondary == colors[1] && v.fog == .375f);
+        assert(v.u == 71 && v.v == ((code >> 14) == 3 ? 0 : 72));
+        assert(v.u1 == 31 && v.v1 == ((code & 192) == 192 ? 0 : 32));
+        assert(v.u2 == 1 && v.v2 == ((code & 3) == 3 ? 0 : 2));
+        q.stride -= 4;
+        assert(!rs8_screen_offsets(&q, offset));
+    }
+    q.fvf = 0x40104; // coordinate width set beyond the final set
+    q.stride = 24;
+    assert(!rs8_screen_offsets(&q, offset));
+    q.fvf = 0x904;
+    assert(!rs8_screen_offsets(&q, offset));
+    free(m);
+}
+
 static void long_indices(void)
 {
     // All but the last triangle are degenerate. Check that the entire
@@ -785,6 +833,8 @@ static void stream_test(V2Card *pair, unsigned cards)
 {
     wide_dimensions();
     check_address_modes();
+    screen_sets8();
+
     long_indices();
     block_test();
     combiner_test();

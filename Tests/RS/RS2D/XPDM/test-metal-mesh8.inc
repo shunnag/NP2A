@@ -1163,7 +1163,9 @@ static void mesh_far_depth(void)
     for (unsigned i = 0; i <= RS8_FOG_FACTOR; ++i) {
         q.style.fog = i;
         float want = i == RS8_FOG_FACTOR ? .25f : 0.f;
-        assert(rs8_decode_vertex(&basic, &q, &empty, NULL, &reader, 0));
+        unsigned offset[9];
+        assert(rs8_screen_offsets(&q, offset));
+        assert(rs8_decode_vertex(&basic, &q, &empty, NULL, &reader, 0, offset));
         assert(rs8_ps_screen(&ctx, &q, input, &shader, &uv));
         assert(basic.z == raw[2] && shader.z == raw[2] && basic.fog == want && shader.fog == want);
     }
