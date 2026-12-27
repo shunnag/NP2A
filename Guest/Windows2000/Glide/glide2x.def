@@ -79,6 +79,8 @@ EXPORTS
     _grTexMipMapMode@12
     _grTexSource@16
     _grTexTextureMemRequired@8
+    _gu3dfGetInfo@8
+    _gu3dfLoad@8
     _guAlphaSource@4
     _guColorCombineFunction@4
     _guDrawPolygonVertexListWithClip@8

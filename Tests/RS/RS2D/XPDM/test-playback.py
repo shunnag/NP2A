@@ -616,6 +616,13 @@ with TemporaryDirectory() as folder:
     early = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "21"])
     assert early.glide_api == 21 and not early.glide_mode
+    for version in ("21", "2", "3"):
+        files = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                                "--glide-api", version, "--glide-3df"])
+        assert files.glide_mode == "3df" and files.glide_3df and files.glide_api == int(version)
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
+                          "--glide-3df", "--glide-modes"], capture_output=True)
+    assert bad.returncode == 2 and b"--glide-modes requires" in bad.stderr, bad.stderr
     for api in (8, 9, 21):
         prefix = f"--rsdx{api}" if api != 21 else "--glide"
         extra = ["--glide-api", "21"] if api == 21 else [prefix + "-sw"]
@@ -753,6 +760,7 @@ with TemporaryDirectory() as folder:
         (["--glide-gamma"], b"--glide-gamma requires"),
         (["--glide-lod"], b"--glide-lod requires"),
         (["--glide-ncc"], b"--glide-ncc requires"),
+        (["--glide-3df"], b"--glide-3df requires"),
         (["--glide-palette"], b"--glide-palette requires"),
         (["--glide-legacy"], b"--glide-legacy requires"),
         (["--glide-mirror"], b"--glide-mirror requires"),

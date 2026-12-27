@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 import re
 import runpy
+import struct
 import subprocess
 import tempfile
 
@@ -15,7 +16,33 @@ SOURCE = ROOT / "Guest/Windows2000/Glide"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def build(tmp, llvm, *, hold_last=False, api=2):
+def samples_3df():
+    """Original solid-colour strips, independent of the guest reader."""
+    palette = bytearray(1024)
+    struct.pack_into(">I", palette, 13 * 4, 0x1200ffff)
+    struct.pack_into(">I", palette, 26 * 4, 0x34ff00ff)
+    # Y[10] + I[1] + Q[2]. Both negative coefficients are required.
+    vectors = [0] * 40
+    vectors[10] = 64
+    vectors[19:22] = (191, -32, 88)
+    vectors[34:37] = (0, -32, 103)
+    ncc = struct.pack(">40h", *vectors)
+    vectors[19:22] = (-32, 191, -32)
+    vectors[34:37] = (-32, 0, -32)
+    green = struct.pack(">40h", *vectors)
+    return {
+        "RSRGB.3DF": (b"3df v1.4\r\nrgb565\r\nlod range: 1 4\r\naspect ratio: 2 1\r\n" +
+                      struct.pack(">11H", 0xf800, 0xf800, 0x7e0, 0x7e0, 31, 31, 0xffff, 0xffff,
+                                  0x7ff, 0xf81f, 0xffe0)),
+        # CR and DOS EOF are ordinary texels, including after the fourth LF.
+        "RSPAL.3DF": b"3df v1.1\np8\nlod range: 2 2\naspect ratio: 1 2\n" + palette + b"\r\x1a",
+        "RSAP.3DF": b"3df v1.1\nAP88\nlod range: 1 1\naspect ratio: 1 1\n" + palette + b"\x7f\x1a",
+        "RSYIQ.3DF": b"3df v1.0\nyiq\nlod range: 1 1\naspect ratio: 1 1\n" + ncc + b"\xa6",
+        "RSAYIQ.3DF": b"3df v1.1\nayiq8422\nlod range: 1 1\naspect ratio: 1 1\n" + green + b"\x80\xa6",
+    }
+
+
+def build(tmp, llvm, *, hold_last=False, api=2, samples=False):
     if api not in (2, 3, 21):
         raise ValueError("Choose 21 (early Glide 2.1), 2 or 3")
     tools = llvm / "bin"
@@ -81,6 +108,8 @@ def build(tmp, llvm, *, hold_last=False, api=2):
     if not hold_last or api == 21:
         program("GLIDE.DLL", "glide.c", ("kernel32", "user32", "gdi32", "d3d8"), "glide.def", glide21=True)
         program("RSGL21.EXE", "check21.c", ("kernel32", "user32"), local=("GLIDE",))
+    if samples or not hold_last:
+        files.update(samples_3df())
     if hold_last:
         return files
     program("RSGTA2.EXE", "rsgta2.c", ("kernel32", "user32", "advapi32", "winmm"))

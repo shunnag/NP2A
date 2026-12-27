@@ -51,6 +51,7 @@ API(void, grLfbOrigin, unsigned);
 API(void, grLfbBypassMode, unsigned);
 API(void, guFbWriteRegion, int, int, int, int, const void *, int);
 API(void, guFbReadRegion, int, int, int, int, void *, int);
+#include "check-files.inc"
 
 enum { X = 16, Y = 24, N = 32, W = 8 * N, STRIDE = 1024 };
 static WORD block[N][N+3], image[N][W+1];
@@ -78,7 +79,11 @@ static void square(void)
     unsigned variant = frames % 6;
     WORD texel = variant < 2 ? 0xfc00 : variant == 2 ? 0x7fff : 0x80ff;
     Texture2 map = {8, 8, 3, variant < 2 ? ARGB1555 : AI88, &texel};
-    if (!variant) {
+    if (!variant && files_test) {
+        // Read the first texel of the 4x2 image as an independent mip.
+        map.format = RGB565;
+        map.pixels = sample[0].pixels;
+    } else if (!variant) {
         DWORD table[28] = {0};
         // Y[5]=0. The red component of Q[2] is +255.
         table[16+10] = 255u << 18;
@@ -240,6 +245,8 @@ static BOOL test(void)
     unsigned count = 3;
     for (const char *p = GetCommandLineA(); *p; ++p)
         if (*p == ' ' && !lstrcmpiA(p + 1, "/modes")) count = sizeof modes / sizeof modes[0];
+        else if (*p == ' ' && !lstrcmpiA(p + 1, "/3df")) files_test = TRUE;
+    if (files_test && !load_samples()) return FALSE;
     char version[80];
     grGlideGetVersion(version);
     if (version[0] != '2' || !grSstQueryHardware(boards) || !boards[0]) return FALSE;

@@ -384,11 +384,50 @@ static void mirror(void)
 #include "check-aux.inc"
 #include "check-pipe.inc"
 #include "check-ncc.inc"
+#include "check-files.inc"
 #ifdef RS_GLIDE3
 #include "check-palette.inc"
 #else
 #include "check-legacy.inc"
 #endif
+
+static void file_tiles(void)
+{
+    BYTE initial[512];
+    grGlideGetState(initial);
+    grTexCombine(0, 1, 0, 1, 0, FALSE, FALSE);
+    grColorCombine(3, 8, 0, 1, FALSE);
+    grAlphaCombine(3, 8, 0, 1, FALSE);
+    grTexFilterMode(0, 0, 0);
+    grTexMipMapMode(0, 0, FALSE);
+    for (unsigned i = 0; i < 5; ++i) {
+        const FileInfo *f = sample + i;
+        Texture2 map = {f->small, f->large, f->aspect, f->format, f->pixels};
+#ifdef RS_GLIDE3
+        if (i) grTexDownloadTable(i < 3 ? 2 : 0, f->table);
+        if (i >= 3) grTexNCCTable(0);
+#else
+        if (i) grTexDownloadTable(0, i < 3 ? 2 : 0, f->table);
+        if (i >= 3) grTexNCCTable(0, 0);
+#endif
+        grTexDownloadMipMap(0, 4096, 3, &map);
+        grTexSource(0, 4096, 3, &map);
+        if (!i) {
+            draw(40, 0, 0, 1, 32, 32, FALSE);
+            draw(41, 0, 0, 1, 224, 32, FALSE);
+            draw(42, 0, 0, 1, 32, 96, FALSE);
+            map = (Texture2){LOD_1, LOD_1, SQUARE, RGB565, f->pixels + 20};
+            grTexDownloadMipMap(0, 4096, 3, &map);
+            grTexSource(0, 4096, 3, &map);
+        }
+        if (i == 2) {
+            grAlphaTestFunction(4);
+            grAlphaTestReferenceValue(127);
+        }
+        tile(43+i, 0);
+    }
+    grGlideSetState(initial);
+}
 
 static BOOL scene(void)
 {
@@ -563,7 +602,8 @@ static BOOL scene(void)
     grAlphaCombine(1, 0, 0, 0, FALSE);
 
     unsigned height = SIDE * (pair_test ? 8 : key_test || depth_test || lod_test || lfb_test ||
-                              aux_test || pipe_test || ncc_test || palette_test ? 6 : 5);
+                              aux_test || pipe_test || ncc_test || palette_test || files_test ? 6 : 5);
+    if (files_test) file_tiles();
 #ifdef RS_GLIDE3
     if (palette_test) palette_tiles();
 #else
@@ -597,7 +637,10 @@ static BOOL scene(void)
         for (unsigned x = 0; x < W; ++x) {
             unsigned slot = x / SIDE + 8 * (y / SIDE);
             wanted = reference[slot];
-            if (palette_test && slot >= 40) {
+            if (files_test && slot >= 40) {
+                static const WORD colors[] = {0xf800, 0x07e0, 31, 0xffe0, 0x07ff, 0, 0xf81f, 0x07e0};
+                wanted = colors[slot - 40];
+            } else if (palette_test && slot >= 40) {
                 static const WORD colors[] = {0, 0xf800, 0x07e0, 0x001f, 0, 0x8204, 0xf821, 0x8204};
                 wanted = colors[slot - 40];
             } else if (ncc_test && slot >= 40) {
@@ -693,6 +736,8 @@ static BOOL test(HWND window)
     if (!grSstQueryHardware(&hw) || hw.count != 1) return FALSE;
 #endif
     grSstSelect(0);
+    step = "3df files";
+    if (files_test && !load_samples()) return FALSE;
     step = "Fog table utilities";
     BYTE ramp[66];
     ramp[0] = ramp[65] = 0xa7;
@@ -752,6 +797,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/gamma")) gamma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lod")) lod_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ncc")) ncc_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/3df")) files_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lfb")) lfb_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/aux16")) aux_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pipe")) pipe_test = TRUE;

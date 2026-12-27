@@ -386,6 +386,7 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 
 #include "state.inc"
 #include "snapshot.inc"
+#include "file3df.inc"
 #ifdef RS_GLIDE21
 #include "api21.inc"
 #endif
