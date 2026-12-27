@@ -11,6 +11,7 @@
 | 目的 | 一式のファイル名 | 取り込まれる範囲 |
 | --- | --- | --- |
 | 研究部分を試す | `modules.patch` | 単体試験付きの研究モジュール。通常のアプリの動作・ビルドは変わりません。 |
+| WSSの再生を修正する | `wss.patch` | 従来の両CPUコアで動く音源の修正とデバイス試験。RSのCPUやゲスト用の追加ドライバに依存しません。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
@@ -146,6 +147,15 @@ git cat-file -e '161632b^{tree}'
 git cat-file -e '63779cb^{tree}'
 ```
 
+## 本流でWSSの修正だけを試す
+
+`Scripts/export-rs --component wss` は、[0135](../../Patches/NP2kai/0135-wss-play-count.patch) と
+[0136](../../Patches/NP2kai/0136-wss-interpolate.patch) を公開版のファイル一覧に追加します。
+再生カウントと割り込みの扱いは [CS4231Aの仕様書](https://www.dosdays.co.uk/media/crystal/CS4231A_datasheet.pdf#page=27) に合わせました。
+`Scripts/test-core-devices` でDMAとPIOの完了位置、割り込みのマスクと解除、PCMの補間と高音量時の出力を確認できます。
+`core` と `settings` には含めません。一緒に取り込むときは `--component wss` を追加します。
+`full` には両方が入ります。
+
 ## 書き出しと検証の仕組み
 
 ```sh
@@ -153,11 +163,12 @@ Scripts/export-rs --bundle out/RS-patches-17
 (cd out/RS-patches-17 && shasum -a 256 -c SHA256SUMS)
 Scripts/test-rs-export --combinations
 Scripts/test-rs-export --build modules
+Scripts/test-rs-export --build wss
 Scripts/test-rs-export --build core --build settings
 Scripts/test-rs-release --all-cores
 ```
 
-- `--bundle` は新しいディレクトリに12本の差分（研究モジュール8本、一式4本）と説明、SHA-256を保存します。既存の出力を上書きしません。
+- `--bundle` は新しいディレクトリに13本の差分（研究モジュール8本、一式5本）と説明、SHA-256を保存します。既存の出力を上書きしません。
 - [書き出し](../../Scripts/export-rs)には一時インデックスと一時オブジェクト領域を使用します。生成したパッチを基点に再適用し、GitのツリーIDを照合します。`full` は画像や実行権限を含めてRSのコミットと同じツリーであることも確認します。
 - 差分を適用した `Package.swift` の `patchedSources` を実際のファイルと照合します。公開版の全パッチと共通ファイルを保ち、RSで追加するマウス・割り込み制御と検査用コードがそろうことを確認します。`system_inst.c` は書き出した[CR4の警告判定](../../Patches/NP2kai/0134-rs-cr4-pages.patch)だけを逆適用し、内容と実行権限が公開版に戻ることを確認します。
 - [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合し、本流のパッチや共通化した演算ヘッダーが変わっていないことも確かめます。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。

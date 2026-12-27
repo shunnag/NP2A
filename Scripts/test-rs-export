@@ -98,6 +98,11 @@ def test_build(tree, label):
         return
     verify("Scripts/patch-upstream", "--check")
     verify("Scripts/port-contract", "--check", "ia32")
+    if label == "wss":
+        verify("Scripts/port-contract", "--check", "i286")
+        verify("Scripts/test-core-devices")
+        verify("swift", "test", "-c", "release")
+        return
     verify("Scripts/test-core-x87")
     if label in ("core", "settings"):
         # Replay, disk isolation and the HLT control disk depend on shared
@@ -190,6 +195,29 @@ def check_guide(text):
         require(f"`{label}.patch`" in text, f"Missing {label}.patch in Docs/RS/port.md")
 
 
+def check_audio(label, files):
+    """Allow only the WSS test hook to extend the stable device runner."""
+    paths = set(files)
+    wss = X["WSS_FILES"]
+    if label not in ("wss", "full"):
+        require(not paths & wss and b"wss-play-count" not in files.get("Patches/NP2kai/README.md", b""),
+                label + " includes a shared WSS change")
+        return
+    require(wss <= paths, label + " lost WSS sources or test cases")
+    runner = files["Scripts/test-core-devices"]
+    changes = [s for s in runner.splitlines() if s.startswith((b"+", b"-")) and not s.startswith((b"+++", b"---"))]
+    require(len(changes) == 1 and changes[0][1:].strip() == b'("patched/sound/cs4231c.c", "wss.inc"),'
+            and b"old mode" not in runner and b"new mode" not in runner, "Unrelated device test changes")
+    if label == "wss":
+        require(paths == wss | {"Package.swift", "Patches/NP2kai/README.md"}, "Unexpected WSS export paths")
+        for name in ("Patches/NP2kai/README.md", "Package.swift"):
+            lines = [s for s in files[name].splitlines() if s.startswith((b"+", b"-")) and
+                     not s.startswith((b"+++", b"---"))]
+            expected = X["WSS_PATCHES"] if name.endswith(".md") else X["WSS_SOURCES"]
+            require(len(lines) == len(expected) and all(s.startswith(b"+") for s in lines) and
+                    all(any(p.encode() in s for s in lines) for p in expected), "Unexpected changes to " + name)
+
+
 def check_combinations(units):
     # Compare the complete per-file diffs, including object IDs. Shared
     # module dependencies must be identical whichever way they are reached.
@@ -218,6 +246,7 @@ def main():
     args = parser.parse_args()
     check_guide((ROOT / "Docs/RS/port.md").read_text(encoding="utf-8"))
     units = {}
+    packages = {}
     released = set(run(ROOT, "git", "ls-tree", "-r", "--name-only", BASE).decode().splitlines())
     require(SHARED <= released, "Review shared files missing from the release")
     stable_test = run(ROOT, "git", "show", BASE + ":App/macOS/SelfTest.swift")
@@ -233,7 +262,12 @@ def main():
             patch = X["export"](parts, work)
             files = files_in(patch)
             paths = set(files)
+            if label in ("core", "settings", "wss"):
+                packages[label] = files
             shared = fixed & paths
+            check_audio(label, files)
+            if label in ("wss", "full"):
+                shared.remove("Scripts/test-core-devices")
             if label in ("core", "settings", "full"):
                 check_patched_sources(files)
                 check_cr4_export(work, patch, files)
@@ -417,6 +451,16 @@ def main():
             group = "modules" if label in X["PARTS"] else label
             if args.build and ("all" in args.build or group in args.build or label in args.build):
                 test_build(unpack(work, patch), label)
+    # Package.swift and the catalog are the only shared merge points.
+    for label in ("core", "settings"):
+        with tempfile.TemporaryDirectory(prefix="np2a-rs-wss-") as tmp:
+            combined = files_in(X["export"]({label, "wss"}, Path(tmp).resolve()))
+            expected = {**packages[label], **packages["wss"]}
+            require(combined.keys() == expected.keys(), "Wrong paths for " + label + " with WSS")
+            for path in combined.keys() - {"Package.swift", "Patches/NP2kai/README.md"}:
+                require(combined[path] == expected[path], "Unrelated WSS change to " + path)
+            require(all(p.encode() in combined["Patches/NP2kai/README.md"] for p in X["WSS_PATCHES"]),
+                    label + " with WSS lost patch catalog entries")
     if args.combinations:
         check_combinations(units)
 

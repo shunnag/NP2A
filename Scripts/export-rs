@@ -29,7 +29,13 @@ PARTS = {
             "trace.c trace.h packed.c shadow.c rs_page.h idle.h", "translate regions simd",
             "idle.c packed.c user-map.h media-vectors.inc shuffle-vectors.inc packed-immediate.inc packed-transfer.inc"),
 }
-CHOICES = (*PARTS, "core", "settings", "full")
+# Shared audio fixes can be reviewed on the stable CPU independently.
+WSS_SOURCES = ("cbus/cs4231io.c", "sound/cs4231c.c", "sound/cs4231g.c")
+WSS_PATCHES = ("0135-wss-play-count.patch", "0136-wss-interpolate.patch")
+WSS_FILES = ({"Sources/NP2Core/patched/" + path for path in WSS_SOURCES} |
+             {"Patches/NP2kai/" + path for path in WSS_PATCHES} |
+             {"Scripts/test-core-devices", "Tests/CoreBench/Devices/main.c", "Tests/CoreBench/Devices/wss.inc"})
+CHOICES = (*PARTS, "wss", "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
 LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
@@ -110,6 +116,13 @@ def export(parts, work):
                 git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=patch)
         return git("show", ":" + path)
 
+    def audio_rows():
+        catalog = "Patches/NP2kai/README.md"
+        lines = read(catalog).splitlines(keepends=True)
+        rows = [line for line in lines if any(b"](" + p.encode() + b")" in line for p in WSS_PATCHES)]
+        require(len(rows) == len(WSS_PATCHES), "Review WSS patch catalog")
+        return catalog, b"".join(rows), {f'    "{s}",\n'.encode() for s in WSS_SOURCES}
+
     if "full" in parts:
         git("read-tree", tip)
     elif parts & {"core", "settings"}:
@@ -143,7 +156,8 @@ def export(parts, work):
                                      "Sources/NP2Kit/Presentation/ScreenView+AppKit.swift",
                                      "Tests/NP2KitTests/SeamlessWheelTests.swift",
                                      "Tests/NP2KitTests/LibraryTests.swift"))
-        take(paths)
+        # Leave stable device tests intact for a CPU-only import.
+        take(paths - WSS_FILES)
         # An opt-in core must not silently move a user's library, change the
         # release configuration, grant entitlements, or replace the normal CPU.
         switch = b'let withRS = Context.environment["NP2A_RS"] != "0"'
@@ -151,6 +165,14 @@ def export(parts, work):
         value = replace(value, b"// The NP2A-RS branch replaces only the PC-9821 dispatcher. Reference\n"
                                b"// builds intentionally omit the new engine, HVF and its compile flag.",
                         b"// Set NP2A_RS=1 for the experimental PC-9821 CPU. Disabled by default.")
+        if "wss" in parts:
+            take(WSS_FILES)
+        else:
+            catalog, rows, sources = audio_rows()
+            stage(catalog, replace(read(catalog), rows, b""))
+            original = source_rows(value)
+            require(sources <= original, "Missing WSS sources in patchedSources")
+            value = replace(value, b"".join(sorted(original)), b"".join(sorted(original - sources)))
         stage("Package.swift", value)
         stage(LIBRARY, replace(read(LIBRARY), b"NP2A-RS", b"NP2A", 2))
         if "settings" in parts:
@@ -202,7 +224,17 @@ def export(parts, work):
             names.update("Tests/RS/" + t + ".c" for t in tests.split() if t != "simd")
             names.update("Tests/RS/" + s for s in extras.split())
         take(names)
-
+        if "wss" in parts:
+            take(WSS_FILES)
+            catalog, rows, sources = audio_rows()
+            before = read(catalog, BASE)
+            anchor, = (line for line in before.splitlines(keepends=True) if line.startswith(b"| [0132]"))
+            stage(catalog, replace(before, anchor, anchor + rows))
+            manifest = read("Package.swift", BASE)
+            original = source_rows(manifest)
+            require(not original & sources, "The base already patches a WSS source")
+            stage("Package.swift", replace(manifest, b"".join(sorted(original)),
+                                           b"".join(sorted(original | sources))))
 
     target = git("write-tree").strip()
     diff = git("diff", "--cached", "--binary", "--full-index", "--no-color", "--no-ext-diff",
@@ -215,7 +247,7 @@ def export(parts, work):
     git("read-tree", BASE)
     git("apply", "--cached", "--whitespace=nowarn", "-", data=patch)
     require(git("write-tree").strip() == target, "Patch replay changed the target tree")
-    if parts & {"core", "settings", "full"}:
+    if parts & {"wss", "core", "settings", "full"}:
         prefix = "Sources/NP2Core/patched/"
         installed = git("ls-files", "-z", "--", prefix).split(b"\0")[:-1]
         expected = {b'    "' + p[len(prefix):] + b'",\n' for p in installed}
@@ -246,6 +278,7 @@ def bundle(folder):
         "複数の変更を選ぶ場合は Scripts/export-rs の --component を繰り返します。\n\n"
         "研究モジュールの一式      modules.patch\n  " + "  ".join(PARTS) + "\n"
         "PCI・早送りの最終画面・Cirrusカーソル・SSEとMMX・PITの時刻修正は基点に含まれます。\n"
+        "両CPUコア用のWSS音源修正  wss.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"
         "CPUとMac版の設定画面      settings.patch\n"
         "実験版のツリー全体        full.patch\n\n"
