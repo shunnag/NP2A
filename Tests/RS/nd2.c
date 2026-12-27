@@ -1317,6 +1317,114 @@ static void event_wait(void)
     puts("NPDISP RS: only a full aligned GPU wait drains work, unfinished fences never report idle");
 }
 
+static unsigned bind_linear(ND2Lfb p)
+{
+    memcpy(ram + PACKET, &p, sizeof p);
+    return command(ND2_LFB_BEGIN);
+}
+
+static void linear_writes(void)
+{
+    enum { W = 640, H = 480, WIN = 16 << 20, RGB = 4 << 20, Z = 8 << 20 };
+    const unsigned address = ND2_BASE + WIN;
+    ND2Lfb p = {.version=ND2_LFB_REPLY, .window=WIN, .stride=4096, .format=5,
+                .width=W, .height=H, .color=RGB, .pitch=1280, .z=Z, .z_pitch=1296,
+                .right=W, .bottom=H, .alpha=255, .compare=1, .test=7, .src=1,
+                .dst=5, .write_rgb=1};
+    assert(nd2_features2(get(ND2_GPU_FEATURES2), ND2_PIXEL_PIPE));
+    put(24, 2);
+    assert(bind_linear(p) == ND2_UNSUPPORTED);
+    put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
+    blocked = ND2_PAGE;
+    assert(bind_linear(p) == ND2_INVALID && !device.lfb.window);
+    blocked = UINT32_MAX;
+    for (unsigned i = 0; i < 24; ++i) {
+        ND2Lfb q = p;
+        switch (i) {
+        case 0: q.window = 0; break;
+        case 1: q.window = UINT32_MAX - 3; break;
+        case 2: q.stride = 2048; break;
+        case 3: q.stride = 4100; break;
+        case 4: q.color = WIN - 4; break;
+        case 5: q.z = RGB + W * 2; break;
+        case 6: q.z = WIN + (H - 1) * p.stride; break;
+        case 7: q.z_pitch--; break;
+        case 8: q.width--; break;
+        case 9: q.height++; break;
+        case 10: q.bottom++; break;
+        case 11: q.left = UINT32_MAX; break;
+        case 12: q.format = 3; break;
+        case 13: q.format = 15; break;
+        case 14: q.src = 14; break;
+        case 15: q.origin = 2; break;
+        case 16: q.test = 8; break;
+        case 17: q.depth = 65536; break;
+        case 18: q.version++; break;
+        case 19: q.format = 12; q.z = q.z_pitch = 0; break;
+        case 20: q.color = 4; break;
+        case 21: q.layout = 16; break;
+        case 22: q.pitch = 1240; break;
+        case 23: q.z = ND2_SIZE - 64; break;
+        }
+        assert(bind_linear(q) == ND2_INVALID && !device.lfb.window);
+    }
+    put(ND2_SCAN, WIN);
+    assert(bind_linear(p) == ND2_INVALID);
+    put(ND2_SCAN, 0);
+    uint16_t *rgb = (uint16_t *)((uint8_t *)pixels + RGB);
+    uint16_t *z = (uint16_t *)((uint8_t *)pixels + Z);
+    rgb[0] = 31;
+    rgb[1] = 0x0823;
+    z[0] = 0xabcd;
+    assert(bind_linear(p) == ND2_OK);
+    assert(bind_linear(p) == ND2_INVALID);
+    put(ND2_SCAN, WIN);
+    assert(!get(ND2_SCAN));
+    // A change-only diff would lose the second blend.
+    nd2_write(&device, address, 4, 0x80ff0000);
+    assert(rgb[0] == 0x800f && z[0] == 0xabcd);
+    nd2_write(&device, address, 4, 0x80ff0000);
+    assert(rgb[0] == 0xc007 && rgb[1] == 0x0823);
+    nd2_write(&device, address + W*4, 4, 0x80ffffff);
+    assert(rgb[0] == 0xc007);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    nd2_write(&device, address, 4, 0x80ff0000);
+    assert(rgb[0] == 0xc007);
+
+    p.src = 4; p.dst = 0; p.format = 12; p.mode = p.write_z = 1;
+    p.origin = 1; p.left = 1; p.right = 4;
+    for (unsigned i = 0; i < 5; ++i) rgb[W+i] = z[648+i] = 0x3456;
+    unsigned line = address + (H-2)*p.stride;
+    uint32_t row[] = {0x0088ffff,0x3456ffe0,0x1357f800,0x432107ff,0x1234001f};
+    assert(bind_linear(p) == ND2_OK);
+    assert(!nd2_copy_forward(&device, line, (uint8_t *)rgb, sizeof row));
+    assert(nd2_copy_forward(&device, line, (uint8_t *)row, sizeof row));
+    for (unsigned i = 0; i < 5; ++i) {
+        assert(rgb[W+i] == (i == 2 ? 0xf800 : 0x3456));
+        assert(z[648+i] == (i == 2 ? 0x1357 : 0x3456));
+    }
+    assert(command(ND2_LFB_END) == ND2_OK);
+
+    p.mode = 3; p.depth = 0x2222; p.format = 0; p.layout = 4;
+    p.test = 4; p.reference = 127; p.alpha = 128;
+    p.chroma = 1; p.key = 0xff0000;
+    assert(bind_linear(p) == ND2_OK);
+    nd2_write(&device, line, 2, 0x00f8);
+    assert(rgb[W+1] == 0x3456 && z[649] == 0x3456);
+    nd2_write(&device, line, 2, 0xe007);
+    assert(rgb[W+1] == 0x07e0 && z[649] == 0x2222);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    p.format = 14; p.layout = 2; p.depth = 0;
+    assert(bind_linear(p) == ND2_OK);
+    nd2_write(&device, line + 4, 4, 0xcdef07fe);
+    assert(rgb[W+1] == 0x07e0 && z[649] == 0x2222);
+    nd2_write(&device, line + 4, 4, 0xcdef07ff);
+    assert(rgb[W+1] == 0x07ff && z[649] == 0xcdef);
+    put(24, 2);
+    assert(!device.lfb.window);
+    puts("RS-GPU LFB: repeated blends, mixed pitches, ordered transfers, depth masks and 24 invalid locks OK");
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -1336,6 +1444,7 @@ int main(void)
     display_ramps();
     scan_timing();
     event_wait();
+    linear_writes();
     puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, 5184 scaled rectangles, fills and invalid spans OK");
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);

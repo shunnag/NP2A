@@ -153,17 +153,19 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     bad = []
     invalid("mix-short", data[:checksum-1])
     invalid("mix-crc", data[:mix+8] + bytes([data[mix+8] ^ 1]) + data[mix+9:])
+    def crc32c(block, crc=0xffffffff):
+        for byte in block:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ ((crc & 1) * 0x82f63b78)
+        return crc
+
     # Recompute CRC-32C to exercise semantic validation in preflight.
     for off, value in ((0, 0), (4, 4), (8, 65537), (16, 4), (20, 0x200001), (24, 65537),
                        (28, 0), (32, 7), (36, 4), (40, 0xffffffff), (44, 0), (48, 65537)):
         b = bytearray(data)
         struct.pack_into("<I", b, mix + off, value)
-        crc = 0xffffffff
-        for byte in b[start:checksum]:
-            crc ^= byte
-            for _ in range(8):
-                crc = (crc >> 1) ^ ((crc & 1) * 0x82f63b78)
-        struct.pack_into("<I", b, checksum, crc ^ 0xffffffff)
+        struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
         invalid(f"mix-{off}", b)
     run("mix-restore", old, *bad)
     print(f"RS-Mix: DMA, mid-sample resume, old states and {len(bad)} invalid images OK", flush=True)
@@ -204,6 +206,34 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             invalid(mode + "-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
         run(f"restore-{mode}-ramp", *bad)
         print(f"NPDISP {mode} display ramp and corrupt channel checks OK", flush=True)
+
+    # Exercise an active lock with and without a gamma ramp. Check
+    # offsets and compare modes even on images with a valid checksum.
+    for suffix, extra in (("", 0), ("-ramp", 768)):
+        mode = "565-lfb" + suffix
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        checksum = start + size - 4
+        lock = checksum - 188
+        if (size != 36 + 0x500004 + 8 + extra + 188 or
+                struct.unpack_from("<I", data, start + 32)[0] != 0x20500004 or
+                struct.unpack_from("<I", data, lock)[0] != 0x4c460001):
+            raise SystemExit(f"Unexpected {mode} layout")
+        bad = []
+        invalid(mode + "-short", data[:lock+187])
+        invalid(mode + "-crc", data[:lock+180] + bytes([data[lock+180] ^ 1]) + data[lock+181:])
+        if not extra:
+            prefix = crc32c(data[start:lock])
+            for field, value in ((0, 0), (1, 0x300000), (2, 256), (3, 8), (6, 1024),
+                                 (10, 0x500000), (11, 4096), (19, 8), (22, 2)):
+                b = bytearray(data)
+                struct.pack_into("<I", b, lock + 4 * field, value)
+                struct.pack_into("<I", b, checksum, crc32c(b[lock:checksum], prefix) ^ 0xffffffff)
+                invalid(f"{mode}-{field}", b)
+        run(f"restore-{mode}", *bad)
+        print(f"NPDISP {mode} mid-blend resume and {len(bad)} invalid images OK", flush=True)
 
     disk = base / "data.hdi"
     with disk.open("xb") as image:

@@ -125,6 +125,7 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 // integrated 3D target adds private planes to the NPDISP record.
 #define GPU_IMAGE 0x80000000u
 #define MIX_IMAGE 0x40000000u
+#define LFB_IMAGE 0x20000000u
 
 bool rs_nd2_save(STFLAGH file)
 {
@@ -142,6 +143,11 @@ bool rs_nd2_save(STFLAGH file)
     if (programmed) {
         if (!rs_mix_valid(&mixer)) return false;
         header.size |= MIX_IMAGE;
+    }
+    if (rs_nd2.lfb.window) {
+        if (!rs_nd2.gpu || rs_nd2.swap.request ||
+            !nd2_lfb_active_valid(&header.state, rs_nd2.scan_base, &rs_nd2.lfb)) return false;
+        header.size |= LFB_IMAGE;
     }
     uint32_t crc = update_crc(UINT32_MAX, &header, sizeof(header));
     crc = update_crc(crc, rs_nd2.pixels, rs_nd2.written);
@@ -171,6 +177,10 @@ bool rs_nd2_save(STFLAGH file)
             if (statflag_write(file, &rs_nd2.swap, sizeof(ND2Swap))) return false;
             crc = update_crc(crc, &rs_nd2.swap, sizeof(ND2Swap));
         }
+        if (rs_nd2.lfb.window) {
+            if (statflag_write(file, &rs_nd2.lfb, sizeof(ND2Lfb))) return false;
+            crc = update_crc(crc, &rs_nd2.lfb, sizeof(ND2Lfb));
+        }
     } else if (rs_nd2.shape) {
         unsigned bytes = nd2_pointer_size(&rs_nd2.cursor);
         if (!bytes || statflag_write(file, &rs_nd2.cursor, sizeof(ND2Pointer)) ||
@@ -190,7 +200,8 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
-    header.size &= ~(GPU_IMAGE | MIX_IMAGE);
+    bool linear = !!(header.size & LFB_IMAGE);
+    header.size &= ~(GPU_IMAGE | MIX_IMAGE | LFB_IMAGE);
     unsigned bytes_gpu = gpu ? ND2_GPU_BYTES : 0;
     unsigned bytes_audio = audio ? sizeof mixer : 0;
     if ((gpu && !rs_nd2.gpu) || header.size > ND2_SIZE ||
@@ -228,6 +239,11 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     uint8_t *shape = NULL;
     uint32_t base = 0;
     ND2Swap swap = {0};
+    ND2Lfb lfb = {0};
+    if (linear) {
+        if (header.state.active != ND2_RGB565 || !rs_nd2.gpu || extra < sizeof lfb) return false;
+        extra -= sizeof lfb;
+    }
     ND2Ramp ramp;
     bool has_ramp = false;
     if (nd2_paged(header.state.active)) {
@@ -246,6 +262,11 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
             if (!rs_nd2.gpu || !rs_nd2.display_clock || statflag_read(file, &swap, sizeof(swap)) ||
                 !nd2_swap_valid(&header.state, base, swap)) return false;
             sum = update_crc(sum, &swap, sizeof(swap));
+        }
+        if (linear) {
+            if (queued || statflag_read(file, &lfb, sizeof lfb) ||
+                !nd2_lfb_active_valid(&header.state, base, &lfb)) return false;
+            sum = update_crc(sum, &lfb, sizeof lfb);
         }
     } else if (extra) {
         if (!rs_nd2.pointer || extra <= sizeof cursor || statflag_read(file, &cursor, sizeof cursor))
@@ -287,6 +308,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         playing = rs_mix_mask(&mixer);
         rs_nd2.scan_base = base;
         rs_nd2.swap = swap;
+        rs_nd2.lfb = lfb;
         free(rs_nd2.shape);
         rs_nd2.cursor = cursor;
         rs_nd2.shape = shape;

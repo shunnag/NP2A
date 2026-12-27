@@ -6,6 +6,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "nd2_lfb.h"
 
 #define ND2_BASE 0xc0000000u
 #define ND2_CONTROL 0xefff0000u
@@ -37,7 +38,7 @@ enum {
 // A different high word also rejects a mirror of the first, now full,
 // capabilities register. Old hosts return zero for unassigned offsets.
 enum { ND2_FEATURE_TAG2 = 0x52320000, ND2_VERTEX_FORMATS = 1,
-       ND2_QUERY_EVENT = 2, ND2_QUERY_OCCLUSION = 4, ND2_MRT = 8 };
+       ND2_QUERY_EVENT = 2, ND2_QUERY_OCCLUSION = 4, ND2_MRT = 8, ND2_PIXEL_PIPE = 16 };
 
 static inline bool nd2_features2(uint32_t value, uint32_t bits)
 {
@@ -126,6 +127,7 @@ typedef struct ND2 {
     unsigned capacity, written;
     uint32_t scan_base;
     ND2Swap swap;
+    ND2Lfb lfb;
     bool dirty, resized, accelerate, movsd, regions, text, effects, scale;
     ND2Pointer cursor;
     uint8_t *shape;
@@ -142,6 +144,7 @@ static inline void nd2_sync(ND2 *d)
 }
 
 bool nd2_swap_valid(const ND2State *, uint32_t visible, ND2Swap);
+bool nd2_lfb_active_valid(const ND2State *, uint32_t visible, const ND2Lfb *);
 void nd2_check_swap(ND2 *);
 
 // Only a busy, polled flip can cross a core boundary. Retire it with

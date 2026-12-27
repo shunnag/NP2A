@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "lfb.h"
+#include "nd2_lfb_math.h"
 
 static void check_channels(void)
 {
@@ -24,6 +25,54 @@ static void check_channels(void)
     assert(lfb_decode16(0x00f8, LFB_BYTES, 0) == 0xf800);
     assert(lfb_pair_swap(LFB_BYTES) && lfb_pair_swap(LFB_WORDS) &&
            !lfb_pair_swap(0) && !lfb_pair_swap(LFB_BYTES | LFB_WORDS));
+}
+
+// Compare the host pixel input with the guest's independent direct
+// conversion. For packed writes, only the low word carries colour.
+static void check_pipeline(void)
+{
+    ND2Lfb p = {.alpha=73, .depth=3210, .src=4, .test=7};
+    for (unsigned order = 0; order < 4; ++order) {
+        p.layout = order;
+        for (unsigned c = 0; c < 65536; ++c) {
+            unsigned a = c & (order < 2 ? 0x8000 : 1) ? 255 : 0;
+            uint32_t word = c | ((65535u - c) << 16);
+            for (unsigned f = 0; f < 3; ++f) {
+                uint16_t rgb = lfb_decode16(c, order, f);
+                p.format = f;
+                ND2LfbSample s = nd2_lfb_decode(&p, c);
+                assert(s.alpha == (f == 2 ? a : 73) && s.z == 3210);
+                assert(nd2_lfb_blended(&p, s, 0x1234, 7, 8) == rgb);
+                p.format = f + 12;
+                ND2LfbSample z = nd2_lfb_decode(&p, word);
+                assert(z.alpha == s.alpha && z.rgb == s.rgb && z.z == 65535u - c);
+            }
+            for (unsigned f = 4; f <= 5; ++f) {
+                p.format = f;
+                ND2LfbSample s = nd2_lfb_decode(&p, word);
+                unsigned alpha = order < 2 ? word >> 24 : word & 255;
+                assert(s.alpha == (f == 5 ? alpha : 73) && s.z == 3210);
+                assert(nd2_lfb_blended(&p, s, 0x1234, 7, 8) == lfb_decode32(word, order));
+            }
+            p.format = 15;
+            assert(nd2_lfb_decode(&p, word).z == c);
+        }
+    }
+    p.fog_color = 0xff0000;
+    p.fog = 3;
+    ND2LfbSample s = {0xff, 127, 0x7fff};
+    assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0x780f);
+    p.fog = 1;
+    assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0x780f);
+    p.fog = 2;
+    p.fog_table[32] = 254;
+    assert(nd2_lfb_fog(&p, s) == 253);
+    s.z = 65535;
+    p.fog_table[63] = 255;
+    assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0xf800);
+    p.src = 0;
+    p.dst = 15;
+    assert(nd2_lfb_blended(&p, s, 65535, 0, 0) == 31);
 }
 
 static void check_rows(void)
@@ -131,6 +180,7 @@ static void check_copy(void)
 int main(void)
 {
     check_channels();
+    check_pipeline();
     check_rows();
     check_aux();
     check_copy();

@@ -14,6 +14,7 @@ extern int nd2_mix_test(int stage);
 extern int nd2_span_test(void);
 extern int nd2_shape_test(int clear);
 extern int nd2_draw_test(int phase);
+extern int nd2_lfb_test(int resume);
 extern int storage_test(int phase);
 extern int joy_status(void);
 extern int nt_active(void);
@@ -196,10 +197,12 @@ int main(int argc, char **argv)
         REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !fb.dirty && !fb.size_changed);
         int paged = strstr(argv[2], "-565") || strstr(argv[2], "-xrgb");
         int ramp = strstr(argv[2], "-ramp") != NULL;
+        int linear = strstr(argv[2], "-lfb") != NULL;
         const char *color = ramp ? "\x33\x55\x42" : "\x00\xff\x00";
         if (paged && !strncmp(argv[2], "save-", 5)) {
             REQUIRE(nd2_draw_test(strstr(argv[2], "-565") ? 3 : 4));
             if (ramp) REQUIRE(nd2_draw_test(5));
+            if (linear) REQUIRE(nd2_lfb_test(0));
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
             REQUIRE(!memcmp(fb.pixels, color, 3));
             REQUIRE(api->state_save(argv[3]) == NP2A_OK);
@@ -223,6 +226,7 @@ int main(int argc, char **argv)
             if (paged) {
                 REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
                 REQUIRE(fb.dirty && fb.size_changed && !memcmp(fb.pixels, color, 3));
+                if (linear) REQUIRE(nd2_lfb_test(1));
             } else {
                 REQUIRE(nd2_draw_test(2));
                 REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 1024 && fb.dirty && fb.size_changed);

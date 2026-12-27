@@ -90,6 +90,12 @@ bool nd2_swap_valid(const ND2State *s, uint32_t visible, ND2Swap swap)
            (swap.request & ND2_LINE) < modes[s->mode].height;
 }
 
+bool nd2_lfb_active_valid(const ND2State *s, uint32_t visible, const ND2Lfb *p)
+{
+    return s->active == ND2_RGB565 && nd2_scan_valid(s, visible) &&
+           nd2_lfb_valid(p, modes[s->mode].width, modes[s->mode].height, visible);
+}
+
 bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
 {
     if (!d->pixels || !d->state.active || !nd2_valid(&d->state)) return false;
@@ -106,6 +112,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
     d->state.mode = i;
     d->state.active = kind;
+    d->lfb = (ND2Lfb){0};
     d->scan_base = 0;
     d->swap = (ND2Swap){0};
     free(d->ramp);
@@ -226,6 +233,8 @@ static void touched(ND2 *d, unsigned start, unsigned end)
     d->dirty = true;
 }
 
+#include "nd2_lfb_store.h"
+
 bool nd2_copy_forward(ND2 *d, uint32_t addr, const uint8_t *source, unsigned bytes)
 {
     uint32_t off = addr - ND2_BASE;
@@ -235,9 +244,14 @@ bool nd2_copy_forward(ND2 *d, uint32_t addr, const uint8_t *source, unsigned byt
     // Forward MOVS into its own source repeats the preceding pattern.
     // Never turn that case into a memmove.
     if ((uintptr_t)out > (uintptr_t)source && (uintptr_t)out - (uintptr_t)source < bytes) return false;
+    // A fragment can affect a subsequent source read on the same bus.
+    // Preserve that ordering for VRAM-to-window copies via scalar MMIO.
+    if (d->lfb.window && (uintptr_t)source - (uintptr_t)d->pixels < ND2_SIZE &&
+        nd2_lfb_overlap(&d->lfb, off, off + bytes)) return false;
     nd2_sync(d); // either end can alias a pending copy
     memmove(out, source, bytes);
     touched(d, off, off + bytes);
+    if (d->lfb.window) nd2_lfb_store(d, off, off + bytes);
     return true;
 }
 
@@ -726,6 +740,7 @@ static unsigned command(ND2 *d, unsigned op)
         if (d->swap.request && (op == ND2_RECT || op == BLIT || op == GDI)) return INVALID;
     }
     if (op == ND2_SET_RAMP) return set_ramp(d);
+    if (op == ND2_LFB_BEGIN || op == ND2_LFB_END) return nd2_lfb_command(d, op);
     if (op == ND2_RECT || op == SELECT || op == POINTER || op == BLIT || op == GDI) nd2_sync(d);
     if (op == ND2_RECT) return dd_rectangle(d);
     if (nd2_paged(d->state.active) && (op == POINTER ||
@@ -836,7 +851,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_SCAN: return d->swap.request ? d->swap.target : d->scan_base;
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_GPU_FEATURES2:
-        return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | ND2_MRT |
+        return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | ND2_MRT | ND2_PIXEL_PIPE |
                         (d->gpu_finish ? ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION : 0) : 0;
     case ND2_GPU_FEATURES:
         return d->gpu ? ND2_FEATURE_TAG | ND2_D24S8 | ND2_ARGB_TARGET |
@@ -875,6 +890,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
         if (value == 2) {
             if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
             s->active = 0;
+            d->lfb = (ND2Lfb){0};
             d->scan_base = 0;
             d->swap = (ND2Swap){0};
             free(d->ramp);
@@ -895,7 +911,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
         }
         break;
     case ND2_QUEUE_FLIP: {
-        if (!d->gpu || !d->display_clock || !d->output || d->swap.request ||
+        if (!d->gpu || !d->display_clock || !d->output || d->swap.request || d->lfb.window ||
             (d->fence && d->fence->flipped) || !distinct_pages(s, d->scan_base, value)) break;
         uint32_t sample = raster(d, false, NULL);
         if (!(sample & ND2_RASTER_VALID)) break;
@@ -907,7 +923,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
         break;
     }
     case ND2_SCAN:
-        if (nd2_scan_valid(s, value)) {
+        if (!d->lfb.window && nd2_scan_valid(s, value)) {
             // Explicit immediate switches (including return to GDI)
             // supersede a queued request, even to the old front.
             d->swap = (ND2Swap){0};
@@ -1005,6 +1021,7 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         nd2_sync(d);
         memcpy((uint8_t *)d->pixels + off, &value, n);
         touched(d, off, off + n);
+        if (d->lfb.window) nd2_lfb_store(d, off, off + n);
         return;
     }
     off = addr - ND2_CONTROL;
