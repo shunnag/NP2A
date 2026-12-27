@@ -1198,6 +1198,8 @@ int main(void)
     puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");
     metal_eye_depth(false);
     metal_eye_depth(true);
+    mesh_coverage_grid(false);
+    mesh_coverage_grid(true);
     metal_constant_w(false);
     metal_constant_w(true);
     puts("RS-GPU 19152 eye-plane depth samples within four steps and 125440 flat depths exact");

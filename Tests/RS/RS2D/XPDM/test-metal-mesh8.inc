@@ -618,6 +618,85 @@ static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool 
     return target.view[0];
 }
 
+// The long edge crosses the sample at the midpoint of AB. B is on
+// the subpixel grid and A is close to a rounding boundary. A single
+// 1/256 px step can change coverage despite identical clip coordinates.
+static void mesh_coverage_grid(bool replay)
+{
+#pragma clang fp contract(off)
+    enum { N = 192, SPAN = 4*N };
+    typedef struct { float x, y, w; uint32_t diffuse; } Vertex;
+    static const int sizes[][3] = {
+        {1024,0,0}, {800,0,0}, {640,0,0}, {639,47,0},
+        {768,0,1}, {600,0,1}, {480,0,1}, {479,33,1}
+    };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = 1024, .height = 768, .vertices = 0x100000, .bytes = 3*N*sizeof(Vertex),
+        .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = N,
+        .stride = sizeof(Vertex), .fvf = 0x42, .style = {.cull = 1, .shade = 2,
+            .stage = {.color = 1, .alpha = 1}, .z = 1, .write_z = 1, .compare_z = 8}};
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    RS8Transform t = {0};
+    for (unsigned j = 0; j < 4; ++j) t.world[5*j] = t.view[5*j] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = t.far_z = 0x3f800000;
+    t.projection[10] = 0x3f000000;
+    unsigned seed = 711, hits = 0;
+    for (unsigned k = 0; k < sizeof sizes / sizeof *sizes; ++k) {
+        int size = sizes[k][0], origin = sizes[k][1];
+        bool y = sizes[k][2];
+        float scale = size * .5f;
+        t.width = y ? SPAN : size;
+        t.height = y ? size : SPAN;
+        t.x = y ? 0 : origin;
+        t.y = y ? origin : 0;
+        Vertex *v = (Vertex *)input;
+        uint16_t *ix = (uint16_t *)(input + 0x10000);
+        unsigned probe[N];
+        bool expected[N];
+        for (unsigned i = 0; i < N; ++i) {
+            seed = seed*1664525u + 1013904223u;
+            // Include the guard band. Reflect A around a visible integer
+            // sample to place B. The third vertex is right of/below AB.
+            int lo = (int)(seed % (size * 356)) - size * 50;
+            int at = lo < 0 ? 0 : lo/256 >= size ? size-1 : lo/256;
+            seed = seed*1664525u + 1013904223u;
+            float w = i & 3 ? 1.f + (seed & 0x7fffff) * 0x1p-23f : 1.f;
+            float a = ((lo + .5f) / (scale*256) - 1.f) * w;
+            float b = (2*at - lo/256.f) / scale - 1.f;
+            float c = (at + 8.f) / scale - 1.f;
+            float p = (4*i + 1) / (SPAN*.5f) - 1.f, h = 2.f / SPAN;
+            float along[] = {a, b, c}, across[] = {(p-h)*w, p+h, p};
+            for (unsigned j = 0; j < 3; ++j) {
+                v[3*i+j] = (Vertex){y ? across[j] : along[j], y ? -along[j] : -across[j],
+                                    j ? 1.f : w, ~0u};
+                ix[3*i+j] = 3*i + j;
+            }
+            float projected = fmaf(a * (1.f/w), scale, origin + scale);
+            // A descending edge with the interior below it is a right
+            // edge. Only left and horizontal top edges include equality.
+            bool right = y && lo < at * 256;
+            expected[i] = (int)roundf(projected * 256.f) <= lo + origin*256 - right;
+            hits += expected[i];
+            unsigned stride = target.view[0].stride;
+            probe[i] = y ? (origin + at)*stride + 4*i+1 : (4*i+1)*stride + origin + at;
+        }
+        memset(target.view[0].xrgb, 0, q.height*target.view[0].stride*4);
+        RS8View z = mesh_ramp_draw(&d, &q, &t, replay);
+        for (unsigned i = 0; i < N; ++i)
+            assert((z.xrgb[probe[i]] != 0) == expected[i]);
+    }
+    assert(hits && hits < N * (sizeof sizes / sizeof *sizes));
+    printf("RS-GPU subpixel edges: %s, %u hits, both axes OK\n", replay ? "recovery" : "Metal", hits);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // Each strip is twice as wide as the viewport. Its endpoints have
 // different W, so clipping in homogeneous coordinates divides the
 // edge at t=1/4, but the framebuffer boundary is at the midpoint.

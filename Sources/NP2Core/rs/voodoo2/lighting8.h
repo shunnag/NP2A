@@ -477,13 +477,34 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
 // side, including off-centre viewports. Z and the eye plane never expand.
 static const float rs8_guard = 1.5f;
 
-static unsigned rs8_guard_mask(const RS8Clip *v, unsigned mask)
+// Match meshCoverage before generating intersections. Uncut triangles
+// already round to this 1/256 grid in the CPU rasterizer. User planes
+// have no indexed Metal path and must see the original clip position.
+static void rs8_coverage_vertex(RS8Clip *v, const RS8Transform *t)
+{
+    RS8Vec p = v->p;
+    if (!(p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0 && p.z <= p.w) ||
+        rs8_outside_xy(p, rs8_guard * p.w)) return;
+    float rw = 1.f / p.w;
+    for (unsigned i = 0; i < 2; ++i) {
+        float scale = i ? -.5f * t->height : .5f * t->width;
+        float center = i ? t->y - scale : t->x + scale;
+        float xy = fmaf(p[i] * rw, scale, center);
+        float d = roundf(xy * 256.f) * (1.f / 256.f) - xy;
+        float shift = d - fminf(7.f / 4096.f, fmaxf(-7.f / 4096.f, d));
+        v->p[i] = fmaf(shift * (1.f / scale), p.w, p[i]);
+    }
+}
+
+static unsigned rs8_prepare_clip(const RS8Context *c, RS8Clip *v, unsigned mask)
 {
     if (mask & 15u) {
         mask &= ~15u;
         for (unsigned i = 0; i < 3; ++i)
             mask |= rs8_outside_xy(v[i].p, rs8_guard * v[i].p.w);
     }
+    if (mask && !c->planes)
+        for (unsigned i = 0; i < 3; ++i) rs8_coverage_vertex(v + i, c->t);
     return mask;
 }
 
@@ -722,7 +743,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             temp[0][i] = *v;
         }
         if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
-        mask = rs8_guard_mask(temp[0], mask);
+        mask = rs8_prepare_clip(ctx, temp[0], mask);
         if (reuse && !mask && visible < capacity) {
             RS8Vertex *v = vertices + 3 * visible;
             for (unsigned i = 0; i < 3; ++i) {

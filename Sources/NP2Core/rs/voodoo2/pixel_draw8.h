@@ -296,7 +296,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         if (!screen) {
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
             RS8Clip first = clip[0][0];
-            mask = rs8_guard_mask(clip[0], mask);
+            mask = rs8_prepare_clip(&ctx, clip[0], mask);
             if (mask) count = rs8_clip_polygon(clip, uv, mask, &side, ctx.planes);
             if (count > RS8_CLIP_MAX) goto fail;
             for (unsigned k = 0; k < count; ++k)

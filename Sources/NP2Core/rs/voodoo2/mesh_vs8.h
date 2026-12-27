@@ -105,7 +105,7 @@
         if (c.fog_mode) secondary.a = saturate(r[29].x);
         // A NaN position discards its whole primitive in the rasterizer.
         float4 p = all(isfinite(r[28])) ? r[28] : float4(as_type<float>(0x7fc00000u));
-        return {p, floor(saturate(r[31])*255.f + .5f)*(1.f/255.f),
+        return {meshCoverage(p, c), floor(saturate(r[31])*255.f + .5f)*(1.f/255.f),
                 floor(secondary*255.f + .5f)*(1.f/255.f),
                 r[33], r[34], r[35], r[36], r[37], r[38], r[39], r[40], c.material, c.wide,
                 float2(p.z, p.w - p.z), c.guard.zw};

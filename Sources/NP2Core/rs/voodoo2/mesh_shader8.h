@@ -132,10 +132,28 @@
         return out;
     }
 
+    // The hardware perspective divide can land on the other side of a
+    // 1/256 px rounding boundary from rs8_project. Only move coordinates
+    // within 1/16 subpixel of a midpoint, by at most 1/4096 px. Snapping
+    // all the way to the grid would move intersections during clipping.
+    // Keep in sync with rs8_coverage_vertex. Point centres are separate.
+    inline float4 meshCoverage(float4 p, constant RS8MeshState &c) {
+        if (p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0.f && p.z <= p.w &&
+            all(abs(p.xy) <= 1.5f * p.w)) {
+            float2 xy = fma(p.xy * (1.f / p.w), c.viewport.zw, c.viewport.xy);
+            float2 d = round(xy * 256.f) * (1.f / 256.f) - xy;
+            float2 shift = d - clamp(d, -7.f / 4096.f, 7.f / 4096.f);
+            p.xy = fma(shift * c.guard.xy, float2(p.w), p.xy);
+        }
+        return p;
+    }
+
     vertex MeshOutput rs8MeshVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
                                     constant RS8MeshState &c [[buffer(1)]]) {
         float4 eye;
-        return meshAttributes(id, raw, c, eye);
+        MeshOutput v = meshAttributes(id, raw, c, eye);
+        v.position = meshCoverage(v.position, c);
+        return v;
     }
     struct PointOutput {
         float4 position [[position]];
