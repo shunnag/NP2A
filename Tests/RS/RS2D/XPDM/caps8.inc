@@ -128,6 +128,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         // NT5 stops sending texture bindings at the fixed-function
         // limit even for ps_1_4. Offer six stages on both paths.
         if (primary && primary->ps13) c.PixelShaderVersion = RS8_PS13;
+        if (primary && primary->user_clip) c.MaxUserClipPlanes = RS8_USER_PLANES;
         if (primary && primary->d24s8)
             c.StencilCaps = D3DSTENCILCAPS_KEEP | D3DSTENCILCAPS_ZERO | D3DSTENCILCAPS_REPLACE |
                             D3DSTENCILCAPS_INCRSAT | D3DSTENCILCAPS_DECRSAT | D3DSTENCILCAPS_INVERT |

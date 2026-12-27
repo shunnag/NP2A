@@ -38,7 +38,7 @@ static void model_clip_attributes(void)
             for (unsigned k = 0; k < RS8_PS20_COORDS; ++k) uv[0][i].t[k] = p*(float)(k+1);
             mask |= rs8_outside(p);
         }
-        unsigned count = rs8_clip_polygon(v, uv, mask, &side);
+        unsigned count = rs8_clip_polygon(v, uv, mask, &side, NULL);
         assert(count >= 3 && count <= RS8_CLIP_MAX);
         for (unsigned i = 0; i < count; ++i) {
             const RS8Clip *o = &v[side][i];
@@ -79,10 +79,10 @@ static void model_shared_edge(void)
         v[i].fog = v[i].p.z;
         for (unsigned k = 0; k < RS8_PS20_COORDS; ++k) uv[i].t[k] = v[i].p * (float)(k+1);
     }
-    assert(rs8_clip_attributes(v, 3, out[0], 0, uv, after[0]) == 4);
+    assert(rs8_clip_attributes(v, 3, out[0], 0, uv, after[0], NULL) == 4);
     RS8Clip other[] = {v[1], v[0], v[2]};
     RS8PSUV reversed[] = {uv[1], uv[0], uv[2]};
-    assert(rs8_clip_attributes(other, 3, out[1], 0, reversed, after[1]) == 4);
+    assert(rs8_clip_attributes(other, 3, out[1], 0, reversed, after[1], NULL) == 4);
     const RS8Clip *a = &out[0][1], *b = &out[1][1];
     assert(!memcmp(&a->p, &b->p, sizeof a->p) && !memcmp(&a->diffuse, &b->diffuse, sizeof a->diffuse));
     assert(!memcmp(&a->secondary, &b->secondary, sizeof a->secondary) && a->fog == b->fog);
@@ -224,8 +224,8 @@ static void model_reuse(RS8Model model)
             b.vertices = 0x4000 + 301;
             b.bytes = 12 * 24;
             b.indices = b.index_stride = 0;
-            RS8Vertex *va = rs8_model_vertices(&d, &a, &model.tl, NULL, NULL);
-            RS8Vertex *vb = rs8_model_vertices(&d, &b, &model.tl, NULL, NULL);
+            RS8Vertex *va = rs8_model_vertices(&d, &a, &model.tl, NULL, NULL, NULL);
+            RS8Vertex *vb = rs8_model_vertices(&d, &b, &model.tl, NULL, NULL, NULL);
             assert(va && vb && a.count == b.count && a.count >= 4);
             assert(!memcmp(va, vb, a.count * 3 * sizeof(*va)));
             // Restrict the input span to the records after a positive
@@ -243,14 +243,14 @@ static void model_reuse(RS8Model model)
             for (unsigned i = 0; i < 12; ++i) shifted[i] = ix[i] + 3;
             memcpy(ram + 0x1fe1, shifted, sizeof shifted);
             RS8Packet saved = biased;
-            RS8Vertex *vc = rs8_model_vertices(&d, &biased, &model.tl, NULL, NULL);
+            RS8Vertex *vc = rs8_model_vertices(&d, &biased, &model.tl, NULL, NULL, NULL);
             assert(vc && biased.count == a.count && !memcmp(va, vc, a.count * 3 * sizeof(*va)));
             free(vc);
             for (unsigned i = 0; i < 2; ++i) {
                 shifted[0] = i ? 260 : 2;
                 memcpy(ram + 0x1fe1, shifted, sizeof shifted);
                 biased = saved;
-                assert(!rs8_model_vertices(&d, &biased, &model.tl, NULL, NULL));
+                assert(!rs8_model_vertices(&d, &biased, &model.tl, NULL, NULL, NULL));
             }
             memcpy(ram + 0x1fe1, ix, sizeof ix);
             free(va);

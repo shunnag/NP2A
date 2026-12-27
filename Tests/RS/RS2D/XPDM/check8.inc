@@ -624,6 +624,7 @@ static void check_clear_planes(ND2 *d, RS8Packet q)
 #include "test-aniso8.inc"
 #include "test-points8.inc"
 #include "test-skin8.inc"
+#include "test-planes9.inc"
 
 #include "flip8.h"
 
@@ -695,6 +696,8 @@ static void integrated_gpu(void)
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_SAMPLER_LOD));
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_GLIDE_MIPS));
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_ANISOTROPY));
+    assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_USER_CLIP));
+    assert(!nd2_features(ND2_FEATURE_TAG | ND2_ANISOTROPY, ND2_USER_CLIP));
     check_channel_textures();
     CopyRequest r = {XPDM_VERSION, sizeof r, XPDM_COPY, 1, XPDM_HEAP, 4096, 1024, 768};
     assert(issue(&d, XPDM_COPY, &r) == ND2_UNSUPPORTED);
@@ -753,6 +756,7 @@ static void integrated_gpu(void)
     point_draw(&d);
     assert(issue8(&d, &q, RS8_SKIN_PROBE) == ND2_OK);
     skin_draw(&d);
+    check_planes9(&d);
     check_glide_depth(&d);
     check_d24s8(&d);
     q.cards = m.cards = 2;

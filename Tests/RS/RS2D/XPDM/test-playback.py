@@ -355,13 +355,15 @@ with TemporaryDirectory() as folder:
     assert aniso.rsdx9_mode == "aniso" and aniso.rsdx9_lod
     assert not aniso.rsdx9_scanout
     scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-scanout"])
-    assert scan.rsdx9_mode == "scanout"
-    assert all(getattr(scan, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert scan.rsdx9_mode == "scanout" and scan.rsdx9_aniso and not scan.rsdx9_clip
+    clip9 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-clip"])
+    assert clip9.rsdx9_mode == "clip"
+    assert all(getattr(clip9, "rsdx9_" + name) for name in app["DX9_PROBES"])
     base_scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                  "--rsdx9-raster", "--rsdx9-sw"])
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
     assert not any(getattr(base_scan, "rsdx9_" + name) for name in app["DX9_PROBES"])
-    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 207-24
+    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 225-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -431,6 +433,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lod"], b"--rsdx9-lod requires"),
         (["--rsdx9-aniso"], b"--rsdx9-aniso requires"),
         (["--rsdx9-scanout"], b"--rsdx9-scanout requires"),
+        (["--rsdx9-clip"], b"--rsdx9-clip requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),

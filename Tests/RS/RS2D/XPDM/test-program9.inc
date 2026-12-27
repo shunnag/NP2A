@@ -470,6 +470,12 @@ static void test_layout9(void)
     assert(f.decl_count == 1 && TOKEN9(0x10049, 3) && f.stream.fvf == 0xc4);
     assert(TOKEN9(0x10050, 0, 7, 12, 24) && TOKEN9(0x10034, 4, 1, 1));
     assert(f.packet.op == RS8_DRAW && f.packet.fvf == 0xc4 && f.packet.vertices == 0x70024);
+    // Software VP has already clipped this XYZRHW stream.
+    f.clipping = TRUE;
+    f.clip_mask = 32;
+    assert(TOKEN9(0x10034, 4, 1, 1) && f.packet.op == RS8_DRAW);
+    f.user_clip = f.output9 = TRUE;
+    assert(TOKEN9(0x10034, 4, 1, 1) && f.packet.op == RS8_DRAW);
     assert(!TOKEN9(0x10047, 2, 1, 0, 2) && !TOKEN9(0x10049, 5));
     assert(!TOKEN9(0x10047, 3, 1, 0, 17)); // no END element
     assert(!TOKEN9(0x10047, 3, 1, 1, 2)); // second stream
@@ -483,6 +489,16 @@ static void test_layout9(void)
     assert(TOKEN9(0x10047, 5, 4, 0, 2, 12<<16, 0x30002, 24<<16, 0xa0004, 28<<16, 0x50001));
     assert(TOKEN9(0x10049, 5) && f.stream.fvf == 0x152);
     assert(TOKEN9(0x10049, 0x102) && f.stream.fvf == 0x102);
+    assert(TOKEN9(0x1002c,5,0x3f800000,0,0,0) && TOKEN9(0x10034,4,1,1));
+    assert(f.packet.op == (RS8_MODEL | RS8_USER_CLIP | RS8_OUTPUT9));
+    assert(f.packet.output == address8(&f.packed_output) && f.planes.mask == 32 &&
+           f.planes.equation[5][0] == 0x3f800000 && !f.packed_output.depth.d24s8);
+    assert(TOKEN9(0x10008,152,64) && !TOKEN9(0x10034,4,1,1));
+    assert(TOKEN9(0x20008,152,32,136,0) && TOKEN9(0x10034,4,1,1));
+    assert(f.packet.op == RS8_MODEL && f.clip_mask == 32);
+    f.user_clip = FALSE;
+    assert(TOKEN9(0x10008,136,1) && !TOKEN9(0x10034,4,1,1));
+    f.clip_mask = 0;
     assert(TOKEN9(0x10049, 0) && !f.stream.fvf && !TOKEN9(0x10034, 4, 1, 1));
     assert(TOKEN9(0x10049, 3) && f.stream.fvf == 0xc4);
     assert(block_send8(&f, (DWORD[]){0x10048, 3}, 8, 1));

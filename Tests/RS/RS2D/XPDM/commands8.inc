@@ -489,9 +489,6 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #ifdef RS_XPDM_TL
 #ifdef RS_XPDM_VS
     if (f->active_vs && !f->active_vs->fvf && q->fvf == f->active_vs->handle) {
-#ifdef RS_XPDM_GPU
-        if (f->clip_mask) return FALSE;
-#endif
         const void *constants = &f->constants;
 #ifdef RS_XPDM_GPU
         if (f->function) constants = constants9(f);
@@ -504,7 +501,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     if ((q->fvf & 14) == 2 || rs8_weight_fields(q->fvf)) {
 #ifdef RS_XPDM_GPU
         unsigned fields = rs8_weight_fields(q->fvf);
-        if (f->vertex_blend > fields || (f->indexed_blend && f->vertex_blend) || f->clip_mask)
+        if (f->vertex_blend > fields || (f->indexed_blend && f->vertex_blend))
             return FALSE;
         if (fields) {
             q->weights = f->vertex_blend;
@@ -516,6 +513,12 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         op = RS8_MODEL;
         f->tl.transform = f->transform;
     }
+#ifdef RS_XPDM_GPU
+    // Software VP has already clipped XYZRHW vertices. Record the
+    // actual vertex path before a pixel shader replaces the opcode.
+    BOOL user = f->clipping && f->clip_mask && op != RS8_DRAW;
+    if (user && (!f->user_clip || !f->output9 || (f->clip_mask >> RS8_USER_PLANES))) return FALSE;
+#endif
 #ifdef RS_XPDM_PS
     if (f->extended) {
         if (op != RS8_VS_DRAW) f->binding = (RS8VSBinding){f->layers, 0, 0};
@@ -550,14 +553,20 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     DWORD channels = f->color_write | (f->blend_op << 4);
     if (f->alpha_target && f->separate_alpha && q->style.blend && (f->color_write & 8))
         channels |= rs8_alpha_channels(f->alpha_op, f->alpha_source, f->alpha_dest);
-    if (f->packed_depth) {
+    if (f->packed_depth || user) {
         f->packed_output.output = f->output_state;
         f->packed_output.output.channels = channels;
-        f->packed_output.depth = f->stencil ? f->stencil_state : (RS8Depth9){.d24s8 = 1};
-        if (f->stencil && f->two_sided_enabled && q->primitive != RS8_POINTS)
+        f->packed_output.depth = f->packed_depth && f->stencil ? f->stencil_state :
+                                 (RS8Depth9){.d24s8 = !!f->packed_depth};
+        if (f->packed_depth && f->stencil && f->two_sided_enabled && q->primitive != RS8_POINTS)
             f->packed_output.depth.d24s8 = rs8_two_sided(f->ccw_func, f->ccw_fail, f->ccw_zfail, f->ccw_pass);
         q->output = address8(&f->packed_output);
-        op |= RS8_D24S8 | RS8_OUTPUT9;
+        op |= RS8_OUTPUT9;
+        if (f->packed_depth) op |= RS8_D24S8;
+        if (user) {
+            f->planes.mask = f->clip_mask;
+            op |= RS8_USER_CLIP;
+        }
     } else if (f->output9 && ((channels >> 8) || ((f->output_state.bias | f->output_state.slope) & 0x7fffffffu) ||
                        (q->style.blend && (q->style.source >= 14 || q->style.destination >= 14)))) {
         f->output_state.channels = channels;
@@ -660,7 +669,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             }
             case CONSTANTS_VS: case CONSTANTS_VSI: case CONSTANTS_VSB:
             case CONSTANTS_PS:
-            case 8: case 25: case 28: case 32: case 33: case 34: case 35: case 36:
+            case 8: case 25: case 28: case 32: case 33: case 34: case 35: case 36: case 44:
                 break; // The ordinary parsers below also validate recorded state.
             default: return FALSE; // Never draw, change targets or own resources here.
             }
@@ -760,13 +769,18 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             break;
 #ifdef RS_XPDM_GPU
         case 44: // D3DNTHAL_DP2SETCLIPPLANE: index followed by four floats
-            // D3D9 software VP initializes planes 0..5 even with a zero
-            // enable mask. No user clip planes are advertised. Consume
-            // only inactive definitions and keep rejecting active model
-            // and programmable clipping even if enabled after this call.
-            if (f->clip_mask || !n || !allow(off, n * 20, length)) return FALSE;
-            for (unsigned i = 0; i < n; ++i)
-                if (wide(p + 20 * i) >= 32) return FALSE; // D3DMAXUSERCLIPPLANES
+            // Older hosts can still receive software VP initialization
+            // with no clip planes enabled. Keep the kernel FPU-free.
+            if ((!f->user_clip && f->clip_mask) || !n || !allow(off, n * 20, length)) return FALSE;
+            for (unsigned i = 0; i < n; ++i) {
+                DWORD j = wide(p + 20 * i);
+                if (j >= (f->user_clip ? RS8_USER_PLANES : 32)) return FALSE;
+                if (!f->user_clip) continue;
+                const BYTE *eq = p + 20 * i + 4;
+                if (f->recording) {
+                    if (!block_field8(f, f->planes.equation[j], eq, 16)) return FALSE;
+                } else vertex_copy8(f->planes.equation[j], eq, 16);
+            }
             off += n * 20;
             break;
 #endif

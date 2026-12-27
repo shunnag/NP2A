@@ -8,7 +8,7 @@ typedef struct RS8VS RS8VS;
 typedef struct { RS8Vec row[4]; } RS8Matrix;
 typedef struct {
     unsigned fields, count;
-    RS8Matrix camera[3], normal[3];
+    RS8Matrix camera[3], normal[3], world[3];
 } RS8Skin;
 typedef struct {
     unsigned kind;
@@ -27,6 +27,7 @@ typedef struct {
     bool lit, normal_needed;
     const RS8VS *program;
     RS8Skin *skin;
+    const RS8Planes9 *planes;
 } RS8Context;
 typedef struct {
     RS8Vec p, diffuse, secondary;
@@ -34,6 +35,7 @@ typedef struct {
     RS8UV uv2;
     unsigned outside;
     float fog;
+    RS8Vec against;
 } RS8Clip;
 
 static RS8Vec rs8_vector(const void *p, unsigned bytes, float w)
@@ -120,6 +122,7 @@ static bool rs8_skin_open(ND2 *d, RS8Context *c, RS8Skin *skin, const RS8Packet 
         ND2 cmd = *d;
         cmd.state.address = q->extra_world;
         if (!nd2_request(&cmd, skin->camera, sizeof(RS8Matrix) * skin->count)) return false;
+        if (c->planes) memcpy(skin->world, skin->camera, sizeof(RS8Matrix) * skin->count);
     }
     c->skin = skin;
     return true;
@@ -335,22 +338,59 @@ static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
 // A vertex provides n explicit weights for n+1 world matrices.
 // Only the last coefficient is implicit. Normals are blended with
 // their respective inverse transposes, then optionally normalized.
-static inline RS8Vec rs8_weighted(const RS8Context *c, const uint8_t *src, RS8Vec v, bool normal)
+static inline RS8Vec rs8_weighted_matrices(const RS8Skin *skin, const uint8_t *src, RS8Vec v,
+                                          const RS8Matrix *base, const RS8Matrix *more)
 {
-    const RS8Matrix *base = normal ? &c->normal : &c->camera;
     RS8Vec out = rs8_mul(v, base);
-    const RS8Skin *skin = c->skin;
     if (!skin || !skin->count) return out;
     float weights[3];
     memcpy(weights, src + 12, sizeof(float) * skin->count);
     out *= weights[0];
     float remaining = 1.f - weights[0];
-    const RS8Matrix *more = normal ? skin->normal : skin->camera;
     for (unsigned i = 1; i < skin->count; ++i) {
         out += rs8_mul(v, &more[i-1]) * weights[i];
         remaining -= weights[i];
     }
     return out + rs8_mul(v, &more[skin->count-1]) * remaining;
+}
+
+static inline RS8Vec rs8_weighted(const RS8Context *c, const uint8_t *src, RS8Vec v, bool normal)
+{
+    const RS8Skin *s = c->skin;
+    return rs8_weighted_matrices(s, src, v, normal ? &c->normal : &c->camera,
+                                 s ? (normal ? s->normal : s->camera) : NULL);
+}
+
+enum { RS8_USER_BIT = 8, RS8_USER_BITS = ((1u << RS8_USER_PLANES) - 1) << RS8_USER_BIT };
+
+// Use double for signed distances: finite float coefficients and
+// positions can still overflow a float product or a cross-edge span.
+static double rs8_user_distance(RS8Vec v, RS8Vec equation)
+{
+    return (double)v.x * equation.x + (double)v.y * equation.y +
+           (double)v.z * equation.z + (double)v.w * equation.w;
+}
+
+static bool rs8_user_vertex(const RS8Context *c, const uint8_t *src, RS8Clip *v, bool program)
+{
+    if (v->outside & RS8_CLIP_NONFINITE) return true;
+    // A vertex program supplies clip coordinates directly. The fixed
+    // pipeline uses world coordinates, including the implicit last
+    // skin weight. No inverse view or projection matrix is required.
+    if (program) v->against = v->p;
+    else {
+        RS8Matrix world;
+        memcpy(&world, c->t->world, sizeof world);
+        v->against = rs8_weighted_matrices(c->skin, src, rs8_vector(src, 12, 1),
+                                           &world, c->skin ? c->skin->world : NULL);
+        if (!rs8_finite(v->against)) return false;
+    }
+    for (unsigned active = c->planes->mask; active; active &= active - 1) {
+        unsigned j = __builtin_ctz(active);
+        if (rs8_user_distance(v->against, rs8_vector(c->planes->equation[j], 16, 0)) < 0)
+            v->outside |= 1u << (RS8_USER_BIT + j);
+    }
+    return true;
 }
 
 static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, RS8PSUV *tex)
@@ -460,24 +500,37 @@ static inline float rs8_clip_distance(RS8Vec v, unsigned plane)
     }
 }
 
-enum { RS8_CLIP_MAX = 12 };
+// A convex clipped polygon gains at most one corner per plane.
+enum { RS8_CLIP_MAX = 3 + 7 + RS8_USER_PLANES };
 static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *out, unsigned plane,
-                                     const RS8PSUV *before, RS8PSUV *after)
+                                     const RS8PSUV *before, RS8PSUV *after, const RS8Planes9 *planes)
 {
     const RS8Clip *a = v + count - 1;
-    float da = rs8_clip_distance(a->p, plane);
+    bool user = plane >= RS8_USER_BIT;
+    RS8Vec eq = user ? rs8_vector(planes->equation[plane - RS8_USER_BIT], 16, 0) : (RS8Vec)0.f;
+    double da = user ? rs8_user_distance(a->against, eq) : rs8_clip_distance(a->p, plane);
     unsigned n = 0;
     for (unsigned i = 0; i < count; ++i) {
         const RS8Clip *b = v + i;
-        float db = rs8_clip_distance(b->p, plane);
+        double db = user ? rs8_user_distance(b->against, eq) : rs8_clip_distance(b->p, plane);
         if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
             if (n == RS8_CLIP_MAX) return RS8_CLIP_MAX + 1;
             // Shared edges must generate bit-identical corners even
             // when adjacent faces traverse the edge in opposite orders.
             const RS8Clip *in = da > 0 ? a : b, *ex = da > 0 ? b : a;
-            float k = da > 0 ? da / (da - db) : db / (db - da);
+            double from = da > 0 ? da : db, to = da > 0 ? db : da;
+            float k = user ? (float)(from / (from - to)) : (float)from / ((float)from - (float)to);
             RS8Clip *p = out + n++;
             p->p = in->p + (ex->p - in->p) * k;
+            // World positions may be large even inside the viewport.
+            // Interpolate before narrowing so opposite signs cannot
+            // overflow the edge used for a subsequent plane.
+            if (planes) {
+                for (unsigned j = 0; j < 4; ++j) {
+                    double start = in->against[j];
+                    p->against[j] = (float)(start + ((double)ex->against[j] - start) * k);
+                }
+            }
             p->diffuse = in->diffuse + (ex->diffuse - in->diffuse) * k;
             p->secondary = in->secondary + (ex->secondary - in->secondary) * k;
             p->fog = in->fog + (ex->fog - in->fog) * k;
@@ -534,7 +587,7 @@ static bool rs8_other_diagonal(const RS8Clip *v, unsigned plane)
 // At a crossing C = ((1-t)*Wa*Ca + t*Wb*Cb) / W. Carry W*C through all
 // planes so even an intermediate vertex on the eye plane needs no divide.
 static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_CLIP_MAX],
-                                 unsigned mask, unsigned *side)
+                                 unsigned mask, unsigned *side, const RS8Planes9 *user)
 {
     for (unsigned i = 0; i < 3; ++i) {
         v[0][i].diffuse *= v[0][i].p.w;
@@ -546,7 +599,7 @@ static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_C
         unsigned plane = __builtin_ctz(mask);
         mask &= mask - 1;
         count = rs8_clip_attributes(v[src], count, v[src ^ 1], plane,
-                                    uv ? uv[src] : NULL, uv ? uv[src ^ 1] : NULL);
+                                    uv ? uv[src] : NULL, uv ? uv[src ^ 1] : NULL, user);
         if (count > RS8_CLIP_MAX) return count;
         src ^= 1;
     }
@@ -643,7 +696,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
     const unsigned available = q->bytes / q->stride;
     for (unsigned j = span->start; j < span->end; ++j) {
         RS8Clip temp[2][RS8_CLIP_MAX];
-        unsigned corner[3], mask = 0, reject = 127;
+        unsigned corner[3], mask = 0, reject = 127 | RS8_USER_BITS;
         for (unsigned i = 0; i < 3; ++i) {
             unsigned index = rs8_vertex_index(q, ix, j, i);
             // Validate before using index + 1 as a cache tag. A
@@ -661,6 +714,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
                 if (ctx->program) {
                     if (!rs8_vs_run(ctx->program, src, v, q->style.fog)) goto bad;
                 } else if (!rs8_transform(ctx, src, v)) goto bad;
+                if (ctx->planes && !rs8_user_vertex(ctx, src, v, ctx->program != NULL)) goto bad;
                 keys[slot] = index + 1;
             }
             mask |= v->outside;
@@ -686,7 +740,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
         }
         RS8Clip first = temp[0][0];
         unsigned side = 0;
-        unsigned count = mask ? rs8_clip_polygon(temp, NULL, mask, &side) : 3;
+        unsigned count = mask ? rs8_clip_polygon(temp, NULL, mask, &side, ctx->planes) : 3;
         if (count > RS8_CLIP_MAX) goto bad;
         if (count < 3) continue;
         RS8Vertex poly[RS8_CLIP_MAX];
@@ -780,9 +834,9 @@ static bool rs8_distribute(RS8Span *all, ND2 *d)
 
 static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *t,
                                      const RS8Second *next, const RS8Second *third,
-                                     const RS8VS *program)
+                                     const RS8VS *program, const RS8Planes9 *planes)
 {
-    RS8Context ctx = {0};
+    RS8Context ctx = {.planes = planes};
     RS8Skin skin;
     unsigned size;
     if (!rs8_input(d, q, q->stride, &size)) return NULL;
@@ -819,12 +873,13 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
 }
 
 static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t,
-                                     const RS8Second *next, const RS8Second *third)
+                                     const RS8Second *next, const RS8Second *third, const RS8Planes9 *planes)
 {
-    return rs8_transform_batch(d, q, t, next, third, NULL);
+    return rs8_transform_batch(d, q, t, next, third, NULL, planes);
 }
 
-static RS8Vertex *rs8_vs_vertices(ND2 *d, RS8Packet *q, const RS8VSDraw *state, bool *vs20)
+static RS8Vertex *rs8_vs_vertices(ND2 *d, RS8Packet *q, const RS8VSDraw *state, bool *vs20,
+                                  const RS8Planes9 *planes)
 {
     RS8VS program;
     RS8VS20 extra;
@@ -833,5 +888,5 @@ static RS8Vertex *rs8_vs_vertices(ND2 *d, RS8Packet *q, const RS8VSDraw *state, 
     const RS8Dual *data = &state->triple.env.dual;
     return rs8_transform_batch(d, q, &data->model.tl,
                                state->binding.layers >= 2 ? &data->second : NULL,
-                               state->binding.layers >= 3 ? &state->triple.third : NULL, &program);
+                               state->binding.layers >= 3 ? &state->triple.third : NULL, &program, planes);
 }

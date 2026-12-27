@@ -133,5 +133,20 @@ static void point_draw(ND2 *d)
     memcpy(data, points, 12);
     assert(point_issue(d, &call) == ND2_OK);
     assert(plane[1024*4+4] && plane[1024*11+11] && !plane[1024*3+3] && !plane[1024*12+12]);
+    // Test the centre before expansion. A point exactly on the
+    // user plane retains its entire sprite, including the left half.
+    for (unsigned i = 0; i < 16; ++i) memset(plane + i * 1024, 0, 16*4);
+    RS8OutputClip9 clip = {.state={.output={.channels=31}}, .planes={.mask=1}};
+    clip.planes.equation[0][0] = one;
+    clip.planes.equation[0][3] = 0xbd800000; // x >= 1/16
+    q->op |= RS8_USER_CLIP | RS8_OUTPUT9;
+    q->output = 0x4d02;
+    memcpy((BYTE *)m->pages + 0xd02, &clip, sizeof clip);
+    assert(point_issue(d, &call) == ND2_OK);
+    assert(!plane[1024*4+4] && !plane[1024*11+11]);
+    clip.planes.equation[0][3] = 0;
+    memcpy((BYTE *)m->pages + 0xd02, &clip, sizeof clip);
+    assert(point_issue(d, &call) == ND2_OK);
+    assert(plane[1024*4+4] && plane[1024*11+11]);
     puts("RS-GPU: DP2 points, four texels, Z, eye distance, clipping and oPts OK");
 }

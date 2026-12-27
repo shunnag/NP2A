@@ -198,6 +198,7 @@ DX9_PROBES = {
     "lod": (6, "signed sampler bias, trilinear taps, MAXMIPLEVEL and disabled mip filter"),
     "aniso": (6, "2D anisotropic minification at limits 1, 2, 4 and 8"),
     "scanout": (0, "DirectDraw blanking, scan lines and all full-screen flip intervals"),
+    "clip": (18, "six simultaneous world and shader clip planes, state blocks and disabling clipping"),
 }
 
 
@@ -281,6 +282,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     if n["lod"] or n["aniso"]:
         minimum_draws += (8 - calls) * (n["lod"] + n["aniso"])
         faces += (16 - per_frame) * (n["lod"] + n["aniso"])
+    if n["clip"]:
+        # The diagonal divides the hexagon into two pentagons. Each
+        # produces three faces. Disabling clipping restores the quad.
+        minimum_draws += (1 - calls) * n["clip"]
+        faces += (6 + 6 + 2 - 3 * per_frame) * (n["clip"] // 3)
     if n["surfaces"]:
         # The offscreen pass goes through XPDM_STORE before the blits.
         # Only the other passes issue an RS8_END for the active target.

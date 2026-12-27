@@ -168,6 +168,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->ps20 = primary->ps20;
         owner->output_ops = primary->output_ops;
         owner->output9 = primary->output9;
+        owner->user_clip = primary->user_clip;
         owner->d24s8 = primary->d24s8;
         owner->two_sided = primary->two_sided;
         owner->address_modes = primary->address_modes;

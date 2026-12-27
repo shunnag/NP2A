@@ -26,6 +26,7 @@ typedef struct {
     uint64_t epoch;
     const RS8Packet *q;
     RS8Rect scissor;
+    const RS8Planes9 *planes;
     RS8Output9 output;
     RS8Depth9 depth;
     RS8Layer next, third;
@@ -60,6 +61,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->epoch = d->texture_epoch;
     r->q = q;
     r->scissor = (RS8Rect){0};
+    r->planes = NULL;
     r->output = (RS8Output9){0};
     r->depth = (RS8Depth9){.d24s8 = !!r->view[0].d24s8};
     r->next = r->third = (RS8Layer){0};
@@ -729,6 +731,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 {
     RS8Packet q;
     RS8Target r;
+    RS8OutputClip9 clip;
     if (!nd2_request(d, &q, sizeof q) || !rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
     bool clipped = (q.op & RS8_SCISSOR) != 0;
     bool gather = (q.op & RS8_GATHER) != 0;
@@ -738,8 +741,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool packed = (q.op & RS8_D24S8) != 0;
     bool alpha = (q.op & RS8_ARGB) != 0;
     bool srgb = (q.op & RS8_SRGB_WRITE) != 0;
+    bool planes = (q.op & RS8_USER_CLIP) != 0;
     q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 |
-              RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE);
+              RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
@@ -756,13 +760,27 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     if (packed && (pair || !d->gpu || (drawing ? !extended : q.op != RS8_CLEAR) ||
                    (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565))) return ND2_INVALID;
     if ((gather || separate || output || extended) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
+    if (planes && (!extended || q.op == RS8_DRAW || q.op == RS8_DUAL ||
+                   q.op == RS8_ENV || q.op == RS8_TRIPLE)) return ND2_INVALID;
     if (extended) {
         // As with shader constants, the driver can reuse the memory
         // immediately after submission. Never retain its guest address.
         ND2 request = *d;
         request.state.address = q.output;
         if (output || !q.output) return ND2_INVALID;
-        if (packed) {
+        if (planes) {
+            if (!nd2_request(&request, &clip, sizeof clip) || !clip.planes.mask ||
+                clip.planes.mask >> RS8_USER_PLANES) return ND2_INVALID;
+            for (unsigned i = 0; i < RS8_USER_PLANES; ++i)
+                if ((clip.planes.mask & (1u << i)) && !rs8_finite(rs8_vector(clip.planes.equation[i], 16, 0)))
+                    return ND2_INVALID;
+            r.planes = &clip.planes;
+            r.output = clip.state.output;
+            if (packed) {
+                if (!rs8_ds_valid(clip.state.depth)) return ND2_INVALID;
+                r.depth = clip.state.depth;
+            }
+        } else if (packed) {
             RS8OutputDS9 state;
             if (!nd2_request(&request, &state, sizeof state) || !rs8_ds_valid(state.depth)) return ND2_INVALID;
             r.output = state.output;
@@ -906,7 +924,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
                 !rs8_layer_ok(&r.next.image, &r.next.stage)) return ND2_UNSUPPORTED;
         } else if (q.op == RS8_MODEL && !nd2_request(d, &data->model, sizeof data->model)) return ND2_INVALID;
 #ifdef RS8_METAL
-        if (!pair && ((program && q.primitive != RS8_POINTS &&
+        // User planes are evaluated before projection on the host.
+        // The clipped triangles still enter the regular Metal queue.
+        if (!pair && !r.planes && ((program && q.primitive != RS8_POINTS &&
                        rs8_mesh_triangles(d, &r, &data->model.tl, &draw.binding)) ||
                       (q.op == RS8_MODEL && (q.primitive == RS8_POINTS ? rs8_mesh_points(d, &r) :
                                             rs8_mesh_triangles(d, &r, &data->model.tl, NULL))) ||
@@ -920,7 +940,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #endif
         bool vs20 = false;
         if (q.primitive == RS8_POINTS) {
-            RS8PSBatch points = {.budget = RS8_AREA_LIMIT};
+            RS8PSBatch points = {.budget = RS8_AREA_LIMIT, .planes = r.planes};
             if (!rs8_points(d, &q, &points, NULL, program, dual, triple)) {
                 free(points.position);
                 return ND2_INVALID;
@@ -930,9 +950,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             vs20 = points.vs20;
         } else if (program || q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL ||
                    q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL) {
-            verts = program ? rs8_vs_vertices(d, &q, &draw, &vs20)
+            verts = program ? rs8_vs_vertices(d, &q, &draw, &vs20, r.planes)
                             : rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL,
-                                                 triple ? &state->third : NULL);
+                                                 triple ? &state->third : NULL, r.planes);
             if (verts && !rs8_limit_viewport(&r, &data->model.tl)) q.count = 0;
         } else verts = rs8_vertices(d, &q, &r.next, triple ? &r.third : NULL);
         if (!verts) return ND2_INVALID;

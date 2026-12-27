@@ -201,6 +201,7 @@ typedef struct {
     RS8PSFace *face;
     unsigned visible, capacity, budget;
     bool vs20;
+    const RS8Planes9 *planes;
 } RS8PSBatch;
 
 static bool rs8_ps_grow(RS8PSBatch *batch, unsigned n)
@@ -233,11 +234,12 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
     const RS8Dual *dual = &state->triple.env.dual;
     unsigned size = 0;
     if (!saved && !rs8_input(d, q, q->stride, &size)) return false;
-    RS8Context ctx = {0};
+    RS8Context ctx = {.planes = batch->planes};
     RS8Skin skin;
     RS8VS vs;
     RS8VS20 vs20;
     bool program = state->binding.program != 0, screen = !program && (q->fvf & 14) == 4;
+    if (screen && ctx.planes) return false;
     if (program) {
         if (!rs8_viewport(&ctx, &dual->model.tl, q) ||
             (!saved && !rs8_vs_open(d, &state->binding, q->stride, &vs, &vs20))) return false;
@@ -260,7 +262,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         RS8Vertex poly[RS8_CLIP_MAX];
         RS8Clip clip[2][RS8_CLIP_MAX];
         RS8PSUV uv[2][RS8_CLIP_MAX];
-        unsigned side = 0, count = 3, mask = 0, reject = 127;
+        unsigned side = 0, count = 3, mask = 0, reject = 127 | RS8_USER_BITS;
         for (unsigned k = 0; k < 3; ++k) {
             unsigned index = saved ? saved->indices[3*j + k] : rs8_vertex_index(q, ix, j, k);
             unsigned slot = index & (CACHE - 1);
@@ -283,6 +285,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                     if (!rs8_attributes(&ctx, src, p, attrs + slot)) goto fail;
                     if (!ctx.lit && !(q->fvf & 128)) p->secondary.xyz = 0.f;
                 }
+                if (ctx.planes && !rs8_user_vertex(&ctx, src, p, program)) goto fail;
                 tags[slot] = index + 1;
             }
             clip[0][k] = cache[slot];
@@ -294,7 +297,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
             RS8Clip first = clip[0][0];
             mask = rs8_guard_mask(clip[0], mask);
-            if (mask) count = rs8_clip_polygon(clip, uv, mask, &side);
+            if (mask) count = rs8_clip_polygon(clip, uv, mask, &side, ctx.planes);
             if (count > RS8_CLIP_MAX) goto fail;
             for (unsigned k = 0; k < count; ++k)
                 if (!rs8_project(&ctx, clip[side] + k, &first, poly + k)) goto fail;
@@ -441,7 +444,7 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
     RS8PSState *state = &storage.base;
     bool wide = q->op == RS8_PS20_DRAW;
     memset(&storage, 0, wide ? sizeof storage : sizeof(*state));
-    RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
+    RS8PSBatch batch = {.budget = RS8_AREA_LIMIT, .planes = r->planes};
     // The fixed function texture cascade and additive specular stage
     // are bypassed by pixel shaders. Fog, alpha, depth and blending remain.
     q->image = (RS8Image){0};
@@ -453,7 +456,7 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
     if (q->style.z > 1 && state->program.writes_depth) return ND2_INVALID;
     if (!cascade) q->style.specular = 0;
 #ifdef RS8_METAL
-    if (!r->chip && q->primitive != RS8_POINTS && call.vertex.binding.program &&
+    if (!r->chip && !r->planes && q->primitive != RS8_POINTS && call.vertex.binding.program &&
         rs8_mesh_program(d, r, &call.vertex.triple.env.dual.model.tl, &call.vertex.binding, state)) {
         rs8_ps_count(&state->program);
         if (wide) ++rs8_stats.ps20_draws;

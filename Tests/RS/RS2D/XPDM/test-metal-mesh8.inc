@@ -388,9 +388,9 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
         free(batch.position);
         free(batch.face);
     } else {
-        RS8Vertex *v = program ? rs8_vs_vertices(&d, &check, &call, NULL) :
+        RS8Vertex *v = program ? rs8_vs_vertices(&d, &check, &call, NULL, NULL) :
                                  rs8_model_vertices(&d, &check, &t,
-                                      layers > 1 ? &next : NULL, layers == 3 ? &third : NULL);
+                                      layers > 1 ? &next : NULL, layers == 3 ? &third : NULL, NULL);
         assert(v && check.count == q.count);
         for (unsigned i = 0; i < check.count; ++i) rs8_triangle(&reference, v + i*3);
         free(v);
@@ -602,7 +602,7 @@ static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool 
     if (q->style.shade == 1 || q->style.fog == RS8_FOG_FACTOR) {
         // The projected path preserves the first colour of a flat
         // face and carries unclamped fog independently of specular.
-        RS8Vertex *v = rs8_model_vertices(d, q, t, NULL, NULL);
+        RS8Vertex *v = rs8_model_vertices(d, q, t, NULL, NULL, NULL);
         assert(v && rs8_enqueue(&target, v));
         free(v);
         fail = recovery;
@@ -1129,7 +1129,7 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned s
         if (dual) target.next = second.layer;
         if (!rs8_mesh_batch(&d, &target, &t, NULL, NULL, dual ? &second : NULL, NULL)) {
             RS8Packet copy = q;
-            RS8Vertex *v = rs8_model_vertices(&d, &copy, &t, dual ? &second : NULL, NULL);
+            RS8Vertex *v = rs8_model_vertices(&d, &copy, &t, dual ? &second : NULL, NULL, NULL);
             assert(v && copy.count == COUNT && rs8_enqueue(&target, v));
             free(v);
         }

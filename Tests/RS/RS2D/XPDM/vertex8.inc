@@ -68,6 +68,7 @@ static void vertex_init8(Frame *f)
     }
     f->vertex_blend = f->indexed_blend = 0;
     f->rect = (RS8Rect){0, 0, f->packet.width, f->packet.height};
+    f->clipping = TRUE;
     f->point = (RS8PointState){.size=0x3f800000, .minimum=0x3f800000, .a=0x3f800000,
                                .maximum=0x43800000}; // 256 px
 #endif
@@ -101,6 +102,7 @@ static BOOL vertex_state8(Frame *f, DWORD id, DWORD value)
     case 151: return scalar_state8(f, &f->vertex_blend, value);
     case 152: return scalar_state8(f, &f->clip_mask, value);
 #ifdef RS_XPDM_GPU
+    case 136: return scalar_state8(f, &f->clipping, !!value);
     case 154: return scalar_state8(f, &f->point.size, value);
     case 155: return scalar_state8(f, &f->point.minimum, value);
     case 156: return scalar_state8(f, &f->point.sprite, !!value);

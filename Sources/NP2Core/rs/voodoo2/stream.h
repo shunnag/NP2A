@@ -17,6 +17,7 @@ enum {
     // Preserve target alpha on a 32-bit offscreen draw or clear.
     // The display format and the layout of both planes stay unchanged.
     RS8_ARGB = 0x4000, RS8_SRGB_WRITE = 0x8000,
+    RS8_USER_CLIP = 0x10000, RS8_USER_PLANES = 6,
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
@@ -219,6 +220,15 @@ typedef struct {
 } RS8Depth9;
 typedef struct { RS8Output9 output; RS8Depth9 depth; } RS8OutputDS9;
 _Static_assert(sizeof(RS8OutputDS9) == 48, "D24S8 draw layout");
+
+// Negotiated extension to RS8_OUTPUT9. Equations are raw float bits in
+// world space (fixed function) or homogeneous clip space (vertex shader).
+typedef struct {
+    unsigned mask;
+    unsigned equation[RS8_USER_PLANES][4];
+} RS8Planes9;
+typedef struct { RS8OutputDS9 state; RS8Planes9 planes; } RS8OutputClip9;
+_Static_assert(sizeof(RS8OutputClip9) == 148, "user clipping draw layout");
 
 // On a negotiated two-sided draw the low nibble of d24s8 remains
 // one. The next four nibbles override just the test and operations

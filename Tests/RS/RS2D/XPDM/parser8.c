@@ -37,7 +37,9 @@ static BOOL send8(Frame *f, unsigned op)
 #ifdef RS_XPDM_GPU
     sent_style = f->packet.style;
     assert(!!(op & RS8_ARGB) == !!f->alpha_target);
-    op &= ~(RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE);
+    if (op & RS8_USER_CLIP)
+        assert((op & RS8_OUTPUT9) && f->user_clip && f->clipping && f->planes.mask == f->clip_mask);
+    op &= ~(RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP);
 #endif
 #ifdef RS_XPDM_VS
 #ifdef RS_XPDM_PS
@@ -328,6 +330,37 @@ static void test_disabled_planes(void)
         f.clip_mask = 1;
         assert(!block_send8(&f, planes, 24, a));
         assert(f.clip_mask == 1);
+
+        memset(&f, 0, sizeof f);
+        vertex_init8(&f);
+        assert(f.clipping && !f.clip_mask);
+        f.user_clip = TRUE;
+        planes[1] = 6;
+        assert(!block_send8(&f, planes, 24, a));
+        planes[1] = 0;
+        planes[end-5] = 5;
+        planes[0] = 0x6002c;
+        assert(block_send8(&f, planes, sizeof planes, a));
+        for (unsigned j = 0; j < 6; ++j) assert(f.planes.equation[j][0] == 0x3f800000);
+        const DWORD record[] = {0x10027,0,4,0, 0x1002c,5,0,1,2,3,
+                                0x20008,152,33,136,0, 0x10027,1,4,0};
+        const DWORD execute[] = {0x10027,3,4,0}, capture[] = {0x10027,4,4,0};
+        const DWORD discard[] = {0x10027,2,4,0};
+        assert(block_send8(&f, record, sizeof record, a));
+        assert(f.clipping && !f.clip_mask && f.planes.equation[5][0] == 0x3f800000);
+        assert(block_send8(&f, execute, sizeof execute, a));
+        assert(!f.clipping && f.clip_mask == 33 && f.planes.equation[4][0] == 0x3f800000);
+        for (unsigned j = 0; j < 4; ++j) assert(f.planes.equation[5][j] == j);
+        f.clipping = TRUE;
+        f.clip_mask = 63;
+        f.planes.equation[5][3] = 1234;
+        assert(block_send8(&f, capture, sizeof capture, a));
+        f.clipping = FALSE;
+        f.clip_mask = 0;
+        f.planes.equation[5][3] = 0;
+        assert(block_send8(&f, execute, sizeof execute, a));
+        assert(f.clipping && f.clip_mask == 63 && f.planes.equation[5][3] == 1234);
+        assert(block_send8(&f, discard, sizeof discard, a));
     }
 }
 #endif

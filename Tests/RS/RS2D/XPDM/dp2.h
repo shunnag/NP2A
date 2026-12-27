@@ -160,6 +160,9 @@ typedef struct {
     BOOL argb, alpha_target;
     RS8Depth9 stencil_state;
     RS8OutputDS9 packed_output;
+    RS8Planes9 planes;
+    BOOL user_clip;
+    unsigned clipping;
     unsigned global_ps[RS8_PS20_CONSTANTS][4];
     DWORD tex20[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
     RS8Stage sampler20[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
@@ -178,6 +181,10 @@ typedef struct {
     RS8Image images[RS8_HANDLES];
 #endif
 } Frame;
+#ifdef RS_XPDM_GPU
+_Static_assert(__builtin_offsetof(Frame, planes) == __builtin_offsetof(Frame, packed_output) +
+               __builtin_offsetof(RS8OutputClip9, planes), "contiguous user clip planes");
+#endif
 #ifdef RS_XPDM_TL
 _Static_assert(__builtin_offsetof(Frame, tl) == __builtin_offsetof(Frame, packet) + sizeof(RS8Packet),
                "contiguous vertex state");

@@ -65,11 +65,12 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
     const RS8VSDraw *draw = &call->shader.vertex;
     const RS8Dual *layers = &draw->triple.env.dual;
     const RS8Transform *t = &layers->model.tl;
-    RS8Context ctx = {0};
+    RS8Context ctx = {.planes = batch->planes};
     RS8Skin skin;
     RS8VS vs;
     RS8VS20 vs20;
     bool screen = !program && (q->fvf & 14) == 4;
+    if (screen && ctx.planes) return false;
     bool scale = p->scale && !screen && !program;
     float lo = rs8_float(p->minimum), hi = rs8_float(p->maximum);
     float a = rs8_float(p->a), b = rs8_float(p->b), c = rs8_float(p->c);
@@ -128,6 +129,10 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
                 if (ps && !ctx.lit && !(q->fvf & 128)) clip.secondary.xyz = 0.f;
             }
             if ((clip.outside & RS8_CLIP_NONFINITE) || clip.p.w <= 0 || clip.p.z < 0 || clip.p.z > clip.p.w) continue;
+            if (ctx.planes) {
+                if (!rs8_user_vertex(&ctx, src, &clip, program)) return false;
+                if (clip.outside & RS8_USER_BITS) continue;
+            }
             RS8Vec ndc = clip.p / clip.p.w;
             if (!rs8_finite(ndc)) return false;
             v.x = t->x + (1.f + ndc.x) * (.5f * t->width);
