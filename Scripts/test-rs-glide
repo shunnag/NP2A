@@ -21,7 +21,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="rs-glide-tests-") as tmp:
         work = Path(tmp)
         flags = ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] if args.sanitize else []
-        for name in ("layout", "file3df", "texmem", "vertex3", "combine", "lfb"):
+        for name in ("layout", "file3df", "texmem", "multibase", "vertex3", "combine", "lfb"):
             subprocess.run(["clang", "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
                             *flags, "-I", SOURCE, "-I", ROOT / "Sources/NP2Core/rs",
                             LAB / (name + ".c"), "-o", work / name], check=True)

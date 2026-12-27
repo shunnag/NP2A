@@ -60,6 +60,11 @@ static inline unsigned color_bytes(unsigned format)
 // has a 2x2 minimum footprint, and may omit either parity of levels.
 // Keep the two address spaces distinct, including for the 1x1 tail.
 #define ABSENT_MIP UINT32_MAX
+static inline unsigned mip_footprint(unsigned w, unsigned h, unsigned unit)
+{
+    return (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * unit;
+}
+
 static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned mask)
 {
     if (!layout || !spec || spec->large < 0 || spec->large > spec->small ||
@@ -76,7 +81,7 @@ static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned
         unsigned selected = mask & (1u << (lod & 1));
         layout->level[count++] = (Mip){w, h, w * unit, selected ? bytes : ABSENT_MIP, packed};
         packed += w * h * unit;
-        if (selected) bytes += (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * unit;
+        if (selected) bytes += mip_footprint(w, h, unit);
     }
     layout->count = count;
     layout->format = spec->format;

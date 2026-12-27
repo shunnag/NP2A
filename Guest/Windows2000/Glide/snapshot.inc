@@ -14,13 +14,14 @@ typedef struct {
 #ifndef RS_GLIDE3
     uint32_t delta_rgb;
 #endif
+    SavedBases bases[2];
 } SavedState;
 
 // Encode the flags in the tag so old opaque records retain every
 // offset. Older tags decode to a back target with ARGB LFB writes.
 // The Glide 2 / 3 discriminator (bit 24) is outside the flag field.
 enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
-       SAVED_LIGHT = 1u << 25, SAVED_DELTA = 1u << 23 };
+       SAVED_LIGHT = 1u << 25, SAVED_DELTA = 1u << 23, SAVED_BASES = 1u << 22 };
 
 #ifdef RS_GLIDE3
 enum { STATE_MAGIC = 0x33544752 };
@@ -45,9 +46,15 @@ void WINAPI grGlideGetState(void *out)
         saved.delta_rgb = s->delta_rgb;
     }
 #endif
+    BOOL extended = FALSE;
     for (unsigned i = 0; i < 2; ++i) {
         const TextureSource *src = s->image + i;
+        if (save_bases(saved.bases + i, &src->bases)) extended = TRUE;
         if (src->bound) {
+            // A valid fragment may end at the last byte of a TMU.
+            // Disabling multibase in that state leaves a pending
+            // binding until the registers are re-enabled or replaced.
+            if (!src->map.count) extended = TRUE;
             const Layout *l = &src->layout;
             saved.image[i] = (SavedTexture){src->address, l->large, l->small, l->aspect, l->format, l->mask, {0}};
 #ifndef RS_GLIDE3
@@ -72,16 +79,24 @@ void WINAPI grGlideGetState(void *out)
     saved.image[1].lfb[1] = (BYTE)g.lfb21.origin;
     saved.image[1].lfb[2] = (BYTE)g.lfb21.bypass;
 #endif
-    memcpy(out, &saved, sizeof saved);
+    if (extended) saved.magic ^= SAVED_BASES;
+    memcpy(out, &saved, extended ? sizeof saved : offsetof(SavedState, bases));
 }
 
 void WINAPI grGlideSetState(const void *in)
 {
     if (!g.dev || g.locked || !in) return;
     SavedState saved;
-    memcpy(&saved, in, sizeof saved);
+    memcpy(&saved, in, offsetof(SavedState, bases));
     unsigned flags = saved.magic ^ STATE_MAGIC;
     State s = {0};
+    BOOL extended = !!(flags & SAVED_BASES);
+    if (extended) {
+        memcpy(saved.bases, (const BYTE *)in + offsetof(SavedState, bases), sizeof saved.bases);
+        for (unsigned i = 0; i < 2; ++i)
+            if (!restore_bases(&s.image[i].bases, saved.bases + i)) return;
+        flags ^= SAVED_BASES;
+    }
 #ifndef RS_GLIDE3
     if (flags & SAVED_DELTA) {
         if (saved.delta_rgb & ~(DELTA0 | 0xffffffu)) return;
@@ -126,9 +141,11 @@ void WINAPI grGlideSetState(const void *in)
         Texture2 desc = {img->small, img->large, img->aspect, img->format, NULL};
         TextureSource *src = s.image + i;
         unsigned size = mip_layout(&src->layout, &desc, mask);
-        if (!size || start > MEM_BYTES - size) return;
+        if (!size || start >= MEM_BYTES || (!extended && start > MEM_BYTES - size)) return;
         src->address = start;
         src->bound = TRUE;
+        // An incomplete map has zero spans and cannot be sampled.
+        texture_map(&src->map, &src->layout, start, &src->bases);
 #ifndef RS_GLIDE3
         if (img->mask & SAVED_HANDLE) {
             unsigned id = img->address >> 22;

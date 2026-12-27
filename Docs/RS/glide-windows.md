@@ -508,6 +508,28 @@ Mac 側は `--glide-3df` と `--glide-api` で指定します。
 [Mac 側の試験](../../Tests/RS/Voodoo2/Glide/texmem.c)は 11,466 通りの割り当てと、
 対象の段がない 819 通り、2 個の TMU、メモリと番号の上限を検査します。
 
+### テクスチャを 4 か所に分けて置く
+
+初期版、Glide 2、Glide 3 で `grTexMultibase` と `grTexMultibaseAddress` を使えます。
+[Glide 2.4 の資料](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=106)
+と [Glide 3 の資料](https://www.bitsavers.org/components/3dfx/Glide_Programming_Guide_3.0_199806.pdf#page=132)
+に従い、最長辺が 256、128、64、32 以下の 4 組に分けます。
+範囲の番号は Glide 2 では 0、1、2、3、Glide 3 では 3、2、1、0 の順です。
+
+各組を `grTexDownloadMipMap` などで個別に転送し、組ごとの先頭を設定します。
+先頭は 8 バイト境界とし、各組が 2 MiB 境界をまたがないようにします。
+`grTexSource` が書き換える先頭は 256 の組だけです。残りは分割を無効にしても保持します。
+偶数段または奇数段だけを使うときは、その段を含む組だけが必要です。
+連続配置に戻したときに画像全体が収まらない場合は、アドレスの変更か再度の分割まで読み出しません。
+`grGlideGetState` と `grGlideSetState` は、この切り替え途中の状態も保存・復元します。
+
+`A:\RSGLTEST.EXE /multibase` と `A:\RSGL3TST.EXE /multibase` は、
+アドレス 0 とバンクの末尾、部分更新、状態復元、2 個の TMU の独立性を調べます。
+各 6 画面で 393,216 画素を照合します。Mac 側の通常版試験には `--glide-multibase` を使います。
+初期版では `RSGL21.EXE` のアルファ判定で 1×1 の画像の格納先を切り替えます。
+[単体試験](../../Tests/RS/Voodoo2/Glide/multibase.c)は 11,466 通りの配置、30,030 段のアドレス、
+1,048,576 通りのレジスタの保存・復元を検査します。
+
 ### Glide 2 の合成関数と平面ポリゴン
 
 `GLIDE.DLL` と `GLIDE2X.DLL` は [色とアルファの指定](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gu.c#L56-L186)
@@ -554,7 +576,8 @@ RS-GPU 0.8.3 以降でピクセルシェーダー 1.4 を使える場合は 2 �
 TMU ごとにテクスチャのアドレス空間、フィルター、折り返し、パレットとキャッシュを分けています。
 Glide 3 のパレット更新は両方に適用します。係数は定数、テクスチャの色、
 自身と前段のアルファ、およびそれぞれの反転に対応します。
-`grTexCombine` の係数として指定された LOD の小数部とディテール係数は 0 として扱います。実機の各段の丸めは再現していません。
+RS-GPU 0.7.27 または 0.8.39 以降では、LOD の小数部とディテール係数も使えます。
+それ以前はこの 2 種類の係数を 0 として扱います。実機の各段の丸めは再現していません。
 
 Glide 2 は [`grHints`](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=59)、
 Glide 3 は `grVertexLayout` で S、T、逆数 W を個別に指定できます。

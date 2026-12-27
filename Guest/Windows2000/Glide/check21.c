@@ -37,6 +37,8 @@ API(void, grAlphaControlsITRGBLighting, BOOL);
 API(void, grAlphaTestReferenceValue, BYTE);
 API(void, grTexDownloadMipMap, unsigned, unsigned, unsigned, const Texture2 *);
 API(void, grTexSource, unsigned, unsigned, unsigned, const Texture2 *);
+API(void, grTexMultibase, unsigned, BOOL);
+API(void, grTexMultibaseAddress, unsigned, unsigned, unsigned, unsigned, const Texture2 *);
 API(void, grTexCombineFunction, unsigned, unsigned);
 API(void, grTexNCCTable, unsigned, unsigned);
 API(void, grTexDownloadTable, unsigned, unsigned, const void *);
@@ -93,6 +95,14 @@ static BOOL square(void)
         map.format = frames ? AYIQ8422 : YIQ422;
     }
     if (variant || !files_test) {
+        // Exercise 2.1's tail register on the alpha test. The primary
+        // address has the opposite texture alpha.
+        if (variant == 2) {
+            grTexMultibase(0, TRUE);
+            grTexMultibaseAddress(0, 3, 0x4000, 3, &map);
+            grTexDownloadMipMap(0, 0x4000, 3, &map);
+            texel ^= 0xff00;
+        }
         grTexDownloadMipMap(0, 0, 3, &map);
         grTexSource(0, 0, 3, &map);
     }

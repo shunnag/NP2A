@@ -7,6 +7,7 @@
 #include <d3d8.h>
 #include <stddef.h>
 #include "layout.h"
+#include "multibase.h"
 #include "../../../Sources/NP2Core/rs/nd2_lfb.h"
 #include "../../../Sources/NP2Core/rs/voodoo2/glide8.h"
 #include "../../../Sources/NP2Core/rs/voodoo2/mip8.h"
@@ -49,6 +50,8 @@ typedef struct { TL v; Projected second; } GlideVertex;
 typedef struct { unsigned min, mag, clamp_u, clamp_v, mip; } Sampler;
 typedef struct {
     Layout layout;
+    TexBases bases;
+    TexMap map;
     unsigned address;
     BOOL bound;
 #ifndef RS_GLIDE3

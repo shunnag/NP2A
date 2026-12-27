@@ -73,6 +73,8 @@ EXPORTS
     _grTexMinAddress@4
     _grTexNCCTable@4
     _grTexMipMapMode@12
+    _grTexMultibase@8
+    _grTexMultibaseAddress@20
     _grTexSource@16
     _grTexTextureMemRequired@8
     _grVertexLayout@12

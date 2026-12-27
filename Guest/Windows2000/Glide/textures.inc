@@ -9,7 +9,8 @@
 
 enum { IMAGE_SLOTS = 1024 };
 typedef struct {
-    unsigned address, length, large, small, aspect, format, mask, ncc;
+    TexMap map;
+    unsigned large, small, aspect, format, mask, ncc;
     IDirect3DTexture8 *tex;
     BOOL dirty;
 } Image;
@@ -89,6 +90,8 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
     for (unsigned i = 0; i < l->count; ++i) {
         const Mip *m = l->level + i;
         const Mip *src = sampled_mip(l, i);
+        unsigned address = mip_memory_address(&image->map, src->offset);
+        if (address == ABSENT_MIP || address > MEM_BYTES - src->height * src->row) return FALSE;
         unsigned unit = color_bytes(l->format);
         D3DLOCKED_RECT lock;
         if (!success(IDirect3DTexture8_LockRect(image->tex, i, &lock, NULL, 0))) return FALSE;
@@ -96,7 +99,7 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
         BOOL ok = lock.pBits && lock.Pitch >= (int)(m->width * stride) &&
                   (unsigned)lock.Pitch <= 0x7fffffffu / m->height && !(lock.Pitch & (stride - 1));
         if (ok) for (unsigned y = 0; y < m->height; ++y) {
-            const BYTE *row = tm->ram + image->address + src->offset +
+            const BYTE *row = tm->ram + address +
                               mip_coordinate(y, src->height, m->height) * src->row;
             BYTE *dest = (BYTE *)lock.pBits + y * lock.Pitch;
             if (stride == 2 && src == m) memcpy(dest, row, m->row);
@@ -124,11 +127,12 @@ static IDirect3DTexture8 *get_image(unsigned unit)
     TextureBank *tm = banks + unit;
     const TextureSource *s = g.state.image + unit;
     const Layout *l = &s->layout;
+    if (!s->map.count) return NULL;
     unsigned ncc = is_ncc(l->format) ? g.state.ncc[unit] : 0;
     Image *image = NULL;
     for (unsigned i = 0; i < tm->count; ++i) {
         Image *p = tm->slot + i;
-        if (p->address == s->address && p->large == l->large && p->small == l->small &&
+        if (texture_same_map(&p->map, &s->map) && p->large == l->large && p->small == l->small &&
             p->aspect == l->aspect && p->format == l->format && p->mask == l->mask && p->ncc == ncc) {
             image = p;
             break;
@@ -140,7 +144,7 @@ static IDirect3DTexture8 *get_image(unsigned unit)
             image = tm->slot + (tm->victim++ % IMAGE_SLOTS);
             if (image->tex) IDirect3DTexture8_Release(image->tex);
         }
-        *image = (Image){s->address, l->bytes, l->large, l->small, l->aspect, l->format,
+        *image = (Image){s->map, l->large, l->small, l->aspect, l->format,
                          l->mask, ncc, NULL, TRUE};
     }
     if (image->dirty && !upload(tm, image, l)) return NULL;
@@ -153,10 +157,10 @@ static void write_texels(unsigned unit, unsigned addr, unsigned n, const void *p
     unsigned end = addr + n;
     TextureBank *tm = banks + unit;
     const TextureSource *s = g.state.image + unit;
-    if (s->bound && s->address < end && s->address + s->layout.bytes > addr) invalidate_image();
+    if (s->bound && texture_overlap(&s->map, addr, end)) invalidate_image();
     for (unsigned i = 0; i < tm->count; ++i) {
         Image *image = tm->slot + i;
-        if (image->address < end && image->address + image->length > addr) image->dirty = TRUE;
+        if (texture_overlap(&image->map, addr, end)) image->dirty = TRUE;
     }
     memcpy(tm->ram + addr, p, n);
     if (tm->written < end) tm->written = end;
@@ -312,7 +316,7 @@ void WINAPI grTexSource(unsigned unit, unsigned address, unsigned mask, const Te
 #endif
     Layout l = {0};
     unsigned n = api_layout(&l, info, mask);
-    if (!n || address > MEM_BYTES - n) {
+    if (!n || address >= MEM_BYTES || (!s->bases.enabled && address > MEM_BYTES - n)) {
         GLIDE_EVENT("bad source %x %x", address, mask);
         invalidate_image();
         s->bound = FALSE;
@@ -323,5 +327,38 @@ void WINAPI grTexSource(unsigned unit, unsigned address, unsigned mask, const Te
     invalidate_image();
     s->address = address;
     s->layout = l;
+    texture_map(&s->map, &l, address, &s->bases);
     s->bound = TRUE;
+}
+
+void WINAPI grTexMultibase(unsigned unit, BOOL enable)
+{
+    if (!valid_unit(unit)) return;
+    TextureSource *s = g.state.image + unit;
+    if (s->bases.enabled == (unsigned)!!enable) return;
+    if (s->bound) invalidate_image();
+    s->bases.enabled = !!enable;
+    if (s->bound) texture_map(&s->map, &s->layout, s->address, &s->bases);
+}
+
+void WINAPI grTexMultibaseAddress(unsigned unit, unsigned range, unsigned address,
+                                 unsigned mask, const Texture2 *info)
+{
+    if (!valid_unit(unit) || range > 3) return;
+#ifdef RS_GLIDE3
+    range = 3 - range;
+#endif
+    Layout l;
+    if (!api_layout(&l, info, mask) || !fragment_address(&l, range, address)) return;
+    TextureSource *s = g.state.image + unit;
+    unsigned *reg = range ? &s->bases.next[range-1] : &s->address;
+    unsigned value = range ? address + 1 : address;
+    if (*reg == value) return;
+    BOOL active = s->bound && (!range || s->bases.enabled);
+    if (active) invalidate_image();
+    *reg = value;
+#ifndef RS_GLIDE3
+    if (!range) s->handle = 0;
+#endif
+    if (active) texture_map(&s->map, &s->layout, s->address, &s->bases);
 }

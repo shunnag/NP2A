@@ -229,15 +229,16 @@ with TemporaryDirectory() as folder:
             assert faces < 534 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 534
-    for faces in (600, 696, 790, 792):
-        (path / "log").write_text(f"RS8 ends=12 draws=216 batches=6 metal={faces} "
-                                  "direct=0 replays=0 replayed=0 refused=0\n")
-        try:
-            app["check_raster"](path, 0, "metal", glide=True, glide_detail=True)
-        except SystemExit as error:
-            assert faces < 792 and "Incomplete RS8 draw stream" in str(error)
-        else:
-            assert faces == 792
+    for mode in ("glide_detail", "glide_multibase"):
+        for faces in (600, 696, 790, 791, 792):
+            (path / "log").write_text(f"RS8 ends=12 draws=216 batches=6 metal={faces} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", glide=True, **{mode: True})
+            except SystemExit as error:
+                assert faces < 792 and "Incomplete RS8 draw stream" in str(error)
+            else:
+                assert faces == 792
     for ends, draws, faces in ((41, 156, 540), (48, 155, 540), (48, 156, 538), (48, 156, 540)):
         (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=24 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -663,6 +664,9 @@ with TemporaryDirectory() as folder:
         detail = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                  "--glide-api", version, "--glide-detail"])
         assert detail.glide_detail and detail.glide_mode == "detail" and not detail.glide_lod
+        multiple = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                                   "--glide-api", version, "--glide-multibase"])
+        assert multiple.glide_multibase and multiple.glide_mode == "multibase" and not multiple.glide_detail
     ncc = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-ncc"])
     assert ncc.glide_mode == "ncc" and not ncc.glide_lod and not ncc.glide_pair
     palette = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
@@ -699,7 +703,7 @@ with TemporaryDirectory() as folder:
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", version,
                               "--glide-legacy"], capture_output=True)
         assert bad.returncode == 2 and b"--glide-legacy requires --glide-api 2" in bad.stderr, bad.stderr
-    for mode in ("key", "lfb", "triple"):
+    for mode in ("key", "lfb", "triple", "multibase"):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
                               "--glide-" + mode], capture_output=True)
         assert bad.returncode == 2 and b"--glide-api 21 uses" in bad.stderr, bad.stderr
@@ -789,6 +793,7 @@ with TemporaryDirectory() as folder:
         (["--glide-gamma"], b"--glide-gamma requires"),
         (["--glide-lod"], b"--glide-lod requires"),
         (["--glide-detail"], b"--glide-detail requires"),
+        (["--glide-multibase"], b"--glide-multibase requires"),
         (["--glide-ncc"], b"--glide-ncc requires"),
         (["--glide-3df"], b"--glide-3df requires"),
         (["--glide-palette"], b"--glide-palette requires"),
