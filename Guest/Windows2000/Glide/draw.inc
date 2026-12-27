@@ -51,6 +51,7 @@ static unsigned required_inputs(void)
     if (!g.combine.inputs) {
         const State *s = &g.state;
         g.combine = combiner(&s->rgb, &s->alpha, s->invert_rgb, s->invert_alpha, needs_alpha(s));
+        if (s->chroma) key_combine(&g.combine, s->rgb.other, s->constant, s->key, s->invert_rgb, g.ps14);
         if (s->fog == 1) g.combine.inputs |= USE_ALPHA;
     }
     return g.combine.inputs;
@@ -99,10 +100,10 @@ static BOOL apply_program(const Combiner *c)
         memcpy(entry->program.code, p.code, p.count * sizeof *p.code);
         entry->handle = handle;
     }
-    float constants[5][4];
-    combine_constants(constants, g.state.constant);
+    float constants[8][4];
+    combine_constants(constants, g.state.constant, g.state.key);
     return select_program(handle) &&
-           success(IDirect3DDevice8_SetPixelShaderConstant(g.dev, 0, constants, 5));
+           success(IDirect3DDevice8_SetPixelShaderConstant(g.dev, 0, constants, c->key_source ? 8 : 5));
 }
 
 static BOOL apply_texture(void)
@@ -120,7 +121,7 @@ static BOOL apply_state(void)
     State *s = &g.state;
     if (!apply_texture()) return FALSE;
     FixedCombine r = fixed_combine(g.combine.rgb), a = fixed_combine(g.combine.alpha);
-    if (!r.op || !a.op) {
+    if (g.combine.key_source || !r.op || !a.op) {
         if (!apply_program(&g.combine)) return FALSE;
     } else if (!select_program(0)) return FALSE;
     Layer rgb = combine_layer(r, FALSE);
@@ -130,7 +131,9 @@ static BOOL apply_state(void)
 #define CHECK(expr) do { if (!success(expr)) return FALSE; } while (0)
 #define R(key, v) CHECK(IDirect3DDevice8_SetRenderState(d, D3DRS_##key, (v)))
 #define T(key, v) CHECK(IDirect3DDevice8_SetTextureStageState(d, 0, D3DTSS_##key, (v)))
-    CHECK(IDirect3DDevice8_SetVertexShader(d, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | D3DFVF_TEX1));
+    DWORD coords = g.combine.key_source == SRC_RGB ?
+                   D3DFVF_TEX3 | D3DFVF_TEXCOORDSIZE3(1) | D3DFVF_TEXCOORDSIZE3(2) : D3DFVF_TEX1;
+    CHECK(IDirect3DDevice8_SetVertexShader(d, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | coords));
     R(LIGHTING, FALSE);
     R(CULLMODE, D3DCULL_NONE);
     R(DITHERENABLE, !!s->dither);
@@ -164,18 +167,40 @@ static BOOL apply_state(void)
     return TRUE;
 }
 
+static BOOL draw_keyed_vertices(unsigned count)
+{
+    typedef struct { TL v; float lo[3], hi[3]; } KeyVertex;
+    static KeyVertex list[MAX_BATCH];
+    for (unsigned i = 0; i < count; i += 3) {
+        // One common positive scale per triangle keeps each signed
+        // distance inside [-1,1] even for very different reciprocal W.
+        float q = g.list[i].rhw;
+        for (unsigned j = i+1; j < i+3; ++j)
+            if (g.list[j].rhw < q) q = g.list[j].rhw;
+        for (unsigned j = i; j < i+3; ++j) {
+            list[j].v = g.list[j];
+            key_bounds(list[j].lo, list[j].hi, list[j].v.color, g.state.key,
+                       (q / list[j].v.rhw) * (1.f / 256.f));
+        }
+    }
+    return success(IDirect3DDevice8_DrawPrimitiveUP(g.dev, D3DPT_TRIANGLELIST, count / 3, list, sizeof *list));
+}
+
 static BOOL flush(void)
 {
     unsigned count = g.used;
     g.used = 0;
     if (!count) return TRUE;
     if (!available()) return FALSE;
+    required_inputs();
+    if (g.combine.key_source == SRC_CONSTANT) return TRUE;
     if (g.dirty && !apply_state()) return FALSE;
     if (g.texture_dirty && !apply_texture()) return FALSE;
     if (!g.scene) {
         if (!success(IDirect3DDevice8_BeginScene(g.dev))) return FALSE;
         g.scene = TRUE;
     }
+    if (g.combine.key_source == SRC_RGB) return draw_keyed_vertices(count);
     return success(IDirect3DDevice8_DrawPrimitiveUP(g.dev, D3DPT_TRIANGLELIST, count / 3, g.list, sizeof(TL)));
 }
 

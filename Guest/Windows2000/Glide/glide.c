@@ -69,7 +69,7 @@ static struct {
     IDirect3DSurface8 *locked;
     D3DLOCKED_RECT rect;
     unsigned lock_type, lock_target, lock_origin, lock_format;
-    BOOL scene, dirty, texture_dirty, lost;
+    BOOL scene, dirty, texture_dirty, lost, ps14;
     Combiner combine;
     CachedProgram programs[MAX_PROGRAMS];
     DWORD active;
@@ -177,6 +177,9 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         close_device();
         return FALSE;
     }
+    D3DCAPS8 caps;
+    g.ps14 = SUCCEEDED(IDirect3DDevice8_GetDeviceCaps(g.dev, &caps)) &&
+             caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
     g.state = (State){.width = w, .height = h, .right = w, .bottom = h, .order = order, .origin = origin,
         .compare = 1, .test = 7, .src = 4, .mask = 1, .constant = 0xffffffffu,
         .rgb = {1, 0, 0, 0, 0}, .alpha = {1, 0, 0, 0, 0}, .tex_rgb = 1, .tex_alpha = 1};

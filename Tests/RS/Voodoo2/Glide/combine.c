@@ -45,6 +45,129 @@ static double fixed_arg_value(unsigned id, const double *values)
     return id & COMPLEMENT ? 1 - values[id ^ COMPLEMENT] : values[id];
 }
 
+static int run_key(const Combiner *c, RS8PSState *state, uint32_t texture, const RS8PSFace *face,
+                   RS8Color weights, RS8Color *pixel, RS8Color secondary)
+{
+    GlideProgram p;
+    compile_combine(&p, c);
+    assert(p.code[0] == RS8_PS14 && p.code[p.count - 1] == 0xffff);
+    RS8PS14Code fn = {.size = p.count - 1};
+    memcpy(fn.code, p.code, fn.size * 4);
+    assert(rs8_ps14_decode(&state->program, &fn));
+    assert(state->program.samples == !!(c->inputs & USE_IMAGE));
+    float depth = .25f;
+    int pass = rs8_ps14_fragment((const uint8_t *)&texture, state, face, weights, pixel,
+                                  secondary, 1, (RS8Color)0.f, &depth);
+    assert(depth == .25f);
+    return pass;
+}
+
+static void verify_keys(Combiner c, unsigned other, unsigned invert, uint32_t vertex, uint32_t color,
+                        uint32_t texture, RS8PSState *state, RS8Color secondary, RS8Color expected)
+{
+    uint32_t selected[] = {vertex, invert ? ~texture : texture, color};
+    for (unsigned pass = 0; pass <= 1; ++pass) {
+        uint32_t key = selected[other] ^ 0xff000000u ^ (pass << (8 * (vertex % 3)));
+        Combiner keyed = c;
+        key_combine(&keyed, other, color, key, invert, 1);
+        if (other == 2) {
+            assert(keyed.key_source == (pass ? 0 : SRC_CONSTANT));
+            continue;
+        }
+        float constants[8][4], lo[3], hi[3];
+        combine_constants(constants, color, key);
+        memcpy(state->constants, constants, sizeof constants);
+        key_bounds(lo, hi, vertex, key, 1.f / 256.f);
+        RS8PSFace face = {0};
+        face.v[0].t[1] = (RS8Color){lo[0],lo[1],lo[2],1};
+        face.v[0].t[2] = (RS8Color){hi[0],hi[1],hi[2],1};
+        RS8Color pixel = rs8_rgba(vertex);
+        assert(run_key(&keyed, state, texture, &face, (RS8Color){1,0,0,0}, &pixel, secondary) == (int)pass);
+        if (pass)
+            for (unsigned j = 0; j < 4; ++j) assert(fabsf(pixel[j] - expected[j]) < .000001f);
+    }
+}
+
+static void key_filter(void)
+{
+    // For a half-texel mix the binary32 result can lie on either side of a
+    // rounding boundary. Key exactly the RGB8 value used by RS-GPU, after
+    // optional inversion. Also keep both neighbouring colours visible.
+    unsigned incorrect = 0, cases = 0;
+    for (unsigned invert = 0; invert < 2; ++invert) {
+        Combine copy = {3,8,0,1,0};
+        Combiner c = combiner(&copy, &copy, invert, 0, 0);
+        key_combine(&c, 1, 0, 0, invert, 1);
+        GlideProgram p;
+        compile_combine(&p, &c);
+        RS8PS14Code fn = {.size = p.count - 1};
+        memcpy(fn.code, p.code, fn.size * 4);
+        RS8PSState state = {0};
+        assert(rs8_ps14_decode(&state.program, &fn));
+        RS8PSMap *map = state.map;
+        map->face[0] = (RS8Image){.format=RS8_8888, .width=2, .height=1};
+        assert(rs8_append_level(map->face, 0, 8));
+        map->stage.mag = 2;
+        for (unsigned channel = 0; channel < 3; ++channel)
+        for (unsigned k = 0; k < 255; ++k)
+        for (int step = -1; step <= 1; ++step) {
+            unsigned shift = 8 * channel;
+            uint32_t pixel[] = {k << shift, (k+1) << shift};
+            const uint8_t *ram = (const uint8_t *)pixel;
+            RS8PSFace face = {0};
+            RS8Color uv = {.5f + step * .0001f, .5f, 0, 1};
+            face.v[0].t[0] = uv;
+            RS8Color texel = rs8_sample(ram, map->face, &map->stage, uv.xy, 0, true);
+            uint32_t rgb = rs8_pack(invert ? 1.f - texel : texel) & 0xffffffu;
+            for (int delta = -1; delta <= 1; ++delta) {
+                int byte = (int)((rgb >> shift) & 255) + delta;
+                if (byte < 0 || byte > 255) continue;
+                uint32_t key = (rgb & ~(255u << shift)) | ((unsigned)byte << shift);
+                float constants[8][4], depth = 0;
+                combine_constants(constants, 0, key);
+                memcpy(state.constants, constants, sizeof constants);
+                RS8Color actual = (RS8Color)1.f;
+                int pass = rs8_ps14_fragment(ram, &state, &face, (RS8Color){1,0,0,0}, &actual,
+                                              (RS8Color)0.f, 0, (RS8Color)0.f, &depth);
+                if (pass != !!delta) ++incorrect;
+                if (pass) assert((rs8_pack(actual) & 0xffffffu) == rgb);
+                ++cases;
+            }
+        }
+    }
+    if (incorrect) fprintf(stderr, "Filtered key: %u / %u incorrect\n", incorrect, cases);
+    if (incorrect) exit(1);
+    printf("Glide: %u filtered keys, neighbours and RGB8 ties OK\n", cases);
+}
+
+static void key_ramp(void)
+{
+    Combine copy = {1,0,0,0,0};
+    Combiner c = combiner(&copy, &copy, 0, 0, 0);
+    key_combine(&c, 0, 0, 0, 0, 0);
+    assert(!c.key_source); // 1.1 guest
+    key_combine(&c, 0, 0, 0, 0, 1);
+    RS8PSState state = {0};
+    float constants[8][4];
+    combine_constants(constants, 0, 0);
+    memcpy(state.constants, constants, sizeof constants);
+    // Change RHW by 4096x across a screen-linear two-byte ramp. The first
+    // quarter must disappear for every channel, including the exact tie at .5.
+    for (unsigned channel = 0; channel < 3; ++channel) {
+        RS8PSFace face = {0};
+        for (unsigned j = 0; j < 2; ++j) {
+            float lo[3], hi[3];
+            key_bounds(lo, hi, (2*j) << (8*channel), 0, j ? 1.f / 1048576.f : 1.f / 256.f);
+            face.v[j].t[1] = (RS8Color){lo[0], lo[1], lo[2], 1};
+            face.v[j].t[2] = (RS8Color){hi[0], hi[1], hi[2], 1};
+        }
+        for (unsigned x = 0; x <= 256; ++x) {
+            RS8Color weights = {256-x, x*4096, 0, 0}, pixel = (RS8Color)0.f;
+            assert(run_key(&c, &state, 0, &face, weights, &pixel, pixel) == (x >= 64));
+        }
+    }
+}
+
 static unsigned check(Combine rgb, Combine alpha, unsigned invert, int use_alpha, uint32_t color,
                       uint32_t texture, uint32_t vertex, uint32_t z)
 {
@@ -57,8 +180,8 @@ static unsigned check(Combine rgb, Combine alpha, unsigned invert, int use_alpha
     RS8PSState state = {0};
     assert(rs8_ps_decode(&state.program, &fn));
     assert(state.program.samples == !!(c.inputs & USE_IMAGE));
-    float constants[5][4];
-    combine_constants(constants, color);
+    float constants[8][4];
+    combine_constants(constants, color, 0);
     memcpy(state.constants, constants, sizeof constants);
     state.map[0].face[0] = (RS8Image){.format=RS8_8888, .width=1, .height=1};
     assert(rs8_append_level(&state.map[0].face[0], 0, 4));
@@ -67,6 +190,7 @@ static unsigned check(Combine rgb, Combine alpha, unsigned invert, int use_alpha
                                         (c.inputs & USE_ALPHA ? 0xff000000 : 0)));
     float depth = 1;
     assert(rs8_ps_pixel((const uint8_t *)&texture, &state, tc, (RS8Color)0.f, &actual, secondary, &depth));
+    verify_keys(c, rgb.other, invert & 1, vertex, color, texture, &state, secondary, actual);
 
     RS8Color t = rs8_rgba(texture), v = rs8_rgba(vertex), k = rs8_rgba(color);
     if (invert & 1) t.xyz = 1.f - t.xyz;
@@ -97,6 +221,8 @@ static uint32_t next(void)
 
 int main(void)
 {
+    key_ramp();
+    key_filter();
     // Textured modulation with separately selected alpha, as used in GTA2.
     Combine mod = {3,1,0,1,0}, pass = {3,8,1,1,0};
     assert(check(mod, pass, 0, 1, 0x89abcdef, 0xe74411aa, 0xa060e088, 1));
@@ -118,5 +244,6 @@ int main(void)
         fixed += check(rgb, alpha, flags >> 2, flags & 16, constant, texture, vertex, z);
         ++total;
     }
-    printf("Glide: %u combine programs match (%u also single-stage)\n", total, fixed);
+    printf("Glide: %u combine programs match (%u also single-stage), %u key tests and RGB ramps OK\n",
+           total, fixed, 2*total);
 }

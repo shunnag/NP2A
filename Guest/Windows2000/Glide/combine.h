@@ -14,7 +14,7 @@ enum {
 
 // invert(clamp(f * (other - sub) + add)). Keep the difference signed.
 typedef struct { unsigned f, other, sub, add, invert; } Equation;
-typedef struct { Equation rgb, alpha; unsigned inputs; } Combiner;
+typedef struct { Equation rgb, alpha; unsigned inputs, key_source; } Combiner;
 
 static inline unsigned inverse_source(unsigned s)
 {
@@ -89,7 +89,34 @@ static inline Combiner combiner(const Combine *rgb, const Combine *alpha, unsign
     c.rgb = equation(rgb, l, o, la, oa, t, ta);
     c.alpha = use_alpha ? equation(alpha, la, oa, la, oa, ta, ta) : (Equation){0,0,0,SRC_ONE,0};
     c.inputs = HAVE_INPUTS | equation_inputs(c.rgb) | equation_inputs(c.alpha);
+    c.key_source = 0;
     return c;
+}
+
+// The chroma test compares the selected "other" RGB BEFORE framebuffer
+// combination. A constant match discards the whole batch, including depth.
+static inline void key_combine(Combiner *c, unsigned other, uint32_t constant, uint32_t key,
+                               unsigned invert_rgb, int ps14)
+{
+    if (other == 2) {
+        if (!((constant ^ key) & 0xffffffu)) c->key_source = SRC_CONSTANT;
+    } else if (ps14) {
+        c->key_source = other == 1 ? SRC_TEXTURE | (invert_rgb ? COMPLEMENT : 0) : SRC_RGB;
+        c->inputs |= source_inputs(c->key_source);
+    }
+}
+
+// Carry signed distances to the two rounding boundaries in separate
+// texture coordinate sets. Scale by the inverse RHW to keep the zero
+// crossings screen-linear even when a texture needs perspective.
+static inline void key_bounds(float lo[3], float hi[3], uint32_t vertex, uint32_t key, float scale)
+{
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned shift = 16 - 8*i;
+        int d = (int)((vertex >> shift) & 255) - (int)((key >> shift) & 255);
+        lo[i] = (d + .5f) * scale;
+        hi[i] = (d - .5f) * scale;
+    }
 }
 
 // Single-stage operations. Intermediates that can be negative or involve

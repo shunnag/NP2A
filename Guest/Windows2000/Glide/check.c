@@ -35,6 +35,9 @@ API(void, grConstantColorValue, DWORD);
 API(void, grAlphaBlendFunction, unsigned, unsigned, unsigned, unsigned);
 API(void, grAlphaTestFunction, unsigned);
 API(void, grAlphaTestReferenceValue, BYTE);
+API(void, grChromakeyMode, unsigned);
+API(void, grChromakeyValue, DWORD);
+API(void, grTexCombine, unsigned, unsigned, unsigned, unsigned, unsigned, BOOL, BOOL);
 API(void, grFogMode, unsigned);
 API(void, grFogColorValue, DWORD);
 API(void, grFogTable, const BYTE *);
@@ -48,7 +51,8 @@ API(BOOL, grLfbLock, unsigned, unsigned, unsigned, unsigned, BOOL, Mapping2 *);
 API(BOOL, grLfbUnlock, unsigned, unsigned);
 API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *);
 
-enum { SIDE = 32, W = SIDE * 8, H = SIDE * 5, LEFT = 16, TOP = 24 };
+enum { SIDE = 32, W = SIDE * 8, H = SIDE * 6, LEFT = 16, TOP = 24 };
+static BOOL key_test;
 static WORD pixels[H][W + 1], column[SIDE][SIDE + 1];
 static DWORD palette[256];
 static unsigned samples, width, failed_x, failed_y, wanted, actual;
@@ -82,6 +86,11 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
         p[i].ooz = z;
         p[i].oow = q;
         p[i].uv[0] = (Projected){u * q, v * q, 0};
+        if (at == 43 && rgba == 0xffff00ff) {
+            // 0 <= green < 0.5 in the first quarter of the tile.
+            p[i].g = i & 1 ? 2.f : 0.f;
+            p[i].oow = i & 1 ? 1.f : .125f;
+        }
     }
 #ifdef RS_GLIDE3
     draw3(p, at, rgba);
@@ -96,6 +105,44 @@ static void tile(unsigned i, DWORD color)
     draw(i, color, 0, 1, 64, 64, FALSE);
 }
 
+static void chroma(void)
+{
+    for (unsigned i = 40; i < 48; ++i) tile(i, 0xff0000ff);
+    grChromakeyMode(1);
+    grChromakeyValue(0xaaff00ff);
+    grConstantColorValue(0x00ff00ff);
+    grColorCombine(1, 0, 0, 2, FALSE);
+    tile(40, 0xffffff00); // matching constant, ignore alpha
+    grConstantColorValue(0x00fe00ff);
+    tile(41, 0xff00ff00); // difference of one in red
+    grConstantColorValue(0xffffff00);
+    grColorCombine(1, 0, 1, 0, FALSE);
+    tile(42, 0xffff00ff); // matching iterated colour
+    grColorCombine(3, 4, 1, 0, FALSE);
+    tile(43, 0xffff00ff); // vertex colour ramp, texture alpha
+    grColorCombine(3, 1, 0, 1, FALSE);
+    tile(44, 0xff00ff00); // magenta texel, black after combination
+    grChromakeyValue(0xffff01ff);
+    tile(45, 0xffff0000); // difference of one in green
+    grChromakeyValue(0xffff00ff);
+    grColorCombine(1, 0, 0, 1, FALSE);
+    grDepthMask(TRUE);
+    grDepthBufferMode(1);
+    draw(46, 0xffff0000, 50, 1, 64, 64, FALSE);
+    grChromakeyMode(0);
+    draw(46, 0xffffff00, 2000, 1, 64, 64, FALSE); // discarded pixels must leave Z intact
+    grDepthBufferMode(0);
+    grDepthMask(FALSE);
+    grChromakeyMode(1);
+    grChromakeyValue(0xff00ff00);
+    grTexCombine(0, 1, 0, 1, 0, TRUE, FALSE);
+    grColorCombine(3, 8, 0, 1, FALSE);
+    tile(47, 0xffffffff); // inverted magenta texel
+    grChromakeyMode(0);
+    grTexCombine(0, 1, 0, 1, 0, FALSE, FALSE);
+    grColorCombine(1, 0, 0, 0, FALSE);
+}
+
 static BOOL scene(void)
 {
     static const WORD reference[] = {
@@ -104,7 +151,8 @@ static BOOL scene(void)
         0xf800, 0x07e0, 0x001f, 0xffff, 0x800f, 0x001f, 0xf800, 0x07e0,
         0x07ff, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x07e0, 0xf81f, 0x001f,
         0x0000, 0xf800, 0x07e0, 0xffe0, 0x001f, 0xf81f, 0x07ff, 0xffff,
-        0x83f0, 0x7c0f, 0x07f0, 0x8010, 0x8410, 0x4208, 0xffe0, 0xf800
+        0x83f0, 0x7c0f, 0x07f0, 0x8010, 0x8410, 0x4208, 0xffe0, 0xf800,
+        0x001f, 0x07e0, 0x001f, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x001f
     };
     grDepthMask(TRUE);
     grBufferClear(0, 0, 65535);
@@ -255,15 +303,18 @@ static BOOL scene(void)
     grAlphaTestFunction(7);
     grAlphaCombine(1, 0, 0, 0, FALSE);
 
+    unsigned height = key_test ? H : H - SIDE;
+    if (key_test) chroma();
     step = "LFB read";
-    for (unsigned y = 0; y < H; ++y) pixels[y][W] = 0x49c3;
-    if (!grLfbReadRegion(BACK, LEFT, TOP, W, H, sizeof pixels[0], pixels)) return FALSE;
+    for (unsigned y = 0; y < height; ++y) pixels[y][W] = 0x49c3;
+    if (!grLfbReadRegion(BACK, LEFT, TOP, W, height, sizeof pixels[0], pixels)) return FALSE;
     step = "RGB565";
-    for (unsigned y = 0; y < H; ++y) {
+    for (unsigned y = 0; y < height; ++y) {
         if (pixels[y][W] != 0x49c3) return FALSE;
         for (unsigned x = 0; x < W; ++x) {
             unsigned slot = x / SIDE + 8 * (y / SIDE);
             wanted = reference[slot];
+            if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
             actual = pixels[y][x];
             if (actual != wanted) {
                 failed_x = x;
@@ -320,6 +371,8 @@ static BOOL test(HWND window)
 
 void start(void)
 {
+    for (const char *arg = GetCommandLineA(); *arg; ++arg)
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/key")) key_test = TRUE;
     // A STATIC control repaints its background on WM_PAINT after a
     // mode change, overwriting the front buffer while the test waits.
     WNDCLASSA wc = {.lpfnWndProc = DefWindowProcA, .hInstance = GetModuleHandleA(NULL),
