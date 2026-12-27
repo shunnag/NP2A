@@ -574,33 +574,32 @@ static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *o
     return n;
 }
 
-// Reproduce the diagonal observed when a single XY plane splits a
-// triangle into a quad. Use clip coordinates (before division by W).
-// The diagonal affects interpolation once the new corners are snapped.
+// On indexed Metal draws the choice of diagonals becomes visible after
+// snapping the intersections. Order the three original clip positions
+// before any cuts, using homogeneous X and Y (no division by W).
 static bool rs8_clip_before(RS8Vec a, RS8Vec b)
 {
-    if (fabsf(a.y) != fabsf(b.y)) return fabsf(a.y) < fabsf(b.y);
-    if (a.y != b.y) return a.y > b.y;
-    if (fabsf(a.x) != fabsf(b.x)) return fabsf(a.x) < fabsf(b.x);
-    return a.x > b.x;
+    if (fabsf(a.y) != fabsf(b.y)) return fabsf(a.y) > fabsf(b.y);
+    if (a.y != b.y) return a.y < b.y;
+    if (fabsf(a.x) != fabsf(b.x)) return fabsf(a.x) > fabsf(b.x);
+    return a.x < b.x;
 }
 
-static bool rs8_other_diagonal(const RS8Clip *v, unsigned plane)
+typedef struct {
+    unsigned side, split;
+    bool reverse;
+} RS8Polygon;
+
+// Up to five corners form a fan about 0. On the measured GPU, a
+// hexagon starts with 123, 013 and a heptagon with 123, 134, 014.
+// Both finish with two triangles about 0. Restore the input winding
+// for culling and stencil without changing the selected diagonals.
+static inline void rs8_polygon_triangle(const RS8Polygon *p, unsigned i, unsigned index[3])
 {
-    // Exactly one outside corner. Join the later surviving vertex
-    // to the opposite cut unless the outside corner was first.
-    unsigned o = 0;
-    while (o < 2 && rs8_clip_distance(v[o].p, plane) >= 0) ++o;
-    unsigned a = (o + 1) % 3, b = (o + 2) % 3;
-    if (rs8_clip_before(v[b].p, v[a].p)) {
-        unsigned tmp = a;
-        a = b;
-        b = tmp;
-    }
-    unsigned corner = rs8_clip_before(v[o].p, v[a].p) ? a : b;
-    // The cut introduces an extra corner before any subsequent
-    // vertex. A crossing on the closing edge is emitted first.
-    return (corner + (o == 2 || corner > o)) & 1;
+    unsigned first = i < p->split;
+    index[0] = first;
+    index[1 + p->reverse] = i == p->split ? 1 : i - 1 + first;
+    index[2 - p->reverse] = i + first;
 }
 
 // Texture coordinates follow the homogeneous edge parameter. Diffuse,
@@ -608,34 +607,42 @@ static bool rs8_other_diagonal(const RS8Clip *v, unsigned plane)
 // At a crossing C = ((1-t)*Wa*Ca + t*Wb*Cb) / W. Carry W*C through all
 // planes so even an intermediate vertex on the eye plane needs no divide.
 static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_CLIP_MAX],
-                                 unsigned mask, unsigned *side, const RS8Planes9 *user)
+                                 unsigned mask, RS8Polygon *poly, const RS8Planes9 *user)
 {
-    for (unsigned i = 0; i < 3; ++i) {
-        v[0][i].diffuse *= v[0][i].p.w;
-        v[0][i].secondary *= v[0][i].p.w;
-        v[0][i].fog *= v[0][i].p.w;
+    unsigned src = 0, count = 3;
+    bool xy = mask && mask < 16;
+    *poly = (RS8Polygon){0};
+    if (xy) {
+        unsigned start = 0;
+        for (unsigned i = 1; i < 3; ++i)
+            if (rs8_clip_before(v[0][i].p, v[0][start].p)) start = i;
+        poly->reverse = rs8_clip_before(v[0][(start+2)%3].p, v[0][(start+1)%3].p);
+        // The caller saved the provoking vertex before clipping.
+        if (start || poly->reverse) {
+            for (unsigned i = 0; i < 3; ++i) {
+                unsigned k = (start + (poly->reverse ? 2*i : i)) % 3;
+                v[1][i] = v[0][k];
+                if (uv) uv[1][i] = uv[0][k];
+            }
+            src = 1;
+        }
     }
-    unsigned src = 0, count = 3, planes = mask;
+    for (unsigned i = 0; i < 3; ++i) {
+        v[src][i].diffuse *= v[src][i].p.w;
+        v[src][i].secondary *= v[src][i].p.w;
+        v[src][i].fog *= v[src][i].p.w;
+    }
     while (mask && count >= 3) {
-        unsigned plane = __builtin_ctz(mask);
-        mask &= mask - 1;
+        // Cut Y before X, including on an edge shared with a face
+        // which also needs Z, eye or user clipping.
+        unsigned plane = __builtin_ctz((mask & 12u) ? mask & 12u : mask);
+        mask &= ~(1u << plane);
         count = rs8_clip_attributes(v[src], count, v[src ^ 1], plane,
                                     uv ? uv[src] : NULL, uv ? uv[src ^ 1] : NULL, user);
         if (count > RS8_CLIP_MAX) return count;
         src ^= 1;
     }
     if (count < 3) return 0;
-    if (count == 4 && planes && planes < 16 && !(planes & (planes - 1)) &&
-        rs8_other_diagonal(v[0], __builtin_ctz(planes))) {
-        // One pass wrote the quad to buffer 1. Rotate both sets of
-        // attributes together, preserving winding and the provoking
-        // vertex previously saved by the caller.
-        for (unsigned i = 0; i < 4; ++i) {
-            v[0][i] = v[1][(i + 1) & 3];
-            if (uv) uv[0][i] = uv[1][(i + 1) & 3];
-        }
-        src = 0;
-    }
     for (unsigned i = 0; i < count; ++i) {
         RS8Clip *p = &v[src][i];
         if (!(p->p.w > 0)) return RS8_CLIP_MAX + 1;
@@ -644,7 +651,8 @@ static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_C
         p->secondary *= rw;
         p->fog *= rw;
     }
-    *side = src;
+    poly->side = src;
+    if (xy && count >= 6) poly->split = count - 3;
     return count;
 }
 
@@ -760,13 +768,13 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             continue;
         }
         RS8Clip first = temp[0][0];
-        unsigned side = 0;
-        unsigned count = mask ? rs8_clip_polygon(temp, NULL, mask, &side, ctx->planes) : 3;
+        RS8Polygon shape = {0};
+        unsigned count = mask ? rs8_clip_polygon(temp, NULL, mask, &shape, ctx->planes) : 3;
         if (count > RS8_CLIP_MAX) goto bad;
         if (count < 3) continue;
         RS8Vertex poly[RS8_CLIP_MAX];
         for (unsigned i = 0; i < count; ++i)
-            if (!rs8_project(ctx, temp[side] + i, &first, poly + i)) goto bad;
+            if (!rs8_project(ctx, temp[shape.side] + i, &first, poly + i)) goto bad;
         for (unsigned i = 2; i < count; ++i) {
             if (visible == capacity) {
                 if (span->source || capacity >= 65536) goto bad;
@@ -776,9 +784,9 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
                 span->out = vertices = more;
             }
             RS8Vertex *v = vertices + 3 * visible;
-            v[0] = poly[0];
-            v[1] = poly[i - 1];
-            v[2] = poly[i];
+            unsigned index[3];
+            rs8_polygon_triangle(&shape, i, index);
+            for (unsigned k = 0; k < 3; ++k) v[k] = poly[index[k]];
             bool keep;
             if (!rs8_face(q, v, &budget, &keep)) goto bad;
             visible += keep;

@@ -262,7 +262,8 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         RS8Vertex poly[RS8_CLIP_MAX];
         RS8Clip clip[2][RS8_CLIP_MAX];
         RS8PSUV uv[2][RS8_CLIP_MAX];
-        unsigned side = 0, count = 3, mask = 0, reject = 127 | RS8_USER_BITS;
+        RS8Polygon shape = {0};
+        unsigned count = 3, mask = 0, reject = 127 | RS8_USER_BITS;
         for (unsigned k = 0; k < 3; ++k) {
             unsigned index = saved ? saved->indices[3*j + k] : rs8_vertex_index(q, ix, j, k);
             unsigned slot = index & (CACHE - 1);
@@ -297,10 +298,10 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
             RS8Clip first = clip[0][0];
             mask = rs8_prepare_clip(&ctx, clip[0], mask);
-            if (mask) count = rs8_clip_polygon(clip, uv, mask, &side, ctx.planes);
+            if (mask) count = rs8_clip_polygon(clip, uv, mask, &shape, ctx.planes);
             if (count > RS8_CLIP_MAX) goto fail;
             for (unsigned k = 0; k < count; ++k)
-                if (!rs8_project(&ctx, clip[side] + k, &first, poly + k)) goto fail;
+                if (!rs8_project(&ctx, clip[shape.side] + k, &first, poly + k)) goto fail;
         }
         for (unsigned i = 2; i < count; ++i) {
             if (batch->visible == batch->capacity &&
@@ -308,10 +309,12 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                                                            65536 : batch->capacity * 2))) goto fail;
             RS8Vertex *v = batch->position + 3 * batch->visible;
             RS8PSFace *face = batch->face + batch->visible;
+            unsigned index[3];
+            rs8_polygon_triangle(&shape, i, index);
             for (unsigned k = 0; k < 3; ++k) {
-                unsigned p = k ? i - 2 + k : 0;
+                unsigned p = index[k];
                 v[k] = poly[p];
-                face->v[k] = uv[side][p];
+                face->v[k] = uv[shape.side][p];
             }
             bool keep;
             if (!rs8_order_face(q, v, &batch->budget, &keep, face->v)) goto fail;

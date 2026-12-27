@@ -1063,6 +1063,29 @@ static void mesh_constant_depth(bool packed, bool projected, bool recovery)
     free(d.pixels);
 }
 
+static RS8View mesh_clip_pass(ND2 *d, RS8Target *r, RS8Packet *q, RS8Transform *t,
+                              unsigned order, bool replay, bool inset)
+{
+    uint8_t *input = d->context;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    memset(ix, 0, q->count * 6);
+    for (unsigned k = 0; k < 3; ++k) ix[k] = (order + (order < 3 ? k : 2*k)) % 3;
+    assert(rs8_target(r, NULL, 1, d, q));
+    RS8View z = r->view[0];
+    memset(z.xrgb, 0, q->height*z.stride*4);
+    memset(z.d24s8, 0, q->height*z.stride*4);
+    if (inset) r->scissor = (RS8Rect){t->x+5, t->y+5, q->width, q->height};
+    RS8Stats before = rs8_stats;
+    mesh_error = replay;
+    assert(rs8_mesh_triangles(d, r, t, NULL));
+    memset(input, 0xcc, MESH8_DATA);
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
+    if (!replay) assert(rs8_stats.metal > before.metal);
+    return z;
+}
+
 // The four corners after clipping at x = -32 are (-32,8467/256),
 // (-32,15091/256), (96,2763/32), (65,117/8). Their screen-linear
 // depths are 225/322, 5/12, 1/4 and 1. The two reference columns
@@ -1096,27 +1119,13 @@ static void mesh_clipped_depth(void)
     for (unsigned side = 0; side < 4; ++side) for (unsigned order = 0; order < 6; ++order) {
         bool vertical = side >= 2;
         Vertex *v = (Vertex *)input;
-        uint16_t *ix = (uint16_t *)(input + 0x10000);
-        memset(ix, 0, q.count * 6);
         for (unsigned k = 0; k < 3; ++k) {
             float a = side & 1 ? 128.f-x[k] : x[k];
             float u = vertical ? y[k] : a, b = vertical ? a : y[k];
             v[k] = (Vertex){(u/64.f-1)*w[k], (1-b/64.f)*w[k], w[k], 0xffffffff};
-            ix[k] = (order + (order < 3 ? k : 2*k)) % 3;
         }
         RS8Target r;
-        assert(rs8_target(&r, NULL, 1, &d, &q));
-        RS8View z = r.view[0];
-        memset(z.xrgb, 0, q.height*z.stride*4);
-        memset(z.d24s8, 0, q.height*z.stride*4);
-        if (order & 1) r.scissor = (RS8Rect){t.x+5, t.y+5, q.width, q.height};
-        RS8Stats before = rs8_stats;
-        mesh_error = true;
-        assert(rs8_mesh_triangles(&d, &r, &t, NULL));
-        memset(input, 0xcc, MESH8_DATA);
-        rs8_flush();
-        mesh_error = false;
-        assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + 1);
+        RS8View z = mesh_clip_pass(&d, &r, &q, &t, order, true, order & 1);
         for (unsigned i = 0; i < sizeof samples / sizeof *samples; ++i) {
             unsigned a = side & 1 ? 128 - samples[i][0] : samples[i][0], b = samples[i][1];
             unsigned col = t.x + (vertical ? b : a), row = t.y + (vertical ? a : b);
@@ -1133,6 +1142,47 @@ static void mesh_clipped_depth(void)
         }
     }
     assert(checked == 186);
+
+    // Two cuts can leave four corners in either order, and a triangle
+    // spanning the viewport can have up to seven. Save the indexed GPU
+    // result, then replay all six permutations with face culling enabled.
+    static const struct {
+        float x[3], y[3], w[3];
+        unsigned covered;
+    } shapes[] = {
+        {{49.375f,177.125f,168.875f}, {69.75f,83.28125f,194.65625f}, {1,2,.5f}, 2592},
+        {{69.75f,83.28125f,194.65625f}, {49.375f,177.125f,168.875f}, {1,2,.5f}, 2592},
+        {{256,173,-168}, {-119,275,152}, {4,1.625f,3.375f}, 14769},
+        {{225,-182,-19}, {198,1,-184}, {3.625f,4.5f,.625f}, 14170},
+        {{183,-169,100}, {-76,190,158}, {3.25f,3.25f,1.5f}, 13351}
+    };
+    uint32_t *reference = malloc(q.width*q.height*sizeof(*reference));
+    assert(reference);
+    for (unsigned i = 0; i < sizeof shapes / sizeof *shapes; ++i) {
+        const float *x = shapes[i].x, *y = shapes[i].y, *w = shapes[i].w;
+        bool cw = (x[1]-x[0])*(y[2]-y[0]) > (y[1]-y[0])*(x[2]-x[0]);
+        for (unsigned pass = 0; pass <= 6; ++pass) {
+            unsigned order = pass ? pass-1 : 0;
+            q.style.cull = !pass ? 1 : cw != (order >= 3) ? 3 : 2;
+            Vertex *v = (Vertex *)input;
+            for (unsigned k = 0; k < 3; ++k) {
+                v[k] = (Vertex){(x[k]/64.f-1)*w[k], (1-y[k]/64.f)*w[k], w[k], 0xffffffff};
+            }
+            RS8Target r;
+            RS8View z = mesh_clip_pass(&d, &r, &q, &t, order, pass != 0, false);
+            unsigned covered = 0;
+            for (unsigned j = 0; j < q.height; ++j) for (unsigned k = 0; k < q.width; ++k) {
+                unsigned at = j*z.stride+k, pos = j*q.width+k;
+                unsigned depth = z.d24s8[at] >> 8;
+                if (!pass) reference[pos] = depth;
+                assert(abs((int)depth - (int)reference[pos]) <= 2);
+                assert(z.xrgb[at] == (reference[pos] ? 0xffffffu : 0));
+                covered += depth != 0;
+            }
+            assert(covered == shapes[i].covered);
+        }
+    }
+    free(reference);
     free(input);
     free(d.gpu);
     free(d.pixels);

@@ -17,20 +17,22 @@ static unsigned object8(ND2 *d, RS8Model *model)
 static void model_clip_attributes(void)
 {
     static const RS8Vec ndc[] = {{-3, 2, -.25f, 1}, {3, 2, 1.25f, 1}, {0, -3, .5f, 1}};
-    // On edge 0..1 the first cut (left) produces exactly W=0. The
-    // top plane clips that intermediate vertex away before projection.
+    // A cut can pass through W=0 before a subsequent plane removes it.
     static const RS8Vec eye[] = {{0, .25f, .75f, 1}, {0, .75f, .5f, 1}, {.5f, -.5f, .5f, 1}};
+    // All four guard planes intersect this triangle, leaving seven
+    // corners. The ordering can change with W as well as winding.
+    static const RS8Vec wide[] = {{119, 140, 32, 64}, {-233, -126, 32, 64}, {36, -94, 32, 64}};
     unsigned touched = 0;
-    for (unsigned j = 0; j < 18; ++j) for (unsigned powers = 0; powers < 64; ++powers) {
+    for (unsigned j = 0; j < 24; ++j) for (unsigned powers = 0; powers < 64; ++powers) {
         RS8Clip v[2][RS8_CLIP_MAX];
         RS8PSUV uv[2][RS8_CLIP_MAX];
-        unsigned mask = 0, side = 0;
+        unsigned mask = 0;
         for (unsigned i = 0; i < 3; ++i) {
             unsigned corner = (j + (j % 6 < 3 ? i : 2*i)) % 3;
-            RS8Vec n = j >= 12 ? eye[corner] : ndc[corner];
+            RS8Vec n = j >= 18 ? wide[corner]/64.f : j >= 12 ? eye[corner] : ndc[corner];
             if (j >= 6 && j < 12) n.z = .5f + n.x; // Force cuts at near and far too.
             float w = 1u << ((powers >> (2*i)) & 3);
-            if (j >= 12 && !corner) w = -w;
+            if (j >= 12 && j < 18 && !corner) w = -w;
             RS8Vec p = n*w;
             RS8Vec c = n*.125f + .5f;
             v[0][i] = (RS8Clip){.p = p, .diffuse = c, .secondary = c.wzyx,
@@ -38,8 +40,29 @@ static void model_clip_attributes(void)
             for (unsigned k = 0; k < RS8_PS20_COORDS; ++k) uv[0][i].t[k] = p*(float)(k+1);
             mask |= rs8_outside(p);
         }
-        unsigned count = rs8_clip_polygon(v, uv, mask, &side, NULL);
+        RS8Polygon shape;
+        unsigned count = rs8_clip_polygon(v, uv, mask, &shape, NULL);
+        unsigned side = shape.side;
         assert(count >= 3 && count <= RS8_CLIP_MAX);
+        if (j >= 18) {
+            assert(count == 7 && shape.split == 4);
+            unsigned visited = 0;
+            for (unsigned i = 2; i < count; ++i) {
+                unsigned ix[3];
+                rs8_polygon_triangle(&shape, i, ix);
+                RS8Vec p[3];
+                for (unsigned k = 0; k < 3; ++k) {
+                    assert(ix[k] < count);
+                    visited |= 1u << ix[k];
+                    p[k] = v[side][ix[k]].p;
+                    p[k] /= p[k].w;
+                }
+                RS8Vec a = p[1]-p[0], b = p[2]-p[0];
+                float area = a.x*b.y - a.y*b.x;
+                assert(j % 6 < 3 ? area > 0 : area < 0);
+            }
+            assert(visited == 127);
+        }
         for (unsigned i = 0; i < count; ++i) {
             const RS8Clip *o = &v[side][i];
             RS8Vec c = (o->p / o->p.w)*.125f + .5f;
