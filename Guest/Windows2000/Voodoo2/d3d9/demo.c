@@ -247,6 +247,8 @@ static BOOL pump(BOOL wait)
     return TRUE;
 }
 
+#include "../scanout.h"
+
 static BOOL mode(IDirect3D9 *api)
 {
     D3DPRESENT_PARAMETERS pp = {0};
@@ -274,7 +276,7 @@ static BOOL mode(IDirect3D9 *api)
             D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, bits == 32 ? D3DFMT_A8R8G8B8 : pp.BackBufferFormat));
     }
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
-    pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    pp.PresentationInterval = scanout ? intervals[scan_mode()] : D3DPRESENT_INTERVAL_IMMEDIATE;
     if (!dev) {
         TRY("CreateDevice", IDirect3D9_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
             software ? D3DCREATE_SOFTWARE_VERTEXPROCESSING : D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &dev));
@@ -282,6 +284,7 @@ static BOOL mode(IDirect3D9 *api)
     } else {
         TRY("Reset", IDirect3DDevice9_Reset(dev, &pp));
     }
+    if (scanout && !check_scanout()) return FALSE;
     TRY("Lighting", IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, FALSE));
     TRY("Cull", IDirect3DDevice9_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE));
     TRY("Z test", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZENABLE, D3DZB_TRUE));
@@ -431,6 +434,7 @@ static BOOL run(IDirect3D9 *api)
     if (!window) return fail("Window");
     ShowWindow(window, SW_SHOWNORMAL);
     UpdateWindow(window);
+    if (scanout && !directdraw_scan()) return FALSE;
     for (unsigned i = 0; i < MODES; ++i) {
         width = widths[i / 2];
         height = width * 3 / 4;
@@ -459,7 +463,7 @@ void start(void)
         PROBE("bias", bias), PROBE("stencil", stencil), PROBE("rtt", rtt),
         PROBE("alpha", separate_alpha), PROBE("twoside", two_sided), PROBE("address", address_modes),
         PROBE("channels", channel_textures), PROBE("srgb", srgb), PROBE("lod", sampler_lod),
-        PROBE("aniso", aniso)
+        PROBE("aniso", aniso), PROBE("scanout", scanout)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
@@ -502,11 +506,12 @@ void start(void)
     if (mod) FreeLibrary(mod);
     if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
-                      "%s, %s T&L, %s + %s, 5 device resets",
+                      "%s, %s T&L, %s + %s, 5 device resets%s",
                       frames, samples, stencil ? "D24S8" : "D16", software ? "software" : "hardware",
                       vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
-                      ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1");
+                      ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
+                      scanout ? "\r\nScan lines, vertical blank and flip intervals OK" : "");
     else {
         int n = wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
                           "VS %04lx PS %04lx", operation, hr, width, height, bits, frames, samples,

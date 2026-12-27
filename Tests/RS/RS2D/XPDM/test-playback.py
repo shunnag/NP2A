@@ -353,7 +353,10 @@ with TemporaryDirectory() as folder:
     assert not lod.rsdx9_aniso
     aniso = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-aniso"])
     assert aniso.rsdx9_mode == "aniso" and aniso.rsdx9_lod
-    assert all(getattr(aniso, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert not aniso.rsdx9_scanout
+    scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-scanout"])
+    assert scan.rsdx9_mode == "scanout"
+    assert all(getattr(scan, "rsdx9_" + name) for name in app["DX9_PROBES"])
     assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 207-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
@@ -376,6 +379,8 @@ with TemporaryDirectory() as folder:
     assert bias.rsdx8_mode == "lod"
     af = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-aniso"])
     assert af.rsdx8_mode == "aniso"
+    scan8 = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-scanout"])
+    assert scan8.rsdx8_mode == "scanout"
     for version in ([], ["--glide-api", "2"]):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", *version, "--glide-mirror"],
                              capture_output=True, env={**os.environ, "LC_ALL": "C"})
@@ -421,6 +426,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-srgb"], b"--rsdx9-srgb requires"),
         (["--rsdx9-lod"], b"--rsdx9-lod requires"),
         (["--rsdx9-aniso"], b"--rsdx9-aniso requires"),
+        (["--rsdx9-scanout"], b"--rsdx9-scanout requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),
         (["--glide-lod"], b"--glide-lod requires"),

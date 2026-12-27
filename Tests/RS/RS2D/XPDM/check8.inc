@@ -629,6 +629,21 @@ static void check_clear_planes(ND2 *d, RS8Packet q)
 
 static void integrated_gpu(void)
 {
+    const unsigned active = 0xffff0000u | ND2_RASTER_VALID | 479;
+    const unsigned blank = 0xffff0000u | ND2_RASTER_VALID | ND2_VBLANK | 480;
+    assert(!rs_raster_edge(0, blank, true) && !rs_raster_edge(blank, 0, false));
+    assert(!rs_raster_edge(active, active, true) && !rs_raster_edge(active, active, false));
+    assert(!rs_raster_edge(blank, blank + 1, true) && !rs_raster_edge(blank, blank, false));
+    assert(rs_raster_edge(active, blank, true));
+    assert(rs_raster_edge(blank, (uint16_t)active, false));
+    assert(rs_raster_edge(active, (uint16_t)active, false));
+    assert(rs_raster_edge(blank, (uint16_t)blank, true));
+    for (unsigned n = 1; n <= 4; ++n) {
+        assert(!rs_blank_due(0, active, n) && !rs_blank_due(0, 0, n));
+        assert(rs_blank_due(0, blank, n));
+        for (unsigned delta = 0; delta <= 5; ++delta)
+            assert(rs_blank_due(blank, blank + (delta << 16), n) == (delta >= n));
+    }
     const unsigned status = ND2_GPU_IMAGE | XPDM_HEAP;
     for (unsigned wait = 0; wait < 2; ++wait) {
         assert(rs_can_switch(0, XPDM_HEAP, !wait));

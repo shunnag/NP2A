@@ -2,6 +2,7 @@
 // Mac port adapter for NPDISP's Windows 2000 protocol.
 #include "rs_guest.h"
 #include "rs_display.h"
+#include "rs_mp.h"
 #include "runtime.h"
 #include "rs_voodoo2.h"
 #include "mix.h"
@@ -54,6 +55,19 @@ static uint32_t mix_port(unsigned off, bool write, uint32_t value)
     return 0;
 }
 
+static uint64_t display_clock(uint32_t *hz, bool poll)
+{
+    *hz = pccore.realclock;
+    uint64_t ticks = rs_mp_device_ticks();
+    // A blocking poll may idle this CPU up to 10 us, bounded by its
+    // current budget. Other CPUs, IRQs and timers still run normally.
+    if (poll && CPU_REMCLOCK > 0) {
+        int32_t delay = (int32_t)(*hz / 100000);
+        CPU_REMCLOCK -= delay < CPU_REMCLOCK ? delay : CPU_REMCLOCK;
+    }
+    return ticks;
+}
+
 void rs_nd2_reset(void)
 {
     nd2_destroy(&rs_nd2);
@@ -64,6 +78,7 @@ void rs_nd2_reset(void)
     if (nd2_create(&rs_nd2, guest_page, NULL)) {
         rs_nd2.extension = rs_v2_transfer;
         rs_nd2.audio = mix_port;
+        rs_nd2.display_clock = display_clock;
         rs_nd2.sync_status = rs_runtime.deterministic;
         const char *value = getenv("NP2A_RS_NPDISP_BLIT");
         rs_nd2.accelerate = !value || strcmp(value, "0") != 0;

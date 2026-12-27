@@ -16,6 +16,7 @@ enum {
     ND2_RGB565 = 0x565, ND2_XRGB = 0x888,
     ND2_SCAN = 0x44, ND2_HAS_565 = 0x48, ND2_HAS_XRGB = 0x4c,
     ND2_HAS_GPU = 0x50, ND2_GPU_STATE = 0x54, ND2_GPU_FEATURES = 0x58,
+    ND2_RASTER_STATUS = 0x5c, ND2_RASTER_POLL = 0x60,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -26,8 +27,14 @@ enum {
     ND2_FEATURE_TAG = 0x52530000, ND2_D24S8 = 1,
     ND2_ARGB_TARGET = 2, ND2_SEPARATE_ALPHA = 4, ND2_TWO_SIDED = 8, ND2_ADDRESS_MODES = 16,
     ND2_GLIDE_DEPTH = 32, ND2_CHANNEL_TEXTURES = 64, ND2_SRGB = 128, ND2_DISPLAY_RAMP = 256,
-    ND2_SAMPLER_LOD = 512, ND2_GLIDE_MIPS = 1024, ND2_ANISOTROPY = 2048
+    ND2_SAMPLER_LOD = 512, ND2_GLIDE_MIPS = 1024, ND2_ANISOTROPY = 2048,
+    ND2_RASTER = 4096
 };
+
+// The high word counts starts of active scanout modulo 65536. Lines
+// include the vertical porch and sync pulse. Only full DWORD reads of
+// POLL may yield the remainder of a short CPU slice to the next event.
+enum { ND2_LINE = 0x3fff, ND2_RASTER_VALID = 0x4000, ND2_VBLANK = 0x8000 };
 
 // The display driver passes the three 256-WORD arrays from NT5.
 // Only the upper eight bits of each entry reach the virtual DAC.
@@ -88,6 +95,7 @@ typedef struct ND2 {
     void (*display_event)(struct ND2 *, unsigned kind, uint32_t source);
     unsigned (*extension)(struct ND2 *, uint32_t op);
     uint32_t (*audio)(unsigned offset, bool write, uint32_t value);
+    uint64_t (*display_clock)(uint32_t *hz, bool poll);
     // Only ordinary memory on the calling CPU. The page callback never
     // walks a device or exposes a guest pointer as a host address.
     uint8_t *(*page)(void *context, uint32_t linear, bool write);

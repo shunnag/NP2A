@@ -24,7 +24,8 @@ typedef struct {
     ULONG cards;
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, npot, ps20, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
-    BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, anisotropy;
+    BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, anisotropy, raster;
+    ULONG last_blank;
 #endif
 #endif
     void *bits;
@@ -185,6 +186,9 @@ BOOL APIENTRY DrvAssertMode(DHPDEV display, BOOL enable)
     if (ok) {
         // GDI can reactivate an existing PDEV without calling EnableSurface.
         Display *active = enable && p->surface ? p : NULL;
+#ifdef RS_XPDM_GPU
+        p->last_blank = 0;
+#endif
 #ifdef RS_XPDM_LAB
         if (primary != active) clear_context();
 #endif

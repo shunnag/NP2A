@@ -4,6 +4,22 @@
 #pragma once
 #include "nd2.h"
 
+// A wait started in the requested phase must cross its next edge.
+// The sequence changes at line zero. It also distinguishes a missed
+// edge (for example after preemption) from an unchanged status.
+static inline bool rs_raster_edge(uint32_t first, uint32_t sample, bool begin)
+{
+    if (!(first & sample & ND2_RASTER_VALID) || !!(sample & ND2_VBLANK) != begin) return false;
+    return !!(first & ND2_VBLANK) != begin || (first >> 16) != (sample >> 16);
+}
+
+static inline bool rs_blank_due(uint32_t previous, uint32_t sample, unsigned interval)
+{
+    if (!(sample & ND2_RASTER_VALID) || !(sample & ND2_VBLANK)) return false;
+    if (!(previous & ND2_RASTER_VALID)) return true;
+    return (uint16_t)((sample >> 16) - (previous >> 16)) >= interval;
+}
+
 static inline bool rs_can_switch(uint32_t state, uint32_t target, bool no_wait)
 {
     // An older host reads zero. A transfer into this exact page can

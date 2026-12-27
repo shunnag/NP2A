@@ -752,6 +752,23 @@ static unsigned command(ND2 *d, unsigned op)
     return OK;
 }
 
+static uint32_t raster(const ND2 *d, bool poll)
+{
+    const ND2State *s = &d->state;
+    if (!d->gpu || !d->display_clock || !nd2_paged(s->active) || s->mode > 2) return 0;
+    // DMT vertical totals at the 60 Hz refresh rate advertised by XPDM.
+    static const unsigned totals[3] = {525, 628, 806};
+    uint32_t hz = 0;
+    uint64_t ticks = d->display_clock(&hz, poll);
+    if (!hz) return 0;
+    // Split before multiplying, even for machines left on for years.
+    uint64_t scaled = ticks % hz * 60;
+    uint32_t frame = (uint32_t)(ticks / hz) * 60u + (uint32_t)(scaled / hz);
+    unsigned line = (unsigned)(scaled % hz * totals[s->mode] / hz);
+    return (frame << 16) | ND2_RASTER_VALID | line |
+           (line >= modes[s->mode].height ? ND2_VBLANK : 0);
+}
+
 static uint32_t reg_read(const ND2 *d, unsigned offset)
 {
     const ND2State *s = &d->state;
@@ -768,7 +785,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         return d->gpu ? ND2_FEATURE_TAG | ND2_D24S8 | ND2_ARGB_TARGET |
                         ND2_SEPARATE_ALPHA | ND2_TWO_SIDED | ND2_ADDRESS_MODES | ND2_GLIDE_DEPTH |
                         ND2_CHANNEL_TEXTURES | ND2_SRGB | ND2_SAMPLER_LOD | ND2_GLIDE_MIPS |
-                        ND2_ANISOTROPY | (d->output ? ND2_DISPLAY_RAMP : 0) : 0;
+                        ND2_ANISOTROPY | (d->output ? ND2_DISPLAY_RAMP : 0) |
+                        (d->display_clock ? ND2_RASTER : 0) : 0;
     case ND2_HAS_XRGB: return d->output ? ND2_XRGB : 0;
     case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
     case 0x28:
@@ -845,6 +863,8 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     }
     off = addr - ND2_CONTROL;
     if (off > ND2_PAGE - n) return UINT32_MAX;
+    if (n == 4 && (off == ND2_RASTER_STATUS || off == ND2_RASTER_POLL))
+        return raster(d, off == ND2_RASTER_POLL);
     if (n == 4 && !(off & 3) && off >= MIX_ID && off < MIX_LIMIT && d->audio)
         return d->audio(off, false, 0);
     if (off == ND2_GPU_STATE && n == 4 && d->fence) {

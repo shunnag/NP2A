@@ -502,6 +502,8 @@ static BOOL lighting(unsigned level)
     return TRUE;
 }
 
+#include "../scanout.h"
+
 static BOOL mode(IDirect3D8 *api)
 {
     pp.BackBufferWidth = width;
@@ -509,6 +511,7 @@ static BOOL mode(IDirect3D8 *api)
     pp.BackBufferFormat = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
     pp.BackBufferCount = 1;
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    if (scanout) pp.FullScreen_PresentationInterval = intervals[scan_mode()];
     pp.hDeviceWindow = window;
     pp.Windowed = FALSE;
     pp.EnableAutoDepthStencil = TRUE;
@@ -516,6 +519,7 @@ static BOOL mode(IDirect3D8 *api)
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
         transform && !software ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
+    if (scanout && !check_scanout()) return FALSE;
     if (skin) {
         D3DCAPS8 caps;
         TRY("Blending caps", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
@@ -645,6 +649,7 @@ static BOOL test(IDirect3D8 *api)
     if (!window) return FALSE;
     ShowWindow(window, SW_SHOWNORMAL);
     UpdateWindow(window);
+    if (scanout && !directdraw_scan()) return FALSE;
     for (unsigned i = 0; i < (small ? 2u : 3u); ++i) {
         width = modes[i];
         height = width * 3 / 4;
@@ -691,6 +696,8 @@ void start(void)
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
     aniso_test = !lstrcmpiA(mode, "aniso");
+    scanout = !lstrcmpiA(mode, "scanout");
+    if (scanout) mode = "tl";
     state_test = !lstrcmpiA(mode, "state");
     if (state_test) mode = "psvb";
     keep_test = !lstrcmpiA(mode, "keep");
@@ -721,6 +728,7 @@ void start(void)
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       skin ? "XYZB1, XYZB2 and XYZB3" :
                       channel_test ? "7 channel formats, 3 mip levels" :
+                      scanout ? "Scan lines, vertical blank and flip intervals" :
                       aniso_test ? "Anisotropic minification" :
                       lod_test ? "Signed mip bias and maximum mip level" :
                       keep_test ? "CPU background, Z-only and partial clears" :

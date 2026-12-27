@@ -176,14 +176,64 @@ static BOOL scan_page(Display *p, DWORD base)
 }
 #ifdef RS_XPDM_GPU
 #include "flip8.h"
+
+static DWORD raster_sample(Display *p)
+{
+    return can_flip(p) && p->raster ? p->registers[ND2_RASTER_STATUS / 4] : 0;
+}
+
+static DWORD wait_edge(Display *p, DWORD first, BOOL begin)
+{
+    // Keep a lost mode or a stopped device from hanging the desktop.
+    if (!(first & ND2_RASTER_VALID)) return 0;
+    for (unsigned n = 0; n < 131072; ++n) {
+        DWORD sample = p->registers[ND2_RASTER_POLL / 4];
+        if (!(sample & ND2_RASTER_VALID)) break;
+        if (rs_raster_edge(first, sample, begin)) return sample;
+    }
+    return 0;
+}
+
+static DWORD APIENTRY rs_scan_line(PDD_GETSCANLINEDATA d)
+{
+    EngAcquireSemaphore(lock);
+    DWORD sample = raster_sample(d->lpDD->dhpdev);
+    EngReleaseSemaphore(lock);
+    if (!(sample & ND2_RASTER_VALID)) return DDHAL_DRIVER_NOTHANDLED;
+    d->dwScanLine = (sample & ND2_VBLANK) ? 0 : sample & ND2_LINE;
+    d->ddRVal = (sample & ND2_VBLANK) ? DDERR_VERTICALBLANKINPROGRESS : DD_OK;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD APIENTRY rs_wait_blank(PDD_WAITFORVERTICALBLANKDATA d)
+{
+    Display *p = d->lpDD->dhpdev;
+    if (d->dwFlags != DDWAITVB_I_TESTVB && d->dwFlags != DDWAITVB_BLOCKBEGIN &&
+        d->dwFlags != DDWAITVB_BLOCKEND) return DDHAL_DRIVER_NOTHANDLED;
+    EngAcquireSemaphore(lock);
+    DWORD sample = raster_sample(p);
+    if (d->dwFlags != DDWAITVB_I_TESTVB)
+        sample = wait_edge(p, sample, d->dwFlags == DDWAITVB_BLOCKBEGIN);
+    EngReleaseSemaphore(lock);
+    d->bIsInVB = !!(sample & ND2_VBLANK);
+    d->ddRVal = sample & ND2_RASTER_VALID ? DD_OK : DDERR_GENERIC;
+    return DDHAL_DRIVER_HANDLED;
+}
 #endif
 static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle, DWORD frontHandle);
 static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
 {
     Display *p = d->lpDD->dhpdev;
-    if (!can_flip(p) ||
-        (d->dwFlags & ~(DDFLIP_WAIT | DDFLIP_DONOTWAIT | DDFLIP_NOVSYNC)))
-        return DDHAL_DRIVER_NOTHANDLED;
+    if (!can_flip(p)) return DDHAL_DRIVER_NOTHANDLED;
+    DWORD allowed = DDFLIP_WAIT | DDFLIP_DONOTWAIT | DDFLIP_NOVSYNC;
+#ifdef RS_XPDM_GPU
+    unsigned interval = d->dwFlags >> 24;
+    // The NT5 runtime also sends 1 << 24 for DEFAULT and ONE when
+    // FLIPINTERVAL is enabled. Some SDKs name only intervals 2..4.
+    if (p->raster && !(d->dwFlags & DDFLIP_NOVSYNC) && interval >= 1 && interval <= 4)
+        allowed |= DDFLIP_INTERVAL2 | DDFLIP_INTERVAL3 | DDFLIP_INTERVAL4;
+#endif
+    if (d->dwFlags & ~allowed) return DDHAL_DRIVER_NOTHANDLED;
     RECTL full = {0, 0, (LONG)p->width, (LONG)p->height};
     PDD_SURFACE_GLOBAL front = video_surface(p, d->lpSurfCurr, &full);
     PDD_SURFACE_GLOBAL back = video_surface(p, d->lpSurfTarg, &full);
@@ -196,13 +246,30 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
         return DDHAL_DRIVER_HANDLED;
     EngAcquireSemaphore(lock);
 #ifdef RS_XPDM_GPU
-    if (!rs_can_switch(p->registers[ND2_GPU_STATE / 4], back->fpVidMem, d->dwFlags & DDFLIP_DONOTWAIT)) {
+    DWORD blank = 0;
+    if (!can_flip(p) ||
+        !rs_can_switch(p->registers[ND2_GPU_STATE / 4], back->fpVidMem, d->dwFlags & DDFLIP_DONOTWAIT)) {
         d->ddRVal = DDERR_WASSTILLDRAWING;
         EngReleaseSemaphore(lock);
         return DDHAL_DRIVER_HANDLED;
     }
+    if (p->raster && !(d->dwFlags & DDFLIP_NOVSYNC)) {
+        blank = raster_sample(p);
+        if (!interval) interval = 1;
+        for (unsigned i = 0; i < interval && !(d->dwFlags & DDFLIP_DONOTWAIT) &&
+             !rs_blank_due(p->last_blank, blank, interval); ++i)
+            blank = wait_edge(p, blank, TRUE);
+        if (!rs_blank_due(p->last_blank, blank, interval)) {
+            d->ddRVal = blank ? DDERR_WASSTILLDRAWING : DDERR_GENERIC;
+            EngReleaseSemaphore(lock);
+            return DDHAL_DRIVER_HANDLED;
+        }
+    }
 #endif
     if (scan_page(p, back->fpVidMem)) {
+#ifdef RS_XPDM_GPU
+        p->last_blank = blank;
+#endif
         PDD_SURFACE_MORE more = d->lpSurfCurr->lpSurfMore;
         PDD_SURFACE_MORE next = d->lpSurfTarg->lpSurfMore;
         flip_target(front->fpVidMem, back->fpVidMem, more ? more->dwSurfaceHandle : 0,
@@ -373,6 +440,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->srgb = nd2_features(features, ND2_SRGB);
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
     p->anisotropy = nd2_features(features, ND2_ANISOTROPY);
+    p->raster = nd2_features(features, ND2_RASTER);
     p->argb = nd2_features(features, ND2_ARGB_TARGET);
     p->alpha_blend = nd2_features(features, ND2_ARGB_TARGET | ND2_SEPARATE_ALPHA);
     EngReleaseSemaphore(lock);
@@ -383,6 +451,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     DWORD features = p == primary ? p->registers[ND2_GPU_FEATURES / 4] : 0;
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
     p->anisotropy = nd2_features(features, ND2_ANISOTROPY);
+    p->raster = nd2_features(features, ND2_RASTER);
     EngReleaseSemaphore(lock);
 #endif
     *n = 1;
@@ -412,6 +481,12 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     c->dwSize = sizeof(*c);
     c->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_3D;
     c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED;
+#ifdef RS_XPDM_GPU
+    if (p->raster && can_flip(p)) {
+        c->dwCaps |= DDCAPS_READSCANLINE;
+        c->dwCaps2 |= DDCAPS2_FLIPNOVSYNC | DDCAPS2_FLIPINTERVAL;
+    }
+#endif
 #ifdef RS_XPDM_DDI9
     if (p->display_ramp) c->dwCaps2 |= DDCAPS2_PRIMARYGAMMA;
 #endif
@@ -437,6 +512,13 @@ BOOL APIENTRY DrvEnableDirectDraw(DHPDEV dh, DD_CALLBACKS *drv, DD_SURFACECALLBA
     drv->MapMemory = rs_map;
     drv->CanCreateSurface = rs_can;
     drv->CreateSurface = rs_create;
+#ifdef RS_XPDM_GPU
+    if (can_flip((Display *)dh) && ((Display *)dh)->raster) {
+        drv->dwFlags |= DDHAL_CB32_WAITFORVERTICALBLANK | DDHAL_CB32_GETSCANLINE;
+        drv->WaitForVerticalBlank = rs_wait_blank;
+        drv->GetScanLine = rs_scan_line;
+    }
+#endif
     surface->dwSize = sizeof(*surface);
     surface->dwFlags = DDHAL_SURFCB32_BLT | DDHAL_SURFCB32_DESTROYSURFACE;
     surface->DestroySurface = rs_destroy;
@@ -453,6 +535,9 @@ void APIENTRY DrvDisableDirectDraw(DHPDEV dh)
 {
     EngAcquireSemaphore(lock);
     if (primary == (Display *)dh) {
+#ifdef RS_XPDM_GPU
+        primary->last_blank = 0;
+#endif
         scan_page(primary, 0);
         clear_context();
     }

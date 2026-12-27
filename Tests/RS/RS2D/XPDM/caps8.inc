@@ -76,6 +76,14 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.PrimitiveMiscCaps = t->dwMiscCaps;
         c.RasterCaps = t->dwRasterCaps;
 #ifdef RS_XPDM_GPU
+        if (primary && primary->raster && can_flip(primary)) {
+            c.Caps |= D3DCAPS_READ_SCANLINE;
+            // NT5 derives the public PresentationIntervals from these
+            // DirectDraw flags in both DDI caps, including DDI 9 below.
+            c.Caps2 |= DDCAPS2_FLIPNOVSYNC | DDCAPS2_FLIPINTERVAL;
+            c.PresentationIntervals |= D3DPRESENT_INTERVAL_ONE | D3DPRESENT_INTERVAL_TWO |
+                                       D3DPRESENT_INTERVAL_THREE | D3DPRESENT_INTERVAL_FOUR;
+        }
         if (primary && primary->sampler_lod) c.RasterCaps |= D3DPRASTERCAPS_MIPMAPLODBIAS;
 #endif
         c.ZCmpCaps = t->dwZCmpCaps;
@@ -154,6 +162,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             Caps9 out;
             zero_bytes(&out, sizeof out);
             c.Caps2 = 0x20000000u; // D3DCAPS2_DYNAMICTEXTURES
+            if (primary && primary->raster && can_flip(primary))
+                c.Caps2 |= DDCAPS2_FLIPNOVSYNC | DDCAPS2_FLIPINTERVAL;
             if (primary && primary->display_ramp) c.Caps2 |= DDCAPS2_PRIMARYGAMMA;
             c.RasterCaps |= 0x01000000u; // D3DPRASTERCAPS_SCISSORTEST
             vertex_copy8(&out.common, &c, sizeof c);

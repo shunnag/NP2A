@@ -189,6 +189,15 @@ static uint64_t single_timestamp(void)
     return CPU_MSR_TSC - prepaid + ((int64_t)CPU_BASECLOCK - CPU_REMCLOCK);
 }
 
+uint64_t rs_mp_device_ticks(void)
+{
+    // Both processors see the same time in a shared quantum. When
+    // the APs are parked the BSP may run a much longer slice alone.
+    // Never include a processor's APIC TSC bias or touch the gameport.
+    if (!rs_apic_active) return single_timestamp();
+    return rs_mp_count > 1 && CPU_BASECLOCK <= QUANTUM ? elapsed : clock_now();
+}
+
 uint64_t rs_mp_tsc(void)
 {
 #if defined(SUPPORT_GAMEPORT)

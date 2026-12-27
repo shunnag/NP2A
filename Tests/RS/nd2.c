@@ -1103,6 +1103,64 @@ static void display_ramps(void)
     puts("NPDISP RS: 131072 ramp samples, raw VRAM, fades and NT5 restores OK");
 }
 
+static uint64_t scan_tick;
+static uint32_t scan_hz;
+static unsigned scan_reads, scan_polls;
+static uint64_t scan_clock(uint32_t *hz, bool poll)
+{
+    *hz = scan_hz;
+    if (poll) ++scan_polls;
+    else ++scan_reads;
+    return scan_tick;
+}
+
+static void scan_timing(void)
+{
+    static const unsigned w[] = {640, 800, 1024}, h[] = {480, 600, 768}, n[] = {525, 628, 806};
+    assert(device.gpu && !nd2_features(get(ND2_GPU_FEATURES), ND2_RASTER));
+    assert(!get(ND2_RASTER_STATUS) && !get(ND2_RASTER_POLL));
+    device.display_clock = scan_clock;
+    assert(nd2_features(get(ND2_GPU_FEATURES), ND2_RASTER));
+    assert(!get(ND2_RASTER_STATUS) && !get(ND2_RASTER_POLL));
+    for (unsigned bits = 16; bits <= 32; bits += 16) {
+        for (unsigned i = 0; i < 3; ++i) {
+            put(8, w[i]); put(12, h[i]); put(16, bits); put(20, w[i] * bits / 8);
+            put(24, bits == 16 ? ND2_RGB565 : ND2_XRGB);
+            scan_hz = 0;
+            assert(!get(ND2_RASTER_STATUS));
+            scan_hz = 60 * n[i] * 7319;
+            scan_polls = scan_reads = 0;
+            for (unsigned y = 0; y < n[i]; ++y) {
+                uint32_t sample = 0xffff0000u | ND2_RASTER_VALID | y | (y < h[i] ? 0 : ND2_VBLANK);
+                scan_tick = (65535ull * n[i] + y) * 7319;
+                assert(get(ND2_RASTER_STATUS) == sample);
+                scan_tick += 7318;
+                assert(get(ND2_RASTER_POLL) == sample);
+            }
+            ++scan_tick;
+            assert(get(ND2_RASTER_STATUS) == ND2_RASTER_VALID);
+            put(ND2_RASTER_STATUS, UINT32_MAX);
+            put(ND2_RASTER_POLL, UINT32_MAX);
+            assert(!nd2_read(&device, ND2_CONTROL + ND2_RASTER_POLL, 2));
+            assert(!nd2_read(&device, ND2_CONTROL + ND2_RASTER_POLL - 1, 4));
+            assert(scan_polls == n[i] && scan_reads == n[i] + 1);
+            scan_hz = 235929601; // inexact divisor at 60 Hz
+            scan_tick = UINT64_MAX;
+            __uint128_t time = (__uint128_t)scan_tick * 60;
+            unsigned sample = get(ND2_RASTER_STATUS);
+            assert((sample >> 16) == (uint16_t)(time / scan_hz));
+            assert((sample & ND2_LINE) == (time * n[i] / scan_hz) % n[i]);
+            put(24, 2);
+            assert(!get(ND2_RASTER_STATUS));
+        }
+    }
+    put(24, 1);
+    assert(!get(ND2_RASTER_STATUS));
+    put(24, 2);
+    device.display_clock = NULL;
+    puts("NPDISP RS: six 60 Hz modes, raster boundaries, polling and counter wrap OK");
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -1120,6 +1178,7 @@ int main(void)
     dd_rectangles(32);
     dd_rectangles(16);
     display_ramps();
+    scan_timing();
     puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, 5184 scaled rectangles, fills and invalid spans OK");
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);

@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs812.hdm"
 ```
 
-このFDには0.8.20の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.15が入ります。
+このFDには0.8.21の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.16が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -343,6 +343,41 @@ Direct3D 8・9 の [MIPMAPLODBIAS と MAXMIPLEVEL](https://learn.microsoft.com/e
   [遠近のある面](../../Tests/RS/RS2D/XPDM/test-metal-lod8.inc)の4倍・8倍の試験では
   各画素の期待値を独立に計算しました。3段の固定機能とピクセルシェーダー、
   Metal と失敗時の再描画を合わせた131,072画素が一致しました。
+
+### 0.8.21の走査線と垂直同期
+
+Windows 2000 が全画面で使う 60 Hz の仮想モニターを、ゲストの時計で進めます。
+640×480、800×600、1024×768 の各 16・32 ビットに対応します。
+1 周は順に 525、628、806 走査線です。総走査線数は
+[DMT のタイミング表](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/drm_edid.c)
+に合わせ、リフレッシュレートは表示ドライバが通知する 60 Hz に統一しています。
+Mac の実際のディスプレイの走査位置や、ウインドウ表示の転送時刻とは独立に動作します。
+
+- [DirectDraw の走査線](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_getscanline)
+  は上端が 0 です。垂直帰線中は `DDERR_VERTICALBLANKINPROGRESS` を返します。
+  [帰線の開始待ち](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_waitforverticalblank)
+  を帰線中に呼ぶと、次の開始まで待ちます。終了待ちは次の表示開始まで待ちます。
+- [ページ切り替え](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/nf-ddraw-idirectdrawsurface7-flip)
+  では、直前の同期切り替えから指定回数の帰線が来るまで待ちます。
+  `DDFLIP_DONOTWAIT` でまだ切り替えられない場合は `DDERR_WASSTILLDRAWING` を返します。
+  `DDFLIP_NOVSYNC` は帰線を待ちません。GPU が使っているページの保護はどちらでも有効です。
+- DirectX 9.0c では [Direct3D の表示間隔](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dpresent)
+  を有効にするため、DirectDraw の `dwCaps2` と DDI 8・9 の `Caps2` の両方に
+  `DDCAPS2_FLIPINTERVAL` と `DDCAPS2_FLIPNOVSYNC` を設定します。
+  `PresentationIntervals` だけを変更した試験では、アプリから見えるフラグが 1 のままでした。
+  `DEFAULT` と `ONE` の場合もランタイムが `1 << 24` を渡すことを確認しました。
+- [Mac 側](../../Sources/NP2Core/rs/nd2.c)の機能レジスタ `0x58` が
+  `ND2_RASTER` を返すときだけ使います。DDI 8 専用版では 0.7.16 からです。
+  `0x5c` で状態を読み、`0x60` で待ちます。上位 16 ビットは 0 行目で進むカウンター、
+  下位は帰線中、有効、14 ビットの走査線番号です。待ち用の読み取りで休止できるのは
+  実行中の CPU の残り時間のうち最大 10 µs です。どちらも 32 ビット読み取り専用です。
+
+[試験プログラム](../../Guest/Windows2000/Voodoo2/scanout.h)の
+`A:\RSDX8.EXE /scanout` と `A:\RSDX9.EXE /scanout` は帰線の開始と終了、
+可視領域の上半分と下半分、6 種類の表示間隔を調べます。各モードで 1 枚目の後の
+12 回を計り、即時、既定、1、2、3、4 回ごとの順に約 0、200、200、400、600、800 ms
+になることをゲスト側で確認します。これとは別に従来の画素検査も実行します。
+通常版のテストには `--rsdx8-scanout` または `--rsdx9-scanout` を指定します。
 
 ### 画面端の奥行きと描画の復旧
 

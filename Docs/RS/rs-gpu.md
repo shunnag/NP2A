@@ -6,9 +6,9 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.15 | RS-GPU | なし |
-| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.15 | RS-GPU | なし |
-| [DDI 9で動的な更新、画面外の画像転送、アルファを保持する描画先、色とアルファの個別の合成、管理テクスチャ、頂点・ピクセルシェーダー2.0、D24S8と両面ステンシル、テクスチャの反転と境界色、sRGB変換、表示ガンマ、ミップレベルの指定、最大8倍の異方性フィルタ、深度バイアス、色の書き込み制限と合成を試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.20 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.16 | RS-GPU | なし |
+| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.16 | RS-GPU | なし |
+| [DDI 9で動的な更新、画面外の画像転送、アルファを保持する描画先、色とアルファの個別の合成、管理テクスチャ、頂点・ピクセルシェーダー2.0、D24S8と両面ステンシル、テクスチャの反転と境界色、sRGB変換、表示ガンマ、ミップレベルの指定、最大8倍の異方性フィルタ、深度バイアス、色の書き込み制限と合成を試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.21 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -258,6 +258,10 @@ RS-GPU 0.7.11でも、[ULの旧製品向け案内](https://benchmarks.ul.com/leg
 合否やfpsの計算には常にコアの外も含むMacの経過時間を使います。これらの項目のない記録は、値を補わずに従来の項目だけを集計します。
 
 ### ページの切り替えとMacへの転送
+
+0.7.16 と 0.8.21 以降では、対応する Mac 版と組み合わせると
+[走査線、帰線状態と 1～4 回ごとの垂直同期](windows2000-dx9.md#0821の走査線と垂直同期)
+を利用できます。即時表示を指定した全画面の切り替えは帰線を待ちません。
 
 RS-GPU 0.7.10では、Windows側の [Flip](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_surfcb_flip) と [GetFlipStatus](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_surfcb_getflipstatus) に、Metalで処理中の表示ページの状態を伝えます。ホストとドライバの両方を更新してください。
 

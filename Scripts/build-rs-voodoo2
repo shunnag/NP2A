@@ -143,7 +143,9 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /lod   正負の LOD 補正、補間とミップレベルの制限を検査\n"
                          "A:\\RSDX9.EXE /lodsw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /aniso   縦、横、斜めの異方性フィルタと補間を検査\n"
-                         "A:\\RSDX9.EXE /anisosw 同じ試験をソフトウェア頂点処理で実行\n")
+                         "A:\\RSDX9.EXE /anisosw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /scanout   走査線、垂直帰線と画面切り替えの間隔も検査\n"
+                         "A:\\RSDX9.EXE /scanoutsw 同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"
