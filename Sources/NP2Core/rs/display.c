@@ -4,20 +4,66 @@
 #include "rs_display.h"
 #include "runtime.h"
 #include "rs_voodoo2.h"
+#include "mix.h"
 #include "bits.h"
 #include <pccore.h>
+#include <sound/sound.h>
 #include <statsave.h>
 #include <stdlib.h>
 
 uint8_t rs_nd2_requested;
 ND2 rs_nd2;
 
+_Static_assert((unsigned)MIX_PAGE == ND2_PAGE && (unsigned)MIX_LIMIT <= ND2_PAGE, "RS-Mix window");
+static RSMix mixer;
+static uint64_t playing;
+static bool programmed;
+
+static const uint8_t *mix_page(void *unused, uint32_t physical)
+{
+    (void)unused;
+    // DMA uses physical RAM, never the calling process's page tables.
+    if (CPU_ADRSMASK != UINT32_MAX) return NULL;
+    return rs_guest_ram(physical);
+}
+
+static void SOUNDCALL mix_stream(void *unused, SINT32 *pcm, UINT frames)
+{
+    (void)unused;
+    if (playing && rs_nd2.pixels)
+        rs_mix_render(&mixer, playing, pcm, frames, soundcfg.rate, mix_page, NULL);
+}
+
+void rs_mix_bind(void)
+{
+    // The sound manager's once-per-stream guard also covers state loads.
+    if (rs_nd2.pixels) sound_streamregist(NULL, mix_stream);
+}
+
+static uint32_t mix_port(unsigned off, bool write, uint32_t value)
+{
+    if (!write && off == MIX_ID) return MIX_SIGNATURE;
+    // Finish the old samples before changing rate, gain or buffer, and
+    // advance the cursor to the current emulated clock before polling.
+    bool voice = off >= MIX_VOICES && off < MIX_LIMIT;
+    bool start = voice && off % MIX_STRIDE == MIX_CTRL && write && value == MIX_RUN;
+    bool poll = voice && off % MIX_STRIDE == MIX_PLAYHEAD;
+    if (start || (playing && (write || poll))) sound_sync();
+    if (!write) return rs_mix_read(&mixer, off);
+    if (rs_mix_write(&mixer, &playing, off, value)) programmed = true;
+    return 0;
+}
+
 void rs_nd2_reset(void)
 {
     nd2_destroy(&rs_nd2);
+    rs_mix_reset(&mixer);
+    programmed = false;
+    playing = 0;
     if (!rs_nd2_requested || np2cfg.usegd5430) return;
     if (nd2_create(&rs_nd2, guest_page, NULL)) {
         rs_nd2.extension = rs_v2_transfer;
+        rs_nd2.audio = mix_port;
         rs_nd2.sync_status = rs_runtime.deterministic;
         const char *value = getenv("NP2A_RS_NPDISP_BLIT");
         rs_nd2.accelerate = !value || strcmp(value, "0") != 0;
@@ -60,6 +106,7 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 // The upper bit is outside the VRAM range. Only an initialized
 // integrated 3D target adds private planes to the NPDISP record.
 #define GPU_IMAGE 0x80000000u
+#define MIX_IMAGE 0x40000000u
 
 bool rs_nd2_save(STFLAGH file)
 {
@@ -71,6 +118,10 @@ bool rs_nd2_save(STFLAGH file)
         rs_nd2.gpu_finish();
         header.size |= GPU_IMAGE;
     }
+    if (programmed) {
+        if (!rs_mix_valid(&mixer)) return false;
+        header.size |= MIX_IMAGE;
+    }
     uint32_t crc = update_crc(UINT32_MAX, &header, sizeof(header));
     crc = update_crc(crc, rs_nd2.pixels, rs_nd2.written);
     if (statflag_write(file, &header, sizeof(header)) ||
@@ -78,6 +129,10 @@ bool rs_nd2_save(STFLAGH file)
     if (rs_nd2.gpu_used) {
         if (statflag_write(file, rs_nd2.gpu, ND2_GPU_BYTES)) return false;
         crc = update_crc(crc, rs_nd2.gpu, ND2_GPU_BYTES);
+    }
+    if (programmed) {
+        if (statflag_write(file, &mixer, sizeof mixer)) return false;
+        crc = update_crc(crc, &mixer, sizeof mixer);
     }
     if (nd2_paged(header.state.active)) {
         uint32_t base = rs_nd2.scan_base;
@@ -107,17 +162,19 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header))) return false;
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
     bool gpu = !!(header.size & GPU_IMAGE);
-    header.size &= ~GPU_IMAGE;
+    bool audio = !!(header.size & MIX_IMAGE);
+    header.size &= ~(GPU_IMAGE | MIX_IMAGE);
     unsigned bytes_gpu = gpu ? ND2_GPU_BYTES : 0;
+    unsigned bytes_audio = audio ? sizeof mixer : 0;
     if ((gpu && !rs_nd2.gpu) || header.size > ND2_SIZE ||
-        size < sizeof(header) + header.size + bytes_gpu + sizeof(crc) ||
+        size < sizeof(header) + header.size + bytes_gpu + bytes_audio + sizeof(crc) ||
         !nd2_valid(&header.state)) return false;
     // Even a failed restore may have overwritten part of the heap.
     if (restore) {
         if (rs_nd2.gpu_finish) rs_nd2.gpu_finish();
         rs_nd2.texture_epoch = 0;
     }
-    unsigned extra = size - sizeof(header) - header.size - bytes_gpu - sizeof(crc);
+    unsigned extra = size - sizeof(header) - header.size - bytes_gpu - bytes_audio - sizeof(crc);
     uint8_t buf[16384];
     for (unsigned i = 0; i < header.size; ) {
         unsigned n = header.size - i;
@@ -134,6 +191,11 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         if (statflag_read(file, out, n)) return false;
         sum = update_crc(sum, out, n);
         i += n;
+    }
+    RSMix saved;
+    if (audio) {
+        if (statflag_read(file, &saved, sizeof saved) || !rs_mix_valid(&saved)) return false;
+        sum = update_crc(sum, &saved, sizeof saved);
     }
     ND2Pointer cursor = {0};
     uint8_t *shape = NULL;
@@ -183,6 +245,10 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         rs_nd2.gpu_used = gpu;
         rs_nd2.state = header.state;
         rs_nd2.written = header.size;
+        if (audio) mixer = saved;
+        else rs_mix_reset(&mixer);
+        programmed = audio;
+        playing = rs_mix_mask(&mixer);
         rs_nd2.scan_base = base;
         free(rs_nd2.shape);
         rs_nd2.cursor = cursor;

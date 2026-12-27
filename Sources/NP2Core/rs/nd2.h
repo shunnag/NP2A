@@ -87,6 +87,7 @@ typedef struct ND2 {
     void *present_context;
     void (*display_event)(struct ND2 *, unsigned kind, uint32_t source);
     unsigned (*extension)(struct ND2 *, uint32_t op);
+    uint32_t (*audio)(unsigned offset, bool write, uint32_t value);
     // Only ordinary memory on the calling CPU. The page callback never
     // walks a device or exposes a guest pointer as a host address.
     uint8_t *(*page)(void *context, uint32_t linear, bool write);

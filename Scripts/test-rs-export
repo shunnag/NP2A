@@ -111,6 +111,7 @@ def test_build(tree, label):
         verify("python3", "Tests/RS/gpu-timing.py")
         verify("Scripts/benchmark-rs-checkpoint", "--self-test")
         verify("Scripts/test-rs-nd2-core")
+        verify("Scripts/test-rs-mix", "--sanitize")
         verify("Scripts/test-rs-lab", "--x87", "--build-only", "--write-disk", str(tree.parent / "lab.hdm"))
         standalone = run(tree, "Scripts/export-core-patch")
         included = [s for s in standalone.splitlines() if s.startswith(b"Included: ")]
@@ -394,6 +395,13 @@ def main():
                          "Tests/RS/Mouse/scroll.h", "Tests/RS/ND2/wheel.inc",
                          "Scripts/build-rs-mouse", "Scripts/test-rs-mouse", "Tests/RS/Mouse/packet.c"} <= paths,
                         label + " lost the guest filter or mouse tests")
+                require({"Sources/NP2Core/rs/mixreg.h", "Sources/NP2Core/rs/mix.h",
+                         "Scripts/build-rs-mix", "Scripts/test-rs-mix", "Tests/RS/Mix/render.c",
+                         "Tests/RS/ND2/mix.inc", "Sources/NP2Core/port/np2a_soundmng.c",
+                         *("Guest/Windows2000/Mix/" + name for name in (
+                             "setup.c", "check.c", "rsmix.cpp", "rsmix.inf", "portcls.def", "machine.h",
+                             "stream.h", "controls.h", "graph.h", "readme-ja.txt"))} <= paths,
+                        label + " lost the RS-Mix playback device or tests")
                 require({"Scripts/prepare-rs-win2000-display", "Tests/RS/ND2/setup.c",
                          "Patches/NP2kai/0125-rs-nd2-movsd.patch", "Tests/RS/ND2/span.inc",
                          "Tests/RS/ND2/test-setup.py", "Tests/RS/Win32/dialog.h",

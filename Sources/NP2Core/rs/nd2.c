@@ -4,6 +4,7 @@
 // The driver delegates only the operations advertised in the flags.
 #include "nd2.h"
 #include "nd2_rect.h"
+#include "mixreg.h"
 _Static_assert((unsigned)ND2_DD_END <= ND2_SIZE, "DirectDraw heap exceeds NPDISP memory");
 #include <stdlib.h>
 #include <string.h>
@@ -844,6 +845,8 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     }
     off = addr - ND2_CONTROL;
     if (off > ND2_PAGE - n) return UINT32_MAX;
+    if (n == 4 && !(off & 3) && off >= MIX_ID && off < MIX_LIMIT && d->audio)
+        return d->audio(off, false, 0);
     if (off == ND2_GPU_STATE && n == 4 && d->fence) {
         const ND2Fence *f = d->fence;
         // In deterministic runs the host GPU's scheduling must not
@@ -879,6 +882,10 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
     off = addr - ND2_CONTROL;
     if (off > ND2_PAGE - n) return;
     if (n == 4 && !(off & 3)) {
+        if (off >= MIX_ID && off < MIX_LIMIT && d->audio) {
+            d->audio(off, true, value);
+            return;
+        }
         reg_write(d, off, value);
         return;
     }

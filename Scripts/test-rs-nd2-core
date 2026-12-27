@@ -48,6 +48,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         out.write(b"\n" + (tests / "xe10.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/display.c").open("ab") as out:
         out.write(b"\n" + (tests / "map.inc").read_bytes())
+        out.write(b"\n" + (tests / "mix.inc").read_bytes())
         out.write(b"\n" + (tests / "span.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/storage.c").open("ab") as out:
         out.write(b"\n" + (tests / "storage.inc").read_bytes())
@@ -137,6 +138,35 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     run("other", board="false")
     run("other", cirrus="true")
     print(f"NPDISP: page tables, MMIO, framebuffer, reset, state round trip, {len(bad)} invalid states, 2 incompatible boards OK")
+    old = base / "without-mix.s0"
+    old.write_bytes(data)
+    run("mix-save")
+    data = state.read_bytes()
+    size, = struct.unpack_from("<I", data, pos + 12)
+    start = pos + 16
+    checksum = start + size - 4
+    mix = start + 36 + 4099
+    if (size != 36 + 4099 + 16 + 48 * 48 + 4 or
+            struct.unpack_from("<I", data, start + 32)[0] != 4099 | 0x40000000 or
+            data[mix:mix+4] != b"RSX1"):
+        raise SystemExit("Unexpected RS-Mix layout")
+    bad = []
+    invalid("mix-short", data[:checksum-1])
+    invalid("mix-crc", data[:mix+8] + bytes([data[mix+8] ^ 1]) + data[mix+9:])
+    # Recompute CRC-32C to exercise semantic validation in preflight.
+    for off, value in ((0, 0), (4, 4), (8, 65537), (16, 4), (20, 0x200001), (24, 65537),
+                       (28, 0), (32, 7), (36, 4), (40, 0xffffffff), (44, 0), (48, 65537)):
+        b = bytearray(data)
+        struct.pack_into("<I", b, mix + off, value)
+        crc = 0xffffffff
+        for byte in b[start:checksum]:
+            crc ^= byte
+            for _ in range(8):
+                crc = (crc >> 1) ^ ((crc & 1) * 0x82f63b78)
+        struct.pack_into("<I", b, checksum, crc ^ 0xffffffff)
+        invalid(f"mix-{off}", b)
+    run("mix-restore", old, *bad)
+    print(f"RS-Mix: DMA, mid-sample resume, old states and {len(bad)} invalid images OK", flush=True)
     run("save-pointer")
     data = state.read_bytes()
     pos = data.index(b"NPDISP2K\0\0")

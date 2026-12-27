@@ -9,6 +9,7 @@ extern ND2 rs_nd2;
 
 struct TagStatFlagHandle;
 void rs_nd2_reset(void);
+void rs_mix_bind(void);
 bool rs_nd2_save(struct TagStatFlagHandle *file);
 bool rs_nd2_load(struct TagStatFlagHandle *file, unsigned size, bool restore);
 static inline bool rs_nd2_mmio(uint32_t address)

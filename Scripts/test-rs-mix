@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Check the RS-Mix register ABI, resampling and cycles without guest media.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument("--sanitize", action="store_true")
+p.add_argument("--llvm-mingw", type=Path, help="also build the Windows 2000 tools twice and compare")
+args = p.parse_args()
+with tempfile.TemporaryDirectory(prefix="rs-mix-test-") as tmp:
+    work = Path(tmp)
+    exe = work / "render"
+    subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                    *(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"] if args.sanitize else []),
+                    "-I", ROOT / "Sources/NP2Core/rs", ROOT / "Tests/RS/Mix/render.c",
+                    "-o", exe, "-lm"], check=True)
+    subprocess.run([exe], check=True)
+    if args.llvm_mingw:
+        builder = runpy.run_path(str(ROOT / "Scripts/build-rs-mix"))
+        media = builder["MEDIA"]
+        disks = []
+        for name in ("first", "second"):
+            folder = work / name
+            folder.mkdir()
+            files = builder["build"](folder, args.llvm_mingw.resolve())
+            disks.append(media["floppy"](files))
+            if media["read_disk"](disks[-1]) != files:
+                raise SystemExit("RS-Mix disk verification failed")
+        if disks[0] != disks[1]:
+            raise SystemExit("RS-Mix guest builds differ")
+        print("RS-Mix Windows 2000 driver, installer, playback check and HDM are reproducible")

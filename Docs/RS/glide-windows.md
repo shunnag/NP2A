@@ -64,6 +64,11 @@ Manager に Glide が表示されなくても、上記のファイルが揃っ�
 
 ### Windows 2000 のタイマーと音源
 
+RS-GPU を使う場合は [RS-Mix](windows2000-mix.md) を複製に追加できます。
+Windows 2000 の DirectSound から複数の音を別々の速度で再生し、Mac 側で合成します。
+従来の Mate-X PCM を残したまま、コントロール パネルで再生先を切り替えられます。
+RS-Mix を導入しない場合は、以下の構成を引き続き使えます。
+
 ランチャーはゲームの起動直前に [timeBeginPeriod](https://learn.microsoft.com/en-us/windows/win32/api/timeapi/nf-timeapi-timebeginperiod)
 で 1 ms の分解能を要求します。Windows 2000 ではゲスト全体に影響します。
 要求が成功した場合だけ、ゲームの終了を待ってから `timeEndPeriod(1)` を呼びます。

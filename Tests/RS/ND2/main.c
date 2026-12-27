@@ -10,6 +10,7 @@ extern int rs_wheel_check(void);
 extern int rs_mov_check(void);
 extern int rs_x87_loop_check(void);
 extern int nd2_map_test(void);
+extern int nd2_mix_test(int stage);
 extern int nd2_span_test(void);
 extern int nd2_shape_test(int clear);
 extern int nd2_draw_test(int phase);
@@ -163,6 +164,21 @@ int main(int argc, char **argv)
             REQUIRE(storage_test(-1));
             REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
         }
+    } else if (!strcmp(argv[2], "mix-save")) {
+        REQUIRE(nd2_board() && nd2_draw_test(0) && nd2_mix_test(0));
+        REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        api->reset();
+        REQUIRE(nd2_mix_test(1));
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK && nd2_mix_test(2));
+    } else if (!strcmp(argv[2], "mix-restore")) {
+        REQUIRE(argc >= 6 && nd2_board() && nd2_mix_test(1));
+        for (int i = 5; i < argc; ++i) {
+            REQUIRE(api->state_load(argv[i]) == NP2A_ERROR_FAILED);
+            REQUIRE(nd2_mix_test(1));
+        }
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK && nd2_mix_test(2));
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK);
+        REQUIRE(api->state_load(argv[4]) == NP2A_OK && nd2_mix_test(1));
     } else if (!strcmp(argv[2], "other")) {
         REQUIRE(!nd2_board());
         REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
