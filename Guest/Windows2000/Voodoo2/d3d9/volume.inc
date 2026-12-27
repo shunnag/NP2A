@@ -1,0 +1,139 @@
+// The last two mips are 1x1x2 and 1x1x1. Keep the managed copy over
+// five resets, changing just two slices on every mode switch.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static IDirect3DVolumeTexture9 *managed_volume, *local_volume, *source_volume;
+static IDirect3DPixelShader9 *volume_shader;
+static DWORD changed_volume;
+
+static void release_volumes(void)
+{
+    if (source_volume) IDirect3DVolumeTexture9_Release(source_volume);
+    if (local_volume) IDirect3DVolumeTexture9_Release(local_volume);
+    source_volume = local_volume = NULL;
+}
+
+static BOOL check_volumes(IDirect3D9 *api, D3DFORMAT desktop)
+{
+    DWORD types = D3DPTEXTURECAPS_VOLUMEMAP | D3DPTEXTURECAPS_MIPVOLUMEMAP;
+    DWORD filters = D3DPTFILTERCAPS_MINFPOINT | D3DPTFILTERCAPS_MAGFPOINT |
+                    D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFLINEAR |
+                    D3DPTFILTERCAPS_MIPFPOINT | D3DPTFILTERCAPS_MIPFLINEAR;
+    DWORD modes = D3DPTADDRESSCAPS_WRAP | D3DPTADDRESSCAPS_CLAMP | D3DPTADDRESSCAPS_BORDER;
+    if ((caps.TextureCaps & types) != types || caps.MaxVolumeExtent < 16 ||
+        (caps.VolumeTextureFilterCaps & filters) != filters || (caps.VolumeTextureAddressCaps & modes) != modes)
+        return fail("Volume caps");
+    TRY("ARGB volume", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
+        0, D3DRTYPE_VOLUMETEXTURE, D3DFMT_A8R8G8B8));
+    TRY("Dynamic XRGB volume", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
+        D3DUSAGE_DYNAMIC, D3DRTYPE_VOLUMETEXTURE, D3DFMT_X8R8G8B8));
+    return TRUE;
+}
+
+static BOOL fill_volume(IDirect3DVolumeTexture9 *tex, BOOL partial)
+{
+    if (IDirect3DVolumeTexture9_GetLevelCount(tex) != 5) return fail("Volume mip count");
+    D3DBOX dirty = {.Left=4, .Top=1, .Front=8, .Right=5, .Bottom=3, .Back=10};
+    if (partial) changed_volume = changed_volume == 0xe01870 ? 0x60d0c0 : 0xe01870;
+    for (unsigned level = 0; level < (partial ? 1u : 5u); ++level) {
+        unsigned w = level >= 3 ? 1 : 8 >> level, h = level >= 2 ? 1 : 4 >> level, d = 16 >> level;
+        D3DVOLUME_DESC desc;
+        TRY("Volume level", IDirect3DVolumeTexture9_GetLevelDesc(tex, level, &desc));
+        if (desc.Width != w || desc.Height != h || desc.Depth != d) return fail("Volume dimensions");
+        D3DLOCKED_BOX b;
+        TRY("Lock volume", IDirect3DVolumeTexture9_LockBox(tex, level, &b, partial ? &dirty : NULL, 0));
+        BOOL ok = b.pBits && b.RowPitch >= (int)w*4 && b.RowPitch <= 8192 && !(b.RowPitch & 3) &&
+                  b.SlicePitch >= b.RowPitch*(int)h && b.SlicePitch <= 32768 && !(b.SlicePitch & 3);
+        if (partial) { w = 1; h = d = 2; }
+        for (unsigned z = 0; ok && z < d; ++z) for (unsigned y = 0; y < h; ++y) {
+            DWORD *row = (DWORD *)((BYTE *)b.pBits + z*b.SlicePitch + y*b.RowPitch);
+            for (unsigned x = 0; x < w; ++x)
+                row[x] = 0xff000000 | (partial ? changed_volume : (level+1)*0x200000 + (8*y+x)*0x800 + z*16);
+        }
+        TRY("Unlock volume", IDirect3DVolumeTexture9_UnlockBox(tex, level));
+        if (!ok) return fail("Volume pitches");
+    }
+    return TRUE;
+}
+
+static unsigned volume_color(unsigned pass, unsigned x, unsigned y)
+{
+    if (pass == VOL_LINEAR) return x < SIDE/2 ? 0x209040 : 0x202478;
+    if (pass == VOL_MIP) return 0x600000 + (x & 3)*16;
+    if (pass == VOL_SYSTEM) return 0x800000 + (x >= SIDE/2 ? 16 : 0);
+    if (pass != VOL_DYNAMIC && changed_volume && x >= 64 && x < 80 && y >= 32 && y < 96)
+        return changed_volume;
+    return 0x200000 + (y/32)*0x4000 + (x/16)*0x800 + (x/8)*16;
+}
+
+static BOOL draw_volume(unsigned pass)
+{
+    static const DWORD shader[] = {
+        D3DPS_VERSION(2,0),
+        0x0200001f,0x80000000,0xb0070000, // dcl t0.xyz
+        0x0200001f,0xa0000000,0xa00f080f, // dcl_volume s15
+        0x03000042,0x800f0000,0xb0e40000,0xa0e4080f,
+        0x02000001,0x800f0800,0x80e40000, D3DSIO_END
+    };
+    if (pass == VOL_DYNAMIC) {
+        TRY("Dynamic volume", IDirect3DDevice9_CreateVolumeTexture(dev, 8,4,16,0, D3DUSAGE_DYNAMIC,
+            D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &local_volume, NULL));
+        if (!fill_volume(local_volume,FALSE)) return FALSE;
+    } else if (pass == VOL_SYSTEM) {
+        TRY("Staging volume", IDirect3DDevice9_CreateVolumeTexture(dev, 8,4,16,0, 0, D3DFMT_A8R8G8B8,
+            D3DPOOL_SYSTEMMEM, &source_volume, NULL));
+        TRY("Local volume", IDirect3DDevice9_CreateVolumeTexture(dev, 8,4,16,0, 0, D3DFMT_A8R8G8B8,
+            D3DPOOL_DEFAULT, &local_volume, NULL));
+        if (!fill_volume(source_volume,FALSE)) return FALSE;
+        TRY("Update volume", IDirect3DDevice9_UpdateTexture(dev, (IDirect3DBaseTexture9 *)source_volume,
+            (IDirect3DBaseTexture9 *)local_volume));
+    } else if (!managed_volume) {
+        TRY("Managed volume", IDirect3DDevice9_CreateVolumeTexture(dev, 8,4,16,0, 0, D3DFMT_A8R8G8B8,
+            D3DPOOL_MANAGED, &managed_volume, NULL));
+        if (!fill_volume(managed_volume,FALSE)) return FALSE;
+    } else if (pass == VOL_DIRTY && !fill_volume(managed_volume,TRUE)) return FALSE;
+
+    unsigned unit = pass >= VOL_DIRTY ? 15 : 0;
+    if (unit && !volume_shader)
+        TRY("Volume shader", IDirect3DDevice9_CreatePixelShader(dev, shader, &volume_shader));
+    TRY("Volume FVF", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1 |
+        D3DFVF_TEXCOORDSIZE3(0)));
+    TRY("Volume program", IDirect3DDevice9_SetPixelShader(dev, unit ? volume_shader : NULL));
+    TRY("Bind volume", IDirect3DDevice9_SetTexture(dev, unit,
+        (IDirect3DBaseTexture9 *)(local_volume ? local_volume : managed_volume)));
+    BOOL linear = pass == VOL_LINEAR;
+    DWORD filter = linear ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+    TRY("Volume mag", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_MAGFILTER, filter));
+    TRY("Volume min", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_MINFILTER, filter));
+    TRY("Volume mip", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_MIPFILTER, D3DTEXF_POINT));
+    TRY("Volume finest", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_MAXMIPLEVEL, pass == VOL_SYSTEM ? 3 : 0));
+    TRY("Volume W", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_ADDRESSW,
+        linear ? D3DTADDRESS_BORDER : D3DTADDRESS_WRAP));
+    TRY("Volume border", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_BORDERCOLOR, 0xff20fc80));
+    for (unsigned i = 0; i <= (unsigned)linear; ++i) {
+        struct { float x,y,z,rhw; DWORD color; float u,v,w; } v[4];
+        for (unsigned j = 0; j < 4; ++j) {
+            float a = (float)(j & 1), b = (float)(j >> 1);
+            v[j].x = (width-SIDE)/2.f + (linear ? (i+a)*64.f : a*SIDE) - .5f;
+            v[j].y = (height-SIDE)/2.f + b*SIDE - .5f;
+            v[j].z = .5f;
+            v[j].rhw = 1;
+            v[j].color = 0xffffffff;
+            v[j].u = linear ? .125f : pass == VOL_MIP ? .25f : a;
+            v[j].v = linear ? .25f : pass == VOL_MIP ? .5f : b;
+            v[j].w = linear ? .5f*i : pass == VOL_MIP ? 32.f*a : a;
+        }
+        TRY("Draw volume", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, v, sizeof v[0]));
+    }
+    TRY("Unbind volume", IDirect3DDevice9_SetTexture(dev, unit, NULL));
+    TRY("Reset volume mip", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_MIPFILTER, D3DTEXF_NONE));
+    TRY("Reset finest", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_MAXMIPLEVEL, 0));
+    TRY("Reset border", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_BORDERCOLOR, 0));
+    if (linear) {
+        // The later 2D TEXLDP probe also uses s15 at a texel edge.
+        TRY("Reset mag", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_MAGFILTER, D3DTEXF_POINT));
+        TRY("Reset min", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_MINFILTER, D3DTEXF_POINT));
+        TRY("Reset W", IDirect3DDevice9_SetSamplerState(dev, unit, D3DSAMP_ADDRESSW, D3DTADDRESS_WRAP));
+    }
+    TRY("Reset volume shader", IDirect3DDevice9_SetPixelShader(dev, NULL));
+    return TRUE;
+}

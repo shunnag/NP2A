@@ -19,8 +19,8 @@ static BOOL transfer9(const Upload9 *copy, unsigned levels)
     unsigned count = 0;
     for (; count < levels; ++count) {
         const Upload9 *u = copy + count;
-        DWORD size = (u->rows - 1) * u->in_pitch + u->bytes;
-        DWORD out = (u->rows - 1) * u->out_pitch + u->bytes;
+        DWORD size = (u->slices - 1) * u->in_slice + (u->rows - 1) * u->in_pitch + u->bytes;
+        DWORD out = (u->slices - 1) * u->out_slice + (u->rows - 1) * u->out_pitch + u->bytes;
         if (!process_range(u->source, 0, size) || u->destination < FB_SIZE ||
             !allow(u->destination, out, VRAM)) break;
         pin[count] = EngSecureMem((PVOID)u->source, size);
@@ -29,9 +29,10 @@ static BOOL transfer9(const Upload9 *copy, unsigned levels)
     BOOL ok = count == levels;
     if (ok) for (unsigned i = 0; i < levels; ++i) {
         const Upload9 *u = copy + i;
-        for (unsigned y = 0; y < u->rows; ++y)
-            vertex_copy8((BYTE *)primary->bits + u->destination + y * u->out_pitch,
-                         (const BYTE *)(u->source + y * u->in_pitch), u->bytes);
+        for (unsigned z = 0; z < u->slices; ++z)
+            for (unsigned y = 0; y < u->rows; ++y)
+                vertex_copy8((BYTE *)primary->bits + u->destination + z * u->out_slice + y * u->out_pitch,
+                             (const BYTE *)(u->source + z * u->in_slice + y * u->in_pitch), u->bytes);
     }
     while (count) EngUnsecureMem(pin[--count]);
     return ok;
@@ -47,6 +48,8 @@ static PDD_DIRECTDRAW_LOCAL local;
 static DWORD next_id;
 
 #ifdef RS_XPDM_DDI9
+#include "volume_surfaces9.inc"
+
 // The Direct3D 9 texture manager requests only a base level for
 // complete chains. DdCreateSurface is our opportunity to request a
 // larger block. DD owns it, including its lifetime and placement.
@@ -224,6 +227,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
 #ifdef RS_XPDM_DDI9
         owner->vs20 = primary->vs20;
         owner->ps20 = primary->ps20;
+        owner->volume = primary->volume;
         owner->output_ops = primary->output_ops;
         owner->output9 = primary->output9;
         owner->user_clip = primary->user_clip;
@@ -305,8 +309,15 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
         // A zero system address releases the staging allocation. This
         // can arrive between ContextDestroy and the next ContextCreate.
         BOOL staging = g && g->fpVidMem && (s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
-                       (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && !(cube_flags8(s) & DDSCAPS2_CUBEMAP) &&
-                       record_chain(primary, s, &image, DDSCAPS_SYSTEMMEMORY);
+                       (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && !(cube_flags8(s) & DDSCAPS2_CUBEMAP);
+        unsigned depth = 0;
+#ifdef RS_XPDM_DDI9
+        if (staging && (cube_flags8(s) & DDSCAPS2_VOLUME)) {
+            staging = record_volume9(primary, s, &image, DDSCAPS_SYSTEMMEMORY);
+            depth = volume_depth9(s);
+        } else
+#endif
+        if (staging) staging = record_chain(primary, s, &image, DDSCAPS_SYSTEMMEMORY);
         const DWORD plain = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
         BOOL offscreen = g && g->fpVidMem && (s->ddsCaps.dwCaps & (plain | DDSCAPS_TEXTURE |
                          DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY | DDSCAPS_EXECUTEBUFFER)) == plain &&
@@ -324,7 +335,11 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             d->ddRVal = DDERR_OUTOFMEMORY;
             return DDHAL_DRIVER_HANDLED;
         }
-        if (offscreen && staging) (*staged9(d->lpDDLcl, handle))->plain = TRUE;
+        if (staging) {
+            Staging9 *entry = *staged9(d->lpDDLcl, handle);
+            entry->plain = offscreen;
+            entry->depth = depth;
+        }
     }
 #endif
     if (owner && local == d->lpDDLcl && g && handle) {
@@ -373,6 +388,11 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
 #ifdef RS_XPDM_DX8
 #ifdef RS_XPDM_TL
             RS8Image *tex = replace8(owner, handle);
+#ifdef RS_XPDM_DDI9
+            if (tex && (cube_flags8(s) & DDSCAPS2_VOLUME)) {
+                if (!register_volume9(owner, primary, s, tex)) forget8(owner, handle, 0);
+            } else
+#endif
 #ifdef RS_XPDM_PS
             if (tex && (cube_flags8(s) & DDSCAPS2_CUBEMAP)) {
                 if (!register_cube8(owner, primary, s, tex)) forget8(owner, handle, 0);

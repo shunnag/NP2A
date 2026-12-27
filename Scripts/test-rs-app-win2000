@@ -206,6 +206,7 @@ DX9_PROBES = {
     "event": (0, "Direct3D 9 event completion inside and outside a scene, including split replies"),
     "occlusion": (0, "Direct3D 9 overlapping visibility queries with depth, stencil and masked colour"),
     "mrt": (0, "Direct3D 9 four simultaneous targets with independent write masks and blending"),
+    "volume": (36, "3D textures with partial updates, W addressing and volume mipmaps"),
 }
 
 
@@ -350,6 +351,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # depth, alpha and visibility just once across all targets.
         minimum_draws += 4 * 6
         faces += 4 * 2 * 6
+    if n["volume"]:
+        # Five single strips, plus a pair on the W-filter test.
+        modes = n["volume"] // 6
+        minimum_draws -= 5 * modes
+        faces -= 10 * modes
     if software and n["surfaces"]:
         # With a guard band the NT5 software vertex pipeline leaves
         # the -0.5 screen edges intact. Accept that exact draw/face
@@ -632,7 +638,8 @@ def check_d3d9(image, software, lockz=False, **probes):
           f"{frames*128*128+readbacks*64*64:,} guest samples, 786,432 displayed pixels match")
 
 
-def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False, mrt=False):
+def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False,
+                       mrt=False, volume=False):
     # The device capabilities alone do not prove that the guest issued
     # the second phase, depth write or all six sampler bindings.
     loader = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))["load_trace"]
@@ -650,7 +657,7 @@ def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, 
         # One extra ps_1_1 strip in each display mode. Software VP
         # sends its two clipped polygons as separate fans.
         target = (target[0] + (12 if software else 6), *target[1:])
-    extra = 4 * 6 if mrt else 0
+    extra = (4 * 6 if mrt else 0) + (5 * 6 if volume else 0)
     target = (target[0] + extra, *target[1:])
     measured = tuple(last.get(key) for key in totals)
     require(measured == target, f"Incomplete ps_1_4 shader coverage: {measured}, expected {target}")
@@ -1197,7 +1204,8 @@ def playback(args, binary, path, profile=None):
             check_d3d9(capture, args.rsdx9_sw, lockz=args.rsdx9_lockz, **probes)
         if args.rsdx9_ps14 and args.gpu_log:
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20,
-                               args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt)
+                               args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt,
+                               args.rsdx9_volume)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
                      lockz=args.rsdx9_lockz, aa=args.rsdx9_aa, chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,
                      game_modes=args.game_modes,

@@ -211,7 +211,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         RS8PSInstruction inst[44];
         uint writes_depth, phase14, address14, bump14;
     };
-    struct RS8PSMap { Image face[6]; Stage stage; float bump[6]; };
+    struct RS8PSMap { Image face[6]; Stage stage; float bump[6]; uint depth, address_w, border; };
     struct RS8PSState {
         RS8PSProgram program;
         uint cubes, transform[2], model20;
@@ -233,7 +233,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline float4 rs8_ps14_coord(thread const RS8PSUV *q, uint unit, float4, int, float4, uint lane) {
         return q[lane].t[unit];
     }
-    static_assert(sizeof(RS8PSState) == 4784 && sizeof(RS8PS20State) == 13360 &&
+    static_assert(sizeof(RS8PSState) == 4864 && sizeof(RS8PS20State) == 13568 &&
                   sizeof(RS8PSFace) == 400, "pixel layout");
     // Match the CPU reciprocal before reducing perspective differences.
     // A one-bit change can cross a mip or RGB565 rounding boundary.
@@ -287,6 +287,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_ABS(x) abs(x)
 #define PS_COMBINE(m, f, d, a, b, second) combine((m)->stage, f, d, a, b, second)
 #define PS_FILTER(ram, m, i, uv, lod, g, b) filteredGrad(ram, (m)->face[i], (m)->stage, uv, lod, g, b)
+#define PS_SLICE(ram, m, uv, level, linear) fetchMip(ram, (m)->face[0], (m)->stage, uv, level, (linear) != 0)
+#define PS_RGBA rgba
+#define PS_FLOOR floor
 #include "pixel_math8.h"
 #define RS8_BLEND_CODE(...) MSL8(__VA_ARGS__)
 #define BLEND_SPLAT(v) float4(v)

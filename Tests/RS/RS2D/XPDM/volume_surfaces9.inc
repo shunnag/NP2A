@@ -1,0 +1,79 @@
+// DirectDraw owns both local and managed allocations. The image table
+// only retains dimensions, offsets and pitches after CreateSurfaceEx.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static unsigned volume_depth9(PDD_SURFACE_LOCAL s)
+{
+    if ((cube_flags8(s) & (DDSCAPS2_VOLUME | DDSCAPS2_CUBEMAP)) != DDSCAPS2_VOLUME) return 0;
+    return s->lpSurfMore->ddsCapsEx.dwVolumeDepth & 65535;
+}
+
+static BOOL reserve_volume9(Display *display, PDD_SURFACE_LOCAL s)
+{
+    DD_SURFACE_GLOBAL *g = s->lpGbl;
+    unsigned depth = volume_depth9(s), format = local_format(display,s);
+    if (!display->volume || !rs8_volume_extent(depth) || !rs8_volume_extent(g->wWidth) ||
+        !rs8_volume_extent(g->wHeight) || !rs8_volume_format(format) || sample_type8(s) ||
+        (s->ddsCaps.dwCaps & (DDSCAPS_3DDEVICE | DDSCAPS_FLIP | DDSCAPS_NONLOCALVIDMEM))) return FALSE;
+    g->lPitch = (rs8_pixel_bytes(format) * g->wWidth + 15) & ~15u;
+    unsigned slice = g->lPitch * g->wHeight;
+    g->dwReserved1 = 0;
+    unsigned slices = depth;
+    if (s->lpSurfMore->ddsCapsEx.dwCaps3 & DDSCAPS3_LIGHTWEIGHTMIPMAP) {
+        RS8Image image = {.width=g->wWidth, .height=g->wHeight, .format=format};
+        if (!rs8_append_level(&image, 0, g->lPitch)) return FALSE;
+        DWORD bytes = volume_storage9(&image, depth);
+        if (!bytes) return FALSE;
+        slices = (bytes + slice - 1) / slice;
+        g->dwReserved1 = bytes;
+    }
+    // dwBlockSizeY and lSlicePitch alias. A linear heap allocates X*Y
+    // bytes. Keep Y equal to one whole slice even after DD allocates it.
+    g->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;
+    g->dwBlockSizeX = slices;
+    g->dwBlockSizeY = slice;
+    return TRUE;
+}
+
+static BOOL record_volume9(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *im, DWORD pool)
+{
+    unsigned depth = volume_depth9(s);
+    unsigned w = s->lpGbl->wWidth, h = s->lpGbl->wHeight, d = depth;
+    if (!p->volume || !rs8_volume_extent(w) || !rs8_volume_extent(h) || !rs8_volume_extent(d)) return FALSE;
+    im->width = w;
+    im->height = h;
+    im->format = pool == DDSCAPS_SYSTEMMEMORY ? 0 : local_format(p,s);
+    im->levels = 0;
+    for (;;) {
+        if (!texture_level(p,s,im,w,h,pool)) return FALSE;
+        DD_SURFACE_GLOBAL *g = s->lpGbl;
+        // NT5 may leave the system-memory slice pitch zero. The
+        // uncompressed source then consists of height consecutive rows.
+        if ((g->lSlicePitch || pool == DDSCAPS_VIDEOMEMORY) && g->lSlicePitch != (LONG)h*g->lPitch)
+            return FALSE;
+        if ((w == 1 && h == 1 && d == 1) || !s->lpAttachList) break;
+        w = rs8_volume_dim(w,1);
+        h = rs8_volume_dim(h,1);
+        d = rs8_volume_dim(d,1);
+        PDD_SURFACE_LOCAL sub = s->lpAttachList->lpAttached;
+        if (!sub || !sub->lpGbl || volume_depth9(sub) != d ||
+            !(cube_flags8(sub) & DDSCAPS2_MIPMAPSUBLEVEL)) return FALSE;
+        s = sub;
+    }
+    return pool == DDSCAPS_SYSTEMMEMORY || rs8_volume_valid(im,depth,FB_SIZE,VRAM);
+}
+
+static BOOL register_volume9(Frame *f, Display *p, PDD_SURFACE_LOCAL s, RS8Image *im)
+{
+    if (!record_volume9(p, s, im, DDSCAPS_VIDEOMEMORY)) return FALSE;
+    unsigned slot = im - f->images, depth = volume_depth9(s);
+    if (s->lpSurfMore->ddsCapsEx.dwCaps3 & DDSCAPS3_LIGHTWEIGHTMIPMAP) {
+        RS8Image expanded;
+        vertex_copy8(&expanded, im, sizeof expanded);
+        DWORD bytes = volume_storage9(&expanded, depth);
+        if (!bytes || s->lpGbl->dwReserved1 != bytes) return FALSE;
+        f->mip_bytes[slot] = bytes;
+    }
+    f->volume_depth[slot] = (BYTE)depth;
+    ++f->volume_count;
+    return TRUE;
+}

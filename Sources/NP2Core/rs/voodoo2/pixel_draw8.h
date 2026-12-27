@@ -12,8 +12,19 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
             s->mag < 1 || s->mag > 2 || s->min < 1 || s->min > RS8_MIN_LIMIT || !rs8_mip_valid(s)) return false;
         unsigned faces = ps->cubes & (1u << j) ? 6 : 1;
         request.state.address = maps[j];
-        if (!nd2_request(&request, m->face, (unsigned)sizeof(RS8Image) * faces)) return false;
-        for (unsigned k = 0; k < faces; ++k) {
+        if (ps->cubes & rs8_volume_bit(j)) {
+            RS8Volume v;
+            if (faces != 1 || s->min > 2 || !nd2_request(&request, &v, sizeof v) ||
+                !rs8_volume_valid(&v.image, v.depth, XPDM_HEAP, XPDM_BYTES) ||
+                v.address_w < 1 || v.address_w > 5) return false;
+            if (cascade && (s->color <= 1 || !rs8_layer_state(s) || !rs8_matches_image(s->color, v.image.format)))
+                return false;
+            m->face[0] = v.image;
+            m->depth = v.depth;
+            m->address_w = v.address_w;
+            m->border = v.border;
+        } else if (!nd2_request(&request, m->face, (unsigned)sizeof(RS8Image) * faces)) return false;
+        for (unsigned k = 0; !m->depth && k < faces; ++k) {
             const RS8Image *im = m->face + k;
             if (!rs8_image_valid(im, XPDM_HEAP, XPDM_BYTES)) return false;
             if (cascade && (s->color <= 1 || !rs8_layer_ok(im, s) ||
@@ -35,7 +46,7 @@ static bool rs8_ps20_open(ND2 *d, const RS8PSBinding *p, RS8PS20State *state)
     RS8PS20Code code;
     RS8PS20Info info;
     if (!nd2_request(&request, &code, sizeof code) || !rs8_ps20_decode(&info, state->inst, &code) ||
-        (info.samples & p->cubes) != info.cubes || (p->cubes >> RS8_PS20_SAMPLERS)) return false;
+        (rs8_sampler_mask(info.samples) & p->cubes) != info.cubes) return false;
     RS8PSState *ps = &state->base;
     ps->model20 = 1;
     ps->program.count = info.count;
@@ -72,7 +83,7 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PSState *ps, unsigned 
     unsigned maps[RS8_PS14_SAMPLERS] = {p->maps[0], p->maps[1], p->maps[2], p->maps[3]};
     unsigned units = extended ? RS8_PS14_SAMPLERS : RS8_PS_SAMPLERS;
     ND2 request = *d;
-    if (p->cubes >> units) return false;
+    if (p->cubes & ~rs8_sampler_mask((1u << units) - 1)) return false;
     request.state.address = p->program;
     if (extended) {
         if (cascade) {
@@ -105,7 +116,7 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PSState *ps, unsigned 
             ps->constants[j] = __builtin_elementwise_max((RS8Vec)(-1.f), __builtin_elementwise_min(v, (RS8Vec)1.f));
         }
     }
-    ps->cubes = p->cubes & ps->program.samples;
+    ps->cubes = p->cubes & rs8_sampler_mask(ps->program.samples);
     for (unsigned j = 0; j < units; ++j) {
         RS8PSMap *m = ps->map + j;
         m->stage = j >= 4 ? full.upper.extra[j-4].layer.stage :
@@ -192,8 +203,12 @@ static bool rs8_ps_coords(const RS8PSState *ps, const RS8Vertex *v, RS8PSFace *f
             tri[k].u = t.x;
             tri[k].v = t.y;
         }
-        if (j < 4 && area && !ps->model20 && !ps->program.phase14 && (ps->program.samples & (1u << j)))
-            face->lod[j] = rs8_lod(ps->map[j].face, tri, 1.f / area, 0);
+        if (j < 4 && area && !ps->model20 && !ps->program.phase14 && (ps->program.samples & (1u << j))) {
+            if (ps->map[j].depth && v[0].rw == v[1].rw && v[1].rw == v[2].rw)
+                face->lod[j] = rs8_ps_lod(ps->map+j, rs8_affine_step(v, 1.f / area),
+                                          face->v[0].t[j], face->v[1].t[j], face->v[2].t[j]);
+            else face->lod[j] = rs8_lod(ps->map[j].face, tri, 1.f / area, 0);
+        }
     }
     return true;
 }
@@ -370,10 +385,12 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
     unsigned sizes[RS8_PS20_SAMPLERS][6][RS8_WIDE_LODS];
     unsigned units = ps->model20 ? RS8_PS20_SAMPLERS : ps->program.phase14 ? RS8_PS14_SAMPLERS : RS8_PS_SAMPLERS;
     for (unsigned i = 0; i < units; ++i) for (unsigned k = 0; k < 6; ++k) {
-        const RS8Image *im = rs8_ps_map(ps, i)->face + k;
+        const RS8PSMap *map = rs8_ps_map(ps, i);
+        const RS8Image *im = map->face + k;
         for (unsigned j = 0; j < im->levels; ++j) {
             unsigned height = im->height >> j;
             unsigned bytes = rs8_pitch_at(im, j) * rs8_rows(im->format, height ? height : 1);
+            if (map->depth) bytes *= rs8_volume_dim(map->depth, j);
             if (bytes > RS8_SNAPSHOT - used) return false;
             sizes[i][k][j] = bytes;
             used += (bytes + 3) & ~3u;
@@ -402,12 +419,15 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
     }
     a->used += size + uv;
     for (unsigned i = 0; i < units; ++i) for (unsigned k = 0; k < 6; ++k) {
-        RS8Image *im = rs8_ps_mutable(copy, i)->face + k;
+        RS8PSMap *map = rs8_ps_mutable(copy, i);
+        RS8Image *im = map->face + k;
         if (!im->levels) continue;
         // A repeated guest address is a hint, never proof of identity.
         // Compare every used level including padding before sharing.
         unsigned slot = rs8_slot(im);
-        unsigned at = a->program_image[slot];
+        // A flat descriptor does not identify the number of slices.
+        // Never compare a volume against a single-plane snapshot.
+        unsigned at = map->depth ? 0 : a->program_image[slot];
         if (at) {
             const RS8Image *old = (const RS8Image *)(a->map.textures + (at - 1));
             if (rs8_same_image(a, r, sizes[i][k], im, old)) {
@@ -415,7 +435,7 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
                 continue;
             }
         }
-        a->program_image[slot] = (unsigned)((uint8_t *)im - a->map.textures) + 1;
+        if (!map->depth) a->program_image[slot] = (unsigned)((uint8_t *)im - a->map.textures) + 1;
         for (unsigned j = 0; j < im->levels; ++j) {
             unsigned bytes = sizes[i][k][j];
             memcpy(a->map.textures + a->used, r->ram + rs8_offset_at(im, j), bytes);

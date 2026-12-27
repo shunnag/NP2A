@@ -164,6 +164,10 @@ typedef struct {
     BOOL two_sided, two_sided_enabled;
     BOOL address_modes, has_border, glide_depth, glide_mips;
     DWORD border[RS8_PS20_SAMPLERS];
+    BOOL volume;
+    DWORD address_w[RS8_PS20_SAMPLERS], volume_count;
+    BYTE volume_depth[RS8_HANDLES];
+    RS8Volume volume_map[RS8_PS20_SAMPLERS];
     BOOL srgb, has_srgb;
     DWORD linearize[RS8_PS20_SAMPLERS], srgb_write;
     BOOL sampler_lod, has_lod, anisotropy;

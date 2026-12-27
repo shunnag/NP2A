@@ -307,12 +307,14 @@ with TemporaryDirectory() as folder:
             else:
                 assert not (late or off or diff)
     for sw, total in ((False, 5388), (True, 5457)):
-        for count, mrt in ((False, False), (True, False), (True, True)):
+        for count, mrt, volume in ((False, False, False), (True, False, False), (True, True, False),
+                                   (True, True, True)):
             flags = {name: True for name in app["DX9_PROBES"]}
-            flags["occlusion"], flags["mrt"] = count, mrt
-            faces = total + 36 * count + 48 * mrt
+            flags["occlusion"], flags["mrt"], flags["volume"] = count, mrt, volume
+            faces = total + 36 * count + 48 * mrt + 84 * volume
             for direct in (0, 2, 108):
-                (path / "log").write_text(f"RS8 ends=315 draws=1239 batches=300 metal={faces - direct} "
+                (path / "log").write_text(f"RS8 ends={315+36*volume} draws={1239+42*volume} "
+                                          f"batches=300 metal={faces - direct} "
                                           f"direct={direct} replays=0 replayed=0 refused=0\n")
                 try:
                     app["check_raster"](path, 0, "metal", d3d9=True, software=sw, **flags)
@@ -326,7 +328,7 @@ with TemporaryDirectory() as folder:
                                   "replays=0 replayed=0 refused=0\n")
         try:
             app["check_raster"](path, 0, "metal", d3d9=True, software=True,
-                                **{name: True for name in app["DX9_PROBES"]})
+                                **{name: name != "volume" for name in app["DX9_PROBES"]})
         except SystemExit as error:
             assert not valid and "Incomplete RS8 draw stream" in str(error)
         else:
@@ -434,6 +436,10 @@ with TemporaryDirectory() as folder:
             raise AssertionError("missing MRT shader")
         shader_log.write_bytes(multi.replace(b"ps20_draws=36", b"ps20_draws=60"))
         app["check_shader_draws"](shader_log, True, sw, True, True, True, True, True)
+        volume = multi.replace(b"pixel_shaders=144" if sw else b"pixel_shaders=138",
+                               b"pixel_shaders=174" if sw else b"pixel_shaders=168")
+        shader_log.write_bytes(volume.replace(b"ps20_draws=36", b"ps20_draws=90"))
+        app["check_shader_draws"](shader_log, True, sw, True, True, True, True, True, True)
         shader_log.write_bytes(mesh_log.replace(b"object_draws=", b"object_draws=1"))
         try:
             app["check_shader_draws"](shader_log, True, sw, True, True)
@@ -580,9 +586,11 @@ with TemporaryDirectory() as folder:
     assert event.rsdx9_mode == "event" and event.rsdx9_formats and not event.rsdx9_occlusion
     occlusion = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-occlusion"])
     assert occlusion.rsdx9_mode == "occlusion"
-    assert all(getattr(occlusion, "rsdx9_" + name) == (name != "mrt") for name in app["DX9_PROBES"])
+    assert all(getattr(occlusion, "rsdx9_" + name) == (name not in ("mrt", "volume")) for name in app["DX9_PROBES"])
     mrt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-mrt"])
-    assert mrt.rsdx9_mode == "mrt" and all(getattr(mrt, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert mrt.rsdx9_mode == "mrt" and not mrt.rsdx9_volume and mrt.rsdx9_mrt and mrt.rsdx9_occlusion
+    volume = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-volume"])
+    assert volume.rsdx9_mode == "volume" and all(getattr(volume, "rsdx9_" + name) for name in app["DX9_PROBES"])
     base_scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                  "--rsdx9-raster", "--rsdx9-sw"])
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
@@ -606,7 +614,7 @@ with TemporaryDirectory() as folder:
     assert res.rsdx9_aa and res.rsdx9_resolve and res.rsdx9_mode == "resolvealpha"
     rgb = app["options"]([*window_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-aargb"])
     assert rgb.rsdx9_aa and rgb.rsdx9_aawin and rgb.rsdx9_mode == "aargb"
-    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 237-24
+    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 273-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window

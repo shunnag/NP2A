@@ -90,10 +90,11 @@ static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructio
             unsigned bank = rs8_sm2_bank(a[1]), n = a[1] & 0x7ff;
             if (bank == 10) {
                 unsigned type = (a[0] >> 27) & 15;
-                if ((type != 2 && type != 3) || n >= RS8_PS20_SAMPLERS ||
+                if ((type < 2 || type > 4) || n >= RS8_PS20_SAMPLERS ||
                     (samplers & (1u << n))) return 0;
                 samplers |= 1u << n;
                 if (type == 3) out->cubes |= 1u << n;
+                if (type == 4) out->cubes |= rs8_volume_bit(n);
             } else {
                 if (bank == 3 && n < RS8_PS20_COORDS) n += 2;
                 else if (bank != 1 || n >= 2) return 0;
@@ -159,7 +160,7 @@ static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructio
         if (instructions) instructions[out->count] = i;
         ++out->count;
     }
-    out->cubes &= out->samples;
+    out->cubes &= rs8_sampler_mask(out->samples);
     // No holes in the output register sequence, whatever the binding.
     if ((legacy && out->outputs > 1) || (out->outputs & (out->outputs + 1))) return 0;
     return out->outputs || out->writes_depth;

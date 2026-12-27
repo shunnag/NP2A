@@ -1072,6 +1072,7 @@ static bool checked_complete(void)
 #undef rs8_metal_complete
 #include "test-metal-ps8.inc"
 #include "test-metal-ps20.inc"
+#include "test-metal-volume8.inc"
 #include "test-metal-mesh8.inc"
 #include "test-metal-samples8.inc"
 #include "test-metal-depth9.inc"
@@ -1180,6 +1181,9 @@ int main(void)
     pixel_programs(2, false, false, false, true);
     for (unsigned i = 0; i < 64; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, i & 16, i & 32, false);
     for (unsigned i = 0; i < 32; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, false, i & 16, true);
+    for (unsigned i = 0; i < 120; ++i)
+        volume_program(i%4, 1 + (i/4)%5, (i/20)%3, i >= 60);
+    puts("RS-GPU volumes: 122880 pixels, five W modes, depth-only LOD and replay exact");
     puts("RS-GPU: ps_2_0 MRT colour masks, blend, TEXKILL, counts and failed GPU recovery OK");
     puts("RS-GPU occlusion after TEXKILL, 6144 samples exact on CPU, Metal and failed submissions");
     puts("RS-GPU ps_2_0: mixed draw, projective NPOT, cube and biased dependent mip exact including replay");

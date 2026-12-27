@@ -20,7 +20,11 @@
 #define PS_ABS(x) fabsf(x)
 #define PS_COMBINE(m, f, d, a, b, second) rs8_combine(&(m)->stage, f, d, a, b, second)
 #define PS_FILTER(ram, m, i, uv, lod, g, b) rs8_filter_grad(ram, &(m)->face[i], &(m)->stage, uv, lod, g, b)
+#define PS_SLICE(ram, m, uv, level, linear) rs8_sample(ram, (m)->face, &(m)->stage, uv, level, linear)
+#define PS_RGBA rs8_rgba
+#define PS_FLOOR floorf
 #endif
+#include "volume_math8.h"
 RS8_PIXEL_CODE(
 static inline RS8Color rs8_ps_arg(PS_LOCAL const RS8Color *r, unsigned a)
 {
@@ -166,7 +170,7 @@ static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED c
         PS_SHARED const RS8PSMap *s = m->map + j;
         RS8UV uv = tc[j].xy;
         unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tc[j], &uv) : 0;
-        RS8Color t = PS_FILTER(ram, s, face, uv, j < 4 ? lod[j] : high[j-4], grad[j], 0.f);
+        RS8Color t = rs8_ps_filter(ram, s, face, uv, tc[j].z, j < 4 ? lod[j] : high[j-4], grad[j], 0.f);
         t.xyz *= light;
         light = 1.f;
         unsigned op = s->stage.color;
@@ -284,7 +288,7 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
             return false;
         RS8UV uv = tex.xy;
         unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tex, &uv) : 0;
-        r[target] = PS_FILTER(ram, s, face, uv, lod[j], grad[j], 0.f) * light;
+        r[target] = rs8_ps_filter(ram, s, face, uv, tex.z, lod[j], grad[j], 0.f) * light;
     }
     rs8_ps_arithmetic(r, m, m->program.addressing, m->program.count);
     *src = PS_LIMIT(r[0], 0.f, 1.f);
@@ -327,8 +331,7 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
         if ((wide || perspective) && (m->program.samples & (1u << j))) {
             PS_SHARED const RS8PSMap *map = m->map + j;
             if (rs8_lod_varies(map->face[0].levels, map->stage.mip, PS_MIN_FILTER(map->stage), map->stage.mag)) {
-                float level = rs8_quad_lod(step, f->v[0].t[j].xy, f->v[1].t[j].xy, f->v[2].t[j].xy,
-                                          map->face[0].width, map->face[0].height);
+                float level = rs8_ps_lod(map, step, f->v[0].t[j], f->v[1].t[j], f->v[2].t[j]);
                 if (j < 4) lod[j] = level;
                 else high[j-4] = level;
             }

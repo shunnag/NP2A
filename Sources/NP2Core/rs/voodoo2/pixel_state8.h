@@ -8,6 +8,7 @@ typedef struct {
     RS8Image face[6];
     RS8Stage stage;
     float bump[6];
+    unsigned depth, address_w, border;
 } RS8PSMap;
 typedef struct {
     RS8PSProgram program;
@@ -27,8 +28,8 @@ typedef struct {
 } RS8PS20State;
 typedef struct { RS8Color t[RS8_PS20_COORDS]; } RS8PSUV;
 typedef struct { RS8PSUV v[3]; RS8Color lod; } RS8PSFace;
-_Static_assert(sizeof(RS8PSMap) == 600 && sizeof(RS8PSState) == 4784 &&
-               sizeof(RS8PS20State) == 13360 && sizeof(RS8PSFace) == 400,
+_Static_assert(sizeof(RS8PSMap) == 612 && sizeof(RS8PSState) == 4864 &&
+               sizeof(RS8PS20State) == 13568 && sizeof(RS8PSFace) == 400,
                "RS3D programmed fragment layout");
 static inline unsigned rs8_ps_bytes(const RS8PSState *s)
 {

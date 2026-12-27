@@ -51,6 +51,7 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
         // Evaluate the two adjacent lanes only when filter choice
         // depends on the footprint. Project before measuring it.
         RS8UV uv[3];
+        float z[3];
         unsigned face = 0;
         for (unsigned j = 0; j < (vary ? 3u : 1u); ++j) {
             unsigned which = vary ? j : lane;
@@ -71,6 +72,7 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
                 t = PS_SPLAT(0.f);
             }
             uv[j] = t.xy;
+            z[j] = t.z;
             if (m->cubes & (1u << dst)) {
                 unsigned side = rs8_ps_cube(t, uv + j);
                 if (which == lane) face = side;
@@ -79,13 +81,16 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
         if (i->op == 66) {
             RS8Color unit = {1.f, 0.f, 0.f, 1.f};
             float lod = vary ? rs8_quad_lod(unit, uv[0], uv[1], uv[2], s->face[0].width, s->face[0].height) : 0.f;
+            if (vary && s->depth)
+                lod = rs8_volume_lod(s, rs8_quad_gradient(unit, uv[0], uv[1], uv[2]), z[1]-z[0], z[2]-z[0]);
             // Helper lanes lie one step across the aligned pair in X or Y.
             unsigned cell = phase ^ (lane == 2 ? 4u : lane);
             lod = rs8_mip_lod(s->stage.v, lod, cell);
             RS8Color g = PS_SPLAT(0.f);
             if (vary && PS_MIN_FILTER(s->stage) > 3)
                 g = rs8_quad_gradient(unit, uv[0], uv[1], uv[2]);
-            r[dst] = PS_FILTER(ram, s, face, uv[vary ? lane : 0], lod, g, 0.f);
+            unsigned at = vary ? lane : 0;
+            r[dst] = rs8_ps_filter(ram, s, face, uv[at], z[at], lod, g, 0.f);
         }
     }
     return 1;

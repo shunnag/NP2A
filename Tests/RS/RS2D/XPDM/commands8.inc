@@ -75,8 +75,14 @@ static void invalidate8(Frame *f, DWORD key)
 }
 
 #ifdef RS_XPDM_PS
-static void drop_cube8(Frame *f, unsigned slot)
+static void drop_shape8(Frame *f, unsigned slot)
 {
+#ifdef RS_XPDM_GPU
+    if (f->volume_depth[slot]) {
+        f->volume_depth[slot] = 0;
+        --f->volume_count;
+    }
+#endif
     if (f->cube[slot]) {
         EngFreeMem(f->cube[slot]);
         f->cube[slot] = NULL;
@@ -92,7 +98,7 @@ static RS8Image *replace8(Frame *f, DWORD key)
     if (*link) {
         invalidate8(f, key);
 #ifdef RS_XPDM_PS
-        drop_cube8(f, *link - 1);
+        drop_shape8(f, *link - 1);
 #endif
     } else {
         unsigned slot = f->spare;
@@ -135,10 +141,15 @@ static void forget8(Frame *f, DWORD key, DWORD base)
                 if (base == rs8_offset_at(face, k)) owns = TRUE;
         }
         if (!owns) return;
-        drop_cube8(f, i);
+        drop_shape8(f, i);
     } else
 #endif
-    if (base && f->images[i].offset[0] != base) return;
+    {
+        if (base && f->images[i].offset[0] != base) return;
+#ifdef RS_XPDM_GPU
+        if (f->volume_depth[i]) drop_shape8(f, i);
+#endif
+    }
 #ifdef RS_XPDM_DDI8
     if (f->buffers[i].size) {
         if (key == f->stream.vb) f->stream.vb = f->stream.offset = 0;
@@ -341,6 +352,9 @@ static BOOL stage8(Frame *f, const BYTE *p)
         if (!f->address_modes) return TRUE;
         if (v) f->has_border = TRUE;
         return scalar_state8(f, &f->border[stage], v);
+    case 25: // D3DTSS_ADDRESSW
+        if (!f->volume) return TRUE;
+        return v >= 1 && v <= 5 && scalar_state8(f, &f->address_w[stage], v);
     case 19: // D3DTSS_MIPMAPLODBIAS. Never use the FPU in the display driver.
         if (!f->sampler_lod) return TRUE;
         if ((v & 0x7f800000u) == 0x7f800000u) return FALSE;
@@ -420,7 +434,11 @@ static BOOL texture_ok(Frame *f)
         }
     }
 #endif
-    if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1) {
+    if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1
+#ifdef RS_XPDM_GPU
+        || f->volume_count
+#endif
+    ) {
         if (!pixel_images8(f)) return FALSE;
         if (f->extended) return TRUE;
     }
@@ -716,6 +734,11 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             if (!n || !allow(off, n * 36, length)) return FALSE;
             for (DWORD i = 0; i < n; ++i, off += 36)
                 if (!texblt9(f, data + off)) return FALSE;
+            break;
+        case 63: // D3DNTHAL_DP2VOLUMEBLT
+            if (!f->volume || !n || !allow(off, n * 48, length)) return FALSE;
+            for (DWORD i = 0; i < n; ++i, off += 48)
+                if (!volumeblt9(f, data + off)) return FALSE;
             break;
         case BLT9: case FILL9: case SURFACE_BLT9: {
             unsigned size = code == FILL9 ? 24 : 52;

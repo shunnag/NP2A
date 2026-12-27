@@ -2,7 +2,7 @@
 // Only allocate this payload for a version 2 program. The host validates
 // the normalized stream again, before reading any texture descriptions.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL mrt)
+static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL mrt, BOOL volume)
 {
     RS8PS20Code *page = &s->page;
     while (bytes >= 4) {
@@ -11,6 +11,7 @@ static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL
             RS8PS20Info info;
             if (bytes != 4 || !rs8_ps20_decode(&info, NULL, page)) return FALSE;
             if (!mrt && info.outputs > 1) return FALSE;
+            if (!volume && (info.cubes >> 16)) return FALSE;
             s->shader.samples = info.samples;
             s->shader.ps20 = TRUE;
             return TRUE;
@@ -67,9 +68,7 @@ static BOOL pixel_images20(Frame *f, const DWORD *tex, const RS8Stage *const *st
         DWORD handle = j < RS8_PS14_SAMPLERS ? tex[j] : f->tex20[j-RS8_PS14_SAMPLERS];
         unsigned slot = handle ? *image_link8(f, handle) : 0;
         if (!slot || !f->images[slot-1].levels) return FALSE;
-        RS8Cube *cube = f->cube[slot-1];
-        if (cube) f->pixel.cubes |= 1u << j;
-        page->maps[j] = cube ? address8(cube) : address8(f->images + slot - 1);
+        page->maps[j] = pixel_map8(f, slot - 1, j);
     }
     f->pixel.program = address8(page);
     f->extended = TRUE;

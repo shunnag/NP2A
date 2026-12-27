@@ -136,18 +136,20 @@ static bool rs8_argument(unsigned a)
     return !(a & ~0x3fu) && (a & 15) <= 4;
 }
 
-static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
+static bool rs8_layer_state(const RS8Stage *t)
 {
-    bool unbound = image->format == RS8_COLOR_ONLY;
-    bool valid = unbound ? !image->levels && rs8_untextured(t) :
-                           rs8_image_valid(image, XPDM_HEAP, XPDM_BYTES) &&
-                           rs8_matches_image(t->color, image->format);
-    return valid &&
-           t->color >= 1 && (t->color <= 11 || t->color == RS8_DOT3 || rs8_bump(t->color)) &&
+    return t->color >= 1 && (t->color <= 11 || t->color == RS8_DOT3 || rs8_bump(t->color)) &&
            (t->alpha <= 11 || t->alpha == RS8_DOT3) && rs8_address_valid(t) &&
            t->mag >= 1 && t->mag <= 2 && t->min >= 1 && t->min <= RS8_MIN_LIMIT &&
            rs8_mip_valid(t) && rs8_argument(t->color1) && rs8_argument(t->color2) &&
            rs8_argument(t->alpha1) && rs8_argument(t->alpha2);
+}
+
+static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
+{
+    bool valid = image->format == RS8_COLOR_ONLY ? !image->levels && rs8_untextured(t) :
+                  rs8_image_valid(image, XPDM_HEAP, XPDM_BYTES) && rs8_matches_image(t->color, image->format);
+    return valid && rs8_layer_state(t);
 }
 
 static bool rs8_style_ok(const RS8Packet *q)

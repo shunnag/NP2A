@@ -4,6 +4,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 #include "program8.h"
+#include "volume8.h"
 
 enum {
     RS8_PS_PROBE = 21, RS8_PS_DRAW, RS8_PS_CASCADE,

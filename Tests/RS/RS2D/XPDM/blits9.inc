@@ -4,6 +4,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 typedef struct {
     DWORD source, destination, in_pitch, out_pitch, bytes, rows;
+    DWORD slices, in_slice, out_slice;
 } Upload9;
 static BOOL transfer9(const Upload9 *, unsigned);
 
@@ -16,6 +17,7 @@ typedef struct Staging9 {
     const void *local;
     DWORD key;
     BOOL plain;
+    unsigned depth;
     RS8Image image;
 } Staging9;
 enum { STAGING_BUCKETS = 256 };
@@ -66,6 +68,7 @@ static BOOL stage_image9(const void *local, DWORD key, const RS8Image *image)
     }
     vertex_copy8(&(*slot)->image, image, sizeof *image);
     (*slot)->plain = FALSE;
+    (*slot)->depth = 0;
     return TRUE;
 }
 
@@ -112,7 +115,7 @@ static inline BOOL staged_mips9(const void *local, DWORD w, DWORD h, DWORD forma
     if (!local || !staged_count9 || (w == 1 && h == 1)) return FALSE;
     for (unsigned i = 0; i < STAGING_BUCKETS; ++i)
         for (const Staging9 *s = staging9[i]; s; s = s->next)
-            if (s->local == local && !s->plain && mip_chain9(&s->image, w, h, format)) return TRUE;
+            if (s->local == local && !s->plain && !s->depth && mip_chain9(&s->image, w, h, format)) return TRUE;
     return FALSE;
 }
 
@@ -144,15 +147,20 @@ static BOOL upload_region9(Upload9 *u, const RS8Image *src, unsigned si, const R
     u->destination = rs8_offset_at(dst, di) + u->out_pitch * y + step * x;
     u->bytes = (rect.right - rect.left) * step;
     u->rows = rect.bottom - rect.top;
+    u->slices = 1;
+    u->in_slice = u->out_slice = 0;
     return TRUE;
 }
+
+#include "volumes9.inc"
 
 static BOOL texblt9(Frame *f, const BYTE *p)
 {
     DWORD dest = wide(p), source = wide(p + 4);
     unsigned to = dest ? *image_link8(f, dest) : 0;
     const Staging9 *from = *staged9(f->dd_local, source);
-    if (!from || from->plain || !to || f->cube[to - 1] || wide(p + 32)) return FALSE;
+    if (!from || from->plain || from->depth || !to || f->cube[to - 1] || f->volume_depth[to - 1] ||
+        wide(p + 32)) return FALSE;
     RS8Image expanded;
     const RS8Image *dst = &f->images[to - 1];
     RS8Image src;
@@ -298,7 +306,7 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
             !crop9(&a, p+4, s->width, s->height) || a.right-a.left != w || a.bottom-a.top != h)
             return FALSE;
         Upload9 u = {s->offset[0] + a.top*pitch + a.left*step, dst->base + b.top*dst->pitch + b.left*step,
-                     pitch, dst->pitch, w*step, h};
+                     pitch, dst->pitch, w*step, h, 1, 0, 0};
         return sync_surface9(f, VRAM, dst->base) && transfer9(&u, 1);
     }
     const Surface8 *src = surface8(f, key);

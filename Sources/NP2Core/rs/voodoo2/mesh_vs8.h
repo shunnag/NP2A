@@ -194,6 +194,8 @@
         if (!MESH_VALID) return pixel;
         constant Style &s = m.s;
         Gradients g = {gradient(v.t0.xy), gradient(v.t1.xy), gradient(v.t2.xy), gradient(v.t3.xy)};
+        float4 third = float4(v.t0.z, v.t1.z, v.t2.z, v.t3.z);
+        float4 dzx = dfdx(third), dzy = dfdy(third);
         // Capture adjacent lanes before any per-pixel rejection. Both
         // shader versions can derive coordinates from earlier samples.
         // ps_2_0 also allows the two input colors to feed a texture read.
@@ -241,8 +243,7 @@
                         if (!rs8_ps14_vary(&map)) continue;
                         if (map.stage.minFilter > 3)
                             grad[j] = rs8_quad_gradient(float4(1,0,0,1), q[0].t[j].xy, q[1].t[j].xy, q[2].t[j].xy);
-                        float lod = rs8_quad_lod(float4(1,0,0,1), q[0].t[j].xy, q[1].t[j].xy,
-                                                 q[2].t[j].xy, map.face[0].width, map.face[0].height);
+                        float lod = rs8_ps_lod(&map, float4(1,0,0,1), q[0].t[j], q[1].t[j], q[2].t[j]);
                         if (j < 4) levels[j] = lod;
                         else upper[j-4] = lod;
                     }
@@ -254,7 +255,9 @@
                 float4 lod = float4(0.f);
                 for (uint j = 0; j < 4; ++j) {
                     if (!all(abs(tc[j]) <= 0x1p27f)) return pixel;
-                    if (ps->program.samples & (1u << j)) lod[j] = vsLod(grad[j], ps->map[j].face[0], ps->map[j].stage);
+                    if (ps->program.samples & (1u << j))
+                        lod[j] = ps->map[j].depth ? rs8_volume_lod(ps->map+j, grad[j], dzx[j], dzy[j]) :
+                                 vsLod(grad[j], ps->map[j].face[0], ps->map[j].stage);
                 }
                 if (!rs8_ps_pixel(ram, ps, tc, lod, grad, &src, v.secondary, &shaderDepth)) return pixel;
             }

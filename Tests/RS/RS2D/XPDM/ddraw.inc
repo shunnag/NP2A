@@ -40,6 +40,7 @@ static BOOL depth_format(const DDPIXELFORMAT *p)
 #include "images8.inc"
 #ifdef RS_XPDM_DDI9
 static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format);
+static BOOL reserve_volume9(Display *display, PDD_SURFACE_LOCAL s);
 #endif
 #define UNSUPPORTED_IMAGE_CAPS (DDSCAPS_ZBUFFER | DDSCAPS_PRIMARYSURFACE)
 #else
@@ -119,6 +120,15 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         }
         BOOL z = !!(p->ddsCaps.dwCaps & DDSCAPS_ZBUFFER);
         BOOL tex = !!(p->ddsCaps.dwCaps & DDSCAPS_TEXTURE);
+#ifdef RS_XPDM_DDI9
+        if (p->lpSurfMore && (p->lpSurfMore->ddsCapsEx.dwCaps2 & DDSCAPS2_VOLUME)) {
+            if (!tex || z || !reserve_volume9(display, p)) {
+                d->ddRVal = DDERR_INVALIDPIXELFORMAT;
+                return DDHAL_DRIVER_HANDLED;
+            }
+            continue;
+        }
+#endif
         if ((tex && (z || !texture_surface(display, p))) ||
             (z && (!(p->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !depth_format(&g->ddpfSurface)))) {
             d->ddRVal = DDERR_INVALIDPIXELFORMAT;
@@ -590,6 +600,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->event_query = nd2_features2(more, ND2_QUERY_EVENT);
     p->occlusion_query = nd2_features2(more, ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION);
     p->mrt = p->ps20 && p->output9 && nd2_features2(more, ND2_MRT);
+    p->volume = p->ps20 && nd2_features2(more, ND2_VOLUME);
     p->two_sided = nd2_features(features, ND2_D24S8 | ND2_TWO_SIDED);
     p->channel_textures = nd2_features(features, ND2_CHANNEL_TEXTURES);
     p->srgb = nd2_features(features, ND2_SRGB);

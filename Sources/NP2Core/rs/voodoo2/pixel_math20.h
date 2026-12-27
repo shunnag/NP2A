@@ -99,6 +99,7 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
     PS_SHARED const RS8PSMap *s = unit < 6 ? m->base.map + unit : m->extra + (unit - 6);
     int vary = rs8_ps14_vary(s);
     RS8UV uv[3];
+    float z[3];
     unsigned side[3] = {0,0,0};
     float bias[3] = {0.f,0.f,0.f};
     for (unsigned j = 0; j < (vary ? 3u : lanes); ++j) {
@@ -108,6 +109,7 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
         if (!(PS_ABS(t.x) <= 1.e30f && PS_ABS(t.y) <= 1.e30f && PS_ABS(t.z) <= 1.e30f))
             t = PS_SPLAT(0.f);
         uv[j] = t.xy;
+        z[j] = t.z;
         if (m->base.cubes & (1u << unit)) side[j] = rs8_ps_cube(t, uv + j);
     }
     float lod = 0.f;
@@ -118,13 +120,14 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
         float x = dx.x*dx.x + dx.y*dx.y, y = dy.x*dy.x + dy.y*dy.y, square = x > y ? x : y;
         // TEXLDB adds the bias before clamping, including magnification.
         lod = rs8_footprint_lod(square);
-        if (PS_MIN_FILTER(s->stage) > 3) {
+        if (s->depth || PS_MIN_FILTER(s->stage) > 3) {
             g.xy = uv[1] - uv[0];
             g.zw = uv[2] - uv[0];
+            if (s->depth) lod = rs8_volume_lod(s, g, z[1]-z[0], z[2]-z[0]);
         }
     }
     for (unsigned j = 0; j < lanes; ++j)
-        rs8_ps20_put(r + j, i->dst, PS_FILTER(ram, s, side[j], uv[j], lod, g, bias[j]));
+        rs8_ps20_put(r + j, i->dst, rs8_ps_filter(ram, s, side[j], uv[j], z[j], lod, g, bias[j]));
 }
 
 PS_COORD_TEMPLATE

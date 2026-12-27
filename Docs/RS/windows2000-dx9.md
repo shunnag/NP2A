@@ -37,10 +37,10 @@ WindowsやDirectXを自動変更する処理はエミュレータにも表示ド
 ```sh
 Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --llvm-mingw "$llvm" --ddi-headers "$headers" \
-    --output "$WORK/rs830.hdm"
+    --output "$WORK/rs838.hdm"
 ```
 
-このFDには0.8.37の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.25が入ります。
+このFDには0.8.38の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.26が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -156,7 +156,7 @@ PC-9821版Windows 2000で、RS側とWindows側の頂点処理をそれぞれ通�
 
 ### 0.8.6のピクセルシェーダー2.0
 
-Windows 2000から [`ps_2_0` の命令](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-instructions-ps-2-0)を受け取ります。[Windows側](../../Tests/RS/RS2D/XPDM/pixels20.inc)と[Mac側](../../Sources/NP2Core/rs/voodoo2/pixel_program20.h)で、演算64枠、テクスチャ32枠、一時レジスタ12本、定数32本などの範囲を検査します。テクスチャ座標8組とサンプラー16個は独立です。2Dとキューブマップ、カラー出力1枚、深度出力に対応します。ボリュームテクスチャ、複数のカラー出力、2.xの分岐や3.0の機能は公開していません。
+Windows 2000から [`ps_2_0` の命令](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-instructions-ps-2-0)を受け取ります。[Windows側](../../Tests/RS/RS2D/XPDM/pixels20.inc)と[Mac側](../../Sources/NP2Core/rs/voodoo2/pixel_program20.h)で、演算64枠、テクスチャ32枠、一時レジスタ12本、定数32本などの範囲を検査します。テクスチャ座標8組とサンプラー16個は独立です。当初は2Dとキューブマップ、カラー出力1枚、深度出力に対応しました。後に複数のカラー出力と立体テクスチャを追加しました。2.xの分岐や3.0の機能は公開していません。
 
 [演算と画像の参照](../../Sources/NP2Core/rs/voodoo2/pixel_math20.h)はCPUとMetalで共通です。ある命令の結果を次のテクスチャの座標に使うとき、縮小段の選択やフィルタの切り替えに必要な場合は、隣の画素での演算も追跡します。座標を読み込んだレジスタに色を書き戻しても、現在の画素と隣の画素の座標が混ざらないようにします。[描画試験](../../Tests/RS/RS2D/XPDM/test-metal-ps20.inc)では、手元の座標、画像、プログラムをすべて上書きした後にMetal側で失敗を起こし、CPUで描き直した結果もRGB565とXRGBの両方で照合します。
 
@@ -614,6 +614,24 @@ Direct3D 8 で 4 枚、65,536 画素、9 で 8 枚、131,072 画素が一致し�
 消去、三角形、塗りつぶし、マスク付きの描画、ビューポート内の描画で透明度を変えます。
 輪郭の半分だけが覆われた画素では 16 と 254 の平均の 135 が必要です。
 16 ビットと 32 ビットの従来の試験を含め、6 枚、合計 98,304 画素を検査します。
+
+### 0.8.38の立体テクスチャ
+
+DDI 9版で、奥行きのあるテクスチャに対応しました。Mac版から対応の通知を受けたときだけ、[対応形式](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dumddi/ns-d3dumddi-_formatop)に `D3DFORMAT_OP_VOLUMETEXTURE` を加えます。0.8.38ではX8R8G8B8とA8R8G8B8を扱い、幅、高さ、奥行きはそれぞれ1から128までの2の累乗です。アプリが用意したミップマップを使います。立体テクスチャの自動生成と異方性フィルターは対象外です。
+
+- [表示ドライバ](../../Tests/RS/RS2D/XPDM/volume_surfaces9.inc)は[各面の間隔](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/ns-ddrawint-dd_surface_global)を確認します。幅と高さがともに1でも、奥行きが2以上なら縮小は続きます。縮小画像をひとまとめに確保する場合は、全段の転送に成功してから下位レベルを公開します。
+- [転送処理](../../Tests/RS/RS2D/XPDM/volumes9.inc)は [D3DHAL_DP2VOLUMEBLT](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2volumeblt) の指定範囲を各段へ写します。更新領域の終端は各軸で切り上げ、すべての転送元と転送先を確認してから書き込みます。
+- [CPUとMetalの共通処理](../../Sources/NP2Core/rs/voodoo2/volume_math8.h)は、UとVに加えてWの変化から縮小率を求めます。線形補間時は隣り合う2面を合成し、必要に応じて2段のミップマップを合成します。Wの範囲外の扱いはサンプラーごとに指定できます。
+
+[Windows 2000での試験](../../Guest/Windows2000/Voodoo2/d3d9/volume.inc)は `A:\RSDX9.EXE /volume` と `/volumesw`、通常版での自動試験は `--rsdx9-volume` です。従来の `/mrt` の試験に6画面ずつ加え、8×4×16の5段を使って動的な書き込み、再設定後の管理テクスチャ、2面だけの部分更新、システムメモリからの転送、W方向の縮小と境界色を検査します。固定機能と `ps_2_0` のサンプラー15を使います。
+
+[Mac側の検査](../../Tests/RS/RS2D/XPDM/test-metal-volume8.inc)では固定機能、ピクセルシェーダー1.1、1.4、2.0の4経路で、Wの5種類のアドレス指定と3種類のフィルター条件を試しました。送信後にテクスチャを書き換え、Metalでの処理とエラーからのCPUでの再実行を合わせた122,880画素が期待値と一致しました。
+
+0.8.38の通常版で、ハードウェアとソフトウェアの頂点処理をそれぞれMetalとCPUで試しました。4通りとも5回のデバイス再設定を含む273画面でゲスト内4,620,288画素、Macの最終表示786,432画素が一致しました。各回で5,556面を処理し、描画の拒否、再実行、フレーム落ちは0件でした。別の試験では最大の128×128×128を2個と細長い3個の全8段を同時に確保しました。全行の両端に異なる値を書き、画像を逆順に読み戻して、動的、管理、システムメモリの各方式で88,031箇所が一致しました。
+
+0.8.37用のMac版と0.8.38のドライバでは、立体テクスチャは描画開始前の機能確認で未対応となり、続く `/mrt` は237画面すべてが一致しました。
+
+初回の消音試験での音声バッファ不足は、Metalのハードウェア頂点処理で0回、ソフトウェア頂点処理で571回、CPU描画ではそれぞれ1回、2回でした。571回の試験では表示番号203から204までに実時間3.190秒を要し、GPUの処理は0.08 msでした。単独で再試験した同区間は0.186秒で、通常速度60.37 fps、音声バッファ不足とフレーム落ちは0回でした。初回の停止原因は未特定です。
 
 ### 全画面の解像度の変更
 

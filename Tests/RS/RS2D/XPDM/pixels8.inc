@@ -1,8 +1,30 @@
 // Pixel programs are independent of the current vertex program and FVF.
-// The only per-surface shader data retained by the driver are descriptions
-// of the six faces of a registered cube. No DirectDraw pointer survives.
+// Maps refer to validated descriptions. No DirectDraw pointer survives.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 enum { CREATE_PS = 54, DELETE_PS = 55, CONSTANTS_PS = 57 };
+
+static unsigned pixel_map8(Frame *f, unsigned slot, unsigned sampler)
+{
+    RS8Cube *cube = f->cube[slot];
+    if (cube) {
+        f->pixel.cubes |= 1u << sampler;
+        return address8(cube);
+    }
+#ifdef RS_XPDM_GPU
+    if (f->volume_depth[slot]) {
+        // Two samplers can use the same image with different W modes.
+        RS8Volume *v = &f->volume_map[sampler];
+        vertex_copy8(&v->image, f->images + slot, sizeof v->image);
+        v->depth = f->volume_depth[slot];
+        v->address_w = f->address_w[sampler] ? f->address_w[sampler] : 1;
+        v->border = f->border[sampler];
+        f->pixel.cubes |= rs8_volume_bit(sampler);
+        return address8(v);
+    }
+#endif
+    return address8(f->images + slot);
+}
+
 #ifdef RS_XPDM_GPU
 #include "pixels20.inc"
 #endif
@@ -15,7 +37,7 @@ static void free_pixels8(Frame *f)
         EngFreeMem(f->ps[i]);
         f->ps[i] = NULL;
     }
-    for (unsigned i = 0; i < f->used; ++i) drop_cube8(f, i);
+    for (unsigned i = 0; i < f->used; ++i) drop_shape8(f, i);
 }
 
 static PixelFunction8 **find_pixel8(Frame *f, DWORD handle, BOOL create)
@@ -161,7 +183,7 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
 #ifdef RS_XPDM_GPU
             if (f->ps13) limit = f->ps14 ? RS8_PS14 : RS8_PS13;
             if (sm2) {
-                ok = pixel_code20((PixelFunction20 *)s, p + 12, bytes - 4, f->mrt);
+                ok = pixel_code20((PixelFunction20 *)s, p + 12, bytes - 4, f->mrt, f->volume);
                 if (ok && !f->split_constants) {
                     vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->pixel.constants);
                     f->split_constants = TRUE;
@@ -190,7 +212,7 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
 }
 
 // Unused samplers may be null or contain a stale binding. Only sampled
-// stages must resolve. Four or more fixed stages or any live cube use
+// stages must resolve. Four or more fixed stages or a cube or volume use
 // the extended coordinate path; ordinary draws keep the small packet.
 static BOOL pixel_images8(Frame *f)
 {
@@ -227,9 +249,7 @@ static BOOL pixel_images8(Frame *f)
         }
         unsigned slot = tex[j] ? *image_link8(f, tex[j]) : 0;
         if (!slot || !f->images[slot - 1].levels) return FALSE;
-        RS8Cube *cube = f->cube[slot - 1];
-        if (cube) p->cubes |= 1u << j;
-        *map = cube ? address8(cube) : address8(f->images + slot - 1);
+        *map = pixel_map8(f, slot - 1, j);
     }
     if (full) vertex_copy8(&full->upper, &f->high, sizeof f->high);
     p->program = full ? address8(full) : f->active_ps ? address8(&f->active_ps->code) :

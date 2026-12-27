@@ -34,7 +34,9 @@ static void ps_math20(void)
     PS20_BAD(0x03000017,tmp,c0,r0+10,mov,output,r0);
     PS20_BAD(0x0200001f,0x80000000,0xb00f0008, mov,output,c0);
     PS20_BAD(0x0200001f,0x90000000,0xa00f0810, mov,output,c0);
-    PS20_BAD(0x0200001f,0xa0000000,0xa00f0800, mov,output,c0); // volume
+    PS20_BAD(0x0200001f,0xa8000000,0xa00f0800, mov,output,c0); // reserved sampler type
+    PS20_FN(0x0200001f,0xa0000000,0xa00f0800, mov,output,c0); // declared but unused volume
+    assert(rs8_ps20_decode(&info, s.inst, &code) && !info.samples && !info.cubes);
     PS20_BAD(0x03000042,tmp,r0,0xa0e40800,mov,output,r0); // undeclared sampler
     PS20_BAD(0x01000041,0x800f000c,mov,output,c0);
     PS20_BAD(0x10000000, mov,output,c0);
@@ -102,7 +104,7 @@ static void pixel_draw20(ND2 *d)
     BYTE *ram = (BYTE *)m->pages;
     enum { addr = 0xf91, vertices = 0x1e20, image = 0x1f81 };
     _Static_assert(193 + sizeof(RS8PSDraw) <= addr && addr + sizeof(RS8PS20Code) <= vertices &&
-                   vertices + 4 * 88 <= image && image + sizeof(RS8Image) <= 8192, "fixture");
+                   vertices + 4 * 88 <= image && image + sizeof(RS8Volume) <= 8192, "fixture");
     RS8PSDraw call = {.pixel = {.program = 0x4000 + addr}};
     RS8Packet *q = &call.vertex.triple.env.dual.model.packet;
     *q = (RS8Packet){.size = sizeof *q, .version = RS8_VERSION, .cards = 1, .op = RS8_PS20_DRAW,
@@ -153,5 +155,36 @@ static void pixel_draw20(ND2 *d)
     m->deny = 1;
     assert(pixel_issue(d, &call) == ND2_INVALID);
     m->deny = 0;
+    // TEXLDP also divides Z. The four-component coordinate t7 selects
+    // slice 1, in the last allocation that fits in the heap.
+    code.code[4] = 0xa0000000;
+    memcpy(ram + addr, &code, sizeof code);
+    q->style.compare_z = 8;
+    RS8Volume volume = {.image={.width=2,.height=1,.format=RS8_8888,.levels=1,
+        .offset={XPDM_BYTES-8*16},.pitch={16}}, .depth=8, .address_w=3};
+    uint32_t data[32] = {[0]=0xffff0000, [4]=0xff00ff00, [8]=0xff0000ff};
+    memcpy((BYTE *)d->pixels + volume.image.offset[0], data, sizeof data);
+    memcpy(ram + image, &volume, sizeof volume);
+    assert(pixel_issue(d, &call) == ND2_INVALID); // mismatched declaration
+    call.pixel.cubes = 0x80008000u;
+    assert(pixel_issue(d, &call) == ND2_INVALID);
+    call.pixel.cubes = 0x80000000u;
+    assert(pixel_issue(d, &call) == ND2_OK);
+    assert(d->gpu[3*ND2_GPU_PITCH+3] == 0x07e0);
+    for (unsigned i = 0; i < 8; ++i) {
+        RS8Volume bad = volume;
+        switch (i) {
+        case 0: bad.image.offset[0] += 4; break;
+        case 1: bad.depth = 3; break;
+        case 2: bad.depth = 256; break;
+        case 3: bad.image.pitch[0] = 4; break;
+        case 4: bad.address_w = 6; break;
+        case 5: bad.image.format = RS8_DXT1; break;
+        case 6: bad.image.levels = RS8_LODS + 1; break;
+        case 7: bad.depth = 0; break;
+        }
+        memcpy(ram + image, &bad, sizeof bad);
+        assert(pixel_issue(d, &call) == ND2_INVALID && d->gpu[3*ND2_GPU_PITCH+3] == 0x07e0);
+    }
     puts("RS-GPU ps_2_0: t7, s15, r11, c31, TEXKILL.W, TEXLDP, D16 and split code page OK");
 }

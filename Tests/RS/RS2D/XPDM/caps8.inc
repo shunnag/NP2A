@@ -227,6 +227,13 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             // Full 2D support, including wrap and mips. Cubes still
             // require square, power-of-two faces.
             if (primary && primary->npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_POW2;
+            if (primary && primary->volume) {
+                out.common.TextureCaps |= D3DPTEXTURECAPS_VOLUMEMAP | D3DPTEXTURECAPS_MIPVOLUMEMAP |
+                                          D3DPTEXTURECAPS_VOLUMEMAP_POW2;
+                out.common.MaxVolumeExtent = RS8_VOLUME_MAX;
+                out.common.VolumeTextureAddressCaps = c.TextureAddressCaps;
+                out.common.VolumeTextureFilterCaps = c.CubeTextureFilterCaps;
+            }
             if (primary && primary->output9) {
                 // DDI 8 retains integer ZBIAS. Only DDI 9 accepts the
                 // two floating depth states and constant blend factor.
@@ -320,6 +327,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         // On entry the first DWORD of the union contains dwDXVersion.
         // Older runtimes request the same formats through GetDriverInfo2.
         if (primary && primary->ddi9 && args[5] >= 0x900) {
+            if (primary->volume && rs8_volume_format(format)) f.dwOperations |= D3DFORMAT_OP_VOLUMETEXTURE;
             if (primary->srgb && rs8_srgb_format(format)) {
                 f.dwOperations |= D3DFORMAT_OP_SRGBREAD;
                 if (format == RS8_X8888 || (format == RS8_8888 && primary->argb))
