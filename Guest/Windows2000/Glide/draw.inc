@@ -50,8 +50,10 @@ static unsigned required_inputs(void)
 {
     if (!g.combine.inputs) {
         const State *s = &g.state;
-        g.combine = combiner(&s->rgb, &s->alpha, s->invert_rgb, s->invert_alpha, needs_alpha(s));
-        if (s->chroma) key_combine(&g.combine, s->rgb.other, s->constant, s->key, s->invert_rgb, g.ps14);
+        const TexOp *op = s->op;
+        g.combine = combiner(&s->rgb, &s->alpha, op->inverse_rgb, op->inverse_alpha, needs_alpha(s));
+        if (s->chroma) key_combine(&g.combine, s->rgb.other, s->constant, s->key, op->inverse_rgb, g.ps14);
+        texture_pipe(&g.pipe, op, &g.combine, g.ps14);
         if (s->fog == 1) g.combine.inputs |= USE_ALPHA;
     }
     return g.combine.inputs;
@@ -79,7 +81,7 @@ static BOOL select_program(DWORD handle)
 static BOOL apply_program(const Combiner *c)
 {
     GlideProgram p;
-    compile_combine(&p, c);
+    compile_textures(&p, c, &g.pipe);
     DWORD handle = 0;
     for (unsigned i = 0; i < MAX_PROGRAMS; ++i) {
         const CachedProgram *entry = &g.programs[i];
@@ -108,10 +110,15 @@ static BOOL apply_program(const Combiner *c)
 
 static BOOL apply_texture(void)
 {
-    State *s = &g.state;
-    IDirect3DTexture8 *image = NULL;
-    if ((required_inputs() & USE_IMAGE) && (!s->bound || !(image = get_image(s)))) return FALSE;
-    if (!success(IDirect3DDevice8_SetTexture(g.dev, 0, (IDirect3DBaseTexture8 *)image))) return FALSE;
+    unsigned used = required_inputs();
+    for (unsigned i = 0; i < 2; ++i) {
+        BOOL needed = !!(used & (i ? USE_SECOND : USE_IMAGE));
+        if (i && !needed && !g.second_bound) break;
+        IDirect3DTexture8 *image = NULL;
+        if (needed && (!g.state.image[i].bound || !(image = get_image(i)))) return FALSE;
+        if (!success(IDirect3DDevice8_SetTexture(g.dev, i, (IDirect3DBaseTexture8 *)image))) return FALSE;
+        if (i) g.second_bound = needed;
+    }
     g.texture_dirty = FALSE;
     return TRUE;
 }
@@ -121,7 +128,7 @@ static BOOL apply_state(void)
     State *s = &g.state;
     if (!apply_texture()) return FALSE;
     FixedCombine r = fixed_combine(g.combine.rgb), a = fixed_combine(g.combine.alpha);
-    if (g.combine.key_source || !r.op || !a.op) {
+    if (g.pipe.needs_low || g.combine.key_source || !r.op || !a.op) {
         if (!apply_program(&g.combine)) return FALSE;
     } else if (!select_program(0)) return FALSE;
     Layer rgb = combine_layer(r, FALSE);
@@ -131,8 +138,12 @@ static BOOL apply_state(void)
 #define CHECK(expr) do { if (!success(expr)) return FALSE; } while (0)
 #define R(key, v) CHECK(IDirect3DDevice8_SetRenderState(d, D3DRS_##key, (v)))
 #define T(key, v) CHECK(IDirect3DDevice8_SetTextureStageState(d, 0, D3DTSS_##key, (v)))
-    DWORD coords = g.combine.key_source == SRC_RGB ?
-                   D3DFVF_TEX3 | D3DFVF_TEXCOORDSIZE3(1) | D3DFVF_TEXCOORDSIZE3(2) : D3DFVF_TEX1;
+    BOOL keyed = g.combine.key_source == SRC_RGB;
+    DWORD coords = keyed ? D3DFVF_TEX3 | D3DFVF_TEXCOORDSIZE3(1) | D3DFVF_TEXCOORDSIZE3(2) : D3DFVF_TEX1;
+    if (g.second_bound) {
+        coords = D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE4(1);
+        coords |= keyed ? D3DFVF_TEX4 | D3DFVF_TEXCOORDSIZE3(2) | D3DFVF_TEXCOORDSIZE3(3) : D3DFVF_TEX2;
+    }
     CHECK(IDirect3DDevice8_SetVertexShader(d, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | coords));
     R(LIGHTING, FALSE);
     R(CULLMODE, D3DCULL_NONE);
@@ -149,11 +160,16 @@ static BOOL apply_state(void)
     R(TEXTUREFACTOR, s->constant);
     R(FOGENABLE, !!s->fog);
     if (s->fog) R(FOGCOLOR, s->fog_color);
-    T(ADDRESSU, s->clamp_u ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP);
-    T(ADDRESSV, s->clamp_v ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP);
-    T(MAGFILTER, s->mag ? D3DTEXF_LINEAR : D3DTEXF_POINT);
-    T(MINFILTER, s->min ? D3DTEXF_LINEAR : D3DTEXF_POINT);
-    T(MIPFILTER, !s->mip ? D3DTEXF_NONE : s->mip == 1 ? D3DTEXF_POINT : D3DTEXF_LINEAR);
+    for (unsigned j = 0; j <= (unsigned)g.second_bound; ++j) {
+        const Sampler *t = &s->sampler[j];
+#define S(key, v) CHECK(IDirect3DDevice8_SetTextureStageState(d, j, D3DTSS_##key, (v)))
+        S(ADDRESSU, t->clamp_u ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP);
+        S(ADDRESSV, t->clamp_v ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP);
+        S(MAGFILTER, t->mag ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+        S(MINFILTER, t->min ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+        S(MIPFILTER, !t->mip ? D3DTEXF_NONE : t->mip == 1 ? D3DTEXF_POINT : D3DTEXF_LINEAR);
+#undef S
+    }
     T(COLOROP, rgb.op);
     T(COLORARG1, rgb.first);
     T(COLORARG2, rgb.second);
@@ -186,6 +202,24 @@ static BOOL draw_keyed_vertices(unsigned count)
     return success(IDirect3DDevice8_DrawPrimitiveUP(g.dev, D3DPT_TRIANGLELIST, count / 3, list, sizeof *list));
 }
 
+static BOOL draw_pair(unsigned count)
+{
+    typedef struct { float x,y,z,w; DWORD color, specular; float st[2][4]; } Pair;
+    typedef struct { Pair v; float lo[3], hi[3]; } KeyPair;
+    static union { Pair plain[MAX_BATCH]; KeyPair keyed[MAX_BATCH]; } data;
+    BOOL keyed = g.combine.key_source == SRC_RGB;
+    for (unsigned i = 0; i < count; ++i) {
+        Pair *out = keyed ? &data.keyed[i].v : &data.plain[i];
+        const TL *v = g.list + i;
+        Projected uv = g.second[i];
+        *out = (Pair){v->x,v->y,v->z,1.f, v->color,v->specular,
+                      {{v->u * v->rhw, v->v * v->rhw, 0.f, v->rhw}, {uv.s, uv.t, 0.f, uv.q}}};
+        if (keyed) key_bounds(data.keyed[i].lo, data.keyed[i].hi, v->color, g.state.key, 1.f / 256.f);
+    }
+    return success(IDirect3DDevice8_DrawPrimitiveUP(g.dev, D3DPT_TRIANGLELIST, count / 3,
+                                                     &data, keyed ? sizeof(KeyPair) : sizeof(Pair)));
+}
+
 static BOOL flush(void)
 {
     unsigned count = g.used;
@@ -200,6 +234,7 @@ static BOOL flush(void)
         if (!success(IDirect3DDevice8_BeginScene(g.dev))) return FALSE;
         g.scene = TRUE;
     }
+    if (g.second_bound) return draw_pair(count);
     if (g.combine.key_source == SRC_RGB) return draw_keyed_vertices(count);
     return success(IDirect3DDevice8_DrawPrimitiveUP(g.dev, D3DPT_TRIANGLELIST, count / 3, g.list, sizeof(TL)));
 }
@@ -214,11 +249,11 @@ static BOOL end_scene(void)
     return ok;
 }
 
-static TL project(const Vertex2 *v)
+static GlideVertex project(const Vertex2 *v)
 {
     const State *s = &g.state;
     unsigned used = required_inputs();
-    BOOL textured = (used & USE_IMAGE) && s->bound;
+    BOOL textured = (used & USE_IMAGE) && s->image[0].bound;
     BOOL w_buffer = (s->depth == 2 || s->depth == 4) && g.pp.EnableAutoDepthStencil;
     // Unused vertex fields in old applications need not be initialized.
     // TMU0 shares the FBI's reciprocal W unless STWHINT says otherwise.
@@ -229,7 +264,7 @@ static TL project(const Vertex2 *v)
     if (s->depth) depth += s->bias;
     float u = 0, t = 0;
     if (textured) {
-        unsigned a = s->layout.aspect;
+        unsigned a = s->image[0].layout.aspect;
         float scale = (1.f / 256.f) / q;
         u = v->uv[0].s * scale * (1u << (a > 3 ? a - 3 : 0));
         t = v->uv[0].t * scale * (1u << (a < 3 ? 3 - a : 0));
@@ -247,20 +282,37 @@ static TL project(const Vertex2 *v)
     // Glide samples at half-integers. D3D8's first pixel is (0,0).
     float x = v->x - .5f;
     float y = (s->origin ? s->height - v->y : v->y) - .5f;
-    return (TL){x, y, !(depth > 0) ? 0 : depth >= 65535 ? 1 : depth * (1.f / 65535.f),
-                q, (alpha << 24) | rgb, ((255 - fog) << 24) | (z << 16), u, t};
+    GlideVertex out = {.v = {x, y, !(depth > 0) ? 0 : depth >= 65535 ? 1 : depth * (1.f / 65535.f),
+                             q, (alpha << 24) | rgb, ((255 - fog) << 24) | (z << 16), u, t}};
+    if ((used & USE_SECOND) && s->image[1].bound) {
+        const Projected *st = v->uv + (!textured || (s->hints & 16));
+        float q1 = (s->hints & 8) ? v->uv[1].q : textured ? q : v->oow;
+        if (!(q1 > 0.f && q1 < 65536.f)) q1 = 1.f;
+        unsigned a = s->image[1].layout.aspect;
+        float x1 = st->s * (1.f / 256.f) * (1u << (a > 3 ? a - 3 : 0));
+        float y1 = st->t * (1.f / 256.f) * (1u << (a < 3 ? 3 - a : 0));
+        out.second = (Projected){x1 > -0x1p27f && x1 < 0x1p27f ? x1 : 0.f,
+                                 y1 > -0x1p27f && y1 < 0x1p27f ? y1 : 0.f, q1};
+    }
+    return out;
 }
 
-static void emit(const TL *a, const TL *b, const TL *c)
+static void emit(const GlideVertex *a, const GlideVertex *b, const GlideVertex *c)
 {
     if (g.used == MAX_BATCH && !flush()) return;
-    g.list[g.used++] = *a;
-    g.list[g.used++] = *b;
-    g.list[g.used++] = *c;
+    if (g.combine.inputs & USE_SECOND) {
+        g.second[g.used] = a->second;
+        g.second[g.used+1] = b->second;
+        g.second[g.used+2] = c->second;
+    }
+    g.list[g.used++] = a->v;
+    g.list[g.used++] = b->v;
+    g.list[g.used++] = c->v;
 }
 
-static TL crossing(TL a, TL b, float t)
+static GlideVertex crossing(GlideVertex start_vertex, GlideVertex end_vertex, float t)
 {
+    TL a = start_vertex.v, b = end_vertex.v;
     float q = a.rhw + (b.rhw - a.rhw) * t;
     float w = q > 0 ? t * b.rhw / q : t;
     DWORD rgba = 0;
@@ -270,25 +322,28 @@ static TL crossing(TL a, TL b, float t)
     }
     float start = a.specular >> 24, end = b.specular >> 24;
     float za = (a.specular >> 16) & 255, zb = (b.specular >> 16) & 255;
-    return (TL){a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
-                q, rgba, (component(start + (end - start) * t) << 24) |
-                         (component(za + (zb - za) * t) << 16),
-                a.u + (b.u - a.u) * w, a.v + (b.v - a.v) * w};
+    Projected p = start_vertex.second, r = end_vertex.second;
+    return (GlideVertex){
+        {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, q, rgba,
+         (component(start + (end - start) * t) << 24) | (component(za + (zb - za) * t) << 16),
+         a.u + (b.u - a.u) * w, a.v + (b.v - a.v) * w},
+        {p.s + (r.s - p.s)*t, p.t + (r.t - p.t)*t, p.q + (r.q - p.q)*t}
+    };
 }
 
-static void clipped(TL a, TL b, TL c)
+static void clipped(GlideVertex a, GlideVertex b, GlideVertex c)
 {
     const State *s = &g.state;
     float edge[4] = {s->left - .5f, s->right - .5f, s->top - .5f, s->bottom - .5f};
-    TL polygon[2][8] = {{a, b, c}};
+    GlideVertex polygon[2][8] = {{a, b, c}};
     unsigned n = 3;
     for (unsigned k = 0; k < 4 && n >= 3; ++k) {
-        TL *p = polygon[k & 1], *out = polygon[1 - (k & 1)];
-        TL prev = p[n-1];
-        float last = (k < 2 ? prev.x : prev.y) - edge[k];
+        GlideVertex *p = polygon[k & 1], *out = polygon[1 - (k & 1)];
+        GlideVertex prev = p[n-1];
+        float last = (k < 2 ? prev.v.x : prev.v.y) - edge[k];
         unsigned m = 0;
         for (unsigned i = 0; i < n; ++i) {
-            float d = (k < 2 ? p[i].x : p[i].y) - edge[k];
+            float d = (k < 2 ? p[i].v.x : p[i].v.y) - edge[k];
             if ((last < 0 && d > 0) || (last > 0 && d < 0)) {
                 if (m == 8) return;
                 out[m++] = crossing(prev, p[i], last / (last - d));
@@ -309,8 +364,8 @@ static BOOL draw_triangle(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *v
 {
     State *s = &g.state;
     if (!g.dev || !v0 || !v1 || !v2 || s->left >= s->right || s->top >= s->bottom || g.locked) return FALSE;
-    TL a = project(v0), b = project(v1), c = project(v2);
-    float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    GlideVertex a = project(v0), b = project(v1), c = project(v2);
+    float area = (b.v.x - a.v.x) * (c.v.y - a.v.y) - (b.v.y - a.v.y) * (c.v.x - a.v.x);
     if (!area || (s->cull == 1 && area < 0) || (s->cull == 2 && area > 0)) return FALSE;
     if (s->left || s->top || s->right != s->width || s->bottom != s->height)
         clipped(a, b, c);
@@ -321,20 +376,20 @@ static BOOL draw_triangle(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *v
 static void draw_line(const Vertex2 *v0, const Vertex2 *v1)
 {
     if (!g.dev || !v0 || !v1 || g.locked) return;
-    TL a = project(v0), b = project(v1);
-    float dx = b.x - a.x, dy = b.y - a.y;
+    GlideVertex a = project(v0), b = project(v1);
+    float dx = b.v.x - a.v.x, dy = b.v.y - a.v.y;
     if (!dx && !dy) return;
     BOOL horizontal = __builtin_fabsf(dx) >= __builtin_fabsf(dy);
     float x = horizontal ? 0 : .5f, y = horizontal ? .5f : 0;
-    a.x -= x;
-    b.x -= x;
-    a.y -= y;
-    b.y -= y;
-    TL c = a, d = b;
-    c.x += 2*x;
-    c.y += 2*y;
-    d.x += 2*x;
-    d.y += 2*y;
+    a.v.x -= x;
+    b.v.x -= x;
+    a.v.y -= y;
+    b.v.y -= y;
+    GlideVertex c = a, d = b;
+    c.v.x += 2*x;
+    c.v.y += 2*y;
+    d.v.x += 2*x;
+    d.v.y += 2*y;
     clipped(a, b, c);
     clipped(c, b, d);
 }
@@ -342,16 +397,16 @@ static void draw_line(const Vertex2 *v0, const Vertex2 *v1)
 static void draw_point(const Vertex2 *v)
 {
     if (!v || !g.dev || g.locked) return;
-    TL a = project(v);
-    if (!(a.x >= g.state.left - .5f && a.y >= g.state.top - .5f &&
-          a.x < g.state.right - .5f && a.y < g.state.bottom - .5f)) return;
-    a.x = (float)(int)(a.x + .5f) - .5f;
-    a.y = (float)(int)(a.y + .5f) - .5f;
-    TL b = a, c = a, d = a;
-    b.x += 1;
-    c.y += 1;
-    d.x += 1;
-    d.y += 1;
+    GlideVertex a = project(v);
+    if (!(a.v.x >= g.state.left - .5f && a.v.y >= g.state.top - .5f &&
+          a.v.x < g.state.right - .5f && a.v.y < g.state.bottom - .5f)) return;
+    a.v.x = (float)(int)(a.v.x + .5f) - .5f;
+    a.v.y = (float)(int)(a.v.y + .5f) - .5f;
+    GlideVertex b = a, c = a, d = a;
+    b.v.x += 1;
+    c.v.y += 1;
+    d.v.x += 1;
+    d.v.y += 1;
     emit(&a, &b, &c);
     emit(&c, &b, &d);
 }

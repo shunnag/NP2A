@@ -26,7 +26,8 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
         data[0] = grSstQueryBoards(&board) ? board.count : 0;
         break;
     }
-    case 0x11: case 0x13: case 0x16: data[0] = 1; break;
+    case 0x11: case 0x16: data[0] = 1; break;
+    case 0x13: data[0] = texture_units(); break;
     case 0x15: data[0] = 2; break;
     case 0x17: data[0] = g.lines; break;
     case 0x1e: data[0] = g.points; break;

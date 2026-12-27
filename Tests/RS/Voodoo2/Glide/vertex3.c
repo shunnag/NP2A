@@ -21,7 +21,8 @@ static void clipping(void)
         Vertex3 p[MAX_CLIP3];
         for (unsigned j = 0; j < 3; ++j) {
             float x = coord(), y = coord();
-            p[j] = (Vertex3){.x=x, .y=y, .z=coord(), .w=coord(), .r=128+x, .s=y*2};
+            p[j] = (Vertex3){.x=x, .y=y, .z=coord(), .w=coord(), .r=128+x, .s=y*2,
+                             .s1=x*4, .t1=-y*2, .tq1=y};
         }
         Vertex3 a = p[0], b = p[1];
         if (clip_line3(&a, &b)) {
@@ -34,6 +35,7 @@ static void clipping(void)
         for (unsigned j = 0; j < n; ++j) {
             for (unsigned k = 0; k < 6; ++k) assert(distance3(p+j, k) > -.0001f);
             assert(fabsf(p[j].r - 128.f - p[j].x) < .0001f && p[j].s == p[j].y * 2);
+            assert(p[j].s1 == p[j].x*4 && p[j].t1 == -p[j].y*2 && p[j].tq1 == p[j].y);
         }
     }
     assert(visible > 1000 && visible < 15000);
@@ -57,22 +59,26 @@ int main(void)
     memcpy(data + 1, &r, sizeof r);
     Vertex3 v = decode3(&tr, data+1);
     Vertex2 p;
-    assert(window3(&tr, 3, &v, &p));
+    assert(window3(&tr, 3, 3, &v, &p));
     assert(p.r == 192 && p.g == 74 && p.b == 5 && p.a == 127);
     assert(p.x == 1 && p.y == -1 && p.ooz == 1 && p.oow == .5f && p.uv[0].q == .5f);
+    assert(p.uv[1].q == .5f && p.uv[1].s == .25f && p.uv[1].t == .75f);
+    assert(!set_layout3(l, 0x41, 65529, 1) && !set_layout3(l, 0x51, 65533, 1));
+    assert(set_layout3(l, 0x41, 4, 1) && set_layout3(l, 0x51, 12, 1));
     assert(set_layout3(l, 0x20, 32, 1) && set_layout3(l, 0x10, 44, 1));
     assert(!(l->enabled & (1u << P_ARGB)));
     tr.clip = 1;
     v = decode3(&tr, data+1);
-    assert(window3(&tr, 5, &v, &p));
+    assert(window3(&tr, 5, 1, &v, &p));
     assert(p.x == 250 && p.y == 70 && p.ooz == 65535 * .625f);
     assert(p.r == 51 && p.g == 102 && p.b == 255 && p.a == 153);
     assert(p.uv[0].s == 8 && p.uv[0].t == 96 && p.uv[0].q == .5f && p.oow == .25f);
+    assert(p.uv[1].s == 128 && p.uv[1].t == -32 && p.uv[1].q == .125f);
     assert(set_layout3(l, 0x50, 20, 1) && set_layout3(l, 0x30, 0, 1));
     v = decode3(&tr, data+1);
-    assert(window3(&tr, 0, &v, &p) && p.uv[0].q == .25f && p.uv[0].t == 12 && p.r == 192);
+    assert(window3(&tr, 0, 3, &v, &p) && p.uv[0].q == .25f && p.uv[0].t == 12 && p.r == 192);
     v.w = 0;
-    assert(!window3(&tr, 0, &v, &p));
+    assert(!window3(&tr, 0, 3, &v, &p));
     clipping();
-    puts("Glide 3: unaligned records, RGB/packed transitions, viewport, depth and TMU Q OK");
+    puts("Glide 3: unaligned records, RGB/packed transitions, viewport, depth and both TMU Q values OK");
 }

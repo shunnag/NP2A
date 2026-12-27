@@ -11,8 +11,10 @@ static BOOL can_draw3(unsigned stride)
 
 static BOOL project3(const Vertex3 *v, Vertex2 *out)
 {
-    unsigned aspect = g.state.bound ? g.state.layout.aspect : 3;
-    return window3(&g.state.transform, aspect, v, out);
+    const TextureSource *image = g.state.image;
+    unsigned aspect = image[0].bound ? image[0].layout.aspect : 3;
+    unsigned second = image[1].bound ? image[1].layout.aspect : 3;
+    return window3(&g.state.transform, aspect, second, v, out);
 }
 
 static void triangle3(const Vertex3 *a, const Vertex3 *b, const Vertex3 *c)

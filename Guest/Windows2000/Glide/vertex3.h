@@ -4,7 +4,7 @@
 #pragma once
 #include "layout.h"
 
-enum { P_XY, P_Z, P_W, P_Q, P_FOG, P_A, P_RGB, P_ARGB, P_ST, P_TEXQ, P_COUNT };
+enum { P_XY, P_Z, P_W, P_Q, P_FOG, P_A, P_RGB, P_ARGB, P_ST, P_TEXQ, P_ST1, P_TEXQ1, P_COUNT };
 typedef struct {
     uint32_t enabled;
     uint16_t offset[P_COUNT];
@@ -18,7 +18,7 @@ typedef struct {
 } Transform3;
 
 typedef struct {
-    float x, y, z, w, q, r, g, b, a, s, t, tq, fog;
+    float x, y, z, w, q, r, g, b, a, s, t, tq, fog, s1, t1, tq1;
 } Vertex3;
 
 static inline int param3(unsigned id)
@@ -33,14 +33,16 @@ static inline int param3(unsigned id)
     case 0x20: return P_RGB;
     case 0x30: return P_ARGB;
     case 0x40: return P_ST;
+    case 0x41: return P_ST1;
     case 0x50: return P_TEXQ;
+    case 0x51: return P_TEXQ1;
     default: return -1;
     }
 }
 
 static inline unsigned param_size3(unsigned slot)
 {
-    return slot == P_RGB ? 12 : slot == P_ST || slot == P_XY ? 8 : 4;
+    return slot == P_RGB ? 12 : slot == P_ST || slot == P_ST1 || slot == P_XY ? 8 : 4;
 }
 
 static inline int set_layout3(Layout3 *l, unsigned id, int offset, unsigned enable)
@@ -86,6 +88,9 @@ static inline Vertex3 decode3(const Transform3 *tr, const void *ptr)
                  .w = READ(P_W, 1), .q = READ(P_Q, 1), .fog = READ(P_FOG, 0),
                  .s = READ(P_ST, 0), .t = HAS(P_ST) ? field3(AT(P_ST)+4) : 0};
     v.tq = READ(P_TEXQ, tr->clip ? 1 : v.q);
+    v.s1 = READ(P_ST1, v.s);
+    v.t1 = HAS(P_ST1) ? field3(AT(P_ST1)+4) : v.t;
+    v.tq1 = READ(P_TEXQ1, v.tq);
     if (HAS(P_ARGB)) {
         uint32_t c;
         __builtin_memcpy(&c, AT(P_ARGB), 4);
@@ -117,6 +122,7 @@ static inline Vertex3 cut3(Vertex3 a, Vertex3 b, float t)
 #define MIX(f) a.f += (b.f - a.f) * t
     MIX(x); MIX(y); MIX(z); MIX(w); MIX(q); MIX(r); MIX(g); MIX(b); MIX(a);
     MIX(s); MIX(t); MIX(tq); MIX(fog);
+    MIX(s1); MIX(t1); MIX(tq1);
 #undef MIX
     return a;
 }
@@ -163,22 +169,26 @@ static inline int clip_line3(Vertex3 *a, Vertex3 *b)
     return 1;
 }
 
-static inline int window3(const Transform3 *tr, unsigned aspect, const Vertex3 *in, Vertex2 *out)
+static inline int window3(const Transform3 *tr, unsigned aspect, unsigned second,
+                          const Vertex3 *in, Vertex2 *out)
 {
     float x = in->x, y = in->y, z = in->z, s = in->s, t = in->t;
+    float s1 = in->s1, t1 = in->t1;
     float iw = 1.f;
     if (tr->clip) {
-        if (!(in->w > 0 && in->w < 0x1p100f) || aspect > 6) return 0;
+        if (!(in->w > 0 && in->w < 0x1p100f) || aspect > 6 || second > 6) return 0;
         iw = 1.f / in->w;
         x = tr->x + (.5f * tr->width) * (1.f + x * iw);
         y = tr->y + (.5f * tr->height) * (1.f + y * iw);
         z = 65535.f * (tr->near_z + (tr->far_z - tr->near_z) * .5f * (1.f + z * iw));
         s *= iw * (float)(256u >> (aspect > 3 ? aspect - 3 : 0));
         t *= iw * (float)(256u >> (aspect < 3 ? 3 - aspect : 0));
+        s1 *= iw * (float)(256u >> (second > 3 ? second - 3 : 0));
+        t1 *= iw * (float)(256u >> (second < 3 ? 3 - second : 0));
     }
     if (!(x > -0x1p22f && x < 0x1p22f && y > -0x1p22f && y < 0x1p22f)) return 0;
     *out = (Vertex2){.x = x, .y = y, .z = in->fog * iw, .ooz = z, .oow = in->q * iw,
                      .r = in->r, .g = in->g, .b = in->b, .a = in->a,
-                     .uv = {{s, t, in->tq * iw}}};
+                     .uv = {{s, t, in->tq * iw}, {s1, t1, in->tq1 * iw}}};
     return 1;
 }

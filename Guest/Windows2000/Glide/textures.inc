@@ -1,4 +1,5 @@
-/* One virtual TMU. Keep a byte-addressable copy independent of D3D
+/* Separate texture memory and decoded image cache for each TMU.
+ * Keep a byte-addressable copy independent of D3D
  * objects so an overwritten, resized or evicted image can be rebound.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 enum { IMAGE_SLOTS = 1024 };
@@ -7,19 +8,25 @@ typedef struct {
     IDirect3DTexture8 *tex;
     BOOL dirty;
 } Image;
-static struct {
+typedef struct {
     BYTE ram[MEM_BYTES];
     DWORD palette[256];
     Image slot[IMAGE_SLOTS];
-    unsigned count, victim;
-} tm;
+    unsigned count, victim, written;
+} TextureBank;
+static TextureBank banks[2];
 
 static void free_images(void)
 {
-    for (unsigned i = 0; i < tm.count; ++i) {
-        if (tm.slot[i].tex) IDirect3DTexture8_Release(tm.slot[i].tex);
+    for (unsigned unit = 0; unit < 2; ++unit) {
+        TextureBank *tm = banks + unit;
+        for (unsigned i = 0; i < tm->count; ++i)
+            if (tm->slot[i].tex) IDirect3DTexture8_Release(tm->slot[i].tex);
+        // An untouched unit need never fault in four MiB of guest RAM.
+        memset(tm->ram, 0, tm->written);
+        memset(tm->palette, 0, sizeof tm->palette);
+        tm->count = tm->victim = tm->written = 0;
     }
-    memset(&tm, 0, sizeof tm);
 }
 
 static unsigned expansion(unsigned n, unsigned mask)
@@ -27,12 +34,12 @@ static unsigned expansion(unsigned n, unsigned mask)
     return (n * 255 + mask / 2) / mask;
 }
 
-static DWORD expanded(unsigned f, unsigned x)
+static DWORD expanded(const TextureBank *tm, unsigned f, unsigned x)
 {
     unsigned i = x & 255;
     switch (f) {
-    case PAL8: return tm.palette[i] | 0xff000000;
-    case AP88: return (tm.palette[i] & 0xffffff) | ((x >> 8) << 24);
+    case PAL8: return tm->palette[i] | 0xff000000;
+    case AP88: return (tm->palette[i] & 0xffffff) | ((x >> 8) << 24);
     case I8: return 0xff000000 | 0x010101 * i;
     case A8: return i * 0x01010101;
     case AI44: return (i >> 4) * 0x11000000u | (i & 15) * 0x111111;
@@ -42,7 +49,7 @@ static DWORD expanded(unsigned f, unsigned x)
     }
 }
 
-static BOOL upload(Image *image, const Layout *l)
+static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
 {
     D3DFORMAT fmt = l->format == RGB565 ? D3DFMT_R5G6B5 :
                     l->format == ARGB1555 ? D3DFMT_A1R5G5B5 :
@@ -66,7 +73,7 @@ static BOOL upload(Image *image, const Layout *l)
         BOOL ok = lock.pBits && lock.Pitch >= (int)(m->width * stride) &&
                   (unsigned)lock.Pitch <= 0x7fffffffu / m->height && !(lock.Pitch & (stride - 1));
         if (ok) for (unsigned y = 0; y < m->height; ++y) {
-            const BYTE *row = tm.ram + image->address + src->offset +
+            const BYTE *row = tm->ram + image->address + src->offset +
                               mip_coordinate(y, src->height, m->height) * src->row;
             BYTE *dest = (BYTE *)lock.pBits + y * lock.Pitch;
             if (stride == 2 && src == m) memcpy(dest, row, m->row);
@@ -74,7 +81,7 @@ static BOOL upload(Image *image, const Layout *l)
                 unsigned j = mip_coordinate(x, src->width, m->width);
                 unsigned n = unit == 1 ? row[j] : row[2*j] | ((unsigned)row[2*j+1] << 8);
                 if (stride == 2) ((WORD *)dest)[x] = (WORD)n;
-                else ((DWORD *)dest)[x] = expanded(l->format, n);
+                else ((DWORD *)dest)[x] = expanded(tm, l->format, n);
             }
         }
         if (!success(IDirect3DTexture8_UnlockRect(image->tex, i)) || !ok) return FALSE;
@@ -89,12 +96,14 @@ static BOOL same_layout(const Layout *l, const Layout *r)
            l->aspect == r->aspect && l->format == r->format && l->mask == r->mask;
 }
 
-static IDirect3DTexture8 *get_image(const State *s)
+static IDirect3DTexture8 *get_image(unsigned unit)
 {
+    TextureBank *tm = banks + unit;
+    const TextureSource *s = g.state.image + unit;
     const Layout *l = &s->layout;
     Image *image = NULL;
-    for (unsigned i = 0; i < tm.count; ++i) {
-        Image *p = tm.slot + i;
+    for (unsigned i = 0; i < tm->count; ++i) {
+        Image *p = tm->slot + i;
         if (p->address == s->address && p->large == l->large && p->small == l->small &&
             p->aspect == l->aspect && p->format == l->format && p->mask == l->mask) {
             image = p;
@@ -102,33 +111,35 @@ static IDirect3DTexture8 *get_image(const State *s)
         }
     }
     if (!image) {
-        if (tm.count < IMAGE_SLOTS) image = tm.slot + tm.count++;
+        if (tm->count < IMAGE_SLOTS) image = tm->slot + tm->count++;
         else {
-            image = tm.slot + (tm.victim++ % IMAGE_SLOTS);
+            image = tm->slot + (tm->victim++ % IMAGE_SLOTS);
             if (image->tex) IDirect3DTexture8_Release(image->tex);
         }
         *image = (Image){s->address, l->bytes, l->large, l->small, l->aspect, l->format,
                          l->mask, NULL, TRUE};
     }
-    if (image->dirty && !upload(image, l)) return NULL;
+    if (image->dirty && !upload(tm, image, l)) return NULL;
     return image->tex;
 }
 
-static void write_texels(unsigned addr, unsigned n, const void *p)
+static void write_texels(unsigned unit, unsigned addr, unsigned n, const void *p)
 {
     if (!p || !n || n > MEM_BYTES || addr > MEM_BYTES - n) return;
     unsigned end = addr + n;
-    State *s = &g.state;
+    TextureBank *tm = banks + unit;
+    const TextureSource *s = g.state.image + unit;
     if (s->bound && s->address < end && s->address + s->layout.bytes > addr) invalidate_image();
-    for (unsigned i = 0; i < tm.count; ++i) {
-        Image *image = tm.slot + i;
+    for (unsigned i = 0; i < tm->count; ++i) {
+        Image *image = tm->slot + i;
         if (image->address < end && image->address + image->length > addr) image->dirty = TRUE;
     }
-    memcpy(tm.ram + addr, p, n);
+    memcpy(tm->ram + addr, p, n);
+    if (tm->written < end) tm->written = end;
 }
 
 unsigned WINAPI grTexMinAddress(unsigned unit) { (void)unit; return 0; }
-unsigned WINAPI grTexMaxAddress(unsigned unit) { return unit ? 0 : MEM_BYTES - 8; }
+unsigned WINAPI grTexMaxAddress(unsigned unit) { return !unit || unit < texture_units() ? MEM_BYTES - 8 : 0; }
 
 // Internally LOD zero denotes a 256-pixel edge. Glide 3 passes
 // log2(size) and log2(width / height) instead. The parity is unchanged.
@@ -159,14 +170,14 @@ unsigned WINAPI grTexCalcMemRequired(int small_lod, int large_lod, int aspect, i
 void WINAPI grTexDownloadMipMap(unsigned unit, unsigned address, unsigned mask, const Texture2 *info)
 {
     Layout l;
-    if (!info || !info->pixels || unit) return;
+    if (!info || !info->pixels || !valid_unit(unit)) return;
     GLIDE_EVENT("tex %x %x %d %d %d %d", address, mask, info->small, info->large, info->aspect, info->format);
     unsigned n = api_layout(&l, info, mask);
     if (!n || address > MEM_BYTES - n) return;
     for (unsigned i = 0; i < l.count; ++i) {
         const Mip *m = l.level + i;
         if (m->offset != ABSENT_MIP)
-            write_texels(address + m->offset, m->height * m->row, (const BYTE *)info->pixels + m->input);
+            write_texels(unit, address + m->offset, m->height * m->row, (const BYTE *)info->pixels + m->input);
     }
 }
 
@@ -176,11 +187,11 @@ static void write_level(unsigned unit, unsigned address, int lod, int large, int
     Texture2 spec = {lod, large, aspect, format, NULL};
     Layout l;
     unsigned n = api_layout(&l, &spec, mask);
-    if (unit || !data || !n || address > MEM_BYTES - n) return;
+    if (!valid_unit(unit) || !data || !n || address > MEM_BYTES - n) return;
     const Mip *m = l.level + l.count - 1;
     if (full) last = (int)m->height - 1;
     if (m->offset == ABSENT_MIP || first < 0 || first > last || (unsigned)last >= m->height) return;
-    write_texels(address + m->offset + first * m->row, (last - first + 1) * m->row, data);
+    write_texels(unit, address + m->offset + first * m->row, (last - first + 1) * m->row, data);
 }
 
 void WINAPI grTexDownloadMipMapLevel(unsigned unit, unsigned address, int lod, int large, int aspect,
@@ -195,42 +206,43 @@ void WINAPI grTexDownloadMipMapLevelPartial(unsigned unit, unsigned address, int
     write_level(unit, address, lod, large, aspect, format, mask, data, first, last, FALSE);
 }
 
-static void upload_table(unsigned table, const void *data, int first, int last)
+static void upload_table(unsigned unit, unsigned table, const void *data, int first, int last)
 {
     if (table != 2 || !data || first < 0 || first > last || last >= 256) return;
+    TextureBank *tm = banks + unit;
     invalidate_image();
-    memcpy(tm.palette + first, (const BYTE *)data + 4 * first, (last - first + 1) * 4);
-    for (unsigned i = 0; i < tm.count; ++i) {
-        if (tm.slot[i].format == PAL8 || tm.slot[i].format == AP88) tm.slot[i].dirty = TRUE;
+    memcpy(tm->palette + first, (const BYTE *)data + 4 * first, (last - first + 1) * 4);
+    for (unsigned i = 0; i < tm->count; ++i) {
+        if (tm->slot[i].format == PAL8 || tm->slot[i].format == AP88) tm->slot[i].dirty = TRUE;
     }
 }
 
 #ifdef RS_GLIDE3
 void WINAPI grTexDownloadTablePartial(unsigned table, const void *data, int first, int last)
 {
-    upload_table(table, data, first, last);
+    for (unsigned i = 0; i < 2; ++i) upload_table(i, table, data, first, last);
 }
 
 void WINAPI grTexDownloadTable(unsigned table, const void *data)
 {
-    upload_table(table, data, 0, 255);
+    grTexDownloadTablePartial(table, data, 0, 255);
 }
 #else
 void WINAPI grTexDownloadTablePartial(unsigned unit, unsigned table, const void *data, int first, int last)
 {
-    if (!unit) upload_table(table, data, first, last);
+    if (valid_unit(unit)) upload_table(unit, table, data, first, last);
 }
 
 void WINAPI grTexDownloadTable(unsigned unit, unsigned table, const void *data)
 {
-    if (!unit) upload_table(table, data, 0, 255);
+    grTexDownloadTablePartial(unit, table, data, 0, 255);
 }
 #endif
 
 void WINAPI grTexSource(unsigned unit, unsigned address, unsigned mask, const Texture2 *info)
 {
-    State *s = &g.state;
-    if (unit) return;
+    if (!valid_unit(unit)) return;
+    TextureSource *s = g.state.image + unit;
     Layout l = {0};
     unsigned n = api_layout(&l, info, mask);
     if (!n || address > MEM_BYTES - n) {

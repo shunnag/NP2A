@@ -19,7 +19,7 @@ void WINAPI grCullMode(unsigned mode) { set_state(&g.state.cull, mode); }
 
 void WINAPI grHints(unsigned type, unsigned mask)
 {
-    if (type == 0) set_state(&g.state.hints, mask & 2);
+    if (type == 0) set_state(&g.state.hints, mask & (2 | 8 | 16));
 }
 
 void WINAPI grFogMode(unsigned mode)
@@ -148,35 +148,34 @@ void WINAPI grTexCombine(unsigned unit, unsigned rgb, unsigned rf, unsigned alph
                          BOOL invert_rgb, BOOL invert_alpha)
 {
     GLIDE_EVENT("tmu %u %u %u %u %u %d %d", unit, rgb, rf, alpha, af, invert_rgb, invert_alpha);
-    (void)rf;
-    (void)af;
-    if (unit) return;
-    set_state(&g.state.tex_rgb, rgb);
-    set_state(&g.state.tex_alpha, alpha);
-    set_state(&g.state.invert_rgb, !!invert_rgb);
-    set_state(&g.state.invert_alpha, !!invert_alpha);
+    if (!valid_unit(unit) || rgb > 16 || alpha > 16 || rf > 13 || af > 13) return;
+    TexOp *op = &g.state.op[unit];
+    if (op->rgb == rgb && op->rf == rf && op->alpha == alpha && op->af == af &&
+        op->inverse_rgb == !!invert_rgb && op->inverse_alpha == !!invert_alpha) return;
+    invalidate();
+    *op = (TexOp){rgb, rf, alpha, af, !!invert_rgb, !!invert_alpha};
 }
 
 void WINAPI grTexClampMode(unsigned unit, unsigned u, unsigned v)
 {
     GLIDE_EVENT("clamp %u %u %u", unit, u, v);
-    if (unit) return;
-    set_state(&g.state.clamp_u, u);
-    set_state(&g.state.clamp_v, v);
+    if (!valid_unit(unit)) return;
+    set_state(&g.state.sampler[unit].clamp_u, u);
+    set_state(&g.state.sampler[unit].clamp_v, v);
 }
 
 void WINAPI grTexFilterMode(unsigned unit, unsigned minification, unsigned magnification)
 {
     GLIDE_EVENT("filter %u %u %u", unit, minification, magnification);
-    if (unit) return;
-    set_state(&g.state.min, minification);
-    set_state(&g.state.mag, magnification);
+    if (!valid_unit(unit)) return;
+    set_state(&g.state.sampler[unit].min, minification);
+    set_state(&g.state.sampler[unit].mag, magnification);
 }
 
 void WINAPI grTexMipMapMode(unsigned unit, unsigned mode, BOOL blend)
 {
     GLIDE_EVENT("mip %u %u %d", unit, mode, blend);
-    if (!unit) set_state(&g.state.mip, !mode ? 0 : blend ? 2 : 1);
+    if (valid_unit(unit)) set_state(&g.state.sampler[unit].mip, !mode ? 0 : blend ? 2 : 1);
 }
 
 void WINAPI grGammaCorrectionValue(float gamma)

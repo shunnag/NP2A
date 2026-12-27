@@ -219,8 +219,11 @@ static uint32_t next(void)
     return n = n * 1664525u + 1013904223u;
 }
 
+#include "test-textures.inc"
+
 int main(void)
 {
+    test_textures();
     key_ramp();
     key_filter();
     // Textured modulation with separately selected alpha, as used in GTA2.

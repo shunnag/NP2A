@@ -16,6 +16,7 @@ API(void, grGlideGetState, void *);
 API(void, grGlideSetState, const void *);
 #ifndef RS_GLIDE3
 API(BOOL, grSstQueryHardware, Board2 *);
+API(void, grHints, unsigned, unsigned);
 API(void, grSstWinClose, void);
 API(void, grTexDownloadTable, unsigned, unsigned, const void *);
 API(void, grTexDownloadTablePartial, unsigned, unsigned, const void *, int, int);
@@ -42,6 +43,7 @@ API(void, grFogMode, unsigned);
 API(void, grFogColorValue, DWORD);
 API(void, grFogTable, const BYTE *);
 API(void, grTexSource, unsigned, unsigned, unsigned, const Texture2 *);
+API(unsigned, grTexMaxAddress, unsigned);
 API(void, grTexDownloadMipMap, unsigned, unsigned, unsigned, const Texture2 *);
 API(void, grTexDownloadMipMapLevelPartial, unsigned, unsigned, int, int, int, int,
     unsigned, const void *, int, int);
@@ -51,8 +53,8 @@ API(BOOL, grLfbLock, unsigned, unsigned, unsigned, unsigned, BOOL, Mapping2 *);
 API(BOOL, grLfbUnlock, unsigned, unsigned);
 API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *);
 
-enum { SIDE = 32, W = SIDE * 8, H = SIDE * 6, LEFT = 16, TOP = 24 };
-static BOOL key_test;
+enum { SIDE = 32, W = SIDE * 8, H = SIDE * 8, LEFT = 16, TOP = 24 };
+static BOOL key_test, pair_test;
 static WORD pixels[H][W + 1], column[SIDE][SIDE + 1];
 static DWORD palette[256];
 static unsigned samples, width, failed_x, failed_y, wanted, actual;
@@ -86,6 +88,7 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
         p[i].ooz = z;
         p[i].oow = q;
         p[i].uv[0] = (Projected){u * q, v * q, 0};
+        if (at >= 48) p[i].uv[1] = (Projected){48.f, 16.f, .25f};
         if (at == 43 && rgba == 0xffff00ff) {
             // 0 <= green < 0.5 in the first quarter of the tile.
             p[i].g = i & 1 ? 2.f : 0.f;
@@ -143,6 +146,108 @@ static void chroma(void)
     grColorCombine(1, 0, 0, 0, FALSE);
 }
 
+static BOOL pair(void)
+{
+    if (grTexMaxAddress(1) != MEM_BYTES - 8 || grTexMaxAddress(2)) return FALSE;
+#ifdef RS_GLIDE3
+    int units;
+    if (grGet(0x13, 4, &units) != 4 || units != 2) return FALSE;
+    grVertexLayout(0x41, offsetof(Vertex2, uv[1]), 1);
+    grVertexLayout(0x51, offsetof(Vertex2, uv[1].q), 1);
+#else
+    Board2 hw;
+    if (!grSstQueryHardware(&hw) || hw.units != 2 || hw.texture[1].mb != 4) return FALSE;
+    grHints(0, 8 | 16);
+#endif
+    // Both images start at address 0. The first sample is at (1/4,1/4)
+    // and only the second has q=1/4, moving it to the upper right.
+    WORD a[4] = {0xffe0, 0xffff, 0xffff, 0xffff};
+    WORD b[4] = {0xffff, 0x83ff, 0xffff, 0xffff};
+    Texture2 map = {LOD_2, LOD_2, SQUARE, ARGB1555, a};
+    grTexFilterMode(0, 0, 0);
+    grTexFilterMode(1, 0, 0);
+    grTexDownloadMipMap(0, 0, 3, &map);
+    grTexSource(0, 0, 3, &map);
+    map.pixels = b;
+    grTexDownloadMipMap(1, 0, 3, &map);
+    grTexSource(1, 0, 3, &map);
+    grColorCombine(3, 8, 0, 1, FALSE);
+    grTexCombine(1, 1, 0, 1, 0, FALSE, FALSE);
+    grTexCombine(0, 3, 1, 3, 1, FALSE, FALSE);
+    tile(48, 0xffffffff); // yellow * cyan
+    grChromakeyValue(0x00ff00);
+    grChromakeyMode(1);
+    tile(49, 0xffffffff);
+    grChromakeyMode(0);
+    grTexCombine(0, 3, 8, 3, 8, FALSE, FALSE);
+    tile(50, 0xffffffff); // pass the upstream sample through
+    saved[state_bytes] = 0x4a;
+    grGlideGetState(saved);
+    if (saved[state_bytes] != 0x4a) return FALSE;
+    grTexSource(1, 1024, 3, &map);
+    grTexCombine(0, 1, 0, 1, 0, FALSE, FALSE);
+    tile(51, 0xffffffff);
+    grGlideSetState(saved);
+    tile(52, 0xffffffff);
+    b[1] = 0xfc1f;
+    grTexDownloadMipMapLevelPartial(1, 0, LOD_2, LOD_2, SQUARE, ARGB1555, 3, b, 0, 0);
+    tile(53, 0xffffffff);
+    grTexCombine(0, 4, 8, 1, 0, FALSE, FALSE);
+    grClipWindow(0, 0, LEFT + 6*SIDE + SIDE/2, width*3/4);
+    tile(54, 0xffffffff); // add, then clip halfway across
+    grClipWindow(0, 0, width, width*3/4);
+    grTexCombine(1, 1, 0, 1, 0, TRUE, FALSE);
+    grTexCombine(0, 3, 1, 3, 1, FALSE, FALSE);
+    grAlphaTestFunction(4);
+    grAlphaCombine(3, 8, 1, 1, FALSE);
+    tile(55, 0xffffffff);
+    // Upstream magenta yields green with alpha one. At unit 0
+    // scale that difference from yellow and add local alpha: cyan.
+    // Keys are tested on cyan, before framebuffer combination.
+    grTexCombine(1, 0x10, 1, 9, 3, FALSE, TRUE);
+    grTexCombine(0, 8, 2, 7, 3, FALSE, FALSE);
+    grColorCombine(8, 5, 0, 1, TRUE);
+    grAlphaCombine(7, 3, 2, 1, TRUE);
+    grAlphaTestReferenceValue(160);
+    grChromakeyValue(0x00ffff);
+    grChromakeyMode(1);
+    tile(56, 0xff0000ff);
+    grChromakeyValue(0x00fffe);
+    tile(57, 0xff0000ff);
+    grChromakeyMode(0);
+    tile(58, 0xff000000);
+    // Repeat at full cost with a key on the iterated colour.
+    grConstantColorValue(0);
+    grColorCombine(8, 5, 1, 0, TRUE);
+    grChromakeyValue(0x0000ff);
+    grChromakeyMode(1);
+    tile(59, 0xff0000ff);
+    grChromakeyValue(0x0000fe);
+    tile(60, 0xff0000ff);
+    grChromakeyMode(0);
+    grColorCombine(3, 8, 0, 1, FALSE);
+    grAlphaCombine(3, 8, 1, 1, FALSE);
+    grTexCombine(1, 0x10, 1, 9, 3, FALSE, FALSE);
+    tile(61, 0xffffffff); // zero upstream alpha
+    grAlphaTestFunction(7);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    grTexCombine(1, 0, 0, 0, 0, FALSE, FALSE);
+    grTexCombine(0, 3, 8, 3, 8, TRUE, FALSE);
+    tile(62, 0xff000000); // constant white, no sampled units
+    grTexCombine(1, 1, 0, 1, 0, FALSE, FALSE);
+    grTexCombine(0, 3, 8, 3, 8, FALSE, FALSE);
+    tile(63, 0xff000000); // only TMU 1
+    grTexCombine(1, 0, 0, 0, 0, FALSE, FALSE);
+    grTexCombine(0, 1, 0, 1, 0, FALSE, FALSE);
+    grColorCombine(1, 0, 0, 0, FALSE);
+#ifdef RS_GLIDE3
+    grGlideSetVertexLayout(layout_bytes);
+#else
+    grHints(0, 0);
+#endif
+    return TRUE;
+}
+
 static BOOL scene(void)
 {
     static const WORD reference[] = {
@@ -152,7 +257,9 @@ static BOOL scene(void)
         0x07ff, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x07e0, 0xf81f, 0x001f,
         0x0000, 0xf800, 0x07e0, 0xffe0, 0x001f, 0xf81f, 0x07ff, 0xffff,
         0x83f0, 0x7c0f, 0x07f0, 0x8010, 0x8410, 0x4208, 0xffe0, 0xf800,
-        0x001f, 0x07e0, 0x001f, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x001f
+        0x001f, 0x07e0, 0x001f, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x001f,
+        0x07e0, 0, 0x07ff, 0xffe0, 0x07ff, 0xf81f, 0xffff, 0x07e0,
+        0, 0xf81f, 0xf800, 0, 0xffe0, 0, 0xffff, 0xf81f
     };
     grDepthMask(TRUE);
     grBufferClear(0, 0, 65535);
@@ -303,8 +410,10 @@ static BOOL scene(void)
     grAlphaTestFunction(7);
     grAlphaCombine(1, 0, 0, 0, FALSE);
 
-    unsigned height = key_test ? H : H - SIDE;
+    unsigned height = SIDE * (pair_test ? 8 : key_test ? 6 : 5);
     if (key_test) chroma();
+    step = "Texture units";
+    if (pair_test && !pair()) return FALSE;
     step = "LFB read";
     for (unsigned y = 0; y < height; ++y) pixels[y][W] = 0x49c3;
     if (!grLfbReadRegion(BACK, LEFT, TOP, W, height, sizeof pixels[0], pixels)) return FALSE;
@@ -315,6 +424,7 @@ static BOOL scene(void)
             unsigned slot = x / SIDE + 8 * (y / SIDE);
             wanted = reference[slot];
             if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
+            if (slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
             actual = pixels[y][x];
             if (actual != wanted) {
                 failed_x = x;
@@ -371,8 +481,10 @@ static BOOL test(HWND window)
 
 void start(void)
 {
-    for (const char *arg = GetCommandLineA(); *arg; ++arg)
+    for (const char *arg = GetCommandLineA(); *arg; ++arg) {
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/key")) key_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
+    }
     // A STATIC control repaints its background on WM_PAINT after a
     // mode change, overwriting the front buffer while the test waits.
     WNDCLASSA wc = {.lpfnWndProc = DefWindowProcA, .hInstance = GetModuleHandleA(NULL),

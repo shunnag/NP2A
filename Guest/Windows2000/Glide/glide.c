@@ -7,7 +7,7 @@
 #include <d3d8.h>
 #include <stddef.h>
 #include "layout.h"
-#include "program.h"
+#include "tmupipe.h"
 #ifdef RS_GLIDE3
 #include "vertex3.h"
 #endif
@@ -39,6 +39,10 @@ typedef struct {
     DWORD color, specular;
     float u, v;
 } TL;
+typedef struct { TL v; Projected second; } GlideVertex;
+
+typedef struct { unsigned min, mag, clamp_u, clamp_v, mip; } Sampler;
+typedef struct { Layout layout; unsigned address; BOOL bound; } TextureSource;
 
 typedef struct {
     unsigned width, height, order, origin, selected;
@@ -46,18 +50,16 @@ typedef struct {
     unsigned depth, compare, write_z, test, reference, src, dst, mask;
     unsigned dither;
     int bias;
-    unsigned min, mag, clamp_u, clamp_v, mip;
+    Sampler sampler[2];
     unsigned hints, fog, fog_color;
     BYTE fog_table[64];
     unsigned constant, key, chroma;
     Combine rgb, alpha;
-    unsigned tex_rgb, tex_alpha, invert_rgb, invert_alpha;
-    unsigned address;
+    TexOp op[2];
 #ifdef RS_GLIDE3
     Transform3 transform;
 #endif
-    Layout layout;
-    BOOL bound;
+    TextureSource image[2];
 } State;
 
 enum { MAX_BATCH = 3 * 512, MAX_PROGRAMS = 16 };
@@ -69,8 +71,9 @@ static struct {
     IDirect3DSurface8 *locked;
     D3DLOCKED_RECT rect;
     unsigned lock_type, lock_target, lock_origin, lock_format;
-    BOOL scene, dirty, texture_dirty, lost, ps14;
+    BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     Combiner combine;
+    TexturePipe pipe;
     CachedProgram programs[MAX_PROGRAMS];
     DWORD active;
     unsigned replace;
@@ -81,6 +84,7 @@ static struct {
 #endif
     State state;
     TL list[MAX_BATCH];
+    Projected second[MAX_BATCH];
     unsigned used;
 } g;
 
@@ -106,6 +110,9 @@ static void invalidate_image(void)
     flush();
     g.texture_dirty = TRUE;
 }
+
+static BOOL valid_unit(unsigned unit) { return !unit || (unit == 1 && g.ps14); }
+static unsigned texture_units(void);
 
 #include "textures.inc"
 #include "draw.inc"
@@ -147,8 +154,19 @@ BOOL WINAPI grSstQueryBoards(Board2 *boards)
               (caps.DevCaps & D3DDEVCAPS_HWRASTERIZATION) &&
               SUCCEEDED(IDirect3D8_CheckDeviceType(api, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_R5G6B5, FALSE));
     if (api && api != g.api) IDirect3D8_Release(api);
-    if (ok) *boards = (Board2){1, 0, 4, 2, 1, 0, {{1, MEM_BYTES >> 20}, {0, 0}}};
+    if (ok) {
+        BOOL dual = caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
+        *boards = (Board2){1, 0, 4, 2, dual ? 2 : 1, 0,
+                           {{1, MEM_BYTES >> 20}, {dual, dual ? MEM_BYTES >> 20 : 0}}};
+    }
     return ok;
+}
+
+static unsigned texture_units(void)
+{
+    if (g.dev) return g.ps14 ? 2 : 1;
+    Board2 hw;
+    return grSstQueryBoards(&hw) ? hw.units : 1;
 }
 
 BOOL WINAPI grSstQueryHardware(Board2 *boards) { return grSstQueryBoards(boards); }
@@ -182,13 +200,13 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
              caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
     g.state = (State){.width = w, .height = h, .right = w, .bottom = h, .order = order, .origin = origin,
         .compare = 1, .test = 7, .src = 4, .mask = 1, .constant = 0xffffffffu,
-        .rgb = {1, 0, 0, 0, 0}, .alpha = {1, 0, 0, 0, 0}, .tex_rgb = 1, .tex_alpha = 1};
+        .rgb = {1, 0, 0, 0, 0}, .alpha = {1, 0, 0, 0, 0}, .op = {{1, 0, 1, 0, 0, 0}}};
     g.dirty = TRUE;
     GLIDE_EVENT("opened %u x %u", w, h);
 #ifdef RS_GLIDE3
     static unsigned serial;
     g.state.transform = (Transform3){.width = w, .height = h, .far_z = 1};
-    g.state.hints = 2;
+    g.state.hints = 2 | 8 | 16;
     if (!++serial) ++serial;
     return g.context = serial;
 #else

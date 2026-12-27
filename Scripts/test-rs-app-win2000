@@ -178,8 +178,8 @@ DX9_PS13_FRAMES = 6  # two overlapping pixel shaders per mode
 DX9_PS14_FRAMES = 12  # fixed six-stage cascade, then two-phase depth and a dependent read
 
 
-def check_raster(path, boards, renderer, *, glide=False, glide_key=False, d3d9=False, ddi9=False, surfaces=False,
-                 software=False, ps13=False, ps14=False):
+def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False,
+                 d3d9=False, ddi9=False, surfaces=False, software=False, ps13=False, ps14=False):
     # Keep private file paths and unrelated app output out of test logs.
     rows = re.findall(rb"^RS8 ends=(\d+) draws=(\d+) batches=(\d+) metal=(\d+) direct=(\d+) "
                       rb"replays=(\d+) replayed=(\d+) refused=(\d+)$", (path / "log").read_bytes(), re.M)
@@ -188,7 +188,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, d3d9=F
     require(len(rows) == 1, "Expected one RS8 diagnostic interval")
     ends, draws, batches, metal, direct, replays, replayed, refused = map(int, rows[0])
     if glide:
-        frames, per_frame, calls = 6, 116 if glide_key else 84, 20
+        frames, per_frame, calls = 6, 149 if glide_pair else 116 if glide_key else 84, 20
     elif d3d9:
         frames, per_frame, calls = DX9_FRAMES + (DX9_DYNAMIC_FRAMES if ddi9 else 0), 4, 2
         if ps13:
@@ -218,7 +218,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, d3d9=F
         require(direct == faces and not (batches or replays), "Unexpected Metal submission in CPU mode")
 
 
-def check_glide(image, api=2, key=False):
+def check_glide(image, api=2, key=False, pair=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -228,8 +228,10 @@ def check_glide(image, api=2, key=False):
     for n, (r, g, b) in enumerate(mixtures):
         palette[str(n)] = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)
     pattern = ["RGBWCBMY", "RGBWPBRG", "CMBRYGMB", "KRGYBMCW", "012345YR"]
-    if key:
+    if key or pair:
         pattern.append("BGBMBRYB")
+    if pair:
+        pattern.extend(["GKCYCMWG", "KMRKYKWM"])
     for j, line in enumerate(pattern):
         for i, code in enumerate(line):
             for y in range(24 + 32*j, 56 + 32*j):
@@ -237,6 +239,8 @@ def check_glide(image, api=2, key=False):
                     b, g, r = rows[y][x*3:x*3+3]
                     rgb = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)
                     expected = palette["B" if j == 5 and 112 <= x < 120 else code]
+                    if j == 6 and 224 <= x < 240:
+                        expected = 0
                     if rgb != expected:
                         raise SystemExit(f"Glide pixel ({x}, {y}): expected {expected:04x}, got {rgb:04x}")
     pixels = len(pattern) * 32 * 256
@@ -580,7 +584,8 @@ def playback(args, binary, path, profile=None):
         cmd += ["--keys", launch(frame, "a", "rsdx9.exe" + option)]
     elif args.glide_fd:
         program = "rsgl3tst.exe" if args.glide_api == 3 else "rsgltest.exe"
-        cmd += ["--keys", launch(frame, "a", program + (" /key" if args.glide_key else ""))]
+        option = " /pair" if args.glide_pair else " /key" if args.glide_key else ""
+        cmd += ["--keys", launch(frame, "a", program + option)]
     elif args.desktop_16_fd:
         cmd += ["--keys", launch(frame, "a", "mode16.exe")]
     elif frame:
@@ -759,8 +764,8 @@ def playback(args, binary, path, profile=None):
                      surfaces=args.rsdx9_surfaces, software=args.rsdx9_sw,
                      ps13=args.rsdx9_ps13, ps14=args.rsdx9_ps14)
     elif args.glide_fd:
-        check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key)
-        check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key)
+        check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key, args.glide_pair)
+        check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key, glide_pair=args.glide_pair)
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -830,6 +835,7 @@ def options(argv=None, *, training=False):
     probe.add_argument("--glide-fd", type=int, metavar="FRAME", help="test the app-local Glide adapter on RS-GPU")
     p.add_argument("--glide-api", type=int, choices=(2, 3), help="Glide generation for --glide-fd (default 2)")
     p.add_argument("--glide-key", action="store_true", help="also check chroma keying (requires ps_1_4)")
+    p.add_argument("--glide-pair", action="store_true", help="check chroma and dual TMUs (requires ps_1_4)")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
                        help="set the temporary RS-GPU desktop to 1024x768x16 before guest mouse input")
     p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
@@ -884,6 +890,8 @@ def options(argv=None, *, training=False):
         p.error("--glide-api requires --glide-fd")
     if args.glide_key and args.glide_fd is None:
         p.error("--glide-key requires --glide-fd")
+    if args.glide_pair and args.glide_fd is None:
+        p.error("--glide-pair requires --glide-fd")
     if args.rsdx9_sw and args.rsdx9_fd is None:
         p.error("--rsdx9-sw requires --rsdx9-fd")
     if args.rsdx9_ps14:
