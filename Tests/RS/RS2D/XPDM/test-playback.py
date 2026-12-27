@@ -119,6 +119,15 @@ with TemporaryDirectory() as folder:
             assert faces == 132 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 144
+    for faces in (894, 990):
+        (path / "log").write_text(f"RS8 ends=12 draws=312 batches=6 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", glide=True, glide_mirror=True)
+        except SystemExit as error:
+            assert faces == 894 and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert faces == 990
     for sw, level in ((sw, level) for sw in (False, True) for level in range(13)):
         ps14, vs20, npot, ps20, output, mesh, bias, stencil, rtt, alpha, twoside, address = (
             level >= n for n in range(1, 13))
@@ -337,6 +346,13 @@ with TemporaryDirectory() as folder:
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
+    mirror = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                             "--glide-api", "3", "--glide-mirror"])
+    assert mirror.glide_mirror and mirror.glide_api == 3
+    for version in ([], ["--glide-api", "2"]):
+        bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", *version, "--glide-mirror"],
+                             capture_output=True, env={**os.environ, "LC_ALL": "C"})
+        assert bad.returncode == 2 and b"--glide-mirror requires" in bad.stderr, bad.stderr
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
     assert delayed.presentation_start == 75
@@ -368,6 +384,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-alpha"], b"--rsdx9-alpha requires"),
         (["--rsdx9-twoside"], b"--rsdx9-twoside requires"),
         (["--rsdx9-address"], b"--rsdx9-address requires"),
+        (["--glide-mirror"], b"--glide-mirror requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})

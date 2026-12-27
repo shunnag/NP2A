@@ -52,13 +52,17 @@ API(void, grTexDownloadMipMap, unsigned, unsigned, unsigned, const Texture2 *);
 API(void, grTexDownloadMipMapLevelPartial, unsigned, unsigned, int, int, int, int,
     unsigned, const void *, int, int);
 API(void, grTexFilterMode, unsigned, unsigned, unsigned);
+API(void, grTexClampMode, unsigned, unsigned, unsigned);
 API(unsigned, grTexTextureMemRequired, unsigned, const Texture2 *);
 API(BOOL, grLfbLock, unsigned, unsigned, unsigned, unsigned, BOOL, Mapping2 *);
 API(BOOL, grLfbUnlock, unsigned, unsigned);
 API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *);
 
-enum { SIDE = 32, W = SIDE * 8, H = SIDE * 8, LEFT = 16, TOP = 24 };
+enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
 static BOOL key_test, pair_test;
+#ifdef RS_GLIDE3
+static BOOL mirror_test;
+#endif
 static WORD pixels[H][W + 1], column[SIDE][SIDE + 1];
 static DWORD palette[256];
 static unsigned samples, width, failed_x, failed_y, wanted, actual;
@@ -93,6 +97,7 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
         p[i].oow = q;
         p[i].uv[0] = (Projected){u * q, v * q, 0};
         if (at >= 48) p[i].uv[1] = (Projected){48.f, 16.f, .25f};
+        if (at == 71) p[i].uv[1] = (Projected){112.f, 80.f, .25f};
         if (at == 43 && rgba == 0xffff00ff) {
             // 0 <= green < 0.5 in the first quarter of the tile.
             p[i].g = i & 1 ? 2.f : 0.f;
@@ -252,6 +257,49 @@ static BOOL pair(void)
     return TRUE;
 }
 
+#ifdef RS_GLIDE3
+static void mirror(void)
+{
+    WORD texels[4] = {0xfc00, 0x83e0, 0x801f, 0xffff};
+    Texture2 map = {LOD_2, LOD_2, SQUARE, ARGB1555, texels};
+    grTexDownloadMipMap(0, 0, 3, &map);
+    grTexSource(0, 0, 3, &map);
+    grColorCombine(3, 8, 0, 1, FALSE);
+    grTexFilterMode(0, 0, 0);
+    grTexClampMode(0, 2, 2);
+    draw(64, ~0u, 0, 1, 320, 64, FALSE);
+    grGlideGetState(saved);
+    grTexClampMode(0, 1, 1);
+    grGlideSetState(saved);
+    draw(65, ~0u, 0, 1, 448, 64, FALSE);
+    draw(66, ~0u, 0, 1, -192, -64, FALSE);
+    draw(67, ~0u, 0, 1, 64, -192, FALSE);
+    grTexClampMode(0, 0, 2);
+    draw(68, ~0u, 0, 1, -64, 448, FALSE);
+    grTexClampMode(0, 1, 2);
+    draw(69, ~0u, 0, 1, -64, 448, FALSE);
+    grTexClampMode(0, 2, 0);
+    grTexFilterMode(0, 1, 1);
+    draw(70, ~0u, 0, 1, 256, 64, FALSE);
+    grTexFilterMode(0, 0, 0);
+    grTexClampMode(0, 0, 0);
+    // Project to (448,320) on the second unit only.
+    grVertexLayout(0x41, offsetof(Vertex2, uv[1]), 1);
+    grVertexLayout(0x51, offsetof(Vertex2, uv[1].q), 1);
+    grTexDownloadMipMap(1, 0, 3, &map);
+    grTexSource(1, 0, 3, &map);
+    grTexCombine(1, 1, 0, 1, 0, FALSE, FALSE);
+    grTexCombine(0, 3, 8, 3, 8, FALSE, FALSE);
+    grTexClampMode(1, 2, 2);
+    tile(71, ~0u);
+    grTexClampMode(1, 0, 0);
+    grTexCombine(1, 0, 0, 0, 0, FALSE, FALSE);
+    grTexCombine(0, 1, 0, 1, 0, FALSE, FALSE);
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grGlideSetVertexLayout(layout_bytes);
+}
+#endif
+
 static BOOL scene(void)
 {
     static const WORD reference[] = {
@@ -263,7 +311,8 @@ static BOOL scene(void)
         0x83f0, 0x7c0f, 0x07f0, 0x8010, 0x8410, 0x4208, 0xffe0, 0xf800,
         0x001f, 0x07e0, 0x001f, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x001f,
         0x07e0, 0, 0x07ff, 0xffe0, 0x07ff, 0xf81f, 0xffff, 0x07e0,
-        0, 0xf81f, 0xf800, 0, 0xffe0, 0, 0xffff, 0xf81f
+        0, 0xf81f, 0xf800, 0, 0xffe0, 0, 0xffff, 0xf81f,
+        0x07e0, 0xf800, 0x07e0, 0x001f, 0x07e0, 0xf800, 0x07e0, 0x001f
     };
     grDepthMask(TRUE);
     grBufferClear(0, 0, 65535);
@@ -426,6 +475,12 @@ static BOOL scene(void)
     if (key_test) chroma();
     step = "Texture units";
     if (pair_test && !pair()) return FALSE;
+#ifdef RS_GLIDE3
+    if (mirror_test) {
+        mirror();
+        height += SIDE;
+    }
+#endif
     step = "LFB read";
     for (unsigned y = 0; y < height; ++y) pixels[y][W] = 0x49c3;
     if (!grLfbReadRegion(BACK, LEFT, TOP, W, height, sizeof pixels[0], pixels)) return FALSE;
@@ -507,6 +562,9 @@ void start(void)
     for (const char *arg = GetCommandLineA(); *arg; ++arg) {
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/key")) key_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
+#ifdef RS_GLIDE3
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;
+#endif
     }
     // A STATIC control repaints its background on WM_PAINT after a
     // mode change, overwriting the front buffer while the test waits.

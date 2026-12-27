@@ -2,6 +2,14 @@
  * texels are unchanged. Copyright (c) 2026 shunnag. MIT licence. */
 static BOOL available(void);
 
+static DWORD texture_address(unsigned mode)
+{
+#ifdef RS_GLIDE3
+    if (mode == 2 && g.mirror) return D3DTADDRESS_MIRROR; // GR_TEXTURECLAMP_MIRROR_EXT
+#endif
+    return mode ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP;
+}
+
 typedef struct { DWORD op, first, second; } Layer;
 
 static DWORD fixed_arg(unsigned s, BOOL alpha)
@@ -163,8 +171,8 @@ static BOOL apply_state(void)
     for (unsigned j = 0; j <= (unsigned)g.second_bound; ++j) {
         const Sampler *t = &s->sampler[j];
 #define S(key, v) CHECK(IDirect3DDevice8_SetTextureStageState(d, j, D3DTSS_##key, (v)))
-        S(ADDRESSU, t->clamp_u ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP);
-        S(ADDRESSV, t->clamp_v ? D3DTADDRESS_CLAMP : D3DTADDRESS_WRAP);
+        S(ADDRESSU, texture_address(t->clamp_u));
+        S(ADDRESSV, texture_address(t->clamp_v));
         S(MAGFILTER, t->mag ? D3DTEXF_LINEAR : D3DTEXF_POINT);
         S(MINFILTER, t->min ? D3DTEXF_LINEAR : D3DTEXF_POINT);
         S(MIPFILTER, !t->mip ? D3DTEXF_NONE : t->mip == 1 ? D3DTEXF_POINT : D3DTEXF_LINEAR);

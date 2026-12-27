@@ -53,7 +53,12 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
 const char *WINAPI grGetString(unsigned id)
 {
     switch (id) {
-    case 0xa0: return "";
+    case 0xa0: {
+        // Applications can enumerate extensions before opening a window.
+        D3DCAPS8 caps;
+        BOOL mirror = g.dev ? g.mirror : board_caps(&caps) && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
+        return mirror ? "TEXMIRROR" : "";
+    }
     case 0xa1: return "RS-GPU";
     case 0xa2: return "NP2A-RS Glide (Direct3D 8)";
     case 0xa3: return "NP2A-RS";

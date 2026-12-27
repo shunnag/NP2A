@@ -79,6 +79,7 @@ static struct {
     unsigned replace;
 #ifdef RS_GLIDE3
     unsigned context;
+    BOOL mirror;
     unsigned points, lines, incoming, submitted;
     struct { unsigned mode, count; Vertex3 a, b; } chain;
 #endif
@@ -143,17 +144,23 @@ void WINAPI grGlideShutdown(void)
     close_device();
 }
 
+static BOOL board_caps(D3DCAPS8 *caps)
+{
+    IDirect3D8 *api = g.api ? g.api : Direct3DCreate8(D3D_SDK_VERSION);
+    BOOL ok = api && SUCCEEDED(IDirect3D8_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, caps)) &&
+              (caps->DevCaps & D3DDEVCAPS_HWRASTERIZATION) &&
+              SUCCEEDED(IDirect3D8_CheckDeviceType(api, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_R5G6B5, FALSE));
+    if (api && api != g.api) IDirect3D8_Release(api);
+    return ok;
+}
+
 BOOL WINAPI grSstQueryBoards(Board2 *boards)
 {
     GLIDE_EVENT("query");
     if (!boards) return FALSE;
     boards->count = 0;
-    IDirect3D8 *api = g.api ? g.api : Direct3DCreate8(D3D_SDK_VERSION);
     D3DCAPS8 caps;
-    BOOL ok = api && SUCCEEDED(IDirect3D8_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, &caps)) &&
-              (caps.DevCaps & D3DDEVCAPS_HWRASTERIZATION) &&
-              SUCCEEDED(IDirect3D8_CheckDeviceType(api, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_R5G6B5, FALSE));
-    if (api && api != g.api) IDirect3D8_Release(api);
+    BOOL ok = board_caps(&caps);
     if (ok) {
         BOOL dual = caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
         *boards = (Board2){1, 0, 4, 2, dual ? 2 : 1, 0,
@@ -196,8 +203,11 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         return FALSE;
     }
     D3DCAPS8 caps;
-    g.ps14 = SUCCEEDED(IDirect3DDevice8_GetDeviceCaps(g.dev, &caps)) &&
-             caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
+    BOOL got_caps = SUCCEEDED(IDirect3DDevice8_GetDeviceCaps(g.dev, &caps));
+    g.ps14 = got_caps && caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
+#ifdef RS_GLIDE3
+    g.mirror = got_caps && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
+#endif
     g.state = (State){.width = w, .height = h, .right = w, .bottom = h, .order = order, .origin = origin,
         .compare = 1, .test = 7, .src = 4, .mask = 1, .constant = 0xffffffffu,
         .rgb = {1, 0, 0, 0, 0}, .alpha = {1, 0, 0, 0, 0}, .op = {{1, 0, 1, 0, 0, 0}}};

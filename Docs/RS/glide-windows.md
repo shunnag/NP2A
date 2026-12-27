@@ -182,6 +182,15 @@ TMU 0 の単純な読み出しだけで済む場合は従来の頂点形式を�
 残りの 5 枠で一致を判定します。後段に引き継がれないアルファは必要な場合に再取得します。
 [ネイティブ試験](../../Tests/RS/Voodoo2/Glide/test-textures.inc)では 342,272 通りを比較します。
 
+### Glide 3 の鏡面反復
+
+対応する Mac 版と RS-GPU 0.8.13 以降の組み合わせでは、`grGetString(GR_EXTENSION)` が
+[`TEXMIRROR`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/cvg/glide3/src/diget.c#L745)
+を返します。ウインドウを開く前にも確認できます。
+`grTexClampMode` で [`GR_TEXTURECLAMP_MIRROR_EXT`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/cvg/glide3/src/gtex.c)
+を指定すると、テクスチャの端で画像を折り返します。横と縦、1 枚目と 2 枚目でそれぞれ指定できます。
+Direct3D 8 が反転に対応していない環境では拡張を公開しません。
+
 ### クロマキー
 
 `grChromakeyMode` を有効にすると、[色合成の前の other の RGB](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=26)
@@ -222,5 +231,8 @@ Mac でも最後の表示から 40,960 画素を独立に照合します。
 同一アドレスに置いた 2 枚の画像、座標と逆数 W の独立指定、片側の部分転送、
 状態復元、クリップと複合演算を検査します。ゲストで 393,216 画素、Mac 側で 65,536 画素です。
 この 2 種類の追加試験にはピクセルシェーダー 1.4 が必要です。
+`--glide-api 3 --glide-mirror` で `RSGL3TST.EXE /mirror` を実行すると、
+上記 2 種類に加え、負の座標、端の補間、状態復元、2 枚目の射影座標で折り返しを検査します。
+ゲストで 442,368 画素、Mac 側で 73,728 画素です。
 これらは再現可能な小規模の描画試験です。実際のゲームではタイトルの欠けや残像、
 移動中の描画、メニューへの復帰、終了後の解像度と設定の復元を別途確認します。
