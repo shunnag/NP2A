@@ -93,6 +93,17 @@ static void w_probes(V2Card *cards, V2Stream *cmd)
                 REQUIRE(c->frame[v2_index(&s, 0, x, y)] == 0xf800);
                 REQUIRE(c->frame[v2_index(&s, 2, x, y)] == 4224 + x * 256);
             }
+            // Compare 5000 against the old W plane. After a pass the
+            // hardware stores the new W (8192), never the constant.
+            REQUIRE(v2_put(c, V2_FBZ, mode | V2_COMPARE_ZA));
+            REQUIRE(v2_put(c, V2_ZA, 0x8a001388) && v2_put(c, 0x400 + V2_W, 1 << 28));
+            REQUIRE(v2_put(c, 0x400 + V2_W + 32, 0));
+            REQUIRE(v2_put(c, V2_ALPHA, fifo ? 0 : 15) && v2_put(c, V2_TRI, 0));
+            for (unsigned y = i; y < 14; y += n) for (unsigned x = 0; x + y < 15; ++x) {
+                unsigned old = 4224 + x * 256;
+                REQUIRE(c->frame[v2_index(&s, 0, x, y)] == (5000 < old ? 0x001f : 0xf800));
+                REQUIRE(c->frame[v2_index(&s, 2, x, y)] == (5000 < old ? 8192 : old));
+            }
             REQUIRE(v2_put(c, V2_FBZ, mode | (1u << 21)) && !v2_put(c, V2_TRI, 0));
         }
     }

@@ -391,10 +391,14 @@ static void depth_test(void)
     REQUIRE(c && s);
     configure(c, 64, 33, true);
     unsigned cases = 0;
+    for (unsigned constant = 0; constant < 5; ++constant)
     for (unsigned high = 0; high < 2; ++high)
     for (unsigned cmp = 0; cmp < 8; ++cmp)
     for (unsigned mask = 1; mask < 4; ++mask) {
         int base = high ? 65521 : 96, old = high ? 65520 : 127;
+        int ref = constant == 1 ? old - 1 : constant == 2 ? old : constant == 3 ? old + 1 : 65531;
+        unsigned source = constant ? V2_COMPARE_ZA : 0;
+        if (constant == 4) source |= V2_Z_BIAS; // compare 65531, store iterated Z minus five
         unsigned fails[2] = {0};
         for (unsigned k = 0; k < 2; k++) {
             REQUIRE(v2_put(c+k, V2_NOP, 3));
@@ -404,7 +408,8 @@ static void depth_test(void)
         v2_push(s, V2_ZA, 0x9a0000 | old);
         v2_push(s, V2_FBZ, V2_RGB | V2_WRITE_Z | V2_TEST_Z | 1);
         v2_rect(s, 0, 0, 64, 33, 0x183a75);
-        v2_push(s, V2_FBZ, 1 | V2_TEST_Z | (cmp << 5) | (mask << 9));
+        v2_push(s, V2_ZA, 0x750000 | ref);
+        v2_push(s, V2_FBZ, 1 | source | V2_TEST_Z | (cmp << 5) | (mask << 9));
         v2_push(s, V2_Z, (uint32_t)base << 12);
         v2_push(s, V2_Z + 32, 2u << 12);
         v2_push(s, V2_Z + 64, (uint32_t)(-4 * 4096));
@@ -424,7 +429,9 @@ static void depth_test(void)
                     int z = base + 2*((int)x+j) - 4*(int)y - 1;
                     if (z < 0) z = 0;
                     if (z > 65535) z = 65535;
-                    bool pass = cmp & (z < old ? 1 : z == old ? 2 : 4);
+                    if (constant == 4) z = z < 5 ? 0 : z - 5;
+                    int compare = constant ? ref : z;
+                    bool pass = cmp & (compare < old ? 1 : compare == old ? 2 : 4);
                     if (!pass) ++fails[y & 1];
                     uint16_t expect = v2_rgb(pass && (mask & 1) ? 0x5ac7cd : 0x183a75);
                     REQUIRE((uint16_t)(rgb >> (16*j)) == expect);
@@ -463,7 +470,7 @@ static void depth_test(void)
     configure(c, 1024, 768, true);
     REQUIRE(v2_put(c, V2_FBZ, V2_WRITE_Z) && v2_put(c, V2_FILL, 0));
     REQUIRE(v2_put(c, V2_LFB_MODE, 3 << 6) && !v2_get(c, V2_LFB, &value));
-    printf("Z: %u pixels, all 8 comparisons, 3 masks, colour and depth readback OK\n", cases);
+    printf("Z: %u pixels, iterated and constant comparisons, 3 masks, colour and depth readback OK\n", cases);
     free(c);
     free(s);
 }

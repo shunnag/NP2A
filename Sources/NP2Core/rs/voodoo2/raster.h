@@ -18,6 +18,7 @@ enum {
     V2_FOG = 0x108, V2_ALPHA = 0x10c, V2_FOG_COLOR = 0x12c, V2_STIPPLE = 0x140, V2_COLOR0 = 0x144,
     V2_CLUT = 0x228, V2_BLT_DST = 0x2e4, V2_BLT_SIZE = 0x2e8, V2_BLT_COLOR = 0x2f0,
     V2_BLT_CMD = 0x2f8, V2_Z_BIAS = 1 << 16, V2_Y_FLIP = 1 << 17, V2_DITHER_SUB = 1 << 19,
+    V2_COMPARE_ZA = 1 << 20,
     V2_CMD_BASE = 0x1e0, V2_CMD_BUMP = 0x1e4, V2_CMD_READ = 0x1e8,
     V2_CMD_MIN = 0x1ec, V2_CMD_MAX = 0x1f0, V2_CMD_DEPTH = 0x1f4, V2_CMD_HOLES = 0x1f8,
     V2_INIT0 = 0x210, V2_INIT1 = 0x214, V2_INIT2 = 0x218, V2_INIT6 = 0x248,
@@ -276,6 +277,15 @@ static inline uint16_t v2_depth_sample(const V2Card *c, unsigned fbz, int dx, in
     return v2_z_value(v2_plane(c, V2_Z, dx, dy, 12), clamp, bias);
 }
 
+// §5.20. Bit 20 selects only the comparator input. The auxiliary
+// write still takes the interpolator result, including any signed bias.
+static inline bool v2_depth_pass(const V2Card *c, unsigned fbz, uint16_t sample, uint16_t stored)
+{
+    if (!(fbz & V2_TEST_Z)) return true;
+    uint16_t ref = fbz & V2_COMPARE_ZA ? (uint16_t)c->reg[V2_ZA/4] : sample;
+    return (fbz & (ref < stored ? V2_LT : ref > stored ? V2_GT : V2_EQ)) != 0;
+}
+
 // §§5.34–39. Keep the resettable 24-bit counters separate from the
 // monotonically increasing host diagnostics. A fast fill contributes only
 // to pixels out. The RGB write mask does not inhibit this statistic.
@@ -299,7 +309,8 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     bool clamp = (path & V2_CLAMP) != 0;
     int bias = (fbz & V2_Z_BIAS) ? (int16_t)c->reg[V2_ZA/4] : 0;
     fbz &= ~(V2_Z_BIAS | V2_DITHER_SUB); // no destination subtraction without alpha blending
-    if (fbz & ~(V2_RGB | V2_BACK | V2_Y_FLIP | 1u | V2_DITHER | V2_SMALL | V2_USE_W | V2_TEST_Z | V2_LT | V2_EQ | V2_GT | V2_WRITE_Z))
+    if (fbz & ~(V2_RGB | V2_BACK | V2_Y_FLIP | 1u | V2_DITHER | V2_SMALL | V2_USE_W |
+                V2_TEST_Z | V2_LT | V2_EQ | V2_GT | V2_WRITE_Z | V2_COMPARE_ZA))
         return false;
     bool depth = (fbz & (V2_WRITE_Z | (triangle ? V2_TEST_Z : 0))) != 0;
     /* Double-buffered RGB and a shared integer Z or floating W buffer. */
@@ -405,8 +416,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                 uint16_t src = 0;
                 if (z) {
                     src = v2_depth_sample(c, fbz, dx, dy, clamp, bias);
-                    unsigned flag = src < z[x] ? V2_LT : src > z[x] ? V2_GT : V2_EQ;
-                    if ((fbz & V2_TEST_Z) && !(fbz & flag)) {
+                    if (!v2_depth_pass(c, fbz, src, z[x])) {
                         c->rejected++;
                         continue;
                     }
@@ -447,8 +457,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                 for (unsigned x = first; x < end; ++x) {
                     int dx = (int)x * 16 + 8 - v[0].x, dy = y16 - v[0].y;
                     uint16_t src = v2_depth_sample(c, fbz, dx, dy, clamp, bias);
-                    unsigned flag = src < z[x] ? V2_LT : src > z[x] ? V2_GT : V2_EQ;
-                    if ((fbz & V2_TEST_Z) && !(fbz & flag)) {
+                    if (!v2_depth_pass(c, fbz, src, z[x])) {
                         c->rejected++;
                         continue;
                     }
