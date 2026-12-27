@@ -8,8 +8,9 @@ typedef struct { unsigned op, factor, local, other, invert; } Combine;
 
 enum {
     HAVE_INPUTS = 1, USE_IMAGE = 2, USE_RGB = 4, USE_ALPHA = 8, USE_DEPTH = 16,
+    USE_LIGHT = 64, INVERT_LIGHT = 128,
     SRC_ZERO = 0, SRC_ONE, SRC_RGB, SRC_ALPHA, SRC_TEXTURE, SRC_TEXTURE_A,
-    SRC_CONSTANT, SRC_CONSTANT_A, SRC_Z, COMPLEMENT = 16
+    SRC_CONSTANT, SRC_CONSTANT_A, SRC_Z, SRC_LIGHT = 13, COMPLEMENT = 16
 };
 
 // invert(clamp(f * (other - sub) + add)). Keep the difference signed.
@@ -25,6 +26,7 @@ static inline unsigned source_inputs(unsigned s)
 {
     switch (s & ~COMPLEMENT) {
     case SRC_RGB: return USE_RGB;
+    case SRC_LIGHT: return USE_RGB | USE_IMAGE | USE_LIGHT;
     case SRC_ALPHA: return USE_ALPHA;
     case SRC_TEXTURE: case SRC_TEXTURE_A: return USE_IMAGE;
     case SRC_Z: return USE_DEPTH;
@@ -77,11 +79,11 @@ static inline Equation equation(const Combine *c, unsigned local, unsigned other
 }
 
 static inline Combiner combiner(const Combine *rgb, const Combine *alpha, unsigned inv_rgb,
-                                 unsigned inv_alpha, int use_alpha)
+                                 unsigned inv_alpha, int use_alpha, int texture_lighting)
 {
     unsigned t = SRC_TEXTURE | (inv_rgb ? COMPLEMENT : 0);
     unsigned ta = SRC_TEXTURE_A | (inv_alpha ? COMPLEMENT : 0);
-    unsigned l = rgb->local == 1 ? SRC_CONSTANT : SRC_RGB;
+    unsigned l = texture_lighting ? SRC_LIGHT : rgb->local == 1 ? SRC_CONSTANT : SRC_RGB;
     unsigned la = alpha->local == 2 ? SRC_Z : alpha->local == 1 ? SRC_CONSTANT_A : SRC_ALPHA;
     unsigned o = rgb->other == 2 ? SRC_CONSTANT : rgb->other == 1 ? t : SRC_RGB;
     unsigned oa = alpha->other == 2 ? SRC_CONSTANT_A : alpha->other == 1 ? ta : SRC_ALPHA;
@@ -89,6 +91,7 @@ static inline Combiner combiner(const Combine *rgb, const Combine *alpha, unsign
     c.rgb = equation(rgb, l, o, la, oa, t, ta);
     c.alpha = use_alpha ? equation(alpha, la, oa, la, oa, ta, ta) : (Equation){0,0,0,SRC_ONE,0};
     c.inputs = HAVE_INPUTS | equation_inputs(c.rgb) | equation_inputs(c.alpha);
+    if ((c.inputs & USE_LIGHT) && inv_alpha) c.inputs |= INVERT_LIGHT;
     c.key_source = 0;
     return c;
 }
@@ -126,7 +129,7 @@ typedef struct { unsigned op, a, b; } FixedCombine;
 
 static inline FixedCombine fixed_combine(Equation e)
 {
-    if (!e.invert && !(equation_inputs(e) & USE_DEPTH)) {
+    if (!e.invert && !(equation_inputs(e) & (USE_DEPTH | USE_LIGHT))) {
         if (!e.f) return (FixedCombine){SELECT_ARG, e.add, 0};
         if (!e.sub && !e.add && e.other) return (FixedCombine){TIMES, e.other, e.f};
         if (e.f == SRC_ONE && e.other) {

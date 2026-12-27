@@ -146,6 +146,11 @@ void WINAPI grColorCombine(unsigned op, unsigned f, unsigned a, unsigned b, BOOL
     set_combine(&g.state.rgb, op, f, a, b, inv);
 }
 
+void WINAPI grAlphaControlsITRGBLighting(BOOL enable)
+{
+    set_state(&g.state.texture_lighting, !!enable);
+}
+
 void WINAPI grAlphaCombine(unsigned op, unsigned f, unsigned a, unsigned b, BOOL inv)
 {
     GLIDE_EVENT("alpha %u %u %u %u %d", op, f, a, b, inv);

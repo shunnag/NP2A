@@ -38,6 +38,7 @@ API(void, grAlphaCombine, unsigned, unsigned, unsigned, unsigned, BOOL);
 API(void, grConstantColorValue, DWORD);
 API(void, grAlphaBlendFunction, unsigned, unsigned, unsigned, unsigned);
 API(void, grAlphaTestFunction, unsigned);
+API(void, grAlphaControlsITRGBLighting, BOOL);
 API(void, grAlphaTestReferenceValue, BYTE);
 API(void, grChromakeyMode, unsigned);
 API(void, grChromakeyValue, DWORD);
@@ -285,14 +286,17 @@ static BOOL pair(void)
     tile(57, 0xff0000ff);
     grChromakeyMode(0);
     tile(58, 0xff000000);
-    // Repeat at full cost with a key on the iterated colour.
+    // Repeat at full cost with a key on the iterated colour. Final
+    // texture alpha is one, selecting the constant over local RGB.
     grConstantColorValue(0);
-    grColorCombine(8, 5, 1, 0, TRUE);
+    grAlphaControlsITRGBLighting(TRUE);
+    grColorCombine(8, 5, 0, 0, TRUE);
     grChromakeyValue(0x0000ff);
     grChromakeyMode(1);
     tile(59, 0xff0000ff);
     grChromakeyValue(0x0000fe);
     tile(60, 0xff0000ff);
+    grAlphaControlsITRGBLighting(FALSE);
     grChromakeyMode(0);
     grColorCombine(3, 8, 0, 1, FALSE);
     grAlphaCombine(3, 8, 1, 1, FALSE);

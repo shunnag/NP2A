@@ -96,7 +96,7 @@ static void key_filter(void)
     unsigned incorrect = 0, cases = 0;
     for (unsigned invert = 0; invert < 2; ++invert) {
         Combine copy = {3,8,0,1,0};
-        Combiner c = combiner(&copy, &copy, invert, 0, 0);
+        Combiner c = combiner(&copy, &copy, invert, 0, 0, 0);
         key_combine(&c, 1, 0, 0, invert, 1);
         GlideProgram p;
         compile_combine(&p, &c);
@@ -143,7 +143,7 @@ static void key_filter(void)
 static void key_ramp(void)
 {
     Combine copy = {1,0,0,0,0};
-    Combiner c = combiner(&copy, &copy, 0, 0, 0);
+    Combiner c = combiner(&copy, &copy, 0, 0, 0, 0);
     key_combine(&c, 0, 0, 0, 0, 0);
     assert(!c.key_source); // 1.1 guest
     key_combine(&c, 0, 0, 0, 0, 1);
@@ -171,7 +171,7 @@ static void key_ramp(void)
 static unsigned check(Combine rgb, Combine alpha, unsigned invert, int use_alpha, uint32_t color,
                       uint32_t texture, uint32_t vertex, uint32_t z)
 {
-    Combiner c = combiner(&rgb, &alpha, invert & 1, invert & 2, use_alpha);
+    Combiner c = combiner(&rgb, &alpha, invert & 1, invert & 2, use_alpha, 0);
     GlideProgram p;
     compile_combine(&p, &c);
     assert(p.code[0] == 0xffff0101 && p.code[p.count - 1] == 0xffff);
@@ -230,9 +230,12 @@ int main(void)
     // Textured modulation with separately selected alpha, as used in GTA2.
     Combine mod = {3,1,0,1,0}, pass = {3,8,1,1,0};
     assert(check(mod, pass, 0, 1, 0x89abcdef, 0xe74411aa, 0xa060e088, 1));
-    assert(combiner(&mod, &pass, 0, 0, 1).inputs == (HAVE_INPUTS | USE_RGB | USE_IMAGE));
+    assert(combiner(&mod, &pass, 0, 0, 1, 0).inputs == (HAVE_INPUTS | USE_RGB | USE_IMAGE));
     Combine zero = {0,5,1,1,0};
-    assert(combiner(&zero, &pass, 0, 0, 0).inputs == HAVE_INPUTS);
+    assert(combiner(&zero, &pass, 0, 0, 0, 0).inputs == HAVE_INPUTS);
+    // Enabling the override must not bind a texture for a dead local RGB.
+    assert(combiner(&zero, &pass, 0, 1, 0, 1).inputs == HAVE_INPUTS);
+    assert(combiner(&pass, &pass, 0, 1, 0, 1).inputs == (HAVE_INPUTS | USE_IMAGE));
 
     unsigned total = 0, fixed = 0;
     const unsigned op[] = {0,1,2,3,4,5,6,7,8,9,0x10};

@@ -50,13 +50,15 @@ static inline unsigned upper_output(Equation e, unsigned channel, int invert)
 
 static inline void texture_pipe(TexturePipe *out, const TexOp *op, Combiner *c, int ps14)
 {
-    if (!ps14 || !(c->inputs & USE_IMAGE) || (op[0].rgb == 1 && op[0].alpha == 1)) {
+    if (!ps14 || !(c->inputs & USE_IMAGE) ||
+        (op[0].rgb == 1 && op[0].alpha == 1 && !(c->inputs & USE_LIGHT))) {
         // No texture instructions to compile. Leave the unused equations alone.
         out->needs_low = 0;
         return;
     }
     TexturePipe pipe = {0};
     pipe.needs_low = uses_pair(c->rgb, SRC_TEXTURE) | uses_pair(c->alpha, SRC_TEXTURE);
+    if (c->inputs & USE_LIGHT) pipe.needs_low |= NEED_OPACITY;
     if ((c->key_source & ~COMPLEMENT) == SRC_TEXTURE) pipe.needs_low |= NEED_COLOR;
     for (unsigned j = 0; j < 2; ++j) pipe.high[j] = texture_eq(op[1], j, SRC_TMU1, 0, 0);
     unsigned rgb = upper_output(pipe.high[0], 0, op[1].inverse_rgb);
@@ -137,7 +139,7 @@ static inline uint32_t *emit_textures(uint32_t *p, const TexturePipe *pipe, unsi
 }
 
 // Each phase has eight arithmetic slots. The high unit takes at most
-// one, the low unit two, Z one and framebuffer combination three.
+// one, the low unit two, lighting one, Z one and framebuffer combination three.
 // For a texture key, do RGB before phase and sample alpha again after
 // phase (only RGB survives). The key comparison fits the last five slots.
 static inline void compile_textures(GlideProgram *program, const Combiner *c, const TexturePipe *pipe)
@@ -157,5 +159,14 @@ static inline void compile_textures(GlideProgram *program, const Combiner *c, co
         p = emit_key_test(p, c, 3, pipe->textures & USE_SECOND ? 2 : 1);
     }
     if (channels) p = emit_textures(p, pipe, channels);
+    if (c->inputs & USE_LIGHT) {
+        // fbzColorPath bit 7 selects local RGB with bit 7 of the final
+        // texture alpha. CMP on the biased alpha includes a tie at 0.5.
+        // The key test has already consumed r4, so reuse it here.
+        *p++ = 88; *p++ = 0x80070004u; // cmp r4.rgb, [-]r3.a_bias, c0, v0
+        *p++ = c->inputs & INVERT_LIGHT ? 0x83ff0003u : 0x82ff0003u;
+        *p++ = pixel_input(SRC_CONSTANT, 1);
+        *p++ = pixel_input(SRC_RGB, 1);
+    }
     finish_combine(program, p, c, 1, 1);
 }

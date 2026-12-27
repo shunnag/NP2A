@@ -24,6 +24,7 @@ static inline uint32_t pixel_input(unsigned s, int keyed)
     case SRC_CONSTANT_A: return 0xa0ff0000u | !!mod;
     case SRC_ONE: return 0xa0e40002u;
     case SRC_Z: return 0x80e40001u | mod;         // r1
+    case SRC_LIGHT: return 0x80e40004u | mod;     // r4 after key test
     default: return 0xa0e40003u;
     }
 }

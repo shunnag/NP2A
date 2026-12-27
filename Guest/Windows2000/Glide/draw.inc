@@ -59,7 +59,8 @@ static unsigned required_inputs(void)
     if (!g.combine.inputs) {
         const State *s = &g.state;
         const TexOp *op = s->op;
-        g.combine = combiner(&s->rgb, &s->alpha, op->inverse_rgb, op->inverse_alpha, needs_alpha(s));
+        g.combine = combiner(&s->rgb, &s->alpha, op->inverse_rgb, op->inverse_alpha, needs_alpha(s),
+                             g.ps14 && s->texture_lighting);
         if (s->chroma) key_combine(&g.combine, s->rgb.other, s->constant, s->key, op->inverse_rgb, g.ps14);
         texture_pipe(&g.pipe, op, &g.combine, g.ps14);
         if (s->fog == 1) g.combine.inputs |= USE_ALPHA;

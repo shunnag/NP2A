@@ -27,8 +27,11 @@ API(void, grColorMask, BOOL, BOOL);
 API(void, grDrawTriangle, const void *, const void *, const void *);
 API(void, guColorCombineFunction, unsigned);
 API(void, guAlphaSource, unsigned);
+API(void, grConstantColorValue, DWORD);
+API(void, grTexCombine, unsigned, unsigned, unsigned, unsigned, unsigned, BOOL, BOOL);
 API(void, guTexCombineFunction, unsigned, unsigned);
 API(void, grAlphaTestFunction, unsigned);
+API(void, grAlphaControlsITRGBLighting, BOOL);
 API(void, grAlphaTestReferenceValue, BYTE);
 API(void, grTexDownloadMipMap, unsigned, unsigned, unsigned, const Texture2 *);
 API(void, grTexSource, unsigned, unsigned, unsigned, const Texture2 *);
@@ -68,24 +71,39 @@ static BOOL pixels(const volatile WORD *p, int stride, unsigned w, unsigned plan
 static void square(void)
 {
     static Vertex2 p[4];
-    WORD red = 0xfc00;
-    Texture2 map = {8, 8, 3, ARGB1555, &red};
+    unsigned variant = frames % 6;
+    WORD texel = variant < 2 ? 0xfc00 : variant == 2 ? 0x7fff : 0x80ff;
+    Texture2 map = {8, 8, 3, variant < 2 ? ARGB1555 : AI88, &texel};
     grTexDownloadMipMap(0, 0, 3, &map);
     grTexSource(0, 0, 3, &map);
-    guColorCombineFunction(4);
-    guAlphaSource(frames & 1 ? 3 : 1);
+    guColorCombineFunction(variant < 2 ? 4 : 6);
+    guAlphaSource(variant == 1 ? 3 : 1);
     grAlphaTestFunction(4);
     grAlphaTestReferenceValue(127);
     grTexCombineFunction(0, 0);
     guTexCombineFunction(0, 1);
+    if (variant >= 2) {
+        // Alpha 127 selects red from the vertices, 128 selects the
+        // constant red instead. Inversion or disabling it selects red
+        // from the vertices again. The alpha test still uses vertex A.
+        grConstantColorValue(variant == 3 ? 0xffff0000 : 0xff00ff00);
+        if (variant == 4) grTexCombine(0, 1, 0, 1, 0, FALSE, TRUE);
+        grAlphaControlsITRGBLighting(TRUE);
+        grGlideGetState(saved);
+        grAlphaControlsITRGBLighting(FALSE);
+        if (variant != 5) grGlideSetState(saved);
+    }
     for (unsigned i = 0; i < 4; ++i) {
         p[i].x = (float)(X + (i & 1) * N);
         p[i].y = (float)(Y + (i >> 1) * N);
-        p[i].a = p[i].g = 255;
+        p[i].a = 255;
+        p[i].r = variant < 2 || variant == 3 ? 0 : 255;
+        p[i].g = 255 - p[i].r;
         p[i].oow = p[i].uv[0].q = 1;
     }
     grDrawTriangle(p, p+1, p+2);
     grDrawTriangle(p+2, p+1, p+3);
+    grAlphaControlsITRGBLighting(FALSE);
     grAlphaTestFunction(7);
 }
 

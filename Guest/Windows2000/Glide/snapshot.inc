@@ -13,7 +13,8 @@ typedef struct {
 // Encode the flags in the tag so old opaque records retain every
 // offset. Older tags decode to a back target with ARGB LFB writes.
 // The Glide 2 / 3 discriminator (bit 24) is outside the flag field.
-enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26 };
+enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
+       SAVED_LIGHT = 1u << 25 };
 
 #ifdef RS_GLIDE3
 enum { STATE_MAGIC = 0x33544752 };
@@ -27,6 +28,7 @@ void WINAPI grGlideGetState(void *out)
     if (!g.dev || !out) return;
     const State *s = &g.state;
     unsigned flags = (s->front ? SAVED_FRONT : 0) | (s->lfb << SAVED_LFB_SHIFT);
+    if (s->texture_lighting) flags |= SAVED_LIGHT;
     SavedState saved = {.magic = STATE_MAGIC ^ flags};
     memcpy(saved.fields, s, sizeof saved.fields);
     for (unsigned i = 0; i < 2; ++i) {
@@ -55,13 +57,14 @@ void WINAPI grGlideSetState(const void *in)
     SavedState saved;
     memcpy(&saved, in, sizeof saved);
     unsigned flags = saved.magic ^ STATE_MAGIC;
-    if (flags & (SAVED_LINEAR - 1)) return;
+    if (flags & (SAVED_LIGHT - 1)) return;
 #ifdef RS_GLIDE21
     if (!nd2_lfb_size(saved.image[1].lfb[0]) ||
         saved.image[1].lfb[1] > 1 || saved.image[1].lfb[2] > 1) return;
 #endif
     State s = {0};
     s.front = !!(flags & SAVED_FRONT);
+    s.texture_lighting = !!(flags & SAVED_LIGHT);
     s.lfb = (flags >> SAVED_LFB_SHIFT) & 15;
     s.lfb_alpha = flags & SAVED_LINEAR ? saved.image[0].lfb[0] : 255;
     if (flags & SAVED_LINEAR)

@@ -14,7 +14,7 @@ static RS8Color texture_reference(TexOp op, RS8Color local, RS8Color incoming)
     return out;
 }
 
-static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, int full)
+static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, int full, int light)
 {
     // Different W and different coordinates. Sample texel 0 of the first
     // image and texel 1 of the second image with a perspective divide.
@@ -26,20 +26,29 @@ static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, i
     uint32_t key = key_test > 2 ? vertex : rs8_pack(expected);
     if (key_test && !(key_test & 1)) key ^= 1;
     Combine rgb = {3,8,0,1,0}, alpha = rgb;
-    if (full) {
+    if (light && !full) {
+        // The local colour alone still needs the TMU alpha. The high
+        // bit overrides the selected local colour in both directions.
+        rgb = (Combine){1, 0, seed & 1, 1, 0};
+        for (unsigned j = 0; j < 3; ++j) expected[j] = expected.w >= .5f ? 0 : v[j];
+        expected.w = 1.f;
+    } else if (full) {
         // Both final channels subtract, multiply-add and invert. Alpha
         // gets its local value from Z, sampled from specular red.
         rgb = (Combine){8,5,key_test > 2,key_test > 2 ? 0 : 1,1};
         alpha = (Combine){7,3,2,1,1};
+        int constant = light ? expected.w >= .5f : rgb.local != 0;
         for (unsigned j = 0; j < 3; ++j)
-            expected[j] = (float)reference(rgb, rgb.local ? 0 : v[j], rgb.other ? expected[j] : v[j],
+            expected[j] = (float)reference(rgb, constant ? 0 : v[j], rgb.other ? expected[j] : v[j],
                                            .5, expected.w, expected[j], expected.w);
         expected.w = (float)reference(alpha, .5, expected.w, .5, expected.w, expected.w, expected.w);
     }
-    Combiner c = combiner(&rgb, &alpha, op[0].inverse_rgb, op[0].inverse_alpha, 1);
+    Combiner c = combiner(&rgb, &alpha, op[0].inverse_rgb, op[0].inverse_alpha, !light || full, light);
+    if (light) assert((c.inputs & USE_LIGHT) && !fixed_combine(c.rgb).op);
     if (key_test) key_combine(&c, rgb.other, 0, key, op[0].inverse_rgb, 1);
     TexturePipe pipe;
     texture_pipe(&pipe, op, &c, 1);
+    if (light && !full) assert(pipe.needs_low == NEED_OPACITY);
     if (!pipe.needs_low) return 0;
     GlideProgram p;
     compile_textures(&p, &c, &pipe);
@@ -99,14 +108,19 @@ static void test_textures(void)
             {ops[i],factors[f],ops[a],factors[(flags+f)%8],flags&1,flags&2},
             {ops[j],factors[(f+a)%8],ops[(i+j)%11],factors[(f+j)%8],flags&4,flags&8}
         };
-        total += test_pipe(stage, next(), 0, 0);
-        total += test_pipe(stage, next(), (i+f+a+j+flags)%5, 1);
+        total += test_pipe(stage, next(), 0, 0, 0);
+        total += test_pipe(stage, next(), (i+f+a+j+flags)%5, 1, 0);
+        total += test_pipe(stage, next(), (i+f+a+j+flags)%5, 1, 1);
     }
     TexOp modulate[] = {{3,1,3,1,0,0},{1,0,1,0,0,0}};
     for (unsigned i = 0; i < 256; ++i)
-        total += test_pipe(modulate, next(), 1+i%2, 0);
+        total += test_pipe(modulate, next(), 1+i%2, 0, 0);
+    for (unsigned i = 0; i < 256; ++i) for (unsigned flags = 0; flags < 4; ++flags) {
+        TexOp single[] = {{1,0,1,0,0,flags&1},{0}};
+        total += test_pipe(single, (i << 24) | (flags >> 1), 0, 0, 1);
+    }
     TexOp saturated[] = {{8,2,7,3,1,1},{16,1,9,3,1,1}};
     for (unsigned i = 0; i < 4096; ++i)
-        total += test_pipe(saturated, next(), i%5, 1);
-    printf("Glide: %u texture pipelines, independent reciprocal W and keyed modulation OK\n", total);
+        total += test_pipe(saturated, next(), i%5, 1, 0);
+    printf("Glide: %u texture pipelines, independent W, keyed modulation and texture alpha lighting OK\n", total);
 }
