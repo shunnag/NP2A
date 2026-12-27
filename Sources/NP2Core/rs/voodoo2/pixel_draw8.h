@@ -218,14 +218,8 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         if (!screen) {
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
             RS8Clip first = clip[0][0];
-            while (mask && count >= 3) {
-                unsigned plane = __builtin_ctz(mask);
-                mask &= mask - 1;
-                count = rs8_clip_attributes(clip[side], count, clip[side ^ 1], plane,
-                                             uv[side], uv[side ^ 1]);
-                if (count > RS8_CLIP_MAX) goto fail;
-                side ^= 1;
-            }
+            if (mask) count = rs8_clip_polygon(clip, uv, mask, &side);
+            if (count > RS8_CLIP_MAX) goto fail;
             for (unsigned k = 0; k < count; ++k)
                 if (!rs8_project(&ctx, clip[side] + k, &first, poly + k)) goto fail;
         }

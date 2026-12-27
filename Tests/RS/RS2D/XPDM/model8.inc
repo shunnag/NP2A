@@ -10,6 +10,58 @@ static unsigned object8(ND2 *d, RS8Model *model)
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
 }
 
+// A colour on an affine screen-space plane should stay on that plane
+// regardless of clipping order, vertex order and projection. UVs, in
+// contrast, are linear in the homogeneous inputs. Check both kinds
+// at newly created corners, including all four programmable samplers.
+static void model_clip_attributes(void)
+{
+    static const RS8Vec ndc[] = {{-3, 2, -.25f, 1}, {3, 2, 1.25f, 1}, {0, -3, .5f, 1}};
+    // On edge 0..1 the first cut (left) produces exactly W=0. The
+    // top plane clips that intermediate vertex away before projection.
+    static const RS8Vec eye[] = {{0, .25f, .75f, 1}, {0, .75f, .5f, 1}, {.5f, -.5f, .5f, 1}};
+    unsigned touched = 0;
+    for (unsigned j = 0; j < 18; ++j) for (unsigned powers = 0; powers < 64; ++powers) {
+        RS8Clip v[2][RS8_CLIP_MAX];
+        RS8PSUV uv[2][RS8_CLIP_MAX];
+        unsigned mask = 0, side = 0;
+        for (unsigned i = 0; i < 3; ++i) {
+            unsigned corner = (j + (j % 6 < 3 ? i : 2*i)) % 3;
+            RS8Vec n = j >= 12 ? eye[corner] : ndc[corner];
+            if (j >= 6 && j < 12) n.z = .5f + n.x; // Force cuts at near and far too.
+            float w = 1u << ((powers >> (2*i)) & 3);
+            if (j >= 12 && !corner) w = -w;
+            RS8Vec p = n*w;
+            RS8Vec c = n*.125f + .5f;
+            v[0][i] = (RS8Clip){.p = p, .diffuse = c, .secondary = c.wzyx,
+                                 .uv = p, .uv2 = p.yx};
+            for (unsigned k = 0; k < 4; ++k) uv[0][i].t[k] = p*(float)(k+1);
+            mask |= rs8_outside(p);
+        }
+        unsigned count = rs8_clip_polygon(v, uv, mask, &side);
+        assert(count >= 3 && count <= RS8_CLIP_MAX);
+        for (unsigned i = 0; i < count; ++i) {
+            const RS8Clip *o = &v[side][i];
+            RS8Vec c = (o->p / o->p.w)*.125f + .5f;
+            assert(o->p.w > 0.f);
+            for (unsigned k = 0; k < 4; ++k) {
+                assert(fabsf(o->diffuse[k] - c[k]) < 2.e-6f);
+                assert(fabsf(o->secondary[k] - c[3-k]) < 2.e-6f);
+                assert(o->uv[k] == o->p[k]);
+                for (unsigned s = 0; s < 4; ++s)
+                    assert(fabsf(uv[side][i].t[s][k] - o->p[k]*(s+1)) < 2.e-5f);
+            }
+            assert(o->uv2.x == o->p.y && o->uv2.y == o->p.x);
+            for (unsigned k = 0; k < 6; ++k) {
+                float d = rs8_clip_distance(o->p, k);
+                assert(d >= -2.e-5f);
+                if (fabsf(d) < 2.e-5f) touched |= 1u << k;
+            }
+        }
+    }
+    assert(touched == 63);
+}
+
 // Compare an indexed stream against the same primitives expanded as
 // an unindexed list. Corners 0 and 256 alias in both transform caches.
 // Move a corner outside the viewport to mix clipped and shared vertices.
@@ -166,6 +218,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     assert(object8(d, &model) == ND2_OK);
     q->op = RS8_MODEL;
     model_reuse(model);
+    model_clip_attributes();
 #if defined(__APPLE__)
     model_spans(model);
 #endif

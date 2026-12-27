@@ -436,6 +436,70 @@ static void mesh_perspective(unsigned cell, bool recovery)
     free(d.gpu);
 }
 
+// Each strip is twice as wide as the viewport. Its endpoints have
+// different W, so clipping in homogeneous coordinates divides the
+// edge at t=1/4, but the framebuffer boundary is at the midpoint.
+// The two halves should tile one exact 128-step colour or fog ramp.
+static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool recovery)
+{
+    enum { W = 64, N = 128, NV = 2*(N+1) };
+    typedef struct { float x, y, w; uint32_t diffuse, secondary; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width = vertical ? N : W, .height = vertical ? W : N, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[14] = 0x3f000000; // (x,y,w,1) -> (x,y,0.5,w)
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = t.width, .height = t.height,
+        .vertices = 0x100000, .bytes = NV*sizeof(Vertex), .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*N, .stride = sizeof(Vertex), .fvf = 0xc2,
+        .style = {.cull = 1, .shade = 2, .fog = fog, .stage = {.color = 1, .alpha = 1}}};
+    Vertex *p = (Vertex *)input;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned n = 0; n <= N; ++n) {
+        float across = 2.f*n/N - 1.f;
+        for (unsigned i = 0; i != 2; ++i) {
+            float w = 1 + 2*i;
+            float along = 4.f*i - (second_half ? 3 : 1);
+            *p++ = (Vertex){(vertical ? across : along)*w, -(vertical ? along : across)*w, w,
+                            fog ? 0xffffffff : i ? 0xff807f40 : 0xff00ff40, i << 31};
+        }
+        if (n == N) break;
+        unsigned j = 2*n;
+        *ix++ = j; *ix++ = j+1; *ix++ = j+2;
+        *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
+    }
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    RS8Stats before = rs8_stats;
+    mesh_error = recovery;
+    assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+    memset(input, 0xcc, MESH8_DATA);
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + recovery);
+    assert(rs8_stats.metal == before.metal + (recovery ? 0 : q.count));
+    unsigned errors = 0;
+    for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
+        unsigned k = (vertical ? y : x) + (second_half ? W : 0);
+        unsigned want = fog ? 0x010101*k : (k << 16) | ((255-k) << 8) | 64;
+        unsigned got = target.view->xrgb[y*ND2_GPU_PITCH+x] & 0xffffff;
+        if (got == want) continue;
+        if (errors == 0)
+            fprintf(stderr, "clipped ramp (%u,%u) half=%d vertical=%d fog=%d recovery=%d: expected %06x, got %06x\n",
+                    x, y, second_half, vertical, fog, recovery, want, got);
+        ++errors;
+    }
+    if (errors) fprintf(stderr, "%u of %u clipped ramp pixels disagree\n", errors, W*N);
+    assert(!errors);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // Modulate a white surface with green at the original depth. Snapping
 // the sloped surface to sixteenths only on one pass leaves white holes.
 static void mesh_multipass(bool wide, bool reverse, bool recovery)

@@ -396,9 +396,8 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
     return rs8_attributes(c, src, o, NULL);
 }
 
-// Clip before the perspective divide. Interpolate attributes in homogeneous
-// space, then emit a fan in the original winding order, using the original
-// provoking vertex even if that vertex itself was clipped away.
+// Clip before the perspective divide. Keep the original provoking
+// vertex even if that vertex itself was clipped away.
 static inline float rs8_clip_distance(RS8Vec v, unsigned plane)
 {
     switch (plane) {
@@ -448,9 +447,36 @@ static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *o
     return n;
 }
 
-static unsigned rs8_clip_plane(const RS8Clip *v, unsigned count, RS8Clip *out, unsigned plane)
+// Texture coordinates follow the homogeneous edge parameter. Diffuse,
+// specular and fog are linear on screen (center_no_perspective in Metal).
+// At a crossing C = ((1-t)*Wa*Ca + t*Wb*Cb) / W. Carry W*C through all
+// planes so even an intermediate vertex on the eye plane needs no divide.
+static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_CLIP_MAX],
+                                 unsigned mask, unsigned *side)
 {
-    return rs8_clip_attributes(v, count, out, plane, NULL, NULL);
+    for (unsigned i = 0; i < 3; ++i) {
+        v[0][i].diffuse *= v[0][i].p.w;
+        v[0][i].secondary *= v[0][i].p.w;
+    }
+    unsigned src = 0, count = 3;
+    while (mask && count >= 3) {
+        unsigned plane = __builtin_ctz(mask);
+        mask &= mask - 1;
+        count = rs8_clip_attributes(v[src], count, v[src ^ 1], plane,
+                                    uv ? uv[src] : NULL, uv ? uv[src ^ 1] : NULL);
+        if (count > RS8_CLIP_MAX) return count;
+        src ^= 1;
+    }
+    if (count < 3) return 0;
+    for (unsigned i = 0; i < count; ++i) {
+        RS8Clip *p = &v[src][i];
+        if (!(p->p.w > 0)) return RS8_CLIP_MAX + 1;
+        float rw = 1.f / p->p.w;
+        p->diffuse *= rw;
+        p->secondary *= rw;
+    }
+    *side = src;
+    return count;
 }
 
 static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *first, RS8Vertex *v)
@@ -550,14 +576,9 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             continue;
         }
         RS8Clip first = temp[0][0];
-        unsigned side = 0, count = 3;
-        while (mask && count >= 3) {
-            unsigned plane = __builtin_ctz(mask);
-            mask &= mask - 1;
-            count = rs8_clip_plane(temp[side], count, temp[side ^ 1], plane);
-            if (count > RS8_CLIP_MAX) goto bad;
-            side ^= 1;
-        }
+        unsigned side = 0;
+        unsigned count = mask ? rs8_clip_polygon(temp, NULL, mask, &side) : 3;
+        if (count > RS8_CLIP_MAX) goto bad;
         if (count < 3) continue;
         RS8Vertex poly[RS8_CLIP_MAX];
         for (unsigned i = 0; i < count; ++i)

@@ -1123,6 +1123,9 @@ int main(void)
     puts("RS-GPU delayed pass: visibility, busy and deterministic status, replay and dependency fences exact");
     mesh_perspective(4, false);
     mesh_perspective(4, true);
+    for (unsigned mask = 0; mask < 16; ++mask)
+        mesh_clipped_ramp(mask & 1, mask & 2, mask & 4, mask & 8);
+    puts("RS-GPU clipped colours and fog, 131072 pixels exact on Metal and replay");
     mesh_multipass(true, false, false);
     mesh_multipass(false, true, false);
     mesh_multipass(true, true, true);
