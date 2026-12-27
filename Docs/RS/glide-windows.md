@@ -433,6 +433,26 @@ Glide 2 と 3 の両方で `guFogGenerateLinear`、`guFogGenerateExp`、`guFogGe
 重み 161 と 109 の 2 色を確認します。Glide 3 では同じ距離になるようクリップ座標の W を変え、
 頂点色の形式も切り替えます。試験用の EXE と DLL は同じビルドのものを使ってください。
 
+### Glide 2 の合成関数と平面ポリゴン
+
+`GLIDE.DLL` と `GLIDE2X.DLL` は [色とアルファの指定](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gu.c#L56-L186)
+に `guColorCombineFunction` と `guAlphaSource` を使えます。
+`grConstantColorValue4` で指定した RGB は `ITRGB_DELTA0` と
+`TEXTURE_TIMES_ITRGB_DELTA0` で頂点色の代わりに使います。
+[RGB の傾きをゼロにする処理](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gdraw.c#L1098-L1126)
+に合わせて、アルファと `grConstantColorValue` の値は独立に扱います。
+この RGB とモードは `grGlideGetState` で保存でき、以前に保存した状態からも復元できます。
+
+`grTexCombineFunction` と `guTexCombineFunction` は同じ設定を使います。
+2 個の TMU での加減算、乗算、通過、単色、片方の画像を使う設定を検査しています。
+細部強調と 2 個の TMU による LOD 小数部での合成には制限があります。
+`grDrawPlanarPolygon`、`grDrawPlanarPolygonVertexList`、
+`guDrawPolygonVertexListWithClip` は凸多角形を三角形に分けて切り抜きます。
+
+`A:\RSGLTEST.EXE /legacy` は 17 種類の色合成、7 種類のテクスチャ合成、
+4 種類のアルファ指定、状態復元と半分だけ見える四角形を含む 6 画面で
+442,368 画素を検査します。Mac 側の `--glide-legacy` は最後の 73,728 画素を照合します。
+
 ### フレームバッファの色合成
 
 [`grColorCombine` と `grAlphaCombine` の式](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=29)を

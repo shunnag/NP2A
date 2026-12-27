@@ -28,6 +28,8 @@ API(void, grDrawTriangle, const void *, const void *, const void *);
 API(void, guColorCombineFunction, unsigned);
 API(void, guAlphaSource, unsigned);
 API(void, grConstantColorValue, DWORD);
+API(void, grConstantColorValue4, float, float, float, float);
+API(void, grDrawPlanarPolygon, int, const int *, const Vertex2 *);
 API(void, grTexCombine, unsigned, unsigned, unsigned, unsigned, unsigned, BOOL, BOOL);
 API(void, guTexCombineFunction, unsigned, unsigned);
 API(void, grAlphaTestFunction, unsigned);
@@ -87,7 +89,8 @@ static void square(void)
     }
     grTexDownloadMipMap(0, 0, 3, &map);
     grTexSource(0, 0, 3, &map);
-    guColorCombineFunction(variant < 2 ? 4 : 6);
+    if (variant == 1) grConstantColorValue4(0, 255, 0, 0);
+    guColorCombineFunction(variant == 1 ? 7 : !variant ? 4 : 6);
     guAlphaSource(variant == 1 ? 3 : 1);
     grAlphaTestFunction(4);
     grAlphaTestReferenceValue(127);
@@ -112,8 +115,13 @@ static void square(void)
         p[i].g = 255 - p[i].r;
         p[i].oow = p[i].uv[0].q = 1;
     }
-    grDrawTriangle(p, p+1, p+2);
-    grDrawTriangle(p+2, p+1, p+3);
+    if (variant == 1) {
+        static const int fan[] = {0,1,3,2};
+        grDrawPlanarPolygon(4, fan, p);
+    } else {
+        grDrawTriangle(p, p+1, p+2);
+        grDrawTriangle(p+2, p+1, p+3);
+    }
     grAlphaControlsITRGBLighting(FALSE);
     grAlphaTestFunction(7);
 }

@@ -304,7 +304,14 @@ static GlideVertex project(const Vertex2 *v)
     if (!(u > -65536 && u < 65536)) u = 0;
     if (!(t > -65536 && t < 65536)) t = 0;
     unsigned alpha = used & USE_ALPHA ? component(v->a) : 255;
-    DWORD rgb = used & USE_RGB ? (component(v->r) << 16) | (component(v->g) << 8) | component(v->b) : 0xffffff;
+    DWORD rgb = 0xffffff;
+    if (used & USE_RGB) {
+#ifndef RS_GLIDE3
+        if (s->delta_rgb & DELTA0) rgb = s->delta_rgb & 0xffffff;
+        else
+#endif
+            rgb = (component(v->r) << 16) | (component(v->g) << 8) | component(v->b);
+    }
     unsigned fog = s->fog == 1 ? alpha : s->fog == 2 ? table_fog(s->fog_table, v->oow) :
                    s->fog == 3 ? component(v->ooz * (1.f / 257.f)) :
                    s->fog == 4 ? table_fog(s->fog_table, v->z) : 0;

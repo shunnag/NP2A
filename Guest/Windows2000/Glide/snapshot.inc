@@ -11,13 +11,16 @@ typedef struct {
     uint32_t magic;
     BYTE fields[offsetof(State, image)];
     SavedTexture image[2];
+#ifndef RS_GLIDE3
+    uint32_t delta_rgb;
+#endif
 } SavedState;
 
 // Encode the flags in the tag so old opaque records retain every
 // offset. Older tags decode to a back target with ARGB LFB writes.
 // The Glide 2 / 3 discriminator (bit 24) is outside the flag field.
 enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
-       SAVED_LIGHT = 1u << 25 };
+       SAVED_LIGHT = 1u << 25, SAVED_DELTA = 1u << 23 };
 
 #ifdef RS_GLIDE3
 enum { STATE_MAGIC = 0x33544752 };
@@ -34,6 +37,14 @@ void WINAPI grGlideGetState(void *out)
     if (s->texture_lighting) flags |= SAVED_LIGHT;
     SavedState saved = {.magic = STATE_MAGIC ^ flags};
     memcpy(saved.fields, s, sizeof saved.fields);
+#ifndef RS_GLIDE3
+    // Previous records end after image[]. Ignore any trailing bytes
+    // unless the producer explicitly saved the RGB iterators.
+    if (s->delta_rgb) {
+        saved.magic ^= SAVED_DELTA;
+        saved.delta_rgb = s->delta_rgb;
+    }
+#endif
     for (unsigned i = 0; i < 2; ++i) {
         const TextureSource *src = s->image + i;
         if (src->bound) {
@@ -62,12 +73,19 @@ void WINAPI grGlideSetState(const void *in)
     SavedState saved;
     memcpy(&saved, in, sizeof saved);
     unsigned flags = saved.magic ^ STATE_MAGIC;
+    State s = {0};
+#ifndef RS_GLIDE3
+    if (flags & SAVED_DELTA) {
+        if (saved.delta_rgb & ~(DELTA0 | 0xffffffu)) return;
+        s.delta_rgb = saved.delta_rgb;
+        flags ^= SAVED_DELTA;
+    }
+#endif
     if (flags & (SAVED_LIGHT - 1)) return;
 #ifdef RS_GLIDE21
     if (!nd2_lfb_size(saved.image[1].lfb[0]) ||
         saved.image[1].lfb[1] > 1 || saved.image[1].lfb[2] > 1) return;
 #endif
-    State s = {0};
     s.front = !!(flags & SAVED_FRONT);
     s.texture_lighting = !!(flags & SAVED_LIGHT);
     s.lfb = (flags >> SAVED_LFB_SHIFT) & 15;

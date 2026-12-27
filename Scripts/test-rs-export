@@ -345,6 +345,7 @@ def main():
                          "Guest/Windows2000/Glide/glide.c", "Guest/Windows2000/Glide/glide2x.def",
                          "Guest/Windows2000/Glide/glide.def", "Guest/Windows2000/Glide/api21.inc",
                          "Guest/Windows2000/Glide/lfb21.inc", "Guest/Windows2000/Glide/check21.c",
+                         "Guest/Windows2000/Glide/legacy.inc", "Guest/Windows2000/Glide/check-legacy.inc",
                          "Guest/Windows2000/Glide/glide3x.def", "Guest/Windows2000/Glide/vertex3.h",
                          "Guest/Windows2000/Glide/api3.inc", "Guest/Windows2000/Glide/array3.inc",
                          "Guest/Windows2000/Glide/snapshot.inc", "Guest/Windows2000/Glide/check3.inc",

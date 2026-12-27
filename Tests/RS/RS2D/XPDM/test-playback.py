@@ -633,6 +633,8 @@ with TemporaryDirectory() as folder:
     palette = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                               "--glide-api", "3", "--glide-palette"])
     assert palette.glide_mode == "palette" and not palette.glide_ncc
+    legacy = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-legacy"])
+    assert legacy.glide_mode == "legacy" and legacy.glide_api == 2 and not legacy.glide_pair
     front = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-front"])
     assert front.glide_front and not front.glide_scanout
     triple = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-triple"])
@@ -658,6 +660,10 @@ with TemporaryDirectory() as folder:
     assert dynamic.rsdx8_mode == "dynamic" and dynamic.rsdx8_sw
     scan8 = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-scanout"])
     assert scan8.rsdx8_mode == "scanout"
+    for version in ("3", "21"):
+        bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", version,
+                              "--glide-legacy"], capture_output=True)
+        assert bad.returncode == 2 and b"--glide-legacy requires --glide-api 2" in bad.stderr, bad.stderr
     for mode in ("key", "lfb", "triple"):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
                               "--glide-" + mode], capture_output=True)
@@ -748,6 +754,7 @@ with TemporaryDirectory() as folder:
         (["--glide-lod"], b"--glide-lod requires"),
         (["--glide-ncc"], b"--glide-ncc requires"),
         (["--glide-palette"], b"--glide-palette requires"),
+        (["--glide-legacy"], b"--glide-legacy requires"),
         (["--glide-mirror"], b"--glide-mirror requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,

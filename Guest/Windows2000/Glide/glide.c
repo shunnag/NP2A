@@ -47,6 +47,9 @@ typedef struct { TL v; Projected second; } GlideVertex;
 
 typedef struct { unsigned min, mag, clamp_u, clamp_v, mip; } Sampler;
 typedef struct { Layout layout; unsigned address; BOOL bound; } TextureSource;
+#ifndef RS_GLIDE3
+enum { DELTA0 = 1u << 31 };
+#endif
 
 typedef struct {
     unsigned width, height, order, origin, selected;
@@ -68,6 +71,9 @@ typedef struct {
     unsigned lfb_alpha, lfb_depth;
     unsigned texture_lighting;
     unsigned ncc[2];
+#ifndef RS_GLIDE3
+    unsigned delta_rgb;
+#endif
 } State;
 
 enum { MAX_BATCH = 3 * 512, MAX_PROGRAMS = 16 };
@@ -385,4 +391,6 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 #endif
 #ifdef RS_GLIDE3
 #include "api3.inc"
+#else
+#include "legacy.inc"
 #endif

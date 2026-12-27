@@ -15,6 +15,10 @@ API(unsigned, grSstWinOpen, HWND, unsigned, unsigned, unsigned, unsigned, int, i
 API(void, grGlideGetState, void *);
 API(void, grGlideSetState, const void *);
 #ifndef RS_GLIDE3
+API(void, grDrawPlanarPolygon, int, const int *, const Vertex2 *);
+API(void, grDrawPlanarPolygonVertexList, int, const Vertex2 *);
+API(void, guDrawPolygonVertexListWithClip, int, const Vertex2 *);
+static BOOL legacy_test;
 API(BOOL, grSstQueryHardware, Board2 *);
 API(void, grHints, unsigned, unsigned);
 API(void, grSstWinClose, void);
@@ -125,6 +129,16 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
 #ifdef RS_GLIDE3
     draw3(p, at, rgba);
 #else
+    if (legacy_test && at >= 68) {
+        static const int fan[] = {0,1,3,2};
+        if (at == 68) grDrawPlanarPolygon(4, fan, p);
+        else {
+            Vertex2 v[] = {p[0], p[1], p[3], p[2]};
+            if (at == 69) grDrawPlanarPolygonVertexList(4, v);
+            else guDrawPolygonVertexListWithClip(4, v);
+        }
+        return;
+    }
     grDrawTriangle(p, p+1, p+2);
     grDrawTriangle(p+2, p+1, p+3);
 #endif
@@ -372,6 +386,8 @@ static void mirror(void)
 #include "check-ncc.inc"
 #ifdef RS_GLIDE3
 #include "check-palette.inc"
+#else
+#include "check-legacy.inc"
 #endif
 
 static BOOL scene(void)
@@ -550,6 +566,12 @@ static BOOL scene(void)
                               aux_test || pipe_test || ncc_test || palette_test ? 6 : 5);
 #ifdef RS_GLIDE3
     if (palette_test) palette_tiles();
+#else
+    if (legacy_test) {
+        step = "Glide 2 utilities";
+        if (!legacy_tiles()) return FALSE;
+        height = H;
+    }
 #endif
     step = "NCC textures";
     if (ncc_test && !ncc_tiles()) return FALSE;
@@ -594,6 +616,9 @@ static BOOL scene(void)
                 if ((slot == 43 && x % SIDE < 14) || (slot == 45 && x % SIDE < 16)) wanted = 0xf800;
             } else if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
             if (slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
+#ifndef RS_GLIDE3
+            if (legacy_test && slot >= 40) wanted = legacy_reference(slot, x);
+#endif
             actual = pixels[y][x];
             if (actual != wanted) {
                 failed_x = x;
@@ -737,6 +762,8 @@ void start(void)
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/palette")) palette_test = TRUE;
+#else
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/legacy")) legacy_test = TRUE;
 #endif
     }
     // A STATIC control repaints its background on WM_PAINT after a
