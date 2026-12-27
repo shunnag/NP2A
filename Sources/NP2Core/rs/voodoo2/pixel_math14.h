@@ -2,6 +2,10 @@
 // Save phase-one RGB before issuing any dependent reads. A texture
 // instruction can overwrite the coordinates needed by the next one.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef PS14_SOURCE
+#define PS14_TEMPLATE
+#define PS14_SOURCE PS_SHARED const RS8PSFace *
+#endif
 RS8_PIXEL_CODE(
 typedef struct { RS8Color r[6]; } RS8PS14Lane;
 
@@ -22,8 +26,9 @@ static inline RS8Color rs8_ps14_coord(PS_SHARED const RS8PSFace *f, unsigned uni
     return p;
 }
 
+PS14_TEMPLATE
 static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
-                                     PS_SHARED const RS8PSFace *f, RS8Color weights, int perspective,
+                                     PS14_SOURCE f, RS8Color weights, int perspective,
                                      RS8Color step, PS_LOCAL const RS8PS14Lane *saved,
                                      PS_LOCAL RS8Color *r, PS_LOCAL float *depth,
                                      unsigned lane, unsigned start, unsigned count)
@@ -84,8 +89,9 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
     return 1;
 }
 
+PS14_TEMPLATE
 static inline int rs8_ps14_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
-                                     PS_SHARED const RS8PSFace *f, RS8Color weights,
+                                     PS14_SOURCE f, RS8Color weights,
                                      PS_LOCAL RS8Color *src, RS8Color secondary,
                                      int perspective, RS8Color step, PS_LOCAL float *depth)
 {
@@ -121,3 +127,5 @@ static inline int rs8_ps14_fragment(PS_SHARED const unsigned char *ram, PS_SHARE
     return 1;
 }
 )
+#undef PS14_TEMPLATE
+#undef PS14_SOURCE

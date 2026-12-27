@@ -112,7 +112,7 @@ Mac側 `41c5bea` 以降では、ピクセルシェーダーの[2段階の演算]
 
 - [`texld`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/texld---ps-1-4)は書き込み先の番号でテクスチャを選びます。座標は別の番号の入力や、前段で計算した値も使えます。後段の読み取りを始める前に、6個の一時レジスタのRGBを保存します。同じレジスタに上書きする命令が先にあっても、座標は変わりません。
 - [`texcrd`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/texcrd---ps)、[`bem`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/bem---ps)、[`texdepth`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/texdepth---ps)を実装しました。フィルターやミップマップの選択に画素間の差が必要なときは、前段の演算や射影除算を隣の画素にも適用します。
-- 1.4と固定機能の5・6段は、MacのCPUで頂点を投影してから、6組の座標を扱うMetalの描画処理に渡します。Metalの処理が失敗した場合は、保存した入力を使ってCPUで描き直します。4組の座標を受け取る以前の索引付き描画も引き続き使います。
+- 1.4と固定機能の5・6段では、6組のテクスチャ座標を受け取ります。Mac側 `41c5bea` ではCPUで頂点を投影してからMetalに渡します。後に[頂点シェーダーを使う索引付きの描画](rs-gpu.md#頂点シェーダーの同じ面にピクセルシェーダー11と14を重ねる)にも対応しました。Metalの送信が失敗した場合は、保存した入力を使ってCPUで描き直します。
 
 [Direct3D 9の仕様](https://learn.microsoft.com/en-us/windows/win32/api/d3d9caps/ns-d3d9caps-d3dcaps9)では、プログラムで使えるサンプラー数はシェーダーの版で決まります。手元のWindows 2000では、固定機能の上限を4段にしたまま1.4を申告すると、6段に割り当てたテクスチャのうち、ドライバに届く設定が先頭4段だけでした。固定機能でも6段を実装し、両方で6段を使えるようにすると、後の2段も届きました。
 

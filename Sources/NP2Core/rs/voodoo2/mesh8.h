@@ -93,9 +93,10 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
 {
     const RS8Packet *q = target->q;
     if (v2_unavailable || q->style.shade != 2) return false;
-    // The indexed kernel only transports four texture coordinates.
-    // Project ps_1_4 through the six-coordinate triangle batch.
-    if (ps && ps->program.phase14) return false;
+    bool ps14 = ps && ps->program.phase14;
+    // One vertex path for multipass materials, even when the pixel
+    // shader version or number of fixed texture stages changes.
+    if (ps && !binding) return false;
     RS8Context c = {0};
     RS8VS vs;
     unsigned size, extra = binding ? sizeof vs : 0;
@@ -116,6 +117,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     RS8Queue *a = &rs8_queue;
     if (!a->mesh_bytes && !rs8_metal_mesh_map(&rs8_mesh_arena)) return false;
     if (binding && !rs8_mesh_arena.programs) return false;
+    if (ps14 && !rs8_mesh_arena.ps14) return false;
     unsigned words = q->count * 3;
     unsigned padded = (words * 4 + 15u) & ~15u;
     _Static_assert(RS8_MAX_PRIMITIVES * 12u + RS8_MAX_VERTICES * RS8_MAX_STRIDE +
@@ -142,7 +144,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     a->mesh_bytes = offset + padded + ((length + 15u) & ~15u);
     RS8MeshState *u = rs8_mesh_arena.uniforms + i;
     rs8_mesh_draws[i] = (RS8MeshDraw){offset + padded, offset, words, q->style.cull,
-        t->x, t->y, t->width, t->height, c.z0, c.z1, 0};
+        t->x, t->y, t->width, t->height, c.z0, c.z1, 0, ps14};
     if (binding) {
         *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
                            .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog};
@@ -227,7 +229,7 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
     u->viewport = (MeshVec){t->x + .5f, t->y + .5f, t->width * .5f, t->height * .5f};
     u->guard = (MeshVec){t->width / (t->width + 256.f), t->height / (t->height + 256.f), 0, 0};
     rs8_mesh_draws[i] = (RS8MeshDraw){offset, UINT32_MAX, q->count, 1,
-        t->x, t->y, t->width, t->height, c.z0, c.z1, 0};
+        t->x, t->y, t->width, t->height, c.z0, c.z1, 0, false};
     copy.image = queue->map.materials[i].image;
     copy.bytes = length;
     copy.start = 0;

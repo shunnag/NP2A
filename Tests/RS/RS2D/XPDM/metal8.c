@@ -1131,10 +1131,10 @@ int main(void)
     for (unsigned mask = 0; mask < 8; ++mask)
         mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU subpixel ramps, 32768 D16 values + 32768 texture samples exact on Metal and replay");
-    mesh_multipass(true, false, false);
-    mesh_multipass(false, true, false);
-    mesh_multipass(true, true, true);
-    mesh_multipass(false, false, true);
+    mesh_multipass(true, false, false, false);
+    mesh_multipass(false, true, false, false);
+    mesh_multipass(true, true, true, false);
+    mesh_multipass(false, false, true, false);
     mesh_test(false, false, 1);
     mesh_test(true, false, 32);
     mesh_test(true, true, 1);
@@ -1157,7 +1157,17 @@ int main(void)
     mesh_grid(true, false, 1, 23);
     mesh_grid(false, false, 1, 23);
     mesh_grid(true, true, 1, 23);
+    for (unsigned mode = 24; mode <= 26; ++mode) {
+        mesh_grid(true, false, 1, mode);
+        mesh_grid(false, false, 1, mode);
+        mesh_grid(true, true, 1, mode);
+        mesh_grid(false, true, 1, mode);
+    }
     assert(rs8_metal_special_hits() >= 6);
+    mesh_multipass(true, false, false, true);
+    mesh_multipass(false, true, false, true);
+    mesh_multipass(true, true, true, true);
+    mesh_multipass(false, false, true, true);
     for (unsigned variant = 7; variant <= 11; ++variant) {
         unsigned hits = rs8_metal_special_hits();
         mesh_grid(true, false, 2, variant);

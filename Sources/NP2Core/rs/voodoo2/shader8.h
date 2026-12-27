@@ -15,7 +15,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant uint variant [[function_constant(0)]];
     constant bool tintARGB = variant == 12;
     constant bool directDXT5 = variant == 13;
-    constant bool usePS = variant == 5 || directDXT5;
+    constant bool indexedPS14 = variant == 14;
+    constant bool usePS = variant == 5 || directDXT5 || indexedPS14;
     constant bool withDXT = variant == 1 || usePS || variant == 6 || variant == 8 || variant == 9 || variant == 11;
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
@@ -189,6 +190,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     };
     struct RS8PSUV { float4 t[6]; };
     struct RS8PSFace { RS8PSUV v[3]; float4 lod; };
+    // Indexed draws receive interpolated quad values, while projected
+    // triangles use the device-space overload in pixel_math14.h.
+    inline float4 rs8_ps14_coord(thread const RS8PSUV *q, uint unit, float4, int, float4, uint lane) {
+        return q[lane].t[unit];
+    }
     static_assert(sizeof(RS8PSState) == 4784 && sizeof(RS8PSFace) == 304, "pixel layout");
     // Match the CPU reciprocal before reducing perspective differences.
     // A one-bit change can cross a mip or RGB565 rounding boundary.
@@ -211,6 +217,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_MIN_FILTER(t) ((t).minFilter)
 #define PS_DIVIDE projectedDivide
 #define PS_DIRECT directDXT5
+#define PS14_TEMPLATE template<class CoordSource>
+#define PS14_SOURCE CoordSource
 #define PS_SHARED device
 #define PS_LOCAL thread
 #define PS_MATH

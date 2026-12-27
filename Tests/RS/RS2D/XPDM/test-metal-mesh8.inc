@@ -75,8 +75,11 @@ static void scissor_points(ND2 *d, const RS8Target *test, const RS8Target *refer
 static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program, bool clipped)
 {
     bool direct = program == 22;
-    bool depth = program == 23;
-    if (direct || depth) program = 2;
+    bool depth = program == 23 || program == 24;
+    bool dependent = program == 25;
+    bool cascade = program == 26;
+    bool phase = program == 24 || dependent || cascade;
+    if (direct || depth || phase) program = 2;
     // The last legal WORD index must not be mistaken for strip restart.
     const unsigned bias = 65536 - MESH8_VERTS;
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -132,9 +135,9 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
     }
     unsigned change = program >= 7 ? program - 6 : 0;
     if (change) program = 1;
-    bool sparse = program == 5 || program == 6;
+    bool sparse = program == 5 || program == 6 || cascade;
     if (sparse) {
-        program = program == 5 ? 2 : 0;
+        program = program == 5 || cascade ? 2 : 0;
         q.style.stage.mip = 2;
         q.image = (RS8Image){.width = 4, .height = 4, .levels = 2, .format = RS8_565,
             .offset = {XPDM_HEAP, XPDM_HEAP + 32}, .pitch = {8, 4}};
@@ -170,6 +173,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
     for (unsigned y = 0; y <= GRID8; ++y) for (unsigned x = 0; x <= GRID8; ++x) {
         unsigned i = y * (GRID8+1) + x;
         float v[] = {(float)x/64 - 1, 1 - (float)y/64, .25f, 0,0,-1, x/128.f, y/128.f};
+        if (dependent) v[6] += .5f / q.width;
         if (sparse) {
             v[6] = x * 2.f;
             v[7] = (float)y;
@@ -229,6 +233,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
     if (program) {
         // m4x4, relative constant read, masked multiply-add, swizzle and UV.
         q.op = program == 2 ? RS8_PS_DRAW : RS8_VS_DRAW;
+        if (phase) q.op = cascade ? RS8_CASCADE6 : RS8_PS14_DRAW;
         *code = (RS8VSCode){.input = {3, (24 << 8) | 2}, .size = 21, .code = {
             20, 0xc00f0000, 0x90e40000, 0xa0e40000,
             1,  0xb0010000, 0xa0000004,
@@ -243,13 +248,20 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
         k[5] = (RS8Vec){1, .5f, 1, 1};
         k[6] = (RS8Vec){0, 1, 0, 0};
         k[7] = (RS8Vec){0, -.5f, 0, 0};
-        if (depth) {
+        if (phase) {
+            // oT5 = (u, 1, 0, 1) for texdepth and the dependent
+            // lookup. The fixed cascade needs both u and v.
+            code->code[19] = 0xe00f0005;
+            if (!cascade) code->code[20] = 0x90ec0001;
+        } else if (depth) {
             // oT0 = (u, 1, 0, 1), oT1 and oT2 select the numerator
             // and denominator. Vertex Z=1/4 would fail everywhere.
             code->code[20] = 0x90ec0001;
             const uint32_t rows[] = {1, 0xe00f0001, 0xa0e40000, 1, 0xe00f0002, 0xa0e40001};
             memcpy(code->code + code->size, rows, sizeof rows);
             code->size += 6;
+        }
+        if (depth) {
             for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x) {
                 unsigned i = ND2_GPU_WORDS + y * ND2_GPU_PITCH + x;
                 cpu[i] = d.gpu[i] = 8192;
@@ -283,6 +295,36 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
         assert(rs8_ps_decode(&ps.program, &fn));
         ps.map[0].face[0] = q.image;
         ps.map[0].stage = q.style.stage;
+        if (cascade) {
+            ps.program = (RS8PSProgram){.addressing = 6, .phase14 = 1, .samples = 63, .coords = 63};
+            ps.map[5] = ps.map[0];
+            for (unsigned i = 0; i < 5; ++i) {
+                ps.map[i].stage = q.style.stage;
+                ps.map[i].face[0] = (RS8Image){.width = 1, .height = 1, .levels = 1,
+                    .format = RS8_565, .offset = {XPDM_HEAP + 32}, .pitch = {4}};
+            }
+        } else if (phase && depth) {
+            RS8PS14Code z = {.size = 10, .code = {RS8_PS14, 64, 0x80070005, 0xb0e40005,
+                RS8_PHASE, 87, 0x800f0005, 1, 0x800f0000, 0x90e40000}};
+            assert(rs8_ps14_decode(&ps.program, &z));
+        } else if (dependent) {
+            // Even and odd pixels sample 0 and 1. This footprint must
+            // select white at mip 1, never black at mip 0, including
+            // pairs that span an internal triangle edge.
+            RS8PS14Code pair = {.size = 12, .code = {RS8_PS14, 66, 0x800f0005, 0xb0e40005,
+                RS8_PHASE, 66, 0x800f0004, 0x80e40005, 5, 0x800f0000, 0x80e40004, 0x90e40000}};
+            assert(rs8_ps14_decode(&ps.program, &pair));
+            ps.map[5].stage = ps.map[4].stage = q.style.stage;
+            ps.map[5].face[0] = (RS8Image){.width = q.width, .height = 1, .format = RS8_8888};
+            assert(rs8_append_level(&ps.map[5].face[0], XPDM_HEAP + 16, q.width * 4));
+            for (unsigned i = 0; i < q.width; ++i)
+                d.pixels[XPDM_HEAP/4 + 4 + i] = i & 1 ? 0xffffffff : 0xff000000;
+            ps.map[4].stage.mip = 2;
+            ps.map[4].face[0] = (RS8Image){.width = 2, .height = 1, .levels = 2,
+                .format = RS8_8888, .offset = {XPDM_HEAP, XPDM_HEAP + 8}, .pitch = {8, 4}};
+            memset(ram + XPDM_HEAP, 0, 8);
+            d.pixels[XPDM_HEAP/4 + 2] = 0xffffffff;
+        }
         if (direct) {
             RS8PSMap *m = ps.map;
             m->face[0] = (RS8Image){.width=4, .height=4, .levels=1, .format=RS8_DXT5,
@@ -382,6 +424,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
     memset(input, 0xcc, MESH8_DATA);
     memset(&ps, 0, sizeof ps);
     memset(ram + XPDM_HEAP, 0, 40);
+    if (dependent) memset(ram + XPDM_HEAP + 16, 0, 2048);
     memset(&next, 0, sizeof next);
     memset(&third, 0, sizeof third);
     if (mixed && !program) {
@@ -409,7 +452,9 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
             }
     }
     printf("RS-GPU indexed %s: %u triangles, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
-           depth ? "VS + PS 1.3" : pixel ? "VS + PS 1.1" : program ? "VS 1.1" : layers == 3 ? "T&L, triple" :
+           cascade ? "VS + six stages" : dependent ? "VS + PS 1.4 mip" :
+           phase ? "VS + PS 1.4 depth" : depth ? "VS + PS 1.3" :
+           pixel ? "VS + PS 1.1" : program ? "VS 1.1" : layers == 3 ? "T&L, triple" :
            layers == 2 ? "T&L, dual" : "T&L, 8 lights",
            q.count * draws, wide ? 32 : 16, recovery ? "recovery" : "native",
            (mid - start) * 1.e-6, (end - mid) * 1.e-6);
@@ -663,7 +708,7 @@ static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture)
 
 // Modulate a white surface with green at the original depth. Snapping
 // the sloped surface to sixteenths only on one pass leaves white holes.
-static void mesh_multipass(bool wide, bool reverse, bool recovery)
+static void mesh_multipass(bool wide, bool reverse, bool recovery, bool shaders)
 {
     enum { NX = 24, NY = 16, COUNT = 2 * NX * NY, VERTS = (NX + 1) * (NY + 1) };
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -699,6 +744,15 @@ static void mesh_multipass(bool wide, bool reverse, bool recovery)
     }
     const uint16_t texels[] = {0xffff, 0, 0x07e0, 0};
     memcpy((uint8_t *)d.pixels + XPDM_HEAP, texels, sizeof texels);
+    RS8VSDraw call = {.binding = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1}};
+    call.triple.env.dual.model.tl = t;
+    if (shaders) {
+        // Keep the vertex shader identical in both passes. The slope
+        // exposes any change in interpolation when the PS version changes.
+        RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+        *vs = (RS8VSCode){.input = {3}, .size = 3, .code = {1, 0xc00f0000, 0x90e40000}};
+        q.image = (RS8Image){0};
+    }
     RS8Stats before = rs8_stats;
     RS8Target target;
     for (unsigned pass = 0; pass < 2; ++pass) {
@@ -710,6 +764,24 @@ static void mesh_multipass(bool wide, bool reverse, bool recovery)
         q.style.blend = pass;
         q.style.source = 9; // DESTCOLOR
         q.style.destination = 1;
+        if (shaders) {
+            q.op = dual ? RS8_PS14_DRAW : RS8_PS_DRAW;
+            RS8PSState ps = {0};
+            RS8PS14Code newer = {.size = 4, .code = {RS8_PS14, 1, 0x800f0000, 0xa0e40000}};
+            RS8PSCode older = {.size = 3, .code = {1, 0x800f0000, 0xa0e40000}};
+            assert(dual ? rs8_ps14_decode(&ps.program, &newer) : rs8_ps_decode(&ps.program, &older));
+            ps.constants[0] = pass ? (RS8Color){0, 1, 0, 1} : (RS8Color)1.f;
+            assert(rs8_target(&target, NULL, 1, &d, &q));
+            if (!rs8_mesh_program(&d, &target, &t, &call.binding, &ps)) {
+                RS8PSDraw full = {.vertex = call};
+                RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
+                assert(rs8_ps_geometry(&d, &q, &full, &ps, &batch, NULL));
+                assert(batch.visible == COUNT && rs8_ps_enqueue(&target, &ps, &batch));
+                free(batch.position);
+                free(batch.face);
+            }
+            continue;
+        }
         assert(rs8_target(&target, NULL, 1, &d, &q));
         if (dual) target.next = second.layer;
         if (!rs8_mesh_batch(&d, &target, &t, NULL, NULL, dual ? &second : NULL, NULL)) {
@@ -730,7 +802,8 @@ static void mesh_multipass(bool wide, bool reverse, bool recovery)
         missed += wide ? target.view[0].xrgb[at] != 0x00ff00 : target.view[0].color[at] != 0x07e0;
         assert(target.view[0].depth[at] < 65535);
     }
-    printf("RS-GPU multipass: %s, %s, %s, %u of %u missed\n", wide ? "XRGB" : "565",
+    printf("RS-GPU multipass: %s, %s, %s, %s, %u of %u missed\n",
+           shaders ? "PS 1.1/1.4" : "fixed", wide ? "XRGB" : "565",
            reverse ? "equal" : "less/equal", recovery ? "recovery" : "Metal", missed, q.width*q.height);
     assert(!missed);
     free(input);

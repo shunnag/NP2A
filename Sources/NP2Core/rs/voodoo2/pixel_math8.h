@@ -153,8 +153,8 @@ static inline unsigned rs8_ps_cube(RS8Color t, PS_LOCAL RS8UV *st)
     return face;
 }
 
-// The same texture cascade is used by the indexed four-coordinate
-// kernel and projected draws with five or six stages.
+// Indexed and projected draws use the same texture cascade. Five
+// or six stages use the upper pair of LOD values.
 static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                  PS_LOCAL RS8Color *tc, RS8Color lod, RS8UV high,
                                  PS_LOCAL RS8Color *src, RS8Color secondary)

@@ -16,7 +16,7 @@
         float4 position [[position]];
         float4 diffuse [[center_no_perspective]];
         float4 secondary [[center_no_perspective]];
-        float4 t0, t1, t2, t3;
+        float4 t0, t1, t2, t3, t4, t5;
         uint material [[flat]];
         uint wide [[flat]];
     };
@@ -105,7 +105,7 @@
         float4 p = all(isfinite(r[28])) ? r[28] : float4(as_type<float>(0x7fc00000u));
         return {p, floor(saturate(r[31])*255.f + .5f)*(1.f/255.f),
                 floor(secondary*255.f + .5f)*(1.f/255.f),
-                r[33], r[34], r[35], r[36], c.material, c.wide};
+                r[33], r[34], r[35], r[36], r[37], r[38], c.material, c.wide};
     }
     vertex VSOutput rs8VSVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
                                  constant RS8MeshState &c [[buffer(1)]],
@@ -169,23 +169,56 @@
                                         device const uchar *ram [[buffer(2)]]) {
         constant Style &s = m.s;
         Gradients g = {gradient(v.t0.xy), gradient(v.t1.xy), gradient(v.t2.xy), gradient(v.t3.xy)};
-        device const RS8PSState *ps = (variant == 1 || directDXT5) && m.program ?
+        // Form the adjacent lanes before any per-pixel rejection. The
+        // second phase can take derivatives of nonlinear texture reads.
+        RS8PSUV q[3];
+        if (indexedPS14) {
+            q[0] = RS8PSUV{{v.t0, v.t1, v.t2, v.t3, v.t4, v.t5}};
+            float2 sign = select(float2(1.f), float2(-1.f), (uint2(v.position.xy) & 1u) != 0);
+            for (uint j = 0; j < 6; ++j) {
+                float4 t = q[0].t[j];
+                q[1].t[j] = t + sign.x * dfdx(t);
+                q[2].t[j] = t + sign.y * dfdy(t);
+            }
+        }
+        device const RS8PSState *ps = (variant == 1 || directDXT5 || indexedPS14) && m.program ?
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
         uint z = uint(saturate(v.position.z - float(as_type<int>(s.bias))*(1.f/65535)) * 65535.f + .5f);
         if (s.z && !(ps && ps->program.writes_depth) && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         if (!all(isfinite(v.t0.xy)) || !all(isfinite(v.t1.xy)) || !all(isfinite(v.t2.xy))) return pixel;
         float4 src;
         if (ps) {
-            float4 tc[4] = {v.t0, v.t1, v.t2, v.t3};
-            float4 grad[4] = {g.a, g.b, g.c, g.d};
-            float4 lod = float4(0.f);
-            for (uint j = 0; j < 4; ++j) {
-                if (!all(abs(tc[j]) <= 0x1p27f)) return pixel;
-                if (ps->program.samples & (1u << j)) lod[j] = vsLod(grad[j], ps->map[j].face[0], ps->map[j].stage);
-            }
             src = v.diffuse;
             float shaderDepth = 0.f;
-            if (!rs8_ps_pixel(ram, ps, tc, lod, &src, v.secondary, &shaderDepth)) return pixel;
+            if (indexedPS14) {
+                for (uint j = 0; j < 6; ++j)
+                    if ((ps->program.coords & (1u << j)) && !all(abs(q[0].t[j]) <= 0x1p27f)) return pixel;
+                if (ps->program.count) {
+                    if (!rs8_ps14_fragment(ram, ps, q, float4(0.f), &src, v.secondary, 0,
+                                           float4(0.f), &shaderDepth)) return pixel;
+                } else {
+                    float4 levels = 0.f;
+                    float2 upper = 0.f;
+                    for (uint j = 0; j < ps->program.addressing; ++j) {
+                        device const RS8PSMap &map = ps->map[j];
+                        if (!rs8_ps14_vary(&map)) continue;
+                        float lod = rs8_quad_lod(float4(1,0,0,1), q[0].t[j].xy, q[1].t[j].xy,
+                                                 q[2].t[j].xy, map.face[0].width, map.face[0].height);
+                        if (j < 4) levels[j] = lod;
+                        else upper[j-4] = lod;
+                    }
+                    rs8_ps_cascade(ram, ps, q[0].t, levels, upper, &src, v.secondary);
+                }
+            } else {
+                float4 tc[4] = {v.t0, v.t1, v.t2, v.t3};
+                float4 grad[4] = {g.a, g.b, g.c, g.d};
+                float4 lod = float4(0.f);
+                for (uint j = 0; j < 4; ++j) {
+                    if (!all(abs(tc[j]) <= 0x1p27f)) return pixel;
+                    if (ps->program.samples & (1u << j)) lod[j] = vsLod(grad[j], ps->map[j].face[0], ps->map[j].stage);
+                }
+                if (!rs8_ps_pixel(ram, ps, tc, lod, &src, v.secondary, &shaderDepth)) return pixel;
+            }
             if (s.z && ps->program.writes_depth) {
                 z = uint(shaderDepth * 65535.f + .5f);
                 if (!compare(s.compareZ, z, pixel.value.y)) return pixel;
