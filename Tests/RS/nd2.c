@@ -162,6 +162,15 @@ static void rendering(void)
     for (unsigned i = 0; i < 12; ++i) store(IMAGE + i * 4, i + 6);
     memcpy(ram + SURFACE, surface, sizeof(surface));
     memcpy(ram + RECT, (int32_t[]){-1, -1, 3, 2}, 16);
+    // NPDISP 0.4 still reports version 0x10003. Neither a DDB nor a
+    // framebuffer offset in OriginX may be treated as a DIB coordinate.
+    device.dirty = false;
+    for (unsigned flag = 0x10; flag <= 0x80; flag <<= 1) {
+        q[3] = 9 | flag;
+        draw(q, ND2_UNSUPPORTED);
+        assert(!device.dirty && !pixels[0] && !pixels[1] && !pixels[640]);
+    }
+    q[3] = 9;
     draw(q, 1);
     assert(pixels[0] == 11 && pixels[1] == 12 && pixels[2] == 13 && pixels[640] == 7);
     assert(!pixels[3] && !pixels[643] && !pixels[1280]);
@@ -1248,7 +1257,10 @@ static void scan_timing(void)
             put(ND2_RASTER_POLL, UINT32_MAX);
             put(ND2_RASTER_POSITION, UINT32_MAX);
             assert(!nd2_read(&device, ND2_CONTROL + ND2_RASTER_POSITION, 2));
-            assert(!nd2_read(&device, ND2_CONTROL + ND2_RASTER_POSITION + 1, 4));
+            // A split read must not sample or advance the display clock.
+            // Its high byte is the low byte of the static capability word.
+            assert(nd2_read(&device, ND2_CONTROL + ND2_RASTER_POSITION + 1, 4) ==
+                   (get(ND2_GPU_FEATURES2) << 24));
             assert(!nd2_read(&device, ND2_CONTROL + ND2_RASTER_POLL, 2));
             assert(!nd2_read(&device, ND2_CONTROL + ND2_RASTER_POLL - 1, 4));
             assert(scan_polls == n[i] && scan_reads == 3 * n[i] + 1);
@@ -1272,6 +1284,39 @@ static void scan_timing(void)
     puts("NPDISP RS: six 60 Hz modes, scheduled flips, raster edges, polling and counter wrap OK");
 }
 
+static unsigned drains;
+static void drain(void)
+{
+    ++drains;
+}
+
+static void event_wait(void)
+{
+    assert(device.gpu && !device.fence && !device.gpu_finish);
+    assert(nd2_features2(get(ND2_GPU_FEATURES2), ND2_VERTEX_FORMATS));
+    assert(!nd2_features2(get(ND2_GPU_FEATURES2), ND2_QUERY_EVENT) && !get(ND2_GPU_WAIT));
+    device.gpu_finish = drain;
+    uint32_t features = get(ND2_GPU_FEATURES2);
+    assert(nd2_features2(features, ND2_VERTEX_FORMATS | ND2_QUERY_EVENT));
+    put(ND2_GPU_WAIT, 1);
+    for (unsigned n = 1; n <= 4; n *= 2) {
+        for (int dx = 1 - (int)n; dx < 4; ++dx) {
+            if (!dx && n == 4) continue;
+            uint32_t expected = dx < 0 ? features >> (8 * (4 + dx)) : 0;
+            assert(nd2_read(&device, ND2_CONTROL + ND2_GPU_WAIT + dx, n) == expected);
+        }
+    }
+    assert(!drains);
+    // A submission can have staged work even when no fence is pending.
+    assert(get(ND2_GPU_WAIT) == ND2_GPU_IDLE && drains == 1);
+    ND2Fence pending = {0};
+    device.fence = &pending;
+    assert(!get(ND2_GPU_WAIT) && drains == 2 && device.fence == &pending);
+    device.fence = NULL;
+    device.gpu_finish = NULL;
+    puts("NPDISP RS: only a full aligned GPU wait drains work, unfinished fences never report idle");
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -1290,6 +1335,7 @@ int main(void)
     dd_rectangles(16);
     display_ramps();
     scan_timing();
+    event_wait();
     puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, 5184 scaled rectangles, fills and invalid spans OK");
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);

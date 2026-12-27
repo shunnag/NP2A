@@ -330,7 +330,10 @@ static unsigned blit(ND2 *d)
     if (!fetch(d, d->state.address, &q, sizeof(q))) return INVALID;
     if (q.version != COMMAND_VERSION || q.command != BLIT || q.size < sizeof(q) ||
         q.size - 1 > UINT32_MAX - d->state.address || !q.dst || !(q.flags & 1) ||
-        q.mask || q.clip_type > 2 || q.rop > 0xffff || (q.rop >> 8) != (q.rop & 255))
+        // Only the original screen/mask/translation flags are defined
+        // here. NPDISP 0.4 DDBs can use byte offsets in place of origins.
+        (q.flags & ~0x0fu) || q.mask || q.clip_type > 2 ||
+        q.rop > 0xffff || (q.rop >> 8) != (q.rop & 255))
         return UNSUPPORTED;
     Rect rect, clip[MAX_CLIPS];
     if (!fetch(d, q.rect, &rect, sizeof(rect))) return INVALID;
@@ -843,6 +846,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_HAS_XRGB: return d->output ? ND2_XRGB : 0;
     case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
     case 0x28:
+        // Do not advertise 0.4 HOSTCALL_SUBMIT. Its fast path shares
+        // register offsets with ND2_SCAN, ND2_HAS_565 and the RS mixer.
         if (s->active == ND2_RGB565) return PRESENT | ENABLED | MODES;
         return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
                       (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) | (d->scale ? STRETCH : 0) |
