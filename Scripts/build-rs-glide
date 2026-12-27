@@ -16,8 +16,8 @@ MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
 def build(tmp, llvm, *, hold_last=False, api=2):
-    if api not in (2, 3):
-        raise ValueError("Choose Glide 2 or 3")
+    if api not in (2, 3, 21):
+        raise ValueError("Choose 21 (early Glide 2.1), 2 or 3")
     tools = llvm / "bin"
     sdk = llvm / "i686-w64-mingw32"
     if not (sdk / "include/d3d8.h").is_file():
@@ -30,7 +30,7 @@ def build(tmp, llvm, *, hold_last=False, api=2):
             "/osversion:5.00", "/subsystem:windows,5.00", "/timestamp:0", "/release"]
     files = {}
 
-    def program(name, source, libraries, definition=None, *, local=(), glide3=False):
+    def program(name, source, libraries, definition=None, *, local=(), glide3=False, glide21=False):
         obj, target = tmp / (name + ".obj"), tmp / name
         mode = (["/dll", "/noentry", "/def:" + str(SOURCE / definition),
                  "/implib:" + str(tmp / (target.stem + ".lib"))]
@@ -38,6 +38,8 @@ def build(tmp, llvm, *, hold_last=False, api=2):
         options = ["-DRS_GLIDE_HOLD"] if local and hold_last else []
         if glide3:
             options += ["-DRS_GLIDE3", "-I", tmp]
+        if glide21:
+            options.append("-DRS_GLIDE21")
         if glide3 and definition:
             exports = (SOURCE / definition).read_text().split("EXPORTS\n", 1)[1].split()
             if not all(re.fullmatch(r"_g[ru]\w+@\d+", name) for name in exports):
@@ -76,6 +78,9 @@ def build(tmp, llvm, *, hold_last=False, api=2):
     if not hold_last or api == 3:
         program("GLIDE3X.DLL", "glide.c", ("kernel32", "user32", "gdi32", "d3d8"), "glide3x.def", glide3=True)
         program("RSGL3TST.EXE", "check.c", ("kernel32", "user32", "gdi32"), local=("GLIDE3X",), glide3=True)
+    if not hold_last or api == 21:
+        program("GLIDE.DLL", "glide.c", ("kernel32", "user32", "gdi32", "d3d8"), "glide.def", glide21=True)
+        program("RSGL21.EXE", "check21.c", ("kernel32", "user32"), local=("GLIDE",))
     if hold_last:
         return files
     program("RSGTA2.EXE", "rsgta2.c", ("kernel32", "user32", "advapi32", "winmm"))

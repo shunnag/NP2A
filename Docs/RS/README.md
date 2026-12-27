@@ -19,7 +19,7 @@ Windows 2000 で試せる機能
 | PC-9821でDirectX 9.0cを試す | [Windows 2000への導入記録とDirect3D 9のHAL試験](windows2000-dx9.md) |
 | RS-CPUの命令変換を試す | [命令コストとx87](rs-cpu.md) |
 | DirectX 8.1bを導入してDirect3D 8の描画を試す | [表示ドライバの選び方と検証](windows2000-dx8.md) |
-| WindowsでGTA2のGlideとDirect3Dを切り替える、Glide 2 / 3の描画を試す | [アプリ専用のGlide互換DLL](glide-windows.md) |
+| WindowsでGTA2のGlideとDirect3Dを切り替える、初期のGlide 2.1やGlide 2 / 3の描画を試す | [アプリ専用のGlide互換DLL](glide-windows.md) |
 | GTA2 で効果音が重なるときの画面の停止を減らす | [任意で追加できる DirectSound 音源 RS-Mix](windows2000-mix.md) |
 | PC/AT用のDOSソフトからGlideで描画する | [Fatal Racingの走行試験専用ビルド](glide-at.md) |
 | Voodoo2を1枚または2枚接続し、Windowsで自作ドライバを使う | [設定とデモ](rs3d.md)・[PCI、SLI、Metalの試験](voodoo2.md) |

@@ -27,6 +27,9 @@ static BOOL select_page(BOOL front)
     if (!g.dev || !g.pp.BackBufferCount || g.pp.BackBufferCount > 2 ||
         g.rotation > g.pp.BackBufferCount) return FALSE;
     unsigned goal = front ? g.pp.BackBufferCount : 0;
+#ifdef RS_GLIDE21
+    if (g.lfb21.extra && !front && g.pp.BackBufferCount == 2) goal = 1;
+#endif
     if (g.rotation == goal) return TRUE;
     if (!g.pages || g.scene || g.locked || g.lost) return FALSE;
     while (g.rotation != goal) {
@@ -75,6 +78,9 @@ BOOL WINAPI grSstIsBusy(void) { return !!(grSstStatus() & (1u << 9)); }
 void WINAPI grBufferSwap(int interval)
 {
     GLIDE_EVENT("swap %d", interval);
+#ifdef RS_GLIDE21
+    if (g.lfb21.active) grLfbEnd();
+#endif
     if ((unsigned)interval > 255 || !end_scene() || !available() || !select_page(FALSE)) return;
     // Leave the normal one-blank path untouched. The private marker
     // travels with this context's Present even after a clear-only frame.

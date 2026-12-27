@@ -1,0 +1,243 @@
+/* Win32 caller for the original, handle-free Glide 2.1 interface.
+ * Independent pixel values; no adapter state or D3D entry points.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include "layout.h"
+int _fltused;
+
+#define API(result, name, ...) __declspec(dllimport) result WINAPI name(__VA_ARGS__)
+API(void, grGlideInit, void);
+API(void, grGlideShutdown, void);
+API(void, grGlideGetVersion, char *);
+API(void, grGlideGetState, void *);
+API(void, grGlideSetState, const void *);
+API(void, grSstSelect, int);
+API(BOOL, grSstQueryHardware, void *);
+API(BOOL, grSstOpen, unsigned, unsigned, unsigned, unsigned, unsigned, int);
+API(unsigned, grSstScreenWidth, void);
+API(unsigned, grSstScreenHeight, void);
+API(void, grSstClose, void);
+API(void, grSstIdle, void);
+API(void, grSstPassthruMode, unsigned);
+API(void, grBufferClear, DWORD, BYTE, unsigned);
+API(void, grBufferSwap, int);
+API(void, grClipWindow, unsigned, unsigned, unsigned, unsigned);
+API(void, grColorMask, BOOL, BOOL);
+API(void, grDrawTriangle, const void *, const void *, const void *);
+API(void, guColorCombineFunction, unsigned);
+API(void, guAlphaSource, unsigned);
+API(void, guTexCombineFunction, unsigned, unsigned);
+API(void, grAlphaTestFunction, unsigned);
+API(void, grAlphaTestReferenceValue, BYTE);
+API(void, grTexDownloadMipMap, unsigned, unsigned, unsigned, const Texture2 *);
+API(void, grTexSource, unsigned, unsigned, unsigned, const Texture2 *);
+API(void, grTexCombineFunction, unsigned, unsigned);
+API(void, grAlphaBlendFunction, unsigned, unsigned, unsigned, unsigned);
+API(void, grLfbBegin, void);
+API(void, grLfbEnd, void);
+API(void *, grLfbGetReadPtr, unsigned);
+API(void *, grLfbGetWritePtr, unsigned);
+API(void, grLfbConstantAlpha, BYTE);
+API(void, grLfbWriteMode, unsigned);
+API(void, grLfbOrigin, unsigned);
+API(void, grLfbBypassMode, unsigned);
+API(void, guFbWriteRegion, int, int, int, int, const void *, int);
+API(void, guFbReadRegion, int, int, int, int, void *, int);
+
+enum { X = 16, Y = 24, N = 32, W = 8 * N, STRIDE = 1024 };
+static WORD block[N][N+3], image[N][W+1];
+static BYTE saved[512];
+static unsigned samples, stage, frames, px, py, actual;
+static const WORD colors[] = {0xf800,0x07e0,0x001f,0xffff,0x07ff,0xf81f,0xffe0,0xc007};
+
+static BOOL pixels(const volatile WORD *p, int stride, unsigned w, unsigned plane)
+{
+    if (!p) return FALSE;
+    for (py = 0; py < N; ++py) {
+        for (px = 0; px < w; ++px) {
+            actual = p[px];
+            ++samples;
+            if (actual != (plane ? plane : colors[px/N])) return FALSE;
+        }
+        if (py + 1 < N) p += stride;
+    }
+    return TRUE;
+}
+
+static void square(void)
+{
+    static Vertex2 p[4];
+    WORD red = 0xfc00;
+    Texture2 map = {8, 8, 3, ARGB1555, &red};
+    grTexDownloadMipMap(0, 0, 3, &map);
+    grTexSource(0, 0, 3, &map);
+    guColorCombineFunction(4);
+    guAlphaSource(frames & 1 ? 3 : 1);
+    grAlphaTestFunction(4);
+    grAlphaTestReferenceValue(127);
+    grTexCombineFunction(0, 0);
+    guTexCombineFunction(0, 1);
+    for (unsigned i = 0; i < 4; ++i) {
+        p[i].x = (float)(X + (i & 1) * N);
+        p[i].y = (float)(Y + (i >> 1) * N);
+        p[i].a = p[i].g = 255;
+        p[i].oow = p[i].uv[0].q = 1;
+    }
+    grDrawTriangle(p, p+1, p+2);
+    grDrawTriangle(p+2, p+1, p+3);
+    grAlphaTestFunction(7);
+}
+
+static BOOL scene(unsigned width, unsigned height, BOOL triple)
+{
+    stage = 2;
+    if (grSstScreenWidth() != width || grSstScreenHeight() != height ||
+        grLfbGetReadPtr(6) || grLfbGetWritePtr(~0u)) return FALSE;
+    grSstPassthruMode(1);
+    grBufferClear(0, 0, 65535);
+    square();
+    grSstIdle();
+
+    // Obtain the write address before Begin and keep using it after
+    // changing the origin, write size and physical page.
+    stage = 3;
+    grLfbBypassMode(1);
+    grColorMask(FALSE, FALSE);
+    grClipWindow(0, 0, X, Y);
+    grLfbWriteMode(5);
+    grLfbOrigin(1);
+    grGlideGetState(saved);
+    grLfbOrigin(0);
+    grLfbWriteMode(0);
+    grLfbBypassMode(0);
+    grGlideSetState(saved);
+    volatile DWORD *wide = grLfbGetWritePtr(BACK);
+    if (!wide) return FALSE;
+    grLfbBegin();
+    for (unsigned j = 0; j < N; ++j) for (unsigned i = 0; i < N; ++i)
+        wide[(height-1-Y-j) * STRIDE + X + N + i] = 0xff00ff00;
+    grLfbEnd();
+
+    stage = 4;
+    grLfbOrigin(0);
+    grLfbWriteMode(1);
+    for (unsigned j = 0; j < N; ++j)
+        for (unsigned i = 0; i < N; ++i) block[j][i] = 31;
+    grLfbBegin();
+    guFbWriteRegion(X+2*N, Y, N, N, block[N-1], -(int)sizeof block[0]);
+    grLfbWriteMode(2);
+    volatile WORD *words = grLfbGetWritePtr(BACK);
+    if ((void *)words != (void *)wide) return FALSE;
+    for (unsigned j = 0; j < N; ++j)
+        for (unsigned i = 0; i < N; ++i) words[(Y+j)*STRIDE + X+3*N+i] = 0xffff;
+    grLfbWriteMode(0);
+    for (unsigned j = 0; j < N; ++j) for (unsigned i = 0; i < N; ++i) {
+        unsigned at = (Y+j)*STRIDE + X+i;
+        words[at+4*N] = 0x07ff;
+        words[at+5*N] = 0xf81f;
+        words[at+6*N] = 0xffe0;
+        words[at+7*N] = 0x001f;
+    }
+    guFbWriteRegion(-1, Y, N, N, block, sizeof block[0]);
+    guFbWriteRegion(X, Y, N, N, block, 1);
+    guFbWriteRegion(X, Y, N, N, block, (-2147483647 - 1));
+    grLfbEnd();
+
+    // Depth on a double buffered context, the spare page on a triple.
+    stage = 5;
+    grLfbBegin();
+    if (!triple) grLfbWriteMode(15);
+    words = grLfbGetWritePtr(2);
+    if (!words) return FALSE;
+    for (unsigned j = 0; j < N; ++j)
+        for (unsigned i = 0; i < N; ++i) words[(Y+j)*STRIDE + X+i] = 0x6855;
+    const WORD *read = grLfbGetReadPtr(triple ? 5 : 3);
+    if (!read || !pixels(read + Y*STRIDE + X, STRIDE, N, 0x6855)) return FALSE;
+    grLfbEnd();
+
+    // Repeating an identical store must result in a second blend.
+    stage = 6;
+    grColorMask(TRUE, FALSE);
+    grClipWindow(X + 7*N, Y, X + W, Y + N);
+    grLfbBypassMode(0);
+    grLfbWriteMode(0);
+    grLfbConstantAlpha(128);
+    grAlphaBlendFunction(1, 5, 4, 0);
+    words = grLfbGetWritePtr(BACK);
+    if (!words) return FALSE;
+    grLfbBegin();
+    for (unsigned j = 0; j < N; ++j) for (unsigned i = 0; i < N; ++i) {
+        unsigned at = (Y+j)*STRIDE + X+i;
+        words[at] = 0;
+        words[at+7*N] = 0xf800;
+        words[at+7*N] = 0xf800;
+    }
+    grLfbEnd();
+    read = grLfbGetReadPtr(BACK);
+    grLfbBegin();
+    if (!read || !pixels(read + Y*STRIDE + X, STRIDE, W, 0)) return FALSE;
+    grLfbEnd();
+    grBufferSwap(1);
+
+    stage = 7;
+    if (!grLfbGetReadPtr(FRONT)) return FALSE;
+    for (unsigned j = 0; j < N; ++j) image[j][W] = 0x5aab;
+    guFbReadRegion(X, Y, W, N, image[N-1], -(int)sizeof image[0]);
+    if (!pixels(image[N-1], -W-1, W, 0)) return FALSE;
+    for (unsigned j = 0; j < N; ++j) if (image[j][W] != 0x5aab) return FALSE;
+    ++frames;
+    return TRUE;
+}
+
+static BOOL test(void)
+{
+    static int boards[128];
+    static const unsigned modes[] = {7,8,12}, widths[] = {640,800,1024};
+    char version[80];
+    grGlideGetVersion(version);
+    if (version[0] != '2' || !grSstQueryHardware(boards) || !boards[0]) return FALSE;
+    grSstSelect(0);
+    if (grSstOpen(7,0,0,0,0,1) || grSstOpen(7,0,0,0,0,4)) return FALSE;
+    HWND window = NULL;
+    for (unsigned i = 0; i < 6; ++i) {
+        if (i == 3) {
+            WNDCLASSA wc = {.lpfnWndProc = DefWindowProcA, .hInstance = GetModuleHandleA(NULL),
+                            .lpszClassName = "Glide21Test"};
+            if (!RegisterClassA(&wc)) return FALSE;
+            window = CreateWindowExA(0, wc.lpszClassName, "RS Glide 2.1", WS_POPUP | WS_VISIBLE,
+                                     0, 0, 1024, 768, NULL, NULL, wc.hInstance, NULL);
+            if (!window) return FALSE;
+            UpdateWindow(window);
+        }
+        unsigned index = i % 3, w = widths[index];
+        stage = 1;
+        if (!grSstOpen(modes[index], 0, 0, 0, i & 1, window ? 3 : 2)) return FALSE;
+        if (!scene(w, w * 3 / 4, !!window)) return FALSE;
+#ifdef RS_GLIDE_HOLD
+        if (i == 5) {
+            MSG msg;
+            while (GetMessageA(&msg, NULL, 0, 0) > 0 && msg.message != WM_CLOSE &&
+                   !(msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE))
+                DispatchMessageA(&msg);
+        }
+#endif
+        stage = 8;
+        grSstClose();
+        if (grSstScreenWidth() || grLfbGetWritePtr(BACK) || (window && !IsWindow(window))) return FALSE;
+    }
+    DestroyWindow(window);
+    return TRUE;
+}
+
+void start(void)
+{
+    grGlideInit();
+    BOOL ok = test();
+    grGlideShutdown();
+    char text[200];
+    if (ok) wsprintfA(text, "PASS  %u frames / %u pixels\r\n640, 800, 1024 RGB565", frames, samples);
+    else wsprintfA(text, "FAIL %u / %u at %u,%u = %04x", frames, stage, px, py, actual);
+    MessageBoxA(NULL, text, "RS Glide 2.1", MB_OK);
+    ExitProcess(ok ? 0 : 1);
+}

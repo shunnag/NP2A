@@ -3,13 +3,15 @@ NP2A-RS  Windows 2000 用 Glide 互換 DLL（実験版）
 PC-98 用 Windows 2000 に DirectX 8.1b と RS-GPU 0.7.12 以降を導入して
 から、複製した HDD で試してください。追加の Voodoo2 は不要です。
 このディスクにゲーム、Windows、DirectX、3dfx のソフトは含まれません。
-Glide 2 と Glide 3 の一部を、ゲストの Direct3D 8 に変換します。
+初期の Glide 2.1、Glide 2、Glide 3 の一部を、ゲストの Direct3D 8 に変換します。
 
 最初にフロッピーから使いたい版の描画試験を実行します。
+  初期版   GLIDE.DLL    RSGL21.EXE (0.7.24 または 0.8.35 以降)
   Glide 2  GLIDE2X.DLL  RSGLTEST.EXE (GTA2 はこちら)
   Glide 3  GLIDE3X.DLL  RSGL3TST.EXE
-解像度が 3 回変わり、元の画面に戻って PASS が出れば試験は完了です。
-霧の計算と描画も検査します。試験用 EXE と DLL は同じ版を使ってください。
+各解像度の検査後、元の画面に戻って PASS が出れば試験は完了です。
+初期版は 2 枚と 3 枚で画面メモリの読み書きと色合成を検査します。
+以下のオプションは Glide 2 と 3 用です。DLL の名前は変更しないでください。
 FAIL の場合はエラーの出た項目、位置と色の値を控えてください。
 以下の 0.8 系は DDI 9 用です。DDI 8 用の 0.7.24 でも対応する Mac 版なら
 すべての追加試験を行えます。0.8 系から戻す場合は更新前の複製を使います。

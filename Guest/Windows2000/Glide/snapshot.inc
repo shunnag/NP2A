@@ -41,6 +41,11 @@ void WINAPI grGlideGetState(void *out)
         saved.image[0].lfb[1] = (BYTE)s->lfb_depth;
         saved.image[0].lfb[2] = (BYTE)(s->lfb_depth >> 8);
     }
+#ifdef RS_GLIDE21
+    saved.image[1].lfb[0] = (BYTE)g.lfb21.format;
+    saved.image[1].lfb[1] = (BYTE)g.lfb21.origin;
+    saved.image[1].lfb[2] = (BYTE)g.lfb21.bypass;
+#endif
     memcpy(out, &saved, sizeof saved);
 }
 
@@ -51,6 +56,10 @@ void WINAPI grGlideSetState(const void *in)
     memcpy(&saved, in, sizeof saved);
     unsigned flags = saved.magic ^ STATE_MAGIC;
     if (flags & (SAVED_LINEAR - 1)) return;
+#ifdef RS_GLIDE21
+    if (!nd2_lfb_size(saved.image[1].lfb[0]) ||
+        saved.image[1].lfb[1] > 1 || saved.image[1].lfb[2] > 1) return;
+#endif
     State s = {0};
     s.front = !!(flags & SAVED_FRONT);
     s.lfb = (flags >> SAVED_LFB_SHIFT) & 15;
@@ -81,6 +90,11 @@ void WINAPI grGlideSetState(const void *in)
     invalidate();
     g.state = s;
     g.texture_dirty = TRUE;
+#ifdef RS_GLIDE21
+    g.lfb21.format = saved.image[1].lfb[0];
+    g.lfb21.origin = saved.image[1].lfb[1];
+    g.lfb21.bypass = saved.image[1].lfb[2];
+#endif
 #ifdef RS_GLIDE3
     g.chain.count = 0;
 #endif

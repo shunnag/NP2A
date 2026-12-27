@@ -82,6 +82,15 @@ static struct {
     BOOL glide_depth, lod_supported, glide_mips;
     BOOL timing, pages;
     unsigned page, swap_phase, rotation;
+#ifdef RS_GLIDE21
+    struct {
+        HWND owned;
+        IDirect3DTexture8 *window;
+        D3DLOCKED_RECT mapping;
+        unsigned read, write, format, origin, bypass;
+        BOOL reading, writing, active, extra, minimized;
+    } lfb21;
+#endif
     BOOL gamma_supported, gamma_changed;
     uint8_t gamma_points[3][GAMMA_ENTRIES];
     D3DGAMMARAMP original_gamma, current_gamma;
@@ -134,11 +143,20 @@ static unsigned texture_units(void);
 #include "draw.inc"
 #include "framebuffer.inc"
 
+#ifdef RS_GLIDE21
+static void close_window21(HWND window);
+void WINAPI grLfbEnd(void);
+#endif
+
 // Import Direct3DCreate8 via the PE import table. The runtime must stay
 // mapped for the lifetime of this DLL, across hardware queries and closes.
 static void close_device(void)
 {
     if (g.locked) unlock_surface();
+#ifdef RS_GLIDE21
+    HWND owned = g.lfb21.owned;
+    release_linear21();
+#endif
     if (end_scene() && g.rotation && !g.lost) select_page(FALSE);
     free_images();
     free_programs();
@@ -147,6 +165,9 @@ static void close_device(void)
     if (g.dev) IDirect3DDevice8_Release(g.dev);
     if (g.api) IDirect3D8_Release(g.api);
     memset(&g, 0, sizeof g);
+#ifdef RS_GLIDE21
+    if (owned) close_window21(owned);
+#endif
 }
 
 void WINAPI grGlideInit(void)
@@ -309,6 +330,9 @@ static BOOL available(void)
     if (hr == D3DERR_DEVICENOTRESET) {
         g.scene = FALSE;
         g.used = 0;
+#ifdef RS_GLIDE21
+        release_linear21();
+#endif
         free_programs();
         hr = IDirect3DDevice8_Reset(g.dev, &g.pp);
         if (SUCCEEDED(hr)) {
@@ -354,6 +378,9 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 
 #include "state.inc"
 #include "snapshot.inc"
+#ifdef RS_GLIDE21
+#include "api21.inc"
+#endif
 #ifdef RS_GLIDE3
 #include "api3.inc"
 #endif

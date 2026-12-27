@@ -37,11 +37,54 @@ static BOOL linear_offset(const D3DLOCKED_RECT *view, unsigned height, PVOID *ma
     return TRUE;
 }
 
+#ifdef RS_GLIDE21
+// An early client can request a pointer before Begin and keep it over
+// several End/Begin pairs, even across a 16/32-bit write mode change.
+// Keep one unbound lock until close/reset, but route stores to the
+// selected targets only during Begin. The SST stride is 1024 pixels.
+static void release_linear21(void)
+{
+    IDirect3DTexture8 *texture = g.lfb21.window;
+    if (!texture) return;
+    g.lfb21.window = NULL;
+    g.lfb21.mapping = (D3DLOCKED_RECT){0};
+    g.lfb21.writing = FALSE;
+    success(IDirect3DTexture8_UnlockRect(texture, 0));
+    IDirect3DTexture8_Release(texture);
+}
+
+static BOOL reserve_linear21(void)
+{
+    if (g.lfb21.window) return TRUE;
+    if (!g.dev || !linear_supported()) return FALSE;
+    unsigned rows = g.state.height <= 512 ? 512 : 1024;
+    IDirect3DTexture8 *texture = NULL;
+    if (!success(IDirect3DDevice8_CreateTexture(g.dev, 1024, rows, 1, D3DUSAGE_DYNAMIC,
+            D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &texture)) || !texture) return FALSE;
+    D3DLOCKED_RECT view = {0};
+    if (success(IDirect3DTexture8_LockRect(texture, 0, &view, NULL, D3DLOCK_DISCARD))) {
+        PVOID mapping = NULL;
+        uint32_t offset;
+        if (view.Pitch == 4096 && linear_offset(&view, rows, &mapping, &offset)) {
+            g.lfb21.window = texture;
+            g.lfb21.mapping = view;
+            return TRUE;
+        }
+        success(IDirect3DTexture8_UnlockRect(texture, 0));
+    }
+    IDirect3DTexture8_Release(texture);
+    return FALSE;
+}
+#endif
+
 static BOOL linear_end(void)
 {
     IDirect3DTexture8 *texture = g.linear_texture;
     g.linear_texture = NULL;
     BOOL ok = display_query(ND2_LFB_END) == ND2_LFB_REPLY;
+#ifdef RS_GLIDE21
+    if (texture == g.lfb21.window) return ok;
+#endif
     if (!success(IDirect3DTexture8_UnlockRect(texture, 0))) ok = FALSE;
     IDirect3DTexture8_Release(texture);
     return ok;
@@ -72,6 +115,28 @@ static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out)
         if (!linear_offset(z, h, &mapping, &p.z)) return FALSE;
         p.z_pitch = z->Pitch;
     }
+#ifdef RS_GLIDE21
+    if (!reserve_linear21() ||
+        !linear_offset(&g.lfb21.mapping, h, &mapping, &p.window)) return FALSE;
+    p.stride = 1024 * bytes;
+    if (g.lfb21.bypass) {
+        // Bypass still honours pixel packing, origin and the DAC dither.
+        p.left = p.top = p.mode = p.chroma = p.fog = p.dst = 0;
+        p.right = w;
+        p.bottom = h;
+        p.test = 7;
+        p.src = 4;
+        p.write_rgb = !aux;
+        p.write_z = aux || lfb_combined(format);
+    }
+    HDC dc = GetDC(NULL);
+    int code = dc ? ExtEscape(dc, ND2_LFB_BEGIN, sizeof p, (const char *)&p, 0, NULL) : 0;
+    if (dc) ReleaseDC(NULL, dc);
+    if (code != ND2_LFB_REPLY) return FALSE;
+    g.linear_texture = g.lfb21.window;
+    *out = (Mapping2){sizeof *out, g.lfb21.mapping.pBits, p.stride, format, origin};
+    return TRUE;
+#else
     // Power-of-two storage also works with DDI 8. Do not reserve
     // video memory for clients that never request a pipelined write.
     unsigned tw = 1, th = 1;
@@ -98,4 +163,5 @@ static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out)
     }
     IDirect3DTexture8_Release(texture);
     return FALSE;
+#endif
 }

@@ -262,6 +262,10 @@ void WINAPI grDisableAllEffects(void)
 #ifndef RS_GLIDE3
 void WINAPI grGlideGetVersion(char *text)
 {
+#ifdef RS_GLIDE21
+    if (text) lstrcpyA(text, "2.1 (NP2A-RS Glide)");
+#else
     if (text) lstrcpyA(text, "2.60 (NP2A-RS Glide compatibility)");
+#endif
 }
 #endif

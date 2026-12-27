@@ -238,6 +238,15 @@ with TemporaryDirectory() as folder:
             assert (ends, draws, faces) != (48, 156, 540) and "Incomplete RS8 draw stream" in str(error)
         else:
             assert (ends, draws, faces) == (48, 156, 540)
+    for faces in (10, 12, 14):
+        (path / "log").write_text(f"RS8 ends=6 draws=6 batches=6 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", glide=True, glide_early=True)
+        except SystemExit as error:
+            assert faces != 12 and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert faces == 12
     for faces in (504, 538, 540):
         (path / "log").write_text(f"RS8 ends=18 draws=144 batches=12 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -577,6 +586,9 @@ with TemporaryDirectory() as folder:
     mirror = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-mirror"])
     assert mirror.glide_mirror and mirror.glide_api == 3
+    early = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                            "--glide-api", "21"])
+    assert early.glide_api == 21 and not early.glide_mode
     depth = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-depth"])
     assert depth.glide_depth and depth.glide_api == 2
     gamma = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-gamma"])
@@ -608,7 +620,11 @@ with TemporaryDirectory() as folder:
     assert dynamic.rsdx8_mode == "dynamic" and dynamic.rsdx8_sw
     scan8 = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-scanout"])
     assert scan8.rsdx8_mode == "scanout"
-    for version in ([], ["--glide-api", "2"]):
+    for mode in ("key", "lfb", "triple"):
+        bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
+                              "--glide-" + mode], capture_output=True)
+        assert bad.returncode == 2 and b"--glide-api 21 uses" in bad.stderr, bad.stderr
+    for version in ([], ["--glide-api", "2"], ["--glide-api", "21"]):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", *version, "--glide-mirror"],
                              capture_output=True, env={**os.environ, "LC_ALL": "C"})
         assert bad.returncode == 2 and b"--glide-mirror requires" in bad.stderr, bad.stderr
