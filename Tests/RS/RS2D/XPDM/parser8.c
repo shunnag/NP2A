@@ -286,6 +286,40 @@ static void sparse_lights(void)
 #ifdef RS_XPDM_GPU
 #include "test-target8.inc"
 #include "test-blocks8.inc"
+
+// The Direct3D 9 runtime submits planes 0..5 before its first clear
+// with software vertex processing, even though the clip mask is zero.
+static void test_disabled_planes(void)
+{
+    static Frame f;
+    for (unsigned a = 0; a < 4; ++a) {
+        DWORD planes[1+6*5+3] = {0x6002c};
+        for (unsigned i = 0; i < 6; ++i) {
+            planes[1 + i*5] = i;
+            planes[2 + i*5] = 0x3f800000;
+        }
+        unsigned end = 1 + 6*5;
+        planes[end] = 0x10008; // D3DRENDERSTATE_ZFUNC follows the last plane
+        planes[end+1] = 23;
+        planes[end+2] = 4;
+        memset(&f, 0, sizeof f);
+        for (unsigned n = 0; n < end * 4; ++n) assert(!block_send8(&f, planes, n, a));
+        assert(block_send8(&f, planes, sizeof planes, a));
+        assert(!f.clip_mask && f.packet.style.compare_z == 4);
+        planes[end-5] = 32;
+        assert(!block_send8(&f, planes, sizeof planes, a));
+        planes[0] = 44;
+        assert(!block_send8(&f, planes, 4, a));
+        planes[0] = 0xffff002c;
+        assert(!block_send8(&f, planes, sizeof planes, a));
+        planes[0] = 0x1002c;
+        planes[1] = 31;
+        assert(block_send8(&f, planes, 24, a));
+        f.clip_mask = 1;
+        assert(!block_send8(&f, planes, 24, a));
+        assert(f.clip_mask == 1);
+    }
+}
 #endif
 
 int main(void)
@@ -294,6 +328,7 @@ int main(void)
     test_targets8();
     test_reload8();
     test_blocks8();
+    test_disabled_planes();
 #endif
 #ifdef RS_XPDM_DDI8
     stream_draws();

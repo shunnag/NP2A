@@ -102,7 +102,7 @@ def probe_floppy(path):
     return image
 
 
-def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0):
+def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0, d3d9=False):
     # Only run the freshly built user application. No installation files.
     build = runpy.run_path(str(ROOT / "Scripts/build-rs-voodoo2"))
     work = path / "build"
@@ -114,9 +114,9 @@ def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0):
     elif desktop16:
         files = build["build"](work, llvm.resolve(), desktop16=True)
         expected = {"MODE16.EXE"}
-    elif d3d8:
-        files = build["build"](work, llvm.resolve(), d3d8=True, hold_last=True)
-        expected = {"RSDX8.EXE"}
+    elif d3d8 or d3d9:
+        files = build["build"](work, llvm.resolve(), d3d8=d3d8, d3d9=d3d9, hold_last=True)
+        expected = {"RSDX9.EXE" if d3d9 else "RSDX8.EXE"}
     else:
         files = build["build"](work, llvm.resolve(), d3d7=True)
         expected = {"RSHAL.EXE", "README.TXT"}
@@ -171,22 +171,27 @@ def dx8_layout(boards):
     return (800, 600, 12) if boards == 1 else (1024, 768, 18)
 
 
-def check_raster(path, boards, renderer, *, glide=False):
+def check_raster(path, boards, renderer, *, glide=False, d3d9=False):
     # Keep private file paths and unrelated app output out of test logs.
     rows = re.findall(rb"^RS8 ends=(\d+) draws=(\d+) batches=(\d+) metal=(\d+) direct=(\d+) "
                       rb"replays=(\d+) replayed=(\d+) refused=(\d+)$", (path / "log").read_bytes(), re.M)
-    if not rows and renderer == "auto" and not glide:
+    if not rows and renderer == "auto" and not (glide or d3d9):
         return  # Older apps still provide the on-screen test.
     require(len(rows) == 1, "Expected one RS8 diagnostic interval")
     ends, draws, batches, metal, direct, replays, replayed, refused = map(int, rows[0])
-    frames = 6 if glide else dx8_layout(boards)[2]
-    faces = frames * (68 if glide else 6 * 2 * 32)
+    if glide:
+        frames, per_frame, calls = 6, 68, 12
+    elif d3d9:
+        frames, per_frame, calls = 18, 4, 2
+    else:
+        frames, per_frame, calls = dx8_layout(boards)[2], 6 * 2 * 32, 12
+    faces = frames * per_frame
     print(f"RS8 ends={ends} draws={draws} batches={batches} metal={metal} direct={direct} "
           f"replays={replays} replayed={replayed} refused={refused}")
-    require(ends >= frames and draws >= 12 * frames and metal + direct + replayed == faces and not refused,
-            "Incomplete Direct3D 8 draw stream")
-    if glide:
-        require(not replays and not replayed, "Glide probe required software replay")
+    require(ends >= frames and draws >= frames * calls and metal + direct + replayed == faces and not refused,
+            "Incomplete RS8 draw stream")
+    if glide or d3d9:
+        require(not replays and not replayed, "Probe required software replay")
     if renderer == "metal":
         require(metal == faces and batches and not replays, "Metal did not commit every test triangle")
     elif renderer == "cpu":
@@ -208,6 +213,31 @@ def check_glide(image, api=2):
                     if rgb != palette[code]:
                         raise SystemExit(f"Glide pixel ({x}, {y}): expected {palette[code]:04x}, got {rgb:04x}")
     print(f"Glide {api}: 6 frames, 196,608 guest samples, 32,768 displayed pixels match")
+
+
+def check_d3d9_rows(rows, software):
+    # The vertex shader reverses U and V. The pixel shader adds blue
+    # or red so that both a missing and a spurious /sw are detected.
+    # Check the entire XRGB front buffer, including the clear outside
+    # the quad. A stray pixel there is invisible to LockRect's test.
+    colors = (0xffffff, 0xff00ff, 0xffff00, 0xff0000) if software else (0xffffff, 0x0000ff, 0x00ffff, 0xff00ff)
+    clear = bytes((0x40, 0x30, 0x20))
+    background = clear * 1024
+    edge = clear * 448
+    swatches = [rgb.to_bytes(3, "little") * 64 for rgb in colors]
+    bands = [edge + swatches[i] + swatches[i+1] + edge for i in (0, 2)]
+    count = 0
+    for y, row in enumerate(rows):
+        expected = bands[(y-320)//64] if 320 <= y < 448 else background
+        require(row == expected, f"RSDX9 line {y} failed. Check the system D3D9 runtime, HAL and frame budget.")
+        count += 1
+    require(count == 768, "Expected 768 RSDX9 rows")
+
+
+def check_d3d9(image, software):
+    check_d3d9_rows(screen_rows(image, 1024, 768), software)
+    vp = "software" if software else "hardware"
+    print(f"Direct3D 9: {vp} VP, 5 resets, 18 frames, 294,912 guest samples, 786,432 displayed pixels match")
 
 
 def check_d3d8(image, cards, mode, software):
@@ -447,13 +477,13 @@ def playback(args, binary, path, profile=None):
         cmd += ["--shot-every", str(period)]
         for at in args.shot_at:
             cmd += ["--shot-at", str(at)]
-    frame = args.rsinfo_fd or args.rsinfo or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd or args.glide_fd
+    frame = args.probe_frame
     if args.fast_until:
         cmd += ["--fast-until", str(args.fast_until)]
-    if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd or args.glide_fd:
+    if frame and args.rsinfo is None:
         image = probe_floppy(path) if args.rsinfo_fd else tiles_floppy(
             path, args.llvm_mingw, bool(args.rsdx8_fd), bool(args.desktop_16_fd),
-            args.glide_api if args.glide_fd else 0)
+            args.glide_api if args.glide_fd else 0, d3d9=bool(args.rsdx9_fd))
         cmd += ["--floppy", image, "--floppy-at", str(frame)]
     if args.rshal_fd:
         # Reset a running animation to a known frame, then inspect its pixels.
@@ -476,6 +506,8 @@ def playback(args, binary, path, profile=None):
         mode += "800" if args.voodoo2 == 1 else ""
         suffix = " /" + mode if mode else ""
         cmd += ["--keys", launch(frame, "a", "rsdx8.exe" + suffix)]
+    elif args.rsdx9_fd:
+        cmd += ["--keys", launch(frame, "a", "rsdx9.exe /sw" if args.rsdx9_sw else "rsdx9.exe")]
     elif args.glide_fd:
         cmd += ["--keys", launch(frame, "a", "rsgl3tst.exe" if args.glide_api == 3 else "rsgltest.exe")]
     elif args.desktop_16_fd:
@@ -630,7 +662,7 @@ def playback(args, binary, path, profile=None):
         if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
             print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
                   "underruns", row["audioUnderruns"], "dropped", row["audioDroppedFrames"])
-    if args.rsinfo_fd or args.rshal_fd or args.rsdx8_fd or args.desktop_16_fd or args.glide_fd:
+    if frame and args.rsinfo is None:
         fd = r["floppy"]
         require(r.get("floppyInsertedAt") == frame and fd["ready"] and fd["readOnly"] and
                 fd["inserted"] and Path(fd["path"]).samefile(image), "Test FD not mounted as requested")
@@ -647,6 +679,9 @@ def playback(args, binary, path, profile=None):
         if args.rsdx8_png:
             with private_output(args.rsdx8_png) as dest:
                 dest.write(capture.read_bytes())
+    elif args.rsdx9_fd:
+        check_d3d9(result / f"frame-{args.frames:06d}.png", args.rsdx9_sw)
+        check_raster(path, 0, args.rsdx8_renderer, d3d9=True)
     elif args.glide_fd:
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api)
         check_raster(path, 0, args.rsdx8_renderer, glide=True)
@@ -710,6 +745,8 @@ def options(argv=None, *, training=False):
     probe.add_argument("--rsinfo", type=int, metavar="FRAME", help="launch the installed C:\\RSINFO.EXE at FRAME")
     probe.add_argument("--rshal-fd", type=int, metavar="FRAME", help="build and run the Direct3D 7 demonstration")
     probe.add_argument("--rsdx8-fd", type=int, metavar="FRAME", help="build and run the Direct3D 8 pixel checks")
+    probe.add_argument("--rsdx9-fd", type=int, metavar="FRAME", help="test the system Direct3D 9 HAL on RS-GPU")
+    p.add_argument("--rsdx9-sw", action="store_true", help="use Direct3D 9 software vertex processing")
     probe.add_argument("--glide-fd", type=int, metavar="FRAME", help="test the app-local Glide adapter on RS-GPU")
     p.add_argument("--glide-api", type=int, choices=(2, 3), help="Glide generation for --glide-fd (default 2)")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
@@ -738,7 +775,7 @@ def options(argv=None, *, training=False):
                            const=mode, help=description)
     p.add_argument("--rsdx8-sw", action="store_true",
                    help="use software vertex processing for a supported Direct3D 8 scene")
-    p.add_argument("--rsdx8-renderer", choices=("auto", "metal", "cpu"), default="auto",
+    p.add_argument("--rsdx8-renderer", "--renderer", choices=("auto", "metal", "cpu"), default="auto",
                    help="verify actual GPU completion or run the same grid entirely on CPU")
     p.add_argument("--rsdx8-png", type=Path, help="save the verified final full-screen Direct3D 8 image")
     p.add_argument("--rshal-flip", action="store_true", help="check two palettes in both window and fullscreen")
@@ -764,13 +801,16 @@ def options(argv=None, *, training=False):
         p.error("--defaults cannot select CPU experiments")
     if args.glide_api is not None and args.glide_fd is None:
         p.error("--glide-api requires --glide-fd")
+    if args.rsdx9_sw and args.rsdx9_fd is None:
+        p.error("--rsdx9-sw requires --rsdx9-fd")
     args.glide_api = args.glide_api or 2
-    if args.keys is not None and (not args.keys.strip() or any(f is not None for f in
-            (args.rsinfo_fd, args.rsinfo, args.rshal_fd, args.rsdx8_fd, args.glide_fd, args.desktop_16_fd))):
+    # The probes are mutually exclusive. Preserve zero to diagnose it below.
+    frame = args.probe_frame = next((f for f in (args.rsinfo_fd, args.rsinfo, args.rshal_fd, args.rsdx8_fd,
+                                                 args.rsdx9_fd, args.glide_fd, args.desktop_16_fd)
+                                     if f is not None), None)
+    if args.keys is not None and (not args.keys.strip() or frame is not None):
         p.error("--keys requires a script and no other probe")
-    if args.mouse is not None and (not args.mouse or any(f is not None for f in
-                                                        (args.rsinfo_fd, args.rsinfo, args.rshal_fd,
-                                                         args.rsdx8_fd, args.glide_fd))):
+    if args.mouse is not None and (not args.mouse or (frame is not None and args.desktop_16_fd is None)):
         p.error("--mouse requires a script and no other probe")
     if args.final_png and (args.final_png.suffix.lower() != ".png" or os.path.lexists(args.final_png)
                            or args.rshal_png or args.rsdx8_png):
@@ -823,13 +863,14 @@ def options(argv=None, *, training=False):
             p.error("--rsdx8-png requires an unused .png path")
         if not 2000 <= args.frames - args.rsdx8_fd <= 7000:
             p.error("allow 2000..7000 frames after inserting the RSDX8 floppy")
-    elif args.glide_fd is not None:
+    elif args.glide_fd is not None or args.rsdx9_fd is not None:
+        option = "--rsdx9-fd" if args.rsdx9_fd is not None else "--glide-fd"
         if (args.display != "rs-gpu" or not args.llvm_mingw or args.rsdx8_mode or args.rsdx8_sw or
                 args.rsdx8_png or args.expect_size not in (None, (1024, 768))):
-            p.error("--glide-fd requires --display rs-gpu, --llvm-mingw PATH and no Direct3D 8 scene")
+            p.error(f"{option} requires --display rs-gpu, --llvm-mingw PATH and no Direct3D 8 scene")
         args.expect_size = (1024, 768)
     elif args.rsdx8_renderer != "auto":
-        p.error("--rsdx8-renderer requires --rsdx8-fd or --glide-fd")
+        p.error("--renderer requires --rsdx8-fd, --rsdx9-fd or --glide-fd")
     elif args.rsdx8_mode or args.rsdx8_png:
         p.error("Direct3D 8 modes and --rsdx8-png require --rsdx8-fd")
     elif args.desktop_16_fd is not None:
@@ -841,7 +882,7 @@ def options(argv=None, *, training=False):
                     not args.desktop_16_fd + 1500 <= int(when) < args.frames):
                 p.error("allow at least 1500 frames between --desktop-16-fd and the first mouse event")
     elif args.llvm_mingw and args.rshal_fd is None:
-        p.error("--llvm-mingw requires --rshal-fd, --rsdx8-fd, --glide-fd or --desktop-16-fd")
+        p.error("--llvm-mingw requires --rshal-fd, --rsdx8-fd, --rsdx9-fd, --glide-fd or --desktop-16-fd")
     if args.voodoo2 and (not args.pci or args.compare_app):
         p.error("--voodoo2 requires --pci on a single app")
     if args.defaults and (args.pci or args.compare_app or args.mode != "auto" or args.audio != "86"
@@ -853,15 +894,6 @@ def options(argv=None, *, training=False):
         p.error("pass a powered-off Windows 2000 test HDI or NHD")
     if not 1000 <= args.frames <= 300000 or args.timeout < 1:
         p.error("choose a positive timeout and 1000..300000 frames")
-    frame = args.rsinfo_fd if args.rsinfo_fd is not None else args.rsinfo
-    if args.rshal_fd is not None:
-        frame = args.rshal_fd
-    if args.rsdx8_fd is not None:
-        frame = args.rsdx8_fd
-    if args.glide_fd is not None:
-        frame = args.glide_fd
-    if args.desktop_16_fd is not None:
-        frame = args.desktop_16_fd
     if frame is not None and not 1 <= frame <= args.frames - 1500:
         p.error("allow at least 1500 frames after launching the probe")
     if not 0 <= args.fast_until <= min(args.frames - 1000, frame if frame else args.frames):

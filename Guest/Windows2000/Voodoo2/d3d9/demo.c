@@ -1,0 +1,286 @@
+/* Test the system Direct3D 9 runtime, without D3DX or a reference device.
+ * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
+#include <windows.h>
+#include <d3d9.h>
+
+int _fltused;
+typedef IDirect3D9 *(WINAPI *Create9)(UINT);
+typedef struct { float x, y, z, rhw; DWORD color; float u, v; } Screen;
+typedef struct { float x, y, z; DWORD color; float u, v; } Model;
+static HWND window;
+static IDirect3DDevice9 *dev;
+static IDirect3DTexture9 *texture;
+static IDirect3DVertexShader9 *vs;
+static IDirect3DPixelShader9 *ps;
+static IDirect3DSurface9 *back;
+static D3DCAPS9 caps;
+static BOOL software;
+static const char *operation;
+static HRESULT hr;
+static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
+enum { SIDE = 128, MODES = 6, FRAMES = 3 * MODES };
+#define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
+
+static BOOL fail(const char *name)
+{
+    operation = name;
+    hr = E_FAIL;
+    return FALSE;
+}
+
+// The texture and shaders are created just once. Reset must evict the
+// managed texture from video memory without losing its four texels.
+static BOOL upload(void)
+{
+    D3DLOCKED_RECT r;
+    TRY("CreateTexture", IDirect3DDevice9_CreateTexture(dev, 2, 2, 1, 0, D3DFMT_A8R8G8B8,
+                                                       D3DPOOL_MANAGED, &texture, NULL));
+    TRY("Lock texture", IDirect3DTexture9_LockRect(texture, 0, &r, NULL, 0));
+    BOOL ok = r.pBits && r.Pitch >= 8 && !(r.Pitch & 3) && r.Pitch <= 0x3fffffff;
+    if (ok) {
+        DWORD *row = r.pBits;
+        row[0] = 0xffff0000;
+        row[1] = 0xff00ff00;
+        row += r.Pitch / 4;
+        row[0] = 0xff0000ff;
+        row[1] = 0xffffffff;
+    }
+    TRY("Unlock texture", IDirect3DTexture9_UnlockRect(texture, 0));
+    return ok || fail("Texture pitch");
+}
+
+static BOOL shaders(void)
+{
+    static const DWORD vertex[] = {
+        D3DVS_VERSION(1, 1),
+        D3DSIO_DCL, 0x80000000 | D3DDECLUSAGE_POSITION, 0x900f0000,
+        D3DSIO_DCL, 0x80000000 | D3DDECLUSAGE_COLOR,    0x900f0001,
+        D3DSIO_DCL, 0x80000000 | D3DDECLUSAGE_TEXCOORD, 0x900f0002,
+        D3DSIO_MOV, 0xc00f0000, 0x90e40000,             // mov oPos, v0
+        D3DSIO_MOV, 0xd00f0000, 0x90e40001,             // mov oD0, v1
+        D3DSIO_ADD, 0xe0030000, 0xa0e40000, 0x91e40002, // add oT0.xy, c0, -v2
+        D3DVS_END()
+    };
+    static const DWORD pixel[] = {
+        D3DPS_VERSION(1, 1),
+        D3DSIO_TEX, 0xb00f0000,                          // tex t0
+        D3DSIO_MUL, 0x800f0000, 0xb0e40000, 0x90e40000, // mul r0, t0, v0
+        D3DSIO_ADD, 0x800f0000, 0x80e40000, 0xa0e40000, // add r0, r0, c0
+        D3DPS_END()
+    };
+    // Distinct final images let the Mac detect a missing /sw argument.
+    static const float yellow[] = {1, 1, 0, 1}, blue[] = {0, 0, 1, 0}, red[] = {1, 0, 0, 0};
+    if (!vs) TRY("CreateVertexShader", IDirect3DDevice9_CreateVertexShader(dev, vertex, &vs));
+    if (!ps) TRY("CreatePixelShader", IDirect3DDevice9_CreatePixelShader(dev, pixel, &ps));
+    TRY("SetVertexShader", IDirect3DDevice9_SetVertexShader(dev, vs));
+    TRY("SetPixelShader", IDirect3DDevice9_SetPixelShader(dev, ps));
+    TRY("Vertex c0", IDirect3DDevice9_SetVertexShaderConstantF(dev, 0, yellow, 1));
+    TRY("Pixel c0", IDirect3DDevice9_SetPixelShaderConstantF(dev, 0, software ? red : blue, 1));
+    return TRUE;
+}
+
+static BOOL draw(unsigned pass, BOOL far_plane)
+{
+    static const WORD index[] = {0, 1, 2, 2, 1, 3};
+    Screen screen[4];
+    Model model[4];
+    float z = far_plane ? .75f : .25f;
+    DWORD color = far_plane ? 0xff000000 : pass == 1 ? 0xff00ffff : 0xffffffff;
+    for (unsigned i = 0; i < 4; ++i) {
+        float u = (float)(i & 1), v = (float)(i >> 1);
+        float x = (width - SIDE) / 2.f + u * SIDE - .5f;
+        float y = (height - SIDE) / 2.f + v * SIDE - .5f;
+        if (!pass) screen[i] = (Screen){x, y, z, 1, color, u, v};
+        else model[i] = (Model){2*x / width - 1, 1 - 2*y / height, z, color, u, v};
+    }
+    if (!pass) {
+        TRY("DrawPrimitiveUP", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, screen, sizeof(Screen)));
+    } else {
+        TRY("DrawIndexedPrimitiveUP", IDirect3DDevice9_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST,
+            0, 4, 2, index, D3DFMT_INDEX16, model, sizeof(Model)));
+    }
+    return TRUE;
+}
+
+static BOOL check(unsigned pass)
+{
+    static const unsigned colors[4][4] = {
+        {0xff0000, 0x00ff00, 0x0000ff, 0xffffff},
+        {0x000000, 0x00ff00, 0x0000ff, 0x00ffff},
+        {0xffffff, 0x0000ff, 0x00ffff, 0xff00ff},
+        {0xffffff, 0xff00ff, 0xffff00, 0xff0000}
+    };
+    unsigned pattern = pass == 2 && software ? 3 : pass;
+    D3DLOCKED_RECT r;
+    TRY("GetBackBuffer", IDirect3DDevice9_GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back));
+    TRY("Lock back buffer", IDirect3DSurface9_LockRect(back, &r, NULL, D3DLOCK_READONLY));
+    BOOL ok = r.pBits && r.Pitch >= (int)(width * bits / 8) && !(r.Pitch & (bits / 8 - 1)) &&
+              (unsigned)r.Pitch <= 0x7fffffff / height;
+    const char *error = "Back buffer pitch";
+    for (unsigned y = 0; ok && y < SIDE; ++y) {
+        BYTE *row = (BYTE *)r.pBits + ((height - SIDE) / 2 + y) * r.Pitch;
+        for (unsigned x = 0; x < SIDE; ++x) {
+            unsigned i = (width - SIDE) / 2 + x;
+            unsigned rgb = colors[pattern][2 * (y >= SIDE/2) + (x >= SIDE/2)];
+            expected = bits == 32 ? rgb : (rgb >> 8 & 0xf800) | (rgb >> 5 & 0x7e0) | (rgb >> 3 & 31);
+            actual = bits == 32 ? ((DWORD *)row)[i] & 0xffffff : ((WORD *)row)[i];
+            if (actual != expected) {
+                bad_x = i;
+                bad_y = (height - SIDE) / 2 + y;
+                ok = FALSE;
+                error = "Back buffer pixel";
+                break;
+            }
+            ++samples;
+        }
+    }
+    TRY("Unlock back buffer", IDirect3DSurface9_UnlockRect(back));
+    IDirect3DSurface9_Release(back);
+    back = NULL;
+    return ok || fail(error);
+}
+
+// A stock STATIC paints its own background on a mode switch. The NT5
+// software cursor can also be saved into the surface on a page flip.
+// Let only the device paint the test window, and hide the cursor only
+// while this window owns it. Never move it or change the display count.
+static LRESULT CALLBACK proc(HWND w, UINT message, WPARAM wp, LPARAM lp)
+{
+    if (message == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) {
+        SetCursor(NULL);
+        return TRUE;
+    }
+    if (message == WM_CLOSE) {
+        PostQuitMessage(0);
+        return 0;
+    }
+    return DefWindowProcA(w, message, wp, lp);
+}
+
+static BOOL pump(BOOL wait)
+{
+    MSG msg;
+    do {
+        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+            if (msg.message == WM_QUIT || (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE))
+                return FALSE;
+            DispatchMessageA(&msg);
+        }
+        if (wait && !WaitMessage()) return FALSE;
+    } while (wait);
+    if (GetForegroundWindow() == window) SetCursor(NULL);
+    return TRUE;
+}
+
+static BOOL mode(IDirect3D9 *api)
+{
+    D3DPRESENT_PARAMETERS pp = {0};
+    pp.BackBufferWidth = width;
+    pp.BackBufferHeight = height;
+    pp.BackBufferFormat = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
+    pp.BackBufferCount = 1;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow = window;
+    pp.EnableAutoDepthStencil = TRUE;
+    pp.AutoDepthStencilFormat = D3DFMT_D16;
+    pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+    pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
+    if (!dev) {
+        TRY("CreateDevice", IDirect3D9_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
+            software ? D3DCREATE_SOFTWARE_VERTEXPROCESSING : D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &dev));
+        if (!upload()) return FALSE;
+    } else {
+        TRY("Reset", IDirect3DDevice9_Reset(dev, &pp));
+    }
+    TRY("Lighting", IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, FALSE));
+    TRY("Cull", IDirect3DDevice9_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE));
+    TRY("Z test", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZENABLE, D3DZB_TRUE));
+    TRY("Z write", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZWRITEENABLE, TRUE));
+    TRY("Z compare", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZFUNC, D3DCMP_LESS));
+    TRY("SetTexture", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)texture));
+    TRY("Mag filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT));
+    TRY("Min filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT));
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        if (!pump(FALSE)) return fail("Cancelled");
+        DWORD fvf = (pass ? D3DFVF_XYZ : D3DFVF_XYZRHW) | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+        TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
+        if (pass == 2 && !shaders()) return FALSE;
+        TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff203040, 1, 0));
+        TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
+        BOOL ok = draw(pass, FALSE) && draw(pass, TRUE);
+        HRESULT end = IDirect3DDevice9_EndScene(dev);
+        if (!ok) return FALSE;
+        TRY("EndScene", end);
+        if (!check(pass)) return FALSE;
+        TRY("Present", IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL));
+        ++frames;
+#ifdef RS9_HOLD_LAST
+        if (frames == FRAMES && samples == FRAMES * SIDE * SIDE) pump(TRUE);
+#endif
+        Sleep(160);
+    }
+    return TRUE;
+}
+
+static BOOL run(IDirect3D9 *api)
+{
+    static const unsigned widths[] = {640, 800, 1024};
+    TRY("GetDeviceCaps", IDirect3D9_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, &caps));
+    if ((!software && (!(caps.DevCaps & D3DDEVCAPS_HWTRANSFORMANDLIGHT) ||
+                       caps.VertexShaderVersion < D3DVS_VERSION(1, 1))) || caps.PixelShaderVersion < D3DPS_VERSION(1, 1))
+        return fail("HAL T&L or shader 1.1 caps");
+    WNDCLASSA wc = {.lpfnWndProc = proc, .hInstance = GetModuleHandleA(NULL), .lpszClassName = "RSCheck9"};
+    if (!RegisterClassA(&wc)) return fail("Window class");
+    window = CreateWindowExA(0, wc.lpszClassName, "RS D3D9", WS_POPUP | WS_VISIBLE, 0, 0,
+                             1024, 768, NULL, NULL, wc.hInstance, NULL);
+    if (!window) return fail("Window");
+    ShowWindow(window, SW_SHOWNORMAL);
+    UpdateWindow(window);
+    for (unsigned i = 0; i < MODES; ++i) {
+        width = widths[i / 2];
+        height = width * 3 / 4;
+        bits = i & 1 ? 32 : 16;
+        if (!mode(api)) return FALSE;
+    }
+    return TRUE;
+}
+
+void start(void)
+{
+    static char path[MAX_PATH + 16], message[384];
+    UINT len = GetSystemDirectoryA(path, MAX_PATH);
+    if (!len || len >= MAX_PATH) ExitProcess(2);
+    lstrcatA(path, "\\d3d9.dll");
+    HMODULE mod = LoadLibraryA(path);
+    Create9 create = mod ? (Create9)(void *)GetProcAddress(mod, "Direct3DCreate9") : NULL;
+    IDirect3D9 *api = create ? create(D3D_SDK_VERSION) : NULL;
+    for (const char *p = GetCommandLineA(); *p; ++p)
+        if (*p == ' ' && !lstrcmpiA(p+1, "/sw")) software = TRUE;
+    operation = "Direct3D 9 runtime";
+    hr = D3DERR_NOTAVAILABLE;
+    BOOL ok = api && run(api);
+    if (back) IDirect3DSurface9_Release(back);
+    if (ps) IDirect3DPixelShader9_Release(ps);
+    if (vs) IDirect3DVertexShader9_Release(vs);
+    if (texture) IDirect3DTexture9_Release(texture);
+    if (dev) IDirect3DDevice9_Release(dev);
+    if (api) IDirect3D9_Release(api);
+    if (window && GetForegroundWindow() == window) SetCursor(LoadCursorA(NULL, IDC_ARROW));
+    if (window) DestroyWindow(window);
+    if (mod) FreeLibrary(mod);
+    if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
+                      "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
+                      "D16, %s T&L, vs_1_1 + ps_1_1, 5 device resets",
+                      frames, samples, software ? "software" : "hardware");
+    else {
+        int n = wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
+                          "VS %04lx PS %04lx", operation, hr, width, height, bits, frames, samples,
+                          caps.VertexShaderVersion & 65535, caps.PixelShaderVersion & 65535);
+        if (bad_x || bad_y)
+            wsprintfA(message + n, "\r\n(%u, %u) expected %06x, got %06x", bad_x, bad_y, expected, actual);
+    }
+    MessageBoxA(NULL, message, "NP2A-RS Direct3D 9", MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONERROR));
+    ExitProcess(ok ? 0 : 1);
+}

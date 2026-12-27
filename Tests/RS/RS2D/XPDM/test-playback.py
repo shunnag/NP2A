@@ -24,6 +24,40 @@ assert layout(0) == layout(2) == (1024, 768, 18)
 assert layout(1) == (800, 600, 12)
 
 
+def d3d9_pixels(software):
+    """Build expected BGR rows, and exercise the boundaries on both sides of the quad."""
+    rows = [bytearray.fromhex("403020") * 1024 for _ in range(768)]
+    for y in range(320, 448):
+        for x in range(448, 576):
+            b = 255 if not software or y < 384 else 0
+            g = 255 if x < 512 else 0
+            r = 255 if software or (x < 512) == (y < 384) else 0
+            rows[y][x*3:x*3+3] = bytes((b, g, r))
+    check = app["check_d3d9_rows"]
+    check(rows, software)
+    for x, y in ((0, 0), (447, 320), (448, 320), (511, 383), (512, 384),
+                 (575, 447), (576, 447), (575, 448), (1023, 767)):
+        rows[y][x*3] ^= 1
+        try:
+            check(rows, software)
+        except SystemExit as failure:
+            assert f"line {y} " in str(failure)
+        else:
+            raise AssertionError((x, y))
+        rows[y][x*3] ^= 1
+    for invalid, mode in ((rows, not software), (rows[1:], software), (rows+[rows[0]], software)):
+        try:
+            check(invalid, mode)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("incorrect D3D9 display accepted")
+
+
+for sw in (False, True):
+    d3d9_pixels(sw)
+
+
 def event(i):
     return (f"RS-GPU frame={i} ns={i*20_000_000} width=1024 height=768 bpp=32 flip=1 "
             f"ends={i} draws={i*12} metal={i*384} direct=0 refused=0 replays=0 "
@@ -111,6 +145,11 @@ with TemporaryDirectory() as folder:
     dummy.touch()
     base_args = ["--disk", str(dummy), "--display", "rs-gpu", "--flips",
                  "--gpu-log", str(log.with_suffix(".screen.log"))]
+    probe9 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                             "--renderer", "cpu", "--rsdx9-sw"])
+    assert probe9.rsdx9_fd == probe9.probe_frame == 13900
+    assert probe9.expect_size == (1024, 768) and probe9.rsdx8_renderer == "cpu"
+    assert probe9.rsdx9_sw and not probe9.rsdx8_mode and not probe9.glide_fd
     assert not app["options"](base_args).presentation_window
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
@@ -126,8 +165,21 @@ with TemporaryDirectory() as folder:
         (["--mouse", "12500:L+2,11100:@0/0"], b"at least 1500 frames"),
         (["--mouse", "12500:L+2", "--voodoo2", "1"], b"integrated GPU"),
         (["--mouse", "12500:L+2", "--rsdx8-fd", "10000"], b"not allowed"),
+        (["--rsdx9-fd", "10000"], b"not allowed"),
+        (["--rsdx9-sw"], b"--rsdx9-sw requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})
+        assert bad.returncode == 2 and key in bad.stderr, bad.stderr
+    for extra, key in [
+        (["--mouse", "12500:L+2"], b"--mouse requires"),
+        (["--keys", "12500:return+4"], b"--keys requires"),
+        (["--rsdx8-keep"], b"no Direct3D 8 scene"),
+        (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
+        (["--fast-until", "14000"], b"end fast forward"),
+    ]:
+        bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *base_args,
+                              "--rsdx9-fd", "13900", "--llvm-mingw", folder, *extra],
+                             capture_output=True, env={**os.environ, "LC_ALL": "C"})
         assert bad.returncode == 2 and key in bad.stderr, bad.stderr
 print("signed-app RS-GPU layouts and private timing exports OK")

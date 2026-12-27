@@ -16,6 +16,7 @@ Windows 2000 で試せる機能
 | 可視領域の一括転送を開発用の複製で試す | [試作ドライバRS2D](windows2000-rs2d.md) |
 | 標準Direct3D 7のHALで「Tiles」を動かす | [RS2DとRS3Dの連携](windows2000-xpdm.md) |
 | RS-GPUでDirect3D 8のシェーダーを使う | [ドライバの導入と3DMark2001 SEの実測](rs-gpu.md) |
+| PC-9821でDirectX 9.0cを試す | [Windows 2000への導入記録とDirect3D 9のHAL試験](windows2000-dx9.md) |
 | RS-CPUの命令変換を試す | [命令コストとx87](rs-cpu.md) |
 | DirectX 8.1bを導入してDirect3D 8の描画を試す | [表示ドライバの選び方と検証](windows2000-dx8.md) |
 | WindowsでGTA2のGlideとDirect3Dを切り替える、Glide 2 / 3の描画を試す | [アプリ専用のGlide互換DLL](glide-windows.md) |

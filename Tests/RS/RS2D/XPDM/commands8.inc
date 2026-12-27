@@ -335,6 +335,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #ifdef RS_XPDM_TL
 #ifdef RS_XPDM_VS
     if (f->active_vs && !f->active_vs->fvf && q->fvf == f->active_vs->handle) {
+#ifdef RS_XPDM_GPU
+        if (f->clip_mask) return FALSE;
+#endif
         f->binding = (RS8VSBinding){f->layers ? f->layers : 1, address8(&f->active_vs->code),
                                     address8(&f->constants)};
         op = RS8_VS_DRAW;
@@ -483,6 +486,18 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             if (!allow(off, n * 8, length)) return FALSE;
             off += n * 8;
             break;
+#ifdef RS_XPDM_GPU
+        case 44: // D3DNTHAL_DP2SETCLIPPLANE: index followed by four floats
+            // D3D9 software VP initializes planes 0..5 even with a zero
+            // enable mask. No user clip planes are advertised. Consume
+            // only inactive definitions and keep rejecting active model
+            // and programmable clipping even if enabled after this call.
+            if (f->clip_mask || !n || !allow(off, n * 20, length)) return FALSE;
+            for (unsigned i = 0; i < n; ++i)
+                if (wide(p + 20 * i) >= 32) return FALSE; // D3DMAXUSERCLIPPLANES
+            off += n * 20;
+            break;
+#endif
         case 41:
             if (n != 1 || !allow(off, 8, length)) return FALSE;
 #ifdef RS_XPDM_GPU
