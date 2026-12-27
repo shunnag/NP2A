@@ -5,6 +5,14 @@
 #define RS8_CHANNEL_CODE(...) __VA_ARGS__
 #endif
 RS8_CHANNEL_CODE(
+// Sampler bit in Stage.u. Keep the border in the high halves and
+// ignore the bit on signed and mixed formats. See stream.h codes.
+enum { RS8_SRGB_READ = 0x100 };
+static inline int rs8_srgb_format(unsigned format)
+{
+    return format == 5 || format == 6 || (format >= 10 && format <= 14);
+}
+
 enum {
     RS8_L8 = 18, RS8_A8, RS8_A4L4, RS8_R332,
     RS8_A8L8, RS8_A8332, RS8_X4444, RS8_L16,

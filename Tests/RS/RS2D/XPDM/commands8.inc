@@ -238,6 +238,8 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     }
     case 193: // D3DRS_BLENDFACTOR
         return !f->output9 || scalar_state8(f, &f->output_state.factor, value);
+    case 194: // D3DRS_SRGBWRITEENABLE
+        return !f->srgb || scalar_state8(f, &f->srgb_write, !!value);
     case 206: // D3DRS_SEPARATEALPHABLENDENABLE
         return !f->alpha_blend || scalar_state8(f, &f->separate_alpha, !!value);
     case 207: // D3DRS_SRCBLENDALPHA
@@ -327,6 +329,10 @@ static BOOL stage8(Frame *f, const BYTE *p)
         if (!f->address_modes) return TRUE;
         if (v) f->has_border = TRUE;
         return scalar_state8(f, &f->border[stage], v);
+    case 29: // D3DTSS_SRGBTEXTURE (D3DSAMP_SRGBTEXTURE at the API)
+        if (!f->srgb) return TRUE;
+        if (v) f->has_srgb = TRUE;
+        return scalar_state8(f, &f->linearize[stage], !!v);
 #endif
     case 16: return scalar_state8(f, &s->mag, v);
     case 17: return scalar_state8(f, &s->min, v);
@@ -369,15 +375,14 @@ static BOOL texture_ok(Frame *f)
 #ifdef RS_XPDM_PS
     f->extended = 0;
 #ifdef RS_XPDM_GPU
-    // State blocks can restore U, V and BORDERCOLOR independently.
+    // State blocks restore U, V, BORDERCOLOR and SRGBTEXTURE independently.
     // Repack before copying any stage into the live draw descriptor.
-    if (f->has_border) {
-        rs8_set_border(&f->packet.style.stage, f->border[0]);
-        rs8_set_border(&f->second.layer.stage, f->border[1]);
-        rs8_set_border(&f->third.layer.stage, f->border[2]);
-        rs8_set_border(&f->pixel.fourth.layer.stage, f->border[3]);
-        for (unsigned j = 0; j < 2; ++j)
-            rs8_set_border(&f->high.extra[j].layer.stage, f->border[4 + j]);
+    if (f->has_border || f->has_srgb) {
+        RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage,
+                             &f->third.layer.stage, &f->pixel.fourth.layer.stage,
+                             &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage};
+        for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j)
+            rs8_set_sampler(stage[j], f->border[j], f->linearize[j]);
     }
 #endif
     if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1) {
@@ -511,6 +516,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         op |= RS8_SEPARATE_FOG;
     if (!prepare_target8(f, FALSE)) return FALSE;
     if (f->alpha_target) op |= RS8_ARGB;
+    if (f->srgb_write && !f->target.rgb565) op |= RS8_SRGB_WRITE;
     DWORD channels = f->color_write | (f->blend_op << 4);
     if (f->alpha_target && f->separate_alpha && q->style.blend && (f->color_write & 8))
         channels |= rs8_alpha_channels(f->alpha_op, f->alpha_source, f->alpha_dest);
@@ -749,6 +755,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             unsigned clear_op = RS8_CLEAR;
 #ifdef RS_XPDM_GPU
             if (f->alpha_target) clear_op |= RS8_ARGB;
+            if (f->srgb_write && !f->target.rgb565 && (q->clear & 1)) clear_op |= RS8_SRGB_WRITE;
             if (f->packed_depth) {
                 clear_op |= RS8_D24S8;
                 q->clear_stencil = wide(p + 12) & 255;

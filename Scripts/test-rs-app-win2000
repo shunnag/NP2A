@@ -194,6 +194,7 @@ DX9_PROBES = {
     "twoside": (6, "clockwise and counterclockwise stencil tests in the same draw"),
     "address": (6, "independent mirror, mirror once and interpolated border colour"),
     "channels": (6, "ten texture formats with separate RGB and alpha readback"),
+    "srgb": (6, "sRGB texture decode, filtering, clear and post-blend encode"),
 }
 
 
@@ -268,6 +269,9 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     if n["channels"]:
         minimum_draws += (20 - calls) * n["channels"]
         faces += (40 - per_frame) * n["channels"]
+    if n["srgb"]:
+        minimum_draws += (7 - calls) * n["srgb"]
+        faces += (14 - per_frame) * n["srgb"]
     if n["surfaces"]:
         # The offscreen pass goes through XPDM_STORE before the blits.
         # Only the other passes issue an RS8_END for the active target.

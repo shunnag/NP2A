@@ -16,7 +16,7 @@ enum {
     RS8_OUTPUT = 0x800, RS8_OUTPUT9 = 0x1000, RS8_D24S8 = 0x2000,
     // Preserve target alpha on a 32-bit offscreen draw or clear.
     // The display format and the layout of both planes stay unchanged.
-    RS8_ARGB = 0x4000,
+    RS8_ARGB = 0x4000, RS8_SRGB_WRITE = 0x8000,
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
@@ -99,21 +99,29 @@ typedef struct {
     unsigned u, v, mag, min, mip, coord;
 } RS8Stage;
 
+#include "channels8.h"
+
 // Keep the stage layout and the original WRAP and CLAMP words intact.
 // BORDER shares its ARGB across the unused high halves of the two axes.
 static inline void rs8_set_border(RS8Stage *s, unsigned argb)
 {
     s->u &= 65535u;
     s->v &= 65535u;
-    if (s->u == 4 || s->v == 4) {
+    if ((s->u & ~RS8_SRGB_READ) == 4 || s->v == 4) {
         s->u |= argb << 16;
         s->v |= argb & 0xffff0000u;
     }
 }
 
+static inline void rs8_set_sampler(RS8Stage *s, unsigned argb, unsigned srgb)
+{
+    s->u = (s->u & ~RS8_SRGB_READ) | (srgb ? RS8_SRGB_READ : 0);
+    rs8_set_border(s, argb);
+}
+
 static inline int rs8_address_valid(const RS8Stage *s)
 {
-    unsigned u = s->u & 65535u, v = s->v & 65535u;
+    unsigned u = s->u & (65535u ^ RS8_SRGB_READ), v = s->v & 65535u;
     return u >= 1 && u <= 5 && v >= 1 && v <= 5 &&
            (u == 4 || v == 4 || ((s->u | s->v) >> 16) == 0);
 }
@@ -123,7 +131,6 @@ static inline int rs8_address_valid(const RS8Stage *s)
 // runtime terminates the cascade if COLORARG1 is an absent texture.
 // Keep the original DXT and no-texture codes stable on the wire.
 enum { RS8_COLOR_ONLY = 15, RS8_Q8W8V8U8, RS8_V16U16 };
-#include "channels8.h"
 static inline int rs8_untextured_op(unsigned op, unsigned a, unsigned b)
 {
     if (op <= 1) return 1;

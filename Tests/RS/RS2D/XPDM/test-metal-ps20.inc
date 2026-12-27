@@ -2,7 +2,7 @@
 // use the old coordinates of every helper lane, even after the source
 // textures and program have been overwritten for a later frame.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void pixel_program20(bool replay, bool wide, bool two_sided)
+static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb)
 {
     enum { width = 128, height = 64 };
     uint8_t *ram = calloc(1, XPDM_BYTES);
@@ -21,6 +21,7 @@ static void pixel_program20(bool replay, bool wide, bool two_sided)
     for (unsigned j = 0; j < 2; ++j) rs8_triangle(&ref, v + 3*j);
     assert(rs8_enqueue(&test, v));
     q.style.z = q.style.write_z = 1;
+    if (srgb && wide) q.style.blend = RS8_POST_SRGB;
     q.style.compare_z = 8;
     if (two_sided) {
         // Reverse only one triangle. Both t6 (kill/depth) and t7
@@ -69,17 +70,19 @@ static void pixel_program20(bool replay, bool wide, bool two_sided)
             map->stage.u = 5;
             map->stage.v = 2;
         }
+        if (srgb) map->stage.u |= RS8_SRGB_READ;
+        unsigned bytes = srgb ? 4 : 2;
         for (unsigned j = 0; j < (i ? 1u : 6u); ++j) {
             RS8Image *im = &map->face[j];
             *im = (RS8Image){.width=i == 15 ? 5 : 8, .height=i == 15 ? 3 : 8,
-                             .format=RS8_565, .levels=i == 6 ? 4 : 1};
+                             .format=srgb ? RS8_8888 : RS8_565, .levels=i == 6 ? 4 : 1};
             for (unsigned level = 0; level < im->levels; ++level) {
                 im->offset[level] = head;
-                im->pitch[level] = 2 * (im->width >> level);
+                im->pitch[level] = bytes * (im->width >> level);
                 for (unsigned t = 0; t < (im->height >> level) * (im->width >> level); ++t) {
-                    uint16_t color = (uint16_t)(0x1234 + 0x1065*t + j*743 + 17*i + 1265*level);
-                    memcpy(ram + head, &color, sizeof color);
-                    head += 2;
+                    uint32_t color = 0x40121234u + 0x3b151065u*t + j*743 + 17*i + 1265*level;
+                    memcpy(ram + head, &color, bytes);
+                    head += bytes;
                 }
                 head = (head + 3) & ~3u;
             }

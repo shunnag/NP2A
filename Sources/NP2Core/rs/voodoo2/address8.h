@@ -17,7 +17,7 @@ static inline unsigned rs8_border(unsigned u, unsigned v)
 // footprint must be completely outside, not half on its last texel.
 static inline float rs8_reduce(float x, unsigned mode)
 {
-    mode &= 65535u;
+    mode &= 255u;
     if (mode == 1) return x - RS8_FLOOR(x);
     if (mode == 2) return x - 2.f * RS8_FLOOR(x * .5f);
     return x < 0.f ? -2.f : 2.f;
@@ -27,7 +27,7 @@ static inline float rs8_reduce(float x, unsigned mode)
 // any pointer. n is the current level's extent, in [1, 2048].
 static inline int rs8_wrap(int i, int n, unsigned mode)
 {
-    mode &= 65535u;
+    mode &= 255u;
     if (mode == 1) {
         if (!(n & (n - 1))) return i & (n - 1);
         int wrapped = i % n;

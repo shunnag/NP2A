@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs812.hdm"
 ```
 
-このFDには0.8.15の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
+このFDには0.8.16の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -276,6 +276,19 @@ Windows 2000でA8を作ると、`DDPF_ALPHA`、8ビット、アルファマス�
 - [Direct3D 8](../../Guest/Windows2000/Voodoo2/d3d8/demo.c)の `A:\RSDX8.EXE /channels` で、L16と末尾の2形式を除いた7形式を調べます。縮小画像の0段目と2段目の色、1段目のアルファを使い、CPUとMetalで各18画面、442,368画素を確認しました。
 - [Direct3D 9](../../Guest/Windows2000/Voodoo2/d3d9/channels.inc)の `A:\RSDX9.EXE /channels` と `/channelssw` は、幅3、高さ2の画像を10形式すべてで作ります。行末の余白を飛ばして2行目を読み、左に色、右にアルファを表示します。頂点処理2通りとCPU・Metalの組み合わせで各189画面、3,145,728画素が一致しました。
 - [変換試験](../../Tests/RS/RS2D/XPDM/test-channels8.inc)では8・16ビットの全コードと32ビットの一部、計394,240通りを検査します。[Metalの試験](../../Tests/RS/RS2D/XPDM/test-metal-channels8.inc)ではメモリを上書きしながら全形式を同じバッチで描き、点・線形補間と描画失敗時の復旧を検査します。
+
+### 0.8.16のsRGB変換
+
+[Direct3D 9のガンマ補正](https://learn.microsoft.com/en-us/windows/win32/direct3d9/gamma)に合わせ、読み込みと書き込みを個別に選べます。初期状態では両方とも無効です。Mac側が未対応の場合はドライバも対応を報告しません。
+
+| 設定 | 対応形式 | 処理 |
+| --- | --- | --- |
+| `D3DSAMP_SRGBTEXTURE` | X8R8G8B8、A8R8G8B8、DXT1～5 | 各テクセルを線形RGBに戻してから補間します。境界色とアルファは変換しません。 |
+| `D3DRS_SRGBWRITEENABLE` | X8R8G8B8、A8R8G8B8 | 描画先を線形RGBに戻して合成し、sRGBに変換した後で書き込み禁止の成分を元に戻します。クリア色にも変換を適用します。 |
+
+ゲストからは `CheckDeviceFormat` の `D3DUSAGE_QUERY_SRGBREAD` と `D3DUSAGE_QUERY_SRGBWRITE` で確認できます。Windows 2000の9.0cでは9Exの `POSTBLENDSRGBCONVERT` を前提にせず、[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/srgb.inc)が半透明の帯をクリア色に重ね、計算の順序を画素で検査します。例えば8ビット値128は読み込みだけなら55、書き込みだけなら188、両方を通すと128です。
+
+`A:\RSDX9.EXE /srgb` と `/srgbsw` で、頂点処理2通りとCPU・Metalの組み合わせごとに195画面、3,244,032画素が一致しました。通常版の試験には `--rsdx9-srgb` を使います。[CPUとMetal共通の表](../../Sources/NP2Core/rs/voodoo2/srgb8.h)は、256階調と丸め境界255個の両側、16ビット入力65,536通りを[倍精度の式と比較](../../Tests/RS/RS2D/XPDM/test-srgb8.inc)します。
 
 ### 画面端の奥行きと描画の復旧
 

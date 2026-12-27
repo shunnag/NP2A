@@ -1,7 +1,7 @@
 // All 25 U/V pairs share one submission and reuse the same texture.
 // Compare independent raster paths including the fractional border taps.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void metal_address8(bool dxt, bool linear, bool compute, bool replay)
+static void metal_address8(bool dxt, bool linear, bool compute, bool replay, bool srgb)
 {
     enum { N = 64, W = 5 * N };
     unsigned saved = state, before = submissions, passes = rendered;
@@ -9,6 +9,10 @@ static void metal_address8(bool dxt, bool linear, bool compute, bool replay)
     ND2 a = {.pixels=calloc(1, XPDM_BYTES), .gpu=calloc(1, ND2_GPU_BYTES)};
     ND2 b = {.pixels=a.pixels, .gpu=calloc(1, ND2_GPU_BYTES)};
     assert(a.pixels && a.gpu && b.gpu && !rs8_pending());
+    if (srgb) {
+        memset(a.gpu, 0x79, ND2_GPU_BYTES);
+        memset(b.gpu, 0x79, ND2_GPU_BYTES);
+    }
     for (unsigned i = 0; i < 15; ++i) a.pixels[XPDM_HEAP/4+i] = random_word();
     RS8Packet q = {.op=RS8_DRAW, .version=RS8_VERSION_XRGB, .size=sizeof q,
                    .cards=1, .width=W, .height=W, .count=2,
@@ -24,7 +28,15 @@ static void metal_address8(bool dxt, bool linear, bool compute, bool replay)
         RS8Stage *stage = &q.style.stage;
         stage->u = x+1;
         stage->v = y+1;
-        rs8_set_border(stage, random_word());
+        rs8_set_sampler(stage, random_word(), srgb && i % 4 != 1);
+        if (srgb) {
+            q.style.blend = RS8_DEST_ALPHA | (i % 4 ? RS8_POST_SRGB : 0);
+            if (i % 4 == 3) {
+                q.style.blend |= 1 | 16 | rs8_alpha_channels(1, 2, 1);
+                q.style.source = 5;
+                q.style.destination = 6;
+            }
+        }
         assert(rs8_layer_ok(&q.image, stage));
         RS8Vertex v[6];
         quad(v, x*N, y*N, N, N, 1);

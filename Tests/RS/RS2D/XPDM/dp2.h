@@ -151,6 +151,8 @@ typedef struct {
     BOOL two_sided, two_sided_enabled;
     BOOL address_modes, has_border, glide_depth;
     DWORD border[RS8_PS20_SAMPLERS];
+    BOOL srgb, has_srgb;
+    DWORD linearize[RS8_PS20_SAMPLERS], srgb_write;
     DWORD ccw_fail, ccw_zfail, ccw_pass, ccw_func;
     BOOL argb, alpha_target;
     RS8Depth9 stencil_state;

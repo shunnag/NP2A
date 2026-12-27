@@ -28,6 +28,7 @@ static inline uint32_t rs8_pack(RS8Color c)
 }
 
 #include "address8.h"
+#include "srgb8.h"
 // Decode signed components *before* interpolation. The most negative
 // code and its neighbour both map to -1 in a signed normalized format.
 static inline RS8Color rs8_delta(unsigned v, unsigned format)
@@ -88,11 +89,12 @@ static inline RS8Color rs8_compressed(const uint8_t *p, unsigned format, unsigne
 }
 
 static inline RS8Color rs8_tap(const uint8_t *p, unsigned format, unsigned pitch, unsigned step,
-                               int x, int y, unsigned border)
+                               int x, int y, unsigned border, bool srgb)
 {
     if (x < 0 || y < 0) return rs8_rgba(border);
-    if (!step) return rs8_compressed(p, format, pitch, x, y);
-    return rs8_texel(p + x * step + y * pitch, format);
+    RS8Color c = step ? rs8_texel(p + x * step + y * pitch, format)
+                      : rs8_compressed(p, format, pitch, x, y);
+    return srgb ? rs8_linear_rgb(c) : c;
 }
 
 // Keep the four palette lookups off the ordinary RGB sampling path.
@@ -102,14 +104,15 @@ static __attribute__((noinline)) RS8Color rs8_blocks(const uint8_t *p, unsigned 
 #pragma clang fp contract(off)
     int x = (int)floorf(pos.x), y = (int)floorf(pos.y);
     unsigned border = rs8_border(s->u, s->v);
+    bool srgb = (s->u & RS8_SRGB_READ) != 0;
     int x0 = rs8_wrap(x, w, s->u), y0 = rs8_wrap(y, h, s->v);
-    RS8Color a = rs8_tap(p, f, stride, 0, x0, y0, border);
+    RS8Color a = rs8_tap(p, f, stride, 0, x0, y0, border, srgb);
     if (!linear) return a;
     int x1 = rs8_wrap(x + 1, w, s->u), y1 = rs8_wrap(y + 1, h, s->v);
     float sx = pos.x - (float)x, sy = pos.y - (float)y;
-    a += (rs8_tap(p, f, stride, 0, x1, y0, border) - a) * sx;
-    RS8Color b = rs8_tap(p, f, stride, 0, x0, y1, border);
-    b += (rs8_tap(p, f, stride, 0, x1, y1, border) - b) * sx;
+    a += (rs8_tap(p, f, stride, 0, x1, y0, border, srgb) - a) * sx;
+    RS8Color b = rs8_tap(p, f, stride, 0, x0, y1, border, srgb);
+    b += (rs8_tap(p, f, stride, 0, x1, y1, border, srgb) - b) * sx;
     return a + (b - a) * sy;
 }
 
@@ -127,14 +130,15 @@ static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const R
     const uint8_t *p = ram + rs8_offset_at(m, level);
     if (rs8_block_bytes(m->format)) return rs8_blocks(p, m->format, pitch, stage, w, h, pos, linear);
     unsigned border = rs8_border(stage->u, stage->v);
+    bool srgb = (stage->u & RS8_SRGB_READ) && rs8_srgb_format(m->format);
     int x0 = rs8_wrap(x, w, stage->u), y0 = rs8_wrap(y, h, stage->v);
-    RS8Color top = rs8_tap(p, m->format, pitch, step, x0, y0, border);
+    RS8Color top = rs8_tap(p, m->format, pitch, step, x0, y0, border, srgb);
     if (!linear) return top;
     int x1 = rs8_wrap(x + 1, w, stage->u), y1 = rs8_wrap(y + 1, h, stage->v);
     float sx = pos.x - (float)x, sy = pos.y - (float)y;
-    top += (rs8_tap(p, m->format, pitch, step, x1, y0, border) - top) * sx;
-    RS8Color bottom = rs8_tap(p, m->format, pitch, step, x0, y1, border);
-    bottom += (rs8_tap(p, m->format, pitch, step, x1, y1, border) - bottom) * sx;
+    top += (rs8_tap(p, m->format, pitch, step, x1, y0, border, srgb) - top) * sx;
+    RS8Color bottom = rs8_tap(p, m->format, pitch, step, x0, y1, border, srgb);
+    bottom += (rs8_tap(p, m->format, pitch, step, x1, y1, border, srgb) - bottom) * sx;
     return top + (bottom - top) * sy;
 }
 

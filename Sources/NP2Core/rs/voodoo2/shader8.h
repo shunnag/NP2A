@@ -15,6 +15,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #include "address8.h"
 #define RS8_CHANNEL_CODE(...) MSL8(__VA_ARGS__)
 #include "channels8.h"
+    MSL8(typedef metal::float4 RS8Color;)
+#define RS8_SRGB_CODE(...) MSL8(__VA_ARGS__)
+#include "srgb8.h"
     MSL8(
     using namespace metal;
     constant uint variant [[function_constant(0)]];
@@ -103,8 +106,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (f >= 5) return rgba(*(device const uint *)p | (f == 5 ? 0xff000000u : 0u));
         return expand(*(device const ushort *)p, f);
     }
-    inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y, uint border) {
-        if (!tintARGB && !directDXT5 && (x == ~0u || y == ~0u)) return rgba(border);
+    inline float4 unpackTexel(device const uchar *p, uint f, uint pitch, uint x, uint y) {
         if (directDXT5) f = 14;
         if (variant == 9) f = 10;
         if (tintARGB || variant == 10 || (variant == 11 && f != 10))
@@ -121,6 +123,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (f == 10) return rgba(rs8_decode_block(1, 0, 0, d[0], d[1], i));
         return rgba(rs8_decode_block(f - 9, d[0], d[1], d[2], d[3], i));
     }
+    inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y, uint border, bool srgb) {
+        if (!tintARGB && !directDXT5 && (x == ~0u || y == ~0u)) return rgba(border);
+        float4 c = unpackTexel(p, f, pitch, x, y);
+        return srgb ? rs8_linear_rgb(c) : c;
+    }
     template<class I, class S>
     inline float4 fetchMip(device const uchar *ram, I &im, S &state,
                            float2 uv, uint level, bool linear) {
@@ -133,14 +140,15 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint y = addressTexel(p.y, dim.y, state.v);
         device const uchar *base = ram + (level < 9 ? im.offset[level] : im.pitch[level == 11 ? 8 : level - 9]);
         uint border = rs8_border(state.u, state.v);
-        float4 a = readTexel(base, im.format, pitch, x, y, border);
+        bool srgb = !tintARGB && !directDXT5 && (state.u & RS8_SRGB_READ) && rs8_srgb_format(im.format);
+        float4 a = readTexel(base, im.format, pitch, x, y, border, srgb);
         if (!linear) return a;
         uint right = addressTexel(p.x + 1, dim.x, state.u);
         uint below = addressTexel(p.y + 1, dim.y, state.v);
         float2 t = pos - float2(p);
-        a += (readTexel(base, im.format, pitch, right, y, border) - a) * t.x;
-        float4 b = readTexel(base, im.format, pitch, x, below, border);
-        b += (readTexel(base, im.format, pitch, right, below, border) - b) * t.x;
+        a += (readTexel(base, im.format, pitch, right, y, border, srgb) - a) * t.x;
+        float4 b = readTexel(base, im.format, pitch, x, below, border, srgb);
+        b += (readTexel(base, im.format, pitch, right, below, border, srgb) - b) * t.x;
         return a + (b - a) * t.y;
     }
     template<class I, class S>
@@ -193,7 +201,6 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         c.w = t.alpha <= 1 ? a.w : operation(t.alpha, arg(t.alpha1, diffuse, a, b, f, second), arg(t.alpha2, diffuse, a, b, f, second)).w;
         return saturate(c);
     }
-    typedef float4 RS8Color;
     typedef float2 RS8UV;
     struct RS8PSInstruction { uint op, dst, src[3]; };
     struct RS8PSProgram {
@@ -297,6 +304,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                        wide ? rgba(dst | rs8_opaque_mask(s.blend)) : expand(dst, 1), m.output.factor);
         uint rgb;
         if (wide) {
+            if (s.blend & RS8_POST_SRGB) src = rs8_srgb_output(src);
             uint4 v = uint4(saturate(src) * 255.f + .5f);
             rgb = (v.x << 16) | (v.y << 8) | v.z | ((v.w << 24) & ~rs8_opaque_mask(s.blend));
         } else rgb = encode(src, xy, s.dither);

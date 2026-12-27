@@ -652,6 +652,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                     src = rs8_blend_result(s->blend, s->source, s->destination, src, dst, r->output.factor);
                 }
             }
+            if (s->blend & RS8_POST_SRGB) src = rs8_srgb_output(src);
             uint32_t rgb = rs8_pack(src);
             if (view->xrgb) {
                 rgb &= ~rs8_opaque_mask(s->blend);
@@ -719,7 +720,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool extended = (q.op & RS8_OUTPUT9) != 0;
     bool packed = (q.op & RS8_D24S8) != 0;
     bool alpha = (q.op & RS8_ARGB) != 0;
-    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB);
+    bool srgb = (q.op & RS8_SRGB_WRITE) != 0;
+    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 |
+              RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
@@ -731,8 +734,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         (pair || !d->gpu || extended || packed || q.primitive == RS8_POINTS || (q.fvf & 14) != 4 ||
          !(pixel || q.op == RS8_DRAW || q.op == RS8_DUAL || q.op == RS8_TRIPLE || q.op == RS8_ENV)))
         return ND2_UNSUPPORTED;
-    if (alpha && (pair || q.version != RS8_VERSION_XRGB || d->state.active == ND2_RGB565 ||
-                  (!drawing && q.op != RS8_CLEAR))) return ND2_INVALID;
+    if ((alpha || srgb) && (pair || q.version != RS8_VERSION_XRGB || d->state.active == ND2_RGB565 ||
+                           (!drawing && q.op != RS8_CLEAR))) return ND2_INVALID;
     if (packed && (pair || !d->gpu || (drawing ? !extended : q.op != RS8_CLEAR) ||
                    (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565))) return ND2_INVALID;
     if ((gather || separate || output || extended) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
@@ -771,6 +774,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         q.style.blend |= equation;
     }
     if (alpha) q.style.blend |= RS8_DEST_ALPHA;
+    if (srgb) q.style.blend |= RS8_POST_SRGB;
     if (drawing) {
         // Point sprites retain the clockwise test on both halves.
         if (q.primitive == RS8_POINTS) r.depth = rs8_stencil_side(r.depth, 0);
@@ -835,6 +839,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (!q.clear || q.clear > (packed ? 7u : 3u) || ((q.clear & 4) && q.clear_stencil > 255) ||
             q.left >= q.right || q.top >= q.bottom ||
             q.right > q.width || q.bottom > q.height) return ND2_INVALID;
+        if (srgb && (q.clear & 1)) q.background = rs8_pack(rs8_srgb_output(rs8_rgba(q.background)));
         rs8_clear(&r);
         break;
     case RS8_VS_DRAW:

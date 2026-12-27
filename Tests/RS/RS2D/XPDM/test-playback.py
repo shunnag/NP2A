@@ -344,8 +344,11 @@ with TemporaryDirectory() as folder:
     assert not addr.rsdx9_channels
     channels = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-channels"])
     assert channels.rsdx9_mode == "channels" and channels.rsdx9_address
-    assert all(getattr(channels, "rsdx9_" + name) for name in app["DX9_PROBES"])
-    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 189-24
+    assert not channels.rsdx9_srgb
+    srgb = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-srgb"])
+    assert srgb.rsdx9_mode == "srgb" and srgb.rsdx9_channels
+    assert all(getattr(srgb, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 195-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -392,6 +395,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-twoside"], b"--rsdx9-twoside requires"),
         (["--rsdx9-address"], b"--rsdx9-address requires"),
         (["--rsdx9-channels"], b"--rsdx9-channels requires"),
+        (["--rsdx9-srgb"], b"--rsdx9-srgb requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-mirror"], b"--glide-mirror requires"),
     ]:

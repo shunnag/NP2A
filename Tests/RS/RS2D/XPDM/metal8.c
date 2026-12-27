@@ -1151,7 +1151,7 @@ int main(void)
     pixel_programs(1, false, true, true, true);
     pixel_programs(1, true, true, true, true);
     pixel_programs(2, false, false, false, true);
-    for (unsigned i = 0; i < 8; ++i) pixel_program20(i & 1, i & 2, i & 4);
+    for (unsigned i = 0; i < 16; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8);
     puts("RS-GPU ps_2_0: mixed draw, projective NPOT, cube and biased dependent mip exact including replay");
     for (unsigned i = 0; i < 16; ++i)
         for (unsigned wide = 0; wide < 2; ++wide) frame_test(wide, i);
@@ -1175,7 +1175,9 @@ int main(void)
     for (unsigned packed = 0; packed < 2; ++packed) mesh_constant_depth(packed, true, false);
     compute_only = false;
     puts("RS-GPU constant D16 and D24S8 on odd-size triangles, 1002240 exact depths");
-    for (unsigned mask = 0; mask < 16; ++mask) metal_address8(mask & 1, mask & 2, mask & 4, mask & 8);
+    for (unsigned mask = 0; mask < 32; ++mask)
+        metal_address8(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
+    puts("RS-GPU sRGB sampling, filtering, blending and writes exact on Metal and replay");
     puts("RS-GPU all 25 address pairs, 1638400 NPOT and DXT5 pixels exact on Metal, compute and replay");
     mesh_clipped_depth();
     puts("RS-GPU replay at four viewport edges, 186 D24 samples within 2 steps, no scissor leaks");
