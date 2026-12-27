@@ -1,6 +1,51 @@
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Adjacent strips use different depth sources and comparisons in the
+// same batch. A ramp spans several W exponents, independently of RHW.
+static void metal_glide_depth(bool compute, bool replay)
+{
+    enum { W = 256, H = 256 };
+    unsigned saved = state, before = submissions, draws = rendered;
+    state = 913;
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
+    RS8Packet q = {.op=RS8_DRAW, .version=RS8_VERSION, .size=sizeof q, .cards=1,
+                   .width=W, .height=H, .count=2, .fvf=0x44};
+    RS8Target gpu, cpu;
+    assert(d.pixels && d.gpu && !rs8_pending() && rs8_target(&gpu, NULL, 1, &d, &q));
+    uint16_t *original = d.gpu;
+    d.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(d.gpu && rs8_target(&cpu, NULL, 1, &d, &q));
+    compute_only = compute;
+    for (unsigned i = 0; i < 32; ++i) {
+        unsigned mode = 1 + i/8, level = i & 1 ? 65419 : 241;
+        q.style = (RS8Style){.shade=2, .cull=1, .z=RS8_GLIDE_Z+mode, .write_z=1,
+                             .compare_z=1+i%8, .bias=level, .stage={.color=1, .alpha=1}};
+        for (unsigned y = i*8; y < i*8+8; ++y) for (unsigned x = 0; x < W; ++x) {
+            unsigned at = y*ND2_GPU_PITCH+x;
+            unsigned old = y & 1 ? level + x%3 - 1 : random_word() & 65535;
+            cpu.view[0].depth[at] = gpu.view[0].depth[at] = (uint16_t)old;
+        }
+        RS8Vertex v[6];
+        quad(v, -.5f, (float)(8*i)-.5f, W, 8, 1);
+        for (unsigned j = 0; j < 6; ++j)
+            v[j].z = v[j].x < 0 ? 0 : (mode & 1) ? 1.f : 1.f/65536;
+        rs8_triangle(&cpu, v);
+        rs8_triangle(&cpu, v+3);
+        assert(rs8_enqueue(&gpu, v));
+    }
+    failed = false;
+    fail = replay;
+    rs8_flush();
+    fail = compute_only = false;
+    assert(failed == replay && submissions == before+1 && rendered == draws + !compute);
+    assert(!memcmp(d.gpu, original, ND2_GPU_BYTES));
+    free(d.pixels);
+    free(d.gpu);
+    free(original);
+    state = saved;
+}
+
 // Mixed stencil states share a single batch. Compare the full private
 // image, including the unused portions of both colour and depth rows.
-// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static void metal_depth9(bool wide, bool compute, bool replay)
 {
     unsigned saved = state, before = submissions, draws = rendered;

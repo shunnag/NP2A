@@ -236,6 +236,18 @@ static void test_ps9(void)
     assert(PS9(0x10036, 18, 20, 0xffff0101u, 1, 0x800f0000, 0xa0e40007, 0xffff));
     assert(PS9(0x10038, 17, 0x10034, 4, 0, 1) && f.packet.op == RS8_PS_DRAW);
     assert(f.global_ps[7][2] == 7 && f.pixel.constants[7][2] == 2);
+    // Only the packet sent to a matching host may use the private mode.
+    // State reads, captures and subsequent draws must see the original.
+    DWORD token = rs8_glide_tag(4, -1);
+    assert(PS9(0x10008, 7, 1, 0x10008, 47, token, 0x10034, 4, 0, 1));
+    assert(sent_style.z == 1 && sent_style.bias == token);
+    f.glide_depth = TRUE;
+    assert(PS9(0x10034, 4, 0, 1));
+    assert(sent_style.z == RS8_GLIDE_Z + 4 && sent_style.bias == 65535);
+    assert(f.packet.style.z == 1 && f.packet.style.bias == token);
+    assert(PS9(0x10008, 47, 7, 0x10034, 4, 0, 1));
+    assert(sent_style.z == 1 && sent_style.bias == 7);
+    assert(PS9(0x10008, 7, 0, 0x10008, 47, 0));
     assert(PS9(0x10039, 7, 1, 8, 8, 8, 8, 0x10034, 4, 0, 1) && f.pixel.constants[7][2] == 2);
     assert(PS9(0x10027, 0, 5, 0, 0x10039, 7, 1, 1, 1, 1, 1, 0x10027, 1, 5, 0));
     assert(PS9(0x10027, 4, 5, 0, 0x10039, 7, 1, 3, 3, 3, 3, 0x10027, 3, 5, 0));

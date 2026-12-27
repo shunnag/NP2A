@@ -5,6 +5,7 @@
 #include "stream.h"
 #include "transform8.h"
 #include "shade8.h"
+#include "glide8.h"
 #include "depth9.h"
 #include "pixel_state8.h"
 #include <stdlib.h>
@@ -125,7 +126,8 @@ static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
 static bool rs8_style_ok(const RS8Packet *q)
 {
     const RS8Style *s = &q->style;
-    if (s->cull < 1 || s->cull > 3 || s->shade < 1 || s->shade > 2 || s->z > 1 ||
+    if (s->cull < 1 || s->cull > 3 || s->shade < 1 || s->shade > 2 ||
+        (s->z > 1 && (s->z <= RS8_GLIDE_Z || s->z > RS8_GLIDE_Z + 4 || s->bias > 65535)) ||
         (s->z && (s->compare_z < 1 || s->compare_z > 8)) ||
         (s->test && (s->compare < 1 || s->compare > 8 || s->reference > 255)) ||
         ((s->blend & 7) && (!rs8_blend_factor(s->source) || !rs8_blend_factor(s->destination)))) return false;
@@ -548,9 +550,11 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             float w0 = (float)v2_side(grid[1], grid[2], sample) * inverse;
             float w1 = (float)v2_side(grid[2], grid[0], sample) * inverse;
             float w2 = (float)v2_side(grid[0], grid[1], sample) * inverse;
-            float interp = rs8_depth_plane(v[0].z, v[1].z, v[2].z, w0, w1, w2) + dz;
-            unsigned z = packed ? rs8_z24(interp) : rs8_z(interp);
-            if (!packed && s->z && !(ps && ps->program.writes_depth) && !rs8_compare(s->compare_z, z, aux[x])) {
+            float plane = rs8_depth_plane(v[0].z, v[1].z, v[2].z, w0, w1, w2);
+            unsigned z = s->z > 1 ? rs8_glide_depth(plane, s->z, s->bias) :
+                         packed ? rs8_z24(plane + dz) : rs8_z(plane + dz);
+            if (!packed && s->z && !(ps && ps->program.writes_depth) &&
+                !rs8_compare(s->compare_z, rs8_depth_ref(z, s->z, s->bias), aux[x])) {
                 ++fail;
                 continue;
             }
@@ -723,6 +727,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
+    if (drawing && q.style.z > 1 &&
+        (pair || !d->gpu || extended || packed || q.primitive == RS8_POINTS || (q.fvf & 14) != 4 ||
+         !(pixel || q.op == RS8_DRAW || q.op == RS8_DUAL || q.op == RS8_TRIPLE || q.op == RS8_ENV)))
+        return ND2_UNSUPPORTED;
     if (alpha && (pair || q.version != RS8_VERSION_XRGB || d->state.active == ND2_RGB565 ||
                   (!drawing && q.op != RS8_CLEAR))) return ND2_INVALID;
     if (packed && (pair || !d->gpu || (drawing ? !extended : q.op != RS8_CLEAR) ||

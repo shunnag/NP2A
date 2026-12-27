@@ -40,7 +40,8 @@ void WINAPI grGlideSetState(const void *in)
     memcpy(&s, saved.fields, sizeof saved.fields);
     if (s.width != g.state.width || s.height != g.state.height || s.order != g.state.order ||
         s.origin > 1 || s.left > s.width || s.right > s.width || s.top > s.height ||
-        s.bottom > s.height || s.test > 7 || s.compare > 7 || s.bias < -32768 || s.bias > 32767) return;
+        s.bottom > s.height || s.test > 7 || s.compare > 7 || s.depth > 4 ||
+        s.bias < -32768 || s.bias > 32767) return;
 #ifdef RS_GLIDE3
     if (s.transform.clip > 1 || !layout_fits3(&s.transform.layout, 65536)) return;
 #endif

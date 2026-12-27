@@ -617,6 +617,7 @@ static void check_clear_planes(ND2 *d, RS8Packet q)
 
 #include "test-exchange8.inc"
 #include "test-depth9.inc"
+#include "test-glide-depth.inc"
 #include "test-address8.inc"
 #include "test-points8.inc"
 #include "test-skin8.inc"
@@ -663,6 +664,7 @@ static void integrated_gpu(void)
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_SEPARATE_ALPHA));
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_D24S8 | ND2_TWO_SIDED));
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_ADDRESS_MODES));
+    assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_GLIDE_DEPTH));
     CopyRequest r = {XPDM_VERSION, sizeof r, XPDM_COPY, 1, XPDM_HEAP, 4096, 1024, 768};
     assert(issue(&d, XPDM_COPY, &r) == ND2_UNSUPPORTED);
     check_clear_planes(&d, q);
@@ -718,6 +720,7 @@ static void integrated_gpu(void)
     point_draw(&d);
     assert(issue8(&d, &q, RS8_SKIN_PROBE) == ND2_OK);
     skin_draw(&d);
+    check_glide_depth(&d);
     check_d24s8(&d);
     q.cards = m.cards = 2;
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);

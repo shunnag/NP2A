@@ -367,6 +367,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->d24s8 = nd2_features(features, ND2_D24S8);
     p->two_sided = nd2_features(features, ND2_D24S8 | ND2_TWO_SIDED);
     p->address_modes = nd2_features(features, ND2_ADDRESS_MODES);
+    p->glide_depth = nd2_features(features, ND2_GLIDE_DEPTH);
     p->argb = nd2_features(features, ND2_ARGB_TARGET);
     p->alpha_blend = nd2_features(features, ND2_ARGB_TARGET | ND2_SEPARATE_ALPHA);
     EngReleaseSemaphore(lock);

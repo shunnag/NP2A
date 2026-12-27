@@ -71,10 +71,10 @@ def build(tmp, llvm, *, hold_last=False, api=2):
         files[name] = target.read_bytes()
 
     if not hold_last or api == 2:
-        program("GLIDE2X.DLL", "glide.c", ("kernel32", "user32", "d3d8"), "glide2x.def")
+        program("GLIDE2X.DLL", "glide.c", ("kernel32", "user32", "gdi32", "d3d8"), "glide2x.def")
         program("RSGLTEST.EXE", "check.c", ("kernel32", "user32"), local=("GLIDE2X",))
     if not hold_last or api == 3:
-        program("GLIDE3X.DLL", "glide.c", ("kernel32", "user32", "d3d8"), "glide3x.def", glide3=True)
+        program("GLIDE3X.DLL", "glide.c", ("kernel32", "user32", "gdi32", "d3d8"), "glide3x.def", glide3=True)
         program("RSGL3TST.EXE", "check.c", ("kernel32", "user32"), local=("GLIDE3X",), glide3=True)
     if hold_last:
         return files

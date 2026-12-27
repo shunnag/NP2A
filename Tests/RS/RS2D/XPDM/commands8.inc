@@ -5,6 +5,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 static BOOL send8(Frame *, unsigned);
 #ifdef RS_XPDM_GPU
+#include "glide8.h"
 enum { BLOCK_FIELD, BLOCK_VERTEX, BLOCK_PIXEL, BLOCK_LIGHT, BLOCK_ENABLE, BLOCK_DECL, BLOCK_FUNCTION };
 enum { SET_SCISSOR = 79, SCISSOR_TEST_ENABLE = 174 };
 static BOOL remember8(Frame *, unsigned, DWORD, const void *, unsigned);
@@ -531,8 +532,24 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         q->output = channels;
         op |= RS8_OUTPUT;
     }
-#endif
+    // Preserve the DP2 state for subsequent draws and state blocks. The
+    // private mode only travels with this transformed D16 draw.
+    DWORD token = q->style.bias;
+    unsigned mode = f->glide_depth && q->style.z == 1 && (q->fvf & 14) == 4 &&
+                    kind != RS8_POINTS && !(op & RS8_OUTPUT9) ? rs8_glide_mode(token) : 0;
+    if (mode) {
+        q->style.z = mode;
+        q->style.bias = token & 65535;
+    }
+    BOOL sent = send8(f, op);
+    if (mode) {
+        q->style.z = 1;
+        q->style.bias = token;
+    }
+    if (!sent) return FALSE;
+#else
     if (!send8(f, op)) return FALSE;
+#endif
     if (indices) f->indexed += n;
     f->dirty = TRUE;
     return TRUE;

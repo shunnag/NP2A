@@ -24,6 +24,7 @@ typedef struct {
     ULONG cards;
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, npot, ps20, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
+    BOOL glide_depth;
 #endif
 #endif
     void *bits;
@@ -258,6 +259,18 @@ void APIENTRY DrvDisableDriver(void)
 #ifdef RS_XPDM_LAB
 #include "XPDM/ddraw.inc"
 #endif
+#ifdef RS_XPDM_DDI9
+// Query only. No input/output buffer and no per-process driver state.
+ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULONG out_size, PVOID out)
+{
+    if (!so || escape != RS8_GLIDE_QUERY || in_size || out_size) return 0;
+    EngAcquireSemaphore(lock);
+    BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
+                   primary->glide_depth;
+    EngReleaseSemaphore(lock);
+    return enabled ? RS8_GLIDE_REPLY : 0;
+}
+#endif
 BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
 {
     /* The NT5 dispatch table erases the individual winddi.h signatures. */
@@ -269,6 +282,9 @@ BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
         DRIVER(DrvEnableSurface), DRIVER(DrvDisableSurface), DRIVER(DrvAssertMode),
 #ifdef RS_XPDM_LAB
         DRIVER(DrvEnableDirectDraw), DRIVER(DrvDisableDirectDraw), DRIVER(DrvGetDirectDrawInfo),
+#endif
+#ifdef RS_XPDM_DDI9
+        DRIVER(DrvEscape),
 #endif
         DRIVER(DrvDisableDriver), DRIVER(DrvGetModes), DRIVER(DrvBitBlt), DRIVER(DrvCopyBits)
 #undef DRIVER

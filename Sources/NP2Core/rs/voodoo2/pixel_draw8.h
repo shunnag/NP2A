@@ -447,8 +447,10 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
     q->image = (RS8Image){0};
     bool cascade = q->op == RS8_PS_CASCADE || q->op == RS8_CASCADE6;
     if (!rs8_style_ok(q) || !nd2_request(d, &call, sizeof call) ||
+        (q->style.z > 1 && call.vertex.binding.program) ||
         !(wide ? rs8_ps20_open(d, &call.pixel, &storage) : rs8_ps_open(d, &call, state, q->op)))
         return ND2_INVALID;
+    if (q->style.z > 1 && state->program.writes_depth) return ND2_INVALID;
     if (!cascade) q->style.specular = 0;
 #ifdef RS8_METAL
     if (!r->chip && q->primitive != RS8_POINTS && call.vertex.binding.program &&

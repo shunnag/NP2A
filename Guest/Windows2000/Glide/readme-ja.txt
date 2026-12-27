@@ -18,6 +18,9 @@ RS-GPU 0.8.3 以降でピクセルシェーダー 1.4 が使える場合は、�
 Glide 3 の /mirror は両方のテクスチャの鏡面反復も検査します。
 対応する Mac 版と RS-GPU 0.8.13 以降が必要です。
 例  A:\RSGL3TST.EXE /mirror
+Glide 2 と 3 の /depth では画素ごとの Z と W、固定値での深度比較を検査します。
+対応する Mac 版と RS-GPU 0.8.14 以降が必要です。
+例  A:\RSGLTEST.EXE /depth
 DLL は必要なものだけを対象ソフトのフォルダに置いてください。
 Windows のシステムフォルダへのコピーや DLL の改名は避けてください。
 

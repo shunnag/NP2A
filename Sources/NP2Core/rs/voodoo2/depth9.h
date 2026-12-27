@@ -4,8 +4,16 @@
 #define RS8_DEPTH_CODE(...) __VA_ARGS__
 #define DS_COMPARE rs8_compare
 #define DS_PRECISE _Pragma("clang fp contract(off)")
+static inline unsigned rs8_depth_bits(float value)
+{
+    unsigned bits;
+    __builtin_memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+#define DS_BITS(x) rs8_depth_bits(x)
 #else
 #define DS_PRECISE
+#define DS_BITS(x) as_type<uint>(x)
 #endif
 RS8_DEPTH_CODE(
 // Rounded edge weights need not sum to one. Interpolate differences
@@ -17,6 +25,32 @@ static inline float rs8_depth_plane(float a, float b, float c, float u, float v,
     if (a <= b && a <= c) return a + ((b-a)*v + (c-a)*w);
     if (b <= c) return b + ((a-b)*u + (c-b)*w);
     return c + ((a-c)*u + (b-c)*v);
+}
+
+// The Glide DLL passes a linear FBI interpolant scaled by 2^-16.
+// Convert 1/W only after interpolation, independently of TMU0 and TMU1.
+static inline unsigned rs8_glide_w(float q)
+{
+    if (q >= 1.f || q < 0.f) return 0;
+    if (!(q >= 1.f / 65536.f)) return 65535;
+    unsigned bits = DS_BITS(q);
+    unsigned code = (127u - (bits >> 23)) * 4096u - ((bits >> 11) & 4095u);
+    return code > 65535 ? 65535 : code;
+}
+
+static inline unsigned rs8_glide_depth(float plane, unsigned mode, unsigned level)
+{
+    float value = plane * 65536.f;
+    unsigned depth = !(mode & 1) ? rs8_glide_w(value) :
+                     !(value > 0.f) ? 0 : value >= 65535.f ? 65535 : (unsigned)value;
+    if ((mode & 7) >= 3) return depth;
+    int biased = (int)depth + (int)(level ^ 32768u) - 32768;
+    return biased < 0 ? 0u : biased > 65535 ? 65535u : (unsigned)biased;
+}
+
+static inline unsigned rs8_depth_ref(unsigned depth, unsigned mode, unsigned level)
+{
+    return (mode & 7) >= 3 ? level : depth;
 }
 
 static inline unsigned rs8_z24(float z)
@@ -79,5 +113,6 @@ static inline RS8DepthResult rs8_test_ds(RS8Depth9 s, unsigned old, unsigned z,
 }
 )
 #undef DS_COMPARE
+#undef DS_BITS
 #undef DS_PRECISE
 #undef RS8_DEPTH_CODE

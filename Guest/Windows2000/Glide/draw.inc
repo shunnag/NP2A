@@ -157,6 +157,7 @@ static BOOL apply_state(void)
     R(CULLMODE, D3DCULL_NONE);
     R(DITHERENABLE, !!s->dither);
     R(ZENABLE, g.pp.EnableAutoDepthStencil && s->depth);
+    if (g.glide_depth) R(ZBIAS, rs8_glide_tag(s->depth, s->bias));
     R(ZWRITEENABLE, s->write_z);
     R(ZFUNC, s->compare + 1);
     R(ALPHATESTENABLE, s->test != 7);
@@ -267,9 +268,19 @@ static GlideVertex project(const Vertex2 *v)
     // TMU0 shares the FBI's reciprocal W unless STWHINT says otherwise.
     float q = !textured ? 1.f : (s->hints & 2) ? v->uv[0].q : v->oow;
     if (!(q > 0.f && q < 65536.f)) q = 1.f;
-    float depth = w_buffer ? depth_w(v->oow) :
-                  s->depth && g.pp.EnableAutoDepthStencil ? v->ooz : 0.f;
-    if (s->depth) depth += s->bias;
+    float depth = 0.f;
+    if (s->depth && g.pp.EnableAutoDepthStencil) {
+        if (g.glide_depth) {
+            // Keep the FBI plane linear across clipping and rasterization.
+            // A power-of-two scale preserves integral Z exactly.
+            float raw = w_buffer ? v->oow : v->ooz;
+            depth = !(raw >= -65536.f) ? (raw < 0.f ? -1.f : 0.f) :
+                    raw > 65536.f ? 1.f : raw * (1.f / 65536.f);
+        } else {
+            float raw = (w_buffer ? depth_w(v->oow) : v->ooz) + s->bias;
+            depth = !(raw > 0) ? 0 : raw >= 65535 ? 1 : raw * (1.f / 65535.f);
+        }
+    }
     float u = 0, t = 0;
     if (textured) {
         unsigned a = s->image[0].layout.aspect;
@@ -290,7 +301,7 @@ static GlideVertex project(const Vertex2 *v)
     // Glide samples at half-integers. D3D8's first pixel is (0,0).
     float x = v->x - .5f;
     float y = (s->origin ? s->height - v->y : v->y) - .5f;
-    GlideVertex out = {.v = {x, y, !(depth > 0) ? 0 : depth >= 65535 ? 1 : depth * (1.f / 65535.f),
+    GlideVertex out = {.v = {x, y, depth,
                              q, (alpha << 24) | rgb, ((255 - fog) << 24) | (z << 16), u, t}};
     if ((used & USE_SECOND) && s->image[1].bound) {
         const Projected *st = v->uv + (!textured || (s->hints & 16));

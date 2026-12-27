@@ -85,7 +85,7 @@ void WINAPI grClipWindow(unsigned left, unsigned top, unsigned right, unsigned b
 void WINAPI grDepthBufferMode(unsigned mode)
 {
     GLIDE_EVENT("z mode %u", mode);
-    set_state(&g.state.depth, mode);
+    if (mode <= 4) set_state(&g.state.depth, mode);
 }
 
 void WINAPI grDepthBufferFunction(unsigned mode)
@@ -199,7 +199,7 @@ void WINAPI grDitherMode(unsigned mode)
 
 void WINAPI grDepthBiasLevel(short bias)
 {
-    // Bias is included in the projected vertices.
+    if (g.glide_depth && g.state.depth && g.state.bias != bias) invalidate();
     g.state.bias = bias;
 }
 

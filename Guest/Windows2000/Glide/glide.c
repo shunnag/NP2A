@@ -7,6 +7,7 @@
 #include <d3d8.h>
 #include <stddef.h>
 #include "layout.h"
+#include "../../../Sources/NP2Core/rs/voodoo2/glide8.h"
 #include "tmupipe.h"
 #ifdef RS_GLIDE3
 #include "vertex3.h"
@@ -72,6 +73,7 @@ static struct {
     D3DLOCKED_RECT rect;
     unsigned lock_type, lock_target, lock_origin, lock_format;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
+    BOOL glide_depth;
     Combiner combine;
     TexturePipe pipe;
     CachedProgram programs[MAX_PROGRAMS];
@@ -205,6 +207,13 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     D3DCAPS8 caps;
     BOOL got_caps = SUCCEEDED(IDirect3DDevice8_GetDeviceCaps(g.dev, &caps));
     g.ps14 = got_caps && caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
+    if (aux) {
+        HDC dc = GetDC(NULL);
+        if (dc) {
+            g.glide_depth = ExtEscape(dc, RS8_GLIDE_QUERY, 0, NULL, 0, NULL) == RS8_GLIDE_REPLY;
+            ReleaseDC(NULL, dc);
+        }
+    }
 #ifdef RS_GLIDE3
     g.mirror = got_caps && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
 #endif
@@ -212,7 +221,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         .compare = 1, .test = 7, .src = 4, .mask = 1, .constant = 0xffffffffu,
         .rgb = {1, 0, 0, 0, 0}, .alpha = {1, 0, 0, 0, 0}, .op = {{1, 0, 1, 0, 0, 0}}};
     g.dirty = TRUE;
-    GLIDE_EVENT("opened %u x %u", w, h);
+    GLIDE_EVENT("opened %u x %u, per-pixel depth %d", w, h, g.glide_depth);
 #ifdef RS_GLIDE3
     static unsigned serial;
     g.state.transform = (Transform3){.width = w, .height = h, .far_z = 1};

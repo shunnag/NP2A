@@ -29,6 +29,7 @@ API(void, grBufferClear, DWORD, BYTE, unsigned);
 API(void, grDepthBufferMode, unsigned);
 API(void, grDepthBufferFunction, unsigned);
 API(void, grDepthMask, BOOL);
+API(void, grDepthBiasLevel, short);
 API(void, grDrawTriangle, const void *, const void *, const void *);
 API(void, grColorCombine, unsigned, unsigned, unsigned, unsigned, BOOL);
 API(void, grAlphaCombine, unsigned, unsigned, unsigned, unsigned, BOOL);
@@ -59,7 +60,7 @@ API(BOOL, grLfbUnlock, unsigned, unsigned);
 API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *);
 
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
-static BOOL key_test, pair_test;
+static BOOL key_test, pair_test, depth_test;
 #ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
@@ -95,6 +96,8 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
         p[i].a = (float)(rgba >> 24);
         p[i].ooz = z;
         p[i].oow = q;
+        if (depth_test && at == 43 && rgba == 0xff00ff00) p[i].oow = i & 1 ? 1.f : .125f;
+        if (depth_test && at == 45 && rgba == 0xffff0000) p[i].ooz += i & 1 ? 32.f : 0.f;
         p[i].uv[0] = (Projected){u * q, v * q, 0};
         if (at >= 48) p[i].uv[1] = (Projected){48.f, 16.f, .25f};
         if (at == 71) p[i].uv[1] = (Projected){112.f, 80.f, .25f};
@@ -115,6 +118,50 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
 static void tile(unsigned i, DWORD color)
 {
     draw(i, color, 0, 1, 64, 64, FALSE);
+}
+
+// Test the comparator and then the value actually written, by switching
+// to an unbiased EQUAL draw. All eight tiles share the initial 65535.
+static void depth_tiles(void)
+{
+    const DWORD red = 0xffff0000, green = 0xff00ff00, blue = 0xff0000ff;
+    grDepthBufferMode(1);
+    grDepthBufferFunction(7);
+    draw(40, red, 1000, 1, 0, 0, FALSE);
+    draw(41, red, 4096, 1, 0, 0, FALSE);
+    draw(43, red, 4096, 1, 0, 0, FALSE);
+    draw(45, blue, 1016, 1, 0, 0, FALSE);
+    draw(46, green, 32768, 1, 0, 0, FALSE);
+    grDepthBufferFunction(2);
+    grDepthBiasLevel(-9);
+    draw(40, green, 1009, 1, 0, 0, FALSE);
+    grDepthBufferMode(3);
+    grDepthBufferFunction(1);
+    grDepthBiasLevel(10);
+    draw(41, blue, 10000, 1, 0, 0, FALSE);
+    grDepthBiasLevel(-1);
+    draw(46, red, 50, 1, 0, 0, FALSE); // 65535 is not less than 32768
+    grDepthBufferMode(4);
+    grDepthBufferFunction(2);
+    draw(42, red, 0, .25f, 0, 0, FALSE);
+    grDepthBufferMode(1);
+    grDepthBiasLevel(0);
+    draw(41, green, 10000, 1, 0, 0, FALSE);
+    grDepthBufferMode(2);
+    draw(42, blue, 0, .25f, 0, 0, FALSE);
+    grDepthBufferFunction(1);
+    draw(43, green, 0, 1, 0, 0, FALSE); // 1/W > 0.5 from column 14
+    grDepthBiasLevel(-4097);
+    draw(44, green, 0, .5f, 0, 0, FALSE);
+    grDepthBiasLevel(0);
+    draw(44, red, 0, 1, 0, 0, FALSE); // zero cannot beat saturated zero
+    grDepthBufferMode(1);
+    draw(45, red, 1000, 1, 0, 0, FALSE);
+    grDepthBufferFunction(2);
+    grDepthBiasLevel(32767);
+    draw(47, blue, 50000, 1, 0, 0, FALSE);
+    grDepthBiasLevel(0);
+    grDepthBufferFunction(1);
 }
 
 static void chroma(void)
@@ -422,6 +469,7 @@ static BOOL scene(void)
     grDepthBufferMode(2);
     draw(19, 0xff0000ff, 0, .25f, 0, 0, FALSE);
     draw(19, 0xffff0000, 0, .5f, 0, 0, FALSE);
+    if (depth_test) depth_tiles();
     grDepthMask(FALSE);
     grDepthBufferMode(0);
     BYTE table[64];
@@ -471,7 +519,7 @@ static BOOL scene(void)
     grAlphaTestFunction(7);
     grAlphaCombine(1, 0, 0, 0, FALSE);
 
-    unsigned height = SIDE * (pair_test ? 8 : key_test ? 6 : 5);
+    unsigned height = SIDE * (pair_test ? 8 : key_test || depth_test ? 6 : 5);
     if (key_test) chroma();
     step = "Texture units";
     if (pair_test && !pair()) return FALSE;
@@ -490,7 +538,11 @@ static BOOL scene(void)
         for (unsigned x = 0; x < W; ++x) {
             unsigned slot = x / SIDE + 8 * (y / SIDE);
             wanted = reference[slot];
-            if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
+            if (depth_test && slot >= 40) {
+                static const WORD colors[] = {0x07e0, 0x07e0, 0x001f, 0x07e0, 0x07e0, 0x001f, 0x07e0, 0x001f};
+                wanted = colors[slot - 40];
+                if ((slot == 43 && x % SIDE < 14) || (slot == 45 && x % SIDE < 16)) wanted = 0xf800;
+            } else if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
             if (slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
             actual = pixels[y][x];
             if (actual != wanted) {
@@ -561,6 +613,7 @@ void start(void)
 {
     for (const char *arg = GetCommandLineA(); *arg; ++arg) {
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/key")) key_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/depth")) depth_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;

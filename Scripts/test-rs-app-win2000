@@ -202,7 +202,7 @@ def dx9_counts(probes):
 
 
 def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False, glide_mirror=False,
-                 d3d9=False, software=False, **probes):
+                 glide_depth=False, d3d9=False, software=False, **probes):
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
     # Keep private file paths and unrelated app output out of test logs.
     rows = re.findall(rb"^RS8 ends=(\d+) draws=(\d+) batches=(\d+) metal=(\d+) direct=(\d+) "
@@ -213,7 +213,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     ends, draws, batches, metal, direct, replays, replayed, refused = map(int, rows[0])
     n = dx9_counts(probes)
     if glide:
-        per_frame = 165 if glide_mirror else 149 if glide_pair else 116 if glide_key else 84
+        per_frame = 165 if glide_mirror else 149 if glide_pair else 116 if glide_key or glide_depth else 84
         frames, calls = 6, 20
     elif d3d9:
         # Offscreen transfers count as guest frames but never issue RS8_END.
@@ -283,7 +283,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         require(direct == faces and not (batches or replays), "Unexpected Metal submission in CPU mode")
 
 
-def check_glide(image, api=2, key=False, pair=False, mirror=False):
+def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -304,13 +304,19 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False):
         pattern.extend(["GKCYCMWG", "KMRKYKWM"])
     if mirror:
         pattern.append("GRGBGRGB")
+    if depth:
+        pattern.append("GGBGGBGB")
     for j, line in enumerate(pattern):
         for i, code in enumerate(line):
             for y in range(24 + 32*j, 56 + 32*j):
                 for x in range(16 + 32*i, 48 + 32*i):
                     b, g, r = rows[y][x*3:x*3+3]
                     rgb = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)
-                    expected = palette["B" if j == 5 and 112 <= x < 120 else code]
+                    expected = palette["B" if not depth and j == 5 and 112 <= x < 120 else code]
+                    if depth and j == 5:
+                        t = ((x - 16) % 32 + .5) / 32
+                        if (i == 3 and .125 + .875 * t <= .5) or (i == 5 and int(1000 + 32 * t) < 1016):
+                            expected = palette["R"]
                     if j == 6 and 224 <= x < 240:
                         expected = 0
                     if rgb != expected:
@@ -659,6 +665,8 @@ def playback(args, binary, path, profile=None):
     elif args.glide_fd:
         program = "rsgl3tst.exe" if args.glide_api == 3 else "rsgltest.exe"
         option = " /mirror" if args.glide_mirror else " /pair" if args.glide_pair else " /key" if args.glide_key else ""
+        if args.glide_depth:
+            option = " /depth"
         cmd += ["--keys", launch(frame, "a", program + option)]
     elif args.desktop_16_fd:
         cmd += ["--keys", launch(frame, "a", "mode16.exe")]
@@ -837,9 +845,9 @@ def playback(args, binary, path, profile=None):
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw, **probes)
     elif args.glide_fd:
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key,
-                    args.glide_pair, args.glide_mirror)
+                    args.glide_pair, args.glide_mirror, args.glide_depth)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
-                     glide_pair=args.glide_pair, glide_mirror=args.glide_mirror)
+                     glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth)
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -911,6 +919,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-key", action="store_true", help="also check chroma keying (requires ps_1_4)")
     p.add_argument("--glide-pair", action="store_true", help="check chroma and dual TMUs (requires ps_1_4)")
     p.add_argument("--glide-mirror", action="store_true", help="also check Glide 3 TEXMIRROR on both TMUs")
+    p.add_argument("--glide-depth", action="store_true", help="check per-pixel Z/W, bias and constant comparisons")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
                        help="set the temporary RS-GPU desktop to 1024x768x16 before guest mouse input")
     p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
@@ -969,6 +978,8 @@ def options(argv=None, *, training=False):
         p.error("--glide-pair requires --glide-fd")
     if args.glide_mirror and (args.glide_fd is None or args.glide_api != 3):
         p.error("--glide-mirror requires --glide-fd and --glide-api 3")
+    if args.glide_depth and (args.glide_fd is None or args.glide_key or args.glide_pair or args.glide_mirror):
+        p.error("--glide-depth requires --glide-fd without key, pair or mirror probes")
     if args.rsdx9_sw and args.rsdx9_fd is None:
         p.error("--rsdx9-sw requires --rsdx9-fd")
     args.rsdx9_mode = ""
