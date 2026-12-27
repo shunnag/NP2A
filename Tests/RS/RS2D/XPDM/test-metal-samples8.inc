@@ -53,7 +53,7 @@ static void metal_samples8(unsigned n, bool compute, bool replay)
     free(d.pixels);
 }
 
-static void mesh_samples8(bool recovery)
+static void mesh_samples8(bool recovery, bool deferred)
 {
     enum { W = 128, H = 128, N = 192 };
     typedef struct { float x, y, z; uint32_t diffuse; } Vertex;
@@ -78,8 +78,22 @@ static void mesh_samples8(bool recovery)
     mesh_error = recovery;
     RS8Stats before = rs8_stats;
     memset(input, 0xff, MESH8_DATA);
+    if (deferred) {
+        d.state.active = ND2_XRGB;
+        d.gpu_finish = rs8_flush;
+        d.gpu_samples = 4;
+        late_error = recovery;
+        assert(rs8_submit_end(&d) && d.fence && rs8_pending());
+        unsigned polls = 0;
+        while (d.fence->busy()) {
+            assert(++polls < 10000000);
+            if (!(polls & 255)) nanosleep(&(struct timespec){.tv_nsec=10000}, NULL);
+        }
+        assert(rs8_stats.replays == before.replays + (recovery ? 3 : 0));
+    }
     rs8_flush();
-    mesh_error = false;
+    mesh_error = late_error = false;
+    assert(!rs8_pending() && !d.fence);
     assert(rs8_stats.replays == before.replays + (recovery ? 4 : 0) && rs8_stats.refused == before.refused);
     for (unsigned i = 0; i < 4; ++i) {
         RS8View plane = rs8_sample_view(target.view[0], i);

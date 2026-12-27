@@ -1070,10 +1070,11 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
         // then fence on a status read, just as for a VRAM read.
         if (!d->sync_status && f->busy && f->busy()) {
             if (poll) {
-                // Model a 150 ns device read only while waiting for a
-                // dependency. Ordinary status checks never idle the CPU.
+                // The driver has one bounded poll loop for the entire
+                // flip. Model 150 ns per pass in the dependency, within
+                // the current CPU budget. A status check never idles.
                 uint32_t hz;
-                d->display_clock(&hz, 150);
+                d->display_clock(&hz, 150u * (1u + f->extra_passes));
                 f->polled = true;
             }
             if (f->flipped) return ND2_GPU_FLIP;

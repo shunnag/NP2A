@@ -1047,6 +1047,12 @@ static void geometry(unsigned cards, unsigned extra, bool replay, bool blocks)
 
 static struct { uint64_t submit, copy; } rs8_time;
 static bool late_error;
+static unsigned reject_sample;
+static bool checked_submit(const RS8MeshDraw *draw, unsigned count, const RS8Region *r)
+{
+    if (reject_sample && !--reject_sample) return false;
+    return rs8_metal_submit(draw, count, r);
+}
 static bool checked_complete(void)
 {
     assert(rs8_metal_complete());
@@ -1058,9 +1064,11 @@ static bool checked_complete(void)
     return !late_error;
 }
 #define rs8_metal_complete checked_complete
+#define rs8_metal_submit checked_submit
 #define rs_boost_time now
 #include "voodoo2/frame8.h"
 #undef rs_boost_time
+#undef rs8_metal_submit
 #undef rs8_metal_complete
 #include "test-metal-ps8.inc"
 #include "test-metal-ps20.inc"
@@ -1178,6 +1186,12 @@ int main(void)
     for (unsigned i = 0; i < 37; ++i)
         for (unsigned wide = 0; wide < 2; ++wide) frame_test(wide, i);
     puts("RS-GPU delayed pass: scheduled flips, visibility across calls, status and replay exact");
+    for (unsigned mode = 0; mode < AA_TESTS; ++mode)
+        for (unsigned format = 0; format < 4; ++format)
+            for (unsigned n = 2; n <= 4; n *= 2)
+                sample_frame(n, format & 1, format & 2, mode);
+    printf("RS-GPU 2x/4x: %d deferred pass tests, sample masks, polling, early reads and failed passes OK\n",
+           AA_TESTS * 8);
     mesh_perspective(4, false);
     mesh_perspective(4, true);
     for (unsigned mask = 0; mask < 32; ++mask)
@@ -1213,8 +1227,10 @@ int main(void)
     mesh_coverage_grid(false);
     mesh_coverage_grid(true);
     for (unsigned mask = 0; mask < 8; ++mask) metal_samples8(mask & 1 ? 2 : 4, mask & 2, mask & 4);
-    mesh_samples8(false);
-    mesh_samples8(true);
+    for (unsigned deferred = 0; deferred < 2; ++deferred) {
+        mesh_samples8(false, deferred);
+        mesh_samples8(true, deferred);
+    }
     puts("RS-GPU: per-sample colour/depth, masks, counts, tiled, indexed and recovery OK");
     metal_constant_w(false);
     metal_constant_w(true);

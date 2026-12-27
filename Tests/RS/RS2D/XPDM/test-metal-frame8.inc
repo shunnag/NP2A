@@ -22,7 +22,7 @@ static bool hold_pass(void)
 
 static bool ready_pass(void) { return false; }
 
-static unsigned flip_polls;
+static unsigned flip_polls, flip_passes = 1;
 static unsigned video_line;
 static uint64_t swap_clock(uint32_t *hz, unsigned wait_ns)
 {
@@ -34,7 +34,7 @@ static uint64_t swap_clock(uint32_t *hz, unsigned wait_ns)
 
 static uint64_t flip_clock(uint32_t *hz, unsigned wait_ns)
 {
-    assert(wait_ns == 150);
+    assert(wait_ns == 150 * flip_passes);
     ++flip_polls;
     *hz = 235929600;
     return 0;
@@ -293,6 +293,158 @@ static void frame_test(bool wide, unsigned mode)
                        cpu + ND2_GPU_WORDS + y * ND2_GPU_PITCH, W * 2));
     }
     late_error = false;
+    nd2_destroy(&d);
+    free(cpu);
+    free(input);
+}
+
+enum SampleTest {
+    AA_SYNC, AA_POLL, AA_REPLAY, AA_MASK, AA_REJECT_SECOND, AA_OFFSCREEN,
+    AA_REJECT_FIRST, AA_REJECT_LAST,
+    // The remaining cases force a slow GPU across multiple core calls.
+    AA_CARRY, AA_STOP, AA_DETERMINISTIC, AA_CARRY_MASK, AA_READ, AA_TESTS
+};
+
+// Keep the GPU busy across calls, even on a fast device. Every extension
+// needs another blocking poll. No ordinary status read grants more time.
+static void pending_samples(ND2 *d, enum SampleTest mode)
+{
+    const uint32_t poll = ND2_CONTROL + ND2_FLIP_POLL;
+    d->fence->busy = hold_pass;
+    if (mode == AA_DETERMINISTIC) {
+        d->sync_status = true;
+        assert(!nd2_read(d, poll, 4) && !flip_polls && !d->fence);
+        return;
+    }
+    for (unsigned i = 0; i < flip_passes; ++i) {
+        assert(d->fence && !d->fence->polled && d->fence->carried == i);
+        assert(nd2_read(d, poll, 4) == ND2_GPU_FLIP);
+        nd2_frame_end(d);
+        assert(d->fence && !delivered && !frame_events && !d->written);
+        assert(!nd2_scanout(d)[16 * 640 + 32]);
+        nd2_frame_begin(d);
+        assert(d->fence && !d->fence->polled && flip_polls == i + 1);
+        if (mode == AA_STOP) {
+            assert(nd2_read(d, ND2_CONTROL + ND2_GPU_STATE, 4) == ND2_GPU_FLIP);
+            assert(!d->fence->polled && flip_polls == i + 1);
+            break;
+        }
+        if (mode == AA_READ) {
+            nd2_read(d, ND2_BASE + XPDM_HEAP, 4);
+            assert(!d->fence);
+            return;
+        }
+    }
+    if (mode != AA_STOP) assert(nd2_read(d, poll, 4) == ND2_GPU_FLIP);
+    nd2_frame_end(d);
+    assert(!d->fence);
+}
+
+// The sample planes are private until a single, validated STORE resolves
+// them. A page flip can race an error, a guest wait or the frame boundary.
+static void sample_frame(unsigned n, bool wide, bool packed, enum SampleTest mode)
+{
+    enum { W = 640, H = 480, C = 2 * XPDM_HEAP, Z = 4 * XPDM_HEAP };
+    unsigned bytes = wide ? 4 : 2, zbytes = packed ? 4 : 2;
+    ND2 d;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    uint16_t *cpu = calloc(n, ND2_GPU_BYTES);
+    assert(cpu && input && nd2_create(&d, mesh_page, input) && d.output);
+    d.state.active = wide ? ND2_XRGB : ND2_RGB565;
+    d.state.address = 0x100000;
+    d.gpu_finish = rs8_flush;
+    d.gpu_samples = d.gpu_capacity = n;
+    d.gpu_used = true;
+    d.display_event = frame_event;
+    d.present = present_frame;
+    d.present_context = &d;
+    d.display_clock = flip_clock;
+    delivered = frame_events = flip_polls = 0;
+    RS8Packet q = {.op = RS8_DRAW | (packed ? RS8_D24S8 : 0),
+        .version = wide ? RS8_VERSION_XRGB : RS8_VERSION,
+        .cards = 1, .size = sizeof q, .width = W, .height = H, .count = 2, .fvf = 0x44,
+        .style = {.z = 1, .write_z = 1, .compare_z = 8, .cull = 1, .shade = 2,
+                  .stage = {.color = 1, .alpha = 1}}};
+    RS8Target ref, test;
+    d.gpu = cpu;
+    assert(rs8_target(&ref, NULL, 1, &d, &q));
+    d.gpu = calloc(n, ND2_GPU_BYTES);
+    assert(d.gpu && rs8_target(&test, NULL, 1, &d, &q));
+    unsigned mask = (mode == AA_MASK || mode == AA_CARRY_MASK) ? (1u << (n-1)) : (1u << n) - 1;
+    ref.aa = test.aa = (n == 2 ? RS8_AA2 : RS8_AA4) | (mask << RS8_AA_SHIFT);
+    RS8Vertex v[6];
+    quad(v, 1.375f, 16.125f, 87.5f, 33.25f, 1);
+    for (int i = 0; i < 6; ++i) {
+        v[i].diffuse = i < 3 ? 0xff006030 : 0xff603010;
+        v[i].z = .25f;
+    }
+    rs8_triangle(&ref, v);
+    rs8_triangle(&ref, v+3);
+    uint64_t replays = rs8_stats.replays;
+    assert(rs8_enqueue(&test, v));
+    late_error = mode == AA_REPLAY;
+    reject_sample = mode == AA_REJECT_FIRST ? 1 : mode == AA_REJECT_SECOND ? 2 :
+                    mode == AA_REJECT_LAST ? n : 0;
+    assert(rs8_submit_end(&d));
+    if (mode == AA_REJECT_FIRST) {
+        // A failed initial submission drains all remaining samples.
+        assert(!d.fence && !rs8_pending() && !reject_sample);
+        assert(rs8_stats.replays == replays + 1 && !memcmp(cpu, d.gpu, n * ND2_GPU_BYTES));
+        nd2_destroy(&d);
+        free(cpu);
+        free(input);
+        return;
+    }
+    assert(d.fence && rs8_pending());
+    XpdmSamples m = {{packed ? XPDM_VERSION_AA_D24S8 : XPDM_VERSION_AA, sizeof m,
+        XPDM_STORE, wide ? XPDM_XRGB : XPDM_565, XPDM_HEAP, W*bytes,
+        Z, W*zbytes, W, H}, n, C, H, mode != AA_OFFSCREEN};
+    // A rejected alias must neither bind an image nor consume the fence.
+    m.color = XPDM_HEAP;
+    memcpy(input, &m, sizeof m);
+    assert(v2_readback(&d, XPDM_STORE, NULL, 1) == ND2_INVALID && d.fence && !d.fence->image);
+    m.color = C;
+    memcpy(input, &m, sizeof m);
+    assert(v2_readback(&d, XPDM_STORE, NULL, 1) == ND2_OK);
+    memset(input, 0xff, sizeof m);
+    if (mode == AA_OFFSCREEN) {
+        assert(!frame_events && !d.fence && !delivered);
+    } else {
+        assert(d.fence && d.fence->image && !frame_events && !d.written);
+        nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, XPDM_HEAP);
+        assert(d.fence->flipped && !delivered && !d.written);
+        flip_passes = __builtin_popcount(mask);
+        assert(d.fence->extra_passes + 1u == flip_passes);
+        if (mode == AA_SYNC) nd2_sync(&d);
+        else if (mode >= AA_CARRY) pending_samples(&d, mode);
+        else {
+            unsigned polls = 0;
+            while (nd2_read(&d, ND2_CONTROL + ND2_FLIP_POLL, 4)) {
+                assert(!d.written && !frame_events && !delivered && ++polls < 10000000);
+                if (!(polls & 255)) nanosleep(&(struct timespec){.tv_nsec=10000}, NULL);
+            }
+            assert(flip_polls == polls);
+        }
+        flip_passes = 1;
+        assert(delivered == 1 && frame_events == 31);
+    }
+    late_error = false;
+    assert(!reject_sample && !d.fence && !rs8_pending() && !memcmp(cpu, d.gpu, n * ND2_GPU_BYTES));
+    assert(rs8_stats.replays == replays + (mode == AA_REPLAY ? n : (mode == AA_REJECT_SECOND || mode == AA_REJECT_LAST)));
+    uint8_t *ram = (uint8_t *)d.pixels;
+    uint8_t *rgb = (uint8_t *)cpu + (wide ? ND2_GPU_WORDS * 4 : 0);
+    uint8_t *depth = (uint8_t *)cpu + (packed ? (wide ? 0 : ND2_GPU_WORDS * 4) : ND2_GPU_WORDS * 2);
+    for (unsigned y = 0; y < H; ++y) {
+        uint32_t resolved[W];
+        uint8_t *row = rgb + y*ND2_GPU_PITCH*bytes;
+        rs8_resolve_row(resolved, row, W, bytes, n);
+        assert(!memcmp(resolved, ram + XPDM_HEAP + y*W*bytes, W*bytes));
+        for (unsigned i = 0; i < n; ++i) {
+            assert(!memcmp(row + i*ND2_GPU_BYTES, ram + C + (i*H+y)*W*bytes, W*bytes));
+            assert(!memcmp(depth + i*ND2_GPU_BYTES + y*ND2_GPU_PITCH*zbytes,
+                           ram + Z + (i*H+y)*W*zbytes, W*zbytes));
+        }
+    }
     nd2_destroy(&d);
     free(cpu);
     free(input);

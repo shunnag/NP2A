@@ -38,10 +38,57 @@ static void rs8_resolve_row(void *dst, const void *src, unsigned width, unsigned
     }
 }
 
+#ifdef RS8_DEFER
+static bool rs8_may_defer_samples(const ND2 *, uint32_t);
+static void rs8_defer_samples(ND2 *, XpdmSamples, unsigned);
+#endif
+
+// All addresses and strides have been checked as one transaction.
+// A deferred page swap owns a copy of the packet, never a guest pointer.
+static void rs8_transfer_samples(ND2 *d, XpdmSamples m, unsigned high)
+{
+    const XpdmTarget *t = &m.target;
+    unsigned n = m.samples, bytes = d->state.active == ND2_RGB565 ? 2 : 4;
+    bool packed = t->version == XPDM_VERSION_AA_D24S8;
+    bool store = t->code == XPDM_STORE;
+    uint8_t *ram = (uint8_t *)d->pixels;
+    uint8_t *color = (uint8_t *)d->gpu + (bytes == 4 ? ND2_GPU_WORDS * 4 : 0);
+    unsigned zbytes = packed ? 4 : 2;
+    uint8_t *depth = packed ? (uint8_t *)rs8_packed_depth(d, bytes == 4) :
+                              (uint8_t *)(d->gpu + ND2_GPU_WORDS);
+    for (unsigned y = 0; y < t->height; ++y) {
+        uint8_t *row = color + y * ND2_GPU_PITCH * bytes;
+        uint8_t *z = depth + y * ND2_GPU_PITCH * zbytes;
+        for (unsigned i = 0; i < n; ++i) {
+            uint8_t *rgb = ram + m.color + (i * t->height + y) * t->pitch;
+            uint8_t *ds = ram + t->depth + (i * m.z_rows + y) * t->z_pitch;
+            if (store) {
+                memcpy(rgb, row + i * ND2_GPU_BYTES, t->width * bytes);
+                if (t->depth) memcpy(ds, z + i * ND2_GPU_BYTES, t->width * zbytes);
+            } else {
+                memcpy(row + i * ND2_GPU_BYTES, rgb, t->width * bytes);
+                if (t->depth) memcpy(z + i * ND2_GPU_BYTES, ds, t->width * zbytes);
+            }
+        }
+        if (store) rs8_resolve_row(ram + t->base + y * t->pitch, row, t->width, bytes, n);
+    }
+    if (store) {
+        d->texture_epoch = 0;
+        if (d->written < high) d->written = high;
+    } else {
+        d->gpu_samples = n;
+        d->gpu_used = true;
+    }
+}
+
 static unsigned rs8_exchange_samples(ND2 *d, unsigned op, const XpdmTarget *t, unsigned w, unsigned h)
 {
     XpdmSamples m;
-    if (!nd2_paged(d->state.active) || d->fence || d->swap.request || d->lfb.window ||
+    bool defer = false;
+#ifdef RS8_DEFER
+    defer = rs8_may_defer_samples(d, op);
+#endif
+    if (!nd2_paged(d->state.active) || (d->fence && !defer) || d->swap.request || d->lfb.window ||
         t->size != sizeof m || !nd2_request(d, &m, sizeof m) ||
         memcmp(t, &m.target, sizeof *t)) return ND2_INVALID;
     unsigned n = m.samples, bytes = d->state.active == ND2_RGB565 ? 2 : 4;
@@ -72,35 +119,17 @@ static unsigned rs8_exchange_samples(ND2 *d, unsigned op, const XpdmTarget *t, u
         if (high < end[k]) high = end[k];
     }
 
-    uint8_t *ram = (uint8_t *)d->pixels;
-    uint8_t *color = (uint8_t *)d->gpu + (bytes == 4 ? ND2_GPU_WORDS * 4 : 0);
-    unsigned zbytes = packed ? 4 : 2;
-    uint8_t *depth = packed ? (uint8_t *)rs8_packed_depth(d, bytes == 4) :
-                              (uint8_t *)(d->gpu + ND2_GPU_WORDS);
-    for (unsigned y = 0; y < t->height; ++y) {
-        uint8_t *row = color + y * ND2_GPU_PITCH * bytes;
-        uint8_t *z = depth + y * ND2_GPU_PITCH * zbytes;
-        for (unsigned i = 0; i < n; ++i) {
-            uint8_t *rgb = ram + m.color + (i * t->height + y) * t->pitch;
-            uint8_t *ds = ram + t->depth + (i * m.z_rows + y) * t->z_pitch;
-            if (store) {
-                memcpy(rgb, row + i * ND2_GPU_BYTES, t->width * bytes);
-                if (t->depth) memcpy(ds, z + i * ND2_GPU_BYTES, t->width * zbytes);
-            } else {
-                memcpy(row + i * ND2_GPU_BYTES, rgb, t->width * bytes);
-                if (t->depth) memcpy(z + i * ND2_GPU_BYTES, ds, t->width * zbytes);
-            }
+    bool image = m.present && t->width == w && t->height == h && t->pitch == w * bytes;
+#ifdef RS8_DEFER
+    if (defer) {
+        if (image) {
+            rs8_defer_samples(d, m, high);
+            return ND2_OK;
         }
-        if (store) rs8_resolve_row(ram + t->base + y * t->pitch, row, t->width, bytes, n);
+        nd2_sync(d);
     }
-    if (store) {
-        d->texture_epoch = 0;
-        if (d->written < high) d->written = high;
-        if (m.present && d->display_event && t->width == w && t->height == h && t->pitch == w * bytes)
-            d->display_event(d, ND2_DISPLAY_RENDER, t->base);
-    } else {
-        d->gpu_samples = n;
-        d->gpu_used = true;
-    }
+#endif
+    rs8_transfer_samples(d, m, high);
+    if (image && d->display_event) d->display_event(d, ND2_DISPLAY_RENDER, t->base);
     return ND2_OK;
 }

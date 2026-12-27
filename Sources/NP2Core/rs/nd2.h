@@ -86,11 +86,13 @@ typedef struct {
 
 // Only the bus owner sets this fence. A page may become the logical
 // front before its pixels can be consumed by the CPU or a host scan.
-// A driver waiting for the next use of the planes can leave the old
-// page on screen for one more core call. Never retain the host sink.
+// Leave the old page on screen while the driver waits for the planes.
+// A flip may cross at most one core boundary per submitted or queued
+// sample pass (one to four). Never retain the host sink.
 typedef struct {
     uint32_t base, previous;
-    bool image, flipped, polled, carried;
+    bool image, flipped, polled;
+    uint8_t carried, extra_passes;
     bool (*busy)(void);
 } ND2Fence;
 
@@ -163,9 +165,11 @@ static inline void nd2_frame_end(ND2 *d)
     if (d->swap.request) nd2_check_swap(d);
     ND2Fence *f = d->fence;
     if (!f) return;
-    if (f->flipped && f->polled && !f->carried && !d->sync_status && f->busy && f->busy())
-        f->carried = true;
-    else nd2_sync(d);
+    if (f->flipped && f->polled && f->carried <= f->extra_passes &&
+        !d->sync_status && f->busy && f->busy()) {
+        ++f->carried;
+        f->polled = false; // No carry without a fresh blocking wait.
+    } else nd2_sync(d);
 }
 
 bool nd2_create(ND2 *, uint8_t *(*page)(void *, uint32_t, bool), void *context);

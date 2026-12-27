@@ -278,6 +278,37 @@ static void rs8_move_faces(RS8Queue *a, RS8Offset from, RS8Offset to)
     }
 }
 
+// Preserve the original view and projection across sample submissions.
+// A single bus owner advances this sequence, including after a replay.
+typedef struct {
+    RS8Region region;
+    RS8View base;
+    RS8Offset previous;
+    unsigned mask;
+} RS8Passes;
+
+static RS8Passes rs8_passes(const RS8Queue *a)
+{
+    unsigned mask = (a->aa & RS8_AA_MASK) >> RS8_AA_SHIFT;
+    unsigned planes = (1u << rs8_sample_count(a->aa)) - 1;
+    return (RS8Passes){.region = a->region, .base = a->view[0], .mask = mask & planes};
+}
+
+static void rs8_select_pass(RS8Queue *a, RS8Passes *p)
+{
+    unsigned i = (unsigned)__builtin_ctz(p->mask);
+    p->mask &= p->mask - 1;
+    a->view[0] = rs8_sample_view(p->base, i);
+    a->region = p->region;
+    unsigned position = rs8_position(a->aa, i);
+    if (position) {
+        RS8Offset offset = rs8_offset(position);
+        rs8_move_faces(a, p->previous, offset);
+        p->previous = offset;
+        a->region.features |= position << RS8_POSITION_SHIFT;
+    }
+}
+
 static void rs8_drain(RS8Target *immediate)
 {
     RS8Queue *a = &rs8_queue;
@@ -290,21 +321,10 @@ static void rs8_drain(RS8Target *immediate)
 #endif
     if (!a->aa) rs8_pass(a, immediate);
     else {
-        RS8Region region = a->region;
-        RS8View base = a->view[0];
-        RS8Offset previous = {0};
+        RS8Passes passes = rs8_passes(a);
         unsigned passed = 0;
-        for (unsigned i = 0; i < rs8_sample_count(a->aa); ++i) {
-            if (!(a->aa & (1u << (RS8_AA_SHIFT + i)))) continue;
-            a->view[0] = rs8_sample_view(base, i);
-            a->region = region;
-            unsigned position = rs8_position(a->aa, i);
-            if (position) {
-                RS8Offset offset = rs8_offset(position);
-                rs8_move_faces(a, previous, offset);
-                previous = offset;
-                a->region.features |= position << RS8_POSITION_SHIFT;
-            }
+        while (passes.mask) {
+            rs8_select_pass(a, &passes);
             rs8_pass(a, immediate);
             if (immediate) passed += immediate->samples;
         }
