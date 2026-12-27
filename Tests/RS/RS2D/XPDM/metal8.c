@@ -1165,9 +1165,9 @@ int main(void)
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
     puts("RS-GPU subpixel ramps, 131072 D16 values + 131072 texture samples exact on Metal and replay");
-    for (unsigned mask = 0; mask < 8; ++mask)
-        mesh_band_edges(mask & 1, mask & 2, mask & 4);
-    puts("RS-GPU 1/256 edge ownership, 524288 indexed and projected samples exact on Metal and replay");
+    for (unsigned mask = 0; mask < 16; ++mask)
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8);
+    puts("RS-GPU 1/256 edge ownership, 1015808 indexed and projected samples exact on Metal and replay");
     for (unsigned mask = 0; mask < 8; ++mask) mesh_constant_depth(mask & 1, mask & 2, mask & 4);
     compute_only = true;
     for (unsigned packed = 0; packed < 2; ++packed) mesh_constant_depth(packed, true, false);

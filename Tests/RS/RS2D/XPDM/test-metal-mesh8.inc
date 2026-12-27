@@ -698,11 +698,13 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, unsigned fog, boo
 
 // Projected and indexed draws must agree on which side owns a shared
 // edge. Move it by fractions of a pixel, including half-way ties around
-// an integer centre. Each band has a distinct constant colour.
-static void mesh_band_edges(bool vertical, bool projected, bool recovery)
+// an integer centre. Each band has a distinct constant colour. With a
+// 480 pixel viewport, compute offsets relative to the centre so adding
+// 1 to NDC before scaling would place five edges on the wrong side.
+static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool centred)
 {
     typedef struct { float x, y, z; uint32_t color; } Vertex;
-    enum { N = 128, W = 4*N, H = 128 };
+    const unsigned N = centred ? 120 : 128, W = 4*N, H = 128;
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
              .gpu = calloc(1, ND2_GPU_BYTES)};
@@ -722,6 +724,8 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery)
             unsigned j = i + (k & 1);
             int shift = j && j < N ? (int)(j % 7) - 3 : 0;
             float u = (4*j + shift/512.f)*(2.f/W) - 1, a = (k & 2) ? 1 : -1;
+            if (centred)
+                u = (4*j - W*.5f + (j >= 30 && j < N)/512.f) / (W*.5f);
             *v++ = (Vertex){vertical ? a : u, vertical ? -u : -a, .25f, 0xff000000 | (i+1)*0x010101};
         }
         unsigned j = 4*i;
@@ -732,7 +736,7 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery)
     unsigned errors = 0;
     for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
         unsigned k = vertical ? y : x, band = k / 4;
-        if (k % 4 == 0 && band % 7 >= 4) --band;
+        if (k % 4 == 0 && (centred ? band >= 30 : band % 7 >= 4)) --band;
         unsigned got = view.xrgb[y*view.stride+x] & 0xffffff;
         if (got == (band+1)*0x010101) continue;
         if (!errors) fprintf(stderr, "band %u at (%u,%u) projected=%d recovery=%d: got %06x\n",

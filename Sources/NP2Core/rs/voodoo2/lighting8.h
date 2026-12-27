@@ -50,6 +50,9 @@ static bool rs8_finite(RS8Vec v)
 
 static inline RS8Vec rs8_mul(RS8Vec v, const RS8Matrix *m)
 {
+    // Match the separate products and sums in Metal meshMap. Even
+    // one ULP can move a corner across a subpixel rounding boundary.
+#pragma clang fp contract(off)
     return v.x * m->row[0] + v.y * m->row[1] + v.z * m->row[2] + v.w * m->row[3];
 }
 
@@ -577,8 +580,11 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     RS8Vec ndc = p->p * rw;
     if (!rs8_finite(ndc) || fabsf(ndc.x) > rs8_guard + .01f || fabsf(ndc.y) > rs8_guard + .01f)
         return false;
-    v->x = t->x + (ndc.x + 1.f) * (.5f * t->width);
-    v->y = t->y + (1.f - ndc.y) * (.5f * t->height);
+    // The viewport scale and offset, on the other hand, round once.
+    // Adding 1 to NDC first loses precision on e.g. a 480-line image.
+    float half_w = .5f * t->width, half_h = .5f * t->height;
+    v->x = fmaf(ndc.x, half_w, t->x + half_w);
+    v->y = fmaf(-ndc.y, half_h, t->y + half_h);
     v->z = c->z0 + (c->z1 - c->z0) * fmaxf(0.f, fminf(1.f, ndc.z));
     v->rw = c->sampled ? rw : 1.f;
     v->u = p->uv.x;

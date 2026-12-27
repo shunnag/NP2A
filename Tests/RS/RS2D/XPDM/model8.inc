@@ -163,6 +163,17 @@ static void model_flat_order(void)
     }
 }
 
+// Both products round to one in the Metal transform. Contracting either
+// multiplication with the add would leave a spurious residual of 2^-26.
+static void model_matrix_rounding(void)
+{
+    volatile float step = 0x1p-13f;
+    float a = 1.f + step, b = 1.f - step;
+    RS8Matrix m = {.row = {{b,0,0,0}, {-b,0,0,0}, {0,0,1,0}, {0,0,0,1}}};
+    RS8Vec p = rs8_mul((RS8Vec){a,a,.25f,1}, &m);
+    assert(p.x == 0 && p.z == .25f && p.w == 1);
+}
+
 static void model_flat_attributes(void)
 {
     RS8Packet q = {.style = {.shade = 1}};
@@ -342,6 +353,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_wide_span();
     model_snapped_attributes();
     model_flat_order();
+    model_matrix_rounding();
     model_flat_attributes();
 #if defined(__APPLE__)
     model_spans(model);
