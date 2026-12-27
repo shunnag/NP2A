@@ -1,11 +1,17 @@
-/* Full-screen D3D8/9 sample coverage. Read the actual front buffer
+/* Full-screen and windowed D3D8/9 sample coverage. Read the front buffer
  * through the system runtime after each Present, never lock an MSAA
  * back buffer. No driver or host constants are used for the reference.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
-static BOOL sample_test;
+static BOOL sample_test, aa_windowed, aa_argb;
 static unsigned aa_frames, aa_count, aa_x, aa_y;
 static ZSurface *aa_front;
+static unsigned aa_left, aa_top, aa_width, aa_height;
+enum { AA_W = 512, AA_H = 384 };
+static DWORD aa_border[2 * (AA_W + AA_H + 2)];
+#if DIRECT3D_VERSION >= 0x0900
+static BOOL aa_check_alpha(BOOL fixed, unsigned pass);
+#endif
 typedef struct { float x, y, z, rhw; DWORD color; } AAVertex;
 
 static BOOL aa_error(const char *name)
@@ -19,10 +25,10 @@ static BOOL aa_caps(ZApi *api, D3DFORMAT format, unsigned type)
 {
 #if DIRECT3D_VERSION >= 0x0900
     DWORD levels = 0;
-    TRY("AA format", api->lpVtbl->CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL, format, FALSE, type, &levels));
+    TRY("AA format", api->lpVtbl->CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL, format, aa_windowed, type, &levels));
     if (levels != (type == 1 ? 2u : 1u)) return aa_error("Quality levels");
 #else
-    TRY("AA format", api->lpVtbl->CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL, format, FALSE, type));
+    TRY("AA format", api->lpVtbl->CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL, format, aa_windowed, type));
 #endif
     return TRUE;
 }
@@ -69,7 +75,31 @@ static unsigned aa_rgb(unsigned x, unsigned y, BOOL fixed, unsigned pass)
     return bits == 16 ? (red << 11) | (g << 5) | b : (red << 16) | (g << 8) | b;
 }
 
-static BOOL aa_read(BOOL fixed, unsigned pass)
+// Sample one row/column just outside the client on each side. Compare
+// only while stationary. Moving a window invalidates its previous area.
+static BOOL aa_surround(const D3DLOCKED_RECT *r, BOOL before)
+{
+    unsigned used = 0, right = aa_left + aa_width, bottom = aa_top + aa_height;
+    for (unsigned y = aa_top-1; y <= bottom; ++y) {
+        const DWORD *row = (const DWORD *)((const BYTE *)r->pBits + y*r->Pitch);
+        unsigned step = y == aa_top-1 || y == bottom ? 1 : aa_width+1;
+        for (unsigned x = aa_left-1; x <= right; x += step) {
+            DWORD pixel = row[x] & 0xffffff;
+            if (before) aa_border[used] = pixel;
+            else if (aa_border[used] != pixel) {
+                aa_x = x;
+                aa_y = y;
+                expected = aa_border[used];
+                actual = pixel;
+                return FALSE;
+            }
+            ++used;
+        }
+    }
+    return TRUE;
+}
+
+static BOOL aa_read(BOOL fixed, unsigned pass, BOOL before)
 {
 #if DIRECT3D_VERSION >= 0x0900
     TRY("Read AA front", dev->lpVtbl->GetFrontBufferData(dev, 0, aa_front));
@@ -79,10 +109,14 @@ static BOOL aa_read(BOOL fixed, unsigned pass)
     D3DLOCKED_RECT r;
     TRY("Lock AA copy", aa_front->lpVtbl->LockRect(aa_front, &r, NULL, D3DLOCK_READONLY));
     BOOL ok = r.pBits && r.Pitch >= (int)width*4 && !(r.Pitch & 3) && (unsigned)r.Pitch <= 0x7fffffffu/height;
-    for (aa_y = 0; ok && aa_y < 128; ++aa_y) {
-        const DWORD *row = (const DWORD *)((BYTE *)r.pBits + (aa_y+32)*r.Pitch);
+    if (ok && aa_windowed && !aa_surround(&r, before)) {
+        aa_front->lpVtbl->UnlockRect(aa_front);
+        return aa_error("AA window border");
+    }
+    for (aa_y = 0; ok && !before && aa_y < 128; ++aa_y) {
+        const DWORD *row = (const DWORD *)((BYTE *)r.pBits + (aa_top+aa_y+32)*r.Pitch);
         for (aa_x = 0; aa_x < 128; ++aa_x) {
-            DWORD rgb = row[aa_x+32];
+            DWORD rgb = row[aa_left+aa_x+32];
             actual = bits == 16 ? ((rgb>>8)&0xf800) | ((rgb>>5)&0x7e0) | ((rgb>>3)&31) : rgb & 0xffffff;
             expected = aa_rgb(aa_x, aa_y, fixed, pass);
             if (expected != actual) {
@@ -96,15 +130,36 @@ static BOOL aa_read(BOOL fixed, unsigned pass)
     return ok || aa_error("AA pitch");
 }
 
+static BOOL aa_move(unsigned pass)
+{
+    aa_left = pass ? (width-aa_width)/2 + 9 : 63;
+    aa_top = pass ? (height-aa_height)/2 + 5 : 43;
+    if (aa_left + aa_width >= width || aa_top + aa_height >= height ||
+        !MoveWindow(window, aa_left, aa_top, aa_width, aa_height, TRUE)) return aa_error("Move AA window");
+    POINT origin = {0, 0};
+    RECT box;
+    if (!GetClientRect(window, &box) || !ClientToScreen(window, &origin) ||
+        origin.x != (LONG)aa_left || origin.y != (LONG)aa_top ||
+        box.right != (LONG)aa_width || box.bottom != (LONG)aa_height) return aa_error("AA client");
+    return TRUE;
+}
+
 static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
 {
     BOOL fixed = type == 1;
     D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
+    if (aa_argb) color = D3DFMT_A8R8G8B8;
     D3DFORMAT depth = packed ? D3DFMT_D24S8 : D3DFMT_D16;
     if (!aa_caps(api, color, type) || !aa_caps(api, depth, type)) return FALSE;
     D3DPRESENT_PARAMETERS p = {.BackBufferWidth=width,.BackBufferHeight=height,.BackBufferFormat=color,
         .BackBufferCount=1,.MultiSampleType=type,.SwapEffect=D3DSWAPEFFECT_DISCARD,.hDeviceWindow=window,
         .EnableAutoDepthStencil=TRUE,.AutoDepthStencilFormat=depth};
+    if (aa_windowed) {
+        p.Windowed = TRUE;
+        p.BackBufferWidth = aa_width = aa_count == 2 ? 320 : AA_W;
+        p.BackBufferHeight = aa_height = aa_count == 2 ? 240 : AA_H;
+        if (!aa_move(0)) return FALSE;
+    }
 #if DIRECT3D_VERSION >= 0x0900
     if (fixed) p.MultiSampleQuality = aa_count == 4;
 #endif
@@ -135,15 +190,17 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
     AA_STATE(ZWRITEENABLE,TRUE);
     AA_STATE(DITHERENABLE,FALSE);
     for (unsigned pass = 0; pass < 2; ++pass) {
+        if (aa_windowed && pass && !aa_move(pass)) return FALSE;
         if (!pump(FALSE)) return aa_error("Cancelled");
+        if (aa_windowed && !aa_read(fixed, pass, TRUE)) return FALSE;
         DWORD mask = pass ? (1u << (aa_count-1)) - 1 : 1;
-        AA_CALL(Clear, 0, NULL, packed ? 7 : 3, 0xff0000ff, 1.f, 0);
+        AA_CALL(Clear, 0, NULL, packed ? 7 : 3, aa_argb ? 0x100000ff : 0xff0000ff, 1.f, 0);
         TRY("AA scene", dev->lpVtbl->BeginScene(dev));
         AA_STATE(MULTISAMPLEANTIALIAS,TRUE);
         AA_STATE(MULTISAMPLEMASK,~0u);
         if (!aa_draw(32,32,.25f,~0u,TRUE)) return FALSE;
         if (!fixed) AA_STATE(MULTISAMPLEMASK,mask);
-        if (!aa_draw(96,32,.25f,0xffff0000,FALSE)) return FALSE;
+        if (!aa_draw(96,32,.25f,aa_argb ? 0xe6ff0000 : 0xffff0000,FALSE)) return FALSE;
         AA_STATE(MULTISAMPLEMASK,~0u);
         AA_STATE(MULTISAMPLEANTIALIAS,FALSE);
         if (!aa_draw(32,96,.25f,~0u,TRUE)) return FALSE;
@@ -152,15 +209,19 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
         // cannot give the correct red/green mixture in the second tile.
         TRY("Resume AA", dev->lpVtbl->BeginScene(dev));
         AA_STATE(MULTISAMPLEANTIALIAS,TRUE);
-        if (!aa_draw(96,32,.5f,0xff00ff00,FALSE)) return FALSE;
+        if (!aa_draw(96,32,.5f,aa_argb ? 0x4600ff00 : 0xff00ff00,FALSE)) return FALSE;
         if (!fixed) AA_STATE(MULTISAMPLEMASK,0);
         if (!fixed && !aa_draw(96,96,.5f,~0u,FALSE)) return FALSE;
         D3DRECT rect = {112,112,144,144};
-        AA_CALL(Clear, 1, &rect, D3DCLEAR_TARGET, software ? 0xff00ffff : 0xffffff00, 1.f, 0);
+        DWORD fill = (aa_argb ? 0x7c000000 : 0xff000000) | (software ? 0x00ffff : 0xffff00);
+        AA_CALL(Clear, 1, &rect, D3DCLEAR_TARGET, fill, 1.f, 0);
         TRY("Finish AA", dev->lpVtbl->EndScene(dev));
+#if DIRECT3D_VERSION >= 0x0900
+        if (aa_argb && !aa_check_alpha(fixed, pass)) return FALSE;
+#endif
         AA_CALL(Present, NULL, NULL, NULL, NULL);
         Sleep(80);
-        if (!aa_read(fixed, pass)) return FALSE;
+        if (!aa_read(fixed, pass, FALSE)) return FALSE;
         ++aa_frames;
     }
     aa_front->lpVtbl->Release(aa_front);
@@ -174,10 +235,21 @@ static BOOL aa_run(ZApi *api)
 {
     static const unsigned widths[] = {640,800,1024};
     BOOL ok = TRUE;
-    for (unsigned i = 0; i < 6 && ok; ++i) {
-        width = widths[i/2];
-        height = width*3/4;
-        bits = i&1 ? 32 : 16;
+    if (aa_windowed) {
+        D3DDISPLAYMODE mode;
+        TRY("AA desktop", api->lpVtbl->GetAdapterDisplayMode(api, 0, &mode));
+        width = mode.Width;
+        height = mode.Height;
+        bits = mode.Format == D3DFMT_R5G6B5 ? 16 : mode.Format == D3DFMT_X8R8G8B8 ? 32 : 0;
+        if (!bits || (aa_argb && bits != 32) || width < 640 || height < 480 || width > 4096 || height > 4096)
+            return aa_error("AA desktop format");
+    }
+    for (unsigned i = 0; i < (aa_windowed ? 1u : 6u) && ok; ++i) {
+        if (!aa_windowed) {
+            width = widths[i/2];
+            height = width*3/4;
+            bits = i&1 ? 32 : 16;
+        }
         D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
         BOOL packed = bits == 32 && SUCCEEDED(api->lpVtbl->CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
                             color, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24S8));
@@ -187,7 +259,7 @@ static BOOL aa_run(ZApi *api)
     }
 #if DIRECT3D_VERSION >= 0x0900
     if (ok && SUCCEEDED(api->lpVtbl->CheckDeviceMultiSampleType(api,0,D3DDEVTYPE_HAL,
-                    D3DFMT_X8R8G8B8,FALSE,D3DMULTISAMPLE_NONMASKABLE,NULL))) {
+                    bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8,aa_windowed,D3DMULTISAMPLE_NONMASKABLE,NULL))) {
         for (aa_count = 2; aa_count <= 4; aa_count += 2) {
             if (!(ok = aa_mode(api, 1, FALSE))) break;
         }
@@ -206,7 +278,14 @@ static BOOL aa_run(ZApi *api)
 
 static void aa_message(char *message, unsigned version, BOOL ok)
 {
-    if (ok) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
+    if (ok && aa_argb) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
+                      "Windowed ARGB 320 x 240 and 512 x 384\r\n"
+                      "2x and 4x, back buffer alpha, visible RGB, desktop border", version, aa_frames, samples);
+    else if (ok && aa_windowed) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
+                      "Windowed 320 x 240 and 512 x 384 on %u x %u / %u bit\r\n"
+                      "2x and 4x, move, resize, desktop border%s",
+                      version, aa_frames, samples, width, height, bits, aa_frames == 8 ? ", NONMASKABLE" : "");
+    else if (ok) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "2x and 4x, coverage, depth, sample mask, flip%s",
                       version, aa_frames, samples, aa_frames == 28 ? ", NONMASKABLE" : "");

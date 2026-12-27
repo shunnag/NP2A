@@ -12,8 +12,11 @@ static const D3DNTHALDEVICEDESC_V1 *legacy8;
 #ifdef RS_XPDM_GPU
 static BOOL sample_format8(DWORD format)
 {
-    return primary && primary->multisample &&
-           (format == 22 || format == 23 || format == 70 || (format == 75 && primary->d24s8));
+    if (!primary || !primary->multisample) return FALSE;
+#ifdef RS_XPDM_DDI9
+    if (format == 21) return primary->ddi9 && primary->argb;
+#endif
+    return format == 22 || format == 23 || format == 70 || (format == 75 && primary->d24s8);
 }
 #endif
 
@@ -55,9 +58,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     case 0x16: { // DD_MULTISAMPLEQUALITYLEVELSDATA
         if (expected < 28 || !sample_format8(args[4])) return FALSE;
         unsigned kind = args[5] >> 1;
-        // Only flip-style presentation. Two NONMASKABLE qualities
-        // enumerate the same patterns as maskable 2x and 4x.
-        args[6] = !(args[5] & 1) ? 0 : kind == 1 ? 2 : kind == 2 || kind == 4;
+        // Both flip and blit presentation use the same resolve. Two
+        // NONMASKABLE qualities select the same patterns as 2x and 4x.
+        args[6] = kind == 1 ? 2 : kind == 2 || kind == 4;
         d->dwActualSize = 28;
         break;
     }
@@ -329,10 +332,13 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         }
 #endif
 #ifdef RS_XPDM_GPU
-        if (sample_format8(f.dwFourCC)) {
+        if (sample_format8(f.dwFourCC) &&
+            (f.dwOperations & (D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET |
+                                D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET))) {
             // Bit (n-1) offers n samples. D3D9 also requires the
             // NONMASKABLE bit or it ignores the numbered schemes.
             f.MultiSampleCaps.wFlipMSTypes = 2 | 8 | (args[5] >= 0x900 && args[5] < 0xa00);
+            f.MultiSampleCaps.wBltMSTypes = f.MultiSampleCaps.wFlipMSTypes;
         }
 #endif
         vertex_copy8(args + 5, &f, sizeof f);

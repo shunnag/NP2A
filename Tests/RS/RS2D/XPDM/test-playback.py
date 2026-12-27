@@ -99,6 +99,24 @@ for sw in (False, True):
             rows[i + 32] = top + blend * 64 + bg * 864
             rows[i + 96] = tri + bg * (i + 16) + center * 32 + bg * 880
         check(rows, dx9, sw)
+        # The last window is 512x384 at (265,197). Keep a different
+        # desktop colour on all sides and include the final client row.
+        desk = bytes.fromhex("363636")
+        window = [desk * 1024] * 768
+        for y in range(384):
+            window[197+y] = desk * 265 + rows[y][:512*3] + desk * 247
+        check(window, dx9, sw, True)
+        for x, y in ((265, 197), (360, 230), (776, 580)):
+            original = window[y]
+            k = x * 3
+            window[y] = original[:k] + desk + original[k+3:]
+            try:
+                check(window, dx9, sw, True)
+            except SystemExit as failure:
+                assert f"line {y}" in str(failure)
+            else:
+                raise AssertionError((x, y))
+            window[y] = original
         for x, y in ((31, 32), (95, 33), (96, 95), (95, 97), (112, 112), (1023, 767)):
             row = rows[y]
             k = x * 3
@@ -124,9 +142,11 @@ for sw in (False, True):
 with TemporaryDirectory() as folder:
     path = Path(folder)
     for dx9, frames, draws, metal, direct in ((False, 24, 120, 648, 288), (True, 28, 136, 768, 328),
-                                              (True, 32, 148, 836, 356)):
+                                              (True, 32, 148, 836, 356), (True, 34, 154, 870, 370),
+                                              (False, 4, 20, 108, 48), (True, 8, 36, 228, 88),
+                                              (True, 0, 36, 228, 88)):
         for renderer in ("metal", "cpu"):
-            for n, calls, delta, refused in ((frames, draws, 0, 0), (frames-1, draws, 0, 0),
+            for n, calls, delta, refused in ((frames, draws, 0, 0), (abs(frames-1), draws, 0, 0),
                                               (frames, draws+1, 0, 0), (frames, draws, -1, 0),
                                               (frames, draws, 0, 1)):
                 gpu = renderer == "metal"
@@ -134,7 +154,8 @@ with TemporaryDirectory() as folder:
                                           f"metal={metal+delta if gpu else 0} direct={0 if gpu else direct+delta} "
                                           f"replays=0 replayed=0 refused={refused}\n")
                 try:
-                    app["check_raster"](path, 0, renderer, d3d9=dx9, aa=True, resolve=draws == 148)
+                    app["check_raster"](path, 0, renderer, d3d9=dx9, aa=True, resolve=draws >= 148,
+                                         resolve_alpha=draws == 154, aawin=frames < 10, aargb=frames == 0)
                 except SystemExit:
                     assert (n, calls, delta, refused) != (frames, draws, 0, 0)
                 else:
@@ -423,8 +444,21 @@ with TemporaryDirectory() as folder:
            "--display", "rs-gpu", "--desktop-16-fd", "10000", "--llvm-mingw", folder]
     dummy = log.with_suffix(".hdi")
     dummy.touch()
-    base_args = ["--disk", str(dummy), "--display", "rs-gpu", "--flips",
-                 "--gpu-log", str(log.with_suffix(".screen.log"))]
+    window_args = ["--disk", str(dummy), "--display", "rs-gpu"]
+    base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
+    default = app["options"](base_args)
+    assert default.playback_timeout is None and default.timeout == 720
+    slow = app["options"]([*base_args, "--playback-timeout", "2400"])
+    assert slow.playback_timeout == 2400 and slow.timeout == 2460
+    assert app["options"]([*base_args, "--playback-timeout", "2400", "--timeout", "3000"]).timeout == 3000
+    failed = Path(folder) / "private-output.log"
+    failed.write_bytes(b"RS-GPU frame=789 ns=1 width=320\nselftest: timed out before frame 793\n"
+                       b"RS-GPU frame=80 /private/pic.png\n/private/path\nselftest: timeout\n")
+    message = app["playback_failure"](failed, 3, 920.19)
+    assert "watchdog" in message and "before frame 793" in message and "presentation 789" in message
+    assert "private" not in message and "920.2 s" in message
+    assert "signal 9" in app["playback_failure"](failed, -9, 45)
+    assert "without a report" in app["playback_failure"](failed, 0, 45)
     probe9 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                              "--renderer", "cpu", "--rsdx9-sw"])
     assert probe9.rsdx9_fd == probe9.probe_frame == 13900
@@ -512,9 +546,15 @@ with TemporaryDirectory() as folder:
         assert getattr(depth, f"rsdx{version}_mode") == "lockz" and getattr(depth, f"rsdx{version}_sw")
         aa = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aa", opt + "sw"])
         assert getattr(aa, f"rsdx{version}_mode") == "aa" and getattr(aa, f"rsdx{version}_sw")
+        win = app["options"]([*window_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aawin", opt + "sw"])
+        assert getattr(win, f"rsdx{version}_mode") == "aawin" and getattr(win, f"rsdx{version}_sw")
         assert not any(getattr(depth, "rsdx9_" + name) for name in app["DX9_PROBES"])
     res = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-resolve"])
     assert res.rsdx9_aa and res.rsdx9_mode == "resolve"
+    res = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-resolve-alpha"])
+    assert res.rsdx9_aa and res.rsdx9_resolve and res.rsdx9_mode == "resolvealpha"
+    rgb = app["options"]([*window_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-aargb"])
+    assert rgb.rsdx9_aa and rgb.rsdx9_aawin and rgb.rsdx9_mode == "aargb"
     assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 237-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
@@ -578,6 +618,8 @@ with TemporaryDirectory() as folder:
     assert delayed.presentation_start == 75
     for extra, key in [
         (["--presentation-start", "1"], b"requires --presentation-window"),
+        (["--playback-timeout", "0"], b"--playback-timeout requires"),
+        (["--playback-timeout", "4294967296"], b"--playback-timeout requires"),
         (["--presentation-window", "--presentation-start", "0"], b"a positive frame"),
         (["--presentation-window", "--presentation-start", "12000", "--frames", "12000"], b"a positive frame"),
         (["--presentation-window"], b"requires --flips and --gpu-log"),
@@ -622,6 +664,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--rsdx9-aa"], b"--rsdx9-aa requires"),
         (["--rsdx9-resolve"], b"--rsdx9-resolve requires"),
+        (["--rsdx9-aawin"], b"--rsdx9-aawin requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),
         (["--glide-lod"], b"--glide-lod requires"),
@@ -643,6 +686,9 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-aa", "--rsdx9-lockz"], b"--rsdx9-aa requires"),
         (["--rsdx9-aa", "--rsdx9-ddi9"], b"--rsdx9-aa requires"),
         (["--rsdx9-resolve", "--rsdx9-lockz"], b"--rsdx9-resolve requires"),
+        (["--rsdx9-resolve-alpha", "--rsdx9-aawin"], b"--rsdx9-resolve requires"),
+        (["--rsdx9-aa", "--rsdx9-aawin"], b"--rsdx9-aawin requires"),
+        (["--rsdx9-aawin", "--flips"], b"Windowed AA uses blits"),
         (["--fast-until", "14000"], b"end fast forward"),
     ]:
         bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *base_args,

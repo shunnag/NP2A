@@ -168,7 +168,19 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
     return DDHAL_DRIVER_NOTHANDLED;
 }
 
-// Only same-format unscaled rectangles in this adapter's VRAM.
+#ifdef RS_XPDM_DDI9
+// A windowed back buffer can have alpha while the 32-bit desktop
+// ignores its high byte. Keep this exception off both scan pages.
+static BOOL window_argb9(const Display *p, PDD_SURFACE_LOCAL s)
+{
+    DWORD caps = s->ddsCaps.dwCaps;
+    return p->argb && p->bpp == 32 && s->lpGbl->fpVidMem >= XPDM_HEAP &&
+           (caps & DDSCAPS_3DDEVICE) && !(caps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP)) &&
+           local_format(p, s) == RS8_8888;
+}
+#endif
+
+// Only same-layout unscaled rectangles in this adapter's VRAM.
 // Never follow a DD application address or use a primary's pitch for a
 // different surface. Unknown operations return to the runtime.
 static PDD_SURFACE_GLOBAL video_surface(const Display *p, PDD_SURFACE_LOCAL s, const RECTL *r)
@@ -181,8 +193,13 @@ static PDD_SURFACE_GLOBAL video_surface(const Display *p, PDD_SURFACE_LOCAL s, c
         (DWORD)r->right > g->wWidth || (DWORD)r->bottom > g->wHeight)
         return NULL;
     if ((s->dwFlags & DDRAWISURF_HASPIXELFORMAT) &&
-        (g->ddpfSurface.dwFlags != DDPF_RGB || g->ddpfSurface.dwRGBBitCount != p->bpp))
+        (g->ddpfSurface.dwFlags != DDPF_RGB || g->ddpfSurface.dwRGBBitCount != p->bpp)) {
+#ifdef RS_XPDM_DDI9
+        if (!window_argb9(p, s)) return NULL;
+#else
         return NULL;
+#endif
+    }
     if (!g->fpVidMem) {
         // A flip can put the initial primary address on a back buffer.
         if (!(s->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP))) return NULL;

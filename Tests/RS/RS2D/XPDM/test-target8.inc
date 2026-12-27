@@ -165,6 +165,25 @@ static void test_multisample8(void)
     f.sampling.type = 2;
     assert(sample_flags8(&f,FALSE) == RS8_AA2);
     assert(!xpdm_sample_count(0x22) && !xpdm_sample_count(3) && !xpdm_sample_count(0x41));
+    // The very first windowed back buffer can carry alpha. Switching
+    // to a second, opaque target and back must retain both attributes.
+    memset(&f, 0, sizeof f);
+    f.handle = 8;
+    f.argb = f.alpha_target = TRUE;
+    f.target.base = FB_SIZE;
+    f.target.pitch = 1280;
+    f.packet.width = f.target.draw.width = 320;
+    f.packet.height = f.target.draw.height = 240;
+    vertex_init8(&f);
+    f.sampling = (Samples8){2, 2 * FB_SIZE, 0};
+    attach_initial8(&f);
+    assert(surface8(&f,8)->alpha && surface8(&f,8)->sample_type == 2);
+    assert(keep_color9(&f,9,3*FB_SIZE,1280,320,240,RS8_X8888,FALSE));
+    assert(select_target8(&f,9,0) && !f.alpha_target && !f.sampling.type);
+    assert(select_target8(&f,8,0) && f.alpha_target && f.sampling.type == 2);
+    clear[1] = 1;
+    assert(commands(&f,(BYTE *)clear,sizeof clear,NULL,&error));
+    assert(f.packet.op == (RS8_CLEAR | RS8_AA2 | RS8_ARGB));
     stores = binds = pushes = 0;
     puts("RS-GPU: AA states, NONMASKABLE quality, target exchange and rotated flip handles OK");
 }

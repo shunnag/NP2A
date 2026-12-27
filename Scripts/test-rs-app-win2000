@@ -213,9 +213,13 @@ def dx9_counts(probes):
 
 def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False, glide_mirror=False,
                  glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_aux16=False,
-                 d3d9=False, software=False, lockz=False, aa=False, resolve=False, **probes):
+                 d3d9=False, software=False, lockz=False, aa=False, resolve=False, resolve_alpha=False,
+                 aawin=False, aargb=False, **probes):
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
-    require(not resolve or (d3d9 and aa), "Offscreen resolve requires Direct3D 9 AA")
+    require(not resolve or (d3d9 and aa and not aawin), "Offscreen resolve requires full-screen Direct3D 9 AA")
+    require(not resolve_alpha or resolve, "Multisample alpha requires offscreen resolve")
+    require(not aawin or aa, "Windowed AA requires a sample test")
+    require(not aargb or (aawin and d3d9), "Back buffer alpha requires a Direct3D 9 window")
     # Keep private file paths and unrelated app output out of test logs.
     rows = re.findall(rb"^RS8 ends=(\d+) draws=(\d+) batches=(\d+) metal=(\d+) direct=(\d+) "
                       rb"replays=(\d+) replayed=(\d+) refused=(\d+)$", (path / "log").read_bytes(), re.M)
@@ -340,16 +344,22 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     if aa:
         # Two clipped fans and three strips. The CPU counts submitted
         # faces, Metal counts the passes selected by the sample masks.
-        frames = 28 if d3d9 else 24
-        minimum_draws = 120 + 16 * d3d9
-        faces = (288 + 40 * d3d9) if direct else (648 + 120 * d3d9)
+        modes = 1 if aawin else 6
+        frames = 4 * modes + 4 * d3d9
+        if aargb:
+            # Resolving the back buffer before each Present stores its
+            # dirty samples directly. No separate RS8_END is emitted.
+            frames = 0
+        minimum_draws = 20 * modes + 16 * d3d9
+        faces = (48 * modes + 40 * d3d9) if direct else (108 * modes + 120 * d3d9)
         if resolve:
-            # Four offscreen passes. Five faces on all samples and
-            # two on the first sample. Reading the occlusion results
-            # adds one RS8_END per pass without flipping the display.
-            frames += 4
-            minimum_draws += 12
-            faces += 28 if direct else 68
+            # Two passes per format, each with five faces on all samples
+            # and two on the first. Reading the occlusion results adds
+            # one RS8_END per pass without flipping the display.
+            formats = 3 if resolve_alpha else 2
+            frames += 2 * formats
+            minimum_draws += 6 * formats
+            faces += (14 if direct else 34) * formats
         require(ends == frames and draws == minimum_draws and not (metal and direct or replays or replayed),
                 "Incomplete multisample pass or fallback")
     require(ends >= frames and draws >= minimum_draws and metal + direct + replayed == faces and not refused,
@@ -465,19 +475,25 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
     print(f"Glide {api}: 6 frames, {samples:,} guest samples, {pixels:,} displayed pixels match")
 
 
-def check_aa_rows(rows, d3d9, software):
+def check_aa_rows(rows, d3d9, software, windowed=False):
     """Verify the resolved display, including the four tiles and their surround."""
     blue = bytes.fromhex("ff0000")
     white, half = bytes.fromhex("ffffff"), bytes.fromhex("ff8080")
     # The last D3D9 frame is NONMASKABLE. D3D8 enables samples 0..2.
     mixed = bytes.fromhex("0000ff" if d3d9 else "0040bf")
     fill = bytes.fromhex("ffff00" if software else "00ffff")
+    # The second move is nine pixels right and five below centre.
+    left, top, w, h = (265, 197, 512, 384) if windowed else (0, 0, 1024, 768)
     count = 0
     for y, row in enumerate(rows):
-        expected = bytearray(blue * 1024)
-        if 32 <= y < 160:
+        count += 1
+        require(len(row) == 1024*3, f"Incomplete multisample line {y}")
+        if not top <= y < top+h:
+            continue
+        expected = bytearray(blue * w)
+        if top+32 <= y < top+160:
             for x in range(128):
-                local = y - 32
+                local = y - top - 32
                 if x < 64:
                     distance = x + local % 64
                     pixel = white if distance < 64 else half if local < 64 and distance == 64 else blue
@@ -489,16 +505,17 @@ def check_aa_rows(rows, d3d9, software):
                     continue
                 start = (x + 32) * 3
                 expected[start:start+3] = pixel
-        require(row == expected, f"Multisample resolve mismatch on displayed line {y}")
-        count += 1
+        require(row[3*left:3*(left+w)] == expected, f"Multisample resolve mismatch on displayed line {y}")
     require(count == 768, "Incomplete multisample display")
 
 
-def check_aa(image, d3d9, software):
-    check_aa_rows(screen_rows(image, 1024, 768), d3d9, software)
-    frames = 28 if d3d9 else 24
-    print(f"Direct3D {9 if d3d9 else 8} HAL 2x/4x AA, {frames} frames, "
-          f"{frames * 128**2:,} guest and 786,432 displayed pixels match")
+def check_aa(image, d3d9, software, windowed=False):
+    check_aa_rows(screen_rows(image, 1024, 768), d3d9, software, windowed)
+    frames = (4 if windowed else 24) + 4 * d3d9
+    pixels = 512 * 384 if windowed else 1024 * 768
+    where = "windowed " if windowed else ""
+    print(f"Direct3D {9 if d3d9 else 8} HAL {where}2x/4x AA, {frames} frames, "
+          f"{frames * 128**2:,} guest and {pixels:,} displayed pixels match")
 
 def check_d3d9_rows(rows, software):
     # The vertex shader reverses U and V. The pixel shader adds blue
@@ -805,6 +822,30 @@ def test_settings(args, legacy):
     return settings + f"clk_base=2457600\nclk_mult={multiplier}\n"
 
 
+def playback_failure(log, code, seconds):
+    # Only retain numeric diagnostics from the app. Its log may also
+    # contain guest paths, names of local devices or the launch command.
+    if code < 0:
+        cause = f"terminated by signal {-code}"
+    elif code == 3:
+        cause = "app watchdog timed out"
+    elif code:
+        cause = f"app exited with status {code}"
+    else:
+        cause = "app exited without a report"
+    if log.is_file():
+        with log.open("rb") as stream:
+            stream.seek(max(0, stream.seek(0, os.SEEK_END) - 65536))
+            tail = stream.read()
+        stop = re.search(rb"^selftest: timed out before frame ([0-9]{1,20})$", tail, re.M)
+        if stop:
+            cause += f", playback timed out before frame {int(stop[1])}"
+        frames = re.findall(rb"^RS-GPU frame=([0-9]{1,20}) ns=[0-9]+ ", tail, re.M)
+        if frames:
+            cause += f", last GPU presentation {int(frames[-1])}"
+    return f"Playback failed after {seconds:.1f} s ({cause})"
+
+
 def playback(args, binary, path, profile=None):
     base, result = path / "base", path / "result"
     base.mkdir()
@@ -814,6 +855,8 @@ def playback(args, binary, path, profile=None):
     legacy = args.compare_app is not None and args.display == "native"
     cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
            "--hdd", disk, "--frames", str(args.frames)]
+    if args.playback_timeout is not None:
+        cmd += ["--playback-timeout", str(args.playback_timeout)]
     if args.presentation_window:
         cmd.append("--presentation-window")
         if args.presentation_start is not None:
@@ -903,7 +946,7 @@ def playback(args, binary, path, profile=None):
             try:
                 while proc.poll() is None:
                     elapsed = time.monotonic() - start
-                    require(elapsed < args.timeout, "Playback timed out")
+                    require(elapsed < args.timeout, f"Test runner timed out after {args.timeout} s")
                     sample_cpu(proc, start, samples)
                     try:
                         proc.wait(timeout=2)
@@ -918,8 +961,11 @@ def playback(args, binary, path, profile=None):
                     except subprocess.TimeoutExpired:
                         proc.kill()
     report = result / "report.json"
-    require(proc.returncode == 0 and report.is_file(), "Playback failed or did not produce a report")
+    if proc.returncode or not report.is_file():
+        raise SystemExit(playback_failure(path / "log", proc.returncode, time_at_exit))
     r = json.loads(report.read_bytes())
+    if args.playback_timeout is not None:
+        require(r.get("playbackLimitSeconds") == args.playback_timeout, "Unexpected app playback deadline")
     require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
             r["playbackOnly"] and r["machineType"] == "pc9821" and r["configuration"] == "Release" and
             r["baseDirectoryKind"] == ("temporary" if args.defaults else "given") and
@@ -1038,12 +1084,13 @@ def playback(args, binary, path, profile=None):
         check_tiles(capture, first, args.voodoo2 if args.rshal_modes else 0, args.rshal_light)
     elif args.rsdx8_fd:
         capture = result / f"frame-{args.frames:06d}.png"
-        if args.rsdx8_mode == "aa":
-            check_aa(capture, False, args.rsdx8_sw)
+        aa = args.rsdx8_mode in ("aa", "aawin")
+        if aa:
+            check_aa(capture, False, args.rsdx8_sw, args.rsdx8_mode == "aawin")
         else:
             check_d3d8(capture, args.voodoo2, args.rsdx8_mode, args.rsdx8_sw)
         check_raster(path, args.voodoo2, args.rsdx8_renderer, lockz=args.rsdx8_mode == "lockz",
-                     aa=args.rsdx8_mode == "aa")
+                     aa=aa, aawin=args.rsdx8_mode == "aawin")
         if args.rsdx8_png:
             with private_output(args.rsdx8_png) as dest:
                 dest.write(capture.read_bytes())
@@ -1051,16 +1098,21 @@ def playback(args, binary, path, profile=None):
         probes = {name: getattr(args, "rsdx9_" + name) for name in DX9_PROBES}
         capture = result / f"frame-{args.frames:06d}.png"
         if args.rsdx9_aa:
-            check_aa(capture, True, args.rsdx9_sw)
+            check_aa(capture, True, args.rsdx9_sw, args.rsdx9_aawin)
+            if args.rsdx9_aargb:
+                print("Direct3D 9: 1,093,632 additional back buffer alpha values match")
             if args.rsdx9_resolve:
-                print("Direct3D 9: 4 offscreen resolves, 65,536 additional guest pixels match")
+                passes = 6 if args.rsdx9_resolve_alpha else 4
+                print(f"Direct3D 9: {passes} offscreen resolves, {passes * 128**2:,} additional guest pixels match")
         else:
             check_d3d9(capture, args.rsdx9_sw, lockz=args.rsdx9_lockz, **probes)
         if args.rsdx9_ps14 and args.gpu_log:
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20,
                                args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
-                     lockz=args.rsdx9_lockz, aa=args.rsdx9_aa, resolve=args.rsdx9_resolve, **probes)
+                     lockz=args.rsdx9_lockz, aa=args.rsdx9_aa, resolve=args.rsdx9_resolve,
+                     resolve_alpha=args.rsdx9_resolve_alpha, aawin=args.rsdx9_aawin, aargb=args.rsdx9_aargb,
+                     **probes)
     elif args.glide_fd:
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key,
                     args.glide_pair, args.glide_mirror, args.glide_depth, args.glide_gamma, args.glide_lod,
@@ -1111,7 +1163,8 @@ def options(argv=None, *, training=False):
     p.add_argument("--trace-pacing", action="store_true", help="report maximum frame costs and underrun timings")
     p.add_argument("--fast-until", type=int, default=0, metavar="FRAME",
                    help="end silent fast forward at this frame, then measure normal playback separately")
-    p.add_argument("--timeout", type=int, default=720)
+    p.add_argument("--timeout", type=int, help="overall runner timeout per app in seconds (default 720, or longer for explicit playback)")
+    p.add_argument("--playback-timeout", type=int, help="override the app's frame-based playback limit in seconds")
     p.add_argument("--cpu-multiplier", type=int, help="match a Windows 2000 launch (1..1747, default 32)")
     p.add_argument("--memory-mb", type=int, help="match a Windows 2000 launch (1..4000, default 64)")
     p.add_argument("--defaults", action="store_true",
@@ -1133,7 +1186,10 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-sw", action="store_true", help="use Direct3D 9 software vertex processing")
     p.add_argument("--rsdx9-lockz", action="store_true", help="test lockable D16 with the base Direct3D 9 probes")
     p.add_argument("--rsdx9-aa", action="store_true", help="check 2x/4x and NONMASKABLE full-screen resolve")
+    p.add_argument("--rsdx9-aawin", action="store_true", help="check windowed 2x/4x and NONMASKABLE after moving and resizing")
+    p.add_argument("--rsdx9-aargb", action="store_true", help="check a windowed ARGB back buffer before and after Present (DDI 9)")
     p.add_argument("--rsdx9-resolve", action="store_true", help="also verify offscreen 2x/4x, ColorFill and StretchRect (DDI 9)")
+    p.add_argument("--rsdx9-resolve-alpha", action="store_true", help="include offscreen ARGB sample alpha in --rsdx9-resolve")
     p.add_argument("--rsdx9-raster", action="store_true",
                    help="check scanout and the 24 base frames on DDI 8 or 9")
     previous = ""
@@ -1174,6 +1230,7 @@ def options(argv=None, *, training=False):
         ("keep", "preserve locked back-buffer pixels through draws and partial clears (RS-GPU 0.7.12)"),
         ("lockz", "test D16 locks and depth comparisons (RS-GPU 0.7.20 or 0.8.31)"),
         ("aa", "test 2x and 4x full-screen resolve (RS-GPU 0.7.22 or 0.8.33)"),
+        ("aawin", "test 2x and 4x after moving and resizing a window (RS-GPU 0.7.23 or 0.8.34)"),
         ("dynamic", "test discard and partial texture updates (RS-GPU 0.7.21 or 0.8.32)"),
         ("channels", "check alpha, luminance and packed colour in managed mips (RS-GPU 0.8.15)"),
         ("scanout", "test vertical blank, scan lines and flip intervals (RS-GPU 0.7.16 or 0.8.21)"),
@@ -1198,6 +1255,11 @@ def options(argv=None, *, training=False):
     p.add_argument("--rshal-png", type=Path, help="optional private 1024x768 screenshot, including the desktop")
     p.add_argument("--llvm-mingw", type=Path, help="cross compiler for the Direct3D demonstration")
     args = p.parse_args(argv)
+    if args.playback_timeout is not None and not 1 <= args.playback_timeout <= 0xffffffff:
+        p.error("--playback-timeout requires positive 32-bit seconds")
+    if args.timeout is None:
+        # Leave the app's 40-second watchdog and report writer time to finish.
+        args.timeout = max(720, (args.playback_timeout or 0) + 60)
     if training and (args.app or args.compare_app or args.gpu_log or args.trace_pacing):
         p.error("training chooses its own app and cannot be used for performance comparisons")
     if args.cpu_multiplier is not None or args.memory_mb is not None:
@@ -1249,11 +1311,20 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-aa requires --rsdx9-fd without other Direct3D 9 scenes")
         args.rsdx9_mode = "aa"
+    if args.rsdx9_aargb:
+        args.rsdx9_aawin = True
+    if args.rsdx9_aawin:
+        if args.rsdx9_fd is None or args.rsdx9_mode:
+            p.error("--rsdx9-aawin requires --rsdx9-fd without other Direct3D 9 scenes")
+        args.rsdx9_aa = True
+        args.rsdx9_mode = "aargb" if args.rsdx9_aargb else "aawin"
+    if args.rsdx9_resolve_alpha:
+        args.rsdx9_resolve = True
     if args.rsdx9_resolve:
         if args.rsdx9_fd is None or args.rsdx9_mode not in ("", "aa"):
             p.error("--rsdx9-resolve requires --rsdx9-fd without other Direct3D 9 scenes")
         args.rsdx9_aa = True
-        args.rsdx9_mode = "resolve"
+        args.rsdx9_mode = "resolvealpha" if args.rsdx9_resolve_alpha else "resolve"
     args.glide_api = args.glide_api or 2
     # The probes are mutually exclusive. Preserve zero to diagnose it below.
     frame = args.probe_frame = next((f for f in (args.rsinfo_fd, args.rsinfo, args.rshal_fd, args.rsdx8_fd,
@@ -1277,7 +1348,7 @@ def options(argv=None, *, training=False):
         args.rsdx8_mode = "tl" if args.rsdx8_tl else ""
     if args.rsdx8_sw and args.rsdx8_mode not in ("buffer", "bump", "triple", "wide", "color",
                                                 "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "vspec", "lockz",
-                                                "dynamic", "aa"):
+                                                "dynamic", "aa", "aawin"):
         p.error("--rsdx8-sw requires a scene with software vertex support")
     if args.presentation_start is not None and not (args.presentation_window and 0 < args.presentation_start < args.frames):
         p.error("--presentation-start requires --presentation-window and a positive frame before the end")
@@ -1285,6 +1356,8 @@ def options(argv=None, *, training=False):
         p.error("--presentation-window requires --flips and --gpu-log")
     if args.flips and (args.display != "rs-gpu" or args.compare_app):
         p.error("--flips requires --display rs-gpu on a single build")
+    if (args.rsdx8_mode == "aawin" or args.rsdx9_aawin) and (args.flips or args.gpu_log):
+        p.error("Windowed AA uses blits. Omit --flips and --gpu-log for windowed AA tests")
     if args.display == "rs-gpu" and args.voodoo2:
         p.error("--display rs-gpu uses the integrated GPU and requires --voodoo2 0")
     if args.rshal_light:
@@ -1305,7 +1378,7 @@ def options(argv=None, *, training=False):
         p.error("--rshal-png, --rshal-flip, --rshal-modes and --rshal-light require --rshal-fd")
     if args.rsdx8_fd is not None:
         if args.rsdx8_mode in ("skin", "state", "keep", "channels", "lod", "aniso", "scanout", "vspec",
-                                "lockz", "dynamic", "aa") and args.display != "rs-gpu":
+                                "lockz", "dynamic", "aa", "aawin") and args.display != "rs-gpu":
             p.error(f"--rsdx8-{args.rsdx8_mode} requires --display rs-gpu")
         size = dx8_layout(args.voodoo2)[:2]
         if (not (args.display == "rs-gpu" or (args.display == "npdisp" and args.voodoo2)) or not args.llvm_mingw

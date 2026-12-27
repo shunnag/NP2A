@@ -33,6 +33,8 @@ A:\RSDX8.EXE /lockz    深度バッファの直接転送と比較
 A:\RSDX8.EXE /swlockz  同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /aa       全画面の 2 倍と 4 倍、深度、部分消去、表示を検査
 A:\RSDX8.EXE /swaa     同じ試験をソフトウェア頂点処理で実行
+A:\RSDX8.EXE /aawin   2 倍と 4 倍でウインドウを移動、サイズと周囲の画素を検査
+A:\RSDX8.EXE /swaawin 同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /dynamic  動的テクスチャの全面更新と部分更新
 A:\RSDX8.EXE /swdynamic 同じ試験をソフトウェア頂点処理で実行
 

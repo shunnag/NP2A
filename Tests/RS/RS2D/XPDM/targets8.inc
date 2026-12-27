@@ -89,6 +89,7 @@ static void attach_initial8(Frame *f)
                                 f->packed_depth ? SURFACE_D24S8 : SURFACE_D16);
     Surface8 *color = surface8(f, f->handle), *z = surface8(f, f->zHandle);
     if (color) {
+        color->alpha = f->alpha_target;
         color->sample_type = f->sampling.type;
         color->sample_base = f->sampling.color;
     }
