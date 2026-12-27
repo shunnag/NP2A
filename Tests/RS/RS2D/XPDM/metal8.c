@@ -504,7 +504,7 @@ static void subpixel_tiles(void)
         unsigned refs = 0;
         int l = 48, t = 48, r = 0, b = 0;
         RS8Bounds bounds;
-        bool ok = rs8_bounds(&q, v, &bounds, &refs, &l, &t, &r, &b);
+        bool ok = rs8_bounds(&q, v, 0, &bounds, &refs, &l, &t, &r, &b);
         if (ok && !refs) ++empty;
         for (unsigned row = 0; row < q.height; ++row) {
             unsigned start = 0, end = q.width;
@@ -1065,6 +1065,7 @@ static bool checked_complete(void)
 #include "test-metal-ps8.inc"
 #include "test-metal-ps20.inc"
 #include "test-metal-mesh8.inc"
+#include "test-metal-samples8.inc"
 #include "test-metal-depth9.inc"
 #include "test-metal-lod8.inc"
 #include "test-metal-address8.inc"
@@ -1211,6 +1212,10 @@ int main(void)
     metal_eye_depth(true);
     mesh_coverage_grid(false);
     mesh_coverage_grid(true);
+    for (unsigned mask = 0; mask < 8; ++mask) metal_samples8(mask & 1 ? 2 : 4, mask & 2, mask & 4);
+    mesh_samples8(false);
+    mesh_samples8(true);
+    puts("RS-GPU: per-sample colour/depth, masks, counts, tiled, indexed and recovery OK");
     metal_constant_w(false);
     metal_constant_w(true);
     puts("RS-GPU 19152 eye-plane depth samples within four steps and 125440 flat depths exact");
@@ -1281,9 +1286,12 @@ int main(void)
     puts("RS-GPU derivatives at a shared edge, 524288 indexed mip results exact on Metal and replay");
     mesh_target_alpha();
     puts("RS-GPU 1179648 ARGB pixels with common and separate blending, Metal indexed/projected, compute and replay exact");
-    point_grid(false, false, 1, false);
-    point_grid(true, false, 16, false);
-    point_grid(true, true, 1, false);
+    point_grid(false, false, 1, false, 1);
+    point_grid(true, false, 16, false, 1);
+    point_grid(true, true, 1, false, 1);
+    point_grid(false, false, 1, false, 2);
+    point_grid(true, false, 1, false, 4);
+    point_grid(true, true, 1, false, 4);
     extern unsigned rs8_metal_formats(void);
     assert(rs8_metal_formats() == 15);
     extern bool rs8_metal_tint(const RS8Material *);
@@ -1314,8 +1322,8 @@ int main(void)
         mesh_grid(true, false, 1, mode);
         mesh_grid(false, true, 1, mode);
     }
-    point_grid(true, false, 1, true);
-    point_grid(true, true, 1, true);
+    point_grid(true, false, 1, true, 1);
+    point_grid(true, true, 1, true, 1);
     assert(rs8_metal_formats() == 127);
     extern unsigned rs8_metal_direct(bool);
     assert(rs8_metal_direct(false) > 0);

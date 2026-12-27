@@ -159,6 +159,37 @@ __attribute__((visibility("default"))) int nd2_lfb_test(int resume)
     return 1;
 }
 
+__attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int resume)
+{
+    unsigned active = count == 1 ? 0 : count;
+    VERIFY(rs_nd2.gpu && rs_nd2.gpu_capacity >= count);
+    if (resume) {
+        VERIFY(rs_nd2.gpu_used && rs_nd2.gpu_samples == active);
+    } else {
+        rs_nd2.gpu_used = true;
+        rs_nd2.gpu_samples = active;
+    }
+    // Distinguish every plane and its first and last colour/depth words.
+    for (unsigned i = 0; i < count; ++i) {
+        uint16_t *p = rs_nd2.gpu + i * (ND2_GPU_BYTES / 2);
+        for (unsigned j = 0; j < 4; ++j) {
+            uint16_t value = 0x2345 + 17 * i + 2 * j;
+            unsigned first = j * ND2_GPU_WORDS, last = first + ND2_GPU_WORDS - 1;
+            if (resume) {
+                VERIFY(p[first] == value && p[last] == value + 1);
+            } else {
+                p[first] = value;
+                p[last] = value + 1;
+            }
+        }
+    }
+    if (resume) for (unsigned i = count; i < rs_nd2.gpu_capacity; ++i) {
+        uint16_t *p = rs_nd2.gpu + i * (ND2_GPU_BYTES / 2);
+        VERIFY(!p[0] && !p[ND2_GPU_BYTES / 2 - 1]);
+    }
+    return 1;
+}
+
 __attribute__((visibility("default"))) int nd2_draw_test(int phase)
 {
     const uint32_t mask = CPU_ADRSMASK;

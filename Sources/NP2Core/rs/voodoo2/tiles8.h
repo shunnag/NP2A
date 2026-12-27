@@ -65,7 +65,7 @@ static bool rs8_small_coordinates(const RS8Vertex *v, uint64_t area)
     return true;
 }
 
-static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
+static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, int radius, RS8Bounds *out,
                        unsigned *refs, int *left, int *top, int *right, int *bottom)
 {
     int min_x = (int)q->width * RS8_GRID, min_y = (int)q->height * RS8_GRID, x1 = 0, y1 = 0;
@@ -85,9 +85,15 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
         p[j] = (V2Point){(int)(v[j].x * RS8_GRID), (int)(v[j].y * RS8_GRID)};
         if (p[j].x < min_x) min_x = p[j].x;
         if (p[j].y < min_y) min_y = p[j].y;
-        if ((p[j].x + RS8_GRID - 1) / RS8_GRID > x1) x1 = (p[j].x + RS8_GRID - 1) / RS8_GRID;
-        if ((p[j].y + RS8_GRID - 1) / RS8_GRID > y1) y1 = (p[j].y + RS8_GRID - 1) / RS8_GRID;
+        int right_x = (p[j].x + radius + RS8_GRID - 1) / RS8_GRID;
+        int bottom_y = (p[j].y + radius + RS8_GRID - 1) / RS8_GRID;
+        if (right_x > x1) x1 = right_x;
+        if (bottom_y > y1) y1 = bottom_y;
     }
+    // One list serves all sample positions. Keep even a one-pixel tile
+    // if a corner sample can pass while the centre misses.
+    min_x -= radius;
+    min_y -= radius;
     int64_t signed_area = v2_side(p[0], p[1], p[2]);
     if (signed_area < 0) {
         V2Point swap = p[1];
@@ -113,7 +119,7 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
     y0 = (min_y + RS8_GRID - 1) / RS8_GRID;
     RS8Tiles t = {x0 / 8, y0 / 8, (x1 + 7) / 8, (y1 + 7) / 8};
     if (x0 >= x1 || y0 >= y1) t = (RS8Tiles){0};
-    else if (x1 == x0 + 1 && y1 == y0 + 1) {
+    else if (!radius && x1 == x0 + 1 && y1 == y0 + 1) {
         V2Point sample = {x0 * RS8_GRID, y0 * RS8_GRID};
         for (int i = 0; i < 3; ++i) {
             V2Point a = p[i], b = p[(i + 1) % 3];

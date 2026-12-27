@@ -126,6 +126,8 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 #define GPU_IMAGE 0x80000000u
 #define MIX_IMAGE 0x40000000u
 #define LFB_IMAGE 0x20000000u
+#define GPU_AA2_IMAGE 0x08000000u
+#define GPU_AA4_IMAGE 0x10000000u
 
 bool rs_nd2_save(STFLAGH file)
 {
@@ -135,10 +137,14 @@ bool rs_nd2_save(STFLAGH file)
     if (rs_nd2.swap.request &&
         (!rs_nd2.gpu || !rs_nd2.display_clock ||
          !nd2_swap_valid(&header.state, rs_nd2.scan_base, rs_nd2.swap))) return false;
+    unsigned samples = rs_nd2.gpu_samples;
+    if (samples && (!rs_nd2.gpu_used || samples > rs_nd2.gpu_capacity ||
+                    (samples != 2 && samples != 4))) return false;
     if (rs_nd2.gpu_used) {
         if (!rs_nd2.gpu || !rs_nd2.gpu_finish) return false;
         rs_nd2.gpu_finish();
         header.size |= GPU_IMAGE;
+        if (samples) header.size |= samples == 2 ? GPU_AA2_IMAGE : GPU_AA4_IMAGE;
     }
     if (programmed) {
         if (!rs_mix_valid(&mixer)) return false;
@@ -154,8 +160,9 @@ bool rs_nd2_save(STFLAGH file)
     if (statflag_write(file, &header, sizeof(header)) ||
         (rs_nd2.written && statflag_write(file, rs_nd2.pixels, rs_nd2.written))) return false;
     if (rs_nd2.gpu_used) {
-        if (statflag_write(file, rs_nd2.gpu, ND2_GPU_BYTES)) return false;
-        crc = update_crc(crc, rs_nd2.gpu, ND2_GPU_BYTES);
+        unsigned bytes = (samples ? samples : 1) * ND2_GPU_BYTES;
+        if (statflag_write(file, rs_nd2.gpu, bytes)) return false;
+        crc = update_crc(crc, rs_nd2.gpu, bytes);
     }
     if (programmed) {
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
@@ -201,8 +208,11 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
-    header.size &= ~(GPU_IMAGE | MIX_IMAGE | LFB_IMAGE);
-    unsigned bytes_gpu = gpu ? ND2_GPU_BYTES : 0;
+    unsigned aa = header.size & (GPU_AA2_IMAGE | GPU_AA4_IMAGE);
+    unsigned samples = aa == GPU_AA2_IMAGE ? 2 : aa == GPU_AA4_IMAGE ? 4 : 0;
+    if (aa && (!gpu || !samples || samples > rs_nd2.gpu_capacity)) return false;
+    header.size &= ~(GPU_IMAGE | MIX_IMAGE | LFB_IMAGE | aa);
+    unsigned bytes_gpu = gpu ? (samples ? samples : 1) * ND2_GPU_BYTES : 0;
     unsigned bytes_audio = audio ? sizeof mixer : 0;
     if ((gpu && !rs_nd2.gpu) || header.size > ND2_SIZE ||
         size < sizeof(header) + header.size + bytes_gpu + bytes_audio + sizeof(crc) ||
@@ -298,7 +308,15 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         if (header.size < rs_nd2.written)
             memset((uint8_t *)rs_nd2.pixels + header.size, 0, rs_nd2.written - header.size);
         if (rs_nd2.display_event) rs_nd2.display_event(&rs_nd2, ND2_DISPLAY_MODE, 0);
-        if (rs_nd2.gpu && !gpu) memset(rs_nd2.gpu, 0, ND2_GPU_BYTES);
+        if (rs_nd2.gpu) {
+            // A smaller bind may have deactivated higher planes without
+            // clearing them. Never carry them across a state load. Leave
+            // the lazy allocation alone on a freshly booted adapter.
+            unsigned old = rs_nd2.gpu_used && rs_nd2.gpu_capacity ?
+                           rs_nd2.gpu_capacity * ND2_GPU_BYTES : ND2_GPU_BYTES;
+            if (bytes_gpu < old) memset((uint8_t *)rs_nd2.gpu + bytes_gpu, 0, old - bytes_gpu);
+        }
+        rs_nd2.gpu_samples = samples;
         rs_nd2.gpu_used = gpu;
         rs_nd2.state = header.state;
         rs_nd2.written = header.size;

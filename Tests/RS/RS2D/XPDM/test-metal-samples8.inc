@@ -1,0 +1,98 @@
+// Coverage, depth, masks, ordered replay and query counts on every
+// private plane, before the display resolve can hide a discrepancy.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static void metal_samples8(unsigned n, bool compute, bool replay)
+{
+    enum { W = 128, H = 96, N = 192 };
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu_capacity = 4};
+    uint16_t *gpu = calloc(n, ND2_GPU_BYTES), *cpu = calloc(n, ND2_GPU_BYTES);
+    RS8Packet q = {.op=RS8_DRAW, .version=RS8_VERSION_XRGB, .size=sizeof q, .cards=1, .width=W, .height=H,
+                   .count=N, .fvf=0x44, .style={.shade=2, .cull=1, .z=1, .write_z=1, .compare_z=8,
+                   .stage={.color=1,.alpha=1}}};
+    RS8Target a, b;
+    unsigned initial = state, before = submissions, draws = rendered;
+    d.gpu = gpu;
+    assert(gpu && cpu && d.pixels && !rs8_pending() && rs8_target(&a, NULL, 1, &d, &q));
+    d.gpu = cpu;
+    assert(rs8_target(&b, NULL, 1, &d, &q));
+    RS8Vertex v[3*N];
+    compute_only = compute;
+    failed = false;
+    fail = replay;
+    unsigned passes = 0;
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        unsigned mask = mode == 2 ? 1 : (1u << n) - 1;
+        a.aa = b.aa = (n == 2 ? RS8_AA2 : RS8_AA4) | (mask << RS8_AA_SHIFT) |
+                      (mode == 3 ? RS8_AA_CENTER : 0);
+        passes += mode == 2 ? 1 : n;
+        a.samples = b.samples = 0;
+        a.counting = b.counting = compute;
+        for (unsigned j = 0; j < N/2; ++j) {
+            RS8Vertex *face = v + 6*j;
+            // Includes very thin primitives on both sides of tile boundaries.
+            float x = (j%12)*10 + (mode & 1 && j%12 ? -.25f : .125f);
+            float y = (j/12)*12 - .375f;
+            quad(face, x, y, j%3 ? 8.25f : .25f, 9.5f, 1);
+            for (unsigned k = 0; k < 6; ++k) {
+                face[k].diffuse = 0xff006030 + mode*0x410004 + (k < 3 ? 0 : 0x200);
+                face[k].z = (mode + 1) * .125f;
+            }
+            rs8_triangle(&b, face);
+            rs8_triangle(&b, face+3);
+        }
+        assert(rs8_enqueue(&a, v));
+        rs8_drain(compute ? &a : NULL);
+        assert(!rs8_pending() && !memcmp(cpu, gpu, n*ND2_GPU_BYTES));
+        if (compute) assert(b.samples && a.samples == b.samples);
+    }
+    fail = compute_only = false;
+    assert(failed == replay && submissions == before+passes && rendered == draws+(compute ? 0 : passes));
+    state = initial;
+    free(cpu);
+    free(gpu);
+    free(d.pixels);
+}
+
+static void mesh_samples8(bool recovery)
+{
+    enum { W = 128, H = 128, N = 192 };
+    typedef struct { float x, y, z; uint32_t diffuse; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels=calloc(1, XPDM_BYTES), .page=mesh_page, .context=input,
+             .gpu=calloc(4, ND2_GPU_BYTES), .gpu_capacity=4};
+    assert(input && d.gpu && d.pixels && !rs8_pending());
+    RS8Packet q = {.op=RS8_MODEL | RS8_D24S8, .version=RS8_VERSION_XRGB, .cards=1,
+        .size=sizeof q, .width=W, .height=H, .vertices=0x100000, .bytes=3*sizeof(Vertex),
+        .indices=0x110000, .index_stride=6, .primitive=RS8_SINGLE, .count=N,
+        .stride=sizeof(Vertex), .fvf=0x42, .style={.cull=1, .shade=2,
+            .stage={.color=1, .alpha=1}, .z=1, .write_z=1, .compare_z=8}};
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    target.aa = RS8_AA4 | RS8_AA_MASK;
+    RS8Transform t = {.width=W, .height=H, .far_z=0x3f800000u};
+    for (unsigned j = 0; j < 4; ++j) t.world[5*j] = t.view[5*j] = t.projection[5*j] = 0x3f800000;
+    Vertex v[] = {{-.875f,.875f,.25f,~0u},{.875f,.875f,.25f,~0u},{-.875f,-.875f,.25f,~0u}};
+    memcpy(input, v, sizeof v);
+    for (unsigned j = 0; j < N*3; ++j) ((uint16_t *)(input+0x10000))[j] = j%3;
+    assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+    mesh_error = recovery;
+    RS8Stats before = rs8_stats;
+    memset(input, 0xff, MESH8_DATA);
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.replays == before.replays + (recovery ? 4 : 0) && rs8_stats.refused == before.refused);
+    for (unsigned i = 0; i < 4; ++i) {
+        RS8View plane = rs8_sample_view(target.view[0], i);
+        RS8Offset p = rs8_offset(3+i);
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+            int u = x*256+p.x, v = y*256+p.y;
+            bool hit = u >= 8*256 && v >= 8*256 && u+v < W*256;
+            unsigned at = y*plane.stride+x;
+            assert(plane.xrgb[at] == (hit ? 0xffffffu : 0));
+            assert(plane.d24s8[at] == (hit ? 0x40000000u : 0));
+        }
+    }
+    free(input);
+    free(d.gpu);
+    free(d.pixels);
+}

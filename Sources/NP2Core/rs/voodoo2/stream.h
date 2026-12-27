@@ -22,6 +22,11 @@ enum {
     // address register (0x34). The next packet always supplies a new address.
     RS8_COUNT_SAMPLES = 0x20000,
     RS8_MRT = 0x40000, RS8_TARGET_COUNT = 4,
+    // Optional integrated target. Clear always resets every sample.
+    // Draws select samples independently of the coverage toggle.
+    RS8_AA2 = 0x80000, RS8_AA4 = 0x100000, RS8_AA_CENTER = 0x200000,
+    RS8_AA_SHIFT = 22, RS8_AA_MASK = 15u << RS8_AA_SHIFT,
+    RS8_AA = RS8_AA2 | RS8_AA4 | RS8_AA_CENTER | RS8_AA_MASK,
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
@@ -263,7 +268,8 @@ typedef struct {
     // RS8_OUTPUT stores channels inline. RS8_OUTPUT9 stores the guest
     // address of RS8Output9. In both cases the low four channel bits
     // select RGBA and bits 4..6 hold D3DBLENDOP (1..5).
-    // After decoding a draw, the host reuses this word internally.
+    // After decoding a draw, bit 0 preserves winding and bit 1
+    // expands the bounds for fractional sample positions.
     union { unsigned clear_z; unsigned output; unsigned preserve_winding; };
     unsigned left, top, right, bottom;
     // Indexed streams may use a negative start (0u - minimum WORD index).

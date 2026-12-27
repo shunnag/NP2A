@@ -11,7 +11,8 @@ enum {
     XPDM_VERSION_D24S8 = 0x10001,
     // Explicit whole-page RGB565 access on the integrated device.
     // Valid only with BIND / STORE. Z always stays offscreen.
-    XPDM_VERSION_FRONT565 = 0x10002
+    XPDM_VERSION_FRONT565 = 0x10002,
+    XPDM_VERSION_AA = 0x10003, XPDM_VERSION_AA_D24S8 = 0x10004
 };
 typedef struct {
     unsigned version, size, code, cards, base, pitch, width, height;
@@ -26,6 +27,23 @@ typedef struct {
     unsigned base, pitch, depth, z_pitch, width, height;
 } XpdmTarget;
 _Static_assert(sizeof(XpdmTarget) == 40, "NT5 render target layout");
+
+// The scan page still has one pixel per location. The hidden colour
+// samples remain in their allocation when the two scan pages exchange
+// addresses. Depth samples begin at target.depth, with z_rows per plane.
+typedef struct {
+    XpdmTarget target;
+    unsigned samples, color, z_rows, present;
+} XpdmSamples;
+_Static_assert(sizeof(XpdmSamples) == 56, "NT5 multisample layout");
+
+// DDSCAPS3 type in bits 0..4, quality in 5..7. D3D9 exposes the
+// same pair of patterns as NONMASKABLE qualities zero and one.
+static inline unsigned xpdm_sample_count(unsigned type)
+{
+    if (type == 2 || type == 4) return type;
+    return type == 1 ? 2 : type == 0x21 ? 4 : 0;
+}
 
 static inline int xpdm_target_op(unsigned op)
 {

@@ -207,6 +207,11 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         id<MTLRenderCommandEncoder> e = [command renderCommandEncoderWithDescriptor:pass];
         if (!e) return false;
         bool object = false;
+        // Keep point texture coordinates in the same shifted viewport
+        // as their coverage, without mutating the shared mesh uniforms.
+        RS8Offset offset = rs8_offset(r->features >> RS8_POSITION_SHIFT);
+        float shift[2] = {offset.x / 256.f, offset.y / 256.f};
+        [e setVertexBytes:shift length:sizeof shift atIndex:3];
         [e setFragmentBuffer:rs8_buffers[0] offset:0 atIndex:0];
         [e setFragmentBytes:r length:sizeof *r atIndex:6];
         [e setVertexBuffer:rs8_mesh_uniforms offset:0 atIndex:1];
@@ -252,7 +257,8 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
                 [e setVertexBuffer:rs8_mesh_data offset:d->program - 1 atIndex:2];
             [e setRenderPipelineState:points ? rs8_point_select(materials+i) :
                                       rs8_object_select(materials+i, d)];
-            [e setViewport:(MTLViewport){d->x + .5 - pad, d->y + .5 - pad, d->width + pad*2,
+            [e setViewport:(MTLViewport){d->x + .5 - pad - shift[0],
+                                         d->y + .5 - pad - shift[1], d->width + pad*2,
                                          d->height + pad*2, d->near_z, d->far_z}];
             if (!rs8_set_scissor(e, r, d->x, d->y, d->width, d->height)) continue;
             [e setCullMode:d->cull == 2 ? MTLCullModeFront : d->cull == 3 ? MTLCullModeBack : MTLCullModeNone];

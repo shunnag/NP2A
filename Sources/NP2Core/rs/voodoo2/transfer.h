@@ -65,6 +65,8 @@ static inline uint32_t *rs8_packed_depth(const ND2 *d, bool xrgb)
     return (uint32_t *)d->gpu + (xrgb ? 0 : ND2_GPU_WORDS);
 }
 
+#include "resolve8.h"
+
 // The private operation accepts only a guest packet in ordinary memory.
 // The GPU's private planes can be reused for another render target.
 // Validate both surfaces and their disjointness before touching either.
@@ -75,8 +77,10 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     if (!d->gpu || !d->pixels || (op == XPDM_STORE && !d->gpu_used)) return ND2_UNSUPPORTED;
     unsigned w, h;
     XpdmTarget t;
-    if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &t, sizeof t) ||
-        t.size != sizeof t || t.code != op) return ND2_INVALID;
+    if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &t, sizeof t) || t.code != op) return ND2_INVALID;
+    if (t.version == XPDM_VERSION_AA || t.version == XPDM_VERSION_AA_D24S8)
+        return rs8_exchange_samples(d, op, &t, w, h);
+    if (t.size != sizeof t || (op == XPDM_STORE && d->gpu_samples)) return ND2_INVALID;
     bool packed = t.version == XPDM_VERSION_D24S8;
     bool front = t.version == XPDM_VERSION_FRONT565;
     if (packed ? !t.depth : !front && t.version != XPDM_VERSION) return ND2_INVALID;
@@ -127,7 +131,10 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
             d->composited = false;
             d->dirty = true;
         }
-    } else d->gpu_used = true;
+    } else {
+        d->gpu_used = true;
+        d->gpu_samples = 0;
+    }
     return ND2_OK;
 }
 
@@ -170,7 +177,7 @@ static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned ca
         (op == XPDM_565) == (d->state.active == ND2_RGB565) && q.pitch == w * (op == XPDM_565 ? 2u : 4u);
     d->texture_epoch = 0;
     if (d->gpu) {
-        if (pair || cards != 1 || q.cards != 1 || !d->gpu_used ||
+        if (pair || cards != 1 || q.cards != 1 || !d->gpu_used || d->gpu_samples ||
             (op == XPDM_Z && q.base < XPDM_HEAP)) return ND2_UNSUPPORTED;
 #ifdef RS8_DEFER
         if (d->fence && rs8_defer_copy(d, q, image)) return ND2_OK;

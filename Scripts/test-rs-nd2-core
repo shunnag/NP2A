@@ -207,6 +207,27 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         run(f"restore-{mode}-ramp", *bad)
         print(f"NPDISP {mode} display ramp and corrupt channel checks OK", flush=True)
 
+    # Legacy GPU images have no sample flags. A flag requires a GPU image
+    # with exactly the corresponding number of complete planes.
+    for count, flags in ((1, 0), (2, 0x08000000), (4, 0x10000000)):
+        mode = f"xrgb-gpu{count}"
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        tag, = struct.unpack_from("<I", data, start + 32)
+        if size != 36 + 0x300004 + count * 0x600000 + 8 or tag != (0x80300004 | flags):
+            raise SystemExit(f"Unexpected {mode} layout")
+        bad = []
+        for name, value in (("missing", 0x08300004), ("both", 0x98300004),
+                            ("count", 0x90300004 if count < 4 else 0x88300004)):
+            invalid(mode + "-" + name, data[:start+32] + struct.pack("<I", value) + data[start+36:])
+        last = start + size - 9
+        invalid(mode + "-short", data[:last])
+        invalid(mode + "-crc", data[:last] + bytes([data[last] ^ 1]) + data[last+1:])
+        run(f"restore-{mode}", *bad)
+        print(f"NPDISP {mode} plane boundaries and {len(bad)} invalid images OK", flush=True)
+
     # Exercise an active lock with and without a gamma ramp. Check
     # offsets and compare modes even on images with a valid checksum.
     for suffix, extra in (("", 0), ("-ramp", 768)):

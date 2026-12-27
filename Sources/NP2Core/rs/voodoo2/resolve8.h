@@ -1,0 +1,106 @@
+// Integrated multisample transfers. Keep individual samples through
+// EndScene, target switches and partial clears. Store the resolved
+// colour separately so a flip or blit never exposes a sample plane.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+
+// Sum pairs of non-adjacent channels. Each accumulator has room for
+// four full channels and the rounding bias, including packed RGB565.
+static void rs8_resolve_row(void *dst, const void *src, unsigned width, unsigned bytes, unsigned n)
+{
+    unsigned shift = n == 2 ? 1 : 2;
+    if (bytes == 4) {
+        const uint32_t *p = src;
+        uint32_t *out = dst;
+        const unsigned mask = 0x00ff00ffu, step = ND2_GPU_BYTES / 4;
+        for (unsigned x = 0; x < width; ++x) {
+            unsigned rb = (n / 2) * 0x10001u, ga = rb;
+            for (unsigned i = 0; i < n; ++i) {
+                unsigned pixel = p[x + i * step];
+                rb += pixel & mask;
+                ga += (pixel >> 8) & mask;
+            }
+            out[x] = ((rb >> shift) & mask) | (((ga >> shift) & mask) << 8);
+        }
+    } else {
+        const uint16_t *p = src;
+        uint16_t *out = dst;
+        const unsigned step = ND2_GPU_BYTES / 2;
+        for (unsigned x = 0; x < width; ++x) {
+            unsigned rb = (n / 2) * 0x801u, g = (n / 2) * 0x20u;
+            for (unsigned i = 0; i < n; ++i) {
+                unsigned pixel = p[x + i * step];
+                rb += pixel & 0xf81fu;
+                g += pixel & 0x07e0u;
+            }
+            out[x] = (uint16_t)(((rb >> shift) & 0xf81fu) | ((g >> shift) & 0x07e0u));
+        }
+    }
+}
+
+static unsigned rs8_exchange_samples(ND2 *d, unsigned op, const XpdmTarget *t, unsigned w, unsigned h)
+{
+    XpdmSamples m;
+    if (!nd2_paged(d->state.active) || d->fence || d->swap.request || d->lfb.window ||
+        t->size != sizeof m || !nd2_request(d, &m, sizeof m) ||
+        memcmp(t, &m.target, sizeof *t)) return ND2_INVALID;
+    unsigned n = m.samples, bytes = d->state.active == ND2_RGB565 ? 2 : 4;
+    bool packed = t->version == XPDM_VERSION_AA_D24S8;
+    bool store = op == XPDM_STORE;
+    if ((n != 2 && n != 4) || n > d->gpu_capacity || (store && d->gpu_samples != n) ||
+        m.present > (unsigned)store || t->format != (bytes == 2 ? XPDM_565 : XPDM_XRGB) ||
+        (t->depth ? m.z_rows < t->height || m.z_rows > 768 : packed || t->z_pitch || m.z_rows))
+        return ND2_INVALID;
+
+    // Validate the complete allocation before touching any destination.
+    // The primary may start at zero only if the other page is visible.
+    unsigned first[3], end[3], high = 0;
+    for (unsigned k = 0; k < (t->depth ? 3u : 2u); ++k) {
+        bool z = k == 2;
+        CopyRequest p = {z && packed ? XPDM_VERSION_D24S8 : XPDM_VERSION, sizeof p,
+                         z ? XPDM_Z : t->format, 1, z ? t->depth : k ? m.color : t->base,
+                         z ? t->z_pitch : t->pitch, t->width, z ? m.z_rows : t->height};
+        if (!valid_copy(&p, k ? XPDM_HEAP : 0, XPDM_BYTES)) return ND2_INVALID;
+        unsigned rows = p.height * (k ? n : 1);
+        if (rows * p.pitch > XPDM_BYTES - p.base ||
+            !xpdm_hidden(p.code, p.base, p.pitch, p.width, rows, w, h, d->scan_base, bytes))
+            return ND2_INVALID;
+        first[k] = p.base;
+        end[k] = p.base + rows * p.pitch;
+        for (unsigned j = 0; j < k; ++j)
+            if (first[k] < end[j] && first[j] < end[k]) return ND2_INVALID;
+        if (high < end[k]) high = end[k];
+    }
+
+    uint8_t *ram = (uint8_t *)d->pixels;
+    uint8_t *color = (uint8_t *)d->gpu + (bytes == 4 ? ND2_GPU_WORDS * 4 : 0);
+    unsigned zbytes = packed ? 4 : 2;
+    uint8_t *depth = packed ? (uint8_t *)rs8_packed_depth(d, bytes == 4) :
+                              (uint8_t *)(d->gpu + ND2_GPU_WORDS);
+    for (unsigned y = 0; y < t->height; ++y) {
+        uint8_t *row = color + y * ND2_GPU_PITCH * bytes;
+        uint8_t *z = depth + y * ND2_GPU_PITCH * zbytes;
+        for (unsigned i = 0; i < n; ++i) {
+            uint8_t *rgb = ram + m.color + (i * t->height + y) * t->pitch;
+            uint8_t *ds = ram + t->depth + (i * m.z_rows + y) * t->z_pitch;
+            if (store) {
+                memcpy(rgb, row + i * ND2_GPU_BYTES, t->width * bytes);
+                if (t->depth) memcpy(ds, z + i * ND2_GPU_BYTES, t->width * zbytes);
+            } else {
+                memcpy(row + i * ND2_GPU_BYTES, rgb, t->width * bytes);
+                if (t->depth) memcpy(z + i * ND2_GPU_BYTES, ds, t->width * zbytes);
+            }
+        }
+        if (store) rs8_resolve_row(ram + t->base + y * t->pitch, row, t->width, bytes, n);
+    }
+    if (store) {
+        d->texture_epoch = 0;
+        if (d->written < high) d->written = high;
+        if (m.present && d->display_event && t->width == w && t->height == h && t->pitch == w * bytes)
+            d->display_event(d, ND2_DISPLAY_RENDER, t->base);
+    } else {
+        d->gpu_samples = n;
+        d->gpu_used = true;
+    }
+    return ND2_OK;
+}

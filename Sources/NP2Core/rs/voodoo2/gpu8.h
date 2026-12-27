@@ -63,7 +63,26 @@ typedef struct {
     unsigned blend[3], mask; // Colour outputs 1..3, synchronous compute only.
 } RS8Region;
 enum { RS8_NEEDS_DXT = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
-       RS8_WIDE_TARGET = 32, RS8_RENDER = 64, RS8_PIXEL_PROGRAM20 = 128, RS8_WIDE_DEPTH = 256 };
+       RS8_WIDE_TARGET = 32, RS8_RENDER = 64, RS8_PIXEL_PROGRAM20 = 128, RS8_WIDE_DEPTH = 256,
+       RS8_POSITION_SHIFT = 9, RS8_POSITION_MASK = 7u << RS8_POSITION_SHIFT };
+
+// Offset from the D3D integer pixel centre in 1/256 pixel units.
+// A diagonal pair and a rotated grid. Halfway points on shared edges
+// keep the top-left rule. Only the host sets the position of a pass.
+typedef struct { int x, y; } RS8Offset;
+static inline RS8Offset rs8_offset(unsigned position)
+{
+    static const RS8Offset pattern[8] = {
+        {0, 0}, {64, 64}, {-64, -64},
+        {-32, -96}, {96, -32}, {-96, 32}, {32, 96}, {0, 0}
+    };
+    return pattern[position & 7];
+}
+
+static inline unsigned rs8_position(unsigned aa, unsigned sample)
+{
+    return (aa & RS8_AA_CENTER) ? 0 : sample + (aa & RS8_AA2 ? 1 : 3);
+}
 
 typedef struct {
     RS8Face *faces;

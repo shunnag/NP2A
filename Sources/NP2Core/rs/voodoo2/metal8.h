@@ -290,7 +290,7 @@ static unsigned rs8_variant(const RS8Region *r)
     // Every draw in the batch contributes its requirements. Use
     // specialised sampling only when every stage qualifies.
     unsigned kind;
-    switch (r->features & ~(RS8_WIDE_TARGET | RS8_WIDE_DEPTH | RS8_RENDER)) {
+    switch (r->features & ~(RS8_WIDE_TARGET | RS8_WIDE_DEPTH | RS8_RENDER | RS8_POSITION_MASK)) {
     case 0:
     case RS8_NON_565:                    kind = RS8_BASE; break;
     case RS8_NEEDS_LAYERS:               kind = RS8_LAYER_565; break;

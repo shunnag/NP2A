@@ -38,7 +38,8 @@ enum {
 // A different high word also rejects a mirror of the first, now full,
 // capabilities register. Old hosts return zero for unassigned offsets.
 enum { ND2_FEATURE_TAG2 = 0x52320000, ND2_VERTEX_FORMATS = 1,
-       ND2_QUERY_EVENT = 2, ND2_QUERY_OCCLUSION = 4, ND2_MRT = 8, ND2_PIXEL_PIPE = 16 };
+       ND2_QUERY_EVENT = 2, ND2_QUERY_OCCLUSION = 4, ND2_MRT = 8, ND2_PIXEL_PIPE = 16,
+       ND2_MULTISAMPLE = 32 };
 
 static inline bool nd2_features2(uint32_t value, uint32_t bits)
 {
@@ -105,6 +106,8 @@ typedef struct ND2 {
     // Private colour and depth storage of the integrated adapter. Neither
     // plane aliases the guest-visible heap or a PCI aperture.
     uint16_t *gpu; // RGB565, Z16 and X8R8G8B8 planes in that order
+    // Units of ND2_GPU_BYTES. Zero for a legacy, single-sample allocation.
+    unsigned gpu_capacity, gpu_samples;
     void (*gpu_finish)(void);
     ND2Fence *fence;
     bool gpu_used, sync_status; // host test policy, outside ND2State

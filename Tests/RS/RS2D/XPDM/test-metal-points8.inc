@@ -1,16 +1,17 @@
 // The grid includes a centre on the viewport boundary, clipped Z and
 // four distinct texels. It checks both the native point path and a
 // forced retry after the application has already reused its buffer.
-static void point_grid(bool wide, bool recovery, unsigned draws, bool tint)
+static void point_grid(bool wide, bool recovery, unsigned draws, bool tint, unsigned samples)
 {
     uint8_t *input = calloc(1, MESH8_DATA);
     uint8_t *ram = calloc(1, XPDM_BYTES);
-    uint16_t *cpu = malloc(ND2_GPU_BYTES);
+    unsigned bytes = samples * ND2_GPU_BYTES;
+    uint16_t *cpu = malloc(bytes);
     ND2 d = {.pixels = (uint32_t *)ram, .page = mesh_page, .context = input,
-             .gpu = malloc(ND2_GPU_BYTES)};
+             .gpu = malloc(bytes), .gpu_capacity = samples};
     assert(input && ram && cpu && d.gpu);
-    memset(d.gpu, 0xff, ND2_GPU_BYTES);
-    memset(cpu, 0xff, ND2_GPU_BYTES);
+    memset(d.gpu, 0xff, bytes);
+    memset(cpu, 0xff, bytes);
     d.state.address = 0x100001;
     RS8PointDraw call = {.state={.size=0x40800000, .sprite=1, .minimum=0x3f800000, .maximum=0x43800000}};
     RS8Model *model = &call.shader.vertex.triple.env.dual.model;
@@ -52,6 +53,10 @@ static void point_grid(bool wide, bool recovery, unsigned draws, bool tint)
     }
     RS8Target test, ref;
     assert(rs8_target(&test, NULL, 1, &d, q));
+    if (samples > 1) {
+        q->preserve_winding = 2;
+        test.aa = (samples == 4 ? RS8_AA4 : RS8_AA2) | (((1u << samples) - 1) << RS8_AA_SHIFT);
+    }
     ref = test;
     ref.view[0].color = cpu;
     ref.view[0].depth = cpu + ND2_GPU_WORDS;
@@ -72,18 +77,18 @@ static void point_grid(bool wide, bool recovery, unsigned draws, bool tint)
     rs8_flush();
     uint64_t end = now();
     mesh_error = false;
-    assert(rs8_stats.replays == before.replays + recovery && rs8_stats.refused == before.refused);
-    assert(rs8_stats.points == before.points + (recovery ? 0 : draws * q->count));
-    if (memcmp(cpu, d.gpu, ND2_GPU_BYTES)) {
+    assert(rs8_stats.replays == before.replays + recovery * samples && rs8_stats.refused == before.refused);
+    assert(rs8_stats.points == before.points + (recovery ? 0 : samples * draws * q->count));
+    if (memcmp(cpu, d.gpu, bytes)) {
         unsigned mismatch = 0;
-        for (unsigned i=0; i<ND2_GPU_BYTES/2; ++i) if (cpu[i] != d.gpu[i] && mismatch++ < 8)
+        for (unsigned i=0; i<bytes/2; ++i) if (cpu[i] != d.gpu[i] && mismatch++ < 8)
             fprintf(stderr, "Point grid %u recovery %u word %u: CPU %04x Metal %04x\n",
                     wide, recovery, i, cpu[i], d.gpu[i]);
         fprintf(stderr, "Point grid %u differing words\n", mismatch);
         abort();
     }
-    printf("RS-GPU: %u points, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
-           q->count * draws, wide ? 32 : 16, recovery ? "replay" : "Metal",
+    printf("RS-GPU: %u points, %u-bit, %ux, %s, %.3f ms staging, %.3f ms rendering\n",
+           q->count * draws, wide ? 32 : 16, samples, recovery ? "replay" : "Metal",
            (mid-start) * 1.e-6, (end-mid) * 1.e-6);
     free(input);
     free(ram);

@@ -35,7 +35,23 @@ typedef struct {
     RS8Multiple9 *multiple;
     bool counting;
     unsigned samples;
+    unsigned aa; // draw modifiers, zero for a single sample
+    RS8Offset offset; // selected sample during object-space replay
 } RS8Target;
+
+static unsigned rs8_sample_count(unsigned aa)
+{
+    return aa & RS8_AA2 ? 2 : aa & RS8_AA4 ? 4 : 0;
+}
+
+static RS8View rs8_sample_view(RS8View v, unsigned i)
+{
+    v.color += i * (ND2_GPU_BYTES / 2);
+    v.depth += i * (ND2_GPU_BYTES / 2);
+    if (v.xrgb) v.xrgb += i * (ND2_GPU_BYTES / 4);
+    if (v.d24s8) v.d24s8 += i * (ND2_GPU_BYTES / 4);
+    return v;
+}
 
 static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d, const RS8Packet *q)
 {
@@ -72,6 +88,8 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->counting = false;
     r->multiple = NULL;
     r->samples = 0;
+    r->aa = 0;
+    r->offset = (RS8Offset){0};
     memset(r->bump, 0, sizeof r->bump);
     return true;
 }
@@ -250,6 +268,9 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
 {
     V2Point p[3];
     int left = (int)q->width, top = (int)q->height, right = 0, bottom = 0;
+    // A triangle just left of a pixel centre can still cover one of
+    // its samples, including at the top and left viewport edges.
+    int radius = q->preserve_winding & 2 ? 96 : 0;
     for (unsigned i = 0; i < 3; ++i) {
         // On an indexed Metal draw a visible boundary at N + 1/512
         // moves past sample N, even when N is even.
@@ -257,8 +278,10 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
         p[i] = (V2Point){x, y};
         if (x / RS8_GRID < left) left = x / RS8_GRID;
         if (y / RS8_GRID < top) top = y / RS8_GRID;
-        if ((x + RS8_GRID - 1) / RS8_GRID > right) right = (x + RS8_GRID - 1) / RS8_GRID;
-        if ((y + RS8_GRID - 1) / RS8_GRID > bottom) bottom = (y + RS8_GRID - 1) / RS8_GRID;
+        int x1 = (x + radius + RS8_GRID - 1) / RS8_GRID;
+        int y1 = (y + radius + RS8_GRID - 1) / RS8_GRID;
+        if (x1 > right) right = x1;
+        if (y1 > bottom) bottom = y1;
     }
     int64_t area = v2_side(p[0], p[1], p[2]);
     *keep = false;
@@ -287,7 +310,7 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
     }
     // Two-sided triangles keep their winding up to the point where
     // we can store the side independently of the coverage equations.
-    if (area < 0 && !q->preserve_winding) rs8_reverse(v, attr);
+    if (area < 0 && !(q->preserve_winding & 1)) rs8_reverse(v, attr);
     *keep = true;
     return true;
 }
@@ -496,7 +519,7 @@ static RS8UV rs8_perturb(RS8UV uv, RS8Color t, const float m[6], unsigned op, fl
 }
 
 static inline __attribute__((always_inline)) void
-rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const RS8PSFace *face)
+rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const RS8PSFace *face)
 {
 #pragma clang fp contract(off)
     const RS8Packet *q = r->q;
@@ -506,7 +529,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
     bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
     int first_y = (int)q->height, end_y = 0;
     for (unsigned j = 0; j < 3; ++j) {
-        int x = (int)(v[j].x * RS8_GRID), y = (int)(v[j].y * RS8_GRID);
+        int x = (int)(v[j].x * RS8_GRID) - r->offset.x, y = (int)(v[j].y * RS8_GRID) - r->offset.y;
         grid[j] = (V2Point){x, y};
         if (y / RS8_GRID < first_y) first_y = y / RS8_GRID;
         if ((y + RS8_GRID - 1) / RS8_GRID > end_y) end_y = (y + RS8_GRID - 1) / RS8_GRID;
@@ -718,6 +741,23 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
     }
 }
 
+static void rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const RS8PSFace *face)
+{
+    if (!r->aa) {
+        rs8_raster_sample(r, vertices, ps, face);
+        return;
+    }
+    RS8View base = r->view[0];
+    for (unsigned i = 0; i < rs8_sample_count(r->aa); ++i) {
+        if (!(r->aa & (1u << (RS8_AA_SHIFT + i)))) continue;
+        r->view[0] = rs8_sample_view(base, i);
+        r->offset = rs8_offset(rs8_position(r->aa, i));
+        rs8_raster_sample(r, vertices, ps, face);
+    }
+    r->view[0] = base;
+    r->offset = (RS8Offset){0};
+}
+
 static void rs8_triangle(RS8Target *r, const RS8Vertex *vertices)
 {
     rs8_raster(r, vertices, NULL, NULL);
@@ -771,8 +811,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool srgb = (q.op & RS8_SRGB_WRITE) != 0;
     bool planes = (q.op & RS8_USER_CLIP) != 0;
     bool multi = (q.op & RS8_MRT) != 0;
+    r.aa = q.op & RS8_AA;
+    unsigned samples = rs8_sample_count(r.aa);
     r.counting = (q.op & RS8_COUNT_SAMPLES) != 0;
-    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 |
+    q.op &= ~(RS8_AA | RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 |
               RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES | RS8_MRT);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
@@ -781,6 +823,14 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
+    if (r.aa) {
+        unsigned mask = (r.aa & RS8_AA_MASK) >> RS8_AA_SHIFT;
+        if (!samples || samples > d->gpu_capacity || pair || multi || !d->gpu || !nd2_paged(d->state.active) ||
+            (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565) ||
+            (samples == 2 && (r.aa & RS8_AA4)) || (mask >> samples) ||
+            (drawing ? q.style.z > 1 || d->gpu_samples != samples :
+                       q.op != RS8_CLEAR || mask || (r.aa & RS8_AA_CENTER))) return ND2_INVALID;
+    } else if (drawing && d->gpu_samples) return ND2_INVALID;
     if (r.counting && (!drawing || pair || !d->gpu)) return ND2_INVALID;
     if (multi) {
         if (pair || !d->gpu) return ND2_INVALID;
@@ -851,6 +901,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         // Point sprites retain the clockwise test on both halves.
         if (q.primitive == RS8_POINTS) r.depth = rs8_stencil_side(r.depth, 0);
         q.preserve_winding = r.depth.d24s8 > 1;
+        if (r.aa && !(r.aa & RS8_AA_CENTER)) q.preserve_winding |= 2;
     }
     if (q.style.fog) q.style.fog = separate ? RS8_FOG_FACTOR : 1;
     if (drawing && (q.vertices >> 31) != gather) return ND2_INVALID;
@@ -911,8 +962,19 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (!q.clear || q.clear > (packed ? 7u : 3u) || ((q.clear & 4) && q.clear_stencil > 255) ||
             q.left >= q.right || q.top >= q.bottom ||
             q.right > q.width || q.bottom > q.height) return ND2_INVALID;
+        // A new sample layout needs a bind or a complete clear. A
+        // partial first clear would expose pixels from an older target.
+        if (samples && samples != d->gpu_samples &&
+            (!(q.clear & 1) || (packed && q.clear != 7) || q.left || q.top ||
+             q.right != q.width || q.bottom != q.height)) return ND2_INVALID;
         if (srgb && (q.clear & 1)) q.background = rs8_pack(rs8_srgb_output(rs8_rgba(q.background)));
         rs8_clear(&r);
+        for (unsigned i = 1; i < samples; ++i) {
+            RS8Target next = r;
+            next.view[0] = rs8_sample_view(r.view[0], i);
+            rs8_clear(&next);
+        }
+        d->gpu_samples = samples;
         if (multi) rs8_clear_extra(&attachments, &q, q.version == RS8_VERSION_XRGB);
         break;
     case RS8_VS_DRAW:

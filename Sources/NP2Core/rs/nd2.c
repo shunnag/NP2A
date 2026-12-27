@@ -852,6 +852,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_GPU_FEATURES2:
         return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | ND2_MRT | ND2_PIXEL_PIPE |
+                        (d->gpu_capacity >= 4 ? ND2_MULTISAMPLE : 0) |
                         (d->gpu_finish ? ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION : 0) : 0;
     case ND2_GPU_FEATURES:
         return d->gpu ? ND2_FEATURE_TAG | ND2_D24S8 | ND2_ARGB_TARGET |

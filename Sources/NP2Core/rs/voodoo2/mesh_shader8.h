@@ -167,6 +167,7 @@
         float3 center [[flat]];
     };
     vertex PointOutput rs8PointVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
+                                      constant float2 &shift [[buffer(3)]],
                                       constant RS8MeshState &c [[buffer(1)]]) {
         float4 eye;
         MeshOutput v = meshAttributes(id, raw, c, eye);
@@ -181,7 +182,7 @@
         // The viewport includes a 128 px guard on each side. Clip
         // only behind the eye or past near/far, then scissor the square.
         float2 ndc = v.position.xy / v.position.w;
-        float2 center = c.viewport.xy + (float2(ndc.x,-ndc.y) + 1.f) * c.viewport.zw;
+        float2 center = c.viewport.xy + (float2(ndc.x,-ndc.y) + 1.f) * c.viewport.zw - shift;
         v.position.xy *= c.guard.xy;
         if (!(size > 0) || !all(isfinite(v.position)) || v.position.w <= 0.f)
             v.position = float4(0,0,-1,1);

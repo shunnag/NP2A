@@ -14,6 +14,7 @@ typedef struct {
     V2Card *chip;
     RS8View view[2];
     unsigned materials, used, width, height, refs, mesh_bytes, mesh_primitives;
+    unsigned aa;
     // One-based material/sampler indices. No guest pointers survive a draw.
     uint16_t recent[256];
     uint32_t program_image[256]; // offset + 1 of a rebased sampler face
@@ -209,20 +210,11 @@ static void rs8_triangle_result(RS8Queue *a, bool ok, const uint32_t *stats, RS8
     }
 }
 
-static void rs8_drain(RS8Target *immediate)
+static void rs8_pass(RS8Queue *a, RS8Target *immediate)
 {
-    RS8Queue *a = &rs8_queue;
-    if (!rs8_pending()) return;
-#ifdef RS8_DEFER
-    if (rs8_owner) {
-        rs8_finish_frame();
-        return;
-    }
-#endif
     if (a->mesh_bytes) {
         rs8_plane(a, false);
         rs8_mesh_result(a, rs8_metal_mesh_run(rs8_mesh_draws, a->materials, &a->region));
-        *a = (RS8Queue){0};
         return;
     }
     uint32_t stats[RS8_METRICS];
@@ -262,6 +254,62 @@ static void rs8_drain(RS8Target *immediate)
     bool ok = (!r->mask || planes) && rs8_metal_run(r, stats);
     if (ok && planes) rs8_extra_planes(r, m, planes, true);
     rs8_triangle_result(a, ok, stats, immediate);
+}
+
+// The projected arena belongs to the bus thread again after each pass.
+// Translate on the exact 1/256 grid. This keeps the same top-left test,
+// barycentrics, gradients and CPU replay for every sample. Reuse all
+// texture snapshots, vertex programs and indexed geometry.
+static void rs8_move_faces(RS8Queue *a, RS8Offset from, RS8Offset to)
+{
+    float dx = (from.x - to.x) * (1.f / RS8_GRID);
+    float dy = (from.y - to.y) * (1.f / RS8_GRID);
+    for (unsigned i = 0; i < a->region.faces; ++i) {
+        RS8Face *f = a->map.faces + i;
+        V2Point p[3];
+        for (unsigned j = 0; j < 3; ++j) {
+            f->v[j].x += dx;
+            f->v[j].y += dy;
+            p[j] = (V2Point){(int)(f->v[j].x * RS8_GRID), (int)(f->v[j].y * RS8_GRID)};
+        }
+        unsigned flags = f->edges.remainder & (RS8_BACK_FACE | RS8_FAR_PLANE);
+        f->edges = rs8_edges(p);
+        f->edges.remainder |= flags;
+    }
+}
+
+static void rs8_drain(RS8Target *immediate)
+{
+    RS8Queue *a = &rs8_queue;
+    if (!rs8_pending()) return;
+#ifdef RS8_DEFER
+    if (rs8_owner) {
+        rs8_finish_frame();
+        return;
+    }
+#endif
+    if (!a->aa) rs8_pass(a, immediate);
+    else {
+        RS8Region region = a->region;
+        RS8View base = a->view[0];
+        RS8Offset previous = {0};
+        unsigned passed = 0;
+        for (unsigned i = 0; i < rs8_sample_count(a->aa); ++i) {
+            if (!(a->aa & (1u << (RS8_AA_SHIFT + i)))) continue;
+            a->view[0] = rs8_sample_view(base, i);
+            a->region = region;
+            unsigned position = rs8_position(a->aa, i);
+            if (position) {
+                RS8Offset offset = rs8_offset(position);
+                rs8_move_faces(a, previous, offset);
+                previous = offset;
+                a->region.features |= position << RS8_POSITION_SHIFT;
+            }
+            rs8_pass(a, immediate);
+            if (immediate) passed += immediate->samples;
+        }
+        if (immediate) immediate->samples = passed;
+    }
     *a = (RS8Queue){0};
 }
 
@@ -325,7 +373,8 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         x1 = (int)q->width;
         y1 = (int)q->height;
     } else for (unsigned i = 0; i < q->count; ++i) {
-        if (!rs8_bounds(q, vertices + 3*i, rs8_batch + i, &refs, &x0, &y0, &x1, &y1)) return false;
+        int radius = r->aa && !(r->aa & RS8_AA_CENTER) ? (r->aa & RS8_AA2 ? 64 : 96) : 0;
+        if (!rs8_bounds(q, vertices + 3*i, radius, rs8_batch + i, &refs, &x0, &y0, &x1, &y1)) return false;
         covered += rs8_batch[i].area;
     }
     // A whole integrated frame can arrive as individual quads. Start
@@ -360,7 +409,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     if (bytes[0] + bytes[1] + bytes[2] > RS8_SNAPSHOT) return false;
     RS8Queue *a = &rs8_queue;
     RS8Region *b = &a->region;
-    if (rs8_pending() && (a->view[0].color != r->view[0].color ||
+    if (rs8_pending() && (a->aa != r->aa || a->view[0].color != r->view[0].color ||
                           a->view[0].xrgb != r->view[0].xrgb ||
                           a->view[0].d24s8 != r->view[0].d24s8 ||
                           memcmp(&b->scissor, &r->scissor, sizeof b->scissor) ||
@@ -384,6 +433,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     if (!rs8_pending()) {
         if (!rs8_metal_map(&a->map)) return false;
         b->cards = q->cards;
+        a->aa = r->aa;
         b->scissor = r->scissor;
         if (r->view[0].xrgb) b->features |= RS8_WIDE_TARGET;
         if (r->view[0].d24s8) b->features |= RS8_WIDE_DEPTH;
