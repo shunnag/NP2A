@@ -125,7 +125,7 @@ static void quad(RS8Vertex v[6], float x, float y, float w, float h, float repea
         float u = (float)(corners[i] & 1), t = (float)(corners[i] >> 1);
         v[i] = (RS8Vertex){x + w * u, y + h * t, .15f + .5f * u + .3f * t, .375f,
                            random_word(), random_word(), (u - .2f) * repeat, (t - .2f) * repeat, t * .75f, u * .25f,
-                           (1.f - u) * repeat, .25f + t, 0.f};
+                           (1.f - u) * repeat, .25f + t, .fog = 0.f};
     }
 }
 
@@ -1200,6 +1200,7 @@ int main(void)
         metal_address8(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
     puts("RS-GPU sRGB sampling, filtering, blending and writes exact on Metal and replay");
     puts("RS-GPU all 25 address pairs, 1638400 NPOT and DXT5 pixels exact on Metal, compute and replay");
+    mesh_far_depth();
     mesh_clipped_depth();
     puts("RS-GPU replay at four viewport edges, 186 D24 samples within 2 steps, no scissor leaks");
     for (unsigned mask = 0; mask < 8; ++mask) metal_depth9(mask & 1, mask & 2, mask & 4);

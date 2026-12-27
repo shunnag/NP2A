@@ -206,6 +206,7 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
     if (q->fvf & RS8_FVF_FOG) {
         memcpy(&v->fog, src, 4);
         if (!isfinite(v->fog)) return false;
+        if (q->style.fog != RS8_FOG_FACTOR) v->far_z = 0.f;
         src += 4;
     }
     v->u = v->v = v->u1 = v->v1 = v->u2 = v->v2 = 0;
@@ -473,6 +474,16 @@ static float rs8_lod(const RS8Image *m, const RS8Vertex *v, float inverse, unsig
     return rs8_layer_lod(m, v, rs8_affine_step(v, inverse), layer);
 }
 
+// Match the distance from the far plane used by indexed Metal draws.
+// Preserve the original Z for slope bias, constant depth and XYZRHW.
+static inline bool rs8_far_plane(const RS8Target *r, const RS8Vertex *v)
+{
+    return r->depth.d24s8 && r->q->style.z == 1 && r->q->style.fog != RS8_FOG_FACTOR &&
+           v[0].z >= .5f && v[1].z >= .5f && v[2].z >= .5f &&
+           (v[0].z != v[1].z || v[0].z != v[2].z) &&
+           (v[0].far_z > 0.f || v[1].far_z > 0.f || v[2].far_z > 0.f);
+}
+
 // A bump stage changes only the following lookup. CURRENT keeps the
 // previous colour, including the base layer of a three-stage material.
 static RS8UV rs8_perturb(RS8UV uv, RS8Color t, const float m[6], unsigned op, float *light)
@@ -553,6 +564,10 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
     bool vary1 = !affine && rs8_lod_varies(next->image.levels, next->stage.mip, next->stage.min, next->stage.mag);
     bool vary2 = !affine && rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
     bool packed = r->depth.d24s8 != 0;
+    bool far_plane = rs8_far_plane(r, v);
+    float za = far_plane ? v[0].far_z : v[0].z;
+    float zb = far_plane ? v[1].far_z : v[1].z;
+    float zc = far_plane ? v[2].far_z : v[2].z;
     float dz = rs8_float(r->output.bias) - (float)(int32_t)s->bias *
                (packed ? 1.f / 16777215.f : 1.f / 65535.f);
     if (r->output.slope)
@@ -573,7 +588,8 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             float w0 = (float)v2_side(grid[1], grid[2], sample) * inverse;
             float w1 = (float)v2_side(grid[2], grid[0], sample) * inverse;
             float w2 = (float)v2_side(grid[0], grid[1], sample) * inverse;
-            float plane = rs8_depth_plane(v[0].z, v[1].z, v[2].z, w0, w1, w2);
+            float plane = rs8_depth_plane(za, zb, zc, w0, w1, w2);
+            if (far_plane) plane = 1.f - plane;
             unsigned z = s->z > 1 ? rs8_glide_depth(plane, s->z, s->bias) :
                          packed ? rs8_z24(plane + dz) : rs8_z(plane + dz);
             if (!packed && s->z && !(ps && ps->program.writes_depth) &&

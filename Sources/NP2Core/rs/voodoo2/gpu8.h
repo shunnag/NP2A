@@ -22,12 +22,14 @@ typedef struct {
     float x, y, z, rw;
     uint32_t diffuse, secondary;
     float u, v, u1, v1, u2, v2;
-    float fog;
+    // Separate fog and projected D24 complements are mutually exclusive.
+    // Screen-space inputs without separate fog initialise this to zero.
+    union { float fog; float far_z; };
 } RS8Vertex;
 
 // The low 27 bits store three 9-bit remainders. Preserve winding
 // alongside coverage so each projected face still takes 192 bytes.
-enum { RS8_BACK_FACE = 1u << 27 };
+enum { RS8_BACK_FACE = 1u << 27, RS8_FAR_PLANE = 1u << 28 };
 typedef struct {
     int32_t offset[3];
     uint32_t remainder;

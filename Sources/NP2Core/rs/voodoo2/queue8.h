@@ -455,6 +455,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         memcpy(face->v, vertices + 3*i, sizeof(face->v));
         face->material = index;
         face->edges = rs8_batch[i].edges;
+        if (rs8_far_plane(r, face->v)) face->edges.remainder |= RS8_FAR_PLANE;
         if (face->edges.remainder & RS8_BACK_FACE) rs8_reverse(face->v, NULL);
         face->inverse = 1.f / (float)rs8_batch[i].area;
         face->lod = rs8_lod(image[0], face->v, RS8_UNIT_AREA * face->inverse, 0);

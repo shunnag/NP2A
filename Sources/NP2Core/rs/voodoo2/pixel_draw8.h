@@ -170,6 +170,7 @@ static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8
         unsigned offset = color + 4 * (!!(q->fvf & 64) + !!(q->fvf & 128));
         memcpy(&v->fog, src + offset, 4);
         if (!isfinite(v->fog)) return false;
+        if (q->style.fog != RS8_FOG_FACTOR) v->far_z = 0.f;
     }
     for (unsigned j = 0; j < RS8_PS20_COORDS; ++j)
         uv->t[j] = rs8_vector(src + ctx->tex_offset[j], ctx->tex_size[j], 1.f);

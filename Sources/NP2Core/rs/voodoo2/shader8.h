@@ -33,7 +33,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
     constant bool levelZero = baseOnly || rgb565 || variant == 4;
-    struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2, fog; };
+    struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2, fogOrFar; };
     struct Face { V v[3]; uint material; float inverse, lod, lod1, lod2; int offset[3]; uint remainder; };
     static_assert(sizeof(V) == 52 && sizeof(Face) == 192, "projected face layout");
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
@@ -382,7 +382,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (m.output.slope)
                 dz += as_type<float>(m.output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
                     v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, f.inverse * 65536.f);
-            float plane = rs8_depth_plane(v[0].z, v[1].z, v[2].z, w.x, w.y, w.z);
+            float plane = (f.remainder & (1u << 28))
+                ? 1.f - rs8_depth_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z)
+                : rs8_depth_plane(v[0].z, v[1].z, v[2].z, w.x, w.y, w.z);
             z = s.z > 1 ? rs8_glide_depth(plane, s.z, s.bias) : encodeDepth(m, plane + dz);
             if (!m.depth.d24s8 && !compare(s.compareZ, rs8_depth_ref(z, s.z, s.bias), depth)) {
                 return 2;
@@ -518,7 +520,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
             if (s.fog) {
                 float3 fog = rgba(s.fogColor).rgb;
-                float factor = s.fog == 2 ? saturate(w.x * v[0].fog + w.y * v[1].fog + w.z * v[2].fog) : second.w;
+                float factor = s.fog == 2 ? saturate(w.x * v[0].fogOrFar + w.y * v[1].fogOrFar + w.z * v[2].fogOrFar) : second.w;
                 src.rgb = fog + (src.rgb - fog) * factor;
             }
         }

@@ -1086,6 +1086,93 @@ static RS8View mesh_clip_pass(ND2 *d, RS8Target *r, RS8Packet *q, RS8Transform *
     return z;
 }
 
+// The sample at (8,8) has weights 1/2, 1/4, 1/4. For W=3, rounding
+// Z/W per vertex moves the samples across opposite D24 boundaries.
+// For W=12.125 a two-ulp tilt can disappear in the rasterizer plane.
+static void mesh_far_depth(void)
+{
+    typedef struct { float x, y, z; uint32_t diffuse; } Vertex;
+    static const struct { float w, a, b; unsigned depth; } cases[] = {
+        {3, 2.96875f, 2.984375f, 16624298}, {3, 2.75f, 2.875f, 15553876},
+        {12.125f, 12.10546875f, 12.10546875f + 0x1p-19f, 16750191},
+        {12.125f, 12.09765625f, 12.09765625f - 0x1p-19f, 16739379}
+    };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width=32, .height=32, .far_z=0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    RS8Packet q = {.op=RS8_MODEL | RS8_D24S8, .version=RS8_VERSION_XRGB, .cards=1,
+        .size=sizeof q, .width=32, .height=32, .vertices=0x100000, .bytes=3*sizeof(Vertex),
+        .indices=0x110000, .index_stride=6, .primitive=RS8_SINGLE, .stride=sizeof(Vertex), .fvf=0x42,
+        .style={.cull=1, .shade=2, .stage={.color=1, .alpha=1}, .z=1, .write_z=1, .compare_z=8}};
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        float w = cases[i].w, a = cases[i].a, b = cases[i].b;
+        memcpy(&t.projection[15], &w, sizeof w);
+        unsigned want = (unsigned)round((3.0*a+b)*16777215.0/(4.0*w));
+        assert(want == cases[i].depth);
+        const Vertex src[] = {{-w,w,a,~0u}, {w,w,b,~0u}, {-w,-w,a,~0u}};
+        RS8Target r;
+        for (unsigned pass = 0; pass < 12; ++pass) {
+            memcpy(input, src, sizeof src);
+            q.count = 192;
+            RS8View v = mesh_clip_pass(&d, &r, &q, &t, pass/2, pass%2, false);
+            assert(v.d24s8[8*v.stride+8] == want << 8);
+        }
+        q.count = 1;
+        assert(rs8_target(&r, NULL, 1, &d, &q));
+        RS8Context c = {0};
+        assert(rs8_viewport(&c, &t, &q));
+        RS8Vertex p[3];
+        for (unsigned k = 0; k < 3; ++k) {
+            RS8Clip clip = {.p={src[k].x,src[k].y,src[k].z,w}, .diffuse=(RS8Vec)1.f};
+            assert(rs8_project(&c, &clip, &clip, p+k));
+        }
+        assert(rs8_far_plane(&r, p));
+        uint32_t *sample = r.view[0].d24s8 + 8*r.view[0].stride + 8;
+        for (unsigned pass = 0; pass < 4; ++pass) {
+            *sample = 0;
+            if (!pass) rs8_triangle(&r, p);
+            else {
+                compute_only = pass == 2;
+                fail = pass == 3;
+                assert(rs8_enqueue(&r, p));
+                rs8_flush();
+                compute_only = fail = false;
+            }
+            assert(*sample == want << 8);
+        }
+        q.style.fog = RS8_FOG_FACTOR;
+        assert(!rs8_far_plane(&r, p));
+        q.style.fog = 0;
+        p[1].z = p[0].z;
+        assert(!rs8_far_plane(&r, p));
+    }
+    // XYZRHW may carry a fog value even when the state disables fog.
+    // Neither decoder may interpret that extra word as projected depth.
+    float raw[] = {8, 8, .9375f, 1, .25f};
+    memcpy(input, raw, sizeof raw);
+    q.fvf = 4 | RS8_FVF_FOG;
+    q.bytes = q.stride = sizeof raw;
+    RS8Reader reader = {.d = &d};
+    RS8Layer empty = {0};
+    RS8Context ctx = {0};
+    RS8PSUV uv;
+    RS8Vertex basic, shader;
+    for (unsigned i = 0; i <= RS8_FOG_FACTOR; ++i) {
+        q.style.fog = i;
+        float want = i == RS8_FOG_FACTOR ? .25f : 0.f;
+        assert(rs8_decode_vertex(&basic, &q, &empty, NULL, &reader, 0));
+        assert(rs8_ps_screen(&ctx, &q, input, &shader, &uv));
+        assert(basic.z == raw[2] && shader.z == raw[2] && basic.fog == want && shader.fog == want);
+    }
+    free(input);
+    free(d.gpu);
+    free(d.pixels);
+    puts("RS-GPU distant D24: indexed, projected, compute and CPU recovery agree on both rounding directions");
+}
+
 // The four corners after clipping at x = -32 are (-32,8467/256),
 // (-32,15091/256), (96,2763/32), (65,117/8). Their screen-linear
 // depths are 225/322, 5/12, 1/4 and 1. The two reference columns

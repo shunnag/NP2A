@@ -202,9 +202,15 @@
             if (m.output.slope) dz += as_type<float>(m.output.slope) * slope;
             float w = clipZ.x + clipZ.y;
             float dw = max(abs(dfdx(w)), abs(dfdy(w)));
+            float dtail = max(abs(dfdx(clipZ.y)), abs(dfdy(clipZ.y)));
             if (m.depth.d24s8 && w > 0.f && isfinite(w)) {
                 float range = depthRange.y - depthRange.x;
-                if (slope > 0.f) {
+                // A distant ramp can be shallower than one step of the
+                // hardware depth plane. Adding Z and W-Z to recover W
+                // may itself round by one float step between lanes.
+                bool shallow = clipZ.y < clipZ.x && (dtail > 0.f || dw > 0.f) &&
+                               dw <= w * 0x1p-23f;
+                if (slope > 0.f || shallow) {
                     z = clipZ.x < clipZ.y ? depthRange.x + range * saturate(clipZ.x / w)
                                           : depthRange.y - range * saturate(clipZ.y / w);
                 } else if (dw == 0.f) {

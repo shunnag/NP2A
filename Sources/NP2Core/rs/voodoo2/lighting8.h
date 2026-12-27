@@ -689,6 +689,12 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     if (c->q->style.fog == 1) secondary.w = p->secondary.w;
     v->fog = p->fog;
     if (!isfinite(v->fog)) return false;
+    if (c->q->style.fog != RS8_FOG_FACTOR) {
+        // Keep the low bits of distant Z before rounding Z/W. A later
+        // subtraction from the rounded viewport value cannot recover them.
+        v->far_z = c->q->style.z == 1 && c->z0 == 0.f && c->z1 == 1.f && ndc.z >= .5f
+                     ? fmaxf(0.f, (p->p.w - p->p.z) / p->p.w) : 0.f;
+    }
     v->secondary = rs8_pack(secondary);
     return true;
 }
