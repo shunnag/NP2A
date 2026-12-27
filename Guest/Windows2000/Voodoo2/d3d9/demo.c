@@ -16,12 +16,12 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces;
+static BOOL software, extended, surfaces, ps13;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
-enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE };
+enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13 };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -128,6 +128,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 
 #include "dynamic.inc"
 #include "surface.inc"
+#include "ps13.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -149,7 +150,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass == SURFACE) rgb = stretched_color(x, y);
+            if (pass == SHADER13) rgb = shader13_color(x, y);
+            else if (pass == SURFACE) rgb = stretched_color(x, y);
             else if (pass == DYNAMIC) rgb = dynamic_color(x, y);
             else if (pass == FLAT) {
                 if (x < SIDE/2) rgb = y << (2*x + y < SIDE ? 16 : 8);
@@ -240,8 +242,8 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    for (int step = extended ? -1 : 0; step < PASSES; ++step) {
-        unsigned pass = step < 0 ? DYNAMIC : (unsigned)step;
+    for (int step = ps13 ? -2 : extended ? -1 : 0; step < PASSES; ++step) {
+        unsigned pass = step == -2 ? SHADER13 : step == -1 ? DYNAMIC : (unsigned)step;
         if (!pump(FALSE)) return fail("Cancelled");
         if (pass == FLAT || pass == SCREEN) {
             TRY("Shade mode", IDirect3DDevice9_SetRenderState(dev, D3DRS_SHADEMODE,
@@ -252,12 +254,13 @@ static BOOL mode(IDirect3D9 *api)
             TRY("SetTexture", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)texture));
         DWORD fvf = (pass <= SCREEN || pass == DYNAMIC ? D3DFVF_XYZRHW : D3DFVF_XYZ) | D3DFVF_DIFFUSE |
                     (pass == FLAT ? D3DFVF_SPECULAR : D3DFVF_TEX1);
-        TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
+        if (pass != SHADER13) TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
         if (pass == PROGRAM && !shaders()) return FALSE;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
-                                           0xff203040, pass == DYNAMIC ? 0.25f : 1.f, 0));
+                                           0xff203040, pass == SHADER13 ? .5f : pass == DYNAMIC ? 0.25f : 1.f, 0));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = pass == DYNAMIC ? draw_dynamic() : pass == FLAT ? draw_flat() : draw(pass, FALSE) && draw(pass, TRUE);
+        BOOL ok = pass == SHADER13 ? draw_shader13() : pass == DYNAMIC ? draw_dynamic() :
+                  pass == FLAT ? draw_flat() : draw(pass, FALSE) && draw(pass, TRUE);
         HRESULT end = IDirect3DDevice9_EndScene(dev);
         release_dynamic();
         if (!ok) return FALSE;
@@ -266,7 +269,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Present", IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL));
         ++frames;
 #ifdef RS9_HOLD_LAST
-        unsigned total = MODES * (PASSES + extended + surfaces);
+        unsigned total = MODES * (PASSES + extended + surfaces + ps13);
         if (frames == total && samples == total * SIDE * SIDE + surfaces * MODES * 64 * 64) pump(TRUE);
 #endif
         Sleep(160);
@@ -278,6 +281,7 @@ static BOOL run(IDirect3D9 *api)
 {
     static const unsigned widths[] = {640, 800, 1024};
     TRY("GetDeviceCaps", IDirect3D9_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, &caps));
+    if (ps13 && caps.PixelShaderVersion < D3DPS_VERSION(1, 3)) return fail("Pixel shader 1.3 caps");
     if (extended && (!(caps.Caps2 & D3DCAPS2_DYNAMICTEXTURES) ||
                      !(caps.DevCaps2 & D3DDEVCAPS2_STREAMOFFSET) || !(caps.RasterCaps & D3DPRASTERCAPS_SCISSORTEST)))
         return fail("DDI 9 dynamic texture, stream offset or scissor caps");
@@ -315,6 +319,8 @@ void start(void)
         if (!lstrcmpiA(p+1, "/ddi9sw")) extended = software = TRUE;
         if (!lstrcmpiA(p+1, "/surface")) surfaces = extended = TRUE;
         if (!lstrcmpiA(p+1, "/surfacesw")) surfaces = extended = software = TRUE;
+        if (!lstrcmpiA(p+1, "/ps13")) ps13 = surfaces = extended = TRUE;
+        if (!lstrcmpiA(p+1, "/ps13sw")) ps13 = surfaces = extended = software = TRUE;
     }
     operation = "Direct3D 9 runtime";
     hr = D3DERR_NOTAVAILABLE;
@@ -322,6 +328,8 @@ void start(void)
     release_surfaces();
     if (back) IDirect3DSurface9_Release(back);
     if (ps) IDirect3DPixelShader9_Release(ps);
+    if (depth_ps) IDirect3DPixelShader9_Release(depth_ps);
+    if (matrix_ps) IDirect3DPixelShader9_Release(matrix_ps);
     if (vs) IDirect3DVertexShader9_Release(vs);
     if (texture) IDirect3DTexture9_Release(texture);
     if (dev) IDirect3DDevice9_Release(dev);
@@ -331,8 +339,9 @@ void start(void)
     if (mod) FreeLibrary(mod);
     if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
-                      "D16, %s T&L, vs_1_1 + ps_1_1, 5 device resets",
-                      frames, samples, software ? "software" : "hardware");
+                      "D16, %s T&L, vs_1_1 + %s, 5 device resets",
+                      frames, samples, software ? "software" : "hardware",
+                      ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1");
     else {
         int n = wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
                           "VS %04lx PS %04lx", operation, hr, width, height, bits, frames, samples,

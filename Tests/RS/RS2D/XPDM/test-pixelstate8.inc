@@ -37,6 +37,20 @@ static void pixel_commands(void)
     assert(!SEND(0x10039, 7, 2, 1, 2, 3, 4, 5, 6, 7, 8) && !SEND(0x10039, 0, UINT32_MAX));
     assert(!SEND(0x10036, key, 0xfffffffcu) && !SEND(0x10036, key, 8, 0xffff0101u, 0xffff));
     assert(!SEND(0x10036, key, 20, 0xffff0104u, 1, 0x800f0000, 0x90e40000, 0xffff));
+    assert(!SEND(0x10036, 18, 24, RS8_PS12, 9, 0x800f0000, 0x90e40000, 0xa0e40000, 0xffff));
+#ifdef RS_XPDM_GPU
+    f.ps13 = TRUE;
+    assert(SEND(0x10036, 18, 24, RS8_PS12, 9, 0x800f0000, 0x90e40000, 0xa0e40000, 0xffff));
+    assert(f.ps_count == 2 && f.ps[1]->code.code[0] == RS8_PS12 && f.ps[1]->code.size == 5);
+    assert(!SEND(0x10036, 18, 24, 0xffff0101u, 9, 0x800f0000, 0x90e40000, 0xa0e40000, 0xffff));
+    assert(SEND(0x10036, 18, 52, RS8_PS13, 64, 0xb00f0000, 71, 0xb00f0001, 0xb0e40000,
+                84, 0xb00f0002, 0xb0e40000, 1, 0x800f0000, 0xb0e40000, 0xffff));
+    assert(f.ps_count == 2 && !f.ps[1]->samples && f.ps[1]->code.code[0] == RS8_PS13);
+    DWORD drop13[] = {0x10037, 18}, error13;
+    assert(commands(&f, (BYTE *)drop13, sizeof drop13, NULL, &error13) && f.ps_count == 1);
+    assert(!SEND(0x10037, 18) && f.active_ps && f.active_ps->handle == key);
+    f.ps13 = FALSE;
+#endif
     assert(f.active_ps && f.active_ps->handle == key);
     assert(SEND(0x10036, 17, 44, 0xffff0101u, 81, 0xa00f0007, 4, 3, 2, 1,
                 1, 0x800f0000, 0xa0e40007, 0xffff));

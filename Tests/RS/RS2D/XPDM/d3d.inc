@@ -123,6 +123,9 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         local = d->lpDDLcl;
 #ifdef RS_XPDM_GPU
         owner->dd_local = local;
+#ifdef RS_XPDM_DDI9
+        owner->ps13 = primary->ps13;
+#endif
 #endif
         owner->target.rgb565 = rgb565;
         owner->target.base = s->fpVidMem;

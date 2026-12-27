@@ -97,6 +97,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.MaxVertexShaderConst = RS8_VS_CONSTANTS;
 #ifdef RS_XPDM_PS
         c.PixelShaderVersion = 0xffff0101u;
+#ifdef RS_XPDM_DDI9
+        if (primary && primary->ps13) c.PixelShaderVersion = RS8_PS13;
+#endif
         c.MaxPixelShaderValue = 8;
         c.MaxSimultaneousTextures = c.MaxTextureBlendStages = c.FVFCaps = 4;
         c.TextureCaps |= D3DPTEXTURECAPS_CUBEMAP | D3DPTEXTURECAPS_CUBEMAP_POW2 | D3DPTEXTURECAPS_MIPCUBEMAP;

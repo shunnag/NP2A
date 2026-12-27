@@ -13,7 +13,7 @@ static BOOL send_stream8(Frame *f, const StreamDraw8 *s)
 
 static BOOL token8(Frame *f, const Vertices *user, const DWORD *words, unsigned size)
 {
-    BYTE raw[64];
+    BYTE raw[68]; // one 64-byte CREATE_PS plus the unaligned prefix
     assert(size <= sizeof raw - 4);
     BOOL ok = FALSE;
     for (unsigned a = 0; a < 4; ++a) {

@@ -22,12 +22,17 @@ static PixelFunction8 **find_pixel8(Frame *f, DWORD handle, BOOL create)
     return create && f->ps_count < PS_HANDLES ? &f->ps[f->ps_count] : NULL;
 }
 
-static BOOL ps_code8(PixelFunction8 *s, const BYTE *p, unsigned bytes)
+static BOOL ps_code8(PixelFunction8 *s, const BYTE *p, unsigned bytes, BOOL ps13)
 {
-    if (bytes < 8 || (wide(p) != 0xffff0101u && wide(p) != 0xffff0100u)) return FALSE;
+    if (bytes < 8) return FALSE;
+    DWORD version = wide(p);
+    RS8PSCode *fn = &s->code;
+    if (version == RS8_PS12 || version == RS8_PS13) {
+        if (!ps13) return FALSE;
+        fn->code[fn->size++] = version;
+    } else if (version != 0xffff0101u && version != 0xffff0100u) return FALSE;
     p += 4;
     bytes -= 4;
-    RS8PSCode *fn = &s->code;
     while (bytes >= 4) {
         DWORD op = wide(p);
         if (op == 0xffff) {
@@ -132,7 +137,11 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
             s = EngAllocMem(FL_ZERO_MEMORY, sizeof(*s), 0x38505352);
             if (!s) return FALSE;
             s->handle = key;
-            if (!ps_code8(s, p + 8, bytes)) {
+            BOOL ps13 = FALSE;
+#ifdef RS_XPDM_GPU
+            ps13 = f->ps13;
+#endif
+            if (!ps_code8(s, p + 8, bytes, ps13)) {
                 EngFreeMem(s);
                 return FALSE;
             }

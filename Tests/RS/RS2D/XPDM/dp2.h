@@ -109,7 +109,7 @@ typedef struct {
     DWORD function_count;
     VertexFunction9 *functions[VS_HANDLES], *function;
     RS8VSConstants local_vs;
-    BOOL split_constants;
+    BOOL split_constants, ps13;
     unsigned global_ps[RS8_PS_CONSTANTS][4];
     BOOL scissor;
     RS8Rect rect;

@@ -89,6 +89,17 @@ with TemporaryDirectory() as folder:
             assert faces == 132 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 144
+    for sw in (False, True):
+        draws = 84 if sw else 78
+        for n, off, diff in ((36, 0, 0), (35, 0, 0), (36, -1, 0), (36, 0, -2), (36, 0, 2)):
+            (path / "log").write_text(f"RS8 ends={n} draws={draws + off} batches=48 metal={draws*2 + diff} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", d3d9=True, ddi9=True, surfaces=True, software=sw, ps13=True)
+            except SystemExit as error:
+                assert (n, off, diff) != (36, 0, 0) and "Incomplete RS8 draw stream" in str(error)
+            else:
+                assert (n, off, diff) == (36, 0, 0)
 
 
 def event(i):
@@ -187,6 +198,8 @@ with TemporaryDirectory() as folder:
     surface9 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                "--rsdx9-sw", "--rsdx9-surfaces"])
     assert surface9.rsdx9_surfaces and surface9.rsdx9_sw and surface9.rsdx9_ddi9
+    probe13 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-ps13"])
+    assert probe13.rsdx9_ps13 and probe13.rsdx9_surfaces and probe13.rsdx9_ddi9 and not probe13.rsdx9_sw
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -208,6 +221,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-sw"], b"--rsdx9-sw requires"),
         (["--rsdx9-ddi9"], b"--rsdx9-ddi9 requires"),
         (["--rsdx9-surfaces"], b"--rsdx9-surfaces requires"),
+        (["--rsdx9-ps13"], b"--rsdx9-ps13 requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})
