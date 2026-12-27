@@ -23,12 +23,12 @@ static void check_mip8(void)
         assert(rs8_max_mip(sampler.u) == (i % 16 < 12 ? i % 16 : 11));
     }
     rs8_set_levels(&sampler, 0xc1800000, 0); // 2^18 texels, bias -16
-    RS8Mip m = rs8_choose_mip(sampler.u, sampler.mip, 1, 2, 7, rs8_footprint_lod(0x1p36f));
+    RS8Mip m = rs8_choose_mip(sampler.u, sampler.v, sampler.mip, 1, 2, 7, rs8_footprint_lod(0x1p36f));
     assert(m.level == 2 && !m.linear && !m.fraction);
     rs8_set_levels(&sampler, 0x40200000, 0); // 1/4 texel, bias +2.5
-    m = rs8_choose_mip(sampler.u, sampler.mip, 1, 2, 7, rs8_footprint_lod(.0625f));
+    m = rs8_choose_mip(sampler.u, sampler.v, sampler.mip, 1, 2, 7, rs8_footprint_lod(.0625f));
     assert(!m.level && !m.linear && m.fraction == .5f);
-    m = rs8_choose_mip(sampler.u, sampler.mip, 1, 2, 7, rs8_footprint_lod(0));
+    m = rs8_choose_mip(sampler.u, sampler.v, sampler.mip, 1, 2, 7, rs8_footprint_lod(0));
     assert(!m.level && m.linear && !m.fraction);
     sampler.u |= 15u << 11;
     assert(!rs8_mip_valid(&sampler));
@@ -237,7 +237,7 @@ static void ps_math(void)
         face.v[0].t[1] = (RS8Color){numerator[k],0,0,0};
         face.v[0].t[2] = (RS8Color){denominator[k],0,0,0};
         float depth = -1.f;
-        assert(rs8_ps_fragment_at(ram, &env, &face, w, &got, b, false, (RS8Color)0.f, &depth));
+        assert(rs8_ps_fragment_at(ram, &env, &face, w, &got, b, false, (RS8Color)0.f, &depth, 0));
         assert(depth == z[k] && got.x == .75f);
     }
     fn.code[11] = t0+2;

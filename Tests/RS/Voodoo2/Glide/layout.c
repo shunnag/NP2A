@@ -6,6 +6,24 @@
 #include "layout.h"
 #include "fog.h"
 #include "gamma.h"
+#include "lod.h"
+
+static void test_lod_state(void)
+{
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        assert(glide_bias(mode, NAN) == mode);
+        assert(glide_lod(glide_bias(mode, -10000.f)) == -8.f);
+        assert(glide_lod(glide_bias(mode, 10000.f)) == 7.75f);
+        for (int q = -32; q < 32; ++q) {
+            unsigned word = glide_bias(mode, .25f * q);
+            assert(glide_lod(word) == .25f * q && (word & 3) == mode);
+            assert(glide_bias(word, .25f * q - .12f) == word);
+            assert(glide_bias(word, .25f * q + .12f) == word);
+            assert(glide_selector(word) == (mode == 1 ? 1u : mode == 3 ? 2u : 0u));
+        }
+    }
+    puts("Glide 2/3: 64 signed TMU offsets, four filter modes and quarter-level rounding OK");
+}
 
 static void test_gamma_tables(void)
 {
@@ -98,6 +116,7 @@ int main(void)
 {
     test_fog_tables();
     test_gamma_tables();
+    test_lod_state();
     static const int formats[] = {RGB332, A8, I8, AI44, PAL8, ARGB8332, RGB565,
                                   ARGB1555, ARGB4444, AI88, AP88};
     unsigned cases = 0;

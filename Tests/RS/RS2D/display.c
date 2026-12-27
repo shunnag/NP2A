@@ -24,7 +24,7 @@ typedef struct {
     ULONG cards;
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, npot, ps20, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
-    BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod;
+    BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips;
 #endif
 #endif
     void *bits;
@@ -281,11 +281,13 @@ BOOL APIENTRY DrvIcmSetDeviceGammaRamp(DHPDEV dh, ULONG format, LPVOID ramp)
 // Query only. No input/output buffer and no per-process driver state.
 ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULONG out_size, PVOID out)
 {
-    if (!so || escape != RS8_GLIDE_QUERY || in_size || out_size) return 0;
+    if (!so || (escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY) || in_size || out_size) return 0;
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
                    primary->glide_depth;
+    BOOL mip = enabled && primary->glide_mips && primary->sampler_lod;
     EngReleaseSemaphore(lock);
+    if (escape == RS8_GLIDE_MIP_QUERY) return mip ? RS8_GLIDE_MIP_REPLY : 0;
     return enabled ? RS8_GLIDE_REPLY : 0;
 }
 #endif

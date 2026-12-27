@@ -27,7 +27,7 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
                                      PS_COORD_SOURCE f, RS8Color weights, int perspective,
                                      RS8Color step, PS_LOCAL const RS8PS14Lane *saved,
                                      PS_LOCAL RS8Color *r, PS_LOCAL float *depth,
-                                     unsigned lane, unsigned start, unsigned count)
+                                     unsigned lane, unsigned start, unsigned count, unsigned phase)
 {
     PS_MATH
     for (unsigned k = start; k < start + count; ++k) {
@@ -79,6 +79,9 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
         if (i->op == 66) {
             RS8Color unit = {1.f, 0.f, 0.f, 1.f};
             float lod = vary ? rs8_quad_lod(unit, uv[0], uv[1], uv[2], s->face[0].width, s->face[0].height) : 0.f;
+            // Helper lanes lie one step across the aligned pair in X or Y.
+            unsigned cell = phase ^ (lane == 2 ? 4u : lane);
+            lod = rs8_mip_lod(s->stage.v, lod, cell);
             r[dst] = PS_FILTER(ram, s, face, uv[vary ? lane : 0], lod);
         }
     }
@@ -89,7 +92,7 @@ PS_COORD_TEMPLATE
 static inline int rs8_ps14_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                      PS_COORD_SOURCE f, RS8Color weights,
                                      PS_LOCAL RS8Color *src, RS8Color secondary,
-                                     int perspective, RS8Color step, PS_LOCAL float *depth)
+                                     int perspective, RS8Color step, PS_LOCAL float *depth, unsigned phase)
 {
     PS_MATH
     unsigned split = m->program.phase14 - 1;
@@ -108,7 +111,7 @@ static inline int rs8_ps14_fragment(PS_SHARED const unsigned char *ram, PS_SHARE
     for (unsigned lane = 0; lane < lanes; ++lane) {
         for (unsigned j = 0; j < 6; ++j) r[j] = PS_SPLAT(0.f);
         if (!rs8_ps14_address(ram, m, f, weights, perspective, step, saved, r, depth,
-                              lane, 0, m->program.addressing)) return 0;
+                              lane, 0, m->program.addressing, phase)) return 0;
         rs8_ps_arithmetic(r, m, m->program.addressing, split);
         for (unsigned j = 0; j < 6; ++j) {
             r[j].w = 0.f;
@@ -117,7 +120,7 @@ static inline int rs8_ps14_fragment(PS_SHARED const unsigned char *ram, PS_SHARE
     }
     for (unsigned j = 0; j < 6; ++j) r[j] = saved[0].r[j];
     if (!rs8_ps14_address(ram, m, f, weights, perspective, step, saved, r, depth,
-                          0, split, m->program.address14)) return 0;
+                          0, split, m->program.address14, phase)) return 0;
     rs8_ps_arithmetic(r, m, end, m->program.count);
     *src = PS_LIMIT(r[0], 0.f, 1.f);
     return 1;

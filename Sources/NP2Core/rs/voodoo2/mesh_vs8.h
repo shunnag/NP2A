@@ -213,7 +213,7 @@
                     if ((ps->program.coords & (1u << j)) && !all(abs(q[0].t[j]) <= 0x1p27f)) return pixel;
                 if (ps->program.count) {
                     if (!rs8_ps14_fragment(ram, ps, q, float4(0.f), &src, v.secondary, 0,
-                                           float4(0.f), &shaderDepth)) return pixel;
+                                           float4(0.f), &shaderDepth, rs8_phase(uint(v.position.x), uint(v.position.y)))) return pixel;
                 } else {
                     float4 levels = 0.f;
                     float2 upper = 0.f;

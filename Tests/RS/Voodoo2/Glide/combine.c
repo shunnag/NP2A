@@ -57,7 +57,7 @@ static int run_key(const Combiner *c, RS8PSState *state, uint32_t texture, const
     assert(state->program.samples == !!(c->inputs & USE_IMAGE));
     float depth = .25f;
     int pass = rs8_ps14_fragment((const uint8_t *)&texture, state, face, weights, pixel,
-                                  secondary, 1, (RS8Color)0.f, &depth);
+                                  secondary, 1, (RS8Color)0.f, &depth, 0);
     assert(depth == .25f);
     return pass;
 }
@@ -128,7 +128,7 @@ static void key_filter(void)
                 memcpy(state.constants, constants, sizeof constants);
                 RS8Color actual = (RS8Color)1.f;
                 int pass = rs8_ps14_fragment(ram, &state, &face, (RS8Color){1,0,0,0}, &actual,
-                                              (RS8Color)0.f, 0, (RS8Color)0.f, &depth);
+                                              (RS8Color)0.f, 0, (RS8Color)0.f, &depth, 0);
                 if (pass != !!delta) ++incorrect;
                 if (pass) assert((rs8_pack(actual) & 0xffffffu) == rgb);
                 ++cases;

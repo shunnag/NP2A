@@ -368,6 +368,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->two_sided = nd2_features(features, ND2_D24S8 | ND2_TWO_SIDED);
     p->address_modes = nd2_features(features, ND2_ADDRESS_MODES);
     p->glide_depth = nd2_features(features, ND2_GLIDE_DEPTH);
+    p->glide_mips = nd2_features(features, ND2_GLIDE_MIPS);
     p->channel_textures = nd2_features(features, ND2_CHANNEL_TEXTURES);
     p->srgb = nd2_features(features, ND2_SRGB);
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);

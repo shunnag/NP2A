@@ -53,6 +53,8 @@ API(void, grTexDownloadMipMap, unsigned, unsigned, unsigned, const Texture2 *);
 API(void, grTexDownloadMipMapLevelPartial, unsigned, unsigned, int, int, int, int,
     unsigned, const void *, int, int);
 API(void, grTexFilterMode, unsigned, unsigned, unsigned);
+API(void, grTexMipMapMode, unsigned, unsigned, BOOL);
+API(void, grTexLodBiasValue, unsigned, float);
 API(void, grTexClampMode, unsigned, unsigned, unsigned);
 API(unsigned, grTexTextureMemRequired, unsigned, const Texture2 *);
 API(BOOL, grLfbLock, unsigned, unsigned, unsigned, unsigned, BOOL, Mapping2 *);
@@ -60,7 +62,7 @@ API(BOOL, grLfbUnlock, unsigned, unsigned);
 API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *);
 
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
-static BOOL key_test, pair_test, depth_test, gamma_test;
+static BOOL key_test, pair_test, depth_test, gamma_test, lod_test;
 #ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
@@ -74,10 +76,10 @@ static BYTE saved[512];
 #ifdef RS_GLIDE3
 #include "check3.inc"
 #define TITLE "RS Glide 3"
-enum { LOD_2 = 1, SQUARE = 0, FOG_ALPHA = 4 };
+enum { LOD_1 = 0, LOD_2 = 1, LOD_8 = 3, SQUARE = 0, FOG_ALPHA = 4 };
 #else
 #define TITLE "RS Glide 2"
-enum { LOD_2 = 7, SQUARE = 3, FOG_ALPHA = 1 };
+enum { LOD_1 = 8, LOD_2 = 7, LOD_8 = 5, SQUARE = 3, FOG_ALPHA = 1 };
 #endif
 
 // Each group has eight 32x32 tiles. Two triangles per tile share a
@@ -99,6 +101,10 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
         if (depth_test && at == 43 && rgba == 0xff00ff00) p[i].oow = i & 1 ? 1.f : .125f;
         if (depth_test && at == 45 && rgba == 0xffff0000) p[i].ooz += i & 1 ? 32.f : 0.f;
         p[i].uv[0] = (Projected){u * q, v * q, 0};
+        if (lod_test && at >= 40) {
+            p[i].uv[0].s = (i & 1) ? u : 0;
+            p[i].uv[1] = (Projected){p[i].uv[0].s, 0, 1};
+        }
         if (at >= 48) p[i].uv[1] = (Projected){48.f, 16.f, .25f};
         if (at == 71) p[i].uv[1] = (Projected){112.f, 80.f, .25f};
         if (at == 43 && rgba == 0xffff00ff) {
@@ -347,6 +353,8 @@ static void mirror(void)
 }
 #endif
 
+#include "check-lod.inc"
+
 static BOOL scene(void)
 {
     static const WORD reference[] = {
@@ -519,7 +527,8 @@ static BOOL scene(void)
     grAlphaTestFunction(7);
     grAlphaCombine(1, 0, 0, 0, FALSE);
 
-    unsigned height = SIDE * (pair_test ? 8 : key_test || depth_test ? 6 : 5);
+    unsigned height = SIDE * (pair_test ? 8 : key_test || depth_test || lod_test ? 6 : 5);
+    if (lod_test && !lod_tiles()) return FALSE;
     if (key_test) chroma();
     step = "Texture units";
     if (pair_test && !pair()) return FALSE;
@@ -538,7 +547,8 @@ static BOOL scene(void)
         for (unsigned x = 0; x < W; ++x) {
             unsigned slot = x / SIDE + 8 * (y / SIDE);
             wanted = reference[slot];
-            if (depth_test && slot >= 40) {
+            if (lod_test && slot >= 40) wanted = lod_pixel(slot, LEFT + x, TOP + y);
+            else if (depth_test && slot >= 40) {
                 static const WORD colors[] = {0x07e0, 0x07e0, 0x001f, 0x07e0, 0x07e0, 0x001f, 0x07e0, 0x001f};
                 wanted = colors[slot - 40];
                 if ((slot == 43 && x % SIDE < 14) || (slot == 45 && x % SIDE < 16)) wanted = 0xf800;
@@ -662,6 +672,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/key")) key_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/depth")) depth_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/gamma")) gamma_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lod")) lod_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;

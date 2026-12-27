@@ -157,7 +157,11 @@ static BOOL apply_state(void)
     R(CULLMODE, D3DCULL_NONE);
     R(DITHERENABLE, !!s->dither);
     R(ZENABLE, g.pp.EnableAutoDepthStencil && s->depth);
-    if (g.glide_depth) R(ZBIAS, rs8_glide_tag(s->depth, s->bias));
+    if (g.glide_mips) {
+        unsigned modes = glide_selector(s->sampler[0].mip);
+        if (g.second_bound) modes |= glide_selector(s->sampler[1].mip) << 2;
+        R(ZBIAS, rs8_glide_mip_tag(g.glide_depth ? s->depth : 0, s->bias, modes));
+    } else if (g.glide_depth) R(ZBIAS, rs8_glide_tag(s->depth, s->bias));
     R(ZWRITEENABLE, s->write_z);
     R(ZFUNC, s->compare + 1);
     R(ALPHATESTENABLE, s->test != 7);
@@ -176,7 +180,15 @@ static BOOL apply_state(void)
         S(ADDRESSV, texture_address(t->clamp_v));
         S(MAGFILTER, t->mag ? D3DTEXF_LINEAR : D3DTEXF_POINT);
         S(MINFILTER, t->min ? D3DTEXF_LINEAR : D3DTEXF_POINT);
-        S(MIPFILTER, !t->mip ? D3DTEXF_NONE : t->mip == 1 ? D3DTEXF_POINT : D3DTEXF_LINEAR);
+        unsigned mode = t->mip & 3;
+        S(MIPFILTER, !mode ? D3DTEXF_NONE : mode == MIP_BLEND ? D3DTEXF_LINEAR : D3DTEXF_POINT);
+        if (g.lod_supported) {
+            union { float f; DWORD u; } bias = {glide_lod(t->mip)};
+            // On a standard D3D8 device point mip filtering rounds to
+            // nearest. Compensate there when TMU truncation is absent.
+            if (!g.glide_mips && glide_selector(t->mip)) bias.f -= .5f;
+            S(MIPMAPLODBIAS, bias.u);
+        }
 #undef S
     }
     T(COLOROP, rgb.op);

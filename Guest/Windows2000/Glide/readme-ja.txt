@@ -24,6 +24,9 @@ Glide 2 と 3 の /depth では画素ごとの Z と W、固定値での深度�
 Glide 2 と 3 の /gamma ではガンマ補正と元の描画色を検査します。
 対応する Mac 版と RS-GPU 0.8.17 以降が必要です。
 例  A:\RSGL3TST.EXE /gamma
+Glide 2 と 3 の /lod ではミップレベルの補正、切り替え、4×4 ディザを検査します。
+対応する Mac 版と RS-GPU 0.8.19 以降が必要です。
+例  A:\RSGLTEST.EXE /lod
 DLL は必要なものだけを対象ソフトのフォルダに置いてください。
 Windows のシステムフォルダへのコピーや DLL の改名は避けてください。
 

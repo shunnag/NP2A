@@ -149,7 +149,7 @@ typedef struct {
     RS8Output9 output_state;
     BOOL d24s8, packed_depth;
     BOOL two_sided, two_sided_enabled;
-    BOOL address_modes, has_border, glide_depth;
+    BOOL address_modes, has_border, glide_depth, glide_mips;
     DWORD border[RS8_PS20_SAMPLERS];
     BOOL srgb, has_srgb;
     DWORD linearize[RS8_PS20_SAMPLERS], srgb_write;

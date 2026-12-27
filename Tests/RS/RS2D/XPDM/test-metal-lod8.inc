@@ -2,7 +2,7 @@
 // against another renderer. Each level has its own solid grey value.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool clipped,
-                             float bias, unsigned finest)
+                             float bias, unsigned finest, unsigned glide)
 {
     enum { SIDE = 64, X = 5, Y = 3 };
     bool pixel = sampler == 3, vertical = (sampler & 1) != replay;
@@ -27,6 +27,8 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
     RS8Stage stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
                       .u = 1, .v = 1, .mag = 1, .min = single ? 2 : 1, .mip = mip};
     rs8_set_levels(&stage, __builtin_bit_cast(unsigned, bias), finest);
+    stage.v |= glide;
+    assert(rs8_address_valid(&stage));
     RS8Packet q = {.version = RS8_VERSION_XRGB, .size = sizeof q, .cards = 1,
         .width = 80, .height = 80, .count = 2, .style = {.cull = 1, .shade = 2, .stage = stage}};
     RS8Target target;
@@ -77,8 +79,10 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
         double span = 2048. / ((64. - .875*k) * (64. - .875*other));
         double raw = log2(span);
         seen |= 1u << (unsigned)(fmax(0, raw) + .5);
-        double lod = fmin(6, fmax(finest, raw + bias));
-        unsigned nearest = (unsigned)(lod + .5);
+        static const unsigned dither[4][4] = {{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
+        double delta = glide == RS8_MIP_DITHER ? dither[(Y+y)%4][(X+x)%4] / 16. : 0;
+        double lod = fmin(6, fmax(finest, raw + bias + delta));
+        unsigned nearest = (unsigned)(lod + (glide ? 0 : .5));
         int expected = single ? (raw + bias > 0 ? 128 : 255) : (int)(31 * (1 + (mip == 3 ? lod : nearest)) + .5);
         if (clipped && (X+x < 13 || Y+y < 9 || X+x >= 63 || Y+y >= 65)) expected = 0;
         unsigned rgb = target.view[0].xrgb[(Y+y)*ND2_GPU_PITCH + X+x];
@@ -86,7 +90,8 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
             if ((int)(rgb >> (8*j) & 255) != expected) { ++errors; break; }
     }
     printf("RS-GPU perspective mip%s: %u %s %s %s, bias %g finest %u, %u of %u wrong\n", clipped ? " scissor" : "", sampler,
-           vertical ? "Y" : "X", single ? "min/mag" : mip == 3 ? "linear" : "point", replay ? "replay" : "Metal",
+           vertical ? "Y" : "X", glide == RS8_MIP_DITHER ? "TMU dither" : glide ? "TMU nearest" :
+           single ? "min/mag" : mip == 3 ? "linear" : "point", replay ? "replay" : "Metal",
            bias, finest, errors, SIDE * SIDE);
     assert(seen == 63 && !errors);
     free(d.pixels);

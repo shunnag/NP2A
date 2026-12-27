@@ -204,7 +204,7 @@ RS-GPU 0.8.3 以降でピクセルシェーダー 1.4 を使える場合は 2 �
 TMU ごとにテクスチャのアドレス空間、フィルター、折り返し、パレットとキャッシュを分けています。
 Glide 3 のパレット更新は両方に適用します。係数は定数、テクスチャの色、
 自身と前段のアルファ、およびそれぞれの反転に対応します。
-LOD の小数部とディテール係数は 0 として扱います。実機の各段の丸めは再現していません。
+`grTexCombine` の係数として指定された LOD の小数部とディテール係数は 0 として扱います。実機の各段の丸めは再現していません。
 
 Glide 2 は [`grHints`](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=59)、
 Glide 3 は `grVertexLayout` で S、T、逆数 W を個別に指定できます。
@@ -216,6 +216,28 @@ TMU 0 の単純な読み出しだけで済む場合は従来の頂点形式を�
 テクスチャの色をキーにする場合は、前段の 8 命令枠のうち最大 3 枠で RGB を計算し、
 残りの 5 枠で一致を判定します。後段に引き継がれないアルファは必要な場合に再取得します。
 [ネイティブ試験](../../Tests/RS/Voodoo2/Glide/test-textures.inc)では 342,272 通りを比較します。
+
+### ミップレベルの補正とディザ
+
+Glide 2・3 の [`grTexLodBiasValue`](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=101)
+は TMU ごとに −8～+7.75 の範囲で 1/4 段単位の補正を設定します。
+設定はフィルターを切り替えても保持され、`grGlideGetState` と `grGlideSetState` で保存・復元できます。
+両 DLL と RS-GPU 0.8.19 以降、対応する Mac 版の組み合わせで次の処理が有効になります。
+
+| `grTexMipMapMode` の指定 | 選択方法 |
+| --- | --- |
+| `GR_MIPMAP_DISABLE` | 最も大きい画像を選びます。 |
+| `GR_MIPMAP_NEAREST` | 補正した LOD の小数部を切り捨てます。 |
+| `GR_MIPMAP_NEAREST_DITHER` | 画面座標から求めた 4×4 のしきい値を加えてから切り捨てます。 |
+
+表の後ろ2つは `lodBlend` が偽の場合です。真の場合は Direct3D 8 の三線形補間を使います。
+ディザを加える順序は [MAME の Voodoo 描画処理](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_render.cpp)
+とも照合しました。RS-GPU 0.8.18 では補正と通常のミップ選択を使い、ディザを省きます。
+補正機能を持たないドライバには専用の指定を送りません。
+
+`A:\RSGLTEST.EXE /lod` と `A:\RSGL3TST.EXE /lod` では、それぞれ 3 解像度で 294,912 画素を検査します。
+Mac 側の `--glide-lod` では座標の偶奇から独立に算出した 49,152 画素と比較します。
+最後の区画では TMU 0 の白い 1×1 画像と、TMU 1 のディザで選んだ赤または緑を乗算します。
 
 ### Glide 3 の鏡面反復
 

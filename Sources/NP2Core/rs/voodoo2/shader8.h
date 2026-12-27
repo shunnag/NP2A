@@ -165,7 +165,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         }
         if (abs(uv.x) >= 4096.0f) uv.x = rs8_reduce(uv.x, state.u);
         if (abs(uv.y) >= 4096.0f) uv.y = rs8_reduce(uv.y, state.v);
-        RS8Mip p = rs8_choose_mip(state.u, state.mip, state.minFilter, state.mag,
+        RS8Mip p = rs8_choose_mip(state.u, state.v, state.mip, state.minFilter, state.mag,
                                   levelZero ? 0u : im.levels - 1, lod);
         float4 a = fetchMip(ram, im, state, uv, p.level, p.linear != 0);
         if (p.fraction == 0.f) return a;
@@ -396,7 +396,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             } else {
                 auto uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
                 if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second,
-                                        !affine, step, &shaderDepth)) return 3;
+                                        !affine, step, &shaderDepth, rs8_phase(xy.x, xy.y))) return 3;
             }
             if (s.z && ps->program.writes_depth) {
                 z = encodeDepth(m, shaderDepth);
@@ -428,7 +428,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 uv = projectedDivide(uv, d);
             }
             float4 diffuse = src, factor = rgba(s.factor);
-            float4 t = filtered(ram, m.image, s.t, uv.xy, lod);
+            float4 t = filtered(ram, m.image, s.t, uv.xy, rs8_mip_lod(s.t.v, lod, rs8_phase(xy.x, xy.y)));
             float light = 1.0f;
             if (tintARGB) {
                 src = t * diffuse;
@@ -440,7 +440,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
             } else src = combine(s.t, factor, diffuse, src, t, second);
             if (!baseOnly && !tintARGB && activeStage(m.second)) {
-                float4 other = filtered(ram, m.second, m.t1, uv.zw, lod1);
+                float4 other = filtered(ram, m.second, m.t1, uv.zw,
+                                        rs8_mip_lod(m.t1.v, lod1, rs8_phase(xy.x, xy.y)));
                 other.rgb *= light;
                 bool bump = m.t1.color == 22 || m.t1.color == 23;
                 if (!bump) src = combine(m.t1, factor, diffuse, src, other, second);

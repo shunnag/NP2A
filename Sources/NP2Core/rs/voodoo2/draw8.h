@@ -582,7 +582,8 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                         extra[1]-extra[0], extra[2]-extra[0], v[1].x-v[0].x, v[1].y-v[0].y,
                         v[2].x-v[0].x, v[2].y-v[0].y, inverse * RS8_UNIT_AREA, x, y);
                     keep = rs8_ps20_fragment(r->ram, wide, face, w, &src, second, !affine, step, &depth, colors);
-                } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth);
+                } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth,
+                                                 rs8_phase(x, y));
                 if (!keep) {
                     ++alpha;
                     continue;
@@ -599,14 +600,16 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
                 RS8Color diffuse = src, factor = rs8_rgba(s->factor);
                 if (vary0) lod = rs8_layer_lod(&q->image, v, step, 0);
-                RS8Color t = rs8_filter(r->ram, &q->image, &s->stage, location.xy, lod);
+                RS8Color t = rs8_filter(r->ram, &q->image, &s->stage, location.xy,
+                                        rs8_mip_lod(s->stage.v, lod, rs8_phase(x, y)));
                 float light = 1;
                 if (rs8_bump(s->stage.color))
                     location.zw = rs8_perturb(location.zw, t, r->bump, s->stage.color, &light);
                 else src = rs8_combine(&s->stage, factor, diffuse, src, t, second);
                 if (rs8_active(&next->image)) {
                     if (vary1) lod1 = rs8_layer_lod(&next->image, v, step, 1);
-                    RS8Color other = rs8_filter(r->ram, &next->image, &next->stage, location.zw, lod1);
+                    RS8Color other = rs8_filter(r->ram, &next->image, &next->stage, location.zw,
+                                                rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)));
                     other.xyz *= light;
                     bool bump = rs8_bump(next->stage.color);
                     if (!bump) src = rs8_combine(&next->stage, factor, diffuse, src, other, second);

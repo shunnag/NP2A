@@ -670,6 +670,7 @@ static void integrated_gpu(void)
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_CHANNEL_TEXTURES));
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_SRGB));
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_SAMPLER_LOD));
+    assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_GLIDE_MIPS));
     check_channel_textures();
     CopyRequest r = {XPDM_VERSION, sizeof r, XPDM_COPY, 1, XPDM_HEAP, 4096, 1024, 768};
     assert(issue(&d, XPDM_COPY, &r) == ND2_UNSUPPORTED);

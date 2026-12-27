@@ -183,7 +183,18 @@ void WINAPI grTexFilterMode(unsigned unit, unsigned minification, unsigned magni
 void WINAPI grTexMipMapMode(unsigned unit, unsigned mode, BOOL blend)
 {
     GLIDE_EVENT("mip %u %u %d", unit, mode, blend);
-    if (valid_unit(unit)) set_state(&g.state.sampler[unit].mip, !mode ? 0 : blend ? 2 : 1);
+    if (!valid_unit(unit) || mode > 2) return;
+    unsigned *mip = &g.state.sampler[unit].mip;
+    unsigned filter = !mode ? MIP_OFF : blend ? MIP_BLEND : mode == 2 ? MIP_DITHER : MIP_POINT;
+    set_state(mip, (*mip & ~3u) | filter);
+}
+
+void WINAPI grTexLodBiasValue(unsigned unit, float bias)
+{
+    if (!valid_unit(unit)) return;
+    unsigned *mip = &g.state.sampler[unit].mip;
+    set_state(mip, glide_bias(*mip, bias));
+    GLIDE_EVENT("lod %u %u", unit, *mip >> 2);
 }
 
 static void apply_gamma(void)

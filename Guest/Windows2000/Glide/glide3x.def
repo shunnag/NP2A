@@ -61,6 +61,7 @@ EXPORTS
     _grTexDownloadTable@8
     _grTexDownloadTablePartial@16
     _grTexFilterMode@12
+    _grTexLodBiasValue@8
     _grTexMaxAddress@4
     _grTexMinAddress@4
     _grTexMipMapMode@12

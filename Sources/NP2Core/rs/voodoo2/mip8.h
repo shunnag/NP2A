@@ -10,6 +10,24 @@
 #endif
 RS8_MIP_CODE(
 enum { RS8_MIP_EXT = 0x8000, RS8_MIP_BITS = 0xfe00 };
+// Only the projected Glide adapter sets these V bits. Ordinary D3D
+// point filtering rounds to nearest. The TMU drops fractional bits
+// after its optional 4x4 ordered perturbation.
+enum { RS8_MIP_FLOOR = 0x200, RS8_MIP_DITHER = 0x400, RS8_GLIDE_MIP_BITS = 0x600 };
+
+static inline unsigned rs8_phase(unsigned x, unsigned y)
+{
+    return (x & 3u) | ((y & 3u) << 2);
+}
+
+static inline float rs8_mip_lod(unsigned v, float lod, unsigned phase)
+{
+    if (!(v & RS8_MIP_DITHER)) return lod;
+    // Four nibbles per row, matching the 4x4 Voodoo dither matrix.
+    unsigned rows = phase & 8 ? 0x5d7f91b3u : 0x6e4ca280u;
+    return lod + (float)((rows >> ((phase & 7) * 4)) & 15) * (1.f/16.f);
+}
+
 static inline unsigned rs8_bias_word(unsigned u, unsigned mip)
 {
     return (mip & ~3u) | ((u >> 9) & 3u);
@@ -27,7 +45,7 @@ typedef struct {
 
 // Bias the signed footprint (including TEXLDB) before any clamp. With
 // MIPFILTER disabled MAXMIPLEVEL is ignored, even on a full chain.
-static inline RS8Mip rs8_choose_mip(unsigned u, unsigned mip, unsigned min_filter, unsigned mag,
+static inline RS8Mip rs8_choose_mip(unsigned u, unsigned v, unsigned mip, unsigned min_filter, unsigned mag,
                                    unsigned last, float lod)
 {
     unsigned first = 0, mode = mip & 3u;
@@ -40,7 +58,7 @@ static inline RS8Mip rs8_choose_mip(unsigned u, unsigned mip, unsigned min_filte
     RS8Mip result = {first, (lod > (float)first ? min_filter : mag) == 2, 0.f};
     if (!(lod > (float)first) || !last || mode <= 1) return result;
     if (lod >= (float)last) result.level = last;
-    else if (mode == 2) result.level = (unsigned)(lod + .5f);
+    else if (mode == 2) result.level = (unsigned)(lod + (v & RS8_GLIDE_MIP_BITS ? 0.f : .5f));
     else {
         result.level = (unsigned)lod;
         result.fraction = lod - (float)result.level;

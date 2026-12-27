@@ -18,7 +18,7 @@ static void ps_math14(void)
 #define PS14_FN(...) do { unsigned words[] = {RS8_PS14, __VA_ARGS__}; \
     fn.size = sizeof words / sizeof *words; memcpy(fn.code, words, sizeof words); } while (0)
 #define PS14_EXEC() (got = a, rs8_ps14_decode(&s.program, &fn) && \
-    rs8_ps_fragment_at(ram, &s, &f, w, &got, b, false, step, &z))
+    rs8_ps_fragment_at(ram, &s, &f, w, &got, b, false, step, &z, 0))
     // CND compares each lane separately, with a strict threshold.
     PS14_FN(80,out,v,v,v+1);
     assert(PS14_EXEC() && got.x == 1 && got.y == .75f && got.z == .75f && got.w == 1);

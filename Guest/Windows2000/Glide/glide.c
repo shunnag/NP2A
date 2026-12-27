@@ -10,6 +10,7 @@
 #include "../../../Sources/NP2Core/rs/voodoo2/glide8.h"
 #include "tmupipe.h"
 #include "gamma.h"
+#include "lod.h"
 #ifdef RS_GLIDE3
 #include "vertex3.h"
 #endif
@@ -74,7 +75,7 @@ static struct {
     D3DLOCKED_RECT rect;
     unsigned lock_type, lock_target, lock_origin, lock_format;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
-    BOOL glide_depth;
+    BOOL glide_depth, lod_supported, glide_mips;
     BOOL gamma_supported, gamma_changed;
     uint8_t gamma_points[3][GAMMA_ENTRIES];
     D3DGAMMARAMP original_gamma, current_gamma;
@@ -189,13 +190,18 @@ void WINAPI grSstSelect(int index) { g.state.selected = index; }
 
 // Keep display gamma local to an RS-GPU context even if these DLLs
 // are accidentally used on hardware with full-screen gamma support.
-static BOOL virtual_screen(void)
+static BOOL display_feature(unsigned query, unsigned reply)
 {
     HDC dc = GetDC(NULL);
     if (!dc) return FALSE;
-    BOOL ok = ExtEscape(dc, RS8_GLIDE_QUERY, 0, NULL, 0, NULL) == RS8_GLIDE_REPLY;
+    BOOL ok = ExtEscape(dc, query, 0, NULL, 0, NULL) == (int)reply;
     ReleaseDC(NULL, dc);
     return ok;
+}
+
+static BOOL virtual_screen(void)
+{
+    return display_feature(RS8_GLIDE_QUERY, RS8_GLIDE_REPLY);
 }
 
 unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned order, unsigned origin,
@@ -226,6 +232,8 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.ps14 = got_caps && caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
     BOOL rs = virtual_screen();
     g.glide_depth = aux && rs;
+    g.lod_supported = got_caps && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS);
+    g.glide_mips = rs && g.lod_supported && display_feature(RS8_GLIDE_MIP_QUERY, RS8_GLIDE_MIP_REPLY);
     g.gamma_supported = rs && got_caps && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA);
     if (g.gamma_supported) {
         IDirect3DDevice8_GetGammaRamp(g.dev, &g.original_gamma);

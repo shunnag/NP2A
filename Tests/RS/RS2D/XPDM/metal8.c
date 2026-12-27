@@ -1125,10 +1125,15 @@ int main(void)
     for (unsigned sampler = 0; sampler < 4; ++sampler) {
         for (unsigned mip = 1; mip <= 3; ++mip) {
             for (unsigned replay = 0; replay < 2; ++replay) {
-                perspective_mips(sampler, mip, replay, false, 0, 0);
-                perspective_mips(sampler, mip, replay, true, 0, 0);
-                perspective_mips(sampler, mip, replay, false, 1.25f, 0);
-                perspective_mips(sampler, mip, replay, true, -1.25f, 1);
+                perspective_mips(sampler, mip, replay, false, 0, 0, 0);
+                perspective_mips(sampler, mip, replay, true, 0, 0, 0);
+                perspective_mips(sampler, mip, replay, false, 1.25f, 0, 0);
+                perspective_mips(sampler, mip, replay, true, -1.25f, 1, 0);
+                if (sampler != 2 && mip == 2) {
+                    perspective_mips(sampler, mip, replay, false, .75f, 0, RS8_MIP_FLOOR);
+                    perspective_mips(sampler, mip, replay, false, .25f, 0, RS8_MIP_DITHER);
+                    perspective_mips(sampler, mip, replay, true, -.25f, 0, RS8_MIP_DITHER);
+                }
             }
         }
     }

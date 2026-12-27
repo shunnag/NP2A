@@ -163,6 +163,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->srgb = primary->srgb;
         owner->sampler_lod = primary->sampler_lod;
         owner->glide_depth = primary->glide_depth;
+        owner->glide_mips = primary->glide_mips;
         owner->argb = primary->argb;
         owner->alpha_blend = primary->alpha_blend;
         owner->packed_depth = zg && zg->ddpfSurface.dwZBufferBitDepth == 32;

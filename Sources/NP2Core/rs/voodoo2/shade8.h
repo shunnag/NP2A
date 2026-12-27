@@ -153,7 +153,7 @@ static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const R
     // keeps the integer conversion in range for far larger coordinates.
     if (fabsf(uv.x) >= 4096.f) uv.x = rs8_reduce(uv.x, s->u);
     if (fabsf(uv.y) >= 4096.f) uv.y = rs8_reduce(uv.y, s->v);
-    RS8Mip p = rs8_choose_mip(s->u, s->mip, s->min, s->mag, m->levels - 1, lod);
+    RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, m->levels - 1, lod);
     RS8Color a = rs8_sample(ram, m, s, uv, p.level, p.linear);
     if (!p.fraction) return a;
     return a + (rs8_sample(ram, m, s, uv, p.level + 1, p.linear) - a) * p.fraction;

@@ -552,17 +552,24 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     // Preserve the DP2 state for subsequent draws and state blocks. The
     // private mode only travels with this transformed D16 draw.
     DWORD token = q->style.bias;
-    unsigned mode = f->glide_depth && q->style.z == 1 && (q->fvf & 14) == 4 &&
-                    kind != RS8_POINTS && !(op & RS8_OUTPUT9) ? rs8_glide_mode(token) : 0;
-    if (mode) {
-        q->style.z = mode;
-        q->style.bias = token & 65535;
+    BOOL glide = f->glide_depth && (q->fvf & 14) == 4 && kind != RS8_POINTS && !(op & RS8_OUTPUT9);
+    unsigned selectors = glide && f->glide_mips ? rs8_glide_selectors(token) : 0;
+    unsigned z = selectors ? rs8_glide_tag((token >> 16) & 7, 0) : token;
+    unsigned mode = glide && q->style.z == 1 ? rs8_glide_mode(z) : 0;
+    RS8Stage *a = &q->style.stage, *b = &f->second.layer.stage;
+    if (selectors) {
+        if ((a->mip & 3) == 2) a->v |= (selectors & 3) * RS8_MIP_FLOOR;
+        if ((b->mip & 3) == 2) b->v |= (selectors >> 2) * RS8_MIP_FLOOR;
     }
+    if (mode) q->style.z = mode;
+    if (mode || selectors) q->style.bias = mode ? token & 65535 : 0;
     BOOL sent = send8(f, op);
-    if (mode) {
-        q->style.z = 1;
-        q->style.bias = token;
+    if (selectors) {
+        a->v &= ~RS8_GLIDE_MIP_BITS;
+        b->v &= ~RS8_GLIDE_MIP_BITS;
     }
+    if (mode) q->style.z = 1;
+    q->style.bias = token;
     if (!sent) return FALSE;
 #else
     if (!send8(f, op)) return FALSE;

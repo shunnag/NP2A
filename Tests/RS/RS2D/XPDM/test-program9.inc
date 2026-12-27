@@ -245,8 +245,21 @@ static void test_ps9(void)
     assert(PS9(0x10034, 4, 0, 1));
     assert(sent_style.z == RS8_GLIDE_Z + 4 && sent_style.bias == 65535);
     assert(f.packet.style.z == 1 && f.packet.style.bias == token);
+    DWORD dithered = rs8_glide_mip_tag(2, -7, 2 | (1 << 2));
+    assert(rs8_glide_mip_tag(4, -1, 0) == token && !rs8_glide_selectors(token));
+    assert(!rs8_glide_selectors(rs8_glide_mip_tag(5, 0, 1)));
+    assert(!rs8_glide_selectors(rs8_glide_mip_tag(1, 0, 3)));
+    assert(PS9(0x10008, 47, dithered, 0x10019, 12 << 16, 1, 0x10019, 18 << 16, 1, 0x10034, 4, 0, 1));
+    assert(sent_style.z == 1 && sent_style.stage.v == 1);
+    f.glide_mips = TRUE;
+    assert(PS9(0x10034, 4, 0, 1));
+    assert(sent_style.stage.v == (1 | RS8_MIP_DITHER) && sent_style.z == RS8_GLIDE_Z + 2 &&
+           sent_style.bias == 65529 && f.packet.style.stage.v == 1 && f.packet.style.bias == dithered);
+    assert(PS9(0x10008, 7, 0, 0x10008, 47, rs8_glide_mip_tag(0, 0, 1), 0x10034, 4, 0, 1));
+    assert(!sent_style.z && !sent_style.bias && sent_style.stage.v == (1 | RS8_MIP_FLOOR));
+    assert(PS9(0x10008, 7, 1, 0x10019, 18 << 16, 0));
     assert(PS9(0x10008, 47, 7, 0x10034, 4, 0, 1));
-    assert(sent_style.z == 1 && sent_style.bias == 7);
+    assert(sent_style.z == 1 && sent_style.bias == 7 && sent_style.stage.v == 1);
     assert(PS9(0x10008, 7, 0, 0x10008, 47, 0));
     assert(PS9(0x10039, 7, 1, 8, 8, 8, 8, 0x10034, 4, 0, 1) && f.pixel.constants[7][2] == 2);
     assert(PS9(0x10027, 0, 5, 0, 0x10039, 7, 1, 1, 1, 1, 1, 0x10027, 1, 5, 0));

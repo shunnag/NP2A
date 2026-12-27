@@ -70,7 +70,7 @@ static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, i
     float z = .5f;
     RS8Color actual = v;
     int passed = rs8_ps14_fragment((const uint8_t *)ram, &state, &face, (RS8Color){1,0,0,0},
-                                   &actual, (RS8Color).5f, 1, (RS8Color)0.f, &z);
+                                   &actual, (RS8Color).5f, 1, (RS8Color)0.f, &z, 0);
     assert(passed == !(key_test & 1));
     if (passed) for (unsigned j = 0; j < 4; ++j)
         assert(fabsf(actual[j] - expected[j]) < .000001f);

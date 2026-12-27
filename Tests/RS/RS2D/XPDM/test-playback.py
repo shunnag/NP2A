@@ -362,6 +362,8 @@ with TemporaryDirectory() as folder:
     assert depth.glide_depth and depth.glide_api == 2
     gamma = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-gamma"])
     assert gamma.glide_gamma and gamma.glide_api == 2
+    lodg = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-lod"])
+    assert lodg.glide_lod and not lodg.glide_gamma and not lodg.glide_depth
     assert app["glide_gamma_rgb"](0, 2) == (0, 0, 0)
     assert app["glide_gamma_rgb"](0xffff, 3) == (255, 255, 255)
     assert app["glide_gamma_rgb"](0x4108, 3) == (106, 20, 11)
@@ -376,6 +378,9 @@ with TemporaryDirectory() as folder:
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-gamma", "--glide-depth"],
                          capture_output=True, env={**os.environ, "LC_ALL": "C"})
     assert bad.returncode == 2 and b"--glide-gamma requires" in bad.stderr, bad.stderr
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-lod", "--glide-gamma"],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert bad.returncode == 2 and b"--glide-lod requires" in bad.stderr, bad.stderr
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
     assert delayed.presentation_start == 75
@@ -412,6 +417,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lod"], b"--rsdx9-lod requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),
+        (["--glide-lod"], b"--glide-lod requires"),
         (["--glide-mirror"], b"--glide-mirror requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,

@@ -306,11 +306,11 @@ RS8_PIXEL_CODE(
 static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                       PS_SHARED const RS8PSFace *f, RS8Color weights,
                                       PS_LOCAL RS8Color *src, RS8Color secondary,
-                                      int perspective, RS8Color step, PS_LOCAL float *depth)
+                                      int perspective, RS8Color step, PS_LOCAL float *depth, unsigned phase)
 {
     PS_MATH
     if (!PS_DIRECT && m->program.phase14 && m->program.count)
-        return rs8_ps14_fragment(ram, m, f, weights, src, secondary, perspective, step, depth);
+        return rs8_ps14_fragment(ram, m, f, weights, src, secondary, perspective, step, depth, phase);
     RS8Color tc[6];
     RS8Color lod = f->lod;
     RS8UV high = {0.f, 0.f};
@@ -331,6 +331,8 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
             }
         }
     }
+    lod.x = rs8_mip_lod(m->map[0].stage.v, lod.x, phase);
+    lod.y = rs8_mip_lod(m->map[1].stage.v, lod.y, phase);
     if (wide) return rs8_ps_cascade(ram, m, tc, lod, high, src, secondary);
     return rs8_ps_pixel(ram, m, tc, lod, src, secondary, depth);
 }
@@ -340,7 +342,7 @@ static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED 
                                    PS_LOCAL RS8Color *src, RS8Color secondary)
 {
     float ignored = 0.f;
-    return rs8_ps_fragment_at(ram, m, f, weights, src, secondary, false, PS_SPLAT(0.f), &ignored);
+    return rs8_ps_fragment_at(ram, m, f, weights, src, secondary, false, PS_SPLAT(0.f), &ignored, 0);
 }
 )
 #undef RS8_PIXEL_CODE
