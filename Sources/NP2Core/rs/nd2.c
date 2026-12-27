@@ -75,6 +75,21 @@ bool nd2_scan_valid(const ND2State *s, uint32_t offset)
                        offset <= ND2_DD_END - m.width * m.height * (s->active == ND2_RGB565 ? 2 : 4));
 }
 
+static bool distinct_pages(const ND2State *s, uint32_t a, uint32_t b)
+{
+    if (!nd2_scan_valid(s, a) || !nd2_scan_valid(s, b)) return false;
+    Size m = modes[s->mode];
+    unsigned bytes = m.width * m.height * (s->active == ND2_RGB565 ? 2 : 4);
+    return a + bytes <= b || b + bytes <= a;
+}
+
+bool nd2_swap_valid(const ND2State *s, uint32_t visible, ND2Swap swap)
+{
+    return distinct_pages(s, visible, swap.target) &&
+           (swap.request & (ND2_RASTER_VALID | ND2_VBLANK)) == ND2_RASTER_VALID &&
+           (swap.request & ND2_LINE) < modes[s->mode].height;
+}
+
 bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
 {
     if (!d->pixels || !d->state.active || !nd2_valid(&d->state)) return false;
@@ -92,6 +107,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     d->state.mode = i;
     d->state.active = kind;
     d->scan_base = 0;
+    d->swap = (ND2Swap){0};
     free(d->ramp);
     d->ramp = NULL;
     d->composited = false;
@@ -700,6 +716,12 @@ static unsigned set_ramp(ND2 *d)
 
 static unsigned command(ND2 *d, unsigned op)
 {
+    if (d->swap.request) {
+        nd2_check_swap(d);
+        // The driver waits before reusing the front/back pair. A raw
+        // submission must not race the scheduled page or its render ID.
+        if (d->swap.request && (op == ND2_RECT || op == BLIT || op == GDI)) return INVALID;
+    }
     if (op == ND2_SET_RAMP) return set_ramp(d);
     if (op == ND2_RECT || op == SELECT || op == POINTER || op == BLIT || op == GDI) nd2_sync(d);
     if (op == ND2_RECT) return dd_rectangle(d);
@@ -715,7 +737,7 @@ static unsigned command(ND2 *d, unsigned op)
     case INFO: size = 16; break;
     case MODE: size = 52; break;
     case SELECT: size = 12; break;
-    default: return d->extension ? d->extension(d, op) : UNSUPPORTED;
+    default: return d->extension && !d->swap.request ? d->extension(d, op) : UNSUPPORTED;
     }
     uint32_t data[13];
     Span packet;
@@ -769,6 +791,31 @@ static uint32_t raster(const ND2 *d, bool poll)
            (line >= modes[s->mode].height ? ND2_VBLANK : 0);
 }
 
+static void show_page(ND2 *d, uint32_t base)
+{
+    d->swap = (ND2Swap){0};
+    d->scan_base = base;
+    if (d->display_event) d->display_event(d, ND2_DISPLAY_FLIP, base);
+    d->composited = false;
+    d->dirty = true;
+    nd2_present_flip(d);
+}
+
+// The next sample may miss blanking altogether. Line zero starts a new
+// period, including at the 16-bit counter wrap. A lost clock must never
+// leave the old page locked indefinitely.
+static void check_edge(ND2 *d, uint32_t sample)
+{
+    if ((sample & (ND2_RASTER_VALID | ND2_VBLANK)) == ND2_RASTER_VALID &&
+        (sample >> 16) == (d->swap.request >> 16)) return;
+    show_page(d, d->swap.target);
+}
+
+void nd2_check_swap(ND2 *d)
+{
+    if (d->swap.request) check_edge(d, raster(d, false));
+}
+
 static uint32_t reg_read(const ND2 *d, unsigned offset)
 {
     const ND2State *s = &d->state;
@@ -779,7 +826,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case 0x0c: return s->active ? modes[s->mode].height : s->height;
     case 0x10: return !s->active ? s->depth : s->active == ND2_RGB565 ? 16 : 32;
     case 0x14: return !s->active ? s->stride : modes[s->mode].width * (s->active == ND2_RGB565 ? 2 : 4);
-    case ND2_SCAN: return d->scan_base;
+    case ND2_QUEUE_FLIP: return d->gpu && d->display_clock && d->output ? ND2_QUEUE_V1 : 0;
+    case ND2_SCAN: return d->swap.request ? d->swap.target : d->scan_base;
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_GPU_FEATURES:
         return d->gpu ? ND2_FEATURE_TAG | ND2_D24S8 | ND2_ARGB_TARGET |
@@ -817,6 +865,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
             s->active = 0;
             d->scan_base = 0;
+            d->swap = (ND2Swap){0};
             free(d->ramp);
             d->ramp = NULL;
             d->composited = false;
@@ -834,8 +883,24 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             }
         }
         break;
+    case ND2_QUEUE_FLIP: {
+        if (!d->gpu || !d->display_clock || !d->output || d->swap.request ||
+            (d->fence && d->fence->flipped) || !distinct_pages(s, d->scan_base, value)) break;
+        uint32_t sample = raster(d, false);
+        if (!(sample & ND2_RASTER_VALID)) break;
+        // If the edge fell between the driver's sample and this write,
+        // switch now. Never hold both a transfer and a scheduled switch.
+        nd2_sync(d);
+        if (sample & ND2_VBLANK) show_page(d, value);
+        else d->swap = (ND2Swap){value, sample};
+        break;
+    }
     case ND2_SCAN:
-        if (value != d->scan_base && nd2_scan_valid(s, value)) {
+        if (nd2_scan_valid(s, value)) {
+            // Explicit immediate switches (including return to GDI)
+            // supersede a queued request, even to the old front.
+            d->swap = (ND2Swap){0};
+            if (value == d->scan_base) break;
             ND2Fence *f = d->fence;
             bool defer = f && f->image && !f->flipped && f->base == value;
             if (defer) {
@@ -845,11 +910,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
                 break; // The old page remains visible until the copy completes.
             }
             nd2_sync(d);
-            d->scan_base = value;
-            if (d->display_event) d->display_event(d, ND2_DISPLAY_FLIP, value);
-            d->composited = false;
-            d->dirty = true;
-            nd2_present_flip(d);
+            show_page(d, value);
         }
         break;
     case 0x34: s->address = value; s->status = 0; break;
@@ -868,10 +929,22 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     }
     off = addr - ND2_CONTROL;
     if (off > ND2_PAGE - n) return UINT32_MAX;
-    if (n == 4 && (off == ND2_RASTER_STATUS || off == ND2_RASTER_POLL))
-        return raster(d, off == ND2_RASTER_POLL);
+    if (n == 4 && (off == ND2_RASTER_STATUS || off == ND2_RASTER_POLL)) {
+        uint32_t sample = raster(d, off == ND2_RASTER_POLL);
+        if (d->swap.request) check_edge(d, sample);
+        return sample;
+    }
     if (n == 4 && !(off & 3) && off >= MIX_ID && off < MIX_LIMIT && d->audio)
         return d->audio(off, false, 0);
+    if ((off == ND2_GPU_STATE || off == ND2_FLIP_POLL) && n == 4 && d->swap.request) {
+        nd2_check_swap(d);
+        if (!d->swap.request) return 0;
+        if (off == ND2_FLIP_POLL) {
+            uint32_t hz;
+            d->display_clock(&hz, 10000);
+        }
+        return ND2_GPU_FLIP;
+    }
     if ((off == ND2_GPU_STATE || off == ND2_FLIP_POLL) && n == 4 && d->fence) {
         ND2Fence *f = d->fence;
         bool poll = off == ND2_FLIP_POLL;
@@ -926,7 +999,7 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
     for (unsigned i = 0; i < n; ++i) {
         unsigned index = (off + i) & ~3u;
         // A byte lane cannot launch a command or switch scanout.
-        if (index == 0x18 || index == 0x38 || index == ND2_SCAN) continue;
+        if (index == 0x18 || index == 0x38 || index == ND2_SCAN || index == ND2_QUEUE_FLIP) continue;
         unsigned shift = 8 * ((off + i) & 3);
         uint32_t next = (uint32_t)(uint8_t)(value >> (8 * i));
         reg_write(d, index, (reg_read(d, index) & ~(255u << shift)) | (next << shift));

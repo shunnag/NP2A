@@ -1115,10 +1115,109 @@ static uint64_t scan_clock(uint32_t *hz, unsigned wait_ns)
     return scan_tick;
 }
 
+static unsigned page_count;
+static uint32_t page_color;
+static void show(void *context, const uint32_t *image, uint32_t width, uint32_t height, uint64_t id)
+{
+    assert(context == &device && !device.swap.request && !id);
+    assert(image && width == device.state.width && height == device.state.height);
+    assert((image[0] & 0xffffff) == page_color);
+    ++page_count;
+}
+
+static void scheduled_pages(unsigned bits, unsigned lines, unsigned total)
+{
+    const unsigned queue = ND2_CONTROL + ND2_QUEUE_FLIP, back = ND2_DD_FIRST;
+    const uint32_t last = 0xffff0000u | ND2_RASTER_VALID | (lines - 1);
+    assert(get(ND2_QUEUE_FLIP) == ND2_QUEUE_V1);
+    device.display_event = observe;
+    device.present = show;
+    device.present_context = &device;
+    memset(events, 0, sizeof events);
+    page_count = 0;
+    scan_hz = total * 60;
+    scan_tick = 65535ull * total + lines - 1;
+    scan_polls = 0;
+    nd2_write(&device, ND2_BASE, bits / 8, bits == 16 ? 0xf800 : 0xff0000);
+    nd2_write(&device, ND2_BASE + back, bits / 8, bits == 16 ? 0x07e0 : 0x00ff00);
+    assert((nd2_scanout(&device)[0] & 0xffffff) == 0xff0000);
+    device.dirty = false;
+    // A partial or unaligned write cannot arm the command, even when
+    // the lane would complete a valid offset from a read/modify/write.
+    nd2_write(&device, queue, 2, back);
+    nd2_write(&device, queue - 1, 4, back << 8);
+    put(ND2_QUEUE_FLIP, 0);
+    put(ND2_QUEUE_FLIP, 4);
+    put(ND2_QUEUE_FLIP, back + 1);
+    put(ND2_QUEUE_FLIP, ND2_DD_END - 4);
+    assert(!device.swap.request && !get(ND2_GPU_STATE));
+    put(ND2_QUEUE_FLIP, back);
+    assert(device.swap.request == last && device.swap.target == back);
+    assert(nd2_swap_valid(&device.state, 0, device.swap));
+    assert(!nd2_swap_valid(&device.state, 0, (ND2Swap){back, last + 1}));
+    assert(!nd2_swap_valid(&device.state, 0, (ND2Swap){back, last | ND2_VBLANK}));
+    assert(!nd2_swap_valid(&device.state, 0, (ND2Swap){back, 0}));
+    assert(!nd2_swap_valid(&device.state, back + 4, device.swap));
+    put(ND2_QUEUE_FLIP, back + 4096);
+    put(ND2_SCAN, back + 1);
+    assert(get(ND2_SCAN) == back && !device.scan_base);
+    assert(!nd2_read(&device, ND2_CONTROL + ND2_FLIP_POLL, 2));
+    assert(get(ND2_GPU_STATE) == ND2_GPU_FLIP && !scan_polls);
+    assert(get(ND2_FLIP_POLL) == ND2_GPU_FLIP && scan_polls == 1);
+    assert(command(ND2_RECT) == ND2_INVALID);
+    nd2_frame_end(&device);
+    assert(!device.dirty && !page_count && !events[ND2_DISPLAY_FLIP]);
+    assert((nd2_scanout(&device)[0] & 0xffffff) == 0xff0000);
+    ++scan_tick;
+    page_color = 0x00ff00;
+    assert(!get(ND2_FLIP_POLL) && scan_polls == 1);
+    assert(device.scan_base == back && page_count == 1 && !device.dirty);
+    nd2_frame_end(&device);
+    assert(!get(ND2_GPU_STATE) && events[ND2_DISPLAY_FLIP] == 1 && page_count == 1);
+    // In blank a write can finish immediately. Overlapping visible
+    // ranges are rejected even if both start at individually valid bases.
+    put(ND2_QUEUE_FLIP, back + 4);
+    assert(get(ND2_SCAN) == back && page_count == 1);
+    page_color = 0xff0000;
+    put(ND2_QUEUE_FLIP, 0);
+    assert(!device.scan_base && !device.swap.request && page_count == 2);
+    scan_tick = 65535ull * total + 1;
+    put(ND2_QUEUE_FLIP, back);
+    scan_tick = 65536ull * total; // skipped the entire blank, counter wrapped
+    page_color = 0x00ff00;
+    nd2_frame_end(&device);
+    assert(device.scan_base == back && page_count == 3 && events[ND2_DISPLAY_FLIP] == 3);
+    put(ND2_QUEUE_FLIP, 0);
+    assert(!get(ND2_SCAN) && get(ND2_GPU_STATE) == ND2_GPU_FLIP);
+    scan_tick += lines;
+    page_color = 0xff0000;
+    assert(get(ND2_RASTER_STATUS) & ND2_VBLANK);
+    assert(!device.scan_base && page_count == 4);
+    scan_tick += total - lines;
+    put(ND2_QUEUE_FLIP, back);
+    put(ND2_SCAN, 0); // return to GDI before the edge
+    assert(!device.swap.request && !get(ND2_SCAN) && page_count == 4);
+    put(ND2_QUEUE_FLIP, back);
+    page_color = 0x00ff00;
+    scan_hz = 0;
+    assert(!get(ND2_GPU_STATE) && page_count == 5 && device.scan_base == back);
+    put(ND2_QUEUE_FLIP, 0);
+    assert(!device.swap.request);
+    scan_hz = total * 60;
+    put(ND2_QUEUE_FLIP, 0);
+    assert(device.swap.request);
+    put(24, device.state.active);
+    assert(!device.swap.request && !device.scan_base && events[ND2_DISPLAY_FLIP] == 5);
+    device.display_event = NULL;
+    device.present = NULL;
+    device.present_context = NULL;
+}
+
 static void scan_timing(void)
 {
     static const unsigned w[] = {640, 800, 1024}, h[] = {480, 600, 768}, n[] = {525, 628, 806};
     assert(device.gpu && !(get(ND2_GPU_FEATURES) & (ND2_RASTER | ND2_WAIT_FLIP)));
+    assert(!get(ND2_QUEUE_FLIP));
     assert(!get(ND2_RASTER_STATUS) && !get(ND2_RASTER_POLL));
     device.display_clock = scan_clock;
     assert(nd2_features(get(ND2_GPU_FEATURES), ND2_RASTER | ND2_WAIT_FLIP));
@@ -1152,6 +1251,7 @@ static void scan_timing(void)
             unsigned sample = get(ND2_RASTER_STATUS);
             assert((sample >> 16) == (uint16_t)(time / scan_hz));
             assert((sample & ND2_LINE) == (time * n[i] / scan_hz) % n[i]);
+            scheduled_pages(bits, h[i], n[i]);
             put(24, 2);
             assert(!get(ND2_RASTER_STATUS));
         }
@@ -1160,7 +1260,7 @@ static void scan_timing(void)
     assert(!get(ND2_RASTER_STATUS));
     put(24, 2);
     device.display_clock = NULL;
-    puts("NPDISP RS: six 60 Hz modes, raster boundaries, polling and counter wrap OK");
+    puts("NPDISP RS: six 60 Hz modes, scheduled flips, raster edges, polling and counter wrap OK");
 }
 
 int main(void)

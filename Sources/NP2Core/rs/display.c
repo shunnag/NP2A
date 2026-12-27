@@ -97,14 +97,17 @@ void rs_nd2_reset(void)
     }
 }
 
-// Store the used prefix of VRAM, followed by the optional 32-bit pointer
-// shape or the RGB565 page offset. Neither can appear in the other mode.
+// Store the used prefix of VRAM plus optional GPU and mixer data. A
+// paged mode adds its visible base, a non-identity ramp and a pending
+// swap if present. Only the original 32-bit mode has a pointer shape.
 // Guest addresses, cached composites and scratch surfaces stay out of
 // the file. The original 32-bit record is unchanged.
 typedef struct {
     ND2State state;
     uint32_t size;
 } Header;
+
+_Static_assert(sizeof(ND2Swap) == 8, "review pending scanout record");
 
 static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 {
@@ -128,6 +131,9 @@ bool rs_nd2_save(STFLAGH file)
     nd2_sync(&rs_nd2); // a deferred transfer can extend written
     Header header = {rs_nd2.state, rs_nd2.written};
     if (!rs_nd2.pixels || !nd2_valid(&header.state) || header.size > ND2_SIZE) return false;
+    if (rs_nd2.swap.request &&
+        (!rs_nd2.gpu || !rs_nd2.display_clock ||
+         !nd2_swap_valid(&header.state, rs_nd2.scan_base, rs_nd2.swap))) return false;
     if (rs_nd2.gpu_used) {
         if (!rs_nd2.gpu || !rs_nd2.gpu_finish) return false;
         rs_nd2.gpu_finish();
@@ -158,6 +164,12 @@ bool rs_nd2_save(STFLAGH file)
         if (rs_nd2.ramp) {
             if (statflag_write(file, rs_nd2.ramp, sizeof(ND2Ramp))) return false;
             crc = update_crc(crc, rs_nd2.ramp, sizeof(ND2Ramp));
+        }
+        // Only a still-visible old page needs the additional record.
+        // Never serialize a GPU fence, a callback or a host timestamp.
+        if (rs_nd2.swap.request) {
+            if (statflag_write(file, &rs_nd2.swap, sizeof(ND2Swap))) return false;
+            crc = update_crc(crc, &rs_nd2.swap, sizeof(ND2Swap));
         }
     } else if (rs_nd2.shape) {
         unsigned bytes = nd2_pointer_size(&rs_nd2.cursor);
@@ -215,9 +227,13 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     ND2Pointer cursor = {0};
     uint8_t *shape = NULL;
     uint32_t base = 0;
+    ND2Swap swap = {0};
     ND2Ramp ramp;
     bool has_ramp = false;
     if (nd2_paged(header.state.active)) {
+        bool queued = extra == sizeof(base) + sizeof(swap) ||
+                      extra == sizeof(base) + sizeof(ramp) + sizeof(swap);
+        if (queued) extra -= sizeof(swap);
         has_ramp = extra == sizeof(base) + sizeof(ramp);
         if (!rs_nd2.output || (!has_ramp && extra != sizeof(base)) || statflag_read(file, &base, sizeof(base)) ||
             !nd2_scan_valid(&header.state, base)) return false;
@@ -225,6 +241,11 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         if (has_ramp) {
             if (!rs_nd2.gpu || statflag_read(file, &ramp, sizeof(ramp))) return false;
             sum = update_crc(sum, &ramp, sizeof(ramp));
+        }
+        if (queued) {
+            if (!rs_nd2.gpu || !rs_nd2.display_clock || statflag_read(file, &swap, sizeof(swap)) ||
+                !nd2_swap_valid(&header.state, base, swap)) return false;
+            sum = update_crc(sum, &swap, sizeof(swap));
         }
     } else if (extra) {
         if (!rs_nd2.pointer || extra <= sizeof cursor || statflag_read(file, &cursor, sizeof cursor))
@@ -265,6 +286,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         programmed = audio;
         playing = rs_mix_mask(&mixer);
         rs_nd2.scan_base = base;
+        rs_nd2.swap = swap;
         free(rs_nd2.shape);
         rs_nd2.cursor = cursor;
         rs_nd2.shape = shape;

@@ -182,6 +182,42 @@ static DWORD raster_sample(Display *p)
     return can_flip(p) && p->raster ? p->registers[ND2_RASTER_STATUS / 4] : 0;
 }
 
+static BOOL queue_supported(const Display *p)
+{
+    return can_flip(p) && p->wait_flip && p->raster && p->registers[ND2_QUEUE_FLIP / 4] == ND2_QUEUE_V1;
+}
+
+// DirectDraw exchanges the surface addresses immediately after DdFlip.
+// Neither page is available for locking or blitting until the old front
+// has left scanout. Unrelated surfaces keep the normal runtime mapping.
+static BOOL flip_surface(PDD_SURFACE_LOCAL s)
+{
+    return s && (s->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP |
+                                      DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER));
+}
+
+static BOOL flip_busy(Display *p, BOOL poll)
+{
+    EngAcquireSemaphore(lock);
+    BOOL busy = FALSE;
+    if (can_flip(p) && p->pending_flip) {
+        // Only one device read per callback. Let the runtime retry a
+        // busy page. Explicit nonblocking requests never idle the CPU.
+        busy = p->registers[(poll ? ND2_FLIP_POLL : ND2_GPU_STATE) / 4] == ND2_GPU_FLIP;
+        if (!busy) p->pending_flip = FALSE;
+    }
+    EngReleaseSemaphore(lock);
+    return busy;
+}
+
+static DWORD APIENTRY rs_lock(PDD_LOCKDATA d)
+{
+    if (!flip_surface(d->lpDDSurface) || !flip_busy(d->lpDD->dhpdev, !(d->dwFlags & DDLOCK_DONOTWAIT)))
+        return DDHAL_DRIVER_NOTHANDLED;
+    d->ddRVal = DDERR_WASSTILLDRAWING;
+    return DDHAL_DRIVER_HANDLED;
+}
+
 static DWORD wait_edge(Display *p, DWORD first, BOOL begin)
 {
     // Keep a lost mode or a stopped device from hanging the desktop.
@@ -245,6 +281,7 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
          back->fpVidMem < front->fpVidMem + p->height * p->pitch))
         return DDHAL_DRIVER_HANDLED;
     EngAcquireSemaphore(lock);
+    BOOL queued = FALSE;
 #ifdef RS_XPDM_GPU
     DWORD blank = 0;
     BOOL active = can_flip(p);
@@ -257,6 +294,12 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
     if (p->raster && !(d->dwFlags & DDFLIP_NOVSYNC)) {
         blank = raster_sample(p);
         if (!interval) interval = 1;
+        if (rs_can_queue(p->last_blank, blank, interval, d->dwFlags & DDFLIP_DONOTWAIT) &&
+            queue_supported(p) && p->registers[ND2_SCAN / 4] == front->fpVidMem) {
+            p->registers[ND2_QUEUE_FLIP / 4] = back->fpVidMem;
+            queued = p->registers[ND2_SCAN / 4] == back->fpVidMem;
+            if (queued) blank |= ND2_VBLANK;
+        }
         for (unsigned i = 0; i < interval && !(d->dwFlags & DDFLIP_DONOTWAIT) &&
              !rs_blank_due(p->last_blank, blank, interval); ++i)
             blank = wait_edge(p, blank, TRUE);
@@ -267,10 +310,10 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
         }
     }
 #endif
-    if (scan_page(p, back->fpVidMem)) {
+    if (queued || scan_page(p, back->fpVidMem)) {
 #ifdef RS_XPDM_GPU
         p->last_blank = blank;
-        p->pending_flip = p->wait_flip && state == (ND2_GPU_IMAGE | back->fpVidMem);
+        p->pending_flip = queued || (p->wait_flip && state == (ND2_GPU_IMAGE | back->fpVidMem));
 #endif
         PDD_SURFACE_MORE more = d->lpSurfCurr->lpSurfMore;
         PDD_SURFACE_MORE next = d->lpSurfTarg->lpSurfMore;
@@ -304,6 +347,12 @@ static DWORD APIENTRY rs_flip_gdi(PDD_FLIPTOGDISURFACEDATA d)
     EngAcquireSemaphore(lock);
     d->ddRVal =
         !d->dwToGDI || (p && p == primary && (!can_flip(p) || scan_page(p, 0))) ? DD_OK : DDERR_GENERIC;
+#ifdef RS_XPDM_GPU
+    if (d->dwToGDI && d->ddRVal == DD_OK && p && p == primary) {
+        p->last_blank = 0;
+        p->pending_flip = FALSE;
+    }
+#endif
     EngReleaseSemaphore(lock);
     return DDHAL_DRIVER_HANDLED;
 }
@@ -339,6 +388,13 @@ static DWORD APIENTRY rs_blt(PDD_BLTDATA d)
     Display *p = d->lpDD->dhpdev;
     DWORD format = d->dwFlags & ~DDBLT_WAIT;
     if (!p || p != primary || !p->bits || d->IsClipped) return DDHAL_DRIVER_NOTHANDLED;
+#ifdef RS_XPDM_GPU
+    if ((flip_surface(d->lpDDDestSurface) ||
+         (format == DDBLT_ROP && flip_surface(d->lpDDSrcSurface))) && flip_busy(p, d->dwFlags & DDBLT_WAIT)) {
+        d->ddRVal = DDERR_WASSTILLDRAWING;
+        return DDHAL_DRIVER_HANDLED;
+    }
+#endif
     RECTL r = d->rDest;
     PDD_SURFACE_GLOBAL target = video_surface(p, d->lpDDDestSurface, &r);
     if (!target) return DDHAL_DRIVER_NOTHANDLED;
@@ -527,6 +583,12 @@ BOOL APIENTRY DrvEnableDirectDraw(DHPDEV dh, DD_CALLBACKS *drv, DD_SURFACECALLBA
     surface->dwFlags = DDHAL_SURFCB32_BLT | DDHAL_SURFCB32_DESTROYSURFACE;
     surface->DestroySurface = rs_destroy;
     surface->Blt = rs_blt;
+#ifdef RS_XPDM_GPU
+    if (queue_supported((Display *)dh)) {
+        surface->dwFlags |= DDHAL_SURFCB32_LOCK;
+        surface->Lock = rs_lock;
+    }
+#endif
     if (can_flip((Display *)dh)) {
         surface->dwFlags |= DDHAL_SURFCB32_FLIP | DDHAL_SURFCB32_GETFLIPSTATUS;
         surface->Flip = rs_flip;

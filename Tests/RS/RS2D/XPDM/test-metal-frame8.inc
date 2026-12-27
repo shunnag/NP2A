@@ -23,6 +23,15 @@ static bool hold_pass(void)
 static bool ready_pass(void) { return false; }
 
 static unsigned flip_polls;
+static unsigned video_line;
+static uint64_t swap_clock(uint32_t *hz, unsigned wait_ns)
+{
+    assert(!wait_ns || wait_ns == 10000);
+    if (wait_ns) ++flip_polls;
+    *hz = 525 * 60;
+    return video_line;
+}
+
 static uint64_t flip_clock(uint32_t *hz, unsigned wait_ns)
 {
     assert(wait_ns == 150);
@@ -112,12 +121,36 @@ static void frame_test(bool wide, unsigned mode)
     memset(input, 0xaa, 4096);
     assert(nd2_scanout(&d) && d.fence && !frame_events && !d.pixels[XPDM_HEAP / 4]);
     if (mode >= 10) assert(nd2_read(&d, STATUS, 4) == (ND2_GPU_IMAGE | XPDM_HEAP));
-    if (mode <= 3 || (mode >= 10 && mode != 14 && mode != 15)) {
+    if (mode <= 3 || (mode >= 10 && mode != 14 && mode != 15 && mode != 30 && mode != 31)) {
         assert(!nd2_read(&d, POLL, 4) && !flip_polls && !d.fence->polled);
         nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, XPDM_HEAP);
         assert(nd2_read(&d, ND2_CONTROL + ND2_SCAN, 4) == XPDM_HEAP && d.fence && !frame_events);
     }
     switch (mode) {
+    case 30: case 31:
+        // Transfer (including CPU replay) completes before arming the
+        // page. The observer may count the render, never the flip yet.
+        d.display_clock = swap_clock;
+        video_line = 479;
+        nd2_write(&d, ND2_CONTROL + ND2_QUEUE_FLIP, 4, XPDM_HEAP);
+        assert(!d.fence && d.swap.request && frame_events == 3 && !delivered);
+        assert(nd2_read(&d, ND2_CONTROL + ND2_SCAN, 4) == XPDM_HEAP && d.scan_base == 4 * XPDM_HEAP);
+        assert(nd2_read(&d, STATUS, 4) == ND2_GPU_FLIP && !flip_polls);
+        assert(nd2_read(&d, POLL, 4) == ND2_GPU_FLIP && flip_polls == 1);
+        nd2_frame_end(&d);
+        assert(!delivered && nd2_scanout(&d)[0] == (wide ? 0x123456 : 0x00ff00));
+        video_line = 480;
+        nd2_frame_end(&d);
+        assert(!d.swap.request && delivered == 1 && !nd2_read(&d, POLL, 4) && flip_polls == 1);
+        break;
+    case 32: case 33:
+        // An already flipped GPU pass owns the only queue slot.
+        d.display_clock = swap_clock;
+        video_line = 479;
+        nd2_write(&d, ND2_CONTROL + ND2_QUEUE_FLIP, 4, 0);
+        assert(d.fence && !d.swap.request && !delivered && d.scan_base == XPDM_HEAP);
+        nd2_frame_end(&d);
+        break;
     case 16: case 17: case 18: case 19: case 20: case 21: case 22: case 23: {
         // Simulate two core invocations with no borrowed presenter in
         // between. Reading a frame must not expose unfinished pixels.

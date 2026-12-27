@@ -641,8 +641,12 @@ static void integrated_gpu(void)
     for (unsigned n = 1; n <= 4; ++n) {
         assert(!rs_blank_due(0, active, n) && !rs_blank_due(0, 0, n));
         assert(rs_blank_due(0, blank, n));
-        for (unsigned delta = 0; delta <= 5; ++delta)
+        assert(rs_can_queue(0, active, n, false) && !rs_can_queue(0, 0, n, false));
+        assert(!rs_can_queue(0, blank, n, false) && !rs_can_queue(0, active, n, true));
+        for (unsigned delta = 0; delta <= 5; ++delta) {
             assert(rs_blank_due(blank, blank + (delta << 16), n) == (delta >= n));
+            assert(rs_can_queue(blank, active + (delta << 16), n, false) == (delta >= n));
+        }
     }
     const unsigned status = ND2_GPU_IMAGE | XPDM_HEAP;
     for (unsigned wait = 0; wait < 2; ++wait) {

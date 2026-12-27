@@ -17,6 +17,7 @@ enum {
     ND2_SCAN = 0x44, ND2_HAS_565 = 0x48, ND2_HAS_XRGB = 0x4c,
     ND2_HAS_GPU = 0x50, ND2_GPU_STATE = 0x54, ND2_GPU_FEATURES = 0x58,
     ND2_RASTER_STATUS = 0x5c, ND2_RASTER_POLL = 0x60, ND2_FLIP_POLL = 0x64,
+    ND2_QUEUE_FLIP = 0x68, ND2_QUEUE_V1 = 0x46504c51,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -59,6 +60,10 @@ typedef struct {
     uint32_t active, mode, address, status;
     uint32_t width, height, depth, stride;
 } ND2State;
+
+// One scheduled page change. scan_base remains the actual visible page.
+// A zero request means idle. Target page zero is a valid primary.
+typedef struct { uint32_t target, request; } ND2Swap;
 
 typedef struct {
     uint16_t x, y;
@@ -108,6 +113,7 @@ typedef struct ND2 {
     uint64_t texture_epoch;
     unsigned capacity, written;
     uint32_t scan_base;
+    ND2Swap swap;
     bool dirty, resized, accelerate, movsd, regions, text, effects, scale;
     ND2Pointer cursor;
     uint8_t *shape;
@@ -123,6 +129,9 @@ static inline void nd2_sync(ND2 *d)
     if (d->fence) d->gpu_finish();
 }
 
+bool nd2_swap_valid(const ND2State *, uint32_t visible, ND2Swap);
+void nd2_check_swap(ND2 *);
+
 // Only a busy, polled flip can cross a core boundary. Retire it with
 // this call's sink at the first opportunity, even if polling stopped.
 static inline void nd2_frame_begin(ND2 *d)
@@ -133,6 +142,7 @@ static inline void nd2_frame_begin(ND2 *d)
 
 static inline void nd2_frame_end(ND2 *d)
 {
+    if (d->swap.request) nd2_check_swap(d);
     ND2Fence *f = d->fence;
     if (!f) return;
     if (f->flipped && f->polled && !f->carried && !d->sync_status && f->busy && f->busy())

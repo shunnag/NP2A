@@ -51,6 +51,57 @@ static BOOL check_blank(IDirectDraw7 *dd)
            scan_failure("Vertical blank phase or period");
 }
 
+// Windows can finish setting up Flip before the new page is visible.
+// Lock(DONOTWAIT) may then return WASSTILLDRAWING. Never accept access
+// to a page if the same flip is still pending after the lock succeeded.
+static BOOL check_pages(IDirectDraw7 *dd, IDirectDrawSurface7 *front, IDirectDrawSurface7 *rear)
+{
+    for (unsigned i = 0; i < 8; ++i) {
+        DDBLTFX fx = {.dwSize = sizeof fx, .dwFillColor = 0x1284 + i * 0x21};
+        TRY("Back buffer fill", IDirectDrawSurface7_Blt(rear, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx));
+        TRY("Page active", IDirectDraw7_WaitForVerticalBlank(dd, DDWAITVB_BLOCKEND, NULL));
+        TRY("Page flip", IDirectDrawSurface7_Flip(front, NULL, DDFLIP_WAIT));
+        hr = IDirectDrawSurface7_GetFlipStatus(front, DDGFS_ISFLIPDONE);
+        if (hr != DD_OK && hr != DDERR_WASSTILLDRAWING) return scan_failure("Flip status");
+        DDSURFACEDESC2 info = {.dwSize = sizeof info};
+        hr = IDirectDrawSurface7_Lock(rear, NULL, &info, DDLOCK_DONOTWAIT | DDLOCK_READONLY, NULL);
+        if (hr == DD_OK) {
+            HRESULT status = IDirectDrawSurface7_GetFlipStatus(front, DDGFS_ISFLIPDONE);
+            TRY("Rear unlock", IDirectDrawSurface7_Unlock(rear, NULL));
+            if (status != DD_OK) return scan_failure("Early access to previous front");
+        } else if (hr != DDERR_WASSTILLDRAWING) return scan_failure("Rear lock");
+        TRY("Page ready", IDirectDraw7_WaitForVerticalBlank(dd, DDWAITVB_BLOCKEND, NULL));
+        TRY("Page done", IDirectDrawSurface7_GetFlipStatus(front, DDGFS_ISFLIPDONE));
+        TRY("Can flip", IDirectDrawSurface7_GetFlipStatus(front, DDGFS_CANFLIP));
+        TRY("Front lock", IDirectDrawSurface7_Lock(front, NULL, &info, DDLOCK_WAIT | DDLOCK_READONLY, NULL));
+        BOOL match = info.lpSurface && info.lPitch >= 1280 &&
+                     ((const WORD *)((const BYTE *)info.lpSurface + 100 * info.lPitch))[100] == fx.dwFillColor;
+        TRY("Front unlock", IDirectDrawSurface7_Unlock(front, NULL));
+        if (!match) return scan_failure("Displayed page contents");
+    }
+    return TRUE;
+}
+
+static BOOL flip_chain(IDirectDraw7 *dd)
+{
+    TRY("Exclusive cooperation", IDirectDraw7_SetCooperativeLevel(dd, window, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN));
+    TRY("DirectDraw RGB565", IDirectDraw7_SetDisplayMode(dd, 640, 480, 16, 0, 0));
+    DDSURFACEDESC2 info = {.dwSize = sizeof info, .dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT,
+                           .dwBackBufferCount = 1};
+    info.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_COMPLEX | DDSCAPS_FLIP | DDSCAPS_VIDEOMEMORY;
+    IDirectDrawSurface7 *front = NULL, *rear = NULL;
+    DDSCAPS2 caps = {.dwCaps = DDSCAPS_BACKBUFFER};
+    operation = "DirectDraw flip chain";
+    hr = IDirectDraw7_CreateSurface(dd, &info, &front, NULL);
+    if (SUCCEEDED(hr)) hr = IDirectDrawSurface7_GetAttachedSurface(front, &caps, &rear);
+    BOOL ok = SUCCEEDED(hr) && check_pages(dd, front, rear);
+    if (rear) IDirectDrawSurface7_Release(rear);
+    if (front) IDirectDrawSurface7_Release(front);
+    IDirectDraw7_RestoreDisplayMode(dd);
+    IDirectDraw7_SetCooperativeLevel(dd, window, DDSCL_NORMAL);
+    return ok;
+}
+
 static BOOL directdraw_scan(void)
 {
     typedef HRESULT (WINAPI *CreateDD)(GUID *, void **, REFIID, IUnknown *);
@@ -64,7 +115,7 @@ static BOOL directdraw_scan(void)
     IDirectDraw7 *dd = NULL;
     operation = "DirectDraw 7";
     hr = create ? create(NULL, (void **)&dd, &IID_IDirectDraw7, NULL) : E_FAIL;
-    BOOL ok = SUCCEEDED(hr) && dd && check_blank(dd);
+    BOOL ok = SUCCEEDED(hr) && dd && check_blank(dd) && flip_chain(dd);
     if (dd) IDirectDraw7_Release(dd);
     FreeLibrary(mod);
     return ok;

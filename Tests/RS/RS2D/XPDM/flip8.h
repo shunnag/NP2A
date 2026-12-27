@@ -20,6 +20,13 @@ static inline bool rs_blank_due(uint32_t previous, uint32_t sample, unsigned int
     return (uint16_t)((sample >> 16) - (previous >> 16)) >= interval;
 }
 
+// One outstanding switch at the upcoming blank. Wait synchronously
+// for longer intervals which are not due at that edge.
+static inline bool rs_can_queue(uint32_t previous, uint32_t sample, unsigned interval, bool no_wait)
+{
+    return !no_wait && !(sample & ND2_VBLANK) && rs_blank_due(previous, sample | ND2_VBLANK, interval);
+}
+
 static inline bool rs_can_switch(uint32_t state, uint32_t target, bool no_wait)
 {
     // An older host reads zero. A transfer into this exact page can
