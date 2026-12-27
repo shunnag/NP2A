@@ -98,6 +98,17 @@ static BOOL open8(Frame *f, Display *p)
 static BOOL present8(Frame *f)
 {
     const Render *r = &f->target;
+#ifdef RS_XPDM_GPU
+    if (f->glide_front) {
+        if (!r->rgb565 || f->packed_depth) return FALSE;
+        XpdmTarget t = {XPDM_VERSION_FRONT565, sizeof t, XPDM_STORE, XPDM_565,
+                        r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
+        if (!send8(f, RS8_END) || !exchange8(f, XPDM_STORE, &t)) return FALSE;
+        f->dirty = FALSE;
+        f->reload_target = TRUE;
+        return TRUE;
+    }
+#endif
     CopyRequest q = {XPDM_VERSION, sizeof(q), r->rgb565 ? XPDM_565 : XPDM_COPY, primary->cards,
                      r->base, r->pitch, r->draw.width, r->draw.height};
 #ifdef RS_XPDM_GPU

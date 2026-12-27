@@ -46,6 +46,7 @@ EXPORTS
     _grLfbWriteRegion@36
     _grLoadGammaTable@16
     _grQueryResolutions@8
+    _grRenderBuffer@4
     _grReset@4
     _grSelectContext@4
     _grSstOrigin@4

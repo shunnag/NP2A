@@ -68,7 +68,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         zero_bytes(&c, sizeof c);
         c.DeviceType = 1; // HAL
         c.Caps2 = D3DCAPS2_CANRENDERWINDOWED;
-#ifdef RS_XPDM_DDI9
+#ifdef RS_XPDM_GPU
         if (primary && primary->display_ramp) c.Caps2 |= DDCAPS2_PRIMARYGAMMA;
 #endif
         c.PresentationIntervals = D3DPRESENT_INTERVAL_IMMEDIATE;
@@ -95,7 +95,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.TextureCaps = t->dwTextureCaps | D3DPTEXTURECAPS_MIPMAP;
         c.TextureFilterCaps = t->dwTextureFilterCaps;
         c.TextureAddressCaps = t->dwTextureAddressCaps;
-#ifdef RS_XPDM_DDI9
+#ifdef RS_XPDM_GPU
         if (primary && primary->address_modes)
             c.TextureAddressCaps |= D3DPTADDRESSCAPS_MIRROR | D3DPTADDRESSCAPS_BORDER |
                                     D3DPTADDRESSCAPS_MIRRORONCE;
@@ -124,10 +124,11 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.PixelShaderVersion = 0xffff0101u;
         c.MaxPixelShaderValue = 8;
         c.MaxSimultaneousTextures = c.MaxTextureBlendStages = c.FVFCaps = 4;
-#ifdef RS_XPDM_DDI9
+#ifdef RS_XPDM_GPU
         // NT5 stops sending texture bindings at the fixed-function
         // limit even for ps_1_4. Offer six stages on both paths.
         if (primary && primary->ps13) c.PixelShaderVersion = RS8_PS13;
+#ifdef RS_XPDM_DDI9
         if (primary && primary->user_clip) c.MaxUserClipPlanes = RS8_USER_PLANES;
         if (primary && primary->d24s8)
             c.StencilCaps = D3DSTENCILCAPS_KEEP | D3DSTENCILCAPS_ZERO | D3DSTENCILCAPS_REPLACE |
@@ -138,6 +139,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             c.SrcBlendCaps |= D3DPBLENDCAPS_DESTALPHA | D3DPBLENDCAPS_INVDESTALPHA | D3DPBLENDCAPS_SRCALPHASAT;
             c.DestBlendCaps |= D3DPBLENDCAPS_DESTALPHA | D3DPBLENDCAPS_INVDESTALPHA;
         }
+#endif
         if (primary && primary->ps14) {
             c.PixelShaderVersion = RS8_PS14;
             c.MaxSimultaneousTextures = c.MaxTextureBlendStages = c.FVFCaps = RS8_PS14_SAMPLERS;

@@ -8,7 +8,10 @@ enum {
     XPDM_XRGB = 0x58565352u, XPDM_VERSION = 0x10000,
     // Only valid for an integrated target with a packed depth/stencil
     // surface or its Z readback. The original protocol always uses D16.
-    XPDM_VERSION_D24S8 = 0x10001
+    XPDM_VERSION_D24S8 = 0x10001,
+    // Explicit whole-page RGB565 access on the integrated device.
+    // Valid only with BIND / STORE. Z always stays offscreen.
+    XPDM_VERSION_FRONT565 = 0x10002
 };
 typedef struct {
     unsigned version, size, code, cards, base, pitch, width, height;
@@ -16,7 +19,7 @@ typedef struct {
 _Static_assert(sizeof(CopyRequest) == 32, "NT5 transfer layout");
 
 // Flush the current render target into display memory or restore a
-// validated pair. Neither direction publishes a frame to scanout.
+// validated pair. Only FRONT565 updates an already visible page.
 enum { XPDM_BIND = 0x42565352u, XPDM_STORE = 0x53565352u };
 typedef struct {
     unsigned version, size, code, format;

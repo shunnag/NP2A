@@ -11,6 +11,71 @@ static unsigned target_request(ND2 *d, DWORD op, XpdmTarget t)
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
 }
 
+// Only a complete RGB565 colour surface at the current scan base
+// may be shared. Depth must remain outside the displayed colour page.
+static void front_exchange(ND2 *d)
+{
+    assert(nd2_features(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_FRONT_565));
+    BYTE *mem = (BYTE *)d->pixels;
+    for (unsigned page = 0; page < 2; ++page) for (unsigned mode = 0; mode < 3; ++mode) {
+        d->state.active = ND2_RGB565;
+        d->state.mode = mode;
+        d->scan_base = page ? XPDM_HEAP : 0;
+        unsigned w, h;
+        assert(nd2_geometry(d, &w, &h));
+        XpdmTarget t = {XPDM_VERSION_FRONT565, sizeof t, 0, XPDM_565, d->scan_base, w*2,
+                        2*XPDM_HEAP, w*2, w, h};
+        memset(mem + t.base, 0x12, w*h*2);
+        memset(mem + t.depth, 0x34, w*h*2);
+        memset(mem + (page ? 0 : XPDM_HEAP), 0x56, w*h*2);
+        d->dirty = false;
+        d->composited = true;
+        assert(target_request(d, XPDM_BIND, t) == ND2_OK && !d->dirty);
+        unsigned last = (h-1)*ND2_GPU_PITCH+w-1;
+        assert(d->gpu[0] == 0x1212 && d->gpu[last] == 0x1212);
+        assert(d->gpu[ND2_GPU_WORDS] == 0x3434 && d->gpu[ND2_GPU_WORDS+last] == 0x3434);
+        d->gpu[0] = d->gpu[last] = 0x7878;
+        d->gpu[ND2_GPU_WORDS+last] = 0x9a9a;
+        for (unsigned op = 0; op < 2; ++op) {
+            DWORD code = op ? XPDM_BIND : XPDM_STORE;
+            XpdmTarget bad = t;
+            bad.version = XPDM_VERSION;
+            assert(target_request(d, code, bad) == ND2_INVALID);
+            bad = t;
+            bad.base = page ? 0 : XPDM_HEAP;
+            assert(target_request(d, code, bad) == ND2_INVALID);
+            bad.base = t.base + 4;
+            assert(target_request(d, code, bad) == ND2_INVALID);
+            bad = t;
+            bad.pitch += 4;
+            assert(target_request(d, code, bad) == ND2_INVALID);
+            bad = t;
+            bad.width -= 2;
+            assert(target_request(d, code, bad) == ND2_INVALID);
+            bad = t;
+            bad.height--;
+            assert(target_request(d, code, bad) == ND2_INVALID);
+            bad = t;
+            bad.depth = t.base + 4;
+            assert(target_request(d, code, bad) == ND2_INVALID);
+            bad = t;
+            bad.format = XPDM_XRGB;
+            bad.pitch = w*4;
+            d->state.active = ND2_XRGB;
+            assert(target_request(d, code, bad) == ND2_INVALID);
+            d->state.active = ND2_RGB565;
+        }
+        CopyRequest q = {t.version, sizeof q, XPDM_565, 1, t.base, t.pitch, w, h};
+        assert(issue(d, XPDM_565, &q) == ND2_INVALID);
+        assert(!d->dirty && d->composited && d->gpu[0] == 0x7878 && mem[t.base] == 0x12);
+        assert(target_request(d, XPDM_STORE, t) == ND2_OK);
+        assert(d->dirty && !d->composited && d->scan_base == t.base);
+        assert(mem[t.base] == 0x78 && mem[t.base + w*h*2-1] == 0x78);
+        assert(mem[t.depth + w*h*2-1] == 0x9a && mem[page ? 0 : XPDM_HEAP] == 0x56);
+    }
+    puts("RS-GPU: whole visible RGB565 page access, both scan bases and isolated Z OK");
+}
+
 static void target_exchange(ND2 *d)
 {
     for (unsigned b = 2; b <= 4; b += 2) {

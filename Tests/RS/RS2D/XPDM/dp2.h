@@ -175,7 +175,7 @@ typedef struct {
     unsigned block_count;
     struct StateBlock8 *blocks[BLOCK_HANDLES], *recording;
     // One-shot presentation request. Never captured as render state.
-    BOOL glide_timing;
+    BOOL glide_timing, glide_pages, glide_front;
     DWORD glide_swap;
 #endif
     RS8Image images[RS8_HANDLES];

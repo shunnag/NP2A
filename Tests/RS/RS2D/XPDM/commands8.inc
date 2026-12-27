@@ -205,7 +205,8 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     case 34: return scalar_state8(f, &s->fog_color, value);
     case 47:
 #ifdef RS_XPDM_GPU
-        if (f->glide_timing && rs8_glide_swap_valid(value)) {
+        if ((f->glide_timing && rs8_glide_swap_valid(value)) ||
+            (f->glide_pages && rs8_glide_page_valid(value))) {
             if (!f->recording) f->glide_swap = value;
             return TRUE;
         }

@@ -25,7 +25,7 @@ typedef struct {
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, npot, ps20, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
     BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, anisotropy, raster;
-    BOOL wait_flip, pending_flip, user_clip;
+    BOOL wait_flip, pending_flip, user_clip, front565;
     ULONG last_blank;
 #endif
 #endif
@@ -158,7 +158,7 @@ DHPDEV APIENTRY DrvEnablePDEV(DEVMODEW *m, LPWSTR address, ULONG count, HSURF *p
     p->height = info->VisScreenHeight;
     p->bpp = info->BitsPerPlane;
     p->pitch = info->ScreenStride;
-#ifdef RS_XPDM_DDI9
+#ifdef RS_XPDM_GPU
     if ((info->DriverSpecificAttributeFlags & ND2_DISPLAY_RAMP) &&
         bytes >= offsetof(DEVINFO, flGraphicsCaps2) + sizeof(d.flGraphicsCaps2)) {
         d.flGraphicsCaps2 |= GCAPS2_CHANGEGAMMARAMP;
@@ -272,7 +272,7 @@ void APIENTRY DrvDisableDriver(void)
 #ifdef RS_XPDM_LAB
 #include "XPDM/ddraw.inc"
 #endif
-#ifdef RS_XPDM_DDI9
+#ifdef RS_XPDM_GPU
 BOOL APIENTRY DrvIcmSetDeviceGammaRamp(DHPDEV dh, ULONG format, LPVOID ramp)
 {
     _Static_assert(sizeof(GAMMARAMP) == 3 * 256 * 2, "NT5 RGB ramps");
@@ -288,11 +288,15 @@ BOOL APIENTRY DrvIcmSetDeviceGammaRamp(DHPDEV dh, ULONG format, LPVOID ramp)
 ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULONG out_size, PVOID out)
 {
     if (!so || (escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
-                escape != RS8_GLIDE_BEAM_QUERY) || in_size || out_size) return 0;
+                escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY) ||
+        in_size || out_size) return 0;
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
                    primary->glide_depth;
     BOOL mip = enabled && primary->glide_mips && primary->sampler_lod;
+    BOOL pages = escape == RS8_GLIDE_PAGE_QUERY && enabled && primary->front565 &&
+                 queue_supported(primary) &&
+                 rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
     DWORD beam = 0;
     if (escape == RS8_GLIDE_BEAM_QUERY && enabled && owner && !owner->failed && owner->glide_timing) {
         DWORD sample = primary->registers[ND2_RASTER_POSITION / 4];
@@ -304,6 +308,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     }
     EngReleaseSemaphore(lock);
     if (escape == RS8_GLIDE_BEAM_QUERY) return beam;
+    if (escape == RS8_GLIDE_PAGE_QUERY) return pages ? RS8_GLIDE_PAGE_REPLY : 0;
     if (escape == RS8_GLIDE_MIP_QUERY) return mip ? RS8_GLIDE_MIP_REPLY : 0;
     return enabled ? RS8_GLIDE_REPLY : 0;
 }
@@ -320,8 +325,9 @@ BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
 #ifdef RS_XPDM_LAB
         DRIVER(DrvEnableDirectDraw), DRIVER(DrvDisableDirectDraw), DRIVER(DrvGetDirectDrawInfo),
 #endif
-#ifdef RS_XPDM_DDI9
-        DRIVER(DrvEscape), DRIVER(DrvIcmSetDeviceGammaRamp),
+#ifdef RS_XPDM_GPU
+        DRIVER(DrvEscape),
+        DRIVER(DrvIcmSetDeviceGammaRamp),
 #endif
         DRIVER(DrvDisableDriver), DRIVER(DrvGetModes), DRIVER(DrvBitBlt), DRIVER(DrvCopyBits)
 #undef DRIVER

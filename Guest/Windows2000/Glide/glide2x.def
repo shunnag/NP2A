@@ -39,6 +39,7 @@ EXPORTS
     _grLfbReadRegion@28
     _grLfbUnlock@8
     _grLfbWriteRegion@32
+    _grRenderBuffer@4
     _grSstControl@4
     _grSstIdle@0
     _grSstIsBusy@0

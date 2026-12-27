@@ -246,7 +246,7 @@ static BOOL flush(void)
     unsigned count = g.used;
     g.used = 0;
     if (!count) return TRUE;
-    if (!available()) return FALSE;
+    if (!available() || !select_page(g.state.front)) return FALSE;
     required_inputs();
     if (g.combine.key_source == SRC_CONSTANT) return TRUE;
     if (g.dirty && !apply_state()) return FALSE;

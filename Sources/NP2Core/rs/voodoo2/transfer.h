@@ -69,7 +69,7 @@ static inline uint32_t *rs8_packed_depth(const ND2 *d, bool xrgb)
 // The GPU's private planes can be reused for another render target.
 // Validate both surfaces and their disjointness before touching either.
 // The depth format is explicit. A large D16 pitch is not a format hint.
-// Do not count this as a frame, even for a full-screen texture.
+// A front-buffer access never advances the displayed page.
 static unsigned rs8_exchange(ND2 *d, uint32_t op)
 {
     if (!d->gpu || !d->pixels || (op == XPDM_STORE && !d->gpu_used)) return ND2_UNSUPPORTED;
@@ -78,18 +78,22 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &t, sizeof t) ||
         t.size != sizeof t || t.code != op) return ND2_INVALID;
     bool packed = t.version == XPDM_VERSION_D24S8;
-    if (packed ? !t.depth : t.version != XPDM_VERSION) return ND2_INVALID;
+    bool front = t.version == XPDM_VERSION_FRONT565;
+    if (packed ? !t.depth : !front && t.version != XPDM_VERSION) return ND2_INVALID;
     unsigned bytes = d->state.active == ND2_RGB565 ? 2 : 4;
     if (t.format != (bytes == 2 ? XPDM_565 : XPDM_XRGB)) return ND2_INVALID;
     if (!nd2_paged(d->state.active) && (w != 1024 || h != 768 || t.base < XPDM_HEAP)) return ND2_INVALID;
     CopyRequest surface = {XPDM_VERSION, sizeof surface, t.format, 1, t.base, t.pitch, t.width, t.height};
-    if (!valid_copy(&surface, 0, XPDM_BYTES) ||
-        !xpdm_hidden(t.format, t.base, t.pitch, t.width, t.height, w, h, d->scan_base, bytes))
+    if (!valid_copy(&surface, 0, XPDM_BYTES)) return ND2_INVALID;
+    if (front) {
+        if (bytes != 2 || t.base != d->scan_base || t.width != w || t.height != h ||
+            t.pitch != 2 * w || d->swap.request || d->fence) return ND2_INVALID;
+    } else if (!xpdm_hidden(t.format, t.base, t.pitch, t.width, t.height, w, h, d->scan_base, bytes))
         return ND2_INVALID;
     unsigned end = t.base + t.pitch * t.height;
     if (t.depth) {
         surface.code = XPDM_Z;
-        surface.version = t.version;
+        surface.version = packed ? XPDM_VERSION_D24S8 : XPDM_VERSION;
         surface.base = t.depth;
         surface.pitch = t.z_pitch;
         if (!valid_copy(&surface, XPDM_HEAP, XPDM_BYTES) ||
@@ -117,6 +121,12 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     if (op == XPDM_STORE) {
         d->texture_epoch = 0;
         if (end > d->written) d->written = end;
+        if (front) {
+            // Refresh through normal scanout. Do not signal a flip or
+            // reuse a composited cursor/gamma image of the old pixels.
+            d->composited = false;
+            d->dirty = true;
+        }
     } else d->gpu_used = true;
     return ND2_OK;
 }

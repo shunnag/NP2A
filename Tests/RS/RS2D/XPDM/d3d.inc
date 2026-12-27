@@ -117,6 +117,7 @@ static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle, DWORD 
     r->base = oldFront;
     if (backHandle) owner->handle = backHandle;
 #ifdef RS_XPDM_GPU
+    owner->glide_front = owner->glide_swap == (RS8_GLIDE_PAGE_TAG | 1);
     owner->glide_swap = 0;
     owner->reload_target = TRUE;
     keep_surface8(owner, owner->handle, r->base, r->pitch, r->draw.width, r->draw.height, FALSE);
@@ -161,9 +162,15 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->dd_local = local;
         owner->sampler_lod = primary->sampler_lod;
         owner->anisotropy = primary->anisotropy;
-#ifdef RS_XPDM_DDI9
+        owner->glide_depth = primary->glide_depth;
+        owner->glide_timing = rgb565 && primary->glide_depth && queue_supported(primary) &&
+                              rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
+        owner->glide_pages = owner->glide_timing && primary->front565;
+        owner->glide_mips = primary->glide_mips;
         owner->ps13 = primary->ps13;
         owner->ps14 = primary->ps14;
+        owner->address_modes = primary->address_modes;
+#ifdef RS_XPDM_DDI9
         owner->vs20 = primary->vs20;
         owner->ps20 = primary->ps20;
         owner->output_ops = primary->output_ops;
@@ -171,12 +178,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->user_clip = primary->user_clip;
         owner->d24s8 = primary->d24s8;
         owner->two_sided = primary->two_sided;
-        owner->address_modes = primary->address_modes;
         owner->srgb = primary->srgb;
-        owner->glide_depth = primary->glide_depth;
-        owner->glide_timing = rgb565 && primary->glide_depth && queue_supported(primary) &&
-                              rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
-        owner->glide_mips = primary->glide_mips;
         owner->argb = primary->argb;
         owner->alpha_blend = primary->alpha_blend;
         owner->packed_depth = zg && zg->ddpfSurface.dwZBufferBitDepth == 32;

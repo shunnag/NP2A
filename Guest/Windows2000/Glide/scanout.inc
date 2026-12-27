@@ -18,11 +18,35 @@ unsigned WINAPI grSstVideoLine(void) { return display_sample() & 1023; }
 BOOL WINAPI grSstVRetraceOn(void) { return !!(display_sample() & RS8_GLIDE_BLANK); }
 unsigned WINAPI grBufferNumPending(void) { return !!(display_sample() & RS8_GLIDE_PENDING); }
 
+// D3D8 always renders into its back surface. On the RS display a
+// private, one-shot Present exchanges the two DirectDraw handles
+// without moving scanout. Neither page is copied, and the shared
+// depth surface stays bound. Only a real swap advances g.page.
+static BOOL select_page(BOOL front)
+{
+    if (front == g.bound_front) return TRUE;
+    if (!g.pages || g.scene || g.locked || g.lost) return FALSE;
+    if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS,
+                                                  RS8_GLIDE_PAGE_TAG | (unsigned)front)) ||
+        !success(IDirect3DDevice8_Present(g.dev, NULL, NULL, NULL, NULL))) return FALSE;
+    g.bound_front = front;
+    return TRUE;
+}
+
+void WINAPI grRenderBuffer(unsigned buffer)
+{
+    GLIDE_EVENT("render %u", buffer);
+    if (buffer > BACK || !g.dev || g.locked || (buffer == FRONT && !g.pages) ||
+        g.state.front == (buffer == FRONT)) return;
+    if (end_scene()) g.state.front = buffer == FRONT;
+}
+
 void WINAPI grSstIdle(void)
 {
     // A read lock also orders a clear or a scene with no triangles.
     Mapping2 view = {.size = sizeof view};
-    if (grLfbLock(READ_BUFFER, BACK, 0, 0, FALSE, &view)) grLfbUnlock(READ_BUFFER, BACK);
+    unsigned page = g.state.front ? FRONT : BACK;
+    if (grLfbLock(READ_BUFFER, page, 0, 0, FALSE, &view)) grLfbUnlock(READ_BUFFER, page);
 }
 
 unsigned WINAPI grSstStatus(void)
@@ -44,7 +68,7 @@ BOOL WINAPI grSstIsBusy(void) { return !!(grSstStatus() & (1u << 9)); }
 void WINAPI grBufferSwap(int interval)
 {
     GLIDE_EVENT("swap %d", interval);
-    if ((unsigned)interval > 255 || !end_scene() || !available()) return;
+    if ((unsigned)interval > 255 || !end_scene() || !available() || !select_page(FALSE)) return;
     // Leave the normal one-blank path untouched. The private marker
     // travels with this context's Present even after a clear-only frame.
     if (g.timing && interval != 1) {

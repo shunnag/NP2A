@@ -63,6 +63,7 @@ typedef struct {
     Transform3 transform;
 #endif
     TextureSource image[2];
+    unsigned front;
 } State;
 
 enum { MAX_BATCH = 3 * 512, MAX_PROGRAMS = 16 };
@@ -76,7 +77,7 @@ static struct {
     unsigned lock_type, lock_target, lock_origin, lock_format;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     BOOL glide_depth, lod_supported, glide_mips;
-    BOOL timing;
+    BOOL timing, pages, bound_front;
     unsigned page, swap_phase;
     BOOL gamma_supported, gamma_changed;
     uint8_t gamma_points[3][GAMMA_ENTRIES];
@@ -108,6 +109,7 @@ static BOOL success(HRESULT hr)
 
 static BOOL flush(void);
 static BOOL end_scene(void);
+static BOOL select_page(BOOL front);
 static void invalidate(void)
 {
     flush();
@@ -133,7 +135,7 @@ static unsigned texture_units(void);
 static void close_device(void)
 {
     if (g.locked) unlock_surface();
-    end_scene();
+    if (end_scene() && g.bound_front && !g.lost) select_page(FALSE);
     free_images();
     free_programs();
     if (g.gamma_changed && !g.lost)
@@ -218,9 +220,11 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     if (!window || !IsWindow(window)) return FALSE;
     close_device();
     g.api = Direct3DCreate8(D3D_SDK_VERSION);
+    BOOL pages = display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
     g.pp = (D3DPRESENT_PARAMETERS){
         .BackBufferWidth = w, .BackBufferHeight = h, .BackBufferFormat = D3DFMT_R5G6B5,
-        .BackBufferCount = 1, .SwapEffect = D3DSWAPEFFECT_DISCARD, .hDeviceWindow = window,
+        .BackBufferCount = 1, .SwapEffect = pages ? D3DSWAPEFFECT_FLIP : D3DSWAPEFFECT_DISCARD,
+        .hDeviceWindow = window,
         .EnableAutoDepthStencil = !!aux, .AutoDepthStencilFormat = D3DFMT_D16,
         .Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER
     };
@@ -237,6 +241,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.lod_supported = got_caps && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS);
     g.glide_mips = rs && g.lod_supported && display_query(RS8_GLIDE_MIP_QUERY) == RS8_GLIDE_MIP_REPLY;
     g.timing = rs && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
+    g.pages = pages && g.timing && display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
     g.gamma_supported = rs && got_caps && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA);
     if (g.gamma_supported) {
         IDirect3DDevice8_GetGammaRamp(g.dev, &g.original_gamma);
@@ -290,6 +295,10 @@ static BOOL available(void)
         if (SUCCEEDED(hr)) {
             g.page = g.swap_phase = 0;
             g.timing = virtual_screen() && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
+            g.bound_front = FALSE;
+            g.pages = g.pp.SwapEffect == D3DSWAPEFFECT_FLIP && g.timing &&
+                      display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
+            if (!g.pages) g.state.front = FALSE;
         }
         if (SUCCEEDED(hr) && g.gamma_changed)
             IDirect3DDevice8_SetGammaRamp(g.dev, 0, &g.current_gamma);
@@ -314,7 +323,7 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 {
     GLIDE_EVENT("clear %08lx %d %u", color, alpha, depth);
     (void)alpha;
-    if (!end_scene() || !available()) return;
+    if (!end_scene() || !available() || !select_page(g.state.front)) return;
     State *s = &g.state;
     DWORD flags = s->mask ? D3DCLEAR_TARGET : 0;
     if (s->write_z && g.pp.EnableAutoDepthStencil) flags |= D3DCLEAR_ZBUFFER;

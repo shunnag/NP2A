@@ -128,6 +128,15 @@ with TemporaryDirectory() as folder:
             assert faces == 894 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 990
+    for faces in (504, 528, 534):
+        (path / "log").write_text(f"RS8 ends=27 draws=147 batches=15 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", glide=True, glide_front=True)
+        except SystemExit as error:
+            assert faces < 534 and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert faces == 534
     for sw, level in ((sw, level) for sw in (False, True) for level in range(13)):
         ps14, vs20, npot, ps20, output, mesh, bias, stencil, rtt, alpha, twoside, address = (
             level >= n for n in range(1, 13))
@@ -385,6 +394,8 @@ with TemporaryDirectory() as folder:
     assert gamma.glide_gamma and gamma.glide_api == 2
     lodg = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-lod"])
     assert lodg.glide_lod and not lodg.glide_gamma and not lodg.glide_depth
+    front = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-front"])
+    assert front.glide_front and not front.glide_scanout
     assert app["glide_gamma_rgb"](0, 2) == (0, 0, 0)
     assert app["glide_gamma_rgb"](0xffff, 3) == (255, 255, 255)
     assert app["glide_gamma_rgb"](0x4108, 3) == (106, 20, 11)
@@ -406,6 +417,9 @@ with TemporaryDirectory() as folder:
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-lod", "--glide-gamma"],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     assert bad.returncode == 2 and b"--glide-lod requires" in bad.stderr, bad.stderr
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-front", "--glide-scanout"],
+                         capture_output=True, env={**os.environ, "LC_ALL": "C"})
+    assert bad.returncode == 2 and b"--glide-front requires" in bad.stderr, bad.stderr
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
     assert delayed.presentation_start == 75
@@ -442,6 +456,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lod"], b"--rsdx9-lod requires"),
         (["--rsdx9-aniso"], b"--rsdx9-aniso requires"),
         (["--rsdx9-scanout"], b"--rsdx9-scanout requires"),
+        (["--glide-front"], b"--glide-front requires"),
         (["--rsdx9-clip"], b"--rsdx9-clip requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--glide-depth"], b"--glide-depth requires"),

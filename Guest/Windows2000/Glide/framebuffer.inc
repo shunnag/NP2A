@@ -33,8 +33,9 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
     GLIDE_EVENT("lock %x %u %x %u %d", type, buffer, format, origin, pipeline);
     unsigned mode = type & ~16u;
     if (format == 0xff) format = 0;
-    if (!out || out->size < sizeof *out || mode > 1 || buffer != BACK || origin > 1 ||
-        format > 2 || pipeline || !end_scene() || !available()) return FALSE;
+    if (!out || out->size < sizeof *out || mode > 1 || buffer > BACK || origin > 1 ||
+        format > 2 || pipeline || (buffer == FRONT && !g.pages) || !end_scene() ||
+        !available() || !select_page(buffer == FRONT)) return FALSE;
     IDirect3DSurface8 *surface = NULL;
     if (!success(IDirect3DDevice8_GetBackBuffer(g.dev, 0, D3DBACKBUFFER_TYPE_MONO, &surface))) return FALSE;
     if (!success(IDirect3DSurface8_LockRect(surface, &g.rect, NULL, mode ? 0 : D3DLOCK_READONLY))) {

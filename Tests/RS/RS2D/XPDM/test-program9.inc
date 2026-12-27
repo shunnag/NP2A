@@ -258,6 +258,14 @@ static void test_ps9(void)
     f.glide_swap = 0;
     assert(PS9(0x10027, 3, 4, 0, 0x10027, 2, 4, 0));
     assert(!f.glide_swap && f.packet.style.bias == token);
+    assert(PS9(0x10008, 47, RS8_GLIDE_PAGE_TAG));
+    assert(!f.glide_swap && f.packet.style.bias == RS8_GLIDE_PAGE_TAG);
+    f.glide_pages = TRUE;
+    assert(PS9(0x10008, 47, token, 0x10008, 47, RS8_GLIDE_PAGE_TAG | 1));
+    assert(f.glide_swap == (RS8_GLIDE_PAGE_TAG | 1) && f.packet.style.bias == token);
+    assert(PS9(0x10008, 47, RS8_GLIDE_PAGE_TAG));
+    assert(f.glide_swap == RS8_GLIDE_PAGE_TAG && f.packet.style.bias == token);
+    f.glide_swap = 0;
     DWORD dithered = rs8_glide_mip_tag(2, -7, 2 | (1 << 2));
     assert(rs8_glide_mip_tag(4, -1, 0) == token && !rs8_glide_selectors(token));
     assert(!rs8_glide_selectors(rs8_glide_mip_tag(5, 0, 1)));

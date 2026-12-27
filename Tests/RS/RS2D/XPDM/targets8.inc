@@ -69,6 +69,7 @@ static void attach_initial8(Frame *f)
 
 static DWORD target_version8(const Frame *f)
 {
+    if (f->glide_front) return XPDM_VERSION_FRONT565;
     return f->packed_depth ? XPDM_VERSION_D24S8 : XPDM_VERSION;
 }
 

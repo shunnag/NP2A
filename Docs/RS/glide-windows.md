@@ -116,7 +116,7 @@ Mac の音声出力が実時間に間に合うかの測定は別に行う必要�
 ## 互換範囲とテスト
 
 両版とも部分実装です。1 画面、同時に 1 個のコンテキストを扱います。
-全画面 RGB565、最大 2 個のテクスチャユニット（各 4 MiB）、背面バッファの読み書き、
+全画面 RGB565、最大 2 個のテクスチャユニット（各 4 MiB）、前面・背面バッファの読み書き、
 点・線・三角形、頂点色、クリップ、色合成、アルファテスト、パレットと部分転送を扱います。
 同一メモリ領域への上書き時は、変更前の描画を先に確定し、重なるキャッシュを無効にします。
 
@@ -128,12 +128,49 @@ Glide 3 では `grVertexLayout` で頂点内の各属性のバイト位置を設
 GTA2 でプレイを確認したのは Glide 2 です。
 
 実機の W バッファとフォグは近似です。3 個目のテクスチャユニット、
-前面への直接描画には対応していません。
+3 枚目のカラーバッファには対応していません。
 実装した API のすべての組み合わせについて互換性を保証するものではありません。
+
+以下の 0.8 系の版番号は DDI 9 版を指します。DDI 8 版も **0.7.19** から、
+対応する Mac 版で前面描画、走査位置の取得、ガンマ補正、画素ごとの奥行き、
+2 個の TMU、ミップレベルのディザ、鏡面反復、クロマキーを使用できます。
+[ピクセルシェーダーの作成命令](https://learn.microsoft.com/en-us/windows-hardware/drivers/display/direct3d-shader-codes)
+は両版で共通です。[Mac 側が 1.4 の試験命令を受理したとき](../../Tests/RS/RS2D/XPDM/ddraw.inc)に
+2 個目の TMU を有効にします。ガンマ補正には Windows 2000 の
+[DrvIcmSetDeviceGammaRamp](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvicmsetdevicegammaramp)
+を使います。各機能を利用できるかは DLL が起動時に問い合わせます。
+0.8 系の導入後に 0.7 系を試す際は、更新前の HDD 複製に戻してください。
+
+Windows 2000 の複製で DirectX 8.1（4.08.01.0901）と 0.7.19 の組み合わせを
+DirectX 9.0c と 0.8.26 の組み合わせと照合しました。両 DLL の `/front`、`/gamma`、
+`/lod`、Glide 2 の `/depth`、`/scanout`、`/pair`、Glide 3 の `/mirror` の
+10 本の結果ダイアログが一致しました。どちらも Metal で 6,360 枚の三角形を処理し、
+描画の拒否と再実行は 0 件です。
+
+### 表示中の画面への描画
+
+対応する Mac 版と RS-GPU 0.7.19 または 0.8.26 以降を使います。
+[Glide 2 の描画先の指定](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gglide.c#L1847-L1895)
+に合わせ、Glide 2 と 3 の `grRenderBuffer` が前面と背面を選択します。
+`grLfbLock`、`grLfbReadRegion`、`grLfbWriteRegion` の指定は描画先から独立しています。
+たとえば前面に文字を重ねながら、次に表示する背面の内容を読み取れます。
+
+[DLL](../../Guest/Windows2000/Glide/scanout.inc) が対応を確認してから
+[表示ドライバ](../../Tests/RS/RS2D/XPDM/ddraw.inc) に 2 枚のページの役割だけを交換するよう依頼します。
+この交換で走査位置、表示中のページ、垂直同期の間隔は変わりません。
+[Mac 側](../../Sources/NP2Core/rs/voodoo2/transfer.h) は専用の転送命令で、
+位置、寸法、行のバイト数が現在の RGB565 画面に一致するときだけ前面の読み書きを受け付けます。
+深度は引き続き画面外に置きます。旧版の組み合わせでは前面ロックは失敗し、背面を使えます。
+
+[試験](../../Guest/Windows2000/Glide/check-front.inc) は
+`A:\RSGLTEST.EXE /front` と `A:\RSGL3TST.EXE /front` で実行できます。
+前面と背面を別々の色で塗り、状態を復元し、両ページを 2 回切り替えます。
+最後の白いタイルはページを切り替えずに描きます。3 解像度の合計は各 393,216 画素です。
+通常版では `--glide-front` で Mac 側に表示された 49,152 画素も調べます。
 
 ### 走査位置と画面の切り替え
 
-対応する Mac 版と [RS-GPU 0.8.24](windows2000-dx9.md#0824のglide用走査位置と切り替え間隔) 以降では、
+対応する Mac 版と RS-GPU 0.7.19 または [RS-GPU 0.8.24](windows2000-dx9.md#0824のglide用走査位置と切り替え間隔) 以降では、
 `grBufferSwap(0)` が垂直帰線を待たずに表示先を切り替えます。1 は次の帰線、
 2 以上は前回の同期した切り替えから指定した周期数の経過を待ちます。
 [Glide 2 の指定範囲](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gglide.c#L743-L790)
@@ -146,7 +183,7 @@ GTA2 でプレイを確認したのは Glide 2 です。
 - Glide 3 の `grGet` で処理中のフラグと切り替え待ちの枚数を取得できます。
   [GR_VIDEO_POSITION](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/cvg/glide3/src/diget.c#L680-L691)
   は行、列の順に、帰線期間を含めた位置を 32 ビット整数 2 個で返します。
-- `grSstIdle` と `grFinish` は描画を送り出し、背面ページを読み出せるまで待ちます。
+- `grSstIdle` と `grFinish` は描画を送り出し、選択中のページを読み出せるまで待ちます。
   古いドライバと組み合わせた場合、間隔の設定と水平位置の取得はできません。
   行番号と帰線の有無には Direct3D 8 が返す値を使います。
 

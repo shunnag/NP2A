@@ -19,7 +19,7 @@ static int test_machine(void)
 enum { XRES = 1024, YRES = 768, STRIDE = XRES * 4, FB_SIZE = STRIDE * YRES };
 #ifdef RS_XPDM_LAB
 #include "XPDM/channel.h"
-#ifdef RS_XPDM_DDI9
+#ifdef RS_XPDM_GPU
 #include "nd2.h"
 #endif
 #else

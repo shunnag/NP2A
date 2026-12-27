@@ -285,6 +285,7 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
         return DDHAL_DRIVER_HANDLED;
     EngAcquireSemaphore(lock);
     BOOL queued = FALSE;
+    BOOL exchange = FALSE;
 #ifdef RS_XPDM_GPU
     DWORD blank = 0;
     BOOL active = can_flip(p);
@@ -296,6 +297,18 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
     }
     BOOL immediate = (d->dwFlags & DDFLIP_NOVSYNC) != 0;
     DWORD request = glide_swap_for(back->fpVidMem);
+    if (rs8_glide_page_valid(request)) {
+        // Bind the visible page for a draw or a lock. DirectDraw still
+        // exchanges its two surfaces. Keep the CRT, its phase anchor
+        // and the status of real presentation requests untouched.
+        DWORD scan = p->registers[ND2_SCAN / 4];
+        if (!p->front565 || scan != ((request & 1) ? front->fpVidMem : back->fpVidMem)) {
+            d->ddRVal = DDERR_GENERIC;
+            EngReleaseSemaphore(lock);
+            return DDHAL_DRIVER_HANDLED;
+        }
+        exchange = immediate = TRUE;
+    }
     if (rs8_glide_swap_valid(request)) {
         interval = request & 255u;
         immediate = !interval;
@@ -319,10 +332,12 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
         }
     }
 #endif
-    if (queued || scan_page(p, back->fpVidMem)) {
+    if (exchange || queued || scan_page(p, back->fpVidMem)) {
 #ifdef RS_XPDM_GPU
-        p->last_blank = blank;
-        p->pending_flip = queued || (p->wait_flip && state == (ND2_GPU_IMAGE | back->fpVidMem));
+        if (!exchange) {
+            p->last_blank = blank;
+            p->pending_flip = queued || (p->wait_flip && state == (ND2_GPU_IMAGE | back->fpVidMem));
+        }
 #endif
         PDD_SURFACE_MORE more = d->lpSurfCurr->lpSurfMore;
         PDD_SURFACE_MORE next = d->lpSurfTarg->lpSurfMore;
@@ -474,19 +489,26 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     BOOL yes = request(p->port, TEST_QUERY, NULL, 0, &cards, 4);
     if (!yes || !cards || cards > 2) return FALSE;
     p->cards = cards;
+#ifdef RS_XPDM_GPU
+    RS8Packet probe = {.size = sizeof probe, .version = RS8_VERSION, .op = RS8_SCISSOR_PROBE,
+                       .width = 1, .height = 1, .cards = cards};
+    EngAcquireSemaphore(lock);
+    BOOL shaders = p == primary;
 #ifdef RS_XPDM_DDI9
     // Check the required host operation before advertising DDI 9.
     // A driver disk must remain usable when opened by an older RS.
-    RS8Packet probe = {.size = sizeof probe, .version = RS8_VERSION, .op = RS8_SCISSOR_PROBE,
-                        .width = 1, .height = 1, .cards = cards};
     ND2Rect rect = {.version = ND2_RECT_VERSION, .size = sizeof rect, .operation = ND2_RECT_PROBE};
-    EngAcquireSemaphore(lock);
-    p->ddi9 = p == primary && packet8(p->registers, RS8_COMMAND, &probe) &&
+    p->ddi9 = shaders && packet8(p->registers, RS8_COMMAND, &probe) &&
               packet8(p->registers, ND2_RECT, &rect);
+    shaders = p->ddi9;
+#endif
+    // Shader model 1.x uses the same DP2 create and draw packets on
+    // DDI 8 and 9. In particular Glide needs 1.4 for its second TMU.
     probe.op = RS8_PS13_PROBE;
-    p->ps13 = p->ddi9 && packet8(p->registers, RS8_COMMAND, &probe);
+    p->ps13 = shaders && packet8(p->registers, RS8_COMMAND, &probe);
     probe.op = RS8_PS14_PROBE;
     p->ps14 = p->ps13 && packet8(p->registers, RS8_COMMAND, &probe);
+#ifdef RS_XPDM_DDI9
     probe.op = RS8_VS20_PROBE;
     p->vs20 = p->ddi9 && packet8(p->registers, RS8_COMMAND, &probe);
     probe.op = RS8_NPOT_PROBE;
@@ -501,23 +523,19 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->d24s8 = nd2_features(features, ND2_D24S8);
     p->user_clip = nd2_features(features, ND2_USER_CLIP);
     p->two_sided = nd2_features(features, ND2_D24S8 | ND2_TWO_SIDED);
+    p->channel_textures = nd2_features(features, ND2_CHANNEL_TEXTURES);
+    p->srgb = nd2_features(features, ND2_SRGB);
+    p->argb = nd2_features(features, ND2_ARGB_TARGET);
+    p->alpha_blend = nd2_features(features, ND2_ARGB_TARGET | ND2_SEPARATE_ALPHA);
+#else
+    // DDI 8 uses the same compact stage descriptor for 2D sampling.
+    // It has no DDI 9 output probes or shader model 2 state.
+    DWORD features = p == primary ? p->registers[ND2_GPU_FEATURES / 4] : 0;
+#endif
     p->address_modes = nd2_features(features, ND2_ADDRESS_MODES);
     p->glide_depth = nd2_features(features, ND2_GLIDE_DEPTH);
     p->glide_mips = nd2_features(features, ND2_GLIDE_MIPS);
-    p->channel_textures = nd2_features(features, ND2_CHANNEL_TEXTURES);
-    p->srgb = nd2_features(features, ND2_SRGB);
-    p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
-    p->anisotropy = nd2_features(features, ND2_ANISOTROPY);
-    p->raster = nd2_features(features, ND2_RASTER);
-    p->wait_flip = nd2_features(features, ND2_WAIT_FLIP);
-    p->argb = nd2_features(features, ND2_ARGB_TARGET);
-    p->alpha_blend = nd2_features(features, ND2_ARGB_TARGET | ND2_SEPARATE_ALPHA);
-    EngReleaseSemaphore(lock);
-#elif defined(RS_XPDM_GPU)
-    // DDI 8 uses the same compact stage descriptor for 2D sampling.
-    // It has no DDI 9 output probes or shader model 2 state.
-    EngAcquireSemaphore(lock);
-    DWORD features = p == primary ? p->registers[ND2_GPU_FEATURES / 4] : 0;
+    p->front565 = nd2_features(features, ND2_FRONT_565);
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
     p->anisotropy = nd2_features(features, ND2_ANISOTROPY);
     p->raster = nd2_features(features, ND2_RASTER);
@@ -556,8 +574,6 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
         c->dwCaps |= DDCAPS_READSCANLINE;
         c->dwCaps2 |= DDCAPS2_FLIPNOVSYNC | DDCAPS2_FLIPINTERVAL;
     }
-#endif
-#ifdef RS_XPDM_DDI9
     if (p->display_ramp) c->dwCaps2 |= DDCAPS2_PRIMARYGAMMA;
 #endif
     c->dwZBufferBitDepths = DDBD_16;

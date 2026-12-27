@@ -14,7 +14,11 @@ enum {
     // and horizontal counters. The tag includes the raster-valid bit.
     RS8_GLIDE_BEAM_QUERY = 0x52534742, RS8_GLIDE_BEAM_TAG = 0x48004000,
     RS8_GLIDE_BLANK = 0x8000, RS8_GLIDE_BUSY = 1 << 29, RS8_GLIDE_PENDING = 1 << 28,
-    RS8_GLIDE_SWAP_TAG = 0x47574800
+    RS8_GLIDE_SWAP_TAG = 0x47574800,
+    // Exchanging the two DirectDraw handles without a scanout switch
+    // makes the visible page accessible to the same D3D8 device.
+    RS8_GLIDE_PAGE_QUERY = 0x52534750, RS8_GLIDE_PAGE_REPLY = 0x47500001,
+    RS8_GLIDE_PAGE_TAG = 0x47575000
 };
 
 static inline unsigned rs8_glide_beam_valid(unsigned sample)
@@ -32,6 +36,11 @@ static inline unsigned rs8_glide_swap(unsigned interval, unsigned phase)
 static inline unsigned rs8_glide_swap_valid(unsigned token)
 {
     return (token & ~511u) == RS8_GLIDE_SWAP_TAG;
+}
+
+static inline unsigned rs8_glide_page_valid(unsigned token)
+{
+    return (token & ~1u) == RS8_GLIDE_PAGE_TAG;
 }
 
 static inline unsigned rs8_glide_tag(unsigned mode, int bias)

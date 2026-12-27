@@ -8,6 +8,10 @@ typedef struct {
     SavedTexture image[2];
 } SavedState;
 
+// Preserve the opaque record size and every field offset. A state
+// saved by the back-buffer-only DLL has this bit clear.
+enum { SAVED_FRONT = 0x80000000u };
+
 #ifdef RS_GLIDE3
 enum { STATE_MAGIC = 0x33544752 };
 #else
@@ -19,7 +23,7 @@ void WINAPI grGlideGetState(void *out)
 {
     if (!g.dev || !out) return;
     const State *s = &g.state;
-    SavedState saved = {.magic = STATE_MAGIC};
+    SavedState saved = {.magic = STATE_MAGIC | (s->front ? SAVED_FRONT : 0)};
     memcpy(saved.fields, s, sizeof saved.fields);
     for (unsigned i = 0; i < 2; ++i) {
         const TextureSource *src = s->image + i;
@@ -35,13 +39,14 @@ void WINAPI grGlideSetState(const void *in)
     if (!g.dev || g.locked || !in) return;
     SavedState saved;
     memcpy(&saved, in, sizeof saved);
-    if (saved.magic != STATE_MAGIC) return;
+    if ((saved.magic & ~SAVED_FRONT) != STATE_MAGIC) return;
     State s = {0};
+    s.front = !!(saved.magic & SAVED_FRONT);
     memcpy(&s, saved.fields, sizeof saved.fields);
     if (s.width != g.state.width || s.height != g.state.height || s.order != g.state.order ||
         s.origin > 1 || s.left > s.width || s.right > s.width || s.top > s.height ||
         s.bottom > s.height || s.test > 7 || s.compare > 7 || s.depth > 4 ||
-        s.bias < -32768 || s.bias > 32767) return;
+        s.bias < -32768 || s.bias > 32767 || (s.front && !g.pages)) return;
 #ifdef RS_GLIDE3
     if (s.transform.clip > 1 || !layout_fits3(&s.transform.layout, 65536)) return;
 #endif
@@ -57,6 +62,7 @@ void WINAPI grGlideSetState(const void *in)
         src->address = img->address;
         src->bound = TRUE;
     }
+    if (s.front != g.state.front && !end_scene()) return;
     invalidate();
     g.state = s;
     g.texture_dirty = TRUE;

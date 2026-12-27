@@ -10,6 +10,12 @@ static void check_glide_depth(ND2 *d)
         for (unsigned k = 9; k < 32; ++k) assert(!rs8_glide_swap_valid(a ^ (1u << k)));
     }
     assert(!rs8_glide_swap(256, 0) && !rs8_glide_swap(~0u, 1));
+    for (unsigned i = 0; i < 2; ++i) {
+        unsigned p = RS8_GLIDE_PAGE_TAG | i;
+        assert(rs8_glide_page_valid(p) && !rs8_glide_swap_valid(p) &&
+               !rs8_glide_selectors(p) && !rs8_glide_mode(p));
+        for (unsigned k = 1; k < 32; ++k) assert(!rs8_glide_page_valid(p ^ (1u << k)));
+    }
     assert(!rs8_glide_beam_valid(0) && !rs8_glide_beam_valid(~0u));
     assert(rs8_glide_beam_valid(RS8_GLIDE_BEAM_TAG | (1343u << 16) | 805 | RS8_GLIDE_BLANK |
                                 RS8_GLIDE_PENDING | RS8_GLIDE_BUSY));
