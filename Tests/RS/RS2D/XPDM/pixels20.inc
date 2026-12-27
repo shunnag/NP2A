@@ -2,7 +2,7 @@
 // Only allocate this payload for a version 2 program. The host validates
 // the normalized stream again, before reading any texture descriptions.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes)
+static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL mrt)
 {
     RS8PS20Code *page = &s->page;
     while (bytes >= 4) {
@@ -10,6 +10,7 @@ static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes)
         if (token == 0xffff) {
             RS8PS20Info info;
             if (bytes != 4 || !rs8_ps20_decode(&info, NULL, page)) return FALSE;
+            if (!mrt && info.outputs > 1) return FALSE;
             s->shader.samples = info.samples;
             s->shader.ps20 = TRUE;
             return TRUE;

@@ -184,6 +184,12 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             // D3DDTCAPS_UBYTE4 through FLOAT16_4, or the original UBYTE4.
             out.declTypes = primary && primary->vertex_formats ? 0x3ff : 1;
             out.adapters = out.targets = 1;
+            if (primary && primary->mrt) {
+                out.targets = RS8_TARGET_COUNT;
+                // INDEPENDENTWRITEMASKS and MRTPOSTPIXELSHADERBLENDING.
+                // Colour formats may differ, bit depths may not.
+                out.common.PrimitiveMiscCaps |= 0x4000u | 0x80000u;
+            }
             // Full 2D support, including wrap and mips. Cubes still
             // require square, power-of-two faces.
             if (primary && primary->npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_POW2;

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 
 #include "gpu8.h"
+#include "mrt9.h"
 
 typedef struct {
     uint16_t *color, *depth;
@@ -31,6 +32,7 @@ typedef struct {
     RS8Depth9 depth;
     RS8Layer next, third;
     float bump[6];
+    RS8Multiple9 *multiple;
     bool counting;
     unsigned samples;
 } RS8Target;
@@ -68,6 +70,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->depth = (RS8Depth9){.d24s8 = !!r->view[0].d24s8};
     r->next = r->third = (RS8Layer){0};
     r->counting = false;
+    r->multiple = NULL;
     r->samples = 0;
     memset(r->bump, 0, sizeof r->bump);
     return true;
@@ -590,6 +593,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                     if (y & 1) step.zw = -step.zw;
                 }
             }
+            RS8Color targets[RS8_TARGET_COUNT - 1];
             if (ps) {
                 RS8Color w = {w0, w1, w2, 0};
                 if (!affine) w *= (RS8Color){v[0].rw, v[1].rw, v[2].rw, 0};
@@ -601,7 +605,8 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                     if (wide->helpers) colors = rs8_ps20_colors(color[1]-color[0], color[2]-color[0],
                         extra[1]-extra[0], extra[2]-extra[0], v[1].x-v[0].x, v[1].y-v[0].y,
                         v[2].x-v[0].x, v[2].y-v[0].y, inverse * RS8_UNIT_AREA, x, y);
-                    keep = rs8_ps20_fragment(r->ram, wide, face, w, &src, second, !affine, step, &depth, colors);
+                    keep = rs8_ps20_shade(r->ram, wide, face, w, &src, second, !affine, step, &depth,
+                                          colors, r->multiple ? targets : NULL);
                 } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth,
                                                  rs8_phase(x, y));
                 if (!keep) {
@@ -669,23 +674,19 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 }
                 src.w = a;
             }
-            unsigned old = 0;
-            if (s->blend) {
-                old = view->xrgb ? view->xrgb[row + x] : out[x];
-                if (s->blend & 7) {
-                    unsigned dest = view->xrgb ? old : v2_expand565((uint16_t)old);
-                    RS8Color dst = rs8_rgba(dest | rs8_opaque_mask(s->blend));
-                    src = rs8_blend_result(s->blend, s->source, s->destination, src, dst, r->output.factor);
-                }
-            }
-            if (s->blend & RS8_POST_SRGB) src = rs8_srgb_output(src);
-            uint32_t rgb = rs8_pack(src);
-            if (view->xrgb) {
-                rgb &= ~rs8_opaque_mask(s->blend);
-                view->xrgb[row + x] = rs8_color_write(s->blend, old, rgb, 1);
-            } else {
-                unsigned packed = s->dither ? v2_dither(rgb, x, y, false) : v2_rgb(rgb);
-                out[x] = (uint16_t)rs8_color_write(s->blend, old, packed, 0);
+            bool wide = view->xrgb != NULL;
+            unsigned old = s->blend ? (wide ? view->xrgb[row + x] : out[x]) : 0;
+            unsigned rgb = rs8_shade_color(s, s->blend, r->output.factor, src, old, wide, x, y);
+            if (wide) view->xrgb[row + x] = rgb;
+            else out[x] = (uint16_t)rgb;
+            if (r->multiple) for (unsigned k = 0; k < RS8_TARGET_COUNT - 1; ++k) {
+                if (!(r->multiple->mask & (1u << k))) continue;
+                const RS8Attachment9 *a = r->multiple->extra + k;
+                uint8_t *dst = a->pixels + y * a->pitch;
+                old = wide ? ((uint32_t *)dst)[x] : ((uint16_t *)dst)[x];
+                rgb = rs8_shade_color(s, a->blend, r->output.factor, targets[k], old, wide, x, y);
+                if (wide) ((uint32_t *)dst)[x] = rgb;
+                else ((uint16_t *)dst)[x] = (uint16_t)rgb;
             }
         }
         // Count after discard, alpha, stencil and depth testing. A
@@ -741,7 +742,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 {
     RS8Packet q;
     RS8Target r;
-    RS8OutputClip9 clip;
+    RS8OutputMRT9 state9;
+    RS8Multiple9 attachments;
     if (!nd2_request(d, &q, sizeof q) || !rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
     bool clipped = (q.op & RS8_SCISSOR) != 0;
     bool gather = (q.op & RS8_GATHER) != 0;
@@ -752,9 +754,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool alpha = (q.op & RS8_ARGB) != 0;
     bool srgb = (q.op & RS8_SRGB_WRITE) != 0;
     bool planes = (q.op & RS8_USER_CLIP) != 0;
+    bool multi = (q.op & RS8_MRT) != 0;
     r.counting = (q.op & RS8_COUNT_SAMPLES) != 0;
     q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 |
-              RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES);
+              RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES | RS8_MRT);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
@@ -763,6 +766,15 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
     if (r.counting && (!drawing || pair || !d->gpu)) return ND2_INVALID;
+    if (multi) {
+        if (pair || !d->gpu) return ND2_INVALID;
+        if (q.op == RS8_CLEAR) {
+            ND2 request = *d;
+            request.state.address = q.clear_targets;
+            if (!(q.clear & 1) || !q.clear_targets || !nd2_request(&request, &state9.targets, sizeof state9.targets))
+                return ND2_INVALID;
+        } else if (!extended || q.op != RS8_PS20_DRAW) return ND2_INVALID;
+    }
     if (drawing && q.style.z > 1 &&
         (pair || !d->gpu || extended || packed || q.primitive == RS8_POINTS || (q.fvf & 14) != 4 ||
          !(pixel || q.op == RS8_DRAW || q.op == RS8_DUAL || q.op == RS8_TRIPLE || q.op == RS8_ENV)))
@@ -780,24 +792,21 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         ND2 request = *d;
         request.state.address = q.output;
         if (output || !q.output) return ND2_INVALID;
+        unsigned size = multi ? sizeof state9 : planes ? sizeof state9.clip :
+                        packed ? sizeof state9.clip.state : sizeof r.output;
+        if (!nd2_request(&request, &state9, size)) return ND2_INVALID;
+        r.output = state9.clip.state.output;
+        if (packed) {
+            if (!rs8_ds_valid(state9.clip.state.depth)) return ND2_INVALID;
+            r.depth = state9.clip.state.depth;
+        }
         if (planes) {
-            if (!nd2_request(&request, &clip, sizeof clip) || !clip.planes.mask ||
-                clip.planes.mask >> RS8_USER_PLANES) return ND2_INVALID;
+            r.planes = &state9.clip.planes;
+            if (!r.planes->mask || r.planes->mask >> RS8_USER_PLANES) return ND2_INVALID;
             for (unsigned i = 0; i < RS8_USER_PLANES; ++i)
-                if ((clip.planes.mask & (1u << i)) && !rs8_finite(rs8_vector(clip.planes.equation[i], 16, 0)))
+                if ((r.planes->mask & (1u << i)) && !rs8_finite(rs8_vector(r.planes->equation[i], 16, 0)))
                     return ND2_INVALID;
-            r.planes = &clip.planes;
-            r.output = clip.state.output;
-            if (packed) {
-                if (!rs8_ds_valid(clip.state.depth)) return ND2_INVALID;
-                r.depth = clip.state.depth;
-            }
-        } else if (packed) {
-            RS8OutputDS9 state;
-            if (!nd2_request(&request, &state, sizeof state) || !rs8_ds_valid(state.depth)) return ND2_INVALID;
-            r.output = state.output;
-            r.depth = state.depth;
-        } else if (!nd2_request(&request, &r.output, sizeof r.output)) return ND2_INVALID;
+        }
         if ((r.output.bias & 0x7f800000) == 0x7f800000 ||
             (r.output.slope & 0x7f800000) == 0x7f800000) return ND2_INVALID;
         if (q.primitive == RS8_POINTS) r.output.bias = r.output.slope = 0;
@@ -811,17 +820,17 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         unsigned op = (q.output >> 4) & 15;
         if (!op || op > 5) return ND2_INVALID;
         unsigned equation = q.output & ~255u;
-        if (equation) {
-            unsigned a = (equation >> 8) & 15;
-            if (!alpha || !extended || !q.style.blend || !a || a > 5 ||
-                !rs8_blend_factor((equation >> 12) & 15) ||
-                !rs8_blend_factor(equation >> 16)) return ND2_INVALID;
-        }
+        if (equation && (!alpha || !extended || !q.style.blend || !rs8_alpha_equation(equation)))
+            return ND2_INVALID;
         q.style.blend = (q.style.blend ? op : 0) | ((~q.output & (alpha ? 15 : 7)) << 3);
         q.style.blend |= equation;
     }
     if (alpha) q.style.blend |= RS8_DEST_ALPHA;
     if (srgb) q.style.blend |= RS8_POST_SRGB;
+    if (multi) {
+        if (!rs8_multiple(&attachments, d, &q, &state9.targets, packed)) return ND2_INVALID;
+        r.multiple = &attachments;
+    }
     if (drawing) {
         // Point sprites retain the clockwise test on both halves.
         if (q.primitive == RS8_POINTS) r.depth = rs8_stencil_side(r.depth, 0);
@@ -835,7 +844,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             return ND2_INVALID;
         r.scissor = (RS8Rect){q.left, q.top, q.right, q.bottom};
     }
-    if (!drawing || r.counting) {
+    if (!drawing || r.counting || multi) {
 #ifdef RS8_DEFER
         if (q.op != RS8_END || !rs8_submit_end(d))
 #endif
@@ -888,6 +897,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             q.right > q.width || q.bottom > q.height) return ND2_INVALID;
         if (srgb && (q.clear & 1)) q.background = rs8_pack(rs8_srgb_output(rs8_rgba(q.background)));
         rs8_clear(&r);
+        if (multi) rs8_clear_extra(&attachments, &q, q.version == RS8_VERSION_XRGB);
         break;
     case RS8_VS_DRAW:
     case RS8_TRIPLE:
@@ -986,13 +996,16 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     }
     if (d->gpu) d->gpu_used = true;
     else for (unsigned i = 0; i < count; ++i) ++pair[i].generation[pair[i].front ^ 1];
-    // Only counted draws are synchronous. Each one is bounded by the
-    // raster area budget. The guest owns all query lifetimes and totals.
-    if (r.counting) {
 #ifdef RS8_METAL
-        rs8_drain(&r);
+    // All secondary addresses are scoped to this draw. Finish before
+    // publishing a query result or making these surfaces sampleable.
+    if (r.counting || multi) rs8_drain(&r);
 #endif
-        d->state.address = r.samples;
+    if (multi && attachments.mask) {
+        d->texture_epoch = 0;
+        if (attachments.end > d->written) d->written = attachments.end;
     }
+    // The guest owns all query lifetimes and totals.
+    if (r.counting) d->state.address = r.samples;
     return ND2_OK;
 }

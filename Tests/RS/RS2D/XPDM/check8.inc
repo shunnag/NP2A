@@ -694,7 +694,8 @@ static void integrated_gpu(void)
     assert(d.gpu && nd2_read(&d, ND2_CONTROL + ND2_HAS_GPU, 4) == 0x31554752u);
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4, 0);
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4, 0);
-    assert(nd2_features2(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4), ND2_VERTEX_FORMATS));
+    assert(nd2_features2(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4), ND2_VERTEX_FORMATS | ND2_MRT));
+    assert(!nd2_features2(ND2_FEATURE_TAG2 | ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION, ND2_MRT));
     assert(!nd2_features2(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4), ND2_QUERY_EVENT));
     assert(!nd2_read(&d, ND2_CONTROL + ND2_GPU_WAIT, 4));
     assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_D24S8 | ND2_ARGB_TARGET));
@@ -771,6 +772,7 @@ static void integrated_gpu(void)
     check_planes9(&d);
     check_glide_depth(&d);
     check_d24s8(&d);
+    check_mrt9(&d);
     q.cards = m.cards = 2;
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
     nd2_destroy(&d);

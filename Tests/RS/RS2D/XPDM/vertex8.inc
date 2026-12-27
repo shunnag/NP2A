@@ -49,6 +49,7 @@ static void vertex_init8(Frame *f)
 #endif
 #ifdef RS_XPDM_GPU
     f->color_write = 15;
+    for (unsigned i = 0; i < RS8_TARGET_COUNT - 1; ++i) f->extra_write[i] = 15;
     f->blend_op = 1;
     f->separate_alpha = FALSE;
     f->alpha_op = 1;      // ADD

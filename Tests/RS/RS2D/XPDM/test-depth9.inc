@@ -29,6 +29,85 @@ static void check_stencil_math(void)
     }
 }
 
+// A bad descriptor must leave RT0, stencil, and all earlier targets alone.
+static void check_mrt9(ND2 *d)
+{
+    Machine *m = d->context;
+    enum { start = 3 * XPDM_HEAP, pitch = 40, span = 8 * pitch };
+    uint8_t *ram = (uint8_t *)d->pixels + start;
+    const unsigned op = RS8_CLEAR | RS8_MRT | RS8_D24S8;
+    for (unsigned wide = 0; wide < 2; ++wide) {
+        d->state.active = wide ? ND2_XRGB : ND2_RGB565;
+        d->state.mode = 2;
+        d->scan_base = 0;
+        d->texture_epoch = 1;
+        memset(ram, 0x8d, 5 * span);
+        memset(d->gpu, 0x65, ND2_GPU_BYTES);
+        RS8Packet q = {.size=sizeof q, .version=wide ? RS8_VERSION_XRGB : RS8_VERSION,
+                       .cards=1, .width=8, .height=8, .clear=7, .left=2, .top=1, .right=7, .bottom=5,
+                       .clear_z=0x3f800000, .clear_stencil=0xe5, .background=0x59204080,
+                       .clear_targets=0x5000-17};
+        uint8_t *page = (uint8_t *)m->pages + ND2_PAGE - 17;
+        RS8Targets9 t = {.base=start, .pitch=pitch, .z=start+span, .z_pitch=pitch,
+                         .extra={{start+2*span,pitch,0}, {start+3*span,pitch,15},
+                                 {start+4*span,pitch,wide ? 16u : 0u}}};
+        memcpy(page, &t, sizeof t);
+        m->deny = 1;
+        assert(issue8(d, &q, op) == ND2_INVALID);
+        m->deny = 0;
+        assert(issue8(d, &q, RS8_END | RS8_MRT) == ND2_INVALID);
+        assert(issue8(d, &q, op | RS8_COUNT_SAMPLES) == ND2_INVALID);
+        q.clear = 2;
+        assert(issue8(d, &q, op) == ND2_INVALID);
+        q.clear = 7;
+        // MMIO itself completes a queued flip on a missing clock.
+        // Inspect the pre-flip descriptor before dispatch as well.
+        RS8Multiple9 view;
+        d->swap = (ND2Swap){t.extra[2].base, ND2_RASTER_VALID};
+        assert(!rs8_multiple(&view, d, &q, &t, true));
+        d->swap = (ND2Swap){0};
+        assert(rs8_multiple(&view, d, &q, &t, true) && view.mask == 7);
+        for (unsigned i = 0; i < 10; ++i) {
+            RS8Targets9 bad = t;
+            RS8ColorTarget9 *p = &bad.extra[2];
+            switch (i) {
+            case 0: p->base = t.base; break;
+            case 1: p->base = t.z; break;
+            case 2: p->base -= 4; break;
+            case 3: p->base = XPDM_BYTES - span + 4; break;
+            case 4: p->pitch = 12; break;
+            case 5: p->flags = wide ? 32 : 16; break;
+            case 6: p->flags = 0x12110; break;
+            case 7: p->base = 0; break;
+            case 8: bad.z = 0; break;
+            case 9: memset(bad.extra, 0, sizeof bad.extra); break;
+            default: assert(0);
+            }
+            memcpy(page, &bad, sizeof bad);
+            assert(issue8(d, &q, op) == ND2_INVALID);
+            assert(d->scan_base == 0);
+        }
+        unsigned pos = 1024 + 2;
+        uint32_t *depth = (uint32_t *)d->gpu + (wide ? 0 : ND2_GPU_WORDS);
+        uint32_t *xrgb = (uint32_t *)d->gpu + ND2_GPU_WORDS;
+        assert(depth[pos] == 0x65656565 && d->texture_epoch == 1);
+        assert(wide ? xrgb[pos] == 0x65656565 : d->gpu[pos] == 0x6565);
+        for (unsigned i = 0; i < 5*span; ++i) assert(ram[i] == 0x8d);
+        memcpy(page, &t, sizeof t);
+        assert(issue8(d, &q, op) == ND2_OK && !d->texture_epoch && d->written >= start+5*span);
+        assert(depth[pos] == 0xffffffe5 && depth[pos-1] == 0x65656565);
+        assert(wide ? xrgb[pos] == 0x204080 : d->gpu[pos] == 0x2210);
+        for (unsigned k = 0; k < 5; ++k) for (unsigned i = 0; i < span; ++i) {
+            unsigned x = (i % pitch) / (wide ? 4 : 2), y = i / pitch;
+            unsigned rgb = wide ? (k == 4 ? 0x59204080 : 0x204080) : 0x2210;
+            unsigned byte = (rgb >> (8 * (i % (wide ? 4 : 2)))) & 255;
+            bool inside = k > 1 && x >= 2 && x < 7 && y >= 1 && y < 5;
+            assert(ram[k*span+i] == (inside ? byte : 0x8d));
+        }
+    }
+    puts("RS-GPU MRT: disjoint partial clears, bad descriptors and pending scanout OK");
+}
+
 static void check_d24s8(ND2 *d)
 {
     check_stencil_math();

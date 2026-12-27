@@ -9,7 +9,7 @@ static const unsigned rs8_sizes[] = {
     RS8_BINS * sizeof(uint32_t)
 };
 enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
-static id<MTLBuffer> rs8_buffers[RS8Buffers];
+static id<MTLBuffer> rs8_buffers[RS8Buffers], rs8_output_buffer;
 // Match the Metal function constants in shader8.h.
 enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_LAYERS = 4,
        RS8_PIXEL = 5, RS8_VARIANTS, RS8_DIRECT_DXT5 = 13, RS8_PIXEL20 = 15 };
@@ -138,6 +138,7 @@ void rs8_metal_close(void)
     for (unsigned p = 0; p < 2; ++p)
         for (unsigned k = 0; k < RS8_OBJECT_KINDS; ++k) DROP(rs8_object_alt[p][k]);
     DROP(rs8_target_image);
+    DROP(rs8_output_buffer);
     for (int i = 0; i < RS8_VARIANTS; ++i) {
         DROP(rs8_render[i]);
         DROP(rs8_large_face[i]);
@@ -262,6 +263,25 @@ bool rs8_metal_map(RS8Workspace *map)
                               rs8_buffers[2].contents, rs8_buffers[3].contents,
                               rs8_buffers[5].contents};
         return true;
+    }
+}
+
+// Even a single-target ps_2_0 compute dispatch needs writable storage
+// at buffer(7). Bind one unused word until the first MRT request.
+enum { RS8OutputBytes = 3 * RS8_PIXELS * sizeof(uint32_t) };
+static bool rs8_output_storage(unsigned bytes)
+{
+    if (rs8_output_buffer.length >= bytes) return true;
+    DROP(rs8_output_buffer);
+    rs8_output_buffer = [queue.device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+    return rs8_output_buffer != nil;
+}
+
+uint32_t *rs8_metal_outputs(void)
+{
+    @autoreleasepool {
+        if (rs8_submitted || !rs8_buffers[0] || !rs8_output_storage(RS8OutputBytes)) return NULL;
+        return rs8_output_buffer.contents;
     }
 }
 
@@ -423,6 +443,8 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
             r->height > 768 || r->top > 768 - r->height || (r->cards != 1 && r->cards != 2))
             return false;
         unsigned kind = rs8_variant(r);
+        if (r->mask && (r->mask > 7 || r->cards != 1 || kind != RS8_PIXEL20 || defer ||
+                        rs8_output_buffer.length < RS8OutputBytes || (r->features & RS8_RENDER))) return false;
         if (r->features & RS8_RENDER) {
             memset(counters, 0, RS8_METRICS * sizeof *counters);
             return rs8_render_run(r, kind, defer);
@@ -433,6 +455,7 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
             chosen = rs8_pipelines[RS8_GENERAL];
 #endif
         if (!chosen) return false;
+        if (kind == RS8_PIXEL20 && !rs8_output_storage(sizeof(uint32_t))) return false;
         memset(rs8_buffers[4].contents, 0, rs8_sizes[4]);
         uint64_t start = rs8_clock();
         id<MTLCommandBuffer> command = [queue commandBuffer];
@@ -441,6 +464,7 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
         [encoder setComputePipelineState:chosen];
         for (unsigned i = 0; i < RS8Buffers; ++i) [encoder setBuffer:rs8_buffers[i] offset:0 atIndex:i];
         [encoder setBytes:r length:sizeof *r atIndex:RS8Buffers];
+        if (kind == RS8_PIXEL20) [encoder setBuffer:rs8_output_buffer offset:0 atIndex:RS8Buffers + 1];
         unsigned edge = r->tiled == 3 ? 8 : 16;
         [encoder dispatchThreads:MTLSizeMake(r->width, r->height, 1)
             threadsPerThreadgroup:MTLSizeMake(edge, edge, 1)];

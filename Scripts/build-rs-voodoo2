@@ -155,7 +155,9 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /event     シーンの内外で描画完了を確認し、分割応答も検査\n"
                          "A:\\RSDX9.EXE /eventsw   同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /occlusion 重なるシーンの可視画素数と、色を書かない場合を検査\n"
-                         "A:\\RSDX9.EXE /occlusionsw 同じ試験をソフトウェア頂点処理で実行\n")
+                         "A:\\RSDX9.EXE /occlusionsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /mrt 4 枚の同時描画、個別の書き込みマスクと合成を検査\n"
+                         "A:\\RSDX9.EXE /mrtsw 同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"

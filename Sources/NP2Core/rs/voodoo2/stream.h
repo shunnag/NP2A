@@ -21,6 +21,7 @@ enum {
     // A successful counted draw returns its sample count in the input
     // address register (0x34). The next packet always supplies a new address.
     RS8_COUNT_SAMPLES = 0x20000,
+    RS8_MRT = 0x40000, RS8_TARGET_COUNT = 4,
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
@@ -233,6 +234,17 @@ typedef struct {
 typedef struct { RS8OutputDS9 state; RS8Planes9 planes; } RS8OutputClip9;
 _Static_assert(sizeof(RS8OutputClip9) == 148, "user clipping draw layout");
 
+// Additional colour surfaces live in the same local heap as RT0.
+// A zero pitch unbinds a slot. The low four flag bits enable RGBA,
+// bit 4 selects stored alpha. Only the draw may carry an alpha equation.
+typedef struct { unsigned base, pitch, flags; } RS8ColorTarget9;
+typedef struct {
+    unsigned base, pitch, z, z_pitch;
+    RS8ColorTarget9 extra[RS8_TARGET_COUNT - 1];
+} RS8Targets9;
+typedef struct { RS8OutputClip9 clip; RS8Targets9 targets; } RS8OutputMRT9;
+_Static_assert(sizeof(RS8OutputMRT9) == 200, "multiple render target layout");
+
 // On a negotiated two-sided draw the low nibble of d24s8 remains
 // one. The next four nibbles override just the test and operations
 // on counterclockwise triangles. Both sides share masks and reference.
@@ -256,7 +268,11 @@ typedef struct {
     unsigned left, top, right, bottom;
     // Indexed streams may use a negative start (0u - minimum WORD index).
     union { unsigned vertices; unsigned clear_stencil; };
-    unsigned bytes, stride, fvf, indices, index_stride, start, count, primitive;
+    unsigned bytes, stride, fvf;
+    // On a colour clear, output shares a word with clear_z. Supply
+    // RS8Targets9 separately so a combined colour/depth clear is atomic.
+    union { unsigned indices; unsigned clear_targets; };
+    unsigned index_stride, start, count, primitive;
     RS8Image image;
     RS8Style style;
 } RS8Packet;

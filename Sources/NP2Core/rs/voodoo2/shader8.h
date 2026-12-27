@@ -54,8 +54,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         float bump[6]; uint program, first, direct; Output9 output; RS8Depth9 depth;
     };
     static_assert(sizeof(Material) == 560, "material layout");
-    struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor; };
-    static_assert(sizeof(Region) == 48, "region layout");
+    struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor, targets; };
+    static_assert(sizeof(Region) == 64, "region layout");
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
     inline bool compare(uint op, uint a, uint b) {
@@ -224,7 +224,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         RS8PSInstruction inst[96];
         float4 constants[32];
         RS8PSMap extra[10];
-        uint textureMatrices[2][16], transform[2], helpers, padding;
+        uint textureMatrices[2][16], transform[2], helpers, outputs;
     };
     struct RS8PSUV { float4 t[8]; };
     struct RS8PSFace { RS8PSUV v[3]; float4 lod; };
@@ -316,18 +316,21 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (m.s.z && m.s.writeZ) depth = z;
         return true;
     }
-    template<class M> inline uint finishColor(M &m, float4 src, uint dst, bool wide, uint2 xy) {
+    template<class M> inline uint finishOutput(M &m, float4 src, uint dst, bool wide, uint2 xy, uint blend) {
         auto &s = m.s;
-        uint op = s.blend & 7;
-        if (op) src = rs8_blend_result(s.blend, s.source, s.destination, src,
-                                       wide ? rgba(dst | rs8_opaque_mask(s.blend)) : expand(dst, 1), m.output.factor);
+        uint op = blend & 7;
+        if (op) src = rs8_blend_result(blend, s.source, s.destination, src,
+                                       wide ? rgba(dst | rs8_opaque_mask(blend)) : expand(dst, 1), m.output.factor);
         uint rgb;
         if (wide) {
-            if (s.blend & RS8_POST_SRGB) src = rs8_srgb_output(src);
+            if (blend & RS8_POST_SRGB) src = rs8_srgb_output(src);
             uint4 v = uint4(saturate(src) * 255.f + .5f);
-            rgb = (v.x << 16) | (v.y << 8) | v.z | ((v.w << 24) & ~rs8_opaque_mask(s.blend));
+            rgb = (v.x << 16) | (v.y << 8) | v.z | ((v.w << 24) & ~rs8_opaque_mask(blend));
         } else rgb = encode(src, xy, s.dither);
-        return rs8_color_write(s.blend, dst, rgb, wide);
+        return rs8_color_write(blend, dst, rgb, wide);
+    }
+    template<class M> inline uint finishColor(M &m, float4 src, uint dst, bool wide, uint2 xy) {
+        return finishOutput(m, src, dst, wide, xy, m.s.blend);
     }
     template<class T> inline int2 grid(T &v) {
         return int2(float2(v.x, v.y) * 256.0f);
@@ -363,7 +366,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     template<class F, class M>
     inline uint shadeFragment(F &f, M &m,
                               device const uchar *ram, uint index, uint2 xy, bool wide,
-                              thread uint &rgb, thread uint &depth) {
+                              thread uint &rgb, thread uint &depth, thread float4 *extra) {
         int2 p = int2(xy);
         auto &v = f.v;
         int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
@@ -418,8 +421,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         rgba(v[k].diffuse)-rgba(v[0].diffuse), x, y, v[1].x-v[0].x, v[1].y-v[0].y,
                         v[2].x-v[0].x, v[2].y-v[0].y, f.inverse * 65536.f, xy.x, xy.y);
                 }
-                if (!rs8_ps20_fragment(ram, state, uv + (index - m.first), weights, &src, second,
-                                        !affine, step, &shaderDepth, colors)) return 3;
+                if (!rs8_ps20_shade(ram, state, uv + (index - m.first), weights, &src, second,
+                                        !affine, step, &shaderDepth, colors, extra)) return 3;
             } else {
                 auto uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
                 if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second,
@@ -541,7 +544,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                      constant Region &r [[buffer(6)]]) {
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
         uint rgb = pixel.value.x, z = pixel.value.y;
-        shadeFragment(faces[v.face], materials[faces[v.face].material], ram, v.face, xy, (r.features & 32u) != 0, rgb, z);
+        shadeFragment(faces[v.face], materials[faces[v.face].material], ram, v.face, xy, (r.features & 32u) != 0, rgb, z, nullptr);
         return {uint2(rgb, z)};
     }
     // Large projected faces amortize one draw per triangle. Keep
@@ -553,7 +556,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                         constant Region &r [[buffer(6)]]) {
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
         uint rgb = pixel.value.x, z = pixel.value.y;
-        shadeFragment(f, m, ram, v.face, xy, (r.features & 32u) != 0, rgb, z);
+        shadeFragment(f, m, ram, v.face, xy, (r.features & 32u) != 0, rgb, z, nullptr);
         return {uint2(rgb, z)};
     }
     inline void count(device atomic_uint *dst, uint n) {
@@ -567,6 +570,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                           device atomic_uint *stats [[buffer(4)]],
                           device const uint *bins [[buffer(5)]],
                           constant Region &r [[buffer(6)]],
+                          device uint *outputs [[buffer(7)]],
                           uint2 id [[thread_position_in_grid]]) {
         uint2 xy = id + uint2(r.left, r.top);
         uint offset = id.y * r.width + id.x;
@@ -586,7 +590,16 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (r.scissor.z && (any(xy < r.scissor.xy) || any(xy >= r.scissor.zw))) end = first;
         for (uint i = first; i < end; ++i) {
             uint index = r.tiled ? bins[i] : i;
-            uint event = shadeFragment(faces[index], materials[faces[index].material], ram, index, xy, wide, rgb, depth);
+            auto &m = materials[faces[index].material];
+            float4 extra[3];
+            uint event = shadeFragment(faces[index], m, ram, index, xy, wide, rgb, depth,
+                                       hasPS20 && r.targets.w ? extra : nullptr);
+            if (hasPS20 && event == 1 && r.targets.w) {
+                for (uint k = 0; k < 3; ++k) if (r.targets.w & (1u << k)) {
+                    uint at = offset + k * 786432;
+                    outputs[at] = finishOutput(m, extra[k], outputs[at], wide, xy, r.targets[k]);
+                }
+            }
             pixels += event == 1;
             rejected += event == 2;
             alpha += event == 3;

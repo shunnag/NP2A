@@ -2,7 +2,7 @@
 // use the old coordinates of every helper lane, even after the source
 // textures and program have been overwritten for a later frame.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, bool aniso, bool counted)
+static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, bool aniso, bool counted, bool mrt)
 {
     enum { width = 128, height = 64 };
     uint8_t *ram = calloc(1, XPDM_BYTES);
@@ -20,14 +20,14 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
     for (unsigned j = 0; j < 6; ++j) v[j].diffuse = 0xff112233;
     for (unsigned j = 0; j < 2; ++j) rs8_triangle(&ref, v + 3*j);
     assert(rs8_enqueue(&test, v));
-    if (counted) {
+    if (counted || mrt) {
         // The background precedes BEGIN. TEXKILL discards one quarter
         // of the next quad before it can touch depth or stencil.
         rs8_flush();
         assert(submissions == before+1 && rendered == passes+1);
         ++before;
         ++passes;
-        ref.counting = test.counting = true;
+        ref.counting = test.counting = counted;
     }
     q.style.z = q.style.write_z = 1;
     if (srgb && wide) q.style.blend = RS8_POST_SRGB;
@@ -38,6 +38,24 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         rs8_reverse(v + 3, NULL);
         q.preserve_winding = 1;
         ref.depth = test.depth = (RS8Depth9){rs8_two_sided(8, 2, 2, 7), 8, 2, 2, 3, 0x93, 255, 255};
+    }
+    enum { pitch = width * 4 + 16, space = pitch * height + 16 };
+    RS8Multiple9 mr = {.mask=7}, mt = {.mask=7};
+    if (mrt) {
+        // Two independent copies, padded rows and guards beyond each surface.
+        ref.multiple = &mr;
+        test.multiple = &mt;
+        q.style.blend |= 1;
+        q.style.source = 5;
+        q.style.destination = 6;
+        for (unsigned k = 0; k < 3; ++k) {
+            unsigned blend = q.style.blend | (8u << k);
+            if (wide && k != 1) blend |= RS8_DEST_ALPHA | (1 << 8) | (2 << 12) | (1 << 16);
+            uint8_t *row = ram + XPDM_BYTES - (k+1)*2*space;
+            memset(row, 0x52 + k, 2*space);
+            mr.extra[k] = (RS8Attachment9){row, pitch-k*4, blend};
+            mt.extra[k] = (RS8Attachment9){row+space, pitch-k*4, blend};
+        }
     }
     RS8PS20State s = {.base.model20=1};
     const unsigned words[] = {
@@ -55,10 +73,19 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
     };
     RS8PS20Code code = {.size = sizeof words / 4};
     memcpy(code.code, words, sizeof words);
+    if (mrt) {
+        for (unsigned k = 0; k < 3; ++k) {
+            code.code[code.size++] = 0x02000001;
+            code.code[code.size++] = 0x800f0801 + k;
+            code.code[code.size++] = 0x80e40000 + k;
+        }
+    }
     RS8PS20Info info;
     assert(rs8_ps20_decode(&info, s.inst, &code));
     assert(info.coords == 0xc0 && info.samples == 0x8041 && info.cubes == 1 &&
            info.dependent == 0x40 && info.writes_depth);
+    s.outputs = info.outputs;
+    assert(s.outputs == (mrt ? 15 : 1));
     s.base.program.count = info.count;
     s.base.program.coords = info.coords;
     s.base.program.samples = info.samples;
@@ -119,9 +146,9 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
     memset(v, 0, sizeof v);
     memset(extra, 0, sizeof extra);
     fail = replay;
-    rs8_drain(counted ? &test : NULL);
+    rs8_drain(counted || mrt ? &test : NULL);
     fail = false;
-    assert(submissions == before+1 && rendered == passes + !counted && !rs8_pending());
+    assert(submissions == before+1 && rendered == passes + !(counted || mrt) && !rs8_pending());
     assert(!memcmp(a.gpu, b.gpu, ND2_GPU_BYTES));
     unsigned n = 0;
     for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x) {
@@ -134,7 +161,12 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         } else n += test.view[0].depth[at] == 16384;
     }
     assert(n == width * height * 3 / 4);
-    if (counted) assert(ref.samples == n && test.samples == n);
+    assert(ref.samples == (counted ? n : 0) && test.samples == ref.samples);
+    if (mrt) for (unsigned k = 0; k < 3; ++k) {
+        assert(!memcmp(mr.extra[k].pixels, mt.extra[k].pixels, space));
+        assert(mr.extra[k].pixels[0] == 0x52 + k);
+        assert(memcmp(mr.extra[k].pixels, mr.extra[k].pixels + width, width));
+    }
     free(a.gpu);
     free(b.gpu);
     free(ram);

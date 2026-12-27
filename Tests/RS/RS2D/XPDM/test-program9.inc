@@ -366,6 +366,11 @@ static void test_ps9(void)
     assert(!PS9(0x10036, 19, 20, RS8_PS20, 0x02000001, 0x800f0800, 0xa0e40000, 0xffff));
     assert(!PS9(0x10019, 15, 9));
     f.ps13 = f.ps14 = f.ps20 = TRUE;
+    DWORD multi[] = {0x10036, 219, 44, RS8_PS20, 0x02000001, 0x800f0000, 0xa0e40000,
+                     0x02000001, 0x800f0800, 0x80e40000, 0x02000001, 0x800f0801, 0x80e40000, 0xffff};
+    assert(!block_send8(&f, multi, sizeof multi, 1));
+    f.mrt = TRUE;
+    assert(block_send8(&f, multi, sizeof multi, 1) && PS9(0x10037, 219));
     assert(!PS9(0x10039, 31, 2, 1, 2, 3, 4, 5, 6, 7, 8));
     assert(!PS9(0x10036, 19, 28, RS8_PS20, 0x05000051, 0xa00f001f, 1, 2, 3, 0xffff));
     assert(!PS9(0x10036, 19, 20, RS8_PS20, 0x0004fffe, 0x800f0800, 0xa0e40000, 0xffff));
@@ -837,11 +842,34 @@ static void test_targets9(void)
     assert(keep_color9(&f, 34, 5*FB_SIZE, 512, 128, 128, RS8_X8888, FALSE));
     assert(RT9(0x10055, 0, 34) && resolve_target9(&f) && !f.alpha_target);
     assert(RT9(0x2a, 1, 0, 0, 0) && f.packet.op == (RS8_CLEAR | RS8_D24S8));
+#define MRT9(...) block_send8(&f, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}), 3)
+    // The same depth surface is larger than all four colour surfaces.
+    f.mrt = TRUE;
+    assert(!RT9(0x10055, 2, 33) && !RT9(0x10055, 4, 34));
+    assert(RT9(0x10055, 3, 11) && !resolve_target9(&f)); // mismatched size
+    assert(RT9(0x10055, 3, 31) && !resolve_target9(&f)); // aliases depth
+    assert(RT9(0x10055, 3, 34) && !resolve_target9(&f)); // aliases colour
+    for (unsigned i = 0; i < 3; ++i)
+        assert(keep_color9(&f, 35+i, (6+i)*FB_SIZE, 512+i*4, 128, 128,
+                           i == 1 ? RS8_X8888 : RS8_8888, FALSE));
+    assert(RT9(0x10055, 3, 37) && resolve_target9(&f)); // sparse
+    assert(f.extra_bound && !f.targets.extra[0].pitch && f.targets.extra[2].pitch == 520);
+    assert(RT9(0x10055, 1, 37) && !resolve_target9(&f));
+    assert(MRT9(0x10055, 1, 35, 0x10055, 2, 36) && resolve_target9(&f));
+    assert(MRT9(0x10027, 0, 54, 0, 0x30008, 190, 6, 191, 0x12, 192, 9, 0x10027, 1, 54, 0));
+    assert(!f.extra_write[0] && MRT9(0x10027, 3, 54, 0, 0x10027, 4, 54, 0));
+    assert(RT9(0x2a, 1, 0, 0, 0) && f.packet.op == (RS8_CLEAR | RS8_D24S8 | RS8_MRT));
+    assert(f.targets.extra[0].flags == 22 && f.targets.extra[1].flags == 2 && f.targets.extra[2].flags == 25);
+    assert(RT9(0x2a, 6, 0, 0, 0) && f.packet.op == (RS8_CLEAR | RS8_D24S8));
+    release_surface8(&f, 36, 0);
+    assert(!resolve_target9(&f));
+    assert(MRT9(0x10055, 2, 0, 0x10055, 3, 0, 0x10055, 1, 0) && !f.extra_bound && resolve_target9(&f));
     assert(!keep_color9(&f, 34, 5*FB_SIZE, 512, 128, 128, RS8_565, FALSE));
     assert(!surface8(&f, 34));
     assert(RT9(0x10055, 0, 31));
     release_surface8(&f, 31, 0);
     assert(!resolve_target9(&f));
+#undef MRT9
 #undef RT9
     puts("Direct3D 9: deferred colour/depth pairs, viewport, NULL and stale handles OK");
 }

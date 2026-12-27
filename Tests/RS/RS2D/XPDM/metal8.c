@@ -27,6 +27,12 @@ static bool checked(const RS8Region *r, uint32_t *stats)
         RS8Workspace w;
         assert(rs8_metal_map(&w));
         memset(w.plane, 0x5a, r->width * r->height * 4);
+        if (r->mask) {
+            uint32_t *extra = rs8_metal_outputs();
+            assert(extra);
+            for (unsigned k = 0; k < 3; ++k)
+                memset(extra + k * RS8_PIXELS, 0xe8, r->width * r->height * 4);
+        }
         memset(stats, 0xcd, RS8_METRICS * sizeof *stats);
     }
     return !fail;
@@ -1163,7 +1169,9 @@ int main(void)
     pixel_programs(1, false, true, true, true);
     pixel_programs(1, true, true, true, true);
     pixel_programs(2, false, false, false, true);
-    for (unsigned i = 0; i < 64; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, i & 16, i & 32);
+    for (unsigned i = 0; i < 64; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, i & 16, i & 32, false);
+    for (unsigned i = 0; i < 32; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, false, i & 16, true);
+    puts("RS-GPU: ps_2_0 MRT colour masks, blend, TEXKILL, counts and failed GPU recovery OK");
     puts("RS-GPU occlusion after TEXKILL, 6144 samples exact on CPU, Metal and failed submissions");
     puts("RS-GPU ps_2_0: mixed draw, projective NPOT, cube and biased dependent mip exact including replay");
     for (unsigned i = 0; i < 37; ++i)

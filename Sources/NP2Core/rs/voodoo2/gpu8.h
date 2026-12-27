@@ -58,6 +58,7 @@ typedef struct {
     // tiled is zero for a flat list or log2(tile width) for a grid.
     unsigned left, top, width, height, cards, faces, tiled, features;
     RS8Rect scissor; // Absolute coordinates. Zero right edge disables the test.
+    unsigned blend[3], mask; // Colour outputs 1..3, synchronous compute only.
 } RS8Region;
 enum { RS8_NEEDS_DXT = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
        RS8_WIDE_TARGET = 32, RS8_RENDER = 64, RS8_PIXEL_PROGRAM20 = 128, RS8_WIDE_DEPTH = 256 };
@@ -70,11 +71,12 @@ typedef struct {
 } RS8Workspace;
 
 _Static_assert(sizeof(RS8Vertex) == 52 && sizeof(RS8Face) == 192 &&
-               sizeof(RS8Material) == 560 && sizeof(RS8Region) == 48, "Metal draw layout");
+               sizeof(RS8Material) == 560 && sizeof(RS8Region) == 64, "Metal draw layout");
 
 // CPU owns these mappings outside GPU execution. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.
 bool rs8_metal_map(RS8Workspace *);
+uint32_t *rs8_metal_outputs(void);
 bool rs8_metal_triangles(const RS8Region *);
 bool rs8_metal_run(const RS8Region *, uint32_t counters[RS8_METRICS]);
 

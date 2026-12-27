@@ -229,6 +229,8 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     case SCISSOR_TEST_ENABLE: return scalar_state8(f, &f->scissor, !!value);
     case 168: // D3DRS_COLORWRITEENABLE
         return !f->output_ops || scalar_state8(f, &f->color_write, value & 15);
+    case 190: case 191: case 192: // D3DRS_COLORWRITEENABLE1..3
+        return !f->mrt || scalar_state8(f, &f->extra_write[id - 190], value & 15);
     case 171: // D3DRS_BLENDOP
         return !f->output_ops || (value >= 1 && value <= 5 && scalar_state8(f, &f->blend_op, value));
     case 175: // D3DRS_SLOPESCALEDEPTHBIAS
@@ -536,6 +538,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     }
 #endif
 #ifdef RS_XPDM_GPU
+    BOOL multi = f->extra_bound && op == RS8_PS20_DRAW;
     if (f->scissor) {
         q->left = q->top = 0;
         q->right = q->width;
@@ -554,7 +557,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     DWORD channels = f->color_write | (f->blend_op << 4);
     if (f->alpha_target && f->separate_alpha && q->style.blend && (f->color_write & 8))
         channels |= rs8_alpha_channels(f->alpha_op, f->alpha_source, f->alpha_dest);
-    if (f->packed_depth || user) {
+    if (f->packed_depth || user || multi) {
         f->packed_output.output = f->output_state;
         f->packed_output.output.channels = channels;
         f->packed_output.depth = f->packed_depth && f->stencil ? f->stencil_state :
@@ -567,6 +570,15 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         if (user) {
             f->planes.mask = f->clip_mask;
             op |= RS8_USER_CLIP;
+        }
+        if (multi) {
+            op |= RS8_MRT;
+            if (f->separate_alpha && q->style.blend)
+                for (unsigned i = 0; i < RS8_TARGET_COUNT - 1; ++i) {
+                    unsigned *flags = &f->targets.extra[i].flags;
+                    if ((*flags & 24) == 24)
+                        *flags |= rs8_alpha_channels(f->alpha_op, f->alpha_source, f->alpha_dest);
+                }
         }
     } else if (f->output9 && ((channels >> 8) || ((f->output_state.bias | f->output_state.slope) & 0x7fffffffu) ||
                        (q->style.blend && (q->style.source >= 14 || q->style.destination >= 14)))) {
@@ -814,6 +826,10 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             unsigned clear_op = RS8_CLEAR;
 #ifdef RS_XPDM_GPU
             if (f->alpha_target) clear_op |= RS8_ARGB;
+            if (f->extra_bound && (q->clear & 1)) {
+                clear_op |= RS8_MRT;
+                q->clear_targets = address8(&f->targets);
+            }
             if (f->srgb_write && !f->target.rgb565 && (q->clear & 1)) clear_op |= RS8_SRGB_WRITE;
             if (f->packed_depth) {
                 clear_op |= RS8_D24S8;

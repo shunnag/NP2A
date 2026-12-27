@@ -170,9 +170,16 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
 enum { SET_TARGET9 = 85, SET_DEPTH9 };
 static BOOL target9(Frame *f, DWORD op, DWORD index, DWORD key)
 {
-    if (index) return index < 4 && !key; // no additional render targets
+    if (index >= RS8_TARGET_COUNT || (index && (op != SET_TARGET9 || (key && !f->mrt)))) return FALSE;
     Surface8 *p = surface8(f, key);
     if (key && (!p || p->plain || !!p->depth != (op == SET_DEPTH9))) return FALSE;
+    if (index) {
+        f->extra_handle[index - 1] = key;
+        f->extra_bound = FALSE;
+        for (unsigned i = 0; i < RS8_TARGET_COUNT - 1; ++i)
+            if (f->extra_handle[i]) f->extra_bound = TRUE;
+        return TRUE;
+    }
     if (!f->pending_target) {
         f->pending_color = f->handle;
         f->pending_depth = f->zHandle;
@@ -191,11 +198,40 @@ static BOOL target9(Frame *f, DWORD op, DWORD index, DWORD key)
     return TRUE;
 }
 
+// Resolve every handle at point of use. SETRENDERTARGET2 may send a
+// transient mixture of sizes or a disabled slot between active ones.
+static BOOL extra_targets9(Frame *f, const Surface8 *color, DWORD zKey)
+{
+    Surface8 *z = surface8(f, zKey);
+    if (!color || color->depth || color->plain || (zKey && (!z || !z->depth))) return FALSE;
+    RS8Targets9 *set = &f->targets;
+    *set = (RS8Targets9){.base=color->base, .pitch=color->pitch,
+                         .z=z ? z->base : 0, .z_pitch=z ? z->pitch : 0};
+    for (unsigned i = 0; i < RS8_TARGET_COUNT - 1; ++i) {
+        if (!f->extra_handle[i]) continue;
+        Surface8 *p = surface8(f, f->extra_handle[i]);
+        if (!p || p->depth || p->plain || p->width != color->width || p->height != color->height ||
+            !targets_valid(p->base, p->width, p->height, p->pitch, set->z, set->z_pitch, f->target.rgb565))
+            return FALSE;
+        DWORD end = p->base + p->pitch * p->height;
+        if (p->base < set->base + set->pitch * p->height && end > set->base) return FALSE;
+        for (unsigned j = 0; j < i; ++j) {
+            RS8ColorTarget9 *other = &set->extra[j];
+            if (other->pitch && p->base < other->base + other->pitch * p->height && end > other->base)
+                return FALSE;
+        }
+        set->extra[i] = (RS8ColorTarget9){p->base, p->pitch, f->extra_write[i] | (p->alpha ? 16u : 0u)};
+    }
+    return TRUE;
+}
+
 static BOOL resolve_target9(Frame *f)
 {
-    if (!f->pending_target) return TRUE;
+    if (!f->pending_target)
+        return !f->extra_bound || extra_targets9(f, surface8(f, f->handle), f->zHandle);
     Surface8 *p = surface8(f, f->pending_color);
     if (!p || p->width != f->packet.width || p->height != f->packet.height ||
+        (f->extra_bound && !extra_targets9(f, p, f->pending_depth)) ||
         !select_target8(f, f->pending_color, f->pending_depth)) return FALSE;
     f->pending_target = FALSE;
     return TRUE;

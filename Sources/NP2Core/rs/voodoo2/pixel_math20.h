@@ -128,10 +128,10 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
 }
 
 PS_COORD_TEMPLATE
-static inline int rs8_ps20_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PS20State *m,
-                                     PS_COORD_SOURCE f, RS8Color w, PS_LOCAL RS8Color *src,
-                                     RS8Color secondary, int perspective, RS8Color step,
-                                     PS_LOCAL float *depth, RS8PS20Steps colors)
+static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PS20State *m,
+                                 PS_COORD_SOURCE f, RS8Color w, PS_LOCAL RS8Color *src,
+                                 RS8Color secondary, int perspective, RS8Color step,
+                                 PS_LOCAL float *depth, RS8PS20Steps colors, PS_LOCAL RS8Color *extra)
 {
     PS_MATH
     RS8PS20Lane r[3];
@@ -152,6 +152,12 @@ static inline int rs8_ps20_fragment(PS_SHARED const unsigned char *ram, PS_SHARE
             if (a.x < 0.f || a.y < 0.f || a.z < 0.f || a.w < 0.f) return 0;
         } else if (op == 66) {
             rs8_ps20_tex(ram, m, f, w, perspective, step, r, lanes, i);
+        } else if ((i->dst & 255) >= 16) {
+            // Extra colours are never sources or texture coordinates.
+            // Capture the value now in case its source is reused later.
+            unsigned slot = (i->dst & 255) - 16;
+            if (extra && slot < 3)
+                extra[slot] = PS_LIMIT(rs8_ps20_arg(m, f, w, perspective, step, r, 0, i->src[0]), 0.f, 1.f);
         } else for (unsigned j = 0; j < lanes; ++j) {
             RS8Color a = rs8_ps20_arg(m, f, w, perspective, step, r, j, i->src[0]);
             RS8Color b = rs8_ps20_arg(m, f, w, perspective, step, r, j, i->src[1]);
@@ -173,6 +179,15 @@ static inline int rs8_ps20_fragment(PS_SHARED const unsigned char *ram, PS_SHARE
     *src = PS_LIMIT(r[0].r[12], 0.f, 1.f);
     if (m->base.program.writes_depth) *depth = PS_LIMIT(r[0].r[13], 0.f, 1.f).x;
     return 1;
+}
+
+PS_COORD_TEMPLATE
+static inline int rs8_ps20_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PS20State *m,
+                                    PS_COORD_SOURCE f, RS8Color w, PS_LOCAL RS8Color *src,
+                                    RS8Color secondary, int perspective, RS8Color step,
+                                    PS_LOCAL float *depth, RS8PS20Steps colors)
+{
+    return rs8_ps20_shade(ram, m, f, w, src, secondary, perspective, step, depth, colors, 0);
 }
 )
 #undef PS20_CALL

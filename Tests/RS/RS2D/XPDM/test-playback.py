@@ -161,12 +161,12 @@ with TemporaryDirectory() as folder:
             else:
                 assert not (late or off or diff)
     for sw, total in ((False, 5388), (True, 5457)):
-        for count in (False, True):
-            flags = {name: True for name in app["DX9_PROBES"] if name != "occlusion"}
-            flags["occlusion"] = count
-            faces = total + 36 * count
+        for count, mrt in ((False, False), (True, False), (True, True)):
+            flags = {name: True for name in app["DX9_PROBES"]}
+            flags["occlusion"], flags["mrt"] = count, mrt
+            faces = total + 36 * count + 48 * mrt
             for direct in (0, 2, 108):
-                (path / "log").write_text(f"RS8 ends=309 draws=1215 batches=276 metal={faces - direct} "
+                (path / "log").write_text(f"RS8 ends=315 draws=1239 batches=300 metal={faces - direct} "
                                           f"direct={direct} replays=0 replayed=0 refused=0\n")
                 try:
                     app["check_raster"](path, 0, "metal", d3d9=True, software=sw, **flags)
@@ -265,6 +265,18 @@ with TemporaryDirectory() as folder:
         app["check_shader_draws"](shader_log, True, sw, True, True, True)
         shader_log.write_bytes(shader_log.read_bytes().replace(b"vs20_draws=36", b"vs20_draws=144"))
         app["check_shader_draws"](shader_log, True, sw, True, True, True, True)
+        multi = shader_log.read_bytes().replace(
+            b"pixel_shaders=120" if sw else b"pixel_shaders=114",
+            b"pixel_shaders=144" if sw else b"pixel_shaders=138")
+        shader_log.write_bytes(multi)
+        try:
+            app["check_shader_draws"](shader_log, True, sw, True, True, True, True, True)
+        except SystemExit as error:
+            assert "ps_2_0 draw count" in str(error)
+        else:
+            raise AssertionError("missing MRT shader")
+        shader_log.write_bytes(multi.replace(b"ps20_draws=36", b"ps20_draws=60"))
+        app["check_shader_draws"](shader_log, True, sw, True, True, True, True, True)
         shader_log.write_bytes(mesh_log.replace(b"object_draws=", b"object_draws=1"))
         try:
             app["check_shader_draws"](shader_log, True, sw, True, True)
@@ -398,7 +410,9 @@ with TemporaryDirectory() as folder:
     assert event.rsdx9_mode == "event" and event.rsdx9_formats and not event.rsdx9_occlusion
     occlusion = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-occlusion"])
     assert occlusion.rsdx9_mode == "occlusion"
-    assert all(getattr(occlusion, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert all(getattr(occlusion, "rsdx9_" + name) == (name != "mrt") for name in app["DX9_PROBES"])
+    mrt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-mrt"])
+    assert mrt.rsdx9_mode == "mrt" and all(getattr(mrt, "rsdx9_" + name) for name in app["DX9_PROBES"])
     base_scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                  "--rsdx9-raster", "--rsdx9-sw"])
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
@@ -490,6 +504,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-formats"], b"--rsdx9-formats requires"),
         (["--rsdx9-event"], b"--rsdx9-event requires"),
         (["--rsdx9-occlusion"], b"--rsdx9-occlusion requires"),
+        (["--rsdx9-mrt"], b"--rsdx9-mrt requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),

@@ -17,6 +17,16 @@ static void ps_math20(void)
     PS20_BAD(mov,output,r0+12);
     PS20_BAD(mov,tmp+12,c0, mov,output,c0);
     PS20_BAD(mov,output+1,c0);
+    PS20_BAD(mov,output,c0, mov,output+2,c0);
+    PS20_BAD(mov,output,c0, mov,output,c0, mov,output+1,c0);
+    PS20_BAD(mov,output+1,c0, mov,output^0x20000,c0);
+    PS20_BAD(mov,output,c0^0x10000, mov,output+1,c0);
+    PS20_BAD(mov,output,c0, mov,output+4,c0);
+    PS20_BAD(mov,output,c0, mov,output+1,c0, mov,output+1,c0);
+    PS20_BAD(mov,output,c0, mov,(output+1)^0x10000,c0);
+    PS20_BAD(mov,output,c0, mov,output+1,c0^0x10000);
+    PS20_BAD(mov,output,c0, mov,output+1,c0|0x01000000);
+    PS20_BAD(mov,output,c0, 0x03000005,output+1,c0,c0);
     PS20_BAD(mov,output,0x90e40000u); // v0 undeclared
     PS20_BAD(mov,output,c0 | 0x2000);
     PS20_BAD(0x03000001,output,c0);
@@ -40,6 +50,16 @@ static void ps_math20(void)
     assert(rs8_ps20_fragment(NULL, &s, &face, w, &got, zero, false, zero, &depth, (RS8PS20Steps){0}));
     assert(got.x == 1 && got.y == .75f && got.z == .5f && got.w == 0);
     assert(depth == -1.f && info.count == 3);
+    PS20_FN(mov,tmp,c0+1, mov,output+1,r0, mov,tmp,c0+2, mov,output+3,c0+3,
+            mov,output,c0, mov,output+2,r0);
+    assert(rs8_ps20_decode(&info, s.inst, &code) && info.outputs == 15);
+    s.base.program.count = info.count;
+    RS8Color extra[3];
+    for (unsigned i = 0; i < 4; ++i) s.constants[i] = (RS8Color){.25f*i, .5f, .75f, 1.f};
+    assert(rs8_ps20_shade(NULL, &s, &face, w, &got, zero, false, zero, &depth, (RS8PS20Steps){0}, extra));
+    assert(!got.x && extra[0].x == .25f && extra[1].x == .5f && extra[2].x == .75f);
+    assert(rs8_ps20_fragment(NULL, &s, &face, w, &got, zero, false, zero, &depth, (RS8PS20Steps){0}));
+    assert(!got.x && got.w == 1);
     RS8Color e = {1,0,0,0}, f = {0,1,0,0};
     assert(rs8_ps20_alu(33,e,f,zero).z == 1.f);
     assert(rs8_ps20_alu(90,a,a,e).x == 1.3125f);

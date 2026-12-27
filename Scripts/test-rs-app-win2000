@@ -202,6 +202,7 @@ DX9_PROBES = {
     "formats": (12, "nine packed input formats through both vs_1_1 and vs_2_0"),
     "event": (0, "Direct3D 9 event completion inside and outside a scene, including split replies"),
     "occlusion": (0, "Direct3D 9 overlapping visibility queries with depth, stencil and masked colour"),
+    "mrt": (0, "Direct3D 9 four simultaneous targets with independent write masks and blending"),
 }
 
 
@@ -312,6 +313,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # mode. Only SCREEN adds scissor, alpha and stencil probes.
         minimum_draws += 3 * 6
         faces += 3 * 2 * 6
+    if probes.get("mrt"):
+        # Four off-screen strips per mode. Each fragment evaluates
+        # depth, alpha and visibility just once across all targets.
+        minimum_draws += 4 * 6
+        faces += 4 * 2 * 6
     print(f"RS8 ends={ends} draws={draws} batches={batches} metal={metal} direct={direct} "
           f"replays={replays} replayed={replayed} refused={refused}")
     require(ends >= frames and draws >= minimum_draws and metal + direct + replayed == faces and not refused,
@@ -441,11 +447,13 @@ def check_d3d9(image, software, **probes):
     n = dx9_counts(probes)
     frames = DX9_FRAMES + sum(n.values())
     readbacks = n["surfaces"] + n["rtt"] // 2 + n["alpha"]
+    if probes.get("mrt"):
+        readbacks += 4 * 6
     print(f"Direct3D 9: {vp} VP, 5 resets, {frames} frames, "
           f"{frames*128*128+readbacks*64*64:,} guest samples, 786,432 displayed pixels match")
 
 
-def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False):
+def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False, mrt=False):
     # The device capabilities alone do not prove that the guest issued
     # the second phase, depth write or all six sampler bindings.
     loader = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))["load_trace"]
@@ -463,13 +471,15 @@ def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, 
         # One extra ps_1_1 strip in each display mode. Software VP
         # sends its two clipped polygons as separate fans.
         target = (target[0] + (12 if software else 6), *target[1:])
+    extra = 4 * 6 if mrt else 0
+    target = (target[0] + extra, *target[1:])
     measured = tuple(last.get(key) for key in totals)
     require(measured == target, f"Incomplete ps_1_4 shader coverage: {measured}, expected {target}")
     if vs20:
         vertex = (36 if ps20 else 24) + (18 * 6 if formats else 0)
         require(last.get("vs20_draws") == (0 if software else vertex), "Unexpected vs_2_0 draw count")
     if ps20:
-        require(last.get("ps20_draws") == (36 if mesh else 24), "Unexpected ps_2_0 draw count")
+        require(last.get("ps20_draws") == (36 if mesh else 24) + extra, "Unexpected ps_2_0 draw count")
 
 
 def check_d3d8(image, cards, mode, software):
@@ -948,7 +958,7 @@ def playback(args, binary, path, profile=None):
         check_d3d9(result / f"frame-{args.frames:06d}.png", args.rsdx9_sw, **probes)
         if args.rsdx9_ps14 and args.gpu_log:
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20,
-                               args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats)
+                               args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw, **probes)
     elif args.glide_fd:
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key,

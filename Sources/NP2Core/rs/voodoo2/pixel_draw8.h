@@ -44,6 +44,7 @@ static bool rs8_ps20_open(ND2 *d, const RS8PSBinding *p, RS8PS20State *state)
     ps->program.writes_depth = info.writes_depth;
     ps->cubes = info.cubes;
     state->helpers = info.dependent;
+    state->outputs = info.outputs;
     for (unsigned j = 0; j < RS8_PS20_CONSTANTS; ++j) {
         RS8Vec v = rs8_vector(code.constants[j], 16, 0);
         if (!rs8_finite(v)) return false;
@@ -457,9 +458,11 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
         !(wide ? rs8_ps20_open(d, &call.pixel, &storage) : rs8_ps_open(d, &call, state, q->op)))
         return ND2_INVALID;
     if (q->style.z > 1 && state->program.writes_depth) return ND2_INVALID;
+    if (r->multiple) r->multiple->mask &= storage.outputs >> 1;
     if (!cascade) q->style.specular = 0;
 #ifdef RS8_METAL
-    if (!r->chip && !r->planes && !r->counting && q->primitive != RS8_POINTS && call.vertex.binding.program &&
+    if (!r->chip && !r->planes && !r->counting && !r->multiple &&
+        q->primitive != RS8_POINTS && call.vertex.binding.program &&
         rs8_mesh_program(d, r, &call.vertex.triple.env.dual.model.tl, &call.vertex.binding, state)) {
         rs8_ps_count(&state->program);
         if (wide) ++rs8_stats.ps20_draws;

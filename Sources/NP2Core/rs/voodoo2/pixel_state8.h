@@ -23,7 +23,7 @@ typedef struct {
     RS8PSInstruction inst[RS8_PS20_SLOTS];
     RS8Color constants[RS8_PS20_CONSTANTS];
     RS8PSMap extra[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
-    unsigned texture[2][16], transform[2], helpers, padding;
+    unsigned texture[2][16], transform[2], helpers, outputs;
 } RS8PS20State;
 typedef struct { RS8Color t[RS8_PS20_COORDS]; } RS8PSUV;
 typedef struct { RS8PSUV v[3]; RS8Color lod; } RS8PSFace;

@@ -18,7 +18,7 @@ static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
-static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion;
+static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -153,6 +153,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "formats.inc"
 #include "event.inc"
 #include "occlusion.inc"
+#include "mrt.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -268,6 +269,13 @@ static BOOL mode(IDirect3D9 *api)
     pp.EnableAutoDepthStencil = TRUE;
     pp.AutoDepthStencilFormat = stencil ? D3DFMT_D24S8 : D3DFMT_D16;
     if (srgb && !srgb_formats(api, pp.BackBufferFormat)) return FALSE;
+    if (mrt) {
+        DWORD usage = D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING;
+        TRY("Check MRT blend", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
+            usage, D3DRTYPE_TEXTURE, pp.BackBufferFormat));
+        if (bits == 32) TRY("Check ARGB blend", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
+            pp.BackBufferFormat, usage, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8));
+    }
     if (channel_textures) for (unsigned i = 0; i < CHANNEL_CASES; ++i) {
         TRY(channel_cases[i].name, IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
             0, D3DRTYPE_TEXTURE, channel_cases[i].format));
@@ -302,6 +310,11 @@ static BOOL mode(IDirect3D9 *api)
     TRY("Dither off", IDirect3DDevice9_SetRenderState(dev, D3DRS_DITHERENABLE, FALSE));
     TRY("Mag filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT));
     TRY("Min filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT));
+    if (mrt) {
+        if (!mrt_pass(pp.BackBufferFormat)) return FALSE;
+        release_mrt();
+        release_surfaces();
+    }
     if (surfaces) {
         if (!pump(FALSE)) return fail("Cancelled");
         if (!surface_pass(pp.BackBufferFormat) || !check(SURFACE)) return FALSE;
@@ -396,6 +409,7 @@ static BOOL mode(IDirect3D9 *api)
         unsigned total = MODES * (sizeof tests / sizeof tests[0] - start + surfaces + rtt);
         total += separate_alpha * (MODES / 2);
         unsigned reads = surfaces * MODES + (rtt + separate_alpha) * (MODES / 2);
+        if (mrt) reads += 4 * MODES;
         if (frames == total && samples == total * SIDE * SIDE + reads * 64 * 64) pump(TRUE);
 #endif
         Sleep(160);
@@ -409,6 +423,9 @@ static BOOL run(IDirect3D9 *api)
 {
     static const unsigned widths[] = {640, 800, 1024};
     TRY("GetDeviceCaps", IDirect3D9_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, &caps));
+    if (mrt && (caps.NumSimultaneousRTs < 4 ||
+        !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS) ||
+        !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING))) TRY("MRT caps", D3DERR_NOTAVAILABLE);
     if (vs20 && (caps.VertexShaderVersion < D3DVS_VERSION(2, 0) || caps.MaxVertexShaderConst < 256 ||
                  caps.MaxStreams < 8 || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_FOGANDSPECULARALPHA) ||
                  caps.VS20Caps.NumTemps < 12 || caps.VS20Caps.StaticFlowControlDepth < 4 ||
@@ -485,7 +502,8 @@ void start(void)
         PROBE("alpha", separate_alpha), PROBE("twoside", two_sided), PROBE("address", address_modes),
         PROBE("channels", channel_textures), PROBE("srgb", srgb), PROBE("lod", sampler_lod),
         PROBE("aniso", aniso), PROBE("scanout", scanout), PROBE("clip", planes),
-        PROBE("formats", formats), PROBE("event", event_queries), PROBE("occlusion", occlusion)
+        PROBE("formats", formats), PROBE("event", event_queries), PROBE("occlusion", occlusion),
+        PROBE("mrt", mrt)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
@@ -507,6 +525,7 @@ void start(void)
     operation = "Direct3D 9 runtime";
     hr = D3DERR_NOTAVAILABLE;
     BOOL ok = api && run(api);
+    release_mrt();
     release_visibility();
     release_events();
     release_surfaces();

@@ -161,7 +161,7 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
 #ifdef RS_XPDM_GPU
             if (f->ps13) limit = f->ps14 ? RS8_PS14 : RS8_PS13;
             if (sm2) {
-                ok = pixel_code20((PixelFunction20 *)s, p + 12, bytes - 4);
+                ok = pixel_code20((PixelFunction20 *)s, p + 12, bytes - 4, f->mrt);
                 if (ok && !f->split_constants) {
                     vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->pixel.constants);
                     f->split_constants = TRUE;

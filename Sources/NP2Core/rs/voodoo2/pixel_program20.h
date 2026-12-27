@@ -26,7 +26,7 @@ typedef struct {
 _Static_assert(sizeof(RS8PS20Code) <= 4096, "RS-GPU 2.0 pixel program transport");
 
 typedef struct {
-    unsigned count, coords, samples, cubes, writes_depth, dependent;
+    unsigned count, coords, samples, cubes, writes_depth, dependent, outputs;
 } RS8PS20Info;
 
 static inline unsigned rs8_ps20_args(unsigned op)
@@ -76,7 +76,7 @@ static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructio
 {
     if (code->size > RS8_PS20_WORDS) return 0;
     *out = (RS8PS20Info){0};
-    unsigned declared = 0, samplers = 0, output = 0, alu = 0, tex = 0;
+    unsigned declared = 0, samplers = 0, alu = 0, tex = 0, legacy = 0;
     for (unsigned at = 0; at < code->size;) {
         unsigned token = code->code[at++], op = token & 0xffff, len = token >> 24;
         if (len > 4 || len > code->size - at) return 0;
@@ -124,9 +124,14 @@ static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructio
             dst &= 255;
         } else if (bank == 0) {
             if (dst >= RS8_PS20_TEMPS) return 0;
-        } else if (bank == 8 && !dst && op != 66) {
-            dst = RS8_PS20_COLOR;
-            output = 1;
+        } else if (bank == 8 && dst < 4 && op != 66) {
+            // ps_2_0 exports are write-only. Keep the original oC0
+            // arithmetic path, including existing driver-generated code.
+            // With multiple outputs every colour needs one full MOV.
+            if (op != 1 || (a[0] & 0x00ff0000u) != 0x000f0000u ||
+                (a[1] & 0x0fff0000u) != 0x00e40000u || (out->outputs & (1u << dst))) legacy = 1;
+            out->outputs |= 1u << dst;
+            dst = dst ? 15 + dst : RS8_PS20_COLOR;
         } else if (bank == 9 && !dst && op != 66) {
             dst = RS8_PS20_DEPTH;
             out->writes_depth = 1;
@@ -155,5 +160,7 @@ static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructio
         ++out->count;
     }
     out->cubes &= out->samples;
-    return output || out->writes_depth;
+    // No holes in the output register sequence, whatever the binding.
+    if ((legacy && out->outputs > 1) || (out->outputs & (out->outputs + 1))) return 0;
+    return out->outputs || out->writes_depth;
 }
