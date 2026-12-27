@@ -12,6 +12,8 @@ extern int check_mouse_ia32(void);
 extern int check_mouse_i286(void);
 extern int check_display_ia32(void);
 extern int check_display_i286(void);
+extern int check_wss_ia32(void);
+extern int check_wss_i286(void);
 
 int main(int argc, char **argv)
 {
@@ -40,6 +42,7 @@ int main(int argc, char **argv)
     REQUIRE(check_hma());
     REQUIRE(check_cirrus());
     if (cirrus) REQUIRE(check_display_ia32());
+    REQUIRE(check_wss_ia32());
     api->terminate();
     api = np2a_core_i286();
     api->config_init(&config);
@@ -50,8 +53,9 @@ int main(int argc, char **argv)
     api->run_frame();
     REQUIRE(check_mouse_i286());
     if (cirrus) REQUIRE(check_display_i286());
+    REQUIRE(check_wss_i286());
     api->terminate();
-    printf("PCI=%s Cirrus=%s: IDE, HMA, callbacks, transfer state, mouse%s OK\n",
+    printf("PCI=%s Cirrus=%s: IDE, HMA, callbacks, transfer state, WSS, mouse%s OK\n",
            argv[3], argv[4], cirrus ? ", scanout and cursors" : "");
     return 0;
 }

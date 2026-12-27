@@ -1,0 +1,191 @@
+Subject: cs4231: count complete playback units through DMA and PIO
+Upstream-Status: not reported
+
+What: Convert the zero-based playback count to bytes in one place.
+Stop a DMA read at the end of that block. Latch completion even with
+the interrupt pin disabled, and present pending status when enabled.
+
+Why: Adding four bytes after multiplying the count only worked for
+16-bit stereo. With a zero count, 8-bit mono requested four samples
+per interrupt instead of one. A shorter count written during playback
+could also make the remaining transfer negative. See the CS4231A
+data sheet (DS139PP2), Current Count Registers and Interrupts.
+
+--- a/cbus/cs4231io.c
++++ b/cbus/cs4231io.c
+@@ -420,7 +420,8 @@
+ 
+ 		case 0x06: // Status Register (R2, Read Only) CU/L CL/R CRDY SER PU/L PL/R PRDY INT
+ 			// PI,CI,TI割り込みビットを全部クリア
+-			if (cs4231.intflag & INt) {
++			if ((cs4231.intflag & INt) && (cs4231.reg.pinctrl & IEN) &&
++					cs4231.dmairq != 0xff) {
+ 				pic_resetirq(cs4231.dmairq);
+ 				//nevent_set(NEVENT_CS4231, 0, cs4231_dma, NEVENT_ABSOLUTE);
+ 			}
+--- a/sound/cs4231c.c
++++ b/sound/cs4231c.c
+@@ -226,6 +226,29 @@
+ }
+ 
+ // PIO再生用
++/* I14:I15 holds one less than the number of playback units. */
++static UINT cs4231_playback_bytes(void) {
++	const CS4231REG *reg = &cs4231.reg;
++	UINT count = ((UINT)reg->playcount[0] << 8) | reg->playcount[1];
++	UINT format = reg->datafmt & 0xe0;
++	UINT unit = (reg->datafmt & 0x10) ? 2 : 1;
++
++	if (format == 0xa0) {
++		unit = 4;	/* ADPCM counts 32-bit words */
++	} else if (format == 0x40 || format == 0xc0) {
++		unit *= 2;
++	}
++	return (count + 1) * unit;
++}
++
++static void cs4231_playback_interrupt(void) {
++	cs4231.reg.featurestatus |= PI;
++	cs4231.intflag |= INt;
++	if ((cs4231.reg.pinctrl & IEN) && cs4231.dmairq != 0xff) {
++		pic_setirq(cs4231.dmairq);
++	}
++}
++
+ void cs4231_datasend(REG8 dat) {
+ 	UINT	pos;
+ 	if (cs4231.reg.iface & PPIO) {		// PIO play enable
+@@ -252,37 +275,9 @@
+ 		}
+ 
+ 		if (cs4231.reg.iface & PEN) {
+-			UINT32 bytespercount;
+-			UINT32 playbytes;
+-			UINT32 basecount;
+-			REG8 format;
+-
+-			format = cs4231.reg.datafmt;
+-			if ((format & 0xe0) == 0xa0) {
+-				bytespercount = 4;	/* ADPCM: count is based on 4-byte words */
+-			}
+-			else {
+-				bytespercount = 1;
+-				if ((format & 0xe0) == 0x40 || (format & 0xe0) == 0xc0) {
+-					bytespercount <<= 1;	/* 16-bit sample */
+-				}
+-				if (format & 0x10) {
+-					bytespercount <<= 1;	/* stereo sample frame */
+-				}
+-			}
+-
+-			basecount = ((UINT32)cs4231.reg.playcount[0] << 8) |
+-						(UINT32)cs4231.reg.playcount[1];
+-			playbytes = (basecount + 1) * bytespercount;
+-			cs4231.totalsample++;
+-
+-			if ((UINT32)cs4231.totalsample >= playbytes) {
+-				cs4231.totalsample = 0;	/* reload current count */
+-				cs4231.reg.featurestatus |= PI;
+-				cs4231.intflag |= INt;
+-				if ((cs4231.reg.pinctrl & IEN) && (cs4231.dmairq != 0xff)) {
+-					pic_setirq(cs4231.dmairq);
+-				}
++			if (++cs4231.totalsample >= (SINT32)cs4231_playback_bytes()) {
++				cs4231.totalsample = 0;
++				cs4231_playback_interrupt();
+ 			}
+ 		}
+ #if defined(SUPPORT_MULTITHREAD)
+@@ -386,7 +381,9 @@
+ 		if (modify & (PI|TI|CI)) {
+ 			// PI,TI,CIビットが全て消去されていたら割り込み解除
+ 			if(((((UINT8 *)&cs4231.reg)[idx]) & (PI|TI|CI)) == 0){
+-				pic_resetirq(cs4231.dmairq);
++				if ((cs4231.reg.pinctrl & IEN) && cs4231.dmairq != 0xff) {
++					pic_resetirq(cs4231.dmairq);
++				}
+ 				cs4231.intflag &= ~INt;
+ 			}
+ 		}
+@@ -395,7 +392,6 @@
+ 		break;
+ 
+ 	}
+-	dmach = dmac.dmach + cs4231.dmach;
+ 	modify = ((UINT8 *)&cs4231.reg)[idx] ^ dat; // 変更されたビットを取得
+ 	((UINT8 *)&cs4231.reg)[idx] = dat; // レジスタ値を新しい値に変更
+ 	switch(idx) {
+@@ -420,7 +416,19 @@
+ 			cs4231.step12 = 0;
+ 		}
+ 		// DMA読み取り位置を戻す
+-		dmach->adrs.d = dmach->startaddr;
++		if (cs4231.dmach != 0xff) {
++			dmach = dmac.dmach + cs4231.dmach;
++			dmach->adrs.d = dmach->startaddr;
++		}
++		break;
++	case CS4231REG_PINCTRL:
++		if ((modify & IEN) && (cs4231.intflag & INt) && cs4231.dmairq != 0xff) {
++			if (dat & IEN) {
++				pic_setirq(cs4231.dmairq);
++			} else {
++				pic_resetirq(cs4231.dmairq);
++			}
++		}
+ 		break;
+ 	case CS4231REG_INTERFACE:
+ 		// 再生録音の有効無効とかDMAとかの設定　Interface Configuration (I9)
+@@ -475,15 +483,12 @@
+ 		remain = (UINT)dmach->leng.w + 1;
+ 		leng = min(remain, size);
+ 		if (leng) {
+-			int playcount = ((cs4231.reg.playcount[1]|(cs4231.reg.playcount[0] << 8))) * cs4231_playcountshift[cs4231.reg.datafmt >> 4]+4; // PI割り込みを発生させるサンプル数(Playback Base register) * サンプルあたりのバイト数
+-			if(cs4231.totalsample + (SINT32)leng > playcount){
+-				// DMA再生サンプル数カウンタ(Playback DMA count register)がPI割り込みを発生させるサンプル数(Playback Base register)を超えないように調整
+-				leng = playcount - cs4231.totalsample;
+-			}
+-			if (!leng) {
+-				break;
+-			}
+-
++			UINT playcount = cs4231_playback_bytes();
++			/* A count or format change can shorten a running block. */
++			if ((UINT)cs4231.totalsample >= playcount) {
++				cs4231.totalsample = 0;
++			}
++			leng = min(leng, playcount - (UINT)cs4231.totalsample);
+ 			addr = dmach->adrs.d; // 現在のメモリ読み取り位置
+ 			if (!(dmach->mode & 0x20)) {			// dir +
+ 				// +方向にDMA転送
+@@ -533,26 +538,13 @@
+ 			// 読み取り数カウント
+ 			cs4231.totalsample += leng;
+ 
+-			// DMA再生バイト数カウンタ(Playback DMA count register)がPI割り込みを発生させるバイト数になったらPI割り込みを発生させる
+-			if(cs4231.totalsample >= playcount){
+-				cs4231.totalsample -= playcount;
+-				// 割り込みが有効な場合割り込みを発生させる
+-				if ((cs4231.reg.pinctrl & IEN) && (cs4231.dmairq != 0xff)) {
+-					cs4231.intflag |= INt; // 割り込み中(Interrupt Status)ビットをセット
+-					cs4231.reg.featurestatus |= PI; // PI(Playback Interrupt)ビットをセット
+-					pic_setirq(cs4231.dmairq); // 割り込みを発生させる
+-				}
++			if ((UINT)cs4231.totalsample >= playcount) {
++				cs4231.totalsample = 0;
++				cs4231_playback_interrupt();
+ 				break;
+ 			}
+-
+-			// Auto-initialize無効でTCなら終了
+ 			if (!autoinit && dmach->leng.w == 0xffff && channelbit && (dmac.stat & channelbit)) {
+-				// 割り込みが有効な場合割り込みを発生させる
+-				if ((cs4231.reg.pinctrl & IEN) && (cs4231.dmairq != 0xff)) {
+-					cs4231.intflag |= INt; // 割り込み中(Interrupt Status)ビットをセット
+-					cs4231.reg.featurestatus |= PI; // PI(Playback Interrupt)ビットをセット
+-					pic_setirq(cs4231.dmairq); // 割り込みを発生させる
+-				}
++				cs4231_playback_interrupt();
+ 				break;
+ 			}
+ 		}
