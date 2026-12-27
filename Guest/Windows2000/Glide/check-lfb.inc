@@ -40,7 +40,7 @@ static BOOL lfb_tiles(void)
     Mapping2 m = {.size = sizeof m};
     if (grLfbLock(WRITE_BUFFER, BACK, 3, 0, FALSE, &m) ||
         grLfbLock(WRITE_BUFFER, BACK, 6, 0, FALSE, &m) ||
-        grLfbLock(WRITE_BUFFER, BACK, 5, 0, TRUE, &m)) return FALSE;
+        grLfbLock(WRITE_BUFFER, BACK, 5, 2, TRUE, &m)) return FALSE;
     // The low green bit of 0823 must survive the later 1555 lock.
     for (unsigned y = 0; y < SIDE; ++y)
         for (unsigned x = 0; x < SIDE; ++x) column[y][x] = 0x0823;

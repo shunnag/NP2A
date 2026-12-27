@@ -30,6 +30,7 @@ API(void, grBufferClear, DWORD, BYTE, unsigned);
 API(void, grDepthBufferMode, unsigned);
 API(void, grDepthBufferFunction, unsigned);
 API(void, grDepthMask, BOOL);
+API(void, grColorMask, BOOL, BOOL);
 API(void, grDepthBiasLevel, short);
 API(void, grDrawTriangle, const void *, const void *, const void *);
 API(void, grColorCombine, unsigned, unsigned, unsigned, unsigned, BOOL);
@@ -60,12 +61,15 @@ API(void, grTexClampMode, unsigned, unsigned, unsigned);
 API(unsigned, grTexTextureMemRequired, unsigned, const Texture2 *);
 API(BOOL, grLfbLock, unsigned, unsigned, unsigned, unsigned, BOOL, Mapping2 *);
 API(BOOL, grLfbUnlock, unsigned, unsigned);
+API(void, grLfbConstantAlpha, BYTE);
+API(void, grLfbConstantDepth, unsigned);
 API(void, grLfbWriteColorFormat, unsigned);
 API(void, grLfbWriteColorSwizzle, BOOL, BOOL);
 API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *);
 
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
-static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test, lfb_test, aux_test;
+static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test;
+static BOOL lfb_test, aux_test, pipe_test;
 #ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
@@ -359,6 +363,7 @@ static void mirror(void)
 #include "check-lod.inc"
 #include "check-lfb.inc"
 #include "check-aux.inc"
+#include "check-pipe.inc"
 
 static BOOL scene(void)
 {
@@ -532,9 +537,11 @@ static BOOL scene(void)
     grAlphaTestFunction(7);
     grAlphaCombine(1, 0, 0, 0, FALSE);
 
-    unsigned height = SIDE * (pair_test ? 8 : key_test || depth_test || lod_test || lfb_test || aux_test ? 6 : 5);
+    unsigned height = SIDE * (pair_test ? 8 : key_test || depth_test || lod_test || lfb_test ||
+                              aux_test || pipe_test ? 6 : 5);
     if (lfb_test && !lfb_tiles()) return FALSE;
     if (aux_test && !aux_tiles()) return FALSE;
+    if (pipe_test && !pipe_tiles()) return FALSE;
     if (lod_test && !lod_tiles()) return FALSE;
     if (key_test) chroma();
     step = "Texture units";
@@ -556,6 +563,7 @@ static BOOL scene(void)
             wanted = reference[slot];
             if (lfb_test && slot >= 40) wanted = lfb_reference(slot, x, y);
             else if (aux_test && slot >= 40) wanted = aux_reference(slot, x);
+            else if (pipe_test && slot >= 40) wanted = pipe_reference(slot, x);
             else if (lod_test && slot >= 40) wanted = lod_pixel(slot, LEFT + x, TOP + y);
             else if (depth_test && slot >= 40) {
                 static const WORD colors[] = {0x07e0, 0x07e0, 0x001f, 0x07e0, 0x07e0, 0x001f, 0x07e0, 0x001f};
@@ -693,6 +701,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lod")) lod_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lfb")) lfb_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/aux16")) aux_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pipe")) pipe_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/scanout")) scanout_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/front")) front_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;

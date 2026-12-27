@@ -358,7 +358,7 @@ def glide_gamma_rgb(pixel, api):
 
 
 def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, gamma=False, lod=False,
-                front=False, lfb=False, aux16=False):
+                front=False, lfb=False, aux16=False, pipe=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -388,6 +388,8 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
     if lfb or aux16:
         palette["L"] = 0x0823
         pattern.append("RBCLYKGK" if aux16 else "LRBCYBGM")
+    if pipe:
+        pattern.append("PKKBGYMK")
     for j, line in enumerate(pattern):
         for i, code in enumerate(line):
             for y in range(24 + 32*j, 56 + 32*j):
@@ -402,6 +404,11 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
                             expected = palette["R"]
                     if aux16 and j == 5 and i == 5 and x & 1:
                         expected = palette["M"]
+                    if pipe and j == 5:
+                        if i == 0 and x >= 32:
+                            expected = 0xc007  # second blend reads a quantized 565 destination
+                        if i == 3 and x >= 128:
+                            expected = 0
                     if lod and j == 5:
                         # Derive the 1/4, 1/2 and 3/4 transition patterns
                         # from parity, independently of the TMU table.
@@ -427,7 +434,7 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
     samples = 6 * pixels
     if front:
         samples = 6 * 5 * 32 * 256 + 3 * 6 * 32 * 256
-    if aux16:
+    if aux16 or pipe:
         print(f"Glide {api}: 49,152 guest depth samples match")
     print(f"Glide {api}: 6 frames, {samples:,} guest samples, {pixels:,} displayed pixels match")
 
@@ -501,7 +508,8 @@ def check_d3d8(image, cards, mode, software):
     width, height, frames = dx8_layout(cards)
     rows = list(screen_rows(image, width, height))
     # Level two starts on blue. The last directional light has no blue.
-    for i, rgb in enumerate((0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xff0000, 0x00ff00)):
+    final_colors = (0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xff0000, 0x00ff00)
+    for i, rgb in enumerate(final_colors):
         x = width // 2 - 144 + i % 3 * 112
         y = height // 2 - 88 + i // 3 * 112
         if mode == "channels":
@@ -532,6 +540,13 @@ def check_d3d8(image, cards, mode, software):
             # The final 1x1 base level is #102040, with the same reflections.
             rgb = (0xff2042, 0x1020ff, 0x10ff42, 0xffffff, 0x102084, 0x106142)[i]
         color = rgb.to_bytes(3, "little")
+        if mode == "dynamic":
+            border = (final_colors[(i + 3) % 6] & 0xffff00).to_bytes(3, "little")
+            inset = border * 16 + color * 32 + border * 16
+            for j, row in enumerate(rows[y:y+64]):
+                require(row[x*3:(x+64)*3] == (inset if 16 <= j < 48 else border * 64),
+                        f"RSDX8 dynamic texture {i} failed at row {j}")
+            continue
         require(all(row[x*3:(x+64)*3] == color * 64 for row in rows[y:y+64]),
                 f"RSDX8 tile {i} failed. Check the driver, desktop, login and frame budget.")
     if mode == "keep":
@@ -543,6 +558,7 @@ def check_d3d8(image, cards, mode, software):
               "vspec": "signed normal map, varying eye vector and six reflected faces",
               "keep": "locked background, depth-only and partial clears",
               "lockz": "D16 locks and 43,368 matching guest depth samples",
+              "dynamic": "dynamic textures with discard and partial updates",
               "aniso": "anisotropic minification",
               "scanout": "DirectDraw blanking, scan lines and full-screen flip intervals",
               "lod": "signed mip bias and maximum mip level",
@@ -977,7 +993,7 @@ def playback(args, binary, path, profile=None):
     elif args.glide_fd:
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key,
                     args.glide_pair, args.glide_mirror, args.glide_depth, args.glide_gamma, args.glide_lod,
-                    args.glide_front, args.glide_lfb, args.glide_aux16)
+                    args.glide_front, args.glide_lfb, args.glide_aux16, args.glide_pipe)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
                      glide_lod=args.glide_lod, glide_scanout=args.glide_scanout, glide_front=args.glide_front,
@@ -1063,6 +1079,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-front", action="store_true", help="check independent front and back drawing, locks and swaps")
     p.add_argument("--glide-lfb", action="store_true", help="check 16/32-bit LFB formats, byte order and partial updates")
     p.add_argument("--glide-aux16", action="store_true", help="check raw ZA16 and colour+depth LFB writes and depth tests")
+    p.add_argument("--glide-pipe", action="store_true", help="check pipelined LFB writes, repeat blending and depth masks")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
                        help="set the temporary RS-GPU desktop to 1024x768x16 before guest mouse input")
     p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
@@ -1083,6 +1100,7 @@ def options(argv=None, *, training=False):
         ("state", "check Direct3D 8 state blocks on RS-GPU"),
         ("keep", "preserve locked back-buffer pixels through draws and partial clears (RS-GPU 0.7.12)"),
         ("lockz", "test D16 locks and depth comparisons (RS-GPU 0.7.20 or 0.8.31)"),
+        ("dynamic", "test discard and partial texture updates (RS-GPU 0.7.21 or 0.8.32)"),
         ("channels", "check alpha, luminance and packed colour in managed mips (RS-GPU 0.8.15)"),
         ("scanout", "test vertical blank, scan lines and flip intervals (RS-GPU 0.7.16 or 0.8.21)"),
         ("aniso", "check 2x/4x/8x anisotropic minification (RS-GPU 0.7.15 or 0.8.20)"),
@@ -1130,7 +1148,7 @@ def options(argv=None, *, training=False):
     # Mirror includes pair, and pair includes key. Each of the other
     # switches selects a distinct guest command and expected image.
     args.glide_mode = "mirror" if args.glide_mirror else "pair" if args.glide_pair else "key" if args.glide_key else ""
-    for mode in ("depth", "gamma", "lod", "scanout", "front", "lfb", "aux16"):
+    for mode in ("depth", "gamma", "lod", "scanout", "front", "lfb", "aux16", "pipe"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:
                 p.error(f"--glide-{mode} requires --glide-fd without other Glide probes")
@@ -1175,7 +1193,8 @@ def options(argv=None, *, training=False):
     if not args.rsdx8_mode:
         args.rsdx8_mode = "tl" if args.rsdx8_tl else ""
     if args.rsdx8_sw and args.rsdx8_mode not in ("buffer", "bump", "triple", "wide", "color",
-                                                "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "vspec", "lockz"):
+                                                "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "vspec", "lockz",
+                                                "dynamic"):
         p.error("--rsdx8-sw requires a scene with software vertex support")
     if args.presentation_start is not None and not (args.presentation_window and 0 < args.presentation_start < args.frames):
         p.error("--presentation-start requires --presentation-window and a positive frame before the end")
@@ -1203,7 +1222,7 @@ def options(argv=None, *, training=False):
         p.error("--rshal-png, --rshal-flip, --rshal-modes and --rshal-light require --rshal-fd")
     if args.rsdx8_fd is not None:
         if args.rsdx8_mode in ("skin", "state", "keep", "channels", "lod", "aniso", "scanout", "vspec",
-                                "lockz") and args.display != "rs-gpu":
+                                "lockz", "dynamic") and args.display != "rs-gpu":
             p.error(f"--rsdx8-{args.rsdx8_mode} requires --display rs-gpu")
         size = dx8_layout(args.voodoo2)[:2]
         if (not (args.display == "rs-gpu" or (args.display == "npdisp" and args.voodoo2)) or not args.llvm_mingw

@@ -7,6 +7,7 @@
 #include <d3d8.h>
 #include <stddef.h>
 #include "layout.h"
+#include "../../../Sources/NP2Core/rs/nd2_lfb.h"
 #include "../../../Sources/NP2Core/rs/voodoo2/glide8.h"
 #include "tmupipe.h"
 #include "gamma.h"
@@ -64,6 +65,7 @@ typedef struct {
 #endif
     TextureSource image[2];
     unsigned front, lfb;
+    unsigned lfb_alpha, lfb_depth;
 } State;
 
 enum { MAX_BATCH = 3 * 512, MAX_PROGRAMS = 16 };
@@ -73,6 +75,7 @@ static struct {
     IDirect3DDevice8 *dev;
     D3DPRESENT_PARAMETERS pp;
     IDirect3DSurface8 *locked, *locked_z;
+    IDirect3DTexture8 *linear_texture;
     D3DLOCKED_RECT rect, rect_z;
     unsigned lock_type, lock_target, lock_origin, lock_format, lock_layout;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
@@ -110,6 +113,7 @@ static BOOL success(HRESULT hr)
 static BOOL flush(void);
 static BOOL end_scene(void);
 static BOOL select_page(BOOL front);
+static unsigned display_query(unsigned query);
 static void invalidate(void)
 {
     flush();
@@ -258,7 +262,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.mirror = got_caps && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
 #endif
     g.state = (State){.width = w, .height = h, .right = w, .bottom = h, .order = order, .origin = origin,
-        .compare = 1, .test = 7, .src = 4, .mask = 1, .constant = 0xffffffffu,
+        .compare = 1, .test = 7, .src = 4, .mask = 1, .constant = 0xffffffffu, .lfb_alpha = 255,
         .rgb = {1, 0, 0, 0, 0}, .alpha = {1, 0, 0, 0, 0}, .op = {{1, 0, 1, 0, 0, 0}}};
     g.dirty = TRUE;
     GLIDE_EVENT("opened %u x %u, per-pixel depth %d", w, h, g.glide_depth);

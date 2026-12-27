@@ -1,17 +1,19 @@
 /* A Glide state contains no D3D object, vertex pointer or texture pointer.
  * Keep the Glide 2 representation inside the application's opaque storage.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
-typedef struct { uint32_t address; uint8_t large, small, aspect, format, mask; } SavedTexture;
+// Use the old alignment padding on unit 0 for the LFB constants.
+typedef struct { uint32_t address; uint8_t large, small, aspect, format, mask, lfb[3]; } SavedTexture;
+_Static_assert(sizeof(SavedTexture) == 12, "Glide saved texture ABI");
 typedef struct {
     uint32_t magic;
     BYTE fields[offsetof(State, image)];
     SavedTexture image[2];
 } SavedState;
 
-// Encode five flags in the tag so old opaque records retain every
+// Encode the flags in the tag so old opaque records retain every
 // offset. Older tags decode to a back target with ARGB LFB writes.
 // The Glide 2 / 3 discriminator (bit 24) is outside the flag field.
-enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27 };
+enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26 };
 
 #ifdef RS_GLIDE3
 enum { STATE_MAGIC = 0x33544752 };
@@ -31,7 +33,13 @@ void WINAPI grGlideGetState(void *out)
         const TextureSource *src = s->image + i;
         if (!src->bound) continue;
         const Layout *l = &src->layout;
-        saved.image[i] = (SavedTexture){src->address, l->large, l->small, l->aspect, l->format, l->mask};
+        saved.image[i] = (SavedTexture){src->address, l->large, l->small, l->aspect, l->format, l->mask, {0}};
+    }
+    if (s->lfb_alpha != 255 || s->lfb_depth) {
+        saved.magic ^= SAVED_LINEAR;
+        saved.image[0].lfb[0] = (BYTE)s->lfb_alpha;
+        saved.image[0].lfb[1] = (BYTE)s->lfb_depth;
+        saved.image[0].lfb[2] = (BYTE)(s->lfb_depth >> 8);
     }
     memcpy(out, &saved, sizeof saved);
 }
@@ -42,10 +50,13 @@ void WINAPI grGlideSetState(const void *in)
     SavedState saved;
     memcpy(&saved, in, sizeof saved);
     unsigned flags = saved.magic ^ STATE_MAGIC;
-    if (flags & ((1u << SAVED_LFB_SHIFT) - 1)) return;
+    if (flags & (SAVED_LINEAR - 1)) return;
     State s = {0};
     s.front = !!(flags & SAVED_FRONT);
     s.lfb = (flags >> SAVED_LFB_SHIFT) & 15;
+    s.lfb_alpha = flags & SAVED_LINEAR ? saved.image[0].lfb[0] : 255;
+    if (flags & SAVED_LINEAR)
+        s.lfb_depth = saved.image[0].lfb[1] | (saved.image[0].lfb[2] << 8);
     memcpy(&s, saved.fields, sizeof saved.fields);
     if (s.width != g.state.width || s.height != g.state.height || s.order != g.state.order ||
         s.origin > 1 || s.left > s.width || s.right > s.width || s.top > s.height ||

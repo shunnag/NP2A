@@ -77,6 +77,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.DeviceType = 1; // HAL
         c.Caps2 = D3DCAPS2_CANRENDERWINDOWED;
 #ifdef RS_XPDM_GPU
+        // Local dynamic textures use the same lock and heap as DDI 9.
+        c.Caps2 |= 0x20000000u; // D3DCAPS2_DYNAMICTEXTURES
         if (primary && primary->display_ramp) c.Caps2 |= DDCAPS2_PRIMARYGAMMA;
 #endif
         c.PresentationIntervals = D3DPRESENT_INTERVAL_IMMEDIATE;

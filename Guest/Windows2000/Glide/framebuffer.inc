@@ -2,6 +2,7 @@
  * a Direct3D surface beyond unlock, reset or device destruction.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "lfb.h"
+#include "linear.inc"
 
 static union {
     WORD narrow[1024 * 768];
@@ -66,9 +67,11 @@ static BOOL release_mapping(IDirect3DSurface8 *surface)
 static BOOL unlock_surface(void)
 {
     if (!g.locked) return FALSE;
-    if (g.lock_type == WRITE_BUFFER && (g.lock_origin || g.lock_format || g.lock_layout))
+    BOOL ok = TRUE;
+    if (g.linear_texture) ok = linear_end();
+    else if (g.lock_type == WRITE_BUFFER && (g.lock_origin || g.lock_format || g.lock_layout))
         map_linear(TRUE);
-    BOOL ok = !g.locked_z || release_mapping(g.locked_z);
+    if (g.locked_z && !release_mapping(g.locked_z)) ok = FALSE;
     if (!release_mapping(g.locked)) ok = FALSE;
     g.locked = g.locked_z = NULL;
     g.rect = g.rect_z = (D3DLOCKED_RECT){0};
@@ -96,10 +99,11 @@ static IDirect3DSurface8 *acquire_mapping(BOOL depth, unsigned mode, D3DLOCKED_R
 // The auxiliary buffer is shared by both pages. A depth-only lock must
 // leave the front/back association alone. Acquire both mappings before
 // exposing or editing either one for a combined write.
-static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format)
+static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipeline)
 {
     unsigned w = g.state.width, h = g.state.height;
-    BOOL pair = lfb_combined(format);
+    BOOL pair = lfb_combined(format) || (pipeline && buffer != AUX_BUFFER &&
+                                        g.pp.EnableAutoDepthStencil && (g.state.depth || g.state.write_z));
     if (mode > 1 || !lfb_write_format(buffer, format) || (buffer == FRONT && !g.pages) ||
         ((pair || buffer == AUX_BUFFER) && (!g.pp.EnableAutoDepthStencil ||
          g.pp.AutoDepthStencilFormat != D3DFMT_D16_LOCKABLE)) ||
@@ -129,9 +133,15 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
 {
     GLIDE_EVENT("lock %x %u %x %u %d", type, buffer, format, origin, pipeline);
     unsigned mode = type & ~16u;
-    if (!out || out->size < sizeof *out || origin > 1 || (mode == WRITE_BUFFER && pipeline)) return FALSE;
+    pipeline = mode == WRITE_BUFFER && pipeline;
+    if (!out || out->size < sizeof *out || origin > 1 || (pipeline && !linear_supported())) return FALSE;
     if (mode == READ_BUFFER || format == 0xff) format = buffer == AUX_BUFFER ? LFB_ZA16 : 0;
-    if (!begin_lfb(mode, buffer, format)) return FALSE;
+    if (!begin_lfb(mode, buffer, format, pipeline)) return FALSE;
+    if (pipeline) {
+        if (linear_begin(format, origin, out)) return TRUE;
+        unlock_surface();
+        return FALSE;
+    }
     unsigned layout = mode == WRITE_BUFFER ? g.state.lfb : 0;
     // ZA16 is a native 16-bit word. Ignore RGB channel order, but
     // honour both byte reversal and half-word swapping on writes.
@@ -169,15 +179,22 @@ BOOL WINAPI grLfbWriteRegion(unsigned buffer, unsigned x, unsigned y, unsigned f
 #endif
                             int pitch, const void *data)
 {
-#ifdef RS_GLIDE3
-    if (pipeline) return FALSE;
-#endif
     GLIDE_EVENT("write %u %u %u %u %u %u %d", buffer, x, y, format, w, h, pitch);
     unsigned bytes = format >= 4 && format != LFB_ZA16 ? 4 : 2;
+    if (!data || !rectangle_ok(x, y, w, h, pitch, bytes) || !lfb_write_format(buffer, format)) return FALSE;
+#ifdef RS_GLIDE3
+    if (pipeline) {
+        Mapping2 view = {.size = sizeof view};
+        if (!grLfbLock(WRITE_BUFFER, buffer, format, 0, TRUE, &view)) return FALSE;
+        for (unsigned j = 0; j < h; ++j)
+            lfb_copy((BYTE *)view.pixels + (y + j) * view.stride + x * bytes,
+                     (const BYTE *)data + (int)j * pitch, w * (bytes / 2));
+        return grLfbUnlock(WRITE_BUFFER, buffer);
+    }
+#endif
     // Convert only the requested rectangle. A raw surface lock avoids
     // applying the selected colour order and swizzle a second time.
-    if (!data || !rectangle_ok(x, y, w, h, pitch, bytes) ||
-        !begin_lfb(WRITE_BUFFER, buffer, format)) return FALSE;
+    if (!begin_lfb(WRITE_BUFFER, buffer, format, FALSE)) return FALSE;
     unsigned layout = g.state.lfb;
     if (buffer == AUX_BUFFER) {
         format = 0;

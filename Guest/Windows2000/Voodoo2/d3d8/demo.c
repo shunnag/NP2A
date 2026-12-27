@@ -39,7 +39,7 @@ static const struct {
     {D3DFMT_R3G3B2,   1, {0x4d, 0x18, 0xae},       {0x496d55, 0xffffff, 0xb66daa}},
     {D3DFMT_A8R3G3B2, 2, {0x664d, 0x5218, 0x73ae}, {0x496d55, 0x525252, 0xb66daa}}
 };
-static BOOL channel_test, lod_test, aniso_test;
+static BOOL channel_test, lod_test, aniso_test, dynamic_test;
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
@@ -107,11 +107,56 @@ static unsigned channel_index(unsigned slot)
     return slot + (slot == IMAGES - 1 && bits == 32);
 }
 
+// Reuse each bound texture across three frames. Discard changes the
+// entire image. A later, inset update must preserve its new border.
+static BOOL update_dynamic(unsigned level)
+{
+    const RECT inset = {32, 32, 96, 96};
+    for (unsigned n = 0; n < IMAGES; ++n) {
+        unsigned bytes = n < 4 ? 2 : 4;
+        for (unsigned pass = 0; pass < 2; ++pass) {
+            unsigned side = pass ? 64 : 128;
+            D3DLOCKED_RECT rect;
+            TRY("Dynamic lock", IDirect3DTexture8_LockRect(images[n], 0, &rect,
+                pass ? &inset : NULL, pass ? 0 : D3DLOCK_DISCARD));
+            if (!rect.pBits || rect.Pitch < (int)(side * bytes) || (rect.Pitch & (bytes - 1)) ||
+                (unsigned)rect.Pitch > 0x7fffffff / side) {
+                IDirect3DTexture8_UnlockRect(images[n], 0);
+                operation = "Dynamic pitch";
+                hr = E_FAIL;
+                return FALSE;
+            }
+            DWORD value = texel(n, level + (pass ? 0 : 3));
+            for (unsigned y = 0; y < side; ++y) {
+                BYTE *row = (BYTE *)rect.pBits + y * rect.Pitch;
+                if (bytes == 2) for (unsigned x = 0; x < side; ++x) ((WORD *)row)[x] = (WORD)value;
+                else for (unsigned x = 0; x < side; ++x) ((DWORD *)row)[x] = value;
+            }
+            TRY("Dynamic unlock", IDirect3DTexture8_UnlockRect(images[n], 0));
+        }
+    }
+    return TRUE;
+}
+
 static BOOL textures(void)
 {
+    if (dynamic_test) {
+        D3DCAPS8 caps;
+        TRY("Dynamic textures", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
+        if (!(caps.Caps2 & D3DCAPS2_DYNAMICTEXTURES)) {
+            hr = D3DERR_NOTAVAILABLE;
+            return FALSE;
+        }
+    }
     for (unsigned n = 0; n < IMAGES; n++) {
         unsigned k = channel_index(n);
         D3DFORMAT format = channel_test ? channel8[k].format : formats[n];
+        if (dynamic_test) {
+            TRY("Dynamic texture", IDirect3DDevice8_CreateTexture(dev, 128, 128, 1, D3DUSAGE_DYNAMIC,
+                                                                  format, D3DPOOL_DEFAULT, images + n));
+            if (!check_levels(images[n], 1)) return FALSE;
+            continue;
+        }
         TRY("CreateTexture", IDirect3DDevice8_CreateTexture(dev, 128, 128, 0, 0, format,
                                                             D3DPOOL_MANAGED, images + n));
         if (!check_levels(images[n], 8)) return FALSE;
@@ -264,6 +309,7 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         p->rhw = 1;
         p->color = 0xffffffff;
         float scale = level == 0 ? .5f : level == 1 ? 1.f : 2.f;
+        if (dynamic_test) scale = 1.f;
         if (lod_test && !level) scale = .125f; // 128 texels / 64 pixels at 1/8 scale, LOD -2
         p->u = (aniso_test ? 4.f : scale) * x / SIDE;
         p->v = (aniso_test ? .5f : scale) * y / SIDE;
@@ -441,6 +487,11 @@ static BOOL pixels(unsigned level)
         for (unsigned y = 0; y < 64; ++y) {
             const BYTE *row = (BYTE *)rect.pBits + (top(n) + y) * rect.Pitch;
             for (unsigned x = left(n); x < left(n) + 64; ++x) {
+                if (dynamic_test) {
+                    BOOL inside = x - left(n) - 16 < 32 && y - 16 < 32;
+                    expected = colors[(n + level + (inside ? 0 : 3)) % IMAGES];
+                    if (level == 2) expected &= 0xffe0;
+                }
                 if (bits == 16) actual = ((const WORD *)row)[x];
                 else {
                     DWORD c = ((const DWORD *)row)[x];
@@ -566,6 +617,7 @@ static BOOL mode(IDirect3D8 *api)
                                                                               D3DTEXF_ANISOTROPIC));
     }
     for (unsigned level = 0; level < 3; level++) {
+        if (dynamic_test && !update_dynamic(level)) return FALSE;
         // Eight texels along U and one along V. At 2x/4x/8x the mip
         // should move from level two through one to zero.
         if (aniso_test)
@@ -695,14 +747,15 @@ void start(void)
     software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
                !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat") || !lstrcmpiA(name, "swvspec");
-    software = software || !lstrcmpiA(name, "swlockz");
+    software = software || !lstrcmpiA(name, "swlockz") || !lstrcmpiA(name, "swdynamic");
     mode = software ? name + 2 : name;
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
     aniso_test = !lstrcmpiA(mode, "aniso");
     scanout = !lstrcmpiA(mode, "scanout");
     lockz = !lstrcmpiA(mode, "lockz");
-    if (scanout || lockz) mode = "tl";
+    dynamic_test = !lstrcmpiA(mode, "dynamic");
+    if (scanout || lockz || dynamic_test) mode = "tl";
     state_test = !lstrcmpiA(mode, "state");
     if (state_test) mode = "psvb";
     keep_test = !lstrcmpiA(mode, "keep");
@@ -735,6 +788,7 @@ void start(void)
                       skin ? "XYZB1, XYZB2 and XYZB3" :
                       channel_test ? "7 channel formats, 3 mip levels" :
                       lockz ? "Depth rectangle locks and Z comparisons" :
+                      dynamic_test ? "Dynamic textures, discard and partial writes" :
                       scanout ? "Scan lines, vertical blank and flip intervals" :
                       aniso_test ? "Anisotropic minification" :
                       lod_test ? "Signed mip bias and maximum mip level" :

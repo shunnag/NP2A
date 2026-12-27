@@ -72,10 +72,22 @@ static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format)
 }
 #endif
 
+#ifdef RS_XPDM_GPU
+static BOOL end_lfb8(void)
+{
+    if (!primary || !primary->lfb_window) return FALSE;
+    primary->lfb_window = 0;
+    return packet8(primary->registers, ND2_LFB_END, NULL);
+}
+#endif
+
 // All context operations share the same lock as the display mapping.
 static void clear_context(void)
 {
     if (owner) {
+#ifdef RS_XPDM_GPU
+        end_lfb8();
+#endif
         if (primary) request(primary->port, TEST_END, NULL, 0, NULL, 0);
 #ifdef RS_XPDM_VS
         free_programs8(owner);
@@ -359,6 +371,7 @@ static DWORD APIENTRY rs_destroy(PDD_DESTROYSURFACEDATA d)
     if (owner && s && s->lpGbl && !(s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
         (base || (s->ddsCaps.dwCaps & DDSCAPS_FLIP))) {
 #ifdef RS_XPDM_GPU
+        if (primary && primary->lfb_window == base) end_lfb8();
         release_surface8(owner, 0, base);
 #endif
         if (owner->target.base == base || (base && owner->target.depth == base))

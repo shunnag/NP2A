@@ -27,7 +27,8 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
         if (bytes != sizeof(int)) return 0;
         data[0] = grSstIsBusy();
         break;
-    case 0x09: case 0x0e: case 0x10: case 0x23: break;
+    case 0x09: data[0] = linear_supported(); break;
+    case 0x0e: case 0x10: case 0x23: break;
     case 0x0a: data[0] = 256; break;
     case 0x0b: data[0] = 3; break;
     case 0x0c: data[0] = 4 << 20; break;

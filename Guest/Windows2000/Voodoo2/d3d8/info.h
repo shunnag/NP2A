@@ -30,7 +30,7 @@ static const WCHAR *shader_version(WCHAR *text, DWORD version)
 static BOOL describe8(IDirect3D8 *api)
 {
     static D3DADAPTER_IDENTIFIER8 id;
-    static WCHAR message[512], name[80], vs[12], ps[12];
+    static WCHAR message[768], name[80], vs[12], ps[12];
     D3DDISPLAYMODE mode;
     D3DCAPS8 caps;
     TRY("GetAdapterDisplayMode", IDirect3D8_GetAdapterDisplayMode(api, D3DADAPTER_DEFAULT, &mode));
@@ -46,6 +46,7 @@ static BOOL describe8(IDirect3D8 *api)
     wsprintfW(message,
               L"%s\r\n%u x %u  %s\r\n\r\n"
               L"T&L  %s     D16  %s     D24S8  %s\r\n"
+              L"D16_LOCKABLE  %s     %s  %s\r\n"
               L"%s  %u x %u     %s  %u\r\n"
               L"%s  %u     %s  %u\r\n"
               L"DOT3  %s     BUMP  %s     BUMP + L  %s\r\n"
@@ -55,6 +56,9 @@ static BOOL describe8(IDirect3D8 *api)
               name[0] ? name : L"Direct3D 8 HAL", mode.Width, mode.Height, color,
               presence(caps.DevCaps & D3DDEVCAPS_HWTRANSFORMANDLIGHT),
               depth_type(api, f, D3DFMT_D16), depth_type(api, f, D3DFMT_D24S8),
+              depth_type(api, f, D3DFMT_D16_LOCKABLE),
+              ja ? L"動的テクスチャ" : L"Dynamic textures",
+              presence(caps.Caps2 & D3DCAPS2_DYNAMICTEXTURES),
               ja ? L"最大テクスチャ" : L"Max texture", caps.MaxTextureWidth, caps.MaxTextureHeight,
               ja ? L"同時使用枚数" : L"Simultaneous", caps.MaxSimultaneousTextures,
               ja ? L"合成段数" : L"Blend stages", caps.MaxTextureBlendStages,

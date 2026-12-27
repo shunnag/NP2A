@@ -40,6 +40,8 @@ EXPORTS
     _grGlideSetState@4
     _grGlideSetVertexLayout@4
     _grGlideShutdown@0
+    _grLfbConstantAlpha@4
+    _grLfbConstantDepth@4
     _grLfbLock@24
     _grLfbReadRegion@28
     _grLfbUnlock@8

@@ -350,6 +350,7 @@ def main():
                          "Guest/Windows2000/Glide/check-front.inc",
                          "Guest/Windows2000/Glide/lfb.h", "Guest/Windows2000/Glide/check-lfb.inc",
                          "Guest/Windows2000/Glide/check-aux.inc",
+                         "Guest/Windows2000/Glide/linear.inc", "Guest/Windows2000/Glide/check-pipe.inc",
                          "Tests/RS/Voodoo2/Glide/lfb.c",
                          "Tests/RS/Voodoo2/Glide/vertex3.c",
                          "Tests/RS/Voodoo2/Glide/combine.c", "Guest/Windows2000/Glide/combine.h",
@@ -462,6 +463,8 @@ def main():
                 require({"Patches/NP2kai/0126-rs-voodoo2.patch", "Sources/NP2Core/rs/voodoo2.c",
                          "Patches/NP2kai/0128-rs-voodoo2-movsd.patch", "Sources/NP2Core/rs/voodoo2/upload.h",
                          "Sources/NP2Core/rs/nd2_rect.h", "Sources/NP2Core/rs/voodoo2/transfer.h",
+                         "Sources/NP2Core/rs/nd2_lfb.h", "Sources/NP2Core/rs/nd2_lfb_math.h",
+                         "Sources/NP2Core/rs/nd2_lfb_store.h", "Sources/NP2Core/rs/dither565.h",
                          "Sources/NP2Core/rs/voodoo2/fifo.h", "Sources/NP2Core/rs/voodoo2/metal.m"} <= paths,
                         label + " lost the Voodoo2 decoder or accelerator")
                 thread = files["Sources/NP2Kit/Session/EmulationThread.swift"]

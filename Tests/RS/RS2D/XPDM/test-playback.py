@@ -461,6 +461,8 @@ with TemporaryDirectory() as folder:
     assert lfb.glide_mode == "lfb" and not lfb.glide_front
     aux = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-aux16"])
     assert aux.glide_mode == "aux16" and not aux.glide_lfb
+    pipe = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-pipe"])
+    assert pipe.glide_mode == "pipe" and not pipe.glide_aux16
     assert app["glide_gamma_rgb"](0, 2) == (0, 0, 0)
     assert app["glide_gamma_rgb"](0xffff, 3) == (255, 255, 255)
     assert app["glide_gamma_rgb"](0x4108, 3) == (106, 20, 11)
@@ -470,6 +472,9 @@ with TemporaryDirectory() as folder:
     assert bias.rsdx8_mode == "lod"
     af = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-aniso"])
     assert af.rsdx8_mode == "aniso"
+    dynamic = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder,
+                               "--rsdx8-dynamic", "--rsdx8-sw"])
+    assert dynamic.rsdx8_mode == "dynamic" and dynamic.rsdx8_sw
     scan8 = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-scanout"])
     assert scan8.rsdx8_mode == "scanout"
     for version in ([], ["--glide-api", "2"]):
@@ -491,6 +496,9 @@ with TemporaryDirectory() as folder:
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-lfb", "--glide-aux16"],
                          capture_output=True)
     assert bad.returncode == 2 and b"--glide-aux16 requires" in bad.stderr, bad.stderr
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-aux16", "--glide-pipe"],
+                         capture_output=True)
+    assert bad.returncode == 2 and b"--glide-pipe requires" in bad.stderr, bad.stderr
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
     assert delayed.presentation_start == 75
@@ -530,6 +538,7 @@ with TemporaryDirectory() as folder:
         (["--glide-front"], b"--glide-front requires"),
         (["--glide-lfb"], b"--glide-lfb requires"),
         (["--glide-aux16"], b"--glide-aux16 requires"),
+        (["--glide-pipe"], b"--glide-pipe requires"),
         (["--rsdx9-clip"], b"--rsdx9-clip requires"),
         (["--rsdx9-formats"], b"--rsdx9-formats requires"),
         (["--rsdx9-event"], b"--rsdx9-event requires"),
@@ -549,6 +558,7 @@ with TemporaryDirectory() as folder:
         (["--mouse", "12500:L+2"], b"--mouse requires"),
         (["--keys", "12500:return+4"], b"--keys requires"),
         (["--rsdx8-keep"], b"no Direct3D 8 scene"),
+        (["--rsdx8-dynamic"], b"no Direct3D 8 scene"),
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),
