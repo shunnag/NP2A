@@ -75,6 +75,10 @@ static void rs8_finish_frame(void)
     }
     d->fence = NULL;
     rs8_owner = NULL;
+    if (f.flipped) {
+        d->composited = false;
+        d->dirty = true;
+    }
     if (d->display_event) {
         rs8_time.submit += ready - start;
         rs8_time.copy += rs_boost_time() - ready;

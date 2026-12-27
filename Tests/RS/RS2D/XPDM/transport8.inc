@@ -3,6 +3,16 @@
 static BOOL packet8(volatile ULONG *port, DWORD op, const void *p)
 {
     if (!port) return FALSE;
+#ifdef RS_XPDM_GPU
+    // The first packet after the page switch needs the shared planes.
+    // While the previous GPU pass owns them, let the guest take timer
+    // interrupts. The normal command still fences on timeout or failure.
+    if (primary && primary->pending_flip && port == primary->registers) {
+        primary->pending_flip = FALSE;
+        for (unsigned n = 0; n < 65536; ++n)
+            if (port[ND2_FLIP_POLL / 4] != ND2_GPU_FLIP) break;
+    }
+#endif
     __asm__ volatile("" ::: "memory");
     port[13] = (ULONG)p;
     port[14] = op;

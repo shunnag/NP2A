@@ -468,6 +468,12 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        // DDI 8 also supports scanout. Exercise it on the 24 base
+        // frames without requiring the entire DDI 9 shader sequence.
+        if (!lstrcmpiA(p+1, "/raster") || !lstrcmpiA(p+1, "/rastersw")) {
+            scanout = TRUE;
+            software = !lstrcmpiA(p+1, "/rastersw");
+        }
         for (unsigned i = 0; i < sizeof probes / sizeof probes[0]; ++i) {
             BOOL sw = !lstrcmpiA(p+1, probes[i].sw);
             if (!sw && lstrcmpiA(p+1, probes[i].hw)) continue;

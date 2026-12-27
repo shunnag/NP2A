@@ -55,14 +55,14 @@ static uint32_t mix_port(unsigned off, bool write, uint32_t value)
     return 0;
 }
 
-static uint64_t display_clock(uint32_t *hz, bool poll)
+static uint64_t display_clock(uint32_t *hz, unsigned wait_ns)
 {
     *hz = pccore.realclock;
     uint64_t ticks = rs_mp_device_ticks();
-    // A blocking poll may idle this CPU up to 10 us, bounded by its
-    // current budget. Other CPUs, IRQs and timers still run normally.
-    if (poll && CPU_REMCLOCK > 0) {
-        int32_t delay = (int32_t)(*hz / 100000);
+    // Only a blocking poll may idle this CPU, bounded by its current
+    // budget. Other CPUs, IRQs and timers still run normally.
+    if (wait_ns && CPU_REMCLOCK > 0) {
+        int32_t delay = (int32_t)((uint64_t)*hz * wait_ns / 1000000000);
         CPU_REMCLOCK -= delay < CPU_REMCLOCK ? delay : CPU_REMCLOCK;
     }
     return ticks;

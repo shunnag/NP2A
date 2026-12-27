@@ -20,6 +20,17 @@ static bool hold_pass(void)
     return true; // Keep the command pending even on a very fast device.
 }
 
+static bool ready_pass(void) { return false; }
+
+static unsigned flip_polls;
+static uint64_t flip_clock(uint32_t *hz, unsigned wait_ns)
+{
+    assert(wait_ns == 150);
+    ++flip_polls;
+    *hz = 235929600;
+    return 0;
+}
+
 static void frame_event(ND2 *d, unsigned event, uint32_t base)
 {
     assert(!d->fence && !rs8_pending());
@@ -74,13 +85,20 @@ static void frame_test(bool wide, unsigned mode)
     assert(!rs8_metal_map(&w));
     assert(rs8_queue.materials && !rs8_metal_submit(NULL, 0, &rs8_queue.region));
 
-    enum { STATUS = ND2_CONTROL + ND2_GPU_STATE };
+    enum { STATUS = ND2_CONTROL + ND2_GPU_STATE, POLL = ND2_CONTROL + ND2_FLIP_POLL };
+    flip_polls = 0;
+    if (mode >= 16) {
+        d.display_clock = flip_clock;
+        d.scan_base = 4 * XPDM_HEAP;
+        d.pixels[d.scan_base / 4] = wide ? 0x123456 : 0x07e0;
+    }
     if (mode >= 10) {
         assert(d.fence->busy == rs8_metal_busy);
         d.fence->busy = hold_pass;
         assert(nd2_read(&d, STATUS, 4) == ND2_GPU_DRAW);
         nd2_write(&d, STATUS, 4, 0);
         assert(!nd2_read(&d, STATUS, 2) && nd2_read(&d, STATUS, 4) == ND2_GPU_DRAW);
+        assert(!nd2_read(&d, POLL, 4) && !flip_polls && !d.fence->polled);
     }
     // Neither the original request nor the texture needs to remain valid.
     d.pixels[3 * XPDM_HEAP / 4] = 0;
@@ -94,11 +112,59 @@ static void frame_test(bool wide, unsigned mode)
     memset(input, 0xaa, 4096);
     assert(nd2_scanout(&d) && d.fence && !frame_events && !d.pixels[XPDM_HEAP / 4]);
     if (mode >= 10) assert(nd2_read(&d, STATUS, 4) == (ND2_GPU_IMAGE | XPDM_HEAP));
-    if (mode <= 3 || (mode >= 10 && mode < 14)) {
+    if (mode <= 3 || (mode >= 10 && mode != 14 && mode != 15)) {
+        assert(!nd2_read(&d, POLL, 4) && !flip_polls && !d.fence->polled);
         nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, XPDM_HEAP);
         assert(nd2_read(&d, ND2_CONTROL + ND2_SCAN, 4) == XPDM_HEAP && d.fence && !frame_events);
     }
     switch (mode) {
+    case 16: case 17: case 18: case 19: case 20: case 21: case 22: case 23: {
+        // Simulate two core invocations with no borrowed presenter in
+        // between. Reading a frame must not expose unfinished pixels.
+        nd2_write(&d, POLL, 4, 1);
+        assert(!nd2_read(&d, POLL, 2) && !nd2_read(&d, POLL - 1, 4));
+        assert(nd2_read(&d, STATUS, 4) == ND2_GPU_FLIP && !flip_polls && !d.fence->polled);
+        assert(nd2_read(&d, POLL, 4) == ND2_GPU_FLIP && flip_polls == 1 && d.fence->polled);
+        nd2_frame_end(&d);
+        assert(d.fence && d.fence->carried && d.fence->previous == 4 * XPDM_HEAP);
+        d.present = NULL;
+        d.present_context = NULL;
+        assert(nd2_scanout(&d)[0] == (wide ? 0x123456 : 0x00ff00));
+        d.dirty = d.resized = false;
+        assert(nd2_scanout(&d)[0] == (wide ? 0x123456 : 0x00ff00));
+        assert(d.fence && !delivered && !frame_events && !d.pixels[XPDM_HEAP / 4]);
+        d.present = present_frame;
+        d.present_context = &d;
+        if (mode <= 17) d.fence->busy = ready_pass;
+        nd2_frame_begin(&d);
+        if (mode <= 17) assert(!d.fence && delivered == 1);
+        else {
+            assert(d.fence && !delivered && nd2_read(&d, POLL, 4) == ND2_GPU_FLIP);
+            assert(flip_polls == 2);
+            if (mode <= 19) nd2_frame_end(&d); // At most one boundary.
+            else if (mode <= 21) {
+                d.fence->busy = ready_pass;
+                assert(!nd2_read(&d, POLL, 4) && flip_polls == 2);
+            } else nd2_read(&d, ND2_BASE + 4 * XPDM_HEAP, 1);
+        }
+        nd2_frame_end(&d);
+        assert(!nd2_read(&d, POLL, 4));
+        break;
+    }
+    case 24: case 25:
+        d.sync_status = true;
+        assert(!nd2_read(&d, POLL, 4) && !flip_polls && !d.fence);
+        break;
+    case 26: case 27:
+        // Older drivers only sample the ordinary status register.
+        assert(nd2_read(&d, STATUS, 4) == ND2_GPU_FLIP && !flip_polls);
+        nd2_frame_end(&d);
+        break;
+    case 28: case 29:
+        d.display_clock = NULL;
+        assert(!nd2_read(&d, POLL, 4) && !d.fence->polled && !flip_polls);
+        nd2_frame_end(&d);
+        break;
     case 14: case 15:
         // Reading the image status, as XPDM does just before the
         // switch, must complete both copies without presenting early.

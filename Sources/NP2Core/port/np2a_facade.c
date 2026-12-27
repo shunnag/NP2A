@@ -793,6 +793,7 @@ void np2a_run_frame(void)
 		start = np2a_clock_emulated_ns();
 		rs_turbo_begin();
 	}
+	nd2_frame_begin(&rs_nd2);
 #endif
 	np2a_input_apply();
 	np2a_clock_frame_begin();
@@ -804,9 +805,8 @@ void np2a_run_frame(void)
 #endif
 	pccore_exec(TRUE);
 #if defined(NP2A_RS)
-	/* Complete pending scene transfers even when the host does not
-	   request scanout. Never defer a flip into a later run_frame. */
-	nd2_sync(&rs_nd2);
+	/* Leave at most one busy, driver-polled page swap in flight. */
+	nd2_frame_end(&rs_nd2);
 	rs_frame_end();
 #endif
 #if defined(SUPPORT_IDEIO)

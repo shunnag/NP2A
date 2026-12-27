@@ -1106,10 +1106,11 @@ static void display_ramps(void)
 static uint64_t scan_tick;
 static uint32_t scan_hz;
 static unsigned scan_reads, scan_polls;
-static uint64_t scan_clock(uint32_t *hz, bool poll)
+static uint64_t scan_clock(uint32_t *hz, unsigned wait_ns)
 {
     *hz = scan_hz;
-    if (poll) ++scan_polls;
+    assert(!wait_ns || wait_ns == 10000);
+    if (wait_ns) ++scan_polls;
     else ++scan_reads;
     return scan_tick;
 }
@@ -1117,10 +1118,11 @@ static uint64_t scan_clock(uint32_t *hz, bool poll)
 static void scan_timing(void)
 {
     static const unsigned w[] = {640, 800, 1024}, h[] = {480, 600, 768}, n[] = {525, 628, 806};
-    assert(device.gpu && !nd2_features(get(ND2_GPU_FEATURES), ND2_RASTER));
+    assert(device.gpu && !(get(ND2_GPU_FEATURES) & (ND2_RASTER | ND2_WAIT_FLIP)));
     assert(!get(ND2_RASTER_STATUS) && !get(ND2_RASTER_POLL));
     device.display_clock = scan_clock;
-    assert(nd2_features(get(ND2_GPU_FEATURES), ND2_RASTER));
+    assert(nd2_features(get(ND2_GPU_FEATURES), ND2_RASTER | ND2_WAIT_FLIP));
+    assert(!get(ND2_FLIP_POLL));
     assert(!get(ND2_RASTER_STATUS) && !get(ND2_RASTER_POLL));
     for (unsigned bits = 16; bits <= 32; bits += 16) {
         for (unsigned i = 0; i < 3; ++i) {

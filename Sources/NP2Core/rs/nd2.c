@@ -759,7 +759,7 @@ static uint32_t raster(const ND2 *d, bool poll)
     // DMT vertical totals at the 60 Hz refresh rate advertised by XPDM.
     static const unsigned totals[3] = {525, 628, 806};
     uint32_t hz = 0;
-    uint64_t ticks = d->display_clock(&hz, poll);
+    uint64_t ticks = d->display_clock(&hz, poll ? 10000 : 0);
     if (!hz) return 0;
     // Split before multiplying, even for machines left on for years.
     uint64_t scaled = ticks % hz * 60;
@@ -786,7 +786,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                         ND2_SEPARATE_ALPHA | ND2_TWO_SIDED | ND2_ADDRESS_MODES | ND2_GLIDE_DEPTH |
                         ND2_CHANNEL_TEXTURES | ND2_SRGB | ND2_SAMPLER_LOD | ND2_GLIDE_MIPS |
                         ND2_ANISOTROPY | (d->output ? ND2_DISPLAY_RAMP : 0) |
-                        (d->display_clock ? ND2_RASTER : 0) : 0;
+                        (d->display_clock ? ND2_RASTER | ND2_WAIT_FLIP : 0) : 0;
     case ND2_HAS_XRGB: return d->output ? ND2_XRGB : 0;
     case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
     case 0x28:
@@ -838,13 +838,18 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
         if (value != d->scan_base && nd2_scan_valid(s, value)) {
             ND2Fence *f = d->fence;
             bool defer = f && f->image && !f->flipped && f->base == value;
-            if (defer) f->flipped = true;
-            else nd2_sync(d);
+            if (defer) {
+                f->previous = d->scan_base;
+                f->flipped = true;
+                d->scan_base = value;
+                break; // The old page remains visible until the copy completes.
+            }
+            nd2_sync(d);
             d->scan_base = value;
-            if (!defer && d->display_event) d->display_event(d, ND2_DISPLAY_FLIP, value);
+            if (d->display_event) d->display_event(d, ND2_DISPLAY_FLIP, value);
             d->composited = false;
             d->dirty = true;
-            if (!defer) nd2_present_flip(d);
+            nd2_present_flip(d);
         }
         break;
     case 0x34: s->address = value; s->status = 0; break;
@@ -867,12 +872,21 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
         return raster(d, off == ND2_RASTER_POLL);
     if (n == 4 && !(off & 3) && off >= MIX_ID && off < MIX_LIMIT && d->audio)
         return d->audio(off, false, 0);
-    if (off == ND2_GPU_STATE && n == 4 && d->fence) {
-        const ND2Fence *f = d->fence;
+    if ((off == ND2_GPU_STATE || off == ND2_FLIP_POLL) && n == 4 && d->fence) {
+        ND2Fence *f = d->fence;
+        bool poll = off == ND2_FLIP_POLL;
+        if (poll && (!d->display_clock || !d->gpu || !f->flipped)) return 0;
         // In deterministic runs the host GPU's scheduling must not
         // decide which path the guest takes. Keep submission async,
         // then fence on a status read, just as for a VRAM read.
         if (!d->sync_status && f->busy && f->busy()) {
+            if (poll) {
+                // Model a 150 ns device read only while waiting for a
+                // dependency. Ordinary status checks never idle the CPU.
+                uint32_t hz;
+                d->display_clock(&hz, 150);
+                f->polled = true;
+            }
             if (f->flipped) return ND2_GPU_FLIP;
             return f->image ? ND2_GPU_IMAGE | f->base : ND2_GPU_DRAW;
         }

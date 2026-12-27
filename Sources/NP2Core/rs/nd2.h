@@ -16,7 +16,7 @@ enum {
     ND2_RGB565 = 0x565, ND2_XRGB = 0x888,
     ND2_SCAN = 0x44, ND2_HAS_565 = 0x48, ND2_HAS_XRGB = 0x4c,
     ND2_HAS_GPU = 0x50, ND2_GPU_STATE = 0x54, ND2_GPU_FEATURES = 0x58,
-    ND2_RASTER_STATUS = 0x5c, ND2_RASTER_POLL = 0x60,
+    ND2_RASTER_STATUS = 0x5c, ND2_RASTER_POLL = 0x60, ND2_FLIP_POLL = 0x64,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -28,7 +28,7 @@ enum {
     ND2_ARGB_TARGET = 2, ND2_SEPARATE_ALPHA = 4, ND2_TWO_SIDED = 8, ND2_ADDRESS_MODES = 16,
     ND2_GLIDE_DEPTH = 32, ND2_CHANNEL_TEXTURES = 64, ND2_SRGB = 128, ND2_DISPLAY_RAMP = 256,
     ND2_SAMPLER_LOD = 512, ND2_GLIDE_MIPS = 1024, ND2_ANISOTROPY = 2048,
-    ND2_RASTER = 4096
+    ND2_RASTER = 4096, ND2_WAIT_FLIP = 8192
 };
 
 // The high word counts starts of active scanout modulo 65536. Lines
@@ -67,9 +67,11 @@ typedef struct {
 
 // Only the bus owner sets this fence. A page may become the logical
 // front before its pixels can be consumed by the CPU or a host scan.
+// A driver waiting for the next use of the planes can leave the old
+// page on screen for one more core call. Never retain the host sink.
 typedef struct {
-    uint32_t base;
-    bool image, flipped;
+    uint32_t base, previous;
+    bool image, flipped, polled, carried;
     bool (*busy)(void);
 } ND2Fence;
 
@@ -95,7 +97,7 @@ typedef struct ND2 {
     void (*display_event)(struct ND2 *, unsigned kind, uint32_t source);
     unsigned (*extension)(struct ND2 *, uint32_t op);
     uint32_t (*audio)(unsigned offset, bool write, uint32_t value);
-    uint64_t (*display_clock)(uint32_t *hz, bool poll);
+    uint64_t (*display_clock)(uint32_t *hz, unsigned wait_ns);
     // Only ordinary memory on the calling CPU. The page callback never
     // walks a device or exposes a guest pointer as a host address.
     uint8_t *(*page)(void *context, uint32_t linear, bool write);
@@ -119,6 +121,23 @@ typedef struct ND2 {
 static inline void nd2_sync(ND2 *d)
 {
     if (d->fence) d->gpu_finish();
+}
+
+// Only a busy, polled flip can cross a core boundary. Retire it with
+// this call's sink at the first opportunity, even if polling stopped.
+static inline void nd2_frame_begin(ND2 *d)
+{
+    ND2Fence *f = d->fence;
+    if (f && f->carried && (!f->busy || !f->busy())) nd2_sync(d);
+}
+
+static inline void nd2_frame_end(ND2 *d)
+{
+    ND2Fence *f = d->fence;
+    if (!f) return;
+    if (f->flipped && f->polled && !f->carried && !d->sync_status && f->busy && f->busy())
+        f->carried = true;
+    else nd2_sync(d);
 }
 
 bool nd2_create(ND2 *, uint8_t *(*page)(void *, uint32_t, bool), void *context);

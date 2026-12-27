@@ -976,6 +976,8 @@ def options(argv=None, *, training=False):
     probe.add_argument("--rsdx8-fd", type=int, metavar="FRAME", help="build and run the Direct3D 8 pixel checks")
     probe.add_argument("--rsdx9-fd", type=int, metavar="FRAME", help="test the system Direct3D 9 HAL on RS-GPU")
     p.add_argument("--rsdx9-sw", action="store_true", help="use Direct3D 9 software vertex processing")
+    p.add_argument("--rsdx9-raster", action="store_true",
+                   help="check scanout and the 24 base frames on DDI 8 or 9")
     previous = ""
     for name, (_, description) in DX9_PROBES.items():
         p.add_argument("--rsdx9-" + name, action="store_true", help="include " + description + previous)
@@ -1067,6 +1069,10 @@ def options(argv=None, *, training=False):
             if args.rsdx9_fd is None:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd")
             args.rsdx9_mode = "surface" if name == "surfaces" else name
+    if args.rsdx9_raster:
+        if args.rsdx9_fd is None or args.rsdx9_mode:
+            p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
+        args.rsdx9_mode = "raster"
     args.glide_api = args.glide_api or 2
     # The probes are mutually exclusive. Preserve zero to diagnose it below.
     frame = args.probe_frame = next((f for f in (args.rsinfo_fd, args.rsinfo, args.rshal_fd, args.rsdx8_fd,

@@ -134,10 +134,10 @@ static unsigned pointer_pixel(const ND2 *d, unsigned x, unsigned y, uint32_t bg)
 
 // RGB565 belongs only to the RS miniport. Preserve both guest buffers
 // across flips. Expand just the changed words (including byte stores).
-static const uint32_t *rgb565_scanout(ND2 *d, unsigned count)
+static const uint32_t *rgb565_scanout(ND2 *d, unsigned base, unsigned count)
 {
     if (d->composited && !d->dirty && !d->resized) return d->output;
-    unsigned base = d->scan_base, first = 0, last = count;
+    unsigned first = 0, last = count;
     if (d->composited && !d->resized) {
         if (d->changed_start > base) first = (d->changed_start - base) / 2;
         if (d->changed_end < base + count * 2)
@@ -174,11 +174,16 @@ const uint32_t *nd2_scanout(ND2 *d)
 {
     unsigned w, h;
     if (!nd2_geometry(d, &w, &h)) return NULL;
-    // All queued transfers targeted hidden pages when issued.
-    if (d->fence && d->fence->flipped) nd2_sync(d);
-    if (d->state.active == ND2_RGB565) return rgb565_scanout(d, w * h);
+    // During a cooperative wait all transfers still target hidden
+    // pages. A guest access to VRAM will fence before modifying either.
+    unsigned base = d->scan_base;
+    if (d->fence && d->fence->flipped) {
+        if (d->fence->carried) base = d->fence->previous;
+        else nd2_sync(d);
+    }
+    if (d->state.active == ND2_RGB565) return rgb565_scanout(d, base, w * h);
     if (d->state.active == ND2_XRGB) {
-        const uint32_t *src = d->pixels + d->scan_base / 4;
+        const uint32_t *src = d->pixels + base / 4;
         const ND2Ramp *r = d->ramp;
         if (!r) return src;
         if (d->composited && !d->dirty && !d->resized) return d->output;

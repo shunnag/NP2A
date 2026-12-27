@@ -247,8 +247,9 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
     EngAcquireSemaphore(lock);
 #ifdef RS_XPDM_GPU
     DWORD blank = 0;
-    if (!can_flip(p) ||
-        !rs_can_switch(p->registers[ND2_GPU_STATE / 4], back->fpVidMem, d->dwFlags & DDFLIP_DONOTWAIT)) {
+    BOOL active = can_flip(p);
+    DWORD state = active ? p->registers[ND2_GPU_STATE / 4] : 0;
+    if (!active || !rs_can_switch(state, back->fpVidMem, d->dwFlags & DDFLIP_DONOTWAIT)) {
         d->ddRVal = DDERR_WASSTILLDRAWING;
         EngReleaseSemaphore(lock);
         return DDHAL_DRIVER_HANDLED;
@@ -269,6 +270,7 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
     if (scan_page(p, back->fpVidMem)) {
 #ifdef RS_XPDM_GPU
         p->last_blank = blank;
+        p->pending_flip = p->wait_flip && state == (ND2_GPU_IMAGE | back->fpVidMem);
 #endif
         PDD_SURFACE_MORE more = d->lpSurfCurr->lpSurfMore;
         PDD_SURFACE_MORE next = d->lpSurfTarg->lpSurfMore;
@@ -441,6 +443,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
     p->anisotropy = nd2_features(features, ND2_ANISOTROPY);
     p->raster = nd2_features(features, ND2_RASTER);
+    p->wait_flip = nd2_features(features, ND2_WAIT_FLIP);
     p->argb = nd2_features(features, ND2_ARGB_TARGET);
     p->alpha_blend = nd2_features(features, ND2_ARGB_TARGET | ND2_SEPARATE_ALPHA);
     EngReleaseSemaphore(lock);
@@ -452,6 +455,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
     p->anisotropy = nd2_features(features, ND2_ANISOTROPY);
     p->raster = nd2_features(features, ND2_RASTER);
+    p->wait_flip = nd2_features(features, ND2_WAIT_FLIP);
     EngReleaseSemaphore(lock);
 #endif
     *n = 1;
@@ -537,6 +541,7 @@ void APIENTRY DrvDisableDirectDraw(DHPDEV dh)
     if (primary == (Display *)dh) {
 #ifdef RS_XPDM_GPU
         primary->last_blank = 0;
+        primary->pending_flip = FALSE;
 #endif
         scan_page(primary, 0);
         clear_context();

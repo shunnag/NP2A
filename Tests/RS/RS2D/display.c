@@ -25,6 +25,7 @@ typedef struct {
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, npot, ps20, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
     BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, anisotropy, raster;
+    BOOL wait_flip, pending_flip;
     ULONG last_blank;
 #endif
 #endif
@@ -188,6 +189,7 @@ BOOL APIENTRY DrvAssertMode(DHPDEV display, BOOL enable)
         Display *active = enable && p->surface ? p : NULL;
 #ifdef RS_XPDM_GPU
         p->last_blank = 0;
+        p->pending_flip = FALSE;
 #endif
 #ifdef RS_XPDM_LAB
         if (primary != active) clear_context();
