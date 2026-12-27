@@ -25,12 +25,13 @@ static void environment(void)
         v.dwMinorVersion || v.dwBuildNumber != 2195 || !rs_machine())
         stop(L"NP2A-RS の標準の RS-CPU と Windows 2000 の組み合わせで使用してください。");
     static DISPLAY_DEVICEA d = {.cb = sizeof d};
-    BOOL gpu = FALSE;
+    BOOL display = FALSE;
     for (DWORD i = 0; i < 16 && EnumDisplayDevicesA(NULL, i, &d, 0); ++i)
         if ((d.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) &&
-            !lstrcmpiA(d.DeviceString, "NP2A-RS RS-GPU"))
-            gpu = TRUE;
-    if (!gpu) stop(L"先に画面を RS-GPU に設定し、Windows を再起動してください。");
+            (!lstrcmpiA(d.DeviceString, "NP2A-RS RS-GPU") ||
+             !lstrcmpiA(d.DeviceString, "Neko Project 21/W Display Adapter")))
+            display = TRUE;
+    if (!display) stop(L"先に画面を RS-GPU または NPDISP に設定し、Windows を再起動してください。");
 
     char path[MAX_PATH];
     DWORD n = GetModuleFileNameA(NULL, path, sizeof path);

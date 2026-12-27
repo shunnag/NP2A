@@ -6,6 +6,9 @@
 
 enum {
     MIX_ID = 0x100, MIX_SIGNATURE = 0x31585352, // "RSX1"
+    // NPDISP 0.4 can own [0x100,0x180). In that profile the four
+    // global registers start here instead. The voice table never moves.
+    MIX_ALT_ID = 0x180,
     MIX_MASTER_L = 0x104, MIX_MASTER_R = 0x108, MIX_MUTE = 0x10c,
     MIX_VOICES = 0x200, MIX_STRIDE = 64, MIX_SLOTS = 48,
     MIX_LIMIT = MIX_VOICES + MIX_SLOTS * MIX_STRIDE,

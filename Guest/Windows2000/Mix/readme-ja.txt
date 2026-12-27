@@ -1,11 +1,13 @@
-NP2A-RS  RS-Mix 0.1  /  Windows 2000 用の実験用再生ドライバ
+NP2A-RS  RS-Mix 0.1.0.3  /  Windows 2000 用の実験用再生ドライバ
 
 検証用に複製したディスクだけでお試しください。
 事前に Windows を終了し、元のディスクを保管してください。
 実機では使用できません。未署名の NT 5.0 用です。
 
-1. RS-Mix に対応した NP2A-RS の標準 RS-CPU、画面 RS-GPU と
-   RS-GPU ドライバで Windows 2000 を起動してください。
+1. RS-Mix に対応した NP2A-RS の標準 RS-CPU を使い、
+   RS-GPU または NPDISP で Windows 2000 を起動してください。
+   NPDISP 0.4 の HOSTCALL_SUBMIT を使う場合は、RS-Mix も
+   0.1.0.3 以降を使ってください。
    従来の音源とそのドライバはそのまま残せます。
 2. このフロッピーを 1 番に入れ、A:\RSAMIX.EXE を実行します。
    表示される名前が NP2A RS-Mix であることを確認してください。

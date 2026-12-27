@@ -54,6 +54,7 @@ struct Mixer final {
     LONG refs = 1;
     void retain() { InterlockedIncrement(&refs); }
     volatile ULONG *io = nullptr;
+    ULONG globals = MIX_ID;
     LONG slots[MIX_SLOTS] = {};
     LONG volume[2] = {}, mute[2] = {};
     void release()
@@ -63,14 +64,22 @@ struct Mixer final {
             ExFreePool(this);
         }
     }
-    void write(ULONG id, ULONG x) { io[id / 4] = x; }
+    void write(ULONG id, ULONG x)
+    {
+        if (id >= MIX_MASTER_L && id <= MIX_MUTE) id += globals - MIX_ID;
+        io[id / 4] = x;
+    }
     ULONG read(ULONG id) const { return io[id / 4]; }
     bool init()
     {
         PHYSICAL_ADDRESS phys;
         phys.QuadPart = 0xefff0000u;
         io = (volatile ULONG *)MmMapIoSpace(phys, 4096, MmNonCached);
-        if (!io || read(0) != 0x3244504e || read(MIX_ID) != MIX_SIGNATURE) return false;
+        if (!io || read(0) != 0x3244504e) return false;
+        // The optional NPDISP 0.4 submit window owns +100..+17c.
+        // Probe before touching any registers, including volume.
+        globals = read(MIX_ID) == MIX_SIGNATURE ? MIX_ID : MIX_ALT_ID;
+        if (read(globals) != MIX_SIGNATURE) return false;
 
         write(MIX_MASTER_L, 0);
         write(MIX_MASTER_R, 0);

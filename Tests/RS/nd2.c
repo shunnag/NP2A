@@ -1730,6 +1730,69 @@ static void linear_writes(void)
     puts("RS-GPU LFB: repeated blends, mixed pitches, ordered transfers, depth masks and 24 invalid locks OK");
 }
 
+// Use literal ABI offsets as an independent 0.4 guest. All three
+// control blocks must survive a partial write or a failed fast command.
+static void submit_commands(void)
+{
+    assert(nd2_create(&device, page, ram));
+    blocked = readonly = UINT32_MAX;
+    assert(!(get(0x28) & 0x80000));
+    put(0x104, PACKET);
+    assert(!get(0x44));
+    device.submit = true;
+    assert(get(0x28) & 0x80000);
+    put(0x34, 0xfffffffcu);
+    put(0x38, 1);
+    assert(get(0x3c) == ND2_INVALID && !get(0x44));
+    uint32_t q[] = {0x10000, 20, 0x12, 0, TARGET};
+    memcpy(ram + PACKET, q, sizeof q);
+    store(TARGET, 25);
+    store(TARGET + 4, 0);
+    for (unsigned n = 1; n <= 4; n *= 2)
+        for (unsigned off = 0x101; off <= 0x107; ++off)
+            if (off != 0x104 || n != 4) nd2_write(&device, ND2_CONTROL + off, n, PACKET);
+    assert(!get(0x44) && !read32(TARGET + 4));
+    put(0x104, PACKET);
+    assert(get(0x44) == ND2_OK && read32(TARGET + 4) == (25 ^ 0xa5a55a5au));
+    assert(get(0x34) == 0xfffffffcu && get(0x3c) == ND2_INVALID);
+    store(PACKET + 4, 16);
+    put(0x108, PACKET);
+    assert(get(0x44) == ND2_OK && read32(PACKET + 8) == 17);
+    store(PACKET + 4, 52);
+    store(PACKET + 8, 1);
+    put(0x10c, PACKET);
+    assert(get(0x44) == ND2_OK && read32(PACKET + 12) == 800);
+    store(PACKET + 4, 12);
+    put(0x110, PACKET);
+    assert(get(0x44) == ND2_OK && get(8) == 800);
+    put(0x17c, PACKET);
+    assert(get(0x44) == ND2_UNSUPPORTED);
+    put(0x44, 0);
+    assert(get(0x44) == ND2_UNSUPPORTED);
+    uint32_t move[] = {0x10000, 32, 0x16, 2, 65, 66, 0, 0};
+    memcpy(ram + PACKET, move, sizeof move);
+    nd2_write(&device, ND2_CONTROL + 0x48, 2, PACKET);
+    assert(!device.cursor.x && !device.cursor.y);
+    put(0x48, PACKET);
+    assert(device.cursor.x == 65 && device.cursor.y == 66);
+    put(0x48, UINT32_MAX);
+    assert(get(0x34) == 0xfffffffcu && get(0x3c) == ND2_INVALID && get(0x44) == ND2_UNSUPPORTED);
+    put(0x158, PACKET);
+    assert(get(0x44) == ND2_OK && get(0x48) == ND2_RGB565);
+    put(0x34, PACKET);
+    assert(get(0x44) == ND2_OK && !get(0x3c));
+    put(0x18, ND2_XRGB);
+    assert(!(get(0x28) & 0x80000) && !get(0x44));
+    put(0x44, ND2_DD_FIRST);
+    put(0x158, PACKET);
+    put(0x48, PACKET);
+    assert(!device.cursor.x && get(0x44) == ND2_DD_FIRST);
+    put(0x18, 1);
+    assert((get(0x28) & 0x80000) && get(0x44) == ND2_OK);
+    nd2_destroy(&device);
+    puts("NPDISP 0.4: split submit, independent status, fast cursor, aligned stores and page ownership OK");
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -1755,6 +1818,7 @@ int main(void)
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
     offscreen_bitmaps();
+    submit_commands();
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");
     return 0;
 }

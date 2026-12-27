@@ -85,6 +85,8 @@ void rs_nd2_reset(void)
         value = getenv("NP2A_RS_NPDISP_DDB");
         bool vram = value && !strcmp(value, "vram");
         rs_nd2.ddb = vram || (value && !strcmp(value, "1"));
+        value = getenv("NP2A_RS_NPDISP_SUBMIT");
+        rs_nd2.submit = value && !strcmp(value, "1");
         // A PCI Voodoo2 can place its BAR inside the larger aperture.
         // Leave the old mapping intact in that configuration.
         if (vram && !rs_v2_requested) nd2_expand_vram(&rs_nd2);
@@ -139,6 +141,10 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 // leaving the old layout byte-identical for the 64 MiB device. Older
 // readers reject this out-of-range mode before touching display RAM.
 #define VRAM_MODE 0x80000000u
+// The guest may save between an aligned submit and the status read.
+// The flag also identifies the location of the RS-Mix global registers.
+#define SUBMIT_MODE 0x40000000u
+#define SUBMIT_RESULT 0x30000000u
 
 static bool save_vram(STFLAGH file, uint32_t *sum)
 {
@@ -204,6 +210,10 @@ bool rs_nd2_save(STFLAGH file)
         header.size |= LFB_IMAGE;
     }
     if (rs_nd2.vram) header.state.mode |= VRAM_MODE;
+    if (rs_nd2.submit) {
+        if (rs_nd2.submit_status > ND2_UNSUPPORTED) return false;
+        header.state.mode |= SUBMIT_MODE | (uint32_t)rs_nd2.submit_status << 28;
+    }
     uint32_t crc = update_crc(UINT32_MAX, &header, sizeof(header));
     crc = update_crc(crc, rs_nd2.pixels, rs_nd2.written);
     if (statflag_write(file, &header, sizeof(header)) ||
@@ -217,7 +227,7 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~VRAM_MODE;
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT);
     if (rs_nd2.vram && !save_vram(file, &crc)) return false;
     if (nd2_paged(header.state.active)) {
         uint32_t base = rs_nd2.scan_base;
@@ -258,7 +268,10 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
     bool expanded = !!(header.state.mode & VRAM_MODE);
     if (expanded != !!rs_nd2.vram) return false;
-    header.state.mode &= ~VRAM_MODE;
+    if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
+    unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
+    if (result && !rs_nd2.submit) return false;
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
@@ -374,6 +387,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         rs_nd2.gpu_samples = samples;
         rs_nd2.gpu_used = gpu;
         rs_nd2.state = header.state;
+        rs_nd2.submit_status = result;
         rs_nd2.written = header.size;
         if (audio) mixer = saved;
         else rs_mix_reset(&mixer);

@@ -153,6 +153,8 @@ typedef struct ND2 {
     unsigned left, top, right, bottom;
     unsigned changed_start, changed_end;
     bool pointer, composited, ddb;
+    bool submit;
+    uint8_t submit_status;
 } ND2;
 
 static inline void nd2_sync(ND2 *d)

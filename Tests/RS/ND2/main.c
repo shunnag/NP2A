@@ -186,7 +186,14 @@ int main(int argc, char **argv)
             np2a_framebuffer fb;
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
         }
-    } else if (!strcmp(argv[2], "mix-save")) {
+    } else if (!strcmp(argv[2], "submit-other")) {
+        REQUIRE(nd2_board() && nd2_mix_test(1));
+        REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED && nd2_mix_test(1));
+    } else if (!strcmp(argv[2], "submit-save") || !strcmp(argv[2], "mix-save")) {
+        if (!strcmp(argv[2], "submit-save")) {
+            REQUIRE(nd2_board() && nd2_mix_test(1));
+            REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED && nd2_mix_test(1));
+        }
         REQUIRE(nd2_board() && nd2_draw_test(0) && nd2_mix_test(0));
         REQUIRE(api->state_save(argv[3]) == NP2A_OK);
         api->reset();

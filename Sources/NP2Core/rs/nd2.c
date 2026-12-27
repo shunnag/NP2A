@@ -15,6 +15,7 @@ enum {
     PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16, TEXT = 64,
     STRETCH = 0x80, EFFECTS = 0x100, LINES = 0x200, HOST_POINTER = 0x1000, HOST_ALPHA = 0x10000,
     COMMAND_VERSION = 0x10000, HOST_DDB = 0x20000, HOST_DDB_VRAM = 0x40000,
+    HOST_SUBMIT = 0x80000, SUBMIT_BASE = 0x100, SUBMIT_END = SUBMIT_BASE + 32 * 4,
     DST_SCREEN = 1, SRC_SCREEN = 2, MASK_SCREEN = 4, TRIVIAL_XLATE = 8, DST_DDB = 16, SRC_DDB = 32,
     DST_VRAM = 64, SRC_VRAM = 128
 };
@@ -987,6 +988,13 @@ void nd2_check_swap(ND2 *d)
     if (d->swap.request) check_edge(d, raster(d, false, NULL));
 }
 
+// The public NPDISP 0.4 transport shares the desktop register page
+// with RS-GPU. Paged modes always retain their original scan register.
+static bool submitting(const ND2 *d)
+{
+    return d->submit && !nd2_paged(d->state.active);
+}
+
 static uint32_t reg_read(const ND2 *d, unsigned offset)
 {
     const ND2State *s = &d->state;
@@ -998,7 +1006,9 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case 0x10: return !s->active ? s->depth : s->active == ND2_RGB565 ? 16 : 32;
     case 0x14: return !s->active ? s->stride : modes[s->mode].width * (s->active == ND2_RGB565 ? 2 : 4);
     case ND2_QUEUE_FLIP: return d->gpu && d->display_clock && d->output ? ND2_QUEUE_V1 : 0;
-    case ND2_SCAN: return d->swap.request ? d->swap.target : d->scan_base;
+    case ND2_SCAN:
+        if (submitting(d)) return d->submit_status;
+        return d->swap.request ? d->swap.target : d->scan_base;
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_GPU_FEATURES2:
         return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | ND2_MRT | ND2_PIXEL_PIPE | ND2_LFB_READBACK |
@@ -1014,10 +1024,9 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_HAS_XRGB: return d->output ? ND2_XRGB : 0;
     case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
     case 0x28:
-        // Do not advertise 0.4 HOSTCALL_SUBMIT. Its fast path shares
-        // register offsets with ND2_SCAN, ND2_HAS_565 and the RS mixer.
         if (s->active == ND2_RGB565) return PRESENT | ENABLED | MODES;
         return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
+                      (submitting(d) ? HOST_SUBMIT : 0) |
                       (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) | (d->scale ? STRETCH : 0) |
                       (d->ddb && d->page && d->accelerate && !nd2_paged(s->active) ?
                        HOST_DDB | (d->vram ? HOST_DDB_VRAM : 0) : 0) |
@@ -1127,8 +1136,13 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
         if (position) return (x << 16) | (sample & 65535u);
         return sample;
     }
-    if (n == 4 && !(off & 3) && off >= MIX_ID && off < MIX_LIMIT && d->audio)
+    if (n == 4 && !(off & 3) && off >= MIX_ID && off < MIX_LIMIT && d->audio) {
+        if (d->submit && off < MIX_VOICES) {
+            if (off < MIX_ALT_ID) return 0;
+            off -= MIX_ALT_ID - MIX_ID;
+        }
         return d->audio(off, false, 0);
+    }
     if ((off == ND2_GPU_STATE || off == ND2_FLIP_POLL) && n == 4 && d->swap.request) {
         nd2_check_swap(d);
         if (!d->swap.request) return 0;
@@ -1170,6 +1184,9 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     return value;
 }
 
+_Static_assert((unsigned)MIX_ID == SUBMIT_BASE && (unsigned)MIX_ALT_ID >= SUBMIT_END &&
+               MIX_ALT_ID + MIX_MUTE - MIX_ID < MIX_VOICES, "NPDISP submit and audio windows");
+
 void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
 {
     if (!d->pixels || (n != 1 && n != 2 && n != 4)) return;
@@ -1190,7 +1207,23 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
     off = addr - ND2_CONTROL;
     if (off > ND2_PAGE - n) return;
     if (n == 4 && !(off & 3)) {
+        // Never infer the destination from a gain or a guest pointer.
+        // In submit mode all 32 slots belong to the public transport.
+        // Only aligned full stores execute. Reads of +48 still identify
+        // RGB565 support, writes move the cursor without changing status.
+        if (d->submit && ((off >= SUBMIT_BASE && off < SUBMIT_END) || off == ND2_HAS_565)) {
+            if (submitting(d)) {
+                unsigned op = off == ND2_HAS_565 ? POINTER : (off - SUBMIT_BASE) / 4;
+                uint32_t previous = d->state.address;
+                d->state.address = value;
+                unsigned status = command(d, op);
+                d->state.address = previous;
+                if (off != ND2_HAS_565) d->submit_status = status;
+            }
+            return;
+        }
         if (off >= MIX_ID && off < MIX_LIMIT && d->audio) {
+            if (d->submit && off < MIX_VOICES) off -= MIX_ALT_ID - MIX_ID;
             d->audio(off, true, value);
             return;
         }
