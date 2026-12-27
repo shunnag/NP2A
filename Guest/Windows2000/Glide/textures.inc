@@ -307,6 +307,9 @@ void WINAPI grTexSource(unsigned unit, unsigned address, unsigned mask, const Te
 {
     if (!valid_unit(unit)) return;
     TextureSource *s = g.state.image + unit;
+#ifndef RS_GLIDE3
+    s->handle = 0;
+#endif
     Layout l = {0};
     unsigned n = api_layout(&l, info, mask);
     if (!n || address > MEM_BYTES - n) {

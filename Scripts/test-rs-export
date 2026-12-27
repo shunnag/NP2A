@@ -367,6 +367,8 @@ def main():
                          "Guest/Windows2000/Glide/palette.h", "Guest/Windows2000/Glide/check-palette.inc",
                          "Guest/Windows2000/Glide/file3df.h", "Guest/Windows2000/Glide/file3df.inc",
                          "Guest/Windows2000/Glide/check-files.inc", "Tests/RS/Voodoo2/Glide/file3df.c",
+                         "Guest/Windows2000/Glide/texmem.h", "Guest/Windows2000/Glide/texmem.inc",
+                         "Guest/Windows2000/Glide/check-handles.inc", "Tests/RS/Voodoo2/Glide/texmem.c",
                          "Guest/Windows2000/Glide/check.c", "Guest/Windows2000/Glide/rsgta2.c",
                          "Docs/RS/glide-windows.md",
                          "Tests/RS/Voodoo2/AT/main.c", "Tests/RS/Voodoo2/AT/io.inc", "Tests/RS/Voodoo2/AT/preview.inc",

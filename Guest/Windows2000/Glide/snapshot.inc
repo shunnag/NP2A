@@ -6,7 +6,7 @@ typedef struct { uint32_t address; uint8_t large, small, aspect, format, mask, l
 _Static_assert(sizeof(SavedTexture) == 12, "Glide saved texture ABI");
 // Only selector state is saved. Table contents live in the TMU just
 // like palette entries. The selector can be set before binding a mip.
-enum { SAVED_NCC = 0x80 };
+enum { SAVED_NCC = 0x80, SAVED_HANDLE = 0x40 };
 typedef struct {
     uint32_t magic;
     BYTE fields[offsetof(State, image)];
@@ -50,6 +50,14 @@ void WINAPI grGlideGetState(void *out)
         if (src->bound) {
             const Layout *l = &src->layout;
             saved.image[i] = (SavedTexture){src->address, l->large, l->small, l->aspect, l->format, l->mask, {0}};
+#ifndef RS_GLIDE3
+            // A 4 MiB bank leaves ten high bits for a utility ID.
+            _Static_assert(MEM_BYTES == 1u << 22 && GU_HANDLES == 1024, "saved handle width");
+            if (src->handle) {
+                saved.image[i].address |= (src->handle - 1) << 22;
+                saved.image[i].mask |= SAVED_HANDLE;
+            }
+#endif
         }
         if (s->ncc[i]) saved.image[i].mask |= SAVED_NCC;
     }
@@ -103,6 +111,14 @@ void WINAPI grGlideSetState(const void *in)
     for (unsigned i = 0; i < 2; ++i) {
         const SavedTexture *img = saved.image + i;
         unsigned mask = img->mask & ~SAVED_NCC;
+        unsigned start = img->address;
+#ifndef RS_GLIDE3
+        if (mask & SAVED_HANDLE) {
+            mask &= ~SAVED_HANDLE;
+            if (!mask) return;
+            start &= MEM_BYTES - 1;
+        }
+#endif
         s.ncc[i] = !!(img->mask & SAVED_NCC);
         if (!mask) continue;
         if (!valid_unit(i)) return;
@@ -110,9 +126,18 @@ void WINAPI grGlideSetState(const void *in)
         Texture2 desc = {img->small, img->large, img->aspect, img->format, NULL};
         TextureSource *src = s.image + i;
         unsigned size = mip_layout(&src->layout, &desc, mask);
-        if (!size || img->address > MEM_BYTES - size) return;
-        src->address = img->address;
+        if (!size || start > MEM_BYTES - size) return;
+        src->address = start;
         src->bound = TRUE;
+#ifndef RS_GLIDE3
+        if (img->mask & SAVED_HANDLE) {
+            unsigned id = img->address >> 22;
+            // Never revive a freed ID. A snapshot still owns the raw
+            // address and sampler settings, not the allocator itself.
+            if (id < gu.count && gu.slot[id].start == start && gu.slot[id].unit == i &&
+                gu.slot[id].mask == mask && size <= gu.slot[id].capacity) src->handle = id + 1;
+        }
+#endif
     }
     if (s.front != g.state.front && !end_scene()) return;
     invalidate();

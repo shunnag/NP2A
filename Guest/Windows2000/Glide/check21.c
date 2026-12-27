@@ -52,6 +52,7 @@ API(void, grLfbBypassMode, unsigned);
 API(void, guFbWriteRegion, int, int, int, int, const void *, int);
 API(void, guFbReadRegion, int, int, int, int, void *, int);
 #include "check-files.inc"
+#include "check-handles.inc"
 
 enum { X = 16, Y = 24, N = 32, W = 8 * N, STRIDE = 1024 };
 static WORD block[N][N+3], image[N][W+1];
@@ -74,16 +75,14 @@ static BOOL pixels(const volatile WORD *p, int stride, unsigned w, unsigned plan
     return TRUE;
 }
 
-static void square(void)
+static BOOL square(void)
 {
     static Vertex2 p[4];
     unsigned variant = frames % 6;
     WORD texel = variant < 2 ? 0xfc00 : variant == 2 ? 0x7fff : 0x80ff;
     Texture2 map = {8, 8, 3, variant < 2 ? ARGB1555 : AI88, &texel};
     if (!variant && files_test) {
-        // Read the first texel of the 4x2 image as an independent mip.
-        map.format = RGB565;
-        map.pixels = sample[0].pixels;
+        if (!file_texture(sample)) return FALSE;
     } else if (!variant) {
         DWORD table[28] = {0};
         // Y[5]=0. The red component of Q[2] is +255.
@@ -93,8 +92,10 @@ static void square(void)
         texel = 0xff52;
         map.format = frames ? AYIQ8422 : YIQ422;
     }
-    grTexDownloadMipMap(0, 0, 3, &map);
-    grTexSource(0, 0, 3, &map);
+    if (variant || !files_test) {
+        grTexDownloadMipMap(0, 0, 3, &map);
+        grTexSource(0, 0, 3, &map);
+    }
     if (variant == 1) grConstantColorValue4(0, 255, 0, 0);
     guColorCombineFunction(variant == 1 ? 7 : !variant ? 4 : 6);
     guAlphaSource(variant == 1 ? 3 : 1);
@@ -130,6 +131,7 @@ static void square(void)
     }
     grAlphaControlsITRGBLighting(FALSE);
     grAlphaTestFunction(7);
+    return TRUE;
 }
 
 static BOOL scene(unsigned width, unsigned height, BOOL triple)
@@ -139,7 +141,7 @@ static BOOL scene(unsigned width, unsigned height, BOOL triple)
         grLfbGetReadPtr(6) || grLfbGetWritePtr(~0u)) return FALSE;
     grSstPassthruMode(1);
     grBufferClear(0, 0, 65535);
-    square();
+    if (!square()) return FALSE;
     grSstIdle();
 
     // Obtain the write address before Begin and keep using it after

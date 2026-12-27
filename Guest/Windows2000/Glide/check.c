@@ -389,9 +389,10 @@ static void mirror(void)
 #include "check-palette.inc"
 #else
 #include "check-legacy.inc"
+#include "check-handles.inc"
 #endif
 
-static void file_tiles(void)
+static BOOL file_tiles(void)
 {
     BYTE initial[512];
     grGlideGetState(initial);
@@ -402,23 +403,23 @@ static void file_tiles(void)
     grTexMipMapMode(0, 0, FALSE);
     for (unsigned i = 0; i < 5; ++i) {
         const FileInfo *f = sample + i;
-        Texture2 map = {f->small, f->large, f->aspect, f->format, f->pixels};
 #ifdef RS_GLIDE3
+        Texture2 map = {f->small, f->large, f->aspect, f->format, f->pixels};
         if (i) grTexDownloadTable(i < 3 ? 2 : 0, f->table);
         if (i >= 3) grTexNCCTable(0);
-#else
-        if (i) grTexDownloadTable(0, i < 3 ? 2 : 0, f->table);
-        if (i >= 3) grTexNCCTable(0, 0);
-#endif
         grTexDownloadMipMap(0, 4096, 3, &map);
         grTexSource(0, 4096, 3, &map);
+#else
+        if (i == 1 || i == 2) grTexDownloadTable(0, 2, f->table);
+        if (!file_texture(f)) return FALSE;
+#endif
         if (!i) {
             draw(40, 0, 0, 1, 32, 32, FALSE);
             draw(41, 0, 0, 1, 224, 32, FALSE);
             draw(42, 0, 0, 1, 32, 96, FALSE);
-            map = (Texture2){LOD_1, LOD_1, SQUARE, RGB565, f->pixels + 20};
-            grTexDownloadMipMap(0, 4096, 3, &map);
-            grTexSource(0, 4096, 3, &map);
+            Texture2 tail = {LOD_1, LOD_1, SQUARE, RGB565, f->pixels + 20};
+            grTexDownloadMipMap(0, 4096, 3, &tail);
+            grTexSource(0, 4096, 3, &tail);
         }
         if (i == 2) {
             grAlphaTestFunction(4);
@@ -427,6 +428,7 @@ static void file_tiles(void)
         tile(43+i, 0);
     }
     grGlideSetState(initial);
+    return TRUE;
 }
 
 static BOOL scene(void)
@@ -603,7 +605,8 @@ static BOOL scene(void)
 
     unsigned height = SIDE * (pair_test ? 8 : key_test || depth_test || lod_test || lfb_test ||
                               aux_test || pipe_test || ncc_test || palette_test || files_test ? 6 : 5);
-    if (files_test) file_tiles();
+    step = "3df textures";
+    if (files_test && !file_tiles()) return FALSE;
 #ifdef RS_GLIDE3
     if (palette_test) palette_tiles();
 #else

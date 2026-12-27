@@ -95,4 +95,13 @@ EXPORTS
     _guFogGenerateExp@8
     _guFogGenerateLinear@12
     _guFogTableIndexToW@4
+    _guTexAllocateMemory@60
+    _guTexChangeAttributes@48
     _guTexCombineFunction@8
+    _guTexDownloadMipMap@12
+    _guTexDownloadMipMapLevel@12
+    _guTexGetCurrentMipMap@4
+    _guTexGetMipMapInfo@4
+    _guTexMemQueryAvail@4
+    _guTexMemReset@0
+    _guTexSource@4

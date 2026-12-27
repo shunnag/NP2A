@@ -470,6 +470,29 @@ AP88、YIQ、AYIQ を描画し、各 294,912 画素を照合します。`RSGL21`
 5 個を読み込み、RGB565 の最初の画素を描画に使い、計 104,448 画素を調べます。
 Mac 側は `--glide-3df` と `--glide-api` で指定します。
 
+### Glide 2 のテクスチャ管理
+
+`GLIDE.DLL` と `GLIDE2X.DLL` では [guTex 系の関数](https://www.gamers.org/dEngine/xf3D/glide/glideref.htm)
+で画像を番号で管理できます。`guTexAllocateMemory` が返す番号は 0 から始まり、失敗時は
+`0xffffffff` です。[割り当ての規則](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/digutex.c#L74-L228)
+に合わせ、TMU ごとに 4 MiB のメモリを管理し、1 枚の画像が 2 MiB の境界をまたがないようにします。
+番号はボード全体で 1,024 個までです。`guTexMemQueryAvail` は残りのバイト数を返します。
+
+`guTexDownloadMipMap` は画像と必要な NCC 表をコピーします。パレットは `grTexDownloadTable`
+で指定します。`guTexDownloadMipMapLevel` は 1 段ずつ転送し、読み取り位置をその段の画像の直後に
+進めます。偶数段と奇数段を別々に転送する場合も、アプリのメモリでは全段が隙間なく並びます。
+`guTexChangeAttributes` では −1 の項目を維持し、最初の割り当てに収まらない変更を拒否します。
+
+`guTexGetMipMapInfo` で 196 バイトの情報を参照できます。`guTexSource` で選択した番号は
+`guTexGetCurrentMipMap` で取得できます。`grGlideGetState` は選択した番号と描画設定を保存します。
+`guTexMemReset` 後に描画設定を戻しても、解放した割り当ては復活しません。
+直接アドレスを指定する `grTexSource` と併用するときは、使用中のアドレスが重ならないようにします。
+
+`RSGL21` と `RSGLTEST` の `/3df` では、RGB565 の 4×2、2×1、1×1 を別々に転送して
+読み取り位置を調べます。さらに全段を黒で初期化し、先頭の段だけを更新して描画結果を調べます。
+[Mac 側の試験](../../Tests/RS/Voodoo2/Glide/texmem.c)は 11,466 通りの割り当てと、
+対象の段がない 819 通り、2 個の TMU、メモリと番号の上限を検査します。
+
 ### Glide 2 の合成関数と平面ポリゴン
 
 `GLIDE.DLL` と `GLIDE2X.DLL` は [色とアルファの指定](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gu.c#L56-L186)

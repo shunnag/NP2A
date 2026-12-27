@@ -46,7 +46,14 @@ typedef struct {
 typedef struct { TL v; Projected second; } GlideVertex;
 
 typedef struct { unsigned min, mag, clamp_u, clamp_v, mip; } Sampler;
-typedef struct { Layout layout; unsigned address; BOOL bound; } TextureSource;
+typedef struct {
+    Layout layout;
+    unsigned address;
+    BOOL bound;
+#ifndef RS_GLIDE3
+    unsigned handle;
+#endif
+} TextureSource;
 #ifndef RS_GLIDE3
 enum { DELTA0 = 1u << 31 };
 #endif
@@ -151,6 +158,10 @@ static unsigned texture_units(void);
 #include "draw.inc"
 #include "framebuffer.inc"
 
+#ifndef RS_GLIDE3
+void WINAPI guTexMemReset(void);
+#endif
+
 #ifdef RS_GLIDE21
 static void close_window21(HWND window);
 void WINAPI grLfbEnd(void);
@@ -167,6 +178,9 @@ static void close_device(void)
 #endif
     if (end_scene() && g.rotation && !g.lost) select_page(FALSE);
     free_images();
+#ifndef RS_GLIDE3
+    guTexMemReset();
+#endif
     free_programs();
     if (g.gamma_changed && !g.lost)
         IDirect3DDevice8_SetGammaRamp(g.dev, 0, &g.original_gamma);
@@ -385,6 +399,9 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 }
 
 #include "state.inc"
+#ifndef RS_GLIDE3
+#include "texmem.inc"
+#endif
 #include "snapshot.inc"
 #include "file3df.inc"
 #ifdef RS_GLIDE21
