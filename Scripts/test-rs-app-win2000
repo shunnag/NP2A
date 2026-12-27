@@ -171,6 +171,9 @@ def dx8_layout(boards):
     return (800, 600, 12) if boards == 1 else (1024, 768, 18)
 
 
+DX9_FRAMES = 6 * 4  # 3 resolutions, 2 formats, 4 passes
+
+
 def check_raster(path, boards, renderer, *, glide=False, d3d9=False):
     # Keep private file paths and unrelated app output out of test logs.
     rows = re.findall(rb"^RS8 ends=(\d+) draws=(\d+) batches=(\d+) metal=(\d+) direct=(\d+) "
@@ -182,7 +185,7 @@ def check_raster(path, boards, renderer, *, glide=False, d3d9=False):
     if glide:
         frames, per_frame, calls = 6, 68, 12
     elif d3d9:
-        frames, per_frame, calls = 18, 4, 2
+        frames, per_frame, calls = DX9_FRAMES, 4, 2
     else:
         frames, per_frame, calls = dx8_layout(boards)[2], 6 * 2 * 32, 12
     faces = frames * per_frame
@@ -237,7 +240,8 @@ def check_d3d9_rows(rows, software):
 def check_d3d9(image, software):
     check_d3d9_rows(screen_rows(image, 1024, 768), software)
     vp = "software" if software else "hardware"
-    print(f"Direct3D 9: {vp} VP, 5 resets, 18 frames, 294,912 guest samples, 786,432 displayed pixels match")
+    print(f"Direct3D 9: {vp} VP, 5 resets, {DX9_FRAMES} frames, "
+          f"{DX9_FRAMES*128*128:,} guest samples, 786,432 displayed pixels match")
 
 
 def check_d3d8(image, cards, mode, software):

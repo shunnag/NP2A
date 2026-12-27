@@ -20,7 +20,8 @@ static BOOL software;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
-enum { SIDE = 128, MODES = 6, FRAMES = 3 * MODES };
+enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
+enum { SIDE = 128, MODES = 6, FRAMES = PASSES * MODES };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -81,21 +82,42 @@ static BOOL shaders(void)
     return TRUE;
 }
 
+// In a flat strip the first two colours lead the triangles. In a
+// fan the two outer vertices do. Interpolate only the fog factor.
+// The quarter-pixel shift keeps both diagonals off pixel centres.
+static BOOL draw_flat(void)
+{
+    typedef struct { float x, y, z, rw; DWORD color, specular; } Corner;
+    static const DWORD colors[] = {0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffff00};
+    Corner v[4];
+    for (unsigned fan = 0; fan < 2; ++fan) {
+        for (unsigned i = 0; i < 4; ++i) {
+            unsigned row = i >> 1, column = (i & 1) ^ (row & fan);
+            float x = (width - SIDE) / 2.f + (fan + column) * (SIDE/2) - .25f;
+            float y = (height - SIDE) / 2.f + row * SIDE;
+            v[i] = (Corner){x, y, .5f, 1, colors[i], row << 31};
+        }
+        D3DPRIMITIVETYPE type = fan ? D3DPT_TRIANGLEFAN : D3DPT_TRIANGLESTRIP;
+        TRY("Flat draw", IDirect3DDevice9_DrawPrimitiveUP(dev, type, 2, v, sizeof(Corner)));
+    }
+    return TRUE;
+}
+
 static BOOL draw(unsigned pass, BOOL far_plane)
 {
     static const WORD index[] = {0, 1, 2, 2, 1, 3};
     Screen screen[4];
     Model model[4];
     float z = far_plane ? .75f : .25f;
-    DWORD color = far_plane ? 0xff000000 : pass == 1 ? 0xff00ffff : 0xffffffff;
+    DWORD color = far_plane ? 0xff000000 : pass == INDEXED ? 0xff00ffff : 0xffffffff;
     for (unsigned i = 0; i < 4; ++i) {
         float u = (float)(i & 1), v = (float)(i >> 1);
         float x = (width - SIDE) / 2.f + u * SIDE - .5f;
         float y = (height - SIDE) / 2.f + v * SIDE - .5f;
-        if (!pass) screen[i] = (Screen){x, y, z, 1, color, u, v};
+        if (pass == SCREEN) screen[i] = (Screen){x, y, z, 1, color, u, v};
         else model[i] = (Model){2*x / width - 1, 1 - 2*y / height, z, color, u, v};
     }
-    if (!pass) {
+    if (pass == SCREEN) {
         TRY("DrawPrimitiveUP", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, screen, sizeof(Screen)));
     } else {
         TRY("DrawIndexedPrimitiveUP", IDirect3DDevice9_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST,
@@ -112,7 +134,7 @@ static BOOL check(unsigned pass)
         {0xffffff, 0x0000ff, 0x00ffff, 0xff00ff},
         {0xffffff, 0xff00ff, 0xffff00, 0xff0000}
     };
-    unsigned pattern = pass == 2 && software ? 3 : pass;
+    unsigned pattern = pass == PROGRAM && software ? 3 : pass == FLAT ? 0 : pass - SCREEN;
     D3DLOCKED_RECT r;
     TRY("GetBackBuffer", IDirect3DDevice9_GetBackBuffer(dev, 0, 0, D3DBACKBUFFER_TYPE_MONO, &back));
     TRY("Lock back buffer", IDirect3DSurface9_LockRect(back, &r, NULL, D3DLOCK_READONLY));
@@ -123,7 +145,11 @@ static BOOL check(unsigned pass)
         BYTE *row = (BYTE *)r.pBits + ((height - SIDE) / 2 + y) * r.Pitch;
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
-            unsigned rgb = colors[pattern][2 * (y >= SIDE/2) + (x >= SIDE/2)];
+            unsigned rgb;
+            if (pass == FLAT) {
+                if (x < SIDE/2) rgb = y << (2*x + y < SIDE ? 16 : 8);
+                else rgb = y << (2*x - SIDE >= y ? 8 : 0);
+            } else rgb = colors[pattern][2 * (y >= SIDE/2) + (x >= SIDE/2)];
             expected = bits == 32 ? rgb : (rgb >> 8 & 0xf800) | (rgb >> 5 & 0x7e0) | (rgb >> 3 & 31);
             actual = bits == 32 ? ((DWORD *)row)[i] & 0xffffff : ((WORD *)row)[i];
             if (actual != expected) {
@@ -199,17 +225,25 @@ static BOOL mode(IDirect3D9 *api)
     TRY("Z test", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZENABLE, D3DZB_TRUE));
     TRY("Z write", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZWRITEENABLE, TRUE));
     TRY("Z compare", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZFUNC, D3DCMP_LESS));
-    TRY("SetTexture", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)texture));
+    TRY("Dither off", IDirect3DDevice9_SetRenderState(dev, D3DRS_DITHERENABLE, FALSE));
     TRY("Mag filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT));
     TRY("Min filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT));
-    for (unsigned pass = 0; pass < 3; ++pass) {
+    for (unsigned pass = 0; pass < PASSES; ++pass) {
         if (!pump(FALSE)) return fail("Cancelled");
-        DWORD fvf = (pass ? D3DFVF_XYZ : D3DFVF_XYZRHW) | D3DFVF_DIFFUSE | D3DFVF_TEX1;
+        if (pass == FLAT || pass == SCREEN) {
+            TRY("Shade mode", IDirect3DDevice9_SetRenderState(dev, D3DRS_SHADEMODE,
+                                                              pass == FLAT ? D3DSHADE_FLAT : D3DSHADE_GOURAUD));
+            TRY("Vertex fog", IDirect3DDevice9_SetRenderState(dev, D3DRS_FOGENABLE, pass == FLAT));
+        }
+        if (pass == SCREEN)
+            TRY("SetTexture", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)texture));
+        DWORD fvf = (pass <= SCREEN ? D3DFVF_XYZRHW : D3DFVF_XYZ) | D3DFVF_DIFFUSE |
+                    (pass == FLAT ? D3DFVF_SPECULAR : D3DFVF_TEX1);
         TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
-        if (pass == 2 && !shaders()) return FALSE;
+        if (pass == PROGRAM && !shaders()) return FALSE;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff203040, 1, 0));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = draw(pass, FALSE) && draw(pass, TRUE);
+        BOOL ok = pass == FLAT ? draw_flat() : draw(pass, FALSE) && draw(pass, TRUE);
         HRESULT end = IDirect3DDevice9_EndScene(dev);
         if (!ok) return FALSE;
         TRY("EndScene", end);

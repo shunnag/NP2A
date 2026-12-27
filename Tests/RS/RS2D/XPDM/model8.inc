@@ -144,6 +144,42 @@ static void model_texture_plane(void)
     }
 }
 
+// D3D lists the outer vertex first on fans, and keeps the leading
+// strip vertex in place when reversing the odd triangles.
+static void model_flat_order(void)
+{
+    const unsigned strip[4][3] = {{0,1,2}, {1,3,2}, {2,3,4}, {3,5,4}};
+    const unsigned fan[4][3] = {{1,2,0}, {2,3,0}, {3,4,0}, {4,5,0}};
+    const uint8_t ix[] = {0, 5,1, 4,2, 3,3, 2,4, 1,5, 0,6};
+    RS8Packet q = {.start = 7, .style = {.shade = 1}};
+    for (unsigned i = 0; i < 2; ++i) {
+        q.primitive = i ? RS8_FAN : RS8_STRIP;
+        for (unsigned j = 0; j < 4; ++j) for (unsigned k = 0; k < 3; ++k) {
+            unsigned n = i ? fan[j][k] : strip[j][k];
+            assert(rs8_vertex_index(&q, NULL, j, k) == 7 + n);
+            assert(rs8_vertex_index(&q, ix + 1, j, k) == 7 + (5-n) + 256*(1+n));
+        }
+    }
+}
+
+static void model_flat_attributes(void)
+{
+    RS8Packet q = {.style = {.shade = 1}};
+    RS8Transform t = {.width = 16, .height = 16};
+    RS8Context ctx = {.t = &t, .q = &q};
+    RS8Clip first = {.p = {-2, 0, 0, 1}, .diffuse = {0, 1, 0, 0},
+                     .secondary = {1, 0, 0, 0}};
+    RS8Clip corner = {.p = {-1, 0, 0, 1}, .diffuse = {1, 0, 1, 1},
+                      .secondary = {0, 1, 1, .5f}};
+    for (unsigned fog = 0; fog < 2; ++fog) {
+        RS8Vertex v;
+        q.style.fog = fog;
+        assert(rs8_project(&ctx, &corner, &first, &v));
+        assert(v.diffuse == 0x0000ff00);
+        assert(v.secondary == (fog ? 0x80ff0000 : 0x00ff0000));
+    }
+}
+
 // Compare an indexed stream against the same primitives expanded as
 // an unindexed list. Corners 0 and 256 alias in both transform caches.
 // Move a corner outside the viewport to mix clipped and shared vertices.
@@ -303,6 +339,8 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_clip_attributes();
     model_depth_plane();
     model_texture_plane();
+    model_flat_order();
+    model_flat_attributes();
 #if defined(__APPLE__)
     model_spans(model);
 #endif

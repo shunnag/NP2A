@@ -271,6 +271,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint j = s.shade == 1 ? 0 : 1, k = j * 2;
         float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
         float4 second = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
+        if (s.shade == 1 && s.fog)
+            second.w = w.x * rgba(v[0].secondary).w + w.y * rgba(v[1].secondary).w + w.z * rgba(v[2].secondary).w;
         bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
         if (usePS && m.program) {
             device const RS8PSState *ps = reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1));

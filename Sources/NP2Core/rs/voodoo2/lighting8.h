@@ -499,7 +499,11 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     v->v2 = p->uv2.y;
     const RS8Clip *attr = c->q->style.shade == 1 ? first : p;
     v->diffuse = rs8_pack(attr->diffuse);
-    v->secondary = rs8_pack(attr->secondary);
+    // Flat diffuse and specular colours come from the original
+    // triangle. The fog factor still belongs to the clipped corner.
+    RS8Vec secondary = attr->secondary;
+    if (c->q->style.fog) secondary.w = p->secondary.w;
+    v->secondary = rs8_pack(secondary);
     return true;
 }
 

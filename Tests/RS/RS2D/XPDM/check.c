@@ -108,6 +108,16 @@ static void parser(void)
     f.cleared = TRUE;
     v.bytes = 128;
     BYTE strip[] = {19, 0, 2, 0, 0, 0};
+    f.shade = 1;
+    for (unsigned fan = 0; fan < 2; ++fan) {
+        strip[0] = fan ? 21 : 19;
+        assert(commands(&f, strip, sizeof strip, &v, &err) && f.target.draw.scene.triangles == 2);
+        for (unsigned i = 0; i < 6; ++i)
+            assert(f.target.draw.scene.v[i].color == 0xff123400u + fan + i/3);
+        f.target.draw.scene.triangles = 0;
+    }
+    strip[0] = 19;
+    f.shade = 2;
     f.cull = 3;
     assert(commands(&f, strip, sizeof strip, &v, &err) && f.target.draw.scene.triangles == 2);
     f.cull = 2;

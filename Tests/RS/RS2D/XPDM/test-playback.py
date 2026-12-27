@@ -58,6 +58,19 @@ for sw in (False, True):
     d3d9_pixels(sw)
 
 
+with TemporaryDirectory() as folder:
+    path = Path(folder)
+    for n, valid in ((18, False), (24, True), (25, False)):
+        (path / "log").write_text(f"RS8 ends={n} draws={2*n} batches={n} metal={4*n} direct=0 "
+                                  "replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", d3d9=True)
+        except SystemExit as error:
+            assert not valid and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert valid
+
+
 def event(i):
     return (f"RS-GPU frame={i} ns={i*20_000_000} width=1024 height=768 bpp=32 flip=1 "
             f"ends={i} draws={i*12} metal={i*384} direct=0 refused=0 replays=0 "

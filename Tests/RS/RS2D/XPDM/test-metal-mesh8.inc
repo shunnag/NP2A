@@ -441,11 +441,20 @@ static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool 
     RS8Target target;
     assert(rs8_target(&target, NULL, 1, d, q));
     RS8Stats before = rs8_stats;
-    mesh_error = recovery;
-    assert(rs8_mesh_triangles(d, &target, t, NULL));
+    if (q->style.shade == 1) {
+        // Flat draws use the projected path. Keep a copy of the
+        // original first colour even if the vertex was clipped away.
+        RS8Vertex *v = rs8_model_vertices(d, q, t, NULL, NULL);
+        assert(v && rs8_enqueue(&target, v));
+        free(v);
+        fail = recovery;
+    } else {
+        mesh_error = recovery;
+        assert(rs8_mesh_triangles(d, &target, t, NULL));
+    }
     memset(d->context, 0xcc, MESH8_DATA);
     rs8_flush();
-    mesh_error = false;
+    fail = mesh_error = false;
     assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + recovery);
     assert(rs8_stats.metal == before.metal + (recovery ? 0 : q->count));
     return target.view[0];
@@ -455,7 +464,7 @@ static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool 
 // different W, so clipping in homogeneous coordinates divides the
 // edge at t=1/4, but the framebuffer boundary is at the midpoint.
 // The two halves should tile one exact 128-step colour or fog ramp.
-static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool recovery)
+static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool recovery, bool flat)
 {
     enum { W = 64, N = 128, NV = 2*(N+1) };
     typedef struct { float x, y, w; uint32_t diffuse, secondary; } Vertex;
@@ -471,7 +480,8 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool re
         .size = sizeof q, .width = t.width, .height = t.height,
         .vertices = 0x100000, .bytes = NV*sizeof(Vertex), .indices = 0x110000,
         .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*N, .stride = sizeof(Vertex), .fvf = 0xc2,
-        .style = {.cull = 1, .shade = 2, .fog = fog, .stage = {.color = 1, .alpha = 1}}};
+        .style = {.cull = 1, .shade = flat ? 1 : 2, .fog = fog, .specular = flat,
+                  .stage = {.color = 1, .alpha = 1}}};
     Vertex *p = (Vertex *)input;
     uint16_t *ix = (uint16_t *)(input + 0x10000);
     for (unsigned n = 0; n <= N; ++n) {
@@ -479,8 +489,14 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool re
         for (unsigned i = 0; i != 2; ++i) {
             float w = 1 + 2*i;
             float along = 4.f*i - (second_half ? 3 : 1);
+            unsigned color = fog ? 0xffffffff : i ? 0xff807f40 : 0xff00ff40;
+            unsigned second = i << 31;
+            if (flat) {
+                color = i ? 0xff00ff00 : 0xffff0000;
+                second |= i ? 0x00ff00 : 0x0000ff;
+            }
             *p++ = (Vertex){(vertical ? across : along)*w, -(vertical ? along : across)*w, w,
-                            fog ? 0xffffffff : i ? 0xff807f40 : 0xff00ff40, i << 31};
+                            color, second};
         }
         if (n == N) break;
         unsigned j = 2*n;
@@ -492,11 +508,12 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool re
     for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
         unsigned k = (vertical ? y : x) + (second_half ? W : 0);
         unsigned want = fog ? 0x010101*k : (k << 16) | ((255-k) << 8) | 64;
+        if (flat) want = fog ? 0x010001*k : 0xff00ff;
         unsigned got = view.xrgb[y*view.stride+x] & 0xffffff;
         if (got == want) continue;
         if (errors == 0)
-            fprintf(stderr, "clipped ramp (%u,%u) half=%d vertical=%d fog=%d recovery=%d: expected %06x, got %06x\n",
-                    x, y, second_half, vertical, fog, recovery, want, got);
+            fprintf(stderr, "clipped ramp (%u,%u) half=%d vertical=%d fog=%d recovery=%d flat=%d: expected %06x, got %06x\n",
+                    x, y, second_half, vertical, fog, recovery, flat, want, got);
         ++errors;
     }
     if (errors) fprintf(stderr, "%u of %u clipped ramp pixels disagree\n", errors, W*N);

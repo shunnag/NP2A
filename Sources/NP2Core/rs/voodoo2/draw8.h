@@ -345,7 +345,14 @@ static unsigned rs8_vertex_index(const RS8Packet *q, const uint8_t *ix, unsigned
 {
     if (q->primitive == RS8_SINGLE)
         return q->start + (ix ? rs8_index16(ix + q->index_stride * j + 2 * i) : 3 * j + i);
-    unsigned n = q->primitive == RS8_FAN ? (i ? j + i : 0) : j + (i < 2 ? (i ^ (j & 1)) : 2);
+    // Preserve the established order for smooth shading. Flat
+    // shading takes the colour from the leading strip vertex or
+    // the first outer fan vertex, even when clipping removes it.
+    unsigned n;
+    if (q->style.shade == 1) {
+        if (q->primitive == RS8_FAN) n = i == 2 ? 0 : j + 1 + i;
+        else n = j + (i && (j & 1) ? 3 - i : i);
+    } else n = q->primitive == RS8_FAN ? (i ? j + i : 0) : j + (i < 2 ? (i ^ (j & 1)) : 2);
     return q->start + (ix ? rs8_index16(ix + 2 * n) : n);
 }
 
@@ -519,6 +526,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
     for (unsigned j = 0; j < 3; ++j) {
         color[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].diffuse);
         extra[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].secondary);
+        if (s->shade == 1 && s->fog) extra[j].w = rs8_rgba(v[j].secondary).w;
         uv[j] = (RS8Color){v[j].u, v[j].v, v[j].u1, v[j].v1};
         uv2[j] = (RS8UV){v[j].u2, v[j].v2};
         if (!affine) {

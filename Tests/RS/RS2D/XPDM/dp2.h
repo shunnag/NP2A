@@ -464,8 +464,11 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             if (!allow(off, 2, length) || n > RS3D_MAX_TRIANGLES) return FALSE;
             ULONG s = word(p);
             for (ULONG i = 0; i < n; i++) {
-                ULONG a = code == 21 ? s : s + i + (i & 1), b = code == 21 ? s + i + 1 : s + i + 1 - (i & 1);
-                if (!primitive(f, vp, a, b, s + i + 2)) return FALSE;
+                // The first vertex also supplies the flat colour.
+                ULONG a = s + i;
+                if (code == 21) {
+                    if (!primitive(f, vp, a + 1, a + 2, s)) return FALSE;
+                } else if (!primitive(f, vp, a, a + 1 + (i & 1), a + 2 - (i & 1))) return FALSE;
             }
             off += 2;
             break;
