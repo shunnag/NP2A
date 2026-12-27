@@ -542,6 +542,61 @@ static bool plane_bounds(const ND2Plane *p, const ND2Rect *r, unsigned w, unsign
     return p->base >= ND2_DD_FIRST && p->base <= ND2_DD_END - p->pitch * p->height;
 }
 
+// Sample at destination pixel centres. Keep the exact fractional part
+// in units of 1/(2*dest) and clamp to the source rectangle, including
+// its half-texel border. A one-pixel crop never reads the next pixel.
+typedef struct { uint16_t first, second, weight; } ScaleTap;
+static ScaleTap scale_tap(unsigned i, unsigned src, unsigned dest, bool linear)
+{
+    unsigned n = (2*i + 1)*src, d = 2*dest;
+    if (!linear) return (ScaleTap){n/d, n/d, 0};
+    if (n <= dest) return (ScaleTap){0, 0, 0};
+    n -= dest;
+    unsigned x = n/d;
+    if (x >= src-1) return (ScaleTap){src-1, src-1, 0};
+    return (ScaleTap){x, x+1, n%d};
+}
+
+static unsigned scale_pixel(const uint8_t *row, unsigned x, unsigned bytes)
+{
+    unsigned v = 0;
+    memcpy(&v, row + x*bytes, bytes);
+    return v;
+}
+
+static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q, unsigned sw, unsigned sh)
+{
+    bool linear = q->operation == ND2_RECT_LINEAR;
+    unsigned bytes = q->bits / 8, dx = 2*q->width, dy = 2*q->height;
+    ScaleTap column[1024];
+    for (unsigned x = 0; x < q->width; ++x) column[x] = scale_tap(x, sw, q->width, linear);
+    for (unsigned y = 0; y < q->height; ++y) {
+        ScaleTap t = scale_tap(y, sh, q->height, linear);
+        const uint8_t *a = src + t.first*q->source.pitch;
+        const uint8_t *b = src + t.second*q->source.pitch;
+        uint8_t *out = dst + y*q->target.pitch;
+        for (unsigned x = 0; x < q->width; ++x) {
+            ScaleTap s = column[x];
+            unsigned v = scale_pixel(a, s.first, bytes);
+            if (s.weight || t.weight) {
+                unsigned p = v, r = scale_pixel(a, s.second, bytes);
+                unsigned u = scale_pixel(b, s.first, bytes), z = scale_pixel(b, s.second, bytes);
+                v = 0;
+                // 255 * (2*1024) * (2*768) fits in a DWORD. Round once
+                // per channel, in the source's native 565 or XRGB range.
+                for (unsigned k = 0; k < q->bits;) {
+                    unsigned bits = bytes == 4 ? 8 : k == 5 ? 6 : 5, mask = (1u << bits) - 1;
+                    unsigned top = ((p>>k)&mask)*(dx-s.weight) + ((r>>k)&mask)*s.weight;
+                    unsigned bot = ((u>>k)&mask)*(dx-s.weight) + ((z>>k)&mask)*s.weight;
+                    v |= ((top*(dy-t.weight) + bot*t.weight + dx*dy/2) / (dx*dy)) << k;
+                    k += bits;
+                }
+            }
+            memcpy(out + x*bytes, &v, bytes);
+        }
+    }
+}
+
 // DirectDraw's display and off-screen surfaces share one local heap.
 // Validate the whole request before writing. Distinct allocations must
 // not alias, but a scroll within a single surface is well-defined.
@@ -552,8 +607,9 @@ static unsigned dd_rectangle(ND2 *d)
     bool packed = d->state.active == ND2_RGB565;
     if (!nd2_paged(d->state.active) && (w != 1024 || h != 768)) return UNSUPPORTED;
     ND2Rect q;
-    if (!nd2_request(d, &q, sizeof q) || q.version != ND2_RECT_VERSION || q.size != sizeof q ||
-        q.bits != (packed ? 16u : 32u) || !q.width || !q.height ||
+    if (!nd2_request(d, &q, sizeof q) || q.version != ND2_RECT_VERSION || q.size != sizeof q) return INVALID;
+    if (q.operation == ND2_RECT_PROBE) return OK;
+    if (q.bits != (packed ? 16u : 32u) || !q.width || !q.height ||
         !plane_bounds(&q.target, &q, w, h)) return INVALID;
     ND2Plane dst = q.target, src = q.source;
     unsigned step = q.bits / 8, span = q.width * step;
@@ -573,6 +629,15 @@ static unsigned dd_rectangle(ND2 *d)
             unsigned y = reverse ? q.height - i - 1 : i;
             memmove(ram + top + y * dst.pitch, ram + from + y * src.pitch, span);
         }
+    } else if (q.operation == ND2_RECT_POINT || q.operation == ND2_RECT_LINEAR) {
+        ND2Rect crop = q;
+        crop.width = q.color & 65535;
+        crop.height = q.color >> 16;
+        if (!crop.width || !crop.height || !plane_bounds(&src, &crop, w, h) ||
+            (src.base < dst.base + dst.pitch * dst.height && dst.base < src.base + src.pitch * src.height))
+            return INVALID;
+        unsigned from = src.base + src.y * src.pitch + src.x * step;
+        scale_rect(ram + top, ram + from, &q, crop.width, crop.height);
     } else if (q.operation == ND2_RECT_FILL) {
         for (unsigned y = 0; y < q.height; ++y) {
             uint8_t *row = ram + top + y * dst.pitch;

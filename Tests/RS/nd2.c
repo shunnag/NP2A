@@ -879,6 +879,79 @@ static void observe(ND2 *d, unsigned kind, uint32_t base)
     events[kind]++;
 }
 
+// Independent floating-point reference. The source and destination
+// have different strides with guard pixels on all four sides.
+static unsigned reference_texel(const uint8_t *p, unsigned bytes)
+{
+    unsigned color = 0;
+    memcpy(&color, p, bytes);
+    return color;
+}
+
+static void dd_stretch(unsigned bits)
+{
+    enum { IN = 84, OUT = 88, SIZE = 16 * OUT };
+    unsigned bytes = bits / 8;
+    uint8_t *heap = (uint8_t *)pixels + ND2_DD_FIRST;
+    uint8_t src[IN*16], expected[SIZE];
+    for (unsigned i = 0; i < sizeof src; ++i) src[i] = (uint8_t)(i * 37 + i/3);
+    memcpy(heap, src, sizeof src);
+    ND2Rect q = {ND2_RECT_VERSION, sizeof q, ND2_RECT_PROBE, bits, 0, 0, 0,
+                 {ND2_DD_FIRST+sizeof src, OUT, 20, 16, 3, 1}, {ND2_DD_FIRST, IN, 19, 16, 2, 3}};
+    device.texture_epoch = 123;
+    assert(rectangle(q) == ND2_OK && device.texture_epoch == 123 && !device.dirty);
+    const unsigned sizes[] = {1,2,3,5,8,12};
+    for (unsigned i = 0; i < 6; ++i) for (unsigned j = 0; j < 6; ++j)
+    for (unsigned a = 0; a < 6; ++a) for (unsigned b = 0; b < 6; ++b)
+    for (unsigned linear = 0; linear < 2; ++linear) {
+        unsigned w = sizes[i], h = sizes[j];
+        q.width = sizes[a];
+        q.height = sizes[b];
+        q.operation = linear ? ND2_RECT_LINEAR : ND2_RECT_POINT;
+        q.color = w | (h << 16);
+        memset(expected, 0x5a, sizeof expected);
+        memset(heap + sizeof src, 0x5a, SIZE);
+        for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x) {
+            double u = (x+.5)*w/q.width, v = (y+.5)*h/q.height;
+            const uint8_t *origin = src + 3*IN + 2*bytes;
+            unsigned value = 0;
+            if (!linear) value = reference_texel(origin + (unsigned)v*IN + (unsigned)u*bytes, bytes);
+            else {
+                u = u < .5 ? 0 : u > w-.5 ? w-1 : u-.5;
+                v = v < .5 ? 0 : v > h-.5 ? h-1 : v-.5;
+                unsigned left = (unsigned)u, top = (unsigned)v;
+                u -= left;
+                v -= top;
+                for (unsigned shift = 0; shift < bits;) {
+                    unsigned n = bits == 32 ? 8 : shift == 5 ? 6 : 5;
+                    double result = 0;
+                    for (unsigned k = 0; k < 4; ++k) {
+                        unsigned dx = k&1, dy = k>>1;
+                        const uint8_t *p = origin + (top+dy)*IN + (left+dx)*bytes;
+                        unsigned channel = (reference_texel(p,bytes) >> shift) & ((1u << n)-1);
+                        result += channel * (dx ? u : 1-u) * (dy ? v : 1-v);
+                    }
+                    value |= (unsigned)(result+.50000001) << shift;
+                    shift += n;
+                }
+            }
+            memcpy(expected+(y+1)*OUT+(x+3)*bytes, &value, bytes);
+        }
+        assert(rectangle(q) == ND2_OK && !device.dirty && !device.texture_epoch);
+        assert(!memcmp(heap, src, sizeof src) && !memcmp(heap+sizeof src, expected, SIZE));
+    }
+    device.texture_epoch = 7;
+#define BAD_SCALE(field, bad) do { ND2Rect r = q; r.field = bad; assert(rectangle(r) == ND2_INVALID); } while (0)
+    BAD_SCALE(color, 0); BAD_SCALE(color, 3u << 16); BAD_SCALE(color, 1);
+    BAD_SCALE(color, UINT32_MAX); BAD_SCALE(color, (1u << 16) | 18);
+    BAD_SCALE(color, (14u << 16) | 1); BAD_SCALE(source.base, ND2_DD_END-4);
+    BAD_SCALE(target.base, ND2_DD_FIRST); BAD_SCALE(target.base, ND2_DD_FIRST+4);
+    BAD_SCALE(target.x, UINT32_MAX); BAD_SCALE(source.pitch, 1); BAD_SCALE(width, UINT32_MAX);
+#undef BAD_SCALE
+    assert(device.texture_epoch == 7 && !memcmp(heap, src, sizeof src) &&
+           !memcmp(heap+sizeof src, expected, SIZE));
+}
+
 static void dd_rectangles(unsigned bits)
 {
     unsigned bytes = bits / 8;
@@ -889,6 +962,7 @@ static void dd_rectangles(unsigned bits)
     put(24, bits == 16 ? ND2_RGB565 : 1);
     assert(get(16) == bits);
     device.dirty = device.resized = false;
+    dd_stretch(bits);
     device.written = 0;
     enum { ROW = 96, ROWS = 16, N = ROW * ROWS };
     uint8_t reference[N], before[N];
@@ -975,7 +1049,7 @@ int main(void)
     rgb565();
     dd_rectangles(32);
     dd_rectangles(16);
-    puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, fills and invalid spans OK");
+    puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, 5184 scaled rectangles, fills and invalid spans OK");
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");

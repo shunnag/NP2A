@@ -7,6 +7,7 @@
 enum {
     ND2_RECT = 0x32425352, ND2_RECT_VERSION = 0x10000,
     ND2_RECT_COPY = 1, ND2_RECT_FILL = 2,
+    ND2_RECT_POINT = 3, ND2_RECT_LINEAR = 4, ND2_RECT_PROBE = 5,
     ND2_DD_FIRST = 3 * 1024 * 1024, ND2_DD_END = 64 * 1024 * 1024
 };
 
@@ -15,6 +16,8 @@ typedef struct {
 } ND2Plane;
 
 typedef struct {
+    // For a stretch, color contains source width in the low word and
+    // source height in the high word. Plane sizes still bound each crop.
     unsigned version, size, operation, bits, width, height, color;
     ND2Plane target, source;
 } ND2Rect;
