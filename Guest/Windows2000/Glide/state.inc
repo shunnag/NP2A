@@ -186,11 +186,46 @@ void WINAPI grTexMipMapMode(unsigned unit, unsigned mode, BOOL blend)
     if (valid_unit(unit)) set_state(&g.state.sampler[unit].mip, !mode ? 0 : blend ? 2 : 1);
 }
 
+static void apply_gamma(void)
+{
+    gamma_expand(g.current_gamma.red, g.gamma_points[0]);
+    gamma_expand(g.current_gamma.green, g.gamma_points[1]);
+    gamma_expand(g.current_gamma.blue, g.gamma_points[2]);
+    g.gamma_changed = TRUE;
+    if (!g.lost) IDirect3DDevice8_SetGammaRamp(g.dev, 0, &g.current_gamma);
+}
+
+#ifdef RS_GLIDE3
+void WINAPI guGammaCorrectionRGB(float red, float green, float blue)
+{
+    if (!g.gamma_supported || !gamma_valid(red) || !gamma_valid(green) || !gamma_valid(blue)) return;
+    gamma_curve(g.gamma_points[0], red);
+    gamma_curve(g.gamma_points[1], green);
+    gamma_curve(g.gamma_points[2], blue);
+    apply_gamma();
+}
+
+void WINAPI grLoadGammaTable(unsigned count, const unsigned *red, const unsigned *green, const unsigned *blue)
+{
+    if (!g.gamma_supported || !count || !red || !green || !blue) return;
+    if (count > GAMMA_ENTRIES) count = GAMMA_ENTRIES;
+    for (unsigned i = 0; i < count; ++i) {
+        g.gamma_points[0][i] = (uint8_t)red[i];
+        g.gamma_points[1][i] = (uint8_t)green[i];
+        g.gamma_points[2][i] = (uint8_t)blue[i];
+    }
+    apply_gamma();
+}
+#else
 void WINAPI grGammaCorrectionValue(float gamma)
 {
-    // Never alter the desktop or the Mac display gamma table.
-    (void)gamma;
+    if (!g.gamma_supported || !gamma_valid(gamma)) return;
+    gamma_curve(g.gamma_points[0], gamma);
+    for (unsigned c = 1; c < 3; ++c)
+        memcpy(g.gamma_points[c], g.gamma_points[0], GAMMA_ENTRIES);
+    apply_gamma();
 }
+#endif
 
 void WINAPI grDitherMode(unsigned mode)
 {

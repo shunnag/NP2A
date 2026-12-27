@@ -5,6 +5,30 @@
 #include <stdio.h>
 #include "layout.h"
 #include "fog.h"
+#include "gamma.h"
+
+static void test_gamma_tables(void)
+{
+    assert(!gamma_valid(NAN) && !gamma_valid(INFINITY) && !gamma_valid(0) && !gamma_valid(-1));
+    for (unsigned k = 1; k <= 512; ++k) {
+        float value = k / 64.f;
+        uint8_t points[32];
+        uint16_t table[256];
+        assert(gamma_valid(value));
+        gamma_curve(points, value);
+        gamma_expand(table, points);
+        for (unsigned i = 0; i < 32; ++i) {
+            unsigned sample = (unsigned)(255 * pow(8*i/255., 1./value) + .5);
+            assert(sample == points[i] && table[i*8] == 257*sample);
+        }
+        for (unsigned i = 1; i < 256; ++i) {
+            assert(table[i] >= table[i-1] && !(table[i]%257));
+            if (value == 1.f) assert(table[i] == i*257);
+        }
+        assert(table[0] == 0 && table[255] == 65535);
+    }
+    puts("Glide 2/3: 16384 gamma control points and 512 interpolated tables OK");
+}
 
 static void test_fog_tables(void)
 {
@@ -73,6 +97,7 @@ static void chain(int a, int begin, int end, int format, unsigned stride, unsign
 int main(void)
 {
     test_fog_tables();
+    test_gamma_tables();
     static const int formats[] = {RGB332, A8, I8, AI44, PAL8, ARGB8332, RGB565,
                                   ARGB1555, ARGB4444, AI88, AP88};
     unsigned cases = 0;

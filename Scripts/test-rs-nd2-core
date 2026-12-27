@@ -163,6 +163,17 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             invalid(mode + "-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
         run(f"restore-{mode}", *bad)
         print(f"NPDISP {mode} flipped page, save/load and malformed records OK", flush=True)
+        run(f"save-{mode}-ramp")
+        data = state.read_bytes()
+        size, = struct.unpack_from("<I", data, pos + 12)
+        if size != 36 + 0x300000 + step + 8 + 3*256:
+            raise SystemExit(f"Unexpected {mode} gamma state size")
+        bad = []
+        for name, offset in (("red", 0), ("green", 412), ("blue", 767)):
+            i = pos + 16 + size - 4 - 768 + offset
+            invalid(mode + "-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
+        run(f"restore-{mode}-ramp", *bad)
+        print(f"NPDISP {mode} display ramp and corrupt channel checks OK", flush=True)
 
     disk = base / "data.hdi"
     with disk.open("xb") as image:

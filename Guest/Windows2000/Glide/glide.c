@@ -9,6 +9,7 @@
 #include "layout.h"
 #include "../../../Sources/NP2Core/rs/voodoo2/glide8.h"
 #include "tmupipe.h"
+#include "gamma.h"
 #ifdef RS_GLIDE3
 #include "vertex3.h"
 #endif
@@ -74,6 +75,9 @@ static struct {
     unsigned lock_type, lock_target, lock_origin, lock_format;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     BOOL glide_depth;
+    BOOL gamma_supported, gamma_changed;
+    uint8_t gamma_points[3][GAMMA_ENTRIES];
+    D3DGAMMARAMP original_gamma, current_gamma;
     Combiner combine;
     TexturePipe pipe;
     CachedProgram programs[MAX_PROGRAMS];
@@ -129,6 +133,8 @@ static void close_device(void)
     end_scene();
     free_images();
     free_programs();
+    if (g.gamma_changed && !g.lost)
+        IDirect3DDevice8_SetGammaRamp(g.dev, 0, &g.original_gamma);
     if (g.dev) IDirect3DDevice8_Release(g.dev);
     if (g.api) IDirect3D8_Release(g.api);
     memset(&g, 0, sizeof g);
@@ -181,6 +187,17 @@ static unsigned texture_units(void)
 BOOL WINAPI grSstQueryHardware(Board2 *boards) { return grSstQueryBoards(boards); }
 void WINAPI grSstSelect(int index) { g.state.selected = index; }
 
+// Keep display gamma local to an RS-GPU context even if these DLLs
+// are accidentally used on hardware with full-screen gamma support.
+static BOOL virtual_screen(void)
+{
+    HDC dc = GetDC(NULL);
+    if (!dc) return FALSE;
+    BOOL ok = ExtEscape(dc, RS8_GLIDE_QUERY, 0, NULL, 0, NULL) == RS8_GLIDE_REPLY;
+    ReleaseDC(NULL, dc);
+    return ok;
+}
+
 unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned order, unsigned origin,
                              int colors, int aux)
 {
@@ -207,12 +224,13 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     D3DCAPS8 caps;
     BOOL got_caps = SUCCEEDED(IDirect3DDevice8_GetDeviceCaps(g.dev, &caps));
     g.ps14 = got_caps && caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
-    if (aux) {
-        HDC dc = GetDC(NULL);
-        if (dc) {
-            g.glide_depth = ExtEscape(dc, RS8_GLIDE_QUERY, 0, NULL, 0, NULL) == RS8_GLIDE_REPLY;
-            ReleaseDC(NULL, dc);
-        }
+    BOOL rs = virtual_screen();
+    g.glide_depth = aux && rs;
+    g.gamma_supported = rs && got_caps && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA);
+    if (g.gamma_supported) {
+        IDirect3DDevice8_GetGammaRamp(g.dev, &g.original_gamma);
+        for (unsigned c = 0; c < 3; ++c) for (unsigned i = 0; i < GAMMA_ENTRIES; ++i)
+            g.gamma_points[c][i] = (uint8_t)(i*8);
     }
 #ifdef RS_GLIDE3
     g.mirror = got_caps && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
@@ -261,6 +279,8 @@ static BOOL available(void)
         g.used = 0;
         free_programs();
         hr = IDirect3DDevice8_Reset(g.dev, &g.pp);
+        if (SUCCEEDED(hr) && g.gamma_changed)
+            IDirect3DDevice8_SetGammaRamp(g.dev, 0, &g.current_gamma);
     }
     if (!success(hr)) return FALSE;
     g.lost = FALSE;

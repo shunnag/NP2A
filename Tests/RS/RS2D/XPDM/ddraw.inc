@@ -401,6 +401,9 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     c->dwSize = sizeof(*c);
     c->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_3D;
     c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED;
+#ifdef RS_XPDM_DDI9
+    if (p->display_ramp) c->dwCaps2 |= DDCAPS2_PRIMARYGAMMA;
+#endif
     c->dwZBufferBitDepths = DDBD_16;
     c->ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE |
                         DDSCAPS_VIDEOMEMORY | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE;

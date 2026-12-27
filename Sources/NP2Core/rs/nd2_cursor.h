@@ -144,7 +144,19 @@ static const uint32_t *rgb565_scanout(ND2 *d, unsigned count)
             last = d->changed_end <= base ? 0 : (d->changed_end - base + 1) / 2;
     }
     const uint8_t *src = (const uint8_t *)d->pixels + base;
-    for (unsigned i = first; i < last; ++i) {
+    if (d->ramp) {
+        uint32_t r[32], g[64], b[32];
+        for (unsigned i = 0; i < 32; ++i) {
+            r[i] = d->ramp->red[i * 33 >> 2] << 16;
+            b[i] = d->ramp->blue[i * 33 >> 2];
+        }
+        for (unsigned i = 0; i < 64; ++i) g[i] = d->ramp->green[i * 65 >> 4] << 8;
+        for (unsigned i = first; i < last; ++i) {
+            uint16_t p;
+            memcpy(&p, src + i * 2, 2);
+            d->output[i] = r[p >> 11] | g[(p >> 5) & 63] | b[p & 31];
+        }
+    } else for (unsigned i = first; i < last; ++i) {
         uint16_t p;
         memcpy(&p, src + i * 2, 2);
         unsigned r = p >> 11, g = (p >> 5) & 63, b = p & 31;
@@ -165,7 +177,19 @@ const uint32_t *nd2_scanout(ND2 *d)
     // All queued transfers targeted hidden pages when issued.
     if (d->fence && d->fence->flipped) nd2_sync(d);
     if (d->state.active == ND2_RGB565) return rgb565_scanout(d, w * h);
-    if (d->state.active == ND2_XRGB) return d->pixels + d->scan_base / 4;
+    if (d->state.active == ND2_XRGB) {
+        const uint32_t *src = d->pixels + d->scan_base / 4;
+        const ND2Ramp *r = d->ramp;
+        if (!r) return src;
+        if (d->composited && !d->dirty && !d->resized) return d->output;
+        for (unsigned i = 0; i < w*h; ++i) {
+            uint32_t p = src[i];
+            d->output[i] = (p & 0xff000000u) | (r->red[(p >> 16) & 255] << 16) |
+                           (r->green[(p >> 8) & 255] << 8) | r->blue[p & 255];
+        }
+        d->composited = true;
+        return d->output;
+    }
     if (!d->shape) {
         d->composited = false;
         return d->pixels;

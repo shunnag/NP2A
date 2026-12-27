@@ -167,6 +167,14 @@ static VP_STATUS control(Adapter *a, PVIDEO_REQUEST_PACKET p)
         ULONG size = (current ? 1 : a->available) * sizeof(modes[0]);
         if (p->OutputBufferLength < size) return ERROR_INSUFFICIENT_BUFFER;
         VideoPortMoveMemory(out, (PVOID)&modes[current ? a->current : 0], size);
+#ifdef RS_XPDM_DDI9
+        // EnablePDEV runs before the display DLL can map registers.
+        // Describe the optional DAC on this adapter, not globally.
+        ULONG features = VideoPortReadRegisterUlong(a->control + ND2_GPU_FEATURES / 4);
+        if (nd2_features(features, ND2_DISPLAY_RAMP))
+            for (unsigned i = 0; i < size / sizeof(modes[0]); ++i)
+                ((PVIDEO_MODE_INFORMATION)out)[i].DriverSpecificAttributeFlags |= ND2_DISPLAY_RAMP;
+#endif
         p->StatusBlock->Information = size;
         return NO_ERROR;
     }

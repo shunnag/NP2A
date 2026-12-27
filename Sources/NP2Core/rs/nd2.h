@@ -25,8 +25,13 @@ enum {
 enum {
     ND2_FEATURE_TAG = 0x52530000, ND2_D24S8 = 1,
     ND2_ARGB_TARGET = 2, ND2_SEPARATE_ALPHA = 4, ND2_TWO_SIDED = 8, ND2_ADDRESS_MODES = 16,
-    ND2_GLIDE_DEPTH = 32, ND2_CHANNEL_TEXTURES = 64, ND2_SRGB = 128
+    ND2_GLIDE_DEPTH = 32, ND2_CHANNEL_TEXTURES = 64, ND2_SRGB = 128, ND2_DISPLAY_RAMP = 256
 };
+
+// The display driver passes the three 256-WORD arrays from NT5.
+// Only the upper eight bits of each entry reach the virtual DAC.
+enum { ND2_SET_RAMP = 0x39504d47 };
+typedef struct { uint8_t red[256], green[256], blue[256]; } ND2Ramp;
 
 static inline bool nd2_features(uint32_t value, uint32_t bits)
 {
@@ -95,6 +100,7 @@ typedef struct ND2 {
     ND2Pointer cursor;
     uint8_t *shape;
     uint32_t *output;
+    ND2Ramp *ramp; // NULL is identity. Scanout only, never alters VRAM.
     unsigned left, top, right, bottom;
     unsigned changed_start, changed_end;
     bool pointer, composited;

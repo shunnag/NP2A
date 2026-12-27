@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs812.hdm"
 ```
 
-このFDには0.8.16の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
+このFDには0.8.17の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -289,6 +289,16 @@ Windows 2000でA8を作ると、`DDPF_ALPHA`、8ビット、アルファマス�
 ゲストからは `CheckDeviceFormat` の `D3DUSAGE_QUERY_SRGBREAD` と `D3DUSAGE_QUERY_SRGBWRITE` で確認できます。Windows 2000の9.0cでは9Exの `POSTBLENDSRGBCONVERT` を前提にせず、[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/srgb.inc)が半透明の帯をクリア色に重ね、計算の順序を画素で検査します。例えば8ビット値128は読み込みだけなら55、書き込みだけなら188、両方を通すと128です。
 
 `A:\RSDX9.EXE /srgb` と `/srgbsw` で、頂点処理2通りとCPU・Metalの組み合わせごとに195画面、3,244,032画素が一致しました。通常版の試験には `--rsdx9-srgb` を使います。[CPUとMetal共通の表](../../Sources/NP2Core/rs/voodoo2/srgb8.h)は、256階調と丸め境界255個の両側、16ビット入力65,536通りを[倍精度の式と比較](../../Tests/RS/RS2D/XPDM/test-srgb8.inc)します。
+
+### 0.8.17のフルスクリーンガンマ
+
+Direct3D 8・9 の `SetGammaRamp` と[Windows 版 Glide](glide-windows.md#表示のガンマ補正)が使えるように、
+NT5 の [DrvIcmSetDeviceGammaRamp](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvicmsetdevicegammaramp) を実装しています。
+対応する Mac 版でだけ `D3DCAPS2_FULLSCREENGAMMA` を返します。表示時に RGB 各256個の16ビット値の上位8ビットを使います。VRAM と Mac の画面設定はそのままです。描画時の sRGB 変換とは独立に働きます。
+
+PC-9821 版 Windows 2000 SP4 では、Direct3D 8 と 9 の16ビット・32ビット表示の全4通りで、初回の `GetGammaRamp` が各色とも 0～255 の WORD 列を返しました。そのまま上位8ビットを採用すると復元後の画面が黒くなります。768要素がこの並びと完全に一致したときも補正なしに戻します。全ゼロの表による暗転は有効です。
+
+通常のステートのサイズは変わりません。補正中は表示ページの位置に続けて RGB の表を768バイト保存します。補正中のステートは対応版で読み込んでください。古い版に戻す場合は Windows をシャットダウンし、電源投入から起動します。
 
 ### 画面端の奥行きと描画の復旧
 

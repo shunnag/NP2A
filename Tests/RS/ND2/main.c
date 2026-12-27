@@ -178,10 +178,14 @@ int main(int argc, char **argv)
         REQUIRE(fb.dirty && fb.size_changed);
         if (pointer) REQUIRE(!memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
         REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !fb.dirty && !fb.size_changed);
-        if (!strcmp(argv[2], "save-565") || !strcmp(argv[2], "save-xrgb")) {
-            REQUIRE(nd2_draw_test(!strcmp(argv[2], "save-565") ? 3 : 4));
+        int paged = strstr(argv[2], "-565") || strstr(argv[2], "-xrgb");
+        int ramp = strstr(argv[2], "-ramp") != NULL;
+        const char *color = ramp ? "\x33\x55\x42" : "\x00\xff\x00";
+        if (paged && !strncmp(argv[2], "save-", 5)) {
+            REQUIRE(nd2_draw_test(strstr(argv[2], "-565") ? 3 : 4));
+            if (ramp) REQUIRE(nd2_draw_test(5));
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
-            REQUIRE(!memcmp(fb.pixels, "\x00\xff\x00", 3));
+            REQUIRE(!memcmp(fb.pixels, color, 3));
             REQUIRE(api->state_save(argv[3]) == NP2A_OK);
         } else if (!strcmp(argv[2], "save") || !strcmp(argv[2], "save-pointer")) {
             REQUIRE(api->state_save(argv[3]) == NP2A_OK);
@@ -200,9 +204,9 @@ int main(int argc, char **argv)
             // A pending preference must not replace the active display on load.
             REQUIRE(api->setting_set("rs_nd2", "false") == NP2A_OK);
             REQUIRE(api->state_load(argv[3]) == NP2A_OK);
-            if (!strcmp(argv[2], "restore-565") || !strcmp(argv[2], "restore-xrgb")) {
+            if (paged) {
                 REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
-                REQUIRE(fb.dirty && fb.size_changed && !memcmp(fb.pixels, "\x00\xff\x00", 3));
+                REQUIRE(fb.dirty && fb.size_changed && !memcmp(fb.pixels, color, 3));
             } else {
                 REQUIRE(nd2_draw_test(2));
                 REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 1024 && fb.dirty && fb.size_changed);

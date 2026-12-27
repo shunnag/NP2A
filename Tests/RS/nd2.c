@@ -4,6 +4,7 @@
 #include "nd2_rect.h"
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum { PACKET = 4090, TARGET = 8190, RECT = 12400, POINT = 12450, BRUSH = 12500,
@@ -1033,6 +1034,75 @@ static void dd_rectangles(unsigned bits)
     device.display_event = NULL;
 }
 
+static void display_ramps(void)
+{
+    uint16_t words[3][256];
+    assert(!device.gpu && command(ND2_SET_RAMP) == ND2_UNSUPPORTED);
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu && nd2_features(get(ND2_GPU_FEATURES), ND2_DISPLAY_RAMP));
+    for (unsigned bits = 16; bits <= 32; bits += 16) {
+        put(24, 2);
+        assert(!device.ramp && command(ND2_SET_RAMP) == ND2_UNSUPPORTED);
+        put(8, 640); put(12, 480); put(16, bits); put(20, 640 * bits/8);
+        put(24, bits == 16 ? ND2_RGB565 : ND2_XRGB);
+        put(ND2_SCAN, ND2_DD_FIRST);
+        uint8_t *src = (uint8_t *)pixels + ND2_DD_FIRST;
+        for (unsigned i = 0; i < 65536; ++i) {
+            unsigned c = bits == 16 ? i : 0x5a000000 | (i << 8) | ((i * 69) & 255);
+            memcpy(src + i * (bits/8), &c, bits/8);
+        }
+        assert(nd2_scanout(&device));
+        device.resized = device.dirty = false;
+        for (unsigned i = 0; i < 256; ++i) {
+            words[0][i] = ((255-i) << 8) | 255;
+            words[1][i] = ((i ^ 0xa5) << 8) | 128;
+            words[2][i] = (i >> 1) << 8;
+        }
+        memcpy(ram + PACKET, words, sizeof words);
+        readonly = ND2_PAGE;
+        assert(command(ND2_SET_RAMP) == ND2_OK && device.ramp && device.dirty);
+        readonly = UINT32_MAX;
+        const uint32_t *out = nd2_scanout(&device);
+        for (unsigned i = 0; i < 65536; ++i) {
+            unsigned raw = 0;
+            memcpy(&raw, src + i * (bits/8), bits/8);
+            unsigned r = i >> 8, g = i & 255, b = (i*69) & 255, a = 0x5a000000;
+            if (bits == 16) {
+                assert(raw == i);
+                r = i >> 11; g = (i >> 5) & 63; b = i & 31; a = 0;
+                r = (r << 3) | (r >> 2);
+                g = (g << 2) | (g >> 4);
+                b = (b << 3) | (b >> 2);
+            } else assert(raw == (a | (i << 8) | b));
+            assert(out[i] == (a | ((255-r) << 16) | ((g ^ 0xa5) << 8) | (b >> 1)));
+        }
+        device.dirty = false;
+        assert(command(ND2_SET_RAMP) == ND2_OK && !device.dirty);
+        memset(ram + PACKET, 0, sizeof words);
+        blocked = ND2_PAGE;
+        assert(command(ND2_SET_RAMP) == ND2_INVALID && !device.dirty && device.ramp->red[0] == 255);
+        blocked = UINT32_MAX;
+        assert(command(ND2_SET_RAMP) == ND2_OK && device.ramp && !(nd2_scanout(&device)[9] & 0xffffff));
+        // Both the API's initial 0..255 WORDs and the full-range
+        // identity restore normal output. An actual fade stays black.
+        for (unsigned i = 0; i < 256; ++i) words[0][i] = words[1][i] = words[2][i] = i;
+        words[1][73] = 0;
+        memcpy(ram + PACKET, words, sizeof words);
+        assert(command(ND2_SET_RAMP) == ND2_OK && device.ramp);
+        words[1][73] = 73;
+        memcpy(ram + PACKET, words, sizeof words);
+        assert(command(ND2_SET_RAMP) == ND2_OK && !device.ramp && (nd2_scanout(&device)[9] & 0xffffff));
+        for (unsigned i = 0; i < 256; ++i) words[0][i] = words[1][i] = words[2][i] = i * 257;
+        memcpy(ram + PACKET, words, sizeof words);
+        assert(command(ND2_SET_RAMP) == ND2_OK && !device.ramp);
+        memset(ram + PACKET, 0, sizeof words);
+        assert(command(ND2_SET_RAMP) == ND2_OK && device.ramp);
+    }
+    put(24, 2);
+    assert(!device.ramp);
+    puts("NPDISP RS: 131072 ramp samples, raw VRAM, fades and NT5 restores OK");
+}
+
 int main(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -1049,6 +1119,7 @@ int main(void)
     rgb565();
     dd_rectangles(32);
     dd_rectangles(16);
+    display_ramps();
     puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, 5184 scaled rectangles, fills and invalid spans OK");
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);

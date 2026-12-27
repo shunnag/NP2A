@@ -24,7 +24,7 @@ typedef struct {
     ULONG cards;
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, npot, ps20, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
-    BOOL glide_depth, channel_textures, srgb;
+    BOOL glide_depth, channel_textures, srgb, display_ramp;
 #endif
 #endif
     void *bits;
@@ -156,6 +156,13 @@ DHPDEV APIENTRY DrvEnablePDEV(DEVMODEW *m, LPWSTR address, ULONG count, HSURF *p
     p->height = info->VisScreenHeight;
     p->bpp = info->BitsPerPlane;
     p->pitch = info->ScreenStride;
+#ifdef RS_XPDM_DDI9
+    if ((info->DriverSpecificAttributeFlags & ND2_DISPLAY_RAMP) &&
+        bytes >= offsetof(DEVINFO, flGraphicsCaps2) + sizeof(d.flGraphicsCaps2)) {
+        d.flGraphicsCaps2 |= GCAPS2_CHANGEGAMMARAMP;
+        p->display_ramp = TRUE;
+    }
+#endif
     /* Build the DLL against win32k.sys only. In particular, an additional
      * ntoskrnl.exe!memcpy import prevented W2K from loading the DLL. */
     for (ULONG i = 0; i < min(caps, sizeof(g)); ++i) ((BYTE *)out)[i] = ((BYTE *)&g)[i];
@@ -260,6 +267,17 @@ void APIENTRY DrvDisableDriver(void)
 #include "XPDM/ddraw.inc"
 #endif
 #ifdef RS_XPDM_DDI9
+BOOL APIENTRY DrvIcmSetDeviceGammaRamp(DHPDEV dh, ULONG format, LPVOID ramp)
+{
+    _Static_assert(sizeof(GAMMARAMP) == 3 * 256 * 2, "NT5 RGB ramps");
+    if (!ramp || format != IGRF_RGB_256WORDS) return FALSE;
+    EngAcquireSemaphore(lock);
+    BOOL ok = primary && (DHPDEV)primary == dh && primary->display_ramp &&
+              packet8(primary->registers, ND2_SET_RAMP, ramp);
+    EngReleaseSemaphore(lock);
+    return ok;
+}
+
 // Query only. No input/output buffer and no per-process driver state.
 ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULONG out_size, PVOID out)
 {
@@ -284,7 +302,7 @@ BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
         DRIVER(DrvEnableDirectDraw), DRIVER(DrvDisableDirectDraw), DRIVER(DrvGetDirectDrawInfo),
 #endif
 #ifdef RS_XPDM_DDI9
-        DRIVER(DrvEscape),
+        DRIVER(DrvEscape), DRIVER(DrvIcmSetDeviceGammaRamp),
 #endif
         DRIVER(DrvDisableDriver), DRIVER(DrvGetModes), DRIVER(DrvBitBlt), DRIVER(DrvCopyBits)
 #undef DRIVER

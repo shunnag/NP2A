@@ -60,7 +60,7 @@ API(BOOL, grLfbUnlock, unsigned, unsigned);
 API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *);
 
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
-static BOOL key_test, pair_test, depth_test;
+static BOOL key_test, pair_test, depth_test, gamma_test;
 #ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
@@ -558,6 +558,53 @@ static BOOL scene(void)
     return TRUE;
 }
 
+// Query the device independently via GDI. The LFB comparison below
+// must still see exactly the original 565 words with this ramp active.
+#ifdef RS_GLIDE3
+API(void, guGammaCorrectionRGB, float, float, float);
+API(void, grLoadGammaTable, unsigned, const unsigned *, const unsigned *, const unsigned *);
+#else
+API(void, grGammaCorrectionValue, float);
+#endif
+static BOOL check_gamma(void)
+{
+    step = "Display gamma";
+#ifdef RS_GLIDE3
+    int entries = 0, bits = 0;
+    if (grGet(5, 4, &entries) != 4 || entries != 32 ||
+        grGet(0x2a, 4, &bits) != 4 || bits != 8 ||
+        !grGetProcAddress("guGammaCorrectionRGB") || !grGetProcAddress("grLoadGammaTable")) return FALSE;
+    unsigned red[32], green[32], blue[32];
+    for (unsigned i = 0; i < 32; ++i) red[i] = green[i] = blue[i] = i * 8;
+    grLoadGammaTable(40, red, green, blue);
+    guGammaCorrectionRGB(2.f, 1.f, .5f);
+    for (unsigned i = 0; i <= 8; ++i) {
+        red[i] = i*12;
+        green[i] = i*5;
+        blue[i] = i;
+    }
+    grLoadGammaTable(9, red, green, blue);
+    guGammaCorrectionRGB(1.f, 0.f, 1.f);
+#else
+    grGammaCorrectionValue(2.f);
+    grGammaCorrectionValue(-1.f);
+#endif
+    HDC dc = GetDC(NULL);
+    if (!dc) return FALSE;
+    WORD ramp[3][256];
+    BOOL ok = GetDeviceGammaRamp(dc, ramp);
+    ReleaseDC(NULL, dc);
+    if (!ok) return FALSE;
+#ifdef RS_GLIDE3
+    return ramp[0][64] == 96*257 && ramp[1][64] == 40*257 && ramp[2][64] == 8*257 &&
+           ramp[0][128] == 181*257 && ramp[1][128] == 128*257 && ramp[2][128] == 64*257;
+#else
+    for (unsigned i = 0; i < 3; ++i)
+        if (ramp[i][64] != 128*257 || ramp[i][128] != 181*257) return FALSE;
+    return TRUE;
+#endif
+}
+
 static BOOL test(HWND window)
 {
     step = "Hardware";
@@ -590,7 +637,7 @@ static BOOL test(HWND window)
         step = "Context / layout";
         if (!setup3(context)) return FALSE;
 #endif
-        BOOL ok = scene() && scene();
+        BOOL ok = (!gamma_test || check_gamma()) && scene() && scene();
 #ifdef RS_GLIDE_HOLD
         if (ok && i == 2) {
             MSG msg;
@@ -614,6 +661,7 @@ void start(void)
     for (const char *arg = GetCommandLineA(); *arg; ++arg) {
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/key")) key_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/depth")) depth_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/gamma")) gamma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;

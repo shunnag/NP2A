@@ -291,7 +291,28 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         require(direct == faces and not (batches or replays), "Unexpected Metal submission in CPU mode")
 
 
-def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False):
+def glide_gamma_rgb(pixel, api):
+    """Expand 565 before the display ramp. This does not change LFB samples."""
+    r, g, b = pixel >> 11, (pixel >> 5) & 63, pixel & 31
+    values = ((r << 3) | (r >> 2), (g << 2) | (g >> 4), (b << 3) | (b >> 2))
+
+    def entry(channel, i):
+        if i == 32:
+            return 255
+        if api == 3 and i <= 8:
+            return i * (12, 5, 1)[channel]
+        exponent = .5 if api == 2 else (.5, 1, 2)[channel]
+        return int(255 * (8*i / 255)**exponent + .5)
+
+    rgb = []
+    for channel, v in enumerate(values):
+        i, fraction = divmod(v, 8)
+        a, b = entry(channel, i), entry(channel, i+1)
+        rgb.append(math.floor(a + (b-a)*fraction / (7 if i == 31 else 8) + .5))
+    return tuple(rgb)
+
+
+def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, gamma=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -327,7 +348,11 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False):
                             expected = palette["R"]
                     if j == 6 and 224 <= x < 240:
                         expected = 0
-                    if rgb != expected:
+                    if gamma:
+                        corrected = glide_gamma_rgb(expected, api)
+                        if (r, g, b) != corrected:
+                            raise SystemExit(f"Glide gamma ({x}, {y}) expected {corrected}, got {(r, g, b)}")
+                    elif rgb != expected:
                         raise SystemExit(f"Glide pixel ({x}, {y}): expected {expected:04x}, got {rgb:04x}")
     pixels = len(pattern) * 32 * 256
     print(f"Glide {api}: 6 frames, {6*pixels:,} guest samples, {pixels:,} displayed pixels match")
@@ -678,6 +703,8 @@ def playback(args, binary, path, profile=None):
         option = " /mirror" if args.glide_mirror else " /pair" if args.glide_pair else " /key" if args.glide_key else ""
         if args.glide_depth:
             option = " /depth"
+        if args.glide_gamma:
+            option = " /gamma"
         cmd += ["--keys", launch(frame, "a", program + option)]
     elif args.desktop_16_fd:
         cmd += ["--keys", launch(frame, "a", "mode16.exe")]
@@ -856,7 +883,7 @@ def playback(args, binary, path, profile=None):
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw, **probes)
     elif args.glide_fd:
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key,
-                    args.glide_pair, args.glide_mirror, args.glide_depth)
+                    args.glide_pair, args.glide_mirror, args.glide_depth, args.glide_gamma)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth)
     elif frame and not args.desktop_16_fd:
@@ -931,6 +958,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-pair", action="store_true", help="check chroma and dual TMUs (requires ps_1_4)")
     p.add_argument("--glide-mirror", action="store_true", help="also check Glide 3 TEXMIRROR on both TMUs")
     p.add_argument("--glide-depth", action="store_true", help="check per-pixel Z/W, bias and constant comparisons")
+    p.add_argument("--glide-gamma", action="store_true", help="check corrected output and unchanged RGB565 memory")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
                        help="set the temporary RS-GPU desktop to 1024x768x16 before guest mouse input")
     p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
@@ -992,6 +1020,8 @@ def options(argv=None, *, training=False):
         p.error("--glide-mirror requires --glide-fd and --glide-api 3")
     if args.glide_depth and (args.glide_fd is None or args.glide_key or args.glide_pair or args.glide_mirror):
         p.error("--glide-depth requires --glide-fd without key, pair or mirror probes")
+    if args.glide_gamma and (args.glide_fd is None or args.glide_key or args.glide_pair or args.glide_mirror or args.glide_depth):
+        p.error("--glide-gamma requires --glide-fd without key, pair, mirror or depth probes")
     if args.rsdx9_sw and args.rsdx9_fd is None:
         p.error("--rsdx9-sw requires --rsdx9-fd")
     args.rsdx9_mode = ""

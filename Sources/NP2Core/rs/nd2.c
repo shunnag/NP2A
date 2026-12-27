@@ -52,6 +52,7 @@ void nd2_destroy(ND2 *d)
     free(d->pixels);
     free(d->shape);
     free(d->output);
+    free(d->ramp);
     *d = (ND2){0};
 }
 
@@ -90,6 +91,8 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     d->state.mode = i;
     d->state.active = kind;
     d->scan_base = 0;
+    free(d->ramp);
+    d->ramp = NULL;
     d->composited = false;
     if (nd2_paged(kind)) {
         free(d->shape);
@@ -659,8 +662,44 @@ static unsigned dd_rectangle(ND2 *d)
     return OK;
 }
 
+static unsigned set_ramp(ND2 *d)
+{
+    if (!d->gpu || !d->output || !nd2_paged(d->state.active)) return UNSUPPORTED;
+    uint16_t data[3][256];
+    if (!nd2_request(d, data, sizeof data)) return INVALID;
+    ND2Ramp ramp;
+    // On Windows 2000 both D3D8 and D3D9 return 0..255 WORDs for
+    // the initial table. Treat only this exact triplet as a restore.
+    // Truncating its high bytes would turn the entire screen black.
+    bool identity = true, nt5_default = true;
+    for (unsigned i = 0; i < 256; ++i) {
+        if (data[0][i] != i || data[1][i] != i || data[2][i] != i) nt5_default = false;
+        ramp.red[i] = data[0][i] >> 8;
+        ramp.green[i] = data[1][i] >> 8;
+        ramp.blue[i] = data[2][i] >> 8;
+        if (ramp.red[i] != i || ramp.green[i] != i || ramp.blue[i] != i) identity = false;
+    }
+    if (identity || nt5_default) {
+        if (!d->ramp) return OK;
+        free(d->ramp);
+        d->ramp = NULL;
+    } else {
+        if (!d->ramp) {
+            d->ramp = malloc(sizeof ramp);
+            if (!d->ramp) return INVALID;
+        } else if (!memcmp(d->ramp, &ramp, sizeof ramp)) return OK;
+        *d->ramp = ramp;
+    }
+    // The framebuffer itself need not have changed. Invalidate all
+    // expanded pixels, including those outside the last dirty strip.
+    d->composited = false;
+    d->dirty = true;
+    return OK;
+}
+
 static unsigned command(ND2 *d, unsigned op)
 {
+    if (op == ND2_SET_RAMP) return set_ramp(d);
     if (op == ND2_RECT || op == SELECT || op == POINTER || op == BLIT || op == GDI) nd2_sync(d);
     if (op == ND2_RECT) return dd_rectangle(d);
     if (nd2_paged(d->state.active) && (op == POINTER ||
@@ -727,7 +766,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_GPU_FEATURES:
         return d->gpu ? ND2_FEATURE_TAG | ND2_D24S8 | ND2_ARGB_TARGET |
                         ND2_SEPARATE_ALPHA | ND2_TWO_SIDED | ND2_ADDRESS_MODES | ND2_GLIDE_DEPTH |
-                        ND2_CHANNEL_TEXTURES | ND2_SRGB : 0;
+                        ND2_CHANNEL_TEXTURES | ND2_SRGB | (d->output ? ND2_DISPLAY_RAMP : 0) : 0;
     case ND2_HAS_XRGB: return d->output ? ND2_XRGB : 0;
     case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
     case 0x28:
@@ -758,6 +797,8 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
             s->active = 0;
             d->scan_base = 0;
+            free(d->ramp);
+            d->ramp = NULL;
             d->composited = false;
             d->resized = d->dirty = true;
         } else if ((value == 1 && s->depth == 32) ||

@@ -357,12 +357,20 @@ with TemporaryDirectory() as folder:
     assert mirror.glide_mirror and mirror.glide_api == 3
     depth = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-depth"])
     assert depth.glide_depth and depth.glide_api == 2
+    gamma = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-gamma"])
+    assert gamma.glide_gamma and gamma.glide_api == 2
+    assert app["glide_gamma_rgb"](0, 2) == (0, 0, 0)
+    assert app["glide_gamma_rgb"](0xffff, 3) == (255, 255, 255)
+    assert app["glide_gamma_rgb"](0x4108, 3) == (106, 20, 11)
     mips = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-channels"])
     assert mips.rsdx8_mode == "channels"
     for version in ([], ["--glide-api", "2"]):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", *version, "--glide-mirror"],
                              capture_output=True, env={**os.environ, "LC_ALL": "C"})
         assert bad.returncode == 2 and b"--glide-mirror requires" in bad.stderr, bad.stderr
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-gamma", "--glide-depth"],
+                         capture_output=True, env={**os.environ, "LC_ALL": "C"})
+    assert bad.returncode == 2 and b"--glide-gamma requires" in bad.stderr, bad.stderr
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
     assert delayed.presentation_start == 75
@@ -397,6 +405,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-channels"], b"--rsdx9-channels requires"),
         (["--rsdx9-srgb"], b"--rsdx9-srgb requires"),
         (["--glide-depth"], b"--glide-depth requires"),
+        (["--glide-gamma"], b"--glide-gamma requires"),
         (["--glide-mirror"], b"--glide-mirror requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,

@@ -84,6 +84,11 @@ bool rs_nd2_save(STFLAGH file)
         if (!rs_nd2.output || !nd2_scan_valid(&header.state, base) ||
             statflag_write(file, &base, sizeof(base))) return false;
         crc = update_crc(crc, &base, sizeof(base));
+        // Keep the original paged record byte-for-byte for identity.
+        if (rs_nd2.ramp) {
+            if (statflag_write(file, rs_nd2.ramp, sizeof(ND2Ramp))) return false;
+            crc = update_crc(crc, rs_nd2.ramp, sizeof(ND2Ramp));
+        }
     } else if (rs_nd2.shape) {
         unsigned bytes = nd2_pointer_size(&rs_nd2.cursor);
         if (!bytes || statflag_write(file, &rs_nd2.cursor, sizeof(ND2Pointer)) ||
@@ -133,10 +138,17 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     ND2Pointer cursor = {0};
     uint8_t *shape = NULL;
     uint32_t base = 0;
+    ND2Ramp ramp;
+    bool has_ramp = false;
     if (nd2_paged(header.state.active)) {
-        if (!rs_nd2.output || extra != sizeof(base) || statflag_read(file, &base, sizeof(base)) ||
+        has_ramp = extra == sizeof(base) + sizeof(ramp);
+        if (!rs_nd2.output || (!has_ramp && extra != sizeof(base)) || statflag_read(file, &base, sizeof(base)) ||
             !nd2_scan_valid(&header.state, base)) return false;
         sum = update_crc(sum, &base, sizeof(base));
+        if (has_ramp) {
+            if (!rs_nd2.gpu || statflag_read(file, &ramp, sizeof(ramp))) return false;
+            sum = update_crc(sum, &ramp, sizeof(ramp));
+        }
     } else if (extra) {
         if (!rs_nd2.pointer || extra <= sizeof cursor || statflag_read(file, &cursor, sizeof cursor))
             return false;
@@ -155,6 +167,13 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         return false;
     }
     if (restore) {
+        if (has_ramp) {
+            if (!rs_nd2.ramp && !(rs_nd2.ramp = malloc(sizeof ramp))) return false;
+            *rs_nd2.ramp = ramp;
+        } else {
+            free(rs_nd2.ramp);
+            rs_nd2.ramp = NULL;
+        }
         // Preserve the active board when a preference change still awaits
         // reset. Only the old high-water tail can contain stale pixels.
         if (header.size < rs_nd2.written)

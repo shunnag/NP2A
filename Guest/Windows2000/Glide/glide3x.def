@@ -44,6 +44,7 @@ EXPORTS
     _grLfbReadRegion@28
     _grLfbUnlock@8
     _grLfbWriteRegion@36
+    _grLoadGammaTable@16
     _grQueryResolutions@8
     _grReset@4
     _grSelectContext@4
@@ -71,3 +72,4 @@ EXPORTS
     _guFogGenerateExp2@8
     _guFogGenerateLinear@12
     _guFogTableIndexToW@4
+    _guGammaCorrectionRGB@12

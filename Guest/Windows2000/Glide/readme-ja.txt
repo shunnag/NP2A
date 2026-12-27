@@ -21,6 +21,9 @@ Glide 3 の /mirror は両方のテクスチャの鏡面反復も検査します
 Glide 2 と 3 の /depth では画素ごとの Z と W、固定値での深度比較を検査します。
 対応する Mac 版と RS-GPU 0.8.14 以降が必要です。
 例  A:\RSGLTEST.EXE /depth
+Glide 2 と 3 の /gamma ではガンマ補正と元の描画色を検査します。
+対応する Mac 版と RS-GPU 0.8.17 以降が必要です。
+例  A:\RSGL3TST.EXE /gamma
 DLL は必要なものだけを対象ソフトのフォルダに置いてください。
 Windows のシステムフォルダへのコピーや DLL の改名は避けてください。
 

@@ -152,6 +152,17 @@ __attribute__((visibility("default"))) int nd2_draw_test(int phase)
         else memp_write32(ND2_BASE + 0x300000, 0xff00);
         memp_write32(ND2_CONTROL + ND2_SCAN, 0x300000);
         VERIFY(memp_read32(ND2_CONTROL + ND2_SCAN) == 0x300000);
+    } else if (phase == 5) {
+        VERIFY(rs_nd2.gpu && !rs_nd2.ramp);
+        rs_nd2.ramp = malloc(sizeof *rs_nd2.ramp);
+        VERIFY(rs_nd2.ramp);
+        for (unsigned i = 0; i < 256; ++i) {
+            rs_nd2.ramp->red[i] = i ^ 0x42;
+            rs_nd2.ramp->green[i] = i & 0x55;
+            rs_nd2.ramp->blue[i] = i ^ 0x33;
+        }
+        rs_nd2.composited = false;
+        rs_nd2.dirty = true;
     } else {
         VERIFY(memp_read32(ND2_BASE) == 0x12345678);
         VERIFY(memp_read16(ND2_BASE + 1) == 0x3456);

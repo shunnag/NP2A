@@ -68,6 +68,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         zero_bytes(&c, sizeof c);
         c.DeviceType = 1; // HAL
         c.Caps2 = D3DCAPS2_CANRENDERWINDOWED;
+#ifdef RS_XPDM_DDI9
+        if (primary && primary->display_ramp) c.Caps2 |= DDCAPS2_PRIMARYGAMMA;
+#endif
         c.PresentationIntervals = D3DPRESENT_INTERVAL_IMMEDIATE;
         c.DevCaps = h->dwDevCaps;
         c.PrimitiveMiscCaps = t->dwMiscCaps;
@@ -143,6 +146,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             Caps9 out;
             zero_bytes(&out, sizeof out);
             c.Caps2 = 0x20000000u; // D3DCAPS2_DYNAMICTEXTURES
+            if (primary && primary->display_ramp) c.Caps2 |= DDCAPS2_PRIMARYGAMMA;
             c.RasterCaps |= 0x01000000u; // D3DPRASTERCAPS_SCISSORTEST
             vertex_copy8(&out.common, &c, sizeof c);
             out.devCaps2 = 1; // D3DDEVCAPS2_STREAMOFFSET

@@ -13,6 +13,14 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     case 0x01: data[0] = g.dev && !g.pp.EnableAutoDepthStencil ? 0 : 16; break;
     case 0x02: n = 4; data[0] = data[2] = 5; data[1] = 6; break;
     case 0x04: data[0] = 64; break;
+    case 0x05: case 0x2a: { // GR_GAMMA_TABLE_ENTRIES, GR_BITS_GAMMA
+        D3DCAPS8 caps;
+        BOOL ok = g.dev ? g.gamma_supported :
+                  board_caps(&caps) && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA) && virtual_screen();
+        if (!ok) return 0;
+        data[0] = id == 0x05 ? GAMMA_ENTRIES : 8;
+        break;
+    }
     case 0x06: data[0] = sizeof(SavedState); break;
     case 0x07: data[0] = sizeof(Layout3); break;
     case 0x08: data[0] = !!g.used; break;
