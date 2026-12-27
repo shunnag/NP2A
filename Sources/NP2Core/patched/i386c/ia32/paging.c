@@ -669,6 +669,8 @@ int MEMCALL cpu_rs_display_movsd(UINT32 dst, UINT32 src, UINT bytes)
 		source = (const UINT8 *)rs_nd2.pixels + (r->paddr - ND2_BASE);
 		if (w->fast_flags & TLBF_DIRECT_WRITE) {
 			if (!w->host_page || w->paddr < CPU_PAGE_SIZE) return 0;
+			/* Match nd2_read before a bulk read of color or depth. */
+			nd2_sync(&rs_nd2);
 			memcpy(w->host_page + TLB_PAGE_OFFSET(dst), source + TLB_PAGE_OFFSET(src), bytes);
 			return 1;
 		}

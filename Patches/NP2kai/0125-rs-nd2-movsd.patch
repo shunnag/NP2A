@@ -8,7 +8,8 @@ current 4 KiB page. Do not publish MMIO pointers as direct RAM.
 Why: Unmodified Windows 2000 drivers fall back to software when
 drawing through a complex clip. Each dword otherwise leaves the
 string loop twice. A missing translation, a first write or another
-device must still reach the bus.
+device must still reach the bus. A warm VRAM-to-RAM copy must
+retire pending GPU writes, just like individual MMIO reads.
 
 --- a/i386c/ia32/paging.c
 +++ b/i386c/ia32/paging.c
@@ -20,7 +21,7 @@ device must still reach the bus.
  static tlb_t rs_tlb[RS_CPUS][NTLB];
  #define tlb rs_tlb[rs_mp_id]
  #else
-@@ -610,6 +611,42 @@
+@@ -610,6 +611,44 @@
  #endif
  }
  
@@ -48,6 +49,8 @@ device must still reach the bus.
 +		source = (const UINT8 *)rs_nd2.pixels + (r->paddr - ND2_BASE);
 +		if (w->fast_flags & TLBF_DIRECT_WRITE) {
 +			if (!w->host_page || w->paddr < CPU_PAGE_SIZE) return 0;
++			/* Match nd2_read before a bulk read of color or depth. */
++			nd2_sync(&rs_nd2);
 +			memcpy(w->host_page + TLB_PAGE_OFFSET(dst), source + TLB_PAGE_OFFSET(src), bytes);
 +			return 1;
 +		}

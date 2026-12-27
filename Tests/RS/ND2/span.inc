@@ -4,6 +4,13 @@
 #include "rs_page.h"
 extern const void * MEMCALL cpu_rs_data_tlb(void);
 
+static void span_complete(void)
+{
+    /* Stand in for a just-completed Metal pass copying back a row. */
+    memset((uint8_t *)rs_nd2.pixels + 16, 0x6d, 16);
+    rs_nd2.fence = NULL;
+}
+
 static int warm(uint32_t to, uint32_t from, uint32_t dst, uint32_t src)
 {
     return laddr2paddr(from, CPU_PAGE_READ_DATA) == src &&
@@ -54,6 +61,19 @@ static int span_guards(void)
     VERIFY(rs_nd2.dirty && rs_nd2.changed_start == 16 && rs_nd2.changed_end == 32 && rs_nd2.written == 32);
     VERIFY(cpu_rs_display_movsd(D, A + 4, 32) && vram[12] == 0x39 && vram[28] == 0x9e);
     VERIFY(cpu_rs_display_movsd(R, D, 4096) && !memcmp(mem + RAM, vram, 4096));
+    /* A warm read must retire a pending copy like scalar MMIO. Cold
+       or otherwise ineligible transfers must leave it to the fallback. */
+    ND2Fence pending = {0};
+    void (*finish)(void) = rs_nd2.gpu_finish;
+    VERIFY(!rs_nd2.fence && vram[16] != 0x6d);
+    rs_nd2.gpu_finish = span_complete;
+    rs_nd2.fence = &pending;
+    int declined = !cpu_rs_display_movsd(R + 2, A + 16, 16) && rs_nd2.fence == &pending;
+    int retired = cpu_rs_display_movsd(R + 32, A + 16, 16) && !rs_nd2.fence;
+    rs_nd2.gpu_finish = finish;
+    rs_nd2.fence = NULL;
+    VERIFY(declined && retired && vram[16] == 0x6d);
+    VERIFY(!memcmp(mem + RAM + 32, vram + 16, 16));
     VERIFY(!memcmp(tlb, view, sizeof(tlb)) && !memcmp(table, mem + 0x60000, sizeof(table)));
     tlb_flush_page(D);
     VERIFY(!cpu_rs_display_movsd(D, R, 16));
