@@ -6,7 +6,8 @@
 enum {
     RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000, RS8_VERSION_XRGB = 0x10001,
     RS8_PROBE = 0, RS8_CLEAR, RS8_DRAW, RS8_END, RS8_TARGET_PROBE = 24, RS8_POINT_PROBE,
-    RS8_SKIN_PROBE, RS8_SCISSOR_PROBE, RS8_PS13_PROBE,
+    RS8_SKIN_PROBE, RS8_SCISSOR_PROBE, RS8_PS13_PROBE, RS8_PS14_PROBE, RS8_PS14_DRAW,
+    RS8_CASCADE6,
     // Draw modifier. Without it, the rectangle may be stale from an
     // earlier clear, including on every driver through 0.7.13.
     RS8_SCISSOR = 0x100,

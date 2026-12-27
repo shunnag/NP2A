@@ -1,4 +1,4 @@
-// The CPU and Metal compile this same, bounded ps_1_1 to ps_1_3 evaluator. Only
+// The CPU and Metal compile this same, bounded ps_1_x evaluator. Only
 // storage qualifiers, vector builtins and texture reads are platform-specific.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #ifndef RS8_PIXEL_CODE
@@ -53,7 +53,8 @@ static inline float rs8_ps_dot(RS8Color a, RS8Color b)
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 
-static inline RS8Color rs8_ps_alu(PS_LOCAL const RS8Color *r, PS_SHARED const RS8PSInstruction *i)
+static inline RS8Color rs8_ps_alu(PS_LOCAL const RS8Color *r, PS_SHARED const RS8PSInstruction *i,
+                                  PS_SHARED const RS8PSState *m)
 {
     PS_MATH
     unsigned op = i->op & 255;
@@ -68,7 +69,16 @@ static inline RS8Color rs8_ps_alu(PS_LOCAL const RS8Color *r, PS_SHARED const RS
         case 8: v = PS_SPLAT(rs8_ps_dot(a, b)); break;
         case 9: v = PS_SPLAT(rs8_ps_dot(a, b) + a.w * b.w); break;
         case 18: v = a * b + (1.f - a) * rs8_ps_arg(r, i->src[2]); break;
-        case 80: v = a.w > .5f ? b : rs8_ps_arg(r, i->src[2]); break;
+        case 80: {
+            RS8Color c = rs8_ps_arg(r, i->src[2]);
+            if (m->program.phase14) {
+                v.x = a.x > .5f ? b.x : c.x;
+                v.y = a.y > .5f ? b.y : c.y;
+                v.z = a.z > .5f ? b.z : c.z;
+                v.w = a.w > .5f ? b.w : c.w;
+            } else v = a.w > .5f ? b : c;
+            break;
+        }
         case 88: {
             RS8Color c = rs8_ps_arg(r, i->src[2]);
             v.x = a.x >= 0.f ? b.x : c.x;
@@ -77,10 +87,17 @@ static inline RS8Color rs8_ps_alu(PS_LOCAL const RS8Color *r, PS_SHARED const RS
             v.w = a.w >= 0.f ? b.w : c.w;
             break;
         }
+        case 89: {
+            PS_SHARED const float *matrix = m->map[i->dst & 255].bump;
+            v.x += matrix[0] * b.x + matrix[2] * b.y;
+            v.y += matrix[1] * b.x + matrix[3] * b.y;
+            break;
+        }
         }
     }
     unsigned shift = i->dst >> 24;
-    if (shift) v *= shift == 1 ? 2.f : shift == 2 ? 4.f : .5f;
+    if (shift) v *= shift == 1 ? 2.f : shift == 2 ? 4.f : shift == 3 ? 8.f :
+                    shift == 13 ? .125f : shift == 14 ? .25f : .5f;
     if (i->dst & 0x100000u) return PS_LIMIT(v, 0.f, 1.f);
     return PS_LIMIT(v, -8.f, 8.f);
 }
@@ -92,6 +109,21 @@ static inline void rs8_ps_put(PS_LOCAL RS8Color *r, unsigned dst, RS8Color v)
     if (dst & 0x20000u) d->y = v.y;
     if (dst & 0x40000u) d->z = v.z;
     if (dst & 0x80000u) d->w = v.w;
+}
+
+static inline void rs8_ps_arithmetic(PS_LOCAL RS8Color *r, PS_SHARED const RS8PSState *m,
+                                     unsigned start, unsigned end)
+{
+    for (unsigned k = start; k < end; ++k) {
+        PS_SHARED const RS8PSInstruction *i = m->program.inst + k;
+        RS8Color v = rs8_ps_alu(r, i, m);
+        if (k + 1 < end && (i[1].op & 0x40000000u)) {
+            RS8Color paired = rs8_ps_alu(r, i + 1, m);
+            rs8_ps_put(r, i[1].dst, paired);
+            ++k;
+        }
+        rs8_ps_put(r, i->dst, v);
+    }
 }
 
 // Direct3D face order +X, -X, +Y, -Y, +Z, -Z. Positive V is down.
@@ -121,6 +153,33 @@ static inline unsigned rs8_ps_cube(RS8Color t, PS_LOCAL RS8UV *st)
     return face;
 }
 
+// The same texture cascade is used by the indexed four-coordinate
+// kernel and projected draws with five or six stages.
+static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                                 PS_LOCAL RS8Color *tc, RS8Color lod, RS8UV high,
+                                 PS_LOCAL RS8Color *src, RS8Color secondary)
+{
+    PS_MATH
+    RS8Color result = *src;
+    float light = 1.f;
+    for (unsigned j = 0; j < m->program.addressing; ++j) {
+        PS_SHARED const RS8PSMap *s = m->map + j;
+        RS8UV uv = tc[j].xy;
+        unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tc[j], &uv) : 0;
+        RS8Color t = PS_FILTER(ram, s, face, uv, j < 4 ? lod[j] : high[j-4]);
+        t.xyz *= light;
+        light = 1.f;
+        unsigned op = s->stage.color;
+        if (op == 22 || op == 23) {
+            tc[j+1].x += t.x * s->bump[0] + t.y * s->bump[2];
+            tc[j+1].y += t.x * s->bump[1] + t.y * s->bump[3];
+            if (op == 23) light = PS_LIMIT(t * s->bump[4] + s->bump[5], 0.f, 1.f).z;
+        } else result = PS_COMBINE(s, m->constants[0], *src, result, t, secondary);
+    }
+    *src = result;
+    return true;
+}
+
 // Both the software rasterizer and native perspective varyings feed
 // the same program. Texture instructions can modify later coordinates.
 static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
@@ -147,31 +206,13 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
             return false;
         r[2] = PS_FILTER(ram, m->map, 0, tex.xy, lod.x);
         PS_SHARED const RS8PSInstruction *i = m->program.inst + end;
-        rs8_ps_put(r, i->dst, rs8_ps_alu(r, i));
+        rs8_ps_put(r, i->dst, rs8_ps_alu(r, i, m));
         *src = PS_LIMIT(r[0], 0.f, 1.f);
         return true;
     }
     if (!m->program.count) {
-        // Fixed-function cube maps and a fourth texture share the
-        // full coordinates, without inventing a guest shader.
-        RS8Color result = *src;
-        float light = 1.f;
-        for (unsigned j = 0; j < m->program.addressing; ++j) {
-            PS_SHARED const RS8PSMap *s = m->map + j;
-            RS8UV uv = tc[j].xy;
-            unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tc[j], &uv) : 0;
-            RS8Color t = PS_FILTER(ram, s, face, uv, lod[j]);
-            t.xyz *= light;
-            light = 1.f;
-            unsigned op = s->stage.color;
-            if (op == 22 || op == 23) {
-                tc[j+1].x += t.x * s->bump[0] + t.y * s->bump[2];
-                tc[j+1].y += t.x * s->bump[1] + t.y * s->bump[3];
-                if (op == 23) light = PS_LIMIT(t * s->bump[4] + s->bump[5], 0.f, 1.f).z;
-            } else result = PS_COMBINE(s, m->constants[0], *src, result, t, secondary);
-        }
-        *src = result;
-        return true;
+        RS8UV high = {0.f, 0.f};
+        return rs8_ps_cascade(ram, m, tc, lod, high, src, secondary);
     }
     RS8Color normal = PS_SPLAT(0.f);
     unsigned row = 0;
@@ -245,41 +286,43 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
         unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tex, &uv) : 0;
         r[target] = PS_FILTER(ram, s, face, uv, lod[j]) * light;
     }
-    for (unsigned k = m->program.addressing; k < m->program.count; ++k) {
-        PS_SHARED const RS8PSInstruction *i = m->program.inst + k;
-        RS8Color v = rs8_ps_alu(r, i);
-        if (k + 1 < m->program.count && (i[1].op & 0x40000000u)) {
-            RS8Color paired = rs8_ps_alu(r, i + 1);
-            rs8_ps_put(r, i[1].dst, paired);
-            ++k;
-        }
-        rs8_ps_put(r, i->dst, v);
-    }
+    rs8_ps_arithmetic(r, m, m->program.addressing, m->program.count);
     *src = PS_LIMIT(r[0], 0.f, 1.f);
     return true;
 }
 
+)
+#include "pixel_math14.h"
+RS8_PIXEL_CODE(
 static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                       PS_SHARED const RS8PSFace *f, RS8Color weights,
                                       PS_LOCAL RS8Color *src, RS8Color secondary,
                                       int perspective, RS8Color step, PS_LOCAL float *depth)
 {
     PS_MATH
-    RS8Color tc[4];
+    if (!PS_DIRECT && m->program.phase14 && m->program.count)
+        return rs8_ps14_fragment(ram, m, f, weights, src, secondary, perspective, step, depth);
+    RS8Color tc[6];
     RS8Color lod = f->lod;
+    RS8UV high = {0.f, 0.f};
+    int wide = !PS_DIRECT && m->program.phase14;
     float denominator = weights.x + weights.y + weights.z;
-    for (unsigned j = 0; j < 4; ++j) {
+    for (unsigned j = 0; j < (wide ? m->program.addressing : 4u); ++j) {
         // Divide after interpolation. Normalizing each weight separately
         // can turn a constant 0.5 into the texel just before the boundary.
         tc[j] = weights.x * f->v[0].t[j] + weights.y * f->v[1].t[j] + weights.z * f->v[2].t[j];
         if (perspective) tc[j] = PS_DIVIDE(tc[j], denominator);
-        if (perspective && (m->program.samples & (1u << j))) {
+        if ((wide || perspective) && (m->program.samples & (1u << j))) {
             PS_SHARED const RS8PSMap *map = m->map + j;
-            if (rs8_lod_varies(map->face[0].levels, map->stage.mip, PS_MIN_FILTER(map->stage), map->stage.mag))
-                lod[j] = rs8_quad_lod(step, f->v[0].t[j].xy, f->v[1].t[j].xy, f->v[2].t[j].xy,
-                                      map->face[0].width, map->face[0].height);
+            if (rs8_lod_varies(map->face[0].levels, map->stage.mip, PS_MIN_FILTER(map->stage), map->stage.mag)) {
+                float level = rs8_quad_lod(step, f->v[0].t[j].xy, f->v[1].t[j].xy, f->v[2].t[j].xy,
+                                          map->face[0].width, map->face[0].height);
+                if (j < 4) lod[j] = level;
+                else high[j-4] = level;
+            }
         }
     }
+    if (wide) return rs8_ps_cascade(ram, m, tc, lod, high, src, secondary);
     return rs8_ps_pixel(ram, m, tc, lod, src, secondary, depth);
 }
 

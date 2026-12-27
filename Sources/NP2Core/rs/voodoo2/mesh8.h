@@ -93,6 +93,9 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
 {
     const RS8Packet *q = target->q;
     if (v2_unavailable || q->style.shade != 2) return false;
+    // The indexed kernel only transports four texture coordinates.
+    // Project ps_1_4 through the six-coordinate triangle batch.
+    if (ps && ps->program.phase14) return false;
     RS8Context c = {0};
     RS8VS vs;
     unsigned size, extra = binding ? sizeof vs : 0;

@@ -676,6 +676,8 @@ static void integrated_gpu(void)
     assert(issue8(&d, &q, RS8_POINT_PROBE) == ND2_OK);
     assert(issue8(&d, &q, RS8_SCISSOR_PROBE) == ND2_OK);
     assert(issue8(&d, &q, RS8_PS13_PROBE) == ND2_OK);
+    assert(issue8(&d, &q, RS8_PS14_PROBE) == ND2_OK);
+    pixel_draw14(&d);
     point_draw(&d);
     assert(issue8(&d, &q, RS8_SKIN_PROBE) == ND2_OK);
     skin_draw(&d);

@@ -31,6 +31,25 @@ assert s["submit_ms_per_frame"] == 7 and s["copy_ms_per_frame"] == 1
 s = parse(events + [record(4, 1_033_333_334)])
 assert s["worst_fps"] == 1 and s["late_60"] == 2 and s["p99_ms"] == 1000
 
+# A single two-phase draw may also replace depth and sample all six
+# stages. The counters overlap and cannot individually exceed draws.
+shaders = [record(i, i*10) + f" pixel_shaders={i*3} two_phase={i} shader_depth={i*2} six_samplers={i}"
+           for i in (1, 2)]
+ps = parse(shaders)
+assert ps["pixel_shaders"] == 3 and ps["shader_depth"] == 2 and ps["two_phase"] == ps["six_samplers"] == 1
+assert "pixel_shaders" not in parse(events)
+for wrong in ("", " six_samplers=8", " pixel_shaders=6 two_phase=2 shader_depth=4",
+              " pixel_shaders=94 two_phase=2 shader_depth=4 six_samplers=2",
+              " pixel_shaders=6 two_phase=5 shader_depth=4 six_samplers=2",
+              " pixel_shaders=6 two_phase=2 shader_depth=6 six_samplers=2",
+              " pixel_shaders=6 two_phase=2 shader_depth=4 six_samplers=0"):
+    try:
+        parse([shaders[0], record(2, 20) + wrong])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError(wrong)
+
 # A frozen display can have excellent timings between the first and
 # last swaps that actually happened. Require the full requested period.
 window = report["core_range"]

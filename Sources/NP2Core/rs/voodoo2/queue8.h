@@ -47,6 +47,7 @@ static RS8Origin rs8_origin[256];
 typedef struct {
     uint64_t ends, draws, batches, metal, direct, replays, replayed, refused;
     uint64_t indexed, object_draws, points;
+    uint64_t pixel_shaders, two_phase, shader_depth, six_samplers;
 } RS8Stats;
 static RS8Stats rs8_stats;
 static bool rs8_pending(void) { return rs8_queue.materials != 0; }

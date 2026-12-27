@@ -1,8 +1,10 @@
 // Shader Model 1 register files, pairing and dependent reads, plus
 // an end-to-end cubemap lookup through the guest-address interface.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include "test-pixel14.inc"
 static void ps_math(void)
 {
+    ps_math14();
     // Compare to the double-precision definition across all mip
     // transitions and every binary exponent in the sampler's range.
     assert(!rs8_footprint_lod(0) && !rs8_footprint_lod(1) && rs8_footprint_lod(INFINITY) == 12);
@@ -224,6 +226,84 @@ static unsigned pixel_issue(ND2 *d, RS8PSDraw *call)
     nd2_write(d, ND2_CONTROL + 0x34, 4, 0x4000 + 193);
     nd2_write(d, ND2_CONTROL + 0x38, 4, RS8_COMMAND);
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
+}
+
+// Exercise a page-crossing ps_1_4 command on the integrated GPU. The
+// bound image is stage 4 and the live coordinate comes from set 5.
+static void pixel_draw14(ND2 *d)
+{
+    Machine *m = d->context;
+    BYTE *ram = (BYTE *)m->pages;
+    RS8PSDraw call = {.pixel = {.program = 0x4ff1}};
+    RS8Packet *q = &call.vertex.triple.env.dual.model.packet;
+    *q = (RS8Packet){.size = sizeof *q, .version = RS8_VERSION, .cards = 1, .op = RS8_PS14_DRAW,
+        .width = 8, .height = 8, .vertices = 0x5c01, .stride = 64, .bytes = 256, .fvf = 0x604,
+        .primitive = RS8_STRIP, .count = 2,
+        .style = {.cull=3, .shade=2, .z=1, .write_z=1, .compare_z=4}};
+    RS8PS14Code code = {.size=13, .code={
+        RS8_PS14, 64,0x80070005u,0xb0e40005u, RS8_PHASE, 87,0x800f0005u,
+        66,0x800f0004u,0xb0e40005u, 1,0x800f0000u,0x80e40004u}};
+    code.upper.extra[0].layer.stage = (RS8Stage){.min=1, .mag=1, .u=3, .v=3, .mip=1};
+    code.upper.extra[1].layer.stage.coord = 5;
+    code.upper.maps[0] = 0x5f01;
+    RS8Image im = {.width=2, .height=1, .format=RS8_565, .levels=1, .pitch={4}, .offset={XPDM_HEAP}};
+    const uint16_t colors[] = {0xf800,0x07e0};
+    float vertices[4][16] = {{1,1,.75f,1}, {7,1,.75f,1}, {1,7,.75f,1}, {7,7,.75f,1}};
+    for (unsigned i = 0; i < 4; ++i) {
+        vertices[i][14] = .5f;
+        vertices[i][15] = 1.f;
+    }
+    memcpy(ram + 0x1c01, vertices, sizeof vertices);
+    memcpy(ram + 0x1f01, &im, sizeof im);
+    memcpy((BYTE *)d->pixels + XPDM_HEAP, colors, sizeof colors);
+    memcpy(ram + 0xff1, &code, sizeof code);
+    for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+        unsigned pos = ND2_GPU_PITCH*y + x;
+        d->gpu[pos] = 0x1f;
+        d->gpu[ND2_GPU_WORDS + pos] = 32768;
+    }
+    assert(pixel_issue(d, &call) == ND2_OK);
+    for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+        unsigned pos = ND2_GPU_PITCH*y + x;
+        bool hit = x && y && x < 7 && y < 7;
+        assert(d->gpu[pos] == (hit ? 0x7e0 : 0x1f));
+        assert(d->gpu[ND2_GPU_WORDS + pos] == 32768);
+    }
+    code.upper.extra[1].layer.stage.coord = 6;
+    memcpy(ram + 0xff1, &code, sizeof code);
+    assert(pixel_issue(d, &call) == ND2_INVALID);
+    code.upper.extra[1].layer.stage.coord = 5;
+    code.upper.maps[0] = 0x5ffe;
+    memcpy(ram + 0xff1, &code, sizeof code);
+    assert(pixel_issue(d, &call) == ND2_INVALID);
+    // Fixed-function extension is a separate, shorter record. Reuse
+    // one image at all six stages, but vary the coordinate set.
+    q->op = RS8_CASCADE6;
+    q->style.compare_z = 8;
+    call.vertex.binding.layers = 6;
+    RS8Stage select = {.min=1, .mag=1, .u=3, .v=3, .mip=1,
+                       .color=2, .color1=2, .alpha=2, .alpha1=2};
+    q->style.stage = call.vertex.triple.env.dual.second.layer.stage = select;
+    call.vertex.triple.third.layer.stage = call.pixel.fourth.layer.stage = select;
+    for (unsigned j = 0; j < 4; ++j) call.pixel.maps[j] = 0x5f01;
+    RS8PSUpper upper = {.maps={0x5f01,0x5f01}};
+    upper.extra[0].layer.stage = upper.extra[1].layer.stage = select;
+    upper.extra[1].layer.stage.coord = 5;
+    memcpy(ram + 0xff1, &upper, sizeof upper);
+    unsigned center = 4*ND2_GPU_PITCH + 4;
+    d->gpu[center] = 0;
+    assert(pixel_issue(d, &call) == ND2_OK && d->gpu[center] == 0x7e0);
+    call.vertex.binding.layers = 5;
+    assert(pixel_issue(d, &call) == ND2_OK && d->gpu[center] == 0xf800);
+    call.vertex.binding.layers = 7;
+    assert(pixel_issue(d, &call) == ND2_INVALID);
+    call.vertex.binding.layers = 4;
+    assert(pixel_issue(d, &call) == ND2_INVALID);
+    call.vertex.binding.layers = 6;
+    upper.maps[1] = 0;
+    memcpy(ram + 0xff1, &upper, sizeof upper);
+    assert(pixel_issue(d, &call) == ND2_INVALID && d->gpu[center] == 0xf800);
+    puts("RS-GPU ps_1_4: t5, sampler 4, replacement depth and cross-page program OK");
 }
 
 static void pixel_draw(ND2 *d, V2Card *pair, unsigned cards)

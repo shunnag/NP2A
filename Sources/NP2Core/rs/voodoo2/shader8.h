@@ -174,17 +174,22 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     typedef float4 RS8Color;
     typedef float2 RS8UV;
     struct RS8PSInstruction { uint op, dst, src[3]; };
-    struct RS8PSProgram { uint count, addressing, coords, samples; RS8PSInstruction inst[20]; uint writes_depth; };
+    struct RS8PSProgram {
+        uint count, addressing, coords, samples;
+        RS8PSInstruction inst[44];
+        uint writes_depth, phase14, address14, bump14;
+    };
     struct RS8PSMap { Image face[6]; Stage stage; float bump[6]; };
     struct RS8PSState {
         RS8PSProgram program;
-        uint cubes, reserved[2];
-        RS8PSMap map[4];
+        uint cubes, transform[2], reserved;
+        uint textureMatrices[2][16];
+        RS8PSMap map[6];
         float4 constants[8];
     };
-    struct RS8PSUV { float4 t[4]; };
+    struct RS8PSUV { float4 t[6]; };
     struct RS8PSFace { RS8PSUV v[3]; float4 lod; };
-    static_assert(sizeof(RS8PSState) == 2960 && sizeof(RS8PSFace) == 208, "pixel layout");
+    static_assert(sizeof(RS8PSState) == 4784 && sizeof(RS8PSFace) == 304, "pixel layout");
     // Match the CPU reciprocal before reducing perspective differences.
     // A one-bit change can cross a mip or RGB565 rounding boundary.
     inline float gradientReciprocal(float d) {
@@ -281,9 +286,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             device const RS8PSFace *uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
             float4 weights = float4(w, 0.f);
             float4 step = float4(0.f);
-            if (!affine) {
-                step = projectedSteps(f, w, xy);
-                weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
+            if (!affine || ps->program.phase14) step = projectedSteps(f, w, xy);
+            if (!affine) weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
+            if (ps->program.phase14) {
+                if (xy.x & 1) step.xy = -step.xy;
+                if (xy.y & 1) step.zw = -step.zw;
             }
             float shaderDepth = 0.f;
             if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second, !affine, step, &shaderDepth)) {

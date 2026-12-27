@@ -8,7 +8,8 @@
 enum {
     RS8_PS_PROBE = 21, RS8_PS_DRAW, RS8_PS_CASCADE,
     RS8_PS_CONSTANTS = 8, RS8_PS_SAMPLERS = 4, RS8_PS_WORDS = 96,
-    RS8_PS_SLOTS = 20, RS8_PS_T = 2, RS8_PS_V = 6, RS8_PS_C = 8
+    RS8_PS_SLOTS = 20, RS8_PS_T = 2, RS8_PS_V = 6, RS8_PS_C = 8,
+    RS8_PS14_SLOTS = 2 * (6 + 2 * 8), RS8_PS14_SAMPLERS = 6
 };
 typedef struct { unsigned size, code[RS8_PS_WORDS]; } RS8PSCode;
 typedef struct { RS8Image face[6]; } RS8Cube;
@@ -28,8 +29,11 @@ _Static_assert(sizeof(RS8PointDraw) <= 4096 && sizeof(RS8PSCode) <= 4096 &&
 typedef struct { unsigned op, dst, src[3]; } RS8PSInstruction;
 typedef struct {
     unsigned count, addressing, coords, samples;
-    RS8PSInstruction inst[RS8_PS_SLOTS];
+    RS8PSInstruction inst[RS8_PS14_SLOTS];
     unsigned writes_depth;
+    // One plus the first instruction of phase two. Zero for 1.0..1.3.
+    // A six-stage fixed cascade uses the wide layout with count=0.
+    unsigned phase14, address14, bump14;
 } RS8PSProgram;
 
 // Older transports keep only the instructions. For 1.2 and 1.3
@@ -69,6 +73,7 @@ static inline int rs8_ps_decode(RS8PSProgram *out, const RS8PSCode *fn)
     unsigned arithmetic = 0, matrix = 0, written = 0, results = 0;
     unsigned compares = 0, unavailable = 0;
     out->count = out->addressing = out->coords = out->samples = out->writes_depth = 0;
+    out->phase14 = out->address14 = out->bump14 = 0;
     if (!fn->size || fn->size > RS8_PS_WORDS) return 0;
     unsigned version = fn->code[0] == RS8_PS13 ? 3 : fn->code[0] == RS8_PS12 ? 2 : 1;
     for (unsigned pc = version > 1; pc < fn->size;) {
@@ -140,3 +145,5 @@ static inline int rs8_ps_decode(RS8PSProgram *out, const RS8PSCode *fn)
     }
     return !matrix && (results & 7);
 }
+
+#include "pixel_program14.h"

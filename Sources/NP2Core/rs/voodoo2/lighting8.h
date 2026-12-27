@@ -18,11 +18,12 @@ typedef struct {
 typedef struct {
     const RS8Transform *t;
     const RS8Packet *q;
-    RS8Matrix camera, projection, normal, texture[4];
+    RS8Matrix camera, projection, normal, texture[RS8_PS14_SAMPLERS];
     RS8Vec diffuse, ambient, specular, emissive, global;
     RS8Lamp lights[RS8_LIGHTS];
     float power, fog_start, fog_end, density, z0, z1;
-    unsigned tex_offset[4], tex_size[4], generate[4], transform[4], layers, sampled;
+    unsigned tex_offset[RS8_PS14_SAMPLERS], tex_size[RS8_PS14_SAMPLERS];
+    unsigned generate[RS8_PS14_SAMPLERS], transform[RS8_PS14_SAMPLERS], layers, sampled;
     bool lit, normal_needed;
     const RS8VS *program;
     RS8Skin *skin;
@@ -126,7 +127,7 @@ static bool rs8_normal_matrix(RS8Matrix *dst, const RS8Matrix *camera)
 
 static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
                               const RS8Second *next, const RS8Second *third,
-                              const RS8Second *fourth, unsigned coords)
+                              const RS8Second *fourth, unsigned coords, const RS8PSState *ps)
 {
     if (!rs8_viewport(c, t, q) || t->count > RS8_LIGHTS || t->fog_mode > 3 ||
         t->diffuse > 2 || t->specular > 2 || t->ambient_source > 2 || t->emissive > 2) return false;
@@ -155,14 +156,17 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
     c->lit = t->lighting && (q->fvf & 16);
     c->normal_needed = c->lit;
     if (third && !next) return false;
-    c->layers = fourth ? 4 : third ? 3 : next ? 2 : !!q->image.levels;
+    bool extended = ps && ps->program.phase14;
+    c->layers = extended ? RS8_PS14_SAMPLERS : fourth ? 4 : third ? 3 : next ? 2 : !!q->image.levels;
     c->sampled = 0;
     for (unsigned i = 0; i < c->layers; ++i) {
         const RS8Second *extra = i == 3 ? fourth : i == 2 ? third : next;
         if (fourth ? !(coords & (1u << i)) : !(i ? extra->layer.image.levels : q->image.levels)) continue;
         c->sampled |= 1u << i;
-        unsigned coord = i ? extra->layer.stage.coord : q->style.stage.coord;
-        unsigned gen = coord >> 16, matrix = i ? extra->transform : t->transform;
+        unsigned coord = i >= 4 ? ps->map[i].stage.coord : i ? extra->layer.stage.coord : q->style.stage.coord;
+        unsigned gen = coord >> 16, matrix = i >= 4 ? ps->transform[i-4] : i ? extra->transform : t->transform;
+        // ps_1_4 requests the divide explicitly with _dw or _dz.
+        if (extended && ps->program.count) matrix &= ~0x100u;
         coord &= 65535;
         if (gen > 3 || (!gen && coord >= sets) ||
             (fourth ? matrix > 4 : (matrix && matrix != 2))) return false;
@@ -175,7 +179,7 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         }
         c->generate[i] = gen;
         c->transform[i] = matrix;
-        if (matrix) memcpy(&c->texture[i], i ? extra->texture : t->texture, 64);
+        if (matrix) memcpy(&c->texture[i], i >= 4 ? ps->texture[i-4] : i ? extra->texture : t->texture, 64);
     }
     if (c->normal_needed && !rs8_normal_matrix(&c->normal, &c->camera)) return false;
     if (c->skin) {
@@ -301,7 +305,7 @@ enum { RS8_CLIP_NONFINITE = 1u << 7 };
 static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
                        const RS8Second *next, const RS8Second *third)
 {
-    return rs8_camera_stages(c, t, q, next, third, NULL, 0);
+    return rs8_camera_stages(c, t, q, next, third, NULL, 0, NULL);
 }
 
 // A vertex provides n explicit weights for n+1 world matrices.
@@ -430,7 +434,7 @@ static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *o
             p->secondary = a->secondary + (b->secondary - a->secondary) * k;
             p->uv = a->uv + (b->uv - a->uv) * k;
             p->uv2 = a->uv2 + (b->uv2 - a->uv2) * k;
-            if (before) for (unsigned j = 0; j < 4; ++j) {
+            if (before) for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j) {
                 RS8Vec uv = before[a - v].t[j];
                 after[n - 1].t[j] = uv + (before[i].t[j] - uv) * k;
             }

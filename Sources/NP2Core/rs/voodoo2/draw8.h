@@ -215,7 +215,7 @@ static void rs8_texture_planes(RS8Vertex *v, RS8PSUV *attr, const double a[3], c
         for (unsigned j = 0; j < 3; ++j) w[i][j] *= scale;
     }
     RS8PSUV out[3];
-    for (unsigned s = 0; s < (attr ? 4u : 2u); ++s) {
+    for (unsigned s = 0; s < (attr ? RS8_PS14_SAMPLERS : 2u); ++s) {
         RS8Color t[3];
         for (unsigned i = 0; i < 3; ++i) {
             if (attr) {
@@ -578,10 +578,14 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             RS8Color src = w0 * color[0] + w1 * color[1] + w2 * color[2];
             RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
             RS8Color step = (RS8Color)0.f;
-            if ((!affine && ps) || vary0 || vary1 || vary2) {
+            if ((ps && (!affine || ps->program.phase14)) || vary0 || vary1 || vary2) {
                 RS8Color w = {w0, w1, w2, 0}, rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
                 step = rs8_quad_steps(x, y, w, rhw, v[1].x - v[0].x, v[1].y - v[0].y,
                                       v[2].x - v[0].x, v[2].y - v[0].y, inverse * 256.f);
+                if (ps && ps->program.phase14) {
+                    if (x & 1) step.xy = -step.xy;
+                    if (y & 1) step.zw = -step.zw;
+                }
             }
             if (ps) {
                 RS8Color w = {w0, w1, w2, 0};
@@ -690,7 +694,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
     bool program = q.op == RS8_VS_DRAW;
-    bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE;
+    bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
+                 q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6;
     if (clipped) {
         if (pair || (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) ||
             q.left >= q.right || q.top >= q.bottom || q.right > q.width || q.bottom > q.height)
@@ -704,12 +709,17 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             rs8_flush();
     }
     switch (q.op) {
+    case RS8_CASCADE6:
+    case RS8_PS14_DRAW:
+        if (!d->gpu || pair) return ND2_UNSUPPORTED;
+        /* fall through */
     case RS8_PS_CASCADE:
     case RS8_PS_DRAW: {
         unsigned result = rs8_ps_draw(d, &r, &q);
         if (result != ND2_OK) return result;
         break;
     }
+    case RS8_PS14_PROBE:
     case RS8_PS13_PROBE:
     case RS8_SCISSOR_PROBE:
     case RS8_SKIN_PROBE:

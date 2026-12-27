@@ -1,0 +1,123 @@
+// ps_1_4 shares its ALU and texture filters with earlier versions.
+// Save phase-one RGB before issuing any dependent reads. A texture
+// instruction can overwrite the coordinates needed by the next one.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+RS8_PIXEL_CODE(
+typedef struct { RS8Color r[6]; } RS8PS14Lane;
+
+static inline int rs8_ps14_vary(PS_SHARED const RS8PSMap *m)
+{
+    return rs8_lod_varies(m->face[0].levels, m->stage.mip, PS_MIN_FILTER(m->stage), m->stage.mag);
+}
+
+static inline RS8Color rs8_ps14_coord(PS_SHARED const RS8PSFace *f, unsigned unit,
+                                       RS8Color w, int perspective, RS8Color step, unsigned lane)
+{
+    PS_MATH
+    RS8Color a = f->v[0].t[unit], b = f->v[1].t[unit], c = f->v[2].t[unit];
+    RS8Color p = w.x * a + w.y * b + w.z * c;
+    if (perspective) p = PS_DIVIDE(p, w.x + w.y + w.z);
+    if (lane == 1) p += step.x * (b - a) + step.y * (c - a);
+    if (lane == 2) p += step.z * (b - a) + step.w * (c - a);
+    return p;
+}
+
+static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                                     PS_SHARED const RS8PSFace *f, RS8Color weights, int perspective,
+                                     RS8Color step, PS_LOCAL const RS8PS14Lane *saved,
+                                     PS_LOCAL RS8Color *r, PS_LOCAL float *depth,
+                                     unsigned lane, unsigned start, unsigned count)
+{
+    PS_MATH
+    for (unsigned k = start; k < start + count; ++k) {
+        PS_SHARED const RS8PSInstruction *i = m->program.inst + k;
+        unsigned dst = i->dst & 255;
+        if (i->op == 87) {
+            RS8Color t = saved[0].r[5];
+            float z = t.y == 0.f ? 1.f : t.x / t.y;
+            *depth = z > 0.f ? (z < 1.f ? z : 1.f) : 0.f;
+            continue;
+        }
+        if (i->op == 65) {
+            RS8Color t = dst < 6 ? saved[0].r[dst] :
+                rs8_ps14_coord(f, dst - 16, weights, perspective, step, lane);
+            if (!lane && (t.x < 0 || t.y < 0 || t.z < 0)) return 0;
+            continue;
+        }
+        PS_SHARED const RS8PSMap *s = m->map + dst;
+        unsigned arg = i->src[0], reg = arg & 255, divide = arg >> 24;
+        int vary = i->op == 66 && rs8_ps14_vary(s);
+        // Evaluate the two adjacent lanes only when filter choice
+        // depends on the footprint. Project before measuring it.
+        RS8UV uv[3];
+        unsigned face = 0;
+        for (unsigned j = 0; j < (vary ? 3u : 1u); ++j) {
+            unsigned which = vary ? j : lane;
+            RS8Color t = reg < 6 ? saved[which].r[reg] :
+                rs8_ps14_coord(f, reg - 16, weights, perspective, step, which);
+            if (divide) {
+                float d = divide == 9 ? t.z : t.w;
+                t = d != 0.f ? PS_DIVIDE(t, d) : PS_SPLAT(0.f);
+                t.z = 0.f;
+            } else if (((arg >> 20) & 3) == 3) t.z = t.w;
+            t.w = 0.f;
+            if (i->op == 64) {
+                r[dst] = PS_LIMIT(t, -8.f, 8.f);
+                break;
+            }
+            if (!(PS_ABS(t.x) <= 1.e30f && PS_ABS(t.y) <= 1.e30f && PS_ABS(t.z) <= 1.e30f)) {
+                if (which == 0) return 0;
+                t = PS_SPLAT(0.f);
+            }
+            uv[j] = t.xy;
+            if (m->cubes & (1u << dst)) {
+                unsigned side = rs8_ps_cube(t, uv + j);
+                if (which == lane) face = side;
+            }
+        }
+        if (i->op == 66) {
+            RS8Color unit = {1.f, 0.f, 0.f, 1.f};
+            float lod = vary ? rs8_quad_lod(unit, uv[0], uv[1], uv[2], s->face[0].width, s->face[0].height) : 0.f;
+            r[dst] = PS_FILTER(ram, s, face, uv[vary ? lane : 0], lod);
+        }
+    }
+    return 1;
+}
+
+static inline int rs8_ps14_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                                     PS_SHARED const RS8PSFace *f, RS8Color weights,
+                                     PS_LOCAL RS8Color *src, RS8Color secondary,
+                                     int perspective, RS8Color step, PS_LOCAL float *depth)
+{
+    PS_MATH
+    unsigned split = m->program.phase14 - 1;
+    unsigned end = split + m->program.address14;
+    unsigned lanes = 1;
+    for (unsigned k = split; k < end; ++k) {
+        PS_SHARED const RS8PSInstruction *i = m->program.inst + k;
+        if (i->op == 66 && (i->src[0] & 255) < 6 && rs8_ps14_vary(m->map + (i->dst & 255)))
+            lanes = 3;
+    }
+    RS8Color r[16];
+    RS8PS14Lane saved[3];
+    r[6] = PS_LIMIT(*src, 0.f, 1.f);
+    r[7] = PS_LIMIT(secondary, 0.f, 1.f);
+    for (unsigned j = 0; j < 8; ++j) r[8+j] = m->constants[j];
+    for (unsigned lane = 0; lane < lanes; ++lane) {
+        for (unsigned j = 0; j < 6; ++j) r[j] = PS_SPLAT(0.f);
+        if (!rs8_ps14_address(ram, m, f, weights, perspective, step, saved, r, depth,
+                              lane, 0, m->program.addressing)) return 0;
+        rs8_ps_arithmetic(r, m, m->program.addressing, split);
+        for (unsigned j = 0; j < 6; ++j) {
+            r[j].w = 0.f;
+            saved[lane].r[j] = r[j];
+        }
+    }
+    for (unsigned j = 0; j < 6; ++j) r[j] = saved[0].r[j];
+    if (!rs8_ps14_address(ram, m, f, weights, perspective, step, saved, r, depth,
+                          0, split, m->program.address14)) return 0;
+    rs8_ps_arithmetic(r, m, end, m->program.count);
+    *src = PS_LIMIT(r[0], 0.f, 1.f);
+    return 1;
+}
+)
