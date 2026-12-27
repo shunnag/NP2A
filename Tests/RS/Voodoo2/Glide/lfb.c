@@ -69,6 +69,51 @@ static void check_rows(void)
     }
 }
 
+static void check_aux(void)
+{
+    for (unsigned f = 0; f < 256; ++f) {
+        int color = f <= 2 || f == 4 || f == 5 || (f >= 12 && f <= 14);
+        assert(lfb_write_format(0, f) == color && lfb_write_format(1, f) == color);
+        assert(lfb_write_format(2, f) == (f == 15) && !lfb_write_format(3, f));
+    }
+    static LfbTable table;
+    enum { N = 256 };
+    uint16_t rgb[N], depth[N];
+    uint32_t mapping[N];
+    for (unsigned layout = 0; layout < 16; ++layout) for (unsigned f = 0; f < 3; ++f) {
+        lfb_prepare(&table, layout & 3, f);
+        for (unsigned start = 0; start < 65536; start += N) {
+            for (unsigned x = 0; x < N; ++x) {
+                rgb[x] = start + x;
+                depth[x] = rgb[x] ^ 0xa569;
+            }
+            assert(!lfb_combined_row(&table, rgb, depth, mapping, N, layout, 0));
+            assert(!lfb_combined_row(&table, rgb, depth, mapping, N, layout, 1));
+            for (unsigned x = 0; x < N; ++x) {
+                uint32_t v = lfb_shuffle32(mapping[x], layout);
+                assert((v >> 16) == ((start + x) ^ 0xa569));
+                assert((v & 65535) == lfb_encode16(start + x, layout & 3, f));
+                if (x & 1) mapping[x] ^= lfb_shuffle32(0x11110000, layout);
+            }
+            assert(lfb_combined_row(&table, rgb, depth, mapping, N, layout, 1) == LFB_DEPTH_DIRTY);
+            for (unsigned x = 0; x < N; ++x) {
+                assert(rgb[x] == start + x);
+                if (!(x & 1)) mapping[x] ^= lfb_shuffle32(1u << (f && (layout & 2) ? 1 : 0), layout);
+            }
+            assert(lfb_combined_row(&table, rgb, depth, mapping, N, layout, 1) == LFB_COLOR_DIRTY);
+            for (unsigned x = 0; x < N; ++x) {
+                assert(depth[x] == ((start + x) ^ (x & 1 ? 0xb478 : 0xa569)));
+                unsigned c = start + x;
+                if (!(x & 1)) {
+                    c ^= layout & 1 ? 0x800 : 1;
+                    if (f) c = (c & ~0x7e0u) | ((((c >> 6) & 31) * 63 + 15) / 31 << 5);
+                }
+                assert(rgb[x] == c);
+            }
+        }
+    }
+}
+
 static void check_copy(void)
 {
     uint8_t src[2060], dst[2060];
@@ -87,6 +132,7 @@ int main(void)
 {
     check_channels();
     check_rows();
+    check_aux();
     check_copy();
     unsigned lost = 0;
     for (unsigned c = 0; c <= 65535; ++c) {
@@ -103,6 +149,6 @@ int main(void)
         }
     }
     assert(lost == 32768);
-    puts("Glide LFB: all 65536 colours, 16 layouts, five formats and unchanged green bits OK");
+    puts("Glide LFB: 65536 colours and depths, 16 layouts, five colour and three colour+Z formats OK");
     return 0;
 }

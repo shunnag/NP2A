@@ -30,7 +30,7 @@ typedef struct {
 } Board2;
 
 enum {
-    FRONT = 0, BACK = 1, READ_BUFFER = 0, WRITE_BUFFER = 1,
+    FRONT = 0, BACK = 1, AUX_BUFFER = 2, READ_BUFFER = 0, WRITE_BUFFER = 1,
     RGB332 = 0, A8 = 2, I8, AI44, PAL8, ARGB8332 = 8, RGB565 = 10, ARGB1555, ARGB4444, AI88, AP88,
     MEM_BYTES = 4 * 1024 * 1024, LOD_COUNT = 9
 };

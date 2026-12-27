@@ -29,12 +29,22 @@ static unsigned mapped_offset(unsigned y)
 static void map_linear(BOOL commit)
 {
     static LfbTable table;
-    _Alignas(16) WORD screen[1024];
+    _Alignas(16) static WORD screen[1024], depth[1024];
     unsigned w = g.state.width, layout = g.lock_layout, format = g.lock_format;
-    if (format || layout) lfb_prepare(&table, layout, format);
+    if (g.locked_z) lfb_prepare(&table, layout & LFB_ORDER, format - LFB_Z565);
+    else if (format || layout) lfb_prepare(&table, layout, format);
     for (unsigned y = 0; y < g.state.height; ++y) {
         WORD *video = (WORD *)((BYTE *)g.rect.pBits + y * g.rect.Pitch);
         unsigned offset = mapped_offset(y);
+        if (g.locked_z) {
+            WORD *z = (WORD *)((BYTE *)g.rect_z.pBits + y * g.rect_z.Pitch);
+            lfb_copy(screen, video, w);
+            lfb_copy(depth, z, w);
+            unsigned dirty = lfb_combined_row(&table, screen, depth, linear.wide + offset, w, layout, commit);
+            if (dirty & LFB_COLOR_DIRTY) lfb_copy(video, screen, w);
+            if (dirty & LFB_DEPTH_DIRTY) lfb_copy(z, depth, w);
+            continue;
+        }
         if (!format && !layout) {
             if (commit) lfb_copy(video, linear.narrow + offset, w);
             else lfb_copy(linear.narrow + offset, video, w);
@@ -46,50 +56,71 @@ static void map_linear(BOOL commit)
     }
 }
 
+static BOOL release_mapping(IDirect3DSurface8 *surface)
+{
+    BOOL ok = success(IDirect3DSurface8_UnlockRect(surface));
+    IDirect3DSurface8_Release(surface);
+    return ok;
+}
+
 static BOOL unlock_surface(void)
 {
     if (!g.locked) return FALSE;
     if (g.lock_type == WRITE_BUFFER && (g.lock_origin || g.lock_format || g.lock_layout))
         map_linear(TRUE);
-    BOOL ok = success(IDirect3DSurface8_UnlockRect(g.locked));
-    IDirect3DSurface8_Release(g.locked);
-    g.locked = NULL;
-    g.rect = (D3DLOCKED_RECT){0};
+    BOOL ok = !g.locked_z || release_mapping(g.locked_z);
+    if (!release_mapping(g.locked)) ok = FALSE;
+    g.locked = g.locked_z = NULL;
+    g.rect = g.rect_z = (D3DLOCKED_RECT){0};
     return ok;
 }
 
-static BOOL lock_surface(unsigned mode, unsigned buffer, unsigned format, unsigned origin,
-                         unsigned layout, Mapping2 *out)
+static IDirect3DSurface8 *acquire_mapping(BOOL depth, unsigned mode, D3DLOCKED_RECT *view)
 {
-    if (!out || out->size < sizeof *out || mode > 1 || buffer > BACK || origin > 1 ||
-        format == 3 || format > 5 || (buffer == FRONT && !g.pages) || !end_scene() ||
-        !available() || !select_page(buffer == FRONT)) return FALSE;
     IDirect3DSurface8 *surface = NULL;
-    if (!success(IDirect3DDevice8_GetBackBuffer(g.dev, 0, D3DBACKBUFFER_TYPE_MONO, &surface))) return FALSE;
-    if (!success(IDirect3DSurface8_LockRect(surface, &g.rect, NULL, mode ? 0 : D3DLOCK_READONLY))) {
+    HRESULT hr = depth ? IDirect3DDevice8_GetDepthStencilSurface(g.dev, &surface) :
+                         IDirect3DDevice8_GetBackBuffer(g.dev, 0, D3DBACKBUFFER_TYPE_MONO, &surface);
+    if (!success(hr) || !surface) return NULL;
+    if (!success(IDirect3DSurface8_LockRect(surface, view, NULL, mode ? 0 : D3DLOCK_READONLY))) {
         IDirect3DSurface8_Release(surface);
-        return FALSE;
+        return NULL;
     }
+    if (!view->pBits || view->Pitch < (int)(g.state.width * 2) || (view->Pitch & 1) ||
+        (unsigned)view->Pitch > 0x7fffffffu / g.state.height) {
+        release_mapping(surface);
+        return NULL;
+    }
+    return surface;
+}
+
+// The auxiliary buffer is shared by both pages. A depth-only lock must
+// leave the front/back association alone. Acquire both mappings before
+// exposing or editing either one for a combined write.
+static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format)
+{
     unsigned w = g.state.width, h = g.state.height;
-    if (!w || !h || w > 1024 || (w & 1) || h > 768 ||
-        !g.rect.pBits || g.rect.Pitch < (int)(w * 2) || (g.rect.Pitch & 1) ||
-        (unsigned)g.rect.Pitch > 0x7fffffffu / h) {
-        IDirect3DSurface8_UnlockRect(surface);
-        IDirect3DSurface8_Release(surface);
+    BOOL pair = lfb_combined(format);
+    if (mode > 1 || !lfb_write_format(buffer, format) || (buffer == FRONT && !g.pages) ||
+        ((pair || buffer == AUX_BUFFER) && (!g.pp.EnableAutoDepthStencil ||
+         g.pp.AutoDepthStencilFormat != D3DFMT_D16_LOCKABLE)) ||
+        !w || !h || w > 1024 || (w & 1) || h > 768 || g.locked ||
+        !end_scene() || !available() || (buffer != AUX_BUFFER && !select_page(buffer == FRONT)))
+        return FALSE;
+    D3DLOCKED_RECT color = {0}, depth = {0};
+    IDirect3DSurface8 *surface = acquire_mapping(buffer == AUX_BUFFER, mode, &color);
+    if (!surface) return FALSE;
+    IDirect3DSurface8 *second = pair ? acquire_mapping(TRUE, mode, &depth) : NULL;
+    if (pair && !second) {
+        release_mapping(surface);
         return FALSE;
     }
     g.locked = surface;
+    g.locked_z = second;
+    g.rect = color;
+    g.rect_z = depth;
     g.lock_type = mode;
     g.lock_target = buffer;
-    g.lock_origin = origin;
-    g.lock_format = format;
-    g.lock_layout = layout;
-    *out = (Mapping2){sizeof *out, g.rect.pBits, g.rect.Pitch, format, origin};
-    if (origin || format || layout) {
-        map_linear(FALSE);
-        out->pixels = format >= 4 ? (void *)linear.wide : (void *)linear.narrow;
-        out->stride = (format >= 4 ? 4 : 2) * w;
-    }
+    g.lock_origin = g.lock_format = g.lock_layout = 0;
     return TRUE;
 }
 
@@ -98,11 +129,23 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
 {
     GLIDE_EVENT("lock %x %u %x %u %d", type, buffer, format, origin, pipeline);
     unsigned mode = type & ~16u;
-    // Read locks always expose native 565. No write path uses the
-    // optional pixel pipeline on this adapter.
-    if (mode == READ_BUFFER) return lock_surface(mode, buffer, 0, origin, 0, out);
-    return !pipeline && lock_surface(mode, buffer, format == 0xff ? 0 : format,
-                                     origin, g.state.lfb, out);
+    if (!out || out->size < sizeof *out || origin > 1 || (mode == WRITE_BUFFER && pipeline)) return FALSE;
+    if (mode == READ_BUFFER || format == 0xff) format = buffer == AUX_BUFFER ? LFB_ZA16 : 0;
+    if (!begin_lfb(mode, buffer, format)) return FALSE;
+    unsigned layout = mode == WRITE_BUFFER ? g.state.lfb : 0;
+    // ZA16 is a native 16-bit word. Ignore RGB channel order, but
+    // honour both byte reversal and half-word swapping on writes.
+    g.lock_origin = origin;
+    g.lock_format = buffer == AUX_BUFFER ? 0 : format;
+    g.lock_layout = buffer == AUX_BUFFER ? layout & ~LFB_ORDER : layout;
+    *out = (Mapping2){sizeof *out, g.rect.pBits, g.rect.Pitch, format, origin};
+    if (origin || g.lock_format || g.lock_layout) {
+        map_linear(FALSE);
+        BOOL wide = g.lock_format >= 4;
+        out->pixels = wide ? (void *)linear.wide : (void *)linear.narrow;
+        out->stride = (wide ? 4 : 2) * g.state.width;
+    }
+    return TRUE;
 }
 
 BOOL WINAPI grLfbUnlock(unsigned type, unsigned buffer)
@@ -130,15 +173,19 @@ BOOL WINAPI grLfbWriteRegion(unsigned buffer, unsigned x, unsigned y, unsigned f
     if (pipeline) return FALSE;
 #endif
     GLIDE_EVENT("write %u %u %u %u %u %u %d", buffer, x, y, format, w, h, pitch);
-    Mapping2 view = {.size = sizeof view};
-    unsigned bytes = format >= 4 ? 4 : 2;
+    unsigned bytes = format >= 4 && format != LFB_ZA16 ? 4 : 2;
     // Convert only the requested rectangle. A raw surface lock avoids
     // applying the selected colour order and swizzle a second time.
-    if (!data || format == 3 || format > 5 || !rectangle_ok(x, y, w, h, pitch, bytes) ||
-        !lock_surface(WRITE_BUFFER, buffer, 0, 0, 0, &view)) return FALSE;
-    unsigned layout = g.state.lfb, swap = lfb_pair_swap(layout);
+    if (!data || !rectangle_ok(x, y, w, h, pitch, bytes) ||
+        !begin_lfb(WRITE_BUFFER, buffer, format)) return FALSE;
+    unsigned layout = g.state.lfb;
+    if (buffer == AUX_BUFFER) {
+        format = 0;
+        layout &= ~LFB_ORDER;
+    }
+    unsigned swap = lfb_pair_swap(layout);
     for (unsigned j = 0; j < h; ++j) {
-        WORD *out = (WORD *)((BYTE *)view.pixels + (y + j) * view.stride);
+        WORD *out = (WORD *)((BYTE *)g.rect.pBits + (y + j) * g.rect.Pitch);
         const BYTE *row = (const BYTE *)data + (int)j * pitch;
         if (!format && !layout) lfb_copy(out + x, row, w);
         else if (format <= 2) {
@@ -146,6 +193,15 @@ BOOL WINAPI grLfbWriteRegion(unsigned buffer, unsigned x, unsigned y, unsigned f
                 uint16_t v;
                 __builtin_memcpy(&v, row + 2*i, 2);
                 out[(x + i) ^ swap] = lfb_decode16(v, layout, format);
+            }
+        } else if (g.locked_z) {
+            WORD *depth = (WORD *)((BYTE *)g.rect_z.pBits + (y + j) * g.rect_z.Pitch);
+            for (unsigned i = 0; i < w; ++i) {
+                uint32_t pixel;
+                __builtin_memcpy(&pixel, row + 4*i, 4);
+                pixel = lfb_shuffle32(pixel, layout);
+                out[x+i] = lfb_decode16((uint16_t)pixel, layout & LFB_ORDER, format - LFB_Z565);
+                depth[x+i] = (WORD)(pixel >> 16);
             }
         } else {
             for (unsigned i = 0; i < w; ++i) {

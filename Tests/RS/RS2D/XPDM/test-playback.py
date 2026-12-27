@@ -147,6 +147,15 @@ with TemporaryDirectory() as folder:
             assert faces < 534 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 534
+    for faces in (504, 538, 540):
+        (path / "log").write_text(f"RS8 ends=18 draws=144 batches=12 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", glide=True, glide_aux16=True)
+        except SystemExit as error:
+            assert faces < 540 and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert faces == 540
     for sw, level in ((sw, level) for sw in (False, True) for level in range(13)):
         ps14, vs20, npot, ps20, output, mesh, bias, stencil, rtt, alpha, twoside, address = (
             level >= n for n in range(1, 13))
@@ -450,6 +459,8 @@ with TemporaryDirectory() as folder:
     assert front.glide_mode == "front"
     lfb = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-lfb"])
     assert lfb.glide_mode == "lfb" and not lfb.glide_front
+    aux = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-aux16"])
+    assert aux.glide_mode == "aux16" and not aux.glide_lfb
     assert app["glide_gamma_rgb"](0, 2) == (0, 0, 0)
     assert app["glide_gamma_rgb"](0xffff, 3) == (255, 255, 255)
     assert app["glide_gamma_rgb"](0x4108, 3) == (106, 20, 11)
@@ -477,6 +488,9 @@ with TemporaryDirectory() as folder:
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-lfb", "--glide-front"],
                          stderr=subprocess.PIPE)
     assert bad.returncode == 2 and b"--glide-lfb requires" in bad.stderr, bad.stderr
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-lfb", "--glide-aux16"],
+                         capture_output=True)
+    assert bad.returncode == 2 and b"--glide-aux16 requires" in bad.stderr, bad.stderr
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
     assert delayed.presentation_start == 75
@@ -515,6 +529,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-scanout"], b"--rsdx9-scanout requires"),
         (["--glide-front"], b"--glide-front requires"),
         (["--glide-lfb"], b"--glide-lfb requires"),
+        (["--glide-aux16"], b"--glide-aux16 requires"),
         (["--rsdx9-clip"], b"--rsdx9-clip requires"),
         (["--rsdx9-formats"], b"--rsdx9-formats requires"),
         (["--rsdx9-event"], b"--rsdx9-event requires"),

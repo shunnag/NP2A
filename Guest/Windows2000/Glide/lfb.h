@@ -4,6 +4,18 @@
 #include "layout.h"
 
 enum { LFB_ORDER = 3, LFB_BYTES = 4, LFB_WORDS = 8 };
+enum { LFB_Z565 = 12, LFB_Z555, LFB_Z1555, LFB_ZA16 };
+
+static inline int lfb_combined(unsigned format)
+{
+    return format >= LFB_Z565 && format <= LFB_Z1555;
+}
+
+static inline int lfb_write_format(unsigned buffer, unsigned format)
+{
+    if (buffer == AUX_BUFFER) return format == LFB_ZA16;
+    return buffer <= BACK && (format <= 2 || format == 4 || format == 5 || lfb_combined(format));
+}
 
 static inline unsigned lfb_pair_swap(unsigned layout)
 {
@@ -106,6 +118,33 @@ static inline int lfb_row(const LfbTable *t, uint16_t *screen, void *mapping, un
         }
     }
     return changed;
+}
+
+// The CVG Glide test programs put RGB in the low word and depth in
+// the high word. Apply the 32-bit lane swaps once to the entire pair.
+enum { LFB_COLOR_DIRTY = 1, LFB_DEPTH_DIRTY = 2 };
+static inline unsigned lfb_combined_row(const LfbTable *t, uint16_t *screen, uint16_t *depth,
+                                        uint32_t *row, unsigned width, unsigned layout, int commit)
+{
+    unsigned dirty = 0;
+    for (unsigned x = 0; x < width; ++x) {
+        uint16_t initial = (uint16_t)t->encoded[screen[x]];
+        if (!commit) {
+            row[x] = lfb_shuffle32(((uint32_t)depth[x] << 16) | initial, layout);
+            continue;
+        }
+        uint32_t v = lfb_shuffle32(row[x], layout);
+        // A depth-only edit in a 555 mapping must preserve green bit 5.
+        if ((uint16_t)v != initial) {
+            screen[x] = lfb_decode16((uint16_t)v, t->layout, t->format);
+            dirty |= LFB_COLOR_DIRTY;
+        }
+        if ((v >> 16) != depth[x]) {
+            depth[x] = (uint16_t)(v >> 16);
+            dirty |= LFB_DEPTH_DIRTY;
+        }
+    }
+    return dirty;
 }
 
 // Mapped video pages have a bulk REP MOVSD path on RS. A region

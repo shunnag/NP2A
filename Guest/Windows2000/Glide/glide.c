@@ -72,8 +72,8 @@ static struct {
     IDirect3D8 *api;
     IDirect3DDevice8 *dev;
     D3DPRESENT_PARAMETERS pp;
-    IDirect3DSurface8 *locked;
-    D3DLOCKED_RECT rect;
+    IDirect3DSurface8 *locked, *locked_z;
+    D3DLOCKED_RECT rect, rect_z;
     unsigned lock_type, lock_target, lock_origin, lock_format, lock_layout;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     BOOL glide_depth, lod_supported, glide_mips;
@@ -221,11 +221,17 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     close_device();
     g.api = Direct3DCreate8(D3D_SDK_VERSION);
     BOOL pages = display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
+    BOOL lockable = aux && g.api && virtual_screen() &&
+        SUCCEEDED(IDirect3D8_CheckDeviceFormat(g.api, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5,
+                  D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D16_LOCKABLE)) &&
+        SUCCEEDED(IDirect3D8_CheckDepthStencilMatch(g.api, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5,
+                  D3DFMT_R5G6B5, D3DFMT_D16_LOCKABLE));
     g.pp = (D3DPRESENT_PARAMETERS){
         .BackBufferWidth = w, .BackBufferHeight = h, .BackBufferFormat = D3DFMT_R5G6B5,
         .BackBufferCount = 1, .SwapEffect = pages ? D3DSWAPEFFECT_FLIP : D3DSWAPEFFECT_DISCARD,
         .hDeviceWindow = window,
-        .EnableAutoDepthStencil = !!aux, .AutoDepthStencilFormat = D3DFMT_D16,
+        .EnableAutoDepthStencil = !!aux,
+        .AutoDepthStencilFormat = lockable ? D3DFMT_D16_LOCKABLE : D3DFMT_D16,
         .Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER
     };
     if (!g.api || !success(IDirect3D8_CreateDevice(g.api, 0, D3DDEVTYPE_HAL, window,

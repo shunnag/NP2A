@@ -349,6 +349,7 @@ def main():
                          "Guest/Windows2000/Glide/scanout.inc", "Guest/Windows2000/Glide/check-scanout.inc",
                          "Guest/Windows2000/Glide/check-front.inc",
                          "Guest/Windows2000/Glide/lfb.h", "Guest/Windows2000/Glide/check-lfb.inc",
+                         "Guest/Windows2000/Glide/check-aux.inc",
                          "Tests/RS/Voodoo2/Glide/lfb.c",
                          "Tests/RS/Voodoo2/Glide/vertex3.c",
                          "Tests/RS/Voodoo2/Glide/combine.c", "Guest/Windows2000/Glide/combine.h",
