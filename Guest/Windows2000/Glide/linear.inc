@@ -40,34 +40,42 @@ static BOOL linear_offset(const D3DLOCKED_RECT *view, unsigned height, PVOID *ma
 #ifdef RS_GLIDE21
 // An early client can request a pointer before Begin and keep it over
 // several End/Begin pairs, even across a 16/32-bit write mode change.
-// Keep one unbound lock until close/reset, but route stores to the
-// selected targets only during Begin. The SST stride is 1024 pixels.
+// Keep unbound locks until close/reset. The write size may change,
+// but a retained read pointer always sees 16-bit samples.
 static void release_linear21(void)
 {
-    IDirect3DTexture8 *texture = g.lfb21.window;
-    if (!texture) return;
-    g.lfb21.window = NULL;
-    g.lfb21.mapping = (D3DLOCKED_RECT){0};
-    g.lfb21.writing = FALSE;
-    success(IDirect3DTexture8_UnlockRect(texture, 0));
-    IDirect3DTexture8_Release(texture);
+    IDirect3DTexture8 *textures[] = {g.lfb21.window, g.lfb21.reader};
+    g.lfb21.window = g.lfb21.reader = NULL;
+    g.lfb21.mapping = g.lfb21.view = (D3DLOCKED_RECT){0};
+    g.lfb21.reading = g.lfb21.writing = g.lfb21.active = FALSE;
+    for (unsigned i = 0; i < 2; ++i) if (textures[i]) {
+        success(IDirect3DTexture8_UnlockRect(textures[i], 0));
+        IDirect3DTexture8_Release(textures[i]);
+    }
 }
 
-static BOOL reserve_linear21(void)
+static BOOL reserve_linear21(BOOL read)
 {
-    if (g.lfb21.window) return TRUE;
+    if (read ? g.lfb21.reader : g.lfb21.window) return TRUE;
     if (!g.dev || !linear_supported()) return FALSE;
+    if (read && display_query(ND2_LFB_READ_QUERY) != ND2_LFB_REPLY) return FALSE;
     unsigned rows = g.state.height <= 512 ? 512 : 1024;
     IDirect3DTexture8 *texture = NULL;
-    if (!success(IDirect3DDevice8_CreateTexture(g.dev, 1024, rows, 1, D3DUSAGE_DYNAMIC,
-            D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &texture)) || !texture) return FALSE;
+    D3DFORMAT format = read ? D3DFMT_R5G6B5 : D3DFMT_A8R8G8B8;
+    if (!success(IDirect3DDevice8_CreateTexture(g.dev, ND2_LFB_PITCH21, rows, 1, D3DUSAGE_DYNAMIC,
+            format, D3DPOOL_DEFAULT, &texture)) || !texture) return FALSE;
     D3DLOCKED_RECT view = {0};
     if (success(IDirect3DTexture8_LockRect(texture, 0, &view, NULL, D3DLOCK_DISCARD))) {
         PVOID mapping = NULL;
         uint32_t offset;
-        if (view.Pitch == 4096 && linear_offset(&view, rows, &mapping, &offset)) {
-            g.lfb21.window = texture;
-            g.lfb21.mapping = view;
+        if (view.Pitch == ND2_LFB_PITCH21 * (read ? 2 : 4) && linear_offset(&view, rows, &mapping, &offset)) {
+            if (read) {
+                g.lfb21.reader = texture;
+                g.lfb21.view = view;
+            } else {
+                g.lfb21.window = texture;
+                g.lfb21.mapping = view;
+            }
             return TRUE;
         }
         success(IDirect3DTexture8_UnlockRect(texture, 0));
@@ -116,9 +124,9 @@ static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out)
         p.z_pitch = z->Pitch;
     }
 #ifdef RS_GLIDE21
-    if (!reserve_linear21() ||
+    if (!reserve_linear21(FALSE) ||
         !linear_offset(&g.lfb21.mapping, h, &mapping, &p.window)) return FALSE;
-    p.stride = 1024 * bytes;
+    p.stride = ND2_LFB_PITCH21 * bytes;
     if (g.lfb21.bypass) {
         // Bypass still honours pixel packing, origin and the DAC dither.
         p.left = p.top = p.mode = p.chroma = p.fog = p.dst = 0;
@@ -129,12 +137,22 @@ static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out)
         p.write_rgb = !aux;
         p.write_z = aux || lfb_combined(format);
     }
+    if (g.lfb21.reader) {
+        unsigned read = g.lfb21.read, write = g.lfb21.write;
+        BOOL depth = read >= AUX_BUFFER && g.pp.BackBufferCount == 1;
+        // The legacy names 2..5 all select the same physical page.
+        BOOL same = read == write || (read >= AUX_BUFFER && write >= AUX_BUFFER);
+        if (depth ? p.write_z : same && p.write_rgb) {
+            p.version = depth ? ND2_LFB_READ_Z : ND2_LFB_READ_RGB;
+            if (!linear_offset(&g.lfb21.view, h, &mapping, &p.readback)) return FALSE;
+        }
+    }
     HDC dc = GetDC(NULL);
     int code = dc ? ExtEscape(dc, ND2_LFB_BEGIN, sizeof p, (const char *)&p, 0, NULL) : 0;
     if (dc) ReleaseDC(NULL, dc);
     if (code != ND2_LFB_REPLY) return FALSE;
     g.linear_texture = g.lfb21.window;
-    *out = (Mapping2){sizeof *out, g.lfb21.mapping.pBits, p.stride, format, origin};
+    *out = (Mapping2){sizeof *out, g.lfb21.mapping.pBits, nd2_lfb_stride(&p), format, origin};
     return TRUE;
 #else
     // Power-of-two storage also works with DDI 8. Do not reserve

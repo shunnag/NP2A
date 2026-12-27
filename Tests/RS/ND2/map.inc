@@ -124,17 +124,21 @@ __attribute__((visibility("default"))) int nd2_shape_test(int clear)
 
 // Save between two stores of the same pixel into the temporary
 // texture. The restored write must use the previous blend result.
-__attribute__((visibility("default"))) int nd2_lfb_test(int resume)
+__attribute__((visibility("default"))) int nd2_lfb_test(int resume, int paired)
 {
     const uint32_t mask = CPU_ADRSMASK;
     CPU_ADRSMASK = UINT32_MAX;
-    const ND2Lfb lfb = {
+    ND2Lfb lfb = {
         .version = ND2_LFB_REPLY, .window = 0x500000, .stride = 2048,
         .width = 640, .height = 480, .right = 640, .bottom = 480,
         .color = 0x300000, .pitch = 1280, .z = 0x400000, .z_pitch = 1280,
         .alpha = 128, .depth = 0x2345, .write_z = 1, .write_rgb = 1,
         .mode = 1, .compare = 3, .test = 7, .src = 1, .dst = 5
     };
+    if (paired) {
+        lfb.version = ND2_LFB_READ_RGB;
+        lfb.readback = 0x600000;
+    }
     if (!resume) {
         memp_write16(ND2_BASE + lfb.color + 2, 31);
         memp_write16(ND2_BASE + lfb.z + 2, 65535);
@@ -145,9 +149,11 @@ __attribute__((visibility("default"))) int nd2_lfb_test(int resume)
         VERIFY(memp_read16(ND2_BASE + lfb.color + 2) == 0x800f);
         VERIFY(memp_read16(ND2_BASE + lfb.z + 2) == lfb.depth);
         VERIFY(memp_read16(ND2_BASE + lfb.window + 2) == 0xf800);
+        if (paired) VERIFY(memp_read16(ND2_BASE + lfb.readback + 2) == 0x800f);
     }
     memp_write16(ND2_BASE + lfb.window + 2, 0xf800);
     VERIFY(memp_read16(ND2_BASE + lfb.color + 2) == (resume ? 0xc007 : 0x800f));
+    if (paired) VERIFY(memp_read16(ND2_BASE + lfb.readback + 2) == (resume ? 0xc007 : 0x800f));
     VERIFY(memp_read16(ND2_BASE + lfb.z + 2) == lfb.depth);
     if (resume) {
         memp_write32(ND2_CONTROL + 0x38, ND2_LFB_END);

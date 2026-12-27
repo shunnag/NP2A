@@ -7,7 +7,17 @@
 
 static inline bool nd2_lfb_overlap(const ND2Lfb *p, unsigned off, unsigned end)
 {
-    return end > p->window && off < p->window + p->stride * p->height;
+    return end > p->window && off < p->window + nd2_lfb_stride(p) * p->height;
+}
+
+// The read pointer may be retained across write format changes. Publish
+// the result after the depth/alpha tests, blend and final quantization.
+static inline void nd2_lfb_publish(ND2 *d, unsigned row, unsigned x, uint16_t value)
+{
+    const ND2Lfb *p = &d->lfb;
+    unsigned at = p->readback + 2 * (row * ND2_LFB_PITCH21 + x);
+    memcpy((uint8_t *)d->pixels + at, &value, 2);
+    touched(d, at, at + 2);
 }
 
 static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
@@ -16,10 +26,11 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
     if (!nd2_lfb_overlap(p, off, end)) return;
     const unsigned size = nd2_lfb_size(p->format);
     const unsigned exchange = size == 2 && (!!(p->layout & 4) != !!(p->layout & 8));
-    unsigned row = off <= p->window ? 0 : (off - p->window) / p->stride;
+    unsigned stride = nd2_lfb_stride(p);
+    unsigned row = off <= p->window ? 0 : (off - p->window) / stride;
     uint8_t *vram = (uint8_t *)d->pixels;
     for (; row < p->height; ++row) {
-        unsigned base = p->window + row * p->stride;
+        unsigned base = p->window + row * stride;
         if (base >= end) break;
         unsigned y = p->origin ? p->height - row - 1 : row;
         if (y < p->top || y >= p->bottom) continue;
@@ -49,12 +60,18 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
                 dest = nd2_lfb_blended(p, s, dest, x, y);
                 memcpy(vram + at, &dest, 2);
                 touched(d, at, at + 2);
+                if (p->version == ND2_LFB_READ_RGB) {
+                    if (p->layout & 1)
+                        dest = (dest >> 11) | (dest & 0x07e0) | ((dest & 31) << 11);
+                    nd2_lfb_publish(d, row, x, dest);
+                }
             }
             if (p->write_z) {
                 unsigned at = z + x*2;
                 uint16_t depth = (uint16_t)s.z;
                 memcpy(vram + at, &depth, 2);
                 touched(d, at, at + 2);
+                if (p->version == ND2_LFB_READ_Z) nd2_lfb_publish(d, row, x, depth);
             }
         }
     }

@@ -1,7 +1,14 @@
 /* Glide 2.1 LFB controls. Read and write have separate selectors.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
-enum { PITCH21 = 1024 };
+enum { PITCH21 = ND2_LFB_PITCH21 };
 static WORD read21[PITCH21 * 768];
+
+// Older drivers support a snapshot on Begin or explicit reselection.
+// Once returned, the pointer must stay fixed across selector changes.
+static WORD *read_view21(void)
+{
+    return g.lfb21.reader ? g.lfb21.view.pBits : read21;
+}
 
 // The third physical page is either an auxiliary plane or the other
 // back buffer. The old depth, alpha and triple names alias that page.
@@ -68,7 +75,7 @@ static BOOL read_region21(unsigned x, unsigned y, unsigned w, unsigned h, void *
 
 static BOOL snapshot21(void)
 {
-    return read_region21(0, 0, g.state.width, g.state.height, read21, 2 * PITCH21);
+    return read_region21(0, 0, g.state.width, g.state.height, read_view21(), 2 * PITCH21);
 }
 
 void WINAPI grLfbBegin(void)
@@ -88,16 +95,21 @@ void WINAPI grLfbEnd(void)
 void *WINAPI grLfbGetReadPtr(unsigned buffer)
 {
     if (!present21(buffer)) return NULL;
+    if (!g.lfb21.reading) {
+        unbind21();
+        if (!end_scene() || !available()) return NULL;
+        reserve_linear21(TRUE);
+    }
     g.lfb21.read = buffer;
     g.lfb21.reading = TRUE;
     if (g.lfb21.active && !snapshot21()) return NULL;
-    return read21;
+    return read_view21();
 }
 
 void *WINAPI grLfbGetWritePtr(unsigned buffer)
 {
     if (!present21(buffer)) return NULL;
-    if (!g.lfb21.window && (!end_scene() || !available() || !reserve_linear21())) return NULL;
+    if (!g.lfb21.window && (!end_scene() || !available() || !reserve_linear21(FALSE))) return NULL;
     if (buffer != g.lfb21.write) unbind21();
     g.lfb21.write = buffer;
     g.lfb21.writing = TRUE;

@@ -304,7 +304,8 @@ BOOL APIENTRY DrvIcmSetDeviceGammaRamp(DHPDEV dh, ULONG format, LPVOID ramp)
 // offsets in it reach the board. No pointer is retained at unlock.
 ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULONG out_size, PVOID out)
 {
-    BOOL linear = escape == ND2_LFB_QUERY || escape == ND2_LFB_BEGIN || escape == ND2_LFB_END;
+    BOOL linear = escape == ND2_LFB_QUERY || escape == ND2_LFB_READ_QUERY ||
+                  escape == ND2_LFB_BEGIN || escape == ND2_LFB_END;
     if (!so || (!linear && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY) ||
@@ -313,12 +314,15 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
                    primary->glide_depth;
     if (linear) {
-        BOOL ok = enabled && primary->registers &&
-                  nd2_features2(primary->registers[ND2_GPU_FEATURES2 / 4], ND2_PIXEL_PIPE);
+        DWORD features = enabled && primary->registers ? primary->registers[ND2_GPU_FEATURES2 / 4] : 0;
+        BOOL readback = nd2_features2(features, ND2_LFB_READBACK);
+        BOOL ok = nd2_features2(features, ND2_PIXEL_PIPE) &&
+                  (escape != ND2_LFB_READ_QUERY || readback);
         if (ok && escape == ND2_LFB_BEGIN) {
             ND2Lfb request;
             vertex_copy8(&request, in, sizeof request);
             ok = owner && !owner->failed && !primary->lfb_window && primary->bpp == 16 &&
+                 (request.version == ND2_LFB_REPLY || readback) &&
                  nd2_lfb_valid(&request, primary->width, primary->height, primary->registers[ND2_SCAN / 4]) &&
                  packet8(primary->registers, escape, &request);
             if (ok) primary->lfb_window = request.window;

@@ -230,24 +230,26 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
 
     # Exercise an active lock with and without a gamma ramp. Check
     # offsets and compare modes even on images with a valid checksum.
-    for suffix, extra in (("", 0), ("-ramp", 768)):
+    for suffix, extra in (("", 0), ("-ramp", 768), ("-read", 0), ("-read-ramp", 768)):
         mode = "565-lfb" + suffix
+        paired = "-read" in suffix
+        written = 0x600004 if paired else 0x500004
         run(f"save-{mode}")
         data = state.read_bytes()
         start = data.index(b"NPDISP2K\0\0") + 16
         size, = struct.unpack_from("<I", data, start - 4)
         checksum = start + size - 4
         lock = checksum - 188
-        if (size != 36 + 0x500004 + 8 + extra + 188 or
-                struct.unpack_from("<I", data, start + 32)[0] != 0x20500004 or
-                struct.unpack_from("<I", data, lock)[0] != 0x4c460001):
+        if (size != 36 + written + 8 + extra + 188 or
+                struct.unpack_from("<I", data, start + 32)[0] != 0x20000000 | written or
+                struct.unpack_from("<I", data, lock)[0] != (0x4c460101 if paired else 0x4c460001)):
             raise SystemExit(f"Unexpected {mode} layout")
         bad = []
         invalid(mode + "-short", data[:lock+187])
         invalid(mode + "-crc", data[:lock+180] + bytes([data[lock+180] ^ 1]) + data[lock+181:])
         if not extra:
             prefix = crc32c(data[start:lock])
-            for field, value in ((0, 0), (1, 0x300000), (2, 256), (3, 8), (6, 1024),
+            for field, value in ((0, 0), (1, 0x300000), (2, 0x500000 if paired else 256), (3, 8), (6, 1024),
                                  (10, 0x500000), (11, 4096), (19, 8), (22, 2)):
                 b = bytearray(data)
                 struct.pack_into("<I", b, lock + 4 * field, value)

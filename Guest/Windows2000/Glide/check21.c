@@ -57,6 +57,7 @@ enum { X = 16, Y = 24, N = 32, W = 8 * N, STRIDE = 1024 };
 static WORD block[N][N+3], image[N][W+1];
 static BYTE saved[512];
 static unsigned samples, stage, frames, px, py, actual;
+static BOOL live;
 static const WORD colors[] = {0xf800,0x07e0,0x001f,0xffff,0x07ff,0xf81f,0xffe0,0xc007};
 
 static BOOL pixels(const volatile WORD *p, int stride, unsigned w, unsigned plane)
@@ -156,9 +157,12 @@ static BOOL scene(unsigned width, unsigned height, BOOL triple)
     grGlideSetState(saved);
     volatile DWORD *wide = grLfbGetWritePtr(BACK);
     if (!wide) return FALSE;
+    const volatile WORD *read = live ? grLfbGetReadPtr(BACK) : NULL;
+    if (live && (!read || (const volatile void *)read == (const volatile void *)wide)) return FALSE;
     grLfbBegin();
     for (unsigned j = 0; j < N; ++j) for (unsigned i = 0; i < N; ++i)
         wide[(height-1-Y-j) * STRIDE + X + N + i] = 0xff00ff00;
+    if (live && !pixels(read + (height-Y-N)*STRIDE + X+N, STRIDE, N, 0x07e0)) return FALSE;
     grLfbEnd();
 
     stage = 4;
@@ -184,6 +188,8 @@ static BOOL scene(unsigned width, unsigned height, BOOL triple)
     guFbWriteRegion(-1, Y, N, N, block, sizeof block[0]);
     guFbWriteRegion(X, Y, N, N, block, 1);
     guFbWriteRegion(X, Y, N, N, block, (-2147483647 - 1));
+    if (live && (!pixels(read + Y*STRIDE + X+2*N, STRIDE, N, 31) ||
+                 !pixels(read + Y*STRIDE + X+3*N, STRIDE, N, 0xffff))) return FALSE;
     grLfbEnd();
 
     // Depth on a double buffered context, the spare page on a triple.
@@ -192,10 +198,23 @@ static BOOL scene(unsigned width, unsigned height, BOOL triple)
     if (!triple) grLfbWriteMode(15);
     words = grLfbGetWritePtr(2);
     if (!words) return FALSE;
+    if (live && grLfbGetReadPtr(triple ? 5 : 3) != read) return FALSE;
     for (unsigned j = 0; j < N; ++j)
         for (unsigned i = 0; i < N; ++i) words[(Y+j)*STRIDE + X+i] = 0x6855;
-    const WORD *read = grLfbGetReadPtr(triple ? 5 : 3);
+    if (!live) read = grLfbGetReadPtr(triple ? 5 : 3);
     if (!read || !pixels(read + Y*STRIDE + X, STRIDE, N, 0x6855)) return FALSE;
+    if (live) {
+        // Keep reading the third page. A combined colour+depth store
+        // writes the depth plane. A colour-only store leaves it alone.
+        unsigned at = Y*STRIDE + X;
+        if (!triple) grLfbWriteMode(12);
+        if (grLfbGetWritePtr(BACK) != wide) return FALSE;
+        if (triple) words[at] = 0xf800;
+        else wide[at] = 0x1357f800;
+        actual = read[at];
+        ++samples;
+        if (actual != (triple ? 0x6855 : 0x1357)) return FALSE;
+    }
     grLfbEnd();
 
     // Repeating an identical store must result in a second blend.
@@ -208,12 +227,19 @@ static BOOL scene(unsigned width, unsigned height, BOOL triple)
     grAlphaBlendFunction(1, 5, 4, 0);
     words = grLfbGetWritePtr(BACK);
     if (!words) return FALSE;
+    if (live && grLfbGetReadPtr(BACK) != read) return FALSE;
     grLfbBegin();
     for (unsigned j = 0; j < N; ++j) for (unsigned i = 0; i < N; ++i) {
         unsigned at = (Y+j)*STRIDE + X+i;
         words[at] = 0;
         words[at+7*N] = 0xf800;
+        if (live && (read[at] != 0xf800 || read[at+7*N] != 0x800f)) return FALSE;
         words[at+7*N] = 0xf800;
+        if (live) {
+            actual = read[at+7*N];
+            samples += 3;
+            if (actual != 0xc007) return FALSE;
+        }
     }
     grLfbEnd();
     read = grLfbGetReadPtr(BACK);
@@ -246,6 +272,7 @@ static BOOL test(void)
     for (const char *p = GetCommandLineA(); *p; ++p)
         if (*p == ' ' && !lstrcmpiA(p + 1, "/modes")) count = sizeof modes / sizeof modes[0];
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/3df")) files_test = TRUE;
+        else if (*p == ' ' && !lstrcmpiA(p + 1, "/read")) live = TRUE;
     if (files_test && !load_samples()) return FALSE;
     char version[80];
     grGlideGetVersion(version);

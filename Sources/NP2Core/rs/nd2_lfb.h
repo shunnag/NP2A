@@ -6,6 +6,9 @@
 
 enum {
     ND2_LFB_QUERY = 0x52534c51, ND2_LFB_REPLY = 0x4c460001,
+    ND2_LFB_READ_QUERY = 0x52534c52,
+    ND2_LFB_READ_RGB = 0x4c460101, ND2_LFB_READ_Z = 0x4c460201,
+    ND2_LFB_PITCH21 = 1024,
     ND2_LFB_BEGIN = 0x52534c42, ND2_LFB_END = 0x52534c45
 };
 
@@ -13,7 +16,12 @@ enum {
 // Zero window means the normal memory mapping. Front colour can be at
 // offset zero. An absent Z surface has zero offset and stride.
 typedef struct {
-    uint32_t version, window, stride, format, layout, origin;
+    uint32_t version, window;
+    // The two Glide 2.1 readback variants always use 1024 pixels per
+    // row. Use the stride slot for a second aperture offset so existing
+    // DLLs and saved in-progress locks keep the original wire layout.
+    union { uint32_t stride; uint32_t readback; };
+    uint32_t format, layout, origin;
     uint32_t width, height, color, pitch, z, z_pitch;
     uint32_t left, top, right, bottom;
     uint32_t alpha, depth, mode, compare, write_z, write_rgb;
@@ -27,6 +35,11 @@ static inline unsigned nd2_lfb_size(unsigned format)
 {
     return format <= 2 || format == 15 ? 2 :
            format == 4 || format == 5 || (format >= 12 && format <= 14) ? 4 : 0;
+}
+
+static inline unsigned nd2_lfb_stride(const ND2Lfb *p)
+{
+    return p->version == ND2_LFB_REPLY ? p->stride : ND2_LFB_PITCH21 * nd2_lfb_size(p->format);
 }
 
 static inline int nd2_lfb_span(uint32_t base, uint32_t pitch, unsigned line, unsigned rows)
@@ -46,7 +59,7 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
 {
     enum { HEAP = 3 * 1024 * 1024 };
     unsigned bytes = nd2_lfb_size(p->format);
-    if (p->version != ND2_LFB_REPLY || !bytes || p->layout > 15 || p->origin > 1 ||
+    if (!bytes || p->layout > 15 || p->origin > 1 ||
         !width || width > 1024 || (width & 1) || !height || height > 768 ||
         p->width != width || p->height != height || p->left > width || p->right > width ||
         p->top > height || p->bottom > height || p->alpha > 255 || p->depth > 65535 ||
@@ -54,9 +67,10 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
         p->chroma > 1 || p->key > 0xffffff || p->test > 7 || p->reference > 255 ||
         !nd2_lfb_blend(p->src) || !nd2_lfb_blend(p->dst) || p->dither > 2 ||
         p->fog > 4 || p->fog_color > 0xffffff) return 0;
-    if (!nd2_lfb_span(p->window, p->stride, width * bytes, height) || p->window < HEAP ||
+    unsigned stride = nd2_lfb_stride(p);
+    if (!nd2_lfb_span(p->window, stride, width * bytes, height) || p->window < HEAP ||
         !nd2_lfb_span(scan, width * 2, width * 2, height)) return 0;
-    unsigned end = p->window + p->stride * height, visible = scan + width * 2 * height;
+    unsigned end = p->window + stride * height, visible = scan + width * 2 * height;
     if (p->window < visible && end > scan) return 0;
     if (p->format == 15) {
         if (p->color || p->pitch || p->write_rgb || !p->z) return 0;
@@ -65,9 +79,19 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
     unsigned rgb = p->color + p->pitch * height;
     if ((p->color < end && rgb > p->window) ||
         (p->color < visible && rgb > scan && (p->color != scan || rgb != visible))) return 0;
-    if (!p->z) return !p->z_pitch && !p->mode && !p->write_z && p->format < 12;
-    if (p->z < HEAP || !nd2_lfb_span(p->z, p->z_pitch, width * 2, height)) return 0;
+    if (!p->z) {
+        if (p->z_pitch || p->mode || p->write_z || p->format >= 12) return 0;
+    } else if (p->z < HEAP || !nd2_lfb_span(p->z, p->z_pitch, width * 2, height)) return 0;
     unsigned z_end = p->z + p->z_pitch * height;
-    return (p->z >= end || z_end <= p->window) && (p->z >= visible || z_end <= scan) &&
-           (p->z >= rgb || z_end <= p->color);
+    if ((p->z < end && z_end > p->window) || (p->z < visible && z_end > scan) ||
+        (p->z < rgb && z_end > p->color)) return 0;
+    if (p->version == ND2_LFB_REPLY) return 1;
+    if (p->version == ND2_LFB_READ_RGB) {
+        if (!p->pitch) return 0;
+    } else if (p->version != ND2_LFB_READ_Z || !p->z) return 0;
+    unsigned r = p->readback, pitch = ND2_LFB_PITCH21 * 2;
+    if (r < HEAP || !nd2_lfb_span(r, pitch, width * 2, height)) return 0;
+    unsigned limit = r + pitch * height;
+    return (r >= end || limit <= p->window) && (r >= visible || limit <= scan) &&
+           (r >= rgb || limit <= p->color) && (r >= z_end || limit <= p->z);
 }

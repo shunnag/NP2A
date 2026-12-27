@@ -943,7 +943,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_SCAN: return d->swap.request ? d->swap.target : d->scan_base;
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_GPU_FEATURES2:
-        return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | ND2_MRT | ND2_PIXEL_PIPE |
+        return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | ND2_MRT | ND2_PIXEL_PIPE | ND2_LFB_READBACK |
                         (d->output && d->display_clock ? ND2_GAME_MODES : 0) |
                         (d->gpu_capacity >= 4 ? ND2_MULTISAMPLE : 0) |
                         (d->gpu_finish ? ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION : 0) : 0;

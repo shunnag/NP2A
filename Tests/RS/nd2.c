@@ -1465,7 +1465,7 @@ static void linear_writes(void)
                 .width=W, .height=H, .color=RGB, .pitch=1280, .z=Z, .z_pitch=1296,
                 .right=W, .bottom=H, .alpha=255, .compare=1, .test=7, .src=1,
                 .dst=5, .write_rgb=1};
-    assert(nd2_features2(get(ND2_GPU_FEATURES2), ND2_PIXEL_PIPE));
+    assert(nd2_features2(get(ND2_GPU_FEATURES2), ND2_PIXEL_PIPE | ND2_LFB_READBACK));
     put(24, 2);
     assert(bind_linear(p) == ND2_UNSUPPORTED);
     put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
@@ -1507,6 +1507,71 @@ static void linear_writes(void)
     put(ND2_SCAN, 0);
     uint16_t *rgb = (uint16_t *)((uint8_t *)pixels + RGB);
     uint16_t *z = (uint16_t *)((uint8_t *)pixels + Z);
+    // A retained read pointer needs a disjoint, fixed-pitch shadow.
+    enum { READ = 24 << 20, PITCH = 1024 };
+    ND2Lfb live = p;
+    live.version = ND2_LFB_READ_RGB;
+    const unsigned bad[] = {0, RGB, RGB-4, Z, Z+1280, WIN, WIN-4,
+                            WIN+4096*H-4, READ+2, ND2_SIZE-2048*H+4, UINT32_MAX-3};
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; ++i) {
+        live.readback = bad[i];
+        assert(bind_linear(live) == ND2_INVALID);
+    }
+    live.readback = READ;
+    put(ND2_SCAN, READ);
+    assert(bind_linear(live) == ND2_INVALID);
+    put(ND2_SCAN, 0);
+    ND2Lfb missing = live;
+    missing.z = missing.z_pitch = 0;
+    missing.version = ND2_LFB_READ_Z;
+    assert(bind_linear(missing) == ND2_INVALID);
+    missing = live;
+    missing.format = 15;
+    missing.pitch = missing.color = missing.write_rgb = 0;
+    assert(bind_linear(missing) == ND2_INVALID);
+    uint16_t *view = (uint16_t *)((uint8_t *)pixels + READ);
+    rgb[0] = view[0] = 31;
+    view[1] = view[W] = 0xec81;
+    assert(bind_linear(live) == ND2_OK);
+    nd2_write(&device, address, 4, 0x80ff0000);
+    assert(view[0] == 0x800f && rgb[0] == view[0]);
+    nd2_write(&device, address, 4, 0x80ff0000);
+    assert(view[0] == 0xc007 && rgb[0] == view[0]);
+    nd2_write(&device, address + W*4, 4, 0xffffffff);
+    assert(view[W] == 0xec81 && view[1] == 0xec81);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    nd2_write(&device, address, 4, 0xffffffff);
+    assert(view[0] == 0xc007);
+
+    // Reversed origin, BGR read order, 16-bit write mode and a
+    // rejected pixel must not corrupt a neighbour or old read value.
+    live.format = 0;
+    live.origin = live.layout = 1;
+    live.src = 4;
+    live.dst = 0;
+    live.left = 1;
+    live.test = 4;
+    live.reference = 128;
+    const unsigned last = address + (H-1)*2048;
+    assert(bind_linear(live) == ND2_OK);
+    view[(H-1)*PITCH] = 0xc1a0;
+    nd2_write(&device, last, 4, 0x001fffff);
+    assert(view[(H-1)*PITCH] == 0xc1a0 && view[(H-1)*PITCH+1] == 31);
+    assert(rgb[1] == 0xf800 && view[1] == 0xec81 && view[0] == 0xc007);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    live.format = 12;
+    live.version = ND2_LFB_READ_Z;
+    live.mode = live.write_z = 1;
+    live.layout = 0;
+    z[1] = z[2] = 0x8000;
+    view[(H-1)*PITCH+2] = 0xaabb;
+    uint32_t pair[] = {0x1357ffff,0xaabbf800};
+    assert(bind_linear(live) == ND2_OK);
+    assert(nd2_copy_forward(&device, address + (H-1)*4096 + 4, (uint8_t *)pair, sizeof pair));
+    assert(view[(H-1)*PITCH+1] == 0x1357 && z[1] == 0x1357 && rgb[1] == 0xffff);
+    assert(view[(H-1)*PITCH+2] == 0xaabb && z[2] == 0x8000);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    puts("RS-GPU LFB: separate live 565/depth reads, fixed stride, origin, ordering and isolation OK");
     rgb[0] = 31;
     rgb[1] = 0x0823;
     z[0] = 0xabcd;

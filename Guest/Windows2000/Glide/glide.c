@@ -93,8 +93,8 @@ static struct {
 #ifdef RS_GLIDE21
     struct {
         HWND owned;
-        IDirect3DTexture8 *window;
-        D3DLOCKED_RECT mapping;
+        IDirect3DTexture8 *window, *reader;
+        D3DLOCKED_RECT mapping, view;
         unsigned read, write, format, origin, bypass;
         BOOL reading, writing, active, extra, minimized;
     } lfb21;

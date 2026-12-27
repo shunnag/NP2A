@@ -616,6 +616,9 @@ with TemporaryDirectory() as folder:
     early = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "21"])
     assert early.glide_api == 21 and not early.glide_mode
+    live = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                           "--glide-api", "21", "--glide-read"])
+    assert live.glide_mode == "read" and live.glide_read and not live.game_modes
     for version in ("21", "2", "3"):
         files = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                 "--glide-api", version, "--glide-3df"])
@@ -754,6 +757,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-chain"], b"--rsdx9-chain requires"),
         (["--rsdx9-modes"], b"--rsdx9-modes requires"),
         (["--glide-modes"], b"--glide-modes requires"),
+        (["--glide-read"], b"--glide-read requires"),
         (["--rsdx9-resolve"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aawin"], b"--rsdx9-aawin requires"),
         (["--glide-depth"], b"--glide-depth requires"),
