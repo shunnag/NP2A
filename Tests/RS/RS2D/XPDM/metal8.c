@@ -1093,8 +1093,10 @@ int main(void)
     mip_lookup();
     for (unsigned sampler = 0; sampler < 4; ++sampler) {
         for (unsigned mip = 1; mip <= 3; ++mip) {
-            perspective_mips(sampler, mip, false);
-            perspective_mips(sampler, mip, true);
+            perspective_mips(sampler, mip, false, false);
+            perspective_mips(sampler, mip, true, false);
+            perspective_mips(sampler, mip, false, true);
+            perspective_mips(sampler, mip, true, true);
         }
     }
     large_mips(1, false);
@@ -1139,6 +1141,11 @@ int main(void)
     mesh_test(false, false, 2);
     mesh_test(true, false, 2);
     mesh_test(true, true, 2);
+    for (unsigned wide = 0; wide < 2; ++wide) {
+        mesh_pass(wide, false, 2, 0, true);
+        mesh_pass(wide, true, 2, 0, true);
+    }
+    puts("RS-GPU scissor: indexed geometry, overlay and points, 16/32 bit, Metal and replay OK");
     extern unsigned rs8_metal_special_hits(void);
     assert(!rs8_metal_special_hits());
     mesh_grid(false, false, 1, true);

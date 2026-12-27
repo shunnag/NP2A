@@ -46,7 +46,7 @@ static BOOL send8(Frame *f, unsigned op)
         return TRUE;
     }
 #endif
-    assert(op == RS8_DRAW || op == RS8_CLEAR || op == RS8_MODEL ||
+    assert(op == RS8_DRAW || op == RS8_CLEAR || op == RS8_MODEL || op == (RS8_MODEL | RS8_SCISSOR) ||
            op == RS8_DUAL || op == RS8_DUAL_MODEL || op == RS8_ENV || op == RS8_ENV_MODEL ||
            op == RS8_TRIPLE || op == RS8_TRIPLE_MODEL);
     f->packet.op = op;

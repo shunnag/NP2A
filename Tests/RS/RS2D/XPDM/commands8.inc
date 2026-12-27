@@ -6,8 +6,32 @@
 static BOOL send8(Frame *, unsigned);
 #ifdef RS_XPDM_GPU
 enum { BLOCK_FIELD, BLOCK_VERTEX, BLOCK_PIXEL, BLOCK_LIGHT, BLOCK_ENABLE };
+enum { SET_SCISSOR = 79, SCISSOR_TEST_ENABLE = 174 };
 static BOOL remember8(Frame *, unsigned, DWORD, const void *, unsigned);
 static BOOL block_field8(Frame *, const void *, const void *, unsigned);
+static void vertex_copy8(void *, const void *, unsigned);
+
+// Keep this distinct from the viewport. In particular, changing the
+// scissor must not change projection or the derivatives used for LOD.
+static BOOL scissor8(Frame *f, const BYTE *src)
+{
+    RS8Rect rect;
+    vertex_copy8(&rect, src, sizeof rect);
+    if (rect.left > rect.right || rect.top > rect.bottom ||
+        rect.right > f->packet.width || rect.bottom > f->packet.height) return FALSE;
+    if (f->recording) return block_field8(f, &f->rect, &rect, sizeof rect);
+    f->rect = rect;
+    return TRUE;
+}
+
+static BOOL intersect8(RS8Packet *q, const RS8Rect *r)
+{
+    if (q->left < r->left) q->left = r->left;
+    if (q->top < r->top) q->top = r->top;
+    if (q->right > r->right) q->right = r->right;
+    if (q->bottom > r->bottom) q->bottom = r->bottom;
+    return q->left < q->right && q->top < q->bottom;
+}
 #endif
 
 // Use the same destination and normalization on the live and recorded
@@ -112,7 +136,7 @@ static void forget8(Frame *f, DWORD key, DWORD base)
     if (base && f->images[i].offset[0] != base) return;
 #ifdef RS_XPDM_DDI8
     if (f->buffers[i].size) {
-        if (key == f->stream.vb) f->stream.vb = 0;
+        if (key == f->stream.vb) f->stream.vb = f->stream.offset = 0;
         if (key == f->stream.ib) f->stream.ib = 0;
         f->buffers[i] = (Buffer8){0};
     }
@@ -173,6 +197,9 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     case 47: return scalar_state8(f, &s->bias, value);
     case 52: return scalar_state8(f, &f->stencil, value);
     case 60: return scalar_state8(f, &s->factor, value);
+#ifdef RS_XPDM_GPU
+    case SCISSOR_TEST_ENABLE: return scalar_state8(f, &f->scissor, !!value);
+#endif
     case 62:
         // SCENECAPTURE delimits command submission, not a drawable state.
 #ifdef RS_XPDM_GPU
@@ -372,6 +399,13 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     }
 #endif
 #ifdef RS_XPDM_GPU
+    if (f->scissor) {
+        q->left = q->top = 0;
+        q->right = q->width;
+        q->bottom = q->height;
+        if (!intersect8(q, &f->rect)) return TRUE;
+        if (q->left || q->top || q->right != q->width || q->bottom != q->height) op |= RS8_SCISSOR;
+    }
     if (!prepare_target8(f, FALSE)) return FALSE;
 #endif
     if (!send8(f, op)) return FALSE;
@@ -407,6 +441,12 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             for (unsigned i = 0; i < n; ++i, p += 12)
                 if (!block_operation8(f, wide(p), wide(p + 4))) return FALSE;
             off += n * 12;
+            continue;
+        }
+        if (code == SET_SCISSOR) {
+            if (!n || !allow(off, n * 16, length)) return FALSE;
+            for (unsigned i = 0; i < n; ++i, off += 16)
+                if (!scissor8(f, data + off)) return FALSE;
             continue;
         }
         if (f->recording) {
@@ -446,6 +486,9 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
 #endif
         case SET_VERTEX_SHADER:
         case SET_STREAM:
+#ifdef RS_XPDM_GPU
+        case SET_STREAM2:
+#endif
         case SET_USER_STREAM:
         case SET_INDICES:
         case DRAW_PRIMITIVE:
@@ -520,11 +563,16 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 q->right = n ? wide(p + 16 * i + 8) : q->width;
                 q->bottom = n ? wide(p + 16 * i + 12) : q->height;
 #ifdef RS_XPDM_GPU
+                if (f->scissor) {
+                    if (q->left > q->right || q->top > q->bottom ||
+                        q->right > q->width || q->bottom > q->height) return FALSE;
+                    if (!intersect8(q, &f->rect)) continue;
+                }
                 if (!prepare_target8(f, TRUE)) return FALSE;
 #endif
                 if (!send8(f, RS8_CLEAR)) return FALSE;
+                f->dirty = TRUE;
             }
-            f->dirty = TRUE;
             off += 16 + n * 16;
             break;
 #ifdef RS_XPDM_GPU

@@ -61,6 +61,45 @@ static void stream_draws(void)
     assert(!TOKEN(0x1003a, 39937 - 4*pitch, 0, 2));
     assert(!TOKEN(0x1003a, 0, 0, 0) && !TOKEN(0x1003a, UINT32_MAX, 0, 1));
 #ifdef RS_XPDM_GPU
+    q->width = 640;
+    q->height = 480;
+    assert(TOKEN(0x1004f, 11, 14, 615, 470));
+    assert(!TOKEN(0x1004f, 11, 14, 641, 470));
+    assert(!TOKEN(0x1004f, 11, UINT32_MAX, 640, 470));
+    assert(!TOKEN(0x1004f, 11, 14, 10, 470));
+    assert(!TOKEN(0x4f));
+    assert(TOKEN(0x10008, 174, 1));
+    assert(TOKEN(0x10034, 4, 1, n) && q->op == (RS8_MODEL | RS8_SCISSOR));
+    assert(q->left == 11 && q->top == 14 && q->right == 615 && q->bottom == 470);
+    assert(TOKEN(0x1002a, 3, 0x123456, 0, 0, 25, 10, 630, 240) && q->op == RS8_CLEAR);
+    assert(q->left == 25 && q->top == 14 && q->right == 615 && q->bottom == 240);
+    unsigned prior = pushes;
+    f.dirty = FALSE;
+    assert(TOKEN(0x1002a, 1, 0, 0, 0, 0, 0, 11, 480) && !f.dirty);
+    assert(TOKEN(0x1004f, 22, 23, 22, 26));
+    assert(TOKEN(0x10034, 4, 1, n) && pushes == prior && !f.dirty);
+    assert(TOKEN(0x2004f, 23, 24, 26, 50, 0, 0, 640, 480));
+    assert(TOKEN(0x10034, 4, 1, n) && q->op == RS8_MODEL && f.dirty);
+    assert(TOKEN(0x10008, 174, 0));
+    // SETSTREAMSOURCE2 adds a byte offset even when the subsequent
+    // draw counts vertices. Include sub-stride and signed offsets.
+    assert(TOKEN(0x10050, 0, vb, pitch + 4, pitch));
+    assert(TOKEN(0x10034, 4, 1, n) && sent.vertices == va + 2*pitch + 4);
+    assert(TOKEN(0x1003b, 4, 1, n) && sent.vertices == va + pitch + 5);
+    assert(TOKEN(0x10035, 4, 0u - 4, 3, 25, 0, n) && sent.vertices == va + 4);
+    assert(TOKEN(0x1003c, 4, 0u - (4*pitch + 4), 3, 25, 0, n) && sent.vertices == va);
+    assert(!TOKEN(0x1003c, 4, 0u - (4*pitch + 5), 3, 25, 0, n));
+    assert(!TOKEN(0x10035, 4, 0x80000000u, 3, 25, 0, n));
+    assert(!TOKEN(0x10050, 0, vb, UINT32_MAX, pitch));
+    assert(!TOKEN(0x10050, 1, vb, 0, pitch));
+    assert(!TOKEN(0x10050, 0, vb, 0, RS8_MAX_STRIDE + 1));
+    assert(f.stream.offset == pitch + 4);
+    assert(TOKEN(0x10050, 0, vb, 39936 - 3*pitch, pitch));
+    assert(TOKEN(0x10034, 4, 0, 1) && sent.vertices == va + 39936 - 3*pitch);
+    assert(!TOKEN(0x1003b, 4, 1, 1));
+    assert(TOKEN(0x10050, 0, 0, 0, 0) && !f.stream.offset && !TOKEN(0x10034, 4, 0, 1));
+    assert(TOKEN(0x10050, 0, vb, 3, pitch) && TOKEN(0x10032, 0, pitch) && !f.stream.offset);
+    assert(TOKEN(0x10050, 0, vb, 3, pitch) && TOKEN(0x10031, 0, vb, pitch) && !f.stream.offset);
     assert(TOKEN(0x10034, 1, 112, n));
     assert(sent.vertices == va + 112 * pitch && sent.bytes == n * pitch && sent.primitive == RS8_POINTS);
     assert(TOKEN(0x1003b, 1, 112 * pitch + 2, n));

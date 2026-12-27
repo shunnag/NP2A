@@ -46,6 +46,31 @@ static void point_draw(ND2 *d)
         assert((plane[1024*y+x] & 0xffffff) == (inside ? texel & 0xffffff : 0));
         if (inside) assert(d->gpu[ND2_GPU_WORDS + 1024*y + x] == 16384);
     }
+    // Deliberately place three edges inside this sprite. The last
+    // texel and Z of the covered column must keep the original mapping.
+    q->op |= RS8_SCISSOR;
+    q->left = 8;
+    q->top = 7;
+    q->right = 9;
+    q->bottom = 9;
+    for (unsigned i = 0; i < 16; ++i) {
+        memset(plane + i * 1024, 0, 16*4);
+        memset(d->gpu + ND2_GPU_WORDS + i * 1024, 0xff, 16*2);
+    }
+    assert(point_issue(d, &call) == ND2_OK);
+    for (unsigned y = 0; y < 16; ++y) for (unsigned x = 0; x < 16; ++x) {
+        bool hit = x == 8 && y >= 7 && y < 9;
+        assert((plane[1024*y+x] & 0xffffff) == (hit ? color[1 + 2*(y >= 8)] & 0xffffff : 0));
+        assert(d->gpu[ND2_GPU_WORDS + 1024*y + x] == (hit ? 16384 : 65535));
+    }
+    q->right = 8;
+    assert(point_issue(d, &call) == ND2_INVALID);
+    q->right = 17;
+    assert(point_issue(d, &call) == ND2_INVALID);
+    q->right = 9;
+    assert(issue8(d, q, RS8_SCISSOR | RS8_CLEAR) == ND2_INVALID);
+    q->op = RS8_DRAW;
+    assert(point_issue(d, &call) == ND2_OK && plane[1024*6+6]);
     q->start = 1;
     assert(point_issue(d, &call) == ND2_INVALID);
     q->start = 0;

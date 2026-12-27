@@ -38,7 +38,41 @@ static void mesh_overlay(const RS8Target *target, unsigned stage, bool reference
     if (!reference) assert(rs8_enqueue(&r, v));
 }
 
-static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program)
+// Finish an indexed draw and an overlay with points crossing both
+// edges of the scissor. Use an unused span ahead of the index array.
+static void scissor_points(ND2 *d, const RS8Target *test, const RS8Target *reference)
+{
+    uint8_t *input = d->context;
+    d->state.address = 0x100001;
+    RS8PointDraw call = {.state = {.size=0x40800000, .minimum=0x3f800000, .maximum=0x43800000}};
+    RS8Model *model = &call.shader.vertex.triple.env.dual.model;
+    RS8Packet *q = &model->packet;
+    *q = (RS8Packet){.op=RS8_MODEL, .version=test->q->version, .cards=1, .size=sizeof(*q),
+        .width=512, .height=256, .primitive=RS8_POINTS, .vertices=0x190000, .count=256,
+        .stride=16, .fvf=0x42, .bytes=256*16,
+        .style={.z=1, .write_z=1, .compare_z=4, .cull=3, .shade=2}};
+    model->tl = (RS8Transform){.width=512, .height=256, .far_z=0x3f800000};
+    for (unsigned i = 0; i < 4; ++i)
+        model->tl.world[5*i] = model->tl.view[5*i] = model->tl.projection[5*i] = 0x3f800000;
+    assert(sizeof call + 1 < 4092);
+    memcpy(input + 1, &call, sizeof call);
+    for (unsigned i = 0; i < q->count; ++i) {
+        float v[] = {i / 128.f - 1, (i & 1) ? -.5f : .75f, .125f};
+        uint32_t color = 0xffff00ff;
+        memcpy(input + 0x90000 + 16*i, v, 12);
+        memcpy(input + 0x90000 + 16*i + 12, &color, 4);
+    }
+    RS8Target gpu = *test, cpu = *reference;
+    gpu.q = q;
+    assert(rs8_mesh_points(d, &gpu));
+    RS8PSBatch batch = {.budget=RS8_AREA_LIMIT};
+    cpu.q = q;
+    assert(rs8_points(d, q, &batch, NULL, false, false, false) && batch.visible);
+    for (unsigned i = 0; i < batch.visible; ++i) rs8_triangle(&cpu, batch.position + 3*i);
+    free(batch.position);
+}
+
+static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program, bool clipped)
 {
     bool direct = program == 22;
     if (direct) program = 2;
@@ -114,6 +148,7 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     }
     RS8Target test, reference;
     assert(rs8_target(&test, NULL, 1, &d, &q));
+    if (clipped) test.scissor = (RS8Rect){7, 0, 217, 191};
     reference = test;
     reference.view[0].color = cpu;
     reference.view[0].depth = cpu + ND2_GPU_WORDS;
@@ -308,6 +343,14 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
         mesh_overlay(&reference, 2, true);
         assert(rs8_queue.materials == 5 && rs8_queue.region.faces == 30);
         assert(rs8_queue.mesh_primitives == 2*q.count);
+        if (clipped) {
+            scissor_points(&d, &test, &reference);
+            assert(rs8_queue.materials == 6);
+            assert(cpu[ND2_GPU_WORDS + 32*1024 + 8] == 8192);
+            assert(cpu[ND2_GPU_WORDS + 32*1024 + 6] == 65535);
+            assert(cpu[ND2_GPU_WORDS + 32*1024 + 217] == 65535);
+            assert(cpu[ND2_GPU_WORDS + 191*1024 + 8] == 65535);
+        }
         assert(rs8_stats.batches == before.batches && rs8_stats.replays == before.replays);
     }
     uint64_t mid = now();
@@ -330,9 +373,9 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     mesh_error = false;
     assert(rs8_stats.refused == before.refused);
     assert(rs8_stats.replays == before.replays + recovery);
-    assert(rs8_stats.metal == before.metal + (recovery ? 0 : draws * q.count + (mixed ? 30 : 0)));
+    assert(rs8_stats.metal == before.metal + (recovery ? 0 : draws*q.count + (mixed ? 30 : 0) + (clipped ? 256 : 0)));
     assert(rs8_stats.batches == before.batches + !recovery);
-    assert(rs8_stats.object_draws == before.object_draws + (recovery ? 0 : draws));
+    assert(rs8_stats.object_draws == before.object_draws + (recovery ? 0 : draws + clipped));
     if (memcmp(cpu, d.gpu, ND2_GPU_BYTES)) {
         for (unsigned i = 0; i < ND2_GPU_BYTES / 2; ++i)
             if (cpu[i] != d.gpu[i]) {
@@ -350,6 +393,11 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
     free(ram);
     free(cpu);
     free(d.gpu);
+}
+
+static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program)
+{
+    mesh_pass(wide, recovery, draws, program, false);
 }
 
 // Independent screen-space check. A perspective grid exactly covers an

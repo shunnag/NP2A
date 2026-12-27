@@ -89,6 +89,24 @@ static bool rs8_execute(id<MTLCommandBuffer> command, uint64_t start, bool defer
     return true;
 }
 
+// Region coordinates are absolute. Projected batches may upload only
+// a cropped part of the target. Mesh batches keep the original origin.
+static bool rs8_set_scissor(id<MTLRenderCommandEncoder> encoder, const RS8Region *r,
+                            unsigned x, unsigned y, unsigned width, unsigned height)
+{
+    unsigned right = x + width, bottom = y + height;
+    RS8Rect s = r->scissor;
+    if (s.right) {
+        if (x < s.left) x = s.left;
+        if (y < s.top) y = s.top;
+        if (right > s.right) right = s.right;
+        if (bottom > s.bottom) bottom = s.bottom;
+        if (x >= right || y >= bottom) return false;
+    }
+    [encoder setScissorRect:(MTLScissorRect){x - r->left, y - r->top, right - x, bottom - y}];
+    return true;
+}
+
 #include "mesh_metal8.h"
 static bool rs8_tried;
 static dispatch_group_t rs8_building;
@@ -336,7 +354,10 @@ static bool rs8_render_run(const RS8Region *r, unsigned kind, bool defer)
     id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
     if (!encoder) return false;
     [encoder setViewport:(MTLViewport){-512.0 - r->left, -512.0 - r->top, 2048, 2048, 0, 1}];
-    [encoder setScissorRect:(MTLScissorRect){0, 0, r->width, r->height}];
+    if (!rs8_set_scissor(encoder, r, r->left, r->top, r->width, r->height)) {
+        [encoder endEncoding];
+        return rs8_execute(command, start, defer);
+    }
     [encoder setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
     for (unsigned i = 0; i < 3; ++i) [encoder setFragmentBuffer:rs8_buffers[i] offset:0 atIndex:i];
     [encoder setFragmentBytes:r length:sizeof *r atIndex:6];

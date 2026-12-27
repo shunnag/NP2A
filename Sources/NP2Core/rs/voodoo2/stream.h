@@ -6,7 +6,10 @@
 enum {
     RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000, RS8_VERSION_XRGB = 0x10001,
     RS8_PROBE = 0, RS8_CLEAR, RS8_DRAW, RS8_END, RS8_TARGET_PROBE = 24, RS8_POINT_PROBE,
-    RS8_SKIN_PROBE,
+    RS8_SKIN_PROBE, RS8_SCISSOR_PROBE,
+    // Draw modifier. Without it, the rectangle may be stale from an
+    // earlier clear, including on every driver through 0.7.13.
+    RS8_SCISSOR = 0x100,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
     RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
@@ -113,6 +116,8 @@ typedef struct {
     unsigned fog, fog_color, specular, factor, dither;
     RS8Stage stage;
 } RS8Style;
+
+typedef struct { unsigned left, top, right, bottom; } RS8Rect;
 
 typedef struct {
     unsigned version, size, op, cards;

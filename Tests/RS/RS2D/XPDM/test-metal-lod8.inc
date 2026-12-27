@@ -1,7 +1,7 @@
 // Check the mip selection against a rational texture coordinate, not
 // against another renderer. Each level has its own solid grey value.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void perspective_mips(unsigned sampler, unsigned mip, bool replay)
+static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool clipped)
 {
     enum { SIDE = 64, X = 5, Y = 3 };
     bool pixel = sampler == 3, vertical = (sampler & 1) != replay;
@@ -29,6 +29,7 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay)
         .width = 80, .height = 80, .count = 2, .style = {.cull = 1, .shade = 2, .stage = stage}};
     RS8Target target;
     assert(rs8_target(&target, NULL, 1, &d, &q));
+    if (clipped) target.scissor = (RS8Rect){13, 9, 63, 65};
     RS8Vertex v[6];
     RS8PSState ps = {0};
     RS8PSFace extra[2] = {0};
@@ -76,11 +77,12 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay)
         unsigned nearest = (unsigned)(lod + .5);
         seen |= 1u << nearest;
         int expected = single ? (span > 1 ? 128 : 255) : (int)(31 * (1 + (mip == 3 ? lod : nearest)) + .5);
+        if (clipped && (X+x < 13 || Y+y < 9 || X+x >= 63 || Y+y >= 65)) expected = 0;
         unsigned rgb = target.view[0].xrgb[(Y+y)*ND2_GPU_PITCH + X+x];
         for (unsigned j = 0; j < 3; ++j)
             if ((int)(rgb >> (8*j) & 255) != expected) { ++errors; break; }
     }
-    printf("RS-GPU perspective mip: %u %s %s %s, %u of %u wrong\n", sampler,
+    printf("RS-GPU perspective mip%s: %u %s %s %s, %u of %u wrong\n", clipped ? " scissor" : "", sampler,
            vertical ? "Y" : "X", single ? "min/mag" : mip == 3 ? "linear" : "point", replay ? "replay" : "Metal",
            errors, SIDE * SIDE);
     assert(seen == 63 && !errors);

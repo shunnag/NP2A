@@ -35,7 +35,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     };
     struct Material { Image image; Style s; Image second; Stage t1; Image third; Stage t2; float bump[6]; uint program, first, direct; };
     static_assert(sizeof(Material) == 512, "material layout");
-    struct Region { uint left, top, width, height, cards, faces, tiled, features; };
+    struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor; };
+    static_assert(sizeof(Region) == 48, "region layout");
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
     inline bool compare(uint op, uint a, uint b) {
@@ -435,6 +436,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             first = bins[tile];
             end = bins[tile + 1];
         }
+        if (r.scissor.z && (any(xy < r.scissor.xy) || any(xy >= r.scissor.zw))) end = first;
         for (uint i = first; i < end; ++i) {
             uint index = r.tiled ? bins[i] : i;
             uint event = shadeFragment(faces[index], materials[faces[index].material], ram, index, xy, wide, rgb, depth);

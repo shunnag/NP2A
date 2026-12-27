@@ -217,7 +217,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
                     object = false;
                     [e setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
                     [e setViewport:(MTLViewport){-512., -512., 2048, 2048, 0, 1}];
-                    [e setScissorRect:(MTLScissorRect){0, 0, r->width, r->height}];
+                    rs8_set_scissor(e, r, 0, 0, r->width, r->height);
                     [e setCullMode:MTLCullModeNone];
                 }
                 unsigned first = materials[i].first;
@@ -243,7 +243,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
                                       rs8_object_select(materials+i, d->program)];
             [e setViewport:(MTLViewport){d->x + .5 - pad, d->y + .5 - pad, d->width + pad*2,
                                          d->height + pad*2, d->near_z, d->far_z}];
-            [e setScissorRect:(MTLScissorRect){d->x, d->y, d->width, d->height}];
+            if (!rs8_set_scissor(e, r, d->x, d->y, d->width, d->height)) continue;
             [e setCullMode:d->cull == 2 ? MTLCullModeFront : d->cull == 3 ? MTLCullModeBack : MTLCullModeNone];
             [e setFragmentBufferOffset:i * sizeof(RS8Material) atIndex:3];
             [e setVertexBufferOffset:d->data atIndex:0];

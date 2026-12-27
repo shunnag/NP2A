@@ -22,6 +22,7 @@ typedef struct {
     const uint8_t *ram;
     uint64_t epoch;
     const RS8Packet *q;
+    RS8Rect scissor;
     RS8Layer next, third;
     float bump[6];
 } RS8Target;
@@ -51,6 +52,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->ram = (const uint8_t *)d->pixels;
     r->epoch = d->texture_epoch;
     r->q = q;
+    r->scissor = (RS8Rect){0};
     r->next = r->third = (RS8Layer){0};
     memset(r->bump, 0, sizeof r->bump);
     return true;
@@ -518,8 +520,13 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
         if ((y + 15) / 16 > end_y) end_y = (y + 15) / 16;
     }
     int64_t area = v2_side(grid[0], grid[1], grid[2]);
-    if (first_y < 0) first_y = 0;
-    if (end_y > (int)q->height) end_y = (int)q->height;
+    // Cull whole samples, never recut the triangle. Preserve the same
+    // snapped edges, interpolation planes and 2x2 texture gradients.
+    RS8Rect clip = r->scissor;
+    if (!clip.right) clip = (RS8Rect){0, 0, q->width, q->height};
+    if (first_y < (int)clip.top) first_y = (int)clip.top;
+    if (end_y > (int)clip.bottom) end_y = (int)clip.bottom;
+    if (first_y >= end_y) return;
     RS8Color color[3], extra[3];
     RS8Color uv[3];
     RS8UV uv2[3];
@@ -550,7 +557,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
     float dz = (float)(int32_t)s->bias * (1.f / 65535.f);
     RS8Color fog = rs8_rgba(s->fog_color);
     for (int y = first_y; y < end_y; ++y) {
-        unsigned left = 0, right = q->width;
+        unsigned left = clip.left, right = clip.right;
         if (!v2_span(grid, y * 16 + 8, &left, &right)) continue;
         unsigned i = y & (q->cards - 1);
         RS8View *view = r->view + i;
@@ -669,11 +676,19 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     RS8Packet q;
     RS8Target r;
     if (!nd2_request(d, &q, sizeof q) || !rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
+    bool clipped = (q.op & RS8_SCISSOR) != 0;
+    q.op &= ~RS8_SCISSOR;
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
     bool program = q.op == RS8_VS_DRAW;
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE;
+    if (clipped) {
+        if (pair || (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) ||
+            q.left >= q.right || q.top >= q.bottom || q.right > q.width || q.bottom > q.height)
+            return ND2_INVALID;
+        r.scissor = (RS8Rect){q.left, q.top, q.right, q.bottom};
+    }
     if (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) {
 #ifdef RS8_DEFER
         if (q.op != RS8_END || !rs8_submit_end(d))
@@ -687,6 +702,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (result != ND2_OK) return result;
         break;
     }
+    case RS8_SCISSOR_PROBE:
     case RS8_SKIN_PROBE:
     case RS8_POINT_PROBE:
     case RS8_TARGET_PROBE:

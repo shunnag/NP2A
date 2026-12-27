@@ -45,6 +45,7 @@ static void vertex_init8(Frame *f)
 #ifdef RS_XPDM_GPU
     for (unsigned i = 0; i < 3; ++i) identity8(f->extra_world[i]);
     f->vertex_blend = f->indexed_blend = 0;
+    f->rect = (RS8Rect){0, 0, f->packet.width, f->packet.height};
     f->point = (RS8PointState){.size=0x3f800000, .minimum=0x3f800000, .a=0x3f800000,
                                .maximum=0x43800000}; // 256 px
 #endif

@@ -4,7 +4,7 @@
 enum {
     SET_VERTEX_SHADER = 47, SET_STREAM = 49, SET_USER_STREAM = 50, SET_INDICES = 51,
     DRAW_PRIMITIVE = 52, DRAW_INDEXED = 53, SET_PIXEL_SHADER = 56,
-    CLIPPED_FAN = 58, DRAW_PRIMITIVE_BYTES = 59, DRAW_INDEXED_BYTES = 60
+    CLIPPED_FAN = 58, DRAW_PRIMITIVE_BYTES = 59, DRAW_INDEXED_BYTES = 60, SET_STREAM2 = 80
 };
 
 typedef struct {
@@ -47,20 +47,23 @@ static BOOL stream_range8(Frame *f, DWORD key, DWORD offset, DWORD bytes, DWORD 
 }
 
 // The base of an indexed draw can precede the allocation. Apply
-// MinIndex before checking the address. Tokens 59/60 count bytes,
-// while 52/53 count elements. No pointer to the unused prefix is made.
-static BOOL vertex_offset8(DWORD base, DWORD minimum, DWORD stride, BOOL bytes,
+// the stream byte offset and MinIndex before checking the address.
+// Tokens 59/60 count bytes and 52/53 count elements. Do not form a
+// pointer to the unused prefix.
+static BOOL vertex_offset8(DWORD offset, DWORD base, DWORD minimum, DWORD stride, BOOL bytes,
                            BOOL indexed, DWORD *result)
 {
     if (!stride || stride > RS8_MAX_STRIDE || minimum >= RS8_MAX_VERTICES) return FALSE;
-    DWORD bias = minimum * stride;
+    DWORD bias = minimum * stride, unit = bytes ? 1 : stride;
+    if (!allow(offset, bias, 0x7fffffffu)) return FALSE;
+    bias += offset;
     if (indexed && (base & 0x80000000u)) {
         DWORD back = 0u - base;
-        if (back > (bytes ? bias : minimum)) return FALSE;
-        *result = bias - (bytes ? back : back * stride);
+        if (back > bias / unit) return FALSE;
+        *result = bias - back * unit;
     } else {
-        if (base > (0x7fffffffu - bias) / (bytes ? 1 : stride)) return FALSE;
-        *result = bias + (bytes ? base : base * stride);
+        if (base > (0x7fffffffu - bias) / unit) return FALSE;
+        *result = bias + base * unit;
     }
     return TRUE;
 }
@@ -103,7 +106,8 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
     }
     DWORD stride = f->stream.stride;
     if (vertices > RS8_MAX_VERTICES ||
-        !vertex_offset8(wide(clipped ? p : p + 4), minimum, stride, bytes, indexed, &first)) return FALSE;
+        !vertex_offset8(f->stream.offset, wide(clipped ? p : p + 4), minimum,
+                        stride, bytes, indexed, &first)) return FALSE;
     draw.bytes = stride * vertices;
     if (draw.user) {
         if (!user || !user->v || !allow(first, draw.bytes, user->bytes) ||
@@ -124,7 +128,7 @@ static BOOL bind_vertex8(Frame *f, DWORD value)
     // A null declaration invalidates stream sources. A later FVF
     // must not resurrect a buffer or a previous user pointer.
     if (!value) {
-        f->stream.vb = f->stream.stride = 0;
+        f->stream.vb = f->stream.stride = f->stream.offset = 0;
         f->stream.user = FALSE;
     }
     return TRUE;
@@ -139,6 +143,9 @@ static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
     case SET_PIXEL_SHADER: size = 4; break;
     case SET_USER_STREAM:
     case SET_INDICES: size = 8; break;
+#ifdef RS_XPDM_GPU
+    case SET_STREAM2: size = 16; break;
+#endif
     case SET_STREAM:
     case DRAW_PRIMITIVE:
     case CLIPPED_FAN:
@@ -162,11 +169,17 @@ static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
             if (value) return FALSE;
 #endif
             break;
+#ifdef RS_XPDM_GPU
+        case SET_STREAM2:
+            if (wide(p + 4) && wide(p + 8) >= 0x7fff0000u) return FALSE;
+            // Fall through to stream zero, with a byte offset before the stride.
+#endif
         case SET_STREAM:
         case SET_USER_STREAM:
             if (value || wide(p + size - 4) > RS8_MAX_STRIDE) return FALSE;
             f->stream.user = code == SET_USER_STREAM;
             f->stream.vb = f->stream.user ? 0 : wide(p + 4);
+            f->stream.offset = code == SET_STREAM2 && f->stream.vb ? wide(p + 8) : 0;
             f->stream.stride = wide(p + size - 4);
             break;
         case SET_INDICES:

@@ -111,5 +111,6 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     f->packet.left = f->packet.top = f->tl.x = f->tl.y = 0;
     f->tl.width = f->packet.right = f->packet.width = r->draw.width = color->width;
     f->tl.height = f->packet.bottom = f->packet.height = r->draw.height = color->height;
+    f->rect = (RS8Rect){0, 0, color->width, color->height};
     return TRUE;
 }

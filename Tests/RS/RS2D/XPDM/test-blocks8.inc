@@ -15,6 +15,8 @@ static void test_blocks8(void)
     static Frame f;
     for (unsigned a = 0; a < 4; ++a) {
         memset(&f, 0, sizeof f);
+        f.packet.width = 800;
+        f.packet.height = 600;
         vertex_init8(&f);
         f.extra_world[0][0] = 0;
         DWORD key = UINT32_MAX, light = 0xff334400;
@@ -35,6 +37,8 @@ static void test_blocks8(void)
         assert(PUSH_STATE8(0x30008, 23, 4, 24, 0xabc, 156, 7));
         assert(PUSH_STATE8(0x30019, 12 << 16, 1, 14 << 16, 2, 18 << 16, 1));
         assert(PUSH_STATE8(0x1001c, 17, 18, 640, 480, 0x10020, 5, 13));
+        assert(PUSH_STATE8(0x1004f, 7, 8, 793, 592, 0x10008, 174, 1));
+        assert(!f.scissor && f.rect.right == 800 && f.rect.bottom == 600);
         assert(PUSH_STATE8(0x10021, 42, 0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 65));
         assert(PUSH_STATE8(0x10024, 0x80000101, 99,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0));
         assert(PUSH_STATE8(0x1002f, 0x102, 0x10038, 0));
@@ -52,20 +56,25 @@ static void test_blocks8(void)
         assert(s->compare_z == 4 && s->reference == 0xbc && f.point.sprite == 1);
         assert(s->stage.u == 1 && s->stage.v == 2 && s->stage.mip == 2);
         assert(f.tl.x == 17 && f.tl.y == 18 && f.tl.width == 640 && f.tl.height == 480);
+        assert(f.scissor && f.rect.left == 7 && f.rect.top == 8 && f.rect.right == 793 && f.rect.bottom == 592);
         assert(f.tl.near_z == 5 && f.tl.far_z == 13 && f.tl.surface.diffuse[0] == 42);
         assert(f.stream.fvf == 0x102 && f.extra_world[0][0] == 0x3f800000);
         assert(f.constants.bits[RS8_VS_CONSTANTS - 1][3] == 4 && f.pixel.constants[7][3] == 8);
         assert(f.tl.count == 1 && f.tl.lights[0].diffuse[0] == 22);
 
         // Capture updates the same entries, including disabled sparse lights.
+        assert(PUSH_STATE8(0x1004f, 17, 18, 20, 22, 0x10008, 174, 0));
         assert(block_send8(&f, lamp, sizeof lamp, a));
         assert(PUSH_STATE8(0x10022, light, 1, 0x10008, 23, 2, 0x10027, 4, key, 0));
         assert(PUSH_STATE8(0x10022, light, 0, 0x20008, 22, 3, 23, 8));
         f.tl.x = 0;
+        f.rect.top = 48;
+        f.scissor = TRUE;
         f.pixel.constants[7][0] = 21;
         f.stream.vb = 34;
         assert(PUSH_STATE8(0x20027, 3, key, 0, 2, key, 0));
         assert(!f.block_count && f.tl.x == 17 && s->compare_z == 2 && s->cull == 3);
+        assert(!f.scissor && f.rect.top == 18);
         assert(f.stream.vb == 34 && f.pixel.constants[7][0] == 5);
         assert(!f.tl.count && source8(&f, light, FALSE)->diffuse[0] == 88);
         assert(!PUSH_STATE8(0x10027, 2, key, 0));

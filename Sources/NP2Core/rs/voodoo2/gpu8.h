@@ -44,6 +44,7 @@ typedef struct {
 typedef struct {
     // tiled is zero for a flat list or log2(tile width) for a grid.
     unsigned left, top, width, height, cards, faces, tiled, features;
+    RS8Rect scissor; // Absolute coordinates. Zero right edge disables the test.
 } RS8Region;
 enum { RS8_NEEDS_DXT = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
        RS8_WIDE_TARGET = 32, RS8_RENDER = 64 };
@@ -56,7 +57,7 @@ typedef struct {
 } RS8Workspace;
 
 _Static_assert(sizeof(RS8Vertex) == 48 && sizeof(RS8Face) == 164 &&
-               sizeof(RS8Material) == 512 && sizeof(RS8Region) == 32, "Metal draw layout");
+               sizeof(RS8Material) == 512 && sizeof(RS8Region) == 48, "Metal draw layout");
 
 // CPU owns these mappings outside GPU execution. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.

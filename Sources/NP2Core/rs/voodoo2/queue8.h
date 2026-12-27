@@ -54,7 +54,7 @@ static bool rs8_pending(void) { return rs8_queue.materials != 0; }
 static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end)
 {
     RS8Packet q = {.cards = a->region.cards, .width = a->width, .height = a->height};
-    RS8Target r = {.chip = a->chip, .ram = a->map.textures, .q = &q};
+    RS8Target r = {.chip = a->chip, .ram = a->map.textures, .q = &q, .scissor = a->region.scissor};
     for (unsigned i = 0; i < q.cards; ++i) r.view[i] = a->view[i];
     for (unsigned i = first; i < end; ++i) {
         const RS8Face *face = a->map.faces + i;
@@ -310,6 +310,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     RS8Region *b = &a->region;
     if (rs8_pending() && (a->view[0].color != r->view[0].color ||
                           a->view[0].xrgb != r->view[0].xrgb ||
+                          memcmp(&b->scissor, &r->scissor, sizeof b->scissor) ||
                           a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
         a->height != q->height || (!mesh && RS8_GROUP - b->faces < q->count) ||
         a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush();
@@ -330,6 +331,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     if (!rs8_pending()) {
         if (!rs8_metal_map(&a->map)) return false;
         b->cards = q->cards;
+        b->scissor = r->scissor;
         if (r->view[0].xrgb) b->features |= RS8_WIDE_TARGET;
         a->chip = r->chip;
         a->width = q->width;

@@ -86,10 +86,12 @@ typedef struct {
 #endif
 #endif
     Buffer8 buffers[RS8_HANDLES];
-    struct { DWORD fvf, vb, stride, ib, index_size; BOOL user; } stream;
+    struct { DWORD fvf, vb, offset, stride, ib, index_size; BOOL user; } stream;
 #endif
 #ifdef RS_XPDM_GPU
     BOOL reload_target;
+    BOOL scissor;
+    RS8Rect rect;
     DWORD surfaces;
     Surface8 surface[RS8_TARGETS];
     unsigned block_count;
