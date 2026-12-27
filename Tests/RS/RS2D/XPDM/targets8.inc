@@ -3,6 +3,28 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 static BOOL exchange8(Frame *, DWORD, const XpdmTarget *);
 
+static unsigned sample_flags8(const Frame *f, BOOL clear)
+{
+    DWORD type = f->sampling.type, n = xpdm_sample_count(type);
+    if (!n) return 0;
+    unsigned flags = n == 2 ? RS8_AA2 : RS8_AA4;
+    if (clear) return flags;
+    DWORD mask = (type & 31) == 1 ? 15 : f->sample_mask;
+    if (!f->antialias) flags |= RS8_AA_CENTER;
+    return flags | ((mask & ((1u << n) - 1)) << RS8_AA_SHIFT);
+}
+
+static BOOL exchange_target8(Frame *f, const XpdmTarget *t, Samples8 s, BOOL present)
+{
+    if (!s.type) return exchange8(f, t->code, t);
+    XpdmSamples m = {*t, xpdm_sample_count(s.type), s.color, s.z_rows, (unsigned)!!present};
+    if (!m.samples || !s.color || (t->version != XPDM_VERSION && t->version != XPDM_VERSION_D24S8))
+        return FALSE;
+    m.target.version = t->version == XPDM_VERSION_D24S8 ? XPDM_VERSION_AA_D24S8 : XPDM_VERSION_AA;
+    m.target.size = sizeof m;
+    return exchange8(f, t->code, &m.target);
+}
+
 static Surface8 *surface8(Frame *f, DWORD key)
 {
     if (key) for (DWORD i = 0; i < f->surfaces; ++i)
@@ -35,7 +57,7 @@ static BOOL keep_surface8(Frame *f, DWORD key, DWORD base, DWORD pitch,
         if (f->surfaces == RS8_TARGETS) return FALSE;
         p = f->surface + f->surfaces++;
     }
-    *p = (Surface8){key, base, pitch, width, height, depth, FALSE, FALSE};
+    *p = (Surface8){key, base, pitch, width, height, depth, FALSE, FALSE, 0, 0};
     return TRUE;
 }
 
@@ -65,6 +87,12 @@ static void attach_initial8(Frame *f)
     keep_surface8(f, f->handle, r->base, r->pitch, r->draw.width, r->draw.height, FALSE);
     if (r->depth) keep_surface8(f, f->zHandle, r->depth, r->zPitch, r->draw.width, r->draw.height,
                                 f->packed_depth ? SURFACE_D24S8 : SURFACE_D16);
+    Surface8 *color = surface8(f, f->handle), *z = surface8(f, f->zHandle);
+    if (color) {
+        color->sample_type = f->sampling.type;
+        color->sample_base = f->sampling.color;
+    }
+    if (z) z->sample_type = f->sampling.type;
 }
 
 static DWORD target_version8(const Frame *f)
@@ -87,7 +115,7 @@ static BOOL prepare_target8(Frame *f, BOOL clearing)
         q->right != r->draw.width || q->bottom != r->draw.height) {
         XpdmTarget t = {target_version8(f), sizeof t, XPDM_BIND, r->rgb565 ? XPDM_565 : XPDM_XRGB,
                         r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
-        if (!exchange8(f, XPDM_BIND, &t)) return FALSE;
+        if (!exchange_target8(f, &t, f->sampling, FALSE)) return FALSE;
     }
     f->reload_target = FALSE;
     return TRUE;
@@ -109,10 +137,19 @@ static void flip_surface8(Frame *f, DWORD oldFront, DWORD newFront)
 static BOOL flip_chain9(Frame *f, DWORD oldFront, DWORD newFront, DWORD backKey, DWORD frontKey,
                         DWORD pitch, DWORD width, DWORD height)
 {
+    // NT5 changes both the role and the handle of the writable page.
+    // The hidden sample allocation belongs to the logical back buffer.
+    Surface8 *rendered = surface8(f, frontKey);
+    DWORD type = rendered ? rendered->sample_type : 0, base = rendered ? rendered->sample_base : 0;
     flip_surface8(f, oldFront, newFront);
     if (frontKey && frontKey != backKey &&
         !keep_surface8(f, frontKey, newFront, pitch, width, height, FALSE)) return FALSE;
-    return !backKey || keep_surface8(f, backKey, oldFront, pitch, width, height, FALSE);
+    if (!backKey) return TRUE;
+    if (!keep_surface8(f, backKey, oldFront, pitch, width, height, FALSE)) return FALSE;
+    Surface8 *p = surface8(f, backKey);
+    p->sample_type = type;
+    p->sample_base = base;
+    return TRUE;
 }
 
 // Store and restore with distinct bus commands. Switching a full-size
@@ -125,12 +162,15 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     if (!color || color->depth || color->plain || (zHandle && (!z || !z->depth ||
         z->width < color->width || z->height < color->height))) return FALSE;
     DWORD depth = z ? z->base : 0, pitch = z ? z->pitch : 0;
+    if (z && z->sample_type != color->sample_type) return FALSE;
+    Samples8 s = {color->sample_type, color->sample_base, color->sample_type && z ? z->height : 0};
     BOOL packed = z && z->depth == SURFACE_D24S8;
     if (packed && (!f->d24s8 || !heap_valid(depth, z->width, z->height, pitch, 4))) return FALSE;
     if (!targets_valid(color->base, color->width, color->height, color->pitch, depth, pitch, r->rgb565))
         return FALSE;
     if (r->base == color->base && r->pitch == color->pitch && r->depth == depth && r->zPitch == pitch &&
         f->packed_depth == packed && f->alpha_target == color->alpha &&
+        f->sampling.type == s.type && f->sampling.color == s.color && f->sampling.z_rows == s.z_rows &&
         r->draw.width == color->width && r->draw.height == color->height) {
         f->handle = handle;
         f->zHandle = zHandle;
@@ -138,10 +178,11 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     }
     XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, r->rgb565 ? XPDM_565 : XPDM_XRGB,
                     r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
-    if (f->dirty && !exchange8(f, XPDM_STORE, &t)) return FALSE;
+    if (f->dirty && !exchange_target8(f, &t, f->sampling, FALSE)) return FALSE;
     t = (XpdmTarget){packed ? XPDM_VERSION_D24S8 : XPDM_VERSION, sizeof t, XPDM_BIND, t.format, color->base, color->pitch,
                      depth, pitch, color->width, color->height};
-    if (!exchange8(f, XPDM_BIND, &t)) return FALSE;
+    if (!exchange_target8(f, &t, s, FALSE)) return FALSE;
+    f->sampling = s;
     f->handle = handle;
     f->zHandle = zHandle;
     f->packed_depth = packed;
@@ -203,14 +244,14 @@ static BOOL target9(Frame *f, DWORD op, DWORD index, DWORD key)
 static BOOL extra_targets9(Frame *f, const Surface8 *color, DWORD zKey)
 {
     Surface8 *z = surface8(f, zKey);
-    if (!color || color->depth || color->plain || (zKey && (!z || !z->depth))) return FALSE;
+    if (!color || color->depth || color->plain || color->sample_type || (zKey && (!z || !z->depth))) return FALSE;
     RS8Targets9 *set = &f->targets;
     *set = (RS8Targets9){.base=color->base, .pitch=color->pitch,
                          .z=z ? z->base : 0, .z_pitch=z ? z->pitch : 0};
     for (unsigned i = 0; i < RS8_TARGET_COUNT - 1; ++i) {
         if (!f->extra_handle[i]) continue;
         Surface8 *p = surface8(f, f->extra_handle[i]);
-        if (!p || p->depth || p->plain || p->width != color->width || p->height != color->height ||
+        if (!p || p->depth || p->plain || p->sample_type || p->width != color->width || p->height != color->height ||
             !targets_valid(p->base, p->width, p->height, p->pitch, set->z, set->z_pitch, f->target.rgb565))
             return FALSE;
         DWORD end = p->base + p->pitch * p->height;

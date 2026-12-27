@@ -133,6 +133,13 @@ static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle, DWORD 
     owner->glide_swap = 0;
     owner->reload_target = TRUE;
     keep_surface8(owner, owner->handle, r->base, r->pitch, r->draw.width, r->draw.height, FALSE);
+    if (owner->sampling.type) {
+        Surface8 *p = surface8(owner, owner->handle);
+        if (p) {
+            p->sample_type = owner->sampling.type;
+            p->sample_base = owner->sampling.color;
+        }
+    }
 #endif
     if (!targets_valid(r->base, r->draw.width, r->draw.height, r->pitch, r->depth, r->zPitch, r->rgb565) ||
         (r->image && !image_valid(r, r->image)))
@@ -150,6 +157,12 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
     BOOL rgb565 = adapter->bpp == 16;
     PDD_SURFACE_LOCAL zs = d->lpDDSZLcl;
     DD_SURFACE_GLOBAL *zg = zs ? zs->lpGbl : NULL;
+#ifdef RS_XPDM_GPU
+    DWORD type = sample_type8(d->lpDDS);
+    if (!sample_allocation8(adapter, d->lpDDS, FALSE) ||
+        (zs && (sample_type8(zs) != type || !sample_allocation8(adapter, zs, TRUE))))
+        return DDHAL_DRIVER_HANDLED;
+#endif
     if (zs && (!zg ||
                (zs->ddsCaps.dwCaps & (DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)) !=
                    (DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY) ||
@@ -172,6 +185,8 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         local = d->lpDDLcl;
 #ifdef RS_XPDM_GPU
         owner->dd_local = local;
+        if (type) owner->sampling = (Samples8){type, s->fpVidMem + s->lPitch * s->wHeight,
+                                               zg ? zg->wHeight : 0};
         owner->sampler_lod = primary->sampler_lod;
         owner->anisotropy = primary->anisotropy;
         owner->glide_depth = primary->glide_depth;
@@ -309,6 +324,15 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             } else if (primary && primary->ddi9 && (flags & DDSCAPS_OFFSCREENPLAIN) && !(flags & DDSCAPS_TEXTURE)) {
                 keep_color9(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight,
                             local_format(primary, s), TRUE);
+            }
+            Surface8 *p = surface8(owner, handle);
+            if (p && sample_type8(s) && !(flags & DDSCAPS_FRONTBUFFER)) {
+                if (p->plain || !sample_allocation8(primary, s, !!p->depth))
+                    release_surface8(owner, handle, 0);
+                else {
+                    p->sample_type = sample_type8(s);
+                    if (!p->depth) p->sample_base = p->base + p->pitch * p->height;
+                }
             }
         }
 #endif

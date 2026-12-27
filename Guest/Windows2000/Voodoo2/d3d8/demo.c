@@ -555,6 +555,8 @@ static BOOL lighting(unsigned level)
 
 #include "../scanout.h"
 #include "../lockz.h"
+#include "../test-window.h"
+#include "../samples.h"
 
 static BOOL mode(IDirect3D8 *api)
 {
@@ -699,11 +701,15 @@ static void release(void)
 static BOOL test(IDirect3D8 *api)
 {
     static const unsigned modes[] = {640, 800, 1024};
-    window = CreateWindowExA(0, "STATIC", "RS D3D8", WS_POPUP | WS_VISIBLE, 0, 0, 1024, 768,
-                             NULL, NULL, NULL, NULL);
+    WNDCLASSA wc = {.lpfnWndProc = proc, .hInstance = GetModuleHandleA(NULL), .lpszClassName = "RSCheck8"};
+    if (sample_test && !RegisterClassA(&wc)) return aa_error("Window class");
+    window = CreateWindowExA(0, sample_test ? wc.lpszClassName : "STATIC", "RS D3D8",
+                             WS_POPUP | WS_VISIBLE, 0, 0, 1024, 768,
+                             NULL, NULL, sample_test ? wc.hInstance : NULL, NULL);
     if (!window) return FALSE;
     ShowWindow(window, SW_SHOWNORMAL);
     UpdateWindow(window);
+    if (sample_test) return aa_run(api);
     if (scanout && !directdraw_scan()) return FALSE;
     for (unsigned i = 0; i < (small ? 2u : 3u); ++i) {
         width = modes[i];
@@ -777,12 +783,16 @@ void start(void)
     texture_target = !lstrcmpiA(mode, "rtt");
     skin = !lstrcmpiA(mode, "skin");
     transform = skin || texture_target || cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
+    sample_test = !lstrcmpiA(name, "aa") || !lstrcmpiA(name, "swaa");
+    if (sample_test) software = !lstrcmpiA(name, "swaa");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
+    if (sample_test && window && GetForegroundWindow() == window) SetCursor(LoadCursorA(NULL, IDC_ARROW));
     if (window) DestroyWindow(window);
     if (mod) FreeLibrary(mod);
     if (query && ok) ExitProcess(0);
-    if (ok) wsprintfA(info, "Direct3D 8 HAL - %u frames, %u matching pixels\r\n"
+    if (sample_test) aa_message(info, 8, ok);
+    else if (ok) wsprintfA(info, "Direct3D 8 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       skin ? "XYZB1, XYZB2 and XYZB3" :

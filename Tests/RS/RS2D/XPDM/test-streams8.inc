@@ -87,6 +87,20 @@ static void stream_draws(void)
     assert(TOKEN(0x2004f, 23, 24, 26, 50, 0, 0, 640, 480));
     assert(TOKEN(0x10034, 4, 1, n) && q->op == RS8_MODEL && f.dirty);
     assert(TOKEN(0x10008, 174, 0));
+    // Guard-band vertices retain the viewport, including when it
+    // intersects a scissor or covers no samples after intersection.
+    assert(TOKEN(0x1002f, 0x144));
+    assert(TOKEN(0x1001c, 67, 73, 43, 45));
+    assert(TOKEN(0x10034, 4, 1, n) && q->op == (RS8_DRAW | RS8_SCISSOR));
+    assert(q->left == 67 && q->top == 73 && q->right == 110 && q->bottom == 118);
+    assert(TOKEN(0x10008, 174, 1) && TOKEN(0x1004f, 80, 23, 220, 101));
+    assert(TOKEN(0x10034, 4, 1, n) && q->left == 80 && q->top == 73 && q->right == 110 && q->bottom == 101);
+    prior = pushes;
+    assert(TOKEN(0x1004f, 110, 73, 220, 101) && TOKEN(0x10034, 4, 1, n) && pushes == prior);
+    assert(TOKEN(0x1001c, 1, 1, UINT32_MAX, 123) && !TOKEN(0x10034, 4, 1, n));
+    assert(TOKEN(0x10008, 174, 0) && TOKEN(0x1001c, 0, 0, 640, 480));
+    assert(TOKEN(0x10034, 4, 1, n) && q->op == RS8_DRAW);
+    assert(TOKEN(0x1002f, 0x112));
     // SETSTREAMSOURCE2 adds a byte offset even when the subsequent
     // draw counts vertices. Include sub-stride and signed offsets.
     assert(TOKEN(0x10050, 0, vb, pitch + 4, pitch));

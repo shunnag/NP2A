@@ -85,11 +85,61 @@ def d3d9_pixels(software):
 
 
 for sw in (False, True):
+    # Construct the four tiles as runs rather than duplicating the
+    # per-pixel classifier in the guest or screen reader.
+    for dx9 in (False, True):
+        check = app["check_aa_rows"]
+        bg = bytes.fromhex("ff0000")
+        rows = [bg * 1024] * 768
+        for i in range(64):
+            tri = bg * 32 + b"\xff\xff\xff" * (64 - i)
+            top = tri + (bytes.fromhex("ff8080") + bg * (i - 1) if i else b"")
+            blend = bytes.fromhex("0000ff" if dx9 else "0040bf")
+            center = bytes.fromhex("ffff00" if sw else "00ffff") if 16 <= i < 48 else bg
+            rows[i + 32] = top + blend * 64 + bg * 864
+            rows[i + 96] = tri + bg * (i + 16) + center * 32 + bg * 880
+        check(rows, dx9, sw)
+        for x, y in ((31, 32), (95, 33), (96, 95), (95, 97), (112, 112), (1023, 767)):
+            row = rows[y]
+            k = x * 3
+            rows[y] = row[:k] + bytes([row[k] ^ 1]) + row[k+1:]
+            try:
+                check(rows, dx9, sw)
+            except SystemExit as failure:
+                assert f"line {y}" in str(failure)
+            else:
+                raise AssertionError((x, y))
+            rows[y] = row
+        for partial, api, vp in ((rows[:-1], dx9, sw), (rows, not dx9, sw), (rows, dx9, not sw)):
+            try:
+                check(partial, api, vp)
+            except SystemExit:
+                pass
+            else:
+                raise AssertionError("incorrect multisample display accepted")
+
     d3d9_pixels(sw)
 
 
 with TemporaryDirectory() as folder:
     path = Path(folder)
+    for dx9, frames, draws, metal, direct in ((False, 24, 120, 648, 288), (True, 28, 136, 768, 328),
+                                              (True, 32, 148, 836, 356)):
+        for renderer in ("metal", "cpu"):
+            for n, calls, delta, refused in ((frames, draws, 0, 0), (frames-1, draws, 0, 0),
+                                              (frames, draws+1, 0, 0), (frames, draws, -1, 0),
+                                              (frames, draws, 0, 1)):
+                gpu = renderer == "metal"
+                (path / "log").write_text(f"RS8 ends={n} draws={calls} batches={int(gpu)} "
+                                          f"metal={metal+delta if gpu else 0} direct={0 if gpu else direct+delta} "
+                                          f"replays=0 replayed=0 refused={refused}\n")
+                try:
+                    app["check_raster"](path, 0, renderer, d3d9=dx9, aa=True, resolve=draws == 148)
+                except SystemExit:
+                    assert (n, calls, delta, refused) != (frames, draws, 0, 0)
+                else:
+                    assert (n, calls, delta, refused) == (frames, draws, 0, 0)
+
     for d3d9, frames, draws, faces in ((False, 18, 216, 6912), (True, 24, 48, 96)):
         for strips in (0, 5, 6, 7):
             (path / "log").write_text(f"RS8 ends={frames+6} draws={draws+strips} batches=6 "
@@ -129,6 +179,15 @@ with TemporaryDirectory() as folder:
             assert faces == 132 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 144
+    for draws, faces, valid in ((66, 132, True), (67, 132, False), (66, 144, False), (66, 130, False)):
+        (path / "log").write_text(f"RS8 ends=30 draws={draws} batches=0 metal=0 direct={faces} "
+                                  "replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "cpu", d3d9=True, ddi9=True, surfaces=True, software=True)
+        except SystemExit as error:
+            assert not valid and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert valid
     for faces in (894, 990):
         (path / "log").write_text(f"RS8 ends=12 draws=312 batches=6 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -193,6 +252,17 @@ with TemporaryDirectory() as folder:
                     assert direct and "Metal did not commit" in str(error)
                 else:
                     assert not direct
+    for draws, faces, valid in ((1194, 5472, True), (1239, 5541, True), (1194, 5541, False),
+                                (1239, 5472, False), (1193, 5472, False), (1195, 5472, False)):
+        (path / "log").write_text(f"RS8 ends=315 draws={draws} batches=336 metal={faces} direct=0 "
+                                  "replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", d3d9=True, software=True,
+                                **{name: True for name in app["DX9_PROBES"]})
+        except SystemExit as error:
+            assert not valid and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert valid
 
 
 def event(i):
@@ -440,7 +510,11 @@ with TemporaryDirectory() as folder:
         opt = f"--rsdx{version}-"
         depth = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "lockz", opt + "sw"])
         assert getattr(depth, f"rsdx{version}_mode") == "lockz" and getattr(depth, f"rsdx{version}_sw")
+        aa = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aa", opt + "sw"])
+        assert getattr(aa, f"rsdx{version}_mode") == "aa" and getattr(aa, f"rsdx{version}_sw")
         assert not any(getattr(depth, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    res = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-resolve"])
+    assert res.rsdx9_aa and res.rsdx9_mode == "resolve"
     assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 237-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
@@ -546,6 +620,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-mrt"], b"--rsdx9-mrt requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
+        (["--rsdx9-aa"], b"--rsdx9-aa requires"),
+        (["--rsdx9-resolve"], b"--rsdx9-resolve requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),
         (["--glide-lod"], b"--glide-lod requires"),
@@ -559,10 +635,14 @@ with TemporaryDirectory() as folder:
         (["--keys", "12500:return+4"], b"--keys requires"),
         (["--rsdx8-keep"], b"no Direct3D 8 scene"),
         (["--rsdx8-dynamic"], b"no Direct3D 8 scene"),
+        (["--rsdx8-aa"], b"no Direct3D 8 scene"),
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
+        (["--rsdx9-aa", "--rsdx9-lockz"], b"--rsdx9-aa requires"),
+        (["--rsdx9-aa", "--rsdx9-ddi9"], b"--rsdx9-aa requires"),
+        (["--rsdx9-resolve", "--rsdx9-lockz"], b"--rsdx9-resolve requires"),
         (["--fast-until", "14000"], b"end fast forward"),
     ]:
         bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *base_args,

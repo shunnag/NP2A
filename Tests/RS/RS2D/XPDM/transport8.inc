@@ -100,11 +100,11 @@ static BOOL present8(Frame *f)
 {
     const Render *r = &f->target;
 #ifdef RS_XPDM_GPU
-    if (f->glide_front) {
-        if (!r->rgb565 || f->packed_depth) return FALSE;
-        XpdmTarget t = {XPDM_VERSION_FRONT565, sizeof t, XPDM_STORE, XPDM_565,
+    if (f->glide_front || f->sampling.type) {
+        if (f->glide_front && (!r->rgb565 || f->packed_depth || f->sampling.type)) return FALSE;
+        XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, r->rgb565 ? XPDM_565 : XPDM_XRGB,
                         r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
-        if (!send8(f, RS8_END) || !exchange8(f, XPDM_STORE, &t)) return FALSE;
+        if (!send8(f, RS8_END) || !exchange_target8(f, &t, f->sampling, TRUE)) return FALSE;
         f->dirty = FALSE;
         f->reload_target = TRUE;
         return TRUE;

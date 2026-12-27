@@ -9,6 +9,14 @@ _Static_assert(sizeof(D3DCAPS8) == 212 && sizeof(DDPIXELFORMAT) == 32, "NT5 DX8 
 
 static const D3DNTHALDEVICEDESC_V1 *legacy8;
 
+#ifdef RS_XPDM_GPU
+static BOOL sample_format8(DWORD format)
+{
+    return primary && primary->multisample &&
+           (format == 22 || format == 23 || format == 70 || (format == 75 && primary->d24s8));
+}
+#endif
+
 #ifdef RS_XPDM_DDI9
 // The two SDK headers define incompatible versions of the same types.
 // D3DCAPS9 retains the 212-byte prefix through PixelShader1xMaxValue.
@@ -43,6 +51,17 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
     switch (type) {
+#ifdef RS_XPDM_GPU
+    case 0x16: { // DD_MULTISAMPLEQUALITYLEVELSDATA
+        if (expected < 28 || !sample_format8(args[4])) return FALSE;
+        unsigned kind = args[5] >> 1;
+        // Only flip-style presentation. Two NONMASKABLE qualities
+        // enumerate the same patterns as maskable 2x and 4x.
+        args[6] = !(args[5] & 1) ? 0 : kind == 1 ? 2 : kind == 2 || kind == 4;
+        d->dwActualSize = 28;
+        break;
+    }
+#endif
 #ifdef RS_XPDM_DDI9
     case DDI_VERSION9:
         if (!primary || !primary->ddi9 || expected < 24 || args[4] < 9) return FALSE;
@@ -116,6 +135,15 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.MaxTextureAspectRatio = x->dwMaxTextureAspectRatio;
         c.MaxAnisotropy = x->dwMaxAnisotropy;
         vertex_copy8(&c.MaxVertexW, &x->dvMaxVertexW, sizeof c.MaxVertexW);
+#ifdef RS_XPDM_GPU
+        // NT5 software vertex processing otherwise clips at x/y = 0,
+        // removing samples on the near side of the first pixel. The
+        // host accepts XYZRHW out to +/-8192, then clips pixel writes.
+        if (primary && primary->multisample) {
+            c.GuardBandLeft = c.GuardBandTop = -2048.f;
+            c.GuardBandRight = c.GuardBandBottom = 2048.f;
+        }
+#endif
         c.FVFCaps = x->dwFVFCaps;
         c.TextureOpCaps = x->dwTextureOpCaps;
         c.MaxTextureBlendStages = x->wMaxTextureBlendStages;
@@ -179,6 +207,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 c.Caps2 |= DDCAPS2_FLIPNOVSYNC | DDCAPS2_FLIPINTERVAL;
             if (primary && primary->display_ramp) c.Caps2 |= DDCAPS2_PRIMARYGAMMA;
             c.RasterCaps |= 0x01000000u; // D3DPRASTERCAPS_SCISSORTEST
+            if (primary->multisample) c.RasterCaps |= 0x08000000u; // MULTISAMPLE_TOGGLE
             vertex_copy8(&out.common, &c, sizeof c);
             out.devCaps2 = 1; // D3DDEVCAPS2_STREAMOFFSET
             out.stretchFilter = D3DPTFILTERCAPS_MINFPOINT | D3DPTFILTERCAPS_MAGFPOINT |
@@ -297,6 +326,13 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             if (format == RS8_8888 && primary->argb)
                 f.dwOperations |= D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET | D3DFORMAT_OP_OFFSCREENPLAIN;
             if (format >= RS8_V8U8 && format <= RS8_X8L8V8U8) f.dwOperations |= D3DFORMAT_OP_BUMPMAP;
+        }
+#endif
+#ifdef RS_XPDM_GPU
+        if (sample_format8(f.dwFourCC)) {
+            // Bit (n-1) offers n samples. D3D9 also requires the
+            // NONMASKABLE bit or it ignores the numbered schemes.
+            f.MultiSampleCaps.wFlipMSTypes = 2 | 8 | (args[5] >= 0x900 && args[5] < 0xa00);
         }
 #endif
         vertex_copy8(args + 5, &f, sizeof f);

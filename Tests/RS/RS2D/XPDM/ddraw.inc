@@ -80,6 +80,26 @@ static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
         d->ddRVal = d->bIsDifferentPixelFormat ? DDERR_INVALIDPIXELFORMAT : DD_OK;
     return DDHAL_DRIVER_HANDLED;
 }
+#ifdef RS_XPDM_GPU
+static DWORD sample_type8(PDD_SURFACE_LOCAL s)
+{
+    return s && s->lpSurfMore ? s->lpSurfMore->ddsCapsEx.dwCaps3 & 255 : 0;
+}
+
+// DirectDraw allocates the actual block. Preserve the native pitch for
+// the resolved scan page, then append hidden planes in the same heap.
+static BOOL sample_allocation8(const Display *p, PDD_SURFACE_LOCAL s, BOOL depth)
+{
+    DWORD type = sample_type8(s);
+    if (!type) return TRUE;
+    PDD_SURFACE_GLOBAL g = s->lpGbl;
+    DWORD n = xpdm_sample_count(type);
+    if (!p || !p->multisample || !n || !g || g->lPitch <= 0 ||
+        g->fpVidMem < XPDM_HEAP || g->fpVidMem >= VRAM) return FALSE;
+    unsigned rows = (n + !depth) * g->wHeight;
+    return g->dwBlockSizeY >= rows && rows <= (VRAM - g->fpVidMem) / (DWORD)g->lPitch;
+}
+#endif
 static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
 {
     Display *display = d->lpDD->dhpdev;
@@ -129,6 +149,17 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         g->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;
         g->dwBlockSizeX = g->lPitch;
         g->dwBlockSizeY = g->wHeight;
+#ifdef RS_XPDM_GPU
+        DWORD type = sample_type8(p);
+        if (!tex && type) {
+            unsigned n = xpdm_sample_count(type);
+            if (!display->multisample || !n || (!z && !(p->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))) {
+                d->ddRVal = DDERR_INVALIDPARAMS;
+                return DDHAL_DRIVER_HANDLED;
+            }
+            g->dwBlockSizeY *= n + !z;
+        }
+#endif
 #ifdef RS_XPDM_DDI9
         if (tex) reserve_mips9(display, p, local_format(display, p));
 #endif
@@ -536,7 +567,9 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     // DDI 8 uses the same compact stage descriptor for 2D sampling.
     // It has no DDI 9 output probes or shader model 2 state.
     DWORD features = p == primary ? p->registers[ND2_GPU_FEATURES / 4] : 0;
+    DWORD more = p == primary ? p->registers[ND2_GPU_FEATURES2 / 4] : 0;
 #endif
+    p->multisample = nd2_features2(more, ND2_MULTISAMPLE);
     p->address_modes = nd2_features(features, ND2_ADDRESS_MODES);
     p->glide_depth = nd2_features(features, ND2_GLIDE_DEPTH);
     p->glide_mips = nd2_features(features, ND2_GLIDE_MIPS);

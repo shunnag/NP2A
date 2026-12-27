@@ -26,6 +26,7 @@ typedef struct {
     BOOL ddi9, ps13, ps14, vs20, npot, ps20, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
     BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, anisotropy, raster;
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
+    BOOL multisample;
     ULONG last_blank;
     ULONG lfb_window;
 #endif

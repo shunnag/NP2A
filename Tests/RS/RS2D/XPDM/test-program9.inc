@@ -79,10 +79,12 @@ static void test_events9(void)
 
 static Upload9 copies9[RS8_WIDE_LODS];
 static ND2Rect last_rect9;
+static unsigned rect_count9;
 static BOOL rectangle9(const ND2Rect *q)
 {
     assert(q->size == sizeof *q && q->version == ND2_RECT_VERSION);
     last_rect9 = *q;
+    ++rect_count9;
     return TRUE;
 }
 
@@ -160,6 +162,34 @@ static void test_blits9(void)
         blit[10] = 234+60;
         blit[11] = 30+58;
         assert(SEND9(blit) && last_rect9.operation == ND2_RECT_COPY);
+        // Resolved pages may flip without their hidden samples. A
+        // partial fill must reach the same crop on every sample.
+        Surface8 *small = surface8(&f, 12), *large = surface8(&f, 15);
+        DWORD n = step == 2 ? 2 : 4;
+        DWORD plane = 64*64*step, big = 640*480*step;
+        small->sample_type = n;
+        small->sample_base = VID + 0x20000;
+        large->sample_type = n;
+        large->sample_base = VID + 0x80000;
+        rect_count9 = 0;
+        assert(SEND9(fill) && rect_count9 == 1+n && last_rect9.target.x == 4 && last_rect9.target.y == 3 &&
+               last_rect9.target.base == small->sample_base + (n-1)*plane);
+        assert(!SEND9(upload));
+        assert(SEND9(blit) && rect_count9 == 2*(1+n) &&
+               last_rect9.source.base == small->sample_base + (n-1)*plane &&
+               last_rect9.target.base == large->sample_base + (n-1)*big);
+        rect_count9 = 0;
+        small->sample_type = 3;
+        assert(!SEND9(fill) && !SEND9(blit) && !rect_count9);
+        small->sample_type = 0;
+        assert(SEND9(blit) && rect_count9 == 1+n && last_rect9.source.base == small->base);
+        small->sample_type = n;
+        small->sample_base = VID + plane - 4;
+        rect_count9 = 0;
+        assert(!SEND9(fill) && !rect_count9);
+        small->sample_base = VRAM - n*plane + 4;
+        assert(!SEND9(fill) && !rect_count9);
+        small->sample_type = small->sample_base = large->sample_type = large->sample_base = 0;
 #define REJECT9(buf, i, bad) do { DWORD save = buf[i]; buf[i] = bad; assert(!SEND9(buf)); buf[i] = save; } while (0)
         REJECT9(fill,0,82); REJECT9(fill,0,0x20052); REJECT9(fill,1,16); REJECT9(fill,2,56);
         REJECT9(fill,3,~0u); REJECT9(fill,4,65); REJECT9(upload,1,12); REJECT9(upload,6,1);

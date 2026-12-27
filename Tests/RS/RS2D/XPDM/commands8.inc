@@ -227,6 +227,8 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
         return !f->d24s8 || scalar_state8(f, field, value & 255);
     }
     case SCISSOR_TEST_ENABLE: return scalar_state8(f, &f->scissor, !!value);
+    case 161: return scalar_state8(f, &f->antialias, !!value); // MULTISAMPLEANTIALIAS
+    case 162: return scalar_state8(f, &f->sample_mask, value); // MULTISAMPLEMASK
     case 168: // D3DRS_COLORWRITEENABLE
         return !f->output_ops || scalar_state8(f, &f->color_write, value & 15);
     case 190: case 191: case 192: // D3DRS_COLORWRITEENABLE1..3
@@ -517,8 +519,12 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         f->tl.transform = f->transform;
     }
 #ifdef RS_XPDM_GPU
-    // Software VP has already clipped XYZRHW vertices. Record the
-    // actual vertex path before a pixel shader replaces the opcode.
+    // Record the actual vertex path before a pixel shader replaces
+    // the opcode. Software VP can leave XYZRHW inside the guard band
+    // but outside the viewport. Preserve subpixel positions and clip
+    // writes, even for a draw without an explicit scissor.
+    BOOL viewport = op == RS8_DRAW && f->tl.width && f->tl.height &&
+                    (f->tl.x || f->tl.y || f->tl.width != q->width || f->tl.height != q->height);
     BOOL user = f->clipping && f->clip_mask && op != RS8_DRAW;
     if (user && (!f->user_clip || !f->output9 || (f->clip_mask >> RS8_USER_PLANES))) return FALSE;
 #endif
@@ -539,11 +545,20 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #endif
 #ifdef RS_XPDM_GPU
     BOOL multi = f->extra_bound && op == RS8_PS20_DRAW;
-    if (f->scissor) {
+    if (f->scissor || viewport) {
         q->left = q->top = 0;
         q->right = q->width;
         q->bottom = q->height;
-        if (!intersect8(q, &f->rect)) return TRUE;
+        if (viewport) {
+            const RS8Transform *t = &f->tl;
+            if (t->x >= q->width || t->y >= q->height ||
+                t->width > q->width - t->x || t->height > q->height - t->y) return FALSE;
+            q->left = t->x;
+            q->top = t->y;
+            q->right = t->x + t->width;
+            q->bottom = t->y + t->height;
+        }
+        if (f->scissor && !intersect8(q, &f->rect)) return TRUE;
         if (q->left || q->top || q->right != q->width || q->bottom != q->height) op |= RS8_SCISSOR;
     }
     if (vp->v == (const BYTE *)&f->gather) op |= RS8_GATHER;
@@ -593,7 +608,8 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     // Preserve the DP2 state for subsequent draws and state blocks. The
     // private mode only travels with this transformed D16 draw.
     DWORD token = q->style.bias;
-    BOOL glide = f->glide_depth && (q->fvf & 14) == 4 && kind != RS8_POINTS && !(op & RS8_OUTPUT9);
+    BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind != RS8_POINTS &&
+                 !(op & RS8_OUTPUT9);
     unsigned selectors = glide && f->glide_mips ? rs8_glide_selectors(token) : 0;
     unsigned z = selectors ? rs8_glide_tag((token >> 16) & 7, 0) : token;
     unsigned mode = glide && q->style.z == 1 ? rs8_glide_mode(z) : 0;
@@ -607,6 +623,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     // Keep the running total in the guest. Overlapping intervals share
     // one counted draw. Clears, target exchanges and presents are excluded.
     if (f->counting) op |= RS8_COUNT_SAMPLES;
+    op |= sample_flags8(f, FALSE);
     BOOL sent = send8(f, op);
     if (selectors) {
         a->v &= ~RS8_GLIDE_MIP_BITS;
@@ -825,6 +842,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             q->clear_z = wide(p + 8);
             unsigned clear_op = RS8_CLEAR;
 #ifdef RS_XPDM_GPU
+            clear_op |= sample_flags8(f, TRUE);
             if (f->alpha_target) clear_op |= RS8_ARGB;
             if (f->extra_bound && (q->clear & 1)) {
                 clear_op |= RS8_MRT;

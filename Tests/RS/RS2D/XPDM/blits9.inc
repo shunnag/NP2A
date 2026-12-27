@@ -234,10 +234,39 @@ static BOOL sync_surface9(Frame *f, DWORD src, DWORD dst)
     if (f->dirty) {
         XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, r->rgb565 ? XPDM_565 : XPDM_XRGB,
                         r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
-        if (!exchange8(f, XPDM_STORE, &t)) return FALSE;
+        if (!exchange_target8(f, &t, f->sampling, FALSE)) return FALSE;
         f->dirty = f->cleared = FALSE;
     }
     if (r->base == dst) f->reload_target = TRUE;
+    return TRUE;
+}
+
+// After a flip the resolved page and the sample allocation need not
+// be adjacent. Check all planes before the first write.
+static BOOL sample_span9(const Surface8 *s, unsigned n, unsigned bytes)
+{
+    if (!n || s->plain || !heap_valid(s->sample_base, s->width, s->height, s->pitch, bytes)) return FALSE;
+    unsigned size = s->pitch * s->height;
+    return n * size <= VRAM - s->sample_base &&
+           (s->sample_base >= s->base + size || s->sample_base + n * size <= s->base);
+}
+
+// The next bind restores individual samples, not the resolved page.
+// A fill or single-sample copy updates all of them. Preserve distinct
+// samples only for matching, unscaled copies between MS targets.
+static BOOL render_rect9(Frame *f, const Surface8 *dst, const Surface8 *src, ND2Rect *q)
+{
+    unsigned n = xpdm_sample_count(dst->sample_type);
+    BOOL paired = n && src && src->sample_type;
+    if (dst->sample_type && !sample_span9(dst, n, q->bits/8)) return FALSE;
+    if (paired && (q->operation != ND2_RECT_COPY || src->sample_type != dst->sample_type ||
+                   !sample_span9(src, n, q->bits/8))) return FALSE;
+    if (!sync_surface9(f, src ? src->base : VRAM, dst->base) || !rectangle9(q)) return FALSE;
+    for (unsigned i = 0; i < n; ++i) {
+        q->target.base = dst->sample_base + i * dst->height * dst->pitch;
+        if (paired) q->source.base = src->sample_base + i * src->height * src->pitch;
+        if (!rectangle9(q)) return FALSE;
+    }
     return TRUE;
 }
 
@@ -253,13 +282,13 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
     if (op == FILL9) {
         DWORD c = wide(p + 20);
         q.color = f->target.rgb565 ? ((c>>8)&0xf800) | ((c>>5)&0x7e0) | ((c>>3)&31) : c;
-        return sync_surface9(f, VRAM, dst->base) && rectangle9(&q);
+        return render_rect9(f, dst, NULL, &q);
     }
     DWORD key = wide(p), flags = wide(p+48);
     if (!key || wide(p+20) || wide(p+44) || flags > 2) return FALSE;
     if (op == SURFACE_BLT9) {
         const Staging9 *entry = *staged9(f->dd_local, key);
-        if (!entry || !entry->plain || flags) return FALSE;
+        if (!entry || !entry->plain || flags || dst->sample_type) return FALSE;
         const RS8Image *s = &entry->image;
         unsigned step = q.bits/8, pitch = rs8_pitch_at(s, 0);
         if (s->format != (step == 2 ? RS8_565 : dst->alpha ? RS8_8888 : RS8_X8888) || s->levels != 1 ||
@@ -283,5 +312,5 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         q.operation = flags == 2 ? ND2_RECT_LINEAR : ND2_RECT_POINT;
         q.color = sw | (sh << 16);
     }
-    return sync_surface9(f, src->base, dst->base) && rectangle9(&q);
+    return render_rect9(f, dst, src, &q);
 }

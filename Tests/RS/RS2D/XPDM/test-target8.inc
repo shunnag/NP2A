@@ -3,11 +3,15 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static DWORD reject_exchange, stores, binds;
 static DWORD last_store_version, last_bind_version;
+static XpdmSamples sampled;
 
 static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
 {
-    assert((t->version == XPDM_VERSION || (f->d24s8 && t->version == XPDM_VERSION_D24S8 &&
-            t->depth && t->z_pitch >= t->width * 4)) && t->size == sizeof *t && t->code == op);
+    if (t->version == XPDM_VERSION_AA || t->version == XPDM_VERSION_AA_D24S8) {
+        assert(t->size == sizeof sampled && t->code == op);
+        memcpy(&sampled, t, sizeof sampled);
+    } else assert((t->version == XPDM_VERSION || (f->d24s8 && t->version == XPDM_VERSION_D24S8 &&
+                   t->depth && t->z_pitch >= t->width * 4)) && t->size == sizeof *t && t->code == op);
     assert(targets_valid(t->base, t->width, t->height, t->pitch, t->depth, t->z_pitch, f->target.rgb565));
     if (op == XPDM_STORE) {
         last_store_version = t->version;
@@ -121,4 +125,46 @@ static void test_reload8(void)
     }
     stores = binds = pushes = 0;
     puts("RS-GPU: preserve DirectDraw colour and depth, skip only complete clears OK");
+}
+
+static void test_multisample8(void)
+{
+    static Frame f;
+    unsigned error;
+    DWORD clear[] = {42, 3, 0, 0x3f800000, 0};
+    f.handle = 1;
+    f.zHandle = 2;
+    f.target.base = FB_SIZE;
+    f.target.pitch = 2560;
+    f.packet.width = f.target.draw.width = 640;
+    f.packet.height = f.target.draw.height = 480;
+    f.target.depth = 4 * FB_SIZE;
+    f.target.zPitch = 1280;
+    vertex_init8(&f);
+    f.sampling = (Samples8){4, 2 * FB_SIZE, 480};
+    attach_initial8(&f);
+    assert(prepare_target8(&f, FALSE) && binds == 1 && sampled.color == 2 * FB_SIZE);
+    assert(sampled.samples == 4 && sampled.z_rows == 480);
+    assert(sample_flags8(&f,FALSE) == (RS8_AA4 | RS8_AA_MASK));
+    assert(state8(&f,161,0) && state8(&f,162,0x1002));
+    assert(sample_flags8(&f,FALSE) == (RS8_AA4 | RS8_AA_CENTER | (2u << RS8_AA_SHIFT)));
+    assert(commands(&f,(BYTE *)clear,sizeof clear,NULL,&error) && f.packet.op == (RS8_CLEAR | RS8_AA4));
+    assert(keep_surface8(&f,3,6*FB_SIZE,512,128,128,FALSE));
+    assert(!select_target8(&f,3,2) && f.dirty && !stores);
+    assert(select_target8(&f,3,0) && last_store_version == XPDM_VERSION_AA && !f.sampling.type);
+    assert(select_target8(&f,1,2) && last_bind_version == XPDM_VERSION_AA && f.sampling.type == 4);
+    assert(flip_chain9(&f,0,FB_SIZE,4,1,2560,640,480));
+    assert(surface8(&f,4)->sample_type == 4 && surface8(&f,4)->sample_base == 2*FB_SIZE);
+    assert(!surface8(&f,1)->sample_type && !surface8(&f,1)->sample_base);
+    assert(select_target8(&f,4,2) && !f.target.base && f.sampling.color == 2*FB_SIZE);
+    assert(state8(&f,161,1) && state8(&f,162,0));
+    f.sampling.type = 1;
+    assert(sample_flags8(&f,FALSE) == (RS8_AA2 | (3u << RS8_AA_SHIFT)));
+    f.sampling.type = 0x21;
+    assert(sample_flags8(&f,FALSE) == (RS8_AA4 | RS8_AA_MASK));
+    f.sampling.type = 2;
+    assert(sample_flags8(&f,FALSE) == RS8_AA2);
+    assert(!xpdm_sample_count(0x22) && !xpdm_sample_count(3) && !xpdm_sample_count(0x41));
+    stores = binds = pushes = 0;
+    puts("RS-GPU: AA states, NONMASKABLE quality, target exchange and rotated flip handles OK");
 }

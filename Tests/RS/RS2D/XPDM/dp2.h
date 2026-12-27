@@ -74,7 +74,12 @@ typedef struct {
 #ifdef RS_XPDM_GPU
 enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
 enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2 };
-typedef struct { DWORD key, base, pitch, width, height, depth; BOOL plain, alpha; } Surface8;
+typedef struct {
+    DWORD key, base, pitch, width, height, depth;
+    BOOL plain, alpha;
+    DWORD sample_type, sample_base;
+} Surface8;
+typedef struct { DWORD type, color, z_rows; } Samples8;
 #endif
 typedef struct {
     Render target;
@@ -138,6 +143,8 @@ typedef struct {
 #endif
 #ifdef RS_XPDM_GPU
     BOOL reload_target, pending_target;
+    Samples8 sampling;
+    DWORD antialias, sample_mask;
     DWORD pending_color, pending_depth;
     const void *dd_local; // identity only, valid until DestroyDDLocal
     DWORD decl_count, declaration;

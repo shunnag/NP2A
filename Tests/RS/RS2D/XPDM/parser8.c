@@ -40,7 +40,7 @@ static BOOL send8(Frame *f, unsigned op)
     if (op & RS8_USER_CLIP)
         assert((op & RS8_OUTPUT9) && f->user_clip && f->clipping && f->planes.mask == f->clip_mask);
     op &= ~(RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP |
-            RS8_COUNT_SAMPLES | RS8_MRT);
+            RS8_COUNT_SAMPLES | RS8_MRT | RS8_AA);
 #endif
 #ifdef RS_XPDM_VS
 #ifdef RS_XPDM_PS
@@ -58,7 +58,8 @@ static BOOL send8(Frame *f, unsigned op)
         return TRUE;
     }
 #endif
-    assert(op == RS8_DRAW || op == RS8_CLEAR || op == RS8_MODEL || op == (RS8_MODEL | RS8_SCISSOR) ||
+    assert(op == RS8_DRAW || op == (RS8_DRAW | RS8_SCISSOR) || op == RS8_CLEAR ||
+           op == RS8_MODEL || op == (RS8_MODEL | RS8_SCISSOR) ||
            op == (RS8_MODEL | RS8_GATHER) ||
            op == RS8_DUAL || op == RS8_DUAL_MODEL || op == RS8_ENV || op == RS8_ENV_MODEL ||
            op == RS8_TRIPLE || op == RS8_TRIPLE_MODEL);
@@ -371,6 +372,7 @@ int main(void)
 #ifdef RS_XPDM_GPU
     test_targets8();
     test_reload8();
+    test_multisample8();
     test_blocks8();
     test_disabled_planes();
     test_events9();
@@ -456,6 +458,10 @@ int main(void)
                        32,0,1,0, 0,0,128,62, 0,0,64,63};
     assert(commands(&f, viewport, sizeof viewport, &v, &error));
     assert(f.tl.x == 10 && f.tl.y == 17 && f.tl.near_z == 0x3e800000 && f.tl.far_z == 0x3f400000);
+    // A full-size viewport with a nonzero origin extends beyond the
+    // target. Restore the origin before the subsequent rendering tests.
+    viewport[4] = viewport[8] = 0;
+    assert(commands(&f, viewport, sizeof viewport, &v, &error) && !f.tl.x && !f.tl.y);
     BYTE lamp[4 + 8 + 104 + 8] = {34,0,2,0, 15,0,0,0, 2,0,0,0, 3};
     lamp[116] = 15;
     for (unsigned n = 1; n < sizeof lamp; ++n) assert(!commands(&f, lamp, n, &v, &error));

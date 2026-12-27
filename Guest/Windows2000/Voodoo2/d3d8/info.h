@@ -47,6 +47,7 @@ static BOOL describe8(IDirect3D8 *api)
               L"%s\r\n%u x %u  %s\r\n\r\n"
               L"T&L  %s     D16  %s     D24S8  %s\r\n"
               L"D16_LOCKABLE  %s     %s  %s\r\n"
+              L"%s     2x  %s     4x  %s\r\n"
               L"%s  %u x %u     %s  %u\r\n"
               L"%s  %u     %s  %u\r\n"
               L"DOT3  %s     BUMP  %s     BUMP + L  %s\r\n"
@@ -59,6 +60,9 @@ static BOOL describe8(IDirect3D8 *api)
               depth_type(api, f, D3DFMT_D16_LOCKABLE),
               ja ? L"動的テクスチャ" : L"Dynamic textures",
               presence(caps.Caps2 & D3DCAPS2_DYNAMICTEXTURES),
+              ja ? L"全画面アンチエイリアス" : L"Full-screen AA",
+              presence(SUCCEEDED(IDirect3D8_CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL, f, FALSE, 2))),
+              presence(SUCCEEDED(IDirect3D8_CheckDeviceMultiSampleType(api, 0, D3DDEVTYPE_HAL, f, FALSE, 4))),
               ja ? L"最大テクスチャ" : L"Max texture", caps.MaxTextureWidth, caps.MaxTextureHeight,
               ja ? L"同時使用枚数" : L"Simultaneous", caps.MaxSimultaneousTextures,
               ja ? L"合成段数" : L"Blend stages", caps.MaxTextureBlendStages,

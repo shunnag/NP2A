@@ -223,40 +223,12 @@ static BOOL check(unsigned pass)
     return ok || fail(error);
 }
 
-// A stock STATIC paints its own background on a mode switch. The NT5
-// software cursor can also be saved into the surface on a page flip.
-// Let only the device paint the test window, and hide the cursor only
-// while this window owns it. Never move it or change the display count.
-static LRESULT CALLBACK proc(HWND w, UINT message, WPARAM wp, LPARAM lp)
-{
-    if (message == WM_SETCURSOR && LOWORD(lp) == HTCLIENT) {
-        SetCursor(NULL);
-        return TRUE;
-    }
-    if (message == WM_CLOSE) {
-        PostQuitMessage(0);
-        return 0;
-    }
-    return DefWindowProcA(w, message, wp, lp);
-}
-
-static BOOL pump(BOOL wait)
-{
-    MSG msg;
-    do {
-        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
-            if (msg.message == WM_QUIT || (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE))
-                return FALSE;
-            DispatchMessageA(&msg);
-        }
-        if (wait && !WaitMessage()) return FALSE;
-    } while (wait);
-    if (GetForegroundWindow() == window) SetCursor(NULL);
-    return TRUE;
-}
+#include "../test-window.h"
 
 #include "../scanout.h"
 #include "../lockz.h"
+#include "../samples.h"
+#include "resolve.inc"
 
 static BOOL mode(IDirect3D9 *api)
 {
@@ -475,6 +447,21 @@ static BOOL run(IDirect3D9 *api)
     if (!window) return fail("Window");
     ShowWindow(window, SW_SHOWNORMAL);
     UpdateWindow(window);
+    if (sample_test) return aa_run(api);
+    if (resolve_test) {
+        if (!resolve_run(api)) return FALSE;
+#ifdef RS9_HOLD_LAST
+        // Only let the app test present its reference frame after
+        // every offscreen readback passed.
+        if (aa_frames != 4 || samples != 4 * SIDE * SIDE) return aa_error("Incomplete resolve");
+        aa_frames = samples = 0;
+        resolve_test = FALSE;
+        sample_test = TRUE;
+        return aa_run(api);
+#else
+        return TRUE;
+#endif
+    }
     if (scanout && !directdraw_scan()) return FALSE;
     for (unsigned i = 0; i < MODES; ++i) {
         width = widths[i / 2];
@@ -511,6 +498,14 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/resolve") || !lstrcmpiA(p+1, "/resolvesw")) {
+            resolve_test = TRUE;
+            software = !lstrcmpiA(p+1, "/resolvesw");
+        }
+        if (!lstrcmpiA(p+1, "/aa") || !lstrcmpiA(p+1, "/aasw")) {
+            sample_test = TRUE;
+            software = !lstrcmpiA(p+1, "/aasw");
+        }
         if (!lstrcmpiA(p+1, "/lockz") || !lstrcmpiA(p+1, "/lockzsw")) {
             lockz = TRUE;
             software = !lstrcmpiA(p+1, "/lockzsw");
@@ -563,7 +558,10 @@ void start(void)
     if (window && GetForegroundWindow() == window) SetCursor(LoadCursorA(NULL, IDC_ARROW));
     if (window) DestroyWindow(window);
     if (mod) FreeLibrary(mod);
-    if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
+    if (resolve_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u offscreen resolves, %u matching pixels\r\n"
+                                        "2x and 4x, 16 and 32 bit, ColorFill and StretchRect", aa_frames, samples);
+    else if (sample_test || resolve_test) aa_message(message, 9, ok);
+    else if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",
                       frames, samples, lockz ? "D16 lock" : stencil ? "D24S8" : "D16", software ? "software" : "hardware",
