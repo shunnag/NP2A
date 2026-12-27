@@ -150,7 +150,7 @@ static void vs_draw(ND2 *d, V2Card *pair, unsigned cards)
     draw.primitive = RS8_SINGLE;
     draw.style.cull = 1;
     draw.bytes = sizeof list;
-    RS8Vertex *shown = rs8_vs_vertices(d, &draw, &call);
+    RS8Vertex *shown = rs8_vs_vertices(d, &draw, &call, NULL);
     assert(shown && draw.count == 1 && shown[0].z == .5f);
     free(shown);
     draw.count = 2;
@@ -158,7 +158,7 @@ static void vs_draw(ND2 *d, V2Card *pair, unsigned cards)
     draw.indices = 0x4080;
     const unsigned short bad[6] = {0,1,6,3,4,5};
     memcpy(ram + 128, bad, sizeof bad);
-    assert(!rs8_vs_vertices(d, &draw, &call));
+    assert(!rs8_vs_vertices(d, &draw, &call, NULL));
     code.code[0] = 0x90000000;
     memcpy(ram + 0xdff, &code, sizeof code);
     assert(vs_issue(d, &call) == ND2_INVALID);

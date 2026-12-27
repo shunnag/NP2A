@@ -11,6 +11,9 @@ typedef struct {
     DWORD vertices, bytes, indices, index_bytes;
     DWORD count, primitive, step, start;
     BOOL user;
+#ifdef RS_XPDM_GPU
+    DWORD packed_stride;
+#endif
 } StreamDraw8;
 
 // CreateSurfaceEx gives both images and execute buffers a DWORD handle
@@ -70,6 +73,44 @@ static BOOL vertex_offset8(DWORD offset, DWORD base, DWORD minimum, DWORD stride
 
 static BOOL send_stream8(Frame *, const StreamDraw8 *);
 
+#ifdef RS_XPDM_GPU
+static BOOL set_decl9(Frame *, DWORD);
+
+// Byte-indexed and user-pointer draws use the runtime's single,
+// transformed stream. For ordinary 52/53 commands, derive a separate
+// source span per used stream, including a repeated (zero-stride) value.
+static BOOL gather_streams9(Frame *f, StreamDraw8 *draw, DWORD base, DWORD minimum, DWORD vertices)
+{
+    RS8Gather *g = &f->gather;
+    unsigned extent[RS8_STREAMS] = {0}, packed = 0;
+    if (!f->vs20 || !g->count || g->count > RS8_FIELDS) return FALSE;
+    for (unsigned j = 0; j < g->count; ++j) {
+        const RS8Field *part = &g->field[j];
+        unsigned high = part->offset + part->size;
+        if (high > extent[part->stream]) extent[part->stream] = high;
+        packed += part->size;
+    }
+    if (!packed || packed > RS8_MAX_STRIDE) return FALSE;
+    for (unsigned i = 0; i < RS8_STREAMS; ++i) {
+        RS8Source *s = &g->source[i];
+        *s = (RS8Source){0};
+        if (!extent[i]) continue;
+        Stream9 binding = i ? f->additional[i-1] : (Stream9){f->stream.vb, f->stream.offset, f->stream.stride};
+        DWORD first = binding.offset, address;
+        if (binding.stride && (binding.stride < extent[i] ||
+            !vertex_offset8(binding.offset, base, minimum, binding.stride, FALSE, draw->indices != 0, &first)))
+            return FALSE;
+        DWORD bytes = (vertices - 1) * binding.stride + extent[i];
+        if (!stream_range8(f, binding.vb, first, bytes, &address)) return FALSE;
+        *s = (RS8Source){address, bytes, binding.stride};
+    }
+    draw->packed_stride = packed;
+    draw->vertices = address8(g);
+    draw->bytes = packed * vertices;
+    return send_stream8(f, draw);
+}
+#endif
+
 static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE *p)
 {
     BOOL indexed = code == DRAW_INDEXED || code == DRAW_INDEXED_BYTES;
@@ -104,9 +145,13 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
         draw.start = 0u - minimum;
         vertices = span;
     }
+    if (vertices > RS8_MAX_VERTICES) return FALSE;
+#ifdef RS_XPDM_GPU
+    if (f->gather.count && !bytes && !draw.user)
+        return gather_streams9(f, &draw, wide(p + 4), minimum, vertices);
+#endif
     DWORD stride = f->stream.stride;
-    if (vertices > RS8_MAX_VERTICES ||
-        !vertex_offset8(f->stream.offset, wide(clipped ? p : p + 4), minimum,
+    if (!vertex_offset8(f->stream.offset, wide(clipped ? p : p + 4), minimum,
                         stride, bytes, indexed, &first)) return FALSE;
     draw.bytes = stride * vertices;
     if (draw.user) {
@@ -124,6 +169,8 @@ static BOOL bind_vertex8(Frame *f, DWORD value)
 #ifdef RS_XPDM_GPU
     f->function = NULL;
     f->declaration = 0;
+    f->gather.count = 0;
+    if (!value) for (unsigned i = 0; i < RS8_STREAMS - 1; ++i) f->additional[i] = (Stream9){0};
 #endif
 #else
     if (value & 1) return FALSE;
@@ -176,15 +223,29 @@ static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
 #ifdef RS_XPDM_GPU
         case SET_STREAM2:
             if (wide(p + 4) && wide(p + 8) >= 0x7fff0000u) return FALSE;
-            // Fall through to stream zero, with a byte offset before the stride.
+            // Fall through, with a byte offset before the stride.
 #endif
         case SET_STREAM:
         case SET_USER_STREAM:
-            if (value || wide(p + size - 4) > RS8_MAX_STRIDE) return FALSE;
+            if (wide(p + size - 4) > RS8_MAX_STRIDE) return FALSE;
+            if (value) {
+#ifdef RS_XPDM_GPU
+                if (f->vs20 && value < RS8_STREAMS && code != SET_USER_STREAM) {
+                    DWORD vb = wide(p + 4);
+                    f->additional[value-1] = (Stream9){vb, code == SET_STREAM2 && vb ? wide(p+8) : 0,
+                                                       wide(p + size - 4)};
+                    break;
+                }
+#endif
+                return FALSE;
+            }
             f->stream.user = code == SET_USER_STREAM;
             f->stream.vb = f->stream.user ? 0 : wide(p + 4);
             f->stream.offset = code == SET_STREAM2 && f->stream.vb ? wide(p + 8) : 0;
             f->stream.stride = wide(p + size - 4);
+#ifdef RS_XPDM_GPU
+            if (f->vs20 && (f->declaration & 1) && !set_decl9(f, f->declaration)) return FALSE;
+#endif
             break;
         case SET_INDICES:
             if (value && wide(p + 4) != 2) return FALSE;

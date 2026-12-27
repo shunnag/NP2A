@@ -103,6 +103,7 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
             " assists=%" PRIu64 " decoded=%" PRIu64 " links=%" PRIu64
             " indexed=%" PRIu64 " object_draws=%" PRIu64 " points=%" PRIu64
             " pixel_shaders=%" PRIu64 " two_phase=%" PRIu64 " shader_depth=%" PRIu64 " six_samplers=%" PRIu64
+            " vs20_draws=%" PRIu64
             " commands=%" PRIu64 " measured=%" PRIu64 " encoding_ns=%" PRIu64
             " waiting_ns=%" PRIu64 " gpu_ns=%" PRIu64
             " core_frames=%" PRIu64 " outside_ns=%" PRIu64
@@ -112,7 +113,8 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
             s->direct, s->refused, s->replays, t->submit, t->copy, t->flush, rs_runtime.scalar,
             rs_runtime.runs, rs_runtime.assists, rs_runtime.decoded, rs_runtime.links,
             s->indexed, s->object_draws, s->points,
-            s->pixel_shaders, s->two_phase, s->shader_depth, s->six_samplers, t->metal.commands, t->metal.measured,
+            s->pixel_shaders, s->two_phase, s->shader_depth, s->six_samplers, s->vs20_draws,
+            t->metal.commands, t->metal.measured,
             t->metal.encoding, t->metal.waiting, t->metal.gpu, t->calls, outside, t->guest, t->between,
             rs8_thread_total(t));
     if (event == ND2_DISPLAY_FLIP) d->render_id = t->frame;

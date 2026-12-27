@@ -10,7 +10,7 @@ enum { SET_SCISSOR = 79, SCISSOR_TEST_ENABLE = 174 };
 static BOOL remember8(Frame *, unsigned, DWORD, const void *, unsigned);
 static BOOL block_field8(Frame *, const void *, const void *, unsigned);
 static void vertex_copy8(void *, const void *, unsigned);
-static const RS8VSConstants *constants9(Frame *);
+static const void *constants9(Frame *);
 
 // Keep this distinct from the viewport. In particular, changing the
 // scissor must not change projection or the derivatives used for LOD.
@@ -138,6 +138,10 @@ static void forget8(Frame *f, DWORD key, DWORD base)
 #ifdef RS_XPDM_DDI8
     if (f->buffers[i].size) {
         if (key == f->stream.vb) f->stream.vb = f->stream.offset = 0;
+#ifdef RS_XPDM_GPU
+        for (unsigned j = 0; j < RS8_STREAMS - 1; ++j)
+            if (key == f->additional[j].vb) f->additional[j] = (Stream9){0};
+#endif
         if (key == f->stream.ib) f->stream.ib = 0;
         f->buffers[i] = (Buffer8){0};
     }
@@ -380,7 +384,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #ifdef RS_XPDM_GPU
         if (f->clip_mask) return FALSE;
 #endif
-        const RS8VSConstants *constants = &f->constants;
+        const void *constants = &f->constants;
 #ifdef RS_XPDM_GPU
         if (f->function) constants = constants9(f);
 #endif
@@ -426,6 +430,11 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         if (!intersect8(q, &f->rect)) return TRUE;
         if (q->left || q->top || q->right != q->width || q->bottom != q->height) op |= RS8_SCISSOR;
     }
+    if (vp->v == (const BYTE *)&f->gather) op |= RS8_GATHER;
+    if (f->vs20 && q->style.fog && ((f->function && f->active_vs) ||
+        (!f->active_vs && (q->fvf & RS8_FVF_FOG)) ||
+        (f->split_constants && !f->active_vs && (q->fvf & 14) != 4 && f->tl.fog_mode)))
+        op |= RS8_SEPARATE_FOG;
     if (!prepare_target8(f, FALSE)) return FALSE;
 #endif
     if (!send8(f, op)) return FALSE;
@@ -462,7 +471,8 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         // DDI negotiation is adapter-wide, but older runtimes can
         // coexist. Switch constant semantics only for a DX9 stream.
         if (!f->split_constants && !f->recording && ((code >= CREATE_DECL9 && code <= SET_FUNC9) ||
-            code == SET_STREAM2 || code == SET_TARGET9 || code == SET_DEPTH9)) {
+            code == SET_STREAM2 || code == SET_TARGET9 || code == SET_DEPTH9 ||
+            code == CONSTANTS_VSI || code == CONSTANTS_VSB)) {
             vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->global_ps);
             f->split_constants = TRUE;
         }
@@ -493,7 +503,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 off += n * 4;
                 continue;
             }
-            case CONSTANTS_VS:
+            case CONSTANTS_VS: case CONSTANTS_VSI: case CONSTANTS_VSB:
             case CONSTANTS_PS:
             case 8: case 25: case 28: case 32: case 33: case 34: case 35: case 36:
                 break; // The ordinary parsers below also validate recorded state.
@@ -541,6 +551,9 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
 #endif
         case CREATE_VS:
         case DELETE_VS:
+#ifdef RS_XPDM_GPU
+        case CONSTANTS_VSI: case CONSTANTS_VSB:
+#endif
         case CONSTANTS_VS:
             if (!program_state8(f, code, n, data, &off, length)) return FALSE;
             break;

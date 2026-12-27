@@ -1,0 +1,168 @@
+// Shader Model 2.0 vertex processing. Integer and Boolean registers
+// are uniform for the entire draw, including every branch and loop.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#pragma once
+#include "program20.h"
+
+typedef struct RS8VS20 {
+    RS8VS20Program program;
+    RS8VS20Header control;
+    RS8Vec c[RS8_VS20_CONSTANTS];
+} RS8VS20;
+
+static inline RS8Vec rs8_vs20_arg(const RS8VS20 *vs, const RS8Vec *r, const int address[5], unsigned arg)
+{
+    unsigned reg = arg & 511;
+    RS8Vec v;
+    if (reg < RS8_VS_C) v = r[reg];
+    else {
+        int index = (int)reg - RS8_VS_C;
+        unsigned relative = (arg >> 10) & 7;
+        if (relative) index += address[relative-1];
+        v = (unsigned)index < RS8_VS20_CONSTANTS ? vs->c[index] : (RS8Vec)0;
+    }
+    v = rs8_swizzle(v, (arg >> 16) & 255);
+    return (arg >> 24) ? -v : v;
+}
+
+static inline bool rs8_vs20_cond(const RS8VS20 *vs, unsigned selector)
+{
+    return ((vs->control.booleans >> (selector & 15)) & 1) != (selector >> 4);
+}
+
+static inline RS8Vec rs8_vs20_math(const RS8VS20 *vs, const RS8VSInstruction *i,
+                                   const RS8Vec *r, const int address[5])
+{
+    unsigned n = rs8_vs20_sources(i->op);
+    RS8Vec a = rs8_vs20_arg(vs, r, address, i->arg[0]);
+    RS8Vec b = n >= 2 ? rs8_vs20_arg(vs, r, address, i->arg[1]) : (RS8Vec)0;
+    switch (i->op) {
+    case 1: case 46: return a;
+    case 2: return a + b;
+    case 3: return a - b;
+    case 4: return a * b + rs8_vs20_arg(vs, r, address, i->arg[2]);
+    case 5: return a * b;
+    case 6: case 7: case 14: case 15: return rs8_vs_scalar(i->op, a.x);
+    case 8: return (RS8Vec)rs8_dot(a, b);
+    case 9: return (RS8Vec)(rs8_dot(a, b) + a.w * b.w);
+    case 10: return __builtin_elementwise_min(a, b);
+    case 11: return __builtin_elementwise_max(a, b);
+    case 12: return __builtin_convertvector(-(a < b), RS8Vec);
+    case 13: return __builtin_convertvector(-(a >= b), RS8Vec);
+    case 16: {
+        float exponent = fminf(127.99609375f, fmaxf(-127.99609375f, a.w));
+        float spec = a.x > 0 && a.y > 0 ? powf(a.y, exponent) : 0;
+        return (RS8Vec){1, fmaxf(0, a.x), spec, 1};
+    }
+    case 17: return (RS8Vec){1, a.y * b.y, a.z, b.w};
+    case 18: return a * b + (1.f - a) * rs8_vs20_arg(vs, r, address, i->arg[2]);
+    case 19: return a - __builtin_elementwise_floor(a);
+    case 32: return (RS8Vec)powf(fabsf(a.x), b.x);
+    case 33: return (RS8Vec){a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x, 0};
+    case 34: return __builtin_convertvector((a < 0.f) - (a > 0.f), RS8Vec);
+    case 35: return __builtin_elementwise_abs(a);
+    case 36: {
+        float length = rs8_dot(a, a);
+        return a * (length ? 1.f / sqrtf(length) : FLT_MAX);
+    }
+    case 37: return (RS8Vec){cosf(a.x), sinf(a.x), 0, 0};
+    // Unlike vs_1_1 these return a single replicated result.
+    case 78: case 79: return rs8_vs_scalar(i->op - 64, a.x);
+    default: { // m4x4, m4x3, m3x4, m3x3, m3x2
+        RS8Vec v = (RS8Vec)0;
+        for (unsigned row = 0; row < i->rows; ++row) {
+            if (row) b = rs8_vs20_arg(vs, r, address, i->arg[1] + row);
+            v[row] = rs8_dot(a, b) + (i->op < 22 ? a.w * b.w : 0.f);
+        }
+        return v;
+    }
+    }
+}
+
+// A dry run (r == NULL) checks the complete uniform path before any
+// vertex fetch. A subroutine may use the caller's aL. REP preserves it.
+static bool rs8_vs20_run(const RS8VS20 *vs, RS8Vec *r)
+{
+    typedef struct { int saved, step; unsigned left; } Loop;
+    Loop loops[RS8_VS20_DEPTH];
+    unsigned back[RS8_VS20_DEPTH], depth = 0, calls = 0, budget = RS8_VS20_EXEC;
+    int address[5] = {0};
+    const RS8VS20Program *p = &vs->program;
+    for (unsigned pc = 0; pc < p->count;) {
+        const RS8VSInstruction *i = &p->instruction[pc++];
+        unsigned cost = rs8_vs20_cost(i->op);
+        if (budget < cost) return false;
+        budget -= cost;
+        switch (i->op) {
+        case 0: case 43: break;
+        case 25: case 26:
+            if (i->op == 26 && !rs8_vs20_cond(vs, i->arg[1])) break;
+            if (calls == RS8_VS20_DEPTH) return false;
+            back[calls++] = pc;
+            pc = i->arg[0];
+            break;
+        case 28:
+            if (!calls) return !depth;
+            pc = back[--calls];
+            break;
+        case 27: case 38: {
+            const unsigned *v = vs->control.integers[i->arg[0]];
+            if (!v[0]) { pc = i->arg[1]; break; }
+            if (v[0] > 255 || depth == RS8_VS20_DEPTH) return false;
+            Loop *loop = &loops[depth++];
+            *loop = (Loop){address[4], 0, v[0]};
+            if (i->op == 27) {
+                if (v[1] > 255 || v[2] + 128u > 255) return false;
+                address[4] = (int)v[1];
+                loop->step = (int32_t)v[2];
+            }
+            break;
+        }
+        case 29: case 39:
+            if (!depth) return false;
+            if (--loops[depth-1].left) {
+                address[4] += loops[depth-1].step;
+                pc = i->arg[0];
+            } else address[4] = loops[--depth].saved;
+            break;
+        case 40:
+            if (!rs8_vs20_cond(vs, i->arg[0])) pc = i->arg[1];
+            break;
+        case 42: pc = i->arg[1]; break;
+        default:
+            if (r) {
+                RS8Vec v = rs8_vs20_math(vs, i, r, address);
+                if (i->result != RS8_VS_ADDR) rs8_write_mask(r + i->result, v, i->mask);
+                else for (unsigned j = 0; j < 4; ++j) if (i->mask & (1u << j)) {
+                    // No legal base constant can offset a larger index.
+                    address[j] = fabsf(v[j]) <= 256.f ? (int)__builtin_roundevenf(v[j]) : 257;
+                }
+            }
+        }
+    }
+    return !calls && !depth;
+}
+
+static bool rs8_vs20_read(ND2 *cmd, const RS8VSBinding *binding, const RS8VSCode *code,
+                           RS8VS *vs, RS8VS20 *extended)
+{
+    if (!cmd->gpu || !extended) return false;
+    RS8VS20Header *h = &extended->control;
+    memcpy(h, code->code, sizeof *h);
+    if (!h->words || h->words > RS8_VS20_WORDS || h->booleans > 65535) return false;
+    unsigned words[RS8_VS20_WORDS], used = 0;
+    for (unsigned j = 0; j < vs->inputs; ++j) used |= 1u << (vs->input[j].target - RS8_VS_V);
+    for (unsigned k = 0; k < h->words; k += RS8_VS20_PAGE) {
+        cmd->state.address = h->address[k / RS8_VS20_PAGE];
+        unsigned n = h->words - k;
+        if (n > RS8_VS20_PAGE) n = RS8_VS20_PAGE;
+        if (!nd2_request(cmd, words + k, 4*n)) return false;
+    }
+    if (!rs8_vs20_decode(&extended->program, words, h->words, used) || !rs8_vs20_run(extended, NULL))
+        return false;
+    cmd->state.address = binding->constants;
+    _Static_assert(sizeof extended->c == sizeof(RS8VS20Constants), "vertex 2.0 constants");
+    if (!nd2_request(cmd, extended->c, sizeof extended->c)) return false;
+    vs->extended = extended;
+    return true;
+}

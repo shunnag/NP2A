@@ -92,7 +92,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
                            const RS8Second *next, const RS8Second *third)
 {
     const RS8Packet *q = target->q;
-    if (v2_unavailable || q->style.shade != 2) return false;
+    if (v2_unavailable || q->style.shade != 2 || q->style.fog == RS8_FOG_FACTOR) return false;
     bool ps14 = ps && ps->program.phase14;
     // One vertex path for multipass materials, even when the pixel
     // shader version or number of fixed texture stages changes.
@@ -104,7 +104,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     if (binding) {
         if (q->count < 64 || q->stride % 4 || !rs8_viewport(&c, t, q)) return false;
         memset(&vs, 0, sizeof vs);
-        if (!rs8_vs_open(d, binding, q->stride, &vs)) return false;
+        if (!rs8_vs_open(d, binding, q->stride, &vs, NULL)) return false;
         for (unsigned j = 0; j < vs.inputs; ++j)
             if (vs.input[j].offset % 4) return false;
     } else {
@@ -131,7 +131,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     unsigned base, length;
     if ((size && !rs8_read(d, ix, q->indices, size)) ||
         !rs8_mesh_indices(q, size ? ix : NULL, indices, &base, &length) ||
-        !rs8_copy_pages(d, data + offset + padded, q->vertices + base, length)) return false;
+        !rs8_copy_vertices(d, data + offset + padded, q, base, length)) return false;
     RS8Packet copy = *q;
     if (!binding && !c.lit && !(q->fvf & 128)) copy.style.specular = 0;
     RS8Target r = *target;
@@ -192,7 +192,7 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
 {
     const RS8Packet *q = target->q;
     RS8PointDraw call;
-    if (v2_unavailable || q->count < 256 || !d->gpu || !d->page ||
+    if (v2_unavailable || q->count < 256 || q->style.fog == RS8_FOG_FACTOR || !d->gpu || !d->page ||
         !rs8_point_range(q) || !nd2_request(d, &call, sizeof call)) return false;
     RS8Context c = {0};
     const RS8Transform *t = &call.shader.vertex.triple.env.dual.model.tl;
@@ -215,7 +215,7 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
     if (queue->mesh_bytes > RS8_MESH_BYTES - padded || queue->mesh_primitives >= 1024u * 1024)
         rs8_flush();
     unsigned offset = queue->mesh_bytes;
-    if (!rs8_copy_pages(d, rs8_mesh_arena.bytes + offset, q->vertices + q->start * q->stride, length))
+    if (!rs8_copy_vertices(d, rs8_mesh_arena.bytes + offset, q, q->start * q->stride, length))
         return false;
     RS8Target r = *target;
     r.q = &copy;

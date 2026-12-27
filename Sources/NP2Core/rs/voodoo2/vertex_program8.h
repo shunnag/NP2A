@@ -5,9 +5,10 @@
 #include "vertex_layout8.h"
 
 _Static_assert(RS8_MAX_STRIDE <= 256, "vertex input byte offsets");
-static bool rs8_vs_compile(RS8VS *vs, const RS8VSCode *code, unsigned stride)
+static bool rs8_vs_inputs(RS8VS *vs, const RS8VSCode *code, unsigned stride)
 {
-    if (!stride || stride > RS8_MAX_STRIDE || code->size > RS8_VS_WORDS) return false;
+    if (!stride || stride > RS8_MAX_STRIDE) return false;
+    vs->extended = NULL;
     vs->inputs = vs->count = 0;
     for (unsigned i = 0; i < RS8_VS_INPUTS; ++i) {
         unsigned field = code->input[i];
@@ -20,6 +21,12 @@ static bool rs8_vs_compile(RS8VS *vs, const RS8VSCode *code, unsigned stride)
         vs->input[k].type = (uint8_t)type;
         vs->input[k].target = RS8_VS_V + i;
     }
+    return vs->inputs != 0;
+}
+
+static bool rs8_vs_compile(RS8VS *vs, const RS8VSCode *code, unsigned stride)
+{
+    if (code->size > RS8_VS_WORDS || !rs8_vs_inputs(vs, code, stride)) return false;
     unsigned position = 0;
     for (unsigned pc = 0; pc < code->size;) {
         if (vs->count == RS8_VS_SLOTS) return false;
@@ -28,21 +35,7 @@ static bool rs8_vs_compile(RS8VS *vs, const RS8VSCode *code, unsigned stride)
         if (i->result == RS8_VS_POS) position |= i->mask;
         pc += 2 + rs8_vs_sources(i->op);
     }
-    return vs->inputs && position == 15;
-}
-
-// Program and constant pages belong to the display driver. The only
-// supported operation on them is a fixed-size read through ND2. They are
-// not execute buffers, cannot supply host pointers and never enter a cache.
-static bool rs8_vs_open(ND2 *d, const RS8VSBinding *b, unsigned stride, RS8VS *vs)
-{
-    ND2 cmd = *d;
-    RS8VSCode code;
-    cmd.state.address = b->program;
-    if (!nd2_request(&cmd, &code, sizeof code) || !rs8_vs_compile(vs, &code, stride)) return false;
-    cmd.state.address = b->constants;
-    _Static_assert(sizeof(vs->c) == sizeof(RS8VSConstants), "vertex constants");
-    return nd2_request(&cmd, vs->c, sizeof vs->c);
+    return position == 15;
 }
 
 static inline RS8Vec rs8_vs_element(const uint8_t *p, unsigned type)
@@ -109,7 +102,25 @@ static inline RS8Vec rs8_vs_scalar(unsigned op, float x)
     }
 }
 
-static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool fog,
+#include "vertex_program20.h"
+
+// The guest pages supply bounded synchronous reads through ND2. Indexed
+// Metal submissions support only vs_1_1 and pass no extended storage.
+static bool rs8_vs_open(ND2 *d, const RS8VSBinding *b, unsigned stride, RS8VS *vs, RS8VS20 *extra)
+{
+    ND2 cmd = *d;
+    RS8VSCode code;
+    cmd.state.address = b->program;
+    if (!nd2_request(&cmd, &code, sizeof code)) return false;
+    if (code.size == RS8_VS20)
+        return rs8_vs_inputs(vs, &code, stride) && rs8_vs20_read(&cmd, b, &code, vs, extra);
+    if (!rs8_vs_compile(vs, &code, stride)) return false;
+    cmd.state.address = b->constants;
+    _Static_assert(sizeof(vs->c) == sizeof(RS8VSConstants), "vertex constants");
+    return nd2_request(&cmd, vs->c, sizeof vs->c);
+}
+
+static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, unsigned fog,
                             RS8PSUV *uv, float *size)
 {
     RS8Vec r[RS8_VS_ADDR] = {0};
@@ -118,6 +129,7 @@ static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, b
     r[RS8_VS_COLOR] = r[RS8_VS_FOG] = (RS8Vec)1.f;
     for (unsigned j = 0; j < vs->inputs; ++j)
         r[vs->input[j].target] = rs8_vs_element(src + vs->input[j].offset, vs->input[j].type);
+    if (vs->extended && !rs8_vs20_run(vs->extended, r)) return false;
     for (unsigned pc = 0; pc < vs->count; ++pc) {
         const RS8VSInstruction *i = &vs->instruction[pc];
         RS8Vec a = rs8_vs_arg(vs, r, address, i->arg[0]), b = (RS8Vec)0, v;
@@ -168,20 +180,22 @@ static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, b
     out->outside = rs8_outside(out->p);
     out->diffuse = rs8_normalize(r[RS8_VS_COLOR]);
     out->secondary = rs8_normalize(r[RS8_VS_COLOR + 1]);
-    if (fog) out->secondary.w = fminf(1, fmaxf(0, r[RS8_VS_FOG].x));
+    out->fog = fog == RS8_FOG_FACTOR ? r[RS8_VS_FOG].x : 0.f;
+    if (!isfinite(out->fog)) return false;
+    if (fog == 1) out->secondary.w = fminf(1, fmaxf(0, r[RS8_VS_FOG].x));
     out->uv = (RS8Vec){r[RS8_VS_UV].x, r[RS8_VS_UV].y, r[RS8_VS_UV + 1].x, r[RS8_VS_UV + 1].y};
     out->uv2 = r[RS8_VS_UV + 2].xy;
     if (uv) for (unsigned i = 0; i < RS8_PS14_SAMPLERS; ++i) uv->t[i] = r[RS8_VS_UV + i];
     return rs8_finite(out->uv) && isfinite(out->uv2.x) && isfinite(out->uv2.y);
 }
 
-static bool rs8_vs_attributes(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool fog,
+static bool rs8_vs_attributes(const RS8VS *vs, const uint8_t *src, RS8Clip *out, unsigned fog,
                               RS8PSUV *uv)
 {
     return rs8_vs_evaluate(vs, src, out, fog, uv, NULL);
 }
 
-static bool rs8_vs_run(const RS8VS *vs, const uint8_t *src, RS8Clip *out, bool fog)
+static bool rs8_vs_run(const RS8VS *vs, const uint8_t *src, RS8Clip *out, unsigned fog)
 {
     return rs8_vs_attributes(vs, src, out, fog, NULL);
 }

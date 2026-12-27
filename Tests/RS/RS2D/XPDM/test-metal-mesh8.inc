@@ -349,7 +349,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
         free(batch.position);
         free(batch.face);
     } else {
-        RS8Vertex *v = program ? rs8_vs_vertices(&d, &check, &call) :
+        RS8Vertex *v = program ? rs8_vs_vertices(&d, &check, &call, NULL) :
                                  rs8_model_vertices(&d, &check, &t,
                                       layers > 1 ? &next : NULL, layers == 3 ? &third : NULL);
         assert(v && check.count == q.count);
@@ -558,9 +558,9 @@ static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool 
     RS8Target target;
     assert(rs8_target(&target, NULL, 1, d, q));
     RS8Stats before = rs8_stats;
-    if (q->style.shade == 1) {
-        // Flat draws use the projected path. Keep a copy of the
-        // original first colour even if the vertex was clipped away.
+    if (q->style.shade == 1 || q->style.fog == RS8_FOG_FACTOR) {
+        // The projected path preserves the first colour of a flat
+        // face and carries unclamped fog independently of specular.
         RS8Vertex *v = rs8_model_vertices(d, q, t, NULL, NULL);
         assert(v && rs8_enqueue(&target, v));
         free(v);
@@ -581,7 +581,7 @@ static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool 
 // different W, so clipping in homogeneous coordinates divides the
 // edge at t=1/4, but the framebuffer boundary is at the midpoint.
 // The two halves should tile one exact 128-step colour or fog ramp.
-static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool recovery, bool flat)
+static void mesh_clipped_ramp(bool second_half, bool vertical, unsigned fog, bool recovery, bool flat)
 {
     enum { W = 64, N = 128, NV = 2*(N+1) };
     typedef struct { float x, y, w; uint32_t diffuse, secondary; } Vertex;
@@ -593,6 +593,13 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool re
     for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
     t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
     t.projection[14] = 0x3f000000; // (x,y,w,1) -> (x,y,0.5,w)
+    if (fog == RS8_FOG_FACTOR) {
+        // At W=1 and 3 the endpoint factors are 1.5 and -0.5.
+        // Saturation before either clipping or interpolation is visible.
+        t.fog_mode = 3;
+        t.fog_start = 0x3fc00000;
+        t.fog_end = 0x40200000;
+    }
     RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
         .size = sizeof q, .width = t.width, .height = t.height,
         .vertices = 0x100000, .bytes = NV*sizeof(Vertex), .indices = 0x110000,
@@ -612,6 +619,10 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool re
                 color = i ? 0xff00ff00 : 0xffff0000;
                 second |= i ? 0x00ff00 : 0x0000ff;
             }
+            if (fog == RS8_FOG_FACTOR) {
+                color = flat ? (i ? 0xff008000 : 0xff800000) : 0xff808080;
+                second = flat && !i ? 0x000080 : 0x40000000;
+            }
             *p++ = (Vertex){(vertical ? across : along)*w, -(vertical ? along : across)*w, w,
                             color, second};
         }
@@ -626,6 +637,10 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool re
         unsigned k = (vertical ? y : x) + (second_half ? W : 0);
         unsigned want = fog ? 0x010101*k : (k << 16) | ((255-k) << 8) | 64;
         if (flat) want = fog ? 0x010001*k : 0xff00ff;
+        if (fog == RS8_FOG_FACTOR) {
+            unsigned level = k <= 32 ? 128 : k >= 96 ? 0 : 192 - 2*k;
+            want = (flat ? 0x010001 : 0x010101) * level;
+        }
         unsigned got = view.xrgb[y*view.stride+x] & 0xffffff;
         if (got == want) continue;
         if (errors == 0)

@@ -3,6 +3,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "model8.inc"
 #include "test-program8.inc"
+#include "test-program20.inc"
 #include "test-pixel8.inc"
 
 static unsigned issue8(ND2 *d, const RS8Packet *q, unsigned op)
@@ -128,9 +129,12 @@ static void three_test(ND2 *d, V2Card *pair, unsigned cards, const RS8Dual *init
     pixels[0] = 0xff402010;
     pixels[1] = 0x007f;
     pixels[2] = 0x001ff800; // red and blue
-    RS8Vertex v[4] = {
+    // Guest XYZRHW and three float2 sets, independent of the internal
+    // rasterizer's separate fog attribute.
+    struct { float x, y, z, rw; uint32_t diffuse, secondary; float u, v, u1, v1, u2, v2; } v[4] = {
         {.x = 0, .y = 0}, {.x = 8, .y = 0}, {.x = 8, .y = 8}, {.x = 0, .y = 8}
     };
+    assert(sizeof v == q->bytes);
     for (unsigned i = 0; i < 4; ++i) {
         v[i].z = .5f;
         v[i].rw = 1;
@@ -677,6 +681,8 @@ static void integrated_gpu(void)
     assert(issue8(&d, &q, RS8_SCISSOR_PROBE) == ND2_OK);
     assert(issue8(&d, &q, RS8_PS13_PROBE) == ND2_OK);
     assert(issue8(&d, &q, RS8_PS14_PROBE) == ND2_OK);
+    assert(issue8(&d, &q, RS8_VS20_PROBE) == ND2_OK);
+    vs20_draw(&d);
     pixel_draw14(&d);
     point_draw(&d);
     assert(issue8(&d, &q, RS8_SKIN_PROBE) == ND2_OK);

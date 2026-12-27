@@ -132,16 +132,18 @@ static uint16_t rs8_index16(const uint8_t *p)
 // The runtime often reuses a large vertex buffer for many small draws.
 // Keep a translation only while the current CPU is in this synchronous
 // call. A vertex crossing a page must be copied from two validated pages.
-typedef struct {
-    ND2 *d;
-    const uint8_t *page;
-    unsigned base;
-} RS8Reader;
+#include "gather9.h"
 
 static bool rs8_source(const RS8Packet *q, RS8Reader *r, unsigned index,
                         const uint8_t **out, uint8_t split[RS8_MAX_STRIDE])
 {
     if (index >= q->bytes / q->stride) return false;
+    if (q->vertices >> 31) {
+        if (!r->gather.count && !rs8_gather_open(r, q)) return false;
+        if (!rs8_gather_vertex(r, index, split)) return false;
+        *out = split;
+        return true;
+    }
     unsigned addr = q->vertices + q->stride * index, off = addr & (ND2_PAGE - 1);
     const uint8_t *src;
     if (off + q->stride <= ND2_PAGE) {
@@ -177,6 +179,12 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
     }
     if (q->fvf & 128) {
         memcpy(&v->secondary, src, 4);
+        src += 4;
+    }
+    v->fog = 0.f;
+    if (q->fvf & RS8_FVF_FOG) {
+        memcpy(&v->fog, src, 4);
+        if (!isfinite(v->fog)) return false;
         src += 4;
     }
     v->u = v->v = v->u1 = v->v1 = v->u2 = v->v2 = 0;
@@ -367,7 +375,7 @@ static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigne
     // An index below the minimum will remain out of range after addition.
     if (q->start > 65535 && (!q->indices || q->start < 0u - 65535u)) return false;
     if (stride != q->stride || !stride || stride > RS8_MAX_STRIDE || !d->page ||
-        !rs8_range(q->vertices, q->bytes) || q->bytes < stride || q->bytes % stride ||
+        !rs8_vertex_range(q) || q->bytes < stride || q->bytes % stride ||
         q->bytes > RS8_MAX_VERTICES * stride ||
         q->count > RS8_MAX_PRIMITIVES || !q->count ||
         q->primitive < RS8_SINGLE || q->primitive > RS8_FAN ||
@@ -386,8 +394,9 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
     // not add a white highlight after the texture cascade.
     if (!(q->fvf & 128)) q->style.specular = 0;
     unsigned stride = 16 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4 + coords * 8;
+    if (q->fvf & RS8_FVF_FOG) stride += 4;
     unsigned size;
-    if ((q->fvf & ~0xfc0u) != 4 || coords > 8 || (q->image.levels && q->style.stage.coord >= coords) ||
+    if ((q->fvf & ~(0xfc0u | RS8_FVF_FOG)) != 4 || coords > 8 || (q->image.levels && q->style.stage.coord >= coords) ||
         (next->image.levels && next->stage.coord >= coords) || (third && third->image.levels && third->stage.coord >= coords) ||
         !rs8_input(d, q, stride, &size)) return NULL;
     unsigned out = 3 * q->count * sizeof(RS8Vertex);
@@ -533,7 +542,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
     for (unsigned j = 0; j < 3; ++j) {
         color[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].diffuse);
         extra[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].secondary);
-        if (s->shade == 1 && s->fog) extra[j].w = rs8_rgba(v[j].secondary).w;
+        if (s->shade == 1 && s->fog == 1) extra[j].w = rs8_rgba(v[j].secondary).w;
         uv[j] = (RS8Color){v[j].u, v[j].v, v[j].u1, v[j].v1};
         uv2[j] = (RS8UV){v[j].u2, v[j].v2};
         if (!affine) {
@@ -638,7 +647,12 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             if (s->specular || s->fog) {
                 float a = src.w;
                 if (s->specular) src = rs8_normalize(src + second);
-                if (s->fog) src = fog + (src - fog) * second.w;
+                if (s->fog) {
+                    float factor = second.w;
+                    if (s->fog == RS8_FOG_FACTOR)
+                        factor = fminf(1.f, fmaxf(0.f, w0 * v[0].fog + w1 * v[1].fog + w2 * v[2].fog));
+                    src = fog + (src - fog) * factor;
+                }
                 src.w = a;
             }
             if (s->blend) {
@@ -689,20 +703,26 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     RS8Target r;
     if (!nd2_request(d, &q, sizeof q) || !rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
     bool clipped = (q.op & RS8_SCISSOR) != 0;
-    q.op &= ~RS8_SCISSOR;
+    bool gather = (q.op & RS8_GATHER) != 0;
+    bool separate = (q.op & RS8_SEPARATE_FOG) != 0;
+    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
     bool program = q.op == RS8_VS_DRAW;
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6;
+    bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
+    if ((gather || separate) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
+    if (q.style.fog) q.style.fog = separate ? RS8_FOG_FACTOR : 1;
+    if (drawing && (q.vertices >> 31) != gather) return ND2_INVALID;
     if (clipped) {
         if (pair || (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) ||
             q.left >= q.right || q.top >= q.bottom || q.right > q.width || q.bottom > q.height)
             return ND2_INVALID;
         r.scissor = (RS8Rect){q.left, q.top, q.right, q.bottom};
     }
-    if (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) {
+    if (!drawing) {
 #ifdef RS8_DEFER
         if (q.op != RS8_END || !rs8_submit_end(d))
 #endif
@@ -719,6 +739,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (result != ND2_OK) return result;
         break;
     }
+    case RS8_VS20_PROBE:
     case RS8_PS14_PROBE:
     case RS8_PS13_PROBE:
     case RS8_SCISSOR_PROBE:
@@ -807,6 +828,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             break;
         }
 #endif
+        bool vs20 = false;
         if (q.primitive == RS8_POINTS) {
             RS8PSBatch points = {.budget = RS8_AREA_LIMIT};
             if (!rs8_points(d, &q, &points, NULL, program, dual, triple)) {
@@ -815,7 +837,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             }
             verts = points.position;
             q.count = points.visible;
-        } else if (program) verts = rs8_vs_vertices(d, &q, &draw);
+            vs20 = points.vs20;
+        } else if (program) verts = rs8_vs_vertices(d, &q, &draw, &vs20);
         else if (q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL || q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL)
             verts = rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL,
                                        triple ? &state->third : NULL);
@@ -823,6 +846,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (!verts) return ND2_INVALID;
 #ifdef RS8_METAL
         rs8_stats.draws++;
+        if (vs20) ++rs8_stats.vs20_draws;
 #endif
         if (q.count && !rs8_enqueue(&r, verts)) {
 #ifdef RS8_METAL

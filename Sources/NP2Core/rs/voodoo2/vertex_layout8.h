@@ -8,6 +8,9 @@ struct RS8VS {
     RS8VSInstruction instruction[RS8_VS_SLOTS];
     struct { uint8_t offset, type, target; } input[RS8_VS_INPUTS];
     unsigned count, inputs;
+    // Present only for synchronous CPU transformation. Indexed Metal
+    // commands carry a null here and retain the original 1.1 layout.
+    const struct RS8VS20 *extended;
 };
 
 // Keep the validated CPU decoder and Metal input layout in lockstep.

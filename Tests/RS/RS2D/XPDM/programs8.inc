@@ -3,6 +3,9 @@
 // live declarations and program constants in the owning Direct3D context.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 enum { CREATE_VS = 45, DELETE_VS = 46, CONSTANTS_VS = 48 };
+#ifdef RS_XPDM_GPU
+enum { CONSTANTS_VSI = 77, CONSTANTS_VSB = 83 };
+#endif
 
 static void free_programs8(Frame *f)
 {
@@ -13,6 +16,7 @@ static void free_programs8(Frame *f)
         f->decl[i] = NULL;
     }
     f->declaration = 0;
+    f->gather.count = 0;
     f->function = NULL;
     while (f->function_count) {
         unsigned i = --f->function_count;
@@ -84,6 +88,17 @@ static BOOL vs_declare8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
     return FALSE;
 }
 
+static BOOL vs_semantic9(DWORD *semantic, DWORD usage, DWORD dest)
+{
+    unsigned reg = dest & 0x7ff;
+    if ((usage & ~0x000f000fu) != 0x80000000u || (usage & 15) > 13 ||
+        (dest & ~0x7ffu) != 0x900f0000u || reg >= RS8_VS_INPUTS || semantic[reg]) return FALSE;
+    DWORD id = 1 + (usage & 0x000f000fu);
+    for (unsigned k = 0; k < RS8_VS_INPUTS; ++k) if (semantic[k] == id) return FALSE;
+    semantic[reg] = id;
+    return TRUE;
+}
+
 // Strip comments and DEF data while the DP2 command buffer is pinned.
 // Only complete instructions from the supported register files survive.
 static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes, DWORD *semantic)
@@ -105,12 +120,7 @@ static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes, DWORD *s
             // vs_1_1 from DDI 9 declares v# by semantic. It is not
             // executable code and need not occupy a shader slot.
             if (bytes < 12 || count) return FALSE;
-            DWORD usage = wide(p + 4), dest = wide(p + 8), reg = dest & 0x7ff;
-            if ((usage & ~0x000f000fu) != 0x80000000u || (usage & 15) > 13 ||
-                (dest & ~0x7ffu) != 0x900f0000u || reg >= RS8_VS_INPUTS || semantic[reg]) return FALSE;
-            DWORD id = 1 + (usage & 0x000f000fu);
-            for (unsigned k = 0; k < RS8_VS_INPUTS; ++k) if (semantic[k] == id) return FALSE;
-            semantic[reg] = id;
+            if (!vs_semantic9(semantic, wide(p + 4), wide(p + 8))) return FALSE;
             p += 12;
             bytes -= 12;
         } else if (op == 81) {
@@ -230,23 +240,37 @@ static BOOL set_vertex8(Frame *f, DWORD handle)
 static BOOL program_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD *off, DWORD length)
 {
     if (!n || n > 65535) return FALSE;
-    unsigned header = code == CREATE_VS ? 12 : code == CONSTANTS_VS ? 8 : 4;
+    unsigned header = code == CREATE_VS ? 12 : code == DELETE_VS ? 4 : 8;
     for (unsigned j = 0; j < n; ++j) {
         if (!allow(*off, header, length)) return FALSE;
         const BYTE *p = data + *off;
         *off += header;
         DWORD key = wide(p);
-        if (code == CONSTANTS_VS) {
+        if (header == 8) {
             DWORD count = wide(p + 4);
-            if (!count || !allow(key, count, RS8_VS_CONSTANTS) || !allow(*off, count * 16, length))
-                return FALSE;
+            unsigned limit = RS8_VS_CONSTANTS, step = 16;
+            void *base = &f->constants;
+#ifdef RS_XPDM_GPU
+            if (f->vs20) {
+                if (code == CONSTANTS_VS) {
+                    limit = RS8_VS20_CONSTANTS;
+                    base = &f->constants20;
+                } else {
+                    limit = 16;
+                    if (code == CONSTANTS_VSI) base = &f->vs_int;
+                    else { base = &f->vs_bool; step = 4; }
+                }
+            } else if (code != CONSTANTS_VS) return FALSE;
+#endif
+            if (!count || !allow(key, count, limit) || !allow(*off, count * step, length)) return FALSE;
+            BYTE *dst = (BYTE *)base + key * step;
 #ifdef RS_XPDM_GPU
             if (f->recording) {
-                if (!block_field8(f, f->constants.bits[key], p + 8, count * 16)) return FALSE;
+                if (!block_field8(f, dst, p + 8, count * step)) return FALSE;
             } else
 #endif
-            vertex_copy8(f->constants.bits[key], p + 8, count * 16);
-            *off += count * 16;
+            vertex_copy8(dst, p + 8, count * step);
+            *off += count * step;
             continue;
         }
         if (!key) return FALSE;

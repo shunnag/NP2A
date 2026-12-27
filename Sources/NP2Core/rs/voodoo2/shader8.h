@@ -21,8 +21,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
     constant bool levelZero = baseOnly || rgb565 || variant == 4;
-    struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2; };
+    struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2, fog; };
     struct Face { V v[3]; uint material; float inverse, lod, lod1, lod2; };
+    static_assert(sizeof(V) == 52 && sizeof(Face) == 176, "separate fog stream");
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
     template<class I> inline bool activeStage(I &im) { return im.levels || im.format == 15; }
     struct Stage {
@@ -287,7 +288,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint j = s.shade == 1 ? 0 : 1, k = j * 2;
         float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
         float4 second = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
-        if (s.shade == 1 && s.fog)
+        if (s.shade == 1 && s.fog == 1)
             second.w = w.x * rgba(v[0].secondary).w + w.y * rgba(v[1].secondary).w + w.z * rgba(v[2].secondary).w;
         bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
         if (ps) {
@@ -384,7 +385,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
             if (s.fog) {
                 float3 fog = rgba(s.fogColor).rgb;
-                src.rgb = fog + (src.rgb - fog) * second.w;
+                float factor = s.fog == 2 ? saturate(w.x * v[0].fog + w.y * v[1].fog + w.z * v[2].fog) : second.w;
+                src.rgb = fog + (src.rgb - fog) * factor;
             }
         }
         if (s.blend) {

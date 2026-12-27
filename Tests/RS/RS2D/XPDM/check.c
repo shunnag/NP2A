@@ -367,6 +367,8 @@ typedef struct {
     unsigned cards;
     V2Card *pair;
     int deny;
+    BYTE *shader_pages;
+    BYTE *gather_page;
 } Machine;
 
 static uint8_t *fetch_page(void *ctx, uint32_t address, bool write)
@@ -374,7 +376,10 @@ static uint8_t *fetch_page(void *ctx, uint32_t address, bool write)
     Machine *m = ctx;
     assert(!write);
     if (address == 0x4000) return m->pages[0];
+    if (address == 0x80004000u) return m->gather_page;
     if (!m->deny && address == 0x5000) return m->pages[1];
+    if (m->shader_pages && address >= 0x6000 && address < 0xa000)
+        return m->shader_pages + (address - 0x6000);
     return NULL;
 }
 

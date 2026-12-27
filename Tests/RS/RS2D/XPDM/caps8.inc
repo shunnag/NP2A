@@ -130,6 +130,17 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                                 D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFLINEAR;
             out.declTypes = 1; // D3DDTCAPS_UBYTE4
             out.adapters = out.targets = 1;
+            if (primary && primary->vs20) {
+                out.common.MaxStreams = RS8_STREAMS;
+                // Receive the unclamped factor between specular and
+                // texture coordinates for software vertex processing.
+                out.common.PrimitiveMiscCaps |= 0x2000; // _NT_D3DPMISCCAPS_FOGINFVF
+                out.common.VertexShaderVersion = RS8_VS20;
+                out.common.MaxVertexShaderConst = RS8_VS20_CONSTANTS;
+                out.vs20[2] = 12; // NumTemps, no dynamic control flow
+                out.vs20[3] = RS8_VS20_DEPTH;
+                out.maxVS = RS8_VS20_EXEC;
+            }
             d->dwActualSize = min(sizeof out, expected);
             vertex_copy8(args, &out, d->dwActualSize);
             break;

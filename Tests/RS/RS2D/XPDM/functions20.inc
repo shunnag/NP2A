@@ -1,0 +1,82 @@
+// DDI 9 vs_2_0. Copy parameter words while the DP2 stream is pinned.
+// Neither DEF data nor comment payloads consume executable space.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static BOOL vs_code20(VertexFunction20 *s, const BYTE *p, unsigned bytes)
+{
+    if (bytes < 8 || wide(p) != RS8_VS20) return FALSE;
+    unsigned inputs = 0;
+    p += 4;
+    bytes -= 4;
+    while (bytes >= 4) {
+        unsigned t = wide(p);
+        if (t == 0xffff) {
+            if (bytes != 4) return FALSE;
+            // Keep the instruction table off the kernel stack. The host
+            // independently performs the same validation before drawing.
+            RS8VS20Program *check = EngAllocMem(0, sizeof(*check), 0x32465352);
+            if (!check) return FALSE;
+            BOOL ok = rs8_vs20_decode(check, s->words, s->count, inputs);
+            EngFreeMem(check);
+            if (ok) s->base.shader.code.size = RS8_VS20;
+            return ok;
+        }
+        unsigned n = (1 + (t >> 24)) * 4;
+        if ((t & 0x8000ffffu) == 0xfffe) {
+            n = (1 + (t >> 16)) * 4;
+            if (n > bytes) return FALSE;
+        } else if (n > bytes) return FALSE;
+        else if (t == 0x0200001f) {
+            unsigned dest = wide(p + 8);
+            if (s->count || !vs_semantic9(s->base.semantic, wide(p + 4), dest)) return FALSE;
+            inputs |= 1u << (dest & 0x7ff);
+        } else if (t == 0x05000051) {
+            unsigned d = wide(p + 4), k = d & 255;
+            if ((d & ~255u) != 0xa00f0000u) return FALSE;
+            vertex_copy8(s->initial.bits[k], p + 8, 16);
+            s->defined[k / 32] |= 1u << (k % 32);
+            s->base.local_constants = TRUE;
+        } else if (t == 0x05000030) {
+            unsigned d = wide(p + 4), k = d & 15;
+            if ((d & ~15u) != 0xf00f0000u) return FALSE;
+            vertex_copy8(s->integers[k], p + 8, 16);
+            s->defined_i |= 1u << k;
+        } else if (t == 0x0200002f) {
+            unsigned d = wide(p + 4), k = d & 15;
+            if ((d & ~15u) != 0xe00f0800u) return FALSE;
+            unsigned mask = 1u << k;
+            s->booleans = (s->booleans & ~mask) | (wide(p + 8) ? mask : 0);
+            s->defined_b |= mask;
+        } else {
+            if (n / 4 > RS8_VS20_WORDS - s->count) return FALSE;
+            vertex_copy8(s->words + s->count, p, n);
+            s->count += n / 4;
+        }
+        p += n;
+        bytes -= n;
+    }
+    return FALSE;
+}
+
+static const void *constants20(Frame *f, VertexFunction20 *s)
+{
+    RS8VS20Header h;
+    h.words = s->count;
+    h.address[0] = address8(s->words);
+    h.address[1] = address8(s->words + RS8_VS20_PAGE);
+    h.booleans = s->booleans;
+    for (unsigned j = 0; j < 16; ++j) {
+        unsigned mask = 1u << j;
+        if (!(s->defined_b & mask) && f->vs_bool[j]) h.booleans |= mask;
+        vertex_copy8(h.integers[j], s->defined_i & mask ? s->integers[j] : f->vs_int[j], 16);
+    }
+    vertex_copy8(s->base.shader.code.code, &h, sizeof h);
+    if (!s->base.local_constants) return &f->constants20;
+    vertex_copy8(&f->local_vs20, &f->constants20, sizeof f->local_vs20);
+    for (unsigned j = 0; j < RS8_VS20_CONSTANTS / 32; ++j) {
+        for (unsigned bits = s->defined[j]; bits; bits &= bits - 1) {
+            unsigned i = j * 32 + __builtin_ctz(bits);
+            vertex_copy8(f->local_vs20.bits[i], s->initial.bits[i], 16);
+        }
+    }
+    return &f->local_vs20;
+}

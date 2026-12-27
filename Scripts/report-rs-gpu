@@ -13,7 +13,7 @@ import zlib
 
 REQUIRED = frozenset("frame ns width height bpp flip ends draws metal direct refused replays "
                      "submit_ns copy_ns".split())
-PRIMITIVE_TOTALS = ("batches", "indexed", "object_draws", "points")
+PRIMITIVE_TOTALS = ("batches", "indexed", "object_draws", "points", "vs20_draws")
 SHADER_TOTALS = ("pixel_shaders", "two_phase", "shader_depth", "six_samplers")
 TRANSFER_TOTALS = ("flush_ns",)
 HOST_TOTALS = ("core_frames", "outside_ns")
@@ -91,6 +91,10 @@ def load_trace(lines):
                     raise ValueError("inconsistent Metal timing delta")
         if fields.get("indexed", 0) + fields.get("points", 0) > fields["metal"]:
             raise ValueError("inconsistent Metal primitive counters")
+        if "vs20_draws" in fields:
+            last = previous or {}
+            if fields["vs20_draws"] - last.get("vs20_draws", 0) > fields["draws"] - last.get("draws", 0):
+                raise ValueError("inconsistent vertex shader counters")
         if any(k in fields for k in SHADER_TOTALS):
             if not all(k in fields for k in SHADER_TOTALS):
                 raise ValueError("incomplete pixel shader counters")

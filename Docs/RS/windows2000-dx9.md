@@ -4,7 +4,7 @@
 
 PC-9821版Windows 2000 SP4上で、Microsoftの `Direct3DCreate9` から `D3DDEVTYPE_HAL` を開きます。[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/demo.c)はシステムディレクトリの `d3d9.dll` を明示的に読み込みます。参照ラスタライザやD3DXは使いません。ランタイムがなければエラーを表示して終了します。
 
-Windowsのランタイムと表示ドライバの間のインターフェイスをDDIと呼びます。RS-GPU 0.7系はDirect3D 9の[以前のDDIを扱う経路](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_dd_getddiversiondata)を使います。0.8系では[DDI 9](#ddi-9の実験版)を選べます。両方で固定機能、頂点・ピクセルシェーダー1.1、単一のカラーターゲットとD16を検査します。シェーダーモデル2・3、複数の同時描画先、DirectX 9.0cの全機能には対応していません。
+Windowsのランタイムと表示ドライバの間のインターフェイスをDDIと呼びます。RS-GPU 0.7系はDirect3D 9の[以前のDDIを扱う経路](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_dd_getddiversiondata)を使います。0.8系では[DDI 9](#ddi-9の実験版)を選べます。両方で固定機能、頂点・ピクセルシェーダー1.1、単一のカラーターゲットとD16を検査します。0.8.4では対応するMac版で頂点シェーダー2.0とピクセルシェーダー1.4まで試せます。ピクセルシェーダー2.0、シェーダーモデル3、複数の同時描画先を含め、DirectX 9.0cには未対応の機能が残っています。
 
 ## PC-9821版Windows 2000 SP4での導入記録
 
@@ -37,16 +37,16 @@ WindowsやDirectXを自動変更する処理はエミュレータにも表示ド
 ```sh
 Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --llvm-mingw "$llvm" --ddi-headers "$headers" \
-    --output "$WORK/rs803.hdm"
+    --output "$WORK/rs804.hdm"
 ```
 
-このFDには0.8.3の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
+このFDには0.8.4の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
 ### Direct3D 9の描画とリセット
 
-- [頂点の並び](../../Tests/RS/RS2D/XPDM/declarations9.inc)と[頂点シェーダー](../../Tests/RS/RS2D/XPDM/functions9.inc)を別々に登録し、用途と番号で対応付けます。入力は1ストリームです。頂点・ピクセルシェーダーの `def` と[アプリが設定した定数](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-registers-constant-float)を分け、シェーダーを変えた後や描画状態を復元した後の値を検査します。
+- [頂点の並び](../../Tests/RS/RS2D/XPDM/declarations9.inc)と[頂点シェーダー](../../Tests/RS/RS2D/XPDM/functions9.inc)を別々に登録し、用途と番号で対応付けます。入力は0.8.3までの1ストリームから、0.8.4で最大8ストリームに増えました。頂点・ピクセルシェーダーの `def` と[アプリが設定した定数](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-registers-constant-float)を分け、シェーダーを変えた後や描画状態を復元した後の値を検査します。
 - [カラーと深度の指定](../../Tests/RS/RS2D/XPDM/targets8.inc)は異なる命令で届きます。両方がそろう前に片側を切り替えると途中でサイズが合わなくなるので、次の描画や消去で組み合わせを検査します。
 - 解像度や色深度の変更で描画用のコンテキストが作り直されても、管理テクスチャの元画像は生きています。[システムメモリ上の画像](../../Tests/RS/RS2D/XPDM/blits9.inc)はDirectDrawのローカルオブジェクトごとに区別し、[解放通知](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_destroyddlocal)で破棄します。転送時に全ミップレベルの範囲を検査し、必要な行をコピーする間だけゲストOSにメモリの保護を依頼します。Mac側の非同期描画からアプリの仮想アドレスにはアクセスしません。
 
@@ -126,6 +126,21 @@ Mac側 `41c5bea` のローカル署名済み通常版で、Windowsのハード�
 別に、3DMark2001 SE ProでAdvanced Pixel Shaderだけを選び、同じMac側のコアで比較しました。0.8.0では1画面45回の描画のうち44回、0.8.3では44回のうち43回がピクセルシェーダーです。0.8.3の水面では1画面に1回、8,554枚の三角形に対して `bem` と2段階の計算を使う1.4のシェーダーが届きました。水面の描画中に記録した7,460画面すべてでこの2段階の計算を実行し、命令の拒否と再実行は0件でした。舟や桟橋の反射と水中の魚を目視しました。全画素を実機と比較した結果ではありません。
 
 **Macの旧版で試すときは、Windowsを正常終了してからHDDの複製を起動してください。** 新版で保存した実行中のWindowsを旧版に読み込むと、ゲストに新版の機能情報が残り、描画に失敗することがあります。0.8.3を入れたHDDを1.3までのMac版で起動すると `/ps13` で42画面、1.1までのMac版で起動すると `/surface` で36画面が一致しました。旧版の計測には、新しい機能を照会したときの拒否も含まれます。
+
+### 0.8.4の頂点シェーダー2.0
+
+`A:\RSDX9.EXE /vs20` と `A:\RSDX9.EXE /vs20sw` で、上記の検査に[2種類の画面](../../Guest/Windows2000/Voodoo2/d3d9/vs20.inc)を加えます。前者はハードウェア頂点処理でRSに変換を依頼し、後者はMicrosoftのソフトウェア頂点処理を使います。どちらもピクセル処理はHALです。
+
+- 8本の頂点バッファを別々のオフセットと間隔で読み、最後の6本の値から `oFog` を作ります。反射色のアルファは128、霧の係数は−0.5から1.5です。霧を頂点で0～1に丸めたり、反射色と同じ場所に格納したりすると、中央の濃淡が変わります。
+- `c252` から `c255` の行列で位置を求めます。`i15` によるループ中の相対参照と、`b15` による分岐で `mova` を使った相対参照を組み合わせて色を決めます。各画面で近い面の後ろにもう1枚重ねて、深度も検査します。
+
+今回のWindows 2000 SP4とDirectX 9.0cでは、[機能の照会](../../Tests/RS/RS2D/XPDM/caps8.inc)で `MaxStreams` を8以上にし、かつ `_NT_D3DPMISCCAPS_FOGINFVF` を返す必要がありました。片方だけを外した試験でも `GetDeviceCaps` が失敗しました。ソフトウェア頂点処理では、実際に `0x21c4` の頂点形式で反射色の直後に32ビットの浮動小数点の霧が届きました。RSではクリッピングと補間の間もこの値を保持し、画素で適用するときに範囲を制限します。別の試験で、画面の外に出る三角形の平坦着色と補間着色を両方試し、Metalと送信失敗時のCPU再描画で計131,072画素を照合しました。
+
+[命令列](../../Sources/NP2Core/rs/voodoo2/program20.h)はゲストとMacの両方で検査します。`vs_2_0` の[命令](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-vs-instructions-vs-2-0)に対し、浮動小数点定数256組、整数定数16組、真偽値16個、一時レジスタ12組を用意します。[静的な分岐と繰り返し](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-vs-instructions-flow-control)については、描画の前に定数から実行経路をたどります。格納は256命令スロット、実行は65,535スロットに制限します。[複数のバッファ](../../Sources/NP2Core/rs/voodoo2/gather9.h)から宣言に必要な範囲だけを読み、[頂点の変換](../../Sources/NP2Core/rs/voodoo2/vertex_program20.h)はMacのCPUで実行します。ピクセル処理には引き続きMetalを使えます。動的な分岐や頂点テクスチャの読み出しには対応していません。
+
+**画面モードを変えた後の黒画面**も修正しました。ソフトウェア頂点処理で16ビットから32ビットに切り替えた後、描画先の変更命令がドライバに届く前に、古い描画先と同じ番号の頂点バッファが作られて解放されました。旧処理はこの時点で描画用の状態をすべて破棄していました。[Microsoftの解放通知の仕様](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_createsurfaceex)に合わせ、`CreateSurfaceEx` によるシステムメモリの解放と `DdDestroySurface` によるビデオメモリの解放を区別します。
+
+修正後の非公開の検証用ディスクで、両方の頂点処理を順に試しました。各回とも再設定5回、66画面、ゲスト側1,105,920画素が一致しました。両方を合わせた描画は258回、三角形516枚で、拒否と再描画は0件でした。頂点シェーダー1.1までのMac版で同じドライバ入りのHDDを電源投入から起動し、`/ps14` の54画面、909,312画素も確認しました。旧版は新機能への問い合わせを14回拒否します。
 
 ## RS-GPU 0.7.13で直した問題
 

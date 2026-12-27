@@ -38,7 +38,13 @@ static void link_vertex9(Frame *f, const VertexDecl9 *decl)
 {
     DWORD fvf = decl ? decl->fvf : f->declaration;
     f->active_vs = NULL;
+    f->gather.count = 0;
+    BOOL repeat = f->vs20 && f->stream.vb && !f->stream.stride;
     if (!f->function || (fvf & 14) == 4) {
+        if (decl && fvf && (decl->packed || repeat)) {
+            f->gather.count = decl->count;
+            vertex_copy8(f->gather.field, decl->fixed, decl->count * sizeof(RS8Field));
+        }
         f->stream.fvf = fvf;
         return;
     }
@@ -47,13 +53,21 @@ static void link_vertex9(Frame *f, const VertexDecl9 *decl)
     f->stream.fvf = 0;
     if (!f->declaration) return;
     VertexFunction9 *fn = f->function;
+    unsigned packed = 0;
     for (unsigned i = 0; i < RS8_VS_INPUTS; ++i) {
         DWORD id = fn->semantic[i], field = 0;
         if (!id) continue;
         if (decl) {
             for (unsigned j = 0; j < decl->count; ++j)
                 if (decl->element[j].semantic == id - 1) {
-                    field = decl->element[j].field;
+                    const Element9 *e = &decl->element[j];
+                    field = e->field;
+                    if (decl->multiple || repeat) {
+                        RS8Field part = input_field9(e);
+                        f->gather.field[f->gather.count++] = part;
+                        field = (packed << 8) | (field & 255);
+                        packed += part.size;
+                    }
                     break;
                 }
         } else field = fvf_input9(fvf, id - 1);
@@ -72,11 +86,14 @@ static BOOL set_func9(Frame *f, DWORD key)
     return set_decl9(f, f->declaration);
 }
 
+#include "functions20.inc"
+
 // Unlike DDI 8, a DEF is local to its shader and takes priority over
 // subsequent global writes. Never leak that override into other shaders.
-static const RS8VSConstants *constants9(Frame *f)
+static const void *constants9(Frame *f)
 {
     VertexFunction9 *fn = f->function;
+    if (fn->shader.code.size == RS8_VS20) return constants20(f, (VertexFunction20 *)fn);
     if (!fn->local_constants) return &f->constants;
     vertex_copy8(&f->local_vs, &f->constants, sizeof f->local_vs);
     for (unsigned j = 0; j < (RS8_VS_CONSTANTS + 31) / 32; ++j) {
@@ -114,10 +131,15 @@ static BOOL function9(Frame *f, DWORD op, DWORD count, const BYTE *data, DWORD *
         DWORD bytes = wide(data + *off);
         *off += 4;
         if ((bytes & 3) || !allow(*off, bytes, length)) return FALSE;
-        VertexFunction9 *fn = EngAllocMem(FL_ZERO_MEMORY, sizeof(*fn), 0x39465352);
+        BOOL sm2 = bytes >= 4 && wide(data + *off) == RS8_VS20;
+        if (sm2 && !f->vs20) return FALSE;
+        unsigned size = sm2 ? sizeof(VertexFunction20) : sizeof(VertexFunction9);
+        VertexFunction9 *fn = EngAllocMem(FL_ZERO_MEMORY, size, 0x39465352);
         if (!fn) return FALSE;
         fn->shader.handle = key;
-        if (!vs_code8(&fn->shader, data + *off, bytes, fn->semantic)) {
+        BOOL ok = sm2 ? vs_code20((VertexFunction20 *)fn, data + *off, bytes) :
+                         vs_code8(&fn->shader, data + *off, bytes, fn->semantic);
+        if (!ok) {
             EngFreeMem(fn);
             return FALSE;
         }

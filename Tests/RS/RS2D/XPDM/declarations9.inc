@@ -23,16 +23,25 @@ static int fixed_slot9(unsigned usage, unsigned index)
     }
 }
 
-static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count)
+static RS8Field input_field9(const Element9 *e)
 {
-    unsigned in[RS8_VS_INPUTS] = {0}, end = 0;
+    return (RS8Field){e->stream, e->field >> 8, rs8_vs_width((e->field & 255) - 1)};
+}
+
+static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count, unsigned streams)
+{
+    unsigned in[RS8_VS_INPUTS] = {0}, end[RS8_STREAMS] = {0};
+    const Element9 *order[RS8_VS_INPUTS] = {0};
     BOOL transformed = FALSE, fixed = TRUE;
     for (unsigned i = 0; i < count; ++i, p += 8) {
         DWORD offset = word(p + 2), type = p[4], usage = p[6], index = p[7];
-        unsigned bytes = rs8_vs_width(type);
-        if (word(p) || (offset & 3) || offset < end || !bytes || offset + bytes > RS8_MAX_STRIDE ||
+        unsigned bytes = rs8_vs_width(type), stream = word(p);
+        if (stream >= streams || (offset & 3) || offset < end[stream] ||
+            !bytes || offset + bytes > RS8_MAX_STRIDE ||
             p[5] || usage > 13 || index > 15) return FALSE;
-        end = offset + bytes;
+        end[stream] = offset + bytes;
+        if (stream) decl->multiple = TRUE;
+        decl->element[i].stream = stream;
         DWORD semantic = usage | (index << 16);
         for (unsigned j = 0; j < i; ++j)
             if (decl->element[j].semantic == semantic) return FALSE;
@@ -42,10 +51,27 @@ static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count)
         int slot = fixed_slot9(usage, index);
         if (slot < 0) fixed = FALSE;
         else if (in[slot]) return FALSE;
-        else in[slot] = decl->element[i].field;
+        else {
+            in[slot] = decl->element[i].field;
+            order[slot] = &decl->element[i];
+        }
     }
     decl->count = count;
-    if (fixed) fixed_layout8(in, transformed, &decl->fvf);
+    if (fixed) {
+        // The fixed-function host expects tightly packed FVF order.
+        // Keep compatible single-buffer layouts on the ordinary path.
+        unsigned stride = 0, k = 0;
+        decl->packed = decl->multiple;
+        for (unsigned j = 0; j < RS8_VS_INPUTS; ++j) if (order[j]) {
+            RS8Field field = input_field9(order[j]);
+            decl->fixed[k++] = field;
+            if (field.offset != stride) decl->packed = TRUE;
+            in[j] = (stride << 8) | (in[j] & 255);
+            stride += field.size;
+        }
+        if ((!decl->packed || streams > 1) && stride <= RS8_MAX_STRIDE)
+            fixed_layout8(in, transformed, &decl->fvf);
+    }
     return !transformed || decl->fvf;
 }
 
@@ -89,7 +115,7 @@ static BOOL declaration9(Frame *f, DWORD op, DWORD count, const BYTE *data, DWOR
         VertexDecl9 *decl = EngAllocMem(FL_ZERO_MEMORY, sizeof(*decl), 0x39445352);
         if (!decl) return FALSE;
         decl->handle = key;
-        if (!elements9(decl, data + *off, n)) {
+        if (!elements9(decl, data + *off, n, f->vs20 ? RS8_STREAMS : 1)) {
             EngFreeMem(decl);
             return FALSE;
         }

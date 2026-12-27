@@ -115,7 +115,7 @@ static void quad(RS8Vertex v[6], float x, float y, float w, float h, float repea
         float u = (float)(corners[i] & 1), t = (float)(corners[i] >> 1);
         v[i] = (RS8Vertex){x + w * u, y + h * t, .15f + .5f * u + .3f * t, .375f,
                            random_word(), random_word(), (u - .2f) * repeat, (t - .2f) * repeat, t * .75f, u * .25f,
-                           (1.f - u) * repeat, .25f + t};
+                           (1.f - u) * repeat, .25f + t, 0.f};
     }
 }
 
@@ -1126,8 +1126,11 @@ int main(void)
     mesh_perspective(4, false);
     mesh_perspective(4, true);
     for (unsigned mask = 0; mask < 32; ++mask)
-        mesh_clipped_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
+        mesh_clipped_ramp(mask & 1, mask & 2, !!(mask & 4), mask & 8, mask & 16);
     puts("RS-GPU clipped flat and smooth colours with fog, 262144 pixels exact on Metal and replay");
+    for (unsigned mask = 0; mask < 16; ++mask)
+        mesh_clipped_ramp(mask & 1, mask & 2, RS8_FOG_FACTOR, mask & 4, mask & 8);
+    puts("RS-GPU independent vertex fog, 131072 clipped pixels exact on Metal and replay");
     for (unsigned mask = 0; mask < 8; ++mask)
         mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU subpixel ramps, 32768 D16 values + 32768 texture samples exact on Metal and replay");

@@ -40,7 +40,7 @@ static BOOL send8(Frame *f, unsigned op)
         return TRUE;
     }
 #endif
-    if (op == RS8_VS_DRAW) {
+    if (op == RS8_VS_DRAW || op == (RS8_VS_DRAW | RS8_GATHER)) {
         assert(f->active_vs && f->binding.program && f->binding.constants);
         f->packet.op = op;
         ++pushes;
@@ -48,6 +48,7 @@ static BOOL send8(Frame *f, unsigned op)
     }
 #endif
     assert(op == RS8_DRAW || op == RS8_CLEAR || op == RS8_MODEL || op == (RS8_MODEL | RS8_SCISSOR) ||
+           op == (RS8_MODEL | RS8_GATHER) ||
            op == RS8_DUAL || op == RS8_DUAL_MODEL || op == RS8_ENV || op == RS8_ENV_MODEL ||
            op == RS8_TRIPLE || op == RS8_TRIPLE_MODEL);
     f->packet.op = op;
@@ -334,6 +335,8 @@ int main(void)
     test_layout9();
     test_ps9();
     test_functions9();
+    test_functions20();
+    test_streams9();
     test_targets9();
     test_upload9();
     test_blits9();

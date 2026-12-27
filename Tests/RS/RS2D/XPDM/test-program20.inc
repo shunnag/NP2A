@@ -1,0 +1,215 @@
+// Model 2.0 tests independent of the DP2 parser, including unaligned
+// program / constant reads and the full 256-slot instruction limit.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static void vs20_math(void)
+{
+    enum { pos=0xc00f0000u, uv=0xe00f0000u, v=0x90e40000u, c=0xa0e40000u };
+    static const struct { unsigned op; float x, y, z, w; } tests[] = {
+        {1,-3,4,0,2}, {2,-1,5,1,2}, {3,-5,3,-1,2}, {4,-5,5,1,1},
+        {5,-6,4,0,0}, {6,-1.f/3,-1.f/3,-1.f/3,-1.f/3},
+        {7,.577350269f,.577350269f,.577350269f,.577350269f},
+        {8,-2,-2,-2,-2}, {9,-2,-2,-2,-2}, {10,-3,1,0,0}, {11,2,4,1,2},
+        {12,1,0,1,0}, {13,0,1,0,1}, {14,.125f,.125f,.125f,.125f},
+        {15,1.5849625f,1.5849625f,1.5849625f,1.5849625f},
+        {16,1,0,0,1}, {17,1,4,0,0}, {18,-2,1,1,-1}, {19,0,0,0,0},
+        {32,9,9,9,9}, {33,4,3,-11,0}, {34,-1,1,0,1}, {35,3,4,0,2},
+        {36,-.6f,.8f,0,.4f}, {37,-.9899925f,-.1411200f,0,0},
+        {78,.125f,.125f,.125f,.125f}, {79,1.5849625f,1.5849625f,1.5849625f,1.5849625f}
+    };
+    RS8VS20 s = {0};
+    s.c[0] = (RS8Vec){2,1,1,0};
+    s.c[1] = (RS8Vec)1;
+    for (unsigned k = 0; k < sizeof tests / sizeof *tests; ++k) {
+        unsigned op = tests[k].op, count = rs8_vs20_sources(op);
+        unsigned words[] = {0x02000001,pos,v, op | ((count+1)<<24),uv,v,c,c+1};
+        if (op == 6 || op == 7 || op == 14 || op == 15 || op == 32 || op == 37 ||
+            op == 78 || op == 79) words[5] = 0x90000000u;
+        if (op == 32) words[6] = 0xa0000000u;
+        assert(rs8_vs20_decode(&s.program, words, count+5, 1));
+        RS8Vec reg[RS8_VS_ADDR] = {0};
+        reg[RS8_VS_V] = (RS8Vec){-3,4,0,2};
+        assert(rs8_vs20_run(&s, reg));
+        RS8Vec got = reg[RS8_VS_UV];
+        assert(fabsf(got.x-tests[k].x) < 1.e-6f && fabsf(got.y-tests[k].y) < 1.e-6f &&
+               fabsf(got.z-tests[k].z) < 1.e-6f && fabsf(got.w-tests[k].w) < 1.e-6f);
+        assert(!rs8_vs20_decode(&s.program, words, count+4, 1));
+        assert(!rs8_vs20_decode(&s.program, words, count+5, 0));
+    }
+    unsigned matrix[] = {0x03000014,pos,v,c+252};
+    assert(rs8_vs20_decode(&s.program, matrix, 4, 1));
+    matrix[3] = c + 253;
+    assert(!rs8_vs20_decode(&s.program, matrix, 4, 1));
+    matrix[3] = v + 12;
+    assert(rs8_vs20_decode(&s.program, matrix, 4, 0xf001));
+    assert(!rs8_vs20_decode(&s.program, matrix, 4, 0x7001)); // undeclared v15
+    matrix[3] = v + 13;
+    assert(!rs8_vs20_decode(&s.program, matrix, 4, ~0u));
+    matrix[3] = 0x80e40009;
+    assert(!rs8_vs20_decode(&s.program, matrix, 4, 1)); // r9..r12
+    unsigned relative[] = {0x0200002e,0xb0010000,0x90000000,
+                           0x03000001,pos,c+255+0x2000,0xb0000000};
+    assert(rs8_vs20_decode(&s.program, relative, 7, 1));
+    const float offsets[] = {-255.f, -254.5f, -256.f, 1.f, 1.e30f, NAN, INFINITY};
+    const float expected[] = {2,1,0,0,0,0,0};
+    for (unsigned j = 0; j < sizeof offsets / sizeof *offsets; ++j) {
+        RS8Vec reg[RS8_VS_ADDR] = {0};
+        reg[RS8_VS_V].x = offsets[j];
+        assert(rs8_vs20_run(&s, reg) && reg[RS8_VS_POS].x == expected[j]);
+    }
+    relative[6] = 0xb0e40000; // no single a0 component
+    assert(!rs8_vs20_decode(&s.program, relative, 7, 1));
+    relative[6] = 0xf0e40801; // no aL1
+    assert(!rs8_vs20_decode(&s.program, relative, 7, 1));
+    unsigned invalid[] = {0x02000001,pos,v, 0x02000026,0xf0e40000,0xf0e40000,39};
+    assert(!rs8_vs20_decode(&s.program, invalid, 7, 1));
+    invalid[3] = 0x01000026; invalid[5] = 29;
+    assert(!rs8_vs20_decode(&s.program, invalid, 6, 1)); // mismatched endloop
+    invalid[3] = 0x01000019; invalid[4] = 0xa0e41000;
+    assert(!rs8_vs20_decode(&s.program, invalid, 5, 1)); // missing label
+    unsigned recursive[] = {0x02000001,pos,v, 0x01000019,0xa0e41000,28,
+                            0x0100001e,0xa0e41000,0x01000019,0xa0e41000,28};
+    assert(rs8_vs20_decode(&s.program, recursive, 11, 1) && !rs8_vs20_run(&s, NULL));
+    unsigned many[] = {0x02000001,pos,v, 0x01000026,0xf0e40000,0x01000026,0xf0e40000,39,39};
+    assert(rs8_vs20_decode(&s.program, many, 9, 1));
+    s.control.integers[0][0] = 255;
+    assert(!rs8_vs20_run(&s, NULL));
+    s.control.integers[0][0] = 256;
+    assert(!rs8_vs20_run(&s, NULL));
+    s.control.integers[0][0] = 0;
+    assert(rs8_vs20_run(&s, NULL));
+}
+
+static void vs20_draw(ND2 *d)
+{
+    vs20_math();
+    Machine *m = d->context;
+    BYTE pages[4 * ND2_PAGE] = {0};
+    m->shader_pages = pages;
+    RS8VSDraw call = {.binding = {1, 0x4dff, 0x8f01}};
+    RS8Model *model = &call.triple.env.dual.model;
+    model->packet = (RS8Packet){
+        .size = sizeof(RS8Packet), .version = RS8_VERSION, .cards = 1, .op = RS8_VS_DRAW,
+        .width = 8, .height = 8, .vertices = 0x4001, .bytes = 48, .stride = 12,
+        .primitive = RS8_STRIP, .count = 2,
+        .style = {.cull = 3, .shade = 2, .z = 1, .write_z = 1, .compare_z = 8}
+    };
+    model->tl = (RS8Transform){.x=1,.y=1,.width=6,.height=6,.far_z=0x3f800000};
+    const float quad[4][3] = {{-2,2,.25f},{2,2,.25f},{-2,-2,.25f},{2,-2,.25f}};
+    memcpy((BYTE *)m->pages + 1, quad, sizeof quad);
+    enum { pos=0xc00f0000u, v=0x90e40000u, c=0xa0e40000u, r=0x80e40000u, dst=0x800f0000u,
+           b=0xe0e40800u, label=0xa0e41000u, loop=0xf0e40800u, integer=0xf0e40000u, color=0xd00f0000u };
+    const unsigned body[] = {
+        0x03000014,pos,v,c+252,                          // use c252..c255
+        0x0200002e,0xb0020000,0xa0550000,               // a0.y = roundeven(2.5)
+        0x03000001,dst,c+248+0x2000,0xb0550000,         // r0 = c250
+        0x0200001b,loop,integer,
+        0x0200001a,label,b,29,                           // callnz l0,b0 / endloop
+        0x01000026,integer+1,0x03000005,dst,r,c+1,39,   // rep 2, halve twice
+        0x01000028,b+1+0x0d000000,0x02000001,color,r,   // if !b1
+        42,0x02000001,color,c+2,43,28,                  // else red, endif, ret
+        0x0100001e,label,
+        0x04000002,dst,r,c+0x2000,loop,28               // add c[aL], ret
+    };
+    RS8VSCode code = {.input={3},.size=RS8_VS20};
+    RS8VS20Header h = {.words=sizeof body / 4, .address={0x6005,0x7005}, .booleans=1,
+                       .integers={{2,6,UINT32_MAX},{2}}};
+    RS8Vec cst[256] = {0};
+    cst[0].y = 2.5f;
+    cst[1] = (RS8Vec).5f;
+    cst[2].x = cst[2].w = 1;
+    cst[5].y = cst[5].w = cst[6].y = cst[6].w = 1;
+    cst[250].y = cst[250].w = 2;
+    for (unsigned k = 0; k < 4; ++k) cst[252+k][k] = 1;
+    memcpy(pages + 0x2f01, cst, sizeof cst);
+    memcpy(pages + 5, body, sizeof body);
+    for (unsigned k = 0; k < 2; ++k) {
+        h.booleans = k ? 3 : 1;
+        memcpy(code.code, &h, sizeof h);
+        memcpy((BYTE *)m->pages + 0xdff, &code, sizeof code);
+        for (unsigned y=0; y<8; ++y) for (unsigned x=0; x<8; ++x) {
+            unsigned n = y*ND2_GPU_PITCH + x;
+            d->gpu[n] = 31;
+            d->gpu[ND2_GPU_WORDS+n] = 0;
+        }
+        assert(vs_issue(d, &call) == ND2_OK);
+        for (unsigned y=0; y<8; ++y) for (unsigned x=0; x<8; ++x) {
+            unsigned n = y*ND2_GPU_PITCH + x;
+            bool inside = x && y && x < 7 && y < 7;
+            assert(d->gpu[n] == (inside ? k ? 0xf800 : 0x07e0 : 31));
+            assert(d->gpu[ND2_GPU_WORDS+n] == (inside ? 16384 : 0));
+        }
+    }
+    // Repeat the clipped quad using three simultaneous streams. X
+    // crosses a page, Y has a prefix and Z has zero stride.
+    BYTE descriptor[ND2_PAGE] = {0};
+    m->gather_page = descriptor;
+    RS8Gather inputs = {.count=3, .source={[0]={0x6ffe,28,8},[3]={0x704b,44,12},[7]={0x7653,4,0}},
+                        .field={{0,0,4},{3,4,4},{7,0,4}}};
+    for (unsigned k = 0; k < 4; ++k) {
+        memcpy(pages + 0xffe + k*8, quad[k], 4);
+        memcpy(pages + 0x104f + k*12, quad[k]+1, 4);
+    }
+    memcpy(pages + 0x1653, quad[0]+2, 4);
+    RS8Packet *q = &model->packet;
+    q->vertices = 0x80004007u;
+    assert(vs_issue(d, &call) == ND2_INVALID); // never an ordinary user buffer
+    q->op |= RS8_GATHER;
+    for (unsigned k = 0; k < 10; ++k) {
+        RS8Gather test = inputs;
+        if (k == 1) test.source[3].bytes--;
+        if (k == 2) test.field[0].size = 20;
+        if (k == 3) test.field[1].stream = RS8_STREAMS;
+        if (k == 4) test.field[2].offset = UINT32_MAX;
+        if (k == 5) test.source[7].base = q->vertices;
+        if (k == 6) test.source[3].stride = 4;
+        if (k == 7) test.source[7].base = 0x7ffffffe;
+        if (k == 8) test.count = RS8_FIELDS+1;
+        if (k == 9) test.count = 2;
+        memcpy(descriptor + 7, &test, sizeof test);
+        d->gpu[3*ND2_GPU_PITCH+3] = 31;
+        assert(vs_issue(d, &call) == (k ? ND2_INVALID : ND2_OK));
+        assert(d->gpu[3*ND2_GPU_PITCH+3] == (k ? 31 : 0xf800));
+        float subset[2][3];
+        assert(rs8_copy_vertices(d, subset, q, 12, 24) == !k);
+        if (!k) assert(!memcmp(subset, quad + 1, sizeof subset));
+        RS8Reader reader = {.d = d};
+        uint8_t bytes[RS8_MAX_STRIDE];
+        const uint8_t *result;
+        for (unsigned j = 0; j < 2; ++j) {
+            assert(rs8_source(q, &reader, j, &result, bytes) == !k);
+            if (k) assert(!reader.gather.count);
+            else assert(!memcmp(result, quad + j, sizeof quad[j]));
+        }
+    }
+    m->gather_page = NULL;
+    q->vertices = 0x4001;
+    assert(vs_issue(d, &call) == ND2_INVALID);
+    q->op &= ~RS8_GATHER;
+    unsigned full[RS8_VS20_WORDS], used = 0;
+    for (unsigned k = 0; k < 254; ++k) {
+        const unsigned mad[] = {0x04000004,dst,v,v,c+1};
+        memcpy(full + used, mad, sizeof mad);
+        used += 5;
+    }
+    unsigned end[] = {0x02000001,pos,v,0x02000001,color,c+5,0};
+    memcpy(full + used, end, sizeof end);
+    h.words = used + 6;
+    memcpy(pages + 5, full, (h.words + 1) * 4);
+    for (unsigned k = 0; k < 8; ++k) {
+        RS8VS20Header test = h;
+        if (k == 1) test.words++;
+        if (k == 2) test.address[1] = UINT32_MAX - 1;
+        if (k == 3) test.address[0] = UINT32_MAX - 3;
+        if (k == 4) test.booleans = 0x10000;
+        if (k == 5) test.words = 0;
+        if (k == 6) test.words = RS8_VS20_WORDS + 1;
+        if (k == 7) call.binding.constants = 0x9400;
+        memcpy(code.code, &test, sizeof test);
+        memcpy((BYTE *)m->pages + 0xdff, &code, sizeof code);
+        d->gpu[3*ND2_GPU_PITCH+3] = 31;
+        assert(vs_issue(d, &call) == (k ? ND2_INVALID : ND2_OK));
+        assert(d->gpu[3*ND2_GPU_PITCH+3] == (k ? 31 : 0x07e0));
+    }
+    m->shader_pages = NULL;
+    puts("RS-GPU vs_2_0: math, uniform flow, a0/aL, c255, two program pages and depth OK");
+}

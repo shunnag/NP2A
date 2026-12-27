@@ -7,10 +7,12 @@ enum {
     RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000, RS8_VERSION_XRGB = 0x10001,
     RS8_PROBE = 0, RS8_CLEAR, RS8_DRAW, RS8_END, RS8_TARGET_PROBE = 24, RS8_POINT_PROBE,
     RS8_SKIN_PROBE, RS8_SCISSOR_PROBE, RS8_PS13_PROBE, RS8_PS14_PROBE, RS8_PS14_DRAW,
-    RS8_CASCADE6,
+    RS8_CASCADE6, RS8_VS20_PROBE,
     // Draw modifier. Without it, the rectangle may be stale from an
     // earlier clear, including on every driver through 0.7.13.
-    RS8_SCISSOR = 0x100,
+    RS8_SCISSOR = 0x100, RS8_GATHER = 0x200,
+    RS8_SEPARATE_FOG = 0x400, RS8_FVF_FOG = 0x2000, RS8_FOG_FACTOR = 2,
+    RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
     RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
@@ -25,6 +27,18 @@ enum {
     RS8_LODS = 9, RS8_WIDE_LODS = 12, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 2048,
     RS8_TEXTURE_PITCH = 4 * RS8_TEXTURE_MAX
 };
+
+// RS8_GATHER selects a descriptor in the NT driver instead of a user
+// vertex buffer. Each source is a separate, pinned user span starting
+// at MinIndex. The fields concatenate into the stride of the packet.
+typedef struct { unsigned base, bytes, stride; } RS8Source;
+typedef struct { unsigned stream, offset, size; } RS8Field;
+typedef struct {
+    unsigned count;
+    RS8Source source[RS8_STREAMS];
+    RS8Field field[RS8_FIELDS];
+} RS8Gather;
+_Static_assert(sizeof(RS8Gather) <= 4096, "RS3D stream descriptor");
 
 // Each mip level is a separate DirectDraw allocation. A single
 // chain uses one format and halves both dimensions down to 1.

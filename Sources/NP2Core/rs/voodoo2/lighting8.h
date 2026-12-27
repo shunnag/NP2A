@@ -33,6 +33,7 @@ typedef struct {
     RS8Vec uv;
     RS8UV uv2;
     unsigned outside;
+    float fog;
 } RS8Clip;
 
 static float rs8_float(unsigned word)
@@ -356,6 +357,7 @@ static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, 
     if (q->fvf & 128) memcpy(&secondary, arg, 4);
     o->diffuse = rs8_rgba(diffuse);
     o->secondary = rs8_rgba(secondary);
+    o->fog = 0.f;
     if (c->lit) rs8_light(c, o, pos, normal);
     if (q->style.fog && t->fog_mode) {
         float d = t->range_fog ? sqrtf(rs8_dot(pos, pos)) : fabsf(pos.z);
@@ -367,7 +369,10 @@ static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, 
             float x = d * c->density;
             fog = expf(t->fog_mode == 2 ? -(x * x) : -x);
         }
-        o->secondary.w = fminf(1, fmaxf(0, fog));
+        if (q->style.fog == RS8_FOG_FACTOR) {
+            if (!isfinite(fog)) return false;
+            o->fog = fog;
+        } else o->secondary.w = fminf(1, fmaxf(0, fog));
     }
     o->uv = (RS8Vec)0.f;
     o->uv2 = (RS8UV)0.f;
@@ -432,6 +437,7 @@ static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *o
             p->p = a->p + (b->p - a->p) * k;
             p->diffuse = a->diffuse + (b->diffuse - a->diffuse) * k;
             p->secondary = a->secondary + (b->secondary - a->secondary) * k;
+            p->fog = a->fog + (b->fog - a->fog) * k;
             p->uv = a->uv + (b->uv - a->uv) * k;
             p->uv2 = a->uv2 + (b->uv2 - a->uv2) * k;
             if (before) for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j) {
@@ -461,6 +467,7 @@ static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_C
     for (unsigned i = 0; i < 3; ++i) {
         v[0][i].diffuse *= v[0][i].p.w;
         v[0][i].secondary *= v[0][i].p.w;
+        v[0][i].fog *= v[0][i].p.w;
     }
     unsigned src = 0, count = 3;
     while (mask && count >= 3) {
@@ -478,6 +485,7 @@ static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_C
         float rw = 1.f / p->p.w;
         p->diffuse *= rw;
         p->secondary *= rw;
+        p->fog *= rw;
     }
     *side = src;
     return count;
@@ -506,7 +514,9 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     // Flat diffuse and specular colours come from the original
     // triangle. The fog factor still belongs to the clipped corner.
     RS8Vec secondary = attr->secondary;
-    if (c->q->style.fog) secondary.w = p->secondary.w;
+    if (c->q->style.fog == 1) secondary.w = p->secondary.w;
+    v->fog = p->fog;
+    if (!isfinite(v->fog)) return false;
     v->secondary = rs8_pack(secondary);
     return true;
 }
@@ -559,7 +569,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
                     src = span->source + index * q->stride;
                 } else if (!rs8_source(q, &reader, index, &src, split)) goto bad;
                 if (ctx->program) {
-                    if (!rs8_vs_run(ctx->program, src, v, q->style.fog != 0)) goto bad;
+                    if (!rs8_vs_run(ctx->program, src, v, q->style.fog)) goto bad;
                 } else if (!rs8_transform(ctx, src, v)) goto bad;
                 keys[slot] = index + 1;
             }
@@ -644,7 +654,7 @@ static bool rs8_distribute(RS8Span *all, ND2 *d)
     if (!snapshot) return false;
     // guest_page is a non-faulting, read-only translation. An unused
     // hole may be unmapped, so a failed staging read must fall back.
-    if (!rs8_copy_pages(d, snapshot, q->vertices, q->bytes)) {
+    if (!rs8_copy_vertices(d, snapshot, q, 0, q->bytes)) {
         free(snapshot);
         return false;
     }
@@ -723,10 +733,12 @@ static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t
     return rs8_transform_batch(d, q, t, next, third, NULL);
 }
 
-static RS8Vertex *rs8_vs_vertices(ND2 *d, RS8Packet *q, const RS8VSDraw *state)
+static RS8Vertex *rs8_vs_vertices(ND2 *d, RS8Packet *q, const RS8VSDraw *state, bool *vs20)
 {
     RS8VS program;
-    if (!rs8_vs_open(d, &state->binding, q->stride, &program)) return NULL;
+    RS8VS20 extra;
+    if (!rs8_vs_open(d, &state->binding, q->stride, &program, &extra)) return NULL;
+    if (vs20) *vs20 = program.extended != NULL;
     const RS8Dual *data = &state->triple.env.dual;
     return rs8_transform_batch(d, q, &data->model.tl,
                                state->binding.layers >= 2 ? &data->second : NULL,

@@ -17,7 +17,7 @@ save = app["save_timing"]
 # log is exported unless each field is known to the report reader.
 timing = (root / "Sources/NP2Core/rs/voodoo2/timing8.h").read_text()
 record = timing.split('"RS-GPU frame=', 1)[1].split("++t->frame", 1)[0]
-emitted = {"frame", *re.findall(r" ([a-z_]+)=%", record)}
+emitted = {"frame", *re.findall(r" ([a-z_][a-z0-9_]*)=%", record)}
 fields = runpy.run_path(str(root / "Scripts/report-rs-gpu"))["FRAME_FIELDS"]
 assert emitted == fields, emitted ^ fields
 layout = app["dx8_layout"]
@@ -119,16 +119,17 @@ with TemporaryDirectory() as folder:
             assert faces == 132 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 144
-    for sw, ps14 in ((False, False), (True, False), (False, True), (True, True)):
-        draws = (84 if sw else 78) + (24 if ps14 else 0)
-        ends = 48 if ps14 else 36
+    for sw, level in ((sw, level) for sw in (False, True) for level in (13, 14, 20)):
+        ps14, vs20 = level >= 14, level >= 20
+        draws = (84 if sw else 78) + (48 if vs20 else 24 if ps14 else 0)
+        ends = 60 if vs20 else 48 if ps14 else 36
         for late, off, diff in ((0, 0, 0), (1, 0, 0), (0, -1, 0), (0, 0, -2), (0, 0, 2)):
             n = ends - late
             (path / "log").write_text(f"RS8 ends={n} draws={draws + off} batches=48 metal={draws*2 + diff} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
             try:
                 app["check_raster"](path, 0, "metal", d3d9=True, ddi9=True, surfaces=True,
-                                    software=sw, ps13=True, ps14=ps14)
+                                    software=sw, ps13=True, ps14=ps14, vs20=vs20)
             except SystemExit as error:
                 assert (late or off or diff) and "Incomplete RS8 draw stream" in str(error)
             else:
@@ -184,6 +185,18 @@ with TemporaryDirectory() as folder:
         assert "Incomplete ps_1_4 shader coverage" in str(error)
     else:
         raise AssertionError("missing six-stage sample")
+    for sw in (False, True):
+        count = 0 if sw else 24
+        shader_log.write_bytes(event(1)[:-1].replace(b"draws=12", b"draws=126") +
+                               b" pixel_shaders=60 two_phase=12 shader_depth=12 six_samplers=6" +
+                               f" vs20_draws={count}\n".encode())
+        app["check_shader_draws"](shader_log, True, sw)
+        try:
+            app["check_shader_draws"](shader_log, True, not sw)
+        except SystemExit as error:
+            assert "vs_2_0 draw count" in str(error)
+        else:
+            raise AssertionError("unexpected vertex processing path")
     timed = b"".join(event(i)[:-1] + f" guest_ns={16_000_000*i} between_guest_ns=0\n".encode()
                      for i in (1, 2))
     mode = b"RS-GPU mode_after=2 refused=0\n"
@@ -192,6 +205,7 @@ with TemporaryDirectory() as folder:
                     timed.replace(b"guest_ns=32000000", b"guest_ns=1"),
                     timed.replace(b"between_guest_ns=0", b"between_guest_ns=1", 1),
                     frames + mode[:-1], frames + mode.replace(b"after=2", b"after=3"),
+                    event(1)[:-1] + b" vs20_draws=13\n",
                     frames + event(3)[:-1] + b" account=123\n",
                     frames + event(3)[:-1] + b" path=/private\n",
                     frames + event(3).replace(b"draws=36", b"draws=24"),

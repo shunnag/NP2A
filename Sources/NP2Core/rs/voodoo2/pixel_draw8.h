@@ -91,8 +91,9 @@ static bool rs8_screen_layout(RS8Context *ctx, const RS8Packet *q, unsigned mask
                               const unsigned coord_set[RS8_PS14_SAMPLERS])
 {
     unsigned sets = (q->fvf >> 8) & 15;
-    if (sets > 8 || (q->fvf & 0xf01fu) != 4 || (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
+    if (sets > 8 || (q->fvf & (0xf01fu & ~RS8_FVF_FOG)) != 4 || (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
     unsigned offset[9] = {16 + 4 * (!!(q->fvf & 32) + !!(q->fvf & 64) + !!(q->fvf & 128))};
+    if (q->fvf & RS8_FVF_FOG) offset[0] += 4;
     for (unsigned i = 0; i < sets; ++i)
         offset[i + 1] = offset[i] + 4 * ((((q->fvf >> (16 + 2*i)) + 1) & 3) + 1);
     if (q->stride != offset[sets]) return false;
@@ -122,6 +123,11 @@ static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8
     unsigned color = 16 + 4 * !!(q->fvf & 32);
     if (q->fvf & 64) memcpy(&v->diffuse, src + color, 4);
     if (q->fvf & 128) memcpy(&v->secondary, src + color + 4 * !!(q->fvf & 64), 4);
+    if (q->fvf & RS8_FVF_FOG) {
+        unsigned offset = color + 4 * (!!(q->fvf & 64) + !!(q->fvf & 128));
+        memcpy(&v->fog, src + offset, 4);
+        if (!isfinite(v->fog)) return false;
+    }
     for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j)
         uv->t[j] = rs8_vector(src + ctx->tex_offset[j], ctx->tex_size[j], 1.f);
     return true;
@@ -152,6 +158,7 @@ typedef struct {
     RS8Vertex *position;
     RS8PSFace *face;
     unsigned visible, capacity, budget;
+    bool vs20;
 } RS8PSBatch;
 
 static bool rs8_ps_grow(RS8PSBatch *batch, unsigned n)
@@ -187,10 +194,12 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
     RS8Context ctx = {0};
     RS8Skin skin;
     RS8VS vs;
+    RS8VS20 vs20;
     bool program = state->binding.program != 0, screen = !program && (q->fvf & 14) == 4;
     if (program) {
         if (!rs8_viewport(&ctx, &dual->model.tl, q) ||
-            (!saved && !rs8_vs_open(d, &state->binding, q->stride, &vs))) return false;
+            (!saved && !rs8_vs_open(d, &state->binding, q->stride, &vs, &vs20))) return false;
+        batch->vs20 = !saved && vs.extended;
         ctx.sampled = ps->program.coords;
     } else if (screen) {
         if (!rs8_ps_layout(&ctx, ps, q)) return false;
@@ -227,7 +236,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                 attrs[slot] = (RS8PSUV){0};
                 if (program) {
                     if (!rs8_vs_attributes(saved ? saved->program : &vs, src, p,
-                                           q->style.fog != 0, attrs + slot)) goto fail;
+                                           q->style.fog, attrs + slot)) goto fail;
                 } else {
                     if (!rs8_attributes(&ctx, src, p, attrs + slot)) goto fail;
                     if (!ctx.lit && !(q->fvf & 128)) p->secondary.xyz = 0.f;
@@ -400,6 +409,7 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
         bool submitted = false;
 #ifdef RS8_METAL
         rs8_ps_count(&state.program);
+        if (batch.vs20) ++rs8_stats.vs20_draws;
         submitted = rs8_ps_enqueue(r, &state, &batch);
         if (!submitted && q->count) {
             rs8_stats.direct += q->count;

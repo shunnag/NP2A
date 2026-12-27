@@ -16,12 +16,12 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13, ps14;
+static BOOL software, extended, surfaces, ps13, ps14, vs20;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
-enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX };
+enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX, VERTEX20, FOG20 };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -130,6 +130,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "surface.inc"
 #include "ps13.inc"
 #include "ps14.inc"
+#include "vs20.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -151,7 +152,9 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass == SIX) rgb = six_color(x, y);
+            if (pass == FOG20) rgb = fog20_color(x);
+            else if (pass == VERTEX20) rgb = vs20_color(x, y);
+            else if (pass == SIX) rgb = six_color(x, y);
             else if (pass == SHADER14) rgb = shader14_color(x, y);
             else if (pass == SHADER13) rgb = shader13_color(x, y);
             else if (pass == SURFACE) rgb = stretched_color(x, y);
@@ -245,8 +248,8 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {SIX, SHADER14, SHADER13, DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned start = ps14 ? 0 : ps13 ? 2 : extended ? 3 : 4;
+    static const unsigned tests[] = {FOG20, VERTEX20, SIX, SHADER14, SHADER13, DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
+    unsigned start = vs20 ? 0 : ps14 ? 2 : ps13 ? 4 : extended ? 5 : 6;
     for (unsigned step = start; step < sizeof tests / sizeof tests[0]; ++step) {
         unsigned pass = tests[step];
         BOOL shader = pass == SHADER13 || pass == SHADER14;
@@ -265,11 +268,13 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
                                            0xff203040, shader ? .5f : pass == DYNAMIC ? 0.25f : 1.f, 0));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = pass == SIX ? draw_six() : pass == SHADER14 ? draw_shader14() : pass == SHADER13 ? draw_shader13() :
+        BOOL ok = pass == FOG20 ? draw_fog20() : pass == VERTEX20 ? draw_vs20() : pass == SIX ? draw_six() :
+                  pass == SHADER14 ? draw_shader14() : pass == SHADER13 ? draw_shader13() :
                   pass == DYNAMIC ? draw_dynamic() :
                   pass == FLAT ? draw_flat() : draw(pass, FALSE) && draw(pass, TRUE);
         HRESULT end = IDirect3DDevice9_EndScene(dev);
         release_dynamic();
+        release_fog_streams();
         if (!ok) return FALSE;
         TRY("EndScene", end);
         if (!check(pass)) return FALSE;
@@ -288,6 +293,10 @@ static BOOL run(IDirect3D9 *api)
 {
     static const unsigned widths[] = {640, 800, 1024};
     TRY("GetDeviceCaps", IDirect3D9_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, &caps));
+    if (vs20 && (caps.VertexShaderVersion < D3DVS_VERSION(2, 0) || caps.MaxVertexShaderConst < 256 ||
+                 caps.MaxStreams < 8 || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_FOGANDSPECULARALPHA) ||
+                 caps.VS20Caps.NumTemps < 12 || caps.VS20Caps.StaticFlowControlDepth < 4 ||
+                 caps.MaxVShaderInstructionsExecuted < 65535)) return fail("Vertex shader 2.0 caps");
     if (ps14 && caps.PixelShaderVersion < D3DPS_VERSION(1, 4)) return fail("Pixel shader 1.4 caps");
     if (ps14 && (caps.MaxSimultaneousTextures < 6 || caps.MaxTextureBlendStages < 6))
         return fail("Six fixed stages");
@@ -333,6 +342,8 @@ void start(void)
         if (!lstrcmpiA(p+1, "/ps13sw")) ps13 = surfaces = extended = software = TRUE;
         if (!lstrcmpiA(p+1, "/ps14")) ps14 = ps13 = surfaces = extended = TRUE;
         if (!lstrcmpiA(p+1, "/ps14sw")) ps14 = ps13 = surfaces = extended = software = TRUE;
+        if (!lstrcmpiA(p+1, "/vs20")) vs20 = ps14 = ps13 = surfaces = extended = TRUE;
+        if (!lstrcmpiA(p+1, "/vs20sw")) vs20 = ps14 = ps13 = surfaces = extended = software = TRUE;
     }
     operation = "Direct3D 9 runtime";
     hr = D3DERR_NOTAVAILABLE;
@@ -345,6 +356,10 @@ void start(void)
     if (depth14) IDirect3DPixelShader9_Release(depth14);
     if (color14) IDirect3DPixelShader9_Release(color14);
     if (vs) IDirect3DVertexShader9_Release(vs);
+    if (vertex20) IDirect3DVertexShader9_Release(vertex20);
+    if (fog_decl) IDirect3DVertexDeclaration9_Release(fog_decl);
+    if (fog_vs) IDirect3DVertexShader9_Release(fog_vs);
+    if (fog_ps) IDirect3DPixelShader9_Release(fog_ps);
     if (texture) IDirect3DTexture9_Release(texture);
     if (dev) IDirect3DDevice9_Release(dev);
     if (api) IDirect3D9_Release(api);
@@ -353,8 +368,9 @@ void start(void)
     if (mod) FreeLibrary(mod);
     if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
-                      "D16, %s T&L, vs_1_1 + %s, 5 device resets",
+                      "D16, %s T&L, %s + %s, 5 device resets",
                       frames, samples, software ? "software" : "hardware",
+                      vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       ps14 ? "ps_1_1 to ps_1_4" : ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1");
     else {
         int n = wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"

@@ -21,6 +21,7 @@ typedef struct {
     float x, y, z, rw;
     uint32_t diffuse, secondary;
     float u, v, u1, v1, u2, v2;
+    float fog;
 } RS8Vertex;
 
 typedef struct {
@@ -56,7 +57,7 @@ typedef struct {
     uint32_t *plane, *bins;
 } RS8Workspace;
 
-_Static_assert(sizeof(RS8Vertex) == 48 && sizeof(RS8Face) == 164 &&
+_Static_assert(sizeof(RS8Vertex) == 52 && sizeof(RS8Face) == 176 &&
                sizeof(RS8Material) == 512 && sizeof(RS8Region) == 48, "Metal draw layout");
 
 // CPU owns these mappings outside GPU execution. The RGB and

@@ -101,7 +101,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
             if ddi9:
                 files.update(build(work, llvm, d3d9=True))
                 docs = docs.replace("DirectX 8.1b", "DirectX 9.0c")
-                docs += ("\nDDI 9 実験版（頂点シェーダー 1.1、ピクセルシェーダー 1.4 まで）\n"
+                docs += ("\nDDI 9 実験版（頂点シェーダー 2.0、ピクセルシェーダー 1.4 まで）\n"
                          "DDI 9 対応の NP2A-RS が必要です。旧版では DDI 8 に戻ります。\n"
                          "A:\\RSDX9.EXE         ハードウェア頂点処理\n"
                          "A:\\RSDX9.EXE /sw     ソフトウェア頂点処理\n"
@@ -112,7 +112,9 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /ps13     ピクセルシェーダー 1.2 と 1.3 の深度も検査\n"
                          "A:\\RSDX9.EXE /ps13sw   同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /ps14     1.4 の2段階の計算、深度と6枚のテクスチャも検査\n"
-                         "A:\\RSDX9.EXE /ps14sw   同じ試験をソフトウェア頂点処理で実行\n")
+                         "A:\\RSDX9.EXE /ps14sw   同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /vs20     頂点シェーダー 2.0、8本の入力、霧と反射色も検査\n"
+                         "A:\\RSDX9.EXE /vs20sw   同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"

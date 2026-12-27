@@ -8,6 +8,12 @@ static BOOL send_stream8(Frame *f, const StreamDraw8 *s)
     sent = *s;
     Vertices v = {.v = (const BYTE *)(uintptr_t)s->vertices, .bytes = s->bytes,
                   .stride = f->stream.stride, .type = f->stream.fvf};
+#ifdef RS_XPDM_GPU
+    if (s->packed_stride) {
+        v.v = (const BYTE *)&f->gather;
+        v.stride = s->packed_stride;
+    }
+#endif
     return submit8(f, &v, s->count, s->primitive, s->start, s->indices, s->step);
 }
 

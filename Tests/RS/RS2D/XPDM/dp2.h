@@ -20,16 +20,30 @@ typedef struct {
     DWORD defined[(RS8_VS_CONSTANTS + 31) / 32];
 } VertexFunction8;
 #ifdef RS_XPDM_GPU
+#include "program20.h"
 enum { ELEMENTS9 = 64 };
+typedef struct { DWORD vb, offset, stride; } Stream9;
+typedef struct { DWORD semantic, field, stream; } Element9;
 typedef struct {
     DWORD handle, count, fvf;
-    struct { DWORD semantic, field; } element[ELEMENTS9];
+    BOOL multiple, packed;
+    RS8Field fixed[RS8_FIELDS];
+    Element9 element[ELEMENTS9];
 } VertexDecl9;
 typedef struct {
     VertexFunction8 shader;
     DWORD semantic[RS8_VS_INPUTS]; // one plus usage | (usage index << 16)
     BOOL local_constants;
 } VertexFunction9;
+// Allocate this tail only for a vs_2_0 object. A shader may outlive
+// both the command buffer and several declarations.
+typedef struct {
+    VertexFunction9 base;
+    RS8VS20Constants initial;
+    unsigned defined[RS8_VS20_CONSTANTS / 32];
+    unsigned integers[16][4], defined_i, booleans, defined_b;
+    unsigned count, words[RS8_VS20_WORDS];
+} VertexFunction20;
 #endif
 #ifdef RS_XPDM_PS
 #include "pixel_program8.h"
@@ -90,7 +104,11 @@ typedef struct {
     // the separately allocated shader referenced by an active binding.
     unsigned vs_count;
     VertexFunction8 *vs[VS_HANDLES], *active_vs;
+#ifdef RS_XPDM_GPU
+    union { RS8VSConstants constants; RS8VS20Constants constants20; };
+#else
     RS8VSConstants constants;
+#endif
 #ifdef RS_XPDM_PS
     DWORD tex3, cubes, extended;
     DWORD tex_upper[2];
@@ -109,10 +127,13 @@ typedef struct {
     const void *dd_local; // identity only, valid until DestroyDDLocal
     DWORD decl_count, declaration;
     VertexDecl9 *decl[VS_HANDLES];
+    Stream9 additional[RS8_STREAMS - 1];
+    RS8Gather gather;
     DWORD function_count;
     VertexFunction9 *functions[VS_HANDLES], *function;
-    RS8VSConstants local_vs;
-    BOOL split_constants, ps13, ps14;
+    union { RS8VSConstants local_vs; RS8VS20Constants local_vs20; };
+    unsigned vs_int[16][4], vs_bool[16];
+    BOOL split_constants, ps13, ps14, vs20;
     unsigned global_ps[RS8_PS_CONSTANTS][4];
     BOOL scissor;
     RS8Rect rect;

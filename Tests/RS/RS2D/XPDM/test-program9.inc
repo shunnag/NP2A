@@ -216,6 +216,117 @@ static void test_layout9(void)
     puts("Direct3D 9: separate declarations, transformed and fixed inputs OK");
 }
 
+static void test_streams9(void)
+{
+    static Frame f;
+    f.fill = 3;
+    f.vs20 = TRUE;
+    for (unsigned j = 0; j < 8; ++j) register_buffer8(&f, 20+j, 0x20000 + 4096*j, 512);
+    register_buffer8(&f, 40, 0x90000, 1024);
+#define SEND_STREAM9(...) block_send8(&f, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}), 1)
+    // Fixed-function input reordered across buffers. The buffer on
+    // stream seven repeats a single colour at byte 4.
+    assert(SEND_STREAM9(0x10047, 3, 3, 0, 2, 3, 0x50001, 7, 0xa0004, 0x10049, 3));
+    assert(f.stream.fvf == 0x142 && f.gather.count == 3);
+    assert(SEND_STREAM9(0x30050, 0, 20, 4, 16, 3, 23, 12, 12, 7, 27, 4, 0, 0x10033, 40, 2));
+    assert(SEND_STREAM9(0x10035, 4, -2, 3, 6, 4, 2));
+    assert(f.packet.op == (RS8_MODEL | RS8_GATHER) && f.packet.start == (DWORD)-3);
+    assert(f.packet.bytes == 144 && f.packet.stride == 24);
+    assert(f.gather.field[1].stream == 7 && f.gather.field[2].stream == 3);
+    assert(f.gather.source[0].base == 0x20014 && f.gather.source[0].bytes == 92);
+    assert(f.gather.source[3].base == 0x23018 && f.gather.source[3].bytes == 68);
+    assert(f.gather.source[7].base == 0x27004 && f.gather.source[7].bytes == 4);
+    assert(!SEND_STREAM9(0x10035, 4, -4, 3, 6, 4, 2));
+    assert(!SEND_STREAM9(0x10050, 8, 27, 0, 4) && !SEND_STREAM9(0x10032, 1, 16));
+    assert(!SEND_STREAM9(0x10047, 3, 1, 8, 2));
+    // A shader needs only its declared inputs. An unused attribute on
+    // stream three must not force us to pin that source after release.
+    release_buffer8(&f, 23, 0x23000);
+    assert(!SEND_STREAM9(0x10034, 5, 0, 2));
+    assert(SEND_STREAM9(0x1004a, 5, 56, 0xfffe0200,
+                        0x0200001f, 0x80000000, 0x900f0003, 0x0200001f, 0x8000000a, 0x900f0001,
+                        0x02000001, 0xc00f0000, 0x90e40003, 0x02000001, 0xd00f0000, 0x90e40001, 0xffff,
+                        0x1004c, 5, 0x10034, 5, 1, 2));
+    assert(f.gather.count == 2 && f.gather.field[0].stream == 7 && !f.gather.source[3].bytes);
+    assert(f.packet.op == (RS8_VS_DRAW | RS8_GATHER) && f.packet.stride == 16);
+    assert(f.active_vs->code.input[1] == 5 && f.active_vs->code.input[3] == 4*256 + 3);
+    assert(SEND_STREAM9(0x10050, 7, 27, 508, 0, 0x10034, 5, 0, 2));
+    assert(SEND_STREAM9(0x10050, 7, 27, 509, 0) && !SEND_STREAM9(0x10034, 5, 0, 2));
+    assert(SEND_STREAM9(0x10050, 7, 27, 0, 2) && !SEND_STREAM9(0x10034, 5, 0, 2));
+    assert(SEND_STREAM9(0x10031, 7, 27, 4) && SEND_STREAM9(0x10034, 5, 0, 2));
+    release_buffer8(&f, 27, 0x27000);
+    register_buffer8(&f, 27, 0x27000, 512);
+    assert(!SEND_STREAM9(0x10034, 5, 0, 2));
+    assert(SEND_STREAM9(0x1004c, 0, 0x10049, 2) && !f.gather.count);
+    assert(SEND_STREAM9(0x10031, 0, 20, 12, 0x10034, 5, 0, 2));
+    assert(f.packet.vertices == 0x20000 && !(f.packet.op & RS8_GATHER));
+    free_programs8(&f);
+#undef SEND_STREAM9
+    puts("Direct3D 9: separate sources, offsets, zero stride, sparse inputs and release OK");
+}
+
+static void test_functions20(void)
+{
+    static Frame f;
+    DWORD shader[] = {
+        0x1004a, 3, 0, 0xfffe0200, 0x0001fffe, 0xffffffff,
+        0x0200001f, 0x80000000, 0x900f0005,
+        0x05000051, 0xa00f00ff, 9, 8, 7, 6,
+        0x05000030, 0xf00f000f, 2, 5, 1, 0,
+        0x0200002f, 0xe00f080f, 0,
+        0x02000001, 0xc00f0000, 0x90e40005,
+        0x02000001, 0xd00f0000, 0xa0e400ff, 0xffff
+    };
+    shader[2] = sizeof shader - 12;
+    for (unsigned a = 0; a < 4; ++a) {
+        memset(&f, 0, sizeof f);
+        f.fill = 3;
+        register_buffer8(&f, 9, 0x90000, 1024);
+#define VS20(...) block_send8(&f, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}), a)
+        assert(!block_send8(&f, shader, sizeof shader, a) && !f.function_count);
+        assert(!VS20(0x1004d, 0, 1, 1, 2, 3, 4) && !VS20(0x10053, 0, 1, 1));
+        assert(!VS20(0x10030, 96, 1, 1, 2, 3, 4));
+        f.vs20 = TRUE;
+        for (unsigned i = 1; i < sizeof shader; ++i)
+            assert(!block_send8(&f, shader, i, a) && !f.function_count);
+        assert(block_send8(&f, shader, sizeof shader, a));
+        assert(VS20(0x1004c, 3, 0x10049, 2, 0x10050, 0, 9, 0, 12));
+        assert(f.active_vs && f.active_vs->code.size == RS8_VS20 && f.active_vs->code.input[5] == 3);
+        assert(VS20(0x10027, 0, 19, 1,
+                    0x10030, 254, 2, 101, 102, 103, 104, 5, 4, 3, 2,
+                    0x1004d, 14, 2, 3, 7, -1, 0, 4, 0, 1, 0,
+                    0x10053, 14, 2, 8, 1, 0x10027, 1, 19, 1));
+        assert(!f.constants20.bits[255][0] && !f.vs_int[14][0] && !f.vs_bool[15]);
+        assert(VS20(0x10027, 3, 19, 0, 0x10034, 4, 0, 1));
+        assert(f.packet.op == RS8_VS_DRAW && f.binding.constants == address8(&f.local_vs20));
+        assert(f.local_vs20.bits[254][0] == 101 && f.local_vs20.bits[255][0] == 9);
+        assert(f.constants20.bits[255][0] == 5 && f.vs_int[15][0] == 4 && f.vs_bool[15] == 1);
+        RS8VS20Header h;
+        memcpy(&h, f.active_vs->code.code, sizeof h);
+        VertexFunction20 *s = (VertexFunction20 *)f.function;
+        assert(h.words == 6 && h.address[0] == address8(s->words) && s->words[2] == 0x90e40005);
+        assert(h.integers[14][2] == (unsigned)-1 && h.integers[15][0] == 2 && h.booleans == (1u << 14));
+        assert(VS20(0x10053, 14, 1, 0, 0x10027, 4, 19, 0, 0x10053, 14, 1, 1));
+        assert(VS20(0x10027, 3, 19, 0) && !f.vs_bool[14]);
+        assert(!VS20(0x1004d, 15, 2, 1, 2, 3, 4, 5, 6, 7, 8) && !VS20(0x10053, 16, 1, 1));
+        assert(!VS20(0x10030, 256, 1, 1, 2, 3, 4) && !VS20(0x1004d, 0, UINT32_MAX));
+        assert(!VS20(0x10053, 0, 1) && !VS20(0x1004d, 0, 1, 1, 2, 3));
+        static const unsigned reject[] = {4, 6, 8, 10, 16, 22, 24, 26, 30};
+        for (unsigned j = 0; j < sizeof reject / sizeof reject[0]; ++j) {
+            unsigned i = reject[j];
+            DWORD old = shader[i];
+            shader[i] = UINT32_MAX;
+            assert(!block_send8(&f, shader, sizeof shader, a) && (void *)f.function == s);
+            shader[i] = old;
+        }
+        assert(VS20(0x1004c, 0, 0x1004b, 3) && !f.function && !f.function_count);
+        free_blocks8(&f);
+        free_programs8(&f);
+#undef VS20
+    }
+    puts("Direct3D 9: vs_2_0 declarations, float/int/bool blocks, local definitions and handles OK");
+}
+
 static void test_functions9(void)
 {
     static Frame f;

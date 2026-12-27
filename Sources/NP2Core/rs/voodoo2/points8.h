@@ -52,7 +52,7 @@ static bool rs8_point_quad(const RS8Packet *q, const RS8Transform *t, RS8PSBatch
 static bool rs8_point_range(const RS8Packet *q)
 {
     return !(q->indices || q->index_stride || !q->stride || q->stride > RS8_MAX_STRIDE ||
-        !q->count || q->count > RS8_MAX_PRIMITIVES || !rs8_range(q->vertices, q->bytes) ||
+        !q->count || q->count > RS8_MAX_PRIMITIVES || !rs8_vertex_range(q) ||
         q->bytes % q->stride || q->bytes / q->stride > RS8_MAX_VERTICES ||
         q->count > q->bytes / q->stride || q->start > q->bytes / q->stride - q->count);
 }
@@ -68,6 +68,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
     RS8Context ctx = {0};
     RS8Skin skin;
     RS8VS vs;
+    RS8VS20 vs20;
     bool screen = !program && (q->fvf & 14) == 4;
     bool scale = p->scale && !screen && !program;
     float lo = rs8_float(p->minimum), hi = rs8_float(p->maximum);
@@ -81,7 +82,8 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
         ((triple && draw->triple.third.layer.image.levels) << 2);
     if (p->sprite) mask = 0;
     if (program) {
-        if (!rs8_vs_open(d, &draw->binding, q->stride, &vs)) return false;
+        if (!rs8_vs_open(d, &draw->binding, q->stride, &vs, &vs20)) return false;
+        batch->vs20 = vs.extended != NULL;
     } else if (screen) {
         unsigned set[RS8_PS14_SAMPLERS] = {q->style.stage.coord, layers->second.layer.stage.coord,
                                            draw->triple.third.layer.stage.coord};
@@ -120,7 +122,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
         } else {
             RS8Clip clip;
             if (program) {
-                if (!rs8_vs_evaluate(&vs, src, &clip, !!q->style.fog, &tex, &size)) return false;
+                if (!rs8_vs_evaluate(&vs, src, &clip, q->style.fog, &tex, &size)) return false;
             } else {
                 if (!rs8_attributes(&ctx, src, &clip, &tex)) return false;
                 if (ps && !ctx.lit && !(q->fvf & 128)) clip.secondary.xyz = 0.f;
@@ -133,6 +135,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
             v.z = ctx.z0 + (ctx.z1 - ctx.z0) * ndc.z;
             v.diffuse = rs8_pack(clip.diffuse);
             v.secondary = rs8_pack(clip.secondary);
+            v.fog = clip.fog;
             if (scale) {
                 RS8Vec eye = rs8_weighted(&ctx, src, rs8_vector(src, 12, 1), false);
                 float d2 = rs8_dot(eye, eye);

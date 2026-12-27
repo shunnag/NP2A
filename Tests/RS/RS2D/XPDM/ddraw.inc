@@ -331,6 +331,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->ps13 = p->ddi9 && packet8(p->registers, RS8_COMMAND, &probe);
     probe.op = RS8_PS14_PROBE;
     p->ps14 = p->ps13 && packet8(p->registers, RS8_COMMAND, &probe);
+    probe.op = RS8_VS20_PROBE;
+    p->vs20 = p->ddi9 && packet8(p->registers, RS8_COMMAND, &probe);
     EngReleaseSemaphore(lock);
 #endif
     *n = 1;

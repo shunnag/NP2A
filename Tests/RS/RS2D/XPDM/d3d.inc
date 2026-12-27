@@ -126,6 +126,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
 #ifdef RS_XPDM_DDI9
         owner->ps13 = primary->ps13;
         owner->ps14 = primary->ps14;
+        owner->vs20 = primary->vs20;
 #endif
 #endif
         owner->target.rgb565 = rgb565;
@@ -187,8 +188,8 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
 #ifdef RS_XPDM_GPU
     if (handle && d->lpDDLcl && primary && primary->ddi9) {
         RS8Image image = {0};
-        // A zero address is DirectDraw's release notification. It can
-        // arrive between ContextDestroy and the next ContextCreate.
+        // A zero system address releases the staging allocation. This
+        // can arrive between ContextDestroy and the next ContextCreate.
         BOOL staging = g && g->fpVidMem && (s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
                        (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && !(cube_flags8(s) & DDSCAPS2_CUBEMAP) &&
                        record_chain(primary, s, &image, DDSCAPS_SYSTEMMEMORY);
@@ -219,9 +220,10 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             register_buffer8(owner, handle, g->fpVidMem, g->dwLinearSize);
         else register_buffer8(owner, handle, 0, 0);
 #ifdef RS_XPDM_GPU
-        // Record only complete local surface descriptions. Remove an
-        // old role even when the same handle returns in a different pool.
-        release_surface8(owner, handle, 0);
+        // A new association replaces an old role even across pools.
+        // Releasing a system buffer does not release a video surface.
+        if (!(flags & DDSCAPS_SYSTEMMEMORY) || g->fpVidMem)
+            release_surface8(owner, handle, 0);
         if ((flags & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY | DDSCAPS_NONLOCALVIDMEM)) ==
             DDSCAPS_VIDEOMEMORY && (g->fpVidMem || (flags & DDSCAPS_FLIP))) {
             if (flags & DDSCAPS_ZBUFFER) {
@@ -238,10 +240,11 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
         }
 #endif
 #endif
-        if (!g->fpVidMem && !(s->ddsCaps.dwCaps & DDSCAPS_FLIP) &&
-            (owner->handle == handle || owner->zHandle == handle)) {
-            clear_context();
-        } else if (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) {
+        // CreateSurfaceEx only reports releases for system memory.
+        // After Reset a dynamic VB can already reuse the offscreen
+        // handle while SETRENDERTARGET2 is still queued. Only
+        // DdDestroySurface can retire the local colour/depth surface.
+        if (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) {
 #ifdef RS_XPDM_DX8
 #ifdef RS_XPDM_TL
             RS8Image *tex = replace8(owner, handle);
@@ -402,6 +405,30 @@ static BOOL send_stream8(Frame *f, const StreamDraw8 *draw)
 {
     Vertices v = {.v = (const BYTE *)draw->vertices, .bytes = draw->bytes,
                   .stride = f->stream.stride, .type = f->stream.fvf};
+#ifdef RS_XPDM_GPU
+    if (draw->packed_stride) {
+        HANDLE pin[RS8_STREAMS + 1];
+        unsigned n = 0;
+        BOOL ok = TRUE;
+        v.v = (const BYTE *)&f->gather;
+        v.stride = draw->packed_stride;
+        for (unsigned j = 0; j < RS8_STREAMS; ++j) {
+            const RS8Source *s = &f->gather.source[j];
+            if (!s->bytes) continue;
+            pin[n] = EngSecureMem((PVOID)s->base, s->bytes);
+            if (!pin[n]) { ok = FALSE; break; }
+            ++n;
+        }
+        if (ok && draw->indices) {
+            pin[n] = EngSecureMem((PVOID)draw->indices, draw->index_bytes);
+            if (pin[n]) ++n;
+            else ok = FALSE;
+        }
+        if (ok) ok = submit8(f, &v, draw->count, draw->primitive, draw->start, draw->indices, draw->step);
+        while (n) EngUnsecureMem(pin[--n]);
+        return ok;
+    }
+#endif
     HANDLE vertices = NULL, indices = NULL;
     if (!draw->user && !(vertices = EngSecureMem((PVOID)v.v, v.bytes))) return FALSE;
     BOOL ok = !draw->indices || (indices = EngSecureMem((PVOID)draw->indices, draw->index_bytes));
