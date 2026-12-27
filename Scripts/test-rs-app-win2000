@@ -378,13 +378,29 @@ def cpu_seconds(pid):
     return sum(float(n) * 60 ** power for power, n in enumerate(reversed(fields)))
 
 
-def sample_cpu(proc, elapsed, samples):
-    # The app may terminate while ps runs. A final time of 0:00.00
-    # for an exiting process must never become a negative idle load.
+def sample_cpu(proc, start, samples):
+    elapsed = time.monotonic() - start
     cpu = cpu_seconds(proc.pid)
     if cpu is None or proc.poll() is not None:
         return
-    require(cpu >= 0 and (not samples or cpu >= samples[-1][1]), "Process CPU time went backwards")
+    require(cpu >= 0, "Negative process CPU time")
+    if samples and cpu < samples[-1][1]:
+        # During teardown ps can return 0:00.00 before the child has
+        # become waitable. Keep the last live sample in that case.
+        try:
+            proc.wait(timeout=0.1)
+            return
+        except subprocess.TimeoutExpired:
+            pass
+        # For a live child measure again with its own wall timestamp.
+        # Never substitute the previous value or report negative load.
+        elapsed = time.monotonic() - start
+        retry = cpu_seconds(proc.pid)
+        if proc.poll() is not None:
+            return
+        require(retry is not None and retry >= samples[-1][1],
+                f"Process CPU time went backwards: {samples[-1][1]} -> {cpu} -> {retry}")
+        cpu = retry
     samples.append((elapsed, cpu))
 
 
@@ -595,7 +611,7 @@ def playback(args, binary, path, profile=None):
                 while proc.poll() is None:
                     elapsed = time.monotonic() - start
                     require(elapsed < args.timeout, "Playback timed out")
-                    sample_cpu(proc, elapsed, samples)
+                    sample_cpu(proc, start, samples)
                     try:
                         proc.wait(timeout=2)
                     except subprocess.TimeoutExpired:

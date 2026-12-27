@@ -8,6 +8,7 @@ from stat import S_IMODE
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 root = Path(__file__).resolve().parents[4]
 app = runpy.run_path(str(root / "Scripts/test-rs-app-win2000"))
@@ -22,6 +23,35 @@ assert emitted == fields, emitted ^ fields
 layout = app["dx8_layout"]
 assert layout(0) == layout(2) == (1024, 768, 18)
 assert layout(1) == (800, 600, 12)
+
+
+def cpu_timing():
+    sample = app["sample_cpu"]
+    child = Mock(pid=17)
+    child.poll.return_value = None
+    child.wait.side_effect = subprocess.TimeoutExpired("test", 0.1)
+    rows = []
+    times = Mock()
+    times.monotonic.side_effect = [10., 12., 12.1, 14., 14.1, 16., 18.]
+    values = Mock(side_effect=[3., 2., 4., 0., 1., 0., 0.])
+    with patch.dict(sample.__globals__, time=times, cpu_seconds=values):
+        sample(child, 8., rows)
+        sample(child, 8., rows)
+        assert rows == [(2., 3.), (12.1 - 8., 4.)]
+        try:
+            sample(child, 8., rows)
+        except SystemExit as e:
+            assert "backwards" in str(e)
+        else:
+            raise AssertionError("Persistent CPU time regression accepted")
+        child.wait.side_effect = None
+        sample(child, 8., rows)  # child becomes waitable after poll
+        child.poll.return_value = 0
+        sample(child, 8., rows)  # child exited during ps
+        assert len(rows) == 2
+
+
+cpu_timing()
 
 
 def d3d9_pixels(software):
