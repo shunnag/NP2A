@@ -19,7 +19,7 @@
 #define PS_LIMIT(x, lo, hi) __builtin_elementwise_max(PS_SPLAT(lo), __builtin_elementwise_min((x), PS_SPLAT(hi)))
 #define PS_ABS(x) fabsf(x)
 #define PS_COMBINE(m, f, d, a, b, second) rs8_combine(&(m)->stage, f, d, a, b, second)
-#define PS_FILTER(ram, m, i, uv, lod) rs8_filter(ram, &(m)->face[i], &(m)->stage, uv, lod)
+#define PS_FILTER(ram, m, i, uv, lod, g, b) rs8_filter_grad(ram, &(m)->face[i], &(m)->stage, uv, lod, g, b)
 #endif
 RS8_PIXEL_CODE(
 static inline RS8Color rs8_ps_arg(PS_LOCAL const RS8Color *r, unsigned a)
@@ -156,7 +156,7 @@ static inline unsigned rs8_ps_cube(RS8Color t, PS_LOCAL RS8UV *st)
 // Indexed and projected draws use the same texture cascade. Five
 // or six stages use the upper pair of LOD values.
 static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
-                                 PS_LOCAL RS8Color *tc, RS8Color lod, RS8UV high,
+                                 PS_LOCAL RS8Color *tc, RS8Color lod, PS_LOCAL const RS8Color *grad, RS8UV high,
                                  PS_LOCAL RS8Color *src, RS8Color secondary)
 {
     PS_MATH
@@ -166,7 +166,7 @@ static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED c
         PS_SHARED const RS8PSMap *s = m->map + j;
         RS8UV uv = tc[j].xy;
         unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tc[j], &uv) : 0;
-        RS8Color t = PS_FILTER(ram, s, face, uv, j < 4 ? lod[j] : high[j-4]);
+        RS8Color t = PS_FILTER(ram, s, face, uv, j < 4 ? lod[j] : high[j-4], grad[j], 0.f);
         t.xyz *= light;
         light = 1.f;
         unsigned op = s->stage.color;
@@ -183,7 +183,7 @@ static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED c
 // Both the software rasterizer and native perspective varyings feed
 // the same program. Texture instructions can modify later coordinates.
 static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
-                               PS_LOCAL RS8Color *tc, RS8Color lod,
+                               PS_LOCAL RS8Color *tc, RS8Color lod, PS_LOCAL const RS8Color *grad,
                                PS_LOCAL RS8Color *src, RS8Color secondary, PS_LOCAL float *depth)
 {
     PS_MATH
@@ -204,7 +204,7 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
         RS8Color tex = tc[0];
         if (!(PS_ABS(tex.x) <= 1.e30f && PS_ABS(tex.y) <= 1.e30f && PS_ABS(tex.z) <= 1.e30f))
             return false;
-        r[2] = PS_FILTER(ram, m->map, 0, tex.xy, lod.x);
+        r[2] = PS_FILTER(ram, m->map, 0, tex.xy, lod.x, grad[0], 0.f);
         PS_SHARED const RS8PSInstruction *i = m->program.inst + end;
         rs8_ps_put(r, i->dst, rs8_ps_alu(r, i, m));
         *src = PS_LIMIT(r[0], 0.f, 1.f);
@@ -212,7 +212,7 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
     }
     if (!m->program.count) {
         RS8UV high = {0.f, 0.f};
-        return rs8_ps_cascade(ram, m, tc, lod, high, src, secondary);
+        return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary);
     }
     RS8Color normal = PS_SPLAT(0.f);
     unsigned row = 0;
@@ -284,7 +284,7 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
             return false;
         RS8UV uv = tex.xy;
         unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tex, &uv) : 0;
-        r[target] = PS_FILTER(ram, s, face, uv, lod[j]) * light;
+        r[target] = PS_FILTER(ram, s, face, uv, lod[j], grad[j], 0.f) * light;
     }
     rs8_ps_arithmetic(r, m, m->program.addressing, m->program.count);
     *src = PS_LIMIT(r[0], 0.f, 1.f);
@@ -311,7 +311,7 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
     PS_MATH
     if (!PS_DIRECT && m->program.phase14 && m->program.count)
         return rs8_ps14_fragment(ram, m, f, weights, src, secondary, perspective, step, depth, phase);
-    RS8Color tc[6];
+    RS8Color tc[6], grad[6];
     RS8Color lod = f->lod;
     RS8UV high = {0.f, 0.f};
     int wide = !PS_DIRECT && m->program.phase14;
@@ -321,6 +321,9 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
         // can turn a constant 0.5 into the texel just before the boundary.
         tc[j] = weights.x * f->v[0].t[j] + weights.y * f->v[1].t[j] + weights.z * f->v[2].t[j];
         if (perspective) tc[j] = PS_DIVIDE(tc[j], denominator);
+        grad[j] = PS_SPLAT(0.f);
+        if (!PS_DIRECT && (m->program.samples & (1u << j)) && PS_MIN_FILTER(m->map[j].stage) > 3)
+            grad[j] = rs8_quad_gradient(step, f->v[0].t[j].xy, f->v[1].t[j].xy, f->v[2].t[j].xy);
         if ((wide || perspective) && (m->program.samples & (1u << j))) {
             PS_SHARED const RS8PSMap *map = m->map + j;
             if (rs8_lod_varies(map->face[0].levels, map->stage.mip, PS_MIN_FILTER(map->stage), map->stage.mag)) {
@@ -333,8 +336,8 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
     }
     lod.x = rs8_mip_lod(m->map[0].stage.v, lod.x, phase);
     lod.y = rs8_mip_lod(m->map[1].stage.v, lod.y, phase);
-    if (wide) return rs8_ps_cascade(ram, m, tc, lod, high, src, secondary);
-    return rs8_ps_pixel(ram, m, tc, lod, src, secondary, depth);
+    if (wide) return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary);
+    return rs8_ps_pixel(ram, m, tc, lod, grad, src, secondary, depth);
 }
 
 static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,

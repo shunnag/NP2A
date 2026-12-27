@@ -39,7 +39,7 @@ static const struct {
     {D3DFMT_R3G3B2,   1, {0x4d, 0x18, 0xae},       {0x496d55, 0xffffff, 0xb66daa}},
     {D3DFMT_A8R3G3B2, 2, {0x664d, 0x5218, 0x73ae}, {0x496d55, 0x525252, 0xb66daa}}
 };
-static BOOL channel_test, lod_test;
+static BOOL channel_test, lod_test, aniso_test;
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
@@ -265,8 +265,8 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         p->color = 0xffffffff;
         float scale = level == 0 ? .5f : level == 1 ? 1.f : 2.f;
         if (lod_test && !level) scale = .125f; // 128 texels / 64 pixels at 1/8 scale, LOD -2
-        p->u = scale * x / SIDE;
-        p->v = scale * y / SIDE;
+        p->u = (aniso_test ? 4.f : scale) * x / SIDE;
+        p->v = (aniso_test ? .5f : scale) * y / SIDE;
         if (transform) model[j] = (Model){p->x, p->y, p->z, 0, 0, -1, p->u, p->v};
         if (dual) {
             float reverse = level == 0 ? 2.f : level == 1 ? 1.f : .5f;
@@ -408,6 +408,7 @@ static BOOL pixels(unsigned level)
     }
     for (unsigned n = 0; n < IMAGES; n++) {
         expected = colors[(n + level) % IMAGES];
+        if (aniso_test) expected = colors[(n + 2 - level) % IMAGES];
         if (lod_test) expected = colors[(n + (level == 0 ? 1 : level == 1 ? 0 : 4)) % IMAGES];
         if (compressed && transparent(n, level)) expected = 0xffff;
         if (quad_test) {
@@ -546,7 +547,22 @@ static BOOL mode(IDirect3D8 *api)
             return FALSE;
         }
     }
+    if (aniso_test) {
+        D3DCAPS8 caps;
+        TRY("Anisotropy caps", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
+        if (!(caps.RasterCaps & D3DPRASTERCAPS_ANISOTROPY) ||
+            !(caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) || caps.MaxAnisotropy < 8) {
+            hr = D3DERR_NOTAVAILABLE;
+            return FALSE;
+        }
+        TRY("Anisotropic minification", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MINFILTER,
+                                                                              D3DTEXF_ANISOTROPIC));
+    }
     for (unsigned level = 0; level < 3; level++) {
+        // Eight texels along U and one along V. At 2x/4x/8x the mip
+        // should move from level two through one to zero.
+        if (aniso_test)
+            TRY("Anisotropy", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MAXANISOTROPY, 2u << level));
         if (lod_test) {
             union { float f; DWORD u; } b = {level == 0 ? 3.f : level == 1 ? -1.25f : 0.f};
             TRY("Mip bias", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MIPMAPLODBIAS, b.u));
@@ -674,6 +690,7 @@ void start(void)
     mode = software ? name + 2 : name;
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
+    aniso_test = !lstrcmpiA(mode, "aniso");
     state_test = !lstrcmpiA(mode, "state");
     if (state_test) mode = "psvb";
     keep_test = !lstrcmpiA(mode, "keep");
@@ -704,6 +721,7 @@ void start(void)
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       skin ? "XYZB1, XYZB2 and XYZB3" :
                       channel_test ? "7 channel formats, 3 mip levels" :
+                      aniso_test ? "Anisotropic minification" :
                       lod_test ? "Signed mip bias and maximum mip level" :
                       keep_test ? "CPU background, Z-only and partial clears" :
                       texture_target ? "Render to texture and restore Z" :

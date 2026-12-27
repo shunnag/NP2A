@@ -57,8 +57,10 @@ static BOOL pixel_images20(Frame *f, const DWORD *tex, const RS8Stage *const *st
         page->stages[j] = j < RS8_PS14_SAMPLERS ? *stages[j] : f->sampler20[j-RS8_PS14_SAMPLERS];
         if (j >= RS8_PS14_SAMPLERS && (f->has_border || f->has_srgb))
             rs8_set_sampler(&page->stages[j], f->border[j], f->linearize[j]);
-        if (j >= RS8_PS14_SAMPLERS && f->has_lod)
+        if (j >= RS8_PS14_SAMPLERS && f->has_lod) {
             rs8_set_levels(&page->stages[j], f->lod_bias[j], f->max_level[j]);
+            rs8_set_anisotropy(&page->stages[j], f->max_aniso[j]);
+        }
         page->maps[j] = 0;
         if (!(s->shader.samples & (1u << j))) continue;
         DWORD handle = j < RS8_PS14_SAMPLERS ? tex[j] : f->tex20[j-RS8_PS14_SAMPLERS];

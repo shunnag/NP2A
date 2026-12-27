@@ -47,4 +47,19 @@ static inline RS8PSMap *rs8_ps_mutable(RS8PSState *s, unsigned i)
         ((RS8PS20State *)s)->extra + (i - RS8_PS14_SAMPLERS);
 }
 #include "gradient8.h"
+#include "aniso8.h"
+
+static inline RS8Color rs8_filter_grad(const uint8_t *ram, const RS8Image *im, const RS8Stage *s,
+                                       RS8UV uv, float lod, RS8Color gradient, float bias)
+{
+    if (s->min > 3 && im->levels) {
+        RS8AnisoSpan span = rs8_aniso_span(gradient, im->width, im->height, s->min - 2);
+        if (span.taps > 1) {
+            RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, 2, 2, im->levels - 1, span.lod + bias);
+            return rs8_average_span(ram, im, s, uv, span, p);
+        }
+    }
+    return rs8_filter(ram, im, s, uv, lod + bias);
+}
+
 #include "pixel_math8.h"

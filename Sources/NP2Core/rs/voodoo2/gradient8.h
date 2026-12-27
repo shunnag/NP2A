@@ -64,6 +64,15 @@ static inline float rs8_footprint_lod(float square)
     return .5f * exponent + (1.44269504f * t) * (1.f + z * p);
 }
 
+static inline RS8Color rs8_quad_gradient(RS8Color step, RS8UV uv0, RS8UV uv1, RS8UV uv2)
+{
+    GRAD_MATH
+    RS8UV a = uv1 - uv0, b = uv2 - uv0;
+    RS8UV dx = a * step.x + b * step.y, dy = a * step.z + b * step.w;
+    RS8Color g = {dx.x, dx.y, dy.x, dy.y};
+    return g;
+}
+
 static inline float rs8_quad_lod(RS8Color step, RS8UV uv0, RS8UV uv1, RS8UV uv2,
                                  unsigned width, unsigned height)
 {

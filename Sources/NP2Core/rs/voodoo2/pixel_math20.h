@@ -111,15 +111,20 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
         if (m->base.cubes & (1u << unit)) side[j] = rs8_ps_cube(t, uv + j);
     }
     float lod = 0.f;
+    RS8Color g = PS_SPLAT(0.f);
     if (vary) {
         RS8UV size = {(float)s->face[0].width, (float)s->face[0].height};
         RS8UV dx = (uv[1] - uv[0]) * size, dy = (uv[2] - uv[0]) * size;
         float x = dx.x*dx.x + dx.y*dx.y, y = dy.x*dy.x + dy.y*dy.y, square = x > y ? x : y;
         // TEXLDB adds the bias before clamping, including magnification.
         lod = rs8_footprint_lod(square);
+        if (PS_MIN_FILTER(s->stage) > 3) {
+            g.xy = uv[1] - uv[0];
+            g.zw = uv[2] - uv[0];
+        }
     }
     for (unsigned j = 0; j < lanes; ++j)
-        rs8_ps20_put(r + j, i->dst, PS_FILTER(ram, s, side[j], uv[j], lod + bias[j]));
+        rs8_ps20_put(r + j, i->dst, PS_FILTER(ram, s, side[j], uv[j], lod, g, bias[j]));
 }
 
 PS_COORD_TEMPLATE

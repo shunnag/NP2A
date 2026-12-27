@@ -1125,14 +1125,18 @@ int main(void)
     for (unsigned sampler = 0; sampler < 4; ++sampler) {
         for (unsigned mip = 1; mip <= 3; ++mip) {
             for (unsigned replay = 0; replay < 2; ++replay) {
-                perspective_mips(sampler, mip, replay, false, 0, 0, 0);
-                perspective_mips(sampler, mip, replay, true, 0, 0, 0);
-                perspective_mips(sampler, mip, replay, false, 1.25f, 0, 0);
-                perspective_mips(sampler, mip, replay, true, -1.25f, 1, 0);
+                perspective_mips(sampler, mip, replay, false, 0, 0, 0, 0);
+                perspective_mips(sampler, mip, replay, true, 0, 0, 0, 0);
+                perspective_mips(sampler, mip, replay, false, 1.25f, 0, 0, 0);
+                perspective_mips(sampler, mip, replay, true, -1.25f, 1, 0, 0);
+                if (mip > 1) {
+                    perspective_mips(sampler, mip, replay, false, 0, 0, 0, 4);
+                    perspective_mips(sampler, mip, replay, true, 1.25f, 0, 0, 8);
+                }
                 if (sampler != 2 && mip == 2) {
-                    perspective_mips(sampler, mip, replay, false, .75f, 0, RS8_MIP_FLOOR);
-                    perspective_mips(sampler, mip, replay, false, .25f, 0, RS8_MIP_DITHER);
-                    perspective_mips(sampler, mip, replay, true, -.25f, 0, RS8_MIP_DITHER);
+                    perspective_mips(sampler, mip, replay, false, .75f, 0, RS8_MIP_FLOOR, 0);
+                    perspective_mips(sampler, mip, replay, false, .25f, 0, RS8_MIP_DITHER, 0);
+                    perspective_mips(sampler, mip, replay, true, -.25f, 0, RS8_MIP_DITHER, 0);
                 }
             }
         }
@@ -1158,7 +1162,7 @@ int main(void)
     pixel_programs(1, false, true, true, true);
     pixel_programs(1, true, true, true, true);
     pixel_programs(2, false, false, false, true);
-    for (unsigned i = 0; i < 16; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8);
+    for (unsigned i = 0; i < 32; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, i & 16);
     puts("RS-GPU ps_2_0: mixed draw, projective NPOT, cube and biased dependent mip exact including replay");
     for (unsigned i = 0; i < 16; ++i)
         for (unsigned wide = 0; wide < 2; ++wide) frame_test(wide, i);

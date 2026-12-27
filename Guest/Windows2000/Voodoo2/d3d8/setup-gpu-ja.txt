@@ -21,6 +21,8 @@ A:\RSDX8.EXE /vs       頂点シェーダー
 A:\RSDX8.EXE /skin     複数の行列を使った頂点の変形
 A:\RSDX8.EXE /ps       頂点とピクセルのシェーダー
 A:\RSDX8.EXE /state    描画状態の記録、再取得と復元
+A:\RSDX8.EXE /lod      正負の LOD 補正とミップレベルの制限を検査
+A:\RSDX8.EXE /aniso    2、4、8 倍の異方性フィルタ（対応する Mac 版が必要）
 A:\RSDX8.EXE /cube     キューブマップ
 A:\RSDX8.EXE /rtt      描画先の切り替えと深度の復元
 A:\RSDX8.EXE /keep     CPU で描いた背景と部分消去の境界

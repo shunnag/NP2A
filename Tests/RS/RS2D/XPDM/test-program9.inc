@@ -319,6 +319,23 @@ static void test_ps9(void)
     assert(PS9(0x10019, 19 << 16, 0, 0x10019, (19 << 16) | 15, 0,
                0x10019, (20 << 16) | 15, 0, 0x10027, 2, 9, 0, 0x10034, 4, 0, 1));
     assert(page->stages[15].mip == 3 && page->stages[15].u == 0x54320104u);
+    // Record maximum anisotropy separately from MIN. Replaying it on
+    // point sampling must leave point sampling unchanged.
+    assert(PS9(0x10019, (21 << 16) | 15, 8, 0x10019, (17 << 16) | 15, 3,
+               0x10034, 4, 0, 1));
+    assert(!f.max_aniso[15] && page->stages[15].min == 2);
+    f.anisotropy = TRUE;
+    assert(!PS9(0x10019, (17 << 16) | 15, 4));
+    assert(PS9(0x10027, 0, 10, 0, 0x10019, 21 << 16, 4, 0x10019, (21 << 16) | 15, ~0u,
+               0x10027, 1, 10, 0));
+    assert(!f.max_aniso[0] && !f.max_aniso[15]);
+    assert(PS9(0x10019, 17 << 16, 3, 0x10019, (17 << 16) | 15, 1,
+               0x10027, 3, 10, 0, 0x10034, 4, 0, 1));
+    assert(page->stages[0].min == 6 && page->stages[15].min == 1);
+    assert(PS9(0x10019, (17 << 16) | 15, 3, 0x10019, 21 << 16, 1, 0x10034, 4, 0, 1));
+    assert(page->stages[0].min == 3 && page->stages[15].min == RS8_MIN_LIMIT);
+    assert(PS9(0x10019, 17 << 16, 1, 0x10019, (17 << 16) | 15, 1,
+               0x10027, 2, 10, 0, 0x10034, 4, 0, 1));
     assert(PS9(0x2a, 1, 0x40800000, 0, 0) && f.packet.op == (RS8_CLEAR | RS8_SRGB_WRITE));
     assert(PS9(0x2a, 2, 0, 0, 0) && f.packet.op == RS8_CLEAR);
     assert(PS9(0x10019, (29 << 16) | 15, 0, 0x10008, 194, 0, 0x10027, 2, 8, 0, 0x10034, 4, 0, 1));

@@ -9,6 +9,9 @@
 #define RS8_MIP_FLOAT(v) as_type<float>(v)
 #endif
 RS8_MIP_CODE(
+// MIN retains point=1 and linear=2. Values 3..10 request an
+// anisotropic minifier with a separately negotiated limit of 1..8.
+enum { RS8_MAX_ANISOTROPY = 8, RS8_MIN_LIMIT = 2 + RS8_MAX_ANISOTROPY };
 enum { RS8_MIP_EXT = 0x8000, RS8_MIP_BITS = 0xfe00 };
 // Only the projected Glide adapter sets these V bits. Ordinary D3D
 // point filtering rounds to nearest. The TMU drops fractional bits
@@ -55,7 +58,7 @@ static inline RS8Mip rs8_choose_mip(unsigned u, unsigned v, unsigned mip, unsign
         if (mode > 1) first = rs8_max_mip(u);
         if (first > last) first = last;
     }
-    RS8Mip result = {first, (lod > (float)first ? min_filter : mag) == 2, 0.f};
+    RS8Mip result = {first, (lod > (float)first ? min_filter : mag) >= 2, 0.f};
     if (!(lod > (float)first) || !last || mode <= 1) return result;
     if (lod >= (float)last) result.level = last;
     else if (mode == 2) result.level = (unsigned)(lod + (v & RS8_GLIDE_MIP_BITS ? 0.f : .5f));

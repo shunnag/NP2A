@@ -154,6 +154,14 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return a + (b - a) * t.y;
     }
     template<class I, class S>
+    inline float4 filterMip(device const uchar *ram, I &im, S &state, float2 uv, RS8Mip p) {
+        if (abs(uv.x) >= 4096.0f) uv.x = rs8_reduce(uv.x, state.u);
+        if (abs(uv.y) >= 4096.0f) uv.y = rs8_reduce(uv.y, state.v);
+        float4 a = fetchMip(ram, im, state, uv, p.level, p.linear != 0);
+        if (p.fraction == 0.f) return a;
+        return a + (fetchMip(ram, im, state, uv, p.level + 1, p.linear != 0) - a) * p.fraction;
+    }
+    template<class I, class S>
     inline float4 filtered(device const uchar *ram, I &im, S &state,
                            float2 uv, float lod) {
         if (!im.levels) return float4(0);
@@ -163,13 +171,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             uint level = lod > 0.f ? uint(min(lod, float(im.levels - 1)) + 0.5f) : 0u;
             return fetchMip(ram, im, state, uv, level, true);
         }
-        if (abs(uv.x) >= 4096.0f) uv.x = rs8_reduce(uv.x, state.u);
-        if (abs(uv.y) >= 4096.0f) uv.y = rs8_reduce(uv.y, state.v);
         RS8Mip p = rs8_choose_mip(state.u, state.v, state.mip, state.minFilter, state.mag,
                                   levelZero ? 0u : im.levels - 1, lod);
-        float4 a = fetchMip(ram, im, state, uv, p.level, p.linear != 0);
-        if (p.fraction == 0.f) return a;
-        return a + (fetchMip(ram, im, state, uv, p.level + 1, p.linear != 0) - a) * p.fraction;
+        return filterMip(ram, im, state, uv, p);
     }
 
     inline float4 arg(uint k, float4 diffuse, float4 a, float4 b, float4 f, float4 second) {
@@ -248,6 +252,22 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define GRAD_RECIP gradientReciprocal
 #define GRAD_MAX max
 #include "gradient8.h"
+#define RS8_ANISO_CODE(...) MSL8(__VA_ARGS__)
+#include "aniso8.h"
+    MSL8(
+    template<class I, class S>
+    inline float4 filteredGrad(device const uchar *ram, I &im, S &s, float2 uv, float lod,
+                               float4 gradient, float bias = 0.f) {
+        if (!tintARGB && !directDXT5 && s.minFilter > 3 && im.levels) {
+            RS8AnisoSpan span = rs8_aniso_span(gradient, im.width, im.height, s.minFilter - 2);
+            if (span.taps > 1) {
+                RS8Mip p = rs8_choose_mip(s.u, s.v, s.mip, 2, 2, levelZero ? 0u : im.levels - 1, span.lod + bias);
+                return rs8_average_span(ram, im, s, uv, span, p);
+            }
+        }
+        return filtered(ram, im, s, uv, lod + bias);
+    }
+    )
 #define RS8_PIXEL_CODE(...) MSL8(__VA_ARGS__)
 #define PS_MIN_FILTER(t) ((t).minFilter)
 #define PS_DIVIDE projectedDivide
@@ -266,7 +286,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_LIMIT(x, lo, hi) clamp(x, lo, hi)
 #define PS_ABS(x) abs(x)
 #define PS_COMBINE(m, f, d, a, b, second) combine((m)->stage, f, d, a, b, second)
-#define PS_FILTER(ram, m, i, uv, lod) filtered(ram, (m)->face[i], (m)->stage, uv, lod)
+#define PS_FILTER(ram, m, i, uv, lod, g, b) filteredGrad(ram, (m)->face[i], (m)->stage, uv, lod, g, b)
 #include "pixel_math8.h"
 #define RS8_BLEND_CODE(...) MSL8(__VA_ARGS__)
 #define BLEND_SPLAT(v) float4(v)
@@ -322,6 +342,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return float3(e >> 8) * 65536.f + float3((uint3(e) & 255u) * 256u + lo);
     }
     template<class F>
+    inline float4 affineSteps(F &f) {
+        auto &v = f.v;
+        return float4(v[2].y - v[0].y, v[0].y - v[1].y, v[0].x - v[2].x, v[1].x - v[0].x)
+             * (f.inverse * 65536.f);
+    }
+    template<class F>
     inline float4 projectedSteps(F &f, float3 w, uint2 xy) {
         auto &v = f.v;
         return rs8_quad_steps(xy.x, xy.y, float4(w, 0.f), float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
@@ -370,6 +396,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float4 weights = float4(w, 0.f);
             float4 step = float4(0.f);
             if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, w, xy);
+            else step = affineSteps(f);
             if (!affine) weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
             if (ps->program.phase14 || wide) {
                 if (xy.x & 1) step.xy = -step.xy;
@@ -407,17 +434,26 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
             float4 u2 = float4(v[2].u, v[2].v, v[2].u1, v[2].v1);
             float lod = f.lod, lod1 = f.lod1, lod2 = f.lod2;
+            float4 step = affineSteps(f);
             if (!affine) {
                 bool vary0 = varyingLod(m.image, s.t);
                 bool vary1 = !baseOnly && !tintARGB && varyingLod(m.second, m.t1);
                 bool vary2 = !baseOnly && !tintARGB && varyingLod(m.third, m.t2);
                 if (vary0 || vary1 || vary2) {
-                    float4 step = projectedSteps(f, w, xy);
+                    step = projectedSteps(f, w, xy);
                     if (vary0) lod = rs8_quad_lod(step, u0.xy, u1.xy, u2.xy, m.image.width, m.image.height);
                     if (vary1) lod1 = rs8_quad_lod(step, u0.zw, u1.zw, u2.zw, m.second.width, m.second.height);
                     if (vary2) lod2 = rs8_quad_lod(step, float2(v[0].u2, v[0].v2), float2(v[1].u2, v[1].v2),
                                                   float2(v[2].u2, v[2].v2), m.third.width, m.third.height);
                 }
+            }
+            float4 g0 = 0.f, g1 = 0.f, g2 = 0.f;
+            if (!tintARGB && s.t.minFilter > 3) g0 = rs8_quad_gradient(step, u0.xy, u1.xy, u2.xy);
+            if (!baseOnly && !tintARGB && m.t1.minFilter > 3) g1 = rs8_quad_gradient(step, u0.zw, u1.zw, u2.zw);
+            if (!baseOnly && !tintARGB && m.t2.minFilter > 3)
+                g2 = rs8_quad_gradient(step, float2(v[0].u2, v[0].v2), float2(v[1].u2, v[1].v2),
+                                       float2(v[2].u2, v[2].v2));
+            if (!affine) {
                 u0 *= v[0].rw;
                 u1 *= v[1].rw;
                 u2 *= v[2].rw;
@@ -428,7 +464,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 uv = projectedDivide(uv, d);
             }
             float4 diffuse = src, factor = rgba(s.factor);
-            float4 t = filtered(ram, m.image, s.t, uv.xy, rs8_mip_lod(s.t.v, lod, rs8_phase(xy.x, xy.y)));
+            float4 t = filteredGrad(ram, m.image, s.t, uv.xy, rs8_mip_lod(s.t.v, lod, rs8_phase(xy.x, xy.y)), g0);
             float light = 1.0f;
             if (tintARGB) {
                 src = t * diffuse;
@@ -440,8 +476,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
             } else src = combine(s.t, factor, diffuse, src, t, second);
             if (!baseOnly && !tintARGB && activeStage(m.second)) {
-                float4 other = filtered(ram, m.second, m.t1, uv.zw,
-                                        rs8_mip_lod(m.t1.v, lod1, rs8_phase(xy.x, xy.y)));
+                float4 other = filteredGrad(ram, m.second, m.t1, uv.zw,
+                                            rs8_mip_lod(m.t1.v, lod1, rs8_phase(xy.x, xy.y)), g1);
                 other.rgb *= light;
                 bool bump = m.t1.color == 22 || m.t1.color == 23;
                 if (!bump) src = combine(m.t1, factor, diffuse, src, other, second);
@@ -465,7 +501,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         tc.y += other.x * m.bump[1] + other.y * m.bump[3];
                         if (m.t1.color == 23) light = saturate(other.z * m.bump[4] + m.bump[5]);
                     }
-                    float4 tex = filtered(ram, m.third, m.t2, tc, lod2);
+                    float4 tex = filteredGrad(ram, m.third, m.t2, tc, lod2, g2);
                     tex.rgb *= light;
                     src = combine(m.t2, factor, diffuse, src, tex, second);
                 }

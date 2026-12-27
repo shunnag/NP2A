@@ -768,7 +768,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         return d->gpu ? ND2_FEATURE_TAG | ND2_D24S8 | ND2_ARGB_TARGET |
                         ND2_SEPARATE_ALPHA | ND2_TWO_SIDED | ND2_ADDRESS_MODES | ND2_GLIDE_DEPTH |
                         ND2_CHANNEL_TEXTURES | ND2_SRGB | ND2_SAMPLER_LOD | ND2_GLIDE_MIPS |
-                        (d->output ? ND2_DISPLAY_RAMP : 0) : 0;
+                        ND2_ANISOTROPY | (d->output ? ND2_DISPLAY_RAMP : 0) : 0;
     case ND2_HAS_XRGB: return d->output ? ND2_XRGB : 0;
     case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
     case 0x28:

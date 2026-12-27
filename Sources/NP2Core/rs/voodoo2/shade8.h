@@ -142,21 +142,27 @@ static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const R
     return top + (bottom - top) * sy;
 }
 
-static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
-                                  RS8UV uv, float lod)
+static inline RS8Color rs8_filter_mip(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
+                                      RS8UV uv, RS8Mip p)
 {
 #pragma clang fp contract(off)
-    if (!m->levels) return (RS8Color)0.f;
     // At 4096 repeats of a 2048-wide texture the float texel offset
     // can no longer retain the linear filter's half-texel bias. Reduce
     // only after interpolation, independently on each axis. This also
     // keeps the integer conversion in range for far larger coordinates.
     if (fabsf(uv.x) >= 4096.f) uv.x = rs8_reduce(uv.x, s->u);
     if (fabsf(uv.y) >= 4096.f) uv.y = rs8_reduce(uv.y, s->v);
-    RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, m->levels - 1, lod);
     RS8Color a = rs8_sample(ram, m, s, uv, p.level, p.linear);
     if (!p.fraction) return a;
     return a + (rs8_sample(ram, m, s, uv, p.level + 1, p.linear) - a) * p.fraction;
+}
+
+static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
+                                  RS8UV uv, float lod)
+{
+    if (!m->levels) return (RS8Color)0.f;
+    RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, m->levels - 1, lod);
+    return rs8_filter_mip(ram, m, s, uv, p);
 }
 
 static inline RS8Color rs8_arg(unsigned arg, RS8Color diffuse, RS8Color current, RS8Color texel,

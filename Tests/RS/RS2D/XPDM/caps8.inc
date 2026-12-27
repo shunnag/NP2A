@@ -75,7 +75,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.DevCaps = h->dwDevCaps;
         c.PrimitiveMiscCaps = t->dwMiscCaps;
         c.RasterCaps = t->dwRasterCaps;
-#ifdef RS_XPDM_DDI9
+#ifdef RS_XPDM_GPU
         if (primary && primary->sampler_lod) c.RasterCaps |= D3DPRASTERCAPS_MIPMAPLODBIAS;
 #endif
         c.ZCmpCaps = t->dwZCmpCaps;
@@ -137,6 +137,11 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.TextureCaps |= D3DPTEXTURECAPS_CUBEMAP | D3DPTEXTURECAPS_CUBEMAP_POW2 | D3DPTEXTURECAPS_MIPCUBEMAP;
         c.CubeTextureFilterCaps = c.TextureFilterCaps;
 #ifdef RS_XPDM_GPU
+        if (primary && primary->anisotropy) {
+            c.TextureFilterCaps |= D3DPTFILTERCAPS_MINFANISOTROPIC;
+            c.RasterCaps |= D3DPRASTERCAPS_ANISOTROPY;
+            c.MaxAnisotropy = RS8_MAX_ANISOTROPY;
+        }
         c.MaxVertexBlendMatrices = 4;
         c.MaxVertexBlendMatrixIndex = 0;
         c.MaxPointSize = RS8_MAX_POINT_SIZE;

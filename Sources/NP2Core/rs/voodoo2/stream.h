@@ -132,6 +132,13 @@ static inline void rs8_set_levels(RS8Stage *s, unsigned bias, unsigned finest)
     s->mip |= bias & ~3u;
 }
 
+static inline void rs8_set_anisotropy(RS8Stage *s, unsigned degree)
+{
+    if (s->min < 3) return;
+    if (!degree) degree = 1;
+    s->min = 2 + (degree < RS8_MAX_ANISOTROPY ? degree : RS8_MAX_ANISOTROPY);
+}
+
 static inline int rs8_mip_valid(const RS8Stage *s)
 {
     if (!(s->u & RS8_MIP_EXT)) return s->mip <= 3 && !(s->u & RS8_MIP_BITS);

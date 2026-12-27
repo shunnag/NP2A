@@ -2,7 +2,7 @@
 // against another renderer. Each level has its own solid grey value.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool clipped,
-                             float bias, unsigned finest, unsigned glide)
+                             float bias, unsigned finest, unsigned glide, unsigned aniso)
 {
     enum { SIDE = 64, X = 5, Y = 3 };
     bool pixel = sampler == 3, vertical = (sampler & 1) != replay;
@@ -27,6 +27,7 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
     RS8Stage stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
                       .u = 1, .v = 1, .mag = 1, .min = single ? 2 : 1, .mip = mip};
     rs8_set_levels(&stage, __builtin_bit_cast(unsigned, bias), finest);
+    if (aniso) stage.min = 2 + aniso;
     stage.v |= glide;
     assert(rs8_address_valid(&stage));
     RS8Packet q = {.version = RS8_VERSION_XRGB, .size = sizeof q, .cards = 1,
@@ -81,7 +82,10 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
         seen |= 1u << (unsigned)(fmax(0, raw) + .5);
         static const unsigned dither[4][4] = {{0,8,2,10},{12,4,14,6},{3,11,1,9},{15,7,13,5}};
         double delta = glide == RS8_MIP_DITHER ? dither[(Y+y)%4][(X+x)%4] / 16. : 0;
-        double lod = fmin(6, fmax(finest, raw + bias + delta));
+        // This projection has a single nonzero derivative. Divide
+        // its length by the independently calculated tap count.
+        double taps = aniso && span > 1 ? ceil(fmin(aniso, span) - .00001) : 1;
+        double lod = fmin(6, fmax(finest, log2(span / taps) + bias + delta));
         unsigned nearest = (unsigned)(lod + (glide ? 0 : .5));
         int expected = single ? (raw + bias > 0 ? 128 : 255) : (int)(31 * (1 + (mip == 3 ? lod : nearest)) + .5);
         if (clipped && (X+x < 13 || Y+y < 9 || X+x >= 63 || Y+y >= 65)) expected = 0;
@@ -89,10 +93,10 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
         for (unsigned j = 0; j < 3; ++j)
             if ((int)(rgb >> (8*j) & 255) != expected) { ++errors; break; }
     }
-    printf("RS-GPU perspective mip%s: %u %s %s %s, bias %g finest %u, %u of %u wrong\n", clipped ? " scissor" : "", sampler,
+    printf("RS-GPU perspective mip%s: %u %s %s %s, bias %g finest %u AF %u, %u of %u wrong\n", clipped ? " scissor" : "", sampler,
            vertical ? "Y" : "X", glide == RS8_MIP_DITHER ? "TMU dither" : glide ? "TMU nearest" :
            single ? "min/mag" : mip == 3 ? "linear" : "point", replay ? "replay" : "Metal",
-           bias, finest, errors, SIDE * SIDE);
+           bias, finest, aniso, errors, SIDE * SIDE);
     assert(seen == 63 && !errors);
     free(d.pixels);
     free(d.gpu);
@@ -130,12 +134,17 @@ static void mesh_adjacent_mips(void)
     RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
     *vs = (RS8VSCode){.input = {3, (16 << 8) | 2}, .size = 6,
                       .code = {1, 0xc00f0000, 0x90e40000, 1, 0xe00f0000, 0x90e40001}};
-    for (unsigned k = 0; k < 96; ++k) {
+    for (unsigned k = 0; k < 128; ++k) {
         bool close = k & 1, replay = k & 8, program = k & 16;
-        rs8_set_levels(&q.style.stage, k & 32 ? 0x3f800000 : 0, k & 64 ? 2 : 0);
+        bool aniso = k >= 96;
+        q.style.stage.min = aniso ? 6 : 2;
+        rs8_set_levels(&q.style.stage, !aniso && (k & 32) ? 0x3f800000 : 0, !aniso && (k & 64) ? 2 : 0);
         // 1.375 and 1.5 texels straddle sqrt(2). The wider pair is
         // 0.25 and 4 texels, requiring mip levels zero and two.
         float a = close ? 2.75f : .5f, b = close ? 3.f : 8.f;
+        // Parallel dU/dx, dU/dy. The far triangle needs mip 1
+        // when its length is 6*sqrt(2) texels and AF is limited to 4.
+        if (aniso && !close) b = 12.f;
         Vertex v[] = {{-1,1,.5f,~0u,-a,0}, {1,1,.5f,~0u,0,0},
                       {-1,-1,.5f,~0u,0,0}, {1,-1,.5f,~0u,b,0}};
         uint16_t ix[192*3] = {0,1,2,2,1,3};
@@ -157,6 +166,7 @@ static void mesh_adjacent_mips(void)
             unsigned level = x+y < W ? 0 : close ? 1 : 2;
             if ((k & 32) && (close || x+y >= W)) ++level;
             if (k & 64) level = 2;
+            if (aniso) level = x+y >= W && !close;
             assert(view.xrgb[y*view.stride+x] == (level+1)*0x1f1f1fu);
         }
     }

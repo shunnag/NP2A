@@ -215,17 +215,19 @@
                     if (!rs8_ps14_fragment(ram, ps, q, float4(0.f), &src, v.secondary, 0,
                                            float4(0.f), &shaderDepth, rs8_phase(uint(v.position.x), uint(v.position.y)))) return pixel;
                 } else {
-                    float4 levels = 0.f;
+                    float4 levels = 0.f, grad[6] = {};
                     float2 upper = 0.f;
                     for (uint j = 0; j < ps->program.addressing; ++j) {
                         device const RS8PSMap &map = ps->map[j];
                         if (!rs8_ps14_vary(&map)) continue;
+                        if (map.stage.minFilter > 3)
+                            grad[j] = rs8_quad_gradient(float4(1,0,0,1), q[0].t[j].xy, q[1].t[j].xy, q[2].t[j].xy);
                         float lod = rs8_quad_lod(float4(1,0,0,1), q[0].t[j].xy, q[1].t[j].xy,
                                                  q[2].t[j].xy, map.face[0].width, map.face[0].height);
                         if (j < 4) levels[j] = lod;
                         else upper[j-4] = lod;
                     }
-                    rs8_ps_cascade(ram, ps, q[0].t, levels, upper, &src, v.secondary);
+                    rs8_ps_cascade(ram, ps, q[0].t, levels, grad, upper, &src, v.secondary);
                 }
             } else {
                 float4 tc[4] = {v.t0, v.t1, v.t2, v.t3};
@@ -235,7 +237,7 @@
                     if (!all(abs(tc[j]) <= 0x1p27f)) return pixel;
                     if (ps->program.samples & (1u << j)) lod[j] = vsLod(grad[j], ps->map[j].face[0], ps->map[j].stage);
                 }
-                if (!rs8_ps_pixel(ram, ps, tc, lod, &src, v.secondary, &shaderDepth)) return pixel;
+                if (!rs8_ps_pixel(ram, ps, tc, lod, grad, &src, v.secondary, &shaderDepth)) return pixel;
             }
             if (s.z && ps->program.writes_depth) {
                 z = encodeDepth(m, shaderDepth);

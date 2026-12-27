@@ -338,13 +338,22 @@ static BOOL stage8(Frame *f, const BYTE *p)
         if (!f->sampler_lod) return TRUE;
         if (v) f->has_lod = TRUE;
         return scalar_state8(f, &f->max_level[stage], v);
+    case 21: // D3DTSS_MAXANISOTROPY
+        if (!f->anisotropy) return TRUE;
+        if (v > 1) f->has_lod = TRUE;
+        return scalar_state8(f, &f->max_aniso[stage], v);
     case 29: // D3DTSS_SRGBTEXTURE (D3DSAMP_SRGBTEXTURE at the API)
         if (!f->srgb) return TRUE;
         if (v) f->has_srgb = TRUE;
         return scalar_state8(f, &f->linearize[stage], !!v);
 #endif
     case 16: return scalar_state8(f, &s->mag, v);
-    case 17: return scalar_state8(f, &s->min, v);
+    case 17:
+#ifdef RS_XPDM_GPU
+        if (v > 3) return FALSE;
+        if (v == 3 && !f->anisotropy) v = 2;
+#endif
+        return scalar_state8(f, &s->min, v);
     case 18:
 #ifdef RS_XPDM_DDI8
         // D3DTEXF_NONE/POINT/LINEAR are 0/1/2 on DDI8. The wire
@@ -392,7 +401,10 @@ static BOOL texture_ok(Frame *f)
                              &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage};
         for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j) {
             rs8_set_sampler(stage[j], f->border[j], f->linearize[j]);
-            if (f->has_lod) rs8_set_levels(stage[j], f->lod_bias[j], f->max_level[j]);
+            if (f->has_lod) {
+                rs8_set_levels(stage[j], f->lod_bias[j], f->max_level[j]);
+                rs8_set_anisotropy(stage[j], f->max_aniso[j]);
+            }
         }
     }
 #endif

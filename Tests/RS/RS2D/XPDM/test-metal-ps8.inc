@@ -93,6 +93,7 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
             RS8PSMap *s = env.map + unit;
             s->stage = (RS8Stage){.u=1,.v=3,.mag=2,.min=2,.mip=2,.color=unit == 2 ? 7 : 4,
                                    .color1=1,.color2=2,.alpha=2,.alpha1=1};
+            if (mixed && wide && j >= legacy && unit == 4) s->stage.min = 6;
             s->bump[0] = s->bump[3] = .0625f;
             for (unsigned k = 0; k < ((env.cubes & (1u << unit)) ? 6u : 1u); ++k) {
                 unsigned format = j == 3 && !unit ? RS8_V8U8 : j == 2 ? RS8_DXT5 : RS8_8888;
@@ -136,6 +137,7 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
             EXCLUDE_DIRECT(map[0].stage.u, 3);
             EXCLUDE_DIRECT(map[0].stage.mip, 3);
             EXCLUDE_DIRECT(map[0].stage.min, 1);
+            EXCLUDE_DIRECT(map[0].stage.min, 10);
             EXCLUDE_DIRECT(map[0].stage.mag, 1);
 #undef EXCLUDE_DIRECT
         }
@@ -151,7 +153,7 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
                 extra[i].v[k] = (RS8PSUV){.t = {t0, {j == 9 ? x - .5f : 1.f,x,y,1}, {x,1,y,1}, {x,y,1,1}}};
                 if (j >= legacy) {
                     float scale = j == legacy + 1 || j == legacy + 4 ? 16.f : 1.f;
-                    extra[i].v[k].t[4] = (RS8Color){x*scale, y*scale, .625f, 1.f};
+                    extra[i].v[k].t[4] = (RS8Color){x*(mixed && wide ? 128.f : scale), y*scale, .625f, 1.f};
                     extra[i].v[k].t[5] = (RS8Color){y,x,.5f,1.f+x};
                 }
                 if (env.program.writes_depth) {

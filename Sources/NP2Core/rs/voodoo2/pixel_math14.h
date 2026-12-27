@@ -82,7 +82,10 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
             // Helper lanes lie one step across the aligned pair in X or Y.
             unsigned cell = phase ^ (lane == 2 ? 4u : lane);
             lod = rs8_mip_lod(s->stage.v, lod, cell);
-            r[dst] = PS_FILTER(ram, s, face, uv[vary ? lane : 0], lod);
+            RS8Color g = PS_SPLAT(0.f);
+            if (vary && PS_MIN_FILTER(s->stage) > 3)
+                g = rs8_quad_gradient(unit, uv[0], uv[1], uv[2]);
+            r[dst] = PS_FILTER(ram, s, face, uv[vary ? lane : 0], lod, g, 0.f);
         }
     }
     return 1;

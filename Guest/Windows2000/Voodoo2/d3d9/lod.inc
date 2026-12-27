@@ -10,7 +10,7 @@ static unsigned lod_color(unsigned x)
     return expected_rgb[x / 16];
 }
 
-static BOOL draw_lod(void)
+static BOOL bind_lod(BOOL striped)
 {
     static const DWORD color[] = {0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffffff};
     TRY("LOD chain", IDirect3DDevice9_CreateTexture(dev, 8, 8, 4, 0, D3DFMT_A8R8G8B8,
@@ -22,12 +22,19 @@ static BOOL draw_lod(void)
         BOOL ok = r.pBits && r.Pitch >= (int)n * 4;
         for (unsigned y = 0; ok && y < n; ++y) {
             DWORD *row = (DWORD *)((BYTE *)r.pBits + r.Pitch * y);
-            for (unsigned x = 0; x < n; ++x) row[x] = color[l];
+            for (unsigned x = 0; x < n; ++x)
+                row[x] = striped && !l && x >= 4 ? 0xff00ffff : color[l];
         }
         TRY("Unlock LOD", IDirect3DTexture9_UnlockRect(dynamic, l));
         if (!ok) return fail("LOD pitch");
     }
     TRY("Bind LOD", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)dynamic));
+    return TRUE;
+}
+
+static BOOL draw_lod(void)
+{
+    if (!bind_lod(FALSE)) return FALSE;
     // Each band is 16 pixels wide, so the footprint is span * 8 / 16.
     // In band 1, clamping before bias would select blue (2), not green.
     static const struct { float span, offset; DWORD finest, filter; } strip[] = {

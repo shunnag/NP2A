@@ -9,7 +9,7 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
         RS8PSMap *m = rs8_ps_mutable(ps, j);
         const RS8Stage *s = &m->stage;
         if (!rs8_address_valid(s) ||
-            s->mag < 1 || s->mag > 2 || s->min < 1 || s->min > 2 || !rs8_mip_valid(s)) return false;
+            s->mag < 1 || s->mag > 2 || s->min < 1 || s->min > RS8_MIN_LIMIT || !rs8_mip_valid(s)) return false;
         unsigned faces = ps->cubes & (1u << j) ? 6 : 1;
         request.state.address = maps[j];
         if (!nd2_request(&request, m->face, (unsigned)sizeof(RS8Image) * faces)) return false;

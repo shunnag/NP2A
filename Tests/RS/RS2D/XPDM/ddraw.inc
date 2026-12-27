@@ -372,8 +372,17 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->channel_textures = nd2_features(features, ND2_CHANNEL_TEXTURES);
     p->srgb = nd2_features(features, ND2_SRGB);
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
+    p->anisotropy = nd2_features(features, ND2_ANISOTROPY);
     p->argb = nd2_features(features, ND2_ARGB_TARGET);
     p->alpha_blend = nd2_features(features, ND2_ARGB_TARGET | ND2_SEPARATE_ALPHA);
+    EngReleaseSemaphore(lock);
+#elif defined(RS_XPDM_GPU)
+    // DDI 8 uses the same compact stage descriptor for 2D sampling.
+    // It has no DDI 9 output probes or shader model 2 state.
+    EngAcquireSemaphore(lock);
+    DWORD features = p == primary ? p->registers[ND2_GPU_FEATURES / 4] : 0;
+    p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
+    p->anisotropy = nd2_features(features, ND2_ANISOTROPY);
     EngReleaseSemaphore(lock);
 #endif
     *n = 1;

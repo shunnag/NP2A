@@ -150,6 +150,8 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         local = d->lpDDLcl;
 #ifdef RS_XPDM_GPU
         owner->dd_local = local;
+        owner->sampler_lod = primary->sampler_lod;
+        owner->anisotropy = primary->anisotropy;
 #ifdef RS_XPDM_DDI9
         owner->ps13 = primary->ps13;
         owner->ps14 = primary->ps14;
@@ -161,7 +163,6 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->two_sided = primary->two_sided;
         owner->address_modes = primary->address_modes;
         owner->srgb = primary->srgb;
-        owner->sampler_lod = primary->sampler_lod;
         owner->glide_depth = primary->glide_depth;
         owner->glide_mips = primary->glide_mips;
         owner->argb = primary->argb;

@@ -118,7 +118,7 @@ static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
     return valid &&
            t->color >= 1 && (t->color <= 11 || t->color == RS8_DOT3 || rs8_bump(t->color)) &&
            (t->alpha <= 11 || t->alpha == RS8_DOT3) && rs8_address_valid(t) &&
-           t->mag >= 1 && t->mag <= 2 && t->min >= 1 && t->min <= 2 &&
+           t->mag >= 1 && t->mag <= 2 && t->min >= 1 && t->min <= RS8_MIN_LIMIT &&
            rs8_mip_valid(t) && rs8_argument(t->color1) && rs8_argument(t->color2) &&
            rs8_argument(t->alpha1) && rs8_argument(t->alpha2);
 }
@@ -443,12 +443,25 @@ static inline float rs8_layer_lod(const RS8Image *m, const RS8Vertex *v, RS8Colo
     return rs8_quad_lod(step, rs8_uv(v, layer), rs8_uv(v+1, layer), rs8_uv(v+2, layer), m->width, m->height);
 }
 
+static inline RS8Color rs8_affine_step(const RS8Vertex *v, float inverse)
+{
+    RS8Color delta = {v[2].y - v[0].y, v[0].y - v[1].y, v[0].x - v[2].x, v[1].x - v[0].x};
+    return delta * inverse;
+}
+
+static inline RS8Color rs8_layer_filter(const uint8_t *ram, const RS8Image *im, const RS8Stage *s,
+                                        RS8UV uv, float lod, const RS8Vertex *v, RS8Color step, unsigned layer)
+{
+    if (s->min <= 3) return rs8_filter(ram, im, s, uv, lod);
+    RS8Color g = rs8_quad_gradient(step, rs8_uv(v, layer), rs8_uv(v+1, layer), rs8_uv(v+2, layer));
+    return rs8_filter_grad(ram, im, s, uv, lod, g, 0.f);
+}
+
 // Only an affine face has a single footprint valid for the whole triangle.
 static float rs8_lod(const RS8Image *m, const RS8Vertex *v, float inverse, unsigned layer)
 {
     if (!m->levels || v[0].rw != v[1].rw || v[1].rw != v[2].rw) return 0.f;
-    RS8Color delta = {v[2].y - v[0].y, v[0].y - v[1].y, v[0].x - v[2].x, v[1].x - v[0].x};
-    return rs8_layer_lod(m, v, delta * inverse, layer);
+    return rs8_layer_lod(m, v, rs8_affine_step(v, inverse), layer);
 }
 
 // A bump stage changes only the following lookup. CURRENT keeps the
@@ -526,6 +539,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
     float lod1 = rs8_lod(&next->image, v, inverse * RS8_UNIT_AREA, 1);
     const RS8Layer *last = &r->third;
     float lod2 = rs8_lod(&last->image, v, inverse * RS8_UNIT_AREA, 2);
+    RS8Color flat_step = affine ? rs8_affine_step(v, inverse * RS8_UNIT_AREA) : (RS8Color)0.f;
     bool vary0 = !affine && rs8_lod_varies(q->image.levels, s->stage.mip, s->stage.min, s->stage.mag);
     bool vary1 = !affine && rs8_lod_varies(next->image.levels, next->stage.mip, next->stage.min, next->stage.mag);
     bool vary2 = !affine && rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
@@ -560,7 +574,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             }
             RS8Color src = w0 * color[0] + w1 * color[1] + w2 * color[2];
             RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
-            RS8Color step = (RS8Color)0.f;
+            RS8Color step = flat_step;
             if ((ps && (!affine || ps->program.phase14 || ps->model20)) || vary0 || vary1 || vary2) {
                 RS8Color w = {w0, w1, w2, 0}, rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
                 step = rs8_quad_steps(x, y, w, rhw, v[1].x - v[0].x, v[1].y - v[0].y,
@@ -600,16 +614,16 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
                 RS8Color diffuse = src, factor = rs8_rgba(s->factor);
                 if (vary0) lod = rs8_layer_lod(&q->image, v, step, 0);
-                RS8Color t = rs8_filter(r->ram, &q->image, &s->stage, location.xy,
-                                        rs8_mip_lod(s->stage.v, lod, rs8_phase(x, y)));
+                RS8Color t = rs8_layer_filter(r->ram, &q->image, &s->stage, location.xy,
+                                              rs8_mip_lod(s->stage.v, lod, rs8_phase(x, y)), v, step, 0);
                 float light = 1;
                 if (rs8_bump(s->stage.color))
                     location.zw = rs8_perturb(location.zw, t, r->bump, s->stage.color, &light);
                 else src = rs8_combine(&s->stage, factor, diffuse, src, t, second);
                 if (rs8_active(&next->image)) {
                     if (vary1) lod1 = rs8_layer_lod(&next->image, v, step, 1);
-                    RS8Color other = rs8_filter(r->ram, &next->image, &next->stage, location.zw,
-                                                rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)));
+                    RS8Color other = rs8_layer_filter(r->ram, &next->image, &next->stage, location.zw,
+                                                      rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)), v, step, 1);
                     other.xyz *= light;
                     bool bump = rs8_bump(next->stage.color);
                     if (!bump) src = rs8_combine(&next->stage, factor, diffuse, src, other, second);
@@ -619,7 +633,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                         light = 1.f;
                         if (bump) tc = rs8_perturb(tc, other, r->bump, next->stage.color, &light);
                         if (vary2) lod2 = rs8_layer_lod(&last->image, v, step, 2);
-                        RS8Color tex = rs8_filter(r->ram, &last->image, &last->stage, tc, lod2);
+                        RS8Color tex = rs8_layer_filter(r->ram, &last->image, &last->stage, tc, lod2, v, step, 2);
                         tex.xyz *= light;
                         src = rs8_combine(&last->stage, factor, diffuse, src, tex, second);
                     }
