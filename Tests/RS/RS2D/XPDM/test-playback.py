@@ -231,6 +231,15 @@ with TemporaryDirectory() as folder:
             f" vs20_draws={count} ps20_draws=36 object_draws={0 if sw else 24}\n".encode())
         shader_log.write_bytes(mesh_log)
         app["check_shader_draws"](shader_log, True, sw, True, True)
+        try:
+            app["check_shader_draws"](shader_log, True, sw, True, True, True)
+        except SystemExit as error:
+            assert "coverage" in str(error)
+        else:
+            raise AssertionError("missing clip shader")
+        shader_log.write_bytes(mesh_log.replace(b"pixel_shaders=108",
+                                                b"pixel_shaders=120" if sw else b"pixel_shaders=114"))
+        app["check_shader_draws"](shader_log, True, sw, True, True, True)
         shader_log.write_bytes(mesh_log.replace(b"object_draws=", b"object_draws=1"))
         try:
             app["check_shader_draws"](shader_log, True, sw, True, True)
