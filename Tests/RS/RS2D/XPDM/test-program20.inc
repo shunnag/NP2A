@@ -79,9 +79,47 @@ static void vs20_math(void)
     assert(rs8_vs20_run(&s, NULL));
 }
 
+// Products just below one round to one in binary32. A contracted
+// multiply-add leaves -2^-26 instead of zero after cancellation.
+static void vs_rounding(void)
+{
+    enum { pos=0xc00f0000u, uv=0xe00f0000u, v=0x90e40000u, c=0xa0e40000u };
+    const float hi = 1.f + 0x1p-13f, lo = 1.f - 0x1p-13f;
+    const struct { unsigned op; RS8Vec a, b; } cases[] = {
+        {4, {hi, 0, 0, 1}, {lo, 0, 0, 0}},
+        {8, {-1, hi, 0, 1}, {1, lo, 0, 0}},
+        {8, {hi, -1, 0, 1}, {lo, 1, 0, 0}},
+        {8, {0, -1, hi, 1}, {0, 1, lo, 0}},
+        {9, {0, 0, -1, hi}, {0, 0, 1, lo}},
+        {20, {0, 0, -1, hi}, {0, 0, 1, lo}}
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        unsigned op = cases[i].op;
+        RS8VS vs = {0};
+        RS8Clip clip;
+        RS8VSCode fn = {.input={4}, .size=5+rs8_vs_sources(op), .code={1,pos,v, op,uv,v,c,c+1}};
+        vs.c[0] = cases[i].b;
+        vs.c[1] = (RS8Vec)-1.f;
+        assert(rs8_vs_compile(&vs, &fn, 16));
+        assert(rs8_vs_run(&vs, (const uint8_t *)&cases[i].a, &clip, false));
+        assert(clip.uv.x == 0);
+
+        RS8VS20 s = {0};
+        unsigned count = rs8_vs20_sources(op);
+        unsigned words[] = {0x02000001,pos,v, op | ((count+1)<<24),uv,v,c,c+1};
+        s.c[0] = vs.c[0];
+        s.c[1] = vs.c[1];
+        assert(rs8_vs20_decode(&s.program, words, count+5, 1));
+        RS8Vec r[RS8_VS_ADDR] = {0};
+        r[RS8_VS_V] = cases[i].a;
+        assert(rs8_vs20_run(&s, r) && r[RS8_VS_UV].x == 0);
+    }
+}
+
 static void vs20_draw(ND2 *d)
 {
     vs20_math();
+    vs_rounding();
     Machine *m = d->context;
     BYTE pages[4 * ND2_PAGE] = {0};
     m->shader_pages = pages;

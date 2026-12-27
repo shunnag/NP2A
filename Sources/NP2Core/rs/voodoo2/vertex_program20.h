@@ -33,6 +33,8 @@ static inline bool rs8_vs20_cond(const RS8VS20 *vs, unsigned selector)
 static inline RS8Vec rs8_vs20_math(const RS8VS20 *vs, const RS8VSInstruction *i,
                                    const RS8Vec *r, const int address[5])
 {
+    // Preserve the same rounding across shader models for shared ops.
+#pragma clang fp contract(off)
     unsigned n = rs8_vs20_sources(i->op);
     RS8Vec a = rs8_vs20_arg(vs, r, address, i->arg[0]);
     RS8Vec b = n >= 2 ? rs8_vs20_arg(vs, r, address, i->arg[1]) : (RS8Vec)0;

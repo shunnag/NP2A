@@ -58,6 +58,9 @@ static inline RS8Vec rs8_mul(RS8Vec v, const RS8Matrix *m)
 
 static inline float rs8_dot(RS8Vec a, RS8Vec b)
 {
+    // Keep all three products rounded as in Metal vsDot. Contraction
+    // in this helper is independent of the setting in its callers.
+#pragma clang fp contract(off)
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
 

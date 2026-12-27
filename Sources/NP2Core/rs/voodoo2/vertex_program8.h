@@ -123,6 +123,8 @@ static bool rs8_vs_open(ND2 *d, const RS8VSBinding *b, unsigned stride, RS8VS *v
 static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, unsigned fog,
                             RS8PSUV *uv, float *size)
 {
+    // Match vsStep for mad and the last component of dp4 and matrices.
+#pragma clang fp contract(off)
     RS8Vec r[RS8_VS_ADDR] = {0};
     int address = 0;
     if (size) r[RS8_VS_SIZE].x = *size;
