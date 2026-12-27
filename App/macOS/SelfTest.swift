@@ -46,6 +46,9 @@ enum SelfTest {
           --frames N        frames to run in real time (default 400)
           --playback-only   finish after the playback report and screenshot,
                             skipping the subsequent UI and device checks
+          --playback-timeout N
+                            allow N seconds of playback instead of the
+                            frame-based limit (requires --playback-only)
           --presentation-window
                             show guest playback in a nonactivating Metal panel
                             (requires --playback-only, hidden by default)
@@ -114,6 +117,10 @@ enum SelfTest {
         var output: URL
         var frames = 400
         var playbackOnly = false
+        var playbackTimeout: UInt32?
+        var playbackLimit: Double {
+            playbackTimeout.map { Double($0) } ?? SelfTest.timeLimit(frames: frames)
+        }
         var presentationWindow = false
         var presentationStart: UInt64?
         var fastUntil: UInt64?
@@ -170,6 +177,11 @@ enum SelfTest {
             case "--frames":
                 guard let n = Int(try value(arg)), n > 0 else { throw ParseError.message("--frames needs a positive number") }
                 options.frames = n
+            case "--playback-timeout":
+                guard let seconds = UInt32(try value(arg)), seconds > 0 else {
+                    throw ParseError.message("--playback-timeout needs a positive number of seconds")
+                }
+                options.playbackTimeout = seconds
             case "--fast-until":
                 guard let n = UInt64(try value(arg)), n > 0 else {
                     throw ParseError.message("--fast-until needs a positive frame number")
@@ -293,6 +305,9 @@ enum SelfTest {
         if options.presentationWindow && (!options.playbackOnly || options.coreBench) {
             throw ParseError.message("--presentation-window requires --playback-only")
         }
+        if options.playbackTimeout != nil && (!options.playbackOnly || options.coreBench) {
+            throw ParseError.message("--playback-timeout requires --playback-only")
+        }
         if options.playbackOnly && options.machineTypeSwitch {
             throw ParseError.message("--playback-only cannot run the --switch checks")
         }
@@ -357,7 +372,7 @@ enum SelfTest {
         // Watchdog: never hang (the Settings window checks take some 10 s,
         // the machine type switch some 20 s).
         let switchTime: Double = options.machineTypeSwitch ? 60 : 0
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeLimit(frames: options.frames) + 40 + switchTime) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + options.playbackLimit + 40 + switchTime) {
             FileHandle.standardError.write(Data("selftest: timeout\n".utf8))
             exit(3)
         }
@@ -604,6 +619,7 @@ enum SelfTest {
         report["appVersion"] = NP2AApp.version
         report["includesFMGen"] = EmulatorCore.hasFeature(.fmgen, kind: kind)
         report["playbackOnly"] = options.playbackOnly
+        report["playbackLimitSeconds"] = options.playbackLimit
         report["coreVersion"] = EmulatorCore.coreVersion(kind: kind)
         report["neiroKitVersion"] = EmulatorCore.neiroKitVersion(kind: kind)
         report["apiVersion"] = EmulatorCore.apiVersion(kind: kind)
@@ -793,7 +809,7 @@ enum SelfTest {
         // Real-time run through the session's pacing, stopping at the frames
         // where input changes or a screenshot is due.
         let runStart = ContinuousClock.now
-        let deadline = runStart + .seconds(timeLimit(frames: options.frames))
+        let deadline = runStart + .seconds(options.playbackLimit)
         var pausedTime = Duration.zero
         // The status bar's sampler, as the window runs it.
         let statusSampler = StatusBarSampler()
@@ -823,6 +839,7 @@ enum SelfTest {
             timer.cancel()
             guard reached else {
                 failures.append("timed out before frame \(stop)")
+                FileHandle.standardError.write(Data("selftest: timed out before frame \(stop)\n".utf8))
                 break
             }
             let pausedAt = ContinuousClock.now
