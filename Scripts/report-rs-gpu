@@ -2,6 +2,7 @@
 """Inspect the host timestamps of newly presented full-screen RS-GPU frames."""
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 import argparse
+from bisect import bisect_left, bisect_right
 import gzip
 import json
 import re
@@ -140,6 +141,25 @@ def add_late_breakdown(result, data):
         result["late_breakdown"] = format_groups(totals, total_excess)
 
 
+def core_range(data, first, last):
+    """Include the boundary intervals, never truncate a pause at either edge."""
+    if first < 0 or last <= first:
+        raise ValueError("expected two increasing, nonnegative core frame numbers")
+    if not data or "core_frames" not in data[0]:
+        raise ValueError("need GPU events with core frame counters")
+    calls = [e["core_frames"] for e in data]
+    if calls[0] > first or calls[-1] < last:
+        raise ValueError(f"GPU events cover core frames {calls[0]}..{calls[-1]}, need {first}..{last}")
+    # Several flips can fall within one frame. Include every flip on
+    # an exact boundary. Between events, round outwards by one event.
+    i, j = bisect_left(calls, first), bisect_right(calls, last)
+    if calls[i] != first:
+        i -= 1
+    if calls[j-1] != last:
+        j += 1
+    return data[i:j]
+
+
 def summary(samples):
     if len(samples) < 2:
         raise ValueError("need at least two presented frames")
@@ -206,6 +226,12 @@ def summary(samples):
     if "thread_ns" in a:
         result["thread_ms_per_frame"] = (b["thread_ns"] - a["thread_ns"]) / (n * 1e6)
     if "outside_ns" in a:
+        result["core_first"] = a["core_frames"]
+        result["core_last"] = b["core_frames"]
+        gap, end = max(((y["core_frames"] - x["core_frames"], y) for x, y in zip(samples, samples[1:])),
+                       key=lambda pair: pair[0])
+        result["max_core_gap"] = gap
+        result["max_core_gap_at"] = end["core_frames"]
         result["core_frames"] = b["core_frames"] - a["core_frames"]
         result["outside_ms_per_frame"] = (b["outside_ns"] - a["outside_ns"]) / (n * 1e6)
         result["late_across_core_frames"] = sum(
@@ -426,6 +452,9 @@ def main():
     parser.add_argument("--first", type=int, help="first frame number, inclusive")
     parser.add_argument("--last", type=int, help="last frame number, inclusive")
     capture = parser.add_mutually_exclusive_group()
+    capture.add_argument("--core-range", type=int, nargs=2, metavar=("FROM", "TO"),
+                         help="measure an entire core frame interval including the surrounding flips, "
+                              "fail if the GPU log does not reach both boundaries")
     capture.add_argument("--selected-2001", type=selected_2001, metavar="N[,N...]",
                          help="measure a separate run of selected Custom tests (1..17, in order). "
                               "Verify test numbers against the actual selection and results in Windows")
@@ -447,6 +476,8 @@ def main():
     scenes = args.suite_2001 or args.selected_2001 is not None
     if args.quality_2001 and (args.require_60 or args.delivery or args.late_breakdown):
         parser.error("run the four still images separately from timing measurements")
+    if args.core_range and (args.first is not None or args.last is not None):
+        parser.error("--core-range cannot be combined with GPU frame numbers")
     if (scenes or args.quality_2001) and (args.first is not None or args.last is not None):
         parser.error("suite measurement cannot be restricted to a frame range")
     try:
@@ -458,6 +489,8 @@ def main():
             data = [event for event in load_trace(observe_modes(stream, modes))
                     if (args.first is None or event["frame"] >= args.first) and
                     (args.last is None or event["frame"] <= args.last)]
+        if args.core_range:
+            data = core_range(data, *args.core_range)
         if args.quality_2001:
             result = quality_2001(data, modes)
             print(json.dumps(result, indent=2))

@@ -30,6 +30,27 @@ assert s["late_60"] == 1 and s["worst_at"] == 3 and s["flips"] == 1
 assert s["submit_ms_per_frame"] == 7 and s["copy_ms_per_frame"] == 1
 s = parse(events + [record(4, 1_033_333_334)])
 assert s["worst_fps"] == 1 and s["late_60"] == 2 and s["p99_ms"] == 1000
+
+# A frozen display can have excellent timings between the first and
+# last swaps that actually happened. Require the full requested period.
+window = report["core_range"]
+flips = list(report["load_trace"]([
+    record(i, i * 2_000_000) + f" core_frames={core} outside_ns=0"
+    for i, core in enumerate((100, 103, 103, 120, 122, 122, 127), 1)]))
+assert window(flips, 103, 122) == flips[1:6]
+assert window(flips, 104, 119) == flips[2:4]
+assert window(flips, 100, 127) == flips
+cadence = report["summary"](window(flips, 101, 121))
+assert cadence["core_first"] == 100 and cadence["core_last"] == 122
+assert cadence["max_core_gap"] == 17 and cadence["max_core_gap_at"] == 120
+for sample, lo, hi in ((flips, 100, 128), (flips, 99, 122), (flips, 103, 103),
+                       (flips, 117, 114), ([], 1, 2), ([{}], 1, 2)):
+    try:
+        window(sample, lo, hi)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unbounded core interval accepted")
 assert s["longest_late_run"] == 2 and s["worst_delta"]["draws"] == 90
 assert s["worst_delta"]["copy_ns"] == 1_000_000 and s["p50_ms"] == 16.666667
 assert abs(s["over_budget_ms"] - (1_016_666_667 - 2e9/60) / 1e6) < 1e-9
@@ -331,6 +352,14 @@ with TemporaryDirectory() as tmp:
     packed = Path(tmp) / "events.log.gz"
     cli = [sys.executable, str(script), "--require-display-60"]
     timing = [sys.executable, str(script), "--late-breakdown", "--require-60"]
+    plain.write_text("\n".join(record(i, i*1_000_000) + f" core_frames={core} outside_ns=0"
+                               for i, core in enumerate((100, 103, 120, 122), 1)), encoding="utf-8")
+    measure = [sys.executable, str(script), str(plain), "--core-range", "101"]
+    interval = json.loads(subprocess.check_output([*measure, "119"]))
+    assert interval["max_core_gap"] == 17 and (interval["first"], interval["last"]) == (1, 3)
+    for extra in (["130"], ["119", "--first", "1"], ["119", "--suite-2001"]):
+        rejected = subprocess.run([*measure, *extra], capture_output=True)
+        assert rejected.returncode == 2 and not rejected.stdout
     plain.write_text("\n".join(split) + "\n", encoding="utf-8")
     part = subprocess.run([*timing, "--first", "23", "--last", "25", plain], capture_output=True)
     assert part.returncode == 1
