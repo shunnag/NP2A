@@ -15,6 +15,7 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 ARCHIVE = "c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482"
+REVISIONS = {ARCHIVE: 7, "59fa63ce755474d18d5c6b0f0e49e14ff99c1a6a489eb2b986ca85e82e0f78b1": 8}
 PROJECT = "win9x/np21vs2019.vcxproj"
 SOURCES = ("statsave.c", "generic/hostdrvnt.c", "wab/cirrus_vga.c", "wab/npdisp2k/npdisp_w2k_blt.cpp",
            "bios/bios1a.c", "io/pcidev.c", "wab/npdisp2k/npdisp_w2k.cpp",
@@ -27,6 +28,13 @@ PATCHES = ("rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-
            "rev108b7-sse-alias.patch", "rev108b7-movss.patch", "rev108b7-packed-shift.patch",
            "rev108b7-pit-tsc.patch")
 TARGETS = {"Win32": ("i686", 0x14c), "x64": ("x86_64", 0x8664)}
+
+
+def revision(archive):
+    beta = REVISIONS.get(hashlib.sha256(archive.read_bytes()).hexdigest())
+    if not beta:
+        raise SystemExit("Expected the reviewed NP21/W rev108 beta 7 or 8 source ZIP")
+    return beta
 
 
 def stage(archive, root, patched, patches=PATCHES):
@@ -134,17 +142,24 @@ def main():
     parser.add_argument("archive", type=Path)
     parser.add_argument("--bin", type=Path, required=True, help="LLVM-MinGW bin directory")
     args = parser.parse_args()
-    if hashlib.sha256(args.archive.read_bytes()).hexdigest() != ARCHIVE:
-        parser.error("Review the source archive before using another revision")
+    beta = revision(args.archive)
+    sources, patches = SOURCES, PATCHES
+    if beta == 8:
+        # Upstream now dispatches its own line and effects commands.
+        patches = tuple(p for p in patches if p != "rev108b7-npdisp-effects.patch")
+        sources = tuple(s for s in sources if Path(s).name not in {"npdisp_w2k.cpp", "npdisp_w2k_gdi.cpp"})
+        patches += ("rev108b8-npdisp-gradient.patch",)
+        sources += ("wab/npdisp2k/npdisp_w2k_effects.cpp",)
+    print(f"NP21/W rev108 beta {beta}", flush=True)
     with tempfile.TemporaryDirectory(prefix="np21w-coff-") as tmp:
         base, patched = (Path(tmp).resolve() / name for name in ("original", "proposed"))
         stage(args.archive, base, False)
-        stage(args.archive, patched, True)
+        stage(args.archive, patched, True, patches)
         project = ET.parse(base / PROJECT)
         units = {item.get("Include", "").replace("\\", "/") for item in project.findall(".//{*}ClCompile")}
         for platform in TARGETS:
             params = flags(project, platform)
-            for source in SOURCES:
+            for source in sources:
                 if "../" + source not in units:
                     raise SystemExit(f"{source} not in the Visual Studio project")
                 check_tsc = source == "i386c/ia32/instructions/system_inst.c"
@@ -153,7 +168,7 @@ def main():
                 b, current, new = build(patched, args.bin.resolve(), platform, source, params,
                                         tsc_call=True if check_tsc else None)
                 expected = names.copy()
-                if source.endswith("/npdisp_w2k_stretch.cpp"):
+                if beta == 7 and source.endswith("/npdisp_w2k_stretch.cpp"):
                     # The dispatcher now calls one additional internal function.
                     extra, = (s for s in current - names if "npdisp_w2k_hostCallEffects" in s)
                     expected.add(extra)

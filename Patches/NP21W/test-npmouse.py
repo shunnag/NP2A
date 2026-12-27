@@ -3,7 +3,7 @@
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
-import hashlib
+import runpy
 from pathlib import Path
 import re
 import subprocess
@@ -11,14 +11,13 @@ import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-ARCHIVE = "c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482"
+revision = runpy.run_path(str(HERE / "test-win-objects.py"))["revision"]
 SOURCE = "np2tool/npmouse/w2k/npmouse.c"
 PATCHES = ("rev108b7-npmouse-lock.patch", "rev108b7-npmouse-kdprint.patch")
 
 
 def extract(archive, tmp):
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != ARCHIVE:
-        raise SystemExit("Expected the rev108 beta 7 source zip")
+    revision(archive)
     dst = tmp / SOURCE
     dst.parent.mkdir(parents=True)
     with zipfile.ZipFile(archive) as z:

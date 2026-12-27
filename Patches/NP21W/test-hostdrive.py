@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise NP21/W rev108 beta 7 NT directory replies with synthetic files.
+"""Exercise NP21/W rev108 beta 7 and 8 NT directory replies with synthetic files.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse

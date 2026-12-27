@@ -44,6 +44,11 @@ static void npdisp_setDirty(int x, int y, int r, int b)
 }
 static void npdisp_w2k_chargePixels(UINT64 n)
 {
+#ifdef NPDISP_W2K_ENABLE_HOST_LINE
+    // Beta 8 also accounts for empty/clipped lines. The actual host
+    // returns immediately when there are no visible pixels.
+    if (!n) return;
+#endif
     if (!n || n > (UINT64)npdisp.width * npdisp.height) abort();
     charged += n;
 }
@@ -57,10 +62,16 @@ static UINT32 npdisp_w2k_hostCallText(UINT32, const NPDISP_W2K_HOSTCALL_GDI_REQU
 }
 static void npdisp_w2k_traceStretchMode(UINT32) {}
 static void npdisp_w2k_traceStretchReject(UINT32) {}
+#ifdef NPDISP_W2K_ENABLE_HOST_EFFECTS
+static void npdisp_w2k_notifyGdiDraw() { npdisp.updated = 1; }
+struct NPDISP_W2K_PATTERN {};
+static int npdisp_w2k_patternLoad(UINT32, NPDISP_W2K_PATTERN *) { return 0; }
+static UINT32 npdisp_w2k_patternPixel(const NPDISP_W2K_PATTERN *, int, int, int, int) { abort(); }
+#endif
 #include "effects.inc"
 
 #ifdef TRIAL_RS
-static bool compare_scale;
+static bool compare_scale, compare_gradients;
 static unsigned changed, requests;
 static UINT64 total;
 extern "C" unsigned np21_trial(void *ctx, Reader page, UINT32 address, UINT32 *pixels, unsigned w, unsigned h)
@@ -74,10 +85,16 @@ extern "C" unsigned np21_trial(void *ctx, Reader page, UINT32 address, UINT32 *p
     std::vector<UINT32> original;
     NPDISP_W2K_HOSTCALL_GDI_REQUEST q;
     UINT32 prior = 0;
-    if (compare_scale && page(ctx, address, &q, sizeof(q)) && (q.operation == 2 || q.operation == 3)) {
+    if ((compare_scale || compare_gradients) && page(ctx, address, &q, sizeof(q)) &&
+        ((compare_scale && (q.operation == 2 || q.operation == 3)) ||
+         (compare_gradients && q.operation == 8 && q.value[2] < 2))) {
         original.assign(pixels, pixels+w*h);
         npdispwin.pBits = original.data();
-        prior = before::npdisp_w2k_hostCallStretch(address, &q);
+#ifdef NPDISP_W2K_ENABLE_HOST_EFFECTS
+        if (compare_gradients) prior = before::npdisp_w2k_hostCallEffects(address, &q);
+        else
+#endif
+            prior = before::npdisp_w2k_hostCallStretch(address, &q);
         npdispwin.pBits = pixels;
     }
     unsigned status = npdisp_w2k_hostCallGdi(address);
@@ -97,6 +114,17 @@ extern "C" unsigned np21_trial(void *ctx, Reader page, UINT32 address, UINT32 *p
 }
 extern "C" void np21_trial_mark(unsigned n)
 {
+#ifdef NPDISP_W2K_ENABLE_HOST_EFFECTS
+    if (n == 41 || n == 43 || n == 44) {
+        if (n != 41) {
+            printf("NP21/W gradient %s: accepted=%u changed=%u RGB differences=%llu\n",
+                   n == 43 ? "checks" : "loop", requests, changed, (unsigned long long)total);
+            if (!requests || (n == 43 && (!changed || !total))) abort();
+        }
+        compare_gradients = n != 44;
+        total = requests = changed = 0;
+    }
+#endif
     if (n == 46 || n == 48 || n == 49) {
         if (n != 46) {
             printf("NP21/W scaling %s: accepted=%u changed=%u RGB differences=%llu\n",
@@ -209,20 +237,39 @@ int main()
     q.value[2] = INT32_MAX;
     q.value[4] = 0x0d0d;
     q.value[5] = 0x672b75;
+#ifdef NPDISP_W2K_ENABLE_HOST_EFFECTS
+    assert(issue() == 3 && !charged); // upstream limits coordinates to +/-32768
+    q.value[0] = q.value[2] = 0;
+    assert(issue() == 1 && !charged && !npdisp.updated);
+    q.value[0] = (UINT32)-W;
+    q.value[2] = W;
+#endif
     assert(issue() == 1 && charged == W && frame[W-1] == 0x672b75 && frame[W] == 0x57891d);
     q.value[3] = 1;
     assert(issue() == 3 && charged == W);
     q.operation = 8;
     q.value[0] = 2; q.value[1] = 1; q.value[2] = 1;
     q.arg[2] = 8190; q.arg[3] = 8300;
+    q.arg[4] = 8400;
+    NPDISP_W2K_RECT extent = {0,0,223,125};
+    memcpy(ram+8400,&extent,sizeof extent);
     UINT32 v[] = {0, 0, 0x0700b900, 0xca00, 223, 125, 0xad000400, 0x6100};
     UINT32 pair[] = {0,1};
     memcpy(ram+8190,v,sizeof v);
     memcpy(ram+8300,pair,sizeof pair);
+#ifdef NPDISP_W2K_ENABLE_HOST_EFFECTS
+    assert(before::npdisp_w2k_hostCallEffects(4090, &q) == 1);
+    assert((frame[STRIDE*25] & 255) == 181);
+    charged = W;
+    frame.assign(H*STRIDE, 0x57891d);
+    npdispwin.pBits = frame.data();
+#endif
     assert(issue() == 1 && (frame[STRIDE*25] & 255) == 180);
     assert(frame[STRIDE*25+223] == 0x57891d && charged == W+223*125);
     q.clipType = 2;
+    q.clipRectCount = 1; // a missing rectangle in the variable-length request
     assert(issue() == 3);
+    q.clipRectCount = 0;
     q.clipType = 0;
     q.operation = 7;
     q.arg[4] = 8400; q.arg[5] = 8500;
@@ -244,14 +291,20 @@ int main()
     npdisp.updated = 0;
     assert(issue() == 3 && !npdisp.updated && frame == old);
     fault = 0;
-    assert(issue() == 1 && frame[STRIDE*8+1] == 0x3948581a && frame[STRIDE*8+129] == 0x57891d);
+    // Beta 8 preserves the unused high byte of the destination.
+#ifdef NPDISP_W2K_ENABLE_HOST_EFFECTS
+    constexpr UINT32 constant = 0x48581a, premul = 0x697127, copied = 0x7339261e;
+#else
+    constexpr UINT32 constant = 0x3948581a, premul = 0x73697127, copied = 0x39261e;
+#endif
+    assert(issue() == 1 && frame[STRIDE*8+1] == constant && frame[STRIDE*8+129] == 0x57891d);
     blend = 0x01ff0000;
     memcpy(ram+8500,&blend,4);
     frame[STRIDE*8+1] = 0x57891d;
-    assert(issue() == 1 && frame[STRIDE*8+1] == 0x73697127);
+    assert(issue() == 1 && frame[STRIDE*8+1] == premul);
     q.operation = 6;
     q.value[0] = 0x392617; q.value[1] = 0;
-    assert(issue() == 1 && frame[STRIDE*8+1] == 0x73697127 && frame[STRIDE+1] == 0x39261e);
+    assert(issue() == 1 && frame[STRIDE*8+1] == premul && frame[STRIDE+1] == copied);
     // Screen-to-screen copy overlapping in both axes with a clipped target.
     q.surfaceFlags |= NPDISP_W2K_GDI_SRC_SCREEN;
     q.clipType = 1;
@@ -277,16 +330,20 @@ int main()
     q.operation = 4;
     q.value[0] = q.value[1] = 18;
     q.value[2] = q.value[3] = 0;
+#ifndef NPDISP_W2K_ENABLE_HOST_LINE
     assert(issue() == 3 && frame == old); // a line has no source surface
+#endif
     q.surfaceFlags &= ~NPDISP_W2K_GDI_SRC_SCREEN;
     assert(issue() == 1);
     for (int i = 0; i < 19; ++i)
         assert(frame[i*(STRIDE+1)] == (i >= 3 && i < 8 ? 0x672b75u : old[i*(STRIDE+1)]));
+#ifndef NPDISP_W2K_ENABLE_HOST_LINE
     npdispwin.stride = W*4-1;
     assert(issue() == 3);
     npdispwin.stride = STRIDE*4;
     npdisp.bpp = 16;
     assert(issue() == 3);
+#endif
     puts("NP21/W GDI: clipped line, gradient, key, opacity, premultiplied pixels and late read failure OK");
     scaling();
 }

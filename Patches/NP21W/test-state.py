@@ -22,17 +22,23 @@ FILES = {
 
 
 def extract(archive, tmp):
+    beta = 7
     with zipfile.ZipFile(archive) as z:
         for name, digest in FILES.items():
             found = [e for e in z.infolist() if e.filename.partition("/")[2] == name]
             if len(found) != 1 or found[0].file_size > 512 * 1024:
                 raise SystemExit(f"Check the NP21/W source archive for {name}")
             contents = z.read(found[0])
-            if hashlib.sha256(contents).hexdigest() != digest:
+            actual = hashlib.sha256(contents).hexdigest()
+            # Beta 8 adds a WHPX FPU refresh outside the serializer under test.
+            if name == "statsave.c" and actual == "133cfccf3054c6ea33be4e05c92b19163e21564e6ce7d3ed402a8133c9bb278f":
+                beta = 8
+            elif actual != digest:
                 raise SystemExit(f"Review changes to {name} before updating this test")
             target = tmp / name
             target.parent.mkdir(exist_ok=True)
             target.write_bytes(contents)
+    return beta
 
 
 def between(text, start, stop):

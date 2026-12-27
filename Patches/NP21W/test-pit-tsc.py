@@ -3,7 +3,6 @@
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import runpy
@@ -12,7 +11,7 @@ import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-ARCHIVE = runpy.run_path(str(HERE / "test-win-objects.py"))["ARCHIVE"]
+revision = runpy.run_path(str(HERE / "test-win-objects.py"))["revision"]
 SYSTEM = "i386c/ia32/instructions/system_inst.c"
 
 
@@ -53,8 +52,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("archive", type=Path)
     args = parser.parse_args()
-    if hashlib.sha256(args.archive.read_bytes()).hexdigest() != ARCHIVE:
-        raise SystemExit("Expected the NP21/W rev108 beta 7 source zip")
+    revision(args.archive)
     with tempfile.TemporaryDirectory(prefix="np21w-pit-") as folder:
         tmp = Path(folder).resolve()
         with zipfile.ZipFile(args.archive) as z:

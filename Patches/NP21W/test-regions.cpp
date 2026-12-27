@@ -53,6 +53,12 @@ static void npdisp_setDirty(int x, int y, int r, int b)
 static void npdisp_w2k_chargePixels(UINT64 n) { if (!n) abort(); }
 static void npdisp_w2k_traceBitBltClass(UINT32, UINT64, UINT64, int) {}
 static void npdisp_w2k_traceBitBltBatch(int, UINT64) {}
+#ifdef NPDISP_W2K_BITBLT_DST_DDB
+// This probe exercises screen-to-screen copies only.
+static void npdisp_w2k_notifyGdiDraw() { npdisp.updated = 1; }
+static void npdisp_w2k_traceDdbAttempt(UINT32) { abort(); }
+static void npdisp_w2k_traceDdbDone(UINT32, UINT64) { abort(); }
+#endif
 #ifndef CPUCORE_IA32
 #define CPUCORE_IA32 1
 #endif

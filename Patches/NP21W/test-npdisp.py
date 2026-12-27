@@ -12,7 +12,8 @@ import zipfile
 
 HERE = Path(__file__).resolve().parent
 SOURCE = "wab/npdisp2k/npdisp_w2k_blt.cpp"
-SHA256 = "4aa6a82f50374edc5f34cbfbeb5393e1e26b4210b6166a59343262cafa1fec95"
+SHA256 = {"4aa6a82f50374edc5f34cbfbeb5393e1e26b4210b6166a59343262cafa1fec95",
+          "631f73f46d8f2c14eb48a11200fd6fd07f84a7763426b24df55c250dfd82422d"}
 
 
 def section(source, start, end):
@@ -26,7 +27,7 @@ def check(directory, args):
     with zipfile.ZipFile(args.archive) as archive:
         entry, = (n for n in archive.namelist() if n.endswith("/" + SOURCE))
         data = archive.read(entry)
-        if hashlib.sha256(data).hexdigest() != SHA256:
+        if hashlib.sha256(data).hexdigest() not in SHA256:
             raise SystemExit("Review NP21/W's BitBlt implementation before testing another revision")
         target.write_bytes(data)
     for flags in (["--check"], []):
@@ -51,7 +52,7 @@ def check(directory, args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path, help="official rev108 beta 7 source ZIP")
+    parser.add_argument("archive", type=Path, help="official rev108 beta 7 or 8 source ZIP")
     parser.add_argument("--sanitize", action="store_true")
     with tempfile.TemporaryDirectory(prefix="np21w-nd2-") as work:
         check(Path(work).resolve(), parser.parse_args())

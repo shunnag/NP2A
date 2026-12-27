@@ -42,8 +42,7 @@
  	npdisp_w2k_bltScratch.resize((size_t)totalBytes);
  	for (y = 0; y < height; ++y) {
  		memcpy(&npdisp_w2k_bltScratch[(size_t)y * rowBytes], (UINT8 *)npdispwin.pBits + (UINT32)(sourceY + y) * npdispwin.stride + (UINT32)sourceX * bytesPerPixel, rowBytes);
-@@ -513,6 +539,8 @@
- 	int srcIsMemory = 0;
+@@ -514,5 +540,7 @@
  	int sourceOverlap = 0;
  	int useSnapshot = 0;
 +	int packed = 0;

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Compare PCI config mechanism 1 with BIOS reads and writes on rev108 beta 7.
+"""Compare PCI config mechanism 1 with BIOS reads and writes on rev108 beta 7 and 8.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
-import hashlib
 from pathlib import Path
 import runpy
 import subprocess
@@ -11,7 +10,7 @@ import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-ARCHIVE = runpy.run_path(str(HERE / "test-win-objects.py"))["ARCHIVE"]
+revision = runpy.run_path(str(HERE / "test-win-objects.py"))["revision"]
 TEST = r"""
 #include <stdint.h>
 #include <string.h>
@@ -138,8 +137,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("archive", type=Path)
     args = p.parse_args()
-    if hashlib.sha256(args.archive.read_bytes()).hexdigest() != ARCHIVE:
-        p.error("Expected the rev108 beta 7 source ZIP")
+    revision(args.archive)
     with tempfile.TemporaryDirectory() as path:
         folder = Path(path)
         (folder / "io").mkdir()

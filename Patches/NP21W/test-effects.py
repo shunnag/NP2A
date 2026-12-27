@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Test scaling and the proposed 32-bpp effects using NP21/W's own GDI dispatcher.
 The optional Windows test requires an NP2A-RS checkout and a shut-down
-test HDI with NPDISP 0.3, 86 audio and an unlocked 32-bit desktop.
+test HDI with NPDISP 0.3 or 0.4, 86 audio and an unlocked 32-bit desktop.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
-import hashlib
 from pathlib import Path
 import runpy
 import subprocess
@@ -17,12 +16,34 @@ HERE = Path(__file__).resolve().parent
 OBJECTS = runpy.run_path(str(HERE / "test-win-objects.py"))
 
 
+def upstream_effects(src):
+    # Beta 8 provides its own effects and line implementation. Include
+    # the line helpers without the unrelated path and ellipse renderer.
+    effects = (src / "npdisp_w2k_effects.cpp").read_text()
+    output = (src / "npdisp_w2k_output.cpp").read_text()
+
+    def part(start, end):
+        a = output.index(start)
+        return output[a:output.index(end, a)]
+
+    return "\n".join((
+        effects[effects.index("typedef struct {"):effects.rindex("#endif")],
+        part("#define NPDISP_W2K_R2_BLACK", "static std::vector<NPDISP_W2K_OUTPUT_SUBPATH>"),
+        part("static int npdisp_w2k_outputClipTranslated", "static void npdisp_w2k_outputBox"),
+        part("static void npdisp_w2k_outputVertical", "static NPDISP_W2K_OUTPUT_POINT npdisp_w2k_outputPointFixed"),
+        part("UINT32 npdisp_w2k_hostCallLine(", "#endif"),
+    ))
+
+
 def extract(tmp, archive):
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != OBJECTS["ARCHIVE"]:
-        raise SystemExit("Expected the np21w rev108 beta 7 source archive")
+    beta = OBJECTS["revision"](archive)
     root = tmp / "original"
-    OBJECTS["stage"](archive, root, True, patches=("rev108b7-npdisp-effects.patch",
-                                                 "rev108b7-npdisp-scale.patch"))
+    patches = ["rev108b7-npdisp-scale.patch"]
+    if beta == 7:
+        patches.insert(0, "rev108b7-npdisp-effects.patch")
+    else:
+        patches.append("rev108b8-npdisp-gradient.patch")
+    OBJECTS["stage"](archive, root, True, patches=patches)
     src = root / "wab/npdisp2k"
     header = (src / "npdisp_w2k.h").read_text()
 
@@ -34,6 +55,9 @@ def extract(tmp, archive):
     prefixes = tuple("#define NPDISP_W2K_" + p for p in
                      ("HOSTCALL_", "GDI_", "CLIP_", "MAX_CLIP_RECTS", "FB_PRIMARY_SIZE", "FB_SIZE"))
     macros = [line for line in header.splitlines() if line.startswith(prefixes)]
+    if beta == 8:
+        macros.extend(line for line in header.splitlines()
+                      if line.startswith("#define NPDISP_W2K_ENABLE_HOST_"))
     macros.extend(line for line in (src / "npdisp_w2k_internal.h").read_text().splitlines()
                   if line.startswith("#define NPDISP_W2K_STRETCH_REJECT_"))
     types = [record("NPDISP_W2K_RECT"), record("NPDISP_W2K_HOSTCALL_GDI_REQUEST")]
@@ -46,8 +70,15 @@ def extract(tmp, archive):
     with zipfile.ZipFile(archive) as z:
         original, = (z.read(f).decode("ascii") for f in z.namelist()
                      if f.endswith("/wab/npdisp2k/npdisp_w2k_stretch.cpp"))
-    parts = ("namespace before {", original[original.index("typedef struct {"):original.rindex("#endif")], "}",
+        gradients = ""
+        if beta == 8:
+            body, = (z.read(f).decode("ascii") for f in z.namelist()
+                     if f.endswith("/wab/npdisp2k/npdisp_w2k_effects.cpp"))
+            gradients = body[body.index("typedef struct {"):body.rindex("#endif")]
+    parts = ("namespace before {", original[original.index("typedef struct {"):original.rindex("#endif")],
+             gradients, "}",
              stretch[stretch.index("typedef struct {"):stretch.rindex("#endif")],
+             upstream_effects(src) if beta == 8 else "",
              dispatcher[dispatcher.index("UINT32 npdisp_w2k_hostCallGdi("):dispatcher.rindex("#endif")])
     (tmp / "effects.inc").write_text("\n".join(parts))
 

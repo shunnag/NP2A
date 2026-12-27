@@ -4,14 +4,13 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 from pathlib import Path
 import argparse
-import hashlib
 import runpy
 import subprocess
 import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-ARCHIVE = runpy.run_path(str(HERE / "test-win-objects.py"))["ARCHIVE"]
+revision = runpy.run_path(str(HERE / "test-win-objects.py"))["revision"]
 TEST = r"""
 #include <stdint.h>
 #include <stdio.h>
@@ -75,8 +74,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("archive", type=Path)
     args = p.parse_args()
-    if hashlib.sha256(args.archive.read_bytes()).hexdigest() != ARCHIVE:
-        p.error("Expected the reviewed NP21/W rev108 beta 7 source ZIP")
+    revision(args.archive)
     with tempfile.TemporaryDirectory() as path:
         folder = Path(path)
         source = folder / "bios/bios1a.c"

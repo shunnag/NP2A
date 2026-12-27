@@ -50,12 +50,12 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="np21w-packed-") as folder:
         tmp = Path(folder).resolve()
-        STATE["extract"](args.zip, tmp)
+        beta = STATE["extract"](args.zip, tmp)
         rel = Path("wab/cirrus_vga.c")
         before = writers(tmp / rel, "cp932")
         patch = HERE / "rev108b7-cirrus-packed.patch"
         subprocess.run(["git", "apply", "--whitespace=nowarn", patch], cwd=tmp, check=True)
-        print("NP21/W rev108 beta 7", flush=True)
+        print(f"NP21/W rev108 beta {beta}", flush=True)
         compare(tmp, before, writers(tmp / rel, "cp932"), args.timing)
         if args.np2kai:
             print("NP2kai", flush=True)

@@ -3,7 +3,6 @@
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
-import hashlib
 import os
 from pathlib import Path
 import runpy
@@ -12,14 +11,13 @@ import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
-ARCHIVE = runpy.run_path(str(HERE / "test-win-objects.py"))["ARCHIVE"]
+revision = runpy.run_path(str(HERE / "test-win-objects.py"))["revision"]
 PATCH = HERE / "rev108b7-npdisp-regions.patch"
 
 
 def prepare(tmp, archive, *, row=False):
     """Keep the original dispatcher, ROP, pixel and clip implementations."""
-    if hashlib.sha256(archive.read_bytes()).hexdigest() != ARCHIVE:
-        raise SystemExit("Expected the original NP21/W rev108 beta 7 source archive")
+    revision(archive)
     relative = "wab/npdisp2k/"
     with zipfile.ZipFile(archive) as z:
         def read(name):
