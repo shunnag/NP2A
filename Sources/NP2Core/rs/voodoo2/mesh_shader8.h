@@ -212,10 +212,10 @@
     inline float4 gradient(float2 uv) { return float4(dfdx(uv), dfdy(uv)); }
     template<class I, class S>
     inline float vsLod(float4 g, I &im, S &s) {
-        if (!im.levels || ((im.levels == 1 || s.mip <= 1) && s.minFilter == s.mag)) return 0.f;
+        if (!rs8_lod_varies(im.levels, s.mip, s.minFilter, s.mag)) return 0.f;
         float2 size = float2(im.width, im.height);
         float2 dx = g.xy * size, dy = g.zw * size;
-        return .5f * log2(max(1.e-20f, max(dot(dx,dx), dot(dy,dy))));
+        return rs8_footprint_lod(max(dot(dx,dx), dot(dy,dy)));
     }
     inline float4 meshLayers(float4 diffuse, float4 second, float2 uv, float2 uv1, float2 uv2,
                              Gradients g, constant Material &m, device const uchar *ram) {

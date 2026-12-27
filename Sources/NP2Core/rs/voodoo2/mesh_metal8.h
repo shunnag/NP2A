@@ -156,7 +156,7 @@ static id<MTLRenderPipelineState> rs8_object_select(const RS8Material *m, const 
         rs8_format_mask |= 1u << (format - RS8_ONLY_DXT1);
 #endif
     } else if (!rs8_active(&m->next.image)) {
-        bool levels = m->image.levels > 1 && m->style.stage.mip > 1;
+        bool levels = m->image.levels > 1 && (m->style.stage.mip & 3u) > 1;
         k = levels || rs8_block_bytes(m->image.format) ? RS8_SINGLE_IMAGE : RS8_BASE;
     } else if (vs) k = RS8_FIXED_VS;
     else return full;

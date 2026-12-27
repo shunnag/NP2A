@@ -377,7 +377,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         if (i && rs8_active(image[i])) b->features |= RS8_NEEDS_LAYERS;
         if (image[i]->levels && image[i]->format != RS8_565) b->features |= RS8_NON_565;
         const RS8Stage *stage = i == 2 ? &m->third.stage : i == 1 ? &m->next.stage : &m->style.stage;
-        if (image[i]->levels > 1 && stage->mip > 1) b->features |= RS8_NEEDS_LEVELS;
+        if (image[i]->levels > 1 && (stage->mip & 3u) > 1) b->features |= RS8_NEEDS_LEVELS;
         RS8Image *copy = i == 2 ? &m->third.image : i == 1 ? &m->next.image : &m->image;
         _Static_assert(RS8_MATERIALS * 3 <= UINT16_MAX, "snapshot cache index");
         if (bytes[i]) {

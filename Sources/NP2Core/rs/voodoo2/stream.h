@@ -100,6 +100,7 @@ typedef struct {
 } RS8Stage;
 
 #include "channels8.h"
+#include "mip8.h"
 
 // Keep the stage layout and the original WRAP and CLAMP words intact.
 // BORDER shares its ARGB across the unused high halves of the two axes.
@@ -107,7 +108,7 @@ static inline void rs8_set_border(RS8Stage *s, unsigned argb)
 {
     s->u &= 65535u;
     s->v &= 65535u;
-    if ((s->u & ~RS8_SRGB_READ) == 4 || s->v == 4) {
+    if ((s->u & 255u) == 4 || s->v == 4) {
         s->u |= argb << 16;
         s->v |= argb & 0xffff0000u;
     }
@@ -119,10 +120,29 @@ static inline void rs8_set_sampler(RS8Stage *s, unsigned argb, unsigned srgb)
     rs8_set_border(s, argb);
 }
 
+// The live DP2 stage can already carry an earlier bias. Rebuild its
+// extension from the independently recorded state after each change.
+static inline void rs8_set_levels(RS8Stage *s, unsigned bias, unsigned finest)
+{
+    s->mip &= 3u;
+    s->u &= ~RS8_MIP_BITS;
+    if (!(bias & 0x7fffffffu) && !finest) return;
+    if (finest >= RS8_WIDE_LODS) finest = RS8_WIDE_LODS - 1;
+    s->u |= RS8_MIP_EXT | (finest << 11) | ((bias & 3) << 9);
+    s->mip |= bias & ~3u;
+}
+
+static inline int rs8_mip_valid(const RS8Stage *s)
+{
+    if (!(s->u & RS8_MIP_EXT)) return s->mip <= 3 && !(s->u & RS8_MIP_BITS);
+    return rs8_max_mip(s->u) < RS8_WIDE_LODS && (s->mip & 0x7f800000u) != 0x7f800000u;
+}
+
 static inline int rs8_address_valid(const RS8Stage *s)
 {
-    unsigned u = s->u & (65535u ^ RS8_SRGB_READ), v = s->v & 65535u;
+    unsigned u = s->u & 255u, v = s->v & 65535u;
     return u >= 1 && u <= 5 && v >= 1 && v <= 5 &&
+           (!(s->u & RS8_MIP_BITS) || (s->u & RS8_MIP_EXT)) &&
            (u == 4 || v == 4 || ((s->u | s->v) >> 16) == 0);
 }
 

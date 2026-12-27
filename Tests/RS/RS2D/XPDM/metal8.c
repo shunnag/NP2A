@@ -1124,10 +1124,12 @@ int main(void)
     mip_lookup();
     for (unsigned sampler = 0; sampler < 4; ++sampler) {
         for (unsigned mip = 1; mip <= 3; ++mip) {
-            perspective_mips(sampler, mip, false, false);
-            perspective_mips(sampler, mip, true, false);
-            perspective_mips(sampler, mip, false, true);
-            perspective_mips(sampler, mip, true, true);
+            for (unsigned replay = 0; replay < 2; ++replay) {
+                perspective_mips(sampler, mip, replay, false, 0, 0);
+                perspective_mips(sampler, mip, replay, true, 0, 0);
+                perspective_mips(sampler, mip, replay, false, 1.25f, 0);
+                perspective_mips(sampler, mip, replay, true, -1.25f, 1);
+            }
         }
     }
     large_mips(1, false);

@@ -116,8 +116,7 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
         RS8UV dx = (uv[1] - uv[0]) * size, dy = (uv[2] - uv[0]) * size;
         float x = dx.x*dx.x + dx.y*dx.y, y = dy.x*dy.x + dy.y*dy.y, square = x > y ? x : y;
         // TEXLDB adds the bias before clamping, including magnification.
-        lod = control != 2 ? rs8_footprint_lod(square) :
-            square > 0.f ? .5f * PS20_CALL(log2)(square) : -0x1.fffffep127f;
+        lod = rs8_footprint_lod(square);
     }
     for (unsigned j = 0; j < lanes; ++j)
         rs8_ps20_put(r + j, i->dst, PS_FILTER(ram, s, side[j], uv[j], lod + bias[j]));

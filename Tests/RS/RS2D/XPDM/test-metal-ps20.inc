@@ -71,6 +71,9 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb)
             map->stage.v = 2;
         }
         if (srgb) map->stage.u |= RS8_SRGB_READ;
+        // Combine the dependent TEXLDB's W with a sampler bias on s6,
+        // including the lower bound and an independent sRGB flag.
+        if (i == 6 && srgb) rs8_set_levels(&map->stage, wide ? 0xbf400000u : 0x3fa00000u, two_sided);
         unsigned bytes = srgb ? 4 : 2;
         for (unsigned j = 0; j < (i ? 1u : 6u); ++j) {
             RS8Image *im = &map->face[j];

@@ -324,7 +324,7 @@ static unsigned rs8_material_pipeline(const RS8Material *m, unsigned fallback)
         if (rs8_block_bytes(im->format)) flags |= RS8_NEEDS_DXT;
         if (im->format != RS8_565) flags |= RS8_NON_565;
         const RS8Stage *stage = i == 0 ? &m->style.stage : i == 1 ? &m->next.stage : &m->third.stage;
-        if (im->levels > 1 && stage->mip > 1) flags |= RS8_NEEDS_LEVELS;
+        if (im->levels > 1 && (stage->mip & 3u) > 1) flags |= RS8_NEEDS_LEVELS;
     }
     RS8Region local = {.features = flags};
     unsigned kind = rs8_variant(&local);

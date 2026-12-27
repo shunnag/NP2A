@@ -329,6 +329,15 @@ static BOOL stage8(Frame *f, const BYTE *p)
         if (!f->address_modes) return TRUE;
         if (v) f->has_border = TRUE;
         return scalar_state8(f, &f->border[stage], v);
+    case 19: // D3DTSS_MIPMAPLODBIAS. Never use the FPU in the display driver.
+        if (!f->sampler_lod) return TRUE;
+        if ((v & 0x7f800000u) == 0x7f800000u) return FALSE;
+        if (v & 0x7fffffffu) f->has_lod = TRUE;
+        return scalar_state8(f, &f->lod_bias[stage], v);
+    case 20: // D3DTSS_MAXMIPLEVEL
+        if (!f->sampler_lod) return TRUE;
+        if (v) f->has_lod = TRUE;
+        return scalar_state8(f, &f->max_level[stage], v);
     case 29: // D3DTSS_SRGBTEXTURE (D3DSAMP_SRGBTEXTURE at the API)
         if (!f->srgb) return TRUE;
         if (v) f->has_srgb = TRUE;
@@ -375,14 +384,16 @@ static BOOL texture_ok(Frame *f)
 #ifdef RS_XPDM_PS
     f->extended = 0;
 #ifdef RS_XPDM_GPU
-    // State blocks restore U, V, BORDERCOLOR and SRGBTEXTURE independently.
+    // State blocks restore axes, border, sRGB and mip states independently.
     // Repack before copying any stage into the live draw descriptor.
-    if (f->has_border || f->has_srgb) {
+    if (f->has_border || f->has_srgb || f->has_lod) {
         RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage,
                              &f->third.layer.stage, &f->pixel.fourth.layer.stage,
                              &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage};
-        for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j)
+        for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j) {
             rs8_set_sampler(stage[j], f->border[j], f->linearize[j]);
+            if (f->has_lod) rs8_set_levels(stage[j], f->lod_bias[j], f->max_level[j]);
+        }
     }
 #endif
     if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1) {

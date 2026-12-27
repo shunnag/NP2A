@@ -2,20 +2,51 @@
 // an end-to-end cubemap lookup through the guest-address interface.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include "test-pixel14.inc"
-static void ps_math(void)
+static void check_mip8(void)
 {
-    ps_math14();
     // Compare to the double-precision definition across all mip
     // transitions and every binary exponent in the sampler's range.
-    assert(!rs8_footprint_lod(0) && !rs8_footprint_lod(1) && rs8_footprint_lod(INFINITY) == 12);
-    for (unsigned e = 0; e < 24; ++e) for (unsigned i = 0; i <= 4096; ++i) {
-        float square = ldexpf(1.f + (float)i / 4096.f, (int)e);
+    assert(rs8_footprint_lod(0) < -1000 && !rs8_footprint_lod(1) && rs8_footprint_lod(INFINITY) > 1000);
+    for (int e = -126; e <= 127; ++e) for (unsigned i = 0; i < 4096; ++i) {
+        float square = ldexpf(1.f + (float)i / 4096.f, e);
         double exact = .5 * log2((double)square);
-        assert(fabs(rs8_footprint_lod(square) - exact) < 1.e-6);
+        assert(fabs(rs8_footprint_lod(square) - exact) < (fabs(exact) < 16 ? 1.e-6 : 2.e-6));
     }
+    RS8Stage sampler = {.u = 4, .v = 1, .mip = 3};
+    rs8_set_sampler(&sampler, 0x5432abcd, 1);
+    for (unsigned i = 0; i < 65536; ++i) {
+        unsigned bias = 0xbf000000u + i;
+        rs8_set_levels(&sampler, bias, i % 16);
+        assert(rs8_mip_valid(&sampler) && rs8_address_valid(&sampler));
+        assert(rs8_bias_word(sampler.u, sampler.mip) == bias && (sampler.mip & 3) == 3);
+        assert((sampler.u & RS8_SRGB_READ) && rs8_border(sampler.u, sampler.v) == 0x5432abcd);
+        assert(rs8_max_mip(sampler.u) == (i % 16 < 12 ? i % 16 : 11));
+    }
+    rs8_set_levels(&sampler, 0xc1800000, 0); // 2^18 texels, bias -16
+    RS8Mip m = rs8_choose_mip(sampler.u, sampler.mip, 1, 2, 7, rs8_footprint_lod(0x1p36f));
+    assert(m.level == 2 && !m.linear && !m.fraction);
+    rs8_set_levels(&sampler, 0x40200000, 0); // 1/4 texel, bias +2.5
+    m = rs8_choose_mip(sampler.u, sampler.mip, 1, 2, 7, rs8_footprint_lod(.0625f));
+    assert(!m.level && !m.linear && m.fraction == .5f);
+    m = rs8_choose_mip(sampler.u, sampler.mip, 1, 2, 7, rs8_footprint_lod(0));
+    assert(!m.level && m.linear && !m.fraction);
+    sampler.u |= 15u << 11;
+    assert(!rs8_mip_valid(&sampler));
+    rs8_set_levels(&sampler, 0xff800000, 1);
+    assert(!rs8_mip_valid(&sampler));
+    rs8_set_levels(&sampler, 0x80000000, 0);
+    assert(sampler.u == 0xabcd0104 && sampler.mip == 3 && rs8_mip_valid(&sampler));
+    sampler.mip |= 4;
+    assert(!rs8_mip_valid(&sampler));
     // A previous trilinear bump-map difference ended up one green
     // level apart in RGB565, with identical squared footprints.
     assert(fabs(rs8_footprint_lod(0x1.b335b2p+3f) - 1.8827835) < 1.e-7);
+}
+
+static void ps_math(void)
+{
+    ps_math14();
+    check_mip8();
     // Two encodings for -1, independent signs and RGBA order.
     RS8Color normal = rs8_delta(0x007f8180u, RS8_Q8W8V8U8);
     assert(normal.x == -1 && normal.y == -1 && normal.z == 1 && !normal.w);

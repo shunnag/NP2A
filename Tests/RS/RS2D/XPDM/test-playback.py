@@ -347,8 +347,11 @@ with TemporaryDirectory() as folder:
     assert not channels.rsdx9_srgb
     srgb = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-srgb"])
     assert srgb.rsdx9_mode == "srgb" and srgb.rsdx9_channels
-    assert all(getattr(srgb, "rsdx9_" + name) for name in app["DX9_PROBES"])
-    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 195-24
+    assert not srgb.rsdx9_lod
+    lod = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-lod"])
+    assert lod.rsdx9_mode == "lod" and lod.rsdx9_srgb
+    assert all(getattr(lod, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 201-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -364,6 +367,8 @@ with TemporaryDirectory() as folder:
     assert app["glide_gamma_rgb"](0x4108, 3) == (106, 20, 11)
     mips = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-channels"])
     assert mips.rsdx8_mode == "channels"
+    bias = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-lod"])
+    assert bias.rsdx8_mode == "lod"
     for version in ([], ["--glide-api", "2"]):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", *version, "--glide-mirror"],
                              capture_output=True, env={**os.environ, "LC_ALL": "C"})
@@ -404,6 +409,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-address"], b"--rsdx9-address requires"),
         (["--rsdx9-channels"], b"--rsdx9-channels requires"),
         (["--rsdx9-srgb"], b"--rsdx9-srgb requires"),
+        (["--rsdx9-lod"], b"--rsdx9-lod requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),
         (["--glide-mirror"], b"--glide-mirror requires"),

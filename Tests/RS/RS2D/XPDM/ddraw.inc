@@ -370,6 +370,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->glide_depth = nd2_features(features, ND2_GLIDE_DEPTH);
     p->channel_textures = nd2_features(features, ND2_CHANNEL_TEXTURES);
     p->srgb = nd2_features(features, ND2_SRGB);
+    p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
     p->argb = nd2_features(features, ND2_ARGB_TARGET);
     p->alpha_blend = nd2_features(features, ND2_ARGB_TARGET | ND2_SEPARATE_ALPHA);
     EngReleaseSemaphore(lock);

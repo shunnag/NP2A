@@ -11,7 +11,7 @@
 RS8_GRADIENT(
 static inline int rs8_lod_varies(unsigned levels, unsigned mip, unsigned min_filter, unsigned mag)
 {
-    return levels && ((levels > 1 && mip > 1) || min_filter != mag);
+    return levels && ((levels > 1 && (mip & 3u) > 1) || min_filter != mag);
 }
 
 // w is the screen-space barycentric vector. D = sum(w[i] * rhw[i]).
@@ -39,16 +39,17 @@ static inline RS8Color rs8_quad_steps(unsigned x, unsigned y, RS8Color w, RS8Col
     return step;
 }
 
-// Compute half log2 of the squared footprint. All samplers treat LOD
-// <= 0 as magnification and clamp at the last of at most 12 levels.
+// Keep both tails of half log2 until shader and sampler biases are in.
+// Treat subnormal squared lengths as zero on both CPU and Metal.
 // CPU log2f and Metal log2 differ by one bit on some identical inputs.
 // Trilinear filtering of a bump map can amplify that in the next stage.
 static inline float rs8_footprint_lod(float square)
 {
     GRAD_MATH
-    if (!(square > 1.f)) return 0.f;
-    if (square >= 16777216.f) return 12.f;
     unsigned bits = GRAD_BITS(square);
+    if (bits < 0x00800000u || bits > 0x7f800000u) return -0x1.fffffep127f;
+    if (bits == 0x7f800000u) return 0x1.fffffep127f;
+    if (bits == 0x3f800000u) return 0.f;
     int exponent = (int)(bits >> 23) - 127;
     float m = 1.f + (float)(bits & 0x7fffffu) * (1.f / 8388608.f);
     if (m > 1.41421356f) {

@@ -104,6 +104,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                 docs += ("\nDDI 9 実験版（頂点・ピクセルシェーダー 2.0）\n"
                          "DDI 9 対応の NP2A-RS が必要です。旧版では DDI 8 に戻ります。\n"
                          "A:\\RSDX8.EXE /channels  輝度、アルファ、圧縮なしの RGB など7形式を検査\n"
+                         "A:\\RSDX8.EXE /lod       正負の LOD 補正とミップレベルの制限を検査\n"
                          "A:\\RSDX9.EXE         ハードウェア頂点処理\n"
                          "A:\\RSDX9.EXE /sw     ソフトウェア頂点処理\n"
                          "A:\\RSDX9.EXE /ddi9   動的テクスチャ、描画範囲、頂点と索引の更新\n"
@@ -139,7 +140,9 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /channels  10形式の色とアルファを別々に検査\n"
                          "A:\\RSDX9.EXE /channelssw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /srgb  RGB の変換、補間、半透明合成とクリアを検査\n"
-                         "A:\\RSDX9.EXE /srgbsw 同じ試験をソフトウェア頂点処理で実行\n")
+                         "A:\\RSDX9.EXE /srgbsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /lod   正負の LOD 補正、補間とミップレベルの制限を検査\n"
+                         "A:\\RSDX9.EXE /lodsw 同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"

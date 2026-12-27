@@ -18,8 +18,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     MSL8(typedef metal::float4 RS8Color;)
 #define RS8_SRGB_CODE(...) MSL8(__VA_ARGS__)
 #include "srgb8.h"
+    MSL8(using namespace metal;)
+#define RS8_MIP_CODE(...) MSL8(__VA_ARGS__)
+#include "mip8.h"
     MSL8(
-    using namespace metal;
     constant uint variant [[function_constant(0)]];
     constant bool tintARGB = variant == 12;
     constant bool directDXT5 = variant == 13;
@@ -163,14 +165,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         }
         if (abs(uv.x) >= 4096.0f) uv.x = rs8_reduce(uv.x, state.u);
         if (abs(uv.y) >= 4096.0f) uv.y = rs8_reduce(uv.y, state.v);
-        bool linear = (lod > 0 ? state.minFilter : state.mag) == 2;
-        uint last = im.levels - 1;
-        if (levelZero || !(lod > 0) || !last || state.mip <= 1) return fetchMip(ram, im, state, uv, 0, linear);
-        if (lod >= float(last)) return fetchMip(ram, im, state, uv, last, linear);
-        if (state.mip == 2) return fetchMip(ram, im, state, uv, uint(lod + 0.5f), linear);
-        uint i = uint(lod);
-        float4 a = fetchMip(ram, im, state, uv, i, linear);
-        return a + (fetchMip(ram, im, state, uv, i + 1, linear) - a) * (lod - float(i));
+        RS8Mip p = rs8_choose_mip(state.u, state.mip, state.minFilter, state.mag,
+                                  levelZero ? 0u : im.levels - 1, lod);
+        float4 a = fetchMip(ram, im, state, uv, p.level, p.linear != 0);
+        if (p.fraction == 0.f) return a;
+        return a + (fetchMip(ram, im, state, uv, p.level + 1, p.linear != 0) - a) * p.fraction;
     }
 
     inline float4 arg(uint k, float4 diffuse, float4 a, float4 b, float4 f, float4 second) {

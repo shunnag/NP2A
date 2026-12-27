@@ -289,6 +289,23 @@ static void test_ps9(void)
     assert(PS9(0x10027, 0, 8, 0, 0x10019, (29 << 16) | 15, 1, 0x10008, 194, 1, 0x10027, 1, 8, 0));
     assert(PS9(0x10027, 3, 8, 0, 0x10034, 4, 0, 1));
     assert(page->stages[15].u == 0x54320104u && f.srgb_write && (f.packet.op & RS8_SRGB_WRITE));
+    // An old host ignores the new states. With the capability present
+    // retain the last two mantissa bits even on sampler 15 with a border.
+    assert(PS9(0x10019, 19 << 16, 0x3f000000, 0x10019, (20 << 16) | 15, 7) && !f.has_lod);
+    f.sampler_lod = TRUE;
+    assert(!PS9(0x10019, 19 << 16, 0x7fc00000));
+    assert(!PS9(0x10019, (19 << 16) | 15, 0xff800000));
+    assert(!PS9(0x10019, 18 << 16, 0x40000001));
+    assert(PS9(0x10027, 0, 9, 0, 0x10019, 19 << 16, 0x40123456,
+               0x10019, (19 << 16) | 15, 0xbf800003, 0x10027, 1, 9, 0));
+    assert(!f.lod_bias[0] && !f.lod_bias[15]);
+    assert(PS9(0x10019, (20 << 16) | 15, ~0u, 0x10027, 3, 9, 0, 0x10034, 4, 0, 1));
+    assert(rs8_bias_word(page->stages[0].u, page->stages[0].mip) == 0x40123456);
+    assert(page->stages[15].u == 0x5432df04u && page->stages[15].v == 0x98670005u);
+    assert(page->stages[15].mip == 0xbf800003 && rs8_max_mip(page->stages[15].u) == 11);
+    assert(PS9(0x10019, 19 << 16, 0, 0x10019, (19 << 16) | 15, 0,
+               0x10019, (20 << 16) | 15, 0, 0x10027, 2, 9, 0, 0x10034, 4, 0, 1));
+    assert(page->stages[15].mip == 3 && page->stages[15].u == 0x54320104u);
     assert(PS9(0x2a, 1, 0x40800000, 0, 0) && f.packet.op == (RS8_CLEAR | RS8_SRGB_WRITE));
     assert(PS9(0x2a, 2, 0, 0, 0) && f.packet.op == RS8_CLEAR);
     assert(PS9(0x10019, (29 << 16) | 15, 0, 0x10008, 194, 0, 0x10027, 2, 8, 0, 0x10034, 4, 0, 1));

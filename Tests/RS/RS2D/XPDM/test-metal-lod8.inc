@@ -1,7 +1,8 @@
 // Check the mip selection against a rational texture coordinate, not
 // against another renderer. Each level has its own solid grey value.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool clipped)
+static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool clipped,
+                             float bias, unsigned finest)
 {
     enum { SIDE = 64, X = 5, Y = 3 };
     bool pixel = sampler == 3, vertical = (sampler & 1) != replay;
@@ -25,6 +26,7 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
     }
     RS8Stage stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
                       .u = 1, .v = 1, .mag = 1, .min = single ? 2 : 1, .mip = mip};
+    rs8_set_levels(&stage, __builtin_bit_cast(unsigned, bias), finest);
     RS8Packet q = {.version = RS8_VERSION_XRGB, .size = sizeof q, .cards = 1,
         .width = 80, .height = 80, .count = 2, .style = {.cull = 1, .shade = 2, .stage = stage}};
     RS8Target target;
@@ -73,18 +75,19 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
         int k = vertical ? (int)y : (int)x, origin = vertical ? Y : X;
         int other = k + (((k + origin) & 1) ? -1 : 1);
         double span = 2048. / ((64. - .875*k) * (64. - .875*other));
-        double lod = fmax(0, log2(span));
+        double raw = log2(span);
+        seen |= 1u << (unsigned)(fmax(0, raw) + .5);
+        double lod = fmin(6, fmax(finest, raw + bias));
         unsigned nearest = (unsigned)(lod + .5);
-        seen |= 1u << nearest;
-        int expected = single ? (span > 1 ? 128 : 255) : (int)(31 * (1 + (mip == 3 ? lod : nearest)) + .5);
+        int expected = single ? (raw + bias > 0 ? 128 : 255) : (int)(31 * (1 + (mip == 3 ? lod : nearest)) + .5);
         if (clipped && (X+x < 13 || Y+y < 9 || X+x >= 63 || Y+y >= 65)) expected = 0;
         unsigned rgb = target.view[0].xrgb[(Y+y)*ND2_GPU_PITCH + X+x];
         for (unsigned j = 0; j < 3; ++j)
             if ((int)(rgb >> (8*j) & 255) != expected) { ++errors; break; }
     }
-    printf("RS-GPU perspective mip%s: %u %s %s %s, %u of %u wrong\n", clipped ? " scissor" : "", sampler,
+    printf("RS-GPU perspective mip%s: %u %s %s %s, bias %g finest %u, %u of %u wrong\n", clipped ? " scissor" : "", sampler,
            vertical ? "Y" : "X", single ? "min/mag" : mip == 3 ? "linear" : "point", replay ? "replay" : "Metal",
-           errors, SIDE * SIDE);
+           bias, finest, errors, SIDE * SIDE);
     assert(seen == 63 && !errors);
     free(d.pixels);
     free(d.gpu);
@@ -122,8 +125,9 @@ static void mesh_adjacent_mips(void)
     RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
     *vs = (RS8VSCode){.input = {3, (16 << 8) | 2}, .size = 6,
                       .code = {1, 0xc00f0000, 0x90e40000, 1, 0xe00f0000, 0x90e40001}};
-    for (unsigned k = 0; k < 32; ++k) {
+    for (unsigned k = 0; k < 96; ++k) {
         bool close = k & 1, replay = k & 8, program = k & 16;
+        rs8_set_levels(&q.style.stage, k & 32 ? 0x3f800000 : 0, k & 64 ? 2 : 0);
         // 1.375 and 1.5 texels straddle sqrt(2). The wider pair is
         // 0.25 and 4 texels, requiring mip levels zero and two.
         float a = close ? 2.75f : .5f, b = close ? 3.f : 8.f;
@@ -146,6 +150,8 @@ static void mesh_adjacent_mips(void)
         assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
         for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
             unsigned level = x+y < W ? 0 : close ? 1 : 2;
+            if ((k & 32) && (close || x+y >= W)) ++level;
+            if (k & 64) level = 2;
             assert(view.xrgb[y*view.stride+x] == (level+1)*0x1f1f1fu);
         }
     }

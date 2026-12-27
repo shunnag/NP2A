@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs812.hdm"
 ```
 
-このFDには0.8.17の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
+このFDには0.8.18の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -299,6 +299,26 @@ NT5 の [DrvIcmSetDeviceGammaRamp](https://learn.microsoft.com/en-us/windows/win
 PC-9821 版 Windows 2000 SP4 では、Direct3D 8 と 9 の16ビット・32ビット表示の全4通りで、初回の `GetGammaRamp` が各色とも 0～255 の WORD 列を返しました。そのまま上位8ビットを採用すると復元後の画面が黒くなります。768要素がこの並びと完全に一致したときも補正なしに戻します。全ゼロの表による暗転は有効です。
 
 通常のステートのサイズは変わりません。補正中は表示ページの位置に続けて RGB の表を768バイト保存します。補正中のステートは対応版で読み込んでください。古い版に戻す場合は Windows をシャットダウンし、電源投入から起動します。
+
+### 0.8.18のミップレベル指定
+
+Direct3D 8・9 の [MIPMAPLODBIAS と MAXMIPLEVEL](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dsamplerstatetype) に対応します。
+拡大時にも負の LOD を保ち、`texldb` の W とサンプラーごとの補正を加えてから、使えるレベルに収めます。
+例えば画面の2画素に対してテクスチャの1画素が対応するときは LOD が −1 です。ここで +2 を指定するとレベル1を選びます。
+ミップフィルターが無効ならレベル0を使います。POINT は最も近いレベルを、LINEAR は隣り合う2レベルの補間を使います。
+チェーンの長さ以上のレベルを指定した場合は、実在する最も小さな画像を使います。
+
+[ドライバ](../../Tests/RS/RS2D/XPDM/commands8.inc)は補正値の32ビットを保ち、ステートブロックの適用後にアドレス指定や境界色とまとめます。
+ホストが `ND2_SAMPLER_LOD` を返す場合だけ有効になり、[CPU と Metal が同じ計算](../../Sources/NP2Core/rs/voodoo2/mip8.h)を使います。
+非等方性フィルタリングは未対応です。
+
+| Windows 2000 SP4、DirectX 9.0c での試験 | 各経路で一致した画面数と画素数 | 通常版の試験オプション |
+| --- | --- | --- |
+| `A:\RSDX8.EXE /lod` | 18画面、442,368画素 | `--rsdx8-lod` |
+| [`A:\RSDX9.EXE /lod` と `/lodsw`](../../Guest/Windows2000/Voodoo2/d3d9/lod.inc) | 201画面、3,342,336画素 | `--rsdx9-lod` |
+
+両方とも CPU と Metal で検査しました。Direct3D 9 はハードウェアとソフトウェアの頂点処理をそれぞれ通し、モード変更で5回リセットします。
+別途、[遠近のついた面](../../Tests/RS/RS2D/XPDM/test-metal-lod8.inc)では有理式から画素ごとに期待値を計算し、描画失敗時の再描画も比較します。
 
 ### 画面端の奥行きと描画の復旧
 

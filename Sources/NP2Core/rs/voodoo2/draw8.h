@@ -119,7 +119,7 @@ static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
            t->color >= 1 && (t->color <= 11 || t->color == RS8_DOT3 || rs8_bump(t->color)) &&
            (t->alpha <= 11 || t->alpha == RS8_DOT3) && rs8_address_valid(t) &&
            t->mag >= 1 && t->mag <= 2 && t->min >= 1 && t->min <= 2 &&
-           t->mip <= 3 && rs8_argument(t->color1) && rs8_argument(t->color2) &&
+           rs8_mip_valid(t) && rs8_argument(t->color1) && rs8_argument(t->color2) &&
            rs8_argument(t->alpha1) && rs8_argument(t->alpha2);
 }
 

@@ -75,6 +75,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.DevCaps = h->dwDevCaps;
         c.PrimitiveMiscCaps = t->dwMiscCaps;
         c.RasterCaps = t->dwRasterCaps;
+#ifdef RS_XPDM_DDI9
+        if (primary && primary->sampler_lod) c.RasterCaps |= D3DPRASTERCAPS_MIPMAPLODBIAS;
+#endif
         c.ZCmpCaps = t->dwZCmpCaps;
         c.SrcBlendCaps = t->dwSrcBlendCaps;
         c.DestBlendCaps = t->dwDestBlendCaps;

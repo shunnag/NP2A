@@ -153,6 +153,8 @@ typedef struct {
     DWORD border[RS8_PS20_SAMPLERS];
     BOOL srgb, has_srgb;
     DWORD linearize[RS8_PS20_SAMPLERS], srgb_write;
+    BOOL sampler_lod, has_lod;
+    DWORD lod_bias[RS8_PS20_SAMPLERS], max_level[RS8_PS20_SAMPLERS];
     DWORD ccw_fail, ccw_zfail, ccw_pass, ccw_func;
     BOOL argb, alpha_target;
     RS8Depth9 stencil_state;
