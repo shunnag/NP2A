@@ -249,6 +249,8 @@ with TemporaryDirectory() as folder:
         shader_log.write_bytes(mesh_log.replace(b"pixel_shaders=108",
                                                 b"pixel_shaders=120" if sw else b"pixel_shaders=114"))
         app["check_shader_draws"](shader_log, True, sw, True, True, True)
+        shader_log.write_bytes(shader_log.read_bytes().replace(b"vs20_draws=36", b"vs20_draws=144"))
+        app["check_shader_draws"](shader_log, True, sw, True, True, True, True)
         shader_log.write_bytes(mesh_log.replace(b"object_draws=", b"object_draws=1"))
         try:
             app["check_shader_draws"](shader_log, True, sw, True, True)
@@ -375,13 +377,15 @@ with TemporaryDirectory() as folder:
     scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-scanout"])
     assert scan.rsdx9_mode == "scanout" and scan.rsdx9_aniso and not scan.rsdx9_clip
     clip9 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-clip"])
-    assert clip9.rsdx9_mode == "clip"
-    assert all(getattr(clip9, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert clip9.rsdx9_mode == "clip" and clip9.rsdx9_scanout and not clip9.rsdx9_formats
+    packed = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-formats"])
+    assert packed.rsdx9_mode == "formats"
+    assert all(getattr(packed, "rsdx9_" + name) for name in app["DX9_PROBES"])
     base_scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                  "--rsdx9-raster", "--rsdx9-sw"])
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
     assert not any(getattr(base_scan, "rsdx9_" + name) for name in app["DX9_PROBES"])
-    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 225-24
+    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 237-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -465,6 +469,7 @@ with TemporaryDirectory() as folder:
         (["--glide-front"], b"--glide-front requires"),
         (["--glide-lfb"], b"--glide-lfb requires"),
         (["--rsdx9-clip"], b"--rsdx9-clip requires"),
+        (["--rsdx9-formats"], b"--rsdx9-formats requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),

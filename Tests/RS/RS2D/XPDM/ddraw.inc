@@ -522,6 +522,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     DWORD features = p->output9 ? p->registers[ND2_GPU_FEATURES / 4] : 0;
     p->d24s8 = nd2_features(features, ND2_D24S8);
     p->user_clip = nd2_features(features, ND2_USER_CLIP);
+    p->vertex_formats = p->vs20 && nd2_features2(p->registers[ND2_GPU_FEATURES2 / 4], ND2_VERTEX_FORMATS);
     p->two_sided = nd2_features(features, ND2_D24S8 | ND2_TWO_SIDED);
     p->channel_textures = nd2_features(features, ND2_CHANNEL_TEXTURES);
     p->srgb = nd2_features(features, ND2_SRGB);

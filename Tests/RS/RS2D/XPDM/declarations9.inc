@@ -25,17 +25,19 @@ static int fixed_slot9(unsigned usage, unsigned index)
 
 static RS8Field input_field9(const Element9 *e)
 {
-    return (RS8Field){e->stream, e->field >> 8, rs8_vs_width((e->field & 255) - 1)};
+    return (RS8Field){e->stream, e->field >> 8, rs8_vs_width9((e->field & 255) - 1)};
 }
 
-static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count, unsigned streams)
+static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count, const Frame *f)
 {
+    unsigned streams = f->vs20 ? RS8_STREAMS : 1;
     unsigned in[RS8_VS_INPUTS] = {0}, end[RS8_STREAMS] = {0};
     const Element9 *order[RS8_VS_INPUTS] = {0};
     BOOL transformed = FALSE, fixed = TRUE;
     for (unsigned i = 0; i < count; ++i, p += 8) {
         DWORD offset = word(p + 2), type = p[4], usage = p[6], index = p[7];
-        unsigned bytes = rs8_vs_width(type), stream = word(p);
+        unsigned bytes = f->vertex_formats ? rs8_vs_width9(type) : rs8_vs_width(type);
+        unsigned stream = word(p);
         if (stream >= streams || (offset & 3) || offset < end[stream] ||
             !bytes || offset + bytes > RS8_MAX_STRIDE ||
             p[5] || usage > 13 || index > 15) return FALSE;
@@ -115,7 +117,7 @@ static BOOL declaration9(Frame *f, DWORD op, DWORD count, const BYTE *data, DWOR
         VertexDecl9 *decl = EngAllocMem(FL_ZERO_MEMORY, sizeof(*decl), 0x39445352);
         if (!decl) return FALSE;
         decl->handle = key;
-        if (!elements9(decl, data + *off, n, f->vs20 ? RS8_STREAMS : 1)) {
+        if (!elements9(decl, data + *off, n, f)) {
             EngFreeMem(decl);
             return FALSE;
         }

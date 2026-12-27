@@ -19,6 +19,7 @@ enum {
     ND2_RASTER_STATUS = 0x5c, ND2_RASTER_POLL = 0x60, ND2_FLIP_POLL = 0x64,
     ND2_QUEUE_FLIP = 0x68, ND2_QUEUE_V1 = 0x46504c51,
     ND2_RASTER_POSITION = 0x6c, // high half is X instead of the frame sequence
+    ND2_GPU_FEATURES2 = 0x70,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -32,6 +33,15 @@ enum {
     ND2_SAMPLER_LOD = 512, ND2_GLIDE_MIPS = 1024, ND2_ANISOTROPY = 2048,
     ND2_RASTER = 4096, ND2_WAIT_FLIP = 8192, ND2_USER_CLIP = 16384, ND2_FRONT_565 = 32768
 };
+
+// A different high word also rejects a mirror of the first, now full,
+// capabilities register. Old hosts return zero for unassigned offsets.
+enum { ND2_FEATURE_TAG2 = 0x52320000, ND2_VERTEX_FORMATS = 1 };
+
+static inline bool nd2_features2(uint32_t value, uint32_t bits)
+{
+    return (value & 0xffff0000u) == ND2_FEATURE_TAG2 && (value & bits) == bits;
+}
 
 // The high word counts starts of active scanout modulo 65536. Lines
 // include the vertical porch and sync pulse. Only full DWORD reads of

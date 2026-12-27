@@ -37,6 +37,20 @@ static inline unsigned rs8_vs_width(unsigned type)
     return type < 4 ? 4 * (type + 1) : type < 7 ? 4 : type == 7 ? 8 : 0;
 }
 
+// Direct3D 9 extends the declaration without changing the packed field
+// layout. Keep D3DVSD_REG in the DDI 8 parser limited to the first eight.
+enum {
+    RS8_UBYTE4N = 8, RS8_SHORT2N, RS8_SHORT4N, RS8_USHORT2N, RS8_USHORT4N,
+    RS8_UDEC3, RS8_DEC3N, RS8_FLOAT16_2, RS8_FLOAT16_4
+};
+
+static inline unsigned rs8_vs_width9(unsigned type)
+{
+    if (type < RS8_UBYTE4N) return rs8_vs_width(type);
+    if (type > RS8_FLOAT16_4) return 0;
+    return type == RS8_SHORT4N || type == RS8_USHORT4N || type == RS8_FLOAT16_4 ? 8 : 4;
+}
+
 static inline unsigned rs8_vs_sources(unsigned op)
 {
     switch (op) {

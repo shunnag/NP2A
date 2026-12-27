@@ -649,6 +649,18 @@ static void test_functions9(void)
             assert(!block_send8(&f, shader, i, a) && !f.function_count);
         assert(block_send8(&f, shader, sizeof shader, a));
         assert(SHADER9(0x1004c, 3) && !f.stream.fvf);
+        // The extended input types need the second capabilities word.
+        // Updating an active declaration must relink the shader.
+        for (unsigned t = 8; t <= 16; ++t) {
+            f.vertex_formats = FALSE;
+            assert(!SHADER9(0x10047, 3, 2, 0, 0xa0000 | t, 8<<16, 2));
+            f.vertex_formats = TRUE;
+            assert(SHADER9(0x10047, 3, 2, 0, 0xa0000 | t, 8<<16, 2));
+            assert(SHADER9(0x10049, 3) && f.active_vs && f.active_vs->code.input[1] == t+1);
+            assert(!SHADER9(0x10047, 3, 2, 0, 0xa0011, 8<<16, 2));
+            assert(f.active_vs->code.input[1] == t+1);
+        }
+        f.vertex_formats = FALSE;
         assert(SHADER9(0x10047, 3, 2, 0, 0xa0004, 8<<16, 2));
         assert(SHADER9(0x10049, 3) && f.active_vs && f.stream.fvf == 3);
         assert(f.active_vs->code.size == 6 && f.active_vs->code.input[1] == 5 &&

@@ -1246,6 +1246,11 @@ int main(void)
         unsigned expected = variant == 7 ? 2 : variant == 11 ? 0 : 1;
         assert(rs8_metal_special_hits() == hits + expected);
     }
+    // A repeated declaration may specialize. Keep these draws after
+    // the cold-cache checks and exercise both paths before replay.
+    mesh_packed_inputs(false);
+    mesh_packed_inputs(false);
+    mesh_packed_inputs(true);
     for (unsigned mode = 5; mode <= 6; ++mode) {
         mesh_grid(true, false, 1, mode);
         mesh_grid(false, true, 1, mode);

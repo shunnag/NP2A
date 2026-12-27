@@ -161,7 +161,7 @@ typedef struct {
     RS8Depth9 stencil_state;
     RS8OutputDS9 packed_output;
     RS8Planes9 planes;
-    BOOL user_clip;
+    BOOL user_clip, vertex_formats;
     unsigned clipping;
     unsigned global_ps[RS8_PS20_CONSTANTS][4];
     DWORD tex20[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];

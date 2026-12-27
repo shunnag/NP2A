@@ -31,9 +31,28 @@
             return v;
         }
         if (type == 4) return rgba(p[0]);
-        if (type == 5) return float4(as_type<uchar4>(p[0]));
-        float4 v = float4(float2(as_type<short2>(p[0])), 0, 1);
-        if (type == 7) v.zw = float2(as_type<short2>(p[1]));
+        if (type == 5 || type == 8) {
+            float4 v = float4(as_type<uchar4>(p[0]));
+            return type == 5 ? v : v / 255.f;
+        }
+        // UDEC3 / DEC3N. The two high bits are padding.
+        if (type == 13 || type == 14) {
+            int3 n = int3((uint3(p[0]) >> uint3(0, 10, 20)) & 1023u);
+            if (type == 13) return float4(float3(n), 1);
+            return float4(max(-1.f, float3((n ^ 512) - 512) / 511.f), 1);
+        }
+        // SHORT, SHORTN, USHORTN and FLOAT16. Never fetch past a pair.
+        uint2 u = uint2(p[0], 0);
+        bool four = type == 7 || type == 10 || type == 12 || type == 16;
+        if (four) u.y = p[1];
+        float4 v;
+        if (type >= 15) v = float4(as_type<half4>(u));
+        else if (type >= 11) v = float4(as_type<ushort4>(u)) / 65535.f;
+        else {
+            v = float4(as_type<short4>(u));
+            if (type >= 9) v = max(-1.f, v / 32767.f);
+        }
+        if (!four) v.w = 1.f;
         return v;
     }
     inline float4 vsRead(constant VSProgram &vs, thread const float4 *r, int addr, uint source) {

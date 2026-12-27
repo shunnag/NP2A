@@ -176,6 +176,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->output_ops = primary->output_ops;
         owner->output9 = primary->output9;
         owner->user_clip = primary->user_clip;
+        owner->vertex_formats = primary->vertex_formats;
         owner->d24s8 = primary->d24s8;
         owner->two_sided = primary->two_sided;
         owner->srgb = primary->srgb;

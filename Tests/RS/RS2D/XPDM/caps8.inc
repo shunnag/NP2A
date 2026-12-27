@@ -173,7 +173,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             out.devCaps2 = 1; // D3DDEVCAPS2_STREAMOFFSET
             out.stretchFilter = D3DPTFILTERCAPS_MINFPOINT | D3DPTFILTERCAPS_MAGFPOINT |
                                 D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFLINEAR;
-            out.declTypes = 1; // D3DDTCAPS_UBYTE4
+            // D3DDTCAPS_UBYTE4 through FLOAT16_4, or the original UBYTE4.
+            out.declTypes = primary && primary->vertex_formats ? 0x3ff : 1;
             out.adapters = out.targets = 1;
             // Full 2D support, including wrap and mips. Cubes still
             // require square, power-of-two faces.

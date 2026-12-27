@@ -14,7 +14,7 @@ static bool rs8_vs_inputs(RS8VS *vs, const RS8VSCode *code, unsigned stride)
         unsigned field = code->input[i];
         if (!field) continue;
         unsigned offset = field >> 8, type = (field & 255) - 1;
-        unsigned bytes = rs8_vs_width(type);
+        unsigned bytes = rs8_vs_width9(type);
         if (!bytes || offset + bytes > stride) return false;
         unsigned k = vs->inputs++;
         vs->input[k].offset = (uint8_t)offset;
@@ -38,6 +38,17 @@ static bool rs8_vs_compile(RS8VS *vs, const RS8VSCode *code, unsigned stride)
     return position == 15;
 }
 
+// Expand binary16 directly, including signed zero and subnormals. A
+// declaration may be unaligned and must not require a native half type.
+static inline float rs8_half(uint16_t h)
+{
+    unsigned sign = (h & 0x8000u) << 16, exponent = h >> 10 & 31;
+    unsigned fraction = h & 1023;
+    if (!exponent) return (float)fraction * (sign ? -0x1p-24f : 0x1p-24f);
+    unsigned e = exponent == 31 ? 255 : exponent + 112;
+    return rs8_float(sign | (e << 23) | (fraction << 13));
+}
+
 static inline RS8Vec rs8_vs_element(const uint8_t *p, unsigned type)
 {
     if (type <= 3) return rs8_vector(p, (type + 1) * 4, 1);
@@ -46,10 +57,30 @@ static inline RS8Vec rs8_vs_element(const uint8_t *p, unsigned type)
         memcpy(&color, p, sizeof color);
         return rs8_rgba(color);
     }
-    if (type == 5) return (RS8Vec){p[0], p[1], p[2], p[3]};
-    int16_t s[4] = {0, 0, 0, 1};
-    memcpy(s, p, type == 6 ? 4 : 8);
-    return (RS8Vec){s[0], s[1], s[2], s[3]};
+    if (type == 5 || type == RS8_UBYTE4N) {
+        RS8Vec v = {p[0], p[1], p[2], p[3]};
+        return type == 5 ? v : v / 255.f;
+    }
+    RS8Vec v = {0, 0, 0, 1};
+    if (type == RS8_UDEC3 || type == RS8_DEC3N) {
+        uint32_t packed;
+        memcpy(&packed, p, sizeof packed);
+        for (unsigned i = 0; i < 3; ++i) {
+            int n = (packed >> (10 * i)) & 1023;
+            v[i] = type == RS8_UDEC3 ? n : fmaxf(-1.f, ((n ^ 512) - 512) / 511.f);
+        }
+        return v;
+    }
+    unsigned bytes = rs8_vs_width9(type);
+    uint16_t words[4];
+    memcpy(words, p, bytes);
+    for (unsigned i = 0; i < bytes / 2; ++i) {
+        if (type >= RS8_FLOAT16_2) v[i] = rs8_half(words[i]);
+        else if (type >= RS8_USHORT2N) v[i] = words[i] / 65535.f;
+        else if (type >= RS8_SHORT2N) v[i] = fmaxf(-1.f, (int16_t)words[i] / 32767.f);
+        else v[i] = (int16_t)words[i];
+    }
+    return v;
 }
 
 static inline RS8Vec rs8_swizzle(RS8Vec v, unsigned sw)

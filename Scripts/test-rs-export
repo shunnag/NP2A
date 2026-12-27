@@ -356,6 +356,7 @@ def main():
                          "Tests/RS/RS2D/XPDM/test-output8.inc", "Sources/NP2Core/rs/voodoo2/blend8.h",
                          "Tests/RS/RS2D/XPDM/test-depth9.inc", "Sources/NP2Core/rs/voodoo2/depth9.h",
                          "Tests/RS/RS2D/XPDM/test-planes9.inc", "Guest/Windows2000/Voodoo2/d3d9/clip.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/formats.inc",
                          "Tests/RS/RS2D/XPDM/test-metal-depth9.inc",
                          "Sources/NP2Core/rs/voodoo2/gather9.h",
                          "Tests/RS/RS2D/XPDM/test-program20.inc", "Tests/RS/RS2D/XPDM/functions20.inc",

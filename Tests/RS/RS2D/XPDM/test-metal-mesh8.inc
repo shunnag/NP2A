@@ -594,6 +594,71 @@ static void mesh_perspective(unsigned cell, bool recovery)
     free(d.gpu);
 }
 
+// Keep the last packed field flush with the end of the vertex. Force
+// the indexed Metal path and overwrite the guest bytes before recovery.
+static void mesh_packed_inputs(bool replay)
+{
+    static const struct {
+        unsigned type, lo, hi, rgb;
+        float x, y, z;
+    } cases[] = {
+        {8,  0x77c88109, 0,          0x0981c8, 1, 1, 1},
+        {9,  0x20008000, 0,          0xff4000,-1, 1, 1},
+        {10, 0x20008001, 0x0000a000, 0xff40bf,-1, 1,-1},
+        {11, 0xffffffff, 0,          0xffff00, 1, 1, 1},
+        {12, 0x1234ffff, 0x00004040, 0xff1240, 1, 1, 1},
+        {13, 0xfffc0100, 0,          0x40bfff, 1.f/1024, 1.f/1024, 1.f/1024},
+        {14, 0xe005ff80, 0,          0x40bfff,-1, 1,-1},
+        {15, 0x3a008001, 0,          0xffbf00,-0x1p24f, 1, 1},
+        {16, 0x80017bff, 0x3400be00, 0xffffbf, 1.f/65504, -0x1p24f,-.5f}
+    };
+    enum { W = 64 };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_VS_DRAW, .version = RS8_VERSION_XRGB, .cards = 1, .size = sizeof q,
+        .width = W, .height = W, .vertices = 0x100000, .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 64, .fvf = 3,
+        .style = {.cull = 1, .shade = 2, .stage = {.color = 1, .alpha = 1}}};
+    RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        unsigned type = cases[i].type;
+        q.stride = 12 + rs8_vs_width9(type);
+        q.bytes = 4 * q.stride;
+        for (unsigned j = 0; j < 4; ++j) {
+            struct { float x, y, z; uint32_t lo, hi; } v =
+                {j & 1 ? 1 : -1, j & 2 ? -1 : 1, .5f, cases[i].lo, cases[i].hi};
+            memcpy(input + j*q.stride, &v, q.stride);
+        }
+        uint16_t ix[64*3] = {0,1,2,2,1,3};
+        memcpy(input + 0x10000, ix, sizeof ix);
+        RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+        *vs = (RS8VSCode){.input = {3, (12 << 8) + type + 1}, .size = 7, .code = {
+            1, 0xc00f0000, 0x90e40000, 5, 0xd00f0000, 0x90e40001, 0xa0e40000}};
+        *(RS8Vec *)(input + 0xf1000) = (RS8Vec){cases[i].x, cases[i].y, cases[i].z, 1};
+        RS8Target r;
+        assert(rs8_target(&r, NULL, 1, &d, &q));
+        RS8View v = r.view[0];
+        memset(v.xrgb, 0, W*v.stride*4);
+        RS8Stats before = rs8_stats;
+        mesh_error = replay;
+        assert(rs8_mesh_triangles(&d, &r, &t, &bind));
+        memset(input, 0xcc, MESH8_DATA);
+        rs8_flush();
+        mesh_error = false;
+        assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
+        assert(rs8_stats.metal == before.metal + (replay ? 0 : q.count));
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x)
+            assert(v.xrgb[y*v.stride + x] == cases[i].rgb);
+    }
+    printf("RS-GPU packed vertex formats: %s, nine inputs OK\n", replay ? "recovery" : "Metal");
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool recovery)
 {
     RS8Target target;

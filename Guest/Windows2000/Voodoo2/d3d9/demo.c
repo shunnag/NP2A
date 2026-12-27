@@ -18,7 +18,7 @@ static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
-static BOOL channel_textures, srgb, sampler_lod, aniso, planes;
+static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -26,7 +26,7 @@ enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
 enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX, VERTEX20, FOG20,
        ODD, ODD_MIP, ODD_LOD, EVEN_MIP, PIXEL20, LOOKUP20, PAIR20, COLOR_MASK, BLENDING, OVERLAY, EQUAL_Z,
        BIASED, CONSTANT_BLEND, ADDRESSING, CHANNELS, SRGB, SAMPLER_LOD, ANISOTROPIC,
-       CLIP_WORLD, CLIP_SHADER, CLIP_OFF,
+       CLIP_WORLD, CLIP_SHADER, CLIP_OFF, FORMAT11, FORMAT20,
        STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH, STENCIL_SIDES,
        RT_TEXTURE, RT_ALPHA };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
@@ -150,6 +150,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "lod.inc"
 #include "aniso.inc"
 #include "clip.inc"
+#include "formats.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -181,6 +182,7 @@ static BOOL check(unsigned pass)
             else if (pass == SAMPLER_LOD) rgb = lod_color(x);
             else if (pass == ANISOTROPIC) rgb = aniso_color(x);
             else if (pass >= CLIP_WORLD && pass <= CLIP_OFF) rgb = clip_color(pass, x, y);
+            else if (pass == FORMAT11 || pass == FORMAT20) rgb = format_color(x, y);
             else if (pass == BIASED) rgb = x < 32 ? 0xff0000 : x >= 64 && x < 96 ? 0xff : 0;
             else if (pass == CONSTANT_BLEND) rgb = x < 64 ? 0xff3f7f : 0x40c080;
             else if (pass == OVERLAY || pass == EQUAL_Z) rgb = pass == EQUAL_Z ? 0xffff00 : 0x00ff00;
@@ -313,7 +315,7 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {CLIP_WORLD, CLIP_SHADER, CLIP_OFF,
+    static const unsigned tests[] = {FORMAT11, FORMAT20, CLIP_WORLD, CLIP_SHADER, CLIP_OFF,
                                      ANISOTROPIC, SAMPLER_LOD, SRGB, CHANNELS, ADDRESSING,
                                      STENCIL_SIDES, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH,
                                      BIASED, CONSTANT_BLEND, OVERLAY, EQUAL_Z, COLOR_MASK, BLENDING,
@@ -321,7 +323,7 @@ static BOOL mode(IDirect3D9 *api)
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = planes ? CLIP_WORLD : aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
+    unsigned first = formats ? FORMAT11 : planes ? CLIP_WORLD : aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
                      two_sided ? STENCIL_SIDES : stencil ? STENCIL_OPS :
                      bias ? BIASED : multipass ? OVERLAY : output_ops ? COLOR_MASK :
@@ -362,6 +364,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
         BOOL ok = pass >= STENCIL_OPS ? draw_stencil(pass) : overlay ? draw_multipass(pass == EQUAL_Z) :
+                  pass >= FORMAT11 ? draw_formats(pass == FORMAT20) :
                   pass >= CLIP_WORLD ? draw_clip(pass) :
                   pass == ANISOTROPIC ? draw_aniso() : pass == SAMPLER_LOD ? draw_lod() :
                   pass == SRGB ? draw_srgb() : pass == CHANNELS ? draw_channels() :
@@ -403,6 +406,7 @@ static BOOL run(IDirect3D9 *api)
         return fail("Unrestricted 2D texture size");
     if (ps14 && caps.PixelShaderVersion < D3DPS_VERSION(1, 4)) return fail("Pixel shader 1.4 caps");
     if (stencil && (caps.StencilCaps & 255) != 255) return fail("Stencil operations");
+    if (formats && (caps.DeclTypes & 0x3ff) != 0x3ff) return fail("Packed vertex types");
     if (planes && caps.MaxUserClipPlanes < 6) return fail("User clip planes");
     if (two_sided && !(caps.StencilCaps & D3DSTENCILCAPS_TWOSIDED)) return fail("Two-sided stencil caps");
     DWORD modes = D3DPTADDRESSCAPS_WRAP | D3DPTADDRESSCAPS_CLAMP | D3DPTADDRESSCAPS_INDEPENDENTUV |
@@ -469,7 +473,8 @@ void start(void)
         PROBE("bias", bias), PROBE("stencil", stencil), PROBE("rtt", rtt),
         PROBE("alpha", separate_alpha), PROBE("twoside", two_sided), PROBE("address", address_modes),
         PROBE("channels", channel_textures), PROBE("srgb", srgb), PROBE("lod", sampler_lod),
-        PROBE("aniso", aniso), PROBE("scanout", scanout), PROBE("clip", planes)
+        PROBE("aniso", aniso), PROBE("scanout", scanout), PROBE("clip", planes),
+        PROBE("formats", formats)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
@@ -504,6 +509,7 @@ void start(void)
     if (vertex20) IDirect3DVertexShader9_Release(vertex20);
     if (clip_vs) IDirect3DVertexShader9_Release(clip_vs);
     if (clip_ps) IDirect3DPixelShader9_Release(clip_ps);
+    for (unsigned i = 0; i < 2; ++i) if (formats_vs[i]) IDirect3DVertexShader9_Release(formats_vs[i]);
     if (odd_texture) IDirect3DTexture9_Release(odd_texture);
     if (even_texture) IDirect3DTexture9_Release(even_texture);
     if (fog_decl) IDirect3DVertexDeclaration9_Release(fog_decl);

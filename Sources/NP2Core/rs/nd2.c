@@ -832,6 +832,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_QUEUE_FLIP: return d->gpu && d->display_clock && d->output ? ND2_QUEUE_V1 : 0;
     case ND2_SCAN: return d->swap.request ? d->swap.target : d->scan_base;
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
+    case ND2_GPU_FEATURES2: return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS : 0;
     case ND2_GPU_FEATURES:
         return d->gpu ? ND2_FEATURE_TAG | ND2_D24S8 | ND2_ARGB_TARGET |
                         ND2_SEPARATE_ALPHA | ND2_TWO_SIDED | ND2_ADDRESS_MODES | ND2_GLIDE_DEPTH |

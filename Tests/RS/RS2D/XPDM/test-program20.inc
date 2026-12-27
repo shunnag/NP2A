@@ -79,6 +79,49 @@ static void vs20_math(void)
     assert(rs8_vs20_run(&s, NULL));
 }
 
+// Decode the packed vertex formats through an unaligned input and
+// independently check the component widths and the implicit (0,1).
+static void vs_formats9(void)
+{
+    static const unsigned sizes[] = {4,8,12,16,4,4,4,8,4,4,8,4,8,4,4,4,8};
+    RS8VS vs = {0};
+    RS8VSCode code = {0};
+    uint8_t raw[9], *p = raw + 1;
+    for (unsigned t = 0; t < 17; ++t) {
+        assert(rs8_vs_width9(t) == sizes[t]);
+        if (t >= 8) assert(!rs8_vs_width(t));
+        code.input[15] = 256 + t + 1;
+        assert(rs8_vs_inputs(&vs, &code, sizes[t] + 1));
+        assert(!rs8_vs_inputs(&vs, &code, sizes[t]));
+    }
+    for (unsigned t = 17; t < 256; ++t) assert(!rs8_vs_width9(t));
+    for (unsigned n = 0; n < 65536; ++n) {
+        uint16_t words[] = {n, 0, 65535, n};
+        memcpy(p, words, sizeof words);
+        RS8Vec u = rs8_vs_element(p, RS8_USHORT4N), s = rs8_vs_element(p, RS8_SHORT2N);
+        assert(u.x == n / 65535.f && !u.y && u.z == 1 && u.w == u.x);
+        assert(s.x == fmaxf(-1.f, (int16_t)n / 32767.f) && !s.y && !s.z && s.w == 1);
+        RS8Vec h = rs8_vs_element(p, RS8_FLOAT16_2);
+        unsigned exp = n >> 10 & 31;
+        int frac = n & 1023;
+        if (exp < 31) {
+            float value = ldexpf(exp ? frac + 1024 : frac, exp ? (int)exp - 25 : -24);
+            assert(h.x == (n & 32768 ? -value : value));
+            assert(!!signbit(h.x) == !!(n & 32768));
+        } else if (frac) assert(isnan(h.x));
+        else assert(isinf(h.x) && !!signbit(h.x) == !!(n & 32768));
+        assert(!h.y && !h.z && h.w == 1);
+    }
+    for (unsigned n = 0; n < 1024; ++n) {
+        uint32_t fields = 0xc00003ffu | n << 10 | 0x200u << 20;
+        memcpy(p, &fields, 4);
+        RS8Vec u = rs8_vs_element(p, RS8_UDEC3), s = rs8_vs_element(p, RS8_DEC3N);
+        assert(u.x == 1023 && u.y == n && u.z == 512 && u.w == 1);
+        int y = n < 512 ? (int)n : (int)n - 1024;
+        assert(s.x == -1/511.f && s.y == fmaxf(-1.f, y / 511.f) && s.z == -1 && s.w == 1);
+    }
+}
+
 // Products just below one round to one in binary32. A contracted
 // multiply-add leaves -2^-26 instead of zero after cancellation.
 static void vs_rounding(void)
@@ -119,6 +162,7 @@ static void vs_rounding(void)
 static void vs20_draw(ND2 *d)
 {
     vs20_math();
+    vs_formats9();
     vs_rounding();
     Machine *m = d->context;
     BYTE pages[4 * ND2_PAGE] = {0};

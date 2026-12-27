@@ -37,10 +37,10 @@ WindowsやDirectXを自動変更する処理はエミュレータにも表示ド
 ```sh
 Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --llvm-mingw "$llvm" --ddi-headers "$headers" \
-    --output "$WORK/rs812.hdm"
+    --output "$WORK/rs827.hdm"
 ```
 
-このFDには0.8.26の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.19が入ります。
+このFDには0.8.27の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.19が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -444,6 +444,31 @@ Direct3D の表示間隔の選択肢は変わりません。
 [Glide 2 と 3 の前面描画](glide-windows.md#表示中の画面への描画)を追加しました。
 DDI 8 の 0.7.19 でも同じページ転送と走査位置の取得を使えます。
 通常の Direct3D や DirectDraw のアプリケーションは従来のページ切り替えを使います。
+
+### 0.8.27の頂点入力
+
+DDI 9 の頂点シェーダーで、[頂点宣言](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3ddecltype)に
+次の形式を使えます。要素を詰めたまま Mac に転送し、[CPU](../../Sources/NP2Core/rs/voodoo2/vertex_program8.h)
+と [Metal](../../Sources/NP2Core/rs/voodoo2/mesh_vs8.h) がそれぞれ読み出します。
+
+| 入力 | 頂点シェーダーに渡す値 |
+| --- | --- |
+| `UBYTE4N` | 先頭から4バイトをそれぞれ255で割る。D3DCOLORのように赤と青は交換しない |
+| `SHORT2N`、`SHORT4N` | 符号付き16ビットを32767で割り、下限を−1にする |
+| `USHORT2N`、`USHORT4N` | 符号なし16ビットを65535で割る |
+| `UDEC3`、`DEC3N` | 下位から10ビットずつ3成分。前者は整数値、後者は符号を拡張して511で割り、下限を−1にする |
+| `FLOAT16_2`、`FLOAT16_4` | 半精度を単精度に変換する |
+
+2成分の入力では Z を0、2成分と3成分では W を1とします。DDI 8 の宣言と固定機能の FVF は従来通りです。
+[ドライバ](../../Tests/RS/RS2D/XPDM/ddraw.inc)は従来の機能レジスタを残し、`0x70` の上位16ビットが
+`0x5232` でビット0と頂点シェーダー2.0が有効な場合に限り、
+[DeclTypes](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3ddtcaps) の追加9ビットを返します。
+旧 Mac 版 `74d85f1` との組み合わせでは追加形式を公開せず、`/clip` の225画面が一致しました。
+
+[検査プログラム](../../Guest/Windows2000/Voodoo2/d3d9/formats.inc) は `A:\RSDX9.EXE /formats` と
+`/formatssw` で、頂点シェーダー1.1と2.0を使い各形式の XYZ と W を別々の帯に描きます。
+Windows 2000 と DirectX 9.0c で、デバイスの再設定5回を含む各237画面、3,932,160画素が一致しました。
+通常版の試験は `--rsdx9-formats` を指定します。
 
 ### 画面端の奥行きと描画の復旧
 
