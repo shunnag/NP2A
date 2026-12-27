@@ -22,6 +22,8 @@ typedef struct {
 #ifdef RS_XPDM_GPU
 #include "program20.h"
 enum { ELEMENTS9 = 64 };
+enum { QUERY_EVENT9 = 8, QUERY_LIMIT9 = 256 };
+typedef struct { DWORD id; BOOL issued; } Event9;
 typedef struct { DWORD vb, offset, stride; } Stream9;
 typedef struct { DWORD semantic, field, stream; } Element9;
 typedef struct {
@@ -162,6 +164,9 @@ typedef struct {
     RS8OutputDS9 packed_output;
     RS8Planes9 planes;
     BOOL user_clip, vertex_formats;
+    BOOL event_query;
+    DWORD events, issued;
+    Event9 event[QUERY_LIMIT9];
     unsigned clipping;
     unsigned global_ps[RS8_PS20_CONSTANTS][4];
     DWORD tex20[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];

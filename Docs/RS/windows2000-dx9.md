@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs827.hdm"
 ```
 
-このFDには0.8.27の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.19が入ります。
+このFDには0.8.28の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.19が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -469,6 +469,16 @@ DDI 9 の頂点シェーダーで、[頂点宣言](https://learn.microsoft.com/e
 `/formatssw` で、頂点シェーダー1.1と2.0を使い各形式の XYZ と W を別々の帯に描きます。
 Windows 2000 と DirectX 9.0c で、デバイスの再設定5回を含む各237画面、3,932,160画素が一致しました。
 通常版の試験は `--rsdx9-formats` を指定します。
+
+### 0.8.28の描画完了通知
+
+`D3DQUERYTYPE_EVENT` は、アプリケーションが発行済みの描画の完了を確認する機能です。最大256件をコンテキストごとに管理します。Mac側が対応するときだけ公開します。シーン内の照会でも、同じ送信に含まれる最後の描画まで待ってから完了を返します。処理中の描画をMetalに送り、失敗時はCPUでの再実行を終えてから応答します。照会自体でシーンを終了したり、画面を切り替えたりはしません。この方式では照会に後続する描画も待つ場合があります。
+
+Windows 2000のDirectX 9.0cでは、4件を続けて発行した際にコマンド領域が36バイトしかない場合があります。[ドライバ](../../Tests/RS/RS2D/XPDM/queries9.inc)は先頭の1件を[結果として返し](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2responsequery)、[続きがあること](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2response)を通知します。次のコマンド長0の呼び出しでは応答に必要な範囲だけを確保し、残りの3件を44バイトで返します。
+
+[ゲスト試験](../../Guest/Windows2000/Voodoo2/d3d9/event.inc) は `A:\RSDX9.EXE /event` と `/eventsw`、通常版では `--rsdx9-event` を指定します。1モードあたりシーン内で1回、終了後に4回、4回、1回の計10回、6モードで計60回です。状態だけを問い合わせる呼び出し、送信を促す `D3DGETDATA_FLUSH`、完了値の読み出し、同一オブジェクトの再使用とデバイス再設定時の再作成を含みます。画素の可視数を数えるオクルージョン照会は別の機能です。
+
+0.8.28と通常版の組み合わせでは、ハードウェア・ソフトウェア頂点処理とMetal・CPU描画を組み合わせた4通りで、各237画面、ゲスト3,932,160画素、Macの最終画面786,432画素が一致しました。各回でデバイスの再設定は5回、描画要求の拒否と再実行は0回でした。旧Mac版 `d31a4d1` との組み合わせでは `/formats` が通り、イベントの対応照会は `D3DERR_NOTAVAILABLE`（`8876086a`）を返しました。
 
 ### 画面端の奥行きと描画の復旧
 

@@ -372,6 +372,7 @@ int main(void)
     test_reload8();
     test_blocks8();
     test_disabled_planes();
+    test_events9();
     test_layout9();
     test_ps9();
     test_functions9();

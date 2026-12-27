@@ -832,7 +832,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_QUEUE_FLIP: return d->gpu && d->display_clock && d->output ? ND2_QUEUE_V1 : 0;
     case ND2_SCAN: return d->swap.request ? d->swap.target : d->scan_base;
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
-    case ND2_GPU_FEATURES2: return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS : 0;
+    case ND2_GPU_FEATURES2:
+        return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | (d->gpu_finish ? ND2_QUERY_EVENT : 0) : 0;
     case ND2_GPU_FEATURES:
         return d->gpu ? ND2_FEATURE_TAG | ND2_D24S8 | ND2_ARGB_TARGET |
                         ND2_SEPARATE_ALPHA | ND2_TWO_SIDED | ND2_ADDRESS_MODES | ND2_GLIDE_DEPTH |
@@ -933,6 +934,13 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     }
     off = addr - ND2_CONTROL;
     if (off > ND2_PAGE - n) return UINT32_MAX;
+    if (n == 4 && off == ND2_GPU_WAIT && d->gpu && d->gpu_finish) {
+        // A query can end inside a scene. Include staged draws without
+        // an ND2 fence, and commit (or replay) an outstanding submission.
+        // Do not present or advance the scanout to the next blank.
+        d->gpu_finish();
+        return d->fence ? 0 : ND2_GPU_IDLE;
+    }
     if (n == 4 && (off == ND2_RASTER_STATUS || off == ND2_RASTER_POLL || off == ND2_RASTER_POSITION)) {
         unsigned x = 0;
         bool position = off == ND2_RASTER_POSITION;

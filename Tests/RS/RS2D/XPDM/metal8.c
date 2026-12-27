@@ -1164,7 +1164,7 @@ int main(void)
     pixel_programs(2, false, false, false, true);
     for (unsigned i = 0; i < 32; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, i & 16);
     puts("RS-GPU ps_2_0: mixed draw, projective NPOT, cube and biased dependent mip exact including replay");
-    for (unsigned i = 0; i < 34; ++i)
+    for (unsigned i = 0; i < 37; ++i)
         for (unsigned wide = 0; wide < 2; ++wide) frame_test(wide, i);
     puts("RS-GPU delayed pass: scheduled flips, visibility across calls, status and replay exact");
     mesh_perspective(4, false);

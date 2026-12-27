@@ -379,8 +379,10 @@ with TemporaryDirectory() as folder:
     clip9 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-clip"])
     assert clip9.rsdx9_mode == "clip" and clip9.rsdx9_scanout and not clip9.rsdx9_formats
     packed = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-formats"])
-    assert packed.rsdx9_mode == "formats"
-    assert all(getattr(packed, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert packed.rsdx9_mode == "formats" and packed.rsdx9_clip and not packed.rsdx9_event
+    event = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-event"])
+    assert event.rsdx9_mode == "event"
+    assert all(getattr(event, "rsdx9_" + name) for name in app["DX9_PROBES"])
     base_scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                  "--rsdx9-raster", "--rsdx9-sw"])
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
@@ -470,6 +472,7 @@ with TemporaryDirectory() as folder:
         (["--glide-lfb"], b"--glide-lfb requires"),
         (["--rsdx9-clip"], b"--rsdx9-clip requires"),
         (["--rsdx9-formats"], b"--rsdx9-formats requires"),
+        (["--rsdx9-event"], b"--rsdx9-event requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),

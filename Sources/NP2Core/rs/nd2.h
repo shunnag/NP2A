@@ -19,7 +19,7 @@ enum {
     ND2_RASTER_STATUS = 0x5c, ND2_RASTER_POLL = 0x60, ND2_FLIP_POLL = 0x64,
     ND2_QUEUE_FLIP = 0x68, ND2_QUEUE_V1 = 0x46504c51,
     ND2_RASTER_POSITION = 0x6c, // high half is X instead of the frame sequence
-    ND2_GPU_FEATURES2 = 0x70,
+    ND2_GPU_FEATURES2 = 0x70, ND2_GPU_WAIT = 0x74, ND2_GPU_IDLE = 0x454c4449,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -36,7 +36,7 @@ enum {
 
 // A different high word also rejects a mirror of the first, now full,
 // capabilities register. Old hosts return zero for unassigned offsets.
-enum { ND2_FEATURE_TAG2 = 0x52320000, ND2_VERTEX_FORMATS = 1 };
+enum { ND2_FEATURE_TAG2 = 0x52320000, ND2_VERTEX_FORMATS = 1, ND2_QUERY_EVENT = 2 };
 
 static inline bool nd2_features2(uint32_t value, uint32_t bits)
 {

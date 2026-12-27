@@ -20,7 +20,7 @@ typedef struct {
     DWORD vertexFilter, maxVS, maxPS, vs30, ps30;
 } Caps9;
 _Static_assert(sizeof(Caps9) == 304, "NT5 DX9 wire size");
-enum { GET_CAPS9 = 0x10, MODE_COUNT9 = 0x11, QUERY_COUNT9 = 0x21, DDI_VERSION9 = 0x23 };
+enum { GET_CAPS9 = 0x10, MODE_COUNT9 = 0x11, QUERY_COUNT9 = 0x21, GET_QUERY9 = 0x22, DDI_VERSION9 = 0x23 };
 #endif
 
 static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS *x)
@@ -50,11 +50,19 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         d->dwActualSize = 24;
         break;
     case MODE_COUNT9: // no extended display formats
-    case QUERY_COUNT9: // no asynchronous queries
-        if (!primary || !primary->ddi9 || expected < (type == MODE_COUNT9 ? 24u : 20u)) return FALSE;
-        args[4] = 0;
-        if (type == MODE_COUNT9) args[5] = 0;
-        d->dwActualSize = type == MODE_COUNT9 ? 24 : 20;
+        if (!primary || !primary->ddi9 || expected < 24) return FALSE;
+        args[4] = args[5] = 0;
+        d->dwActualSize = 24;
+        break;
+    case QUERY_COUNT9:
+    case GET_QUERY9:
+        if (!primary || !primary->ddi9 || expected < 20) return FALSE;
+        if (type == QUERY_COUNT9) args[4] = primary->event_query ? 1 : 0;
+        else {
+            if (!primary->event_query || args[4]) return FALSE;
+            args[4] = QUERY_EVENT9;
+        }
+        d->dwActualSize = 20;
         break;
     case GET_CAPS9:
         if (!primary || !primary->ddi9) return FALSE;

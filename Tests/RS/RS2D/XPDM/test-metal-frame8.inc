@@ -89,6 +89,26 @@ static void frame_test(bool wide, unsigned mode)
     uint64_t replays = rs8_stats.replays;
     late_error = mode == 1 || (mode >= 10 && (mode & 1));
     memcpy(input, &q, sizeof q);
+    if (mode >= 34) {
+        // Before EndScene the draws are still in the CPU queue. After
+        // it the device has a fence and a failed command can need replay.
+        enum { WAIT = ND2_CONTROL + ND2_GPU_WAIT };
+        assert(nd2_features2(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4), ND2_QUERY_EVENT));
+        if (mode != 34) assert(rs8_issue(&d, NULL, 1) == ND2_OK && d.fence);
+        else assert(!d.fence);
+        assert(!nd2_read(&d, WAIT, 2) && !nd2_read(&d, WAIT + 1, 4));
+        nd2_write(&d, WAIT, 4, 1);
+        assert(rs8_pending() && !delivered);
+        assert(nd2_read(&d, WAIT, 4) == ND2_GPU_IDLE);
+        assert(!rs8_pending() && !d.fence && !frame_events && !delivered);
+        assert(!memcmp(d.gpu, cpu, ND2_GPU_BYTES));
+        assert(nd2_read(&d, WAIT, 4) == ND2_GPU_IDLE && rs8_stats.replays == replays + late_error);
+        late_error = false;
+        nd2_destroy(&d);
+        free(cpu);
+        free(input);
+        return;
+    }
     assert(rs8_issue(&d, NULL, 1) == ND2_OK && d.fence && rs8_pending());
     RS8Workspace w;
     assert(!rs8_metal_map(&w));
@@ -134,6 +154,8 @@ static void frame_test(bool wide, unsigned mode)
         video_line = 479;
         nd2_write(&d, ND2_CONTROL + ND2_QUEUE_FLIP, 4, XPDM_HEAP);
         assert(!d.fence && d.swap.request && frame_events == 3 && !delivered);
+        assert(nd2_read(&d, ND2_CONTROL + ND2_GPU_WAIT, 4) == ND2_GPU_IDLE);
+        assert(d.swap.request && frame_events == 3 && !delivered);
         assert(nd2_read(&d, ND2_CONTROL + ND2_SCAN, 4) == XPDM_HEAP && d.scan_base == 4 * XPDM_HEAP);
         assert(nd2_read(&d, STATUS, 4) == ND2_GPU_FLIP && !flip_polls);
         assert(nd2_read(&d, POLL, 4) == ND2_GPU_FLIP && flip_polls == 1);

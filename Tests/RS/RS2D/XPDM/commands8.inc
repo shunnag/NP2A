@@ -618,6 +618,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #include "functions9.inc"
 #include "blits9.inc"
 #include "states8.inc"
+#include "queries9.inc"
 #endif
 #endif
 
@@ -704,6 +705,9 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             break;
         case CREATE_FUNC9: case DELETE_FUNC9: case SET_FUNC9:
             if (!function9(f, code, n, data, &off, length)) return FALSE;
+            break;
+        case CREATE_QUERY9: case DELETE_QUERY9: case ISSUE_QUERY9:
+            if (!query9(f, code, n, data, &off, length)) return FALSE;
             break;
 #endif
 #ifdef RS_XPDM_VS

@@ -200,6 +200,7 @@ DX9_PROBES = {
     "scanout": (0, "DirectDraw blanking, scan lines and all full-screen flip intervals"),
     "clip": (18, "six simultaneous world and shader clip planes, state blocks and disabling clipping"),
     "formats": (12, "nine packed input formats through both vs_1_1 and vs_2_0"),
+    "event": (0, "Direct3D 9 event completion inside and outside a scene, including split replies"),
 }
 
 

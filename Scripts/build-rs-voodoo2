@@ -151,7 +151,9 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /clip      ユーザークリップ平面6枚と状態の復元も検査\n"
                          "A:\\RSDX9.EXE /clipsw    同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /formats   9種類の頂点形式をシェーダー1.1と2.0で検査\n"
-                         "A:\\RSDX9.EXE /formatssw 同じ試験をソフトウェア頂点処理で実行\n")
+                         "A:\\RSDX9.EXE /formatssw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /event     シーンの内外で描画完了を確認し、分割応答も検査\n"
+                         "A:\\RSDX9.EXE /eventsw   同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"

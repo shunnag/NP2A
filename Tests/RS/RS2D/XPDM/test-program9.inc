@@ -1,5 +1,58 @@
 // Exercise the DDI 9 stream with unaligned command-buffer snapshots.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static void test_events9(void)
+{
+    static Frame f;
+    for (unsigned a = 0; a < 4; ++a) {
+        memset(&f, 0, sizeof f);
+        DWORD create[] = {0x40054, 0,8, 7,8, 12,8, UINT32_MAX,8};
+#define EVENT9(...) block_send8(&f, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}), a)
+        assert(!block_send8(&f, create, sizeof create, a) && !f.events);
+        f.event_query = TRUE;
+        for (unsigned i = 0; i < sizeof create; ++i)
+            assert(!block_send8(&f, create, i, a) && !f.events);
+        assert(!EVENT9(0x10054,7,9) && !EVENT9(0x54));
+        assert(block_send8(&f, create, sizeof create, a) && f.events == 4);
+        assert(!EVENT9(0x10054,7,8) && !EVENT9(0x1005b,7,2));
+        assert(!EVENT9(0x1005a,8) && !EVENT9(0x1005b,8,1));
+        assert(!EVENT9(0x10058,7,4,1) && !EVENT9(0x57,8));
+        assert(EVENT9(0x4005b, 0,1, 7,1, 12,1, UINT32_MAX,1) && f.issued == 4);
+        assert(EVENT9(0x1005b,7,1) && f.issued == 4);
+
+        // On 9.0c, issuing four events alone leaves 36 command bytes.
+        // Return one, then deliver the other three on a zero-length poll.
+        BYTE buf[68], *out = buf + a;
+        memset(buf, 0xa5, sizeof buf);
+        assert(!respond9(&f, out, 7) && f.issued == 4);
+        assert(respond9(&f, out, 36) == 28 && f.issued == 3);
+        DWORD part[] = {0x10058,20, 0,4,1, 87,8};
+        assert(!memcmp(out, part, 28) && out[28] == 0xa5);
+        assert(!response_space9(3, UINT32_MAX, 0x4000));
+        assert(!response_space9(3, 49, 76) && response_space9(3, 48, 76) == 28);
+        assert(response_space9(3, 0, 0x4000) == 44);
+        DWORD rest[] = {0x30058,44, 7,4,1, 12,4,1, UINT32_MAX,4,1};
+        assert(respond9(&f, out, 44) == 44 && !memcmp(out, rest, 44) && out[44] == 0xa5);
+        assert(!f.issued && !respond9(&f, out, 44) && !response_space9(0, 0, 44));
+        assert(EVENT9(0x1005b,7,1) && respond9(&f, out, 12) == 8 && f.issued == 1);
+        assert(wide(out) == 87 && wide(out + 4) == 8);
+        assert(response_space9(1, UINT32_MAX-20, UINT32_MAX) == 20);
+        assert(!response_space9(1, UINT32_MAX-19, UINT32_MAX));
+        assert(EVENT9(0x1005a,7) && !f.issued && f.events == 3);
+        assert(EVENT9(0x10054,7,8) && !f.issued);
+        assert(EVENT9(0x4005a, 0, 7, 12, UINT32_MAX) && !f.events);
+        for (DWORD id = 0; id < QUERY_LIMIT9; ++id)
+            assert(EVENT9(0x10054,id,8,0x1005b,id,1));
+        assert(!EVENT9(0x10054,QUERY_LIMIT9,8) && f.issued == QUERY_LIMIT9);
+        for (DWORD id = 0; id < QUERY_LIMIT9; ++id) {
+            DWORD n = response_space9(f.issued, 0, 28);
+            assert(n && respond9(&f, out, n) == n && wide(out + 8) == id);
+        }
+        assert(!f.issued);
+#undef EVENT9
+    }
+    puts("Direct3D 9: unaligned event IDs, reuse, split replies and bounded continuations OK");
+}
+
 static Upload9 copies9[RS8_WIDE_LODS];
 static ND2Rect last_rect9;
 static BOOL rectangle9(const ND2Rect *q)

@@ -177,6 +177,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->output9 = primary->output9;
         owner->user_clip = primary->user_clip;
         owner->vertex_formats = primary->vertex_formats;
+        owner->event_query = primary->event_query;
         owner->d24s8 = primary->d24s8;
         owner->two_sided = primary->two_sided;
         owner->srgb = primary->srgb;
@@ -515,8 +516,32 @@ static DWORD APIENTRY rs_dp2(D3DNTHAL_DRAWPRIMITIVES2DATA *d)
                       D3DNTHALDP2_SWAPCOMMANDBUFFER | D3DNTHALDP2_REQVERTEXBUFSIZE |
                       D3DNTHALDP2_REQCOMMANDBUFSIZE;
     if (d->dwFlags & ~supported || size > DP2_STRIDE || d->dwVertexLength > DP2_VERTICES ||
-        d->dwCommandLength > DP2_COMMAND_BYTES || !d->dwCommandLength)
+        d->dwCommandLength > DP2_COMMAND_BYTES)
         return DDHAL_DRIVER_HANDLED;
+    if (!d->dwCommandLength) {
+#ifdef RS_XPDM_DDI9
+        // Finish a split query reply. The preceding nonempty submission
+        // already waited for these events. Only pin the reply itself.
+        PDD_SURFACE_LOCAL s = d->lpDDCommands;
+        // The Windows 2000 runtime can still report vertex bytes on this
+        // call. No vertex command exists, so never access that buffer.
+        if (!s || !s->lpGbl) return DDHAL_DRIVER_HANDLED;
+        EngAcquireSemaphore(lock);
+        Frame *f = owner;
+        if (primary && f && f->id == d->dwhContext && !f->failed && f->event_query) {
+            DWORD n = response_space9(f->issued, d->dwCommandOffset, s->lpGbl->dwLinearSize);
+            BYTE *dst = n ? (BYTE *)surface_block(s, d->dwCommandOffset, n) : NULL;
+            HANDLE pin = dst ? EngSecureMem(dst, n) : NULL;
+            if (pin) {
+                d->dwErrorOffset = respond9(f, dst, n);
+                d->ddrval = DD_OK;
+                EngUnsecureMem(pin);
+            } else if (!f->issued) d->ddrval = DD_OK;
+        }
+        EngReleaseSemaphore(lock);
+#endif
+        return DDHAL_DRIVER_HANDLED;
+    }
     Vertices vp = {.stride = size, .type = d->dwVertexType};
     DWORD secure = 0;
     if (d->dwVertexLength) {
@@ -560,6 +585,14 @@ static DWORD APIENTRY rs_dp2(D3DNTHAL_DRAWPRIMITIVES2DATA *d)
             f->dirty = FALSE;
 #endif
         }
+#ifdef RS_XPDM_DDI9
+        if (ok && f->issued) {
+            // Fence once for the whole submission, after consuming its
+            // last command. An event does not imply EndScene or Present.
+            ok = primary->registers && primary->registers[ND2_GPU_WAIT / 4] == ND2_GPU_IDLE;
+            if (ok) d->dwErrorOffset = respond9(f, (BYTE *)data, d->dwCommandLength);
+        }
+#endif
         if (ok)
             d->ddrval = DD_OK;
         else {
