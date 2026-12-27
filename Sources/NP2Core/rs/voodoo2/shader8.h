@@ -17,7 +17,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant bool directDXT5 = variant == 13;
     constant bool indexedPS14 = variant == 14;
     constant bool hasPS20 = variant == 15;
-    constant bool usePS = variant == 5 || directDXT5 || indexedPS14 || hasPS20;
+    constant bool indexedPS20 = variant == 16;
+    constant bool usePS = variant == 5 || directDXT5 || indexedPS14 || hasPS20 || indexedPS20;
     constant bool withDXT = variant == 1 || usePS || variant == 6 || variant == 8 || variant == 9 || variant == 11;
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
@@ -230,8 +231,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_MIN_FILTER(t) ((t).minFilter)
 #define PS_DIVIDE projectedDivide
 #define PS_DIRECT directDXT5
-#define PS14_TEMPLATE template<class CoordSource>
-#define PS14_SOURCE CoordSource
+#define PS_COORD_TEMPLATE template<class CoordSource>
+#define PS_COORD_SOURCE CoordSource
 #define PS20_CALL(op) op
 #define PS20_MIN min
 #define PS20_MAX max

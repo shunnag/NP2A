@@ -292,8 +292,16 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
 }
 
 )
+// A projected triangle interpolates three corners. Indexed Metal draws
+// supply the corresponding quad lanes directly from the rasterizer.
+#ifndef PS_COORD_SOURCE
+#define PS_COORD_TEMPLATE
+#define PS_COORD_SOURCE PS_SHARED const RS8PSFace *
+#endif
 #include "pixel_math14.h"
 #include "pixel_math20.h"
+#undef PS_COORD_TEMPLATE
+#undef PS_COORD_SOURCE
 RS8_PIXEL_CODE(
 static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                       PS_SHARED const RS8PSFace *f, RS8Color weights,

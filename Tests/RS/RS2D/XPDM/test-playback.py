@@ -119,19 +119,20 @@ with TemporaryDirectory() as folder:
             assert faces == 132 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 144
-    for sw, level in ((sw, level) for sw in (False, True) for level in range(6)):
-        ps14, vs20, npot, ps20, output = (level >= n for n in range(1, 6))
-        extra = 12 * (ps14 + vs20 + 2*npot + output) + 18*ps20
+    for sw, level in ((sw, level) for sw in (False, True) for level in range(7)):
+        ps14, vs20, npot, ps20, output, mesh = (level >= n for n in range(1, 7))
+        extra = 12 * (ps14 + vs20 + 2*npot + output + mesh) + 18*ps20
         draws = (84 if sw else 78) + 2 * extra - 12*ps20 + 36*output
+        faces = draws * 2 + 3024*mesh
         ends = 36 + extra
         for late, off, diff in ((0, 0, 0), (1, 0, 0), (0, -1, 0), (0, 0, -2), (0, 0, 2)):
             n = ends - late
-            (path / "log").write_text(f"RS8 ends={n} draws={draws + off} batches=48 metal={draws*2 + diff} "
+            (path / "log").write_text(f"RS8 ends={n} draws={draws + off} batches=48 metal={faces + diff} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
             try:
                 app["check_raster"](path, 0, "metal", d3d9=True, ddi9=True, surfaces=True,
                                     software=sw, ps13=True, ps14=ps14, vs20=vs20, npot=npot, ps20=ps20,
-                                    output=output)
+                                    output=output, mesh=mesh)
             except SystemExit as error:
                 assert (late or off or diff) and "Incomplete RS8 draw stream" in str(error)
             else:
@@ -211,6 +212,18 @@ with TemporaryDirectory() as folder:
             assert "ps_2_0 draw count" in str(error)
         else:
             raise AssertionError("missing paired shaders")
+        mesh_log = event(1)[:-1].replace(b"draws=12", b"draws=282") + (
+            b" pixel_shaders=108 two_phase=12 shader_depth=18 six_samplers=6" +
+            f" vs20_draws={count} ps20_draws=36 object_draws={0 if sw else 24}\n".encode())
+        shader_log.write_bytes(mesh_log)
+        app["check_shader_draws"](shader_log, True, sw, True, True)
+        shader_log.write_bytes(mesh_log.replace(b"object_draws=", b"object_draws=1"))
+        try:
+            app["check_shader_draws"](shader_log, True, sw, True, True)
+        except SystemExit as error:
+            assert "indexed mesh draw count" in str(error)
+        else:
+            raise AssertionError("wrong multipass vertex path")
     timed = b"".join(event(i)[:-1] + f" guest_ns={16_000_000*i} between_guest_ns=0\n".encode()
                      for i in (1, 2))
     mode = b"RS-GPU mode_after=2 refused=0\n"
@@ -289,6 +302,9 @@ with TemporaryDirectory() as folder:
     assert not pixel.rsdx9_output
     output = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-output"])
     assert output.rsdx9_output and output.rsdx9_ps20 and output.rsdx9_ddi9
+    assert not output.rsdx9_mesh
+    mesh = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-mesh"])
+    assert mesh.rsdx9_mesh and mesh.rsdx9_output and mesh.rsdx9_ps20 and mesh.rsdx9_ddi9
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -316,6 +332,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-npot"], b"--rsdx9-npot requires"),
         (["--rsdx9-ps20"], b"--rsdx9-ps20 requires"),
         (["--rsdx9-output"], b"--rsdx9-output requires"),
+        (["--rsdx9-mesh"], b"--rsdx9-mesh requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})

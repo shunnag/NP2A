@@ -75,11 +75,12 @@ static void scissor_points(ND2 *d, const RS8Target *test, const RS8Target *refer
 static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program, bool clipped)
 {
     bool direct = program == 22;
-    bool depth = program == 23 || program == 24;
-    bool dependent = program == 25;
+    bool sm2 = program == 27 || program == 28;
+    bool depth = program == 23 || program == 24 || program == 27;
+    bool dependent = program == 25 || program == 28;
     bool cascade = program == 26;
-    bool phase = program == 24 || dependent || cascade;
-    if (direct || depth || phase) program = 2;
+    bool phase = program == 24 || program == 25 || cascade;
+    if (direct || depth || phase || sm2) program = 2;
     // The last legal WORD index must not be mistaken for strip restart.
     const unsigned bias = 65536 - MESH8_VERTS;
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -234,6 +235,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
         // m4x4, relative constant read, masked multiply-add, swizzle and UV.
         q.op = program == 2 ? RS8_PS_DRAW : RS8_VS_DRAW;
         if (phase) q.op = cascade ? RS8_CASCADE6 : RS8_PS14_DRAW;
+        if (sm2) q.op = RS8_PS20_DRAW;
         *code = (RS8VSCode){.input = {3, (24 << 8) | 2}, .size = 21, .code = {
             20, 0xc00f0000, 0x90e40000, 0xa0e40000,
             1,  0xb0010000, 0xa0000004,
@@ -248,7 +250,10 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
         k[5] = (RS8Vec){1, .5f, 1, 1};
         k[6] = (RS8Vec){0, 1, 0, 0};
         k[7] = (RS8Vec){0, -.5f, 0, 0};
-        if (phase) {
+        if (sm2) {
+            code->code[19] = 0xe00f0007; // oT7
+            code->code[20] = 0x90ec0001;
+        } else if (phase) {
             // oT5 = (u, 1, 0, 1) for texdepth and the dependent
             // lookup. The fixed cascade needs both u and v.
             code->code[19] = 0xe00f0005;
@@ -285,6 +290,8 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
         }
     }
     RS8PSState ps = {0};
+    RS8PS20State storage = {0};
+    const RS8PSState *state = sm2 ? &storage.base : &ps;
     bool pixel = program == 2;
     if (pixel) {
         RS8PSCode fn = {.size = 6, .code = {66, 0xb00f0000, 5, 0x800f0000, 0xb0e40000, 0x90e40000}};
@@ -325,6 +332,38 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
             memset(ram + XPDM_HEAP, 0, 8);
             d.pixels[XPDM_HEAP/4 + 2] = 0xffffffff;
         }
+        if (sm2) {
+            // t7 drives either oDepth or a dependent read. r11 is
+            // both the coordinate source and the second destination.
+            RS8PS20Code z = {.size = 12, .code = {
+                0x0200001f, 0x80000000, 0xb00f0007,
+                0x0200001f, 0x80000000, 0x900f0000,
+                0x02000001, 0x900f0800, 0xb0000007,
+                0x02000001, 0x800f0800, 0x90e40000
+            }};
+            RS8PS20Code pair = {.size = 24, .code = {
+                0x0200001f, 0x80000000, 0xb00f0007,
+                0x0200001f, 0x80000000, 0x900f0000,
+                0x0200001f, 0x90000000, 0xa00f080f,
+                0x0200001f, 0x90000000, 0xa00f0806,
+                0x03010042, 0x800f000b, 0xb0e40007, 0xa0e4080f,
+                0x03000042, 0x800f000b, 0x80e4000b, 0xa0e40806,
+                0x03000005, 0x800f0800, 0x80e4000b, 0x90e40000
+            }};
+            RS8PS20Info info;
+            assert(rs8_ps20_decode(&info, storage.inst, depth ? &z : &pair));
+            storage.base.model20 = 1;
+            storage.base.program.count = info.count;
+            storage.base.program.coords = info.coords;
+            storage.base.program.samples = info.samples;
+            storage.base.program.writes_depth = info.writes_depth;
+            storage.helpers = info.dependent;
+            if (dependent) {
+                assert(info.dependent == 64);
+                storage.extra[9] = ps.map[5];
+                storage.extra[0] = ps.map[4];
+            }
+        }
         if (direct) {
             RS8PSMap *m = ps.map;
             m->face[0] = (RS8Image){.width=4, .height=4, .levels=1, .format=RS8_DXT5,
@@ -342,10 +381,10 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
     if (pixel) {
         RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
         RS8PSDraw full = {.vertex = call};
-        assert(rs8_ps_geometry(&d, &check, &full, &ps, &batch, NULL));
+        assert(rs8_ps_geometry(&d, &check, &full, state, &batch, NULL));
         assert(batch.visible == q.count);
         for (unsigned i = 0; i < batch.visible; ++i)
-            rs8_raster(&reference, batch.position + 3*i, &ps, batch.face + i);
+            rs8_raster(&reference, batch.position + 3*i, state, batch.face + i);
         free(batch.position);
         free(batch.face);
     } else {
@@ -401,7 +440,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
             bad.layer.stage.coord = 9;
             assert(!rs8_mesh_batch(&d, &test, &t, NULL, NULL, &bad, NULL));
             assert(rs8_mesh_batch(&d, &test, &t, NULL, NULL, &next, layers == 3 ? &third : NULL));
-        } else assert(rs8_mesh_program(&d, &test, &t, binding, pixel ? &ps : NULL));
+        } else assert(rs8_mesh_program(&d, &test, &t, binding, pixel ? state : NULL));
     }
     if (mixed) {
         mesh_overlay(&test, 2, false);
@@ -423,6 +462,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
     // Neither path can refer back to guest allocations.
     memset(input, 0xcc, MESH8_DATA);
     memset(&ps, 0, sizeof ps);
+    memset(&storage, 0, sizeof storage);
     memset(ram + XPDM_HEAP, 0, 40);
     if (dependent) memset(ram + XPDM_HEAP + 16, 0, 2048);
     memset(&next, 0, sizeof next);
@@ -452,6 +492,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
             }
     }
     printf("RS-GPU indexed %s: %u triangles, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
+           sm2 ? (depth ? "VS + PS 2.0 depth" : "VS + PS 2.0 mip") :
            cascade ? "VS + six stages" : dependent ? "VS + PS 1.4 mip" :
            phase ? "VS + PS 1.4 depth" : depth ? "VS + PS 1.3" :
            pixel ? "VS + PS 1.1" : program ? "VS 1.1" : layers == 3 ? "T&L, triple" :
@@ -723,7 +764,7 @@ static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture)
 
 // Modulate a white surface with green at the original depth. Snapping
 // the sloped surface to sixteenths only on one pass leaves white holes.
-static void mesh_overlay_test(bool wide, bool reverse, bool recovery, bool shaders, bool masked)
+static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned shaders, bool masked)
 {
     enum { NX = 24, NY = 16, COUNT = 2 * NX * NY, VERTS = (NX + 1) * (NY + 1) };
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -765,7 +806,9 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, bool shade
         // Keep the vertex shader identical in both passes. The slope
         // exposes any change in interpolation when the PS version changes.
         RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
-        *vs = (RS8VSCode){.input = {3}, .size = 3, .code = {1, 0xc00f0000, 0x90e40000}};
+        *vs = (RS8VSCode){.input = {3}, .size = 6, .code = {
+            1, 0xc00f0000, 0x90e40000, 1, 0xe00f0007, 0xa0e40000}};
+        *(RS8Vec *)(input + 0xf1000) = (RS8Vec)1.f;
         q.image = (RS8Image){0};
     }
     RS8Stats before = rs8_stats;
@@ -787,17 +830,33 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, bool shade
         }
         if (shaders) {
             q.op = dual ? RS8_PS14_DRAW : RS8_PS_DRAW;
-            RS8PSState ps = {0};
+            RS8PS20State storage = {0};
+            RS8PSState *ps = &storage.base;
             RS8PS14Code newer = {.size = 4, .code = {RS8_PS14, 1, 0x800f0000, 0xa0e40000}};
             RS8PSCode older = {.size = 3, .code = {1, 0x800f0000, 0xa0e40000}};
-            assert(dual ? rs8_ps14_decode(&ps.program, &newer) : rs8_ps_decode(&ps.program, &older));
-            ps.constants[0] = pass ? (RS8Color){0, 1, 0, 1} : (RS8Color)1.f;
+            RS8Color color = pass ? (RS8Color){0, 1, 0, 1} : (RS8Color)1.f;
+            if (dual && shaders == 20) {
+                q.op = RS8_PS20_DRAW;
+                RS8PS20Code code = {.size = 7, .code = {
+                    0x0200001f, 0x80000000, 0xb00f0007,              // dcl t7
+                    0x03000005, 0x800f0800, 0xb0e40007, 0xa0e4001f  // mul oC0,t7,c31
+                }};
+                RS8PS20Info info;
+                assert(rs8_ps20_decode(&info, storage.inst, &code));
+                ps->model20 = 1;
+                ps->program.coords = info.coords;
+                ps->program.count = info.count;
+                storage.constants[31] = color;
+            } else {
+                assert(dual ? rs8_ps14_decode(&ps->program, &newer) : rs8_ps_decode(&ps->program, &older));
+                ps->constants[0] = color;
+            }
             assert(rs8_target(&target, NULL, 1, &d, &q));
-            if (!rs8_mesh_program(&d, &target, &t, &call.binding, &ps)) {
+            if (!rs8_mesh_program(&d, &target, &t, &call.binding, ps)) {
                 RS8PSDraw full = {.vertex = call};
                 RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
-                assert(rs8_ps_geometry(&d, &q, &full, &ps, &batch, NULL));
-                assert(batch.visible == COUNT && rs8_ps_enqueue(&target, &ps, &batch));
+                assert(rs8_ps_geometry(&d, &q, &full, ps, &batch, NULL));
+                assert(batch.visible == COUNT && rs8_ps_enqueue(&target, ps, &batch));
                 free(batch.position);
                 free(batch.face);
             }
@@ -825,7 +884,7 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, bool shade
         assert(target.view[0].depth[at] < 65535);
     }
     printf("RS-GPU multipass: %s, %s, %s, %s%s, %u of %u missed\n",
-           shaders ? "PS 1.1/1.4" : "fixed", wide ? "XRGB" : "565",
+           shaders == 20 ? "PS 1.1/2.0" : shaders ? "PS 1.1/1.4" : "fixed", wide ? "XRGB" : "565",
            reverse ? "equal" : "less/equal", recovery ? "recovery" : "Metal",
            masked ? ", keep red" : "", missed, q.width*q.height);
     assert(!missed);
@@ -836,8 +895,12 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, bool shade
 
 static void mesh_multipass(bool wide, bool reverse, bool recovery, bool shaders)
 {
-    mesh_overlay_test(wide, reverse, recovery, shaders, false);
-    mesh_overlay_test(wide, reverse, recovery, shaders, true);
+    mesh_overlay_test(wide, reverse, recovery, shaders ? 14 : 0, false);
+    mesh_overlay_test(wide, reverse, recovery, shaders ? 14 : 0, true);
+    if (shaders) {
+        mesh_overlay_test(wide, reverse, recovery, 20, false);
+        mesh_overlay_test(wide, reverse, recovery, 20, true);
+    }
 }
 
 static void mesh_test(bool wide, bool recovery, unsigned draws)

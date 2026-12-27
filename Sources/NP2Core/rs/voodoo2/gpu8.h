@@ -77,12 +77,12 @@ typedef struct {
     unsigned x, y, width, height;
     float near_z, far_z;
     unsigned program; // byte offset + 1 into the checked mesh arena
-    bool ps14;
+    bool ps14, ps20;
 } RS8MeshDraw;
 typedef struct {
     unsigned char *bytes;
     RS8MeshState *uniforms;
-    bool points, programs, ps14;
+    bool points, programs, ps14, ps20;
 } RS8MeshArena;
 enum { RS8_MESH_BYTES = 40 * 1024 * 1024 };
 bool rs8_metal_mesh_map(RS8MeshArena *);

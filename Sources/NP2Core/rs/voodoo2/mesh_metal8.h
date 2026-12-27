@@ -7,9 +7,10 @@ static id<MTLRenderPipelineState> rs8_mesh_pipeline, rs8_point_pipeline, rs8_vs_
 // variants only remove stages proven inactive in this draw's snapshot.
 enum { RS8_SINGLE_IMAGE = 6, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
        RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT,
-       RS8_INDEXED_PS14 = RS8_DIRECT_DXT5 + 1, RS8_OBJECT_KINDS };
+       RS8_INDEXED_PS14 = RS8_DIRECT_DXT5 + 1, RS8_INDEXED_PS20 = RS8_PIXEL20 + 1, RS8_OBJECT_KINDS };
 _Static_assert(RS8_ONLY_DXT1 == 9 && RS8_ONLY_ARGB == 10 && RS8_DXT1_ARGB == 11 &&
-               RS8_ARGB_TINT == 12 && RS8_DIRECT_DXT5 == 13 && RS8_INDEXED_PS14 == 14,
+               RS8_ARGB_TINT == 12 && RS8_DIRECT_DXT5 == 13 && RS8_INDEXED_PS14 == 14 &&
+               RS8_INDEXED_PS20 == 16,
                "Metal object texture variants");
 #ifdef RS8_VERIFY
 static unsigned rs8_format_mask, rs8_direct_hits[2];
@@ -62,6 +63,8 @@ static void rs8_build_mesh(id<MTLLibrary> lib)
     rs8_vs_pipeline = rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_DXT);
     rs8_object_alt[1][RS8_INDEXED_PS14] =
         rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_INDEXED_PS14);
+    rs8_object_alt[1][RS8_INDEXED_PS20] =
+        rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_INDEXED_PS20);
     if (rs8_vs_pipeline) rs8_special_open(lib);
     rs8_point_argb = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ONLY_ARGB);
     rs8_point_tint = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ARGB_TINT);
@@ -133,7 +136,8 @@ static id<MTLRenderPipelineState> rs8_object_select(const RS8Material *m, const 
     id<MTLRenderPipelineState> full = vs ? rs8_vs_pipeline : rs8_mesh_pipeline;
     if (m->program && !vs) return full;
     unsigned k, format;
-    if (draw->ps14) k = RS8_INDEXED_PS14;
+    if (draw->ps20) k = RS8_INDEXED_PS20;
+    else if (draw->ps14) k = RS8_INDEXED_PS14;
     else if (m->program && m->direct_dxt5 && rs8_object_alt[vs][RS8_DIRECT_DXT5]) {
         k = RS8_DIRECT_DXT5;
 #ifdef RS8_VERIFY
@@ -176,7 +180,8 @@ bool rs8_metal_mesh_map(RS8MeshArena *a)
         if (!rs8_mesh_data || !rs8_mesh_uniforms) return false;
         *a = (RS8MeshArena){rs8_mesh_data.contents, rs8_mesh_uniforms.contents,
                             rs8_point_pipeline != nil, rs8_vs_pipeline != nil,
-                            rs8_object_alt[1][RS8_INDEXED_PS14] != nil};
+                            rs8_object_alt[1][RS8_INDEXED_PS14] != nil,
+                            rs8_object_alt[1][RS8_INDEXED_PS20] != nil};
         return true;
     }
 }

@@ -290,6 +290,7 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d9/npot.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/ps20.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/output.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/multipass.inc",
                          "Guest/Windows2000/Voodoo2/d3d8/setup-tl-ja.txt", "Guest/Windows2000/Voodoo2/d3d8/info.h",
                          "Guest/Windows2000/Voodoo2/d3d8/update.h", "Guest/Windows2000/Voodoo2/d3d8/effects.h",
                          "Guest/Windows2000/Voodoo2/d3d8/compressed.h", "Sources/NP2Core/rs/voodoo2/block8.h",

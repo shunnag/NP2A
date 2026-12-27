@@ -1175,7 +1175,7 @@ int main(void)
     mesh_grid(true, false, 1, 23);
     mesh_grid(false, false, 1, 23);
     mesh_grid(true, true, 1, 23);
-    for (unsigned mode = 24; mode <= 26; ++mode) {
+    for (unsigned mode = 24; mode <= 28; ++mode) {
         mesh_grid(true, false, 1, mode);
         mesh_grid(false, false, 1, mode);
         mesh_grid(true, true, 1, mode);

@@ -16,13 +16,13 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, output_ops;
+static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, output_ops, multipass;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
 enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX, VERTEX20, FOG20,
-       ODD, ODD_MIP, ODD_LOD, EVEN_MIP, PIXEL20, LOOKUP20, PAIR20, COLOR_MASK, BLENDING };
+       ODD, ODD_MIP, ODD_LOD, EVEN_MIP, PIXEL20, LOOKUP20, PAIR20, COLOR_MASK, BLENDING, OVERLAY, EQUAL_Z };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -135,6 +135,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "npot.inc"
 #include "ps20.inc"
 #include "output.inc"
+#include "multipass.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -156,7 +157,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass == COLOR_MASK || pass == BLENDING) rgb = output_color(pass, x);
+            if (pass == OVERLAY || pass == EQUAL_Z) rgb = pass == EQUAL_Z ? 0xffff00 : 0x00ff00;
+            else if (pass == COLOR_MASK || pass == BLENDING) rgb = output_color(pass, x);
             else if (pass == PIXEL20 || pass == LOOKUP20) rgb = pixel20_color(pass, x, y);
             else if (pass >= ODD && pass <= EVEN_MIP) rgb = odd_color(pass, x, y);
             else if (pass == FOG20 || pass == PAIR20) rgb = fog20_color(x);
@@ -255,11 +257,11 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {COLOR_MASK, BLENDING, PIXEL20, LOOKUP20, PAIR20,
+    static const unsigned tests[] = {OVERLAY, EQUAL_Z, COLOR_MASK, BLENDING, PIXEL20, LOOKUP20, PAIR20,
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = output_ops ? COLOR_MASK : ps20 ? PIXEL20 : npot ? ODD : vs20 ? FOG20 :
+    unsigned first = multipass ? OVERLAY : output_ops ? COLOR_MASK : ps20 ? PIXEL20 : npot ? ODD : vs20 ? FOG20 :
                      ps14 ? SIX : ps13 ? SHADER13 : extended ? DYNAMIC : FLAT;
     unsigned start = 0;
     while (tests[start] != first) ++start;
@@ -267,6 +269,7 @@ static BOOL mode(IDirect3D9 *api)
         unsigned pass = tests[step];
         BOOL pixel = pass == PIXEL20 || pass == LOOKUP20;
         BOOL output = pass == COLOR_MASK || pass == BLENDING;
+        BOOL overlay = pass == OVERLAY || pass == EQUAL_Z;
         BOOL shader = pass == SHADER13 || pass == SHADER14 || pixel;
         if (!pump(FALSE)) return fail("Cancelled");
         if (pass == FLAT || pass == SCREEN) {
@@ -279,14 +282,15 @@ static BOOL mode(IDirect3D9 *api)
         BOOL odd = pass >= ODD && pass <= EVEN_MIP;
         DWORD fvf = (pass <= SCREEN || pass == DYNAMIC || odd ? D3DFVF_XYZRHW : D3DFVF_XYZ) | D3DFVF_DIFFUSE |
                     (pass == FLAT ? D3DFVF_SPECULAR : D3DFVF_TEX1);
-        if (!output && !shader && pass != SIX) TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
+        if (!overlay && !output && !shader && pass != SIX) TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
         if (pass == COLOR_MASK)
             TRY("Mask before clear", IDirect3DDevice9_SetRenderState(dev, D3DRS_COLORWRITEENABLE, 0));
         if (pass == PROGRAM && !shaders()) return FALSE;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
                                            0xff203040, shader ? .5f : pass == DYNAMIC ? 0.25f : 1.f, 0));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = output ? draw_output(pass) : pixel ? draw_pixel20(pass) : odd ? draw_odd(pass) :
+        BOOL ok = overlay ? draw_multipass(pass == EQUAL_Z) :
+                  output ? draw_output(pass) : pixel ? draw_pixel20(pass) : odd ? draw_odd(pass) :
                   pass == FOG20 || pass == PAIR20 ? draw_fog20(pass == PAIR20) :
                   pass == VERTEX20 ? draw_vs20() : pass == SIX ? draw_six() :
                   pass == SHADER14 ? draw_shader14() : pass == SHADER13 ? draw_shader13() :
@@ -378,6 +382,10 @@ void start(void)
         if (!lstrcmpiA(p+1, "/ps20sw")) ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = software = TRUE;
         if (!lstrcmpiA(p+1, "/output")) output_ops = ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = TRUE;
         if (!lstrcmpiA(p+1, "/outputsw")) output_ops = ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = software = TRUE;
+        if (!lstrcmpiA(p+1, "/mesh") || !lstrcmpiA(p+1, "/meshsw")) {
+            multipass = output_ops = ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = TRUE;
+            software = !lstrcmpiA(p+1, "/meshsw");
+        }
     }
     operation = "Direct3D 9 runtime";
     hr = D3DERR_NOTAVAILABLE;
@@ -399,6 +407,8 @@ void start(void)
     if (fog_vs) IDirect3DVertexShader9_Release(fog_vs);
     if (fog_ps) IDirect3DPixelShader9_Release(fog_ps);
     if (pair_ps) IDirect3DPixelShader9_Release(pair_ps);
+    if (mesh_vs) IDirect3DVertexShader9_Release(mesh_vs);
+    for (unsigned i = 0; i < 2; ++i) if (mesh_ps[i]) IDirect3DPixelShader9_Release(mesh_ps[i]);
     if (texture) IDirect3DTexture9_Release(texture);
     if (dev) IDirect3DDevice9_Release(dev);
     if (api) IDirect3D9_Release(api);

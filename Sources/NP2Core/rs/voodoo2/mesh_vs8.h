@@ -16,7 +16,7 @@
         float4 position [[position]];
         float4 diffuse [[center_no_perspective]];
         float4 secondary [[center_no_perspective]];
-        float4 t0, t1, t2, t3, t4, t5;
+        float4 t0, t1, t2, t3, t4, t5, t6, t7;
         uint material [[flat]];
         uint wide [[flat]];
     };
@@ -105,7 +105,7 @@
         float4 p = all(isfinite(r[28])) ? r[28] : float4(as_type<float>(0x7fc00000u));
         return {p, floor(saturate(r[31])*255.f + .5f)*(1.f/255.f),
                 floor(secondary*255.f + .5f)*(1.f/255.f),
-                r[33], r[34], r[35], r[36], r[37], r[38], c.material, c.wide};
+                r[33], r[34], r[35], r[36], r[37], r[38], r[39], r[40], c.material, c.wide};
     }
     vertex VSOutput rs8VSVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
                                  constant RS8MeshState &c [[buffer(1)]],
@@ -169,19 +169,24 @@
                                         device const uchar *ram [[buffer(2)]]) {
         constant Style &s = m.s;
         Gradients g = {gradient(v.t0.xy), gradient(v.t1.xy), gradient(v.t2.xy), gradient(v.t3.xy)};
-        // Form the adjacent lanes before any per-pixel rejection. The
-        // second phase can take derivatives of nonlinear texture reads.
+        // Capture adjacent lanes before any per-pixel rejection. Both
+        // shader versions can derive coordinates from earlier samples.
+        // ps_2_0 also allows the two input colors to feed a texture read.
         RS8PSUV q[3];
-        if (indexedPS14) {
-            q[0] = RS8PSUV{{v.t0, v.t1, v.t2, v.t3, v.t4, v.t5}};
+        RS8PS20Steps colors = {};
+        if (indexedPS14 || indexedPS20) {
+            q[0] = RS8PSUV{{v.t0, v.t1, v.t2, v.t3, v.t4, v.t5, v.t6, v.t7}};
             float2 sign = select(float2(1.f), float2(-1.f), (uint2(v.position.xy) & 1u) != 0);
-            for (uint j = 0; j < 6; ++j) {
+            for (uint j = 0; j < (indexedPS20 ? 8u : 6u); ++j) {
                 float4 t = q[0].t[j];
                 q[1].t[j] = t + sign.x * dfdx(t);
                 q[2].t[j] = t + sign.y * dfdy(t);
             }
+            if (indexedPS20)
+                colors = RS8PS20Steps{sign.x * dfdx(v.diffuse), sign.y * dfdy(v.diffuse),
+                                      sign.x * dfdx(v.secondary), sign.y * dfdy(v.secondary)};
         }
-        device const RS8PSState *ps = (variant == 1 || directDXT5 || indexedPS14) && m.program ?
+        device const RS8PSState *ps = (variant == 1 || directDXT5 || indexedPS14 || indexedPS20) && m.program ?
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
         uint z = uint(saturate(v.position.z - float(as_type<int>(s.bias))*(1.f/65535)) * 65535.f + .5f);
         if (s.z && !(ps && ps->program.writes_depth) && !compare(s.compareZ, z, pixel.value.y)) return pixel;
@@ -190,7 +195,13 @@
         if (ps) {
             src = v.diffuse;
             float shaderDepth = 0.f;
-            if (indexedPS14) {
+            if (indexedPS20) {
+                for (uint j = 0; j < 8; ++j)
+                    if ((ps->program.coords & (1u << j)) && !all(abs(q[0].t[j]) <= 0x1p27f)) return pixel;
+                auto state = reinterpret_cast<device const RS8PS20State *>(ps);
+                if (!rs8_ps20_fragment(ram, state, q, float4(0.f), &src, v.secondary, 0,
+                                       float4(0.f), &shaderDepth, colors)) return pixel;
+            } else if (indexedPS14) {
                 for (uint j = 0; j < 6; ++j)
                     if ((ps->program.coords & (1u << j)) && !all(abs(q[0].t[j]) <= 0x1p27f)) return pixel;
                 if (ps->program.count) {

@@ -443,9 +443,10 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
         return ND2_INVALID;
     if (!cascade) q->style.specular = 0;
 #ifdef RS8_METAL
-    if (!wide && !r->chip && q->primitive != RS8_POINTS && call.vertex.binding.program &&
+    if (!r->chip && q->primitive != RS8_POINTS && call.vertex.binding.program &&
         rs8_mesh_program(d, r, &call.vertex.triple.env.dual.model.tl, &call.vertex.binding, state)) {
         rs8_ps_count(&state->program);
+        if (wide) ++rs8_stats.ps20_draws;
         return ND2_OK;
     }
 #endif

@@ -24,7 +24,8 @@ static inline RS8PS20Steps rs8_ps20_colors(RS8Color x, RS8Color y, RS8Color u, R
     return steps;
 }
 
-static inline RS8Color rs8_ps20_arg(PS_SHARED const RS8PS20State *m, PS_SHARED const RS8PSFace *f,
+PS_COORD_TEMPLATE
+static inline RS8Color rs8_ps20_arg(PS_SHARED const RS8PS20State *m, PS_COORD_SOURCE f,
                                      RS8Color w, int perspective, RS8Color step,
                                      PS_LOCAL const RS8PS20Lane *r, unsigned lane, unsigned token)
 {
@@ -88,8 +89,9 @@ static inline RS8Color rs8_ps20_alu(unsigned op, RS8Color a, RS8Color b, RS8Colo
 // Read all lanes before updating any destination, including texld r0,r0,sN.
 // When no later dependent read needs a footprint, evaluate the adjacent
 // coordinates for mip selection without executing adjacent shaders.
+PS_COORD_TEMPLATE
 static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PS20State *m,
-                                 PS_SHARED const RS8PSFace *f, RS8Color w, int perspective, RS8Color step,
+                                 PS_COORD_SOURCE f, RS8Color w, int perspective, RS8Color step,
                                  PS_LOCAL RS8PS20Lane *r, unsigned lanes, PS_SHARED const RS8PSInstruction *i)
 {
     PS_MATH
@@ -121,8 +123,9 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
         rs8_ps20_put(r + j, i->dst, PS_FILTER(ram, s, side[j], uv[j], lod + bias[j]));
 }
 
+PS_COORD_TEMPLATE
 static inline int rs8_ps20_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PS20State *m,
-                                     PS_SHARED const RS8PSFace *f, RS8Color w, PS_LOCAL RS8Color *src,
+                                     PS_COORD_SOURCE f, RS8Color w, PS_LOCAL RS8Color *src,
                                      RS8Color secondary, int perspective, RS8Color step,
                                      PS_LOCAL float *depth, RS8PS20Steps colors)
 {
