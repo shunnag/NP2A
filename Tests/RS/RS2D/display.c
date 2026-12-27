@@ -23,7 +23,7 @@ typedef struct {
 #ifdef RS_XPDM_LAB
     ULONG cards;
 #ifdef RS_XPDM_GPU
-    BOOL ddi9, ps13;
+    BOOL ddi9, ps13, ps14;
 #endif
 #endif
     void *bits;

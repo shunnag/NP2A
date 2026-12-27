@@ -41,6 +41,11 @@ static void vertex_init8(Frame *f)
     identity8(f->pixel.fourth.texture);
     f->pixel.fourth.layer.stage = *next;
     f->pixel.fourth.layer.stage.coord = 3;
+    for (unsigned i = 0; i < 2; ++i) {
+        identity8(f->high.extra[i].texture);
+        f->high.extra[i].layer.stage = *next;
+        f->high.extra[i].layer.stage.coord = i + 4;
+    }
 #endif
 #ifdef RS_XPDM_GPU
     for (unsigned i = 0; i < 3; ++i) identity8(f->extra_world[i]);
@@ -206,6 +211,7 @@ static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWO
                           id == 18 ? f->third.texture : NULL;
 #ifdef RS_XPDM_PS
             if (id == 19) m = f->pixel.fourth.texture;
+            if (id == 20 || id == 21) m = f->high.extra[id-20].texture;
 #endif
 #ifdef RS_XPDM_GPU
             if (id >= 257 && id <= 259) m = f->extra_world[id - 257];

@@ -16,12 +16,12 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13;
+static BOOL software, extended, surfaces, ps13, ps14;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
-enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13 };
+enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -129,6 +129,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "dynamic.inc"
 #include "surface.inc"
 #include "ps13.inc"
+#include "ps14.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -150,7 +151,9 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass == SHADER13) rgb = shader13_color(x, y);
+            if (pass == SIX) rgb = six_color(x, y);
+            else if (pass == SHADER14) rgb = shader14_color(x, y);
+            else if (pass == SHADER13) rgb = shader13_color(x, y);
             else if (pass == SURFACE) rgb = stretched_color(x, y);
             else if (pass == DYNAMIC) rgb = dynamic_color(x, y);
             else if (pass == FLAT) {
@@ -242,8 +245,11 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    for (int step = ps13 ? -2 : extended ? -1 : 0; step < PASSES; ++step) {
-        unsigned pass = step == -2 ? SHADER13 : step == -1 ? DYNAMIC : (unsigned)step;
+    static const unsigned tests[] = {SIX, SHADER14, SHADER13, DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
+    unsigned start = ps14 ? 0 : ps13 ? 2 : extended ? 3 : 4;
+    for (unsigned step = start; step < sizeof tests / sizeof tests[0]; ++step) {
+        unsigned pass = tests[step];
+        BOOL shader = pass == SHADER13 || pass == SHADER14;
         if (!pump(FALSE)) return fail("Cancelled");
         if (pass == FLAT || pass == SCREEN) {
             TRY("Shade mode", IDirect3DDevice9_SetRenderState(dev, D3DRS_SHADEMODE,
@@ -254,12 +260,13 @@ static BOOL mode(IDirect3D9 *api)
             TRY("SetTexture", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)texture));
         DWORD fvf = (pass <= SCREEN || pass == DYNAMIC ? D3DFVF_XYZRHW : D3DFVF_XYZ) | D3DFVF_DIFFUSE |
                     (pass == FLAT ? D3DFVF_SPECULAR : D3DFVF_TEX1);
-        if (pass != SHADER13) TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
+        if (!shader && pass != SIX) TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
         if (pass == PROGRAM && !shaders()) return FALSE;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
-                                           0xff203040, pass == SHADER13 ? .5f : pass == DYNAMIC ? 0.25f : 1.f, 0));
+                                           0xff203040, shader ? .5f : pass == DYNAMIC ? 0.25f : 1.f, 0));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = pass == SHADER13 ? draw_shader13() : pass == DYNAMIC ? draw_dynamic() :
+        BOOL ok = pass == SIX ? draw_six() : pass == SHADER14 ? draw_shader14() : pass == SHADER13 ? draw_shader13() :
+                  pass == DYNAMIC ? draw_dynamic() :
                   pass == FLAT ? draw_flat() : draw(pass, FALSE) && draw(pass, TRUE);
         HRESULT end = IDirect3DDevice9_EndScene(dev);
         release_dynamic();
@@ -269,7 +276,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Present", IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL));
         ++frames;
 #ifdef RS9_HOLD_LAST
-        unsigned total = MODES * (PASSES + extended + surfaces + ps13);
+        unsigned total = MODES * (sizeof tests / sizeof tests[0] - start + surfaces);
         if (frames == total && samples == total * SIDE * SIDE + surfaces * MODES * 64 * 64) pump(TRUE);
 #endif
         Sleep(160);
@@ -281,6 +288,9 @@ static BOOL run(IDirect3D9 *api)
 {
     static const unsigned widths[] = {640, 800, 1024};
     TRY("GetDeviceCaps", IDirect3D9_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, &caps));
+    if (ps14 && caps.PixelShaderVersion < D3DPS_VERSION(1, 4)) return fail("Pixel shader 1.4 caps");
+    if (ps14 && (caps.MaxSimultaneousTextures < 6 || caps.MaxTextureBlendStages < 6))
+        return fail("Six fixed stages");
     if (ps13 && caps.PixelShaderVersion < D3DPS_VERSION(1, 3)) return fail("Pixel shader 1.3 caps");
     if (extended && (!(caps.Caps2 & D3DCAPS2_DYNAMICTEXTURES) ||
                      !(caps.DevCaps2 & D3DDEVCAPS2_STREAMOFFSET) || !(caps.RasterCaps & D3DPRASTERCAPS_SCISSORTEST)))
@@ -321,6 +331,8 @@ void start(void)
         if (!lstrcmpiA(p+1, "/surfacesw")) surfaces = extended = software = TRUE;
         if (!lstrcmpiA(p+1, "/ps13")) ps13 = surfaces = extended = TRUE;
         if (!lstrcmpiA(p+1, "/ps13sw")) ps13 = surfaces = extended = software = TRUE;
+        if (!lstrcmpiA(p+1, "/ps14")) ps14 = ps13 = surfaces = extended = TRUE;
+        if (!lstrcmpiA(p+1, "/ps14sw")) ps14 = ps13 = surfaces = extended = software = TRUE;
     }
     operation = "Direct3D 9 runtime";
     hr = D3DERR_NOTAVAILABLE;
@@ -330,6 +342,8 @@ void start(void)
     if (ps) IDirect3DPixelShader9_Release(ps);
     if (depth_ps) IDirect3DPixelShader9_Release(depth_ps);
     if (matrix_ps) IDirect3DPixelShader9_Release(matrix_ps);
+    if (depth14) IDirect3DPixelShader9_Release(depth14);
+    if (color14) IDirect3DPixelShader9_Release(color14);
     if (vs) IDirect3DVertexShader9_Release(vs);
     if (texture) IDirect3DTexture9_Release(texture);
     if (dev) IDirect3DDevice9_Release(dev);
@@ -341,7 +355,7 @@ void start(void)
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "D16, %s T&L, vs_1_1 + %s, 5 device resets",
                       frames, samples, software ? "software" : "hardware",
-                      ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1");
+                      ps14 ? "ps_1_1 to ps_1_4" : ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1");
     else {
         int n = wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
                           "VS %04lx PS %04lx", operation, hr, width, height, bits, frames, samples,

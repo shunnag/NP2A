@@ -221,11 +221,22 @@ static BOOL stage8(Frame *f, const BYTE *p)
     RS8Stage *s = &f->packet.style.stage;
 #ifdef RS_XPDM_TL
 #ifdef RS_XPDM_PS
-    if ((stage == 2 || stage == 3) && ((state >= 7 && state <= 10) || state == 22 || state == 23)) {
-        unsigned *matrix = stage == 2 ? f->pixel.bump2 : f->pixel.bump3;
+    if (stage >= 2 && stage < 6 && ((state >= 7 && state <= 10) || state == 22 || state == 23)) {
+        unsigned *matrix = stage == 2 ? f->pixel.bump2 :
+                           stage == 3 ? f->pixel.bump3 : f->high.bump[stage-4];
         return scalar_state8(f, &matrix[state <= 10 ? state - 7 : state - 18], v);
     }
-    if (stage == 3) {
+    if (stage == 4 || stage == 5) {
+        unsigned index = stage - 4;
+        if (!state) {
+#ifdef RS_XPDM_GPU
+            if (f->ps14) return scalar_state8(f, &f->tex_upper[index], v);
+#endif
+            return !v;
+        }
+        if (state == 24) return scalar_state8(f, &f->high.extra[index].transform, v);
+        s = &f->high.extra[index].layer.stage;
+    } else if (stage == 3) {
         if (!state) return scalar_state8(f, &f->tex3, v);
         if (state == 24) return scalar_state8(f, &f->pixel.fourth.transform, v);
         s = &f->pixel.fourth.layer.stage;
@@ -396,7 +407,8 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #ifdef RS_XPDM_PS
     if (f->extended) {
         if (op != RS8_VS_DRAW) f->binding = (RS8VSBinding){f->layers, 0, 0};
-        op = f->active_ps ? RS8_PS_DRAW : RS8_PS_CASCADE;
+        if (f->active_ps) op = f->active_ps->ps14 ? RS8_PS14_DRAW : RS8_PS_DRAW;
+        else op = f->layers > 4 ? RS8_CASCADE6 : RS8_PS_CASCADE;
     } else
 #endif
     if (f->layers >= 2 && (op == RS8_DRAW || op == RS8_MODEL)) {

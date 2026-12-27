@@ -125,6 +125,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->dd_local = local;
 #ifdef RS_XPDM_DDI9
         owner->ps13 = primary->ps13;
+        owner->ps14 = primary->ps14;
 #endif
 #endif
         owner->target.rgb565 = rgb565;

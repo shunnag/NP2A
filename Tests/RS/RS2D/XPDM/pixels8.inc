@@ -22,22 +22,30 @@ static PixelFunction8 **find_pixel8(Frame *f, DWORD handle, BOOL create)
     return create && f->ps_count < PS_HANDLES ? &f->ps[f->ps_count] : NULL;
 }
 
-static BOOL ps_code8(PixelFunction8 *s, const BYTE *p, unsigned bytes, BOOL ps13)
+static BOOL ps_code8(PixelFunction8 *s, const BYTE *p, unsigned bytes, DWORD limit)
 {
     if (bytes < 8) return FALSE;
     DWORD version = wide(p);
-    RS8PSCode *fn = &s->code;
-    if (version == RS8_PS12 || version == RS8_PS13) {
-        if (!ps13) return FALSE;
-        fn->code[fn->size++] = version;
-    } else if (version != 0xffff0101u && version != 0xffff0100u) return FALSE;
+    if (version < 0xffff0100u || version > limit) return FALSE;
+    s->ps14 = version == RS8_PS14;
+    unsigned *words = s->ps14 ? s->full.code : s->code.code;
+    unsigned capacity = s->ps14 ? RS8_PS14_WORDS : RS8_PS_WORDS;
+    unsigned size = 0;
+    if (version >= RS8_PS12) words[size++] = version;
     p += 4;
     bytes -= 4;
     while (bytes >= 4) {
         DWORD op = wide(p);
         if (op == 0xffff) {
             RS8PSProgram decoded;
-            if (bytes != 4 || !rs8_ps_decode(&decoded, fn)) return FALSE;
+            if (bytes != 4) return FALSE;
+            if (s->ps14) {
+                s->full.size = size;
+                if (!rs8_ps14_decode(&decoded, &s->full)) return FALSE;
+            } else {
+                s->code.size = size;
+                if (!rs8_ps_decode(&decoded, &s->code)) return FALSE;
+            }
             s->samples = decoded.samples;
             return TRUE;
         }
@@ -54,11 +62,11 @@ static BOOL ps_code8(PixelFunction8 *s, const BYTE *p, unsigned bytes, BOOL ps13
             length = 24;
         } else if (!op) length = 4;
         else {
-            unsigned n = rs8_ps_length(op);
+            unsigned n = s->ps14 ? rs8_ps14_length(op) : rs8_ps_length(op);
             length = n * 4;
-            if (!n || length > bytes || n + fn->size > RS8_PS_WORDS) return FALSE;
-            vertex_copy8(fn->code + fn->size, p, length);
-            fn->size += n;
+            if (!n || length > bytes || n + size > capacity) return FALSE;
+            vertex_copy8(words + size, p, length);
+            size += n;
         }
         p += length;
         bytes -= length;
@@ -137,11 +145,11 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
             s = EngAllocMem(FL_ZERO_MEMORY, sizeof(*s), 0x38505352);
             if (!s) return FALSE;
             s->handle = key;
-            BOOL ps13 = FALSE;
+            DWORD limit = 0xffff0101u;
 #ifdef RS_XPDM_GPU
-            ps13 = f->ps13;
+            if (f->ps13) limit = f->ps14 ? RS8_PS14 : RS8_PS13;
 #endif
-            if (!ps_code8(s, p + 8, bytes, ps13)) {
+            if (!ps_code8(s, p + 8, bytes, limit)) {
                 EngFreeMem(s);
                 return FALSE;
             }
@@ -162,13 +170,14 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
 }
 
 // Unused samplers may be null or contain a stale binding. Only sampled
-// stages must resolve. A four-stage fixed cascade or any live cube uses
+// stages must resolve. Four or more fixed stages or any live cube use
 // the extended coordinate path; ordinary draws keep the small packet.
 static BOOL pixel_images8(Frame *f)
 {
-    const DWORD tex[] = {f->tex, f->tex1, f->tex2, f->tex3};
+    const DWORD tex[] = {f->tex, f->tex1, f->tex2, f->tex3, f->tex_upper[0], f->tex_upper[1]};
     const RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage,
-                               &f->third.layer.stage, &f->pixel.fourth.layer.stage};
+                               &f->third.layer.stage, &f->pixel.fourth.layer.stage,
+                               &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage};
     RS8PSBinding *p = &f->pixel;
 #ifdef RS_XPDM_GPU
     // DEF in a DDI 9 program overrides the global value just for its
@@ -179,10 +188,15 @@ static BOOL pixel_images8(Frame *f)
     }
 #endif
     p->cubes = 0;
-    p->program = f->active_ps ? address8(&f->active_ps->code) : 0;
+    RS8PS14Code *full = f->active_ps && f->active_ps->ps14 ? &f->active_ps->full : NULL;
     unsigned layers = 0;
-    for (unsigned j = 0; j < 4; ++j) {
-        p->maps[j] = 0;
+    unsigned units = full ? RS8_PS14_SAMPLERS : RS8_PS_SAMPLERS;
+#ifdef RS_XPDM_GPU
+    if (!f->active_ps && f->ps14) units = RS8_PS14_SAMPLERS;
+#endif
+    for (unsigned j = 0; j < units; ++j) {
+        unsigned *map = j < 4 ? p->maps + j : f->high.maps + (j-4);
+        *map = 0;
         if (f->active_ps) {
             if (!(f->active_ps->samples & (1u << j))) continue;
         } else {
@@ -194,9 +208,12 @@ static BOOL pixel_images8(Frame *f)
         if (!slot || !f->images[slot - 1].levels) return FALSE;
         RS8Cube *cube = f->cube[slot - 1];
         if (cube) p->cubes |= 1u << j;
-        p->maps[j] = cube ? address8(cube) : address8(f->images + slot - 1);
+        *map = cube ? address8(cube) : address8(f->images + slot - 1);
     }
-    f->extended = !!f->active_ps || p->cubes || layers == 4;
+    if (full) vertex_copy8(&full->upper, &f->high, sizeof f->high);
+    p->program = full ? address8(full) : f->active_ps ? address8(&f->active_ps->code) :
+                 layers > 4 ? address8(&f->high) : 0;
+    f->extended = !!f->active_ps || p->cubes || layers >= 4;
     f->layers = f->active_ps ? 4 : layers;
     return TRUE;
 }

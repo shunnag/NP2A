@@ -97,11 +97,17 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.MaxVertexShaderConst = RS8_VS_CONSTANTS;
 #ifdef RS_XPDM_PS
         c.PixelShaderVersion = 0xffff0101u;
-#ifdef RS_XPDM_DDI9
-        if (primary && primary->ps13) c.PixelShaderVersion = RS8_PS13;
-#endif
         c.MaxPixelShaderValue = 8;
         c.MaxSimultaneousTextures = c.MaxTextureBlendStages = c.FVFCaps = 4;
+#ifdef RS_XPDM_DDI9
+        // NT5 stops sending texture bindings at the fixed-function
+        // limit even for ps_1_4. Offer six stages on both paths.
+        if (primary && primary->ps13) c.PixelShaderVersion = RS8_PS13;
+        if (primary && primary->ps14) {
+            c.PixelShaderVersion = RS8_PS14;
+            c.MaxSimultaneousTextures = c.MaxTextureBlendStages = c.FVFCaps = RS8_PS14_SAMPLERS;
+        }
+#endif
         c.TextureCaps |= D3DPTEXTURECAPS_CUBEMAP | D3DPTEXTURECAPS_CUBEMAP_POW2 | D3DPTEXTURECAPS_MIPCUBEMAP;
         c.CubeTextureFilterCaps = c.TextureFilterCaps;
 #ifdef RS_XPDM_GPU

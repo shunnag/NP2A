@@ -36,7 +36,8 @@ typedef struct {
 enum { PS_HANDLES = 128 };
 typedef struct {
     DWORD handle, defined, samples;
-    RS8PSCode code;
+    BOOL ps14;
+    union { RS8PSCode code; RS8PS14Code full; };
     unsigned initial[RS8_PS_CONSTANTS][4];
 } PixelFunction8;
 #endif
@@ -92,6 +93,8 @@ typedef struct {
     RS8VSConstants constants;
 #ifdef RS_XPDM_PS
     DWORD tex3, cubes, extended;
+    DWORD tex_upper[2];
+    RS8PSUpper high;
     unsigned ps_count;
     PixelFunction8 *ps[PS_HANDLES], *active_ps;
     RS8Cube *cube[RS8_HANDLES];
@@ -109,7 +112,7 @@ typedef struct {
     DWORD function_count;
     VertexFunction9 *functions[VS_HANDLES], *function;
     RS8VSConstants local_vs;
-    BOOL split_constants, ps13;
+    BOOL split_constants, ps13, ps14;
     unsigned global_ps[RS8_PS_CONSTANTS][4];
     BOOL scissor;
     RS8Rect rect;

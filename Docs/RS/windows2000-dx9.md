@@ -37,10 +37,10 @@ WindowsやDirectXを自動変更する処理はエミュレータにも表示ド
 ```sh
 Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --llvm-mingw "$llvm" --ddi-headers "$headers" \
-    --output "$WORK/rs802.hdm"
+    --output "$WORK/rs803.hdm"
 ```
 
-このFDには0.8.2の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
+このFDには0.8.3の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -96,7 +96,7 @@ Mac側 `6301fe2` 以降で、描画範囲の制限と[画像の拡大縮小](../
 
 ### 0.8.2のピクセルシェーダー1.2と1.3
 
-起動時にMac側が対応を返すと、DDI 9版でピクセルシェーダー1.3を利用できます。頂点シェーダーは1.1です。[命令表](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-instructions-ps-1-x)に沿って `cmp`、`dp4`、`texreg2rgb`、`texdp3`、`texdp3tex`、`texm3x3`、[`texm3x2depth`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/texm3x2depth---ps) を追加しました。テクスチャは4段までです。1.2と1.3の命令列の先頭にはバージョン番号を付け、[WindowsとMacの両方](../../Sources/NP2Core/rs/voodoo2/pixel_program8.h)で命令数、レジスタ、行列の並びを調べます。従来の1.1の命令列は変更しません。
+起動時にMac側が対応を返すと、DDI 9版でピクセルシェーダー1.3を利用できます。頂点シェーダーは1.1です。[命令表](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-instructions-ps-1-x)に沿って `cmp`、`dp4`、`texreg2rgb`、`texdp3`、`texdp3tex`、`texm3x3`、[`texm3x2depth`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/texm3x2depth---ps) を追加しました。この版のテクスチャは4段までです。1.2と1.3の命令列の先頭にはバージョン番号を付け、[WindowsとMacの両方](../../Sources/NP2Core/rs/voodoo2/pixel_program8.h)で命令数、レジスタ、行列の並びを調べます。従来の1.1の命令列は変更しません。
 
 `A:\RSDX9.EXE /ps13` と `A:\RSDX9.EXE /ps13sw` は、上記の36画面に[6画面の検査](../../Guest/Windows2000/Voodoo2/d3d9/ps13.inc)を追加します。通常版の自動検査では `--rsdx9-fd 13900 --rsdx9-ps13 --frames 18600` を使います。
 
@@ -105,6 +105,27 @@ Mac側 `6301fe2` 以降で、描画範囲の制限と[画像の拡大縮小](../
 3. Mac側では別に、[索引付きの32,768枚の三角形](../../Tests/RS/RS2D/XPDM/test-metal-mesh8.inc)で、頂点シェーダーから座標を渡します。描画先の深度を8192で初期化し、左端から65列だけが手前か同じ深度になることを全画素で確認します。16ビットと32ビットのMetal描画、32ビットのCPU再実行で色とD16が一致しました。
 
 通常版でハードウェア／ソフトウェア頂点処理とMetal／CPU描画を組み合わせた4通りを確認しました。各回でデバイスの再設定5回、42画面、ゲスト側712,704画素、Mac側の最終画面786,432画素の検査に合格しました。描画要求の拒否とCPU再実行はともに0件です。同じドライバでDirect3D 8の18画面とGlide 3の6画面も一致しました。1.3の照会に未対応の旧Mac版でも `/surface` は1.1で36画面、614,400画素が一致し、`/ps13` は未対応を返しました。
+
+### 0.8.3のピクセルシェーダー1.4と固定機能の6段
+
+Mac側 `41c5bea` 以降では、ピクセルシェーダーの[2段階の演算](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/phase---ps)と6段のテクスチャを試せます。頂点シェーダーは1.1です。[命令の読み取り](../../Sources/NP2Core/rs/voodoo2/pixel_program14.h)はWindowsとMacで共通です。1.3以前の命令列と区別し、各段階でテクスチャ命令6個、算術命令8スロットまでを検査します。
+
+- [`texld`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/texld---ps-1-4)は書き込み先の番号でテクスチャを選びます。座標は別の番号の入力や、前段で計算した値も使えます。後段の読み取りを始める前に、6個の一時レジスタのRGBを保存します。同じレジスタに上書きする命令が先にあっても、座標は変わりません。
+- [`texcrd`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/texcrd---ps)、[`bem`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/bem---ps)、[`texdepth`](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/texdepth---ps)を実装しました。フィルターやミップマップの選択に画素間の差が必要なときは、前段の演算や射影除算を隣の画素にも適用します。
+- 1.4と固定機能の5・6段は、MacのCPUで頂点を投影してから、6組の座標を扱うMetalの描画処理に渡します。Metalの処理が失敗した場合は、保存した入力を使ってCPUで描き直します。4組の座標を受け取る以前の索引付き描画も引き続き使います。
+
+[Direct3D 9の仕様](https://learn.microsoft.com/en-us/windows/win32/api/d3d9caps/ns-d3d9caps-d3dcaps9)では、プログラムで使えるサンプラー数はシェーダーの版で決まります。手元のWindows 2000では、固定機能の上限を4段にしたまま1.4を申告すると、6段に割り当てたテクスチャのうち、ドライバに届く設定が先頭4段だけでした。固定機能でも6段を実装し、両方で6段を使えるようにすると、後の2段も届きました。
+
+`A:\RSDX9.EXE /ps14` と `A:\RSDX9.EXE /ps14sw` は、上記の42画面に[12画面の検査](../../Guest/Windows2000/Voodoo2/d3d9/ps14.inc)を追加します。通常版では `--rsdx9-fd 13900 --rsdx9-ps14 --frames 19000` を使います。`--gpu-log` に未使用のファイル名を指定すると、シェーダー描画36回、そのうち2段階の計算12回、深度の書き換え12回、6枚の同時参照6回を照合します。これらは重複して数えます。
+
+1. 固定機能で6段を掛け合わせ、上半分は5段目、下半分は6段目の座標だけを変えます。下半分は左右を反転させます。
+2. 初めに描く黄色い四角の深度を `r5.r / r5.g` で置き換えます。上から重ねる四角は最初の5段の色を計算し、6段目の座標を前段で作り、`texld r5, r5_dz` で参照します。黄色が残る左48列、残りの4色の位置を検査します。
+
+Mac側 `41c5bea` のローカル署名済み通常版で、Windowsのハードウェアとソフトウェアの頂点処理をそれぞれMetalとCPUで試しました。4通りとも5回の再設定を経て、54画面でゲストの909,312画素とMacの最終表示786,432画素がすべて一致しました。シーン終了は48回で、ハードウェア頂点処理では102回の描画で204枚、ソフトウェア頂点処理では108回の描画で216枚の三角形を処理しました。同じ構成でDirect3D 8の18画面（479,232画素と26,624画素）とGlide 3の6画面（196,608画素と32,768画素）も一致しました。6試験とも描画命令の拒否と再実行は0件でした。
+
+別に、3DMark2001 SE ProでAdvanced Pixel Shaderだけを選び、同じMac側のコアで比較しました。0.8.0では1画面45回の描画のうち44回、0.8.3では44回のうち43回がピクセルシェーダーです。0.8.3の水面では1画面に1回、8,554枚の三角形に対して `bem` と2段階の計算を使う1.4のシェーダーが届きました。水面の描画中に記録した7,460画面すべてでこの2段階の計算を実行し、命令の拒否と再実行は0件でした。舟や桟橋の反射と水中の魚を目視しました。全画素を実機と比較した結果ではありません。
+
+**Macの旧版で試すときは、Windowsを正常終了してからHDDの複製を起動してください。** 新版で保存した実行中のWindowsを旧版に読み込むと、ゲストに新版の機能情報が残り、描画に失敗することがあります。0.8.3を入れたHDDを1.3までのMac版で起動すると `/ps13` で42画面、1.1までのMac版で起動すると `/surface` で36画面が一致しました。旧版の計測には、新しい機能を照会したときの拒否も含まれます。
 
 ## RS-GPU 0.7.13で直した問題
 

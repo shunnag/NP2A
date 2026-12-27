@@ -49,6 +49,41 @@ static void pixel_commands(void)
     DWORD drop13[] = {0x10037, 18}, error13;
     assert(commands(&f, (BYTE *)drop13, sizeof drop13, NULL, &error13) && f.ps_count == 1);
     assert(!SEND(0x10037, 18) && f.active_ps && f.active_ps->handle == key);
+    assert(!SEND(0x10036, 18, 20, RS8_PS14, 1, 0x800f0000, 0x90e40000, 0xffff));
+    assert(!SEND(0x10019, 5, 3));
+    f.ps14 = TRUE;
+    assert(f.high.extra[0].layer.stage.coord == 4 && f.high.extra[1].layer.stage.coord == 5);
+    assert(SEND(0x10036, 18, 48, RS8_PS14, 64,0x80070004,0xb0e40000, RS8_PHASE,
+                66,0x800f0005,0x80e40004, 1,0x800f0000,0x80e40005, 0xffff));
+    assert(SEND(0x10038, 18) && f.active_ps->ps14 && f.active_ps->samples == 32);
+    assert(!SEND(0x10034, 4, 0, 1));
+    assert(SEND(0x10019, 5 | (7 << 16), 23) && SEND(0x10019, 5 | (18 << 16), 1));
+    assert(SEND(0x10019, 5, 3) && !SEND(0x10019, 6, 3));
+    RS8Image *sample5 = replace8(&f, 3);
+    *sample5 = (RS8Image){1,1,RS8_565,1,.offset={FB_SIZE},.pitch={4}};
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_PS14_DRAW);
+    RS8PS14Code *full = &f.active_ps->full;
+    assert(full->size == 11 && full->code[0] == RS8_PS14 && full->code[4] == RS8_PHASE);
+    assert(!full->upper.maps[0] && full->upper.maps[1] == address8(sample5) && full->upper.bump[1][0] == 23);
+    assert(full->upper.extra[1].layer.stage.mip == 2 && full->upper.extra[0].texture[15] == 0x3f800000);
+    assert(SEND(0x10019, 5, 0) && !SEND(0x10034, 4, 0, 1));
+    assert(SEND(0x10038, 0));
+    for (unsigned j = 0; j < 6; ++j) {
+        assert(SEND(0x10019, j, 3));
+        assert(SEND(0x10019, (1u << 16) | j, 4));
+    }
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_CASCADE6 && f.binding.layers == 6);
+    assert(f.pixel.program == address8(&f.high) && f.high.maps[1] == address8(sample5));
+    assert(SEND(0x10019, 5 | (1u << 16), 1));
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_CASCADE6 && f.binding.layers == 5);
+    assert(SEND(0x10019, 4 | (1u << 16), 1));
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_PS_CASCADE && !f.pixel.program);
+    for (unsigned j = 0; j < 6; ++j) {
+        assert(SEND(0x10019, j, 0));
+        assert(SEND(0x10019, (1u << 16) | j, j ? 1 : 0));
+    }
+    assert(SEND(0x10038, key) && commands(&f, (BYTE *)drop13, sizeof drop13, NULL, &error13));
+    f.ps14 = FALSE;
     f.ps13 = FALSE;
 #endif
     assert(f.active_ps && f.active_ps->handle == key);
