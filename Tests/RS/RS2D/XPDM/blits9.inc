@@ -69,6 +69,53 @@ static BOOL stage_image9(const void *local, DWORD key, const RS8Image *image)
     return TRUE;
 }
 
+// Managed D3D9 textures with a complete chain can arrive as a
+// multi-level system image and a single, non-lockable local surface.
+// Reserve the extra bytes at DdCreateSurface, owned by the same DD
+// allocation. The caller supplies only the first level. Return the
+// total length, including padding between compressed or RGB levels.
+static DWORD mip_storage9(RS8Image *image)
+{
+    unsigned w = image->width, h = image->height;
+    unsigned block = rs8_block_bytes(image->format);
+    unsigned step = block ? block : rs8_pixel_bytes(image->format);
+    if (!step || !rs8_extent(w) || !rs8_extent(h) || image->levels != 1) return 0;
+    unsigned pitch = rs8_pitch_at(image, 0), base = rs8_offset_at(image, 0);
+    if (!pitch || pitch > RS8_TEXTURE_PITCH || base >= VRAM) return 0;
+    unsigned bytes = pitch * rs8_rows(image->format, h);
+    while (w > 1 || h > 1) {
+        if (w > 1) w >>= 1;
+        if (h > 1) h >>= 1;
+        pitch = block ? ((w + 3) >> 2) * block : (w * step + 3) & ~3u;
+        if (!rs8_append_level(image, base + bytes, pitch)) return 0;
+        bytes += pitch * rs8_rows(image->format, h);
+    }
+    return rs8_image_valid(image, 0, VRAM) ? bytes : 0;
+}
+
+static BOOL mip_chain9(const RS8Image *s, DWORD w, DWORD h, DWORD format)
+{
+    if (!s->levels || s->levels > RS8_WIDE_LODS || (s->format && s->format != format)) return FALSE;
+    unsigned sw = s->width, sh = s->height;
+    BOOL matched = FALSE;
+    for (unsigned i = 0; i < s->levels; ++i) {
+        if (sw == 1 && sh == 1) return matched && i + 1 == s->levels;
+        if (sw == w && sh == h) matched = TRUE;
+        if (sw > 1) sw >>= 1;
+        if (sh > 1) sh >>= 1;
+    }
+    return FALSE;
+}
+
+static inline BOOL staged_mips9(const void *local, DWORD w, DWORD h, DWORD format)
+{
+    if (!local || !staged_count9 || (w == 1 && h == 1)) return FALSE;
+    for (unsigned i = 0; i < STAGING_BUCKETS; ++i)
+        for (const Staging9 *s = staging9[i]; s; s = s->next)
+            if (s->local == local && !s->plain && mip_chain9(&s->image, w, h, format)) return TRUE;
+    return FALSE;
+}
+
 static BOOL upload_region9(Upload9 *u, const RS8Image *src, unsigned si, const RS8Image *dst, unsigned di,
                            RS8Rect rect, unsigned x, unsigned y)
 {
@@ -106,6 +153,7 @@ static BOOL texblt9(Frame *f, const BYTE *p)
     unsigned to = dest ? *image_link8(f, dest) : 0;
     const Staging9 *from = *staged9(f->dd_local, source);
     if (!from || from->plain || !to || f->cube[to - 1] || wide(p + 32)) return FALSE;
+    RS8Image expanded;
     const RS8Image *dst = &f->images[to - 1];
     RS8Image src;
     vertex_copy8(&src, &from->image, sizeof src);
@@ -118,6 +166,15 @@ static BOOL texblt9(Frame *f, const BYTE *p)
     RS8Rect r = {wide(p + 16), wide(p + 20), wide(p + 24), wide(p + 28)};
     if (r.left >= r.right || r.top >= r.bottom || r.right > src.width || r.bottom > src.height ||
         x >= src.width || y >= src.height) return FALSE;
+    // A newly allocated tail is not sampleable until a complete upload
+    // initializes it. Later dirty rectangles can update individual rows.
+    if (f->mip_bytes[to - 1] && dst->levels == 1 && !x && !y && !r.left && !r.top &&
+        r.right == src.width && r.bottom == src.height &&
+        mip_chain9(&src, dst->width, dst->height, dst->format)) {
+        vertex_copy8(&expanded, dst, sizeof expanded);
+        if (mip_storage9(&expanded) != f->mip_bytes[to - 1]) return FALSE;
+        dst = &expanded;
+    }
     Upload9 copy[RS8_WIDE_LODS];
     unsigned levels = 0, w = src.width, h = src.height;
     for (unsigned i = 0; i < src.levels && levels < dst->levels; ++i) {
@@ -133,8 +190,24 @@ static BOOL texblt9(Frame *f, const BYTE *p)
         r.bottom = (r.bottom + 1) >> 1;
         if (w > 1) w >>= 1;
         if (h > 1) h >>= 1;
+        // Mip dimensions round down. An odd final column or row
+        // still dirties the last texel of the smaller level.
+        if (r.right > w) r.right = w;
+        if (r.bottom > h) r.bottom = h;
+        if (r.left >= w) r.left = w - 1;
+        if (r.top >= h) r.top = h - 1;
+        if (x >= w) x = w - 1;
+        if (y >= h) y = h - 1;
+        if (r.right - r.left > w - x) r.right = r.left + (w - x);
+        if (r.bottom - r.top > h - y) r.bottom = r.top + (h - y);
     }
-    return levels && transfer9(copy, levels);
+    if (!levels || (dst == &expanded && levels != dst->levels) || !transfer9(copy, levels)) return FALSE;
+    if (dst == &expanded) {
+        vertex_copy8(&f->images[to - 1], dst, sizeof *dst);
+        f->checked[to - 1] = 0;
+        invalidate8(f, dest);
+    }
+    return TRUE;
 }
 
 #include "nd2_rect.h"

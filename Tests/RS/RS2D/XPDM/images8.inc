@@ -83,7 +83,13 @@ enum { IMAGE_LIMIT = 1024 };
 #else
 enum { IMAGE_LIMIT = 256 };
 #endif
-static BOOL image_extent(DWORD n) { return n <= IMAGE_LIMIT && rs8_dimension(n); }
+static BOOL image_extent(DWORD n)
+{
+#ifdef RS_XPDM_DDI9
+    if (primary && primary->npot) return rs8_extent(n);
+#endif
+    return n <= IMAGE_LIMIT && rs8_dimension(n);
+}
 
 static BOOL is_image(const DDPIXELFORMAT *p, DWORD w, DWORD h)
 {

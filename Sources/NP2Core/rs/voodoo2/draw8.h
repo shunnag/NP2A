@@ -739,6 +739,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (result != ND2_OK) return result;
         break;
     }
+    case RS8_NPOT_PROBE:
     case RS8_VS20_PROBE:
     case RS8_PS14_PROBE:
     case RS8_PS13_PROBE:

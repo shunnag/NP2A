@@ -287,6 +287,7 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d8/demo.c", "Guest/Windows2000/Voodoo2/d3d8/setup-ja.txt",
                          "Guest/Windows2000/Voodoo2/d3d9/demo.c",
                          "Guest/Windows2000/Voodoo2/d3d9/vs20.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/npot.inc",
                          "Guest/Windows2000/Voodoo2/d3d8/setup-tl-ja.txt", "Guest/Windows2000/Voodoo2/d3d8/info.h",
                          "Guest/Windows2000/Voodoo2/d3d8/update.h", "Guest/Windows2000/Voodoo2/d3d8/effects.h",
                          "Guest/Windows2000/Voodoo2/d3d8/compressed.h", "Sources/NP2Core/rs/voodoo2/block8.h",

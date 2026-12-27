@@ -78,7 +78,7 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PSState *ps, unsigned 
             if (cascade && (s->color <= 1 || !rs8_layer_ok(im, s) ||
                 (rs8_bump(s->color) && (j + 1 >= ps->program.addressing || !maps[j+1] ||
                                          (j && rs8_bump(ps->map[j-1].stage.color)))))) return false;
-            if (faces == 6 && (im->width != im->height || im->width != m->face->width ||
+            if (faces == 6 && (!rs8_dimension(im->width) || im->width != im->height || im->width != m->face->width ||
                 im->levels != m->face->levels || im->format != m->face->format)) return false;
         }
     }

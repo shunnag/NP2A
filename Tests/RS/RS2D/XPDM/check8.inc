@@ -532,6 +532,14 @@ static void long_indices(void)
 static void wide_dimensions(void)
 {
     assert(!rs8_dimension(0) && !rs8_dimension(513) && rs8_dimension(2048) && !rs8_dimension(4096));
+    assert(!rs8_extent(0) && rs8_extent(513) && rs8_extent(2048) && !rs8_extent(2049));
+    for (int n = 1; n <= 2048; ++n) {
+        for (int i = -3; i < 4; ++i) for (int j = -1; j <= 1; ++j) {
+            int p = i*n + j;
+            assert(rs8_wrap(p, n, 1) == (p + 4*n) % n);
+            assert(rs8_wrap(p, n, 3) == (p < 0 ? 0 : p < n ? p : n - 1));
+        }
+    }
     for (unsigned format = RS8_565; format <= RS8_V16U16; ++format) {
         if (format == RS8_COLOR_ONLY) continue;
         unsigned block = rs8_block_bytes(format);
@@ -682,6 +690,7 @@ static void integrated_gpu(void)
     assert(issue8(&d, &q, RS8_PS13_PROBE) == ND2_OK);
     assert(issue8(&d, &q, RS8_PS14_PROBE) == ND2_OK);
     assert(issue8(&d, &q, RS8_VS20_PROBE) == ND2_OK);
+    assert(issue8(&d, &q, RS8_NPOT_PROBE) == ND2_OK);
     vs20_draw(&d);
     pixel_draw14(&d);
     point_draw(&d);

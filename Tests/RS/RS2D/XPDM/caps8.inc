@@ -130,6 +130,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                                 D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFLINEAR;
             out.declTypes = 1; // D3DDTCAPS_UBYTE4
             out.adapters = out.targets = 1;
+            // Full 2D support, including wrap and mips. Cubes still
+            // require square, power-of-two faces.
+            if (primary && primary->npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_POW2;
             if (primary && primary->vs20) {
                 out.common.MaxStreams = RS8_STREAMS;
                 // Receive the unclamped factor between specular and

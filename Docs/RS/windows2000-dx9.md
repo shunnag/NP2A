@@ -37,10 +37,10 @@ WindowsやDirectXを自動変更する処理はエミュレータにも表示ド
 ```sh
 Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --llvm-mingw "$llvm" --ddi-headers "$headers" \
-    --output "$WORK/rs804.hdm"
+    --output "$WORK/rs805.hdm"
 ```
 
-このFDには0.8.4の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
+このFDには0.8.5の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -141,6 +141,18 @@ Mac側 `41c5bea` のローカル署名済み通常版で、Windowsのハード�
 **画面モードを変えた後の黒画面**も修正しました。ソフトウェア頂点処理で16ビットから32ビットに切り替えた後、描画先の変更命令がドライバに届く前に、古い描画先と同じ番号の頂点バッファが作られて解放されました。旧処理はこの時点で描画用の状態をすべて破棄していました。[Microsoftの解放通知の仕様](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_createsurfaceex)に合わせ、`CreateSurfaceEx` によるシステムメモリの解放と `DdDestroySurface` によるビデオメモリの解放を区別します。
 
 修正後の非公開の検証用ディスクで、両方の頂点処理を順に試しました。各回とも再設定5回、66画面、ゲスト側1,105,920画素が一致しました。両方を合わせた描画は258回、三角形516枚で、拒否と再描画は0件でした。頂点シェーダー1.1までのMac版で同じドライバ入りのHDDを電源投入から起動し、`/ps14` の54画面、909,312画素も確認しました。旧版は新機能への問い合わせを14回拒否します。
+
+### 0.8.5の管理テクスチャと縮小画像
+
+対応するMac版と組み合わせると、DDI 9の2Dテクスチャは縦横それぞれ1～2,048画素を使えます。2のべき乗以外の寸法でも、端での繰り返し、負の座標、線形補間、圧縮形式、縮小画像の選択に対応します。キューブマップの面は引き続き1辺が2のべき乗の正方形です。旧版のMacでは[機能の照会](../../Tests/RS/RS2D/XPDM/ddraw.inc)によって従来の寸法制限に戻ります。
+
+Windows 2000 SP4のDirect3D 9.0cでは、[管理テクスチャ](https://learn.microsoft.com/en-us/windows/win32/direct3d9/managing-resources)のすべての段を作ると、システムメモリ上には1×1まで揃うのに、ビデオメモリ側には先頭だけが要求される場合がありました。11×7の例では、アプリで段数を0か4にするとビデオメモリ側は1段、2か3にすると指定通りの段数でした。128×128でも、8段を指定すると1段だけになりました。これでは、[共通する段の転送](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2texblt)だけでは縮小時にも先頭の絵を使い続けてしまいます。
+
+[表示ドライバ](../../Tests/RS/RS2D/XPDM/d3d.inc)は、同じDirectDrawオブジェクトに対応する縮小画像が登録されている場合、ロックできないローカルテクスチャの作成時に[DirectDrawに必要な行数を指定](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/ns-ddrawint-dd_surface_global)します。追加の行は元画像と同じ領域に属し、一緒に解放されます。[転送](../../Tests/RS/RS2D/XPDM/blits9.inc)では全段の寸法、形式、領域の大きさと行間隔を検査し、全段をコピーできてから描画に使います。1段だけの画像に対する部分更新や転送失敗では、未転送の段を有効にしません。
+
+`A:\RSDX9.EXE /npot` と `A:\RSDX9.EXE /npotsw` の[追加の試験](../../Guest/Windows2000/Voodoo2/d3d9/npot.inc)で、11×7の端の繰り返しと固定、5×3への切替、四隅が接する位置での色を調べます。また、[SetLOD(1)](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3dbasetexture9-setlod) で最大寸法を5×3に変え、1×1まで縮小します。比較用の8×4でも同じ4段を作り、4×2と1×1の色を読み取ります。
+
+PC-9821版Windows 2000で、RS側とWindows側の頂点処理をそれぞれ通し、各90画面、1,499,136画素で一致しました。別の試験で、772×380のDXT1と1,023×641のRGBAを含む縮小画像をMetalに渡した後、元のメモリを上書きしました。画素と深度は、Metal描画と強制的なCPU再描画のどちらも転送前の参照値と一致しました。
 
 ## RS-GPU 0.7.13で直した問題
 

@@ -139,6 +139,7 @@ typedef struct {
     RS8Rect rect;
     DWORD surfaces;
     Surface8 surface[RS8_TARGETS];
+    DWORD mip_bytes[RS8_HANDLES];
     unsigned block_count;
     struct StateBlock8 *blocks[BLOCK_HANDLES], *recording;
 #endif

@@ -66,7 +66,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return (c.r << 11) | (c.g << 5) | c.b;
     }
     inline uint addressTexel(int p, int n, uint mode) {
-        return uint(!tintARGB && !directDXT5 && mode == 3 ? clamp(p, 0, n - 1) : p & (n - 1));
+        if (!tintARGB && !directDXT5 && mode == 3) return uint(clamp(p, 0, n - 1));
+        if (!(n & (n - 1))) return uint(p & (n - 1));
+        int wrapped = p % n;
+        return uint(wrapped < 0 ? wrapped + n : wrapped);
     }
     inline float4 texel(device const uchar *p, uint f) {
         if (f == 16)

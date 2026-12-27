@@ -119,17 +119,18 @@ with TemporaryDirectory() as folder:
             assert faces == 132 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 144
-    for sw, level in ((sw, level) for sw in (False, True) for level in (13, 14, 20)):
-        ps14, vs20 = level >= 14, level >= 20
-        draws = (84 if sw else 78) + (48 if vs20 else 24 if ps14 else 0)
-        ends = 60 if vs20 else 48 if ps14 else 36
+    for sw, ps14, vs20, npot in ((sw, *features) for sw in (False, True) for features in (
+            (False, False, False), (True, False, False), (True, True, False), (True, True, True))):
+        extra = 12 * (ps14 + vs20 + 2*npot)
+        draws = (84 if sw else 78) + 2 * extra
+        ends = 36 + extra
         for late, off, diff in ((0, 0, 0), (1, 0, 0), (0, -1, 0), (0, 0, -2), (0, 0, 2)):
             n = ends - late
             (path / "log").write_text(f"RS8 ends={n} draws={draws + off} batches=48 metal={draws*2 + diff} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
             try:
                 app["check_raster"](path, 0, "metal", d3d9=True, ddi9=True, surfaces=True,
-                                    software=sw, ps13=True, ps14=ps14, vs20=vs20)
+                                    software=sw, ps13=True, ps14=ps14, vs20=vs20, npot=npot)
             except SystemExit as error:
                 assert (late or off or diff) and "Incomplete RS8 draw stream" in str(error)
             else:
@@ -263,6 +264,10 @@ with TemporaryDirectory() as folder:
                               "--rsdx9-ps14", "--rsdx9-sw"])
     assert probe14.rsdx9_ps14 and probe14.rsdx9_ps13 and probe14.rsdx9_surfaces and probe14.rsdx9_ddi9
     assert probe14.rsdx9_sw
+    assert not probe14.rsdx9_vs20 and not probe14.rsdx9_npot
+    odd = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                          "--rsdx9-npot", "--rsdx9-sw"])
+    assert odd.rsdx9_npot and odd.rsdx9_vs20 and odd.rsdx9_ps14 and odd.rsdx9_ddi9 and odd.rsdx9_sw
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -286,6 +291,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-surfaces"], b"--rsdx9-surfaces requires"),
         (["--rsdx9-ps13"], b"--rsdx9-ps13 requires"),
         (["--rsdx9-ps14"], b"--rsdx9-ps14 requires"),
+        (["--rsdx9-vs20"], b"--rsdx9-vs20 requires"),
+        (["--rsdx9-npot"], b"--rsdx9-npot requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})

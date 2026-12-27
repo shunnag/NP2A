@@ -30,7 +30,9 @@ static inline uint32_t rs8_pack(RS8Color c)
 static inline int rs8_wrap(int i, int n, unsigned mode)
 {
     if (mode == 3) return i < 0 ? 0 : i < n ? i : n - 1;
-    return i & (n - 1);
+    if (!(n & (n - 1))) return i & (n - 1);
+    int wrapped = i % n;
+    return wrapped < 0 ? wrapped + n : wrapped;
 }
 
 // Decode signed components *before* interpolation. The most negative

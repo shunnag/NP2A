@@ -20,7 +20,7 @@ static BOOL register_cube8(Frame *f, const Display *p, PDD_SURFACE_LOCAL root, R
 {
     PDD_SURFACE_LOCAL queue[6] = {root};
     unsigned n = 1, have = 0, size = root->lpGbl->wWidth;
-    if (size != root->lpGbl->wHeight) return FALSE;
+    if (size != root->lpGbl->wHeight || !rs8_dimension(size)) return FALSE;
     RS8Cube *cube = EngAllocMem(FL_ZERO_MEMORY, sizeof(*cube), 0x42435352);
     if (!cube) return FALSE;
     for (unsigned j = 0; j < n; ++j) {

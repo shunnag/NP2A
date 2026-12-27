@@ -7,7 +7,7 @@ enum {
     RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000, RS8_VERSION_XRGB = 0x10001,
     RS8_PROBE = 0, RS8_CLEAR, RS8_DRAW, RS8_END, RS8_TARGET_PROBE = 24, RS8_POINT_PROBE,
     RS8_SKIN_PROBE, RS8_SCISSOR_PROBE, RS8_PS13_PROBE, RS8_PS14_PROBE, RS8_PS14_DRAW,
-    RS8_CASCADE6, RS8_VS20_PROBE,
+    RS8_CASCADE6, RS8_VS20_PROBE, RS8_NPOT_PROBE,
     // Draw modifier. Without it, the rectangle may be stale from an
     // earlier clear, including on every driver through 0.7.13.
     RS8_SCISSOR = 0x100, RS8_GATHER = 0x200,
@@ -186,9 +186,14 @@ static inline int rs8_matches_image(unsigned op, unsigned format)
     return (format >= RS8_565 && format <= RS8_8888) || rs8_block_bytes(format);
 }
 
+static inline int rs8_extent(unsigned n)
+{
+    return n && n <= RS8_TEXTURE_MAX;
+}
+
 static inline int rs8_dimension(unsigned n)
 {
-    return n && n <= RS8_TEXTURE_MAX && !(n & (n - 1));
+    return rs8_extent(n) && !(n & (n - 1));
 }
 
 static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned end)
@@ -196,7 +201,7 @@ static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned en
     unsigned step = rs8_pixel_bytes(s->format), w = s->width, h = s->height;
     const unsigned block = rs8_block_bytes(s->format);
     if (block) step = block;
-    if (!step || !rs8_dimension(w) || !rs8_dimension(h) || !s->levels || s->levels > (rs8_large(s) ? RS8_WIDE_LODS : RS8_LODS))
+    if (!step || !rs8_extent(w) || !rs8_extent(h) || !s->levels || s->levels > (rs8_large(s) ? RS8_WIDE_LODS : RS8_LODS))
         return 0;
     for (unsigned i = 0; i < s->levels; ++i) {
         unsigned base = rs8_offset_at(s, i), pitch = rs8_pitch_at(s, i);

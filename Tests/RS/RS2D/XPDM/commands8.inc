@@ -106,6 +106,9 @@ static RS8Image *replace8(Frame *f, DWORD key)
     f->buffers[*link - 1] = (Buffer8){0};
 #endif
     f->checked[*link - 1] = 0;
+#ifdef RS_XPDM_GPU
+    f->mip_bytes[*link - 1] = 0;
+#endif
     RS8Image *s = &f->images[*link - 1];
     // Unused LOD fields also travel over the FIFO. Do not retain the
     // tail of a longer mip chain when reusing an image slot.

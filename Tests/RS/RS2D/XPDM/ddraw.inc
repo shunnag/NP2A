@@ -32,6 +32,9 @@ static BOOL is_z16(const DDPIXELFORMAT *p)
 }
 #ifdef RS_XPDM_DX8
 #include "images8.inc"
+#ifdef RS_XPDM_DDI9
+static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format);
+#endif
 #define UNSUPPORTED_IMAGE_CAPS (DDSCAPS_ZBUFFER | DDSCAPS_PRIMARYSURFACE)
 #else
 #define UNSUPPORTED_IMAGE_CAPS (DDSCAPS_MIPMAP | DDSCAPS_ZBUFFER | DDSCAPS_PRIMARYSURFACE)
@@ -100,6 +103,9 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
                 g->lPitch = ((g->wWidth + 3) / 4) * block;
                 g->dwBlockSizeX = g->lPitch;
                 g->dwBlockSizeY = rs8_rows(format, g->wHeight);
+#ifdef RS_XPDM_DDI9
+                reserve_mips9(display, p, format);
+#endif
                 continue;
             }
 #endif
@@ -110,6 +116,9 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         g->fpVidMem = DDHAL_PLEASEALLOC_BLOCKSIZE;
         g->dwBlockSizeX = g->lPitch;
         g->dwBlockSizeY = g->wHeight;
+#ifdef RS_XPDM_DDI9
+        if (tex) reserve_mips9(display, p, local_format(display, p));
+#endif
     }
     d->ddRVal = DD_OK;
     return DDHAL_DRIVER_NOTHANDLED;
@@ -333,6 +342,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->ps14 = p->ps13 && packet8(p->registers, RS8_COMMAND, &probe);
     probe.op = RS8_VS20_PROBE;
     p->vs20 = p->ddi9 && packet8(p->registers, RS8_COMMAND, &probe);
+    probe.op = RS8_NPOT_PROBE;
+    p->npot = p->ddi9 && packet8(p->registers, RS8_COMMAND, &probe);
     EngReleaseSemaphore(lock);
 #endif
     *n = 1;

@@ -10,12 +10,13 @@ static BOOL rectangle9(const ND2Rect *q)
 }
 
 static unsigned transfers9;
+static BOOL fail_upload9;
 static BOOL transfer9(const Upload9 *copy, unsigned levels)
 {
     assert(levels && levels <= RS8_WIDE_LODS);
     memcpy(copies9, copy, levels * sizeof(*copy));
     transfers9 = levels;
-    return TRUE;
+    return !fail_upload9;
 }
 
 static void test_blits9(void)
@@ -145,6 +146,57 @@ static void test_upload9(void)
     source->offset[3] -= 4;
     assert(UP9(11,10, 0,0, 0,0,8,8, 0) && transfers9 == 3);
     for (unsigned i = 0; i < 3; ++i) assert(copies9[i].bytes == 8 && copies9[i].rows == 1);
+    *source = (RS8Image){.width=11, .height=7, .format=RS8_8888, .levels=4,
+                         .offset={IN,IN+512,IN+768,IN+832}, .pitch={48,32,16,4}};
+    *dest = (RS8Image){.width=11, .height=7, .format=RS8_8888, .levels=4,
+                       .offset={OUT,OUT+1024,OUT+2048,OUT+3072}, .pitch={64,32,16,4}};
+    assert(UP9(11,10, 0,0, 0,0,11,7, 0) && transfers9 == 4);
+    assert(copies9[1].bytes == 20 && copies9[1].rows == 3);
+    assert(copies9[2].bytes == 8 && copies9[2].rows == 1);
+    assert(UP9(11,10, 10,6, 10,6,11,7, 0) && transfers9 == 4);
+    assert(copies9[1].source == IN+512+80 && copies9[1].destination == OUT+1024+80);
+    for (unsigned i = 0; i < 4; ++i) assert(copies9[i].bytes == 4 && copies9[i].rows == 1);
+    assert(!UP9(11,10, 10,5, 9,5,11,7, 0));
+    assert(!UP9(11,10, 0,0, 0,0,12,7, 0));
+    // Full managed chains can be backed by a single local surface.
+    // Scope the allocation by DD local and support a reduced SetLOD.
+    assert(staged_mips9(&local, 11, 7, RS8_8888) && staged_mips9(&local, 5, 3, RS8_8888));
+    assert(!staged_mips9(&other, 11, 7, RS8_8888) && !staged_mips9(&local, 11, 7, RS8_565));
+    assert(!staged_mips9(&local, 6, 4, RS8_8888) && !staged_mips9(&local, 1, 1, RS8_8888));
+    source->levels = 3;
+    assert(!staged_mips9(&local, 11, 7, RS8_8888));
+    source->levels = 4;
+    *dest = (RS8Image){.width=11, .height=7, .format=RS8_8888, .levels=1,
+                       .offset={OUT}, .pitch={48}};
+    unsigned slot = (unsigned)(dest - f.images);
+    RS8Image layout = *dest;
+    unsigned bytes = mip_storage9(&layout);
+    assert(bytes == 48*7 + 20*3 + 8 + 4 && layout.levels == 4);
+    assert(rs8_image_valid(&layout, OUT, OUT + bytes));
+    assert(!rs8_image_valid(&layout, OUT, OUT + bytes - 1));
+    assert(UP9(11,10, 0,0, 0,0,11,7, 0) && transfers9 == 1);
+    f.mip_bytes[slot] = bytes - 1;
+    transfers9 = 0;
+    assert(!UP9(11,10, 0,0, 0,0,11,7, 0) && !transfers9 && dest->levels == 1);
+    f.mip_bytes[slot] = bytes;
+    assert(UP9(11,10, 0,0, 0,0,10,7, 0) && transfers9 == 1 && dest->levels == 1);
+    fail_upload9 = TRUE;
+    assert(!UP9(11,10, 0,0, 0,0,11,7, 0) && dest->levels == 1);
+    fail_upload9 = FALSE;
+    assert(binding8(&f, 0, 11, 4, &f.packet.image) && f.packet.image.levels == 1);
+    assert(UP9(11,10, 0,0, 0,0,11,7, 0) && transfers9 == 4 && dest->levels == 4);
+    assert(binding8(&f, 0, 11, 4, &f.packet.image) && f.packet.image.levels == 4);
+    assert(copies9[1].destination == OUT+336 && copies9[3].destination == OUT+bytes-4);
+    assert(replace8(&f, 11) == dest && !f.mip_bytes[slot]);
+    *dest = (RS8Image){.width=5, .height=3, .format=RS8_8888, .levels=1, .offset={OUT}, .pitch={32}};
+    f.mip_bytes[slot] = 32*3 + 8 + 4;
+    assert(UP9(11,10, 0,0, 0,0,11,7, 0) && transfers9 == 3 && dest->levels == 3);
+    assert(copies9[0].source == IN+512 && copies9[2].source == IN+832);
+    layout = (RS8Image){.width=2048, .height=128, .format=RS8_DXT1, .levels=1,
+                        .offset={OUT}, .large.pitch={4096}};
+    bytes = mip_storage9(&layout);
+    assert(layout.levels == 12 && rs8_offset_at(&layout, 11) + 8 == OUT+bytes);
+    assert(rs8_image_valid(&layout, OUT, OUT+bytes));
     assert(stage_image9(&local, 10, NULL));
     assert(!UP9(11,10, 0,0, 0,0,8,8, 0) && !staged_count9);
     assert(stage_image9(&local, 10, &incoming));

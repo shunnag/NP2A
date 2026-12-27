@@ -46,6 +46,32 @@ static Frame *owner;
 static PDD_DIRECTDRAW_LOCAL local;
 static DWORD next_id;
 
+#ifdef RS_XPDM_DDI9
+// The Direct3D 9 texture manager requests only a base level for
+// complete chains. DdCreateSurface is our opportunity to request a
+// larger block. DD owns it, including its lifetime and placement.
+static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format)
+{
+    DD_SURFACE_GLOBAL *g = s->lpGbl;
+    g->dwReserved1 = 0;
+    if (!display->npot || !s->lpSurfMore ||
+        !(s->lpSurfMore->ddsCapsEx.dwCaps2 & DDSCAPS2_NOTUSERLOCKABLE) ||
+        (s->lpSurfMore->ddsCapsEx.dwCaps2 & DDSCAPS2_CUBEMAP) ||
+        (s->ddsCaps.dwCaps & (DDSCAPS_MIPMAP | DDSCAPS_3DDEVICE | DDSCAPS_COMPLEX))) return;
+    EngAcquireSemaphore(lock);
+    BOOL needed = primary == display && staged_mips9(local, g->wWidth, g->wHeight, format);
+    EngReleaseSemaphore(lock);
+    if (!needed) return;
+    RS8Image layout = {.width=g->wWidth, .height=g->wHeight, .format=format};
+    if (!rs8_append_level(&layout, 0, g->dwBlockSizeX)) return;
+    DWORD bytes = mip_storage9(&layout);
+    if (bytes) {
+        g->dwBlockSizeY = (bytes + g->dwBlockSizeX - 1) / g->dwBlockSizeX;
+        g->dwReserved1 = bytes;
+    }
+}
+#endif
+
 // All context operations share the same lock as the display mapping.
 static void clear_context(void)
 {
@@ -254,6 +280,12 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             } else
 #endif
             if (tex && !record_image(primary, s, tex)) forget8(owner, handle, 0);
+#ifdef RS_XPDM_DDI9
+            else if (tex && tex->levels == 1 && g->dwReserved1 && g->lPitch > 0 &&
+                     g->dwBlockSizeY <= (VRAM - g->fpVidMem) / (DWORD)g->lPitch &&
+                     g->dwBlockSizeY * (DWORD)g->lPitch >= g->dwReserved1)
+                owner->mip_bytes[tex - owner->images] = g->dwReserved1;
+#endif
 #else
             if (handle < RS8_HANDLES) {
                 RS8Image *tex = &owner->images[handle];
