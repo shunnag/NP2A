@@ -153,6 +153,10 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
         memcpy(data + a->mesh_bytes, &vs, sizeof vs);
         a->mesh_bytes += extra;
     } else rs8_mesh_uniforms_from(u, i, &c);
+    // Points use guard.xy for raster coverage. Triangles carry the
+    // validated viewport depth range in the unused second half.
+    u->guard.z = c.z0;
+    u->guard.w = c.z1;
     copy.image = a->map.materials[i].image;
     copy.bytes = length;
     copy.primitive = RS8_SINGLE;

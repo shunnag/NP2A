@@ -14,6 +14,8 @@
         float2 uv, uv1, uv2;
         uint material [[flat]];
         uint wide [[flat]];
+        float2 clipZ;
+        float2 depthRange [[flat]];
     };
     inline float4 meshMap(float4 v, constant float4 *m) {
         return v.x*m[0] + v.y*m[1] + v.z*m[2] + v.w*m[3];
@@ -33,6 +35,8 @@
         eyePosition = pos;
         MeshOutput out;
         out.position = meshMap(pos, c.projection);
+        out.clipZ = float2(out.position.z, out.position.w - out.position.z);
+        out.depthRange = c.guard.zw;
         out.material = c.material;
         out.wide = c.wide;
         float3 n = float3(0.f);
@@ -155,9 +159,23 @@
         return {v.position, max(1.f/16, size), v.diffuse, v.secondary, v.uv,
                 v.material, v.wide, uint(c.point.w), float3(center, size > 0.f ? 1.f/size : 0.f)};
     }
-    inline uint meshDepth(constant Material &m, float z) {
+    // Interpolate Z and W-Z in homogeneous space. The common perspective
+    // divisor cancels, even on a triangle with a vertex on the eye plane.
+    // Measure from the nearer endpoint to retain low bits at both ends.
+    // Use the rasterizer plane for slope bias and constant depth, where
+    // dividing two interpolated values could break a later EQUAL test.
+    inline uint meshDepth(constant Material &m, float z, float2 clipZ, float2 depthRange) {
         float dz = depthOffset(m);
-        if (m.output.slope) dz += as_type<float>(m.output.slope) * max(abs(dfdx(z)), abs(dfdy(z)));
+        if (m.output.slope || m.depth.d24s8) {
+            float slope = max(abs(dfdx(z)), abs(dfdy(z)));
+            if (m.output.slope) dz += as_type<float>(m.output.slope) * slope;
+            float w = clipZ.x + clipZ.y;
+            if (m.depth.d24s8 && slope > 0.f && w > 0.f && isfinite(w)) {
+                float range = depthRange.y - depthRange.x;
+                z = clipZ.x < clipZ.y ? depthRange.x + range * saturate(clipZ.x / w)
+                                      : depthRange.y - range * saturate(clipZ.y / w);
+            }
+        }
         return encodeDepth(m, z + dz);
     }
     inline RasterColor meshFinish(constant Material &m, RasterColor pixel, float4 src, float4 second,
@@ -227,7 +245,7 @@
                                  constant Material &m, device const uchar *ram) {
         constant Style &s = m.s;
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
-        uint z = meshDepth(m, v.position.z);
+        uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
         if (!m.depth.d24s8 && s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         float4 second = v.secondary;
@@ -247,7 +265,8 @@
         // to select the preceding texel on odd-sized sprites.
         float2 uv = (point.position.xy - point.center.xy) * point.center.z + .5f;
         MeshOutput v = {point.position, point.diffuse, point.secondary,
-                        point.sprite ? uv : point.uv, float2(0.f), float2(0.f), point.material, point.wide};
+                        point.sprite ? uv : point.uv, float2(0.f), float2(0.f), point.material, point.wide,
+                        float2(0.f), float2(0.f)};
         return meshShade(v, pixel, m, ram);
     }
     )

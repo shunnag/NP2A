@@ -578,6 +578,9 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     float rw = 1.f / p->p.w;
     if (!(rw > 1.e-18f && rw <= 1.e18f)) return false;
     RS8Vec ndc = p->p * rw;
+    // Coverage uses the rounded reciprocal. For D24 a second rounding
+    // in Z can change a comparison even on the same projected plane.
+    ndc.z = p->p.z / p->p.w;
     if (!rs8_finite(ndc) || fabsf(ndc.x) > rs8_guard + .01f || fabsf(ndc.y) > rs8_guard + .01f)
         return false;
     // The viewport scale and offset, on the other hand, round once.

@@ -19,6 +19,8 @@
         float4 t0, t1, t2, t3, t4, t5, t6, t7;
         uint material [[flat]];
         uint wide [[flat]];
+        float2 clipZ;
+        float2 depthRange [[flat]];
     };
     inline float4 vsElement(device const uint *p, uint type) {
         if (type < 4) {
@@ -105,7 +107,8 @@
         float4 p = all(isfinite(r[28])) ? r[28] : float4(as_type<float>(0x7fc00000u));
         return {p, floor(saturate(r[31])*255.f + .5f)*(1.f/255.f),
                 floor(secondary*255.f + .5f)*(1.f/255.f),
-                r[33], r[34], r[35], r[36], r[37], r[38], r[39], r[40], c.material, c.wide};
+                r[33], r[34], r[35], r[36], r[37], r[38], r[39], r[40], c.material, c.wide,
+                float2(p.z, p.w - p.z), c.guard.zw};
     }
     vertex VSOutput rs8VSVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
                                  constant RS8MeshState &c [[buffer(1)]],
@@ -188,7 +191,7 @@
         }
         device const RS8PSState *ps = (variant == 1 || directDXT5 || indexedPS14 || indexedPS20) && m.program ?
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
-        uint z = meshDepth(m, v.position.z);
+        uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
         if (!m.depth.d24s8 && s.z && !(ps && ps->program.writes_depth) &&
             !compare(s.compareZ, z, pixel.value.y)) return pixel;
         if (!all(isfinite(v.t0.xy)) || !all(isfinite(v.t1.xy)) || !all(isfinite(v.t2.xy))) return pixel;

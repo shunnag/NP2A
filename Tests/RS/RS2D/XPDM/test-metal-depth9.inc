@@ -44,3 +44,76 @@ static void metal_depth9(bool wide, bool compute, bool replay)
     free(original);
     state = saved;
 }
+
+// In clip space the two base corners have W=1, z=3/4 (or 1/4).
+// The top corner crosses the eye and the near (or far) plane. The
+// surviving edge lies at W=1/4. Its Y and the depth at every row can
+// be computed without using either rasterizer.
+static void metal_eye_depth(bool replay)
+{
+    enum { W = 224, H = 280 };
+    typedef struct { float x, y, w; uint32_t diffuse; } Vertex;
+    static const float eye[] = {-.375f, -.25f, -.125f, -.03125f, -.001f, -0x1p-16f, -0x1p-32f,
+                                0.f, 0x1p-32f, 0x1p-16f, .001f, .0625f, .125f, .1875f, .23f};
+    static const float range[][2] = {{0,1}, {.125f,.75f}, {.752f,.9f}};
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = W, .height = H, .vertices = 0x100000, .bytes = 3*sizeof(Vertex),
+        .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = 192,
+        .stride = sizeof(Vertex), .fvf = 0x42, .style = {.cull = 1, .shade = 2,
+            .stage = {.color = 1, .alpha = 1}, .z = 1, .write_z = 1, .compare_z = 8}};
+    RS8Transform t = {.width = W, .height = H};
+    for (unsigned j = 0; j < 4; ++j) t.world[5*j] = t.view[5*j] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    unsigned checked = 0, total = 0;
+    for (unsigned r = 0; r < sizeof range / sizeof *range; ++r) for (unsigned far = 0; far < 2; ++far)
+    for (unsigned k = 0; k < sizeof eye / sizeof *eye; ++k) {
+        memcpy(&t.near_z, &range[r][0], 4);
+        memcpy(&t.far_z, &range[r][1], 4);
+        t.projection[10] = far ? 0 : 0x3f800000;
+        t.projection[14] = far ? 0x3e800000 : 0xbe800000;
+        Vertex v[] = {{0,.25f,eye[k],~0u}, {-.5f,-.5f,1,~0u}, {.5f,-.5f,1,~0u}};
+        memcpy(input, v, sizeof v);
+        uint16_t ix[192*3] = {0,1,2};
+        memcpy(input+0x10000, ix, sizeof ix);
+        memset(target.view[0].xrgb, 0, H*target.view[0].stride*4);
+        RS8View z = mesh_ramp_draw(&d, &q, &t, replay);
+        double cut = (-.5 + .75*.75/(1.-eye[k]))/.25;
+        double start = round((1.-cut)*(.5*H)*256)/256, end = .75*H;
+        for (unsigned y = (unsigned)ceil(start)+1; y < end; ++y) {
+            unsigned at = y*z.stride + W/2;
+            double depth = .75*(y-start)/(end-start);
+            double ref = range[r][0] + ((double)range[r][1]-range[r][0])*(far ? 1.-depth : depth);
+            unsigned error = (unsigned)abs((int)(z.d24s8[at] >> 8) - (int)round(ref*16777215.));
+            assert(z.xrgb[at] && error <= 4);
+            total += error;
+            ++checked;
+        }
+    }
+    assert(checked == 9576 && 2*total <= checked);
+    // A flat surface with varying W must not dither by one depth code.
+    // This ratio drifted by one step when reconstructed per fragment.
+    q.bytes = 4*sizeof(Vertex);
+    t.near_z = t.projection[14] = 0;
+    t.far_z = 0x3f800000;
+    const float plane = .33387f;
+    memcpy(&t.projection[10], &plane, 4);
+    const Vertex quad[] = {{-.5f,.5f,.5f,~0u}, {1,1,1,~0u}, {-2,-2,2,~0u}, {4,-4,4,~0u}};
+    uint16_t ix[192*3] = {0,1,2,2,1,3};
+    memcpy(input, quad, sizeof quad);
+    memcpy(input+0x10000, ix, sizeof ix);
+    memset(target.view[0].xrgb, 0, H*target.view[0].stride*4);
+    RS8View z = mesh_ramp_draw(&d, &q, &t, replay);
+    for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned at = y*z.stride + x;
+        assert(z.xrgb[at] && (z.d24s8[at] >> 8) == (unsigned)round(plane*16777215.));
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}

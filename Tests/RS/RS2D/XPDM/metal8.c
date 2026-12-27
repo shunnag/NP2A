@@ -1177,6 +1177,9 @@ int main(void)
     puts("RS-GPU replay at four viewport edges, 186 D24 samples within 2 steps, no scissor leaks");
     for (unsigned mask = 0; mask < 8; ++mask) metal_depth9(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");
+    metal_eye_depth(false);
+    metal_eye_depth(true);
+    puts("RS-GPU 19152 eye-plane depth samples within four steps and 125440 flat depths exact");
     mesh_multipass(true, false, false, false);
     mesh_multipass(false, true, false, false);
     mesh_multipass(true, true, true, false);
