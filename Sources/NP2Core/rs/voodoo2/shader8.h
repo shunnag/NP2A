@@ -287,6 +287,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_ABS(x) abs(x)
 #define PS_COMBINE(m, f, d, a, b, second) combine((m)->stage, f, d, a, b, second)
 #define PS_FILTER(ram, m, i, uv, lod, g, b) filteredGrad(ram, (m)->face[i], (m)->stage, uv, lod, g, b)
+#define PS_FILTER_MIP(ram, m, uv, p) filterMip(ram, (m)->face[0], (m)->stage, uv, p)
 #define PS_SLICE(ram, m, uv, level, linear) fetchMip(ram, (m)->face[0], (m)->stage, uv, level, (linear) != 0)
 #define PS_RGBA rgba
 #define PS_FLOOR floor

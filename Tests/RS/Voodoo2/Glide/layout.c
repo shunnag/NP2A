@@ -84,6 +84,17 @@ static void test_resolutions(void)
 
 static void test_lod_state(void)
 {
+    unsigned stored = glide_detail(0xe2, -1, 3, .5f);
+    assert(stored == 0xff7fe2);
+    assert(glide_detail(stored, -33, 0, 1) == stored);
+    assert(glide_detail(stored, 32, 0, 1) == stored);
+    assert(glide_detail(stored, 1, 8, 1) == stored);
+    assert(glide_detail(stored, 1, 0, -1) == stored);
+    assert(glide_detail(stored, 1, 0, NAN) == stored);
+    assert(glide_detail(stored, 1, 0, INFINITY) == stored);
+    assert(glide_detail(stored, -32, 7, 1) == 0x1e0ffe2);
+    assert(glide_bias(stored, .25f) == 0xff7f06);
+    assert(glide_detail(stored, 0, 0, 0) == 0xe2);
     for (unsigned mode = 0; mode < 4; ++mode) {
         assert(glide_bias(mode, NAN) == mode);
         assert(glide_lod(glide_bias(mode, -10000.f)) == -8.f);

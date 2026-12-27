@@ -31,6 +31,10 @@ RS-GPU 0.8.3 以降でピクセルシェーダー 1.4 が使える場合は、�
 例  A:\RSGLTEST.EXE /pair
 Glide 2 の /legacy は色とアルファの合成、固定色、状態の復元、ポリゴンを検査します。
 例  A:\RSGLTEST.EXE /legacy
+Glide 2 と 3 の /detail は、距離に応じた細部の強調と偶数・奇数の縮小画像の合成を検査します。
+対応する Mac 版と RS-GPU 0.7.27 または 0.8.39 以降が必要です。
+例  A:\RSGLTEST.EXE /detail
+それぞれ 6 画面、393216 画素を照合します。
  /ncc は YIQ と AYIQ の変換表、透明度、書き換え、2 個の TMU を検査します。
 例  A:\RSGL3TST.EXE /ncc
 Glide 2 と 3 でそれぞれ 6 画面、294912 画素を照合します。

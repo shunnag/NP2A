@@ -10,7 +10,7 @@ enum {
     HAVE_INPUTS = 1, USE_IMAGE = 2, USE_RGB = 4, USE_ALPHA = 8, USE_DEPTH = 16,
     USE_LIGHT = 64, INVERT_LIGHT = 128,
     SRC_ZERO = 0, SRC_ONE, SRC_RGB, SRC_ALPHA, SRC_TEXTURE, SRC_TEXTURE_A,
-    SRC_CONSTANT, SRC_CONSTANT_A, SRC_Z, SRC_LIGHT = 13, COMPLEMENT = 16
+    SRC_CONSTANT, SRC_CONSTANT_A, SRC_Z, SRC_LIGHT = 13, COMPLEMENT = 32
 };
 
 // invert(clamp(f * (other - sub) + add)). Keep the difference signed.

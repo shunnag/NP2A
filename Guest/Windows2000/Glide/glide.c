@@ -9,6 +9,7 @@
 #include "layout.h"
 #include "../../../Sources/NP2Core/rs/nd2_lfb.h"
 #include "../../../Sources/NP2Core/rs/voodoo2/glide8.h"
+#include "../../../Sources/NP2Core/rs/voodoo2/mip8.h"
 #include "tmupipe.h"
 #include "gamma.h"
 #include "lod.h"
@@ -94,7 +95,7 @@ static struct {
     D3DLOCKED_RECT rect, rect_z;
     unsigned lock_type, lock_target, lock_origin, lock_format, lock_layout;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
-    BOOL glide_depth, lod_supported, glide_mips;
+    BOOL glide_depth, lod_supported, glide_mips, glide_tmu;
     BOOL timing, pages;
     unsigned page, swap_phase, rotation;
 #ifdef RS_GLIDE21
@@ -302,6 +303,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.glide_depth = aux && rs;
     g.lod_supported = got_caps && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS);
     g.glide_mips = rs && g.lod_supported && display_query(RS8_GLIDE_MIP_QUERY) == RS8_GLIDE_MIP_REPLY;
+    g.glide_tmu = g.glide_mips && g.ps14 && display_query(RS8_GLIDE_TMU_QUERY) == RS8_GLIDE_TMU_REPLY;
     g.timing = rs && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
     g.pages = pages && g.timing && display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
     g.gamma_supported = rs && got_caps && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA);

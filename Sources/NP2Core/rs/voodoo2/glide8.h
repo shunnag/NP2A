@@ -10,6 +10,8 @@ enum {
     RS8_GLIDE_TAG = 0x47500000, RS8_GLIDE_Z = 0x5800,
     RS8_GLIDE_MIP_QUERY = 0x5253474d, RS8_GLIDE_MIP_REPLY = 0x474d0001,
     RS8_GLIDE_MIP_TAG = 0x4d800000,
+    RS8_GLIDE_TMU_QUERY = 0x52534746, RS8_GLIDE_TMU_REPLY = 0x47460001,
+    RS8_GLIDE_TMU_TAG = 0x4e800000,
     // Read-only display status. Bits 0..9 and 16..26 are the vertical
     // and horizontal counters. The tag includes the raster-valid bit.
     RS8_GLIDE_BEAM_QUERY = 0x52534742, RS8_GLIDE_BEAM_TAG = 0x48004000,
@@ -81,4 +83,18 @@ static inline unsigned rs8_glide_selectors(unsigned token)
     if ((token & 0xff800000u) != RS8_GLIDE_MIP_TAG || ((token >> 16) & 7) > 4) return 0;
     unsigned s = (token >> 19) & 15;
     return (s & 3) == 3 || (s >> 2) == 3 ? 0 : s;
+}
+
+// With this tag only, a ps_1_4 Glide draw can supply tDetail, LOD
+// range and parity in the two otherwise unused D3DTSS_BORDERCOLORs.
+static inline unsigned rs8_glide_tmu_tag(unsigned mode, int bias, unsigned selectors)
+{
+    return RS8_GLIDE_TMU_TAG | (selectors << 19) | (mode << 16) | ((unsigned)bias & 65535);
+}
+
+static inline unsigned rs8_glide_tmu_valid(unsigned token)
+{
+    unsigned s = (token >> 19) & 15;
+    return (token & 0xff800000u) == RS8_GLIDE_TMU_TAG && ((token >> 16) & 7) <= 4 &&
+           (s & 3) != 3 && (s >> 2) != 3;
 }

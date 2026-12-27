@@ -3,24 +3,27 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "tmupipe.h"
 
-static RS8Color texture_reference(TexOp op, RS8Color local, RS8Color incoming)
+static RS8Color texture_reference(TexOp op, RS8Color local, RS8Color incoming,
+                                  double detail, double fraction)
 {
     RS8Color out;
     for (unsigned i = 0; i < 4; ++i) {
         Combine e = i == 3 ? (Combine){op.alpha, op.af, 0, 0, op.inverse_alpha} :
                              (Combine){op.rgb, op.rf, 0, 0, op.inverse_rgb};
-        out[i] = (float)reference(e, local[i], incoming[i], local.w, incoming.w, 0, 0);
+        out[i] = (float)reference(e, local[i], incoming[i], local.w, incoming.w, fraction, detail);
     }
     return out;
 }
 
-static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, int full, int light)
+static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, int full, int light, int tmu)
 {
     // Different W and different coordinates. Sample texel 0 of the first
     // image and texel 1 of the second image with a perspective divide.
     uint32_t ram[4] = {seed, ~seed, seed << 16, seed * 23u + 71u};
-    RS8Color up = texture_reference(op[1], rs8_rgba(ram[3]), (RS8Color)0.f);
-    RS8Color expected = texture_reference(op[0], rs8_rgba(ram[0]), up);
+    RS8Color up = texture_reference(op[1], rs8_rgba(ram[3]), (RS8Color)0.f,
+                                    tmu ? 79./255. : 0., tmu ? 192./255. : 0.);
+    RS8Color expected = texture_reference(op[0], rs8_rgba(ram[0]), up,
+                                          tmu ? 128./255. : 0., tmu ? 64./255. : 0.);
     const uint32_t vertex = 0x905597be;
     RS8Color v = rs8_rgba(vertex);
     uint32_t key = key_test > 2 ? vertex : rs8_pack(expected);
@@ -47,7 +50,7 @@ static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, i
     if (light) assert((c.inputs & USE_LIGHT) && !fixed_combine(c.rgb).op);
     if (key_test) key_combine(&c, rgb.other, 0, key, op[0].inverse_rgb, 1);
     TexturePipe pipe;
-    texture_pipe(&pipe, op, &c, 1);
+    texture_pipe(&pipe, op, &c, 1, tmu);
     if (light && !full) assert(pipe.needs_low == NEED_OPACITY);
     if (!pipe.needs_low) return 0;
     GlideProgram p;
@@ -69,6 +72,23 @@ static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, i
     RS8PSFace face = {0};
     face.v[0].t[0] = (RS8Color){.125f,.25f,0.f,.5f};
     face.v[0].t[1] = (RS8Color){.1875f,.125f,0.f,.25f};
+    RS8Color step = (RS8Color)0.f;
+    if (tmu) {
+        if (!(c.inputs & USE_SECOND)) face.v[0].t[0] *= 2.f;
+        for (unsigned j = 0; j < 2; ++j) {
+            RS8Color uv = face.v[0].t[j];
+            face.v[1].t[j] = face.v[2].t[j] = uv;
+            face.v[1].t[j].x += .5f * uv.w;
+            RS8Stage *s = &state.map[j].stage;
+            s->u = 1;
+            s->v = 1 | RS8_MIP_FLOOR;
+            s->mip = 2;
+            rs8_set_levels(s, j ? 0x3f400000 : 0x3e800000, 0);
+            s->color = rs8_tmu_word((j ? 79 : 128) | (9 << 8) | (7 << 14), 7, 3, 0);
+            assert(rs8_append_level(state.map[j].face, 8*j, 4));
+        }
+        step = (RS8Color){1,0,0,1};
+    }
     if (key_test > 2) {
         unsigned offset = c.inputs & USE_SECOND ? 2 : 1;
         float lo[3], hi[3];
@@ -79,7 +99,7 @@ static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, i
     float z = .5f;
     RS8Color actual = v;
     int passed = rs8_ps14_fragment((const uint8_t *)ram, &state, &face, (RS8Color){1,0,0,0},
-                                   &actual, (RS8Color).5f, 1, (RS8Color)0.f, &z, 0);
+                                   &actual, (RS8Color).5f, 1, step, &z, 0);
     assert(passed == !(key_test & 1));
     if (passed) for (unsigned j = 0; j < 4; ++j)
         assert(fabsf(actual[j] - expected[j]) < .000001f);
@@ -108,19 +128,33 @@ static void test_textures(void)
             {ops[i],factors[f],ops[a],factors[(flags+f)%8],flags&1,flags&2},
             {ops[j],factors[(f+a)%8],ops[(i+j)%11],factors[(f+j)%8],flags&4,flags&8}
         };
-        total += test_pipe(stage, next(), 0, 0, 0);
-        total += test_pipe(stage, next(), (i+f+a+j+flags)%5, 1, 0);
-        total += test_pipe(stage, next(), (i+f+a+j+flags)%5, 1, 1);
+        total += test_pipe(stage, next(), 0, 0, 0, 0);
+        total += test_pipe(stage, next(), (i+f+a+j+flags)%5, 1, 0, 0);
+        total += test_pipe(stage, next(), (i+f+a+j+flags)%5, 1, 1, 0);
     }
+    unsigned dynamic = 0;
+    const unsigned weights[] = {4,5,12,13};
+    for (unsigned a = 0; a < 11; ++a)
+    for (unsigned b = 0; b < 11; ++b)
+    for (unsigned i = 0; i < 16; ++i)
+    for (unsigned j = 0; j < 16; ++j) {
+        TexOp stages[2] = {
+            {ops[a],weights[i&3],ops[b],weights[i>>2],j&1,j&2},
+            {ops[b],weights[j&3],ops[a],weights[j>>2],i&1,i&2}
+        };
+        dynamic += test_pipe(stages, next(), 0, 0, 0, 1);
+        dynamic += test_pipe(stages, next(), (i+j)%5, 1, i&1, 1);
+    }
+    printf("Glide: %u detail and LOD fraction pipelines including chroma and alpha lighting OK\n", dynamic);
     TexOp modulate[] = {{3,1,3,1,0,0},{1,0,1,0,0,0}};
     for (unsigned i = 0; i < 256; ++i)
-        total += test_pipe(modulate, next(), 1+i%2, 0, 0);
+        total += test_pipe(modulate, next(), 1+i%2, 0, 0, 0);
     for (unsigned i = 0; i < 256; ++i) for (unsigned flags = 0; flags < 4; ++flags) {
         TexOp single[] = {{1,0,1,0,0,flags&1},{0}};
-        total += test_pipe(single, (i << 24) | (flags >> 1), 0, 0, 1);
+        total += test_pipe(single, (i << 24) | (flags >> 1), 0, 0, 1, 0);
     }
     TexOp saturated[] = {{8,2,7,3,1,1},{16,1,9,3,1,1}};
     for (unsigned i = 0; i < 4096; ++i)
-        total += test_pipe(saturated, next(), i%5, 1, 0);
+        total += test_pipe(saturated, next(), i%5, 1, 0, 0);
     printf("Glide: %u texture pipelines, independent W, keyed modulation and texture alpha lighting OK\n", total);
 }

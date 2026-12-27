@@ -628,21 +628,34 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     DWORD token = q->style.bias;
     BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind != RS8_POINTS &&
                  !(op & RS8_OUTPUT9);
-    unsigned selectors = glide && f->glide_mips ? rs8_glide_selectors(token) : 0;
-    unsigned z = selectors ? rs8_glide_tag((token >> 16) & 7, 0) : token;
+    BOOL tmu = glide && f->glide_tmu && f->active_ps && f->active_ps->ps14 && rs8_glide_tmu_valid(token);
+    unsigned selectors = tmu ? (token >> 19) & 15 :
+                         glide && f->glide_mips ? rs8_glide_selectors(token) : 0;
+    unsigned z = (selectors || tmu) ? rs8_glide_tag((token >> 16) & 7, 0) : token;
     unsigned mode = glide && q->style.z == 1 ? rs8_glide_mode(z) : 0;
     RS8Stage *a = &q->style.stage, *b = &f->second.layer.stage;
+    unsigned color0 = a->color, color1 = b->color;
+    if (tmu) {
+        // Fixed-function colour ops are unused by a pixel shader.
+        // Preserve both the DP2 combiner and the border state on return.
+        if (rs8_tmu_valid(f->border[0])) a->color = f->border[0];
+        if (rs8_tmu_valid(f->border[1])) b->color = f->border[1];
+    }
     if (selectors) {
         if ((a->mip & 3) == 2) a->v |= (selectors & 3) * RS8_MIP_FLOOR;
         if ((b->mip & 3) == 2) b->v |= (selectors >> 2) * RS8_MIP_FLOOR;
     }
     if (mode) q->style.z = mode;
-    if (mode || selectors) q->style.bias = mode ? token & 65535 : 0;
+    if (mode || selectors || tmu) q->style.bias = mode ? token & 65535 : 0;
     // Keep the running total in the guest. Overlapping intervals share
     // one counted draw. Clears, target exchanges and presents are excluded.
     if (f->counting) op |= RS8_COUNT_SAMPLES;
     op |= sample_flags8(f, FALSE);
     BOOL sent = send8(f, op);
+    if (tmu) {
+        a->color = color0;
+        b->color = color1;
+    }
     if (selectors) {
         a->v &= ~RS8_GLIDE_MIP_BITS;
         b->v &= ~RS8_GLIDE_MIP_BITS;

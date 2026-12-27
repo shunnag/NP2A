@@ -47,7 +47,8 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
         }
         PS_SHARED const RS8PSMap *s = m->map + dst;
         unsigned arg = i->src[0], reg = arg & 255, divide = arg >> 24;
-        int vary = i->op == 66 && rs8_ps14_vary(s);
+        int tmu = i->op == 66 && dst < 2 && rs8_tmu_active(s->stage.color);
+        int vary = i->op == 66 && (tmu || rs8_ps14_vary(s));
         // Evaluate the two adjacent lanes only when filter choice
         // depends on the footprint. Project before measuring it.
         RS8UV uv[3];
@@ -85,6 +86,16 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
                 lod = rs8_volume_lod(s, rs8_quad_gradient(unit, uv[0], uv[1], uv[2]), z[1]-z[0], z[2]-z[0]);
             // Helper lanes lie one step across the aligned pair in X or Y.
             unsigned cell = phase ^ (lane == 2 ? 4u : lane);
+            if (tmu) {
+                // Only negotiated Glide draws reserve r4/r5 for these
+                // per-fragment factors. Recompute them after a phase.
+                RS8TmuSample sample = rs8_tmu_sample(s->stage.color, s->stage.u, s->stage.v,
+                    s->stage.mip, PS_MIN_FILTER(s->stage), s->stage.mag, s->face[0].levels - 1, lod, cell);
+                r[dst] = PS_FILTER_MIP(ram, s, uv[lane], sample.mip);
+                RS8Color factors = {sample.detail, sample.fraction, 0.f, 0.f};
+                r[4+dst] = factors;
+                continue;
+            }
             lod = rs8_mip_lod(s->stage.v, lod, cell);
             RS8Color g = PS_SPLAT(0.f);
             if (vary && PS_MIN_FILTER(s->stage) > 3)

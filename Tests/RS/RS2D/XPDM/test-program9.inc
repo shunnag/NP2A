@@ -400,6 +400,29 @@ static void test_ps9(void)
     assert(!PS9(0x10036, 19, 20, RS8_PS20, 0x02000001, 0x800f0800, 0xa0e40000, 0xffff));
     assert(!PS9(0x10019, 15, 9));
     f.ps13 = f.ps14 = f.ps20 = TRUE;
+    // The private colour word exists only while sending a negotiated
+    // ps_1_4 draw. State blocks and ordinary draws keep the DP2 values.
+    unsigned old_color = f.packet.style.stage.color;
+    unsigned tag = rs8_glide_tmu_tag(0, 0, 0);
+    unsigned descriptor = rs8_tmu_word(0x1c67f, 5, 3, 0);
+    assert(!f.address_modes && !f.has_border && !f.glide_tmu);
+    f.address_modes = TRUE;
+    assert(PS9(0x10019, 15 << 16, descriptor, 0x10008, 47, tag));
+    assert(PS9(0x10036, 217, 20, RS8_PS14, 1, 0x800f0000, 0xa0e40000, 0xffff));
+    assert(PS9(0x10038, 217, 0x10034, 4, 0, 1));
+    assert(sent_style.stage.color == old_color && sent_style.bias == tag);
+    f.glide_tmu = TRUE;
+    assert(PS9(0x10034, 4, 0, 1));
+    assert(sent_style.stage.color == descriptor && !sent_style.bias);
+    assert(f.packet.style.stage.color == old_color && f.packet.style.bias == tag &&
+           f.border[0] == descriptor);
+    assert(PS9(0x10038, 18, 0x10034, 4, 0, 1));
+    assert(sent_style.stage.color == old_color && sent_style.bias == tag);
+    assert(PS9(0x10037, 217, 0x10019, 15 << 16, 0, 0x10008, 47, 0));
+    // has_border is sticky. Reset it with the mock device features
+    // before the independent D3D9 border capability test below.
+    assert(f.has_border && !f.border[0]);
+    f.has_border = f.address_modes = f.glide_tmu = FALSE;
     DWORD multi[] = {0x10036, 219, 44, RS8_PS20, 0x02000001, 0x800f0000, 0xa0e40000,
                      0x02000001, 0x800f0800, 0x80e40000, 0x02000001, 0x800f0801, 0x80e40000, 0xffff};
     assert(!block_send8(&f, multi, sizeof multi, 1));

@@ -1571,7 +1571,7 @@ static void linear_writes(void)
                 .width=W, .height=H, .color=RGB, .pitch=1280, .z=Z, .z_pitch=1296,
                 .right=W, .bottom=H, .alpha=255, .compare=1, .test=7, .src=1,
                 .dst=5, .write_rgb=1};
-    assert(nd2_features2(get(ND2_GPU_FEATURES2), ND2_PIXEL_PIPE | ND2_LFB_READBACK | ND2_VOLUME));
+    assert(nd2_features2(get(ND2_GPU_FEATURES2), ND2_PIXEL_PIPE | ND2_LFB_READBACK | ND2_VOLUME | ND2_GLIDE_TMU));
     put(24, 2);
     assert(bind_linear(p) == ND2_UNSUPPORTED);
     put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);

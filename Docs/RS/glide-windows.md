@@ -505,7 +505,7 @@ Mac 側は `--glide-3df` と `--glide-api` で指定します。
 
 `grTexCombineFunction` と `guTexCombineFunction` は同じ設定を使います。
 2 個の TMU での加減算、乗算、通過、単色、片方の画像を使う設定を検査しています。
-細部強調と 2 個の TMU による LOD 小数部での合成には制限があります。
+細部強調と LOD 小数部での合成は、下記の RS-GPU 0.7.27 または 0.8.39 以降で使えます。
 `grDrawPlanarPolygon`、`grDrawPlanarPolygonVertexList`、
 `guDrawPolygonVertexListWithClip` は凸多角形を三角形に分けて切り抜きます。
 
@@ -620,6 +620,39 @@ Glide 2・3 の [`grTexLodBiasValue`](https://www.bitsavers.org/components/3dfx/
 `A:\RSGLTEST.EXE /lod` と `A:\RSGL3TST.EXE /lod` では、それぞれ 3 解像度で 294,912 画素を検査します。
 Mac 側の `--glide-lod` では座標の偶奇から独立に算出した 49,152 画素と比較します。
 最後の区画では TMU 0 の白い 1×1 画像と、TMU 1 のディザで選んだ赤または緑を乗算します。
+
+### 細部の強調と2個のTMUでの合成
+
+対応する Mac 版と RS-GPU 0.7.27 または 0.8.39 以降で
+[`grTexDetailControl`](https://www.gamers.org/dEngine/xf3D/glide/glideref.htm)、
+`DETAIL_FACTOR`、`LOD_FRACTION` とそれぞれの補数を使えます。
+2 個のテクスチャユニット（TMU）で座標と遠近補正を独立に扱います。
+
+- 細部強調では、最長辺が 256 の画像を基準にした LOD を使います。
+  関数仕様に合わせてサンプラーの補正を加える前に差を取り、負なら 0 にします。
+  指定した 2 のべき乗を掛け、8 ビットの上限で止めます。
+  [Voodoo2 の tDetail の説明](https://www.bitsavers.org/components/3dfx/Voodoo2_Spec_r1.16_199912.pdf#page=84)
+  の式には `max` とあります。ここでは `detailMax` を最大値とする関数仕様を採用しました。
+- 縮小画像の合成では、補正、ディザ、上下限を適用した後の小数部を 8 ビットで取り出します。
+  三線形補間では絶対 LOD の偶奇で重みが入れ替わります。別々の TMU に偶数段と奇数段を
+  転送した場合は、各 TMU が実際に持つ段を参照します。全段を同じ TMU に転送して
+  [2 回に分ける方法](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/tests/test20.c#L211-L295)
+  では、各回の描画で係数から対象の段を選びます。
+
+`RS8_GLIDE_TMU_QUERY` への応答を確認してから、Glide のシェーダーで使わない境界色欄に
+設定を渡します。ドライバは専用の印が付いた投影済みの `ps_1_4` 描画の送信中だけ
+固定機能の色演算欄にその値を転記します。状態ブロックと通常の Direct3D 描画には持ち越しません。
+古い本体と組み合わせると従来の合成を使います。
+
+`A:\RSGLTEST.EXE /detail` と `A:\RSGL3TST.EXE /detail` は、細部の係数、上限値、状態復元、
+アルファ判定、偶数段と奇数段、全段からの選択を各 6 画面、393,216 画素で調べます。
+フィルタや合成方法を変えずに画像だけを切り替えたときの先頭段と偶奇も確認します。
+DDI 8 と DDI 9 で確認しました。Mac 側では `--glide-detail` を使います。
+DDI 9 と署名済み通常版の組み合わせでは、Glide 2 と 3 で最終表示の 65,536 画素が
+それぞれ一致し、各 792 面を Metal で処理しました。描画拒否と再実行は 0 件です。
+[CPU と Metal の比較](../../Tests/RS/RS2D/XPDM/test-metal-ps8.inc)には
+奥行きの異なる 2 枚のテクスチャ、合成、再実行が含まれます。
+実機の Voodoo2 と画素単位で比較した値ではありません。
 
 ### Glide 3 の鏡面反復
 

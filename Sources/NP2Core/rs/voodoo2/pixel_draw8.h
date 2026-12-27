@@ -11,6 +11,10 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
         if (!rs8_address_valid(s) ||
             s->mag < 1 || s->mag > 2 || s->min < 1 || s->min > RS8_MIN_LIMIT || !rs8_mip_valid(s)) return false;
         unsigned faces = ps->cubes & (1u << j) ? 6 : 1;
+        bool tmu = rs8_tmu_active(s->color);
+        if (tmu && (ps->model20 || !ps->program.phase14 || cascade || j >= 2 ||
+                    faces != 1 || (ps->cubes & rs8_volume_bit(j)) || s->min > 2 ||
+                    !rs8_tmu_valid(s->color) || rs8_max_mip(s->u))) return false;
         request.state.address = maps[j];
         if (ps->cubes & rs8_volume_bit(j)) {
             RS8Volume v;
@@ -32,6 +36,12 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
                                          (j && rs8_bump(ps->map[j-1].stage.color)))))) return false;
             if (faces == 6 && (!rs8_dimension(im->width) || im->width != im->height || im->width != m->face->width ||
                 im->levels != m->face->levels || im->format != m->face->format)) return false;
+        }
+        if (tmu) {
+            unsigned top = (s->color >> 17) & 15u;
+            const RS8Image *im = m->face;
+            if ((im->width > im->height ? im->width : im->height) != (256u >> top) ||
+                im->levels > 9 - top) return false;
         }
         if (ps->model20 && (((RS8PS20State *)ps)->helpers & (1u << j)) && !rs8_ps14_vary(m))
             ((RS8PS20State *)ps)->helpers &= ~(1u << j);

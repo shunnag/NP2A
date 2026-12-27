@@ -221,6 +221,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
                               rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         owner->glide_pages = owner->glide_timing && primary->front565;
         owner->glide_mips = primary->glide_mips;
+        owner->glide_tmu = primary->glide_tmu;
         owner->ps13 = primary->ps13;
         owner->ps14 = primary->ps14;
         owner->address_modes = primary->address_modes;

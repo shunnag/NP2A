@@ -62,7 +62,7 @@ static unsigned required_inputs(void)
         g.combine = combiner(&s->rgb, &s->alpha, op->inverse_rgb, op->inverse_alpha, needs_alpha(s),
                              g.ps14 && s->texture_lighting);
         if (s->chroma) key_combine(&g.combine, s->rgb.other, s->constant, s->key, op->inverse_rgb, g.ps14);
-        texture_pipe(&g.pipe, op, &g.combine, g.ps14);
+        texture_pipe(&g.pipe, op, &g.combine, g.ps14, g.glide_tmu);
         if (s->fog == 1) g.combine.inputs |= USE_ALPHA;
     }
     return g.combine.inputs;
@@ -117,6 +117,24 @@ static BOOL apply_program(const Combiner *c)
            success(IDirect3DDevice8_SetPixelShaderConstant(g.dev, 0, constants, c->key_source ? 8 : 5));
 }
 
+// The public two-pass trilinear mode supplies a full chain and changes
+// only the combine factor. Its first pass selects even levels and its
+// complementary pass odd ones. Explicit split chains take precedence.
+static unsigned tmu_word(const State *s, unsigned j)
+{
+    const Layout *l = &s->image[j].layout;
+    const TexOp *op = s->op + j;
+    unsigned mip = s->sampler[j].mip, mask = l->mask;
+    int blend = (mip & 3) == MIP_BLEND;
+    if (blend && mask == 3) {
+        unsigned factor = (op->rf & 7) == 5 ? op->rf : op->af;
+        int other = j && (factor & 7) != 5;
+        if (other) factor = (s->op->rf & 7) == 5 ? s->op->rf : s->op->af;
+        if ((factor & 7) == 5) mask = (!!(factor & 8) ^ other) ? 2 : 1;
+    }
+    return rs8_tmu_word(mip >> 8, l->large, mask, blend);
+}
+
 static BOOL apply_texture(void)
 {
     unsigned used = required_inputs();
@@ -126,6 +144,12 @@ static BOOL apply_texture(void)
         IDirect3DTexture8 *image = NULL;
         if (needed && (!g.state.image[i].bound || !(image = get_image(i)))) return FALSE;
         if (!success(IDirect3DDevice8_SetTexture(g.dev, i, (IDirect3DBaseTexture8 *)image))) return FALSE;
+        // grTexSource can invalidate only the bindings. Send the
+        // descriptor here even if the combiner and filter didn't change.
+        if (g.pipe.factors) {
+            DWORD word = needed ? tmu_word(&g.state, i) : 0;
+            if (!success(IDirect3DDevice8_SetTextureStageState(g.dev, i, D3DTSS_BORDERCOLOR, word))) return FALSE;
+        }
         if (i) g.second_bound = needed;
     }
     g.texture_dirty = FALSE;
@@ -161,7 +185,9 @@ static BOOL apply_state(void)
     if (g.glide_mips) {
         unsigned modes = glide_selector(s->sampler[0].mip);
         if (g.second_bound) modes |= glide_selector(s->sampler[1].mip) << 2;
-        R(ZBIAS, rs8_glide_mip_tag(g.glide_depth ? s->depth : 0, s->bias, modes));
+        unsigned depth = g.glide_depth ? s->depth : 0;
+        R(ZBIAS, g.pipe.factors ? rs8_glide_tmu_tag(depth, s->bias, modes) :
+                                   rs8_glide_mip_tag(depth, s->bias, modes));
     } else if (g.glide_depth) R(ZBIAS, rs8_glide_tag(s->depth, s->bias));
     R(ZWRITEENABLE, s->write_z);
     R(ZFUNC, s->compare + 1);

@@ -24,7 +24,7 @@ typedef struct {
     ULONG cards;
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, npot, volume, ps20, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
-    BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, anisotropy, raster;
+    BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, glide_tmu, anisotropy, raster;
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
     BOOL multisample;
     ULONG last_blank;
@@ -308,7 +308,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                   escape == ND2_LFB_BEGIN || escape == ND2_LFB_END;
     if (!so || (!linear && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
-                escape != RS8_GLIDE_TRIPLE_QUERY) ||
+                escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY) ||
         (escape == ND2_LFB_BEGIN ? !in || in_size != sizeof(ND2Lfb) : in_size != 0) || out_size) return 0;
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
@@ -333,6 +333,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         return ok ? ND2_LFB_REPLY : 0;
     }
     BOOL mip = enabled && primary->glide_mips && primary->sampler_lod;
+    BOOL tmu = mip && primary->glide_tmu;
     BOOL pages = (escape == RS8_GLIDE_PAGE_QUERY || escape == RS8_GLIDE_TRIPLE_QUERY) &&
                  enabled && primary->front565 &&
                  queue_supported(primary) &&
@@ -351,6 +352,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     if (escape == RS8_GLIDE_PAGE_QUERY) return pages ? RS8_GLIDE_PAGE_REPLY : 0;
     if (escape == RS8_GLIDE_TRIPLE_QUERY) return pages ? RS8_GLIDE_TRIPLE_REPLY : 0;
     if (escape == RS8_GLIDE_MIP_QUERY) return mip ? RS8_GLIDE_MIP_REPLY : 0;
+    if (escape == RS8_GLIDE_TMU_QUERY) return tmu ? RS8_GLIDE_TMU_REPLY : 0;
     return enabled ? RS8_GLIDE_REPLY : 0;
 }
 #endif

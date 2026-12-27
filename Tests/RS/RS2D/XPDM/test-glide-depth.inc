@@ -1,7 +1,50 @@
 // All representable W intervals, plus a complete TL colour/Z readback.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static void check_glide_tmu(void)
+{
+    for (unsigned mode = 0; mode <= 5; ++mode)
+    for (unsigned pair = 0; pair <= 15; ++pair) {
+        unsigned t = rs8_glide_tmu_tag(mode, -19, pair);
+        assert(rs8_glide_tmu_valid(t) == (mode <= 4 && (pair & 3) != 3 && pair < 12));
+        assert(!rs8_glide_mode(t) && !rs8_glide_selectors(t) &&
+               !rs8_glide_swap_valid(t) && !rs8_glide_page_valid(t));
+    }
+    assert(!rs8_tmu_valid(0) && !rs8_tmu_valid(rs8_tmu_word(0, 9, 3, 0)));
+    assert(!rs8_tmu_valid(rs8_tmu_word(0, 4, 0, 0)));
+    for (int bias = -32; bias < 32; ++bias)
+    for (unsigned scale = 0; scale < 8; ++scale)
+    for (unsigned cap = 0; cap <= 255; ++cap) {
+        unsigned word = rs8_tmu_word(cap | (((unsigned)bias & 63) << 8) | (scale << 14), 4, 3, 0);
+        assert(rs8_tmu_valid(word));
+        for (int q = -4; q <= 12; ++q) {
+            // This sampler contributes another +1.25 only to LOD.
+            RS8TmuSample t = rs8_tmu_sample(word, 1 | RS8_MIP_EXT, 1 | RS8_MIP_FLOOR,
+                                             0x3fa00002u, 2, 1, 4, q * .25f, 0);
+            int diff = 4 * (bias - 4) - q;
+            unsigned d = diff <= 0 ? 0 : (unsigned)diff * (1u << scale) / 4;
+            unsigned x = q + 5 > 16 ? 16 : q + 5;
+            assert((unsigned)(255 * t.detail + .5f) == (d > cap ? cap : d));
+            assert(t.mip.level == x / 4 && t.mip.linear && !t.mip.fraction);
+            assert((unsigned)(255 * t.fraction + .5f) == x % 4 * 64);
+        }
+    }
+    for (unsigned top = 0; top < 8; ++top)
+    for (unsigned mask = 1; mask <= 2; ++mask)
+    for (unsigned i = 0; i <= (8 - top) * 256; ++i) {
+        unsigned word = rs8_tmu_word(255, top, mask, 1);
+        RS8TmuSample t = rs8_tmu_sample(word, 1, 1, 3, 1, 2, 8-top, i / 256.f, 0);
+        unsigned level = top + i / 256;
+        unsigned fraction = level & 1 ? 255 - i % 256 : i % 256;
+        unsigned pick = (level % 2 == mask-1) ? level : level == 8 ? 7 : level+1;
+        assert(top + t.mip.level == pick && !t.mip.fraction && t.mip.linear == !i);
+        assert((unsigned)(t.fraction * 255 + .5f) == fraction);
+    }
+    puts("Glide: 131072 detail settings, signed LOD bias, both parities and fractional endpoints OK");
+}
+
 static void check_glide_depth(ND2 *d)
 {
+    check_glide_tmu();
     for (unsigned i = 0; i <= 255; ++i) {
         unsigned a = rs8_glide_swap(i, 0), b = rs8_glide_swap(i, 1);
         assert(a != b && rs8_glide_swap_valid(a) && rs8_glide_swap_valid(b));

@@ -229,6 +229,15 @@ with TemporaryDirectory() as folder:
             assert faces < 534 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 534
+    for faces in (600, 696, 790, 792):
+        (path / "log").write_text(f"RS8 ends=12 draws=216 batches=6 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", glide=True, glide_detail=True)
+        except SystemExit as error:
+            assert faces < 792 and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert faces == 792
     for ends, draws, faces in ((41, 156, 540), (48, 155, 540), (48, 156, 538), (48, 156, 540)):
         (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=24 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -646,6 +655,10 @@ with TemporaryDirectory() as folder:
     assert gamma.glide_gamma and gamma.glide_api == 2
     lodg = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-lod"])
     assert lodg.glide_lod and not lodg.glide_gamma and not lodg.glide_depth
+    for version in ("2", "3"):
+        detail = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                                 "--glide-api", version, "--glide-detail"])
+        assert detail.glide_detail and detail.glide_mode == "detail" and not detail.glide_lod
     ncc = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-ncc"])
     assert ncc.glide_mode == "ncc" and not ncc.glide_lod and not ncc.glide_pair
     palette = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
@@ -771,6 +784,7 @@ with TemporaryDirectory() as folder:
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),
         (["--glide-lod"], b"--glide-lod requires"),
+        (["--glide-detail"], b"--glide-detail requires"),
         (["--glide-ncc"], b"--glide-ncc requires"),
         (["--glide-3df"], b"--glide-3df requires"),
         (["--glide-palette"], b"--glide-palette requires"),

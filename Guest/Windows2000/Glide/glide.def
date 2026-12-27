@@ -73,6 +73,7 @@ EXPORTS
     _grTexDownloadMipMapLevelPartial@40
     _grTexDownloadTable@12
     _grTexDownloadTablePartial@20
+    _grTexDetailControl@16
     _grTexFilterMode@12
     _grTexLodBiasValue@8
     _grTexMaxAddress@4

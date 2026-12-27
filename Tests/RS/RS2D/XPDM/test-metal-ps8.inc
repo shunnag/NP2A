@@ -71,7 +71,13 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
         {.size=10,.code={RS8_PS14, 64,0x80070005u,t, RS8_PHASE, 87,out+5, 1,out,c0+1}},
         {.size=19,.code={RS8_PS14, 64,0x80070005u,t+4, 89,0x80030005u,r0+5,c0,
             RS8_PHASE, 66,out+5,r0+5, 66,out+4,0xbaf40005u, 2,0x8f0f0000u,r0+4,r0+5}},
-        {.size=0} // six fixed stages
+        {.size=0}, // six fixed stages
+        // Two projected texture units. Use the fractional LOD from
+        // the first and the detail factor from the second.
+        {.size=23,.code={RS8_PS14,
+            64,0x80070004u,0xb0f40000u, 66,out,0xbaf40000u,
+            64,0x80070005u,0xb0f40001u, 66,out+1,0xbaf40001u,
+            18,out+2,0x80550004u,r0+1,r0, 18,out,0x80000005u,r0+2,r0+1}}
     };
     const unsigned legacy = sizeof programs / sizeof *programs;
     unsigned total = legacy + (integrated ? sizeof extended / sizeof *extended : 0);
@@ -80,6 +86,8 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
     RS8PSBatch batch = {.position=v, .face=extra, .visible=faces, .capacity=faces};
     unsigned before = submissions;
     for (unsigned j = 0; j < total; ++j) {
+        bool tmu = j == legacy + 5;
+        uint32_t old_random = state;
         RS8PSState env = {0};
         if (j >= legacy && !extended[j - legacy].size)
             env.program = (RS8PSProgram){.addressing=6, .samples=63, .coords=63, .phase14=1};
@@ -105,6 +113,16 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
                 s->face[k] = (RS8Image){.width=16, .height=16, .format=format, .levels=1,
                                          .pitch={64}, .offset={base}};
                 for (unsigned i = 0; i < 1024; ++i) ram[base+i] = random_word() >> 24;
+                if (tmu) {
+                    RS8Stage *stage = &s->stage;
+                    stage->color = rs8_tmu_word(219 | (6 << 8) | (7 << 14), 4, 1u << unit, 1);
+                    stage->mip = 3;
+                    rs8_set_levels(stage, 0x3e800000, 0);
+                    assert(rs8_append_level(s->face, base + 1024, 32));
+                    assert(rs8_append_level(s->face, base + 1280, 16));
+                    assert(rs8_append_level(s->face, base + 1344, 8));
+                    for (unsigned i = 1024; i < 1360; ++i) ram[base+i] = random_word() >> 24;
+                }
                 if (unit == 4 && (j == legacy + 1 || j == legacy + 4)) {
                     memset(ram + base + 1024, 0xc9, 256);
                     assert(rs8_append_level(&s->face[k], base + 1024, 32));
@@ -156,6 +174,12 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
                     extra[i].v[k].t[4] = (RS8Color){x*(mixed && wide ? 128.f : scale), y*scale, .625f, 1.f};
                     extra[i].v[k].t[5] = (RS8Color){y,x,.5f,1.f+x};
                 }
+                if (tmu) {
+                    float scale = (float)(8u << ((i >> 1) & 3u));
+                    corner->z = 0.f;
+                    extra[i].v[k].t[0] = (RS8Color){x*scale, y*scale, 0, 1.f+x};
+                    extra[i].v[k].t[1] = (RS8Color){x*scale, y*scale, 0, 1.5f-y*.5f};
+                }
                 if (env.program.writes_depth) {
                     // Alternate between a failing vertex Z and a passing
                     // shader depth, and vice versa. Early Z would drop
@@ -168,6 +192,7 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
             }
             assert(rs8_ps_coords(&env, v + 3*i, extra + i));
         }
+        if (tmu) state = old_random;
         for (unsigned i = 0; i < faces; ++i) rs8_raster(&ref, v + 3*i, &env, extra+i);
         if (mixed && j == 0) {
             // A fixed-function command in the middle of a group must
@@ -215,6 +240,7 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
     printf("RS3D ps_1_1 to ps_1_%u: %u cards, %s, six cube faces, DXT, %u samplers and Z exact\n",
            integrated ? 4 : 3, integrated ? 0 : cards, replay ? "replay" : "Metal", integrated ? 6 : 4);
     if (mixed) puts("RS-GPU: fixed and programmable draws in one submission, texture rebinding exact");
+    if (integrated) puts("RS-GPU: projected Glide detail and split LOD factors exact");
     if (wide) {
         free(ref.view[0].xrgb);
         puts("RS-GPU: six samplers, X8R8G8B8 blending and Z16 exact");

@@ -194,6 +194,13 @@ void WINAPI grTexMipMapMode(unsigned unit, unsigned mode, BOOL blend)
     set_state(mip, (*mip & ~3u) | filter);
 }
 
+void WINAPI grTexDetailControl(unsigned unit, int bias, BYTE scale, float maximum)
+{
+    if (!valid_unit(unit)) return;
+    unsigned *mip = &g.state.sampler[unit].mip;
+    set_state(mip, glide_detail(*mip, bias, scale, maximum));
+}
+
 void WINAPI grTexLodBiasValue(unsigned unit, float bias)
 {
     if (!valid_unit(unit)) return;

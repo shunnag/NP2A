@@ -68,6 +68,72 @@ static inline RS8Mip rs8_choose_mip(unsigned u, unsigned v, unsigned mip, unsign
     }
     return result;
 }
+
+// The fixed colour op is idle during a programmable ps_1_4 draw.
+// Only the negotiated Glide draw fills it with a TMU descriptor.
+// Bits 0..16 mirror tDetail. Bits 17..20 give the absolute top LOD,
+// 21..22 the resident parity and 23 enables alternating LOD weights.
+enum { RS8_TMU_TAG = 0x54000000u, RS8_TMU_BLEND = 1u << 23 };
+
+static inline unsigned rs8_tmu_word(unsigned detail, unsigned top, unsigned mask, int blend)
+{
+    return RS8_TMU_TAG | (detail & 0x1ffffu) | (top << 17) | (mask << 21) |
+           (blend ? RS8_TMU_BLEND : 0);
+}
+
+static inline int rs8_tmu_active(unsigned word)
+{
+    return (word >> 24) == (RS8_TMU_TAG >> 24);
+}
+
+static inline int rs8_tmu_valid(unsigned word)
+{
+    return rs8_tmu_active(word) && ((word >> 21) & 3u) && ((word >> 17) & 15u) <= 8;
+}
+
+typedef struct {
+    RS8Mip mip;
+    float detail, fraction;
+} RS8TmuSample;
+
+static inline RS8TmuSample rs8_tmu_sample(unsigned word, unsigned u, unsigned v, unsigned mip,
+                                           unsigned min_filter, unsigned mag, unsigned last,
+                                           float raw, unsigned phase)
+{
+    unsigned top = (word >> 17) & 15u, mask = (word >> 21) & 3u;
+    // Detail uses the unshifted footprint measured in 256-wide
+    // coordinates, before sampler bias, perturbation or LOD clamps.
+    int bias = (int)(((word >> 8) & 63u) ^ 32u) - 32;
+    unsigned scale = 1u << ((word >> 14) & 7u), cap = word & 255u;
+    float d = (float)(bias - (int)top) - raw;
+    // Constant texture coordinates can give -FLT_MAX. Bound d before
+    // multiplying or converting it to an integer on either renderer.
+    unsigned detail = !(d > 0.f) ? 0 : d >= 255.f ? 255u : (unsigned)(d * (float)scale);
+    if (detail > cap) detail = cap;
+    float lod = rs8_mip_lod(v, raw, phase);
+    RS8Mip p = rs8_choose_mip(u, v, mip, min_filter, mag, last, lod);
+    if (u & RS8_MIP_EXT) {
+        unsigned bits = rs8_bias_word(u, mip);
+        lod += RS8_MIP_FLOAT(bits);
+    }
+    if ((mip & 3u) <= 1 || !(lod > 0.f)) lod = 0.f;
+    if (lod > (float)last) lod = (float)last;
+    unsigned fixed = (unsigned)(lod * 256.f);
+    unsigned level = fixed >> 8, fraction = fixed & 255u;
+    if ((word & RS8_TMU_BLEND) && ((top + level) & 1u)) fraction ^= 255u;
+    if (mask != 3) {
+        // Split chains must sample the original resident image, even
+        // when the nearest D3D level is a synthesized placeholder.
+        if (!(mask & (1u << ((top + level) & 1u)))) {
+            if (level < last) ++level;
+            else if (level) --level;
+        }
+        p.level = level;
+        p.fraction = 0.f;
+    }
+    RS8TmuSample t = {p, (float)detail * (1.f/255.f), (float)fraction * (1.f/255.f)};
+    return t;
+}
 )
 #undef RS8_MIP_FLOAT
 #undef RS8_MIP_CODE
