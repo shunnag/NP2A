@@ -67,6 +67,7 @@ typedef struct {
     unsigned front, lfb;
     unsigned lfb_alpha, lfb_depth;
     unsigned texture_lighting;
+    unsigned ncc[2];
 } State;
 
 enum { MAX_BATCH = 3 * 512, MAX_PROGRAMS = 16 };

@@ -628,6 +628,8 @@ with TemporaryDirectory() as folder:
     assert gamma.glide_gamma and gamma.glide_api == 2
     lodg = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-lod"])
     assert lodg.glide_lod and not lodg.glide_gamma and not lodg.glide_depth
+    ncc = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-ncc"])
+    assert ncc.glide_mode == "ncc" and not ncc.glide_lod and not ncc.glide_pair
     front = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-front"])
     assert front.glide_front and not front.glide_scanout
     triple = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-triple"])
@@ -741,6 +743,7 @@ with TemporaryDirectory() as folder:
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),
         (["--glide-lod"], b"--glide-lod requires"),
+        (["--glide-ncc"], b"--glide-ncc requires"),
         (["--glide-mirror"], b"--glide-mirror requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,

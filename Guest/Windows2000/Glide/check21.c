@@ -36,6 +36,8 @@ API(void, grAlphaTestReferenceValue, BYTE);
 API(void, grTexDownloadMipMap, unsigned, unsigned, unsigned, const Texture2 *);
 API(void, grTexSource, unsigned, unsigned, unsigned, const Texture2 *);
 API(void, grTexCombineFunction, unsigned, unsigned);
+API(void, grTexNCCTable, unsigned, unsigned);
+API(void, grTexDownloadTable, unsigned, unsigned, const void *);
 API(void, grAlphaBlendFunction, unsigned, unsigned, unsigned, unsigned);
 API(void, grLfbBegin, void);
 API(void, grLfbEnd, void);
@@ -74,6 +76,15 @@ static void square(void)
     unsigned variant = frames % 6;
     WORD texel = variant < 2 ? 0xfc00 : variant == 2 ? 0x7fff : 0x80ff;
     Texture2 map = {8, 8, 3, variant < 2 ? ARGB1555 : AI88, &texel};
+    if (!variant) {
+        DWORD table[28] = {0};
+        // Y[5]=0. The red component of Q[2] is +255.
+        table[16+10] = 255u << 18;
+        grTexDownloadTable(0, 1, table);
+        grTexNCCTable(0, 1);
+        texel = 0xff52;
+        map.format = frames ? AYIQ8422 : YIQ422;
+    }
     grTexDownloadMipMap(0, 0, 3, &map);
     grTexSource(0, 0, 3, &map);
     guColorCombineFunction(variant < 2 ? 4 : 6);

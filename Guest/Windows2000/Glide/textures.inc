@@ -2,15 +2,18 @@
  * Keep a byte-addressable copy independent of D3D
  * objects so an overwritten, resized or evicted image can be rebound.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include "ncc.h"
+
 enum { IMAGE_SLOTS = 1024 };
 typedef struct {
-    unsigned address, length, large, small, aspect, format, mask;
+    unsigned address, length, large, small, aspect, format, mask, ncc;
     IDirect3DTexture8 *tex;
     BOOL dirty;
 } Image;
 typedef struct {
     BYTE ram[MEM_BYTES];
     DWORD palette[256];
+    NccLookup ncc[2];
     Image slot[IMAGE_SLOTS];
     unsigned count, victim, written;
 } TextureBank;
@@ -25,6 +28,7 @@ static void free_images(void)
         // An untouched unit need never fault in four MiB of guest RAM.
         memset(tm->ram, 0, tm->written);
         memset(tm->palette, 0, sizeof tm->palette);
+        memset(tm->ncc, 0, sizeof tm->ncc);
         tm->count = tm->victim = tm->written = 0;
     }
 }
@@ -34,10 +38,16 @@ static unsigned expansion(unsigned n, unsigned mask)
     return (n * 255 + mask / 2) / mask;
 }
 
-static DWORD expanded(const TextureBank *tm, unsigned f, unsigned x)
+static BOOL is_ncc(unsigned format)
+{
+    return format == YIQ422 || format == AYIQ8422;
+}
+
+static DWORD expanded(const TextureBank *tm, unsigned f, unsigned x, unsigned ncc)
 {
     unsigned i = x & 255;
     switch (f) {
+    case YIQ422: case AYIQ8422: return ncc_texel(tm->ncc + ncc, x, f == AYIQ8422);
     case PAL8: return tm->palette[i] | 0xff000000;
     case AP88: return (tm->palette[i] & 0xffffff) | ((x >> 8) << 24);
     case I8: return 0xff000000 | 0x010101 * i;
@@ -81,7 +91,7 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
                 unsigned j = mip_coordinate(x, src->width, m->width);
                 unsigned n = unit == 1 ? row[j] : row[2*j] | ((unsigned)row[2*j+1] << 8);
                 if (stride == 2) ((WORD *)dest)[x] = (WORD)n;
-                else ((DWORD *)dest)[x] = expanded(tm, l->format, n);
+                else ((DWORD *)dest)[x] = expanded(tm, l->format, n, image->ncc);
             }
         }
         if (!success(IDirect3DTexture8_UnlockRect(image->tex, i)) || !ok) return FALSE;
@@ -101,11 +111,12 @@ static IDirect3DTexture8 *get_image(unsigned unit)
     TextureBank *tm = banks + unit;
     const TextureSource *s = g.state.image + unit;
     const Layout *l = &s->layout;
+    unsigned ncc = is_ncc(l->format) ? g.state.ncc[unit] : 0;
     Image *image = NULL;
     for (unsigned i = 0; i < tm->count; ++i) {
         Image *p = tm->slot + i;
         if (p->address == s->address && p->large == l->large && p->small == l->small &&
-            p->aspect == l->aspect && p->format == l->format && p->mask == l->mask) {
+            p->aspect == l->aspect && p->format == l->format && p->mask == l->mask && p->ncc == ncc) {
             image = p;
             break;
         }
@@ -117,7 +128,7 @@ static IDirect3DTexture8 *get_image(unsigned unit)
             if (image->tex) IDirect3DTexture8_Release(image->tex);
         }
         *image = (Image){s->address, l->bytes, l->large, l->small, l->aspect, l->format,
-                         l->mask, NULL, TRUE};
+                         l->mask, ncc, NULL, TRUE};
     }
     if (image->dirty && !upload(tm, image, l)) return NULL;
     return image->tex;
@@ -206,10 +217,30 @@ void WINAPI grTexDownloadMipMapLevelPartial(unsigned unit, unsigned address, int
     write_level(unit, address, lod, large, aspect, format, mask, data, first, last, FALSE);
 }
 
+static void choose_ncc(unsigned unit, unsigned table)
+{
+    if (table > 1 || table == g.state.ncc[unit]) return;
+    invalidate_image();
+    g.state.ncc[unit] = table;
+}
+
 static void upload_table(unsigned unit, unsigned table, const void *data, int first, int last)
 {
-    if (table != 2 || !data || first < 0 || first > last || last >= 256) return;
+    if (!data || first < 0 || first > last || last >= 256) return;
     TextureBank *tm = banks + unit;
+    if (table < 2) {
+        if (last >= 12) return;
+        // Consume pending draws against the old table before replacing
+        // it, including when the application reuses the same pointer.
+        invalidate_image();
+        ncc_update(tm->ncc + table, data, first, last);
+        for (unsigned i = 0; i < tm->count; ++i) {
+            Image *p = tm->slot + i;
+            if (is_ncc(p->format) && p->ncc == table) p->dirty = TRUE;
+        }
+        return;
+    }
+    if (table != 2) return;
     invalidate_image();
     memcpy(tm->palette + first, (const BYTE *)data + 4 * first, (last - first + 1) * 4);
     for (unsigned i = 0; i < tm->count; ++i) {
@@ -218,6 +249,11 @@ static void upload_table(unsigned unit, unsigned table, const void *data, int fi
 }
 
 #ifdef RS_GLIDE3
+void WINAPI grTexNCCTable(unsigned table)
+{
+    for (unsigned i = 0; i < 2; ++i) choose_ncc(i, table);
+}
+
 void WINAPI grTexDownloadTablePartial(unsigned table, const void *data, int first, int last)
 {
     for (unsigned i = 0; i < 2; ++i) upload_table(i, table, data, first, last);
@@ -225,9 +261,14 @@ void WINAPI grTexDownloadTablePartial(unsigned table, const void *data, int firs
 
 void WINAPI grTexDownloadTable(unsigned table, const void *data)
 {
-    grTexDownloadTablePartial(table, data, 0, 255);
+    grTexDownloadTablePartial(table, data, 0, table < 2 ? 11 : 255);
 }
 #else
+void WINAPI grTexNCCTable(unsigned unit, unsigned table)
+{
+    if (valid_unit(unit)) choose_ncc(unit, table);
+}
+
 void WINAPI grTexDownloadTablePartial(unsigned unit, unsigned table, const void *data, int first, int last)
 {
     if (valid_unit(unit)) upload_table(unit, table, data, first, last);
@@ -235,7 +276,7 @@ void WINAPI grTexDownloadTablePartial(unsigned unit, unsigned table, const void 
 
 void WINAPI grTexDownloadTable(unsigned unit, unsigned table, const void *data)
 {
-    grTexDownloadTablePartial(unit, table, data, 0, 255);
+    grTexDownloadTablePartial(unit, table, data, 0, table < 2 ? 11 : 255);
 }
 #endif
 

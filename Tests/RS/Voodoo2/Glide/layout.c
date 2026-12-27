@@ -3,10 +3,50 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "layout.h"
+#include "ncc.h"
 #include "fog.h"
 #include "gamma.h"
 #include "lod.h"
+
+static void test_ncc_tables(void)
+{
+    static const int delta[8][3] = {
+        {-256, 255, -1}, {91, -125, 200}, {-9, 40, -203}, {37, 0, 12},
+        {255, -256, 1}, {-63, 68, 78}, {26, -25, 5}, {-32, 21, -9}
+    };
+    NccTable table = {0};
+    for (unsigned n = 0; n < 16; ++n) table.packed[n/4] |= (n * 17u) << (8 * (n%4));
+    for (unsigned k = 0; k < 8; ++k) for (unsigned c = 0; c < 3; ++c)
+        table.packed[k+4] |= ((unsigned)delta[k][c] & 511) << (18 - c*9);
+    unsigned char raw[1 + sizeof table];
+    memcpy(raw+1, &table, sizeof table);
+    NccLookup lut = {0}, half = {0};
+    assert(ncc_update(&lut, raw+1, 0, 11));
+    assert(ncc_update(&half, raw+1, 5, 11));
+    assert(ncc_update(&half, raw+1, 0, 4));
+    assert(!memcmp(&half, &lut, sizeof lut));
+    for (unsigned n = 0; n < 256; ++n) {
+        uint32_t color = 0;
+        for (unsigned c = 0; c < 3; ++c) {
+            int a = (int)(n/16) * 17 + delta[n/4%4][c] + delta[4 + n%4][c];
+            color = color * 256 + (a < 0 ? 0 : a > 255 ? 255 : a);
+        }
+        assert(ncc_texel(&lut, n, 0) == (0xff000000 | color));
+        for (unsigned a = 0; a < 256; ++a)
+            assert(ncc_texel(&lut, a*256+n, 1) == ((a << 24) | color));
+    }
+    memset(&table, 0, sizeof table);
+    assert(!ncc_update(&lut, NULL, 0, 11));
+    assert(!ncc_update(&lut, &table, -1, 0));
+    assert(!ncc_update(&lut, &table, 3, 2));
+    assert(!ncc_update(&lut, &table, 0, 12));
+    assert(!memcmp(&half, &lut, sizeof lut));
+    assert(ncc_update(&lut, &table, 0, 11));
+    assert(!ncc_texel(&lut, 0xef, 1));
+    puts("Glide NCC: all 256 YIQ and 65536 AYIQ texels, signed deltas and split downloads OK");
+}
 
 static void test_resolutions(void)
 {
@@ -134,10 +174,11 @@ static void chain(int a, int begin, int end, int format, unsigned stride, unsign
 int main(void)
 {
     test_resolutions();
+    test_ncc_tables();
     test_fog_tables();
     test_gamma_tables();
     test_lod_state();
-    static const int formats[] = {RGB332, A8, I8, AI44, PAL8, ARGB8332, RGB565,
+    static const int formats[] = {RGB332, YIQ422, A8, I8, AI44, PAL8, ARGB8332, AYIQ8422, RGB565,
                                   ARGB1555, ARGB4444, AI88, AP88};
     unsigned cases = 0;
     for (unsigned f = 0; f < sizeof formats / sizeof *formats; ++f)
@@ -145,7 +186,7 @@ int main(void)
             for (int first = 0; first < 9; ++first)
                 for (int last = first; last < 9; ++last)
                     for (unsigned mask = 1; mask <= 3; ++mask) {
-                        chain(a, first, last, formats[f], f < 5 ? 1 : 2, mask);
+                        chain(a, first, last, formats[f], formats[f] < 8 ? 1 : 2, mask);
                         ++cases;
                     }
     Layout l;

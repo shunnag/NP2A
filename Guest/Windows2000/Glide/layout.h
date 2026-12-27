@@ -32,7 +32,7 @@ typedef struct {
 
 enum {
     FRONT = 0, BACK = 1, AUX_BUFFER = 2, READ_BUFFER = 0, WRITE_BUFFER = 1,
-    RGB332 = 0, A8 = 2, I8, AI44, PAL8, ARGB8332 = 8, RGB565 = 10, ARGB1555, ARGB4444, AI88, AP88,
+    RGB332 = 0, YIQ422, A8, I8, AI44, PAL8, ARGB8332 = 8, AYIQ8422, RGB565, ARGB1555, ARGB4444, AI88, AP88,
     MEM_BYTES = 4 * 1024 * 1024, LOD_COUNT = 9
 };
 
@@ -48,9 +48,9 @@ typedef struct {
 static inline unsigned color_bytes(unsigned format)
 {
     switch (format) {
-    case RGB332: case A8: case I8: case AI44: case PAL8:
+    case RGB332: case YIQ422: case A8: case I8: case AI44: case PAL8:
         return 1;
-    case ARGB8332: case RGB565: case ARGB1555: case ARGB4444: case AI88: case AP88:
+    case ARGB8332: case AYIQ8422: case RGB565: case ARGB1555: case ARGB4444: case AI88: case AP88:
         return 2;
     default: return 0;
     }

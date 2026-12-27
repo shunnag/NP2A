@@ -485,6 +485,26 @@ Glide 2.1、2、3 の `grAlphaControlsITRGBLighting` はピクセルシェーダ
 `RSGLTEST /pair` と `RSGL3TST /pair` は 2 個の TMU を使い、
 頂点色のクロマキーと照明の切り替えを同時に検査します。
 
+### YIQ と AYIQ の圧縮テクスチャ
+
+Glide 2.1、2、3 で YIQ 4:2:2 と AYIQ 8:4:2:2 を扱います。
+ここでの 4:2:2 はテクセルの 8 ビットを輝度 4 ビット、色差 2 ビットずつに分ける形式です。
+[Voodoo2 の NCC 変換表](https://www.bitsavers.org/components/3dfx/Voodoo2_Spec_r1.16_199912.pdf#page=85)
+は各色の輝度に符号付き 9 ビットの色差を 2 回加えてから 0〜255 に制限します。
+AYIQ はさらに上位 8 ビットをアルファに使います。
+
+[DLL の変換処理](../../Guest/Windows2000/Glide/ncc.h) は
+[GuNccTable](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/glide.h#L654-L660)
+の末尾 12 ワードから 256 色を求めます。Glide 2.1 と 2 は TMU ごとに、3 は両方に同じ表を指定します。
+表の切り替えでは展開済みの画像を再利用できます。表を書き換えたときは、変更前の描画を先に確定し、
+その表に依存する画像を次に使うときに展開し直します。状態の保存・復元はどちらの表を使うかを記録します。
+表の内容はテクスチャと同じく TMU に残ります。
+
+通常版では `--glide-api 2 --glide-ncc` または `--glide-api 3 --glide-ncc` で、
+ゲストからは `A:\RSGLTEST /ncc` または `A:\RSGL3TST /ncc` で試せます。
+[試験](../../Guest/Windows2000/Glide/check-ncc.inc)では、同じアドレスでの切り替え、
+変換表の一部だけの更新、透明度 127 と 128、2 個の TMU の加算を含めて各 294,912 画素を調べます。
+
 ### ミップレベルの補正とディザ
 
 Glide 2・3 の [`grTexLodBiasValue`](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=101)

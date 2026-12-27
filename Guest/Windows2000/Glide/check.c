@@ -70,7 +70,7 @@ API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, uns
 
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
 static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test;
-static BOOL lfb_test, aux_test, pipe_test, triple_test;
+static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test;
 #ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
@@ -113,7 +113,7 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
             p[i].uv[0].s = (i & 1) ? u : 0;
             p[i].uv[1] = (Projected){p[i].uv[0].s, 0, 1};
         }
-        if (at >= 48) p[i].uv[1] = (Projected){48.f, 16.f, .25f};
+        if (at >= 48 || (ncc_test && at == 47)) p[i].uv[1] = (Projected){48.f, 16.f, .25f};
         if (at == 71) p[i].uv[1] = (Projected){112.f, 80.f, .25f};
         if (at == 43 && rgba == 0xffff00ff) {
             // 0 <= green < 0.5 in the first quarter of the tile.
@@ -368,6 +368,7 @@ static void mirror(void)
 #include "check-lfb.inc"
 #include "check-aux.inc"
 #include "check-pipe.inc"
+#include "check-ncc.inc"
 
 static BOOL scene(void)
 {
@@ -542,7 +543,9 @@ static BOOL scene(void)
     grAlphaCombine(1, 0, 0, 0, FALSE);
 
     unsigned height = SIDE * (pair_test ? 8 : key_test || depth_test || lod_test || lfb_test ||
-                              aux_test || pipe_test ? 6 : 5);
+                              aux_test || pipe_test || ncc_test ? 6 : 5);
+    step = "NCC textures";
+    if (ncc_test && !ncc_tiles()) return FALSE;
     if (lfb_test && !lfb_tiles()) return FALSE;
     if (aux_test && !aux_tiles()) return FALSE;
     if (pipe_test && !pipe_tiles()) return FALSE;
@@ -565,7 +568,13 @@ static BOOL scene(void)
         for (unsigned x = 0; x < W; ++x) {
             unsigned slot = x / SIDE + 8 * (y / SIDE);
             wanted = reference[slot];
-            if (lfb_test && slot >= 40) wanted = lfb_reference(slot, x, y);
+            if (ncc_test && slot >= 40) {
+                static const WORD colors[] = {0xf800, 0x07e0, 0x001f, 0xf800, 0x001f, 0, 0xf800, 0xffe0};
+                wanted = colors[slot - 40];
+#ifdef RS_GLIDE3
+                if (slot == 47) wanted = 0x07e0;
+#endif
+            } else if (lfb_test && slot >= 40) wanted = lfb_reference(slot, x, y);
             else if (aux_test && slot >= 40) wanted = aux_reference(slot, x);
             else if (pipe_test && slot >= 40) wanted = pipe_reference(slot, x);
             else if (lod_test && slot >= 40) wanted = lod_pixel(slot, LEFT + x, TOP + y);
@@ -707,6 +716,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/depth")) depth_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/gamma")) gamma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lod")) lod_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ncc")) ncc_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lfb")) lfb_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/aux16")) aux_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pipe")) pipe_test = TRUE;

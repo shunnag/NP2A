@@ -70,6 +70,7 @@ EXPORTS
     _grTexLodBiasValue@8
     _grTexMaxAddress@4
     _grTexMinAddress@4
+    _grTexNCCTable@4
     _grTexMipMapMode@12
     _grTexSource@16
     _grTexTextureMemRequired@8

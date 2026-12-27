@@ -4,6 +4,9 @@
 // Use the old alignment padding on unit 0 for the LFB constants.
 typedef struct { uint32_t address; uint8_t large, small, aspect, format, mask, lfb[3]; } SavedTexture;
 _Static_assert(sizeof(SavedTexture) == 12, "Glide saved texture ABI");
+// Only selector state is saved. Table contents live in the TMU just
+// like palette entries. The selector can be set before binding a mip.
+enum { SAVED_NCC = 0x80 };
 typedef struct {
     uint32_t magic;
     BYTE fields[offsetof(State, image)];
@@ -33,9 +36,11 @@ void WINAPI grGlideGetState(void *out)
     memcpy(saved.fields, s, sizeof saved.fields);
     for (unsigned i = 0; i < 2; ++i) {
         const TextureSource *src = s->image + i;
-        if (!src->bound) continue;
-        const Layout *l = &src->layout;
-        saved.image[i] = (SavedTexture){src->address, l->large, l->small, l->aspect, l->format, l->mask, {0}};
+        if (src->bound) {
+            const Layout *l = &src->layout;
+            saved.image[i] = (SavedTexture){src->address, l->large, l->small, l->aspect, l->format, l->mask, {0}};
+        }
+        if (s->ncc[i]) saved.image[i].mask |= SAVED_NCC;
     }
     if (s->lfb_alpha != 255 || s->lfb_depth) {
         saved.magic ^= SAVED_LINEAR;
@@ -79,12 +84,14 @@ void WINAPI grGlideSetState(const void *in)
 #endif
     for (unsigned i = 0; i < 2; ++i) {
         const SavedTexture *img = saved.image + i;
-        if (!img->mask) continue;
+        unsigned mask = img->mask & ~SAVED_NCC;
+        s.ncc[i] = !!(img->mask & SAVED_NCC);
+        if (!mask) continue;
         if (!valid_unit(i)) return;
         // Always reconstruct derived offsets from checked dimensions.
         Texture2 desc = {img->small, img->large, img->aspect, img->format, NULL};
         TextureSource *src = s.image + i;
-        unsigned size = mip_layout(&src->layout, &desc, img->mask);
+        unsigned size = mip_layout(&src->layout, &desc, mask);
         if (!size || img->address > MEM_BYTES - size) return;
         src->address = img->address;
         src->bound = TRUE;
