@@ -36,9 +36,46 @@ static void pixel_format(DDPIXELFORMAT *p, unsigned f)
     }
 }
 
+#ifdef RS_XPDM_DDI9
+// NT5 can pass either the numeric D3DFORMAT or masks in a
+// DDPIXELFORMAT. Do not treat 8-bit luminance as a palette index.
+static const struct {
+    DWORD id, flags, red, green, blue, alpha;
+} channels8[] = {
+    {50, DDPF_LUMINANCE, 255, 0, 0, 0},
+    {28, DDPF_ALPHA, 0, 0, 0, 255},
+    {52, DDPF_LUMINANCE | DDPF_ALPHAPIXELS, 15, 0, 0, 0xf0},
+    {27, DDPF_RGB, 0xe0, 0x1c, 3, 0},
+    {51, DDPF_LUMINANCE | DDPF_ALPHAPIXELS, 255, 0, 0, 0xff00},
+    {29, DDPF_RGB | DDPF_ALPHAPIXELS, 0xe0, 0x1c, 3, 0xff00},
+    {30, DDPF_RGB, 0xf00, 0xf0, 15, 0},
+    {81, DDPF_LUMINANCE, 65535, 0, 0, 0},
+    {32, DDPF_RGB | DDPF_ALPHAPIXELS, 255, 0xff00, 0xff0000, 0xff000000},
+    {33, DDPF_RGB, 255, 0xff00, 0xff0000, 0}
+};
+enum { CHANNELS8 = sizeof channels8 / sizeof channels8[0] };
+_Static_assert(CHANNELS8 == RS8_CHANNEL_END - RS8_L8, "channel format order");
+#endif
+
 static DWORD format8(const DDPIXELFORMAT *p)
 {
     if (p->dwSize != sizeof(*p)) return 0;
+#ifdef RS_XPDM_DDI9
+    if (primary && primary->channel_textures) {
+        // With DDPF_ALPHA alone the depth is sufficient. The NT5
+        // runtime can leave the alpha mask zero on an A8 surface.
+        if (p->dwFlags == DDPF_ALPHA && p->dwAlphaBitDepth == 8 && !p->dwRGBAlphaBitMask)
+            return RS8_A8;
+        for (unsigned i = 0; i < CHANNELS8; ++i) {
+            unsigned f = RS8_L8 + i;
+            if (p->dwFlags == DDPF_FOURCC && p->dwFourCC == channels8[i].id) return f;
+            if (p->dwFlags == channels8[i].flags && p->dwRGBBitCount == 8*rs8_channel_bytes(f) &&
+                p->dwRBitMask == channels8[i].red && p->dwGBitMask == channels8[i].green &&
+                p->dwBBitMask == channels8[i].blue && p->dwRGBAlphaBitMask == channels8[i].alpha)
+                return f;
+        }
+    }
+#endif
 #ifdef RS_XPDM_TL
 #ifdef RS_XPDM_GPU
     // NT5 can describe a DX8 signed texture by masks or numeric FOURCC.

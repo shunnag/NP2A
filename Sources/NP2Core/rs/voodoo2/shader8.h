@@ -13,6 +13,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #include "block8.h"
 #define RS8_ADDRESS_CODE(...) MSL8(__VA_ARGS__)
 #include "address8.h"
+#define RS8_CHANNEL_CODE(...) MSL8(__VA_ARGS__)
+#include "channels8.h"
     MSL8(
     using namespace metal;
     constant uint variant [[function_constant(0)]];
@@ -79,6 +81,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return uint(rs8_wrap(p, n, tintARGB || directDXT5 ? 1u : mode));
     }
     inline float4 texel(device const uchar *p, uint f) {
+        if (f >= RS8_L8) {
+            uint n = rs8_channel_bytes(f);
+            uint v = n == 1 ? *p : n == 2 ? *(device const ushort *)p : *(device const uint *)p;
+            if (f == RS8_L16) return float4(float3(float(v) * (1.0f / 65535)), 1);
+            return rgba(rs8_channel_argb(v, f));
+        }
         if (f == 16)
             return max(float4(*(device const char4 *)p) * (1.0f / 127), -1.0f);
         if (f == 17)
@@ -104,7 +112,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (variant == 11) f = 10;
         if (rgb565) return expand(*(device const ushort *)(p + pitch * y + 2 * x), 1);
         if (!withDXT || f < 10 || f > 14) {
-            uint bytes = f == 5 || f == 6 || f == 9 || f > 15 ? 4 : 2;
+            uint bytes = f >= RS8_L8 ? rs8_channel_bytes(f) : f == 5 || f == 6 || f == 9 || f > 15 ? 4 : 2;
             return texel(p + pitch * y + bytes * x, f);
         }
         uint bytes = f == 10 ? 8 : 16;

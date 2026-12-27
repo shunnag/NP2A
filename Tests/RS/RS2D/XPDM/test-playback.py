@@ -341,14 +341,21 @@ with TemporaryDirectory() as folder:
     assert not sides.rsdx9_address
     addr = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-address"])
     assert addr.rsdx9_mode == "address" and addr.rsdx9_twoside
-    assert all(getattr(addr, "rsdx9_" + name) for name in app["DX9_PROBES"])
-    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 183-24
+    assert not addr.rsdx9_channels
+    channels = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-channels"])
+    assert channels.rsdx9_mode == "channels" and channels.rsdx9_address
+    assert all(getattr(channels, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 189-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
     mirror = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-mirror"])
     assert mirror.glide_mirror and mirror.glide_api == 3
+    depth = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-depth"])
+    assert depth.glide_depth and depth.glide_api == 2
+    mips = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-channels"])
+    assert mips.rsdx8_mode == "channels"
     for version in ([], ["--glide-api", "2"]):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", *version, "--glide-mirror"],
                              capture_output=True, env={**os.environ, "LC_ALL": "C"})
@@ -384,6 +391,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-alpha"], b"--rsdx9-alpha requires"),
         (["--rsdx9-twoside"], b"--rsdx9-twoside requires"),
         (["--rsdx9-address"], b"--rsdx9-address requires"),
+        (["--rsdx9-channels"], b"--rsdx9-channels requires"),
+        (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-mirror"], b"--glide-mirror requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,

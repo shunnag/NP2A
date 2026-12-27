@@ -37,6 +37,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     unsigned formats_offered = FORMATS;
 #ifdef RS_XPDM_DDI9
     if (primary && primary->d24s8) ++formats_offered;
+    unsigned traditional = formats_offered;
+    if (primary && primary->channel_textures) formats_offered += CHANNELS8;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -206,6 +208,14 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         zero_bytes(&f, sizeof f);
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
+#ifdef RS_XPDM_DDI9
+        if (format > traditional) {
+            // Texture operations only. Never make these formats display
+            // modes or render targets. Preserve all earlier format indices.
+            f.dwFourCC = channels8[args[4] - traditional].id;
+            f.dwOperations = D3DFORMAT_OP_TEXTURE | D3DFORMAT_OP_CUBETEXTURE;
+        } else
+#endif
         if (format >= FORMATS) {
             f.dwFourCC = format == FORMATS ? 80 : 75; // D3DFMT_D16, D3DFMT_D24S8
             f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;

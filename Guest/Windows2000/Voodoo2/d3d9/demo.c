@@ -18,13 +18,15 @@ static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
+static BOOL channel_textures;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
 enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX, VERTEX20, FOG20,
        ODD, ODD_MIP, ODD_LOD, EVEN_MIP, PIXEL20, LOOKUP20, PAIR20, COLOR_MASK, BLENDING, OVERLAY, EQUAL_Z,
-       BIASED, CONSTANT_BLEND, ADDRESSING, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH, STENCIL_SIDES, RT_TEXTURE, RT_ALPHA };
+       BIASED, CONSTANT_BLEND, ADDRESSING, CHANNELS, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH, STENCIL_SIDES,
+       RT_TEXTURE, RT_ALPHA };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -141,6 +143,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "multipass.inc"
 #include "stencil.inc"
 #include "address.inc"
+#include "channels.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -167,6 +170,7 @@ static BOOL check(unsigned pass)
             else if (pass == STENCIL_SWITCH) rgb = 0x00ffff;
             else if (pass == STENCIL_SIDES) rgb = side_colors[x/32] & 0xffffff;
             else if (pass == ADDRESSING) rgb = bands9[x/16].rgb;
+            else if (pass == CHANNELS) rgb = channel_color(x, y);
             else if (pass == BIASED) rgb = x < 32 ? 0xff0000 : x >= 64 && x < 96 ? 0xff : 0;
             else if (pass == CONSTANT_BLEND) rgb = x < 64 ? 0xff3f7f : 0x40c080;
             else if (pass == OVERLAY || pass == EQUAL_Z) rgb = pass == EQUAL_Z ? 0xffff00 : 0x00ff00;
@@ -247,6 +251,10 @@ static BOOL mode(IDirect3D9 *api)
     pp.hDeviceWindow = window;
     pp.EnableAutoDepthStencil = TRUE;
     pp.AutoDepthStencilFormat = stencil ? D3DFMT_D24S8 : D3DFMT_D16;
+    if (channel_textures) for (unsigned i = 0; i < CHANNEL_CASES; ++i) {
+        TRY(channel_cases[i].name, IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
+            0, D3DRTYPE_TEXTURE, channel_cases[i].format));
+    }
     if (stencil) {
         TRY("Check D24S8", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
             D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24S8));
@@ -291,13 +299,14 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {ADDRESSING, STENCIL_SIDES, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH,
+    static const unsigned tests[] = {CHANNELS, ADDRESSING, STENCIL_SIDES, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH,
                                      BIASED, CONSTANT_BLEND, OVERLAY, EQUAL_Z, COLOR_MASK, BLENDING,
                                      PIXEL20, LOOKUP20, PAIR20,
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = address_modes ? ADDRESSING : two_sided ? STENCIL_SIDES : stencil ? STENCIL_OPS :
+    unsigned first = channel_textures ? CHANNELS : address_modes ? ADDRESSING :
+                     two_sided ? STENCIL_SIDES : stencil ? STENCIL_OPS :
                      bias ? BIASED : multipass ? OVERLAY : output_ops ? COLOR_MASK :
                      ps20 ? PIXEL20 : npot ? ODD : vs20 ? FOG20 :
                      ps14 ? SIX : ps13 ? SHADER13 : extended ? DYNAMIC : FLAT;
@@ -318,7 +327,8 @@ static BOOL mode(IDirect3D9 *api)
         if (pass == SCREEN)
             TRY("SetTexture", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)texture));
         BOOL odd = pass >= ODD && pass <= EVEN_MIP;
-        DWORD fvf = (pass <= SCREEN || pass == DYNAMIC || pass == ADDRESSING || odd ? D3DFVF_XYZRHW : D3DFVF_XYZ) | D3DFVF_DIFFUSE |
+        BOOL transformed = pass <= SCREEN || pass == DYNAMIC || pass == ADDRESSING || pass == CHANNELS || odd;
+        DWORD fvf = (transformed ? D3DFVF_XYZRHW : D3DFVF_XYZ) | D3DFVF_DIFFUSE |
                     (pass == FLAT ? D3DFVF_SPECULAR : D3DFVF_TEX1);
         if (pass < STENCIL_OPS && !overlay && !output && !shader && pass != SIX)
             TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
@@ -332,7 +342,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
         BOOL ok = pass >= STENCIL_OPS ? draw_stencil(pass) : overlay ? draw_multipass(pass == EQUAL_Z) :
-                  pass == ADDRESSING ? draw_address() : output ? draw_output(pass) :
+                  pass == CHANNELS ? draw_channels() : pass == ADDRESSING ? draw_address() : output ? draw_output(pass) :
                   pixel ? draw_pixel20(pass) : odd ? draw_odd(pass) :
                   pass == FOG20 || pass == PAIR20 ? draw_fog20(pass == PAIR20) :
                   pass == VERTEX20 ? draw_vs20() : pass == SIX ? draw_six() :
@@ -428,7 +438,8 @@ void start(void)
         PROBE("ps14", ps14), PROBE("vs20", vs20), PROBE("npot", npot),
         PROBE("ps20", ps20), PROBE("output", output_ops), PROBE("mesh", multipass),
         PROBE("bias", bias), PROBE("stencil", stencil), PROBE("rtt", rtt),
-        PROBE("alpha", separate_alpha), PROBE("twoside", two_sided), PROBE("address", address_modes)
+        PROBE("alpha", separate_alpha), PROBE("twoside", two_sided), PROBE("address", address_modes),
+        PROBE("channels", channel_textures)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {

@@ -1061,6 +1061,7 @@ static bool checked_complete(void)
 #include "test-metal-depth9.inc"
 #include "test-metal-lod8.inc"
 #include "test-metal-address8.inc"
+#include "test-metal-channels8.inc"
 #include "test-metal-points8.inc"
 #include "test-metal-frame8.inc"
 
@@ -1180,6 +1181,7 @@ int main(void)
     puts("RS-GPU replay at four viewport edges, 186 D24 samples within 2 steps, no scissor leaks");
     for (unsigned mask = 0; mask < 8; ++mask) metal_depth9(mask & 1, mask & 2, mask & 4);
     for (unsigned mask = 0; mask < 4; ++mask) metal_glide_depth(mask & 1, mask & 2);
+    for (unsigned mask = 0; mask < 8; ++mask) metal_channels(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");
     metal_eye_depth(false);
     metal_eye_depth(true);

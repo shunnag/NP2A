@@ -54,6 +54,14 @@ static inline RS8Color rs8_delta(unsigned v, unsigned format)
 static inline RS8Color rs8_texel(const uint8_t *p, unsigned format)
 {
     uint32_t c = 0;
+    if (format >= RS8_L8) {
+        memcpy(&c, p, rs8_channel_bytes(format));
+        if (format == RS8_L16) {
+            float l = (float)c * (1.f / 65535);
+            return (RS8Color){l, l, l, 1};
+        }
+        return rs8_rgba(rs8_channel_argb(c, format));
+    }
     if (format >= RS8_V8U8) {
         memcpy(&c, p, rs8_pixel_bytes(format));
         return rs8_delta(c, format);

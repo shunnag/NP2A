@@ -123,6 +123,7 @@ static inline int rs8_address_valid(const RS8Stage *s)
 // runtime terminates the cascade if COLORARG1 is an absent texture.
 // Keep the original DXT and no-texture codes stable on the wire.
 enum { RS8_COLOR_ONLY = 15, RS8_Q8W8V8U8, RS8_V16U16 };
+#include "channels8.h"
 static inline int rs8_untextured_op(unsigned op, unsigned a, unsigned b)
 {
     if (op <= 1) return 1;
@@ -219,6 +220,7 @@ _Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layou
 
 static inline unsigned rs8_pixel_bytes(unsigned format)
 {
+    if (format >= RS8_L8) return rs8_channel_bytes(format);
     if (format == RS8_Q8W8V8U8 || format == RS8_V16U16) return 4;
     if (format < RS8_565 || format > RS8_X8L8V8U8) return 0;
     return format == RS8_X8888 || format == RS8_8888 || format == RS8_X8L8V8U8 ? 4 : 2;
@@ -246,7 +248,7 @@ static inline int rs8_matches_image(unsigned op, unsigned format)
 {
     if (rs8_bump(op))
         return format >= (op == RS8_BUMP_LUMINANCE ? RS8_L6V5U5 : RS8_V8U8) && format <= RS8_X8L8V8U8;
-    return (format >= RS8_565 && format <= RS8_8888) || rs8_block_bytes(format);
+    return (format >= RS8_565 && format <= RS8_8888) || rs8_block_bytes(format) || rs8_channel_bytes(format);
 }
 
 static inline int rs8_extent(unsigned n)

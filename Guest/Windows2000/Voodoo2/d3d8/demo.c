@@ -25,6 +25,21 @@ static const D3DFORMAT formats[] = {
     D3DFMT_R5G6B5, D3DFMT_X1R5G5B5, D3DFMT_A1R5G5B5,
     D3DFMT_A4R4G4B4, D3DFMT_X8R8G8B8, D3DFMT_A8R8G8B8
 };
+// Each 128x128 image has an eight-level managed mip chain. Display
+// colour at levels zero and two and replicate alpha at level one.
+static const struct {
+    D3DFORMAT format;
+    unsigned bytes, raw[3], rgb[3];
+} channel8[] = {
+    {D3DFMT_A8,       1, {0x40, 0x71, 0x82},       {0, 0x717171, 0}},
+    {D3DFMT_L8,       1, {0x25, 0x32, 0x94},       {0x252525, 0xffffff, 0x949494}},
+    {D3DFMT_A4L4,     1, {0x51, 0x87, 0xda},       {0x111111, 0x888888, 0xaaaaaa}},
+    {D3DFMT_A8L8,     2, {0x4433, 0xbecd, 0x80dc}, {0x333333, 0xbebebe, 0xdcdcdc}},
+    {D3DFMT_X4R4G4B4, 2, {0x0312, 0x0413, 0x81fa}, {0x331122, 0xffffff, 0x11ffaa}},
+    {D3DFMT_R3G3B2,   1, {0x4d, 0x18, 0xae},       {0x496d55, 0xffffff, 0xb66daa}},
+    {D3DFMT_A8R3G3B2, 2, {0x664d, 0x5218, 0x73ae}, {0x496d55, 0x525252, 0xb66daa}}
+};
+static BOOL channel_test;
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
@@ -87,20 +102,28 @@ static DWORD texel(unsigned image, unsigned level)
     }
 }
 
+static unsigned channel_index(unsigned slot)
+{
+    return slot + (slot == IMAGES - 1 && bits == 32);
+}
+
 static BOOL textures(void)
 {
     for (unsigned n = 0; n < IMAGES; n++) {
-        TRY("CreateTexture", IDirect3DDevice8_CreateTexture(dev, 128, 128, 0, 0, formats[n],
+        unsigned k = channel_index(n);
+        D3DFORMAT format = channel_test ? channel8[k].format : formats[n];
+        TRY("CreateTexture", IDirect3DDevice8_CreateTexture(dev, 128, 128, 0, 0, format,
                                                             D3DPOOL_MANAGED, images + n));
         if (!check_levels(images[n], 8)) return FALSE;
-        unsigned bytes = n < 4 ? 2 : 4;
+        unsigned bytes = channel_test ? channel8[k].bytes : n < 4 ? 2 : 4;
         for (unsigned level = 0, size = 128; size; level++, size >>= 1) {
             D3DLOCKED_RECT rect;
             if (!lock_texture(images[n], level, &rect, size * bytes, size, bytes)) return FALSE;
-            DWORD value = texel(n, level);
+            DWORD value = channel_test ? (level < 3 ? channel8[k].raw[level] : 0x5a5a) : texel(n, level);
             for (unsigned y = 0; y < size; y++) {
                 BYTE *row = (BYTE *)rect.pBits + y * rect.Pitch;
-                if (n < 4) for (unsigned x = 0; x < size; x++) ((WORD *)row)[x] = (WORD)value;
+                if (bytes == 1) for (unsigned x = 0; x < size; x++) row[x] = (BYTE)value;
+                else if (bytes == 2) for (unsigned x = 0; x < size; x++) ((WORD *)row)[x] = (WORD)value;
                 else for (unsigned x = 0; x < size; x++) ((DWORD *)row)[x] = value;
             }
             TRY("Unlock texture", IDirect3DTexture8_UnlockRect(images[n], level));
@@ -407,6 +430,11 @@ static BOOL pixels(unsigned level)
         else if (effects) expected = effect_result(n, level);
         BOOL exact = exact_color && bits == 32 && level == 0;
         if (exact) expected = exact_rgb[n];
+        if (channel_test) {
+            DWORD c = channel8[channel_index(n)].rgb[level];
+            exact = bits == 32;
+            expected = exact ? c : (c >> 8 & 0xf800) | (c >> 5 & 0x7e0) | (c >> 3 & 31);
+        }
         for (unsigned y = 0; y < 64; ++y) {
             const BYTE *row = (BYTE *)rect.pBits + (top(n) + y) * rect.Pitch;
             for (unsigned x = left(n); x < left(n) + 64; ++x) {
@@ -509,6 +537,9 @@ static BOOL mode(IDirect3D8 *api)
     TRY("Z test", IDirect3DDevice8_SetRenderState(dev, D3DRS_ZENABLE, TRUE));
     TRY("Mip selection", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MIPFILTER, D3DTEXF_POINT));
     for (unsigned level = 0; level < 3; level++) {
+        if (channel_test)
+            TRY("Select texture component", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_COLORARG1,
+                D3DTA_TEXTURE | (level == 1 ? D3DTA_ALPHAREPLICATE : 0)));
         if (transform && !(programmable ? set_lamp(level) : lighting(level))) return FALSE;
         if (pixel_program && !quad_test && !dependent && !pixel_lamp(level)) return FALSE;
         if (color_only && !color_stages(level)) return FALSE;
@@ -626,6 +657,7 @@ void start(void)
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
                !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat");
     mode = software ? name + 2 : name;
+    channel_test = !lstrcmpiA(mode, "channels");
     state_test = !lstrcmpiA(mode, "state");
     if (state_test) mode = "psvb";
     keep_test = !lstrcmpiA(mode, "keep");
@@ -655,6 +687,7 @@ void start(void)
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       skin ? "XYZB1, XYZB2 and XYZB3" :
+                      channel_test ? "7 channel formats, 3 mip levels" :
                       keep_test ? "CPU background, Z-only and partial clears" :
                       texture_target ? "Render to texture and restore Z" :
                       dependent ? "ps_1_1 TEXM3x3TEX, six cube faces" :

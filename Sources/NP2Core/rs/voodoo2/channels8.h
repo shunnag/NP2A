@@ -1,0 +1,42 @@
+// Unsigned texture formats. CPU, NT5 and MSL use the same wire codes
+// and byte counts. The signed and DXT formats retain their original IDs.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef RS8_CHANNEL_CODE
+#define RS8_CHANNEL_CODE(...) __VA_ARGS__
+#endif
+RS8_CHANNEL_CODE(
+enum {
+    RS8_L8 = 18, RS8_A8, RS8_A4L4, RS8_R332,
+    RS8_A8L8, RS8_A8332, RS8_X4444, RS8_L16,
+    RS8_ABGR8, RS8_XBGR8, RS8_CHANNEL_END
+};
+static inline unsigned rs8_channel_bytes(unsigned f)
+{
+    if (f < RS8_L8 || f >= RS8_CHANNEL_END) return 0;
+    return f <= RS8_R332 ? 1u : f <= RS8_L16 ? 2u : 4u;
+}
+
+// A8 has zero RGB. Luminance is broadcast to RGB. Undefined alpha
+// is one. L16 stays in floating point until the final colour write.
+static inline unsigned rs8_channel_argb(unsigned v, unsigned f)
+{
+    switch (f) {
+    case RS8_A8: return v << 24;
+    case RS8_L8: return 0xff000000u | (v * 0x010101u);
+    case RS8_A8L8: return ((v & 255u) * 0x010101u) | (v << 16 & 0xff000000u);
+    case RS8_A4L4: return ((v & 15u) * 0x111111u) | ((v >> 4) * 0x11000000u);
+    case RS8_X4444: return 0xff000000u | ((((v & 0xf00u) << 8) | ((v & 0xf0u) << 4) | (v & 15u)) * 17u);
+    case RS8_R332:
+    case RS8_A8332: {
+        unsigned r = (((v >> 5) & 7u) * 255u + 3u) / 7u;
+        unsigned g = (((v >> 2) & 7u) * 255u + 3u) / 7u;
+        unsigned a = f == RS8_R332 ? 255u : v >> 8;
+        return (a << 24) | (r << 16) | (g << 8) | ((v & 3u) * 85u);
+    }
+    default:
+        return (f == RS8_ABGR8 ? v & 0xff000000u : 0xff000000u) |
+               ((v & 255u) << 16) | (v & 0xff00u) | ((v >> 16) & 255u);
+    }
+}
+)
+#undef RS8_CHANNEL_CODE

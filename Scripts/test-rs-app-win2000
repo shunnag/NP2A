@@ -193,6 +193,7 @@ DX9_PROBES = {
     "alpha": (3, "independent RGB and alpha blending"),
     "twoside": (6, "clockwise and counterclockwise stencil tests in the same draw"),
     "address": (6, "independent mirror, mirror once and interpolated border colour"),
+    "channels": (6, "ten texture formats with separate RGB and alpha readback"),
 }
 
 
@@ -264,6 +265,9 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     if n["address"]:
         minimum_draws += (8 - calls) * n["address"]
         faces += (16 - per_frame) * n["address"]
+    if n["channels"]:
+        minimum_draws += (20 - calls) * n["channels"]
+        faces += (40 - per_frame) * n["channels"]
     if n["surfaces"]:
         # The offscreen pass goes through XPDM_STORE before the blits.
         # Only the other passes issue an RS8_END for the active target.
@@ -386,7 +390,10 @@ def check_d3d8(image, cards, mode, software):
     for i, rgb in enumerate((0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xff0000, 0x00ff00)):
         x = width // 2 - 144 + i % 3 * 112
         y = height // 2 - 88 + i // 3 * 112
-        if mode == "dxt":
+        if mode == "channels":
+            # Texture-only XYZRHW draw. Sample Level 2 on a 32-bit target.
+            rgb = (0, 0x949494, 0xaaaaaa, 0xdcdcdc, 0x11ffaa, 0xb66daa)[i]
+        elif mode == "dxt":
             # White background behind the transparent DXT1 block.
             if i == 5:
                 rgb = 0xffffff
@@ -939,6 +946,7 @@ def options(argv=None, *, training=False):
         ("psvb", "check vertex and pixel shaders with vertex and index buffers"),
         ("state", "check Direct3D 8 state blocks on RS-GPU"),
         ("keep", "preserve locked back-buffer pixels through draws and partial clears (RS-GPU 0.7.12)"),
+        ("channels", "check alpha, luminance and packed colour in managed mips (RS-GPU 0.8.15)"),
         ("skin", "check XYZB1..3 non-indexed vertex blending (RS-GPU 0.7.9)"),
         ("cube", "check cube map sampling"),
     ):
@@ -1039,7 +1047,7 @@ def options(argv=None, *, training=False):
     elif args.rshal_png or args.rshal_flip:
         p.error("--rshal-png, --rshal-flip, --rshal-modes and --rshal-light require --rshal-fd")
     if args.rsdx8_fd is not None:
-        if args.rsdx8_mode in ("skin", "state", "keep") and args.display != "rs-gpu":
+        if args.rsdx8_mode in ("skin", "state", "keep", "channels") and args.display != "rs-gpu":
             p.error(f"--rsdx8-{args.rsdx8_mode} requires --display rs-gpu")
         size = dx8_layout(args.voodoo2)[:2]
         if (not (args.display == "rs-gpu" or (args.display == "npdisp" and args.voodoo2)) or not args.llvm_mingw
