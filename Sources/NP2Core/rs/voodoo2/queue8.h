@@ -283,7 +283,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     // the same ordered snapshots and the frame fence. PCI boards still
     // have to reduce per-pixel hardware counters for small batches.
     if (!mesh && r->chip && !rs8_pending() && q->count <= 8 &&
-        (covered < 65536u * 512u || (x1 - x0) * (y1 - y0) < 65536)) return false;
+        (covered < 65536ull * 2 * RS8_UNIT_AREA || (x1 - x0) * (y1 - y0) < 65536)) return false;
     const RS8Image *image[3] = {&q->image, &r->next.image, &r->third.image};
     unsigned sizes[3][RS8_WIDE_LODS], bytes[3] = {0};
     unsigned source[3] = {0, 1, 2};
@@ -401,10 +401,11 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         RS8Face *face = a->map.faces + b->faces++;
         memcpy(face->v, vertices + 3*i, sizeof(face->v));
         face->material = index;
+        face->edges = rs8_batch[i].edges;
         face->inverse = 1.f / (float)rs8_batch[i].area;
-        face->lod = rs8_lod(image[0], face->v, 256.f * face->inverse, 0);
-        face->lod1 = rs8_lod(image[1], face->v, 256.f * face->inverse, 1);
-        face->lod2 = rs8_lod(image[2], face->v, 256.f * face->inverse, 2);
+        face->lod = rs8_lod(image[0], face->v, RS8_UNIT_AREA * face->inverse, 0);
+        face->lod1 = rs8_lod(image[1], face->v, RS8_UNIT_AREA * face->inverse, 1);
+        face->lod2 = rs8_lod(image[2], face->v, RS8_UNIT_AREA * face->inverse, 2);
     }
     return true;
 }

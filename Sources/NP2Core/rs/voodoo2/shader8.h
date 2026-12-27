@@ -2,6 +2,7 @@
 // original order, including failed alpha/Z comparisons and 565 rounding.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
+_Static_assert(RS8_GRID == 256, "Metal edge precision");
 _Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15 && RS8_Q8W8V8U8 == 16 && RS8_V16U16 == 17, "Metal colour stage formats");
 _Static_assert(RS8_DXT1 == 10 && RS8_DXT5 == 14 && RS8_8888 == 6, "Metal texture formats");
 #define MSL8(...) @#__VA_ARGS__
@@ -24,8 +25,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant bool rgb565 = variant == 3;
     constant bool levelZero = baseOnly || rgb565 || variant == 4;
     struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2, fog; };
-    struct Face { V v[3]; uint material; float inverse, lod, lod1, lod2; };
-    static_assert(sizeof(V) == 52 && sizeof(Face) == 176, "separate fog stream");
+    struct Face { V v[3]; uint material; float inverse, lod, lod1, lod2; int offset[3]; uint remainder; };
+    static_assert(sizeof(V) == 52 && sizeof(Face) == 192, "projected face layout");
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
     template<class I> inline bool activeStage(I &im) { return im.levels || im.format == 15; }
     struct Stage {
@@ -275,20 +276,23 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return rs8_color_write(s.blend, dst, rgb, wide);
     }
     template<class T> inline int2 grid(T &v) {
-        return int2(float2(v.x, v.y) * 16.0f);
+        return int2(float2(v.x, v.y) * 256.0f);
     }
-    inline int side(int2 a, int2 b, int2 p) {
-        int2 d = b - a;
-        int2 r = p - a;
-        int e = d.x * r.y - d.y * r.x;
-        return e == 0 && (d.y > 0 || (d.y == 0 && d.x <= 0)) ? -1 : e;
+    inline int side(int2 d, int2 p, int offset) {
+        return d.x * p.y - d.y * p.x + offset;
+    }
+    inline float3 weights(int3 e, uint low) {
+        // Both parts are exactly representable. Round just once,
+        // as in the CPU conversion of each 64-bit edge to float.
+        uint3 lo = uint3(low, low >> 9, low >> 18) & 511u;
+        return float3(e >> 8) * 65536.f + float3((uint3(e) & 255u) * 256u + lo);
     }
     template<class F>
     inline float4 projectedSteps(F &f, float3 w, uint2 xy) {
         auto &v = f.v;
         return rs8_quad_steps(xy.x, xy.y, float4(w, 0.f), float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
                               v[1].x - v[0].x, v[1].y - v[0].y, v[2].x - v[0].x, v[2].y - v[0].y,
-                              f.inverse * 256.f);
+                              f.inverse * 65536.f);
     }
     template<class I, class S>
     inline bool varyingLod(I &im, S &s) {
@@ -300,12 +304,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline uint shadeFragment(F &f, M &m,
                               device const uchar *ram, uint index, uint2 xy, bool wide,
                               thread uint &rgb, thread uint &depth) {
-        int2 p = int2(xy) * 16;
+        int2 p = int2(xy);
         auto &v = f.v;
         int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
-        int3 e = int3(side(b, c, p), side(c, a, p), side(a, b, p));
+        int3 e = int3(side(c-b, p, f.offset[0]), side(a-c, p, f.offset[1]), side(b-a, p, f.offset[2]));
         if (any(e < 0)) return 0;
-        float3 w = float3(e) * f.inverse;
+        float3 w = weights(e, f.remainder) * f.inverse;
         auto &s = m.s;
         device const RS8PSState *ps = usePS && m.program ?
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
@@ -314,7 +318,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float dz = depthOffset(m);
             if (m.output.slope)
                 dz += as_type<float>(m.output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
-                    v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, f.inverse * 256.f);
+                    v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, f.inverse * 65536.f);
             z = uint(saturate(w.x * v[0].z + w.y * v[1].z + w.z * v[2].z + dz) * 65535.0f + 0.5f);
             if (!compare(s.compareZ, z, depth)) {
                 return 2;
@@ -350,7 +354,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                     }
                     colors = rs8_ps20_colors(rgba(v[j].diffuse)-rgba(v[0].diffuse),
                         rgba(v[k].diffuse)-rgba(v[0].diffuse), x, y, v[1].x-v[0].x, v[1].y-v[0].y,
-                        v[2].x-v[0].x, v[2].y-v[0].y, f.inverse * 256.f, xy.x, xy.y);
+                        v[2].x-v[0].x, v[2].y-v[0].y, f.inverse * 65536.f, xy.x, xy.y);
                 }
                 if (!rs8_ps20_fragment(ram, state, uv + (index - m.first), weights, &src, second,
                                         !affine, step, &shaderDepth, colors)) return 3;
@@ -447,14 +451,14 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return 1;
     }
 
-    // All vertices are snapped to the guest 1/16 grid before setup.
+    // All vertices are snapped to the 1/256 grid before setup.
     // Within a 2048-square viewport the full guard band fits, including
     // negative coordinates. Shift integer sample centres to half integers.
     struct RasterVertex { float4 position [[position]]; uint face [[flat]]; };
     vertex RasterVertex rs8Vertex(uint n [[vertex_id]], device const Face *faces [[buffer(0)]]) {
         uint face = n / 3;
-        int2 g = grid(faces[face].v[n - face * 3]);
-        float2 pos = float2(g - int2(8184)) * float2(1.0f / 16384, -1.0f / 16384);
+        auto &v = faces[face].v[n - face * 3];
+        float2 pos = (float2(v.x, v.y) - 511.5f) * float2(1.0f / 1024, -1.0f / 1024);
         return {float4(pos, 0.f, 1.f), face};
     }
     struct RasterColor { uint2 value [[color(0), raster_order_group(0)]]; };

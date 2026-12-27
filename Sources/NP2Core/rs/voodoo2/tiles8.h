@@ -1,6 +1,6 @@
 // Stable screen-space buckets. Each triangle appears at most once in
 // each tile. Input coordinates have already passed rs8_face and are on
-// the same 1/16-pixel grid as the CPU rasterizer.
+// the same 1/256-pixel grid as the CPU rasterizer.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 
@@ -17,25 +17,47 @@ static inline RS8Tiles rs8_coarse(RS8Tiles t)
 
 typedef struct {
     RS8Tiles tiles;
-    unsigned area;
+    RS8Edges edges;
+    uint64_t area;
 } RS8Bounds;
+
+// At integer sample centres the variable part of every edge equation
+// is a multiple of 256. Split the constant once on the CPU so Metal can
+// test the sign with 32-bit arithmetic. On an exclusive edge store 256
+// instead of a zero remainder: E == 0 then has quotient -1, yet the
+// weights of all covered samples still use the exact, unbiased E.
+static inline RS8Edges rs8_edges(const V2Point *p)
+{
+    RS8Edges edges = {0};
+    for (unsigned j = 0; j < 3; ++j) {
+        V2Point a = p[(j + 1) % 3], b = p[(j + 2) % 3];
+        int64_t c = (int64_t)a.x * b.y - (int64_t)a.y * b.x;
+        unsigned lo = (uint64_t)c & (RS8_GRID - 1);
+        if (!lo && (a.y < b.y || (a.y == b.y && a.x >= b.x))) lo = RS8_GRID;
+        edges.offset[j] = (int32_t)((c - lo) / RS8_GRID);
+        edges.remainder |= lo << (9 * j);
+    }
+    return edges;
+}
 
 // The machine thread validates an entire packet before appending any
 // faces. Keep the scratch separate from the list of uncommitted draws.
 static RS8Bounds rs8_batch[RS8_GROUP];
 static RS8Tiles rs8_tiles[RS8_GROUP];
 
-// At most 1536 * 1280 * 16^2 units of area in this guard band.
-// A nonzero barycentric weight is at least 2^-29. Allow 24 more
+// At most 1536 * 1280 * 256^2 units of area in this guard band.
+// A nonzero barycentric weight is at least 2^-37. Allow 24 more
 // exponent bits for cancellation between float terms, and room for
 // rounding. Avoid subnormal intermediate inputs even when the GPU
 // flushes them. A tightly grouped reciprocal W permits much smaller
 // texture coordinates than the global 2^40 worst-case ratio.
-static bool rs8_small_coordinates(const RS8Vertex *v)
+static bool rs8_small_coordinates(const RS8Vertex *v, uint64_t area)
 {
     float hi = fmaxf(1.f, fmaxf(v[0].rw, fmaxf(v[1].rw, v[2].rw)));
+    // Small faces retain the previous minimum even on the finer grid.
+    float limit = fmaxf(0x1p-68f, (float)area * 0x1p-97f);
     for (unsigned i = 0; i < 3; ++i) {
-        float floor = 0x1p-68f * (hi / fminf(v[i].rw, 1.f));
+        float floor = limit * (hi / fminf(v[i].rw, 1.f));
         const float uv[] = {v[i].u, v[i].v, v[i].u1, v[i].v1, v[i].u2, v[i].v2};
         for (unsigned k = 0; k < 6; ++k)
             if (uv[k] && fabsf(uv[k]) < floor) return false;
@@ -46,30 +68,31 @@ static bool rs8_small_coordinates(const RS8Vertex *v)
 static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
                        unsigned *refs, int *left, int *top, int *right, int *bottom)
 {
-    int min_x = (int)q->width * 16, min_y = (int)q->height * 16, x1 = 0, y1 = 0;
+    int min_x = (int)q->width * RS8_GRID, min_y = (int)q->height * RS8_GRID, x1 = 0, y1 = 0;
     V2Point p[3];
     bool small = false;
     for (unsigned j = 0; j < 3; ++j) {
-        // Keep signed edge products within 32 bits and reject attributes
+        // Keep reduced edge products within 32 bits and reject attributes
         // outside the Metal interpolation domain before any enqueue.
         if (v[j].x < -256 || v[j].y < -256 || v[j].x > 1280 || v[j].y > 1024) return false;
         if (rs8_active(&q->image)) {
             if (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f) return false;
             small |=
-            (v[j].u && fabsf(v[j].u) < 0x1p-28f) || (v[j].v && fabsf(v[j].v) < 0x1p-28f) ||
-            (v[j].u2 && fabsf(v[j].u2) < 0x1p-28f) || (v[j].v2 && fabsf(v[j].v2) < 0x1p-28f) ||
-            (v[j].u1 && fabsf(v[j].u1) < 0x1p-28f) || (v[j].v1 && fabsf(v[j].v1) < 0x1p-28f);
+            (v[j].u && fabsf(v[j].u) < 0x1p-20f) || (v[j].v && fabsf(v[j].v) < 0x1p-20f) ||
+            (v[j].u2 && fabsf(v[j].u2) < 0x1p-20f) || (v[j].v2 && fabsf(v[j].v2) < 0x1p-20f) ||
+            (v[j].u1 && fabsf(v[j].u1) < 0x1p-20f) || (v[j].v1 && fabsf(v[j].v1) < 0x1p-20f);
         }
-        p[j] = (V2Point){(int)(v[j].x * 16), (int)(v[j].y * 16)};
+        p[j] = (V2Point){(int)(v[j].x * RS8_GRID), (int)(v[j].y * RS8_GRID)};
         if (p[j].x < min_x) min_x = p[j].x;
         if (p[j].y < min_y) min_y = p[j].y;
-        if ((p[j].x + 15) / 16 > x1) x1 = (p[j].x + 15) / 16;
-        if ((p[j].y + 15) / 16 > y1) y1 = (p[j].y + 15) / 16;
+        if ((p[j].x + RS8_GRID - 1) / RS8_GRID > x1) x1 = (p[j].x + RS8_GRID - 1) / RS8_GRID;
+        if ((p[j].y + RS8_GRID - 1) / RS8_GRID > y1) y1 = (p[j].y + RS8_GRID - 1) / RS8_GRID;
     }
-    if (small && !rs8_small_coordinates(v)) return false;
+    uint64_t area = (uint64_t)v2_side(p[0], p[1], p[2]);
+    if (small && !rs8_small_coordinates(v, area)) return false;
     if (min_x < 0) min_x = 0;
     if (min_y < 0) min_y = 0;
-    int x0 = min_x / 16, y0 = min_y / 16;
+    int x0 = min_x / RS8_GRID, y0 = min_y / RS8_GRID;
     if (x1 > (int)q->width) x1 = (int)q->width;
     if (y1 > (int)q->height) y1 = (int)q->height;
     if (x1 <= x0 || y1 <= y0) return false;
@@ -80,12 +103,12 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
     // Integer sample points and half-open bounds. A subpixel face
     // can cross a tile without covering even one sample. Remove its
     // references only. Replay and geometry counters retain the face.
-    x0 = (min_x + 15) / 16;
-    y0 = (min_y + 15) / 16;
+    x0 = (min_x + RS8_GRID - 1) / RS8_GRID;
+    y0 = (min_y + RS8_GRID - 1) / RS8_GRID;
     RS8Tiles t = {x0 / 8, y0 / 8, (x1 + 7) / 8, (y1 + 7) / 8};
     if (x0 >= x1 || y0 >= y1) t = (RS8Tiles){0};
     else if (x1 == x0 + 1 && y1 == y0 + 1) {
-        V2Point sample = {x0 * 16, y0 * 16};
+        V2Point sample = {x0 * RS8_GRID, y0 * RS8_GRID};
         for (int i = 0; i < 3; ++i) {
             V2Point a = p[i], b = p[(i + 1) % 3];
             int64_t side = v2_side(a, b, sample);
@@ -98,7 +121,8 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
     RS8Tiles coarse = rs8_coarse(t);
     *refs += (coarse.right - coarse.left) * (coarse.bottom - coarse.top);
     out->tiles = t;
-    out->area = (unsigned)v2_side(p[0], p[1], p[2]);
+    out->edges = rs8_edges(p);
+    out->area = area;
     return *refs <= RS8_REFS;
 }
 

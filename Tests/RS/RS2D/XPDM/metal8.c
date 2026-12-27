@@ -356,6 +356,15 @@ static void exercise(unsigned cards, bool fill)
     for (unsigned j = 0; j < (fill ? 64 : 32); ++j) {
         RS8Vertex v[6];
         if (fill) quad(v, 0, 0, w, h, 1);
+        else if (j == 4) {
+            // Span the entire guard band. Both doubled areas exceed
+            // UINT32_MAX, and the slanted edge has a nonzero remainder.
+            quad(v, -256, -256, 1536, 1280, 1);
+            v[0].x += 1.f/256;
+            v[0].y += 3.f/256;
+            v[5].x -= 5.f/256;
+            v[5].y -= 7.f/256;
+        }
         else quad(v, j & 1 ? -1.5f : 23.125f, 13.25f, 427.5f, 351.25f, j % 5 ? 9.25f : .5f);
         if (fill || (j & 1)) {
             for (unsigned k = 0; k < 6; ++k)
@@ -446,15 +455,19 @@ static void reject_large(RS8Target *test, RS8Packet *q, RS8Vertex *v)
 static void tiny_uv(void)
 {
     RS8Vertex v[3] = {{.rw=1,.u=0x1p-68f}, {.rw=1,.v2=-0x1p-36f}, {.rw=1}};
-    assert(rs8_small_coordinates(v));
+    assert(rs8_small_coordinates(v, 1u << 29));
+    assert(!rs8_small_coordinates(v, 1ull << 37));
     v[0].u = -0x1p-69f;
-    assert(!rs8_small_coordinates(v));
+    assert(!rs8_small_coordinates(v, 1u << 29));
     v[0].u = 0;
     v[2].rw = 0x1p20f;
     v[1].rw = 0x1p-20f;
-    assert(!rs8_small_coordinates(v));
+    assert(!rs8_small_coordinates(v, 1u << 29));
     v[1].v2 = 0x1p-28f;
-    assert(rs8_small_coordinates(v));
+    assert(rs8_small_coordinates(v, 1u << 29));
+    assert(!rs8_small_coordinates(v, 1ull << 37));
+    v[1].v2 = 0x1p-20f;
+    assert(rs8_small_coordinates(v, 1ull << 37));
 }
 
 static void subpixel_tiles(void)
@@ -462,8 +475,9 @@ static void subpixel_tiles(void)
     RS8Packet q = {.width = 48, .height = 48};
     unsigned empty = 0, covered = 0;
     for (unsigned i = 0; i < 16384; ++i) {
-        int x = (int)((i % 7) * 8) * 16, y = (int)(((i / 7) % 7) * 8) * 16;
-        int n = i % 3 ? 17 : 49;
+        int grid = i % 2 ? 16 : 256;
+        int x = (int)((i % 7) * 8) * grid, y = (int)(((i / 7) % 7) * 8) * grid;
+        int n = i % 3 ? grid + 1 : 3 * grid + 1;
         V2Point p[3];
         for (unsigned j = 0; j < 3; ++j) {
             p[j].x = x - n / 2 + (int)((random_word() >> 8) % (unsigned)n);
@@ -474,10 +488,8 @@ static void subpixel_tiles(void)
         if (area < 0) { V2Point a = p[0]; p[0] = p[1]; p[1] = a; }
         RS8Vertex v[3] = {0};
         for (unsigned j = 0; j < 3; ++j) {
-            v[j].x = p[j].x * .0625f;
-            v[j].y = p[j].y * .0625f;
-            p[j].x += 8;
-            p[j].y += 8;
+            v[j].x = p[j].x / (float)grid;
+            v[j].y = p[j].y / (float)grid;
         }
         unsigned refs = 0;
         int l = 48, t = 48, r = 0, b = 0;
@@ -486,7 +498,7 @@ static void subpixel_tiles(void)
         if (ok && !refs) ++empty;
         for (unsigned row = 0; row < q.height; ++row) {
             unsigned start = 0, end = q.width;
-            if (!v2_span(p, (int)row * 16 + 8, &start, &end)) continue;
+            if (!v2_span_grid(p, (V2Point){0, (int)row * grid}, grid, &start, &end)) continue;
             ++covered;
             assert(ok && refs && start >= (unsigned)l && end <= (unsigned)r &&
                    row >= (unsigned)t && row < (unsigned)b);
@@ -1146,9 +1158,12 @@ int main(void)
     for (unsigned mask = 0; mask < 16; ++mask)
         mesh_clipped_ramp(mask & 1, mask & 2, RS8_FOG_FACTOR, mask & 4, mask & 8);
     puts("RS-GPU independent vertex fog, 131072 clipped pixels exact on Metal and replay");
+    for (unsigned mask = 0; mask < 32; ++mask)
+        mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
+    puts("RS-GPU subpixel ramps, 131072 D16 values + 131072 texture samples exact on Metal and replay");
     for (unsigned mask = 0; mask < 8; ++mask)
-        mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4);
-    puts("RS-GPU subpixel ramps, 32768 D16 values + 32768 texture samples exact on Metal and replay");
+        mesh_band_edges(mask & 1, mask & 2, mask & 4);
+    puts("RS-GPU 1/256 edge ownership, 524288 indexed and projected samples exact on Metal and replay");
     mesh_multipass(true, false, false, false);
     mesh_multipass(false, true, false, false);
     mesh_multipass(true, true, true, false);

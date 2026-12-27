@@ -7,6 +7,7 @@
 #include <stdbool.h>
 
 enum {
+    RS8_GRID = 256, RS8_UNIT_AREA = RS8_GRID * RS8_GRID,
     RS8_GROUP = 32768,
     RS8_MATERIALS = 1024,
     RS8_COLUMNS = 1024 / 16, RS8_TILES = RS8_COLUMNS * (768 / 16),
@@ -25,9 +26,15 @@ typedef struct {
 } RS8Vertex;
 
 typedef struct {
+    int32_t offset[3];
+    uint32_t remainder;
+} RS8Edges;
+
+typedef struct {
     RS8Vertex v[3];
     unsigned material;
     float inverse, lod, lod1, lod2;
+    RS8Edges edges;
 } RS8Face;
 
 typedef struct {
@@ -58,7 +65,7 @@ typedef struct {
     uint32_t *plane, *bins;
 } RS8Workspace;
 
-_Static_assert(sizeof(RS8Vertex) == 52 && sizeof(RS8Face) == 176 &&
+_Static_assert(sizeof(RS8Vertex) == 52 && sizeof(RS8Face) == 192 &&
                sizeof(RS8Material) == 528 && sizeof(RS8Region) == 48, "Metal draw layout");
 
 // CPU owns these mappings outside GPU execution. The RGB and

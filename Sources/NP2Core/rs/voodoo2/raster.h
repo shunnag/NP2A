@@ -133,31 +133,39 @@ static inline int64_t v2_side(V2Point a, V2Point b, V2Point p)
     return (int64_t)(b.x - a.x) * (p.y - a.y) - (int64_t)(b.y - a.y) * (p.x - a.x);
 }
 
-/* On one row the signed edge function at pixel x is d0 - 16*dy*x.
+/* On one row the signed edge function at pixel x is d0 - step*dy*x.
  * Edges going up and horizontal edges going right include equality.
  * Use positive integer divisions so negative vertices and exact sample
  * centers keep the top/left rule. Never approximate slopes with floats. */
-static inline bool v2_span(const V2Point *v, int y16, unsigned *first, unsigned *end)
+static inline bool v2_span_grid(const V2Point *v, V2Point p, int step, unsigned *first, unsigned *end)
 {
-    V2Point p = {8, y16};
     for (unsigned i = 0; i < 3; ++i) {
         V2Point a = v[i], b = v[(i + 1) % 3];
         int dy = b.y - a.y;
         int64_t d = v2_side(a, b, p);
         if (dy > 0) {
             if (d <= 0) return false;
-            unsigned x = 1 + (unsigned)((d - 1) / (16 * dy));
-            if (x < *end) *end = x;
+            int64_t x = 1 + (d - 1) / (step * dy);
+            if (x < *end) *end = (unsigned)x;
         } else if (dy < 0) {
             if (d < 0) {
-                unsigned x = 1 + (unsigned)((-d - 1) / (-16 * dy));
-                if (x > *first) *first = x;
+                // A nearly horizontal edge can intersect the scanline
+                // farther than UINT_MAX pixels away at 8 fractional bits.
+                int64_t x = 1 + (-d - 1) / (-step * dy);
+                if (x >= *end) return false;
+                if (x > *first) *first = (unsigned)x;
             }
         } else if (d < 0 || (d == 0 && b.x <= a.x)) {
             return false;
         }
     }
     return *first < *end;
+}
+
+static inline bool v2_span(const V2Point *v, int y16, unsigned *first, unsigned *end)
+{
+    // Native SST vertices use 12.4 fixed point and half-pixel centres.
+    return v2_span_grid(v, (V2Point){8, y16}, 16, first, end);
 }
 
 static inline int64_t v2_raw_plane(const V2Card *c, unsigned offset, int x16, int y16)

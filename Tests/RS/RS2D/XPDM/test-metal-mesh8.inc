@@ -696,12 +696,60 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, unsigned fog, boo
     free(d.gpu);
 }
 
-// Positions on opposite sides of a grid line both round onto it on
-// the projected path. Depth is an affine plane in the original screen
-// coordinates. Replacing just X/Y moves Z by three D16 steps here.
-// For the texture case, U/W and 1/W are different affine planes.
-// The 1/64-texel phase keeps the samples off the exact boundaries.
-static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture)
+// Projected and indexed draws must agree on which side owns a shared
+// edge. Move it by fractions of a pixel, including half-way ties around
+// an integer centre. Each band has a distinct constant colour.
+static void mesh_band_edges(bool vertical, bool projected, bool recovery)
+{
+    typedef struct { float x, y, z; uint32_t color; } Vertex;
+    enum { N = 128, W = 4*N, H = 128 };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width = vertical ? H : W, .height = vertical ? W : H, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i)
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = t.width, .height = t.height,
+        .vertices = 0x100000, .bytes = 4*N*sizeof(Vertex), .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*N, .stride = sizeof(Vertex), .fvf = 0x42,
+        .style = {.cull = 1, .shade = projected ? 1 : 2, .stage = {.color = 1, .alpha = 1}}};
+    Vertex *v = (Vertex *)input;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < N; ++i) {
+        for (unsigned k = 0; k < 4; ++k) {
+            unsigned j = i + (k & 1);
+            int shift = j && j < N ? (int)(j % 7) - 3 : 0;
+            float u = (4*j + shift/512.f)*(2.f/W) - 1, a = (k & 2) ? 1 : -1;
+            *v++ = (Vertex){vertical ? a : u, vertical ? -u : -a, .25f, 0xff000000 | (i+1)*0x010101};
+        }
+        unsigned j = 4*i;
+        *ix++ = j; *ix++ = j+1; *ix++ = j+2;
+        *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
+    }
+    RS8View view = mesh_ramp_draw(&d, &q, &t, recovery);
+    unsigned errors = 0;
+    for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
+        unsigned k = vertical ? y : x, band = k / 4;
+        if (k % 4 == 0 && band % 7 >= 4) --band;
+        unsigned got = view.xrgb[y*view.stride+x] & 0xffffff;
+        if (got == (band+1)*0x010101) continue;
+        if (!errors) fprintf(stderr, "band %u at (%u,%u) projected=%d recovery=%d: got %06x\n",
+                             band, x, y, projected, recovery, got);
+        ++errors;
+    }
+    assert(!errors);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
+// In the coarse case the input corners already land on the grid.
+// In the fine case the offsets snap away: interpolate the original
+// depth and texture attributes between the integer band edges.
+// Compute reference values independently in double precision.
+static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture, bool fine, bool projected)
 {
     enum { W = 128, H = 64, NX = W/8, NY = H/8, NV = (NX+1)*(NY+1) };
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -715,7 +763,7 @@ static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture)
         .size = sizeof q, .width = t.width, .height = t.height,
         .vertices = 0x100000, .bytes = NV*12, .indices = 0x110000,
         .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*NX*NY, .stride = 12, .fvf = 2,
-        .style = {.cull = 1, .shade = 2, .z = 1, .compare_z = 8, .write_z = 1,
+        .style = {.cull = 1, .shade = projected ? 1 : 2, .z = 1, .compare_z = 8, .write_z = 1,
                   .stage = {.color = 1, .alpha = 1}}};
     if (texture) {
         t.projection[10] = t.projection[15] = 0;
@@ -733,11 +781,11 @@ static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture)
     uint16_t *ix = (uint16_t *)(input + 0x10000);
     for (unsigned y = 0; y <= NY; ++y) for (unsigned x = 0; x <= NX; ++x) {
         unsigned i = y*(NX+1) + x, j = i + NX + 1;
-        float shift = x == 0 || x == NX ? 0 : (x & 1 ? 3.f : -3.f) / 128.f;
+        float shift = x == 0 || x == NX ? 0 : (x & 1 ? 3.f : -3.f) / (fine ? 2048.f : 128.f);
         float u = 8*x + shift, a = 2*u/W-1, b = 2.f*y/NY-1;
         float w = texture ? W/(W+u) : 1.f;
         float v[] = {(vertical ? b : a)*w, -(vertical ? a : b)*w,
-                     texture ? w : .125f + u/512.f, (16*u + 1.f/64)*w/256, .5f};
+                     texture ? w : .125f + u/512.f, (16*u + (fine ? 1.f/128 : 1.f/64))*w/256, .5f};
         memcpy(input + q.stride*i, v, q.stride);
         if (x == NX || y == NY) continue;
         *ix++ = i; *ix++ = i+1; *ix++ = j;
@@ -747,8 +795,15 @@ static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture)
     unsigned errors = 0;
     for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
         unsigned u = vertical ? y : x;
-        unsigned texel = (2048*u + 2)/(W + u) % 256;
-        unsigned want = texture ? 0x010101*texel : 8192 + u*128;
+        double coord = u;
+        if (fine) {
+            unsigned i = u / 8;
+            int lo = !i ? 0 : (i & 1) ? 3 : -3;
+            int hi = i+1 == NX ? 0 : (i & 1) ? -3 : 3;
+            coord += (lo*(8 - (int)(u%8)) + hi*(int)(u%8)) / 16384.;
+        }
+        unsigned texel = (unsigned)((2048*coord + (fine ? 1 : 2))/(W + coord)) % 256;
+        unsigned want = texture ? 0x010101*texel : (unsigned)((.125 + coord/512.) * 65535 + .5);
         unsigned got = texture ? view.xrgb[y*view.stride+x] & 0xffffff : view.depth[y*view.stride+x];
         if (got == want) continue;
         if (!errors) fprintf(stderr, "%s ramp (%u,%u) vertical=%d recovery=%d: expected %u, got %u\n",

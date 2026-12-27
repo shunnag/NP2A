@@ -211,91 +211,10 @@ static inline bool rs8_uv_range(RS8Color t)
            fabsf(t.z) <= 0x1p27f && fabsf(t.w) <= 0x1p27f;
 }
 
-// Both 1/W and T/W are affine in screen space. Interpolate them
-// separately, then divide at the new corners. If moving a corner
-// crosses the eye plane or leaves the sampler's range, retain the
-// original coordinates and reciprocal W for the entire triangle.
-static void rs8_texture_planes(RS8Vertex *v, RS8PSUV *attr, const double a[3], const double b[3])
-{
-    double w[3][3];
-    float rw[3];
-    for (unsigned k = 0; k < 3; ++k)
-        if (!(v[k].rw > 1.e-18f && v[k].rw <= 1.e18f)) return;
-    for (unsigned i = 0; i < 3; ++i) {
-        w[i][0] = ((i == 0) - a[i] - b[i])*v[0].rw;
-        w[i][1] = ((i == 1) + a[i])*v[1].rw;
-        w[i][2] = ((i == 2) + b[i])*v[2].rw;
-        double sum = w[i][0] + w[i][1] + w[i][2];
-        rw[i] = (float)sum;
-        if (!(rw[i] > 1.e-18f && rw[i] <= 1.e18f)) return;
-        double scale = 1. / sum;
-        for (unsigned j = 0; j < 3; ++j) w[i][j] *= scale;
-    }
-    RS8PSUV out[3];
-    for (unsigned s = 0; s < (attr ? RS8_PS20_COORDS : 2u); ++s) {
-        RS8Color t[3];
-        for (unsigned i = 0; i < 3; ++i) {
-            if (attr) {
-                t[i] = attr[i].t[s];
-                if (!rs8_uv_range(t[i])) return; // original data checked by rs8_ps_coords
-            } else if (s == 0) t[i] = (RS8Color){v[i].u, v[i].v, v[i].u1, v[i].v1};
-            else t[i] = (RS8Color){v[i].u2, v[i].v2, 0, 0};
-        }
-        for (unsigned i = 0; i < 3; ++i) {
-            RS8Color u;
-            for (unsigned k = 0; k < 4; ++k)
-                u[k] = (float)(w[i][0]*t[0][k] + w[i][1]*t[1][k] + w[i][2]*t[2][k]);
-            if (!rs8_uv_range(u)) return;
-            out[i].t[s] = u;
-        }
-    }
-    for (unsigned i = 0; i < 3; ++i) {
-        v[i].rw = rw[i];
-        if (attr) attr[i] = out[i];
-        else {
-            v[i].u = out[i].t[0].x; v[i].v = out[i].t[0].y;
-            v[i].u1 = out[i].t[0].z; v[i].v1 = out[i].t[0].w;
-            v[i].u2 = out[i].t[1].x; v[i].v2 = out[i].t[1].y;
-        }
-    }
-}
-
-// Coverage uses the 1/16-pixel grid. Find the change in barycentric
-// weights at the rounded corners and preserve the original planes.
-// There is no extra per-pixel division.
-static void rs8_interpolation_planes(const RS8Packet *q, RS8Vertex *v, const V2Point *p,
-                                     int64_t area, RS8PSUV *attr)
-{
-    bool depth = q->style.z && (v[0].z != v[1].z || v[1].z != v[2].z);
-    bool texture = attr || rs8_active(&q->image);
-    if (!depth && !texture) return;
-    double ax = (double)v[1].x - v[0].x, ay = (double)v[1].y - v[0].y;
-    double bx = (double)v[2].x - v[0].x, by = (double)v[2].y - v[0].y;
-    double det = ax*by - ay*bx;
-    // A sliver smaller than a single grid cell or one whose winding
-    // flipped on the grid has no stable plane for extrapolation.
-    if ((area > 0 ? det : -det) < 1./256) return;
-    double inv = 1. / det;
-    double a[3], b[3];
-    for (unsigned i = 0; i < 3; ++i) {
-        double dx = p[i].x/16. - v[i].x, dy = p[i].y/16. - v[i].y;
-        a[i] = (dx*by - dy*bx) * inv;
-        b[i] = (dy*ax - dx*ay) * inv;
-    }
-    if (texture) rs8_texture_planes(v, attr, a, b);
-    if (!depth) return;
-    double az = (double)v[1].z - v[0].z, bz = (double)v[2].z - v[0].z;
-    float z[3];
-    for (unsigned i = 0; i < 3; ++i) {
-        double delta = az*a[i] + bz*b[i];
-        // Avoid amplifying a subpixel movement beyond the entire
-        // depth range. Leave all three corners unchanged in that case.
-        if (!(fabs(delta) <= 1.)) return;
-        z[i] = (float)(v[i].z + delta);
-    }
-    for (unsigned i = 0; i < 3; ++i) v[i].z = z[i];
-}
-
+// Set up interpolation on the same snapped positions as coverage.
+// The attributes belong to the vertices. Moving Z, reciprocal W or UV
+// to compensate for this last fractional step would move the plane a
+// second time relative to indexed draws on the GPU.
 // Perform culling before evaluating attributes. Software T&L may leave
 // unused texture coordinates undefined on a back face. Never interpolate
 // an invalid coordinate on a visible face, even in a deferred draw.
@@ -303,16 +222,16 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
                            RS8PSUV *attr)
 {
     V2Point p[3];
-    bool moved = false;
     int left = (int)q->width, top = (int)q->height, right = 0, bottom = 0;
     for (unsigned i = 0; i < 3; ++i) {
-        int x = (int)roundf(v[i].x * 16.f), y = (int)roundf(v[i].y * 16.f);
+        // On an indexed Metal draw a visible boundary at N + 1/512
+        // moves past sample N, even when N is even.
+        int x = (int)roundf(v[i].x * RS8_GRID), y = (int)roundf(v[i].y * RS8_GRID);
         p[i] = (V2Point){x, y};
-        moved |= v[i].x != x*.0625f || v[i].y != y*.0625f;
-        if (x / 16 < left) left = x / 16;
-        if (y / 16 < top) top = y / 16;
-        if ((x + 15) / 16 > right) right = (x + 15) / 16;
-        if ((y + 15) / 16 > bottom) bottom = (y + 15) / 16;
+        if (x / RS8_GRID < left) left = x / RS8_GRID;
+        if (y / RS8_GRID < top) top = y / RS8_GRID;
+        if ((x + RS8_GRID - 1) / RS8_GRID > right) right = (x + RS8_GRID - 1) / RS8_GRID;
+        if ((y + RS8_GRID - 1) / RS8_GRID > bottom) bottom = (y + RS8_GRID - 1) / RS8_GRID;
     }
     int64_t area = v2_side(p[0], p[1], p[2]);
     *keep = false;
@@ -335,10 +254,9 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
             fabsf(v[i].u1) > 0x1p27f || fabsf(v[i].v1) > 0x1p27f || fabsf(v[i].u) > 0x1p27f ||
             fabsf(v[i].v) > 0x1p27f || !(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
     }
-    if (moved) rs8_interpolation_planes(q, v, p, area, attr);
     for (unsigned i = 0; i < 3; ++i) {
-        v[i].x = p[i].x * .0625f;
-        v[i].y = p[i].y * .0625f;
+        v[i].x = p[i].x / (float)RS8_GRID;
+        v[i].y = p[i].y / (float)RS8_GRID;
     }
     if (area < 0) {
         RS8Vertex swap = v[1];
@@ -532,10 +450,10 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
     bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
     int first_y = (int)q->height, end_y = 0;
     for (unsigned j = 0; j < 3; ++j) {
-        int x = (int)(v[j].x * 16), y = (int)(v[j].y * 16);
-        grid[j] = (V2Point){x + 8, y + 8};
-        if (y / 16 < first_y) first_y = y / 16;
-        if ((y + 15) / 16 > end_y) end_y = (y + 15) / 16;
+        int x = (int)(v[j].x * RS8_GRID), y = (int)(v[j].y * RS8_GRID);
+        grid[j] = (V2Point){x, y};
+        if (y / RS8_GRID < first_y) first_y = y / RS8_GRID;
+        if ((y + RS8_GRID - 1) / RS8_GRID > end_y) end_y = (y + RS8_GRID - 1) / RS8_GRID;
     }
     int64_t area = v2_side(grid[0], grid[1], grid[2]);
     // Cull whole samples, never recut the triangle. Preserve the same
@@ -564,22 +482,22 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
         v2_count(r->chip + i, V2_TRI_OUT, 1);
     }
     float inverse = 1.f / (float)area;
-    float lod = rs8_lod(&q->image, v, inverse * 256.f, 0);
+    float lod = rs8_lod(&q->image, v, inverse * RS8_UNIT_AREA, 0);
     const RS8Layer *next = &r->next;
-    float lod1 = rs8_lod(&next->image, v, inverse * 256.f, 1);
+    float lod1 = rs8_lod(&next->image, v, inverse * RS8_UNIT_AREA, 1);
     const RS8Layer *last = &r->third;
-    float lod2 = rs8_lod(&last->image, v, inverse * 256.f, 2);
+    float lod2 = rs8_lod(&last->image, v, inverse * RS8_UNIT_AREA, 2);
     bool vary0 = !affine && rs8_lod_varies(q->image.levels, s->stage.mip, s->stage.min, s->stage.mag);
     bool vary1 = !affine && rs8_lod_varies(next->image.levels, next->stage.mip, next->stage.min, next->stage.mag);
     bool vary2 = !affine && rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
     float dz = rs8_float(r->output.bias) - (float)(int32_t)s->bias * (1.f / 65535.f);
     if (r->output.slope)
         dz += rs8_float(r->output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
-                v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, inverse * 256.f);
+                v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, inverse * RS8_UNIT_AREA);
     RS8Color fog = rs8_rgba(s->fog_color);
     for (int y = first_y; y < end_y; ++y) {
         unsigned left = clip.left, right = clip.right;
-        if (!v2_span(grid, y * 16 + 8, &left, &right)) continue;
+        if (!v2_span_grid(grid, (V2Point){0, y * RS8_GRID}, RS8_GRID, &left, &right)) continue;
         unsigned i = y & (q->cards - 1);
         RS8View *view = r->view + i;
         unsigned row = ((unsigned)y / q->cards) * view->stride;
@@ -587,7 +505,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
         uint16_t *aux = view->depth + row;
         unsigned fail = 0, alpha = 0;
         for (unsigned x = left; x < right; ++x) {
-            V2Point sample = {(int)x * 16 + 8, y * 16 + 8};
+            V2Point sample = {(int)x * RS8_GRID, y * RS8_GRID};
             float w0 = (float)v2_side(grid[1], grid[2], sample) * inverse;
             float w1 = (float)v2_side(grid[2], grid[0], sample) * inverse;
             float w2 = (float)v2_side(grid[0], grid[1], sample) * inverse;
@@ -602,7 +520,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             if ((ps && (!affine || ps->program.phase14 || ps->model20)) || vary0 || vary1 || vary2) {
                 RS8Color w = {w0, w1, w2, 0}, rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
                 step = rs8_quad_steps(x, y, w, rhw, v[1].x - v[0].x, v[1].y - v[0].y,
-                                      v[2].x - v[0].x, v[2].y - v[0].y, inverse * 256.f);
+                                      v[2].x - v[0].x, v[2].y - v[0].y, inverse * RS8_UNIT_AREA);
                 if (ps && (ps->program.phase14 || ps->model20)) {
                     if (x & 1) step.xy = -step.xy;
                     if (y & 1) step.zw = -step.zw;
@@ -618,7 +536,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                     RS8PS20Steps colors = {0};
                     if (wide->helpers) colors = rs8_ps20_colors(color[1]-color[0], color[2]-color[0],
                         extra[1]-extra[0], extra[2]-extra[0], v[1].x-v[0].x, v[1].y-v[0].y,
-                        v[2].x-v[0].x, v[2].y-v[0].y, inverse * 256.f, x, y);
+                        v[2].x-v[0].x, v[2].y-v[0].y, inverse * RS8_UNIT_AREA, x, y);
                     keep = rs8_ps20_fragment(r->ram, wide, face, w, &src, second, !affine, step, &depth, colors);
                 } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth);
                 if (!keep) {

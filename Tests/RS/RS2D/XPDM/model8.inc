@@ -62,88 +62,61 @@ static void model_clip_attributes(void)
     assert(touched == 63);
 }
 
-// Depth must be evaluated on the same plane after coverage snapping
-// for either winding and for triangles that lean along both axes.
-static void model_depth_plane(void)
+// The first edge meets y=0 at 2^32+1 pixels. Narrowing this to unsigned
+// before clipping used to reduce the visible span to a single pixel.
+static void model_wide_span(void)
 {
-    RS8Packet q = {.width = 64, .height = 64, .style = {.z = 1, .cull = 1}};
-    const RS8UV p[] = {{1.015625f, 1.984375f}, {12.0234375f, 7.015625f}, {2.9765625f, 16.0234375f}};
-    unsigned budget = 1u << 20;
-    bool keep;
-    for (unsigned order = 0; order < 6; ++order) {
-        RS8Vertex v[3] = {0};
-        for (unsigned k = 0; k < 3; ++k) {
-            RS8UV a = p[(order + (order < 3 ? k : 2*k)) % 3];
-            v[k].x = a.x;
-            v[k].y = a.y;
-            v[k].z = .5f + (a.x - 2*a.y)/128.f;
-        }
-        assert(rs8_face(&q, v, &budget, &keep) && keep);
-        for (unsigned k = 0; k < 3; ++k)
-            assert(v[k].z == .5f + (v[k].x - 2*v[k].y)/128.f);
-    }
-    // All three snap to (0,0) (1,0) (2,1/16). Before snapping,
-    // the area can be zero, negative, or positive but so narrow
-    // that the re-evaluated depths would vary by more than one.
-    const float heights[] = { .046875f, .0390625f, .0546875f };
-    for (unsigned i = 0; i < 3; ++i) {
-        RS8Vertex v[3] = {{0}, {.x = 1, .y = .0234375f, .z = 1}, {.x = 2, .y = heights[i]}};
-        assert(rs8_face(&q, v, &budget, &keep) && keep);
-        assert(v[0].z == 0 && v[1].z == 1 && v[2].z == 0);
-    }
+    const V2Point p[] = {{256 - (1<<20), -(1<<20) - 1}, {256, -(1<<20)}, {1<<20, 1<<21}};
+    unsigned left = 0, end = 1024;
+    assert(v2_span_grid(p, (V2Point){0,0}, RS8_GRID, &left, &end));
+    assert(left == 0 && end == 1024);
 }
 
-// Use 1/W and each T/W as independent planes. After snapping the
-// three fixed-function UV sets and the eight shader inputs should
-// still evaluate to the same rational functions, in either winding.
-static void model_texture_plane(void)
+// Snapping and normalizing either winding must preserve the attributes
+// of each vertex, including a shader's full set of eight coordinates.
+static void model_snapped_attributes(void)
 {
-    const RS8UV xy[] = {{1.015625f, 1.984375f}, {12.0234375f, 7.015625f}, {2.9765625f, 16.0234375f}};
-    RS8Packet q = {.width = 64, .height = 64, .style = {.cull = 1}};
+    RS8Packet q = {.width = 64, .height = 64, .style = {.z = 1, .cull = 1}};
+    const RS8UV xy[] = {{1,2}, {12,7}, {3,16}};
+    const RS8UV delta[] = {{1,-1}, {3,2}, {-3,3}};
     unsigned budget = 1u << 20;
     bool keep;
-    for (unsigned mode = 0; mode < 4; ++mode) {
-        RS8Vertex v[3] = {0};
-        RS8PSUV uv[3];
+    for (unsigned mode = 0; mode < 12; ++mode) {
+        RS8Vertex v[3], expected[3];
+        RS8PSUV uv[3], inputs[3];
+        unsigned order = mode / 2;
         bool ps = mode & 1;
         q.image.levels = !ps;
         for (unsigned i = 0; i < 3; ++i) {
-            RS8UV p = xy[mode & 2 ? 2-i : i];
-            float r = 1 + p.x/16 + p.y/128;
-            RS8Color t = (RS8Color){p.x, p.y, p.x-p.y, p.x+p.y} / r;
-            v[i] = (RS8Vertex){.x = p.x, .y = p.y, .rw = r, .u = t.x, .v = t.y,
-                                .u1 = t.z, .v1 = t.w, .u2 = -t.x, .v2 = -t.y};
-            for (unsigned k = 0; k < RS8_PS20_COORDS; ++k) uv[i].t[k] = t*(k+1.f);
+            unsigned k = (order + (order < 3 ? i : 2*i)) % 3;
+            float x = xy[k].x + delta[k].x/2048, y = xy[k].y + delta[k].y/2048;
+            float z = .5f + (x - 2*y)/128.f, r = 1 + x/16 + y/128;
+            RS8Color t = (RS8Color){x, y, x-y, x+y} / r;
+            v[i] = (RS8Vertex){.x = x, .y = y, .z = z, .rw = r, .diffuse = k,
+                               .u = t.x, .v = t.y, .u1 = t.z, .v1 = t.w, .u2 = -t.x, .v2 = -t.y};
+            for (unsigned j = 0; j < RS8_PS20_COORDS; ++j) uv[i].t[j] = t*(j+1.f);
+            inputs[k] = uv[i];
+            expected[k] = v[i];
+            expected[k].x = xy[k].x;
+            expected[k].y = xy[k].y;
         }
         assert(rs8_order_face(&q, v, &budget, &keep, ps ? uv : NULL) && keep);
         for (unsigned i = 0; i < 3; ++i) {
-            float x = v[i].x, y = v[i].y, r = 1 + x/16 + y/128;
-            assert(v[i].rw == r);
-            RS8Color t = (RS8Color){x, y, x-y, x+y} / r;
-            if (ps) {
-                for (unsigned k = 0; k < RS8_PS20_COORDS; ++k) for (unsigned j = 0; j < 4; ++j)
-                    assert(fabsf(uv[i].t[k][j] - t[j]*(k+1.f)) < 1.e-5f);
-            } else {
-                assert(fabsf(v[i].u - t.x) < 1.e-6f && fabsf(v[i].v - t.y) < 1.e-6f);
-                assert(fabsf(v[i].u1 - t.z) < 1.e-6f && fabsf(v[i].v1 - t.w) < 1.e-6f);
-                assert(fabsf(v[i].u2 + t.x) < 1.e-6f && fabsf(v[i].v2 + t.y) < 1.e-6f);
-            }
+            unsigned k = (order + i) % 3;
+            assert(!memcmp(v+i, expected+k, sizeof(*v)));
+            if (ps) assert(!memcmp(uv+i, inputs+k, sizeof(*uv)));
         }
     }
-    // One extrapolated corner crosses the eye plane or leaves the
-    // valid sampler range. No partial update may reach the other two.
-    q.image.levels = 1;
-    for (unsigned test = 0; test < 2; ++test) {
-        RS8Vertex v[3] = {{.x = .015625f, .y = .015625f, .rw = test ? 1 : .01f, .u1 = test ? 0x1p27f : 0},
-                          {.x = 1.015625f, .y = .015625f, .rw = 1, .u = 1},
-                          {.x = .015625f, .y = 1.015625f, .rw = 1, .v = 1}};
+    // The area can be zero or have the opposite sign before snapping.
+    // Interpolating before culling would also divide by zero here.
+    q.image.levels = 0;
+    const float heights[] = {6.f/2048, 5.f/2048, 7.f/2048};
+    for (unsigned i = 0; i < 3; ++i) {
+        RS8Vertex v[3] = {{0}, {.x = 1, .y = 3.f/2048, .z = 1}, {.x = 2, .y = heights[i]}};
         assert(rs8_face(&q, v, &budget, &keep) && keep);
-        assert(v[0].rw == (test ? 1 : .01f) && v[0].u1 == (test ? 0x1p27f : 0));
-        assert(v[1].rw == 1 && v[1].u == 1 && v[1].v == 0);
-        assert(v[2].rw == 1 && v[2].u == 0 && v[2].v == 1);
+        assert(v[0].z == 0 && v[1].z == 1 && v[2].z == 0 && v[2].y == 1.f/256);
     }
 }
-
 // D3D lists the outer vertex first on fans, and keeps the leading
 // strip vertex in place when reversing the odd triangles.
 static void model_flat_order(void)
@@ -337,8 +310,8 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     q->op = RS8_MODEL;
     model_reuse(model);
     model_clip_attributes();
-    model_depth_plane();
-    model_texture_plane();
+    model_wide_span();
+    model_snapped_attributes();
     model_flat_order();
     model_flat_attributes();
 #if defined(__APPLE__)

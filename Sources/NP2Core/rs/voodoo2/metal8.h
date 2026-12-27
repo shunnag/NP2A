@@ -345,8 +345,8 @@ static bool rs8_face_uniforms(const RS8Region *r, unsigned kind)
     unsigned large = 0;
     for (unsigned i = 0; i < r->faces; ++i) {
         if (f[i].material >= RS8_MATERIALS) return false;
-        // inverse is measured on the 1/16 grid, with doubled area.
-        large += f[i].inverse <= 0x1p-24f;
+        // inverse is measured on the 1/256 grid, with doubled area.
+        large += f[i].inverse <= 0x1p-32f;
     }
     return large * 2 >= r->faces;
 }
