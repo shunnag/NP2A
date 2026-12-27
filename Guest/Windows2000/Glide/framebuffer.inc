@@ -24,35 +24,25 @@ static unsigned mapped_offset(unsigned y)
     return g.state.width * (g.lock_origin ? g.state.height - 1 - y : y);
 }
 
-// The three modes have even widths, so exchanging a pair of 16-bit
-// pixels never crosses a row. Keep the ordinary 565 lock zero-copy.
+// Stage only one row in guest RAM. Unmodified rows need no write to
+// the video aperture. The ordinary top-down 565 lock is zero-copy.
 static void map_linear(BOOL commit)
 {
+    static LfbTable table;
+    _Alignas(16) WORD screen[1024];
     unsigned w = g.state.width, layout = g.lock_layout, format = g.lock_format;
-    unsigned swap = lfb_pair_swap(layout);
+    if (format || layout) lfb_prepare(&table, layout, format);
     for (unsigned y = 0; y < g.state.height; ++y) {
-        WORD *screen = (WORD *)((BYTE *)g.rect.pBits + y * g.rect.Pitch);
+        WORD *video = (WORD *)((BYTE *)g.rect.pBits + y * g.rect.Pitch);
         unsigned offset = mapped_offset(y);
-        if (format >= 4) {
-            uint32_t *row = linear.wide + offset;
-            if (commit) {
-                for (unsigned x = 0; x < w; ++x) screen[x] = lfb_decode32(row[x], layout);
-            } else {
-                for (unsigned x = 0; x < w; ++x) row[x] = lfb_encode32(screen[x], layout, format);
-            }
-        } else {
-            WORD *row = linear.narrow + offset;
-            if (!format && !layout) {
-                if (commit) memcpy(screen, row, w * 2);
-                else memcpy(row, screen, w * 2);
-            } else if (commit) {
-                for (unsigned x = 0; x < w; ++x)
-                    screen[x] = lfb_merge16(screen[x], row[x ^ swap], layout, format);
-            } else {
-                for (unsigned x = 0; x < w; ++x)
-                    row[x ^ swap] = lfb_encode16(screen[x], layout, format);
-            }
+        if (!format && !layout) {
+            if (commit) lfb_copy(video, linear.narrow + offset, w);
+            else lfb_copy(linear.narrow + offset, video, w);
+            continue;
         }
+        void *row = format >= 4 ? (void *)(linear.wide + offset) : (void *)(linear.narrow + offset);
+        lfb_copy(screen, video, w);
+        if (lfb_row(&table, screen, row, w, commit)) lfb_copy(video, screen, w);
     }
 }
 
@@ -81,7 +71,8 @@ static BOOL lock_surface(unsigned mode, unsigned buffer, unsigned format, unsign
         return FALSE;
     }
     unsigned w = g.state.width, h = g.state.height;
-    if (!g.rect.pBits || g.rect.Pitch < (int)(w * 2) || (g.rect.Pitch & 1) ||
+    if (!w || !h || w > 1024 || (w & 1) || h > 768 ||
+        !g.rect.pBits || g.rect.Pitch < (int)(w * 2) || (g.rect.Pitch & 1) ||
         (unsigned)g.rect.Pitch > 0x7fffffffu / h) {
         IDirect3DSurface8_UnlockRect(surface);
         IDirect3DSurface8_Release(surface);
@@ -149,7 +140,7 @@ BOOL WINAPI grLfbWriteRegion(unsigned buffer, unsigned x, unsigned y, unsigned f
     for (unsigned j = 0; j < h; ++j) {
         WORD *out = (WORD *)((BYTE *)view.pixels + (y + j) * view.stride);
         const BYTE *row = (const BYTE *)data + (int)j * pitch;
-        if (!format && !layout) memcpy(out + x, row, w * 2);
+        if (!format && !layout) lfb_copy(out + x, row, w);
         else if (format <= 2) {
             for (unsigned i = 0; i < w; ++i) {
                 uint16_t v;
@@ -174,6 +165,6 @@ BOOL WINAPI grLfbReadRegion(unsigned buffer, unsigned x, unsigned y, unsigned w,
     if (!data || pitch > 0x7fffffffu || !rectangle_ok(x, y, w, h, pitch, 2) ||
         !grLfbLock(READ_BUFFER, buffer, 0, 0, FALSE, &view)) return FALSE;
     for (unsigned j = 0; j < h; ++j)
-        memcpy((BYTE *)data + j * pitch, (BYTE *)view.pixels + (y + j) * view.stride + x * 2, w * 2);
+        lfb_copy((BYTE *)data + j * pitch, (BYTE *)view.pixels + (y + j) * view.stride + x * 2, w);
     return grLfbUnlock(READ_BUFFER, buffer);
 }

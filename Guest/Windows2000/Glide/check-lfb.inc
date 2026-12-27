@@ -82,5 +82,33 @@ static BOOL lfb_tiles(void)
     BOOL ok = row[LEFT] == 0x0823 && row[LEFT + SIDE] == 0xf800 && row[LEFT + 2*SIDE] == 0x001f;
     if (!grLfbUnlock(READ_BUFFER, BACK) || !ok) return FALSE;
     grLfbWriteColorSwizzle(FALSE, FALSE);
-    return TRUE;
+
+    // One DWORD and a final WORD, with a different alignment on the
+    // second row. Include the two untouched neighbours in the read.
+    step = "LFB odd rows";
+    BYTE src[2][9], dst[2][13];
+    for (unsigned j = 0; j < 2; ++j) {
+        for (unsigned i = 0; i < 3; ++i) {
+            WORD c = (WORD)(0x1234 + 3*j + i);
+            __builtin_memcpy(src[j] + 1 + 2*i, &c, 2);
+        }
+        dst[j][0] = dst[j][11] = dst[j][12] = 0xa5;
+    }
+    if (!grLfbWriteRegion(BACK, LEFT + 1, TOP + 5*SIDE, 0, 3, 2,
+#ifdef RS_GLIDE3
+                          FALSE,
+#endif
+                          sizeof src[0], src[0] + 1) ||
+        !grLfbReadRegion(BACK, LEFT, TOP + 5*SIDE, 5, 2, sizeof dst[0], dst[0] + 1)) return FALSE;
+    for (unsigned j = 0; j < 2; ++j) {
+        if (dst[j][0] != 0xa5 || dst[j][11] != 0xa5 || dst[j][12] != 0xa5) return FALSE;
+        for (unsigned i = 0; i < 5; ++i) {
+            WORD c;
+            __builtin_memcpy(&c, dst[j] + 1 + 2*i, 2);
+            if (c != (i && i < 4 ? 0x1233 + 3*j + i : 0x0823)) return FALSE;
+        }
+    }
+    for (unsigned y = 0; y < SIDE; ++y)
+        for (unsigned x = 0; x < SIDE; ++x) column[y][x] = 0x0823;
+    return write_column(0, 0, sizeof column[0], column);
 }

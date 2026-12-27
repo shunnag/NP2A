@@ -60,11 +60,63 @@ static inline uint16_t lfb_encode16(uint16_t pixel, unsigned layout, unsigned fo
     return layout & LFB_BYTES ? __builtin_bswap16(v) : v;
 }
 
-// In a write-only mapping the application may leave any subset of
-// pixels alone. A 555 mapping cannot represent the low green bit.
-// Compare in the mapped format before expanding the pixel again.
-static inline uint16_t lfb_merge16(uint16_t previous, uint16_t v, unsigned layout, unsigned format)
+// Each lookup maps a native RGB565 value into the application's
+// byte order. Only the current lock's layout has to be resident.
+typedef struct {
+    uint32_t encoded[65536];
+    unsigned layout, format, valid;
+} LfbTable;
+
+static inline void lfb_prepare(LfbTable *t, unsigned layout, unsigned format)
 {
-    if (format && v == lfb_encode16(previous, layout, format)) return previous;
-    return lfb_decode16(v, layout, format);
+    if (t->valid && t->layout == layout && t->format == format) return;
+    for (unsigned i = 0; i < 65536; ++i)
+        t->encoded[i] = format >= 4 ? lfb_encode32(i, layout, format) : lfb_encode16(i, layout, format);
+    t->layout = layout;
+    t->format = format;
+    t->valid = 1;
+}
+
+// The three display modes have even widths. A pair of 16-bit pixels
+// never straddles two rows. Compare in the mapped format on unlock,
+// since a 555 mapping cannot represent the low green bit of a 565 pixel.
+static inline int lfb_row(const LfbTable *t, uint16_t *screen, void *mapping, unsigned width, int commit)
+{
+    int changed = 0;
+    if (t->format >= 4) {
+        uint32_t *row = mapping;
+        for (unsigned x = 0; x < width; ++x) {
+            uint32_t initial = t->encoded[screen[x]];
+            if (!commit) row[x] = initial;
+            else if (row[x] != initial) {
+                screen[x] = lfb_decode32(row[x], t->layout);
+                changed = 1;
+            }
+        }
+    } else {
+        uint16_t *row = mapping;
+        unsigned swap = lfb_pair_swap(t->layout);
+        for (unsigned x = 0; x < width; ++x) {
+            uint16_t initial = (uint16_t)t->encoded[screen[x]];
+            if (!commit) row[x ^ swap] = initial;
+            else if (row[x ^ swap] != initial) {
+                screen[x] = lfb_decode16(row[x ^ swap], t->layout, t->format);
+                changed = 1;
+            }
+        }
+    }
+    return changed;
+}
+
+// Mapped video pages have a bulk REP MOVSD path on RS. A region
+// may start on an odd byte or end with an unpaired pixel.
+static inline void lfb_copy(void *dst, const void *src, unsigned pixels)
+{
+#if defined(__i386__)
+    unsigned n = pixels / 2;
+    __asm__ volatile("rep movsl" : "+D"(dst), "+S"(src), "+c"(n) :: "memory");
+    if (pixels & 1) __builtin_memcpy(dst, src, sizeof(uint16_t));
+#else
+    __builtin_memcpy(dst, src, pixels * sizeof(uint16_t));
+#endif
 }
