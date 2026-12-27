@@ -3,7 +3,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
 
-static BOOL chain_test;
+static BOOL chain_test, modes_test;
 static unsigned chain_frames, chain_pixels;
 static const DWORD chain_colors[8] = {
     0xffff0000,0xff00ff00,0xff0000ff,0xffffff00,0xffff00ff,0xff00ffff,0xff000000,0xffffffff
@@ -18,10 +18,14 @@ static BOOL chain_read(ZSurface *page, unsigned frame, BOOL front)
     TRY("Lock chain", page->lpVtbl->LockRect(page, &r, NULL, D3DLOCK_READONLY));
     BOOL ok = r.pBits && r.Pitch >= (int)(width * bytes) && !(r.Pitch & (bytes - 1)) &&
               (unsigned)r.Pitch <= 0x7fffffffu/height;
-    for (aa_y = 40; ok && aa_y < 56; ++aa_y) {
+    // In the mode sweep sample the right and bottom edges, including
+    // the very last pixel. A padded or stale pitch must not go unnoticed.
+    unsigned top = modes_test ? height - 16 : 40;
+    unsigned edge = modes_test ? width - 64 : 64;
+    for (aa_y = top; ok && aa_y < top + 16; ++aa_y) {
         const BYTE *row = (const BYTE *)r.pBits + aa_y * r.Pitch;
-        for (aa_x = 32; aa_x < 96; ++aa_x) {
-            DWORD rgb = chain_colors[frame] ^ (aa_x < 64 ? 0 : 0xffffff);
+        for (aa_x = edge - 32; aa_x < edge + (modes_test ? 64 : 32); ++aa_x) {
+            DWORD rgb = chain_colors[frame] ^ (aa_x < edge ? 0 : 0xffffff);
             expected = bytes == 4 ? rgb & 0xffffff :
                        ((rgb>>8)&0xf800) | ((rgb>>5)&0x7e0) | ((rgb>>3)&31);
             actual = bytes == 4 ? ((const DWORD *)row)[aa_x] & 0xffffff : ((const WORD *)row)[aa_x];
@@ -111,5 +115,71 @@ static BOOL chain_mode(ZApi *api, unsigned backs)
     }
     aa_front->lpVtbl->Release(aa_front);
     aa_front = NULL;
+    return TRUE;
+}
+
+static BOOL game_mode(ZApi *api, unsigned frame)
+{
+    D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
+#if DIRECT3D_VERSION >= 0x0900
+    UINT count = api->lpVtbl->GetAdapterModeCount(api, 0, color);
+#else
+    UINT count = api->lpVtbl->GetAdapterModeCount(api, 0);
+#endif
+    BOOL found = FALSE;
+    for (UINT i = 0; i < count; ++i) {
+        D3DDISPLAYMODE m;
+#if DIRECT3D_VERSION >= 0x0900
+        TRY("Enumerate modes", api->lpVtbl->EnumAdapterModes(api, 0, color, i, &m));
+#else
+        TRY("Enumerate modes", api->lpVtbl->EnumAdapterModes(api, 0, i, &m));
+#endif
+        if (m.Width == width && m.Height == height && m.Format == color) { found = TRUE; break; }
+    }
+    if (!found) return aa_error("Missing mode");
+    D3DPRESENT_PARAMETERS p = {
+        .BackBufferWidth=width,.BackBufferHeight=height,.BackBufferCount=1,.BackBufferFormat=color,
+        .SwapEffect=D3DSWAPEFFECT_FLIP,.hDeviceWindow=window,.Flags=D3DPRESENTFLAG_LOCKABLE_BACKBUFFER
+    };
+    if (!aa_open(api, &p)) return FALSE;
+    D3DDISPLAYMODE current;
+#if DIRECT3D_VERSION >= 0x0900
+    AA_CALL(GetDisplayMode, 0, &current);
+#else
+    AA_CALL(GetDisplayMode, &current);
+#endif
+    if (current.Width != width || current.Height != height || current.Format != color)
+        return aa_error("Wrong display mode");
+    if (!pump(FALSE)) return aa_error("Cancelled");
+    AA_STATE(ZENABLE,FALSE);
+    AA_STATE(DITHERENABLE,FALSE);
+    DWORD rgb = chain_colors[frame];
+    AA_CALL(Clear, 0, NULL, D3DCLEAR_TARGET, rgb, 1.f, 0);
+    TRY("Begin mode", dev->lpVtbl->BeginScene(dev));
+    if (!aa_draw(width - 64, height - 64, .25f, rgb ^ 0xffffff, FALSE)) return FALSE;
+    TRY("End mode", dev->lpVtbl->EndScene(dev));
+    if (!chain_back(0, frame)) return FALSE;
+    AA_CALL(Present, NULL, NULL, NULL, NULL);
+    if (!aa_capture() || !chain_read(aa_front, frame, TRUE)) return FALSE;
+    aa_front->lpVtbl->Release(aa_front);
+    aa_front = NULL;
+    ++chain_frames;
+    return TRUE;
+}
+
+static BOOL game_modes(ZApi *api)
+{
+    // An independent list, ending on the usual desktop size.
+    static const unsigned sizes[][2] = {
+        {320,200},{320,240},{400,256},{400,300},{512,256},{512,384},{640,200},
+        {640,350},{640,400},{640,480},{800,600},{856,480},{960,720},{1024,768}
+    };
+    aa_count = 1;
+    for (unsigned i = 0; i < 2 * sizeof sizes / sizeof sizes[0]; ++i) {
+        width = sizes[i/2][0];
+        height = sizes[i/2][1];
+        bits = i & 1 ? 32 : 16;
+        if (!game_mode(api, i & 7)) return FALSE;
+    }
     return TRUE;
 }

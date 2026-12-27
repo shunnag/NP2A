@@ -8,6 +8,25 @@
 #include "gamma.h"
 #include "lod.h"
 
+static void test_resolutions(void)
+{
+    // Check the published Glide numbers independently of the miniport table.
+    static const unsigned sizes[][2] = {
+        {320, 200}, {320, 240}, {400, 256}, {512, 384},
+        {640, 200}, {640, 350}, {640, 400}, {640, 480},
+        {800, 600}, {960, 720}, {856, 480}, {512, 256},
+        {1024, 768}, {0, 0}, {0, 0}, {400, 300}
+    };
+    unsigned w, h;
+    for (unsigned i = 0; i < sizeof sizes / sizeof *sizes; ++i) {
+        w = h = 0;
+        assert(resolution(i, &w, &h) == (sizes[i][0] != 0));
+        assert(w == sizes[i][0] && h == sizes[i][1]);
+    }
+    assert(!resolution(16, &w, &h) && !resolution(0xff, &w, &h));
+    assert(!resolution(~0u, &w, &h));
+}
+
 static void test_lod_state(void)
 {
     for (unsigned mode = 0; mode < 4; ++mode) {
@@ -114,6 +133,7 @@ static void chain(int a, int begin, int end, int format, unsigned stride, unsign
 
 int main(void)
 {
+    test_resolutions();
     test_fog_tables();
     test_gamma_tables();
     test_lod_state();

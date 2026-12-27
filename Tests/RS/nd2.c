@@ -1340,20 +1340,37 @@ static void scheduled_pages(unsigned bits, unsigned lines, unsigned total)
 
 static void scan_timing(void)
 {
-    static const unsigned w[] = {640, 800, 1024}, h[] = {480, 600, 768}, n[] = {525, 628, 806};
-    static const unsigned clocks[] = {800, 1056, 1344};
+    static const unsigned w[] = {640,800,1024,320,320,400,512,640,640,640,960,856,512,400};
+    static const unsigned h[] = {480,600,768,200,240,256,384,200,350,400,720,480,256,300};
+    static const unsigned n[] = {525,628,806,225,263,270,403,225,449,449,748,497,269,314};
+    static const unsigned clocks[] = {800,1056,1344,400,400,528,672,800,800,800,1248,1088,672,528};
+    _Static_assert(sizeof w / sizeof *w == 3 + ND2_EXTRA_COUNT, "Keep independent mode expectations");
     assert(device.gpu && !(get(ND2_GPU_FEATURES) & (ND2_RASTER | ND2_WAIT_FLIP)));
     assert(!get(ND2_QUEUE_FLIP));
     assert(!get(ND2_RASTER_POSITION));
     assert(!get(ND2_RASTER_STATUS) && !get(ND2_RASTER_POLL));
+    assert(!nd2_features2(get(ND2_GPU_FEATURES2), ND2_GAME_MODES));
+    put(8, 512); put(12, 384); put(16, 16); put(20, 1024); put(24, ND2_RGB565);
+    assert(!device.state.active);
     device.display_clock = scan_clock;
+    assert(nd2_features2(get(ND2_GPU_FEATURES2), ND2_GAME_MODES));
     assert(nd2_features(get(ND2_GPU_FEATURES), ND2_RASTER | ND2_WAIT_FLIP));
     assert(!get(ND2_FLIP_POLL));
     assert(!get(ND2_RASTER_STATUS) && !get(ND2_RASTER_POLL));
     for (unsigned bits = 16; bits <= 32; bits += 16) {
-        for (unsigned i = 0; i < 3; ++i) {
+        for (unsigned i = 0; i < sizeof w / sizeof *w; ++i) {
             put(8, w[i]); put(12, h[i]); put(16, bits); put(20, w[i] * bits / 8);
+            if (i >= 3) {
+                put(24, 1);
+                assert(!device.state.active);
+            }
             put(24, bits == 16 ? ND2_RGB565 : ND2_XRGB);
+            assert(nd2_valid(&device.state) && device.state.active &&
+                   device.state.mode == (i < 3 ? i : 17 + i - 3));
+            assert(get(8) == w[i] && get(12) == h[i] && get(16) == bits && get(20) == w[i] * bits / 8);
+            ND2State bad = device.state;
+            bad.mode = 17 + ND2_EXTRA_COUNT;
+            assert(!nd2_valid(&bad));
             scan_hz = 0;
             assert(!get(ND2_RASTER_STATUS) && !get(ND2_RASTER_POSITION));
             scan_hz = 60 * n[i] * 7319;
@@ -1390,6 +1407,7 @@ static void scan_timing(void)
             assert(get(ND2_RASTER_POSITION) == ((x << 16) | (sample & 65535)));
             scheduled_pages(bits, h[i], n[i]);
             put(24, 2);
+            assert(nd2_valid(&device.state) && device.state.mode < 17);
             assert(!get(ND2_RASTER_STATUS));
         }
     }
@@ -1397,7 +1415,7 @@ static void scan_timing(void)
     assert(!get(ND2_RASTER_STATUS));
     put(24, 2);
     device.display_clock = NULL;
-    puts("NPDISP RS: six 60 Hz modes, scheduled flips, raster edges, polling and counter wrap OK");
+    puts("NPDISP RS: 28 modes at 60 Hz, scheduled flips, raster edges, polling and counter wrap OK");
 }
 
 static unsigned drains;

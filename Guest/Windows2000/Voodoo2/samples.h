@@ -251,6 +251,10 @@ static BOOL aa_run(ZApi *api)
 {
     static const unsigned widths[] = {640,800,1024};
     BOOL ok = TRUE;
+    if (modes_test) {
+        ok = game_modes(api);
+        goto finish;
+    }
     if (aa_windowed) {
         D3DDISPLAYMODE mode;
         TRY("AA desktop", api->lpVtbl->GetAdapterDisplayMode(api, 0, &mode));
@@ -282,6 +286,7 @@ static BOOL aa_run(ZApi *api)
         }
     }
 #endif
+finish:
 #if defined(RS8_HOLD_LAST) || defined(RS9_HOLD_LAST)
     // Continue processing window messages while the Mac captures the
     // final screen. A long Sleep can trigger an NT5 background repaint.
@@ -295,7 +300,9 @@ static BOOL aa_run(ZApi *api)
 
 static void aa_message(char *message, unsigned version, BOOL ok)
 {
-    if (ok && chain_test) wsprintfA(message, "Direct3D %u HAL - %u flips, %u matching pixels\r\n"
+    if (ok && modes_test) wsprintfA(message, "Direct3D %u HAL - %u modes, %u pixels\r\n"
+                      "320 x 200 through 1024 x 768 / 16 and 32 bit", version, chain_frames, chain_pixels);
+    else if (ok && chain_test) wsprintfA(message, "Direct3D %u HAL - %u flips, %u matching pixels\r\n"
                       "2 to 4 pages / 16 and 32 bit, front and retained backs\r\n"
                       "2x and 4x DISCARD - %u frames, %u matching pixels",
                       version, chain_frames, chain_pixels, aa_frames, samples);

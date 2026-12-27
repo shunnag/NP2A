@@ -30,11 +30,16 @@ static const VIDEO_MODE_INFORMATION modes[] = {
 #define RGB565_MODE(i,w,h) {sizeof(VIDEO_MODE_INFORMATION), i, w, h, 2*(w), 1, 16, 60, 271, 203, 5, 6, 5, \
                             0xf800, 0x07e0, 0x001f, LINEAR_FLAGS, w, h, 0}
     RGB565_MODE(1,640,480), RGB565_MODE(2,800,600), RGB565_MODE(3,1024,768),
-#undef RGB565_MODE
 #define XRGB_MODE(i,w,h) {sizeof(VIDEO_MODE_INFORMATION), i, w, h, 4*(w), 1, 32, 60, 271, 203, 8, 8, 8, \
                            0xff0000, 0x00ff00, 0x0000ff, LINEAR_FLAGS, w, h, 0}
-    XRGB_MODE(4,640,480), XRGB_MODE(5,800,600)
+    XRGB_MODE(4,640,480), XRGB_MODE(5,800,600),
+#ifdef RS_XPDM_GPU
+#define GAME_MODE(i,id,w,h,ht,vt) RGB565_MODE(6 + 2*(i),w,h), XRGB_MODE(7 + 2*(i),w,h),
+    ND2_EXTRA_MODES(GAME_MODE)
+#undef GAME_MODE
+#endif
 #undef XRGB_MODE
+#undef RGB565_MODE
 #endif
 };
 
@@ -81,7 +86,12 @@ static VP_STATUS NTAPI find(PVOID extension, PVOID context, PWSTR arg,
     a->available = 1;
 #ifdef RS_XPDM_LAB
     if (VideoPortReadRegisterUlong(a->control+18) == 0x565)
-        a->available = VideoPortReadRegisterUlong(a->control+19) == 0x888 ? sizeof(modes)/sizeof(modes[0]) : 4;
+        a->available = VideoPortReadRegisterUlong(a->control+19) == 0x888 ? 6 : 4;
+#ifdef RS_XPDM_GPU
+    if (a->available == 6 &&
+        nd2_features2(VideoPortReadRegisterUlong(a->control + ND2_GPU_FEATURES2 / 4), ND2_GAME_MODES))
+        a->available = sizeof(modes) / sizeof(modes[0]);
+#endif
 #endif
     return NO_ERROR;
 }

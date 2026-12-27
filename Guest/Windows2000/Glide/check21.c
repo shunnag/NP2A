@@ -193,15 +193,24 @@ static BOOL scene(unsigned width, unsigned height, BOOL triple)
 static BOOL test(void)
 {
     static int boards[128];
-    static const unsigned modes[] = {7,8,12}, widths[] = {640,800,1024};
+    // Keep the expectations separate from the driver and DLL tables.
+    static const unsigned modes[][3] = {
+        {7,640,480}, {8,800,600}, {12,1024,768},
+        {3,512,384}, {0,320,200}, {1,320,240}, {2,400,256},
+        {4,640,200}, {5,640,350}, {6,640,400}, {9,960,720},
+        {10,856,480}, {11,512,256}, {15,400,300}
+    };
+    unsigned count = 3;
+    for (const char *p = GetCommandLineA(); *p; ++p)
+        if (*p == ' ' && !lstrcmpiA(p + 1, "/modes")) count = sizeof modes / sizeof modes[0];
     char version[80];
     grGlideGetVersion(version);
     if (version[0] != '2' || !grSstQueryHardware(boards) || !boards[0]) return FALSE;
     grSstSelect(0);
     if (grSstOpen(7,0,0,0,0,1) || grSstOpen(7,0,0,0,0,4)) return FALSE;
     HWND window = NULL;
-    for (unsigned i = 0; i < 6; ++i) {
-        if (i == 3) {
+    for (unsigned i = 0; i < count * 2; ++i) {
+        if (i == count) {
             WNDCLASSA wc = {.lpfnWndProc = DefWindowProcA, .hInstance = GetModuleHandleA(NULL),
                             .lpszClassName = "Glide21Test"};
             if (!RegisterClassA(&wc)) return FALSE;
@@ -210,12 +219,13 @@ static BOOL test(void)
             if (!window) return FALSE;
             UpdateWindow(window);
         }
-        unsigned index = i % 3, w = widths[index];
+        // Finish at 1024x768 in both tests.
+        unsigned index = (i + 3) % count;
         stage = 1;
-        if (!grSstOpen(modes[index], 0, 0, 0, i & 1, window ? 3 : 2)) return FALSE;
-        if (!scene(w, w * 3 / 4, !!window)) return FALSE;
+        if (!grSstOpen(modes[index][0], 0, 0, 0, i & 1, window ? 3 : 2)) return FALSE;
+        if (!scene(modes[index][1], modes[index][2], !!window)) return FALSE;
 #ifdef RS_GLIDE_HOLD
-        if (i == 5) {
+        if (i + 1 == count * 2) {
             MSG msg;
             while (GetMessageA(&msg, NULL, 0, 0) > 0 && msg.message != WM_CLOSE &&
                    !(msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE))
@@ -236,7 +246,7 @@ void start(void)
     BOOL ok = test();
     grGlideShutdown();
     char text[200];
-    if (ok) wsprintfA(text, "PASS  %u frames / %u pixels\r\n640, 800, 1024 RGB565", frames, samples);
+    if (ok) wsprintfA(text, "PASS  %u frames / %u pixels\r\n%u RGB565 modes", frames, samples, frames / 2);
     else wsprintfA(text, "FAIL %u / %u at %u,%u = %04x", frames, stage, px, py, actual);
     MessageBoxA(NULL, text, "RS Glide 2.1", MB_OK);
     ExitProcess(ok ? 0 : 1);

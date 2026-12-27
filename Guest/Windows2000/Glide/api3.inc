@@ -110,13 +110,35 @@ FARPROC WINAPI grGetProcAddress(const char *name)
 
 int WINAPI grQueryResolutions(const Mode3 *filter, Mode3 *out)
 {
-    static const int modes[] = {7, 8, 12};
+    static const int modes[] = {
+        7, 8, 12,
+#define GAME_ID(i,id,w,h,ht,vt) id,
+        ND2_EXTRA_MODES(GAME_ID)
+#undef GAME_ID
+    };
     if (!filter) return 0;
     Mode3 f = *filter;
     unsigned count = 0;
     if (f.refresh != -1 && f.refresh != 0) return 0;
+    // A newer DLL may be copied onto a disk with an older miniport.
+    // Advertise extra resolutions only if the actual runtime lists them.
+    unsigned allowed = (1u << 7) | (1u << 8) | (1u << 12);
+    IDirect3D8 *api = g.api ? g.api : Direct3DCreate8(D3D_SDK_VERSION);
+    if (api) {
+        UINT n = IDirect3D8_GetAdapterModeCount(api, 0);
+        for (UINT j = 0; j < n; ++j) {
+            D3DDISPLAYMODE m;
+            if (FAILED(IDirect3D8_EnumAdapterModes(api, 0, j, &m)) || m.Format != D3DFMT_R5G6B5) continue;
+            for (unsigned i = 3; i < sizeof modes / sizeof *modes; ++i) {
+                unsigned w, h;
+                if (resolution(modes[i], &w, &h) && w == m.Width && h == m.Height) allowed |= 1u << modes[i];
+            }
+        }
+        if (api != g.api) IDirect3D8_Release(api);
+    }
     int max_colors = f.colors != 2 && triple_supported() ? 3 : 2;
     for (unsigned i = 0; i < sizeof modes / sizeof *modes; ++i) {
+        if (!(allowed & (1u << modes[i]))) continue;
         if (f.mode != -1 && f.mode != modes[i]) continue;
         for (int colors = 2; colors <= max_colors; ++colors) {
             if (f.colors != -1 && f.colors != colors) continue;

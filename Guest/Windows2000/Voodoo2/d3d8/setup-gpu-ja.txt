@@ -35,6 +35,8 @@ A:\RSDX8.EXE /aa       全画面の 2 倍と 4 倍、深度、部分消去、表
 A:\RSDX8.EXE /swaa     同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /chain    全画面 2〜4 枚の順序と色、2 倍と 4 倍での切り替え
 A:\RSDX8.EXE /swchain  同じ試験をソフトウェア頂点処理で実行
+A:\RSDX8.EXE /modes    全 14 解像度の 16/32 ビット色を検査 (対応本体が必要)
+A:\RSDX8.EXE /swmodes  同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /aawin   2 倍と 4 倍でウインドウを移動、サイズと周囲の画素を検査
 A:\RSDX8.EXE /swaawin 同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /dynamic  動的テクスチャの全面更新と部分更新

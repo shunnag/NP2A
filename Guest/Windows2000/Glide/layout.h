@@ -3,6 +3,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
 #include <stdint.h>
+#include "../../../Sources/NP2Core/rs/nd2_modes.h"
 
 typedef struct {
     float s, t, q;
@@ -134,10 +135,15 @@ static inline uint16_t depth_w(float q)
 
 static inline int resolution(unsigned mode, unsigned *w, unsigned *h)
 {
-    if (mode != 7 && mode != 8 && mode != 12) return 0;
-    *w = mode == 7 ? 640 : mode == 8 ? 800 : 1024;
-    *h = *w * 3 / 4;
-    return 1;
+    switch (mode) {
+    case 7: *w = 640; *h = 480; return 1;
+    case 8: *w = 800; *h = 600; return 1;
+    case 12: *w = 1024; *h = 768; return 1;
+#define GAME_RES(i,id,width,height,ht,vt) case id: *w = width; *h = height; return 1;
+    ND2_EXTRA_MODES(GAME_RES)
+#undef GAME_RES
+    default: return 0;
+    }
 }
 
 static inline float fog_w(unsigned index)

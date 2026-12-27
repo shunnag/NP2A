@@ -19,14 +19,24 @@ enum {
 };
 
 typedef struct { unsigned width, height; } Size;
+enum { DESKTOP_COUNT = 17 };
 // Mode numbers are persistent in Windows and in snapshots. Append only.
 static const Size modes[] = {
     {640, 480}, {800, 600}, {1024, 768}, {1152, 864}, {1280, 720},
     {1280, 960}, {1280, 1024}, {1600, 900}, {1600, 1200}, {1920, 1080},
     {1280, 800}, {1360, 768}, {1440, 900}, {1680, 1050}, {1920, 1200},
-    {2048, 1152}, {2560, 1440}
+    {2048, 1152}, {2560, 1440},
+#define GAME_SIZE(i,id,w,h,ht,vt) [DESKTOP_COUNT + (i)] = {w, h},
+    ND2_EXTRA_MODES(GAME_SIZE)
+#undef GAME_SIZE
 };
 enum { MODE_COUNT = sizeof(modes) / sizeof(modes[0]) };
+_Static_assert(MODE_COUNT == DESKTOP_COUNT + ND2_EXTRA_COUNT, "RS-GPU mode indices");
+
+static bool paged_mode(unsigned i)
+{
+    return i < 3 || (i >= DESKTOP_COUNT && i < MODE_COUNT);
+}
 
 bool nd2_create(ND2 *d, uint8_t *(*page)(void *, uint32_t, bool), void *context)
 {
@@ -61,8 +71,8 @@ void nd2_destroy(ND2 *d)
 bool nd2_valid(const ND2State *s)
 {
     // Pending register writes do not describe the live scanout.
-    return (s->active <= 1 || (nd2_paged(s->active) && s->mode <= 2)) &&
-           s->status <= UNSUPPORTED && s->mode < MODE_COUNT &&
+    return ((s->active <= 1 && s->mode < DESKTOP_COUNT) ||
+            (nd2_paged(s->active) && paged_mode(s->mode))) && s->status <= UNSUPPORTED &&
            modes[s->mode].width * modes[s->mode].height <= ND2_SIZE / 4;
 }
 
@@ -852,11 +862,12 @@ static unsigned command(ND2 *d, unsigned op)
         return OK;
     }
     if (op == INFO) {
-        data[2] = MODE_COUNT;
-        data[3] = d->state.mode;
+        // Keep the public NPDISP desktop list and its indices unchanged.
+        data[2] = DESKTOP_COUNT;
+        data[3] = d->state.mode < DESKTOP_COUNT ? d->state.mode : 0;
     } else {
         unsigned i = data[2];
-        if (i >= MODE_COUNT || modes[i].width * modes[i].height > ND2_SIZE / 4) return INVALID;
+        if (i >= DESKTOP_COUNT || modes[i].width * modes[i].height > ND2_SIZE / 4) return INVALID;
         if (op == SELECT) {
             select_mode(d, i, 1);
             return OK;
@@ -872,19 +883,23 @@ static unsigned command(ND2 *d, unsigned op)
 static uint32_t raster(const ND2 *d, bool poll, unsigned *column)
 {
     const ND2State *s = &d->state;
-    if (!d->gpu || !d->display_clock || !nd2_paged(s->active) || s->mode > 2) return 0;
-    // DMT totals at the 60 Hz refresh rate advertised by XPDM.
-    static const unsigned totals[3] = {525, 628, 806};
-    static const unsigned clocks[3] = {800, 1056, 1344};
+    if (!d->gpu || !d->display_clock || !nd2_paged(s->active) || !paged_mode(s->mode)) return 0;
+    static const Size timings[MODE_COUNT] = {
+        {800, 525}, {1056, 628}, {1344, 806},
+#define GAME_TOTAL(i,id,w,h,ht,vt) [DESKTOP_COUNT + (i)] = {ht, vt},
+        ND2_EXTRA_MODES(GAME_TOTAL)
+#undef GAME_TOTAL
+    };
+    Size total = timings[s->mode];
     uint32_t hz = 0;
     uint64_t ticks = d->display_clock(&hz, poll ? 10000 : 0);
     if (!hz) return 0;
     // Split before multiplying, even for machines left on for years.
     uint64_t scaled = ticks % hz * 60;
     uint32_t frame = (uint32_t)(ticks / hz) * 60u + (uint32_t)(scaled / hz);
-    uint64_t phase = scaled % hz * totals[s->mode];
+    uint64_t phase = scaled % hz * total.height;
     unsigned line = (unsigned)(phase / hz);
-    if (column) *column = (unsigned)(phase % hz * clocks[s->mode] / hz);
+    if (column) *column = (unsigned)(phase % hz * total.width / hz);
     return (frame << 16) | ND2_RASTER_VALID | line |
            (line >= modes[s->mode].height ? ND2_VBLANK : 0);
 }
@@ -929,6 +944,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_GPU_FEATURES2:
         return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | ND2_MRT | ND2_PIXEL_PIPE |
+                        (d->output && d->display_clock ? ND2_GAME_MODES : 0) |
                         (d->gpu_capacity >= 4 ? ND2_MULTISAMPLE : 0) |
                         (d->gpu_finish ? ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION : 0) : 0;
     case ND2_GPU_FEATURES:
@@ -969,6 +985,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
         if (value == 2) {
             if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
             s->active = 0;
+            if (s->mode >= DESKTOP_COUNT) s->mode = 0;
             d->lfb = (ND2Lfb){0};
             d->scan_base = 0;
             d->swap = (ND2Swap){0};
@@ -982,7 +999,8 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             for (unsigned i = 0; i < MODE_COUNT; ++i) {
                 if (modes[i].width == s->width && modes[i].height == s->height &&
                     modes[i].width * (s->depth / 8) == s->stride &&
-                    (!nd2_paged(value) || i <= 2)) {
+                    (nd2_paged(value) ? paged_mode(i) : i < DESKTOP_COUNT) &&
+                    (i < DESKTOP_COUNT || (d->gpu && d->display_clock))) {
                     select_mode(d, i, value);
                     break;
                 }

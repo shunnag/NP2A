@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "nd2_lfb.h"
+#include "nd2_modes.h"
 
 #define ND2_BASE 0xc0000000u
 #define ND2_CONTROL 0xefff0000u
@@ -39,7 +40,7 @@ enum {
 // capabilities register. Old hosts return zero for unassigned offsets.
 enum { ND2_FEATURE_TAG2 = 0x52320000, ND2_VERTEX_FORMATS = 1,
        ND2_QUERY_EVENT = 2, ND2_QUERY_OCCLUSION = 4, ND2_MRT = 8, ND2_PIXEL_PIPE = 16,
-       ND2_MULTISAMPLE = 32 };
+       ND2_MULTISAMPLE = 32, ND2_GAME_MODES = 64 };
 
 static inline bool nd2_features2(uint32_t value, uint32_t bits)
 {

@@ -50,29 +50,41 @@ static BOOL query3(void)
         !grGetProcAddress("guFogGenerateExp") || !grGetProcAddress("guFogGenerateExp2") ||
         grGetProcAddress("grMissing"))
         return FALSE;
+    // Check the wildcard count before writing the list, including on
+    // older six-mode miniports where only three RGB565 sizes exist.
+    static const int ids[] = {7,8,12,0,1,2,3,4,5,6,9,10,11,15};
+    Query q = {-1, 0, triple_test ? 3 : 2, 1};
+    static Query modes[15];
+    int bytes = grQueryResolutions(&q, NULL);
+    if (bytes != 3 * sizeof(Query) && bytes != 14 * sizeof(Query)) return FALSE;
+    unsigned count = (unsigned)bytes / sizeof(Query);
+    modes[count].mode = 42;
+    if (grQueryResolutions(&q, modes) != bytes || modes[count].mode != 42) return FALSE;
+    unsigned mask = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        if (modes[i].mode != ids[i] || modes[i].rate || modes[i].colors != q.colors || modes[i].aux != 1)
+            return FALSE;
+        mask |= 1u << ids[i];
+    }
     if (triple_test) {
         Query any = {-1, -1, -1, -1};
-        static Query all[13];
-        all[12].mode = 42;
-        if (grQueryResolutions(&any, NULL) != 12 * sizeof(Query) ||
-            grQueryResolutions(&any, all) != 12 * sizeof(Query) || all[12].mode != 42) return FALSE;
-        unsigned seen = 0;
-        for (unsigned i = 0; i < 12; ++i) {
+        static Query all[57];
+        all[4 * count].mode = 42;
+        if (grQueryResolutions(&any, NULL) != 4 * bytes || grQueryResolutions(&any, all) != 4 * bytes ||
+            all[4 * count].mode != 42) return FALSE;
+        unsigned seen[4] = {0};
+        for (unsigned i = 0; i < 4 * count; ++i) {
             Query m = all[i];
-            unsigned mode = m.mode == 7 ? 0 : m.mode == 8 ? 1 : m.mode == 12 ? 2 : 3;
-            if (mode == 3 || m.rate || (m.colors != 2 && m.colors != 3) || (unsigned)m.aux > 1) return FALSE;
-            seen |= 1u << (mode * 4 + (m.colors - 2) * 2 + m.aux);
+            if ((unsigned)m.mode > 15 || m.rate || (m.colors != 2 && m.colors != 3) || (unsigned)m.aux > 1)
+                return FALSE;
+            seen[(m.colors - 2)*2 + m.aux] |= 1u << m.mode;
         }
-        if (seen != 0xfff) return FALSE;
+        for (unsigned i = 0; i < 4; ++i) if (seen[i] != mask) return FALSE;
         any.colors = 4;
         if (grQueryResolutions(&any, NULL)) return FALSE;
     }
-    Query q = {-1, 0, triple_test ? 3 : 2, 1}, modes[4] = {0};
-    modes[3].mode = 42;
-    return grQueryResolutions(&q, NULL) == 3 * sizeof(Query) &&
-           grQueryResolutions(&q, modes) == 3 * sizeof(Query) &&
-           modes[0].mode == 7 && modes[1].mode == 8 && modes[2].mode == 12 && modes[3].mode == 42 &&
-           modes[0].colors == q.colors && modes[1].colors == q.colors && modes[2].colors == q.colors;
+    q.mode = 3;
+    return grQueryResolutions(&q, NULL) == (count == 14 ? sizeof(Query) : 0);
 }
 
 static BOOL setup3(unsigned context)

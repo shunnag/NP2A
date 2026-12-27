@@ -507,6 +507,10 @@ void start(void)
             resolve_test = resolve_argb = TRUE;
             software = !lstrcmpiA(p+1, "/resolvealphasw");
         }
+        if (!lstrcmpiA(p+1, "/modes") || !lstrcmpiA(p+1, "/modessw")) {
+            modes_test = sample_test = TRUE;
+            software = !lstrcmpiA(p+1, "/modessw");
+        }
         if (!lstrcmpiA(p+1, "/chain") || !lstrcmpiA(p+1, "/chainsw")) {
             chain_test = sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/chainsw");

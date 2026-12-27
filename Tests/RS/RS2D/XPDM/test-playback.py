@@ -238,6 +238,32 @@ with TemporaryDirectory() as folder:
             assert (ends, draws, faces) != (48, 156, 540) and "Incomplete RS8 draw stream" in str(error)
         else:
             assert (ends, draws, faces) == (48, 156, 540)
+    sizes = [(320,200),(320,240),(400,256),(400,300),(512,256),(512,384),(640,200),
+             (640,350),(640,400),(640,480),(800,600),(856,480),(960,720),(1024,768)]
+    records = [f"RS-GPU frame={i*2 + bits//16} ns=1 width={w} height={h} bpp={bits} flip=1 ends=1\n"
+               for i, (w, h) in enumerate(sizes) for bits in (16, 32)]
+    for bad in (False, True):
+        stream = list(records)
+        if bad:
+            stream[11] = stream[10]
+        (path / "log").write_text("".join(stream))
+        try:
+            app["check_game_modes"](path, False)
+        except SystemExit as error:
+            assert bad and "Unexpected presentation" in str(error)
+        else:
+            assert not bad
+    for draw in (27, 28, 29):
+        (path / "log").write_text(f"RS8 ends=28 draws={draw} batches=28 metal=56 "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        for version in (8, 9, 21):
+            try:
+                app["check_raster"](path, 0, "metal", game_modes=True, d3d9=version == 9,
+                                    glide=version == 21, glide_early=version == 21)
+            except SystemExit as error:
+                assert draw != 28 and "Incomplete mode sweep" in str(error)
+            else:
+                assert draw == 28
     for faces in (10, 12, 14):
         (path / "log").write_text(f"RS8 ends=6 draws=6 batches=6 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -589,6 +615,12 @@ with TemporaryDirectory() as folder:
     early = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "21"])
     assert early.glide_api == 21 and not early.glide_mode
+    for api in (8, 9, 21):
+        prefix = f"--rsdx{api}" if api != 21 else "--glide"
+        extra = ["--glide-api", "21"] if api == 21 else [prefix + "-sw"]
+        sweep = app["options"]([*base_args, prefix + "-fd", "13900", "--llvm-mingw", folder,
+                                *extra, prefix + "-modes"])
+        assert sweep.game_modes and getattr(sweep, prefix[2:] + "_mode") == "modes"
     depth = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-depth"])
     assert depth.glide_depth and depth.glide_api == 2
     gamma = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-gamma"])
@@ -701,6 +733,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--rsdx9-aa"], b"--rsdx9-aa requires"),
         (["--rsdx9-chain"], b"--rsdx9-chain requires"),
+        (["--rsdx9-modes"], b"--rsdx9-modes requires"),
+        (["--glide-modes"], b"--glide-modes requires"),
         (["--rsdx9-resolve"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aawin"], b"--rsdx9-aawin requires"),
         (["--glide-depth"], b"--glide-depth requires"),
@@ -718,6 +752,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx8-dynamic"], b"no Direct3D 8 scene"),
         (["--rsdx8-aa"], b"no Direct3D 8 scene"),
         (["--rsdx8-chain"], b"no Direct3D 8 scene"),
+        (["--rsdx8-modes"], b"no Direct3D 8 scene"),
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),
@@ -725,6 +760,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-aa", "--rsdx9-lockz"], b"--rsdx9-aa requires"),
         (["--rsdx9-aa", "--rsdx9-ddi9"], b"--rsdx9-aa requires"),
         (["--rsdx9-aa", "--rsdx9-chain"], b"--rsdx9-chain requires"),
+        (["--rsdx9-aa", "--rsdx9-modes"], b"--rsdx9-modes requires"),
         (["--rsdx9-chain", "--rsdx9-aawin"], b"--rsdx9-aawin requires"),
         (["--rsdx9-resolve", "--rsdx9-lockz"], b"--rsdx9-resolve requires"),
         (["--rsdx9-resolve-alpha", "--rsdx9-aawin"], b"--rsdx9-resolve requires"),

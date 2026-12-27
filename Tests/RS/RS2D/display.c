@@ -54,14 +54,26 @@ static BOOL request(HANDLE port, ULONG code, void *in, ULONG n, void *out, ULONG
     return !error && done >= size;
 }
 
+#ifdef RS_XPDM_GPU
+enum { MODE_LIMIT = 6 + 2 * ND2_EXTRA_COUNT };
+#else
 enum { MODE_LIMIT = 6 };
+#endif
 
-static ULONG read_modes(HANDLE port, VIDEO_MODE_INFORMATION *table)
+// Keep large mode lists off the NT 5 kernel stack. The caller supplies
+// space for the original six entries and releases any larger table.
+static ULONG read_modes(HANDLE port, VIDEO_MODE_INFORMATION **list)
 {
+    VIDEO_MODE_INFORMATION *table = *list;
     VIDEO_NUM_MODES count;
     if (!request(port, IOCTL_VIDEO_QUERY_NUM_AVAIL_MODES, NULL, 0, &count, sizeof(count)) ||
         !count.NumModes || count.NumModes > MODE_LIMIT || count.ModeInformationLength != sizeof(*table))
         return 0;
+    if (count.NumModes > 6) {
+        table = EngAllocMem(0, count.NumModes * sizeof(*table), 0x4d325352u);
+        if (!table) return 0;
+        *list = table;
+    }
     if (!request(port, IOCTL_VIDEO_QUERY_AVAIL_MODES, NULL, 0, table, count.NumModes * sizeof(*table)))
         return 0;
     for (ULONG i = 0; i < count.NumModes; ++i) {
@@ -76,11 +88,10 @@ static ULONG read_modes(HANDLE port, VIDEO_MODE_INFORMATION *table)
 
 ULONG APIENTRY DrvGetModes(HANDLE port, ULONG bytes, DEVMODEW *m)
 {
-    VIDEO_MODE_INFORMATION table[MODE_LIMIT];
-    ULONG n = read_modes(port, table);
-    if (!m) return n * sizeof(*m);
-    n = min(n, bytes / sizeof(*m));
-    for (ULONG i = 0; i < n; ++i, ++m) {
+    VIDEO_MODE_INFORMATION local[6], *table = local;
+    ULONG n = read_modes(port, &table);
+    if (m) n = min(n, bytes / sizeof(*m));
+    for (ULONG i = 0; m && i < n; ++i, ++m) {
         *m = (DEVMODEW){0};
         m->dmDeviceName[0] = 'R';
         m->dmDeviceName[1] = 'S';
@@ -95,6 +106,7 @@ ULONG APIENTRY DrvGetModes(HANDLE port, ULONG bytes, DEVMODEW *m)
         m->dmPelsHeight = table[i].VisScreenHeight;
         m->dmDisplayFrequency = table[i].Frequency;
     }
+    if (table != local) EngFreeMem(table);
     return n * sizeof(*m);
 }
 
@@ -102,8 +114,8 @@ DHPDEV APIENTRY DrvEnablePDEV(DEVMODEW *m, LPWSTR address, ULONG count, HSURF *p
                               ULONG caps, ULONG *out, ULONG bytes, DEVINFO *di, HDEV device,
                               LPWSTR name, HANDLE port)
 {
-    VIDEO_MODE_INFORMATION table[MODE_LIMIT];
-    ULONG n = read_modes(port, table);
+    VIDEO_MODE_INFORMATION local[6], *table = local, selected;
+    ULONG n = read_modes(port, &table);
     const VIDEO_MODE_INFORMATION *info = NULL;
     for (ULONG i = 0; i < n; ++i) {
         const VIDEO_MODE_INFORMATION *v = table + i;
@@ -111,10 +123,12 @@ DHPDEV APIENTRY DrvEnablePDEV(DEVMODEW *m, LPWSTR address, ULONG count, HSURF *p
             (!m->dmPelsHeight || m->dmPelsHeight == v->VisScreenHeight) &&
             (!m->dmBitsPerPel || m->dmBitsPerPel == v->BitsPerPlane) &&
             (m->dmDisplayFrequency <= 1 || m->dmDisplayFrequency == v->Frequency)) {
-            info = v;
+            selected = *v;
+            info = &selected;
             break;
         }
     }
+    if (table != local) EngFreeMem(table);
     if (!info) return NULL;
     GDIINFO g = {0};
     g.ulVersion = GDI_DRIVER_VERSION;
