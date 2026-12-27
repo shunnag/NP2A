@@ -155,7 +155,7 @@ static BOOL scan_page(Display *p, DWORD base)
 #ifdef RS_XPDM_GPU
 #include "flip8.h"
 #endif
-static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle);
+static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle, DWORD frontHandle);
 static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
 {
     Display *p = d->lpDD->dhpdev;
@@ -182,7 +182,9 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
 #endif
     if (scan_page(p, back->fpVidMem)) {
         PDD_SURFACE_MORE more = d->lpSurfCurr->lpSurfMore;
-        flip_target(front->fpVidMem, back->fpVidMem, more ? more->dwSurfaceHandle : 0);
+        PDD_SURFACE_MORE next = d->lpSurfTarg->lpSurfMore;
+        flip_target(front->fpVidMem, back->fpVidMem, more ? more->dwSurfaceHandle : 0,
+                    next ? next->dwSurfaceHandle : 0);
         d->ddRVal = DD_OK;
     }
     EngReleaseSemaphore(lock);
@@ -321,8 +323,10 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     // A driver disk must remain usable when opened by an older RS.
     RS8Packet probe = {.size = sizeof probe, .version = RS8_VERSION, .op = RS8_SCISSOR_PROBE,
                         .width = 1, .height = 1, .cards = cards};
+    ND2Rect rect = {.version = ND2_RECT_VERSION, .size = sizeof rect, .operation = ND2_RECT_PROBE};
     EngAcquireSemaphore(lock);
-    p->ddi9 = p == primary && packet8(p->registers, RS8_COMMAND, &probe);
+    p->ddi9 = p == primary && packet8(p->registers, RS8_COMMAND, &probe) &&
+              packet8(p->registers, ND2_RECT, &rect);
     EngReleaseSemaphore(lock);
 #endif
     *n = 1;

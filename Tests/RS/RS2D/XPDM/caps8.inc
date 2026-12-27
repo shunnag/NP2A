@@ -117,6 +117,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             c.RasterCaps |= 0x01000000u; // D3DPRASTERCAPS_SCISSORTEST
             vertex_copy8(&out.common, &c, sizeof c);
             out.devCaps2 = 1; // D3DDEVCAPS2_STREAMOFFSET
+            out.stretchFilter = D3DPTFILTERCAPS_MINFPOINT | D3DPTFILTERCAPS_MAGFPOINT |
+                                D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFLINEAR;
             out.declTypes = 1; // D3DDTCAPS_UBYTE4
             out.adapters = out.targets = 1;
             d->dwActualSize = min(sizeof out, expected);
@@ -164,6 +166,14 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 f.dwOperations |= D3DFORMAT_OP_DISPLAYMODE | D3DFORMAT_OP_3DACCELERATION |
                                   D3DFORMAT_OP_SAME_FORMAT_RENDERTARGET;
         }
+#ifdef RS_XPDM_DDI9
+        // On entry the first DWORD of the union contains dwDXVersion.
+        // Older runtimes request the same formats through GetDriverInfo2.
+        if (primary && primary->ddi9 && args[5] >= 0x900) {
+            if (format == RS8_565 || format == RS8_X8888) f.dwOperations |= D3DFORMAT_OP_OFFSCREENPLAIN;
+            if (format >= RS8_V8U8 && format <= RS8_X8L8V8U8) f.dwOperations |= D3DFORMAT_OP_BUMPMAP;
+        }
+#endif
         vertex_copy8(args + 5, &f, sizeof f);
         d->dwActualSize = 20 + sizeof f;
         break;

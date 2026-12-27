@@ -106,7 +106,9 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE         ハードウェア頂点処理\n"
                          "A:\\RSDX9.EXE /sw     ソフトウェア頂点処理\n"
                          "A:\\RSDX9.EXE /ddi9   動的テクスチャ、描画範囲、頂点と索引の更新\n"
-                         "A:\\RSDX9.EXE /ddi9sw 同じ試験をソフトウェア頂点処理で実行\n")
+                         "A:\\RSDX9.EXE /ddi9sw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /surface   描画先の切替、部分転送、拡大と読み戻しも検査\n"
+                         "A:\\RSDX9.EXE /surfacesw 同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"

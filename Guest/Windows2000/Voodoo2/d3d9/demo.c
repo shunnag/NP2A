@@ -16,12 +16,12 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended;
+static BOOL software, extended, surfaces;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
-enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES };
+enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -127,6 +127,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 }
 
 #include "dynamic.inc"
+#include "surface.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -148,12 +149,13 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass == DYNAMIC) rgb = dynamic_color(x, y);
+            if (pass == SURFACE) rgb = stretched_color(x, y);
+            else if (pass == DYNAMIC) rgb = dynamic_color(x, y);
             else if (pass == FLAT) {
                 if (x < SIDE/2) rgb = y << (2*x + y < SIDE ? 16 : 8);
                 else rgb = y << (2*x - SIDE >= y ? 8 : 0);
             } else rgb = colors[pattern][2 * (y >= SIDE/2) + (x >= SIDE/2)];
-            expected = bits == 32 ? rgb : (rgb >> 8 & 0xf800) | (rgb >> 5 & 0x7e0) | (rgb >> 3 & 31);
+            expected = pack_pixel(rgb);
             actual = bits == 32 ? ((DWORD *)row)[i] & 0xffffff : ((WORD *)row)[i];
             if (actual != expected) {
                 bad_x = i;
@@ -231,6 +233,13 @@ static BOOL mode(IDirect3D9 *api)
     TRY("Dither off", IDirect3DDevice9_SetRenderState(dev, D3DRS_DITHERENABLE, FALSE));
     TRY("Mag filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT));
     TRY("Min filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT));
+    if (surfaces) {
+        if (!surface_pass(pp.BackBufferFormat) || !check(SURFACE)) return FALSE;
+        release_surfaces();
+        TRY("Present surface", IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL));
+        ++frames;
+        Sleep(160);
+    }
     for (int step = extended ? -1 : 0; step < PASSES; ++step) {
         unsigned pass = step < 0 ? DYNAMIC : (unsigned)step;
         if (!pump(FALSE)) return fail("Cancelled");
@@ -257,8 +266,8 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Present", IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL));
         ++frames;
 #ifdef RS9_HOLD_LAST
-        unsigned total = MODES * (PASSES + extended);
-        if (frames == total && samples == total * SIDE * SIDE) pump(TRUE);
+        unsigned total = MODES * (PASSES + extended + surfaces);
+        if (frames == total && samples == total * SIDE * SIDE + surfaces * MODES * 64 * 64) pump(TRUE);
 #endif
         Sleep(160);
     }
@@ -304,10 +313,13 @@ void start(void)
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
         if (!lstrcmpiA(p+1, "/ddi9")) extended = TRUE;
         if (!lstrcmpiA(p+1, "/ddi9sw")) extended = software = TRUE;
+        if (!lstrcmpiA(p+1, "/surface")) surfaces = extended = TRUE;
+        if (!lstrcmpiA(p+1, "/surfacesw")) surfaces = extended = software = TRUE;
     }
     operation = "Direct3D 9 runtime";
     hr = D3DERR_NOTAVAILABLE;
     BOOL ok = api && run(api);
+    release_surfaces();
     if (back) IDirect3DSurface9_Release(back);
     if (ps) IDirect3DPixelShader9_Release(ps);
     if (vs) IDirect3DVertexShader9_Release(vs);
@@ -325,7 +337,7 @@ void start(void)
         int n = wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
                           "VS %04lx PS %04lx", operation, hr, width, height, bits, frames, samples,
                           caps.VertexShaderVersion & 65535, caps.PixelShaderVersion & 65535);
-        if (bad_x || bad_y)
+        if (bad_x || bad_y || expected != actual)
             wsprintfA(message + n, "\r\n(%u, %u) expected %06x, got %06x", bad_x, bad_y, expected, actual);
     }
     MessageBoxA(NULL, message, "NP2A-RS Direct3D 9", MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONERROR));

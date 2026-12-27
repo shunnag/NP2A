@@ -34,7 +34,7 @@ static BOOL keep_surface8(Frame *f, DWORD key, DWORD base, DWORD pitch,
         if (f->surfaces == RS8_TARGETS) return FALSE;
         p = f->surface + f->surfaces++;
     }
-    *p = (Surface8){key, base, pitch, width, height, depth};
+    *p = (Surface8){key, base, pitch, width, height, depth, FALSE};
     return TRUE;
 }
 
@@ -76,6 +76,18 @@ static void flip_surface8(Frame *f, DWORD oldFront, DWORD newFront)
     }
 }
 
+// The runtime can present while an offscreen target is still bound.
+// Back-buffer handles are first announced at a flip in that case,
+// and the next SETRENDERTARGET2 can precede any CreateSurfaceEx.
+static BOOL flip_chain9(Frame *f, DWORD oldFront, DWORD newFront, DWORD backKey, DWORD frontKey,
+                        DWORD pitch, DWORD width, DWORD height)
+{
+    flip_surface8(f, oldFront, newFront);
+    if (frontKey && frontKey != backKey &&
+        !keep_surface8(f, frontKey, newFront, pitch, width, height, FALSE)) return FALSE;
+    return !backKey || keep_surface8(f, backKey, oldFront, pitch, width, height, FALSE);
+}
+
 // Store and restore with distinct bus commands. Switching a full-size
 // texture is not a DirectDraw flip, nor the end of a rendered frame.
 static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
@@ -83,7 +95,7 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     Render *r = &f->target;
     if (!handle) return FALSE;
     Surface8 *color = surface8(f, handle), *z = surface8(f, zHandle);
-    if (!color || color->depth || (zHandle && (!z || !z->depth ||
+    if (!color || color->depth || color->plain || (zHandle && (!z || !z->depth ||
         z->width < color->width || z->height < color->height))) return FALSE;
     DWORD depth = z ? z->base : 0, pitch = z ? z->pitch : 0;
     if (!targets_valid(color->base, color->width, color->height, color->pitch, depth, pitch, r->rgb565))
@@ -128,7 +140,7 @@ static BOOL target9(Frame *f, DWORD op, DWORD index, DWORD key)
 {
     if (index) return index < 4 && !key; // no additional render targets
     Surface8 *p = surface8(f, key);
-    if (key && (!p || !!p->depth != (op == SET_DEPTH9))) return FALSE;
+    if (key && (!p || p->plain || !!p->depth != (op == SET_DEPTH9))) return FALSE;
     if (!f->pending_target) {
         f->pending_color = f->handle;
         f->pending_depth = f->zHandle;

@@ -497,6 +497,13 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             for (DWORD i = 0; i < n; ++i, off += 36)
                 if (!texblt9(f, data + off)) return FALSE;
             break;
+        case BLT9: case FILL9: case SURFACE_BLT9: {
+            unsigned size = code == FILL9 ? 24 : 52;
+            if (!n || !allow(off, n * size, length)) return FALSE;
+            for (DWORD i = 0; i < n; ++i, off += size)
+                if (!blit9(f, code, data + off)) return FALSE;
+            break;
+        }
         case SET_TARGET9: case SET_DEPTH9: {
             unsigned size = code == SET_TARGET9 ? 8 : 4;
             if (!n || !allow(off, n * size, length)) return FALSE;

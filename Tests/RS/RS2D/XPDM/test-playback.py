@@ -70,6 +70,25 @@ with TemporaryDirectory() as folder:
             assert not valid and "Incomplete RS8 draw stream" in str(error)
         else:
             assert valid
+    for n, draws, faces, valid in ((30,60,120,False), (29,66,132,False), (30,65,132,False),
+                                   (30,66,130,False), (30,66,132,True), (30,66,134,False)):
+        (path / "log").write_text(f"RS8 ends={n} draws={draws} batches={n} metal={faces} direct=0 "
+                                  "replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", d3d9=True, ddi9=True, surfaces=True)
+        except SystemExit as error:
+            assert not valid and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert valid
+    for faces in (132, 144):
+        (path / "log").write_text(f"RS8 ends=30 draws=72 batches=0 metal=0 direct={faces} "
+                                  "replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "cpu", d3d9=True, ddi9=True, surfaces=True, software=True)
+        except SystemExit as error:
+            assert faces == 132 and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert faces == 144
 
 
 def event(i):
@@ -165,6 +184,9 @@ with TemporaryDirectory() as folder:
     assert probe9.expect_size == (1024, 768) and probe9.rsdx8_renderer == "cpu"
     assert probe9.rsdx9_sw and not probe9.rsdx8_mode and not probe9.glide_fd
     assert not probe9.rsdx9_ddi9
+    surface9 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                               "--rsdx9-sw", "--rsdx9-surfaces"])
+    assert surface9.rsdx9_surfaces and surface9.rsdx9_sw and surface9.rsdx9_ddi9
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -185,6 +207,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fd", "10000"], b"not allowed"),
         (["--rsdx9-sw"], b"--rsdx9-sw requires"),
         (["--rsdx9-ddi9"], b"--rsdx9-ddi9 requires"),
+        (["--rsdx9-surfaces"], b"--rsdx9-surfaces requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})

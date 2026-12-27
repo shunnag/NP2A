@@ -335,6 +335,7 @@ int main(void)
     test_functions9();
     test_targets9();
     test_upload9();
+    test_blits9();
 #endif
 #ifdef RS_XPDM_DDI8
     stream_draws();

@@ -5,6 +5,11 @@
 #ifdef RS_XPDM_DX8
 #include "transport8.inc"
 #ifdef RS_XPDM_GPU
+static BOOL rectangle9(const ND2Rect *q)
+{
+    return packet8(primary->registers, ND2_RECT, q);
+}
+
 // Secure only the rows consumed by this DP2 operation. User addresses
 // cannot be sampled by the GPU or reused by an asynchronous worker.
 static BOOL transfer9(const Upload9 *copy, unsigned levels)
@@ -62,12 +67,15 @@ static void clear_context(void)
 }
 // DirectDraw exchanges fpVidMem after DdFlip. Keep the render target
 // on the back buffer without retaining a DirectDraw surface pointer.
-static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle)
+static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle, DWORD frontHandle)
 {
     if (!owner) return;
     Render *r = &owner->target;
 #ifdef RS_XPDM_GPU
-    flip_surface8(owner, oldFront, newFront);
+    if (primary && primary->ddi9) {
+        if (!flip_chain9(owner, oldFront, newFront, backHandle, frontHandle,
+                         primary->pitch, primary->width, primary->height)) owner->failed = TRUE;
+    } else flip_surface8(owner, oldFront, newFront);
 #endif
     if (r->base != newFront) return;
     if (owner->dirty || owner->inside) owner->failed = TRUE;
@@ -180,11 +188,23 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
         BOOL staging = g && g->fpVidMem && (s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
                        (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && !(cube_flags8(s) & DDSCAPS2_CUBEMAP) &&
                        record_chain(primary, s, &image, DDSCAPS_SYSTEMMEMORY);
+        const DWORD plain = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
+        BOOL offscreen = g && g->fpVidMem && (s->ddsCaps.dwCaps & (plain | DDSCAPS_TEXTURE |
+                         DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY | DDSCAPS_EXECUTEBUFFER)) == plain &&
+                         g->wWidth && g->wWidth <= XRES && g->wHeight && g->wHeight <= YRES && g->lPitch > 0;
+        if (offscreen) {
+            image.width = g->wWidth;
+            image.height = g->wHeight;
+            image.format = local_format(primary, s);
+            staging = (image.format == RS8_565 || image.format == RS8_X8888) &&
+                      rs8_append_level(&image, g->fpVidMem, g->lPitch);
+        }
         if (!stage_image9(d->lpDDLcl, handle, staging ? &image : NULL)) {
             EngReleaseSemaphore(lock);
             d->ddRVal = DDERR_OUTOFMEMORY;
             return DDHAL_DRIVER_HANDLED;
         }
+        if (offscreen && staging) (*staged9(d->lpDDLcl, handle))->plain = TRUE;
     }
 #endif
     if (owner && local == d->lpDDLcl && g && handle) {
@@ -206,6 +226,10 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             } else if ((flags & (DDSCAPS_3DDEVICE | DDSCAPS_FLIP)) &&
                        local_format(primary, s) == (owner->target.rgb565 ? RS8_565 : RS8_X8888)) {
                 keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, FALSE);
+            } else if (primary && primary->ddi9 && (flags & DDSCAPS_OFFSCREENPLAIN) && !(flags & DDSCAPS_TEXTURE) &&
+                       local_format(primary, s) == (owner->target.rgb565 ? RS8_565 : RS8_X8888) &&
+                       keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, FALSE)) {
+                surface8(owner, handle)->plain = TRUE;
             }
         }
 #endif

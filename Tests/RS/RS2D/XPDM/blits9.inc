@@ -15,6 +15,7 @@ typedef struct Staging9 {
     struct Staging9 *next;
     const void *local;
     DWORD key;
+    BOOL plain;
     RS8Image image;
 } Staging9;
 enum { STAGING_BUCKETS = 256 };
@@ -64,6 +65,7 @@ static BOOL stage_image9(const void *local, DWORD key, const RS8Image *image)
         (*slot)->key = key;
     }
     vertex_copy8(&(*slot)->image, image, sizeof *image);
+    (*slot)->plain = FALSE;
     return TRUE;
 }
 
@@ -103,7 +105,7 @@ static BOOL texblt9(Frame *f, const BYTE *p)
     DWORD dest = wide(p), source = wide(p + 4);
     unsigned to = dest ? *image_link8(f, dest) : 0;
     const Staging9 *from = *staged9(f->dd_local, source);
-    if (!from || !to || f->cube[to - 1] || wide(p + 32)) return FALSE;
+    if (!from || from->plain || !to || f->cube[to - 1] || wide(p + 32)) return FALSE;
     const RS8Image *dst = &f->images[to - 1];
     RS8Image src;
     vertex_copy8(&src, &from->image, sizeof src);
@@ -133,4 +135,79 @@ static BOOL texblt9(Frame *f, const BYTE *p)
         if (h > 1) h >>= 1;
     }
     return levels && transfer9(copy, levels);
+}
+
+#include "nd2_rect.h"
+enum { BLT9 = 81, FILL9 = 82, SURFACE_BLT9 = 96 };
+static BOOL rectangle9(const ND2Rect *);
+
+static BOOL crop9(RS8Rect *r, const BYTE *p, unsigned w, unsigned h)
+{
+    *r = (RS8Rect){wide(p), wide(p+4), wide(p+8), wide(p+12)};
+    return r->left < r->right && r->right <= w && r->top < r->bottom && r->bottom <= h;
+}
+
+static ND2Plane plane9(const Surface8 *s, RS8Rect r)
+{
+    return (ND2Plane){s->base, s->pitch, s->width, s->height, r.left, r.top};
+}
+
+// A DP2 blit operates on the DirectDraw allocation. A deferred render
+// target change can still leave the previous surface dirty in the GPU.
+static BOOL sync_surface9(Frame *f, DWORD src, DWORD dst)
+{
+    const Render *r = &f->target;
+    if (r->base != src && r->base != dst) return TRUE;
+    if (f->dirty) {
+        XpdmTarget t = {XPDM_VERSION, sizeof t, XPDM_STORE, r->rgb565 ? XPDM_565 : XPDM_XRGB,
+                        r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
+        if (!exchange8(f, XPDM_STORE, &t)) return FALSE;
+        f->dirty = f->cleared = FALSE;
+    }
+    if (r->base == dst) f->reload_target = TRUE;
+    return TRUE;
+}
+
+static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
+{
+    const BYTE *out = op == FILL9 ? p : p+24;
+    Surface8 *dst = surface8(f, wide(out));
+    RS8Rect a, b;
+    if (!dst || dst->depth || !crop9(&b, out+4, dst->width, dst->height)) return FALSE;
+    unsigned w = b.right-b.left, h = b.bottom-b.top;
+    ND2Rect q = {ND2_RECT_VERSION, sizeof q, ND2_RECT_FILL, f->target.rgb565 ? 16u : 32u,
+                 w, h, 0, plane9(dst,b), {0}};
+    if (op == FILL9) {
+        DWORD c = wide(p + 20);
+        q.color = f->target.rgb565 ? ((c>>8)&0xf800) | ((c>>5)&0x7e0) | ((c>>3)&31) : c;
+        return sync_surface9(f, VRAM, dst->base) && rectangle9(&q);
+    }
+    DWORD key = wide(p), flags = wide(p+48);
+    if (!key || wide(p+20) || wide(p+44) || flags > 2) return FALSE;
+    if (op == SURFACE_BLT9) {
+        const Staging9 *entry = *staged9(f->dd_local, key);
+        if (!entry || !entry->plain || flags) return FALSE;
+        const RS8Image *s = &entry->image;
+        unsigned step = q.bits/8, pitch = rs8_pitch_at(s, 0);
+        if (s->format != (step == 2 ? RS8_565 : RS8_X8888) || s->levels != 1 ||
+            !s->width || s->width > XRES || !s->height || s->height > YRES ||
+            pitch < s->width*step || pitch > RS8_TEXTURE_PITCH ||
+            !process_range(s->offset[0], 0, (s->height-1)*pitch + s->width*step) ||
+            !crop9(&a, p+4, s->width, s->height) || a.right-a.left != w || a.bottom-a.top != h)
+            return FALSE;
+        Upload9 u = {s->offset[0] + a.top*pitch + a.left*step, dst->base + b.top*dst->pitch + b.left*step,
+                     pitch, dst->pitch, w*step, h};
+        return sync_surface9(f, VRAM, dst->base) && transfer9(&u, 1);
+    }
+    const Surface8 *src = surface8(f, key);
+    if (!src || src->depth || !crop9(&a, p+4, src->width, src->height)) return FALSE;
+    unsigned sw = a.right-a.left, sh = a.bottom-a.top;
+    q.source = plane9(src, a);
+    q.operation = ND2_RECT_COPY;
+    if (sw != w || sh != h) {
+        if (src->base == dst->base) return FALSE;
+        q.operation = flags == 2 ? ND2_RECT_LINEAR : ND2_RECT_POINT;
+        q.color = sw | (sh << 16);
+    }
+    return sync_surface9(f, src->base, dst->base) && rectangle9(&q);
 }

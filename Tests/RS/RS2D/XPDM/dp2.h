@@ -44,7 +44,7 @@ typedef struct {
 #endif
 #ifdef RS_XPDM_GPU
 enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
-typedef struct { DWORD key, base, pitch, width, height; BOOL depth; } Surface8;
+typedef struct { DWORD key, base, pitch, width, height; BOOL depth, plain; } Surface8;
 #endif
 typedef struct {
     Render target;

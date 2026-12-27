@@ -1,6 +1,14 @@
 // Exercise the DDI 9 stream with unaligned command-buffer snapshots.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static Upload9 copies9[RS8_WIDE_LODS];
+static ND2Rect last_rect9;
+static BOOL rectangle9(const ND2Rect *q)
+{
+    assert(q->size == sizeof *q && q->version == ND2_RECT_VERSION);
+    last_rect9 = *q;
+    return TRUE;
+}
+
 static unsigned transfers9;
 static BOOL transfer9(const Upload9 *copy, unsigned levels)
 {
@@ -8,6 +16,89 @@ static BOOL transfer9(const Upload9 *copy, unsigned levels)
     memcpy(copies9, copy, levels * sizeof(*copy));
     transfers9 = levels;
     return TRUE;
+}
+
+static void test_blits9(void)
+{
+    static Frame f;
+    enum { VID = 3*FB_SIZE, SYS = 0x00500000 };
+    DWORD local, other;
+    for (unsigned a = 0; a < 4; ++a) {
+        memset(&f, 0, sizeof f);
+        unsigned step = (a & 1) ? 4 : 2;
+        f.dd_local = &local;
+        f.handle = 12;
+        f.target.base = VID;
+        f.target.pitch = 64 * step;
+        f.target.rgb565 = step == 2;
+        f.target.draw.width = f.target.draw.height = 64;
+        attach_initial8(&f);
+        assert(keep_surface8(&f, 15, FB_SIZE, 640*step, 640, 480, FALSE));
+        assert(keep_surface8(&f, 16, VID+65536, 128, 64, 64, TRUE));
+        // The first flip happens with an unrelated small target still bound.
+        // The front and back handles alternate after each present.
+        assert(flip_chain9(&f, 0, FB_SIZE, 14, 15, 640*step, 640, 480));
+        assert(surface8(&f, 14)->base == 0 && surface8(&f, 15)->base == FB_SIZE);
+        assert(flip_chain9(&f, FB_SIZE, 0, 15, 14, 640*step, 640, 480));
+        assert(surface8(&f, 14)->base == 0 && surface8(&f, 15)->base == FB_SIZE);
+        assert(f.target.base == VID && f.target.draw.width == 64 && f.handle == 12);
+        surface8(&f, 15)->plain = TRUE;
+        assert(!target9(&f, SET_TARGET9, 0, 15) && !select_target8(&f, 15, 0));
+        surface8(&f, 15)->plain = FALSE;
+        RS8Image image = {.width=47, .height=49, .format=step == 2 ? RS8_565 : RS8_X8888};
+        assert(rs8_append_level(&image, SYS, 48*step));
+        assert(stage_image9(&local, 11, &image));
+        Staging9 *entry = *staged9(&local, 11);
+        DWORD fill[] = {0x10052, 12, 4,3,56,58, 0xff87a3db};
+        DWORD upload[] = {0x10060, 11, 3,2,44,47,0, 12, 10,7,51,52,0, 0};
+        DWORD blit[] = {0x10051, 12, 2,3,62,61,0, 15, 234,30,362,158,0, 2};
+#define SEND9(buf) block_send8(&f, buf, sizeof(buf), a)
+        for (unsigned n = 0; n < sizeof fill; ++n) assert(!block_send8(&f, fill, n, a));
+        for (unsigned n = 0; n < sizeof upload; ++n) assert(!block_send8(&f, upload, n, a));
+        for (unsigned n = 0; n < sizeof blit; ++n) assert(!block_send8(&f, blit, n, a));
+        f.dirty = TRUE;
+        f.reload_target = FALSE;
+        reject_exchange = XPDM_STORE;
+        assert(!SEND9(fill) && f.dirty && !f.reload_target);
+        reject_exchange = 0;
+        assert(SEND9(fill) && !f.dirty && f.reload_target);
+        assert(last_rect9.operation == ND2_RECT_FILL && last_rect9.bits == 8*step &&
+               last_rect9.color == (step == 2 ? 0x851b : 0xff87a3db) && last_rect9.width == 52 &&
+               last_rect9.height == 55 && last_rect9.target.base == VID && last_rect9.target.x == 4);
+        assert(!SEND9(upload));
+        entry->plain = TRUE;
+        f.dd_local = &other;
+        assert(!SEND9(upload));
+        f.dd_local = &local;
+        assert(SEND9(upload) && transfers9 == 1);
+        assert(copies9[0].source == SYS+(2*48+3)*step && copies9[0].destination == VID+(7*64+10)*step &&
+               copies9[0].bytes == 41*step && copies9[0].rows == 45);
+        transfers9 = 0;
+        assert(SEND9(blit) && last_rect9.operation == ND2_RECT_LINEAR && last_rect9.color == (60 | 58<<16));
+        assert(last_rect9.source.x == 2 && last_rect9.source.y == 3 && last_rect9.target.y == 30 &&
+               last_rect9.width == 128 && last_rect9.height == 128);
+        blit[13] = 1;
+        assert(SEND9(blit) && last_rect9.operation == ND2_RECT_POINT);
+        blit[10] = 234+60;
+        blit[11] = 30+58;
+        assert(SEND9(blit) && last_rect9.operation == ND2_RECT_COPY);
+#define REJECT9(buf, i, bad) do { DWORD save = buf[i]; buf[i] = bad; assert(!SEND9(buf)); buf[i] = save; } while (0)
+        REJECT9(fill,0,82); REJECT9(fill,0,0x20052); REJECT9(fill,1,16); REJECT9(fill,2,56);
+        REJECT9(fill,3,~0u); REJECT9(fill,4,65); REJECT9(upload,1,12); REJECT9(upload,6,1);
+        REJECT9(upload,12,1); REJECT9(upload,10,52); REJECT9(upload,13,1);
+        REJECT9(blit,1,16); REJECT9(blit,5,65); REJECT9(blit,12,1); REJECT9(blit,13,3);
+#undef REJECT9
+        entry->image.offset[0] = 0x7ffeff00;
+        assert(!SEND9(upload));
+        entry->image.width = 640;
+        entry->image.levels = 0;
+        assert(rs8_append_level(&entry->image, SYS, 640*step));
+        assert(SEND9(upload) && copies9[0].in_pitch == 640*step);
+        transfers9 = 0;
+        release_staging9(&local);
+        assert(!staged_count9 && !SEND9(upload));
+#undef SEND9
+    }
 }
 
 static void test_upload9(void)
