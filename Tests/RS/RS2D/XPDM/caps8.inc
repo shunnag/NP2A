@@ -9,6 +9,20 @@ _Static_assert(sizeof(D3DCAPS8) == 212 && sizeof(DDPIXELFORMAT) == 32, "NT5 DX8 
 
 static const D3DNTHALDEVICEDESC_V1 *legacy8;
 
+#ifdef RS_XPDM_DDI9
+// The two SDK headers define incompatible versions of the same types.
+// D3DCAPS9 retains the 212-byte prefix through PixelShader1xMaxValue.
+// All additional fields (including floats) occupy one DWORD each.
+typedef struct {
+    D3DCAPS8 common;
+    DWORD devCaps2, maxNpatch, reserved, master, ordinal, adapters;
+    DWORD declTypes, targets, stretchFilter, vs20[4], ps20[5];
+    DWORD vertexFilter, maxVS, maxPS, vs30, ps30;
+} Caps9;
+_Static_assert(sizeof(Caps9) == 304, "NT5 DX9 wire size");
+enum { GET_CAPS9 = 0x10, MODE_COUNT9 = 0x11, QUERY_COUNT9 = 0x21, DDI_VERSION9 = 0x23 };
+#endif
+
 static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS *x)
 {
     DWORD *args = d->lpvData;
@@ -23,6 +37,23 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
     switch (type) {
+#ifdef RS_XPDM_DDI9
+    case DDI_VERSION9:
+        if (!primary || !primary->ddi9 || expected < 24 || args[4] < 9) return FALSE;
+        args[5] = 4; // DX9_DDI_VERSION
+        d->dwActualSize = 24;
+        break;
+    case MODE_COUNT9: // no extended display formats
+    case QUERY_COUNT9: // no asynchronous queries
+        if (!primary || !primary->ddi9 || expected < (type == MODE_COUNT9 ? 24u : 20u)) return FALSE;
+        args[4] = 0;
+        if (type == MODE_COUNT9) args[5] = 0;
+        d->dwActualSize = type == MODE_COUNT9 ? 24 : 20;
+        break;
+    case GET_CAPS9:
+        if (!primary || !primary->ddi9) return FALSE;
+        // fall through
+#endif
     case GET_CAPS: {
         const D3DNTHALDEVICEDESC_V1 *h = legacy8;
         if (!h) return FALSE;
@@ -77,6 +108,21 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.FVFCaps |= D3DFVFCAPS_PSIZE;
 #endif
 #endif
+#endif
+#ifdef RS_XPDM_DDI9
+        if (type == GET_CAPS9) {
+            Caps9 out;
+            zero_bytes(&out, sizeof out);
+            c.Caps2 = 0x20000000u; // D3DCAPS2_DYNAMICTEXTURES
+            c.RasterCaps |= 0x01000000u; // D3DPRASTERCAPS_SCISSORTEST
+            vertex_copy8(&out.common, &c, sizeof c);
+            out.devCaps2 = 1; // D3DDEVCAPS2_STREAMOFFSET
+            out.declTypes = 1; // D3DDTCAPS_UBYTE4
+            out.adapters = out.targets = 1;
+            d->dwActualSize = min(sizeof out, expected);
+            vertex_copy8(args, &out, d->dwActualSize);
+            break;
+        }
 #endif
         d->dwActualSize = min(sizeof c, expected);
         vertex_copy8(args, &c, d->dwActualSize);

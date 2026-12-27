@@ -22,6 +22,9 @@ typedef struct {
     ULONG mode, width, height, bpp, pitch;
 #ifdef RS_XPDM_LAB
     ULONG cards;
+#ifdef RS_XPDM_GPU
+    BOOL ddi9;
+#endif
 #endif
     void *bits;
     volatile ULONG *registers;
@@ -34,6 +37,9 @@ static HSEMAPHORE lock;
 static Display *primary;
 #ifdef RS_XPDM_LAB
 static void clear_context(void);
+#ifdef RS_XPDM_GPU
+static void release_staging9(const void *);
+#endif
 #endif
 
 static BOOL request(HANDLE port, ULONG code, void *in, ULONG n, void *out, ULONG size)
@@ -242,6 +248,9 @@ void APIENTRY DrvDisablePDEV(DHPDEV display)
 
 void APIENTRY DrvDisableDriver(void)
 {
+#ifdef RS_XPDM_GPU
+    release_staging9(NULL);
+#endif
     if (lock) EngDeleteSemaphore(lock);
     lock = NULL;
 }

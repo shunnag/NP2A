@@ -19,6 +19,18 @@ typedef struct {
     RS8VSConstants initial;
     DWORD defined[(RS8_VS_CONSTANTS + 31) / 32];
 } VertexFunction8;
+#ifdef RS_XPDM_GPU
+enum { ELEMENTS9 = 64 };
+typedef struct {
+    DWORD handle, count, fvf;
+    struct { DWORD semantic, field; } element[ELEMENTS9];
+} VertexDecl9;
+typedef struct {
+    VertexFunction8 shader;
+    DWORD semantic[RS8_VS_INPUTS]; // one plus usage | (usage index << 16)
+    BOOL local_constants;
+} VertexFunction9;
+#endif
 #ifdef RS_XPDM_PS
 #include "pixel_program8.h"
 enum { PS_HANDLES = 128 };
@@ -89,7 +101,16 @@ typedef struct {
     struct { DWORD fvf, vb, offset, stride, ib, index_size; BOOL user; } stream;
 #endif
 #ifdef RS_XPDM_GPU
-    BOOL reload_target;
+    BOOL reload_target, pending_target;
+    DWORD pending_color, pending_depth;
+    const void *dd_local; // identity only, valid until DestroyDDLocal
+    DWORD decl_count, declaration;
+    VertexDecl9 *decl[VS_HANDLES];
+    DWORD function_count;
+    VertexFunction9 *functions[VS_HANDLES], *function;
+    RS8VSConstants local_vs;
+    BOOL split_constants;
+    unsigned global_ps[RS8_PS_CONSTANTS][4];
     BOOL scissor;
     RS8Rect rect;
     DWORD surfaces;

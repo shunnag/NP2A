@@ -72,6 +72,14 @@ static BOOL restore8(Frame *f, struct StateBlock8 *b, BOOL capture)
             if (capture) *value = f->active_vs ? f->active_vs->handle : f->stream.fvf;
             else if (!bind_vertex8(f, *value)) return FALSE;
             break;
+        case BLOCK_DECL:
+            if (capture) *value = f->declaration;
+            else if (!set_decl9(f, *value)) return FALSE;
+            break;
+        case BLOCK_FUNCTION:
+            if (capture) *value = f->function ? f->function->shader.handle : 0;
+            else if (!set_func9(f, *value)) return FALSE;
+            break;
         case BLOCK_PIXEL:
             if (capture) *value = f->active_ps ? f->active_ps->handle : 0;
             else if (!set_pixel8(f, *value)) return FALSE;

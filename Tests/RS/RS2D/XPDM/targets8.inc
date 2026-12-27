@@ -108,9 +108,51 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     r->pitch = color->pitch;
     r->depth = depth;
     r->zPitch = pitch;
-    f->packet.left = f->packet.top = f->tl.x = f->tl.y = 0;
-    f->tl.width = f->packet.right = f->packet.width = r->draw.width = color->width;
-    f->tl.height = f->packet.bottom = f->packet.height = r->draw.height = color->height;
-    f->rect = (RS8Rect){0, 0, color->width, color->height};
+    r->draw.width = color->width;
+    r->draw.height = color->height;
+    if (!f->pending_target) {
+        f->packet.left = f->packet.top = f->tl.x = f->tl.y = 0;
+        f->tl.width = f->packet.right = f->packet.width = color->width;
+        f->tl.height = f->packet.bottom = f->packet.height = color->height;
+        f->rect = (RS8Rect){0, 0, color->width, color->height};
+    }
+    return TRUE;
+}
+
+// DDI 9 changes each surface independently. The intermediate pair may
+// have incompatible sizes, or a NULL colour surface during teardown.
+// Validate the pair at its first use and keep the previous GPU planes
+// intact until then. A viewport set after SETRENDERTARGET2 must survive.
+enum { SET_TARGET9 = 85, SET_DEPTH9 };
+static BOOL target9(Frame *f, DWORD op, DWORD index, DWORD key)
+{
+    if (index) return index < 4 && !key; // no additional render targets
+    Surface8 *p = surface8(f, key);
+    if (key && (!p || !!p->depth != (op == SET_DEPTH9))) return FALSE;
+    if (!f->pending_target) {
+        f->pending_color = f->handle;
+        f->pending_depth = f->zHandle;
+        f->pending_target = TRUE;
+    }
+    if (op == SET_DEPTH9) f->pending_depth = key;
+    else {
+        f->pending_color = key;
+        if (p) {
+            f->tl.x = f->tl.y = 0;
+            f->tl.width = f->packet.width = p->width;
+            f->tl.height = f->packet.height = p->height;
+            f->rect = (RS8Rect){0, 0, p->width, p->height};
+        }
+    }
+    return TRUE;
+}
+
+static BOOL resolve_target9(Frame *f)
+{
+    if (!f->pending_target) return TRUE;
+    Surface8 *p = surface8(f, f->pending_color);
+    if (!p || p->width != f->packet.width || p->height != f->packet.height ||
+        !select_target8(f, f->pending_color, f->pending_depth)) return FALSE;
+    f->pending_target = FALSE;
     return TRUE;
 }

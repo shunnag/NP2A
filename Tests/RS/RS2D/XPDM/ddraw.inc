@@ -316,6 +316,15 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     BOOL yes = request(p->port, TEST_QUERY, NULL, 0, &cards, 4);
     if (!yes || !cards || cards > 2) return FALSE;
     p->cards = cards;
+#ifdef RS_XPDM_DDI9
+    // Check the required host operation before advertising DDI 9.
+    // A driver disk must remain usable when opened by an older RS.
+    RS8Packet probe = {.size = sizeof probe, .version = RS8_VERSION, .op = RS8_SCISSOR_PROBE,
+                        .width = 1, .height = 1, .cards = cards};
+    EngAcquireSemaphore(lock);
+    p->ddi9 = p == primary && packet8(p->registers, RS8_COMMAND, &probe);
+    EngReleaseSemaphore(lock);
+#endif
     *n = 1;
     *fourcc = 0;
     if (mem) {

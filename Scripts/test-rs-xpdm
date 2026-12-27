@@ -48,27 +48,30 @@ def inputs(path, out):
 
 # A single value controls the installed binary checks, resource versions,
 # Windows INF and the installation guide for the integrated adapter.
-GPU_RELEASE = (0, 7, 13)
+GPU_RELEASE = (0, 7, 14)
+GPU_DDI9_RELEASE = (0, 8, 0)
 GPU_VERSION = ".".join(map(str, GPU_RELEASE))
+GPU_DDI9_VERSION = ".".join(map(str, GPU_DDI9_RELEASE))
 
 
-def gpu_revision(tmp):
-    major, minor, build = GPU_RELEASE
+def gpu_revision(tmp, ddi9=False):
+    major, minor, build = GPU_DDI9_RELEASE if ddi9 else GPU_RELEASE
+    version = GPU_DDI9_VERSION if ddi9 else GPU_VERSION
     if major or not (0 <= minor <= 65535 and 0 <= build <= 65535):
         raise ValueError("Review the installer encoding for the next driver series")
     path = tmp / "gpu-version"
     path.mkdir(exist_ok=True)
     (path / "rs_gpu_revision.h").write_text(
         f'#define RS_NUMERIC {major},{minor},{build},0\n'
-        f'#define RS_VERSION "{GPU_VERSION}.0"\n'
-        f'#define RS_INSTALL_VER L"{GPU_VERSION}"\n'
+        f'#define RS_VERSION "{version}.0"\n'
+        f'#define RS_INSTALL_VER L"{version}"\n'
         f'#define RS_INSTALL_TARGET 0x{minor:04x}{build:04x}u\n', encoding="ascii")
     return path
 
 
 def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=False, retire=False,
                  modulate=False, interactive=False, direct3d8=False, hardware_tl=False,
-                 native_ddi8=False, vertex_shader=False, pixel_shader=False, rs_gpu=False):
+                 native_ddi8=False, vertex_shader=False, pixel_shader=False, rs_gpu=False, ddi9=False):
     if interactive and (not guest or retire):
         raise ValueError("Only clean guest drivers may be exported")
     tools = llvm / "bin"
@@ -99,10 +102,14 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         if not vertex_shader:
             raise ValueError("Pixel programs require the programmable vertex profile")
         profile.append("-DRS_XPDM_PS=1")
+    if ddi9 and not rs_gpu:
+        raise ValueError("DDI 9 requires the integrated RS-GPU")
     if rs_gpu:
         if not (pixel_shader and guest and interactive):
             raise ValueError("RS-GPU requires the interactive shader-enabled driver")
-        profile.extend(["-DRS_XPDM_GPU=1", "-I", gpu_revision(tmp)])
+        profile.extend(["-DRS_XPDM_GPU=1", "-I", gpu_revision(tmp, ddi9)])
+        if ddi9:
+            profile.append("-DRS_XPDM_DDI9=1")
     ddk += profile
     if guest:
         ddk += ["-DRS_XPDM_GUEST=1"]
@@ -184,8 +191,8 @@ def driver_files(tmp, llvm, headers, cards, frames, texture=False, *, guest=Fals
         if native_ddi8:
             revision = "0.6.2.0" if pixel_shader else "0.6.1.0" if vertex_shader else "0.6.0.0"
         if rs_gpu:
-            revision, new = GPU_VERSION + ".0", "NP2A-RS RS-GPU"
-        date = "12/25/2026" if rs_gpu else "12/24/2026" if hardware_tl else "12/23/2026"
+            revision, new = (GPU_DDI9_VERSION if ddi9 else GPU_VERSION) + ".0", "NP2A-RS RS-GPU"
+        date = "12/27/2026" if rs_gpu else "12/24/2026" if hardware_tl else "12/23/2026"
         text, changes = re.subn(r"^DriverVer=.+$", f"DriverVer={date},{revision}",
                                 text.replace(old, new), flags=re.M)
         if changes != 1:

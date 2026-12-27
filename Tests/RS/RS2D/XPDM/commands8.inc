@@ -5,11 +5,12 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 static BOOL send8(Frame *, unsigned);
 #ifdef RS_XPDM_GPU
-enum { BLOCK_FIELD, BLOCK_VERTEX, BLOCK_PIXEL, BLOCK_LIGHT, BLOCK_ENABLE };
+enum { BLOCK_FIELD, BLOCK_VERTEX, BLOCK_PIXEL, BLOCK_LIGHT, BLOCK_ENABLE, BLOCK_DECL, BLOCK_FUNCTION };
 enum { SET_SCISSOR = 79, SCISSOR_TEST_ENABLE = 174 };
 static BOOL remember8(Frame *, unsigned, DWORD, const void *, unsigned);
 static BOOL block_field8(Frame *, const void *, const void *, unsigned);
 static void vertex_copy8(void *, const void *, unsigned);
+static const RS8VSConstants *constants9(Frame *);
 
 // Keep this distinct from the viewport. In particular, changing the
 // scissor must not change projection or the derivatives used for LOD.
@@ -328,6 +329,9 @@ static BOOL texture_ok(Frame *f)
 static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD start, DWORD indices, DWORD step)
 {
     if (!vp || !vp->v || !vp->stride || f->stencil || f->fill != 3) return FALSE;
+#ifdef RS_XPDM_GPU
+    if (!resolve_target9(f)) return FALSE;
+#endif
     RS8Packet *q = &f->packet;
 #ifdef RS_XPDM_TL
     if (!texture_ok(f)) {
@@ -365,8 +369,12 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #ifdef RS_XPDM_GPU
         if (f->clip_mask) return FALSE;
 #endif
+        const RS8VSConstants *constants = &f->constants;
+#ifdef RS_XPDM_GPU
+        if (f->function) constants = constants9(f);
+#endif
         f->binding = (RS8VSBinding){f->layers ? f->layers : 1, address8(&f->active_vs->code),
-                                    address8(&f->constants)};
+                                    address8(constants)};
         op = RS8_VS_DRAW;
     } else
 #endif
@@ -420,6 +428,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #endif
 #include "streams8.inc"
 #ifdef RS_XPDM_GPU
+#include "declarations9.inc"
+#include "functions9.inc"
+#include "blits9.inc"
 #include "states8.inc"
 #endif
 #endif
@@ -436,6 +447,13 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         off += 4;
         const BYTE *p = data + off;
 #ifdef RS_XPDM_GPU
+        // DDI negotiation is adapter-wide, but older runtimes can
+        // coexist. Switch constant semantics only for a DX9 stream.
+        if (!f->split_constants && !f->recording && ((code >= CREATE_DECL9 && code <= SET_FUNC9) ||
+            code == SET_STREAM2 || code == SET_TARGET9 || code == SET_DEPTH9)) {
+            vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->global_ps);
+            f->split_constants = TRUE;
+        }
         if (code == 39) { // D3DHAL_DP2STATESET
             if (!n || !allow(off, n * 12, length)) return FALSE;
             for (unsigned i = 0; i < n; ++i, p += 12)
@@ -452,9 +470,12 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         if (f->recording) {
             switch (code) {
             case SET_VERTEX_SHADER:
+            case SET_DECL9:
+            case SET_FUNC9:
             case SET_PIXEL_SHADER: {
                 if (!n || !allow(off, n * 4, length)) return FALSE;
-                unsigned kind = code == SET_VERTEX_SHADER ? BLOCK_VERTEX : BLOCK_PIXEL;
+                unsigned kind = code == SET_VERTEX_SHADER ? BLOCK_VERTEX : code == SET_DECL9 ? BLOCK_DECL :
+                                code == SET_FUNC9 ? BLOCK_FUNCTION : BLOCK_PIXEL;
                 for (unsigned i = 0; i < n; ++i, p += 4)
                     if (!remember8(f, kind, 0, p, 4)) return FALSE;
                 off += n * 4;
@@ -470,6 +491,27 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
 #endif
         switch (code) {
 #ifdef RS_XPDM_DDI8
+#ifdef RS_XPDM_GPU
+        case 38: // D3DNTHAL_DP2TEXBLT
+            if (!n || !allow(off, n * 36, length)) return FALSE;
+            for (DWORD i = 0; i < n; ++i, off += 36)
+                if (!texblt9(f, data + off)) return FALSE;
+            break;
+        case SET_TARGET9: case SET_DEPTH9: {
+            unsigned size = code == SET_TARGET9 ? 8 : 4;
+            if (!n || !allow(off, n * size, length)) return FALSE;
+            for (DWORD i = 0; i < n; ++i, p += size)
+                if (!target9(f, code, size == 8 ? wide(p) : 0, wide(p + size - 4))) return FALSE;
+            off += n * size;
+            break;
+        }
+        case CREATE_DECL9: case DELETE_DECL9: case SET_DECL9:
+            if (!declaration9(f, code, n, data, &off, length)) return FALSE;
+            break;
+        case CREATE_FUNC9: case DELETE_FUNC9: case SET_FUNC9:
+            if (!function9(f, code, n, data, &off, length)) return FALSE;
+            break;
+#endif
 #ifdef RS_XPDM_VS
 #ifdef RS_XPDM_PS
         case CREATE_PS:
@@ -544,6 +586,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         case 41:
             if (n != 1 || !allow(off, 8, length)) return FALSE;
 #ifdef RS_XPDM_GPU
+            if (!resolve_target9(f)) return FALSE;
             if (!select_target8(f, wide(p), wide(p + 4))) return FALSE;
 #else
             if (!f->handle || wide(p) != f->handle || wide(p + 4) != f->zHandle ||
@@ -553,6 +596,9 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             break;
         case 42: // D3DHAL_DP2CLEAR, one or more clipped rectangles.
             if (!allow(off, 16 + n * 16, length)) return FALSE;
+#ifdef RS_XPDM_GPU
+            if (!resolve_target9(f)) return FALSE;
+#endif
             q->clear = wide(p);
             q->background = wide(p + 4);
             q->clear_z = wide(p + 8);

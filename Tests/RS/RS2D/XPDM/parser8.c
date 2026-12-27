@@ -286,6 +286,7 @@ static void sparse_lights(void)
 #ifdef RS_XPDM_GPU
 #include "test-target8.inc"
 #include "test-blocks8.inc"
+#include "test-program9.inc"
 
 // The Direct3D 9 runtime submits planes 0..5 before its first clear
 // with software vertex processing, even though the clip mask is zero.
@@ -329,6 +330,11 @@ int main(void)
     test_reload8();
     test_blocks8();
     test_disabled_planes();
+    test_layout9();
+    test_ps9();
+    test_functions9();
+    test_targets9();
+    test_upload9();
 #endif
 #ifdef RS_XPDM_DDI8
     stream_draws();

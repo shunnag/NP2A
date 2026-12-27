@@ -61,6 +61,14 @@ static BOOL ps_code8(PixelFunction8 *s, const BYTE *p, unsigned bytes)
     return FALSE;
 }
 
+static void pixel_def8(Frame *f, const PixelFunction8 *s)
+{
+    for (unsigned mask = s->defined; mask; mask &= mask - 1) {
+        unsigned i = __builtin_ctz(mask);
+        vertex_copy8(f->pixel.constants[i], s->initial[i], 16);
+    }
+}
+
 static BOOL set_pixel8(Frame *f, DWORD handle)
 {
     PixelFunction8 *s = f->active_ps;
@@ -69,10 +77,10 @@ static BOOL set_pixel8(Frame *f, DWORD handle)
         if (handle && !slot) return FALSE;
         f->active_ps = s = slot ? *slot : NULL;
     }
-    if (s) for (unsigned mask = s->defined; mask; mask &= mask - 1) {
-        unsigned i = __builtin_ctz(mask);
-        vertex_copy8(f->pixel.constants[i], s->initial[i], 16);
-    }
+#ifdef RS_XPDM_GPU
+    if (f->split_constants) return TRUE;
+#endif
+    if (s) pixel_def8(f, s);
     return TRUE;
 }
 
@@ -87,13 +95,15 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
         *off += header;
         if (code == CONSTANTS_PS) {
             DWORD count = wide(p + 4);
+            unsigned (*constants)[4] = f->pixel.constants;
 #ifdef RS_XPDM_GPU
+            if (f->split_constants) constants = f->global_ps;
             // NT5 / DX8.1b emits 16 vectors from c0 when recording the
             // pixel group, but only eight for ALL. Consume the complete
             // record and retain only the eight registers visible to ps_1_x.
             if (f->recording && !key && count == 16) {
                 if (!allow(*off, count * 16, length) ||
-                    !block_field8(f, f->pixel.constants, p + 8, sizeof(f->pixel.constants))) return FALSE;
+                    !block_field8(f, constants, p + 8, sizeof(f->pixel.constants))) return FALSE;
                 *off += count * 16;
                 continue;
             }
@@ -105,10 +115,10 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
             if (!count) continue;
 #ifdef RS_XPDM_GPU
             if (f->recording) {
-                if (!block_field8(f, f->pixel.constants[key], p + 8, count * 16)) return FALSE;
+                if (!block_field8(f, constants[key], p + 8, count * 16)) return FALSE;
             } else
 #endif
-            vertex_copy8(f->pixel.constants[key], p + 8, count * 16);
+            vertex_copy8(constants[key], p + 8, count * 16);
             *off += count * 16;
             continue;
         }
@@ -151,6 +161,14 @@ static BOOL pixel_images8(Frame *f)
     const RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage,
                                &f->third.layer.stage, &f->pixel.fourth.layer.stage};
     RS8PSBinding *p = &f->pixel;
+#ifdef RS_XPDM_GPU
+    // DEF in a DDI 9 program overrides the global value just for its
+    // execution. Captured state blocks must still refer to global_ps.
+    if (f->active_ps && f->split_constants) {
+        vertex_copy8(p->constants, f->global_ps, sizeof p->constants);
+        pixel_def8(f, f->active_ps);
+    }
+#endif
     p->cubes = 0;
     p->program = f->active_ps ? address8(&f->active_ps->code) : 0;
     unsigned layers = 0;

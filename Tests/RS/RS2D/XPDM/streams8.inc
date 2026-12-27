@@ -121,6 +121,10 @@ static BOOL bind_vertex8(Frame *f, DWORD value)
 {
 #ifdef RS_XPDM_VS
     if (!set_vertex8(f, value)) return FALSE;
+#ifdef RS_XPDM_GPU
+    f->function = NULL;
+    f->declaration = 0;
+#endif
 #else
     if (value & 1) return FALSE;
     f->stream.fvf = value;

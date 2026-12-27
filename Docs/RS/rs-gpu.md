@@ -1,4 +1,4 @@
-# RS-GPUでWindows 2000のDirect3D 8を動かす
+# RS-GPUでWindows 2000のDirect3D 8と9を動かす
 
 [実験版の入口](README.md) · [Windowsの準備](windows2000-dx8.md) · [RS-CPUの命令変換](rs-cpu.md)
 
@@ -6,8 +6,9 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.13 | RS-GPU | なし |
-| [Direct3D 9で固定機能とシェーダー1.1を試す](windows2000-dx9.md) | RS-GPU 0.7.13 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.14 | RS-GPU | なし |
+| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.14 | RS-GPU | なし |
+| [DDI 9で動的な更新や描画領域の制限を試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.0 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 

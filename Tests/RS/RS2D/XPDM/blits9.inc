@@ -1,0 +1,136 @@
+// System-memory managed texture uploads. The runtime supplies top-level
+// handles even for partial updates of a complete mip chain. Validate all
+// source and destination spans before touching the first texel.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+typedef struct {
+    DWORD source, destination, in_pitch, out_pitch, bytes, rows;
+} Upload9;
+static BOOL transfer9(const Upload9 *, unsigned);
+
+// Managed system textures outlive IDirect3DDevice9::Reset and the DP2
+// context it replaces. DirectDraw owns their handles. Keep descriptors
+// separate from sampleable video offsets, keyed by DD local and handle.
+// All calls in the driver are serialized by the adapter semaphore.
+typedef struct Staging9 {
+    struct Staging9 *next;
+    const void *local;
+    DWORD key;
+    RS8Image image;
+} Staging9;
+enum { STAGING_BUCKETS = 256 };
+static Staging9 *staging9[STAGING_BUCKETS];
+static unsigned staged_count9;
+
+static Staging9 **staged9(const void *local, DWORD key)
+{
+    Staging9 **slot = &staging9[(key ^ (key >> 16)) % STAGING_BUCKETS];
+    while (*slot && ((*slot)->local != local || (*slot)->key != key)) slot = &(*slot)->next;
+    return slot;
+}
+
+static void remove_staged9(Staging9 **slot)
+{
+    Staging9 *entry = *slot;
+    *slot = entry->next;
+    EngFreeMem(entry);
+    --staged_count9;
+}
+
+static void release_staging9(const void *local)
+{
+    for (unsigned i = 0; i < STAGING_BUCKETS && staged_count9; ++i) {
+        Staging9 **slot = staging9 + i;
+        while (*slot) {
+            if (!local || (*slot)->local == local) remove_staged9(slot);
+            else slot = &(*slot)->next;
+        }
+    }
+}
+
+static BOOL stage_image9(const void *local, DWORD key, const RS8Image *image)
+{
+    if (!key || !local) return FALSE;
+    Staging9 **slot = staged9(local, key);
+    if (!image) {
+        if (*slot) remove_staged9(slot);
+        return TRUE;
+    }
+    if (!*slot) {
+        if (staged_count9 >= RS8_HANDLES) return FALSE;
+        *slot = EngAllocMem(FL_ZERO_MEMORY, sizeof(**slot), 0x39545352);
+        if (!*slot) return FALSE;
+        ++staged_count9;
+        (*slot)->local = local;
+        (*slot)->key = key;
+    }
+    vertex_copy8(&(*slot)->image, image, sizeof *image);
+    return TRUE;
+}
+
+static BOOL upload_region9(Upload9 *u, const RS8Image *src, unsigned si, const RS8Image *dst, unsigned di,
+                           RS8Rect rect, unsigned x, unsigned y)
+{
+    unsigned sw = src->width >> si, sh = src->height >> si;
+    unsigned dw = dst->width >> di, dh = dst->height >> di;
+    if (!sw) sw = 1;
+    if (!sh) sh = 1;
+    if (!dw) dw = 1;
+    if (!dh) dh = 1;
+    if (rect.left >= rect.right || rect.top >= rect.bottom || rect.right > sw || rect.bottom > sh ||
+        !allow(x, rect.right - rect.left, dw) || !allow(y, rect.bottom - rect.top, dh)) return FALSE;
+    unsigned step = rs8_block_bytes(dst->format);
+    if (step) {
+        // Compressed mips below 4x4 still occupy one complete block.
+        if (((x ^ rect.left) | (y ^ rect.top)) & 3) return FALSE;
+        x >>= 2;
+        y >>= 2;
+        rect.left >>= 2;
+        rect.top >>= 2;
+        rect.right = (rect.right + 3) >> 2;
+        rect.bottom = (rect.bottom + 3) >> 2;
+    } else step = rs8_pixel_bytes(dst->format);
+    u->in_pitch = rs8_pitch_at(src, si);
+    u->out_pitch = rs8_pitch_at(dst, di);
+    u->source = rs8_offset_at(src, si) + u->in_pitch * rect.top + step * rect.left;
+    u->destination = rs8_offset_at(dst, di) + u->out_pitch * y + step * x;
+    u->bytes = (rect.right - rect.left) * step;
+    u->rows = rect.bottom - rect.top;
+    return TRUE;
+}
+
+static BOOL texblt9(Frame *f, const BYTE *p)
+{
+    DWORD dest = wide(p), source = wide(p + 4);
+    unsigned to = dest ? *image_link8(f, dest) : 0;
+    const Staging9 *from = *staged9(f->dd_local, source);
+    if (!from || !to || f->cube[to - 1] || wide(p + 32)) return FALSE;
+    const RS8Image *dst = &f->images[to - 1];
+    RS8Image src;
+    vertex_copy8(&src, &from->image, sizeof src);
+    // DDI 9 may omit the pixel format on a system-memory source even
+    // when it differs from the desktop. TEXBLT guarantees equal formats.
+    if (!src.format) src.format = dst->format;
+    if (src.format != dst->format || !rs8_image_valid(&src, 0x10000, 0x7fff0000u) ||
+        !rs8_image_valid(dst, FB_SIZE, VRAM)) return FALSE;
+    DWORD x = wide(p + 8), y = wide(p + 12);
+    RS8Rect r = {wide(p + 16), wide(p + 20), wide(p + 24), wide(p + 28)};
+    if (r.left >= r.right || r.top >= r.bottom || r.right > src.width || r.bottom > src.height ||
+        x >= src.width || y >= src.height) return FALSE;
+    Upload9 copy[RS8_WIDE_LODS];
+    unsigned levels = 0, w = src.width, h = src.height;
+    for (unsigned i = 0; i < src.levels && levels < dst->levels; ++i) {
+        if (levels || (w == dst->width && h == dst->height)) {
+            if (!upload_region9(&copy[levels], &src, i, dst, levels, r, x, y)) return FALSE;
+            ++levels;
+        }
+        x >>= 1;
+        y >>= 1;
+        r.left >>= 1;
+        r.top >>= 1;
+        r.right = (r.right + 1) >> 1;
+        r.bottom = (r.bottom + 1) >> 1;
+        if (w > 1) w >>= 1;
+        if (h > 1) h >>= 1;
+    }
+    return levels && transfer9(copy, levels);
+}

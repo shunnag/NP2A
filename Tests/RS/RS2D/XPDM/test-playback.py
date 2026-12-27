@@ -60,11 +60,12 @@ for sw in (False, True):
 
 with TemporaryDirectory() as folder:
     path = Path(folder)
-    for n, valid in ((18, False), (24, True), (25, False)):
+    for n, ddi9, valid in ((18, False, False), (24, False, True), (25, False, False),
+                           (24, True, False), (30, False, False), (30, True, True), (31, True, False)):
         (path / "log").write_text(f"RS8 ends={n} draws={2*n} batches={n} metal={4*n} direct=0 "
                                   "replays=0 replayed=0 refused=0\n")
         try:
-            app["check_raster"](path, 0, "metal", d3d9=True)
+            app["check_raster"](path, 0, "metal", d3d9=True, ddi9=ddi9)
         except SystemExit as error:
             assert not valid and "Incomplete RS8 draw stream" in str(error)
         else:
@@ -163,6 +164,9 @@ with TemporaryDirectory() as folder:
     assert probe9.rsdx9_fd == probe9.probe_frame == 13900
     assert probe9.expect_size == (1024, 768) and probe9.rsdx8_renderer == "cpu"
     assert probe9.rsdx9_sw and not probe9.rsdx8_mode and not probe9.glide_fd
+    assert not probe9.rsdx9_ddi9
+    assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                           "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
@@ -180,6 +184,7 @@ with TemporaryDirectory() as folder:
         (["--mouse", "12500:L+2", "--rsdx8-fd", "10000"], b"not allowed"),
         (["--rsdx9-fd", "10000"], b"not allowed"),
         (["--rsdx9-sw"], b"--rsdx9-sw requires"),
+        (["--rsdx9-ddi9"], b"--rsdx9-ddi9 requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})

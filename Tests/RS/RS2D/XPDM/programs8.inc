@@ -6,6 +6,20 @@ enum { CREATE_VS = 45, DELETE_VS = 46, CONSTANTS_VS = 48 };
 
 static void free_programs8(Frame *f)
 {
+#ifdef RS_XPDM_GPU
+    while (f->decl_count) {
+        unsigned i = --f->decl_count;
+        EngFreeMem(f->decl[i]);
+        f->decl[i] = NULL;
+    }
+    f->declaration = 0;
+    f->function = NULL;
+    while (f->function_count) {
+        unsigned i = --f->function_count;
+        EngFreeMem(f->functions[i]);
+        f->functions[i] = NULL;
+    }
+#endif
     f->active_vs = NULL;
     while (f->vs_count) {
         unsigned i = --f->vs_count;
@@ -72,7 +86,7 @@ static BOOL vs_declare8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
 
 // Strip comments and DEF data while the DP2 command buffer is pinned.
 // Only complete instructions from the supported register files survive.
-static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
+static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes, DWORD *semantic)
 {
     if (bytes < 8 || (wide(p) != 0xfffe0101u && wide(p) != 0xfffe0100u)) return FALSE;
     p += 4;
@@ -87,6 +101,18 @@ static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
             if (n > bytes) return FALSE;
             p += n;
             bytes -= n;
+        } else if (op == 31 && semantic) {
+            // vs_1_1 from DDI 9 declares v# by semantic. It is not
+            // executable code and need not occupy a shader slot.
+            if (bytes < 12 || count) return FALSE;
+            DWORD usage = wide(p + 4), dest = wide(p + 8), reg = dest & 0x7ff;
+            if ((usage & ~0x000f000fu) != 0x80000000u || (usage & 15) > 13 ||
+                (dest & ~0x7ffu) != 0x900f0000u || reg >= RS8_VS_INPUTS || semantic[reg]) return FALSE;
+            DWORD id = 1 + (usage & 0x000f000fu);
+            for (unsigned k = 0; k < RS8_VS_INPUTS; ++k) if (semantic[k] == id) return FALSE;
+            semantic[reg] = id;
+            p += 12;
+            bytes -= 12;
         } else if (op == 81) {
             if (bytes < 24) return FALSE;
             unsigned d = wide(p + 4), index = d & 0x7ff;
@@ -108,6 +134,15 @@ static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
             vertex_copy8(words, p, n * 4);
             RS8VSInstruction inst;
             if (!rs8_vs_decode(&inst, words, n)) return FALSE;
+            // A DDI 9 declaration names every v# read by this function.
+            // Matrix instructions can use a consecutive run of v# rows.
+            if (semantic) for (unsigned j = 0; j < n - 2; ++j) {
+                unsigned arg = inst.arg[j] & 255;
+                if (arg < RS8_VS_V || arg >= RS8_VS_V + RS8_VS_INPUTS) continue;
+                unsigned rows = j == 1 ? inst.rows : 1;
+                for (unsigned k = 0; k < rows; ++k)
+                    if (!semantic[arg - RS8_VS_V + k]) return FALSE;
+            }
             if (inst.result == RS8_VS_POS) mask |= inst.mask;
             fn->size += n;
             p += n * 4;
@@ -119,11 +154,11 @@ static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
 
 // A declaration with no code can still describe ordinary T&L. Only
 // accept layouts with an exact fixed-function representation.
-static BOOL vs_fixed8(VertexFunction8 *s)
+static BOOL fixed_layout8(const unsigned *in, BOOL transformed, DWORD *result)
 {
-    const unsigned *in = s->code.input;
-    if (in[0] != 3 || in[2] || in[4] || in[15]) return FALSE;
-    unsigned fvf = 2, offset = 12;
+    if (in[0] != (transformed ? 4u : 3u) || in[2] || in[15]) return FALSE;
+    if (transformed && (in[1] || in[3])) return FALSE;
+    unsigned fvf = transformed ? 4 : 2, offset = transformed ? 16 : 12;
     if (in[1]) {
 #ifdef RS_XPDM_GPU
         unsigned fields = in[1] & 255;
@@ -139,6 +174,11 @@ static BOOL vs_fixed8(VertexFunction8 *s)
         fvf |= 16;
         offset += 12;
     }
+    if (in[4]) {
+        if (in[4] != offset * 256 + 1) return FALSE;
+        fvf |= 32;
+        offset += 4;
+    }
     for (unsigned i = 5; i <= 6; ++i) if (in[i]) {
         if (in[i] != offset * 256 + 5) return FALSE;
         fvf |= i == 5 ? 64 : 128;
@@ -152,13 +192,21 @@ static BOOL vs_fixed8(VertexFunction8 *s)
         offset += 4 * components;
         ++count;
     }
-    s->fvf = fvf | (count << 8);
+    *result = fvf | (count << 8);
     return TRUE;
+}
+
+static BOOL vs_fixed8(VertexFunction8 *s)
+{
+    return !s->code.input[4] && fixed_layout8(s->code.input, FALSE, &s->fvf);
 }
 
 static BOOL set_vertex8(Frame *f, DWORD handle)
 {
     VertexFunction8 *s = f->active_vs;
+#ifdef RS_XPDM_GPU
+    if (f->function) s = NULL; // handle namespaces can overlap
+#endif
     if (!s || s->handle != handle) {
         VertexFunction8 **slot = handle ? find_vertex8(f, handle, FALSE) : NULL;
         if (!slot && (handle & 1)) return FALSE;
@@ -172,7 +220,10 @@ static BOOL set_vertex8(Frame *f, DWORD handle)
                 vertex_copy8(f->constants.bits[i], s->initial.bits[i], 16);
             }
         f->stream.fvf = s->fvf ? s->fvf : handle;
-    } else f->stream.fvf = handle;
+    } else {
+        f->active_vs = NULL;
+        f->stream.fvf = handle;
+    }
     return TRUE;
 }
 
@@ -218,7 +269,7 @@ static BOOL program_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWOR
             if (!s) return FALSE;
             s->handle = key;
             if (!vs_declare8(s, p + 12, decl) ||
-                !(size ? vs_code8(s, p + 12 + decl, size) : vs_fixed8(s))) {
+                !(size ? vs_code8(s, p + 12 + decl, size, NULL) : vs_fixed8(s))) {
                 EngFreeMem(s);
                 return FALSE;
             }

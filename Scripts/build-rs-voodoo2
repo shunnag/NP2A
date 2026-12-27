@@ -78,14 +78,14 @@ def build(tmp, llvm, *, d3d7=False, d3d8=False, d3d9=False, hold_last=False, des
 
 
 def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_ddi8=False,
-                vertex_shader=False, pixel_shader=False, rs_gpu=False):
+                vertex_shader=False, pixel_shader=False, rs_gpu=False, ddi9=False):
     # Build the same display / PCI pair as --save-d3d7-hdi, without its
     # unattended lab executable. The guest program always asks the user.
     xpdm = runpy.run_path(str(ROOT / "Scripts/test-rs-xpdm"))
     xpdm["inputs"](headers, work / "sdk")
     files = xpdm["driver_files"](work, llvm, work / "sdk", 2, 12, guest=True, interactive=True,
                                  direct3d8=d3d8, hardware_tl=hardware_tl, native_ddi8=native_ddi8,
-                                 vertex_shader=vertex_shader, pixel_shader=pixel_shader, rs_gpu=rs_gpu)
+                                 vertex_shader=vertex_shader, pixel_shader=pixel_shader, rs_gpu=rs_gpu, ddi9=ddi9)
     expected = {"RS3D.SYS", "RS3D.INF", "RS2D.SYS", "RS2D.INF", "RS2D.DLL", "RSSETUP.EXE"}
     if rs_gpu:
         expected -= {"RS3D.SYS", "RS3D.INF"}
@@ -96,7 +96,17 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
         guide = "setup-tl-ja.txt" if hardware_tl else "setup-ja.txt"
         docs = (SOURCE / "d3d8" / guide).read_text()
         if rs_gpu:
-            docs = (SOURCE / "d3d8/setup-gpu-ja.txt").read_text().replace("@VERSION@", xpdm["GPU_VERSION"])
+            version = xpdm["GPU_DDI9_VERSION" if ddi9 else "GPU_VERSION"]
+            docs = (SOURCE / "d3d8/setup-gpu-ja.txt").read_text().replace("@VERSION@", version)
+            if ddi9:
+                files.update(build(work, llvm, d3d9=True))
+                docs = docs.replace("DirectX 8.1b", "DirectX 9.0c")
+                docs += ("\nDDI 9 実験版（頂点・ピクセルシェーダー 1.1 まで）\n"
+                         "DDI 9 対応の NP2A-RS が必要です。旧版では DDI 8 に戻ります。\n"
+                         "A:\\RSDX9.EXE         ハードウェア頂点処理\n"
+                         "A:\\RSDX9.EXE /sw     ソフトウェア頂点処理\n"
+                         "A:\\RSDX9.EXE /ddi9   動的テクスチャ、描画範囲、頂点と索引の更新\n"
+                         "A:\\RSDX9.EXE /ddi9sw 同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"
@@ -136,6 +146,8 @@ def main():
                    help="enable fixed-function T&L and three texture stages in the RS Direct3D 8 driver")
     mode.add_argument("--rs-gpu", action="store_true",
                       help="build an integrated NPDISP and Direct3D 8.1 driver without PCI boards")
+    mode.add_argument("--rs-gpu-ddi9", action="store_true",
+                      help="build the experimental RS-GPU DDI 9 driver and Direct3D 8 and 9 tests")
     p.add_argument("--pixel-shader", action="store_true",
                    help="experimental ps_1_1 and cube maps (includes --vertex-shader)")
     p.add_argument("--vertex-shader", action="store_true",
@@ -144,6 +156,8 @@ def main():
                    help="experiment with the NT5 Direct3D 8 stream interface (includes T&L)")
     p.add_argument("--ddi-headers", type=Path, help="directory with the three verified NT5 DDI headers")
     args = p.parse_args()
+    if args.rs_gpu_ddi9:
+        args.rs_gpu = True
     if args.rs_gpu:
         args.d3d8_setup = args.pixel_shader = True
     if args.pixel_shader:
@@ -157,7 +171,7 @@ def main():
     if args.transform_and_lighting and not args.d3d8_setup:
         p.error("--transform-and-lighting requires --d3d8-setup")
     if (args.d3d7_setup or args.d3d8_setup) != bool(args.ddi_headers):
-        p.error("supply --ddi-headers with --rs-gpu, --d3d7-setup or --d3d8-setup only")
+        p.error("supply --ddi-headers with --rs-gpu, --rs-gpu-ddi9, --d3d7-setup or --d3d8-setup only")
     if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
         p.error("--output must be an unused .hdm filename")
     with tempfile.TemporaryDirectory(prefix="rs3d-") as work:
@@ -165,7 +179,7 @@ def main():
             files = setup_files(Path(work), args.llvm_mingw.resolve(), args.ddi_headers.resolve(),
                                 d3d8=args.d3d8_setup, hardware_tl=args.transform_and_lighting,
                                 native_ddi8=args.native_ddi8, vertex_shader=args.vertex_shader,
-                                pixel_shader=args.pixel_shader, rs_gpu=args.rs_gpu)
+                                pixel_shader=args.pixel_shader, rs_gpu=args.rs_gpu, ddi9=args.rs_gpu_ddi9)
         else:
             files = build(Path(work), args.llvm_mingw.resolve(), d3d7=args.d3d7, d3d9=args.d3d9)
         for name, blob in files.items():

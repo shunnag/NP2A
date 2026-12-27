@@ -1,0 +1,134 @@
+// DDI 9 shaders and vertex declarations are separate objects. Bind
+// either one first and allow the runtime to reuse a numeric handle in
+// both tables. No links to the application's command buffer survive.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+enum { CREATE_FUNC9 = 74, DELETE_FUNC9, SET_FUNC9 };
+
+static VertexFunction9 **find_func9(Frame *f, DWORD key, BOOL create)
+{
+    for (unsigned i = 0; i < f->function_count; ++i)
+        if (f->functions[i]->shader.handle == key) return &f->functions[i];
+    return create && f->function_count < VS_HANDLES ? f->functions + f->function_count : NULL;
+}
+
+// Derive a shader input from the inline FVF form of SETVERTEXSHADERDECL.
+static unsigned fvf_input9(DWORD fvf, DWORD semantic)
+{
+    int slot = fixed_slot9(semantic & 15, semantic >> 16);
+    unsigned fields = rs8_weight_fields(fvf), count = (fvf >> 8) & 15;
+    if (slot < 0 || count > 8 || (!fields && (fvf & 0xf00f) != 2)) return 0;
+    unsigned offset = 0;
+    for (int i = 0; i <= slot; ++i) {
+        unsigned size = 0;
+        if (i == 0) size = 3; // float3 position
+        else if (i == 1) size = fields;
+        else if (i == 3 && (fvf & 16)) size = 3;
+        else if (i == 4 && (fvf & 32)) size = 1;
+        else if (i == 5 && (fvf & 64)) size = 5; // D3DCOLOR
+        else if (i == 6 && (fvf & 128)) size = 5;
+        else if (i >= 7 && (unsigned)(i - 7) < count)
+            size = 1 + (((fvf >> (16 + 2*(i - 7))) + 1) & 3);
+        if (i == slot) return size ? (offset << 8) | size : 0;
+        if (size) offset += rs8_vs_width(size - 1);
+    }
+    return 0;
+}
+
+static void link_vertex9(Frame *f, const VertexDecl9 *decl)
+{
+    DWORD fvf = decl ? decl->fvf : f->declaration;
+    f->active_vs = NULL;
+    if (!f->function || (fvf & 14) == 4) {
+        f->stream.fvf = fvf;
+        return;
+    }
+    // An incompatible pairing is legal between two setters, but not
+    // on a draw. Only commit a complete mapping to the active stream.
+    f->stream.fvf = 0;
+    if (!f->declaration) return;
+    VertexFunction9 *fn = f->function;
+    for (unsigned i = 0; i < RS8_VS_INPUTS; ++i) {
+        DWORD id = fn->semantic[i], field = 0;
+        if (!id) continue;
+        if (decl) {
+            for (unsigned j = 0; j < decl->count; ++j)
+                if (decl->element[j].semantic == id - 1) {
+                    field = decl->element[j].field;
+                    break;
+                }
+        } else field = fvf_input9(fvf, id - 1);
+        if (!field) return;
+        fn->shader.code.input[i] = field;
+    }
+    f->active_vs = &fn->shader;
+    f->stream.fvf = fn->shader.handle;
+}
+
+static BOOL set_func9(Frame *f, DWORD key)
+{
+    VertexFunction9 **slot = key ? find_func9(f, key, FALSE) : NULL;
+    if (key && !slot) return FALSE;
+    f->function = key ? *slot : NULL;
+    return set_decl9(f, f->declaration);
+}
+
+// Unlike DDI 8, a DEF is local to its shader and takes priority over
+// subsequent global writes. Never leak that override into other shaders.
+static const RS8VSConstants *constants9(Frame *f)
+{
+    VertexFunction9 *fn = f->function;
+    if (!fn->local_constants) return &f->constants;
+    vertex_copy8(&f->local_vs, &f->constants, sizeof f->local_vs);
+    for (unsigned j = 0; j < (RS8_VS_CONSTANTS + 31) / 32; ++j) {
+        for (unsigned bits = fn->shader.defined[j]; bits; bits &= bits - 1) {
+            unsigned i = j * 32 + __builtin_ctz(bits);
+            vertex_copy8(f->local_vs.bits[i], fn->shader.initial.bits[i], 16);
+        }
+    }
+    return &f->local_vs;
+}
+
+static BOOL function9(Frame *f, DWORD op, DWORD count, const BYTE *data, DWORD *off, DWORD length)
+{
+    if (!count) return FALSE;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!allow(*off, 4, length)) return FALSE;
+        DWORD key = wide(data + *off);
+        *off += 4;
+        if (op == SET_FUNC9) {
+            if (!set_func9(f, key)) return FALSE;
+            continue;
+        }
+        if (!key) return FALSE;
+        VertexFunction9 **slot = find_func9(f, key, op == CREATE_FUNC9);
+        if (!slot) return FALSE;
+        if (op == DELETE_FUNC9) {
+            if (f->function == *slot && !set_func9(f, 0)) return FALSE;
+            EngFreeMem(*slot);
+            unsigned tail = --f->function_count;
+            if (slot != f->functions + tail) *slot = f->functions[tail];
+            f->functions[tail] = NULL;
+            continue;
+        }
+        if (!allow(*off, 4, length)) return FALSE;
+        DWORD bytes = wide(data + *off);
+        *off += 4;
+        if ((bytes & 3) || !allow(*off, bytes, length)) return FALSE;
+        VertexFunction9 *fn = EngAllocMem(FL_ZERO_MEMORY, sizeof(*fn), 0x39465352);
+        if (!fn) return FALSE;
+        fn->shader.handle = key;
+        if (!vs_code8(&fn->shader, data + *off, bytes, fn->semantic)) {
+            EngFreeMem(fn);
+            return FALSE;
+        }
+        for (unsigned j = 0; j < (RS8_VS_CONSTANTS + 31) / 32; ++j)
+            if (fn->shader.defined[j]) fn->local_constants = TRUE;
+        BOOL active = *slot && *slot == f->function;
+        if (*slot) EngFreeMem(*slot);
+        else ++f->function_count;
+        *slot = fn;
+        if (active && !set_func9(f, key)) return FALSE;
+        *off += bytes;
+    }
+    return TRUE;
+}

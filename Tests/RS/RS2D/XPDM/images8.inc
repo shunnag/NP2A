@@ -96,15 +96,25 @@ static BOOL texture_surface(const Display *p, PDD_SURFACE_LOCAL s)
     return p && image_extent(g->wWidth) && image_extent(g->wHeight) && local_format(p, s);
 }
 
-static BOOL texture_level(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD w, DWORD h)
+static BOOL texture_level(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD w, DWORD h,
+                          DWORD pool)
 {
     const DWORD mask = DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER |
                        DDSCAPS_PRIMARYSURFACE | DDSCAPS_NONLOCALVIDMEM;
-    if (!s || (s->ddsCaps.dwCaps & mask) != (DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY) || !s->lpGbl)
+    if (!s || (s->ddsCaps.dwCaps & mask) != (DDSCAPS_TEXTURE | pool) || !s->lpGbl)
         return FALSE;
     DD_SURFACE_GLOBAL *g = s->lpGbl;
-    if (w != g->wWidth || h != g->wHeight || image->levels >= RS8_WIDE_LODS ||
-        !texture_surface(p, s) || image->format != local_format(p, s)) return FALSE;
+    if (w != g->wWidth || h != g->wHeight || image->levels >= RS8_WIDE_LODS) return FALSE;
+    if (pool == DDSCAPS_SYSTEMMEMORY) {
+        if (g->fpVidMem < 0x10000 || g->fpVidMem >= 0x7fff0000u || g->lPitch <= 0) return FALSE;
+        if (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) {
+            DWORD format = local_format(p, s);
+            if (!format || (image->format && format != image->format)) return FALSE;
+            image->format = format;
+        }
+        return rs8_append_level(image, g->fpVidMem, (DWORD)g->lPitch);
+    }
+    if (!texture_surface(p, s) || image->format != local_format(p, s)) return FALSE;
     // The final rs8_image_valid call checks every recorded level,
     // including the last complete block of the compressed 1x1 mip.
     // Uncompressed textures keep DirectDraw's DWORD alignment. They
@@ -114,25 +124,30 @@ static BOOL texture_level(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image
     return rs8_append_level(image, g->fpVidMem, (DWORD)g->lPitch);
 }
 
-static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image)
+static BOOL record_chain(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD pool)
 {
     image->width = s->lpGbl->wWidth;
     image->height = s->lpGbl->wHeight;
-    image->format = local_format(p, s);
+    image->format = pool == DDSCAPS_SYSTEMMEMORY ? 0 : local_format(p, s);
     image->levels = 0;
     unsigned w = image->width, h = image->height;
-    if (!texture_level(p, s, image, w, h)) return FALSE;
+    if (!image_extent(w) || !image_extent(h) || !texture_level(p, s, image, w, h, pool)) return FALSE;
     while ((w > 1 || h > 1) && (s->ddsCaps.dwCaps & DDSCAPS_MIPMAP)) {
         if (w > 1) w >>= 1;
         if (h > 1) h >>= 1;
         PDD_ATTACHLIST a = s->lpAttachList;
         for (unsigned i = 0; a && i < RS8_WIDE_LODS; ++i) {
-            if (texture_level(p, a->lpAttached, image, w, h)) break;
+            if (texture_level(p, a->lpAttached, image, w, h, pool)) break;
             a = a->lpLink;
             if (i + 1 == RS8_WIDE_LODS) return FALSE;
         }
         if (!a) break;
         s = a->lpAttached;
     }
-    return rs8_image_valid(image, FB_SIZE, VRAM);
+    return pool == DDSCAPS_SYSTEMMEMORY || rs8_image_valid(image, FB_SIZE, VRAM);
+}
+
+static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image)
+{
+    return record_chain(p, s, image, DDSCAPS_VIDEOMEMORY);
 }

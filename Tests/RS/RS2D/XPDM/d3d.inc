@@ -4,6 +4,34 @@
 #include "dp2.h"
 #ifdef RS_XPDM_DX8
 #include "transport8.inc"
+#ifdef RS_XPDM_GPU
+// Secure only the rows consumed by this DP2 operation. User addresses
+// cannot be sampled by the GPU or reused by an asynchronous worker.
+static BOOL transfer9(const Upload9 *copy, unsigned levels)
+{
+    if (!primary || !primary->bits || !levels || levels > RS8_WIDE_LODS) return FALSE;
+    HANDLE pin[RS8_WIDE_LODS];
+    unsigned count = 0;
+    for (; count < levels; ++count) {
+        const Upload9 *u = copy + count;
+        DWORD size = (u->rows - 1) * u->in_pitch + u->bytes;
+        DWORD out = (u->rows - 1) * u->out_pitch + u->bytes;
+        if (!process_range(u->source, 0, size) || u->destination < FB_SIZE ||
+            !allow(u->destination, out, VRAM)) break;
+        pin[count] = EngSecureMem((PVOID)u->source, size);
+        if (!pin[count]) break;
+    }
+    BOOL ok = count == levels;
+    if (ok) for (unsigned i = 0; i < levels; ++i) {
+        const Upload9 *u = copy + i;
+        for (unsigned y = 0; y < u->rows; ++y)
+            vertex_copy8((BYTE *)primary->bits + u->destination + y * u->out_pitch,
+                         (const BYTE *)(u->source + y * u->in_pitch), u->bytes);
+    }
+    while (count) EngUnsecureMem(pin[--count]);
+    return ok;
+}
+#endif
 #ifdef RS_XPDM_PS
 #include "cubes8.inc"
 #endif
@@ -85,6 +113,9 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
     EngAcquireSemaphore(lock);
     if (!owner && primary == adapter && (owner = EngAllocMem(FL_ZERO_MEMORY, sizeof(Frame), 0x44443352))) {
         local = d->lpDDLcl;
+#ifdef RS_XPDM_GPU
+        owner->dd_local = local;
+#endif
         owner->target.rgb565 = rgb565;
         owner->target.base = s->fpVidMem;
         owner->target.pitch = s->lPitch;
@@ -141,6 +172,21 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
     DD_SURFACE_GLOBAL *g = s ? s->lpGbl : NULL;
     DWORD handle = s && s->lpSurfMore ? s->lpSurfMore->dwSurfaceHandle : 0;
     EngAcquireSemaphore(lock);
+#ifdef RS_XPDM_GPU
+    if (handle && d->lpDDLcl && primary && primary->ddi9) {
+        RS8Image image = {0};
+        // A zero address is DirectDraw's release notification. It can
+        // arrive between ContextDestroy and the next ContextCreate.
+        BOOL staging = g && g->fpVidMem && (s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
+                       (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && !(cube_flags8(s) & DDSCAPS2_CUBEMAP) &&
+                       record_chain(primary, s, &image, DDSCAPS_SYSTEMMEMORY);
+        if (!stage_image9(d->lpDDLcl, handle, staging ? &image : NULL)) {
+            EngReleaseSemaphore(lock);
+            d->ddRVal = DDERR_OUTOFMEMORY;
+            return DDHAL_DRIVER_HANDLED;
+        }
+    }
+#endif
     if (owner && local == d->lpDDLcl && g && handle) {
 #ifdef RS_XPDM_DDI8
         DWORD flags = s->ddsCaps.dwCaps;
@@ -212,7 +258,8 @@ static DWORD APIENTRY rs_destroy(PDD_DESTROYSURFACEDATA d)
     if (owner && s && s->lpSurfMore && (s->ddsCaps.dwCaps & DDSCAPS_EXECUTEBUFFER))
         release_buffer8(owner, s->lpSurfMore->dwSurfaceHandle, base);
 #endif
-    if (owner && s && s->lpGbl && (base || (s->ddsCaps.dwCaps & DDSCAPS_FLIP))) {
+    if (owner && s && s->lpGbl && !(s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
+        (base || (s->ddsCaps.dwCaps & DDSCAPS_FLIP))) {
 #ifdef RS_XPDM_GPU
         release_surface8(owner, 0, base);
 #endif
@@ -245,6 +292,9 @@ static DWORD APIENTRY rs_free_local(PDD_DESTROYDDLOCALDATA d)
 {
     EngAcquireSemaphore(lock);
     if (local == d->pDDLcl) clear_context();
+#ifdef RS_XPDM_GPU
+    if (d->pDDLcl) release_staging9(d->pDDLcl);
+#endif
     EngReleaseSemaphore(lock);
     d->ddRVal = DD_OK;
     return DDHAL_DRIVER_HANDLED;
