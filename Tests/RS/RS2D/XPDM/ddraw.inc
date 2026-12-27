@@ -271,8 +271,19 @@ static BOOL flip_busy(Display *p, BOOL poll)
     return busy;
 }
 
+#ifdef RS_XPDM_DDI9
+static void lock_auto9(PDD_SURFACE_LOCAL s);
+#endif
+
 static DWORD APIENTRY rs_lock(PDD_LOCKDATA d)
 {
+#ifdef RS_XPDM_DDI9
+    PDD_SURFACE_LOCAL s = d->lpDDSurface;
+    if (s && s->lpSurfMore && s->lpGbl && !(d->dwFlags & DDLOCK_READONLY) &&
+        (s->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) &&
+        (s->lpSurfMore->ddsCapsEx.dwCaps3 & DDSCAPS3_AUTOGENMIPMAP))
+        lock_auto9(s);
+#endif
     if (!flip_surface(d->lpDDSurface) || !flip_busy(d->lpDD->dhpdev, !(d->dwFlags & DDLOCK_DONOTWAIT)))
         return DDHAL_DRIVER_NOTHANDLED;
     d->ddRVal = DDERR_WASSTILLDRAWING;
@@ -601,6 +612,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->occlusion_query = nd2_features2(more, ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION);
     p->mrt = p->ps20 && p->output9 && nd2_features2(more, ND2_MRT);
     p->volume = p->ps20 && nd2_features2(more, ND2_VOLUME);
+    p->autogen = p->ddi9 && p->npot && nd2_features2(more, ND2_AUTOGEN);
     p->two_sided = nd2_features(features, ND2_D24S8 | ND2_TWO_SIDED);
     p->channel_textures = nd2_features(features, ND2_CHANNEL_TEXTURES);
     p->srgb = nd2_features(features, ND2_SRGB);

@@ -10,6 +10,11 @@ static BOOL rectangle9(const ND2Rect *q)
     return packet8(primary->registers, ND2_RECT, q);
 }
 
+static BOOL generate_packet9(const RS8AutoMip *q)
+{
+    return packet8(primary->registers, RS8_AUTOGEN, q);
+}
+
 // Secure only the rows consumed by this DP2 operation. User addresses
 // cannot be sampled by the GPU or reused by an asynchronous worker.
 static BOOL transfer9(const Upload9 *copy, unsigned levels)
@@ -39,6 +44,9 @@ static BOOL transfer9(const Upload9 *copy, unsigned levels)
 }
 #endif
 #ifdef RS_XPDM_PS
+#ifdef RS_XPDM_DDI9
+#include "autogen_surfaces9.inc"
+#endif
 #include "cubes8.inc"
 #endif
 #endif
@@ -48,6 +56,13 @@ static PDD_DIRECTDRAW_LOCAL local;
 static DWORD next_id;
 
 #ifdef RS_XPDM_DDI9
+static void lock_auto9(PDD_SURFACE_LOCAL s)
+{
+    EngAcquireSemaphore(lock);
+    if (owner) dirty_image9(owner, s->lpSurfMore->dwSurfaceHandle, s->lpGbl->fpVidMem);
+    EngReleaseSemaphore(lock);
+}
+
 #include "volume_surfaces9.inc"
 
 // The Direct3D 9 texture manager requests only a base level for
@@ -57,6 +72,14 @@ static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format)
 {
     DD_SURFACE_GLOBAL *g = s->lpGbl;
     g->dwReserved1 = 0;
+    if (automatic9(s)) {
+        if (display->autogen && rs8_auto_format(format)) reserve_tail9(g, format);
+        return;
+    }
+    if (lightweight_cube9(s)) {
+        reserve_tail9(g, format);
+        return;
+    }
     if (!display->npot || !s->lpSurfMore ||
         !(s->lpSurfMore->ddsCapsEx.dwCaps2 & DDSCAPS2_NOTUSERLOCKABLE) ||
         (s->lpSurfMore->ddsCapsEx.dwCaps2 & DDSCAPS2_CUBEMAP) ||
@@ -229,6 +252,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->vs20 = primary->vs20;
         owner->ps20 = primary->ps20;
         owner->volume = primary->volume;
+        owner->autogen = primary->autogen;
         owner->output_ops = primary->output_ops;
         owner->output9 = primary->output9;
         owner->user_clip = primary->user_clip;
@@ -331,7 +355,15 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                        (primary && primary->argb && image.format == RS8_8888)) &&
                       rs8_append_level(&image, g->fpVidMem, g->lPitch);
         }
-        if (!stage_image9(d->lpDDLcl, handle, staging ? &image : NULL)) {
+        BOOL registered;
+#ifdef RS_XPDM_DDI9
+        if (g && g->fpVidMem && (s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
+            (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && (cube_flags8(s) & DDSCAPS2_CUBEMAP))
+            registered = stage_cube9(primary, d->lpDDLcl, s);
+        else
+#endif
+            registered = stage_image9(d->lpDDLcl, handle, staging ? &image : NULL);
+        if (!registered) {
             EngReleaseSemaphore(lock);
             d->ddRVal = DDERR_OUTOFMEMORY;
             return DDHAL_DRIVER_HANDLED;
@@ -341,11 +373,29 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             entry->plain = offscreen;
             entry->depth = depth;
         }
+        // An unmap retires just the staging descriptor. In particular,
+        // a queued system release cannot evict a newer local cube face.
+        if ((s->ddsCaps.dwCaps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_TEXTURE)) ==
+            (DDSCAPS_SYSTEMMEMORY | DDSCAPS_TEXTURE)) {
+            if (g && g->fpVidMem && owner && local == d->lpDDLcl) {
+                forget8(owner, handle, 0);
+                release_surface8(owner, handle, 0);
+            }
+            EngReleaseSemaphore(lock);
+            d->ddRVal = DD_OK;
+            return DDHAL_DRIVER_HANDLED;
+        }
     }
 #endif
     if (owner && local == d->lpDDLcl && g && handle) {
 #ifdef RS_XPDM_DDI8
         DWORD flags = s->ddsCaps.dwCaps;
+#ifdef RS_XPDM_DDI9
+        if (g->fpVidMem && owner->cubes && (flags & DDSCAPS_TEXTURE)) {
+            unsigned prior = image_face9(owner, handle, NULL);
+            if (prior && owner->cube[prior-1]) forget8(owner, handle, 0);
+        }
+#endif
         const DWORD execute = DDSCAPS_SYSTEMMEMORY | DDSCAPS_EXECUTEBUFFER;
         if ((flags & (execute | DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY)) == execute)
             register_buffer8(owner, handle, g->fpVidMem, g->dwLinearSize);
@@ -401,6 +451,10 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
 #endif
             if (tex && !record_image(primary, s, tex)) forget8(owner, handle, 0);
 #ifdef RS_XPDM_DDI9
+            else if (tex && automatic9(s)) {
+                if (!tail_chain9(s, tex)) forget8(owner, handle, 0);
+                else register_auto9(owner, s, tex);
+            }
             else if (tex && tex->levels == 1 && g->dwReserved1 && g->lPitch > 0 &&
                      g->dwBlockSizeY <= (VRAM - g->fpVidMem) / (DWORD)g->lPitch &&
                      g->dwBlockSizeY * (DWORD)g->lPitch >= g->dwReserved1)

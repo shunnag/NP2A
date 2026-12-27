@@ -19,6 +19,7 @@ static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
+static BOOL autogen;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -29,7 +30,9 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        CLIP_WORLD, CLIP_SHADER, CLIP_OFF, FORMAT11, FORMAT20,
        STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH, STENCIL_SIDES,
        RT_TEXTURE, RT_ALPHA,
-       VOL_DYNAMIC, VOL_MANAGED, VOL_DIRTY, VOL_MIP, VOL_SYSTEM, VOL_LINEAR };
+       VOL_DYNAMIC, VOL_MANAGED, VOL_DIRTY, VOL_MIP, VOL_SYSTEM, VOL_LINEAR,
+       AUTO_DYNAMIC, AUTO_WRITE, AUTO_MANAGED, AUTO_POINT, AUTO_FILL,
+       CUBE_DYNAMIC, CUBE_WRITE, CUBE_MANAGED, CUBE_POINT, CUBE_FILL, CUBE_MIP };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -156,6 +159,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "occlusion.inc"
 #include "mrt.inc"
 #include "volume.inc"
+#include "autogen.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -177,7 +181,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass >= VOL_DYNAMIC) rgb = volume_color(pass, x, y);
+            if (pass >= AUTO_DYNAMIC) rgb = auto_color(pass, x);
+            else if (pass >= VOL_DYNAMIC) rgb = volume_color(pass, x, y);
             else if (pass == STENCIL_OPS) rgb = 0x00ff00;
             else if (pass == STENCIL_DEPTH) rgb = 0xffff00;
             else if (pass == STENCIL_SWITCH) rgb = 0x00ffff;
@@ -246,6 +251,7 @@ static BOOL mode(IDirect3D9 *api)
     if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
     pp.AutoDepthStencilFormat = lockz ? D3DFMT_D16_LOCKABLE : stencil ? D3DFMT_D24S8 : D3DFMT_D16;
     if (srgb && !srgb_formats(api, pp.BackBufferFormat)) return FALSE;
+    if (autogen && !check_autogen(api, pp.BackBufferFormat)) return FALSE;
     if (volumes && !check_volumes(api, pp.BackBufferFormat)) return FALSE;
     if (mrt) {
         DWORD usage = D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING;
@@ -311,7 +317,9 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {VOL_DYNAMIC, VOL_MANAGED, VOL_DIRTY, VOL_MIP, VOL_SYSTEM, VOL_LINEAR,
+    static const unsigned tests[] = {AUTO_DYNAMIC, AUTO_WRITE, AUTO_MANAGED, AUTO_POINT, AUTO_FILL,
+                                     CUBE_DYNAMIC, CUBE_WRITE, CUBE_MANAGED, CUBE_POINT, CUBE_FILL, CUBE_MIP,
+                                     VOL_DYNAMIC, VOL_MANAGED, VOL_DIRTY, VOL_MIP, VOL_SYSTEM, VOL_LINEAR,
                                      FORMAT11, FORMAT20, CLIP_WORLD, CLIP_SHADER, CLIP_OFF,
                                      ANISOTROPIC, SAMPLER_LOD, SRGB, CHANNELS, ADDRESSING,
                                      STENCIL_SIDES, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH,
@@ -320,7 +328,7 @@ static BOOL mode(IDirect3D9 *api)
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
+    unsigned first = autogen ? AUTO_DYNAMIC : volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
                      two_sided ? STENCIL_SIDES : stencil ? STENCIL_OPS :
@@ -355,13 +363,15 @@ static BOOL mode(IDirect3D9 *api)
         if (pass == SRGB && bits == 32)
             TRY("sRGB before clear", IDirect3DDevice9_SetRenderState(dev, D3DRS_SRGBWRITEENABLE, TRUE));
         if (pass == PROGRAM && !shaders()) return FALSE;
+        if (pass >= AUTO_DYNAMIC && !prepare_autogen(pass)) return FALSE;
         DWORD flags = D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | (stencil ? D3DCLEAR_STENCIL : 0);
         // Keep both faces strictly inside the clip volume. The legacy
         // software VP path can discard whole XYZRHW triangles at Z=1.
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = pass >= VOL_DYNAMIC ? draw_volume(pass) :
+        BOOL ok = pass >= AUTO_DYNAMIC ? draw_autogen(pass) :
+                  pass >= VOL_DYNAMIC ? draw_volume(pass) :
                   pass >= STENCIL_OPS ? draw_stencil(pass) : overlay ? draw_multipass(pass == EQUAL_Z) :
                   pass >= FORMAT11 ? draw_formats(pass == FORMAT20) :
                   pass >= CLIP_WORLD ? draw_clip(pass) :
@@ -376,6 +386,7 @@ static BOOL mode(IDirect3D9 *api)
                   pass == FLAT ? draw_flat() : occlusion ? draw_visibility(pass) : draw(pass, FALSE) && draw(pass, TRUE);
         if (ok && event_queries && pass == FORMAT11) ok = wait_events(1);
         HRESULT end = IDirect3DDevice9_EndScene(dev);
+        if (pass >= AUTO_DYNAMIC && !keep_autogen(pass)) release_autogen();
         release_dynamic();
         release_volumes();
         release_fog_streams();
@@ -502,7 +513,7 @@ void start(void)
         PROBE("channels", channel_textures), PROBE("srgb", srgb), PROBE("lod", sampler_lod),
         PROBE("aniso", aniso), PROBE("scanout", scanout), PROBE("clip", planes),
         PROBE("formats", formats), PROBE("event", event_queries), PROBE("occlusion", occlusion),
-        PROBE("mrt", mrt), PROBE("volume", volumes)
+        PROBE("mrt", mrt), PROBE("volume", volumes), PROBE("autogen", autogen)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
@@ -557,6 +568,7 @@ void start(void)
     hr = D3DERR_NOTAVAILABLE;
     BOOL ok = api && run(api);
     release_volumes();
+    release_autogen();
     if (managed_volume) IDirect3DVolumeTexture9_Release(managed_volume);
     if (volume_shader) IDirect3DPixelShader9_Release(volume_shader);
     release_mrt();

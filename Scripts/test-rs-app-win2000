@@ -207,6 +207,7 @@ DX9_PROBES = {
     "occlusion": (0, "Direct3D 9 overlapping visibility queries with depth, stencil and masked colour"),
     "mrt": (0, "Direct3D 9 four simultaneous targets with independent write masks and blending"),
     "volume": (36, "3D textures with partial updates, W addressing and volume mipmaps"),
+    "autogen": (66, "Automatic texture mipmaps, mutable cube faces and managed cube chains"),
 }
 
 
@@ -357,6 +358,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         modes = n["volume"] // 6
         minimum_draws -= 5 * modes
         faces -= 10 * modes
+    if n["autogen"]:
+        # Five 2D strips and six passes over six cube faces per mode.
+        extra = (5 + 6*6 - 2*11) * (n["autogen"] // 11)
+        minimum_draws += extra
+        faces += 2 * extra
     if software and n["surfaces"]:
         # With a guard band the NT5 software vertex pipeline leaves
         # the -0.5 screen edges intact. Accept that exact draw/face

@@ -68,6 +68,7 @@ static BOOL pixel_images20(Frame *f, const DWORD *tex, const RS8Stage *const *st
         DWORD handle = j < RS8_PS14_SAMPLERS ? tex[j] : f->tex20[j-RS8_PS14_SAMPLERS];
         unsigned slot = handle ? *image_link8(f, handle) : 0;
         if (!slot || !f->images[slot-1].levels) return FALSE;
+        if ((f->mip_filter[slot-1] & AUTO_DIRTY9) && !generate9(f, slot-1)) return FALSE;
         page->maps[j] = pixel_map8(f, slot - 1, j);
     }
     f->pixel.program = address8(page);

@@ -29,9 +29,15 @@ static void rs8_flush(void);
 #include "voodoo2/draw8.h"
 #include "voodoo2/timing8.h"
 #include "voodoo2/frame8.h"
+#include "voodoo2/generate9.h"
 
 unsigned rs_v2_transfer(struct ND2 *d, uint32_t op)
 {
+    if (op == RS8_AUTOGEN && d->gpu) {
+        nd2_sync(d);
+        v2_finish();
+        return rs8_autogen9(d);
+    }
     unsigned count = d->gpu ? 1 : rs_v2_count;
     if (!count || (op != RS8_COMMAND && !xpdm_copy_op(op) && !xpdm_target_op(op))) return ND2_UNSUPPORTED;
     if (!xpdm_copy_op(op) && !rs8_may_defer_samples(d, op)) nd2_sync(d);

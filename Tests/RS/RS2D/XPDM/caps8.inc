@@ -206,6 +206,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             Caps9 out;
             zero_bytes(&out, sizeof out);
             c.Caps2 = 0x20000000u; // D3DCAPS2_DYNAMICTEXTURES
+            if (primary->autogen) c.Caps2 |= 0x40000000u; // D3DCAPS2_CANAUTOGENMIPMAP
             if (primary && primary->raster && can_flip(primary))
                 c.Caps2 |= DDCAPS2_FLIPNOVSYNC | DDCAPS2_FLIPINTERVAL;
             if (primary && primary->display_ramp) c.Caps2 |= DDCAPS2_PRIMARYGAMMA;
@@ -328,6 +329,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         // Older runtimes request the same formats through GetDriverInfo2.
         if (primary && primary->ddi9 && args[5] >= 0x900) {
             if (primary->volume && rs8_volume_format(format)) f.dwOperations |= D3DFORMAT_OP_VOLUMETEXTURE;
+            if (primary->autogen && rs8_auto_format(format)) f.dwOperations |= D3DFORMAT_OP_AUTOGENMIPMAP;
             if (primary->srgb && rs8_srgb_format(format)) {
                 f.dwOperations |= D3DFORMAT_OP_SRGBREAD;
                 if (format == RS8_X8888 || (format == RS8_8888 && primary->argb))

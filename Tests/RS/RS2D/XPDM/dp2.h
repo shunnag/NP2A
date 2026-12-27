@@ -54,6 +54,14 @@ typedef struct {
 #ifdef RS_XPDM_PS
 #include "pixel_program8.h"
 enum { PS_HANDLES = 128 };
+// Only the six image descriptions cross the FIFO. DirectDraw may name
+// each face separately when uploading or rendering into a cube.
+typedef struct {
+    RS8Cube map;
+#ifdef RS_XPDM_GPU
+    DWORD handle[6], uploaded;
+#endif
+} Cube8;
 typedef struct {
     DWORD handle, defined, samples;
     BOOL ps14, ps20;
@@ -135,7 +143,7 @@ typedef struct {
     RS8PSUpper high;
     unsigned ps_count;
     PixelFunction8 *ps[PS_HANDLES], *active_ps;
-    RS8Cube *cube[RS8_HANDLES];
+    Cube8 *cube[RS8_HANDLES];
 #endif
 #endif
     Buffer8 buffers[RS8_HANDLES];
@@ -196,6 +204,9 @@ typedef struct {
     DWORD surfaces;
     Surface8 surface[RS8_TARGETS];
     DWORD mip_bytes[RS8_HANDLES];
+    BOOL autogen;
+    unsigned automatic;
+    BYTE mip_filter[RS8_HANDLES];
     unsigned block_count;
     struct StateBlock8 *blocks[BLOCK_HANDLES], *recording;
     // One-shot presentation request. Never captured as render state.

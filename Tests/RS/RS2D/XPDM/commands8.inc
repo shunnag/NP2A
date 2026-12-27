@@ -6,6 +6,7 @@
 static BOOL send8(Frame *, unsigned);
 #ifdef RS_XPDM_GPU
 #include "glide8.h"
+#include "autogen9.h"
 enum { BLOCK_FIELD, BLOCK_VERTEX, BLOCK_PIXEL, BLOCK_LIGHT, BLOCK_ENABLE, BLOCK_DECL, BLOCK_FUNCTION };
 enum { SET_SCISSOR = 79, SCISSOR_TEST_ENABLE = 174 };
 static BOOL remember8(Frame *, unsigned, DWORD, const void *, unsigned);
@@ -68,6 +69,30 @@ static unsigned short *image_link8(Frame *f, DWORD key)
     return link;
 }
 
+#ifdef RS_XPDM_GPU
+// NT 5 registers a complete cube at its root but TEXBLT, ColorFill and
+// GENERATEMIPSUBLEVELS use each top surface's own handle. Aliases live
+// only as long as the validated cube. The ordinary 2D lookup stays O(1).
+static unsigned image_face9(Frame *f, DWORD key, unsigned *face)
+{
+    if (!key) return 0;
+    unsigned slot = *image_link8(f, key);
+    if (slot && !f->cube[slot-1]) return slot;
+    unsigned found = 0;
+    for (unsigned i = slot ? slot-1 : 0, left = slot ? 1 : f->cubes; left && i < f->used; ++i) {
+        const Cube8 *c = f->cube[i];
+        if (!c) continue;
+        --left;
+        for (unsigned j = 0; j < 6; ++j) if (c->handle[j] == key) {
+            if (found) return 0;
+            if (face) *face = j;
+            found = i + 1;
+        }
+    }
+    return found;
+}
+#endif
+
 static void invalidate8(Frame *f, DWORD key)
 {
     for (unsigned i = 0; i < 3; ++i)
@@ -78,12 +103,22 @@ static void invalidate8(Frame *f, DWORD key)
 static void drop_shape8(Frame *f, unsigned slot)
 {
 #ifdef RS_XPDM_GPU
+    if (f->mip_filter[slot]) {
+        f->mip_filter[slot] = 0;
+        --f->automatic;
+    }
     if (f->volume_depth[slot]) {
         f->volume_depth[slot] = 0;
         --f->volume_count;
     }
 #endif
     if (f->cube[slot]) {
+#ifdef RS_XPDM_GPU
+        const Cube8 *cube = f->cube[slot];
+        for (unsigned j = 0; j < 6; ++j)
+            if (cube->handle[j])
+                release_surface8(f, cube->handle[j], cube->map.face[j].offset[0]);
+#endif
         EngFreeMem(f->cube[slot]);
         f->cube[slot] = NULL;
         --f->cubes;
@@ -130,13 +165,21 @@ static void forget8(Frame *f, DWORD key, DWORD base)
 {
     if (!key) return;
     unsigned short *link = image_link8(f, key);
+#ifdef RS_XPDM_GPU
+    if (!*link && f->cubes) {
+        unsigned slot = image_face9(f, key, NULL);
+        if (!slot) return;
+        key = f->keys[slot-1];
+        link = image_link8(f, key);
+    }
+#endif
     if (!*link) return;
     unsigned i = *link - 1;
 #ifdef RS_XPDM_PS
     if (f->cube[i]) {
         BOOL owns = !base;
         for (unsigned j = 0; !owns && j < 6; ++j) {
-            const RS8Image *face = &f->cube[i]->face[j];
+            const RS8Image *face = &f->cube[i]->map.face[j];
             for (unsigned k = 0; k < face->levels; ++k)
                 if (base == rs8_offset_at(face, k)) owns = TRUE;
         }
@@ -147,7 +190,7 @@ static void forget8(Frame *f, DWORD key, DWORD base)
     {
         if (base && f->images[i].offset[0] != base) return;
 #ifdef RS_XPDM_GPU
-        if (f->volume_depth[i]) drop_shape8(f, i);
+        if (f->volume_depth[i] || f->mip_filter[i]) drop_shape8(f, i);
 #endif
     }
 #ifdef RS_XPDM_DDI8
@@ -167,6 +210,39 @@ static void forget8(Frame *f, DWORD key, DWORD base)
     f->spare = i + 1;
 }
 
+#ifdef RS_XPDM_GPU
+enum { AUTO_DIRTY9 = 4, AUTO_WRITE9 = 8 };
+static BOOL generate9(Frame *f, unsigned slot);
+static void dirty_mips9(Frame *f, unsigned slot)
+{
+    if (!f->mip_filter[slot]) return;
+    f->mip_filter[slot] |= AUTO_DIRTY9;
+    invalidate8(f, f->keys[slot]);
+}
+
+// A render pass or a blit can modify a texture without binding it as
+// an input. A later draw must see that write even without another hint.
+static void dirty_image9(Frame *f, DWORD key, DWORD base)
+{
+    if (!f->automatic || !key) return;
+    unsigned face = 0, slot = image_face9(f, key, &face);
+    if (!slot || !f->mip_filter[slot-1]) return;
+    const Cube8 *cube = f->cube[slot-1];
+    const RS8Image *s = cube ? &cube->map.face[face] : &f->images[slot-1];
+    if (s->offset[0] == base) dirty_mips9(f, slot-1);
+}
+
+static void dirty_targets9(Frame *f)
+{
+    if (!f->automatic) return;
+    if (!f->dirty) dirty_image9(f, f->handle, f->target.base);
+    if (f->extra_bound) for (unsigned i = 0; i < RS8_TARGET_COUNT-1; ++i) {
+        const Surface8 *s = surface8(f, f->extra_handle[i]);
+        if (s) dirty_image9(f, s->key, s->base);
+    }
+}
+#endif
+
 // Only the 88-byte description is stable. Never cache guest pointers
 // or assume the texels are unchanged. The host still validates every
 // wire message and checks for writes to the underlying memory.
@@ -176,6 +252,9 @@ static BOOL binding8(Frame *f, unsigned stage, DWORD key, unsigned op, RS8Image 
     if (f->copied[stage] != key) {
         unsigned slot = *image_link8(f, key);
         if (!slot) return FALSE;
+#ifdef RS_XPDM_GPU
+        if ((f->mip_filter[slot-1] & AUTO_DIRTY9) && !generate9(f, slot-1)) return FALSE;
+#endif
         // A registration cannot change between replace8 and forget8.
         // Changing samplers alone never changes its layout.
         if (!f->checked[slot - 1]) {
@@ -290,6 +369,14 @@ static BOOL stage8(Frame *f, const BYTE *p)
 {
     DWORD stage = word(p), state = word(p + 2), v = wide(p + 4);
     RS8Stage *s = &f->packet.style.stage;
+#ifdef RS_XPDM_GPU
+    // A lockable default-pool surface can be rewritten without
+    // another GENERATEMIPSUBLEVELS command. Recheck it on a new bind.
+    if (!state && v && f->automatic && !f->recording) {
+        unsigned slot = *image_link8(f, v);
+        if (slot && (f->mip_filter[slot-1] & AUTO_WRITE9)) dirty_mips9(f, slot-1);
+    }
+#endif
 #ifdef RS_XPDM_TL
 #ifdef RS_XPDM_PS
     if (stage >= 2 && stage < 6 && ((state >= 7 && state <= 10) || state == 22 || state == 23)) {
@@ -667,6 +754,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     if (!send8(f, op)) return FALSE;
 #endif
     if (indices) f->indexed += n;
+#ifdef RS_XPDM_GPU
+    dirty_targets9(f);
+#endif
     f->dirty = TRUE;
     return TRUE;
 }
@@ -680,6 +770,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #include "declarations9.inc"
 #include "functions9.inc"
 #include "blits9.inc"
+#include "autogen9.inc"
 #include "states8.inc"
 #include "queries9.inc"
 #endif
@@ -743,6 +834,10 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         switch (code) {
 #ifdef RS_XPDM_DDI8
 #ifdef RS_XPDM_GPU
+        case 89: // D3DNTHAL_DP2GENERATEMIPSUBLEVELS
+            if (!n || !allow(off, n * 8, length) || !autogen9(f, data + off, n)) return FALSE;
+            off += n * 8;
+            break;
         case 38: // D3DNTHAL_DP2TEXBLT
             if (!n || !allow(off, n * 36, length)) return FALSE;
             for (DWORD i = 0; i < n; ++i, off += 36)
@@ -905,6 +1000,9 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 if (!prepare_target8(f, TRUE)) return FALSE;
 #endif
                 if (!send8(f, clear_op)) return FALSE;
+#ifdef RS_XPDM_GPU
+                dirty_targets9(f);
+#endif
                 f->dirty = TRUE;
             }
             off += 16 + n * 16;

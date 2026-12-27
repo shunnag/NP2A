@@ -17,7 +17,7 @@ typedef struct Staging9 {
     const void *local;
     DWORD key;
     BOOL plain;
-    unsigned depth;
+    unsigned depth, cube_face;
     RS8Image image;
 } Staging9;
 enum { STAGING_BUCKETS = 256 };
@@ -68,32 +68,13 @@ static BOOL stage_image9(const void *local, DWORD key, const RS8Image *image)
     }
     vertex_copy8(&(*slot)->image, image, sizeof *image);
     (*slot)->plain = FALSE;
-    (*slot)->depth = 0;
+    (*slot)->depth = (*slot)->cube_face = 0;
     return TRUE;
 }
 
-// Managed D3D9 textures with a complete chain can arrive as a
-// multi-level system image and a single, non-lockable local surface.
-// Reserve the extra bytes at DdCreateSurface, owned by the same DD
-// allocation. The caller supplies only the first level. Return the
-// total length, including padding between compressed or RGB levels.
 static DWORD mip_storage9(RS8Image *image)
 {
-    unsigned w = image->width, h = image->height;
-    unsigned block = rs8_block_bytes(image->format);
-    unsigned step = block ? block : rs8_pixel_bytes(image->format);
-    if (!step || !rs8_extent(w) || !rs8_extent(h) || image->levels != 1) return 0;
-    unsigned pitch = rs8_pitch_at(image, 0), base = rs8_offset_at(image, 0);
-    if (!pitch || pitch > RS8_TEXTURE_PITCH || base >= VRAM) return 0;
-    unsigned bytes = pitch * rs8_rows(image->format, h);
-    while (w > 1 || h > 1) {
-        if (w > 1) w >>= 1;
-        if (h > 1) h >>= 1;
-        pitch = block ? ((w + 3) >> 2) * block : (w * step + 3) & ~3u;
-        if (!rs8_append_level(image, base + bytes, pitch)) return 0;
-        bytes += pitch * rs8_rows(image->format, h);
-    }
-    return rs8_image_valid(image, 0, VRAM) ? bytes : 0;
+    return rs8_mip_storage(image, VRAM);
 }
 
 static BOOL mip_chain9(const RS8Image *s, DWORD w, DWORD h, DWORD format)
@@ -157,12 +138,14 @@ static BOOL upload_region9(Upload9 *u, const RS8Image *src, unsigned si, const R
 static BOOL texblt9(Frame *f, const BYTE *p)
 {
     DWORD dest = wide(p), source = wide(p + 4);
-    unsigned to = dest ? *image_link8(f, dest) : 0;
+    unsigned face = 0, to = image_face9(f, dest, &face);
     const Staging9 *from = *staged9(f->dd_local, source);
-    if (!from || from->plain || from->depth || !to || f->cube[to - 1] || f->volume_depth[to - 1] ||
+    if (!from || from->plain || from->depth || !to || f->volume_depth[to - 1] ||
         wide(p + 32)) return FALSE;
     RS8Image expanded;
-    const RS8Image *dst = &f->images[to - 1];
+    Cube8 *cube = f->cube[to-1];
+    if (from->cube_face != (cube ? face + 1 : 0)) return FALSE;
+    const RS8Image *dst = cube ? &cube->map.face[face] : &f->images[to-1];
     RS8Image src;
     vertex_copy8(&src, &from->image, sizeof src);
     // DDI 9 may omit the pixel format on a system-memory source even
@@ -189,6 +172,7 @@ static BOOL texblt9(Frame *f, const BYTE *p)
         if (levels || (w == dst->width && h == dst->height)) {
             if (!upload_region9(&copy[levels], &src, i, dst, levels, r, x, y)) return FALSE;
             ++levels;
+            if (f->mip_filter[to-1]) break; // The implicit tail belongs to the driver.
         }
         x >>= 1;
         y >>= 1;
@@ -210,7 +194,19 @@ static BOOL texblt9(Frame *f, const BYTE *p)
         if (r.bottom - r.top > h - y) r.bottom = r.top + (h - y);
     }
     if (!levels || (dst == &expanded && levels != dst->levels) || !transfer9(copy, levels)) return FALSE;
+    dirty_mips9(f, to - 1);
     if (dst == &expanded) {
+        if (cube) {
+            // Expose a uniform chain, never an uninitialised tail on
+            // the five faces still being uploaded by the runtime.
+            cube->uploaded |= 1u << face;
+            if (cube->uploaded != 63) return TRUE;
+            for (unsigned j = 0; j < 6; ++j) cube->map.face[j].levels = levels;
+            f->images[to-1].levels = levels;
+            invalidate8(f, f->keys[to-1]);
+            f->checked[to-1] = 0;
+            return TRUE;
+        }
         vertex_copy8(&f->images[to - 1], dst, sizeof *dst);
         f->checked[to - 1] = 0;
         invalidate8(f, dest);
@@ -270,6 +266,7 @@ static BOOL render_rect9(Frame *f, const Surface8 *dst, const Surface8 *src, ND2
     if (paired && (q->operation != ND2_RECT_COPY || src->sample_type != dst->sample_type ||
                    !sample_span9(src, n, q->bits/8))) return FALSE;
     if (!sync_surface9(f, src ? src->base : VRAM, dst->base) || !rectangle9(q)) return FALSE;
+    dirty_image9(f, dst->key, dst->base);
     for (unsigned i = 0; i < n; ++i) {
         q->target.base = dst->sample_base + i * dst->height * dst->pitch;
         if (paired) q->source.base = src->sample_base + i * src->height * src->pitch;
@@ -307,7 +304,9 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
             return FALSE;
         Upload9 u = {s->offset[0] + a.top*pitch + a.left*step, dst->base + b.top*dst->pitch + b.left*step,
                      pitch, dst->pitch, w*step, h, 1, 0, 0};
-        return sync_surface9(f, VRAM, dst->base) && transfer9(&u, 1);
+        if (!sync_surface9(f, VRAM, dst->base) || !transfer9(&u, 1)) return FALSE;
+        dirty_image9(f, dst->key, dst->base);
+        return TRUE;
     }
     const Surface8 *src = surface8(f, key);
     if (!src || src->depth || src->alpha != dst->alpha ||

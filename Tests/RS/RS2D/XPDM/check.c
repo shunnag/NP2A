@@ -21,6 +21,7 @@ enum { TRUE = 1, FALSE = 0, XRES = 1024, YRES = 768, STRIDE = 4096, FB_SIZE = ST
 #include "dp2.h"
 #include "voodoo2/transfer.h"
 #include "voodoo2/draw8.h"
+#include "voodoo2/generate9.h"
 
 static void put(BYTE *p, DWORD x)
 {
@@ -387,6 +388,7 @@ static unsigned dispatch(ND2 *d, uint32_t op)
 {
     Machine *m = d->context;
     if (op == RS8_COMMAND) return rs8_issue(d, m->pair, m->cards);
+    if (op == RS8_AUTOGEN) return rs8_autogen9(d);
     return v2_readback(d, op, m->pair, m->cards);
 }
 
@@ -508,6 +510,7 @@ static void host_transfer(V2Card *pair, unsigned cards, CopyRequest q)
 }
 
 #include "check8.inc"
+#include "check-autogen9.inc"
 
 static void transfer(unsigned cards)
 {
@@ -599,6 +602,7 @@ int main(void)
 {
     (void)rs3dInterface;
     integrated_gpu();
+    automatic_levels9();
     (void)xpdmInterface;
     parser();
     depth_values();

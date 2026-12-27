@@ -316,13 +316,15 @@ with TemporaryDirectory() as folder:
             else:
                 assert not (late or off or diff)
     for sw, total in ((False, 5388), (True, 5457)):
-        for count, mrt, volume in ((False, False, False), (True, False, False), (True, True, False),
-                                   (True, True, True)):
+        for count, mrt, volume, auto in ((False, False, False, False), (True, False, False, False),
+                                         (True, True, False, False), (True, True, True, False),
+                                         (True, True, True, True)):
             flags = {name: True for name in app["DX9_PROBES"]}
             flags["occlusion"], flags["mrt"], flags["volume"] = count, mrt, volume
-            faces = total + 36 * count + 48 * mrt + 84 * volume
+            flags["autogen"] = auto
+            faces = total + 36 * count + 48 * mrt + 84 * volume + 492 * auto
             for direct in (0, 2, 108):
-                (path / "log").write_text(f"RS8 ends={315+36*volume} draws={1239+42*volume} "
+                (path / "log").write_text(f"RS8 ends={315+36*volume+66*auto} draws={1239+42*volume+246*auto} "
                                           f"batches=300 metal={faces - direct} "
                                           f"direct={direct} replays=0 replayed=0 refused=0\n")
                 try:
@@ -337,7 +339,7 @@ with TemporaryDirectory() as folder:
                                   "replays=0 replayed=0 refused=0\n")
         try:
             app["check_raster"](path, 0, "metal", d3d9=True, software=True,
-                                **{name: name != "volume" for name in app["DX9_PROBES"]})
+                                **{name: name not in ("volume", "autogen") for name in app["DX9_PROBES"]})
         except SystemExit as error:
             assert not valid and "Incomplete RS8 draw stream" in str(error)
         else:
@@ -595,11 +597,13 @@ with TemporaryDirectory() as folder:
     assert event.rsdx9_mode == "event" and event.rsdx9_formats and not event.rsdx9_occlusion
     occlusion = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-occlusion"])
     assert occlusion.rsdx9_mode == "occlusion"
-    assert all(getattr(occlusion, "rsdx9_" + name) == (name not in ("mrt", "volume")) for name in app["DX9_PROBES"])
+    assert all(getattr(occlusion, "rsdx9_" + name) == (name not in ("mrt", "volume", "autogen")) for name in app["DX9_PROBES"])
     mrt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-mrt"])
     assert mrt.rsdx9_mode == "mrt" and not mrt.rsdx9_volume and mrt.rsdx9_mrt and mrt.rsdx9_occlusion
     volume = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-volume"])
-    assert volume.rsdx9_mode == "volume" and all(getattr(volume, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert volume.rsdx9_mode == "volume" and not volume.rsdx9_autogen and volume.rsdx9_mrt
+    auto = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-autogen"])
+    assert auto.rsdx9_mode == "autogen" and all(getattr(auto, "rsdx9_" + name) for name in app["DX9_PROBES"])
     base_scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                  "--rsdx9-raster", "--rsdx9-sw"])
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
@@ -623,7 +627,7 @@ with TemporaryDirectory() as folder:
     assert res.rsdx9_aa and res.rsdx9_resolve and res.rsdx9_mode == "resolvealpha"
     rgb = app["options"]([*window_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-aargb"])
     assert rgb.rsdx9_aa and rgb.rsdx9_aawin and rgb.rsdx9_mode == "aargb"
-    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 273-24
+    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 339-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window

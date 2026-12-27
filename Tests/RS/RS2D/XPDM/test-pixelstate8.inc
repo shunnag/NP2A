@@ -108,7 +108,7 @@ static void pixel_commands(void)
         assert(register_cube8(&f, NULL, face+k, root));
         unsigned slot = root - f.images;
         assert(f.cubes == 1 && f.cube[slot]);
-        for (unsigned j = 0; j < 6; ++j) assert(f.cube[slot]->face[j].offset[0] == surface[j].base);
+        for (unsigned j = 0; j < 6; ++j) assert(f.cube[slot]->map.face[j].offset[0] == surface[j].base);
         assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_PS_DRAW && f.pixel.cubes == 1);
         forget8(&f, 3, FB_SIZE+128);
         assert(f.cubes == 1);

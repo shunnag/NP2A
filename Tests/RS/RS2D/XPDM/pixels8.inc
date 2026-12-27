@@ -5,10 +5,10 @@ enum { CREATE_PS = 54, DELETE_PS = 55, CONSTANTS_PS = 57 };
 
 static unsigned pixel_map8(Frame *f, unsigned slot, unsigned sampler)
 {
-    RS8Cube *cube = f->cube[slot];
+    Cube8 *cube = f->cube[slot];
     if (cube) {
         f->pixel.cubes |= 1u << sampler;
-        return address8(cube);
+        return address8(&cube->map);
     }
 #ifdef RS_XPDM_GPU
     if (f->volume_depth[slot]) {
@@ -249,6 +249,9 @@ static BOOL pixel_images8(Frame *f)
         }
         unsigned slot = tex[j] ? *image_link8(f, tex[j]) : 0;
         if (!slot || !f->images[slot - 1].levels) return FALSE;
+#ifdef RS_XPDM_GPU
+        if ((f->mip_filter[slot-1] & AUTO_DIRTY9) && !generate9(f, slot-1)) return FALSE;
+#endif
         *map = pixel_map8(f, slot - 1, j);
     }
     if (full) vertex_copy8(&full->upper, &f->high, sizeof f->high);

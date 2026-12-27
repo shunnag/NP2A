@@ -78,6 +78,13 @@ static void test_events9(void)
 }
 
 static Upload9 copies9[RS8_WIDE_LODS];
+static RS8AutoMip mip_packet9;
+static BOOL fail_generate9;
+static BOOL generate_packet9(const RS8AutoMip *q)
+{
+    mip_packet9 = *q;
+    return !fail_generate9;
+}
 static ND2Rect last_rect9;
 static unsigned rect_count9;
 static BOOL rectangle9(const ND2Rect *q)
