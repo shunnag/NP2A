@@ -363,6 +363,7 @@ def main():
                          "Guest/Windows2000/Glide/state.inc", "Guest/Windows2000/Glide/framebuffer.inc",
                          "Guest/Windows2000/Glide/textures.inc", "Guest/Windows2000/Glide/readme-ja.txt",
                          "Guest/Windows2000/Glide/ncc.h", "Guest/Windows2000/Glide/check-ncc.inc",
+                         "Guest/Windows2000/Glide/palette.h", "Guest/Windows2000/Glide/check-palette.inc",
                          "Guest/Windows2000/Glide/check.c", "Guest/Windows2000/Glide/rsgta2.c",
                          "Docs/RS/glide-windows.md",
                          "Tests/RS/Voodoo2/AT/main.c", "Tests/RS/Voodoo2/AT/io.inc", "Tests/RS/Voodoo2/AT/preview.inc",

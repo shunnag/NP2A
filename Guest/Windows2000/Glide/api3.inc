@@ -82,7 +82,7 @@ const char *WINAPI grGetString(unsigned id)
         // Applications can enumerate extensions before opening a window.
         D3DCAPS8 caps;
         BOOL mirror = g.dev ? g.mirror : board_caps(&caps) && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
-        return mirror ? "TEXMIRROR" : "";
+        return mirror ? "TEXMIRROR PALETTE6666" : "PALETTE6666";
     }
     case 0xa1: return "RS-GPU";
     case 0xa2: return "NP2A-RS Glide (Direct3D 8)";

@@ -24,10 +24,9 @@ API(void, grFinish, void);
 
 static BYTE layout_bytes[128];
 
-static BOOL has_mirror(void)
+static BOOL has_extension(const char *name)
 {
     const char *list = grGetString(0xa0);
-    const char name[] = "TEXMIRROR";
     while (list && *list) {
         while (*list == ' ') ++list;
         unsigned n = 0;
@@ -40,7 +39,8 @@ static BOOL has_mirror(void)
 
 static BOOL query3(void)
 {
-    if (mirror_test && !has_mirror()) return FALSE;
+    if (mirror_test && !has_extension("TEXMIRROR")) return FALSE;
+    if (palette_test && !has_extension("PALETTE6666")) return FALSE;
     int value = -1;
     if (grGet(0x0f, 3, &value) || value != -1 ||
         grGet(0x0f, 4, &value) != 4 || value != 1 ||
@@ -89,7 +89,8 @@ static BOOL query3(void)
 
 static BOOL setup3(unsigned context)
 {
-    if (mirror_test && !has_mirror()) return FALSE;
+    if (mirror_test && !has_extension("TEXMIRROR")) return FALSE;
+    if (palette_test && !has_extension("PALETTE6666")) return FALSE;
     int v[4];
     if (!grSelectContext(context) || grSelectContext(0) || grSstWinClose(context+1) ||
         grGet(0x26, sizeof v, v) != sizeof v || v[0] || v[1] || (unsigned)v[2] != width ||

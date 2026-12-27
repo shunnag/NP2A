@@ -505,6 +505,20 @@ AYIQ はさらに上位 8 ビットをアルファに使います。
 [試験](../../Guest/Windows2000/Glide/check-ncc.inc)では、同じアドレスでの切り替え、
 変換表の一部だけの更新、透明度 127 と 128、2 個の TMU の加算を含めて各 294,912 画素を調べます。
 
+### Glide 3 の 6 ビットパレット
+
+[PALETTE6666](https://www.bitsavers.org/components/3dfx/Glide_Programming_Guide_3.0_199806.pdf#page=167)
+は通常の P8 テクスチャに半透明の色を使う拡張です。
+`grTexDownloadTable` と `grTexDownloadTablePartial` の種類に
+`GR_TEXTABLE_PALETTE_6666_EXT` を指定します。各色と透明度の上位 6 ビットを
+[1 項目 24 ビットで保持](../../Guest/Windows2000/Glide/palette.h)します。
+部分更新で表の種類を変えた場合も、変更しなかった項目は同じ 24 ビットを
+新しい形式で読みます。通常の 8 ビット RGB パレットを使うと P8 の色は不透明になります。
+
+`A:\RSGL3TST /palette` または `--glide-api 3 --glide-palette` で
+透明度と色の展開、部分更新、両方の TMU での切り替えを確認できます。
+3 解像度と 2 回の描画で 294,912 画素です。
+
 ### ミップレベルの補正とディザ
 
 Glide 2・3 の [`grTexLodBiasValue`](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=101)

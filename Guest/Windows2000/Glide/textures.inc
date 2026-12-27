@@ -3,6 +3,9 @@
  * objects so an overwritten, resized or evicted image can be rebound.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "ncc.h"
+#ifdef RS_GLIDE3
+#include "palette.h"
+#endif
 
 enum { IMAGE_SLOTS = 1024 };
 typedef struct {
@@ -13,6 +16,9 @@ typedef struct {
 typedef struct {
     BYTE ram[MEM_BYTES];
     DWORD palette[256];
+#ifdef RS_GLIDE3
+    BOOL palette6;
+#endif
     NccLookup ncc[2];
     Image slot[IMAGE_SLOTS];
     unsigned count, victim, written;
@@ -28,6 +34,9 @@ static void free_images(void)
         // An untouched unit need never fault in four MiB of guest RAM.
         memset(tm->ram, 0, tm->written);
         memset(tm->palette, 0, sizeof tm->palette);
+#ifdef RS_GLIDE3
+        tm->palette6 = FALSE;
+#endif
         memset(tm->ncc, 0, sizeof tm->ncc);
         tm->count = tm->victim = tm->written = 0;
     }
@@ -48,7 +57,11 @@ static DWORD expanded(const TextureBank *tm, unsigned f, unsigned x, unsigned nc
     unsigned i = x & 255;
     switch (f) {
     case YIQ422: case AYIQ8422: return ncc_texel(tm->ncc + ncc, x, f == AYIQ8422);
-    case PAL8: return tm->palette[i] | 0xff000000;
+    case PAL8:
+#ifdef RS_GLIDE3
+        if (tm->palette6) return palette_expand6(tm->palette[i]);
+#endif
+        return tm->palette[i] | 0xff000000;
     case AP88: return (tm->palette[i] & 0xffffff) | ((x >> 8) << 24);
     case I8: return 0xff000000 | 0x010101 * i;
     case A8: return i * 0x01010101;
@@ -240,9 +253,19 @@ static void upload_table(unsigned unit, unsigned table, const void *data, int fi
         }
         return;
     }
+#ifdef RS_GLIDE3
+    if (table > 3) return;
+#else
     if (table != 2) return;
+#endif
     invalidate_image();
     memcpy(tm->palette + first, (const BYTE *)data + 4 * first, (last - first + 1) * 4);
+#ifdef RS_GLIDE3
+    tm->palette6 = table == 3;
+    if (tm->palette6) {
+        for (int i = first; i <= last; ++i) tm->palette[i] = palette_pack6(tm->palette[i]);
+    }
+#endif
     for (unsigned i = 0; i < tm->count; ++i) {
         if (tm->slot[i].format == PAL8 || tm->slot[i].format == AP88) tm->slot[i].dirty = TRUE;
     }

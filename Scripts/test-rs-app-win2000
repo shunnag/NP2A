@@ -214,7 +214,7 @@ def dx9_counts(probes):
 
 def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False, glide_mirror=False,
                  glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False,
-                 glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False,
+                 glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False,
                  d3d9=False, software=False, lockz=False, aa=False, resolve=False, resolve_alpha=False,
                  aawin=False, aargb=False, chain=False, **probes):
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
@@ -241,7 +241,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         frames, per_frame, calls = 6, 2, 1
     elif glide:
         per_frame = (165 if glide_mirror else 149 if glide_pair else 116 if glide_key or glide_depth
-                     else 100 if glide_lod or glide_ncc else 84)
+                     else 100 if glide_lod or glide_ncc or glide_palette else 84)
         frames, calls = 6, 20
         if glide_aux16:
             per_frame += 6  # Three strips test depth after LFB writes.
@@ -450,7 +450,8 @@ def check_mode_image(image, version):
 
 
 def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, gamma=False, lod=False,
-                front=False, lfb=False, aux16=False, pipe=False, triple=False, modes=False, ncc=False):
+                front=False, lfb=False, aux16=False, pipe=False, triple=False, modes=False, ncc=False,
+                palette6=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -477,6 +478,9 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
         pattern.append("RGGGRGRR")
     if ncc:
         pattern.append("RGBRBKRG" if api == 3 else "RGBRBKRY")
+    if palette6:
+        palette.update(U=0x8204, V=0xf821)
+        pattern.append("KRGBKUVU")
     if front:
         pattern.append("RGBCYMWR")
     if lfb or aux16:
@@ -1194,12 +1198,13 @@ def playback(args, binary, path, profile=None):
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key,
                     args.glide_pair, args.glide_mirror, args.glide_depth, args.glide_gamma, args.glide_lod,
                     args.glide_front, args.glide_lfb, args.glide_aux16, args.glide_pipe, args.glide_triple,
-                    args.glide_modes, args.glide_ncc)
+                    args.glide_modes, args.glide_ncc, args.glide_palette)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
                      glide_lod=args.glide_lod, glide_scanout=args.glide_scanout, glide_front=args.glide_front,
                      glide_triple=args.glide_triple, glide_aux16=args.glide_aux16,
-                     glide_early=args.glide_api == 21, game_modes=args.game_modes, glide_ncc=args.glide_ncc)
+                     glide_early=args.glide_api == 21, game_modes=args.game_modes,
+                     glide_ncc=args.glide_ncc, glide_palette=args.glide_palette)
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -1287,6 +1292,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-gamma", action="store_true", help="check corrected output and unchanged RGB565 memory")
     p.add_argument("--glide-lod", action="store_true", help="check signed TMU bias, truncation and 4x4 mip dithering")
     p.add_argument("--glide-ncc", action="store_true", help="check YIQ and AYIQ lookup tables on two TMUs")
+    p.add_argument("--glide-palette", action="store_true", help="check Glide 3 PALETTE6666 and RGB8 switching")
     p.add_argument("--glide-scanout", action="store_true", help="check CRT position, pending swaps and intervals 0 to 4")
     p.add_argument("--glide-triple", action="store_true", help="check three-page rotation, visible and hidden contents")
     p.add_argument("--glide-modes", action="store_true", help="check all 14 sizes in early Glide 2.1")
@@ -1371,7 +1377,9 @@ def options(argv=None, *, training=False):
     # Mirror includes pair, and pair includes key. Each of the other
     # switches selects a distinct guest command and expected image.
     args.glide_mode = "mirror" if args.glide_mirror else "pair" if args.glide_pair else "key" if args.glide_key else ""
-    for mode in ("depth", "gamma", "lod", "ncc", "scanout", "front", "triple", "lfb", "aux16", "pipe"):
+    if args.glide_palette and args.glide_api != 3:
+        p.error("--glide-palette requires --glide-api 3")
+    for mode in ("depth", "gamma", "lod", "ncc", "palette", "scanout", "front", "triple", "lfb", "aux16", "pipe"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:
                 p.error(f"--glide-{mode} requires --glide-fd without other Glide probes")

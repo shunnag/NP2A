@@ -6,9 +6,24 @@
 #include <string.h>
 #include "layout.h"
 #include "ncc.h"
+#include "palette.h"
 #include "fog.h"
 #include "gamma.h"
 #include "lod.h"
+
+static void test_palette6(void)
+{
+    for (unsigned n = 0; n < 256; ++n) for (unsigned channel = 0; channel < 4; ++channel) {
+        unsigned value = n / 4;
+        unsigned word = value << (6 * channel);
+        unsigned expected = value * 4 + value / 16;
+        assert(palette_pack6(n << (8 * channel)) == word);
+        assert(palette_expand6(word) == expected << (8 * channel));
+    }
+    assert(palette_pack6(0xff834323) == 0xfe0408);
+    assert(palette_expand6(0xfe0408) == 0xff824120);
+    assert(palette_expand6(0xffffff) == 0xffffffffu);
+}
 
 static void test_ncc_tables(void)
 {
@@ -175,6 +190,7 @@ int main(void)
 {
     test_resolutions();
     test_ncc_tables();
+    test_palette6();
     test_fog_tables();
     test_gamma_tables();
     test_lod_state();
