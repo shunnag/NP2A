@@ -359,7 +359,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     print(f"RS8 ends={ends} draws={draws} batches={batches} metal={metal} direct={direct} "
           f"replays={replays} replayed={replayed} refused={refused}")
     if game_modes:
-        require(ends == 28 and draws == 28 and not (metal and direct or replays or replayed),
+        # The Glide 2.1 lighting variants (2, 3 and 4 of every six)
+        # split the clear and shader draw into separate RS8 intervals.
+        # There are still exactly 28 presentations and 28 draws.
+        expected_ends = 42 if glide_early else 28
+        require(ends == expected_ends and draws == 28 and not (metal and direct or replays or replayed),
                 "Incomplete mode sweep or fallback")
     if aa:
         # Two clipped fans and three strips. The CPU counts submitted

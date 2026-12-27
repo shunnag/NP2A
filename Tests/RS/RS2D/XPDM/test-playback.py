@@ -253,17 +253,18 @@ with TemporaryDirectory() as folder:
             assert bad and "Unexpected presentation" in str(error)
         else:
             assert not bad
-    for draw in (27, 28, 29):
-        (path / "log").write_text(f"RS8 ends=28 draws={draw} batches=28 metal=56 "
-                                  "direct=0 replays=0 replayed=0 refused=0\n")
-        for version in (8, 9, 21):
+    for version in (8, 9, 21):
+        expected = 42 if version == 21 else 28
+        for ends, draw in ((expected, 27), (expected, 28), (expected, 29), (expected-1, 28), (expected+1, 28)):
+            (path / "log").write_text(f"RS8 ends={ends} draws={draw} batches=28 metal=56 "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
             try:
                 app["check_raster"](path, 0, "metal", game_modes=True, d3d9=version == 9,
                                     glide=version == 21, glide_early=version == 21)
             except SystemExit as error:
-                assert draw != 28 and "Incomplete mode sweep" in str(error)
+                assert (draw != 28 or ends != expected) and "Incomplete mode sweep" in str(error)
             else:
-                assert draw == 28
+                assert draw == 28 and ends == expected
     for faces in (10, 12, 14):
         (path / "log").write_text(f"RS8 ends=6 draws=6 batches=6 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
