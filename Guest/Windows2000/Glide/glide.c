@@ -63,7 +63,7 @@ typedef struct {
     Transform3 transform;
 #endif
     TextureSource image[2];
-    unsigned front;
+    unsigned front, lfb;
 } State;
 
 enum { MAX_BATCH = 3 * 512, MAX_PROGRAMS = 16 };
@@ -74,7 +74,7 @@ static struct {
     D3DPRESENT_PARAMETERS pp;
     IDirect3DSurface8 *locked;
     D3DLOCKED_RECT rect;
-    unsigned lock_type, lock_target, lock_origin, lock_format;
+    unsigned lock_type, lock_target, lock_origin, lock_format, lock_layout;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     BOOL glide_depth, lod_supported, glide_mips;
     BOOL timing, pages, bound_front;

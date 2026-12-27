@@ -8,9 +8,10 @@ typedef struct {
     SavedTexture image[2];
 } SavedState;
 
-// Preserve the opaque record size and every field offset. A state
-// saved by the back-buffer-only DLL has this bit clear.
-enum { SAVED_FRONT = 0x80000000u };
+// Encode five flags in the tag so old opaque records retain every
+// offset. Older tags decode to a back target with ARGB LFB writes.
+// The Glide 2 / 3 discriminator (bit 24) is outside the flag field.
+enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27 };
 
 #ifdef RS_GLIDE3
 enum { STATE_MAGIC = 0x33544752 };
@@ -23,7 +24,8 @@ void WINAPI grGlideGetState(void *out)
 {
     if (!g.dev || !out) return;
     const State *s = &g.state;
-    SavedState saved = {.magic = STATE_MAGIC | (s->front ? SAVED_FRONT : 0)};
+    unsigned flags = (s->front ? SAVED_FRONT : 0) | (s->lfb << SAVED_LFB_SHIFT);
+    SavedState saved = {.magic = STATE_MAGIC ^ flags};
     memcpy(saved.fields, s, sizeof saved.fields);
     for (unsigned i = 0; i < 2; ++i) {
         const TextureSource *src = s->image + i;
@@ -39,9 +41,11 @@ void WINAPI grGlideSetState(const void *in)
     if (!g.dev || g.locked || !in) return;
     SavedState saved;
     memcpy(&saved, in, sizeof saved);
-    if ((saved.magic & ~SAVED_FRONT) != STATE_MAGIC) return;
+    unsigned flags = saved.magic ^ STATE_MAGIC;
+    if (flags & ((1u << SAVED_LFB_SHIFT) - 1)) return;
     State s = {0};
-    s.front = !!(saved.magic & SAVED_FRONT);
+    s.front = !!(flags & SAVED_FRONT);
+    s.lfb = (flags >> SAVED_LFB_SHIFT) & 15;
     memcpy(&s, saved.fields, sizeof saved.fields);
     if (s.width != g.state.width || s.height != g.state.height || s.order != g.state.order ||
         s.origin > 1 || s.left > s.width || s.right > s.width || s.top > s.height ||

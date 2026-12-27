@@ -396,6 +396,9 @@ with TemporaryDirectory() as folder:
     assert lodg.glide_lod and not lodg.glide_gamma and not lodg.glide_depth
     front = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-front"])
     assert front.glide_front and not front.glide_scanout
+    assert front.glide_mode == "front"
+    lfb = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-lfb"])
+    assert lfb.glide_mode == "lfb" and not lfb.glide_front
     assert app["glide_gamma_rgb"](0, 2) == (0, 0, 0)
     assert app["glide_gamma_rgb"](0xffff, 3) == (255, 255, 255)
     assert app["glide_gamma_rgb"](0x4108, 3) == (106, 20, 11)
@@ -420,6 +423,9 @@ with TemporaryDirectory() as folder:
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-front", "--glide-scanout"],
                          capture_output=True, env={**os.environ, "LC_ALL": "C"})
     assert bad.returncode == 2 and b"--glide-front requires" in bad.stderr, bad.stderr
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-lfb", "--glide-front"],
+                         stderr=subprocess.PIPE)
+    assert bad.returncode == 2 and b"--glide-lfb requires" in bad.stderr, bad.stderr
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
     assert delayed.presentation_start == 75
@@ -457,6 +463,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-aniso"], b"--rsdx9-aniso requires"),
         (["--rsdx9-scanout"], b"--rsdx9-scanout requires"),
         (["--glide-front"], b"--glide-front requires"),
+        (["--glide-lfb"], b"--glide-lfb requires"),
         (["--rsdx9-clip"], b"--rsdx9-clip requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--glide-depth"], b"--glide-depth requires"),

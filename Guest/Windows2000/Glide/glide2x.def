@@ -38,6 +38,8 @@ EXPORTS
     _grLfbLock@24
     _grLfbReadRegion@28
     _grLfbUnlock@8
+    _grLfbWriteColorFormat@4
+    _grLfbWriteColorSwizzle@8
     _grLfbWriteRegion@32
     _grRenderBuffer@4
     _grSstControl@4

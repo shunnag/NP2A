@@ -168,6 +168,28 @@ DirectX 9.0c と 0.8.26 の組み合わせと照合しました。両 DLL の `/
 最後の白いタイルはページを切り替えずに描きます。3 解像度の合計は各 393,216 画素です。
 通常版では `--glide-front` で Mac 側に表示された 49,152 画素も調べます。
 
+### フレームバッファへの部分書き込み
+
+`grLfbLock` と `grLfbWriteRegion` は 565、555、1555、888、8888 形式の書き込みに
+対応します。[Glide 3 の仕様](https://www.3dfxglide.com/download/GL3REF.PDF#page=113)に
+従い、888 も 1 画素 4 バイトを使います。読み取りロックは指定した書き込み形式を無視し、
+常に 16 ビットの RGB565 を返します。行の長さと原点はロック時の戻り値を使ってください。
+
+[3dfx の LFB 制御](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/glfb.c#L583-L663)
+に合わせ、`grLfbWriteColorFormat` は頂点色とは独立して ARGB、ABGR、RGBA、BGRA を選びます。
+`grLfbWriteColorSwizzle` は 32 ビット単位でバイト順と上位・下位ワードを入れ替えます。
+16 ビットの書き込みでは隣り合う 2 画素の位置も変わります。
+画素の展開順は [MAME の Voodoo 実装](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo.cpp)
+とも照合しました。深度付きの書き込みとピクセルパイプラインは未対応です。
+
+555 と 1555 では緑が 5 ビットに減ります。以前はロックを解除するたびに画面全体を変換し、
+描いていない場所の緑まで 1 段変わる場合がありました。
+[変換処理](../../Guest/Windows2000/Glide/lfb.h)はロック時の表現から変化のない画素を
+元の RGB565 のまま残します。同じ値で上書きした場合と書かなかった場合は区別できません。
+[単体試験](../../Tests/RS/Voodoo2/Glide/lfb.c)で全 65,536 色を照合します。
+ゲストの `/lfb` と通常版の `--glide-lfb` では、上下の原点、負の行間隔、
+バイト境界のずれ、描画状態の保存と復元を含めて 3 解像度で計 294,912 画素を検査します。
+
 ### 走査位置と画面の切り替え
 
 対応する Mac 版と RS-GPU 0.7.19 または [RS-GPU 0.8.24](windows2000-dx9.md#0824のglide用走査位置と切り替え間隔) 以降では、
