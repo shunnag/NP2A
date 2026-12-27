@@ -1,7 +1,7 @@
 // Compare programmed, fixed and dependent reads using known colors.
 // Each test runs through the public Direct3D 8 interfaces without D3DX.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static BOOL pixel_program, cube_test, quad_test, dependent;
+static BOOL pixel_program, cube_test, quad_test, dependent, view_reflection;
 static DWORD ps_handle;
 static IDirect3DCubeTexture8 *cube;
 
@@ -29,16 +29,30 @@ static BOOL create_cube(void)
             return FALSE;
         }
         if (dependent) {
-            TRY("Normal map", IDirect3DDevice8_CreateTexture(dev, 1, 1, 1, 0, D3DFMT_A8R8G8B8,
+            D3DFORMAT format = view_reflection ? D3DFMT_Q8W8V8U8 : D3DFMT_A8R8G8B8;
+            TRY("Normal map", IDirect3DDevice8_CreateTexture(dev, 1, 1, 1, 0, format,
                                                               D3DPOOL_MANAGED, images + j));
             if (!check_levels(images[j], 1) || !lock_texture(images[j], 0, &r, 4, 1, 4)) return FALSE;
-            unsigned shift = 16 - 8 * (j / 2);
-            *(DWORD *)r.pBits = (0xff808080u & ~(255u << shift)) | ((j & 1 ? 0u : 255u) << shift);
+            if (view_reflection) {
+                // The matrix maps (U,V,W) to (W,U,V). Use a non-unit
+                // bisector of axes A and B, with B negated for A=Y.
+                unsigned a = j / 2, size = 32 + a * 27;
+                BYTE *v = r.pBits;
+                v[0] = v[1] = v[2] = 0;
+                v[3] = 95;
+                v[(a + 2) % 3] = (BYTE)size;
+                v[a] = (BYTE)(a == 1 ? 256 - size : size);
+            } else {
+                unsigned shift = 16 - 8 * (j / 2);
+                *(DWORD *)r.pBits = (0xff808080u & ~(255u << shift)) | ((j & 1 ? 0u : 255u) << shift);
+            }
             TRY("Unlock normal", IDirect3DTexture8_UnlockRect(images[j], 0));
         }
     }
     DWORD fvf = D3DFVF_XYZ | D3DFVF_NORMAL;
-    if (dependent) fvf |= D3DFVF_TEX4 | D3DFVF_TEXCOORDSIZE3(1) |
+    if (view_reflection) fvf |= D3DFVF_TEX4 | D3DFVF_TEXCOORDSIZE4(1) |
+                                D3DFVF_TEXCOORDSIZE4(2) | D3DFVF_TEXCOORDSIZE4(3);
+    else if (dependent) fvf |= D3DFVF_TEX4 | D3DFVF_TEXCOORDSIZE3(1) |
                           D3DFVF_TEXCOORDSIZE3(2) | D3DFVF_TEXCOORDSIZE3(3);
     else fvf |= D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE3(0);
     TRY("Cube FVF", IDirect3DDevice8_SetVertexShader(dev, fvf));
@@ -92,7 +106,16 @@ static BOOL setup_pixel(IDirect3D8 *api)
         D3DSIO_MUL, 0x800f0000, 0xb0e40003, 0x90e40000,
         D3DPS_END()
     };
-    TRY("CreatePixelShader", IDirect3DDevice8_CreatePixelShader(dev, dependent ? reflect : quad_test ? four : single, &ps_handle));
+    static const DWORD vspec[] = {
+        D3DPS_VERSION(1,1), D3DSIO_TEX, 0xb00f0000,
+        D3DSIO_TEXM3x3PAD, 0xb00f0001, 0xb0e40000,
+        D3DSIO_TEXM3x3PAD, 0xb00f0002, 0xb0e40000,
+        D3DSIO_TEXM3x3VSPEC, 0xb00f0003, 0xb0e40000,
+        D3DSIO_MUL, 0x800f0000, 0xb0e40003, 0x90e40000,
+        D3DPS_END()
+    };
+    const DWORD *code = view_reflection ? vspec : dependent ? reflect : quad_test ? four : single;
+    TRY("CreatePixelShader", IDirect3DDevice8_CreatePixelShader(dev, code, &ps_handle));
     TRY("SetPixelShader", IDirect3DDevice8_SetPixelShader(dev, ps_handle));
     return TRUE;
 }
@@ -106,12 +129,21 @@ static BOOL pixel_lamp(unsigned level)
 
 static BOOL cube_tile(unsigned face, const Model *model, const WORD *indices)
 {
-    static float positions[VERTICES][17];
+    static float positions[VERTICES * 20];
+    unsigned stride = view_reflection ? 20 : dependent ? 17 : 9;
     for (unsigned i = 0; i < VERTICES; ++i) {
-        float *p = positions[i];
+        float *p = positions + stride * i;
         p[0] = model[i].x; p[1] = model[i].y; p[2] = model[i].z;
         p[3] = p[4] = 0; p[5] = -1;
-        if (dependent) {
+        if (view_reflection) {
+            // Put the eye along B in the fourth components of t1..t3.
+            // Reflection about A +/- B must give the requested +/- A.
+            p[6] = p[7] = .5f;
+            for (unsigned j = 0; j < 12; ++j) p[8+j] = 0;
+            for (unsigned j = 0; j < 3; ++j) p[8 + 4*j + (j+2)%3] = 1;
+            unsigned a = face / 2, b = (a + 1) % 3;
+            p[11 + 4*b] = ((face & 1) ^ (a == 1)) ? -1.f : 1.f;
+        } else if (dependent) {
             p[6] = p[7] = .5f;
             for (unsigned j = 0; j < 9; ++j) p[8+j] = (j % 4) == 0 ? 1 : 0;
         } else {
@@ -121,13 +153,8 @@ static BOOL cube_tile(unsigned face, const Model *model, const WORD *indices)
     }
     if (dependent)
         TRY("Bind normal", IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8 *)images[face]));
-    // Use an exactly packed stream for each declaration.
-    static float simple[VERTICES][9];
-    if (!dependent) for (unsigned i = 0; i < VERTICES; ++i)
-        for (unsigned j = 0; j < 9; ++j) simple[i][j] = positions[i][j];
     TRY("Cube draw", IDirect3DDevice8_DrawIndexedPrimitiveUP(dev, D3DPT_TRIANGLELIST, 0,
-        VERTICES, TRIANGLES, indices, D3DFMT_INDEX16,
-        dependent ? (const void *)positions : (const void *)simple, dependent ? 68 : 36));
+        VERTICES, TRIANGLES, indices, D3DFMT_INDEX16, positions, stride * sizeof(float)));
     return TRUE;
 }
 

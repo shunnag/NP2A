@@ -691,7 +691,7 @@ void start(void)
     software = software || !lstrcmpiA(name, "swxrgb") || !lstrcmpiA(name, "swvs") || !lstrcmpiA(name, "swvsvb");
     software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
-               !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat");
+               !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat") || !lstrcmpiA(name, "swvspec");
     mode = software ? name + 2 : name;
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
@@ -708,7 +708,8 @@ void start(void)
     dual = effects || !lstrcmpiA(mode, "dual");
     exact_color = !lstrcmpiA(mode, "xrgb");
     color_only = exact_color || !lstrcmpiA(mode, "color");
-    dependent = !lstrcmpiA(mode, "psmat");
+    view_reflection = !lstrcmpiA(mode, "vspec");
+    dependent = view_reflection || !lstrcmpiA(mode, "psmat");
     cube_test = dependent || !lstrcmpiA(mode, "cube") || !lstrcmpiA(mode, "cubef");
     quad_test = !lstrcmpiA(mode, "ps4") || !lstrcmpiA(mode, "quad");
     buffered = !lstrcmpiA(mode, "buffer") || !lstrcmpiA(mode, "vsvb") || !lstrcmpiA(mode, "psvb");
@@ -733,6 +734,7 @@ void start(void)
                       lod_test ? "Signed mip bias and maximum mip level" :
                       keep_test ? "CPU background, Z-only and partial clears" :
                       texture_target ? "Render to texture and restore Z" :
+                      view_reflection ? "ps_1_1 TEXM3x3VSPEC, signed normals" :
                       dependent ? "ps_1_1 TEXM3x3TEX, six cube faces" :
                       cube_test ? (pixel_program ? "ps_1_1, six cube faces" : "Fixed, six cube faces") :
                       quad_test ? (pixel_program ? "ps_1_1, four samplers" : "Four fixed-function stages") :
