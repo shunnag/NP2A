@@ -109,7 +109,8 @@ static inline __attribute__((always_inline)) bool run_path(RSBlock *b, uint32_t 
         x.control[2] = CPU_CR2;
         x.control[3] = CPU_CR3;
         if (path == RS_USER) {
-            if (!x.ram || !rs_fs_window(&CPU_STATSAVE.cpu_stat)) x.blocked |= RS_USER_FS;
+            unsigned fs = x.ram ? rs_fs_permissions(&CPU_STATSAVE.cpu_stat) : 0;
+            x.blocked |= RS_USER_FS & ~(fs << RS_FS_SHIFT);
             x.user_fs = CPU_STAT_SREGBASE(RS_FS);
         }
     }

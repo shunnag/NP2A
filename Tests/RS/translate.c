@@ -2488,8 +2488,7 @@ static void flat_hma(void)
     printf("PM32: %u A20, HMA, XMS, device and code-alias guards OK\n", count);
 }
 
-// Cross the zero-count path with carry/zero consumers, high bytes,
-// self-shifts, an incoming writer, and a rejected following data read.
+// Read-only, write-only and mixed chains need distinct FS guards.
 static void user_segment(void)
 {
     const uint8_t code[] = {
@@ -2498,10 +2497,19 @@ static void user_segment(void)
     };
     RSBlock b = {.tag = 0x5000};
     RSCode out;
+    for (unsigned write = 0; write < 2; ++write) {
+        unsigned start = write ? 8 : 0, size = write ? sizeof code - start : 8;
+        rs_decode_block(&b, code + start, size, RS_OP32 | RS_AS32);
+        // The modern user path links two-instruction fragments.
+        assert(b.count == 2 && rs_lower_chain_target(&b, &out, RS_USER, RS_CHAIN_XMM));
+        assert(b.plan.count == 2);
+        assert(b.plan.chain_ram == (write ? RS_USER_FS_W : RS_USER_FS_R));
+        assert(!rs_region_node(&b));
+    }
     rs_decode_block(&b, code, sizeof code, RS_OP32 | RS_AS32);
     assert(b.count == 4 && !rs_lower_chain(&b, &out, RS_SUPER));
     assert(rs_lower_chain(&b, &out, RS_USER) && b.plan.count == 4);
-    assert((b.plan.chain_ram & RS_USER_FS) && !rs_region_node(&b));
+    assert(b.plan.chain_ram == RS_USER_FS && !rs_region_node(&b));
     RSNative fn = rs_host_publish(out.words, out.bytes);
     assert(fn);
     static RSUserMap pages;
@@ -2540,6 +2548,8 @@ static void user_segment(void)
     puts("chain: 1024 paged user segment changes, aliases and partial exits");
 }
 
+// Cross the zero-count path with carry/zero consumers, high bytes,
+// self-shifts, an incoming writer, and a rejected following data read.
 static void count_shifts(void)
 {
     uint32_t saved_seed = seed;

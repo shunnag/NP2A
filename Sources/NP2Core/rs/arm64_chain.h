@@ -114,7 +114,7 @@ static bool chain_supported(const RSOp *o, const RSProgress *prior, RSPath path,
 
 typedef struct {
     unsigned count, reads, writes, incoming;
-    uint8_t ram;
+    uint16_t ram;
     bool alias, requires_if;
     RSPlan simd;
     bool save[RS_MAX_OPS];
@@ -166,8 +166,10 @@ static void chain_flow(const RSBlock *block, ChainFlow *flow, RSPath path, RSCha
         bool stack = far || call || k == RS_RET || push || k == RS_POP || k == RS_POPF;
         if (stack || rs_memory(o)) {
             if (stack) flow->ram |= rs_access(RS_SS, push || call);
-            if (rs_memory(o))
-                flow->ram |= path == RS_USER && o->seg == RS_FS ? RS_USER_FS : rs_access(o->seg, rs_stores(o));
+            if (rs_memory(o)) {
+                unsigned access = rs_access(o->seg, rs_stores(o));
+                flow->ram |= path == RS_USER && o->seg == RS_FS ? access << RS_FS_SHIFT : access;
+            }
             if (pos.writer) flow->save[pos.writer - 1] = true;
             if (rs_stores(o) || push || call) flow->alias = true;
         }

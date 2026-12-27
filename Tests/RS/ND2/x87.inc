@@ -28,7 +28,9 @@ static int user_fs_permissions(void)
         d->u.seg.segbase = (id & 2048) ? 0x7ffde000 : 0x1234fff3;
         descriptor_t before;
         memcpy(&before, d, sizeof before);
-        XCHECK(rs_fs_window(&c) == ((id & 0x2ff) == 0x2ff));
+        bool readable = (id & 0x27f) == 0x27f;
+        bool writable = (id & 0x2ff) == 0x2ff;
+        XCHECK(rs_fs_permissions(&c) == ((readable ? RS_DATA_R : 0) | (writable ? RS_DATA_W : 0)));
         XCHECK(!memcmp(d, &before, sizeof before));
     }
     puts("RS FS: 4096 user descriptor, cached permissions and segment limit cases OK");
