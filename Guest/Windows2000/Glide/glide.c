@@ -80,8 +80,8 @@ static struct {
     unsigned lock_type, lock_target, lock_origin, lock_format, lock_layout;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     BOOL glide_depth, lod_supported, glide_mips;
-    BOOL timing, pages, bound_front;
-    unsigned page, swap_phase;
+    BOOL timing, pages;
+    unsigned page, swap_phase, rotation;
     BOOL gamma_supported, gamma_changed;
     uint8_t gamma_points[3][GAMMA_ENTRIES];
     D3DGAMMARAMP original_gamma, current_gamma;
@@ -139,7 +139,7 @@ static unsigned texture_units(void);
 static void close_device(void)
 {
     if (g.locked) unlock_surface();
-    if (end_scene() && g.bound_front && !g.lost) select_page(FALSE);
+    if (end_scene() && g.rotation && !g.lost) select_page(FALSE);
     free_images();
     free_programs();
     if (g.gamma_changed && !g.lost)
@@ -212,6 +212,11 @@ static BOOL virtual_screen(void)
     return display_query(RS8_GLIDE_QUERY) == RS8_GLIDE_REPLY;
 }
 
+static BOOL triple_supported(void)
+{
+    return display_query(RS8_GLIDE_TRIPLE_QUERY) == RS8_GLIDE_TRIPLE_REPLY;
+}
+
 unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned order, unsigned origin,
                              int colors, int aux)
 {
@@ -225,6 +230,9 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     close_device();
     g.api = Direct3DCreate8(D3D_SDK_VERSION);
     BOOL pages = display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
+    // A previous driver can only exchange a pair. Preserve the old
+    // two-page fallback on systems that cannot rotate three pages.
+    BOOL triple = colors == 3 && pages && triple_supported();
     BOOL lockable = aux && g.api && virtual_screen() &&
         SUCCEEDED(IDirect3D8_CheckDeviceFormat(g.api, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5,
                   D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D16_LOCKABLE)) &&
@@ -232,7 +240,8 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
                   D3DFMT_R5G6B5, D3DFMT_D16_LOCKABLE));
     g.pp = (D3DPRESENT_PARAMETERS){
         .BackBufferWidth = w, .BackBufferHeight = h, .BackBufferFormat = D3DFMT_R5G6B5,
-        .BackBufferCount = 1, .SwapEffect = pages ? D3DSWAPEFFECT_FLIP : D3DSWAPEFFECT_DISCARD,
+        .BackBufferCount = triple ? 2 : 1,
+        .SwapEffect = pages ? D3DSWAPEFFECT_FLIP : D3DSWAPEFFECT_DISCARD,
         .hDeviceWindow = window,
         .EnableAutoDepthStencil = !!aux,
         .AutoDepthStencilFormat = lockable ? D3DFMT_D16_LOCKABLE : D3DFMT_D16,
@@ -305,7 +314,7 @@ static BOOL available(void)
         if (SUCCEEDED(hr)) {
             g.page = g.swap_phase = 0;
             g.timing = virtual_screen() && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
-            g.bound_front = FALSE;
+            g.rotation = 0;
             g.pages = g.pp.SwapEffect == D3DSWAPEFFECT_FLIP && g.timing &&
                       display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
             if (!g.pages) g.state.front = FALSE;

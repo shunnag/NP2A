@@ -143,6 +143,7 @@ with TemporaryDirectory() as folder:
     path = Path(folder)
     for dx9, frames, draws, metal, direct in ((False, 24, 120, 648, 288), (True, 28, 136, 768, 328),
                                               (True, 32, 148, 836, 356), (True, 34, 154, 870, 370),
+                                              (False, 72, 180, 768, 408), (True, 76, 196, 888, 448),
                                               (False, 4, 20, 108, 48), (True, 8, 36, 228, 88),
                                               (True, 0, 36, 228, 88)):
         for renderer in ("metal", "cpu"):
@@ -154,7 +155,8 @@ with TemporaryDirectory() as folder:
                                           f"metal={metal+delta if gpu else 0} direct={0 if gpu else direct+delta} "
                                           f"replays=0 replayed=0 refused={refused}\n")
                 try:
-                    app["check_raster"](path, 0, renderer, d3d9=dx9, aa=True, resolve=draws >= 148,
+                    app["check_raster"](path, 0, renderer, d3d9=dx9, aa=True, chain=frames > 48,
+                                         resolve=draws in (148, 154),
                                          resolve_alpha=draws == 154, aawin=frames < 10, aargb=frames == 0)
                 except SystemExit:
                     assert (n, calls, delta, refused) != (frames, draws, 0, 0)
@@ -227,6 +229,15 @@ with TemporaryDirectory() as folder:
             assert faces < 534 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 534
+    for ends, draws, faces in ((41, 156, 540), (48, 155, 540), (48, 156, 538), (48, 156, 540)):
+        (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=24 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", glide=True, glide_triple=True)
+        except SystemExit as error:
+            assert (ends, draws, faces) != (48, 156, 540) and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert (ends, draws, faces) == (48, 156, 540)
     for faces in (504, 538, 540):
         (path / "log").write_text(f"RS8 ends=18 draws=144 batches=12 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -551,6 +562,10 @@ with TemporaryDirectory() as folder:
         assert not any(getattr(depth, "rsdx9_" + name) for name in app["DX9_PROBES"])
     res = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-resolve"])
     assert res.rsdx9_aa and res.rsdx9_mode == "resolve"
+    chain = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-chain"])
+    assert chain.rsdx9_aa and chain.rsdx9_mode == "chain"
+    chain = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-chain", "--rsdx8-sw"])
+    assert chain.rsdx8_sw and chain.rsdx8_mode == "chain"
     res = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-resolve-alpha"])
     assert res.rsdx9_aa and res.rsdx9_resolve and res.rsdx9_mode == "resolvealpha"
     rgb = app["options"]([*window_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-aargb"])
@@ -570,6 +585,8 @@ with TemporaryDirectory() as folder:
     assert lodg.glide_lod and not lodg.glide_gamma and not lodg.glide_depth
     front = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-front"])
     assert front.glide_front and not front.glide_scanout
+    triple = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-triple"])
+    assert triple.glide_mode == "triple" and not triple.glide_front
     assert front.glide_mode == "front"
     lfb = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-lfb"])
     assert lfb.glide_mode == "lfb" and not lfb.glide_front
@@ -604,6 +621,9 @@ with TemporaryDirectory() as folder:
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-front", "--glide-scanout"],
                          capture_output=True, env={**os.environ, "LC_ALL": "C"})
     assert bad.returncode == 2 and b"--glide-front requires" in bad.stderr, bad.stderr
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-front", "--glide-triple"],
+                         capture_output=True)
+    assert bad.returncode == 2 and b"--glide-triple requires" in bad.stderr, bad.stderr
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-lfb", "--glide-front"],
                          stderr=subprocess.PIPE)
     assert bad.returncode == 2 and b"--glide-lfb requires" in bad.stderr, bad.stderr
@@ -652,6 +672,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-aniso"], b"--rsdx9-aniso requires"),
         (["--rsdx9-scanout"], b"--rsdx9-scanout requires"),
         (["--glide-front"], b"--glide-front requires"),
+        (["--glide-triple"], b"--glide-triple requires"),
         (["--glide-lfb"], b"--glide-lfb requires"),
         (["--glide-aux16"], b"--glide-aux16 requires"),
         (["--glide-pipe"], b"--glide-pipe requires"),
@@ -663,6 +684,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--rsdx9-aa"], b"--rsdx9-aa requires"),
+        (["--rsdx9-chain"], b"--rsdx9-chain requires"),
         (["--rsdx9-resolve"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aawin"], b"--rsdx9-aawin requires"),
         (["--glide-depth"], b"--glide-depth requires"),
@@ -679,12 +701,15 @@ with TemporaryDirectory() as folder:
         (["--rsdx8-keep"], b"no Direct3D 8 scene"),
         (["--rsdx8-dynamic"], b"no Direct3D 8 scene"),
         (["--rsdx8-aa"], b"no Direct3D 8 scene"),
+        (["--rsdx8-chain"], b"no Direct3D 8 scene"),
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-aa", "--rsdx9-lockz"], b"--rsdx9-aa requires"),
         (["--rsdx9-aa", "--rsdx9-ddi9"], b"--rsdx9-aa requires"),
+        (["--rsdx9-aa", "--rsdx9-chain"], b"--rsdx9-chain requires"),
+        (["--rsdx9-chain", "--rsdx9-aawin"], b"--rsdx9-aawin requires"),
         (["--rsdx9-resolve", "--rsdx9-lockz"], b"--rsdx9-resolve requires"),
         (["--rsdx9-resolve-alpha", "--rsdx9-aawin"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aa", "--rsdx9-aawin"], b"--rsdx9-aawin requires"),

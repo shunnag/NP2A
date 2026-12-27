@@ -99,13 +99,19 @@ static BOOL aa_surround(const D3DLOCKED_RECT *r, BOOL before)
     return TRUE;
 }
 
-static BOOL aa_read(BOOL fixed, unsigned pass, BOOL before)
+static BOOL aa_capture(void)
 {
 #if DIRECT3D_VERSION >= 0x0900
     TRY("Read AA front", dev->lpVtbl->GetFrontBufferData(dev, 0, aa_front));
 #else
     TRY("Read AA front", dev->lpVtbl->GetFrontBuffer(dev, aa_front));
 #endif
+    return TRUE;
+}
+
+static BOOL aa_read(BOOL fixed, unsigned pass, BOOL before)
+{
+    if (!aa_capture()) return FALSE;
     D3DLOCKED_RECT r;
     TRY("Lock AA copy", aa_front->lpVtbl->LockRect(aa_front, &r, NULL, D3DLOCK_READONLY));
     BOOL ok = r.pBits && r.Pitch >= (int)width*4 && !(r.Pitch & 3) && (unsigned)r.Pitch <= 0x7fffffffu/height;
@@ -144,29 +150,14 @@ static BOOL aa_move(unsigned pass)
     return TRUE;
 }
 
-static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
+static BOOL aa_open(ZApi *api, D3DPRESENT_PARAMETERS *p)
 {
-    BOOL fixed = type == 1;
-    D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
-    if (aa_argb) color = D3DFMT_A8R8G8B8;
-    D3DFORMAT depth = packed ? D3DFMT_D24S8 : D3DFMT_D16;
-    if (!aa_caps(api, color, type) || !aa_caps(api, depth, type)) return FALSE;
-    D3DPRESENT_PARAMETERS p = {.BackBufferWidth=width,.BackBufferHeight=height,.BackBufferFormat=color,
-        .BackBufferCount=1,.MultiSampleType=type,.SwapEffect=D3DSWAPEFFECT_DISCARD,.hDeviceWindow=window,
-        .EnableAutoDepthStencil=TRUE,.AutoDepthStencilFormat=depth};
-    if (aa_windowed) {
-        p.Windowed = TRUE;
-        p.BackBufferWidth = aa_width = aa_count == 2 ? 320 : AA_W;
-        p.BackBufferHeight = aa_height = aa_count == 2 ? 240 : AA_H;
-        if (!aa_move(0)) return FALSE;
-    }
-#if DIRECT3D_VERSION >= 0x0900
-    if (fixed) p.MultiSampleQuality = aa_count == 4;
-#endif
+    unsigned count = p->BackBufferCount;
     if (!dev) {
         DWORD vp = software ? D3DCREATE_SOFTWARE_VERTEXPROCESSING : D3DCREATE_HARDWARE_VERTEXPROCESSING;
-        TRY("Create AA device", api->lpVtbl->CreateDevice(api, 0, D3DDEVTYPE_HAL, window, vp, &p, &dev));
-    } else TRY("Reset AA device", dev->lpVtbl->Reset(dev, &p));
+        TRY("Create AA device", api->lpVtbl->CreateDevice(api, 0, D3DDEVTYPE_HAL, window, vp, p, &dev));
+    } else TRY("Reset AA device", dev->lpVtbl->Reset(dev, p));
+    if (p->BackBufferCount != count) return aa_error("Back buffer count");
     D3DDEVICE_CREATION_PARAMETERS created;
     TRY("AA creation parameters", dev->lpVtbl->GetCreationParameters(dev, &created));
     if (created.DeviceType != D3DDEVTYPE_HAL ||
@@ -185,6 +176,31 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
 #endif
     AA_STATE(LIGHTING,FALSE);
     AA_STATE(CULLMODE,D3DCULL_NONE);
+    return TRUE;
+}
+
+#include "chain.h"
+
+static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
+{
+    BOOL fixed = type == 1;
+    D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
+    if (aa_argb) color = D3DFMT_A8R8G8B8;
+    D3DFORMAT depth = packed ? D3DFMT_D24S8 : D3DFMT_D16;
+    if (!aa_caps(api, color, type) || !aa_caps(api, depth, type)) return FALSE;
+    D3DPRESENT_PARAMETERS p = {.BackBufferWidth=width,.BackBufferHeight=height,.BackBufferFormat=color,
+        .BackBufferCount=chain_test ? (aa_count == 2 ? 2 : 3) : 1,.MultiSampleType=type,.SwapEffect=D3DSWAPEFFECT_DISCARD,.hDeviceWindow=window,
+        .EnableAutoDepthStencil=TRUE,.AutoDepthStencilFormat=depth};
+    if (aa_windowed) {
+        p.Windowed = TRUE;
+        p.BackBufferWidth = aa_width = aa_count == 2 ? 320 : AA_W;
+        p.BackBufferHeight = aa_height = aa_count == 2 ? 240 : AA_H;
+        if (!aa_move(0)) return FALSE;
+    }
+#if DIRECT3D_VERSION >= 0x0900
+    if (fixed) p.MultiSampleQuality = aa_count == 4;
+#endif
+    if (!aa_open(api, &p)) return FALSE;
     AA_STATE(ZENABLE,TRUE);
     AA_STATE(ZFUNC,D3DCMP_LESS);
     AA_STATE(ZWRITEENABLE,TRUE);
@@ -251,6 +267,7 @@ static BOOL aa_run(ZApi *api)
             bits = i&1 ? 32 : 16;
         }
         D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
+        if (chain_test && !(ok = chain_mode(api, 1 + i/2))) break;
         BOOL packed = bits == 32 && SUCCEEDED(api->lpVtbl->CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
                             color, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24S8));
         for (aa_count = 2; aa_count <= 4; aa_count += 2) {
@@ -278,7 +295,11 @@ static BOOL aa_run(ZApi *api)
 
 static void aa_message(char *message, unsigned version, BOOL ok)
 {
-    if (ok && aa_argb) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
+    if (ok && chain_test) wsprintfA(message, "Direct3D %u HAL - %u flips, %u matching pixels\r\n"
+                      "2 to 4 pages / 16 and 32 bit, front and retained backs\r\n"
+                      "2x and 4x DISCARD - %u frames, %u matching pixels",
+                      version, chain_frames, chain_pixels, aa_frames, samples);
+    else if (ok && aa_argb) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
                       "Windowed ARGB 320 x 240 and 512 x 384\r\n"
                       "2x and 4x, back buffer alpha, visible RGB, desktop border", version, aa_frames, samples);
     else if (ok && aa_windowed) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
@@ -291,5 +312,5 @@ static void aa_message(char *message, unsigned version, BOOL ok)
                       version, aa_frames, samples, aa_frames == 28 ? ", NONMASKABLE" : "");
     else wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %ux, %u frames, %u pixels\r\n"
                    "(%u, %u) expected %06x, got %06x", operation, hr, width, height, bits,
-                   aa_count, aa_frames, samples, aa_x, aa_y, expected, actual);
+                   aa_count, aa_frames+chain_frames, samples+chain_pixels, aa_x, aa_y, expected, actual);
 }

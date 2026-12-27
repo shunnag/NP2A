@@ -784,8 +784,9 @@ void start(void)
     skin = !lstrcmpiA(mode, "skin");
     transform = skin || texture_target || cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
     aa_windowed = !lstrcmpiA(name, "aawin") || !lstrcmpiA(name, "swaawin");
-    sample_test = aa_windowed || !lstrcmpiA(name, "aa") || !lstrcmpiA(name, "swaa");
-    if (sample_test) software = !lstrcmpiA(name, "swaa") || !lstrcmpiA(name, "swaawin");
+    chain_test = !lstrcmpiA(name, "chain") || !lstrcmpiA(name, "swchain");
+    sample_test = chain_test || aa_windowed || !lstrcmpiA(name, "aa") || !lstrcmpiA(name, "swaa");
+    if (sample_test) software = !lstrcmpiA(name, "swchain") || !lstrcmpiA(name, "swaa") || !lstrcmpiA(name, "swaawin");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
     if (sample_test && window && GetForegroundWindow() == window) SetCursor(LoadCursorA(NULL, IDC_ARROW));

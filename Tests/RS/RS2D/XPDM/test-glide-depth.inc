@@ -16,6 +16,23 @@ static void check_glide_depth(ND2 *d)
                !rs8_glide_selectors(p) && !rs8_glide_mode(p));
         for (unsigned k = 1; k < 32; ++k) assert(!rs8_glide_page_valid(p ^ (1u << k)));
     }
+    const unsigned step = RS8_GLIDE_PAGE_STEP, back = RS8_GLIDE_PAGE_TAG, front = back | 1;
+    assert(rs8_glide_page_valid(step) && !rs8_glide_swap_valid(step) &&
+           !rs8_glide_selectors(step) && !rs8_glide_mode(step));
+    for (unsigned k = 0; k < 32; ++k) assert(!rs8_glide_page_valid(step ^ (1u << k)));
+    // Selecting the visible page on a pair and on a three-page chain.
+    assert(rs8_glide_page_matches(front, 0, 0, 1, 0));
+    assert(rs8_glide_page_matches(back, 0, 1, 0, 1));
+    assert(!rs8_glide_page_matches(step, 0, 0, 1, 0));
+    assert(rs8_glide_page_matches(step, 0, 0, 1, 2));
+    assert(rs8_glide_page_matches(front, 0, 1, 2, 0));
+    assert(rs8_glide_page_matches(back, 0, 2, 0, 1));
+    assert(!rs8_glide_page_matches(step, 1, 0, 1, 2));
+    assert(!rs8_glide_page_matches(front, 0, 0, 1, 2));
+    assert(!rs8_glide_page_matches(back, 0, 1, 2, 0));
+    assert(!rs8_glide_page_matches(front, 0, 1, 1, 0));
+    assert(!rs8_glide_page_matches(back, 0, 1, 0, 0));
+    assert(!rs8_glide_page_matches(0, 0, 1, 0, 2));
     assert(!rs8_glide_beam_valid(0) && !rs8_glide_beam_valid(~0u));
     assert(rs8_glide_beam_valid(RS8_GLIDE_BEAM_TAG | (1343u << 16) | 805 | RS8_GLIDE_BLANK |
                                 RS8_GLIDE_PENDING | RS8_GLIDE_BUSY));

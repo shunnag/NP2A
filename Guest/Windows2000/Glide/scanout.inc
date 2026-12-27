@@ -18,18 +18,25 @@ unsigned WINAPI grSstVideoLine(void) { return display_sample() & 1023; }
 BOOL WINAPI grSstVRetraceOn(void) { return !!(display_sample() & RS8_GLIDE_BLANK); }
 unsigned WINAPI grBufferNumPending(void) { return !!(display_sample() & RS8_GLIDE_PENDING); }
 
-// D3D8 always renders into its back surface. On the RS display a
-// private, one-shot Present exchanges the two DirectDraw handles
-// without moving scanout. Neither page is copied, and the shared
-// depth surface stays bound. Only a real swap advances g.page.
+// D3D8 draws into back buffer zero. Reach the displayed page with
+// one or two private Presents that rotate only DirectDraw's chain.
+// Keep track after each success, including a failure partway through.
+// The shared depth surface stays bound. Only a real swap advances g.page.
 static BOOL select_page(BOOL front)
 {
-    if (front == g.bound_front) return TRUE;
+    if (!g.dev || !g.pp.BackBufferCount || g.pp.BackBufferCount > 2 ||
+        g.rotation > g.pp.BackBufferCount) return FALSE;
+    unsigned goal = front ? g.pp.BackBufferCount : 0;
+    if (g.rotation == goal) return TRUE;
     if (!g.pages || g.scene || g.locked || g.lost) return FALSE;
-    if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS,
-                                                  RS8_GLIDE_PAGE_TAG | (unsigned)front)) ||
-        !success(IDirect3DDevice8_Present(g.dev, NULL, NULL, NULL, NULL))) return FALSE;
-    g.bound_front = front;
+    while (g.rotation != goal) {
+        unsigned next = g.rotation == g.pp.BackBufferCount ? 0 : g.rotation + 1;
+        unsigned marker = !next ? RS8_GLIDE_PAGE_TAG :
+                          next == g.pp.BackBufferCount ? RS8_GLIDE_PAGE_TAG | 1 : RS8_GLIDE_PAGE_STEP;
+        if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, marker)) ||
+            !success(IDirect3DDevice8_Present(g.dev, NULL, NULL, NULL, NULL))) return FALSE;
+        g.rotation = next;
+    }
     return TRUE;
 }
 
@@ -56,7 +63,7 @@ unsigned WINAPI grSstStatus(void)
     if (g.used || g.scene) end_scene();
     unsigned sample = display_sample();
     unsigned pending = !!(sample & RS8_GLIDE_PENDING);
-    unsigned visible = g.page ^ pending;
+    unsigned visible = !pending ? g.page : g.page ? g.page - 1 : g.pp.BackBufferCount;
     // Command FIFOs have room. VRETRACE is active low on the SST.
     return 0x0ffff03fu | ((sample & RS8_GLIDE_BLANK) ? 0 : 1u << 6) |
            ((sample & RS8_GLIDE_BUSY) ? (1u << 9) | (1u << 7) : 0) |
@@ -76,5 +83,6 @@ void WINAPI grBufferSwap(int interval)
         if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS,
                                                     rs8_glide_swap(interval, g.swap_phase)))) return;
     }
-    if (success(IDirect3DDevice8_Present(g.dev, NULL, NULL, NULL, NULL))) g.page ^= 1;
+    if (success(IDirect3DDevice8_Present(g.dev, NULL, NULL, NULL, NULL)))
+        g.page = g.page == g.pp.BackBufferCount ? 0 : g.page + 1;
 }

@@ -212,12 +212,14 @@ def dx9_counts(probes):
 
 
 def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False, glide_mirror=False,
-                 glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_aux16=False,
+                 glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False,
+                 glide_aux16=False,
                  d3d9=False, software=False, lockz=False, aa=False, resolve=False, resolve_alpha=False,
-                 aawin=False, aargb=False, **probes):
+                 aawin=False, aargb=False, chain=False, **probes):
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
     require(not resolve or (d3d9 and aa and not aawin), "Offscreen resolve requires full-screen Direct3D 9 AA")
     require(not resolve_alpha or resolve, "Multisample alpha requires offscreen resolve")
+    require(not chain or (aa and not aawin and not resolve), "Flip chains require full-screen AA")
     require(not aawin or aa, "Windowed AA requires a sample test")
     require(not aargb or (aawin and d3d9), "Back buffer alpha requires a Direct3D 9 window")
     # Keep private file paths and unrelated app output out of test logs.
@@ -253,6 +255,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # front batch, then a final front draw with no presentation.
         faces += 3 * 10
         minimum_draws += 3 * 3
+    if glide_triple:
+        # Six front strips per mode. Each has a hidden page clear and
+        # a visible draw. Both precede the ordinary two-frame probe.
+        faces += 3 * 6 * 2
+        minimum_draws += 3 * 6 * 2
+        frames += 3 * 6 * 2
     if n["ps20"]:
         # The two pretransformed probes use one strip each. The paired
         # vertex / pixel probe has two overlapping strips per mode.
@@ -360,10 +368,18 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             frames += 2 * formats
             minimum_draws += 6 * formats
             faces += (14 if direct else 34) * formats
+        if chain:
+            # Each mode has eight FLIP frames. Visit the extra backs
+            # explicitly on the first two frames of each format.
+            frames += 48
+            minimum_draws += 48 + 12
+            faces += (48 + 12) * 2
         require(ends == frames and draws == minimum_draws and not (metal and direct or replays or replayed),
                 "Incomplete multisample pass or fallback")
     require(ends >= frames and draws >= minimum_draws and metal + direct + replayed == faces and not refused,
             "Incomplete RS8 draw stream")
+    if chain:
+        print(f"Direct3D {9 if d3d9 else 8}: 48 flips, 2 to 4 pages, 176,128 front and back pixels match")
     if glide or d3d9:
         require(not replays and not replayed, "Probe required software replay")
     if renderer == "metal":
@@ -394,7 +410,7 @@ def glide_gamma_rgb(pixel, api):
 
 
 def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, gamma=False, lod=False,
-                front=False, lfb=False, aux16=False, pipe=False):
+                front=False, lfb=False, aux16=False, pipe=False, triple=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -467,12 +483,16 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
                     elif rgb != expected:
                         raise SystemExit(f"Glide pixel ({x}, {y}): expected {expected:04x}, got {rgb:04x}")
     pixels = len(pattern) * 32 * 256
-    samples = 6 * pixels
+    frames, samples = 6, 6 * pixels
     if front:
         samples = 6 * 5 * 32 * 256 + 3 * 6 * 32 * 256
+    if triple:
+        # Three row reads per swap plus the last four recycled pages.
+        frames += 3 * 6
+        samples += 3 * (6 * 3 + 4) * 32 * 256
     if aux16 or pipe:
         print(f"Glide {api}: 49,152 guest depth samples match")
-    print(f"Glide {api}: 6 frames, {samples:,} guest samples, {pixels:,} displayed pixels match")
+    print(f"Glide {api}: {frames} frames, {samples:,} guest samples, {pixels:,} displayed pixels match")
 
 
 def check_aa_rows(rows, d3d9, software, windowed=False):
@@ -1084,13 +1104,13 @@ def playback(args, binary, path, profile=None):
         check_tiles(capture, first, args.voodoo2 if args.rshal_modes else 0, args.rshal_light)
     elif args.rsdx8_fd:
         capture = result / f"frame-{args.frames:06d}.png"
-        aa = args.rsdx8_mode in ("aa", "aawin")
+        aa = args.rsdx8_mode in ("aa", "aawin", "chain")
         if aa:
             check_aa(capture, False, args.rsdx8_sw, args.rsdx8_mode == "aawin")
         else:
             check_d3d8(capture, args.voodoo2, args.rsdx8_mode, args.rsdx8_sw)
         check_raster(path, args.voodoo2, args.rsdx8_renderer, lockz=args.rsdx8_mode == "lockz",
-                     aa=aa, aawin=args.rsdx8_mode == "aawin")
+                     aa=aa, aawin=args.rsdx8_mode == "aawin", chain=args.rsdx8_mode == "chain")
         if args.rsdx8_png:
             with private_output(args.rsdx8_png) as dest:
                 dest.write(capture.read_bytes())
@@ -1110,17 +1130,17 @@ def playback(args, binary, path, profile=None):
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20,
                                args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
-                     lockz=args.rsdx9_lockz, aa=args.rsdx9_aa, resolve=args.rsdx9_resolve,
+                     lockz=args.rsdx9_lockz, aa=args.rsdx9_aa, chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,
                      resolve_alpha=args.rsdx9_resolve_alpha, aawin=args.rsdx9_aawin, aargb=args.rsdx9_aargb,
                      **probes)
     elif args.glide_fd:
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key,
                     args.glide_pair, args.glide_mirror, args.glide_depth, args.glide_gamma, args.glide_lod,
-                    args.glide_front, args.glide_lfb, args.glide_aux16, args.glide_pipe)
+                    args.glide_front, args.glide_lfb, args.glide_aux16, args.glide_pipe, args.glide_triple)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
                      glide_lod=args.glide_lod, glide_scanout=args.glide_scanout, glide_front=args.glide_front,
-                     glide_aux16=args.glide_aux16)
+                     glide_triple=args.glide_triple, glide_aux16=args.glide_aux16)
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -1185,6 +1205,7 @@ def options(argv=None, *, training=False):
     probe.add_argument("--rsdx9-fd", type=int, metavar="FRAME", help="test the system Direct3D 9 HAL on RS-GPU")
     p.add_argument("--rsdx9-sw", action="store_true", help="use Direct3D 9 software vertex processing")
     p.add_argument("--rsdx9-lockz", action="store_true", help="test lockable D16 with the base Direct3D 9 probes")
+    p.add_argument("--rsdx9-chain", action="store_true", help="check 2-4 full-screen pages with FLIP and multisample DISCARD")
     p.add_argument("--rsdx9-aa", action="store_true", help="check 2x/4x and NONMASKABLE full-screen resolve")
     p.add_argument("--rsdx9-aawin", action="store_true", help="check windowed 2x/4x and NONMASKABLE after moving and resizing")
     p.add_argument("--rsdx9-aargb", action="store_true", help="check a windowed ARGB back buffer before and after Present (DDI 9)")
@@ -1205,6 +1226,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-gamma", action="store_true", help="check corrected output and unchanged RGB565 memory")
     p.add_argument("--glide-lod", action="store_true", help="check signed TMU bias, truncation and 4x4 mip dithering")
     p.add_argument("--glide-scanout", action="store_true", help="check CRT position, pending swaps and intervals 0 to 4")
+    p.add_argument("--glide-triple", action="store_true", help="check three-page rotation, visible and hidden contents")
     p.add_argument("--glide-front", action="store_true", help="check independent front and back drawing, locks and swaps")
     p.add_argument("--glide-lfb", action="store_true", help="check 16/32-bit LFB formats, byte order and partial updates")
     p.add_argument("--glide-aux16", action="store_true", help="check raw ZA16 and colour+depth LFB writes and depth tests")
@@ -1229,6 +1251,7 @@ def options(argv=None, *, training=False):
         ("state", "check Direct3D 8 state blocks on RS-GPU"),
         ("keep", "preserve locked back-buffer pixels through draws and partial clears (RS-GPU 0.7.12)"),
         ("lockz", "test D16 locks and depth comparisons (RS-GPU 0.7.20 or 0.8.31)"),
+        ("chain", "test 2-4 full-screen pages with FLIP and multisample DISCARD"),
         ("aa", "test 2x and 4x full-screen resolve (RS-GPU 0.7.22 or 0.8.33)"),
         ("aawin", "test 2x and 4x after moving and resizing a window (RS-GPU 0.7.23 or 0.8.34)"),
         ("dynamic", "test discard and partial texture updates (RS-GPU 0.7.21 or 0.8.32)"),
@@ -1284,7 +1307,7 @@ def options(argv=None, *, training=False):
     # Mirror includes pair, and pair includes key. Each of the other
     # switches selects a distinct guest command and expected image.
     args.glide_mode = "mirror" if args.glide_mirror else "pair" if args.glide_pair else "key" if args.glide_key else ""
-    for mode in ("depth", "gamma", "lod", "scanout", "front", "lfb", "aux16", "pipe"):
+    for mode in ("depth", "gamma", "lod", "scanout", "front", "triple", "lfb", "aux16", "pipe"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:
                 p.error(f"--glide-{mode} requires --glide-fd without other Glide probes")
@@ -1311,6 +1334,11 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-aa requires --rsdx9-fd without other Direct3D 9 scenes")
         args.rsdx9_mode = "aa"
+    if args.rsdx9_chain:
+        if args.rsdx9_fd is None or args.rsdx9_mode:
+            p.error("--rsdx9-chain requires --rsdx9-fd without other Direct3D 9 scenes")
+        args.rsdx9_aa = True
+        args.rsdx9_mode = "chain"
     if args.rsdx9_aargb:
         args.rsdx9_aawin = True
     if args.rsdx9_aawin:
@@ -1348,7 +1376,7 @@ def options(argv=None, *, training=False):
         args.rsdx8_mode = "tl" if args.rsdx8_tl else ""
     if args.rsdx8_sw and args.rsdx8_mode not in ("buffer", "bump", "triple", "wide", "color",
                                                 "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "vspec", "lockz",
-                                                "dynamic", "aa", "aawin"):
+                                                "dynamic", "aa", "aawin", "chain"):
         p.error("--rsdx8-sw requires a scene with software vertex support")
     if args.presentation_start is not None and not (args.presentation_window and 0 < args.presentation_start < args.frames):
         p.error("--presentation-start requires --presentation-window and a positive frame before the end")
@@ -1378,7 +1406,7 @@ def options(argv=None, *, training=False):
         p.error("--rshal-png, --rshal-flip, --rshal-modes and --rshal-light require --rshal-fd")
     if args.rsdx8_fd is not None:
         if args.rsdx8_mode in ("skin", "state", "keep", "channels", "lod", "aniso", "scanout", "vspec",
-                                "lockz", "dynamic", "aa", "aawin") and args.display != "rs-gpu":
+                                "lockz", "dynamic", "aa", "aawin", "chain") and args.display != "rs-gpu":
             p.error(f"--rsdx8-{args.rsdx8_mode} requires --display rs-gpu")
         size = dx8_layout(args.voodoo2)[:2]
         if (not (args.display == "rs-gpu" or (args.display == "npdisp" and args.voodoo2)) or not args.llvm_mingw

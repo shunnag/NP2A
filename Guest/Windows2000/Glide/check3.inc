@@ -50,11 +50,29 @@ static BOOL query3(void)
         !grGetProcAddress("guFogGenerateExp") || !grGetProcAddress("guFogGenerateExp2") ||
         grGetProcAddress("grMissing"))
         return FALSE;
-    Query q = {-1, 0, 2, 1}, modes[4] = {0};
+    if (triple_test) {
+        Query any = {-1, -1, -1, -1};
+        static Query all[13];
+        all[12].mode = 42;
+        if (grQueryResolutions(&any, NULL) != 12 * sizeof(Query) ||
+            grQueryResolutions(&any, all) != 12 * sizeof(Query) || all[12].mode != 42) return FALSE;
+        unsigned seen = 0;
+        for (unsigned i = 0; i < 12; ++i) {
+            Query m = all[i];
+            unsigned mode = m.mode == 7 ? 0 : m.mode == 8 ? 1 : m.mode == 12 ? 2 : 3;
+            if (mode == 3 || m.rate || (m.colors != 2 && m.colors != 3) || (unsigned)m.aux > 1) return FALSE;
+            seen |= 1u << (mode * 4 + (m.colors - 2) * 2 + m.aux);
+        }
+        if (seen != 0xfff) return FALSE;
+        any.colors = 4;
+        if (grQueryResolutions(&any, NULL)) return FALSE;
+    }
+    Query q = {-1, 0, triple_test ? 3 : 2, 1}, modes[4] = {0};
     modes[3].mode = 42;
     return grQueryResolutions(&q, NULL) == 3 * sizeof(Query) &&
            grQueryResolutions(&q, modes) == 3 * sizeof(Query) &&
-           modes[0].mode == 7 && modes[1].mode == 8 && modes[2].mode == 12 && modes[3].mode == 42;
+           modes[0].mode == 7 && modes[1].mode == 8 && modes[2].mode == 12 && modes[3].mode == 42 &&
+           modes[0].colors == q.colors && modes[1].colors == q.colors && modes[2].colors == q.colors;
 }
 
 static BOOL setup3(unsigned context)

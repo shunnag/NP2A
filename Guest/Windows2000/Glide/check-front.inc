@@ -20,6 +20,40 @@ static BOOL front_row(unsigned buffer, const WORD colors[8])
     return TRUE;
 }
 
+// Paint a distinct hidden row and change the front independently.
+// Two swaps later the edited front must come back as the new back.
+static BOOL check_triple(void)
+{
+    static const DWORD colors[] = {0xffff0000,0xff00ff00,0xff0000ff,0xffffff00,0xffff00ff,0xff00ffff};
+    static const WORD rgb[] = {0xf800,0x07e0,0x001f,0xffe0,0xf81f,0x07ff};
+    WORD pages[3][8] = {{0}};
+    grColorCombine(1, 0, 0, 0, FALSE);
+    for (unsigned i = 0; i < 6; ++i) {
+        unsigned front = i % 3, back = (i + 1) % 3;
+        step = "Third page";
+        if (!wait_swap(front) || (i >= 2 && !front_row(BACK, pages[back]))) return FALSE;
+        grRenderBuffer(BACK);
+        grBufferClear(colors[i], 0, 65535);
+        grRenderBuffer(FRONT);
+        grBufferClear(0, 0, 65535);
+        tile(40+i, 0xffffffff);
+        for (unsigned j = 0; j < 8; ++j) {
+            pages[back][j] = rgb[i];
+            pages[front][j] = j == i ? 0xffff : 0;
+        }
+        step = "Triple front";
+        if (!front_row(FRONT, pages[front]) || !wait_swap(front)) return FALSE;
+        grRenderBuffer(BACK);
+        step = "Triple back";
+        if (!front_row(BACK, pages[back])) return FALSE;
+        grBufferSwap(i % 3);
+        ++frames;
+        step = "Triple swap";
+        if (!wait_swap(back) || !front_row(FRONT, pages[back])) return FALSE;
+    }
+    return TRUE;
+}
+
 static BOOL check_front(void)
 {
     static const WORD hidden[] = {0xffff,31,31,31,31,31,31,31};

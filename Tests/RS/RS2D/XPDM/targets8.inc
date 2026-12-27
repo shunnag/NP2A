@@ -122,31 +122,32 @@ static BOOL prepare_target8(Frame *f, BOOL clearing)
     return TRUE;
 }
 
-static void flip_surface8(Frame *f, DWORD oldFront, DWORD newFront)
+static void flip_surface8(Frame *f, DWORD nextBack, DWORD newFront)
 {
     for (DWORD i = 0; i < f->surfaces; ++i) {
         Surface8 *p = f->surface + i;
         if (p->depth) continue;
-        if (p->base == newFront) p->base = oldFront;
-        else if (p->base == oldFront) p->base = newFront;
+        if (p->base == newFront) p->base = nextBack;
+        else if (p->base == nextBack) p->base = newFront;
     }
 }
 
 // The runtime can present while an offscreen target is still bound.
 // Back-buffer handles are first announced at a flip in that case,
 // and the next SETRENDERTARGET2 can precede any CreateSurfaceEx.
-static BOOL flip_chain9(Frame *f, DWORD oldFront, DWORD newFront, DWORD backKey, DWORD frontKey,
+static BOOL flip_registered8(Frame *f, DWORD nextBack, DWORD newFront, DWORD backKey, DWORD frontKey,
                         DWORD pitch, DWORD width, DWORD height)
 {
     // NT5 changes both the role and the handle of the writable page.
+    // After moving aliases, restore the physical keys of both pages.
     // The hidden sample allocation belongs to the logical back buffer.
     Surface8 *rendered = surface8(f, frontKey);
     DWORD type = rendered ? rendered->sample_type : 0, base = rendered ? rendered->sample_base : 0;
-    flip_surface8(f, oldFront, newFront);
+    flip_surface8(f, nextBack, newFront);
     if (frontKey && frontKey != backKey &&
         !keep_surface8(f, frontKey, newFront, pitch, width, height, FALSE)) return FALSE;
     if (!backKey) return TRUE;
-    if (!keep_surface8(f, backKey, oldFront, pitch, width, height, FALSE)) return FALSE;
+    if (!keep_surface8(f, backKey, nextBack, pitch, width, height, FALSE)) return FALSE;
     Surface8 *p = surface8(f, backKey);
     p->sample_type = type;
     p->sample_base = base;

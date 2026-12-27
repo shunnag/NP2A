@@ -48,8 +48,8 @@ def inputs(path, out):
 
 # A single value controls the installed binary checks, resource versions,
 # Windows INF and the installation guide for the integrated adapter.
-GPU_RELEASE = (0, 7, 23)
-GPU_DDI9_RELEASE = (0, 8, 34)
+GPU_RELEASE = (0, 7, 24)
+GPU_DDI9_RELEASE = (0, 8, 35)
 GPU_VERSION = ".".join(map(str, GPU_RELEASE))
 GPU_DDI9_VERSION = ".".join(map(str, GPU_DDI9_RELEASE))
 
@@ -398,7 +398,7 @@ def compare(tmp, args, installed, boot):
 
 
 def check(tmp):
-    for name in ("check", "parser8"):
+    for name in ("check", "flip8", "parser8"):
         check_parser(tmp, name)
     check_parser(tmp, "parser8", native_ddi8=True)
     check_parser(tmp, "parser8", native_ddi8=True, vertex_shader=True)

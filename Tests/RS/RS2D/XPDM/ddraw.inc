@@ -307,7 +307,10 @@ static DWORD APIENTRY rs_wait_blank(PDD_WAITFORVERTICALBLANKDATA d)
     return DDHAL_DRIVER_HANDLED;
 }
 #endif
-static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle, DWORD frontHandle);
+#ifdef RS_XPDM_GPU
+#include "flip8.inc"
+#endif
+static void flip_target(DWORD nextBack, DWORD newFront, DWORD backHandle, DWORD frontHandle, BOOL rotating);
 static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
 {
     Display *p = d->lpDD->dhpdev;
@@ -331,6 +334,18 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
         (front->fpVidMem < back->fpVidMem + p->height * p->pitch &&
          back->fpVidMem < front->fpVidMem + p->height * p->pitch))
         return DDHAL_DRIVER_HANDLED;
+    PDD_SURFACE_LOCAL writable = d->lpSurfCurr;
+#ifdef RS_XPDM_GPU
+    writable = flip_successor(d->lpSurfCurr, d->lpSurfTarg);
+    if (writable != d->lpSurfCurr) {
+        PDD_SURFACE_GLOBAL g = video_surface(p, writable, &full);
+        DWORD size = p->height * p->pitch;
+        if (!g || g->lPitch != (LONG)p->pitch || g->wWidth != p->width || g->wHeight != p->height ||
+            (g->fpVidMem < front->fpVidMem + size && front->fpVidMem < g->fpVidMem + size) ||
+            (g->fpVidMem < back->fpVidMem + size && back->fpVidMem < g->fpVidMem + size))
+            return DDHAL_DRIVER_HANDLED;
+    }
+#endif
     EngAcquireSemaphore(lock);
     BOOL queued = FALSE;
     BOOL exchange = FALSE;
@@ -346,11 +361,11 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
     BOOL immediate = (d->dwFlags & DDFLIP_NOVSYNC) != 0;
     DWORD request = glide_swap_for(back->fpVidMem);
     if (rs8_glide_page_valid(request)) {
-        // Bind the visible page for a draw or a lock. DirectDraw still
-        // exchanges its two surfaces. Keep the CRT, its phase anchor
-        // and the status of real presentation requests untouched.
+        // Rotate DirectDraw's chain for a front draw or lock. Keep the CRT,
+        // phase anchor and status of real presentation requests untouched.
         DWORD scan = p->registers[ND2_SCAN / 4];
-        if (!p->front565 || scan != ((request & 1) ? front->fpVidMem : back->fpVidMem)) {
+        if (!p->front565 || !rs8_glide_page_matches(request, scan, front->fpVidMem,
+                                                    back->fpVidMem, writable->lpGbl->fpVidMem)) {
             d->ddRVal = DDERR_GENERIC;
             EngReleaseSemaphore(lock);
             return DDHAL_DRIVER_HANDLED;
@@ -387,10 +402,10 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
             p->pending_flip = queued || (p->wait_flip && state == (ND2_GPU_IMAGE | back->fpVidMem));
         }
 #endif
-        PDD_SURFACE_MORE more = d->lpSurfCurr->lpSurfMore;
+        PDD_SURFACE_MORE more = writable->lpSurfMore;
         PDD_SURFACE_MORE next = d->lpSurfTarg->lpSurfMore;
-        flip_target(front->fpVidMem, back->fpVidMem, more ? more->dwSurfaceHandle : 0,
-                    next ? next->dwSurfaceHandle : 0);
+        flip_target(writable->lpGbl->fpVidMem, back->fpVidMem, more ? more->dwSurfaceHandle : 0,
+                    next ? next->dwSurfaceHandle : 0, writable != d->lpSurfCurr);
         d->ddRVal = DD_OK;
     }
     EngReleaseSemaphore(lock);

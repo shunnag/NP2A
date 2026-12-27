@@ -117,9 +117,9 @@ static void test_blits9(void)
         assert(keep_surface8(&f, 16, VID+65536, 128, 64, 64, TRUE));
         // The first flip happens with an unrelated small target still bound.
         // The front and back handles alternate after each present.
-        assert(flip_chain9(&f, 0, FB_SIZE, 14, 15, 640*step, 640, 480));
+        assert(flip_registered8(&f, 0, FB_SIZE, 14, 15, 640*step, 640, 480));
         assert(surface8(&f, 14)->base == 0 && surface8(&f, 15)->base == FB_SIZE);
-        assert(flip_chain9(&f, FB_SIZE, 0, 15, 14, 640*step, 640, 480));
+        assert(flip_registered8(&f, FB_SIZE, 0, 15, 14, 640*step, 640, 480));
         assert(surface8(&f, 14)->base == 0 && surface8(&f, 15)->base == FB_SIZE);
         assert(f.target.base == VID && f.target.draw.width == 64 && f.handle == 12);
         surface8(&f, 15)->plain = TRUE;
@@ -367,7 +367,11 @@ static void test_ps9(void)
     assert(!f.glide_swap && f.packet.style.bias == token);
     assert(PS9(0x10008, 47, RS8_GLIDE_PAGE_TAG));
     assert(!f.glide_swap && f.packet.style.bias == RS8_GLIDE_PAGE_TAG);
+    assert(PS9(0x10008, 47, RS8_GLIDE_PAGE_STEP));
+    assert(!f.glide_swap && f.packet.style.bias == RS8_GLIDE_PAGE_STEP);
     f.glide_pages = TRUE;
+    assert(PS9(0x10008, 47, token, 0x10008, 47, RS8_GLIDE_PAGE_STEP));
+    assert(f.glide_swap == RS8_GLIDE_PAGE_STEP && f.packet.style.bias == token);
     assert(PS9(0x10008, 47, token, 0x10008, 47, RS8_GLIDE_PAGE_TAG | 1));
     assert(f.glide_swap == (RS8_GLIDE_PAGE_TAG | 1) && f.packet.style.bias == token);
     assert(PS9(0x10008, 47, RS8_GLIDE_PAGE_TAG));

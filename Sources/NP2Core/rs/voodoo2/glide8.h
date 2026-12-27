@@ -15,10 +15,12 @@ enum {
     RS8_GLIDE_BEAM_QUERY = 0x52534742, RS8_GLIDE_BEAM_TAG = 0x48004000,
     RS8_GLIDE_BLANK = 0x8000, RS8_GLIDE_BUSY = 1 << 29, RS8_GLIDE_PENDING = 1 << 28,
     RS8_GLIDE_SWAP_TAG = 0x47574800,
-    // Exchanging the two DirectDraw handles without a scanout switch
+    // Advancing the DirectDraw chain without a scanout switch
     // makes the visible page accessible to the same D3D8 device.
     RS8_GLIDE_PAGE_QUERY = 0x52534750, RS8_GLIDE_PAGE_REPLY = 0x47500001,
-    RS8_GLIDE_PAGE_TAG = 0x47575000
+    RS8_GLIDE_PAGE_TAG = 0x47575000,
+    RS8_GLIDE_TRIPLE_QUERY = 0x52534754, RS8_GLIDE_TRIPLE_REPLY = 0x47540001,
+    RS8_GLIDE_PAGE_STEP = 0x47575432
 };
 
 static inline unsigned rs8_glide_beam_valid(unsigned sample)
@@ -40,7 +42,18 @@ static inline unsigned rs8_glide_swap_valid(unsigned token)
 
 static inline unsigned rs8_glide_page_valid(unsigned token)
 {
-    return (token & ~1u) == RS8_GLIDE_PAGE_TAG;
+    return (token & ~1u) == RS8_GLIDE_PAGE_TAG || token == RS8_GLIDE_PAGE_STEP;
+}
+
+// A selection never changes scanout. With three pages, the visible
+// one is reached by first rotating past the other hidden page.
+static inline unsigned rs8_glide_page_matches(unsigned token, unsigned scan, unsigned current,
+                                              unsigned target, unsigned next)
+{
+    if (current == target || target == next) return 0;
+    if (token == RS8_GLIDE_PAGE_STEP) return scan == current && current != next;
+    if (token == (RS8_GLIDE_PAGE_TAG | 1)) return scan == next;
+    return token == RS8_GLIDE_PAGE_TAG && scan == target;
 }
 
 static inline unsigned rs8_glide_tag(unsigned mode, int bias)

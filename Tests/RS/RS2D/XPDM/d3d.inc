@@ -111,22 +111,22 @@ static DWORD glide_swap_for(DWORD target)
     return owner->glide_swap;
 }
 #endif
-// DirectDraw exchanges fpVidMem after DdFlip. Keep the render target
+// DirectDraw advances to the next attached page. Keep the render target
 // on the back buffer without retaining a DirectDraw surface pointer.
-static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle, DWORD frontHandle)
+static void flip_target(DWORD nextBack, DWORD newFront, DWORD backHandle, DWORD frontHandle, BOOL rotating)
 {
     if (!owner) return;
     Render *r = &owner->target;
 #ifdef RS_XPDM_GPU
-    if (primary && primary->ddi9) {
-        if (!flip_chain9(owner, oldFront, newFront, backHandle, frontHandle,
+    if (primary && (primary->ddi9 || rotating)) {
+        if (!flip_registered8(owner, nextBack, newFront, backHandle, frontHandle,
                          primary->pitch, primary->width, primary->height)) owner->failed = TRUE;
-    } else flip_surface8(owner, oldFront, newFront);
+    } else flip_surface8(owner, nextBack, newFront);
 #endif
     if (r->base != newFront) return;
     if (owner->dirty || owner->inside) owner->failed = TRUE;
     owner->cleared = FALSE;
-    r->base = oldFront;
+    r->base = nextBack;
     if (backHandle) owner->handle = backHandle;
 #ifdef RS_XPDM_GPU
     owner->glide_front = owner->glide_swap == (RS8_GLIDE_PAGE_TAG | 1);
@@ -145,6 +145,30 @@ static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle, DWORD 
         (r->image && !image_valid(r, r->image)))
         owner->failed = TRUE;
 }
+#ifdef RS_XPDM_GPU
+// NT5 may omit CreateSurfaceEx for the other backs. A game can select
+// any of them before presenting, including the original primary after
+// one flip. Register the validated handles without changing the target.
+static void register_flip_pages8(const Display *p, PDD_SURFACE_LOCAL first)
+{
+    const Render *r = &owner->target;
+    const RECTL area = {0, 0, r->draw.width, r->draw.height};
+    PDD_SURFACE_LOCAL pages[3];
+    unsigned count = flip_peers(first, pages);
+    for (unsigned i = 0; i < count; ++i) {
+        PDD_SURFACE_LOCAL page = pages[i];
+        DWORD key = page->lpSurfMore ? page->lpSurfMore->dwSurfaceHandle : 0;
+        if (!key || surface8(owner, key) || sample_type8(page) ||
+            !(page->ddsCaps.dwCaps & (i ? DDSCAPS_3DDEVICE : DDSCAPS_FRONTBUFFER))) continue;
+        PDD_SURFACE_GLOBAL g = video_surface(p, page, &area);
+        if (g && !!g->fpVidMem == !!i && g->lPitch == (LONG)r->pitch &&
+            g->wWidth == r->draw.width && g->wHeight == r->draw.height &&
+            targets_valid(g->fpVidMem, g->wWidth, g->wHeight, g->lPitch, r->depth, r->zPitch, r->rgb565))
+            keep_surface8(owner, key, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, FALSE);
+    }
+}
+#endif
+
 static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
 {
     d->ddrval = DDERR_UNSUPPORTED;
@@ -249,6 +273,9 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
             EngReleaseSemaphore(lock);
             return DDHAL_DRIVER_HANDLED;
         }
+#endif
+#ifdef RS_XPDM_GPU
+        if ((caps & DDSCAPS_FLIP) && !type) register_flip_pages8(adapter, d->lpDDS);
 #endif
         d->dwhContext = owner->id;
         d->ddrval = DD_OK;

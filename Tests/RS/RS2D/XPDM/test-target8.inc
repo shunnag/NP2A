@@ -72,6 +72,22 @@ static void test_targets8(void)
         assert(keep_surface8(&f, i, 3 * FB_SIZE + 32 * i, 16, 4, 2, FALSE));
     assert(!keep_surface8(&f, 9000, 4 * FB_SIZE, 16, 4, 2, FALSE));
     assert(keep_surface8(&f, 3, 4 * FB_SIZE, 16, 4, 2, FALSE));
+    // The physical handles remain selectable in every order, including
+    // the original primary, even after it has become an extra back.
+    for (unsigned n = 3; n <= 4; ++n) {
+        const DWORD handle[] = {0x4182u, back, tex, 0xf8237u};
+        memset(&f, 0, sizeof f);
+        assert(keep_surface8(&f, zi, 5*FB_SIZE, 1280, 640, 480, SURFACE_D16));
+        for (unsigned j = 0; j < n; ++j)
+            assert(keep_surface8(&f, handle[j], j*FB_SIZE, 2560, 640, 480, FALSE));
+        for (unsigned i = 0; i < n*2; ++i) {
+            DWORD front = (i+1)%n, next = (i+2)%n;
+            assert(flip_registered8(&f, next*FB_SIZE, front*FB_SIZE, handle[next], handle[front],
+                                    2560, 640, 480));
+            for (unsigned j = 0; j < n; ++j) assert(surface8(&f, handle[j])->base == j*FB_SIZE);
+            assert(surface8(&f, zi)->base == 5*FB_SIZE && f.surfaces == n+1);
+        }
+    }
     puts("RS-GPU: target switches, larger shared Z, flips, handles and failed binds OK");
 }
 
@@ -153,7 +169,7 @@ static void test_multisample8(void)
     assert(!select_target8(&f,3,2) && f.dirty && !stores);
     assert(select_target8(&f,3,0) && last_store_version == XPDM_VERSION_AA && !f.sampling.type);
     assert(select_target8(&f,1,2) && last_bind_version == XPDM_VERSION_AA && f.sampling.type == 4);
-    assert(flip_chain9(&f,0,FB_SIZE,4,1,2560,640,480));
+    assert(flip_registered8(&f,0,FB_SIZE,4,1,2560,640,480));
     assert(surface8(&f,4)->sample_type == 4 && surface8(&f,4)->sample_base == 2*FB_SIZE);
     assert(!surface8(&f,1)->sample_type && !surface8(&f,1)->sample_base);
     assert(select_target8(&f,4,2) && !f.target.base && f.sampling.color == 2*FB_SIZE);

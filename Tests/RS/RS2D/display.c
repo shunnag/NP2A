@@ -292,7 +292,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 {
     BOOL linear = escape == ND2_LFB_QUERY || escape == ND2_LFB_BEGIN || escape == ND2_LFB_END;
     if (!so || (!linear && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
-                escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY) ||
+                escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
+                escape != RS8_GLIDE_TRIPLE_QUERY) ||
         (escape == ND2_LFB_BEGIN ? !in || in_size != sizeof(ND2Lfb) : in_size != 0) || out_size) return 0;
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
@@ -314,7 +315,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         return ok ? ND2_LFB_REPLY : 0;
     }
     BOOL mip = enabled && primary->glide_mips && primary->sampler_lod;
-    BOOL pages = escape == RS8_GLIDE_PAGE_QUERY && enabled && primary->front565 &&
+    BOOL pages = (escape == RS8_GLIDE_PAGE_QUERY || escape == RS8_GLIDE_TRIPLE_QUERY) &&
+                 enabled && primary->front565 &&
                  queue_supported(primary) &&
                  rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
     DWORD beam = 0;
@@ -329,6 +331,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     EngReleaseSemaphore(lock);
     if (escape == RS8_GLIDE_BEAM_QUERY) return beam;
     if (escape == RS8_GLIDE_PAGE_QUERY) return pages ? RS8_GLIDE_PAGE_REPLY : 0;
+    if (escape == RS8_GLIDE_TRIPLE_QUERY) return pages ? RS8_GLIDE_TRIPLE_REPLY : 0;
     if (escape == RS8_GLIDE_MIP_QUERY) return mip ? RS8_GLIDE_MIP_REPLY : 0;
     return enabled ? RS8_GLIDE_REPLY : 0;
 }

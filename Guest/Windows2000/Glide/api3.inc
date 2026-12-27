@@ -114,13 +114,17 @@ int WINAPI grQueryResolutions(const Mode3 *filter, Mode3 *out)
     if (!filter) return 0;
     Mode3 f = *filter;
     unsigned count = 0;
-    if ((f.refresh != -1 && f.refresh != 0) || (f.colors != -1 && f.colors != 2)) return 0;
+    if (f.refresh != -1 && f.refresh != 0) return 0;
+    int max_colors = f.colors != 2 && triple_supported() ? 3 : 2;
     for (unsigned i = 0; i < sizeof modes / sizeof *modes; ++i) {
         if (f.mode != -1 && f.mode != modes[i]) continue;
-        for (int aux = 0; aux <= 1; ++aux) {
-            if (f.auxiliary != -1 && f.auxiliary != aux) continue;
-            if (out) out[count] = (Mode3){modes[i], 0, 2, aux};
-            ++count;
+        for (int colors = 2; colors <= max_colors; ++colors) {
+            if (f.colors != -1 && f.colors != colors) continue;
+            for (int aux = 0; aux <= 1; ++aux) {
+                if (f.auxiliary != -1 && f.auxiliary != aux) continue;
+                if (out) out[count] = (Mode3){modes[i], 0, colors, aux};
+                ++count;
+            }
         }
     }
     return (int)(count * sizeof(Mode3));

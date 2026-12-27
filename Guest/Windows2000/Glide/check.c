@@ -69,7 +69,7 @@ API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, uns
 
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
 static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test;
-static BOOL lfb_test, aux_test, pipe_test;
+static BOOL lfb_test, aux_test, pipe_test, triple_test;
 #ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
@@ -661,14 +661,18 @@ static BOOL test(HWND window)
     for (unsigned i = 0; i < 3; ++i) {
         width = widths[i];
         step = "Open";
-        unsigned context = grSstWinOpen(window, modes[i], 0, 0, 0, 2, 1);
+        unsigned context = grSstWinOpen(window, modes[i], 0, 0, 0, triple_test ? 3 : 2, 1);
         if (!context) return FALSE;
 #ifdef RS_GLIDE3
         step = "Context / layout";
         if (!setup3(context)) return FALSE;
 #endif
         BYTE initial[512];
-        if (front_test) grGlideGetState(initial);
+        if (front_test || triple_test) grGlideGetState(initial);
+        if (triple_test) {
+            if (!check_triple()) return FALSE;
+            grGlideSetState(initial);
+        }
         BOOL ok = (!scanout_test || check_scanout(i)) && (!gamma_test || check_gamma()) && scene() && scene();
         if (ok && front_test) {
             grGlideSetState(initial);
@@ -704,6 +708,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pipe")) pipe_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/scanout")) scanout_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/front")) front_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/triple")) triple_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;
