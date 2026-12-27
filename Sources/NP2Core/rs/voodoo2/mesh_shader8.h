@@ -2,6 +2,17 @@
 // Fixed-function lighting matches lighting8.h. Metal performs indexed
 // vertex reuse, homogeneous clipping and perspective interpolation.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+    // Adjacent indexed triangles can share UVs on their common edge,
+    // yet require very different derivatives. Request per-triangle
+    // barycentrics on supporting devices and reject invalid planes.
+    // On Apple GPUs this keeps helper lanes on their own primitive.
+    @"\n#ifdef RS8_BARYCENTRICS\n"
+    @"#define MESH_COORDS float3 bary [[barycentric_coord, center_no_perspective]],\n"
+    @"#define MESH_VALID all(isfinite(bary))\n"
+    @"#else\n"
+    @"#define MESH_COORDS\n"
+    @"#define MESH_VALID true\n"
+    @"#endif\n"
     MSL8(typedef float4 MeshVec;)
 #define RS8_MESH_TYPES(...) MSL8(__VA_ARGS__)
 #include "mesh_layout8.h"
@@ -253,8 +264,10 @@
         return meshFinish(m, pixel, src, second, v.position.xy, z, v.wide);
     }
     fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,
+                                          MESH_COORDS
                                           constant Material &m [[buffer(3)]],
                                           device const uchar *ram [[buffer(2)]]) {
+        if (!MESH_VALID) return pixel;
         return meshShade(v, pixel, m, ram);
     }
     fragment RasterColor rs8PointFragment(PointOutput point [[stage_in]],

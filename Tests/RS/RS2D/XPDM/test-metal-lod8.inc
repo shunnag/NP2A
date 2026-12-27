@@ -89,3 +89,67 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
     free(d.pixels);
     free(d.gpu);
 }
+
+// Two indexed triangles agree on UV along the diagonal, but their
+// slopes differ. Each 2x2 quad straddling the edge must extend the
+// current face to the helper lanes instead of using its neighbour's UV.
+// The lower/right triangle owns samples exactly on x+y=128.
+static void mesh_adjacent_mips(void)
+{
+    enum { W = 128 };
+    typedef struct { float x, y, z; uint32_t diffuse; float u, v; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Image image = {.width = 64, .height = 64, .format = RS8_8888};
+    unsigned at = XPDM_HEAP;
+    for (unsigned n = 64; n; n >>= 1) {
+        uint32_t color = 0xff000000u | (image.levels+1)*0x1f1f1fu;
+        assert(rs8_append_level(&image, at, n*4));
+        for (unsigned j = 0; j < n*n; ++j) d.pixels[at/4+j] = color;
+        at += n*n*4;
+    }
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[i*5] = t.view[i*5] = t.projection[i*5] = 0x3f800000;
+    RS8Packet q = {.version = RS8_VERSION_XRGB, .cards = 1, .size = sizeof q, .width = W, .height = W,
+        .vertices = 0x100000, .bytes = 4*sizeof(Vertex), .indices = 0x110000, .index_stride = 6,
+        .primitive = RS8_SINGLE, .count = 192, .stride = sizeof(Vertex), .fvf = 0x142, .image = image,
+        .style = {.cull = 1, .shade = 2, .z = 1, .write_z = 1, .compare_z = 8,
+            .stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                      .mip = 2, .u = 1, .v = 1, .mag = 2, .min = 2}}};
+    RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
+    RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+    *vs = (RS8VSCode){.input = {3, (16 << 8) | 2}, .size = 6,
+                      .code = {1, 0xc00f0000, 0x90e40000, 1, 0xe00f0000, 0x90e40001}};
+    for (unsigned k = 0; k < 32; ++k) {
+        bool close = k & 1, replay = k & 8, program = k & 16;
+        // 1.375 and 1.5 texels straddle sqrt(2). The wider pair is
+        // 0.25 and 4 texels, requiring mip levels zero and two.
+        float a = close ? 2.75f : .5f, b = close ? 3.f : 8.f;
+        Vertex v[] = {{-1,1,.5f,~0u,-a,0}, {1,1,.5f,~0u,0,0},
+                      {-1,-1,.5f,~0u,0,0}, {1,-1,.5f,~0u,b,0}};
+        uint16_t ix[192*3] = {0,1,2,2,1,3};
+        if (k & 2) { ix[3] = 1; ix[4] = 3; ix[5] = 2; }
+        memcpy(input, v, sizeof v);
+        memcpy(input+0x10000, ix, sizeof ix);
+        q.op = (program ? RS8_VS_DRAW : RS8_MODEL) | (k & 4 ? RS8_D24S8 : 0);
+        RS8Target r;
+        assert(rs8_target(&r, NULL, 1, &d, &q));
+        RS8View view = r.view[0];
+        memset(view.xrgb, 0, W*view.stride*4);
+        RS8Stats before = rs8_stats;
+        mesh_error = replay;
+        assert(rs8_mesh_triangles(&d, &r, &t, program ? &bind : NULL));
+        rs8_flush();
+        mesh_error = false;
+        assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+            unsigned level = x+y < W ? 0 : close ? 1 : 2;
+            assert(view.xrgb[y*view.stride+x] == (level+1)*0x1f1f1fu);
+        }
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}

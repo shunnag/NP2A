@@ -95,6 +95,15 @@ RS-GPUでは、2枚の三角形からなる四角形も最初からMetalの描�
 - [描画試験](../../Tests/RS/RS2D/XPDM/test-metal-lod8.inc)では、逆Wを1から1/8まで変えた64×64の面を描きます。段ごとに色を変えて、倍精度で計算した期待値と比較します。修正前は最初の条件で4,096画素中2,205画素が異なりました。修正後の `Scripts/test-rs-xpdm --check --verify-metal` では、MetalとCPU再実行を含む24条件の98,304画素が一致しました。
 - 同一の入力でもCPUとMetalの対数の最下位ビットの差が、次の段でRGB565の緑1階調の差に広がる例がありました。両方で同じ計算式を使い、[数値試験](../../Tests/RS/RS2D/XPDM/test-pixel8.inc)で長さの2乗から求めたミップレベルを倍精度の定義式と比較します。98,328通りの入力で誤差は0.000001未満です。
 
+### 頂点を共有する面の境界
+
+2枚の三角形が同じ辺を共有し、その辺でテクスチャ座標が連続していても、辺に垂直な方向の伸び方は面ごとに異なります。Natureで、ある画素の座標はCPUとMetalでほぼ一致するのに、縦の微分だけが異なり、ミップレベルが1.502から1.120に変わる例がありました。
+
+[Khronosの調査](https://github.com/KhronosGroup/Vulkan-Portability/issues/54)にも、隣の面の値が微分に混ざる例があります。今回のMacでは `sample_mask` を出力しても差が残りました。[重心座標を取得できるGPU](https://developer.apple.com/documentation/metal/mtldevice/supportsshaderbarycentriccoordinates)では、[固定機能](../../Sources/NP2Core/rs/voodoo2/mesh_shader8.h)と[頂点シェーダー](../../Sources/NP2Core/rs/voodoo2/mesh_vs8.h)の三角形で面ごとの重心座標を受け取り、有限であることを確かめます。検証機ではこれで辺の外にも同じ面を延長した微分が得られました。非対応のGPUやシェーダーのコンパイルに失敗した場合は、従来の入力で描画します。
+
+- [境界試験](../../Tests/RS/RS2D/XPDM/test-metal-lod8.inc)は、隣り合う面で1画素あたりの変化を0.25と4テクセル、または1.375と1.5テクセルに設定します。頂点の順序、D16とD24S8、固定機能と頂点シェーダー、MetalとCPU再実行を組み合わせた32条件で、期待するミップレベルと異なる画素は524,288画素中1,024から0に減りました。
+- 3DMark2001 SEのCar Chase、Dragothic、Lobby、Natureから各1回、1024×768のメッシュ描画を同じ入力で再実行しました。MetalとCPUでRGBの少なくとも1成分が8階調を超えて異なる画素は、D16で2,915から52、D24S8で2,902から36に減りました。32階調を超える差はそれぞれ140から5、141から6です。D24S8で深度差が1を超える画素は20,571から20,694に増え、8を超える画素は13のままでした。この比較は2経路の一致度を測ったもので、実機の全フレームとの一致は確認していません。
+
 ## 画面端で三角形を切るときの色と霧
 
 Car Chase Lowでカメラが路面に近づくと、CPUで投影した路面がMetalよりも明るくなる例がありました。テクスチャ座標には遠近補正が必要ですが、[頂点色と霧](https://learn.microsoft.com/en-us/windows/win32/direct3d9/triangle-interpolation)にはMetalで `center_no_perspective` を指定し、画面上の距離で補間しています。従来のCPUでは、画面外の頂点を切ったときに追加する頂点の色をテクスチャと同じ割合で決めていました。

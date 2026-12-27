@@ -1236,6 +1236,10 @@ int main(void)
         mesh_grid(true, false, 2, mode);
         mesh_grid(false, true, 1, mode);
     }
+    // This case exercises specialized pipelines too. Keep it after
+    // the cold-start and per-grid specialization checks above.
+    mesh_adjacent_mips();
+    puts("RS-GPU derivatives at a shared edge, 524288 indexed mip results exact on Metal and replay");
     point_grid(false, false, 1, false);
     point_grid(true, false, 16, false);
     point_grid(true, true, 1, false);

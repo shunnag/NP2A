@@ -180,8 +180,16 @@ static void rs8_compile(id<MTLDevice> device)
     // Match the CPU's separate multiply/add rounding for depth and filtering.
     options.mathMode = MTLMathModeSafe;
     options.mathFloatingPointFunctions = MTLMathFloatingPointFunctionsPrecise;
+    if (device.supportsShaderBarycentricCoordinates)
+        options.preprocessorMacros = @{@"RS8_BARYCENTRICS": @1};
     NSError *error = nil;
     id<MTLLibrary> library = [device newLibraryWithSource:rs8_program options:options error:&error];
+    if (!library && options.preprocessorMacros.count) {
+        // Older compilers can reject a fragment input on an otherwise
+        // capable GPU. Keep the original shader available in that case.
+        options.preprocessorMacros = @{};
+        library = [device newLibraryWithSource:rs8_program options:options error:&error];
+    }
     DROP(options);
 #ifdef RS8_VERIFY
     if (!library && error) fprintf(stderr, "RS3D Metal: %s\n", error.localizedDescription.UTF8String);

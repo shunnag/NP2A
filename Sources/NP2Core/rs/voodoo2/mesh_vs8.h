@@ -168,8 +168,10 @@
         return vsExit(r, c);
     }
     fragment RasterColor rs8VSFragment(VSOutput v [[stage_in]], RasterColor pixel,
+                                        MESH_COORDS
                                         constant Material &m [[buffer(3)]],
                                         device const uchar *ram [[buffer(2)]]) {
+        if (!MESH_VALID) return pixel;
         constant Style &s = m.s;
         Gradients g = {gradient(v.t0.xy), gradient(v.t1.xy), gradient(v.t2.xy), gradient(v.t3.xy)};
         // Capture adjacent lanes before any per-pixel rejection. Both
