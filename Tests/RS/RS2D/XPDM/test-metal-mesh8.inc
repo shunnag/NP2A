@@ -817,11 +817,22 @@ static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture, bool 
     free(d.gpu);
 }
 
+static void mesh_overlay_target(RS8Target *target, ND2 *d, RS8Packet *q, bool packed, unsigned pass)
+{
+    if (packed) q->op |= RS8_D24S8;
+    assert(rs8_target(target, NULL, 1, d, q));
+    q->op &= ~RS8_D24S8;
+    // Clear value FF. Pass one replaces the upper nibble. Pass two
+    // compares those four bits and inverts the lower nibble on success.
+    if (packed) target->depth = (RS8Depth9){1, pass ? 3 : 8, 2, 2, pass ? 6 : 3,
+                                           0x35, 0xf0, pass ? 0x0f : 0xf0};
+}
+
 // Modulate a white surface with green at the original depth. Snapping
 // the sloped surface to sixteenths only on one pass leaves white holes.
 static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned shaders, unsigned effect)
 {
-    bool masked = effect == 1, bias = effect == 2;
+    bool masked = effect == 1, bias = effect == 2, packed = effect == 3;
     enum { NX = 24, NY = 16, COUNT = 2 * NX * NY, VERTS = (NX + 1) * (NY + 1) };
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
@@ -917,7 +928,7 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned s
                 assert(dual ? rs8_ps14_decode(&ps->program, &newer) : rs8_ps_decode(&ps->program, &older));
                 ps->constants[0] = color;
             }
-            assert(rs8_target(&target, NULL, 1, &d, &q));
+            mesh_overlay_target(&target, &d, &q, packed, pass);
             target.output = extra;
             if (!rs8_mesh_program(&d, &target, &t, &call.binding, ps)) {
                 RS8PSDraw full = {.vertex = call};
@@ -929,7 +940,7 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned s
             }
             continue;
         }
-        assert(rs8_target(&target, NULL, 1, &d, &q));
+        mesh_overlay_target(&target, &d, &q, packed, pass);
         target.output = extra;
         if (dual) target.next = second.layer;
         if (!rs8_mesh_batch(&d, &target, &t, NULL, NULL, dual ? &second : NULL, NULL)) {
@@ -949,12 +960,15 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned s
         unsigned at = y*ND2_GPU_PITCH + x;
         missed += wide ? target.view[0].xrgb[at] != (bias ? 0xbfff7f : masked ? 0xffff00 : 0x00ff00) :
                          target.view[0].color[at] != (bias ? 0xbfef : masked ? 0xffe0 : 0x07e0);
-        assert(target.view[0].depth[at] < 65535);
+        if (packed) {
+            unsigned ds = target.view[0].d24s8[at];
+            assert((ds & 255) == 0x30 && (ds >> 8) < 0xffffff);
+        } else assert(target.view[0].depth[at] < 65535);
     }
     printf("RS-GPU multipass: %s, %s, %s, %s%s, %u of %u missed\n",
            shaders == 20 ? "PS 1.1/2.0" : shaders ? "PS 1.1/1.4" : "fixed", wide ? "XRGB" : "565",
            bias ? (reverse ? "greater" : "less") : (reverse ? "equal" : "less/equal"),
-           recovery ? "recovery" : "Metal", bias ? ", slope + factor" : masked ? ", keep red" : "",
+           recovery ? "recovery" : "Metal", bias ? ", slope + factor" : masked ? ", keep red" : packed ? ", D24S8" : "",
            missed, q.width*q.height);
     assert(!missed);
     free(input);
@@ -964,7 +978,7 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned s
 
 static void mesh_multipass(bool wide, bool reverse, bool recovery, bool shaders)
 {
-    for (unsigned effect = 0; effect < 3; ++effect) {
+    for (unsigned effect = 0; effect < 4; ++effect) {
         mesh_overlay_test(wide, reverse, recovery, shaders ? 14 : 0, effect);
         if (shaders) mesh_overlay_test(wide, reverse, recovery, 20, effect);
     }

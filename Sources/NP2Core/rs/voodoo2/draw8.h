@@ -5,6 +5,7 @@
 #include "stream.h"
 #include "transform8.h"
 #include "shade8.h"
+#include "depth9.h"
 #include "pixel_state8.h"
 #include <stdlib.h>
 
@@ -14,6 +15,7 @@ typedef struct {
     uint16_t *color, *depth;
     unsigned stride;
     uint32_t *xrgb;
+    uint32_t *d24s8;
 } RS8View;
 
 typedef struct {
@@ -24,6 +26,7 @@ typedef struct {
     const RS8Packet *q;
     RS8Rect scissor;
     RS8Output9 output;
+    RS8Depth9 depth;
     RS8Layer next, third;
     float bump[6];
 } RS8Target;
@@ -36,8 +39,10 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
         (count != 1 && count != 2)) return false;
     if (!pair) {
         if (!d->gpu || count != 1) return false;
+        bool wide = q->version == RS8_VERSION_XRGB;
         r->view[0] = (RS8View){d->gpu, d->gpu + ND2_GPU_WORDS, ND2_GPU_PITCH,
-            q->version == RS8_VERSION_XRGB ? (uint32_t *)d->gpu + ND2_GPU_WORDS : NULL};
+            wide ? (uint32_t *)d->gpu + ND2_GPU_WORDS : NULL,
+            q->op & RS8_D24S8 ? rs8_packed_depth(d, wide) : NULL};
     } else if (d->gpu || (count == 2 && !v2_linked(pair, pair + 1))) return false;
     for (unsigned i = 0; pair && i < count; ++i) {
         V2Card *c = pair + i;
@@ -47,7 +52,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
             !v2_surface(c, s) || s->width < q->width || s->height < q->height ||
             s->step != count || s->phase != i || s->words > V2_WORDS / 3) return false;
         r->view[i] = (RS8View){c->frame + (c->front ^ 1) * s->words,
-                               c->frame + 2 * s->words, s->stride, NULL};
+                               c->frame + 2 * s->words, s->stride, NULL, NULL};
     }
     r->chip = pair;
     r->ram = (const uint8_t *)d->pixels;
@@ -55,6 +60,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->q = q;
     r->scissor = (RS8Rect){0};
     r->output = (RS8Output9){0};
+    r->depth = (RS8Depth9){.d24s8 = !!r->view[0].d24s8};
     r->next = r->third = (RS8Layer){0};
     memset(r->bump, 0, sizeof r->bump);
     return true;
@@ -357,6 +363,14 @@ static inline unsigned rs8_z(float z)
     return (unsigned)(fminf(1.f, fmaxf(0.f, z)) * 65535.f + .5f);
 }
 
+static inline void rs8_clear_ds(uint32_t *dst, unsigned count, unsigned mask, unsigned fill)
+{
+    if (mask == 0xffffffffu) {
+        if (!fill || fill == mask) memset(dst, fill & 255u, count * sizeof(*dst));
+        else for (unsigned i = 0; i < count; ++i) dst[i] = fill;
+    } else for (unsigned i = 0; i < count; ++i) dst[i] = (dst[i] & ~mask) | (fill & mask);
+}
+
 static void rs8_clear(RS8Target *r)
 {
     const RS8Packet *q = r->q;
@@ -364,6 +378,8 @@ static void rs8_clear(RS8Target *r)
     float depth;
     memcpy(&depth, &q->clear_z, 4);
     uint16_t z = (uint16_t)rs8_z(depth);
+    unsigned mask = (q->clear & 2 ? 0xffffff00u : 0) | (q->clear & 4 ? 255u : 0);
+    unsigned fill = r->depth.d24s8 ? (rs8_z24(depth) << 8) | (q->clear_stencil & 255u) : 0;
     // The RS-GPU planes have a fixed pitch. A full-width clear
     // needs no row walks or per-pixel loads of packet fields. The
     // counters and alternating scan lines belong to the V2 path.
@@ -382,7 +398,8 @@ static void rs8_clear(RS8Target *r)
                 else for (unsigned i = 0; i < n; ++i) out[i] = rgb;
             }
         }
-        if (q->clear & 2) {
+        if (v->d24s8 && mask) rs8_clear_ds(v->d24s8 + at, n, mask, fill);
+        else if (q->clear & 2) {
             uint16_t *out = v->depth + at;
             if (z == 65535 || !z) memset(out, z & 255, n * sizeof(*out));
             else for (unsigned i = 0; i < n; ++i) out[i] = z;
@@ -405,7 +422,9 @@ static void rs8_clear(RS8Target *r)
                 v2_count(r->chip + i, V2_PIX_OUT, q->right - q->left);
             }
         }
-        if (q->clear & 2) for (unsigned x = q->left; x < q->right; ++x) aux[x] = z;
+        if (s->d24s8 && mask)
+            rs8_clear_ds(s->d24s8 + row + q->left, q->right - q->left, mask, fill);
+        else if (q->clear & 2) for (unsigned x = q->left; x < q->right; ++x) aux[x] = z;
     }
 }
 
@@ -490,7 +509,9 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
     bool vary0 = !affine && rs8_lod_varies(q->image.levels, s->stage.mip, s->stage.min, s->stage.mag);
     bool vary1 = !affine && rs8_lod_varies(next->image.levels, next->stage.mip, next->stage.min, next->stage.mag);
     bool vary2 = !affine && rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
-    float dz = rs8_float(r->output.bias) - (float)(int32_t)s->bias * (1.f / 65535.f);
+    bool packed = r->depth.d24s8 != 0;
+    float dz = rs8_float(r->output.bias) - (float)(int32_t)s->bias *
+               (packed ? 1.f / 16777215.f : 1.f / 65535.f);
     if (r->output.slope)
         dz += rs8_float(r->output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
                 v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, inverse * RS8_UNIT_AREA);
@@ -509,8 +530,9 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             float w0 = (float)v2_side(grid[1], grid[2], sample) * inverse;
             float w1 = (float)v2_side(grid[2], grid[0], sample) * inverse;
             float w2 = (float)v2_side(grid[0], grid[1], sample) * inverse;
-            unsigned z = rs8_z(w0 * v[0].z + w1 * v[1].z + w2 * v[2].z + dz);
-            if (s->z && !(ps && ps->program.writes_depth) && !rs8_compare(s->compare_z, z, aux[x])) {
+            float interp = w0 * v[0].z + w1 * v[1].z + w2 * v[2].z + dz;
+            unsigned z = packed ? rs8_z24(interp) : rs8_z(interp);
+            if (!packed && s->z && !(ps && ps->program.writes_depth) && !rs8_compare(s->compare_z, z, aux[x])) {
                 ++fail;
                 continue;
             }
@@ -544,8 +566,8 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                     continue;
                 }
                 if (s->z && ps->program.writes_depth) {
-                    z = rs8_z(depth);
-                    if (!rs8_compare(s->compare_z, z, aux[x])) {
+                    z = packed ? rs8_z24(depth) : rs8_z(depth);
+                    if (!packed && !rs8_compare(s->compare_z, z, aux[x])) {
                         ++fail;
                         continue;
                     }
@@ -582,7 +604,12 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 ++alpha;
                 continue;
             }
-            if (s->z && s->write_z) aux[x] = (uint16_t)z;
+            if (packed) {
+                uint32_t *dst = view->d24s8 + row + x;
+                RS8DepthResult result = rs8_test_ds(r->depth, *dst, z, s->z ? s->compare_z : 0, s->write_z);
+                *dst = result.value;
+                if (!result.passed) continue;
+            } else if (s->z && s->write_z) aux[x] = (uint16_t)z;
             if (s->specular || s->fog) {
                 float a = src.w;
                 if (s->specular) src = rs8_normalize(src + second);
@@ -643,6 +670,13 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *v)
 #include "mesh8.h"
 #endif
 
+static bool rs8_ds_valid(RS8Depth9 s)
+{
+    if (s.d24s8 != 1 || s.func > 8 || (s.reference | s.read_mask | s.write_mask) > 255) return false;
+    if (!s.func) return !s.fail && !s.zfail && !s.pass;
+    return s.fail && s.fail <= 8 && s.zfail && s.zfail <= 8 && s.pass && s.pass <= 8;
+}
+
 static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 {
     RS8Packet q;
@@ -653,7 +687,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool separate = (q.op & RS8_SEPARATE_FOG) != 0;
     bool output = (q.op & RS8_OUTPUT) != 0;
     bool extended = (q.op & RS8_OUTPUT9) != 0;
-    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9);
+    bool packed = (q.op & RS8_D24S8) != 0;
+    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
@@ -661,14 +696,22 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
+    if (packed && (pair || !d->gpu || (drawing ? !extended : q.op != RS8_CLEAR) ||
+                   (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565))) return ND2_INVALID;
     if ((gather || separate || output || extended) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
     if (extended) {
         // As with shader constants, the driver can reuse the memory
         // immediately after submission. Never retain its guest address.
         ND2 request = *d;
         request.state.address = q.output;
-        if (output || !q.output || !nd2_request(&request, &r.output, sizeof r.output) ||
-            (r.output.bias & 0x7f800000) == 0x7f800000 ||
+        if (output || !q.output) return ND2_INVALID;
+        if (packed) {
+            RS8OutputDS9 state;
+            if (!nd2_request(&request, &state, sizeof state) || !rs8_ds_valid(state.depth)) return ND2_INVALID;
+            r.output = state.output;
+            r.depth = state.depth;
+        } else if (!nd2_request(&request, &r.output, sizeof r.output)) return ND2_INVALID;
+        if ((r.output.bias & 0x7f800000) == 0x7f800000 ||
             (r.output.slope & 0x7f800000) == 0x7f800000) return ND2_INVALID;
         if (q.primitive == RS8_POINTS) r.output.bias = r.output.slope = 0;
         q.output = r.output.channels;
@@ -738,7 +781,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #endif
         return ND2_OK;
     case RS8_CLEAR:
-        if (!q.clear || q.clear > 3 || q.left >= q.right || q.top >= q.bottom ||
+        if (!q.clear || q.clear > (packed ? 7u : 3u) || ((q.clear & 4) && q.clear_stencil > 255) ||
+            q.left >= q.right || q.top >= q.bottom ||
             q.right > q.width || q.bottom > q.height) return ND2_INVALID;
         rs8_clear(&r);
         break;

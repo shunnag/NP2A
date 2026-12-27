@@ -16,14 +16,14 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, output_ops, multipass, bias;
+static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, output_ops, multipass, bias, stencil;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
 enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX, VERTEX20, FOG20,
        ODD, ODD_MIP, ODD_LOD, EVEN_MIP, PIXEL20, LOOKUP20, PAIR20, COLOR_MASK, BLENDING, OVERLAY, EQUAL_Z,
-       BIASED, CONSTANT_BLEND };
+       BIASED, CONSTANT_BLEND, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -137,6 +137,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "ps20.inc"
 #include "output.inc"
 #include "multipass.inc"
+#include "stencil.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -158,7 +159,10 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass == BIASED) rgb = x < 32 ? 0xff0000 : x >= 64 && x < 96 ? 0xff : 0;
+            if (pass == STENCIL_OPS) rgb = 0x00ff00;
+            else if (pass == STENCIL_DEPTH) rgb = 0xffff00;
+            else if (pass == STENCIL_SWITCH) rgb = 0x00ffff;
+            else if (pass == BIASED) rgb = x < 32 ? 0xff0000 : x >= 64 && x < 96 ? 0xff : 0;
             else if (pass == CONSTANT_BLEND) rgb = x < 64 ? 0xff3f7f : 0x40c080;
             else if (pass == OVERLAY || pass == EQUAL_Z) rgb = pass == EQUAL_Z ? 0xffff00 : 0x00ff00;
             else if (pass == COLOR_MASK || pass == BLENDING) rgb = output_color(pass, x);
@@ -235,7 +239,13 @@ static BOOL mode(IDirect3D9 *api)
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
     pp.hDeviceWindow = window;
     pp.EnableAutoDepthStencil = TRUE;
-    pp.AutoDepthStencilFormat = D3DFMT_D16;
+    pp.AutoDepthStencilFormat = stencil ? D3DFMT_D24S8 : D3DFMT_D16;
+    if (stencil) {
+        TRY("Check D24S8", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
+            D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24S8));
+        TRY("Match D24S8", IDirect3D9_CheckDepthStencilMatch(api, 0, D3DDEVTYPE_HAL,
+            pp.BackBufferFormat, pp.BackBufferFormat, D3DFMT_D24S8));
+    }
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
     if (!dev) {
@@ -260,12 +270,13 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {BIASED, CONSTANT_BLEND, OVERLAY, EQUAL_Z, COLOR_MASK, BLENDING,
+    static const unsigned tests[] = {STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH,
+                                     BIASED, CONSTANT_BLEND, OVERLAY, EQUAL_Z, COLOR_MASK, BLENDING,
                                      PIXEL20, LOOKUP20, PAIR20,
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = bias ? BIASED : multipass ? OVERLAY : output_ops ? COLOR_MASK :
+    unsigned first = stencil ? STENCIL_OPS : bias ? BIASED : multipass ? OVERLAY : output_ops ? COLOR_MASK :
                      ps20 ? PIXEL20 : npot ? ODD : vs20 ? FOG20 :
                      ps14 ? SIX : ps13 ? SHADER13 : extended ? DYNAMIC : FLAT;
     unsigned start = 0;
@@ -287,14 +298,16 @@ static BOOL mode(IDirect3D9 *api)
         BOOL odd = pass >= ODD && pass <= EVEN_MIP;
         DWORD fvf = (pass <= SCREEN || pass == DYNAMIC || odd ? D3DFVF_XYZRHW : D3DFVF_XYZ) | D3DFVF_DIFFUSE |
                     (pass == FLAT ? D3DFVF_SPECULAR : D3DFVF_TEX1);
-        if (!overlay && !output && !shader && pass != SIX) TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
+        if (pass < STENCIL_OPS && !overlay && !output && !shader && pass != SIX)
+            TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
         if (pass == COLOR_MASK)
             TRY("Mask before clear", IDirect3DDevice9_SetRenderState(dev, D3DRS_COLORWRITEENABLE, 0));
         if (pass == PROGRAM && !shaders()) return FALSE;
-        TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,
-                                           0xff203040, shader ? .5f : pass == DYNAMIC ? 0.25f : 1.f, 0));
+        DWORD flags = D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | (stencil ? D3DCLEAR_STENCIL : 0);
+        TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags,
+                                           0xff203040, shader ? .5f : pass == DYNAMIC ? 0.25f : 1.f, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = overlay ? draw_multipass(pass == EQUAL_Z) :
+        BOOL ok = pass >= STENCIL_OPS ? draw_stencil(pass) : overlay ? draw_multipass(pass == EQUAL_Z) :
                   output ? draw_output(pass) : pixel ? draw_pixel20(pass) : odd ? draw_odd(pass) :
                   pass == FOG20 || pass == PAIR20 ? draw_fog20(pass == PAIR20) :
                   pass == VERTEX20 ? draw_vs20() : pass == SIX ? draw_six() :
@@ -329,6 +342,7 @@ static BOOL run(IDirect3D9 *api)
     if (npot && (caps.TextureCaps & (D3DPTEXTURECAPS_POW2 | D3DPTEXTURECAPS_NONPOW2CONDITIONAL)))
         return fail("Unrestricted 2D texture size");
     if (ps14 && caps.PixelShaderVersion < D3DPS_VERSION(1, 4)) return fail("Pixel shader 1.4 caps");
+    if (stencil && (caps.StencilCaps & 255) != 255) return fail("Stencil operations");
     if (bias && (!(caps.RasterCaps & D3DPRASTERCAPS_DEPTHBIAS) ||
                  !(caps.RasterCaps & D3DPRASTERCAPS_SLOPESCALEDEPTHBIAS) ||
                  !(caps.SrcBlendCaps & D3DPBLENDCAPS_BLENDFACTOR) ||
@@ -380,7 +394,7 @@ void start(void)
         PROBE("ddi9", extended), PROBE("surface", surfaces), PROBE("ps13", ps13),
         PROBE("ps14", ps14), PROBE("vs20", vs20), PROBE("npot", npot),
         PROBE("ps20", ps20), PROBE("output", output_ops), PROBE("mesh", multipass),
-        PROBE("bias", bias)
+        PROBE("bias", bias), PROBE("stencil", stencil)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
@@ -423,8 +437,8 @@ void start(void)
     if (mod) FreeLibrary(mod);
     if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
-                      "D16, %s T&L, %s + %s, 5 device resets",
-                      frames, samples, software ? "software" : "hardware",
+                      "%s, %s T&L, %s + %s, 5 device resets",
+                      frames, samples, stencil ? "D24S8" : "D16", software ? "software" : "hardware",
                       vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1");

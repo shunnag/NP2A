@@ -296,7 +296,8 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
     const RS8MeshBackup *saved = rs8_mesh_backup + i;
     const RS8MeshDraw *draw = rs8_mesh_draws + i;
     RS8Target target = {.q = &saved->packet, .view = {a->view[0]}, .ram = a->map.textures,
-                        .scissor = a->region.scissor, .output = a->map.materials[i].output};
+                        .scissor = a->region.scissor, .output = a->map.materials[i].output,
+                        .depth = a->map.materials[i].depth};
     RS8Context c = {0};
     if (draw->indices == UINT32_MAX)
         return rs8_recover_points(&target, saved, rs8_mesh_arena.bytes + draw->data);

@@ -41,11 +41,14 @@ static bool checked_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Regio
     }
     return !mesh_error;
 }
+static bool compute_only;
+#define rs8_metal_triangles(r) (!compute_only && rs8_metal_triangles(r))
 #define rs8_metal_mesh_run checked_mesh
 #define RS8_METAL
 #define rs8_metal_run checked
 #include "voodoo2/draw8.h"
 #undef rs8_metal_run
+#undef rs8_metal_triangles
 #undef rs8_metal_mesh_run
 
 static uint32_t state = 47;
@@ -1055,6 +1058,7 @@ static bool checked_complete(void)
 #include "test-metal-ps8.inc"
 #include "test-metal-ps20.inc"
 #include "test-metal-mesh8.inc"
+#include "test-metal-depth9.inc"
 #include "test-metal-lod8.inc"
 #include "test-metal-points8.inc"
 #include "test-metal-frame8.inc"
@@ -1164,6 +1168,8 @@ int main(void)
     for (unsigned mask = 0; mask < 8; ++mask)
         mesh_band_edges(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU 1/256 edge ownership, 524288 indexed and projected samples exact on Metal and replay");
+    for (unsigned mask = 0; mask < 8; ++mask) metal_depth9(mask & 1, mask & 2, mask & 4);
+    puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");
     mesh_multipass(true, false, false, false);
     mesh_multipass(false, true, false, false);
     mesh_multipass(true, true, true, false);

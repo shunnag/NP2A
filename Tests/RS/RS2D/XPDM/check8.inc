@@ -612,6 +612,7 @@ static void check_clear_planes(ND2 *d, RS8Packet q)
 }
 
 #include "test-exchange8.inc"
+#include "test-depth9.inc"
 #include "test-points8.inc"
 #include "test-skin8.inc"
 
@@ -638,6 +639,9 @@ static void integrated_gpu(void)
     d.state.active = 1;
     d.state.mode = 2;
     assert(!nd2_read(&d, ND2_CONTROL + ND2_HAS_GPU, 4));
+    assert(!nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4));
+    assert(!nd2_features(0, ND2_D24S8) && !nd2_features(UINT32_MAX, ND2_D24S8));
+    assert(!nd2_features(ND2_FEATURE_TAG, ND2_D24S8));
     RS8Packet q = {
         .size=sizeof(q), .version=RS8_VERSION, .cards=1,
         .width=1024, .height=768, .clear=3, .right=1024, .bottom=768,
@@ -646,6 +650,8 @@ static void integrated_gpu(void)
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
     d.gpu = calloc(1, ND2_GPU_BYTES);
     assert(d.gpu && nd2_read(&d, ND2_CONTROL + ND2_HAS_GPU, 4) == 0x31554752u);
+    nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4, 0);
+    assert(nd2_features(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4), ND2_D24S8));
     CopyRequest r = {XPDM_VERSION, sizeof r, XPDM_COPY, 1, XPDM_HEAP, 4096, 1024, 768};
     assert(issue(&d, XPDM_COPY, &r) == ND2_UNSUPPORTED);
     check_clear_planes(&d, q);
@@ -701,6 +707,7 @@ static void integrated_gpu(void)
     point_draw(&d);
     assert(issue8(&d, &q, RS8_SKIN_PROBE) == ND2_OK);
     skin_draw(&d);
+    check_d24s8(&d);
     q.cards = m.cards = 2;
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
     nd2_destroy(&d);

@@ -13,7 +13,7 @@ enum {
     // earlier clear, including on every driver through 0.7.13.
     RS8_SCISSOR = 0x100, RS8_GATHER = 0x200,
     RS8_SEPARATE_FOG = 0x400, RS8_FVF_FOG = 0x2000, RS8_FOG_FACTOR = 2,
-    RS8_OUTPUT = 0x800, RS8_OUTPUT9 = 0x1000,
+    RS8_OUTPUT = 0x800, RS8_OUTPUT9 = 0x1000, RS8_D24S8 = 0x2000,
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
@@ -140,6 +140,14 @@ typedef struct { unsigned left, top, right, bottom; } RS8Rect;
 // of an inline mask. The depth states are IEEE 754 binary32 words.
 typedef struct { unsigned channels, bias, slope, factor; } RS8Output9;
 
+// A D24S8 draw uses the extended output packet. A zero comparison
+// disables the stencil test while preserving all eight stencil bits.
+typedef struct {
+    unsigned d24s8, func, fail, zfail, pass, reference, read_mask, write_mask;
+} RS8Depth9;
+typedef struct { RS8Output9 output; RS8Depth9 depth; } RS8OutputDS9;
+_Static_assert(sizeof(RS8OutputDS9) == 48, "D24S8 draw layout");
+
 typedef struct {
     unsigned version, size, op, cards;
     unsigned width, height;
@@ -153,7 +161,8 @@ typedef struct {
     union { unsigned clear_z; unsigned output; };
     unsigned left, top, right, bottom;
     // Indexed streams may use a negative start (0u - minimum WORD index).
-    unsigned vertices, bytes, stride, fvf, indices, index_stride, start, count, primitive;
+    union { unsigned vertices; unsigned clear_stencil; };
+    unsigned bytes, stride, fvf, indices, index_stride, start, count, primitive;
     RS8Image image;
     RS8Style style;
 } RS8Packet;

@@ -6,7 +6,7 @@ _Static_assert(RS8_GRID == 256, "Metal edge precision");
 _Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15 && RS8_Q8W8V8U8 == 16 && RS8_V16U16 == 17, "Metal colour stage formats");
 _Static_assert(RS8_DXT1 == 10 && RS8_DXT5 == 14 && RS8_8888 == 6, "Metal texture formats");
 #define MSL8(...) @#__VA_ARGS__
-_Static_assert(RS8_WIDE_TARGET == 32 && RS8_PIXELS == 786432, "Metal XRGB depth plane");
+_Static_assert(RS8_WIDE_TARGET == 32 && RS8_WIDE_DEPTH == 256 && RS8_PIXELS == 786432, "Metal depth plane");
 static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     @"#pragma METAL fp contract(off)\n"
 #define RS8_BLOCK_CODE(...) MSL8(__VA_ARGS__)
@@ -39,11 +39,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         Stage t;
     };
     struct Output9 { uint channels, bias, slope, factor; };
+    struct RS8Depth9 { uint d24s8, func, fail, zfail, pass, reference, read_mask, write_mask; };
     struct Material {
         Image image; Style s; Image second; Stage t1; Image third; Stage t2;
-        float bump[6]; uint program, first, direct; Output9 output;
+        float bump[6]; uint program, first, direct; Output9 output; RS8Depth9 depth;
     };
-    static_assert(sizeof(Material) == 528, "material layout");
+    static_assert(sizeof(Material) == 560, "material layout");
     struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor; };
     static_assert(sizeof(Region) == 48, "region layout");
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
@@ -259,9 +260,25 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define BLEND_ABS abs
 #define BLEND_RGBA rgba
 #include "blend8.h"
+#define RS8_DEPTH_CODE(...) MSL8(__VA_ARGS__)
+#define DS_COMPARE compare
+#include "depth9.h"
     MSL8(
     template<class M> inline float depthOffset(M &m) {
-        return as_type<float>(m.output.bias) - float(as_type<int>(m.s.bias)) * (1.f/65535);
+        return as_type<float>(m.output.bias) - float(as_type<int>(m.s.bias)) *
+               (m.depth.d24s8 ? 1.f/16777215 : 1.f/65535);
+    }
+    template<class M> inline uint encodeDepth(M &m, float z) {
+        return m.depth.d24s8 ? rs8_z24(z) : uint(saturate(z) * 65535.f + .5f);
+    }
+    template<class M> inline bool finishDepth(M &m, uint z, thread uint &depth) {
+        if (m.depth.d24s8) {
+            RS8DepthResult r = rs8_test_ds(m.depth, depth, z, m.s.z ? m.s.compareZ : 0, m.s.writeZ);
+            depth = r.value;
+            return r.passed != 0;
+        }
+        if (m.s.z && m.s.writeZ) depth = z;
+        return true;
     }
     template<class M> inline uint finishColor(M &m, float4 src, uint dst, bool wide, uint2 xy) {
         auto &s = m.s;
@@ -319,8 +336,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (m.output.slope)
                 dz += as_type<float>(m.output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
                     v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, f.inverse * 65536.f);
-            z = uint(saturate(w.x * v[0].z + w.y * v[1].z + w.z * v[2].z + dz) * 65535.0f + 0.5f);
-            if (!compare(s.compareZ, z, depth)) {
+            z = encodeDepth(m, w.x * v[0].z + w.y * v[1].z + w.z * v[2].z + dz);
+            if (!m.depth.d24s8 && !compare(s.compareZ, z, depth)) {
                 return 2;
             }
         }
@@ -364,8 +381,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                         !affine, step, &shaderDepth)) return 3;
             }
             if (s.z && ps->program.writes_depth) {
-                z = uint(shaderDepth * 65535.f + .5f);
-                if (!compare(s.compareZ, z, depth)) return 2;
+                z = encodeDepth(m, shaderDepth);
+                if (!m.depth.d24s8 && !compare(s.compareZ, z, depth)) return 2;
             }
         } else if (activeStage(m.image) && s.t.color != 1) {
             float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);
@@ -438,7 +455,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
             return 3;
         }
-        if (s.z && s.writeZ) depth = z;
+        if (!finishDepth(m, z, depth)) return 2;
         if (s.specular || s.fog) {
             if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
             if (s.fog) {
@@ -500,7 +517,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint offset = id.y * r.width + id.x;
         bool wide = (r.features & 32u) != 0;
         uint value = plane[offset], rgb = wide ? value : value & 65535;
-        uint depth = wide ? plane[offset + 786432] : value >> 16;
+        bool separateDepth = wide || (r.features & 256u);
+        uint depth = separateDepth ? plane[offset + 786432] : value >> 16;
         uint pixels = 0, rejected = 0, alpha = 0;
         // The list for an 8x8 or 16x16 tile preserves draw order. The flat
         // path avoids a second indirection on full-screen layers.
@@ -518,7 +536,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             rejected += event == 2;
             alpha += event == 3;
         }
-        if (wide) {
+        if (separateDepth) {
             plane[offset] = rgb;
             plane[offset + 786432] = depth;
         } else plane[offset] = (depth << 16) | rgb;

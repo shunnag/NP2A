@@ -283,6 +283,25 @@ static void test_ps9(void)
     assert(PS9(0x10008, 19, 2, 0x10008, 27, 0));
     assert(PS9(0x10008, 168, 15, 0x10034, 4, 0, 1) && f.packet.op == RS8_PS_DRAW);
     assert(PS9(0x10008, 27, 1, 0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT));
+    assert(!PS9(0x2a, 4, 0, 0, 0));
+    assert(PS9(0x10008, 52, 1) && !PS9(0x10034, 4, 0, 1));
+    assert(PS9(0x10008, 52, 0, 0x10008, 57, 23) && !f.stencil_state.reference);
+    f.d24s8 = TRUE;
+    for (unsigned i = 53; i <= 56; ++i) {
+        assert(!PS9(0x10008, i, 0) && !PS9(0x10008, i, 9));
+    }
+    assert(PS9(0x10027, 0, 10, 0, 0x10008, 52, 1, 0x10008, 53, 2, 0x10008, 54, 3,
+               0x10008, 55, 4, 0x10008, 56, 5, 0x10008, 57, 0x1a7, 0x10008, 58, 0xff3f,
+               0x10008, 59, 0xfffffff0, 0x10027, 1, 10, 0));
+    assert(!f.stencil && f.stencil_state.func == 8 && f.stencil_state.write_mask == 255);
+    f.packed_depth = TRUE;
+    assert(PS9(0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT9 | RS8_D24S8));
+    assert(f.packet.output == address8(&f.packed_output) && !f.packed_output.depth.func);
+    assert(PS9(0x10027, 3, 10, 0, 0x2a, 7, 0, 0x3f800000, 0x123));
+    assert(f.packet.op == (RS8_CLEAR | RS8_D24S8) && f.packet.clear_stencil == 0x23);
+    assert(PS9(0x10034, 4, 0, 1) && f.stencil);
+    RS8Depth9 ds = {1, 5, 2, 3, 4, 0xa7, 0x3f, 0xf0};
+    assert(!memcmp(&ds, &f.packed_output.depth, sizeof ds) && f.packed_output.output.channels == 0x3f);
     free_blocks8(&f);
     free_pixels8(&f);
 #undef PS9
@@ -519,6 +538,24 @@ static void test_targets9(void)
     assert(RT9(0x10055, 0, 11) && RT9(0x10056, 12));
     assert(RT9(0x2a, 3, 0, 0, 0) && f.dirty && f.target.depth == 2*FB_SIZE);
     assert(f.rect.left == 0 && f.rect.right == 1024 && f.tl.x == 0 && f.tl.height == 768);
+    assert(!keep_surface8(&f, 33, 3*FB_SIZE, 4096, 1024, 768, SURFACE_D24S8));
+    f.d24s8 = TRUE;
+    assert(!keep_surface8(&f, 33, 3*FB_SIZE, 2048, 1024, 768, SURFACE_D24S8));
+    assert(!keep_surface8(&f, 33, XPDM_BYTES - FB_SIZE + 4, 4096, 1024, 768, SURFACE_D24S8));
+    assert(keep_surface8(&f, 33, 3*FB_SIZE, 4096, 1024, 768, SURFACE_D24S8));
+    assert(RT9(0x10056, 33) && resolve_target9(&f) && f.packed_depth);
+    assert(last_store_version == XPDM_VERSION && last_bind_version == XPDM_VERSION_D24S8);
+    // Clearing colour and Z leaves the stencil untouched. A full
+    // clear of all three planes may skip the load from local memory.
+    for (DWORD mask = 1; mask <= 7; ++mask) {
+        f.dirty = FALSE;
+        f.reload_target = TRUE;
+        DWORD old = binds;
+        assert(RT9(0x2a, mask, 0, 0, 0xab) && f.dirty && !f.reload_target);
+        assert(binds == old + (mask != 7) && last_bind_version == XPDM_VERSION_D24S8);
+    }
+    assert(RT9(0x10056, 12) && resolve_target9(&f) && !f.packed_depth);
+    assert(last_store_version == XPDM_VERSION_D24S8 && last_bind_version == XPDM_VERSION);
     assert(RT9(0x10055, 0, 31));
     release_surface8(&f, 31, 0);
     assert(!resolve_target9(&f));

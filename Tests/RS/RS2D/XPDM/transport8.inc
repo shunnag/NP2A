@@ -95,6 +95,9 @@ static BOOL present8(Frame *f)
 #endif
     if (!send8(f, RS8_END) || !packet8(primary->registers, q.code, &q)) return FALSE;
     if (r->depth) {
+#ifdef RS_XPDM_GPU
+        q.version = target_version8(f);
+#endif
         q.code = XPDM_Z;
         q.base = r->depth;
         q.pitch = r->zPitch;

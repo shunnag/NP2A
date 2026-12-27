@@ -232,7 +232,7 @@ static BOOL sync_surface9(Frame *f, DWORD src, DWORD dst)
     const Render *r = &f->target;
     if (r->base != src && r->base != dst) return TRUE;
     if (f->dirty) {
-        XpdmTarget t = {XPDM_VERSION, sizeof t, XPDM_STORE, r->rgb565 ? XPDM_565 : XPDM_XRGB,
+        XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, r->rgb565 ? XPDM_565 : XPDM_XRGB,
                         r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
         if (!exchange8(f, XPDM_STORE, &t)) return FALSE;
         f->dirty = f->cleared = FALSE;

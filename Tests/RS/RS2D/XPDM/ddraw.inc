@@ -25,8 +25,14 @@ static DWORD APIENTRY rs_map(PDD_MAPMEMORYDATA q)
     q->ddRVal = ok ? DD_OK : DDERR_GENERIC;
     return DDHAL_DRIVER_HANDLED;
 }
-static BOOL is_z16(const DDPIXELFORMAT *p)
+static BOOL depth_format(const DDPIXELFORMAT *p)
 {
+#ifdef RS_XPDM_DDI9
+    if (primary && primary->d24s8 && p->dwSize == sizeof(*p) &&
+        p->dwFlags == (DDPF_ZBUFFER | DDPF_STENCILBUFFER) && p->dwZBufferBitDepth == 32 &&
+        p->dwStencilBitDepth == 8 && p->dwZBitMask == 0xffffff00u && p->dwStencilBitMask == 255)
+        return TRUE;
+#endif
     return p->dwSize == sizeof(*p) && p->dwFlags == DDPF_ZBUFFER && p->dwZBufferBitDepth == 16 &&
            p->dwZBitMask == 65535;
 }
@@ -62,7 +68,7 @@ static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
                         ? DD_OK
                         : DDERR_INVALIDPIXELFORMAT;
     else if (s && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
-        d->ddRVal = is_z16(&s->ddpfPixelFormat) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
+        d->ddRVal = depth_format(&s->ddpfPixelFormat) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
     else
         d->ddRVal = d->bIsDifferentPixelFormat ? DDERR_INVALIDPIXELFORMAT : DD_OK;
     return DDHAL_DRIVER_HANDLED;
@@ -87,11 +93,11 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         BOOL z = !!(p->ddsCaps.dwCaps & DDSCAPS_ZBUFFER);
         BOOL tex = !!(p->ddsCaps.dwCaps & DDSCAPS_TEXTURE);
         if ((tex && (z || !texture_surface(display, p))) ||
-            (z && (!(p->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !is_z16(&g->ddpfSurface)))) {
+            (z && (!(p->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !depth_format(&g->ddpfSurface)))) {
             d->ddRVal = DDERR_INVALIDPIXELFORMAT;
             return DDHAL_DRIVER_HANDLED;
         }
-        unsigned bytes = z || tex || display->bpp == 16 ? 2 : 4;
+        unsigned bytes = z ? g->ddpfSurface.dwZBufferBitDepth / 8 : (tex || display->bpp == 16 ? 2 : 4);
 #ifdef RS_XPDM_DX8
         if (tex) {
             DWORD format = local_format(display, p);
@@ -350,6 +356,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->output_ops = p->ddi9 && packet8(p->registers, RS8_COMMAND, &probe);
     probe.op = RS8_OUTPUT9_PROBE;
     p->output9 = p->output_ops && packet8(p->registers, RS8_COMMAND, &probe);
+    p->d24s8 = p->output9 && nd2_features(p->registers[ND2_GPU_FEATURES / 4], ND2_D24S8);
     EngReleaseSemaphore(lock);
 #endif
     *n = 1;

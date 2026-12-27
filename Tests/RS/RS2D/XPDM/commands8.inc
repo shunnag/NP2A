@@ -206,6 +206,17 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     case 52: return scalar_state8(f, &f->stencil, value);
     case 60: return scalar_state8(f, &s->factor, value);
 #ifdef RS_XPDM_GPU
+    case 53: case 54: case 55: case 56: {
+        if (!f->d24s8) return TRUE;
+        RS8Depth9 *ds = &f->stencil_state;
+        unsigned *field = id == 53 ? &ds->fail : id == 54 ? &ds->zfail : id == 55 ? &ds->pass : &ds->func;
+        return value && value <= 8 && scalar_state8(f, field, value);
+    }
+    case 57: case 58: case 59: {
+        RS8Depth9 *ds = &f->stencil_state;
+        unsigned *field = id == 57 ? &ds->reference : id == 58 ? &ds->read_mask : &ds->write_mask;
+        return !f->d24s8 || scalar_state8(f, field, value & 255);
+    }
     case SCISSOR_TEST_ENABLE: return scalar_state8(f, &f->scissor, !!value);
     case 168: // D3DRS_COLORWRITEENABLE
         return !f->output_ops || scalar_state8(f, &f->color_write, value & 15);
@@ -365,9 +376,11 @@ static BOOL texture_ok(Frame *f)
 
 static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD start, DWORD indices, DWORD step)
 {
-    if (!vp || !vp->v || !vp->stride || f->stencil || f->fill != 3) return FALSE;
+    if (!vp || !vp->v || !vp->stride || f->fill != 3) return FALSE;
 #ifdef RS_XPDM_GPU
-    if (!resolve_target9(f)) return FALSE;
+    if (!resolve_target9(f) || (f->stencil && !f->packed_depth)) return FALSE;
+#else
+    if (f->stencil) return FALSE;
 #endif
     RS8Packet *q = &f->packet;
 #ifdef RS_XPDM_TL
@@ -459,7 +472,13 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         (f->split_constants && !f->active_vs && (q->fvf & 14) != 4 && f->tl.fog_mode)))
         op |= RS8_SEPARATE_FOG;
     if (!prepare_target8(f, FALSE)) return FALSE;
-    if (f->output9 && (((f->output_state.bias | f->output_state.slope) & 0x7fffffffu) ||
+    if (f->packed_depth) {
+        f->packed_output.output = f->output_state;
+        f->packed_output.output.channels = f->color_write | (f->blend_op << 4);
+        f->packed_output.depth = f->stencil ? f->stencil_state : (RS8Depth9){.d24s8 = 1};
+        q->output = address8(&f->packed_output);
+        op |= RS8_D24S8 | RS8_OUTPUT9;
+    } else if (f->output9 && (((f->output_state.bias | f->output_state.slope) & 0x7fffffffu) ||
                        (q->style.blend && (q->style.source >= 14 || q->style.destination >= 14)))) {
         f->output_state.channels = f->color_write | (f->blend_op << 4);
         q->output = address8(&f->output_state);
@@ -666,6 +685,13 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             q->clear = wide(p);
             q->background = wide(p + 4);
             q->clear_z = wide(p + 8);
+            unsigned clear_op = RS8_CLEAR;
+#ifdef RS_XPDM_GPU
+            if (f->packed_depth) {
+                clear_op |= RS8_D24S8;
+                q->clear_stencil = wide(p + 12) & 255;
+            } else if (q->clear & 4) return FALSE;
+#endif
             p += 16;
             for (DWORD i = 0; i < (n ? n : 1); ++i) {
                 q->left = n ? wide(p + 16 * i) : 0;
@@ -680,7 +706,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 }
                 if (!prepare_target8(f, TRUE)) return FALSE;
 #endif
-                if (!send8(f, RS8_CLEAR)) return FALSE;
+                if (!send8(f, clear_op)) return FALSE;
                 f->dirty = TRUE;
             }
             off += 16 + n * 16;

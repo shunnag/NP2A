@@ -5,7 +5,10 @@
 enum {
     XPDM_BYTES = 64 * 1024 * 1024, XPDM_HEAP = 3 * 1024 * 1024,
     XPDM_COPY = 0x32565352u, XPDM_Z = 0x5a565352u, XPDM_565 = 0x46565352u,
-    XPDM_XRGB = 0x58565352u, XPDM_VERSION = 0x10000
+    XPDM_XRGB = 0x58565352u, XPDM_VERSION = 0x10000,
+    // Only valid for an integrated target with a packed depth/stencil
+    // surface or its Z readback. The original protocol always uses D16.
+    XPDM_VERSION_D24S8 = 0x10001
 };
 typedef struct {
     unsigned version, size, code, cards, base, pitch, width, height;

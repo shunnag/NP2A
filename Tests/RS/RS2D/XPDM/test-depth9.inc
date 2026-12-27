@@ -1,0 +1,120 @@
+// Real packets across two pages. No D3D headers or driver assumed.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static void check_stencil_math(void)
+{
+    for (unsigned i = 0; i <= 0x1000000; ++i) {
+        float z = (float)i * 0x1p-24f;
+        assert(rs8_z24(z) == (unsigned)((double)z * 16777215 + .5));
+    }
+    assert(!rs8_z24(-1.f) && rs8_z24(2.f) == 0xffffff);
+    for (unsigned i = 0; i < 256; ++i) {
+        const unsigned want[] = {i, 0, 91, i == 255 ? 255 : i+1, i ? i-1 : 0, 255-i,
+                                 (i+1)%256, (i+255)%256};
+        for (unsigned op = 1; op <= 8; ++op)
+            assert(rs8_stencil_op(op, i, 91) == want[op-1]);
+        for (unsigned j = 0; j < 256; ++j) {
+            unsigned a = j & 0x57, b = i & 0x57;
+            const bool pass[] = {false, a < b, a == b, a <= b, a > b, a != b, a >= b, true};
+            for (unsigned cmp = 1; cmp <= 8; ++cmp) {
+                RS8Depth9 ds = {1, cmp, 6, 2, 3, j, 0x57, 0x35};
+                RS8DepthResult r = rs8_test_ds(ds, 0x01020300 | i, 0x010202, 2, 1);
+                unsigned target = pass[cmp-1] ? j : (255-i);
+                unsigned lo = (i & 0xca) | (target & 0x35);
+                assert(r.passed == pass[cmp-1]);
+                assert(r.value == ((pass[cmp-1] ? 0x01020200 : 0x01020300) | lo));
+                r = rs8_test_ds(ds, 0x01020300 | i, 0x010203, 2, 1);
+                assert(!r.passed && r.value == (0x01020300 | (pass[cmp-1] ? i & 0xca : lo)));
+            }
+        }
+    }
+}
+
+static void check_d24s8(ND2 *d)
+{
+    check_stencil_math();
+    Machine *m = d->context;
+    typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
+    const Vertex v[] = {{0,0,.25f,1,0xffff0000}, {8,0,.25f,1,0xffff0000},
+                        {0,8,.25f,1,0xffff0000}, {8,8,.25f,1,0xffff0000}};
+    unsigned clear = RS8_CLEAR | RS8_D24S8, draw = RS8_DRAW | RS8_D24S8 | RS8_OUTPUT9;
+    for (unsigned wide = 0; wide < 2; ++wide) {
+        d->state.active = wide ? ND2_XRGB : ND2_RGB565;
+        d->state.mode = 2;
+        d->scan_base = 0;
+        RS8Packet q = {.size=sizeof q, .version=wide ? RS8_VERSION_XRGB : RS8_VERSION,
+                       .cards=1, .width=8, .height=8, .clear=7, .right=8, .bottom=8,
+                       .clear_z=0x3f800000, .clear_stencil=0xa5, .background=0xff00ff00};
+        assert(issue8(d, &q, RS8_CLEAR) == ND2_INVALID);
+        assert(issue8(d, &q, clear) == ND2_OK);
+        uint32_t *depth = (uint32_t *)d->gpu + (wide ? 0 : ND2_GPU_WORDS);
+        uint32_t *xrgb = (uint32_t *)d->gpu + ND2_GPU_WORDS;
+        assert(depth[0] == 0xffffffa5);
+        q.left = q.top = 2;
+        q.right = q.bottom = 6;
+        q.clear = 2;
+        q.clear_z = 0x3f000000;
+        assert(issue8(d, &q, clear) == ND2_OK);
+        q.clear = 4;
+        q.clear_stencil = 256;
+        assert(issue8(d, &q, clear) == ND2_INVALID);
+        q.clear_stencil = 0x37;
+        assert(issue8(d, &q, clear) == ND2_OK);
+        XpdmTarget t = {XPDM_VERSION_D24S8, sizeof t, 0, wide ? XPDM_XRGB : XPDM_565,
+                        XPDM_HEAP, 40, XPDM_BYTES - 8*36, 36, 8, 8};
+        XpdmTarget bad = t;
+        bad.z_pitch = 16;
+        assert(target_request(d, XPDM_STORE, bad) == ND2_INVALID);
+        bad.depth = bad.z_pitch = 0;
+        assert(target_request(d, XPDM_BIND, bad) == ND2_INVALID);
+        unsigned *ram = d->pixels + t.depth/4;
+        memset(ram, 0xdb, 8*36);
+        assert(target_request(d, XPDM_STORE, t) == ND2_OK);
+        memset(d->gpu, 0, ND2_GPU_BYTES);
+        assert(target_request(d, XPDM_BIND, t) == ND2_OK);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+            unsigned at = y*1024 + x;
+            bool center = x >= 2 && y >= 2 && x < 6 && y < 6;
+            assert(depth[at] == (center ? 0x80000037 : 0xffffffa5));
+            assert(wide ? xrgb[at] == 0x00ff00 : d->gpu[at] == 0x07e0);
+            assert(ram[y*9+x] == depth[at] && ram[y*9+8] == 0xdbdbdbdb);
+        }
+        q.fvf = 0x44;
+        q.vertices = 0x5201;
+        q.bytes = sizeof v;
+        q.stride = sizeof *v;
+        q.primitive = RS8_STRIP;
+        q.count = 2;
+        q.style = (RS8Style){.z=1,.write_z=1,.compare_z=2,.shade=2,.cull=1};
+        memcpy(m->pages[1] + 0x201, v, sizeof v);
+        q.output = 0x5000 - 13;
+        BYTE *state = (BYTE *)m->pages + ND2_PAGE - 13;
+        RS8OutputDS9 ds = {.output = {.channels = 31}, .depth = {1, 3, 6, 4, 3, 0x27, 15, 0x0f}};
+        memcpy(state, &ds, sizeof ds);
+        m->deny = 1;
+        assert(issue8(d, &q, draw) == ND2_INVALID);
+        m->deny = 0;
+        assert(issue8(d, &q, RS8_DRAW | RS8_D24S8) == ND2_INVALID);
+        assert(issue8(d, &q, draw) == ND2_OK);
+        const unsigned center = 2*1024 + 2;
+        assert(depth[0] == 0xffffffaa && depth[center] == 0x40000037);
+        assert(wide ? xrgb[center] == 0xff0000 : d->gpu[center] == 0xf800);
+        // Equal Z fails LESS. A failed alpha test must suppress both
+        // stencil failure and Z failure even in the same draw.
+        q.style.test = q.style.compare = 1;
+        assert(issue8(d, &q, draw) == ND2_OK);
+        assert(depth[0] == 0xffffffaa && depth[center] == 0x40000037);
+        q.style.test = 0;
+        assert(issue8(d, &q, draw) == ND2_OK);
+        assert(depth[0] == 0xffffffa5 && depth[center] == 0x40000038);
+        ds.depth.pass = 9;
+        memcpy(state, &ds, sizeof ds);
+        assert(issue8(d, &q, draw) == ND2_INVALID);
+        assert(depth[0] == 0xffffffa5 && depth[center] == 0x40000038);
+        CopyRequest copy = {XPDM_VERSION_D24S8, sizeof copy, XPDM_Z, 1, t.depth, 36, 8, 8};
+        assert(issue(d, XPDM_Z, &copy) == ND2_OK);
+        assert(ram[2*9+2] == 0x40000038 && ram[2*9+8] == 0xdbdbdbdb);
+        copy.pitch = 16;
+        assert(issue(d, XPDM_Z, &copy) == ND2_INVALID);
+    }
+    puts("RS-GPU D24S8: conversion, stencil ops and masks, discard, clears and both transfer widths OK");
+}

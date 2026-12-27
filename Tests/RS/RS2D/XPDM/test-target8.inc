@@ -2,16 +2,20 @@
 // partial failures. No physical or virtual surface addresses leave NT.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static DWORD reject_exchange, stores, binds;
+static DWORD last_store_version, last_bind_version;
 
 static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
 {
-    assert(t->version == XPDM_VERSION && t->size == sizeof *t && t->code == op);
+    assert((t->version == XPDM_VERSION || (f->d24s8 && t->version == XPDM_VERSION_D24S8 &&
+            t->depth && t->z_pitch >= t->width * 4)) && t->size == sizeof *t && t->code == op);
     assert(targets_valid(t->base, t->width, t->height, t->pitch, t->depth, t->z_pitch, f->target.rgb565));
     if (op == XPDM_STORE) {
+        last_store_version = t->version;
         assert(f->target.base == t->base && f->target.depth == t->depth && f->dirty);
         ++stores;
     } else {
         assert(op == XPDM_BIND);
+        last_bind_version = t->version;
         ++binds;
     }
     return op != reject_exchange;

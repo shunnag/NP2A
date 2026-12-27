@@ -34,6 +34,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     enum { SIGNED_TEXTURES = 0 };
 #endif
     enum { GET_CAPS = 1, FORMAT_COUNT, GET_FORMAT, DX_VERSION, FORMATS = RS8_FORMATS + SIGNED_TEXTURES + 1 };
+    unsigned formats_offered = FORMATS;
+#ifdef RS_XPDM_DDI9
+    if (primary && primary->d24s8) ++formats_offered;
+#endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
     switch (type) {
@@ -103,6 +107,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         // NT5 stops sending texture bindings at the fixed-function
         // limit even for ps_1_4. Offer six stages on both paths.
         if (primary && primary->ps13) c.PixelShaderVersion = RS8_PS13;
+        if (primary && primary->d24s8)
+            c.StencilCaps = D3DSTENCILCAPS_KEEP | D3DSTENCILCAPS_ZERO | D3DSTENCILCAPS_REPLACE |
+                            D3DSTENCILCAPS_INCRSAT | D3DSTENCILCAPS_DECRSAT | D3DSTENCILCAPS_INVERT |
+                            D3DSTENCILCAPS_INCR | D3DSTENCILCAPS_DECR;
         if (primary && primary->output_ops) {
             c.PrimitiveMiscCaps |= D3DPMISCCAPS_COLORWRITEENABLE | D3DPMISCCAPS_BLENDOP;
             c.SrcBlendCaps |= D3DPBLENDCAPS_DESTALPHA | D3DPBLENDCAPS_INVDESTALPHA | D3DPBLENDCAPS_SRCALPHASAT;
@@ -175,7 +183,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     }
     case FORMAT_COUNT:
         if (expected < 24) return FALSE;
-        args[4] = FORMATS;
+        args[4] = formats_offered;
         args[5] = 0;
         d->dwActualSize = 24;
         break;
@@ -185,13 +193,13 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         static const BYTE formats[] = {23, 24, 25, 26, 22, 21, 60, 61, 62};
         _Static_assert(sizeof formats == RS8_DXT1 - 1 && RS8_FORMATS == RS8_DXT5, "format map");
         DDPIXELFORMAT f;
-        if (expected < 20 + sizeof f || args[4] >= FORMATS) return FALSE;
+        if (expected < 20 + sizeof f || args[4] >= formats_offered) return FALSE;
         unsigned format = args[4] + 1;
         zero_bytes(&f, sizeof f);
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
-        if (format == FORMATS) {
-            f.dwFourCC = 80; // D3DFMT_D16
+        if (format >= FORMATS) {
+            f.dwFourCC = format == FORMATS ? 80 : 75; // D3DFMT_D16, D3DFMT_D24S8
             f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
         } else if (format > RS8_FORMATS) {
             // Programmable samples only. Do not request an RGB target,

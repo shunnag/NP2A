@@ -182,6 +182,7 @@ DX9_PS20_FRAMES = 18  # projected depth, biased dependent read and paired shader
 DX9_OUTPUT_FRAMES = 12  # color masks and five blend operations
 DX9_MESH_FRAMES = 12  # identical indexed geometry with ps_1_1 and ps_2_0
 DX9_BIAS_FRAMES = 12  # floating depth offset and constant blend factor
+DX9_STENCIL_FRAMES = 18  # all operations, comparison outcomes and depth switches
 
 # Each switch runs the indicated test and all earlier probes. Only
 # the surfaces flag differs from the corresponding guest option.
@@ -196,20 +197,21 @@ DX9_PROBES = {
     "output": "color masks and blend operations",
     "mesh": "multipass depth comparisons",
     "bias": "depth bias and blend factor",
+    "stencil": "D24S8, stencil operations and depth surface switches",
 }
 
 
-def dx9_frames(ddi9, ps13, ps14, vs20, npot, ps20, output, mesh, bias):
+def dx9_frames(ddi9, ps13, ps14, vs20, npot, ps20, output, mesh, bias, stencil):
     # Offscreen transfers count as guest frames but never issue RS8_END.
     return (DX9_FRAMES + DX9_DYNAMIC_FRAMES * ddi9 + DX9_PS13_FRAMES * ps13 +
             DX9_PS14_FRAMES * ps14 + DX9_VS20_FRAMES * vs20 + DX9_NPOT_FRAMES * npot +
             DX9_PS20_FRAMES * ps20 + DX9_OUTPUT_FRAMES * output + DX9_MESH_FRAMES * mesh +
-            DX9_BIAS_FRAMES * bias)
+            DX9_BIAS_FRAMES * bias + DX9_STENCIL_FRAMES * stencil)
 
 
 def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False,
                  d3d9=False, ddi9=False, surfaces=False, software=False, ps13=False, ps14=False, vs20=False,
-                 npot=False, ps20=False, output=False, mesh=False, bias=False):
+                 npot=False, ps20=False, output=False, mesh=False, bias=False, stencil=False):
     # Keep private file paths and unrelated app output out of test logs.
     rows = re.findall(rb"^RS8 ends=(\d+) draws=(\d+) batches=(\d+) metal=(\d+) direct=(\d+) "
                       rb"replays=(\d+) replayed=(\d+) refused=(\d+)$", (path / "log").read_bytes(), re.M)
@@ -220,7 +222,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     if glide:
         frames, per_frame, calls = 6, 149 if glide_pair else 116 if glide_key else 84, 20
     elif d3d9:
-        frames = dx9_frames(ddi9, ps13, ps14, vs20, npot, ps20, output, mesh, bias)
+        frames = dx9_frames(ddi9, ps13, ps14, vs20, npot, ps20, output, mesh, bias, stencil)
         per_frame, calls = 4, 2
     else:
         frames, per_frame, calls = dx8_layout(boards)[2], 6 * 2 * 32, 12
@@ -242,6 +244,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # Five strips for depth, three for constant blending.
         faces += 4 * DX9_BIAS_FRAMES
         minimum_draws += 2 * DX9_BIAS_FRAMES
+    if stencil:
+        # 16, 10 and 5 strips respectively, including the D16 pass.
+        extra_draws = (16 + 10 + 5 - 3 * 2) * (DX9_STENCIL_FRAMES // 3)
+        faces += extra_draws * 2
+        minimum_draws += extra_draws
     if surfaces:
         # The offscreen pass goes through XPDM_STORE before the blits.
         # Only the other passes issue an RS8_END for the active target.
@@ -310,11 +317,11 @@ def check_d3d9_rows(rows, software):
 
 
 def check_d3d9(image, software, ddi9=False, surfaces=False, ps13=False, ps14=False, vs20=False,
-               npot=False, ps20=False, output=False, mesh=False, bias=False):
+               npot=False, ps20=False, output=False, mesh=False, bias=False, stencil=False):
     check_d3d9_rows(screen_rows(image, 1024, 768), software)
     vp = "software" if software else "hardware"
     extra = DX9_SURFACE_FRAMES if surfaces else 0
-    frames = dx9_frames(ddi9, ps13, ps14, vs20, npot, ps20, output, mesh, bias) + extra
+    frames = dx9_frames(ddi9, ps13, ps14, vs20, npot, ps20, output, mesh, bias, stencil) + extra
     print(f"Direct3D 9: {vp} VP, 5 resets, {frames} frames, "
           f"{frames*128*128+extra*64*64:,} guest samples, 786,432 displayed pixels match")
 
@@ -803,13 +810,15 @@ def playback(args, binary, path, profile=None):
     elif args.rsdx9_fd:
         check_d3d9(result / f"frame-{args.frames:06d}.png", args.rsdx9_sw, args.rsdx9_ddi9,
                    args.rsdx9_surfaces, args.rsdx9_ps13, args.rsdx9_ps14, args.rsdx9_vs20, args.rsdx9_npot,
-                   args.rsdx9_ps20, args.rsdx9_output, args.rsdx9_mesh, args.rsdx9_bias)
+                   args.rsdx9_ps20, args.rsdx9_output, args.rsdx9_mesh, args.rsdx9_bias,
+                   args.rsdx9_stencil)
         if args.rsdx9_ps14 and args.gpu_log:
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20, args.rsdx9_mesh)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, ddi9=args.rsdx9_ddi9,
                      surfaces=args.rsdx9_surfaces, software=args.rsdx9_sw,
                      ps13=args.rsdx9_ps13, ps14=args.rsdx9_ps14, vs20=args.rsdx9_vs20, npot=args.rsdx9_npot,
-                     ps20=args.rsdx9_ps20, output=args.rsdx9_output, mesh=args.rsdx9_mesh, bias=args.rsdx9_bias)
+                     ps20=args.rsdx9_ps20, output=args.rsdx9_output, mesh=args.rsdx9_mesh, bias=args.rsdx9_bias,
+                     stencil=args.rsdx9_stencil)
     elif args.glide_fd:
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key, args.glide_pair)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key, glide_pair=args.glide_pair)

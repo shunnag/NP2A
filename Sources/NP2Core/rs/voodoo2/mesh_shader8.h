@@ -158,13 +158,16 @@
     inline uint meshDepth(constant Material &m, float z) {
         float dz = depthOffset(m);
         if (m.output.slope) dz += as_type<float>(m.output.slope) * max(abs(dfdx(z)), abs(dfdy(z)));
-        return uint(saturate(z + dz) * 65535.f + .5f);
+        return encodeDepth(m, z + dz);
     }
     inline RasterColor meshFinish(constant Material &m, RasterColor pixel, float4 src, float4 second,
                                   float2 position, uint z, uint wide) {
         constant Style &s = m.s;
         if (s.test && !compare(s.cmp, uint(src.w * 255.f + .5f), s.reference)) return pixel;
-        if (s.z && s.writeZ) pixel.value.y = z;
+        uint depth = pixel.value.y;
+        bool visible = finishDepth(m, z, depth);
+        pixel.value.y = depth;
+        if (!visible) return pixel;
         if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
         if (s.fog) {
             float3 fog = rgba(s.fogColor).rgb;
@@ -226,7 +229,7 @@
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
         uint z = meshDepth(m, v.position.z);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
-        if (s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
+        if (!m.depth.d24s8 && s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         float4 second = v.secondary;
         float4 src = meshLayers(v.diffuse, second, v.uv, v.uv1, v.uv2, g, m, ram);
         return meshFinish(m, pixel, src, second, v.position.xy, z, v.wide);

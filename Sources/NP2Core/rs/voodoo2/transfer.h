@@ -7,10 +7,12 @@
 _Static_assert((unsigned)XPDM_BYTES <= ND2_SIZE, "XPDM transport exceeds NPDISP memory");
 static bool valid_copy(const CopyRequest *q, unsigned first, unsigned end)
 {
-    return q && end <= XPDM_BYTES && q->version == XPDM_VERSION && q->size == sizeof(*q) &&
+    bool packed = q && q->code == XPDM_Z && q->version == XPDM_VERSION_D24S8 && q->cards == 1;
+    return q && end <= XPDM_BYTES && (q->version == XPDM_VERSION || packed) && q->size == sizeof(*q) &&
            xpdm_copy_op(q->code) && (q->cards == 1 || q->cards == 2) && q->width &&
            q->height && q->width <= 1024 && q->height <= 768 &&
-           q->pitch >= q->width * (q->code == XPDM_COPY || q->code == XPDM_XRGB ? 4 : 2) && q->pitch <= 4096 &&
+           q->pitch >= q->width * (packed || q->code == XPDM_COPY || q->code == XPDM_XRGB ? 4 : 2) &&
+           q->pitch <= 4096 &&
            !((q->base | q->pitch) & 3) && q->base >= first && q->base <= end &&
            q->pitch * q->height <= end - q->base;
 }
@@ -30,7 +32,8 @@ static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsign
                       const CopyRequest *q)
 {
     unsigned first = q && q->code != XPDM_Z && !q->base ? 0 : XPDM_HEAP;
-    if (!pair || !vram || !valid_copy(q, first, capacity) || q->code == XPDM_XRGB || cards != q->cards ||
+    if (!pair || !vram || !valid_copy(q, first, capacity) || q->version != XPDM_VERSION ||
+        q->code == XPDM_XRGB || cards != q->cards ||
         (cards == 2 && !v2_linked(pair, pair + 1)))
         return false;
     V2Surface view[2];
@@ -54,10 +57,18 @@ static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsign
     return true;
 }
 
+// One resident target uses at most eight bytes per pixel. For D24S8
+// use the four bytes opposite the colour plane. The legacy arrangement
+// [RGB565, D16, XRGB] and the size of the saved GPU image stay intact.
+static inline uint32_t *rs8_packed_depth(const ND2 *d, bool xrgb)
+{
+    return (uint32_t *)d->gpu + (xrgb ? 0 : ND2_GPU_WORDS);
+}
+
 // The private operation accepts only a guest packet in ordinary memory.
 // The GPU's private planes can be reused for another render target.
 // Validate both surfaces and their disjointness before touching either.
-// Only same-format colour targets and optional 16-bit Z are supported.
+// The depth format is explicit. A large D16 pitch is not a format hint.
 // Do not count this as a frame, even for a full-screen texture.
 static unsigned rs8_exchange(ND2 *d, uint32_t op)
 {
@@ -65,7 +76,9 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     unsigned w, h;
     XpdmTarget t;
     if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &t, sizeof t) ||
-        t.version != XPDM_VERSION || t.size != sizeof t || t.code != op) return ND2_INVALID;
+        t.size != sizeof t || t.code != op) return ND2_INVALID;
+    bool packed = t.version == XPDM_VERSION_D24S8;
+    if (packed ? !t.depth : t.version != XPDM_VERSION) return ND2_INVALID;
     unsigned bytes = d->state.active == ND2_RGB565 ? 2 : 4;
     if (t.format != (bytes == 2 ? XPDM_565 : XPDM_XRGB)) return ND2_INVALID;
     if (!nd2_paged(d->state.active) && (w != 1024 || h != 768 || t.base < XPDM_HEAP)) return ND2_INVALID;
@@ -76,6 +89,7 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     unsigned end = t.base + t.pitch * t.height;
     if (t.depth) {
         surface.code = XPDM_Z;
+        surface.version = t.version;
         surface.base = t.depth;
         surface.pitch = t.z_pitch;
         if (!valid_copy(&surface, XPDM_HEAP, XPDM_BYTES) ||
@@ -86,17 +100,18 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
         if (bottom > end) end = bottom;
     } else if (t.z_pitch) return ND2_INVALID;
     uint8_t *color = bytes == 2 ? (uint8_t *)d->gpu : (uint8_t *)((uint32_t *)d->gpu + ND2_GPU_WORDS);
-    uint16_t *z = d->gpu + ND2_GPU_WORDS;
+    unsigned zbytes = packed ? 4 : 2;
+    uint8_t *z = packed ? (uint8_t *)rs8_packed_depth(d, bytes == 4) : (uint8_t *)(d->gpu + ND2_GPU_WORDS);
     for (unsigned y = 0; y < t.height; ++y) {
         unsigned i = y * ND2_GPU_PITCH;
         uint8_t *row = (uint8_t *)d->pixels + t.base + y * t.pitch;
         uint8_t *depth = (uint8_t *)d->pixels + t.depth + y * t.z_pitch;
         if (op == XPDM_STORE) {
             memcpy(row, color + i * bytes, t.width * bytes);
-            if (t.depth) memcpy(depth, z + i, 2 * t.width);
+            if (t.depth) memcpy(depth, z + i * zbytes, zbytes * t.width);
         } else {
             memcpy(color + i * bytes, row, t.width * bytes);
-            if (t.depth) memcpy(z + i, depth, 2 * t.width);
+            if (t.depth) memcpy(z + i * zbytes, depth, zbytes * t.width);
         }
     }
     if (op == XPDM_STORE) {
@@ -112,7 +127,9 @@ static void rs8_write_image(ND2 *d, CopyRequest q)
     const uint16_t *plane = d->gpu + (op == XPDM_Z ? ND2_GPU_WORDS : 0);
     for (unsigned y = 0; y < q.height; ++y) {
         uint32_t *out = d->pixels + (q.base + y * q.pitch) / 4;
-        if (op == XPDM_XRGB)
+        if (q.version == XPDM_VERSION_D24S8)
+            memcpy(out, rs8_packed_depth(d, d->state.active != ND2_RGB565) + y * ND2_GPU_PITCH, 4 * q.width);
+        else if (op == XPDM_XRGB)
             memcpy(out, (uint32_t *)d->gpu + ND2_GPU_WORDS + y * ND2_GPU_PITCH, 4 * q.width);
         else rs8_write_row(out, plane + y * ND2_GPU_PITCH, &q);
     }

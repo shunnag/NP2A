@@ -30,9 +30,9 @@ static void xpdm_report(unsigned code, unsigned data)
 
 static BOOL send8(Frame *f, unsigned op)
 {
+    f->packet.op = op;
 #ifdef RS_XPDM_GPU
-    unsigned output = op & (RS8_OUTPUT | RS8_OUTPUT9);
-    op &= ~(RS8_OUTPUT | RS8_OUTPUT9);
+    op &= ~(RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8);
 #endif
 #ifdef RS_XPDM_VS
 #ifdef RS_XPDM_PS
@@ -40,17 +40,12 @@ static BOOL send8(Frame *f, unsigned op)
         op == RS8_PS_CASCADE || op == RS8_CASCADE6) {
         assert(op == RS8_PS_CASCADE || (op == RS8_CASCADE6 && f->pixel.program) ||
                (f->active_ps && f->pixel.program));
-        f->packet.op = op;
-#ifdef RS_XPDM_GPU
-        f->packet.op |= output;
-#endif
         ++pushes;
         return TRUE;
     }
 #endif
     if (op == RS8_VS_DRAW || op == (RS8_VS_DRAW | RS8_GATHER)) {
         assert(f->active_vs && f->binding.program && f->binding.constants);
-        f->packet.op = op;
         ++pushes;
         return TRUE;
     }
@@ -59,7 +54,6 @@ static BOOL send8(Frame *f, unsigned op)
            op == (RS8_MODEL | RS8_GATHER) ||
            op == RS8_DUAL || op == RS8_DUAL_MODEL || op == RS8_ENV || op == RS8_ENV_MODEL ||
            op == RS8_TRIPLE || op == RS8_TRIPLE_MODEL);
-    f->packet.op = op;
     pushes++;
     return TRUE;
 }

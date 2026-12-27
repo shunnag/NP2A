@@ -131,7 +131,8 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
     if (zs && (!zg ||
                (zs->ddsCaps.dwCaps & (DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)) !=
                    (DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY) ||
-               !(zs->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !is_z16(&zg->ddpfSurface) ||
+               !(zs->dwFlags & DDRAWISURF_HASPIXELFORMAT) || !depth_format(&zg->ddpfSurface) ||
+               !heap_valid(zg->fpVidMem, zg->wWidth, zg->wHeight, zg->lPitch, zg->ddpfSurface.dwZBufferBitDepth / 8) ||
                zg->wWidth != s->wWidth || zg->wHeight != s->wHeight))
         return DDHAL_DRIVER_HANDLED;
     RECTL area = {0, 0, s->wWidth, s->wHeight};
@@ -156,6 +157,8 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->ps20 = primary->ps20;
         owner->output_ops = primary->output_ops;
         owner->output9 = primary->output9;
+        owner->d24s8 = primary->d24s8;
+        owner->packed_depth = zg && zg->ddpfSurface.dwZBufferBitDepth == 32;
 #endif
 #endif
         owner->target.rgb565 = rgb565;
@@ -256,8 +259,9 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
         if ((flags & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY | DDSCAPS_NONLOCALVIDMEM)) ==
             DDSCAPS_VIDEOMEMORY && (g->fpVidMem || (flags & DDSCAPS_FLIP))) {
             if (flags & DDSCAPS_ZBUFFER) {
-                if ((s->dwFlags & DDRAWISURF_HASPIXELFORMAT) && is_z16(&g->ddpfSurface))
-                    keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, TRUE);
+                if ((s->dwFlags & DDRAWISURF_HASPIXELFORMAT) && depth_format(&g->ddpfSurface))
+                    keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight,
+                                  g->ddpfSurface.dwZBufferBitDepth == 32 ? SURFACE_D24S8 : SURFACE_D16);
             } else if ((flags & (DDSCAPS_3DDEVICE | DDSCAPS_FLIP)) &&
                        local_format(primary, s) == (owner->target.rgb565 ? RS8_565 : RS8_X8888)) {
                 keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, FALSE);

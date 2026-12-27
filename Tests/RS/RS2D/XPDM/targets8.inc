@@ -21,11 +21,12 @@ static void release_surface8(Frame *f, DWORD key, DWORD base)
 }
 
 static BOOL keep_surface8(Frame *f, DWORD key, DWORD base, DWORD pitch,
-                          DWORD width, DWORD height, BOOL depth)
+                          DWORD width, DWORD height, DWORD depth)
 {
     if (!key) return FALSE;
     Surface8 *p = surface8(f, key);
-    if (depth ? !heap_valid(base, width, height, pitch, 2) :
+    if (depth ? (depth > SURFACE_D24S8 || (depth == SURFACE_D24S8 && !f->d24s8) ||
+                 !heap_valid(base, width, height, pitch, depth == SURFACE_D24S8 ? 4 : 2)) :
                 !targets_valid(base, width, height, pitch, 0, 0, f->target.rgb565)) {
         release_surface8(f, key, 0);
         return FALSE;
@@ -43,7 +44,13 @@ static void attach_initial8(Frame *f)
     const Render *r = &f->target;
     f->reload_target = TRUE;
     keep_surface8(f, f->handle, r->base, r->pitch, r->draw.width, r->draw.height, FALSE);
-    if (r->depth) keep_surface8(f, f->zHandle, r->depth, r->zPitch, r->draw.width, r->draw.height, TRUE);
+    if (r->depth) keep_surface8(f, f->zHandle, r->depth, r->zPitch, r->draw.width, r->draw.height,
+                                f->packed_depth ? SURFACE_D24S8 : SURFACE_D16);
+}
+
+static DWORD target_version8(const Frame *f)
+{
+    return f->packed_depth ? XPDM_VERSION_D24S8 : XPDM_VERSION;
 }
 
 // DirectDraw may have filled, blitted or locked the back buffer since
@@ -55,10 +62,10 @@ static BOOL prepare_target8(Frame *f, BOOL clearing)
     if (!f->reload_target) return TRUE;
     const Render *r = &f->target;
     const RS8Packet *q = &f->packet;
-    DWORD all = r->depth ? 3 : 1;
+    DWORD all = f->packed_depth ? 7 : r->depth ? 3 : 1;
     if (!clearing || (q->clear & all) != all || q->left || q->top ||
         q->right != r->draw.width || q->bottom != r->draw.height) {
-        XpdmTarget t = {XPDM_VERSION, sizeof t, XPDM_BIND, r->rgb565 ? XPDM_565 : XPDM_XRGB,
+        XpdmTarget t = {target_version8(f), sizeof t, XPDM_BIND, r->rgb565 ? XPDM_565 : XPDM_XRGB,
                         r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
         if (!exchange8(f, XPDM_BIND, &t)) return FALSE;
     }
@@ -98,22 +105,26 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     if (!color || color->depth || color->plain || (zHandle && (!z || !z->depth ||
         z->width < color->width || z->height < color->height))) return FALSE;
     DWORD depth = z ? z->base : 0, pitch = z ? z->pitch : 0;
+    BOOL packed = z && z->depth == SURFACE_D24S8;
+    if (packed && (!f->d24s8 || !heap_valid(depth, z->width, z->height, pitch, 4))) return FALSE;
     if (!targets_valid(color->base, color->width, color->height, color->pitch, depth, pitch, r->rgb565))
         return FALSE;
     if (r->base == color->base && r->pitch == color->pitch && r->depth == depth && r->zPitch == pitch &&
+        f->packed_depth == packed &&
         r->draw.width == color->width && r->draw.height == color->height) {
         f->handle = handle;
         f->zHandle = zHandle;
         return TRUE;
     }
-    XpdmTarget t = {XPDM_VERSION, sizeof t, XPDM_STORE, r->rgb565 ? XPDM_565 : XPDM_XRGB,
+    XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, r->rgb565 ? XPDM_565 : XPDM_XRGB,
                     r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
     if (f->dirty && !exchange8(f, XPDM_STORE, &t)) return FALSE;
-    t = (XpdmTarget){XPDM_VERSION, sizeof t, XPDM_BIND, t.format, color->base, color->pitch,
+    t = (XpdmTarget){packed ? XPDM_VERSION_D24S8 : XPDM_VERSION, sizeof t, XPDM_BIND, t.format, color->base, color->pitch,
                      depth, pitch, color->width, color->height};
     if (!exchange8(f, XPDM_BIND, &t)) return FALSE;
     f->handle = handle;
     f->zHandle = zHandle;
+    f->packed_depth = packed;
     f->reload_target = FALSE;
     f->dirty = f->cleared = FALSE;
     r->base = color->base;

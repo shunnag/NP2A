@@ -62,6 +62,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end)
         const RS8Material *m = a->map.materials + face->material;
         q.style = m->style;
         r.output = m->output;
+        r.depth = m->depth;
         q.image = m->image;
         r.next = m->next;
         r.third = m->third;
@@ -83,6 +84,7 @@ static void rs8_plane(const RS8Queue *a, bool write)
         unsigned start = (y / p->cards) * s->stride + p->left;
         uint16_t *color = s->color + start;
         uint16_t *depth = s->depth + start;
+        uint32_t *ds = s->d24s8 ? s->d24s8 + start : NULL;
         if (p->features & RS8_RENDER) {
             // The render target aliases the buffer as RG32Uint. It is
             // private until successful completion, just like compute.
@@ -97,13 +99,14 @@ static void rs8_plane(const RS8Queue *a, bool write)
                     uint32x4x2_t pair = vld2q_u32(dst + 2*x);
                     if (wide) vst1q_u32(wide + x, pair.val[0]);
                     else vst1_u16(color + x, vmovn_u32(pair.val[0]));
-                    vst1_u16(depth + x, vmovn_u32(pair.val[1]));
+                    if (ds) vst1q_u32(ds + x, pair.val[1]);
+                    else vst1_u16(depth + x, vmovn_u32(pair.val[1]));
                 }
             } else {
                 for (; x + 4 <= width; x += 4) {
                     uint32x4x2_t pair;
                     pair.val[0] = wide ? vld1q_u32(wide + x) : vmovl_u16(vld1_u16(color + x));
-                    pair.val[1] = vmovl_u16(vld1_u16(depth + x));
+                    pair.val[1] = ds ? vld1q_u32(ds + x) : vmovl_u16(vld1_u16(depth + x));
                     vst2q_u32(dst + 2*x, pair);
                 }
             }
@@ -112,27 +115,32 @@ static void rs8_plane(const RS8Queue *a, bool write)
                 for (; x < width; ++x) {
                     if (wide) wide[x] = dst[2*x];
                     else color[x] = (uint16_t)dst[2*x];
-                    depth[x] = (uint16_t)dst[2*x+1];
+                    if (ds) ds[x] = dst[2*x+1];
+                    else depth[x] = (uint16_t)dst[2*x+1];
                 }
             } else {
                 for (; x < width; ++x) {
                     dst[2*x] = wide ? wide[x] : color[x];
-                    dst[2*x+1] = depth[x];
+                    dst[2*x+1] = ds ? ds[x] : depth[x];
                 }
             }
             continue;
         }
         uint32_t *pair = a->map.plane + p->width * row;
-        if (s->xrgb) {
+        if (s->xrgb || ds) {
             // Keep both planes until completion. GPU failure can still
             // replay the original batch without modifying its input.
             uint32_t *aux = pair + RS8_PIXELS;
             if (write) {
-                memcpy(s->xrgb + start, pair, 4 * p->width);
-                for (unsigned x = 0; x < p->width; ++x) depth[x] = (uint16_t)aux[x];
+                if (s->xrgb) memcpy(s->xrgb + start, pair, 4 * p->width);
+                else for (unsigned x = 0; x < p->width; ++x) color[x] = (uint16_t)pair[x];
+                if (ds) memcpy(ds, aux, 4 * p->width);
+                else for (unsigned x = 0; x < p->width; ++x) depth[x] = (uint16_t)aux[x];
             } else {
-                memcpy(pair, s->xrgb + start, 4 * p->width);
-                for (unsigned x = 0; x < p->width; ++x) aux[x] = depth[x];
+                if (s->xrgb) memcpy(pair, s->xrgb + start, 4 * p->width);
+                else for (unsigned x = 0; x < p->width; ++x) pair[x] = color[x];
+                if (ds) memcpy(aux, ds, 4 * p->width);
+                else for (unsigned x = 0; x < p->width; ++x) aux[x] = depth[x];
             }
         } else if (write) {
             for (unsigned x = 0; x < p->width; ++x) {
@@ -312,6 +320,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     RS8Region *b = &a->region;
     if (rs8_pending() && (a->view[0].color != r->view[0].color ||
                           a->view[0].xrgb != r->view[0].xrgb ||
+                          a->view[0].d24s8 != r->view[0].d24s8 ||
                           memcmp(&b->scissor, &r->scissor, sizeof b->scissor) ||
                           a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
         a->height != q->height || (!mesh && RS8_GROUP - b->faces < q->count) ||
@@ -335,6 +344,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         b->cards = q->cards;
         b->scissor = r->scissor;
         if (r->view[0].xrgb) b->features |= RS8_WIDE_TARGET;
+        if (r->view[0].d24s8) b->features |= RS8_WIDE_DEPTH;
         a->chip = r->chip;
         a->width = q->width;
         a->height = q->height;
@@ -358,6 +368,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     rs8_mesh_draws[index].count = 0;
     m->style = q->style;
     m->output = r->output;
+    m->depth = r->depth;
     m->next.stage = r->next.stage;
     m->third.stage = r->third.stage;
     memcpy(m->bump, r->bump, sizeof m->bump);
