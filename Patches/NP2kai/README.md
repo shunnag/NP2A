@@ -103,6 +103,7 @@
 | [0132](0132-ia32-pit-tsc.patch) | PITなどが実行中に割り込み期限を早めた後のRDTSCの逆行を防ぐ | Reconcile a shortened event deadline when reading the IA-32 timestamp counter |
 | [0135](0135-wss-play-count.patch) | WSSのDMAとPIOで再生単位を揃え、割り込み出力を無効にしても完了を記録 | Count WSS playback units consistently and latch completion independently of the IRQ pin |
 | [0136](0136-wss-interpolate.patch) | WSSで未転送の音を補間に使わず、高音量時の整数オーバーフローを防ぐ | Interpolate only queued WSS samples and widen the gain calculation |
+| [0137](0137-atapi-read-cd.patch) | READ CDとREAD CD MSFで形式別のデータ位置と長さを守り、要求を次のセクタに引き継ぐ。ISOのトラック終端と読み出し失敗の処理も修正 | Select CD fields per sector, preserve the packet across transfers and report missing media and invalid reads |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

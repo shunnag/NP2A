@@ -1,0 +1,417 @@
+Subject: ATAPI: retain READ CD fields across sectors and check image boundaries
+Upstream-Status: local (compared with Neko Project 21/W rev108 beta 8)
+
+The old path used a Mode 2 XA offset even on Mode 1 data and fell
+through to ordinary 2048-byte READ on continuation. A failed raw read
+passed NULL to the error routine. Preserve the CDB selection in the
+reserved drive word, keeping the layout of saved devices intact.
+
+Use MMC main-channel lengths, including 2328 bytes for a Form 2 read.
+Reuse the image EDC calculation for Mode 1 and XA Form 1 when enabled.
+For cooked images, handle user data via the sector reader. Initialize
+the ISO track limits used by the raw reader as well as the TOC.
+See Tests/CoreBench/Devices/atapi.inc and MMC-3 draft 10g, section 5.17.
+
+--- a/cbus/atapicmd.c
++++ b/cbus/atapicmd.c
+@@ -187,6 +187,11 @@
+ static void atapi_cmd_prevent_allow_medium_removal(IDEDRV drv);
+ static void atapi_cmd_read_capacity(IDEDRV drv);
+ static void atapi_cmd_read(IDEDRV drv, UINT32 lba, UINT32 leng);
++/* A PACKET overwrites the CDB with data. Keep the selection in the
++ * reserved drive word across DRQ and state saves, without growing IDEDRV.
++ * 15 = READ CD, 10:8 = expected type, 7:3 = main-channel selection. */
++#define ATAPI_CD_ACTIVE 0x8000
++static void atapi_cd_next(IDEDRV drv);
+ static void atapi_cmd_read_cd(IDEDRV drv, UINT32 lba, UINT32 leng);
+ static void atapi_cmd_read_cd_msf(IDEDRV drv);
+ static void atapi_cmd_mode_select(IDEDRV drv);
+@@ -210,6 +215,7 @@
+ 	UINT32	lba, leng;
+ 	UINT8	cmd;
+ 
++	drv->dmy = 0;
+ 	cmd = drv->buf[0];
+ 	switch (cmd) {
+ 	case 0x00:		// test unit ready
+@@ -322,13 +328,13 @@
+ 
+ 	case 0x28:		// read(10)
+ 		//TRACEOUT(("atapicmd: read(10)"));
+-		lba = (drv->buf[2] << 24) + (drv->buf[3] << 16) + (drv->buf[4] << 8) + drv->buf[5];
++		lba = ((UINT32)drv->buf[2] << 24) + (drv->buf[3] << 16) + (drv->buf[4] << 8) + drv->buf[5];
+ 		leng = (drv->buf[7] << 8) + drv->buf[8];
+ 		atapi_cmd_read(drv, lba, leng);
+ 		break;
+ 		
+ 	case 0xbe:		// read cd
+-		lba = (drv->buf[2] << 24) + (drv->buf[3] << 16) + (drv->buf[4] << 8) + drv->buf[5];
++		lba = ((UINT32)drv->buf[2] << 24) + (drv->buf[3] << 16) + (drv->buf[4] << 8) + drv->buf[5];
+ 		leng = (drv->buf[6] << 16) + (drv->buf[7] << 8) + drv->buf[8];
+ 		atapi_cmd_read_cd(drv, lba, leng);
+ 		break;
+@@ -338,7 +344,7 @@
+ 		break;
+ 		
+ 	case 0x2b:		// Seek
+-		lba = (drv->buf[2] << 24) + (drv->buf[3] << 16) + (drv->buf[4] << 8) + drv->buf[5];
++		lba = ((UINT32)drv->buf[2] << 24) + (drv->buf[3] << 16) + (drv->buf[4] << 8) + drv->buf[5];
+ 		atapi_cmd_seek(drv, lba);
+ 		break;
+ 		
+@@ -649,6 +655,11 @@
+ 
+ }
+ void atapi_dataread(IDEDRV drv) {
++
++	if (drv->dmy & ATAPI_CD_ACTIVE) {
++		atapi_cd_next(drv);
++		return;
++	}
+ 	
+ 	if(drv->status & IDESTAT_BSY) {
+ 		return;
+@@ -688,6 +699,11 @@
+ }
+ #else
+ void atapi_dataread(IDEDRV drv) {
++
++	if (drv->dmy & ATAPI_CD_ACTIVE) {
++		atapi_cd_next(drv);
++		return;
++	}
+ 
+ 	SXSIDEV	sxsi;
+ 	sxsi = sxsi_getptr(drv->sxsidrv);
+@@ -750,15 +766,16 @@
+ }
+ #endif
+ 
+-void atapi_dataread_end(IDEDRV drv) {
++static void atapi_cd_ready(IDEDRV drv, UINT bytes) {
+ 	SXSIDEV	sxsi;
+ 	sxsi = sxsi_getptr(drv->sxsidrv);
+ 
+ 	drv->sector++;
+ 	drv->nsectors--;
++	if (!drv->nsectors) drv->dmy = 0;
+ 
+ 	drv->sc = IDEINTR_IO;
+-	drv->cy = 2048;
++	drv->cy = bytes;
+ 	drv->status &= ~(IDESTAT_DMRD|IDESTAT_SERV|IDESTAT_CHK);
+ 	drv->status |= IDESTAT_DRQ;
+ 	drv->error = 0;
+@@ -767,7 +784,7 @@
+ 	drv->bufdir = IDEDIR_IN;
+ 	drv->buftc = (drv->nsectors)?IDETC_ATAPIREAD:IDETC_TRANSFEREND;
+ 	drv->bufpos = 0;
+-	drv->bufsize = 2048;
++	drv->bufsize = bytes;
+ 	
+ 	if(np2cfg.usecdecc && (sxsi->cdflag_ecc & CD_ECC_BITMASK)==CD_ECC_RECOVERED){
+ 		drv->status |= IDESTAT_CORR;
+@@ -786,20 +803,16 @@
+ 	atapi_dataread_error = -1;
+ #endif
+ }
+-void atapi_dataread_errorend(IDEDRV drv) {
+-	SXSIDEV	sxsi;
+-	sxsi = sxsi_getptr(drv->sxsidrv);
+-	
+-	drv->status &= ~(IDESTAT_DRQ);
+-
+-	ATAPI_SET_SENSE_KEY(drv, ATAPI_SK_ILLEGAL_REQUEST);
+-	drv->asc = 0x21;
+-	sxsi->cdflag_ecc = (sxsi->cdflag_ecc & ~CD_ECC_BITMASK) | CD_ECC_NOERROR;
++static void atapi_cd_fail(IDEDRV drv, UINT8 key, UINT16 asc)
++{
++	drv->dmy = 0;
++	drv->nsectors = 0;
++	drv->bufpos = drv->bufsize = drv->cy = 0;
++	drv->buftc = IDETC_TRANSFEREND;
++	drv->error = (key == ATAPI_SK_MEDIUM_ERROR) ? IDEERR_UNC : 0;
++	ATAPI_SET_SENSE_KEY(drv, key);
++	drv->asc = asc;
+ 	senderror(drv);
+-	TRACEOUT(("atapicmd: read error at sector %d", drv->sector));
+-#if defined(NP2_WIN)
+-	atapi_dataread_error = -1;
+-#endif
+ }
+ 
+ static void atapi_cmd_read(IDEDRV drv, UINT32 lba, UINT32 nsec) {
+@@ -808,110 +821,134 @@
+ 	drv->nsectors = nsec;
+ 	atapi_dataread(drv);
+ }
+-static void atapi_cmd_read_cd(IDEDRV drv, UINT32 lba, UINT32 nsec) {
+-	
+-	UINT bufsize = 0;
+-	
+-#if defined(NP2_WIN)
+-	atapi_thread_drv = drv;
+-#endif
+-
++
++/* MMC READ CD. Select spans from the recorded sector. In XA Form 2
++ * the last four bytes travel with the user data (2328 bytes total). */
++static UINT atapi_cd_fields(UINT8 *dst, const UINT8 *raw, UINT type, UINT fields)
++{
++	UINT n = 0;
++	const UINT user = type >= 4 ? 24 : 16;
++	const UINT end = (type == 2 || type == 4) ? user + 2048 : 2352;
++
++	if (type == 1) {
++		memcpy(dst, raw, 2352);
++		return 2352;
++	}
++	if (fields & 0x80) {
++		memcpy(dst + n, raw, 12);
++		n += 12;
++	}
++	if (fields & 0x20) {
++		memcpy(dst + n, raw + 12, 4);
++		n += 4;
++	}
++	if ((fields & 0x40) && type >= 4) {
++		memcpy(dst + n, raw + 16, 8);
++		n += 8;
++	}
++	if (fields & 0x10) {
++		memcpy(dst + n, raw + user, end - user);
++		n += end - user;
++	}
++	if ((fields & 8) && end < 2352) {
++		memcpy(dst + n, raw + end, 2352 - end);
++		n += 2352 - end;
++	}
++	return n;
++}
++
++static void atapi_cd_next(IDEDRV drv)
++{
++	SXSIDEV sxsi = sxsi_getptr(drv->sxsidrv);
++	UINT8 raw[2352];
++	UINT i, count, type, bytes;
++	const UINT expected = (drv->dmy >> 8) & 7;
++	const UINT fields = drv->dmy & 0xf8;
++	CDTRK trk;
++
++	if (!(drv->media & IDEIO_MEDIA_LOADED) || !sxsi ||
++	    sxsi->devtype != SXSIDEV_CDROM || !(sxsi->flag & SXSIFLAG_READY) || !sxsi->hdl) {
++		atapi_cd_fail(drv, ATAPI_SK_NOT_READY, ATAPI_ASC_MEDIUM_NOT_PRESENT);
++		return;
++	}
++	if (!drv->nsectors || !fields) {
++		drv->dmy = 0;
++		drv->nsectors = 0;
++		cmddone(drv);
++		return;
++	}
++	if (drv->sector >= sxsi->totals) goto bad_lba;
++	trk = sxsicd_gettrk(sxsi, &count);
++	for (i = 0; i < count; ++i) {
++		if (drv->sector >= trk[i].str_sec && drv->sector <= trk[i].end_sec) break;
++	}
++	if (i == count) goto bad_lba;
++	sxsi->cdflag_ecc &= ~CD_ECC_BITMASK;
++	if (trk[i].sector_size == 2048) {
++		/* A cooked ISO stores neither headers nor parity. */
++		if (expected && expected != 2) goto wrong_type;
++		if (fields != 0x10 && fields != 0x50) goto bad_field;
++		if (sxsi_read(drv->sxsidrv, drv->sector, drv->buf, 2048)) goto bad_lba;
++		bytes = 2048;
++	} else {
++		if (trk[i].sector_size < 2352 ||
++		    sxsicd_readraw(sxsi, drv->sector, raw) != SUCCESS) goto bad_lba;
++		if (!(trk[i].adr_ctl & 4)) type = 1;
++		else if (raw[15] == 1) type = 2;
++		else if (raw[15] == 2) {
++			/* XA has two copies of the same four-byte subheader. */
++			type = memcmp(raw + 16, raw + 20, 4) ? 3 : ((raw[18] & 0x20) ? 5 : 4);
++		} else if (!expected && fields == 0xf8 && !np2cfg.usecdecc) {
++			/* Unrecognised raw data can still be returned verbatim. */
++			type = 1;
++		} else goto wrong_type;
++		if (expected && expected != type) goto wrong_type;
++		if (type != 1 && (((fields & 0x80) && !(fields & 0x20)) ||
++		    ((fields & 8) && !(fields & 0x10)) ||
++		    (type >= 4 && (fields & 0x70) == 0x30))) goto bad_field;
++		if (np2cfg.usecdecc && (type == 2 || type == 4)) {
++			/* Reuse the image reader's EDC table. The XA EDC starts at
++			 * the subheader, excluding the sync and address fields. */
++			extern UINT32 calcCRC(UINT8 *buf, int len);
++			const UINT start = type == 2 ? 0 : 16;
++			const UINT end = type == 2 ? 2064 : 2072;
++			if (calcCRC(raw + start, end - start) != LOADINTELDWORD(raw + end)) {
++				atapi_cd_fail(drv, ATAPI_SK_MEDIUM_ERROR, 0x11);
++				return;
++			}
++		}
++		bytes = atapi_cd_fields(drv->buf, raw, type, fields);
++	}
++	if (bytes) atapi_cd_ready(drv, bytes);
++	else {
++		drv->dmy = 0;
++		drv->nsectors = 0;
++		cmddone(drv);
++	}
++	return;
++
++bad_lba:
++	atapi_cd_fail(drv, ATAPI_SK_ILLEGAL_REQUEST, 0x21);
++	return;
++wrong_type:
++	atapi_cd_fail(drv, ATAPI_SK_ILLEGAL_REQUEST, 0x64);
++	return;
++bad_field:
++	atapi_cd_fail(drv, ATAPI_SK_ILLEGAL_REQUEST, ATAPI_ASC_INVALID_FIELD_IN_CDB);
++}
++
++static void atapi_cmd_read_cd(IDEDRV drv, UINT32 lba, UINT32 nsec)
++{
++	UINT type = (drv->buf[1] >> 2) & 7;
++	if (type > 5 || (drv->buf[9] & 6) || (drv->buf[10] & 7)) {
++		/* No C2 or subchannel data in the main-channel buffer. */
++		atapi_cd_fail(drv, ATAPI_SK_ILLEGAL_REQUEST, ATAPI_ASC_INVALID_FIELD_IN_CDB);
++		return;
++	}
+ 	drv->sector = lba;
+ 	drv->nsectors = nsec;
+-	
+-	// エラー処理目茶苦茶〜
+-	if (drv->nsectors == 0) {
+-		cmddone(drv);
+-		return;
+-	}
+-
+-	SXSIDEV sxsi = sxsi_getptr(drv->sxsidrv);
+-	sxsi->cdflag_ecc = (sxsi->cdflag_ecc & ~CD_ECC_BITMASK) | CD_ECC_NOERROR;
+-
+-	UINT tracks = 0;
+-	CDTRK trk = sxsicd_gettrk(sxsi, &tracks);
+-	UINT16 isCDDA = 1;
+-	for (int i = 0; i < tracks; i++) {
+-		if (trk[i].str_sec <= (UINT32)drv->sector && (UINT32)drv->sector <= trk[i].end_sec) {
+-			isCDDA = (trk[i].adr_ctl == TRACKTYPE_AUDIO);
+-			break;
+-		}
+-	}
+-
+-	if(isCDDA){
+-		// Audio
+-		if (sxsicd_readraw(sxsi, drv->sector, drv->buf) != SUCCESS) {
+-			atapi_dataread_errorend(0);
+-			return;
+-		}
+-		bufsize = 2352;
+-	}else{
+-		UINT8 rawdata[2352];
+-		/*
+-		 * MODE1 raw sector reference layout:
+-		 * Sync          12 bytes  [0    .. 11]
+-		 * Header         4 bytes  [12   .. 15]
+-		 * User Data   2048 bytes  [16   .. 2063]
+-		 * EDC            4 bytes  [2064 .. 2067]
+-		 * Pad            8 bytes  [2068 .. 2075]
+-		 * ECC          276 bytes  [2076 .. 2351]
+-		 *
+-		 * 参照: MMC-3 Draft Revision 10g, 5.17 READ CD Command
+-		 * https://www.13thmonkey.org/documentation/SCSI/mmc3r10g.pdf
+-		 */
+-		const UINT8 data_selection = drv->buf[9];
+-		const UINT8 header_code = (data_selection >> 5) & 0x03;
+-		const UINT8 has_header = (header_code == 1) || (header_code == 3);
+-		const UINT8 has_subheader = (header_code == 2) || (header_code == 3);
+-		const UINT8 has_sync = ((data_selection & 0x80) != 0) && has_header;
+-		const UINT8 has_data = (data_selection & 0x10) != 0;
+-		const UINT8 has_edcecc = (data_selection & 0x08) != 0;
+-
+-		// 条件がかなり複雑。
+-		// ATAPI CD-ROM Specificationの
+-		// Table 99 - Number of Bytes Returned Based on Data Selection Field
+-		// を参照
+-
+-		if (sxsicd_readraw(sxsi, drv->sector, rawdata) != SUCCESS) {
+-			atapi_dataread_errorend(0);
+-			return;
+-		}
+-
+-		bufsize = 0;
+-		UINT8 *bufptr = drv->buf;
+-		if (has_sync){
+-			memcpy(bufptr, rawdata, 12);
+-			bufptr += 12;
+-			bufsize += 12;
+-		}
+-		if (has_header){
+-			memcpy(bufptr, rawdata + 12, 4);
+-			bufptr += 4;
+-			bufsize += 4;
+-		}
+-		if (has_subheader){
+-			if (!has_data) {
+-				memset(bufptr, 0, 8);
+-				bufptr += 8;
+-				bufsize += 8;
+-			}
+-		}
+-		if (has_data){
+-			memcpy(bufptr, rawdata + 12 + 4 + 8, 2048);
+-			bufptr += 2048;
+-			bufsize += 2048;
+-		}
+-		if (has_edcecc){
+-			memcpy(bufptr, rawdata + 12 + 4 + 2048, 288);
+-			bufptr += 288;
+-			bufsize += 288;
+-		}
+-	}
+-	
+-	atapi_dataread_end(drv);
+-	
+-	drv->bufsize = bufsize;
+-	drv->cy = bufsize;
++	drv->dmy = (UINT16)(ATAPI_CD_ACTIVE | (type << 8) | (drv->buf[9] & 0xf8));
++	atapi_cd_next(drv);
+ }
+ 
+ static void atapi_cmd_read_cd_msf(IDEDRV drv) {
+@@ -945,13 +982,11 @@
+ 	else {
+ 		leng = 0;
+ 	}
+-	if (pos >= 150) {
+-		pos -= 150;
+-	}
+-	else {
+-		pos = 0;
+-	}
+-	atapi_cmd_read_cd(drv, pos, leng);
++	if (leng && pos < 150) {
++		atapi_cd_fail(drv, ATAPI_SK_ILLEGAL_REQUEST, 0x21);
++		return;
++	}
++	atapi_cmd_read_cd(drv, (pos >= 150) ? pos - 150 : 0, leng);
+ }
+ 
+ // -- MODE SELECT/SENSE
+--- a/diskimage/cd/cdd_iso.c
++++ b/diskimage/cd/cdd_iso.c
+@@ -41,11 +41,15 @@
+ 		goto openiso_err2;
+ 	}
+ 
++	if (!totals) goto openiso_err2;
+ 	trk[0].adr_ctl			= TRACKTYPE_DATA;
+ 	trk[0].point			= 1;
+ 	trk[0].pos				= 0;
+ 	trk[0].pos0				= 0;
+ 
++	trk[0].str_sec = 0;
++	trk[0].end_sec = (UINT32)totals - 1;
++	trk[0].sectors = (UINT32)totals;
+ 	trk[0].sector_size		= sector_size;
+ 
+ 	trk[0].pregap_sector	= 0;
