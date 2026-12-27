@@ -1,0 +1,254 @@
+Subject: cs4231: bound interpolation to complete PCM frames in the ring
+Upstream-Status: not reported
+
+What: Repeat the last available sample when there is no following
+frame. Expand signed high bytes using multiplication in all six PCM
+paths. Wrap each byte access at the ring boundary. Widen the gain
+product to avoid overload wraparound at high mixer settings.
+
+Why: The first free slot may contain stale audio. When interpolating
+the final half sample of 22050 Hz PCM at 44100 Hz it was audible.
+Left shifting a negative sample was also undefined in C.
+
+--- a/sound/cs4231g.c
++++ b/sound/cs4231g.c
+@@ -18,6 +18,17 @@
+ static UINT16 cs4231_DACvolumereg_L = 0xff;
+ static UINT16 cs4231_DACvolumereg_R = 0xff;
+ 
++/* Keep the product wide at the 128% PCM gain setting. */
++static SINT32 cs4231_level(SINT32 sample, SINT32 dac) {
++	SINT32 volume = (int)np2cfg.vol_pcm * np2cfg.vol_master / 100;
++	return (SINT32)(((SINT64)sample * dac * volume) >> 15);
++}
++
++static SINT32 cs4231_pcm16(CS4231 cs, UINT32 high, UINT32 low) {
++	return (SINT8)cs->buffer[high & CS4231_BUFMASK] * 256
++			+ cs->buffer[low & CS4231_BUFMASK];
++}
++
+ // 8bit モノラル
+ static void SOUNDCALL pcm8m(CS4231 cs, SINT32 *pcm, UINT count) {
+ 
+@@ -25,8 +36,8 @@
+ 	UINT32	pos12;
+ 	SINT32	fract;
+ 	UINT32	samppos;
+-const UINT8	*ptr1;
+-const UINT8	*ptr2;
++	UINT32	pos1;
++	UINT32	pos2;
+ 	SINT32	samp1;
+ 	SINT32	samp2;
+ 
+@@ -41,15 +52,13 @@
+ 			break;
+ 		}
+ 		fract = pos12 & ((1 << 12) - 1);
+-		ptr1 = cs->buffer +
+-						((cs->bufpos + (samppos << 0) + 0) & CS4231_BUFMASK);
+-		ptr2 = cs->buffer +
+-						((cs->bufpos + (samppos << 0) + 1) & CS4231_BUFMASK);
+-		samp1 = (ptr1[0] - 0x80) << 8;
+-		samp2 = (ptr2[0] - 0x80) << 8;
+-		samp1 += ((samp2 - samp1) * fract) >> 12;
+-		pcm[0] += (samp1 * cs4231_DACvolume_L * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
+-		pcm[1] += (samp1 * cs4231_DACvolume_R * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
++		pos1 = cs->bufpos + (samppos << 0);
++		pos2 = samppos + 1 < leng ? pos1 + 1 : pos1;
++		samp1 = (cs->buffer[pos1 & CS4231_BUFMASK] - 0x80) * 256;
++		samp2 = (cs->buffer[pos2 & CS4231_BUFMASK] - 0x80) * 256;
++		samp1 += ((samp2 - samp1) * fract) >> 12;
++		pcm[0] += cs4231_level(samp1, cs4231_DACvolume_L);
++		pcm[1] += cs4231_level(samp1, cs4231_DACvolume_R);
+ 		pcm += 2;
+ 		pos12 += cs->step12;
+ 	} while(--count);
+@@ -67,8 +76,8 @@
+ 	UINT32	pos12;
+ 	SINT32	fract;
+ 	UINT32	samppos;
+-const UINT8	*ptr1;
+-const UINT8	*ptr2;
++	UINT32	pos1;
++	UINT32	pos2;
+ 	SINT32	samp1;
+ 	SINT32	samp2;
+ 
+@@ -83,18 +92,16 @@
+ 			break;
+ 		}
+ 		fract = pos12 & ((1 << 12) - 1);
+-		ptr1 = cs->buffer +
+-						((cs->bufpos + (samppos << 1) + 0) & CS4231_BUFMASK);
+-		ptr2 = cs->buffer +
+-						((cs->bufpos + (samppos << 1) + 2) & CS4231_BUFMASK);
+-		samp1 = (ptr1[0] - 0x80) << 8;
+-		samp2 = (ptr2[0] - 0x80) << 8;
+-		samp1 += ((samp2 - samp1) * fract) >> 12;
+-		pcm[0] += (samp1 * cs4231_DACvolume_L * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
+-		samp1 = (ptr1[1] - 0x80) << 8;
+-		samp2 = (ptr2[1] - 0x80) << 8;
+-		samp1 += ((samp2 - samp1) * fract) >> 12;
+-		pcm[1] += (samp1 * cs4231_DACvolume_R * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
++		pos1 = cs->bufpos + (samppos << 1);
++		pos2 = samppos + 1 < leng ? pos1 + 2 : pos1;
++		samp1 = (cs->buffer[pos1 & CS4231_BUFMASK] - 0x80) * 256;
++		samp2 = (cs->buffer[pos2 & CS4231_BUFMASK] - 0x80) * 256;
++		samp1 += ((samp2 - samp1) * fract) >> 12;
++		pcm[0] += cs4231_level(samp1, cs4231_DACvolume_L);
++		samp1 = (cs->buffer[(pos1 + 1) & CS4231_BUFMASK] - 0x80) * 256;
++		samp2 = (cs->buffer[(pos2 + 1) & CS4231_BUFMASK] - 0x80) * 256;
++		samp1 += ((samp2 - samp1) * fract) >> 12;
++		pcm[1] += cs4231_level(samp1, cs4231_DACvolume_R);
+ 		pcm += 2;
+ 		pos12 += cs->step12;
+ 	} while(--count);
+@@ -112,8 +119,8 @@
+ 	UINT32	pos12;
+ 	SINT32	fract;
+ 	UINT32	samppos;
+-const UINT8	*ptr1;
+-const UINT8	*ptr2;
++	UINT32	pos1;
++	UINT32	pos2;
+ 	SINT32	samp1;
+ 	SINT32	samp2;
+ 
+@@ -128,15 +135,13 @@
+ 			break;
+ 		}
+ 		fract = pos12 & ((1 << 12) - 1);
+-		ptr1 = cs->buffer +
+-						((cs->bufpos + (samppos << 1) + 0) & CS4231_BUFMASK);
+-		ptr2 = cs->buffer +
+-						((cs->bufpos + (samppos << 1) + 2) & CS4231_BUFMASK);
+-		samp1 = (((SINT8)ptr1[0]) << 8) + ptr1[1];
+-		samp2 = (((SINT8)ptr2[0]) << 8) + ptr2[1];
+-		samp1 += ((samp2 - samp1) * fract) >> 12;
+-		pcm[0] += (samp1 * cs4231_DACvolume_L * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
+-		pcm[1] += (samp1 * cs4231_DACvolume_R * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
++		pos1 = cs->bufpos + (samppos << 1);
++		pos2 = samppos + 1 < leng ? pos1 + 2 : pos1;
++		samp1 = cs4231_pcm16(cs, pos1, pos1 + 1);
++		samp2 = cs4231_pcm16(cs, pos2, pos2 + 1);
++		samp1 += ((samp2 - samp1) * fract) >> 12;
++		pcm[0] += cs4231_level(samp1, cs4231_DACvolume_L);
++		pcm[1] += cs4231_level(samp1, cs4231_DACvolume_R);
+ 		pcm += 2;
+ 		pos12 += cs->step12;
+ 	} while(--count);
+@@ -154,8 +159,8 @@
+ 	UINT32	pos12;
+ 	SINT32	fract;
+ 	UINT32	samppos;
+-const UINT8	*ptr1;
+-const UINT8	*ptr2;
++	UINT32	pos1;
++	UINT32	pos2;
+ 	SINT32	samp1;
+ 	SINT32	samp2;
+ 	
+@@ -170,18 +175,16 @@
+ 			break;
+ 		}
+ 		fract = pos12 & ((1 << 12) - 1);
+-		ptr1 = cs->buffer +
+-						((cs->bufpos + (samppos << 2) + 0) & CS4231_BUFMASK);
+-		ptr2 = cs->buffer +
+-						((cs->bufpos + (samppos << 2) + 4) & CS4231_BUFMASK);
+-		samp1 = (((SINT8)ptr1[0]) << 8) + ptr1[1];
+-		samp2 = (((SINT8)ptr2[0]) << 8) + ptr2[1];
+-		samp1 += ((samp2 - samp1) * fract) >> 12;
+-		pcm[0] += (samp1 * cs4231_DACvolume_L * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
+-		samp1 = (((SINT8)ptr1[2]) << 8) + ptr1[3];
+-		samp2 = (((SINT8)ptr2[2]) << 8) + ptr2[3];
+-		samp1 += ((samp2 - samp1) * fract) >> 12;
+-		pcm[1] += (samp1 * cs4231_DACvolume_R * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
++		pos1 = cs->bufpos + (samppos << 2);
++		pos2 = samppos + 1 < leng ? pos1 + 4 : pos1;
++		samp1 = cs4231_pcm16(cs, pos1, pos1 + 1);
++		samp2 = cs4231_pcm16(cs, pos2, pos2 + 1);
++		samp1 += ((samp2 - samp1) * fract) >> 12;
++		pcm[0] += cs4231_level(samp1, cs4231_DACvolume_L);
++		samp1 = cs4231_pcm16(cs, pos1 + 2, pos1 + 3);
++		samp2 = cs4231_pcm16(cs, pos2 + 2, pos2 + 3);
++		samp1 += ((samp2 - samp1) * fract) >> 12;
++		pcm[1] += cs4231_level(samp1, cs4231_DACvolume_R);
+ 		pcm += 2;
+ 		pos12 += cs->step12;
+ 	} while(--count);
+@@ -199,8 +202,8 @@
+ 	UINT32	pos12;
+ 	SINT32	fract;
+ 	UINT32	samppos;
+-const UINT8	*ptr1;
+-const UINT8	*ptr2;
++	UINT32	pos1;
++	UINT32	pos2;
+ 	SINT32	samp1;
+ 	SINT32	samp2;
+ 	
+@@ -215,15 +218,13 @@
+ 			break;
+ 		}
+ 		fract = pos12 & ((1 << 12) - 1);
+-		ptr1 = cs->buffer +
+-						((cs->bufpos + (samppos << 1) + 0) & CS4231_BUFMASK);
+-		ptr2 = cs->buffer +
+-						((cs->bufpos + (samppos << 1) + 2) & CS4231_BUFMASK);
+-		samp1 = (((SINT8)ptr1[1]) << 8) + ptr1[0];
+-		samp2 = (((SINT8)ptr2[1]) << 8) + ptr2[0];
+-		samp1 += ((samp2 - samp1) * fract) >> 12;
+-		pcm[0] += (samp1 * cs4231_DACvolume_L * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
+-		pcm[1] += (samp1 * cs4231_DACvolume_R * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
++		pos1 = cs->bufpos + (samppos << 1);
++		pos2 = samppos + 1 < leng ? pos1 + 2 : pos1;
++		samp1 = cs4231_pcm16(cs, pos1 + 1, pos1);
++		samp2 = cs4231_pcm16(cs, pos2 + 1, pos2);
++		samp1 += ((samp2 - samp1) * fract) >> 12;
++		pcm[0] += cs4231_level(samp1, cs4231_DACvolume_L);
++		pcm[1] += cs4231_level(samp1, cs4231_DACvolume_R);
+ 		pcm += 2;
+ 		pos12 += cs->step12;
+ 	} while(--count);
+@@ -241,8 +242,8 @@
+ 	UINT32	pos12;
+ 	SINT32	fract;
+ 	UINT32	samppos;
+-const UINT8	*ptr1;
+-const UINT8	*ptr2;
++	UINT32	pos1;
++	UINT32	pos2;
+ 	SINT32	samp1;
+ 	SINT32	samp2;
+ 
+@@ -257,18 +258,16 @@
+ 			break;
+ 		}
+ 		fract = pos12 & ((1 << 12) - 1);
+-		ptr1 = cs->buffer +
+-						((cs->bufpos + (samppos << 2) + 0) & CS4231_BUFMASK);
+-		ptr2 = cs->buffer +
+-						((cs->bufpos + (samppos << 2) + 4) & CS4231_BUFMASK);
+-		samp1 = (((SINT8)ptr1[1]) << 8) + ptr1[0];
+-		samp2 = (((SINT8)ptr2[1]) << 8) + ptr2[0];
+-		samp1 += ((samp2 - samp1) * fract) >> 12;
+-		pcm[0] += (samp1 * cs4231_DACvolume_L * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
+-		samp1 = (((SINT8)ptr1[3]) << 8) + ptr1[2];
+-		samp2 = (((SINT8)ptr2[3]) << 8) + ptr2[2];
+-		samp1 += ((samp2 - samp1) * fract) >> 12;
+-		pcm[1] += (samp1 * cs4231_DACvolume_R * ((int)np2cfg.vol_pcm * np2cfg.vol_master / 100)) >> 15;
++		pos1 = cs->bufpos + (samppos << 2);
++		pos2 = samppos + 1 < leng ? pos1 + 4 : pos1;
++		samp1 = cs4231_pcm16(cs, pos1 + 1, pos1);
++		samp2 = cs4231_pcm16(cs, pos2 + 1, pos2);
++		samp1 += ((samp2 - samp1) * fract) >> 12;
++		pcm[0] += cs4231_level(samp1, cs4231_DACvolume_L);
++		samp1 = cs4231_pcm16(cs, pos1 + 3, pos1 + 2);
++		samp2 = cs4231_pcm16(cs, pos2 + 3, pos2 + 2);
++		samp1 += ((samp2 - samp1) * fract) >> 12;
++		pcm[1] += cs4231_level(samp1, cs4231_DACvolume_R);
+ 		pcm += 2;
+ 		pos12 += cs->step12;
+ 	} while(--count);

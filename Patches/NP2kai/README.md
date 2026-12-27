@@ -140,6 +140,8 @@
 | [0132](0132-ia32-pit-tsc.patch) | PITなどが実行中に割り込み期限を早めた後のRDTSCの逆行を防ぐ | Reconcile a shortened event deadline when reading the IA-32 timestamp counter |
 | [0133](0133-rs-user-map.patch) | RSのデータTLBにあるユーザーモードの直接読み書き許可をページ番号で参照 | Index live RS user data TLB permissions by linear page |
 | [0134](0134-rs-cr4-pages.patch) | RS-CPUで対応済みのPSEとPGEをCR4に設定したときの誤警告を修正 | Recognize the RS CPU's advertised PSE and PGE bits in CR4 diagnostics |
+| [0135](0135-wss-play-count.patch) | WSSのDMAとPIOで再生単位を揃え、割り込み出力を無効にしても完了を記録 | Count WSS playback units consistently and latch completion independently of the IRQ pin |
+| [0136](0136-wss-interpolate.patch) | WSSで未転送の音を補間に使わず、高音量時の整数オーバーフローを防ぐ | Interpolate only queued WSS samples and widen the gain calculation |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
