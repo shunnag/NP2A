@@ -62,6 +62,34 @@ static void model_clip_attributes(void)
     assert(touched == 63);
 }
 
+// Two faces traverse the same edge in opposite directions. Require
+// identical generated positions and attributes, including shader UVs.
+static void model_shared_edge(void)
+{
+    RS8Clip v[3] = {0}, out[2][RS8_CLIP_MAX];
+    RS8PSUV uv[3] = {0}, after[2][RS8_CLIP_MAX];
+    v[0].p = (RS8Vec){.75f,.625f,.4f,1};
+    v[1].p = (RS8Vec){-2.3f,-.25f,.1f,.875f};
+    v[2].p = (RS8Vec){-.5f,.2f,.375f,.5f};
+    for (unsigned i = 0; i < 3; ++i) {
+        v[i].diffuse = v[i].p.wzyx;
+        v[i].secondary = v[i].p.xzyw;
+        v[i].uv = v[i].p;
+        v[i].uv2 = v[i].p.yx;
+        v[i].fog = v[i].p.z;
+        for (unsigned k = 0; k < RS8_PS20_COORDS; ++k) uv[i].t[k] = v[i].p * (float)(k+1);
+    }
+    assert(rs8_clip_attributes(v, 3, out[0], 0, uv, after[0]) == 4);
+    RS8Clip other[] = {v[1], v[0], v[2]};
+    RS8PSUV reversed[] = {uv[1], uv[0], uv[2]};
+    assert(rs8_clip_attributes(other, 3, out[1], 0, reversed, after[1]) == 4);
+    const RS8Clip *a = &out[0][1], *b = &out[1][1];
+    assert(!memcmp(&a->p, &b->p, sizeof a->p) && !memcmp(&a->diffuse, &b->diffuse, sizeof a->diffuse));
+    assert(!memcmp(&a->secondary, &b->secondary, sizeof a->secondary) && a->fog == b->fog);
+    assert(!memcmp(&a->uv, &b->uv, sizeof a->uv) && !memcmp(&a->uv2, &b->uv2, sizeof a->uv2));
+    assert(!memcmp(&after[0][1], &after[1][1], sizeof after[0][1]));
+}
+
 // The first edge meets y=0 at 2^32+1 pixels. Narrowing this to unsigned
 // before clipping used to reduce the visible span to a single pixel.
 static void model_wide_span(void)
@@ -310,6 +338,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     q->op = RS8_MODEL;
     model_reuse(model);
     model_clip_attributes();
+    model_shared_edge();
     model_wide_span();
     model_snapped_attributes();
     model_flat_order();

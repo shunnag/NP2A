@@ -81,6 +81,22 @@ static bool rs8_viewport(RS8Context *c, const RS8Transform *t, const RS8Packet *
     return true;
 }
 
+// XY clipping retains an apron outside the viewport. As on the indexed
+// Metal path, restrict writes to the intersection with the guest scissor.
+// Call only after validation of the viewport, never for screen-space XYZRHW.
+static bool rs8_limit_viewport(RS8Target *r, const RS8Transform *t)
+{
+    if (t->width == r->q->width && t->height == r->q->height) return true;
+    RS8Rect s = r->scissor;
+    unsigned right = t->x + t->width, bottom = t->y + t->height;
+    if (s.left < t->x) s.left = t->x;
+    if (s.top < t->y) s.top = t->y;
+    if (!s.right || s.right > right) s.right = right;
+    if (!s.bottom || s.bottom > bottom) s.bottom = bottom;
+    r->scissor = s;
+    return s.left < s.right && s.top < s.bottom;
+}
+
 // Non-indexed vertex blending. The initial world matrix lives in
 // the base packet. Snapshot the remaining matrices in draw-local
 // storage before the first vertex or any parallel work. Never retain
@@ -289,10 +305,14 @@ static void rs8_light(const RS8Context *c, RS8Clip *out, RS8Vec pos, RS8Vec norm
     out->secondary = rs8_normalize(specular);
 }
 
+static unsigned rs8_outside_xy(RS8Vec p, float w)
+{
+    return (p.x < -w) | ((p.x > w) << 1) | ((p.y < -w) << 2) | ((p.y > w) << 3);
+}
+
 static unsigned rs8_outside(RS8Vec p)
 {
-    return (p.x < -p.w) | ((p.x > p.w) << 1) | ((p.y < -p.w) << 2) | ((p.y > p.w) << 3) |
-           ((p.z < 0) << 4) | ((p.z > p.w) << 5) | ((p.w < 1.e-12f) << 6);
+    return rs8_outside_xy(p, p.w) | ((p.z < 0) << 4) | ((p.z > p.w) << 5) | ((p.w < 1.e-12f) << 6);
 }
 
 // The seven ordinary clip bits are intersected across the corners.
@@ -404,13 +424,30 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
 
 // Clip before the perspective divide. Keep the original provoking
 // vertex even if that vertex itself was clipped away.
+// Keep trivial rejection and point visibility at the original frustum.
+// For a crossing triangle, clipping at the viewport generates extra
+// rounded vertices and can move the depth plane by hundreds of D24 steps.
+// Indexed draws on Apple silicon measured a quarter viewport on each
+// side, including off-centre viewports. Z and the eye plane never expand.
+static const float rs8_guard = 1.5f;
+
+static unsigned rs8_guard_mask(const RS8Clip *v, unsigned mask)
+{
+    if (mask & 15u) {
+        mask &= ~15u;
+        for (unsigned i = 0; i < 3; ++i)
+            mask |= rs8_outside_xy(v[i].p, rs8_guard * v[i].p.w);
+    }
+    return mask;
+}
+
 static inline float rs8_clip_distance(RS8Vec v, unsigned plane)
 {
     switch (plane) {
-    case 0: return v.w + v.x;
-    case 1: return v.w - v.x;
-    case 2: return v.w + v.y;
-    case 3: return v.w - v.y;
+    case 0: return rs8_guard * v.w + v.x;
+    case 1: return rs8_guard * v.w - v.x;
+    case 2: return rs8_guard * v.w + v.y;
+    case 3: return rs8_guard * v.w - v.y;
     case 4: return v.z;
     case 5: return v.w - v.z;
     default: return v.w - 1.e-12f;
@@ -429,17 +466,20 @@ static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *o
         float db = rs8_clip_distance(b->p, plane);
         if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
             if (n == RS8_CLIP_MAX) return RS8_CLIP_MAX + 1;
-            float k = da / (da - db);
+            // Shared edges must generate bit-identical corners even
+            // when adjacent faces traverse the edge in opposite orders.
+            const RS8Clip *in = da > 0 ? a : b, *ex = da > 0 ? b : a;
+            float k = da > 0 ? da / (da - db) : db / (db - da);
             RS8Clip *p = out + n++;
-            p->p = a->p + (b->p - a->p) * k;
-            p->diffuse = a->diffuse + (b->diffuse - a->diffuse) * k;
-            p->secondary = a->secondary + (b->secondary - a->secondary) * k;
-            p->fog = a->fog + (b->fog - a->fog) * k;
-            p->uv = a->uv + (b->uv - a->uv) * k;
-            p->uv2 = a->uv2 + (b->uv2 - a->uv2) * k;
+            p->p = in->p + (ex->p - in->p) * k;
+            p->diffuse = in->diffuse + (ex->diffuse - in->diffuse) * k;
+            p->secondary = in->secondary + (ex->secondary - in->secondary) * k;
+            p->fog = in->fog + (ex->fog - in->fog) * k;
+            p->uv = in->uv + (ex->uv - in->uv) * k;
+            p->uv2 = in->uv2 + (ex->uv2 - in->uv2) * k;
             if (before) for (unsigned j = 0; j < RS8_PS20_COORDS; ++j) {
-                RS8Vec uv = before[a - v].t[j];
-                after[n - 1].t[j] = uv + (before[i].t[j] - uv) * k;
+                RS8Vec uv = before[in - v].t[j];
+                after[n - 1].t[j] = uv + (before[ex - v].t[j] - uv) * k;
             }
             p->outside = 0;
         }
@@ -454,6 +494,35 @@ static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *o
     return n;
 }
 
+// Reproduce the diagonal observed when a single XY plane splits a
+// triangle into a quad. Use clip coordinates (before division by W).
+// The diagonal affects interpolation once the new corners are snapped.
+static bool rs8_clip_before(RS8Vec a, RS8Vec b)
+{
+    if (fabsf(a.y) != fabsf(b.y)) return fabsf(a.y) < fabsf(b.y);
+    if (a.y != b.y) return a.y > b.y;
+    if (fabsf(a.x) != fabsf(b.x)) return fabsf(a.x) < fabsf(b.x);
+    return a.x > b.x;
+}
+
+static bool rs8_other_diagonal(const RS8Clip *v, unsigned plane)
+{
+    // Exactly one outside corner. Join the later surviving vertex
+    // to the opposite cut unless the outside corner was first.
+    unsigned o = 0;
+    while (o < 2 && rs8_clip_distance(v[o].p, plane) >= 0) ++o;
+    unsigned a = (o + 1) % 3, b = (o + 2) % 3;
+    if (rs8_clip_before(v[b].p, v[a].p)) {
+        unsigned tmp = a;
+        a = b;
+        b = tmp;
+    }
+    unsigned corner = rs8_clip_before(v[o].p, v[a].p) ? a : b;
+    // The cut introduces an extra corner before any subsequent
+    // vertex. A crossing on the closing edge is emitted first.
+    return (corner + (o == 2 || corner > o)) & 1;
+}
+
 // Texture coordinates follow the homogeneous edge parameter. Diffuse,
 // specular and fog are linear on screen (center_no_perspective in Metal).
 // At a crossing C = ((1-t)*Wa*Ca + t*Wb*Cb) / W. Carry W*C through all
@@ -466,7 +535,7 @@ static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_C
         v[0][i].secondary *= v[0][i].p.w;
         v[0][i].fog *= v[0][i].p.w;
     }
-    unsigned src = 0, count = 3;
+    unsigned src = 0, count = 3, planes = mask;
     while (mask && count >= 3) {
         unsigned plane = __builtin_ctz(mask);
         mask &= mask - 1;
@@ -476,6 +545,17 @@ static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_C
         src ^= 1;
     }
     if (count < 3) return 0;
+    if (count == 4 && planes && planes < 16 && !(planes & (planes - 1)) &&
+        rs8_other_diagonal(v[0], __builtin_ctz(planes))) {
+        // One pass wrote the quad to buffer 1. Rotate both sets of
+        // attributes together, preserving winding and the provoking
+        // vertex previously saved by the caller.
+        for (unsigned i = 0; i < 4; ++i) {
+            v[0][i] = v[1][(i + 1) & 3];
+            if (uv) uv[0][i] = uv[1][(i + 1) & 3];
+        }
+        src = 0;
+    }
     for (unsigned i = 0; i < count; ++i) {
         RS8Clip *p = &v[src][i];
         if (!(p->p.w > 0)) return RS8_CLIP_MAX + 1;
@@ -495,7 +575,8 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     float rw = 1.f / p->p.w;
     if (!(rw > 1.e-18f && rw <= 1.e18f)) return false;
     RS8Vec ndc = p->p * rw;
-    if (!rs8_finite(ndc) || fabsf(ndc.x) > 1.01f || fabsf(ndc.y) > 1.01f) return false;
+    if (!rs8_finite(ndc) || fabsf(ndc.x) > rs8_guard + .01f || fabsf(ndc.y) > rs8_guard + .01f)
+        return false;
     v->x = t->x + (ndc.x + 1.f) * (.5f * t->width);
     v->y = t->y + (1.f - ndc.y) * (.5f * t->height);
     v->z = c->z0 + (c->z1 - c->z0) * fmaxf(0.f, fminf(1.f, ndc.z));
@@ -575,6 +656,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             temp[0][i] = *v;
         }
         if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
+        mask = rs8_guard_mask(temp[0], mask);
         if (reuse && !mask && visible < capacity) {
             RS8Vertex *v = vertices + 3 * visible;
             for (unsigned i = 0; i < 3; ++i) {

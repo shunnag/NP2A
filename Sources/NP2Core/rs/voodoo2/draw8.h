@@ -855,11 +855,13 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             verts = points.position;
             q.count = points.visible;
             vs20 = points.vs20;
-        } else if (program) verts = rs8_vs_vertices(d, &q, &draw, &vs20);
-        else if (q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL || q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL)
-            verts = rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL,
-                                       triple ? &state->third : NULL);
-        else verts = rs8_vertices(d, &q, &r.next, triple ? &r.third : NULL);
+        } else if (program || q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL ||
+                   q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL) {
+            verts = program ? rs8_vs_vertices(d, &q, &draw, &vs20)
+                            : rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL,
+                                                 triple ? &state->third : NULL);
+            if (verts && !rs8_limit_viewport(&r, &data->model.tl)) q.count = 0;
+        } else verts = rs8_vertices(d, &q, &r.next, triple ? &r.third : NULL);
         if (!verts) return ND2_INVALID;
 #ifdef RS8_METAL
         rs8_stats.draws++;

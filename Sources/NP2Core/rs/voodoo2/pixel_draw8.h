@@ -293,6 +293,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         if (!screen) {
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
             RS8Clip first = clip[0][0];
+            mask = rs8_guard_mask(clip[0], mask);
             if (mask) count = rs8_clip_polygon(clip, uv, mask, &side);
             if (count > RS8_CLIP_MAX) goto fail;
             for (unsigned k = 0; k < count; ++k)
@@ -454,6 +455,9 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
                   ? rs8_points(d, q, &batch, state, call.vertex.binding.program != 0, true, true)
                   : rs8_ps_geometry(d, q, &call, state, &batch, NULL);
     if (ok) {
+        if (q->primitive != RS8_POINTS && (call.vertex.binding.program || (q->fvf & 14) != 4) &&
+            !rs8_limit_viewport(r, &call.vertex.triple.env.dual.model.tl))
+            batch.visible = 0;
         q->count = batch.visible;
         bool submitted = false;
 #ifdef RS8_METAL

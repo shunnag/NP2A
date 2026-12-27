@@ -867,6 +867,81 @@ static void mesh_constant_depth(bool packed, bool projected, bool recovery)
     free(d.pixels);
 }
 
+// The four corners after clipping at x = -32 are (-32,8467/256),
+// (-32,15091/256), (96,2763/32), (65,117/8). Their screen-linear
+// depths are 225/322, 5/12, 1/4 and 1. The two reference columns
+// use exact barycentric weights on the two possible diagonals.
+// Swapping the axes changes the homogeneous Y ordering, but cycling
+// or reversing the indices must not change the diagonal.
+static void mesh_clipped_depth(void)
+{
+    static const unsigned samples[][4] = {
+        {3,40,11062454,11062130}, {8,32,12612279,12612123},
+        {16,52,9092346,9092000}, {32,28,13759457,13759288},
+        {32,55,8820440,8820172}, {64,44,11386402,11386330},
+        {72,64,7866283,7866207}, {85,72,6627823,6627797}
+    };
+    typedef struct { float x, y, w; uint32_t diffuse; } Vertex;
+    static const float x[] = {-96,96,65}, y[] = {45.25f,86.34375f,14.625f}, w[] = {1,2,.5f};
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width = 128, .height = 128, .x = 13, .y = 9, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[14] = 0x3f000000;
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = 160, .height = 144, .vertices = 0x100000, .bytes = 3*sizeof(Vertex),
+        .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = 192,
+        .stride = sizeof(Vertex), .fvf = 0x42, .style = {.cull = 1, .shade = 2,
+            .stage = {.color = 1, .alpha = 1}, .z = 1, .write_z = 1, .compare_z = 8}};
+    unsigned checked = 0;
+    for (unsigned side = 0; side < 4; ++side) for (unsigned order = 0; order < 6; ++order) {
+        bool vertical = side >= 2;
+        Vertex *v = (Vertex *)input;
+        uint16_t *ix = (uint16_t *)(input + 0x10000);
+        memset(ix, 0, q.count * 6);
+        for (unsigned k = 0; k < 3; ++k) {
+            float a = side & 1 ? 128.f-x[k] : x[k];
+            float u = vertical ? y[k] : a, b = vertical ? a : y[k];
+            v[k] = (Vertex){(u/64.f-1)*w[k], (1-b/64.f)*w[k], w[k], 0xffffffff};
+            ix[k] = (order + (order < 3 ? k : 2*k)) % 3;
+        }
+        RS8Target r;
+        assert(rs8_target(&r, NULL, 1, &d, &q));
+        RS8View z = r.view[0];
+        memset(z.xrgb, 0, q.height*z.stride*4);
+        memset(z.d24s8, 0, q.height*z.stride*4);
+        if (order & 1) r.scissor = (RS8Rect){t.x+5, t.y+5, q.width, q.height};
+        RS8Stats before = rs8_stats;
+        mesh_error = true;
+        assert(rs8_mesh_triangles(&d, &r, &t, NULL));
+        memset(input, 0xcc, MESH8_DATA);
+        rs8_flush();
+        mesh_error = false;
+        assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + 1);
+        for (unsigned i = 0; i < sizeof samples / sizeof *samples; ++i) {
+            unsigned a = side & 1 ? 128 - samples[i][0] : samples[i][0], b = samples[i][1];
+            unsigned col = t.x + (vertical ? b : a), row = t.y + (vertical ? a : b);
+            if (col < r.scissor.left || row < r.scissor.top) continue;
+            unsigned at = row*z.stride + col;
+            int error = (int)(z.d24s8[at] >> 8) - (int)samples[i][2+vertical];
+            assert(abs(error) <= 2 && z.xrgb[at] == 0xffffff);
+            ++checked;
+        }
+        for (unsigned j = 0; j < q.height; ++j) for (unsigned i = 0; i < q.width; ++i) {
+            if (i < t.x || i >= t.x+t.width || j < t.y || j >= t.y+t.height ||
+                i < r.scissor.left || j < r.scissor.top)
+                assert(!z.xrgb[j*z.stride+i] && !z.d24s8[j*z.stride+i]);
+        }
+    }
+    assert(checked == 186);
+    free(input);
+    free(d.gpu);
+    free(d.pixels);
+}
+
 static void mesh_overlay_target(RS8Target *target, ND2 *d, RS8Packet *q, bool packed, unsigned pass)
 {
     if (packed) q->op |= RS8_D24S8;

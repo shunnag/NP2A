@@ -301,6 +301,7 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
     RS8Context c = {0};
     if (draw->indices == UINT32_MAX)
         return rs8_recover_points(&target, saved, rs8_mesh_arena.bytes + draw->data);
+    if (!rs8_limit_viewport(&target, &saved->transform)) return true;
     if (draw->program) {
         const RS8Material *m = a->map.materials + i;
         target.next = m->next;
