@@ -1126,9 +1126,9 @@ int main(void)
     for (unsigned mask = 0; mask < 16; ++mask)
         mesh_clipped_ramp(mask & 1, mask & 2, mask & 4, mask & 8);
     puts("RS-GPU clipped colours and fog, 131072 pixels exact on Metal and replay");
-    for (unsigned mask = 0; mask < 4; ++mask)
-        mesh_depth_ramp(mask & 1, mask & 2);
-    puts("RS-GPU subpixel depth ramp, 32768 D16 values exact on Metal and replay");
+    for (unsigned mask = 0; mask < 8; ++mask)
+        mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4);
+    puts("RS-GPU subpixel ramps, 32768 D16 values + 32768 texture samples exact on Metal and replay");
     mesh_multipass(true, false, false);
     mesh_multipass(false, true, false);
     mesh_multipass(true, true, true);

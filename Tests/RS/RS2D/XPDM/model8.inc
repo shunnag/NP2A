@@ -93,6 +93,57 @@ static void model_depth_plane(void)
     }
 }
 
+// Use 1/W and each T/W as independent planes. After snapping the
+// three fixed-function UV sets and the four shader inputs should
+// still evaluate to the same rational functions, in either winding.
+static void model_texture_plane(void)
+{
+    const RS8UV xy[] = {{1.015625f, 1.984375f}, {12.0234375f, 7.015625f}, {2.9765625f, 16.0234375f}};
+    RS8Packet q = {.width = 64, .height = 64, .style = {.cull = 1}};
+    unsigned budget = 1u << 20;
+    bool keep;
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        RS8Vertex v[3] = {0};
+        RS8PSUV uv[3];
+        bool ps = mode & 1;
+        q.image.levels = !ps;
+        for (unsigned i = 0; i < 3; ++i) {
+            RS8UV p = xy[mode & 2 ? 2-i : i];
+            float r = 1 + p.x/16 + p.y/128;
+            RS8Color t = (RS8Color){p.x, p.y, p.x-p.y, p.x+p.y} / r;
+            v[i] = (RS8Vertex){.x = p.x, .y = p.y, .rw = r, .u = t.x, .v = t.y,
+                                .u1 = t.z, .v1 = t.w, .u2 = -t.x, .v2 = -t.y};
+            for (unsigned k = 0; k < 4; ++k) uv[i].t[k] = t*(k+1.f);
+        }
+        assert(rs8_order_face(&q, v, &budget, &keep, ps ? uv : NULL) && keep);
+        for (unsigned i = 0; i < 3; ++i) {
+            float x = v[i].x, y = v[i].y, r = 1 + x/16 + y/128;
+            assert(v[i].rw == r);
+            RS8Color t = (RS8Color){x, y, x-y, x+y} / r;
+            if (ps) {
+                for (unsigned k = 0; k < 4; ++k) for (unsigned j = 0; j < 4; ++j)
+                    assert(fabsf(uv[i].t[k][j] - t[j]*(k+1.f)) < 1.e-5f);
+            } else {
+                assert(fabsf(v[i].u - t.x) < 1.e-6f && fabsf(v[i].v - t.y) < 1.e-6f);
+                assert(fabsf(v[i].u1 - t.z) < 1.e-6f && fabsf(v[i].v1 - t.w) < 1.e-6f);
+                assert(fabsf(v[i].u2 + t.x) < 1.e-6f && fabsf(v[i].v2 + t.y) < 1.e-6f);
+            }
+        }
+    }
+    // One extrapolated corner crosses the eye plane or leaves the
+    // valid sampler range. No partial update may reach the other two.
+    q.image.levels = 1;
+    for (unsigned test = 0; test < 2; ++test) {
+        RS8Vertex v[3] = {{.x = .015625f, .y = .015625f, .rw = test ? 1 : .01f, .u1 = test ? 0x1p27f : 0},
+                          {.x = 1.015625f, .y = .015625f, .rw = 1, .u = 1},
+                          {.x = .015625f, .y = 1.015625f, .rw = 1, .v = 1}};
+        assert(rs8_face(&q, v, &budget, &keep) && keep);
+        assert(v[0].rw == (test ? 1 : .01f) && v[0].u1 == (test ? 0x1p27f : 0));
+        assert(v[1].rw == 1 && v[1].u == 1 && v[1].v == 0);
+        assert(v[2].rw == 1 && v[2].u == 0 && v[2].v == 1);
+    }
+}
+
 // Compare an indexed stream against the same primitives expanded as
 // an unindexed list. Corners 0 and 256 alias in both transform caches.
 // Move a corner outside the viewport to mix clipped and shared vertices.
@@ -251,6 +302,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_reuse(model);
     model_clip_attributes();
     model_depth_plane();
+    model_texture_plane();
 #if defined(__APPLE__)
     model_spans(model);
 #endif

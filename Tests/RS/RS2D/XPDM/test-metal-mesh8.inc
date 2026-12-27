@@ -509,7 +509,9 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool re
 // Positions on opposite sides of a grid line both round onto it on
 // the projected path. Depth is an affine plane in the original screen
 // coordinates. Replacing just X/Y moves Z by three D16 steps here.
-static void mesh_depth_ramp(bool vertical, bool recovery)
+// For the texture case, U/W and 1/W are different affine planes.
+// The 1/64-texel phase keeps the samples off the exact boundaries.
+static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture)
 {
     enum { W = 128, H = 64, NX = W/8, NY = H/8, NV = (NX+1)*(NY+1) };
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -525,13 +527,28 @@ static void mesh_depth_ramp(bool vertical, bool recovery)
         .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*NX*NY, .stride = 12, .fvf = 2,
         .style = {.cull = 1, .shade = 2, .z = 1, .compare_z = 8, .write_z = 1,
                   .stage = {.color = 1, .alpha = 1}}};
+    if (texture) {
+        t.projection[10] = t.projection[15] = 0;
+        t.projection[11] = 0x3f800000;
+        t.projection[14] = 0x3f000000;
+        q.fvf = 0x102;
+        q.stride = 20;
+        q.bytes = NV*q.stride;
+        q.style.stage = (RS8Stage){.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                                    .u = 1, .v = 1, .min = 1, .mag = 1, .mip = 1};
+        q.image = (RS8Image){.width = 256, .height = 1, .levels = 1, .format = RS8_8888,
+                             .offset = {XPDM_HEAP}, .pitch = {1024}};
+        for (unsigned i = 0; i < 256; ++i) d.pixels[XPDM_HEAP/4+i] = 0xff000000 | i*0x010101;
+    }
     uint16_t *ix = (uint16_t *)(input + 0x10000);
     for (unsigned y = 0; y <= NY; ++y) for (unsigned x = 0; x <= NX; ++x) {
         unsigned i = y*(NX+1) + x, j = i + NX + 1;
         float shift = x == 0 || x == NX ? 0 : (x & 1 ? 3.f : -3.f) / 128.f;
         float u = 8*x + shift, a = 2*u/W-1, b = 2.f*y/NY-1;
-        float v[] = {vertical ? b : a, -(vertical ? a : b), .125f + u/512.f};
-        memcpy(input + 12*i, v, sizeof v);
+        float w = texture ? W/(W+u) : 1.f;
+        float v[] = {(vertical ? b : a)*w, -(vertical ? a : b)*w,
+                     texture ? w : .125f + u/512.f, (16*u + 1.f/64)*w/256, .5f};
+        memcpy(input + q.stride*i, v, q.stride);
         if (x == NX || y == NY) continue;
         *ix++ = i; *ix++ = i+1; *ix++ = j;
         *ix++ = j; *ix++ = i+1; *ix++ = j+1;
@@ -539,14 +556,16 @@ static void mesh_depth_ramp(bool vertical, bool recovery)
     RS8View view = mesh_ramp_draw(&d, &q, &t, recovery);
     unsigned errors = 0;
     for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
-        unsigned want = 8192 + (vertical ? y : x)*128;
-        unsigned got = view.depth[y*view.stride+x];
+        unsigned u = vertical ? y : x;
+        unsigned texel = (2048*u + 2)/(W + u) % 256;
+        unsigned want = texture ? 0x010101*texel : 8192 + u*128;
+        unsigned got = texture ? view.xrgb[y*view.stride+x] & 0xffffff : view.depth[y*view.stride+x];
         if (got == want) continue;
-        if (!errors) fprintf(stderr, "depth ramp (%u,%u) vertical=%d recovery=%d: expected %u, got %u\n",
-                             x, y, vertical, recovery, want, got);
+        if (!errors) fprintf(stderr, "%s ramp (%u,%u) vertical=%d recovery=%d: expected %u, got %u\n",
+                             texture ? "texture" : "depth", x, y, vertical, recovery, want, got);
         ++errors;
     }
-    if (errors) fprintf(stderr, "%u of %u depth ramp pixels disagree\n", errors, W*H);
+    if (errors) fprintf(stderr, "%u of %u subpixel ramp pixels disagree\n", errors, W*H);
     assert(!errors);
     free(input);
     free(d.pixels);

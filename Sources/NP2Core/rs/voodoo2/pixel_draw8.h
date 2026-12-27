@@ -113,8 +113,7 @@ static bool rs8_ps_coords(const RS8PSState *ps, const RS8Vertex *v, RS8PSFace *f
     for (unsigned j = 0; j < 4; ++j) {
         for (unsigned k = 0; k < 3; ++k) {
             RS8Vec t = face->v[k].t[j];
-            if (!rs8_finite(t) || fabsf(t.x) > 0x1p27f || fabsf(t.y) > 0x1p27f ||
-                fabsf(t.z) > 0x1p27f || fabsf(t.w) > 0x1p27f) return false;
+            if (!rs8_uv_range(t)) return false;
             tri[k].u = t.x;
             tri[k].v = t.y;
         }

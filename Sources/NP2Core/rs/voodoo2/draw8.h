@@ -186,24 +186,89 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
     return true;
 }
 
-// Coverage uses the 1/16-pixel grid. Keep the depth plane defined
-// by the original positions: evaluate it at the snapped corners before
-// interpolating with grid barycentrics. There is no per-pixel division.
-static void rs8_depth_plane(RS8Vertex *v, const V2Point *p, int64_t area)
+static inline bool rs8_uv_range(RS8Color t)
 {
-    if (v[0].z == v[1].z && v[1].z == v[2].z) return;
+    return fabsf(t.x) <= 0x1p27f && fabsf(t.y) <= 0x1p27f &&
+           fabsf(t.z) <= 0x1p27f && fabsf(t.w) <= 0x1p27f;
+}
+
+// Both 1/W and T/W are affine in screen space. Interpolate them
+// separately, then divide at the new corners. If moving a corner
+// crosses the eye plane or leaves the sampler's range, retain the
+// original coordinates and reciprocal W for the entire triangle.
+static void rs8_texture_planes(RS8Vertex *v, RS8PSUV *attr, const double a[3], const double b[3])
+{
+    double w[3][3];
+    float rw[3];
+    for (unsigned k = 0; k < 3; ++k)
+        if (!(v[k].rw > 1.e-18f && v[k].rw <= 1.e18f)) return;
+    for (unsigned i = 0; i < 3; ++i) {
+        w[i][0] = ((i == 0) - a[i] - b[i])*v[0].rw;
+        w[i][1] = ((i == 1) + a[i])*v[1].rw;
+        w[i][2] = ((i == 2) + b[i])*v[2].rw;
+        double sum = w[i][0] + w[i][1] + w[i][2];
+        rw[i] = (float)sum;
+        if (!(rw[i] > 1.e-18f && rw[i] <= 1.e18f)) return;
+        double scale = 1. / sum;
+        for (unsigned j = 0; j < 3; ++j) w[i][j] *= scale;
+    }
+    RS8PSUV out[3];
+    for (unsigned s = 0; s < (attr ? 4u : 2u); ++s) {
+        RS8Color t[3];
+        for (unsigned i = 0; i < 3; ++i) {
+            if (attr) {
+                t[i] = attr[i].t[s];
+                if (!rs8_uv_range(t[i])) return; // original data checked by rs8_ps_coords
+            } else if (s == 0) t[i] = (RS8Color){v[i].u, v[i].v, v[i].u1, v[i].v1};
+            else t[i] = (RS8Color){v[i].u2, v[i].v2, 0, 0};
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            RS8Color u;
+            for (unsigned k = 0; k < 4; ++k)
+                u[k] = (float)(w[i][0]*t[0][k] + w[i][1]*t[1][k] + w[i][2]*t[2][k]);
+            if (!rs8_uv_range(u)) return;
+            out[i].t[s] = u;
+        }
+    }
+    for (unsigned i = 0; i < 3; ++i) {
+        v[i].rw = rw[i];
+        if (attr) attr[i] = out[i];
+        else {
+            v[i].u = out[i].t[0].x; v[i].v = out[i].t[0].y;
+            v[i].u1 = out[i].t[0].z; v[i].v1 = out[i].t[0].w;
+            v[i].u2 = out[i].t[1].x; v[i].v2 = out[i].t[1].y;
+        }
+    }
+}
+
+// Coverage uses the 1/16-pixel grid. Find the change in barycentric
+// weights at the rounded corners and preserve the original planes.
+// There is no extra per-pixel division.
+static void rs8_interpolation_planes(const RS8Packet *q, RS8Vertex *v, const V2Point *p,
+                                     int64_t area, RS8PSUV *attr)
+{
+    bool depth = q->style.z && (v[0].z != v[1].z || v[1].z != v[2].z);
+    bool texture = attr || rs8_active(&q->image);
+    if (!depth && !texture) return;
     double ax = (double)v[1].x - v[0].x, ay = (double)v[1].y - v[0].y;
     double bx = (double)v[2].x - v[0].x, by = (double)v[2].y - v[0].y;
     double det = ax*by - ay*bx;
     // A sliver smaller than a single grid cell or one whose winding
     // flipped on the grid has no stable plane for extrapolation.
     if ((area > 0 ? det : -det) < 1./256) return;
+    double inv = 1. / det;
+    double a[3], b[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        double dx = p[i].x/16. - v[i].x, dy = p[i].y/16. - v[i].y;
+        a[i] = (dx*by - dy*bx) * inv;
+        b[i] = (dy*ax - dx*ay) * inv;
+    }
+    if (texture) rs8_texture_planes(v, attr, a, b);
+    if (!depth) return;
     double az = (double)v[1].z - v[0].z, bz = (double)v[2].z - v[0].z;
-    double dx = (az*by - bz*ay) / det;
-    double dy = (bz*ax - az*bx) / det;
     float z[3];
     for (unsigned i = 0; i < 3; ++i) {
-        double delta = dx*(p[i].x/16. - v[i].x) + dy*(p[i].y/16. - v[i].y);
+        double delta = az*a[i] + bz*b[i];
         // Avoid amplifying a subpixel movement beyond the entire
         // depth range. Leave all three corners unchanged in that case.
         if (!(fabs(delta) <= 1.)) return;
@@ -219,10 +284,12 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
                            RS8PSUV *attr)
 {
     V2Point p[3];
+    bool moved = false;
     int left = (int)q->width, top = (int)q->height, right = 0, bottom = 0;
     for (unsigned i = 0; i < 3; ++i) {
         int x = (int)roundf(v[i].x * 16.f), y = (int)roundf(v[i].y * 16.f);
         p[i] = (V2Point){x, y};
+        moved |= v[i].x != x*.0625f || v[i].y != y*.0625f;
         if (x / 16 < left) left = x / 16;
         if (y / 16 < top) top = y / 16;
         if ((x + 15) / 16 > right) right = (x + 15) / 16;
@@ -249,7 +316,7 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
             fabsf(v[i].u1) > 0x1p27f || fabsf(v[i].v1) > 0x1p27f || fabsf(v[i].u) > 0x1p27f ||
             fabsf(v[i].v) > 0x1p27f || !(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
     }
-    if (q->style.z) rs8_depth_plane(v, p, area);
+    if (moved) rs8_interpolation_planes(q, v, p, area, attr);
     for (unsigned i = 0; i < 3; ++i) {
         v[i].x = p[i].x * .0625f;
         v[i].y = p[i].y * .0625f;
