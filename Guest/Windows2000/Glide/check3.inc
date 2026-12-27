@@ -31,7 +31,9 @@ static BOOL query3(void)
         grGet(0x0f, 4, &value) != 4 || value != 1 ||
         grGet(6, 4, &value) != 4 || value <= 0 || (unsigned)value >= sizeof saved) return FALSE;
     state_bytes = (unsigned)value;
-    if (!grGetString(0xa4) || !grGetProcAddress("grDrawVertexArray") || grGetProcAddress("grMissing"))
+    if (!grGetString(0xa4) || !grGetProcAddress("grDrawVertexArray") ||
+        !grGetProcAddress("guFogGenerateExp") || !grGetProcAddress("guFogGenerateExp2") ||
+        grGetProcAddress("grMissing"))
         return FALSE;
     Query q = {-1, 0, 2, 1}, modes[4] = {0};
     modes[3].mode = 42;
@@ -75,8 +77,13 @@ static void draw3(Vertex2 *p, unsigned at, DWORD rgba)
         grVertexLayout(3, offsetof(struct Clip, w), 1);
         grVertexLayout(0x20, offsetof(struct Clip, rgb), 1);
         if (at == 22) grVertexLayout(0x30, offsetof(struct Clip, packed), 1);
+        // Preserve the requested eye distance through clipping. Give
+        // the unused color field a different value in both layouts.
+        float w = 1.f / p[0].oow;
         for (unsigned i = 0; i < 3; ++i)
-            v[i] = (struct Clip){rgba, 2, {i == 1 ? 6 : -2, i == 2 ? 6 : -2}, {0, 0, 1}};
+            v[i] = (struct Clip){at == 22 ? rgba : 0xff00ff00, w,
+                                 {i == 1 ? 3*w : -w, i == 2 ? 3*w : -w},
+                                 {0, at == 22, at == 23}};
         grDrawTriangle(v, v+1, v+2);
         grCoordinateSpace(0);
         grViewport(0, 0, width, width * 3 / 4);

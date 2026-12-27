@@ -1,6 +1,8 @@
 /* Translate the public Glide state setters without forcing a device
  * round trip on each redundant state change.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include "fog.h"
+
 static void set_state(unsigned *p, unsigned value)
 {
     if (*p != value) {
@@ -48,11 +50,17 @@ float WINAPI guFogTableIndexToW(int index) { return fog_w(index); }
 
 void WINAPI guFogGenerateLinear(BYTE *entries, float start, float stop)
 {
-    if (!entries || !(stop > start)) return;
-    for (unsigned i = 0; i < 64; ++i) {
-        float fraction = (fog_w(i) - start) / (stop - start);
-        entries[i] = (BYTE)component(fraction * 255.f);
-    }
+    fog_linear(entries, start, stop);
+}
+
+void WINAPI guFogGenerateExp(BYTE *entries, float density)
+{
+    fog_exp(entries, density, 0);
+}
+
+void WINAPI guFogGenerateExp2(BYTE *entries, float density)
+{
+    fog_exp(entries, density, 1);
 }
 
 void WINAPI grClipWindow(unsigned left, unsigned top, unsigned right, unsigned bottom)

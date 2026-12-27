@@ -9,6 +9,7 @@ Glide 2 と Glide 3 の一部を、ゲストの Direct3D 8 に変換します。
   Glide 2  GLIDE2X.DLL  RSGLTEST.EXE (GTA2 はこちら)
   Glide 3  GLIDE3X.DLL  RSGL3TST.EXE
 解像度が 3 回変わり、元の画面に戻って PASS が出れば試験は完了です。
+霧の計算と描画も検査します。試験用 EXE と DLL は同じ版を使ってください。
 FAIL の場合はエラーの出た項目、位置と色の値を控えてください。
 RS-GPU 0.8.3 以降でピクセルシェーダー 1.4 が使える場合は、末尾に
  /key を付けるとクロマキーと奥行きの検査も行えます。

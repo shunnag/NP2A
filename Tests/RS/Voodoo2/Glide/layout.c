@@ -4,6 +4,41 @@
 #include <math.h>
 #include <stdio.h>
 #include "layout.h"
+#include "fog.h"
+
+static void test_fog_tables(void)
+{
+    uint8_t storage[66] = {31}, *ramp = storage + 1;
+    storage[65] = 87;
+    fog_linear(ramp, 1, 3);
+    assert(ramp[0] == 0 && ramp[4] == 127 && ramp[8] == 255);
+    // Compare the freestanding guest implementation with the host
+    // math library from well below visible density through saturation.
+    for (int power = -160; power <= 24; ++power) {
+        float density = exp2f(power * .25f);
+        for (int squared = 0; squared <= 1; ++squared) {
+            fog_exp(ramp, density, squared);
+            double end = (double)density * 52428.8f;
+            double limit = -expm1(squared ? -end*end : -end);
+            for (int i = 0; i < 64; ++i) {
+                float w = ldexpf(8.f, i / 4) / (8 - i % 4);
+                double d = (double)density * w;
+                double value = -expm1(squared ? -d*d : -d);
+                assert(fabs(value - fog_coverage(d, squared)) <= value * 1e-13);
+                float scaled = (float)(value / limit);
+                assert(ramp[i] == (uint8_t)(scaled * 255.f));
+                if (i) assert(ramp[i] >= ramp[i - 1]);
+            }
+            assert(ramp[63] == 255);
+        }
+    }
+    fog_exp(ramp, 0, 0);
+    fog_exp(ramp, NAN, 1);
+    fog_exp(ramp, -1, 1);
+    fog_linear(ramp, 1, 1);
+    for (int i = 0; i < 64; ++i) assert(!ramp[i]);
+    assert(storage[0] == 31 && storage[65] == 87);
+}
 
 static void chain(int a, int begin, int end, int format, unsigned stride, unsigned mask)
 {
@@ -37,6 +72,7 @@ static void chain(int a, int begin, int end, int format, unsigned stride, unsign
 
 int main(void)
 {
+    test_fog_tables();
     static const int formats[] = {RGB332, A8, I8, AI44, PAL8, ARGB8332, RGB565,
                                   ARGB1555, ARGB4444, AI88, AP88};
     unsigned cases = 0;

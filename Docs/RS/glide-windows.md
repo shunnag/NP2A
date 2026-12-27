@@ -127,6 +127,22 @@ GTA2 でプレイを確認したのは Glide 2 です。
 ガンマ値の指定は無視し、デスクトップの色を変えません。
 実装した API のすべての組み合わせについて互換性を保証するものではありません。
 
+### 距離に応じた霧
+
+Glide 2 と 3 の両方で `guFogGenerateLinear`、`guFogGenerateExp`、`guFogGenerateExp2` と
+`guFogTableIndexToW` を使えます。[64 個の距離](https://www.3dfxglide.com/download/GL3REF.PDF#page=199)は
+等間隔ではありません。例えば添字 0、4、8、60 では W が 1、2、4、32,768 になります。
+[指数型と指数二乗型](../../Guest/Windows2000/Glide/fog.h)では
+密度と W の積を x として、それぞれ 1 − exp(−x)、1 − exp(−x²) を求めます。
+[公開実装](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gu.c#L213-L295)と同様に
+最後の距離で 255 になるように調整し、端数を切り捨てます。密度 0 の場合は全要素を 0 にします。
+テーブル値を頂点で求めて補間する方式なので、距離差の大きな面では画素単位の霧とは差が残ります。
+
+[Mac の試験](../../Tests/RS/Voodoo2/Glide/layout.c)では 185 通りの正の密度で 2 種類の指数型を
+標準数学ライブラリと照合します。Windows 2000 では青い面に赤い霧を掛け、
+重み 161 と 109 の 2 色を確認します。Glide 3 では同じ距離になるようクリップ座標の W を変え、
+頂点色の形式も切り替えます。試験用の EXE と DLL は同じビルドのものを使ってください。
+
 ### フレームバッファの色合成
 
 [`grColorCombine` と `grAlphaCombine` の式](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=29)を

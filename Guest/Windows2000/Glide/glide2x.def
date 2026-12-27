@@ -65,5 +65,7 @@ EXPORTS
     _grTexSource@16
     _grTexTextureMemRequired@8
     _guDrawTriangleWithClip@12
+    _guFogGenerateExp@8
+    _guFogGenerateExp2@8
     _guFogGenerateLinear@12
     _guFogTableIndexToW@4

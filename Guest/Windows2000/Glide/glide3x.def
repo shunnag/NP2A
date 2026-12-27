@@ -67,5 +67,7 @@ EXPORTS
     _grTexTextureMemRequired@8
     _grVertexLayout@12
     _grViewport@16
+    _guFogGenerateExp@8
+    _guFogGenerateExp2@8
     _guFogGenerateLinear@12
     _guFogTableIndexToW@4

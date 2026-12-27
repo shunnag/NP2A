@@ -42,6 +42,10 @@ API(void, grTexCombine, unsigned, unsigned, unsigned, unsigned, unsigned, BOOL, 
 API(void, grFogMode, unsigned);
 API(void, grFogColorValue, DWORD);
 API(void, grFogTable, const BYTE *);
+API(float, guFogTableIndexToW, int);
+API(void, guFogGenerateLinear, BYTE *, float, float);
+API(void, guFogGenerateExp, BYTE *, float);
+API(void, guFogGenerateExp2, BYTE *, float);
 API(void, grTexSource, unsigned, unsigned, unsigned, const Texture2 *);
 API(unsigned, grTexMaxAddress, unsigned);
 API(void, grTexDownloadMipMap, unsigned, unsigned, unsigned, const Texture2 *);
@@ -254,7 +258,7 @@ static BOOL scene(void)
         0xf800, 0x07e0, 0x001f, 0xffff, 0x07ff, 0x001f, 0xf81f, 0xffe0,
         // Alpha 128 over opaque blue leaves 127 blue. 128:0:127 -> 16:0:15.
         0xf800, 0x07e0, 0x001f, 0xffff, 0x800f, 0x001f, 0xf800, 0x07e0,
-        0x07ff, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x07e0, 0xf81f, 0x001f,
+        0x07ff, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x07e0, 0xa00b, 0x6812,
         0x0000, 0xf800, 0x07e0, 0xffe0, 0x001f, 0xf81f, 0x07ff, 0xffff,
         0x83f0, 0x7c0f, 0x07f0, 0x8010, 0x8410, 0x4208, 0xffe0, 0xf800,
         0x001f, 0x07e0, 0x001f, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x001f,
@@ -377,9 +381,17 @@ static BOOL scene(void)
     grFogMode(2);
     draw(20, 0xff00ff00, 0, .5f, 0, 0, FALSE);
     draw(21, 0xff00ff00, 0, .25f, 0, 0, FALSE);
+    // At W = 4 and 2 the generated tables mix red into blue with
+    // weights 161 and 109, respectively. The first table must stay
+    // valid even when the application immediately reuses its buffer.
+    grFogColorValue(0xffff0000);
+    guFogGenerateExp(table, .25f);
+    grFogTable(table);
+    guFogGenerateExp2(table, .375f);
+    draw(22, 0xff0000ff, 0, .25f, 0, 0, FALSE);
+    grFogTable(table);
+    draw(23, 0xff0000ff, 0, .5f, 0, 0, FALSE);
     grFogMode(0);
-    tile(22, 0xffff00ff);
-    tile(23, 0xff0000ff);
 
     step = "Combine";
     grConstantColorValue(0x800000ff);
@@ -449,6 +461,17 @@ static BOOL test(HWND window)
     if (!grSstQueryHardware(&hw) || hw.count != 1) return FALSE;
 #endif
     grSstSelect(0);
+    step = "Fog table utilities";
+    BYTE ramp[66];
+    ramp[0] = ramp[65] = 0xa7;
+    if (guFogTableIndexToW(4) != 2.f || guFogTableIndexToW(60) != 32768.f) return FALSE;
+    guFogGenerateLinear(ramp+1, 1.f, 3.f);
+    if (ramp[1] || ramp[5] != 127 || ramp[9] != 255) return FALSE;
+    guFogGenerateExp(ramp+1, 1.f / 65536.f);
+    if (ramp[57] != 102 || ramp[61] != 182 || ramp[64] != 255) return FALSE;
+    guFogGenerateExp2(ramp+1, 1.f / 65536.f);
+    if (ramp[57] != 32 || ramp[61] != 119 || ramp[64] != 255) return FALSE;
+    if (ramp[0] != 0xa7 || ramp[65] != 0xa7) return FALSE;
     static const unsigned modes[] = {7, 8, 12};
     static const unsigned widths[] = {640, 800, 1024};
     for (unsigned i = 0; i < 3; ++i) {

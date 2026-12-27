@@ -10,6 +10,7 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import plistlib
@@ -286,7 +287,12 @@ def check_glide(image, api=2, key=False, pair=False):
     mixtures = [(128,127,128), (127,128,127), (0,255,128), (128,0,128), (128,128,128), (64,64,64)]
     for n, (r, g, b) in enumerate(mixtures):
         palette[str(n)] = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)
-    pattern = ["RGBWCBMY", "RGBWPBRG", "CMBRYGMB", "KRGYBMCW", "012345YR"]
+    # Red fog over blue. Generate the two independent reference
+    # weights at eye distances four and two, respectively.
+    for code, x in (("E", .25 * 4), ("S", (.375 * 2)**2)):
+        red = int(255 * (1 - math.exp(-x)))
+        palette[code] = (red >> 3) << 11 | ((255 - red) >> 3)
+    pattern = ["RGBWCBMY", "RGBWPBRG", "CMBRYGES", "KRGYBMCW", "012345YR"]
     if key or pair:
         pattern.append("BGBMBRYB")
     if pair:
