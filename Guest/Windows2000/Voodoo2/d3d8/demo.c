@@ -503,6 +503,7 @@ static BOOL lighting(unsigned level)
 }
 
 #include "../scanout.h"
+#include "../lockz.h"
 
 static BOOL mode(IDirect3D8 *api)
 {
@@ -515,11 +516,13 @@ static BOOL mode(IDirect3D8 *api)
     pp.hDeviceWindow = window;
     pp.Windowed = FALSE;
     pp.EnableAutoDepthStencil = TRUE;
-    pp.AutoDepthStencilFormat = D3DFMT_D16;
+    if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
+    pp.AutoDepthStencilFormat = lockz ? D3DFMT_D16_LOCKABLE : D3DFMT_D16;
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
         transform && !software ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
     if (scanout && !check_scanout()) return FALSE;
+    if (lockz && !check_lockz()) return FALSE;
     if (skin) {
         D3DCAPS8 caps;
         TRY("Blending caps", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
@@ -692,12 +695,14 @@ void start(void)
     software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
                !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat") || !lstrcmpiA(name, "swvspec");
+    software = software || !lstrcmpiA(name, "swlockz");
     mode = software ? name + 2 : name;
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
     aniso_test = !lstrcmpiA(mode, "aniso");
     scanout = !lstrcmpiA(mode, "scanout");
-    if (scanout) mode = "tl";
+    lockz = !lstrcmpiA(mode, "lockz");
+    if (scanout || lockz) mode = "tl";
     state_test = !lstrcmpiA(mode, "state");
     if (state_test) mode = "psvb";
     keep_test = !lstrcmpiA(mode, "keep");
@@ -729,6 +734,7 @@ void start(void)
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       skin ? "XYZB1, XYZB2 and XYZB3" :
                       channel_test ? "7 channel formats, 3 mip levels" :
+                      lockz ? "Depth rectangle locks and Z comparisons" :
                       scanout ? "Scan lines, vertical blank and flip intervals" :
                       aniso_test ? "Anisotropic minification" :
                       lod_test ? "Signed mip bias and maximum mip level" :

@@ -257,7 +257,14 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         } else
 #endif
         if (format >= FORMATS) {
-            f.dwFourCC = format == FORMATS ? 80 : 75; // D3DFMT_D16, D3DFMT_D24S8
+            // The runtime also accepts ordinary D16 when the driver
+            // offers D16_LOCKABLE. Only RS-GPU reloads the guest depth
+            // surface after returning a completed frame to DirectDraw.
+#ifdef RS_XPDM_GPU
+            f.dwFourCC = format == FORMATS ? 70 : 75; // D16_LOCKABLE, D24S8
+#else
+            f.dwFourCC = 80; // D16
+#endif
             f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
         } else if (format > RS8_FORMATS) {
             // Programmable samples only. Do not request an RGB target,

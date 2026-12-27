@@ -256,6 +256,7 @@ static BOOL pump(BOOL wait)
 }
 
 #include "../scanout.h"
+#include "../lockz.h"
 
 static BOOL mode(IDirect3D9 *api)
 {
@@ -267,7 +268,8 @@ static BOOL mode(IDirect3D9 *api)
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
     pp.hDeviceWindow = window;
     pp.EnableAutoDepthStencil = TRUE;
-    pp.AutoDepthStencilFormat = stencil ? D3DFMT_D24S8 : D3DFMT_D16;
+    if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
+    pp.AutoDepthStencilFormat = lockz ? D3DFMT_D16_LOCKABLE : stencil ? D3DFMT_D24S8 : D3DFMT_D16;
     if (srgb && !srgb_formats(api, pp.BackBufferFormat)) return FALSE;
     if (mrt) {
         DWORD usage = D3DUSAGE_RENDERTARGET | D3DUSAGE_QUERY_POSTPIXELSHADER_BLENDING;
@@ -300,6 +302,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Reset", IDirect3DDevice9_Reset(dev, &pp));
     }
     if (scanout && !check_scanout()) return FALSE;
+    if (lockz && !check_lockz()) return FALSE;
     if (event_queries && !create_events()) return FALSE;
     if (occlusion && !create_visibility()) return FALSE;
     TRY("Lighting", IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, FALSE));
@@ -508,6 +511,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/lockz") || !lstrcmpiA(p+1, "/lockzsw")) {
+            lockz = TRUE;
+            software = !lstrcmpiA(p+1, "/lockzsw");
+        }
         // DDI 8 also supports scanout. Exercise it on the 24 base
         // frames without requiring the entire DDI 9 shader sequence.
         if (!lstrcmpiA(p+1, "/raster") || !lstrcmpiA(p+1, "/rastersw")) {
@@ -559,7 +566,7 @@ void start(void)
     if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",
-                      frames, samples, stencil ? "D24S8" : "D16", software ? "software" : "hardware",
+                      frames, samples, lockz ? "D16 lock" : stencil ? "D24S8" : "D16", software ? "software" : "hardware",
                       vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",

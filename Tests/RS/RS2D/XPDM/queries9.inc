@@ -54,6 +54,8 @@ static BOOL query9(Frame *f, DWORD op, DWORD count, const BYTE *data, DWORD *off
     return TRUE;
 }
 
+#if defined(RS_XPDM_DDI9) || !defined(RS_XPDM_GUEST)
+// Only the DDI 9 callback and the host parser tests emit responses.
 // After RESPONSECONTINUE, the runtime can ask for the remaining
 // responses with an empty command stream. A continuation must make
 // progress. Reserve a second header if any results still won't fit.
@@ -94,3 +96,4 @@ static DWORD respond9(Frame *f, BYTE *data, DWORD length)
     }
     return out;
 }
+#endif

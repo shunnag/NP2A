@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs830.hdm"
 ```
 
-このFDには0.8.30の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.19が入ります。
+このFDには0.8.31の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.20が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -507,6 +507,23 @@ Windows 2000のDirectX 9.0cでは、4件を続けて発行した際にコマン�
 `MTL_DEBUG_LAYER=1 Scripts/test-rs-xpdm --check --verify-metal` でMetalのAPI検証も行えます。[復旧試験](../../Tests/RS/RS2D/XPDM/test-metal-ps20.inc)は、4枚の合成結果や通過数を調べ、途中でMetalの作業用画像を破損させてもCPUで同じ結果に戻ることを確認します。1枚だけに描く場合も、計算シェーダーの未使用の出力引数には書き込み可能な1ワードを渡します。
 
 この4回の通常速度区間でフレーム落ちは0回でした。消音での検証中、ハードウェア頂点処理とCPU描画の組み合わせでは音声の供給不足が1回ありました。ほかの3通りは0回でした。
+
+### 0.7.20と0.8.31の深度バッファの読み書き
+
+RS-GPUでDirect3D 8と9の `D3DFMT_D16_LOCKABLE` を選べます。Mac側も、描画後にVRAMからRAMへ一括転送する際の待ち合わせを修正した版が必要です。古いMac版では描画直後の読み出しで更新前の値を受け取ることがあります。
+
+ドライバは[深度用の形式](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ksmedia/ns-ksmedia-_ddpixelformat)として70を返します。このWindows 2000環境のランタイムは、従来の `D3DFMT_D16` も引き続き受け付けました。[LockRectで読み書き](https://learn.microsoft.com/en-us/windows/win32/direct3d9/accessing-surface-memory-directly)できるのは前者です。通常のD16でのロックは `D3DERR_INVALIDCALL` になりました。PCIのVoodoo2用ドライバでは形式の一覧を変更していません。
+
+| 頂点処理 | Direct3D 8 | Direct3D 9 |
+| --- | --- | --- |
+| ハードウェア | `A:\RSDX8 /lockz` | `A:\RSDX9 /lockz` |
+| ソフトウェア | `A:\RSDX8 /swlockz` | `A:\RSDX9 /lockzsw` |
+
+`Scripts/test-rs-app-win2000` では `--rsdx8-lockz` または `--rsdx9-lockz` を、それぞれのFDを選ぶ引数に加えます。通常の描画試験に深度の検査が加わります。他の追加シーンとは組み合わせません。
+
+640×480、800×600、1024×768の各16・32ビットで深度を3/4にクリアし、左上が(11, 13)の58×54画素を読み取ります。そこに手前と奥の値を交互に書き、外側を含む64×64画素に深度1/2の三角形を2枚描きます。外周と奥だけが置き換わり、手前の値が残ることを確認します。6モード合計で43,368点です。
+
+Windows 2000のDDI 8版とDDI 9版で上の4通りを実行し、どちらのドライバも14,064面をMetalで描きました。通常版のDDI 8とCPU描画、DDI 9とMetal描画でも4通りずつ、深度と最終表示が一致しました。いずれも描画拒否と再実行は0件でした。
 
 ### 画面端の奥行きと描画の復旧
 

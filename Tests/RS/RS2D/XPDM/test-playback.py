@@ -90,6 +90,16 @@ for sw in (False, True):
 
 with TemporaryDirectory() as folder:
     path = Path(folder)
+    for d3d9, frames, draws, faces in ((False, 18, 216, 6912), (True, 24, 48, 96)):
+        for strips in (0, 5, 6, 7):
+            (path / "log").write_text(f"RS8 ends={frames+6} draws={draws+strips} batches=6 "
+                                      f"metal={faces+2*strips} direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", d3d9=d3d9, lockz=True)
+            except SystemExit as error:
+                assert strips != 6 and "Incomplete RS8 draw stream" in str(error)
+            else:
+                assert strips == 6
     for n, ddi9, valid in ((18, False, False), (24, False, True), (25, False, False),
                            (24, True, False), (30, False, False), (30, True, True), (31, True, False)):
         (path / "log").write_text(f"RS8 ends={n} draws={2*n} batches={n} metal={4*n} direct=0 "
@@ -417,6 +427,11 @@ with TemporaryDirectory() as folder:
                                  "--rsdx9-raster", "--rsdx9-sw"])
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
     assert not any(getattr(base_scan, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    for version in (8, 9):
+        opt = f"--rsdx{version}-"
+        depth = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "lockz", opt + "sw"])
+        assert getattr(depth, f"rsdx{version}_mode") == "lockz" and getattr(depth, f"rsdx{version}_sw")
+        assert not any(getattr(depth, "rsdx9_" + name) for name in app["DX9_PROBES"])
     assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 237-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
@@ -506,6 +521,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-occlusion"], b"--rsdx9-occlusion requires"),
         (["--rsdx9-mrt"], b"--rsdx9-mrt requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
+        (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),
         (["--glide-lod"], b"--glide-lod requires"),
@@ -520,6 +536,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx8-keep"], b"no Direct3D 8 scene"),
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
+        (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),
+        (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--fast-until", "14000"], b"end fast forward"),
     ]:
         bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *base_args,
