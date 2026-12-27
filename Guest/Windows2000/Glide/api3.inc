@@ -23,8 +23,11 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     }
     case 0x06: data[0] = sizeof(SavedState); break;
     case 0x07: data[0] = sizeof(Layout3); break;
-    case 0x08: data[0] = !!g.used; break;
-    case 0x09: case 0x0e: case 0x10: case 0x14: case 0x23: break;
+    case 0x08:
+        if (bytes != sizeof(int)) return 0;
+        data[0] = grSstIsBusy();
+        break;
+    case 0x09: case 0x0e: case 0x10: case 0x23: break;
     case 0x0a: data[0] = 256; break;
     case 0x0b: data[0] = 3; break;
     case 0x0c: data[0] = 4 << 20; break;
@@ -36,12 +39,25 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     }
     case 0x11: case 0x16: data[0] = 1; break;
     case 0x13: data[0] = texture_units(); break;
+    case 0x14:
+        if (bytes != sizeof(int)) return 0;
+        data[0] = grBufferNumPending();
+        break;
     case 0x15: data[0] = 2; break;
     case 0x17: data[0] = g.lines; break;
     case 0x1e: data[0] = g.points; break;
     case 0x1f: data[0] = g.incoming; break;
     case 0x20: data[0] = g.submitted; break;
     case 0x24: data[0] = 8; break;
+    case 0x25: { // GR_VIDEO_POSITION, vertical then horizontal
+        if (bytes != 2 * sizeof(int)) return 0;
+        unsigned sample = display_sample();
+        if (!rs8_glide_beam_valid(sample)) return 0;
+        n = 2;
+        data[0] = sample & 1023;
+        data[1] = (sample >> 16) & 2047;
+        break;
+    }
     case 0x26:
         n = 4;
         data[0] = v->x;
@@ -125,11 +141,7 @@ BOOL WINAPI grReset(unsigned what)
 }
 
 void WINAPI grFlush(void) { flush(); }
-void WINAPI grFinish(void)
-{
-    Mapping2 view = {.size = sizeof view};
-    if (grLfbLock(READ_BUFFER, BACK, 0, 0, FALSE, &view)) grLfbUnlock(READ_BUFFER, BACK);
-}
+void WINAPI grFinish(void) { grSstIdle(); }
 
 void WINAPI grVertexLayout(unsigned param, int offset, unsigned mode)
 {

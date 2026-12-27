@@ -48,6 +48,9 @@ EXPORTS
     _grSstScreenHeight@0
     _grSstScreenWidth@0
     _grSstSelect@4
+    _grSstStatus@0
+    _grSstVRetraceOn@0
+    _grSstVideoLine@0
     _grSstWinClose@0
     _grSstWinOpen@28
     _grTexCalcMemRequired@16

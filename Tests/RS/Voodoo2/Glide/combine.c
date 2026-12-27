@@ -189,7 +189,8 @@ static unsigned check(Combine rgb, Combine alpha, unsigned invert, int use_alpha
     RS8Color actual = rs8_rgba(vertex & ((c.inputs & USE_RGB ? 0xffffff : 0) |
                                         (c.inputs & USE_ALPHA ? 0xff000000 : 0)));
     float depth = 1;
-    assert(rs8_ps_pixel((const uint8_t *)&texture, &state, tc, (RS8Color)0.f, &actual, secondary, &depth));
+    const RS8Color grad[4] = {0};
+    assert(rs8_ps_pixel((const uint8_t *)&texture, &state, tc, (RS8Color)0.f, grad, &actual, secondary, &depth));
     verify_keys(c, rgb.other, invert & 1, vertex, color, texture, &state, secondary, actual);
 
     RS8Color t = rs8_rgba(texture), v = rs8_rgba(vertex), k = rs8_rgba(color);

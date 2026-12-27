@@ -176,6 +176,9 @@ static BOOL scan_page(Display *p, DWORD base)
 }
 #ifdef RS_XPDM_GPU
 #include "flip8.h"
+#include "glide8.h"
+
+static DWORD glide_swap_for(DWORD target);
 
 static DWORD raster_sample(Display *p)
 {
@@ -291,7 +294,13 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
         EngReleaseSemaphore(lock);
         return DDHAL_DRIVER_HANDLED;
     }
-    if (p->raster && !(d->dwFlags & DDFLIP_NOVSYNC)) {
+    BOOL immediate = (d->dwFlags & DDFLIP_NOVSYNC) != 0;
+    DWORD request = glide_swap_for(back->fpVidMem);
+    if (rs8_glide_swap_valid(request)) {
+        interval = request & 255u;
+        immediate = !interval;
+    }
+    if (p->raster && !immediate) {
         blank = raster_sample(p);
         if (!interval) interval = 1;
         if (rs_can_queue(p->last_blank, blank, interval, d->dwFlags & DDFLIP_DONOTWAIT) &&
@@ -300,7 +309,7 @@ static DWORD APIENTRY rs_flip(PDD_FLIPDATA d)
             queued = p->registers[ND2_SCAN / 4] == back->fpVidMem;
             if (queued) blank |= ND2_VBLANK;
         }
-        for (unsigned i = 0; i < interval && !(d->dwFlags & DDFLIP_DONOTWAIT) &&
+        for (unsigned i = 0; i < interval && (blank & ND2_RASTER_VALID) && !(d->dwFlags & DDFLIP_DONOTWAIT) &&
              !rs_blank_due(p->last_blank, blank, interval); ++i)
             blank = wait_edge(p, blank, TRUE);
         if (!rs_blank_due(p->last_blank, blank, interval)) {

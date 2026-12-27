@@ -2,6 +2,17 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static void check_glide_depth(ND2 *d)
 {
+    for (unsigned i = 0; i <= 255; ++i) {
+        unsigned a = rs8_glide_swap(i, 0), b = rs8_glide_swap(i, 1);
+        assert(a != b && rs8_glide_swap_valid(a) && rs8_glide_swap_valid(b));
+        assert((a & 255) == i && (b & 255) == i);
+        assert(!rs8_glide_mode(a) && !rs8_glide_selectors(b));
+        for (unsigned k = 9; k < 32; ++k) assert(!rs8_glide_swap_valid(a ^ (1u << k)));
+    }
+    assert(!rs8_glide_swap(256, 0) && !rs8_glide_swap(~0u, 1));
+    assert(!rs8_glide_beam_valid(0) && !rs8_glide_beam_valid(~0u));
+    assert(rs8_glide_beam_valid(RS8_GLIDE_BEAM_TAG | (1343u << 16) | 805 | RS8_GLIDE_BLANK |
+                                RS8_GLIDE_PENDING | RS8_GLIDE_BUSY));
     assert(!rs8_glide_tag(5, 0) && !rs8_glide_tag(0, -1));
     for (unsigned i = 0; i < 65536; ++i) {
         unsigned mode = rs8_glide_mode((i << 16) | 65535u);

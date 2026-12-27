@@ -4,6 +4,13 @@
 #pragma once
 #include "nd2.h"
 
+// RS-GPU returns one coherent X/Y sample. Reject absent and open-bus
+// registers, and reject any bits reserved by the escape protocol.
+static inline bool rs_beam_supported(uint32_t sample)
+{
+    return (sample & 0xf8007c00u) == ND2_RASTER_VALID;
+}
+
 // A wait started in the requested phase must cross its next edge.
 // The sequence changes at line zero. It also distinguishes a missed
 // edge (for example after preemption) from an unchanged status.

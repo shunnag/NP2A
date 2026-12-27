@@ -207,7 +207,7 @@ def dx9_counts(probes):
 
 
 def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False, glide_mirror=False,
-                 glide_depth=False, glide_lod=False, d3d9=False, software=False, **probes):
+                 glide_depth=False, glide_lod=False, glide_scanout=False, d3d9=False, software=False, **probes):
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
     # Keep private file paths and unrelated app output out of test logs.
     rows = re.findall(rb"^RS8 ends=(\d+) draws=(\d+) batches=(\d+) metal=(\d+) direct=(\d+) "
@@ -220,6 +220,9 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     if glide:
         per_frame = 165 if glide_mirror else 149 if glide_pair else 116 if glide_key or glide_depth else 100 if glide_lod else 84
         frames, calls = 6, 20
+        if glide_scanout:
+            # Six runs with a phase anchor and twelve clear-only swaps each.
+            require(ends >= frames + 6 * 13, "Missing Glide presentation interval probe")
     elif d3d9:
         # Offscreen transfers count as guest frames but never issue RS8_END.
         frames = DX9_FRAMES + sum(n.values()) - n["surfaces"]
@@ -732,6 +735,8 @@ def playback(args, binary, path, profile=None):
             option = " /gamma"
         if args.glide_lod:
             option = " /lod"
+        if args.glide_scanout:
+            option = " /scanout"
         cmd += ["--keys", launch(frame, "a", program + option)]
     elif args.desktop_16_fd:
         cmd += ["--keys", launch(frame, "a", "mode16.exe")]
@@ -913,7 +918,7 @@ def playback(args, binary, path, profile=None):
                     args.glide_pair, args.glide_mirror, args.glide_depth, args.glide_gamma, args.glide_lod)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
-                     glide_lod=args.glide_lod)
+                     glide_lod=args.glide_lod, glide_scanout=args.glide_scanout)
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
                     <= frame + 1500), default=0)
@@ -990,6 +995,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-depth", action="store_true", help="check per-pixel Z/W, bias and constant comparisons")
     p.add_argument("--glide-gamma", action="store_true", help="check corrected output and unchanged RGB565 memory")
     p.add_argument("--glide-lod", action="store_true", help="check signed TMU bias, truncation and 4x4 mip dithering")
+    p.add_argument("--glide-scanout", action="store_true", help="check CRT position, pending swaps and intervals 0 to 4")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",
                        help="set the temporary RS-GPU desktop to 1024x768x16 before guest mouse input")
     p.add_argument("--rsdx8-tl", action="store_true", help="require the v0.5.1 fixed-function T&L driver")
@@ -1059,6 +1065,9 @@ def options(argv=None, *, training=False):
     if args.glide_lod and (args.glide_fd is None or args.glide_key or args.glide_pair or
                            args.glide_mirror or args.glide_depth or args.glide_gamma):
         p.error("--glide-lod requires --glide-fd without other Glide probes")
+    if args.glide_scanout and (args.glide_fd is None or args.glide_key or args.glide_pair or
+                               args.glide_mirror or args.glide_depth or args.glide_gamma or args.glide_lod):
+        p.error("--glide-scanout requires --glide-fd without other Glide probes")
     if args.rsdx9_sw and args.rsdx9_fd is None:
         p.error("--rsdx9-sw requires --rsdx9-fd")
     args.rsdx9_mode = ""

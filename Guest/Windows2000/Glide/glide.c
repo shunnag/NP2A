@@ -76,6 +76,8 @@ static struct {
     unsigned lock_type, lock_target, lock_origin, lock_format;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     BOOL glide_depth, lod_supported, glide_mips;
+    BOOL timing;
+    unsigned page, swap_phase;
     BOOL gamma_supported, gamma_changed;
     uint8_t gamma_points[3][GAMMA_ENTRIES];
     D3DGAMMARAMP original_gamma, current_gamma;
@@ -190,18 +192,18 @@ void WINAPI grSstSelect(int index) { g.state.selected = index; }
 
 // Keep display gamma local to an RS-GPU context even if these DLLs
 // are accidentally used on hardware with full-screen gamma support.
-static BOOL display_feature(unsigned query, unsigned reply)
+static unsigned display_query(unsigned query)
 {
     HDC dc = GetDC(NULL);
-    if (!dc) return FALSE;
-    BOOL ok = ExtEscape(dc, query, 0, NULL, 0, NULL) == (int)reply;
+    if (!dc) return 0;
+    int result = ExtEscape(dc, query, 0, NULL, 0, NULL);
     ReleaseDC(NULL, dc);
-    return ok;
+    return result > 0 ? (unsigned)result : 0;
 }
 
 static BOOL virtual_screen(void)
 {
-    return display_feature(RS8_GLIDE_QUERY, RS8_GLIDE_REPLY);
+    return display_query(RS8_GLIDE_QUERY) == RS8_GLIDE_REPLY;
 }
 
 unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned order, unsigned origin,
@@ -233,7 +235,8 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     BOOL rs = virtual_screen();
     g.glide_depth = aux && rs;
     g.lod_supported = got_caps && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS);
-    g.glide_mips = rs && g.lod_supported && display_feature(RS8_GLIDE_MIP_QUERY, RS8_GLIDE_MIP_REPLY);
+    g.glide_mips = rs && g.lod_supported && display_query(RS8_GLIDE_MIP_QUERY) == RS8_GLIDE_MIP_REPLY;
+    g.timing = rs && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
     g.gamma_supported = rs && got_caps && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA);
     if (g.gamma_supported) {
         IDirect3DDevice8_GetGammaRamp(g.dev, &g.original_gamma);
@@ -273,9 +276,6 @@ void WINAPI grSstWinClose(void) { close_device(); }
 #endif
 unsigned WINAPI grSstScreenWidth(void) { return g.state.width; }
 unsigned WINAPI grSstScreenHeight(void) { return g.state.height; }
-void WINAPI grSstIdle(void) { end_scene(); }
-BOOL WINAPI grSstIsBusy(void) { return FALSE; }
-unsigned WINAPI grBufferNumPending(void) { return 0; }
 
 static BOOL available(void)
 {
@@ -287,6 +287,10 @@ static BOOL available(void)
         g.used = 0;
         free_programs();
         hr = IDirect3DDevice8_Reset(g.dev, &g.pp);
+        if (SUCCEEDED(hr)) {
+            g.page = g.swap_phase = 0;
+            g.timing = virtual_screen() && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
+        }
         if (SUCCEEDED(hr) && g.gamma_changed)
             IDirect3DDevice8_SetGammaRamp(g.dev, 0, &g.current_gamma);
     }
@@ -304,13 +308,7 @@ BOOL WINAPI grSstControl(unsigned code)
     return available();
 }
 
-void WINAPI grBufferSwap(int interval)
-{
-    GLIDE_EVENT("swap %d", interval);
-    (void)interval;
-    if (!end_scene() || !available()) return;
-    success(IDirect3DDevice8_Present(g.dev, NULL, NULL, NULL, NULL));
-}
+#include "scanout.inc"
 
 void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 {

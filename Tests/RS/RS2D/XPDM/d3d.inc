@@ -91,6 +91,14 @@ static void clear_context(void)
     owner = NULL;
     local = NULL;
 }
+#ifdef RS_XPDM_GPU
+static DWORD glide_swap_for(DWORD target)
+{
+    if (!owner || owner->failed || !owner->glide_timing ||
+        !owner->target.rgb565 || owner->target.base != target) return 0;
+    return owner->glide_swap;
+}
+#endif
 // DirectDraw exchanges fpVidMem after DdFlip. Keep the render target
 // on the back buffer without retaining a DirectDraw surface pointer.
 static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle, DWORD frontHandle)
@@ -109,6 +117,7 @@ static void flip_target(DWORD oldFront, DWORD newFront, DWORD backHandle, DWORD 
     r->base = oldFront;
     if (backHandle) owner->handle = backHandle;
 #ifdef RS_XPDM_GPU
+    owner->glide_swap = 0;
     owner->reload_target = TRUE;
     keep_surface8(owner, owner->handle, r->base, r->pitch, r->draw.width, r->draw.height, FALSE);
 #endif
@@ -164,6 +173,8 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->address_modes = primary->address_modes;
         owner->srgb = primary->srgb;
         owner->glide_depth = primary->glide_depth;
+        owner->glide_timing = rgb565 && primary->glide_depth && queue_supported(primary) &&
+                              rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         owner->glide_mips = primary->glide_mips;
         owner->argb = primary->argb;
         owner->alpha_blend = primary->alpha_blend;

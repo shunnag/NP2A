@@ -203,7 +203,14 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     case 28: return scalar_state8(f, &s->fog, value);
     case 29: return scalar_state8(f, &s->specular, value);
     case 34: return scalar_state8(f, &s->fog_color, value);
-    case 47: return scalar_state8(f, &s->bias, value);
+    case 47:
+#ifdef RS_XPDM_GPU
+        if (f->glide_timing && rs8_glide_swap_valid(value)) {
+            if (!f->recording) f->glide_swap = value;
+            return TRUE;
+        }
+#endif
+        return scalar_state8(f, &s->bias, value);
     case 52: return scalar_state8(f, &f->stencil, value);
     case 60: return scalar_state8(f, &s->factor, value);
 #ifdef RS_XPDM_GPU

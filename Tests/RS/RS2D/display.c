@@ -287,12 +287,23 @@ BOOL APIENTRY DrvIcmSetDeviceGammaRamp(DHPDEV dh, ULONG format, LPVOID ramp)
 // Query only. No input/output buffer and no per-process driver state.
 ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULONG out_size, PVOID out)
 {
-    if (!so || (escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY) || in_size || out_size) return 0;
+    if (!so || (escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
+                escape != RS8_GLIDE_BEAM_QUERY) || in_size || out_size) return 0;
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
                    primary->glide_depth;
     BOOL mip = enabled && primary->glide_mips && primary->sampler_lod;
+    DWORD beam = 0;
+    if (escape == RS8_GLIDE_BEAM_QUERY && enabled && owner && !owner->failed && owner->glide_timing) {
+        DWORD sample = primary->registers[ND2_RASTER_POSITION / 4];
+        if (rs_beam_supported(sample)) {
+            DWORD state = primary->registers[ND2_GPU_STATE / 4];
+            beam = RS8_GLIDE_BEAM_TAG | sample | (state ? RS8_GLIDE_BUSY : 0) |
+                   (state == ND2_GPU_FLIP ? RS8_GLIDE_PENDING : 0);
+        }
+    }
     EngReleaseSemaphore(lock);
+    if (escape == RS8_GLIDE_BEAM_QUERY) return beam;
     if (escape == RS8_GLIDE_MIP_QUERY) return mip ? RS8_GLIDE_MIP_REPLY : 0;
     return enabled ? RS8_GLIDE_REPLY : 0;
 }

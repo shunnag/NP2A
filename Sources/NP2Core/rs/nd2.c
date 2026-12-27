@@ -774,19 +774,22 @@ static unsigned command(ND2 *d, unsigned op)
     return OK;
 }
 
-static uint32_t raster(const ND2 *d, bool poll)
+static uint32_t raster(const ND2 *d, bool poll, unsigned *column)
 {
     const ND2State *s = &d->state;
     if (!d->gpu || !d->display_clock || !nd2_paged(s->active) || s->mode > 2) return 0;
-    // DMT vertical totals at the 60 Hz refresh rate advertised by XPDM.
+    // DMT totals at the 60 Hz refresh rate advertised by XPDM.
     static const unsigned totals[3] = {525, 628, 806};
+    static const unsigned clocks[3] = {800, 1056, 1344};
     uint32_t hz = 0;
     uint64_t ticks = d->display_clock(&hz, poll ? 10000 : 0);
     if (!hz) return 0;
     // Split before multiplying, even for machines left on for years.
     uint64_t scaled = ticks % hz * 60;
     uint32_t frame = (uint32_t)(ticks / hz) * 60u + (uint32_t)(scaled / hz);
-    unsigned line = (unsigned)(scaled % hz * totals[s->mode] / hz);
+    uint64_t phase = scaled % hz * totals[s->mode];
+    unsigned line = (unsigned)(phase / hz);
+    if (column) *column = (unsigned)(phase % hz * clocks[s->mode] / hz);
     return (frame << 16) | ND2_RASTER_VALID | line |
            (line >= modes[s->mode].height ? ND2_VBLANK : 0);
 }
@@ -813,7 +816,7 @@ static void check_edge(ND2 *d, uint32_t sample)
 
 void nd2_check_swap(ND2 *d)
 {
-    if (d->swap.request) check_edge(d, raster(d, false));
+    if (d->swap.request) check_edge(d, raster(d, false, NULL));
 }
 
 static uint32_t reg_read(const ND2 *d, unsigned offset)
@@ -886,7 +889,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
     case ND2_QUEUE_FLIP: {
         if (!d->gpu || !d->display_clock || !d->output || d->swap.request ||
             (d->fence && d->fence->flipped) || !distinct_pages(s, d->scan_base, value)) break;
-        uint32_t sample = raster(d, false);
+        uint32_t sample = raster(d, false, NULL);
         if (!(sample & ND2_RASTER_VALID)) break;
         // If the edge fell between the driver's sample and this write,
         // switch now. Never hold both a transfer and a scheduled switch.
@@ -929,9 +932,12 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     }
     off = addr - ND2_CONTROL;
     if (off > ND2_PAGE - n) return UINT32_MAX;
-    if (n == 4 && (off == ND2_RASTER_STATUS || off == ND2_RASTER_POLL)) {
-        uint32_t sample = raster(d, off == ND2_RASTER_POLL);
+    if (n == 4 && (off == ND2_RASTER_STATUS || off == ND2_RASTER_POLL || off == ND2_RASTER_POSITION)) {
+        unsigned x = 0;
+        bool position = off == ND2_RASTER_POSITION;
+        uint32_t sample = raster(d, off == ND2_RASTER_POLL, position ? &x : NULL);
         if (d->swap.request) check_edge(d, sample);
+        if (position) return (x << 16) | (sample & 65535u);
         return sample;
     }
     if (n == 4 && !(off & 3) && off >= MIX_ID && off < MIX_LIMIT && d->audio)

@@ -245,6 +245,19 @@ static void test_ps9(void)
     assert(PS9(0x10034, 4, 0, 1));
     assert(sent_style.z == RS8_GLIDE_Z + 4 && sent_style.bias == 65535);
     assert(f.packet.style.z == 1 && f.packet.style.bias == token);
+    DWORD swap = rs8_glide_swap(2, 0);
+    assert(PS9(0x10008, 47, swap));
+    assert(!f.glide_swap && f.packet.style.bias == swap);
+    f.glide_timing = TRUE;
+    assert(PS9(0x10008, 47, token, 0x10008, 47, swap, 0x10034, 4, 0, 1));
+    assert(f.glide_swap == swap && sent_style.z == RS8_GLIDE_Z + 4 && sent_style.bias == 65535);
+    assert(f.packet.style.bias == token);
+    // Recording and replay cannot arm a swap or disturb a pending one.
+    assert(PS9(0x10027, 0, 4, 0, 0x10008, 47, rs8_glide_swap(0, 1), 0x10027, 1, 4, 0));
+    assert(f.glide_swap == swap && f.packet.style.bias == token);
+    f.glide_swap = 0;
+    assert(PS9(0x10027, 3, 4, 0, 0x10027, 2, 4, 0));
+    assert(!f.glide_swap && f.packet.style.bias == token);
     DWORD dithered = rs8_glide_mip_tag(2, -7, 2 | (1 << 2));
     assert(rs8_glide_mip_tag(4, -1, 0) == token && !rs8_glide_selectors(token));
     assert(!rs8_glide_selectors(rs8_glide_mip_tag(5, 0, 1)));

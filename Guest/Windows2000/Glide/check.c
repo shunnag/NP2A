@@ -62,7 +62,7 @@ API(BOOL, grLfbUnlock, unsigned, unsigned);
 API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *);
 
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
-static BOOL key_test, pair_test, depth_test, gamma_test, lod_test;
+static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test;
 #ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
@@ -615,6 +615,8 @@ static BOOL check_gamma(void)
 #endif
 }
 
+#include "check-scanout.inc"
+
 static BOOL test(HWND window)
 {
     step = "Hardware";
@@ -647,7 +649,7 @@ static BOOL test(HWND window)
         step = "Context / layout";
         if (!setup3(context)) return FALSE;
 #endif
-        BOOL ok = (!gamma_test || check_gamma()) && scene() && scene();
+        BOOL ok = (!scanout_test || check_scanout(i)) && (!gamma_test || check_gamma()) && scene() && scene();
 #ifdef RS_GLIDE_HOLD
         if (ok && i == 2) {
             MSG msg;
@@ -673,6 +675,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/depth")) depth_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/gamma")) gamma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lod")) lod_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/scanout")) scanout_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;

@@ -9,8 +9,30 @@ enum {
     RS8_GLIDE_QUERY = 0x52534744, RS8_GLIDE_REPLY = 0x475a0001,
     RS8_GLIDE_TAG = 0x47500000, RS8_GLIDE_Z = 0x5800,
     RS8_GLIDE_MIP_QUERY = 0x5253474d, RS8_GLIDE_MIP_REPLY = 0x474d0001,
-    RS8_GLIDE_MIP_TAG = 0x4d800000
+    RS8_GLIDE_MIP_TAG = 0x4d800000,
+    // Read-only display status. Bits 0..9 and 16..26 are the vertical
+    // and horizontal counters. The tag includes the raster-valid bit.
+    RS8_GLIDE_BEAM_QUERY = 0x52534742, RS8_GLIDE_BEAM_TAG = 0x48004000,
+    RS8_GLIDE_BLANK = 0x8000, RS8_GLIDE_BUSY = 1 << 29, RS8_GLIDE_PENDING = 1 << 28,
+    RS8_GLIDE_SWAP_TAG = 0x47574800
 };
+
+static inline unsigned rs8_glide_beam_valid(unsigned sample)
+{
+    return (sample & 0xc8007c00u) == RS8_GLIDE_BEAM_TAG;
+}
+
+// Each nondefault request lives in its own Direct3D context. Vary a
+// harmless bit so even consecutive identical intervals reach the DDI.
+static inline unsigned rs8_glide_swap(unsigned interval, unsigned phase)
+{
+    return interval <= 255 ? RS8_GLIDE_SWAP_TAG | ((phase & 1) << 8) | interval : 0;
+}
+
+static inline unsigned rs8_glide_swap_valid(unsigned token)
+{
+    return (token & ~511u) == RS8_GLIDE_SWAP_TAG;
+}
 
 static inline unsigned rs8_glide_tag(unsigned mode, int bias)
 {

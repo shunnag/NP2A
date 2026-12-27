@@ -308,6 +308,7 @@ def main():
                          "Guest/Windows2000/Glide/glide3x.def", "Guest/Windows2000/Glide/vertex3.h",
                          "Guest/Windows2000/Glide/api3.inc", "Guest/Windows2000/Glide/array3.inc",
                          "Guest/Windows2000/Glide/snapshot.inc", "Guest/Windows2000/Glide/check3.inc",
+                         "Guest/Windows2000/Glide/scanout.inc", "Guest/Windows2000/Glide/check-scanout.inc",
                          "Tests/RS/Voodoo2/Glide/vertex3.c",
                          "Tests/RS/Voodoo2/Glide/combine.c", "Guest/Windows2000/Glide/combine.h",
                          "Guest/Windows2000/Glide/program.h",

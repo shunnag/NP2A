@@ -631,6 +631,9 @@ static void integrated_gpu(void)
 {
     const unsigned active = 0xffff0000u | ND2_RASTER_VALID | 479;
     const unsigned blank = 0xffff0000u | ND2_RASTER_VALID | ND2_VBLANK | 480;
+    assert(!rs_beam_supported(0) && !rs_beam_supported(~0u));
+    assert(!rs_beam_supported(active) && !rs_beam_supported((1343u << 16) | 479));
+    assert(rs_beam_supported((1343u << 16) | ND2_RASTER_VALID | ND2_VBLANK | 805));
     assert(!rs_raster_edge(0, blank, true) && !rs_raster_edge(blank, 0, false));
     assert(!rs_raster_edge(active, active, true) && !rs_raster_edge(active, active, false));
     assert(!rs_raster_edge(blank, blank + 1, true) && !rs_raster_edge(blank, blank, false));
@@ -638,12 +641,12 @@ static void integrated_gpu(void)
     assert(rs_raster_edge(blank, (uint16_t)active, false));
     assert(rs_raster_edge(active, (uint16_t)active, false));
     assert(rs_raster_edge(blank, (uint16_t)blank, true));
-    for (unsigned n = 1; n <= 4; ++n) {
+    for (unsigned n = 1; n <= 255; ++n) {
         assert(!rs_blank_due(0, active, n) && !rs_blank_due(0, 0, n));
         assert(rs_blank_due(0, blank, n));
         assert(rs_can_queue(0, active, n, false) && !rs_can_queue(0, 0, n, false));
         assert(!rs_can_queue(0, blank, n, false) && !rs_can_queue(0, active, n, true));
-        for (unsigned delta = 0; delta <= 5; ++delta) {
+        for (unsigned delta = 0; delta <= 256; ++delta) {
             assert(rs_blank_due(blank, blank + (delta << 16), n) == (delta >= n));
             assert(rs_can_queue(blank, active + (delta << 16), n, false) == (delta >= n));
         }
