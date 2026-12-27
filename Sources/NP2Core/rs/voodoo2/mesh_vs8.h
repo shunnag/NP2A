@@ -169,12 +169,13 @@
                                         device const uchar *ram [[buffer(2)]]) {
         constant Style &s = m.s;
         Gradients g = {gradient(v.t0.xy), gradient(v.t1.xy), gradient(v.t2.xy), gradient(v.t3.xy)};
+        device const RS8PSState *ps = (variant == 1 || directDXT5) && m.program ?
+            reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
         uint z = uint(saturate(v.position.z - float(as_type<int>(s.bias))*(1.f/65535)) * 65535.f + .5f);
-        if (s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
+        if (s.z && !(ps && ps->program.writes_depth) && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         if (!all(isfinite(v.t0.xy)) || !all(isfinite(v.t1.xy)) || !all(isfinite(v.t2.xy))) return pixel;
         float4 src;
-        if ((variant == 1 || directDXT5) && m.program) {
-            device const RS8PSState *ps = reinterpret_cast<device const RS8PSState *>(ram + (m.program-1));
+        if (ps) {
             float4 tc[4] = {v.t0, v.t1, v.t2, v.t3};
             float4 grad[4] = {g.a, g.b, g.c, g.d};
             float4 lod = float4(0.f);
@@ -183,7 +184,12 @@
                 if (ps->program.samples & (1u << j)) lod[j] = vsLod(grad[j], ps->map[j].face[0], ps->map[j].stage);
             }
             src = v.diffuse;
-            if (!rs8_ps_pixel(ram, ps, tc, lod, &src, v.secondary)) return pixel;
+            float shaderDepth = 0.f;
+            if (!rs8_ps_pixel(ram, ps, tc, lod, &src, v.secondary, &shaderDepth)) return pixel;
+            if (s.z && ps->program.writes_depth) {
+                z = uint(shaderDepth * 65535.f + .5f);
+                if (!compare(s.compareZ, z, pixel.value.y)) return pixel;
+            }
         } else src = meshLayers(v.diffuse, v.secondary, v.t0.xy, v.t1.xy, v.t2.xy, g, m, ram);
         return meshFinish(s, pixel, src, v.secondary, v.position.xy, z, v.wide);
     }

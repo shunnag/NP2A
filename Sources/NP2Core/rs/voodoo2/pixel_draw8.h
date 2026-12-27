@@ -341,7 +341,7 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
     RS8PSState state = {0};
     RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
     // The fixed function texture cascade and additive specular stage
-    // are bypassed by PS 1.1. Fog, alpha, depth and blending remain.
+    // are bypassed by pixel shaders. Fog, alpha, depth and blending remain.
     q->image = (RS8Image){0};
     bool cascade = q->op == RS8_PS_CASCADE;
     if (!rs8_style_ok(q) || !nd2_request(d, &call, sizeof call) || !rs8_ps_open(d, &call, &state, cascade))

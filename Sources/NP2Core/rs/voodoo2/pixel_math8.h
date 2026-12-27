@@ -1,4 +1,4 @@
-// The CPU and Metal compile this same, bounded ps_1_1 evaluator. Only
+// The CPU and Metal compile this same, bounded ps_1_1 to ps_1_3 evaluator. Only
 // storage qualifiers, vector builtins and texture reads are platform-specific.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #ifndef RS8_PIXEL_CODE
@@ -66,8 +66,17 @@ static inline RS8Color rs8_ps_alu(PS_LOCAL const RS8Color *r, PS_SHARED const RS
         case 4: v = a * b + rs8_ps_arg(r, i->src[2]); break;
         case 5: v = a * b; break;
         case 8: v = PS_SPLAT(rs8_ps_dot(a, b)); break;
+        case 9: v = PS_SPLAT(rs8_ps_dot(a, b) + a.w * b.w); break;
         case 18: v = a * b + (1.f - a) * rs8_ps_arg(r, i->src[2]); break;
         case 80: v = a.w > .5f ? b : rs8_ps_arg(r, i->src[2]); break;
+        case 88: {
+            RS8Color c = rs8_ps_arg(r, i->src[2]);
+            v.x = a.x >= 0.f ? b.x : c.x;
+            v.y = a.y >= 0.f ? b.y : c.y;
+            v.z = a.z >= 0.f ? b.z : c.z;
+            v.w = a.w >= 0.f ? b.w : c.w;
+            break;
+        }
         }
     }
     unsigned shift = i->dst >> 24;
@@ -116,7 +125,7 @@ static inline unsigned rs8_ps_cube(RS8Color t, PS_LOCAL RS8UV *st)
 // the same program. Texture instructions can modify later coordinates.
 static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                PS_LOCAL RS8Color *tc, RS8Color lod,
-                               PS_LOCAL RS8Color *src, RS8Color secondary)
+                               PS_LOCAL RS8Color *src, RS8Color secondary, PS_LOCAL float *depth)
 {
     PS_MATH
     RS8Color r[16];
@@ -190,9 +199,31 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
                 if (op == 68) light = arg.z * s->bump[4] + s->bump[5];
             } else if (op == 69) tex.xy = arg.wx;
             else if (op == 70) tex.xy = arg.yz;
-            else {
+            else if (op == 82) tex = arg; // texreg2rgb
+            else if (op == 83 || op == 85) {
+                float u = rs8_ps_dot(tex, arg);
+                if (op == 85) {
+                    r[target] = PS_SPLAT(u);
+                    continue;
+                }
+                tex = PS_SPLAT(0.f);
+                tex.x = u; // texdp3tex uses a one-dimensional lookup
+            } else {
                 normal[row++] = rs8_ps_dot(tex, arg);
                 if (op == 71 || op == 73) continue;
+                row = 0;
+                if (op == 84) {
+                    // texm3x2depth replaces interpolated Z, including
+                    // for the test against the previous destination.
+                    float z = normal.y == 0.f ? 1.f : normal.x / normal.y;
+                    *depth = z > 0.f ? (z < 1.f ? z : 1.f) : 0.f;
+                    continue;
+                }
+                if (op == 86) {
+                    normal.w = 1.f;
+                    r[target] = normal;
+                    continue;
+                }
                 tex = normal;
                 if (op == 76 || op == 77) {
                     RS8Color eye;
@@ -206,7 +237,6 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
                     float norm = rs8_ps_dot(tex, tex);
                     if (norm > 1.e-20f) tex = (2.f * rs8_ps_dot(tex, eye) / norm) * tex - eye;
                 }
-                row = 0;
             }
         }
         if (!(PS_ABS(tex.x) <= 1.e30f && PS_ABS(tex.y) <= 1.e30f && PS_ABS(tex.z) <= 1.e30f))
@@ -232,7 +262,7 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
 static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                       PS_SHARED const RS8PSFace *f, RS8Color weights,
                                       PS_LOCAL RS8Color *src, RS8Color secondary,
-                                      int perspective, RS8Color step)
+                                      int perspective, RS8Color step, PS_LOCAL float *depth)
 {
     PS_MATH
     RS8Color tc[4];
@@ -250,14 +280,15 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
                                       map->face[0].width, map->face[0].height);
         }
     }
-    return rs8_ps_pixel(ram, m, tc, lod, src, secondary);
+    return rs8_ps_pixel(ram, m, tc, lod, src, secondary, depth);
 }
 
 static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                    PS_SHARED const RS8PSFace *f, RS8Color weights,
                                    PS_LOCAL RS8Color *src, RS8Color secondary)
 {
-    return rs8_ps_fragment_at(ram, m, f, weights, src, secondary, false, PS_SPLAT(0.f));
+    float ignored = 0.f;
+    return rs8_ps_fragment_at(ram, m, f, weights, src, secondary, false, PS_SPLAT(0.f), &ignored);
 }
 )
 #undef RS8_PIXEL_CODE

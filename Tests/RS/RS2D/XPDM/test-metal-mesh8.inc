@@ -75,7 +75,8 @@ static void scissor_points(ND2 *d, const RS8Target *test, const RS8Target *refer
 static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program, bool clipped)
 {
     bool direct = program == 22;
-    if (direct) program = 2;
+    bool depth = program == 23;
+    if (direct || depth) program = 2;
     // The last legal WORD index must not be mistaken for strip restart.
     const unsigned bias = 65536 - MESH8_VERTS;
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -242,6 +243,18 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
         k[5] = (RS8Vec){1, .5f, 1, 1};
         k[6] = (RS8Vec){0, 1, 0, 0};
         k[7] = (RS8Vec){0, -.5f, 0, 0};
+        if (depth) {
+            // oT0 = (u, 1, 0, 1), oT1 and oT2 select the numerator
+            // and denominator. Vertex Z=1/4 would fail everywhere.
+            code->code[20] = 0x90ec0001;
+            const uint32_t rows[] = {1, 0xe00f0001, 0xa0e40000, 1, 0xe00f0002, 0xa0e40001};
+            memcpy(code->code + code->size, rows, sizeof rows);
+            code->size += 6;
+            for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x) {
+                unsigned i = ND2_GPU_WORDS + y * ND2_GPU_PITCH + x;
+                cpu[i] = d.gpu[i] = 8192;
+            }
+        }
         if (change == 1) { // same program, different constants
             k[5].x = 0;
             k[7].z = 1.f;
@@ -263,6 +276,10 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
     bool pixel = program == 2;
     if (pixel) {
         RS8PSCode fn = {.size = 6, .code = {66, 0xb00f0000, 5, 0x800f0000, 0xb0e40000, 0x90e40000}};
+        if (depth)
+            fn = (RS8PSCode){.size = 12, .code = {RS8_PS13, 64, 0xb00f0000,
+                71, 0xb00f0001, 0xb0e40000, 84, 0xb00f0002, 0xb0e40000,
+                1, 0x800f0000, 0x90e40000}};
         assert(rs8_ps_decode(&ps.program, &fn));
         ps.map[0].face[0] = q.image;
         ps.map[0].stage = q.style.stage;
@@ -297,7 +314,14 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
         for (unsigned i = 0; i < check.count; ++i) rs8_triangle(&reference, v + i*3);
         free(v);
     }
-    assert(cpu[ND2_GPU_WORDS + 11] == 16384);
+    if (depth) {
+        for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x) {
+            unsigned i = y * ND2_GPU_PITCH + x;
+            assert(reference.view[0].depth[i] == (x <= 64 ? x * 128 : 8192));
+            if (wide) assert(reference.view[0].xrgb[i] == (x <= 64 ? 0x00ff00 : 0xffffffff));
+            else assert(cpu[i] == (x <= 64 ? 0x07e0 : 0xffff));
+        }
+    } else assert(cpu[ND2_GPU_WORDS + 11] == 16384);
     if (change) {
         unsigned expected = change == 1 ? 0x0000ff : change == 3 ? 0x00ff00 : 0xff0000;
         assert(wide && reference.view[0].xrgb[11] == expected);
@@ -385,7 +409,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
             }
     }
     printf("RS-GPU indexed %s: %u triangles, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
-           pixel ? "VS + PS 1.1" : program ? "VS 1.1" : layers == 3 ? "T&L, triple" :
+           depth ? "VS + PS 1.3" : pixel ? "VS + PS 1.1" : program ? "VS 1.1" : layers == 3 ? "T&L, triple" :
            layers == 2 ? "T&L, dual" : "T&L, 8 lights",
            q.count * draws, wide ? 32 : 16, recovery ? "recovery" : "native",
            (mid - start) * 1.e-6, (end - mid) * 1.e-6);

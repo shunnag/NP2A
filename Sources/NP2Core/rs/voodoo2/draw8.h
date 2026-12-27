@@ -571,7 +571,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             float w1 = (float)v2_side(grid[2], grid[0], sample) * inverse;
             float w2 = (float)v2_side(grid[0], grid[1], sample) * inverse;
             unsigned z = rs8_z(w0 * v[0].z + w1 * v[1].z + w2 * v[2].z - dz);
-            if (s->z && !rs8_compare(s->compare_z, z, aux[x])) {
+            if (s->z && !(ps && ps->program.writes_depth) && !rs8_compare(s->compare_z, z, aux[x])) {
                 ++fail;
                 continue;
             }
@@ -586,9 +586,17 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             if (ps) {
                 RS8Color w = {w0, w1, w2, 0};
                 if (!affine) w *= (RS8Color){v[0].rw, v[1].rw, v[2].rw, 0};
-                if (!rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step)) {
+                float depth = 0.f;
+                if (!rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth)) {
                     ++alpha;
                     continue;
+                }
+                if (s->z && ps->program.writes_depth) {
+                    z = rs8_z(depth);
+                    if (!rs8_compare(s->compare_z, z, aux[x])) {
+                        ++fail;
+                        continue;
+                    }
                 }
             } else if (rs8_active(&q->image) && s->stage.color != 1) {
                 RS8Color location = w0 * uv[0] + w1 * uv[1] + w2 * uv[2];
@@ -702,6 +710,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (result != ND2_OK) return result;
         break;
     }
+    case RS8_PS13_PROBE:
     case RS8_SCISSOR_PROBE:
     case RS8_SKIN_PROBE:
     case RS8_POINT_PROBE:

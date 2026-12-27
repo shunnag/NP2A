@@ -10,7 +10,7 @@ typedef struct {
 } RS8PSMap;
 typedef struct {
     RS8PSProgram program;
-    unsigned cubes, reserved[3];
+    unsigned cubes, reserved[2];
     RS8PSMap map[4];
     RS8Color constants[8];
 } RS8PSState;

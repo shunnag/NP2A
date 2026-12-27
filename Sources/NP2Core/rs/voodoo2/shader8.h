@@ -174,11 +174,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     typedef float4 RS8Color;
     typedef float2 RS8UV;
     struct RS8PSInstruction { uint op, dst, src[3]; };
-    struct RS8PSProgram { uint count, addressing, coords, samples; RS8PSInstruction inst[20]; };
+    struct RS8PSProgram { uint count, addressing, coords, samples; RS8PSInstruction inst[20]; uint writes_depth; };
     struct RS8PSMap { Image face[6]; Stage stage; float bump[6]; };
     struct RS8PSState {
         RS8PSProgram program;
-        uint cubes, reserved[3];
+        uint cubes, reserved[2];
         RS8PSMap map[4];
         float4 constants[8];
     };
@@ -261,8 +261,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (any(e < 0)) return 0;
         float3 w = float3(e) * f.inverse;
         auto &s = m.s;
+        device const RS8PSState *ps = usePS && m.program ?
+            reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
         uint z = 0;
-        if (s.z) {
+        if (s.z && !(ps && ps->program.writes_depth)) {
             float dz = float(as_type<int>(s.bias)) * (1.0f / 65535);
             z = uint(saturate(w.x * v[0].z + w.y * v[1].z + w.z * v[2].z - dz) * 65535.0f + 0.5f);
             if (!compare(s.compareZ, z, depth)) {
@@ -275,8 +277,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (s.shade == 1 && s.fog)
             second.w = w.x * rgba(v[0].secondary).w + w.y * rgba(v[1].secondary).w + w.z * rgba(v[2].secondary).w;
         bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
-        if (usePS && m.program) {
-            device const RS8PSState *ps = reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1));
+        if (ps) {
             device const RS8PSFace *uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
             float4 weights = float4(w, 0.f);
             float4 step = float4(0.f);
@@ -284,8 +285,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 step = projectedSteps(f, w, xy);
                 weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
             }
-            if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second, !affine, step)) {
+            float shaderDepth = 0.f;
+            if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second, !affine, step, &shaderDepth)) {
                 return 3;
+            }
+            if (s.z && ps->program.writes_depth) {
+                z = uint(shaderDepth * 65535.f + .5f);
+                if (!compare(s.compareZ, z, depth)) return 2;
             }
         } else if (activeStage(m.image) && s.t.color != 1) {
             float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);

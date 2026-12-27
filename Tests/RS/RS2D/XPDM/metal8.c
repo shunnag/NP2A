@@ -1154,6 +1154,9 @@ int main(void)
     mesh_grid(false, false, 1, 2);
     mesh_grid(true, false, 2, 2);
     mesh_grid(true, true, 2, 2);
+    mesh_grid(true, false, 1, 23);
+    mesh_grid(false, false, 1, 23);
+    mesh_grid(true, true, 1, 23);
     assert(rs8_metal_special_hits() >= 6);
     for (unsigned variant = 7; variant <= 11; ++variant) {
         unsigned hits = rs8_metal_special_hits();

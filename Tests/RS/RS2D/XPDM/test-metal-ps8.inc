@@ -51,7 +51,13 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
         {.size=0},
         {.size=6, .code={66,tex, 5,out,t,v0}},
         {.size=9, .code={66,tex,65,tex+1, 4,out,t,v0,c0}},
-        {.size=5, .code={66,tex, 1,0x80170000u,0xb11b0000u}}
+        {.size=5, .code={66,tex, 1,0x80170000u,0xb11b0000u}},
+        {.size=10, .code={RS8_PS12, 9,out+1,v0,c0, 88,out,v0|0x02000000,r0+1,v0}},
+        {.size=9, .code={RS8_PS12, 64,tex, 82,tex+1,t, 1,out,t+1}},
+        {.size=9, .code={RS8_PS12, 64,tex, 83,tex+1,t, 1,out,t+1}},
+        {.size=9, .code={RS8_PS12, 64,tex, 85,tex+1,t, 1,out,t+1}},
+        {.size=15, .code={RS8_PS12, 64,tex, 73,tex+1,t, 73,tex+2,t, 86,tex+3,t, 1,out,t+3}},
+        {.size=12, .code={RS8_PS13, 64,tex, 71,tex+1,t, 84,tex+2,t, 1,out,t}}
     };
     RS8Vertex v[faces*3];
     RS8PSFace extra[faces];
@@ -80,7 +86,8 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
                 for (unsigned i = 0; i < 1024; ++i) ram[base+i] = random_word() >> 24;
             }
         }
-        if (j >= 8) {
+        bool direct = j >= 8 && j < 11;
+        if (direct) {
             RS8PSMap *s = env.map;
             s->stage.v = 1;
             s->face[0].format = RS8_DXT5;
@@ -118,6 +125,15 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
                 if (j == 9) t0.xy *= 32;
                 if (!j) t0[(i/2 % 6) >> 1] = (i/2 & 1) ? -1 : 1;
                 extra[i].v[k] = (RS8PSUV){.t = {t0, {j == 9 ? x - .5f : 1.f,x,y,1}, {x,1,y,1}, {x,y,1,1}}};
+                if (env.program.writes_depth) {
+                    // Alternate between a failing vertex Z and a passing
+                    // shader depth, and vice versa. Early Z would drop
+                    // the first set and store the wrong Z in the other.
+                    bool near = !(i & 2);
+                    corner->z = near ? 1.f : 0.f;
+                    extra[i].v[k] = (RS8PSUV){.t = {{near ? .03125f : .9375f,1,0,1},
+                                                   {1,0,0,1}, {0,1,0,1}}};
+                }
             }
             assert(rs8_ps_coords(&env, v + 3*i, extra + i));
         }
@@ -140,7 +156,7 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
         }
         assert(rs8_ps_enqueue(&test, &env, &batch) && rs8_queue.region.features ==
                (RS8_PIXEL_PROGRAM | (wide ? RS8_WIDE_TARGET : 0)));
-        assert(rs8_queue.map.materials[rs8_queue.materials - 1].direct_dxt5 == (j >= 8));
+        assert(rs8_queue.map.materials[rs8_queue.materials - 1].direct_dxt5 == direct);
         if (mixed && j == 0)
             assert(rs8_queue.used == 3 * (sizeof env + sizeof extra) + 7 * 1024);
         memset(v, 0, sizeof v);
@@ -165,9 +181,9 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
             }
         } else same(cpu, gpu, cards, 801 + j);
     }
-    printf("RS3D ps_1_1: %u cards, %s, six cube faces, DXT, four samplers and Z exact\n",
+    printf("RS3D ps_1_1 to ps_1_3: %u cards, %s, six cube faces, DXT, four samplers and Z exact\n",
            integrated ? 0 : cards, replay ? "replay" : "Metal");
-    if (mixed) puts("RS-GPU: 11 fixed and programmable draws in one submission, texture rebinding exact");
+    if (mixed) puts("RS-GPU: fixed and programmable draws in one submission, texture rebinding exact");
     if (wide) {
         free(ref.view[0].xrgb);
         puts("RS-GPU: four samplers, X8R8G8B8 blending and Z16 exact");

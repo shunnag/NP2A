@@ -124,6 +124,97 @@ static void ps_math(void)
     fn.code[6] = tex + 2;
     fn.code[11] = v0;
     assert(!rs8_ps_decode(&env.program, &fn));
+
+    // ps_1_2: signed comparisons are component-wise and include zero.
+    // A four-component dot product also needs the alpha term.
+    fn = (RS8PSCode){.size = 6, .code = {RS8_PS12, 88, out, v0 | 0x02000000, c0, v0+1}};
+    got = a;
+    assert(rs8_ps_decode(&env.program, &fn) && rs8_ps_fragment(ram, &env, &face, w, &got, b));
+    assert(got.x == b.x && got.y == .5f && got.z == .5f && got.w == .5f);
+    fn.code[4] = r0;
+    assert(!rs8_ps_decode(&env.program, &fn)); // CMP reads its destination
+    fn = (RS8PSCode){.size = 5, .code = {RS8_PS12, 9, out, v0, c0}};
+    env.constants[0] = (RS8Color).25f;
+    got = a;
+    assert(rs8_ps_decode(&env.program, &fn) && rs8_ps_fragment(ram, &env, &face, w, &got, b));
+    assert(got.x == .625f && got.y == .625f && got.z == .625f && got.w == .625f);
+    fn.code[0] = 0xffff0101u;
+    assert(!rs8_ps_decode(&env.program, &fn));
+    fn = (RS8PSCode){.size = 4, .code = {9, out, v0, c0}};
+    assert(!rs8_ps_decode(&env.program, &fn)); // legacy transport
+    fn = (RS8PSCode){.size = 1, .code = {RS8_PS13}};
+    for (unsigned i = 0; i < 5; ++i) {
+        const unsigned dp[] = {9, out, v0, c0};
+        memcpy(fn.code + fn.size, dp, sizeof dp);
+        fn.size += 4;
+        assert(!!rs8_ps_decode(&env.program, &fn) == (i < 4));
+    }
+    fn = (RS8PSCode){.size = 1, .code = {RS8_PS12}};
+    for (unsigned i = 0; i < 4; ++i) {
+        const unsigned cmp[] = {88, out, v0, c0, v0+1};
+        memcpy(fn.code + fn.size, cmp, sizeof cmp);
+        fn.size += 5;
+        assert(!!rs8_ps_decode(&env.program, &fn) == (i < 3));
+    }
+
+    // Co-issue does not turn a two-slot compare into a one-slot MOV.
+    // texbeml also occupies one arithmetic slot.
+    for (unsigned cmp = 0; cmp < 2; ++cmp) {
+        fn = cmp ? (RS8PSCode){.size = 9, .code = {
+            RS8_PS13, 1, 0x80070000, v0, 0x40000058, 0x80080000, v0, c0, v0+1
+        }} : (RS8PSCode){.size = 5, .code = {66, tex, 68, tex+1, t0}};
+        for (unsigned j = 0; j < 8 - cmp; ++j) {
+            const unsigned mov[] = {1, out, v0};
+            memcpy(fn.code + fn.size, mov, sizeof mov);
+            fn.size += 3;
+            assert(!!rs8_ps_decode(&env.program, &fn) == (j < 7 - cmp));
+        }
+    }
+
+    // Use distinct texels at (u,0) and (u,v). The 1D lookup must
+    // clear V, while texreg2rgb uses the previous register's RGB.
+    face.v[0].t[0] = (RS8Color){.75f,.75f,.25f,1};
+    face.v[0].t[1] = (RS8Color){1,0,0,0};
+    fn = (RS8PSCode){.size = 9, .code = {RS8_PS12, 64, tex, 82, tex+1, t0, 1, out, t0+1}};
+    assert(rs8_ps_decode(&env.program, &fn) && env.program.coords == 1 && env.program.samples == 2);
+    assert(rs8_ps_fragment(ram, &env, &face, w, &got, b) && rs8_pack(got) == 0xffffffffu);
+    fn.code[3] = 83;
+    assert(rs8_ps_decode(&env.program, &fn) && env.program.coords == 3 && env.program.samples == 2);
+    assert(rs8_ps_fragment(ram, &env, &face, w, &got, b) && rs8_pack(got) == 0xff00ff00u);
+    fn.code[3] = 85;
+    assert(rs8_ps_decode(&env.program, &fn) && env.program.coords == 3 && !env.program.samples);
+    assert(rs8_ps_fragment(ram, &env, &face, w, &got, b));
+    assert(got.x == .75f && got.y == .75f && got.z == .75f && got.w == .75f);
+    fn = (RS8PSCode){.size = 15, .code = {
+        RS8_PS12, 64, tex, 73, tex+1, t0, 73, tex+2, t0, 86, tex+3, t0, 1, out, t0+3
+    }};
+    assert(rs8_ps_decode(&env.program, &fn) && env.program.coords == 15 && !env.program.samples);
+    assert(rs8_ps_fragment(ram, &env, &face, w, &got, b));
+    assert(got.x == .75f && got.y == .75f && got.z == .25f && got.w == 1);
+    fn.code[6] = 85;
+    assert(!rs8_ps_decode(&env.program, &fn));
+
+    fn = (RS8PSCode){.size = 12, .code = {
+        RS8_PS13, 64, tex, 71, tex+1, t0, 84, tex+2, t0, 1, out, t0
+    }};
+    assert(rs8_ps_decode(&env.program, &fn) && env.program.writes_depth && !env.program.samples);
+    for (unsigned k = 0; k < 5; ++k) {
+        const float numerator[] = {.75f, .25f, -.25f, 2.f, 0.f};
+        const float denominator[] = {1.f, .5f, .5f, .5f, 0.f}, z[] = {.75f, .5f, 0.f, 1.f, 1.f};
+        face.v[0].t[1] = (RS8Color){numerator[k],0,0,0};
+        face.v[0].t[2] = (RS8Color){denominator[k],0,0,0};
+        float depth = -1.f;
+        assert(rs8_ps_fragment_at(ram, &env, &face, w, &got, b, false, (RS8Color)0.f, &depth));
+        assert(depth == z[k] && got.x == .75f);
+    }
+    fn.code[11] = t0+2;
+    assert(!rs8_ps_decode(&env.program, &fn)); // consumed by depth
+    fn.code[11] = t0;
+    fn.code[0] = RS8_PS12;
+    assert(!rs8_ps_decode(&env.program, &fn));
+    fn.code[0] = RS8_PS13;
+    fn.code[3] = 85;
+    assert(!rs8_ps_decode(&env.program, &fn)); // no 3x2 pad
 }
 
 static unsigned pixel_issue(ND2 *d, RS8PSDraw *call)
@@ -202,5 +293,5 @@ static void pixel_draw(ND2 *d, V2Card *pair, unsigned cards)
     vertices[3][5] = INFINITY;
     memcpy(ram + 1, vertices, sizeof vertices);
     assert(pixel_issue(d, &call) == ND2_INVALID && before == pair->fragments);
-    puts("RS3D ps_1_1: dependent reads, cube faces, modifiers, co-issue and clipping limits OK");
+    puts("RS3D ps_1_1 to ps_1_3: dependent reads, cube faces, co-issue, depth and clipping limits OK");
 }
