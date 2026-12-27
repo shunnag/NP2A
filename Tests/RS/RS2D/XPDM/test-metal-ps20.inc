@@ -2,7 +2,7 @@
 // use the old coordinates of every helper lane, even after the source
 // textures and program have been overwritten for a later frame.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, bool aniso)
+static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, bool aniso, bool counted)
 {
     enum { width = 128, height = 64 };
     uint8_t *ram = calloc(1, XPDM_BYTES);
@@ -20,6 +20,15 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
     for (unsigned j = 0; j < 6; ++j) v[j].diffuse = 0xff112233;
     for (unsigned j = 0; j < 2; ++j) rs8_triangle(&ref, v + 3*j);
     assert(rs8_enqueue(&test, v));
+    if (counted) {
+        // The background precedes BEGIN. TEXKILL discards one quarter
+        // of the next quad before it can touch depth or stencil.
+        rs8_flush();
+        assert(submissions == before+1 && rendered == passes+1);
+        ++before;
+        ++passes;
+        ref.counting = test.counting = true;
+    }
     q.style.z = q.style.write_z = 1;
     if (srgb && wide) q.style.blend = RS8_POST_SRGB;
     q.style.compare_z = 8;
@@ -110,9 +119,9 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
     memset(v, 0, sizeof v);
     memset(extra, 0, sizeof extra);
     fail = replay;
-    rs8_flush();
+    rs8_drain(counted ? &test : NULL);
     fail = false;
-    assert(submissions == before+1 && rendered == passes+1 && !rs8_pending());
+    assert(submissions == before+1 && rendered == passes + !counted && !rs8_pending());
     assert(!memcmp(a.gpu, b.gpu, ND2_GPU_BYTES));
     unsigned n = 0;
     for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x) {
@@ -125,6 +134,7 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         } else n += test.view[0].depth[at] == 16384;
     }
     assert(n == width * height * 3 / 4);
+    if (counted) assert(ref.samples == n && test.samples == n);
     free(a.gpu);
     free(b.gpu);
     free(ram);

@@ -13,7 +13,7 @@ static void rs8_commit_frame(bool ok)
 {
     RS8Queue *a = &rs8_queue;
     if (a->mesh_bytes) rs8_mesh_result(a, ok);
-    else rs8_triangle_result(a, ok, NULL); // integrated device has no PCI counters
+    else rs8_triangle_result(a, ok, NULL, NULL); // integrated device has no PCI counters
     *a = (RS8Queue){0};
 }
 

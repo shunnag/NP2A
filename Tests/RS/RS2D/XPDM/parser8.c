@@ -39,7 +39,8 @@ static BOOL send8(Frame *f, unsigned op)
     assert(!!(op & RS8_ARGB) == !!f->alpha_target);
     if (op & RS8_USER_CLIP)
         assert((op & RS8_OUTPUT9) && f->user_clip && f->clipping && f->planes.mask == f->clip_mask);
-    op &= ~(RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP);
+    op &= ~(RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP |
+            RS8_COUNT_SAMPLES);
 #endif
 #ifdef RS_XPDM_VS
 #ifdef RS_XPDM_PS

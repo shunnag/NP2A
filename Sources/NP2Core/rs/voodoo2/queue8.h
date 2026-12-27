@@ -52,10 +52,11 @@ typedef struct {
 static RS8Stats rs8_stats;
 static bool rs8_pending(void) { return rs8_queue.materials != 0; }
 
-static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end)
+static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Target *counter)
 {
     RS8Packet q = {.cards = a->region.cards, .width = a->width, .height = a->height};
     RS8Target r = {.chip = a->chip, .ram = a->map.textures, .q = &q, .scissor = a->region.scissor};
+    r.counting = counter != NULL;
     for (unsigned i = 0; i < q.cards; ++i) r.view[i] = a->view[i];
     for (unsigned i = first; i < end; ++i) {
         const RS8Face *face = a->map.faces + i;
@@ -73,6 +74,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end)
             rs8_raster(&r, face->v, ps, extra + (i - m->first));
         } else rs8_triangle(&r, face->v);
     }
+    if (counter) counter->samples = r.samples;
 }
 
 static void rs8_plane(const RS8Queue *a, bool write)
@@ -159,13 +161,14 @@ static bool rs8_submit_end(ND2 *);
 static void rs8_finish_frame(void);
 #endif
 
-static void rs8_triangle_result(RS8Queue *a, bool ok, const uint32_t *stats)
+static void rs8_triangle_result(RS8Queue *a, bool ok, const uint32_t *stats, RS8Target *counter)
 {
     const RS8Region *r = &a->region;
     if (ok) {
         rs8_plane(a, true);
         rs8_stats.batches++;
         rs8_stats.metal += r->faces;
+        if (counter) counter->samples = stats[0];
         for (unsigned i = 0; a->chip && i < a->region.cards; ++i) {
             V2Card *c = a->chip + i;
             unsigned pixels = stats[i], z = stats[i + 2], alpha = stats[i + 4];
@@ -177,13 +180,13 @@ static void rs8_triangle_result(RS8Queue *a, bool ok, const uint32_t *stats)
             v2_count(c, V2_ALPHA_FAIL, alpha);
         }
     } else {
-        rs8_replay(a, 0, r->faces);
+        rs8_replay(a, 0, r->faces, counter);
         rs8_stats.replays++;
         rs8_stats.replayed += r->faces;
     }
 }
 
-static void rs8_flush(void)
+static void rs8_drain(RS8Target *counter)
 {
     RS8Queue *a = &rs8_queue;
     if (!rs8_pending()) return;
@@ -204,7 +207,9 @@ static void rs8_flush(void)
     // tests. Flat layers keep their direct shader walk.
     const RS8Region *r = &a->region;
     unsigned tiles = ((r->width + 15) / 16) * ((r->height + 15) / 16);
-    if (!a->chip && rs8_metal_triangles(r)) {
+    // Only compute returns the number passing every fragment test.
+    // Counted draws have their own queue and no pending mesh.
+    if (!counter && !a->chip && rs8_metal_triangles(r)) {
         a->region.features |= RS8_RENDER;
     } else if (r->faces > 128 || a->refs * 3 < tiles * r->faces) {
         // Each 16x16 reference expands to at most four 8x8 references.
@@ -224,8 +229,13 @@ static void rs8_flush(void)
     }
     rs8_plane(a, false);
     bool ok = rs8_metal_run(&a->region, stats);
-    rs8_triangle_result(a, ok, stats);
+    rs8_triangle_result(a, ok, stats, counter);
     *a = (RS8Queue){0};
+}
+
+static void rs8_flush(void)
+{
+    rs8_drain(NULL);
 }
 
 // A DP2 draw may refer to a mutable surface, even at exactly the same

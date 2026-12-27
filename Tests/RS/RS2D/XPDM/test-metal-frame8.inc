@@ -93,7 +93,8 @@ static void frame_test(bool wide, unsigned mode)
         // Before EndScene the draws are still in the CPU queue. After
         // it the device has a fence and a failed command can need replay.
         enum { WAIT = ND2_CONTROL + ND2_GPU_WAIT };
-        assert(nd2_features2(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4), ND2_QUERY_EVENT));
+        assert(nd2_features2(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4),
+                             ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION));
         if (mode != 34) assert(rs8_issue(&d, NULL, 1) == ND2_OK && d.fence);
         else assert(!d.fence);
         assert(!nd2_read(&d, WAIT, 2) && !nd2_read(&d, WAIT + 1, 4));

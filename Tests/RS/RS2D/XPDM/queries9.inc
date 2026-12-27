@@ -1,8 +1,8 @@
-// Direct3D 9 event queries are scoped to a single device context.
+// Direct3D 9 queries are scoped to a single device context.
 // The system runtime owns the command buffer and the query IDs.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 enum { CREATE_QUERY9 = 84, RESPONSE_CONTINUE9 = 87, RESPONSE_QUERY9 = 88,
-       DELETE_QUERY9 = 90, ISSUE_QUERY9 = 91, ISSUE_END9 = 1 };
+       DELETE_QUERY9 = 90, ISSUE_QUERY9 = 91, ISSUE_END9 = 1, ISSUE_BEGIN9 = 2 };
 
 static BOOL query9(Frame *f, DWORD op, DWORD count, const BYTE *data, DWORD *off, DWORD length)
 {
@@ -12,21 +12,43 @@ static BOOL query9(Frame *f, DWORD op, DWORD count, const BYTE *data, DWORD *off
     for (unsigned i = 0; i < count; ++i, *off += step) {
         DWORD id = wide(data + *off);
         unsigned k = 0;
-        while (k < f->events && f->event[k].id != id) ++k;
+        while (k < f->queries && f->query[k].id != id) ++k;
         if (op == CREATE_QUERY9) {
-            if (k != f->events || k >= QUERY_LIMIT9 || wide(data + *off + 4) != QUERY_EVENT9)
+            DWORD type = wide(data + *off + 4);
+            if (k != f->queries || k >= QUERY_LIMIT9 ||
+                (type != QUERY_EVENT9 && !(type == QUERY_OCCLUSION9 && f->occlusion_query)))
                 return FALSE;
-            f->event[f->events++] = (Event9){id, FALSE};
+            f->query[f->queries++] = (Query9){.id = id, .type = type};
+            continue;
+        }
+        if (k == f->queries) return FALSE;
+        Query9 *q = f->query + k;
+        if (op == DELETE_QUERY9) {
+            f->issued -= q->issued;
+            f->counting -= q->active;
+            *q = f->query[--f->queries];
+            continue;
+        }
+        if (op != ISSUE_QUERY9) return FALSE;
+        DWORD flags = wide(data + *off + 4);
+        if (!flags) continue;
+        if (flags == ISSUE_BEGIN9 && q->type == QUERY_OCCLUSION9) {
+            // BEGIN restarts a running interval and discards an old
+            // result, even if it was waiting for response space.
+            f->issued -= q->issued;
+            q->issued = FALSE;
+            if (!q->active) ++f->counting;
+            q->active = TRUE;
+            q->start = f->samples;
+        } else if (flags == ISSUE_END9) {
+            unsigned long long n = q->active ? f->samples - q->start : 0;
+            q->value = q->type == QUERY_EVENT9 ? TRUE : n > 0xffffffffu ? 0xffffffffu : (DWORD)n;
+            f->counting -= q->active;
+            q->active = FALSE;
+            if (!q->issued) ++f->issued;
+            q->issued = TRUE;
         } else {
-            if (k == f->events) return FALSE;
-            if (op == DELETE_QUERY9) {
-                f->issued -= f->event[k].issued;
-                f->event[k] = f->event[--f->events];
-            } else {
-                if (op != ISSUE_QUERY9 || wide(data + *off + 4) != ISSUE_END9) return FALSE;
-                if (!f->event[k].issued) ++f->issued;
-                f->event[k].issued = TRUE;
-            }
+            return FALSE;
         }
     }
     return TRUE;
@@ -43,7 +65,7 @@ static DWORD response_space9(DWORD pending, DWORD offset, DWORD capacity)
     return space < 28 ? 0 : 16 + 12 * ((space - 16) / 12);
 }
 
-// D3DNTHAL_DP2RESPONSE followed by (id, byte count, BOOL) records.
+// D3DNTHAL_DP2RESPONSE followed by (id, byte count, DWORD) records.
 // Only overwrite consumed, pinned command bytes. Leave unreported
 // queries pending when a continuation is necessary.
 static DWORD respond9(Frame *f, BYTE *data, DWORD length)
@@ -56,11 +78,11 @@ static DWORD respond9(Frame *f, BYTE *data, DWORD length)
         DWORD header[] = {RESPONSE_QUERY9 | (n << 16), 8 + 12*n};
         vertex_copy8(data, header, sizeof header);
         out += sizeof header;
-        for (unsigned i = 0; i < f->events && n; ++i) if (f->event[i].issued) {
-            DWORD item[] = {f->event[i].id, sizeof(DWORD), TRUE};
+        for (unsigned i = 0; i < f->queries && n; ++i) if (f->query[i].issued) {
+            DWORD item[] = {f->query[i].id, sizeof(DWORD), f->query[i].value};
             vertex_copy8(data + out, item, sizeof item);
             out += sizeof item;
-            f->event[i].issued = FALSE;
+            f->query[i].issued = FALSE;
             --f->issued;
             --n;
         }

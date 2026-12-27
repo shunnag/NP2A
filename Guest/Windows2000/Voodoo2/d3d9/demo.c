@@ -18,7 +18,7 @@ static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
-static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries;
+static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -152,6 +152,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "clip.inc"
 #include "formats.inc"
 #include "event.inc"
+#include "occlusion.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -292,6 +293,7 @@ static BOOL mode(IDirect3D9 *api)
     }
     if (scanout && !check_scanout()) return FALSE;
     if (event_queries && !create_events()) return FALSE;
+    if (occlusion && !create_visibility()) return FALSE;
     TRY("Lighting", IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, FALSE));
     TRY("Cull", IDirect3DDevice9_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE));
     TRY("Z test", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZENABLE, D3DZB_TRUE));
@@ -376,7 +378,7 @@ static BOOL mode(IDirect3D9 *api)
                   pass == VERTEX20 ? draw_vs20() : pass == SIX ? draw_six() :
                   pass == SHADER14 ? draw_shader14() : pass == SHADER13 ? draw_shader13() :
                   pass == DYNAMIC ? draw_dynamic() :
-                  pass == FLAT ? draw_flat() : draw(pass, FALSE) && draw(pass, TRUE);
+                  pass == FLAT ? draw_flat() : occlusion ? draw_visibility(pass) : draw(pass, FALSE) && draw(pass, TRUE);
         if (ok && event_queries && pass == FORMAT11) ok = wait_events(1);
         HRESULT end = IDirect3DDevice9_EndScene(dev);
         release_dynamic();
@@ -398,6 +400,7 @@ static BOOL mode(IDirect3D9 *api)
 #endif
         Sleep(160);
     }
+    release_visibility();
     release_events();
     return TRUE;
 }
@@ -482,7 +485,7 @@ void start(void)
         PROBE("alpha", separate_alpha), PROBE("twoside", two_sided), PROBE("address", address_modes),
         PROBE("channels", channel_textures), PROBE("srgb", srgb), PROBE("lod", sampler_lod),
         PROBE("aniso", aniso), PROBE("scanout", scanout), PROBE("clip", planes),
-        PROBE("formats", formats), PROBE("event", event_queries)
+        PROBE("formats", formats), PROBE("event", event_queries), PROBE("occlusion", occlusion)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
@@ -504,6 +507,7 @@ void start(void)
     operation = "Direct3D 9 runtime";
     hr = D3DERR_NOTAVAILABLE;
     BOOL ok = api && run(api);
+    release_visibility();
     release_events();
     release_surfaces();
     if (back) IDirect3DSurface9_Release(back);

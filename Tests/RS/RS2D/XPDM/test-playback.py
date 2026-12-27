@@ -160,6 +160,20 @@ with TemporaryDirectory() as folder:
                 assert (late or off or diff) and "Incomplete RS8 draw stream" in str(error)
             else:
                 assert not (late or off or diff)
+    for sw, total in ((False, 5388), (True, 5457)):
+        for count in (False, True):
+            flags = {name: True for name in app["DX9_PROBES"] if name != "occlusion"}
+            flags["occlusion"] = count
+            faces = total + 36 * count
+            for direct in (0, 2, 108):
+                (path / "log").write_text(f"RS8 ends=309 draws=1215 batches=276 metal={faces - direct} "
+                                          f"direct={direct} replays=0 replayed=0 refused=0\n")
+                try:
+                    app["check_raster"](path, 0, "metal", d3d9=True, software=sw, **flags)
+                except SystemExit as error:
+                    assert direct and "Metal did not commit" in str(error)
+                else:
+                    assert not direct
 
 
 def event(i):
@@ -381,8 +395,10 @@ with TemporaryDirectory() as folder:
     packed = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-formats"])
     assert packed.rsdx9_mode == "formats" and packed.rsdx9_clip and not packed.rsdx9_event
     event = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-event"])
-    assert event.rsdx9_mode == "event"
-    assert all(getattr(event, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert event.rsdx9_mode == "event" and event.rsdx9_formats and not event.rsdx9_occlusion
+    occlusion = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-occlusion"])
+    assert occlusion.rsdx9_mode == "occlusion"
+    assert all(getattr(occlusion, "rsdx9_" + name) for name in app["DX9_PROBES"])
     base_scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                  "--rsdx9-raster", "--rsdx9-sw"])
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
@@ -473,6 +489,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-clip"], b"--rsdx9-clip requires"),
         (["--rsdx9-formats"], b"--rsdx9-formats requires"),
         (["--rsdx9-event"], b"--rsdx9-event requires"),
+        (["--rsdx9-occlusion"], b"--rsdx9-occlusion requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--glide-depth"], b"--glide-depth requires"),
         (["--glide-gamma"], b"--glide-gamma requires"),

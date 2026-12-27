@@ -31,6 +31,8 @@ typedef struct {
     RS8Depth9 depth;
     RS8Layer next, third;
     float bump[6];
+    bool counting;
+    unsigned samples;
 } RS8Target;
 
 static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d, const RS8Packet *q)
@@ -65,6 +67,8 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->output = (RS8Output9){0};
     r->depth = (RS8Depth9){.d24s8 = !!r->view[0].d24s8};
     r->next = r->third = (RS8Layer){0};
+    r->counting = false;
+    r->samples = 0;
     memset(r->bump, 0, sizeof r->bump);
     return true;
 }
@@ -649,7 +653,10 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 uint32_t *dst = view->d24s8 + row + x;
                 RS8DepthResult result = rs8_test_ds(ds, *dst, z, s->z ? s->compare_z : 0, s->write_z);
                 *dst = result.value;
-                if (!result.passed) continue;
+                if (!result.passed) {
+                    ++fail;
+                    continue;
+                }
             } else if (s->z && s->write_z) aux[x] = (uint16_t)z;
             if (s->specular || s->fog) {
                 float a = src.w;
@@ -681,6 +688,9 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 out[x] = (uint16_t)rs8_color_write(s->blend, old, packed, 0);
             }
         }
+        // Count after discard, alpha, stencil and depth testing. A
+        // zero colour write mask still contributes visible samples.
+        if (r->counting) r->samples += right - left - fail - alpha;
         if (!r->chip) continue;
         V2Card *c = r->chip + i;
         unsigned n = right - left, written = n - fail - alpha;
@@ -742,8 +752,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool alpha = (q.op & RS8_ARGB) != 0;
     bool srgb = (q.op & RS8_SRGB_WRITE) != 0;
     bool planes = (q.op & RS8_USER_CLIP) != 0;
+    r.counting = (q.op & RS8_COUNT_SAMPLES) != 0;
     q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 |
-              RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP);
+              RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
@@ -751,6 +762,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
+    if (r.counting && (!drawing || pair || !d->gpu)) return ND2_INVALID;
     if (drawing && q.style.z > 1 &&
         (pair || !d->gpu || extended || packed || q.primitive == RS8_POINTS || (q.fvf & 14) != 4 ||
          !(pixel || q.op == RS8_DRAW || q.op == RS8_DUAL || q.op == RS8_TRIPLE || q.op == RS8_ENV)))
@@ -823,7 +835,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             return ND2_INVALID;
         r.scissor = (RS8Rect){q.left, q.top, q.right, q.bottom};
     }
-    if (!drawing) {
+    if (!drawing || r.counting) {
 #ifdef RS8_DEFER
         if (q.op != RS8_END || !rs8_submit_end(d))
 #endif
@@ -926,7 +938,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #ifdef RS8_METAL
         // User planes are evaluated before projection on the host.
         // The clipped triangles still enter the regular Metal queue.
-        if (!pair && !r.planes && ((program && q.primitive != RS8_POINTS &&
+        if (!pair && !r.planes && !r.counting && ((program && q.primitive != RS8_POINTS &&
                        rs8_mesh_triangles(d, &r, &data->model.tl, &draw.binding)) ||
                       (q.op == RS8_MODEL && (q.primitive == RS8_POINTS ? rs8_mesh_points(d, &r) :
                                             rs8_mesh_triangles(d, &r, &data->model.tl, NULL))) ||
@@ -974,5 +986,13 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     }
     if (d->gpu) d->gpu_used = true;
     else for (unsigned i = 0; i < count; ++i) ++pair[i].generation[pair[i].front ^ 1];
+    // Only counted draws are synchronous. Each one is bounded by the
+    // raster area budget. The guest owns all query lifetimes and totals.
+    if (r.counting) {
+#ifdef RS8_METAL
+        rs8_drain(&r);
+#endif
+        d->state.address = r.samples;
+    }
     return ND2_OK;
 }

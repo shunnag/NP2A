@@ -201,6 +201,7 @@ DX9_PROBES = {
     "clip": (18, "six simultaneous world and shader clip planes, state blocks and disabling clipping"),
     "formats": (12, "nine packed input formats through both vs_1_1 and vs_2_0"),
     "event": (0, "Direct3D 9 event completion inside and outside a scene, including split replies"),
+    "occlusion": (0, "Direct3D 9 overlapping visibility queries with depth, stencil and masked colour"),
 }
 
 
@@ -306,6 +307,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         offscreen_draws = n["surfaces"] * (2 if software else 1)
         minimum_draws += offscreen_draws
         faces += 2 * offscreen_draws
+    if probes.get("occlusion"):
+        # Three passes count both the visible and hidden quad in each
+        # mode. Only SCREEN adds scissor, alpha and stencil probes.
+        minimum_draws += 3 * 6
+        faces += 3 * 2 * 6
     print(f"RS8 ends={ends} draws={draws} batches={batches} metal={metal} direct={direct} "
           f"replays={replays} replayed={replayed} refused={refused}")
     require(ends >= frames and draws >= minimum_draws and metal + direct + replayed == faces and not refused,

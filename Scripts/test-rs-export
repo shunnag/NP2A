@@ -396,6 +396,7 @@ def main():
                          "Tests/RS/RS2D/XPDM/test-planes9.inc", "Guest/Windows2000/Voodoo2/d3d9/clip.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/formats.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/event.inc", "Tests/RS/RS2D/XPDM/queries9.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/occlusion.inc",
                          "Tests/RS/RS2D/XPDM/test-metal-depth9.inc",
                          "Sources/NP2Core/rs/voodoo2/gather9.h",
                          "Tests/RS/RS2D/XPDM/test-program20.inc", "Tests/RS/RS2D/XPDM/functions20.inc",

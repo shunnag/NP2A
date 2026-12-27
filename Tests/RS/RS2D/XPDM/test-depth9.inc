@@ -94,17 +94,24 @@ static void check_d24s8(ND2 *d)
         assert(issue8(d, &q, draw) == ND2_INVALID);
         m->deny = 0;
         assert(issue8(d, &q, RS8_DRAW | RS8_D24S8) == ND2_INVALID);
-        assert(issue8(d, &q, draw) == ND2_OK);
+        assert(issue8(d, &q, clear | RS8_COUNT_SAMPLES) == ND2_INVALID);
+        // Only the central 4x4 passes stencil. The response replaces
+        // the input address only on successful counted draws.
+        assert(nd2_read(d, ND2_CONTROL + 0x34, 4) == 0x4001);
+        assert(issue8(d, &q, draw | RS8_COUNT_SAMPLES) == ND2_OK);
+        assert(nd2_read(d, ND2_CONTROL + 0x34, 4) == 16);
         const unsigned center = 2*1024 + 2;
         assert(depth[0] == 0xffffffaa && depth[center] == 0x40000037);
         assert(wide ? xrgb[center] == 0xff0000 : d->gpu[center] == 0xf800);
         // Equal Z fails LESS. A failed alpha test must suppress both
         // stencil failure and Z failure even in the same draw.
         q.style.test = q.style.compare = 1;
-        assert(issue8(d, &q, draw) == ND2_OK);
+        assert(issue8(d, &q, draw | RS8_COUNT_SAMPLES) == ND2_OK);
+        assert(!nd2_read(d, ND2_CONTROL + 0x34, 4));
         assert(depth[0] == 0xffffffaa && depth[center] == 0x40000037);
         q.style.test = 0;
-        assert(issue8(d, &q, draw) == ND2_OK);
+        assert(issue8(d, &q, draw | RS8_COUNT_SAMPLES) == ND2_OK);
+        assert(!nd2_read(d, ND2_CONTROL + 0x34, 4));
         assert(depth[0] == 0xffffffa5 && depth[center] == 0x40000038);
         ds.depth.pass = 9;
         memcpy(state, &ds, sizeof ds);

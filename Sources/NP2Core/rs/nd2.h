@@ -36,7 +36,8 @@ enum {
 
 // A different high word also rejects a mirror of the first, now full,
 // capabilities register. Old hosts return zero for unassigned offsets.
-enum { ND2_FEATURE_TAG2 = 0x52320000, ND2_VERTEX_FORMATS = 1, ND2_QUERY_EVENT = 2 };
+enum { ND2_FEATURE_TAG2 = 0x52320000, ND2_VERTEX_FORMATS = 1,
+       ND2_QUERY_EVENT = 2, ND2_QUERY_OCCLUSION = 4 };
 
 static inline bool nd2_features2(uint32_t value, uint32_t bits)
 {

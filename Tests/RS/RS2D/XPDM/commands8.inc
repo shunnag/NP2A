@@ -592,6 +592,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     }
     if (mode) q->style.z = mode;
     if (mode || selectors) q->style.bias = mode ? token & 65535 : 0;
+    // Keep the running total in the guest. Overlapping intervals share
+    // one counted draw. Clears, target exchanges and presents are excluded.
+    if (f->counting) op |= RS8_COUNT_SAMPLES;
     BOOL sent = send8(f, op);
     if (selectors) {
         a->v &= ~RS8_GLIDE_MIP_BITS;

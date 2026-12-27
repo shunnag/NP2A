@@ -7,12 +7,12 @@ static void test_events9(void)
         memset(&f, 0, sizeof f);
         DWORD create[] = {0x40054, 0,8, 7,8, 12,8, UINT32_MAX,8};
 #define EVENT9(...) block_send8(&f, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}), a)
-        assert(!block_send8(&f, create, sizeof create, a) && !f.events);
+        assert(!block_send8(&f, create, sizeof create, a) && !f.queries);
         f.event_query = TRUE;
         for (unsigned i = 0; i < sizeof create; ++i)
-            assert(!block_send8(&f, create, i, a) && !f.events);
+            assert(!block_send8(&f, create, i, a) && !f.queries);
         assert(!EVENT9(0x10054,7,9) && !EVENT9(0x54));
-        assert(block_send8(&f, create, sizeof create, a) && f.events == 4);
+        assert(block_send8(&f, create, sizeof create, a) && f.queries == 4);
         assert(!EVENT9(0x10054,7,8) && !EVENT9(0x1005b,7,2));
         assert(!EVENT9(0x1005a,8) && !EVENT9(0x1005b,8,1));
         assert(!EVENT9(0x10058,7,4,1) && !EVENT9(0x57,8));
@@ -37,9 +37,9 @@ static void test_events9(void)
         assert(wide(out) == 87 && wide(out + 4) == 8);
         assert(response_space9(1, UINT32_MAX-20, UINT32_MAX) == 20);
         assert(!response_space9(1, UINT32_MAX-19, UINT32_MAX));
-        assert(EVENT9(0x1005a,7) && !f.issued && f.events == 3);
+        assert(EVENT9(0x1005a,7) && !f.issued && f.queries == 3);
         assert(EVENT9(0x10054,7,8) && !f.issued);
-        assert(EVENT9(0x4005a, 0, 7, 12, UINT32_MAX) && !f.events);
+        assert(EVENT9(0x4005a, 0, 7, 12, UINT32_MAX) && !f.queries);
         for (DWORD id = 0; id < QUERY_LIMIT9; ++id)
             assert(EVENT9(0x10054,id,8,0x1005b,id,1));
         assert(!EVENT9(0x10054,QUERY_LIMIT9,8) && f.issued == QUERY_LIMIT9);
@@ -48,6 +48,30 @@ static void test_events9(void)
             assert(n && respond9(&f, out, n) == n && wide(out + 8) == id);
         }
         assert(!f.issued);
+        memset(&f, 0, sizeof f);
+        f.event_query = f.occlusion_query = TRUE;
+        assert(EVENT9(0x30054, 13,9, UINT32_MAX,9, 9,8));
+        assert(!EVENT9(0x1005b,13,3) && !EVENT9(0x10054,8,10));
+        assert(EVENT9(0x1005b,13,2) && f.counting == 1 && !f.issued);
+        f.samples += 51;
+        assert(EVENT9(0x1005b,UINT32_MAX,2) && f.counting == 2);
+        f.samples += 7;
+        assert(EVENT9(0x2005b,13,1, 9,1) && f.counting == 1 && f.issued == 2);
+        f.samples += 2;
+        assert(EVENT9(0x1005b,UINT32_MAX,1) && !f.counting && f.issued == 3);
+        DWORD mixed[] = {0x30058,44, 13,4,58, UINT32_MAX,4,9, 9,4,1};
+        assert(respond9(&f, out, 44) == 44 && !memcmp(out, mixed, sizeof mixed));
+
+        // Restart in both the building and issued states. Deleting an
+        // active query must drop its contribution to the live count.
+        assert(EVENT9(0x1005b,13,2,0x1005b,13,2) && f.counting == 1);
+        f.samples += 3;
+        assert(EVENT9(0x1005b,13,1,0x1005b,13,2) && !f.issued && f.counting == 1);
+        assert(EVENT9(0x1005b,13,1) && respond9(&f, out, 20) == 20 && !wide(out+16));
+        assert(EVENT9(0x2005b,13,2,UINT32_MAX,2,0x1005a,13) && f.counting == 1);
+        f.samples += 0x100000001ull;
+        assert(EVENT9(0x1005b,UINT32_MAX,1) && !f.counting);
+        assert(respond9(&f, out, 20) == 20 && wide(out+16) == UINT32_MAX);
 #undef EVENT9
     }
     puts("Direct3D 9: unaligned event IDs, reuse, split replies and bounded continuations OK");

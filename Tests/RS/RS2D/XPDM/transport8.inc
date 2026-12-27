@@ -31,6 +31,7 @@ static BOOL send8(Frame *f, unsigned op)
     DWORD z = q->style.z;
     if (!f->target.depth) q->style.z = 0;
     BOOL ok = packet8(primary->registers, RS8_COMMAND, q);
+    if (ok && (op & RS8_COUNT_SAMPLES)) f->samples += primary->registers[13];
     q->style.z = z;
     return ok;
 #else

@@ -18,6 +18,9 @@ enum {
     // The display format and the layout of both planes stay unchanged.
     RS8_ARGB = 0x4000, RS8_SRGB_WRITE = 0x8000,
     RS8_USER_CLIP = 0x10000, RS8_USER_PLANES = 6,
+    // A successful counted draw returns its sample count in the input
+    // address register (0x34). The next packet always supplies a new address.
+    RS8_COUNT_SAMPLES = 0x20000,
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,

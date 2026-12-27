@@ -64,7 +64,7 @@ static void metal_depth9(bool wide, bool compute, bool replay)
     assert(d.gpu && rs8_target(&cpu, NULL, 1, &d, &q));
     memcpy(d.gpu, original, ND2_GPU_BYTES);
     cpu.scissor = gpu.scissor = (RS8Rect){1, 3, 130, 96};
-    compute_only = compute;
+    cpu.counting = gpu.counting = compute;
     for (unsigned i = 0; i < 32; ++i) {
         RS8Vertex v[6];
         quad(v, 0, 0, 131, 97, 1);
@@ -84,7 +84,8 @@ static void metal_depth9(bool wide, bool compute, bool replay)
     }
     failed = false;
     fail = replay;
-    rs8_flush();
+    rs8_drain(compute ? &gpu : NULL);
+    if (compute) assert(cpu.samples && gpu.samples == cpu.samples);
     fail = compute_only = false;
     assert(failed == replay && submissions == before+1 && rendered == draws + !compute);
     assert(!memcmp(d.gpu, original, ND2_GPU_BYTES));

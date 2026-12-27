@@ -365,7 +365,7 @@ static void rs8_mesh_result(RS8Queue *a, bool ok)
                 if (!rs8_mesh_recover(a, j)) ++rs8_stats.refused;
             } else {
                 unsigned end = j+1 == a->materials ? a->region.faces : a->map.materials[j+1].first;
-                rs8_replay(a, a->map.materials[j].first, end);
+                rs8_replay(a, a->map.materials[j].first, end, NULL);
             }
         }
         ++rs8_stats.replays;
