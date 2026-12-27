@@ -83,7 +83,11 @@ void rs_nd2_reset(void)
         const char *value = getenv("NP2A_RS_NPDISP_BLIT");
         rs_nd2.accelerate = !value || strcmp(value, "0") != 0;
         value = getenv("NP2A_RS_NPDISP_DDB");
-        rs_nd2.ddb = value && !strcmp(value, "1");
+        bool vram = value && !strcmp(value, "vram");
+        rs_nd2.ddb = vram || (value && !strcmp(value, "1"));
+        // A PCI Voodoo2 can place its BAR inside the larger aperture.
+        // Leave the old mapping intact in that configuration.
+        if (vram && !rs_v2_requested) nd2_expand_vram(&rs_nd2);
         value = getenv("NP2A_RS_NPDISP_MOVSD");
         if (value && !strcmp(value, "0")) rs_nd2.movsd = false;
         value = getenv("NP2A_RS_NPDISP_REGIONS");
@@ -131,6 +135,48 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 #define GPU_AA2_IMAGE 0x08000000u
 #define GPU_AA4_IMAGE 0x10000000u
 
+// The size word already uses all high bits. Tag the on-disk mode,
+// leaving the old layout byte-identical for the 64 MiB device. Older
+// readers reject this out-of-range mode before touching display RAM.
+#define VRAM_MODE 0x80000000u
+
+static bool save_vram(STFLAGH file, uint32_t *sum)
+{
+    const ND2VramPages *map = rs_nd2.vram;
+    if (statflag_write(file, map, sizeof *map)) return false;
+    *sum = update_crc(*sum, map, sizeof *map);
+    const uint8_t *extra = (const uint8_t *)rs_nd2.pixels + ND2_SIZE;
+    for (unsigned i = 0; i < ND2_EXTRA_PAGES; ++i) {
+        if (!(map->bits[i / 64] & (UINT64_C(1) << (i % 64)))) continue;
+        const uint8_t *page = extra + i * ND2_PAGE;
+        if (statflag_write(file, page, ND2_PAGE)) return false;
+        *sum = update_crc(*sum, page, ND2_PAGE);
+    }
+    return true;
+}
+
+static bool load_vram(STFLAGH file, uint32_t *sum, unsigned *bytes, bool restore)
+{
+    ND2VramPages map;
+    if (!rs_nd2.vram || *bytes < sizeof map || statflag_read(file, &map, sizeof map)) return false;
+    *bytes -= sizeof map;
+    *sum = update_crc(*sum, &map, sizeof map);
+    uint8_t scratch[ND2_PAGE], *extra = (uint8_t *)rs_nd2.pixels + ND2_SIZE;
+    for (unsigned i = 0; i < ND2_EXTRA_PAGES; ++i) {
+        uint64_t bit = UINT64_C(1) << (i % 64);
+        uint8_t *page = restore ? extra + i * ND2_PAGE : scratch;
+        if (map.bits[i / 64] & bit) {
+            if (*bytes < ND2_PAGE || statflag_read(file, page, ND2_PAGE)) return false;
+            *bytes -= ND2_PAGE;
+            *sum = update_crc(*sum, page, ND2_PAGE);
+        } else if (restore && (rs_nd2.vram->bits[i / 64] & bit)) {
+            memset(page, 0, ND2_PAGE);
+        }
+    }
+    if (restore) *rs_nd2.vram = map;
+    return true;
+}
+
 bool rs_nd2_save(STFLAGH file)
 {
     nd2_sync(&rs_nd2); // a deferred transfer can extend written
@@ -157,6 +203,7 @@ bool rs_nd2_save(STFLAGH file)
             !nd2_lfb_active_valid(&header.state, rs_nd2.scan_base, &rs_nd2.lfb)) return false;
         header.size |= LFB_IMAGE;
     }
+    if (rs_nd2.vram) header.state.mode |= VRAM_MODE;
     uint32_t crc = update_crc(UINT32_MAX, &header, sizeof(header));
     crc = update_crc(crc, rs_nd2.pixels, rs_nd2.written);
     if (statflag_write(file, &header, sizeof(header)) ||
@@ -170,6 +217,8 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
+    header.state.mode &= ~VRAM_MODE;
+    if (rs_nd2.vram && !save_vram(file, &crc)) return false;
     if (nd2_paged(header.state.active)) {
         uint32_t base = rs_nd2.scan_base;
         if (!rs_nd2.output || !nd2_scan_valid(&header.state, base) ||
@@ -207,6 +256,9 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     uint32_t crc;
     if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header))) return false;
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
+    bool expanded = !!(header.state.mode & VRAM_MODE);
+    if (expanded != !!rs_nd2.vram) return false;
+    header.state.mode &= ~VRAM_MODE;
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
@@ -247,6 +299,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         if (statflag_read(file, &saved, sizeof saved) || !rs_mix_valid(&saved)) return false;
         sum = update_crc(sum, &saved, sizeof saved);
     }
+    if (expanded && !load_vram(file, &sum, &extra, restore)) return false;
     ND2Pointer cursor = {0};
     uint8_t *shape = NULL;
     uint32_t base = 0;

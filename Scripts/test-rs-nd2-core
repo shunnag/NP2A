@@ -72,7 +72,11 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         machine.mkdir()
         (machine / "np2a.ini").write_text(
             f"[NP2A]\nExMemory=8\nUSE_CLGD={cirrus}\nCLGDTYPE=005b\nrs_nd2={board}\n")
-        subprocess.run([exe, machine, mode, state, *extra], check=True)
+        env = os.environ.copy()
+        env.pop("NP2A_RS_NPDISP_DDB", None)
+        if mode in ("vram-save", "vram-restore"):
+            env["NP2A_RS_NPDISP_DDB"] = "vram"
+        subprocess.run([exe, machine, mode, state, *extra], check=True, env=env)
 
     folder = base.resolve() / "Shared files"
     data = folder / "Data"
@@ -181,6 +185,23 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         invalid("pointer-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
     run("restore-pointer", *bad)
     print("NPDISP hardware pointer: VRAM, composite, save/load and malformed shapes OK", flush=True)
+
+    run("vram-save")
+    data = state.read_bytes()
+    start = pos + 16
+    size, = struct.unpack_from("<I", data, pos + 12)
+    pages = start + 36 + 4099
+    if (size != 36 + 4099 + 6144 + 4*4096 + 20 + 4 or
+            struct.unpack_from("<I", data, start + 4)[0] != 0x80000002):
+        raise SystemExit("Unexpected NPDISP sparse VRAM record")
+    bad = []
+    for name, at in (("mode", start+7), ("extra", pages+1), ("missing", pages),
+                     ("data", pages+6144), ("last", pages+6144+4*4096-1)):
+        mask = 1 if name != "mode" else 128
+        invalid("vram-" + name, data[:at] + bytes([data[at] ^ mask]) + data[at+1:])
+    run("vram-small")
+    run("vram-restore", old, *bad)
+    print("NPDISP 0.4 VRAM: 4 sparse pages, cursor, incompatible apertures and malformed states OK", flush=True)
 
     for mode, step in (("565", 2), ("xrgb", 4)):
         run(f"save-{mode}")

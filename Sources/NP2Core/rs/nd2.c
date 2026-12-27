@@ -14,8 +14,9 @@ enum {
     OK = ND2_OK, INVALID = ND2_INVALID, UNSUPPORTED = ND2_UNSUPPORTED,
     PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16, TEXT = 64,
     STRETCH = 0x80, EFFECTS = 0x100, LINES = 0x200, HOST_POINTER = 0x1000, HOST_ALPHA = 0x10000,
-    COMMAND_VERSION = 0x10000, HOST_DDB = 0x20000,
-    DST_SCREEN = 1, SRC_SCREEN = 2, MASK_SCREEN = 4, TRIVIAL_XLATE = 8, DST_DDB = 16, SRC_DDB = 32
+    COMMAND_VERSION = 0x10000, HOST_DDB = 0x20000, HOST_DDB_VRAM = 0x40000,
+    DST_SCREEN = 1, SRC_SCREEN = 2, MASK_SCREEN = 4, TRIVIAL_XLATE = 8, DST_DDB = 16, SRC_DDB = 32,
+    DST_VRAM = 64, SRC_VRAM = 128
 };
 
 typedef struct { unsigned width, height; } Size;
@@ -56,12 +57,38 @@ bool nd2_create(ND2 *d, uint8_t *(*page)(void *, uint32_t, bool), void *context)
     return true;
 }
 
+bool nd2_expand_vram(ND2 *d)
+{
+    if (!d->pixels || !d->page || !d->accelerate || !d->ddb || d->gpu || d->state.active ||
+        d->written || d->vram) return false;
+    ND2VramPages *map = calloc(1, sizeof *map);
+    if (!map) return false;
+    uint32_t *pixels = calloc(1, ND2_APERTURE);
+    if (!pixels) {
+        free(map);
+        return false;
+    }
+    free(d->pixels);
+    d->pixels = pixels;
+    d->vram = map;
+    return true;
+}
+
+// Only the primary 64 MiB can be scanned out or sampled by the GPU.
+static void mark_vram(ND2 *d, unsigned start, unsigned end)
+{
+    unsigned first = (start - ND2_SIZE) / ND2_PAGE, last = (end - 1 - ND2_SIZE) / ND2_PAGE;
+    for (unsigned i = first; i <= last; ++i)
+        d->vram->bits[i / 64] |= UINT64_C(1) << (i % 64);
+}
+
 void nd2_destroy(ND2 *d)
 {
     if (d->gpu_finish) d->gpu_finish();
     free(d->gpu);
     free(d->scratch);
     free(d->pixels);
+    free(d->vram);
     free(d->shape);
     free(d->output);
     free(d->ramp);
@@ -216,7 +243,7 @@ static bool reserve(ND2 *d, unsigned pixels)
 }
 
 // NPDISP 0.4 can wrap a driver-owned bitmap in an ordinary SURFOBJ.
-// Only the positive-stride 32-bit guest RAM variant is supported here.
+// Validate its ordinary guest view even when it also carries a VRAM offset.
 static bool ddb_valid(const Bitmap *b)
 {
     if (!b->handles[0] || (b->type != 0 && b->type != 3) || b->format != 6 ||
@@ -227,15 +254,30 @@ static bool ddb_valid(const Bitmap *b)
            bytes - 1 <= UINT32_MAX - b->scan0;
 }
 
+// Offset is relative to the aperture, never to guest RAM. The whole
+// allocation, including row padding, has to fit in the reserved tail.
+static bool vram_valid(const Bitmap *b, unsigned base)
+{
+    return base >= ND2_DDB_FIRST && base < ND2_APERTURE && !(base & (ND2_PAGE - 1)) &&
+           !(b->stride & 3) && (uint64_t)b->stride * b->height <= ND2_APERTURE - base;
+}
+
 // Copy only visible source pixels, including bottom-up bitmaps. No
 // destination byte is changed when a later source row cannot be mapped.
 static bool bitmap(ND2 *d, uint32_t address, int64_t x, int64_t y, unsigned w, unsigned h,
-                   unsigned offset, bool ddb)
+                   unsigned offset, bool ddb, unsigned vram)
 {
     Bitmap b;
     if (!fetch(d, address, &b, sizeof(b)) || (ddb ? !ddb_valid(&b) : b.type || b.format != 6) ||
         !b.scan0 || !b.stride || x < 0 || y < 0 || x + w > b.width || y + h > b.height ||
         !reserve(d, offset + w * h)) return false;
+    if (vram) {
+        if (!d->vram || !ddb || !vram_valid(&b, vram)) return false;
+        const uint8_t *src = (const uint8_t *)d->pixels + vram + y * b.stride + 4 * x;
+        for (unsigned i = 0; i < h; ++i)
+            memcpy(d->scratch + offset + w * i, src + i * b.stride, 4 * w);
+        return true;
+    }
     for (unsigned i = 0; i < h; ++i) {
         int64_t p = (int64_t)b.scan0 + (y + i) * b.stride + 4 * x;
         if (p <= 0 || p > UINT32_MAX - (4 * w - 1)) return false;
@@ -402,13 +444,25 @@ static unsigned blit(ND2 *d)
     if (!fetch(d, d->state.address, &q, sizeof(q))) return INVALID;
     if (q.version != COMMAND_VERSION || q.command != BLIT || q.size < sizeof(q) ||
         q.size - 1 > UINT32_MAX - d->state.address || !q.dst ||
-        // 0x40 and 0x80 change OriginX into a byte offset in the 256 MiB
-        // aperture. Never interpret these as RAM or screen coordinates.
-        (q.flags & ~0x3fu) || q.mask || q.clip_type > 2 ||
+        (q.flags & ~0xffu) || q.mask || q.clip_type > 2 ||
         q.rop > 0xffff || (q.rop >> 8) != (q.rop & 255))
         return UNSUPPORTED;
     unsigned screen_width = width, screen_height = height;
     bool dst_ddb = q.flags & DST_DDB, src_ddb = q.flags & SRC_DDB;
+    // The VRAM flags repurpose OriginX. Remove the offsets before
+    // clipping so they can never be mistaken for screen coordinates.
+    unsigned dst_base = 0, src_base = 0;
+    if (q.flags & DST_VRAM) {
+        if (!d->vram || !dst_ddb || !q.dst_origin.x) return UNSUPPORTED;
+        dst_base = q.dst_origin.x;
+        q.dst_origin.x = 0;
+    }
+    if (q.flags & SRC_VRAM) {
+        if (!d->vram || !src_ddb || !q.src_origin.x) return UNSUPPORTED;
+        src_base = q.src_origin.x;
+        q.src_origin.x = 0;
+    }
+    bool dst_ram = dst_ddb && !dst_base;
     Bitmap dst = {0};
     if (dst_ddb || src_ddb) {
         if (!d->ddb || nd2_paged(d->state.active) || (q.flags & MASK_SCREEN) ||
@@ -417,7 +471,8 @@ static unsigned blit(ND2 *d)
     }
     if (dst_ddb) {
         if ((q.flags & DST_SCREEN) || q.dst_origin.x || q.dst_origin.y ||
-            !fetch(d, q.dst, &dst, sizeof(dst)) || !ddb_valid(&dst)) return UNSUPPORTED;
+            !fetch(d, q.dst, &dst, sizeof(dst)) || !ddb_valid(&dst) ||
+            (dst_base && !vram_valid(&dst, dst_base))) return UNSUPPORTED;
         width = dst.width;
         height = dst.height;
     } else if (!(q.flags & DST_SCREEN)) return UNSUPPORTED;
@@ -457,7 +512,7 @@ static unsigned blit(ND2 *d)
         if ((rop >> 4) != (rop & 15) || !(q.flags & TRIVIAL_XLATE) || !q.src ||
             !fetch(d, q.point, &origin, sizeof(origin))) return UNSUPPORTED;
         unsigned used = 0;
-        if (total && !reserve(d, dst_ddb ? 2 * total : total)) return UNSUPPORTED;
+        if (total && !reserve(d, dst_ram ? 2 * total : total)) return UNSUPPORTED;
         for (unsigned i = 0; i < count; ++i) {
             Rect box = clip[i];
             unsigned w = box.right - box.left, h = box.bottom - box.top;
@@ -473,14 +528,14 @@ static unsigned blit(ND2 *d)
                 // that another rectangle is about to overwrite.
                 for (unsigned row = 0; row < h; ++row)
                     memcpy(d->scratch + used + row*w, src + row*screen_width, w*4);
-            } else if (!bitmap(d, q.src, sx, sy, w, h, used, src_ddb)) return UNSUPPORTED;
+            } else if (!bitmap(d, q.src, sx, sy, w, h, used, src_ddb, src_base)) return UNSUPPORTED;
             used += w*h;
         }
         break;
     }
     }
     uint8_t *small[16] = {0}, **pages = small;
-    if (dst_ddb) {
+    if (dst_ram) {
         if (!reserve(d, total * 2)) return UNSUPPORTED;
         unsigned n = ((dst.scan0 % ND2_PAGE) + dst.stride * dst.height + ND2_PAGE - 1) / ND2_PAGE;
         if (n > sizeof small / sizeof *small && !(pages = calloc(n, sizeof *pages))) return UNSUPPORTED;
@@ -490,11 +545,14 @@ static unsigned blit(ND2 *d)
         }
     }
     unsigned offset = 0;
+    unsigned pitch = dst_base ? (unsigned)dst.stride / 4 : width;
     for (unsigned k = 0; k < count; ++k) {
         Rect box = clip[k];
         unsigned w = box.right - box.left;
         for (int y = box.top; y < box.bottom; ++y, offset += w) {
-            uint32_t *out = dst_ddb ? d->scratch + total + offset : d->pixels + y * width + box.left;
+            unsigned at = dst_base / 4 + y * pitch + box.left;
+            uint32_t *out = dst_ram ? d->scratch + total + offset : d->pixels + at;
+            if (dst_base) mark_vram(d, 4 * at, 4 * (at + w));
             switch (rop) {
             case 0x00: case 0xff: memset(out, rop, 4 * w); break;
             default: source_row(out, d->scratch + offset, w, rop); break;
@@ -510,7 +568,7 @@ static unsigned blit(ND2 *d)
         }
         if (!dst_ddb) touched(d, box.top * width * 4, box.bottom * width * 4);
     }
-    if (dst_ddb) {
+    if (dst_ram) {
         ddb_rows(d, &dst, clip, count, pages, d->scratch + total, true);
         if (pages != small) free(pages);
     }
@@ -961,10 +1019,11 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         if (s->active == ND2_RGB565) return PRESENT | ENABLED | MODES;
         return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
                       (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) | (d->scale ? STRETCH : 0) |
-                      (d->ddb && d->page && d->accelerate && !nd2_paged(s->active) ? HOST_DDB : 0) |
+                      (d->ddb && d->page && d->accelerate && !nd2_paged(s->active) ?
+                       HOST_DDB | (d->vram ? HOST_DDB_VRAM : 0) : 0) |
                       (d->effects ? EFFECTS | LINES : 0) | (d->pointer && s->active != ND2_XRGB ? HOST_POINTER | HOST_ALPHA : 0);
     case 0x2c: return ND2_BASE;
-    case 0x30: return ND2_SIZE;
+    case 0x30: return d->vram ? ND2_APERTURE : ND2_SIZE;
     case 0x34: return s->address;
     case 0x3c: return s->status;
     case 0x40: return 1;
@@ -1046,7 +1105,7 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
 {
     if (!d->pixels || (n != 1 && n != 2 && n != 4)) return UINT32_MAX;
     uint32_t off = addr - ND2_BASE, value = 0;
-    if (off <= ND2_SIZE - n) {
+    if (off <= ND2_SIZE - n || (d->vram && off <= ND2_APERTURE - n)) {
         nd2_sync(d);
         memcpy(&value, (uint8_t *)d->pixels + off, n);
         return value;
@@ -1115,11 +1174,17 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
 {
     if (!d->pixels || (n != 1 && n != 2 && n != 4)) return;
     uint32_t off = addr - ND2_BASE;
-    if (off <= ND2_SIZE - n) {
+    if (off <= ND2_SIZE - n || (d->vram && off <= ND2_APERTURE - n)) {
         nd2_sync(d);
         memcpy((uint8_t *)d->pixels + off, &value, n);
-        touched(d, off, off + n);
-        if (d->lfb.window) nd2_lfb_store(d, off, off + n);
+        unsigned end = off + n;
+        if (end > ND2_SIZE) {
+            mark_vram(d, off < ND2_SIZE ? ND2_SIZE : off, end);
+            if (off >= ND2_SIZE) return;
+            end = ND2_SIZE;
+        }
+        touched(d, off, end);
+        if (d->lfb.window) nd2_lfb_store(d, off, end);
         return;
     }
     off = addr - ND2_CONTROL;

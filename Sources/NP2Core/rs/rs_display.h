@@ -14,6 +14,6 @@ bool rs_nd2_save(struct TagStatFlagHandle *file);
 bool rs_nd2_load(struct TagStatFlagHandle *file, unsigned size, bool restore);
 static inline bool rs_nd2_mmio(uint32_t address)
 {
-    return nd2_contains(address) && rs_nd2.pixels;
+    return (nd2_contains(address) || (address - ND2_BASE < ND2_APERTURE && rs_nd2.vram)) && rs_nd2.pixels;
 }
 #endif

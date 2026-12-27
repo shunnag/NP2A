@@ -495,6 +495,112 @@ static void driver_bitmaps(void)
     puts("NPDISP 0.4: RAM bitmaps, clipped self-copies, page boundaries and fallback OK");
 }
 
+// RAM and video-memory bitmaps can be present at the same time.
+// OriginX is an allocation offset only on the explicitly tagged side.
+static void offscreen_bitmaps(void)
+{
+    assert(nd2_create(&device, page, ram));
+    assert(!nd2_expand_vram(&device));
+    device.ddb = true;
+    assert(nd2_expand_vram(&device) && !nd2_expand_vram(&device));
+    pixels = device.pixels;
+    assert(get(0x30) == ND2_APERTURE && (get(0x28) & 0xe0000) == 0x60000);
+    put(24, 1);
+    device.dirty = false;
+    enum { W = 6, H = 4, STEP = ND2_PAGE, FIRST = ND2_DDB_FIRST, LAST = ND2_APERTURE - H*STEP };
+    uint32_t q[25] = {0x10000, 100, 16, 0x78, SURFACE, SURFACE, 0, 0, 0, RECT, POINT,
+                       0, BRUSH, 0, 0xcccc, FIRST};
+    uint32_t b[13] = {42, 0, 0, 0, W, H, H*STEP, IMAGE, IMAGE, STEP, 0, 6, 0};
+    memcpy(ram + SURFACE, b, sizeof b);
+    memcpy(ram + RECT, (int32_t[]){0, 0, W, H}, 16);
+    memcpy(ram + POINT, (int32_t[]){0, 0}, 8);
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) store(IMAGE + y*STEP + x*4, sample(x, y));
+    draw(q, ND2_OK);
+    q[3] = 0xf8;
+    q[15] = LAST;
+    q[17] = FIRST;
+    draw(q, ND2_OK);
+    for (int y = 0; y < H; ++y) {
+        assert(!memcmp(pixels + (FIRST + y*STEP)/4, ram + IMAGE + y*STEP, W*4));
+        assert(!memcmp(pixels + (LAST + y*STEP)/4, ram + IMAGE + y*STEP, W*4));
+    }
+    assert(!device.dirty && !device.written);
+    assert((device.vram->bits[(FIRST-ND2_SIZE)/STEP/64] & 15) == 15);
+    assert((device.vram->bits[ND2_EXTRA_PAGES/64-1] >> 60) == 15);
+    q[17] = LAST;
+    // The second rectangle reads pixels overwritten by the first.
+    q[1] = 132; q[19] = q[20] = 2;
+    memcpy(ram + RECT, (int32_t[]){1, 1, W, H}, 16);
+    memcpy(ram + PACKET + 100, (int32_t[]){1, 1, W, 2, 1, 2, W, H}, 32);
+    for (unsigned op = 0; op < 16; ++op) {
+        for (int y = 0; y < H; ++y) memcpy(pixels + (LAST + y*STEP)/4, ram + IMAGE + y*STEP, W*4);
+        q[14] = op * 0x1111;
+        draw(q, ND2_OK);
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+            uint32_t result = sample(x, y);
+            if (x && y) result = truth(op, sample(x-1, y-1), result);
+            assert(nd2_read(&device, ND2_BASE + LAST + y*STEP + 4*x, 4) == result);
+        }
+    }
+    q[1] = 100; q[19] = q[20] = 0;
+    q[14] = 0xcccc; q[17] = FIRST;
+    memcpy(ram + RECT, (int32_t[]){0, 0, W, H}, 16);
+    uint32_t *seen = pixels + LAST/4;
+    *seen = 0xdeadbeef;
+    for (unsigned i = 15; i <= 18; ++i) {
+        uint32_t old = q[i];
+        const uint32_t bad[] = {0, 1, FIRST-STEP, FIRST+1, LAST+STEP, ND2_APERTURE, 0xfffff000};
+        for (unsigned j = 0; j < sizeof bad / sizeof *bad; ++j) {
+            if (!(i & 1) && !bad[j]) continue;
+            q[i] = bad[j];
+            draw(q, ND2_UNSUPPORTED);
+            assert(*seen == 0xdeadbeef);
+        }
+        q[i] = old;
+    }
+    // Neither the DDB bit nor the VRAM offset alone authorizes a
+    // transfer. Invalid destination pitches must also leave VRAM intact.
+    for (unsigned bit = 16; bit <= 128; bit *= 2) {
+        q[3] ^= bit;
+        draw(q, ND2_UNSUPPORTED);
+        assert(*seen == 0xdeadbeef);
+        q[3] ^= bit;
+    }
+    b[9] = STEP - 1;
+    memcpy(ram + SURFACE, b, sizeof b);
+    draw(q, ND2_UNSUPPORTED);
+    assert(*seen == 0xdeadbeef);
+    b[9] = STEP;
+    memcpy(ram + SURFACE, b, sizeof b);
+    // VRAM to RAM. A late write failure changes neither allocation.
+    q[3] = 0xb8; q[15] = 0;
+    memset(ram + IMAGE, 0x5a, H*STEP);
+    readonly = IMAGE + (H-1)*STEP;
+    draw(q, ND2_UNSUPPORTED);
+    assert(read32(IMAGE) == 0x5a5a5a5a);
+    readonly = UINT32_MAX;
+    draw(q, ND2_OK);
+    for (int y = 0; y < H; ++y) assert(!memcmp(ram + IMAGE + y*STEP, pixels + (FIRST + y*STEP)/4, W*4));
+    // Video bitmap -> display -> another bitmap.
+    q[3] = 0xa9; q[4] = 1;
+    draw(q, ND2_OK);
+    assert(device.dirty && pixels[0] == sample(0, 0));
+    q[3] = 0x5a; q[4] = SURFACE; q[5] = 1; q[15] = LAST; q[17] = 0;
+    draw(q, ND2_OK);
+    assert(*seen == sample(0, 0));
+    unsigned edge = ND2_BASE + ND2_SIZE - 1;
+    nd2_write(&device, edge, 4, 0x2468ace0);
+    assert(nd2_read(&device, edge, 4) == 0x2468ace0 && device.written == ND2_SIZE);
+    assert(device.vram->bits[0] == 1);
+    edge = ND2_BASE + ND2_APERTURE - 4;
+    nd2_write(&device, edge, 4, 0x31415926);
+    nd2_write(&device, edge + 1, 4, 0);
+    assert(nd2_read(&device, edge, 4) == 0x31415926 && nd2_read(&device, edge + 1, 4) == UINT32_MAX);
+    nd2_destroy(&device);
+    puts("NPDISP 0.4: VRAM pages, mixed bitmap copies, overlapping clips and aperture bounds OK");
+}
+
 static void text(void)
 {
     // Offsets follow the guest, independently of the host structs.
@@ -1648,6 +1754,7 @@ int main(void)
     puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, 5184 scaled rectangles, fills and invalid spans OK");
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
+    offscreen_bitmaps();
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");
     return 0;
 }

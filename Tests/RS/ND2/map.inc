@@ -196,6 +196,40 @@ __attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int r
     return 1;
 }
 
+// The first and last auxiliary pages, and one unaligned store across two
+// DDB pages. They must not inflate the primary framebuffer record.
+__attribute__((visibility("default"))) int nd2_vram_test(unsigned step)
+{
+    uint32_t mask = CPU_ADRSMASK;
+    CPU_ADRSMASK = UINT32_MAX;
+    const uint32_t start = ND2_BASE + ND2_SIZE, end = ND2_BASE + ND2_APERTURE;
+    const uint32_t split = ND2_BASE + ND2_DDB_FIRST + ND2_PAGE - 1;
+    if (!step) {
+        VERIFY(!rs_nd2.vram && memp_read32(ND2_CONTROL + 0x30) == ND2_SIZE);
+    } else {
+        VERIFY(rs_nd2.vram && memp_read32(ND2_CONTROL + 0x30) == ND2_APERTURE);
+        VERIFY((memp_read32(ND2_CONTROL + 0x28) & 0xe0000) == 0x60000);
+        if (step == 1) {
+            memp_write8(start, 0x45);
+            memp_write32(split, 0x11223344);
+            memp_write32(end - 4, 0xabcdef12);
+        } else if (step == 2) {
+            memp_write8(start, 0);
+            memp_write32(split, 0);
+            memp_write32(end - 4, 0);
+            memp_write16(start + 5 * ND2_PAGE, 0xf00d);
+        }
+        bool old = step != 2 && step != 3;
+        VERIFY(memp_read8(start) == (old ? 0x45 : 0));
+        VERIFY(memp_read32(split) == (old ? 0x11223344u : 0));
+        VERIFY(memp_read32(end - 4) == (old ? 0xabcdef12u : 0));
+        VERIFY(memp_read16(start + 5 * ND2_PAGE) == (old ? 0 : 0xf00d));
+    }
+    VERIFY(rs_nd2.written == 4099);
+    CPU_ADRSMASK = mask;
+    return 1;
+}
+
 __attribute__((visibility("default"))) int nd2_draw_test(int phase)
 {
     const uint32_t mask = CPU_ADRSMASK;

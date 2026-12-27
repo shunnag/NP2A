@@ -13,6 +13,15 @@
 #define ND2_CONTROL 0xefff0000u
 enum { ND2_SIZE = 64 * 1024 * 1024, ND2_PAGE = 4096 };
 
+// NPDISP 0.4 reserves the last 32 MiB of a 256 MiB aperture for
+// device bitmaps. The RS-GPU heap and primary image stay in the
+// original 64 MiB. Save only pages written beyond that range.
+enum {
+    ND2_APERTURE = 0x10000000, ND2_DDB_FIRST = 0x0e000000,
+    ND2_EXTRA_PAGES = (ND2_APERTURE - ND2_SIZE) / ND2_PAGE
+};
+typedef struct { uint64_t bits[ND2_EXTRA_PAGES / 64]; } ND2VramPages;
+
 // Explicit opt-in to page flipping. Keep public NPDISP modes unchanged.
 enum {
     ND2_RGB565 = 0x565, ND2_XRGB = 0x888,
@@ -127,6 +136,7 @@ typedef struct ND2 {
     uint8_t *(*page)(void *context, uint32_t linear, bool write);
     void *context;
     uint32_t *pixels, *scratch;
+    ND2VramPages *vram; // non-NULL only with the larger allocation
     // A host-only texture snapshot is reusable until the next VRAM
     // write. Zero means that no proof of unchanged contents exists.
     uint64_t texture_epoch;
@@ -174,6 +184,7 @@ static inline void nd2_frame_end(ND2 *d)
 }
 
 bool nd2_create(ND2 *, uint8_t *(*page)(void *, uint32_t, bool), void *context);
+bool nd2_expand_vram(ND2 *); // immediately after creation, before the first guest access
 void nd2_destroy(ND2 *);
 bool nd2_request(ND2 *, void *packet, unsigned bytes);
 bool nd2_valid(const ND2State *);

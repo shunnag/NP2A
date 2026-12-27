@@ -14,6 +14,7 @@ extern int nd2_mix_test(int stage);
 extern int nd2_span_test(void);
 extern int nd2_shape_test(int clear);
 extern int nd2_draw_test(int phase);
+extern int nd2_vram_test(unsigned step);
 extern int nd2_lfb_test(int resume, int paired);
 extern int nd2_planes_test(unsigned count, int resume);
 extern int storage_test(int phase);
@@ -165,6 +166,25 @@ int main(int argc, char **argv)
             api->reset();
             REQUIRE(storage_test(-1));
             REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
+        }
+    } else if (!strncmp(argv[2], "vram-", 5)) {
+        REQUIRE(nd2_board() && nd2_draw_test(0));
+        if (!strcmp(argv[2], "vram-save")) {
+            REQUIRE(nd2_vram_test(1) && nd2_shape_test(0));
+            REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        } else if (!strcmp(argv[2], "vram-small")) {
+            REQUIRE(nd2_vram_test(0));
+            REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED);
+        } else {
+            REQUIRE(argc >= 5 && nd2_vram_test(2));
+            for (int i = 4; i < argc; ++i) {
+                REQUIRE(api->state_load(argv[i]) == NP2A_ERROR_FAILED);
+                REQUIRE(nd2_vram_test(3));
+            }
+            REQUIRE(api->state_load(argv[3]) == NP2A_OK && nd2_vram_test(4));
+            REQUIRE(api->state_load(argv[3]) == NP2A_OK && nd2_vram_test(4));
+            np2a_framebuffer fb;
+            REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
         }
     } else if (!strcmp(argv[2], "mix-save")) {
         REQUIRE(nd2_board() && nd2_draw_test(0) && nd2_mix_test(0));

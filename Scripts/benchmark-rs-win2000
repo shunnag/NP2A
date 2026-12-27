@@ -10,6 +10,7 @@ With --desktop --scale it checks 32-bit pixel sampling and times 128 stretches.
 With --desktop --regions it checks visible rectangles and times 128 BitBlt or PatBlt calls.
 With --compare-gdi movsd it runs those copies with and without batching VRAM bus accesses.
 With --compare-gdi ddb it checks actual NPDISP 0.4 driver bitmap traffic in guest RAM.
+With --compare-gdi vram it compares NPDISP 0.4 video and guest RAM bitmaps.
 With --pcm it checks the same 16 FIR blocks on any supported processor count.
 With --loops it measures one fixed integer, RAM and branch workload per pass.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -70,14 +71,15 @@ def observe_driver_bitmaps(project):
     # The guest desktop test draws into a 320x192 compatible bitmap
     # twice and copies it to the popup once per frame.
     body = body.replace(marker, marker + """
-        if (k == 0 && dst_ddb && width == 320 && height == 192) ++rs_test_ddb_writes;
+        if (k == 0 && dst_ddb && width == 320 && height == 192) ++rs_test_ddb_writes[!!dst_base];
         if (!dst_ddb && src_ddb && rop == 0xcc && count == 1 &&
-            w == 320 && box.bottom - box.top == 192) ++rs_test_ddb_copies;""")
-    src.write_text("#include <stdio.h>\nstatic unsigned rs_test_ddb_writes, rs_test_ddb_copies;\n" + body + r"""
+            w == 320 && box.bottom - box.top == 192) ++rs_test_ddb_copies[!!src_base];""")
+    src.write_text("#include <stdio.h>\nstatic unsigned rs_test_ddb_writes[2], rs_test_ddb_copies[2];\n" + body + r"""
 void rs_test_ddb_mark(unsigned n)
 {
-    if (n == 20) rs_test_ddb_writes = rs_test_ddb_copies = 0;
-    if (n == 21) printf("DDB writes=%u copies=%u\n", rs_test_ddb_writes, rs_test_ddb_copies);
+    if (n == 20) for (unsigned i = 0; i < 2; ++i) rs_test_ddb_writes[i] = rs_test_ddb_copies[i] = 0;
+    if (n == 21) printf("DDB RAM %u/%u VRAM %u/%u\n", rs_test_ddb_writes[0], rs_test_ddb_copies[0],
+                        rs_test_ddb_writes[1], rs_test_ddb_copies[1]);
 }
 """)
 
@@ -273,7 +275,7 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
         if args.software_blit:
             env["NP2A_RS_NPDISP_BLIT"] = "0"
         if args.ddb:
-            env["NP2A_RS_NPDISP_DDB"] = "1"
+            env["NP2A_RS_NPDISP_DDB"] = "vram" if args.vram else "1"
         if args.software_text:
             env["NP2A_RS_NPDISP_TEXT"] = "0"
         if args.software_effects:
@@ -394,8 +396,8 @@ def measure(tmp, binary, fd, args, replay=None, same_cpu=None, signatures=None):
         raise SystemExit("Unexpected AP batch in serial execution")
     if args.desktop:
         if args.ddb or args.compare_gdi == "ddb":
-            observed = re.findall(r"^DDB writes=(\d+) copies=(\d+)$", result.stdout, re.M)
-            expected = ("512", "256") if args.ddb else ("0", "0")
+            observed = re.findall(r"^DDB RAM (\d+/\d+) VRAM (\d+/\d+)$", result.stdout, re.M)
+            expected = ("512/256" if args.ddb and not args.vram else "0/0", "512/256" if args.vram else "0/0")
             if observed != [expected] * args.repeat:
                 raise SystemExit("Unexpected DDB traffic. Check that NPDISP 0.4 is the primary display.")
         times.update(desktop_times(result.stdout, args.repeat, args.display, args.audio,
@@ -461,7 +463,9 @@ def main(argv=None, *, instrument=None):
                    help="use the display board matching the installed driver")
     p.add_argument("--audio", choices=("86", "wss"), help="select an installed sound board and require audio in --desktop")
     p.add_argument("--software-blit", action="store_true", help="disable NPDISP blits for comparison")
-    p.add_argument("--ddb", action="store_true", help="enable NPDISP 0.4 driver bitmaps in guest RAM")
+    bitmaps = p.add_mutually_exclusive_group()
+    bitmaps.add_argument("--ddb", action="store_true", help="enable NPDISP 0.4 driver bitmaps in guest RAM")
+    bitmaps.add_argument("--ddb-vram", dest="vram", action="store_true", help="use NPDISP 0.4 video memory bitmaps")
     p.add_argument("--software-text", action="store_true", help="leave text to Windows while retaining NPDISP blits")
     p.add_argument("--software-regions", action="store_true", help="leave multi-rectangle blits to Windows")
     p.add_argument("--software-movsd", action="store_true", help="use individual bus accesses for display REP MOVSD")
@@ -479,18 +483,20 @@ def main(argv=None, *, instrument=None):
     compare.add_argument("--previous", action="store_true", help="also boot the previous RS CPU on the same board")
     compare.add_argument("--previous-first", action="store_true", help="compare in reverse order")
     compare.add_argument("--balanced", action="store_true", help="four cold boots: current, previous, previous, current")
-    compare.add_argument("--compare-gdi", choices=("text", "effects", "scale", "regions", "movsd", "ddb"),
-                         help="four NPDISP boots with the selected path on, off, off, on")
+    compare.add_argument("--compare-gdi", choices=("text", "effects", "scale", "regions", "movsd", "ddb", "vram"),
+                         help="four NPDISP boots with the selected path on, off, off, on (vram compares against RAM)")
     p.add_argument("--balanced-rounds", type=int, metavar="N",
                    help="repeat --balanced N times, alternating the starting CPU, with one build per CPU")
     args = p.parse_args(argv)
-    if args.compare_gdi == "ddb" and args.ddb:
-        p.error("--compare-gdi ddb controls --ddb")
+    if args.compare_gdi in ("ddb", "vram") and (args.ddb or args.vram):
+        p.error("the bitmap comparison controls --ddb and --ddb-vram")
     if args.compare_gdi:
         if args.display != "npdisp" or getattr(args, "software_" + args.compare_gdi, False):
             p.error("--compare-gdi requires --display npdisp and controls the selected software switch")
         args.desktop = True
         setattr(args, "regions" if args.compare_gdi == "movsd" else args.compare_gdi, True)
+    if args.vram:
+        args.ddb = True
     if args.ddb and (args.display != "npdisp" or args.software_blit or not args.desktop):
         p.error("Driver bitmaps require --desktop --display npdisp with blits enabled")
     if args.balanced_rounds is not None and (not args.balanced or args.balanced_rounds < 1):
@@ -561,6 +567,8 @@ def main(argv=None, *, instrument=None):
             # before reset, then require matching pixels across all boots.
             cpus[True] = cpus[False]
             names = {False: "RS", True: {"movsd": "Bus", "ddb": "NoDDB"}.get(args.compare_gdi, "Windows")}
+            if args.compare_gdi == "vram":
+                names = {False: "VRAM", True: "RAM"}
             order = balanced_order(1)
             signatures = {}
         tests = ["RSSMP", "RSX87"]
@@ -591,7 +599,7 @@ def main(argv=None, *, instrument=None):
         print("Interpreter" if args.portable else "Arm64 JIT", flush=True)
         print(f"PC-9821 x{args.multiplier} PCI={args.pci} display={args.display} "
               f"audio={args.audio or 'default'} desktop={args.desktop} pcm={args.pcm} loops={args.loops} "
-              f"software_blit={args.software_blit} ddb={args.ddb} software_text={args.software_text} "
+              f"software_blit={args.software_blit} ddb={args.ddb} vram={args.vram} software_text={args.software_text} "
               f"software_effects={args.software_effects} software_scale={args.software_scale} "
               f"software_regions={args.software_regions} software_movsd={args.software_movsd} "
               f"no_idle={args.no_idle}", flush=True)
@@ -602,6 +610,8 @@ def main(argv=None, *, instrument=None):
         for i, old in enumerate(order, 1):
             if args.compare_gdi == "ddb":
                 args.ddb = not old
+            elif args.compare_gdi == "vram":
+                args.vram = not old
             elif args.compare_gdi:
                 setattr(args, "software_" + args.compare_gdi, old)
             print(f"Boot {i},", args.compare_gdi or "CPU", names[old], flush=True)
@@ -621,7 +631,7 @@ def main(argv=None, *, instrument=None):
                     medians[old] = value
                     print(f"{program} {names[old]}: {label} median {value/1e6:.3f} ms over {len(records)} launches")
                 if len(medians) == 2:
-                    ratio = (names[True] + "/RS") if args.compare_gdi else "previous/current"
+                    ratio = f"{names[True]}/{names[False]}" if args.compare_gdi else "previous/current"
                     print(f"{program} {ratio} {label} time {medians[True]/medians[False]:.2f}x")
 
 
