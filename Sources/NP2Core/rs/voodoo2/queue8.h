@@ -61,6 +61,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end)
         const RS8Face *face = a->map.faces + i;
         const RS8Material *m = a->map.materials + face->material;
         q.style = m->style;
+        r.output = m->output;
         q.image = m->image;
         r.next = m->next;
         r.third = m->third;
@@ -356,6 +357,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     m->first = b->faces;
     rs8_mesh_draws[index].count = 0;
     m->style = q->style;
+    m->output = r->output;
     m->next.stage = r->next.stage;
     m->third.stage = r->third.stage;
     memcpy(m->bump, r->bump, sizeof m->bump);

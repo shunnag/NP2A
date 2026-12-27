@@ -155,6 +155,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->vs20 = primary->vs20;
         owner->ps20 = primary->ps20;
         owner->output_ops = primary->output_ops;
+        owner->output9 = primary->output9;
 #endif
 #endif
         owner->target.rgb565 = rgb565;

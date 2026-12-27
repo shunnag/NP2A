@@ -23,6 +23,7 @@ typedef struct {
     uint64_t epoch;
     const RS8Packet *q;
     RS8Rect scissor;
+    RS8Output9 output;
     RS8Layer next, third;
     float bump[6];
 } RS8Target;
@@ -53,6 +54,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->epoch = d->texture_epoch;
     r->q = q;
     r->scissor = (RS8Rect){0};
+    r->output = (RS8Output9){0};
     r->next = r->third = (RS8Layer){0};
     memset(r->bump, 0, sizeof r->bump);
     return true;
@@ -86,9 +88,16 @@ static bool rs8_read(ND2 *d, void *dest, unsigned addr, unsigned size)
     return size <= RS8_MAX_INDICES && rs8_copy_pages(d, dest, addr, size);
 }
 
+static float rs8_float(unsigned word)
+{
+    float v;
+    memcpy(&v, &word, sizeof v);
+    return v;
+}
+
 static bool rs8_blend_op(unsigned op)
 {
-    return op >= 1 && op <= 11;
+    return (op >= 1 && op <= 11) || op == 14 || op == 15;
 }
 
 static bool rs8_argument(unsigned a)
@@ -563,7 +572,10 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
     bool vary0 = !affine && rs8_lod_varies(q->image.levels, s->stage.mip, s->stage.min, s->stage.mag);
     bool vary1 = !affine && rs8_lod_varies(next->image.levels, next->stage.mip, next->stage.min, next->stage.mag);
     bool vary2 = !affine && rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
-    float dz = (float)(int32_t)s->bias * (1.f / 65535.f);
+    float dz = rs8_float(r->output.bias) - (float)(int32_t)s->bias * (1.f / 65535.f);
+    if (r->output.slope)
+        dz += rs8_float(r->output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
+                v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, inverse * 256.f);
     RS8Color fog = rs8_rgba(s->fog_color);
     for (int y = first_y; y < end_y; ++y) {
         unsigned left = clip.left, right = clip.right;
@@ -579,7 +591,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             float w0 = (float)v2_side(grid[1], grid[2], sample) * inverse;
             float w1 = (float)v2_side(grid[2], grid[0], sample) * inverse;
             float w2 = (float)v2_side(grid[0], grid[1], sample) * inverse;
-            unsigned z = rs8_z(w0 * v[0].z + w1 * v[1].z + w2 * v[2].z - dz);
+            unsigned z = rs8_z(w0 * v[0].z + w1 * v[1].z + w2 * v[2].z + dz);
             if (s->z && !(ps && ps->program.writes_depth) && !rs8_compare(s->compare_z, z, aux[x])) {
                 ++fail;
                 continue;
@@ -670,7 +682,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 if (s->blend & 7) {
                     unsigned dest = view->xrgb ? old : v2_expand565((uint16_t)old);
                     RS8Color dst = rs8_rgba(dest | 0xff000000u);
-                    src = rs8_blend_result(s->blend & 7, s->source, s->destination, src, dst);
+                    src = rs8_blend_result(s->blend & 7, s->source, s->destination, src, dst, r->output.factor);
                 }
             }
             uint32_t rgb = rs8_pack(src);
@@ -722,7 +734,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool gather = (q.op & RS8_GATHER) != 0;
     bool separate = (q.op & RS8_SEPARATE_FOG) != 0;
     bool output = (q.op & RS8_OUTPUT) != 0;
-    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT);
+    bool extended = (q.op & RS8_OUTPUT9) != 0;
+    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
@@ -730,11 +743,23 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
-    if ((gather || separate || output) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
+    if ((gather || separate || output || extended) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
+    if (extended) {
+        // As with shader constants, the driver can reuse the memory
+        // immediately after submission. Never retain its guest address.
+        ND2 request = *d;
+        request.state.address = q.output;
+        if (output || !q.output || !nd2_request(&request, &r.output, sizeof r.output) ||
+            (r.output.bias & 0x7f800000) == 0x7f800000 ||
+            (r.output.slope & 0x7f800000) == 0x7f800000) return ND2_INVALID;
+        if (q.primitive == RS8_POINTS) r.output.bias = r.output.slope = 0;
+        q.output = r.output.channels;
+    } else if (drawing && q.style.blend &&
+               (q.style.source >= 14 || q.style.destination >= 14)) return ND2_INVALID;
     // Legacy packets pass a Boolean, and their last clear depth may
     // still occupy the output word. Normalize before snapshotting.
     q.style.blend = !!q.style.blend;
-    if (output) {
+    if (output || extended) {
         unsigned op = q.output >> 4;
         if (!op || op > 5) return ND2_INVALID;
         q.style.blend = (q.style.blend ? op : 0) | ((~q.output & 7) << 3);
@@ -765,6 +790,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (result != ND2_OK) return result;
         break;
     }
+    case RS8_OUTPUT9_PROBE:
     case RS8_OUTPUT_PROBE:
     case RS8_PS20_PROBE:
     case RS8_NPOT_PROBE:

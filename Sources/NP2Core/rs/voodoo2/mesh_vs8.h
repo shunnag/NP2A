@@ -188,7 +188,7 @@
         }
         device const RS8PSState *ps = (variant == 1 || directDXT5 || indexedPS14 || indexedPS20) && m.program ?
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
-        uint z = uint(saturate(v.position.z - float(as_type<int>(s.bias))*(1.f/65535)) * 65535.f + .5f);
+        uint z = meshDepth(m, v.position.z);
         if (s.z && !(ps && ps->program.writes_depth) && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         if (!all(isfinite(v.t0.xy)) || !all(isfinite(v.t1.xy)) || !all(isfinite(v.t2.xy))) return pixel;
         float4 src;
@@ -235,6 +235,6 @@
                 if (!compare(s.compareZ, z, pixel.value.y)) return pixel;
             }
         } else src = meshLayers(v.diffuse, v.secondary, v.t0.xy, v.t1.xy, v.t2.xy, g, m, ram);
-        return meshFinish(s, pixel, src, v.secondary, v.position.xy, z, v.wide);
+        return meshFinish(m, pixel, src, v.secondary, v.position.xy, z, v.wide);
     }
     )

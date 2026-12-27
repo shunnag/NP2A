@@ -7,9 +7,21 @@
 #define BLEND_SPLAT(v) ((RS8Color)(v))
 #define BLEND_MIN __builtin_elementwise_min
 #define BLEND_MAX __builtin_elementwise_max
+#define BLEND_ABS fabsf
+#define BLEND_RGBA rs8_rgba
 #endif
 RS8_BLEND_CODE(
-static inline RS8Color rs8_blend_weight(unsigned op, RS8Color a, RS8Color b)
+// For projected primitives use the very same coordinates and inverse
+// area as depth interpolation. Indexed Metal draws use fragment slopes.
+static inline float rs8_depth_slope(float x1, float y1, float x2, float y2,
+                                    float z1, float z2, float inverse)
+{
+    float x = (z1 * y2 - z2 * y1) * inverse;
+    float y = (z2 * x1 - z1 * x2) * inverse;
+    return BLEND_MAX(BLEND_ABS(x), BLEND_ABS(y));
+}
+
+static inline RS8Color rs8_blend_weight(unsigned op, RS8Color a, RS8Color b, unsigned factor)
 {
     switch (op) {
     case 1: return BLEND_SPLAT(0.f);
@@ -26,17 +38,19 @@ static inline RS8Color rs8_blend_weight(unsigned op, RS8Color a, RS8Color b)
         RS8Color v = {f, f, f, 1.f};
         return v;
     }
+    case 14: return BLEND_RGBA(factor);
+    case 15: return 1.f - BLEND_RGBA(factor);
     default: return BLEND_SPLAT(1.f);
     }
 }
 
 static inline RS8Color rs8_blend_result(unsigned op, unsigned source, unsigned destination,
-                                         RS8Color src, RS8Color dst)
+                                         RS8Color src, RS8Color dst, unsigned factor)
 {
     if (op == 4) return BLEND_MIN(src, dst);
     if (op == 5) return BLEND_MAX(src, dst);
-    RS8Color a = src * rs8_blend_weight(source, src, dst);
-    RS8Color b = dst * rs8_blend_weight(destination, src, dst);
+    RS8Color a = src * rs8_blend_weight(source, src, dst, factor);
+    RS8Color b = dst * rs8_blend_weight(destination, src, dst, factor);
     return op == 2 ? a - b : op == 3 ? b - a : a + b;
 }
 
@@ -56,3 +70,5 @@ static inline unsigned rs8_color_write(unsigned blend, unsigned old, unsigned co
 #undef BLEND_SPLAT
 #undef BLEND_MIN
 #undef BLEND_MAX
+#undef BLEND_ABS
+#undef BLEND_RGBA

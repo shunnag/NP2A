@@ -37,8 +37,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint fog, fogColor, specular, factor, dither;
         Stage t;
     };
-    struct Material { Image image; Style s; Image second; Stage t1; Image third; Stage t2; float bump[6]; uint program, first, direct; };
-    static_assert(sizeof(Material) == 512, "material layout");
+    struct Output9 { uint channels, bias, slope, factor; };
+    struct Material {
+        Image image; Style s; Image second; Stage t1; Image third; Stage t2;
+        float bump[6]; uint program, first, direct; Output9 output;
+    };
+    static_assert(sizeof(Material) == 528, "material layout");
     struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor; };
     static_assert(sizeof(Region) == 48, "region layout");
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
@@ -251,12 +255,18 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define BLEND_SPLAT(v) float4(v)
 #define BLEND_MIN min
 #define BLEND_MAX max
+#define BLEND_ABS abs
+#define BLEND_RGBA rgba
 #include "blend8.h"
     MSL8(
-    template<class S> inline uint finishColor(S &s, float4 src, uint dst, bool wide, uint2 xy) {
+    template<class M> inline float depthOffset(M &m) {
+        return as_type<float>(m.output.bias) - float(as_type<int>(m.s.bias)) * (1.f/65535);
+    }
+    template<class M> inline uint finishColor(M &m, float4 src, uint dst, bool wide, uint2 xy) {
+        auto &s = m.s;
         uint op = s.blend & 7;
         if (op) src = rs8_blend_result(op, s.source, s.destination, src,
-                                       wide ? rgba(dst | 0xff000000u) : expand(dst, 1));
+                                       wide ? rgba(dst | 0xff000000u) : expand(dst, 1), m.output.factor);
         uint rgb;
         if (wide) {
             uint3 v = uint3(saturate(src.rgb) * 255.f + .5f);
@@ -301,8 +311,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
         uint z = 0;
         if (s.z && !(ps && ps->program.writes_depth)) {
-            float dz = float(as_type<int>(s.bias)) * (1.0f / 65535);
-            z = uint(saturate(w.x * v[0].z + w.y * v[1].z + w.z * v[2].z - dz) * 65535.0f + 0.5f);
+            float dz = depthOffset(m);
+            if (m.output.slope)
+                dz += as_type<float>(m.output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
+                    v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, f.inverse * 256.f);
+            z = uint(saturate(w.x * v[0].z + w.y * v[1].z + w.z * v[2].z + dz) * 65535.0f + 0.5f);
             if (!compare(s.compareZ, z, depth)) {
                 return 2;
             }
@@ -430,7 +443,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 src.rgb = fog + (src.rgb - fog) * factor;
             }
         }
-        rgb = finishColor(s, src, rgb, wide, xy);
+        rgb = finishColor(m, src, rgb, wide, xy);
         return 1;
     }
 

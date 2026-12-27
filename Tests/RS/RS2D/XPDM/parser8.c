@@ -31,8 +31,8 @@ static void xpdm_report(unsigned code, unsigned data)
 static BOOL send8(Frame *f, unsigned op)
 {
 #ifdef RS_XPDM_GPU
-    unsigned output = op & RS8_OUTPUT;
-    op &= ~RS8_OUTPUT;
+    unsigned output = op & (RS8_OUTPUT | RS8_OUTPUT9);
+    op &= ~(RS8_OUTPUT | RS8_OUTPUT9);
 #endif
 #ifdef RS_XPDM_VS
 #ifdef RS_XPDM_PS

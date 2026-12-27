@@ -8,12 +8,12 @@ enum {
     RS8_PROBE = 0, RS8_CLEAR, RS8_DRAW, RS8_END, RS8_TARGET_PROBE = 24, RS8_POINT_PROBE,
     RS8_SKIN_PROBE, RS8_SCISSOR_PROBE, RS8_PS13_PROBE, RS8_PS14_PROBE, RS8_PS14_DRAW,
     RS8_CASCADE6, RS8_VS20_PROBE, RS8_NPOT_PROBE,
-    RS8_PS20_PROBE, RS8_PS20_DRAW, RS8_OUTPUT_PROBE,
+    RS8_PS20_PROBE, RS8_PS20_DRAW, RS8_OUTPUT_PROBE, RS8_OUTPUT9_PROBE,
     // Draw modifier. Without it, the rectangle may be stale from an
     // earlier clear, including on every driver through 0.7.13.
     RS8_SCISSOR = 0x100, RS8_GATHER = 0x200,
     RS8_SEPARATE_FOG = 0x400, RS8_FVF_FOG = 0x2000, RS8_FOG_FACTOR = 2,
-    RS8_OUTPUT = 0x800,
+    RS8_OUTPUT = 0x800, RS8_OUTPUT9 = 0x1000,
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
@@ -136,6 +136,10 @@ typedef struct {
 
 typedef struct { unsigned left, top, right, bottom; } RS8Rect;
 
+// RS8_OUTPUT9 carries a synchronous reference to this state instead
+// of an inline mask. The depth states are IEEE 754 binary32 words.
+typedef struct { unsigned channels, bias, slope, factor; } RS8Output9;
+
 typedef struct {
     unsigned version, size, op, cards;
     unsigned width, height;
@@ -143,8 +147,9 @@ typedef struct {
     // model vertices can carry the second interpretation.
     union { unsigned clear; unsigned weights; };
     union { unsigned background; unsigned extra_world; };
-    // Only RS8_OUTPUT draws use this word. Low four bits select
-    // writable RGBA channels and bits 4..6 hold D3DBLENDOP (1..5).
+    // RS8_OUTPUT stores channels inline. RS8_OUTPUT9 stores the guest
+    // address of RS8Output9. In both cases the low four channel bits
+    // select RGBA and bits 4..6 hold D3DBLENDOP (1..5).
     union { unsigned clear_z; unsigned output; };
     unsigned left, top, right, bottom;
     // Indexed streams may use a negative start (0u - minimum WORD index).

@@ -764,8 +764,9 @@ static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture)
 
 // Modulate a white surface with green at the original depth. Snapping
 // the sloped surface to sixteenths only on one pass leaves white holes.
-static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned shaders, bool masked)
+static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned shaders, unsigned effect)
 {
+    bool masked = effect == 1, bias = effect == 2;
     enum { NX = 24, NY = 16, COUNT = 2 * NX * NY, VERTS = (NX + 1) * (NY + 1) };
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
@@ -828,6 +829,16 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned s
             q.style.blend = 4 | 8;
             q.style.source = 1;
         }
+        // The slope magnitude is about 0.032 per pixel. Its sign
+        // must overcome the opposite constant 1/64, even on replay.
+        RS8Output9 extra = {0};
+        if (bias && pass) {
+            q.style.compare_z = reverse ? 5 : 2;
+            q.style.source = 14;
+            q.style.destination = 15;
+            extra = (RS8Output9){0x1f, reverse ? 0xbc800000 : 0x3c800000,
+                                reverse ? 0x3f800000 : 0xbf800000, 0xff400080};
+        }
         if (shaders) {
             q.op = dual ? RS8_PS14_DRAW : RS8_PS_DRAW;
             RS8PS20State storage = {0};
@@ -852,6 +863,7 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned s
                 ps->constants[0] = color;
             }
             assert(rs8_target(&target, NULL, 1, &d, &q));
+            target.output = extra;
             if (!rs8_mesh_program(&d, &target, &t, &call.binding, ps)) {
                 RS8PSDraw full = {.vertex = call};
                 RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
@@ -863,6 +875,7 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned s
             continue;
         }
         assert(rs8_target(&target, NULL, 1, &d, &q));
+        target.output = extra;
         if (dual) target.next = second.layer;
         if (!rs8_mesh_batch(&d, &target, &t, NULL, NULL, dual ? &second : NULL, NULL)) {
             RS8Packet copy = q;
@@ -879,14 +892,15 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned s
     unsigned missed = 0;
     for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x) {
         unsigned at = y*ND2_GPU_PITCH + x;
-        missed += wide ? target.view[0].xrgb[at] != (masked ? 0xffff00 : 0x00ff00) :
-                         target.view[0].color[at] != (masked ? 0xffe0 : 0x07e0);
+        missed += wide ? target.view[0].xrgb[at] != (bias ? 0xbfff7f : masked ? 0xffff00 : 0x00ff00) :
+                         target.view[0].color[at] != (bias ? 0xbfef : masked ? 0xffe0 : 0x07e0);
         assert(target.view[0].depth[at] < 65535);
     }
     printf("RS-GPU multipass: %s, %s, %s, %s%s, %u of %u missed\n",
            shaders == 20 ? "PS 1.1/2.0" : shaders ? "PS 1.1/1.4" : "fixed", wide ? "XRGB" : "565",
-           reverse ? "equal" : "less/equal", recovery ? "recovery" : "Metal",
-           masked ? ", keep red" : "", missed, q.width*q.height);
+           bias ? (reverse ? "greater" : "less") : (reverse ? "equal" : "less/equal"),
+           recovery ? "recovery" : "Metal", bias ? ", slope + factor" : masked ? ", keep red" : "",
+           missed, q.width*q.height);
     assert(!missed);
     free(input);
     free(d.pixels);
@@ -895,11 +909,9 @@ static void mesh_overlay_test(bool wide, bool reverse, bool recovery, unsigned s
 
 static void mesh_multipass(bool wide, bool reverse, bool recovery, bool shaders)
 {
-    mesh_overlay_test(wide, reverse, recovery, shaders ? 14 : 0, false);
-    mesh_overlay_test(wide, reverse, recovery, shaders ? 14 : 0, true);
-    if (shaders) {
-        mesh_overlay_test(wide, reverse, recovery, 20, false);
-        mesh_overlay_test(wide, reverse, recovery, 20, true);
+    for (unsigned effect = 0; effect < 3; ++effect) {
+        mesh_overlay_test(wide, reverse, recovery, shaders ? 14 : 0, effect);
+        if (shaders) mesh_overlay_test(wide, reverse, recovery, 20, effect);
     }
 }
 

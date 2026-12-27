@@ -40,6 +40,7 @@ typedef struct {
     unsigned program, first;
     // Host-only sampler hint. Never populated from the wire packet.
     unsigned direct_dxt5;
+    RS8Output9 output;
 } RS8Material;
 
 typedef struct {
@@ -58,7 +59,7 @@ typedef struct {
 } RS8Workspace;
 
 _Static_assert(sizeof(RS8Vertex) == 52 && sizeof(RS8Face) == 176 &&
-               sizeof(RS8Material) == 512 && sizeof(RS8Region) == 48, "Metal draw layout");
+               sizeof(RS8Material) == 528 && sizeof(RS8Region) == 48, "Metal draw layout");
 
 // CPU owns these mappings outside GPU execution. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.

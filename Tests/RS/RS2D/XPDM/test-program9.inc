@@ -267,6 +267,20 @@ static void test_ps9(void)
     assert(f.packet.output == 0x31);
     assert(PS9(0x2a, 3, 0, 0x3f800000, 0) && f.packet.op == RS8_CLEAR && f.packet.clear_z == 0x3f800000);
     assert(PS9(0x10034, 4, 0, 1) && f.packet.output == 0x31);
+    assert(PS9(0x10008, 175, 0x3f800000, 0x10008, 195, 0xbf800000, 0x10008, 193, 0));
+    assert(!f.output_state.slope && !f.output_state.bias && f.output_state.factor == UINT32_MAX);
+    f.output9 = TRUE;
+    assert(!PS9(0x10008, 175, 0xff800000) && !PS9(0x10008, 195, 0x7fc00000));
+    assert(PS9(0x10027, 0, 9, 0, 0x10008, 175, 0xc0000000, 0x10008, 195, 0x3e000000,
+               0x10008, 193, 0xff334455, 0x10027, 1, 9, 0));
+    assert(!f.output_state.bias && !f.output_state.slope);
+    assert(PS9(0x10027, 3, 9, 0, 0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT9));
+    assert(f.packet.output == address8(&f.output_state) && f.output_state.channels == 0x31);
+    assert(f.output_state.bias == 0x3e000000 && f.output_state.slope == 0xc0000000 &&
+           f.output_state.factor == 0xff334455);
+    assert(PS9(0x10008, 195, 0, 0x10008, 175, 0, 0x10008, 27, 1, 0x10008, 19, 14, 0x10034, 4, 0, 1));
+    assert(f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT9));
+    assert(PS9(0x10008, 19, 2, 0x10008, 27, 0));
     assert(PS9(0x10008, 168, 15, 0x10034, 4, 0, 1) && f.packet.op == RS8_PS_DRAW);
     assert(PS9(0x10008, 27, 1, 0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT));
     free_blocks8(&f);

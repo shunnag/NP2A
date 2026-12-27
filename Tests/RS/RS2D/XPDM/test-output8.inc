@@ -63,7 +63,49 @@ static void output_test(ND2 *d)
         assert(issue8(d, &q, command) == ND2_OK && xrgb[0] == expected[j]);
     }
     RS8Color a = {.25f,.75f,.5f,.625f}, b = {.25f,.25f,.25f,.5f};
-    assert(rs8_blend_weight(7,a,b).x == .5f && rs8_blend_weight(8,b,a).w == .375f);
-    assert(rs8_blend_weight(11,a,b).x == .5f && rs8_blend_weight(11,a,b).w == 1.f);
+    assert(rs8_blend_weight(7,a,b,0).x == .5f && rs8_blend_weight(8,b,a,0).w == .375f);
+    assert(rs8_blend_weight(11,a,b,0).x == .5f && rs8_blend_weight(11,a,b,0).w == 1.f);
+    // For each axis the steepest slope is 1/16 per pixel. The offset
+    // 1/16 - 2*1/16 moves the surface forward by exactly 1/16.
+    assert(issue8(d, &q, RS8_OUTPUT9_PROBE) == ND2_OK);
+    command = RS8_DRAW | RS8_OUTPUT9;
+    q.style.source = 14;
+    q.style.destination = 15;
+    q.output = 0x5343;
+    assert(issue8(d, &q, RS8_DRAW) == ND2_INVALID);
+    assert(issue8(d, &q, command | RS8_OUTPUT) == ND2_INVALID);
+    assert(issue8(d, &q, RS8_CLEAR | RS8_OUTPUT9) == ND2_INVALID);
+    RS8Output9 ext = {0x1e,0x3d800000,0xc0000000,0xff40c080};
+    uint32_t *xrgb = (uint32_t *)d->gpu + ND2_GPU_WORDS;
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        for (unsigned i = 0; i < 4; ++i) {
+            float u = axis ? v[i].y : v[i].x, t = axis ? v[i].x : v[i].y;
+            v[i].z = .25f + (4*u + t) / 64.f;
+            v[i].color = 0xffffffff;
+        }
+        memcpy(m->pages[1] + 0x201, v, sizeof v);
+        memcpy(m->pages[1] + 0x343, &ext, sizeof ext);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x)
+            xrgb[y*ND2_GPU_PITCH+x] = 0x220000;
+        assert(issue8(d, &q, command) == ND2_OK);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+            unsigned at = y*ND2_GPU_PITCH+x;
+            unsigned n = 12 + (axis ? 4*y+x : 4*x+y);
+            assert(xrgb[at] == 0x22c080);
+            assert(d->gpu[ND2_GPU_WORDS+at] == (n*65535+32)/64);
+        }
+    }
+    ext.bias = 0x7fc00000;
+    memcpy(m->pages[1] + 0x343, &ext, sizeof ext);
+    assert(issue8(d, &q, command) == ND2_INVALID);
+    ext.bias = 0;
+    ext.slope = 0xff800000;
+    memcpy(m->pages[1] + 0x343, &ext, sizeof ext);
+    assert(issue8(d, &q, command) == ND2_INVALID);
+    q.output = 0;
+    assert(issue8(d, &q, command) == ND2_INVALID);
+    q.output = UINT32_MAX - 7;
+    assert(issue8(d, &q, command) == ND2_INVALID);
+    puts("RS-GPU: 128 depth offsets on both axes, blend factor and retained red exact");
     puts("RS-GPU: 4096 masked pixels, retained D16, dither and five color operations OK");
 }

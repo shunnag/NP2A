@@ -155,8 +155,14 @@
         return {v.position, max(1.f/16, size), v.diffuse, v.secondary, v.uv,
                 v.material, v.wide, uint(c.point.w), float3(center, size > 0.f ? 1.f/size : 0.f)};
     }
-    inline RasterColor meshFinish(constant Style &s, RasterColor pixel, float4 src, float4 second,
+    inline uint meshDepth(constant Material &m, float z) {
+        float dz = depthOffset(m);
+        if (m.output.slope) dz += as_type<float>(m.output.slope) * max(abs(dfdx(z)), abs(dfdy(z)));
+        return uint(saturate(z + dz) * 65535.f + .5f);
+    }
+    inline RasterColor meshFinish(constant Material &m, RasterColor pixel, float4 src, float4 second,
                                   float2 position, uint z, uint wide) {
+        constant Style &s = m.s;
         if (s.test && !compare(s.cmp, uint(src.w * 255.f + .5f), s.reference)) return pixel;
         if (s.z && s.writeZ) pixel.value.y = z;
         if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
@@ -164,7 +170,7 @@
             float3 fog = rgba(s.fogColor).rgb;
             src.rgb = fog + (src.rgb - fog) * second.w;
         }
-        pixel.value.x = finishColor(s, src, pixel.value.x, wide, uint2(position));
+        pixel.value.x = finishColor(m, src, pixel.value.x, wide, uint2(position));
         return pixel;
     }
     // Derivatives require the entire fragment quad, including helpers
@@ -218,12 +224,12 @@
                                  constant Material &m, device const uchar *ram) {
         constant Style &s = m.s;
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
+        uint z = meshDepth(m, v.position.z);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
-        uint z = uint(saturate(v.position.z - float(as_type<int>(s.bias))*(1.f/65535)) * 65535.f + .5f);
         if (s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         float4 second = v.secondary;
         float4 src = meshLayers(v.diffuse, second, v.uv, v.uv1, v.uv2, g, m, ram);
-        return meshFinish(s, pixel, src, second, v.position.xy, z, v.wide);
+        return meshFinish(m, pixel, src, second, v.position.xy, z, v.wide);
     }
     fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,
                                           constant Material &m [[buffer(3)]],

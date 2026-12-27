@@ -39,7 +39,14 @@ static void point_draw(ND2 *d)
     m->deny = 0;
     unsigned *plane = (unsigned *)d->gpu + ND2_GPU_WORDS;
     for (unsigned i = 0; i < 16; ++i) memset(plane + i * 1024, 0, 16*4);
+    // A point sprite is expanded to triangles internally. It must
+    // retain its unbiased point depth even when those states are set.
+    RS8Output9 offset = {0x1f, 0x3f000000, one, 0};
+    q->op |= RS8_OUTPUT9;
+    q->output = 0x5301;
+    memcpy(m->pages[1] + 0x301, &offset, sizeof offset);
     assert(point_issue(d, &call) == ND2_OK);
+    q->op &= ~RS8_OUTPUT9;
     for (unsigned y = 0; y < 16; ++y) for (unsigned x = 0; x < 16; ++x) {
         unsigned inside = x >= 6 && x < 10 && y >= 6 && y < 10;
         unsigned texel = color[2 * (y >= 8) + (x >= 8)];

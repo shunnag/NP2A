@@ -36,13 +36,6 @@ typedef struct {
     float fog;
 } RS8Clip;
 
-static float rs8_float(unsigned word)
-{
-    float v;
-    memcpy(&v, &word, sizeof v);
-    return v;
-}
-
 static RS8Vec rs8_vector(const void *p, unsigned bytes, float w)
 {
     RS8Vec v = {0, 0, 0, w};

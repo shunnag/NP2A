@@ -138,6 +138,13 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             // Full 2D support, including wrap and mips. Cubes still
             // require square, power-of-two faces.
             if (primary && primary->npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_POW2;
+            if (primary && primary->output9) {
+                // DDI 8 retains integer ZBIAS. Only DDI 9 accepts the
+                // two floating depth states and constant blend factor.
+                out.common.RasterCaps |= 0x02000000u | 0x04000000u;
+                out.common.SrcBlendCaps |= 0x2000u;
+                out.common.DestBlendCaps |= 0x2000u;
+            }
             if (primary && primary->vs20) {
                 out.common.MaxStreams = RS8_STREAMS;
                 // Receive the unclamped factor between specular and

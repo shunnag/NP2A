@@ -16,13 +16,14 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, output_ops, multipass;
+static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, output_ops, multipass, bias;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
 enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX, VERTEX20, FOG20,
-       ODD, ODD_MIP, ODD_LOD, EVEN_MIP, PIXEL20, LOOKUP20, PAIR20, COLOR_MASK, BLENDING, OVERLAY, EQUAL_Z };
+       ODD, ODD_MIP, ODD_LOD, EVEN_MIP, PIXEL20, LOOKUP20, PAIR20, COLOR_MASK, BLENDING, OVERLAY, EQUAL_Z,
+       BIASED, CONSTANT_BLEND };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -157,7 +158,9 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass == OVERLAY || pass == EQUAL_Z) rgb = pass == EQUAL_Z ? 0xffff00 : 0x00ff00;
+            if (pass == BIASED) rgb = x < 32 ? 0xff0000 : x >= 64 && x < 96 ? 0xff : 0;
+            else if (pass == CONSTANT_BLEND) rgb = x < 64 ? 0xff3f7f : 0x40c080;
+            else if (pass == OVERLAY || pass == EQUAL_Z) rgb = pass == EQUAL_Z ? 0xffff00 : 0x00ff00;
             else if (pass == COLOR_MASK || pass == BLENDING) rgb = output_color(pass, x);
             else if (pass == PIXEL20 || pass == LOOKUP20) rgb = pixel20_color(pass, x, y);
             else if (pass >= ODD && pass <= EVEN_MIP) rgb = odd_color(pass, x, y);
@@ -257,18 +260,20 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {OVERLAY, EQUAL_Z, COLOR_MASK, BLENDING, PIXEL20, LOOKUP20, PAIR20,
+    static const unsigned tests[] = {BIASED, CONSTANT_BLEND, OVERLAY, EQUAL_Z, COLOR_MASK, BLENDING,
+                                     PIXEL20, LOOKUP20, PAIR20,
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = multipass ? OVERLAY : output_ops ? COLOR_MASK : ps20 ? PIXEL20 : npot ? ODD : vs20 ? FOG20 :
+    unsigned first = bias ? BIASED : multipass ? OVERLAY : output_ops ? COLOR_MASK :
+                     ps20 ? PIXEL20 : npot ? ODD : vs20 ? FOG20 :
                      ps14 ? SIX : ps13 ? SHADER13 : extended ? DYNAMIC : FLAT;
     unsigned start = 0;
     while (tests[start] != first) ++start;
     for (unsigned step = start; step < sizeof tests / sizeof tests[0]; ++step) {
         unsigned pass = tests[step];
         BOOL pixel = pass == PIXEL20 || pass == LOOKUP20;
-        BOOL output = pass == COLOR_MASK || pass == BLENDING;
+        BOOL output = pass == COLOR_MASK || pass == BLENDING || pass == BIASED || pass == CONSTANT_BLEND;
         BOOL overlay = pass == OVERLAY || pass == EQUAL_Z;
         BOOL shader = pass == SHADER13 || pass == SHADER14 || pixel;
         if (!pump(FALSE)) return fail("Cancelled");
@@ -324,6 +329,10 @@ static BOOL run(IDirect3D9 *api)
     if (npot && (caps.TextureCaps & (D3DPTEXTURECAPS_POW2 | D3DPTEXTURECAPS_NONPOW2CONDITIONAL)))
         return fail("Unrestricted 2D texture size");
     if (ps14 && caps.PixelShaderVersion < D3DPS_VERSION(1, 4)) return fail("Pixel shader 1.4 caps");
+    if (bias && (!(caps.RasterCaps & D3DPRASTERCAPS_DEPTHBIAS) ||
+                 !(caps.RasterCaps & D3DPRASTERCAPS_SLOPESCALEDEPTHBIAS) ||
+                 !(caps.SrcBlendCaps & D3DPBLENDCAPS_BLENDFACTOR) ||
+                 !(caps.DestBlendCaps & D3DPBLENDCAPS_BLENDFACTOR))) return fail("Depth bias / blend factor caps");
     if (output_ops && (!(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
                        !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_BLENDOP) ||
                        !(caps.SrcBlendCaps & D3DPBLENDCAPS_DESTALPHA))) return fail("Output capabilities");
@@ -364,27 +373,24 @@ void start(void)
     HMODULE mod = LoadLibraryA(path);
     Create9 create = mod ? (Create9)(void *)GetProcAddress(mod, "Direct3DCreate9") : NULL;
     IDirect3D9 *api = create ? create(D3D_SDK_VERSION) : NULL;
+    // Each later probe includes its predecessors. Keep the hardware
+    // and software vertex paths on exactly the same test sequence.
+    static const struct { const char *hw, *sw; BOOL *enabled; } probes[] = {
+#define PROBE(name, flag) {"/" name, "/" name "sw", &flag}
+        PROBE("ddi9", extended), PROBE("surface", surfaces), PROBE("ps13", ps13),
+        PROBE("ps14", ps14), PROBE("vs20", vs20), PROBE("npot", npot),
+        PROBE("ps20", ps20), PROBE("output", output_ops), PROBE("mesh", multipass),
+        PROBE("bias", bias)
+#undef PROBE
+    };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
-        if (!lstrcmpiA(p+1, "/ddi9")) extended = TRUE;
-        if (!lstrcmpiA(p+1, "/ddi9sw")) extended = software = TRUE;
-        if (!lstrcmpiA(p+1, "/surface")) surfaces = extended = TRUE;
-        if (!lstrcmpiA(p+1, "/surfacesw")) surfaces = extended = software = TRUE;
-        if (!lstrcmpiA(p+1, "/ps13")) ps13 = surfaces = extended = TRUE;
-        if (!lstrcmpiA(p+1, "/ps13sw")) ps13 = surfaces = extended = software = TRUE;
-        if (!lstrcmpiA(p+1, "/ps14")) ps14 = ps13 = surfaces = extended = TRUE;
-        if (!lstrcmpiA(p+1, "/ps14sw")) ps14 = ps13 = surfaces = extended = software = TRUE;
-        if (!lstrcmpiA(p+1, "/vs20")) vs20 = ps14 = ps13 = surfaces = extended = TRUE;
-        if (!lstrcmpiA(p+1, "/vs20sw")) vs20 = ps14 = ps13 = surfaces = extended = software = TRUE;
-        if (!lstrcmpiA(p+1, "/npot")) npot = vs20 = ps14 = ps13 = surfaces = extended = TRUE;
-        if (!lstrcmpiA(p+1, "/npotsw")) npot = vs20 = ps14 = ps13 = surfaces = extended = software = TRUE;
-        if (!lstrcmpiA(p+1, "/ps20")) ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = TRUE;
-        if (!lstrcmpiA(p+1, "/ps20sw")) ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = software = TRUE;
-        if (!lstrcmpiA(p+1, "/output")) output_ops = ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = TRUE;
-        if (!lstrcmpiA(p+1, "/outputsw")) output_ops = ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = software = TRUE;
-        if (!lstrcmpiA(p+1, "/mesh") || !lstrcmpiA(p+1, "/meshsw")) {
-            multipass = output_ops = ps20 = npot = vs20 = ps14 = ps13 = surfaces = extended = TRUE;
-            software = !lstrcmpiA(p+1, "/meshsw");
+        for (unsigned i = 0; i < sizeof probes / sizeof probes[0]; ++i) {
+            BOOL sw = !lstrcmpiA(p+1, probes[i].sw);
+            if (!sw && lstrcmpiA(p+1, probes[i].hw)) continue;
+            software = sw;
+            for (unsigned j = 0; j <= i; ++j) *probes[j].enabled = TRUE;
+            break;
         }
     }
     operation = "Direct3D 9 runtime";
