@@ -379,6 +379,122 @@ static void regions(void)
     puts("GDI regions: 4624 overlapping copies, gaps, reversed pages, 64 islands and fallback OK");
 }
 
+static void driver_bitmaps(void)
+{
+    // Windows 2000 NPDISP 0.4 uses a driver-owned STYPE_BITMAP for
+    // CreateCompatibleBitmap. Its bytes can straddle virtual pages.
+    enum { W = 8, H = 5, STEP = ND2_PAGE, BASE = IMAGE + STEP - 13 };
+    uint32_t q[25] = {0x10000, 100, 16, 0x1a, SURFACE, 1, 0, 0, 0, RECT, POINT,
+                       0, BRUSH, 0, 0xcccc};
+    uint32_t b[13] = {42, 0, 0, 0, W, H, STEP * H, BASE, BASE, STEP, 0, 6, 0};
+    memcpy(ram + SURFACE, b, sizeof b);
+    memcpy(ram + RECT, (int32_t[]){0, 0, W, H}, 16);
+    // Screen dimensions and stride are independent of the off-screen DDB.
+    memcpy(ram + POINT, (int32_t[]){620, 400}, 8);
+    uint32_t before[H][W];
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x)
+            pixels[(400+y)*640 + 620+x] = before[y][x] = sample(x, y);
+    device.dirty = false;
+    assert(!(get(0x28) & 0xe0000));
+    draw(q, ND2_UNSUPPORTED);
+    device.ddb = true;
+    assert((get(0x28) & 0xe0000) == 0x20000);
+    unsigned active = device.state.active;
+    device.state.active = ND2_XRGB;
+    assert(!(get(0x28) & 0x20000));
+    draw(q, ND2_UNSUPPORTED);
+    device.state.active = active;
+    device.accelerate = false;
+    assert(!(get(0x28) & 0x20000));
+    device.accelerate = true;
+
+    memset(ram + BASE - 1, 0xa5, STEP * H + 2);
+    // Late failure must leave the first rectangle untouched. Include
+    // read-only pages which are still valid when used as a source.
+    readonly = IMAGE + H*STEP;
+    draw(q, ND2_UNSUPPORTED);
+    for (unsigned i = 0; i < STEP * H; ++i) assert(ram[BASE + i] == 0xa5);
+    readonly = UINT32_MAX;
+    draw(q, ND2_OK);
+    assert(!device.dirty);
+    for (int y = 0; y < H; ++y) {
+        assert(!memcmp(ram + BASE + y*STEP, before[y], W*4));
+        assert(ram[BASE + y*STEP - 1] == 0xa5 && ram[BASE + y*STEP + W*4] == 0xa5);
+    }
+
+    // A large bitmap uses a heap page table. Unmapped, clipped-out
+    // rows must not be read or written.
+    store(SURFACE + 20, 19);
+    store(SURFACE + 24, 19 * STEP);
+    memset(ram + BASE, 0x99, H * STEP);
+    draw(q, ND2_OK);
+    for (int y = 0; y < H; ++y)
+        assert(!memcmp(ram + BASE + y*STEP, before[y], W*4));
+    memcpy(ram + SURFACE, b, sizeof b);
+
+    // Clips copy over each other's sources. Test both orders, both
+    // supported SURFOBJ forms and every brush-independent ROP3.
+    q[1] = 132; q[3] = 0x38; q[5] = SURFACE; q[19] = 2; q[20] = 2;
+    memcpy(ram + POINT, (int32_t[]){0, 0}, 8);
+    memcpy(ram + RECT, (int32_t[]){1, 1, W, H}, 16);
+    for (int i = 0; i < 32; ++i) {
+        int op = i & 15;
+        const int32_t clips[][8] = {{1, 1, W, 3, 2, 3, W-1, H}, {2, 3, W-1, H, 1, 1, W, 3}};
+        memcpy(ram + PACKET + 100, clips[i / 16], 32);
+        for (int y = 0; y < H; ++y) memcpy(ram + BASE + y*STEP, before[y], W*4);
+        q[14] = op * 0x1111;
+        store(SURFACE + 48, op & 1 ? 3 : 0);
+        draw(q, ND2_OK);
+        assert(!device.dirty);
+        for (int y = 0; y < H; ++y) {
+            for (int x = 0; x < W; ++x) {
+                bool hit = y >= 3 ? x >= 2 && x < W-1 : y > 0 && x > 0;
+                uint32_t v = hit ? truth(op, before[y-1][x-1], before[y][x]) : before[y][x];
+                assert(read32(BASE + y*STEP + x*4) == v);
+            }
+        }
+    }
+    q[14] = 0xcccc;
+    for (int y = 0; y < H; ++y) memcpy(ram + BASE + y*STEP, before[y], W*4);
+    // The second clip is now above the first. Let only the first succeed.
+    readonly = IMAGE + STEP;
+    draw(q, ND2_UNSUPPORTED);
+    for (int y = 0; y < H; ++y)
+        assert(!memcmp(ram + BASE + y*STEP, before[y], W*4));
+    readonly = IMAGE + H*STEP;
+    draw(q, ND2_UNSUPPORTED);
+    for (int y = 0; y < H; ++y)
+        assert(!memcmp(ram + BASE + y*STEP, before[y], W*4));
+    q[1] = 100; q[3] = 0x29; q[4] = 1; q[19] = q[20] = 0;
+    memcpy(ram + RECT, (int32_t[]){10, 80, 10+W, 80+H}, 16);
+    draw(q, ND2_OK);
+    assert(device.dirty);
+    for (int y = 0; y < H; ++y)
+        assert(!memcmp(pixels + (80+y)*640 + 10, before[y], W*4));
+    readonly = UINT32_MAX;
+    device.dirty = false;
+    static const uint32_t bad[][2] = {
+        {0, 0}, {4, 0}, {5, 0}, {6, STEP*H - 1}, {8, UINT32_MAX - W*4},
+        {9, W*4 - 1}, {9, (uint32_t)-STEP}, {11, 5}, {12, 1}, {5, 0x200000}
+    };
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i) {
+        store(SURFACE + bad[i][0]*4, bad[i][1]);
+        draw(q, ND2_UNSUPPORTED);
+        memcpy(ram + SURFACE, b, sizeof b);
+    }
+    q[17] = 0xe000000;
+    draw(q, ND2_UNSUPPORTED);
+    q[17] = 0;
+    for (unsigned i = 0; i < 5; ++i) {
+        q[3] = (unsigned[]){0x2b, 0x39, 0x69, 0xa9, 0x129}[i];
+        draw(q, ND2_UNSUPPORTED);
+    }
+    assert(!device.dirty);
+    device.ddb = false;
+    puts("NPDISP 0.4: RAM bitmaps, clipped self-copies, page boundaries and fallback OK");
+}
+
 static void text(void)
 {
     // Offsets follow the guest, independently of the host structs.
@@ -1432,6 +1548,7 @@ int main(void)
     transport();
     rendering();
     regions();
+    driver_bitmaps();
     text();
     pointer();
     lines();

@@ -138,7 +138,7 @@ typedef struct ND2 {
     ND2Ramp *ramp; // NULL is identity. Scanout only, never alters VRAM.
     unsigned left, top, right, bottom;
     unsigned changed_start, changed_end;
-    bool pointer, composited;
+    bool pointer, composited, ddb;
 } ND2;
 
 static inline void nd2_sync(ND2 *d)

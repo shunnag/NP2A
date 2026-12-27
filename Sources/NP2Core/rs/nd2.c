@@ -14,7 +14,8 @@ enum {
     OK = ND2_OK, INVALID = ND2_INVALID, UNSUPPORTED = ND2_UNSUPPORTED,
     PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16, TEXT = 64,
     STRETCH = 0x80, EFFECTS = 0x100, LINES = 0x200, HOST_POINTER = 0x1000, HOST_ALPHA = 0x10000,
-    COMMAND_VERSION = 0x10000
+    COMMAND_VERSION = 0x10000, HOST_DDB = 0x20000,
+    DST_SCREEN = 1, SRC_SCREEN = 2, MASK_SCREEN = 4, TRIVIAL_XLATE = 8, DST_DDB = 16, SRC_DDB = 32
 };
 
 typedef struct { unsigned width, height; } Size;
@@ -204,12 +205,25 @@ static bool reserve(ND2 *d, unsigned pixels)
     return true;
 }
 
+// NPDISP 0.4 can wrap a driver-owned bitmap in an ordinary SURFOBJ.
+// Only the positive-stride 32-bit guest RAM variant is supported here.
+static bool ddb_valid(const Bitmap *b)
+{
+    if (!b->handles[0] || (b->type != 0 && b->type != 3) || b->format != 6 ||
+        !b->scan0 || b->width <= 0 || b->height <= 0 || b->stride / 4 < b->width)
+        return false;
+    uint64_t bytes = (uint64_t)b->stride * b->height;
+    return bytes <= 16u * 1024 * 1024 && bytes <= b->bytes &&
+           bytes - 1 <= UINT32_MAX - b->scan0;
+}
+
 // Copy only visible source pixels, including bottom-up bitmaps. No
 // destination byte is changed when a later source row cannot be mapped.
-static bool bitmap(ND2 *d, uint32_t address, int64_t x, int64_t y, unsigned w, unsigned h, unsigned offset)
+static bool bitmap(ND2 *d, uint32_t address, int64_t x, int64_t y, unsigned w, unsigned h,
+                   unsigned offset, bool ddb)
 {
     Bitmap b;
-    if (!fetch(d, address, &b, sizeof(b)) || b.type || b.format != 6 ||
+    if (!fetch(d, address, &b, sizeof(b)) || (ddb ? !ddb_valid(&b) : b.type || b.format != 6) ||
         !b.scan0 || !b.stride || x < 0 || y < 0 || x + w > b.width || y + h > b.height ||
         !reserve(d, offset + w * h)) return false;
     for (unsigned i = 0; i < h; ++i) {
@@ -334,6 +348,40 @@ static unsigned screen_copy(ND2 *d, Rect box, const uint32_t *src, unsigned sx, 
     return OK;
 }
 
+// Pin only the guest pages touched by the clipped outputs, for the
+// lifetime of a single synchronous request. Keep old destinations until
+// every source, destination and clip has been read. The second pass
+// cannot fault or consult page tables modified by an earlier write.
+static bool ddb_rows(ND2 *d, const Bitmap *b, const Rect *boxes, unsigned count,
+                     uint8_t **pages, uint32_t *pixels, bool commit)
+{
+    uint8_t *p = (uint8_t *)pixels;
+    for (unsigned i = 0; i < count; ++i) {
+        Rect box = boxes[i];
+        for (int y = box.top; y < box.bottom; ++y) {
+            uint32_t addr = b->scan0 + y * b->stride + 4 * box.left;
+            unsigned left = 4 * (box.right - box.left);
+            while (left) {
+                unsigned base = addr & ~(ND2_PAGE - 1u), offset = addr - base;
+                unsigned slot = base / ND2_PAGE - b->scan0 / ND2_PAGE;
+                unsigned size = ND2_PAGE - offset;
+                if (size > left) size = left;
+                if (commit) {
+                    memcpy(pages[slot] + offset, p, size);
+                } else {
+                    if (!pages[slot]) pages[slot] = d->page(d->context, base, true);
+                    if (!pages[slot]) return false;
+                    memcpy(p, pages[slot] + offset, size);
+                }
+                addr += size;
+                left -= size;
+                p += size;
+            }
+        }
+    }
+    return true;
+}
+
 // The driver replays an unsupported request in software. Stage all reads
 // before the first write, even if only the last rectangle is inaccessible.
 static unsigned blit(ND2 *d)
@@ -343,12 +391,26 @@ static unsigned blit(ND2 *d)
     Blit q;
     if (!fetch(d, d->state.address, &q, sizeof(q))) return INVALID;
     if (q.version != COMMAND_VERSION || q.command != BLIT || q.size < sizeof(q) ||
-        q.size - 1 > UINT32_MAX - d->state.address || !q.dst || !(q.flags & 1) ||
-        // Only the original screen/mask/translation flags are defined
-        // here. NPDISP 0.4 DDBs can use byte offsets in place of origins.
-        (q.flags & ~0x0fu) || q.mask || q.clip_type > 2 ||
+        q.size - 1 > UINT32_MAX - d->state.address || !q.dst ||
+        // 0x40 and 0x80 change OriginX into a byte offset in the 256 MiB
+        // aperture. Never interpret these as RAM or screen coordinates.
+        (q.flags & ~0x3fu) || q.mask || q.clip_type > 2 ||
         q.rop > 0xffff || (q.rop >> 8) != (q.rop & 255))
         return UNSUPPORTED;
+    unsigned screen_width = width, screen_height = height;
+    bool dst_ddb = q.flags & DST_DDB, src_ddb = q.flags & SRC_DDB;
+    Bitmap dst = {0};
+    if (dst_ddb || src_ddb) {
+        if (!d->ddb || nd2_paged(d->state.active) || (q.flags & MASK_SCREEN) ||
+            (src_ddb && ((q.flags & SRC_SCREEN) || !q.src || q.src_origin.x || q.src_origin.y)))
+            return UNSUPPORTED;
+    }
+    if (dst_ddb) {
+        if ((q.flags & DST_SCREEN) || q.dst_origin.x || q.dst_origin.y ||
+            !fetch(d, q.dst, &dst, sizeof(dst)) || !ddb_valid(&dst)) return UNSUPPORTED;
+        width = dst.width;
+        height = dst.height;
+    } else if (!(q.flags & DST_SCREEN)) return UNSUPPORTED;
     Rect rect, clip[MAX_CLIPS];
     if (!fetch(d, q.rect, &rect, sizeof(rect))) return INVALID;
     int64_t x = (int64_t)q.dst_origin.x + rect.left, y = (int64_t)q.dst_origin.y + rect.top;
@@ -367,6 +429,12 @@ static unsigned blit(ND2 *d)
         clip[0] = target;
     }
     unsigned rop = q.rop & 255;
+    // The clips are disjoint and bounded by one screen or one 16 MiB DDB.
+    unsigned total = 0;
+    if (dst_ddb || count > 1) {
+        for (unsigned i = 0; i < count; ++i)
+            total += (clip[i].right - clip[i].left) * (clip[i].bottom - clip[i].top);
+    }
     uint32_t color = 0;
     switch (rop) {
     case 0xaa: return OK;
@@ -376,42 +444,47 @@ static unsigned blit(ND2 *d)
         break;
     default: {
         Point origin;
-        if ((rop >> 4) != (rop & 15) || !(q.flags & 8) || !q.src ||
+        if ((rop >> 4) != (rop & 15) || !(q.flags & TRIVIAL_XLATE) || !q.src ||
             !fetch(d, q.point, &origin, sizeof(origin))) return UNSUPPORTED;
         unsigned used = 0;
-        if (count > 1) {
-            unsigned total = 0;
-            for (unsigned i = 0; i < count; ++i)
-                total += (clip[i].right - clip[i].left) * (clip[i].bottom - clip[i].top);
-            if (!reserve(d, total)) return UNSUPPORTED;
-        }
+        if (total && !reserve(d, dst_ddb ? 2 * total : total)) return UNSUPPORTED;
         for (unsigned i = 0; i < count; ++i) {
             Rect box = clip[i];
             unsigned w = box.right - box.left, h = box.bottom - box.top;
             int64_t sx = (int64_t)origin.x + box.left - x, sy = (int64_t)origin.y + box.top - y;
-            if (q.flags & 2) {
+            if (q.flags & SRC_SCREEN) {
                 sx += q.src_origin.x;
                 sy += q.src_origin.y;
-                if (sx < 0 || sy < 0 || sx + w > width || sy + h > height) return UNSUPPORTED;
-                const uint32_t *src = d->pixels + sy * width + sx;
-                if (count == 1)
-                    return screen_copy(d, box, src, (unsigned)sx, (unsigned)sy, width, rop);
+                if (sx < 0 || sy < 0 || sx + w > screen_width || sy + h > screen_height) return UNSUPPORTED;
+                const uint32_t *src = d->pixels + sy * screen_width + sx;
+                if (!dst_ddb && count == 1)
+                    return screen_copy(d, box, src, (unsigned)sx, (unsigned)sy, screen_width, rop);
                 // The source can straddle the gap and include pixels
                 // that another rectangle is about to overwrite.
                 for (unsigned row = 0; row < h; ++row)
-                    memcpy(d->scratch + used + row*w, src + row*width, w*4);
-            } else if (!bitmap(d, q.src, sx, sy, w, h, used)) return UNSUPPORTED;
+                    memcpy(d->scratch + used + row*w, src + row*screen_width, w*4);
+            } else if (!bitmap(d, q.src, sx, sy, w, h, used, src_ddb)) return UNSUPPORTED;
             used += w*h;
         }
         break;
     }
+    }
+    uint8_t *small[16] = {0}, **pages = small;
+    if (dst_ddb) {
+        if (!reserve(d, total * 2)) return UNSUPPORTED;
+        unsigned n = ((dst.scan0 % ND2_PAGE) + dst.stride * dst.height + ND2_PAGE - 1) / ND2_PAGE;
+        if (n > sizeof small / sizeof *small && !(pages = calloc(n, sizeof *pages))) return UNSUPPORTED;
+        if (!ddb_rows(d, &dst, clip, count, pages, d->scratch + total, false)) {
+            if (pages != small) free(pages);
+            return UNSUPPORTED;
+        }
     }
     unsigned offset = 0;
     for (unsigned k = 0; k < count; ++k) {
         Rect box = clip[k];
         unsigned w = box.right - box.left;
         for (int y = box.top; y < box.bottom; ++y, offset += w) {
-            uint32_t *out = d->pixels + y * width + box.left;
+            uint32_t *out = dst_ddb ? d->scratch + total + offset : d->pixels + y * width + box.left;
             switch (rop) {
             case 0x00: case 0xff: memset(out, rop, 4 * w); break;
             default: source_row(out, d->scratch + offset, w, rop); break;
@@ -425,7 +498,11 @@ static unsigned blit(ND2 *d)
             }
             }
         }
-        touched(d, box.top * width * 4, box.bottom * width * 4);
+        if (!dst_ddb) touched(d, box.top * width * 4, box.bottom * width * 4);
+    }
+    if (dst_ddb) {
+        ddb_rows(d, &dst, clip, count, pages, d->scratch + total, true);
+        if (pages != small) free(pages);
     }
     return OK;
 }
@@ -868,6 +945,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         if (s->active == ND2_RGB565) return PRESENT | ENABLED | MODES;
         return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
                       (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) | (d->scale ? STRETCH : 0) |
+                      (d->ddb && d->page && d->accelerate && !nd2_paged(s->active) ? HOST_DDB : 0) |
                       (d->effects ? EFFECTS | LINES : 0) | (d->pointer && s->active != ND2_XRGB ? HOST_POINTER | HOST_ALPHA : 0);
     case 0x2c: return ND2_BASE;
     case 0x30: return ND2_SIZE;

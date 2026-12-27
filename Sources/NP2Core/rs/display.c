@@ -82,6 +82,8 @@ void rs_nd2_reset(void)
         rs_nd2.sync_status = rs_runtime.deterministic;
         const char *value = getenv("NP2A_RS_NPDISP_BLIT");
         rs_nd2.accelerate = !value || strcmp(value, "0") != 0;
+        value = getenv("NP2A_RS_NPDISP_DDB");
+        rs_nd2.ddb = value && !strcmp(value, "1");
         value = getenv("NP2A_RS_NPDISP_MOVSD");
         if (value && !strcmp(value, "0")) rs_nd2.movsd = false;
         value = getenv("NP2A_RS_NPDISP_REGIONS");
