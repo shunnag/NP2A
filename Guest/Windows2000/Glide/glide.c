@@ -7,6 +7,7 @@
 #include <d3d8.h>
 #include <stddef.h>
 #include "layout.h"
+#include "program.h"
 #ifdef RS_GLIDE3
 #include "vertex3.h"
 #endif
@@ -39,7 +40,6 @@ typedef struct {
     float u, v;
 } TL;
 
-typedef struct { unsigned op, factor, local, other, invert; } Combine;
 typedef struct {
     unsigned width, height, order, origin, selected;
     unsigned left, top, right, bottom, cull;
@@ -60,7 +60,8 @@ typedef struct {
     BOOL bound;
 } State;
 
-enum { MAX_BATCH = 3 * 512 };
+enum { MAX_BATCH = 3 * 512, MAX_PROGRAMS = 16 };
+typedef struct { GlideProgram program; DWORD handle; } CachedProgram;
 static struct {
     IDirect3D8 *api;
     IDirect3DDevice8 *dev;
@@ -69,7 +70,10 @@ static struct {
     D3DLOCKED_RECT rect;
     unsigned lock_type, lock_target, lock_origin, lock_format;
     BOOL scene, dirty, texture_dirty, lost;
-    unsigned inputs;
+    Combiner combine;
+    CachedProgram programs[MAX_PROGRAMS];
+    DWORD active;
+    unsigned replace;
 #ifdef RS_GLIDE3
     unsigned context;
     unsigned points, lines, incoming, submitted;
@@ -94,7 +98,7 @@ static void invalidate(void)
 {
     flush();
     g.dirty = TRUE;
-    g.inputs = 0;
+    g.combine.inputs = 0;
 }
 
 static void invalidate_image(void)
@@ -114,6 +118,7 @@ static void close_device(void)
     if (g.locked) unlock_surface();
     end_scene();
     free_images();
+    free_programs();
     if (g.dev) IDirect3DDevice8_Release(g.dev);
     if (g.api) IDirect3D8_Release(g.api);
     memset(&g, 0, sizeof g);
@@ -214,12 +219,13 @@ static BOOL available(void)
     if (hr == D3DERR_DEVICENOTRESET) {
         g.scene = FALSE;
         g.used = 0;
+        free_programs();
         hr = IDirect3DDevice8_Reset(g.dev, &g.pp);
     }
     if (!success(hr)) return FALSE;
     g.lost = FALSE;
     g.dirty = TRUE;
-    g.inputs = 0;
+    g.combine.inputs = 0;
     return TRUE;
 }
 

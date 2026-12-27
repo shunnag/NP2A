@@ -1,48 +1,32 @@
-/* Glide to Direct3D 8 fixed-function state. Batch consecutive triangles
- * only while the state and all sampled texels are unchanged.
- * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+/* Batch consecutive triangles only while the state and all sampled
+ * texels are unchanged. Copyright (c) 2026 shunnag. MIT licence. */
 static BOOL available(void);
 
 typedef struct { DWORD op, first, second; } Layer;
 
-static Layer combine_layer(const State *s, const Combine *c, BOOL alpha)
+static DWORD fixed_arg(unsigned s, BOOL alpha)
 {
-    DWORD local = c->local == 1 ? D3DTA_TFACTOR : D3DTA_DIFFUSE;
-    DWORD texture = D3DTA_TEXTURE;
-    if (alpha ? s->invert_alpha : s->invert_rgb) texture |= D3DTA_COMPLEMENT;
-    DWORD other = c->other == 2 ? D3DTA_TFACTOR : c->other == 1 ? texture : D3DTA_DIFFUSE;
-    Layer l = {D3DTOP_SELECTARG1, local, D3DTA_DIFFUSE};
-    DWORD rep = alpha ? 0 : D3DTA_ALPHAREPLICATE;
-    DWORD f;
-    switch (c->factor & 7) {
-    case 1: f = local; break;
-    case 2: f = other | rep; break;
-    case 3: f = local | rep; break;
-    case 4: f = D3DTA_TEXTURE | rep | (s->invert_alpha ? D3DTA_COMPLEMENT : 0); break;
-    case 5: f = texture; break;
-    default: f = D3DTA_DIFFUSE; break;
+    DWORD m = s & COMPLEMENT ? D3DTA_COMPLEMENT : 0;
+    DWORD a = alpha ? 0 : D3DTA_ALPHAREPLICATE;
+    switch (s & ~COMPLEMENT) {
+    case SRC_ALPHA: return D3DTA_DIFFUSE | a | m;
+    case SRC_CONSTANT: return D3DTA_TFACTOR | m;
+    case SRC_CONSTANT_A: return D3DTA_TFACTOR | a | m;
+    case SRC_TEXTURE: return D3DTA_TEXTURE | m;
+    case SRC_TEXTURE_A: return D3DTA_TEXTURE | a | m;
+    default: return D3DTA_DIFFUSE | m;
     }
-    if (c->factor & 8) f ^= D3DTA_COMPLEMENT;
-    if (c->op == 0 || (c->op == 3 && !c->factor)) {
-        if (c->invert) return (Layer){D3DTOP_ADD, D3DTA_DIFFUSE, D3DTA_DIFFUSE | D3DTA_COMPLEMENT};
+}
+
+static Layer combine_layer(FixedCombine c, BOOL alpha)
+{
+    static const DWORD op[] = {D3DTOP_SELECTARG1, D3DTOP_SELECTARG1, D3DTOP_MODULATE,
+                               D3DTOP_ADD, D3DTOP_SUBTRACT};
+    if (c.op == SELECT_ARG && c.a == SRC_ZERO)
         return (Layer){D3DTOP_SUBTRACT, D3DTA_DIFFUSE, D3DTA_DIFFUSE};
-    }
-    if (c->op == 2) l.first |= rep;
-    else if (c->op == 3) {
-        l.first = other;
-        if (c->factor != 8) {
-            l.op = D3DTOP_MODULATE;
-            l.second = f;
-        }
-    } else if (c->op == 4 || c->op == 5) {
-        if (c->op == 5) l.first |= rep;
-        if (c->factor) {
-            l.op = D3DTOP_ADD;
-            l.second = other;
-        }
-    } else if (c->op == 7 && c->factor == 8) l.first = other;
-    if (c->invert && l.op == D3DTOP_SELECTARG1) l.first ^= D3DTA_COMPLEMENT;
-    return l;
+    if (c.op == SELECT_ARG && c.a == SRC_ONE)
+        return (Layer){D3DTOP_ADD, D3DTA_DIFFUSE, D3DTA_DIFFUSE | D3DTA_COMPLEMENT};
+    return (Layer){op[c.op], fixed_arg(c.a, alpha), fixed_arg(c.b, alpha)};
 }
 
 static DWORD blend_factor(unsigned value, BOOL source)
@@ -57,29 +41,68 @@ static DWORD blend_factor(unsigned value, BOOL source)
     }
 }
 
-enum { HAVE_INPUTS = 1, USE_IMAGE = 2, USE_RGB = 4, USE_ALPHA = 8 };
-
-static unsigned argument_inputs(DWORD a, BOOL alpha)
+static BOOL needs_alpha(const State *s)
 {
-    if ((a & 15) == D3DTA_TEXTURE) return USE_IMAGE;
-    if ((a & 15) != D3DTA_DIFFUSE) return 0;
-    return alpha || (a & D3DTA_ALPHAREPLICATE) ? USE_ALPHA : USE_RGB;
+    return s->test != 7 || s->src == 1 || s->src == 5 || s->dst == 1 || s->dst == 5;
 }
 
 static unsigned required_inputs(void)
 {
-    if (g.inputs) return g.inputs;
-    const State *s = &g.state;
-    Layer rgb = combine_layer(s, &s->rgb, FALSE);
-    Layer alpha = combine_layer(s, &s->alpha, TRUE);
-    unsigned used = HAVE_INPUTS | argument_inputs(rgb.first, FALSE);
-    if (rgb.op != D3DTOP_SELECTARG1) used |= argument_inputs(rgb.second, FALSE);
-    if (s->test != 7 || s->src == 1 || s->src == 5 || s->dst == 1 || s->dst == 5) {
-        used |= argument_inputs(alpha.first, TRUE);
-        if (alpha.op != D3DTOP_SELECTARG1) used |= argument_inputs(alpha.second, TRUE);
+    if (!g.combine.inputs) {
+        const State *s = &g.state;
+        g.combine = combiner(&s->rgb, &s->alpha, s->invert_rgb, s->invert_alpha, needs_alpha(s));
+        if (s->fog == 1) g.combine.inputs |= USE_ALPHA;
     }
-    if (s->fog == 1) used |= USE_ALPHA;
-    return g.inputs = used;
+    return g.combine.inputs;
+}
+
+static void free_programs(void)
+{
+    if (g.active) IDirect3DDevice8_SetPixelShader(g.dev, 0);
+    g.active = 0;
+    for (unsigned j = 0; j < MAX_PROGRAMS; ++j) {
+        CachedProgram *entry = &g.programs[j];
+        if (entry->handle) IDirect3DDevice8_DeletePixelShader(g.dev, entry->handle);
+        entry->handle = 0;
+    }
+}
+
+static BOOL select_program(DWORD handle)
+{
+    if (g.active == handle) return TRUE;
+    if (!success(IDirect3DDevice8_SetPixelShader(g.dev, handle))) return FALSE;
+    g.active = handle;
+    return TRUE;
+}
+
+static BOOL apply_program(const Combiner *c)
+{
+    GlideProgram p;
+    compile_combine(&p, c);
+    DWORD handle = 0;
+    for (unsigned i = 0; i < MAX_PROGRAMS; ++i) {
+        const CachedProgram *entry = &g.programs[i];
+        if (!entry->handle || entry->program.count != p.count) continue;
+        unsigned j = 0;
+        while (j < p.count && entry->program.code[j] == p.code[j]) ++j;
+        if (j == p.count) { handle = entry->handle; break; }
+    }
+    if (!handle) {
+        CachedProgram *entry = &g.programs[g.replace++ % MAX_PROGRAMS];
+        if (entry->handle) {
+            if (entry->handle == g.active && !select_program(0)) return FALSE;
+            if (!success(IDirect3DDevice8_DeletePixelShader(g.dev, entry->handle))) return FALSE;
+            entry->handle = 0;
+        }
+        if (!success(IDirect3DDevice8_CreatePixelShader(g.dev, (const DWORD *)p.code, &handle))) return FALSE;
+        entry->program.count = p.count;
+        memcpy(entry->program.code, p.code, p.count * sizeof *p.code);
+        entry->handle = handle;
+    }
+    float constants[5][4];
+    combine_constants(constants, g.state.constant);
+    return select_program(handle) &&
+           success(IDirect3DDevice8_SetPixelShaderConstant(g.dev, 0, constants, 5));
 }
 
 static BOOL apply_texture(void)
@@ -95,10 +118,14 @@ static BOOL apply_texture(void)
 static BOOL apply_state(void)
 {
     State *s = &g.state;
-    Layer rgb = combine_layer(s, &s->rgb, FALSE), alpha = combine_layer(s, &s->alpha, TRUE);
-    if (s->test == 7 && s->src != 1 && s->src != 5 && s->dst != 1 && s->dst != 5)
-        alpha = (Layer){D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE};
     if (!apply_texture()) return FALSE;
+    FixedCombine r = fixed_combine(g.combine.rgb), a = fixed_combine(g.combine.alpha);
+    if (!r.op || !a.op) {
+        if (!apply_program(&g.combine)) return FALSE;
+    } else if (!select_program(0)) return FALSE;
+    Layer rgb = combine_layer(r, FALSE);
+    Layer alpha = needs_alpha(s) ? combine_layer(a, TRUE) :
+                  (Layer){D3DTOP_SELECTARG1, D3DTA_DIFFUSE, D3DTA_DIFFUSE};
     IDirect3DDevice8 *d = g.dev;
 #define CHECK(expr) do { if (!success(expr)) return FALSE; } while (0)
 #define R(key, v) CHECK(IDirect3DDevice8_SetRenderState(d, D3DRS_##key, (v)))
@@ -189,11 +216,14 @@ static TL project(const Vertex2 *v)
     unsigned fog = s->fog == 1 ? alpha : s->fog == 2 ? table_fog(s->fog_table, v->oow) :
                    s->fog == 3 ? component(v->ooz * (1.f / 257.f)) :
                    s->fog == 4 ? table_fog(s->fog_table, v->z) : 0;
+    unsigned z = 0;
+    if ((used & USE_DEPTH) && v->ooz > 0.f)
+        z = v->ooz >= 65535.f ? 255 : (unsigned)v->ooz >> 8;
     // Glide samples at half-integers. D3D8's first pixel is (0,0).
     float x = v->x - .5f;
     float y = (s->origin ? s->height - v->y : v->y) - .5f;
     return (TL){x, y, !(depth > 0) ? 0 : depth >= 65535 ? 1 : depth * (1.f / 65535.f),
-                q, (alpha << 24) | rgb, (255 - fog) << 24, u, t};
+                q, (alpha << 24) | rgb, ((255 - fog) << 24) | (z << 16), u, t};
 }
 
 static void emit(const TL *a, const TL *b, const TL *c)
@@ -214,8 +244,10 @@ static TL crossing(TL a, TL b, float t)
         rgba |= component(x + (y - x) * t) << shift;
     }
     float start = a.specular >> 24, end = b.specular >> 24;
+    float za = (a.specular >> 16) & 255, zb = (b.specular >> 16) & 255;
     return (TL){a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t,
-                q, rgba, component(start + (end - start) * t) << 24,
+                q, rgba, (component(start + (end - start) * t) << 24) |
+                         (component(za + (zb - za) * t) << 16),
                 a.u + (b.u - a.u) * w, a.v + (b.v - a.v) * w};
 }
 

@@ -188,7 +188,7 @@ def check_raster(path, boards, renderer, *, glide=False, d3d9=False, ddi9=False,
     require(len(rows) == 1, "Expected one RS8 diagnostic interval")
     ends, draws, batches, metal, direct, replays, replayed, refused = map(int, rows[0])
     if glide:
-        frames, per_frame, calls = 6, 68, 12
+        frames, per_frame, calls = 6, 84, 20
     elif d3d9:
         frames, per_frame, calls = DX9_FRAMES + (DX9_DYNAMIC_FRAMES if ddi9 else 0), 4, 2
         if ps13:
@@ -224,7 +224,10 @@ def check_glide(image, api=2):
     rows = list(screen_rows(image, 1024, 768))
     palette = {"R": 0xf800, "G": 0x07e0, "B": 0x001f, "W": 0xffff, "K": 0,
                "C": 0x07ff, "M": 0xf81f, "Y": 0xffe0, "P": (128 >> 3) << 11 | (127 >> 3)}
-    for j, line in enumerate(("RGBWCBMY", "RGBWPBRG", "CMBRYGMB", "KRGYBMCW")):
+    mixtures = [(128,127,128), (127,128,127), (0,255,128), (128,0,128), (128,128,128), (64,64,64)]
+    for n, (r, g, b) in enumerate(mixtures):
+        palette[str(n)] = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)
+    for j, line in enumerate(("RGBWCBMY", "RGBWPBRG", "CMBRYGMB", "KRGYBMCW", "012345YR")):
         for i, code in enumerate(line):
             for y in range(24 + 32*j, 56 + 32*j):
                 for x in range(16 + 32*i, 48 + 32*i):
@@ -232,7 +235,7 @@ def check_glide(image, api=2):
                     rgb = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)
                     if rgb != palette[code]:
                         raise SystemExit(f"Glide pixel ({x}, {y}): expected {palette[code]:04x}, got {rgb:04x}")
-    print(f"Glide {api}: 6 frames, 196,608 guest samples, 32,768 displayed pixels match")
+    print(f"Glide {api}: 6 frames, 245,760 guest samples, 40,960 displayed pixels match")
 
 
 def check_d3d9_rows(rows, software):

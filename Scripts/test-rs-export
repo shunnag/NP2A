@@ -274,6 +274,8 @@ def main():
                          "Guest/Windows2000/Glide/api3.inc", "Guest/Windows2000/Glide/array3.inc",
                          "Guest/Windows2000/Glide/snapshot.inc", "Guest/Windows2000/Glide/check3.inc",
                          "Tests/RS/Voodoo2/Glide/vertex3.c",
+                         "Tests/RS/Voodoo2/Glide/combine.c", "Guest/Windows2000/Glide/combine.h",
+                         "Guest/Windows2000/Glide/program.h",
                          "Guest/Windows2000/Glide/layout.h", "Guest/Windows2000/Glide/draw.inc",
                          "Guest/Windows2000/Glide/state.inc", "Guest/Windows2000/Glide/framebuffer.inc",
                          "Guest/Windows2000/Glide/textures.inc", "Guest/Windows2000/Glide/readme-ja.txt",

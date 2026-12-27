@@ -48,7 +48,7 @@ API(BOOL, grLfbLock, unsigned, unsigned, unsigned, unsigned, BOOL, Mapping2 *);
 API(BOOL, grLfbUnlock, unsigned, unsigned);
 API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, void *);
 
-enum { SIDE = 32, W = SIDE * 8, H = SIDE * 4, LEFT = 16, TOP = 24 };
+enum { SIDE = 32, W = SIDE * 8, H = SIDE * 5, LEFT = 16, TOP = 24 };
 static WORD pixels[H][W + 1], column[SIDE][SIDE + 1];
 static DWORD palette[256];
 static unsigned samples, width, failed_x, failed_y, wanted, actual;
@@ -103,7 +103,8 @@ static BOOL scene(void)
         // Alpha 128 over opaque blue leaves 127 blue. 128:0:127 -> 16:0:15.
         0xf800, 0x07e0, 0x001f, 0xffff, 0x800f, 0x001f, 0xf800, 0x07e0,
         0x07ff, 0xf81f, 0x001f, 0xf800, 0xffe0, 0x07e0, 0xf81f, 0x001f,
-        0x0000, 0xf800, 0x07e0, 0xffe0, 0x001f, 0xf81f, 0x07ff, 0xffff
+        0x0000, 0xf800, 0x07e0, 0xffe0, 0x001f, 0xf81f, 0x07ff, 0xffff,
+        0x83f0, 0x7c0f, 0x07f0, 0x8010, 0x8410, 0x4208, 0xffe0, 0xf800
     };
     grDepthMask(TRUE);
     grBufferClear(0, 0, 65535);
@@ -224,6 +225,35 @@ static BOOL scene(void)
     grFogMode(0);
     tile(22, 0xffff00ff);
     tile(23, 0xff0000ff);
+
+    step = "Combine";
+    grConstantColorValue(0x800000ff);
+    grAlphaCombine(1, 0, 1, 2, FALSE);
+    // Interpolate from green to a magenta texel with constant alpha 128.
+    grColorCombine(7, 3, 0, 1, FALSE);
+    tile(32, 0xff00ff00);
+    grColorCombine(7, 3, 0, 1, TRUE);
+    tile(33, 0xff00ff00);
+    grColorCombine(4, 3, 0, 2, FALSE);
+    tile(34, 0xff00ff00);
+    grColorCombine(0x10, 8, 0, 0, FALSE);
+    tile(35, 0xff00ff00);
+    grColorCombine(3, 2, 0, 0, FALSE);
+    tile(36, 0xffffffff);
+    grAlphaCombine(1, 0, 2, 0, FALSE);
+    grColorCombine(2, 0, 0, 0, FALSE);
+    draw(37, 0xff000000, 16384, 1, 0, 0, FALSE);
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaTestFunction(4);
+    grAlphaTestReferenceValue(32);
+    grAlphaCombine(6, 8, 0, 2, FALSE);
+    tile(38, 0x40ffff00);
+    grConstantColorValue(0);
+    grAlphaTestReferenceValue(160);
+    grAlphaCombine(7, 3, 0, 2, TRUE);
+    tile(39, 0x80ff0000);
+    grAlphaTestFunction(7);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
 
     step = "LFB read";
     for (unsigned y = 0; y < H; ++y) pixels[y][W] = 0x49c3;
