@@ -2,7 +2,7 @@
 
 [デスクトップの準備](windows2000-desktop.md) · [ホイール](windows2000-wheel.md) · [測定方法](windows2000-performance.md) · [開発者向けの切り出し](port.md)
 
-文字の多い画面で試したいのは、**NP21/W 専用ディスプレイドライバ for Windows 2000 0.3** と **1024×768、True Color（32ビット）** の組み合わせです。2 CPUと86音源で試しました。[配布元](https://simk98.github.io/np21w/download.html)は不安定な場合があると案内しています。最初はWindowsを終了し、HDDを複製してから試してください。Windows付属のドライバで使えるXe10も引き続き選べます。
+文字の多い画面で試したいのは、**NP21/W 専用ディスプレイドライバ for Windows 2000 0.4** と **1024×768、True Color（32ビット）** の組み合わせです。2 CPUと86音源で試しました。[配布元](https://simk98.github.io/np21w/download.html)は不安定な場合があると案内しています。最初はWindowsを終了し、HDDを複製してから試してください。Windows付属のドライバで使えるXe10も引き続き選べます。
 
 ## 使い方
 
@@ -35,7 +35,13 @@ open -n -a "$PWD/out/NP2A-RS.app" "$disk" --args --windows-2000 "$disk" --displa
 
 `--output` を省略すると検証だけで終了します。指定した場合も、導入、モニター変更、再起動後の画面・CPU確認を通過した場合に限り、正常な再起動時点のディスクを保存します。ホイールを指定した場合は別の複製でスクロールと復元も試します。入力HDIの変更を前後のSHA-256で検査し、既存の出力先には上書きしません。Windowsの登録情報が入るため、手元の非共有フォルダを選んでください。
 
-ゲストで実行するのは[NDSETのソース](../../Tests/RS/ND2/setup.c)からその場で作る導入ツールです。Windowsの[デバイス登録](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdicreatedeviceinfoa)と[モニター設定](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-changedisplaysettingsexa)を使います。複製の中で、0.3のディスク全体のSHA-256と、署名確認画面の日本語のタイトル、機器名、選択ボタンの画像がすべて一致した場合に一度だけ「はい」を選びます。署名ポリシーは変更しません。画面テーマ、表示言語、起動時間などが異なると途中で停止する場合があります。その場合は上記の手動手順で導入してください。
+ゲストで実行するのは[NDSETのソース](../../Tests/RS/ND2/setup.c)からその場で作る導入ツールです。Windowsの[デバイス登録](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdicreatedeviceinfoa)と[モニター設定](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-changedisplaysettingsexa)を使います。複製の中で、0.4または0.3のディスク全体のSHA-256と、署名確認画面の日本語のタイトル、機器名、選択ボタンの画像がすべて一致した場合に一度だけ「はい」を選びます。署名ポリシーは変更しません。画面テーマ、表示言語、起動時間などが異なると途中で停止する場合があります。その場合は上記の手動手順で導入してください。
+
+### 0.4で確認した範囲
+
+Xe10を使用していた日本語版Windows 2000 SP4の複製で0.4を導入し、再起動して表示の切り替えを確認しました。2 CPU、倍率32、PCIなし、86音源、1024×768、32ビットで、通常の矩形描画305,019画素、日本語を含む文字237,237画素、色の合成・拡大縮小・画面内コピー各271,128画素がWindowsの参照と一致しました。合計は1,355,640画素です。下の性能比較は0.3での測定です。
+
+0.4で追加されたデバイス依存ビットマップ（DDB）の高速化には、対応するホストの機能フラグが必要です。RSの専用ディスプレイは従来の64 MiBの範囲を使用します。RS-GPUの3D機能には[RS専用ドライバ](windows2000-dx9.md)を使います。
 
 ## 画面に何が変わるか
 
@@ -103,7 +109,7 @@ Scripts/test-rs-mouse --pointer --hdi "$disk"
 
 ## 実装の境界
 
-[NP21/W rev108β7の公開ソース](https://simk98.github.io/np21w/download.html)の `wab/npdisp2k/npdisp_w2k.h`、`npdisp_w2k_text.cpp`、`npdisp_w2k.cpp` を参照しました。Windows版が使う描画APIの移植は不要です。Mac側では[独立したCの実装](../../Sources/NP2Core/rs/nd2.c)が、ゲストメモリのページ変換と32ビットの画素配列だけで動作します。`Scripts/export-rs --component nd2` で単独の試験と一緒に切り出せます。実機のCirrus、PC-9801の標準画面、音源には影響しません。
+[NP21/W rev108β8とβ7の公開ソース](https://simk98.github.io/np21w/download.html)の `wab/npdisp2k/npdisp_w2k.h`、`npdisp_w2k_text.cpp`、`npdisp_w2k.cpp` を参照しました。Windows版が使う描画APIの移植は不要です。Mac側では[独立したCの実装](../../Sources/NP2Core/rs/nd2.c)が、ゲストメモリのページ変換と32ビットの画素配列だけで動作します。`Scripts/export-rs --component nd2` で単独の試験と一緒に切り出せます。実機のCirrus、PC-9801の標準画面、音源には影響しません。
 
 - **画面の一部が隠れている場合**　最大64個の重ならない可視領域をまとめた画面転送にも対応します。公開版0.3がこの形式を使わなかった条件を、[試作ドライバRS2Dで検証](windows2000-rs2d.md)しました。環境変数 `NP2A_RS_NPDISP_REGIONS=0` でこの機能だけを無効にできます。
 - [DrvTextOut](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvtextout)のうち単色のコピーを対象にします。1要求に最大256字、各256×256以内、最大64個のクリップ矩形を処理し、ゲストのアドレスを処理後まで保持しません。
@@ -114,8 +120,12 @@ Scripts/test-rs-mouse --pointer --hdi "$disk"
 - [DrvSetPointerShape](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvsetpointershape)のANDとXORマスク、24/32ビットカラー、乗算済みアルファを扱います。8/16ビットの色付きマスクは対象外です。形状と位置は保存状態に含め、合成済みのMac側バッファは復帰時に作り直します。
 - 切り分け用にリセット時の環境変数 `NP2A_RS_NPDISP_TEXT=0`、`NP2A_RS_NPDISP_EFFECTS=0`、`NP2A_RS_NPDISP_SCALE=0`、`NP2A_RS_NPDISP_POINTER=0` で個別に無効化できます。ポインタを保存した状態は有効のまま読み込んでください。
 
+### rev108β8の通信で注意する点
+
+制御領域の版は `0x10003` のままです。β8の `HOSTCALL_SUBMIT` はオフセット `0x44` と `0x48`、`0x100` から `0x17c` を使います。ここには既にRSの画面切り替え、RGB565対応の判定、RS-Mixの音量レジスタがあります。RSは `HOSTCALL_SUBMIT`、`HOST_DDB`、`HOST_DDB_VRAM`、`HOST_RECT_GEOMETRIC` を通知しません。導入時のファイル検査と実行時の機能判定は独立しています。
+
 ## NP21/Wでの再検証
 
 [拡大縮小の差分](../../Patches/NP21W/README.md#windows-2000で拡大縮小後の色を合わせる)は単独で試せます。[RSSCALE](../../Tests/RS/Work/win32-scale.c)では各画素に元の列番号・行番号を色として入れ、7つの条件と計測後の画面をWindowsのDIBと照合します。幅116と117のように辺の長さが1しか変わらない試験でWindowsが拡大縮小要求を送らない例もあり、こうしたケースはゲストの結果をそのまま使います。
 
-線と色については、[NP21/WのC++に対する独立した差分と試験](../../Patches/NP21W/README.md#windows-2000のnpdispで線透過色半透明グラデーションを処理する)も用意しました。転送と画面の更新には上流の処理を使います。Windows 2000の実際の要求を一時ビルドで検査した結果と、Windowsホストでの確認が残る範囲を分けて記録しています。
+線と色については、[NP21/WのC++に対する独立した差分と試験](../../Patches/NP21W/README.md#β8の矩形グラデーションを日本語版windows-2000-sp4と比べる)も用意しました。転送と画面の更新には上流の処理を使います。Windows 2000の実際の要求を一時ビルドで検査した結果と、Windowsホストでの確認が残る範囲を分けて記録しています。

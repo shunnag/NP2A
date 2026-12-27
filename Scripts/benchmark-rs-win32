@@ -51,13 +51,20 @@ DESKTOP_APIS = {
 }
 # SHA-256 of each unmodified HDM on the official NP21/W downloads page.
 # Keep optional, user-supplied media separate from our own tools.
+DISPLAY_DISKS = {
+    "1637ede25d54c524b98233a7eb566a14f494300f79ae9a3710d2f3b3323596e0": "0.3",
+    "c99e34492c24048e2671901030bcda6fd7000d62bbf81da5f5f29c8f5d338316": "0.4",
+}
 DRIVERS = {
     "hstdrvnt/hstdrvnt.hdm": ("HSTDRVNT.HDM", "17f3aadc588941d7fe89792b582e3d3c71b959d04d216b3e8a732e563f7c206e"),
     "npjoy.hdm": ("NPJOY.HDM", "9368a4b92438d8f8b6ce192a28852898c95371d2a525e13ec61218e43212d673"),
     "npstor/npstor.hdm": ("NPSTOR.HDM", "697169ea6fe20dfb6f9cad48a8021efe49ee387da0d7fb7ee20c12b2ac0dd850"),
-    "npdisp2k.hdm": ("NPDISP2K.HDM", "1637ede25d54c524b98233a7eb566a14f494300f79ae9a3710d2f3b3323596e0"),
+    "npdisp2k.hdm": ("NPDISP2K.HDM", DISPLAY_DISKS),
     "npmouse/npmouse.hdm": ("NPMOUSE.HDM", "aa14c386d0750cc1531594b533f86db01d5dcd5059b20eaa7d78ceab2ddad622"),
-    "snd86wdm.hdm": ("SND86WDM.HDM", "0462cf56dbb13f4d88a4c529925f56b6f9cf65bf414870d0703659278a029a9d"),
+    "snd86wdm.hdm": ("SND86WDM.HDM", {
+        "0462cf56dbb13f4d88a4c529925f56b6f9cf65bf414870d0703659278a029a9d": "0.5",
+        "2ac910ad1a23d9f7b6b705cb75c2f7a13d0524973a74f955e3cbaedef90cc625": "0.7",
+    }),
     "npsysprt/npsysprt.HDM": ("NPSYSPRT.HDM", "f5863fde12b31db349f125e3fbe9e4e2ba27dbf3616f647c3024e6c87e193486"),
 }
 
@@ -91,7 +98,8 @@ def driver_disk(path):
             raise ValueError(f"Expected one supported NP21/W disk in {path}")
         name, expected = DRIVERS[disks[0].filename]
         raw = archive.read(disks[0])
-        if hashlib.sha256(raw).hexdigest() != expected:
+        revisions = (expected,) if isinstance(expected, str) else expected
+        if hashlib.sha256(raw).hexdigest() not in revisions:
             raise ValueError(f"Unrecognised revision of {name}. Check the official archive and documentation.")
         return name, raw
 
@@ -215,6 +223,7 @@ def build(tmp, groups, rounds, *, timing=False, desktop=False, loops=False):
                   "RSINFO.EXE   CPU masks, video, waveOut and MIDI. Plays two test tones.",
                   "             RSINFO - - lists devices silently. RSINFO 0 - tests PCM #0.",
                   "             RSINFO - 1 tests only MIDI #1 if listed. Use the numbers above.",
+                  "             close_ms: guest time for waveOutUnprepareHeader and waveOutClose.",
                   "RSDESK.EXE   Keep its window visible. Draws 256 frames, then writes",
                   "             and verifies a new 2 MiB temporary file in %TEMP%.",
                   "             Requires 16 MiB free. The file is deleted when closed.",
@@ -259,7 +268,12 @@ def main():
     if args.output.exists() or not 1 <= args.groups <= 65534 or not 1 <= args.rounds <= 256:
         p.error("choose a new directory, 1..65534 groups and 1..256 rounds")
     try:
-        drivers = dict(driver_disk(path) for path in args.driver)
+        drivers = {}
+        for path in args.driver:
+            name, data = driver_disk(path)
+            if name in drivers and drivers[name] != data:
+                p.error(f"Choose one revision of {name}")
+            drivers[name] = data
     except (ValueError, OSError, zipfile.BadZipFile, RuntimeError) as error:
         p.error(str(error))
     with tempfile.TemporaryDirectory(prefix="np2a-rs-win32-") as d:

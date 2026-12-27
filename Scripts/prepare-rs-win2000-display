@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prepare a private copy of a shut-down two-CPU Windows 2000 SP4 HDI.
 Requires the Japanese PC-98 installation, automatic administrator logon,
-800x600 Xe10 and the original NPDISP2K.HDM 0.3. Confirms only the matching
+800x600 Xe10 and the original NPDISP2K.HDM 0.3 or 0.4. Confirms only the matching
 Japanese unsigned-driver prompt on this temporary copy. Optionally add RSMOUSE
 on top of the existing NPMOUSE 1.1. No copy is kept without --output.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -22,8 +22,10 @@ WIN = runpy.run_path(str(ROOT / "Scripts/benchmark-rs-win32"))
 
 def media(tmp, llvm, disk):
     data = disk.read_bytes()
-    if hashlib.sha256(data).hexdigest() != WIN["DRIVERS"]["npdisp2k.hdm"][1]:
-        raise SystemExit("Expected the original Windows 2000 NPDISP 0.3 disk (NPDISP2K.HDM)")
+    version = WIN["DISPLAY_DISKS"].get(hashlib.sha256(data).hexdigest())
+    if version is None:
+        raise SystemExit("Expected the original Windows 2000 NPDISP 0.3 or 0.4 disk (NPDISP2K.HDM)")
+    print(f"Verified NPDISP {version} disk", flush=True)
     files = WIN["MEDIA"]["read_disk"](data)
     tools, lib = llvm / "bin", llvm / "i686-w64-mingw32/lib"
     obj, exe = tmp / "ndset.obj", tmp / "NDSET.EXE"

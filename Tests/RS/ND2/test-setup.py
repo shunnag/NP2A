@@ -4,6 +4,7 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 from contextlib import redirect_stdout
 from io import StringIO
+import hashlib
 import os
 from pathlib import Path
 import runpy
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
 SCRIPT = Path(__file__).resolve().parents[3] / "Scripts/prepare-rs-win2000-display"
 SETUP = runpy.run_path(str(SCRIPT))
@@ -95,6 +97,23 @@ class DisplayCopies(unittest.TestCase):
     def test_known_media_only(self):
         with self.assertRaisesRegex(SystemExit, "original Windows"):
             SETUP["media"](self.root, self.root, self.original)
+
+    def test_display_revisions(self):
+        win = SETUP["WIN"]
+        self.assertEqual(set(win["DISPLAY_DISKS"].values()), {"0.3", "0.4"})
+        archive = self.root / "test.zip"
+        disk = bytes(1232 * 1024)
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("npdisp2k.hdm", disk)
+        with self.assertRaisesRegex(ValueError, "Unrecognised revision"):
+            win["driver_disk"](archive)
+        with patch.dict(win["DISPLAY_DISKS"], {hashlib.sha256(disk).hexdigest(): "test"}):
+            self.assertEqual(win["driver_disk"](archive), ("NPDISP2K.HDM", disk))
+            changed = b"X" + disk[1:]
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("npdisp2k.hdm", changed)
+            with self.assertRaisesRegex(ValueError, "Unrecognised revision"):
+                win["driver_disk"](archive)
 
     def test_stops_if_any_boot_fails(self):
         for step in ("--install-display", "--select-display", "--verify-display"):

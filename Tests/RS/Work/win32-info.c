@@ -112,6 +112,7 @@ static unsigned tone(unsigned id)
     show_count("PCM #", id);
     show_count(" 441 Hz / 1 s (44.1 kHz 16 bit) open=", rc);
     if (!rc) {
+        unsigned closing = 0;
         rc = waveOutPrepareHeader(h, &head, sizeof(head));
         if (!rc) {
             unsigned start = GetTickCount();
@@ -126,11 +127,18 @@ static unsigned tone(unsigned id)
                     rc = 0xffff;
                 }
             }
+            closing = GetTickCount();
             unsigned result = waveOutUnprepareHeader(h, &head, sizeof(head));
             if (!rc) rc = result;
         }
         unsigned result = waveOutClose(h);
         if (!rc) rc = result;
+        if (!rc) {
+            /* Include unprepare, exclude playback, polling and console output. */
+            unsigned elapsed = GetTickCount() - closing;
+            mark(19, elapsed);
+            show_count(" close_ms=", elapsed);
+        }
     }
     if (rc) show_count(" error=", rc);
     write_line("\r\n");

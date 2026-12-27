@@ -20,6 +20,7 @@ static uint32_t clocks;
 static int observe_halt, recording;
 static uint64_t halts[RS_CPUS];
 static unsigned width, height, depth, pcm, midi, guest_ms;
+static unsigned pcm_close_ms;
 static struct {
     uint64_t host, process;
     uint32_t clocks;
@@ -168,8 +169,13 @@ void rs_test_win32_mark(unsigned n, unsigned value)
         midi = value >> 16;
         phase = 117;
         return;
+    case 19:
+        if (phase != 117 || !pcm) break;
+        pcm_close_ms = value;
+        phase = 118;
+        return;
     case 18:
-        if (phase != 117 || value) break;
+        if (phase != (pcm ? 118u : 117u) || value) break;
         phase = 18;
         return;
     case 20: case 22: case 24:
@@ -297,6 +303,7 @@ API int rs_test_win32_display(unsigned expected, unsigned w, unsigned h, unsigne
     }
     printf("RSINFO OK processors=%u active=%x display=%ux%ux%u pcm=%u midi=%u peak=%u\n",
            count, active_mask, width, height, depth, pcm, midi, peak);
+    if (pcm) printf("RSINFO waveOut unprepare and close guest_ms=%u\n", pcm_close_ms);
     phase = 0;
     return 0;
 }

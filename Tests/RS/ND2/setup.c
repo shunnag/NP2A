@@ -1,5 +1,5 @@
 /* Only built into a disposable test floppy. Install the user's original
- * NPDISP 0.3 driver or a separately compiled RS2D test, then verify one
+ * NPDISP 0.3 or 0.4 driver or a separately compiled RS2D test, then verify one
  * primary monitor after another cold boot. The driver policy is unchanged.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #define WIN32_LEAN_AND_MEAN
