@@ -94,6 +94,62 @@ static void metal_depth9(bool wide, bool compute, bool replay)
     state = saved;
 }
 
+// Each pair of triangles has constant W and Z. Use ordinary projection
+// matrices, including a translation in Z, and a subrange of the D24 plane.
+// The expected depth comes from the input coordinates, not a second draw.
+static void metal_constant_w(bool replay)
+{
+#pragma clang fp contract(off)
+    enum { COLS = 12, ROWS = 8, SIDE = 32, W = COLS*SIDE, H = ROWS*SIDE, N = COLS*ROWS };
+    typedef struct { float x, y, w; uint32_t diffuse; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = W, .height = H, .vertices = 0x100000, .bytes = 4*N*sizeof(Vertex),
+        .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*N,
+        .stride = sizeof(Vertex), .fvf = 0x42, .style = {.cull = 1, .shade = 2,
+            .stage = {.color = 1, .alpha = 1}, .z = 1, .write_z = 1, .compare_z = 8}};
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    RS8Transform t = {.width = W, .height = H};
+    for (unsigned j = 0; j < 4; ++j) t.world[5*j] = t.view[5*j] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    const float offset = -.1f, scale[] = {1.000333f, .5125f, .11427f};
+    const float range[][2] = {{0,1}, {.125f,.75f}, {.752f,.9f}};
+    memcpy(&t.projection[14], &offset, 4);
+    for (unsigned m = 0; m < 3; ++m) for (unsigned r = 0; r < 3; ++r) {
+        memcpy(&t.projection[10], &scale[m], 4);
+        memcpy(&t.near_z, &range[r][0], 4);
+        memcpy(&t.far_z, &range[r][1], 4);
+        Vertex *v = (Vertex *)input;
+        uint16_t *ix = (uint16_t *)(input + 0x10000);
+        unsigned expected[N];
+        for (unsigned n = 0; n < N; ++n) {
+            float w = 1.03125f + n * .171875f;
+            for (unsigned j = 0; j < 4; ++j) {
+                float x = (n%COLS + j%2) * SIDE - .5f, y = (n/COLS + j/2) * SIDE - .5f;
+                v[4*n+j] = (Vertex){(2*x/W-1)*w, (1-2*y/H)*w, w, ~0u};
+            }
+            static const unsigned order[] = {0,1,2,2,1,3};
+            for (unsigned j = 0; j < 6; ++j) ix[6*n+j] = 4*n + order[j];
+            float ndc = (w * scale[m] + offset) / w;
+            float ref = fmaf(range[r][1] - range[r][0], ndc, range[r][0]);
+            expected[n] = (unsigned)round(ref * 16777215.);
+        }
+        memset(target.view[0].xrgb, 0, H*target.view[0].stride*4);
+        RS8View z = mesh_ramp_draw(&d, &q, &t, replay);
+        for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+            unsigned at = y*z.stride + x;
+            assert(z.xrgb[at] && (z.d24s8[at] >> 8) == expected[y/SIDE*COLS + x/SIDE]);
+        }
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // In clip space the two base corners have W=1, z=3/4 (or 1/4).
 // The top corner crosses the eye and the near (or far) plane. The
 // surviving edge lies at W=1/4. Its Y and the depth at every row can

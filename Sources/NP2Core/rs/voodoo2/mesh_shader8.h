@@ -173,18 +173,25 @@
     // Interpolate Z and W-Z in homogeneous space. The common perspective
     // divisor cancels, even on a triangle with a vertex on the eye plane.
     // Measure from the nearer endpoint to retain low bits at both ends.
-    // Use the rasterizer plane for slope bias and constant depth, where
-    // dividing two interpolated values could break a later EQUAL test.
+    // Keep the rasterizer plane for slope bias and for constant depth
+    // with varying W, where interpolation can break a later EQUAL test.
+    // With constant Z and W the rasterizer's viewport conversion can
+    // differ by two D24 codes. Use the CPU's division and viewport FMA.
     inline uint meshDepth(constant Material &m, float z, float2 clipZ, float2 depthRange) {
         float dz = depthOffset(m);
         if (m.output.slope || m.depth.d24s8) {
             float slope = max(abs(dfdx(z)), abs(dfdy(z)));
             if (m.output.slope) dz += as_type<float>(m.output.slope) * slope;
             float w = clipZ.x + clipZ.y;
-            if (m.depth.d24s8 && slope > 0.f && w > 0.f && isfinite(w)) {
+            float dw = max(abs(dfdx(w)), abs(dfdy(w)));
+            if (m.depth.d24s8 && w > 0.f && isfinite(w)) {
                 float range = depthRange.y - depthRange.x;
-                z = clipZ.x < clipZ.y ? depthRange.x + range * saturate(clipZ.x / w)
-                                      : depthRange.y - range * saturate(clipZ.y / w);
+                if (slope > 0.f) {
+                    z = clipZ.x < clipZ.y ? depthRange.x + range * saturate(clipZ.x / w)
+                                          : depthRange.y - range * saturate(clipZ.y / w);
+                } else if (dw == 0.f) {
+                    z = fma(range, saturate(clipZ.x / w), depthRange.x);
+                }
             }
         }
         return encodeDepth(m, z + dz);

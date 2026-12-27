@@ -644,7 +644,7 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     float half_w = .5f * t->width, half_h = .5f * t->height;
     v->x = fmaf(ndc.x, half_w, t->x + half_w);
     v->y = fmaf(-ndc.y, half_h, t->y + half_h);
-    v->z = c->z0 + (c->z1 - c->z0) * fmaxf(0.f, fminf(1.f, ndc.z));
+    v->z = fmaf(c->z1 - c->z0, fmaxf(0.f, fminf(1.f, ndc.z)), c->z0);
     v->rw = c->sampled ? rw : 1.f;
     v->u = p->uv.x;
     v->v = p->uv.y;
