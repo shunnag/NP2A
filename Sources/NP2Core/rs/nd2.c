@@ -725,7 +725,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_SCAN: return d->scan_base;
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_GPU_FEATURES:
-        return d->gpu ? ND2_FEATURE_TAG | ND2_D24S8 | ND2_ARGB_TARGET | ND2_SEPARATE_ALPHA : 0;
+        return d->gpu ? ND2_FEATURE_TAG | ND2_D24S8 | ND2_ARGB_TARGET |
+                        ND2_SEPARATE_ALPHA | ND2_TWO_SIDED : 0;
     case ND2_HAS_XRGB: return d->output ? ND2_XRGB : 0;
     case ND2_HAS_565: return d->output ? ND2_RGB565 : 0;
     case 0x28:

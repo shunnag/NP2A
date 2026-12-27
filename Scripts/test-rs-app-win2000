@@ -173,52 +173,36 @@ def dx8_layout(boards):
 
 
 DX9_FRAMES = 6 * 4  # 3 resolutions, 2 formats, 4 passes
-DX9_DYNAMIC_FRAMES = 6  # one state-block and dynamic-stream pass per mode
-DX9_SURFACE_FRAMES = 6  # one offscreen target and two stretch blits per mode
-DX9_PS13_FRAMES = 6  # two overlapping pixel shaders per mode
-DX9_PS14_FRAMES = 12  # fixed six-stage cascade, then two-phase depth and a dependent read
-DX9_VS20_FRAMES = 12  # eight streams and fog, then control flow and relative indexing
-DX9_NPOT_FRAMES = 24  # wrap/clamp, mip and seam, SetLOD, power-of-two control
-DX9_PS20_FRAMES = 18  # projected depth, biased dependent read and paired shaders
-DX9_OUTPUT_FRAMES = 12  # color masks and five blend operations
-DX9_MESH_FRAMES = 12  # identical indexed geometry with ps_1_1 and ps_2_0
-DX9_BIAS_FRAMES = 12  # floating depth offset and constant blend factor
-DX9_STENCIL_FRAMES = 18  # all operations, comparison outcomes and depth switches
-DX9_RTT_FRAMES = 6  # two draws from the same render target texture in one scene
-DX9_ALPHA_FRAMES = 3  # one ARGB target with separate blending per 32-bit mode
 
-# Each switch runs the indicated test and all earlier probes. Only
-# the surfaces flag differs from the corresponding guest option.
+# Each switch runs the indicated test and all earlier probes. Record
+# the additional guest frames with the switch. Only the surfaces flag
+# differs from the corresponding guest option.
 DX9_PROBES = {
-    "ddi9": "dynamic resources and scissors on DDI 9",
-    "surfaces": "offscreen transfers",
-    "ps13": "ps_1_2 and ps_1_3 depth",
-    "ps14": "two-phase ps_1_4",
-    "vs20": "static flow in vs_2_0",
-    "npot": "11x7 managed mipmaps",
-    "ps20": "ps_2_0 and paired shaders",
-    "output": "color masks and blend operations",
-    "mesh": "multipass depth comparisons",
-    "bias": "depth bias and blend factor",
-    "stencil": "D24S8, stencil operations and depth surface switches",
-    "rtt": "render to texture and sample it twice, including ARGB readback",
-    "alpha": "independent RGB and alpha blending",
+    "ddi9": (6, "dynamic resources and scissors on DDI 9"),
+    "surfaces": (6, "offscreen transfers"),
+    "ps13": (6, "ps_1_2 and ps_1_3 depth"),
+    "ps14": (12, "two-phase ps_1_4"),
+    "vs20": (12, "static flow in vs_2_0"),
+    "npot": (24, "11x7 managed mipmaps"),
+    "ps20": (18, "ps_2_0 and paired shaders"),
+    "output": (12, "color masks and blend operations"),
+    "mesh": (12, "multipass depth comparisons"),
+    "bias": (12, "depth bias and blend factor"),
+    "stencil": (18, "D24S8, stencil operations and depth surface switches"),
+    "rtt": (6, "render to texture and sample it twice, including ARGB readback"),
+    "alpha": (3, "independent RGB and alpha blending"),
+    "twoside": (6, "clockwise and counterclockwise stencil tests in the same draw"),
 }
 
 
-def dx9_frames(ddi9, ps13, ps14, vs20, npot, ps20, output, mesh, bias, stencil, rtt=False, alpha=False):
-    # Offscreen transfers count as guest frames but never issue RS8_END.
-    return (DX9_FRAMES + DX9_DYNAMIC_FRAMES * ddi9 + DX9_PS13_FRAMES * ps13 +
-            DX9_PS14_FRAMES * ps14 + DX9_VS20_FRAMES * vs20 + DX9_NPOT_FRAMES * npot +
-            DX9_PS20_FRAMES * ps20 + DX9_OUTPUT_FRAMES * output + DX9_MESH_FRAMES * mesh +
-            DX9_BIAS_FRAMES * bias + DX9_STENCIL_FRAMES * stencil + DX9_RTT_FRAMES * rtt +
-            DX9_ALPHA_FRAMES * alpha)
+def dx9_counts(probes):
+    require(probes.keys() <= DX9_PROBES.keys(), "Unknown Direct3D 9 probe")
+    return {name: frames if probes.get(name) else 0 for name, (frames, _) in DX9_PROBES.items()}
 
 
 def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False,
-                 d3d9=False, ddi9=False, surfaces=False, software=False, ps13=False, ps14=False, vs20=False,
-                 npot=False, ps20=False, output=False, mesh=False, bias=False, stencil=False, rtt=False,
-                 alpha=False):
+                 d3d9=False, software=False, **probes):
+    require(d3d9 or not probes, "Direct3D 9 probe on another API")
     # Keep private file paths and unrelated app output out of test logs.
     rows = re.findall(rb"^RS8 ends=(\d+) draws=(\d+) batches=(\d+) metal=(\d+) direct=(\d+) "
                       rb"replays=(\d+) replayed=(\d+) refused=(\d+)$", (path / "log").read_bytes(), re.M)
@@ -226,54 +210,60 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         return  # Older apps still provide the on-screen test.
     require(len(rows) == 1, "Expected one RS8 diagnostic interval")
     ends, draws, batches, metal, direct, replays, replayed, refused = map(int, rows[0])
+    n = dx9_counts(probes)
     if glide:
         frames, per_frame, calls = 6, 149 if glide_pair else 116 if glide_key else 84, 20
     elif d3d9:
-        frames = dx9_frames(ddi9, ps13, ps14, vs20, npot, ps20, output, mesh, bias, stencil, rtt, alpha)
+        # Offscreen transfers count as guest frames but never issue RS8_END.
+        frames = DX9_FRAMES + sum(n.values()) - n["surfaces"]
         per_frame, calls = 4, 2
     else:
         frames, per_frame, calls = dx8_layout(boards)[2], 6 * 2 * 32, 12
     faces = frames * per_frame
     minimum_draws = frames * calls
-    if ps20:
+    if n["ps20"]:
         # The two pretransformed probes use one strip each. The paired
         # vertex / pixel probe has two overlapping strips per mode.
         faces -= 24
         minimum_draws -= 12
-    if output:
+    if n["output"]:
         # Five strips per frame instead of two.
-        faces += 6 * DX9_OUTPUT_FRAMES
-        minimum_draws += 3 * DX9_OUTPUT_FRAMES
-    if mesh:
+        faces += 6 * n["output"]
+        minimum_draws += 3 * n["output"]
+    if n["mesh"]:
         # Each pass uses an 8x8 grid instead of a quad.
-        faces += (2 * 128 - 4) * DX9_MESH_FRAMES
-    if bias:
+        faces += (2 * 128 - 4) * n["mesh"]
+    if n["bias"]:
         # Five strips for depth, three for constant blending.
-        faces += 4 * DX9_BIAS_FRAMES
-        minimum_draws += 2 * DX9_BIAS_FRAMES
-    if stencil:
+        faces += 4 * n["bias"]
+        minimum_draws += 2 * n["bias"]
+    if n["stencil"]:
         # 16, 10 and 5 strips respectively, including the D16 pass.
-        extra_draws = (16 + 10 + 5 - 3 * 2) * (DX9_STENCIL_FRAMES // 3)
+        extra_draws = (16 + 10 + 5 - 3 * 2) * (n["stencil"] // 3)
         faces += extra_draws * 2
         minimum_draws += extra_draws
-    if rtt:
+    if n["rtt"]:
         # In addition to the two on-screen strips, draw two strips
         # into R5G6B5 and three into ARGB per resolution. Software VP
         # splits each strip touching the top-left corner into two fans.
-        targets = (2 + 3) * (DX9_RTT_FRAMES // 2) * (2 if software else 1)
+        targets = (2 + 3) * (n["rtt"] // 2) * (2 if software else 1)
         faces += 2 * targets
         minimum_draws += targets
-    if alpha:
+    if n["alpha"]:
         # Eight ARGB strips, then one on-screen quad. Software VP
         # clips the first strip on two edges and the others on one.
-        minimum_draws += (8 * (2 if software else 1) + 1 - calls) * DX9_ALPHA_FRAMES
+        minimum_draws += (8 * (2 if software else 1) + 1 - calls) * n["alpha"]
         target_faces = 4 + 7 * 3 if software else 8 * 2
-        faces += (target_faces + 2 - per_frame) * DX9_ALPHA_FRAMES
-    if surfaces:
+        faces += (target_faces + 2 - per_frame) * n["alpha"]
+    if n["twoside"]:
+        # Eight triangles in one list and four two-triangle strips.
+        minimum_draws += (5 - calls) * n["twoside"]
+        faces += (16 - per_frame) * n["twoside"]
+    if n["surfaces"]:
         # The offscreen pass goes through XPDM_STORE before the blits.
         # Only the other passes issue an RS8_END for the active target.
         # The -0.5 edges become two clipped fans with software VP.
-        offscreen_draws = DX9_SURFACE_FRAMES * (2 if software else 1)
+        offscreen_draws = n["surfaces"] * (2 if software else 1)
         minimum_draws += offscreen_draws
         faces += 2 * offscreen_draws
     print(f"RS8 ends={ends} draws={draws} batches={batches} metal={metal} direct={direct} "
@@ -341,14 +331,12 @@ def check_d3d9_rows(rows, software):
     require(count == 768, "Expected 768 RSDX9 rows")
 
 
-def check_d3d9(image, software, ddi9=False, surfaces=False, ps13=False, ps14=False, vs20=False,
-               npot=False, ps20=False, output=False, mesh=False, bias=False, stencil=False, rtt=False,
-               alpha=False):
+def check_d3d9(image, software, **probes):
     check_d3d9_rows(screen_rows(image, 1024, 768), software)
     vp = "software" if software else "hardware"
-    extra = DX9_SURFACE_FRAMES if surfaces else 0
-    frames = dx9_frames(ddi9, ps13, ps14, vs20, npot, ps20, output, mesh, bias, stencil, rtt, alpha) + extra
-    readbacks = extra + (DX9_RTT_FRAMES // 2 if rtt else 0) + DX9_ALPHA_FRAMES * alpha
+    n = dx9_counts(probes)
+    frames = DX9_FRAMES + sum(n.values())
+    readbacks = n["surfaces"] + n["rtt"] // 2 + n["alpha"]
     print(f"Direct3D 9: {vp} VP, 5 resets, {frames} frames, "
           f"{frames*128*128+readbacks*64*64:,} guest samples, 786,432 displayed pixels match")
 
@@ -906,7 +894,7 @@ def options(argv=None, *, training=False):
     probe.add_argument("--rsdx9-fd", type=int, metavar="FRAME", help="test the system Direct3D 9 HAL on RS-GPU")
     p.add_argument("--rsdx9-sw", action="store_true", help="use Direct3D 9 software vertex processing")
     previous = ""
-    for name, description in DX9_PROBES.items():
+    for name, (_, description) in DX9_PROBES.items():
         p.add_argument("--rsdx9-" + name, action="store_true", help="include " + description + previous)
         previous = " and --rsdx9-" + name
     probe.add_argument("--glide-fd", type=int, metavar="FRAME", help="test the app-local Glide adapter on RS-GPU")

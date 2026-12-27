@@ -24,7 +24,7 @@ enum {
 // rendering command to older hosts. Reject zero and open-bus values.
 enum {
     ND2_FEATURE_TAG = 0x52530000, ND2_D24S8 = 1,
-    ND2_ARGB_TARGET = 2, ND2_SEPARATE_ALPHA = 4
+    ND2_ARGB_TARGET = 2, ND2_SEPARATE_ALPHA = 4, ND2_TWO_SIDED = 8
 };
 
 static inline bool nd2_features(uint32_t value, uint32_t bits)

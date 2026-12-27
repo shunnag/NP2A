@@ -47,6 +47,18 @@ static inline unsigned rs8_stencil_op(unsigned op, unsigned old, unsigned ref)
 
 typedef struct { unsigned value, passed; } RS8DepthResult;
 
+static inline RS8Depth9 rs8_stencil_side(RS8Depth9 s, unsigned back)
+{
+    if (back && s.d24s8 > 1) {
+        s.func = (s.d24s8 >> 4) & 15;
+        s.fail = (s.d24s8 >> 8) & 15;
+        s.zfail = (s.d24s8 >> 12) & 15;
+        s.pass = s.d24s8 >> 16;
+    }
+    if (s.d24s8) s.d24s8 = 1;
+    return s;
+}
+
 // Alpha test and shader discard precede every stencil update, including
 // the FAIL and ZFAIL operations. The reference is the left operand.
 // A zero Z comparison denotes a disabled depth buffer.

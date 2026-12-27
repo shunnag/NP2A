@@ -271,9 +271,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     template<class M> inline uint encodeDepth(M &m, float z) {
         return m.depth.d24s8 ? rs8_z24(z) : uint(saturate(z) * 65535.f + .5f);
     }
-    template<class M> inline bool finishDepth(M &m, uint z, thread uint &depth) {
+    template<class M> inline bool finishDepth(M &m, uint z, thread uint &depth, bool back) {
         if (m.depth.d24s8) {
-            RS8DepthResult r = rs8_test_ds(m.depth, depth, z, m.s.z ? m.s.compareZ : 0, m.s.writeZ);
+            RS8Depth9 ds = rs8_stencil_side(m.depth, back);
+            RS8DepthResult r = rs8_test_ds(ds, depth, z, m.s.z ? m.s.compareZ : 0, m.s.writeZ);
             depth = r.value;
             return r.passed != 0;
         }
@@ -455,7 +456,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
             return 3;
         }
-        if (!finishDepth(m, z, depth)) return 2;
+        if (!finishDepth(m, z, depth, (f.remainder & (1u << 27)) != 0)) return 2;
         if (s.specular || s.fog) {
             if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
             if (s.fog) {

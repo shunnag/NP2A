@@ -168,6 +168,7 @@
         return vsExit(r, c);
     }
     fragment RasterColor rs8VSFragment(VSOutput v [[stage_in]], RasterColor pixel,
+                                        bool front [[front_facing]],
                                         MESH_COORDS
                                         constant Material &m [[buffer(3)]],
                                         device const uchar *ram [[buffer(2)]]) {
@@ -241,6 +242,6 @@
                 if (!m.depth.d24s8 && !compare(s.compareZ, z, pixel.value.y)) return pixel;
             }
         } else src = meshLayers(v.diffuse, v.secondary, v.t0.xy, v.t1.xy, v.t2.xy, g, m, ram);
-        return meshFinish(m, pixel, src, v.secondary, v.position.xy, z, v.wide);
+        return meshFinish(m, pixel, src, v.secondary, v.position.xy, z, v.wide, !front);
     }
     )

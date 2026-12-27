@@ -62,7 +62,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end)
         const RS8Material *m = a->map.materials + face->material;
         q.style = m->style;
         r.output = m->output;
-        r.depth = m->depth;
+        r.depth = rs8_stencil_side(m->depth, face->edges.remainder & RS8_BACK_FACE);
         q.image = m->image;
         r.next = m->next;
         r.third = m->third;
@@ -413,6 +413,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         memcpy(face->v, vertices + 3*i, sizeof(face->v));
         face->material = index;
         face->edges = rs8_batch[i].edges;
+        if (face->edges.remainder & RS8_BACK_FACE) rs8_reverse(face->v, NULL);
         face->inverse = 1.f / (float)rs8_batch[i].area;
         face->lod = rs8_lod(image[0], face->v, RS8_UNIT_AREA * face->inverse, 0);
         face->lod1 = rs8_lod(image[1], face->v, RS8_UNIT_AREA * face->inverse, 1);

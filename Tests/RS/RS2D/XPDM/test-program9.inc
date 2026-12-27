@@ -338,6 +338,23 @@ static void test_ps9(void)
     assert(PS9(0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB));
     assert(f.packed_output.output.channels == 0x2e33f && !memcmp(&ds, &f.packed_output.depth, sizeof ds));
     assert(PS9(0x10008, 206, 0, 0x10034, 4, 0, 1) && f.packed_output.output.channels == 0x3f);
+    assert(PS9(0x10008, 185, 1, 0x10008, 188, 6) && !f.two_sided_enabled && f.ccw_pass == 1);
+    f.two_sided = TRUE;
+    for (unsigned i = 186; i <= 189; ++i)
+        assert(!PS9(0x10008, i, 0) && !PS9(0x10008, i, 9));
+    assert(PS9(0x10008, 185, 1, 0x10034, 4, 0, 1));
+    assert(f.packed_output.depth.d24s8 == 0x11181);
+    assert(PS9(0x10027, 0, 12, 0, 0x10008, 186, 4, 0x10008, 187, 6,
+               0x10008, 188, 7, 0x10008, 189, 2, 0x10027, 1, 12, 0));
+    assert(f.ccw_func == 8 && f.ccw_zfail == 1);
+    assert(PS9(0x10027, 3, 12, 0, 0x10034, 4, 0, 1));
+    ds.d24s8 = 0x76421;
+    assert(!memcmp(&ds, &f.packed_output.depth, sizeof ds));
+    assert(PS9(0x10008, 52, 0, 0x10034, 4, 0, 1));
+    assert(f.packed_output.depth.d24s8 == 1 && !f.packed_output.depth.func);
+    assert(PS9(0x10008, 52, 1, 0x10008, 185, 0, 0x10034, 4, 0, 1));
+    ds.d24s8 = 1;
+    assert(!memcmp(&ds, &f.packed_output.depth, sizeof ds));
     free_blocks8(&f);
     free_pixels8(&f);
 #undef PS9

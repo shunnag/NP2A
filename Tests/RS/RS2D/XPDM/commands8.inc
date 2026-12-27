@@ -227,6 +227,14 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
         if (!f->output9) return TRUE;
         if ((value & 0x7f800000u) == 0x7f800000u) return FALSE;
         return scalar_state8(f, id == 175 ? &f->output_state.slope : &f->output_state.bias, value);
+    case 185: // D3DRS_TWOSIDEDSTENCILMODE
+        return !f->two_sided || scalar_state8(f, &f->two_sided_enabled, !!value);
+    case 186: case 187: case 188: case 189: { // D3DRS_CCW_STENCIL*
+        if (!f->two_sided) return TRUE;
+        DWORD *field = id == 186 ? &f->ccw_fail : id == 187 ? &f->ccw_zfail :
+                       id == 188 ? &f->ccw_pass : &f->ccw_func;
+        return value && value <= 8 && scalar_state8(f, field, value);
+    }
     case 193: // D3DRS_BLENDFACTOR
         return !f->output9 || scalar_state8(f, &f->output_state.factor, value);
     case 206: // D3DRS_SEPARATEALPHABLENDENABLE
@@ -488,6 +496,8 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         f->packed_output.output = f->output_state;
         f->packed_output.output.channels = channels;
         f->packed_output.depth = f->stencil ? f->stencil_state : (RS8Depth9){.d24s8 = 1};
+        if (f->stencil && f->two_sided_enabled && q->primitive != RS8_POINTS)
+            f->packed_output.depth.d24s8 = rs8_two_sided(f->ccw_func, f->ccw_fail, f->ccw_zfail, f->ccw_pass);
         q->output = address8(&f->packed_output);
         op |= RS8_D24S8 | RS8_OUTPUT9;
     } else if (f->output9 && ((channels >> 8) || ((f->output_state.bias | f->output_state.slope) & 0x7fffffffu) ||

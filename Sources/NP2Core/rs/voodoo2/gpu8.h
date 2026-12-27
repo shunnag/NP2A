@@ -25,6 +25,9 @@ typedef struct {
     float fog;
 } RS8Vertex;
 
+// The low 27 bits store three 9-bit remainders. Preserve winding
+// alongside coverage so each projected face still takes 192 bytes.
+enum { RS8_BACK_FACE = 1u << 27 };
 typedef struct {
     int32_t offset[3];
     uint32_t remainder;

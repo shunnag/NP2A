@@ -158,6 +158,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->output_ops = primary->output_ops;
         owner->output9 = primary->output9;
         owner->d24s8 = primary->d24s8;
+        owner->two_sided = primary->two_sided;
         owner->argb = primary->argb;
         owner->alpha_blend = primary->alpha_blend;
         owner->packed_depth = zg && zg->ddpfSurface.dwZBufferBitDepth == 32;

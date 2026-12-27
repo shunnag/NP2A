@@ -148,6 +148,8 @@ typedef struct {
     DWORD alpha_op, alpha_source, alpha_dest;
     RS8Output9 output_state;
     BOOL d24s8, packed_depth;
+    BOOL two_sided, two_sided_enabled;
+    DWORD ccw_fail, ccw_zfail, ccw_pass, ccw_func;
     BOOL argb, alpha_target;
     RS8Depth9 stencil_state;
     RS8OutputDS9 packed_output;

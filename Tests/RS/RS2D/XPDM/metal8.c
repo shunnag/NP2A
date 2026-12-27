@@ -1149,7 +1149,7 @@ int main(void)
     pixel_programs(1, false, true, true, true);
     pixel_programs(1, true, true, true, true);
     pixel_programs(2, false, false, false, true);
-    for (unsigned i = 0; i < 4; ++i) pixel_program20(i & 1, i & 2);
+    for (unsigned i = 0; i < 8; ++i) pixel_program20(i & 1, i & 2, i & 4);
     puts("RS-GPU ps_2_0: mixed draw, projective NPOT, cube and biased dependent mip exact including replay");
     for (unsigned i = 0; i < 16; ++i)
         for (unsigned wide = 0; wide < 2; ++wide) frame_test(wide, i);

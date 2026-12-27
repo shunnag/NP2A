@@ -2,7 +2,7 @@
 // use the old coordinates of every helper lane, even after the source
 // textures and program have been overwritten for a later frame.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void pixel_program20(bool replay, bool wide)
+static void pixel_program20(bool replay, bool wide, bool two_sided)
 {
     enum { width = 128, height = 64 };
     uint8_t *ram = calloc(1, XPDM_BYTES);
@@ -12,6 +12,7 @@ static void pixel_program20(bool replay, bool wide)
     RS8Packet q = {.version=wide ? RS8_VERSION_XRGB : RS8_VERSION, .size=sizeof q, .cards=1,
                    .width=width, .height=height, .count=2, .style={.cull=1, .shade=2}};
     RS8Target ref, test;
+    if (two_sided) q.op |= RS8_D24S8;
     assert(rs8_target(&ref, NULL, 1, &a, &q) && rs8_target(&test, NULL, 1, &b, &q));
     RS8Vertex v[6];
     quad(v, 0, 0, width, height, 1);
@@ -21,6 +22,13 @@ static void pixel_program20(bool replay, bool wide)
     assert(rs8_enqueue(&test, v));
     q.style.z = q.style.write_z = 1;
     q.style.compare_z = 8;
+    if (two_sided) {
+        // Reverse only one triangle. Both t6 (kill/depth) and t7
+        // (dependent texture reads) must follow its new vertex order.
+        rs8_reverse(v + 3, NULL);
+        q.preserve_winding = 1;
+        ref.depth = test.depth = (RS8Depth9){rs8_two_sided(8, 2, 2, 7), 8, 2, 2, 3, 0x93, 255, 255};
+    }
     RS8PS20State s = {.base.model20=1};
     const unsigned words[] = {
         0x0200001f, 0x80000000, 0xb00f0007, 0x0200001f, 0x80000000, 0xb00f0006,
@@ -92,8 +100,15 @@ static void pixel_program20(bool replay, bool wide)
     assert(submissions == before+1 && rendered == passes+1 && !rs8_pending());
     assert(!memcmp(a.gpu, b.gpu, ND2_GPU_BYTES));
     unsigned n = 0;
-    for (unsigned y = 0; y < height; ++y)
-        for (unsigned x = 0; x < width; ++x) n += test.view[0].depth[test.view[0].stride * y + x] == 16384;
+    for (unsigned y = 0; y < height; ++y) for (unsigned x = 0; x < width; ++x) {
+        unsigned at = test.view[0].stride * y + x;
+        if (two_sided) {
+            unsigned ds = test.view[0].d24s8[at];
+            unsigned stencil = x + 2*y < width ? 0x93 : 1;
+            assert(ds == (x < width/4 ? 0 : 0x40000000 | stencil));
+            n += !!ds;
+        } else n += test.view[0].depth[at] == 16384;
+    }
     assert(n == width * height * 3 / 4);
     free(a.gpu);
     free(b.gpu);

@@ -17,14 +17,14 @@ static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
-static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha;
+static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
 enum { FLAT, SCREEN, INDEXED, PROGRAM, PASSES };
 enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX, VERTEX20, FOG20,
        ODD, ODD_MIP, ODD_LOD, EVEN_MIP, PIXEL20, LOOKUP20, PAIR20, COLOR_MASK, BLENDING, OVERLAY, EQUAL_Z,
-       BIASED, CONSTANT_BLEND, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH, RT_TEXTURE, RT_ALPHA };
+       BIASED, CONSTANT_BLEND, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH, STENCIL_SIDES, RT_TEXTURE, RT_ALPHA };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -164,6 +164,7 @@ static BOOL check(unsigned pass)
             if (pass == STENCIL_OPS) rgb = 0x00ff00;
             else if (pass == STENCIL_DEPTH) rgb = 0xffff00;
             else if (pass == STENCIL_SWITCH) rgb = 0x00ffff;
+            else if (pass == STENCIL_SIDES) rgb = side_colors[x/32] & 0xffffff;
             else if (pass == BIASED) rgb = x < 32 ? 0xff0000 : x >= 64 && x < 96 ? 0xff : 0;
             else if (pass == CONSTANT_BLEND) rgb = x < 64 ? 0xff3f7f : 0x40c080;
             else if (pass == OVERLAY || pass == EQUAL_Z) rgb = pass == EQUAL_Z ? 0xffff00 : 0x00ff00;
@@ -288,13 +289,14 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH,
+    static const unsigned tests[] = {STENCIL_SIDES, STENCIL_OPS, STENCIL_DEPTH, STENCIL_SWITCH,
                                      BIASED, CONSTANT_BLEND, OVERLAY, EQUAL_Z, COLOR_MASK, BLENDING,
                                      PIXEL20, LOOKUP20, PAIR20,
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = stencil ? STENCIL_OPS : bias ? BIASED : multipass ? OVERLAY : output_ops ? COLOR_MASK :
+    unsigned first = two_sided ? STENCIL_SIDES : stencil ? STENCIL_OPS :
+                     bias ? BIASED : multipass ? OVERLAY : output_ops ? COLOR_MASK :
                      ps20 ? PIXEL20 : npot ? ODD : vs20 ? FOG20 :
                      ps14 ? SIX : ps13 ? SHADER13 : extended ? DYNAMIC : FLAT;
     unsigned start = 0;
@@ -322,8 +324,10 @@ static BOOL mode(IDirect3D9 *api)
             TRY("Mask before clear", IDirect3DDevice9_SetRenderState(dev, D3DRS_COLORWRITEENABLE, 0));
         if (pass == PROGRAM && !shaders()) return FALSE;
         DWORD flags = D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | (stencil ? D3DCLEAR_STENCIL : 0);
-        TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags,
-                                           0xff203040, shader ? .5f : pass == DYNAMIC ? 0.25f : 1.f, 0x3c));
+        // Keep both faces strictly inside the clip volume. The legacy
+        // software VP path can discard whole XYZRHW triangles at Z=1.
+        float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
+        TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
         BOOL ok = pass >= STENCIL_OPS ? draw_stencil(pass) : overlay ? draw_multipass(pass == EQUAL_Z) :
                   output ? draw_output(pass) : pixel ? draw_pixel20(pass) : odd ? draw_odd(pass) :
@@ -363,6 +367,7 @@ static BOOL run(IDirect3D9 *api)
         return fail("Unrestricted 2D texture size");
     if (ps14 && caps.PixelShaderVersion < D3DPS_VERSION(1, 4)) return fail("Pixel shader 1.4 caps");
     if (stencil && (caps.StencilCaps & 255) != 255) return fail("Stencil operations");
+    if (two_sided && !(caps.StencilCaps & D3DSTENCILCAPS_TWOSIDED)) return fail("Two-sided stencil caps");
     if (separate_alpha && !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_SEPARATEALPHABLEND))
         return fail("Separate alpha caps");
     if (bias && (!(caps.RasterCaps & D3DPRASTERCAPS_DEPTHBIAS) ||
@@ -417,7 +422,7 @@ void start(void)
         PROBE("ps14", ps14), PROBE("vs20", vs20), PROBE("npot", npot),
         PROBE("ps20", ps20), PROBE("output", output_ops), PROBE("mesh", multipass),
         PROBE("bias", bias), PROBE("stencil", stencil), PROBE("rtt", rtt),
-        PROBE("alpha", separate_alpha)
+        PROBE("alpha", separate_alpha), PROBE("twoside", two_sided)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {

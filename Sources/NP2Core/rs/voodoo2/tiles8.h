@@ -88,7 +88,13 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
         if ((p[j].x + RS8_GRID - 1) / RS8_GRID > x1) x1 = (p[j].x + RS8_GRID - 1) / RS8_GRID;
         if ((p[j].y + RS8_GRID - 1) / RS8_GRID > y1) y1 = (p[j].y + RS8_GRID - 1) / RS8_GRID;
     }
-    uint64_t area = (uint64_t)v2_side(p[0], p[1], p[2]);
+    int64_t signed_area = v2_side(p[0], p[1], p[2]);
+    if (signed_area < 0) {
+        V2Point swap = p[1];
+        p[1] = p[2];
+        p[2] = swap;
+    }
+    uint64_t area = (uint64_t)(signed_area < 0 ? -signed_area : signed_area);
     if (small && !rs8_small_coordinates(v, area)) return false;
     if (min_x < 0) min_x = 0;
     if (min_y < 0) min_y = 0;
@@ -122,6 +128,7 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, RS8Bounds *out,
     *refs += (coarse.right - coarse.left) * (coarse.bottom - coarse.top);
     out->tiles = t;
     out->edges = rs8_edges(p);
+    if (signed_area < 0) out->edges.remainder |= RS8_BACK_FACE;
     out->area = area;
     return *refs <= RS8_REFS;
 }

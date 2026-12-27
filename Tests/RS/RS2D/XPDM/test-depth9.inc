@@ -115,6 +115,39 @@ static void check_d24s8(ND2 *d)
         assert(ram[2*9+2] == 0x40000038 && ram[2*9+8] == 0xdbdbdbdb);
         copy.pitch = 16;
         assert(issue(d, XPDM_Z, &copy) == ND2_INVALID);
+
+        // One list contains two overlapping triangles of opposite
+        // winding. The second comparison sees the first masked write.
+        Vertex pair[] = {v[0], v[1], v[2], v[0], v[2], v[1]};
+        memcpy(m->pages[1] + 0x201, pair, sizeof pair);
+        q.bytes = sizeof pair;
+        q.primitive = RS8_SINGLE;
+        q.style.z = 0;
+        ds.depth = (RS8Depth9){rs8_two_sided(3, 6, 2, 7), 8, 1, 1, 3, 0x53, 15, 15};
+        memcpy(state, &ds, sizeof ds);
+        assert(issue8(d, &q, draw) == ND2_OK);
+        assert(depth[0] == 0xffffffa4 && depth[center] == 0x40000034);
+        q.style.cull = 2; // back only, comparison now fails
+        assert(issue8(d, &q, draw) == ND2_OK && depth[0] == 0xffffffab);
+        q.style.cull = 3;
+        assert(issue8(d, &q, draw) == ND2_OK && depth[0] == 0xffffffa3);
+        q.style.cull = 2;
+        q.style.z = q.style.compare_z = 1;
+        assert(issue8(d, &q, draw) == ND2_OK && depth[0] == 0xffffffa0);
+        ds.depth.d24s8 = 1;
+        q.style.z = 0;
+        memcpy(state, &ds, sizeof ds);
+        assert(issue8(d, &q, draw) == ND2_OK && depth[0] == 0xffffffa3);
+        const unsigned bad_side[] = {0, 2, 0x11110, 0x01111, 0x10111, 0x11011, 0x11101,
+                                     0x91111, 0x19111, 0x11911, 0x11191, 0x111111};
+        for (unsigned i = 0; i < sizeof bad_side / sizeof *bad_side; ++i) {
+            ds.depth.d24s8 = bad_side[i];
+            memcpy(state, &ds, sizeof ds);
+            assert(issue8(d, &q, draw) == ND2_INVALID && depth[0] == 0xffffffa3);
+        }
+        ds.depth = (RS8Depth9){.d24s8 = rs8_two_sided(3, 6, 2, 7)};
+        memcpy(state, &ds, sizeof ds);
+        assert(issue8(d, &q, draw) == ND2_INVALID && depth[0] == 0xffffffa3);
     }
-    puts("RS-GPU D24S8: conversion, stencil ops and masks, discard, clears and both transfer widths OK");
+    puts("RS-GPU D24S8: conversion, both stencil faces, masks, discard, clears and both transfer widths OK");
 }

@@ -190,11 +190,11 @@
         return encodeDepth(m, z + dz);
     }
     inline RasterColor meshFinish(constant Material &m, RasterColor pixel, float4 src, float4 second,
-                                  float2 position, uint z, uint wide) {
+                                  float2 position, uint z, uint wide, bool back) {
         constant Style &s = m.s;
         if (s.test && !compare(s.cmp, uint(src.w * 255.f + .5f), s.reference)) return pixel;
         uint depth = pixel.value.y;
-        bool visible = finishDepth(m, z, depth);
+        bool visible = finishDepth(m, z, depth, back);
         pixel.value.y = depth;
         if (!visible) return pixel;
         if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
@@ -253,7 +253,7 @@
         return src;
     }
     inline RasterColor meshShade(MeshOutput v, RasterColor pixel,
-                                 constant Material &m, device const uchar *ram) {
+                                 constant Material &m, device const uchar *ram, bool back) {
         constant Style &s = m.s;
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
@@ -261,14 +261,15 @@
         if (!m.depth.d24s8 && s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         float4 second = v.secondary;
         float4 src = meshLayers(v.diffuse, second, v.uv, v.uv1, v.uv2, g, m, ram);
-        return meshFinish(m, pixel, src, second, v.position.xy, z, v.wide);
+        return meshFinish(m, pixel, src, second, v.position.xy, z, v.wide, back);
     }
     fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,
+                                          bool front [[front_facing]],
                                           MESH_COORDS
                                           constant Material &m [[buffer(3)]],
                                           device const uchar *ram [[buffer(2)]]) {
         if (!MESH_VALID) return pixel;
-        return meshShade(v, pixel, m, ram);
+        return meshShade(v, pixel, m, ram, !front);
     }
     fragment RasterColor rs8PointFragment(PointOutput point [[stage_in]],
                                             RasterColor pixel,
@@ -280,7 +281,7 @@
         MeshOutput v = {point.position, point.diffuse, point.secondary,
                         point.sprite ? uv : point.uv, float2(0.f), float2(0.f), point.material, point.wide,
                         float2(0.f), float2(0.f)};
-        return meshShade(v, pixel, m, ram);
+        return meshShade(v, pixel, m, ram, false);
     }
     )
 #include "mesh_vs8.h"

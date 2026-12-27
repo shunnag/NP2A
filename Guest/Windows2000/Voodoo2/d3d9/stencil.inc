@@ -96,13 +96,56 @@ static BOOL stencil_switch(void)
     return output_band(32, 64, 0xff00ffff, .25f) && output_band(64, 128, 0xff00ffff, .5f);
 }
 
+static const DWORD side_colors[] = {0xffff0000, 0xff00ff00, 0xff0000ff, 0xffffff00};
+
+static BOOL stencil_sides(void)
+{
+    // One draw, four columns: front pass, back pass, back stencil
+    // failure, back depth failure. All but the third start at 0x3c.
+    static const BYTE order[][6] = {{0, 1, 2, 2, 1, 3}, {0, 2, 1, 2, 3, 1}};
+    static const BYTE result[] = {0x2c, 0x3d, 0x44, 0};
+    typedef struct { float x, y, z, rw; DWORD color; } Corner;
+    Corner list[24];
+    for (unsigned i = 0; i < 4; ++i) for (unsigned n = 0; n < 6; ++n) {
+        unsigned k = order[i != 0][n];
+        float x = (width - SIDE)/2.f + 32*(i + (k & 1)) - .5f;
+        float y = (height - SIDE)/2.f + (k & 2 ? SIDE : 0) - .5f;
+        list[6*i+n] = (Corner){x, y, i == 3 ? .875f : .5f, 1, 0xffffffff};
+    }
+    D3DRECT third = stencil_rect(64, 96);
+    TRY("Back stencil clear", IDirect3DDevice9_Clear(dev, 1, &third, D3DCLEAR_STENCIL, 0, 1, 0x3b));
+    DS(TWOSIDEDSTENCILMODE, TRUE);
+    DS(STENCILREF, 0x2c);
+    DS(STENCILMASK, 15);
+    DS(STENCILWRITEMASK, 0x7f);
+    DS(STENCILPASS, D3DSTENCILOP_REPLACE);
+    DS(CCW_STENCILFUNC, D3DCMP_EQUAL);
+    DS(CCW_STENCILPASS, D3DSTENCILOP_INCR);
+    DS(CCW_STENCILFAIL, D3DSTENCILOP_INVERT);
+    DS(CCW_STENCILZFAIL, D3DSTENCILOP_ZERO);
+    TRY("Both stencil faces", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLELIST, 8, list, sizeof *list));
+    DS(TWOSIDEDSTENCILMODE, FALSE);
+    DS(STENCILMASK, 0xffffffff);
+    DS(STENCILWRITEMASK, 0);
+    DS(STENCILFUNC, D3DCMP_EQUAL);
+    DS(ZFUNC, D3DCMP_EQUAL);
+    DS(COLORWRITEENABLE, 15);
+    for (unsigned i = 0; i < 4; ++i) {
+        DS(STENCILREF, result[i]);
+        // Both stencil failure and Z failure leave the clear depth.
+        if (!output_band(32*i, 32*i+32, side_colors[i], i >= 2 ? .75f : .5f)) return FALSE;
+    }
+    return TRUE;
+}
+
 static BOOL draw_stencil(unsigned pass)
 {
     TRY("Stencil FVF", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE));
     DS(STENCILENABLE, TRUE);
     DS(COLORWRITEENABLE, 0);
     if (!(pass == STENCIL_OPS ? stencil_ops() :
-          pass == STENCIL_DEPTH ? stencil_depth() : stencil_switch())) return FALSE;
+          pass == STENCIL_DEPTH ? stencil_depth() :
+          pass == STENCIL_SIDES ? stencil_sides() : stencil_switch())) return FALSE;
     DS(STENCILENABLE, FALSE);
     DS(STENCILFUNC, D3DCMP_ALWAYS);
     DS(STENCILFAIL, D3DSTENCILOP_KEEP);

@@ -164,6 +164,14 @@ typedef struct {
 typedef struct { RS8Output9 output; RS8Depth9 depth; } RS8OutputDS9;
 _Static_assert(sizeof(RS8OutputDS9) == 48, "D24S8 draw layout");
 
+// On a negotiated two-sided draw the low nibble of d24s8 remains
+// one. The next four nibbles override just the test and operations
+// on counterclockwise triangles. Both sides share masks and reference.
+static inline unsigned rs8_two_sided(unsigned func, unsigned fail, unsigned zfail, unsigned pass)
+{
+    return 1u | (func << 4) | (fail << 8) | (zfail << 12) | (pass << 16);
+}
+
 typedef struct {
     unsigned version, size, op, cards;
     unsigned width, height;
@@ -174,7 +182,8 @@ typedef struct {
     // RS8_OUTPUT stores channels inline. RS8_OUTPUT9 stores the guest
     // address of RS8Output9. In both cases the low four channel bits
     // select RGBA and bits 4..6 hold D3DBLENDOP (1..5).
-    union { unsigned clear_z; unsigned output; };
+    // After decoding a draw, the host reuses this word internally.
+    union { unsigned clear_z; unsigned output; unsigned preserve_winding; };
     unsigned left, top, right, bottom;
     // Indexed streams may use a negative start (0u - minimum WORD index).
     union { unsigned vertices; unsigned clear_stencil; };

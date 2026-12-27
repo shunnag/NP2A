@@ -28,6 +28,10 @@ static void metal_depth9(bool wide, bool compute, bool replay)
                              .stage = {.color = 1, .alpha = 1}};
         cpu.depth = gpu.depth = (RS8Depth9){1, 1+(i/4), 1+i%8, 1+(i+2)%8, 1+(i+5)%8,
                                             7*i, i & 2 ? 0x33 : 255, i & 4 ? 0x5a : 255};
+        if (i & 2) {
+            cpu.depth.d24s8 = gpu.depth.d24s8 = rs8_two_sided(8-i/4, 8-i%8, 8-(i+2)%8, 8-(i+5)%8);
+            rs8_reverse(i & 1 ? v : v+3, NULL);
+        }
         if (i == 31) cpu.depth = gpu.depth = (RS8Depth9){.d24s8=1};
         rs8_triangle(&cpu, v);
         rs8_triangle(&cpu, v+3);

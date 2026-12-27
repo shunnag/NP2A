@@ -384,7 +384,14 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
     RS8PSState *copy = (RS8PSState *)(a->map.textures + a->used);
     memcpy(copy, ps, size);
     unsigned uv = (unsigned)sizeof(RS8PSFace) * faces;
-    if (uv) memcpy((uint8_t *)copy + size, batch->face, uv);
+    if (uv) {
+        RS8PSFace *dest = (RS8PSFace *)((uint8_t *)copy + size);
+        memcpy(dest, batch->face, uv);
+        // Match the normalized vertex order in the queue, preserving
+        // the leading vertex, all sampler coordinates and the LOD.
+        if (r->q->preserve_winding) for (unsigned i = 0; i < faces; ++i)
+            if (rs8_batch[i].edges.remainder & RS8_BACK_FACE) rs8_reverse(NULL, dest[i].v);
+    }
     a->used += size + uv;
     for (unsigned i = 0; i < units; ++i) for (unsigned k = 0; k < 6; ++k) {
         RS8Image *im = rs8_ps_mutable(copy, i)->face + k;

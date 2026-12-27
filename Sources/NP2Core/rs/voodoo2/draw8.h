@@ -212,6 +212,20 @@ static inline bool rs8_uv_range(RS8Color t)
            fabsf(t.z) <= 0x1p27f && fabsf(t.w) <= 0x1p27f;
 }
 
+static inline void rs8_reverse(RS8Vertex *v, RS8PSUV *attr)
+{
+    if (v) {
+        RS8Vertex swap = v[1];
+        v[1] = v[2];
+        v[2] = swap;
+    }
+    if (attr) {
+        RS8PSUV temp = attr[1];
+        attr[1] = attr[2];
+        attr[2] = temp;
+    }
+}
+
 // Set up interpolation on the same snapped positions as coverage.
 // The attributes belong to the vertices. Moving Z, reciprocal W or UV
 // to compensate for this last fractional step would move the plane a
@@ -259,16 +273,9 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
         v[i].x = p[i].x / (float)RS8_GRID;
         v[i].y = p[i].y / (float)RS8_GRID;
     }
-    if (area < 0) {
-        RS8Vertex swap = v[1];
-        v[1] = v[2];
-        v[2] = swap;
-        if (attr) {
-            RS8PSUV temp = attr[1];
-            attr[1] = attr[2];
-            attr[2] = temp;
-        }
-    }
+    // Two-sided triangles keep their winding up to the point where
+    // we can store the side independently of the coverage equations.
+    if (area < 0 && !q->preserve_winding) rs8_reverse(v, attr);
     *keep = true;
     return true;
 }
@@ -470,6 +477,22 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
         if ((y + RS8_GRID - 1) / RS8_GRID > end_y) end_y = (y + RS8_GRID - 1) / RS8_GRID;
     }
     int64_t area = v2_side(grid[0], grid[1], grid[2]);
+    RS8Depth9 ds = rs8_stencil_side(r->depth, area < 0);
+    RS8Vertex front[3];
+    RS8PSFace attributes;
+    if (area < 0) {
+        V2Point swap = grid[1];
+        grid[1] = grid[2];
+        grid[2] = swap;
+        area = -area;
+        memcpy(front, v, sizeof front);
+        v = front;
+        if (face) {
+            attributes = *face;
+            face = &attributes;
+        }
+        rs8_reverse(front, face ? attributes.v : NULL);
+    }
     // Cull whole samples, never recut the triangle. Preserve the same
     // snapped edges, interpolation planes and 2x2 texture gradients.
     RS8Rect clip = r->scissor;
@@ -601,7 +624,7 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
             }
             if (packed) {
                 uint32_t *dst = view->d24s8 + row + x;
-                RS8DepthResult result = rs8_test_ds(r->depth, *dst, z, s->z ? s->compare_z : 0, s->write_z);
+                RS8DepthResult result = rs8_test_ds(ds, *dst, z, s->z ? s->compare_z : 0, s->write_z);
                 *dst = result.value;
                 if (!result.passed) continue;
             } else if (s->z && s->write_z) aux[x] = (uint16_t)z;
@@ -667,11 +690,17 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *v)
 #include "mesh8.h"
 #endif
 
+static bool rs8_stencil_valid(RS8Depth9 s)
+{
+    return s.func && s.func <= 8 && s.fail && s.fail <= 8 &&
+           s.zfail && s.zfail <= 8 && s.pass && s.pass <= 8;
+}
+
 static bool rs8_ds_valid(RS8Depth9 s)
 {
-    if (s.d24s8 != 1 || s.func > 8 || (s.reference | s.read_mask | s.write_mask) > 255) return false;
-    if (!s.func) return !s.fail && !s.zfail && !s.pass;
-    return s.fail && s.fail <= 8 && s.zfail && s.zfail <= 8 && s.pass && s.pass <= 8;
+    if ((s.d24s8 & 15) != 1 || (s.reference | s.read_mask | s.write_mask) > 255) return false;
+    if (!s.func) return s.d24s8 == 1 && !s.fail && !s.zfail && !s.pass;
+    return rs8_stencil_valid(s) && (s.d24s8 == 1 || rs8_stencil_valid(rs8_stencil_side(s, 1)));
 }
 
 static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
@@ -734,6 +763,11 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         q.style.blend |= equation;
     }
     if (alpha) q.style.blend |= RS8_DEST_ALPHA;
+    if (drawing) {
+        // Point sprites retain the clockwise test on both halves.
+        if (q.primitive == RS8_POINTS) r.depth = rs8_stencil_side(r.depth, 0);
+        q.preserve_winding = r.depth.d24s8 > 1;
+    }
     if (q.style.fog) q.style.fog = separate ? RS8_FOG_FACTOR : 1;
     if (drawing && (q.vertices >> 31) != gather) return ND2_INVALID;
     if (clipped) {

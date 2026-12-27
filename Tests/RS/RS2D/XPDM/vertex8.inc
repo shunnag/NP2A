@@ -56,6 +56,9 @@ static void vertex_init8(Frame *f)
     f->alpha_dest = 1;    // ZERO
     f->output_state = (RS8Output9){.factor = 0xffffffffu};
     f->stencil_state = (RS8Depth9){1, 8, 1, 1, 1, 0, 255, 255};
+    f->two_sided_enabled = FALSE;
+    f->ccw_func = 8;
+    f->ccw_fail = f->ccw_zfail = f->ccw_pass = 1;
     for (unsigned i = 0; i < 3; ++i) identity8(f->extra_world[i]);
     for (unsigned i = 0; i < 2; ++i) identity8(f->texture20[i]);
     for (unsigned i = RS8_PS14_SAMPLERS; i < RS8_PS20_SAMPLERS; ++i) {
