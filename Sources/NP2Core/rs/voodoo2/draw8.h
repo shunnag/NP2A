@@ -186,6 +186,32 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
     return true;
 }
 
+// Coverage uses the 1/16-pixel grid. Keep the depth plane defined
+// by the original positions: evaluate it at the snapped corners before
+// interpolating with grid barycentrics. There is no per-pixel division.
+static void rs8_depth_plane(RS8Vertex *v, const V2Point *p, int64_t area)
+{
+    if (v[0].z == v[1].z && v[1].z == v[2].z) return;
+    double ax = (double)v[1].x - v[0].x, ay = (double)v[1].y - v[0].y;
+    double bx = (double)v[2].x - v[0].x, by = (double)v[2].y - v[0].y;
+    double det = ax*by - ay*bx;
+    // A sliver smaller than a single grid cell or one whose winding
+    // flipped on the grid has no stable plane for extrapolation.
+    if ((area > 0 ? det : -det) < 1./256) return;
+    double az = (double)v[1].z - v[0].z, bz = (double)v[2].z - v[0].z;
+    double dx = (az*by - bz*ay) / det;
+    double dy = (bz*ax - az*bx) / det;
+    float z[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        double delta = dx*(p[i].x/16. - v[i].x) + dy*(p[i].y/16. - v[i].y);
+        // Avoid amplifying a subpixel movement beyond the entire
+        // depth range. Leave all three corners unchanged in that case.
+        if (!(fabs(delta) <= 1.)) return;
+        z[i] = (float)(v[i].z + delta);
+    }
+    for (unsigned i = 0; i < 3; ++i) v[i].z = z[i];
+}
+
 // Perform culling before evaluating attributes. Software T&L may leave
 // unused texture coordinates undefined on a back face. Never interpolate
 // an invalid coordinate on a visible face, even in a deferred draw.
@@ -197,8 +223,6 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
     for (unsigned i = 0; i < 3; ++i) {
         int x = (int)roundf(v[i].x * 16.f), y = (int)roundf(v[i].y * 16.f);
         p[i] = (V2Point){x, y};
-        v[i].x = x * .0625f;
-        v[i].y = y * .0625f;
         if (x / 16 < left) left = x / 16;
         if (y / 16 < top) top = y / 16;
         if ((x + 15) / 16 > right) right = (x + 15) / 16;
@@ -224,6 +248,11 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
             fabsf(v[i].u2) > 0x1p27f || fabsf(v[i].v2) > 0x1p27f ||
             fabsf(v[i].u1) > 0x1p27f || fabsf(v[i].v1) > 0x1p27f || fabsf(v[i].u) > 0x1p27f ||
             fabsf(v[i].v) > 0x1p27f || !(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
+    }
+    if (q->style.z) rs8_depth_plane(v, p, area);
+    for (unsigned i = 0; i < 3; ++i) {
+        v[i].x = p[i].x * .0625f;
+        v[i].y = p[i].y * .0625f;
     }
     if (area < 0) {
         RS8Vertex swap = v[1];

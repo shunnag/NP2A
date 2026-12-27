@@ -436,6 +436,21 @@ static void mesh_perspective(unsigned cell, bool recovery)
     free(d.gpu);
 }
 
+static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool recovery)
+{
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, d, q));
+    RS8Stats before = rs8_stats;
+    mesh_error = recovery;
+    assert(rs8_mesh_triangles(d, &target, t, NULL));
+    memset(d->context, 0xcc, MESH8_DATA);
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + recovery);
+    assert(rs8_stats.metal == before.metal + (recovery ? 0 : q->count));
+    return target.view[0];
+}
+
 // Each strip is twice as wide as the viewport. Its endpoints have
 // different W, so clipping in homogeneous coordinates divides the
 // edge at t=1/4, but the framebuffer boundary is at the midpoint.
@@ -472,21 +487,12 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool re
         *ix++ = j; *ix++ = j+1; *ix++ = j+2;
         *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
     }
-    RS8Target target;
-    assert(rs8_target(&target, NULL, 1, &d, &q));
-    RS8Stats before = rs8_stats;
-    mesh_error = recovery;
-    assert(rs8_mesh_triangles(&d, &target, &t, NULL));
-    memset(input, 0xcc, MESH8_DATA);
-    rs8_flush();
-    mesh_error = false;
-    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + recovery);
-    assert(rs8_stats.metal == before.metal + (recovery ? 0 : q.count));
+    RS8View view = mesh_ramp_draw(&d, &q, &t, recovery);
     unsigned errors = 0;
     for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
         unsigned k = (vertical ? y : x) + (second_half ? W : 0);
         unsigned want = fog ? 0x010101*k : (k << 16) | ((255-k) << 8) | 64;
-        unsigned got = target.view->xrgb[y*ND2_GPU_PITCH+x] & 0xffffff;
+        unsigned got = view.xrgb[y*view.stride+x] & 0xffffff;
         if (got == want) continue;
         if (errors == 0)
             fprintf(stderr, "clipped ramp (%u,%u) half=%d vertical=%d fog=%d recovery=%d: expected %06x, got %06x\n",
@@ -494,6 +500,53 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, bool fog, bool re
         ++errors;
     }
     if (errors) fprintf(stderr, "%u of %u clipped ramp pixels disagree\n", errors, W*N);
+    assert(!errors);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
+// Positions on opposite sides of a grid line both round onto it on
+// the projected path. Depth is an affine plane in the original screen
+// coordinates. Replacing just X/Y moves Z by three D16 steps here.
+static void mesh_depth_ramp(bool vertical, bool recovery)
+{
+    enum { W = 128, H = 64, NX = W/8, NY = H/8, NV = (NX+1)*(NY+1) };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width = vertical ? H : W, .height = vertical ? W : H, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i)
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = t.width, .height = t.height,
+        .vertices = 0x100000, .bytes = NV*12, .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*NX*NY, .stride = 12, .fvf = 2,
+        .style = {.cull = 1, .shade = 2, .z = 1, .compare_z = 8, .write_z = 1,
+                  .stage = {.color = 1, .alpha = 1}}};
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned y = 0; y <= NY; ++y) for (unsigned x = 0; x <= NX; ++x) {
+        unsigned i = y*(NX+1) + x, j = i + NX + 1;
+        float shift = x == 0 || x == NX ? 0 : (x & 1 ? 3.f : -3.f) / 128.f;
+        float u = 8*x + shift, a = 2*u/W-1, b = 2.f*y/NY-1;
+        float v[] = {vertical ? b : a, -(vertical ? a : b), .125f + u/512.f};
+        memcpy(input + 12*i, v, sizeof v);
+        if (x == NX || y == NY) continue;
+        *ix++ = i; *ix++ = i+1; *ix++ = j;
+        *ix++ = j; *ix++ = i+1; *ix++ = j+1;
+    }
+    RS8View view = mesh_ramp_draw(&d, &q, &t, recovery);
+    unsigned errors = 0;
+    for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
+        unsigned want = 8192 + (vertical ? y : x)*128;
+        unsigned got = view.depth[y*view.stride+x];
+        if (got == want) continue;
+        if (!errors) fprintf(stderr, "depth ramp (%u,%u) vertical=%d recovery=%d: expected %u, got %u\n",
+                             x, y, vertical, recovery, want, got);
+        ++errors;
+    }
+    if (errors) fprintf(stderr, "%u of %u depth ramp pixels disagree\n", errors, W*H);
     assert(!errors);
     free(input);
     free(d.pixels);

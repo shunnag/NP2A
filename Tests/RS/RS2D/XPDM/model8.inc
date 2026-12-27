@@ -62,6 +62,37 @@ static void model_clip_attributes(void)
     assert(touched == 63);
 }
 
+// Depth must be evaluated on the same plane after coverage snapping
+// for either winding and for triangles that lean along both axes.
+static void model_depth_plane(void)
+{
+    RS8Packet q = {.width = 64, .height = 64, .style = {.z = 1, .cull = 1}};
+    const RS8UV p[] = {{1.015625f, 1.984375f}, {12.0234375f, 7.015625f}, {2.9765625f, 16.0234375f}};
+    unsigned budget = 1u << 20;
+    bool keep;
+    for (unsigned order = 0; order < 6; ++order) {
+        RS8Vertex v[3] = {0};
+        for (unsigned k = 0; k < 3; ++k) {
+            RS8UV a = p[(order + (order < 3 ? k : 2*k)) % 3];
+            v[k].x = a.x;
+            v[k].y = a.y;
+            v[k].z = .5f + (a.x - 2*a.y)/128.f;
+        }
+        assert(rs8_face(&q, v, &budget, &keep) && keep);
+        for (unsigned k = 0; k < 3; ++k)
+            assert(v[k].z == .5f + (v[k].x - 2*v[k].y)/128.f);
+    }
+    // All three snap to (0,0) (1,0) (2,1/16). Before snapping,
+    // the area can be zero, negative, or positive but so narrow
+    // that the re-evaluated depths would vary by more than one.
+    const float heights[] = { .046875f, .0390625f, .0546875f };
+    for (unsigned i = 0; i < 3; ++i) {
+        RS8Vertex v[3] = {{0}, {.x = 1, .y = .0234375f, .z = 1}, {.x = 2, .y = heights[i]}};
+        assert(rs8_face(&q, v, &budget, &keep) && keep);
+        assert(v[0].z == 0 && v[1].z == 1 && v[2].z == 0);
+    }
+}
+
 // Compare an indexed stream against the same primitives expanded as
 // an unindexed list. Corners 0 and 256 alias in both transform caches.
 // Move a corner outside the viewport to mix clipped and shared vertices.
@@ -219,6 +250,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     q->op = RS8_MODEL;
     model_reuse(model);
     model_clip_attributes();
+    model_depth_plane();
 #if defined(__APPLE__)
     model_spans(model);
 #endif
