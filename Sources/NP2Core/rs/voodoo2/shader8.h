@@ -284,11 +284,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         auto &s = m.s;
         uint op = s.blend & 7;
         if (op) src = rs8_blend_result(op, s.source, s.destination, src,
-                                       wide ? rgba(dst | 0xff000000u) : expand(dst, 1), m.output.factor);
+                                       wide ? rgba(dst | rs8_opaque_mask(s.blend)) : expand(dst, 1), m.output.factor);
         uint rgb;
         if (wide) {
-            uint3 v = uint3(saturate(src.rgb) * 255.f + .5f);
-            rgb = (v.x << 16) | (v.y << 8) | v.z;
+            uint4 v = uint4(saturate(src) * 255.f + .5f);
+            rgb = (v.x << 16) | (v.y << 8) | v.z | ((v.w << 24) & ~rs8_opaque_mask(s.blend));
         } else rgb = encode(src, xy, s.dither);
         return rs8_color_write(s.blend, dst, rgb, wide);
     }

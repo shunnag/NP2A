@@ -696,6 +696,47 @@ static void mesh_clipped_ramp(bool second_half, bool vertical, unsigned fog, boo
     free(d.gpu);
 }
 
+// One quad per tile. The destination starts at alpha 64. Drawing
+// (255,128,0,128) with DESTALPHA/ZERO yields (64,32,0,32).
+static void mesh_target_alpha(void)
+{
+    enum { N = 16, W = 8*N, P = N+1 };
+    typedef struct { float x, y, z; uint32_t color; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width=W, .height=W, .far_z=0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[i*5] = t.view[i*5] = t.projection[i*5] = 0x3f800000;
+    RS8Packet q = {.op=RS8_MODEL, .version=RS8_VERSION_XRGB, .size=sizeof q, .cards=1, .width=W, .height=W,
+                   .vertices=0x100000, .bytes=P*P*sizeof(Vertex), .indices=0x110000, .index_stride=6,
+                   .primitive=RS8_SINGLE, .count=2*N*N, .stride=sizeof(Vertex), .fvf=0x42,
+                   .style={.cull=1, .source=7, .destination=1, .stage={.color=1, .alpha=1}}};
+    for (unsigned k = 0; k < 12; ++k) {
+        bool mask = k & 1, replay = k & 2;
+        compute_only = k >= 8;
+        q.style.shade = k >= 4 ? 1 : 2;
+        q.style.blend = RS8_DEST_ALPHA | 1 | (mask ? RS8_KEEP_ALPHA | 8 : 0);
+        uint16_t *ix = (uint16_t *)(input+0x10000);
+        for (unsigned y = 0; y < P; ++y) for (unsigned x = 0; x < P; ++x) {
+            unsigned i = y*P+x;
+            ((Vertex *)input)[i] = (Vertex){2.f*x/N-1, 1-2.f*y/N, .5f, 0x80ff8000};
+            if (x == N || y == N) continue;
+            *ix++ = i; *ix++ = i+1; *ix++ = i+P;
+            *ix++ = i+P; *ix++ = i+1; *ix++ = i+P+1;
+        }
+        uint32_t *p = (uint32_t *)d.gpu + ND2_GPU_WORDS;
+        for (unsigned i = 0; i < W*ND2_GPU_PITCH; ++i) p[i] = 0x40204080;
+        RS8View v = mesh_ramp_draw(&d, &q, &t, replay);
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x)
+            assert(v.xrgb[y*v.stride+x] == (mask ? 0x40202000 : 0x20402000));
+    }
+    compute_only = false;
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // Projected and indexed draws must agree on which side owns a shared
 // edge. Move it by fractions of a pixel, including half-way ties around
 // an integer centre. Each band has a distinct constant colour. With a

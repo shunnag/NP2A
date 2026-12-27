@@ -158,6 +158,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->output_ops = primary->output_ops;
         owner->output9 = primary->output9;
         owner->d24s8 = primary->d24s8;
+        owner->argb = primary->argb;
         owner->packed_depth = zg && zg->ddpfSurface.dwZBufferBitDepth == 32;
 #endif
 #endif
@@ -233,7 +234,8 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             image.width = g->wWidth;
             image.height = g->wHeight;
             image.format = local_format(primary, s);
-            staging = (image.format == RS8_565 || image.format == RS8_X8888) &&
+            staging = (image.format == RS8_565 || image.format == RS8_X8888 ||
+                       (primary && primary->argb && image.format == RS8_8888)) &&
                       rs8_append_level(&image, g->fpVidMem, g->lPitch);
         }
         if (!stage_image9(d->lpDDLcl, handle, staging ? &image : NULL)) {
@@ -262,13 +264,13 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                 if ((s->dwFlags & DDRAWISURF_HASPIXELFORMAT) && depth_format(&g->ddpfSurface))
                     keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight,
                                   g->ddpfSurface.dwZBufferBitDepth == 32 ? SURFACE_D24S8 : SURFACE_D16);
-            } else if ((flags & (DDSCAPS_3DDEVICE | DDSCAPS_FLIP)) &&
-                       local_format(primary, s) == (owner->target.rgb565 ? RS8_565 : RS8_X8888)) {
-                keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, FALSE);
-            } else if (primary && primary->ddi9 && (flags & DDSCAPS_OFFSCREENPLAIN) && !(flags & DDSCAPS_TEXTURE) &&
-                       local_format(primary, s) == (owner->target.rgb565 ? RS8_565 : RS8_X8888) &&
-                       keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, FALSE)) {
-                surface8(owner, handle)->plain = TRUE;
+            } else if (flags & (DDSCAPS_3DDEVICE | DDSCAPS_FLIP)) {
+                DWORD format = local_format(primary, s);
+                if (format != RS8_8888 || !(flags & (DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE)))
+                    keep_color9(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, format, FALSE);
+            } else if (primary && primary->ddi9 && (flags & DDSCAPS_OFFSCREENPLAIN) && !(flags & DDSCAPS_TEXTURE)) {
+                keep_color9(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight,
+                            local_format(primary, s), TRUE);
             }
         }
 #endif

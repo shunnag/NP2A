@@ -96,6 +96,20 @@ static void test_blits9(void)
         assert(rs8_append_level(&entry->image, SYS, 640*step));
         assert(SEND9(upload) && copies9[0].in_pitch == 640*step);
         transfers9 = 0;
+        if (step == 4) {
+            // Equal pitches do not imply equal formats. No format
+            // conversion is advertised for either blit operation.
+            f.argb = TRUE;
+            assert(keep_color9(&f, 12, VID, 64*step, 64, 64, RS8_8888, FALSE));
+            assert(!SEND9(upload) && !transfers9 && !SEND9(blit));
+            entry->image.format = RS8_8888;
+            assert(SEND9(upload) && transfers9 == 1);
+            transfers9 = 0;
+            assert(keep_color9(&f, 15, FB_SIZE, 640*step, 640, 480, RS8_8888, TRUE));
+            assert(SEND9(blit) && last_rect9.bits == 32);
+            assert(keep_color9(&f, 12, VID, 64*step, 64, 64, RS8_X8888, FALSE));
+            assert(!SEND9(upload) && !transfers9 && !SEND9(blit));
+        }
         release_staging9(&local);
         assert(!staged_count9 && !SEND9(upload));
 #undef SEND9
@@ -282,6 +296,11 @@ static void test_ps9(void)
     assert(f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT9));
     assert(PS9(0x10008, 19, 2, 0x10008, 27, 0));
     assert(PS9(0x10008, 168, 15, 0x10034, 4, 0, 1) && f.packet.op == RS8_PS_DRAW);
+    f.alpha_target = TRUE;
+    assert(PS9(0x10008, 168, 7, 0x10034, 4, 0, 1));
+    assert(f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT | RS8_ARGB) && (f.packet.output & 15) == 7);
+    assert(PS9(0x10008, 168, 15, 0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_ARGB));
+    f.alpha_target = FALSE;
     assert(PS9(0x10008, 27, 1, 0x10034, 4, 0, 1) && f.packet.op == (RS8_PS_DRAW | RS8_OUTPUT));
     assert(!PS9(0x2a, 4, 0, 0, 0));
     assert(PS9(0x10008, 52, 1) && !PS9(0x10034, 4, 0, 1));
@@ -556,6 +575,25 @@ static void test_targets9(void)
     }
     assert(RT9(0x10056, 12) && resolve_target9(&f) && !f.packed_depth);
     assert(last_store_version == XPDM_VERSION_D24S8 && last_bind_version == XPDM_VERSION);
+    assert(!keep_color9(&f, 34, 5*FB_SIZE, 512, 128, 128, RS8_8888, FALSE));
+    f.argb = TRUE;
+    assert(!keep_color9(&f, 34, 0, 4096, 1024, 768, RS8_8888, FALSE));
+    assert(keep_color9(&f, 34, 5*FB_SIZE, 512, 128, 128, RS8_8888, TRUE));
+    assert(!RT9(0x10055, 0, 34));
+    assert(keep_color9(&f, 34, 5*FB_SIZE, 512, 128, 128, RS8_8888, FALSE));
+    assert(RT9(0x10055, 0, 34) && !f.alpha_target);
+    reject_exchange = XPDM_BIND;
+    assert(!resolve_target9(&f) && !f.alpha_target);
+    reject_exchange = 0;
+    assert(resolve_target9(&f) && f.alpha_target);
+    assert(RT9(0x2a, 1, 0x407f80ff, 0, 0) && f.packet.op == (RS8_CLEAR | RS8_ARGB));
+    assert(RT9(0x10056, 33) && RT9(0x2a, 7, 0x10203040, 0, 8));
+    assert(f.packet.op == (RS8_CLEAR | RS8_ARGB | RS8_D24S8));
+    assert(keep_color9(&f, 34, 5*FB_SIZE, 512, 128, 128, RS8_X8888, FALSE));
+    assert(RT9(0x10055, 0, 34) && resolve_target9(&f) && !f.alpha_target);
+    assert(RT9(0x2a, 1, 0, 0, 0) && f.packet.op == (RS8_CLEAR | RS8_D24S8));
+    assert(!keep_color9(&f, 34, 5*FB_SIZE, 512, 128, 128, RS8_565, FALSE));
+    assert(!surface8(&f, 34));
     assert(RT9(0x10055, 0, 31));
     release_surface8(&f, 31, 0);
     assert(!resolve_target9(&f));

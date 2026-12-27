@@ -262,7 +262,7 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         if (!entry || !entry->plain || flags) return FALSE;
         const RS8Image *s = &entry->image;
         unsigned step = q.bits/8, pitch = rs8_pitch_at(s, 0);
-        if (s->format != (step == 2 ? RS8_565 : RS8_X8888) || s->levels != 1 ||
+        if (s->format != (step == 2 ? RS8_565 : dst->alpha ? RS8_8888 : RS8_X8888) || s->levels != 1 ||
             !s->width || s->width > XRES || !s->height || s->height > YRES ||
             pitch < s->width*step || pitch > RS8_TEXTURE_PITCH ||
             !process_range(s->offset[0], 0, (s->height-1)*pitch + s->width*step) ||
@@ -273,7 +273,8 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         return sync_surface9(f, VRAM, dst->base) && transfer9(&u, 1);
     }
     const Surface8 *src = surface8(f, key);
-    if (!src || src->depth || !crop9(&a, p+4, src->width, src->height)) return FALSE;
+    if (!src || src->depth || src->alpha != dst->alpha ||
+        !crop9(&a, p+4, src->width, src->height)) return FALSE;
     unsigned sw = a.right-a.left, sh = a.bottom-a.top;
     q.source = plane9(src, a);
     q.operation = ND2_RECT_COPY;

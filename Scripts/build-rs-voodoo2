@@ -126,7 +126,9 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /bias     深度バイアスと定数による色の合成も検査\n"
                          "A:\\RSDX9.EXE /biassw   同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /stencil  D24S8で8種の演算とD16への切り替えも検査\n"
-                         "A:\\RSDX9.EXE /stencilsw 同じ試験をソフトウェア頂点処理で実行\n")
+                         "A:\\RSDX9.EXE /stencilsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /rtt      描画したテクスチャの再利用とアルファも検査\n"
+                         "A:\\RSDX9.EXE /rttsw    同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"

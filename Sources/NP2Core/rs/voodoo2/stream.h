@@ -14,6 +14,9 @@ enum {
     RS8_SCISSOR = 0x100, RS8_GATHER = 0x200,
     RS8_SEPARATE_FOG = 0x400, RS8_FVF_FOG = 0x2000, RS8_FOG_FACTOR = 2,
     RS8_OUTPUT = 0x800, RS8_OUTPUT9 = 0x1000, RS8_D24S8 = 0x2000,
+    // Preserve target alpha on a 32-bit offscreen draw or clear.
+    // The display format and the layout of both planes stay unchanged.
+    RS8_ARGB = 0x4000,
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,

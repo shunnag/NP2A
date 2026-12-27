@@ -32,7 +32,8 @@ static BOOL send8(Frame *f, unsigned op)
 {
     f->packet.op = op;
 #ifdef RS_XPDM_GPU
-    op &= ~(RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8);
+    assert(!!(op & RS8_ARGB) == !!f->alpha_target);
+    op &= ~(RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB);
 #endif
 #ifdef RS_XPDM_VS
 #ifdef RS_XPDM_PS

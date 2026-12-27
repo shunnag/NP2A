@@ -375,6 +375,7 @@ static void rs8_clear(RS8Target *r)
 {
     const RS8Packet *q = r->q;
     uint16_t rgb = v2_rgb(q->background);
+    uint32_t wide = q->background & ~rs8_opaque_mask(q->style.blend);
     float depth;
     memcpy(&depth, &q->clear_z, 4);
     uint16_t z = (uint16_t)rs8_z(depth);
@@ -388,10 +389,9 @@ static void rs8_clear(RS8Target *r)
         unsigned at = q->top * v->stride, n = (q->bottom - q->top) * v->stride;
         if (q->clear & 1) {
             if (v->xrgb) {
-                uint32_t color = q->background & 0xffffffu;
                 uint32_t *out = v->xrgb + at;
-                if (!color) memset(out, 0, n * sizeof(*out));
-                else for (unsigned i = 0; i < n; ++i) out[i] = color;
+                if (!wide) memset(out, 0, n * sizeof(*out));
+                else for (unsigned i = 0; i < n; ++i) out[i] = wide;
             } else {
                 uint16_t *out = v->color + at;
                 if (!rgb) memset(out, 0, n * sizeof(*out));
@@ -415,7 +415,7 @@ static void rs8_clear(RS8Target *r)
         if (q->clear & 1) {
             if (s->xrgb) {
                 for (unsigned x = q->left; x < q->right; ++x)
-                    s->xrgb[row + x] = q->background & 0xffffffu;
+                    s->xrgb[row + x] = wide;
             } else for (unsigned x = q->left; x < q->right; ++x) dst[x] = rgb;
             if (r->chip) {
                 r->chip[i].fragments += q->right - q->left;
@@ -626,13 +626,15 @@ rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const 
                 old = view->xrgb ? view->xrgb[row + x] : out[x];
                 if (s->blend & 7) {
                     unsigned dest = view->xrgb ? old : v2_expand565((uint16_t)old);
-                    RS8Color dst = rs8_rgba(dest | 0xff000000u);
+                    RS8Color dst = rs8_rgba(dest | rs8_opaque_mask(s->blend));
                     src = rs8_blend_result(s->blend & 7, s->source, s->destination, src, dst, r->output.factor);
                 }
             }
             uint32_t rgb = rs8_pack(src);
-            if (view->xrgb) view->xrgb[row + x] = rs8_color_write(s->blend, old, rgb & 0xffffffu, 1);
-            else {
+            if (view->xrgb) {
+                rgb &= ~rs8_opaque_mask(s->blend);
+                view->xrgb[row + x] = rs8_color_write(s->blend, old, rgb, 1);
+            } else {
                 unsigned packed = s->dither ? v2_dither(rgb, x, y, false) : v2_rgb(rgb);
                 out[x] = (uint16_t)rs8_color_write(s->blend, old, packed, 0);
             }
@@ -688,7 +690,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool output = (q.op & RS8_OUTPUT) != 0;
     bool extended = (q.op & RS8_OUTPUT9) != 0;
     bool packed = (q.op & RS8_D24S8) != 0;
-    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8);
+    bool alpha = (q.op & RS8_ARGB) != 0;
+    q.op &= ~(RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 | RS8_D24S8 | RS8_ARGB);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
@@ -696,6 +699,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
+    if (alpha && (pair || q.version != RS8_VERSION_XRGB || d->state.active == ND2_RGB565 ||
+                  (!drawing && q.op != RS8_CLEAR))) return ND2_INVALID;
     if (packed && (pair || !d->gpu || (drawing ? !extended : q.op != RS8_CLEAR) ||
                    (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565))) return ND2_INVALID;
     if ((gather || separate || output || extended) && (!drawing || pair || !d->gpu)) return ND2_INVALID;
@@ -723,8 +728,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     if (output || extended) {
         unsigned op = q.output >> 4;
         if (!op || op > 5) return ND2_INVALID;
-        q.style.blend = (q.style.blend ? op : 0) | ((~q.output & 7) << 3);
+        q.style.blend = (q.style.blend ? op : 0) | ((~q.output & (alpha ? 15 : 7)) << 3);
     }
+    if (alpha) q.style.blend |= RS8_DEST_ALPHA;
     if (q.style.fog) q.style.fog = separate ? RS8_FOG_FACTOR : 1;
     if (drawing && (q.vertices >> 31) != gather) return ND2_INVALID;
     if (clipped) {

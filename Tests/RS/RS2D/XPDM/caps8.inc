@@ -222,6 +222,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         // Older runtimes request the same formats through GetDriverInfo2.
         if (primary && primary->ddi9 && args[5] >= 0x900) {
             if (format == RS8_565 || format == RS8_X8888) f.dwOperations |= D3DFORMAT_OP_OFFSCREENPLAIN;
+            if (format == RS8_8888 && primary->argb)
+                f.dwOperations |= D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET | D3DFORMAT_OP_OFFSCREENPLAIN;
             if (format >= RS8_V8U8 && format <= RS8_X8L8V8U8) f.dwOperations |= D3DFORMAT_OP_BUMPMAP;
         }
 #endif

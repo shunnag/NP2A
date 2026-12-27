@@ -68,7 +68,7 @@ typedef struct {
 #ifdef RS_XPDM_GPU
 enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
 enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2 };
-typedef struct { DWORD key, base, pitch, width, height, depth; BOOL plain; } Surface8;
+typedef struct { DWORD key, base, pitch, width, height, depth; BOOL plain, alpha; } Surface8;
 #endif
 typedef struct {
     Render target;
@@ -146,6 +146,7 @@ typedef struct {
     DWORD color_write, blend_op;
     RS8Output9 output_state;
     BOOL d24s8, packed_depth;
+    BOOL argb, alpha_target;
     RS8Depth9 stencil_state;
     RS8OutputDS9 packed_output;
     unsigned global_ps[RS8_PS20_CONSTANTS][4];

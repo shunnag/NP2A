@@ -4,7 +4,7 @@
 
 PC-9821版Windows 2000 SP4上で、Microsoftの `Direct3DCreate9` から `D3DDEVTYPE_HAL` を開きます。[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/demo.c)はシステムディレクトリの `d3d9.dll` を明示的に読み込みます。参照ラスタライザやD3DXは使いません。ランタイムがなければエラーを表示して終了します。
 
-Windowsのランタイムと表示ドライバの間のインターフェイスをDDIと呼びます。RS-GPU 0.7系はDirect3D 9の[以前のDDIを扱う経路](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_dd_getddiversiondata)を使います。0.8系では[DDI 9](#ddi-9の実験版)を選べます。両方で固定機能、頂点・ピクセルシェーダー1.1、単一のカラーターゲットとD16を検査します。対応するMac版では、0.8.6から頂点・ピクセルシェーダー2.0を、0.8.9から24ビット深度と8ビットのステンシルを試せます。シェーダーモデル3や複数の同時描画先など、DirectX 9.0cには未対応の機能が残っています。
+Windowsのランタイムと表示ドライバの間のインターフェイスをDDIと呼びます。RS-GPU 0.7系はDirect3D 9の[以前のDDIを扱う経路](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_dd_getddiversiondata)を使います。0.8系では[DDI 9](#ddi-9の実験版)を選べます。両方で固定機能、頂点・ピクセルシェーダー1.1、単一のカラーターゲットとD16を検査します。対応するMac版では、0.8.6から頂点・ピクセルシェーダー2.0を、0.8.9から24ビット深度と8ビットのステンシルを、0.8.10からアルファを持つ描画先を試せます。シェーダーモデル3や複数の同時描画先など、DirectX 9.0cには未対応の機能が残っています。
 
 ## PC-9821版Windows 2000 SP4での導入記録
 
@@ -37,10 +37,10 @@ WindowsやDirectXを自動変更する処理はエミュレータにも表示ド
 ```sh
 Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --llvm-mingw "$llvm" --ddi-headers "$headers" \
-    --output "$WORK/rs808.hdm"
+    --output "$WORK/rs810.hdm"
 ```
 
-このFDには0.8.9の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
+このFDには0.8.10の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.14が入ります。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -213,6 +213,18 @@ Windowsから `D3DFMT_D24S8` を選べます。1画素32ビットのうち上位
 `A:\RSDX9.EXE /stencil` と `/stencilsw` はそれまでの試験も含めてD24S8で描きます。[追加した3画面](../../Guest/Windows2000/Voodoo2/d3d9/stencil.inc)では、飽和と折り返しを含む全演算、D16で同じ値になる深度差1/1,048,576、D16へ切り替えて戻した後の矩形クリアを調べます。読み出し専用の比較を通過した画素の色を検査するので、D24S8自体をロックする必要はありません。通常版の試験では `--rsdx9-stencil --frames 28100` を指定します。
 
 PC-9821版Windows 2000の通常版試験では、ハードウェア／ソフトウェア頂点処理とMetal／CPU描画の全4通りで、各162画面、ゲスト側2,678,784画素、Mac側の最終画面786,432画素が一致しました。デバイスの再設定は各5回で、描画拒否もCPUでの再実行もありませんでした。
+
+### 0.8.10の透明度を持つ描画先
+
+32ビット画面のとき、画面外で `D3DFMT_A8R8G8B8` のテクスチャに描画し、その結果を次の描画で参照できます。16ビット画面では `R5G6B5` を使います。表示ページは従来どおりです。
+
+- [表示ドライバ](../../Tests/RS/RS2D/XPDM/caps8.inc)が新しい形式を公開するのは、DDI 9でレジスタ `0x58` の識別子が一致し、ビット1が立つ場合です。旧Mac版 `24e8c75` で同じドライバを動かすと、32ビット画面での `CheckDeviceFormat` は `D3DERR_NOTAVAILABLE` を返します。従来の `/stencil` は162画面、2,678,784画素が一致しました。
+- [クリアと合成](../../Sources/NP2Core/rs/voodoo2/draw8.h)では描画先ごとにアルファを切り替えます。ARGBでは保存した値を合成に使い、XRGBで読み取る合成先のアルファは常に1です。[色とアルファで別の合成式を使う機能](https://learn.microsoft.com/en-us/windows/win32/direct3d9/render-target-alpha)は公開していません。
+- [試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/render.inc)は1回のシーン内で同じテクスチャに2度描いて左右に並べます。途中でロックや読み戻しは行いません。32ビットではアルファだけを192に変更した後、アルファを保護して青に合成先のアルファを掛けます。さらに画面に重ねるときにその透明度がもう一度掛かり、青は145になります。シーンの後で[同じ形式と大きさのシステムメモリに転送](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3ddevice9-getrendertargetdata)し、画面に残らない上位8ビットも検査します。
+
+`A:\RSDX9.EXE /rtt` と `/rttsw` はステンシルまでの試験に各モードで1画面を追加します。通常版では下記の例に `--rsdx9-rtt` を加え、`--frames 19600` を使います。
+
+PC-9821版Windows 2000で、頂点処理2種とMetal／CPU描画の組み合わせ4通りで、各168画面、2,789,376画素が一致しました。内訳は各画面の128×128画素、転送試験6回とARGBの3回の各64×64画素です。ハードウェア頂点処理で4,110面、ソフトウェア頂点処理で4,152面を描き、拒否と再実行はありませんでした。
 
 ### 画面端の奥行きと描画の復旧
 

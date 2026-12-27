@@ -1240,6 +1240,8 @@ int main(void)
     // the cold-start and per-grid specialization checks above.
     mesh_adjacent_mips();
     puts("RS-GPU derivatives at a shared edge, 524288 indexed mip results exact on Metal and replay");
+    mesh_target_alpha();
+    puts("RS-GPU 196608 ARGB pixels with stored alpha, Metal indexed/projected, compute and replay exact");
     point_grid(false, false, 1, false);
     point_grid(true, false, 16, false);
     point_grid(true, true, 1, false);

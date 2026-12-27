@@ -119,10 +119,11 @@ with TemporaryDirectory() as folder:
             assert faces == 132 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 144
-    for sw, level in ((sw, level) for sw in (False, True) for level in range(9)):
-        ps14, vs20, npot, ps20, output, mesh, bias, stencil = (level >= n for n in range(1, 9))
-        extra = 12 * (ps14 + vs20 + 2*npot + output + mesh + bias) + 18*(ps20 + stencil)
+    for sw, level in ((sw, level) for sw in (False, True) for level in range(10)):
+        ps14, vs20, npot, ps20, output, mesh, bias, stencil, rtt = (level >= n for n in range(1, 10))
+        extra = 12 * (ps14 + vs20 + 2*npot + output + mesh + bias) + 18*(ps20 + stencil) + 6*rtt
         draws = (84 if sw else 78) + 2 * extra - 12*ps20 + 36*output + 24*bias + 150*stencil
+        draws += (30 if sw else 15)*rtt
         faces = draws * 2 + 3024*mesh
         ends = 36 + extra
         for late, off, diff in ((0, 0, 0), (1, 0, 0), (0, -1, 0), (0, 0, -2), (0, 0, 2)):
@@ -132,7 +133,7 @@ with TemporaryDirectory() as folder:
             try:
                 app["check_raster"](path, 0, "metal", d3d9=True, ddi9=True, surfaces=True,
                                     software=sw, ps13=True, ps14=ps14, vs20=vs20, npot=npot, ps20=ps20,
-                                    output=output, mesh=mesh, bias=bias, stencil=stencil)
+                                    output=output, mesh=mesh, bias=bias, stencil=stencil, rtt=rtt)
             except SystemExit as error:
                 assert (late or off or diff) and "Incomplete RS8 draw stream" in str(error)
             else:
@@ -314,7 +315,10 @@ with TemporaryDirectory() as folder:
     stencil = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                               "--rsdx9-stencil", "--rsdx9-bias", "--rsdx9-sw"])
     assert stencil.rsdx9_mode == "stencil" and stencil.rsdx9_sw
-    assert all(getattr(stencil, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert stencil.rsdx9_bias and not stencil.rsdx9_rtt
+    rtt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-rtt"])
+    assert rtt.rsdx9_mode == "rtt" and not rtt.rsdx9_sw
+    assert all(getattr(rtt, "rsdx9_" + name) for name in app["DX9_PROBES"])
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window
@@ -345,6 +349,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-mesh"], b"--rsdx9-mesh requires"),
         (["--rsdx9-bias"], b"--rsdx9-bias requires"),
         (["--rsdx9-stencil"], b"--rsdx9-stencil requires"),
+        (["--rsdx9-rtt"], b"--rsdx9-rtt requires"),
     ]:
         bad = subprocess.run([*cmd, *extra], capture_output=True,
                              env={**os.environ, "LC_ALL": "C"})

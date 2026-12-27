@@ -11,6 +11,15 @@
 #define BLEND_RGBA rs8_rgba
 #endif
 RS8_BLEND_CODE(
+// Normalized blend state internal to the host. Bits 0..2 select the
+// operation, 3..6 protect R/G/B/A, and 7 enables stored target alpha.
+enum { RS8_KEEP_ALPHA = 64, RS8_KEEP_CHANNELS = 15 << 3, RS8_DEST_ALPHA = 128 };
+
+static inline unsigned rs8_opaque_mask(unsigned blend)
+{
+    return blend & RS8_DEST_ALPHA ? 0u : 0xff000000u;
+}
+
 // For projected primitives use the very same coordinates and inverse
 // area as depth interpolation. Indexed Metal draws use fragment slopes.
 static inline float rs8_depth_slope(float x1, float y1, float x2, float y2,
@@ -54,15 +63,15 @@ static inline RS8Color rs8_blend_result(unsigned op, unsigned source, unsigned d
     return op == 2 ? a - b : op == 3 ? b - a : a + b;
 }
 
-// The private normalized style uses bits 0..2 for the operation
-// (0 = disabled), and 3..5 for channels to preserve. Both supported
-// targets lack stored alpha, so alpha-only writes can update Z only.
+// RGB565 and XRGB do not store alpha. For those targets an alpha-only
+// write can still update depth and stencil without changing the color.
 static inline unsigned rs8_color_write(unsigned blend, unsigned old, unsigned color, int wide)
 {
-    if (blend < 8) return color;
+    if (!(blend & RS8_KEEP_CHANNELS)) return color;
     unsigned mask = (blend & 8 ? (wide ? 0xff0000u : 0xf800u) : 0) |
                     (blend & 16 ? (wide ? 0xff00u : 0x7e0u) : 0) |
-                    (blend & 32 ? (wide ? 0xffu : 0x1fu) : 0);
+                    (blend & 32 ? (wide ? 0xffu : 0x1fu) : 0) |
+                    (blend & RS8_KEEP_ALPHA ? 0xff000000u : 0);
     return (old & mask) | (color & ~mask);
 }
 )

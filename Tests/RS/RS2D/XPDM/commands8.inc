@@ -472,6 +472,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         (f->split_constants && !f->active_vs && (q->fvf & 14) != 4 && f->tl.fog_mode)))
         op |= RS8_SEPARATE_FOG;
     if (!prepare_target8(f, FALSE)) return FALSE;
+    if (f->alpha_target) op |= RS8_ARGB;
     if (f->packed_depth) {
         f->packed_output.output = f->output_state;
         f->packed_output.output.channels = f->color_write | (f->blend_op << 4);
@@ -483,7 +484,8 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         f->output_state.channels = f->color_write | (f->blend_op << 4);
         q->output = address8(&f->output_state);
         op |= RS8_OUTPUT9;
-    } else if (f->output_ops && ((f->color_write & 7) != 7 || (q->style.blend && f->blend_op != 1))) {
+    } else if (f->output_ops && ((f->color_write & 7) != 7 || (f->alpha_target && !(f->color_write & 8)) ||
+                                 (q->style.blend && f->blend_op != 1))) {
         q->output = f->color_write | (f->blend_op << 4);
         op |= RS8_OUTPUT;
     }
@@ -687,6 +689,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             q->clear_z = wide(p + 8);
             unsigned clear_op = RS8_CLEAR;
 #ifdef RS_XPDM_GPU
+            if (f->alpha_target) clear_op |= RS8_ARGB;
             if (f->packed_depth) {
                 clear_op |= RS8_D24S8;
                 q->clear_stencil = wide(p + 12) & 255;

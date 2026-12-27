@@ -69,6 +69,13 @@ static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
                         : DDERR_INVALIDPIXELFORMAT;
     else if (s && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
         d->ddRVal = depth_format(&s->ddpfPixelFormat) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
+#ifdef RS_XPDM_DDI9
+    else if (s && primary && primary->argb && primary->bpp == 32 &&
+             (s->ddsCaps.dwCaps & (DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN)) &&
+             !(s->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP)) &&
+             format8(&s->ddpfPixelFormat) == RS8_8888)
+        d->ddRVal = DD_OK;
+#endif
     else
         d->ddRVal = d->bIsDifferentPixelFormat ? DDERR_INVALIDPIXELFORMAT : DD_OK;
     return DDHAL_DRIVER_HANDLED;
@@ -356,7 +363,9 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->output_ops = p->ddi9 && packet8(p->registers, RS8_COMMAND, &probe);
     probe.op = RS8_OUTPUT9_PROBE;
     p->output9 = p->output_ops && packet8(p->registers, RS8_COMMAND, &probe);
-    p->d24s8 = p->output9 && nd2_features(p->registers[ND2_GPU_FEATURES / 4], ND2_D24S8);
+    DWORD features = p->output9 ? p->registers[ND2_GPU_FEATURES / 4] : 0;
+    p->d24s8 = nd2_features(features, ND2_D24S8);
+    p->argb = nd2_features(features, ND2_ARGB_TARGET);
     EngReleaseSemaphore(lock);
 #endif
     *n = 1;

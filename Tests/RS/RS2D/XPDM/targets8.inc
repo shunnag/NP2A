@@ -35,7 +35,26 @@ static BOOL keep_surface8(Frame *f, DWORD key, DWORD base, DWORD pitch,
         if (f->surfaces == RS8_TARGETS) return FALSE;
         p = f->surface + f->surfaces++;
     }
-    *p = (Surface8){key, base, pitch, width, height, depth, FALSE};
+    *p = (Surface8){key, base, pitch, width, height, depth, FALSE, FALSE};
+    return TRUE;
+}
+
+// The same four-byte backing store serves X8R8G8B8 and A8R8G8B8.
+// Alpha belongs to a particular offscreen surface, never to a handle
+// reused after a release, a mode switch or a flip.
+static BOOL keep_color9(Frame *f, DWORD key, DWORD base, DWORD pitch, DWORD width, DWORD height,
+                        DWORD format, BOOL plain)
+{
+    BOOL alpha = format == RS8_8888;
+    if (alpha ? !f->argb || f->target.rgb565 || base < XPDM_HEAP :
+                format != (f->target.rgb565 ? RS8_565 : RS8_X8888)) {
+        if (key) release_surface8(f, key, 0);
+        return FALSE;
+    }
+    if (!keep_surface8(f, key, base, pitch, width, height, FALSE)) return FALSE;
+    Surface8 *p = surface8(f, key);
+    p->plain = plain;
+    p->alpha = alpha;
     return TRUE;
 }
 
@@ -110,7 +129,7 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     if (!targets_valid(color->base, color->width, color->height, color->pitch, depth, pitch, r->rgb565))
         return FALSE;
     if (r->base == color->base && r->pitch == color->pitch && r->depth == depth && r->zPitch == pitch &&
-        f->packed_depth == packed &&
+        f->packed_depth == packed && f->alpha_target == color->alpha &&
         r->draw.width == color->width && r->draw.height == color->height) {
         f->handle = handle;
         f->zHandle = zHandle;
@@ -125,6 +144,7 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     f->handle = handle;
     f->zHandle = zHandle;
     f->packed_depth = packed;
+    f->alpha_target = color->alpha;
     f->reload_target = FALSE;
     f->dirty = f->cleared = FALSE;
     r->base = color->base;

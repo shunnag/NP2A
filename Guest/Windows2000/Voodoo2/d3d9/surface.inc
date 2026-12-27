@@ -2,6 +2,7 @@
 // and a lockable back buffer, including pitched, offset rectangles.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static IDirect3DSurface9 *plain, *target, *readback, *depth;
+static IDirect3DTexture9 *rt_texture;
 
 static void release_surfaces(void)
 {
@@ -9,6 +10,8 @@ static void release_surfaces(void)
     if (target) IDirect3DSurface9_Release(target);
     if (readback) IDirect3DSurface9_Release(readback);
     if (depth) IDirect3DSurface9_Release(depth);
+    if (rt_texture) IDirect3DTexture9_Release(rt_texture);
+    rt_texture = NULL;
     plain = target = readback = depth = NULL;
 }
 

@@ -1,8 +1,57 @@
 // Verify protected bits in the actual destination, including re-dithering
 // hazards and a depth write in the absence of any writable color channel.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+
+// A8R8G8B8 is an opt-in interpretation of the 32-bit offscreen plane.
+// Changing back to XRGB must restore implicit, opaque destination alpha.
+static void alpha_target_test(ND2 *d)
+{
+    Machine *m = d->context;
+    uint32_t *p = (uint32_t *)d->gpu + ND2_GPU_WORDS;
+    unsigned active = d->state.active;
+    RS8Packet q = {.size=sizeof q, .version=RS8_VERSION, .cards=1, .width=1024, .height=8,
+                   .right=1024, .bottom=8, .clear=1, .background=0x40204080};
+    assert(issue8(d, &q, RS8_ARGB | RS8_CLEAR) == ND2_INVALID);
+    q.version = RS8_VERSION_XRGB;
+    d->state.active = ND2_RGB565;
+    assert(issue8(d, &q, RS8_ARGB | RS8_CLEAR) == ND2_INVALID);
+    d->state.active = ND2_XRGB;
+    assert(issue8(d, &q, RS8_ARGB | RS8_END) == ND2_INVALID);
+    assert(issue8(d, &q, RS8_ARGB | RS8_PROBE) == ND2_INVALID);
+    assert(issue8(d, &q, RS8_ARGB | RS8_CLEAR) == ND2_OK);
+    for (unsigned i = 0; i < 8*1024; ++i) assert(p[i] == q.background);
+    q.left = q.top = 1;
+    q.right = q.bottom = 7;
+    q.background = 0x80806030;
+    assert(issue8(d, &q, RS8_ARGB | RS8_CLEAR) == ND2_OK);
+    assert(p[0] == 0x40204080 && p[1025] == q.background && p[1031] == 0x40204080);
+
+    typedef struct { float x, y, z, w; uint32_t color; } V;
+    V v[] = {{0,0,.5f,1,0}, {8,0,.5f,1,0}, {0,8,.5f,1,0}, {8,8,.5f,1,0}};
+    for (unsigned j = 0; j < 4; ++j) v[j].color = 0x80ff8000;
+    memcpy(m->pages[1] + 0x201, v, sizeof v);
+    q = (RS8Packet){.size=sizeof q, .version=RS8_VERSION_XRGB, .cards=1, .width=8, .height=8,
+                    .fvf=0x44, .vertices=0x5201, .bytes=sizeof v, .stride=sizeof *v, .primitive=RS8_STRIP,
+                    .count=2, .style={.cull=1,.shade=2,.blend=1,.source=7,.destination=1}};
+    for (unsigned channels = 0; channels < 16; ++channels) {
+        q.output = channels | 16;
+        uint32_t mask = (channels&1 ? 0xff0000 : 0) | (channels&2 ? 0xff00 : 0) |
+                        (channels&4 ? 0xff : 0) | (channels&8 ? 0xff000000u : 0);
+        for (unsigned i = 0; i < 8*1024; ++i) p[i] = 0x40204080;
+        assert(issue8(d, &q, RS8_DRAW | RS8_OUTPUT | RS8_ARGB) == ND2_OK);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x)
+            assert(p[y*1024+x] == ((0x20402000 & mask) | (0x40204080 & ~mask)));
+    }
+    assert(issue8(d, &q, RS8_DRAW) == ND2_OK && p[0] == 0xff8000);
+    q.style.blend = 0;
+    assert(issue8(d, &q, RS8_DRAW | RS8_ARGB) == ND2_OK && p[0] == 0x80ff8000);
+    d->state.active = active;
+    puts("RS-GPU A8R8G8B8 clears, destination alpha, 1024 masked samples and XRGB switch OK");
+}
+
 static void output_test(ND2 *d)
 {
+    alpha_target_test(d);
     Machine *m = d->context;
     typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
     Vertex v[4] = {{0,0,.25f,1,0}, {8,0,.25f,1,0}, {0,8,.25f,1,0}, {8,8,.25f,1,0}};
