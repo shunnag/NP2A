@@ -26,6 +26,8 @@ API(void, grSstPassthruMode, unsigned);
 API(void, grBufferClear, DWORD, BYTE, unsigned);
 API(void, grBufferSwap, int);
 API(void, grClipWindow, unsigned, unsigned, unsigned, unsigned);
+API(void, grSstOrigin, unsigned);
+API(void, guDrawTriangleWithClip, const Vertex2 *, const Vertex2 *, const Vertex2 *);
 API(void, grColorMask, BOOL, BOOL);
 API(void, grDrawTriangle, const void *, const void *, const void *);
 API(void, guColorCombineFunction, unsigned);
@@ -369,7 +371,7 @@ static BOOL test(void)
         if (alpha_test && !window && !check_alpha()) return FALSE;
         if (clip_test && !window && !check_clip(modes[index][1],modes[index][2])) return FALSE;
         grDitherMode(0);
-        if (ordered_test && !window && !check_ordered()) return FALSE;
+        if (ordered_test && !window && !check_ordered(modes[index][2])) return FALSE;
         if (!scene(modes[index][1], modes[index][2], !!window)) return FALSE;
 #ifdef RS_GLIDE_HOLD
         if (i + 1 == count * 2) {

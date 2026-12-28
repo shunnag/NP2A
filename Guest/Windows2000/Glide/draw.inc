@@ -457,14 +457,6 @@ static void clipped(GlideVertex a, GlideVertex b, GlideVertex c)
 
 #include "ordered.inc"
 
-static float visible_area(const GlideVertex *a, const GlideVertex *b, const GlideVertex *c)
-{
-    float area = (b->v.x - a->v.x) * (c->v.y - a->v.y) - (b->v.y - a->v.y) * (c->v.x - a->v.x);
-    if (!area || !__builtin_isfinite(area) || (g.state.cull == 1 && area < 0) ||
-        (g.state.cull == 2 && area > 0)) return 0;
-    return area;
-}
-
 static BOOL drawing_enabled(void)
 {
     const State *s = &g.state;
@@ -476,7 +468,7 @@ static BOOL triangle_edges(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *
     State *s = &g.state;
     if (!v0 || !v1 || !v2 || !drawing_enabled()) return FALSE;
     GlideVertex a = project(v0), b = project(v1), c = project(v2);
-    float area = visible_area(&a,&b,&c);
+    float area = visible_area(&a,&b,&c,s->origin,s->cull);
     if (!area) return FALSE;
     if (s->left || s->top || s->right != s->width || s->bottom != s->height)
         clipped(a, b, c);
@@ -535,7 +527,7 @@ static void utility_fan(GlideVertex *p, unsigned n, unsigned capacity, BOOL orde
         p[i].v.y = snap_window(p[i].v.y);
     }
     for (unsigned i = 2; i < n; ++i) {
-        float area = visible_area(p,p+i-1,p+i);
+        float area = visible_area(p,p+i-1,p+i,g.state.origin,g.state.cull);
         if (!area) continue;
         emit(p,p+i-1,p+i);
         if (ordered) aa_outline(p[0],p[i-1],p[i],area > 0,aa_edges(i==2,TRUE,i+1==n));

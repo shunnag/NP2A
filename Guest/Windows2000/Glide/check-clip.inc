@@ -1,9 +1,7 @@
 // Oversized Glide 2 utility primitives must not invalidate their batch.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static BOOL clip_test, clip_scissor;
-API(void, guDrawTriangleWithClip, const Vertex2 *, const Vertex2 *, const Vertex2 *);
 #ifdef CHECK_EARLY
-API(void, grSstOrigin, unsigned);
 API(void, guDrawPolygonVertexListWithClip, int, const Vertex2 *);
 #endif
 

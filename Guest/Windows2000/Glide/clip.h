@@ -15,6 +15,19 @@ typedef struct {
     unsigned second, fog;
 } GlideWindow;
 
+static inline float visible_area(const GlideVertex *a, const GlideVertex *b, const GlideVertex *c,
+                                 unsigned lower, unsigned cull)
+{
+    float area = (b->v.x - a->v.x) * (c->v.y - a->v.y) - (b->v.y - a->v.y) * (c->v.x - a->v.x);
+    // Glide culls by the signed area in the caller's coordinates.
+    // project() has already flipped Y for the lower-left origin.
+    // AA still needs the physical winding to place the outside strip.
+    float orientation = lower ? -area : area;
+    if (!area || !__builtin_isfinite(area) || (cull == 1 && orientation < 0) ||
+        (cull == 2 && orientation > 0)) return 0;
+    return area;
+}
+
 static inline GlideVertex crossing(const GlideVertex *start_vertex, const GlideVertex *end_vertex, double fraction,
                                    unsigned axis, float edge, const GlideWindow *window)
 {

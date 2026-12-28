@@ -117,7 +117,69 @@ static BOOL check_tile(unsigned buffer, unsigned (*expected)(unsigned, unsigned,
     return TRUE;
 }
 
-static BOOL check_ordered(void)
+// Physical winding alternates across each row, starting clockwise.
+// The four rows use upper / lower origins, each with negative then
+// positive area culled. The final pair always has culling disabled.
+static unsigned cull_reference(unsigned x, unsigned y, BOOL z)
+{
+    static const unsigned visible[4] = {0xd5,0xea,0xea,0xd5};
+    unsigned column=x/8, group=column/2;
+    BOOL keep=(visible[y/8] >> column) & 1;
+    x%=8;
+    y%=8;
+    if (keep && x>=(group==2 ? 2u : 1u) && y>=1 && x+y<=7)
+        return z ? 4096 : 0x8410;
+    if (keep && group==1 && !y && x>=1 && x<=6 && !z) return 0x4208;
+    return z ? 65535 : 0;
+}
+
+static BOOL check_cull(unsigned height)
+{
+    grBufferClear(0,0,65535);
+    for (unsigned row=0; row<4; ++row) {
+        BOOL lower=row>=2;
+        unsigned y=row*8, top=lower ? height-y-8 : y;
+        grSstOrigin(lower);
+        for (unsigned col=0; col<8; ++col) {
+            unsigned x=col*8, group=col/2;
+            grClipWindow(x+(group==2 ? 2 : 0),top,x+8,top+8);
+            grCullMode(group==3 ? 0 : 1+(row&1));
+            float start=lower ? height-y-1 : y+1;
+            Vertex2 a=ordered_vertex(x+1,start), b=a, c=a;
+            b.x+=6.25f;
+            c.y+=lower ? -6.25f : 6.25f;
+            BOOL reverse=col&1;
+            const Vertex2 *p=reverse ? &c : &b, *q=reverse ? &b : &c;
+            if (group==1) {
+                // The band stays on the outside of the upper edge.
+                grAADrawTriangle(&a,p,q,!reverse,FALSE,reverse);
+            } else if (group==2) {
+#ifdef RS_GLIDE3
+                const Vertex2 *v[]={&a,p,q};
+                grDrawVertexArray(6,3,v);
+#else
+                // The left clip plane cuts both vertical-edge vertices.
+                guDrawTriangleWithClip(&a,p,q);
+#endif
+            } else grDrawTriangle(&a,p,q);
+        }
+    }
+    grSstOrigin(0);
+#ifdef CHECK_EARLY
+    stage=47;
+#else
+    step="Cull RGB";
+#endif
+    if (!check_tile(BACK,cull_reference)) return FALSE;
+#ifdef CHECK_EARLY
+    stage=48;
+#else
+    step="Cull depth";
+#endif
+    return check_tile(AUX_BUFFER,cull_reference);
+}
+
+static BOOL check_ordered(unsigned height)
 {
     BYTE initial[512];
     grGlideGetState(initial);
@@ -217,7 +279,7 @@ static BOOL check_ordered(void)
 #else
     step="Ordered AA depth";
 #endif
-    if (!check_tile(AUX_BUFFER, ordered_reference)) return FALSE;
+    if (!check_tile(AUX_BUFFER, ordered_reference) || !check_cull(height)) return FALSE;
     grGlideSetState(initial);
     return TRUE;
 }

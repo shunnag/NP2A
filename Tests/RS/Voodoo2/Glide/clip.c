@@ -36,6 +36,29 @@ static GlideVertex vertex(float x, float y)
     return (GlideVertex){{x, y, .5f, 1, 0xff806020, 0xa0400000, .25f, .5f}, {.75f,.5f,1}, 32};
 }
 
+static void winding(void)
+{
+    // Screen-space winding must remain available to the AA strips.
+    // Change the origin without changing the triangle on the monitor.
+    const GlideVertex v[] = {vertex(8,4),vertex(24,4),vertex(8,12)};
+    for (unsigned lower = 0; lower < 2; ++lower) {
+        for (unsigned i = 0; i < 3; ++i) {
+            const GlideVertex *a = v+i, *b = v+(i+1)%3, *c = v+(i+2)%3;
+            assert(visible_area(a,b,c,lower,0) == 128);
+            assert(visible_area(a,c,b,lower,0) == -128);
+            assert(visible_area(a,b,c,lower,1) == (lower ? 0 : 128));
+            assert(visible_area(a,c,b,lower,1) == (lower ? -128 : 0));
+            assert(visible_area(a,b,c,lower,2) == (lower ? 128 : 0));
+            assert(visible_area(a,c,b,lower,2) == (lower ? 0 : -128));
+        }
+        const GlideVertex degenerate[] = {vertex(16,4),vertex(NAN,4),vertex(1,INFINITY)};
+        for (unsigned cull = 0; cull < 3; ++cull)
+            for (unsigned i = 0; i < 3; ++i)
+                assert(!visible_area(v,v+1,degenerate+i,lower,cull));
+    }
+    puts("Glide: both origins, all cull modes and physical AA winding OK");
+}
+
 static void varyings(void)
 {
     // The first edge crosses the left plane at t=1/4. Texture 0
@@ -160,6 +183,7 @@ static void rectangles(void)
 int main(void)
 {
     rounding();
+    winding();
     varyings();
     texture_crossing();
     rectangles();

@@ -437,6 +437,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         faces += 3 * (4 + 8 + 3 + 7 + 3 + 1 + 2 * 10)
         # Only smoothed triangles change depth masks and split batches.
         minimum_draws += 3 * (9 if glide_aa_api == 3 else 15)
+        # Each origin and cull mode keeps a plain face, one with a
+        # two-triangle AA strip, a clipped face and two controls.
+        faces += 3 * 4 * (1 + 3 + 1 + 2)
+        # Adjacent faces can share a D3D draw. Four fringes switch
+        # depth writes off and back on within a single tile.
+        minimum_draws += 3 * (1 + 4 * 2)
     if glide_triple:
         # Six front strips per mode. Each has a hidden page clear and
         # a visible draw. Both precede the ordinary two-frame probe.
@@ -871,8 +877,8 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
         samples += 3 * 64 * 32
         print(f"Glide {api}: RGB565 dithering, masks and blending, 6,144 samples match")
     if ordered:
-        samples += 3 * 2 * 64 * 32
-        print(f"Glide {api}: ordered AA, 6,144 RGB565 pixels and 6,144 depths match")
+        samples += 3 * 2 * 2 * 64 * 32
+        print(f"Glide {api}: ordered AA and culling at both origins, 12,288 RGB565 pixels and 12,288 depths match")
     print(f"Glide {api}: {frames} frames, {samples:,} guest samples, {pixels:,} displayed pixels match")
 
 
@@ -1706,7 +1712,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-mesafx", type=Path, metavar="ARCHIVE",
                    help="build MesaFX from its pinned .tar.gz and check OpenGL on Glide 3")
     p.add_argument("--glide-clip", action="store_true", help="verify clipped utility primitives on Glide 2.1 or 2.x")
-    p.add_argument("--glide-aa", action="store_true", help="verify ordered antialiasing and depth on Glide 2.1, 2.x or 3")
+    p.add_argument("--glide-aa", action="store_true", help="verify ordered antialiasing, culling and depth on Glide 2.1, 2.x or 3")
     p.add_argument("--glide-fog", action="store_true", help="check fog coordinates, interpolation and two-pass terms")
     p.add_argument("--glide-multibase", action="store_true", help="check four texture base registers per TMU")
     p.add_argument("--glide-detail", action="store_true", help="check detail factors and split trilinear mipmaps")

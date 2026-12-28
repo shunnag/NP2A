@@ -18,6 +18,7 @@ API(void, grGlideSetState, const void *);
 API(void, grDrawPlanarPolygon, int, const int *, const Vertex2 *);
 API(void, grDrawPlanarPolygonVertexList, int, const Vertex2 *);
 API(void, guDrawPolygonVertexListWithClip, int, const Vertex2 *);
+API(void, guDrawTriangleWithClip, const Vertex2 *, const Vertex2 *, const Vertex2 *);
 static BOOL legacy_test;
 API(BOOL, grSstQueryHardware, Board2 *);
 #include "check-fpu.inc"
@@ -821,7 +822,7 @@ static BOOL test(HWND window)
 #endif
         // Other probes compare exact bit truncation, independent of the power-on matrix.
         grDitherMode(0);
-        if (ordered_test && !check_ordered()) return FALSE;
+        if (ordered_test && !check_ordered(width*3/4)) return FALSE;
         if (front_test || triple_test) grGlideGetState(initial);
         if (triple_test) {
             if (!check_triple()) return FALSE;
