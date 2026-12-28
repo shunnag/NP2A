@@ -370,4 +370,3 @@
     }
     )
 #include "mesh_vs8.h"
-#include "mesh_alpha8.h"

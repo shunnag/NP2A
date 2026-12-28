@@ -190,6 +190,88 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     free(ref.gpu);
 }
 
+// The right-hand clipping plane crosses two edges of each thin strip.
+// MOV oT5, v1 and TEXLD r0, t5 exercise the last ps_1_4 coordinate.
+static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws)
+{
+    if (!rs8_metal_alpha_supported()) return;
+    enum { W = 256, F = 64, STRIDE = 24 };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_PS14_DRAW | RS8_D24S8, .version = RS8_VERSION_XRGB,
+        .cards = 1, .size = sizeof q, .width = W, .height = W,
+        .vertices = 0x100000, .bytes = 3*F*STRIDE, .stride = STRIDE,
+        .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = F, .fvf = 3,
+        .style = {.z = 1, .write_z = 1, .compare_z = 8, .shade = 2, .cull = 1}};
+    RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+    *vs = (RS8VSCode){.input = {4,(16<<8)+2}, .size = 6, .code = {
+        1,0xc00f0000,0x90e40000, 1,0xe00f0005,0x90e40001}};
+    RS8PS14Code fn = {.size = 4, .code = {RS8_PS14, 66, 0x800f0000, 0xb0e40005}};
+    RS8PSState ps = {0};
+    assert(rs8_ps14_decode(&ps.program, &fn));
+    ps.map[0].face[0] = (RS8Image){.width = 64, .height = 1, .levels = 1, .format = RS8_8888,
+                                  .offset = {XPDM_HEAP}, .pitch = {256}};
+    ps.map[0].stage = (RS8Stage){.u = 1, .v = 1, .min = 1, .mag = 1, .mip = 1};
+    for (unsigned i = 0; i < 64; ++i) d.pixels[XPDM_HEAP/4+i] = 0xff000000u | (i+1) * 0x030203u;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < F; ++i) for (unsigned j = 0; j < 3; ++j) {
+        float x = j == 0 ? 31.316f : j == 1 ? 401.781f : 525.25f;
+        float y = 4*i + (j == 0 ? .75f : j == 1 ? .34f : 6.306f);
+        float w = (1.f + i/128.f) * (j == 0 ? 4.f : j == 1 ? 2.f : 1.f);
+        float *v = (float *)(input + (3*i+j)*STRIDE);
+        v[0] = (x*2/W-1) * w;
+        v[1] = (1-y*2/W) * w;
+        v[2] = w - .45f;
+        v[3] = w;
+        v[4] = 8.f * ((j == 0 ? .07f : j == 1 ? 1.82f : 1.43f) + i/512.f);
+        v[5] = .5f;
+        ix[3*i+j] = 3*i + (j && (i&1) ? 3-j : j);
+    }
+    RS8Target gpu, cpu;
+    assert(rs8_target(&gpu,NULL,1,&d,&q) && rs8_target(&cpu,NULL,1,&ref,&q));
+    unsigned cached = rs8_metal_alpha_hits(true);
+    rs8_metal_alpha_disable(disabled);
+    for (unsigned i = 0; i < draws; ++i) assert(rs8_mesh_program(&d, &gpu, &t, &bind, &ps));
+    assert(rs8_queue.materials == draws && rs8_queue.mesh_bytes);
+    RS8Queue copy = rs8_queue;
+    copy.view[0] = cpu.view[0];
+    assert(rs8_mesh_recover(&copy,0));
+    RS8Stats before = rs8_stats;
+    mesh_error = replay;
+    rs8_flush();
+    mesh_error = false;
+    rs8_metal_alpha_disable(false);
+    assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+    const bool expectFallback = disabled || draws > 1;
+    if (expectFallback) {
+        assert(rs8_metal_alpha_hits(true) == cached);
+    } else {
+        assert(rs8_metal_alpha_hits(true) == cached+1);
+        assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
+    }
+    // With caching disabled the device may interpolate across a
+    // different diagonal. Still require coverage and successful output.
+    unsigned hits = 0, colors = 0;
+    for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned at = y * cpu.view[0].stride + x;
+        if (cpu.view[0].d24s8[at]) {
+            ++hits;
+            colors |= 1u << (cpu.view[0].xrgb[at] & 31u);
+            if (expectFallback) assert(gpu.view[0].d24s8[at] && gpu.view[0].xrgb[at]);
+        }
+    }
+    assert(hits == 21696 && colors == UINT32_MAX);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+    free(ref.gpu);
+}
+
 // One command stream switches between prepared T&L, an ordinary
 // projected quad, prepared VS, ordinary and sparse T&L, varying W and
 // a clipped VS quad. The four sample positions straddle each cutout.

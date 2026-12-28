@@ -32,7 +32,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define RS8_MIP_CODE(...) MSL8(__VA_ARGS__)
 #include "mip8.h"
     MSL8(
-    constant uint variant [[function_constant(0)]];
+    constant uint pipelineKind [[function_constant(0)]];
+    constant bool cachedProgram = (pipelineKind & 32u) != 0;
+    constant uint variant = pipelineKind & 31u;
     constant bool tintARGB = variant == 12;
     constant bool directDXT5 = variant == 13;
     constant bool indexedPS14 = variant == 14;

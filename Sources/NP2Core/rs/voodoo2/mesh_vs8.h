@@ -226,10 +226,14 @@
             if (style.fog == 1) ds.w = fog;
         }
     }
+    )
+#include "mesh_alpha8.h"
+    MSL8(
     fragment RasterColor rs8VSFragment(VSInput srcIn [[stage_in]], RasterColor pixel,
                                         constant float2 &shift [[buffer(7)]],
                                         bool front [[front_facing]],
                                         MESH_COORDS
+                                        PROGRAM_COORDS
                                         constant Material &m [[buffer(3)]],
                                         device const uchar *ram [[buffer(2)]]) {
         if (!MESH_VALID) return pixel;
@@ -289,6 +293,7 @@
         device const RS8PSState *ps = (variant == 1 || directDXT5 || indexedPS14 || indexedPS20) && m.program ?
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
+        PROGRAM_SAMPLE
         if (!m.depth.d24s8 && s.z && !(ps && ps->program.writes_depth) &&
             !compare(s.compareZ, z, pixel.value.y)) return pixel;
         if (!all(isfinite(v.t0.xy)) || !all(isfinite(v.t1.xy)) || !all(isfinite(v.t2.xy))) return pixel;

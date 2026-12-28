@@ -143,10 +143,10 @@ unsigned rs8_metal_pipeline_count(void)
     unsigned n = !!rs8_mesh_pipeline + !!rs8_vs_pipeline + !!rs8_point_pipeline +
                  !!rs8_point_argb + !!rs8_point_tint + !!rs8_alpha_render + !!rs8_alpha_tint;
     for (unsigned i = 0; i < RS8_CACHED_FORMATS; ++i) n += !!rs8_alpha_format[i];
-    for (unsigned p = 0; p < 2; ++p) {
-        n += !!rs8_alpha_prepare[p];
-        for (unsigned k = 0; k < RS8_OBJECT_KINDS; ++k) n += !!rs8_object_alt[p][k];
-    }
+    n += !!rs8_alpha_dxt5;
+    for (unsigned i = 0; i < RS8_ALPHA_KERNELS; ++i) n += !!rs8_alpha_prepare[i];
+    for (unsigned k = 0; k < RS8_OBJECT_KINDS; ++k)
+        n += !!rs8_alpha_program[k] + !!rs8_object_alt[0][k] + !!rs8_object_alt[1][k];
     for (unsigned i = 0; i < RS8_VARIANTS; ++i) n += !!rs8_large_face[i];
     for (unsigned i = 0; i <= RS8_MSAA; ++i) n += !!rs8_render[i] + !!rs8_pipelines[i];
     return n;

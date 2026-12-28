@@ -1439,6 +1439,13 @@ int main(void)
     for (unsigned i = 0; i < 4; ++i) mesh_alpha_ramp(i & 1, i & 2);
     if (rs8_metal_alpha_supported()) assert(rs8_metal_special_hits() > alpha_start);
     mesh_sparse_snapshot();
+    mesh_clipped_ps14(false, false, 1);
+    mesh_clipped_ps14(false, true, 1);
+    mesh_clipped_ps14(true, false, 1);
+    // 455 draws of 192 vertices at 192 bytes leave 64 slots of
+    // 64 bytes. The next draw must not switch depth planes alone.
+    mesh_clipped_ps14(false, false, 456);
+    puts("RS-GPU ps_1_4: clipped T5, D24, cache exhaustion and recovery OK");
     mesh_alpha_batch(false, false);
     mesh_alpha_batch(true, false);
     mesh_alpha_batch(false, true);

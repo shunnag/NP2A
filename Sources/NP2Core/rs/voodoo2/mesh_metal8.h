@@ -7,10 +7,11 @@ static id<MTLRenderPipelineState> rs8_mesh_pipeline, rs8_point_pipeline, rs8_vs_
 // variants only remove stages proven inactive in this draw's snapshot.
 enum { RS8_SINGLE_IMAGE = 6, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
        RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT,
-       RS8_INDEXED_PS14 = RS8_DIRECT_DXT5 + 1, RS8_INDEXED_PS20 = RS8_PIXEL20 + 1, RS8_OBJECT_KINDS };
+       RS8_INDEXED_PS14 = RS8_DIRECT_DXT5 + 1, RS8_INDEXED_PS20 = RS8_PIXEL20 + 1, RS8_OBJECT_KINDS,
+       RS8_CACHED_PROGRAM = 32 };
 _Static_assert(RS8_ONLY_DXT1 == 9 && RS8_ONLY_ARGB == 10 && RS8_DXT1_ARGB == 11 &&
                RS8_ARGB_TINT == 12 && RS8_DIRECT_DXT5 == 13 && RS8_INDEXED_PS14 == 14 &&
-               RS8_INDEXED_PS20 == 16,
+               RS8_INDEXED_PS20 == 16 && RS8_OBJECT_KINDS <= RS8_CACHED_PROGRAM,
                "Metal object texture variants");
 #ifdef RS8_VERIFY
 static unsigned rs8_format_mask, rs8_direct_hits[2];
@@ -304,9 +305,10 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
             if (!prepared && d->program)
                 [e setVertexBuffer:rs8_mesh_data offset:d->program - 1 atIndex:2];
             id<MTLRenderPipelineState> pipeline;
-            if (prepared)
-                pipeline = rs8_cached_pipeline(materials+i, !!d->program);
-            else pipeline = points ? rs8_point_select(materials+i) : rs8_object_select(materials+i, d);
+            if (prepared) {
+                unsigned program = rs8_cached_program(d, materials+i);
+                pipeline = program ? rs8_alpha_program[program] : rs8_cached_pipeline(materials+i, !!d->program);
+            } else pipeline = points ? rs8_point_select(materials+i) : rs8_object_select(materials+i, d);
             [e setRenderPipelineState:pipeline];
             [e setViewport:(MTLViewport){d->x + .5 - pad - shift[0],
                                          d->y + .5 - pad - shift[1], d->width + pad*2,

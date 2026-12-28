@@ -216,31 +216,44 @@
         }
         return false;
     }
-    inline void alphaInterpolate(thread MeshOutput &v, thread Gradients &g, int2 point, constant Material &m,
-                                  device const AlphaVertex *src, device const uint *indices,
-                                  device const RS8MeshState *state, thread uint &depth, bool snappedZ) {
-        AlphaVertex a = src[indices[0]], b = src[indices[1]], c = src[indices[2]];
-        bool3 valid = int3(a.grid.x, b.grid.x, c.grid.x) != invalidGrid;
-        bool clipped = !all(valid);
-        if (clipped && !mipPolygon(a, b, c, state[v.material].viewport, v.depthRange, point)) return;
+    // Return the clipped triangle in positive edge order and share its
+    // integer edge tests between depth, fixed stages and ps_1_4.
+    inline bool alphaWeights(thread AlphaVertex &a, thread AlphaVertex &b, thread AlphaVertex &c,
+                             float4 viewport, float2 range, int2 point, constant Material &m,
+                             thread uint &depth, bool snappedZ, thread long3 &e,
+                             thread float3 &w, thread float &inverse) {
+        if (any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid) &&
+            !mipPolygon(a, b, c, viewport, range, point)) return false;
         int2 x = a.grid - point, y = b.grid - point, z = c.grid - point;
-        long3 e = long3(alphaEdge(y,z), alphaEdge(z,x), alphaEdge(x,y));
+        e = long3(alphaEdge(y,z), alphaEdge(z,x), alphaEdge(x,y));
         long area = e.x + e.y + e.z;
-        if (!area) return;
-        bool reverse = area < 0;
-        if (reverse) { area = -area; e = -e.xzy; }
-        thread const AlphaVertex &first = reverse ? c : b, &last = reverse ? b : c;
-        float inverse = gradientReciprocal(float(area));
-        float3 w = float3(e) * inverse;
+        if (!area) return false;
+        if (area < 0) {
+            area = -area;
+            e = -e.xzy;
+            AlphaVertex t = b; b = c; c = t;
+        }
+        inverse = gradientReciprocal(float(area));
+        w = float3(e) * inverse;
         if (snappedZ && all(e >= 0)) {
-            float2 range = v.depthRange;
-            float3 d = float3(a.depth.x, first.depth.x, last.depth.x);
+            float3 d = float3(a.depth.x, b.depth.x, c.depth.x);
             bool farZ = m.depth.d24s8 && m.s.fog != 2 && range.x == 0.f && range.y == 1.f &&
                         all(d >= .5f) && (d.x != d.y || d.y != d.z);
-            if (farZ) d = float3(a.depth.y, first.depth.y, last.depth.y);
+            if (farZ) d = float3(a.depth.y, b.depth.y, c.depth.y);
             float plane = rs8_depth_plane(d.x, d.y, d.z, w.x, w.y, w.z);
             depth = encodeDepth(m, (farZ ? 1.f - plane : plane) + depthOffset(m));
         }
+        return true;
+    }
+    inline void alphaInterpolate(thread MeshOutput &v, thread Gradients &g, int2 point, constant Material &m,
+                                  device const AlphaVertex *src, device const uint *indices,
+                                  device const RS8MeshState *state, thread uint &depth, bool snappedZ) {
+        AlphaVertex a = src[indices[0]], first = src[indices[1]], last = src[indices[2]];
+        long3 e;
+        float3 w;
+        float inverse;
+        if (!alphaWeights(a, first, last, state[v.material].viewport, v.depthRange, point, m,
+                          depth, snappedZ, e, w, inverse)) return;
         // Subtracting rounded UVs from adjacent fragments loses the
         // small slope of a repeated texture. Differentiate the two
         // independent weights using this face for both lanes.
@@ -308,5 +321,93 @@
         } else color = meshLayers(v.diffuse, v.secondary, v.uv, v.uv1, v.uv2, g, m, ram);
         return meshFinish(m, pixel, color, v.secondary, v.position, z, v.wide, !front);
     }
+
+    // All indexed pixel programs share the same D24 plane. In
+    // ps_1_4 any of six full coordinates can supply a dependent read.
+    // Reuse the fixed-function clipping and depth grid. Keep every
+    // component available for the second phase and adjacent lanes.
+    struct ProgramVertex {
+        AlphaVertex base;
+        float4 t[8];
+    };
+    static_assert(sizeof(ProgramVertex) == 192, "indexed program vertex");
+    kernel void rs8PrepareProgram(uint id [[thread_position_in_grid]], device const uint *raw [[buffer(0)]],
+                                  constant RS8MeshState &c [[buffer(1)]], constant VSProgram &vs [[buffer(2)]],
+                                  device ProgramVertex *dst [[buffer(3)]]) {
+        VSOutput v = vsRun(id, raw, c, vs);
+        dst[id] = ProgramVertex{alphaOutput(v, c), {v.t0, v.t1, v.t2, v.t3, v.t4, v.t5, v.t6, v.t7}};
+    }
+    vertex VSOutput rs8ProgramVertex(uint id [[vertex_id]], device const ProgramVertex *src [[buffer(0)]],
+                                      constant RS8MeshState &c [[buffer(1)]]) {
+        device const ProgramVertex &v = src[id];
+        float4 p = v.base.position;
+        float4 d = float4(v.base.diffuse) * (1.f/255.f);
+        float4 s = float4(v.base.secondary) * (1.f/255.f);
+        return {p, d, s, d, s, v.t[0], v.t[1], v.t[2], v.t[3], v.t[4], v.t[5], v.t[6], v.t[7],
+                c.material, c.wide, float2(p.z, p.w - p.z), c.guard.zw};
+    }
+    // Carry the three original corner weights through clipping.
+    // Subtract the closest endpoint before blending a short edge.
+    inline float4 blend14(float4 a, float4 b, float4 c, float3 k) {
+        if (k.x >= k.y && k.x >= k.z) return fma(c-a, k.z, fma(b-a, k.y, a));
+        if (k.y >= k.z) return fma(c-b, k.z, fma(a-b, k.x, b));
+        return fma(b-c, k.y, fma(a-c, k.x, c));
+    }
+    inline void sampleProgram(thread RS8PSUV *q, thread uint &depth, thread const VSOutput &v,
+                         constant Material &m, uint coords, device const ProgramVertex *src, device const uint *indices,
+                         device const RS8MeshState *state) {
+        AlphaVertex a = src[indices[0]].base, b = src[indices[1]].base, c = src[indices[2]].base;
+        // Reuse the UV fields for barycentric coordinates in the
+        // unclipped triangle. mipPolygon interpolates them at every cut.
+        bool clipped = any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid);
+        a.uv = float2(1, 0); a.uv1.x = 0;
+        b.uv = float2(0, 1); b.uv1.x = 0;
+        c.uv = float2(0, 0); c.uv1.x = 1;
+        int2 point = int2(uint2(v.position.xy)) * 256;
+        long3 e;
+        float3 w;
+        float inverse;
+        if (!alphaWeights(a, b, c, state[v.material].viewport, v.depthRange, point, m,
+                          depth, true, e, w, inverse) || !indexedPS14 || any(e < 0)) return;
+        float4 r = float4(gradientReciprocal(a.position.w), gradientReciprocal(b.position.w),
+                          gradientReciprocal(c.position.w), 0.f);
+        float2 u = float2(b.grid - a.grid) * (1.f / 256.f);
+        float2 t = float2(c.grid - a.grid) * (1.f / 256.f);
+        uint2 xy = uint2(v.position.xy);
+        float4 step = rs8_quad_steps(xy.x, xy.y, float4(w, 0.f), r, u.x, u.y, t.x, t.y, 65536.f * inverse);
+        if (xy.x & 1u) step.xy = -step.xy;
+        if (xy.y & 1u) step.zw = -step.zw;
+        bool affine = r.x == r.y && r.y == r.z;
+        if (!affine) w *= r.xyz;
+        float d = w.x + w.y + w.z;
+        if (!(d > 0.f)) return;
+        for (uint j = 0; j < 6; ++j) {
+            if (!(coords & (1u << j))) continue;
+            float4 v0 = src[indices[0]].t[j], v1 = src[indices[1]].t[j], v2 = src[indices[2]].t[j];
+            float4 x = v0, y = v1, z = v2;
+            if (clipped) {
+                x = blend14(v0, v1, v2, float3(a.uv, a.uv1.x));
+                y = blend14(v0, v1, v2, float3(b.uv, b.uv1.x));
+                z = blend14(v0, v1, v2, float3(c.uv, c.uv1.x));
+            } else if (b.uv.y == 0.f) {
+                // alphaWeights swapped the last two corners.
+                y = v2;
+                z = v1;
+            }
+            float4 p = w.x * x + w.y * y + w.z * z;
+            if (!affine) p = projectedDivide(p, d);
+            p = select(p, x, (x == y) & (x == z));
+            // As in rs8_ps14_coord, preserve constant components and
+            // derive both helpers from this triangle, even at an edge.
+            q[0].t[j] = p;
+            q[1].t[j] = p + (step.x * (y-x) + step.y * (z-x));
+            q[2].t[j] = p + (step.z * (y-x) + step.w * (z-x));
+        }
+    }
     )
-    @"\n#endif\n"
+    @"\n#define PROGRAM_COORDS uint face [[primitive_id, function_constant(cachedProgram)]], "
+    @"device const ProgramVertex *vertices [[buffer(4), function_constant(cachedProgram)]], "
+    @"device const uint *indices [[buffer(5), function_constant(cachedProgram)]], "
+    @"device const RS8MeshState *state [[buffer(8), function_constant(cachedProgram)]],\n"
+    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, z, v, m, ps->program.coords, vertices, indices + 3u*face, state);\n"
+    @"#else\n#define PROGRAM_COORDS\n#define PROGRAM_SAMPLE\n#endif\n"
