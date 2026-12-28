@@ -1206,6 +1206,11 @@ int main(void)
     for (unsigned mask = 0; mask < 16; ++mask)
         mesh_clipped_ramp(mask & 1, mask & 2, RS8_FOG_FACTOR, mask & 4, mask & 8);
     puts("RS-GPU independent vertex fog, 131072 clipped pixels exact on Metal and replay");
+    for (unsigned mask = 0; mask < 32; ++mask) {
+        unsigned mode = RS8_FOG_PIXEL | (mask & 16 ? RS8_FOG_W | 3 : 1);
+        mesh_clipped_ramp(mask & 1, mask & 2, mode, mask & 4, mask & 8);
+    }
+    puts("RS-GPU clipped meshes, untextured Z/W fog, 262144 pixels exact on Metal and replay");
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
     puts("RS-GPU subpixel ramps, 131072 D16 values + 131072 texture samples exact on Metal and replay");
@@ -1227,6 +1232,8 @@ int main(void)
     for (unsigned mask = 0; mask < 8; ++mask) metal_depth9(mask & 1, mask & 2, mask & 4);
     for (unsigned mask = 0; mask < 8; ++mask) metal_glide_depth(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU Glide fog + independent Z/W, 262144 pixels exact on Metal, compute and replay");
+    for (unsigned mask = 0; mask < 8; ++mask) metal_pixel_fog(mask & 1, mask & 2, mask & 4);
+    puts("RS-GPU Z/W linear, exp and exp2 fog, 262144 pixels exact on Metal, compute and replay");
     for (unsigned mask = 0; mask < 8; ++mask) metal_channels(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");
     metal_eye_depth(false);

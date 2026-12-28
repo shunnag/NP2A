@@ -266,6 +266,6 @@
                 if (!m.depth.d24s8 && !compare(s.compareZ, z, pixel.value.y)) return pixel;
             }
         } else src = meshLayers(v.diffuse, v.secondary, v.t0.xy, v.t1.xy, v.t2.xy, g, m, ram);
-        return meshFinish(m, pixel, src, v.secondary, v.position.xy, z, v.wide, !front);
+        return meshFinish(m, pixel, src, v.secondary, v.position, z, v.wide, !front);
     }
     )

@@ -88,6 +88,9 @@ static BOOL vertex_state8(Frame *f, DWORD id, DWORD value)
 {
     RS8Transform *t = &f->tl;
     switch (id) {
+#ifdef RS_XPDM_GPU
+    case 35: return !f->table_fog || (value <= 3 && scalar_state8(f, &f->fog_mode, value));
+#endif
     case 36: return scalar_state8(f, &t->fog_start, value);
     case 37: return scalar_state8(f, &t->fog_end, value);
     case 38: return scalar_state8(f, &t->density, value);
@@ -236,6 +239,7 @@ static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWO
             if (id == 20 || id == 21) m = f->high.extra[id-20].texture;
 #endif
 #ifdef RS_XPDM_GPU
+            if (id == 3 && f->table_fog && !scalar_state8(f, &f->w_fog, 0)) return FALSE;
             if (id >= 257 && id <= 259) m = f->extra_world[id - 257];
             if (id == 22 || id == 23) m = f->texture20[id-22];
             if (id >= 4 && id <= 6) m = f->extra_world[id - 4];

@@ -141,6 +141,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
             v.diffuse = rs8_pack(clip.diffuse);
             v.secondary = rs8_pack(clip.secondary);
             v.fog = clip.fog;
+            if (rs8_eye_fog(q->style.fog)) v.rw = 1.f / clip.p.w;
             if (scale) {
                 RS8Vec eye = rs8_weighted(&ctx, src, rs8_vector(src, 12, 1), false);
                 float d2 = rs8_dot(eye, eye);
@@ -150,7 +151,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
             }
         }
         // Constant reciprocal W across the quad cancels in interpolation.
-        v.rw = 1.f;
+        if (!rs8_eye_fog(q->style.fog)) v.rw = 1.f;
         if (!isfinite(size) || !isfinite(v.x) || !isfinite(v.y)) return false;
         size = fminf(hi, fmaxf(lo, size));
         if (size > 0 && !rs8_point_quad(q, t, batch, ps, &v, &tex, size, p->sprite)) return false;

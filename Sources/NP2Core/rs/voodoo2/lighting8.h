@@ -215,7 +215,7 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
             if (c->normal_needed && !rs8_normal_matrix(c->skin->normal+m, matrix)) return false;
         }
     }
-    if (q->style.fog && t->fog_mode) {
+    if (q->style.fog && !(q->style.fog & RS8_FOG_PIXEL) && t->fog_mode) {
         c->fog_start = rs8_float(t->fog_start);
         c->fog_end = rs8_float(t->fog_end);
         c->density = rs8_float(t->density);
@@ -422,7 +422,7 @@ static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, 
     o->secondary = rs8_rgba(secondary);
     o->fog = 0.f;
     if (c->lit) rs8_light(c, o, pos, normal);
-    if (q->style.fog && t->fog_mode) {
+    if (q->style.fog && !(q->style.fog & RS8_FOG_PIXEL) && t->fog_mode) {
         float d = t->range_fog ? sqrtf(rs8_dot(pos, pos)) : fabsf(pos.z);
         float fog;
         if (t->fog_mode == 3) {
@@ -674,7 +674,7 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     v->x = fmaf(ndc.x, half_w, t->x + half_w);
     v->y = fmaf(-ndc.y, half_h, t->y + half_h);
     v->z = fmaf(c->z1 - c->z0, fmaxf(0.f, fminf(1.f, ndc.z)), c->z0);
-    v->rw = c->sampled ? rw : 1.f;
+    v->rw = c->sampled || rs8_eye_fog(c->q->style.fog) ? rw : 1.f;
     v->u = p->uv.x;
     v->v = p->uv.y;
     v->u1 = p->uv.z;

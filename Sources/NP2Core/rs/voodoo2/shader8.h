@@ -52,7 +52,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     struct Material {
         Image image; Style s; Image second; Stage t1; Image third; Stage t2;
         float bump[6]; uint program, first, direct; Output9 output; RS8Depth9 depth;
-        uchar fogTable[64];
+        uint fogTable[16];
     };
     static_assert(sizeof(Material) == 624, "material layout");
     struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor, targets; };
@@ -546,6 +546,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             } else if (s.fog) {
                 float3 fog = rgba(s.fogColor).rgb;
                 float factor = s.fog == 2 ? saturate(w.x * v[0].fogOrFar + w.y * v[1].fogOrFar + w.z * v[2].fogOrFar) : second.w;
+                if (s.fog & 8u) {
+                    float zf = (f.remainder & (1u << 28))
+                        ? 1.f - rs8_depth_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z)
+                        : rs8_depth_plane(v[0].z, v[1].z, v[2].z, w.x, w.y, w.z);
+                    float rw = rs8_depth_plane(v[0].rw, v[1].rw, v[2].rw, w.x, w.y, w.z);
+                    factor = rs8_pixel_fog(s.fog, m.fogTable[1], m.fogTable[2], m.fogTable[3], zf, rw);
+                }
                 src.rgb = fog + (src.rgb - fog) * factor;
             }
         }

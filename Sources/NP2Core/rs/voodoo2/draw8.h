@@ -29,6 +29,7 @@ typedef struct {
     RS8Rect scissor;
     const RS8Planes9 *planes;
     const uint8_t *fog_table;
+    RS8PixelFog pixel_fog;
     RS8Output9 output;
     RS8Depth9 depth;
     RS8Layer next, third;
@@ -84,6 +85,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->scissor = (RS8Rect){0};
     r->planes = NULL;
     r->fog_table = NULL;
+    r->pixel_fog = (RS8PixelFog){0};
     r->output = (RS8Output9){0};
     r->depth = (RS8Depth9){.d24s8 = !!r->view[0].d24s8};
     r->next = r->third = (RS8Layer){0};
@@ -263,7 +265,7 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
     if (next->image.levels) rs8_screen_uv(&v->u1, src, offset, next->stage.coord);
     if (q->image.levels) {
         rs8_screen_uv(&v->u, src, offset, q->style.stage.coord);
-    } else if (!next->image.levels && !(third && third->image.levels)) v->rw = 1.f;
+    } else if (!next->image.levels && !(third && third->image.levels) && !rs8_eye_fog(q->style.fog)) v->rw = 1.f;
     return true;
 }
 
@@ -754,7 +756,11 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     src.z = rs8_glide_fog_channel(s->fog, amount, src.z, s->fog_color);
                 } else if (s->fog) {
                     float factor = second.w;
-                    if (s->fog == RS8_FOG_FACTOR)
+                    if (s->fog & RS8_FOG_PIXEL) {
+                        const RS8PixelFog *p = &r->pixel_fog;
+                        float rw = rs8_depth_plane(v[0].rw, v[1].rw, v[2].rw, w0, w1, w2);
+                        factor = rs8_pixel_fog(s->fog, p->start, p->end, p->density, plane, rw);
+                    } else if (s->fog == RS8_FOG_FACTOR)
                         factor = fminf(1.f, fmaxf(0.f, w0 * v[0].fog + w1 * v[1].fog + w2 * v[2].fog));
                     src = fog + (src - fog) * factor;
                 }
@@ -852,6 +858,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool gather = (q.op & RS8_GATHER) != 0;
     bool separate = (q.op & RS8_SEPARATE_FOG) != 0;
     bool glide_fog = (q.op & RS8_GLIDE_FOG) != 0;
+    bool pixel_fog = (q.op & RS8_TABLE_FOG) != 0;
     bool output = (q.op & RS8_OUTPUT) != 0;
     bool extended = (q.op & RS8_OUTPUT9) != 0;
     bool packed = (q.op & RS8_D24S8) != 0;
@@ -862,7 +869,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     r.aa = q.op & RS8_AA;
     unsigned samples = rs8_sample_count(r.aa);
     r.counting = (q.op & RS8_COUNT_SAMPLES) != 0;
-    q.op &= ~(RS8_AA | RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_GLIDE_FOG | RS8_OUTPUT | RS8_OUTPUT9 |
+    q.op &= ~(RS8_AA | RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_GLIDE_FOG | RS8_TABLE_FOG |
+              RS8_OUTPUT | RS8_OUTPUT9 |
               RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES | RS8_MRT);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
@@ -952,7 +960,16 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (r.aa && !(r.aa & RS8_AA_CENTER)) q.preserve_winding |= 2;
     }
     uint8_t table[64];
-    if (glide_fog) {
+    if (pixel_fog) {
+        ND2 request = *d;
+        request.state.address = q.style.fog;
+        RS8PixelFog *p = &r.pixel_fog;
+        if (!drawing || pair || !d->gpu || separate || glide_fog || q.style.z > 1 ||
+            !q.style.fog || !nd2_request(&request, p, sizeof *p) ||
+            !(p->mode & 3) || p->mode > 7 || !isfinite(rs8_float(p->start)) ||
+            !isfinite(rs8_float(p->end)) || !isfinite(rs8_float(p->density))) return ND2_INVALID;
+        q.style.fog = RS8_FOG_PIXEL | p->mode;
+    } else if (glide_fog) {
         if (pair || !d->gpu || separate || packed || extended || r.aa || q.primitive == RS8_POINTS ||
             (q.fvf & 255) != 0xe4 || (q.fvf & RS8_FVF_FOG) || !(q.style.fog & 3) ||
             (q.style.fog & ~0x303u) || (q.op != RS8_DRAW && q.op != RS8_PS_DRAW && q.op != RS8_PS14_DRAW))

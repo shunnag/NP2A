@@ -667,6 +667,7 @@ static void check_clear_planes(ND2 *d, RS8Packet q)
 #include "test-samples8.inc"
 #include "test-depth9.inc"
 #include "test-glide-depth.inc"
+#include "test-pixel-fog.inc"
 #include "test-address8.inc"
 #include "test-channels8.inc"
 #include "test-srgb8.inc"
@@ -820,6 +821,7 @@ static void integrated_gpu(void)
     skin_draw(&d);
     check_planes9(&d);
     check_glide_depth(&d);
+    check_pixel_fog(&d);
     check_d24s8(&d);
     check_mrt9(&d);
     check_samples8(&d);

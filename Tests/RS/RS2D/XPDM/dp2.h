@@ -170,7 +170,8 @@ typedef struct {
     RS8Output9 output_state;
     BOOL d24s8, packed_depth;
     BOOL two_sided, two_sided_enabled;
-    BOOL address_modes, has_border, glide_depth, glide_mips, glide_tmu, glide_fog;
+    BOOL address_modes, has_border, glide_depth, glide_mips, glide_tmu, glide_fog, table_fog;
+    unsigned fog_mode, w_fog;
     DWORD border[RS8_PS20_SAMPLERS];
     BOOL volume, volume_formats;
     DWORD address_w[RS8_PS20_SAMPLERS], volume_count;

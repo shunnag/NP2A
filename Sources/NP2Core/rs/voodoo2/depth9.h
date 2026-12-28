@@ -13,11 +13,23 @@ static inline unsigned rs8_depth_bits(float value)
 #define DS_BITS(x) rs8_depth_bits(x)
 #define DS_TABLE const unsigned char *table
 #define DS_TEMPLATE
+#define DS_KNOT(i) table[i]
+#define DS_EXP expf
+static inline float rs8_fog_float(unsigned bits)
+{
+    float value;
+    __builtin_memcpy(&value, &bits, sizeof value);
+    return value;
+}
+#define DS_FLOAT(x) rs8_fog_float(x)
 #else
 #define DS_PRECISE
 #define DS_BITS(x) as_type<uint>(x)
 #define DS_TABLE T &table
 #define DS_TEMPLATE template<class T>
+#define DS_KNOT(i) ((table[(i) >> 2] >> (8 * ((i) & 3))) & 255)
+#define DS_EXP exp
+#define DS_FLOAT(x) as_type<float>(x)
 #endif
 RS8_DEPTH_CODE(
 // Rounded edge weights need not sum to one. Interpolate differences
@@ -50,8 +62,8 @@ static inline unsigned rs8_glide_density(unsigned fog, float plane, DS_TABLE)
 {
     if ((fog & 3) == 2) {
         unsigned w = rs8_glide_w(plane), i = w >> 10, k = (w >> 2) & 255;
-        if (i == 63) return table[63];
-        return (table[i] * (256 - k) + table[i+1] * k) >> 8;
+        if (i == 63) return DS_KNOT(63);
+        return (DS_KNOT(i) * (256 - k) + DS_KNOT(i+1) * k) >> 8;
     }
     if ((fog & 3) == 3) plane *= 1.f / 256.f;
     return !(plane > 0.f) ? 0u : plane >= 255.f ? 255u : (unsigned)plane;
@@ -66,6 +78,25 @@ static inline float rs8_glide_fog_channel(unsigned fog, unsigned density, float 
     unsigned tint = (fog & 0x200) ? 0 : (color & 255);
     unsigned value = (input * (255 - density) + tint * (density + 1)) >> 8;
     return (float)value * (1.f / 255.f);
+}
+
+// Pixel fog takes the viewport Z before bias or shader depth writes,
+// or eye-space W reconstructed from interpolated RHW. It does not
+// depend on the depth test, the active samplers or the vertex colour.
+static inline float rs8_pixel_fog(unsigned mode, unsigned first, unsigned last, unsigned density,
+                                  float z, float rhw)
+{
+    DS_PRECISE
+    float d = (mode & 4) ? (rhw > 1.e-18f ? 1.f / rhw : 1.e18f) : z;
+    if ((mode & 3) == 3) {
+        float end = DS_FLOAT(last), span = end - DS_FLOAT(first);
+        if (span == 0.f) return d < end ? 1.f : 0.f;
+        float t = (end - d) / span;
+        return !(t > 0.f) ? 0.f : t >= 1.f ? 1.f : t;
+    }
+    float t = d * DS_FLOAT(density);
+    if ((mode & 3) == 2) t *= t;
+    return !(t > 0.f) ? 1.f : DS_EXP(-t);
 }
 
 static inline unsigned rs8_glide_depth(float plane, unsigned mode, unsigned level)
@@ -146,5 +177,8 @@ static inline RS8DepthResult rs8_test_ds(RS8Depth9 s, unsigned old, unsigned z,
 #undef DS_BITS
 #undef DS_TEMPLATE
 #undef DS_TABLE
+#undef DS_KNOT
+#undef DS_EXP
+#undef DS_FLOAT
 #undef DS_PRECISE
 #undef RS8_DEPTH_CODE

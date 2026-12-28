@@ -164,15 +164,16 @@ with TemporaryDirectory() as folder:
                     assert (n, calls, delta, refused) == (frames, draws, 0, 0)
 
     for d3d9, frames, draws, faces in ((False, 18, 216, 6912), (True, 24, 48, 96)):
-        for strips in (0, 5, 6, 7):
-            (path / "log").write_text(f"RS8 ends={frames+6} draws={draws+strips} batches=6 "
-                                      f"metal={faces+2*strips} direct=0 replays=0 replayed=0 refused=0\n")
-            try:
-                app["check_raster"](path, 0, "metal", d3d9=d3d9, lockz=True)
-            except SystemExit as error:
-                assert strips != 6 and "Incomplete RS8 draw stream" in str(error)
-            else:
-                assert strips == 6
+        for probe, count, triangles in (("lockz", 6, 2), ("pixel_fog", 48, 16)):
+            for calls in (0, count - 1, count, count + 1):
+                (path / "log").write_text(f"RS8 ends={frames+6} draws={draws+calls} batches=6 "
+                                          f"metal={faces+triangles*calls} direct=0 replays=0 replayed=0 refused=0\n")
+                try:
+                    app["check_raster"](path, 0, "metal", d3d9=d3d9, **{probe: True})
+                except SystemExit as error:
+                    assert calls != count and "Incomplete RS8 draw stream" in str(error)
+                else:
+                    assert calls == count
     for n, ddi9, valid in ((18, False, False), (24, False, True), (25, False, False),
                            (24, True, False), (30, False, False), (30, True, True), (31, True, False)):
         (path / "log").write_text(f"RS8 ends={n} draws={2*n} batches={n} metal={4*n} direct=0 "
@@ -627,6 +628,9 @@ with TemporaryDirectory() as folder:
         opt = f"--rsdx{version}-"
         depth = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "lockz", opt + "sw"])
         assert getattr(depth, f"rsdx{version}_mode") == "lockz" and getattr(depth, f"rsdx{version}_sw")
+        fog = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "fog", opt + "sw"])
+        assert getattr(fog, f"rsdx{version}_mode") == "fog" and getattr(fog, f"rsdx{version}_sw")
+        assert not any(getattr(fog, "rsdx9_" + name) for name in app["DX9_PROBES"])
         aa = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aa", opt + "sw"])
         assert getattr(aa, f"rsdx{version}_mode") == "aa" and getattr(aa, f"rsdx{version}_sw")
         win = app["options"]([*window_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aawin", opt + "sw"])
@@ -802,6 +806,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-mrt"], b"--rsdx9-mrt requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
+        (["--rsdx9-fog"], b"--rsdx9-fog requires"),
         (["--rsdx9-aa"], b"--rsdx9-aa requires"),
         (["--rsdx9-chain"], b"--rsdx9-chain requires"),
         (["--rsdx9-modes"], b"--rsdx9-modes requires"),
@@ -835,6 +840,8 @@ with TemporaryDirectory() as folder:
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),
+        (["--rsdx9-fog", "--rsdx9-lockz"], b"--rsdx9-fog requires"),
+        (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-aa", "--rsdx9-lockz"], b"--rsdx9-aa requires"),
         (["--rsdx9-aa", "--rsdx9-ddi9"], b"--rsdx9-aa requires"),

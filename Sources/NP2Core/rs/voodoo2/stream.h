@@ -28,6 +28,7 @@ enum {
     RS8_AA_SHIFT = 22, RS8_AA_MASK = 15u << RS8_AA_SHIFT,
     RS8_AA = RS8_AA2 | RS8_AA4 | RS8_AA_CENTER | RS8_AA_MASK,
     RS8_GLIDE_FOG = 1u << 26, RS8_FOG_FBI = 0x400,
+    RS8_TABLE_FOG = 1u << 27, RS8_FOG_PIXEL = 8, RS8_FOG_W = 4,
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
@@ -205,6 +206,16 @@ typedef struct {
 } RS8Style;
 
 typedef struct { unsigned left, top, right, bottom; } RS8Rect;
+
+// RS8_TABLE_FOG changes style.fog from a boolean to a synchronous
+// reference. The low two bits are the D3DFOGMODE, bit 2 selects W.
+typedef struct { unsigned mode, start, end, density; } RS8PixelFog;
+_Static_assert(sizeof(RS8PixelFog) == 16, "table fog layout");
+
+static inline int rs8_eye_fog(unsigned fog)
+{
+    return (fog & (RS8_FOG_PIXEL | RS8_FOG_W)) == (RS8_FOG_PIXEL | RS8_FOG_W);
+}
 
 // RS8_OUTPUT9 carries a synchronous reference to this state instead
 // of an inline mask. The depth states are IEEE 754 binary32 words.

@@ -26,7 +26,7 @@ static void rs8_mesh_uniforms_from(RS8MeshState *u, unsigned material, const RS8
         .wide = q->version == RS8_VERSION_XRGB, .lighting = c->lit,
         .count = c->lit ? t->count : 0, .local_viewer = t->local_viewer,
         .normalize_normal = t->normalize,
-        .specular_on = q->style.specular, .fog_mode = q->style.fog ? t->fog_mode : 0,
+        .specular_on = q->style.specular, .fog_mode = q->style.fog == 1 ? t->fog_mode : 0,
         .range_fog = t->range_fog, .sampled = c->sampled
     };
     if (t->color_vertex) {
@@ -148,7 +148,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
         t->x, t->y, t->width, t->height, c.z0, c.z1, 0, ps14, ps20};
     if (binding) {
         *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
-                           .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog};
+                           .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog == 1};
         rs8_mesh_draws[i].program = a->mesh_bytes + 1;
         memcpy(data + a->mesh_bytes, &vs, sizeof vs);
         a->mesh_bytes += extra;
@@ -304,6 +304,7 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
                         .offset = rs8_offset(a->region.features >> RS8_POSITION_SHIFT),
                         .scissor = a->region.scissor, .output = a->map.materials[i].output,
                         .depth = a->map.materials[i].depth};
+    if (target.q->style.fog & RS8_FOG_PIXEL) target.pixel_fog = a->map.materials[i].pixel_fog;
     RS8Context c = {0};
     if (draw->indices == UINT32_MAX)
         return rs8_recover_points(&target, saved, rs8_mesh_arena.bytes + draw->data);

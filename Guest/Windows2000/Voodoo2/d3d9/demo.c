@@ -243,6 +243,7 @@ static BOOL check(unsigned pass)
 
 #include "../scanout.h"
 #include "../lockz.h"
+#include "../pixel-fog.h"
 #include "../samples.h"
 #include "resolve.inc"
 
@@ -294,6 +295,7 @@ static BOOL mode(IDirect3D9 *api)
     }
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
+    if (pixel_fog_test && !check_pixel_fog()) return FALSE;
     if (event_queries && !create_events()) return FALSE;
     if (occlusion && !create_visibility()) return FALSE;
     TRY("Lighting", IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, FALSE));
@@ -569,6 +571,10 @@ void start(void)
             aa_argb = aa_windowed = sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/aargbsw");
         }
+        if (!lstrcmpiA(p+1, "/fog") || !lstrcmpiA(p+1, "/fogsw")) {
+            pixel_fog_test = TRUE;
+            software = !lstrcmpiA(p+1, "/fogsw");
+        }
         if (!lstrcmpiA(p+1, "/lockz") || !lstrcmpiA(p+1, "/lockzsw")) {
             lockz = TRUE;
             software = !lstrcmpiA(p+1, "/lockzsw");
@@ -638,6 +644,7 @@ void start(void)
                       vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
+                      pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
                       scanout ? "\r\nScan lines, vertical blank and flip intervals OK" : "");
     else {
         int n = wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"

@@ -54,7 +54,9 @@ typedef struct {
     unsigned direct_dxt5;
     RS8Output9 output;
     RS8Depth9 depth;
-    uint8_t fog_table[64];
+    // The two APIs never fog the same draw. Both snapshots fit in
+    // the 16 words already reserved for Glide's table on the GPU.
+    union { uint8_t fog_table[64]; RS8PixelFog pixel_fog; };
 } RS8Material;
 
 typedef struct {

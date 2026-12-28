@@ -667,7 +667,8 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         if (q->left || q->top || q->right != q->width || q->bottom != q->height) op |= RS8_SCISSOR;
     }
     if (vp->v == (const BYTE *)&f->gather) op |= RS8_GATHER;
-    if (f->vs20 && q->style.fog && ((f->function && f->active_vs) ||
+    BOOL pixel_fog = f->table_fog && q->style.fog && f->fog_mode;
+    if (!pixel_fog && f->vs20 && q->style.fog && ((f->function && f->active_vs) ||
         (!f->active_vs && (q->fvf & RS8_FVF_FOG)) ||
         (f->split_constants && !f->active_vs && (q->fvf & 14) != 4 && f->tl.fog_mode)))
         op |= RS8_SEPARATE_FOG;
@@ -715,7 +716,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     DWORD token = q->style.bias;
     BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind != RS8_POINTS &&
                  !(op & RS8_OUTPUT9);
-    unsigned fog = glide && f->glide_fog && q->style.fog && (q->fvf & 255) == 0xe4 &&
+    unsigned fog = glide && !pixel_fog && f->glide_fog && q->style.fog && (q->fvf & 255) == 0xe4 &&
                    !(op & RS8_SEPARATE_FOG) ? rs8_glide_fog_mode(token) : 0;
     BOOL tmu = glide && f->glide_tmu && f->active_ps && f->active_ps->ps14 &&
                (fog ? !!(token & RS8_GLIDE_FOG_TMU) : rs8_glide_tmu_valid(token));
@@ -739,7 +740,17 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     if (mode || selectors || tmu || fog) q->style.bias = mode ? token & 65535 : 0;
     unsigned old_fog = q->style.fog, old_table = q->fog_table;
     unsigned short table[32];
-    if (fog) {
+    RS8PixelFog parameters;
+    if (pixel_fog) {
+        // D3D selects Z for an affine projection, even with a depth
+        // buffer disabled. The same rule applies to XYZRHW inputs.
+        const unsigned *p = f->tl.projection;
+        BOOL eye = f->w_fog || ((p[3] | p[7] | p[11]) & 0x7fffffffu) || p[15] != 0x3f800000u;
+        parameters = (RS8PixelFog){f->fog_mode | (eye ? RS8_FOG_W : 0),
+                                   f->tl.fog_start, f->tl.fog_end, f->tl.density};
+        q->style.fog = address8(&parameters);
+        op |= RS8_TABLE_FOG;
+    } else if (fog) {
         // Keep the synchronous payload in the calling context. Neither
         // display escape nor application memory contains a driver pointer.
         op |= RS8_GLIDE_FOG;
@@ -844,7 +855,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             }
             case CONSTANTS_VS: case CONSTANTS_VSI: case CONSTANTS_VSB:
             case CONSTANTS_PS:
-            case 8: case 25: case 28: case 32: case 33: case 34: case 35: case 36: case 44:
+            case 8: case 25: case 28: case 29: case 32: case 33: case 34: case 35: case 36: case 44:
                 break; // The ordinary parsers below also validate recorded state.
             default: return FALSE; // Never draw, change targets or own resources here.
             }
@@ -949,9 +960,19 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             break;
         case 32:
 #endif
-        case 29:
+        case 29: // D3DNTHAL_DP2WINFO. Software VP keeps the projection
+                 // matrix in the runtime but still sends the W range.
         case 40:
             if (!allow(off, n * 8, length)) return FALSE;
+#ifdef RS_XPDM_GPU
+            if (code == 29 && n && f->table_fog) {
+                const BYTE *w = p + 8 * (n - 1);
+                DWORD near_w = wide(w), far_w = wide(w + 4);
+                // A constant W (normally 1,1) selects viewport Z.
+                BOOL varies = near_w != far_w && ((near_w | far_w) & 0x7fffffffu);
+                if (!scalar_state8(f, &f->w_fog, varies)) return FALSE;
+            }
+#endif
             off += n * 8;
             break;
 #ifdef RS_XPDM_GPU

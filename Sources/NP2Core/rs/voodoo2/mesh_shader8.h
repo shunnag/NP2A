@@ -222,7 +222,7 @@
         return encodeDepth(m, z + dz);
     }
     inline RasterColor meshFinish(constant Material &m, RasterColor pixel, float4 src, float4 second,
-                                  float2 position, uint z, uint wide, bool back) {
+                                  float4 position, uint z, uint wide, bool back) {
         constant Style &s = m.s;
         if (s.test && !compare(s.cmp, uint(src.w * 255.f + .5f), s.reference)) return pixel;
         uint depth = pixel.value.y;
@@ -232,9 +232,11 @@
         if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
         if (s.fog) {
             float3 fog = rgba(s.fogColor).rgb;
-            src.rgb = fog + (src.rgb - fog) * second.w;
+            float factor = (s.fog & 8u) ? rs8_pixel_fog(s.fog, m.fogTable[1], m.fogTable[2],
+                                                         m.fogTable[3], position.z, position.w) : second.w;
+            src.rgb = fog + (src.rgb - fog) * factor;
         }
-        pixel.value.x = finishColor(m, src, pixel.value.x, wide, uint2(position));
+        pixel.value.x = finishColor(m, src, pixel.value.x, wide, uint2(position.xy));
         return pixel;
     }
     // Derivatives require the entire fragment quad, including helpers
@@ -293,7 +295,7 @@
         if (!m.depth.d24s8 && s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         float4 second = v.secondary;
         float4 src = meshLayers(v.diffuse, second, v.uv, v.uv1, v.uv2, g, m, ram);
-        return meshFinish(m, pixel, src, second, v.position.xy, z, v.wide, back);
+        return meshFinish(m, pixel, src, second, v.position, z, v.wide, back);
     }
     fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,
                                           bool front [[front_facing]],

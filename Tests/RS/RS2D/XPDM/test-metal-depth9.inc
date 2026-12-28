@@ -61,6 +61,64 @@ static void metal_glide_depth(bool compute, bool replay, bool fog)
 
 // Mixed stencil states share a single batch. Compare the full private
 // image, including the unused portions of both colour and depth rows.
+// Check the untextured interpolation and fog before depth bias against
+// a double-precision colour reference. Change parameters within one batch.
+static void metal_pixel_fog(bool wide, bool compute, bool replay)
+{
+    enum { W = 128, H = 256 };
+    unsigned saved = state, before = submissions, draws = rendered;
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
+    RS8Packet q = {.op=RS8_DRAW | RS8_D24S8, .version=wide ? RS8_VERSION_XRGB : RS8_VERSION,
+                   .size=sizeof q, .cards=1, .width=W, .height=H, .count=2, .fvf=0x44};
+    RS8Target gpu, cpu;
+    assert(d.pixels && d.gpu && !rs8_pending() && rs8_target(&gpu, NULL, 1, &d, &q));
+    uint16_t *original = d.gpu;
+    d.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(d.gpu && rs8_target(&cpu, NULL, 1, &d, &q));
+    compute_only = compute;
+    for (unsigned i = 0; i < 32; ++i) {
+        bool eye = (i/3) & 1;
+        unsigned mode = 1 + i%3, z = (i/6) & 1;
+        unsigned density = i & 1 ? 0x3f000000 : 0x3f800000;
+        q.style = (RS8Style){.shade=2, .cull=1, .z=z, .write_z=z, .compare_z=8, .bias=32767,
+                             .stage={.color=1, .alpha=1}, .fog_color=0xff0000,
+                             .fog=RS8_FOG_PIXEL | (eye ? RS8_FOG_W : 0) | mode};
+        cpu.pixel_fog = gpu.pixel_fog = (RS8PixelFog){q.style.fog & 7, eye ? 0x3f800000 : 0,
+                                                    eye ? 0x40000000 : 0x3f800000, density};
+        RS8Vertex v[6];
+        quad(v, -.5f, (float)(8*i)-.5f, W, 8, 1);
+        for (unsigned j = 0; j < 6; ++j) {
+            v[j].z = eye ? .25f : v[j].x < 0 ? 0 : 1;
+            v[j].rw = v[j].x < 0 ? 1 : .5f;
+            v[j].diffuse = 0xff0000ff;
+        }
+        rs8_triangle(&cpu, v);
+        rs8_triangle(&cpu, v+3);
+        assert(rs8_enqueue(&gpu, v));
+        memset(&gpu.pixel_fog, 0xac, sizeof gpu.pixel_fog);
+        for (unsigned x = 0; x < W; ++x) {
+            double u = (x+.5)/W, depth = eye ? 1/(1-u/2) : u, t = depth/(i & 1 ? 2 : 1);
+            double f = mode == 1 ? exp(-t) : mode == 2 ? exp(-t*t) : (eye ? 2 : 1) - depth;
+            unsigned blue = (unsigned)(255*f+.5), rgb = ((255-blue) << 16) | blue;
+            for (unsigned y = i*8; y < i*8+8; ++y) {
+                unsigned at = ND2_GPU_PITCH*y+x;
+                if (wide) assert((cpu.view[0].xrgb[at] & 0xffffff) == rgb);
+                else assert(d.gpu[at] == v2_rgb(rgb));
+            }
+        }
+    }
+    failed = false;
+    fail = replay;
+    rs8_flush();
+    fail = compute_only = false;
+    assert(failed == replay && submissions == before+1 && rendered == draws + !compute);
+    assert(!memcmp(d.gpu, original, ND2_GPU_BYTES));
+    free(d.pixels);
+    free(d.gpu);
+    free(original);
+    state = saved;
+}
+
 static void metal_depth9(bool wide, bool compute, bool replay)
 {
     unsigned saved = state, before = submissions, draws = rendered;

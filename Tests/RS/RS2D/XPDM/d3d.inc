@@ -272,6 +272,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->glide_mips = primary->glide_mips;
         owner->glide_tmu = primary->glide_tmu;
         owner->glide_fog = primary->glide_fog;
+        owner->table_fog = primary->table_fog;
         owner->ps13 = primary->ps13;
         owner->ps14 = primary->ps14;
         owner->address_modes = primary->address_modes;

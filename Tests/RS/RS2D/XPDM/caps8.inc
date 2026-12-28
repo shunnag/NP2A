@@ -117,6 +117,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                                        D3DPRESENT_INTERVAL_THREE | D3DPRESENT_INTERVAL_FOUR;
         }
         if (primary && primary->sampler_lod) c.RasterCaps |= D3DPRASTERCAPS_MIPMAPLODBIAS;
+        if (primary && primary->table_fog)
+            c.RasterCaps |= D3DPRASTERCAPS_FOGTABLE | D3DPRASTERCAPS_ZFOG | D3DPRASTERCAPS_WFOG;
 #endif
         c.ZCmpCaps = t->dwZCmpCaps;
         c.SrcBlendCaps = t->dwSrcBlendCaps;

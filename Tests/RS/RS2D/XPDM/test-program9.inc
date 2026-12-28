@@ -515,6 +515,24 @@ static void test_ps9(void)
            f.packet.style.stage.color == old_color && !f.packet.fog_table);
     assert(PS9(0x10049, 0x10104, 0x10034, 4, 0, 1));
     assert(f.packet.op == RS8_PS14_DRAW && sent_style.fog == 1 && sent_style.bias == ft);
+    // Windows 2000 software VP sends WINFO even when the projection
+    // remains at identity in the driver. State blocks must neither
+    // retain a transient command address nor leak the active W range.
+    assert(PS9(0x10008, 35, 2, 0x1001d, 0, 0x3f800000) && !f.fog_mode && !f.w_fog);
+    f.table_fog = TRUE;
+    assert(!PS9(0x10008, 35, 4) && !f.fog_mode);
+    assert(!PS9(0x1001d, 0) && !f.w_fog);
+    assert(PS9(0x10027, 0, 24, 0, 0x10008, 35, 3, 0x1001d, 0, 0x3f800000, 0x10027, 1, 24, 0));
+    assert(!f.fog_mode && !f.w_fog);
+    assert(PS9(0x10027, 3, 24, 0, 0x10034, 4, 0, 1));
+    assert(f.fog_mode == 3 && f.w_fog && f.packet.op == (RS8_PS14_DRAW | RS8_TABLE_FOG));
+    assert(sent_style.fog && f.packet.style.fog == 1 && f.packet.style.bias == ft);
+    assert(PS9(0x1001d, 0x3f800000, 0x3f800000, 0x10008, 28, 0, 0x10034, 4, 0, 1));
+    assert(!f.w_fog && f.packet.op == RS8_PS14_DRAW && !sent_style.fog);
+    assert(PS9(0x10027, 3, 24, 0, 0x10027, 4, 24, 0) && f.w_fog);
+    assert(PS9(0x10024, 0x80000003, 0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0) && !f.w_fog);
+    assert(PS9(0x10008, 35, 0));
+    f.table_fog = FALSE;
     assert(PS9(0x10008, 7, 0, 0x10008, 28, 0, 0x10008, 47, tag));
     f.glide_fog = FALSE;
     assert(PS9(0x10038, 18, 0x10034, 4, 0, 1));
