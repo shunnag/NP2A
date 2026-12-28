@@ -263,25 +263,36 @@ with TemporaryDirectory() as folder:
             assert not valid and "Incomplete RS8 draw stream" in str(error)
         else:
             assert valid
-    for faces in (894, 990):
+    # The single-precision UV tile has three clipped triangles per
+    # scene. Check both the old count and a one-face error as well.
+    for faces in (504, 509, 510, 511):
+        (path / "log").write_text(f"RS8 ends=12 draws=144 batches=6 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", glide=True)
+        except SystemExit as error:
+            assert faces != 510 and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert faces == 510
+    for faces in (900, 996):
         (path / "log").write_text(f"RS8 ends=12 draws=312 batches=6 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
         try:
             app["check_raster"](path, 0, "metal", glide=True, glide_mirror=True)
         except SystemExit as error:
-            assert faces == 894 and "Incomplete RS8 draw stream" in str(error)
+            assert faces == 900 and "Incomplete RS8 draw stream" in str(error)
         else:
-            assert faces == 990
-    for faces in (504, 528, 534):
+            assert faces == 996
+    for faces in (510, 534, 540):
         (path / "log").write_text(f"RS8 ends=27 draws=147 batches=15 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
         try:
             app["check_raster"](path, 0, "metal", glide=True, glide_front=True)
         except SystemExit as error:
-            assert faces < 534 and "Incomplete RS8 draw stream" in str(error)
+            assert faces < 540 and "Incomplete RS8 draw stream" in str(error)
         else:
-            assert faces == 534
-    for early, total, minimum in ((False, 558, 144), (True, 66, 30)):
+            assert faces == 540
+    for early, total, minimum in ((False, 564, 144), (True, 66, 30)):
         for faces, draws in ((total-1, minimum), (total, minimum), (total+1, minimum), (total, minimum-1)):
             (path / "log").write_text(f"RS8 ends=12 draws={draws} batches=6 metal={faces} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
@@ -291,7 +302,7 @@ with TemporaryDirectory() as folder:
                 assert (faces != total or draws < minimum) and "Incomplete RS8 draw stream" in str(error)
             else:
                 assert (faces, draws) == (total, minimum)
-    for early, total, minimum in ((False, 570, 153), (True, 78, 39)):
+    for early, total, minimum in ((False, 576, 153), (True, 78, 39)):
         for faces, draws in ((total-1, minimum), (total, minimum), (total+1, minimum), (total, minimum-1)):
             (path / "log").write_text(f"RS8 ends=12 draws={draws} batches=6 metal={faces} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
@@ -301,7 +312,7 @@ with TemporaryDirectory() as folder:
                 assert (faces != total or draws < minimum) and "Incomplete RS8 draw stream" in str(error)
             else:
                 assert (faces, draws) == (total, minimum)
-    for api, total, minimum in ((2, 642, 165), (3, 642, 147), (21, 150, 51)):
+    for api, total, minimum in ((2, 648, 165), (3, 648, 147), (21, 150, 51)):
         for faces, draws in ((total-138, minimum), (total-1, minimum), (total, minimum),
                              (total+1, minimum), (total, minimum-1), (total, minimum+24)):
             (path / "log").write_text(f"RS8 ends=12 draws={draws} batches=6 metal={faces} "
@@ -313,8 +324,8 @@ with TemporaryDirectory() as folder:
             else:
                 assert faces == total and draws >= minimum
     for mode in ("glide_detail", "glide_multibase", "glide_fog"):
-        required = 816 if mode == "glide_fog" else 792
-        for faces in (600, 696, required-2, required-1, required, required+1):
+        required = 822 if mode == "glide_fog" else 798
+        for faces in (606, 702, required-2, required-1, required, required+1):
             (path / "log").write_text(f"RS8 ends=12 draws=216 batches=6 metal={faces} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
             try:
@@ -323,15 +334,15 @@ with TemporaryDirectory() as folder:
                 assert faces != required and "Incomplete RS8 draw stream" in str(error)
             else:
                 assert faces == required
-    for ends, draws, faces in ((41, 156, 540), (48, 155, 540), (48, 156, 538), (48, 156, 540)):
+    for ends, draws, faces in ((41, 156, 546), (48, 155, 546), (48, 156, 544), (48, 156, 546)):
         (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=24 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
         try:
             app["check_raster"](path, 0, "metal", glide=True, glide_triple=True)
         except SystemExit as error:
-            assert (ends, draws, faces) != (48, 156, 540) and "Incomplete RS8 draw stream" in str(error)
+            assert (ends, draws, faces) != (48, 156, 546) and "Incomplete RS8 draw stream" in str(error)
         else:
-            assert (ends, draws, faces) == (48, 156, 540)
+            assert (ends, draws, faces) == (48, 156, 546)
     sizes = [(320,200),(320,240),(400,256),(400,300),(512,256),(512,384),(640,200),
              (640,350),(640,400),(640,480),(800,600),(856,480),(960,720),(1024,768)]
     records = [f"RS-GPU frame={i*2 + bits//16} ns=1 width={w} height={h} bpp={bits} flip=1 ends=1\n"
@@ -368,15 +379,15 @@ with TemporaryDirectory() as folder:
             assert faces != 12 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 12
-    for faces in (504, 538, 540):
+    for faces in (510, 544, 546):
         (path / "log").write_text(f"RS8 ends=18 draws=144 batches=12 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
         try:
             app["check_raster"](path, 0, "metal", glide=True, glide_aux16=True)
         except SystemExit as error:
-            assert faces < 540 and "Incomplete RS8 draw stream" in str(error)
+            assert faces < 546 and "Incomplete RS8 draw stream" in str(error)
         else:
-            assert faces == 540
+            assert faces == 546
     for sw, level in ((sw, level) for sw in (False, True) for level in range(13)):
         ps14, vs20, npot, ps20, output, mesh, bias, stencil, rtt, alpha, twoside, address = (
             level >= n for n in range(1, 13))

@@ -340,6 +340,9 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         per_frame = (165 if glide_mirror else 149 if glide_pair or glide_legacy else 136 if glide_fog
                      else 132 if glide_detail or glide_multibase else 116 if glide_key or glide_depth
                      else 100 if glide_lod or glide_ncc or glide_palette or glide_3df else 84)
+        # Clipping the single-precision texture tile through its
+        # diagonal leaves a triangle and a quad in every scene.
+        per_frame += 1
         frames, calls = 6, 20
         if glide_aux16:
             per_frame += 6  # Three strips test depth after LFB writes.

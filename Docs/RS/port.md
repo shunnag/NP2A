@@ -50,7 +50,12 @@ NP21/W rev108β7 と [Intel SDM Vol. 2B](https://www.intel.com/content/dam/www/p
 
 **IDEの動作変更**　[0117](../../Patches/NP2kai/0117-ide-init.patch) はNP21/W rev108β7と同じ初期値を使います。メディアのないCDドライブを先頭にしたとき、コントローラ初期化 `8300h` の戻り値が変わります。ドライブ別の検出 `8400h` は従来どおりです。[確認方法と結果](windows2000-performance.md#ide初期化と本流との比較)もご覧ください。
 
-RS専用の0107と0112〜0116は `core` に含めました。Windows 2000用のNPDISP、npstor、NPCLIP、NPJOY、読み取り専用のHostdrvを接続します。`settings` を選ぶと入力・表示・ドライブ・共有ドライブなどの設定、Mac側の権限と明示的なテキストの受け渡しも利用できます。ドライバは[個別に用意](windows2000-desktop.md)します。NP21/W rev108β7用には[保存状態、NTディレクトリ、NPDISP、Cirrus用の独立した差分](../../Patches/NP21W/README.md)を用意しました。
+RS専用の0107と0112〜0116は `core` に含めました。Windows 2000用のNPDISP、npstor、NPCLIP、NPJOY、読み取り専用のHostdrvを接続します。`settings` を選ぶと入力・表示・ドライブ・共有ドライブなどの設定、Mac側の権限と明示的なテキストの受け渡しも利用できます。ドライバは[個別に用意](windows2000-desktop.md)します。
+
+NP21/W rev108β8 と β7 には[保存状態、NT ディレクトリ、NPDISP、Cirrus などの提案用パッチ](../../Patches/NP21W/README.md)を用意しました。
+本体に同梱されたソース ZIP の名前が同じため、ハッシュで版を識別してください。
+Windows 2000 のドライバについては [NPDISP 0.4 の対応範囲](windows2000-nd2.md)と
+[86 音源用 WDM 0.7 の導入と終了時間の測定](windows2000-desktop.md)を参照してください。
 
 [Windows 2000のコマンドライン起動](windows2000-desktop.md#コマンドラインから起動する)はアプリの起動処理とファイルのアクセス権を扱います。`full`だけに含め、本流の起動処理と自動更新を保つ部分移植からは外しています。過去のCPUやデバイスと比較する `--baseline` には該当するコミットの履歴が必要です。
 
