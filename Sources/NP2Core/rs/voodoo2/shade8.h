@@ -146,12 +146,12 @@ static inline RS8Color rs8_filter_mip(const uint8_t *ram, const RS8Image *m, con
                                       RS8UV uv, RS8Mip p)
 {
 #pragma clang fp contract(off)
-    // At 4096 repeats of a 2048-wide texture the float texel offset
+    // At 2048 repeats of a 4096-wide texture the float texel offset
     // can no longer retain the linear filter's half-texel bias. Reduce
     // only after interpolation, independently on each axis. This also
     // keeps the integer conversion in range for far larger coordinates.
-    if (fabsf(uv.x) >= 4096.f) uv.x = rs8_reduce(uv.x, s->u);
-    if (fabsf(uv.y) >= 4096.f) uv.y = rs8_reduce(uv.y, s->v);
+    if (fabsf(uv.x) >= 2048.f) uv.x = rs8_reduce(uv.x, s->u);
+    if (fabsf(uv.y) >= 2048.f) uv.y = rs8_reduce(uv.y, s->v);
     RS8Color a = rs8_sample(ram, m, s, uv, p.level, p.linear);
     if (!p.fraction) return a;
     return a + (rs8_sample(ram, m, s, uv, p.level + 1, p.linear) - a) * p.fraction;

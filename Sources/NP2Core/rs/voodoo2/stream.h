@@ -41,7 +41,8 @@ enum {
     RS8_MAX_COMMAND = 1024 * 1024, RS8_MAX_PRIMITIVES = 65535,
     RS8_MAX_VERTICES = 65536, RS8_MAX_STRIDE = 256,
     RS8_MAX_INDICES = RS8_MAX_PRIMITIVES * 8,
-    RS8_LODS = 9, RS8_WIDE_LODS = 12, RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 2048,
+    RS8_LODS = 9, RS8_LARGE_LODS = 12, RS8_WIDE_LODS = 13,
+    RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 4096,
     RS8_TEXTURE_PITCH = 4 * RS8_TEXTURE_MAX
 };
 
@@ -69,9 +70,16 @@ typedef struct {
         // level 11 occupies the last free word. Metal uses the same indices.
         struct {
             unsigned tail[2];
-            unsigned short pitch[RS8_WIDE_LODS];
+            unsigned short pitch[RS8_LARGE_LODS];
             unsigned last;
         } large;
+        // Only a 4096 edge needs a thirteenth level. Preserve all
+        // thirteen addresses, including unrelated DirectDraw surfaces.
+        // Each DWORD-aligned pitch is 1..4096 words, stored minus one.
+        struct {
+            unsigned tail[4];
+            unsigned char low[13], high[7];
+        } full;
     };
 } RS8Image;
 
@@ -80,28 +88,48 @@ static inline int rs8_large(const RS8Image *s)
 {
     return (s->width | s->height) >= 512;
 }
+static inline int rs8_full(const RS8Image *s)
+{
+    return (s->width | s->height) >= 4096;
+}
+static inline unsigned rs8_level_limit(const RS8Image *s)
+{
+    return rs8_full(s) ? RS8_WIDE_LODS : rs8_large(s) ? RS8_LARGE_LODS : RS8_LODS;
+}
 static inline unsigned rs8_offset_at(const RS8Image *s, unsigned i)
 {
-    if (i == RS8_WIDE_LODS - 1) return s->large.last;
-    return i < RS8_LODS ? s->offset[i] : s->large.tail[i - RS8_LODS];
+    if (i < RS8_LODS) return s->offset[i];
+    if (rs8_full(s)) return s->full.tail[i - RS8_LODS];
+    return i == RS8_LARGE_LODS - 1 ? s->large.last : s->large.tail[i - RS8_LODS];
 }
 static inline unsigned rs8_pitch_at(const RS8Image *s, unsigned i)
 {
+    if (rs8_full(s)) {
+        unsigned hi = (s->full.high[i >> 1] >> (4 * (i & 1))) & 15;
+        return (1 + s->full.low[i] + (hi << 8)) << 2;
+    }
     return rs8_large(s) ? s->large.pitch[i] : s->pitch[i];
 }
 static inline void rs8_assign_offset(RS8Image *s, unsigned i, unsigned address)
 {
     if (i < RS8_LODS) s->offset[i] = address;
-    else if (i == RS8_WIDE_LODS - 1) s->large.last = address;
+    else if (rs8_full(s)) s->full.tail[i - RS8_LODS] = address;
+    else if (i == RS8_LARGE_LODS - 1) s->large.last = address;
     else s->large.tail[i - RS8_LODS] = address;
 }
 static inline int rs8_append_level(RS8Image *s, unsigned address, unsigned pitch)
 {
     unsigned i = s->levels;
-    if (i >= (rs8_large(s) ? RS8_WIDE_LODS : RS8_LODS) || pitch > RS8_TEXTURE_PITCH) return 0;
-    rs8_assign_offset(s, i, address);
-    if (rs8_large(s)) s->large.pitch[i] = (unsigned short)pitch;
+    if (i >= rs8_level_limit(s) || pitch > RS8_TEXTURE_PITCH) return 0;
+    if (rs8_full(s)) {
+        if (!pitch || (pitch & 3)) return 0;
+        unsigned code = (pitch >> 2) - 1;
+        s->full.low[i] = (unsigned char)code;
+        if (i & 1) s->full.high[i >> 1] |= (unsigned char)((code >> 8) << 4);
+        else s->full.high[i >> 1] = (unsigned char)(code >> 8);
+    } else if (rs8_large(s)) s->large.pitch[i] = (unsigned short)pitch;
     else s->pitch[i] = pitch;
+    rs8_assign_offset(s, i, address);
     ++s->levels;
     return 1;
 }
@@ -351,7 +379,7 @@ static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned en
     unsigned step = rs8_pixel_bytes(s->format), w = s->width, h = s->height;
     const unsigned block = rs8_block_bytes(s->format);
     if (block) step = block;
-    if (!step || !rs8_extent(w) || !rs8_extent(h) || !s->levels || s->levels > (rs8_large(s) ? RS8_WIDE_LODS : RS8_LODS))
+    if (!step || !rs8_extent(w) || !rs8_extent(h) || !s->levels || s->levels > rs8_level_limit(s))
         return 0;
     for (unsigned i = 0; i < s->levels; ++i) {
         unsigned base = rs8_offset_at(s, i), pitch = rs8_pitch_at(s, i);

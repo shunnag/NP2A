@@ -1,6 +1,55 @@
 // Check the mip selection against a rational texture coordinate, not
 // against another renderer. Each level has its own solid grey value.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// One component stays constant on the final texel of a 4096-texel
+// row. A one-ULP drift at this repeat wraps around to black. Exercise
+// each texture stage both with and without perspective division.
+static void repeat_boundary(unsigned sampler, bool replay)
+{
+    enum { X = 4, Y = 8, W = 8, H = 128 };
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(d.pixels && d.gpu && !rs8_pending());
+    RS8Image image = {.width = 4096, .height = 4, .format = RS8_8888};
+    assert(rs8_append_level(&image, XPDM_HEAP, 16384));
+    for (unsigned y = 0; y < 4; ++y) d.pixels[XPDM_HEAP/4 + y*4096 + 4095] = 0xff18a2fb;
+    RS8Stage stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                      .u = 1, .v = 1, .mag = 1, .min = 1, .mip = 1};
+    RS8Packet q = {.version = RS8_VERSION_XRGB, .size = sizeof q, .cards = 1,
+        .width = 64, .height = 144, .count = 2, .image = image, .style = {.cull = 1, .shade = 2, .stage = stage}};
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    if (sampler) target.next = (RS8Layer){.image = image, .stage = stage};
+    if (sampler == 2) target.third = target.next;
+    uint32_t seed = state;
+    for (unsigned k = 0; k < 4; ++k) {
+        RS8Vertex v[6];
+        quad(v, X + W*k - .5f, Y - .5f, W, H, 1);
+        for (unsigned i = 0; i < 6; ++i) {
+            if ((k & 2) && v[i].y > Y) v[i].rw = .109375f;
+            float t = (k & 1 ? -4096.f : 4095.f) + 4095.f/4096.f;
+            v[i].u = sampler == 0 ? t : 0;
+            v[i].u1 = sampler == 1 ? t : 0;
+            v[i].u2 = sampler == 2 ? t : 0;
+        }
+        assert(rs8_enqueue(&target, v));
+    }
+    state = seed;
+    fail = replay;
+    failed = false;
+    rs8_flush();
+    fail = false;
+    assert(failed == replay);
+    unsigned wrong[2] = {0};
+    for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W*4; ++x)
+        if ((target.view[0].xrgb[(Y+y)*ND2_GPU_PITCH + X+x] & 0xffffff) != 0x18a2fb)
+            ++wrong[x / (2*W)];
+    printf("RS-GPU last texel stage %u %s: %u affine and %u perspective of %u wrong\n",
+           sampler, replay ? "replay" : "Metal", wrong[0], wrong[1], 4*W*H);
+    assert(!wrong[0] && !wrong[1]);
+    free(d.gpu);
+    free(d.pixels);
+}
+
 static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool clipped,
                              float bias, unsigned finest, unsigned glide, unsigned aniso)
 {

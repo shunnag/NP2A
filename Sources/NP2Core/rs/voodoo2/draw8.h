@@ -710,6 +710,9 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     if (rs8_active(&next->image))
                         location.zw = rs8_affine_uv(location.zw, uv[0].zw, uv[1].zw, uv[2].zw, hi, lo, inverse);
                 } else if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
+                location.xy = rs8_constant_uv(location.xy, rs8_uv(v, 0), rs8_uv(v+1, 0), rs8_uv(v+2, 0));
+                if (rs8_active(&next->image))
+                    location.zw = rs8_constant_uv(location.zw, rs8_uv(v, 1), rs8_uv(v+1, 1), rs8_uv(v+2, 1));
                 RS8Color diffuse = src, factor = rs8_rgba(s->factor);
                 if (vary0) lod = rs8_layer_lod(&q->image, v, step, 0);
                 RS8Color t = rs8_layer_filter(r->ram, &q->image, &s->stage, location.xy,
@@ -729,6 +732,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                         RS8UV tc = w0 * uv2[0] + w1 * uv2[1] + w2 * uv2[2];
                         if (alpha_uv) tc = rs8_affine_uv(tc, uv2[0], uv2[1], uv2[2], hi, lo, inverse);
                         if (!affine) tc /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
+                        tc = rs8_constant_uv(tc, rs8_uv(v, 2), rs8_uv(v+1, 2), rs8_uv(v+2, 2));
                         light = 1.f;
                         if (bump) tc = rs8_perturb(tc, other, r->bump, next->stage.color, &light);
                         if (vary2) lod2 = rs8_layer_lod(&last->image, v, step, 2);

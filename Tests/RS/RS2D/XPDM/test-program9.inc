@@ -249,7 +249,7 @@ static StoredChain9 byte_chain9(unsigned base, unsigned w, unsigned h, unsigned 
 
 static void test_block_rows9(Frame *f)
 {
-    const unsigned sizes[] = {4,8,12,16,20,28,32,128,256,508,512,1024,2048};
+    const unsigned sizes[] = {4,8,12,16,20,28,32,128,256,508,512,1024,2048,4096};
     enum { SYS = 0x100000, VID = FB_SIZE + 256, N = sizeof sizes / sizeof *sizes };
     DWORD local = 0;
     RS8Image empty = {0}, image;
@@ -401,6 +401,13 @@ static void test_upload9(void)
     bytes = mip_storage9(&layout);
     assert(layout.levels == 12 && rs8_offset_at(&layout, 11) + 8 == OUT+bytes);
     assert(rs8_image_valid(&layout, OUT, OUT+bytes));
+    layout = (RS8Image){.width=4096, .height=4096, .format=RS8_DXT5};
+    assert(rs8_append_level(&layout,OUT,16384));
+    bytes = mip_storage9(&layout);
+    assert(layout.levels == 13 && rs8_offset_at(&layout, 12) + 16 == OUT+bytes);
+    assert(rs8_image_valid(&layout, OUT, OUT+bytes) && !rs8_image_valid(&layout, OUT, OUT+bytes-1));
+    layout.width = layout.height = 2048;
+    assert(!mip_chain9(&layout,2048,2048,RS8_DXT5) && !rs8_image_valid(&layout, OUT, OUT+bytes));
     assert(stage_image9(&local, 10, NULL));
     assert(!UP9(11,10, 0,0, 0,0,8,8, 0) && !staged_count9);
     assert(stage_image9(&local, 10, &incoming));

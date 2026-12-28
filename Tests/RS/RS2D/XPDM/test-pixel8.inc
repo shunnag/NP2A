@@ -20,7 +20,7 @@ static void check_mip8(void)
         assert(rs8_mip_valid(&sampler) && rs8_address_valid(&sampler));
         assert(rs8_bias_word(sampler.u, sampler.mip) == bias && (sampler.mip & 3) == 3);
         assert((sampler.u & RS8_SRGB_READ) && rs8_border(sampler.u, sampler.v) == 0x5432abcd);
-        assert(rs8_max_mip(sampler.u) == (i % 16 < 12 ? i % 16 : 11));
+        assert(rs8_max_mip(sampler.u) == (i % 16 < 13 ? i % 16 : 12));
     }
     rs8_set_levels(&sampler, 0xc1800000, 0); // 2^18 texels, bias -16
     RS8Mip m = rs8_choose_mip(sampler.u, sampler.v, sampler.mip, 1, 2, 7, rs8_footprint_lod(0x1p36f));

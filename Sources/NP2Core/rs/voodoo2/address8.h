@@ -24,7 +24,7 @@ static inline float rs8_reduce(float x, unsigned mode)
 }
 
 // Return -1 for a border tap only. The caller checks it before forming
-// any pointer. n is the current level's extent, in [1, 2048].
+// any pointer. n is the current level's extent, in [1, 4096].
 static inline int rs8_wrap(int i, int n, unsigned mode)
 {
     mode &= 255u;

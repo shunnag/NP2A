@@ -9,6 +9,18 @@
 #define GRAD_RECIP(x) (1.f / (x))
 #endif
 RS8_GRADIENT(
+// A repeated constant can lie one float step below the wrap. Neither
+// the sum of the rounded screen weights nor a perspective divide by
+// their weighted RHW is guaranteed to preserve that step. Use the
+// original component independently of the varying one, before bump
+// offsets and addressing, as in rs8_ps14_coord.
+static inline RS8UV rs8_constant_uv(RS8UV p, RS8UV a, RS8UV b, RS8UV c)
+{
+    if (a.x == b.x && a.x == c.x) p.x = a.x;
+    if (a.y == b.y && a.y == c.y) p.y = a.y;
+    return p;
+}
+
 // An affine texture coordinate that drifts by one float step can
 // switch an alpha test and all subsequent depth comparisons. Correct
 // the first interpolation using its residual at each vertex. Split the

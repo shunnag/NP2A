@@ -136,7 +136,7 @@ static DWORD mip_storage9(RS8Image *image)
 
 static BOOL mip_chain9(const RS8Image *s, DWORD w, DWORD h, DWORD format)
 {
-    if (!s->levels || s->levels > RS8_WIDE_LODS || (s->format && s->format != format)) return FALSE;
+    if (!s->levels || s->levels > rs8_level_limit(s) || (s->format && s->format != format)) return FALSE;
     unsigned sw = s->width, sh = s->height;
     BOOL matched = FALSE;
     for (unsigned i = 0; i < s->levels; ++i) {

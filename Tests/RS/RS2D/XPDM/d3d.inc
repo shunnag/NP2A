@@ -267,6 +267,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
                                                zg ? zg->wHeight : 0};
         owner->sampler_lod = primary->sampler_lod;
         owner->anisotropy = primary->anisotropy;
+        owner->texture4k = primary->texture4k;
         owner->glide_depth = primary->glide_depth;
         owner->glide_timing = rgb565 && primary->glide_depth && queue_supported(primary) &&
                               rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);

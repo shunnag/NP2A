@@ -39,7 +39,7 @@ static const struct {
     {D3DFMT_R3G3B2,   1, {0x4d, 0x18, 0xae},       {0x496d55, 0xffffff, 0xb66daa}},
     {D3DFMT_A8R3G3B2, 2, {0x664d, 0x5218, 0x73ae}, {0x496d55, 0x525252, 0xb66daa}}
 };
-static BOOL channel_test, lod_test, aniso_test, aniso16, dynamic_test;
+static BOOL channel_test, lod_test, aniso_test, aniso16, edge_test, dynamic_test;
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
@@ -157,21 +157,27 @@ static BOOL textures(void)
             if (!check_levels(images[n], 1)) return FALSE;
             continue;
         }
-        TRY("CreateTexture", IDirect3DDevice8_CreateTexture(dev, 128, 128, 0, 0, format,
+        unsigned w = edge_test ? (n & 1 ? 4 : 4096) : 128;
+        unsigned h = edge_test ? (n & 1 ? 4096 : 4) : 128;
+        unsigned levels = edge_test ? 13 : 8;
+        TRY("CreateTexture", IDirect3DDevice8_CreateTexture(dev, w, h, 0, 0, format,
                                                             D3DPOOL_MANAGED, images + n));
-        if (!check_levels(images[n], 8)) return FALSE;
+        if (!check_levels(images[n], levels)) return FALSE;
         unsigned bytes = channel_test ? channel8[k].bytes : n < 4 ? 2 : 4;
-        for (unsigned level = 0, size = 128; size; level++, size >>= 1) {
+        for (unsigned level = 0; level < levels; level++) {
             D3DLOCKED_RECT rect;
-            if (!lock_texture(images[n], level, &rect, size * bytes, size, bytes)) return FALSE;
+            if (!lock_texture(images[n], level, &rect, w * bytes, h, bytes)) return FALSE;
             DWORD value = channel_test ? (level < 3 ? channel8[k].raw[level] : 0x5a5a) : texel(n, level);
-            for (unsigned y = 0; y < size; y++) {
+            if (edge_test) value = texel(n, level == 0 ? 0 : level == 11 ? 1 : level == 12 ? 2 : 4);
+            for (unsigned y = 0; y < h; y++) {
                 BYTE *row = (BYTE *)rect.pBits + y * rect.Pitch;
-                if (bytes == 1) for (unsigned x = 0; x < size; x++) row[x] = (BYTE)value;
-                else if (bytes == 2) for (unsigned x = 0; x < size; x++) ((WORD *)row)[x] = (WORD)value;
-                else for (unsigned x = 0; x < size; x++) ((DWORD *)row)[x] = value;
+                if (bytes == 1) for (unsigned x = 0; x < w; x++) row[x] = (BYTE)value;
+                else if (bytes == 2) for (unsigned x = 0; x < w; x++) ((WORD *)row)[x] = (WORD)value;
+                else for (unsigned x = 0; x < w; x++) ((DWORD *)row)[x] = value;
             }
             TRY("Unlock texture", IDirect3DTexture8_UnlockRect(images[n], level));
+            if (w > 1) w >>= 1;
+            if (h > 1) h >>= 1;
         }
     }
     return TRUE;
@@ -310,6 +316,7 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         p->color = 0xffffffff;
         float scale = level == 0 ? .5f : level == 1 ? 1.f : 2.f;
         if (dynamic_test) scale = 1.f;
+        if (edge_test) scale = level == 0 ? 1.f / 64 : level == 1 ? 32.f : 64.f;
         if (lod_test && !level) scale = .125f; // 128 texels / 64 pixels at 1/8 scale, LOD -2
         p->u = (aniso_test ? (aniso16 ? 8.f : 4.f) : scale) * x / SIDE;
         p->v = (aniso_test ? .5f : scale) * y / SIDE;
@@ -600,6 +607,15 @@ static BOOL mode(IDirect3D8 *api)
     TRY("Lighting", IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, transform && !programmable));
     TRY("Cull", IDirect3DDevice8_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE));
     TRY("Z test", IDirect3DDevice8_SetRenderState(dev, D3DRS_ZENABLE, TRUE));
+    if (edge_test) {
+        D3DCAPS8 caps;
+        TRY("4096 texture caps", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
+        if (caps.MaxTextureWidth < 4096 || caps.MaxTextureHeight < 4096 ||
+            caps.MaxTextureAspectRatio < 4096 || caps.MaxTextureRepeat < 8192) {
+            hr = D3DERR_NOTAVAILABLE;
+            return FALSE;
+        }
+    }
     TRY("Mip selection", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MIPFILTER, D3DTEXF_POINT));
     if (lod_test) {
         D3DCAPS8 caps;
@@ -761,6 +777,7 @@ void start(void)
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
     aniso_test = !lstrcmpiA(mode, "aniso");
+    edge_test = !lstrcmpiA(mode, "edge");
     scanout = !lstrcmpiA(mode, "scanout");
     lockz = !lstrcmpiA(mode, "lockz");
     pixel_fog_test = !lstrcmpiA(mode, "fog");
@@ -810,6 +827,7 @@ void start(void)
                       dynamic_test ? "Dynamic textures, discard and partial writes" :
                       scanout ? "Scan lines, vertical blank and flip intervals" :
                       aniso_test ? (aniso16 ? "4x / 8x / 16x anisotropy" : "2x / 4x / 8x anisotropy") :
+                      edge_test ? "4096 texture edges and levels 0, 11, 12" :
                       lod_test ? "Signed mip bias and maximum mip level" :
                       keep_test ? "CPU background, Z-only and partial clears" :
                       texture_target ? "Render to texture and restore Z" :

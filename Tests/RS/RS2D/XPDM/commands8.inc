@@ -450,6 +450,7 @@ static BOOL stage8(Frame *f, const BYTE *p)
     case 20: // D3DTSS_MAXMIPLEVEL
         if (!f->sampler_lod) return TRUE;
         if (v) f->has_lod = TRUE;
+        if (!f->texture4k && v >= RS8_LARGE_LODS) v = RS8_LARGE_LODS - 1;
         return scalar_state8(f, &f->max_level[stage], v);
     case 21: // D3DTSS_MAXANISOTROPY
         if (!f->anisotropy) return TRUE;

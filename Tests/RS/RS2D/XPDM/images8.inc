@@ -114,18 +114,26 @@ static DWORD local_format(const Display *p, PDD_SURFACE_LOCAL s)
 
 // Only the TL driver requests the wide layout during device creation.
 #ifdef RS_XPDM_GPU
-enum { IMAGE_LIMIT = RS8_TEXTURE_MAX };
+enum { IMAGE_LIMIT = 2048 };
 #elif defined(RS_XPDM_TL)
 enum { IMAGE_LIMIT = 1024 };
 #else
 enum { IMAGE_LIMIT = 256 };
 #endif
+static unsigned image_limit8(void)
+{
+#ifdef RS_XPDM_GPU
+    if (primary && primary->texture4k) return RS8_TEXTURE_MAX;
+#endif
+    return IMAGE_LIMIT;
+}
+
 static BOOL image_extent(DWORD n)
 {
 #ifdef RS_XPDM_DDI9
-    if (primary && primary->npot) return rs8_extent(n);
+    if (primary && primary->npot) return n <= image_limit8() && rs8_extent(n);
 #endif
-    return n <= IMAGE_LIMIT && rs8_dimension(n);
+    return n <= image_limit8() && rs8_dimension(n);
 }
 
 static BOOL is_image(const DDPIXELFORMAT *p, DWORD w, DWORD h)

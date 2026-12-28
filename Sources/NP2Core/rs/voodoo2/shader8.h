@@ -139,11 +139,20 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         int2 dim = max(int2(im.width, im.height) >> level, int2(1));
         float2 pos = uv * float2(dim) - (linear ? 0.5f : 0.0f);
         int2 p = int2(floor(pos));
-        bool large = (im.width | im.height) >= 512;
-        uint pitch = large ? (im.pitch[2 + (level >> 1)] >> ((level & 1) * 16)) & 65535u : im.pitch[level];
+        uint extent = im.width | im.height;
+        bool full = extent >= 4096;
+        uint pitch;
+        if (full) {
+            uint byte = 13 + (level >> 1);
+            uint low = (im.pitch[4 + (level >> 2)] >> (8 * (level & 3))) & 255u;
+            uint high = (im.pitch[4 + (byte >> 2)] >> (8 * (byte & 3) + 4 * (level & 1))) & 15u;
+            pitch = (1 + low + (high << 8)) << 2;
+        } else {
+            pitch = extent >= 512 ? (im.pitch[2 + (level >> 1)] >> ((level & 1) * 16)) & 65535u : im.pitch[level];
+        }
         uint x = addressTexel(p.x, dim.x, state.u);
         uint y = addressTexel(p.y, dim.y, state.v);
-        device const uchar *base = ram + (level < 9 ? im.offset[level] : im.pitch[level == 11 ? 8 : level - 9]);
+        device const uchar *base = ram + (level < 9 ? im.offset[level] : im.pitch[!full && level == 11 ? 8 : level - 9]);
         uint border = rs8_border(state.u, state.v);
         bool srgb = !tintARGB && !directDXT5 && (state.u & RS8_SRGB_READ) && rs8_srgb_format(im.format);
         float4 a = readTexel(base, im.format, pitch, x, y, border, srgb);
@@ -158,8 +167,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     template<class I, class S>
     inline float4 filterMip(device const uchar *ram, I &im, S &state, float2 uv, RS8Mip p) {
-        if (abs(uv.x) >= 4096.0f) uv.x = rs8_reduce(uv.x, state.u);
-        if (abs(uv.y) >= 4096.0f) uv.y = rs8_reduce(uv.y, state.v);
+        if (abs(uv.x) >= 2048.0f) uv.x = rs8_reduce(uv.x, state.u);
+        if (abs(uv.y) >= 2048.0f) uv.y = rs8_reduce(uv.y, state.v);
         float4 a = fetchMip(ram, im, state, uv, p.level, p.linear != 0);
         if (p.fraction == 0.f) return a;
         return a + (fetchMip(ram, im, state, uv, p.level + 1, p.linear != 0) - a) * p.fraction;
@@ -169,8 +178,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                            float2 uv, float lod) {
         if (!im.levels) return float4(0);
         if (tintARGB || directDXT5) {
-            if (abs(uv.x) >= 4096.f) uv.x -= floor(uv.x);
-            if (abs(uv.y) >= 4096.f) uv.y -= floor(uv.y);
+            if (abs(uv.x) >= 2048.f) uv.x -= floor(uv.x);
+            if (abs(uv.y) >= 2048.f) uv.y -= floor(uv.y);
             uint level = lod > 0.f ? uint(min(lod, float(im.levels - 1)) + 0.5f) : 0u;
             return fetchMip(ram, im, state, uv, level, true);
         }
@@ -495,6 +504,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
                 uv = projectedDivide(uv, d);
             }
+            uv.xy = rs8_constant_uv(uv.xy, float2(v[0].u, v[0].v), float2(v[1].u, v[1].v), float2(v[2].u, v[2].v));
+            if (!baseOnly && !tintARGB && activeStage(m.second))
+                uv.zw = rs8_constant_uv(uv.zw, float2(v[0].u1, v[0].v1), float2(v[1].u1, v[1].v1),
+                                        float2(v[2].u1, v[2].v1));
             float4 diffuse = src, factor = rgba(s.factor);
             float4 t = filteredGrad(ram, m.image, s.t, uv.xy, rs8_mip_lod(s.t.v, lod, rs8_phase(xy.x, xy.y)), g0);
             float light = 1.0f;
@@ -528,6 +541,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
                         tc = projectedDivide(tc, d);
                     }
+                    tc = rs8_constant_uv(tc, float2(v[0].u2, v[0].v2), float2(v[1].u2, v[1].v2),
+                                        float2(v[2].u2, v[2].v2));
                     light = 1.0f;
                     if (bump) {
                         tc.x += other.x * m.bump[0] + other.y * m.bump[2];

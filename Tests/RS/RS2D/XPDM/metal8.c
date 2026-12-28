@@ -749,10 +749,15 @@ static void large_mips(unsigned cards, bool replay)
     RS8Target ref, test;
     assert(rs8_target(&ref, cpu, cards, &d, &q) && rs8_target(&test, gpu, cards, &d, &q));
     unsigned before = submissions;
-    for (unsigned k = 0; k < 5; ++k) {
-        unsigned n = k == 3 ? 772 : k == 4 ? 1023 : 512 << k, at = XPDM_HEAP, bytes = 0;
-        unsigned rows = k == 3 ? 380 : k == 4 ? 641 : n;
-        bool dxt = !k || k == 3;
+    static const struct { unsigned width, height, levels, format; } shapes[] = {
+        {512,512,10,RS8_DXT1}, {1024,1024,11,RS8_8888}, {2048,2048,12,RS8_8888},
+        {772,380,10,RS8_DXT1}, {1023,641,10,RS8_8888},
+        {4096,4096,13,RS8_DXT1}, {4096,1024,13,RS8_8888}
+    };
+    for (unsigned k = 0; k < sizeof shapes / sizeof *shapes; ++k) {
+        unsigned n = shapes[k].width, rows = shapes[k].height, at = XPDM_HEAP, bytes = 0;
+        bool dxt = shapes[k].format == RS8_DXT1, npot = (n & (n - 1)) != 0;
+        q.style.stage.v = q.style.stage.min = q.style.stage.mag = 1;
         RS8Image *im = &q.image;
         *im = (RS8Image){.width = n, .height = rows, .format = dxt ? RS8_DXT1 : RS8_8888};
         for (unsigned w = n, h = rows; w; w >>= 1, h >>= 1) {
@@ -767,7 +772,7 @@ static void large_mips(unsigned cards, bool replay)
             at += size;
             bytes += size;
         }
-        assert(im->levels == 10 + (k < 3 ? k : 0) && rs8_style_ok(&q));
+        assert(im->levels == shapes[k].levels && rs8_style_ok(&q));
         rs8_track(&d);
         test.epoch = d.texture_epoch;
         for (unsigned i = 0; i <= im->levels; ++i) {
@@ -777,14 +782,14 @@ static void large_mips(unsigned cards, bool replay)
             for (unsigned j = 0; j < 6; ++j) {
                 v[j].u = (v[j].x - 22 * i) * (1u << level) / n;
                 v[j].v = (v[j].y - 6 * i) * (1u << level) / n;
-                if (k >= 3) {
+                if (npot) {
                     // Negative repeats, taps straddling the seam and
                     // rectangular mips that shrink to a single row.
                     v[j].u = (v[j].x - 22*i + .5f) * (1u << level) / 1024 - 2;
                     v[j].v = (v[j].y - 6*i + .5f) * (1u << level) / 1024 - 1;
                 }
             }
-            if (k >= 3) {
+            if (npot) {
                 q.style.stage.min = q.style.stage.mag = 1 + (i & 1);
                 q.style.stage.v = (i & 2) ? 3 : 1;
             }
@@ -799,7 +804,7 @@ static void large_mips(unsigned cards, bool replay)
             assert(rs8_enqueue(&test, v));
             assert(rs8_queue.used == bytes * (1 + (i == im->levels)));
             const RS8Face *face = rs8_queue.map.faces + 2 * i;
-            assert(fabsf(face->lod - level) < (k >= 3 ? .5f : .001f));
+            assert(fabsf(face->lod - level) < (npot ? .5f : .001f));
         }
         memset(ram, 0x94, XPDM_BYTES);
         failed = false;
@@ -810,7 +815,7 @@ static void large_mips(unsigned cards, bool replay)
         same(cpu, gpu, cards, n);
         d.texture_epoch = 0;
     }
-    puts("RS3D 512/1024/2048 and 772x380/1023x641 DXT and RGBA mip tails, snapshots, VRAM and counters exact");
+    puts("RS3D 512/1024/2048/4096 and 772x380/1023x641 DXT and RGBA mip tails, snapshots, VRAM and counters exact");
     free(cpu);
     free(gpu);
     free(ram);
@@ -1141,6 +1146,10 @@ int main(void)
     geometry_test(0, 2, false, true, MIXED);
     geometry_test(0, 2, true, true, SUBPIXEL);
     mip_lookup();
+    for (unsigned sampler = 0; sampler < 3; ++sampler) {
+        repeat_boundary(sampler, false);
+        repeat_boundary(sampler, true);
+    }
     for (unsigned sampler = 0; sampler < 4; ++sampler) {
         for (unsigned mip = 1; mip <= 3; ++mip) {
             for (unsigned replay = 0; replay < 2; ++replay) {

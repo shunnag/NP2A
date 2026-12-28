@@ -112,7 +112,7 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         unsigned max_x = XRES, max_y = YRES;
 #ifdef RS_XPDM_TL
         // No change to primary, depth or blit limits.
-        if (p->ddsCaps.dwCaps & DDSCAPS_TEXTURE) max_x = max_y = IMAGE_LIMIT;
+        if (p->ddsCaps.dwCaps & DDSCAPS_TEXTURE) max_x = max_y = image_limit8();
 #endif
         if (!g->wWidth || !g->wHeight || g->wWidth > max_x || g->wHeight > max_y) {
             d->ddRVal = DDERR_INVALIDPARAMS;
@@ -647,6 +647,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->table_fog = nd2_features2(more, ND2_TABLE_FOG);
     p->front565 = nd2_features(features, ND2_FRONT_565);
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
+    p->texture4k = p->sampler_lod && nd2_features3(features3, ND2_TEXTURE_4K);
     p->anisotropy = !nd2_features(features, ND2_ANISOTROPY) ? 0 :
                     nd2_features3(features3, ND2_ANISOTROPY16) ? RS8_MAX_ANISOTROPY : 8;
     p->raster = nd2_features(features, ND2_RASTER);

@@ -1622,7 +1622,7 @@ static void drain(void)
 static void event_wait(void)
 {
     assert(device.gpu && !device.fence && !device.gpu_finish);
-    unsigned flags = ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC | ND2_SMOOTH_565 | ND2_ANISOTROPY16;
+    unsigned flags = ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC | ND2_SMOOTH_565 | ND2_ANISOTROPY16 | ND2_TEXTURE_4K;
     assert(nd2_features3(get(ND2_GPU_FEATURES3), flags));
     assert(nd2_read(&device, ND2_CONTROL + ND2_GPU_FEATURES3 - 3, 4) == (flags << 24));
     assert(!nd2_features3(get(ND2_GPU_FEATURES), ND2_PS2A));

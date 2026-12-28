@@ -577,13 +577,13 @@ static void long_indices(void)
     free(m);
 }
 
-// Addresses 9, 10 and 11 of a long mip chain share the old fixed pitch
+// Addresses 9 through 12 of a long mip chain share the old fixed pitch
 // area. Exercise every format, including the last complete DXT block.
 static void wide_dimensions(void)
 {
-    assert(!rs8_dimension(0) && !rs8_dimension(513) && rs8_dimension(2048) && !rs8_dimension(4096));
-    assert(!rs8_extent(0) && rs8_extent(513) && rs8_extent(2048) && !rs8_extent(2049));
-    for (int n = 1; n <= 2048; ++n) {
+    assert(!rs8_dimension(0) && !rs8_dimension(513) && rs8_dimension(4096) && !rs8_dimension(8192));
+    assert(!rs8_extent(0) && rs8_extent(513) && rs8_extent(4095) && !rs8_extent(4097));
+    for (int n = 1; n <= 4096; ++n) {
         for (int i = -3; i < 4; ++i) for (int j = -1; j <= 1; ++j) {
             int p = i*n + j;
             assert(rs8_wrap(p, n, 1) == (p + 4*n) % n);
@@ -598,16 +598,28 @@ static void wide_dimensions(void)
         if (format == RS8_COLOR_ONLY) continue;
         unsigned block = rs8_block_bytes(format);
         const unsigned step = block ? block : rs8_pixel_bytes(format);
-        for (unsigned shape = 0; shape < 7; ++shape) {
-            unsigned size = !shape ? 512 : shape <= 3 ? 1024 : 2048;
+        for (unsigned shape = 0; shape < 10; ++shape) {
+            unsigned size = !shape ? 512 : shape <= 3 ? 1024 : shape <= 6 ? 2048 : 4096;
             unsigned w = shape % 3 == 2 ? 1 : size;
             unsigned h = shape % 3 == 1 ? 1 : size;
             RS8Image m = {.width = w, .height = h, .format = format};
             unsigned at = XPDM_HEAP;
-            const unsigned n = !shape ? 10 : shape <= 3 ? 11 : 12;
+            const unsigned n = !shape ? 10 : shape <= 3 ? 11 : shape <= 6 ? 12 : 13;
+            if (shape == 9 && !block && step == 4) {
+                // The complete 32-bit square exceeds the 61 MiB heap.
+                // Its width and row pitch remain valid on a shorter image.
+                assert(rs8_append_level(&m, at, 16384) && !rs8_image_valid(&m, at, XPDM_BYTES));
+                m.height = h = 2048;
+                m.levels = 0;
+            }
             for (unsigned i = 0; i < n; ++i) {
                 unsigned pitch = (block ? (w + 3) / 4 : w) * step;
                 if (pitch < 4000) pitch += step * (i % 3);
+                if (size == 4096) {
+                    assert(!rs8_append_level(&m, at, 0) && !rs8_append_level(&m, at, 16385));
+                    pitch = (pitch + 3) & ~3u;
+                    assert(!rs8_append_level(&m, at, pitch - 1));
+                }
                 assert(!rs8_append_level(&m, at, 65536 + pitch));
                 assert(m.levels == i && rs8_append_level(&m, at, pitch));
                 assert(rs8_offset_at(&m, i) == at && rs8_pitch_at(&m, i) == pitch);
@@ -619,12 +631,13 @@ static void wide_dimensions(void)
             }
             assert(m.levels == n && at <= XPDM_BYTES);
             RS8Image bad = m;
-            bad.large.pitch[n - 1] = 0;
+            if (n == 13) bad.full.low[12] = 255;
+            else bad.large.pitch[n - 1] = 0;
             assert(!rs8_image_valid(&bad, XPDM_HEAP, at));
             bad = m;
             rs8_assign_offset(&bad, n - 1, XPDM_BYTES);
             assert(!rs8_image_valid(&bad, XPDM_HEAP, XPDM_BYTES));
-            if (n == RS8_WIDE_LODS) assert(!rs8_append_level(&m, 0, 4));
+            if (n >= 12) assert(!rs8_append_level(&m, 0, 4));
             ++m.levels;
             assert(!rs8_image_valid(&m, XPDM_HEAP, XPDM_BYTES));
         }
