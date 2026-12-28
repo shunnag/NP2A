@@ -124,14 +124,13 @@
         if (c.fog_mode) secondary.a = saturate(r[29].x);
         // A NaN position discards its whole primitive in the rasterizer.
         float4 p = all(isfinite(r[28])) ? r[28] : float4(as_type<float>(0x7fc00000u));
-        return {meshCoverage(p, c), floor(saturate(r[31])*255.f + .5f)*(1.f/255.f),
+        return {p, floor(saturate(r[31])*255.f + .5f)*(1.f/255.f),
                 floor(secondary*255.f + .5f)*(1.f/255.f),
                 r[33], r[34], r[35], r[36], r[37], r[38], r[39], r[40], c.material, c.wide,
                 float2(p.z, p.w - p.z), c.guard.zw};
     }
-    vertex VSOutput rs8VSVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
-                                 constant RS8MeshState &c [[buffer(1)]],
-                                 constant VSProgram &vs [[buffer(2)]]) {
+    inline VSOutput vsRun(uint id, device const uint *raw, constant RS8MeshState &c,
+                          constant VSProgram &vs) {
         float4 r[41] = {};
         int addr = 0;
         r[29] = r[31] = float4(1.f);
@@ -142,6 +141,15 @@
         }
         for (uint pc = 0; pc < vs.count; ++pc) vsStep(r, addr, vs, vs.op[pc]);
         return vsExit(r, c);
+    }
+    inline VSOutput vsRaster(VSOutput v, constant RS8MeshState &c) {
+        v.position = meshCoverage(v.position, c);
+        return v;
+    }
+    vertex VSOutput rs8VSVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
+                                 constant RS8MeshState &c [[buffer(1)]],
+                                 constant VSProgram &vs [[buffer(2)]]) {
+        return vsRaster(vsRun(id, raw, c, vs), c);
     }
     )
 
@@ -167,9 +175,8 @@
     vsStep(r, addr, vs, VSOp{uchar(t.x), uchar(t.x >> 8), uchar(t.x >> 16), uchar(t.x >> 24), t.y, t.z, t.w}); \
 })
     MSL8(
-    vertex VSOutput rs8FastVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
-                                 constant RS8MeshState &c [[buffer(1)]],
-                                 constant VSProgram &vs [[buffer(2)]]) {
+    inline VSOutput vsFast(uint id, device const uint *raw, constant RS8MeshState &c,
+                           constant VSProgram &vs) {
         float4 r[41] = {};
         int addr = 0;
         r[29] = r[31] = float4(1.f);
@@ -185,6 +192,11 @@
 #undef RS8_OPS
     MSL8(
         return vsExit(r, c);
+    }
+    vertex VSOutput rs8FastVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
+                                 constant RS8MeshState &c [[buffer(1)]],
+                                 constant VSProgram &vs [[buffer(2)]]) {
+        return vsRaster(vsFast(id, raw, c, vs), c);
     }
     fragment RasterColor rs8VSFragment(VSOutput v [[stage_in]], RasterColor pixel,
                                         bool front [[front_facing]],

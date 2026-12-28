@@ -129,6 +129,7 @@ void rs8_metal_close(void)
     rs8_join();
     rs8_special_close();
     DROP(rs8_mesh_data);
+    rs8_alpha_close();
     DROP(rs8_mesh_uniforms);
     DROP(rs8_mesh_pipeline);
     DROP(rs8_vs_pipeline);

@@ -430,6 +430,8 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d9/occlusion.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/mrt.inc", "Sources/NP2Core/rs/voodoo2/mrt9.h",
                          "Tests/RS/RS2D/XPDM/test-metal-depth9.inc", "Tests/RS/RS2D/XPDM/test-pixel-fog.inc",
+                         "Sources/NP2Core/rs/voodoo2/mesh_alpha8.h", "Sources/NP2Core/rs/voodoo2/mesh_alpha_metal8.h",
+                         "Tests/RS/RS2D/XPDM/test-metal-alpha8.inc",
                          "Sources/NP2Core/rs/voodoo2/gather9.h",
                          "Tests/RS/RS2D/XPDM/test-program20.inc", "Tests/RS/RS2D/XPDM/functions20.inc",
                          "Tests/RS/RS2D/XPDM/test-program2x.inc",

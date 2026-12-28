@@ -116,6 +116,7 @@ typedef struct {
     float near_z, far_z;
     unsigned program; // byte offset + 1 into the checked mesh arena
     bool ps14, ps20;
+    unsigned vertices; // number of complete records in the rebased span
 } RS8MeshDraw;
 typedef struct {
     unsigned char *bytes;

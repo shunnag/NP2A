@@ -55,6 +55,7 @@ static id<MTLRenderPipelineState> rs8_object_pipeline(id<MTLLibrary> lib, NSStri
 }
 
 #include "special_metal8.h"
+#include "mesh_alpha_metal8.h"
 
 static void rs8_build_mesh(id<MTLLibrary> lib)
 {
@@ -66,6 +67,7 @@ static void rs8_build_mesh(id<MTLLibrary> lib)
     rs8_object_alt[1][RS8_INDEXED_PS20] =
         rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_INDEXED_PS20);
     if (rs8_vs_pipeline) rs8_special_open(lib);
+    rs8_alpha_open(lib);
     rs8_point_argb = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ONLY_ARGB);
     rs8_point_tint = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ARGB_TINT);
     const unsigned variants[] = {RS8_BASE, RS8_SINGLE_IMAGE, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
@@ -204,6 +206,8 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
         id<MTLCommandBuffer> command = [queue commandBuffer];
+        unsigned offsets[RS8_MATERIALS] = {0};
+        bool cached = rs8_prepare_alpha(command, draw, count, materials, offsets);
         id<MTLRenderCommandEncoder> e = [command renderCommandEncoderWithDescriptor:pass];
         if (!e) return false;
         bool object = false;
@@ -212,6 +216,11 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         RS8Offset offset = rs8_offset(r->features >> RS8_POSITION_SHIFT);
         float shift[2] = {offset.x / 256.f, offset.y / 256.f};
         [e setVertexBytes:shift length:sizeof shift atIndex:3];
+        if (cached) {
+            [e setFragmentBuffer:rs8_alpha_vertices offset:0 atIndex:4];
+            [e setFragmentBuffer:rs8_mesh_data offset:0 atIndex:5];
+            [e setFragmentBytes:shift length:sizeof shift atIndex:7];
+        }
         [e setFragmentBuffer:rs8_buffers[0] offset:0 atIndex:0];
         [e setFragmentBytes:r length:sizeof *r atIndex:6];
         [e setVertexBuffer:rs8_mesh_uniforms offset:0 atIndex:1];
@@ -253,17 +262,26 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
             // viewport shift accounts for Metal's half-pixel offset.
             bool points = d->indices == UINT32_MAX;
             double pad = points ? 128. : 0.;
-            if (d->program)
+            bool prepared = cached && offsets[i];
+            if (!prepared && d->program)
                 [e setVertexBuffer:rs8_mesh_data offset:d->program - 1 atIndex:2];
-            [e setRenderPipelineState:points ? rs8_point_select(materials+i) :
-                                      rs8_object_select(materials+i, d)];
+            id<MTLRenderPipelineState> pipeline;
+            if (prepared)
+                pipeline = rs8_alpha_tint && rs8_argb_tint(materials+i) ? rs8_alpha_tint : rs8_alpha_render;
+            else pipeline = points ? rs8_point_select(materials+i) : rs8_object_select(materials+i, d);
+            [e setRenderPipelineState:pipeline];
             [e setViewport:(MTLViewport){d->x + .5 - pad - shift[0],
                                          d->y + .5 - pad - shift[1], d->width + pad*2,
                                          d->height + pad*2, d->near_z, d->far_z}];
             if (!rs8_set_scissor(e, r, d->x, d->y, d->width, d->height)) continue;
             [e setCullMode:d->cull == 2 ? MTLCullModeFront : d->cull == 3 ? MTLCullModeBack : MTLCullModeNone];
             [e setFragmentBufferOffset:i * sizeof(RS8Material) atIndex:3];
-            [e setVertexBufferOffset:d->data atIndex:0];
+            if (prepared) {
+                [e setVertexBuffer:rs8_alpha_vertices offset:offsets[i] - 1 atIndex:0];
+                [e setFragmentBufferOffset:offsets[i] - 1 atIndex:4];
+                [e setFragmentBufferOffset:d->indices atIndex:5];
+            } else if (cached) [e setVertexBuffer:rs8_mesh_data offset:d->data atIndex:0];
+            else [e setVertexBufferOffset:d->data atIndex:0];
             [e setVertexBufferOffset:i * sizeof(RS8MeshState) atIndex:1];
             if (points)
                 [e drawPrimitives:MTLPrimitiveTypePoint vertexStart:0 vertexCount:d->count];

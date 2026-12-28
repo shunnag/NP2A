@@ -1074,6 +1074,7 @@ static bool checked_complete(void)
 #include "test-metal-ps20.inc"
 #include "test-metal-volume8.inc"
 #include "test-metal-mesh8.inc"
+#include "test-metal-alpha8.inc"
 #include "test-metal-samples8.inc"
 #include "test-metal-depth9.inc"
 #include "test-metal-lod8.inc"
@@ -1304,6 +1305,13 @@ int main(void)
     mesh_packed_inputs(false);
     mesh_packed_inputs(false);
     mesh_packed_inputs(true);
+    unsigned alpha_start = rs8_metal_special_hits();
+    for (unsigned i = 0; i < 4; ++i) mesh_alpha_ramp(i & 1, i & 2);
+    if (rs8_metal_alpha_supported()) assert(rs8_metal_special_hits() > alpha_start);
+    mesh_alpha_batch(false, false);
+    mesh_alpha_batch(true, false);
+    mesh_alpha_batch(false, true);
+    puts("RS-GPU indexed alpha: mixed 4x draws, cache fallback and recovery OK");
     for (unsigned mode = 5; mode <= 6; ++mode) {
         mesh_grid(true, false, 1, mode);
         mesh_grid(false, true, 1, mode);

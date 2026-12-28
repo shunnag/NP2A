@@ -6,14 +6,16 @@ typedef MeshVec RS8Vec;
 typedef struct RS8VS RS8VS;
 #include "vertex_layout8.h"
 
-enum { RS8_SHORT_VS = 64, RS8_SPECIAL_SLOTS = 24 };
+enum { RS8_SHORT_VS = 64, RS8_SPECIAL_SLOTS = 24, RS8_SPECIAL_ALPHA = RS8_OBJECT_KINDS };
 typedef struct {
     unsigned kind, field[RS8_VS_INPUTS];
     RS8VSInstruction op[RS8_SHORT_VS];
 } RS8SpecialKey;
 static RS8SpecialKey rs8_keys[RS8_SPECIAL_SLOTS];
 static unsigned rs8_uses[RS8_SPECIAL_SLOTS], rs8_replace, rs8_pending_slot;
-static id<MTLRenderPipelineState> rs8_special[RS8_SPECIAL_SLOTS];
+// Only RS8_SPECIAL_ALPHA is a compute pipeline. The kind is part of
+// the key so a shader can be shared across passes without aliasing them.
+static id rs8_special[RS8_SPECIAL_SLOTS];
 static id<MTLLibrary> rs8_library;
 static dispatch_group_t rs8_compiler;
 #ifdef RS8_VERIFY
@@ -54,11 +56,15 @@ static void rs8_special_build(unsigned i)
     MTLFunctionConstantValues *v = [[MTLFunctionConstantValues alloc] init];
     [v setConstantValues:key->field type:MTLDataTypeUInt withRange:NSMakeRange(16, RS8_VS_INPUTS)];
     [v setConstantValues:key->op type:MTLDataTypeUInt4 withRange:NSMakeRange(64, RS8_SHORT_VS)];
-    rs8_special[i] = rs8_object_compile(rs8_library, @"rs8FastVertex", @"rs8VSFragment", key->kind, v);
+    if (key->kind == RS8_SPECIAL_ALPHA) {
+        id<MTLFunction> f = [rs8_library newFunctionWithName:@"rs8PrepareFast" constantValues:v error:NULL];
+        if (f) rs8_special[i] = [rs8_library.device newComputePipelineStateWithFunction:f error:NULL];
+        DROP(f);
+    } else rs8_special[i] = rs8_object_compile(rs8_library, @"rs8FastVertex", @"rs8VSFragment", key->kind, v);
     DROP(v);
 }
 
-static id<MTLRenderPipelineState> rs8_special_pipeline(unsigned offset, unsigned kind)
+static id rs8_special_pipeline(unsigned offset, unsigned kind)
 {
     if (!rs8_compiler || offset > RS8_MESH_BYTES - sizeof(RS8VS) || (offset & 15)) return nil;
     const RS8VS *vs = (const RS8VS *)((const uint8_t *)rs8_mesh_data.contents + offset);

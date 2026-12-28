@@ -1,0 +1,189 @@
+// Alpha 0 to 253 crosses the threshold exactly at the texel midpoint.
+// Exercise both windings at seven interior boundaries and at offsets
+// small enough for a one-ULP interpolation error to switch visibility.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+extern bool rs8_metal_alpha_supported(void);
+extern unsigned rs8_metal_alpha_hits(bool);
+extern void rs8_metal_alpha_disable(bool);
+
+static void mesh_alpha_ramp(bool program, bool replay)
+{
+    if (!replay && !rs8_metal_alpha_supported()) return;
+    unsigned hits = rs8_metal_alpha_hits(program);
+    enum { N = 32, C = 16, R = 16, F = C*R, W = C*N, H = R*N };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    unsigned stride = program ? 24 : 20;
+    RS8Packet q = {.op = program ? RS8_VS_DRAW : RS8_MODEL, .version = RS8_VERSION_XRGB,
+        .cards = 1, .size = sizeof q, .width = W, .height = H,
+        .vertices = 0x100000, .bytes = 3*F*stride, .stride = stride,
+        .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = F,
+        .fvf = program ? 3 : 0x102,
+        .style = {.z = 1, .write_z = 1, .compare_z = 8, .test = 1, .compare = 7, .reference = 127,
+                  .shade = 2, .cull = 1, .stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                      .u = 3, .v = 3, .min = 2, .mag = 2, .mip = 1}},
+        .image = {.width = 8, .height = 1, .levels = 1, .format = RS8_8888,
+                  .offset = {XPDM_HEAP}, .pitch = {32}}};
+    RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
+    RS8Transform t = {.width = W, .height = H, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[10] = 0x3e800000;
+    unsigned total = 0;
+    for (unsigned k = 1; k < 8; ++k) for (unsigned slope = 0; slope < 2; ++slope) {
+        // Both the general fragment program and its ARGB tint version.
+        q.style.stage.color = k & 1 ? 2 : 4;
+        q.style.stage.u = q.style.stage.v = k & 1 ? 3 : 1;
+        q.style.stage.mip = k & 1 ? 1 : 2;
+        d.pixels[XPDM_HEAP/4+k-1] = 0x00ffffff;
+        d.pixels[XPDM_HEAP/4+k] = 0xfdffffff;
+        for (int step = -2; step <= 2; ++step) {
+            float mid = k/8.f + step*0x1p-23f;
+            uint16_t *ix = (uint16_t *)(input + 0x10000);
+            for (unsigned i = 0; i < F; ++i) {
+                float w = 1.03125f + i*.171875f;
+                for (unsigned j = 0; j < 3; ++j) {
+                    float x = (i%C)*N + (j == 1 ? 2*(i%C+1) : 0);
+                    float y = (i/C)*N + (j == 2 ? 2*(i/C+1) : 0);
+                    float u = mid + slope*(j == 1 ? .125f : -.125f);
+                    float *v = (float *)(input + (3*i+j)*stride);
+                    v[0] = (x*2/W-1)*w;
+                    v[1] = (1-y*2/H)*w;
+                    v[2] = program ? .25f*w : w;
+                    if (program) v[3] = w;
+                    v[stride/4-2] = u;
+                    v[stride/4-1] = .5f;
+                    ix[3*i+j] = 3*i + (j && (i&1) ? 3-j : j);
+                }
+            }
+            RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+            *vs = (RS8VSCode){.input = {4,(16<<8)+2}, .size = 6, .code = {
+                1,0xc00f0000,0x90e40000, 1,0xe00f0000,0x90e40001}};
+            RS8Target target;
+            assert(rs8_target(&target, NULL, 1, &d, &q));
+            RS8View z = target.view[0];
+            memset(z.xrgb, 0, H*z.stride*4);
+            memset(z.depth, 0, H*z.stride*2);
+            RS8Stats before = rs8_stats;
+            mesh_error = replay;
+            assert(rs8_mesh_triangles(&d, &target, &t, program ? &bind : NULL));
+            memset(input, 0xcc, MESH8_DATA);
+            rs8_flush();
+            mesh_error = false;
+            assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
+            assert(rs8_stats.metal == before.metal + (replay ? 0 : q.count));
+            for (unsigned i = 0; i < F; ++i) for (unsigned j = 1; j <= i/C; ++j) {
+                unsigned at = (i/C*N+j)*z.stride + (i%C)*N + i%C+1;
+                assert(z.depth[at] == (step >= 0 ? rs8_z(.25f) : 0));
+                assert((z.xrgb[at] & 0xffffff) == (step >= 0 ? 0xffffffu : 0));
+                ++total;
+            }
+        }
+    }
+    assert(total == 134400);
+    if (rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(program) == hits + 70);
+    printf("RS-GPU indexed alpha midpoints: %s %s %u colour and depth samples OK\n",
+           program ? "vs_1_1" : "T&L", replay ? "replay" : "Metal", total);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
+// One command stream switches between prepared T&L, an ordinary
+// projected quad, prepared VS, two ordinary T&L draws, varying W and
+// a clipped VS quad. The four sample positions straddle each cutout.
+static void mesh_alpha_batch(bool disabled, bool replay)
+{
+    enum { N = 32, W = 7*N, H = N, F = 192 };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(4, ND2_GPU_BYTES), .gpu_capacity = 4};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB,
+        .cards = 1, .size = sizeof q, .width = W, .height = H,
+        .vertices = 0x100000, .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE,
+        .style = {.z = 1, .write_z = 1, .compare_z = 8, .compare = 7, .reference = 127,
+                  .shade = 2, .cull = 1, .stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                      .u = 3, .v = 3, .min = 2, .mag = 2, .mip = 1}},
+        .image = {.width = 2, .height = 1, .levels = 1, .format = RS8_8888,
+                  .offset = {XPDM_HEAP}, .pitch = {8}}};
+    RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
+    RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+    *vs = (RS8VSCode){.input = {4,(16<<8)+2}, .size = 6, .code = {
+        1,0xc00f0000,0x90e40000, 1,0xe00f0000,0x90e40001}};
+    RS8Transform t = {.width = N, .height = N, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[10] = 0x3e800000;
+    d.pixels[XPDM_HEAP/4] = 0x00ffffff;
+    d.pixels[XPDM_HEAP/4 + 1] = 0xfdffffff;
+    RS8Stats before = rs8_stats;
+    unsigned fixed = rs8_metal_alpha_hits(false), program = rs8_metal_alpha_hits(true);
+    RS8Target target;
+    for (unsigned i = 0; i < 7; ++i) {
+        bool shader = i == 2 || i == 6;
+        unsigned last = i == 4 ? 3*F + 10 : 10;
+        t.x = i*N;
+        q.op = (shader ? RS8_VS_DRAW : RS8_MODEL) | RS8_D24S8;
+        q.stride = shader ? 24 : 20;
+        q.bytes = (last+1)*q.stride;
+        q.count = i == 1 ? 2 : F;
+        q.fvf = shader ? 3 : 0x102;
+        q.style.test = i != 1 && i != 3;
+        assert(rs8_target(&target, NULL, 1, &d, &q));
+        target.aa = RS8_AA4 | RS8_AA_MASK;
+        uint16_t *ix = (uint16_t *)(input + 0x10000);
+        const uint16_t corners[] = {7, 8, 9, 9, 8, last};
+        memcpy(ix, corners, sizeof corners);
+        for (unsigned j = 6; j < 3*F; ++j) ix[j] = 7;
+        if (i == 1) {
+            RS8Vertex v[6] = {};
+            for (unsigned j = 0; j < 6; ++j) {
+                unsigned corner = ix[j] - 7;
+                v[j] = (RS8Vertex){t.x + (corner&1)*N, (corner>>1)*N, .25f, 1.f, ~0u, 0, .25f, .5f, .fog = 0.f};
+            }
+            assert(rs8_enqueue(&target, v));
+            continue;
+        }
+        for (unsigned j = 0; j < 4; ++j) {
+            float w = i == 5 && (j&1) ? 2.f : 1.f;
+            float *v = (float *)(input + (j == 3 ? last : 7+j)*q.stride);
+            v[0] = (j&1 ? w : -w) * (i == 6 ? 2.f : 1.f);
+            v[1] = j < 2 ? w : -w;
+            v[2] = shader ? .25f*w : w;
+            if (shader) v[3] = w;
+            v[q.stride/4-2] = ((j&1) ^ (i == 2)) ? .75f : .25f;
+            v[q.stride/4-1] = .5f;
+        }
+        assert(rs8_mesh_triangles(&d, &target, &t, shader ? &bind : NULL));
+    }
+    assert(rs8_queue.materials == 7 && rs8_queue.region.faces == 2);
+    memset(input, 0xcc, MESH8_DATA);
+    memset(d.pixels + XPDM_HEAP/4, 0, 8);
+    mesh_error = replay;
+    rs8_metal_alpha_disable(disabled);
+    rs8_flush();
+    rs8_metal_alpha_disable(false);
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + 4*replay);
+    unsigned expected = !disabled && rs8_metal_alpha_supported() ? 8 : 0;
+    assert(rs8_metal_alpha_hits(false) == fixed + expected);
+    assert(rs8_metal_alpha_hits(true) == program + expected);
+    for (unsigned k = 0; k < 4; ++k) {
+        RS8Offset offset = rs8_offset(3+k);
+        RS8View view = rs8_sample_view(target.view[0], k);
+        for (unsigned i = 0; i < 7; ++i) for (int y = 1; y < N; ++y) for (int x = 1; x < N; ++x) {
+            int u = x*256 + offset.x;
+            bool hit = i == 1 || i == 3 || (i == 2 ? 2*u <= N*256 :
+                       i == 5 ? 3*u >= 2*N*256 : 2*u >= N*256);
+            unsigned at = y*view.stride + i*N+x;
+            assert(view.xrgb[at] == (hit ? 0xffffffu : 0));
+            assert(view.d24s8[at] == (hit ? 0x40000000u : 0));
+        }
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}

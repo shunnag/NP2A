@@ -1,0 +1,102 @@
+// Bounded private results for fixed-function texture stages after
+// lighting or vs_1_1. The immutable source remains available for replay.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static id<MTLComputePipelineState> rs8_alpha_prepare[2];
+static id<MTLRenderPipelineState> rs8_alpha_render, rs8_alpha_tint;
+static id<MTLBuffer> rs8_alpha_vertices;
+enum { RS8_ALPHA_STRIDE = 80, RS8_ALPHA_LIMIT = 4 * RS8_MAX_VERTICES };
+#ifdef RS8_VERIFY
+static unsigned rs8_alpha_hits[2];
+static bool rs8_alpha_disabled;
+bool rs8_metal_alpha_supported(void) { return queue.device.supportsShaderBarycentricCoordinates; }
+unsigned rs8_metal_alpha_hits(bool vs) { return rs8_alpha_hits[vs]; }
+void rs8_metal_alpha_disable(bool disabled) { rs8_alpha_disabled = disabled; }
+#endif
+
+static void rs8_alpha_open(id<MTLLibrary> lib)
+{
+    if (!lib.device.supportsShaderBarycentricCoordinates ||
+        ![lib.functionNames containsObject:@"rs8AlphaVertex"]) return;
+    rs8_alpha_render = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_FIXED_VS);
+    if (!rs8_alpha_render) return;
+    rs8_alpha_tint = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_ARGB_TINT);
+    for (unsigned i = 0; i < 2; ++i) {
+        id<MTLFunction> f = [lib newFunctionWithName:i ? @"rs8PrepareVS" : @"rs8PrepareMesh"];
+        NSError *error = nil;
+        if (f) rs8_alpha_prepare[i] = [lib.device newComputePipelineStateWithFunction:f error:&error];
+#ifdef RS8_VERIFY
+        if (!rs8_alpha_prepare[i]) fprintf(stderr, "RS-GPU alpha transform %u: %s\n",
+                                           i, error.localizedDescription.UTF8String ?: "missing shader");
+#endif
+        DROP(f);
+    }
+}
+
+static void rs8_alpha_close(void)
+{
+    DROP(rs8_alpha_prepare[0]);
+    DROP(rs8_alpha_prepare[1]);
+    DROP(rs8_alpha_render);
+    DROP(rs8_alpha_tint);
+    DROP(rs8_alpha_vertices);
+}
+
+// Offsets are in bytes plus one. Uncached draws keep the normal indexed
+// pipeline, including sparse index ranges that would transform mostly
+// unused vertices. The compute and render encoders share a command buffer.
+static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *draw,
+                              unsigned count, const RS8Material *materials, unsigned *offset)
+{
+    if (!rs8_alpha_render) return false;
+    unsigned total = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        const RS8MeshDraw *d = draw + i;
+        const RS8Material *m = materials + i;
+        if (!d->count || d->indices == UINT32_MAX || !d->vertices || d->vertices > d->count ||
+            d->vertices > RS8_ALPHA_LIMIT - total || !rs8_alpha_prepare[!!d->program] ||
+            !m->style.test || m->style.compare <= 1 || m->style.compare >= 8 ||
+            m->program || !rs8_active(&m->image) || m->style.stage.color == 1) continue;
+        offset[i] = total * RS8_ALPHA_STRIDE + 1;
+        total += d->vertices;
+    }
+    if (!total) return false;
+#ifdef RS8_VERIFY
+    if (rs8_alpha_disabled) return false;
+#endif
+    if (rs8_alpha_vertices.length < total * RS8_ALPHA_STRIDE) {
+        unsigned capacity = 4096;
+        while (capacity < total) capacity *= 2;
+        id<MTLBuffer> data = [queue.device newBufferWithLength:capacity * RS8_ALPHA_STRIDE
+                                                      options:MTLResourceStorageModePrivate];
+        if (!data) return false;
+        DROP(rs8_alpha_vertices);
+        rs8_alpha_vertices = data;
+    }
+    id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+    if (!encoder) return false;
+    [encoder setBuffer:rs8_mesh_data offset:0 atIndex:0];
+    [encoder setBuffer:rs8_mesh_uniforms offset:0 atIndex:1];
+    [encoder setBuffer:rs8_mesh_data offset:0 atIndex:2];
+    [encoder setBuffer:rs8_alpha_vertices offset:0 atIndex:3];
+    for (unsigned i = 0; i < count; ++i) {
+        if (!offset[i]) continue;
+        const RS8MeshDraw *d = draw + i;
+        id<MTLComputePipelineState> state = rs8_alpha_prepare[!!d->program];
+        if (d->program) {
+            id<MTLComputePipelineState> fast = rs8_special_pipeline(d->program - 1, RS8_SPECIAL_ALPHA);
+            if (fast) state = fast;
+        }
+        [encoder setComputePipelineState:state];
+        [encoder setBufferOffset:d->data atIndex:0];
+        [encoder setBufferOffset:i * sizeof(RS8MeshState) atIndex:1];
+        if (d->program) [encoder setBufferOffset:d->program - 1 atIndex:2];
+        [encoder setBufferOffset:offset[i] - 1 atIndex:3];
+        [encoder dispatchThreads:MTLSizeMake(d->vertices,1,1)
+           threadsPerThreadgroup:MTLSizeMake(state.threadExecutionWidth,1,1)];
+#ifdef RS8_VERIFY
+        ++rs8_alpha_hits[!!d->program];
+#endif
+    }
+    [encoder endEncoding];
+    return true;
+}
