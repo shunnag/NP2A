@@ -46,10 +46,21 @@ static BOOL pipe_tiles(void)
         volatile WORD *p = (WORD *)((BYTE *)m.pixels + row * m.stride);
         for (unsigned x = LEFT; x < LEFT + SIDE; ++x) {
             p[x] = 0xf800;
+#ifdef RS_GLIDE3
+            if (y >= Y0 + SIDE / 2) continue;
+#endif
             if (x >= LEFT + SIDE / 2) p[x] = 0xf800;
         }
     }
     if (!grLfbUnlock(WRITE_BUFFER, BACK)) return FALSE;
+#ifdef RS_GLIDE3
+    // The lower right quarter must get the same second blend from
+    // one compressed run as the upper right gets from repeated stores.
+    step = "Pipeline RLE16";
+    const DWORD red = ((SIDE * SIDE / 4) << 16) | 0xf800;
+    if (!grLfbWriteRegion(BACK, LEFT + SIDE/2, Y0 + SIDE/2, 0x80, SIDE/2, SIDE/2,
+                          TRUE, 0, &red)) return FALSE;
+#endif
     grAlphaBlendFunction(4, 0, 4, 0);
     grDepthBiasLevel(0);
     grDepthBufferFunction(1);

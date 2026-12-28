@@ -173,17 +173,11 @@ static BOOL rectangle_ok(unsigned x, unsigned y, unsigned w, unsigned h, int pit
     return h == 1 || (step >= bytes * w && step <= 0x7fffffffu / h);
 }
 
-BOOL WINAPI grLfbWriteRegion(unsigned buffer, unsigned x, unsigned y, unsigned format,
-                            unsigned w, unsigned h,
-#ifdef RS_GLIDE3
-                            BOOL pipeline,
-#endif
-                            int pitch, const void *data)
+static BOOL write_region(unsigned buffer, unsigned x, unsigned y, unsigned format,
+                         unsigned w, unsigned h, BOOL pipeline, int pitch, const void *data)
 {
-    GLIDE_EVENT("write %u %u %u %u %u %u %d", buffer, x, y, format, w, h, pitch);
     unsigned bytes = format >= 4 && format != LFB_ZA16 ? 4 : 2;
     if (!data || !rectangle_ok(x, y, w, h, pitch, bytes) || !lfb_write_format(buffer, format)) return FALSE;
-#ifdef RS_GLIDE3
     if (pipeline) {
         Mapping2 view = {.size = sizeof view};
         if (!grLfbLock(WRITE_BUFFER, buffer, format, 0, TRUE, &view)) return FALSE;
@@ -192,7 +186,6 @@ BOOL WINAPI grLfbWriteRegion(unsigned buffer, unsigned x, unsigned y, unsigned f
                      (const BYTE *)data + (int)j * pitch, w * (bytes / 2));
         return grLfbUnlock(WRITE_BUFFER, buffer);
     }
-#endif
     // Convert only the requested rectangle. A raw surface lock avoids
     // applying the selected colour order and swizzle a second time.
     if (!begin_lfb(WRITE_BUFFER, buffer, format, FALSE)) return FALSE;
@@ -230,6 +223,40 @@ BOOL WINAPI grLfbWriteRegion(unsigned buffer, unsigned x, unsigned y, unsigned f
         }
     }
     return grLfbUnlock(WRITE_BUFFER, buffer);
+}
+
+#if !defined(RS_GLIDE21) && !defined(RS_GLIDE3)
+int WINAPI guEncodeRLE16(void *dest, const void *src, unsigned width, unsigned height)
+{
+    return lfb_encode_rle16(dest, src, width, height);
+}
+#endif
+
+BOOL WINAPI grLfbWriteRegion(unsigned buffer, unsigned x, unsigned y, unsigned format,
+                            unsigned w, unsigned h,
+#ifdef RS_GLIDE3
+                            BOOL pipeline,
+#endif
+                            int pitch, const void *data)
+{
+#ifndef RS_GLIDE3
+    const BOOL pipeline = FALSE;
+#endif
+    GLIDE_EVENT("write %u %u %u %u %u %u %d", buffer, x, y, format, w, h, pitch);
+    if (format != LFB_RLE16)
+        return write_region(buffer, x, y, format, w, h, pipeline, pitch, data);
+
+    // No row stride in an RLE stream. Decode first, then submit an
+    // ordinary 565 write with the same channel order and pipeline.
+    if (!data || g.locked || buffer > BACK || (buffer == FRONT && !g.pages) ||
+        !rectangle_ok(x, y, w, h, 2*w, 2)) return FALSE;
+    unsigned pixels = w*h;
+    WORD *image = HeapAlloc(GetProcessHeap(), 0, 2*pixels);
+    if (!image) return FALSE;
+    BOOL ok = lfb_expand_rle16(image, pixels, data, pixels) &&
+              write_region(buffer, x, y, 0, w, h, pipeline, 2*w, image);
+    HeapFree(GetProcessHeap(), 0, image);
+    return ok;
 }
 
 BOOL WINAPI grLfbReadRegion(unsigned buffer, unsigned x, unsigned y, unsigned w, unsigned h,

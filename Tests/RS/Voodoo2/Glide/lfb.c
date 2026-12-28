@@ -207,8 +207,59 @@ static void check_copy(void)
     }
 }
 
+static void check_rle(void)
+{
+    // The second run crosses the row boundary. Red and white have
+    // their high bit set, which must not spill into the count word.
+    const uint16_t input[] = {0xf800,0xf800,0x001f,0x001f,0x001f,0xffff};
+    const uint32_t packets[] = {0x0002f800,0x0003001f,0x0001ffff};
+    uint8_t raw[sizeof input+4], encoded[sizeof packets+8];
+    uint16_t restored[6];
+    for (unsigned a = 0; a < 4; ++a) {
+        memcpy(raw+a, input, sizeof input);
+        memset(encoded, 0x77, sizeof encoded);
+        uint8_t *data = encoded+1+a;
+        assert(lfb_encode_rle16(NULL, raw+a, 3, 2) == (int)sizeof packets);
+        assert(lfb_encode_rle16(data, raw+a, 3, 2) == (int)sizeof packets);
+        assert(data[-1] == 0x77 && data[sizeof packets] == 0x77);
+        assert(!memcmp(data, packets, sizeof packets));
+        assert(!lfb_expand_rle16(restored, 6, data, 2));
+        assert(lfb_expand_rle16(restored, 6, data, 3));
+        assert(!memcmp(input, restored, sizeof input));
+    }
+    assert(!lfb_encode_rle16(NULL, raw, 0, 1));
+    assert(!lfb_encode_rle16(NULL, NULL, 1, 1));
+    assert(!lfb_encode_rle16(NULL, raw, UINT32_MAX, UINT32_MAX));
+    assert(!lfb_encode_rle16(NULL, raw, 1, INT32_MAX/4+1));
+    // The caller supplies a record limit, not an encoded size.
+    // Stop at five pixels without reading the next complete run.
+    restored[5] = 0x1234;
+    assert(lfb_expand_rle16(restored, 5, packets, 3) && restored[5] == 0x1234);
+    assert(!lfb_expand_rle16(restored, 4, packets, 3));
+    const uint32_t ignored[] = {0xffff0823,0x80000000,0x0006fffe};
+    assert(!lfb_expand_rle16(restored, 6, ignored, 2));
+    assert(lfb_expand_rle16(restored, 6, ignored, 3));
+    for (unsigned i = 0; i < 6; ++i) assert(restored[i] == 0xfffe);
+    assert(!lfb_expand_rle16(restored, 6, (uint32_t[]){0,0x0006f800}, 2));
+
+    enum { COUNT = 65536 };
+    static uint16_t pixels[COUNT], copy[COUNT];
+    static uint32_t pairs[COUNT];
+    for (unsigned i = 0; i < COUNT; ++i) pixels[i] = 0x8001;
+    assert(lfb_encode_rle16(pairs, pixels, 256, 256) == 12);
+    assert(pairs[0] == 0x7fff8001 && pairs[1] == 0x7fff8001 && pairs[2] == 0x00028001);
+    assert(lfb_expand_rle16(copy, COUNT, pairs, 3) && !memcmp(copy, pixels, sizeof copy));
+    for (unsigned i = 0; i < COUNT; ++i) pixels[i] = (uint16_t)i;
+    assert(lfb_encode_rle16(NULL, pixels, 256, 256) == 4 * COUNT);
+    assert(lfb_encode_rle16(pairs, pixels, 256, 256) == 4 * COUNT);
+    for (unsigned i = 0; i < COUNT; ++i) assert(pairs[i] == 65536+i);
+    assert(lfb_expand_rle16(copy, COUNT, pairs, COUNT) && !memcmp(copy, pixels, sizeof copy));
+    puts("Glide RLE16: all 65536 colours, unaligned rows, signed runs and size queries OK");
+}
+
 int main(void)
 {
+    check_rle();
     check_channels();
     check_pipeline();
     check_alpha();

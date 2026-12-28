@@ -147,6 +147,60 @@ static inline unsigned lfb_combined_row(const LfbTable *t, uint16_t *screen, uin
     return dirty;
 }
 
+enum { LFB_RLE16 = 0x80, LFB_RUN_MAX = 0x7fff };
+
+// guEncodeRLE16 is a size query when dest is NULL. Runs span rows.
+// The low word holds the full RGB565 value, including its high bit.
+// The high word is a positive signed count, never a wrapped length.
+static inline int lfb_encode_rle16(void *dest, const void *src, unsigned width, unsigned height)
+{
+    if (!src || !width || !height || height > (INT32_MAX / 4u) / width) return 0;
+    const uint8_t *p = src;
+    unsigned pixels = width * height, bytes = 0;
+    while (pixels) {
+        uint16_t color;
+        __builtin_memcpy(&color, p, sizeof color);
+        unsigned n = 1;
+        while (n < pixels && n < LFB_RUN_MAX) {
+            uint16_t next;
+            __builtin_memcpy(&next, p + 2*n, sizeof next);
+            if (next != color) break;
+            ++n;
+        }
+        if (dest) {
+            uint32_t pair = (n << 16) | color;
+            __builtin_memcpy((uint8_t *)dest + bytes, &pair, sizeof pair);
+        }
+        p += 2*n;
+        pixels -= n;
+        bytes += 4;
+    }
+    return (int)bytes;
+}
+
+// Expand into private storage before touching the display or opening
+// a write lock. The API has no compressed-size argument. Limit the
+// number of records even for a stream of ignored negative counts.
+static inline int lfb_expand_rle16(uint16_t *out, unsigned pixels, const void *src, unsigned records)
+{
+    if (!out || !src || !pixels) return 0;
+    const uint8_t *p = src;
+    while (pixels) {
+        if (!records) return 0;
+        --records;
+        uint32_t pair;
+        __builtin_memcpy(&pair, p, sizeof pair);
+        p += 4;
+        unsigned n = pair >> 16;
+        if (n > LFB_RUN_MAX) continue;
+        if (!n || n > pixels) return 0;
+        for (unsigned i = 0; i < n; ++i) out[i] = (uint16_t)pair;
+        out += n;
+        pixels -= n;
+    }
+    return 1;
+}
+
 // Mapped video pages have a bulk REP MOVSD path on RS. A region
 // may start on an odd byte or end with an unpaired pixel.
 static inline void lfb_copy(void *dst, const void *src, unsigned pixels)

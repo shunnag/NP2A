@@ -3,6 +3,10 @@
 static WORD lfb_reference(unsigned slot, unsigned x, unsigned y)
 {
     static const WORD row[] = {0x0823,0xf800,0x001f,0x07ff,0xffe0,0x001f,0x07e0,0xf81f};
+    if (slot == 40 && x >= 1 && x <= 3) {
+        if (y % SIDE == 1) return x < 3 ? 0xf800 : 0x001f;
+        if (y % SIDE == 2) return x < 3 ? 0x001f : 0xffff;
+    }
     if (slot == 44 && y % SIDE >= SIDE / 2) return 0xf81f;
     if (slot == 45 && (x & 1)) return 0xf800;
     return row[slot - 40];
@@ -34,12 +38,44 @@ static BOOL locked_column(unsigned index, unsigned format, unsigned origin, DWOR
     return grLfbUnlock(mode, BACK);
 }
 
+static BOOL write_rle(const void *data)
+{
+    return grLfbWriteRegion(BACK, LEFT + 1, TOP + 5*SIDE + 1, 0x80, 3, 2,
+#ifdef RS_GLIDE3
+                            FALSE,
+#endif
+                            0, data);
+}
+
+static BOOL rle_tiles(void)
+{
+    step = "LFB RLE16";
+    const DWORD packets[] = {0x0002f800,0x0003001f,0x0001ffff};
+    const DWORD invalid[] = {0x000107e0,0x00060000};
+    BYTE bytes[sizeof packets + 2];
+    bytes[0] = bytes[sizeof packets + 1] = 0xa5;
+#ifdef RS_GLIDE3
+    __builtin_memcpy(bytes + 1, packets, sizeof packets);
+#else
+    const WORD image[] = {0xf800,0xf800,0x001f,0x001f,0x001f,0xffff};
+    if (guEncodeRLE16(NULL, image, 3, 2) != (int)sizeof packets ||
+        guEncodeRLE16(bytes + 1, image, 3, 2) != (int)sizeof packets) return FALSE;
+    for (unsigned i = 0; i < sizeof packets; ++i)
+        if (bytes[i + 1] != ((const BYTE *)packets)[i]) return FALSE;
+#endif
+    // Blue crosses a scan line. A later oversized run must not leave
+    // the first green pixel on screen. Check both rows at presentation.
+    return bytes[0] == 0xa5 && bytes[sizeof packets + 1] == 0xa5 &&
+           write_rle(bytes + 1) && !write_rle(invalid);
+}
+
 static BOOL lfb_tiles(void)
 {
     step = "LFB formats";
     Mapping2 m = {.size = sizeof m};
     if (grLfbLock(WRITE_BUFFER, BACK, 3, 0, FALSE, &m) ||
         grLfbLock(WRITE_BUFFER, BACK, 6, 0, FALSE, &m) ||
+        grLfbLock(WRITE_BUFFER, BACK, 0x80, 0, FALSE, &m) ||
         grLfbLock(WRITE_BUFFER, BACK, 5, 2, TRUE, &m)) return FALSE;
     // The low green bit of 0823 must survive the later 1555 lock.
     for (unsigned y = 0; y < SIDE; ++y)
@@ -110,5 +146,5 @@ static BOOL lfb_tiles(void)
     }
     for (unsigned y = 0; y < SIDE; ++y)
         for (unsigned x = 0; x < SIDE; ++x) column[y][x] = 0x0823;
-    return write_column(0, 0, sizeof column[0], column);
+    return write_column(0, 0, sizeof column[0], column) && rle_tiles();
 }

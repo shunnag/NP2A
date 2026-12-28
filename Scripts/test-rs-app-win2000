@@ -820,6 +820,8 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
                     if fog and j >= 5:
                         expected = glide_fog565((j - 5) * 8 + i, (x - 16) % 32)
                     if lfb and j == 5:
+                        if 17 <= x <= 19 and y in (185, 186):
+                            expected = palette[("RRB", "BBW")[y - 185][x - 17]]
                         if i == 4 and y >= 200:
                             expected = palette["M"]
                         if i == 5 and x & 1:
@@ -1759,7 +1761,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-smooth", action="store_true", help="check Glide 2.1 or Glide 3 24-bit video smoothing")
     p.add_argument("--glide-read", action="store_true", help="check live colour and depth during Glide 2.1 writes")
     p.add_argument("--glide-front", action="store_true", help="check independent front and back drawing, locks and swaps")
-    p.add_argument("--glide-lfb", action="store_true", help="check 16/32-bit LFB formats, byte order and partial updates")
+    p.add_argument("--glide-lfb", action="store_true", help="check RLE16, 16/32-bit LFB formats, byte order and partial updates")
     p.add_argument("--glide-aux16", action="store_true", help="check raw ZA16 and colour+depth LFB writes and depth tests")
     p.add_argument("--glide-pipe", action="store_true", help="check pipelined LFB writes, repeat blending and depth masks")
     probe.add_argument("--desktop-16-fd", type=int, metavar="FRAME",

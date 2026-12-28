@@ -26,6 +26,7 @@ API(void, grSstWinClose, void);
 API(void, grTexDownloadTable, unsigned, unsigned, const void *);
 API(void, grTexDownloadTablePartial, unsigned, unsigned, const void *, int, int);
 API(BOOL, grLfbWriteRegion, unsigned, unsigned, unsigned, unsigned, unsigned, unsigned, int, const void *);
+API(int, guEncodeRLE16, void *, const void *, unsigned, unsigned);
 #endif
 API(void, grSstOrigin, unsigned);
 API(void, grClipWindow, unsigned, unsigned, unsigned, unsigned);

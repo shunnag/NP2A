@@ -97,6 +97,7 @@ EXPORTS
     _guAADrawTriangleWithClip@12
     _guDrawPolygonVertexListWithClip@8
     _guDrawTriangleWithClip@12
+    _guEncodeRLE16@16
     _guEndianSwapBytes@4
     _guEndianSwapWords@4
     _guFogGenerateExp@8
