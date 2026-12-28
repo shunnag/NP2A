@@ -24,7 +24,7 @@ typedef struct {
     ULONG cards;
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, vs2x, npot, volume, volume_formats, autogen, ps20, ps2b, ps2a, ps_static, ps_dynamic, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
-    BOOL matrix_palette, vertex_tween, texture_blend;
+    BOOL matrix_palette, vertex_tween, texture_blend, texture_inputs;
     BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, table_fog, raster;
     DWORD anisotropy; // 0, 8 or 16 taps
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;

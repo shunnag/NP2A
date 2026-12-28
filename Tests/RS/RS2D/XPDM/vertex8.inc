@@ -48,6 +48,10 @@ static void vertex_init8(Frame *f)
     }
 #endif
 #ifdef RS_XPDM_GPU
+    for (unsigned i = 0; i < RS8_PS14_SAMPLERS; ++i) {
+        f->operand[i].color0 = f->operand[i].alpha0 = f->operand[i].result = 1; // CURRENT
+        f->operand[i].argb = 0xffffffffu;
+    }
     f->color_write = 15;
     f->antialias = TRUE;
     f->sample_mask = 0xffffffffu;

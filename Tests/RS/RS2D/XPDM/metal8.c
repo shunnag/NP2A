@@ -956,6 +956,45 @@ static void color_stages(unsigned cards, bool replay)
         same(cpu, gpu, cards, 2 + 9*a + k);
     }
     assert(submissions == before + 20);
+    q.style.stage.color1 = 16;
+    q.style.stage.alpha1 = 0;
+    rs8_set_operands(&q.style.stage, 1, 1, 5, 0);
+    for (unsigned a = 0; a < 2; ++a) for (unsigned k = 0; k < 6; ++k) {
+        // A real sampler used exclusively by ARG0, a TEMP read and
+        // separate constants at stages 1 and 2. Compare RGB and alpha.
+        middle.stage.color = 25 + (k & 1);
+        middle.stage.alpha = 26 - (k & 1);
+        middle.stage.color1 = 1;
+        middle.stage.color2 = 6;
+        middle.stage.alpha1 = 5;
+        middle.stage.alpha2 = 3 | 16;
+        rs8_set_operands(&middle.stage, k < 2 ? 0x12 : k < 4 ? 5 : 0x25,
+                         k < 2 ? 6 : 2, k < 4 ? 1 : 5, 0xad374586);
+        last.stage.color = last.stage.alpha = 26;
+        last.stage.color1 = (k < 4 ? 1 : 5) | (a ? 32 : 0);
+        last.stage.color2 = 6;
+        last.stage.alpha1 = 5;
+        last.stage.alpha2 = 1;
+        rs8_set_operands(&last.stage, k < 4 ? 5 : 1, 6, 1, 0x52cd76ec);
+        ref.next = test.next = middle;
+        ref.third = test.third = last;
+        *(uint32_t *)(ram + XPDM_HEAP) = 0x952662d4;
+        RS8Vertex v[6];
+        quad(v, 60 * k, 16 + 192 * a, 256, 256, 1);
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v + 3);
+        assert(rs8_enqueue(&test, v));
+        assert(rs8_queue.used == 4);
+        memset(ram + XPDM_HEAP, 0, 4);
+        fail = replay;
+        failed = false;
+        rs8_flush();
+        fail = false;
+        assert(failed == replay && !rs8_pending());
+        same(cpu, gpu, cards, 20 + 6*a + k);
+    }
+    assert(submissions == before + 32);
+    puts("RS3D MULTIPLYADD and LERP with TEMP and independent constants CPU/Metal exact");
     state = saved;
     puts("RS3D nine texture alpha blends with independent RGB and alpha CPU/Metal exact");
     free(cpu);

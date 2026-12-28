@@ -435,6 +435,32 @@ static BOOL stage8(Frame *f, const BYTE *p)
     // The upper halves of legal U/V values are reserved for the
     // driver. Do not let a state value inject part of a border colour.
     if (state >= 12 && state <= 14 && v > 5) return FALSE;
+#ifdef RS_XPDM_GPU
+    // Validate the entire incoming argument before using spare bits
+    // in the snapshot. State blocks record ARG0 and RESULTARG separately.
+    if ((state == 2 || state == 3 || state == 5 || state == 6) && !rs8_argument(v)) return FALSE;
+    if (f->texture_inputs && stage < RS8_PS14_SAMPLERS) {
+        switch (state) {
+        case 26: case 27: // COLORARG0, ALPHAARG0
+            if (!rs8_argument(v)) return FALSE;
+            f->has_operands = TRUE;
+            return scalar_state8(f, state == 26 ? &f->operand[stage].color0 : &f->operand[stage].alpha0, v);
+        case 28: // RESULTARG
+            if (v != 1 && v != 5) return FALSE;
+            f->has_operands = TRUE;
+            return scalar_state8(f, &f->operand[stage].result, v);
+        case 32: // CONSTANT
+            f->has_operands = TRUE;
+            return scalar_state8(f, &f->operand[stage].argb, v);
+        case 1: case 4:
+            if (rs8_ternary(v)) f->has_operands = TRUE;
+            break;
+        case 2: case 3: case 5: case 6:
+            if ((v & 15) == 6) f->has_operands = TRUE;
+            break;
+        }
+    }
+#endif
     switch (state) {
     case 0: return scalar_state8(f, &f->tex, v);
     case 1: return scalar_state8(f, &s->color, v);
@@ -523,11 +549,14 @@ static BOOL texture_ok(Frame *f)
 #ifdef RS_XPDM_GPU
     // State blocks restore axes, border, sRGB and mip states independently.
     // Repack before copying any stage into the live draw descriptor.
-    if (f->has_border || f->has_srgb || f->has_lod) {
+    if (f->has_border || f->has_srgb || f->has_lod || f->has_operands) {
         RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage,
                              &f->third.layer.stage, &f->pixel.fourth.layer.stage,
                              &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage};
         for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j) {
+            if (f->has_operands)
+                rs8_set_operands(stage[j], f->operand[j].color0, f->operand[j].alpha0,
+                                  f->operand[j].result, f->operand[j].argb);
             rs8_set_sampler(stage[j], f->border[j], f->linearize[j]);
             if (f->has_lod) {
                 rs8_set_levels(stage[j], f->lod_bias[j], f->max_level[j]);

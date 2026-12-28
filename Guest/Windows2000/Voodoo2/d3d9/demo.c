@@ -345,7 +345,7 @@ static BOOL mode(IDirect3D9 *api)
     if (depth24 && !check_depth24()) return FALSE;
     if (palette_test && !check_palette()) return FALSE;
     if (tween_test && !check_tween()) return FALSE;
-    if (texblend_test && !check_texblend()) return FALSE;
+    if ((texblend_test || texargs_test) && !check_texblend()) return FALSE;
     if (pixel_fog_test && !check_pixel_fog()) return FALSE;
     if (line_test && !check_lines()) return FALSE;
     if (event_queries && !create_events()) return FALSE;
@@ -732,6 +732,10 @@ void start(void)
             lockz = TRUE;
             software = !lstrcmpiA(p+1, "/lockzsw");
         }
+        if (!lstrcmpiA(p+1, "/texargs") || !lstrcmpiA(p+1, "/texargssw")) {
+            texargs_test = TRUE;
+            software = !lstrcmpiA(p+1, "/texargssw");
+        }
         if (!lstrcmpiA(p+1, "/texblend") || !lstrcmpiA(p+1, "/texblendsw")) {
             texblend_test = TRUE;
             software = !lstrcmpiA(p+1, "/texblendsw");
@@ -841,6 +845,8 @@ void start(void)
                       vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
+                      texargs_test ? (stage_constants ? "\r\nTexture args + constants, 98304 samples" :
+                                         "\r\nTexture args, 98304 samples") :
                       texblend_test ? "\r\nTexture blend, 98304 samples" :
                       tween_test && software ? "\r\nTween, 294912 samples, SW full layout" :
                       tween_test ? "\r\nVertex tween, 294912 samples" :

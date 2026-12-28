@@ -21,6 +21,7 @@ A:\RSDX8.EXE /vs       頂点シェーダー
 A:\RSDX8.EXE /skin     複数の行列を使った頂点の変形
 A:\RSDX8.EXE /palette  頂点ごとに行列番号を選ぶ変形を検査（対応本体が必要）
 A:\RSDX8.EXE /swpalette 同じ試験をソフトウェア頂点処理で実行
+A:\RSDX8.EXE /texargs 3入力の乗算加算、線形補間、一時保存を検査（ソフトウェア頂点処理は /swtexargs）
 A:\RSDX8.EXE /texblend 色と透明度の合成9種類を検査（ソフトウェア頂点処理は /swtexblend）
 A:\RSDX8.EXE /tween    2 組の位置と法線の補間を検査（対応本体が必要）
 A:\RSDX8.EXE /swtween  ソフトウェア頂点処理の位置補間と第 1 法線での照明を検査

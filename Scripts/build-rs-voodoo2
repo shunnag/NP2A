@@ -116,6 +116,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /lockzsw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /palette   頂点ごとに行列番号を選ぶ変形を検査（DDI 8 も可）\n"
                          "A:\\RSDX9.EXE /palettesw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /texargs 3入力の乗算加算、線形補間、一時保存を検査（ソフトウェア頂点処理は /texargssw）\n"
                          "A:\\RSDX9.EXE /texblend 色と透明度の合成9種類を検査（ソフトウェア頂点処理は /texblendsw）\n"
                          "A:\\RSDX9.EXE /tween   2 組の位置と法線の補間を検査（対応本体が必要）\n"
                          "A:\\RSDX9.EXE /tweensw 位置・法線を両方指定してソフトウェア頂点処理を検査\n"

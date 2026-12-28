@@ -213,6 +213,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             c.MaxAnisotropy = primary->anisotropy;
         }
         if (primary && primary->vertex_tween) c.VertexProcessingCaps |= 0x40; // D3DVTXPCAPS_TWEENING
+        if (primary && primary->texture_inputs) {
+            c.TextureOpCaps |= D3DTEXOPCAPS_MULTIPLYADD | D3DTEXOPCAPS_LERP;
+            c.PrimitiveMiscCaps |= D3DPMISCCAPS_TSSARGTEMP;
+        }
         if (primary && primary->texture_blend)
             c.TextureOpCaps |= D3DTEXOPCAPS_BLENDDIFFUSEALPHA | D3DTEXOPCAPS_BLENDTEXTUREALPHA |
                                D3DTEXOPCAPS_BLENDFACTORALPHA | D3DTEXOPCAPS_BLENDTEXTUREALPHAPM |
@@ -255,6 +259,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             }
             // Full 2D support, including wrap and mips. Cubes still
             // require square, power-of-two faces.
+            if (primary && primary->texture_inputs)
+                out.common.PrimitiveMiscCaps |= 0x8000; // D3DPMISCCAPS_PERSTAGECONSTANT
             if (primary && primary->npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_POW2;
             if (primary && primary->volume) {
                 out.common.TextureCaps |= D3DPTEXTURECAPS_VOLUMEMAP | D3DPTEXTURECAPS_MIPVOLUMEMAP |

@@ -186,6 +186,51 @@ typedef struct {
     unsigned u, v, mag, min, mip, coord;
 } RS8Stage;
 
+// Keep the original stage and draw packet sizes. The low bytes of
+// ARG1/ARG2 still hold the public arguments. ARG0, RESULTARG and the
+// per-stage ARGB colour live in their otherwise unused upper bits.
+enum { RS8_TEMP_RESULT = 0x4000, RS8_MULTIPLYADD = 25, RS8_LERP = 26 };
+
+static inline int rs8_ternary(unsigned op)
+{
+    return op == RS8_MULTIPLYADD || op == RS8_LERP;
+}
+
+static inline int rs8_argument(unsigned a)
+{
+    return !(a & ~0x3fu) && (a & 15) <= 6; // DIFFUSE through CONSTANT
+}
+
+static inline int rs8_uses_constant(const RS8Stage *t)
+{
+    return (t->color1 & 15) == 6 || (t->color2 & 15) == 6 ||
+           (t->alpha1 & 15) == 6 || (t->alpha2 & 15) == 6 ||
+           ((t->color1 >> 8) & 15) == 6 || ((t->alpha1 >> 8) & 15) == 6;
+}
+
+static inline void rs8_set_operands(RS8Stage *t, unsigned color0, unsigned alpha0, unsigned result,
+                                    unsigned argb)
+{
+    t->color1 = (t->color1 & 255u) | (rs8_ternary(t->color) ? color0 << 8 : 0) |
+                (result == 5 ? RS8_TEMP_RESULT : 0);
+    t->alpha1 = (t->alpha1 & 255u) | (rs8_ternary(t->alpha) ? alpha0 << 8 : 0);
+    t->color2 &= 255u;
+    t->alpha2 &= 255u;
+    if (rs8_uses_constant(t)) {
+        t->color2 |= argb << 16;
+        t->alpha2 |= argb & 0xffff0000u;
+    }
+}
+
+static inline int rs8_operands_valid(const RS8Stage *t)
+{
+    unsigned c = (t->color1 & ~RS8_TEMP_RESULT) >> 8, a = t->alpha1 >> 8;
+    return rs8_argument(t->color1 & 255u) && rs8_argument(t->color2 & 65535u) &&
+           rs8_argument(t->alpha1 & 255u) && rs8_argument(t->alpha2 & 65535u) &&
+           (rs8_ternary(t->color) ? rs8_argument(c) : c == 0) &&
+           (rs8_ternary(t->alpha) ? rs8_argument(a) : a == 0) &&
+           (!((t->color2 | t->alpha2) >> 16) || rs8_uses_constant(t));
+}
 
 #include "mip8.h"
 
@@ -251,7 +296,7 @@ enum { RS8_COLOR_ONLY = 15, RS8_Q8W8V8U8, RS8_V16U16 };
 // following stage, unlike the blends that use a single alpha source.
 static inline int rs8_alpha_op(unsigned op)
 {
-    return op <= 16 || op == RS8_DOT3;
+    return op <= 16 || op == RS8_DOT3 || rs8_ternary(op);
 }
 
 static inline int rs8_color_op(unsigned op)
@@ -265,6 +310,7 @@ static inline int rs8_untextured_op(unsigned op, unsigned a, unsigned b)
     // BLENDTEXTUREALPHA and its premultiplied variant always need
     // the texel, even when neither selected argument references it.
     if (!rs8_color_op(op) || op == 13 || op == 15) return 0;
+    if (rs8_ternary(op) && ((a >> 8) & 15) == 2) return 0;
     return (op == 3 || (a & 15) != 2) && (op == 2 || (b & 15) != 2);
 }
 

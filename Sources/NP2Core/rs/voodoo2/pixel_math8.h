@@ -18,7 +18,6 @@
 #define PS_SPLAT(x) ((RS8Color)(x))
 #define PS_LIMIT(x, lo, hi) __builtin_elementwise_max(PS_SPLAT(lo), __builtin_elementwise_min((x), PS_SPLAT(hi)))
 #define PS_ABS(x) fabsf(x)
-#define PS_COMBINE(m, f, d, a, b, second) rs8_combine(&(m)->stage, f, d, a, b, second)
 #define PS_FILTER(ram, m, i, uv, lod, g, b) rs8_filter_grad(ram, &(m)->face[i], &(m)->stage, uv, lod, g, b)
 #define PS_FILTER_MIP(ram, m, uv, p) rs8_filter_mip(ram, &(m)->face[0], &(m)->stage, uv, p)
 #define PS_SLICE(ram, m, uv, level, linear) rs8_sample(ram, (m)->face, &(m)->stage, uv, level, linear)
@@ -165,7 +164,7 @@ static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED c
                                  PS_LOCAL RS8Color *src, RS8Color secondary)
 {
     PS_MATH
-    RS8Color result = *src;
+    RS8Color result = *src, temp = PS_SPLAT(0.f);
     float light = 1.f;
     for (unsigned j = 0; j < m->program.addressing; ++j) {
         PS_SHARED const RS8PSMap *s = m->map + j;
@@ -179,7 +178,7 @@ static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED c
             tc[j+1].x += t.x * s->bump[0] + t.y * s->bump[2];
             tc[j+1].y += t.x * s->bump[1] + t.y * s->bump[3];
             if (op == 23) light = PS_LIMIT(t * s->bump[4] + s->bump[5], 0.f, 1.f).z;
-        } else result = PS_COMBINE(s, m->constants[0], *src, result, t, secondary);
+        } else result = rs8_cascade(s->stage, m->constants[0], *src, result, t, secondary, &temp);
     }
     *src = result;
     return true;
@@ -393,4 +392,3 @@ static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED 
 #undef PS_ABS
 #undef PS_FILTER
 #undef PS_FILTER_MIP
-#undef PS_COMBINE

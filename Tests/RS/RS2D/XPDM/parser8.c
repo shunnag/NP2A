@@ -333,6 +333,68 @@ static void sparse_lights(void)
 
 // The Direct3D 9 runtime submits planes 0..5 before its first clear
 // with software vertex processing, even though the clip mask is zero.
+static void test_texture_inputs(void)
+{
+    static Frame f;
+    for (unsigned a = 0; a < 4; ++a) {
+        memset(&f, 0, sizeof f);
+        vertex_init8(&f);
+        RS8Stage *s = &f.packet.style.stage;
+        *s = (RS8Stage){.color=2,.color1=0,.color2=1,.alpha=2,.alpha1=1,.alpha2=0};
+        // Old hosts never advertised support and must keep the wire
+        // fields bare, even when the runtime sends default states.
+        DWORD args[] = {0x40019, 26<<16,1, 27<<16,1, 28<<16,1, 32<<16,0xffffffff};
+        assert(block_send8(&f, args, sizeof args, a) && !f.has_operands);
+        assert(texture_ok(&f) && !s->color1 && s->alpha1 == 1);
+        f.texture_inputs = TRUE;
+        for (unsigned i = 0; i < RS8_PS14_SAMPLERS; ++i) {
+            assert(f.operand[i].color0 == 1 && f.operand[i].alpha0 == 1 &&
+                   f.operand[i].result == 1 && f.operand[i].argb == 0xffffffff);
+        }
+        const DWORD record[] = {0x10027,0,4,0, 0x70019,
+            1<<16,26, 4<<16,25, 26<<16,0x35, 27<<16,0x16, 28<<16,5, 32<<16,0x48123456,
+            (32<<16)|5,0x7bc1da6f, 0x10027,1,4,0};
+        const DWORD execute[] = {0x10027,3,4,0}, capture[] = {0x10027,4,4,0};
+        const DWORD discard[] = {0x10027,2,4,0};
+        assert(block_send8(&f, record, sizeof record, a));
+        assert(f.has_operands && texture_ok(&f) && s->color == 2 && !s->color1 && s->color2 == 1);
+        assert(block_send8(&f, execute, sizeof execute, a));
+        assert(texture_ok(&f) && f.layers == 1 && rs8_operands_valid(s));
+        assert(s->color1 == 0x7500 && s->alpha1 == 0x1601 && s->color2 == 0x34560001);
+        assert(s->alpha2 == 0x48120000 && f.operand[5].argb == 0x7bc1da6f);
+        DWORD change[] = {0x70019, 1<<16,25, 4<<16,26, 26<<16,6, 27<<16,5,
+                          28<<16,1, 32<<16,0x334d1357, (32<<16)|5,0xff};
+        assert(block_send8(&f, change, sizeof change, a));
+        assert(texture_ok(&f) && s->color1 == 0x600 && s->alpha1 == 0x501);
+        assert(block_send8(&f, capture, sizeof capture, a));
+        assert(block_send8(&f, args, sizeof args, a));
+        assert(texture_ok(&f) && s->color1 == 0x100 && s->color2 == 1 && !s->alpha2);
+        assert(block_send8(&f, execute, sizeof execute, a));
+        assert(texture_ok(&f) && s->color1 == 0x600 && s->alpha1 == 0x501);
+        assert(s->color2 == 0x13570001 && s->alpha2 == 0x334d0000 && f.operand[5].argb == 0xff);
+        assert(block_send8(&f, discard, sizeof discard, a));
+        *replace8(&f, 31) = (RS8Image){1,1,RS8_8888,1,.offset={FB_SIZE},.pitch={4}};
+        for (unsigned j = 0; j < 2; ++j) {
+            DWORD only[] = {0x20019, 26<<16,j ? 1 : 0x32, 27<<16,j ? 18 : 1};
+            assert(block_send8(&f, only, sizeof only, a));
+            f.tex = 0;
+            assert(texture_ok(&f) && !f.layers && !rs8_untextured(s));
+            f.tex = 31;
+            assert(texture_ok(&f) && f.layers == 1 && f.copied[0] == 31);
+        }
+        DWORD clear[] = {0x20019, 1<<16,2, 4<<16,2};
+        f.tex = 0;
+        assert(block_send8(&f, clear, sizeof clear, a) && texture_ok(&f));
+        assert(f.layers == 1 && !s->color1 && s->alpha1 == 1 && s->color2 == 1 && !s->alpha2);
+        const DWORD bad[][3] = {{0x10019,2<<16,0x4001}, {0x10019,5<<16,0x101},
+                                {0x10019,26<<16,7}, {0x10019,27<<16,64},
+                                {0x10019,28<<16,2}, {0x10019,28<<16,0x15}};
+        for (unsigned j = 0; j < sizeof bad / sizeof bad[0]; ++j)
+            assert(!block_send8(&f, bad[j], sizeof bad[j], a));
+    }
+    puts("RS-GPU: ARG0, TEMP and stage constants across state blocks and texture rebind OK");
+}
+
 static void test_disabled_planes(void)
 {
     static Frame f;
@@ -405,6 +467,7 @@ int main(void)
     test_multisample8();
     test_blocks8();
     test_disabled_planes();
+    test_texture_inputs();
     test_events9();
     test_layout9();
     test_ps9();

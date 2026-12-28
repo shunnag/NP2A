@@ -196,6 +196,8 @@ typedef struct {
     BOOL address_modes, has_border, glide_depth, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, table_fog;
     unsigned fog_mode, w_fog;
     DWORD border[SAMPLERS9];
+    BOOL texture_inputs, has_operands;
+    struct { DWORD color0, alpha0, result, argb; } operand[RS8_PS14_SAMPLERS];
     BOOL volume, volume_formats;
     DWORD address_w[SAMPLERS9], volume_count;
     BYTE volume_depth[RS8_HANDLES];

@@ -310,7 +310,6 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_SPLAT(x) float4(x)
 #define PS_LIMIT(x, lo, hi) clamp(x, lo, hi)
 #define PS_ABS(x) abs(x)
-#define PS_COMBINE(m, f, d, a, b, second) rs8_cascade((m)->stage, f, d, a, b, second)
 #define PS_FILTER(ram, m, i, uv, lod, g, b) filteredGrad(ram, (m)->face[i], (m)->stage, uv, lod, g, b)
 #define PS_FILTER_MIP(ram, m, uv, p) filterMip(ram, (m)->face[0], (m)->stage, uv, p)
 #define PS_SLICE(ram, m, uv, level, linear) fetchMip(ram, (m)->face[0], (m)->stage, uv, level, (linear) != 0)
@@ -594,7 +593,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (!baseOnly && !tintARGB && activeStage(m.second))
                 uv.zw = rs8_constant_uv(uv.zw, float2(v[0].u1, v[0].v1), float2(v[1].u1, v[1].v1),
                                         float2(v[2].u1, v[2].v1));
-            float4 diffuse = src, factor = rgba(s.factor);
+            float4 diffuse = src, factor = rgba(s.factor), temp = 0.f;
             float4 t = filteredGrad(ram, m.image, s.t, uv.xy, rs8_mip_lod(s.t.v, lod, rs8_phase(xy.x, xy.y)), g0);
             float light = 1.0f;
             if (tintARGB) {
@@ -605,13 +604,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 uv.z += t.x * m.bump[0] + t.y * m.bump[2];
                 uv.w += t.x * m.bump[1] + t.y * m.bump[3];
                 if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
-            } else src = rs8_cascade(s.t, factor, diffuse, src, t, second);
+            } else src = rs8_cascade(s.t, factor, diffuse, src, t, second, &temp);
             if (!baseOnly && !tintARGB && activeStage(m.second)) {
                 float4 other = filteredGrad(ram, m.second, m.t1, uv.zw,
                                             rs8_mip_lod(m.t1.v, lod1, rs8_phase(xy.x, xy.y)), g1);
                 other.rgb *= light;
                 bool bump = m.t1.color == 22 || m.t1.color == 23;
-                if (!bump) src = rs8_cascade(m.t1, factor, diffuse, src, other, second);
+                if (!bump) src = rs8_cascade(m.t1, factor, diffuse, src, other, second, &temp);
                 if (activeStage(m.third)) {
                     float2 a2 = float2(v[0].u2, v[0].v2);
                     float2 b2 = float2(v[1].u2, v[1].v2);
@@ -637,7 +636,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                     }
                     float4 tex = filteredGrad(ram, m.third, m.t2, tc, lod2, g2);
                     tex.rgb *= light;
-                    src = rs8_cascade(m.t2, factor, diffuse, src, tex, second);
+                    src = rs8_cascade(m.t2, factor, diffuse, src, tex, second, &temp);
                 }
             }
         }

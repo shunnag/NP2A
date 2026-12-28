@@ -184,12 +184,6 @@ static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const R
 }
 
 #include "combiner8.h"
-static inline RS8Color rs8_combine(const RS8Stage *t, RS8Color factor, RS8Color diffuse,
-                                   RS8Color current, RS8Color texel, RS8Color second)
-{
-    return rs8_cascade(*t, factor, diffuse, current, texel, second);
-}
-
 #include "blend8.h"
 static inline bool rs8_compare(unsigned op, unsigned x, unsigned y)
 {

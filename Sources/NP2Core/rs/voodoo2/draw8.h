@@ -148,20 +148,12 @@ static float rs8_float(unsigned word)
     return v;
 }
 
-static bool rs8_argument(unsigned a)
-{
-    // DIFFUSE through SPECULAR plus COMPLEMENT and ALPHAREPLICATE.
-    // TEMP (5) needs a separate register, it is not CURRENT.
-    return !(a & ~0x3fu) && (a & 15) <= 4;
-}
-
 static bool rs8_layer_state(const RS8Stage *t)
 {
     return t->color >= 1 && (rs8_color_op(t->color) || rs8_bump(t->color)) &&
            rs8_alpha_op(t->alpha) && rs8_address_valid(t) &&
            t->mag >= 1 && t->mag <= 2 && t->min >= 1 && t->min <= RS8_MIN_LIMIT &&
-           rs8_mip_valid(t) && rs8_argument(t->color1) && rs8_argument(t->color2) &&
-           rs8_argument(t->alpha1) && rs8_argument(t->alpha2);
+           rs8_mip_valid(t) && rs8_operands_valid(t);
 }
 
 static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
@@ -834,21 +826,21 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 location.xy = rs8_constant_uv(location.xy, rs8_uv(v, 0), rs8_uv(v+1, 0), rs8_uv(v+2, 0));
                 if (rs8_active(&next->image))
                     location.zw = rs8_constant_uv(location.zw, rs8_uv(v, 1), rs8_uv(v+1, 1), rs8_uv(v+2, 1));
-                RS8Color diffuse = src, factor = rs8_rgba(s->factor);
+                RS8Color diffuse = src, factor = rs8_rgba(s->factor), temp = 0.f;
                 if (vary0) lod = rs8_layer_lod(&q->image, v, step, 0);
                 RS8Color t = rs8_layer_filter(r->ram, &q->image, &s->stage, location.xy,
                                               rs8_mip_lod(s->stage.v, lod, rs8_phase(x, y)), v, step, 0);
                 float light = 1;
                 if (rs8_bump(s->stage.color))
                     location.zw = rs8_perturb(location.zw, t, r->bump, s->stage.color, &light);
-                else src = rs8_combine(&s->stage, factor, diffuse, src, t, second);
+                else src = rs8_cascade(s->stage, factor, diffuse, src, t, second, &temp);
                 if (rs8_active(&next->image)) {
                     if (vary1) lod1 = rs8_layer_lod(&next->image, v, step, 1);
                     RS8Color other = rs8_layer_filter(r->ram, &next->image, &next->stage, location.zw,
                                                       rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)), v, step, 1);
                     other.xyz *= light;
                     bool bump = rs8_bump(next->stage.color);
-                    if (!bump) src = rs8_combine(&next->stage, factor, diffuse, src, other, second);
+                    if (!bump) src = rs8_cascade(next->stage, factor, diffuse, src, other, second, &temp);
                     if (rs8_active(&last->image)) {
                         RS8UV tc = pixel.x * uv2[0] + pixel.y * uv2[1] + pixel.z * uv2[2];
                         if (alpha_uv) tc = rs8_affine_uv(tc, uv2[0], uv2[1], uv2[2], hi, lo, inverse);
@@ -859,7 +851,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                         if (vary2) lod2 = rs8_layer_lod(&last->image, v, step, 2);
                         RS8Color tex = rs8_layer_filter(r->ram, &last->image, &last->stage, tc, lod2, v, step, 2);
                         tex.xyz *= light;
-                        src = rs8_combine(&last->stage, factor, diffuse, src, tex, second);
+                        src = rs8_cascade(last->stage, factor, diffuse, src, tex, second, &temp);
                     }
                 }
             }
