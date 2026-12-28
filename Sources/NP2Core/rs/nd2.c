@@ -4,6 +4,7 @@
 // The driver delegates only the operations advertised in the flags.
 #include "nd2.h"
 #include "nd2_rect.h"
+#include "voodoo2/float9.h"
 #include "mixreg.h"
 _Static_assert((unsigned)ND2_DD_END <= ND2_SIZE, "DirectDraw heap exceeds NPDISP memory");
 #include <stdlib.h>
@@ -715,15 +716,22 @@ bool nd2_request(ND2 *d, void *packet, unsigned bytes)
     return packet && fetch(d, d->state.address, packet, bytes);
 }
 
-static bool plane_bounds(const ND2Plane *p, const ND2Rect *r, unsigned w, unsigned h)
+static bool plane_bounds(const ND2 *d, const ND2Plane *p, const ND2Rect *r, unsigned w, unsigned h)
 {
-    const unsigned step = r->bits / 8;
+    bool fp = r->version == ND2_RECT_FLOAT;
+    unsigned step = fp ? rs8_float_bytes(r->bits) : r->bits / 8;
+    if (fp && (!step || p->base < ND2_DD_FIRST)) return false;
     if (!p->width || !p->height || p->width > 1024 || p->height > 768 ||
-        p->pitch < p->width * step || p->pitch > 4096 || ((p->pitch | p->base) & 3) ||
+        p->pitch < p->width * step || p->pitch > (fp ? 1024 * step : 4096) || ((p->pitch | p->base) & 3) ||
         p->x >= p->width || p->y >= p->height || r->width > p->width - p->x ||
         r->height > p->height - p->y) return false;
     if (!p->base) return p->width == w && p->height == h && p->pitch == w * step;
-    return p->base >= ND2_DD_FIRST && p->base <= ND2_DD_END - p->pitch * p->height;
+    unsigned span = p->pitch * p->height;
+    if (p->base < ND2_DD_FIRST || p->base > ND2_DD_END - span) return false;
+    // Pending flips have already drained. The hidden floating target
+    // can have a greater pixel size than the current scan page.
+    unsigned visible = w*h*(d->state.active == ND2_RGB565 ? 2 : 4);
+    return !fp || p->base + span <= d->scan_base || p->base >= d->scan_base + visible;
 }
 
 // Sample at destination pixel centres. Keep the exact fractional part
@@ -748,10 +756,39 @@ static unsigned scale_pixel(const uint8_t *row, unsigned x, unsigned bytes)
     return v;
 }
 
+// A point copy preserves all stored bits. For linear interpolation,
+// skip a zero-weight neighbour, including when it holds NaN or infinity.
+static float fp_lerp(float a, const uint8_t *next, unsigned size, unsigned n, unsigned d)
+{
+    if (!n) return a;
+    // Double intermediates avoid overflowing two finite FP32 endpoints.
+    return (float)(((double)a * (d - n) + (double)rs8_read_channel(next, size) * n) / d);
+}
+
+static void fp_scale(uint8_t *dst, const uint8_t *a, const uint8_t *b, const ND2Rect *q,
+                     ScaleTap s, ScaleTap t, unsigned step)
+{
+    const uint8_t *first = a + s.first * step;
+    if (!s.weight && !t.weight) {
+        memcpy(dst, first, step);
+        return;
+    }
+    unsigned size = q->bits >= RS8_R32F ? 4 : 2;
+    for (unsigned k = 0; k < step; k += size) {
+        float v = fp_lerp(rs8_read_channel(first+k,size), a+s.second*step+k, size, s.weight, 2*q->width);
+        if (t.weight) {
+            float u = fp_lerp(rs8_read_channel(b+s.first*step+k,size), b+s.second*step+k, size, s.weight, 2*q->width);
+            v = (float)(((double)v * (2*q->height - t.weight) + (double)u * t.weight) / (2*q->height));
+        }
+        rs8_write_channel(dst+k, size, v);
+    }
+}
+
 static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q, unsigned sw, unsigned sh)
 {
     bool linear = q->operation == ND2_RECT_LINEAR;
-    unsigned bytes = q->bits / 8, dx = 2*q->width, dy = 2*q->height;
+    bool fp = q->version == ND2_RECT_FLOAT;
+    unsigned bytes = fp ? rs8_float_bytes(q->bits) : q->bits / 8, dx = 2*q->width, dy = 2*q->height;
     ScaleTap column[1024];
     for (unsigned x = 0; x < q->width; ++x) column[x] = scale_tap(x, sw, q->width, linear);
     for (unsigned y = 0; y < q->height; ++y) {
@@ -761,6 +798,10 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q, unsig
         uint8_t *out = dst + y*q->target.pitch;
         for (unsigned x = 0; x < q->width; ++x) {
             ScaleTap s = column[x];
+            if (fp) {
+                fp_scale(out + x*bytes, a, b, q, s, t, bytes);
+                continue;
+            }
             unsigned v = scale_pixel(a, s.first, bytes);
             if (s.weight || t.weight) {
                 unsigned p = v, r = scale_pixel(a, s.second, bytes);
@@ -791,17 +832,19 @@ static unsigned dd_rectangle(ND2 *d)
     bool packed = d->state.active == ND2_RGB565;
     if (!nd2_paged(d->state.active) && (w != 1024 || h != 768)) return UNSUPPORTED;
     ND2Rect q;
-    if (!nd2_request(d, &q, sizeof q) || q.version != ND2_RECT_VERSION || q.size != sizeof q) return INVALID;
+    if (!nd2_request(d, &q, sizeof q) || q.size != sizeof q) return INVALID;
+    bool fp = q.version == ND2_RECT_FLOAT;
+    if (fp ? !d->gpu || !rs8_float_bytes(q.bits) : q.version != ND2_RECT_VERSION) return INVALID;
     if (q.operation == ND2_RECT_PROBE) return OK;
-    if (q.bits != (packed ? 16u : 32u) || !q.width || !q.height ||
-        !plane_bounds(&q.target, &q, w, h)) return INVALID;
+    if ((!fp && q.bits != (packed ? 16u : 32u)) || !q.width || !q.height ||
+        !plane_bounds(d, &q.target, &q, w, h)) return INVALID;
     ND2Plane dst = q.target, src = q.source;
-    unsigned step = q.bits / 8, span = q.width * step;
+    unsigned step = fp ? rs8_float_bytes(q.bits) : q.bits / 8, span = q.width * step;
     unsigned top = dst.base + dst.y * dst.pitch + dst.x * step;
     unsigned end = top + (q.height - 1) * dst.pitch + span;
     uint8_t *ram = (uint8_t *)d->pixels;
     if (q.operation == ND2_RECT_COPY) {
-        if (!plane_bounds(&src, &q, w, h)) return INVALID;
+        if (!plane_bounds(d, &src, &q, w, h)) return INVALID;
         if (src.base == dst.base) {
             if (src.pitch != dst.pitch || src.width != dst.width || src.height != dst.height)
                 return INVALID;
@@ -817,11 +860,20 @@ static unsigned dd_rectangle(ND2 *d)
         ND2Rect crop = q;
         crop.width = q.color & 65535;
         crop.height = q.color >> 16;
-        if (!crop.width || !crop.height || !plane_bounds(&src, &crop, w, h) ||
+        if (!crop.width || !crop.height || !plane_bounds(d, &src, &crop, w, h) ||
             (src.base < dst.base + dst.pitch * dst.height && dst.base < src.base + src.pitch * src.height))
             return INVALID;
         unsigned from = src.base + src.y * src.pitch + src.x * step;
         scale_rect(ram + top, ram + from, &q, crop.width, crop.height);
+    } else if (q.operation == ND2_RECT_FILL && fp) {
+        uint8_t pixel[16];
+        unsigned size = q.bits >= RS8_R32F ? 4 : 2;
+        for (unsigned i = 0; i < step / size; ++i) {
+            unsigned shift = i == 3 ? 24 : 16 - 8*i;
+            rs8_write_channel(pixel + i*size, size, ((q.color >> shift) & 255) * (1.f / 255.f));
+        }
+        for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x)
+            memcpy(ram + top + y*dst.pitch + x*step, pixel, step);
     } else if (q.operation == ND2_RECT_FILL) {
         for (unsigned y = 0; y < q.height; ++y) {
             uint8_t *row = ram + top + y * dst.pitch;
@@ -832,13 +884,13 @@ static unsigned dd_rectangle(ND2 *d)
             }
         }
     } else return UNSUPPORTED;
-    if (d->display_event && q.operation == ND2_RECT_COPY && top == d->scan_base &&
+    if (!fp && d->display_event && q.operation == ND2_RECT_COPY && top == d->scan_base &&
         q.width == w && q.height == h && span == dst.pitch && src.base != dst.base &&
         !src.x && !src.y && src.pitch == span)
         d->display_event(d, ND2_DISPLAY_COPY, src.base);
     // An off-screen DirectDraw allocation may also contain texels.
     d->texture_epoch = 0;
-    if (end > d->scan_base && top < d->scan_base + w*h*step) touched(d, top, end);
+    if (!fp && end > d->scan_base && top < d->scan_base + w*h*step) touched(d, top, end);
     else if (end > d->written) d->written = end;
     return OK;
 }
@@ -1024,7 +1076,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_GPU_FEATURES3: return d->gpu ? ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC |
                                           ND2_PS2_DYNAMIC | ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 |
-                                          ND2_FLOAT_TEXTURES | (d->output ? ND2_SMOOTH_565 : 0) : 0;
+                                          ND2_FLOAT_TEXTURES | ND2_FLOAT_TARGETS | (d->output ? ND2_SMOOTH_565 : 0) : 0;
     case ND2_GPU_FEATURES2:
         return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | ND2_MRT | ND2_PIXEL_PIPE | ND2_LFB_READBACK |
                         ND2_VOLUME | ND2_GLIDE_TMU | ND2_AUTOGEN | ND2_VOLUME_FORMATS | ND2_VS2X | ND2_GLIDE_FOG |

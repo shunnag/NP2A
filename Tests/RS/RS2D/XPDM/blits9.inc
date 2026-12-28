@@ -318,7 +318,7 @@ static BOOL sync_surface9(Frame *f, DWORD src, DWORD dst)
     const Render *r = &f->target;
     if (r->base != src && r->base != dst) return TRUE;
     if (f->dirty) {
-        XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, r->rgb565 ? XPDM_565 : XPDM_XRGB,
+        XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, target_format9(f, f->fp_target),
                         r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
         if (!exchange_target8(f, &t, f->sampling, FALSE)) return FALSE;
         f->dirty = f->cleared = FALSE;
@@ -366,9 +366,14 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
     unsigned w = b.right-b.left, h = b.bottom-b.top;
     ND2Rect q = {ND2_RECT_VERSION, sizeof q, ND2_RECT_FILL, f->target.rgb565 ? 16u : 32u,
                  w, h, 0, plane9(dst,b), {0}};
+    if (dst->fp) {
+        if (!f->fp_targets || dst->sample_type || !rs8_float_bytes(dst->fp)) return FALSE;
+        q.version = ND2_RECT_FLOAT;
+        q.bits = dst->fp;
+    }
     if (op == FILL9) {
         DWORD c = wide(p + 20);
-        q.color = f->target.rgb565 ? ((c>>8)&0xf800) | ((c>>5)&0x7e0) | ((c>>3)&31) : c;
+        q.color = !dst->fp && f->target.rgb565 ? ((c>>8)&0xf800) | ((c>>5)&0x7e0) | ((c>>3)&31) : c;
         return render_rect9(f, dst, NULL, &q);
     }
     DWORD key = wide(p), flags = wide(p+48);
@@ -377,8 +382,9 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         const Staging9 *entry = *staged9(f->dd_local, key);
         if (!entry || !entry->plain || flags || dst->sample_type) return FALSE;
         const RS8Image *s = &entry->image;
-        unsigned step = q.bits/8, pitch = rs8_pitch_at(s, 0);
-        if (s->format != (step == 2 ? RS8_565 : dst->alpha ? RS8_8888 : RS8_X8888) || s->levels != 1 ||
+        unsigned step = dst->fp ? rs8_float_bytes(dst->fp) : q.bits/8, pitch = rs8_pitch_at(s, 0);
+        if (s->format != (dst->fp ? dst->fp : step == 2 ? RS8_565 : dst->alpha ? RS8_8888 : RS8_X8888) ||
+            s->levels != 1 ||
             !s->width || s->width > XRES || !s->height || s->height > YRES ||
             pitch < s->width*step || pitch > RS8_TEXTURE_PITCH ||
             !process_range(s->offset[0], 0, (s->height-1)*pitch + s->width*step) ||
@@ -391,7 +397,7 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         return TRUE;
     }
     const Surface8 *src = surface8(f, key);
-    if (!src || src->depth || src->alpha != dst->alpha ||
+    if (!src || src->depth || src->alpha != dst->alpha || src->fp != dst->fp || (src->fp && src->sample_type) ||
         !crop9(&a, p+4, src->width, src->height)) return FALSE;
     unsigned sw = a.right-a.left, sh = a.bottom-a.top;
     q.source = plane9(src, a);

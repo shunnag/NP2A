@@ -334,7 +334,6 @@ bool rs8_metal_map(RS8Workspace *map)
 
 // Even a single-target ps_2_0 compute dispatch needs writable storage
 // at buffer(7). Bind one unused word until the first MRT request.
-enum { RS8OutputBytes = 3 * RS8_PIXELS * sizeof(uint32_t) };
 static bool rs8_output_storage(unsigned bytes)
 {
     if (rs8_output_buffer.length >= bytes) return true;
@@ -343,16 +342,20 @@ static bool rs8_output_storage(unsigned bytes)
     return rs8_output_buffer != nil;
 }
 
-uint32_t *rs8_metal_outputs(void)
+uint32_t *rs8_metal_outputs(const RS8Region *r)
 {
     @autoreleasepool {
-        if (rs8_submitted || !rs8_buffers[0] || !rs8_output_storage(RS8OutputBytes)) return NULL;
+        unsigned bytes = rs8_output_bytes(r);
+        if (rs8_submitted || !rs8_buffers[0] || !bytes || !rs8_output_storage(bytes)) return NULL;
         return rs8_output_buffer.contents;
     }
 }
 
 static unsigned rs8_variant(const RS8Region *r)
 {
+    // The PS2 compute kernel also handles fixed function and PS1.
+    // It is the only kernel with synchronous attachment storage.
+    if (r->mask) return RS8_PIXEL20;
     // Every draw in the batch contributes its requirements. Use
     // specialised sampling only when every stage qualifies.
     unsigned kind;
@@ -515,8 +518,8 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
             r->height > 768 || r->top > 768 - r->height || (r->cards != 1 && r->cards != 2))
             return false;
         unsigned kind = rs8_variant(r);
-        if (r->mask && (r->mask > 7 || r->cards != 1 || kind != RS8_PIXEL20 || defer ||
-                        rs8_output_buffer.length < RS8OutputBytes || (r->features & RS8_RENDER))) return false;
+        if (r->mask && (r->cards != 1 || defer || !rs8_output_bytes(r) ||
+                        rs8_output_buffer.length < rs8_output_bytes(r) || (r->features & RS8_RENDER))) return false;
         if (r->features & RS8_RENDER) {
             memset(counters, 0, RS8_METRICS * sizeof *counters);
             return rs8_render_run(r, kind, defer);

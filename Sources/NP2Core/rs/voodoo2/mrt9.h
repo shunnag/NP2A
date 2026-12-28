@@ -1,16 +1,16 @@
-// Synchronous colour outputs 1..3. Only host addresses derived from
+// Synchronous colour outputs. Only host addresses derived from
 // validated local video offsets are used, and only until this draw ends.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 
 typedef struct {
     uint8_t *pixels;
-    unsigned pitch, blend;
+    unsigned pitch, blend, format;
 } RS8Attachment9;
 
 typedef struct {
-    RS8Attachment9 extra[RS8_TARGET_COUNT - 1];
-    unsigned mask, end;
+    RS8Attachment9 first, extra[RS8_TARGET_COUNT - 1];
+    unsigned mask, end, floating;
 } RS8Multiple9;
 
 static bool rs8_alpha_equation(unsigned equation)
@@ -20,21 +20,23 @@ static bool rs8_alpha_equation(unsigned equation)
            rs8_blend_factor(equation >> 16);
 }
 
-// Check the whole set before changing RT0 or any part of the heap. The
-// primary and depth spans are present only to exclude aliases. Their
-// active values live in the board planes until the usual STORE or flip.
+// Check the whole set before changing RT0 or any part of the heap.
+// Primary integer colour and Z live in the board planes until STORE.
+// Floating outputs stay at their original precision in local memory.
 static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, const RS8Targets9 *t,
-                         bool packed)
+                         bool packed, const unsigned *formats)
 {
     unsigned w, h;
     bool wide = q->version == RS8_VERSION_XRGB;
     if (!nd2_geometry(d, &w, &h) || wide == (d->state.active == ND2_RGB565) ||
         (!t->z && (packed || t->z_pitch))) return false;
     unsigned bytes = wide ? 4 : 2, code = wide ? XPDM_XRGB : XPDM_565;
+    unsigned size = formats && formats[0] ? rs8_float_bytes(formats[0]) : bytes;
     unsigned start[RS8_TARGET_COUNT + 1], end[RS8_TARGET_COUNT + 1], n = 0;
     *m = (RS8Multiple9){0};
     for (unsigned i = 0; i <= RS8_TARGET_COUNT; ++i) {
         bool z = i == 1;
+        unsigned slot = i ? i - 1 : 0, format = formats && !z ? formats[slot] : 0;
         CopyRequest p = {XPDM_VERSION, sizeof p, code, 1, t->base, t->pitch, q->width, q->height};
         if (z) {
             if (!t->z) continue;
@@ -44,38 +46,80 @@ static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, cons
             p.pitch = t->z_pitch;
         } else if (i >= 2) {
             const RS8ColorTarget9 *a = t->extra + (i - 2);
-            if (!a->pitch && !a->base && !a->flags) continue;
+            if (!a->pitch && !a->base && !a->flags && !format) continue;
             p.base = a->base;
             p.pitch = a->pitch;
         }
-        if (!valid_copy(&p, z ? XPDM_HEAP : 0, XPDM_BYTES) ||
-            !xpdm_hidden(p.code, p.base, p.pitch, q->width, q->height, w, h, d->scan_base, bytes) ||
-            (d->swap.request && !xpdm_hidden(p.code, p.base, p.pitch, q->width, q->height,
+        if (format) {
+            if (rs8_float_bytes(format) != size ||
+                !xpdm_float_surface(p.base, p.pitch, q->width, q->height, size)) return false;
+            m->floating |= 1u << slot;
+        } else if ((!z && bytes != size) || !valid_copy(&p, z ? XPDM_HEAP : 0, XPDM_BYTES)) return false;
+        unsigned check = format ? XPDM_Z : p.code;
+        if (!xpdm_hidden(check, p.base, p.pitch, q->width, q->height, w, h, d->scan_base, bytes) ||
+            (d->swap.request && !xpdm_hidden(check, p.base, p.pitch, q->width, q->height,
                                               w, h, d->swap.target, bytes))) return false;
         unsigned bottom = p.base + p.pitch * q->height;
         for (unsigned j = 0; j < n; ++j)
             if (p.base < end[j] && start[j] < bottom) return false;
         start[n] = p.base;
         end[n++] = bottom;
-        if (i < 2) continue;
+        if (z || (!i && !format)) continue;
+        if (bottom > m->end) m->end = bottom;
+        if (!i) {
+            if (!!(q->style.blend & RS8_DEST_ALPHA) != rs8_float_alpha(format) ||
+                (q->style.blend & RS8_POST_SRGB)) return false;
+            m->first = (RS8Attachment9){(uint8_t *)d->pixels + p.base, p.pitch, q->style.blend, format};
+            continue;
+        }
         unsigned flags = t->extra[i - 2].flags, equation = flags & ~255u;
         bool alpha = (flags & 16) != 0;
-        if ((flags & 0xe0) || (alpha && (!wide || p.base < XPDM_HEAP)) ||
+        if ((flags & 0xe0) || (format ? alpha != rs8_float_alpha(format) :
+                                         alpha && (!wide || p.base < XPDM_HEAP)) ||
             (equation && (!alpha || q->op == RS8_CLEAR || !(q->style.blend & 7) ||
                           !rs8_alpha_equation(equation)))) return false;
         unsigned blend = (q->style.blend & (7 | RS8_POST_SRGB)) | equation |
                          ((~flags & (alpha ? 15u : 7u)) << 3) | (alpha ? RS8_DEST_ALPHA : 0);
-        m->extra[i - 2] = (RS8Attachment9){(uint8_t *)d->pixels + p.base, p.pitch, blend};
+        if (format) blend &= ~RS8_POST_SRGB;
+        m->extra[i - 2] = (RS8Attachment9){(uint8_t *)d->pixels + p.base, p.pitch, blend, format};
         m->mask |= 1u << (i - 2);
-        if (bottom > m->end) m->end = bottom;
     }
-    return m->mask != 0;
+    return formats ? m->floating != 0 : m->mask != 0;
 }
 
-static void rs8_clear_extra(const RS8Multiple9 *m, const RS8Packet *q, bool wide)
+static inline void rs8_float_write(uint8_t *dst, unsigned format, unsigned blend, RS8Color value)
 {
+    unsigned size = format >= RS8_R32F ? 4 : 2;
+    for (unsigned i = 0; i < rs8_float_bytes(format) / size; ++i) {
+        if (blend & (8u << i)) continue;
+        rs8_write_channel(dst + i * size, size, value[i]);
+    }
+}
+
+static inline void rs8_float_fragment(const RS8Attachment9 *a, const RS8Style *s, unsigned factor,
+                                       RS8Color src, unsigned x, unsigned y)
+{
+    uint8_t *dst = a->pixels + y * a->pitch + x * rs8_float_bytes(a->format);
+    if (a->blend & 7)
+        src = rs8_blend_result(a->blend, s->source, s->destination, src, rs8_float_texel(dst, a->format), factor);
+    rs8_float_write(dst, a->format, a->blend, src);
+}
+
+static void rs8_clear_extra(const RS8Multiple9 *m, const RS8Packet *q, bool wide, uint32_t linear)
+{
+    for (unsigned k = 0; k < RS8_TARGET_COUNT; ++k) if (m->floating & (1u << k)) {
+        const RS8Attachment9 *a = k ? m->extra + k - 1 : &m->first;
+        RS8Color color = rs8_rgba(linear);
+        unsigned step = rs8_float_bytes(a->format);
+        for (unsigned y = q->top; y < q->bottom; ++y) {
+            uint8_t *row = a->pixels + y * a->pitch;
+            for (unsigned x = q->left; x < q->right; ++x)
+                rs8_float_write(row + x * step, a->format, 0, color);
+        }
+    }
     for (unsigned k = 0; k < RS8_TARGET_COUNT - 1; ++k) if (m->mask & (1u << k)) {
         const RS8Attachment9 *a = m->extra + k;
+        if (a->format) continue;
         uint32_t color = q->background & ~rs8_opaque_mask(a->blend);
         uint16_t narrow = v2_rgb(color);
         for (unsigned y = q->top; y < q->bottom; ++y) {

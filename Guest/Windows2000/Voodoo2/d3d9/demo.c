@@ -17,7 +17,7 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, fptex;
+static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, fptex, fprt;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
 static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
@@ -175,6 +175,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "lod.inc"
 #include "projection.inc"
 #include "vs30.inc"
+#include "fprt.inc"
 #include "fptex.inc"
 #include "ps30.inc"
 #include "hlsl.inc"
@@ -345,6 +346,7 @@ static BOOL mode(IDirect3D9 *api)
     TRY("Dither off", IDirect3DDevice9_SetRenderState(dev, D3DRS_DITHERENABLE, FALSE));
     TRY("Mag filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT));
     TRY("Min filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT));
+    if (fprt && !fp_targets_pass()) return FALSE;
     if (mrt) {
         if (!mrt_pass(pp.BackBufferFormat)) return FALSE;
         release_mrt();
@@ -496,10 +498,12 @@ static BOOL mode(IDirect3D9 *api)
         total += separate_alpha * (MODES / 2);
         unsigned reads = surfaces * MODES + (rtt + separate_alpha) * (MODES / 2);
         if (mrt) reads += 4 * MODES;
+        if (fprt) reads += 6 * MODES;
         if (frames == total && samples == total * SIDE * SIDE + reads * 64 * 64) pump(TRUE);
 #endif
         Sleep(160);
     }
+    release_fp_targets();
     release_visibility();
     release_events();
     return TRUE;
@@ -642,6 +646,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/fprt") || !lstrcmpiA(p+1, "/fprtsw")) {
+            fprt = fptex = TRUE;
+            software = !lstrcmpiA(p+1, "/fprtsw");
+        }
         if (!lstrcmpiA(p+1, "/fptex") || !lstrcmpiA(p+1, "/fptexsw")) {
             fptex = TRUE;
             software = !lstrcmpiA(p+1, "/fptexsw");
@@ -719,6 +727,7 @@ void start(void)
     if (vs30_copy) IDirect3DPixelShader9_Release(vs30_copy);
     fp_release();
     for (unsigned i = 0; i < 6; ++i) if (fp_reader[i]) IDirect3DPixelShader9_Release(fp_reader[i]);
+    release_fp_targets();
     for (unsigned i = 0; i < 2; ++i) if (fp_vs[i]) IDirect3DVertexShader9_Release(fp_vs[i]);
     release_hlsl();
     release_centroid();
@@ -782,6 +791,7 @@ void start(void)
                       vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
+                      fprt ? "\r\nFP16 and FP32 render targets and texture sampling" :
                       fptex ? "\r\nSigned UV, FP16 and FP32 texels, point and linear" :
                       hlsl ? "\r\nHLSL compiled on Windows, lighting and gradients" :
                       ps30 ? "\r\nSM3 linkage, pixel position, facing and LOD" :

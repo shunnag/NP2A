@@ -153,7 +153,7 @@ static inline void rs8_ps20_put(PS_LOCAL RS8PS20Lane *r, unsigned dst, RS8Color 
         unsigned slot = reg - RS8_PS20_T;
         if (!extra || slot >= 3) return;
         r->written |= 2u << slot;
-        v = PS_LIMIT(v, 0.f, 1.f);
+        if (dst & 0x100000u) v = PS_LIMIT(v, 0.f, 1.f);
         for (unsigned i = 0; i < 4; ++i)
             if (dst & (0x10000u << i)) extra[slot][i] = v[i];
         return;
@@ -289,7 +289,7 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
                                  PS_COORD_SOURCE f, RS8Color w, PS_LOCAL RS8Color *src,
                                  RS8Color secondary, int perspective, RS8Color step,
                                  PS_LOCAL float *depth, RS8PS20Steps colors, PS_LOCAL RS8Color *extra,
-                                 PS_LOCAL unsigned *written)
+                                 PS_LOCAL unsigned *written, unsigned floating)
 {
     PS_MATH
     RS8PS20Lane r[4];
@@ -429,7 +429,7 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
             // Capture the value now in case its source is reused later.
             unsigned slot = (i->dst & 255) - RS8_PS20_T;
             if (extra && (live & 1) && slot < 3)
-                extra[slot] = PS_LIMIT(rs8_ps20_arg(m, f, w, perspective, grid, r, 0, i->src[0]), 0.f, 1.f);
+                extra[slot] = rs8_ps20_arg(m, f, w, perspective, grid, r, 0, i->src[0]);
         } else for (unsigned j = 0; j < lanes; ++j) {
             if (r[j].hidden) continue;
             RS8Color a = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[0]);
@@ -454,8 +454,15 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
             rs8_ps20_put(r + j, rs8_ps20_mask(i->dst, i->op, r[j].p0), v, j ? 0 : extra);
         }
     }
-    if (written) *written = sm3 ? r[0].written : 15u;
-    *src = PS_LIMIT(r[0].r[RS8_PS20_COLOR], 0.f, 1.f);
+    unsigned active = sm3 ? r[0].written : m->outputs;
+    if (written) *written = sm3 ? active : 15u;
+    // The instruction's saturate modifier is independent of the
+    // conversion to an integer colour surface. Defer that conversion
+    // until each output register's actual format is known.
+    if (extra) for (unsigned i = 0; i < 3; ++i)
+        if (active & ~floating & (2u << i)) extra[i] = PS_LIMIT(extra[i], 0.f, 1.f);
+    *src = r[0].r[RS8_PS20_COLOR];
+    if (!(floating & 1)) *src = PS_LIMIT(*src, 0.f, 1.f);
     if (m->base.program.writes_depth) *depth = PS_LIMIT(r[0].r[RS8_PS20_DEPTH], 0.f, 1.f).x;
     return 1;
 }
@@ -466,7 +473,7 @@ static inline int rs8_ps20_fragment(PS_SHARED const unsigned char *ram, PS_SHARE
                                     RS8Color secondary, int perspective, RS8Color step,
                                     PS_LOCAL float *depth, RS8PS20Steps colors)
 {
-    return rs8_ps20_shade(ram, m, f, w, src, secondary, perspective, step, depth, colors, 0, 0);
+    return rs8_ps20_shade(ram, m, f, w, src, secondary, perspective, step, depth, colors, 0, 0, 0);
 }
 )
 #undef PS20_CALL

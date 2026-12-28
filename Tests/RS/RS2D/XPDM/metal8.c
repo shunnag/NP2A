@@ -28,10 +28,9 @@ static bool checked(const RS8Region *r, uint32_t *stats)
         assert(rs8_metal_map(&w));
         memset(w.plane, 0x5a, r->width * r->height * 4);
         if (r->mask) {
-            uint32_t *extra = rs8_metal_outputs();
+            uint32_t *extra = rs8_metal_outputs(r);
             assert(extra);
-            for (unsigned k = 0; k < 3; ++k)
-                memset(extra + k * RS8_PIXELS, 0xe8, r->width * r->height * 4);
+            memset(extra, 0xe8, rs8_output_bytes(r));
         }
         memset(stats, 0xcd, RS8_METRICS * sizeof *stats);
     }
@@ -1078,6 +1077,7 @@ static bool checked_complete(void)
 #include "test-metal-ps8.inc"
 #include "test-metal-ps20.inc"
 #include "test-metal-ps30.inc"
+#include "test-metal-fprt.inc"
 #include "test-metal-centroid.inc"
 #include "test-metal-volume8.inc"
 #include "test-metal-mesh8.inc"
@@ -1219,6 +1219,7 @@ int main(void)
     puts("RS-GPU ps_2_x: derivatives through rep, static branches, calls, breaks and recovery OK");
     for (unsigned i = 0; i < 16; ++i) pixel_program20(i & 1, i & 2, true, false, false, i & 4, i & 8, 4);
     puts("RS-GPU ps_2_x: divergent pixel branches, early loop exits, predicated calls and derivatives OK");
+    test_float_outputs();
     for (unsigned i=0; i<4; ++i) outputs30(i & 1, i & 2);
     puts("RS-GPU ps_3_0: four conditional, split and texture exports, Metal and recovery OK");
     for (unsigned i=0; i<8; ++i) pixel_program30(i & 1, i & 2, i & 4);

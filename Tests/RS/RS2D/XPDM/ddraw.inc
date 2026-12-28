@@ -71,6 +71,11 @@ static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
     else if (s && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
         d->ddRVal = depth_format(&s->ddpfPixelFormat) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
 #ifdef RS_XPDM_DDI9
+    else if (s && primary && primary->fp_targets &&
+             (s->ddsCaps.dwCaps & (DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN)) &&
+             !(s->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP)) &&
+             rs8_float_bytes(format8(&s->ddpfPixelFormat)))
+        d->ddRVal = DD_OK;
     else if (s && primary && primary->argb && primary->bpp == 32 &&
              (s->ddsCaps.dwCaps & (DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN)) &&
              !(s->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP)) &&
@@ -135,6 +140,15 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
             return DDHAL_DRIVER_HANDLED;
         }
         unsigned bytes = z ? g->ddpfSurface.dwZBufferBitDepth / 8 : (tex || display->bpp == 16 ? 2 : 4);
+#ifdef RS_XPDM_DDI9
+        if (!tex && !z && display->fp_targets && rs8_float_bytes(local_format(display, p))) {
+            if (sample_type8(p) || (p->ddsCaps.dwCaps & DDSCAPS_FLIP)) {
+                d->ddRVal = DDERR_INVALIDPIXELFORMAT;
+                return DDHAL_DRIVER_HANDLED;
+            }
+            bytes = rs8_float_bytes(local_format(display, p));
+        }
+#endif
 #ifdef RS_XPDM_DX8
         if (tex) {
             DWORD format = local_format(display, p);
@@ -653,6 +667,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
                     nd2_features3(features3, ND2_ANISOTROPY16) ? RS8_MAX_ANISOTROPY : 8;
     p->sm3 = p->ps20 && p->output9 && nd2_sm30(features, more, features3);
     p->float_textures = p->sm3 && p->channel_textures && nd2_features3(features3, ND2_FLOAT_TEXTURES);
+    p->fp_targets = p->float_textures && p->mrt && nd2_features3(features3, ND2_FLOAT_TARGETS);
     p->raster = nd2_features(features, ND2_RASTER);
     p->wait_flip = nd2_features(features, ND2_WAIT_FLIP);
     EngReleaseSemaphore(lock);

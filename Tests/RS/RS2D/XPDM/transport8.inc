@@ -100,9 +100,12 @@ static BOOL present8(Frame *f)
 {
     const Render *r = &f->target;
 #ifdef RS_XPDM_GPU
-    if (f->glide_front || f->sampling.type) {
+    // EndScene may flush an offscreen FP target before the next
+    // SETRENDERTARGET. Only exchange its depth plane. A conventional
+    // scan-format copy would overwrite the shader's floating output.
+    if (f->glide_front || f->sampling.type || f->fp_target) {
         if (f->glide_front && (!r->rgb565 || f->packed_depth || f->sampling.type)) return FALSE;
-        XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, r->rgb565 ? XPDM_565 : XPDM_XRGB,
+        XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, target_format9(f, f->fp_target),
                         r->base, r->pitch, r->depth, r->zPitch, r->draw.width, r->draw.height};
         if (!send8(f, RS8_END) || !exchange_target8(f, &t, f->sampling, TRUE)) return FALSE;
         f->dirty = FALSE;

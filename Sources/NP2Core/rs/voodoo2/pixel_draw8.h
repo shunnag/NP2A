@@ -599,7 +599,7 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
         return ND2_INVALID;
     if (q->style.z > 1 && state->program.writes_depth) return ND2_INVALID;
     if (state->model20 == 2) q->preserve_winding |= 1;
-    if (r->multiple) r->multiple->mask &= storage.outputs >> 1;
+    if (wide && r->multiple) r->multiple->mask &= storage.outputs >> 1;
     if (!cascade) q->style.specular = 0;
 #ifdef RS8_METAL
     if (!r->chip && !r->planes && !r->counting && !r->multiple &&

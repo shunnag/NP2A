@@ -28,6 +28,18 @@ typedef struct {
 } XpdmTarget;
 _Static_assert(sizeof(XpdmTarget) == 40, "NT5 render target layout");
 
+// A floating colour surface stays in the local video heap. Only Z is
+// exchanged with the display planes. Validate its full extent first,
+// including the stride of the last row and any unused components.
+static inline int xpdm_float_surface(unsigned base, unsigned pitch, unsigned w, unsigned h,
+                                     unsigned bytes)
+{
+    return (bytes == 2 || bytes == 4 || bytes == 8 || bytes == 16) &&
+           w && w <= 1024 && h && h <= 768 && base >= XPDM_HEAP && base <= XPDM_BYTES &&
+           !((base | pitch) & 3) && pitch >= w * bytes && pitch <= 1024 * bytes &&
+           pitch * h <= XPDM_BYTES - base;
+}
+
 // The scan page still has one pixel per location. The hidden colour
 // samples remain in their allocation when the two scan pages exchange
 // addresses. Depth samples begin at target.depth, with z_rows per plane.

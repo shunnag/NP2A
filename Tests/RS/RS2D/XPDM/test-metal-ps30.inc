@@ -109,8 +109,8 @@ static void outputs30(bool replay, bool all)
     for (unsigned k=0; k<3; ++k) {
         uint8_t *base = ram + XPDM_BYTES - (k+1)*2*span;
         memset(base,0x50+k,2*span);
-        left.extra[k] = (RS8Attachment9){base,pitch,RS8_DEST_ALPHA};
-        right.extra[k] = (RS8Attachment9){base+span,pitch,RS8_DEST_ALPHA};
+        left.extra[k] = (RS8Attachment9){base,pitch,RS8_DEST_ALPHA,0};
+        right.extra[k] = (RS8Attachment9){base+span,pitch,RS8_DEST_ALPHA,0};
     }
     for (unsigned y=0; y<height; ++y) for (unsigned x=0; x<width; ++x) {
         unsigned at = y*cpu.view[0].stride+x;

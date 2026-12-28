@@ -35,6 +35,7 @@ enum {
     RS8_GLIDE_FOG = 1u << 26, RS8_FOG_FBI = 0x400,
     RS8_TABLE_FOG = 1u << 27, RS8_FOG_PIXEL = 8, RS8_FOG_W = 4,
     RS8_CLIP_TL = 1u << 28, // DDI 9 post-transform Z clip before bias, depth and stencil
+    RS8_FLOAT_TARGETS = 1u << 29, // RS8OutputFP9 on draw, targets + formats on clear
     RS8_POINT_PLANES = 2, // bit 1 of RS8PointState.scale, independent of distance attenuation
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
@@ -301,6 +302,15 @@ typedef struct {
 } RS8Targets9;
 typedef struct { RS8OutputClip9 clip; RS8Targets9 targets; } RS8OutputMRT9;
 _Static_assert(sizeof(RS8OutputMRT9) == 200, "multiple render target layout");
+
+// The legacy packet is an exact prefix. A zero selects the display bit
+// depth. A nonzero entry selects the RS8 floating-point texture format.
+typedef struct {
+    RS8OutputClip9 clip;
+    RS8Targets9 targets;
+    unsigned formats[RS8_TARGET_COUNT];
+} RS8OutputFP9;
+_Static_assert(sizeof(RS8OutputFP9) == 216, "floating render target layout");
 
 // On a negotiated two-sided draw the low nibble of d24s8 remains
 // one. The next four nibbles override just the test and operations

@@ -34,6 +34,29 @@ static inline unsigned rs8_float_bytes(unsigned f)
     if (f < RS8_R16F || f >= RS8_FLOAT_END) return 0;
     return f < RS8_R32F ? 2u << (f - RS8_R16F) : 4u << (f - RS8_R32F);
 }
+static inline int rs8_float_alpha(unsigned f)
+{
+    return f == RS8_ABGR16F || f == RS8_ABGR32F;
+}
+
+// Convert an IEEE binary32 word to binary16 with round-to-nearest-even.
+// Integer rounding preserves signed zero and subnormal texels on GPUs
+// that flush half arithmetic. Keep the sign and payload of quiet NaNs.
+static inline unsigned rs8_pack_half(unsigned v)
+{
+    unsigned sign = (v >> 16) & 0x8000u, e = (v >> 23) & 255u, m = v & 0x7fffffu;
+    if (e == 255 && m) return sign | 0x7e00u | (m >> 13);
+    if (e >= 143) return sign | 0x7c00u;
+    if (e < 102) return sign;
+    unsigned shift = 13;
+    if (e < 113) {
+        shift += 113 - e;
+        m |= 0x800000u;
+    }
+    unsigned halfway = 1u << (shift - 1);
+    unsigned rounded = (m + halfway - 1 + ((m >> shift) & 1)) >> shift;
+    return sign | ((e > 112 ? (e - 112) << 10 : 0) + rounded);
+}
 
 // Wide texels scale the packed pitch in RS8Image. Preserve the layout
 // and every value for existing formats, including block compression.

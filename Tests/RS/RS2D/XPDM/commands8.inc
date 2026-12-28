@@ -665,6 +665,15 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #endif
 #ifdef RS_XPDM_GPU
     BOOL multi = f->extra_bound && op == RS8_PS20_DRAW;
+    BOOL fp = f->fp_target || (multi && f->fp_bound);
+    if (fp && !multi && f->extra_bound) {
+        // A fixed-function draw has no secondary outputs. The next
+        // command reconstructs the active set from its surface handles.
+        for (unsigned i = 1; i < RS8_TARGET_COUNT; ++i) {
+            f->targets.extra[i-1] = (RS8ColorTarget9){0};
+            f->formats[i] = 0;
+        }
+    }
     if (f->scissor || viewport) {
         q->left = q->top = 0;
         q->right = q->width;
@@ -689,11 +698,12 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         op |= RS8_SEPARATE_FOG;
     if (!prepare_target8(f, FALSE)) return FALSE;
     if (f->alpha_target) op |= RS8_ARGB;
-    if (f->srgb_write && !f->target.rgb565) op |= RS8_SRGB_WRITE;
+    if (fp) op |= RS8_FLOAT_TARGETS;
+    if (f->srgb_write && !f->target.rgb565 && !f->fp_target) op |= RS8_SRGB_WRITE;
     DWORD channels = f->color_write | (f->blend_op << 4);
     if (f->alpha_target && f->separate_alpha && q->style.blend && (f->color_write & 8))
         channels |= rs8_alpha_channels(f->alpha_op, f->alpha_source, f->alpha_dest);
-    if (f->packed_depth || user || multi) {
+    if (f->packed_depth || user || multi || fp) {
         f->packed_output.output = f->output_state;
         f->packed_output.output.channels = channels;
         f->packed_output.depth = f->packed_depth && f->stencil ? f->stencil_state :
@@ -1055,12 +1065,13 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             unsigned clear_op = RS8_CLEAR;
 #ifdef RS_XPDM_GPU
             clear_op |= sample_flags8(f, TRUE);
-            if (f->alpha_target) clear_op |= RS8_ARGB;
-            if (f->extra_bound && (q->clear & 1)) {
-                clear_op |= RS8_MRT;
+            if (f->alpha_target && (!f->fp_target || (q->clear & 1))) clear_op |= RS8_ARGB;
+            if ((f->extra_bound || f->fp_bound) && (q->clear & 1)) {
+                if (f->extra_bound) clear_op |= RS8_MRT;
+                if (f->fp_bound) clear_op |= RS8_FLOAT_TARGETS;
                 q->clear_targets = address8(&f->targets);
             }
-            if (f->srgb_write && !f->target.rgb565 && (q->clear & 1)) clear_op |= RS8_SRGB_WRITE;
+            if (f->srgb_write && !f->target.rgb565 && !f->fp_target && (q->clear & 1)) clear_op |= RS8_SRGB_WRITE;
             if (f->packed_depth) {
                 clear_op |= RS8_D24S8;
                 q->clear_stencil = wide(p + 12) & 255;

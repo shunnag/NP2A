@@ -54,8 +54,8 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
             if (wide && k != 1) blend |= RS8_DEST_ALPHA | (1 << 8) | (2 << 12) | (1 << 16);
             uint8_t *row = ram + XPDM_BYTES - (k+1)*2*space;
             memset(row, 0x52 + k, 2*space);
-            mr.extra[k] = (RS8Attachment9){row, pitch-k*4, blend};
-            mt.extra[k] = (RS8Attachment9){row+space, pitch-k*4, blend};
+            mr.extra[k] = (RS8Attachment9){row, pitch-k*4, blend, 0};
+            mt.extra[k] = (RS8Attachment9){row+space, pitch-k*4, blend, 0};
         }
     }
     RS8PS20State s = {.base.model20=1};

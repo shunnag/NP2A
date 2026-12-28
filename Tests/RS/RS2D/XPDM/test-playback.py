@@ -190,15 +190,18 @@ with TemporaryDirectory() as folder:
                     assert calls != count and "Incomplete RS8 draw stream" in str(error)
                 else:
                     assert calls == count
-    for frames, draws, faces in ((77,720,1440), (78,719,1440), (78,720,1438), (78,720,1440)):
-        (path / "log").write_text(f"RS8 ends={frames} draws={draws} batches=78 metal={faces} "
-                                  "direct=0 replays=0 replayed=0 refused=0\n")
-        try:
-            app["check_raster"](path, 0, "metal", d3d9=True, fptex=True)
-        except SystemExit as error:
-            assert (frames, draws, faces) != (78,720,1440) and "Incomplete RS8 draw stream" in str(error)
-        else:
-            assert (frames, draws, faces) == (78,720,1440)
+    for rt in (False, True):
+        target = (114, 792, 1584) if rt else (78, 720, 1440)
+        n, c, t = target
+        for frames, draws, faces in ((n-1,c,t), (n,c-1,t), (n,c,t-2), target):
+            (path / "log").write_text(f"RS8 ends={frames} draws={draws} batches={frames} metal={faces} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", d3d9=True, fptex=not rt, fprt=rt)
+            except SystemExit as error:
+                assert (frames, draws, faces) != target and "Incomplete RS8 draw stream" in str(error)
+            else:
+                assert (frames, draws, faces) == target
     for n, ddi9, valid in ((18, False, False), (24, False, True), (25, False, False),
                            (24, True, False), (30, False, False), (30, True, True), (31, True, False)):
         (path / "log").write_text(f"RS8 ends={n} draws={2*n} batches={n} metal={4*n} direct=0 "
@@ -514,17 +517,19 @@ with TemporaryDirectory() as folder:
             raise AssertionError("missing ps_2_b depth writes")
         shader_log.write_bytes(extended.replace(b"shader_depth=18", b"shader_depth=24"))
         app["check_shader_draws"](shader_log, True, sw, True, True, True, True, True, True, True, True)
-        for vs_count, ps_count in ((144,672), (142,672), (144,671)):
-            v = 0 if sw else vs_count
-            shader_log.write_bytes(event(1)[:-1].replace(b"draws=12", b"draws=720") +
-                                   b" pixel_shaders=684 two_phase=0 shader_depth=0 six_samplers=0" +
-                                   f" vs20_draws={v} ps20_draws={ps_count} object_draws=0\n".encode())
-            try:
-                app["check_shader_draws"](shader_log, software=sw, fptex=True)
-            except SystemExit as error:
-                assert "lookup count" in str(error) and (ps_count != 672 or v == 142)
-            else:
-                assert ps_count == 672 and v == (0 if sw else 144)
+        for rt in (False, True):
+            pixels = 744 if rt else 672
+            for vs_count, ps_count in ((144,pixels), (142,pixels), (144,pixels-1)):
+                v = 0 if sw else vs_count
+                shader_log.write_bytes(event(1)[:-1].replace(b"draws=12", b"draws=792" if rt else b"draws=720") +
+                                       f" pixel_shaders={pixels+12} two_phase=0 shader_depth=0 six_samplers=0".encode() +
+                                       f" vs20_draws={v} ps20_draws={ps_count} object_draws=0\n".encode())
+                try:
+                    app["check_shader_draws"](shader_log, software=sw, fptex=not rt, fprt=rt)
+                except SystemExit as error:
+                    assert "lookup count" in str(error) and (ps_count != pixels or v == 142)
+                else:
+                    assert ps_count == pixels and v == (0 if sw else 144)
         # Six modes. /ps30 includes fixed-function and pixel-only draws
         # alongside paired shaders and two extra offscreen MRT strips.
         for stage, pixels, vertex, ps in ((0, 264, 282, 180), (1, 288, 306, 204),
@@ -733,6 +738,8 @@ with TemporaryDirectory() as folder:
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
     fp = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-fptex", "--rsdx9-sw"])
     assert fp.rsdx9_mode == "fptex" and fp.rsdx9_sw and not fp.rsdx9_ddi9
+    rt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-fprt"])
+    assert rt.rsdx9_mode == "fprt" and not rt.rsdx9_sw and not rt.rsdx9_ddi9
     assert not any(getattr(base_scan, "rsdx9_" + name) for name in app["DX9_PROBES"])
     for version in (8, 9):
         opt = f"--rsdx{version}-"
@@ -939,6 +946,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-mrt"], b"--rsdx9-mrt requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--rsdx9-fptex"], b"--rsdx9-fptex requires"),
+        (["--rsdx9-fprt"], b"--rsdx9-fprt requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--rsdx9-fog"], b"--rsdx9-fog requires"),
         (["--rsdx9-aa"], b"--rsdx9-aa requires"),
@@ -982,6 +990,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-fptex", "--rsdx9-ps20"], b"--rsdx9-fptex requires"),
+        (["--rsdx9-fptex", "--rsdx9-fprt"], b"--rsdx9-fprt requires"),
         (["--rsdx9-aa", "--rsdx9-lockz"], b"--rsdx9-aa requires"),
         (["--rsdx9-aatex", "--rsdx9-aa"], b"--rsdx9-aatex requires"),
         (["--rsdx9-aatex", "--rsdx9-resolve"], b"--rsdx9-resolve requires"),

@@ -1184,6 +1184,70 @@ static void dd_stretch(unsigned bits)
            !memcmp(heap+sizeof src, expected, SIZE));
 }
 
+// Two rows of signed values. Use raw bits so the reference never relies
+// on the converter being exercised. Row padding may not change.
+static void fp_rectangles(void)
+{
+    enum { A = ND2_DD_FIRST + 4096, B = A + 1024, row = 80 };
+    ND2Rect q = {ND2_RECT_FLOAT, sizeof q, ND2_RECT_LINEAR, 32, 1, 1, 2 | (2<<16),
+                 {B, row, 4, 4, 1, 1}, {A, row, 4, 4, 0, 0}};
+    assert(!device.gpu && rectangle(q) == ND2_INVALID);
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu);
+    static const unsigned f16[] = {0xb800,0x3e00,0x3a00,0x3400};
+    static const unsigned f32[] = {0xbf000000,0x3fc00000,0x3f400000,0x3e800000};
+    uint8_t *src = (uint8_t *)pixels + A, *dst = (uint8_t *)pixels + B;
+    for (unsigned i = 0; i < 6; ++i) {
+        unsigned size = i < 3 ? 2 : 4, bytes = size << (i%3);
+        const unsigned *data = size == 2 ? f16 : f32;
+        q.bits = 32 + i;
+        q.operation = ND2_RECT_LINEAR;
+        q.color = 2 | (2<<16);
+        q.width = q.height = 1;
+        memset(dst,0x8a,4*row);
+        for (unsigned n = 0; n < 4; ++n)
+            for (unsigned k = 0; k < bytes; k += size)
+                memcpy(src + (n/2)*row + (n%2)*bytes+k, data+n, size);
+        assert(rectangle(q) == ND2_OK);
+        unsigned half = i < 3 ? 0x3800 : 0x3f000000;
+        for (unsigned k = 0; k < bytes; k += size) assert(!memcmp(dst+row+bytes+k,&half,size));
+        assert(dst[row+bytes-1] == 0x8a && dst[row+bytes*2] == 0x8a);
+        q.operation = ND2_RECT_POINT;
+        assert(rectangle(q) == ND2_OK && !memcmp(dst+row+bytes,data+3,size));
+        q.operation = ND2_RECT_COPY;
+        q.width = q.height = 2;
+        assert(rectangle(q) == ND2_OK);
+        for (unsigned y = 0; y < 2; ++y)
+            assert(!memcmp(dst+(y+1)*row+bytes,src+y*row,2*bytes));
+        q.operation = ND2_RECT_FILL;
+        q.color = 0x00ff00ff;
+        assert(rectangle(q) == ND2_OK);
+        for (unsigned k = 0; k < bytes; k += size) {
+            unsigned one = (k/size)%2 ? 0 : i < 3 ? 0x3c00 : 0x3f800000;
+            assert(!memcmp(dst+row+bytes+k,&one,size));
+        }
+        ND2Rect bad = q;
+        bad.target.base = 0;
+        assert(rectangle(bad) == ND2_INVALID);
+        bad = q;
+        bad.target.pitch = 4*bytes - 4;
+        assert(rectangle(bad) == ND2_INVALID);
+        bad = q;
+        bad.bits = 38;
+        assert(rectangle(bad) == ND2_INVALID);
+        assert(!device.dirty);
+        device.scan_base = B;
+        assert(rectangle(q) == ND2_INVALID);
+        device.scan_base = A;
+        bad = q;
+        bad.operation = ND2_RECT_COPY;
+        assert(rectangle(bad) == ND2_INVALID);
+        device.scan_base = 0;
+    }
+    free(device.gpu);
+    device.gpu = NULL;
+}
+
 static void dd_rectangles(unsigned bits)
 {
     unsigned bytes = bits / 8;
@@ -1195,6 +1259,7 @@ static void dd_rectangles(unsigned bits)
     assert(get(16) == bits);
     device.dirty = device.resized = false;
     dd_stretch(bits);
+    fp_rectangles();
     device.written = 0;
     enum { ROW = 96, ROWS = 16, N = ROW * ROWS };
     uint8_t reference[N], before[N];
@@ -1623,10 +1688,12 @@ static void event_wait(void)
 {
     assert(device.gpu && !device.fence && !device.gpu_finish);
     unsigned flags = ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC | ND2_SMOOTH_565 |
-                     ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 | ND2_FLOAT_TEXTURES;
+                     ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 | ND2_FLOAT_TEXTURES | ND2_FLOAT_TARGETS;
     assert(nd2_features3(get(ND2_GPU_FEATURES3), flags));
     unsigned a = get(ND2_GPU_FEATURES), b = get(ND2_GPU_FEATURES2), c = get(ND2_GPU_FEATURES3);
     assert(!nd2_features3(c & ~ND2_FLOAT_TEXTURES, ND2_FLOAT_TEXTURES));
+    assert(!nd2_features3(c & ~ND2_FLOAT_TARGETS, ND2_FLOAT_TARGETS));
+    assert(nd2_features3(c & ~ND2_FLOAT_TARGETS, ND2_FLOAT_TEXTURES));
     assert(nd2_sm30(a,b,c & ~ND2_FLOAT_TEXTURES));
     assert(nd2_sm30(a,b,c) && !nd2_sm30(a,b,b) && !nd2_sm30(a,~0u,c) && !nd2_sm30(0,b,c));
     assert(!nd2_sm30(a & ~ND2_TWO_SIDED,b,c) && !nd2_sm30(a & ~ND2_ADDRESS_MODES,b,c));

@@ -3,6 +3,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
 #include "xpdm.h"
+#include "stream.h"
 #include "../nd2.h"
 _Static_assert((unsigned)XPDM_BYTES <= ND2_SIZE, "XPDM transport exceeds NPDISP memory");
 static bool valid_copy(const CopyRequest *q, unsigned first, unsigned end)
@@ -85,14 +86,16 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     bool front = t.version == XPDM_VERSION_FRONT565;
     if (packed ? !t.depth : !front && t.version != XPDM_VERSION) return ND2_INVALID;
     unsigned bytes = d->state.active == ND2_RGB565 ? 2 : 4;
-    if (t.format != (bytes == 2 ? XPDM_565 : XPDM_XRGB)) return ND2_INVALID;
+    unsigned step = rs8_float_bytes(t.format);
+    if (step ? front : t.format != (bytes == 2 ? XPDM_565 : XPDM_XRGB)) return ND2_INVALID;
     if (!nd2_paged(d->state.active) && (w != 1024 || h != 768 || t.base < XPDM_HEAP)) return ND2_INVALID;
     CopyRequest surface = {XPDM_VERSION, sizeof surface, t.format, 1, t.base, t.pitch, t.width, t.height};
-    if (!valid_copy(&surface, 0, XPDM_BYTES)) return ND2_INVALID;
+    if (step ? !xpdm_float_surface(t.base, t.pitch, t.width, t.height, step) :
+               !valid_copy(&surface, 0, XPDM_BYTES)) return ND2_INVALID;
     if (front) {
         if (bytes != 2 || t.base != d->scan_base || t.width != w || t.height != h ||
             t.pitch != 2 * w || d->swap.request || d->fence) return ND2_INVALID;
-    } else if (!xpdm_hidden(t.format, t.base, t.pitch, t.width, t.height, w, h, d->scan_base, bytes))
+    } else if (!xpdm_hidden(step ? XPDM_Z : t.format, t.base, t.pitch, t.width, t.height, w, h, d->scan_base, bytes))
         return ND2_INVALID;
     unsigned end = t.base + t.pitch * t.height;
     if (t.depth) {
@@ -115,10 +118,10 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
         uint8_t *row = (uint8_t *)d->pixels + t.base + y * t.pitch;
         uint8_t *depth = (uint8_t *)d->pixels + t.depth + y * t.z_pitch;
         if (op == XPDM_STORE) {
-            memcpy(row, color + i * bytes, t.width * bytes);
+            if (!step) memcpy(row, color + i * bytes, t.width * bytes);
             if (t.depth) memcpy(depth, z + i * zbytes, zbytes * t.width);
         } else {
-            memcpy(color + i * bytes, row, t.width * bytes);
+            if (!step) memcpy(color + i * bytes, row, t.width * bytes);
             if (t.depth) memcpy(z + i * zbytes, depth, zbytes * t.width);
         }
     }

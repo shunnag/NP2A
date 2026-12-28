@@ -64,9 +64,9 @@ static void check_mrt9(ND2 *d)
         // Inspect the pre-flip descriptor before dispatch as well.
         RS8Multiple9 view;
         d->swap = (ND2Swap){t.extra[2].base, ND2_RASTER_VALID};
-        assert(!rs8_multiple(&view, d, &q, &t, true));
+        assert(!rs8_multiple(&view, d, &q, &t, true, NULL));
         d->swap = (ND2Swap){0};
-        assert(rs8_multiple(&view, d, &q, &t, true) && view.mask == 7);
+        assert(rs8_multiple(&view, d, &q, &t, true, NULL) && view.mask == 7);
         for (unsigned i = 0; i < 10; ++i) {
             RS8Targets9 bad = t;
             RS8ColorTarget9 *p = &bad.extra[2];
@@ -104,8 +104,106 @@ static void check_mrt9(ND2 *d)
             bool inside = k > 1 && x >= 2 && x < 7 && y >= 1 && y < 5;
             assert(ram[k*span+i] == (inside ? byte : 0x8d));
         }
+        if (wide) {
+            // sRGB conversion applies to encoded colour targets only.
+            // A simultaneous R32F attachment keeps the linear clear value.
+            RS8OutputFP9 s = {.targets=t, .formats={0,RS8_R32F}};
+            memcpy(page, (uint8_t *)&s + sizeof s.clip, sizeof s - sizeof s.clip);
+            assert(issue8(d, &q, op | RS8_SRGB_WRITE | RS8_FLOAT_TARGETS) == ND2_OK);
+            RS8Color c = rs8_rgba(q.background);
+            assert(xrgb[pos] == (rs8_pack(rs8_srgb_output(c)) & 0xffffff));
+            assert(rs8_float_texel(ram + 2*span + pitch + 8, RS8_R32F).x == c.x);
+            assert(((uint32_t *)(ram + 3*span + pitch))[2] == xrgb[pos]);
+        }
     }
     puts("RS-GPU MRT: disjoint partial clears, bad descriptors and pending scanout OK");
+}
+
+static void check_float_targets(ND2 *d)
+{
+    // Includes all subnormal half words. Encoding quiets signaling NaNs.
+    for (unsigned i = 0; i < 65536; ++i) {
+        float a = rs8_half(i);
+        unsigned word;
+        memcpy(&word, &a, 4);
+        assert(rs8_pack_half(word) == ((i & 32767) > 0x7c00 ? i | 512u : i));
+    }
+    assert(!rs8_pack_half(0x33000000u) && rs8_pack_half(0x33000001u) == 1);
+    assert(rs8_pack_half(0x3f801000u) == 0x3c00 && rs8_pack_half(0x3f803000u) == 0x3c02);
+    assert(rs8_pack_half(0x477ff000u) == 0x7c00);
+    Machine *m = d->context;
+    enum { start = 3 * XPDM_HEAP, pitch = 132, span = 8 * pitch };
+    uint8_t *ram = (uint8_t *)d->pixels + start;
+    typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
+    const Vertex v[] = {{0,0,.25f,1,0xffff0000}, {8,0,.25f,1,0xffff0000},
+                        {0,8,.25f,1,0xffff0000}, {8,8,.25f,1,0xffff0000}};
+    for (unsigned wide = 0; wide < 2; ++wide) for (unsigned f = RS8_R16F; f < RS8_FLOAT_END; ++f) {
+        d->state.active = wide ? ND2_XRGB : ND2_RGB565;
+        d->state.mode = 2;
+        d->scan_base = 0;
+        d->texture_epoch = 1;
+        unsigned step = rs8_float_bytes(f), alpha = rs8_float_alpha(f) ? RS8_ARGB : 0;
+        unsigned flags = alpha | RS8_D24S8 | RS8_FLOAT_TARGETS;
+        memset(ram, 0x8d, 4 * span);
+        memset(d->gpu, 0x65, ND2_GPU_BYTES);
+        uint32_t *z = (uint32_t *)d->gpu + (wide ? 0 : ND2_GPU_WORDS);
+        uint32_t *xrgb = (uint32_t *)d->gpu + ND2_GPU_WORDS;
+        RS8Packet q = {.size=sizeof q, .version=wide ? RS8_VERSION_XRGB : RS8_VERSION,
+                       .cards=1, .width=8, .height=8, .clear=7, .right=8, .bottom=8,
+                       .clear_z=0x3f800000, .clear_stencil=0xe5, .background=0x0000ff00,
+                       .clear_targets=0x5000-57};
+        RS8OutputFP9 s = {.clip.state={.output={.channels=17}, .depth={.d24s8=1}},
+                          .targets={.base=start, .pitch=pitch, .z=start+span, .z_pitch=40,
+                             .extra={{start+2*span,pitch,alpha ? 16u : 0u}}},
+                          .formats={f,f}};
+        uint8_t *state = (uint8_t *)m->pages + ND2_PAGE - 57;
+        for (unsigned i = 0; i < 7; ++i) {
+            RS8OutputFP9 bad = s;
+            if (!i) bad.formats[0] = RS8_FLOAT_END;
+            if (i == 1) bad.targets.extra[0].base = start+span-4;
+            if (i == 2) bad.targets.pitch = 8*step-4;
+            if (i == 3) bad.formats[1] = step == 2 ? RS8_R32F : RS8_R16F;
+            if (i == 4) bad.targets.extra[0].flags ^= 16;
+            if (i == 5) bad.targets.extra[0].base = XPDM_BYTES-span+4;
+            if (i == 6) bad.targets.base = 0;
+            memcpy(state, (uint8_t *)&bad + sizeof s.clip, sizeof s - sizeof s.clip);
+            assert(issue8(d, &q, RS8_CLEAR | RS8_MRT | flags) == ND2_INVALID);
+        }
+        memcpy(state, (uint8_t *)&s + sizeof s.clip, sizeof s - sizeof s.clip);
+        m->deny = 1;
+        assert(issue8(d, &q, RS8_CLEAR | RS8_MRT | flags) == ND2_INVALID);
+        m->deny = 0;
+        assert(z[0] == 0x65656565 && d->texture_epoch == 1);
+        for (unsigned i = 0; i < 4*span; ++i) assert(ram[i] == 0x8d);
+        assert(issue8(d, &q, RS8_CLEAR | RS8_MRT | flags) == ND2_OK);
+        assert(!d->texture_epoch && z[0] == 0xffffffe5);
+        assert(!memcmp(ram, ram + 2*span, span));
+        assert(wide ? xrgb[0] == 0x65656565 : d->gpu[0] == 0x6565);
+        assert(ram[8*step] == 0x8d && !rs8_float_texel(ram, f).x);
+        XpdmTarget t = {XPDM_VERSION_D24S8, sizeof t, 0, f, start, pitch, start+span, 40, 8, 8};
+        assert(target_request(d, XPDM_STORE, t) == ND2_OK);
+        z[0] = 0;
+        assert(target_request(d, XPDM_BIND, t) == ND2_OK && z[0] == 0xffffffe5);
+        assert(!memcmp(ram, ram + 2*span, span));
+        q.output = q.clear_targets;
+        q.fvf = 0x44;
+        q.vertices = 0x5201;
+        q.bytes = sizeof v;
+        q.stride = sizeof *v;
+        q.primitive = RS8_STRIP;
+        q.count = 2;
+        q.indices = 0;
+        q.style = (RS8Style){.z=1,.write_z=1,.compare_z=2,.shade=2,.cull=1};
+        memcpy(m->pages[1] + 0x201, v, sizeof v);
+        s.targets.extra[0] = (RS8ColorTarget9){0};
+        s.formats[1] = 0;
+        memcpy(state, &s, sizeof s);
+        assert(issue8(d, &q, RS8_DRAW | RS8_OUTPUT9 | flags) == ND2_OK);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+            RS8Color c = rs8_float_texel(ram + y*pitch + x*step, f);
+            assert(c.x == 1 && c.y == 1 && c.w == (alpha ? 0 : 1));
+        }
+    }
 }
 
 static void check_d24s8(ND2 *d)

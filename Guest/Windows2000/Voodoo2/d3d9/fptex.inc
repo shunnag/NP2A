@@ -7,6 +7,11 @@ static BOOL fp_formats(IDirect3D9 *api, D3DFORMAT desktop)
 {
     for (unsigned i = 0; i < 6; ++i) {
         D3DFORMAT f = D3DFMT_R16F + i;
+        if (fprt) {
+            TRY("FP RT format", IDirect3D9_CheckDeviceFormat(api,0,D3DDEVTYPE_HAL,desktop,
+                                                            D3DUSAGE_RENDERTARGET,D3DRTYPE_TEXTURE,f));
+            TRY("FP depth match", IDirect3D9_CheckDepthStencilMatch(api,0,D3DDEVTYPE_HAL,desktop,f,D3DFMT_D16));
+        }
         TRY("FP filter", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
                                                        D3DUSAGE_QUERY_FILTER, D3DRTYPE_TEXTURE, f));
         TRY("FP dynamic", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
@@ -79,6 +84,11 @@ static BOOL fp_fill(D3DFORMAT format, BYTE *base, int pitch, unsigned columns, B
 static BOOL fp_upload(D3DFORMAT format, unsigned pass)
 {
     D3DLOCKED_RECT rect;
+    if (fprt && (pass == FP_POINT || pass == FP_LINEAR)) {
+        fp_image = (IDirect3DBaseTexture9 *)fp_rendered[format-D3DFMT_R16F];
+        IDirect3DBaseTexture9_AddRef(fp_image);
+        return TRUE;
+    }
     if (pass == FP_VOLUME) {
         IDirect3DVolumeTexture9 *tex;
         TRY("Create FP volume", IDirect3DDevice9_CreateVolumeTexture(dev, 2, 2, 2, 1, 0,

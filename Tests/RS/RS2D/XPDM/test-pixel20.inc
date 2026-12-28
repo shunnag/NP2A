@@ -58,10 +58,20 @@ static void ps_math20(void)
     s.base.program.count = info.count;
     RS8Color extra[3];
     for (unsigned i = 0; i < 4; ++i) s.constants[i] = (RS8Color){.25f*i, .5f, .75f, 1.f};
-    assert(rs8_ps20_shade(NULL, &s, &face, w, &got, zero, false, zero, &depth, (RS8PS20Steps){0}, extra, NULL));
+    assert(rs8_ps20_shade(NULL, &s, &face, w, &got, zero, false, zero, &depth, (RS8PS20Steps){0}, extra, NULL, 0));
     assert(!got.x && extra[0].x == .25f && extra[1].x == .5f && extra[2].x == .75f);
     assert(rs8_ps20_fragment(NULL, &s, &face, w, &got, zero, false, zero, &depth, (RS8PS20Steps){0}));
     assert(!got.x && got.w == 1);
+    s.outputs = info.outputs;
+    for (unsigned i = 0; i < 4; ++i) s.constants[i] = (RS8Color){-.5f,1.5f,2.f,-1.f};
+    for (unsigned mask = 0; mask < 16; ++mask) {
+        assert(rs8_ps20_shade(NULL,&s,&face,w,&got,zero,false,zero,&depth,(RS8PS20Steps){0},extra,NULL,mask));
+        for (unsigned i = 0; i < 4; ++i) {
+            RS8Color v = i ? extra[i-1] : got;
+            if (mask & (1u<<i)) assert(v.x == -.5f && v.y == 1.5f && v.z == 2.f && v.w == -1.f);
+            else assert(!v.x && v.y == 1.f && v.z == 1.f && !v.w);
+        }
+    }
     RS8Color e = {1,0,0,0}, f = {0,1,0,0};
     assert(rs8_ps20_alu(33,e,f,zero).z == 1.f);
     assert(rs8_ps20_alu(90,a,a,e).x == 1.3125f);

@@ -460,6 +460,7 @@ static inline void rs8_clear_ds(uint32_t *dst, unsigned count, unsigned mask, un
 static void rs8_clear(RS8Target *r)
 {
     const RS8Packet *q = r->q;
+    bool color = (q->clear & 1) && !(r->multiple && r->multiple->first.format);
     uint16_t rgb = v2_rgb(q->background);
     uint32_t wide = q->background & ~rs8_opaque_mask(q->style.blend);
     float depth;
@@ -473,7 +474,7 @@ static void rs8_clear(RS8Target *r)
     const RS8View *v = r->view;
     if (!r->chip && !q->left && q->right == v->stride) {
         unsigned at = q->top * v->stride, n = (q->bottom - q->top) * v->stride;
-        if (q->clear & 1) {
+        if (color) {
             if (v->xrgb) {
                 uint32_t *out = v->xrgb + at;
                 if (!wide) memset(out, 0, n * sizeof(*out));
@@ -498,7 +499,7 @@ static void rs8_clear(RS8Target *r)
         unsigned row = (y / q->cards) * s->stride;
         uint16_t *dst = s->color + row;
         uint16_t *aux = s->depth + row;
-        if (q->clear & 1) {
+        if (color) {
             if (s->xrgb) {
                 for (unsigned x = q->left; x < q->right; ++x)
                     s->xrgb[row + x] = wide;
@@ -714,7 +715,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 if (y & 1) step.zw = -step.zw;
             }
             RS8Color targets[RS8_TARGET_COUNT - 1];
-            unsigned written = 15;
+            unsigned written = 1;
             if (ps) {
                 RS8Color w = pixel;
                 if (!affine) w *= (RS8Color){v[0].rw, v[1].rw, v[2].rw, 0};
@@ -741,7 +742,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     }
                     colors.interior = interior;
                     keep = rs8_ps20_shade(r->ram, wide, face, w, &src, second, !affine, step, &depth,
-                                          colors, r->multiple ? targets : NULL, &written);
+                                          colors, r->multiple ? targets : NULL, &written,
+                                          r->multiple ? r->multiple->floating : 0);
                 } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth,
                                                  rs8_phase(x, y));
                 if (!keep) {
@@ -799,7 +801,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     }
                 }
             }
-            if (s->test && !rs8_compare(s->compare, (unsigned)(src.w * 255.f + .5f), s->reference)) {
+            if (s->test && !rs8_compare(s->compare, (unsigned)(rs8_normalize(src).w * 255.f + .5f), s->reference)) {
                 ++alpha;
                 continue;
             }
@@ -834,7 +836,9 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 src.w = a;
             }
             bool wide = view->xrgb != NULL;
-            if (written & 1u) {
+            if ((written & 1u) && r->multiple && r->multiple->first.format) {
+                rs8_float_fragment(&r->multiple->first, s, r->output.factor, src, x, y);
+            } else if (written & 1u) {
                 unsigned old = s->blend ? (wide ? view->xrgb[row + x] : out[x]) : 0;
                 unsigned rgb = rs8_shade_color(s, s->blend, r->output.factor, src, old, wide, x, y);
                 if (wide) view->xrgb[row + x] = rgb;
@@ -843,6 +847,10 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             if (r->multiple) for (unsigned k = 0; k < RS8_TARGET_COUNT - 1; ++k) {
                 if (!(r->multiple->mask & (written >> 1) & (1u << k))) continue;
                 const RS8Attachment9 *a = r->multiple->extra + k;
+                if (a->format) {
+                    rs8_float_fragment(a, s, r->output.factor, targets[k], x, y);
+                    continue;
+                }
                 uint8_t *dst = a->pixels + y * a->pitch;
                 unsigned old = wide ? ((uint32_t *)dst)[x] : ((uint16_t *)dst)[x];
                 unsigned rgb = rs8_shade_color(s, a->blend, r->output.factor, targets[k], old, wide, x, y);
@@ -923,7 +931,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 {
     RS8Packet q;
     RS8Target r;
-    RS8OutputMRT9 state9;
+    RS8OutputFP9 state9;
     RS8Multiple9 attachments;
     if (!nd2_request(d, &q, sizeof q) || !rs8_target(&r, pair, count, d, &q)) return ND2_INVALID;
     bool clipped = (q.op & RS8_SCISSOR) != 0;
@@ -937,14 +945,17 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool alpha = (q.op & RS8_ARGB) != 0;
     bool srgb = (q.op & RS8_SRGB_WRITE) != 0;
     bool planes = (q.op & RS8_USER_CLIP) != 0;
-    bool multi = (q.op & RS8_MRT) != 0;
+    bool extra = (q.op & RS8_MRT) != 0;
+    bool fp = (q.op & RS8_FLOAT_TARGETS) != 0;
+    bool multi = extra || fp;
     r.aa = q.op & RS8_AA;
     unsigned samples = rs8_sample_count(r.aa);
     r.counting = (q.op & RS8_COUNT_SAMPLES) != 0;
     r.clip_tl = (q.op & RS8_CLIP_TL) != 0;
     q.op &= ~(RS8_AA | RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_GLIDE_FOG | RS8_TABLE_FOG |
               RS8_OUTPUT | RS8_OUTPUT9 | RS8_CLIP_TL |
-              RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES | RS8_MRT);
+              RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES | RS8_MRT |
+              RS8_FLOAT_TARGETS);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
@@ -969,15 +980,17 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (q.op == RS8_CLEAR) {
             ND2 request = *d;
             request.state.address = q.clear_targets;
-            if (!(q.clear & 1) || !q.clear_targets || !nd2_request(&request, &state9.targets, sizeof state9.targets))
+            unsigned bytes = sizeof state9.targets + (fp ? sizeof state9.formats : 0);
+            if (!(q.clear & 1) || !q.clear_targets ||
+                !nd2_request(&request, (uint8_t *)&state9 + sizeof state9.clip, bytes))
                 return ND2_INVALID;
-        } else if (!extended || q.op != RS8_PS20_DRAW) return ND2_INVALID;
+        } else if (!drawing || !extended || (extra && q.op != RS8_PS20_DRAW)) return ND2_INVALID;
     }
     if (drawing && q.style.z > 1 &&
         (pair || !d->gpu || extended || packed || q.primitive == RS8_POINTS || (q.fvf & 14) != 4 ||
          !(pixel || q.op == RS8_DRAW || q.op == RS8_DUAL || q.op == RS8_TRIPLE || q.op == RS8_ENV)))
         return ND2_UNSUPPORTED;
-    if ((alpha || srgb) && (pair || q.version != RS8_VERSION_XRGB || d->state.active == ND2_RGB565 ||
+    if (((alpha && !fp) || srgb) && (pair || q.version != RS8_VERSION_XRGB || d->state.active == ND2_RGB565 ||
                            (!drawing && q.op != RS8_CLEAR))) return ND2_INVALID;
     if (packed && (pair || !d->gpu || (drawing ? !extended : q.op != RS8_CLEAR) ||
                    (q.version == RS8_VERSION) != (d->state.active == ND2_RGB565))) return ND2_INVALID;
@@ -990,7 +1003,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         ND2 request = *d;
         request.state.address = q.output;
         if (output || !q.output) return ND2_INVALID;
-        unsigned size = multi ? sizeof state9 : planes ? sizeof state9.clip :
+        unsigned size = fp ? sizeof state9 : multi ? sizeof(RS8OutputMRT9) : planes ? sizeof state9.clip :
                         packed ? sizeof state9.clip.state : sizeof r.output;
         if (!nd2_request(&request, &state9, size)) return ND2_INVALID;
         r.output = state9.clip.state.output;
@@ -1026,7 +1039,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     if (alpha) q.style.blend |= RS8_DEST_ALPHA;
     if (srgb) q.style.blend |= RS8_POST_SRGB;
     if (multi) {
-        if (!rs8_multiple(&attachments, d, &q, &state9.targets, packed)) return ND2_INVALID;
+        if (!rs8_multiple(&attachments, d, &q, &state9.targets, packed, fp ? state9.formats : NULL) ||
+            !!attachments.mask != extra || (alpha && !attachments.first.format && q.version != RS8_VERSION_XRGB))
+            return ND2_INVALID;
         r.multiple = &attachments;
     }
     if (drawing) {
@@ -1122,6 +1137,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         if (samples && samples != d->gpu_samples &&
             (!(q.clear & 1) || (packed && q.clear != 7) || q.left || q.top ||
              q.right != q.width || q.bottom != q.height)) return ND2_INVALID;
+        uint32_t linear = q.background;
         if (srgb && (q.clear & 1)) q.background = rs8_pack(rs8_srgb_output(rs8_rgba(q.background)));
         rs8_clear(&r);
         for (unsigned i = 1; i < samples; ++i) {
@@ -1130,7 +1146,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             rs8_clear(&next);
         }
         d->gpu_samples = samples;
-        if (multi) rs8_clear_extra(&attachments, &q, q.version == RS8_VERSION_XRGB);
+        if (multi) rs8_clear_extra(&attachments, &q, q.version == RS8_VERSION_XRGB, linear);
         break;
     case RS8_VS_DRAW:
     case RS8_TRIPLE:
@@ -1181,7 +1197,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #ifdef RS8_METAL
         // User planes are evaluated before projection on the host.
         // The clipped triangles still enter the regular Metal queue.
-        if (!pair && !r.planes && !r.counting && ((program && q.primitive != RS8_POINTS &&
+        if (!pair && !r.planes && !r.counting && !multi && ((program && q.primitive != RS8_POINTS &&
                        rs8_mesh_triangles(d, &r, &data->model.tl, &draw.binding)) ||
                       (q.op == RS8_MODEL && (q.primitive == RS8_POINTS ? rs8_mesh_points(d, &r) :
                                             rs8_mesh_triangles(d, &r, &data->model.tl, NULL))) ||
@@ -1234,7 +1250,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     // publishing a query result or making these surfaces sampleable.
     if (r.counting || multi) rs8_drain(&r);
 #endif
-    if (multi && attachments.mask) {
+    if (multi && (attachments.mask || attachments.first.format)) {
         d->texture_epoch = 0;
         if (attachments.end > d->written) d->written = attachments.end;
     }

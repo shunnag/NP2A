@@ -52,19 +52,7 @@ static inline RS8Color rs8_delta(unsigned v, unsigned format)
     return (RS8Color){fmaxf(-1.f, du * scale), fmaxf(-1.f, dv * scale), l, 1.f};
 }
 
-// Expand binary16 directly, including signed zero and subnormals. A
-// declaration may be unaligned and must not require a native half type.
-static inline float rs8_half(uint16_t h)
-{
-    unsigned sign = (h & 0x8000u) << 16, exponent = h >> 10 & 31;
-    unsigned fraction = h & 1023;
-    if (!exponent) return (float)fraction * (sign ? -0x1p-24f : 0x1p-24f);
-    unsigned e = exponent == 31 ? 255 : exponent + 112;
-    uint32_t bits = sign | (e << 23) | (fraction << 13);
-    float value;
-    memcpy(&value, &bits, sizeof value);
-    return value;
-}
+#include "float9.h"
 
 static inline RS8Color rs8_float_texel(const uint8_t *p, unsigned format)
 {

@@ -98,7 +98,7 @@ enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2 };
 typedef struct {
     DWORD key, base, pitch, width, height, depth;
     BOOL plain, alpha;
-    DWORD sample_type, sample_base;
+    DWORD sample_type, sample_base, fp;
 } Surface8;
 typedef struct { DWORD type, color, z_rows; } Samples8;
 #endif
@@ -204,6 +204,9 @@ typedef struct {
     RS8OutputDS9 packed_output;
     RS8Planes9 planes;
     RS8Targets9 targets;
+    unsigned formats[RS8_TARGET_COUNT];
+    DWORD fp_target;
+    BOOL fp_targets, fp_bound;
     BOOL mrt, extra_bound;
     DWORD extra_handle[RS8_TARGET_COUNT - 1], extra_write[RS8_TARGET_COUNT - 1];
     BOOL user_clip, vertex_formats;
@@ -239,6 +242,8 @@ _Static_assert(__builtin_offsetof(Frame, planes) == __builtin_offsetof(Frame, pa
                __builtin_offsetof(RS8OutputClip9, planes), "contiguous user clip planes");
 _Static_assert(__builtin_offsetof(Frame, targets) == __builtin_offsetof(Frame, packed_output) +
                __builtin_offsetof(RS8OutputMRT9, targets), "contiguous multiple targets");
+_Static_assert(__builtin_offsetof(Frame, formats) == __builtin_offsetof(Frame, packed_output) +
+               __builtin_offsetof(RS8OutputFP9, formats), "contiguous floating targets");
 #endif
 #ifdef RS_XPDM_TL
 _Static_assert(__builtin_offsetof(Frame, tl) == __builtin_offsetof(Frame, packet) + sizeof(RS8Packet),

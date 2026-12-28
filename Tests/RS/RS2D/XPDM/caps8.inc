@@ -339,6 +339,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         if (format > packed) {
             f.dwFourCC = FIRST_FLOAT9 + args[4] - packed;
             f.dwOperations = D3DFORMAT_OP_TEXTURE | D3DFORMAT_OP_CUBETEXTURE | D3DFORMAT_OP_VERTEXTEXTURE;
+            if (primary->fp_targets)
+                f.dwOperations |= D3DFORMAT_OP_OFFSCREEN_RENDERTARGET | D3DFORMAT_OP_OFFSCREENPLAIN;
         } else if (format > traditional) {
             // Texture operations only. Never make these formats display
             // modes or render targets. Preserve all earlier format indices.

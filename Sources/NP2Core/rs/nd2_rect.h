@@ -6,6 +6,9 @@
 
 enum {
     ND2_RECT = 0x32425352, ND2_RECT_VERSION = 0x10000,
+    // Local floating-point surfaces only. bits is an RS8 format ID,
+    // and FILL carries the original D3DCOLOR independent of scanout.
+    ND2_RECT_FLOAT = 0x10001,
     ND2_RECT_COPY = 1, ND2_RECT_FILL = 2,
     ND2_RECT_POINT = 3, ND2_RECT_LINEAR = 4, ND2_RECT_PROBE = 5,
     ND2_DD_FIRST = 3 * 1024 * 1024, ND2_DD_END = 64 * 1024 * 1024

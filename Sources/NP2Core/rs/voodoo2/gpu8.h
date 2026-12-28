@@ -63,7 +63,8 @@ typedef struct {
     // tiled is zero for a flat list or log2(tile width) for a grid.
     unsigned left, top, width, height, cards, faces, tiled, features;
     RS8Rect scissor; // Absolute coordinates. Zero right edge disables the test.
-    unsigned blend[3], mask; // Colour outputs 1..3, synchronous compute only.
+    unsigned blend[3], mask; // Secondary blends, then the four compute outputs.
+    unsigned formats[4]; // Zero for integer colour. RT0 is here only for FP.
 } RS8Region;
 enum { RS8_NEEDS_EXTENDED = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
        RS8_WIDE_TARGET = 32, RS8_RENDER = 64, RS8_PIXEL_PROGRAM20 = 128, RS8_WIDE_DEPTH = 256,
@@ -93,12 +94,28 @@ typedef struct {
 } RS8Workspace;
 
 _Static_assert(sizeof(RS8Vertex) == 52 && sizeof(RS8Face) == 192 &&
-               sizeof(RS8Material) == 624 && sizeof(RS8Region) == 64, "Metal draw layout");
+               sizeof(RS8Material) == 624 && sizeof(RS8Region) == 80, "Metal draw layout");
+
+// Synchronous compute outputs are packed one active surface at a time.
+// Use one uint for 16/32-bit texels and two or four for wider formats.
+// The guest never supplies these offsets or this buffer's length.
+static inline unsigned rs8_output_bytes(const RS8Region *r)
+{
+    if (!r->mask || r->mask > 15 || !r->width || r->width > 1024 || !r->height || r->height > 768 ||
+        !!(r->mask & 1) != !!r->formats[0]) return 0;
+    unsigned bytes = 0;
+    for (unsigned k = 0; k < 4; ++k) if (r->mask & (1u << k)) {
+        unsigned step = rs8_float_bytes(r->formats[k]);
+        if (r->formats[k] && !step) return 0;
+        bytes += step > 4 ? step : 4;
+    }
+    return bytes * r->width * r->height;
+}
 
 // CPU owns these mappings outside GPU execution. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.
 bool rs8_metal_map(RS8Workspace *);
-uint32_t *rs8_metal_outputs(void);
+uint32_t *rs8_metal_outputs(const RS8Region *);
 bool rs8_metal_triangles(const RS8Region *);
 bool rs8_metal_run(const RS8Region *, uint32_t counters[RS8_METRICS]);
 

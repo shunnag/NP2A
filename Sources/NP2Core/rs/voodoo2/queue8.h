@@ -161,22 +161,23 @@ static void rs8_plane(const RS8Queue *a, bool write)
 }
 
 // Use the same origin and tile-expanded extent as the primary plane.
-// The row pitches may differ. Widen 565 to one word per thread.
+// Each active slot occupies a contiguous layer. Narrow values use one
+// full word, so two threads never update halves of the same word.
 static void rs8_extra_planes(const RS8Region *p, const RS8Multiple9 *m, uint32_t *planes, bool write)
 {
-    unsigned bytes = (p->features & RS8_WIDE_TARGET) ? 4 : 2;
-    for (unsigned k = 0; k < RS8_TARGET_COUNT - 1; ++k) if (p->mask & (1u << k)) {
-        const RS8Attachment9 *a = m->extra + k;
-        uint32_t *dst = planes + k * RS8_PIXELS;
-        for (unsigned row = 0; row < p->height; ++row, dst += p->width) {
+    for (unsigned k = 0; k < RS8_TARGET_COUNT; ++k) if (p->mask & (1u << k)) {
+        const RS8Attachment9 *a = k ? m->extra + k - 1 : &m->first;
+        unsigned bytes = a->format ? rs8_float_bytes(a->format) : (p->features & RS8_WIDE_TARGET) ? 4 : 2;
+        unsigned stride = p->width * (bytes > 4 ? bytes / 4 : 1);
+        for (unsigned row = 0; row < p->height; ++row, planes += stride) {
             uint8_t *src = a->pixels + (p->top + row) * a->pitch + p->left * bytes;
-            if (bytes == 4) {
-                if (write) memcpy(src, dst, p->width * bytes);
-                else memcpy(dst, src, p->width * bytes);
+            if (bytes >= 4) {
+                if (write) memcpy(src, planes, p->width * bytes);
+                else memcpy(planes, src, p->width * bytes);
             } else {
                 uint16_t *narrow = (uint16_t *)src;
-                if (write) for (unsigned x = 0; x < p->width; ++x) narrow[x] = (uint16_t)dst[x];
-                else for (unsigned x = 0; x < p->width; ++x) dst[x] = narrow[x];
+                if (write) for (unsigned x = 0; x < p->width; ++x) narrow[x] = (uint16_t)planes[x];
+                else for (unsigned x = 0; x < p->width; ++x) planes[x] = narrow[x];
             }
         }
     }
@@ -249,10 +250,14 @@ static void rs8_pass(RS8Queue *a, RS8Target *immediate)
     rs8_plane(a, false);
     RS8Multiple9 *m = immediate ? immediate->multiple : NULL;
     uint32_t *planes = NULL;
-    if (m && m->mask) {
-        a->region.mask = m->mask;
-        for (unsigned k = 0; k < RS8_TARGET_COUNT - 1; ++k) a->region.blend[k] = m->extra[k].blend;
-        planes = rs8_metal_outputs();
+    if (m && (m->mask || m->first.format)) {
+        a->region.mask = (m->mask << 1) | !!m->first.format;
+        a->region.formats[0] = m->first.format;
+        for (unsigned k = 0; k < RS8_TARGET_COUNT - 1; ++k) {
+            a->region.blend[k] = m->extra[k].blend;
+            a->region.formats[k+1] = m->extra[k].format;
+        }
+        planes = rs8_metal_outputs(r);
         if (planes) rs8_extra_planes(r, m, planes, false);
     }
     bool ok = (!r->mask || planes) && rs8_metal_run(r, stats);

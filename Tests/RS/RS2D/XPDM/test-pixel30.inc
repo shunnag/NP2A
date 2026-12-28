@@ -105,7 +105,7 @@ static void ps_math30(ND2 *d)
     s.base.program.count = info.count;
     RS8Color mrt[3];
     unsigned wrote = 0;
-    assert(rs8_ps20_shade(NULL,&s,&face,w,&color,zero,0,zero,&z,facing,mrt,&wrote));
+    assert(rs8_ps20_shade(NULL,&s,&face,w,&color,zero,0,zero,&z,facing,mrt,&wrote,0));
     assert(wrote == 4 && mrt[1].x == 1 && mrt[1].y == 1 && mrt[1].z == 0 && mrt[1].w == 1);
     sparse[1] = O+4;
     assert(!P3(sparse));

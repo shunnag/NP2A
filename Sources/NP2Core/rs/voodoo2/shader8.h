@@ -59,8 +59,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint fogTable[16];
     };
     static_assert(sizeof(Material) == 624, "material layout");
-    struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor, targets; };
-    static_assert(sizeof(Region) == 64, "region layout");
+    struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor, targets, formats; };
+    static_assert(sizeof(Region) == 80, "region layout");
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
 
     inline bool compare(uint op, uint a, uint b) {
@@ -371,6 +371,17 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         } else rgb = encode(src, xy, s.dither);
         return rs8_color_write(blend, dst, rgb, wide);
     }
+    template<class M> inline void finishFloat(M &m, float4 src, device uint *dst, uint f, uint blend) {
+        if (blend & 7u)
+            src = rs8_blend_result(blend, m.s.source, m.s.destination, src,
+                                   texel((device const uchar *)dst, f), m.output.factor);
+        uint size = f >= RS8_R32F ? 4u : 2u;
+        for (uint i = 0; i < rs8_float_bytes(f) / size; ++i) {
+            if (blend & (8u << i)) continue;
+            if (size == 4) dst[i] = as_type<uint>(src[i]);
+            else ((device ushort *)dst)[i] = rs8_pack_half(as_type<uint>(src[i]));
+        }
+    }
     template<class M> inline uint finishColor(M &m, float4 src, uint dst, bool wide, uint2 xy) {
         return finishOutput(m, src, dst, wide, xy, m.s.blend);
     }
@@ -406,7 +417,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     template<class F, class M>
     inline uint shadeFragment(F &f, M &m,
                               device const uchar *ram, uint index, uint2 xy, uint features,
-                              thread uint &rgb, thread uint &depth, thread float4 *extra, thread uint &written) {
+                              thread uint &rgb, thread uint &depth, thread float4 *extra, thread uint &written, uint fp) {
         bool wide = (features & 32u) != 0;
         int2 p = int2(xy);
         auto &v = f.v;
@@ -518,7 +529,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 }
                 colors.interior = interior;
                 if (!rs8_ps20_shade(ram, state, uv + (index - m.first), weights, &src, second,
-                                        !affine, step, &shaderDepth, colors, extra, &written)) return 3;
+                                        !affine, step, &shaderDepth, colors, extra, &written, fp)) return 3;
             } else {
                 auto uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
                 if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second,
@@ -627,7 +638,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             }
         }
         w = sampleWeights;
-        if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
+        if (s.test && !compare(s.cmp, uint(saturate(src.w) * 255.0f + 0.5f), s.reference)) {
             return 3;
         }
         if (!finishDepth(m, z, depth, (f.remainder & (1u << 27)) != 0)) return 2;
@@ -652,7 +663,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 src.rgb = fog + (src.rgb - fog) * factor;
             }
         }
-        if (written & 1u) rgb = finishColor(m, src, rgb, wide, xy);
+        if (written & 1u) {
+            if (fp & 1u) extra[3] = src;
+            else rgb = finishColor(m, src, rgb, wide, xy);
+        }
         return 1;
     }
 
@@ -674,7 +688,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                      constant Region &r [[buffer(6)]]) {
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
         uint rgb = pixel.value.x, z = pixel.value.y, written = 15;
-        shadeFragment(faces[v.face], materials[faces[v.face].material], ram, v.face, xy, r.features, rgb, z, nullptr, written);
+        shadeFragment(faces[v.face], materials[faces[v.face].material], ram, v.face, xy, r.features, rgb, z, nullptr, written, 0);
         return {uint2(rgb, z)};
     }
     // Large projected faces amortize one draw per triangle. Keep
@@ -686,7 +700,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                         constant Region &r [[buffer(6)]]) {
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
         uint rgb = pixel.value.x, z = pixel.value.y, written = 15;
-        shadeFragment(f, m, ram, v.face, xy, r.features, rgb, z, nullptr, written);
+        shadeFragment(f, m, ram, v.face, xy, r.features, rgb, z, nullptr, written, 0);
         return {uint2(rgb, z)};
     }
     inline void count(device atomic_uint *dst, uint n) {
@@ -718,17 +732,28 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             end = bins[tile + 1];
         }
         if (r.scissor.z && (any(xy < r.scissor.xy) || any(xy >= r.scissor.zw))) end = first;
+        uint fp = hasPS20 ? uint(r.formats.x != 0) | (uint(r.formats.y != 0) << 1) |
+                             (uint(r.formats.z != 0) << 2) | (uint(r.formats.w != 0) << 3) : 0u;
         for (uint i = first; i < end; ++i) {
             uint index = r.tiled ? bins[i] : i;
             auto &m = materials[faces[index].material];
-            float4 extra[3];
-            uint written = 15;
+            float4 extra[4];
+            uint written = 1;
             uint event = shadeFragment(faces[index], m, ram, index, xy, r.features, rgb, depth,
-                                       hasPS20 && r.targets.w ? extra : nullptr, written);
+                                       hasPS20 && r.targets.w ? extra : nullptr, written, fp);
             if (hasPS20 && event == 1 && r.targets.w) {
-                for (uint k = 0; k < 3; ++k) if (r.targets.w & (written >> 1) & (1u << k)) {
-                    uint at = offset + k * 786432;
-                    outputs[at] = finishOutput(m, extra[k], outputs[at], wide, xy, r.targets[k]);
+                uint base = 0;
+                for (uint k = 0; k < 4; ++k) if (r.targets.w & (1u << k)) {
+                    uint f = r.formats[k];
+                    uint words = max(1u, rs8_float_bytes(f) / 4u);
+                    if (written & (1u << k)) {
+                        uint at = base + offset * words;
+                        float4 value = extra[(k + 3) & 3];
+                        uint blend = k ? r.targets[k - 1] : m.s.blend;
+                        if (f) finishFloat(m, value, outputs + at, f, blend);
+                        else outputs[at] = finishOutput(m, value, outputs[at], wide, xy, blend);
+                    }
+                    base += words * r.width * r.height;
                 }
             }
             pixels += event == 1;

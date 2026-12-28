@@ -844,6 +844,7 @@ static void integrated_gpu(void)
     check_pixel_fog(&d);
     check_d24s8(&d);
     check_mrt9(&d);
+    check_float_targets(&d);
     check_samples8(&d);
     q.cards = m.cards = 2;
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
