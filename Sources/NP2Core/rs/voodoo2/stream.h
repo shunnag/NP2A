@@ -45,6 +45,10 @@ enum {
     RS8_FILL_POINT = 16, RS8_FILL_WIRE = 32,
     // TRIANGLEFAN_IMM carries the 32-bit perimeter mask in index_stride.
     RS8_WIRE_FAN = 64 | RS8_FAN,
+    // Optional bit in the topology. Consumed before decoding ranges.
+    RS8_LINE_AA = 128,
+    // Internal material marker after culling. Never accepted on the wire.
+    RS8_SMOOTH_CULL = 4,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
     RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
     RS8_V8U8, RS8_L6V5U5, RS8_X8L8V8U8,
@@ -353,7 +357,7 @@ typedef struct {
     // address of RS8Output9. In both cases the low four channel bits
     // select RGBA and bits 4..6 hold D3DBLENDOP (1..5).
     // After decoding a draw, bit 0 preserves winding and bit 1
-    // expands the bounds for fractional sample positions.
+    // expands bounds for samples. Bit 2 requests coverage alpha.
     union { unsigned clear_z; unsigned output; unsigned preserve_winding; };
     unsigned left, top, right, bottom;
     // Indexed streams may use a negative start (0u - minimum WORD index).

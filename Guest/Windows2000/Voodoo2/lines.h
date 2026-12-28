@@ -7,6 +7,9 @@ static BOOL line_test;
 
 typedef struct { float x,y,z,w; DWORD color; } LineVertex;
 #include "polygon.h"
+#if DIRECT3D_VERSION >= 0x0900
+#include "d3d9/lineaa.inc"
+#endif
 
 static BOOL line_fvf(DWORD fvf)
 {
@@ -79,7 +82,12 @@ static BOOL line_pixels(LineSurface *surface)
     for (unsigned y = 0; ok && y < 64; ++y) {
         BYTE *row = (BYTE *)r.pBits + y*r.Pitch;
         for (unsigned x = 0; x < 128; ++x) {
-            DWORD rgb = polygon_test ? polygon_rgb(x+16,y+16) : line_rgb(x+16,y+16);
+            DWORD rgb;
+#if DIRECT3D_VERSION >= 0x0900
+            if (smooth_line_test) rgb = smooth_line_rgb(x+16,y+16);
+            else
+#endif
+                rgb = polygon_test ? polygon_rgb(x+16,y+16) : line_rgb(x+16,y+16);
             expected = bits == 16 ? ((rgb>>8)&0xf800) | ((rgb>>5)&0x7e0) | ((rgb>>3)&31) : rgb;
             actual = bits == 16 ? ((WORD *)row)[x] : ((DWORD *)row)[x] & 0xffffff;
             if (expected != actual) {
@@ -108,6 +116,9 @@ static BOOL check_lines(void)
     D3DCAPS8 c;
 #endif
     TRY("Line caps", dev->lpVtbl->GetDeviceCaps(dev, &c));
+#if DIRECT3D_VERSION >= 0x0900
+    if (smooth_line_test && !smooth_line_caps(&c)) return FALSE;
+#endif
     if (!(c.LineCaps & D3DLINECAPS_ZTEST)) {
         expected = D3DLINECAPS_ZTEST;
         actual = c.LineCaps;
@@ -128,7 +139,12 @@ static BOOL check_lines(void)
     TRY("Line Z compare", dev->lpVtbl->SetRenderState(dev, D3DRS_ZFUNC, D3DCMP_LESS));
     if (!line_fvf(D3DFVF_XYZRHW | D3DFVF_DIFFUSE)) return FALSE;
     TRY("Begin lines", dev->lpVtbl->BeginScene(dev));
-    BOOL ok = polygon_test ? polygon_scene() : line_scene();
+    BOOL ok;
+#if DIRECT3D_VERSION >= 0x0900
+    if (smooth_line_test) ok = smooth_line_scene();
+    else
+#endif
+        ok = polygon_test ? polygon_scene() : line_scene();
     HRESULT end = dev->lpVtbl->EndScene(dev);
     if (!ok) return FALSE;
     TRY("End lines", end);

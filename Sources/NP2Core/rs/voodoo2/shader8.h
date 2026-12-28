@@ -298,6 +298,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #include "centroid8.h"
 #define RS8_ANISO_CODE(...) MSL8(__VA_ARGS__)
 #include "aniso8.h"
+#define RS8_SMOOTH_CODE(...) MSL8(__VA_ARGS__)
+#include "smooth_line8.h"
     MSL8(
     template<class I, class S>
     inline float4 filteredGrad(device const uchar *ram, I &im, S &s, float2 uv, float lod,
@@ -446,6 +448,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint3 tail = edgeTail(e, f.remainder);
         float3 w = (float3(e >> 8) * 65536.f + float3(tail)) * f.inverse;
         auto &s = m.s;
+        float coverage = 1.f;
+        if (s.cull == 4u) {
+            RS8SmoothLine hit = rs8_smooth_line(a.x, a.y, b.x, b.y, c.x, c.y, p.x*256, p.y*256);
+            if (hit.alpha == 0.f) return 0;
+            coverage = hit.alpha;
+            w = float3(1.f - hit.u, hit.u, 0.f);
+        }
         device const RS8PSState *ps = usePS && m.program ?
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
         uint z = 0;
@@ -655,6 +664,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             }
         }
         w = sampleWeights;
+        if (coverage < 1.f) {
+            src.w *= coverage;
+            if (extra) for (uint k = 0; k < 3; ++k)
+                if (written & (2u << k)) extra[k].w *= coverage;
+        }
         if (s.test && !compare(s.cmp, uint(saturate(src.w) * 255.0f + 0.5f), s.reference)) {
             return 3;
         }

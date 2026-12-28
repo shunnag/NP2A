@@ -63,16 +63,32 @@ static bool rs8_line_body(const RS8Packet *q, RS8PSBatch *batch, const RS8PSStat
                           bool drop_a, bool drop_b)
 {
     const RS8LineEnd *end[4] = {a,b,a,b};
+    // Smooth lines use one pixel of padding at each end and two
+    // pixels on either side. The shader reconstructs the original
+    // segment from the same snapped tangent on both halves.
+    bool smooth = q->style.cull == RS8_SMOOTH_CULL;
+    float tx = 0.f, ty = 0.f;
+    if (smooth) {
+        tx = ny;
+        ty = -nx;
+        nx *= 2.f;
+        ny *= 2.f;
+    }
     static const unsigned corners[2][6] = {{0,1,2, 2,1,3}, {1,2,0, 1,3,2}};
     for (unsigned j = 0; j < 2; ++j) {
         if (batch->visible == batch->capacity) return false;
         RS8Vertex *v = batch->position + 3*batch->visible;
         RS8PSFace *face = ps ? batch->face + batch->visible : NULL;
         for (unsigned k = 0; k < 3; ++k) {
-            unsigned i = corners[drop_b][3*j+k];
+            static const unsigned aa[6] = {0,1,2, 3,2,1};
+            unsigned i = smooth ? aa[3*j+k] : corners[drop_b][3*j+k];
             v[k] = end[i]->v;
             v[k].x += i < 2 ? -nx : nx;
             v[k].y += i < 2 ? -ny : ny;
+            if (smooth) {
+                v[k].x += i & 1 ? tx : -tx;
+                v[k].y += i & 1 ? ty : -ty;
+            }
             if (face) face->v[k] = end[i]->tex;
         }
         bool keep;
@@ -112,8 +128,13 @@ static bool rs8_line_segment(const RS8Context *ctx, RS8PSBatch *batch, const RS8
     bool last = q->primitive >= RS8_LINES_LAST;
     if (!dx && !dy) {
         int unused;
-        return !last || (q->preserve_winding & 2) || !rs8_line_pixel(a->v, false, &unused) ||
+        return !last || (q->preserve_winding & 6) || !rs8_line_pixel(a->v, false, &unused) ||
                rs8_point_quad(q, ctx->t, batch, ps, &a->v, &a->tex, 1, false, NULL);
+    }
+    if (q->style.cull == RS8_SMOOTH_CULL) {
+        float k = RS8_GRID / hypotf(dx, dy);
+        return rs8_line_body(q, batch, ps, a, b, roundf(-dy*k) / RS8_GRID, roundf(dx*k) / RS8_GRID,
+                             false, false);
     }
     if (q->preserve_winding & 2) {
         // Multisampled lines are one pixel wide perpendicular to the

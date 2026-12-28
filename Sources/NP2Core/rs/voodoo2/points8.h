@@ -125,7 +125,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
         ctx.sampled = mask;
         return !source && rs8_polygon_source(d, q, batch, ps, &ctx, program ? &vs : NULL, screen, p, lo, hi, scale);
     }
-    q->style.cull = 1;
+    q->style.cull = (q->preserve_winding & 4) ? RS8_SMOOTH_CULL : 1;
     if (line) {
         ctx.sampled = mask;
         return !source && rs8_line_source(d, q, batch, ps, &ctx, program ? &vs : NULL, screen);

@@ -328,6 +328,8 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
         return !f->mrt || scalar_state8(f, &f->extra_write[id - 190], value & 15);
     case 171: // D3DRS_BLENDOP
         return !f->output_ops || (value >= 1 && value <= 5 && scalar_state8(f, &f->blend_op, value));
+    case 176: // D3DRS_ANTIALIASEDLINEENABLE
+        return !f->smooth_lines || scalar_state8(f, &f->line_aa, !!value);
     case 175: // D3DRS_SLOPESCALEDEPTHBIAS
     case 195: // D3DRS_DEPTHBIAS
         if (!f->output9) return TRUE;
@@ -810,6 +812,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     if (f->counting) op |= RS8_COUNT_SAMPLES;
     if (clip_tl) op |= RS8_CLIP_TL;
     op |= sample_flags8(f, FALSE);
+    if (f->line_aa && f->smooth_lines && q->style.blend && !(op & RS8_AA) &&
+        (rs8_is_line(kind) || rs8_polygon_fill(kind) == RS8_FILL_WIRE))
+        q->primitive |= RS8_LINE_AA;
     // The two legacy source factors also select the destination.
     // Keep the independent render states intact across draws, including
     // failed submissions and subsequent state-block capture.

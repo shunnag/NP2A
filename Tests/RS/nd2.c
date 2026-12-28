@@ -1689,7 +1689,7 @@ static void event_wait(void)
     assert(device.gpu && !device.fence && !device.gpu_finish);
     unsigned flags = ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC | ND2_SMOOTH_565 |
                      ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 | ND2_FLOAT_TEXTURES | ND2_FLOAT_TARGETS |
-                     ND2_MIXED_TARGETS | ND2_GLIDE_DITHER | ND2_LINES | ND2_POLYGON_FILL;
+                     ND2_MIXED_TARGETS | ND2_GLIDE_DITHER | ND2_LINES | ND2_POLYGON_FILL | ND2_SMOOTH_LINES;
     assert(nd2_features3(get(ND2_GPU_FEATURES3), flags));
     unsigned a = get(ND2_GPU_FEATURES), b = get(ND2_GPU_FEATURES2), c = get(ND2_GPU_FEATURES3);
     assert(!nd2_features3(c & ~ND2_FLOAT_TEXTURES, ND2_FLOAT_TEXTURES));
@@ -1702,6 +1702,8 @@ static void event_wait(void)
     assert(!nd2_features3(c & ~ND2_LINES, ND2_LINES));
     assert(!nd2_features3(c & ~ND2_POLYGON_FILL, ND2_POLYGON_FILL));
     assert(nd2_features3(c & ~ND2_POLYGON_FILL, ND2_LINES));
+    assert(!nd2_features3(c & ~ND2_SMOOTH_LINES, ND2_LINES | ND2_SMOOTH_LINES));
+    assert(!nd2_features3(c & ~ND2_LINES, ND2_LINES | ND2_SMOOTH_LINES));
     assert(!nd2_features3(b, ND2_LINES) && !nd2_features3(~0u, ND2_LINES));
     assert(nd2_sm30(a,b,c & ~ND2_LINES) && nd2_features3(c & ~ND2_LINES, ND2_GLIDE_DITHER));
     assert(nd2_sm30(a,b,c & ~ND2_FLOAT_TEXTURES));

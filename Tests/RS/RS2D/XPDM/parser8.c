@@ -488,6 +488,29 @@ int main(void)
         assert(q->vertices == address8(op[i] == 24 ? p + bytes - 112 : v.v));
         pushes = 0;
     }
+    // A driver on an older host must never set the new wire bit.
+    BYTE segment[] = {15,0,1,0,0,0};
+    assert(state8(&f,176,1) && !f.line_aa);
+    f.smooth_lines = TRUE;
+    f.last_pixel = 0;
+    assert(state8(&f,176,1) && f.line_aa);
+    RS8Style saved_line = q->style;
+    q->style.blend = 0;
+    assert(commands(&f,segment,sizeof segment,&v,&error) && q->primitive == RS8_LINES);
+    q->style.blend = 1;
+    assert(commands(&f,segment,sizeof segment,&v,&error) && q->primitive == (RS8_LINES | RS8_LINE_AA));
+    for (unsigned n = 2; n <= 4; n += 2) {
+        f.sampling.type = n;
+        assert(commands(&f,segment,sizeof segment,&v,&error) && q->primitive == RS8_LINES);
+        assert(q->op & (n == 2 ? RS8_AA2 : RS8_AA4));
+    }
+    f.sampling.type = 0;
+    assert(state8(&f,176,0) && !f.line_aa);
+    assert(commands(&f,segment,sizeof segment,&v,&error) && q->primitive == RS8_LINES);
+    assert(pushes == 5);
+    pushes = 0;
+    q->style = saved_line;
+    f.smooth_lines = FALSE;
     f.indexed = f.lines = f.last_pixel = 0;
 #endif
     BYTE ix[] = {26, 0, 2, 0, 4, 0, 0, 0, 1, 0, 2, 0, 2, 0, 1, 0, 3, 0};

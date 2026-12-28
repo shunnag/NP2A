@@ -698,6 +698,10 @@ void start(void)
             aa_argb = aa_windowed = sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/aargbsw");
         }
+        if (!lstrcmpiA(p+1, "/lineaa") || !lstrcmpiA(p+1, "/lineaasw")) {
+            smooth_line_test = line_test = TRUE;
+            software = !lstrcmpiA(p+1, "/lineaasw");
+        }
         if (!lstrcmpiA(p+1, "/polygon") || !lstrcmpiA(p+1, "/polygonsw")) {
             polygon_test = line_test = TRUE;
             software = !lstrcmpiA(p+1, "/polygonsw");
@@ -806,6 +810,7 @@ void start(void)
                       vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
+                      smooth_line_test ? "\r\nSmooth lines, alpha, Z, PS, 49152 samples" :
                       polygon_test ? "\r\nWireframe, points, solid, VFACE, 49152 samples" :
                       line_test ? "\r\nLine lists, strips and Z, 49152 samples" :
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :

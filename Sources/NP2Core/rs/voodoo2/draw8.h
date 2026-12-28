@@ -5,6 +5,7 @@
 #include "stream.h"
 #include "transform8.h"
 #include "shade8.h"
+#include "smooth_line8.h"
 #include "glide8.h"
 #include "depth9.h"
 #include "pixel_state8.h"
@@ -349,7 +350,8 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
     // axis (perpendicular for MSAA). Bound scanlines and samples, not
     // empty corners of its potentially full-screen rectangle.
     if (rs8_is_line(q->primitive)) {
-        unsigned span = 2u * ((unsigned)(right-left) + (unsigned)(bottom-top));
+        unsigned scale = q->style.cull == RS8_SMOOTH_CULL ? 6u : 2u;
+        unsigned span = scale * ((unsigned)(right-left) + (unsigned)(bottom-top));
         if (cost > span) cost = span;
     }
     if (cost > *budget) return false;
@@ -664,7 +666,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
     for (int y = first_y; y < end_y; ++y) {
         unsigned left = clip.left, right = clip.right;
         if (!v2_span_rule(grid, (V2Point){0, y * RS8_GRID}, RS8_GRID, &left, &right,
-                          rs8_is_line(q->primitive) && !(q->preserve_winding & 2))) continue;
+                          rs8_is_line(q->primitive) && !(q->preserve_winding & 6))) continue;
         if (trim == RS8_LINE_ROW && y == last_y) continue;
         if (trim == RS8_LINE_COLUMN && (int)left <= last_x && last_x < (int)right) {
             if ((int)left == last_x) ++left;
@@ -683,6 +685,14 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             int64_t e1 = v2_side(grid[2], grid[0], sample);
             int64_t e2 = v2_side(grid[0], grid[1], sample);
             float w0 = (float)e0 * inverse, w1 = (float)e1 * inverse, w2 = (float)e2 * inverse;
+            float coverage = 1.f;
+            if (s->cull == RS8_SMOOTH_CULL) {
+                RS8SmoothLine hit = rs8_smooth_line(grid[0].x, grid[0].y, grid[1].x, grid[1].y,
+                                                   grid[2].x, grid[2].y, sample.x, sample.y);
+                if (hit.alpha == 0.f) { ++alpha; continue; }
+                coverage = hit.alpha;
+                w0 = 1.f - hit.u; w1 = hit.u; w2 = 0.f;
+            }
             float plane = rs8_depth_plane(za, zb, zc, w0, w1, w2);
             if (far_plane) plane = 1.f - plane;
             if (r->clip_tl && (plane < 0.f || plane > 1.f)) continue;
@@ -819,6 +829,11 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                         src = rs8_combine(&last->stage, factor, diffuse, src, tex, second);
                     }
                 }
+            }
+            if (coverage < 1.f) {
+                src.w *= coverage;
+                if (r->multiple) for (unsigned k = 0; k < RS8_TARGET_COUNT-1; ++k)
+                    if (written & (2u << k)) targets[k].w *= coverage;
             }
             if (s->test && !rs8_compare(s->compare, (unsigned)(rs8_normalize(src).w * 255.f + .5f), s->reference)) {
                 ++alpha;
@@ -982,9 +997,13 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
+    bool smooth = drawing && (q.primitive & RS8_LINE_AA);
+    if (smooth) q.primitive &= ~RS8_LINE_AA;
     unsigned fill = drawing ? rs8_polygon_fill(q.primitive) : 0;
     if (fill && (!d->gpu || pair || q.style.z > 1)) return ND2_INVALID;
     bool line = drawing && rs8_is_line(q.primitive);
+    if (smooth && ((!line && fill != RS8_FILL_WIRE) || q.style.z > 1)) return ND2_INVALID;
+    smooth = smooth && !r.aa && q.style.blend;
     if (line || fill == RS8_FILL_POINT) {
         if (!d->gpu || pair) return ND2_INVALID;
         q.style.bias = 0;
@@ -1073,7 +1092,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     if (drawing) {
         // Expanded points and lines use the clockwise stencil state.
         if (q.primitive == RS8_POINTS || line) r.depth = rs8_stencil_side(r.depth, 0);
-        q.preserve_winding = r.depth.d24s8 > 1;
+        q.preserve_winding = (r.depth.d24s8 > 1) | (smooth ? 4u : 0);
         if (r.aa && !(r.aa & RS8_AA_CENTER)) q.preserve_winding |= 2;
     }
     uint8_t table[64];

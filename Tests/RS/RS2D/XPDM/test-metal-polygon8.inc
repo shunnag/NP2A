@@ -1,7 +1,7 @@
 // Opposite winding and different slopes on adjacent wireframe triangles.
 // Compare both stencil operations and every colour/depth sample.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void polygon_grid(unsigned samples, unsigned path, bool point)
+static void polygon_grid(unsigned samples, unsigned path, bool point, bool smooth)
 {
     enum { N = 8, W = 16*N };
     unsigned bytes = samples*ND2_GPU_BYTES;
@@ -23,6 +23,13 @@ static void polygon_grid(unsigned samples, unsigned path, bool point)
         .bytes=N*N*60, .count=N*N, .primitive=RS8_SINGLE|(point ? RS8_FILL_POINT : RS8_FILL_WIRE),
         .style={.cull=1, .shade=2, .z=1, .write_z=1, .compare_z=8,
                 .stage={.color=2, .alpha=2}}};
+    if (smooth) {
+        assert(!point);
+        q->primitive |= RS8_LINE_AA;
+        q->style.blend = 1;
+        q->style.source = 5;
+        q->style.destination = 6;
+    }
     if (samples > 1) q->op |= (samples == 2 ? RS8_AA2 : RS8_AA4) |
                                 (((1u << samples)-1) << RS8_AA_SHIFT);
     model->tl = (RS8Transform){.width=W, .height=W, .far_z=0x3f800000};

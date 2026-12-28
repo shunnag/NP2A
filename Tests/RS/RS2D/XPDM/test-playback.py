@@ -180,7 +180,10 @@ with TemporaryDirectory() as folder:
                     assert (n, calls, delta, refused) == (frames, draws, 0, 0)
 
     for d3d9, frames, draws, faces in ((False, 18, 216, 6912), (True, 24, 48, 96)):
-        for mode, packets, expected in (("lines", 24, 216), ("polygon", 36 if d3d9 else 24, 444 if d3d9 else 252)):
+        checks = [("lines", 24, 216), ("polygon", 36 if d3d9 else 24, 444 if d3d9 else 252)]
+        if d3d9:
+            checks.append(("lineaa", 18, 84))
+        for mode, packets, expected in checks:
             for calls, extra in ((packets-1, expected), (packets, expected-2),
                                  (packets, expected+2), (packets, expected)):
                 (path / "log").write_text(f"RS8 ends={frames+6} draws={draws+calls} batches=6 "
@@ -811,7 +814,7 @@ with TemporaryDirectory() as folder:
         fog = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "fog", opt + "sw"])
         assert getattr(fog, f"rsdx{version}_mode") == "fog" and getattr(fog, f"rsdx{version}_sw")
         assert not any(getattr(fog, "rsdx9_" + name) for name in app["DX9_PROBES"])
-        for probe in ("lines", "polygon"):
+        for probe in (("lines", "polygon", "lineaa") if version == 9 else ("lines", "polygon")):
             edge = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + probe, opt + "sw"])
             assert getattr(edge, f"rsdx{version}_mode") == probe and getattr(edge, f"rsdx{version}_sw")
         tx = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aatex", opt + "sw"])
@@ -1018,6 +1021,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--rsdx9-polygon"], b"--rsdx9-polygon requires"),
+        (["--rsdx9-lineaa"], b"--rsdx9-lineaa requires"),
         (["--rsdx9-lines"], b"--rsdx9-lines requires"),
         (["--rsdx9-fog"], b"--rsdx9-fog requires"),
         (["--rsdx9-aa"], b"--rsdx9-aa requires"),
@@ -1059,6 +1063,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),
         (["--rsdx9-polygon", "--rsdx9-lines"], b"--rsdx9-polygon requires"),
+        (["--rsdx9-lineaa", "--rsdx9-polygon"], b"--rsdx9-lineaa requires"),
         (["--rsdx9-lines", "--rsdx9-fog"], b"--rsdx9-lines requires"),
         (["--rsdx9-fog", "--rsdx9-lockz"], b"--rsdx9-fog requires"),
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),

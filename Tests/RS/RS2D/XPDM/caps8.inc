@@ -170,9 +170,11 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.MaxPixelShaderValue = 8;
         c.MaxSimultaneousTextures = c.MaxTextureBlendStages = c.FVFCaps = 4;
 #ifdef RS_XPDM_GPU
-        // Texture, Z test, blending, alpha comparison and fog. No
-        // claim for the separate non-MSAA antialiased line algorithm.
+        // Texture, Z test, blending, alpha comparison and fog.
         if (primary && primary->lines) c.LineCaps = 0x1f;
+#ifdef RS_XPDM_DDI9
+        if (primary && primary->smooth_lines) c.LineCaps |= 0x20;
+#endif
         // NT5 stops sending texture bindings at the fixed-function
         // limit even for ps_1_4. Offer six stages on both paths.
         if (primary && primary->ps13) c.PixelShaderVersion = RS8_PS13;

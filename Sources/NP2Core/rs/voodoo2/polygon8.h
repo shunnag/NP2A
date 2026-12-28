@@ -127,7 +127,7 @@ static bool rs8_polygon_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS
     // The edges form a closed loop. Each corner is owned by the
     // outgoing edge, irrespective of the line-list LASTPIXEL state.
     q->primitive = wire ? RS8_LINES : RS8_POINTS;
-    q->style.cull = 1;
+    q->style.cull = (q->preserve_winding & 4) ? RS8_SMOOTH_CULL : 1;
     q->preserve_winding &= ~1u;
     if (!rs8_line_space(batch, 3*q->count, ps != NULL)) goto done;
     for (unsigned j = 0; j < tri.count; ++j) {

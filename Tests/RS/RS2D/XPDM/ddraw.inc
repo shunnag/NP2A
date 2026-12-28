@@ -672,6 +672,9 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->glide_dither = p->glide_mips && nd2_features3(features3, ND2_GLIDE_DITHER);
     p->lines = nd2_features3(features3, ND2_LINES);
     p->polygon_fill = nd2_features3(features3, ND2_LINES | ND2_POLYGON_FILL);
+#ifdef RS_XPDM_DDI9
+    p->smooth_lines = nd2_features3(features3, ND2_LINES | ND2_SMOOTH_LINES);
+#endif
     p->raster = nd2_features(features, ND2_RASTER);
     p->wait_flip = nd2_features(features, ND2_WAIT_FLIP);
     EngReleaseSemaphore(lock);

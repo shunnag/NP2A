@@ -71,7 +71,7 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, int radius, RS8Bo
 {
     int min_x = (int)q->width * RS8_GRID, min_y = (int)q->height * RS8_GRID, x1 = 0, y1 = 0;
     V2Point p[3];
-    bool line = rs8_is_line(q->primitive) && !(q->preserve_winding & 2);
+    bool line = rs8_is_line(q->primitive) && !(q->preserve_winding & 6);
     bool small = false;
     for (unsigned j = 0; j < 3; ++j) {
         // The viewport spans [-512.5,1535.5]. Leave half a pixel

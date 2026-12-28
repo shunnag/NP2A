@@ -1,8 +1,72 @@
 // Line coverage in every octant, indexed strips and model clipping.
 // Exercise the command, including an unaligned cross-page first vertex.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Independent reference. Clip a unit pixel in double precision against
+// the four sides of the segment, then evaluate the shoelace formula.
+static double line_box_area(int ax, int ay, int bx, int by, int x, int y)
+{
+    double dx = bx-ax, dy = by-ay, len = hypot(dx,dy);
+    if (!len) return 0;
+    typedef struct { double x, y; } Point;
+    Point p[2][12] = {{{-.5,-.5},{.5,-.5},{.5,.5},{-.5,.5}}};
+    double nx = dx/len, ny = dy/len;
+    double left = ((x-ax)*nx + (y-ay)*ny) / 256.;
+    double cross = ((y-ay)*nx - (x-ax)*ny) / 256.;
+    double planes[4][3] = {
+        {nx,ny,left}, {-nx,-ny,len/256.-left},
+        {-ny,nx,.5+cross}, {ny,-nx,.5-cross}
+    };
+    unsigned n = 4;
+    for (unsigned j=0; j<4 && n; ++j) {
+        double *e = planes[j];
+        Point *in = p[j&1], *out = p[1-(j&1)];
+        unsigned m = 0;
+        for (unsigned k=0; k<n; ++k) {
+            Point a=in[k], b=in[(k+1)%n];
+            double h=e[0]*a.x+e[1]*a.y+e[2], q=e[0]*b.x+e[1]*b.y+e[2];
+            if (h >= 0) out[m++]=a;
+            if ((h < 0) != (q < 0)) {
+                double t=h/(h-q);
+                out[m++]=(Point){a.x+t*(b.x-a.x), a.y+t*(b.y-a.y)};
+            }
+        }
+        assert(m <= 8);
+        n=m;
+    }
+    double area = 0;
+    for (unsigned i=0; i<n; ++i) {
+        Point a=p[0][i], b=p[0][(i+1)%n];
+        area+=a.x*b.y-b.x*a.y;
+    }
+    return .5*area;
+}
+
+static void line_corners(void)
+{
+    static const int v[][2]={{1,1},{12,45},{64,64},{128,3},{211,115},{256,100},
+        {299,220},{387,2},{701,701},{1024,291},{148,1453},{9783,913},
+        {131071,56536},{521324,185667},{300899,317827},{262144,265429},{189846,89434}};
+    unsigned count = 0;
+    for (unsigned i=0; i<sizeof v/sizeof *v; ++i)
+    for (unsigned dir=0; dir<8; ++dir)
+    for (int x=-256; x<=256; x+=32) for (int y=-256; y<=256; y+=32)
+    for (int end=0; end<=2; ++end) {
+        int dx=v[i][dir&1]*(dir&2?-1:1), dy=v[i][1-(dir&1)]*(dir&4?-1:1);
+        int ax=x-end*dx/2, ay=y-end*dy/2;
+        int bx=ax+dx, by=ay+dy;
+        int tx=(int)round(256.*dx/hypot(dx,dy)), ty=(int)round(256.*dy/hypot(dx,dy));
+        RS8SmoothLine hit=rs8_smooth_line(ax+2*ty-tx,ay-2*tx-ty,bx+2*ty+tx,by-2*tx+ty,
+                                          ax-2*ty-tx,ay+2*tx-ty,0,0);
+        double ref=line_box_area(ax,ay,bx,by,0,0);
+        assert(fabs(hit.alpha-ref) <= .5/256.+1.e-6);
+        ++count;
+    }
+    printf("RS-GPU smooth lines: %u areas within half a coverage step\n",count);
+}
+
 static void line_draw(ND2 *d)
 {
+    line_corners();
     Machine *m = d->context;
     BYTE *src = (BYTE *)m->pages + ND2_PAGE - 3;
     const unsigned one = 0x3f800000;
@@ -20,6 +84,69 @@ static void line_draw(ND2 *d)
     for (unsigned i = 0; i < 4; ++i) t->world[5*i] = t->view[5*i] = t->projection[5*i] = one;
     unsigned *plane = (unsigned *)d->gpu + ND2_GPU_WORDS;
     const unsigned c = 0xff123456;
+    // Single-sample line alpha. An axis-aligned segment has
+    // analytically known pixel areas, including fractional end caps.
+    for (unsigned direction = 0; direction < 4; ++direction)
+    for (int a = 0; a <= 3; ++a) for (int b = 0; b <= 3; ++b) {
+        RS8Packet save = *q;
+        q->style.blend = 1;
+        q->style.source = 5;
+        q->style.destination = 6;
+        q->primitive = (direction & 2 ? RS8_LINES_LAST : RS8_LINES) | RS8_LINE_AA;
+        float start = 3.f + .25f*a, end = 11.f + .25f*b, cross = 6.f + .25f*b;
+        Screen ends[] = {{start,cross,.25f,1,0xffffffffu},{end,cross,.25f,1,0xffffffffu}};
+        if (direction & 1) for (int i = 0; i < 2; ++i) {
+            float x=ends[i].x;
+            ends[i].x = ends[i].y;
+            ends[i].y = x;
+        }
+        if (direction & 2) {
+            Screen swap = ends[0]; ends[0] = ends[1]; ends[1] = swap;
+        }
+        memcpy(src, ends, sizeof ends);
+        for (int y = 0; y < 16; ++y) {
+            memset(plane+1024*y, 0, 64);
+            memset(d->gpu+ND2_GPU_WORDS+1024*y, 0xff, 32);
+        }
+        assert(point_issue(d, &call) == ND2_OK);
+        for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) {
+            float u = direction & 1 ? y : x, v = direction & 1 ? x : y;
+            float area = fmaxf(0, fminf(u+.5f,end) - fmaxf(u-.5f,start)) * fmaxf(0,1.f-fabsf(v-cross));
+            unsigned actual = plane[1024*y+x] & 0xffffff;
+            unsigned want = (unsigned)(255.f*area+.5f) * 0x10101;
+            if (actual != want) fprintf(stderr, "smooth %u (%d,%d) at %d,%d got=%x want=%x\n",
+                                        direction,a,b,x,y,actual,want);
+            assert(actual == want);
+            assert(d->gpu[ND2_GPU_WORDS+1024*y+x] == (area > 0.f ? 16384 : 65535));
+        }
+        *q = save;
+    }
+    // Across the 45-degree centreline two uncovered right triangles
+    // leave area 1-(1-1/sqrt(2))^2. The adjacent pixels each have
+    // area 1/4. Check the 8-bit result in both orders, with neither
+    // gaps nor double blending at the generated diagonal.
+    for (unsigned direction=0; direction<4; ++direction) {
+        RS8Packet save = *q;
+        q->style.blend = 1; q->style.source = 5; q->style.destination = 6;
+        q->primitive = RS8_LINES | RS8_LINE_AA;
+        Screen ends[] = {{2,2,.25f,1,0xffffffffu}, {12,12,.25f,1,0xffffffffu}};
+        if (direction & 1) { ends[0].y=12; ends[1].y=2; }
+        if (direction & 2) { Screen tmp=ends[0]; ends[0]=ends[1]; ends[1]=tmp; }
+        memcpy(src, ends, sizeof ends);
+        for (int y=0; y<16; ++y) memset(plane+1024*y, 0, 64);
+        assert(point_issue(d, &call) == ND2_OK);
+        for (int x=4; x<=10; ++x) for (int y=0; y<16; ++y) {
+            int r = abs(y - (direction & 1 ? 14-x : x));
+            unsigned want = r == 0 ? 0xe9e9e9 : r == 1 ? 0x404040 : 0;
+            assert((plane[1024*y+x] & 0xffffff) == want);
+        }
+        q->primitive = RS8_POINTS | RS8_LINE_AA;
+        assert(point_issue(d, &call) == ND2_INVALID);
+        q->primitive = RS8_LINES;
+        q->style.cull = RS8_SMOOTH_CULL;
+        assert(point_issue(d, &call) == ND2_UNSUPPORTED);
+        *q = save;
+    }
     // Integer centres. A half-way minor coordinate selects the smaller
     // ordinate, including when traversing the segment in reverse.
     for (int dx = -6; dx <= 6; ++dx) for (int dy = -6; dy <= 6; ++dy)

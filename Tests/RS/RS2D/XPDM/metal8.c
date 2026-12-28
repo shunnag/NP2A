@@ -1517,19 +1517,24 @@ int main(void)
     assert(rs8_metal_projected_formats() == 15);
     line_long_strip();
     for (unsigned path=0; path<3; ++path) for (unsigned samples=1; samples<=4; samples*=2) {
-        polygon_grid(samples, path, false);
-        polygon_grid(samples, path, true);
+        polygon_grid(samples, path, false, false);
+        polygon_grid(samples, path, true, false);
+        polygon_grid(samples, path, false, true);
     }
-    puts("RS-GPU polygon fill: 1152 triangles, 2x/4x, slope bias and both stencil faces exact on Metal, compute and replay");
+    puts("RS-GPU polygon fill: 1728 triangles, 2x/4x, slope bias and both stencil faces exact on Metal, compute and replay");
     for (unsigned f = 0; f < 4; ++f) for (unsigned path = 0; path < 3; ++path) {
-        line_grid(f, false, path, 1);
-        line_grid(f, true, path, 1);
+        line_grid_alpha(f, false, path, 1, false);
+        line_grid_alpha(f, true, path, 1, false);
+        line_grid_alpha(f, false, path, 1, true);
+        line_grid_alpha(f, true, path, 1, true);
     }
     for (unsigned path = 0; path < 3; ++path) {
-        line_grid(1, true, path, 2);
-        line_grid(3, false, path, 4);
+        line_grid_alpha(1, true, path, 2, false);
+        line_grid_alpha(3, false, path, 4, false);
+        line_grid_alpha(1, true, path, 2, true);
+        line_grid_alpha(3, false, path, 4, true);
     }
-    puts("RS-GPU 5070 lines, octants, quarter pixels, LASTPIXEL, 2x/4x exact on Metal, compute and replay");
+    puts("RS-GPU 5070 aliased + 5070 AA requests, octants, quarter pixels, LASTPIXEL, 2x/4x exact on Metal, compute and replay");
     rs8_metal_close();
     rs_v2_metal_close();
     rs8_metal_measure(NULL);

@@ -36,7 +36,7 @@ static void line_long_strip(void)
     free(input);
 }
 
-static void line_grid(unsigned fraction, bool last, unsigned path, unsigned samples)
+static void line_grid_alpha(unsigned fraction, bool last, unsigned path, unsigned samples, bool smooth)
 {
     enum { N = 13, W = N*16 };
     unsigned bytes = samples*ND2_GPU_BYTES;
@@ -57,6 +57,12 @@ static void line_grid(unsigned fraction, bool last, unsigned path, unsigned samp
         .stride=20, .bytes=N*N*40, .count=N*N, .primitive=last ? RS8_LINES_LAST : RS8_LINES,
         .style={.cull=3, .shade=2, .z=1, .write_z=1, .compare_z=8,
                 .stage={.color=2, .alpha=2}}};
+    if (smooth) {
+        q->primitive |= RS8_LINE_AA;
+        q->style.blend = 1;
+        q->style.source = 5;
+        q->style.destination = 6;
+    }
     if (samples > 1) q->op |= (samples == 2 ? RS8_AA2 : RS8_AA4) |
                                 (((1u << samples)-1) << RS8_AA_SHIFT);
     model->tl = (RS8Transform){.width=W, .height=W, .far_z=0x3f800000};
