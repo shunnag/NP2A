@@ -37,7 +37,7 @@ namespace patched {
 
 template<class Request, class Rect, class Draw>
 static auto render(Draw fn, unsigned width, unsigned join, bool fill=true, bool clip=false,
-                   double offset=0, int end=60)
+                   double offset=0, int end=60, bool deferred=false)
 {
     static_assert(sizeof(Request) == 116);
     Request q{};
@@ -49,7 +49,9 @@ static auto render(Draw fn, unsigned width, unsigned join, bool fill=true, bool 
     if (clip) segments = {{4,6,30,72}, {38,13,70,70}};
     const NPDISP_W2K_OUTPUT_BRUSH pen{false,1}, brush{false,2};
     NPDISP_W2K_OUTPUT_DIRTY result{};
-    assert(fn(&q, &segments, &pen, &brush, 20+offset, 20, end, end, &result));
+    bool accepted = fn(&q, &segments, &pen, &brush, 20+offset, 20, end, end, &result);
+    assert(accepted == !deferred);
+    if (deferred) assert(result == NPDISP_W2K_OUTPUT_DIRTY{});
     return result;
 }
 
@@ -82,7 +84,6 @@ int main()
             }
             assert(OLD(w,join,true,false,.25) == NEW(w,join,true,false,.25));
             assert(OLD(w,join,true,false,0,21) == NEW(w,join,true,false,0,21));
-            assert(OLD(w,NPDISP_W2K_OUTPUT_RECT_JOIN_ROUND) == NEW(w,NPDISP_W2K_OUTPUT_RECT_JOIN_ROUND));
             npdisp.bpp = 16;
             assert(OLD(w,join) == NEW(w,join));
             npdisp.bpp = 32;
@@ -91,4 +92,21 @@ int main()
         std::printf("%s %08x -> %08x, %u/32 changed, %u pixels\n",
                     join ? "bevel" : "miter",before,after,cases,changes);
     }
+    const auto round = unsigned(NPDISP_W2K_OUTPUT_RECT_JOIN_ROUND);
+    uint32_t before = 2166136261u;
+    for (unsigned w=1; w<=32; ++w) {
+        for (auto color : OLD(w,round)) before = (before ^ color)*16777619u;
+        for (bool fill : {false,true}) for (bool clip : {false,true}) {
+            NEW(w,round,fill,clip,0,60,true);
+        }
+        for (int bpp : {8,16}) {
+            npdisp.bpp = bpp;
+            assert(NEW(w,round) == OLD(w,round));
+        }
+        npdisp.bpp = 32;
+    }
+    // PS_ENDCAP_FLAT, counterclockwise. Other caps or directions
+    // can have a different hash for the very same rectangle record.
+    assert(before == 0xaffdbd4du);
+    std::printf("round %08x vs 67cf0eb4, 128 clean fallbacks\n",before);
 }

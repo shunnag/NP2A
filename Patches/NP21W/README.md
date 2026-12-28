@@ -22,7 +22,7 @@
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
 | [NPDISPの複数領域](rev108b7-npdisp-regions.patch) | 離れた可視領域の間にある隙間を読み出さずに一括退避 | [test-regions.py](test-regions.py) |
 | [NPDISPの拡大縮小](rev108b7-npdisp-scale.patch) | COLORONCOLORで各出力画素の中心を転送元へ写す | [修正前と修正後の比較](test-effects.py) |
-| [NPDISPの太い矩形（β8）](rev108b8-npdisp-geometric.patch) | 直角や面取りで辺が1画素ずれる問題を直す | [test-geometric.py](test-geometric.py) |
+| [NPDISPの太い矩形（β8）](rev108b8-npdisp-geometric.patch) | 直角と面取りの位置を補正し、丸い角の判定をWindowsへ戻す | [test-geometric.py](test-geometric.py) |
 | [NPDISPの補間（β8）](rev108b8-npdisp-gradient.patch) | 矩形の途中で1階調ずれる色をWindows 2000の結果に合わせる | [test-effects.py](test-effects.py) |
 | [NPDISPの線と色（β7）](rev108b7-npdisp-effects.patch) | 単色の線、グラデーション、透過色、半透明合成を32ビットの画面に描く | [test-effects.py](test-effects.py) |
 | [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
@@ -218,14 +218,29 @@ Scripts/test-rs-2d --hdi "$disk" --llvm-mingw "$llvm" --np21w-source "$src"
 ビットマップでは左端が20、右端が60ですが、β8の関数は19と59に描きます。
 [Rectangle の終点の扱い](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-rectangle)
 に加え、幾何ペンの太さと角の形を区別する必要があります。
-丸い角、端点に小数部がある場合、ペン幅が辺の長さ以上の場合、他の色数は元の処理を使います。
+直角と面取りで小数の座標を使う場合や、ペン幅が辺の長さ以上の場合は元の処理を使います。
+他の色数は変更しません。
+
+32ビット画面で丸い角を指定すると、修正案では書き込み前に `UNSUPPORTED` を返し、
+Windowsに描画を任せます。NPDISP 0.4の矩形命令にはペンの端の形、描く方向、開始点が
+含まれません。例えば同じ幅3と `PS_JOIN_ROUND` を使っても、Windows 2000で
+`PS_ENDCAP_FLAT` から `PS_ENDCAP_ROUND` へ変えると左上の1画素で結果が異なります。
+実際に送信された命令はどちらも116バイトで、角と形状を表すフラグは `0x1c` でした。
+単に半画素移動して円弧を計算してもこの違いは再現できません。
 
 [Windows用の試験](test-geometric-dib.c)は80×80画素のメモリ上のビットマップと
 実際に表示する領域に、幅1〜32のペンで同じ矩形を描きます。32ビットのデスクトップで、
 試験中は左上の小窓にマウスポインタや別の窓を重ねないようにします。
-日本語版Windows 2000 SP4で、直角と面取りの各32枚のメモリ上の画像を
-背景・線・内部の3値にして行順に集計しました。NPDISP 0.4とNP2A-RSの独立した処理では
-64件が本体へ届き、表示側の409,600画素が一致しました。
+日本語版Windows 2000 SP4で、角の形3種類、幅32種類、方向2通り、端の形3種類を
+組み合わせて、メモリ上の画像と画面を比較しました。NPDISP 0.4とNP2A-RSで576件、
+計3,686,400画素が一致しました。RSでは、丸い角のうち、調べた条件で同じ輪郭に
+なる16種類の幅を処理し、それ以外の96件をWindowsに戻しました。
+
+メモリ上では通常の矩形に加え、四隅それぞれから始まる閉じたパスと、
+塗りつぶしの有無を変えて、計5,760件の輪郭を比較します。結果の中央の列は、
+幅ごとに輪郭が一定なら下位から順に1を立てます。直角と面取りは `ffffffff`、
+丸い角は `555555d1` です。先頭の列は端を平らにして反時計回りに描いた矩形の
+背景・線・内部を3値にして幅1から32まで行順に集計した値です。
 
 ```sh
 i686-w64-mingw32-clang -march=i486 -mno-sse -mno-mmx -Oz -ffreestanding \
@@ -238,8 +253,10 @@ python3 Patches/NP21W/test-geometric.py /path/to/np21w-src-rev108-scanlines-v2.z
 ```
 
 [Mac側の試験](test-geometric.py)はβ8のソースから矩形と切り抜きの関数を取り出し、
-修正前後で同じ64枚を作ります。各行の最終書き込みを試験側で受け、線と内部の重なりも検出します。
+直角と面取りで修正前後の64枚ずつを比べます。各行の最終書き込みを試験側で受け、線と内部の重なりも検出します。
 Win32とx64で確認したのは元のファイルと修正後のファイルのコンパイルまでです。
+丸い角ではβ8の集計値が `affdbd4d`、Windows 2000は `67cf0eb4` です。
+修正案で塗りつぶしと切り抜きを変えた128件が書き込み前にWindowsへ戻ることを確認しました。
 Windows版NP21/W本体での実行は未確認です。
 
 | 角の形 | β8 の集計値 | 修正後とWindows 2000の集計値 | 変わった枚数 | 変わった画素数 |

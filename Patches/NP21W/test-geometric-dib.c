@@ -30,12 +30,27 @@ static Image dib(HDC screen)
     return (Image){dc,bits};
 }
 
-static void draw(HDC dc, HPEN pen, HBRUSH brush)
+// A closed path can still depend on the cap and on its first
+// corner. The NPDISP 0.4 rectangle record contains neither.
+static void draw(HDC dc, HPEN pen, HBRUSH brush, int dir, int corner)
 {
     int saved = SaveDC(dc);
     CHECK(saved && PatBlt(dc, 0, 0, SIDE, SIDE, WHITENESS));
-    CHECK(SelectObject(dc, pen) && SelectObject(dc, brush));
-    CHECK(Rectangle(dc, 20, 20, 61, 61));
+    CHECK(SetArcDirection(dc, dir) && SelectObject(dc, pen));
+    CHECK(SelectObject(dc, brush ? brush : GetStockObject(NULL_BRUSH)));
+    if (corner < 0) {
+        CHECK(Rectangle(dc, 20, 20, 61, 61));
+    } else {
+        CHECK(BeginPath(dc));
+        for (int i=0; i<4; ++i) {
+            int j = (corner + (dir == AD_CLOCKWISE ? i : 4-i)) % 4;
+            int x = (j==0 || j==3) ? 20 : 60;
+            int y = j<2 ? 20 : 60;
+            CHECK(i ? LineTo(dc,x,y) : MoveToEx(dc,x,y,NULL));
+        }
+        CHECK(CloseFigure(dc) && EndPath(dc));
+        CHECK(brush ? StrokeAndFillPath(dc) : StrokePath(dc));
+    }
     CHECK(RestoreDC(dc, saved));
 }
 
@@ -51,33 +66,58 @@ void start(void)
     LOGBRUSH solid = {BS_SOLID, RGB(48,103,227), 0};
     HBRUSH brush = CreateSolidBrush(RGB(24,193,60));
     CHECK(brush);
-    DWORD sums[2] = {2166136261u,2166136261u};
-    unsigned errors[2] = {0}, cases[2] = {0};
-    for (unsigned k=0; k<2; ++k) {
-        unsigned style = PS_GEOMETRIC | PS_SOLID | PS_ENDCAP_FLAT | (k ? PS_JOIN_BEVEL : PS_JOIN_MITER);
-        for (unsigned w=1; w<=32; ++w) {
+    static const DWORD joins[] = {PS_JOIN_MITER,PS_JOIN_BEVEL,PS_JOIN_ROUND};
+    static const DWORD caps[] = {PS_ENDCAP_FLAT,PS_ENDCAP_ROUND,PS_ENDCAP_SQUARE};
+    static BYTE baseline[PIXELS];
+    DWORD sums[3] = {2166136261u,2166136261u,2166136261u};
+    DWORD consistent[3] = {0};
+    unsigned errors[3] = {0}, cases[3] = {0};
+    for (int k=0; k<3; ++k) for (unsigned w=1; w<=32; ++w) {
+        BOOL same = TRUE;
+        for (int direction=0; direction<2; ++direction) for (int cap=0; cap<3; ++cap) {
+            int dir = direction ? AD_CLOCKWISE : AD_COUNTERCLOCKWISE;
+            DWORD style = PS_GEOMETRIC | PS_SOLID | joins[k] | caps[cap];
             HPEN pen = ExtCreatePen(style, w, &solid, 0, NULL);
             CHECK(pen);
-            draw(reference.dc, pen, brush);
-            draw(screen, pen, brush);
-            CHECK(DeleteObject(pen));
-            CHECK(BitBlt(readback.dc, 0, 0, SIDE, SIDE, screen, 0, 0, SRCCOPY) && GdiFlush());
-            unsigned prior = errors[k];
-            for (unsigned i=0; i<PIXELS; ++i) {
-                DWORD color = reference.bits[i] & 0xffffff;
-                CHECK(color == 0xffffff || color == 0x3067e3 || color == 0x18c13c);
-                DWORD index = color == 0xffffff ? 0 : color == 0x3067e3 ? 1 : 2;
-                sums[k] = (sums[k] ^ index) * 16777619u;
-                errors[k] += (readback.bits[i] & 0xffffff) != color;
+            for (int corner=-1; corner<4; ++corner) for (int unfilled=0; unfilled<2; ++unfilled) {
+                BOOL display = corner < 0 && !unfilled;
+                BOOL first = display && !direction && !cap;
+                draw(reference.dc, pen, unfilled ? NULL : brush, dir, corner);
+                if (display) {
+                    draw(screen, pen, brush, dir, corner);
+                    CHECK(BitBlt(readback.dc, 0, 0, SIDE, SIDE, screen, 0, 0, SRCCOPY));
+                }
+                CHECK(GdiFlush());
+                unsigned prior = errors[k];
+                for (unsigned i=0; i<PIXELS; ++i) {
+                    DWORD color = reference.bits[i] & 0xffffff;
+                    CHECK(color == 0xffffff || color == 0x3067e3 || color == 0x18c13c);
+                    BYTE index = color == 0xffffff ? 0 : color == 0x3067e3 ? 1 : 2;
+                    if (first) {
+                        baseline[i] = index;
+                        sums[k] = (sums[k] ^ index) * 16777619u;
+                    }
+                    BYTE expected = unfilled && baseline[i] == 2 ? 0 : baseline[i];
+                    if (index != expected) same = FALSE;
+                    if (display && (readback.bits[i] & 0xffffff) != color) ++errors[k];
+                }
+                cases[k] += errors[k] != prior;
             }
-            cases[k] += errors[k] != prior;
+            CHECK(DeleteObject(pen));
         }
+        if (same) consistent[k] |= 1u << (w-1);
     }
-    BOOL ok = !errors[0] && !errors[1] && sums[0] == 0x535ebc45 && sums[1] == 0xdae02f95;
-    wsprintfA(message, "DIB vs screen, 409600 pixels\r\n"
-              "Miter %08lx  %u/32 differ, %u pixels\r\n"
-              "Bevel %08lx  %u/32 differ, %u pixels",
-              sums[0], cases[0], errors[0], sums[1], cases[1], errors[1]);
+    BOOL ok = !errors[0] && !errors[1] && !errors[2] && sums[0] == 0x535ebc45 &&
+              sums[1] == 0xdae02f95 && sums[2] == 0x67cf0eb4 &&
+              consistent[0] == 0xffffffffu && consistent[1] == 0xffffffffu &&
+              consistent[2] == 0x555555d1;
+    wsprintfA(message, "DIB hash / invariant widths / screen differences\r\n"
+              "Miter %08lx  %08lx  %u/192  %u pixels\r\n"
+              "Bevel %08lx  %08lx  %u/192  %u pixels\r\n"
+              "Round %08lx  %08lx  %u/192  %u pixels",
+              sums[0], consistent[0], cases[0], errors[0],
+              sums[1], consistent[1], cases[1], errors[1],
+              sums[2], consistent[2], cases[2], errors[2]);
     MessageBoxA(NULL, message, "Geometric rectangles", MB_OK | MB_SETFOREGROUND |
                 (ok ? MB_ICONINFORMATION : MB_ICONERROR));
     ExitProcess(ok ? 0 : 1);
