@@ -249,13 +249,13 @@
         float4 step = affine ? float4(t.y, -u.y, -t.x, u.x) * (65536.f * inverse) :
             rs8_quad_steps(uint(point.x) >> 8, uint(point.y) >> 8, float4(w, 0.f), rhw, u.x, u.y, t.x, t.y,
                            65536.f * inverse);
-        if (m.image.levels > 1 && (m.s.t.mip & 3u) == 2)
+        if (directDXT5 || (m.image.levels > 1 && (m.s.t.mip & 3u) == 2))
             g.a = rs8_quad_gradient(step, a.uv, first.uv, last.uv);
         if (m.second.levels > 1 && (m.t1.mip & 3u) == 2)
             g.b = rs8_quad_gradient(step, a.uv1, first.uv1, last.uv1);
         if (m.third.levels > 1 && (m.t2.mip & 3u) == 2)
             g.c = rs8_quad_gradient(step, a.uv2, first.uv2, last.uv2);
-        if (!m.s.test || any(e < 0)) return;
+        if ((!directDXT5 && !m.s.test) || any(e < 0)) return;
         if (!affine) {
             float d = w.x * rhw.x + w.y * rhw.y + w.z * rhw.z;
             if (!(d > 0.f)) return;
@@ -291,7 +291,18 @@
         if (!m.depth.d24s8 && m.s.z && !compare(m.s.compareZ, z, pixel.value.y)) return pixel;
         meshColors(v, m.s);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
-        float4 color = meshLayers(v.diffuse, v.secondary, v.uv, v.uv1, v.uv2, g, m, ram);
+        float4 color;
+        if (directDXT5) {
+            // The selector proved T0.xy is the only texture input.
+            if (!all(abs(v.uv) <= 0x1p27f)) return pixel;
+            // Run the same ALU as the ordinary vs_1_1 pixel path.
+            device const RS8PSState *ps = reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1));
+            float4 tc[4] = {float4(v.uv,0.f,1.f)}, grad[4] = {g.a};
+            float4 lod = float4(vsLod(g.a, ps->map[0].face[0], ps->map[0].stage), 0.f, 0.f, 0.f);
+            float unused = 0.f;
+            color = v.diffuse;
+            if (!rs8_ps_pixel(ram, ps, tc, lod, grad, &color, v.secondary, &unused)) return pixel;
+        } else color = meshLayers(v.diffuse, v.secondary, v.uv, v.uv1, v.uv2, g, m, ram);
         return meshFinish(m, pixel, color, v.secondary, v.position, z, v.wide, !front);
     }
     )

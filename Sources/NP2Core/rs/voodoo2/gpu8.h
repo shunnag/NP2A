@@ -46,6 +46,7 @@ typedef struct {
     RS8Edges edges;
 } RS8Face;
 
+enum { RS8_DXT5_DIRECT = 1, RS8_DXT5_XY };
 typedef struct {
     RS8Image image;
     RS8Style style;
@@ -55,6 +56,7 @@ typedef struct {
     // immutable texture snapshot and this command's first face.
     unsigned program, first;
     // Host-only sampler hint. Never populated from the wire packet.
+    // RS8_DXT5_XY needs only T0.xy and can use the clipped vertex cache.
     unsigned direct_dxt5;
     RS8Output9 output;
     RS8Depth9 depth;

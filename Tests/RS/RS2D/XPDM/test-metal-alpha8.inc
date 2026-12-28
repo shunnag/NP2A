@@ -95,7 +95,7 @@ static void mesh_alpha_ramp(bool program, bool replay)
 // equal. With twice the W on the right, U=1/4 and U=1 project to
 // U=1/2. Vary the texture coordinate around that boundary and vary
 // depth independently so two forms of rounding are observable.
-static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool test)
+static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool test, bool pixel)
 {
     if (!replay && !rs8_metal_alpha_supported()) return;
     enum { N = 32, C = 16, F = C*C, W = C*N };
@@ -122,6 +122,23 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
     t.projection[0] = t.projection[5] = t.projection[10] = t.projection[11] = 0x3f800000;
     t.projection[14] = 0xbc000000; // Z = W - 1/128
+    RS8PSState ps = {0};
+    if (pixel) {
+        // TEX t0, MOV r0,t0. Both sides of the DXT5 block have
+        // white colour, with alpha 0 on the left and 253 on the right.
+        assert(program);
+        RS8PSCode fn = {.size = 5, .code = {66, 0xb00f0000, 1, 0x800f0000, 0xb0e40000}};
+        assert(rs8_ps_decode(&ps.program, &fn));
+        ps.map[0].face[0] = (RS8Image){.width = 4, .height = 4, .levels = 1,
+            .format = RS8_DXT5, .offset = {XPDM_HEAP}, .pitch = {16}};
+        ps.map[0].stage = (RS8Stage){.u = 1, .v = 1, .min = 2, .mag = 2, .mip = 2};
+        uint64_t a = 0xfd00;
+        for (unsigned i = 0; i < 16; ++i)
+            if (i & 2) a |= UINT64_C(1) << (16 + i*3);
+        memcpy(d.pixels + XPDM_HEAP/4, &a, 8);
+        d.pixels[XPDM_HEAP/4 + 2] = 0xffffffff;
+        q.image = (RS8Image){0};
+    }
     if (packed) q.op |= RS8_D24S8;
     // Single-level textures with no cutout still need precise D24.
     q.style.test = test;
@@ -144,7 +161,11 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     }
     RS8Target gpu, cpu;
     assert(rs8_target(&gpu,NULL,1,&d,&q) && rs8_target(&cpu,NULL,1,&ref,&q));
-    assert(rs8_mesh_triangles(&d,&gpu,&t,program ? &bind : NULL));
+    unsigned cached = rs8_metal_alpha_hits(program);
+    if (pixel) {
+        assert(rs8_mesh_program(&d, &gpu, &t, &bind, &ps));
+        assert(rs8_queue.map.materials[0].direct_dxt5 == RS8_DXT5_XY);
+    } else assert(rs8_mesh_triangles(&d,&gpu,&t,program ? &bind : NULL));
     assert(rs8_queue.materials == 1 && rs8_queue.mesh_bytes);
     RS8Queue copy = rs8_queue;
     copy.view[0] = cpu.view[0];
@@ -154,6 +175,7 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     rs8_flush();
     mesh_error = false;
     assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+    if (pixel && rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(true) == cached + 1);
     unsigned hits = 0;
     for (unsigned i = 0; i < F; ++i) for (unsigned y = 2; y <= 14; ++y) {
         unsigned at = (i/C*N+y)*cpu.view[0].stride + i%C*N + 16;

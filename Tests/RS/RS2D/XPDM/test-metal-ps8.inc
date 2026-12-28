@@ -135,7 +135,11 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
             s->stage.v = 1;
             s->face[0].format = RS8_DXT5;
             assert(rs8_append_level(s->face, XPDM_HEAP + 256, 32));
-            assert(rs8_ps_direct_dxt5(&env));
+            assert(rs8_ps_dxt5_path(&env, false) == RS8_DXT5_DIRECT);
+            assert(rs8_ps_dxt5_path(&env, true) == (j == 9 ? RS8_DXT5_DIRECT : RS8_DXT5_XY));
+            RS8PSState volume = env;
+            volume.map[0].depth = 4;
+            assert(rs8_ps_dxt5_path(&volume, true) != RS8_DXT5_XY);
 #define EXCLUDE_DIRECT(field, val) do { RS8PSState t = env; t.field = val; \
                                         assert(!rs8_ps_direct_dxt5(&t)); } while (0)
             EXCLUDE_DIRECT(program.addressing, 0);

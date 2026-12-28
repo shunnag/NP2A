@@ -2,7 +2,7 @@
 // lighting or vs_1_1. The immutable source remains available for replay.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static id<MTLComputePipelineState> rs8_alpha_prepare[2];
-static id<MTLRenderPipelineState> rs8_alpha_render, rs8_alpha_tint;
+static id<MTLRenderPipelineState> rs8_alpha_render, rs8_alpha_tint, rs8_alpha_dxt5;
 enum { RS8_CACHED_FORMATS = RS8_DXT1_ARGB - RS8_ONLY_DXT1 + 1 };
 static id<MTLRenderPipelineState> rs8_alpha_format[RS8_CACHED_FORMATS];
 static id<MTLBuffer> rs8_alpha_vertices;
@@ -22,6 +22,7 @@ static void rs8_alpha_open(id<MTLLibrary> lib)
     rs8_alpha_render = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_FIXED_VS);
     if (!rs8_alpha_render) return;
     rs8_alpha_tint = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_ARGB_TINT);
+    rs8_alpha_dxt5 = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_DIRECT_DXT5);
     for (unsigned i = 0; i < 2; ++i) {
         id<MTLFunction> f = [lib newFunctionWithName:i ? @"rs8PrepareVS" : @"rs8PrepareMesh"];
         NSError *error = nil;
@@ -48,6 +49,7 @@ static void rs8_alpha_close(void)
     DROP(rs8_alpha_prepare[1]);
     DROP(rs8_alpha_render);
     DROP(rs8_alpha_tint);
+    DROP(rs8_alpha_dxt5);
     DROP(rs8_alpha_vertices);
 }
 
@@ -79,9 +81,11 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         const RS8MeshDraw *d = draw + i;
         const RS8Material *m = materials + i;
         if (!d->count || d->indices == UINT32_MAX || !d->vertices || d->vertices > d->count ||
-            d->vertices > RS8_ALPHA_LIMIT - total || !rs8_alpha_prepare[!!d->program] ||
-            m->program || !rs8_active(&m->image) || m->style.stage.color == 1 ||
-            !rs8_cached_coordinates(m, center)) continue;
+            d->vertices > RS8_ALPHA_LIMIT - total || !rs8_alpha_prepare[!!d->program]) continue;
+        if (m->program) {
+            if (!d->program || m->direct_dxt5 != RS8_DXT5_XY || !rs8_alpha_dxt5) continue;
+        } else if (!rs8_active(&m->image) || m->style.stage.color == 1 ||
+                   !rs8_cached_coordinates(m, center)) continue;
         offset[i] = total * RS8_ALPHA_STRIDE + 1;
         total += d->vertices;
     }

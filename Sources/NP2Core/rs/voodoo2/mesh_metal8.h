@@ -129,6 +129,12 @@ bool rs8_metal_tint(const RS8Material *m) { return rs8_argb_tint(m); }
 static id<MTLRenderPipelineState> rs8_cached_pipeline(const RS8Material *m, bool vs)
 {
     (void)vs; // Only verification distinguishes the source of cached vertices.
+    if (m->program) {
+#ifdef RS8_VERIFY
+        ++rs8_direct_hits[1];
+#endif
+        return rs8_alpha_dxt5;
+    }
     if (rs8_alpha_tint && rs8_argb_tint(m)) {
 #ifdef RS8_VERIFY
         rs8_format_mask |= vs ? 32 : 64;

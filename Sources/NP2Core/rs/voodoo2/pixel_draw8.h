@@ -503,6 +503,16 @@ static bool rs8_ps_direct_dxt5(const RS8PSState *ps)
            t->min == 2 && t->mag == 2 && t->mip == 2;
 }
 
+static unsigned rs8_ps_dxt5_path(const RS8PSState *ps, bool indexed)
+{
+    if (!rs8_ps_direct_dxt5(ps)) return 0;
+    // The vertex cache only carries XY. TEXKILL can inspect a third
+    // component or another register, so leave it on the full VS path.
+    const RS8PSProgram *p = &ps->program;
+    if (indexed && p->addressing == 1 && p->coords == 1 && !ps->map[0].depth) return RS8_DXT5_XY;
+    return RS8_DXT5_DIRECT;
+}
+
 // Keep all faces in issue order, even across fixed and programmable
 // draws. Preflight the whole packet before committing any queue entry.
 // The aligned program, extra vertex attributes and texels form an
@@ -540,8 +550,9 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
     a->region.features |= RS8_PIXEL_PROGRAM;
     if (ps->model20) a->region.features |= RS8_PIXEL_PROGRAM20;
     a->used = (a->used + 15u) & ~15u;
-    a->map.materials[a->materials - 1].program = a->used + 1;
-    a->map.materials[a->materials - 1].direct_dxt5 = rs8_ps_direct_dxt5(ps);
+    RS8Material *m = a->map.materials + (a->materials - 1);
+    m->program = a->used + 1;
+    m->direct_dxt5 = rs8_ps_dxt5_path(ps, !batch);
     RS8PSState *copy = (RS8PSState *)(a->map.textures + a->used);
     memcpy(copy, ps, size);
     unsigned uv = (unsigned)sizeof(RS8PSFace) * faces;
