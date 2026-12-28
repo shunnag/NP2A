@@ -1392,6 +1392,8 @@ int main(void)
     }
     // This case exercises specialized pipelines too. Keep it after
     // the cold-start and per-grid specialization checks above.
+    for (unsigned i = 0; i < 8; ++i) mesh_alpha_perspective(i & 1, i & 2, i & 4);
+    puts("RS-GPU perspective alpha, D16 and D24S8: fixed and programmable vertices agree with replay");
     mesh_adjacent_mips();
     puts("RS-GPU derivatives at shared edges, repeated UVs and guard-band mips exact on Metal and replay");
     mesh_target_alpha();

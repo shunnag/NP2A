@@ -91,6 +91,80 @@ static void mesh_alpha_ramp(bool program, bool replay)
     free(d.gpu);
 }
 
+// At x=16 the screen weights of the left and right vertices are
+// equal. With twice the W on the right, U=1/4 and U=1 project to
+// U=1/2. Vary the texture coordinate around that boundary and vary
+// depth independently so two forms of rounding are observable.
+static void mesh_alpha_perspective(bool program, bool replay, bool packed)
+{
+    if (!replay && !rs8_metal_alpha_supported()) return;
+    enum { N = 32, C = 16, F = C*C, W = C*N };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
+    unsigned stride = program ? 24 : 20;
+    RS8Packet q = {.op = program ? RS8_VS_DRAW : RS8_MODEL, .version = RS8_VERSION_XRGB,
+        .cards = 1, .size = sizeof q, .width = W, .height = W,
+        .vertices = 0x100000, .bytes = 3*F*stride, .stride = stride,
+        .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = F,
+        .fvf = program ? 3 : 0x102,
+        .style = {.z = 1, .write_z = 1, .compare_z = 8, .test = 1, .compare = 7, .reference = 127,
+                  .shade = 2, .cull = 1, .stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                      .u = 3, .v = 3, .min = 2, .mag = 2, .mip = 1}},
+        .image = {.width = 2, .height = 1, .levels = 1, .format = RS8_8888,
+                  .offset = {XPDM_HEAP}, .pitch = {8}}};
+    d.pixels[XPDM_HEAP/4] = 0x00ffffff;
+    d.pixels[XPDM_HEAP/4+1] = 0xfdffffff;
+    RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[10] = t.projection[11] = 0x3f800000;
+    t.projection[14] = 0xbc000000; // Z = W - 1/128
+    if (packed) q.op |= RS8_D24S8;
+    RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+    *vs = (RS8VSCode){.input = {4,(16<<8)+2}, .size = 6, .code = {
+        1,0xc00f0000,0x90e40000, 1,0xe00f0000,0x90e40001}};
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < F; ++i) for (unsigned j = 0; j < 3; ++j) {
+        float w = (1.f + i/128.f) * (j == 1 ? 2.f : 1.f);
+        float x = (i%C)*N + (j == 1 ? 31 : 1);
+        float y = (i/C)*N + (j == 2 ? 31 : 1);
+        float *v = (float *)(input + (3*i+j)*stride);
+        v[0] = (x*2/W-1)*w;
+        v[1] = (1-y*2/W)*w;
+        v[2] = program ? w - 1.f/128 : w;
+        if (program) v[3] = w;
+        v[stride/4-2] = (j == 1 ? 1.f : .25f) + ((int)(i%5)-2)*0x1p-23f;
+        v[stride/4-1] = .5f;
+        ix[3*i+j] = 3*i + (j && (i&1) ? 3-j : j);
+    }
+    RS8Target gpu, cpu;
+    assert(rs8_target(&gpu,NULL,1,&d,&q) && rs8_target(&cpu,NULL,1,&ref,&q));
+    assert(rs8_mesh_triangles(&d,&gpu,&t,program ? &bind : NULL));
+    assert(rs8_queue.materials == 1 && rs8_queue.mesh_bytes);
+    RS8Queue copy = rs8_queue;
+    copy.view[0] = cpu.view[0];
+    assert(rs8_mesh_recover(&copy,0));
+    RS8Stats before = rs8_stats;
+    mesh_error = replay;
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+    unsigned hits = 0;
+    for (unsigned i = 0; i < F; ++i) for (unsigned y = 2; y <= 14; ++y) {
+        unsigned at = (i/C*N+y)*cpu.view[0].stride + i%C*N + 16;
+        hits += packed ? cpu.view[0].d24s8[at] != 0 : cpu.view[0].depth[at] != 0;
+    }
+    assert(hits > 1000 && hits < 2400);
+    assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+    free(ref.gpu);
+}
+
 // One command stream switches between prepared T&L, an ordinary
 // projected quad, prepared VS, two ordinary T&L draws, varying W and
 // a clipped VS quad. The four sample positions straddle each cutout.

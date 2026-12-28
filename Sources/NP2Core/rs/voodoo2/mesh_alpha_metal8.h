@@ -6,7 +6,7 @@ static id<MTLRenderPipelineState> rs8_alpha_render, rs8_alpha_tint;
 enum { RS8_CACHED_FORMATS = RS8_DXT1_ARGB - RS8_ONLY_DXT1 + 1 };
 static id<MTLRenderPipelineState> rs8_alpha_format[RS8_CACHED_FORMATS];
 static id<MTLBuffer> rs8_alpha_vertices;
-enum { RS8_ALPHA_STRIDE = 80, RS8_ALPHA_LIMIT = 4 * RS8_MAX_VERTICES };
+enum { RS8_ALPHA_STRIDE = 64, RS8_ALPHA_LIMIT = 4 * RS8_MAX_VERTICES };
 #ifdef RS8_VERIFY
 static unsigned rs8_alpha_hits[2];
 static bool rs8_alpha_disabled;

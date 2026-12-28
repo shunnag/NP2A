@@ -5,11 +5,13 @@
     @"\n#ifdef RS8_BARYCENTRICS\n"
     MSL8(
     struct AlphaVertex {
-        float4 position, diffuse, secondary;
+        float4 position;
         float2 uv, uv1, uv2;
         int2 grid;
+        uchar4 diffuse, secondary;
+        float2 depth;
     };
-    static_assert(sizeof(AlphaVertex) == 80, "indexed alpha vertex");
+    static_assert(sizeof(AlphaVertex) == 64, "indexed alpha vertex");
     // Negative coordinates are valid inside the 1.5 W guard band in
     // lighting8.h. Reserve a value outside every legal viewport.
     constant int invalidGrid = -0x40000000;
@@ -20,9 +22,21 @@
         float2 xy = fma(p.xy * (1.f / p.w), c.viewport.zw, c.viewport.xy);
         return int2(round(xy * 256.f));
     }
+    // Both vertex paths quantize colours to 8 bits before interpolation.
+    // Cache the integer values and use the space to carry both ends of
+    // the depth range, as in rs8_project. Compute each quotient once.
+    inline AlphaVertex alphaVertex(float4 p, float4 diffuse, float4 secondary, float2 u, float2 v,
+                                    float2 t, constant RS8MeshState &c) {
+        int2 grid = alphaGrid(p, c);
+        float2 z = float2(0);
+        if (grid.x != invalidGrid) {
+            z = projectedDivide(float2(p.z, p.w - p.z), p.w);
+            z.x = fma(c.guard.w - c.guard.z, saturate(z.x), c.guard.z);
+        }
+        return {p, u, v, t, grid, uchar4(diffuse * 255.f + .5f), uchar4(secondary * 255.f + .5f), z};
+    }
     inline AlphaVertex alphaOutput(VSOutput v, constant RS8MeshState &c) {
-        return {v.position, v.diffuse, v.secondary, v.t0.xy, v.t1.xy,
-                v.t2.xy, alphaGrid(v.position, c)};
+        return alphaVertex(v.position, v.diffuse, v.secondary, v.t0.xy, v.t1.xy, v.t2.xy, c);
     }
     kernel void rs8PrepareVS(uint id [[thread_position_in_grid]],
                              device const uint *raw [[buffer(0)]],
@@ -44,8 +58,7 @@
                                device AlphaVertex *dst [[buffer(3)]]) {
         float4 eye;
         MeshOutput v = meshAttributes(id, raw, c, eye);
-        dst[id] = AlphaVertex{v.position, v.diffuse, v.secondary, v.uv,
-                              v.uv1, v.uv2, alphaGrid(v.position, c)};
+        dst[id] = alphaVertex(v.position, v.diffuse, v.secondary, v.uv, v.uv1, v.uv2, c);
     }
     vertex MeshOutput rs8AlphaVertex(uint id [[vertex_id]], device const AlphaVertex *src [[buffer(0)]],
                                      constant RS8MeshState &c [[buffer(1)]]) {
@@ -53,7 +66,9 @@
         // Keep the original clip position for intersections below. The
         // subpixel nudge only applies to coverage in the rasterizer.
         float4 p = meshCoverage(a.position, c);
-        return {p, a.diffuse, a.secondary, a.diffuse, a.secondary, a.uv, a.uv1, a.uv2, c.material, c.wide,
+        float4 diffuse = float4(a.diffuse) * (1.f/255.f);
+        float4 secondary = float4(a.secondary) * (1.f/255.f);
+        return {p, diffuse, secondary, diffuse, secondary, a.uv, a.uv1, a.uv2, c.material, c.wide,
                 float2(p.z, p.w - p.z), c.guard.zw};
     }
 
@@ -62,6 +77,10 @@
     }
     inline float2 alphaUV(float2 a, float2 b, float2 c, float3 w, float4 hi, float4 lo, float inverse) {
         return rs8_affine_uv(w.x*a + w.y*b + w.z*c, a, b, c, hi, lo, inverse);
+    }
+    inline float2 alphaProjected(float2 a, float2 b, float2 c, float3 w, float3 rw, float d) {
+        float2 uv = w.x * (a * rw.x) + w.y * (b * rw.y) + w.z * (c * rw.z);
+        return rs8_constant_uv(projectedDivide(uv, d), a, b, c);
     }
     // Match rs8_clip_attributes, interpolating from the inside endpoint
     // even when another triangle traverses the same edge backwards.
@@ -99,21 +118,68 @@
     inline bool guardTriangle(thread const AlphaVertex &a, thread AlphaVertex &b,
                               thread AlphaVertex &c, float4 viewport) {
         // Two edges ending on the same plane still bound one triangle.
-        // A fan can have several gradients. Keep its native derivatives.
+        // guardQuad handles a single cut that leaves two triangles.
         int plane = guardCorner(a, b, viewport);
         return plane && plane == guardCorner(a, c, viewport);
     }
+    // Use the same fan origin as rs8_clip_before. A single corner
+    // outside one guard plane can leave two different mip gradients.
+    inline bool mipBefore(float2 a, float2 b) {
+        if (abs(a.y) != abs(b.y)) return abs(a.y) > abs(b.y);
+        if (a.y != b.y) return a.y < b.y;
+        if (abs(a.x) != abs(b.x)) return abs(a.x) > abs(b.x);
+        return a.x < b.x;
+    }
+    inline void mipOrder(thread AlphaVertex &a, thread AlphaVertex &b) {
+        if (mipBefore(b.position.xy, a.position.xy)) {
+            AlphaVertex t = a;
+            a = b;
+            b = t;
+        }
+    }
+    inline bool guardQuad(thread AlphaVertex &a, thread AlphaVertex &b, thread AlphaVertex &c,
+                          float4 viewport, int2 point) {
+        mipOrder(a, b);
+        mipOrder(a, c);
+        mipOrder(b, c);
+        bool outsideA = a.grid.x == invalidGrid;
+        bool outsideC = c.grid.x == invalidGrid;
+        AlphaVertex left = outsideA ? c : a;
+        AlphaVertex right = outsideA || outsideC ? b : c;
+        AlphaVertex i = outsideA ? a : outsideC ? c : b;
+        AlphaVertex j = i;
+        if (all(abs(i.position.xy) > 1.5f * i.position.w)) return false;
+        int plane = guardCorner(left, i, viewport);
+        if (!plane || plane != guardCorner(right, j, viewport)) return false;
+        // Cyclic clipping begins with the edge from C to A.
+        AlphaVertex fourth = outsideC ? j : c;
+        AlphaVertex origin = outsideA || outsideC ? i : a;
+        AlphaVertex second = outsideA ? j : outsideC ? a : i;
+        AlphaVertex third = outsideA || outsideC ? b : j;
+        int2 diagonal = third.grid - origin.grid;
+        long side = alphaEdge(diagonal, point - origin.grid);
+        long ref = alphaEdge(diagonal, second.grid - origin.grid);
+        if (!ref) return false;
+        bool first = (side > 0) == (ref > 0);
+        if (!side) first = (ref > 0) == (diagonal.y < 0 || (!diagonal.y && diagonal.x > 0));
+        a = origin;
+        b = first ? second : third;
+        c = first ? third : fourth;
+        return true;
+    }
     inline void alphaInterpolate(thread MeshOutput &v, thread Gradients &g, int2 point, constant Material &m,
                                   device const AlphaVertex *src, device const uint *indices,
-                                  device const RS8MeshState *state) {
+                                  device const RS8MeshState *state, thread uint &depth, bool snappedZ) {
         AlphaVertex a = src[indices[0]], b = src[indices[1]], c = src[indices[2]];
         bool3 valid = int3(a.grid.x, b.grid.x, c.grid.x) != invalidGrid;
         bool clipped = !all(valid);
         if (clipped) {
-            if (int(valid.x) + int(valid.y) + int(valid.z) != 1) return;
             float4 viewport = state[v.material].viewport;
-            if (!(valid.x ? guardTriangle(a, b, c, viewport) :
-                  valid.y ? guardTriangle(b, c, a, viewport) : guardTriangle(c, a, b, viewport))) return;
+            int count = int(valid.x) + int(valid.y) + int(valid.z);
+            if (count == 2) {
+                if (!guardQuad(a, b, c, viewport, point)) return;
+            } else if (count != 1 || !(valid.x ? guardTriangle(a, b, c, viewport) :
+                       valid.y ? guardTriangle(b, c, a, viewport) : guardTriangle(c, a, b, viewport))) return;
         }
         int2 x = a.grid - point, y = b.grid - point, z = c.grid - point;
         long3 e = long3(alphaEdge(y,z), alphaEdge(z,x), alphaEdge(x,y));
@@ -124,6 +190,15 @@
         thread const AlphaVertex &first = reverse ? c : b, &last = reverse ? b : c;
         float inverse = gradientReciprocal(float(area));
         float3 w = float3(e) * inverse;
+        if (snappedZ && !clipped && all(e >= 0)) {
+            float2 range = v.depthRange;
+            float3 d = float3(a.depth.x, first.depth.x, last.depth.x);
+            bool farZ = m.depth.d24s8 && m.s.fog != 2 && range.x == 0.f && range.y == 1.f &&
+                        all(d >= .5f) && (d.x != d.y || d.y != d.z);
+            if (farZ) d = float3(a.depth.y, first.depth.y, last.depth.y);
+            float plane = rs8_depth_plane(d.x, d.y, d.z, w.x, w.y, w.z);
+            depth = encodeDepth(m, (farZ ? 1.f - plane : plane) + depthOffset(m));
+        }
         // Subtracting rounded UVs from adjacent fragments loses the
         // small slope of a repeated texture. Differentiate the two
         // independent weights using this face for both lanes.
@@ -141,7 +216,15 @@
             g.b = rs8_quad_gradient(step, a.uv1, first.uv1, last.uv1);
         if (m.third.levels > 1 && (m.t2.mip & 3u) == 2)
             g.c = rs8_quad_gradient(step, a.uv2, first.uv2, last.uv2);
-        if (clipped || !m.s.test || !affine || any(e < 0)) return;
+        if (clipped || !m.s.test || any(e < 0)) return;
+        if (!affine) {
+            float d = w.x * rhw.x + w.y * rhw.y + w.z * rhw.z;
+            if (!(d > 0.f)) return;
+            v.uv = alphaProjected(a.uv, first.uv, last.uv, w, rhw.xyz, d);
+            if (activeStage(m.second)) v.uv1 = alphaProjected(a.uv1, first.uv1, last.uv1, w, rhw.xyz, d);
+            if (activeStage(m.third)) v.uv2 = alphaProjected(a.uv2, first.uv2, last.uv2, w, rhw.xyz, d);
+            return;
+        }
         float4 hi = float4(float3(e >> 16) * 65536.f, 0.f);
         float4 lo = float4(float3(e & 65535L), 0.f);
         v.uv = alphaUV(a.uv, first.uv, last.uv, w, hi, lo, inverse);
@@ -163,9 +246,10 @@
         // clips. Evaluate them before divergent depth tests.
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
-        if (!m.depth.d24s8 && m.s.z && !compare(m.s.compareZ, z, pixel.value.y)) return pixel;
+        bool snappedZ = m.s.z == 1 && !m.output.slope && all(shift == 0.f);
         int2 point = int2(uint2(v.position.xy))*256;
-        alphaInterpolate(v, g, point, m, src, indices + 3u*face, state);
+        alphaInterpolate(v, g, point, m, src, indices + 3u*face, state, z, snappedZ);
+        if (!m.depth.d24s8 && m.s.z && !compare(m.s.compareZ, z, pixel.value.y)) return pixel;
         meshColors(v, m.s);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
         float4 color = meshLayers(v.diffuse, v.secondary, v.uv, v.uv1, v.uv2, g, m, ram);
