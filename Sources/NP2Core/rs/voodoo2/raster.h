@@ -346,6 +346,15 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         if ((lr & 4095) < r) r = lr & 4095;
         if ((tb & 4095) < b) b = tb & 4095;
     }
+    // clipLowYHighY stays in monitor coordinates for triangles.
+    // FASTFILL alone takes the rectangle in the selected Y origin.
+    unsigned screen_top = 0, screen_end = s.height;
+    if (triangle && (fbz & V2_Y_FLIP)) {
+        screen_top = t;
+        screen_end = b;
+        t = 0;
+        b = 1024; // fbiInit3 has a 10-bit subtraction value
+    }
     uint32_t flat = c->reg[V2_COLOR1/4];
     // The RGB adder can select local RGB directly, regardless of the
     // other source and the unused alpha combiner. Bits 26 and 28 affect
@@ -418,7 +427,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     if (t % s.step != phase) ++t;
     for (unsigned line = t; line < b; line += s.step) {
         unsigned y = (fbz & V2_Y_FLIP) ? ((origin - line) & 1023) : line;
-        if (y >= s.height) continue;
+        if (y < screen_top || y >= screen_end) continue;
         uint16_t *row = c->frame + v2_index(&s, buf, 0, y);
         unsigned first = l, end = r;
         int y16 = (int)line * 16 + 8;

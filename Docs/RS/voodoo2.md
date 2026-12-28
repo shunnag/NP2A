@@ -402,6 +402,12 @@ cmp /tmp/rs-v2-textures.png /tmp/rs-v2-textures-win.png
 
 ## 仕様との対応と残る課題
 
+[仕様書の切り抜きレジスタ](https://www.bitsavers.org/components/3dfx/Voodoo2_Spec_r1.16_199912.pdf#page=57)
+に合わせ、三角形の `clipLowYHighY` は画面の上端を基準に判定します。
+左下原点なら描画する行を画面上の位置に直してから比較します。`FASTFILL` で同じレジスタを矩形に使う場合は、
+選択中の原点に従います。[試験](../../Tests/RS/Voodoo2/check.c)では上から2〜6行目（先頭は0）を指定し、
+原点、三角形の切り抜き、カードの枚数を切り替えて16,384画素を照合します。
+
 - [Voodoo2仕様書1.16](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf)の三角形、色補間、LFB、テクスチャ、PCIの各節を参照しました。同書のDevice ID欄には1とありますが、Windows用INFの実際の機器IDは2です。ここでは後者を使います。PCIクラスはマルチメディアビデオの設定を選んでいます。
 - [GlideのSLI初期化](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sli.c#L121-L147)から、横64画素のタイル数、縦半分と余分な1行、32行境界に切り上げる計算を照合しました。800×600では横13タイル、バッファ間隔は130ページです。[書き込み監視の開始](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/init/sli.c#L541-L546)や読み出し側の選択に合わせ、2枚が同じ読み出しに同時応答する状態を拒否します。
 - [描画モデル](../../Sources/NP2Core/rs/voodoo2/raster.h)は12.4固定小数点の頂点、矩形クリップ、平面補間、RGB565、2つのTMUの16ビット画像のレベル0と一部の8ビット画像を扱います。内部バンク配置は線形化し、同期点はRSのフレーム境界を使います。メモリやクロックのサイクル精度、実機の発色・丸めの一致は未検証です。

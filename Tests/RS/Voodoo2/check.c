@@ -381,6 +381,40 @@ static void exercise(unsigned width, unsigned height, const char *dump)
     free(out); free(single); free(s); free(cards);
 }
 
+// Voodoo2 clipLowYHighY always uses screen coordinates for triangles.
+// FASTFILL uses the programmed origin even if triangle clipping is off.
+static void clip_origin(void)
+{
+    V2Card *cards = calloc(2, sizeof *cards);
+    V2Stream *s = calloc(1, sizeof *s);
+    REQUIRE(cards && s);
+    for (unsigned n=1; n<=2; ++n) for (unsigned flipped=0; flipped<2; ++flipped) {
+        configure(cards, 64, 32, n == 2);
+        for (unsigned clip=0; clip<2; ++clip) {
+            s->n = 0;
+            v2_push(s, V2_INIT3, 31u << 22);
+            v2_push(s, V2_FBZ, V2_RGB);
+            v2_rect(s, 0, 0, 64, 32, 0);
+            v2_push(s, V2_FBZ, V2_RGB | clip | (flipped ? V2_Y_FLIP : 0));
+            v2_rect(s, 3, 2, 16, 5, 0xff);
+            v2_push(s, V2_COLOR_PATH, 2);
+            v2_push(s, V2_COLOR1, 0xff0000);
+            v2_quad(s, 0, 0, 64, 32);
+            for (unsigned i=0; i<n; ++i) feed(cards+i, s);
+            for (unsigned y=0; y<32; ++y) for (unsigned x=0; x<64; ++x) {
+                bool column = x >= 3 && x < 19;
+                bool filled = column && (flipped ? (y >= 25 && y < 30) : (y >= 2 && y < 7));
+                bool red = !clip || (column && y >= 2 && y < 7);
+                uint16_t expected = red ? 0xf800 : filled ? 0x001f : 0;
+                REQUIRE(cards[y%n].frame[(y/n)*64+x] == expected);
+            }
+        }
+    }
+    free(s);
+    free(cards);
+    puts("Voodoo2: triangle screen clip, FASTFILL origin, 1 or 2 cards, 16384 pixels OK");
+}
+
 /* A full-screen quad made from two triangles. The exact Z at each
  * pixel centre is base + 2*x - 4*y - 1. Read both planes through the
  * linear aperture and compare with the formula, independent of v2_plane. */
@@ -764,6 +798,7 @@ static void filter_scene(const char *dump)
 void v2_check(const char *dump)
 {
     check_edges();
+    clip_origin();
     monitor_test();
     video_probes();
     direct_test();
