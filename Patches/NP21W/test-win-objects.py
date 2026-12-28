@@ -26,7 +26,7 @@ PATCHES = ("rev108b7-device-state.patch", "rev108b7-hostdrvnt.patch", "rev108b7-
            "rev108b7-cirrus-packed.patch", "rev108b7-pci-find.patch", "rev108b7-pci-header.patch",
            "rev108b7-pci-function.patch", "rev108b7-npdisp-effects.patch", "rev108b7-npdisp-scale.patch", "rev108b7-npdisp-regions.patch",
            "rev108b7-sse-alias.patch", "rev108b7-movss.patch", "rev108b7-packed-shift.patch",
-           "rev108b7-pit-tsc.patch")
+           "rev108b7-pit-tsc.patch", "rev108b7-sep-clock.patch")
 TARGETS = {"Win32": ("i686", 0x14c), "x64": ("x86_64", 0x8664)}
 
 

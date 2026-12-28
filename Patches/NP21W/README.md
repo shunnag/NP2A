@@ -2,7 +2,7 @@
 
 [配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β8 および β7 の本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
 
-[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。17件の共通の差分に加えて、β8は2件、β7は1件を選びます。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
+[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。18件の共通の差分に加えて、β8は2件、β7は1件を選びます。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
 
 | 版 | その版だけで使う差分 | ソースZIPのSHA-256 |
 | --- | --- | --- |
@@ -12,6 +12,7 @@
 | 提案する差分 | 確認する動作 | 個別試験 |
 | --- | --- | --- |
 | [再開フラグ（β8）](rev108b8-ia32-resume.patch) | 命令とデータのブレークポイント、MOV DR、反復命令の途中と終了時 | [test-resume.py](test-resume.py) |
+| [SYSENTERとSYSEXIT](rev108b7-sep-clock.patch) | システムコールでの残りクロック、セレクター、特権レベル | [test-sep-clock.py](test-sep-clock.py) |
 | [PITとRDTSC](rev108b7-pit-tsc.patch) | タイマーを早めた直後の時刻、リセット、倍率の計算 | [test-pit-tsc.py](test-pit-tsc.py) |
 | [SSEとSSE2](rev108b7-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタを読み書きするときの順序 | [test-sse-alias.py](test-sse-alias.py) |
 | [MMXとSSE2のシフト](rev108b7-packed-shift.patch) | PSRADの上位2要素、シフト量と境界値 | [test-sse-alias.py](test-sse-alias.py) |
@@ -35,6 +36,7 @@
 
 ```sh
 src="/path/to/np21w-src-rev108-scanlines-v2.zip"
+python3 Patches/NP21W/test-sep-clock.py "$src"
 python3 Patches/NP21W/test-pit-tsc.py "$src"
 python3 Patches/NP21W/test-state.py "$src"
 python3 Patches/NP21W/test-hostdrive.py "$src"
@@ -63,6 +65,12 @@ python3 Patches/NP21W/test-resume.py "$src" --sanitize
 ```
 
 β8の例外処理、MOV DR、命令ループとデバッグ判定を取り出し、デバッグレジスタ対応あり・なしで修正前の差を再現して修正後を検査します。16・32ビットのカウンタ、REP MOVS、REPE CMPS、REPNE SCASを使います。命令の各要素と高速反復のコールバックは模擬し、割り込み処理への引き渡し時点の値を確認します。ゲストでのスタックの検査にはNP2Aの[保護モードの試験](../../Tests/CoreBench/resume.S)も参照できます。
+
+## SYSENTERとSYSEXITの実行時間
+
+β7でシステムコール時のセグメント切り替えが修正されました。β7とβ8の通常版では、成功した `SYSENTER` と `SYSEXIT` のどちらも `CPU_REMCLOCK` を減らしません。両命令が呼ぶセグメントの読み込み処理に、検査を通った後で1命令あたり12クロックを計上する[差分](rev108b7-sep-clock.patch)です。12はNP2A-RSのスケジューリングに合わせた仮の値です。対象はIA-32の通常実行で、WHPXは変更しません。
+
+[単体試験](test-sep-clock.py)は配布ソースから両命令、CS・SS・CPLの更新処理、クロックのマクロを取り出します。残り240クロックから10往復すると、両版とも変更前は240、変更後は0になりました。セレクターが無効な2例と特権レベル違反の1例は、例外ハンドラーに渡す前の残り時間を維持します。試験ではフラグ更新と例外通知を簡略化し、ディスパッチャーやゲストOSは動かしません。
 
 ## PITとRDTSC
 
@@ -125,7 +133,7 @@ python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
 
 ## エミュレータ本体の変更対象をWindows向けにコンパイルする
 
-ホイール関係を除く本体用の差分を対象にします。β8は15件で15ファイル、β7は14件で14ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
+ホイール関係を除く本体用の差分を対象にします。β8は16件で15ファイル、β7は15件で14ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
