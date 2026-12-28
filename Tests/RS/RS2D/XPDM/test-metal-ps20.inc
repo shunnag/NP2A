@@ -82,7 +82,7 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         }
     }
     RS8PS20Info info;
-    if (extended == 2) {
+    if (extended >= 2) {
         // Keep a normal dependent read in r3. Overwrite the coordinates
         // in r1 with a predicated, swizzled TEXLDD except for blue.
         // Invert p0 for the complementary MOV. Both use the same r1.
@@ -99,7 +99,28 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         memmove(code.code + at + sizeof sub/4, code.code + at + 4, (code.size - at - 4) * 4);
         memcpy(code.code + at, sub, sizeof sub);
         code.size += sizeof sub/4 - 4;
-        assert(rs8_ps20_stream(&info, s.inst, code.code, code.size, 2));
+        if (extended == 3) {
+            // Let all four helpers compute derivatives in a subroutine.
+            // One path takes an early break after callnz, the other
+            // repeats the call three times before writing the outputs.
+            const unsigned branch[] = {
+                0x01000026, 0xf0e4000f, 0x0200001a, 0xa0e417ff, 0xe0e4080f,
+                0x01000028, 0xede4080f, 0x01000019, 0xa0e417ff, 42,44,43,39
+            };
+            unsigned flow[160], n = 17, end = code.size - (mrt ? 15 : 6);
+            assert(code.code[n] == 0x03010042 && code.code[end] == 0x02000001);
+            memcpy(flow, code.code, n*4);
+            memcpy(flow+n, branch, sizeof branch);
+            n += sizeof branch/4;
+            memcpy(flow+n, code.code+end, (code.size-end)*4);
+            n += code.size-end;
+            flow[n++] = 28; flow[n++] = 0x0100001e; flow[n++] = 0xa0e417ff;
+            memcpy(flow+n, code.code+17, (end-17)*4);
+            n += end-17;
+            flow[n++] = 28;
+            RS8PS2Controls controls = {.booleans = wide << 15, .count = {[15] = 3}};
+            assert(rs8_ps20_parse(&info, s.inst, flow, n, 2, &controls));
+        } else assert(rs8_ps20_stream(&info, s.inst, code.code, code.size, 2));
         assert(info.dependent == (0x40 | RS8_PS2A_QUAD));
     } else if (extended) {
         // Consume all 512 slots, including the cube, TEXLDB, TEXLDP,
@@ -122,7 +143,7 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         assert(n > 2*RS8_PS2X_PAGE && rs8_ps20_stream(&info, s.inst, data, n, 1) && info.slots == 512);
     } else assert(rs8_ps20_decode(&info, s.inst, &code));
     assert(info.coords == 0xc0 && info.samples == 0x8041 && info.cubes == 1 && info.writes_depth);
-    if (extended != 2) assert(info.dependent == 0x40);
+    if (extended < 2) assert(info.dependent == 0x40);
     s.outputs = info.outputs;
     assert(s.outputs == (mrt ? 15 : 1));
     s.base.program.count = info.count;

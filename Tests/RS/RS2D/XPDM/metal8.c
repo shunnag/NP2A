@@ -1187,6 +1187,8 @@ int main(void)
     puts("RS-GPU ps_2_b: 512 slots, r31, texture helpers, depth, MRT, Metal and recovery OK");
     for (unsigned i = 0; i < 16; ++i) pixel_program20(i & 1, i & 2, true, false, false, i & 4, i & 8, 2);
     puts("RS-GPU ps_2_a: DSX/DSY, conditional TEXLDD, complementary masks, MRT and recovery OK");
+    for (unsigned i = 0; i < 16; ++i) pixel_program20(i & 1, i & 2, true, false, false, i & 4, i & 8, 3);
+    puts("RS-GPU ps_2_x: derivatives through rep, static branches, calls, breaks and recovery OK");
     for (unsigned i = 0; i < 120; ++i)
         volume_program(i%4, 1 + (i/4)%5, (i/20)%3, i >= 60, 0, 0, false);
     volume_formats();

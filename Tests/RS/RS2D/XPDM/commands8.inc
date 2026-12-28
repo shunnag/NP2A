@@ -822,7 +822,8 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         // coexist. Switch constant semantics only for a DX9 stream.
         if (!f->split_constants && !f->recording && ((code >= CREATE_DECL9 && code <= SET_FUNC9) ||
             code == SET_STREAM2 || code == SET_TARGET9 || code == SET_DEPTH9 ||
-            code == CONSTANTS_VSI || code == CONSTANTS_VSB)) {
+            code == CONSTANTS_VSI || code == CONSTANTS_VSB ||
+            code == CONSTANTS_PSI || code == CONSTANTS_PSB)) {
             vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->pixel.constants);
             f->split_constants = TRUE;
         }
@@ -854,7 +855,7 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 continue;
             }
             case CONSTANTS_VS: case CONSTANTS_VSI: case CONSTANTS_VSB:
-            case CONSTANTS_PS:
+            case CONSTANTS_PS: case CONSTANTS_PSI: case CONSTANTS_PSB:
             case 8: case 25: case 28: case 29: case 32: case 33: case 34: case 35: case 36: case 44:
                 break; // The ordinary parsers below also validate recorded state.
             default: return FALSE; // Never draw, change targets or own resources here.
@@ -907,6 +908,9 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
 #ifdef RS_XPDM_PS
         case CREATE_PS:
         case DELETE_PS:
+#ifdef RS_XPDM_GPU
+        case CONSTANTS_PSI: case CONSTANTS_PSB:
+#endif
         case CONSTANTS_PS:
             if (!pixel_state8(f, code, n, data, &off, length)) return FALSE;
             break;

@@ -1,4 +1,4 @@
-// Check straight-line ps_2_0, ps_2_b and ps_2_a programs on both
+// Check ps_2_0, ps_2_b and ps_2_a programs on both
 // sides of the PCI interface. No guest pointers survive an accepted draw.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
@@ -38,6 +38,7 @@ typedef struct {
     unsigned transform[4], texture[4][16]; // fixed vertex stages 4..7
 } RS8PS20Code;
 _Static_assert(sizeof(RS8PS20Code) <= 4096, "RS-GPU 2.0 pixel program transport");
+#include "pixel_flow20.h"
 
 typedef struct {
     unsigned count, coords, samples, cubes, writes_depth, dependent, outputs, slots;
@@ -89,10 +90,13 @@ static inline unsigned rs8_ps20_source(unsigned token, unsigned rows, unsigned d
 }
 
 // 0 is the inline 2.0 form, 1 accepts the 2.b limits and 2 adds 2.a.
-static inline int rs8_ps20_stream(RS8PS20Info *out, RS8PSInstruction *instructions,
-                                   const unsigned *code, unsigned size, int extended)
+static inline int rs8_ps20_parse(RS8PS20Info *out, RS8PSInstruction *instructions,
+                                  const unsigned *code, unsigned size, int extended,
+                                  const RS8PS2Controls *flow)
 {
     if ((unsigned)extended > 2) return 0;
+    if (flow && (!instructions || extended != 2)) return 0;
+    RS8PS2Block block = {.label = ~0u};
     if (size > (extended ? RS8_PS2X_WORDS : RS8_PS20_WORDS)) return 0;
     unsigned temps = extended ? RS8_PS2X_TEMPS : RS8_PS20_TEMPS;
     *out = (RS8PS20Info){0};
@@ -107,6 +111,20 @@ static inline int rs8_ps20_stream(RS8PS20Info *out, RS8PSInstruction *instructio
         at += len;
         unsigned control = (token >> 16) & 255;
         if (op == 94 ? control < 1 || control > 6 : control && (op != 66 || control > 2)) return 0;
+        if (op == 30) { // label, no fallthrough from the preceding routine
+            if (!flow || !block.returned || predicated || len != 1 ||
+                !rs8_vs20_flow_arg(a[0], 18, 2048)) return 0;
+            block = (RS8PS2Block){.label = a[0] & 2047, .first = out->count};
+            continue;
+        }
+        if (block.returned) return 0;
+        if (op == 25 || op == 26 || op == 28 || (op >= 38 && op <= 44)) {
+            alu += (op == 26 || op == 38 || op == 40) ? 3 : (op == 25 || op == 39) ? 2 : 1;
+            if (!flow || predicated || alu + tex > RS8_PS2X_SLOTS ||
+                !rs8_ps2f_emit(&block, instructions, out->count, flow, op, a, len)) return 0;
+            ++out->count;
+            continue;
+        }
         if (op == 31) { // DCL, including optional partial precision / centroid
             if (alu || tex || len != 2 || !(a[0] >> 31) ||
                 !(a[1] >> 31) || (a[1] & 0x0f90e000u) || !(a[1] & 0xf0000)) return 0;
@@ -210,11 +228,19 @@ static inline int rs8_ps20_stream(RS8PS20Info *out, RS8PSInstruction *instructio
         if (instructions) instructions[out->count] = i;
         ++out->count;
     }
+    if (block.depth || (block.first && !block.returned)) return 0;
+    if (flow && !rs8_ps2f_link(instructions, out->count)) return 0;
     out->slots = alu + tex;
     out->cubes &= rs8_sampler_mask(out->samples);
     // No holes in the output register sequence, whatever the binding.
     if ((legacy && out->outputs > 1) || (out->outputs & (out->outputs + 1))) return 0;
     return out->outputs || out->writes_depth;
+}
+
+static inline int rs8_ps20_stream(RS8PS20Info *out, RS8PSInstruction *instructions,
+                                   const unsigned *code, unsigned size, int extended)
+{
+    return rs8_ps20_parse(out, instructions, code, size, extended, 0);
 }
 
 static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructions,

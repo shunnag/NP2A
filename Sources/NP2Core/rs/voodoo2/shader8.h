@@ -231,6 +231,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         RS8PSInstruction inst[512];
     };
     enum { RS8_PS2A_QUAD = 1u << 16, RS8_PS20_COLOR = 32, RS8_PS20_DEPTH, RS8_PS20_V, RS8_PS20_T = 36, RS8_PS20_C = 44 };
+    enum { RS8_PS2F_REP = 4, RS8_PS2F_CALL = 4, RS8_PS2F_EXEC = 65535 };
     struct RS8PSUV { float4 t[8]; };
     struct RS8PSFace { RS8PSUV v[3]; float4 lod; };
     // Indexed draws receive interpolated quad values, while projected

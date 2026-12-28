@@ -273,7 +273,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 // and unlimited dependent reads.
                 out.ps20[0] = primary->ps2a ? 0x1f : primary->ps2b ? 0x10 : 0;
                 out.ps20[2] = primary->ps2b ? RS8_PS2X_TEMPS : RS8_PS20_TEMPS;
-                out.ps20[4] = out.maxPS = primary->ps2b ? RS8_PS2X_SLOTS : RS8_PS20_SLOTS;
+                out.ps20[4] = primary->ps2b ? RS8_PS2X_SLOTS : RS8_PS20_SLOTS;
+                out.ps20[3] = primary->ps_static ? RS8_PS2F_REP : 0;
+                out.maxPS = primary->ps_static ? RS8_PS2F_EXEC : out.ps20[4];
             }
             d->dwActualSize = min(sizeof out, expected);
             vertex_copy8(args, &out, d->dwActualSize);

@@ -1,7 +1,7 @@
 // Pixel programs are independent of the current vertex program and FVF.
 // Maps refer to validated descriptions. No DirectDraw pointer survives.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-enum { CREATE_PS = 54, DELETE_PS = 55, CONSTANTS_PS = 57 };
+enum { CREATE_PS = 54, DELETE_PS = 55, CONSTANTS_PS = 57, CONSTANTS_PSI = 93, CONSTANTS_PSB = 94 };
 
 static unsigned pixel_map8(Frame *f, unsigned slot, unsigned sampler)
 {
@@ -131,6 +131,21 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
         const BYTE *p = data + *off;
         DWORD key = wide(p);
         *off += header;
+#ifdef RS_XPDM_GPU
+        if (code == CONSTANTS_PSI || code == CONSTANTS_PSB) {
+            if (!f->ps_static) return FALSE;
+            unsigned step = code == CONSTANTS_PSI ? 16 : 4;
+            unsigned count = wide(p + 4);
+            if (!allow(key, count, 16) || !allow(*off, count * step, length)) return FALSE;
+            if (!count) continue;
+            void *dst = code == CONSTANTS_PSI ? f->ps_int[key] : f->ps_bool + key;
+            if (f->recording) {
+                if (!block_field8(f, dst, p + 8, count * step)) return FALSE;
+            } else vertex_copy8(dst, p + 8, count * step);
+            *off += count * step;
+            continue;
+        }
+#endif
         if (code == CONSTANTS_PS) {
             DWORD count = wide(p + 4);
             unsigned limit = RS8_PS_CONSTANTS;

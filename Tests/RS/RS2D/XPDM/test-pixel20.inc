@@ -99,12 +99,14 @@ static void ps_math20(void)
 
 #include "test-pixel2b.inc"
 #include "test-pixel2a.inc"
+#include "test-pixel-flow20.inc"
 
 static void pixel_draw20(ND2 *d)
 {
     ps_math20();
     ps_math2b(d);
     ps_math2a();
+    ps_flow20(d);
     Machine *m = d->context;
     BYTE *ram = (BYTE *)m->pages;
     enum { addr = 0xf91, vertices = 0x1e20, image = 0x1f81 };

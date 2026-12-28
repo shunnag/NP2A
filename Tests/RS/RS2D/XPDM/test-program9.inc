@@ -776,6 +776,40 @@ static void test_ps9(void)
     assert(full->fn.page.size == RS8_PS2A_BLOCK);
     memcpy(&h, full->fn.page.code, sizeof h);
     assert(h.words == 14 && !memcmp(ps2a + 4, full->words, 4 * h.words));
+    DWORD control[] = {
+        0x10036, 28, 0, RS8_PS20, // system runtime may lower ps_2_x to 2.0
+        0x05000030, 0xf00f000e, 2,0,0,0,
+        0x0200002f, 0xe00f080e, 0,
+        0x02000001, 0x800f0000, 0xa0e40001,
+        0x01000026, 0xf0e4000e, 0x01000028, 0xe0e4080f,
+        0x03000002, 0x800f0000, 0x80e40000, 0xa0e40000,
+        43,39, 0x02000001, 0x800f0800, 0x80e40000, 0xffff
+    };
+    control[2] = sizeof control - 12;
+    assert(!commands(&f, (BYTE *)control, sizeof control, NULL, &error));
+    assert(!PS9(0x1005d,15,1,3,0,0,0) && !PS9(0x1005e,15,1,1));
+    assert(f.active_ps == &full->fn.shader);
+    f.ps_static = TRUE;
+    assert(commands(&f, (BYTE *)control, sizeof control, NULL, &error));
+    assert(PS9(0x10038,28) && f.active_ps);
+    full = (PixelFunction2X *)f.active_ps;
+    assert(full->fn.page.size == RS8_PS2F_BLOCK);
+    assert(!PS9(0x1005d,15,1,3,0,0) && !PS9(0x1005e,15,2,0,1));
+    assert(!PS9(0x1005d,16,1,0,0,0,0) && !PS9(0x1005e,0,~0u,0));
+    assert(PS9(0x10027,0,27,0, 0x1005d,14,2,9,8,7,6,3,2,1,0,
+               0x1005e,14,2,1,1, 0x10027,1,27,0));
+    assert(!f.ps_int[15][0] && !f.ps_bool[15]);
+    assert(PS9(0x10027,3,27,0, 0x10034,4,0,1));
+    RS8PS2FlowHeader flow;
+    memcpy(&flow, full->fn.page.code, sizeof flow);
+    assert(flow.constants.booleans == (1u << 15) && f.ps_bool[14] && f.ps_int[14][0] == 9);
+    assert(flow.constants.count[14] == 2 && flow.constants.count[15] == 3 && f.ps_int[14][3] == 6);
+    assert(PS9(0x1005e,15,1,0, 0x1005d,15,1,5,0,0,0, 0x10034,4,0,1));
+    memcpy(&flow, full->fn.page.code, sizeof flow);
+    assert(!flow.constants.booleans && flow.constants.count[15] == 5 && flow.constants.count[14] == 2);
+    control[5] = 0xf00f0010;
+    assert(!commands(&f,(BYTE *)control,sizeof control,NULL,&error));
+    assert(f.active_ps == &full->fn.shader);
     assert(PS9(0x10038, 0, 0x10037, 28));
     free_blocks8(&f);
     free_pixels8(&f);

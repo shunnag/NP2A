@@ -213,10 +213,42 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
         r[j].r[RS8_PS20_V] = PS_LIMIT(c, 0.f, 1.f);
         r[j].r[RS8_PS20_V+1] = PS_LIMIT(s, 0.f, 1.f);
     }
-    for (unsigned k = 0; k < m->base.program.count; ++k) {
-        PS_SHARED const RS8PSInstruction *i = m->inst + k;
+    // Uniform flow keeps every helper at the same instruction, including
+    // through a branch containing dependent reads or derivatives.
+    unsigned calls = 0, loops = 0, pc = 0, executed = 0;
+    unsigned back[RS8_PS2F_CALL], left[RS8_PS2F_REP], end[RS8_PS2F_REP];
+    while (pc < m->base.program.count) {
+        if (++executed > RS8_PS2F_EXEC) return 0;
+        PS_SHARED const RS8PSInstruction *i = m->inst + pc++;
         unsigned op = i->op & 65535;
-        if (op == 65) {
+        if (op == 25 || op == 26) {
+            if (i->src[0]) {
+                if (calls == RS8_PS2F_CALL) return 0;
+                back[calls++] = pc;
+                pc = i->dst;
+            }
+        } else if (op == 28) {
+            if (!calls) break;
+            pc = back[--calls];
+        } else if (op == 38) {
+            if (!i->src[0]) pc = i->dst;
+            else {
+                if (loops == RS8_PS2F_REP) return 0;
+                left[loops] = i->src[0];
+                end[loops++] = i->dst;
+            }
+        } else if (op == 39) {
+            if (!loops) return 0;
+            if (--left[loops - 1]) pc = i->dst;
+            else --loops;
+        } else if (op == 40 || op == 42) {
+            if (!i->src[0]) pc = i->dst;
+        } else if (op == 43) {
+            continue;
+        } else if (op == 44) {
+            if (!loops) return 0;
+            pc = end[--loops];
+        } else if (op == 65) {
             if (!(rs8_ps20_mask(i->dst, i->op, r[0].p0) & 0xf0000)) continue;
             RS8Color a = rs8_ps20_arg(m, f, w, perspective, grid, r, 0, (i->dst & 255) | 0xe40000u);
             if (a.x < 0.f || a.y < 0.f || a.z < 0.f || a.w < 0.f) return 0;
