@@ -37,6 +37,44 @@ static void model_line_colors(void)
     }
 }
 
+// If a large positive W is inside, the parameter measured from
+// that endpoint can round to 1 and the intersection can lose W.
+// Verify both orders and the screen-linear and perspective weights.
+static void model_clip_w_range(void)
+{
+    for (unsigned plane = 0; plane < 7; ++plane)
+    for (unsigned side = 0; side < 2; ++side)
+    for (unsigned power = 4; power <= 36; power += 8) {
+        float w = (float)(1ull << power);
+        RS8Packet q = {.style = {.shade = 2}};
+        RS8Context ctx = {.q = &q};
+        RS8Clip v[2] = {0};
+        RS8PSUV uv[2] = {0};
+        unsigned other = 1 - side;
+        v[other].p = (RS8Vec){0, 0, w*.5f, w};
+        v[other].diffuse = (RS8Color)1.f;
+        v[other].fog = 1.f;
+        uv[other].t[0] = (RS8Vec)1.f;
+        RS8Vec p = {0, 0, .25f, 1};
+        if (plane < 4) p[plane/2] = plane & 1 ? 2.f : -2.f;
+        else if (plane == 4) p.z = -.25f;
+        else if (plane == 5) p.z = 1.25f;
+        else p = (RS8Vec)0.f;
+        v[side].p = p;
+        v[side].outside = rs8_outside(p);
+        double delta = plane < 4 ? .5 : plane < 6 ? .25 : 1.e-12f;
+        double distance = plane < 4 ? 1.5*w : plane < 6 ? .5*w : (double)w - delta;
+        double t = delta / (delta + distance);
+        double cw = t*w + (1.-t)*p.w;
+        double affine = t*w / cw;
+        assert(rs8_clip_line(&ctx, v, uv) == 2);
+        assert(fabs(v[side].p.w - cw) <= 2.e-6*cw);
+        assert(fabs(rs8_clip_distance(v[side].p, plane)) <= 2.e-6*cw);
+        assert(fabs(v[side].diffuse.x - affine) < 2.e-6 && fabs(v[side].fog - affine) < 2.e-6);
+        assert(fabs(uv[side].t[0].x - t) <= 2.e-6*t);
+    }
+}
+
 // A colour on an affine screen-space plane should stay on that plane
 // regardless of clipping order, vertex order and projection. UVs, in
 // contrast, are linear in the homogeneous inputs. Check both kinds
@@ -400,6 +438,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_reuse(model);
     model_clip_attributes();
     model_line_colors();
+    model_clip_w_range();
     model_shared_edge();
     model_wide_span();
     model_snapped_attributes();

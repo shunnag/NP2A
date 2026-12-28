@@ -541,32 +541,39 @@ static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *o
             if (n == RS8_CLIP_MAX) return RS8_CLIP_MAX + 1;
             // Shared edges must generate bit-identical corners even
             // when adjacent faces traverse the edge in opposite orders.
-            const RS8Clip *in = da > 0 ? a : b, *ex = da > 0 ? b : a;
-            double from = da > 0 ? da : db, to = da > 0 ? db : da;
-            float k = user ? (float)(from / (from - to)) : (float)from / ((float)from - (float)to);
+            // Starting at a distant inside vertex can round the
+            // parameter to 1 and cancel W entirely. Use the outside
+            // endpoint if both its distance and nonnegative W are
+            // smaller. Keep the inside endpoint on ties.
+            const RS8Clip *in = da > 0 ? a : b, *outward = da > 0 ? b : a;
+            double inside = da > 0 ? da : db, outside = da > 0 ? -db : -da;
+            bool reverse = inside > outside && outward->p.w >= 0.f && outward->p.w < in->p.w;
+            const RS8Clip *from = reverse ? outward : in, *to = reverse ? in : outward;
+            double d = reverse ? outside : inside;
+            float k = user ? (float)(d / (inside + outside)) : (float)d / ((float)inside + (float)outside);
             RS8Clip *p = out + n++;
-            p->p = in->p + (ex->p - in->p) * k;
+            p->p = from->p + (to->p - from->p) * k;
             // World positions may be large even inside the viewport.
             // Interpolate before narrowing so opposite signs cannot
             // overflow the edge used for a subsequent plane.
             if (planes) {
                 for (unsigned j = 0; j < 4; ++j) {
-                    double start = in->against[j];
-                    p->against[j] = (float)(start + ((double)ex->against[j] - start) * k);
+                    double start = from->against[j];
+                    p->against[j] = (float)(start + ((double)to->against[j] - start) * k);
                 }
             }
-            p->diffuse = in->diffuse + (ex->diffuse - in->diffuse) * k;
-            p->secondary = in->secondary + (ex->secondary - in->secondary) * k;
-            p->fog = in->fog + (ex->fog - in->fog) * k;
-            p->uv = in->uv + (ex->uv - in->uv) * k;
-            p->uv2 = in->uv2 + (ex->uv2 - in->uv2) * k;
+            p->diffuse = from->diffuse + (to->diffuse - from->diffuse) * k;
+            p->secondary = from->secondary + (to->secondary - from->secondary) * k;
+            p->fog = from->fog + (to->fog - from->fog) * k;
+            p->uv = from->uv + (to->uv - from->uv) * k;
+            p->uv2 = from->uv2 + (to->uv2 - from->uv2) * k;
             if (before) for (unsigned j = 0; j < RS8_PS30_INPUTS; ++j) {
-                RS8Vec uv = before[in - v].t[j];
-                after[n - 1].t[j] = uv + (before[ex - v].t[j] - uv) * k;
+                RS8Vec uv = before[from - v].t[j];
+                after[n - 1].t[j] = uv + (before[to - v].t[j] - uv) * k;
             }
             // An intersection belongs only to original edges common
             // to both vertices. Ordinary triangles carry no edge tags.
-            p->outside = (in->outside & ex->outside) & RS8_EDGE_MASK;
+            p->outside = (a->outside & b->outside) & RS8_EDGE_MASK;
         }
         if (db >= 0) {
             if (n == RS8_CLIP_MAX) return RS8_CLIP_MAX + 1;

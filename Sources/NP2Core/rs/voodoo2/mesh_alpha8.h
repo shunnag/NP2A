@@ -167,10 +167,13 @@
                 if ((da < 0.f && db > 0.f) || (da > 0.f && db < 0.f)) {
                     if (out == limit) return false;
                     uint prev = i ? i-1 : n-1;
-                    MipCorner from = v[da > 0.f ? prev : i], to = v[da > 0.f ? i : prev];
-                    // Always interpolate from inside. Contracting the
-                    // multiply-add here also matters for distant D24.
-                    float t = projectedDivide(max(da, db), abs(da - db));
+                    // Match the endpoint and rounding in rs8_clip_attributes.
+                    uint start = da > 0.f ? prev : i, end = da > 0.f ? i : prev;
+                    float w = v[end].position.w;
+                    bool reverse = max(da, db) > -min(da, db) &&
+                                   w >= 0.f && w < v[start].position.w;
+                    MipCorner from = v[reverse ? end : start], to = v[reverse ? start : end];
+                    float t = projectedDivide(reverse ? -min(da, db) : max(da, db), abs(da - db));
                     dest[out++] = {fma(to.position - from.position, t, from.position),
                                    fma(to.uv - from.uv, t, from.uv),
                                    fma(to.uv1 - from.uv1, t, from.uv1),
