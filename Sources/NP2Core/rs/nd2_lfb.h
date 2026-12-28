@@ -9,6 +9,7 @@ enum {
     ND2_LFB_READ_QUERY = 0x52534c52,
     ND2_LFB_READ_RGB = 0x4c460101, ND2_LFB_READ_Z = 0x4c460201,
     ND2_LFB_PITCH21 = 1024,
+    ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
     ND2_LFB_BEGIN = 0x52534c42, ND2_LFB_END = 0x52534c45
 };
 
@@ -66,7 +67,8 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
         p->mode > 4 || p->compare > 7 || p->write_z > 1 || p->write_rgb > 1 ||
         p->chroma > 1 || p->key > 0xffffff || p->test > 7 || p->reference > 255 ||
         !nd2_lfb_blend(p->src) || !nd2_lfb_blend(p->dst) || p->dither > 2 ||
-        p->fog > 4 || p->fog_color > 0xffffff) return 0;
+        (p->fog & ~(ND2_LFB_MULT2 | ND2_LFB_ADD2)) > 4 ||
+        (p->fog && !(p->fog & 255)) || p->fog_color > 0xffffff) return 0;
     unsigned stride = nd2_lfb_stride(p);
     if (!nd2_lfb_span(p->window, stride, width * bytes, height) || p->window < HEAP ||
         !nd2_lfb_span(scan, width * 2, width * 2, height)) return 0;

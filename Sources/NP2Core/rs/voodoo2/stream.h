@@ -27,6 +27,7 @@ enum {
     RS8_AA2 = 0x80000, RS8_AA4 = 0x100000, RS8_AA_CENTER = 0x200000,
     RS8_AA_SHIFT = 22, RS8_AA_MASK = 15u << RS8_AA_SHIFT,
     RS8_AA = RS8_AA2 | RS8_AA4 | RS8_AA_CENTER | RS8_AA_MASK,
+    RS8_GLIDE_FOG = 1u << 26, RS8_FOG_FBI = 0x400,
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
@@ -263,7 +264,9 @@ typedef struct {
     unsigned width, height;
     // These two clear values are unused on a draw. Only XYZB1..3
     // model vertices can carry the second interpretation.
-    union { unsigned clear; unsigned weights; };
+    // Transformed Glide draws can reference 64 bytes here during
+    // submission only. They never carry model-space blend weights.
+    union { unsigned clear; unsigned weights; unsigned fog_table; };
     union { unsigned background; unsigned extra_world; };
     // RS8_OUTPUT stores channels inline. RS8_OUTPUT9 stores the guest
     // address of RS8Output9. In both cases the low four channel bits

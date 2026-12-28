@@ -63,7 +63,7 @@ static unsigned required_inputs(void)
                              g.ps14 && s->texture_lighting);
         if (s->chroma) key_combine(&g.combine, s->rgb.other, s->constant, s->key, op->inverse_rgb, g.ps14);
         texture_pipe(&g.pipe, op, &g.combine, g.ps14, g.glide_tmu);
-        if (s->fog == 1) g.combine.inputs |= USE_ALPHA;
+        if ((s->fog & 255) == 1) g.combine.inputs |= USE_ALPHA;
     }
     return g.combine.inputs;
 }
@@ -177,6 +177,8 @@ static BOOL apply_state(void)
         coords = D3DFVF_TEXCOORDSIZE4(0) | D3DFVF_TEXCOORDSIZE4(1);
         coords |= keyed ? D3DFVF_TEX4 | D3DFVF_TEXCOORDSIZE3(2) | D3DFVF_TEXCOORDSIZE3(3) : D3DFVF_TEX2;
     }
+    unsigned fog = g.glide_fog ? s->fog : 0;
+    if (fog) coords |= D3DFVF_PSIZE;
     CHECK(IDirect3DDevice8_SetVertexShader(d, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | coords));
     R(LIGHTING, FALSE);
     R(CULLMODE, D3DCULL_NONE);
@@ -186,8 +188,18 @@ static BOOL apply_state(void)
         unsigned modes = glide_selector(s->sampler[0].mip);
         if (g.second_bound) modes |= glide_selector(s->sampler[1].mip) << 2;
         unsigned depth = g.glide_depth ? s->depth : 0;
-        R(ZBIAS, g.pipe.factors ? rs8_glide_tmu_tag(depth, s->bias, modes) :
-                                   rs8_glide_mip_tag(depth, s->bias, modes));
+        if ((fog & 255) == 4) fog = (fog & ~255u) | 2;
+        if ((fog & 255) == 2) {
+            // Carry two bytes per normal finite float. A runtime can
+            // canonicalise NaNs or flush denormals in raw byte tables.
+            DWORD bits[32];
+            for (unsigned i = 0; i < 32; ++i)
+                bits[i] = 0x3f800000u | (s->fog_table[2*i+1] << 8) | s->fog_table[2*i];
+            CHECK(IDirect3DDevice8_SetVertexShaderConstant(d, RS8_GLIDE_FOG_REG, bits, 8));
+        }
+        R(ZBIAS, fog ? rs8_glide_fog_tag(depth, s->bias, modes, g.pipe.factors, fog) :
+                 g.pipe.factors ? rs8_glide_tmu_tag(depth, s->bias, modes) :
+                                  rs8_glide_mip_tag(depth, s->bias, modes));
     } else if (g.glide_depth) R(ZBIAS, rs8_glide_tag(s->depth, s->bias));
     R(ZWRITEENABLE, s->write_z);
     R(ZFUNC, s->compare + 1);
@@ -199,7 +211,7 @@ static BOOL apply_state(void)
     R(DESTBLEND, s->mask ? blend_factor(s->dst, FALSE) : D3DBLEND_ONE);
     R(TEXTUREFACTOR, s->constant);
     R(FOGENABLE, !!s->fog);
-    if (s->fog) R(FOGCOLOR, s->fog_color);
+    if (s->fog) R(FOGCOLOR, s->fog & RS8_GLIDE_ADD2 ? 0 : s->fog_color);
     for (unsigned j = 0; j <= (unsigned)g.second_bound; ++j) {
         const Sampler *t = &s->sampler[j];
 #define S(key, v) CHECK(IDirect3DDevice8_SetTextureStageState(d, j, D3DTSS_##key, (v)))
@@ -231,6 +243,26 @@ static BOOL apply_state(void)
     return TRUE;
 }
 
+static BOOL draw_list(unsigned count, const void *vertices, unsigned stride)
+{
+    if (g.glide_fog && g.state.fog) {
+        // Keep the normal TL paths and their original stride for games
+        // without fog. Even a keyed, two-TMU vertex fits in 21 words.
+        static DWORD list[MAX_BATCH * 21];
+        if (stride > 80) return FALSE;
+        BYTE *out = (BYTE *)list;
+        const BYTE *src = vertices;
+        for (unsigned i = 0; i < count; ++i, src += stride, out += stride + 4) {
+            memcpy(out, src, 16);
+            memcpy(out + 16, g.fog + i, 4);
+            memcpy(out + 20, src + 16, stride - 16);
+        }
+        vertices = list;
+        stride += 4;
+    }
+    return success(IDirect3DDevice8_DrawPrimitiveUP(g.dev, D3DPT_TRIANGLELIST, count / 3, vertices, stride));
+}
+
 static BOOL draw_keyed_vertices(unsigned count)
 {
     typedef struct { TL v; float lo[3], hi[3]; } KeyVertex;
@@ -247,7 +279,7 @@ static BOOL draw_keyed_vertices(unsigned count)
                        (q / list[j].v.rhw) * (1.f / 256.f));
         }
     }
-    return success(IDirect3DDevice8_DrawPrimitiveUP(g.dev, D3DPT_TRIANGLELIST, count / 3, list, sizeof *list));
+    return draw_list(count, list, sizeof *list);
 }
 
 static BOOL draw_pair(unsigned count)
@@ -264,8 +296,7 @@ static BOOL draw_pair(unsigned count)
                       {{v->u * v->rhw, v->v * v->rhw, 0.f, v->rhw}, {uv.s, uv.t, 0.f, uv.q}}};
         if (keyed) key_bounds(data.keyed[i].lo, data.keyed[i].hi, v->color, g.state.key, 1.f / 256.f);
     }
-    return success(IDirect3DDevice8_DrawPrimitiveUP(g.dev, D3DPT_TRIANGLELIST, count / 3,
-                                                     &data, keyed ? sizeof(KeyPair) : sizeof(Pair)));
+    return draw_list(count, &data, keyed ? sizeof(KeyPair) : sizeof(Pair));
 }
 
 static BOOL flush(void)
@@ -284,7 +315,7 @@ static BOOL flush(void)
     }
     if (g.second_bound) return draw_pair(count);
     if (g.combine.key_source == SRC_RGB) return draw_keyed_vertices(count);
-    return success(IDirect3DDevice8_DrawPrimitiveUP(g.dev, D3DPT_TRIANGLELIST, count / 3, g.list, sizeof(TL)));
+    return draw_list(count, g.list, sizeof(TL));
 }
 
 static BOOL end_scene(void)
@@ -338,9 +369,15 @@ static GlideVertex project(const Vertex2 *v)
 #endif
             rgb = (component(v->r) << 16) | (component(v->g) << 8) | component(v->b);
     }
-    unsigned fog = s->fog == 1 ? alpha : s->fog == 2 ? table_fog(s->fog_table, v->oow) :
-                   s->fog == 3 ? component(v->ooz * (1.f / 257.f)) :
-                   s->fog == 4 ? table_fog(s->fog_table, v->z) : 0;
+    unsigned kind = s->fog & 255, fog = 0;
+    float plane = 0;
+    if (kind && g.glide_fog) {
+        float raw = kind == 1 ? v->a : kind == 2 ? v->oow : kind == 3 ? v->ooz : v->z;
+        plane = !(raw >= -65536.f) ? 0.f : raw > 65536.f ? 65536.f : raw;
+    } else if (kind) {
+        fog = kind == 1 ? alpha : kind == 2 ? table_fog(s->fog_table, v->oow) :
+              kind == 3 ? component(v->ooz * (1.f / 257.f)) : table_fog(s->fog_table, v->z);
+    }
     unsigned z = 0;
     if ((used & USE_DEPTH) && v->ooz > 0.f)
         z = v->ooz >= 65535.f ? 255 : (unsigned)v->ooz >> 8;
@@ -348,7 +385,7 @@ static GlideVertex project(const Vertex2 *v)
     float x = v->x - .5f;
     float y = (s->origin ? s->height - v->y : v->y) - .5f;
     GlideVertex out = {.v = {x, y, depth,
-                             q, (alpha << 24) | rgb, ((255 - fog) << 24) | (z << 16), u, t}};
+                             q, (alpha << 24) | rgb, ((255 - fog) << 24) | (z << 16), u, t}, .fog = plane};
     if ((used & USE_SECOND) && s->image[1].bound) {
         const Projected *st = v->uv + (!textured || (s->hints & 16));
         float q1 = (s->hints & 8) ? v->uv[1].q : textured ? q : v->oow;
@@ -365,6 +402,11 @@ static GlideVertex project(const Vertex2 *v)
 static void emit(const GlideVertex *a, const GlideVertex *b, const GlideVertex *c)
 {
     if (g.used == MAX_BATCH && !flush()) return;
+    if (g.glide_fog && g.state.fog) {
+        g.fog[g.used] = a->fog;
+        g.fog[g.used+1] = b->fog;
+        g.fog[g.used+2] = c->fog;
+    }
     if (g.combine.inputs & USE_SECOND) {
         g.second[g.used] = a->second;
         g.second[g.used+1] = b->second;
@@ -392,7 +434,8 @@ static GlideVertex crossing(GlideVertex start_vertex, GlideVertex end_vertex, fl
         {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, q, rgba,
          (component(start + (end - start) * t) << 24) | (component(za + (zb - za) * t) << 16),
          a.u + (b.u - a.u) * w, a.v + (b.v - a.v) * w},
-        {p.s + (r.s - p.s)*t, p.t + (r.t - p.t)*t, p.q + (r.q - p.q)*t}
+        {p.s + (r.s - p.s)*t, p.t + (r.t - p.t)*t, p.q + (r.q - p.q)*t},
+        start_vertex.fog + (end_vertex.fog - start_vertex.fog) * t
     };
 }
 

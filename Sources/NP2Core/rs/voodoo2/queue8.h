@@ -64,6 +64,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
         const RS8Face *face = a->map.faces + i;
         const RS8Material *m = a->map.materials + face->material;
         q.style = m->style;
+        r.fog_table = m->fog_table;
         r.output = m->output;
         r.depth = rs8_stencil_side(m->depth, face->edges.remainder & RS8_BACK_FACE);
         q.image = m->image;
@@ -479,6 +480,8 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     m->first = b->faces;
     rs8_mesh_draws[index].count = 0;
     m->style = q->style;
+    if ((m->style.fog & (RS8_FOG_FBI | 3)) == (RS8_FOG_FBI | 2))
+        memcpy(m->fog_table, r->fog_table, sizeof m->fog_table);
     m->output = r->output;
     m->depth = r->depth;
     m->next.stage = r->next.stage;

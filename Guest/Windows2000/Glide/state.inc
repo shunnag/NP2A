@@ -26,12 +26,14 @@ void WINAPI grHints(unsigned type, unsigned mask)
 
 void WINAPI grFogMode(unsigned mode)
 {
+    unsigned kind = mode & 255;
 #ifdef RS_GLIDE3
-    mode &= 255;
-    if (mode <= 4) set_state(&g.state.fog, mode == 1 ? 4 : mode == 4 ? 1 : mode);
+    if (kind > 4) return;
+    kind = kind == 1 ? 4 : kind == 4 ? 1 : kind;
 #else
-    set_state(&g.state.fog, mode & 3);
+    kind &= 3;
 #endif
+    set_state(&g.state.fog, kind ? kind | (mode & (RS8_GLIDE_MULT2 | RS8_GLIDE_ADD2)) : 0);
 }
 
 void WINAPI grFogColorValue(DWORD color)

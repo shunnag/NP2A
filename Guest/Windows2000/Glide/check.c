@@ -75,7 +75,7 @@ API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, uns
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
 static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test;
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test;
-static BOOL detail_test, multibase_test;
+static BOOL detail_test, multibase_test, fog_test;
 #ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
@@ -381,6 +381,7 @@ static void mirror(void)
 
 #include "check-lod.inc"
 #include "check-detail.inc"
+#include "check-fog.inc"
 #include "check-multibase.inc"
 #include "check-lfb.inc"
 #include "check-aux.inc"
@@ -632,6 +633,10 @@ static BOOL scene(void)
         if (!multibase_tiles()) return FALSE;
         height = 8 * SIDE;
     }
+    if (fog_test) {
+        if (!fog_tiles()) return FALSE;
+        height = 8 * SIDE;
+    }
     if (key_test) chroma();
     step = "Texture units";
     if (pair_test && !pair()) return FALSE;
@@ -668,12 +673,13 @@ static BOOL scene(void)
             else if (lod_test && slot >= 40) wanted = lod_pixel(slot, LEFT + x, TOP + y);
             else if (detail_test && slot >= 40) wanted = detail_pixel(slot);
             else if (multibase_test && slot >= 40) wanted = multibase_pixel(slot);
+            else if (fog_test && slot >= 40) wanted = fog_pixel(slot, x);
             else if (depth_test && slot >= 40) {
                 static const WORD colors[] = {0x07e0, 0x07e0, 0x001f, 0x07e0, 0x07e0, 0x001f, 0x07e0, 0x001f};
                 wanted = colors[slot - 40];
                 if ((slot == 43 && x % SIDE < 14) || (slot == 45 && x % SIDE < 16)) wanted = 0xf800;
             } else if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
-            if (!detail_test && !multibase_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
+            if (!detail_test && !multibase_test && !fog_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
 #ifndef RS_GLIDE3
             if (legacy_test && slot >= 40) wanted = legacy_reference(slot, x);
 #endif
@@ -813,6 +819,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lod")) lod_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/detail")) detail_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/multibase")) multibase_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/fog")) fog_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/ncc")) ncc_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/3df")) files_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lfb")) lfb_test = TRUE;

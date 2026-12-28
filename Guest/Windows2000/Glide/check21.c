@@ -12,6 +12,9 @@ API(void, grGlideShutdown, void);
 API(void, grGlideGetVersion, char *);
 API(void, grGlideGetState, void *);
 API(void, grGlideSetState, const void *);
+API(void, grFogMode, unsigned);
+API(void, grFogColorValue, DWORD);
+API(void, grFogTable, const BYTE *);
 API(void, grSstSelect, int);
 API(BOOL, grSstQueryHardware, void *);
 API(BOOL, grSstOpen, unsigned, unsigned, unsigned, unsigned, unsigned, int);
@@ -60,7 +63,7 @@ enum { X = 16, Y = 24, N = 32, W = 8 * N, STRIDE = 1024 };
 static WORD block[N][N+3], image[N][W+1];
 static BYTE saved[512];
 static unsigned samples, stage, frames, px, py, actual;
-static BOOL live;
+static BOOL live, fog_test;
 static const WORD colors[] = {0xf800,0x07e0,0x001f,0xffff,0x07ff,0xf81f,0xffe0,0xc007};
 
 static BOOL pixels(const volatile WORD *p, int stride, unsigned w, unsigned plane)
@@ -70,7 +73,17 @@ static BOOL pixels(const volatile WORD *p, int stride, unsigned w, unsigned plan
         for (px = 0; px < w; ++px) {
             actual = p[px];
             ++samples;
-            if (actual != (plane ? plane : colors[px/N])) return FALSE;
+            unsigned wanted = plane ? plane : colors[px/N];
+            if (fog_test && !plane && px < N) {
+                unsigned pos = 0, q = 63 - 2*px;
+                while (q < 32) { q <<= 1; pos += 32; }
+                unsigned f = (pos + 64 - q) * 7 / 2;
+                if (f > 252) f = 252;
+                unsigned r = frames == 2 ? 0 : 254 - f;
+                unsigned b = frames == 1 ? 0 : f;
+                wanted = (r >> 3) << 11 | (b >> 3);
+            }
+            if (actual != wanted) return FALSE;
         }
         if (py + 1 < N) p += stride;
     }
@@ -131,6 +144,14 @@ static BOOL square(void)
         p[i].r = variant < 2 || variant == 3 ? 0 : 255;
         p[i].g = 255 - p[i].r;
         p[i].oow = p[i].uv[0].q = 1;
+        if (fog_test && (i & 1)) p[i].oow = 0;
+    }
+    if (fog_test) {
+        BYTE table[64];
+        for (unsigned i = 0; i < 64; ++i) table[i] = i < 9 ? (BYTE)(28*i) : 252;
+        grFogTable(table);
+        grFogColorValue(0xff0000ff);
+        grFogMode(variant == 1 ? 0x202 : variant == 2 ? 0x102 : 2);
     }
     if (variant == 1) {
         static const int fan[] = {0,1,3,2};
@@ -139,6 +160,7 @@ static BOOL square(void)
         grDrawTriangle(p, p+1, p+2);
         grDrawTriangle(p+2, p+1, p+3);
     }
+    if (fog_test) grFogMode(0);
     grAlphaControlsITRGBLighting(FALSE);
     grAlphaTestFunction(7);
     return TRUE;
@@ -285,6 +307,7 @@ static BOOL test(void)
         if (*p == ' ' && !lstrcmpiA(p + 1, "/modes")) count = sizeof modes / sizeof modes[0];
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/3df")) files_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/read")) live = TRUE;
+        else if (*p == ' ' && !lstrcmpiA(p + 1, "/fog")) fog_test = TRUE;
     if (files_test && !load_samples()) return FALSE;
     char version[80];
     grGlideGetVersion(version);

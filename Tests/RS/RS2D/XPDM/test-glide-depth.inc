@@ -42,6 +42,73 @@ static void check_glide_tmu(void)
     puts("Glide: 131072 detail settings, signed LOD bias, both parities and fractional endpoints OK");
 }
 
+static void check_glide_fog(ND2 *d)
+{
+    for (unsigned mode = 0; mode < 8; ++mode)
+    for (unsigned mip = 0; mip < 16; ++mip)
+    for (unsigned f = 0; f < 16; ++f)
+    for (unsigned tmu = 0; tmu <= 1; ++tmu) {
+        unsigned fog = (f & 3) | ((f >> 2) << 8);
+        unsigned t = rs8_glide_fog_tag(mode, -13, mip, tmu, fog);
+        bool ok = mode <= 4 && (mip & 3) < 3 && mip < 12 && (fog & 3);
+        assert(rs8_glide_fog_mode(t) == (ok ? fog : 0));
+        assert(!rs8_glide_mode(t) && !rs8_glide_selectors(t) && !rs8_glide_tmu_valid(t) &&
+               !rs8_glide_swap_valid(t) && !rs8_glide_page_valid(t));
+        assert(!rs8_glide_fog_mode(t ^ 0x10000000));
+    }
+    BYTE table[64];
+    for (unsigned i = 0; i < 64; ++i) table[i] = (BYTE)(i * 149);
+    for (unsigned z = 0; z < 65536; ++z) {
+        unsigned e = (z + 4095) / 4096, m = e * 4096 - z;
+        float q = (4096.f + m) / (float)(4096u << e);
+        unsigned i = z / 1024, j = i < 63 ? i+1 : i, k = z / 4 % 256;
+        unsigned f = (table[i] * (256-k) + table[j] * k) / 256;
+        assert(rs8_glide_density(2, q, table) == f);
+        assert(rs8_glide_density(3, (float)z, NULL) == z >> 8);
+        assert(rs8_glide_density(1, (float)z / 256, NULL) == z >> 8);
+        for (unsigned op = 0; op < 4; ++op) {
+            unsigned a = z >> 8, b = z & 255;
+            unsigned y = (op & 1 ? 0 : a * (255 - f)) + (op & 2 ? 0 : b * (f + 1));
+            float c = rs8_glide_fog_channel(op << 8, f, (float)a/255, b);
+            assert((unsigned)(c * 255 + .5f) == y / 256);
+        }
+    }
+    // Straddle a page with both an unaligned table and its last knot.
+    Machine *m = d->context;
+    typedef struct { float x, y, z, rw, fog; uint32_t color, secondary; } FogTL;
+    FogTL v[4];
+    for (unsigned i = 0; i < 4; ++i)
+        v[i] = (FogTL){(i&1)*8.f, (i>>1)*8.f, .5f, 1.f, i&1 ? 0.f : 1.f, 0xff0000ff, 0};
+    RS8Packet q = {.size=sizeof q, .version=RS8_VERSION, .cards=1, .width=8, .height=8,
+                   .vertices=0x5201, .bytes=sizeof v, .stride=sizeof *v, .fvf=0xe4,
+                   .primitive=RS8_STRIP, .count=2, .fog_table=0x4ff1,
+                   .style={.shade=2,.cull=1,.fog=2,.fog_color=0xff0000}};
+    memcpy((BYTE *)m->pages + 0xff1, table, sizeof table);
+    memcpy(m->pages[1] + 0x201, v, sizeof v);
+    unsigned cmd = RS8_DRAW | RS8_GLIDE_FOG;
+    assert(issue8(d, &q, cmd) == ND2_OK);
+    for (unsigned i = 0; i < 64; ++i) {
+        unsigned f = rs8_glide_density(2, 1.f - (i%8)*.125f, table);
+        unsigned b = (255*(255-f)) >> 8;
+        assert(d->gpu[(i/8)*ND2_GPU_PITCH + i%8] == ((f >> 3) << 11 | (b >> 3)));
+    }
+    d->gpu[0] = 0xdead;
+    assert(issue8(d, &q, cmd | RS8_SEPARATE_FOG) == ND2_INVALID);
+    assert(issue8(d, &q, RS8_MODEL | RS8_GLIDE_FOG) == ND2_INVALID);
+    q.fvf ^= 32;
+    assert(issue8(d, &q, cmd) == ND2_INVALID);
+    q.fvf ^= 32;
+    q.style.fog = 0x402;
+    assert(issue8(d, &q, cmd) == ND2_INVALID);
+    q.style.fog = 2;
+    q.fog_table = 0xffffffe0;
+    assert(issue8(d, &q, cmd) == ND2_INVALID);
+    q.fog_table = 0;
+    assert(issue8(d, &q, cmd) == ND2_INVALID);
+    assert(d->gpu[0] == 0xdead);
+    puts("RS-GPU: per-pixel Glide fog, 65536 intervals, four terms and split table OK");
+}
+
 static void check_glide_depth(ND2 *d)
 {
     check_glide_tmu();
@@ -102,6 +169,7 @@ static void check_glide_depth(ND2 *d)
                    .primitive=RS8_STRIP, .count=2, .style={.shade=2,.cull=1,.write_z=1,.compare_z=2}};
     d->state.active = ND2_RGB565;
     d->state.mode = 2;
+    check_glide_fog(d);
     static const int levels[] = {-32768, -1, 0, 1, 32767};
     for (unsigned mode = 1; mode <= 4; ++mode) for (unsigned k = 0; k < 5; ++k) {
         int level = levels[k];

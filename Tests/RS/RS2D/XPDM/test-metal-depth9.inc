@@ -1,7 +1,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Adjacent strips use different depth sources and comparisons in the
 // same batch. A ramp spans several W exponents, independently of RHW.
-static void metal_glide_depth(bool compute, bool replay)
+static void metal_glide_depth(bool compute, bool replay, bool fog)
 {
     enum { W = 256, H = 256 };
     unsigned saved = state, before = submissions, draws = rendered;
@@ -28,9 +28,24 @@ static void metal_glide_depth(bool compute, bool replay)
         quad(v, -.5f, (float)(8*i)-.5f, W, 8, 1);
         for (unsigned j = 0; j < 6; ++j)
             v[j].z = v[j].x < 0 ? 0 : (mode & 1) ? 1.f : 1.f/65536;
+        uint8_t table[64];
+        if (fog) {
+            unsigned kind = i % 4 == 0 ? 1 : i % 4 == 2 ? 3 : 2;
+            q.fvf = 0xe4;
+            q.style.fog = RS8_FOG_FBI | kind | (((i / 4) & 3) << 8);
+            q.style.fog_color = 0x9464ae ^ (i * 0x41623);
+            for (unsigned j = 0; j < 64; ++j) table[j] = (uint8_t)(i * 47 + j * 173);
+            cpu.fog_table = gpu.fog_table = kind == 2 ? table : NULL;
+            for (unsigned j = 0; j < 6; ++j) {
+                v[j].fog = v[j].x < 0 ? (kind == 1 ? 256.f : kind == 3 ? 65536.f : 1.f) : 0.f;
+                v[j].diffuse = 0xff8400ff;
+            }
+        }
         rs8_triangle(&cpu, v);
         rs8_triangle(&cpu, v+3);
         assert(rs8_enqueue(&gpu, v));
+        // A later submission or CPU replay must own the old table.
+        if (fog) memset(table, 0xac, sizeof table);
     }
     failed = false;
     fail = replay;

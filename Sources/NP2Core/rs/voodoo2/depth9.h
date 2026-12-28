@@ -11,9 +11,13 @@ static inline unsigned rs8_depth_bits(float value)
     return bits;
 }
 #define DS_BITS(x) rs8_depth_bits(x)
+#define DS_TABLE const unsigned char *table
+#define DS_TEMPLATE
 #else
 #define DS_PRECISE
 #define DS_BITS(x) as_type<uint>(x)
+#define DS_TABLE T &table
+#define DS_TEMPLATE template<class T>
 #endif
 RS8_DEPTH_CODE(
 // Rounded edge weights need not sum to one. Interpolate differences
@@ -36,6 +40,32 @@ static inline unsigned rs8_glide_w(float q)
     unsigned bits = DS_BITS(q);
     unsigned code = (127u - (bits >> 23)) * 4096u - ((bits >> 11) & 4095u);
     return code > 65535 ? 65535 : code;
+}
+
+// Use the same logarithmic W as D16. Bits 15..10 select one of
+// 64 knots and bits 9..2 blend to the next. Interpolate the actual
+// API bytes so steep or decreasing user tables do not wrap.
+DS_TEMPLATE
+static inline unsigned rs8_glide_density(unsigned fog, float plane, DS_TABLE)
+{
+    if ((fog & 3) == 2) {
+        unsigned w = rs8_glide_w(plane), i = w >> 10, k = (w >> 2) & 255;
+        if (i == 63) return table[63];
+        return (table[i] * (256 - k) + table[i+1] * k) >> 8;
+    }
+    if ((fog & 3) == 3) plane *= 1.f / 256.f;
+    return !(plane > 0.f) ? 0u : plane >= 255.f ? 255u : (unsigned)plane;
+}
+
+// The FBI adds one to the eight-bit factor, then drops the fractional
+// bits of the result. ADD2 suppresses fog colour, MULT2 suppresses input.
+static inline float rs8_glide_fog_channel(unsigned fog, unsigned density, float src, unsigned color)
+{
+    unsigned input = (fog & 0x100) || !(src > 0.f) ? 0 :
+                     src >= 1.f ? 255 : (unsigned)(src * 255.f + .5f);
+    unsigned tint = (fog & 0x200) ? 0 : (color & 255);
+    unsigned value = (input * (255 - density) + tint * (density + 1)) >> 8;
+    return (float)value * (1.f / 255.f);
 }
 
 static inline unsigned rs8_glide_depth(float plane, unsigned mode, unsigned level)
@@ -114,5 +144,7 @@ static inline RS8DepthResult rs8_test_ds(RS8Depth9 s, unsigned old, unsigned z,
 )
 #undef DS_COMPARE
 #undef DS_BITS
+#undef DS_TEMPLATE
+#undef DS_TABLE
 #undef DS_PRECISE
 #undef RS8_DEPTH_CODE

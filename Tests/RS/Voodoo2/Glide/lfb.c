@@ -64,6 +64,12 @@ static void check_pipeline(void)
     assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0x780f);
     p.fog = 1;
     assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0x780f);
+    p.fog = 1 | ND2_LFB_ADD2;
+    assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0x000f);
+    p.fog = 3 | ND2_LFB_MULT2;
+    assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0x7800);
+    p.fog |= ND2_LFB_ADD2;
+    assert(!nd2_lfb_blended(&p, s, 0, 0, 0));
     p.fog = 2;
     p.fog_table[32] = 254;
     assert(nd2_lfb_fog(&p, s) == 253);

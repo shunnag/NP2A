@@ -54,6 +54,7 @@ typedef struct {
     unsigned direct_dxt5;
     RS8Output9 output;
     RS8Depth9 depth;
+    uint8_t fog_table[64];
 } RS8Material;
 
 typedef struct {
@@ -92,7 +93,7 @@ typedef struct {
 } RS8Workspace;
 
 _Static_assert(sizeof(RS8Vertex) == 52 && sizeof(RS8Face) == 192 &&
-               sizeof(RS8Material) == 560 && sizeof(RS8Region) == 64, "Metal draw layout");
+               sizeof(RS8Material) == 624 && sizeof(RS8Region) == 64, "Metal draw layout");
 
 // CPU owns these mappings outside GPU execution. The RGB and
 // auxiliary planes remain untouched if a submission needs CPU replay.

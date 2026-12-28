@@ -499,6 +499,24 @@ static void test_ps9(void)
     assert(sent_style.stage.color == descriptor && !sent_style.bias);
     assert(f.packet.style.stage.color == old_color && f.packet.style.bias == tag &&
            f.border[0] == descriptor);
+    // Without negotiation, an active fog state and a point size are
+    // still just D3D state. A negotiated draw also keeps the TMU word.
+    unsigned ft = rs8_glide_fog_tag(2, -5, 0, 1, 2 | RS8_GLIDE_ADD2);
+    assert(PS9(0x10049, 0xe4, 0x10008, 28, 1, 0x10008, 47, ft, 0x10034, 4, 0, 1));
+    assert(f.packet.op == RS8_PS14_DRAW && sent_style.bias == ft && sent_style.fog == 1);
+    f.glide_fog = TRUE;
+    assert(PS9(0x10034, 4, 0, 1));
+    assert(sent_style.fog == (2 | RS8_GLIDE_ADD2) && !sent_style.z && !sent_style.bias);
+    assert(PS9(0x10008, 7, 1, 0x10034, 4, 0, 1));
+    assert(f.packet.op == (RS8_PS14_DRAW | RS8_GLIDE_FOG));
+    assert(sent_style.fog == (2 | RS8_GLIDE_ADD2) && sent_style.bias == 65531 &&
+           sent_style.z == RS8_GLIDE_Z + 2 && sent_style.stage.color == descriptor);
+    assert(f.packet.style.fog == 1 && f.packet.style.bias == ft &&
+           f.packet.style.stage.color == old_color && !f.packet.fog_table);
+    assert(PS9(0x10049, 0x10104, 0x10034, 4, 0, 1));
+    assert(f.packet.op == RS8_PS14_DRAW && sent_style.fog == 1 && sent_style.bias == ft);
+    assert(PS9(0x10008, 7, 0, 0x10008, 28, 0, 0x10008, 47, tag));
+    f.glide_fog = FALSE;
     assert(PS9(0x10038, 18, 0x10034, 4, 0, 1));
     assert(sent_style.stage.color == old_color && sent_style.bias == tag);
     assert(PS9(0x10037, 217, 0x10019, 15 << 16, 0, 0x10008, 47, 0));

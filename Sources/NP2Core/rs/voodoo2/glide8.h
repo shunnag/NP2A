@@ -12,6 +12,10 @@ enum {
     RS8_GLIDE_MIP_TAG = 0x4d800000,
     RS8_GLIDE_TMU_QUERY = 0x52534746, RS8_GLIDE_TMU_REPLY = 0x47460001,
     RS8_GLIDE_TMU_TAG = 0x4e800000,
+    RS8_GLIDE_FOG_QUERY = 0x52534748, RS8_GLIDE_FOG_REPLY = 0x47480001,
+    RS8_GLIDE_FOG_TAG = 0x50000000, RS8_GLIDE_FOG_TMU = 0x08000000,
+    RS8_GLIDE_FOG_REG = 80,
+    RS8_GLIDE_MULT2 = 0x100, RS8_GLIDE_ADD2 = 0x200,
     // Read-only display status. Bits 0..9 and 16..26 are the vertical
     // and horizontal counters. The tag includes the raster-valid bit.
     RS8_GLIDE_BEAM_QUERY = 0x52534742, RS8_GLIDE_BEAM_TAG = 0x48004000,
@@ -97,4 +101,23 @@ static inline unsigned rs8_glide_tmu_valid(unsigned token)
     unsigned s = (token >> 19) & 15;
     return (token & 0xff800000u) == RS8_GLIDE_TMU_TAG && ((token >> 16) & 7) <= 4 &&
            (s & 3) != 3 && (s >> 2) != 3;
+}
+
+// A negotiated TL triangle repurposes its point-size slot as one linear
+// FBI plane. 1 = alpha, 2 = Q (including Glide 3 fog coordinates), 3 = Z.
+// Neither the reciprocal W for depth nor either TMU needs to match it.
+static inline unsigned rs8_glide_fog_tag(unsigned depth, int bias, unsigned selectors,
+                                         unsigned tmu, unsigned fog)
+{
+    return RS8_GLIDE_FOG_TAG | (tmu ? RS8_GLIDE_FOG_TMU : 0) |
+           ((fog & 3) << 23) | ((fog & 0x300) << 17) |
+           (selectors << 19) | (depth << 16) | ((unsigned)bias & 65535);
+}
+
+static inline unsigned rs8_glide_fog_mode(unsigned token)
+{
+    unsigned mode = (token >> 23) & 3;
+    if ((token >> 28) != (RS8_GLIDE_FOG_TAG >> 28) || !mode ||
+        !rs8_glide_tmu_valid(RS8_GLIDE_TMU_TAG | (token & 0x7fffff))) return 0;
+    return mode | ((token >> 17) & 0x300);
 }

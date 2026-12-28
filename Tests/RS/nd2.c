@@ -1572,14 +1572,14 @@ static void linear_writes(void)
                 .right=W, .bottom=H, .alpha=255, .compare=1, .test=7, .src=1,
                 .dst=5, .write_rgb=1};
     assert(nd2_features2(get(ND2_GPU_FEATURES2), ND2_PIXEL_PIPE | ND2_LFB_READBACK | ND2_VOLUME | ND2_GLIDE_TMU |
-                         ND2_AUTOGEN | ND2_VOLUME_FORMATS | ND2_VS2X));
+                         ND2_AUTOGEN | ND2_VOLUME_FORMATS | ND2_VS2X | ND2_GLIDE_FOG));
     put(24, 2);
     assert(bind_linear(p) == ND2_UNSUPPORTED);
     put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
     blocked = ND2_PAGE;
     assert(bind_linear(p) == ND2_INVALID && !device.lfb.window);
     blocked = UINT32_MAX;
-    for (unsigned i = 0; i < 24; ++i) {
+    for (unsigned i = 0; i < 28; ++i) {
         ND2Lfb q = p;
         switch (i) {
         case 0: q.window = 0; break;
@@ -1606,6 +1606,10 @@ static void linear_writes(void)
         case 21: q.layout = 16; break;
         case 22: q.pitch = 1240; break;
         case 23: q.z = ND2_SIZE - 64; break;
+        case 24: q.fog = ND2_LFB_MULT2; break;
+        case 25: q.fog = ND2_LFB_ADD2 | 5; break;
+        case 26: q.fog = 0x401; break;
+        case 27: q.fog = UINT32_MAX; break;
         }
         assert(bind_linear(q) == ND2_INVALID && !device.lfb.window);
     }

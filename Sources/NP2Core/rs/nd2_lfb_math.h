@@ -71,8 +71,8 @@ static inline unsigned nd2_lfb_factor(unsigned op, unsigned alpha, unsigned othe
 
 static inline unsigned nd2_lfb_fog(const ND2Lfb *p, ND2LfbSample s)
 {
-    if (p->fog == 1) return s.alpha;
-    if (p->fog == 3) return s.z >> 8;
+    if ((p->fog & 255) == 1) return s.alpha;
+    if ((p->fog & 255) == 3) return s.z >> 8;
     unsigned i = s.z >> 10;
     if (i == 63) return p->fog_table[i];
     unsigned k = (s.z >> 2) & 255;
@@ -89,7 +89,9 @@ static inline uint16_t nd2_lfb_blended(const ND2Lfb *p, ND2LfbSample s, uint16_t
         rgb = 0;
         for (unsigned shift = 0; shift < 24; shift += 8) {
             unsigned before = (s.rgb >> shift) & 255, dst = (target >> shift) & 255;
-            unsigned src = (before * (256 - fog) + ((p->fog_color >> shift) & 255) * fog) >> 8;
+            unsigned input = p->fog & ND2_LFB_MULT2 ? 0 : before;
+            unsigned tint = p->fog & ND2_LFB_ADD2 ? 0 : (p->fog_color >> shift) & 255;
+            unsigned src = (input * (256 - fog) + tint * fog) >> 8;
             unsigned a = nd2_lfb_factor(p->src, s.alpha, dst, before, true);
             unsigned b = nd2_lfb_factor(p->dst, s.alpha, src, before, false);
             unsigned c = (a * src + b * dst) >> 8;

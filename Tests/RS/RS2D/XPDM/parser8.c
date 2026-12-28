@@ -36,6 +36,11 @@ static BOOL send8(Frame *f, unsigned op)
     f->packet.op = op;
 #ifdef RS_XPDM_GPU
     sent_style = f->packet.style;
+    if (op & RS8_GLIDE_FOG) {
+        assert(f->glide_fog && (f->packet.fvf & 255) == 0xe4);
+        assert(!!f->packet.fog_table == ((sent_style.fog & 3) == 2));
+        op &= ~RS8_GLIDE_FOG;
+    }
     assert(!!(op & RS8_ARGB) == !!f->alpha_target);
     if (op & RS8_USER_CLIP)
         assert((op & RS8_OUTPUT9) && f->user_clip && f->clipping && f->planes.mask == f->clip_mask);

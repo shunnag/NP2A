@@ -637,6 +637,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->glide_depth = nd2_features(features, ND2_GLIDE_DEPTH);
     p->glide_mips = nd2_features(features, ND2_GLIDE_MIPS);
     p->glide_tmu = p->ps14 && p->glide_mips && p->address_modes && nd2_features2(more, ND2_GLIDE_TMU);
+    p->glide_fog = p->glide_mips && nd2_features2(more, ND2_GLIDE_FOG);
     p->front565 = nd2_features(features, ND2_FRONT_565);
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
     p->anisotropy = nd2_features(features, ND2_ANISOTROPY);

@@ -111,7 +111,8 @@ static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out)
                 .mode=have_z ? s->depth : 0, .compare=s->compare, .write_z=have_z && s->write_z,
                 .write_rgb=!aux && s->mask, .chroma=s->chroma, .key=s->key,
                 .test=s->test, .reference=s->reference, .src=s->src, .dst=s->dst,
-                .dither=s->dither, .fog=s->fog, .fog_color=s->fog_color};
+                .dither=s->dither, .fog=g.glide_fog ? s->fog : s->fog & 255,
+                .fog_color=s->fog & RS8_GLIDE_ADD2 ? 0 : s->fog_color};
     memcpy(p.fog_table, s->fog_table, sizeof p.fog_table);
     PVOID mapping = NULL;
     if (!aux) {

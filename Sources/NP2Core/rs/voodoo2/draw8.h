@@ -28,6 +28,7 @@ typedef struct {
     const RS8Packet *q;
     RS8Rect scissor;
     const RS8Planes9 *planes;
+    const uint8_t *fog_table;
     RS8Output9 output;
     RS8Depth9 depth;
     RS8Layer next, third;
@@ -82,6 +83,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->q = q;
     r->scissor = (RS8Rect){0};
     r->planes = NULL;
+    r->fog_table = NULL;
     r->output = (RS8Output9){0};
     r->depth = (RS8Depth9){.d24s8 = !!r->view[0].d24s8};
     r->next = r->third = (RS8Layer){0};
@@ -223,6 +225,12 @@ static inline void rs8_screen_uv(float *uv, const uint8_t *src, const unsigned o
     else memcpy(uv, src + offset[set], 8);
 }
 
+static bool rs8_fog_plane(RS8Vertex *v, const uint8_t *src)
+{
+    memcpy(&v->fog, src + 16, 4);
+    return fabsf(v->fog) <= 65536.f;
+}
+
 static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *next,
                               const RS8Layer *third, RS8Reader *r, unsigned index, const unsigned offset[9])
 {
@@ -244,6 +252,7 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
         attributes += 4;
     }
     v->fog = 0.f;
+    if ((q->style.fog & RS8_FOG_FBI) && !rs8_fog_plane(v, src)) return false;
     if (q->fvf & RS8_FVF_FOG) {
         memcpy(&v->fog, attributes, 4);
         if (!isfinite(v->fog)) return false;
@@ -737,7 +746,13 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             if (s->specular || s->fog) {
                 float a = src.w;
                 if (s->specular) src = rs8_normalize(src + second);
-                if (s->fog) {
+                if (s->fog & RS8_FOG_FBI) {
+                    float f = rs8_depth_plane(v[0].fog, v[1].fog, v[2].fog, w0, w1, w2);
+                    unsigned amount = rs8_glide_density(s->fog, f, r->fog_table);
+                    src.x = rs8_glide_fog_channel(s->fog, amount, src.x, s->fog_color >> 16);
+                    src.y = rs8_glide_fog_channel(s->fog, amount, src.y, s->fog_color >> 8);
+                    src.z = rs8_glide_fog_channel(s->fog, amount, src.z, s->fog_color);
+                } else if (s->fog) {
                     float factor = second.w;
                     if (s->fog == RS8_FOG_FACTOR)
                         factor = fminf(1.f, fmaxf(0.f, w0 * v[0].fog + w1 * v[1].fog + w2 * v[2].fog));
@@ -836,6 +851,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool clipped = (q.op & RS8_SCISSOR) != 0;
     bool gather = (q.op & RS8_GATHER) != 0;
     bool separate = (q.op & RS8_SEPARATE_FOG) != 0;
+    bool glide_fog = (q.op & RS8_GLIDE_FOG) != 0;
     bool output = (q.op & RS8_OUTPUT) != 0;
     bool extended = (q.op & RS8_OUTPUT9) != 0;
     bool packed = (q.op & RS8_D24S8) != 0;
@@ -846,7 +862,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     r.aa = q.op & RS8_AA;
     unsigned samples = rs8_sample_count(r.aa);
     r.counting = (q.op & RS8_COUNT_SAMPLES) != 0;
-    q.op &= ~(RS8_AA | RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_OUTPUT | RS8_OUTPUT9 |
+    q.op &= ~(RS8_AA | RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_GLIDE_FOG | RS8_OUTPUT | RS8_OUTPUT9 |
               RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES | RS8_MRT);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
@@ -935,7 +951,21 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         q.preserve_winding = r.depth.d24s8 > 1;
         if (r.aa && !(r.aa & RS8_AA_CENTER)) q.preserve_winding |= 2;
     }
-    if (q.style.fog) q.style.fog = separate ? RS8_FOG_FACTOR : 1;
+    uint8_t table[64];
+    if (glide_fog) {
+        if (pair || !d->gpu || separate || packed || extended || r.aa || q.primitive == RS8_POINTS ||
+            (q.fvf & 255) != 0xe4 || (q.fvf & RS8_FVF_FOG) || !(q.style.fog & 3) ||
+            (q.style.fog & ~0x303u) || (q.op != RS8_DRAW && q.op != RS8_PS_DRAW && q.op != RS8_PS14_DRAW))
+            return ND2_INVALID;
+        if ((q.style.fog & 3) == 2) {
+            ND2 request = *d;
+            request.state.address = q.fog_table;
+            if (!q.fog_table || !nd2_request(&request, table, sizeof table)) return ND2_INVALID;
+            r.fog_table = table;
+            q.fog_table = 0;
+        } else if (q.fog_table) return ND2_INVALID;
+        q.style.fog |= RS8_FOG_FBI;
+    } else if (q.style.fog) q.style.fog = separate ? RS8_FOG_FACTOR : 1;
     if (drawing && (q.vertices >> 31) != gather) return ND2_INVALID;
     if (clipped) {
         if (pair || (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) ||

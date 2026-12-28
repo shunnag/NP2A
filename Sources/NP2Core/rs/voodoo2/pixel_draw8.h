@@ -183,6 +183,7 @@ static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8
     unsigned color = 16 + 4 * !!(q->fvf & 32);
     if (q->fvf & 64) memcpy(&v->diffuse, src + color, 4);
     if (q->fvf & 128) memcpy(&v->secondary, src + color + 4 * !!(q->fvf & 64), 4);
+    if ((q->style.fog & RS8_FOG_FBI) && !rs8_fog_plane(v, src)) return false;
     if (q->fvf & RS8_FVF_FOG) {
         unsigned offset = color + 4 * (!!(q->fvf & 64) + !!(q->fvf & 128));
         memcpy(&v->fog, src + offset, 4);

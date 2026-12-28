@@ -715,10 +715,13 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     DWORD token = q->style.bias;
     BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind != RS8_POINTS &&
                  !(op & RS8_OUTPUT9);
-    BOOL tmu = glide && f->glide_tmu && f->active_ps && f->active_ps->ps14 && rs8_glide_tmu_valid(token);
-    unsigned selectors = tmu ? (token >> 19) & 15 :
+    unsigned fog = glide && f->glide_fog && q->style.fog && (q->fvf & 255) == 0xe4 &&
+                   !(op & RS8_SEPARATE_FOG) ? rs8_glide_fog_mode(token) : 0;
+    BOOL tmu = glide && f->glide_tmu && f->active_ps && f->active_ps->ps14 &&
+               (fog ? !!(token & RS8_GLIDE_FOG_TMU) : rs8_glide_tmu_valid(token));
+    unsigned selectors = (fog || tmu) ? (token >> 19) & 15 :
                          glide && f->glide_mips ? rs8_glide_selectors(token) : 0;
-    unsigned z = (selectors || tmu) ? rs8_glide_tag((token >> 16) & 7, 0) : token;
+    unsigned z = (selectors || tmu || fog) ? rs8_glide_tag((token >> 16) & 7, 0) : token;
     unsigned mode = glide && q->style.z == 1 ? rs8_glide_mode(z) : 0;
     RS8Stage *a = &q->style.stage, *b = &f->second.layer.stage;
     unsigned color0 = a->color, color1 = b->color;
@@ -733,12 +736,28 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         if ((b->mip & 3) == 2) b->v |= (selectors >> 2) * RS8_MIP_FLOOR;
     }
     if (mode) q->style.z = mode;
-    if (mode || selectors || tmu) q->style.bias = mode ? token & 65535 : 0;
+    if (mode || selectors || tmu || fog) q->style.bias = mode ? token & 65535 : 0;
+    unsigned old_fog = q->style.fog, old_table = q->fog_table;
+    unsigned short table[32];
+    if (fog) {
+        // Keep the synchronous payload in the calling context. Neither
+        // display escape nor application memory contains a driver pointer.
+        op |= RS8_GLIDE_FOG;
+        q->style.fog = fog;
+        q->fog_table = 0;
+        if ((fog & 3) == 2) {
+            for (unsigned j = 0; j < 32; ++j)
+                table[j] = (unsigned short)f->constants.bits[RS8_GLIDE_FOG_REG + j / 4][j % 4];
+            q->fog_table = address8(table);
+        }
+    }
     // Keep the running total in the guest. Overlapping intervals share
     // one counted draw. Clears, target exchanges and presents are excluded.
     if (f->counting) op |= RS8_COUNT_SAMPLES;
     op |= sample_flags8(f, FALSE);
     BOOL sent = send8(f, op);
+    q->style.fog = old_fog;
+    q->fog_table = old_table;
     if (tmu) {
         a->color = color0;
         b->color = color1;

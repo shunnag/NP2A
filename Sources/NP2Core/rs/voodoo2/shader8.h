@@ -52,8 +52,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     struct Material {
         Image image; Style s; Image second; Stage t1; Image third; Stage t2;
         float bump[6]; uint program, first, direct; Output9 output; RS8Depth9 depth;
+        uchar fogTable[64];
     };
-    static_assert(sizeof(Material) == 560, "material layout");
+    static_assert(sizeof(Material) == 624, "material layout");
     struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor, targets; };
     static_assert(sizeof(Region) == 64, "region layout");
     constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
@@ -536,7 +537,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (!finishDepth(m, z, depth, (f.remainder & (1u << 27)) != 0)) return 2;
         if (s.specular || s.fog) {
             if (s.specular) src.rgb = saturate(src.rgb + second.rgb);
-            if (s.fog) {
+            if (s.fog & 0x400u) {
+                float plane = rs8_depth_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z);
+                uint amount = rs8_glide_density(s.fog, plane, m.fogTable);
+                src.r = rs8_glide_fog_channel(s.fog, amount, src.r, s.fogColor >> 16);
+                src.g = rs8_glide_fog_channel(s.fog, amount, src.g, s.fogColor >> 8);
+                src.b = rs8_glide_fog_channel(s.fog, amount, src.b, s.fogColor);
+            } else if (s.fog) {
                 float3 fog = rgba(s.fogColor).rgb;
                 float factor = s.fog == 2 ? saturate(w.x * v[0].fogOrFar + w.y * v[1].fogOrFar + w.z * v[2].fogOrFar) : second.w;
                 src.rgb = fog + (src.rgb - fog) * factor;
