@@ -162,7 +162,7 @@
 
     // The hardware perspective divide can land on the other side of a
     // 1/256 px rounding boundary from rs8_project. Only move coordinates
-    // within 1/16 subpixel of a midpoint, by at most 1/4096 px. Snapping
+    // within 1/8 subpixel of a midpoint, by at most 1/2048 px. Snapping
     // all the way to the grid would move intersections during clipping.
     // Keep in sync with rs8_coverage_vertex. Point centres are separate.
     inline float4 meshCoverage(float4 p, constant RS8MeshState &c) {
@@ -170,7 +170,7 @@
             all(abs(p.xy) <= 1.5f * p.w)) {
             float2 xy = fma(p.xy * (1.f / p.w), c.viewport.zw, c.viewport.xy);
             float2 d = round(xy * 256.f) * (1.f / 256.f) - xy;
-            float2 shift = d - clamp(d, -7.f / 4096.f, 7.f / 4096.f);
+            float2 shift = d - clamp(d, -3.f / 2048.f, 3.f / 2048.f);
             p.xy = fma(shift * c.guard.xy, float2(p.w), p.xy);
         }
         return p;

@@ -150,6 +150,35 @@ static void model_clip_attributes(void)
     assert(touched == 63);
 }
 
+// Check the quarter-ULP cutoff after a carry into the next exponent.
+// Form the exact 48-bit product of two significands. Its low 24 bits
+// are the remainder once the product is in [2, 4).
+static void model_coverage_products(void)
+{
+    unsigned seed = 1297, raised = 0, lowered = 0;
+    for (unsigned i = 0; i < 65536; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        unsigned x = 0x800000u | (seed & 0x7fffffu);
+        seed = seed * 1664525u + 1013904223u;
+        unsigned y = 0x800000u | (seed & 0x7fffffu);
+        uint64_t product = (uint64_t)x * y;
+        float a = x * 0x1p-23f, b = y * 0x1p-23f;
+        float expected = a * b;
+        if (product >= (1ull << 47)) {
+            unsigned whole = (unsigned)(product >> 24);
+            bool up = (product & 0xffffffu) >= 0xc00000u;
+            expected = (whole + up) * 0x1p-22f;
+            raised += up;
+            lowered += expected != a * b;
+        }
+        assert(rs8_coverage_product(a, b) == expected);
+        assert(rs8_coverage_product(-b, a) == -expected);
+    }
+    assert(raised && lowered);
+    assert(rs8_coverage_product(0.f, 1.f) == 0.f);
+    assert(rs8_coverage_product(0x1p-60f, 0x1p-60f) == 0x1p-120f);
+}
+
 // Two faces traverse the same edge in opposite directions. Require
 // identical generated positions and attributes, including shader UVs.
 static void model_shared_edge(void)
@@ -176,6 +205,15 @@ static void model_shared_edge(void)
     assert(!memcmp(&a->secondary, &b->secondary, sizeof a->secondary) && a->fog == b->fog);
     assert(!memcmp(&a->uv, &b->uv, sizeof a->uv) && !memcmp(&a->uv2, &b->uv2, sizeof a->uv2));
     assert(!memcmp(&after[0][1], &after[1][1], sizeof after[0][1]));
+    assert((a->outside & b->outside & RS8_CUT_COVERAGE) &&
+           !memcmp(&a->coverage, &b->coverage, sizeof a->coverage));
+    // With a user plane, this storage must retain the application
+    // coordinates even while cutting against a standard guard plane.
+    RS8Planes9 planes = {0};
+    for (unsigned i = 0; i < 3; ++i) v[i].against = (RS8Vec){2, 3, 5, 7};
+    assert(rs8_clip_attributes(v, 3, out[0], 0, NULL, NULL, &planes) == 4);
+    assert(!(a->outside & RS8_CUT_COVERAGE));
+    assert(!memcmp(&a->against, &v[0].against, sizeof a->against));
 }
 
 // The first edge meets y=0 at 2^32+1 pixels. Narrowing this to unsigned
@@ -439,6 +477,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_clip_attributes();
     model_line_colors();
     model_clip_w_range();
+    model_coverage_products();
     model_shared_edge();
     model_wide_span();
     model_snapped_attributes();

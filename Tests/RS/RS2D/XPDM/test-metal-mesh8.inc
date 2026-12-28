@@ -870,6 +870,82 @@ static void mesh_coverage_grid(bool replay)
     free(d.gpu);
 }
 
+// In screen pixels each AB edge goes through the indicated sample.
+// Decide inclusion from its direction, without using the clipper or
+// the rasterizer. Cut at the guard band, the near plane, or both.
+static void mesh_cut_edge(bool replay)
+{
+    typedef struct { int x, y; float w; } Corner;
+    static const struct { int x, y; bool near_z; Corner a, b, c; } cases[] = {
+        {732, 260, false, {1789,1023,7.125f}, {581,151,7.75f}, {623,411,3.875f}},
+        {732, 260, false, {647,57,10.75f}, {1582,2290,15.5f}, {935,175,12.5f}},
+        {410, 647, true, {716,855,1.375f}, {104,439,13.625f}, {202,953,8.125f}},
+        {410, 647, true, {90,544,12.125f}, {730,750,1.5625f}, {513,327,13.125f}},
+        {297, 218, true, {1997,448,1.125f}, {-43,172,15.25f}, {251,558,16.375f}},
+        {297, 218, true, {2061,862,1.75f}, {45,126,6.25f}, {389,-34,13.25f}},
+        {332, 216, false, {-1729,-567,7}, {561,303,15}, {419,-13,15.25f}},
+        {332, 216, false, {486,331,7.875f}, {-1208,-934,16.75f}, {217,370,4.5f}},
+        {448, 118, true, {112,-110,1.1875f}, {784,346,9.75f}, {676,-218,7.125f}},
+        {448, 118, true, {786,239,11.125f}, {110,-3,1.4375f}, {327,456,9.75f}},
+        {703, 190, true, {957,206,16.625f}, {-1075,78,1.25f}, {687,444,12.5f}},
+        {703, 190, true, {789,228,17.375f}, {273,0,1.1875f}, {741,104,15.875f}},
+    };
+    typedef struct { float x, y, w; uint32_t color; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB,
+        .cards = 1, .size = sizeof q, .width = 1024, .height = 768, .vertices = 0x100000,
+        .bytes = 3*sizeof(Vertex), .stride = sizeof(Vertex), .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 192, .fvf = 0x42,
+        .style = {.z = 1, .write_z = 1, .compare_z = 8, .shade = 2, .cull = 1,
+                  .stage = {.color = 1, .alpha = 1}}};
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    RS8Transform t = {.width = 1024, .height = 768, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[10] = 0x3f000000;
+    Vertex *v = (Vertex *)input;
+    uint16_t *index = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        int x = cases[i].x, y = cases[i].y;
+        Corner a = cases[i].a, b = cases[i].b, c = cases[i].c;
+        int dx = b.x - a.x, dy = b.y - a.y, area = dx*(c.y-a.y) - dy*(c.x-a.x);
+        assert(area && dy && dx*(y-a.y) == dy*(x-a.x));
+        bool left = (area > 0) == (dy < 0);
+        t.projection[14] = cases[i].near_z ? 0xbf800000 : 0; // Z = W/2 - 1 or W/2
+        Corner p[] = {a, b, c};
+        for (unsigned j = 0; j < 3; ++j)
+            v[j] = (Vertex){(p[j].x-512)/512.f*p[j].w, (384-p[j].y)/384.f*p[j].w, p[j].w, ~0u};
+        target.scissor = (RS8Rect){x-1, y-1, x+2, y+2};
+        unsigned at = y*target.view[0].stride + x;
+        for (unsigned reverse = 0; reverse < 2; ++reverse) {
+            index[0] = reverse;
+            index[1] = 1-reverse;
+            index[2] = 2;
+            target.view[0].xrgb[at] = 0;
+            target.view[0].d24s8[at] = 0xffffff5a;
+            RS8Stats before = rs8_stats;
+            mesh_error = replay;
+            assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+            rs8_flush();
+            mesh_error = false;
+            assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+            unsigned rgb = target.view[0].xrgb[at] & 0xffffff;
+            if (rgb != (left ? 0xffffffu : 0u))
+                fprintf(stderr, "Cut edge %u winding %u replay %u at %d,%d RGB %06x left %u\n",
+                        i, reverse, replay, x, y, rgb, left);
+            assert(rgb == (left ? 0xffffffu : 0u));
+            assert((target.view[0].d24s8[at] != 0xffffff5a) == left);
+        }
+    }
+    free(d.gpu);
+    free(d.pixels);
+    free(input);
+}
+
 // One vertex behind the eye projects onto x = -3. The others project
 // onto x = -1. After clipping they cover the viewport. At pixel x the
 // screen-linear color is B + (B-A)*x/W, which may lie outside [0,1].

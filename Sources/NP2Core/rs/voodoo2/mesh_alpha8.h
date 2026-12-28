@@ -133,6 +133,36 @@
         long value = alphaEdge(d, p - a);
         return value > 0 || (!value && (d.y < 0 || (!d.y && d.x > 0)));
     }
+    // Match rs8_coverage_product and rs8_cut_coverage. Keep this
+    // raster position separate from perspective and depth values.
+    template<class T, class U> inline T mipProduct(T a, T b) {
+        T p = a * b;
+        U h = as_type<U>(p);
+        U e = (h >> 23) & 255u;
+        U ea = (as_type<U>(a) >> 23) & 255u, eb = (as_type<U>(b) >> 23) & 255u;
+        T quarter = as_type<T>((e - 25u) << 23);
+        T residual = fma(abs(a), abs(b), -abs(p));
+        return select(p, as_type<T>(h - 1u), (e >= 26u) & (e < 255u) & (e + 127u > ea + eb) & (residual < -quarter));
+    }
+    inline int2 mipCutGrid(float4 from, float4 to, uint plane,
+                           float2 distances, float4 viewport, float4 position) {
+        if (from.w < 0.f || to.w < 0.f) return int2(invalidGrid);
+        if (plane < 4) {
+            float2 w = float2(to.w, from.w), coord = float2(to[plane/2], from[plane/2]);
+            distances = abs(mipProduct<float2, uint2>(float2(1.5f), w) + ((plane & 1) ? -coord : coord));
+        }
+        float sum = distances.x + distances.y;
+        if (!(sum > 1.e-18f && isfinite(sum))) return int2(invalidGrid);
+        float2 k = mipProduct<float2, uint2>(distances, float2(gradientReciprocal(sum)));
+        float4 p = mipProduct<float4, uint4>(from, float4(k.x)) + mipProduct<float4, uint4>(to, float4(k.y));
+        if (!(p.w >= 1.e-12f && p.w < 1.e18f && all(abs(p.xy) <= 1.51f*p.w))) return int2(invalidGrid);
+        float2 q = mipProduct<float2, uint2>(p.xy, float2(gradientReciprocal(p.w)));
+        float2 xy = (mipProduct<float2, uint2>(q, viewport.zw) + (viewport.xy + .5f)) - .5f;
+        if (!(position.w >= 1.e-18f && position.w < 1.e18f)) return int2(invalidGrid);
+        float2 base = fma(position.xy * gradientReciprocal(position.w), viewport.zw, viewport.xy);
+        if (!all(abs(xy - base) <= 1.f/256.f)) return int2(invalidGrid);
+        return int2(round(xy * 256.f));
+    }
     inline void mipRestore(thread AlphaVertex &a, MipCorner v, float2 range) {
         a.position = v.position;
         a.uv = v.uv;
@@ -141,8 +171,10 @@
         a.grid = v.grid;
         a.depth = alphaDepth(v.position, range);
     }
-    inline bool mipPolygon(thread AlphaVertex &a, thread AlphaVertex &b, thread AlphaVertex &c,
-                           float4 viewport, float2 range, int2 point, thread MipColor *colors) {
+    // Keep polygon scratch storage off the hot path for uncut triangles.
+    __attribute__((noinline)) bool mipPolygon(thread AlphaVertex &a, thread AlphaVertex &b,
+                                              thread AlphaVertex &c, float4 viewport, float2 range,
+                                              int2 point, thread MipColor *colors) {
         uint mask = mipMask(a) | mipMask(b) | mipMask(c);
         if (!mask) return false;
         bool xy = mask < 16;
@@ -191,12 +223,16 @@
                     bool swap = (da < 0.f) != reverse;
                     MipCorner from = swap ? curr : prev, to = swap ? prev : curr;
                     float t = projectedDivide(reverse ? -min(da, db) : max(da, db), abs(da - db));
-                    v[out++] = {fma(to.position - from.position, t, from.position),
-                                   fma(to.uv - from.uv, t, from.uv),
-                                   fma(to.uv1 - from.uv1, t, from.uv1),
-                                   fma(to.uv2 - from.uv2, t, from.uv2), int2(invalidGrid),
-                                   {fma(to.color.diffuse - from.color.diffuse, t, from.color.diffuse),
-                                    fma(to.color.secondary - from.color.secondary, t, from.color.secondary)}};
+                    float4 pos = fma(to.position - from.position, t, from.position);
+                    float2 distances = float2(max(da, db), -min(da, db));
+                    int2 grid = mipCutGrid(from.position, to.position, plane,
+                                           reverse ? distances : distances.yx, viewport, pos);
+                    v[out++] = {pos,
+                                fma(to.uv - from.uv, t, from.uv),
+                                fma(to.uv1 - from.uv1, t, from.uv1),
+                                fma(to.uv2 - from.uv2, t, from.uv2), grid,
+                                {fma(to.color.diffuse - from.color.diffuse, t, from.color.diffuse),
+                                 fma(to.color.secondary - from.color.secondary, t, from.color.secondary)}};
                 }
                 if (db >= 0.f) {
                     if (out == limit || out > i+1) return false;
@@ -212,6 +248,7 @@
             float4 p = v[i].position;
             if (!(p.w >= 1.e-18f && p.w < 1.e18f && all(isfinite(p)) &&
                   all(abs(p.xy) <= 1.51f * p.w))) return false;
+            if (v[i].grid.x != invalidGrid) continue;
             float2 xy = fma(p.xy * gradientReciprocal(p.w), viewport.zw, viewport.xy);
             v[i].grid = int2(round(xy * 256.f));
         }
