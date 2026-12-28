@@ -127,6 +127,28 @@ def save_timing(log, target):
     return count
 
 
+def check_input_frames(script, frames, mouse=False):
+    # The app visits stops in 0..<frames. Match the default hold in
+    # KeyScript.swift. Leave key names and coordinate parsing to Swift.
+    for item in script.split(","):
+        if not item.strip():
+            continue
+        start, sep, action = item.partition(":")
+        name = action.strip()
+        if not (sep and name):
+            raise ValueError(f"expected FRAME:ACTION in {item!r}")
+        at = int(start)
+        end = at
+        if not mouse or "/" not in name:
+            key, plus, hold = name.rpartition("+")
+            duration = int(hold) if key and plus else 6
+            if duration <= 0:
+                raise ValueError(f"hold must be positive in {item!r}")
+            end += duration
+        if at < 0 or end >= frames:
+            raise ValueError(f"{item!r} ends outside frames 0..{frames-1} (last event at {end})")
+
+
 def launch(frame, drive, program="rsinfo.exe"):
     # Use physical PC-98 key names. Never send events to other Mac apps.
     actions = [f"{frame}:ctrl+12", f"{frame+4}:esc+5", f"{frame+254}:r+3"]
@@ -1898,6 +1920,12 @@ def options(argv=None, *, training=False):
         p.error("--keys requires a script and no other probe")
     if args.mouse is not None and (not args.mouse or (frame is not None and args.desktop_16_fd is None)):
         p.error("--mouse requires a script and no other probe")
+    for option, script in (("--keys", args.keys), ("--mouse", args.mouse)):
+        if script:
+            try:
+                check_input_frames(script, args.frames, mouse=option == "--mouse")
+            except ValueError as error:
+                p.error(f"{option} {error}")
     if args.final_png and (args.final_png.suffix.lower() != ".png" or os.path.lexists(args.final_png)
                            or args.rshal_png or args.rsdx8_png):
         p.error("--final-png requires one unused .png output")

@@ -1008,6 +1008,13 @@ with TemporaryDirectory() as folder:
     assert app["options"]([*base_args, "--presentation-window"]).presentation_window
     delayed = app["options"]([*base_args, "--presentation-window", "--presentation-start", "75"])
     assert delayed.presentation_start == 75
+    assert app["options"]([*base_args, "--keys", "17993:return,17998:up+1",
+                           "--mouse", "17993:L,17998:r+1,17999:@3/2,17999:0/-1"]).keys
+    for option, events in (("--keys", "17994:up"), ("--keys", "12500:up+8,17700:return+300"),
+                           ("--mouse", "17999:L+1"), ("--mouse", "17994:r"),
+                           ("--mouse", "18000:@12/34"), ("--mouse", "18000:-4/3")):
+        bad = subprocess.run([*cmd[:2], *base_args, option, events], capture_output=True)
+        assert bad.returncode == 2 and b"ends outside frames" in bad.stderr, bad.stderr
     for extra, key in [
         (["--presentation-start", "1"], b"requires --presentation-window"),
         (["--playback-timeout", "0"], b"--playback-timeout requires"),
