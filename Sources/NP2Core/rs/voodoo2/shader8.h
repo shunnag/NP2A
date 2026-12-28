@@ -604,13 +604,14 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 uv.z += t.x * m.bump[0] + t.y * m.bump[2];
                 uv.w += t.x * m.bump[1] + t.y * m.bump[3];
                 if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
-            } else src = rs8_cascade(s.t, factor, diffuse, src, t, second, &temp);
+            } else src = rs8_cascade(s.t, factor, diffuse, src, t, second, &temp, 0);
             if (!baseOnly && !tintARGB && activeStage(m.second)) {
                 float4 other = filteredGrad(ram, m.second, m.t1, uv.zw,
                                             rs8_mip_lod(m.t1.v, lod1, rs8_phase(xy.x, xy.y)), g1);
                 other.rgb *= light;
                 bool bump = m.t1.color == 22 || m.t1.color == 23;
-                if (!bump) src = rs8_cascade(m.t1, factor, diffuse, src, other, second, &temp);
+                if (!bump) src = rs8_cascade(m.t1, factor, diffuse, src, other, second, &temp,
+                                        m.second.levels ? rs8_premod(s.t) : 0u);
                 if (activeStage(m.third)) {
                     float2 a2 = float2(v[0].u2, v[0].v2);
                     float2 b2 = float2(v[1].u2, v[1].v2);
@@ -636,7 +637,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                     }
                     float4 tex = filteredGrad(ram, m.third, m.t2, tc, lod2, g2);
                     tex.rgb *= light;
-                    src = rs8_cascade(m.t2, factor, diffuse, src, tex, second, &temp);
+                    src = rs8_cascade(m.t2, factor, diffuse, src, tex, second, &temp,
+                                      m.third.levels ? rs8_premod(m.t1) : 0u);
                 }
             }
         }

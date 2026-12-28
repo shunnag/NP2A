@@ -315,7 +315,7 @@
             uv1.x += t.x*m.bump[0] + t.y*m.bump[2];
             uv1.y += t.x*m.bump[1] + t.y*m.bump[3];
             if (s.t.color == 23) light = saturate(t.z*m.bump[4] + m.bump[5]);
-        } else src = rs8_cascade(s.t, factor, diffuse, src, t, second, &temp);
+        } else src = rs8_cascade(s.t, factor, diffuse, src, t, second, &temp, 0);
         if (baseOnly || variant == 6 || !activeStage(m.second)) return src;
         float4 other = filteredGrad(ram, m.second, m.t1, uv1, lod1, g.b);
         other.rgb *= light;
@@ -324,11 +324,13 @@
             uv2.x += other.x*m.bump[0] + other.y*m.bump[2];
             uv2.y += other.x*m.bump[1] + other.y*m.bump[3];
             if (m.t1.color == 23) light = saturate(other.z*m.bump[4] + m.bump[5]);
-        } else src = rs8_cascade(m.t1, factor, diffuse, src, other, second, &temp);
+        } else src = rs8_cascade(m.t1, factor, diffuse, src, other, second, &temp,
+                                  m.second.levels ? rs8_premod(s.t) : 0u);
         if (activeStage(m.third)) {
             float4 last = filteredGrad(ram, m.third, m.t2, uv2, lod2, g.c);
             last.rgb *= light;
-            src = rs8_cascade(m.t2, factor, diffuse, src, last, second, &temp);
+            src = rs8_cascade(m.t2, factor, diffuse, src, last, second, &temp,
+                              m.third.levels ? rs8_premod(m.t1) : 0u);
         }
         return src;
     }

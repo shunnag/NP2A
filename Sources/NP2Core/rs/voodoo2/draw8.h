@@ -833,14 +833,15 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 float light = 1;
                 if (rs8_bump(s->stage.color))
                     location.zw = rs8_perturb(location.zw, t, r->bump, s->stage.color, &light);
-                else src = rs8_cascade(s->stage, factor, diffuse, src, t, second, &temp);
+                else src = rs8_cascade(s->stage, factor, diffuse, src, t, second, &temp, 0);
                 if (rs8_active(&next->image)) {
                     if (vary1) lod1 = rs8_layer_lod(&next->image, v, step, 1);
                     RS8Color other = rs8_layer_filter(r->ram, &next->image, &next->stage, location.zw,
                                                       rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)), v, step, 1);
                     other.xyz *= light;
                     bool bump = rs8_bump(next->stage.color);
-                    if (!bump) src = rs8_cascade(next->stage, factor, diffuse, src, other, second, &temp);
+                    if (!bump) src = rs8_cascade(next->stage, factor, diffuse, src, other, second, &temp,
+                                                  next->image.levels ? rs8_premod(s->stage) : 0u);
                     if (rs8_active(&last->image)) {
                         RS8UV tc = pixel.x * uv2[0] + pixel.y * uv2[1] + pixel.z * uv2[2];
                         if (alpha_uv) tc = rs8_affine_uv(tc, uv2[0], uv2[1], uv2[2], hi, lo, inverse);
@@ -851,7 +852,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                         if (vary2) lod2 = rs8_layer_lod(&last->image, v, step, 2);
                         RS8Color tex = rs8_layer_filter(r->ram, &last->image, &last->stage, tc, lod2, v, step, 2);
                         tex.xyz *= light;
-                        src = rs8_cascade(last->stage, factor, diffuse, src, tex, second, &temp);
+                        src = rs8_cascade(last->stage, factor, diffuse, src, tex, second, &temp,
+                                          last->image.levels ? rs8_premod(next->stage) : 0u);
                     }
                 }
             }

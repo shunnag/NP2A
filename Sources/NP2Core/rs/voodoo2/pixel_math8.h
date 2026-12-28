@@ -165,6 +165,7 @@ static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED c
 {
     PS_MATH
     RS8Color result = *src, temp = PS_SPLAT(0.f);
+    unsigned pre = 0;
     float light = 1.f;
     for (unsigned j = 0; j < m->program.addressing; ++j) {
         PS_SHARED const RS8PSMap *s = m->map + j;
@@ -178,7 +179,9 @@ static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED c
             tc[j+1].x += t.x * s->bump[0] + t.y * s->bump[2];
             tc[j+1].y += t.x * s->bump[1] + t.y * s->bump[3];
             if (op == 23) light = PS_LIMIT(t * s->bump[4] + s->bump[5], 0.f, 1.f).z;
-        } else result = rs8_cascade(s->stage, m->constants[0], *src, result, t, secondary, &temp);
+        } else result = rs8_cascade(s->stage, m->constants[0], *src, result, t, secondary, &temp,
+                                      s->face[0].levels ? pre : 0u);
+        pre = rs8_premod(s->stage);
     }
     *src = result;
     return true;

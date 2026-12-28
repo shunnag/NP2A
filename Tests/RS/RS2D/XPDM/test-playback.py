@@ -202,7 +202,7 @@ with TemporaryDirectory() as folder:
                 else:
                     assert calls == packets and extra == expected
         for probe, count, triangles in (("lockz", 6, 2), ("depth24", 30, 2),
-                                        ("palette", 96 if d3d9 else 24, 2), ("tween", 72, 2), ("texblend", 216, 2), ("texargs", 216, 2),
+                                        ("palette", 96 if d3d9 else 24, 2), ("tween", 72, 2), ("texblend", 216, 2), ("texargs", 216, 2), ("premod", 216, 2),
                                         ("pixel_fog", 48, 16)):
             ends = frames + (18 if probe == "tween" else 24 if d3d9 and probe == "palette" else 6)
             for calls in (0, count - 1, count, count + 1):
@@ -853,6 +853,8 @@ with TemporaryDirectory() as folder:
         assert getattr(blend, f"rsdx{version}_mode") == "texblend" and getattr(blend, f"rsdx{version}_sw")
         operands = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "texargs", opt + "sw"])
         assert getattr(operands, f"rsdx{version}_mode") == "texargs" and getattr(operands, f"rsdx{version}_sw")
+        premod = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "premod", opt + "sw"])
+        assert getattr(premod, f"rsdx{version}_mode") == "premod" and getattr(premod, f"rsdx{version}_sw")
         tween = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "tween", opt + "sw"])
         assert getattr(tween, f"rsdx{version}_mode") == "tween" and getattr(tween, f"rsdx{version}_sw")
         aax = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aax8", opt + "sw"])
@@ -1081,6 +1083,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-palette"], b"--rsdx9-palette requires"),
         (["--rsdx9-texblend"], b"--rsdx9-texblend requires"),
         (["--rsdx9-texargs"], b"--rsdx9-texargs requires"),
+        (["--rsdx9-premod"], b"--rsdx9-premod requires"),
         (["--rsdx9-tween"], b"--rsdx9-tween requires"),
         (["--rsdx9-polygon"], b"--rsdx9-polygon requires"),
         (["--rsdx9-lineaa"], b"--rsdx9-lineaa requires"),

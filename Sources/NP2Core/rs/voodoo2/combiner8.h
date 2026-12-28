@@ -34,13 +34,14 @@ static inline RS8Color rs8_arg(unsigned arg, RS8Color diffuse, RS8Color current,
 // already has the texture alpha folded into the first colour.
 static inline RS8Color rs8_texop(unsigned op, unsigned arg1, unsigned arg2,
                                 RS8Color diffuse, RS8Color current, RS8Color texel,
-                                RS8Color factor, RS8Color second, RS8Color temp, RS8Color stageColor)
+                                RS8Color factor, RS8Color second, RS8Color temp, RS8Color stageColor,
+                                float currentAlpha)
 {
     TEX_NO_FMA
     RS8Color a = rs8_arg(arg1, diffuse, current, texel, factor, second, temp, stageColor);
     RS8Color b = rs8_arg(arg2, diffuse, current, texel, factor, second, temp, stageColor);
     switch (op) {
-    case 2: return a;
+    case 2: case 17: return a;
     case 3: return b;
     case 4: return a * b;
     case 5: return 2.f * a * b;
@@ -54,7 +55,7 @@ static inline RS8Color rs8_texop(unsigned op, unsigned arg1, unsigned arg2,
     case 13: return a * texel.w + b * (1.f - texel.w);
     case 14: return a * factor.w + b * (1.f - factor.w);
     case 15: return a + b * (1.f - texel.w);
-    case 16: return a * current.w + b * (1.f - current.w);
+    case 16: return a * currentAlpha + b * (1.f - currentAlpha);
     case 18: return a + b * a.w;
     case 19: return a * b + a.w;
     case 20: return a + b * (1.f - a.w);
@@ -74,17 +75,28 @@ static inline RS8Color rs8_texop(unsigned op, unsigned arg1, unsigned arg2,
     }
 }
 
+// PREMODULATE returns ARG1 in the declaring stage. Only a bound
+// texture in the immediately following stage changes its CURRENT
+// arguments. Keep the implicit blend weight and both registers intact.
+static inline unsigned rs8_premod(TEX_STAGE t)
+{
+    return (t.color == 17 ? 1u : 0u) | (t.alpha == 17 ? 2u : 0u);
+}
+
 // The RGB and alpha operations see the same register pair. RESULTARG
 // replaces one whole register only after both components are evaluated.
 static inline RS8Color rs8_cascade(TEX_STAGE t, RS8Color factor, RS8Color diffuse, RS8Color current,
-                                   RS8Color texel, RS8Color second, TEX_LOCAL RS8Color *temp)
+                                   RS8Color texel, RS8Color second, TEX_LOCAL RS8Color *temp, unsigned pre)
 {
+    RS8Color input = current;
+    if (pre & 1) input.xyz *= texel.xyz;
+    if (pre & 2) input.w *= texel.w;
     RS8Color stageColor = TEX_RGBA((t.color2 >> 16) | (t.alpha2 & 0xffff0000u));
-    RS8Color c = rs8_texop(t.color, t.color1, t.color2, diffuse, current, texel, factor, second,
-                           *temp, stageColor);
+    RS8Color c = rs8_texop(t.color, t.color1, t.color2, diffuse, input, texel, factor, second,
+                           *temp, stageColor, current.w);
     c.w = t.alpha <= 1 ? current.w :
-          rs8_texop(t.alpha, t.alpha1, t.alpha2, diffuse, current, texel, factor, second,
-                    *temp, stageColor).w;
+          rs8_texop(t.alpha, t.alpha1, t.alpha2, diffuse, input, texel, factor, second,
+                    *temp, stageColor, current.w).w;
     c = TEX_SATURATE(c);
     if (!(t.color1 & 0x4000u)) return c;
     *temp = c;

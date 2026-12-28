@@ -217,6 +217,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             c.TextureOpCaps |= D3DTEXOPCAPS_MULTIPLYADD | D3DTEXOPCAPS_LERP;
             c.PrimitiveMiscCaps |= D3DPMISCCAPS_TSSARGTEMP;
         }
+        if (primary && primary->premodulate) c.TextureOpCaps |= D3DTEXOPCAPS_PREMODULATE;
         if (primary && primary->texture_blend)
             c.TextureOpCaps |= D3DTEXOPCAPS_BLENDDIFFUSEALPHA | D3DTEXOPCAPS_BLENDTEXTUREALPHA |
                                D3DTEXOPCAPS_BLENDFACTORALPHA | D3DTEXOPCAPS_BLENDTEXTUREALPHAPM |

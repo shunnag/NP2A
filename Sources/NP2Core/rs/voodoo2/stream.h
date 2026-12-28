@@ -292,11 +292,11 @@ static inline int rs8_address_valid(const RS8Stage *s)
 // runtime terminates the cascade if COLORARG1 is an absent texture.
 // Keep the original DXT and no-texture codes stable on the wire.
 enum { RS8_COLOR_ONLY = 15, RS8_Q8W8V8U8, RS8_V16U16 };
-// MODULATE*_ADD* operate on RGB only. PREMODULATE (17) needs the
-// following stage, unlike the blends that use a single alpha source.
+// MODULATE*_ADD* operate on RGB only. PREMODULATE (17) selects
+// ARG1 here and changes CURRENT arguments at the following stage.
 static inline int rs8_alpha_op(unsigned op)
 {
-    return op <= 16 || op == RS8_DOT3 || rs8_ternary(op);
+    return op <= 17 || op == RS8_DOT3 || rs8_ternary(op);
 }
 
 static inline int rs8_color_op(unsigned op)
@@ -311,7 +311,7 @@ static inline int rs8_untextured_op(unsigned op, unsigned a, unsigned b)
     // the texel, even when neither selected argument references it.
     if (!rs8_color_op(op) || op == 13 || op == 15) return 0;
     if (rs8_ternary(op) && ((a >> 8) & 15) == 2) return 0;
-    return (op == 3 || (a & 15) != 2) && (op == 2 || (b & 15) != 2);
+    return (op == 3 || (a & 15) != 2) && (op == 2 || op == 17 || (b & 15) != 2);
 }
 
 static inline int rs8_untextured(const RS8Stage *t)

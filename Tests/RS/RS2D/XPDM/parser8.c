@@ -265,8 +265,7 @@ static void color_stages(void)
     f.tex = 27;
     assert(texture_ok(&f) && !memcmp(&f.packet.image, &red, sizeof red));
     for (unsigned op = 12; op <= 21; ++op) {
-        if (op == 17) continue;
-        for (unsigned alpha = 0; alpha <= (op <= 16); ++alpha) {
+        for (unsigned alpha = 0; alpha <= (op <= 17); ++alpha) {
             *s = (RS8Stage){.color = alpha ? 2 : op, .color1 = 16, .color2 = 3,
                              .alpha = alpha ? op : 2, .alpha1 = 1, .alpha2 = 4};
             BOOL implicit = op == 13 || op == 15;

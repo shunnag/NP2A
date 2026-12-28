@@ -322,7 +322,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False,
                  glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
                  glide_dither=False, glide_clip=False, glide_alpha=False, mesafx=False,
-                 d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
+                 d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, **probes):
     fprt = fprt or fpmrt
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
@@ -392,13 +392,13 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # One strip after an inset D16 write in each of the six modes.
         faces += 12
         minimum_draws += 6
-    if depth24 or palette or tween or texblend or texargs:
+    if depth24 or palette or tween or texblend or texargs or premod:
         require(not (glide or aa or game_modes or lockz or pixel_fog or lines or polygon or lineaa or
-                     fptex or fprt or any(probes.values()) or sum((depth24, palette, tween, texblend, texargs)) != 1),
+                     fptex or fprt or any(probes.values()) or sum((depth24, palette, tween, texblend, texargs, premod)) != 1),
                 "D24X8, indexed blending, tweening and texture operations each require the base Direct3D scene")
         # Each pass ends with a readback. Texture blends cover nine
         # columns and two colour/alpha pairs in each of six modes.
-        draws_per_mode = 36 if texblend or texargs else 5 if depth24 else 4
+        draws_per_mode = 36 if texblend or texargs or premod else 5 if depth24 else 4
         # D3D9 checks two index formats via SetFVF and two
         # explicit declarations. D3D8 has only LASTBETA_UBYTE4.
         # Test the second position, the second normal and then both.
@@ -655,12 +655,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             faces += (48 + 12) * 2
         require(ends == frames and draws == minimum_draws and not (metal and direct or replays or replayed),
                 "Incomplete multisample pass or fallback")
-    require((not (fpmrt or depth24 or palette or tween or texblend or texargs) or (ends == frames and draws == minimum_draws)) and
+    require((not (fpmrt or depth24 or palette or tween or texblend or texargs or premod) or (ends == frames and draws == minimum_draws)) and
             ends >= frames and draws >= minimum_draws and metal + direct + replayed == faces and not refused,
             "Incomplete RS8 draw stream")
     if chain:
         print(f"Direct3D {9 if d3d9 else 8}: 48 flips, 2 to 4 pages, 176,128 front and back pixels match")
-    if glide or d3d9 or depth24 or palette or tween or texblend or texargs:
+    if glide or d3d9 or depth24 or palette or tween or texblend or texargs or premod:
         require(not replays and not replayed, "Probe required software replay")
     if renderer == "metal":
         require(metal == faces and batches and not replays, "Metal did not commit every test triangle")
@@ -979,7 +979,7 @@ def check_d3d9_rows(rows, software):
     require(count == 768, "Expected 768 RSDX9 rows")
 
 
-def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, fptex=False, fprt=False, **probes):
+def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, fptex=False, fprt=False, **probes):
     check_d3d9_rows(screen_rows(image, 1024, 768), software)
     vp = "software" if software else "hardware"
     n = dx9_counts(probes)
@@ -991,6 +991,8 @@ def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween
         print("D16 locks: 43,368 guest depth samples match")
     if depth24:
         print("D24X8 precision and inset clears: 24,576 guest samples match")
+    if premod:
+        print("PREMODULATE RGB and alpha: 98,304 guest samples match")
     if texargs:
         print("Texture operands, MULTIPLYADD and LERP: 98,304 guest samples match")
     if texblend:
@@ -1123,6 +1125,7 @@ def check_d3d8(image, cards, mode, software):
               "d24x8": "D24X8 precision, partial depth clears and 24,576 matching guest samples",
               "palette": "indexed vertex blending and 24,576 matching guest samples",
               "tween": "vertex tweening and 294,912 matching guest samples",
+              "premod": "PREMODULATE on RGB and alpha and 98,304 matching guest samples",
               "texargs": "texture operands, MULTIPLYADD, LERP and 98,304 matching guest samples",
               "texblend": "texture blends and 98,304 matching guest samples",
               "dynamic": "dynamic textures with discard and partial updates",
@@ -1601,6 +1604,7 @@ def playback(args, binary, path, profile=None):
                      depth24=args.rsdx8_mode == "d24x8", palette=args.rsdx8_mode == "palette",
                      tween=args.rsdx8_mode == "tween", texblend=args.rsdx8_mode == "texblend",
                      texargs=args.rsdx8_mode == "texargs",
+                     premod=args.rsdx8_mode == "premod",
                      pixel_fog=args.rsdx8_mode == "fog", lines=args.rsdx8_mode == "lines",
                      polygon=args.rsdx8_mode == "polygon", aa=aa, aawin=args.rsdx8_mode == "aawin", chain=args.rsdx8_mode == "chain",
                      game_modes=args.game_modes, aatex=args.rsdx8_mode == "aatex")
@@ -1623,6 +1627,7 @@ def playback(args, binary, path, profile=None):
         else:
             check_d3d9(capture, args.rsdx9_sw, lockz=args.rsdx9_lockz, depth24=args.rsdx9_d24x8, palette=args.rsdx9_palette,
                      tween=args.rsdx9_tween, texblend=args.rsdx9_texblend, texargs=args.rsdx9_texargs,
+                     premod=args.rsdx9_premod,
                      pixel_fog=args.rsdx9_fog, lines=args.rsdx9_lines, polygon=args.rsdx9_polygon, lineaa=args.rsdx9_lineaa,
                        fptex=args.rsdx9_fptex, fprt=fp_targets, **probes)
         if (args.rsdx9_fptex or fp_targets) and args.gpu_log:
@@ -1636,6 +1641,7 @@ def playback(args, binary, path, profile=None):
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
                      lockz=args.rsdx9_lockz, depth24=args.rsdx9_d24x8, palette=args.rsdx9_palette,
                      tween=args.rsdx9_tween, texblend=args.rsdx9_texblend, texargs=args.rsdx9_texargs,
+                     premod=args.rsdx9_premod,
                      pixel_fog=args.rsdx9_fog, lines=args.rsdx9_lines, polygon=args.rsdx9_polygon, lineaa=args.rsdx9_lineaa, aa=args.rsdx9_aa, fptex=args.rsdx9_fptex, fprt=args.rsdx9_fprt,
                      fpmrt=args.rsdx9_fpmrt, chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,
                      centroid=args.rsdx9_centroid, aatex=args.rsdx9_aatex,
@@ -1736,6 +1742,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-lockz", action="store_true", help="test lockable D16 with the base Direct3D 9 probes")
     p.add_argument("--rsdx9-d24x8", action="store_true", help="test D24X8 depth precision and inset clears (RS-GPU 0.8.66)")
     p.add_argument("--rsdx9-palette", action="store_true", help="check indexed vertex blending with 0 to 3 weights")
+    p.add_argument("--rsdx9-premod", action="store_true", help="check PREMODULATE and next-stage binding")
     p.add_argument("--rsdx9-texargs", action="store_true", help="check TEMP, ARG0, MULTIPLYADD and LERP")
     p.add_argument("--rsdx9-texblend", action="store_true", help="check nine texture alpha blending and modulate/add operations")
     p.add_argument("--rsdx9-tween", action="store_true", help="check positions and normals interpolated before lighting")
@@ -1811,6 +1818,7 @@ def options(argv=None, *, training=False):
         ("lockz", "test D16 locks and depth comparisons (RS-GPU 0.7.20 or 0.8.31)"),
         ("d24x8", "test D24X8 depth precision and inset clears (RS-GPU 0.8.66)"),
         ("palette", "check indexed vertex blending with 0 to 3 weights"),
+        ("premod", "check PREMODULATE and next-stage binding"),
         ("texargs", "check TEMP, ARG0, MULTIPLYADD and LERP"),
         ("texblend", "check nine texture alpha blending and modulate/add operations"),
         ("tween", "check positions and normals interpolated before lighting"),
@@ -1919,7 +1927,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "fog", "lines", "polygon", "lineaa", "fptex", "fprt", "fpmrt"):
+    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "fptex", "fprt", "fpmrt"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")
@@ -1981,7 +1989,7 @@ def options(argv=None, *, training=False):
         args.rsdx8_mode = "tl" if args.rsdx8_tl else ""
     args.game_modes = args.glide_modes or args.rsdx9_modes or args.rsdx8_mode == "modes"
     if args.rsdx8_sw and args.rsdx8_mode not in ("project", "buffer", "bump", "triple", "wide", "color",
-                                                "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "vspec", "fog", "lines", "polygon", "lockz", "d24x8", "palette", "tween", "texblend", "texargs",
+                                                "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "vspec", "fog", "lines", "polygon", "lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod",
                                                 "dynamic", "aa", "aax8", "aatex", "aawin", "chain", "modes"):
         p.error("--rsdx8-sw requires a scene with software vertex support")
     if args.presentation_start is not None and not (args.presentation_window and 0 < args.presentation_start < args.frames):
@@ -2012,7 +2020,7 @@ def options(argv=None, *, training=False):
         p.error("--rshal-png, --rshal-flip, --rshal-modes and --rshal-light require --rshal-fd")
     if args.rsdx8_fd is not None:
         if args.rsdx8_mode in ("skin", "state", "keep", "channels", "lod", "aniso", "edge", "project", "scanout", "vspec",
-                                "fog", "lines", "polygon", "lockz", "d24x8", "palette", "tween", "texblend", "texargs", "dynamic", "aa", "aax8", "aatex", "aawin", "chain", "modes") and args.display != "rs-gpu":
+                                "fog", "lines", "polygon", "lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "dynamic", "aa", "aax8", "aatex", "aawin", "chain", "modes") and args.display != "rs-gpu":
             p.error(f"--rsdx8-{args.rsdx8_mode} requires --display rs-gpu")
         size = dx8_layout(args.voodoo2)[:2]
         if (not (args.display == "rs-gpu" or (args.display == "npdisp" and args.voodoo2)) or not args.llvm_mingw

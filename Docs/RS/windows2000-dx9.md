@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.71の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.42が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)に対応します。
+このFDには0.8.72の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.43が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1598,6 +1598,39 @@ Mac 側が 0.8.70 対応版の場合、0.8.71 は新しい機能を通知しま�
 Metal の検証を有効にした試験では 4,236 件の処理を計測し、3 入力と一時レジスタを使う
 36 件も CPU と一致しました。3DMark2001 SE の 16 組の再描画で、`24f2747a` から
 RGB、深度、ステンシルの差の集計に変化はありませんでした。
+
+### 次の段のテクスチャで色とアルファを事前乗算する
+
+RS-GPU 0.7.43（DDI 8）と 0.8.72（DDI 9）から
+[`PREMODULATE`](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dtextureop)
+を使えます。この指定がある段では `ARG1` を出力します。直後の段にテクスチャがあれば、
+その段で入力に選んだ `CURRENT` にテクスチャの値を掛けます。色とアルファを個別に指定でき、
+テクスチャがない場合や次の次の段には引き継ぎません。これで Direct3D 8 と 9 の
+`TextureOpCaps` は `DISABLE` から `LERP` までの 26 ビットがそろいます。
+個々の演算の組み合わせや DirectX 全体の互換性は引き続き検証が必要です。
+
+[共通の合成処理](../../Sources/NP2Core/rs/voodoo2/combiner8.h)では、反転やアルファの複製を
+適用する前に乗算します。入力だけを変えるため、`RESULTARG` が `TEMP` なら `CURRENT` の
+保存値は変わりません。`BLENDCURRENTALPHA` が暗黙に使う重みも元のアルファを参照します。
+この適用順序は RS の解釈です。実機との照合は未実施です。
+
+色のみ、アルファのみ、両方の 3 通りで各 256×256 組を整数の期待値と比較しました。
+[Windows 側の検査](../../Guest/Windows2000/Voodoo2/texture-blend.h)では 3 通りを
+`ARG1`、反転した `ARG2`、テクスチャなしで繰り返します。3 段と 6 段の経路でアルファを
+色としても読み戻し、6 モードで 98,304 画素を照合します。
+
+| API | ハードウェア頂点処理 | ソフトウェア頂点処理 | 通常版のオプション |
+| --- | --- | --- | --- |
+| Direct3D 8 | `A:\RSDX8.EXE /premod` | `A:\RSDX8.EXE /swpremod` | `--rsdx8-premod` |
+| Direct3D 9 | `A:\RSDX9.EXE /premod` | `A:\RSDX9.EXE /premodsw` | `--rsdx9-premod` |
+
+0.8.71 対応の Mac 版に新しい DDI 9 ドライバを導入すると、両 API の機能ビットは
+`0x03feffff` のままで `/premod` は `D3DERR_NOTAVAILABLE` を返します。
+従来の `/texargs` は両 API とも引き続き通ります。
+
+検証用コアで DDI 8、DDI 9 の両方を試しました。各ドライバで API と頂点処理を
+切り替えた計 8 条件で追加検査の 786,432 画素が一致しました。描画の拒否や再実行はありません。
+Metal の検証層を有効にした試験では 4,282 件を計測し、追加の 36 件で CPU と一致しました。
 
 ### 固定機能とピクセルシェーダー 1 のマルチサンプル
 

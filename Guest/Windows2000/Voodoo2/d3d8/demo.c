@@ -594,7 +594,7 @@ static BOOL mode(IDirect3D8 *api)
     if (depth24 && !check_depth24()) return FALSE;
     if (palette_test && !check_palette()) return FALSE;
     if (tween_test && !check_tween()) return FALSE;
-    if ((texblend_test || texargs_test) && !check_texblend()) return FALSE;
+    if ((texblend_test || texargs_test || premod_test) && !check_texblend()) return FALSE;
     if (pixel_fog_test && !check_pixel_fog()) return FALSE;
     if (line_test && !check_lines()) return FALSE;
     if (skin) {
@@ -804,7 +804,7 @@ void start(void)
                !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat") || !lstrcmpiA(name, "swvspec");
     software = software || !lstrcmpiA(name, "swpolygon") || !lstrcmpiA(name, "swlines") || !lstrcmpiA(name, "swfog") || !lstrcmpiA(name, "swlockz") || !lstrcmpiA(name, "swdynamic");
     software = software || !lstrcmpiA(name, "swd24x8") || !lstrcmpiA(name, "swpalette") || !lstrcmpiA(name, "swtween");
-    software = software || !lstrcmpiA(name, "swtexblend") || !lstrcmpiA(name, "swtexargs");
+    software = software || !lstrcmpiA(name, "swtexblend") || !lstrcmpiA(name, "swtexargs") || !lstrcmpiA(name, "swpremod");
     mode = software ? name + 2 : name;
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
@@ -816,13 +816,14 @@ void start(void)
     depth24 = !lstrcmpiA(mode, "d24x8");
     palette_test = !lstrcmpiA(mode, "palette");
     tween_test = !lstrcmpiA(mode, "tween");
+    premod_test = !lstrcmpiA(mode, "premod");
     texargs_test = !lstrcmpiA(mode, "texargs");
     texblend_test = !lstrcmpiA(mode, "texblend");
     pixel_fog_test = !lstrcmpiA(mode, "fog");
     polygon_test = !lstrcmpiA(mode, "polygon");
     line_test = polygon_test || !lstrcmpiA(mode, "lines");
     dynamic_test = !lstrcmpiA(mode, "dynamic");
-    if (scanout || lockz || depth24 || palette_test || tween_test || texargs_test || texblend_test || pixel_fog_test || line_test || dynamic_test) mode = "tl";
+    if (scanout || lockz || depth24 || palette_test || tween_test || premod_test || texargs_test || texblend_test || pixel_fog_test || line_test || dynamic_test) mode = "tl";
     state_test = !lstrcmpiA(mode, "state");
     if (state_test) mode = "psvb";
     keep_test = !lstrcmpiA(mode, "keep");
@@ -871,6 +872,7 @@ void start(void)
                       pixel_fog_test ? "Z/W pixel fog, 49152 samples" :
                       lockz ? "Depth rectangle locks and Z comparisons" :
                       depth24 ? "Depth precision, partial clear, 24576 samples" :
+                      premod_test ? "PREMODULATE, 98304 samples" :
                       texargs_test ? (stage_constants ? "Texture args + constants, 98304 samples" :
                                          "Texture args, 98304 samples") :
                       texblend_test ? "Texture blend, 98304 samples" :

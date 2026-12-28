@@ -6,9 +6,9 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.42 | RS-GPU | なし |
-| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.42 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.71 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.43 | RS-GPU | なし |
+| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.43 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.72 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -801,6 +801,8 @@ Windowsでドライバを更新し再起動してから、[署名済みアプリ
 0.7.41 と 0.8.70 からは、[色と透明度の合成 9 種類](windows2000-dx9.md#テクスチャの色と透明度を合成する)に対応します。アルファのない画面でも、合成したアルファを次の段で色に変えて検査できます。
 
 0.7.42 と 0.8.71 からは、[3 入力の合成と一時レジスタ](windows2000-dx9.md#3-入力のテクスチャ合成と一時レジスタ)に対応します。DDI 9 版で Direct3D 9 を使うと、テクスチャの各段に異なる定数色を指定できます。
+
+0.7.43 と 0.8.72 からは、[次の段のテクスチャでの事前乗算](windows2000-dx9.md#次の段のテクスチャで色とアルファを事前乗算する)に対応します。Direct3D 8 と 9 で、直後の段の画像が色とアルファに及ぼす効果を個別に指定できます。
 
 ### 同じシェーダーを使う描画
 

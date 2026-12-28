@@ -436,7 +436,7 @@ static inline RS8Color rs8_combine(const RS8Stage *t, RS8Color factor, RS8Color 
                                    RS8Color current, RS8Color texel, RS8Color second)
 {
     RS8Color temp = 0.f;
-    return rs8_cascade(*t, factor, diffuse, current, texel, second, &temp);
+    return rs8_cascade(*t, factor, diffuse, current, texel, second, &temp, 0);
 }
 
 // Integer oracle for a texture stage. Inputs and weights are normalized
@@ -462,12 +462,12 @@ static void texture_blend_test(void)
     for (unsigned op = 12; op <= 21; ++op) {
         stage.color = op;
         stage.alpha = 2;
-        assert(rs8_layer_state(&stage) == (op != 17));
-        assert(rs8_untextured(&stage) == (op != 13 && op != 15 && op != 17));
+        assert(rs8_layer_state(&stage));
+        assert(rs8_untextured(&stage) == (op != 13 && op != 15));
         stage.color = 2;
         stage.alpha = op;
-        assert(rs8_layer_state(&stage) == (op <= 16));
-        assert(rs8_untextured(&stage) == (op <= 16 && op != 13 && op != 15));
+        assert(rs8_layer_state(&stage) == (op <= 17));
+        assert(rs8_untextured(&stage) == (op <= 17 && op != 13 && op != 15));
         if (op == 17) continue;
         stage.color = op;
         for (unsigned i = 0; i < 256; ++i) {
@@ -515,18 +515,18 @@ static void texture_inputs_test(void)
             unsigned rgb = (i<<16) | (j<<8) | (255-i);
             RS8Color diffuse = rs8_rgba((k<<24) | rgb);
             RS8Color temp = 0.f;
-            assert(!rs8_pack(rs8_cascade(read, factor, diffuse, current, 0, 0, &temp)));
-            RS8Color out = rs8_cascade(save, factor, diffuse, current, 0, 0, &temp);
+            assert(!rs8_pack(rs8_cascade(read, factor, diffuse, current, 0, 0, &temp, 0)));
+            RS8Color out = rs8_cascade(save, factor, diffuse, current, 0, 0, &temp, 0);
             assert(rs8_pack(out) == 0x3979d241 && rs8_pack(temp) == (((255-k)<<24) | rgb));
             rs8_set_operands(&t, 5, 0x15, 1, (j<<24) | (j<<16) | ((255-i)<<8) | k);
             assert(rs8_layer_state(&t) && rs8_untextured(&t));
-            out = rs8_cascade(t, factor, diffuse, out, 0, 0, &temp);
+            out = rs8_cascade(t, factor, diffuse, out, 0, 0, &temp, 0);
             unsigned a = ternary_byte(t.alpha, k, j, 0x75);
             unsigned r = ternary_byte(op, i, 0x79, j);
             unsigned g = ternary_byte(op, j, 0xd2, 255-i);
             unsigned b = ternary_byte(op, 255-i, 0x41, k);
             assert(rs8_pack(out) == ((a<<24) | (r<<16) | (g<<8) | b));
-            out = rs8_cascade(read, factor, diffuse, out, 0, 0, &temp);
+            out = rs8_cascade(read, factor, diffuse, out, 0, 0, &temp, 0);
             assert(rs8_pack(out) == (((255-k)<<24) | rgb));
         }
     }
@@ -546,6 +546,35 @@ static void texture_inputs_test(void)
     t.color2 |= 0x100;
     assert(!rs8_layer_state(&t));
     puts("RS-GPU: 131072 MULTIPLYADD and LERP cases with TEMP and stage constants match integer RGBA");
+}
+
+static void premodulate_test(void)
+{
+    RS8Stage next = {.color=3, .color1=3, .color2=1, .alpha=2, .alpha1=17};
+    RS8Color temp = 0;
+    for (unsigned mask = 1; mask < 4; ++mask) {
+        RS8Stage t = {.color=(mask & 1) ? 17 : 2, .color1=0, .color2=2,
+                      .alpha=(mask & 2) ? 17 : 2, .alpha1=0, .alpha2=2};
+        assert(rs8_untextured(&t) && rs8_premod(t) == mask);
+        for (unsigned i = 0; i < 256; ++i) for (unsigned j = 0; j < 256; ++j) {
+            unsigned p = (i*j + 127) / 255;
+            unsigned a = (mask & 2) ? p : i, rgb = (mask & 1) ? p : i;
+            RS8Color src = rs8_rgba(0x01010101u*i), tex = rs8_rgba(0x01010101u*j);
+            RS8Color current = rs8_cascade(t, 0, src, 0, 0, 0, &temp, 0);
+            assert(rs8_pack(current) == 0x01010101u*i);
+            RS8Color out = rs8_cascade(next, 0, src, current, tex, 0, &temp, mask);
+            assert(rs8_pack(out) == (((255-a)<<24) | 0x010101u*rgb));
+        }
+    }
+    // The implicit BLENDCURRENTALPHA weight and the CURRENT register
+    // itself survive a masked CURRENT read into TEMP. ARG0 sees it too.
+    RS8Color in = rs8_rgba(0x8367b85a), zero = 0, white = zero + 1.f;
+    RS8Stage s = {.color=16, .color1=3, .color2=0, .alpha=26, .alpha1=3, .alpha2=0};
+    rs8_set_operands(&s, 0, 1, 5, 0);
+    RS8Color out = rs8_cascade(s, white, zero, in, zero, zero, &temp, 3);
+    assert(rs8_pack(temp) == 0x00838383 && rs8_pack(out) == 0x8367b85a);
+    assert(!rs8_premod(s));
+    puts("RS-GPU: 196608 PREMODULATE RGB, alpha and RGBA cases match integer products");
 }
 
 static void combiner_test(void)
@@ -581,9 +610,9 @@ static void combiner_test(void)
     assert(!rs8_argument(0x80000004));
     a = (RS8Color).625f;
     b = (RS8Color).25f;
-    assert(rs8_pack(rs8_texop(9, 0, 2, a, a, b, a, a, a, a)) == 0xbfbfbfbf);
-    assert(rs8_pack(rs8_texop(10, 0, 2, a, a, b, a, a, a, a)) == 0x60606060);
-    assert(rs8_pack(rs8_texop(11, 0, 2, a, a, b, a, a, a, a)) == 0xb7b7b7b7);
+    assert(rs8_pack(rs8_texop(9, 0, 2, a, a, b, a, a, a, a, a.w)) == 0xbfbfbfbf);
+    assert(rs8_pack(rs8_texop(10, 0, 2, a, a, b, a, a, a, a, a.w)) == 0x60606060);
+    assert(rs8_pack(rs8_texop(11, 0, 2, a, a, b, a, a, a, a, a.w)) == 0xb7b7b7b7);
 }
 
 typedef struct {
@@ -867,6 +896,8 @@ static void integrated_gpu(void)
     assert(!nd2_features4(UINT32_MAX, ND2_TEXTURE_BLEND));
     assert(!nd2_features4(ND2_FEATURE_TAG4 | 15, ND2_TEXTURE_INPUTS));
     assert(!nd2_features4(UINT32_MAX, ND2_TEXTURE_INPUTS));
+    assert(!nd2_features4(ND2_FEATURE_TAG4 | 31, ND2_PREMODULATE));
+    assert(!nd2_features4(UINT32_MAX, ND2_PREMODULATE));
     assert(!nd2_features3(ND2_FEATURE_TAG3, ND2_PS2A));
     assert(!nd2_features3(ND2_FEATURE_TAG3 | ND2_PS2A, ND2_PS2_STATIC));
     assert(!nd2_features3(ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC, ND2_PS2_DYNAMIC));
@@ -894,7 +925,7 @@ static void integrated_gpu(void)
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES4, 4, 0);
     assert(nd2_features4(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES4, 4),
                          ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE | ND2_VERTEX_TWEEN |
-                         ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS));
+                         ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS | ND2_PREMODULATE));
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES3, 4, 0);
     assert(nd2_features3(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES3, 4), ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC));
     assert(nd2_features2(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4), ND2_VERTEX_FORMATS | ND2_MRT));
@@ -1000,6 +1031,7 @@ static void stream_test(V2Card *pair, unsigned cards)
     combiner_test();
     texture_blend_test();
     texture_inputs_test();
+    premodulate_test();
     Machine m = {.cards = cards, .pair = pair};
     ND2 d;
     assert(nd2_create(&d, fetch_page, &m));

@@ -3,7 +3,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
 
-static BOOL texblend_test, texargs_test, stage_constants;
+static BOOL texblend_test, texargs_test, premod_test, stage_constants;
 #if DIRECT3D_VERSION >= 0x0900
 typedef IDirect3DTexture9 BlendTexture;
 typedef IDirect3DBaseTexture9 BlendBase;
@@ -92,11 +92,31 @@ static DWORD blend_selector(unsigned which, DWORD source)
     }
 }
 
+// Three channel masks, then their complemented results through
+// ARG2, then no texture. Repeat with the pair at stages 3 and 4.
+static DWORD premod_expected(unsigned col, DWORD diffuse)
+{
+    unsigned mask = 1 + col % 3;
+    DWORD result = 0;
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+        unsigned value = ((diffuse >> shift) & 255) ^ (shift == 24 ? 0 : 255);
+        if (col < 6 && (mask & (shift == 24 ? 2 : 1)))
+            value = (value * ((blend_texel >> shift) & 255) + 127) / 255;
+        if (col >= 3 && col < 6) value = 255 - value;
+        result |= value << shift;
+    }
+    return result;
+}
+
 static DWORD blend_expected(unsigned x, unsigned y)
 {
     if (x < 10 || x >= 118 || y < 8 || y >= 120) return 0;
     unsigned col = (x-10)/12, row = (y-8)/28;
     DWORD diffuse = blend_diffuse[row/2];
+    if (premod_test) {
+        DWORD argb = premod_expected(col, diffuse);
+        return row & 1 ? 0x010101 * (argb >> 24) : argb & 0xffffff;
+    }
     if (texargs_test) {
         DWORD rgb = (row & 1) ? 0x010101 * blend_ternary(col, diffuse, 24) :
             (blend_ternary(col, diffuse, 16) << 16) | (blend_ternary(col, diffuse, 8) << 8) |
@@ -145,7 +165,7 @@ static BOOL blend_read(ZSurface *target)
     }
     TRY("Unlock texture blend", target->lpVtbl->UnlockRect(target));
     if (!ok) {
-        operation = texargs_test ? "Texture operands" : "Texture blend";
+        operation = premod_test ? "PREMODULATE" : texargs_test ? "Texture operands" : "Texture blend";
         hr = E_FAIL;
     }
     return ok;
@@ -210,7 +230,26 @@ static BOOL blend_scene(BlendTexture *tex)
         // then use it as the weight of a final black/white interpolation.
         BOOL extend = texargs_test && row >= 2;
         DWORD replicate = row & 1 ? D3DTA_ALPHAREPLICATE : 0;
-        BLEND_STAGE(2, COLORARG1, D3DTA_CURRENT | (extend ? 0 : replicate));
+        unsigned first = premod_test && row >= 2 ? 3 : 0;
+        if (premod_test) {
+            for (unsigned i = 0; i < first; ++i) {
+                BLEND_STAGE(i, COLOROP, D3DTOP_SELECTARG1);
+                BLEND_STAGE(i, COLORARG1, D3DTA_CURRENT);
+                BLEND_STAGE(i, ALPHAOP, D3DTOP_SELECTARG1);
+                BLEND_STAGE(i, ALPHAARG1, D3DTA_CURRENT);
+            }
+            BLEND_STAGE(first, COLORARG1, D3DTA_DIFFUSE | D3DTA_COMPLEMENT);
+            BLEND_STAGE(first, ALPHAARG1, D3DTA_DIFFUSE);
+            BLEND_STAGE(first+1, TEXCOORDINDEX, 0);
+            BLEND_STAGE(first+1, COLORARG1, D3DTA_CURRENT);
+            BLEND_STAGE(first+1, ALPHAARG1, D3DTA_CURRENT);
+            BLEND_STAGE(first+1, COLORARG2, D3DTA_CURRENT | D3DTA_COMPLEMENT);
+            BLEND_STAGE(first+1, ALPHAARG2, D3DTA_CURRENT | D3DTA_COMPLEMENT);
+            BLEND_STAGE(first+2, COLOROP, D3DTOP_SELECTARG1);
+            BLEND_STAGE(first+2, ALPHAOP, D3DTOP_SELECTARG1);
+            BLEND_STAGE(first+2, ALPHAARG1, D3DTA_CURRENT);
+        }
+        BLEND_STAGE(first+2, COLORARG1, D3DTA_CURRENT | (extend ? 0 : replicate));
         if (extend) {
             BLEND_STAGE(2, RESULTARG, D3DTA_TEMP);
             BLEND_STAGE(3, COLOROP, D3DTOP_SUBTRACT);
@@ -232,7 +271,13 @@ static BOOL blend_scene(BlendTexture *tex)
         for (unsigned col = 0; col < 9; ++col) {
             DWORD color = blend_op[col], alpha = blend_op[(col+2)%5];
             BOOL sample;
-            if (texargs_test) {
+            if (premod_test) {
+                unsigned mask = 1 + col % 3;
+                BLEND_STAGE(first, COLOROP, (mask & 1) ? D3DTOP_PREMODULATE : D3DTOP_SELECTARG1);
+                BLEND_STAGE(first, ALPHAOP, (mask & 2) ? D3DTOP_PREMODULATE : D3DTOP_SELECTARG1);
+                color = alpha = (col >= 3 && col < 6) ? D3DTOP_SELECTARG2 : D3DTOP_SELECTARG1;
+                sample = col < 6;
+            } else if (texargs_test) {
                 unsigned rgb0 = col / 2, alpha0 = (rgb0 + 1) % 5;
                 BLEND_STAGE(1, COLORARG0, blend_selector(rgb0, source));
                 BLEND_STAGE(1, ALPHAARG0, blend_selector(alpha0, source));
@@ -244,9 +289,9 @@ static BOOL blend_scene(BlendTexture *tex)
                 sample = blend_uses_texel(color) || blend_uses_texel(alpha);
             }
             BlendBase *input = sample ? (BlendBase *)tex : NULL;
-            TRY("Bind blend", dev->lpVtbl->SetTexture(dev, 1, input));
-            BLEND_STAGE(1, COLOROP, color);
-            BLEND_STAGE(1, ALPHAOP, alpha);
+            TRY("Bind blend", dev->lpVtbl->SetTexture(dev, first+1, input));
+            BLEND_STAGE(first+1, COLOROP, color);
+            BLEND_STAGE(first+1, ALPHAOP, alpha);
             struct { float x, y, z, rhw; DWORD color; float u, v; } vertices[4];
             for (unsigned i = 0; i < 4; ++i) {
                 vertices[i].x = 10 + 12*(col+(i&1)) - .5f;
@@ -269,7 +314,7 @@ static BOOL blend_scene(BlendTexture *tex)
     BOOL ok = blend_read(target);
     target->lpVtbl->Release(target);
     if (!ok) return FALSE;
-    for (unsigned i = 0; i < (texargs_test ? 6 : 3); ++i) {
+    for (unsigned i = 0; i < (texargs_test || premod_test ? 6 : 3); ++i) {
         BLEND_STAGE(i, COLOROP, i ? D3DTOP_DISABLE : D3DTOP_MODULATE);
         BLEND_STAGE(i, ALPHAOP, i ? D3DTOP_DISABLE : D3DTOP_SELECTARG1);
         BLEND_STAGE(i, COLORARG1, D3DTA_TEXTURE);
@@ -283,6 +328,12 @@ static BOOL blend_scene(BlendTexture *tex)
         BLEND_STAGE(1, COLORARG0, D3DTA_CURRENT);
         BLEND_STAGE(1, ALPHAARG0, D3DTA_CURRENT);
         BLEND_STAGE(1, COLORARG2, D3DTA_CURRENT);
+    }
+    if (premod_test) {
+        BLEND_STAGE(1, COLORARG2, D3DTA_CURRENT);
+        BLEND_STAGE(4, COLORARG2, D3DTA_CURRENT);
+        BLEND_STAGE(4, ALPHAARG2, D3DTA_CURRENT);
+        BLEND_STAGE(4, TEXCOORDINDEX, 4);
     }
     BLEND_STAGE(1, ALPHAARG2, D3DTA_CURRENT);
     BLEND_STAGE(1, TEXCOORDINDEX, 1);
@@ -313,7 +364,10 @@ static BOOL check_texblend(void)
         stage_constants = !!(caps.PrimitiveMiscCaps & D3DPMISCCAPS_PERSTAGECONSTANT);
 #endif
     }
-    if ((caps.TextureOpCaps & need) != need || caps.MaxTextureBlendStages < (texargs_test ? 6u : 3u)) {
+    // With PREMODULATE the RS-GPU path now exposes DISABLE through LERP.
+    if (premod_test) need = 0x03ffffff;
+    if ((caps.TextureOpCaps & need) != need ||
+        caps.MaxTextureBlendStages < (texargs_test || premod_test ? 6u : 3u)) {
         expected = need;
         actual = caps.TextureOpCaps;
         hr = D3DERR_NOTAVAILABLE;
@@ -329,6 +383,7 @@ static BOOL check_texblend(void)
 #endif
     BOOL ok = blend_scene(tex);
     HRESULT cleared = dev->lpVtbl->SetTexture(dev, 1, NULL);
+    if (premod_test && SUCCEEDED(cleared)) cleared = dev->lpVtbl->SetTexture(dev, 4, NULL);
     tex->lpVtbl->Release(tex);
     if (!ok) return FALSE;
     TRY("Unbind blend", cleared);

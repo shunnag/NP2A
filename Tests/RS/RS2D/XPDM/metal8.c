@@ -995,6 +995,40 @@ static void color_stages(unsigned cards, bool replay)
     }
     assert(submissions == before + 32);
     puts("RS3D MULTIPLYADD and LERP with TEMP and independent constants CPU/Metal exact");
+    for (unsigned a = 0; a < 2; ++a) for (unsigned k = 0; k < 6; ++k) {
+        // PREMODULATE selects both ARG1s, but only modulates the
+        // indicated components of CURRENT in the next stage.
+        unsigned mask = 1 + k % 3;
+        q.style.stage.color = mask & 1 ? 17 : 2;
+        q.style.stage.alpha = mask & 2 ? 17 : 2;
+        q.style.stage.color1 = 16;
+        q.style.stage.alpha1 = 3;
+        middle.stage = last.stage = q.style.stage;
+        middle.stage.color = middle.stage.alpha = k < 3 ? 2 : 3;
+        middle.stage.color1 = middle.stage.alpha1 = 1;
+        middle.stage.color2 = middle.stage.alpha2 = 17;
+        last.stage.color = last.stage.alpha = 2;
+        last.stage.color1 = 1 | (a ? 32 : 0);
+        last.stage.alpha1 = 1;
+        ref.next = test.next = middle;
+        ref.third = test.third = last;
+        *(uint32_t *)(ram + XPDM_HEAP) = 0x956621d4;
+        RS8Vertex v[6];
+        quad(v, 60 * k, 16 + 192 * a, 256, 256, 1);
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v + 3);
+        assert(rs8_enqueue(&test, v));
+        assert(rs8_queue.used == 4);
+        memset(ram + XPDM_HEAP, 0, 4);
+        fail = replay;
+        failed = false;
+        rs8_flush();
+        fail = false;
+        assert(failed == replay && !rs8_pending());
+        same(cpu, gpu, cards, 32 + 6*a + k);
+    }
+    assert(submissions == before + 44);
+    puts("RS3D PREMODULATE RGB and alpha across stages CPU/Metal exact");
     state = saved;
     puts("RS3D nine texture alpha blends with independent RGB and alpha CPU/Metal exact");
     free(cpu);
