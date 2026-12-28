@@ -422,76 +422,21 @@ static void emit(const GlideVertex *a, const GlideVertex *b, const GlideVertex *
     g.list[g.used++] = c->v;
 }
 
-static GlideVertex crossing(GlideVertex start_vertex, GlideVertex end_vertex, double fraction)
-{
-    TL a = start_vertex.v, b = end_vertex.v;
-    float t = (float)fraction;
-    float q = a.rhw + (b.rhw - a.rhw) * t;
-    float w = q > 0 ? t * b.rhw / q : t;
-    DWORD rgba = 0;
-    for (unsigned shift = 0; shift < 32; shift += 8) {
-        float x = (a.color >> shift) & 255, y = (b.color >> shift) & 255;
-        rgba |= component(x + (y - x) * t) << shift;
-    }
-    float start = a.specular >> 24, end = b.specular >> 24;
-    float za = (a.specular >> 16) & 255, zb = (b.specular >> 16) & 255;
-    Projected p = start_vertex.second, r = end_vertex.second;
-    return (GlideVertex){
-        {(float)(a.x + ((double)b.x - a.x) * fraction),
-         (float)(a.y + ((double)b.y - a.y) * fraction), a.z + (b.z - a.z) * t, q, rgba,
-         (component(start + (end - start) * t) << 24) | (component(za + (zb - za) * t) << 16),
-         a.u + (b.u - a.u) * w, a.v + (b.v - a.v) * w},
-        {p.s + (r.s - p.s)*t, p.t + (r.t - p.t)*t, p.q + (r.q - p.q)*t},
-        start_vertex.fog + (end_vertex.fog - start_vertex.fog) * t
-    };
-}
-
-// A convex polygon gains at most one vertex per clipping plane.
-// Four passes leave the result in the caller's original buffer.
-static unsigned clip_window(GlideVertex *p, GlideVertex *scratch, unsigned n, unsigned capacity)
+static unsigned clip_window(GlideVertex **result, GlideVertex *scratch, unsigned n, unsigned capacity)
 {
     const State *s = &g.state;
-    for (unsigned i = 0; i < n; ++i)
-        if (!__builtin_isfinite(p[i].v.x) || !__builtin_isfinite(p[i].v.y)) return 0;
-    const float edge[4] = {s->right - .5f, s->bottom - .5f, s->left - .5f, s->top - .5f};
-    for (unsigned k = 0; k < 4 && n >= 3; ++k) {
-        GlideVertex prev = p[n-1];
-        double last = (double)(k & 1 ? prev.v.y : prev.v.x) - edge[k];
-        unsigned m = 0;
-        for (unsigned i = 0; i < n; ++i) {
-            double d = (double)(k & 1 ? p[i].v.y : p[i].v.x) - edge[k];
-            if ((last < 0 && d > 0) || (last > 0 && d < 0)) {
-                if (m == capacity) return 0;
-                // Use the nearer endpoint first on both sides of a shared
-                // edge. Pin the constrained coordinate even for long edges.
-                GlideVertex *cut = scratch + m++;
-                if (__builtin_fabs(last) < __builtin_fabs(d) ||
-                    (__builtin_fabs(last) == __builtin_fabs(d) && last < 0))
-                    *cut = crossing(prev, p[i], last / (last - d));
-                else
-                    *cut = crossing(p[i], prev, d / (d - last));
-                if (k & 1) cut->v.y = edge[k];
-                else cut->v.x = edge[k];
-            }
-            if (k < 2 ? d <= 0 : d >= 0) {
-                if (m == capacity) return 0;
-                scratch[m++] = p[i];
-            }
-            prev = p[i];
-            last = d;
-        }
-        n = m;
-        GlideVertex *swap = p;
-        p = scratch;
-        scratch = swap;
-    }
-    return n;
+    const GlideWindow window = {{s->right - .5f, s->bottom - .5f, s->left - .5f, s->top - .5f},
+                                g.combine.inputs & USE_SECOND, g.glide_fog && s->fog};
+    return clip_convex(result,scratch,n,capacity,&window);
 }
 
 static void clipped(GlideVertex a, GlideVertex b, GlideVertex c)
 {
-    GlideVertex p[7] = {a,b,c}, scratch[7];
-    unsigned n = clip_window(p,scratch,3,7);
+    GlideVertex input[7], scratch[7], *p = input;
+    p[0] = a;
+    p[1] = b;
+    p[2] = c;
+    unsigned n = clip_window(&p,scratch,3,7);
     for (unsigned i = 2; i < n; ++i) emit(p,p+i-1,p+i);
 }
 
@@ -564,22 +509,11 @@ static void draw_point(const Vertex2 *v)
 }
 
 #ifndef RS_GLIDE3
-// Glide utility output uses 12.4 window coordinates. Resolve ties to
-// even in the original non-negative window before the D3D half-pixel shift.
-static float snap_window(float coordinate)
-{
-    float units = (coordinate + .5f) * 16.f;
-    unsigned whole = (unsigned)units;
-    float part = units - (float)whole;
-    if (part > .5f || (part == .5f && (whole & 1))) ++whole;
-    return (float)whole * (1.f/16.f) - .5f;
-}
-
 // The utility API clips the entire convex vertex list. Fanning first
 // preserves the old diagonals and changes interpolation after clipping.
 static void utility_fan(GlideVertex *p, unsigned n, unsigned capacity, BOOL ordered)
 {
-    n = clip_window(p,p+capacity,n,capacity);
+    n = clip_window(&p,p+capacity,n,capacity);
     if (n < 3) return;
     for (unsigned i = 0; i < n; ++i) {
         p[i].v.x = snap_window(p[i].v.x);
@@ -596,7 +530,27 @@ static void utility_fan(GlideVertex *p, unsigned n, unsigned capacity, BOOL orde
 static void utility_triangle(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c, BOOL ordered)
 {
     if (!a || !b || !c || !drawing_enabled()) return;
-    GlideVertex p[14] = {project(a),project(b),project(c)};
+    const State *s = &g.state;
+    // Glide hands a fully visible triangle straight to grDrawTriangle
+    // (or grAADrawTriangle). Only the clipping branch snaps to 12.4.
+    // Test in the original window before the half-pixel shift.
+    float left = s->left, right = s->right;
+    float top = s->origin ? s->height - s->bottom : s->top;
+    float bottom = s->origin ? s->height - s->top : s->bottom;
+    if ((a->x < left && b->x < left && c->x < left) ||
+        (a->x >= right && b->x >= right && c->x >= right) ||
+        (a->y < top && b->y < top && c->y < top) ||
+        (a->y >= bottom && b->y >= bottom && c->y >= bottom)) return;
+    if (a->x >= left && a->x < right && a->y >= top && a->y < bottom &&
+        b->x >= left && b->x < right && b->y >= top && b->y < bottom &&
+        c->x >= left && c->x < right && c->y >= top && c->y < bottom) {
+        triangle_edges(a,b,c,ordered ? aa_edges(TRUE,TRUE,TRUE) : 0);
+        return;
+    }
+    GlideVertex p[14];
+    p[0] = project(a);
+    p[1] = project(b);
+    p[2] = project(c);
     utility_fan(p,3,7,ordered);
 }
 

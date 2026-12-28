@@ -7,6 +7,7 @@
 #include <d3d8.h>
 #include <stddef.h>
 #include "layout.h"
+#include "clip.h"
 #include "multibase.h"
 #include "../../../Sources/NP2Core/rs/nd2_lfb.h"
 #include "../../../Sources/NP2Core/rs/voodoo2/glide8.h"
@@ -20,6 +21,7 @@
 
 int _fltused;
 _Static_assert(sizeof(void *) == 4 && sizeof(Texture2) == 20 && sizeof(Mapping2) == 20, "Win32 ABI");
+_Static_assert(sizeof(TL) == 32 && sizeof(GlideVertex) == 48, "Glide vertex layout");
 _Static_assert(sizeof(Vertex2) == 60 && sizeof(Board2) == 40, "two texture slots");
 
 void *memcpy(void *dest, const void *src, size_t n)
@@ -39,13 +41,6 @@ void *memset(void *dest, int value, size_t n)
 #ifndef GLIDE_EVENT
 #define GLIDE_EVENT(...) ((void)0)
 #endif
-
-typedef struct {
-    float x, y, z, rhw;
-    DWORD color, specular;
-    float u, v;
-} TL;
-typedef struct { TL v; Projected second; float fog; } GlideVertex;
 
 typedef struct { unsigned min, mag, clamp_u, clamp_v, mip; } Sampler;
 typedef struct {

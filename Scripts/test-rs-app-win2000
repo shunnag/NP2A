@@ -399,10 +399,10 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         minimum_draws += 3 * 3
     if glide_clip:
         require(glide and not game_modes, "Clipping requires the Glide sample")
-        # Six quads at full resolution (including the clipped triangle)
-        # and two in the inset window. One batch per readback.
-        faces += 3 * (12 + 4)
-        minimum_draws += 3 * 2
+        # Seven quads at full resolution (including the clipped triangle),
+        # three in the inset and four at a lower-left origin.
+        faces += 3 * (14 + 6 + 8)
+        minimum_draws += 3 * 3
     if glide_dither:
         require(glide and not game_modes, "Dither requires the Glide sample")
         # Nine quads in three contexts. The two unfiltered base
@@ -845,8 +845,8 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
     if aux16 or pipe:
         print(f"Glide {api}: 49,152 guest depth samples match")
     if clip:
-        samples += 3 * 2 * 2 * 64 * 32
-        print(f"Glide {api}: clipped primitives, 12,288 RGB565 pixels and 12,288 depths match")
+        samples += 3 * 3 * 2 * 64 * 32
+        print(f"Glide {api}: clipped primitives, 18,432 RGB565 pixels and 18,432 depths match")
     if dither:
         samples += 3 * 64 * 32
         print(f"Glide {api}: RGB565 dithering, masks and blending, 6,144 samples match")
