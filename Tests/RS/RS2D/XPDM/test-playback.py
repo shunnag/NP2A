@@ -202,7 +202,7 @@ with TemporaryDirectory() as folder:
                 else:
                     assert calls == packets and extra == expected
         for probe, count, triangles in (("lockz", 6, 2), ("depth24", 30, 2),
-                                        ("palette", 96 if d3d9 else 24, 2), ("tween", 72, 2),
+                                        ("palette", 96 if d3d9 else 24, 2), ("tween", 72, 2), ("texblend", 216, 2),
                                         ("pixel_fog", 48, 16)):
             ends = frames + (18 if probe == "tween" else 24 if d3d9 and probe == "palette" else 6)
             for calls in (0, count - 1, count, count + 1):
@@ -849,6 +849,8 @@ with TemporaryDirectory() as folder:
         assert getattr(d24, f"rsdx{version}_mode") == "d24x8" and getattr(d24, f"rsdx{version}_sw")
         pal = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "palette", opt + "sw"])
         assert getattr(pal, f"rsdx{version}_mode") == "palette" and getattr(pal, f"rsdx{version}_sw")
+        blend = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "texblend", opt + "sw"])
+        assert getattr(blend, f"rsdx{version}_mode") == "texblend" and getattr(blend, f"rsdx{version}_sw")
         tween = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "tween", opt + "sw"])
         assert getattr(tween, f"rsdx{version}_mode") == "tween" and getattr(tween, f"rsdx{version}_sw")
         aax = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aax8", opt + "sw"])
@@ -1075,6 +1077,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--rsdx9-d24x8"], b"--rsdx9-d24x8 requires"),
         (["--rsdx9-palette"], b"--rsdx9-palette requires"),
+        (["--rsdx9-texblend"], b"--rsdx9-texblend requires"),
         (["--rsdx9-tween"], b"--rsdx9-tween requires"),
         (["--rsdx9-polygon"], b"--rsdx9-polygon requires"),
         (["--rsdx9-lineaa"], b"--rsdx9-lineaa requires"),

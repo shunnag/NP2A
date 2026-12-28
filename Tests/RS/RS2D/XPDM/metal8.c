@@ -926,6 +926,38 @@ static void color_stages(unsigned cards, bool replay)
         same(cpu, gpu, cards, k);
     }
     puts("RS3D colour-only stages and isolated sampler CPU/Metal exact");
+
+    uint32_t saved = state;
+    q.style.factor = 0x49c81677;
+    middle.stage.color1 = 16;
+    middle.stage.alpha1 = 3 | 16;
+    middle.stage.alpha2 = 4;
+    for (unsigned a = 0; a < 2; ++a) for (unsigned k = 0; k < 9; ++k) {
+        // Copy the blended alpha into RGB on the second pass. The
+        // underlying 565 plane would otherwise discard it silently.
+        last.stage.color1 = 1 | (a ? 32 : 0);
+        middle.stage.color = 12 + k + (k >= 5);
+        middle.stage.alpha = 12 + (k + 3) % 5;
+        ref.next = test.next = middle;
+        ref.third = test.third = last;
+        *(uint32_t *)(ram + XPDM_HEAP) = 0x95416f24;
+        RS8Vertex v[6];
+        quad(v, 32 * k, 16 + 192 * a, 256, 256, 1);
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v + 3);
+        assert(rs8_enqueue(&test, v));
+        assert(rs8_queue.used == 4);
+        memset(ram + XPDM_HEAP, 0, 4);
+        fail = replay;
+        failed = false;
+        rs8_flush();
+        fail = false;
+        assert(failed == replay && !rs8_pending());
+        same(cpu, gpu, cards, 2 + 9*a + k);
+    }
+    assert(submissions == before + 20);
+    state = saved;
+    puts("RS3D nine texture alpha blends with independent RGB and alpha CPU/Metal exact");
     free(cpu);
     free(gpu);
     free(ram);

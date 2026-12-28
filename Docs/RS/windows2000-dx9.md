@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.69の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.39が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)に対応します。
+このFDには0.8.70の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.41が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1506,6 +1506,52 @@ Windows 2000 SP4、2 CPU、DDI 9、1024×768、32 ビットで 3DMark2001 SE Bui
 表示のために送った 22,278 枚はすべて完了しました。50 枚は送信前に置き換わりました。
 画面の取り込みと別の検査を並行した 1 回の記録です。Car Chase High 開始時には
 約 11.22 秒の黒画面が残ります。各場面の全画素の正しさや実時間での速度を保証する値ではありません。
+
+### テクスチャの色と透明度を合成する
+
+RS-GPU 0.7.41（DDI 8）と 0.8.70（DDI 9）から、対応する Mac 版で
+[固定機能のテクスチャ演算](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dtextureop)
+を 9 種類追加しました。入力を `A`、`B`、第 1 入力のアルファを `a` とします。
+入力の反転とアルファの複製を済ませてから計算します。
+
+| `D3DTOP_` に続く名前 | 計算 |
+| --- | --- |
+| `BLENDDIFFUSEALPHA`、`BLENDTEXTUREALPHA`、`BLENDFACTORALPHA`、`BLENDCURRENTALPHA` | `w × A + (1 − w) × B`。順に頂点色、テクスチャ、定数色、直前の段のアルファを `w` に使う |
+| `BLENDTEXTUREALPHAPM` | `A + (1 − w) × B`。テクスチャのアルファを `w` に使う |
+| `MODULATEALPHA_ADDCOLOR`、`MODULATEINVALPHA_ADDCOLOR` | `A + a × B`、`A + (1 − a) × B` |
+| `MODULATECOLOR_ADDALPHA`、`MODULATEINVCOLOR_ADDALPHA` | `A × B + a`、`(1 − A) × B + a` |
+
+下 2 行の 4 演算は色専用です。上 2 行の重みは入力の選択や反転に影響されません。
+とくにテクスチャのアルファを重みにする場合は、入力に `D3DTA_TEXTURE` がなくても
+画像が必要です。各段で RGB とアルファを同じ入力から独立に計算し、結果を 0〜1 に収めます。
+[CPU と Metal の共通演算](../../Sources/NP2Core/rs/voodoo2/combiner8.h)を
+[整数の期待値](../../Tests/RS/RS2D/XPDM/check8.inc)と 589,824 通りで照合しました。
+
+[ゲスト内の検査](../../Guest/Windows2000/Voodoo2/texture-blend.h)では
+1 段目で定数色と頂点のアルファの反転を選び、2 段目で 9 列に異なる演算を指定します。
+3 段目では 1 行おきにアルファを RGB へ複製し、アルファのない表示形式でも
+重みと出力を確かめます。2 種類の頂点色、6 つの表示モードで、余白を含めて
+128×128 画素を読み戻します。1 回の起動で計 98,304 画素、216 回の追加描画です。
+
+| API | ハードウェア頂点処理 | ソフトウェア頂点処理 | 通常版のオプション |
+| --- | --- | --- | --- |
+| Direct3D 8 | `A:\RSDX8.EXE /texblend` | `A:\RSDX8.EXE /swtexblend` | `--rsdx8-texblend` |
+| Direct3D 9 | `A:\RSDX9.EXE /texblend` | `A:\RSDX9.EXE /texblendsw` | `--rsdx9-texblend` |
+
+0.8.69 用の Mac 版に 0.8.70 を導入した場合は、この 9 種類を通知しません。
+同じ検査が両 API で `D3DERR_NOTAVAILABLE` になること、従来の頂点補間の検査が
+引き続き 6 モードとも通ることを確かめました。
+
+署名した通常版の Windows 2000 SP4 で、DDI 9 は API、頂点処理、描画先（Metal または CPU）を
+切り替えた 8 条件、DDI 8 は Direct3D 9 と Metal、Direct3D 8 と CPU の 2 条件を
+試しました。追加した検査の 983,040 画素が一致し、従来の最終画面も全 10 回で一致しました。
+合計 3,480 回の描画要求、39,360 面で、拒否、CPU による再実行、フレーム落ちはすべて 0 回でした。
+消音区間では計 191 回の音声不足を記録しました。
+
+3DMark2001 SE の 16 場面、2,935,724 面を同じ入力から再描画したところ、
+`99da440d` の時点と各場面の差の集計が一致しました。CPU と Metal で
+RGB の差は最大 1 階調、24 ビット深度の差は 1 画素で 3、ステンシルの差はありません。
+この比較の基準は CPU 再描画です。
 
 ### 固定機能とピクセルシェーダー 1 のマルチサンプル
 

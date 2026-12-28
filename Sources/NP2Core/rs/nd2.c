@@ -1086,7 +1086,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         return d->swap.request ? d->swap.target : d->scan_base;
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_GPU_FEATURES4:
-        return d->gpu ? ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE | ND2_VERTEX_TWEEN : 0;
+        return d->gpu ? ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE |
+                        ND2_VERTEX_TWEEN | ND2_TEXTURE_BLEND : 0;
     case ND2_GPU_FEATURES3: return d->gpu ? ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC |
                                           ND2_PS2_DYNAMIC | ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 |
                                           ND2_FLOAT_TEXTURES | ND2_FLOAT_TARGETS | ND2_MIXED_TARGETS | ND2_GLIDE_DITHER | ND2_LINES | ND2_POLYGON_FILL | ND2_SMOOTH_LINES |

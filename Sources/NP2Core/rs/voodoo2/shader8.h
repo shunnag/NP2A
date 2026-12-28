@@ -211,34 +211,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return filterMip(ram, im, state, uv, p);
     }
 
-    inline float4 arg(uint k, float4 diffuse, float4 a, float4 b, float4 f, float4 second) {
-        float4 s = (k & 15) == 2 ? b : (k & 15) == 3 ? f : (k & 15) == 4 ? second : (k & 15) == 1 ? a : diffuse;
-        if (k & 32) s = s.wwww;
-        return k & 16 ? 1.0f - s : s;
-    }
-    inline float4 operation(uint op, float4 a, float4 b) {
-        switch (op) {
-        case 3: return b;
-        case 4: return a * b;
-        case 5: return 2.0f * a * b;
-        case 6: return 4.0f * a * b;
-        case 7: return a + b;
-        case 8: return a + b - 0.5f;
-        case 9: return 2.0f * (a + b - 0.5f);
-        case 10: return a - b;
-        case 11: return a + (1.0f - a) * b;
-        case 24: {
-            float3 p = (2.0f * a.xyz - 1.0f) * (2.0f * b.xyz - 1.0f);
-            return float4(p.x + p.y + p.z);
-        }
-        default: return a;
-        }
-    }
-    template<class S> inline float4 combine(S &t, float4 f, float4 diffuse, float4 a, float4 b, float4 second) {
-        float4 c = operation(t.color, arg(t.color1, diffuse, a, b, f, second), arg(t.color2, diffuse, a, b, f, second));
-        c.w = t.alpha <= 1 ? a.w : operation(t.alpha, arg(t.alpha1, diffuse, a, b, f, second), arg(t.alpha2, diffuse, a, b, f, second)).w;
-        return saturate(c);
-    }
+    )
+#define RS8_COMBINE_CODE(...) MSL8(__VA_ARGS__)
+#include "combiner8.h"
+    MSL8(
     typedef float2 RS8UV;
     struct RS8PSInstruction { uint op, dst, src[3]; };
     struct RS8PSProgram {
@@ -334,7 +310,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_SPLAT(x) float4(x)
 #define PS_LIMIT(x, lo, hi) clamp(x, lo, hi)
 #define PS_ABS(x) abs(x)
-#define PS_COMBINE(m, f, d, a, b, second) combine((m)->stage, f, d, a, b, second)
+#define PS_COMBINE(m, f, d, a, b, second) rs8_cascade((m)->stage, f, d, a, b, second)
 #define PS_FILTER(ram, m, i, uv, lod, g, b) filteredGrad(ram, (m)->face[i], (m)->stage, uv, lod, g, b)
 #define PS_FILTER_MIP(ram, m, uv, p) filterMip(ram, (m)->face[0], (m)->stage, uv, p)
 #define PS_SLICE(ram, m, uv, level, linear) fetchMip(ram, (m)->face[0], (m)->stage, uv, level, (linear) != 0)
@@ -629,13 +605,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 uv.z += t.x * m.bump[0] + t.y * m.bump[2];
                 uv.w += t.x * m.bump[1] + t.y * m.bump[3];
                 if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
-            } else src = combine(s.t, factor, diffuse, src, t, second);
+            } else src = rs8_cascade(s.t, factor, diffuse, src, t, second);
             if (!baseOnly && !tintARGB && activeStage(m.second)) {
                 float4 other = filteredGrad(ram, m.second, m.t1, uv.zw,
                                             rs8_mip_lod(m.t1.v, lod1, rs8_phase(xy.x, xy.y)), g1);
                 other.rgb *= light;
                 bool bump = m.t1.color == 22 || m.t1.color == 23;
-                if (!bump) src = combine(m.t1, factor, diffuse, src, other, second);
+                if (!bump) src = rs8_cascade(m.t1, factor, diffuse, src, other, second);
                 if (activeStage(m.third)) {
                     float2 a2 = float2(v[0].u2, v[0].v2);
                     float2 b2 = float2(v[1].u2, v[1].v2);
@@ -661,7 +637,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                     }
                     float4 tex = filteredGrad(ram, m.third, m.t2, tc, lod2, g2);
                     tex.rgb *= light;
-                    src = combine(m.t2, factor, diffuse, src, tex, second);
+                    src = rs8_cascade(m.t2, factor, diffuse, src, tex, second);
                 }
             }
         }

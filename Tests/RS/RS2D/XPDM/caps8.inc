@@ -213,6 +213,12 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             c.MaxAnisotropy = primary->anisotropy;
         }
         if (primary && primary->vertex_tween) c.VertexProcessingCaps |= 0x40; // D3DVTXPCAPS_TWEENING
+        if (primary && primary->texture_blend)
+            c.TextureOpCaps |= D3DTEXOPCAPS_BLENDDIFFUSEALPHA | D3DTEXOPCAPS_BLENDTEXTUREALPHA |
+                               D3DTEXOPCAPS_BLENDFACTORALPHA | D3DTEXOPCAPS_BLENDTEXTUREALPHAPM |
+                               D3DTEXOPCAPS_BLENDCURRENTALPHA | D3DTEXOPCAPS_MODULATEALPHA_ADDCOLOR |
+                               D3DTEXOPCAPS_MODULATECOLOR_ADDALPHA | D3DTEXOPCAPS_MODULATEINVALPHA_ADDCOLOR |
+                               D3DTEXOPCAPS_MODULATEINVCOLOR_ADDALPHA;
         c.MaxVertexBlendMatrices = 4;
         c.MaxVertexBlendMatrixIndex = primary && primary->matrix_palette ? RS8_WORLD_COUNT - 1 : 0;
         c.MaxPointSize = RS8_MAX_POINT_SIZE;

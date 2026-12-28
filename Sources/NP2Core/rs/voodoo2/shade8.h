@@ -183,46 +183,11 @@ static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const R
     return rs8_filter_mip(ram, m, s, uv, p);
 }
 
-static inline RS8Color rs8_arg(unsigned arg, RS8Color diffuse, RS8Color current, RS8Color texel,
-                               RS8Color factor, RS8Color second)
+#include "combiner8.h"
+static inline RS8Color rs8_combine(const RS8Stage *t, RS8Color factor, RS8Color diffuse,
+                                   RS8Color current, RS8Color texel, RS8Color second)
 {
-    RS8Color src = (arg & 15) == 2 ? texel : (arg & 15) == 3 ? factor :
-                   (arg & 15) == 4 ? second : (arg & 15) == 1 ? current : diffuse;
-    if (arg & 32) src = src.wwww;
-    return arg & 16 ? 1.f - src : src;
-}
-
-static inline RS8Color rs8_op(unsigned op, RS8Color a, RS8Color b)
-{
-#pragma clang fp contract(off)
-    switch (op) {
-    case 2: return a;
-    case 3: return b;
-    case 4: return a * b;
-    case 5: return 2.f * a * b;
-    case 6: return 4.f * a * b;
-    case 7: return a + b;
-    case 8: return a + b - .5f;
-    case 9: return 2.f * (a + b - .5f);
-    case 10: return a - b;
-    case 11: return a + (1.f - a) * b;
-    case RS8_DOT3: {
-        // Decode signed RGB. The fixed-function DP2 combiner selects
-        // the alpha result independently. Do not dot the alpha inputs.
-        RS8Color p = (2.f * a - 1.f) * (2.f * b - 1.f);
-        return (RS8Color)(p.x + p.y + p.z);
-    }
-    default: return a;
-    }
-}
-
-static inline RS8Color rs8_combine(const RS8Stage *t, RS8Color f, RS8Color diffuse,
-                                   RS8Color a, RS8Color b, RS8Color second)
-{
-    RS8Color c = rs8_op(t->color, rs8_arg(t->color1, diffuse, a, b, f, second), rs8_arg(t->color2, diffuse, a, b, f, second));
-    c.w = t->alpha <= 1 ? a.w :
-          rs8_op(t->alpha, rs8_arg(t->alpha1, diffuse, a, b, f, second), rs8_arg(t->alpha2, diffuse, a, b, f, second)).w;
-    return rs8_normalize(c);
+    return rs8_cascade(*t, factor, diffuse, current, texel, second);
 }
 
 #include "blend8.h"

@@ -264,7 +264,20 @@ static void color_stages(void)
     assert(rs8_untextured(s));
     f.tex = 27;
     assert(texture_ok(&f) && !memcmp(&f.packet.image, &red, sizeof red));
-    puts("Direct3D 8: colour stages, termination and texture rebind OK");
+    for (unsigned op = 12; op <= 21; ++op) {
+        if (op == 17) continue;
+        for (unsigned alpha = 0; alpha <= (op <= 16); ++alpha) {
+            *s = (RS8Stage){.color = alpha ? 2 : op, .color1 = 16, .color2 = 3,
+                             .alpha = alpha ? op : 2, .alpha1 = 1, .alpha2 = 4};
+            BOOL implicit = op == 13 || op == 15;
+            f.tex = 0;
+            assert(rs8_untextured(s) == !implicit);
+            assert(texture_ok(&f) && f.layers == (implicit ? 0u : 3u));
+            f.tex = 27;
+            assert(texture_ok(&f) && f.layers == 3 && !memcmp(&f.packet.image, &red, sizeof red));
+        }
+    }
+    puts("Direct3D 8: colour stages, implicit texture alpha, termination and texture rebind OK");
 }
 
 static void sparse_lights(void)
