@@ -54,13 +54,15 @@ static void rs8_alpha_close(void)
 static bool rs8_point_mips(const RS8Image *image, const RS8Stage *s)
 {
     // Discrete level selection is sensitive to cancelling UVs. A
-    // single-level image never needs this extra vertex processing.
+    // single-level image needs no derivatives for mip selection.
     return image->levels > 1 && (s->mip & 3u) == 2;
 }
 
-static bool rs8_cached_coordinates(const RS8Material *m)
+static bool rs8_cached_coordinates(const RS8Material *m, bool center)
 {
-    return (m->style.test && m->style.compare > 1 && m->style.compare < 8) ||
+    // A single-level texture can still cover a sloping D24 plane.
+    return (center && m->depth.d24s8 && m->style.z == 1 && !m->output.slope) ||
+           (m->style.test && m->style.compare > 1 && m->style.compare < 8) ||
            rs8_point_mips(&m->image, &m->style.stage) || rs8_point_mips(&m->next.image, &m->next.stage) ||
            rs8_point_mips(&m->third.image, &m->third.stage);
 }
@@ -69,7 +71,7 @@ static bool rs8_cached_coordinates(const RS8Material *m)
 // pipeline, including sparse index ranges that would transform mostly
 // unused vertices. The compute and render encoders share a command buffer.
 static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *draw,
-                              unsigned count, const RS8Material *materials, unsigned *offset)
+                              unsigned count, const RS8Material *materials, unsigned *offset, bool center)
 {
     if (!rs8_alpha_render) return false;
     unsigned total = 0;
@@ -79,7 +81,7 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         if (!d->count || d->indices == UINT32_MAX || !d->vertices || d->vertices > d->count ||
             d->vertices > RS8_ALPHA_LIMIT - total || !rs8_alpha_prepare[!!d->program] ||
             m->program || !rs8_active(&m->image) || m->style.stage.color == 1 ||
-            !rs8_cached_coordinates(m)) continue;
+            !rs8_cached_coordinates(m, center)) continue;
         offset[i] = total * RS8_ALPHA_STRIDE + 1;
         total += d->vertices;
     }

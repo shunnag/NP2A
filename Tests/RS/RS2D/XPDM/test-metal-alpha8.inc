@@ -95,7 +95,7 @@ static void mesh_alpha_ramp(bool program, bool replay)
 // equal. With twice the W on the right, U=1/4 and U=1 project to
 // U=1/2. Vary the texture coordinate around that boundary and vary
 // depth independently so two forms of rounding are observable.
-static void mesh_alpha_perspective(bool program, bool replay, bool packed)
+static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool test)
 {
     if (!replay && !rs8_metal_alpha_supported()) return;
     enum { N = 32, C = 16, F = C*C, W = C*N };
@@ -123,6 +123,8 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed)
     t.projection[0] = t.projection[5] = t.projection[10] = t.projection[11] = 0x3f800000;
     t.projection[14] = 0xbc000000; // Z = W - 1/128
     if (packed) q.op |= RS8_D24S8;
+    // Single-level textures with no cutout still need precise D24.
+    q.style.test = test;
     RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
     *vs = (RS8VSCode){.input = {4,(16<<8)+2}, .size = 6, .code = {
         1,0xc00f0000,0x90e40000, 1,0xe00f0000,0x90e40001}};
@@ -157,7 +159,8 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed)
         unsigned at = (i/C*N+y)*cpu.view[0].stride + i%C*N + 16;
         hits += packed ? cpu.view[0].d24s8[at] != 0 : cpu.view[0].depth[at] != 0;
     }
-    assert(hits > 1000 && hits < 2400);
+    if (test) assert(hits > 1000 && hits < 2400);
+    else assert(hits == 13*F);
     assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
     free(input);
     free(d.pixels);

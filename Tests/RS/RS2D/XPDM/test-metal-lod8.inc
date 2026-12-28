@@ -260,11 +260,11 @@ static void mesh_adjacent_mips(void)
     RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
     *vs = (RS8VSCode){.input = {3, (16 << 8) | 2}, .size = 6,
                       .code = {1, 0xc00f0000, 0x90e40000, 1, 0xe00f0000, 0x90e40001}};
-    for (unsigned k = 0; k < 320; ++k) {
+    for (unsigned k = 0; k < 448; ++k) {
         bool close = k & 1, replay = k & 8, program = k & 16;
         bool repeat = k >= 128, aniso = k >= 96 && !repeat;
         bool clipped = k >= 192, vertical = clipped && (k & 32), perspective = k >= 160 && !clipped;
-        bool quad = k >= 256;
+        bool cut_tip = k >= 256, hexagon = k >= 320 && k < 384, depth = k >= 384;
         if (repeat && !replay && !rs8_metal_alpha_supported()) continue;
         q.style.stage.min = aniso ? 6 : 2;
         rs8_set_levels(&q.style.stage, k < 96 && (k & 32) ? 0x3f800000 : 0, k < 96 && (k & 64) ? 2 : 0);
@@ -280,8 +280,8 @@ static void mesh_adjacent_mips(void)
         // subtraction can move the footprint across sqrt(2). Widening
         // the viewport coverage keeps dU/dy as the largest derivative.
         if (clipped) {
-            // Either the tip crosses one guard plane (a four-corner
-            // fan) or both remote corners cross the same guard plane.
+            // Clip at the two remote corners, at the tip or at all
+            // three corners. Finally combine a tip cut with near/far Z.
             // Keep the UV slope constant across the new diagonal.
             float origin = k & 2 ? -48.f : 48.f;
             float end = origin + (close ? 5.65705f : 5.65665f);
@@ -290,10 +290,11 @@ static void mesh_adjacent_mips(void)
             t.projection[11] = 0;
             vs->input[0] = 3;
             q.fvf = 0x142;
-            float tip = quad ? -2.75f : -1.5f, side = quad ? 1.375f : 1.75f;
+            float tip = cut_tip ? -2.75f : -1.5f, side = hexagon ? 2.f : cut_tip ? 1.375f : 1.75f;
             v[0] = (Vertex){tip,0,.5f,~0u,origin,0};
             v[1] = (Vertex){tip+4,side,.5f,~0u,end,0};
             v[2] = (Vertex){tip+4,-side,.5f,~0u,end,0};
+            if (depth) v[0].z = k & 2 ? 1.5f : -.5f;
             if (vertical) for (unsigned i = 0; i < 3; ++i) {
                 float x = v[i].x;
                 v[i].x = v[i].y;
@@ -343,6 +344,10 @@ static void mesh_adjacent_mips(void)
         assert(rs8_target(&r, NULL, 1, &d, &q));
         RS8View view = r.view[0];
         memset(view.xrgb, 0, W*view.stride*4);
+        if (clipped) {
+            if (k & 4) memset(view.d24s8, 0x5a, W*view.stride*4);
+            else memset(view.depth, 0x5a, W*view.stride*2);
+        }
         RS8Stats before = rs8_stats;
         mesh_error = replay;
         assert(rs8_mesh_triangles(&d, &r, &t, program ? &bind : NULL));
@@ -355,14 +360,25 @@ static void mesh_adjacent_mips(void)
             if (k & 64) level = 2;
             if (aniso) level = x+y >= W && !close;
             if (clipped) {
-                int along = (vertical ? y : x) + (quad ? 112 : 32), across = (int)(vertical ? x : y) - 64;
-                int rise = (quad ? 11 : 14) * along;
+                int along = (vertical ? y : x) + (cut_tip ? 112 : 32), across = (int)(vertical ? x : y) - 64;
+                int rise = (hexagon ? 16 : cut_tip ? 11 : 14) * along;
                 // Both slanted edges of the right-facing wedge are
                 // left edges. After rotation only the left one is.
-                if (rise < -32*across || rise < 32*across + vertical) {
+                unsigned at = y*view.stride+x;
+                if ((depth && along < 128) || rise < -32*across || rise < 32*across + vertical) {
+                    if (k & 4) assert(view.d24s8[at] == 0x5a5a5a5a);
+                    else assert(view.depth[at] == 0x5a5a);
                     assert(!view.xrgb[y*view.stride+x]);
                     continue;
                 }
+                // The near or far plane cuts exactly at along=128.
+                // Check depth independently of the selected texture.
+                float z = depth ? (along-128)*(1.f/256.f) : .5f;
+                if (k & 2) z = 1.f - z;
+                if (k & 4) {
+                    assert((view.d24s8[at] & 255) == 0x5a);
+                    assert(abs((int)(view.d24s8[at] >> 8) - (int)rs8_z24(z)) <= 1);
+                } else assert(abs((int)view.depth[at] - (int)rs8_z(z)) <= 1);
                 level = close;
             } else if (perspective) {
                 double t0 = W + (x & ~1u);
