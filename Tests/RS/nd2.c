@@ -1524,6 +1524,33 @@ static void scan_timing(void)
     puts("NPDISP RS: 28 modes at 60 Hz, scheduled flips, raster edges, polling and counter wrap OK");
 }
 
+static unsigned warms;
+static ND2 startup;
+
+static void warm(void)
+{
+    assert(!startup.gpu_warm);
+    ++warms;
+}
+
+static void first_frame(void)
+{
+    startup.gpu_warm = warm;
+    nd2_destroy(&startup);
+    nd2_frame_begin(&startup);
+    assert(!warms);
+    for (unsigned i = 1; i <= 2; ++i) {
+        startup.gpu_warm = warm;
+        nd2_frame_begin(&startup);
+        nd2_frame_end(&startup);
+        nd2_frame_begin(&startup);
+        nd2_frame_end(&startup);
+        nd2_destroy(&startup);
+        assert(warms == i);
+    }
+    puts("NPDISP RS: warm the active adapter on its first frame, skip superseded resets");
+}
+
 static unsigned drains;
 static void drain(void)
 {
@@ -1817,6 +1844,7 @@ int main(void)
     dd_rectangles(16);
     display_ramps();
     scan_timing();
+    first_frame();
     event_wait();
     linear_writes();
     puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, 5184 scaled rectangles, fills and invalid spans OK");

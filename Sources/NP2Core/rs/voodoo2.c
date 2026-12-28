@@ -150,7 +150,7 @@ void rs_v2_reset(void)
             // The integrated path also needs the host command queue
             // before warm-up, and must honour the CPU-only setting.
             v2_prepare();
-            if (!v2_unavailable) rs8_metal_warm();
+            if (!v2_unavailable) rs_nd2.gpu_warm = rs8_metal_warm;
         }
         return;
     }
@@ -195,7 +195,7 @@ void rs_v2_reset(void)
     pcidev_updateRoutingTable();
     v2_prepare();
     rs8_begin_timing(&rs_nd2);
-    if (!v2_unavailable && rs_nd2.pixels) rs8_metal_warm();
+    if (!v2_unavailable && rs_nd2.pixels) rs_nd2.gpu_warm = rs8_metal_warm;
 }
 
 // The CPU may split a transfer, or issue byte/word accesses. Each aligned
@@ -310,6 +310,7 @@ void rs_v2_destroy(void)
     free(rs_nd2.gpu);
     rs_nd2.gpu = NULL;
     rs_nd2.gpu_capacity = rs_nd2.gpu_samples = 0;
+    rs_nd2.gpu_warm = NULL;
     rs_nd2.gpu_finish = NULL;
     rs_nd2.gpu_used = false;
     rs_nd2.display_event = NULL;

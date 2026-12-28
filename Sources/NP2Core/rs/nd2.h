@@ -5,6 +5,7 @@
 #define NP2A_RS_ND2_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "nd2_lfb.h"
 #include "nd2_modes.h"
@@ -122,6 +123,7 @@ typedef struct ND2 {
     uint16_t *gpu; // RGB565, Z16 and X8R8G8B8 planes in that order
     // Units of ND2_GPU_BYTES. Zero for a legacy, single-sample allocation.
     unsigned gpu_capacity, gpu_samples;
+    void (*gpu_warm)(void);
     void (*gpu_finish)(void);
     ND2Fence *fence;
     bool gpu_used, sync_status; // host test policy, outside ND2State
@@ -171,6 +173,13 @@ void nd2_check_swap(ND2 *);
 // this call's sink at the first opportunity, even if polling stopped.
 static inline void nd2_frame_begin(ND2 *d)
 {
+    // A reset can be superseded while configuring the machine. Only
+    // start the optional compiler once the adapter reaches a frame.
+    if (d->gpu_warm) {
+        void (*warm)(void) = d->gpu_warm;
+        d->gpu_warm = NULL;
+        warm();
+    }
     ND2Fence *f = d->fence;
     if (f && f->carried && (!f->busy || !f->busy())) nd2_sync(d);
 }
