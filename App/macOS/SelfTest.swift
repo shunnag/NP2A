@@ -360,7 +360,10 @@ enum SelfTest {
     private static func perform(_ options: Options) async -> Int32 {
         var report: [String: Any] = [:]
         var failures: [String] = []
-        let started = ContinuousClock.now
+        // DispatchTime's watchdog stops during system sleep. Use the
+        // same awake time for the frame deadline, samples and report.
+        let playbackClock = SuspendingClock()
+        let started = playbackClock.now
         let fileManager = FileManager.default
 
         let base: URL
@@ -552,17 +555,17 @@ enum SelfTest {
         let startSequence = session.frameStore.sequence
         let samplerTask = Task { @MainActor in
             var lastFrames = startFrames
-            var lastTime = ContinuousClock.now
+            var lastTime = playbackClock.now
             var lastStats = session.audio?.statistics
             var lastOutput = session.audio.map(ObjectIdentifier.init)
             var lastPresentation = renderer?.statistics
             var lastSequence = startSequence
             _ = session.audio?.takeIntervalPeak()
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
+                try? await playbackClock.sleep(for: .seconds(1))
                 if Task.isCancelled { break }
                 guard let count = try? await session.perform({ $0.frameCount }) else { break }
-                let now = ContinuousClock.now
+                let now = playbackClock.now
                 let interval = seconds(now - lastTime)
                 var sample: [String: Any] = [
                     "endFrame": count,
@@ -608,7 +611,7 @@ enum SelfTest {
 
         // Real-time run through the session's pacing, stopping at the frames
         // where input changes or a screenshot is due.
-        let runStart = ContinuousClock.now
+        let runStart = playbackClock.now
         let deadline = runStart + .seconds(timeLimit(frames: options.frames))
         var pausedTime = Duration.zero
         // The status bar's sampler, as the window runs it.
@@ -624,7 +627,7 @@ enum SelfTest {
         session.resume()
         for stop in stops.sorted() {
             let timer = Task { @MainActor in
-                try await Task.sleep(until: deadline)
+                try await playbackClock.sleep(until: deadline)
                 guard !Task.isCancelled else { return }
                 // Replaces the pending stop, whose wait then returns false.
                 _ = await session.pause(atFrame: 0)
@@ -636,7 +639,7 @@ enum SelfTest {
                 failures.append("timed out before frame \(stop)")
                 break
             }
-            let pausedAt = ContinuousClock.now
+            let pausedAt = playbackClock.now
             mouse.send(through: stop < frames ? stop : frames - 1)
             while stepIndex < keySteps.count, keySteps[stepIndex].frame == stop {
                 let step = keySteps[stepIndex]
@@ -676,7 +679,7 @@ enum SelfTest {
                     failures.append("screenshot at frame \(stop): \(error.localizedDescription)")
                 }
             }
-            pausedTime += ContinuousClock.now - pausedAt
+            pausedTime += playbackClock.now - pausedAt
             if stop < frames {
                 cpuStart = clock_gettime_nsec_np(CLOCK_PROCESS_CPUTIME_ID)
                 session.resume()
@@ -687,7 +690,7 @@ enum SelfTest {
         driver?.stop()
         let framesPublished = session.frameStore.sequence &- startSequence
         let presentation = renderer?.statistics
-        let runTime = ContinuousClock.now - runStart - pausedTime
+        let runTime = playbackClock.now - runStart - pausedTime
         let elapsed = seconds(runTime)
         let framesRun = (try? await session.perform { $0.frameCount }) ?? session.frameCount
         keyboard.releaseAll()
@@ -863,7 +866,7 @@ enum SelfTest {
         if options.playbackOnly {
             await session.stop()
             DriveNames.machineType = .pc9821
-            report["totalSeconds"] = seconds(ContinuousClock.now - started)
+            report["totalSeconds"] = seconds(playbackClock.now - started)
             return finish(report: report, failures: failures, output: options.output)
         }
 
@@ -926,7 +929,7 @@ enum SelfTest {
         }
         report["recentImages"] = recentImagesCheck(output: options.output, failures: &failures)
         report["machineControls"] = await machineControlsCheck(failures: &failures)
-        report["totalSeconds"] = seconds(ContinuousClock.now - started)
+        report["totalSeconds"] = seconds(playbackClock.now - started)
         return finish(report: report, failures: failures, output: options.output)
     }
 
