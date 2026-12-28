@@ -19,10 +19,11 @@ typedef struct {
     uint32_t width, height, stride, step, rgb, z, texture_mode; // zero selects RGB
     uint32_t z_mask; // fbzMode bits 5..7, in LT, EQ, GT order
     uint32_t combine; // 0 replace, 1 multiply by RGB, 2 multiply by texture
+    uint32_t masked; // bits to skip after coverage but before depth testing
 } RSv2Surface;
 typedef struct {
     const uint16_t *color, *depth;
-    uint32_t drawn[2], rejected[2], written[2];
+    uint32_t drawn[2], rejected[2], masked[2], written[2];
 } RSv2Result;
 
 bool rs_v2_metal_available(void);

@@ -48,7 +48,8 @@ static bool v2_record(V2Card *c, const V2Surface *s, const V2Point *v)
         if (w->cleared) return false;
         RSv2Surface target = {s->width, s->height, s->stride, s->step, v2_rgb(c->reg[V2_COLOR1/4]),
                               (uint16_t)c->reg[V2_ZA/4], 0, (c->reg[V2_FBZ/4] >> 5) & 7u,
-                              v2_modulation(c->reg[V2_COLOR_PATH/4])};
+                              v2_modulation(c->reg[V2_COLOR_PATH/4]),
+                              c->reg[V2_FBZ/4] & V2_STIPPLE_ENABLE ? ~c->reg[V2_STIPPLE/4] : 0};
         if (c->reg[V2_COLOR_PATH/4] != V2_CLAMP && !v2_collect_texels(w, c, &target)) return false;
         if (w->expected && memcmp(&w->surface, &target, sizeof target)) return false;
         w->cleared = true;

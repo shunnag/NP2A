@@ -235,11 +235,12 @@ static uint32_t v2_read_word(uint32_t address)
 uint32_t rs_v2_read(uint32_t address, unsigned bytes)
 {
     // Register reads normally see already retired setup state. The pixel
-    // counters, like the back buffer, depend on completion of the GPU work.
+    // counters and rotating stipple word also need the final coverage.
     if (rs8_pending()) rs8_flush();
     unsigned offset = address & 0xffffffu;
     if (v2_submitted && (offset + bytes > V2_LFB ||
-        (offset <= V2_PIX_OUT + 3 && offset + bytes > V2_PIX_IN))) v2_finish();
+        (offset <= V2_PIX_OUT + 3 && offset + bytes > V2_PIX_IN) ||
+        (offset <= V2_STIPPLE + 3 && offset + bytes > V2_STIPPLE))) v2_finish();
     unsigned shift = (address & 3) * 8;
     uint32_t value = v2_read_word(address) >> shift;
     if (shift + bytes * 8 > 32)

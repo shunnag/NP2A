@@ -13,7 +13,7 @@
 static NSString *const program = @"#include <metal_stdlib>\n" MSL(
     using namespace metal;
     constant bool textured [[function_constant(0)]];
-    struct Surface { uint width, height, stride, step, rgb, z, mode, zMask, combine; };
+    struct Surface { uint width, height, stride, step, rgb, z, mode, zMask, combine, masked; };
     struct Triangle { int2 a,b,c; int start[4], dx[4], dy[4]; };
     struct Color { int start[3], dx[3], dy[3]; };
 
@@ -96,11 +96,16 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
         uint first = bins[tile], end = bins[tile+1], parity = xy.y & (s.step-1);
         int2 p = int2(xy)*16+8;
         ushort rgb = ushort(s.rgb);
-        uint z = s.z, drawn = 0, rejected = 0, visible = ~0u;
+        uint z = s.z, drawn = 0, rejected = 0, masked = 0, visible = ~0u;
+        bool skip = (s.masked >> ((xy.y & 3u)*8u + 7u - (xy.x & 7u))) & 1u;
         for (uint j = first; j < end; ++j) {
             uint i = indices[j];
             device const Triangle& t = triangles[i];
             if (!(covers(t.a,t.b,p) && covers(t.b,t.c,p) && covers(t.c,t.a,p))) continue;
+            if (skip) {
+                ++masked;
+                continue;
+            }
             int2 d = p-t.a;
             long plane = numerator(t,d,3);
             uint sample = uint(clamp(plane >> 16, 0L, 65535L));
@@ -115,7 +120,7 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
             else rgb = ushort(((channel(t,d,0) >> 3) << 11) | ((channel(t,d,1) >> 2) << 5) |
                               (channel(t,d,2) >> 3));
             uint hit = simd_or(1u << parity);
-            if (simd_is_first()) atomic_fetch_or_explicit(counters+4+i, hit, memory_order_relaxed);
+            if (simd_is_first()) atomic_fetch_or_explicit(counters+6+i, hit, memory_order_relaxed);
         }
         if (textured && visible != ~0u) {
             device const Triangle& t = triangles[visible];
@@ -135,15 +140,17 @@ static NSString *const program = @"#include <metal_stdlib>\n" MSL(
         for (uint i = 0; i < s.step; ++i) {
             uint passed = simd_sum(i == parity ? drawn : 0u);
             uint skipped = simd_sum(i == parity ? rejected : 0u);
+            uint holes = simd_sum(i == parity ? masked : 0u);
             if (simd_is_first()) {
                 if (passed) atomic_fetch_add_explicit(counters+i, passed, memory_order_relaxed);
                 if (skipped) atomic_fetch_add_explicit(counters+2+i, skipped, memory_order_relaxed);
+                if (holes) atomic_fetch_add_explicit(counters+4+i, holes, memory_order_relaxed);
             }
         }
     }
 );
 #undef MSL
-_Static_assert(sizeof(RSv2Surface) == 36 && sizeof(RSv2Triangle) == 72 &&
+_Static_assert(sizeof(RSv2Surface) == 40 && sizeof(RSv2Triangle) == 72 &&
                sizeof(RSv2Color) == 36, "Metal layout");
 enum { ColorOffset = sizeof(RSv2Triangle) * RS_V2_TRIANGLES };
 
@@ -232,7 +239,7 @@ static bool allocateBuffers(void)
     triedBuffers = true;
     const unsigned sizes[Buffers] = {
         ColorOffset + sizeof(RSv2Color)*RS_V2_TRIANGLES, (Tiles+1)*4, MaxRefs*2,
-        Pixels*2, Pixels*2, (4+RS_V2_TRIANGLES)*4
+        Pixels*2, Pixels*2, (6+RS_V2_TRIANGLES)*4
     };
     for (unsigned i = 0; i < Buffers; ++i) {
         buffers[i] = [queue.device newBufferWithLength:sizes[i] options:MTLResourceStorageModeShared];
@@ -309,7 +316,7 @@ bool rs_v2_metal_submit(const RSv2Surface *s, const RSv2Triangle *tris, unsigned
         memcpy(buffers[0].contents, tris, n * sizeof *tris);
         if (s->combine) memcpy((uint8_t *)buffers[0].contents + ColorOffset, colors, n * sizeof *colors);
         uint32_t *counters = buffers[5].contents;
-        memset(counters, 0, (n+4)*sizeof *counters);
+        memset(counters, 0, (n+6)*sizeof *counters);
         id<MTLCommandBuffer> command = [queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
         if (!encoder) return false;
@@ -350,7 +357,8 @@ bool rs_v2_metal_finish(unsigned cards, unsigned n, RSv2Result *out)
         for (unsigned i = 0; i < cards; ++i) {
             out->drawn[i] = counters[i];
             out->rejected[i] = counters[2+i];
-            for (unsigned k = 0; k < n; ++k) out->written[i] += (counters[4+k] >> i) & 1;
+            out->masked[i] = counters[4+i];
+            for (unsigned k = 0; k < n; ++k) out->written[i] += (counters[6+k] >> i) & 1;
         }
         return true;
     }

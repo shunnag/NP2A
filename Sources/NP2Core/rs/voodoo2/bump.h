@@ -13,7 +13,9 @@ static bool v2_complete_frame(const V2Card *c, unsigned cards, unsigned words)
 {
     V2Surface s;
     const uint32_t mode = 1 | V2_RGB | V2_BACK | V2_TEST_Z | V2_WRITE_Z;
-    const uint32_t compare = V2_LT | V2_EQ | V2_GT;
+    const uint32_t variable = V2_LT | V2_EQ | V2_GT | V2_STIPPLE_ENABLE | V2_STIPPLE_PATTERN;
+    uint32_t fbz = c->reg[V2_FBZ/4];
+    if ((fbz & V2_STIPPLE_ENABLE) && !(fbz & V2_STIPPLE_PATTERN)) return false;
     const uint32_t fifo = V2_EN | V2_OFFSCREEN | V2_MANUAL;
     uint32_t path = c->reg[V2_COLOR_PATH/4];
     if (path != V2_CLAMP && path != (V2_CLAMP | V2_TEX_COLOR) &&
@@ -21,7 +23,7 @@ static bool v2_complete_frame(const V2Card *c, unsigned cards, unsigned words)
     return (c->reg[V2_INIT7/4] & fifo) == fifo && c->fifo.stored == words &&
            !c->pending && !c->reg[V2_CMD_DEPTH/4] && v2_surface(c, &s) &&
            s.step == cards && s.height <= 768 && s.width * s.height >= 640*480 &&
-           s.words <= V2_WORDS / 3 && c->fifo.base >= 6 * s.words && (c->reg[V2_FBZ/4] & ~compare) == mode &&
+           s.words <= V2_WORDS / 3 && c->fifo.base >= 6 * s.words && (fbz & ~variable) == mode &&
            c->reg[V2_CLIP_X/4] == s.width && c->reg[V2_CLIP_Y/4] == s.height &&
            !c->reg[V2_ALPHA/4] && !c->reg[V2_FOG/4];
 }
@@ -107,8 +109,12 @@ static void v2_finish(void)
             memcpy(rgb + off, result.color + start + off, span * 2);
             memcpy(z + off, result.depth + start + off, span * 2);
         }
-        v2_count_pixels(c, result.drawn[i] + result.rejected[i], result.rejected[i],
-                        rows * s.width + result.drawn[i]);
+        unsigned in = result.drawn[i] + result.rejected[i] + result.masked[i];
+        v2_count_pixels(c, in, result.rejected[i], rows * s.width + result.drawn[i]);
+        // The fixed-mode batch cannot modify fbzMode or stipple. When
+        // masking is off, rotate once for every covered triangle sample.
+        if (!(c->reg[V2_FBZ/4] & V2_STIPPLE_PATTERN))
+            c->reg[V2_STIPPLE/4] = v2_stipple_advance(c->reg[V2_STIPPLE/4], in);
         c->fragments += (uint64_t)rows * s.width + result.drawn[i];
         c->rejected += result.rejected[i];
         c->generation[back] += 1 + result.written[i];

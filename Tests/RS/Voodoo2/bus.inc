@@ -231,12 +231,18 @@ V2_API void v2_depth_frames(unsigned n)
     v2_pattern(n, 1);
     rs_v2_retrace();
     unsigned checked = metal_checked, declined = metal_declined;
-    for (unsigned test = 0; test < 8 + (n == 2); ++test) {
+    enum { PATTERN=8, EMPTY, ADVANCE, ROTATING, SPLIT_Z, SPLIT_PATTERN };
+    for (unsigned test = 0; test < (n == 2 ? 14u : 12u); ++test) {
+        unsigned flags = (test == PATTERN || test == EMPTY || test == SPLIT_PATTERN) ? 0x1004 :
+                         test == ROTATING ? 4 : 0;
         for (unsigned i = 0; i < n; ++i) {
             V2Card *c = v2_chip+i;
-            unsigned mask = test < 8 ? test : (i ? 3 : 1);
+            unsigned mask = test < 8 ? test : test == SPLIT_Z && !i ? 1 : 3;
             V2_REQUIRE(v2_put(c, V2_INIT7, 0));
-            V2_REQUIRE(v2_put(c, V2_FBZ, 0x4611 | (mask<<5)));
+            V2_REQUIRE(v2_put(c, V2_FBZ, 0x4611 | (mask<<5) | flags));
+            uint32_t pattern = test < 8 || test == EMPTY ? 0 : 0x2134d68b;
+            if (test == SPLIT_PATTERN && i) pattern = ~pattern;
+            V2_REQUIRE(v2_put(c,V2_STIPPLE,pattern));
         }
         const unsigned regs[][2] = {
             {V2_CLIP_X,640}, {V2_CLIP_Y,480}, {V2_COLOR_PATH,V2_CLAMP}, {V2_ZA,32768},
@@ -250,8 +256,10 @@ V2_API void v2_depth_frames(unsigned n)
         for (unsigned j = 0; j < 48; ++j) {
             batch[at++] = (1u<<28) | V2_P3_RGB | V2_P3_Z | (3<<6) | 3;
             for (unsigned k = 0; k < 3; ++k) {
-                batch[at++] = v2_float_bits(200*(j%3) + (k == 1 ? 184 : 0));
-                batch[at++] = v2_float_bits(k == 2 ? 160 : 0);
+                // An odd last triangle leaves a nonzero rotation.
+                bool odd = j == 47 && (test == ADVANCE || test == ROTATING);
+                batch[at++] = v2_float_bits(200*(j%3) + (k == 1 ? (odd ? 183 : 184) : 0));
+                batch[at++] = v2_float_bits(k == 2 ? (odd ? 159 : 160) : 0);
                 batch[at++] = j < 3 ? 0xff0000 : 0x00ff00;
                 batch[at++] = v2_float_bits(32767 + j%3);
             }
@@ -259,8 +267,13 @@ V2_API void v2_depth_frames(unsigned n)
         batch[at++] = (ring<<4) | 0x18;
         for (unsigned j = 0; j < at; ++j) rs_v2_write(base+V2_CMD+4*j, 4, batch[j]);
         rs_v2_write(base+V2_CMD_BUMP, 4, at);
-        // The two boards disagree on the last mask. Replay that case on CPU.
-        V2_REQUIRE(!!v2_submitted == (test < 8));
+        // A serial mask and disagreement between boards need CPU execution.
+        V2_REQUIRE(!!v2_submitted == (test < ROTATING));
+        if (test == ADVANCE || test == ROTATING) {
+            uint32_t bits = rs_v2_read(base+V2_STIPPLE-1, 4) >> 8;
+            V2_REQUIRE(!v2_submitted && bits == (v2_chip->reg[V2_STIPPLE/4] & 0xffffffu));
+            V2_REQUIRE(bits != 0x34d68bu);
+        }
         // Read before LFB access. The first byte of this unaligned
         // read belongs to the preceding register.
         uint32_t in = rs_v2_read(base+V2_PIX_IN-1, 4) >> 8;
@@ -270,9 +283,11 @@ V2_API void v2_depth_frames(unsigned n)
             V2Card *c = v2_chip+i;
             V2Surface s;
             V2_REQUIRE(v2_surface(c, &s));
-            unsigned mask = test < 8 ? test : (i ? 3 : 1);
+            unsigned mask = test < 8 ? test : test == SPLIT_Z && !i ? 1 : 3;
             for (unsigned j = 0; j < 3; ++j) {
+                if (test == ROTATING) continue;
                 bool pass = !!(mask & (1u<<j));
+                if (flags & 4) pass &= !!(c->reg[V2_STIPPLE/4] & (128u << (8*i)));
                 unsigned rgb = !pass ? 0x102040 : (mask & 2) ? 0x00ff00 : 0xff0000;
                 unsigned x = 8 + 200*j, y = 8 + i;
                 V2_REQUIRE(c->frame[v2_index(&s,c->front^1,x,y)] == v2_rgb(rgb));
@@ -280,8 +295,8 @@ V2_API void v2_depth_frames(unsigned n)
             }
         }
     }
-    V2_REQUIRE(metal_checked == checked + 8 && metal_declined == declined + (n == 2));
-    printf("Metal: %u board(s), all eight Z comparisons, ties and write order OK\n", n);
+    V2_REQUIRE(metal_checked == checked + ROTATING && metal_declined == declined + (n == 2 ? 3 : 1));
+    printf("Metal: %u board(s), all eight Z comparisons, ties, stipple and rotation fences OK\n", n);
 }
 
 // Exercise the real manual FIFO, including a texture split across the
@@ -295,7 +310,10 @@ V2_API void v2_textured_frames(unsigned n)
     unsigned begin = metal_checked, declined = metal_declined;
     const unsigned paths[] = {V2_TEX_COLOR, V2_MUL_RGB, V2_MUL_TEX};
     unsigned fallbacks = n == 2 ? 2 : 0;
-    for (unsigned test = 0; test < 96 + fallbacks; ++test) {
+    // Repeat the same cases with sparse and dense fixed masks.
+    for (unsigned run = 0; run < 192 + fallbacks; ++run) {
+        unsigned test = run < 96 ? run : run - 96;
+        bool stippled = run >= 96 && run < 192;
         unsigned unit = (test >> 4) & 1;
         unsigned combine = test < 96 ? test / 32 : test - 96;
         unsigned mode = V2_565 | V2_REPLACE | ((test & 1) ? V2_LINEAR : 0) |
@@ -314,7 +332,8 @@ V2_API void v2_textured_frames(unsigned n)
         }
         const unsigned regs[][2] = {
             {V2_CLIP_X,640}, {V2_CLIP_Y,480}, {V2_COLOR_PATH,V2_CLAMP | paths[combine]},
-            {V2_FBZ,0x4631}, {V2_ZA,65535}, {V2_CMD_BASE,1023u<<16 | (ring>>12)},
+            {V2_STIPPLE,stippled ? (0x01020408u ^ (0x1935a5u*test)) : 0},
+            {V2_FBZ,stippled ? 0x5635u : 0x4631u}, {V2_ZA,65535}, {V2_CMD_BASE,1023u<<16 | (ring>>12)},
             {V2_CMD_READ,ring}, {V2_CMD_MIN,ring-4}, {V2_CMD_MAX,ring-4}, {V2_CMD_DEPTH,0},
             {V2_CMD_HOLES,0}, {V2_INIT7,V2_EN|V2_OFFSCREEN|V2_MANUAL}
         };
@@ -348,8 +367,8 @@ V2_API void v2_textured_frames(unsigned n)
         (void)rs_v2_read(base+V2_LFB, 4);
         V2_REQUIRE(!v2_submitted && !v2_chip->fifo.stored && v2_chip->fifo.packets[3] == 96);
     }
-    V2_REQUIRE(metal_checked == begin + 96 && metal_declined == declined + fallbacks);
-    printf("Metal: %u board(s), 96 RGB565 cases with both TMUs, replace and both RGB products OK\n", n);
+    V2_REQUIRE(metal_checked == begin + 192 && metal_declined == declined + fallbacks);
+    printf("Metal: %u board(s), 96 RGB565 cases with and without stipple, both TMUs and RGB products OK\n", n);
 }
 
 // Odd height, partially occupied tiles and horizontal stride padding.

@@ -31,6 +31,7 @@ enum {
     V2_INIT7 = 0x24c, V2_EN = 1 << 8, V2_OFFSCREEN = 1 << 9, V2_MANUAL = 1 << 10,
     V2_CMD = 0x200000, V2_SWIZZLE = 1 << 18, V2_PCI_FIFO = 1 << 1,
     V2_LFB = 0x400000, V2_TEX = 0x800000, V2_TMU_APERTURE = 0x200000,
+    V2_STIPPLE_ENABLE = 1 << 2, V2_STIPPLE_PATTERN = 1 << 12,
     V2_RGB = 1 << 9, V2_BACK = 1 << 14, V2_SLI = 1 << 23, V2_SYNC = 3 << 9, V2_MASTER = 1 << 8,
     V2_USE_W = 1 << 3, V2_TEST_Z = 1 << 4, V2_LT = 1 << 5, V2_EQ = 1 << 6, V2_GT = 1 << 7, V2_WRITE_Z = 1 << 10,
     V2_READ_Z = 2 << 6, V2_CLAMP = 1 << 28,
@@ -316,6 +317,12 @@ static inline void v2_count_pixels(V2Card *c, unsigned in, unsigned zfail, unsig
     v2_count(c, V2_PIX_OUT, out);
 }
 
+static inline uint32_t v2_stipple_advance(uint32_t word, unsigned pixels)
+{
+    unsigned bits = pixels & 31;
+    return bits ? (word << bits) | (word >> (32 - bits)) : word;
+}
+
 static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
 {
     V2Surface s;
@@ -324,7 +331,8 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     bool clamp = (path & V2_CLAMP) != 0;
     int bias = (fbz & V2_Z_BIAS) ? (int16_t)c->reg[V2_ZA/4] : 0;
     fbz &= ~(V2_Z_BIAS | V2_DITHER_SUB); // no destination subtraction without alpha blending
-    if (fbz & ~(V2_RGB | V2_BACK | V2_Y_FLIP | 1u | V2_DITHER | V2_SMALL | V2_USE_W |
+    if (fbz & ~(V2_STIPPLE_ENABLE | V2_STIPPLE_PATTERN | V2_RGB | V2_BACK | V2_Y_FLIP |
+                1u | V2_DITHER | V2_SMALL | V2_USE_W |
                 V2_TEST_Z | V2_LT | V2_EQ | V2_GT | V2_WRITE_Z | V2_COMPARE_ZA))
         return false;
     bool depth = (fbz & (V2_WRITE_Z | (triangle ? V2_TEST_Z : 0))) != 0;
@@ -417,10 +425,16 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         v2_count(c, V2_TRI_OUT, 1);
     }
     if (l >= r || t >= b) return true;
+    // FASTFILL bypasses stippling. In rotate mode the register advances
+    // even when bit 2 is off. A rotating mask needs traversal order.
+    bool mask = triangle && (fbz & V2_STIPPLE_ENABLE);
+    bool rotate = triangle && !(fbz & V2_STIPPLE_PATTERN);
+    uint32_t stipple = c->reg[V2_STIPPLE/4];
 #ifdef V2_BATCH
-    if (v2_collect) return !blend && v2_record(c, &s, triangle ? v : NULL);
+    if (v2_collect) return !blend && !(mask && rotate) &&
+                           v2_record(c, &s, triangle ? v : NULL);
 #endif
-    unsigned pixels = 0, alpha_fail = 0;
+    unsigned pixels = 0, alpha_fail = 0, masked = 0;
     uint64_t rejected = c->rejected;
     unsigned origin = c->reg[V2_INIT3/4] >> 22;
     unsigned phase = s.phase ^ ((fbz & V2_Y_FLIP) && s.step == 2 && (origin & 1));
@@ -433,9 +447,20 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         int y16 = (int)line * 16 + 8;
         if (triangle && !v2_span(v, y16, &first, &end)) continue;
         pixels += end - first;
-        if (blend) {
+        if (blend || mask) {
             uint16_t *z = depth ? c->frame + v2_index(&s, 2, 0, y) : NULL;
             for (unsigned x = first; x < end; ++x) {
+                if (mask) {
+                    // Pixel X=0 selects the high bit of the low byte on
+                    // row 0. Rotate reads bit 31 before advancing one bit.
+                    unsigned bit = rotate ? 31 : ((y & 3) << 3) | (7 - (x & 7));
+                    bool pass = (stipple >> bit) & 1u;
+                    if (rotate) stipple = v2_stipple_advance(stipple, 1);
+                    if (!pass) {
+                        ++masked;
+                        continue;
+                    }
+                }
                 int dx = (int)x * 16 + 8 - v[0].x, dy = y16 - v[0].y;
                 uint16_t src = 0;
                 if (z) {
@@ -446,8 +471,8 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                     }
                 }
                 uint32_t texel = path == V2_TEX_COLOR ? v2_sample(c, unit, dx, dy, map) : 0;
-                unsigned a = v2_alpha_source(c, texel >> 24, dx, dy);
-                if (!v2_alpha_pass(alpha, a)) {
+                unsigned a = blend ? v2_alpha_source(c, texel >> 24, dx, dy) : 255;
+                if (blend && !v2_alpha_pass(alpha, a)) {
                     ++alpha_fail;
                     continue;
                 }
@@ -462,7 +487,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                 // Preserve a transparent destination exactly, including
                 // the original quantization pattern on a dithered surface.
                 if ((alpha & 0xff10) != 0x5110 || a) {
-                    if ((alpha & 16) && !((alpha & 0xff00) == 0x5100 && a == 255))
+                    if (blend && (alpha & 16) && !((alpha & 0xff00) == 0x5100 && a == 255))
                         rgb = v2_blend(alpha, a, rgb, row[x]);
                     row[x] = v2_output565(fbz, x, y, rgb);
                 }
@@ -525,9 +550,13 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
             }
         }
     }
+    if (rotate) {
+        // No per-pixel work on the ordinary unmasked path.
+        c->reg[V2_STIPPLE/4] = mask ? stipple : v2_stipple_advance(stipple, pixels);
+    }
     unsigned zfail = (unsigned)(c->rejected - rejected);
     if (alpha_fail) v2_count(c, V2_ALPHA_FAIL, alpha_fail);
-    v2_count_pixels(c, triangle ? pixels : 0, zfail, pixels - zfail - alpha_fail);
+    v2_count_pixels(c, triangle ? pixels : 0, zfail, pixels - masked - zfail - alpha_fail);
     if (c->fragments != before) ++c->generation[buf];
     return true;
 }

@@ -381,6 +381,101 @@ static void exercise(unsigned width, unsigned height, const char *dump)
     free(out); free(single); free(s); free(cards);
 }
 
+// Cover one clipped rectangle with a single triangle. Keep the expected
+// eight-bit rows explicit to catch both reversed X and a swapped Y origin.
+static void stipple_test(void)
+{
+    enum { ON = 4, PATTERN = 4096, W = 64, H = 16 };
+    const unsigned rows[] = {0x8b,0xd6,0x34,0x21};
+    const uint32_t pattern = 0x2134d68b;
+    V2Card *cards = calloc(2, sizeof *cards);
+    V2Stream *s = calloc(1, sizeof *s);
+    REQUIRE(cards && s);
+    unsigned cases = 0;
+    for (unsigned n=1; n<=2; ++n) {
+        configure(cards,W,H,n==2);
+        for (unsigned flip=0; flip<2; ++flip)
+        for (unsigned mode=0; mode<4; ++mode)
+        for (unsigned reject=0; reject<3; ++reject) {
+            bool mask = mode & 1, spatial = mode & 2;
+            unsigned fbz = 1 | V2_RGB | V2_WRITE_Z | (mask ? ON : 0) | (spatial ? PATTERN : 0);
+            s->n = 0;
+            v2_push(s, V2_INIT3, 15u << 22);
+            v2_push(s, V2_STIPPLE, pattern);
+            v2_push(s, V2_FBZ, fbz);
+            v2_push(s, V2_ZA, 0x8777);
+            v2_rect(s,0,0,W,H,0xff);
+            v2_push(s, V2_NOP, 3);
+            v2_push(s, V2_FBZ, fbz | (flip ? V2_Y_FLIP : 0) | (reject == 1 ? V2_TEST_Z : 0));
+            v2_push(s, V2_ALPHA, reject == 2 ? 1 : 0);
+            v2_push(s, V2_Z, 0x4567u << 12);
+            v2_push(s, V2_COLOR_PATH, 2);
+            v2_push(s, V2_COLOR1, 0xff0000);
+            v2_push(s, V2_CLIP_X, (5u << 16) | 24);
+            v2_push(s, V2_CLIP_Y, (2u << 16) | 11);
+            v2_face(s, (V2Point){0,0}, (V2Point){64*16,0}, (V2Point){0,64*16});
+            for (unsigned i=0; i<n; ++i) {
+                V2Card *c = cards+i;
+                feed(c, s);
+                unsigned in = 0, passed = 0;
+                for (unsigned line=0; line<H; ++line) {
+                    unsigned y = flip ? H-1-line : line;
+                    if (y%n != i) continue;
+                    for (unsigned x=0; x<W; ++x) {
+                        bool inside = x >= 5 && x < 24 && y >= 2 && y < 11;
+                        bool bit = spatial ? (rows[y%4] & (128u >> (x%8))) != 0 :
+                                             (pattern & (0x80000000u >> (in%32))) != 0;
+                        bool keep = inside && (!mask || bit);
+                        unsigned pos = (y/n)*W+x;
+                        REQUIRE(c->frame[pos] == (keep && !reject ? 0xf800 : 0x1f));
+                        REQUIRE(c->frame[4096+pos] == (keep && !reject ? 0x4567 : 0x8777));
+                        in += inside;
+                        passed += keep;
+                    }
+                }
+                uint32_t expected = pattern, word;
+                if (!spatial) for (unsigned j=0; j<in; ++j)
+                    expected = expected*2 + (expected >> 31);
+                REQUIRE(v2_get(c, V2_STIPPLE, &word) && word == expected);
+                REQUIRE(v2_get(c, V2_PIX_IN, &word) && word == in);
+                REQUIRE(v2_get(c, V2_Z_FAIL, &word) && word == (reject == 1 ? passed : 0));
+                REQUIRE(v2_get(c, V2_ALPHA_FAIL, &word) && word == (reject == 2 ? passed : 0));
+                REQUIRE(v2_get(c, V2_PIX_OUT, &word) && word == (!reject ? passed : 0));
+            }
+            ++cases;
+        }
+    }
+    // Continue from a partial word through a disabled draw, a fixed
+    // draw, an empty scissor and two turns by exactly 32 positions.
+    configure(cards,W,H,false);
+    const unsigned widths[] = {5,7,14,0,9,32,32,23};
+    const unsigned flags[] = {ON,0,ON|PATTERN,ON,ON,0,ON,ON};
+    unsigned phase = 0;
+    REQUIRE(v2_put(cards, V2_STIPPLE, pattern));
+    for (unsigned y=0; y<sizeof widths / sizeof *widths; ++y) {
+        s->n = 0;
+        v2_push(s, V2_FBZ, V2_RGB | 1 | flags[y]);
+        v2_push(s, V2_COLOR_PATH, 2);
+        v2_push(s, V2_COLOR1, 0xffffff);
+        v2_push(s, V2_CLIP_X, widths[y]);
+        v2_push(s, V2_CLIP_Y, (y << 16) | (y+1));
+        v2_face(s, (V2Point){0,0}, (V2Point){64*16,0}, (V2Point){0,64*16});
+        feed(cards,s);
+        for (unsigned x=0; x<W; ++x) {
+            unsigned pos = flags[y] & PATTERN ? 8*(y%4)+7-(x%8) : 31-x;
+            bool keep = x < widths[y] && (!(flags[y] & ON) || ((pattern >> ((pos-phase)&31))&1));
+            REQUIRE(cards->frame[y*W+x] == (keep ? 0xffff : 0));
+        }
+        if (!(flags[y] & PATTERN)) phase = (phase + widths[y]) & 31;
+        uint32_t word;
+        REQUIRE(v2_get(cards, V2_STIPPLE, &word));
+        REQUIRE(word == ((pattern << phase) | (pattern >> ((32-phase)&31))));
+    }
+    free(s);
+    free(cards);
+    printf("Voodoo2: stipple, rotation, FASTFILL, Z and alpha, %u cases and 8 transitions OK\n", cases);
+}
+
 // Voodoo2 clipLowYHighY always uses screen coordinates for triangles.
 // FASTFILL uses the programmed origin even if triangle clipping is off.
 static void clip_origin(void)
@@ -799,6 +894,7 @@ void v2_check(const char *dump)
 {
     check_edges();
     clip_origin();
+    stipple_test();
     monitor_test();
     video_probes();
     direct_test();
