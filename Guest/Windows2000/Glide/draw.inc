@@ -182,7 +182,10 @@ static BOOL apply_state(void)
     CHECK(IDirect3DDevice8_SetVertexShader(d, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_SPECULAR | coords));
     R(LIGHTING, FALSE);
     R(CULLMODE, D3DCULL_NONE);
-    R(DITHERENABLE, !!s->dither);
+    // Even with ZERO/ONE blending, re-quantizing a protected pixel
+    // can change it. Older devices without a write mask must truncate.
+    if (g.color_mask) R(COLORWRITEENABLE, s->mask ? 15 : 0);
+    R(DITHERENABLE, s->mask && s->dither);
     R(ZENABLE, g.pp.EnableAutoDepthStencil && s->depth);
     if (g.glide_mips) {
         unsigned modes = glide_selector(s->sampler[0].mip);
@@ -197,9 +200,11 @@ static BOOL apply_state(void)
                 bits[i] = 0x3f800000u | (s->fog_table[2*i+1] << 8) | s->fog_table[2*i];
             CHECK(IDirect3DDevice8_SetVertexShaderConstant(d, RS8_GLIDE_FOG_REG, bits, 8));
         }
-        R(ZBIAS, fog ? rs8_glide_fog_tag(depth, s->bias, modes, g.pipe.factors, fog) :
+        DWORD tag = fog ? rs8_glide_fog_tag(depth, s->bias, modes, g.pipe.factors, fog) :
                  g.pipe.factors ? rs8_glide_tmu_tag(depth, s->bias, modes) :
-                                  rs8_glide_mip_tag(depth, s->bias, modes));
+                                  rs8_glide_mip_tag(depth, s->bias, modes);
+        if (g.glide_dither && s->mask) tag = rs8_glide_dither_tag(tag, s->dither);
+        R(ZBIAS, tag);
     } else if (g.glide_depth) R(ZBIAS, rs8_glide_tag(s->depth, s->bias));
     R(ZWRITEENABLE, s->write_z);
     R(ZFUNC, s->compare + 1);

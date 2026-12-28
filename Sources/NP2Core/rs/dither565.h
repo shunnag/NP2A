@@ -1,23 +1,69 @@
-// CVG RGB565 quantization for triangles and linear framebuffer writes.
+// CVG RGB565 quantization shared by the CPU rasterizer, Metal and LFB.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-#pragma once
+#if defined(V2_DITHER_CODE) || !defined(V2_DITHER_565_H)
+#ifndef V2_DITHER_CODE
+#define V2_DITHER_565_H
 #include <stdint.h>
 #include <stdbool.h>
+#define V2_DITHER_CODE(...) __VA_ARGS__
+#define V2_TABLE static const uint8_t
+#endif
 
-// The 4x4 dither recovers all eight input bits on a flat patch. Scale
-// into 0..31 and 0..63 *before* adding the threshold so white cannot wrap.
-// See also MAME's hardware measurements in video/voodoo_render.h.
-static inline uint16_t v2_dither(uint32_t rgb, unsigned x, unsigned y, bool small)
+V2_DITHER_CODE(
+// The small matrix has its own thresholds (MAME's Voodoo video RAM
+// tests), not the upper left quadrant of the 4x4 Bayer matrix.
+V2_TABLE v2_threshold[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
+V2_TABLE v2_fine[4] = {8,10,11,9};
+
+static inline unsigned v2_matrix(unsigned x, unsigned y, int small)
 {
-    static const uint8_t threshold[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
-    // The 2x2 mode uses its own thresholds (MAME's Voodoo video RAM
-    // tests), not the upper left quadrant of the 4x4 Bayer matrix.
-    static const uint8_t fine[4] = {8, 10, 11, 9};
-    unsigned n = small ? fine[(x & 1) + 2 * (y & 1)]
-                       : threshold[(x & 3) + 4 * (y & 3)];
+    return small ? v2_fine[(x & 1) + 2 * (y & 1)] : v2_threshold[(x & 3) + 4 * (y & 3)];
+}
+
+// Scale to 0..31 and 0..63 before adding the threshold so white
+// cannot wrap. See the hardware measurements in MAME voodoo_render.h.
+static inline unsigned v2_dither(unsigned rgb, unsigned x, unsigned y, int small)
+{
+    unsigned n = v2_matrix(x, y, small);
     unsigned r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
     r = (r * 2 - r / 16 + r / 128 + n) / 16;
     b = (b * 2 - b / 16 + b / 128 + n) / 16;
     g = (g * 4 - g / 16 + g / 64 + n) / 16;
-    return (uint16_t)((r << 11) | (g << 5) | b);
+    return (r << 11) | (g << 5) | b;
 }
+
+// fbzMode bit 19 on CVG. Glide turns it on only for 4x4. Keep
+// the extra destination precision until the sum is clamped.
+static inline unsigned v2_dither_sub(unsigned x, unsigned y)
+{
+    return (15 - v2_matrix(x, y, false)) >> 1;
+}
+
+// No destination alpha plane. Selector 15 is source saturation
+// on the left and pre-fog colour on the right.
+static inline int v2_blend_scale(unsigned op, int alpha, int other, int prefog, int source)
+{
+    switch (op) {
+    case 1: return alpha + 1;
+    case 2: return other + 1;
+    case 3: case 4: return 256;
+    case 5: return 256 - alpha;
+    case 6: return 256 - other;
+    case 7: return 1;
+    case 15: return source ? 1 + !!alpha : prefog + 1;
+    default: return 0;
+    }
+}
+
+static inline unsigned v2_blend_channel(unsigned source, unsigned destination, int alpha,
+                                         int src, int dst, int prefog)
+{
+    int a = v2_blend_scale(source, alpha, dst, prefog, true);
+    int b = v2_blend_scale(destination, alpha, src, prefog, false);
+    int value = (a * src + b * dst) >> 8;
+    return value < 0 ? 0u : value > 255 ? 255u : (unsigned)value;
+}
+)
+#undef V2_DITHER_CODE
+#undef V2_TABLE
+#endif

@@ -52,23 +52,6 @@ static inline bool nd2_lfb_compare(unsigned func, unsigned a, unsigned b)
     return (func & (a < b ? 1u : a == b ? 2u : 4u)) != 0;
 }
 
-// The destination is RGB565, hence its alpha is always 255. Selector
-// 15 is source saturation on the left and pre-fog colour on the right.
-static inline unsigned nd2_lfb_factor(unsigned op, unsigned alpha, unsigned other,
-                                      unsigned prefog, bool source)
-{
-    switch (op) {
-    case 1: return alpha + 1;
-    case 2: return other + 1;
-    case 3: case 4: return 256;
-    case 5: return 256 - alpha;
-    case 6: return 256 - other;
-    case 7: return 1;
-    case 15: return source ? 1 + !!alpha : prefog + 1;
-    default: return 0;
-    }
-}
-
 static inline unsigned nd2_lfb_fog(const ND2Lfb *p, ND2LfbSample s)
 {
     if ((p->fog & 255) == 1) return s.alpha;
@@ -86,16 +69,15 @@ static inline uint16_t nd2_lfb_blended(const ND2Lfb *p, ND2LfbSample s, uint16_t
     if (p->fog || p->src != 4 || p->dst) {
         unsigned fog = p->fog ? nd2_lfb_fog(p, s) + 1 : 0;
         unsigned target = nd2_lfb_rgb(to, 0);
+        unsigned adjust = p->dither == 2 ? v2_dither_sub(x, y) : 0;
         rgb = 0;
         for (unsigned shift = 0; shift < 24; shift += 8) {
             unsigned before = (s.rgb >> shift) & 255, dst = (target >> shift) & 255;
             unsigned input = p->fog & ND2_LFB_MULT2 ? 0 : before;
             unsigned tint = p->fog & ND2_LFB_ADD2 ? 0 : (p->fog_color >> shift) & 255;
             unsigned src = (input * (256 - fog) + tint * fog) >> 8;
-            unsigned a = nd2_lfb_factor(p->src, s.alpha, dst, before, true);
-            unsigned b = nd2_lfb_factor(p->dst, s.alpha, src, before, false);
-            unsigned c = (a * src + b * dst) >> 8;
-            rgb |= (c < 255 ? c : 255) << shift;
+            dst += shift == 8 ? adjust >> 1 : adjust;
+            rgb |= v2_blend_channel(p->src, p->dst, s.alpha, src, dst, before) << shift;
         }
     }
     if (p->dither) return v2_dither(rgb, x, y, p->dither == 1);

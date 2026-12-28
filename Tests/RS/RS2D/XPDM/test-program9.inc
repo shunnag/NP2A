@@ -518,7 +518,31 @@ static void test_ps9(void)
     assert(PS9(0x10034, 4, 0, 1));
     assert(sent_style.stage.v == (1 | RS8_MIP_DITHER) && sent_style.z == RS8_GLIDE_Z + 2 &&
            sent_style.bias == 65529 && f.packet.style.stage.v == 1 && f.packet.style.bias == dithered);
-    assert(PS9(0x10008, 7, 0, 0x10008, 47, rs8_glide_mip_tag(0, 0, 1), 0x10034, 4, 0, 1));
+    // The masked bias carries the matrix alongside the two mipmap
+    // selectors. Preserve the exact Windows state on every path.
+    BOOL rgb565 = f.target.rgb565;
+    DWORD matrix = rs8_glide_dither_tag(dithered, 1);
+    f.target.rgb565 = TRUE;
+    assert(PS9(0x10008, 26, 1, 0x10008, 47, matrix, 0x10034, 4, 0, 1));
+    assert(sent_style.dither == 1 && sent_style.bias == matrix && sent_style.z == 1);
+    f.glide_dither = TRUE;
+    assert(PS9(0x10034, 4, 0, 1));
+    assert(sent_style.dither == RS8_GLIDE_2X2 && sent_style.stage.v == (1 | RS8_MIP_DITHER) &&
+           sent_style.z == RS8_GLIDE_Z + 2 && sent_style.bias == 65529);
+    assert(f.packet.style.dither == 1 && f.packet.style.bias == matrix && f.packet.style.z == 1);
+    f.target.rgb565 = FALSE;
+    assert(PS9(0x10034, 4, 0, 1));
+    assert(sent_style.dither == 1 && sent_style.bias == matrix);
+    f.target.rgb565 = TRUE;
+    assert(PS9(0x10008, 26, 0, 0x10034, 4, 0, 1) && !sent_style.dither && sent_style.bias == matrix);
+    assert(PS9(0x10008, 26, RS8_GLIDE_2X2, 0x10008, 47, 2, 0x10034, 4, 0, 1));
+    assert(sent_style.dither == 1 && sent_style.bias == 2 && f.packet.style.dither == RS8_GLIDE_2X2);
+    assert(!rs8_glide_dither_mode(rs8_glide_dither_tag(2, 2)));
+    assert(!rs8_glide_dither_mode(rs8_glide_dither_tag(0, 3)));
+    assert(PS9(0x10008, 26, 1, 0x10008, 7, 0, 0x10008, 47, rs8_glide_dither_tag(0, 2), 0x10034, 4, 0, 1));
+    assert(sent_style.dither == RS8_GLIDE_4X4 && !sent_style.z && !sent_style.bias);
+    f.target.rgb565 = rgb565;
+    assert(PS9(0x10008, 26, 0, 0x10008, 47, rs8_glide_mip_tag(0, 0, 1), 0x10034, 4, 0, 1));
     assert(!sent_style.z && !sent_style.bias && sent_style.stage.v == (1 | RS8_MIP_FLOOR));
     assert(PS9(0x10008, 7, 1, 0x10019, 18 << 16, 0));
     assert(PS9(0x10008, 47, 7, 0x10034, 4, 0, 1));
@@ -560,6 +584,17 @@ static void test_ps9(void)
     assert(f.packet.op == (RS8_PS14_DRAW | RS8_GLIDE_FOG));
     assert(sent_style.fog == (2 | RS8_GLIDE_ADD2) && sent_style.bias == 65531 &&
            sent_style.z == RS8_GLIDE_Z + 2 && sent_style.stage.color == descriptor);
+    f.target.rgb565 = TRUE;
+    for (unsigned i = 1; i <= 2; ++i) {
+        DWORD packed = rs8_glide_dither_tag(ft, i);
+        assert(PS9(0x10008, 26, 1, 0x10008, 47, packed, 0x10034, 4, 0, 1));
+        assert(sent_style.dither == (i == 1 ? RS8_GLIDE_2X2 : RS8_GLIDE_4X4));
+        assert(sent_style.fog == (2 | RS8_GLIDE_ADD2) && sent_style.bias == 65531 &&
+               sent_style.z == RS8_GLIDE_Z + 2 && sent_style.stage.color == descriptor);
+        assert(f.packet.style.dither == 1 && f.packet.style.bias == packed);
+    }
+    f.target.rgb565 = rgb565;
+    assert(PS9(0x10008, 26, 0, 0x10008, 47, ft));
     assert(f.packet.style.fog == 1 && f.packet.style.bias == ft &&
            f.packet.style.stage.color == old_color && !f.packet.fog_table);
     assert(PS9(0x10049, 0x10104, 0x10034, 4, 0, 1));

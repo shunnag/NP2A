@@ -15,6 +15,9 @@ enum {
     RS8_GLIDE_FOG_QUERY = 0x52534748, RS8_GLIDE_FOG_REPLY = 0x47480001,
     RS8_GLIDE_FOG_TAG = 0x50000000, RS8_GLIDE_FOG_TMU = 0x08000000,
     RS8_GLIDE_FOG_REG = 80,
+    RS8_GLIDE_DITHER_QUERY = 0x52534749, RS8_GLIDE_DITHER_REPLY = 0x47490001,
+    RS8_GLIDE_DITHER_TAG = 0x20000000, RS8_GLIDE_SMALL = 0x80000000u,
+    RS8_GLIDE_2X2 = 0x47443232, RS8_GLIDE_4X4 = 0x47443434,
     RS8_GLIDE_MULT2 = 0x100, RS8_GLIDE_ADD2 = 0x200,
     // Read-only display status. Bits 0..9 and 16..26 are the vertical
     // and horizontal counters. The tag includes the raster-valid bit.
@@ -120,4 +123,22 @@ static inline unsigned rs8_glide_fog_mode(unsigned token)
     if ((token >> 28) != (RS8_GLIDE_FOG_TAG >> 28) || !mode ||
         !rs8_glide_tmu_valid(RS8_GLIDE_TMU_TAG | (token & 0x7fffff))) return 0;
     return mode | ((token >> 17) & 0x300);
+}
+
+// The depth, mipmap, TMU and fog tags leave bits 29 and 31 free.
+// DITHERENABLE itself remains an ordinary Boolean for D3D and for
+// old drivers. No extra DP2 state or pointers cross the interface.
+static inline unsigned rs8_glide_dither_tag(unsigned token, unsigned mode)
+{
+    if (mode != 1 && mode != 2) return token;
+    return token | RS8_GLIDE_DITHER_TAG | (mode == 1 ? RS8_GLIDE_SMALL : 0);
+}
+
+static inline unsigned rs8_glide_dither_mode(unsigned token)
+{
+    if (!(token & RS8_GLIDE_DITHER_TAG)) return 0;
+    unsigned base = token & ~(RS8_GLIDE_DITHER_TAG | RS8_GLIDE_SMALL);
+    if (base && !rs8_glide_mode(base) && !rs8_glide_selectors(base) &&
+        !rs8_glide_tmu_valid(base) && !rs8_glide_fog_mode(base)) return 0;
+    return (token & RS8_GLIDE_SMALL) ? RS8_GLIDE_2X2 : RS8_GLIDE_4X4;
 }

@@ -24,7 +24,7 @@ typedef struct {
     ULONG cards;
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, vs2x, npot, volume, volume_formats, autogen, ps20, ps2b, ps2a, ps_static, ps_dynamic, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
-    BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, glide_tmu, glide_fog, table_fog, raster;
+    BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, glide_tmu, glide_fog, glide_dither, table_fog, raster;
     DWORD anisotropy; // 0, 8 or 16 taps
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
     BOOL multisample, texture4k, projected, sm3, float_textures, fp_targets, independent_bits;
@@ -311,7 +311,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     if (!so || (!linear && !filter && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
-                escape != RS8_GLIDE_FOG_QUERY) ||
+                escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY) ||
         (escape == ND2_LFB_BEGIN ? !in || in_size != sizeof(ND2Lfb) : in_size != 0) || out_size) return 0;
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
@@ -347,6 +347,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     BOOL mip = enabled && primary->glide_mips && primary->sampler_lod;
     BOOL tmu = mip && primary->glide_tmu;
     BOOL fog = mip && primary->glide_fog;
+    BOOL dither = mip && primary->glide_dither;
     BOOL pages = (escape == RS8_GLIDE_PAGE_QUERY || escape == RS8_GLIDE_TRIPLE_QUERY) &&
                  enabled && primary->front565 &&
                  queue_supported(primary) &&
@@ -367,6 +368,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     if (escape == RS8_GLIDE_MIP_QUERY) return mip ? RS8_GLIDE_MIP_REPLY : 0;
     if (escape == RS8_GLIDE_TMU_QUERY) return tmu ? RS8_GLIDE_TMU_REPLY : 0;
     if (escape == RS8_GLIDE_FOG_QUERY) return fog ? RS8_GLIDE_FOG_REPLY : 0;
+    if (escape == RS8_GLIDE_DITHER_QUERY) return dither ? RS8_GLIDE_DITHER_REPLY : 0;
     return enabled ? RS8_GLIDE_REPLY : 0;
 }
 #endif

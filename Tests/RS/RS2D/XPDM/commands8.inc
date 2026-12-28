@@ -738,9 +738,14 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     }
     // Preserve the DP2 state for subsequent draws and state blocks. The
     // private mode only travels with this transformed D16 draw.
-    DWORD token = q->style.bias;
+    DWORD bias = q->style.bias, token = bias, dither = q->style.dither;
     BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind != RS8_POINTS &&
                  !(op & RS8_OUTPUT9);
+    unsigned matrix = glide && f->glide_dither && f->target.rgb565 && dither == 1 ?
+                      rs8_glide_dither_mode(token) : 0;
+    if (matrix) token &= ~(RS8_GLIDE_DITHER_TAG | RS8_GLIDE_SMALL);
+    // Keep arbitrary nonzero application BOOLs out of the private range.
+    q->style.dither = matrix ? matrix : !!dither;
     unsigned fog = glide && !pixel_fog && f->glide_fog && q->style.fog && (q->fvf & 255) == 0xe4 &&
                    !(op & RS8_SEPARATE_FOG) ? rs8_glide_fog_mode(token) : 0;
     BOOL tmu = glide && f->glide_tmu && f->active_ps && f->active_ps->ps14 &&
@@ -762,7 +767,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         if ((b->mip & 3) == 2) b->v |= (selectors >> 2) * RS8_MIP_FLOOR;
     }
     if (mode) q->style.z = mode;
-    if (mode || selectors || tmu || fog) q->style.bias = mode ? token & 65535 : 0;
+    if (mode || selectors || tmu || fog || matrix) q->style.bias = mode ? token & 65535 : 0;
     unsigned old_fog = q->style.fog, old_table = q->fog_table;
     unsigned short table[32];
     RS8PixelFog parameters;
@@ -824,7 +829,8 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         b->v &= ~RS8_GLIDE_MIP_BITS;
     }
     if (mode) q->style.z = 1;
-    q->style.bias = token;
+    q->style.bias = bias;
+    q->style.dither = dither;
     if (!sent) return FALSE;
 #else
     if (!send8(f, op)) return FALSE;

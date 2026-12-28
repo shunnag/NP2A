@@ -133,6 +133,12 @@ static inline unsigned rs8_shade_color(const RS8Style *s, unsigned blend, unsign
                                         RS8Color src, unsigned old, bool wide, unsigned x, unsigned y)
 {
     if (blend & 7) {
+        if (!wide && (s->dither == RS8_GLIDE_4X4 || s->dither == RS8_GLIDE_2X2)) {
+            bool small = s->dither == RS8_GLIDE_2X2;
+            unsigned rgb = rs8_glide_blend(rs8_pack(src), old, s->source, s->destination,
+                                            small ? 0 : v2_dither_sub(x, y));
+            return rs8_color_write(blend, old, v2_dither(rgb, x, y, small), false);
+        }
         unsigned dest = wide ? old : v2_expand565((uint16_t)old);
         RS8Color dst = rs8_rgba(dest | rs8_opaque_mask(blend));
         src = rs8_blend_result(blend, s->source, s->destination, src, dst, factor);
@@ -140,6 +146,6 @@ static inline unsigned rs8_shade_color(const RS8Style *s, unsigned blend, unsign
     if (blend & RS8_POST_SRGB) src = rs8_srgb_output(src);
     uint32_t rgb = rs8_pack(src);
     if (wide) rgb &= ~rs8_opaque_mask(blend);
-    else rgb = s->dither ? v2_dither(rgb, x, y, false) : v2_rgb(rgb);
+    else rgb = s->dither ? v2_dither(rgb, x, y, s->dither == RS8_GLIDE_2X2) : v2_rgb(rgb);
     return rs8_color_write(blend, old, rgb, wide);
 }

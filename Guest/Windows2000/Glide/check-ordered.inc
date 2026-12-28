@@ -88,7 +88,7 @@ static unsigned ordered_reference(unsigned x, unsigned y, BOOL z)
     return z ? 65535 : 0;
 }
 
-static BOOL ordered_read(unsigned buffer)
+static BOOL check_tile(unsigned buffer, unsigned (*expected)(unsigned, unsigned, BOOL))
 {
     for (unsigned y=0; y<AA_HEIGHT; ++y)
         for (unsigned x=0; x<=AA_WIDTH; ++x) aa_pixels[y][x] = 0x5aa5;
@@ -101,7 +101,7 @@ static BOOL ordered_read(unsigned buffer)
     for (unsigned y=0; y<AA_HEIGHT; ++y) {
         if (aa_pixels[y][AA_WIDTH]!=0x5aa5) return FALSE;
         for (unsigned x=0; x<AA_WIDTH; ++x) {
-            unsigned color = ordered_reference(x,y,buffer==AUX_BUFFER);
+            unsigned color = expected(x,y,buffer==AUX_BUFFER);
             if (color!=aa_pixels[y][x]) {
                 actual = aa_pixels[y][x];
 #ifdef CHECK_EARLY
@@ -211,13 +211,13 @@ static BOOL check_ordered(void)
 #else
     step="Ordered AA RGB";
 #endif
-    if (!ordered_read(BACK)) return FALSE;
+    if (!check_tile(BACK, ordered_reference)) return FALSE;
 #ifdef CHECK_EARLY
     stage=42;
 #else
     step="Ordered AA depth";
 #endif
-    if (!ordered_read(AUX_BUFFER)) return FALSE;
+    if (!check_tile(AUX_BUFFER, ordered_reference)) return FALSE;
     grGlideSetState(initial);
     return TRUE;
 }

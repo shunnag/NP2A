@@ -2,6 +2,8 @@
 // original order, including failed alpha/Z comparisons and 565 rounding.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
+#include "glide8.h"
+_Static_assert(RS8_GLIDE_2X2 == 0x47443232 && RS8_GLIDE_4X4 == 0x47443434, "Metal Glide dither modes");
 _Static_assert(RS8_GRID == 256, "Metal edge precision");
 _Static_assert(RS8_SHADE_PERSPECTIVE == 6, "Metal colour interpolation");
 _Static_assert(RS8_CLIP_Z == 1u << 29, "Metal XYZRHW depth clip");
@@ -18,7 +20,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define RS8_CHANNEL_CODE(...) MSL8(__VA_ARGS__)
 #include "channels8.h"
     MSL8(typedef metal::float4 RS8Color;)
-    MSL8(enum { RS8_SHADE_PERSPECTIVE = 6 };)
+    MSL8(enum { RS8_SHADE_PERSPECTIVE = 6, RS8_GLIDE_2X2 = 0x47443232, RS8_GLIDE_4X4 = 0x47443434 };)
+#define V2_DITHER_CODE(...) MSL8(__VA_ARGS__)
+#define V2_TABLE constant unsigned char
+#include "../dither565.h"
 #define RS8_SRGB_CODE(...) MSL8(__VA_ARGS__)
 #include "srgb8.h"
     MSL8(using namespace metal;)
@@ -61,7 +66,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     static_assert(sizeof(Material) == 624, "material layout");
     struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor, targets, formats; };
     static_assert(sizeof(Region) == 80, "region layout");
-    constant uint matrix4[16] = {0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5};
+
 
     inline bool compare(uint op, uint a, uint b) {
         return ((op - 1) & (a < b ? 1u : a == b ? 2u : 4u)) != 0;
@@ -82,7 +87,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline uint encode(float4 color, uint2 p, uint dither) {
         uint3 c = uint3(saturate(color.rgb) * 255.0f + 0.5f);
         if (dither) {
-            uint delta = matrix4[(p.x & 3) + 4 * (p.y & 3)];
+            uint delta = v2_matrix(p.x, p.y, dither == RS8_GLIDE_2X2);
             c = (c * uint3(2,4,2) - c / 16u + c / uint3(128,64,128) + delta) / 16u;
         } else c >>= uint3(3,2,3);
         return (c.r << 11) | (c.g << 5) | c.b;
@@ -361,6 +366,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     template<class M> inline uint finishOutput(M &m, float4 src, uint dst, bool wide, uint2 xy, uint blend) {
         auto &s = m.s;
         uint op = blend & 7;
+        if (op && !wide && (s.dither == RS8_GLIDE_4X4 || s.dither == RS8_GLIDE_2X2)) {
+            bool small = s.dither == RS8_GLIDE_2X2;
+            uint4 v = uint4(saturate(src) * 255.f + .5f);
+            uint c = (v.x << 16) | (v.y << 8) | v.z | (v.w << 24);
+            c = rs8_glide_blend(c, dst, s.source, s.destination, small ? 0u : v2_dither_sub(xy.x, xy.y));
+            return rs8_color_write(blend, dst, v2_dither(c, xy.x, xy.y, small), false);
+        }
         if (op) src = rs8_blend_result(blend, s.source, s.destination, src,
                                        wide ? rgba(dst | rs8_opaque_mask(blend)) : expand(dst, 1), m.output.factor);
         uint rgb;

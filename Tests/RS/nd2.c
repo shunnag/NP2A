@@ -1689,7 +1689,7 @@ static void event_wait(void)
     assert(device.gpu && !device.fence && !device.gpu_finish);
     unsigned flags = ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC | ND2_SMOOTH_565 |
                      ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 | ND2_FLOAT_TEXTURES | ND2_FLOAT_TARGETS |
-                     ND2_MIXED_TARGETS;
+                     ND2_MIXED_TARGETS | ND2_GLIDE_DITHER;
     assert(nd2_features3(get(ND2_GPU_FEATURES3), flags));
     unsigned a = get(ND2_GPU_FEATURES), b = get(ND2_GPU_FEATURES2), c = get(ND2_GPU_FEATURES3);
     assert(!nd2_features3(c & ~ND2_FLOAT_TEXTURES, ND2_FLOAT_TEXTURES));
@@ -1697,6 +1697,8 @@ static void event_wait(void)
     assert(nd2_features3(c & ~ND2_FLOAT_TARGETS, ND2_FLOAT_TEXTURES));
     assert(!nd2_features3(c & ~ND2_MIXED_TARGETS, ND2_MIXED_TARGETS));
     assert(nd2_features3(c & ~ND2_MIXED_TARGETS, ND2_FLOAT_TARGETS));
+    assert(!nd2_features3(c & ~ND2_GLIDE_DITHER, ND2_GLIDE_DITHER));
+    assert(nd2_sm30(a,b,c & ~ND2_GLIDE_DITHER));
     assert(nd2_sm30(a,b,c & ~ND2_FLOAT_TEXTURES));
     assert(nd2_sm30(a,b,c) && !nd2_sm30(a,b,b) && !nd2_sm30(a,~0u,c) && !nd2_sm30(0,b,c));
     assert(!nd2_sm30(a & ~ND2_TWO_SIDED,b,c) && !nd2_sm30(a & ~ND2_ADDRESS_MODES,b,c));
@@ -1794,6 +1796,22 @@ static void linear_writes(void)
     put(ND2_SCAN, 0);
     uint16_t *rgb = (uint16_t *)((uint8_t *)pixels + RGB);
     uint16_t *z = (uint16_t *)((uint8_t *)pixels + Z);
+    // Blend black with alpha 128 over RGB565(10,28,25). The 4x4
+    // case adds the inverted matrix before multiplication.
+    for (unsigned mode = 0; mode <= 2; ++mode) {
+        ND2Lfb blend = p;
+        blend.dither = mode;
+        assert(bind_linear(blend) == ND2_OK);
+        for (unsigned y = 0; y < 4; ++y) for (unsigned x = 0; x < 4; ++x) {
+            unsigned at = y*W+x;
+            rgb[at] = 0x5399;
+            nd2_write(&device, address + y*p.stride + 4*x, 4, 0x80000000);
+            bool low = !mode || (mode == 2 && x == y && !(x & 1));
+            assert(rgb[at] == (low ? 0x29cc : 0x29cd));
+            rgb[at] = 0;
+        }
+        assert(command(ND2_LFB_END) == ND2_OK);
+    }
     // A retained read pointer needs a disjoint, fixed-pitch shadow.
     enum { READ = 24 << 20, PITCH = 1024 };
     ND2Lfb live = p;

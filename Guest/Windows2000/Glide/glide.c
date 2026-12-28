@@ -98,7 +98,7 @@ static struct {
     D3DLOCKED_RECT rect, rect_z;
     unsigned lock_type, lock_target, lock_origin, lock_format, lock_layout;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
-    BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog;
+    BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, color_mask;
     BOOL timing, pages;
     unsigned page, swap_phase, rotation;
 #ifdef RS_GLIDE21
@@ -326,6 +326,8 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.glide_tmu = g.glide_mips && g.ps14 && display_query(RS8_GLIDE_TMU_QUERY) == RS8_GLIDE_TMU_REPLY;
     g.glide_fog = g.glide_mips && caps.MaxVertexShaderConst >= RS8_GLIDE_FOG_REG + 8 &&
                   display_query(RS8_GLIDE_FOG_QUERY) == RS8_GLIDE_FOG_REPLY;
+    g.glide_dither = g.glide_mips && display_query(RS8_GLIDE_DITHER_QUERY) == RS8_GLIDE_DITHER_REPLY;
+    g.color_mask = got_caps && (caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE);
     g.timing = rs && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
     g.pages = pages && g.timing && display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
     g.gamma_supported = rs && got_caps && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA);
@@ -338,7 +340,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.mirror = got_caps && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
 #endif
     g.state = (State){.width = w, .height = h, .right = w, .bottom = h, .order = order, .origin = origin,
-        .compare = 1, .test = 7, .src = 4, .mask = 1, .constant = 0xffffffffu, .lfb_alpha = 255,
+        .compare = 1, .test = 7, .src = 4, .mask = 1, .dither = 2, .constant = 0xffffffffu, .lfb_alpha = 255,
         .rgb = {1, 0, 0, 0, 0}, .alpha = {1, 0, 0, 0, 0}, .op = {{1, 0, 1, 0, 0, 0}}};
     g.dirty = TRUE;
     GLIDE_EVENT("opened %u x %u, per-pixel depth %d", w, h, g.glide_depth);

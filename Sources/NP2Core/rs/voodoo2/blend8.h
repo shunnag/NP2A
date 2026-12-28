@@ -3,6 +3,7 @@
 // a second time can change it even with an exact source blend.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #ifndef RS8_BLEND_CODE
+#include "../dither565.h"
 #define RS8_BLEND_CODE(...) __VA_ARGS__
 #define BLEND_SPLAT(v) ((RS8Color)(v))
 #define BLEND_MIN __builtin_elementwise_min
@@ -76,6 +77,38 @@ static inline RS8Color rs8_blend_result(unsigned blend, unsigned source, unsigne
         result.w = rs8_blend_equation((blend >> 8) & 15, (blend >> 12) & 15, (blend >> 16) & 15,
                                       src, dst, factor).w;
     return result;
+}
+
+// Only used for tagged Glide triangles. D3D's SRC/DESTCOLOR
+// pairs both mean "the other colour" to the two CVG multipliers.
+static inline unsigned rs8_glide_scale(unsigned d3d)
+{
+    switch (d3d) {
+    case 2: case 7: return 4;
+    case 3: case 9: return 2;
+    case 4: case 10: return 6;
+    case 5: return 1;
+    case 6: return 5;
+    case 8: return 7;
+    case 11: return 15;
+    default: return 0;
+    }
+}
+
+static inline unsigned rs8_glide_blend(unsigned src, unsigned old, unsigned source,
+                                       unsigned destination, unsigned adjust)
+{
+    unsigned a = rs8_glide_scale(source), b = rs8_glide_scale(destination);
+    unsigned rgb = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned shift = 8 * i;
+        unsigned s = (src >> shift) & 255;
+        unsigned c = i == 0 ? old & 31 : i == 1 ? (old >> 5) & 63 : (old >> 11) & 31;
+        unsigned d = i == 1 ? ((c << 2) | (c >> 4)) + (adjust >> 1) :
+                              ((c << 3) | (c >> 2)) + adjust;
+        rgb |= v2_blend_channel(a, b, src >> 24, s, d, s) << shift;
+    }
+    return rgb;
 }
 
 // RGB565 and XRGB do not store alpha. For those targets an alpha-only

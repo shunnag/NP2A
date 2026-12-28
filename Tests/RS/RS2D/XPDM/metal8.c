@@ -320,7 +320,10 @@ static void check_layers(unsigned variant)
             v[k].v2 *= 8;
         }
         if (variant == 3 && j + 1 == count) texture(&q.image, ram, RS8_8888, 1);
-        q.style.dither = j & 1;
+        // Mix both Glide matrices with untagged D3D style in the
+        // same queue, including the alpha and additive blends.
+        static const unsigned modes[] = {0, 1, RS8_GLIDE_2X2, RS8_GLIDE_4X4};
+        q.style.dither = modes[j & 3];
         q.style.stage.color = j % 3 ? 2 : 4;
         q.style.source = j % 3 ? 2 : 5;
         q.style.destination = j % 3 ? 2 : 6;

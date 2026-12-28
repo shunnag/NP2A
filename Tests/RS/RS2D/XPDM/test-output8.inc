@@ -91,6 +91,37 @@ static void output_test(ND2 *d)
     assert(issue8(d, &q, RS8_OUTPUT_PROBE) == ND2_OK);
     assert(issue8(d, &q, RS8_OUTPUT | RS8_CLEAR) == ND2_INVALID);
     assert(issue8(d, &q, RS8_OUTPUT | RS8_END) == ND2_INVALID);
+    // Fixed expected values catch drift shared by the CPU and Metal.
+    // Check the RGB-only and masked depth paths with both matrices.
+    const unsigned modes[] = {RS8_GLIDE_2X2, RS8_GLIDE_4X4};
+    const uint16_t fine[] = {0x5398, 0x53b9, 0x5bb9, 0x5399};
+    const uint16_t bayer[] = {
+        0x5398,0x5398,0x5398,0x53b9, 0x5bb9,0x5398,0x5bb9,0x5398,
+        0x5398,0x5bb9,0x5398,0x5399, 0x5bb9,0x5398,0x5bb9,0x5398
+    };
+    for (unsigned i = 0; i < 2; ++i) for (unsigned j = 0; j < 3; ++j) {
+        for (unsigned k = 0; k < 4; ++k) v[k].color = j ? 0x80000000 : 0x805573c9;
+        memcpy(m->pages[1] + 0x201, v, sizeof v);
+        RS8Packet r = q;
+        r.style.dither = modes[i];
+        r.style.blend = !!j;
+        r.style.source = 5;
+        r.style.destination = 6;
+        r.output = 16 | (j == 2 ? 0 : 15);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+            d->gpu[y*ND2_GPU_PITCH+x] = 0x5399;
+            d->gpu[ND2_GPU_WORDS+y*ND2_GPU_PITCH+x] = 0xffff;
+        }
+        assert(issue8(d, &r, RS8_DRAW | RS8_OUTPUT) == ND2_OK);
+        for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
+            unsigned k = (y&3)*4 + (x&3);
+            unsigned value = i ? bayer[k] : fine[(y&1)*2+(x&1)];
+            if (j == 1) value = i && (k == 0 || k == 10) ? 0x29cc : 0x29cd;
+            if (j == 2) value = 0x5399;
+            assert(d->gpu[y*ND2_GPU_PITCH+x] == value);
+            assert(d->gpu[ND2_GPU_WORDS+y*ND2_GPU_PITCH+x] == 16384);
+        }
+    }
     for (unsigned i = 0; i < 4; ++i) v[i].color = 0xffed5c97;
     memcpy(m->pages[1] + 0x201, v, sizeof v);
     unsigned command = RS8_DRAW | RS8_OUTPUT;
