@@ -4,7 +4,8 @@
 enum {
     SET_VERTEX_SHADER = 47, SET_STREAM = 49, SET_USER_STREAM = 50, SET_INDICES = 51,
     DRAW_PRIMITIVE = 52, DRAW_INDEXED = 53, SET_PIXEL_SHADER = 56,
-    CLIPPED_FAN = 58, DRAW_PRIMITIVE_BYTES = 59, DRAW_INDEXED_BYTES = 60, SET_STREAM2 = 80
+    CLIPPED_FAN = 58, DRAW_PRIMITIVE_BYTES = 59, DRAW_INDEXED_BYTES = 60,
+    SET_STREAM2 = 80, SET_FREQUENCY9 = 95
 };
 
 typedef struct {
@@ -76,6 +77,26 @@ static BOOL send_stream8(Frame *, const StreamDraw8 *);
 #ifdef RS_XPDM_GPU
 static BOOL set_decl9(Frame *, DWORD);
 
+// The two high bits distinguish mesh count and instance-data divisor.
+// Keep zero-initialized contexts on ordinary per-vertex addressing.
+static BOOL frequencies9(Frame *f, const BYTE *p, unsigned n)
+{
+    if (!f->vs20) return FALSE;
+    for (unsigned j = 0; j < n; ++j) {
+        DWORD stream = wide(p + 8*j), value = wide(p + 8*j + 4);
+        if (stream >= RS8_STREAMS) return FALSE;
+        if (value == 1) continue;
+        DWORD count = value & 0x3fffffffu;
+        if (!count || (value >> 30) != (stream ? 2u : 1u) ||
+            (!stream && count > RS8_MAX_PRIMITIVES)) return FALSE;
+    }
+    for (unsigned j = 0; j < n; ++j, p += 8) {
+        DWORD value = wide(p + 4);
+        if (!scalar_state8(f, &f->frequency[wide(p)], value == 1 ? 0 : value & 0x3fffffffu)) return FALSE;
+    }
+    return TRUE;
+}
+
 // Byte-indexed draws use the runtime's single,
 // transformed stream. For ordinary 52/53 commands, derive a separate
 // source span per used stream, including a repeated (zero-stride) value.
@@ -84,6 +105,8 @@ static BOOL gather_streams9(Frame *f, const Vertices *user, StreamDraw8 *draw,
 {
     RS8Gather *g = &f->gather;
     unsigned extent[RS8_STREAMS] = {0}, packed = 0;
+    DWORD instances = f->frequency[0];
+    DWORD step[RS8_STREAMS] = {0}, origin[RS8_STREAMS];
     if (!f->vs20 || !g->count || g->count > RS8_FIELDS) return FALSE;
     for (unsigned j = 0; j < g->count; ++j) {
         const RS8Field *part = &g->field[j];
@@ -97,11 +120,18 @@ static BOOL gather_streams9(Frame *f, const Vertices *user, StreamDraw8 *draw,
         *s = (RS8Source){0};
         if (!extent[i]) continue;
         Stream9 binding = i ? f->additional[i-1] : (Stream9){f->stream.vb, f->stream.offset, f->stream.stride};
-        DWORD first = binding.offset, address;
-        if (binding.stride && (binding.stride < extent[i] ||
-            !vertex_offset8(binding.offset, base, minimum, binding.stride, FALSE, draw->indices != 0, &first)))
+        DWORD first = binding.offset, address, last = vertices - 1;
+        if (binding.stride && binding.stride < extent[i]) return FALSE;
+        if (i && f->frequency[i]) {
+            // Instance streams ignore BaseVertexIndex and MinVertexIndex.
+            // Validate the final record before submitting the first draw.
+            if (!instances) return FALSE;
+            last = (instances - 1) / f->frequency[i];
+            step[i] = binding.stride;
+        } else if (binding.stride &&
+                   !vertex_offset8(first, base, minimum, binding.stride, FALSE, draw->indices != 0, &first))
             return FALSE;
-        DWORD bytes = (vertices - 1) * binding.stride + extent[i];
+        DWORD bytes = last * binding.stride + extent[i];
         if (draw->user) {
             // DrawPrimitiveUP can use a packed fixed-function layout,
             // but its memory covers only stream zero in this DP2 call.
@@ -110,10 +140,24 @@ static BOOL gather_streams9(Frame *f, const Vertices *user, StreamDraw8 *draw,
             address = address8(user->v) + first;
         } else if (!stream_range8(f, binding.vb, first, bytes, &address)) return FALSE;
         *s = (RS8Source){address, bytes, binding.stride};
+        if (step[i]) {
+            origin[i] = address;
+            *s = (RS8Source){address, extent[i], 0};
+        }
     }
     draw->packed_stride = packed;
     draw->vertices = address8(g);
     draw->bytes = packed * vertices;
+    if (instances) {
+        // Each synchronous submission sees only the record for this
+        // instance. The host already knows how to repeat stride zero.
+        for (DWORD j = 0; j < instances; ++j) {
+            for (unsigned i = 1; i < RS8_STREAMS; ++i)
+                if (step[i]) g->source[i].base = origin[i] + (j / f->frequency[i]) * step[i];
+            if (!send_stream8(f, draw)) return FALSE;
+        }
+        return TRUE;
+    }
     return send_stream8(f, draw);
 }
 #endif
@@ -154,6 +198,13 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
     }
     if (vertices > RS8_MAX_VERTICES) return FALSE;
 #ifdef RS_XPDM_GPU
+    // NT5 software VP expands the instances itself. It can deliver the
+    // frequency setters *after* the resulting byte-addressed commands,
+    // even when the next operation uses DrawPrimitiveUP. Never repeat
+    // or reject a transformed stream based on mesh frequency state.
+    DWORD instances = bytes ? 0 : f->frequency[0];
+    if (instances && (!indexed || draw.user || !f->active_vs ||
+        instances > RS8_MAX_PRIMITIVES / count)) return FALSE;
     if (f->gather.count && !bytes)
         return gather_streams9(f, user, &draw, wide(p + 4), minimum, vertices);
 #endif
@@ -166,6 +217,10 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
             !process_range(address8(user->v), first, draw.bytes)) return FALSE;
         draw.vertices = address8(user->v) + first;
     } else if (!stream_range8(f, f->stream.vb, first, draw.bytes, &draw.vertices)) return FALSE;
+#ifdef RS_XPDM_GPU
+    for (DWORD i = 1; i < instances; ++i)
+        if (!send_stream8(f, &draw)) return FALSE;
+#endif
     return send_stream8(f, &draw);
 }
 
@@ -203,6 +258,7 @@ static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
     case SET_INDICES: size = 8; break;
 #ifdef RS_XPDM_GPU
     case SET_STREAM2: size = 16; break;
+    case SET_FREQUENCY9: size = 8; break;
 #endif
     case SET_STREAM:
     case DRAW_PRIMITIVE:
@@ -214,6 +270,13 @@ static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
     }
     if (!n || n > 65535 || !allow(*off, n * size, length)) return FALSE;
     const BYTE *p = data + *off;
+#ifdef RS_XPDM_GPU
+    if (code == SET_FREQUENCY9) {
+        if (!frequencies9(f, p, n)) return FALSE;
+        *off += n * 8;
+        return TRUE;
+    }
+#endif
     for (unsigned i = 0; i < n; ++i, p += size) {
         DWORD value = wide(p);
         switch (code) {

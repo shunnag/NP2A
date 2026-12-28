@@ -216,6 +216,7 @@ DX9_PROBES = {
     "psflow": (24, "ps_2_x integer and Boolean constants, static branches, repetitions and calls"),
     "psdynamic": (24, "ps_2_x divergent branches, early breaks, predicated calls and derivatives after a merge"),
     "shared": (24, "shared vertex offsets, partial overlaps, reversed fields and shared stream bindings"),
+    "inst": (24, "four copies per draw, per-instance position and colour, SW vertex divisors"),
 }
 
 
@@ -396,6 +397,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     simple = n["ps2b"] + n["ps2a"] + n["psflow"] + n["psdynamic"] + n["shared"]
     minimum_draws += (1 - calls) * simple
     faces += (2 - per_frame) * simple
+    if n["inst"]:
+        # Four indexed copies per patch. SWVP expands two of the
+        # four passes into one contiguous eight-triangle draw each.
+        copies = 4 * n["inst"] - (3 * (n["inst"] // 2) if software else 0)
+        minimum_draws += copies - calls * n["inst"]
+        faces += (8 - per_frame) * n["inst"]
     if software and n["surfaces"]:
         # With a guard band the NT5 software vertex pipeline leaves
         # the -0.5 screen edges intact. Accept that exact draw/face
@@ -763,7 +770,7 @@ def check_d3d9(image, software, lockz=False, pixel_fog=False, **probes):
 
 def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False,
                        mrt=False, volume=False, vs2x=False, ps2b=False, ps2a=False, psflow=False, psdynamic=False,
-                       shared=False):
+                       shared=False, inst=False):
     # The device capabilities alone do not prove that the guest issued
     # the second phase, depth write or all six sampler bindings.
     loader = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))["load_trace"]
@@ -791,6 +798,7 @@ def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, 
     require(measured == target, f"Incomplete ps_1_4 shader coverage: {measured}, expected {target}")
     if vs20:
         vertex = (36 if ps20 else 24) + (18 * 6 if formats else 0) + (18 if vs2x else 0) + (24 if shared else 0)
+        vertex += 96 if inst else 0
         require(last.get("vs20_draws") == (0 if software else vertex), "Unexpected vs_2_0 draw count")
     if ps20:
         require(last.get("ps20_draws") == (36 if mesh else 24) + extra, "Unexpected ps_2_0 draw count")
@@ -1337,7 +1345,7 @@ def playback(args, binary, path, profile=None):
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20,
                                args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt,
                                args.rsdx9_volume, args.rsdx9_vs2x, args.rsdx9_ps2b, args.rsdx9_ps2a, args.rsdx9_psflow,
-                               args.rsdx9_psdynamic, args.rsdx9_shared)
+                               args.rsdx9_psdynamic, args.rsdx9_shared, args.rsdx9_inst)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
                      lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog, aa=args.rsdx9_aa,
                      chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,

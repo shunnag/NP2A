@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.51の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.30が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)に対応します。
+このFDには0.8.52の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.30が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -898,6 +898,31 @@ DDI 9 で追加の頂点形式が使えるときに `D3DDEVCAPS2_VERTEXELEMENTSC
 Mac で取得した最終画面の 786,432 画素が一致し、描画拒否、再実行、フレーム落ちは 0 件でした。
 通常速度の消音試験で音声バッファ不足は、頂点処理をハードウェア、ソフトウェアの順に試して、
 Metal が 1 件と 5 件、CPU が 42 件と 73 件でした。
+
+### 0.8.52 のインスタンス描画
+
+[インスタンス描画](https://learn.microsoft.com/en-us/windows/win32/direct3d9/efficiently-drawing-multiple-instances-of-geometry)では、
+同じ形を一度用意し、位置や色だけを変えて複数回描けます。
+Windows 2000 SP4 の DirectX 9.0c では、ハードウェア頂点処理で `vs_2_0` を選んだ場合にも
+[ストリームごとの更新頻度](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2setstreamsourcefreq)がドライバに届きました。
+Microsoft がインデックス付きの方式の要件に挙げる `vs_3_0` は、この版では報告していません。
+
+[DDI 9](../../Tests/RS/RS2D/XPDM/streams8.inc) は、使用するストリームの最後の要素まで
+読み取れることを確かめてから、1 個ずつ描画します。プリミティブ数の上限は合計 65,535 個です。
+ソフトウェア頂点処理で変換済みのデータが届く場合は、同じ組をもう一度展開しません。
+
+[Windows 側の試験](../../Guest/Windows2000/Voodoo2/d3d9/instances.inc)では、
+1 回の呼び出しで四角形を 4 個並べ、1・2・3・4 個ごとに色を変えます。
+負の頂点基準位置、バッファ先頭の余白、ステートブロックによる更新頻度の適用も試します。
+`A:\RSDX9 /inst` は 6 モードで 24 画面を追加します。
+`/instsw` は後半の 2 条件でソフトウェアの `vs_3_0` とインデックスなしの描画を使います。
+通常版の試験は `--rsdx9-inst` を使い、ソフトウェア頂点処理には `--rsdx9-sw` を加えます。
+
+署名済み通常版は Metal と CPU 描画にハードウェア・ソフトウェアの両頂点処理を組み合わせ、
+4 通りとも各 5 回のデバイス再設定と 585 画面を完了しました。Windows 側の 9,732,096 画素と
+Mac で取得した最終画面の 786,432 画素が一致し、描画拒否、再実行、フレーム落ちは 0 件でした。
+通常速度の消音試験で音声バッファ不足は、頂点処理をハードウェア、ソフトウェアの順に試して、
+Metal が 20 件と 3 件、CPU が 47 件と 59 件でした。
 
 ### 全画面の解像度の変更
 

@@ -19,7 +19,7 @@ static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
-static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared;
+static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -36,7 +36,8 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        VFMT_FIRST, VFMT_LAST = VFMT_FIRST + 8, BLOCK_FIRST, BLOCK_LAST = BLOCK_FIRST + 5,
        VS_BRANCH, VS_MASK, VS_LOOP, PS_LONG, PS_READS, PS_KILL,
        PS_MASK, PS_DERIVE, PS_EXPLICIT, PS_CHAIN, PS_REPEAT, PS_ZERO, PS_LOCAL, PS_CALL,
-       PS_BRANCH, PS_BREAKP, PS_CALLNZ, PS_MERGE, SHARED_TYPE, SHARED_PART, SHARED_ORDER, SHARED_STREAM };
+       PS_BRANCH, PS_BREAKP, PS_CALLNZ, PS_MERGE, SHARED_TYPE, SHARED_PART, SHARED_ORDER, SHARED_STREAM,
+       INSTANCE_ONCE, INSTANCE_DIV, INSTANCE_THREE, INSTANCE_FOUR };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -155,6 +156,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "psflow.inc"
 #include "psdynamic.inc"
 #include "shared.inc"
+#include "instances.inc"
 #include "output.inc"
 #include "multipass.inc"
 #include "stencil.inc"
@@ -193,7 +195,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass >= SHARED_TYPE) rgb = shared_color(pass);
+            if (pass >= INSTANCE_ONCE) rgb = instance_color(pass, x);
+            else if (pass >= SHARED_TYPE) rgb = shared_color(pass);
             else if (pass >= PS_BRANCH) rgb = varying_color(pass, x, y);
             else if (pass >= PS_REPEAT) rgb = flow_color(pass, x, y);
             else if (pass >= PS_MASK) rgb = ps2a_color(pass, x, y);
@@ -340,7 +343,8 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {SHARED_TYPE, SHARED_PART, SHARED_ORDER, SHARED_STREAM,
+    static const unsigned tests[] = {INSTANCE_ONCE, INSTANCE_DIV, INSTANCE_THREE, INSTANCE_FOUR,
+                                     SHARED_TYPE, SHARED_PART, SHARED_ORDER, SHARED_STREAM,
                                      PS_BRANCH, PS_BREAKP, PS_CALLNZ, PS_MERGE,
                                      PS_REPEAT, PS_ZERO, PS_LOCAL, PS_CALL,
                                      PS_MASK, PS_DERIVE, PS_EXPLICIT, PS_CHAIN,
@@ -362,7 +366,7 @@ static BOOL mode(IDirect3D9 *api)
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -406,7 +410,8 @@ static BOOL mode(IDirect3D9 *api)
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = pass >= SHARED_TYPE ? draw_shared(pass) :
+        BOOL ok = pass >= INSTANCE_ONCE ? draw_instances(pass) :
+                  pass >= SHARED_TYPE ? draw_shared(pass) :
                   pass >= PS_BRANCH ? draw_ps_dynamic(pass) :
                   pass >= PS_REPEAT ? draw_ps_flow(pass) :
                   pass >= PS_MASK ? draw_ps2a(pass) :
@@ -435,6 +440,7 @@ static BOOL mode(IDirect3D9 *api)
         release_volumes();
         release_fog_streams();
         release_shared();
+        release_instances();
         if (!ok) return FALSE;
         TRY("EndScene", end);
         // Repeat without intervening state changes. The short ISSUEQUERY
@@ -572,7 +578,7 @@ void start(void)
         PROBE("mrt", mrt), PROBE("volume", volumes), PROBE("autogen", autogen),
         PROBE("volfmt", volume_formats), PROBE("blocks", blocks), PROBE("vs2x", vs2x),
         PROBE("ps2b", ps2b), PROBE("ps2a", ps2a), PROBE("psflow", psflow), PROBE("psdynamic", psdynamic),
-        PROBE("shared", shared)
+        PROBE("shared", shared), PROBE("inst", instances)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
@@ -633,6 +639,9 @@ void start(void)
     release_volumes();
     release_blocks();
     release_shared();
+    release_instances();
+    for (int i = 0; i < 2; ++i) if (instance_shader[i]) IDirect3DVertexShader9_Release(instance_shader[i]);
+    if (instance_layout) IDirect3DVertexDeclaration9_Release(instance_layout);
     if (shared_vs) IDirect3DVertexShader9_Release(shared_vs);
     for (unsigned k = 0; k < 4; ++k)
         if (shared_layout[k]) IDirect3DVertexDeclaration9_Release(shared_layout[k]);
@@ -684,7 +693,7 @@ void start(void)
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",
                       frames, samples, lockz ? "D16 lock" : stencil ? "D24S8" : "D16", software ? "software" : "hardware",
-                      shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
+                      instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :

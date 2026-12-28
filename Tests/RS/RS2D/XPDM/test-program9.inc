@@ -848,6 +848,17 @@ static void test_layout9(void)
     assert(f.decl_count == 1 && TOKEN9(0x10049, 3) && f.stream.fvf == 0xc4);
     assert(TOKEN9(0x10050, 0, 7, 12, 24) && TOKEN9(0x10034, 4, 1, 1));
     assert(f.packet.op == RS8_DRAW && f.packet.fvf == 0xc4 && f.packet.vertices == 0x70024);
+    // NT5 SWVP can leave mesh frequency tokens pending when it returns
+    // to a normal byte-addressed XYZRHW draw. These are already expanded.
+    assert(!TOKEN9(0x1005f, 0, 1));
+    f.vs20 = TRUE;
+    assert(TOKEN9(0x3005f, 0, 0x40000004, 1, 0x80000001, 2, 0x80000002));
+    unsigned delivered = pushes;
+    assert(TOKEN9(0x1003b, 5, 1648, 2) && pushes == delivered + 4);
+    assert(TOKEN9(0x10033, 7, 2) && TOKEN9(0x1003c, 4, 1228, 0, 4, 40, 2));
+    assert(pushes == delivered + 8 && f.frequency[0] == 4 && f.frequency[2] == 2);
+    assert(TOKEN9(0x3005f, 0, 1, 1, 1, 2, 1));
+    f.vs20 = FALSE;
     // Software VP has already clipped this XYZRHW stream.
     f.clipping = TRUE;
     f.clip_mask = 32;
@@ -923,6 +934,35 @@ static void test_streams9(void)
     assert(f.gather.count == 2 && f.gather.field[0].stream == 7 && !f.gather.source[3].bytes);
     assert(f.packet.op == (RS8_VS_DRAW | RS8_GATHER) && f.packet.stride == 16);
     assert(f.active_vs->code.input[1] == 5 && f.active_vs->code.input[3] == 4*256 + 3);
+    // Source zero describes the mesh. Four copies share two colours.
+    // Check the prefix, a negative base, and the last legal colour byte.
+    assert(SEND_STREAM9(0x10050, 7, 27, 504, 4));
+    DWORD rate[] = {0x2005f, 0, 0x40000004, 7, 0x80000002};
+    assert(token8(&f, NULL, rate, sizeof rate));
+    assert(f.frequency[0] == 4 && f.frequency[7] == 2);
+    unsigned before = pushes;
+    assert(!SEND_STREAM9(0x10034, 5, 0, 2));
+    assert(!SEND_STREAM9(0x10035, 4, 0, 0, 4, 4, 16384));
+    assert(!SEND_STREAM9(0x1005f, 8, 1) && !SEND_STREAM9(0x1005f, 7, 0));
+    assert(!SEND_STREAM9(0x1005f, 0, 0x80000001) && !SEND_STREAM9(0x1005f, 7, 0x40000001));
+    assert(!SEND_STREAM9(0x1005f, 0, 0x40000000) && !SEND_STREAM9(0x1005f, 7, 0x80000000));
+    assert(!SEND_STREAM9(0x1005f, 0, 0x40010000) && !SEND_STREAM9(0x1005f, 7, 3));
+    assert(!SEND_STREAM9(0x2005f, 0, 1, 7, 0xc0000001) && f.frequency[0] == 4);
+    assert(SEND_STREAM9(0x10050, 7, 27, 505, 4) && !SEND_STREAM9(0x10035, 4, -2, 3, 6, 4, 2));
+    assert(SEND_STREAM9(0x10050, 7, 27, 504, 4) && pushes == before);
+    assert(SEND_STREAM9(0x10035, 4, -2, 3, 6, 4, 2) && pushes == before + 4);
+    assert(f.gather.source[7].base == 0x271fc && f.gather.source[7].bytes == 4);
+    assert(!f.gather.source[7].stride && f.gather.source[0].base == 0x20014);
+    assert(f.gather.source[0].bytes == 92 && f.gather.source[0].stride == 16);
+    // Source frequency is state, independent of buffer binding.
+    assert(SEND_STREAM9(0x10027, BLOCK_BEGIN, 23, 1, 0x2005f, 0, 1, 7, 1,
+                        0x10027, BLOCK_END, 23, 1) && f.frequency[0] == 4 && f.frequency[7] == 2);
+    assert(SEND_STREAM9(0x10027, BLOCK_CAPTURE, 23, 1, 0x2005f, 0, 1, 7, 1));
+    assert(!f.frequency[0] && !f.frequency[7]);
+    assert(SEND_STREAM9(0x10027, BLOCK_EXECUTE, 23, 1, 0x10027, BLOCK_DELETE, 23, 1));
+    assert(f.frequency[0] == 4 && f.frequency[7] == 2);
+    assert(SEND_STREAM9(0x1005f, 0, 1) && !SEND_STREAM9(0x10035, 4, 0, 0, 1, 4, 1));
+    assert(SEND_STREAM9(0x1005f, 7, 1));
     assert(SEND_STREAM9(0x10050, 7, 27, 508, 0, 0x10034, 5, 0, 2));
     assert(SEND_STREAM9(0x10050, 7, 27, 509, 0) && !SEND_STREAM9(0x10034, 5, 0, 2));
     assert(SEND_STREAM9(0x10050, 7, 27, 0, 2) && !SEND_STREAM9(0x10034, 5, 0, 2));

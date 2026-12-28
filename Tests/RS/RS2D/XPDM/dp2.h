@@ -164,6 +164,7 @@ typedef struct {
     DWORD decl_count, declaration;
     VertexDecl9 *decl[VS_HANDLES];
     Stream9 additional[RS8_STREAMS - 1];
+    DWORD frequency[RS8_STREAMS]; // instance count on stream 0, divisors elsewhere, 0 for per vertex
     RS8Gather gather;
     DWORD function_count;
     VertexFunction9 *functions[VS_HANDLES], *function;
