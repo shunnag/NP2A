@@ -181,7 +181,7 @@ typedef struct ND2 {
     unsigned left, top, right, bottom;
     unsigned changed_start, changed_end;
     bool pointer, composited, ddb, smooth;
-    bool submit;
+    bool submit, shapes;
     uint8_t submit_status;
 } ND2;
 

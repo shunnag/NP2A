@@ -14,6 +14,7 @@ extern int nd2_mix_test(int stage);
 extern int nd2_span_test(void);
 extern int nd2_shape_test(int clear);
 extern int nd2_draw_test(int phase);
+extern int nd2_output_test(int enabled, int restored);
 extern int nd2_vram_test(unsigned step);
 extern int nd2_lfb_test(int resume, int paired);
 extern int nd2_planes_test(unsigned count, int resume);
@@ -186,6 +187,14 @@ int main(int argc, char **argv)
             np2a_framebuffer fb;
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !memcmp(fb.pixels, "\xef\xcd\xab\x12", 4));
         }
+    } else if (!strcmp(argv[2], "output-save")) {
+        REQUIRE(nd2_board() && nd2_draw_test(0) && nd2_output_test(1, 0));
+        REQUIRE(api->state_save(argv[3]) == NP2A_OK);
+        api->reset();
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK && nd2_output_test(1, 1));
+    } else if (!strcmp(argv[2], "output-off")) {
+        REQUIRE(nd2_board() && nd2_draw_test(0) && nd2_output_test(0, 0));
+        REQUIRE(api->state_load(argv[3]) == NP2A_OK && nd2_output_test(0, 1));
     } else if (!strcmp(argv[2], "submit-other")) {
         REQUIRE(nd2_board() && nd2_mix_test(1));
         REQUIRE(api->state_load(argv[3]) == NP2A_ERROR_FAILED && nd2_mix_test(1));

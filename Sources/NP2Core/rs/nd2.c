@@ -11,12 +11,12 @@ _Static_assert((unsigned)ND2_DD_END <= ND2_SIZE, "DirectDraw heap exceeds NPDISP
 #include <string.h>
 
 enum {
-    TEST = 1, INFO, MODE, SELECT, BLIT = 0x10, GDI = 0x12, POINTER = 0x16,
+    TEST = 1, INFO, MODE, SELECT, BLIT = 0x10, OUTPUT = 0x11, GDI = 0x12, POINTER = 0x16,
     OK = ND2_OK, INVALID = ND2_INVALID, UNSUPPORTED = ND2_UNSUPPORTED,
-    PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16, TEXT = 64,
+    PRESENT = 1, ENABLED = 2, HOSTCALL = 4, MODES = 8, BITBLT = 16, HOST_OUTPUT = 32, TEXT = 64,
     STRETCH = 0x80, EFFECTS = 0x100, LINES = 0x200, HOST_POINTER = 0x1000, HOST_ALPHA = 0x10000,
     COMMAND_VERSION = 0x10000, HOST_DDB = 0x20000, HOST_DDB_VRAM = 0x40000,
-    HOST_SUBMIT = 0x80000, SUBMIT_BASE = 0x100, SUBMIT_END = SUBMIT_BASE + 32 * 4,
+    HOST_GEOMETRIC = 0x100000, HOST_SUBMIT = 0x80000, SUBMIT_BASE = 0x100, SUBMIT_END = SUBMIT_BASE + 32 * 4,
     DST_SCREEN = 1, SRC_SCREEN = 2, MASK_SCREEN = 4, TRIVIAL_XLATE = 8, DST_DDB = 16, SRC_DDB = 32,
     DST_VRAM = 64, SRC_VRAM = 128
 };
@@ -625,6 +625,7 @@ static bool stage_glyph(ND2 *d, Glyph *g, GlyphPos p, Point origin, unsigned *us
 }
 
 #include "nd2_effects.h"
+#include "nd2_output.h"
 
 static unsigned gdi(ND2 *d)
 {
@@ -951,13 +952,16 @@ static unsigned command(ND2 *d, unsigned op)
         return OK;
     }
     if (op == ND2_LFB_BEGIN || op == ND2_LFB_END) return nd2_lfb_command(d, op);
-    if (op == ND2_RECT || op == SELECT || op == POINTER || op == BLIT || op == GDI) nd2_sync(d);
+    if (op == OUTPUT && !output_enabled(d)) return UNSUPPORTED;
+    if (op == ND2_RECT || op == SELECT || op == POINTER || op == BLIT || op == GDI || op == OUTPUT)
+        nd2_sync(d);
     if (op == ND2_RECT) return dd_rectangle(d);
     if (nd2_paged(d->state.active) && (op == POINTER ||
         ((op == BLIT || op == GDI) && (d->state.active == ND2_RGB565 || d->scan_base))))
         return UNSUPPORTED;
     if (op == BLIT) return blit(d);
     if (op == GDI) return gdi(d);
+    if (op == OUTPUT) return output_rect(d);
     if (op == POINTER) return pointer_command(d);
     unsigned size;
     switch (op) {
@@ -1097,6 +1101,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         if (s->active == ND2_RGB565) return PRESENT | ENABLED | MODES;
         return PRESENT | HOSTCALL | MODES | (s->active ? ENABLED : 0) |
                       (submitting(d) ? HOST_SUBMIT : 0) |
+                      (output_enabled(d) ? HOST_OUTPUT | HOST_GEOMETRIC : 0) |
                       (d->accelerate ? BITBLT : 0) | (d->text ? TEXT : 0) | (d->scale ? STRETCH : 0) |
                       (d->ddb && d->page && d->accelerate && !nd2_paged(s->active) ?
                        HOST_DDB | (d->vram ? HOST_DDB_VRAM : 0) : 0) |

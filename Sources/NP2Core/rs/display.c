@@ -87,6 +87,8 @@ void rs_nd2_reset(void)
         rs_nd2.ddb = vram || (value && !strcmp(value, "1"));
         value = getenv("NP2A_RS_NPDISP_SUBMIT");
         rs_nd2.submit = value && !strcmp(value, "1");
+        value = getenv("NP2A_RS_NPDISP_SHAPES");
+        rs_nd2.shapes = value && !strcmp(value, "1");
         // A PCI Voodoo2 can place its BAR inside the larger aperture.
         // Leave the old mapping intact in that configuration.
         if (vram && !rs_v2_requested) nd2_expand_vram(&rs_nd2);

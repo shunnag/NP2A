@@ -90,9 +90,9 @@ __attribute__((visibility("default"))) int nd2_map_test(void)
     return 1;
 }
 
-// Put a single opaque pixel over the first VRAM word. The pointer
-// command crosses a PTE boundary, and its source disappears immediately.
-__attribute__((visibility("default"))) int nd2_shape_test(int clear)
+// Map two guest pages in reverse physical order. Only the command
+// header is on the first one. Remove both mappings on return.
+static unsigned nd2_split_command(const uint32_t *packet, size_t size)
 {
     __typeof__(CPU_STATSAVE) saved = CPU_STATSAVE;
     const uint32_t mask = CPU_ADRSMASK, va = 0x80402000u;
@@ -105,19 +105,30 @@ __attribute__((visibility("default"))) int nd2_shape_test(int clear)
     CPU_STAT_PAGING = 1;
     CPU_ADRSMASK = UINT32_MAX;
     memp_write32(base + (va >> 22)*4, 0x61003);
-    memp_write32(0x61008, 0x62003);
-    memp_write32(0x6100c, 0x63003);
+    memp_write32(0x61008, 0x63003);
+    memp_write32(0x6100c, 0x62003);
+    memcpy(mem+0x63ff4, packet, 12);
+    memcpy(mem+0x62000, packet+3, size-12);
+    memp_write32(ND2_CONTROL+0x34, va+0xff4);
+    memp_write32(ND2_CONTROL+0x38, packet[2]);
+    unsigned status = memp_read32(ND2_CONTROL+0x3c);
+    memcpy(mem+base, copy, sizeof copy);
+    CPU_STATSAVE = saved;
+    CPU_ADRSMASK = mask;
+    return status;
+}
+
+// Put a single opaque pixel over the first VRAM word.
+__attribute__((visibility("default"))) int nd2_shape_test(int clear)
+{
+    const uint32_t mask = CPU_ADRSMASK;
+    CPU_ADRSMASK = UINT32_MAX;
     const uint32_t packet[] = {
         0x10000, clear ? 32 : 48, 0x16, clear ? 4 : 5, 0, 0, 32, 16,
         0, 0x10001, 0x20000004, 0xffabcdef
     };
-    memcpy(mem+0x62ff4, packet, sizeof packet);
-    memp_write32(ND2_CONTROL+0x34, va+0xff4);
-    memp_write32(ND2_CONTROL+0x38, 0x16);
-    VERIFY(memp_read32(ND2_CONTROL+0x3c) == 1);
+    VERIFY(nd2_split_command(packet, sizeof packet) == ND2_OK);
     VERIFY(memp_read32(ND2_BASE) == 0x12345678);
-    memcpy(mem+base, copy, sizeof copy);
-    CPU_STATSAVE = saved;
     CPU_ADRSMASK = mask;
     return 1;
 }
@@ -226,6 +237,29 @@ __attribute__((visibility("default"))) int nd2_vram_test(unsigned step)
         VERIFY(memp_read16(start + 5 * ND2_PAGE) == (old ? 0 : 0xf00d));
     }
     VERIFY(rs_nd2.written == 4099);
+    CPU_ADRSMASK = mask;
+    return 1;
+}
+
+// Submit a split 0.4 geometric rectangle before saving the board.
+// A resumed guest may still have the bit cached with the option off.
+__attribute__((visibility("default"))) int nd2_output_test(int enabled, int restored)
+{
+    const uint32_t mask = CPU_ADRSMASK, cap = 0x100020;
+    const uint32_t stroke = ND2_BASE + (19*1024+19)*4, fill = ND2_BASE + (22*1024+22)*4;
+    const uint32_t packet[] = {0x10000,116,0x11,3,1, 0,0, 0,0,0,0,0,0, 12,0,0,
+                               320,320,960,960, 0x3067e3,0x18c13c,0xd0d,0xd0d,3,0,0,0,0};
+    CPU_ADRSMASK = UINT32_MAX;
+    VERIFY((memp_read32(ND2_CONTROL + 0x28) & cap) == (enabled ? cap : 0));
+    if (restored) {
+        VERIFY(memp_read32(stroke) == 0x3067e3 && memp_read32(fill) == 0x18c13c);
+        VERIFY(memp_read32(ND2_CONTROL + 0x3c) == ND2_OK);
+    }
+    memp_write32(stroke, 0);
+    memp_write32(fill, 0);
+    VERIFY(nd2_split_command(packet, sizeof packet) == (enabled ? ND2_OK : ND2_UNSUPPORTED));
+    VERIFY(memp_read32(stroke) == (enabled ? 0x3067e3 : 0));
+    VERIFY(memp_read32(fill) == (enabled ? 0x18c13c : 0));
     CPU_ADRSMASK = mask;
     return 1;
 }

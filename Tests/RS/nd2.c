@@ -1913,6 +1913,95 @@ static void linear_writes(void)
 
 // Use literal ABI offsets as an independent 0.4 guest. All three
 // control blocks must survive a partial write or a failed fast command.
+// Use raw driver words, including a header split across two guest
+// pages. Compare pixel centres with the edge equations, independently
+// of the scanline implementation. Right and bottom are exclusive.
+static void shape_commands(void)
+{
+    assert(nd2_create(&device, page, ram));
+    enum { CAP = 0x100020, OP = 0x11, SIZE = 116, PEN = 0x3067e3, FILL = 0x18c13c };
+    uint32_t q[] = {0x10000, SIZE, OP, 3, 1, 9, 12, 0, 0, 0,0,0,0, 12, 0,0,
+                    11*16,8*16,51*16,48*16, PEN,FILL,0xd0d,0xd0d,1,1,1,0,0,
+                    0,0,24,60, 30,0,56,60};
+    assert(sizeof q == SIZE + 32);
+    memcpy(ram + PACKET, q, sizeof q);
+    put(0x18, 1);
+    assert(get(8) == 640 && !(get(0x28) & CAP) && command(OP) == ND2_UNSUPPORTED);
+    device.shapes = device.submit = true;
+    assert((get(0x28) & CAP) == CAP);
+    device.effects = false;
+    assert(!(get(0x28) & CAP) && command(OP) == ND2_UNSUPPORTED);
+    device.effects = true;
+    for (int bevel=0; bevel<2; ++bevel) for (int width=1; width<=32; ++width) {
+        for (int clip=0; clip<3; ++clip) {
+            q[1] = clip == 2 ? sizeof q : SIZE;
+            q[3] = clip == 1 ? 1 : 3;
+            q[7] = clip;
+            q[8] = clip == 2 ? 2 : 0;
+            q[9] = 16; q[10] = 6; q[11] = 45; q[12] = 55;
+            q[13] = bevel ? 44 : 12;
+            q[24] = width;
+            memcpy(ram + PACKET, q, q[1]);
+            memset(device.pixels, 0x88, 640*80*4);
+            device.dirty = false;
+            if (clip != 2) assert(command(OP) == ND2_OK);
+            else {
+                put(0x144, PACKET);
+                assert(get(0x44) == ND2_OK);
+            }
+            assert(device.dirty);
+            for (int y=0; y<80; ++y) for (int x=0; x<80; ++x) {
+                bool covered = clip == 0 || (clip == 1 ?
+                    x >= 25 && y >= 18 && x < 54 && y < 67 :
+                    ((x >= 9 && x < 33) || (x >= 39 && x < 65)) && y >= 12 && y < 72);
+                int a = 2*(x-20), b = 2*(60-x), c = 2*(y-20), d = 2*(60-y);
+                bool outer = a >= -width && b > -width && c >= -width && d > -width;
+                if (bevel) outer &= a+c >= -width && b+c > -width && a+d >= -width && b+d > -width;
+                bool inner = a >= width && b > width && c >= width && d > width;
+                uint32_t expected = 0x88888888;
+                if (covered && outer && !inner) expected = PEN;
+                else if (covered && inner && clip != 1) expected = FILL;
+                assert(device.pixels[y*640+x] == expected);
+            }
+        }
+    }
+    // A one-pixel cosmetic pen covers both ends of every side once.
+    q[1] = SIZE; q[3] = 1; q[7] = q[8] = 0; q[13] = 4; q[24] = 1;
+    memcpy(ram + PACKET, q, SIZE);
+    memset(device.pixels, 0, 640*80*4);
+    assert(command(OP) == ND2_OK);
+    for (int y=0; y<80; ++y) for (int x=0; x<80; ++x) {
+        bool edge = ((x==20 || x==60) && y>=20 && y<=60) || ((y==20 || y==60) && x>=20 && x<=60);
+        assert(device.pixels[y*640+x] == (edge ? PEN : 0));
+    }
+    q[1] = sizeof q; q[3] = 3; q[7] = q[8] = 2; q[13] = 12; q[24] = 4;
+    const uint32_t bad[][2] = {{0,1}, {1,SIZE+31}, {2,0x12}, {3,0}, {4,0}, {5,INT32_MAX},
+        {6,INT32_MIN}, {7,3}, {8,65}, {13,28}, {13,60}, {13,36}, {14,1}, {15,2},
+        {16,15}, {17,INT32_MIN}, {18,0}, {19,0}, {20,UINT32_MAX}, {21,UINT32_MAX},
+        {22,0x707}, {23,0x606}, {24,0}, {24,257}, {33,12}};
+    memset(device.pixels, 0x88, 640*80*4);
+    device.dirty = false;
+    for (unsigned i=0; i<sizeof bad/sizeof *bad; ++i) {
+        memcpy(ram + PACKET, q, sizeof q);
+        store(PACKET + 4*bad[i][0], bad[i][1]);
+        assert(command(OP) != ND2_OK && !device.dirty);
+    }
+    unsigned late = ND2_PAGE*2 - SIZE - 16;
+    memcpy(ram + late, q, sizeof q);
+    blocked = ND2_PAGE*2;
+    put(0x144, late);
+    assert(get(0x44) == ND2_INVALID && !device.dirty);
+    blocked = UINT32_MAX;
+    for (unsigned i=0; i<640*80; ++i) assert(device.pixels[i] == 0x88888888);
+    memcpy(ram + PACKET, q, sizeof q);
+    put(0x18, ND2_XRGB);
+    assert(!(get(0x28) & CAP) && command(OP) == ND2_UNSUPPORTED);
+    put(0x18, ND2_RGB565);
+    assert(!(get(0x28) & CAP) && command(OP) == ND2_UNSUPPORTED);
+    nd2_destroy(&device);
+    puts("NPDISP 0.4: solid rectangles, 32 pen widths, miters, bevels, split clips and fallback OK");
+}
+
 static void submit_commands(void)
 {
     assert(nd2_create(&device, page, ram));
@@ -2001,6 +2090,7 @@ int main(void)
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);
     offscreen_bitmaps();
+    shape_commands();
     submit_commands();
     puts("NPDISP2K: capabilities, mode table, split requests, clipped blits, 4624 overlapping blits and fallback OK");
     return 0;
