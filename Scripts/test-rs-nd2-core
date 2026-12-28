@@ -50,6 +50,8 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         out.write(b"\n" + (tests / "map.inc").read_bytes())
         out.write(b"\n" + (tests / "mix.inc").read_bytes())
         out.write(b"\n" + (tests / "span.inc").read_bytes())
+    with (project / "Sources/NP2Core/port/np2a_dosio.c").open("ab") as out:
+        out.write(b"\n" + (tests / "file-timing.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/storage.c").open("ab") as out:
         out.write(b"\n" + (tests / "storage.inc").read_bytes())
     with (project / "Sources/NP2Core/rs/clip_ports.c").open("ab") as out:
@@ -92,6 +94,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     (data / "test.link").symlink_to("test.txt")
     (folder / "alias").symlink_to("Data")
     os.mkfifo(data / "pipe")
+    run("file-timing", board="false")
     run("wheel", board="false")
     run("mov", board="false")
     run("movsd")

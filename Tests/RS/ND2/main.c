@@ -19,6 +19,7 @@ extern int nd2_vram_test(unsigned step);
 extern int nd2_lfb_test(int resume, int paired);
 extern int nd2_planes_test(unsigned count, int resume);
 extern int storage_test(int phase);
+extern int rs_file_clock_check(void);
 extern int joy_status(void);
 extern int nt_active(void);
 extern int nt_read_sample(void);
@@ -42,7 +43,9 @@ int main(int argc, char **argv)
     REQUIRE(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
     api->run_frame();
-    if (!strcmp(argv[2], "wheel")) {
+    if (!strcmp(argv[2], "file-timing")) {
+        REQUIRE(rs_file_clock_check());
+    } else if (!strcmp(argv[2], "wheel")) {
         REQUIRE(rs_wheel_check());
     } else if (!strcmp(argv[2], "pixels")) {
         REQUIRE(rs_pixel_check());

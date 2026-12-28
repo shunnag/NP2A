@@ -649,6 +649,7 @@ with TemporaryDirectory() as folder:
                        + f"RS-Metal queue={i} ns={i*10000000} window=1\n".encode()
                        + f"RS-Metal presented={i} ns={i*10000000+1000}\n".encode()
                        + f"RS-Metal complete={i} ns={i*10000000+10}\n".encode() for i in (1, 2))
+    visible = visible.replace(b" thread_ns=", b" seek_ns=0 read_ns=0 write_ns=0 trace_ns=0 thread_ns=")
     log.write_bytes(visible + mode)
     assert save(log, window_log) == 2
     assert window_log.read_bytes() == visible + mode

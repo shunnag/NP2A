@@ -13,6 +13,7 @@
 #include "../rs/rs_display.h"
 #include "../rs/rs_mp.h"
 #include "../rs/boost.h"
+#include "../rs/file_timing.h"
 #include "../rs/clip.h"
 #include "../rs/ntshare.h"
 #endif
@@ -783,7 +784,8 @@ void np2a_run_frame(void)
 	handle_exit_request();
 	s_msgbox_mark = np2a_msgbox_count;
 #if defined(NP2A_RS)
-	if (rs_nd2.display_event) rs_nd2.display_event(&rs_nd2, ND2_CORE_ENTER, 0);
+	bool timed = rs_nd2.display_event != NULL;
+	if (timed) rs_nd2.display_event(&rs_nd2, ND2_CORE_ENTER, 0);
 	uint64_t start = 0;
 	/* During silent fast forward spend host headroom advancing the
 	   whole machine. Reconsider CPU-only headroom at normal speed. */
@@ -824,6 +826,8 @@ void np2a_run_frame(void)
 	s_frames_since_reset++;
 	handle_exit_request();
 #if defined(NP2A_RS)
+	/* End the calling thread's scope even if a reset removed the board. */
+	if (timed) rs_file_times = NULL;
 	if (rs_nd2.display_event) rs_nd2.display_event(&rs_nd2, ND2_CORE_LEAVE, 0);
 #endif
 }

@@ -539,6 +539,7 @@ def main():
                         label + " lost the guest filter or mouse tests")
                 require({"Sources/NP2Core/rs/mixreg.h", "Sources/NP2Core/rs/mix.h",
                          "Scripts/build-rs-mix", "Scripts/test-rs-mix", "Tests/RS/Mix/render.c",
+                         "Tests/RS/ND2/file-timing.inc", "Sources/NP2Core/rs/file_timing.h",
                          "Tests/RS/ND2/mix.inc", "Sources/NP2Core/port/np2a_soundmng.c",
                          *("Guest/Windows2000/Mix/" + name for name in (
                              "setup.c", "check.c", "rsmix.cpp", "rsmix.inf", "portcls.def", "machine.h",

@@ -104,6 +104,26 @@ s = parse(threaded)
 assert s["thread_ms_per_frame"] == 1.5 and s["worst_delta"]["thread_ns"] == 1_000_000
 assert s["late_60"] == 1 and s["worst_ms"] == 16.666667
 # Same-call flips and consecutive calls have no full period between them.
+# A synchronous trace write is charged to the next presentation.
+assert "trace_ms_per_frame" not in s and "read_ms_per_frame" not in s
+file_times = [line + f" seek_ns={i*1000} read_ns={i*2000} write_ns={i*4000} trace_ns={i*8000}"
+              for i, line in enumerate(threaded)]
+io = parse(file_times)
+assert io["seek_ms_per_frame"] == .001 and io["read_ms_per_frame"] == .002
+assert io["write_ms_per_frame"] == .004 and io["trace_ms_per_frame"] == .008
+assert io["worst_delta"]["trace_ns"] == 8000 and io["worst_delta"]["read_ns"] == 2000
+assert io["worst_ms"] == s["worst_ms"] and io["elapsed_s"] == s["elapsed_s"]
+for bad in (file_times[2].replace("read_ns=4000", "read_ns=3"),
+            file_times[2].replace("seek_ns=2000", "seek_ns=16666660"),
+            file_times[2].replace(" trace_ns=16000", ""), threaded[2]):
+    try:
+        parse([*file_times[:2], bad])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted broken file/trace counters")
+
+
 # Give the pacer every possible adjustment. A synthetic guest-clock gap
 # never changes any host measurement or the reported number of late frames.
 def timed(i, core, elapsed, empty):
