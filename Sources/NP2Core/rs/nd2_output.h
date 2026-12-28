@@ -30,24 +30,56 @@ static void output_span(ND2 *d, unsigned row, Rect clip, int x, int end, uint32_
     touched(d, (row+x)*4, (row+end)*4);
 }
 
+// PS_JOIN_ROUND widens the path to a polygon. A circle evaluated at
+// pixel centres is not equivalent. NPDISP 0.4 drops end cap, winding
+// and start corner. Only use widths with identical DIB coverage across
+// those choices on Windows 2000 SP4. Entry [width][dy] gives the last
+// covered offset to the left at distance dy from the horizontal edge.
+static const uint8_t *output_round(unsigned width)
+{
+    static const uint8_t radius[32][16] = {
+        [ 1] = {0},
+        [ 5] = {2, 2, 1},
+        [ 7] = {3, 3, 2, 1},
+        [ 8] = {4, 3, 3, 2, 0},
+        [ 9] = {4, 4, 3, 3, 1},
+        [11] = {5, 5, 4, 4, 3, 1},
+        [13] = {6, 6, 6, 5, 4, 3, 2},
+        [15] = {7, 7, 7, 6, 6, 5, 4, 2},
+        [17] = {8, 8, 8, 7, 7, 6, 5, 4, 2},
+        [19] = {9, 9, 9, 8, 8, 7, 7, 6, 4, 2},
+        [21] = {10, 10, 10, 9, 9, 8, 8, 7, 6, 4, 2},
+        [23] = {11, 11, 11, 10, 10, 10, 9, 8, 8, 6, 5, 2},
+        [25] = {12, 12, 12, 11, 11, 11, 10, 9, 9, 8, 6, 5, 2},
+        [27] = {13, 13, 13, 12, 12, 12, 11, 11, 10, 9, 8, 7, 5, 2},
+        [29] = {14, 14, 14, 13, 13, 13, 13, 12, 11, 10, 10, 9, 7, 6, 2},
+        [31] = {15, 15, 15, 14, 14, 14, 14, 13, 12, 12, 11, 10, 9, 7, 6, 2},
+    };
+    if (width >= 32 || (!radius[width][0] && width != 1)) return NULL;
+    return radius[width];
+}
+
 static unsigned output_rect(ND2 *d)
 {
-    enum { STROKE = 1, FILL = 2, RECT = 4, GEOMETRIC = 8, BEVEL = 32, COPY = 0x0d0d };
+    enum { STROKE = 1, FILL = 2, RECT = 4, GEOMETRIC = 8, ROUND = 16, BEVEL = 32, COPY = 0x0d0d };
     unsigned w, h;
     if (!nd2_geometry(d, &w, &h)) return UNSUPPORTED;
     uint32_t address = d->state.address;
     ND2Output q;
     if (!fetch(d, address, &q, sizeof q) || q.version != COMMAND_VERSION || q.command != OUTPUT ||
         q.size < sizeof q || q.size-1 > UINT32_MAX-address) return INVALID;
-    // Defer paths, patterned brushes, round joins and raster operations
+    // Defer paths, patterned brushes and raster operations
     // other than copy to Windows. No partial work before a fallback.
     bool fill = (q.operation & FILL) != 0;
     if (q.surfaces != DST_SCREEN || (q.operation != STROKE && q.operation != (STROKE | FILL)) ||
         q.clip_type > 2 || q.records || q.points ||
-        (q.flags != RECT && q.flags != (RECT|GEOMETRIC) && q.flags != (RECT|GEOMETRIC|BEVEL)) ||
+        (q.flags != RECT && q.flags != (RECT|GEOMETRIC) &&
+         q.flags != (RECT|GEOMETRIC|BEVEL) && q.flags != (RECT|GEOMETRIC|ROUND)) ||
         !q.width || q.width > 256 || (q.flags == RECT && q.width != 1) ||
         q.stroke > 0xffffff || q.pen_mix != COPY ||
         (fill && (q.fill > 0xffffff || q.fill_mix != COPY))) return UNSUPPORTED;
+    const uint8_t *radius = q.flags & ROUND ? output_round(q.width) : NULL;
+    if ((q.flags & ROUND) && !radius) return UNSUPPORTED;
     // The path is 28.4 fixed point. Use device pixel centres for
     // integral rectangles. Keep translated positions wide until bounded.
     if ((q.path.left | q.path.top | q.path.right | q.path.bottom) & 15) return UNSUPPORTED;
@@ -79,8 +111,19 @@ static unsigned output_rect(ND2 *d)
         for (int y = c.top; y < c.bottom; ++y) {
             unsigned row = (unsigned)y*w;
             if (y < inner.top || y >= inner.bottom) {
-                int inset = !(q.flags & BEVEL) ? 0 : y < top ? top-y : y > bottom ? y-bottom : 0;
-                output_span(d, row, c, outer.left+inset, outer.right-inset, q.stroke);
+                int edge = y < top ? top-y : y > bottom ? y-bottom : 0;
+                int x0 = outer.left, x1 = outer.right;
+                if (radius && edge) {
+                    // At the tip of an even-width arc both offsets are
+                    // zero. Otherwise the rightmost point is included.
+                    int dx = radius[edge];
+                    x0 = left - dx;
+                    x1 = right + dx + (dx != 0);
+                } else if (q.flags & BEVEL) {
+                    x0 += edge;
+                    x1 -= edge;
+                }
+                output_span(d, row, c, x0, x1, q.stroke);
             } else {
                 output_span(d, row, c, outer.left, inner.left, q.stroke);
                 if (fill) output_span(d, row, c, inner.left, inner.right, q.fill);

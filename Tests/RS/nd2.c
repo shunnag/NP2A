@@ -1990,6 +1990,48 @@ static void shape_commands(void)
             }
         }
     }
+    // Windows 2000 SP4 DIB: geometric PS_JOIN_ROUND, Rectangle(20,20,61,61).
+    // Per-width FNV-1a scan of 80x80 labels (background, stroke, fill).
+    // Zero means changing the cap, direction or start can change the DIB
+    // without changing the packet. The host must decline before writing.
+    static const uint32_t reference[33] = {
+        [ 1]=0x2a6c92a7u, [ 5]=0x351bb187u, [ 7]=0x466b1827u, [ 8]=0x2bae29bdu,
+        [ 9]=0xe8a78ce7u, [11]=0x6f1266c7u, [13]=0x8891dec7u, [15]=0x4478b1e7u,
+        [17]=0x8b503727u, [19]=0x6dd0cf87u, [21]=0xc3316407u, [23]=0x413e8fa7u,
+        [25]=0x74b42367u, [27]=0x757e0047u, [29]=0x1c27ff47u, [31]=0x922c6767u,
+    };
+    uint32_t full[80][80];
+    q[13] = 28;
+    for (unsigned width=1; width<=33; ++width) {
+        q[24] = width;
+        q[1] = SIZE; q[3] = 3; q[7] = q[8] = 0;
+        memset(device.pixels, 0x88, 640*80*4);
+        device.dirty = false;
+        memcpy(ram + PACKET, q, SIZE);
+        if (width >= 33 || !reference[width]) {
+            assert(command(OP) == ND2_UNSUPPORTED && !device.dirty);
+            for (unsigned i=0; i<640*80; ++i) assert(device.pixels[i] == 0x88888888);
+            continue;
+        }
+        assert(command(OP) == ND2_OK && device.dirty);
+        uint32_t digest = 2166136261u;
+        for (unsigned y=0; y<80; ++y) for (unsigned x=0; x<80; ++x) {
+            uint32_t c = full[y][x] = device.pixels[y*640+x];
+            assert(c == PEN || c == FILL || c == 0x88888888);
+            digest = (digest ^ (c == PEN ? 1u : c == FILL ? 2u : 0u)) * 16777619u;
+        }
+        assert(digest == reference[width]);
+        q[1] = sizeof q; q[3] = 1; q[7] = q[8] = 2;
+        memset(device.pixels, 0x88, 640*80*4);
+        memcpy(ram + PACKET, q, sizeof q);
+        put(0x144, PACKET);
+        assert(get(0x44) == ND2_OK);
+        for (unsigned y=0; y<80; ++y) for (unsigned x=0; x<80; ++x) {
+            bool visible = ((x >= 9 && x < 33) || (x >= 39 && x < 65)) && y >= 12 && y < 72;
+            uint32_t expected = visible && full[y][x] == PEN ? PEN : 0x88888888;
+            assert(device.pixels[y*640+x] == expected);
+        }
+    }
     // A one-pixel cosmetic pen covers both ends of every side once.
     q[1] = SIZE; q[3] = 1; q[7] = q[8] = 0; q[13] = 4; q[24] = 1;
     memcpy(ram + PACKET, q, SIZE);
@@ -2024,7 +2066,7 @@ static void shape_commands(void)
     put(0x18, ND2_RGB565);
     assert(!(get(0x28) & CAP) && command(OP) == ND2_UNSUPPORTED);
     nd2_destroy(&device);
-    puts("NPDISP 0.4: solid rectangles, 32 pen widths, miters, bevels, split clips and fallback OK");
+    puts("NPDISP 0.4: solid rectangles, 32 pen widths, miters, bevels, round joins, split clips and fallback OK");
 }
 
 static void submit_commands(void)
