@@ -230,7 +230,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint padding[2];
         RS8PSInstruction inst[512];
     };
-    enum { RS8_PS20_COLOR = 32, RS8_PS20_DEPTH, RS8_PS20_V, RS8_PS20_T = 36, RS8_PS20_C = 44 };
+    enum { RS8_PS2A_QUAD = 1u << 16, RS8_PS20_COLOR = 32, RS8_PS20_DEPTH, RS8_PS20_V, RS8_PS20_T = 36, RS8_PS20_C = 44 };
     struct RS8PSUV { float4 t[8]; };
     struct RS8PSFace { RS8PSUV v[3]; float4 lod; };
     // Indexed draws receive interpolated quad values, while projected
@@ -434,6 +434,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         rgba(v[k].diffuse)-rgba(v[0].diffuse), x, y, v[1].x-v[0].x, v[1].y-v[0].y,
                         v[2].x-v[0].x, v[2].y-v[0].y, f.inverse * 65536.f, xy.x, xy.y);
                 }
+                if (state->helpers & RS8_PS2A_QUAD)
+                    colors.corner = affine ? step.xy + step.zw :
+                        rs8_quad_corner(xy.x, xy.y, weights, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
+                                        v[1].x-v[0].x, v[1].y-v[0].y, v[2].x-v[0].x, v[2].y-v[0].y,
+                                        f.inverse * 65536.f);
                 if (!rs8_ps20_shade(ram, state, uv + (index - m.first), weights, &src, second,
                                         !affine, step, &shaderDepth, colors, extra)) return 3;
             } else {

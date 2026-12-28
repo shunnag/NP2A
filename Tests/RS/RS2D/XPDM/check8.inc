@@ -723,6 +723,8 @@ static void integrated_gpu(void)
     assert(!nd2_read(&d, ND2_CONTROL + ND2_HAS_GPU, 4));
     assert(!nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4));
     assert(!nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4));
+    assert(!nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES3, 4));
+    assert(!nd2_features3(ND2_FEATURE_TAG3, ND2_PS2A));
     assert(!nd2_read(&d, ND2_CONTROL + ND2_GPU_WAIT, 4));
     assert(!nd2_features2(UINT32_MAX, ND2_QUERY_EVENT));
     assert(!nd2_features2(ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS, ND2_QUERY_EVENT));
@@ -744,6 +746,8 @@ static void integrated_gpu(void)
     assert(d.gpu && nd2_read(&d, ND2_CONTROL + ND2_HAS_GPU, 4) == 0x31554752u);
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES, 4, 0);
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4, 0);
+    nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES3, 4, 0);
+    assert(nd2_features3(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES3, 4), ND2_PS2A));
     assert(nd2_features2(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4), ND2_VERTEX_FORMATS | ND2_MRT));
     assert(!nd2_features2(ND2_FEATURE_TAG2 | ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION, ND2_MRT));
     assert(!nd2_features2(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4), ND2_QUERY_EVENT));

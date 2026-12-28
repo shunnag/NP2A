@@ -75,9 +75,10 @@ static void scissor_points(ND2 *d, const RS8Target *test, const RS8Target *refer
 static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program, bool clipped)
 {
     bool direct = program == 22;
-    bool sm2 = program == 27 || program == 28;
+    bool gradient = program == 29;
+    bool sm2 = program == 27 || program == 28 || gradient;
     bool depth = program == 23 || program == 24 || program == 27;
-    bool dependent = program == 25 || program == 28;
+    bool dependent = program == 25 || program == 28 || gradient;
     bool cascade = program == 26;
     bool phase = program == 24 || program == 25 || cascade;
     if (direct || depth || phase || sm2) program = 2;
@@ -351,7 +352,20 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
                 0x03000005, 0x800f0800, 0x80e4000b, 0x90e40000
             }};
             RS8PS20Info info;
-            assert(rs8_ps20_decode(&info, storage.inst, depth ? &z : &pair));
+            if (gradient) {
+                // Read a high frequency texture, take its derivatives
+                // within the current quad, and reuse the source register
+                // for a predicated sample of the second texture.
+                const unsigned op[] = {
+                    0x0200005b, 0x800f001e, 0x80e4000b,
+                    0x0200005c, 0x800f001f, 0x80e4000b,
+                    0x0305005e, 0xb00f1000, 0x8000001e, 0xa0000000,
+                    0x1600005d, 0x800f000b, 0xb0001000, 0x80e4000b, 0xa0e40806, 0x80e4001e, 0x80e4001f
+                };
+                memcpy(pair.code + 16 + sizeof op/4, pair.code + 20, 16);
+                memcpy(pair.code + 16, op, sizeof op);
+                assert(rs8_ps20_stream(&info, storage.inst, pair.code, 20 + sizeof op/4, 2));
+            } else assert(rs8_ps20_decode(&info, storage.inst, depth ? &z : &pair));
             storage.base.model20 = 1;
             storage.base.program.count = info.count;
             storage.base.program.coords = info.coords;
@@ -359,7 +373,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
             storage.base.program.writes_depth = info.writes_depth;
             storage.helpers = info.dependent;
             if (dependent) {
-                assert(info.dependent == 64);
+                assert(info.dependent == (gradient ? RS8_PS2A_QUAD : 64));
                 storage.extra[9] = ps.map[5];
                 storage.extra[0] = ps.map[4];
             }
@@ -492,6 +506,7 @@ static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program
             }
     }
     printf("RS-GPU indexed %s: %u triangles, %u-bit, %s, %.3f ms staging, %.3f ms rendering\n",
+           gradient ? "VS + PS 2.a conditional TEXLDD" :
            sm2 ? (depth ? "VS + PS 2.0 depth" : "VS + PS 2.0 mip") :
            cascade ? "VS + six stages" : dependent ? "VS + PS 1.4 mip" :
            phase ? "VS + PS 1.4 depth" : depth ? "VS + PS 1.3" :

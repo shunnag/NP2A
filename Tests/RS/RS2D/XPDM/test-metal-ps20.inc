@@ -3,7 +3,7 @@
 // textures and program have been overwritten for a later frame.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, bool aniso, bool counted,
-                            bool mrt, bool extended)
+                            bool mrt, unsigned extended)
 {
     enum { width = 128, height = 64 };
     uint8_t *ram = calloc(1, XPDM_BYTES);
@@ -82,7 +82,26 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         }
     }
     RS8PS20Info info;
-    if (extended) {
+    if (extended == 2) {
+        // Keep a normal dependent read in r3. Overwrite the coordinates
+        // in r1 with a predicated, swizzled TEXLDD except for blue.
+        // Invert p0 for the complementary MOV. Both use the same r1.
+        const unsigned sub[] = {
+            0x03020042, 0x800f0003, 0x80e40001, 0xa0e40806,
+            0x0200005b, 0x800f001b, 0x80e40001,
+            0x0200005c, 0x800f001c, 0x80e40001,
+            0x0301005e, 0xb00f1000, 0xa0e4001f, 0xa0aa001f,
+            0x1600005d, 0x800f0001, 0xb0e41000, 0x80e40001, 0xa0c60806, 0x80e4001b, 0x80e4001c,
+            0x13000001, 0x800f0001, 0xbde41000, 0x80e40003
+        };
+        unsigned at = 25;
+        assert(code.code[at] == 0x03020042);
+        memmove(code.code + at + sizeof sub/4, code.code + at + 4, (code.size - at - 4) * 4);
+        memcpy(code.code + at, sub, sizeof sub);
+        code.size += sizeof sub/4 - 4;
+        assert(rs8_ps20_stream(&info, s.inst, code.code, code.size, 2));
+        assert(info.dependent == (0x40 | RS8_PS2A_QUAD));
+    } else if (extended) {
         // Consume all 512 slots, including the cube, TEXLDB, TEXLDP,
         // TEXKILL, LRP and depth export costs. Keep r31 live across
         // both program-page boundaries and check the MRT outputs.
@@ -102,8 +121,8 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         n += code.size-tail;
         assert(n > 2*RS8_PS2X_PAGE && rs8_ps20_stream(&info, s.inst, data, n, 1) && info.slots == 512);
     } else assert(rs8_ps20_decode(&info, s.inst, &code));
-    assert(info.coords == 0xc0 && info.samples == 0x8041 && info.cubes == 1 &&
-           info.dependent == 0x40 && info.writes_depth);
+    assert(info.coords == 0xc0 && info.samples == 0x8041 && info.cubes == 1 && info.writes_depth);
+    if (extended != 2) assert(info.dependent == 0x40);
     s.outputs = info.outputs;
     assert(s.outputs == (mrt ? 15 : 1));
     s.base.program.count = info.count;

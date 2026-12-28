@@ -24,7 +24,7 @@ static inline RS8Color rs8_ps14_coord(PS_SHARED const RS8PSFace *f, unsigned uni
     if (a.y == b.y && a.y == c.y) p.y = a.y;
     if (a.z == b.z && a.z == c.z) p.z = a.z;
     if (a.w == b.w && a.w == c.w) p.w = a.w;
-    if (lane == 1) p += step.x * (b - a) + step.y * (c - a);
+    if (lane & 1) p += step.x * (b - a) + step.y * (c - a);
     if (lane == 2) p += step.z * (b - a) + step.w * (c - a);
     return p;
 }

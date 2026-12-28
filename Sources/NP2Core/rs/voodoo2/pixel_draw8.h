@@ -62,7 +62,7 @@ static bool rs8_ps2x_read(ND2 *request, const RS8PS20Code *code,
         if (n > RS8_PS2X_PAGE) n = RS8_PS2X_PAGE;
         if (!nd2_request(request, words + k, 4*n)) return false;
     }
-    return rs8_ps20_stream(info, inst, words, h.words, 1);
+    return rs8_ps20_stream(info, inst, words, h.words, code->size == RS8_PS2A_BLOCK ? 2 : 1);
 }
 
 static bool rs8_ps20_open(ND2 *d, const RS8PSBinding *p, RS8PS20State *state)
@@ -72,7 +72,7 @@ static bool rs8_ps20_open(ND2 *d, const RS8PSBinding *p, RS8PS20State *state)
     RS8PS20Code code;
     RS8PS20Info info;
     if (!nd2_request(&request, &code, sizeof code)) return false;
-    if (code.size == RS8_PS2X) {
+    if (code.size == RS8_PS2X || code.size == RS8_PS2A_BLOCK) {
         if (!rs8_ps2x_read(&request, &code, &info, state->inst)) return false;
     } else if (!rs8_ps20_decode(&info, state->inst, &code)) return false;
     if ((rs8_sampler_mask(info.samples) & p->cubes) != info.cubes) return false;

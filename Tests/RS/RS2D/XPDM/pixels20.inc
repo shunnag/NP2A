@@ -3,7 +3,7 @@
 // the normalized stream again, before reading any texture descriptions.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL mrt, BOOL volume,
-                         BOOL extended)
+                         unsigned extended)
 {
     RS8PS20Code *page = &s->page;
     unsigned *code = extended ? ((PixelFunction2X *)s)->words : page->code;
@@ -20,7 +20,7 @@ static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL
                 for (unsigned k = 0; k < size; k += RS8_PS2X_PAGE)
                     h.address[k / RS8_PS2X_PAGE] = address8(code + k);
                 vertex_copy8(page->code, &h, sizeof h);
-                page->size = RS8_PS2X;
+                page->size = extended == 2 ? RS8_PS2A_BLOCK : RS8_PS2X;
             } else page->size = size;
             s->shader.samples = info.samples;
             s->shader.ps20 = TRUE;
@@ -38,7 +38,7 @@ static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL
             vertex_copy8(s->initial[i], p + 8, 16);
             words = 6;
         } else {
-            words = 1 + (token >> 24);
+            words = 1 + ((token >> 24) & 15);
             if (words > bytes / 4 || words > limit - size) return FALSE;
             vertex_copy8(code + size, p, words * 4);
             size += words;
@@ -61,7 +61,8 @@ static PixelFunction8 *create_pixel20(Frame *f, const BYTE *p, unsigned bytes, B
         unsigned size = extended ? sizeof(PixelFunction2X) : sizeof(PixelFunction20);
         PixelFunction20 *s = EngAllocMem(FL_ZERO_MEMORY, size, 0x38505352);
         if (!s) return NULL;
-        if (pixel_code20(s, p, bytes, f->mrt, f->volume, extended)) {
+        unsigned profile = !extended ? 0 : f->ps2a ? 2 : 1;
+        if (pixel_code20(s, p, bytes, f->mrt, f->volume, profile)) {
             if (!f->split_constants) {
                 vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->pixel.constants);
                 f->split_constants = TRUE;

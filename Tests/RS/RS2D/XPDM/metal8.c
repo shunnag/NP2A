@@ -1185,6 +1185,8 @@ int main(void)
     for (unsigned i = 0; i < 32; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, false, i & 16, true, false);
     for (unsigned i = 0; i < 8; ++i) pixel_program20(i & 1, true, true, false, false, i & 2, i & 4, true);
     puts("RS-GPU ps_2_b: 512 slots, r31, texture helpers, depth, MRT, Metal and recovery OK");
+    for (unsigned i = 0; i < 16; ++i) pixel_program20(i & 1, i & 2, true, false, false, i & 4, i & 8, 2);
+    puts("RS-GPU ps_2_a: DSX/DSY, conditional TEXLDD, complementary masks, MRT and recovery OK");
     for (unsigned i = 0; i < 120; ++i)
         volume_program(i%4, 1 + (i/4)%5, (i/20)%3, i >= 60, 0, 0, false);
     volume_formats();
@@ -1285,7 +1287,7 @@ int main(void)
     mesh_grid(true, false, 1, 23);
     mesh_grid(false, false, 1, 23);
     mesh_grid(true, true, 1, 23);
-    for (unsigned mode = 24; mode <= 28; ++mode) {
+    for (unsigned mode = 24; mode <= 29; ++mode) {
         mesh_grid(true, false, 1, mode);
         mesh_grid(false, false, 1, mode);
         mesh_grid(true, true, 1, mode);

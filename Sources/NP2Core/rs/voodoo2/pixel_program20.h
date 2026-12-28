@@ -1,4 +1,4 @@
-// ps_2_0 and ps_2_b are straight-line code. Check the stream on both
+// Check straight-line ps_2_0, ps_2_b and ps_2_a programs on both
 // sides of the PCI interface. No guest pointers survive an accepted draw.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
@@ -12,16 +12,20 @@ enum {
     // Up to 26 declarations, one destination and up to three sources.
     // DEF is applied to the constant page. Comments and END are stripped.
     RS8_PS20_WORDS = 26*3 + RS8_PS20_ALU*5 + RS8_PS20_TEX*4,
+    RS8_PS2A_BLOCK = 0x41325350u, // PS2A, a page marker, not a shader version
     RS8_PS2X = 0xffff0201u, RS8_PS2X_TEMPS = 32, RS8_PS2X_SLOTS = 512,
     RS8_PS2X_PAGE = 1024, RS8_PS2X_WORDS = 26*3 + RS8_PS2X_SLOTS*5,
+    // Predicates and explicit gradients cost extra slots. Five words
+    // per slot still bounds the entire ps_2_a program.
+    RS8_PS2A_QUAD = 1u << 16,
     // Register numbering is host-local. Keep the entire temporary bank
     // contiguous for matrices which span r11 and r12.
     RS8_PS20_COLOR = RS8_PS2X_TEMPS, RS8_PS20_DEPTH, RS8_PS20_V,
     RS8_PS20_T = RS8_PS20_V + 2, RS8_PS20_C = RS8_PS20_T + RS8_PS20_COORDS
 };
 
-// A size of RS8_PS2X selects up to three extra pages instead of inline
-// tokens. Legacy hosts reject this sentinel before accessing the pages.
+// A size of RS8_PS2X or RS8_PS2A_BLOCK selects up to three pages of
+// tokens. Legacy hosts reject unknown sizes before reading the pages.
 typedef struct {
     unsigned words, address[(RS8_PS2X_WORDS + RS8_PS2X_PAGE - 1) / RS8_PS2X_PAGE];
 } RS8PS2XHeader;
@@ -46,6 +50,9 @@ static inline unsigned rs8_ps20_args(unsigned op)
     case 2: case 3: case 5: case 8: case 9: case 10: case 11:
     case 20: case 21: case 22: case 23: case 24: case 32: case 33: case 66: return 2;
     case 4: case 18: case 37: case 88: case 90: return 3;
+    case 91: case 92: return 1;
+    case 93: return 4;
+    case 94: return 2;
     default: return 0;
     }
 }
@@ -81,20 +88,25 @@ static inline unsigned rs8_ps20_source(unsigned token, unsigned rows, unsigned d
     return (token & 0x01ff0000u) | n;
 }
 
+// 0 is the inline 2.0 form, 1 accepts the 2.b limits and 2 adds 2.a.
 static inline int rs8_ps20_stream(RS8PS20Info *out, RS8PSInstruction *instructions,
                                    const unsigned *code, unsigned size, int extended)
 {
+    if ((unsigned)extended > 2) return 0;
     if (size > (extended ? RS8_PS2X_WORDS : RS8_PS20_WORDS)) return 0;
     unsigned temps = extended ? RS8_PS2X_TEMPS : RS8_PS20_TEMPS;
     *out = (RS8PS20Info){0};
     unsigned declared = 0, samplers = 0, alu = 0, tex = 0, legacy = 0;
     for (unsigned at = 0; at < size;) {
-        unsigned token = code[at++], op = token & 0xffff, len = token >> 24;
-        if (len > 4 || len > size - at) return 0;
+        unsigned token = code[at++], op = token & 0xffff, len = token >> 24 & 15;
+        unsigned predicated = token >> 28 & 1;
+        if (token >> 29 || len > 5 + predicated || len > size - at) return 0;
+        if (predicated && (extended != 2 || !op || op == 31 || op == 94)) return 0;
+        if (op >= 91 && extended != 2) return 0;
         const unsigned *a = code + at;
         at += len;
         unsigned control = (token >> 16) & 255;
-        if (control && (op != 66 || control > 2)) return 0;
+        if (op == 94 ? control < 1 || control > 6 : control && (op != 66 || control > 2)) return 0;
         if (op == 31) { // DCL, including optional partial precision / centroid
             if (alu || tex || len != 2 || !(a[0] >> 31) ||
                 !(a[1] >> 31) || (a[1] & 0x0f90e000u) || !(a[1] & 0xf0000)) return 0;
@@ -119,49 +131,69 @@ static inline int rs8_ps20_stream(RS8PS20Info *out, RS8PSInstruction *instructio
             continue;
         }
         unsigned args = rs8_ps20_args(op);
-        if (op == 65 || op == 66) {
+        if (op == 93) {
+            tex += 3;
+        } else if (op == 65 || op == 66) {
             // NOTEXINSTRUCTIONLIMIT uses a shared budget. TEXKILL,
             // TEXLDB, projective and cube reads have distinct costs.
             ++tex;
             if (extended) tex += op == 65 ? 1 : control == 2 ? 5 : 0;
         } else {
-            alu += op == 90 ? 2 : rs8_vs20_cost(op);
+            alu += op == 90 || op == 91 || op == 92 ? 2 : rs8_vs20_cost(op);
             if (!args) return 0;
         }
-        if (len != args + 1 || !(a[0] >> 31) || (a[0] & 0x0fc0e000u) ||
+        if (len != args + 1 + predicated || !(a[0] >> 31) || (a[0] & 0x0fc0e000u) ||
             !(a[0] & 0xf0000)) return 0;
         unsigned dst = a[0] & 0x7ff, bank = rs8_sm2_bank(a[0]);
         RS8PSInstruction i = {.op = op | (control << 16)};
-        if (op == 65) {
+        if (predicated) {
+            unsigned pred = rs8_sm2_predicate(a[1], op == 37 || op == 65);
+            if (!pred) return 0;
+            i.op |= pred << 20;
+            ++alu;
+        }
+        if (op == 91 || op == 92) out->dependent |= RS8_PS2A_QUAD;
+        if (op == 94) {
+            if ((a[0] & 0xfff0ffffu) != 0xb0001000u) return 0;
+        } else if (op == 65) {
             if (bank != 0 && bank != 3) return 0;
             dst = rs8_ps20_source((a[0] & 0xf0001fffu) | 0xe40000u, 1, declared, temps, out);
             if (dst == ~0u) return 0;
             dst &= 255;
         } else if (bank == 0) {
             if (dst >= temps) return 0;
-        } else if (bank == 8 && dst < 4 && op != 66) {
+        } else if (bank == 8 && dst < 4 && op != 66 && op != 93) {
             // ps_2_0 exports are write-only. Keep the original oC0
             // arithmetic path, including existing driver-generated code.
             // With multiple outputs every colour needs one full MOV.
-            if (op != 1 || (a[0] & 0x00ff0000u) != 0x000f0000u ||
+            if (op != 1 || predicated || (a[0] & 0x00ff0000u) != 0x000f0000u ||
                 (a[1] & 0x0fff0000u) != 0x00e40000u || (out->outputs & (1u << dst))) legacy = 1;
             out->outputs |= 1u << dst;
             dst = dst ? RS8_PS20_T - 1 + dst : RS8_PS20_COLOR;
-        } else if (bank == 9 && !dst && op != 66) {
+        } else if (bank == 9 && !dst && op != 66 && op != 93) {
             dst = RS8_PS20_DEPTH;
             out->writes_depth = 1;
         } else return 0;
         i.dst = (a[0] & 0x001f0000u) | dst;
         for (unsigned j = 0; j < args; ++j) {
-            unsigned src = a[j+1];
-            if (op == 66) {
-                if ((src & 0x8fffe000u) != 0x80e40000u) return 0;
+            unsigned src = a[1 + predicated + j];
+            if ((op == 66 || op == 93) && j < 2) {
+                if ((src & 0x8f00e000u) != 0x80000000u) return 0;
+                unsigned swizzle = (src >> 16) & 255;
+                if (extended != 2 && swizzle != 0xe4) return 0;
                 if (j == 1) {
                     unsigned unit = src & 0x7ff;
                     if (rs8_sm2_bank(src) != 10 || unit >= RS8_PS20_SAMPLERS ||
                         !(samplers & (1u << unit))) return 0;
-                    i.src[1] = unit;
                     out->samples |= 1u << unit;
+                    // TEXLDD uses all three packed operands for coordinates
+                    // and gradients. Keep its sampler in spare dst bits.
+                    i.dst |= (swizzle ^ 0xe4u) << 24;
+                    if (op == 93) {
+                        i.dst |= unit << 8;
+                        continue;
+                    }
+                    i.src[1] = unit;
                     if ((i.src[0] & 255) < temps) out->dependent |= 1u << unit;
                     if (extended && control != 2)
                         tex += out->cubes & (1u << unit) ? 3 : control ? 2 : 0;
@@ -170,8 +202,9 @@ static inline int rs8_ps20_stream(RS8PS20Info *out, RS8PSInstruction *instructio
                 if (rs8_sm2_bank(src) != 0 && rs8_sm2_bank(src) != 3) return 0;
             }
             unsigned rows = j == 1 && op >= 20 && op <= 24 ? rs8_vs20_cost(op) : 1;
-            i.src[j] = rs8_ps20_source(src, rows, declared, temps, out);
-            if (i.src[j] == ~0u) return 0;
+            unsigned index = op == 93 && j > 1 ? j - 1 : j;
+            i.src[index] = rs8_ps20_source(src, rows, declared, temps, out);
+            if (i.src[index] == ~0u) return 0;
         }
         if (extended ? alu + tex > RS8_PS2X_SLOTS : (alu > RS8_PS20_ALU || tex > RS8_PS20_TEX)) return 0;
         if (instructions) instructions[out->count] = i;

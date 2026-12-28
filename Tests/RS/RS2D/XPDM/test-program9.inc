@@ -757,6 +757,25 @@ static void test_ps9(void)
     assert(h.words == 511*5 + 3 && full->words[h.words-1] == 0x80e4001f);
     for (unsigned i = 0; i < 3; ++i)
         assert(h.address[i] == address8(full->words + i*RS8_PS2X_PAGE));
+    // Direct3D can demote the version to 2.0 before the driver sees
+    // a predicated program. Its predicate operand counts in the length.
+    DWORD ps2a[] = {
+        0x10036, 28, 0, RS8_PS20,
+        0x0301005e, 0xb00f1000, 0xa0e40000, 0xa0e40001,
+        0x02000001, 0x800f001f, 0xa0e40002,
+        0x13000001, 0x800f001f, 0xbde41000, 0xa0e40003,
+        0x02000001, 0x800f0800, 0x80e4001f, 0xffff
+    };
+    ps2a[2] = sizeof ps2a - 12;
+    assert(!commands(&f, (BYTE *)ps2a, sizeof ps2a, NULL, &error));
+    assert(f.active_ps == &full->fn.shader);
+    f.ps2a = TRUE;
+    assert(commands(&f, (BYTE *)ps2a, sizeof ps2a, NULL, &error));
+    assert(PS9(0x10038, 28) && f.active_ps && f.active_ps->ps20);
+    full = (PixelFunction2X *)f.active_ps;
+    assert(full->fn.page.size == RS8_PS2A_BLOCK);
+    memcpy(&h, full->fn.page.code, sizeof h);
+    assert(h.words == 14 && !memcmp(ps2a + 4, full->words, 4 * h.words));
     assert(PS9(0x10038, 0, 0x10037, 28));
     free_blocks8(&f);
     free_pixels8(&f);

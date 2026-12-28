@@ -58,6 +58,24 @@ static inline RS8Color rs8_quad_steps(unsigned x, unsigned y, RS8Color w, RS8Col
     return step;
 }
 
+// Diagonally opposite helper lane for nested DSX/DSY. The two finite
+// differences cannot simply be added when the denominator varies.
+// w includes RHW, just as for the central texture coordinate.
+static inline RS8UV rs8_quad_corner(unsigned x, unsigned y, RS8Color w, RS8Color rhw,
+                                    float x1, float y1, float x2, float y2, float inverse)
+{
+    GRAD_MATH
+    float sx = (x & 1) ? -inverse : inverse, sy = (y & 1) ? -inverse : inverse;
+    float a = y2 * sx - x2 * sy, b = x1 * sy - y1 * sx;
+    float d = w.x + w.y + w.z;
+    float delta = a * (rhw.y - rhw.x) + b * (rhw.z - rhw.x);
+    float other = d + delta;
+    float q = GRAD_RECIP(other > 0.f ? other : d), inv = GRAD_RECIP(d);
+    RS8UV step = {(a * rhw.y - w.y * inv * delta) * q,
+                  (b * rhw.z - w.z * inv * delta) * q};
+    return step;
+}
+
 // Keep both tails of half log2 until shader and sampler biases are in.
 // Treat subnormal squared lengths as zero on both CPU and Metal.
 // CPU log2f and Metal log2 differ by one bit on some identical inputs.

@@ -104,7 +104,7 @@ static inline int rs8_vs20_operands(RS8VSInstruction *i, const unsigned *p, unsi
 
 // p0.xyzw applies a separate mask to each write. Flow control and
 // sincos require one component replicated across all four lanes.
-static inline unsigned char rs8_vs2x_predicate(unsigned t, int scalar)
+static inline unsigned char rs8_sm2_predicate(unsigned t, int scalar)
 {
     unsigned sw = (t >> 16) & 255, mod = (t >> 24) & 15;
     if ((t & 0xf000ffffu) != 0xb0001000u || (mod && mod != 13)) return 0;
@@ -120,7 +120,7 @@ static inline int rs8_vs20_alu(RS8VSInstruction *i, const unsigned *p, unsigned 
     unsigned d = *p++, dst = d & 0x7ff, mask = (d >> 16) & 15;
     --n;
     if (pred) {
-        if (!n || !(*pred = rs8_vs2x_predicate(*p++, op == 37))) return 0;
+        if (!n || !(*pred = rs8_sm2_predicate(*p++, op == 37))) return 0;
         --n;
     }
     if (!(d >> 31) || (d & 0x0ff0e000u) || !mask) return 0;
@@ -221,7 +221,7 @@ static inline int rs8_vs20_decode_mode(RS8VS20Program *out, const unsigned *word
             if (n != op - 24 || !rs8_vs20_flow_arg(p[0], 18, 2048)) return 0;
             if (n == 2) {
                 if (rs8_vs20_flow_arg(p[1], 14, 16)) i->arg[1] = rs8_vs20_boolean(p[1]);
-                else if (!extended || !(*pred = rs8_vs2x_predicate(p[1], 1)) ||
+                else if (!extended || !(*pred = rs8_sm2_predicate(p[1], 1)) ||
                          dynamic == RS8_VS2X_DEPTH) return 0;
             }
             i->arg[0] = p[0] & 0x7ff;
@@ -250,7 +250,7 @@ static inline int rs8_vs20_decode_mode(RS8VS20Program *out, const unsigned *word
         case 40: // if b# or if [!]p0.component
             if (n != 1) return 0;
             if (rs8_vs20_flow_arg(p[0], 14, 16)) i->arg[0] = rs8_vs20_boolean(p[0]);
-            else if (!extended || !(*pred = rs8_vs2x_predicate(p[0], 1)) ||
+            else if (!extended || !(*pred = rs8_sm2_predicate(p[0], 1)) ||
                      ++dynamic > RS8_VS2X_DEPTH) return 0;
             stack[depth++] = (unsigned short)k;
             break;
@@ -281,7 +281,7 @@ static inline int rs8_vs20_decode_mode(RS8VS20Program *out, const unsigned *word
                 !rs8_vs2x_compare_args(i, p, n, inputs, comparison)) return 0;
             break;
         case 96: // breakp
-            if (!extended || !loops || n != 1 || !(*pred = rs8_vs2x_predicate(p[0], 1))) return 0;
+            if (!extended || !loops || n != 1 || !(*pred = rs8_sm2_predicate(p[0], 1))) return 0;
             break;
         case 94: // setp_comp
             if (!extended || !rs8_vs2x_compare_args(i, p, n, inputs, comparison)) return 0;

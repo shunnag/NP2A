@@ -12,6 +12,31 @@ static DWORD ps2b_color(unsigned pass, unsigned x, unsigned y)
     return color;
 }
 
+static BOOL ps2x_quad(unsigned pass, IDirect3DPixelShader9 *shader, IDirect3DTexture9 *image, BOOL mip)
+{
+    typedef struct { float x, y, z, rw, u, v; } Vertex;
+    Vertex v[4];
+    for (unsigned j = 0; j < 4; ++j) {
+        float u = j & 1, t = j >> 1;
+        v[j] = (Vertex){(width-SIDE)/2.f + u*SIDE - .5f, (height-SIDE)/2.f + t*SIDE - .5f,
+                        pass == PS_KILL ? .75f : .25f, 1.f, u, t};
+    }
+    const float c[] = {SIDE, 0.f, .5f, 1.f, -1.f, 1.f, .5f, .25f};
+    TRY("ps_2_x FVF", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_TEX1));
+    TRY("ps_2_x bind", IDirect3DDevice9_SetPixelShader(dev, shader));
+    TRY("ps_2_x constants", IDirect3DDevice9_SetPixelShaderConstantF(dev, 30, c, 2));
+    TRY("ps_2_x s15", IDirect3DDevice9_SetTexture(dev, 15, (IDirect3DBaseTexture9 *)image));
+    TRY("ps_2_x mip", IDirect3DDevice9_SetSamplerState(dev, 15, D3DSAMP_MIPFILTER, mip ? D3DTEXF_POINT : D3DTEXF_NONE));
+    TRY("ps_2_x U", IDirect3DDevice9_SetSamplerState(dev, 15, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP));
+    TRY("ps_2_x V", IDirect3DDevice9_SetSamplerState(dev, 15, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP));
+    TRY("ps_2_x draw", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, v, sizeof *v));
+    TRY("ps_2_x reset U", IDirect3DDevice9_SetSamplerState(dev, 15, D3DSAMP_ADDRESSU, D3DTADDRESS_WRAP));
+    TRY("ps_2_x reset V", IDirect3DDevice9_SetSamplerState(dev, 15, D3DSAMP_ADDRESSV, D3DTADDRESS_WRAP));
+    TRY("ps_2_x unbind", IDirect3DDevice9_SetTexture(dev, 15, NULL));
+    TRY("ps_2_x clear", IDirect3DDevice9_SetPixelShader(dev, NULL));
+    return TRUE;
+}
+
 static BOOL draw_ps2b(unsigned pass)
 {
     unsigned slot = pass - PS_LONG;
@@ -56,21 +81,5 @@ static BOOL draw_ps2b(unsigned pass)
         const char *names[] = {"Create ps_2_b 512", "Create ps_2_b 36 reads", "Create ps_2_b kill"};
         TRY(names[slot], IDirect3DDevice9_CreatePixelShader(dev, code, &shaders2b[slot]));
     }
-    typedef struct { float x, y, z, rw, u, v; } Vertex;
-    Vertex v[4];
-    for (unsigned j = 0; j < 4; ++j) {
-        float u = j & 1, t = j >> 1;
-        v[j] = (Vertex){(width-SIDE)/2.f + u*SIDE - .5f, (height-SIDE)/2.f + t*SIDE - .5f,
-                        pass == PS_KILL ? .75f : .25f, 1.f, u, t};
-    }
-    const float c[] = {-1.f, 1.f, .5f, .25f};
-    TRY("ps_2_b FVF", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_TEX1));
-    TRY("ps_2_b bind", IDirect3DDevice9_SetPixelShader(dev, shaders2b[slot]));
-    TRY("ps_2_b c31", IDirect3DDevice9_SetPixelShaderConstantF(dev, 31, c, 1));
-    TRY("ps_2_b s15", IDirect3DDevice9_SetTexture(dev, 15, (IDirect3DBaseTexture9 *)texture));
-    TRY("ps_2_b mip", IDirect3DDevice9_SetSamplerState(dev, 15, D3DSAMP_MIPFILTER, D3DTEXF_NONE));
-    TRY("ps_2_b draw", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, v, sizeof *v));
-    TRY("ps_2_b unbind", IDirect3DDevice9_SetTexture(dev, 15, NULL));
-    TRY("ps_2_b clear", IDirect3DDevice9_SetPixelShader(dev, NULL));
-    return TRUE;
+    return ps2x_quad(pass, shaders2b[slot], texture, FALSE);
 }

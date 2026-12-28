@@ -678,6 +678,12 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     if (wide->helpers) colors = rs8_ps20_colors(color[1]-color[0], color[2]-color[0],
                         extra[1]-extra[0], extra[2]-extra[0], v[1].x-v[0].x, v[1].y-v[0].y,
                         v[2].x-v[0].x, v[2].y-v[0].y, inverse * RS8_UNIT_AREA, x, y);
+                    if (wide->helpers & RS8_PS2A_QUAD) {
+                        RS8Color rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
+                        colors.corner = affine ? step.xy + step.zw :
+                            rs8_quad_corner(x, y, w, rhw, v[1].x-v[0].x, v[1].y-v[0].y,
+                                            v[2].x-v[0].x, v[2].y-v[0].y, inverse * RS8_UNIT_AREA);
+                    }
                     keep = rs8_ps20_shade(r->ram, wide, face, w, &src, second, !affine, step, &depth,
                                           colors, r->multiple ? targets : NULL);
                 } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth,

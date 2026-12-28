@@ -32,6 +32,8 @@ enum {
     ND2_QUEUE_FLIP = 0x68, ND2_QUEUE_V1 = 0x46504c51,
     ND2_RASTER_POSITION = 0x6c, // high half is X instead of the frame sequence
     ND2_GPU_FEATURES2 = 0x70, ND2_GPU_WAIT = 0x74, ND2_GPU_IDLE = 0x454c4449,
+    // Keep 0x78 clear so even a misaligned GPU_WAIT poll remains zero.
+    ND2_GPU_FEATURES3 = 0x7c,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -57,6 +59,15 @@ enum { ND2_FEATURE_TAG2 = 0x52320000, ND2_VERTEX_FORMATS = 1,
 static inline bool nd2_features2(uint32_t value, uint32_t bits)
 {
     return (value & 0xffff0000u) == ND2_FEATURE_TAG2 && (value & bits) == bits;
+}
+
+// The first two feature words are full. Use a new signature so a
+// mirrored register cannot enable an extended shader instruction.
+enum { ND2_FEATURE_TAG3 = 0x52330000, ND2_PS2A = 1 };
+
+static inline bool nd2_features3(uint32_t value, uint32_t bits)
+{
+    return (value & 0xffff0000u) == ND2_FEATURE_TAG3 && (value & bits) == bits;
 }
 
 // The high word counts starts of active scanout modulo 65536. Lines

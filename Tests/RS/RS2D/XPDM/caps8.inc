@@ -269,7 +269,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 out.common.FVFCaps = (out.common.FVFCaps & ~0xffffu) | RS8_PS20_COORDS;
                 // ps_2_b adds 32 temporaries and a single slot budget.
                 // Keep the public shader version at 2.0 as NT5 expects.
-                out.ps20[0] = primary->ps2b ? 0x10 : 0; // NOTEXINSTRUCTIONLIMIT
+                // ps_2_a also supports swizzles, gradients, predication
+                // and unlimited dependent reads.
+                out.ps20[0] = primary->ps2a ? 0x1f : primary->ps2b ? 0x10 : 0;
                 out.ps20[2] = primary->ps2b ? RS8_PS2X_TEMPS : RS8_PS20_TEMPS;
                 out.ps20[4] = out.maxPS = primary->ps2b ? RS8_PS2X_SLOTS : RS8_PS20_SLOTS;
             }

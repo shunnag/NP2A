@@ -211,7 +211,7 @@
         // Capture adjacent lanes before any per-pixel rejection. Both
         // shader versions can derive coordinates from earlier samples.
         // ps_2_0 also allows the two input colors to feed a texture read.
-        RS8PSUV q[3];
+        RS8PSUV q[4];
         RS8PS20Steps colors = {};
         if (indexedPS14 || indexedPS20) {
             q[0] = RS8PSUV{{v.t0, v.t1, v.t2, v.t3, v.t4, v.t5, v.t6, v.t7}};
@@ -220,10 +220,15 @@
                 float4 t = q[0].t[j];
                 q[1].t[j] = t + sign.x * dfdx(t);
                 q[2].t[j] = t + sign.y * dfdy(t);
+                if (indexedPS20) q[3].t[j] = quad_shuffle_xor(t, 3);
             }
-            if (indexedPS20)
-                colors = RS8PS20Steps{sign.x * dfdx(v.diffuse), sign.y * dfdy(v.diffuse),
-                                      sign.x * dfdx(v.secondary), sign.y * dfdy(v.secondary)};
+            if (indexedPS20) {
+                colors.dx = sign.x * dfdx(v.diffuse);
+                colors.dy = sign.y * dfdy(v.diffuse);
+                colors.sx = sign.x * dfdx(v.secondary);
+                colors.sy = sign.y * dfdy(v.secondary);
+                colors.phase = (uint(v.position.x) & 1) | ((uint(v.position.y) & 1) << 1);
+            }
         }
         device const RS8PSState *ps = (variant == 1 || directDXT5 || indexedPS14 || indexedPS20) && m.program ?
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
