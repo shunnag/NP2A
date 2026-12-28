@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     exe = bench["compile_bench"](project, manifest, args.asan)
     state = base / "display.s0"
 
-    def run(mode, *extra, board="true", cirrus="false"):
+    def run(mode, *extra, board="true", cirrus="false", malformed=()):
         machine = base / f"{mode}-{board}-{cirrus}"
         machine.mkdir()
         (machine / "np2a.ini").write_text(
@@ -78,6 +78,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         env.pop("NP2A_RS_NPDISP_DDB", None)
         env.pop("NP2A_RS_NPDISP_SUBMIT", None)
         env.pop("NP2A_RS_NPDISP_SHAPES", None)
+        env.pop("NP2A_RS_NPDISP_POINTER", None)
         if mode == "output-save":
             env["NP2A_RS_NPDISP_SHAPES"] = "1"
             env["NP2A_RS_NPDISP_EFFECTS"] = "1"
@@ -85,7 +86,11 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             env["NP2A_RS_NPDISP_SUBMIT"] = "1"
         if mode in ("vram-save", "vram-restore"):
             env["NP2A_RS_NPDISP_DDB"] = "vram"
-        subprocess.run([exe, machine, mode, state, *extra], check=True, env=env)
+        subprocess.run([exe, machine, mode, state, *extra, *malformed], check=True, env=env)
+        # These disposable corrupt copies are used by a single invocation.
+        # Release them before generating the next set of large GPU images.
+        for path in malformed:
+            path.unlink()
 
     folder = base.resolve() / "Shared files"
     data = folder / "Data"
@@ -118,7 +123,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         path = base / f"nt-invalid-{i}.s0"
         path.write_bytes(contents[:start] + value + contents[stop:])
         invalid_nt.append(path)
-    run("ntbad", *invalid_nt, board="false")
+    run("ntbad", board="false", malformed=invalid_nt)
     print(f"Read-only NT share, grant lifecycle, Windows cache and {len(cases)} invalid states OK", flush=True)
     run("joy", board="false")
     print("NPJOY sample, disconnect, reset and state load OK", flush=True)
@@ -148,7 +153,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
                          ("pixels", 52), ("checksum", 16 + size - 1)):
         i = pos + offset
         invalid(name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
-    run("restore", *bad)
+    run("restore", malformed=bad)
     run("other", board="false")
     run("other", cirrus="true")
     print(f"NPDISP: page tables, MMIO, framebuffer, reset, state round trip, {len(bad)} invalid states, 2 incompatible boards OK")
@@ -181,7 +186,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         struct.pack_into("<I", b, mix + off, value)
         struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
         invalid(f"mix-{off}", b)
-    run("mix-restore", old, *bad)
+    run("mix-restore", old, malformed=bad)
     print(f"RS-Mix: DMA, mid-sample resume, old states and {len(bad)} invalid images OK", flush=True)
     # Both configurations have exactly the same aperture and voice table.
     # The guest caches the global register addresses until the next boot.
@@ -205,7 +210,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     for name, offset in (("hotspot", 4), ("width", 8), ("pitch", 12), ("format", 14), ("alpha", 19)):
         i = pos + 16 + 36 + 4099 + offset
         invalid("pointer-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
-    run("restore-pointer", *bad)
+    run("restore-pointer", malformed=bad)
     print("NPDISP hardware pointer: VRAM, composite, save/load and malformed shapes OK", flush=True)
 
     run("vram-save")
@@ -222,7 +227,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         mask = 1 if name != "mode" else 128
         invalid("vram-" + name, data[:at] + bytes([data[at] ^ mask]) + data[at+1:])
     run("vram-small")
-    run("vram-restore", old, *bad)
+    run("vram-restore", old, malformed=bad)
     print("NPDISP 0.4 VRAM: 4 sparse pages, cursor, incompatible apertures and malformed states OK", flush=True)
 
     for mode, step in (("565", 2), ("xrgb", 4)):
@@ -236,7 +241,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
                              ("alignment", 16 + size - 6), ("checksum", 16 + size - 1)):
             i = pos + offset
             invalid(mode + "-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
-        run(f"restore-{mode}", *bad)
+        run(f"restore-{mode}", malformed=bad)
         print(f"NPDISP {mode} flipped page, save/load and malformed records OK", flush=True)
         run(f"save-{mode}-ramp")
         data = state.read_bytes()
@@ -247,7 +252,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         for name, offset in (("red", 0), ("green", 412), ("blue", 767)):
             i = pos + 16 + size - 4 - 768 + offset
             invalid(mode + "-" + name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
-        run(f"restore-{mode}-ramp", *bad)
+        run(f"restore-{mode}-ramp", malformed=bad)
         print(f"NPDISP {mode} display ramp and corrupt channel checks OK", flush=True)
 
     # Check the display-only filter with and without DAC correction.
@@ -262,7 +267,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
             raise SystemExit("Unexpected Glide filter flag or state size")
         bad = []
         invalid(mode + "-flag", data[:start+7] + bytes([data[start+7] ^ 8]) + data[start+8:])
-        run(f"restore-{mode}", *bad)
+        run(f"restore-{mode}", malformed=bad)
     run("save-xrgb-plain")
     b = bytearray(state.read_bytes())
     start = b.index(b"NPDISP2K\0\0") + 16
@@ -271,8 +276,38 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
     bad = []
     invalid("xrgb-smooth", b)
-    run("restore-xrgb-plain", *bad)
+    run("restore-xrgb-plain", malformed=bad)
     print("RS-GPU Glide video filter: save/load with DAC, checksum and incompatible mode OK", flush=True)
+
+    # Save the hardware pointer with a flipped page, a live lock and
+    # a filtered mode. Corrupt the trailer independently of the CRC.
+    for mode, written, extra in (("xrgb", 0x300004, 0), ("565-smooth-ramp", 0x300002, 768),
+                                 ("565-lfb-read-ramp", 0x600004, 768+188)):
+        mode += "-overlay"
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        checksum = start + size - 4
+        length = start + 36 + written
+        shape = checksum - 20
+        if (size != 36 + written + 8 + extra + 24 or not data[start+7] & 4 or
+                struct.unpack_from("<II", data, length) != (20, 0x300000) or
+                data[checksum-4:checksum] != b"\xef\xcd\xab\xff"):
+            raise SystemExit(f"Unexpected {mode} layout")
+        bad = []
+        for name, offset, mask in (("flag", start+7, 4), ("pixel", checksum-2, 1)):
+            invalid(mode + "-" + name, data[:offset] + bytes([data[offset] ^ mask]) + data[offset+1:])
+        if not extra:
+            prefix = crc32c(data[start:length])
+            for name, at, value in (("empty", length, 16), ("long", length, 0xffffffff),
+                                    ("short", length, 19), ("hot", shape+4, 1), ("pitch", shape+12, 4)):
+                b = bytearray(data)
+                struct.pack_into("<I", b, at, value)
+                struct.pack_into("<I", b, checksum, crc32c(b[length:checksum], prefix) ^ 0xffffffff)
+                invalid(f"{mode}-{name}", b)
+        run(f"restore-{mode}", malformed=bad)
+        print(f"RS-GPU {mode} save, restore, clear and {len(bad)} malformed states OK", flush=True)
 
     # Legacy GPU images have no sample flags. A flag requires a GPU image
     # with exactly the corresponding number of complete planes.
@@ -292,7 +327,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         last = start + size - 9
         invalid(mode + "-short", data[:last])
         invalid(mode + "-crc", data[:last] + bytes([data[last] ^ 1]) + data[last+1:])
-        run(f"restore-{mode}", *bad)
+        run(f"restore-{mode}", malformed=bad)
         print(f"NPDISP {mode} plane boundaries and {len(bad)} invalid images OK", flush=True)
 
     # Exercise an active lock with and without a gamma ramp. Check
@@ -322,7 +357,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
                 struct.pack_into("<I", b, lock + 4 * field, value)
                 struct.pack_into("<I", b, checksum, crc32c(b[lock:checksum], prefix) ^ 0xffffffff)
                 invalid(f"{mode}-{field}", b)
-        run(f"restore-{mode}", *bad)
+        run(f"restore-{mode}", malformed=bad)
         print(f"NPDISP {mode} mid-blend resume and {len(bad)} invalid images OK", flush=True)
 
     disk = base / "data.hdi"
@@ -347,5 +382,5 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
                          ("armed", 20), ("written", 24), ("checksum", 28)):
         i = pos + offset
         invalid(name, data[:i] + bytes([data[i] ^ 0x80]) + data[i+1:])
-    run("storage-restore", disk, *bad)
+    run("storage-restore", disk, malformed=bad)
     print(f"npstor: SCSI ports, CHS, I/O, BUSY, DMA bounds, reset, state round trip, {len(bad)} invalid states OK")

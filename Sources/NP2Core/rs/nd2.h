@@ -66,7 +66,7 @@ static inline bool nd2_features2(uint32_t value, uint32_t bits)
 enum { ND2_FEATURE_TAG3 = 0x52330000, ND2_PS2A = 1, ND2_PS2_STATIC = 2, ND2_PS2_DYNAMIC = 4,
        ND2_SMOOTH_565 = 8, ND2_ANISOTROPY16 = 16, ND2_TEXTURE_4K = 32, ND2_PROJECTED = 64, ND2_SM30 = 128,
        ND2_FLOAT_TEXTURES = 256, ND2_FLOAT_TARGETS = 512, ND2_MIXED_TARGETS = 1024, ND2_GLIDE_DITHER = 2048,
-       ND2_LINES = 4096, ND2_POLYGON_FILL = 8192, ND2_SMOOTH_LINES = 16384 };
+       ND2_LINES = 4096, ND2_POLYGON_FILL = 8192, ND2_SMOOTH_LINES = 16384, ND2_PAGE_CURSOR = 32768 };
 
 static inline bool nd2_features3(uint32_t value, uint32_t bits)
 {
@@ -81,6 +81,8 @@ enum { ND2_LINE = 0x3fff, ND2_RASTER_VALID = 0x4000, ND2_VBLANK = 0x8000 };
 // The display driver passes the three 256-WORD arrays from NT5.
 // Only the upper eight bits of each entry reach the virtual DAC.
 enum { ND2_SET_RAMP = 0x39504d47 };
+// RS-GPU uses the NPDISP 0.3 shape format on the paged display.
+enum { ND2_SET_POINTER = 0x52554350 };
 typedef struct { uint8_t red[256], green[256], blue[256]; } ND2Ramp;
 
 static inline bool nd2_features(uint32_t value, uint32_t bits)

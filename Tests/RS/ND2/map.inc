@@ -119,12 +119,13 @@ static unsigned nd2_split_command(const uint32_t *packet, size_t size)
 }
 
 // Put a single opaque pixel over the first VRAM word.
-__attribute__((visibility("default"))) int nd2_shape_test(int clear)
+__attribute__((visibility("default"))) int nd2_shape_test(int flags)
 {
+    int clear = flags & 1;
     const uint32_t mask = CPU_ADRSMASK;
     CPU_ADRSMASK = UINT32_MAX;
     const uint32_t packet[] = {
-        0x10000, clear ? 32 : 48, 0x16, clear ? 4 : 5, 0, 0, 32, 16,
+        0x10000, clear ? 32 : 48, (flags & 2) ? ND2_SET_POINTER : 0x16, clear ? 4 : 5, 0, 0, 32, 16,
         0, 0x10001, 0x20000004, 0xffabcdef
     };
     VERIFY(nd2_split_command(packet, sizeof packet) == ND2_OK);

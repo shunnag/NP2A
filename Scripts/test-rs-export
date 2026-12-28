@@ -447,6 +447,7 @@ def main():
                          "Sources/NP2Core/rs/voodoo2/lighting8.h", "Sources/NP2Core/rs/voodoo2/shader8.h",
                          "Sources/NP2Core/rs/voodoo2/gradient8.h", "Tests/RS/RS2D/XPDM/test-metal-lod8.inc",
                          "Scripts/test-rs-xpdm", "Tests/RS/RS2D/XPDM/dp2.h",
+                         "Tests/RS/RS2D/XPDM/pointer.inc", "Tests/RS/RS2D/XPDM/pointer.c",
                          "Scripts/benchmark-rs-xpdm", "Tests/RS/RS2D/XPDM/bindings.c",
                          "Tests/RS/RS2D/XPDM/test-copy.py", "Sources/NP2Core/rs/voodoo2/transfer.h",
                          "Tests/RS/RS2D/XPDM/test-playback.py", "Tests/RS/RS2D/XPDM/desktop16.c",

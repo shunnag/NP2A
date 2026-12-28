@@ -6,9 +6,9 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.36 | RS-GPU | なし |
-| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.36 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.64 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.37 | RS-GPU | なし |
+| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.37 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.65 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -95,6 +95,36 @@ M4 Max で、最終色の計算に画面外の X 座標だけで成立する条�
 準備開始から 1.26 秒後に終了を要求した単独試験では、約 1.05 秒後に解放が終わりました。
 [通常の回帰試験](../../Tests/RS/RS2D/XPDM/metal8.c)でも準備直後のリセットと描画後の終了を繰り返し、
 解放後の残りが 0 本、再作成後が同期実行と同じ 53 本であることをこの Mac で確認しました。
+
+## 画面のカーソルと読み戻し
+
+DDI 8 版 0.7.37 と DDI 9 版 0.8.65 から、Mac 側が `ND2_PAGE_CURSOR` を
+通知した場合は Windows のマウスポインターを最後に合成します。RGB565 と
+XRGB のどちらでも前面・背面の画素には書き込みません。ガンマ補正と
+Glide の横方向フィルターは背景だけに掛けます。ゲーム自身が描く照準や
+メニューのポインターはこれまでどおりゲーム画面の一部です。
+
+[Windows の表示ドライバ](../../Tests/RS/RS2D/XPDM/pointer.inc) は白黒の AND と XOR、
+パレット参照、RGB565、BGR、乗算済みアルファを扱います。
+[形状を受け取る処理](https://learn.microsoft.com/en-us/windows/win32/api/winddi/nf-winddi-drvsetpointershape)
+で対応外の形式を受けた場合や、古い Mac 版と組み合わせた場合は
+Windows に描画を任せます。切り分けには Mac 版の起動時に
+`NP2A_RS_NPDISP_POINTER=0` を指定してから、ゲストを新しく起動してください。
+この指定は NPDISP のポインターにも効きます。
+
+Windows 2000 SP4、640×480、16 ビットで OpenGL から交互に 2 面を使い、
+8 枚を読み戻しました。GDI がポインターを画面に直接描く構成では、
+砂時計で 2,112 画素、矢印で 2,016 画素、32×32 の色付きポインターで
+4,096 画素が変わりました。別に合成した場合は、非表示とアルファ指定を
+加えた 5 条件とも 2,457,600 画素ずつ一致しました。Windows 2000 では
+色付き画像のアルファを変えても表示が同じだったため、乗算済みアルファの
+合成自体は `Scripts/test-rs-xpdm --check` で検査します。
+
+ポインターのある RS-GPU の保存状態には位置・形状・長さと検査値が入ります。
+この状態を読み込むには同機能のある Mac 版が必要です。以前の保存状態と
+ポインターのない状態は従来の形式です。`Scripts/test-rs-nd2-core --asan` では
+ページを切り替えた後、フィルター適用中、Glide で読み書きの両方をロック中の
+3 条件で復元し、ポインターを消すと元の画素が戻ることも確認します。
 
 ## 3DMark2001 SE で輪郭の違いを見る
 

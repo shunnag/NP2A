@@ -109,7 +109,7 @@ void rs_nd2_reset(void)
 
 // Store the used prefix of VRAM plus optional GPU and mixer data. A
 // paged mode adds its visible base, a non-identity ramp and a pending
-// swap if present. Only the original 32-bit mode has a pointer shape.
+// swap if present. A pointer on a paged mode has an explicit length.
 // Guest addresses, cached composites and scratch surfaces stay out of
 // the file. The original 32-bit record is unchanged.
 typedef struct {
@@ -148,6 +148,9 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 #define SUBMIT_MODE 0x40000000u
 #define SUBMIT_RESULT 0x30000000u
 #define FILTER_MODE 0x08000000u
+// Tag the length of the trailing cursor only for the new combinations.
+// Older readers reject the tagged mode before writing any guest RAM.
+#define POINTER_MODE 0x04000000u
 
 static bool save_vram(STFLAGH file, uint32_t *sum)
 {
@@ -216,6 +219,14 @@ bool rs_nd2_save(STFLAGH file)
         if (!rs_nd2.gpu || header.state.active != ND2_RGB565) return false;
         header.state.mode |= FILTER_MODE;
     }
+    uint32_t pointer_bytes = 0;
+    if (rs_nd2.shape && nd2_paged(header.state.active)) {
+        if (!rs_nd2.gpu || !rs_nd2.pointer) return false;
+        pointer_bytes = nd2_pointer_size(&rs_nd2.cursor);
+        if (!pointer_bytes) return false;
+        pointer_bytes += sizeof(ND2Pointer);
+        header.state.mode |= POINTER_MODE;
+    }
     if (rs_nd2.vram) header.state.mode |= VRAM_MODE;
     if (rs_nd2.submit) {
         if (rs_nd2.submit_status > ND2_UNSUPPORTED) return false;
@@ -234,9 +245,13 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE);
     if (rs_nd2.vram && !save_vram(file, &crc)) return false;
     if (nd2_paged(header.state.active)) {
+        if (pointer_bytes) {
+            if (statflag_write(file, &pointer_bytes, sizeof pointer_bytes)) return false;
+            crc = update_crc(crc, &pointer_bytes, sizeof pointer_bytes);
+        }
         uint32_t base = rs_nd2.scan_base;
         if (!rs_nd2.output || !nd2_scan_valid(&header.state, base) ||
             statflag_write(file, &base, sizeof(base))) return false;
@@ -256,7 +271,8 @@ bool rs_nd2_save(STFLAGH file)
             if (statflag_write(file, &rs_nd2.lfb, sizeof(ND2Lfb))) return false;
             crc = update_crc(crc, &rs_nd2.lfb, sizeof(ND2Lfb));
         }
-    } else if (rs_nd2.shape) {
+    }
+    if (rs_nd2.shape) {
         unsigned bytes = nd2_pointer_size(&rs_nd2.cursor);
         if (!bytes || statflag_write(file, &rs_nd2.cursor, sizeof(ND2Pointer)) ||
             statflag_write(file, rs_nd2.shape, bytes)) return false;
@@ -273,6 +289,8 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     uint32_t crc;
     if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header))) return false;
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
+    bool paged_pointer = !!(header.state.mode & POINTER_MODE);
+    if (paged_pointer && (!nd2_paged(header.state.active) || !rs_nd2.gpu || !rs_nd2.pointer)) return false;
     bool smooth = !!(header.state.mode & FILTER_MODE);
     if (smooth && (!rs_nd2.gpu || header.state.active != ND2_RGB565)) return false;
     bool expanded = !!(header.state.mode & VRAM_MODE);
@@ -280,7 +298,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
     unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
     if (result && !rs_nd2.submit) return false;
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
@@ -322,6 +340,13 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         sum = update_crc(sum, &saved, sizeof saved);
     }
     if (expanded && !load_vram(file, &sum, &extra, restore)) return false;
+    uint32_t pointer_bytes = 0;
+    if (paged_pointer) {
+        if (extra < sizeof pointer_bytes || statflag_read(file, &pointer_bytes, sizeof pointer_bytes) ||
+            pointer_bytes <= sizeof(ND2Pointer) || pointer_bytes > extra - sizeof pointer_bytes) return false;
+        extra -= sizeof pointer_bytes + pointer_bytes;
+        sum = update_crc(sum, &pointer_bytes, sizeof pointer_bytes);
+    }
     ND2Pointer cursor = {0};
     uint8_t *shape = NULL;
     uint32_t base = 0;
@@ -355,7 +380,9 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
                 !nd2_lfb_active_valid(&header.state, base, &lfb)) return false;
             sum = update_crc(sum, &lfb, sizeof lfb);
         }
-    } else if (extra) {
+        extra = pointer_bytes;
+    }
+    if (extra) {
         if (!rs_nd2.pointer || extra <= sizeof cursor || statflag_read(file, &cursor, sizeof cursor))
             return false;
         unsigned bytes = nd2_pointer_size(&cursor);
@@ -374,7 +401,10 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     }
     if (restore) {
         if (has_ramp) {
-            if (!rs_nd2.ramp && !(rs_nd2.ramp = malloc(sizeof ramp))) return false;
+            if (!rs_nd2.ramp && !(rs_nd2.ramp = malloc(sizeof ramp))) {
+                free(shape);
+                return false;
+            }
             *rs_nd2.ramp = ramp;
         } else {
             free(rs_nd2.ramp);

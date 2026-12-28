@@ -244,14 +244,17 @@ int main(int argc, char **argv)
                           strstr(argv[2], "-gpu1") ? 1 : 0;
         const char *color = ramp ? "\x33\x55\x42" : "\x00\xff\x00";
         if (smooth) color = ramp ? "\x37\x55\x42" : "\x04\xff\x00";
+        int overlay = strstr(argv[2], "-overlay") != NULL;
+        const char *visible = overlay ? "\xef\xcd\xab" : color;
         if (paged && !strncmp(argv[2], "save-", 5)) {
             REQUIRE(nd2_draw_test(strstr(argv[2], "-565") ? 3 : 4));
             if (ramp) REQUIRE(nd2_draw_test(5));
             if (smooth) REQUIRE(nd2_draw_test(6));
             if (linear) REQUIRE(nd2_lfb_test(0, paired));
             if (planes) REQUIRE(nd2_planes_test(planes, 0));
+            if (overlay) REQUIRE(nd2_shape_test(2));
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
-            REQUIRE(!memcmp(fb.pixels, color, 3));
+            REQUIRE(!memcmp(fb.pixels, visible, 3));
             REQUIRE(api->state_save(argv[3]) == NP2A_OK);
         } else if (!strcmp(argv[2], "save") || !strcmp(argv[2], "save-pointer")) {
             REQUIRE(api->state_save(argv[3]) == NP2A_OK);
@@ -276,7 +279,12 @@ int main(int argc, char **argv)
             REQUIRE(api->state_load(argv[3]) == NP2A_OK);
             if (paged) {
                 REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);
-                REQUIRE(fb.dirty && fb.size_changed && !memcmp(fb.pixels, color, 3));
+                REQUIRE(fb.dirty && fb.size_changed && !memcmp(fb.pixels, visible, 3));
+                if (overlay) {
+                    REQUIRE(nd2_shape_test(3));
+                    REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.dirty);
+                    REQUIRE(!memcmp(fb.pixels, color, 3));
+                }
                 if (linear) REQUIRE(nd2_lfb_test(1, paired));
                 if (planes) REQUIRE(nd2_planes_test(planes, 1));
             } else {

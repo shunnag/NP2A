@@ -47,12 +47,12 @@ static void move_pointer(ND2 *d, unsigned x, unsigned y)
     if (d->shape) d->dirty = true;
 }
 
-static unsigned pointer_command(ND2 *d)
+static unsigned pointer_command(ND2 *d, unsigned command)
 {
     PointerCommand q;
     uint32_t address = d->state.address;
     if (!d->pointer) return UNSUPPORTED;
-    if (!fetch(d, address, &q, sizeof q) || q.version != COMMAND_VERSION || q.command != POINTER ||
+    if (!fetch(d, address, &q, sizeof q) || q.version != COMMAND_VERSION || q.command != command ||
         q.size < sizeof q || q.size - 1 > UINT32_MAX - address) return INVALID;
     if (q.operation == SET_SHAPE || q.operation == SET_ALPHA) {
         // The 12-byte shape header begins at hot_x. Snapshot the entire
@@ -198,6 +198,29 @@ static void smooth565(uint32_t *restrict out, const uint8_t *restrict src, const
     }
 }
 
+// Overlay after filtering and gamma. Each update starts with the old
+// pointer area restored from the page that is actually on screen.
+static const uint32_t *overlay_pointer(ND2 *d, unsigned w, unsigned h)
+{
+    if (!d->shape) {
+        d->left = d->right = d->top = d->bottom = 0;
+        return d->output;
+    }
+    ND2Pointer p = d->cursor;
+    int x0 = p.x - p.hot_x, y0 = p.y - p.hot_y;
+    d->left = clamp_axis(x0, w);
+    d->right = clamp_axis(x0 + p.width, w);
+    d->top = clamp_axis(y0, h);
+    d->bottom = clamp_axis(y0 + p.height, h);
+    for (unsigned y = d->top; y < d->bottom; ++y) {
+        for (unsigned x = d->left; x < d->right; ++x) {
+            unsigned pos = y * w + x, bg = d->output[pos];
+            d->output[pos] = (bg & 0xff000000u) | pointer_pixel(d, x - x0, y - y0, bg);
+        }
+    }
+    return d->output;
+}
+
 // RGB565 belongs only to the RS miniport. Preserve both guest buffers
 // across flips. Expand just the changed words (including byte stores).
 static const uint32_t *rgb565_scanout(ND2 *d, unsigned base, unsigned width, unsigned count)
@@ -208,6 +231,12 @@ static const uint32_t *rgb565_scanout(ND2 *d, unsigned base, unsigned width, uns
         if (d->changed_start > base) first = (d->changed_start - base) / 2;
         if (d->changed_end < base + count * 2)
             last = d->changed_end <= base ? 0 : (d->changed_end - base + 1) / 2;
+        if (d->left < d->right && d->top < d->bottom) {
+            unsigned top = d->top * width + d->left;
+            unsigned end = (d->bottom - 1) * width + d->right;
+            if (first > top) first = top;
+            if (last < end) last = end;
+        }
     }
     const uint8_t *src = (const uint8_t *)d->pixels + base;
     if (d->smooth) {
@@ -233,7 +262,7 @@ static const uint32_t *rgb565_scanout(ND2 *d, unsigned base, unsigned width, uns
     d->composited = true;
     d->changed_start = ND2_SIZE;
     d->changed_end = 0;
-    return d->output;
+    return overlay_pointer(d, width, count / width);
 }
 
 // A static desktop needs only the previous cursor rectangle restored
@@ -250,52 +279,35 @@ const uint32_t *nd2_scanout(ND2 *d)
         else nd2_sync(d);
     }
     if (d->state.active == ND2_RGB565) return rgb565_scanout(d, base, w, w * h);
-    if (d->state.active == ND2_XRGB) {
-        const uint32_t *src = d->pixels + base / 4;
-        const ND2Ramp *r = d->ramp;
-        if (!r) return src;
-        if (d->composited && !d->dirty && !d->resized) return d->output;
+    const uint32_t *src = d->pixels + base / 4;
+    const ND2Ramp *r = d->state.active == ND2_XRGB ? d->ramp : NULL;
+    if (!r && (!d->shape || (d->state.active == ND2_XRGB && d->cursor.x == UINT16_MAX))) {
+        d->composited = false;
+        return src;
+    }
+    if (d->composited && !d->dirty && !d->resized) return d->output;
+    unsigned bytes = w * h * 4;
+    if (r) {
         for (unsigned i = 0; i < w*h; ++i) {
             uint32_t p = src[i];
             d->output[i] = (p & 0xff000000u) | (r->red[(p >> 16) & 255] << 16) |
                            (r->green[(p >> 8) & 255] << 8) | r->blue[p & 255];
         }
-        d->composited = true;
-        return d->output;
-    }
-    if (!d->shape) {
-        d->composited = false;
-        return d->pixels;
-    }
-    if (d->composited && !d->dirty && !d->resized) return d->output;
-    unsigned bytes = w * h * 4;
-    if (!d->composited || d->resized) {
-        memcpy(d->output, d->pixels, bytes);
-        d->composited = true;
+    } else if (!d->composited || d->resized) {
+        memcpy(d->output, src, bytes);
     } else {
-        unsigned end = d->changed_end < bytes ? d->changed_end : bytes;
-        unsigned start = d->changed_start;
+        unsigned end = d->changed_end < base + bytes ? d->changed_end : base + bytes;
+        unsigned start = d->changed_start > base ? d->changed_start : base;
         if (start < end)
-            memcpy((uint8_t *)d->output + start, (uint8_t *)d->pixels + start, end - start);
+            memcpy((uint8_t *)d->output + (start - base), (uint8_t *)d->pixels + start, end - start);
         for (unsigned y = d->top; y < d->bottom; ++y) {
             unsigned off = y * w + d->left;
-            memcpy(d->output + off, d->pixels + off, (d->right - d->left) * 4);
+            memcpy(d->output + off, src + off, (d->right - d->left) * 4);
         }
     }
+    d->composited = true;
     d->changed_start = ND2_SIZE;
     d->changed_end = 0;
-    ND2Pointer p = d->cursor;
-    int x0 = p.x - p.hot_x, y0 = p.y - p.hot_y;
-    d->left = clamp_axis(x0, w);
-    d->right = clamp_axis(x0 + p.width, w);
-    d->top = clamp_axis(y0, h);
-    d->bottom = clamp_axis(y0 + p.height, h);
-    for (unsigned y = d->top; y < d->bottom; ++y) {
-        for (unsigned x = d->left; x < d->right; ++x) {
-            unsigned pos = y * w + x, bg = d->pixels[pos];
-            d->output[pos] = (bg & 0xff000000u) | pointer_pixel(d, x - x0, y - y0, bg);
-        }
-    }
-    return d->output;
+    return overlay_pointer(d, w, h);
 }
 #endif

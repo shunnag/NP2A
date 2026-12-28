@@ -290,6 +290,7 @@ void APIENTRY DrvDisableDriver(void)
 #include "XPDM/ddraw.inc"
 #endif
 #ifdef RS_XPDM_GPU
+#include "XPDM/pointer.inc"
 BOOL APIENTRY DrvIcmSetDeviceGammaRamp(DHPDEV dh, ULONG format, LPVOID ramp)
 {
     _Static_assert(sizeof(GAMMARAMP) == 3 * 256 * 2, "NT5 RGB ramps");
@@ -385,6 +386,7 @@ BOOL APIENTRY DrvEnableDriver(ULONG version, ULONG size, DRVENABLEDATA *out)
         DRIVER(DrvEnableDirectDraw), DRIVER(DrvDisableDirectDraw), DRIVER(DrvGetDirectDrawInfo),
 #endif
 #ifdef RS_XPDM_GPU
+        DRIVER(DrvSetPointerShape), DRIVER(DrvMovePointer),
         DRIVER(DrvEscape),
         DRIVER(DrvIcmSetDeviceGammaRamp),
 #endif

@@ -150,6 +150,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
 {
     const Size size = modes[i];
     if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
+    bool reset_pointer = nd2_paged(kind) || nd2_paged(d->state.active);
     d->state.mode = i;
     d->state.active = kind;
     d->smooth = false;
@@ -159,7 +160,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     free(d->ramp);
     d->ramp = NULL;
     d->composited = false;
-    if (nd2_paged(kind)) {
+    if (reset_pointer) {
         free(d->shape);
         d->shape = NULL;
         d->cursor = (ND2Pointer){0};
@@ -939,6 +940,12 @@ static unsigned command(ND2 *d, unsigned op)
         // submission must not race the scheduled page or its render ID.
         if (d->swap.request && (op == ND2_RECT || op == BLIT || op == GDI)) return INVALID;
     }
+    if (op == ND2_SET_POINTER) {
+        // A pointer packet lives in guest RAM. It does not read or write
+        // the page still owned by an in-flight draw.
+        if (!d->gpu || !d->output || !nd2_paged(d->state.active)) return UNSUPPORTED;
+        return pointer_command(d, op);
+    }
     if (op == ND2_SET_RAMP) return set_ramp(d);
     if (op == ND2_FILTER_ON || op == ND2_FILTER_OFF) {
         if (!d->gpu || !d->output || d->state.active != ND2_RGB565) return UNSUPPORTED;
@@ -962,7 +969,7 @@ static unsigned command(ND2 *d, unsigned op)
     if (op == BLIT) return blit(d);
     if (op == GDI) return gdi(d);
     if (op == OUTPUT) return output_rect(d);
-    if (op == POINTER) return pointer_command(d);
+    if (op == POINTER) return pointer_command(d, op);
     unsigned size;
     switch (op) {
     case TEST: size = 20; break;
@@ -1081,7 +1088,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_GPU_FEATURES3: return d->gpu ? ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC |
                                           ND2_PS2_DYNAMIC | ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 |
                                           ND2_FLOAT_TEXTURES | ND2_FLOAT_TARGETS | ND2_MIXED_TARGETS | ND2_GLIDE_DITHER | ND2_LINES | ND2_POLYGON_FILL | ND2_SMOOTH_LINES |
-                                          (d->output ? ND2_SMOOTH_565 : 0) : 0;
+                                          (d->output ? ND2_SMOOTH_565 : 0) |
+                                          (d->output && d->pointer ? ND2_PAGE_CURSOR : 0) : 0;
     case ND2_GPU_FEATURES2:
         return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | ND2_MRT | ND2_PIXEL_PIPE | ND2_LFB_READBACK |
                         ND2_VOLUME | ND2_GLIDE_TMU | ND2_AUTOGEN | ND2_VOLUME_FORMATS | ND2_VS2X | ND2_GLIDE_FOG |
@@ -1127,6 +1135,11 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
     case 0x18:
         if (value == 2) {
             if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
+            if (nd2_paged(s->active)) {
+                free(d->shape);
+                d->shape = NULL;
+                d->cursor = (ND2Pointer){0};
+            }
             s->active = 0;
             d->smooth = false;
             if (s->mode >= DESKTOP_COUNT) s->mode = 0;

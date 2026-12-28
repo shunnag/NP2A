@@ -1461,6 +1461,69 @@ static void display_ramps(void)
     puts("NPDISP RS: 131072 ramp samples, raw VRAM, fades and NT5 restores OK");
 }
 
+static void paged_pointer(void)
+{
+    enum { W = 640, H = 480 };
+    assert(device.gpu && device.pointer && !device.state.active);
+    assert(command(ND2_SET_POINTER) == ND2_UNSUPPORTED);
+    for (unsigned bits = 16; bits <= 32; bits += 16) {
+        unsigned step = bits/8;
+        put(8,W); put(12,H); put(16,bits); put(20,W*step);
+        put(24,bits == 16 ? ND2_RGB565 : ND2_XRGB);
+        assert(nd2_features3(get(ND2_GPU_FEATURES3),ND2_PAGE_CURSOR));
+        device.pointer = false;
+        assert(!nd2_features3(get(ND2_GPU_FEATURES3),ND2_PAGE_CURSOR));
+        assert(command(ND2_SET_POINTER) == ND2_UNSUPPORTED);
+        device.pointer = true;
+        unsigned red = bits == 16 ? 0xf800 : 0xff0000;
+        unsigned green = bits == 16 ? 0x07e0 : 0x00ff00;
+        for (unsigned i=0; i<8; ++i) {
+            nd2_write(&device,ND2_BASE+i*step,step,red);
+            nd2_write(&device,ND2_BASE+ND2_DD_FIRST+i*step,step,green);
+        }
+        // A two-pixel monochrome cursor. Invert the first dot, force
+        // white on the second. Clip its leftmost dot at the hot spot.
+        uint32_t q[] = {0x10000,48,ND2_SET_POINTER,1,0,0,32,16};
+        uint16_t image[] = {1,0,2,1,2,0x101,0x80,0xc0};
+        memcpy(ram+PACKET,q,sizeof q);
+        memcpy(ram+PACKET+sizeof q,image,sizeof image);
+        assert(command(0x16) == ND2_UNSUPPORTED && command(ND2_SET_POINTER) == ND2_OK);
+        const uint32_t *p = nd2_scanout(&device);
+        assert(p[0] == 0xffffff && p[1] == 0xff0000);
+        device.resized = device.dirty = false;
+        q[1] = 32; q[3] = 2; q[4] = 3;
+        memcpy(ram+PACKET,q,sizeof q);
+        assert(command(ND2_SET_POINTER) == ND2_OK && device.dirty);
+        p = nd2_scanout(&device);
+        assert(p[0] == 0xff0000 && p[2] == 0x00ffff && p[3] == 0xffffff);
+        device.dirty = false;
+        assert(nd2_scanout(&device)[2] == 0x00ffff);
+        put(ND2_SCAN,ND2_DD_FIRST);
+        p = nd2_scanout(&device);
+        assert(p[0] == 0x00ff00 && p[2] == 0xff00ff && p[3] == 0xffffff);
+        device.dirty = false;
+        nd2_write(&device,ND2_BASE+ND2_DD_FIRST+2*step,step,red);
+        assert(nd2_scanout(&device)[2] == 0x00ffff);
+        q[3] = 3;
+        memcpy(ram+PACKET,q,sizeof q);
+        assert(command(ND2_SET_POINTER) == ND2_OK);
+        p = nd2_scanout(&device);
+        assert(p[2] == 0xff0000 && p[3] == 0x00ff00);
+        for (unsigned i=0; i<8; ++i) {
+            assert(nd2_read(&device,ND2_BASE+i*step,step) == red);
+            assert(nd2_read(&device,ND2_BASE+ND2_DD_FIRST+i*step,step) == (i==2 ? red : green));
+        }
+        q[3] = 2;
+        memcpy(ram+PACKET,q,sizeof q);
+        assert(command(ND2_SET_POINTER) == ND2_OK && nd2_scanout(&device)[2] == 0x00ffff);
+        q[3] = 4;
+        memcpy(ram+PACKET,q,sizeof q);
+        assert(command(ND2_SET_POINTER) == ND2_OK && !device.shape && nd2_scanout(&device)[2] == 0xff0000);
+        put(24,2);
+    }
+    puts("RS-GPU: pointer hot spot, move, hide, clear, 16/32-bit page flips and untouched VRAM OK");
+}
+
 static uint64_t scan_tick;
 static uint32_t scan_hz;
 static unsigned scan_reads, scan_polls;
@@ -2149,6 +2212,7 @@ int main(void)
     dd_rectangles(16);
     video_filter();
     display_ramps();
+    paged_pointer();
     scan_timing();
     first_frame();
     event_wait();
