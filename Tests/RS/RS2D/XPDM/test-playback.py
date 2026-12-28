@@ -431,6 +431,41 @@ def event(i):
 with TemporaryDirectory() as folder:
     log = Path(folder) / "app"
     final = log.with_suffix(".png")
+    track = app["save_black_intervals"]
+    black = log.with_suffix(".frames.json")
+
+    def page(i, now, dark, flip=0, render=0):
+        return (f"RS-Frame seq={i} ns={now} width=640 height=480 flip={flip} "
+                f"render={render} black={dark}\n").encode()
+
+    a = page(1, 5000, 0, 1, 7)
+    b = page(2, 6000, 1)
+    c = page(3, 30000, 1, 1, 8)
+    e = page(4, 1006000, 0, 1, 9)
+    for data in [b"", a, a+c, b+a, a+page(2,4000,1), a+page(2,6000,1,0,2),
+                 a+b+c+e[:-1], a+b+c+e+b"RS-Frame secret\n", a+b+c+c]:
+        log.write_bytes(data)
+        try:
+            track(log, black, 2)
+        except SystemExit:
+            assert not black.exists()
+        else:
+            raise AssertionError(data)
+    log.write_bytes(b"private/path\n" + a+b+c+e+page(5, 1007000, 1))
+    stats = track(log, black, 3)
+    assert S_IMODE(black.stat().st_mode) == 0o600 and b"private" not in black.read_bytes()
+    assert stats["black_pages"] == 3 and stats["flips"] == 3 and stats["pages"] == 5
+    complete, open_end = stats["intervals"]
+    assert complete == dict(first=2, start_ns=6000, start_size=[640,480], previous_render=7,
+                            first_render=8, last_render=8, pages=2, flips=1, end_ns=1006000,
+                            duration_ms=1., next_render=9)
+    assert open_end["duration_ms"] is None and open_end["end_ns"] is None
+    try:
+        track(log, black, 3)
+    except FileExistsError:
+        pass
+    else:
+        raise AssertionError("overwrote an existing screen history")
     parse = app["extra_shots"]
     assert parse([], 100, None) == {}
     assert parse([f"50={log}=1.png", f"2={log}2.png"], 100, final) == {
@@ -632,6 +667,8 @@ with TemporaryDirectory() as folder:
     dummy.touch()
     window_args = ["--disk", str(dummy), "--display", "rs-gpu"]
     base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
+    valid_black = log.with_suffix(".black.json")
+    assert app["options"]([*base_args, "--black-log", str(valid_black)]).black_log == valid_black
     default = app["options"](base_args)
     assert default.playback_timeout is None and default.timeout == 720
     slow = app["options"]([*base_args, "--playback-timeout", "2400"])
@@ -935,6 +972,7 @@ with TemporaryDirectory() as folder:
         (["--playback-timeout", "4294967296"], b"--playback-timeout requires"),
         (["--presentation-window", "--presentation-start", "0"], b"a positive frame"),
         (["--presentation-window", "--presentation-start", "12000", "--frames", "12000"], b"a positive frame"),
+        (["--black-log", "a.json"], b"--black-log requires"),
         (["--presentation-window"], b"requires --flips and --gpu-log"),
         (["--presentation-window", "--flips"], b"requires --flips and --gpu-log"),
         ([], b"requires --display rs-gpu"),

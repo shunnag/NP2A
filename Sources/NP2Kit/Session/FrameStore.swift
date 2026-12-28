@@ -104,6 +104,41 @@ struct FramePublisher {
     }
 }
 
+/// Optional headless playback diagnostic. Ignore alpha, row padding and
+/// invisible pixels. The caller validates the row spans before publishing.
+/// No pixel values or window content are written to the timing stream.
+enum FrameBlackness {
+    static func isBlack(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer) -> Bool {
+        for y in 0..<height {
+            var i = y * bytesPerRow
+            for _ in 0..<(width / 2) {
+                if pixels.loadUnaligned(fromByteOffset: i, as: UInt64.self) & 0x00ff_ffff_00ff_ffff != 0 { return false }
+                i += 8
+            }
+            if !width.isMultiple(of: 2) && pixels.loadUnaligned(fromByteOffset: i, as: UInt32.self) & 0x00ff_ffff != 0 {
+                return false
+            }
+        }
+        return true
+    }
+
+    static func isBlack(width: Int, height: Int, native: RGB565Planes) -> Bool {
+        for y in 0..<height {
+            let page = y.isMultiple(of: 2) ? native.primary : native.odd ?? native.primary
+            let row = page + (native.odd == nil ? y : y / 2) * native.pitch
+            for x in 0..<width where row[x] != 0 { return false }
+        }
+        return true
+    }
+
+    static func record(_ sequence: UInt64, time: UInt64, width: Int, height: Int,
+                       flip: Bool, renderID: UInt64, black: Bool) {
+        let event = "RS-Frame seq=\(sequence) ns=\(time) width=\(width) height=\(height) " +
+            "flip=\(flip ? 1 : 0) render=\(renderID) black=\(black ? 1 : 0)\n"
+        FileHandle.standardError.write(Data(event.utf8))
+    }
+}
+
 /// Holds a copy of the most recent completed frame.
 ///
 /// The facade's framebuffer pointer is only valid until the next
@@ -168,6 +203,7 @@ public final class FrameStore: Sendable {
         }
     }
 
+    private let traceBlack = ProcessInfo.processInfo.environment["NP2A_RS_FRAME_BLACK"] == "1"
     private let storage: Mutex<Storage>
 
     public init() { storage = Mutex(Storage()) }
@@ -223,7 +259,7 @@ public final class FrameStore: Sendable {
                 }
             }
         }
-        storage.withLock { s in
+        let published = storage.withLock { s in
             s.beginPublication()
             s.shared = s.pool?.write(width: width, height: height, copy)
             if s.shared == nil {
@@ -241,13 +277,22 @@ public final class FrameStore: Sendable {
             }
             s.renderID = flip ? renderID : 0
             s.sequence &+= 1
+            return s.sequence
+        }
+        // The emulation thread still owns this source. Do not hold
+        // the renderer lock during an optional scan or log write.
+        if traceBlack {
+            let time = DispatchTime.now().uptimeNanoseconds
+            let black = FrameBlackness.isBlack(width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels)
+            FrameBlackness.record(published, time: time, width: width, height: height,
+                                  flip: flip, renderID: flip ? renderID : 0, black: black)
         }
     }
 
     func publish(width: Int, height: Int, native: RGB565Planes) {
         guard (1...1024).contains(width), (1...768).contains(height),
               (width...1024).contains(native.pitch) else { return }
-        storage.withLock { s in
+        let published = storage.withLock { s in
             s.beginPublication()
             s.packed = s.packedPool?.write(width: width, height: height) { dest in
                 native.copyPacked(width: width, height: height, to: dest)
@@ -262,6 +307,13 @@ public final class FrameStore: Sendable {
             s.height = height
             s.bytesPerRow = width * 4
             s.sequence &+= 1
+            return s.sequence
+        }
+        if traceBlack {
+            let time = DispatchTime.now().uptimeNanoseconds
+            let black = FrameBlackness.isBlack(width: width, height: height, native: native)
+            FrameBlackness.record(published, time: time, width: width, height: height,
+                                  flip: false, renderID: 0, black: black)
         }
     }
 

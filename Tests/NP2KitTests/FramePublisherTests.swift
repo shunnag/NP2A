@@ -4,6 +4,57 @@ import Testing
 @testable import NP2Kit
 
 struct FramePublisherTests {
+    @Test
+    func blackFrameIgnoresAlphaPaddingAndUnalignedStorage() {
+        for width in 1...6 {
+            let stride = 4 * width + 5
+            // The final row intentionally ends immediately after its last pixel.
+            var frame = [UInt8](repeating: 255, count: 1 + stride * 2 + 4 * width)
+            for y in 0..<3 {
+                for x in 0..<width {
+                    for c in 0..<3 { frame[1 + y*stride + x*4 + c] = 0 }
+                }
+            }
+            func black(_ data: [UInt8]) -> Bool {
+                data.withUnsafeBytes {
+                    FrameBlackness.isBlack(width: width, height: 3, bytesPerRow: stride,
+                                           pixels: UnsafeRawBufferPointer(rebasing: $0[1...]))
+                }
+            }
+            #expect(black(frame))
+            for y in 0..<3 {
+                for x in 0..<width {
+                    for c in 0..<3 {
+                        let index = 1 + y*stride + x*4 + c
+                        frame[index] = 1
+                        #expect(!black(frame))
+                        frame[index] = 0
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    func blackFrameCoversBothPackedBoardsAndOddHeights() {
+        var data: [UInt16] = [0,0,42, 0,0,42, 0,0,42, 0,0,42, 0,0]
+        func black(_ split: Bool) -> Bool {
+            data.withUnsafeBufferPointer { bytes in
+                let start = bytes.baseAddress!
+                let planes = RGB565Planes(primary: start, odd: split ? start + 9 : nil, pitch: 3)
+                return FrameBlackness.isBlack(width: 2, height: 5, native: planes)
+            }
+        }
+        #expect(black(false))
+        #expect(black(true))
+        for y in 0..<5 {
+            data[y*3+1] = 1
+            #expect(!black(false))
+            #expect(!black(true))
+            data[y*3+1] = 0
+        }
+    }
+
     private static func offer(_ value: UInt8, to publisher: inout FramePublisher, at now: UInt64,
                               mode: SpeedMode, dirty: Bool, resized: Bool = false, force: Bool = false,
                               flipped: Bool = false) {

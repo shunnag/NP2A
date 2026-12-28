@@ -39,6 +39,53 @@ def private_output(path):
     return open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
 
 
+def save_black_intervals(log, target, required_flips):
+    """Time black pages published to the Mac frame store, including GDI draws."""
+    # Reject gaps, truncated records and impossible links. Never export arbitrary
+    # log strings. A run can start or finish on black, outside a D3D scene.
+    pattern = re.compile(rb"RS-Frame seq=(\d{1,20}) ns=(\d{1,20}) width=(\d{1,5}) height=(\d{1,5}) "
+                         rb"flip=([01]) render=(\d{1,20}) black=([01])\n")
+    intervals = []
+    active = None
+    first = last = count = flips = pages = last_render = 0
+    with log.open("rb") as stream:
+        for raw in stream:
+            if not raw.startswith(b"RS-Frame "):
+                continue
+            match = pattern.fullmatch(raw)
+            require(match, "Invalid frame publication record")
+            seq, now, w, h, flip, render, black = map(int, match.groups())
+            require(seq == count + 1 and 0 < now < 1 << 64 and now >= last and
+                    0 < w <= 32768 and 0 < h <= 32768 and render < 1 << 64 and (flip or not render),
+                    "Invalid frame publication sequence")
+            first = first or now
+            last, count = now, seq
+            flips += flip
+            if black:
+                if active is None:
+                    active = dict(first=seq, start_ns=now, start_size=[w, h], previous_render=last_render,
+                                  first_render=0, last_render=0, pages=0, flips=0, end_ns=None,
+                                  duration_ms=None, next_render=None)
+                    intervals.append(active)
+                pages += 1
+                active["pages"] += 1
+                active["flips"] += flip
+                if render:
+                    active["first_render"] = active["first_render"] or render
+                    active["last_render"] = render
+            elif active is not None:
+                active.update(end_ns=now, next_render=render,
+                              duration_ms=(now - active["start_ns"]) / 1e6)
+                active = None
+            last_render = render or last_render
+    require(count and flips >= required_flips, "Missing frame publication records")
+    result = dict(first_ns=first, last_ns=last, pages=count, flips=flips,
+                  black_pages=pages, intervals=intervals)
+    with private_output(target) as out:
+        out.write((json.dumps(result, indent=2) + "\n").encode("ascii"))
+    return result
+
+
 def save_timing(log, target):
     # Never copy the app log, which can include private paths. Keep both
     # frame and mode records. A broken record must invalidate the result.
@@ -1257,6 +1304,8 @@ def playback(args, binary, path, profile=None):
     env["NP2A_RS_STATS"] = "1"
     if profile is not None:
         env["LLVM_PROFILE_FILE"] = str(path / "cpu.profraw")
+    if args.black_log:
+        env["NP2A_RS_FRAME_BLACK"] = "1"
     if args.gpu_log or args.game_modes:
         env["NP2A_RS_GPU_TIMING"] = "1"
     if args.flips or args.game_modes:
@@ -1325,6 +1374,10 @@ def playback(args, binary, path, profile=None):
         print(f"RS-GPU page flips published: {r['pageFlipsPublished']}, Metal uploads: {r['renderer']['uploads']}")
     if args.game_modes:
         check_game_modes(path, bool(args.glide_fd))
+    if args.black_log:
+        stats = save_black_intervals(path / "log", args.black_log, r.get("pageFlipsPublished", 0))
+        print(f"Frame store: {stats['black_pages']} black of {stats['pages']} publications, "
+              f"{len(stats['intervals'])} black intervals")
     if args.gpu_log:
         count = save_timing(path / "log", args.gpu_log)
         print(f"RS-GPU presentations: {count}")
@@ -1515,6 +1568,7 @@ def options(argv=None, *, training=False):
                    help="delay showing the panel until FRAME, before the first timed RS-GPU flip")
     p.add_argument("--presentation-window", action="store_true",
                    help="show the Windows guest on this Mac in a nonactivating MTKView panel for display timing")
+    p.add_argument("--black-log", type=Path, help="record all-black frame store intervals in a new private JSON file")
     p.add_argument("--gpu-log", type=Path, help="save only host timing events for Scripts/report-rs-gpu")
     p.add_argument("--issue", action="store_true", help="enable the experimental RS-CPU instruction costs")
     p.add_argument("--slice", type=int, choices=(1, 4, 16, 64), help="set the single-active-CPU slice experiment")
@@ -1764,6 +1818,9 @@ def options(argv=None, *, training=False):
         args.shot_at = extra_shots(args.shot_at, args.frames, args.final_png)
     except ValueError as error:
         p.error(str(error))
+    if args.black_log and (args.black_log.suffix.lower() != ".json" or os.path.lexists(args.black_log)
+                           or not args.flips or not args.gpu_log):
+        p.error("--black-log requires --flips, --gpu-log and an unused .json path")
     if args.gpu_log and (args.gpu_log.suffix.lower() != ".log" or os.path.lexists(args.gpu_log)
                          or args.display not in ("rs-gpu", "npdisp")):
         p.error("--gpu-log requires an unused .log path and --display rs-gpu or npdisp")
