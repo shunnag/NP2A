@@ -392,3 +392,155 @@ static void mesh_adjacent_mips(void)
     free(d.pixels);
     free(d.gpu);
 }
+
+enum { POLE_PS14, POLE_PS20, POLE_CROSS, POLE_DIFFUSE, POLE_SECONDARY, POLE_PROGRAMS };
+
+static void mesh_pole_program(RS8PS20State *wide, unsigned shader)
+{
+    RS8PSState *ps = &wide->base;
+    if (shader == POLE_PS14) {
+        RS8PS14Code fn = {.size = 4, .code = {RS8_PS14,66,0x800f0000,0xb0e40000}};
+        assert(rs8_ps14_decode(&ps->program, &fn));
+        return;
+    }
+    RS8PS20Info info;
+    if (shader == POLE_PS20) {
+        RS8PS20Code fn = {.size=13, .code={
+            0x0200001f,0x80000000,0xb00f0000, 0x0200001f,0x90000000,0xa00f0800,
+            0x03000042,0x800f0000,0xb0e40000,0xa0e40800, 0x02000001,0x800f0800,0x80e40000}};
+        assert(rs8_ps20_decode(&info, wide->inst, &fn));
+    } else if (shader == POLE_CROSS) {
+        // DSY(DSX(U)) must be zero on this axis-aligned ramp.
+        // This also consumes the diagonally opposite helper lane.
+        const unsigned cross[] = {
+            0x0200001f,0x80000000,0xb00f0000,
+            0x0200005b,0x800f0000,0xb0e40000,
+            0x0200005c,0x800f0001,0x80e40000,
+            0x02000023,0x800f0001,0x80e40001,
+            0x03000002,0x800f0800,0xa0e40000,0x81000001};
+        assert(rs8_ps20_stream(&info, wide->inst, cross, sizeof cross / 4, 2));
+        wide->constants[0] = (RS8Color)1.f;
+    } else {
+        // Absolute derivative of v0.r or v1.r along the chosen axis.
+        unsigned secondary = shader == POLE_SECONDARY;
+        const unsigned slope[] = {
+            0x0200001f,0x80000000,0x900f0000 + secondary,
+            0x0200005b,0x800f0000,0x90e40000 + secondary,
+            0x0200005c,0x800f0001,0x90e40000 + secondary,
+            0x03000002,0x800f0002,0x80e40000,0x80e40001,
+            0x02000023,0x800f0002,0x80e40002,
+            0x02000001,0x800f0800,0x80000002};
+        assert(rs8_ps20_stream(&info, wide->inst, slope, sizeof slope / 4, 2));
+    }
+    if (shader >= POLE_CROSS) assert(info.dependent == RS8_PS2A_QUAD);
+    wide->helpers = info.dependent;
+    wide->outputs = info.outputs;
+    ps->model20 = 1;
+    ps->program.count = info.count;
+    ps->program.coords = info.coords;
+    ps->program.samples = info.samples;
+}
+
+// Along the chosen axis, interpolate U with a slope of
+// four texels at the centre. An adjacent helper at RHW == 0 or -2
+// must use the local slope (mip 2). At RHW == 1/2 the actual finite
+// difference is eight texels (mip 3). Include both quad parities,
+// both windings, a constant-W control and both shader models.
+static void mesh_helper_poles(unsigned shader, bool replay, unsigned samples)
+{
+    enum { C = 16, N = 8, W = C*N, F = C*C };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(samples, ND2_GPU_BYTES), .gpu_capacity = samples};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_VS_DRAW, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = W, .height = W, .stride = 24, .fvf = 3,
+        .vertices = 0x100000, .bytes = 3*F*24, .indices = 0x110000, .index_stride = 6,
+        .primitive = RS8_SINGLE, .count = F, .style = {.shade = 2, .cull = 1}};
+    RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
+    RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+    *vs = (RS8VSCode){.input = {4,(16<<8)+2}, .size = 6, .code = {
+        1,0xc00f0000,0x90e40000, 1,0xe00f0000,0x90e40001}};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    bool color = shader == POLE_DIFFUSE || shader == POLE_SECONDARY;
+    if (color) {
+        q.style.shade = RS8_SHADE_PERSPECTIVE;
+        vs->code[4] = shader == POLE_DIFFUSE ? 0xd00f0000 : 0xd00f0001;
+    }
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    unsigned px[F], py[F], expected[F];
+    for (unsigned i = 0; i < F; ++i) {
+        unsigned mode = (i >> 3) & 3;
+        bool vertical = i & 4;
+        px[i] = (i%C)*N + 4 - (i & 1);
+        py[i] = (i/C)*N + 4 - ((i>>1) & 1);
+        expected[i] = shader == POLE_CROSS ? 0xffffff : (mode == 2 ? 4 : 3)*0x1f1f1fu;
+        // The colour ramp runs from 0 to 1. Its slopes are 2/3,
+        // 4/5, 2/3 and 1/2 after perspective division.
+        if (color) expected[i] = (mode == 1 ? 204u : mode == 3 ? 128u : 170u)*0x010101u;
+        // At distance h into the pair, RHW = 1 - s*h, where
+        // s = 1, 3, 1/2 or 0. The numerator U*RHW = h/16.
+        for (unsigned j = 0; j < 3; ++j) {
+            float h = j ? (mode == 0 ? .5f : mode == 1 ? .25f : 1.f) :
+                          (mode == 2 ? -2.f : -1.f);
+            float w = mode == 3 ? 1.f : mode == 1 ? (j ? 4.f : .25f) : (j ? 2.f : .5f);
+            float side = j == 1 ? -2.f : j == 2 ? 2.f : 0.f;
+            float x = px[i] + (vertical ? side : (i & 1 ? -h : h));
+            float y = py[i] + (!vertical ? side : (i & 2 ? -h : h));
+            float *v = (float *)(input + (3*i+j)*24);
+            v[0] = (x*2/W-1)*w;
+            v[1] = (1-y*2/W)*w;
+            v[2] = .25f*w;
+            v[3] = w;
+            v[4] = color ? j != 0 : h*w/16.f;
+            v[5] = .5f;
+            ix[3*i+j] = 3*i + (j && (i&32) ? 3-j : j);
+        }
+    }
+    RS8PS20State wide = {0};
+    RS8PSState *ps = &wide.base;
+    mesh_pole_program(&wide, shader);
+    if (ps->program.samples) {
+        RS8Image *im = ps->map[0].face;
+        *im = (RS8Image){.width = 64, .height = 1, .format = RS8_8888};
+        ps->map[0].stage = (RS8Stage){.u = 1, .v = 1, .min = 1, .mag = 1, .mip = 2};
+        unsigned at = XPDM_HEAP;
+        for (unsigned n = 64; n; n >>= 1) {
+            assert(rs8_append_level(im, at, n*4));
+            for (unsigned j = 0; j < n; ++j) d.pixels[at/4+j] = 0xff000000u | im->levels*0x1f1f1fu;
+            at += n*4;
+        }
+    }
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    if (samples > 1)
+        target.aa = (samples == 2 ? RS8_AA2 : RS8_AA4) | (((1u << samples)-1u) << RS8_AA_SHIFT);
+    RS8Stats before = rs8_stats;
+    assert(rs8_mesh_program(&d, &target, &t, &bind, ps));
+    memset(input, 0xcc, MESH8_DATA);
+    mesh_error = replay;
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay*samples);
+    assert(rs8_stats.metal == before.metal + (replay ? 0 : F*samples));
+    for (unsigned k = 0; k < samples; ++k) {
+        RS8View view = rs8_sample_view(target.view[0], k);
+        RS8Offset p = rs8_offset(samples-1+k);
+        for (unsigned i = 0; i < F; ++i) {
+            // Only the steepest triangle ends within the coverage
+            // pattern. The right/bottom edge is excluded on equality.
+            int d = i & 4 ? p.y : p.x;
+            bool reverse = i & 4 ? i & 2 : i & 1;
+            bool covered = ((i >> 3) & 3) != 1 || (reverse ? d >= -64 : d < 64);
+            uint32_t want = covered ? expected[i] : 0;
+            uint32_t value = view.xrgb[py[i]*view.stride+px[i]];
+            if (value != want)
+                fprintf(stderr, "pole shader=%u replay=%u %ux sample=%u i=%u at %u,%u: %06x expected %06x\n",
+                        shader, replay, samples, k, i, px[i], py[i], value, want);
+            assert(value == want);
+        }
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}

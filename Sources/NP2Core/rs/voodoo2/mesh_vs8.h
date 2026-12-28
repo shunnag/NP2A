@@ -16,7 +16,7 @@
         float4 position [[position]];
         float4 diffuse [[center_no_perspective]];
         float4 secondary [[center_no_perspective]];
-        float4 diffuseP, secondaryP;
+        UV diffuseP, secondaryP;
         UV t0, t1, t2, t3, t4, t5, t6, t7;
         uint material [[flat]];
         uint wide [[flat]];
@@ -202,6 +202,30 @@
                                  constant VSProgram &vs [[buffer(2)]]) {
         return vsRaster(vsFast(id, raw, c, vs), c);
     }
+    // For A/R with R = 1/W, the difference to a lane across R = 0
+    // is singular. Match rs8_quad_steps and rs8_quad_corner by taking
+    // the derivative at the centre. Sample 1/16 pixel in the opposite
+    // direction, so R stays positive even at a pole exactly one pixel
+    // away. Multiply the difference by (R - dR/16) / (-R/16).
+    inline void vsLocalStep(thread RS8PSUV &dest, thread const RS8PSUV &origin, VSInput v,
+                            float2 shift, float2 direction, float r, float delta,
+                            thread float4 &dc, thread float4 &ds, thread const VSOutput &center,
+                            constant Style &style) {
+        float2 p = shift + direction * (1.f/16.f);
+        RS8PSUV sample = {{meshTexture(v.t0,p), meshTexture(v.t1,p),
+                           meshTexture(v.t2,p), meshTexture(v.t3,p),
+                           meshTexture(v.t4,p), meshTexture(v.t5,p),
+                           meshTexture(v.t6,p), meshTexture(v.t7,p)}};
+        float scale = delta / r - 16.f;
+        for (uint j = 0; j < (indexedPS20 ? 8u : 6u); ++j)
+            dest.t[j] = origin.t[j] + scale * (sample.t[j] - origin.t[j]);
+        if (indexedPS20 && style.shade == RS8_SHADE_PERSPECTIVE) {
+            dc = scale * (meshTexture(v.diffuseP, p) - center.diffuseP);
+            float fog = ds.w;
+            ds = scale * (meshTexture(v.secondaryP, p) - center.secondaryP);
+            if (style.fog == 1) ds.w = fog;
+        }
+    }
     fragment RasterColor rs8VSFragment(VSInput srcIn [[stage_in]], RasterColor pixel,
                                         constant float2 &shift [[buffer(7)]],
                                         bool front [[front_facing]],
@@ -209,7 +233,11 @@
                                         constant Material &m [[buffer(3)]],
                                         device const uchar *ram [[buffer(2)]]) {
         if (!MESH_VALID) return pixel;
-        VSOutput v = {srcIn.position, srcIn.diffuse, srcIn.secondary, srcIn.diffuseP, srcIn.secondaryP,
+        // Shader model 2 derivatives use the pixel centre across
+        // shifted coverage passes, just like texture coordinates.
+        float2 colorShift = indexedPS20 ? shift : float2(0.f);
+        VSOutput v = {srcIn.position, srcIn.diffuse, srcIn.secondary,
+                      meshTexture(srcIn.diffuseP,colorShift), meshTexture(srcIn.secondaryP,colorShift),
                       meshTexture(srcIn.t0,shift), meshTexture(srcIn.t1,shift),
                       meshTexture(srcIn.t2,shift), meshTexture(srcIn.t3,shift),
                       meshTexture(srcIn.t4,shift), meshTexture(srcIn.t5,shift),
@@ -242,6 +270,20 @@
                 colors.dxy = quad_shuffle_xor(v.diffuse, 3) - v.diffuse;
                 colors.sxy = quad_shuffle_xor(v.secondary, 3) - v.secondary;
                 colors.phase = (uint(v.position.x) & 1) | ((uint(v.position.y) & 1) << 1);
+            }
+            float2 dw = float2(dfdx(v.position.w), dfdy(v.position.w));
+            float r = v.position.w - dot(dw, shift);
+            float2 delta = sign * dw;
+            if (r > 0.f) {
+                if (r + delta.x <= 0.f)
+                    vsLocalStep(q[1], q[0], srcIn, shift, float2(sign.x,0.f), r, delta.x,
+                                colors.dx, colors.sx, v, s);
+                if (r + delta.y <= 0.f)
+                    vsLocalStep(q[2], q[0], srcIn, shift, float2(0.f,sign.y), r, delta.y,
+                                colors.dy, colors.sy, v, s);
+                if (indexedPS20 && r + (delta.x + delta.y) <= 0.f)
+                    vsLocalStep(q[3], q[0], srcIn, shift, sign, r, delta.x + delta.y,
+                                colors.dxy, colors.sxy, v, s);
             }
         }
         device const RS8PSState *ps = (variant == 1 || directDXT5 || indexedPS14 || indexedPS20) && m.program ?

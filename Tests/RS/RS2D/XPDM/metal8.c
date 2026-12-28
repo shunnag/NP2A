@@ -1464,6 +1464,12 @@ int main(void)
     for (unsigned i = 0; i < 8; ++i) mesh_alpha_perspective(true, i & 1, i & 2, i & 4, true);
     puts("RS-GPU perspective alpha, D16 and D24S8: fixed and programmable vertices agree with replay");
     mesh_adjacent_mips();
+    for (unsigned n = 1; n <= 4; n *= 2)
+        for (unsigned i = 0; i < POLE_PROGRAMS; ++i) {
+            mesh_helper_poles(i, false, n);
+            mesh_helper_poles(i, true, n);
+        }
+    puts("RS-GPU ps_1_4 to ps_2_a: 17920 helper-lane samples exact on Metal and replay");
     puts("RS-GPU derivatives at shared edges, repeated UVs and guard-band mips exact on Metal and replay");
     mesh_target_alpha();
     puts("RS-GPU 1179648 ARGB pixels with common and separate blending, Metal indexed/projected, compute and replay exact");
