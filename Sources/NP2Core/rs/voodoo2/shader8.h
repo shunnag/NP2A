@@ -476,9 +476,14 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             lo = sample.low;
         }
         uint j = s.shade == 1 ? 0 : 1, k = j * 2;
-        float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
-        float4 second = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
-        if (s.shade == 1 && s.fog == 1)
+        // Match CPU replay when interpolation would perturb a constant.
+        bool single = v[0].diffuse == v[1].diffuse && v[1].diffuse == v[2].diffuse;
+        bool same = v[0].secondary == v[1].secondary && v[1].secondary == v[2].secondary;
+        float4 src = single ? rgba(v[0].diffuse) :
+                     w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
+        float4 second = same ? rgba(v[0].secondary) :
+                        w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
+        if (!same && s.shade == 1 && s.fog == 1)
             second.w = w.x * rgba(v[0].secondary).w + w.y * rgba(v[1].secondary).w + w.z * rgba(v[2].secondary).w;
         bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
         bool perspectiveColor = !affine && s.shade == RS8_SHADE_PERSPECTIVE;

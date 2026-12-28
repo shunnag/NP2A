@@ -291,10 +291,12 @@
             float4 d0 = float4(a.diffuse) * (1.f/255.f);
             float4 d1 = float4(first.diffuse) * (1.f/255.f);
             float4 d2 = float4(last.diffuse) * (1.f/255.f);
-            v.diffuse = w.x*d0 + w.y*d1 + w.z*d2;
+            v.diffuse = all(a.diffuse == first.diffuse) && all(first.diffuse == last.diffuse) ?
+                        d0 : w.x*d0 + w.y*d1 + w.z*d2;
             if (m.s.fog == 1) {
                 float3 fog = float3(a.secondary.w, first.secondary.w, last.secondary.w) * (1.f/255.f);
-                v.secondary.w = w.x*fog.x + w.y*fog.y + w.z*fog.z;
+                bool same = all(a.secondary == first.secondary) && all(first.secondary == last.secondary);
+                v.secondary.w = same ? fog.x : w.x*fog.x + w.y*fog.y + w.z*fog.z;
             }
         }
         bool second = !tintARGB && !directDXT5 && activeStage(m.second);

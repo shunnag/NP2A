@@ -1593,6 +1593,8 @@ int main(void)
         for (unsigned mode = 0; mode < 4; ++mode)
             point_depth_grid(samples, mode & 1, mode & 2);
     puts("RS-GPU point edges and D24, 3670016 samples exact on Metal and replay");
+    for (unsigned i = 0; i < 8; ++i) point_constant_color(i % 4, i >= 4);
+    puts("RS-GPU: 36864 constant point samples, diffuse and secondary exact on Metal, compute, replay and CPU");
     point_grid(false, false, 1, false, 1);
     point_grid(true, false, 16, false, 1);
     point_grid(true, true, 1, false, 1);

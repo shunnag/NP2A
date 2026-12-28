@@ -1,3 +1,83 @@
+// ADDSIGNED against black maps each byte n >= 128 to n - 127.5.
+// An expanded square must retain the original colour at every sample,
+// including when the three rounded barycentric weights sum to < 1.
+static void point_constant_color(unsigned path, bool secondary)
+{
+    enum { W = 1024, H = 128, N = 64*8 };
+    typedef struct { float x, y, z, size; uint32_t color, specular; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES), .gpu_capacity = 1};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    d.state.address = 0x100001;
+    RS8PointDraw call = {.state = {.minimum = 0x3f800000, .maximum = 0x43800000, .sprite = 1}};
+    RS8Model *m = &call.shader.vertex.triple.env.dual.model;
+    RS8Packet *q = &m->packet;
+    *q = (RS8Packet){.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof *q, .width = W, .height = H, .primitive = RS8_POINTS,
+        .vertices = 0x101000, .count = N, .stride = sizeof(Vertex), .fvf = 0xe2, .bytes = N*sizeof(Vertex),
+        .style = {.cull = 1, .shade = 2, .stage = {.color = 8, .color1 = secondary ? 4 : 0,
+                   .color2 = 3, .alpha = 2, .u = 1, .v = 1, .mag = 1, .min = 1}},
+        .image = {.format = RS8_COLOR_ONLY}};
+    RS8Target r;
+    assert(rs8_target(&r, NULL, 1, &d, q));
+    m->tl = (RS8Transform){.width=W, .height=H, .far_z=0x3f800000};
+    for (unsigned i=0; i<4; ++i)
+        m->tl.world[5*i] = m->tl.view[5*i] = m->tl.projection[5*i] = 0x3f800000;
+    memcpy(input + 1, &call, sizeof call);
+    Vertex *p = (Vertex *)(input + 4096);
+    for (unsigned i = 0; i < N; ++i) {
+        const float sizes[] = {4.5f, 5.25f, 7.75f, 9.625f, 12.4f, 8.375f, 5.5f, 11.875f};
+        float x = (i % 64)*16 + 8 + (i % 11)/32.f;
+        float y = (i / 64)*16 + 8 + (i % 13)/32.f;
+        uint32_t d0 = 0xff808080u | (i * 0x432107u & 0x7f7f7f);
+        p[i] = (Vertex){x*2/W - 1, 1 - y*2/H, .5f, sizes[i%8], d0, d0 ^ 0x7f0f35};
+    }
+    RS8Stats before = rs8_stats;
+    if (path < 2) {
+        mesh_error = path == 1;
+        assert(rs8_mesh_points(&d, &r));
+        rs8_flush();
+        mesh_error = false;
+        assert(rs8_stats.points == before.points + (path ? 0 : N));
+    } else {
+        RS8Packet copy = *q;
+        RS8Target projected = r;
+        projected.q = &copy;
+        RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
+        assert(rs8_points(&d, &copy, &batch, NULL, false, false, false) && batch.visible == 2*N);
+        copy.count = batch.visible;
+        if (path == 2) {
+            unsigned start = submissions, hw = rendered;
+            compute_only = true;
+            assert(rs8_enqueue(&projected, batch.position));
+            rs8_flush();
+            compute_only = false;
+            assert(submissions == start + 1 && rendered == hw);
+        } else {
+            for (unsigned i = 0; i < batch.visible; ++i) rs8_triangle(&projected, batch.position + 3*i);
+        }
+        free(batch.position);
+    }
+    assert(rs8_stats.replays == before.replays + (path == 1) && rs8_stats.refused == before.refused);
+    unsigned errors = 0;
+    for (unsigned i = 0; i < N; ++i) {
+        uint32_t color = secondary ? p[i].specular : p[i].color;
+        uint32_t expected = (color & 0xffffff) - 0x7f7f7f;
+        unsigned x = (i % 64)*16 + 8, y = (i / 64)*16 + 8;
+        for (int j = -1; j <= 1; ++j) for (int k = -1; k <= 1; ++k) {
+            uint32_t rgb = r.view[0].xrgb[(y+j)*r.view[0].stride + x+k] & 0xffffff;
+            if (rgb != expected && ++errors <= 2)
+                fprintf(stderr, "Constant point %u,%u at %u,%u RGB %06x expected %06x\n",
+                        path, secondary, x+k, y+j, rgb, expected);
+        }
+    }
+    assert(!errors);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // The grid includes a centre on the viewport boundary, clipped Z and
 // four distinct texels. It checks both the native point path and a
 // forced retry after the application has already reused its buffer.

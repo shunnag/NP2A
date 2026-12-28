@@ -662,6 +662,11 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
         v2_count(r->chip + i, V2_TRI_OUT, 1);
     }
     float inverse = 1.f / (float)area;
+    // All corners of an expanded point carry the same two colours.
+    // Rounded edge weights need not add up to exactly one. Applying them
+    // to a constant can change an 8-bit result at a filter boundary.
+    bool constant_color = !r->colors && v[0].diffuse == v[1].diffuse && v[1].diffuse == v[2].diffuse;
+    bool constant_second = !r->colors && v[0].secondary == v[1].secondary && v[1].secondary == v[2].secondary;
     // A smooth line uses weights from the original endpoints. The
     // padded triangle edges are not a residual of those weights.
     bool alpha_uv = affine && s->test && !ps && s->cull != RS8_SMOOTH_CULL &&
@@ -748,8 +753,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 hi = t.high;
                 lo = t.low;
             }
-            RS8Color src = shade.x * color[0] + shade.y * color[1] + shade.z * color[2];
-            RS8Color second = shade.x * extra[0] + shade.y * extra[1] + shade.z * extra[2];
+            RS8Color src = constant_color ? color[0] : shade.x * color[0] + shade.y * color[1] + shade.z * color[2];
+            RS8Color second = constant_second ? extra[0] : shade.x * extra[0] + shade.y * extra[1] + shade.z * extra[2];
             bool perspective_color = !affine && s->shade == RS8_SHADE_PERSPECTIVE;
             if (perspective_color) {
                 RS8UV t = rs8_color_weights(shade,
