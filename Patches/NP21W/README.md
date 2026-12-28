@@ -2,11 +2,11 @@
 
 [配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β8 および β7 の本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
 
-[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。18件の共通の差分に加えて、β8は2件、β7は1件を選びます。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
+[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。18件の共通の差分に加えて、β8は3件、β7は1件を選びます。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
 
 | 版 | その版だけで使う差分 | ソースZIPのSHA-256 |
 | --- | --- | --- |
-| β8 | [矩形のグラデーション](rev108b8-npdisp-gradient.patch)・[再開フラグ](rev108b8-ia32-resume.patch) | `59fa63ce755474d18d5c6b0f0e49e14ff99c1a6a489eb2b986ca85e82e0f78b1` |
+| β8 | [矩形のグラデーション](rev108b8-npdisp-gradient.patch)・[太い矩形](rev108b8-npdisp-geometric.patch)・[再開フラグ](rev108b8-ia32-resume.patch) | `59fa63ce755474d18d5c6b0f0e49e14ff99c1a6a489eb2b986ca85e82e0f78b1` |
 | β7 | [線と色の処理](rev108b7-npdisp-effects.patch) | `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482` |
 
 | 提案する差分 | 確認する動作 | 個別試験 |
@@ -22,6 +22,7 @@
 | [NPDISP](rev108b7-npdisp-row.patch) | 画面内の重なる矩形を最大1行の退避で転送 | [test-npdisp.py](test-npdisp.py) |
 | [NPDISPの複数領域](rev108b7-npdisp-regions.patch) | 離れた可視領域の間にある隙間を読み出さずに一括退避 | [test-regions.py](test-regions.py) |
 | [NPDISPの拡大縮小](rev108b7-npdisp-scale.patch) | COLORONCOLORで各出力画素の中心を転送元へ写す | [修正前と修正後の比較](test-effects.py) |
+| [NPDISPの太い矩形（β8）](rev108b8-npdisp-geometric.patch) | 直角や面取りで辺が1画素ずれる問題を直す | [test-geometric.py](test-geometric.py) |
 | [NPDISPの補間（β8）](rev108b8-npdisp-gradient.patch) | 矩形の途中で1階調ずれる色をWindows 2000の結果に合わせる | [test-effects.py](test-effects.py) |
 | [NPDISPの線と色（β7）](rev108b7-npdisp-effects.patch) | 単色の線、グラデーション、透過色、半透明合成を32ビットの画面に描く | [test-effects.py](test-effects.py) |
 | [Cirrus](rev108b7-cirrus-packed.patch) | 通常の画素書き込みで16・32ビット分の判定を共有 | [test-packed.py](test-packed.py) |
@@ -133,7 +134,7 @@ python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
 
 ## エミュレータ本体の変更対象をWindows向けにコンパイルする
 
-ホイール関係を除く本体用の差分を対象にします。β8は16件で15ファイル、β7は15件で14ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
+ホイール関係を除く本体用の差分を対象にします。β8は17件で16ファイル、β7は15件で14ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
@@ -145,7 +146,7 @@ M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcx
 
 β8の `exception.c` では、最適化により分岐表の第1ベクタの飛び先だけが変わり、命令列が同じになりました。命令列を比較するため、このファイルだけ前後とも `-fno-jump-tables` を指定します。
 
-β8ではWin32・x64計30組で新しい警告はなく、既存の外部関数名もすべて維持しました。線と色の処理は `npdisp_w2k_effects.cpp` にまとまり、警告数は変更前後ともWin32で0件、x64で1件です。
+β8ではWin32・x64計32組で新しい警告はなく、既存の外部関数名もすべて維持しました。`npdisp_w2k_effects.cpp` と `npdisp_w2k_output.cpp` は個別に検査し、どちらのファイルも警告数は変更前後ともWin32で0件、x64で1件です。
 
 次はβ7の結果です。
 
@@ -208,6 +209,43 @@ Scripts/test-rs-2d --hdi "$disk" --llvm-mingw "$llvm" --np21w-source "$src"
 下記の `test-effects.py` はパッチ適用前の関数も別の名前空間で呼びます。負の行間隔、パディング、左上のクリップを含む8・16・24・32ビットの単体試験では、画素中心から別途計算した41,740画素に対する不一致が21,052から0になりました。
 
 `--hdi` を付けた場合は、[RSSCALE](../../Tests/RS/Work/win32-scale.c)の各要求について修正前の処理を画面の複製に、修正後を実際の出力に適用します。32ビットで受理した事前検査286件のうち280件、続く128件のすべてで出力に差がありました。修正後の画面はクリップ、重なる領域などを含め、Windowsが独立に描いたDIBと全271,128画素で一致しました。チェックサムは `cb9ac722` です。8・16・24ビットは単体試験までです。2つの処理の比較を含むため、このモードは速度評価には使えません。
+
+## β8の太い矩形の位置をWindows 2000と比べる
+
+[修正案](rev108b8-npdisp-geometric.patch)は32ビット画面で座標が整数の矩形を対象に、
+直角と面取りの辺を半画素移動してから従来の計算に渡します。例えば
+`Rectangle(dc,20,20,61,61)` で幅1の直角のペンを使うと、Windows 2000のメモリ上の
+ビットマップでは左端が20、右端が60ですが、β8の関数は19と59に描きます。
+[Rectangle の終点の扱い](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/nf-wingdi-rectangle)
+に加え、幾何ペンの太さと角の形を区別する必要があります。
+丸い角、端点に小数部がある場合、ペン幅が辺の長さ以上の場合、他の色数は元の処理を使います。
+
+[Windows用の試験](test-geometric-dib.c)は80×80画素のメモリ上のビットマップと
+実際に表示する領域に、幅1〜32のペンで同じ矩形を描きます。32ビットのデスクトップで、
+試験中は左上の小窓にマウスポインタや別の窓を重ねないようにします。
+日本語版Windows 2000 SP4で、直角と面取りの各32枚のメモリ上の画像を
+背景・線・内部の3値にして行順に集計しました。NPDISP 0.4とNP2A-RSの独立した処理では
+64件が本体へ届き、表示側の409,600画素が一致しました。
+
+```sh
+i686-w64-mingw32-clang -march=i486 -mno-sse -mno-mmx -Oz -ffreestanding \
+  -fno-builtin -fno-stack-protector -D_WIN32_WINNT=0x0500 -c \
+  Patches/NP21W/test-geometric-dib.c -o rect.obj
+lld-link /machine:x86 /nodefaultlib /osversion:5.00 /subsystem:windows,5.00 \
+  /entry:start /out:rect.exe rect.obj /libpath:/path/to/llvm-mingw/i686-w64-mingw32/lib \
+  libkernel32.a libuser32.a libgdi32.a
+python3 Patches/NP21W/test-geometric.py /path/to/np21w-src-rev108-scanlines-v2.zip
+```
+
+[Mac側の試験](test-geometric.py)はβ8のソースから矩形と切り抜きの関数を取り出し、
+修正前後で同じ64枚を作ります。各行の最終書き込みを試験側で受け、線と内部の重なりも検出します。
+Win32とx64で確認したのは元のファイルと修正後のファイルのコンパイルまでです。
+Windows版NP21/W本体での実行は未確認です。
+
+| 角の形 | β8 の集計値 | 修正後とWindows 2000の集計値 | 変わった枚数 | 変わった画素数 |
+| --- | --- | --- | ---: | ---: |
+| 直角 | `cfcd2c45` | `535ebc45` | 16 / 32 | 5,056 |
+| 面取り | `6644a725` | `dae02f95` | 32 / 32 | 4,592 |
 
 ## β8の矩形グラデーションを日本語版Windows 2000 SP4と比べる
 

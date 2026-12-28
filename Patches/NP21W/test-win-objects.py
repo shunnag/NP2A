@@ -148,8 +148,9 @@ def main():
         # Upstream now dispatches its own line and effects commands.
         patches = tuple(p for p in patches if p != "rev108b7-npdisp-effects.patch")
         sources = tuple(s for s in sources if Path(s).name not in {"npdisp_w2k.cpp", "npdisp_w2k_gdi.cpp"})
-        patches += ("rev108b8-npdisp-gradient.patch", "rev108b8-ia32-resume.patch")
-        sources += ("wab/npdisp2k/npdisp_w2k_effects.cpp", "i386c/ia32/cpu.c", "i386c/ia32/exception.c")
+        patches += ("rev108b8-npdisp-gradient.patch", "rev108b8-ia32-resume.patch", "rev108b8-npdisp-geometric.patch")
+        sources += ("wab/npdisp2k/npdisp_w2k_effects.cpp", "wab/npdisp2k/npdisp_w2k_output.cpp",
+                    "i386c/ia32/cpu.c", "i386c/ia32/exception.c")
     print(f"NP21/W rev108 beta {beta}", flush=True)
     with tempfile.TemporaryDirectory(prefix="np21w-coff-") as tmp:
         base, patched = (Path(tmp).resolve() / name for name in ("original", "proposed"))

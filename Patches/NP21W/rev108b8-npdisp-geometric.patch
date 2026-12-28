@@ -1,0 +1,19 @@
+--- a/wab/npdisp2k/npdisp_w2k_output.cpp
++++ b/wab/npdisp2k/npdisp_w2k_output.cpp
+@@ -674,6 +674,16 @@
+ 	if (strokeBrush->patterned || (request->strokeMix & 0xff) != NPDISP_W2K_R2_COPYPEN ||
+ 		(fill && (fillBrush->patterned || (request->fillMix & 0xff) != NPDISP_W2K_R2_COPYPEN))) return false;
+ 
++	// On the 32-bpp Win2000 DIB, integer paths use integer pixel centres.
++	// Convert to the half-pixel sampling convention below, including the
++	// row used to find the bevel extent. Keep other paths unchanged.
++	if (npdisp.bpp == 32 && !roundJoin &&
++		left == floor(left) && top == floor(top) && right == floor(right) && bottom == floor(bottom) &&
++		right - left > request->strokeWidth && bottom - top > request->strokeWidth) {
++		left += 0.5; right += 0.5;
++		top += 0.5; bottom += 0.5;
++	}
++
+ 	int innerLeft = (int)ceil(left + half - 0.5);
+ 	int innerRight = (int)ceil(right - half - 0.5);
+ 	int innerTop = (int)ceil(top + half - 0.5);
