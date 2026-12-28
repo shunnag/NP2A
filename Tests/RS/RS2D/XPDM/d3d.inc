@@ -139,6 +139,8 @@ static void clear_context(void)
     if (owner) {
 #ifdef RS_XPDM_GPU
         end_lfb8();
+        // Release scanout state even if a client exits without grSstClose.
+        if (primary && owner->glide_filter) packet8(primary->registers, ND2_FILTER_OFF, NULL);
 #endif
         if (primary) request(primary->port, TEST_END, NULL, 0, NULL, 0);
 #ifdef RS_XPDM_VS

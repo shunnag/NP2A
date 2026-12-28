@@ -80,10 +80,48 @@ RS-GPU 0.7.24 または 0.8.35 以降を使います。
 通常の命令と同様、画面、書き込み領域、色、深度と重なる指定を
 転送時と状態復元時の両方で検査します。
 
-スムージングの指定は受け付けますが、表示時の 24 ビット平滑化は未実装です。
+対応するドライバでは [表示時の平滑化](#glide-21-と-3-の表示時の平滑化) も指定できます。
 パススルーは Windows への表示の引き渡しと復帰で近似します。
 独立した VGA 画面の保持、独立した補助アルファ面、詳細度による 2 枚のテクスチャの
 合成には対応していません。初期版の検証は自作のテストによるものです。
+
+## Glide 2.1 と 3 の表示時の平滑化
+
+RS-GPU 0.7.30（DDI 8）または 0.8.50（DDI 9）以降と対応する Mac 版、アプリ専用 DLL を使います。
+[Glide 2.1](https://www.gamers.org/dEngine/xf3D/glide/glidepgm.htm) は `grSstOpen` の第 5 引数に
+`GR_SMOOTHING_ENABLE` を指定します。[Glide 3](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_3.0_199806.pdf#page=73)
+は `grEnable(GR_VIDEO_SMOOTHING)` と `grDisable(GR_VIDEO_SMOOTHING)` で切り替えます。
+Glide 3 の `grGlideGetState` と `grGlideSetState` でも復元できます。
+`grEnable` と `grDisable` に追加したのは表示の平滑化とミップマップのディザ許可です。
+輪郭のアンチエイリアスなど、他の動作モードは未対応です。
+
+[3dfx の初期化コード](https://sources.debian.org/src/glide/2002.04.10ds1-12/glide2x/sst1/init/initvg/video.c)
+にある赤 8、緑 4、青 8 のしきい値を RGB565 の各成分の 1 段と解釈し、
+[横 4 画素を平均する方式](https://alt.3dcenter.org/artikel/voodoo5-6000/index4.php)を近似しました。
+注目する画素の左 1、右 2 までを使い、行端では端の画素を繰り返します。
+差が 1 段を超えた成分は境界の先も含めて注目画素の値で置き換え、8 ビットに展開した成分の平均を四捨五入します。
+[Mac の表示処理](../../Sources/NP2Core/rs/nd2_cursor.h)で平均を求めた後にガンマ補正を行います。
+実機の左右の位置関係や丸め方は未確認です。
+
+ゲームから読み出す画像、GTA2 の Glide 2、Windows のデスクトップには影響しません。
+本体と表示ドライバの一方だけが新版のときは従来の RGB565 表示を使います。
+平滑化を有効にしたまま Mac で保存した状態は、対応する本体で復元してください。
+平滑化を使っていない場合の保存形式は変わりません。
+
+| Windows 2000 のコマンド | Mac の追加オプション | ゲストの読み戻し | Mac の表示 |
+| --- | --- | ---: | ---: |
+| `A:\RSGL21 /smooth` | `--glide-api 21 --glide-smooth` | 202,752 画素 | 16,384 画素 |
+| `A:\RSGL3TST /smooth` | `--glide-api 3 --glide-smooth` | 344,064 画素 | 49,152 画素 |
+
+各 6 画面で色の異なる隣接画素を背面に書き、入れ替えの前後に元の値を読み出します。
+Mac 側では 1 画素おきに色を変えた帯が中間色になり、帯の境界を越えて色が混ざらないことを
+[表示の検査](../../Scripts/test-rs-app-win2000)で確認します。
+
+署名済み通常版で DDI 8 と 9、Metal と CPU、Glide 2.1 と 3 を組み合わせた 8 通りで、上表の全画素が一致しました。
+描画命令の拒否、エラー後の CPU 再描画、表示フレームの欠落はすべて 0 です。
+通常速度の区間で無音時に記録した音声バッファの不足は、DDI 8 の Metal で 1 回と 2 回、CPU で 2 回と 0 回、
+DDI 9 の Metal で 1 回と 1 回、CPU で 1 回と 5 回でした。いずれも Glide 2.1、3 の順です。
+音声出力はミュートしているので、ここで音の聞こえ方は確認していません。
 
 ## GTA2 を動かす
 
@@ -690,6 +728,10 @@ AYIQ はさらに上位 8 ビットをアルファに使います。
 3 解像度と 2 回の描画で 294,912 画素です。
 
 ### ミップレベルの補正とディザ
+
+Glide 3 では `grEnable(GR_ALLOW_MIPMAP_DITHER)` でディザを許可してから `grTexMipMapMode` を呼びます。
+許可していないときの `GR_MIPMAP_NEAREST_DITHER` は `GR_MIPMAP_NEAREST` と同じ動作です。
+許可の切り替えだけでは現在のフィルターは変わりません。Glide 2 では直接指定できます。
 
 Glide 2・3 の [`grTexLodBiasValue`](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_2.4_199707.pdf#page=101)
 は TMU ごとに −8～+7.75 の範囲で 1/4 段単位の補正を設定します。

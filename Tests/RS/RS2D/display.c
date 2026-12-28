@@ -306,7 +306,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 {
     BOOL linear = escape == ND2_LFB_QUERY || escape == ND2_LFB_READ_QUERY ||
                   escape == ND2_LFB_BEGIN || escape == ND2_LFB_END;
-    if (!so || (!linear && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
+    BOOL filter = escape == ND2_FILTER_ON || escape == ND2_FILTER_OFF;
+    if (!so || (!linear && !filter && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
                 escape != RS8_GLIDE_FOG_QUERY) ||
@@ -314,6 +315,15 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
                    primary->glide_depth;
+    if (filter) {
+        BOOL ok = enabled && primary->registers && primary->bpp == 16 && primary->front565 &&
+                  owner && owner->target.rgb565 && (!owner->failed || escape == ND2_FILTER_OFF) &&
+                  nd2_features3(primary->registers[ND2_GPU_FEATURES3 / 4], ND2_SMOOTH_565) &&
+                  packet8(primary->registers, escape, NULL);
+        if (ok) owner->glide_filter = escape == ND2_FILTER_ON;
+        EngReleaseSemaphore(lock);
+        return ok ? ND2_LFB_REPLY : 0;
+    }
     if (linear) {
         DWORD features = enabled && primary->registers ? primary->registers[ND2_GPU_FEATURES2 / 4] : 0;
         BOOL readback = nd2_features2(features, ND2_LFB_READBACK);

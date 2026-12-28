@@ -225,14 +225,17 @@ int main(int argc, char **argv)
         REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && !fb.dirty && !fb.size_changed);
         int paged = strstr(argv[2], "-565") || strstr(argv[2], "-xrgb");
         int ramp = strstr(argv[2], "-ramp") != NULL;
+        int smooth = strstr(argv[2], "-smooth") != NULL;
         int linear = strstr(argv[2], "-lfb") != NULL;
         int paired = strstr(argv[2], "-read") != NULL;
         unsigned planes = strstr(argv[2], "-gpu4") ? 4 : strstr(argv[2], "-gpu2") ? 2 :
                           strstr(argv[2], "-gpu1") ? 1 : 0;
         const char *color = ramp ? "\x33\x55\x42" : "\x00\xff\x00";
+        if (smooth) color = ramp ? "\x37\x55\x42" : "\x04\xff\x00";
         if (paged && !strncmp(argv[2], "save-", 5)) {
             REQUIRE(nd2_draw_test(strstr(argv[2], "-565") ? 3 : 4));
             if (ramp) REQUIRE(nd2_draw_test(5));
+            if (smooth) REQUIRE(nd2_draw_test(6));
             if (linear) REQUIRE(nd2_lfb_test(0, paired));
             if (planes) REQUIRE(nd2_planes_test(planes, 0));
             REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.width == 640 && fb.height == 480);

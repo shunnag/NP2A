@@ -517,7 +517,8 @@ def glide_fog565(n, x):
 
 def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, gamma=False, lod=False,
                 front=False, lfb=False, aux16=False, pipe=False, triple=False, modes=False, ncc=False,
-                palette6=False, legacy=False, files=False, live_read=False, detail=False, multibase=False, fog=False):
+                palette6=False, legacy=False, files=False, live_read=False, detail=False, multibase=False,
+                fog=False, smooth=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -586,6 +587,11 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
     if api == 21:
         pattern = ["RGBWCMYQ"]
         palette["Q"] = 0xc007  # Red alpha 128 over blue, twice in RGB565.
+    # The last Glide 3 row has two boundaries a single code apart.
+    # Columns -2, -1, 0 contain 1/4, 1/2, 3/4 of the next colour:
+    # (132,125,132) -> (123,130,123), then only blue 123 -> 132.
+    edges = {46: (130,126,130), 47: (128,128,128), 48: (125,129,125),
+             78: (123,130,125), 79: (123,130,128), 80: (0,255,130)}
     for j, line in enumerate(pattern):
         for i, code in enumerate(line):
             for y in range(24 + 32*j, 56 + 32*j):
@@ -630,6 +636,11 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
                         corrected = glide_gamma_rgb(expected, api)
                         if (r, g, b) != corrected:
                             raise SystemExit(f"Glide gamma ({x}, {y}) expected {corrected}, got {(r, g, b)}")
+                    elif smooth:
+                        red, green, blue = expected >> 11, (expected >> 5) & 63, expected & 31
+                        flat = (red << 3 | red >> 2, green << 2 | green >> 4, blue << 3 | blue >> 2)
+                        value = edges.get(x, flat) if j == 4 else flat
+                        require((r,g,b) == value, f"Glide smooth ({x}, {y}) expected {value}, got {(r,g,b)}")
                     elif rgb != expected:
                         raise SystemExit(f"Glide pixel ({x}, {y}): expected {expected:04x}, got {rgb:04x}")
     pixels = len(pattern) * 32 * 256
@@ -640,6 +651,27 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
         if live_read:
             samples += frames * (6 * 32 * 32 + 1)  # Retained 565 and depth pointer.
         api = "2.1"
+    if smooth:
+        # The two alternating RGB565 words in each band must now
+        # display as one colour, including the intervening edges.
+        rgb = [(20, 18, 20), (128, 128, 128), (251, 253, 251), (70, 58, 251)]
+        # At either end of a band the first/last pixel occurs
+        # three times. Bands 3 and 4 share the blue component.
+        dark = [(18,17,18), (125,126,125), (249,252,249), (68,57,249)]
+        light = [(22,19,22), (130,129,130), (253,254,253), (72,59,253)]
+        top = 88 if api == "2.1" else 216
+        for y in range(top, top + 32):
+            for x in range(16, 272):
+                actual = tuple(rows[y][x*3:x*3+3][::-1])
+                band, offset = divmod(x - 16, 64)
+                wanted = rgb[band]
+                if offset in (0, 63):
+                    wanted = (light if (x ^ y) & 1 else dark)[band]
+                    if x in (207, 208):
+                        wanted = (*wanted[:2], 251)
+                require(actual == wanted, f"Glide {api} smooth pixel ({x}, {y}): {actual} != {wanted}")
+        pixels += 256 * 32
+        samples += 2 * frames * 256 * 32
     if front:
         samples = 6 * 5 * 32 * 256 + 3 * 6 * 32 * 256
     if triple:
@@ -1315,7 +1347,7 @@ def playback(args, binary, path, profile=None):
                     args.glide_pair, args.glide_mirror, args.glide_depth, args.glide_gamma, args.glide_lod,
                     args.glide_front, args.glide_lfb, args.glide_aux16, args.glide_pipe, args.glide_triple,
                     args.glide_modes, args.glide_ncc, args.glide_palette, args.glide_legacy, args.glide_3df,
-                    args.glide_read, args.glide_detail, args.glide_multibase, args.glide_fog)
+                    args.glide_read, args.glide_detail, args.glide_multibase, args.glide_fog, args.glide_smooth)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
                      glide_lod=args.glide_lod, glide_scanout=args.glide_scanout, glide_front=args.glide_front,
@@ -1421,6 +1453,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-scanout", action="store_true", help="check CRT position, pending swaps and intervals 0 to 4")
     p.add_argument("--glide-triple", action="store_true", help="check three-page rotation, visible and hidden contents")
     p.add_argument("--glide-modes", action="store_true", help="check all 14 sizes in early Glide 2.1")
+    p.add_argument("--glide-smooth", action="store_true", help="check Glide 2.1 or Glide 3 24-bit video smoothing")
     p.add_argument("--glide-read", action="store_true", help="check live colour and depth during Glide 2.1 writes")
     p.add_argument("--glide-front", action="store_true", help="check independent front and back drawing, locks and swaps")
     p.add_argument("--glide-lfb", action="store_true", help="check 16/32-bit LFB formats, byte order and partial updates")
@@ -1517,6 +1550,10 @@ def options(argv=None, *, training=False):
             args.glide_mode = mode
     if args.glide_api == 21 and args.glide_mode not in ("", "3df", "fog"):
         p.error("--glide-api 21 uses a dedicated test without other Glide probes")
+    if args.glide_smooth:
+        if args.glide_fd is None or args.glide_api not in (3, 21) or args.glide_mode:
+            p.error("--glide-smooth requires --glide-fd and --glide-api 21 or 3 without another probe")
+        args.glide_mode = "smooth"
     for mode in ("modes", "read"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_api != 21 or args.glide_mode:

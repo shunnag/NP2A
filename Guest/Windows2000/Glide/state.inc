@@ -192,6 +192,9 @@ void WINAPI grTexMipMapMode(unsigned unit, unsigned mode, BOOL blend)
     GLIDE_EVENT("mip %u %u %d", unit, mode, blend);
     if (!valid_unit(unit) || mode > 2) return;
     unsigned *mip = &g.state.sampler[unit].mip;
+#ifdef RS_GLIDE3
+    if (mode == 2 && !g.allow_mip_dither) mode = 1;
+#endif
     unsigned filter = !mode ? MIP_OFF : blend ? MIP_BLEND : mode == 2 ? MIP_DITHER : MIP_POINT;
     set_state(mip, (*mip & ~3u) | filter);
 }

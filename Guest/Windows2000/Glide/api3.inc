@@ -3,6 +3,22 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 typedef struct { int mode, refresh, colors, auxiliary; } Mode3;
 
+static void enable_mode3(unsigned mode, BOOL enabled)
+{
+    if (!g.dev) return;
+    switch (mode) {
+    case 2: // GR_ALLOW_MIPMAP_DITHER gates subsequent grTexMipMapMode calls.
+        g.allow_mip_dither = enabled;
+        break;
+    case 5: // GR_VIDEO_SMOOTHING
+        video_smoothing(enabled);
+        break;
+    }
+}
+
+void WINAPI grEnable(unsigned mode) { enable_mode3(mode, TRUE); }
+void WINAPI grDisable(unsigned mode) { enable_mode3(mode, FALSE); }
+
 unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
 {
     const Transform3 *v = &g.state.transform;

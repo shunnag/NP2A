@@ -63,7 +63,23 @@ enum { X = 16, Y = 24, N = 32, W = 8 * N, STRIDE = 1024 };
 static WORD block[N][N+3], image[N][W+1];
 static BYTE saved[512];
 static unsigned samples, stage, frames, px, py, actual;
-static BOOL live, fog_test;
+static BOOL live, fog_test, smooth_test;
+
+#include "check-smooth.inc"
+
+static BOOL read_stripes(unsigned page)
+{
+    if (!grLfbGetReadPtr(page)) return FALSE;
+    for (unsigned j = 0; j < N; ++j) for (unsigned i = 0; i < W; ++i)
+        image[j][i] = 0;
+    guFbReadRegion(X, Y+2*N, W, N, image, sizeof image[0]);
+    for (py = 0; py < N; ++py) for (px = 0; px < W; ++px) {
+        actual = image[py][px];
+        if (actual != stripe(px, py)) return FALSE;
+        ++samples;
+    }
+    return TRUE;
+}
 static const WORD colors[] = {0xf800,0x07e0,0x001f,0xffff,0x07ff,0xf81f,0xffe0,0xc007};
 
 static BOOL pixels(const volatile WORD *p, int stride, unsigned w, unsigned plane)
@@ -280,6 +296,13 @@ static BOOL scene(unsigned width, unsigned height, BOOL triple)
     grLfbBegin();
     if (!read || !pixels(read + Y*STRIDE + X, STRIDE, W, 0)) return FALSE;
     grLfbEnd();
+    if (smooth_test) {
+        grLfbBypassMode(1);
+        for (unsigned j = 0; j < N; ++j) for (unsigned i = 0; i < W; ++i)
+            image[j][i] = stripe(i, j);
+        guFbWriteRegion(X, Y+2*N, W, N, image, sizeof image[0]);
+        if (!read_stripes(BACK)) return FALSE;
+    }
     grBufferSwap(1);
 
     stage = 7;
@@ -288,6 +311,7 @@ static BOOL scene(unsigned width, unsigned height, BOOL triple)
     guFbReadRegion(X, Y, W, N, image[N-1], -(int)sizeof image[0]);
     if (!pixels(image[N-1], -W-1, W, 0)) return FALSE;
     for (unsigned j = 0; j < N; ++j) if (image[j][W] != 0x5aab) return FALSE;
+    if (smooth_test && !read_stripes(FRONT)) return FALSE;
     ++frames;
     return TRUE;
 }
@@ -308,6 +332,7 @@ static BOOL test(void)
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/3df")) files_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/read")) live = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/fog")) fog_test = TRUE;
+        else if (*p == ' ' && !lstrcmpiA(p + 1, "/smooth")) smooth_test = TRUE;
     if (files_test && !load_samples()) return FALSE;
     char version[80];
     grGlideGetVersion(version);
@@ -328,7 +353,7 @@ static BOOL test(void)
         // Finish at 1024x768 in both tests.
         unsigned index = (i + 3) % count;
         stage = 1;
-        if (!grSstOpen(modes[index][0], 0, 0, 0, i & 1, window ? 3 : 2)) return FALSE;
+        if (!grSstOpen(modes[index][0], 0, 0, 0, fog_test ? 0 : i & 1, window ? 3 : 2)) return FALSE;
         if (!scene(modes[index][1], modes[index][2], !!window)) return FALSE;
 #ifdef RS_GLIDE_HOLD
         if (i + 1 == count * 2) {

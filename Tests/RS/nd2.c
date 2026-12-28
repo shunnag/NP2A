@@ -1265,6 +1265,68 @@ static void dd_rectangles(unsigned bits)
     device.display_event = NULL;
 }
 
+static void video_filter(void)
+{
+    unsigned w = 640, count = 640 * 480;
+    const unsigned step = 0x821;
+    put(24, 2);
+    put(8, w); put(12, 480); put(16, 16); put(20, 2*w); put(24, ND2_RGB565);
+    assert(!device.gpu && !device.smooth && command(ND2_FILTER_ON) == ND2_UNSUPPORTED);
+    assert(!nd2_features3(get(ND2_GPU_FEATURES3), ND2_SMOOTH_565));
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu && nd2_features3(get(ND2_GPU_FEATURES3), ND2_SMOOTH_565));
+    memset(pixels, 0, count*2);
+    for (unsigned x = 11; x < 30; x += 2) nd2_write(&device, ND2_BASE + x*2, 2, step);
+    nd2_write(&device, ND2_BASE + 80, 2, 0xf821); // hard red edge, soft green and blue
+    nd2_write(&device, ND2_BASE + 82, 2, 0x800);
+    nd2_write(&device, ND2_BASE + 2*(w-1), 2, step);
+    nd2_write(&device, ND2_BASE + 2*(count-1), 2, step);
+    const uint32_t *out = nd2_scanout(&device);
+    assert(out[11] == 0x080408 && !out[12]);
+    device.dirty = device.resized = false;
+    put(8, 800); // pending geometry isn't the width of the active mode
+    assert(command(ND2_FILTER_ON) == ND2_OK && device.dirty && device.smooth);
+    assert(nd2_scanout(&device) == out);
+    for (unsigned x = 11; x <= 27; ++x) {
+        assert(out[x] == 0x040204);
+        assert(nd2_read(&device, ND2_BASE+x*2, 2) == ((x & 1) ? step : 0));
+    }
+    assert(out[39] == 0x000102 && out[40] == 0xff0102);
+    assert(out[w-1] == 0x060306 && !out[w] && out[count-1] == 0x060306);
+    device.dirty = false;
+    assert(command(ND2_FILTER_ON) == ND2_OK && !device.dirty);
+    for (unsigned i = 0; i < 2; ++i) {
+        nd2_write(&device, ND2_BASE + 200 + i, 1, step >> (i * 8));
+        assert(device.dirty && nd2_scanout(&device) == out);
+        for (unsigned x = 98; x <= 101; ++x) assert(out[x] == (i ? 0x020102 : 0x000102));
+        assert(!out[97] && !out[102]);
+        device.dirty = false;
+    }
+    uint16_t ramp[3][256] = {0};
+    ramp[0][4] = 0x5500; ramp[1][2] = 0xaa00; ramp[2][4] = 0x3300;
+    memcpy(ram + PACKET, ramp, sizeof ramp);
+    assert(command(ND2_SET_RAMP) == ND2_OK && nd2_scanout(&device)[12] == 0x55aa33);
+    memset((uint8_t *)pixels + ND2_DD_FIRST, 0xff, 2*count);
+    put(ND2_SCAN, ND2_DD_FIRST);
+    assert(device.smooth && !nd2_scanout(&device)[12]);
+    put(ND2_SCAN, 0);
+    assert(nd2_scanout(&device)[12] == 0x55aa33);
+    device.dirty = false;
+    assert(command(ND2_FILTER_OFF) == ND2_OK && device.dirty && !nd2_scanout(&device)[12]);
+    assert(command(ND2_FILTER_ON) == ND2_OK);
+    put(8, w); put(24, ND2_RGB565);
+    assert(!device.smooth && !device.ramp && nd2_scanout(&device)[11] == 0x080408);
+    assert(command(ND2_FILTER_ON) == ND2_OK);
+    put(24, 2);
+    assert(!device.smooth && command(ND2_FILTER_ON) == ND2_UNSUPPORTED);
+    put(16, 32); put(20, 4*w); put(24, ND2_XRGB);
+    assert(device.state.active == ND2_XRGB && command(ND2_FILTER_ON) == ND2_UNSUPPORTED);
+    put(24, 2);
+    free(device.gpu);
+    device.gpu = NULL;
+    puts("RS-GPU: Glide video filter, byte stores, scanlines, DAC order, raw pages and reset OK");
+}
+
 static void display_ramps(void)
 {
     uint16_t words[3][256];
@@ -1560,8 +1622,9 @@ static void drain(void)
 static void event_wait(void)
 {
     assert(device.gpu && !device.fence && !device.gpu_finish);
-    assert(nd2_features3(get(ND2_GPU_FEATURES3), ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC));
-    assert(nd2_read(&device, ND2_CONTROL + ND2_GPU_FEATURES3 - 3, 4) == ((ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC) << 24));
+    unsigned flags = ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC | ND2_SMOOTH_565;
+    assert(nd2_features3(get(ND2_GPU_FEATURES3), flags));
+    assert(nd2_read(&device, ND2_CONTROL + ND2_GPU_FEATURES3 - 3, 4) == (flags << 24));
     assert(!nd2_features3(get(ND2_GPU_FEATURES), ND2_PS2A));
     assert(!nd2_features3(get(ND2_GPU_FEATURES2), ND2_PS2A));
     assert(!nd2_features3(0, ND2_PS2A) && !nd2_features3(~0u, ND2_PS2A));
@@ -1848,6 +1911,7 @@ int main(void)
     rgb565();
     dd_rectangles(32);
     dd_rectangles(16);
+    video_filter();
     display_ramps();
     scan_timing();
     first_frame();

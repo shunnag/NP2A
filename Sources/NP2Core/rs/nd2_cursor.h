@@ -132,9 +132,75 @@ static unsigned pointer_pixel(const ND2 *d, unsigned x, unsigned y, uint32_t bg)
     return value ^ (bits[0] | (bits[1] << 8) | (bits[2] << 16));
 }
 
+// Approximate the SST-1 four-tap video filter in 565 code space. The
+// default 08:04:08 thresholds correspond to a single step per channel.
+// Anchor the window at its second pixel and don't sample beyond an edge.
+// Keep the expanded low bits until the DAC lookup, even on flat fields.
+static inline unsigned filter_channel(unsigned left, unsigned center, unsigned right,
+                                      unsigned next, unsigned shift)
+{
+    // The unsigned difference is in [0,2] for center-1 through center+1.
+    if (left + 1 - center > 2) left = center;
+    if (right + 1 - center > 2) right = next = center;
+    else if (next + 1 - center > 2) next = center;
+    unsigned scale = shift == 2 ? 33 : 65;
+    return ((left * scale >> shift) + (center * scale >> shift) +
+            (right * scale >> shift) + (next * scale >> shift) + 2) >> 2;
+}
+
+static inline unsigned video_word(const uint8_t *p)
+{
+    uint16_t v;
+    memcpy(&v, p, 2);
+    return v;
+}
+
+static inline uint32_t filter_pixel(unsigned a, unsigned b, unsigned c, unsigned e)
+{
+    unsigned red = filter_channel(a >> 11, b >> 11, c >> 11, e >> 11, 2);
+    unsigned green = filter_channel((a >> 5) & 63, (b >> 5) & 63,
+                                    (c >> 5) & 63, (e >> 5) & 63, 4);
+    unsigned blue = filter_channel(a & 31, b & 31, c & 31, e & 31, 2);
+    return (red << 16) | (green << 8) | blue;
+}
+
+static void smooth565(uint32_t *restrict out, const uint8_t *restrict src, const ND2Ramp *ramp,
+                      unsigned first, unsigned last, unsigned width, unsigned count)
+{
+    // A byte store can also affect the two pixels before it and one
+    // after it. Clamp the taps at the ends of each physical scanline.
+    if (first >= last) return;
+    first = first > 2 ? first - 2 : 0;
+    if (last < count) ++last;
+    unsigned i = first;
+    for (unsigned row = first / width * width; row < last; row += width) {
+        unsigned end = row + width;
+        unsigned stop = last < end ? last : end;
+        if (i == row) {
+            const uint8_t *p = src + 2 * i;
+            out[i++] = filter_pixel(video_word(p), video_word(p), video_word(p + 2), video_word(p + 4));
+        }
+        // Keep contiguous taps independent of the optional DAC lookup.
+        unsigned limit = stop < end - 2 ? stop : end - 2;
+        for (; i < limit; ++i) {
+            const uint8_t *p = src + 2 * i;
+            out[i] = filter_pixel(video_word(p - 2), video_word(p), video_word(p + 2), video_word(p + 4));
+        }
+        for (; i < stop; ++i) {
+            const uint8_t *p = src + 2 * i;
+            unsigned edge = video_word(src + 2 * (end - 1));
+            out[i] = filter_pixel(video_word(p - 2), video_word(p), edge, edge);
+        }
+    }
+    if (ramp) for (unsigned j = first; j < last; ++j) {
+        unsigned p = out[j];
+        out[j] = (ramp->red[p >> 16] << 16) | (ramp->green[(p >> 8) & 255] << 8) | ramp->blue[p & 255];
+    }
+}
+
 // RGB565 belongs only to the RS miniport. Preserve both guest buffers
 // across flips. Expand just the changed words (including byte stores).
-static const uint32_t *rgb565_scanout(ND2 *d, unsigned base, unsigned count)
+static const uint32_t *rgb565_scanout(ND2 *d, unsigned base, unsigned width, unsigned count)
 {
     if (d->composited && !d->dirty && !d->resized) return d->output;
     unsigned first = 0, last = count;
@@ -144,7 +210,9 @@ static const uint32_t *rgb565_scanout(ND2 *d, unsigned base, unsigned count)
             last = d->changed_end <= base ? 0 : (d->changed_end - base + 1) / 2;
     }
     const uint8_t *src = (const uint8_t *)d->pixels + base;
-    if (d->ramp) {
+    if (d->smooth) {
+        smooth565(d->output, src, d->ramp, first, last, width, count);
+    } else if (d->ramp) {
         uint32_t r[32], g[64], b[32];
         for (unsigned i = 0; i < 32; ++i) {
             r[i] = d->ramp->red[i * 33 >> 2] << 16;
@@ -181,7 +249,7 @@ const uint32_t *nd2_scanout(ND2 *d)
         if (d->fence->carried) base = d->fence->previous;
         else nd2_sync(d);
     }
-    if (d->state.active == ND2_RGB565) return rgb565_scanout(d, base, w * h);
+    if (d->state.active == ND2_RGB565) return rgb565_scanout(d, base, w, w * h);
     if (d->state.active == ND2_XRGB) {
         const uint32_t *src = d->pixels + base / 4;
         const ND2Ramp *r = d->ramp;

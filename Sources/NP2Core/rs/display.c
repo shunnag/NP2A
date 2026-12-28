@@ -145,6 +145,7 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 // The flag also identifies the location of the RS-Mix global registers.
 #define SUBMIT_MODE 0x40000000u
 #define SUBMIT_RESULT 0x30000000u
+#define FILTER_MODE 0x08000000u
 
 static bool save_vram(STFLAGH file, uint32_t *sum)
 {
@@ -209,6 +210,10 @@ bool rs_nd2_save(STFLAGH file)
             !nd2_lfb_active_valid(&header.state, rs_nd2.scan_base, &rs_nd2.lfb)) return false;
         header.size |= LFB_IMAGE;
     }
+    if (rs_nd2.smooth) {
+        if (!rs_nd2.gpu || header.state.active != ND2_RGB565) return false;
+        header.state.mode |= FILTER_MODE;
+    }
     if (rs_nd2.vram) header.state.mode |= VRAM_MODE;
     if (rs_nd2.submit) {
         if (rs_nd2.submit_status > ND2_UNSUPPORTED) return false;
@@ -227,7 +232,7 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE);
     if (rs_nd2.vram && !save_vram(file, &crc)) return false;
     if (nd2_paged(header.state.active)) {
         uint32_t base = rs_nd2.scan_base;
@@ -266,12 +271,14 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     uint32_t crc;
     if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header))) return false;
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
+    bool smooth = !!(header.state.mode & FILTER_MODE);
+    if (smooth && (!rs_nd2.gpu || header.state.active != ND2_RGB565)) return false;
     bool expanded = !!(header.state.mode & VRAM_MODE);
     if (expanded != !!rs_nd2.vram) return false;
     if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
     unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
     if (result && !rs_nd2.submit) return false;
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
@@ -387,6 +394,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         rs_nd2.gpu_samples = samples;
         rs_nd2.gpu_used = gpu;
         rs_nd2.state = header.state;
+        rs_nd2.smooth = smooth;
         rs_nd2.submit_status = result;
         rs_nd2.written = header.size;
         if (audio) mixer = saved;

@@ -680,6 +680,14 @@ with TemporaryDirectory() as folder:
     live = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                            "--glide-api", "21", "--glide-read"])
     assert live.glide_mode == "read" and live.glide_read and not live.game_modes
+    for version in ("21", "3"):
+        smooth = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                                 "--glide-api", version, "--glide-smooth"])
+        assert smooth.glide_smooth and smooth.glide_api == int(version) and smooth.glide_mode == "smooth"
+    for extra in (["2"], ["21", "--glide-fog"], ["3", "--glide-3df"]):
+        bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api",
+                              *extra, "--glide-smooth"], capture_output=True)
+        assert bad.returncode == 2 and b"--glide-smooth requires" in bad.stderr, bad.stderr
     for version in ("21", "2", "3"):
         files = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                 "--glide-api", version, "--glide-3df"])
@@ -833,6 +841,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-modes"], b"--rsdx9-modes requires"),
         (["--glide-modes"], b"--glide-modes requires"),
         (["--glide-read"], b"--glide-read requires"),
+        (["--glide-smooth"], b"--glide-smooth requires"),
         (["--rsdx9-resolve"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aawin"], b"--rsdx9-aawin requires"),
         (["--glide-depth"], b"--glide-depth requires"),

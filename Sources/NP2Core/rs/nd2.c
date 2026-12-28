@@ -151,6 +151,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
     d->state.mode = i;
     d->state.active = kind;
+    d->smooth = false;
     d->lfb = (ND2Lfb){0};
     d->scan_base = 0;
     d->swap = (ND2Swap){0};
@@ -886,6 +887,17 @@ static unsigned command(ND2 *d, unsigned op)
         if (d->swap.request && (op == ND2_RECT || op == BLIT || op == GDI)) return INVALID;
     }
     if (op == ND2_SET_RAMP) return set_ramp(d);
+    if (op == ND2_FILTER_ON || op == ND2_FILTER_OFF) {
+        if (!d->gpu || !d->output || d->state.active != ND2_RGB565) return UNSUPPORTED;
+        bool enabled = op == ND2_FILTER_ON;
+        if (enabled != d->smooth) {
+            nd2_sync(d);
+            d->smooth = enabled;
+            d->composited = false;
+            d->dirty = true;
+        }
+        return OK;
+    }
     if (op == ND2_LFB_BEGIN || op == ND2_LFB_END) return nd2_lfb_command(d, op);
     if (op == ND2_RECT || op == SELECT || op == POINTER || op == BLIT || op == GDI) nd2_sync(d);
     if (op == ND2_RECT) return dd_rectangle(d);
@@ -1010,7 +1022,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         if (submitting(d)) return d->submit_status;
         return d->swap.request ? d->swap.target : d->scan_base;
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
-    case ND2_GPU_FEATURES3: return d->gpu ? ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC : 0;
+    case ND2_GPU_FEATURES3: return d->gpu ? ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC |
+                                          ND2_PS2_DYNAMIC | (d->output ? ND2_SMOOTH_565 : 0) : 0;
     case ND2_GPU_FEATURES2:
         return d->gpu ? ND2_FEATURE_TAG2 | ND2_VERTEX_FORMATS | ND2_MRT | ND2_PIXEL_PIPE | ND2_LFB_READBACK |
                         ND2_VOLUME | ND2_GLIDE_TMU | ND2_AUTOGEN | ND2_VOLUME_FORMATS | ND2_VS2X | ND2_GLIDE_FOG |
@@ -1056,6 +1069,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
         if (value == 2) {
             if (d->display_event) d->display_event(d, ND2_DISPLAY_MODE, 0);
             s->active = 0;
+            d->smooth = false;
             if (s->mode >= DESKTOP_COUNT) s->mode = 0;
             d->lfb = (ND2Lfb){0};
             d->scan_base = 0;

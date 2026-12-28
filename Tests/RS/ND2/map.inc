@@ -271,6 +271,10 @@ __attribute__((visibility("default"))) int nd2_draw_test(int phase)
         }
         rs_nd2.composited = false;
         rs_nd2.dirty = true;
+    } else if (phase == 6) {
+        memp_write16(ND2_BASE + 0x300000, 0x07e1);
+        memp_write32(ND2_CONTROL + 0x38, ND2_FILTER_ON);
+        VERIFY(memp_read32(ND2_CONTROL + 0x3c) == ND2_OK && rs_nd2.smooth);
     } else {
         VERIFY(memp_read32(ND2_BASE) == 0x12345678);
         VERIFY(memp_read16(ND2_BASE + 1) == 0x3456);

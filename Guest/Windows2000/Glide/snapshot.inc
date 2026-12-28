@@ -24,7 +24,7 @@ enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
        SAVED_LIGHT = 1u << 25, SAVED_DELTA = 1u << 23, SAVED_BASES = 1u << 22 };
 
 #ifdef RS_GLIDE3
-enum { STATE_MAGIC = 0x33544752 };
+enum { STATE_MAGIC = 0x33544752, SAVED_FILTER = 1u << 21, SAVED_MIP_DITHER = 1u << 20 };
 #else
 enum { STATE_MAGIC = 0x32544752 };
 _Static_assert(sizeof(SavedState) <= 312, "Glide 2 state ABI");
@@ -36,6 +36,10 @@ void WINAPI grGlideGetState(void *out)
     const State *s = &g.state;
     unsigned flags = (s->front ? SAVED_FRONT : 0) | (s->lfb << SAVED_LFB_SHIFT);
     if (s->texture_lighting) flags |= SAVED_LIGHT;
+#ifdef RS_GLIDE3
+    if (g.video_filter) flags |= SAVED_FILTER;
+    if (g.allow_mip_dither) flags |= SAVED_MIP_DITHER;
+#endif
     SavedState saved = {.magic = STATE_MAGIC ^ flags};
     memcpy(saved.fields, s, sizeof saved.fields);
 #ifndef RS_GLIDE3
@@ -104,6 +108,10 @@ void WINAPI grGlideSetState(const void *in)
         flags ^= SAVED_DELTA;
     }
 #endif
+#ifdef RS_GLIDE3
+    BOOL smooth = !!(flags & SAVED_FILTER), dither = !!(flags & SAVED_MIP_DITHER);
+    flags &= ~(SAVED_FILTER | SAVED_MIP_DITHER);
+#endif
     if (flags & (SAVED_LIGHT - 1)) return;
 #ifdef RS_GLIDE21
     if (!nd2_lfb_size(saved.image[1].lfb[0]) ||
@@ -167,5 +175,7 @@ void WINAPI grGlideSetState(const void *in)
 #endif
 #ifdef RS_GLIDE3
     g.chain.count = 0;
+    g.allow_mip_dither = dither;
+    video_smoothing(smooth);
 #endif
 }

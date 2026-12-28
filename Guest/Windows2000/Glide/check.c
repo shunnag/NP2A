@@ -692,7 +692,13 @@ static BOOL scene(void)
             ++samples;
         }
     }
+#ifdef RS_GLIDE3
+    if (smooth_test && (!smooth_tiles3() || !read_stripes3(BACK))) return FALSE;
+#endif
     grBufferSwap(1);
+#ifdef RS_GLIDE3
+    if (smooth_test && !read_stripes3(FRONT)) return FALSE;
+#endif
     ++frames;
     return TRUE;
 }
@@ -832,6 +838,7 @@ void start(void)
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/palette")) palette_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/smooth")) smooth_test = TRUE;
 #else
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/legacy")) legacy_test = TRUE;
 #endif

@@ -37,10 +37,10 @@ WindowsやDirectXを自動変更する処理はエミュレータにも表示ド
 ```sh
 Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --llvm-mingw "$llvm" --ddi-headers "$headers" \
-    --output "$WORK/rs838.hdm"
+    --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.49の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.28が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)と[画素ごとの霧](glide-windows.md#距離に応じた霧)に対応します。
+このFDには0.8.50の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.30が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -156,7 +156,7 @@ PC-9821版Windows 2000で、RS側とWindows側の頂点処理をそれぞれ通�
 
 ### 0.8.6のピクセルシェーダー2.0
 
-Windows 2000から [`ps_2_0` の命令](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-instructions-ps-2-0)を受け取ります。[Windows側](../../Tests/RS/RS2D/XPDM/pixels20.inc)と[Mac側](../../Sources/NP2Core/rs/voodoo2/pixel_program20.h)で、演算64枠、テクスチャ32枠、一時レジスタ12本、定数32本などの範囲を検査します。テクスチャ座標8組とサンプラー16個は独立です。当初は2Dとキューブマップ、カラー出力1枚、深度出力に対応しました。後に複数のカラー出力と立体テクスチャを追加しました。2.xの分岐や3.0の機能は公開していません。
+Windows 2000から [`ps_2_0` の命令](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-instructions-ps-2-0)を受け取ります。[Windows側](../../Tests/RS/RS2D/XPDM/pixels20.inc)と[Mac側](../../Sources/NP2Core/rs/voodoo2/pixel_program20.h)で、演算64枠、テクスチャ32枠、一時レジスタ12本、定数32本などの範囲を検査します。テクスチャ座標8組とサンプラー16個は独立です。当初は2Dとキューブマップ、カラー出力1枚、深度出力に対応しました。後に複数のカラー出力と立体テクスチャを追加しました。2.x の分岐は[0.8.48](#0848-のピクセルシェーダーの静的な分岐)と[0.8.49](#0849-の画素ごとの分岐)で追加しました。
 
 [演算と画像の参照](../../Sources/NP2Core/rs/voodoo2/pixel_math20.h)はCPUとMetalで共通です。ある命令の結果を次のテクスチャの座標に使うとき、縮小段の選択やフィルタの切り替えに必要な場合は、隣の画素での演算も追跡します。座標を読み込んだレジスタに色を書き戻しても、現在の画素と隣の画素の座標が混ざらないようにします。[描画試験](../../Tests/RS/RS2D/XPDM/test-metal-ps20.inc)では、手元の座標、画像、プログラムをすべて上書きした後にMetal側で失敗を起こし、CPUで描き直した結果もRGB565とXRGBの両方で照合します。
 

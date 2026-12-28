@@ -110,6 +110,9 @@ static struct {
         BOOL reading, writing, active, extra, minimized;
     } lfb21;
 #endif
+#if defined(RS_GLIDE21) || defined(RS_GLIDE3)
+    BOOL video_filter;
+#endif
     BOOL gamma_supported, gamma_changed;
     uint8_t gamma_points[3][GAMMA_ENTRIES];
     D3DGAMMARAMP original_gamma, current_gamma;
@@ -120,7 +123,7 @@ static struct {
     unsigned replace;
 #ifdef RS_GLIDE3
     unsigned context;
-    BOOL mirror;
+    BOOL mirror, allow_mip_dither;
     unsigned points, lines, incoming, submitted;
     struct { unsigned mode, count; Vertex3 a, b; } chain;
 #endif
@@ -177,6 +180,9 @@ void WINAPI grLfbEnd(void);
 static void close_device(void)
 {
     if (g.locked) unlock_surface();
+#if defined(RS_GLIDE21) || defined(RS_GLIDE3)
+    if (g.video_filter && !g.lost) display_query(ND2_FILTER_OFF);
+#endif
 #ifdef RS_GLIDE21
     HWND owned = g.lfb21.owned;
     release_linear21();
@@ -259,6 +265,15 @@ static BOOL virtual_screen(void)
 {
     return display_query(RS8_GLIDE_QUERY) == RS8_GLIDE_REPLY;
 }
+
+#if defined(RS_GLIDE21) || defined(RS_GLIDE3)
+static void video_smoothing(BOOL enabled)
+{
+    if (!g.dev || g.lost || g.video_filter == enabled || !virtual_screen()) return;
+    if (display_query(enabled ? ND2_FILTER_ON : ND2_FILTER_OFF) == ND2_LFB_REPLY)
+        g.video_filter = enabled;
+}
+#endif
 
 static BOOL triple_supported(void)
 {
@@ -372,6 +387,9 @@ static BOOL available(void)
             g.pages = g.pp.SwapEffect == D3DSWAPEFFECT_FLIP && g.timing &&
                       display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
             if (!g.pages) g.state.front = FALSE;
+#if defined(RS_GLIDE21) || defined(RS_GLIDE3)
+            if (g.video_filter && virtual_screen()) display_query(ND2_FILTER_ON);
+#endif
         }
         if (SUCCEEDED(hr) && g.gamma_changed)
             IDirect3DDevice8_SetGammaRamp(g.dev, 0, &g.current_gamma);

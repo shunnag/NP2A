@@ -36,6 +36,8 @@ BOOL WINAPI grSstOpen(unsigned mode, unsigned rate, unsigned order, unsigned ori
     g.lfb21.read = FRONT;
     g.lfb21.write = BACK;
     g.lfb21.origin = origin;
+    // Smoothing is a video-output option. Older adapters can ignore it.
+    video_smoothing(smooth);
     g.state.lfb = order;
     return TRUE;
 }

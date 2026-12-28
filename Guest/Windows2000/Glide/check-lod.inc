@@ -25,6 +25,12 @@ static BOOL lod_tiles(void)
     grTexFilterMode(0, 0, 0);
     grColorCombine(3, 8, 0, 1, FALSE);
     grTexMipMapMode(0, 1, FALSE);
+#ifdef RS_GLIDE3
+    // A dither request remains nearest until explicitly allowed.
+    grDisable(2);
+    grTexMipMapMode(0, 2, FALSE);
+    grEnable(2);
+#endif
     grTexLodBiasValue(0, .75f);
     // An 8-wide texture over 32 pixels spans exactly one texel
     // per pixel at 1024 Glide units (4 repeats). Truncate LOD .75.
@@ -37,6 +43,9 @@ static BOOL lod_tiles(void)
     saved[state_bytes] = 0x4a;
     grGlideGetState(saved);
     if (saved[state_bytes] != 0x4a) return FALSE;
+#ifdef RS_GLIDE3
+    grDisable(2);
+#endif
     grTexLodBiasValue(0, 0);
     grTexMipMapMode(0, 0, FALSE);
     grGlideSetState(saved);

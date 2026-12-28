@@ -2,6 +2,8 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 typedef struct { int mode, rate, colors, aux; } Query;
 API(BOOL, grSstWinClose, unsigned);
+API(void, grEnable, unsigned);
+API(void, grDisable, unsigned);
 API(BOOL, grSelectContext, unsigned);
 API(void, grTexDownloadTable, unsigned, const void *);
 API(void, grTexDownloadTablePartial, unsigned, const void *, int, int);
@@ -23,6 +25,43 @@ API(void, grFlush, void);
 API(void, grFinish, void);
 
 static BYTE layout_bytes[128];
+static BOOL smooth_test;
+#include "check-smooth.inc"
+
+static BOOL smooth_tiles3(void)
+{
+    step = "Video filter";
+    // Alternate the requested setting. Restore it only via the opaque
+    // state, then compare with the unmodified memory on each page.
+    if (frames & 1) grEnable(5);
+    else grDisable(5);
+    grGlideGetState(saved);
+    if (frames & 1) grDisable(5);
+    else grEnable(5);
+    grGlideSetState(saved);
+    for (unsigned y = 0; y < SIDE; ++y) for (unsigned x = 0; x < W; ++x)
+        pixels[y][x] = stripe(x, y);
+    grLfbWriteColorSwizzle(FALSE, FALSE);
+    return grLfbWriteRegion(BACK, LEFT, TOP + 6*SIDE, 0, W, SIDE, FALSE, sizeof pixels[0], pixels);
+}
+
+static BOOL read_stripes3(unsigned page)
+{
+    for (unsigned y = 0; y < SIDE; ++y) for (unsigned x = 0; x < W; ++x)
+        pixels[y][x] = 0;
+    if (!grLfbReadRegion(page, LEFT, TOP + 6*SIDE, W, SIDE, sizeof pixels[0], pixels)) return FALSE;
+    for (unsigned y = 0; y < SIDE; ++y) for (unsigned x = 0; x < W; ++x) {
+        wanted = stripe(x, y);
+        actual = pixels[y][x];
+        if (wanted != actual) {
+            failed_x = x;
+            failed_y = y + 6*SIDE;
+            return FALSE;
+        }
+        ++samples;
+    }
+    return TRUE;
+}
 
 static BOOL has_extension(const char *name)
 {

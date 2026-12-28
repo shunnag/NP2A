@@ -239,6 +239,30 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
         run(f"restore-{mode}-ramp", *bad)
         print(f"NPDISP {mode} display ramp and corrupt channel checks OK", flush=True)
 
+    # Check the display-only filter with and without DAC correction.
+    # A valid checksum cannot make that flag legal on a 32-bit mode.
+    for suffix in ("", "-ramp"):
+        mode = "565-smooth" + suffix
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        if size != 36 + 0x300002 + 8 + (768 if suffix else 0) or not data[start + 7] & 8:
+            raise SystemExit("Unexpected Glide filter flag or state size")
+        bad = []
+        invalid(mode + "-flag", data[:start+7] + bytes([data[start+7] ^ 8]) + data[start+8:])
+        run(f"restore-{mode}", *bad)
+    run("save-xrgb-plain")
+    b = bytearray(state.read_bytes())
+    start = b.index(b"NPDISP2K\0\0") + 16
+    checksum = start + struct.unpack_from("<I", b, start - 4)[0] - 4
+    b[start + 7] |= 8
+    struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+    bad = []
+    invalid("xrgb-smooth", b)
+    run("restore-xrgb-plain", *bad)
+    print("RS-GPU Glide video filter: save/load with DAC, checksum and incompatible mode OK", flush=True)
+
     # Legacy GPU images have no sample flags. A flag requires a GPU image
     # with exactly the corresponding number of complete planes.
     for count, flags in ((1, 0), (2, 0x08000000), (4, 0x10000000)):

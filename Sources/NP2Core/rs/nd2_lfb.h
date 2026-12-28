@@ -10,7 +10,8 @@ enum {
     ND2_LFB_READ_RGB = 0x4c460101, ND2_LFB_READ_Z = 0x4c460201,
     ND2_LFB_PITCH21 = 1024,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
-    ND2_LFB_BEGIN = 0x52534c42, ND2_LFB_END = 0x52534c45
+    ND2_LFB_BEGIN = 0x52534c42, ND2_LFB_END = 0x52534c45,
+    ND2_FILTER_ON = 0x52534631, ND2_FILTER_OFF = 0x52534630
 };
 
 // Fields are values or byte offsets, never addresses in the caller.
