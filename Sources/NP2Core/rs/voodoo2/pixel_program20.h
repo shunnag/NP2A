@@ -191,7 +191,10 @@ static inline int rs8_ps_parse_mode(RS8PS20Info *out, RS8PSInstruction *instruct
             } else if (sm3) {
                 if (!rs8_ps30_declare(&out->input, &declared, a[0], a[1])) return 0;
             } else {
-                if (bank == 3 && n < RS8_PS20_COORDS) n += 2;
+                if (bank == 3 && n < RS8_PS20_COORDS) {
+                    if (a[1] & 0x400000u) out->input.centroid[0] |= 15u << (4*n);
+                    n += 2;
+                }
                 else if (bank != 1 || n >= 2) return 0;
                 if (declared & (1u << n)) return 0;
                 declared |= 1u << n;

@@ -240,7 +240,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         float4 constants[32];
         RS8PSMap extra[10];
         uint textureMatrices[2][16], transform[2], helpers, outputs;
-        uint padding[2];
+        uint centroid[2];
         RS8PSInstruction inst[512];
         float4 high[192];
 
@@ -275,6 +275,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define GRAD_RECIP gradientReciprocal
 #define GRAD_MAX max
 #include "gradient8.h"
+    MSL8(typedef float4 RS8Weights;)
+#define RS8_SAMPLE_CODE(...) MSL8(__VA_ARGS__)
+#define SAMPLE_MATH
+#include "centroid8.h"
 #define RS8_ANISO_CODE(...) MSL8(__VA_ARGS__)
 #include "aniso8.h"
     MSL8(
@@ -390,8 +394,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     // runs exactly this depth, pixel-program and blend math in tile memory.
     template<class F, class M>
     inline uint shadeFragment(F &f, M &m,
-                              device const uchar *ram, uint index, uint2 xy, bool wide,
+                              device const uchar *ram, uint index, uint2 xy, uint features,
                               thread uint &rgb, thread uint &depth, thread float4 *extra, thread uint &written) {
+        bool wide = (features & 32u) != 0;
         int2 p = int2(xy);
         auto &v = f.v;
         int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
@@ -425,6 +430,20 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 return 2;
             }
         }
+        float3 pixel = w, sampleWeights = w;
+        float4 interior = 0.f;
+        uint pass = features >> 9;
+        if (hasPS20 && pass && ps && ps->model20) {
+            RS8SampleEdge u = {e.x >> 8, int(tail.x), c.x-b.x, c.y-b.y};
+            RS8SampleEdge t = {e.y >> 8, int(tail.y), a.x-c.x, a.y-c.y};
+            RS8SampleEdge l = {e.z >> 8, int(tail.z), b.x-a.x, b.y-a.y};
+            float4 rhw = float4(v[0].rw,v[1].rw,v[2].rw,1.f);
+            RS8Interpolants sample = rs8_interpolants(u,t,l,pass,f.inverse,rhw);
+            pixel = sample.center.xyz;
+            w = sample.interior.xyz;
+            interior = sample.interior;
+            if (v[0].rw != v[1].rw || v[1].rw != v[2].rw) interior *= rhw;
+        }
         uint j = s.shade == 1 ? 0 : 1, k = j * 2;
         float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
         float4 second = w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
@@ -441,9 +460,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         }
         if (ps) {
             bool wide = hasPS20 && ps->model20;
-            float4 weights = float4(w, 0.f);
+            float4 weights = float4(pixel, 0.f);
             float4 step = float4(0.f);
-            if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, w, xy);
+            if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, pixel, xy);
             else step = affineSteps(f);
             if (!affine) weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
             if (ps->program.phase14 || wide || ps->projection) {
@@ -481,6 +500,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                     colors.origin = float4(float2(xy), uv[index - m.first].lod.w, 0.f);
                     colors.phase = (xy.x & 1) | ((xy.y & 1) << 1);
                 }
+                colors.interior = interior;
                 if (!rs8_ps20_shade(ram, state, uv + (index - m.first), weights, &src, second,
                                         !affine, step, &shaderDepth, colors, extra, &written)) return 3;
             } else {
@@ -488,6 +508,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second,
                                         !affine, step, &shaderDepth, rs8_phase(xy.x, xy.y))) return 3;
             }
+            w = sampleWeights;
             if (s.z && ps->program.writes_depth) {
                 z = encodeDepth(m, shaderDepth);
                 if (!m.depth.d24s8 && !compare(s.compareZ, z, depth)) return 2;
@@ -634,7 +655,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                      constant Region &r [[buffer(6)]]) {
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
         uint rgb = pixel.value.x, z = pixel.value.y, written = 15;
-        shadeFragment(faces[v.face], materials[faces[v.face].material], ram, v.face, xy, (r.features & 32u) != 0, rgb, z, nullptr, written);
+        shadeFragment(faces[v.face], materials[faces[v.face].material], ram, v.face, xy, r.features, rgb, z, nullptr, written);
         return {uint2(rgb, z)};
     }
     // Large projected faces amortize one draw per triangle. Keep
@@ -646,7 +667,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                         constant Region &r [[buffer(6)]]) {
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
         uint rgb = pixel.value.x, z = pixel.value.y, written = 15;
-        shadeFragment(f, m, ram, v.face, xy, (r.features & 32u) != 0, rgb, z, nullptr, written);
+        shadeFragment(f, m, ram, v.face, xy, r.features, rgb, z, nullptr, written);
         return {uint2(rgb, z)};
     }
     inline void count(device atomic_uint *dst, uint n) {
@@ -683,7 +704,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             auto &m = materials[faces[index].material];
             float4 extra[3];
             uint written = 15;
-            uint event = shadeFragment(faces[index], m, ram, index, xy, wide, rgb, depth,
+            uint event = shadeFragment(faces[index], m, ram, index, xy, r.features, rgb, depth,
                                        hasPS20 && r.targets.w ? extra : nullptr, written);
             if (hasPS20 && event == 1 && r.targets.w) {
                 for (uint k = 0; k < 3; ++k) if (r.targets.w & (written >> 1) & (1u << k)) {

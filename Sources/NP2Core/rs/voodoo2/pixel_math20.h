@@ -30,9 +30,9 @@ typedef struct {
     RS8UV corner;
     unsigned phase;
     RS8Color origin;
-    RS8Color dxy, sxy;
+    RS8Color dxy, sxy, interior;
 } RS8PS20Steps;
-typedef struct { RS8Color steps; RS8UV corner; int index; } RS8PS20Grid;
+typedef struct { RS8Color steps; RS8UV corner; int index; RS8Color interior; } RS8PS20Grid;
 
 static inline RS8PS20Steps rs8_ps20_colors(RS8Color x, RS8Color y, RS8Color u, RS8Color v,
                                             float x1, float y1, float x2, float y2, float inverse,
@@ -43,7 +43,7 @@ static inline RS8PS20Steps rs8_ps20_colors(RS8Color x, RS8Color y, RS8Color u, R
     RS8PS20Steps steps = {(x * y2 - y * y1) * a, (y * x1 - x * x2) * b,
                           (u * y2 - v * y1) * a, (v * x1 - u * x2) * b,
                           {0.f, 0.f}, (px & 1) | ((py & 1) << 1), PS_SPLAT(0.f),
-                          PS_SPLAT(0.f), PS_SPLAT(0.f)};
+                          PS_SPLAT(0.f), PS_SPLAT(0.f), PS_SPLAT(0.f)};
     steps.dxy = steps.dx + steps.dy;
     steps.sxy = steps.sx + steps.sy;
     return steps;
@@ -72,6 +72,27 @@ static inline void rs8_ps20_perspective(PS_LOCAL RS8PS20Steps *p, RS8Color step,
 }
 
 PS_COORD_TEMPLATE
+static inline RS8Color rs8_ps20_coord(PS_SHARED const RS8PS20State *m, PS_COORD_SOURCE f, unsigned unit,
+                                       RS8Color w, int perspective, RS8Color step, unsigned lane,
+                                       RS8Color interior)
+{
+    // Non-centroid attributes (including the other components of a
+    // packed register) use the pixel centre. Use the centre gradients
+    // for helper lanes, including where a neighbour has no coverage.
+    if (interior.w != 0.f) {
+        unsigned mask = (m->centroid[unit >> 3] >> (4 * (unit & 7))) & 15;
+        if (mask) {
+            RS8Color a = rs8_ps14_coord(f, unit, interior, perspective, step, lane);
+            if (mask == 15) return a;
+            RS8Color b = rs8_ps14_coord(f, unit, w, perspective, step, lane);
+            for (unsigned j = 0; j < 4; ++j) if (mask & (1u << j)) b[j] = a[j];
+            return b;
+        }
+    }
+    return rs8_ps14_coord(f, unit, w, perspective, step, lane);
+}
+
+PS_COORD_TEMPLATE
 static inline RS8Color rs8_ps20_arg(PS_SHARED const RS8PS20State *m, PS_COORD_SOURCE f,
                                      RS8Color w, int perspective, RS8PS20Grid grid,
                                      PS_LOCAL const RS8PS20Lane *r, unsigned lane, unsigned token)
@@ -84,12 +105,12 @@ static inline RS8Color rs8_ps20_arg(PS_SHARED const RS8PS20State *m, PS_COORD_SO
         if (n < RS8_PS20_C) {
             int index = (int)n - RS8_PS20_V + ((token & RS8_PS30_REL) ? grid.index : 0);
             c = (unsigned)index < RS8_PS30_INPUTS ?
-                rs8_ps14_coord(f, (unsigned)index, w, perspective, step, lane) : PS_SPLAT(0.f);
+                rs8_ps20_coord(m, f, (unsigned)index, w, perspective, step, lane, grid.interior) : PS_SPLAT(0.f);
         } else if (n >= RS8_PS30_POS) c = r[lane].r[RS8_PS20_V + n - RS8_PS30_POS];
         else if (n < RS8_PS20_C + RS8_PS20_CONSTANTS) c = m->constants[n - RS8_PS20_C];
         else c = m->high[n - RS8_PS20_C - RS8_PS20_CONSTANTS];
     } else c = n < RS8_PS20_T ? r[lane].r[n] : n < RS8_PS20_C ?
-        rs8_ps14_coord(f, n - RS8_PS20_T, w, perspective, step, lane) : m->constants[n-RS8_PS20_C];
+        rs8_ps20_coord(m, f, n - RS8_PS20_T, w, perspective, step, lane, grid.interior) : m->constants[n-RS8_PS20_C];
     unsigned sw = (token >> 16) & 255;
     if (sw != 228) {
         RS8Color t = {c[sw & 3], c[(sw >> 2) & 3], c[(sw >> 4) & 3], c[sw >> 6]};
@@ -272,7 +293,7 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
 {
     PS_MATH
     RS8PS20Lane r[4];
-    RS8PS20Grid grid = {step, colors.corner, 0};
+    RS8PS20Grid grid = {step, colors.corner, 0, colors.interior};
     int sm3 = m->base.model20 == 2;
     if (sm3 && extra) for (unsigned i = 0; i < 3; ++i) extra[i] = PS_SPLAT(0.f);
     unsigned lanes = (m->helpers & RS8_PS2A_QUAD) ? 4u : m->helpers ? 3u : 1u;

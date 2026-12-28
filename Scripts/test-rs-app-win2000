@@ -234,11 +234,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False,
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False,
                  glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False,
-                 d3d9=False, software=False, lockz=False, pixel_fog=False, aa=False, resolve=False, resolve_alpha=False,
+                 d3d9=False, software=False, lockz=False, pixel_fog=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, **probes):
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
     require(not resolve or (d3d9 and aa and not aawin), "Offscreen resolve requires full-screen Direct3D 9 AA")
     require(not resolve_alpha or resolve, "Multisample alpha requires offscreen resolve")
+    require(not centroid or resolve_alpha, "Centroid probe includes offscreen alpha")
     require(not chain or (aa and not aawin and not resolve), "Flip chains require full-screen AA")
     require(not aawin or aa, "Windowed AA requires a sample test")
     require(not aargb or (aawin and d3d9), "Back buffer alpha requires a Direct3D 9 window")
@@ -457,6 +458,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             frames += 2 * formats
             minimum_draws += 6 * formats
             faces += (14 if direct else 34) * formats
+            if centroid:
+                # Two shaders, 2x and 4x. Each draws one triangle
+                # with all samples enabled, then with just the last one.
+                minimum_draws += 8
+                faces += 8 if direct else 16
         if chain:
             # Each mode has eight FLIP frames. Visit the extra backs
             # explicitly on the first two frames of each format.
@@ -1362,7 +1368,7 @@ def playback(args, binary, path, profile=None):
             if args.rsdx9_aargb:
                 print("Direct3D 9: 1,093,632 additional back buffer alpha values match")
             if args.rsdx9_resolve:
-                passes = 6 if args.rsdx9_resolve_alpha else 4
+                passes = 14 if args.rsdx9_centroid else 6 if args.rsdx9_resolve_alpha else 4
                 print(f"Direct3D 9: {passes} offscreen resolves, {passes * 128**2:,} additional guest pixels match")
         else:
             check_d3d9(capture, args.rsdx9_sw, lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog, **probes)
@@ -1374,7 +1380,7 @@ def playback(args, binary, path, profile=None):
                                args.rsdx9_vs30, args.rsdx9_ps30, args.rsdx9_hlsl)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
                      lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog, aa=args.rsdx9_aa,
-                     chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,
+                     chain=args.rsdx9_chain, resolve=args.rsdx9_resolve, centroid=args.rsdx9_centroid,
                      game_modes=args.game_modes,
                      resolve_alpha=args.rsdx9_resolve_alpha, aawin=args.rsdx9_aawin, aargb=args.rsdx9_aargb,
                      **probes)
@@ -1463,6 +1469,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-aawin", action="store_true", help="check windowed 2x/4x and NONMASKABLE after moving and resizing")
     p.add_argument("--rsdx9-aargb", action="store_true", help="check a windowed ARGB back buffer before and after Present (DDI 9)")
     p.add_argument("--rsdx9-resolve", action="store_true", help="also verify offscreen 2x/4x, ColorFill and StretchRect (DDI 9)")
+    p.add_argument("--rsdx9-centroid", action="store_true", help="include SM2/3 centroid interpolation in --rsdx9-resolve-alpha")
     p.add_argument("--rsdx9-resolve-alpha", action="store_true", help="include offscreen ARGB sample alpha in --rsdx9-resolve")
     p.add_argument("--rsdx9-raster", action="store_true",
                    help="check scanout and the 24 base frames on DDI 8 or 9")
@@ -1636,13 +1643,15 @@ def options(argv=None, *, training=False):
             p.error("--rsdx9-aawin requires --rsdx9-fd without other Direct3D 9 scenes")
         args.rsdx9_aa = True
         args.rsdx9_mode = "aargb" if args.rsdx9_aargb else "aawin"
+    if args.rsdx9_centroid:
+        args.rsdx9_resolve_alpha = True
     if args.rsdx9_resolve_alpha:
         args.rsdx9_resolve = True
     if args.rsdx9_resolve:
         if args.rsdx9_fd is None or args.rsdx9_mode not in ("", "aa"):
             p.error("--rsdx9-resolve requires --rsdx9-fd without other Direct3D 9 scenes")
         args.rsdx9_aa = True
-        args.rsdx9_mode = "resolvealpha" if args.rsdx9_resolve_alpha else "resolve"
+        args.rsdx9_mode = "centroid" if args.rsdx9_centroid else "resolvealpha" if args.rsdx9_resolve_alpha else "resolve"
     # The probes are mutually exclusive. Preserve zero to diagnose it below.
     frame = args.probe_frame = next((f for f in (args.rsinfo_fd, args.rsinfo, args.rshal_fd, args.rsdx8_fd,
                                                  args.rsdx9_fd, args.glide_fd, args.desktop_16_fd)

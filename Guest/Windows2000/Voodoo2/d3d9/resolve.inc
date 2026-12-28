@@ -161,6 +161,11 @@ static BOOL resolve_run(IDirect3D9 *api)
             if (resolve_argb && bits == 32 &&
                 (!aa_caps(api, D3DFMT_A8R8G8B8, aa_count) || !resolve_pass(D3DFMT_A8R8G8B8))) return FALSE;
         }
+        if (centroid_test && bits == 32) {
+            for (aa_count=2; aa_count<=4; aa_count+=2)
+                for (unsigned j=0; j<2; ++j)
+                    if (!centroid_pass(j,~0u) || !centroid_pass(j,1u<<(aa_count-1))) return FALSE;
+        }
         release_visibility();
         IDirect3DSurface9_Release(back);
         back = NULL;

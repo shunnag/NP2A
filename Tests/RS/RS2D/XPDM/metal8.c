@@ -1078,6 +1078,7 @@ static bool checked_complete(void)
 #include "test-metal-ps8.inc"
 #include "test-metal-ps20.inc"
 #include "test-metal-ps30.inc"
+#include "test-metal-centroid.inc"
 #include "test-metal-volume8.inc"
 #include "test-metal-mesh8.inc"
 #include "test-metal-alpha8.inc"
@@ -1209,6 +1210,16 @@ int main(void)
     for (unsigned i=0; i<4; ++i) outputs30(i & 1, i & 2);
     puts("RS-GPU ps_3_0: four conditional, split and texture exports, Metal and recovery OK");
     for (unsigned i=0; i<8; ++i) pixel_program30(i & 1, i & 2, i & 4);
+    for (unsigned i=0; i<4; ++i) {
+        pixel_centroid(2,3,i & 1,i & 2,false,false);
+        pixel_centroid(4,15,i & 1,i & 2,false,false);
+        pixel_centroid(4,12,i & 1,i & 2,false,false);
+        pixel_centroid(4,15,i & 1,i & 2,true,false);
+        pixel_centroid(4,12,i & 1,i & 2,true,false);
+        pixel_centroid(2,1,i & 1,i & 2,true,false);
+        pixel_centroid(4,9,i & 1,i & 2,false,true);
+        pixel_centroid(2,3,i & 1,i & 2,true,true);
+    }
     puts("RS-GPU ps_3_0: c223, indexed v8/v9, explicit LOD, both windings and pixel centres OK");
     for (unsigned i = 0; i < 120; ++i)
         volume_program(i%4, 1 + (i/4)%5, (i/20)%3, i >= 60, 0, 0, false);

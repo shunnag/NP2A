@@ -86,6 +86,7 @@ static bool rs8_ps20_open(ND2 *d, const RS8PSBinding *p, RS8PS20State *state)
     RS8PSState *ps = &state->base;
     ps->model20 = code.size == RS8_PS30 ? 2 : 1;
     state->input = info.input;
+    memcpy(state->centroid, info.input.centroid, sizeof state->centroid);
     ps->program.count = info.count;
     ps->program.coords = info.coords;
     ps->program.samples = info.samples;
@@ -602,7 +603,8 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
     if (!cascade) q->style.specular = 0;
 #ifdef RS8_METAL
     if (!r->chip && !r->planes && !r->counting && !r->multiple &&
-        state->model20 != 2 && q->primitive != RS8_POINTS && call.vertex.binding.program &&
+        state->model20 != 2 && !(wide && r->aa && !(r->aa & RS8_AA_CENTER)) &&
+        q->primitive != RS8_POINTS && call.vertex.binding.program &&
         rs8_mesh_program(d, r, &call.vertex.triple.env.dual.model.tl, &call.vertex.binding, state)) {
         rs8_ps_count(&state->program);
         if (wide) ++rs8_stats.ps20_draws;

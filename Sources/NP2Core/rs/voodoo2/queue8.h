@@ -57,6 +57,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
 {
     RS8Packet q = {.cards = a->region.cards, .width = a->width, .height = a->height};
     RS8Target r = {.chip = a->chip, .ram = a->map.textures, .q = &q, .scissor = a->region.scissor};
+    r.pass = a->region.features >> RS8_POSITION_SHIFT;
     r.counting = immediate && immediate->counting;
     r.multiple = immediate ? immediate->multiple : NULL;
     for (unsigned i = 0; i < q.cards; ++i) r.view[i] = a->view[i];

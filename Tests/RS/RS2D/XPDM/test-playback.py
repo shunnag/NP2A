@@ -143,6 +143,7 @@ with TemporaryDirectory() as folder:
     path = Path(folder)
     for dx9, frames, draws, metal, direct in ((False, 24, 120, 648, 288), (True, 28, 136, 768, 328),
                                               (True, 32, 148, 836, 356), (True, 34, 154, 870, 370),
+                                              (True, 34, 162, 886, 378),
                                               (False, 72, 180, 768, 408), (True, 76, 196, 888, 448),
                                               (False, 4, 20, 108, 48), (True, 8, 36, 228, 88),
                                               (True, 0, 36, 228, 88)):
@@ -156,8 +157,8 @@ with TemporaryDirectory() as folder:
                                           f"replays=0 replayed=0 refused={refused}\n")
                 try:
                     app["check_raster"](path, 0, renderer, d3d9=dx9, aa=True, chain=frames > 48,
-                                         resolve=draws in (148, 154),
-                                         resolve_alpha=draws == 154, aawin=frames < 10, aargb=frames == 0)
+                                         resolve=draws in (148, 154, 162), centroid=draws == 162,
+                                         resolve_alpha=draws in (154, 162), aawin=frames < 10, aargb=frames == 0)
                 except SystemExit:
                     assert (n, calls, delta, refused) != (frames, draws, 0, 0)
                 else:
@@ -705,6 +706,10 @@ with TemporaryDirectory() as folder:
     assert chain.rsdx8_sw and chain.rsdx8_mode == "chain"
     res = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-resolve-alpha"])
     assert res.rsdx9_aa and res.rsdx9_resolve and res.rsdx9_mode == "resolvealpha"
+    res = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                          "--rsdx9-centroid", "--rsdx9-sw"])
+    assert res.rsdx9_aa and res.rsdx9_resolve and res.rsdx9_resolve_alpha and res.rsdx9_sw
+    assert res.rsdx9_mode == "centroid"
     rgb = app["options"]([*window_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-aargb"])
     assert rgb.rsdx9_aa and rgb.rsdx9_aawin and rgb.rsdx9_mode == "aargb"
     assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 789-24

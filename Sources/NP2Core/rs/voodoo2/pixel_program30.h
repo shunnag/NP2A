@@ -10,7 +10,7 @@ enum {
 };
 typedef struct {
     unsigned char semantic[RS8_PS30_INPUTS][4];
-    unsigned misc, centroid;
+    unsigned misc, centroid[2];
 } RS8PS30Signature;
 typedef struct { unsigned first[16], step[16]; } RS8PS30Loop;
 // After software VP the NT5 runtime describes signed floats, colours
@@ -45,7 +45,10 @@ static inline int rs8_ps30_declare(RS8PS30Signature *s, unsigned *declared, unsi
         s->semantic[n][j] = (unsigned char)id;
     }
     *declared |= 1u << n;
-    if (d & 0x400000u) s->centroid |= 1u << n;
+    // Ordinary and centroid semantics may occupy different components.
+    // A colour semantic has implicit centroid interpolation in D3D9.
+    if ((d & 0x400000u) || (id & 15) == RS8_SEM_COLOR)
+        s->centroid[n >> 3] |= mask << (4 * (n & 7));
     return 1;
 }
 

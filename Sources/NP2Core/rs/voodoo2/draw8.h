@@ -37,6 +37,7 @@ typedef struct {
     RS8Multiple9 *multiple;
     bool counting, clip_tl;
     unsigned samples;
+    unsigned pass; // sample position and enabled mask for interpolation
     unsigned aa; // draw modifiers, zero for a single sample
     RS8Offset offset; // selected sample during object-space replay
 } RS8Target;
@@ -93,6 +94,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->multiple = NULL;
     r->samples = 0;
     r->aa = 0;
+    r->pass = 0;
     r->offset = (RS8Offset){0};
     memset(r->bump, 0, sizeof r->bump);
     return true;
@@ -671,11 +673,23 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 ++fail;
                 continue;
             }
-            RS8Color src = w0 * color[0] + w1 * color[1] + w2 * color[2];
-            RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
+            RS8Color pixel = {w0, w1, w2, 0}, shade = pixel, interior = (RS8Color)0.f;
+            if (r->pass && ps && ps->model20) {
+                // Z and coverage above remain at the sample position.
+                RS8SampleEdge a = {(int)(e0>>16), (int)(e0&65535), grid[2].x-grid[1].x, grid[2].y-grid[1].y};
+                RS8SampleEdge b = {(int)(e1>>16), (int)(e1&65535), grid[0].x-grid[2].x, grid[0].y-grid[2].y};
+                RS8SampleEdge c = {(int)(e2>>16), (int)(e2&65535), grid[1].x-grid[0].x, grid[1].y-grid[0].y};
+                RS8Color rhw = {v[0].rw,v[1].rw,v[2].rw,1};
+                RS8Interpolants t = rs8_interpolants(a,b,c,r->pass,inverse,rhw);
+                pixel = t.center;
+                shade = interior = t.interior;
+                if (!affine) interior *= rhw;
+            }
+            RS8Color src = shade.x * color[0] + shade.y * color[1] + shade.z * color[2];
+            RS8Color second = shade.x * extra[0] + shade.y * extra[1] + shade.z * extra[2];
             bool perspective_color = !affine && s->shade == RS8_SHADE_PERSPECTIVE;
             if (perspective_color) {
-                RS8UV t = rs8_color_weights((RS8Color){w0,w1,w2,0},
+                RS8UV t = rs8_color_weights(shade,
                                              (RS8Color){v[0].rw,v[1].rw,v[2].rw,0});
                 src = rs8_color_at(t, color[0], color[1], color[2]);
                 float ramp = second.w;
@@ -684,7 +698,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             }
             RS8Color step = flat_step;
             if ((ps && (!affine || ps->program.phase14 || ps->model20)) || vary0 || vary1 || vary2) {
-                RS8Color w = {w0, w1, w2, 0}, rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
+                RS8Color w = pixel, rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
                 step = rs8_quad_steps(x, y, w, rhw, v[1].x - v[0].x, v[1].y - v[0].y,
                                       v[2].x - v[0].x, v[2].y - v[0].y, inverse * RS8_UNIT_AREA);
             }
@@ -697,7 +711,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             RS8Color targets[RS8_TARGET_COUNT - 1];
             unsigned written = 15;
             if (ps) {
-                RS8Color w = {w0, w1, w2, 0};
+                RS8Color w = pixel;
                 if (!affine) w *= (RS8Color){v[0].rw, v[1].rw, v[2].rw, 0};
                 float depth = 0.f;
                 int keep;
@@ -720,6 +734,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                         colors.origin = (RS8Color){x, y, face->lod.w, 0.f};
                         colors.phase = (x & 1) | ((y & 1) << 1);
                     }
+                    colors.interior = interior;
                     keep = rs8_ps20_shade(r->ram, wide, face, w, &src, second, !affine, step, &depth,
                                           colors, r->multiple ? targets : NULL, &written);
                 } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth,
@@ -852,10 +867,12 @@ static void rs8_raster(RS8Target *r, const RS8Vertex *vertices, const RS8PSState
     for (unsigned i = 0; i < rs8_sample_count(r->aa); ++i) {
         if (!(r->aa & (1u << (RS8_AA_SHIFT + i)))) continue;
         r->view[0] = rs8_sample_view(base, i);
-        r->offset = rs8_offset(rs8_position(r->aa, i));
+        r->pass = rs8_position(r->aa, i);
+        r->offset = rs8_offset(r->pass);
         rs8_raster_sample(r, vertices, ps, face);
     }
     r->view[0] = base;
+    r->pass = 0;
     r->offset = (RS8Offset){0};
 }
 

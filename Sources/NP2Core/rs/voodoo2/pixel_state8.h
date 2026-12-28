@@ -26,7 +26,7 @@ typedef struct {
     RS8Color constants[RS8_PS20_CONSTANTS];
     RS8PSMap extra[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
     unsigned texture[2][16], transform[2], helpers, outputs;
-    unsigned padding[2];
+    unsigned centroid[2]; // four bits per input in the fixed prefix
     RS8PSInstruction inst[RS8_PS2X_SLOTS];
     RS8Color high[RS8_PS30_EXTRA];
     // Draw-time linkage ends before submission to Metal.

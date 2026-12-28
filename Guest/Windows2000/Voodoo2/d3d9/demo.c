@@ -276,6 +276,7 @@ static BOOL check(unsigned pass)
 #include "../lockz.h"
 #include "../pixel-fog.h"
 #include "../samples.h"
+#include "centroid.inc"
 #include "resolve.inc"
 
 static BOOL mode(IDirect3D9 *api)
@@ -582,7 +583,7 @@ static BOOL run(IDirect3D9 *api)
 #ifdef RS9_HOLD_LAST
         // Only let the app test present its reference frame after
         // every offscreen readback passed.
-        if (aa_frames != (resolve_argb ? 6u : 4u) || samples != aa_frames * SIDE * SIDE)
+        if (aa_frames != (centroid_test ? 14u : resolve_argb ? 6u : 4u) || samples != aa_frames * SIDE * SIDE)
             return aa_error("Incomplete resolve");
         aa_frames = samples = 0;
         resolve_test = FALSE;
@@ -632,6 +633,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/centroid") || !lstrcmpiA(p+1, "/centroidsw")) {
+            resolve_test = resolve_argb = centroid_test = TRUE;
+            software = !lstrcmpiA(p+1, "/centroidsw");
+        }
         if (!lstrcmpiA(p+1, "/resolve") || !lstrcmpiA(p+1, "/resolvesw")) {
             resolve_test = TRUE;
             software = !lstrcmpiA(p+1, "/resolvesw");
@@ -696,6 +701,7 @@ void start(void)
     if (vs30_image) IDirect3DTexture9_Release(vs30_image);
     if (vs30_copy) IDirect3DPixelShader9_Release(vs30_copy);
     release_hlsl();
+    release_centroid();
     if (ps30_vertex) IDirect3DVertexShader9_Release(ps30_vertex);
     if (sprite_vertex) IDirect3DVertexShader9_Release(sprite_vertex);
     if (ps30_image) IDirect3DTexture9_Release(ps30_image);
@@ -746,7 +752,7 @@ void start(void)
     if (mod) FreeLibrary(mod);
     if (resolve_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u offscreen resolves, %u matching pixels\r\n"
                                         "2x and 4x, 16 and 32 bit, ColorFill and StretchRect%s",
-                                        aa_frames, samples, resolve_argb ? ", ARGB" : "");
+                                        aa_frames, samples, centroid_test ? ", ARGB, centroid PS2/3" : resolve_argb ? ", ARGB" : "");
     else if (sample_test || resolve_test) aa_message(message, 9, ok);
     else if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
