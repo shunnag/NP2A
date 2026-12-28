@@ -53,6 +53,86 @@ static void metal_samples8(unsigned n, bool compute, bool replay)
     free(d.pixels);
 }
 
+// Coverage and Z move with the sample. A texture and the resulting
+// alpha test do not. Use a cutout that passes exactly on the midpoint.
+static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool compute, bool replay)
+{
+    enum { W=96, H=96 };
+    unsigned saved=state, before=submissions, mask=(1u<<n)-1;
+    ND2 a = {.pixels=calloc(1,XPDM_BYTES),.gpu=calloc(n,ND2_GPU_BYTES),.gpu_capacity=n};
+    ND2 b = {.pixels=a.pixels,.gpu=calloc(n,ND2_GPU_BYTES),.gpu_capacity=n};
+    RS8Packet q = {.op=RS8_DRAW,.version=RS8_VERSION_XRGB,.size=sizeof q,.cards=1,.width=W,.height=H,
+        .count=1,.fvf=0x144,.style={.shade=2,.cull=1,.z=1,.write_z=1,.compare_z=8,
+            .test=1,.compare=7,.reference=127,
+            .stage={.color=2,.color1=2,.alpha=2,.alpha1=2,.u=3,.v=3,.min=2,.mag=2,.mip=1}},
+        .image={.width=2,.height=1,.levels=1,.format=RS8_8888,.offset={XPDM_HEAP},.pitch={8}}};
+    assert(a.pixels && a.gpu && b.gpu && !rs8_pending());
+    a.pixels[XPDM_HEAP/4] = 0x00ffffff;
+    a.pixels[XPDM_HEAP/4+1] = 0xffffffff;
+    RS8Target cpu,gpu;
+    assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
+    cpu.aa = gpu.aa = (n==2 ? RS8_AA2 : RS8_AA4) | (mask<<RS8_AA_SHIFT);
+    RS8Vertex v[6];
+    RS8PSFace face = {0};
+    quad(v,6,6,64,64,1);
+    for (unsigned i=0; i<3; ++i) {
+        float u = i==1 ? .75f : .25f;
+        v[i].rw = perspective && i==1 ? 2.f : 1.f;
+        v[i].z = i==1 ? .75f : .25f;
+        v[i].u=u; v[i].v=.5f;
+        face.v[i].t[0]=(RS8Color){u,.5f,0,1};
+    }
+    if (!mode) {
+        rs8_triangle(&cpu,v);
+        assert(rs8_enqueue(&gpu,v));
+    } else {
+        RS8PSState p={0};
+        if (mode==1) {
+            RS8PSCode fn={.size=5,.code={66,0xb00f0000,1,0x800f0000,0xb0e40000}};
+            assert(rs8_ps_decode(&p.program,&fn));
+        } else {
+            RS8PS14Code fn={.size=4,.code={RS8_PS14,66,0x800f0000,0xb0e40000}};
+            assert(rs8_ps14_decode(&p.program,&fn));
+        }
+        p.map[0].face[0]=q.image;
+        p.map[0].stage=q.style.stage;
+        q.image=(RS8Image){0};
+        assert(rs8_ps_coords(&p,v,&face));
+        rs8_raster(&cpu,v,&p,&face);
+        RS8PSBatch batch={.position=v,.face=&face,.visible=1,.capacity=1};
+        assert(rs8_ps_enqueue(&gpu,&p,&batch));
+    }
+    compute_only=compute;
+    failed=false;
+    fail=replay;
+    rs8_drain(NULL);
+    fail=compute_only=false;
+    assert(failed==replay && submissions==before+n && !rs8_pending());
+    for (unsigned i=0; i<n; ++i) {
+        RS8View c=rs8_sample_view(cpu.view[0],i), g=rs8_sample_view(gpu.view[0],i);
+        int dx=(int[]){4,-4,-2,6,-6,2}[(n==2 ? 0 : 2)+i];
+        int dy=(int[]){4,-4,-6,-2,2,6}[(n==2 ? 0 : 2)+i];
+        for (int y=5; y<72; ++y) for (int x=5; x<72; ++x) {
+            int a16=(x-6)*16+dx, b16=(y-6)*16+dy;
+            bool inside=a16>=0 && b16>=0 && a16+b16<64*16;
+            // With twice the RHW at the right end, equal weights
+            // meet a third of the way across the 64-pixel span.
+            bool hit=inside && (perspective ? 3*(x-6)>=64 : x>=38);
+            unsigned at=y*c.stride+x, want=hit ? 0xffffff : 0;
+            unsigned depth=hit ? rs8_z(.25f+a16/2048.f) : 0;
+            if (c.xrgb[at]!=want || g.xrgb[at]!=want || c.depth[at]!=depth || g.depth[at]!=depth)
+                fprintf(stderr,"MSAA texture %u %ux perspective=%d sample=%u (%d,%d): expected=%06x/%u CPU=%06x/%u Metal=%06x/%u\n",
+                        mode,n,perspective,i,x,y,want,depth,c.xrgb[at],c.depth[at],g.xrgb[at],g.depth[at]);
+            assert(c.xrgb[at]==want && g.xrgb[at]==want && c.depth[at]==depth && g.depth[at]==depth);
+        }
+    }
+    assert(!memcmp(a.gpu,b.gpu,n*ND2_GPU_BYTES));
+    state=saved;
+    free(a.pixels);
+    free(a.gpu);
+    free(b.gpu);
+}
+
 static void mesh_samples8(bool recovery, bool deferred)
 {
     enum { W = 128, H = 128, N = 192 };

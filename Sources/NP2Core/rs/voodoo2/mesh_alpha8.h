@@ -80,7 +80,7 @@
         if (activeStage(m.second)) v.uv1 = alphaUV(a.uv1, first.uv1, last.uv1, w, hi, lo, inverse);
         if (activeStage(m.third)) v.uv2 = alphaUV(a.uv2, first.uv2, last.uv2, w, hi, lo, inverse);
     }
-    fragment RasterColor rs8AlphaFragment(MeshOutput v [[stage_in]], RasterColor pixel,
+    fragment RasterColor rs8AlphaFragment(MeshInput srcIn [[stage_in]], RasterColor pixel,
                                            bool front [[front_facing]], uint face [[primitive_id]],
                                            MESH_COORDS
                                            device const uchar *ram [[buffer(2)]],
@@ -89,11 +89,12 @@
                                            device const uint *indices [[buffer(5)]],
                                            constant float2 &shift [[buffer(7)]]) {
         if (!MESH_VALID) return pixel;
+        MeshOutput v = meshFragment(srcIn,shift);
         // The mip footprint still belongs to the original helper quad.
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
         if (!m.depth.d24s8 && m.s.z && !compare(m.s.compareZ, z, pixel.value.y)) return pixel;
-        int2 point = int2(uint2(v.position.xy))*256 + int2(shift * 256.f);
+        int2 point = int2(uint2(v.position.xy))*256;
         alphaInterpolate(v, point, m, src, indices + 3u*face);
         meshColors(v, m.s);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;

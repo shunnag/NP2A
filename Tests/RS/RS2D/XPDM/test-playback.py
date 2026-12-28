@@ -99,6 +99,19 @@ for sw in (False, True):
             rows[i + 32] = top + blend * 64 + bg * 864
             rows[i + 96] = tri + bg * (i + 16) + center * 32 + bg * 880
         check(rows, dx9, sw)
+        cuts = rows.copy()
+        for start, first, last in ((96, 112, 145), (144, 112, 128), (144, 139, 160)):
+            for y in range(start, start+16):
+                cuts[y] = cuts[y][:3*first] + b"\xff" * (3*(last-first)) + cuts[y][3*last:]
+        check(cuts, dx9, sw, cutouts=True)
+        bad = cuts.copy()
+        bad[96] = bad[96][:336] + bytes.fromhex("ff8484") + bad[96][339:]
+        try:
+            check(bad, dx9, sw, cutouts=True)
+        except SystemExit as error:
+            assert "line 96" in str(error)
+        else:
+            raise AssertionError("per-sample alpha cutout incorrectly accepted")
         # The last window is 512x384 at (265,197). Keep a different
         # desktop colour on all sides and include the final client row.
         desk = bytes.fromhex("363636")
@@ -144,6 +157,7 @@ with TemporaryDirectory() as folder:
     for dx9, frames, draws, metal, direct in ((False, 24, 120, 648, 288), (True, 28, 136, 768, 328),
                                               (True, 32, 148, 836, 356), (True, 34, 154, 870, 370),
                                               (True, 34, 162, 886, 378),
+                                              (False, 24, 216, 1224, 480), (True, 28, 248, 1440, 552),
                                               (False, 72, 180, 768, 408), (True, 76, 196, 888, 448),
                                               (False, 4, 20, 108, 48), (True, 8, 36, 228, 88),
                                               (True, 0, 36, 228, 88)):
@@ -158,6 +172,7 @@ with TemporaryDirectory() as folder:
                 try:
                     app["check_raster"](path, 0, renderer, d3d9=dx9, aa=True, chain=frames > 48,
                                          resolve=draws in (148, 154, 162), centroid=draws == 162,
+                                         aatex=draws in (216, 248),
                                          resolve_alpha=draws in (154, 162), aawin=frames < 10, aargb=frames == 0)
                 except SystemExit:
                     assert (n, calls, delta, refused) != (frames, draws, 0, 0)
@@ -706,6 +721,8 @@ with TemporaryDirectory() as folder:
         assert not any(getattr(fog, "rsdx9_" + name) for name in app["DX9_PROBES"])
         aa = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aa", opt + "sw"])
         assert getattr(aa, f"rsdx{version}_mode") == "aa" and getattr(aa, f"rsdx{version}_sw")
+        tx = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aatex", opt + "sw"])
+        assert getattr(tx, f"rsdx{version}_mode") == "aatex" and getattr(tx, f"rsdx{version}_sw")
         win = app["options"]([*window_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aawin", opt + "sw"])
         assert getattr(win, f"rsdx{version}_mode") == "aawin" and getattr(win, f"rsdx{version}_sw")
         assert not any(getattr(depth, "rsdx9_" + name) for name in app["DX9_PROBES"])
@@ -902,6 +919,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--rsdx9-fog"], b"--rsdx9-fog requires"),
         (["--rsdx9-aa"], b"--rsdx9-aa requires"),
+        (["--rsdx9-aatex"], b"--rsdx9-aatex requires"),
+        (["--rsdx8-aatex"], b"require --rsdx8-fd"),
         (["--rsdx9-chain"], b"--rsdx9-chain requires"),
         (["--rsdx9-modes"], b"--rsdx9-modes requires"),
         (["--glide-modes"], b"--glide-modes requires"),
@@ -940,6 +959,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-aa", "--rsdx9-lockz"], b"--rsdx9-aa requires"),
+        (["--rsdx9-aatex", "--rsdx9-aa"], b"--rsdx9-aatex requires"),
+        (["--rsdx9-aatex", "--rsdx9-resolve"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aa", "--rsdx9-ddi9"], b"--rsdx9-aa requires"),
         (["--rsdx9-aa", "--rsdx9-chain"], b"--rsdx9-chain requires"),
         (["--rsdx9-aa", "--rsdx9-modes"], b"--rsdx9-modes requires"),

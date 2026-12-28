@@ -12,17 +12,19 @@
         uint count, inputs;
     };
     static_assert(sizeof(VSProgram) == 3648, "vertex program snapshot");
-    struct VSOutput {
+    template<class UV> struct VSVaryings {
         float4 position [[position]];
         float4 diffuse [[center_no_perspective]];
         float4 secondary [[center_no_perspective]];
         float4 diffuseP, secondaryP;
-        float4 t0, t1, t2, t3, t4, t5, t6, t7;
+        UV t0, t1, t2, t3, t4, t5, t6, t7;
         uint material [[flat]];
         uint wide [[flat]];
         float2 clipZ;
         float2 depthRange [[flat]];
     };
+    using VSOutput = VSVaryings<float4>;
+    using VSInput = VSVaryings<interpolant<float4, interpolation::perspective>>;
     inline float4 vsElement(device const uint *p, uint type) {
         if (type < 4) {
             float4 v = float4(as_type<float>(p[0]), 0, 0, 1);
@@ -200,12 +202,19 @@
                                  constant VSProgram &vs [[buffer(2)]]) {
         return vsRaster(vsFast(id, raw, c, vs), c);
     }
-    fragment RasterColor rs8VSFragment(VSOutput v [[stage_in]], RasterColor pixel,
+    fragment RasterColor rs8VSFragment(VSInput srcIn [[stage_in]], RasterColor pixel,
+                                        constant float2 &shift [[buffer(7)]],
                                         bool front [[front_facing]],
                                         MESH_COORDS
                                         constant Material &m [[buffer(3)]],
                                         device const uchar *ram [[buffer(2)]]) {
         if (!MESH_VALID) return pixel;
+        VSOutput v = {srcIn.position, srcIn.diffuse, srcIn.secondary, srcIn.diffuseP, srcIn.secondaryP,
+                      meshTexture(srcIn.t0,shift), meshTexture(srcIn.t1,shift),
+                      meshTexture(srcIn.t2,shift), meshTexture(srcIn.t3,shift),
+                      meshTexture(srcIn.t4,shift), meshTexture(srcIn.t5,shift),
+                      meshTexture(srcIn.t6,shift), meshTexture(srcIn.t7,shift),
+                      srcIn.material, srcIn.wide, srcIn.clipZ, srcIn.depthRange};
         constant Style &s = m.s;
         meshColors(v, s);
         Gradients g = {gradient(v.t0.xy), gradient(v.t1.xy), gradient(v.t2.xy), gradient(v.t3.xy)};

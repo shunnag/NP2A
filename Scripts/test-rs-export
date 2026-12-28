@@ -406,7 +406,7 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d9/demo.c", "Guest/Windows2000/Voodoo2/d3d9/resolve.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/centroid.inc",
                          "Guest/Windows2000/Voodoo2/scanout.h", "Guest/Windows2000/Voodoo2/test-window.h",
-                         "Guest/Windows2000/Voodoo2/chain.h",
+                         "Guest/Windows2000/Voodoo2/chain.h", "Guest/Windows2000/Voodoo2/aa-textures.h",
                          "Guest/Windows2000/Voodoo2/pixel-fog.h",
                          "Guest/Windows2000/Voodoo2/lockz.h", "Guest/Windows2000/Voodoo2/samples.h",
                          "Guest/Windows2000/Voodoo2/d3d9/vs20.inc", "Guest/Windows2000/Voodoo2/d3d9/vs2x.inc",

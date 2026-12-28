@@ -674,7 +674,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 continue;
             }
             RS8Color pixel = {w0, w1, w2, 0}, shade = pixel, interior = (RS8Color)0.f;
-            if (r->pass && ps && ps->model20) {
+            RS8Color hi, lo;
+            if (r->pass) {
                 // Z and coverage above remain at the sample position.
                 RS8SampleEdge a = {(int)(e0>>16), (int)(e0&65535), grid[2].x-grid[1].x, grid[2].y-grid[1].y};
                 RS8SampleEdge b = {(int)(e1>>16), (int)(e1&65535), grid[0].x-grid[2].x, grid[0].y-grid[2].y};
@@ -682,8 +683,12 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 RS8Color rhw = {v[0].rw,v[1].rw,v[2].rw,1};
                 RS8Interpolants t = rs8_interpolants(a,b,c,r->pass,inverse,rhw);
                 pixel = t.center;
-                shade = interior = t.interior;
-                if (!affine) interior *= rhw;
+                if (ps && ps->model20) {
+                    shade = interior = t.interior;
+                    if (!affine) interior *= rhw;
+                }
+                hi = t.high;
+                lo = t.low;
             }
             RS8Color src = shade.x * color[0] + shade.y * color[1] + shade.z * color[2];
             RS8Color second = shade.x * extra[0] + shade.y * extra[1] + shade.z * extra[2];
@@ -751,16 +756,17 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     }
                 }
             } else if (rs8_active(&q->image) && s->stage.color != 1) {
-                RS8Color location = w0 * uv[0] + w1 * uv[1] + w2 * uv[2];
-                RS8Color hi, lo;
+                RS8Color location = pixel.x * uv[0] + pixel.y * uv[1] + pixel.z * uv[2];
                 if (alpha_uv) {
-                    hi = (RS8Color){(float)(e0 >> 16), (float)(e1 >> 16), (float)(e2 >> 16), 0};
-                    lo = (RS8Color){(float)(e0 & 65535), (float)(e1 & 65535), (float)(e2 & 65535), 0};
-                    hi *= 65536.f;
+                    if (!r->pass) {
+                        hi = (RS8Color){(float)(e0 >> 16), (float)(e1 >> 16), (float)(e2 >> 16), 0};
+                        lo = (RS8Color){(float)(e0 & 65535), (float)(e1 & 65535), (float)(e2 & 65535), 0};
+                        hi *= 65536.f;
+                    }
                     location.xy = rs8_affine_uv(location.xy, uv[0].xy, uv[1].xy, uv[2].xy, hi, lo, inverse);
                     if (rs8_active(&next->image))
                         location.zw = rs8_affine_uv(location.zw, uv[0].zw, uv[1].zw, uv[2].zw, hi, lo, inverse);
-                } else if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
+                } else if (!affine) location /= pixel.x * v[0].rw + pixel.y * v[1].rw + pixel.z * v[2].rw;
                 location.xy = rs8_constant_uv(location.xy, rs8_uv(v, 0), rs8_uv(v+1, 0), rs8_uv(v+2, 0));
                 if (rs8_active(&next->image))
                     location.zw = rs8_constant_uv(location.zw, rs8_uv(v, 1), rs8_uv(v+1, 1), rs8_uv(v+2, 1));
@@ -780,9 +786,9 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     bool bump = rs8_bump(next->stage.color);
                     if (!bump) src = rs8_combine(&next->stage, factor, diffuse, src, other, second);
                     if (rs8_active(&last->image)) {
-                        RS8UV tc = w0 * uv2[0] + w1 * uv2[1] + w2 * uv2[2];
+                        RS8UV tc = pixel.x * uv2[0] + pixel.y * uv2[1] + pixel.z * uv2[2];
                         if (alpha_uv) tc = rs8_affine_uv(tc, uv2[0], uv2[1], uv2[2], hi, lo, inverse);
-                        if (!affine) tc /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
+                        if (!affine) tc /= pixel.x * v[0].rw + pixel.y * v[1].rw + pixel.z * v[2].rw;
                         tc = rs8_constant_uv(tc, rs8_uv(v, 2), rs8_uv(v+1, 2), rs8_uv(v+2, 2));
                         light = 1.f;
                         if (bump) tc = rs8_perturb(tc, other, r->bump, next->stage.color, &light);

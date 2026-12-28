@@ -1101,9 +1101,21 @@ int main(void)
     RS8MetalTiming timing = {0};
     rs8_metal_measure(&timing);
     // Exercise synchronous, cancelled-at-reset and asynchronous startup.
+    extern unsigned rs8_metal_pipeline_count(void);
+    unsigned pipelines = rs8_metal_pipeline_count();
+    assert(pipelines);
     rs8_metal_close();
-    rs8_metal_warm();
-    rs8_metal_close();
+    for (unsigned reset = 0; reset < 8; ++reset) {
+        rs8_metal_warm();
+        rs8_metal_warm();
+        if (reset & 1) {
+            assert(rs8_metal_map(&w));
+            assert(rs8_metal_pipeline_count() == pipelines);
+        }
+        rs8_metal_close();
+        assert(rs8_metal_pipeline_count() == 0);
+    }
+    printf("RS-GPU Metal warm-up and reset: %u pipelines, no stale slots\n", pipelines);
     for (unsigned cards = 1; cards <= 2; ++cards) {
         rs8_metal_warm();
         rs8_metal_warm();
@@ -1289,6 +1301,13 @@ int main(void)
     fail = true;
     affine_alpha();
     fail = false;
+    for (unsigned i=0; i<8; ++i)
+        for (unsigned mode=0; mode<3; ++mode) {
+            texture_samples8(i&1 ? 2 : 4, mode, false, i&2, i&4);
+            texture_samples8(i&1 ? 2 : 4, mode, true, i&2, i&4);
+        }
+    puts("RS-GPU MSAA texture cuts: fixed, ps_1_1 and ps_1_4 at pixel centres, Z per sample OK");
+
     for (unsigned mask = 0; mask < 8; ++mask) metal_samples8(mask & 1 ? 2 : 4, mask & 2, mask & 4);
     for (unsigned deferred = 0; deferred < 2; ++deferred) {
         mesh_samples8(false, deferred);

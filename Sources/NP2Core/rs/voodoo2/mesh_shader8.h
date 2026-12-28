@@ -18,17 +18,31 @@
 #include "mesh_layout8.h"
     MSL8(
     static_assert(sizeof(RS8MeshState) == 1552, "indexed uniforms");
-    struct MeshOutput {
+    template<class UV> struct MeshVaryings {
         float4 position [[position]];
         float4 diffuse [[center_no_perspective]];
         float4 secondary [[center_no_perspective]];
         float4 diffuseP, secondaryP;
-        float2 uv, uv1, uv2;
+        UV uv, uv1, uv2;
         uint material [[flat]];
         uint wide [[flat]];
         float2 clipZ;
         float2 depthRange [[flat]];
     };
+    using MeshOutput = MeshVaryings<float2>;
+    using MeshInput = MeshVaryings<interpolant<float2, interpolation::perspective>>;
+    // Each pass moves the viewport to one coverage location. Fetch
+    // the attributes at the original pixel centre for every pass.
+    // Metal accepts offsets from the upper-left on a 1/16 pixel grid.
+    template<class T> inline T meshTexture(interpolant<T, interpolation::perspective> uv,
+                                           float2 shift) {
+        return any(shift != 0.f) ? uv.interpolate_at_offset(.5f-shift) : uv.interpolate_at_center();
+    }
+    inline MeshOutput meshFragment(MeshInput v, float2 shift) {
+        return {v.position, v.diffuse, v.secondary, v.diffuseP, v.secondaryP,
+                meshTexture(v.uv,shift), meshTexture(v.uv1,shift), meshTexture(v.uv2,shift),
+                v.material, v.wide, v.clipZ, v.depthRange};
+    }
     // Use native perspective interpolation through the clipper. The
     // legacy stream and the vertex fog factor still use screen weights.
     template<class T> inline void meshColors(thread T &v, constant Style &s) {
@@ -181,7 +195,6 @@
         float3 center [[flat]];
     };
     vertex PointOutput rs8PointVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
-                                      constant float2 &shift [[buffer(3)]],
                                       constant RS8MeshState &c [[buffer(1)]]) {
         float4 eye;
         MeshOutput v = meshAttributes(id, raw, c, eye);
@@ -196,7 +209,7 @@
         // The viewport includes a 128 px guard on each side. Clip
         // only behind the eye or past near/far, then scissor the square.
         float2 ndc = v.position.xy / v.position.w;
-        float2 center = c.viewport.xy + (float2(ndc.x,-ndc.y) + 1.f) * c.viewport.zw - shift;
+        float2 center = c.viewport.xy + (float2(ndc.x,-ndc.y) + 1.f) * c.viewport.zw;
         v.position.xy *= c.guard.xy;
         if (!(size > 0) || !all(isfinite(v.position)) || v.position.w <= 0.f)
             v.position = float4(0,0,-1,1);
@@ -312,13 +325,14 @@
         float4 src = meshLayers(v.diffuse, second, v.uv, v.uv1, v.uv2, g, m, ram);
         return meshFinish(m, pixel, src, second, v.position, z, v.wide, back);
     }
-    fragment RasterColor rs8MeshFragment(MeshOutput v [[stage_in]], RasterColor pixel,
+    fragment RasterColor rs8MeshFragment(MeshInput v [[stage_in]], RasterColor pixel,
+                                          constant float2 &shift [[buffer(7)]],
                                           bool front [[front_facing]],
                                           MESH_COORDS
                                           constant Material &m [[buffer(3)]],
                                           device const uchar *ram [[buffer(2)]]) {
         if (!MESH_VALID) return pixel;
-        return meshShade(v, pixel, m, ram, !front);
+        return meshShade(meshFragment(v,shift), pixel, m, ram, !front);
     }
     fragment RasterColor rs8PointFragment(PointOutput point [[stage_in]],
                                             RasterColor pixel,

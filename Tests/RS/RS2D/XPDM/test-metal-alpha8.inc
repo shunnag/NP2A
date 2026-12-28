@@ -94,6 +94,7 @@ static void mesh_alpha_ramp(bool program, bool replay)
 // One command stream switches between prepared T&L, an ordinary
 // projected quad, prepared VS, two ordinary T&L draws, varying W and
 // a clipped VS quad. The four sample positions straddle each cutout.
+// Alpha testing a texture is a per-pixel decision, even at 4x MSAA.
 static void mesh_alpha_batch(bool disabled, bool replay)
 {
     enum { N = 32, W = 7*N, H = N, F = 192 };
@@ -172,13 +173,15 @@ static void mesh_alpha_batch(bool disabled, bool replay)
     assert(rs8_metal_alpha_hits(false) == fixed + expected);
     assert(rs8_metal_alpha_hits(true) == program + expected);
     for (unsigned k = 0; k < 4; ++k) {
-        RS8Offset offset = rs8_offset(3+k);
         RS8View view = rs8_sample_view(target.view[0], k);
         for (unsigned i = 0; i < 7; ++i) for (int y = 1; y < N; ++y) for (int x = 1; x < N; ++x) {
-            int u = x*256 + offset.x;
+            int u = x*256;
             bool hit = i == 1 || i == 3 || (i == 2 ? 2*u <= N*256 :
                        i == 5 ? 3*u >= 2*N*256 : 2*u >= N*256);
             unsigned at = y*view.stride + i*N+x;
+            if (view.xrgb[at] != (hit ? 0xffffffu : 0))
+                fprintf(stderr, "MSAA cutout draw %u at %d,%d sample %u: %06x expected %06x\n",
+                        i,x,y,k,view.xrgb[at],hit ? 0xffffffu : 0);
             assert(view.xrgb[at] == (hit ? 0xffffffu : 0));
             assert(view.d24s8[at] == (hit ? 0x40000000u : 0));
         }

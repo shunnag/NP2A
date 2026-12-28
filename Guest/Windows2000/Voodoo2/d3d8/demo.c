@@ -826,9 +826,10 @@ void start(void)
     aa_windowed = !lstrcmpiA(name, "aawin") || !lstrcmpiA(name, "swaawin");
     chain_test = !lstrcmpiA(name, "chain") || !lstrcmpiA(name, "swchain");
     modes_test = !lstrcmpiA(name, "modes") || !lstrcmpiA(name, "swmodes");
-    sample_test = chain_test || modes_test || aa_windowed || !lstrcmpiA(name, "aa") || !lstrcmpiA(name, "swaa");
+    aa_textures = !lstrcmpiA(name, "aatex") || !lstrcmpiA(name, "swaatex");
+    sample_test = aa_textures || chain_test || modes_test || aa_windowed || !lstrcmpiA(name, "aa") || !lstrcmpiA(name, "swaa");
     if (sample_test) software = !lstrcmpiA(name, "swchain") || !lstrcmpiA(name, "swmodes") ||
-                                !lstrcmpiA(name, "swaa") || !lstrcmpiA(name, "swaawin");
+                                !lstrcmpiA(name, "swaa") || !lstrcmpiA(name, "swaawin") || !lstrcmpiA(name, "swaatex");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
     if (sample_test && window && GetForegroundWindow() == window) SetCursor(LoadCursorA(NULL, IDC_ARROW));

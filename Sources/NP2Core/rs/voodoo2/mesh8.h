@@ -301,9 +301,12 @@ static bool rs8_mesh_recover_pixel(RS8Target *target, const RS8Transform *t,
 static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
 {
     const RS8MeshBackup *saved = rs8_mesh_backup + i;
+    // The original sample plane is already selected. Preserve both
+    // the coverage offset and the interpolation location for replay.
+    unsigned pass = a->region.features >> RS8_POSITION_SHIFT;
     const RS8MeshDraw *draw = rs8_mesh_draws + i;
     RS8Target target = {.q = &saved->packet, .view = {a->view[0]}, .ram = a->map.textures,
-                        .offset = rs8_offset(a->region.features >> RS8_POSITION_SHIFT),
+                        .pass = pass, .offset = rs8_offset(pass),
                         .scissor = a->region.scissor, .output = a->map.materials[i].output,
                         .depth = a->map.materials[i].depth};
     if (target.q->style.fog & RS8_FOG_PIXEL) target.pixel_fog = a->map.materials[i].pixel_fog;

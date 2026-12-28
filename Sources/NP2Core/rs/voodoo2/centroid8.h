@@ -23,7 +23,7 @@ static inline RS8Offset rs8_offset(unsigned position)
 // Translating by at most 192/256 pixel on either axis keeps the
 // correction within signed 32 bits even at opposite guard-band limits.
 typedef struct { int hi, lo, dx, dy; } RS8SampleEdge;
-typedef struct { float value; int outside; } RS8EdgeValue;
+typedef struct { float value; int outside, hi, lo; } RS8EdgeValue;
 static inline RS8EdgeValue rs8_at_offset(RS8SampleEdge e, int x, int y)
 {
     SAMPLE_MATH
@@ -31,11 +31,12 @@ static inline RS8EdgeValue rs8_at_offset(RS8SampleEdge e, int x, int y)
     int hi = e.hi + (correction >> 16), lo = correction & 65535;
     int exclusive = e.dy > 0 || (e.dy == 0 && e.dx <= 0);
     RS8EdgeValue result = {(float)hi * 65536.f + (float)lo,
-                           hi < 0 || (!hi && !lo && exclusive)};
+                           hi < 0 || (!hi && !lo && exclusive), hi, lo};
     return result;
 }
 
-static inline RS8Weights rs8_at_position(RS8SampleEdge a, RS8SampleEdge b, RS8SampleEdge c,
+typedef struct { RS8Weights weights, high, low; } RS8Location;
+static inline RS8Location rs8_at_position(RS8SampleEdge a, RS8SampleEdge b, RS8SampleEdge c,
                                          RS8Offset from, unsigned position, float inverse)
 {
     SAMPLE_MATH
@@ -44,10 +45,14 @@ static inline RS8Weights rs8_at_position(RS8SampleEdge a, RS8SampleEdge b, RS8Sa
     RS8EdgeValue u = rs8_at_offset(a,x,y), v = rs8_at_offset(b,x,y), w = rs8_at_offset(c,x,y);
     RS8Weights weights = {u.value * inverse, v.value * inverse, w.value * inverse,
                           (u.outside || v.outside || w.outside) ? 0.f : 1.f};
-    return weights;
+    // Keep the split values for alpha-tested affine UVs. Rounding
+    // an edge before interpolation can change the pass/fail decision.
+    RS8Location out = {weights, {(float)u.hi, (float)v.hi, (float)w.hi, 0},
+                                {(float)u.lo, (float)v.lo, (float)w.lo, 0}};
+    return out;
 }
 
-typedef struct { RS8Weights center, interior; } RS8Interpolants;
+typedef struct { RS8Weights center, interior, high, low; } RS8Interpolants;
 static inline RS8Interpolants rs8_interpolants(RS8SampleEdge a, RS8SampleEdge b, RS8SampleEdge c,
                                                unsigned pass, float inverse, RS8Weights rhw)
 {
@@ -55,13 +60,14 @@ static inline RS8Interpolants rs8_interpolants(RS8SampleEdge a, RS8SampleEdge b,
     unsigned position = pass & 7, mask = (pass >> 3) & 15;
     unsigned first = position < 3 ? 1 : 3, count = first == 1 ? 2 : 4;
     RS8Offset from = rs8_offset(position);
-    RS8Weights w = rs8_at_position(a,b,c,from,0,inverse);
-    RS8Interpolants result = {w,w};
+    RS8Location p = rs8_at_position(a,b,c,from,0,inverse);
+    RS8Weights w = p.weights;
+    RS8Interpolants result = {w,w,p.high * 65536.f,p.low};
     // All invocations for a pixel pick the same location. With an
     // explicit mask even a fully covered pixel selects an enabled tap.
     if (!w.w || mask != (1u << count) - 1) {
         for (unsigned i=0; i<count; ++i) if (mask & (1u << i)) {
-            RS8Weights t = rs8_at_position(a,b,c,from,first+i,inverse);
+            RS8Weights t = rs8_at_position(a,b,c,from,first+i,inverse).weights;
             if (t.w) {
                 result.interior = t;
                 // A very narrow perspective triangle can put an

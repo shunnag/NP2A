@@ -149,6 +149,11 @@ Scripts/test-rs-app-win2000 --app out/NP2A-RS.app \
 
 `--rsdx8-renderer metal` を付けると、三角形をすべてMetalで処理した場合だけ合格します。`--rsdx8-renderer cpu` では仮想カードのMetal処理を切り、同じ試験をCPUで行います。2枚の場合は6,912個、1枚の場合は4,608個です。`--rsdx8-png` には実行ごとに別の出力名を指定してください。
 
+### アルファテストとマルチサンプル
+
+RS-GPU の `A:\RSDX8 /aatex` と `/swaatex` は、2 倍と 4 倍の描画で透明部分の切り抜きを確認します。
+固定機能とピクセルシェーダー 1 の[試験内容と Direct3D 9 での結果](windows2000-dx9.md#固定機能とピクセルシェーダー-1-のマルチサンプル)も参照してください。
+
 ### 市販ベンチマークでの確認
 
 [3DMark2001 SE](https://benchmarks.ul.com/legacy-benchmarks) Build 330 をTL版で起動し、全項目を選択したまま結果画面まで進めました。Car Chase、Dragothic、Lobbyは低負荷と高負荷の両方を描画しました。シェーダーを必要とするNatureなど、非対応の項目はスキップされます。1024×768・32ビット、32ビットテクスチャ、Z16、D3D Hardware T&L、ダブルバッファ、FSAAなしを選んだ実行は、結果画面では標準設定外と判定されます。

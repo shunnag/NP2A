@@ -3,7 +3,7 @@
  * back buffer. No driver or host constants are used for the reference.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
-static BOOL sample_test, aa_windowed, aa_argb;
+static BOOL sample_test, aa_windowed, aa_argb, aa_textures;
 static unsigned aa_frames, aa_count, aa_x, aa_y;
 static ZSurface *aa_front;
 static unsigned aa_left, aa_top, aa_width, aa_height;
@@ -67,6 +67,14 @@ static unsigned aa_rgb(unsigned x, unsigned y, BOOL fixed, unsigned pass)
         red = (k*max + aa_count/2) / aa_count;
         g = ((aa_count-k)*green + aa_count/2) / aa_count;
         b = 0;
+    } else if (aa_textures && (y < 80 || y >= 112)) {
+        unsigned i=(x>=96) + 2u*(y>=112), col=x&31;
+        // 32/3 pixels measured from the left pixel edge gives x=11
+        // as the first covered pixel for the perspective ramp.
+        if (i==1 ? col<=16 : i==3 ? col>=11 : col>=16) {
+            red=max;
+            g=green;
+        }
     } else if (x >= 80 && x < 112 && y >= 80 && y < 112) {
         red = software ? 0 : max;
         g = green;
@@ -180,6 +188,7 @@ static BOOL aa_open(ZApi *api, D3DPRESENT_PARAMETERS *p)
 }
 
 #include "chain.h"
+#include "aa-textures.h"
 
 static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
 {
@@ -200,7 +209,7 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
 #if DIRECT3D_VERSION >= 0x0900
     if (fixed) p.MultiSampleQuality = aa_count == 4;
 #endif
-    if (!aa_open(api, &p)) return FALSE;
+    if (!aa_open(api, &p) || (aa_textures && !aa_open_textures())) return FALSE;
     AA_STATE(ZENABLE,TRUE);
     AA_STATE(ZFUNC,D3DCMP_LESS);
     AA_STATE(ZWRITEENABLE,TRUE);
@@ -228,6 +237,10 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
         if (!aa_draw(96,32,.5f,aa_argb ? 0x4600ff00 : 0xff00ff00,FALSE)) return FALSE;
         if (!fixed) AA_STATE(MULTISAMPLEMASK,0);
         if (!fixed && !aa_draw(96,96,.5f,~0u,FALSE)) return FALSE;
+        if (aa_textures) {
+            if (!fixed) AA_STATE(MULTISAMPLEMASK,~0u);
+            if (!aa_cutouts()) return FALSE;
+        }
         D3DRECT rect = {112,112,144,144};
         DWORD fill = (aa_argb ? 0x7c000000 : 0xff000000) | (software ? 0x00ffff : 0xffff00);
         AA_CALL(Clear, 1, &rect, D3DCLEAR_TARGET, fill, 1.f, 0);
@@ -240,6 +253,7 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
         if (!aa_read(fixed, pass, FALSE)) return FALSE;
         ++aa_frames;
     }
+    aa_release_textures();
     aa_front->lpVtbl->Release(aa_front);
     aa_front = NULL;
 #undef AA_STATE
@@ -292,6 +306,7 @@ finish:
     // final screen. A long Sleep can trigger an NT5 background repaint.
     if (ok && samples == aa_frames * 128u * 128u) pump(TRUE);
 #endif
+    aa_release_textures();
     if (aa_front) aa_front->lpVtbl->Release(aa_front);
     if (dev) dev->lpVtbl->Release(dev);
     dev = NULL;

@@ -31,7 +31,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant bool indexedPS14 = variant == 14;
     constant bool hasPS20 = variant == 15;
     constant bool indexedPS20 = variant == 16;
-    constant bool usePS = variant == 5 || directDXT5 || indexedPS14 || hasPS20 || indexedPS20;
+    constant bool legacyMSAA = variant == 17;
+    constant bool usePS = variant == 5 || directDXT5 || indexedPS14 || hasPS20 || indexedPS20 || legacyMSAA;
     constant bool withDXT = variant == 1 || usePS || variant == 6 || variant == 8 || variant == 9 || variant == 11;
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
@@ -432,17 +433,22 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         }
         float3 pixel = w, sampleWeights = w;
         float4 interior = 0.f;
-        uint pass = features >> 9;
-        if (hasPS20 && pass && ps && ps->model20) {
+        uint pass = (hasPS20 || legacyMSAA) ? features >> 9 : 0u;
+        float4 hi, lo;
+        if (pass) {
             RS8SampleEdge u = {e.x >> 8, int(tail.x), c.x-b.x, c.y-b.y};
             RS8SampleEdge t = {e.y >> 8, int(tail.y), a.x-c.x, a.y-c.y};
             RS8SampleEdge l = {e.z >> 8, int(tail.z), b.x-a.x, b.y-a.y};
             float4 rhw = float4(v[0].rw,v[1].rw,v[2].rw,1.f);
             RS8Interpolants sample = rs8_interpolants(u,t,l,pass,f.inverse,rhw);
             pixel = sample.center.xyz;
-            w = sample.interior.xyz;
-            interior = sample.interior;
-            if (v[0].rw != v[1].rw || v[1].rw != v[2].rw) interior *= rhw;
+            if (hasPS20 && ps && ps->model20) {
+                w = sample.interior.xyz;
+                interior = sample.interior;
+                if (v[0].rw != v[1].rw || v[1].rw != v[2].rw) interior *= rhw;
+            }
+            hi = sample.high;
+            lo = sample.low;
         }
         uint j = s.shade == 1 ? 0 : 1, k = j * 2;
         float4 src = w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
@@ -508,12 +514,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second,
                                         !affine, step, &shaderDepth, rs8_phase(xy.x, xy.y))) return 3;
             }
-            w = sampleWeights;
+
             if (s.z && ps->program.writes_depth) {
                 z = encodeDepth(m, shaderDepth);
                 if (!m.depth.d24s8 && !compare(s.compareZ, z, depth)) return 2;
             }
         } else if (activeStage(m.image) && s.t.color != 1) {
+            w = pixel;
             float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);
             float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
             float4 u2 = float4(v[2].u, v[2].v, v[2].u1, v[2].v1);
@@ -543,12 +550,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 u2 *= v[2].rw;
             }
             float4 uv = w.x * u0 + w.y * u1 + w.z * u2;
-            float4 hi, lo;
             if (affine && s.test) {
-                // Top-left exclusion encodes a zero remainder as 256.
-                // Carry a full tail so the split matches the CPU.
-                hi = float4(float3((uint3(e) >> 8) + (tail >> 16)) * 65536.f, 0.f);
-                lo = float4(float3(tail & 65535u), 0.f);
+                if (!pass) {
+                    // Top-left exclusion encodes a zero remainder as 256.
+                    // Carry a full tail so the split matches the CPU.
+                    hi = float4(float3((uint3(e) >> 8) + (tail >> 16)) * 65536.f, 0.f);
+                    lo = float4(float3(tail & 65535u), 0.f);
+                }
                 uv.xy = rs8_affine_uv(uv.xy, u0.xy, u1.xy, u2.xy, hi, lo, f.inverse);
                 if (!baseOnly && !tintARGB && activeStage(m.second))
                     uv.zw = rs8_affine_uv(uv.zw, u0.zw, u1.zw, u2.zw, hi, lo, f.inverse);
@@ -608,6 +616,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 }
             }
         }
+        w = sampleWeights;
         if (s.test && !compare(s.cmp, uint(src.w * 255.0f + 0.5f), s.reference)) {
             return 3;
         }

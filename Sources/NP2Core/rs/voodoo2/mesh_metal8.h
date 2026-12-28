@@ -59,27 +59,35 @@ static id<MTLRenderPipelineState> rs8_object_pipeline(id<MTLLibrary> lib, NSStri
 
 static void rs8_build_mesh(id<MTLLibrary> lib)
 {
-    rs8_mesh_pipeline = rs8_object_pipeline(lib, @"rs8MeshVertex", @"rs8MeshFragment", RS8_DXT);
-    rs8_point_pipeline = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_DXT);
-    rs8_vs_pipeline = rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_DXT);
-    rs8_object_alt[1][RS8_INDEXED_PS14] =
-        rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_INDEXED_PS14);
-    rs8_object_alt[1][RS8_INDEXED_PS20] =
-        rs8_object_pipeline(lib, @"rs8VSVertex", @"rs8VSFragment", RS8_INDEXED_PS20);
-    if (rs8_vs_pipeline) rs8_special_open(lib);
-    rs8_alpha_open(lib);
-    rs8_point_argb = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ONLY_ARGB);
-    rs8_point_tint = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", RS8_ARGB_TINT);
-    const unsigned variants[] = {RS8_BASE, RS8_SINGLE_IMAGE, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
-                                 RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT, RS8_DIRECT_DXT5};
-    for (unsigned p = 0; p < 2; ++p) {
-        for (unsigned j = 0; j < sizeof variants / sizeof variants[0]; ++j) {
-            unsigned k = variants[j];
-            if (!p && (k == RS8_FIXED_VS || k == RS8_DIRECT_DXT5)) continue;
-            rs8_object_alt[p][k] = rs8_object_pipeline(lib, p ? @"rs8VSVertex" : @"rs8MeshVertex",
-                                                       p ? @"rs8VSFragment" : @"rs8MeshFragment", k);
+    static const unsigned variants[] = {
+        RS8_INDEXED_PS20, RS8_INDEXED_PS14, RS8_DXT, RS8_BASE, RS8_SINGLE_IMAGE, RS8_DIFFUSE_ONLY,
+        RS8_FIXED_VS, RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT, RS8_DIRECT_DXT5
+    };
+    static const unsigned points[] = {RS8_DXT, RS8_ONLY_ARGB, RS8_ARGB_TINT};
+    enum { PerType = sizeof variants / sizeof variants[0], Points = sizeof points / sizeof points[0] };
+    rs8_build_batch(lib, 1 + Points + 2 * PerType, ^(unsigned job) {
+        if (job == 0) {
+            rs8_alpha_open(lib);
+        } else if (job <= Points) {
+            unsigned k = points[job - 1];
+            id<MTLRenderPipelineState> pipeline = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", k);
+            if (k == RS8_DXT) rs8_point_pipeline = pipeline;
+            else if (k == RS8_ONLY_ARGB) rs8_point_argb = pipeline;
+            else rs8_point_tint = pipeline;
+        } else {
+            unsigned n = job - 1 - Points;
+            unsigned p = n < PerType, k = variants[n % PerType];
+            if (!p && (k == RS8_FIXED_VS || k == RS8_DIRECT_DXT5 ||
+                       k == RS8_INDEXED_PS14 || k == RS8_INDEXED_PS20)) return;
+            id<MTLRenderPipelineState> pipeline =
+                rs8_object_pipeline(lib, p ? @"rs8VSVertex" : @"rs8MeshVertex",
+                                    p ? @"rs8VSFragment" : @"rs8MeshFragment", k);
+            if (k != RS8_DXT) rs8_object_alt[p][k] = pipeline;
+            else if (p) rs8_vs_pipeline = pipeline;
+            else rs8_mesh_pipeline = pipeline;
         }
-    }
+    });
+    if (rs8_vs_pipeline && !rs8_cancelled()) rs8_special_open(lib);
 }
 
 // Format checks cover all live stages, including the third when
@@ -189,7 +197,7 @@ bool rs8_metal_mesh_map(RS8MeshArena *a)
 }
 
 static unsigned rs8_variant(const RS8Region *);
-static unsigned rs8_material_pipeline(const RS8Material *, unsigned);
+static unsigned rs8_material_pipeline(const RS8Material *, unsigned, const RS8Region *);
 
 static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Region *r, bool defer)
 {
@@ -211,15 +219,14 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         id<MTLRenderCommandEncoder> e = [command renderCommandEncoderWithDescriptor:pass];
         if (!e) return false;
         bool object = false;
-        // Keep point texture coordinates in the same shifted viewport
-        // as their coverage, without mutating the shared mesh uniforms.
+        // The viewport shift locates coverage. Interpolate textures
+        // at the original pixel centre, including sprite coordinates.
         RS8Offset offset = rs8_offset(r->features >> RS8_POSITION_SHIFT);
         float shift[2] = {offset.x / 256.f, offset.y / 256.f};
-        [e setVertexBytes:shift length:sizeof shift atIndex:3];
+        [e setFragmentBytes:shift length:sizeof shift atIndex:7];
         if (cached) {
             [e setFragmentBuffer:rs8_alpha_vertices offset:0 atIndex:4];
             [e setFragmentBuffer:rs8_mesh_data offset:0 atIndex:5];
-            [e setFragmentBytes:shift length:sizeof shift atIndex:7];
         }
         [e setFragmentBuffer:rs8_buffers[0] offset:0 atIndex:0];
         [e setFragmentBytes:r length:sizeof *r atIndex:6];
@@ -246,9 +253,9 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
                     [e setCullMode:MTLCullModeNone];
                 }
                 unsigned first = materials[i].first;
-                unsigned pipeline = rs8_material_pipeline(materials+i, kind);
+                unsigned pipeline = rs8_material_pipeline(materials+i, kind, r);
                 while (i+1 < count && !draw[i+1].count &&
-                       rs8_material_pipeline(materials+i+1, kind) == pipeline) ++i;
+                       rs8_material_pipeline(materials+i+1, kind, r) == pipeline) ++i;
                 unsigned end = i+1 == count ? r->faces : materials[i+1].first;
                 [e setRenderPipelineState:rs8_render[pipeline]];
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:first*3 vertexCount:(end-first)*3];

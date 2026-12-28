@@ -653,6 +653,10 @@ void start(void)
             chain_test = sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/chainsw");
         }
+        if (!lstrcmpiA(p+1, "/aatex") || !lstrcmpiA(p+1, "/aatexsw")) {
+            aa_textures = sample_test = TRUE;
+            software = !lstrcmpiA(p+1, "/aatexsw");
+        }
         if (!lstrcmpiA(p+1, "/aa") || !lstrcmpiA(p+1, "/aasw")) {
             sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/aasw");
