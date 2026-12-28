@@ -273,17 +273,18 @@ static BOOL flip_busy(Display *p, BOOL poll)
 
 #ifdef RS_XPDM_DDI9
 static void lock_auto9(PDD_SURFACE_LOCAL s);
-static DWORD lock_volume9(PDD_LOCKDATA d);
+static DWORD lock_texture9(PDD_LOCKDATA d);
 #endif
 
 static DWORD APIENTRY rs_lock(PDD_LOCKDATA d)
 {
 #ifdef RS_XPDM_DDI9
     PDD_SURFACE_LOCAL s = d->lpDDSurface;
-    if (d->bHasRect && s && s->lpSurfMore && s->lpGbl &&
-        (s->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) &&
-        (s->lpSurfMore->ddsCapsEx.dwCaps2 & DDSCAPS2_VOLUME))
-        return lock_volume9(d);
+    if (d->bHasRect && s && s->lpGbl && (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) &&
+        (s->lpGbl->ddpfSurface.dwFlags & DDPF_FOURCC) &&
+        (s->ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY |
+                              DDSCAPS_NONLOCALVIDMEM)) == (DDSCAPS_VIDEOMEMORY | DDSCAPS_TEXTURE))
+        return lock_texture9(d);
     if (s && s->lpSurfMore && s->lpGbl && !(d->dwFlags & DDLOCK_READONLY) &&
         (s->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) &&
         (s->lpSurfMore->ddsCapsEx.dwCaps3 & DDSCAPS3_AUTOGENMIPMAP))

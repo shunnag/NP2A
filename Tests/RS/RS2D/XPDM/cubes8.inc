@@ -16,11 +16,58 @@ static unsigned cube_index8(DWORD flags)
     return 6;
 }
 
+#ifdef RS_XPDM_DDI9
+static BOOL byte_rows9(PDD_SURFACE_LOCAL s)
+{
+    DD_SURFACE_GLOBAL *g = s->lpGbl;
+    return (s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) && !(s->dwFlags & DDRAWISURF_HASPIXELFORMAT) &&
+           g->wWidth && !(g->wWidth & 7) && g->wWidth == (DWORD)g->lPitch && g->wWidth <= RS8_TEXTURE_PITCH &&
+           g->wHeight && g->wHeight <= RS8_TEXTURE_MAX/4;
+}
+
+// The texture format can be missing from every level until TEXBLT.
+// Collect only the sublevels of this face. With equal storage sizes,
+// comparing the dimensions alone can follow another face or a cycle.
+static BOOL record_rows9(const Display *p, PDD_SURFACE_LOCAL s, StoredChain9 *out)
+{
+    unsigned face = cube_index8(cube_flags8(s));
+    for (;;) {
+        DD_SURFACE_GLOBAL *g = s->lpGbl;
+        RS8Image checked = {0};
+        if (out->count >= RS8_WIDE_LODS || !g->wWidth || g->wWidth > RS8_TEXTURE_PITCH ||
+            !rs8_extent(g->wHeight) ||
+            !texture_level(p,s,&checked,g->wWidth,g->wHeight,DDSCAPS_SYSTEMMEMORY) ||
+            checked.format || g->lPitch > RS8_TEXTURE_PITCH) return FALSE;
+        out->level[out->count++] = (StoredLevel9){g->fpVidMem,(unsigned short)g->wWidth,
+                                                 (unsigned short)g->wHeight,(unsigned short)g->lPitch};
+        if (!(s->ddsCaps.dwCaps & DDSCAPS_MIPMAP)) return TRUE;
+        PDD_SURFACE_LOCAL next = NULL;
+        unsigned links = 0;
+        for (PDD_ATTACHLIST a = s->lpAttachList; a; a = a->lpLink) {
+            if (++links > 6 + RS8_WIDE_LODS) return FALSE;
+            PDD_SURFACE_LOCAL sub = a->lpAttached;
+            DWORD flags = cube_flags8(sub);
+            if (!(flags & DDSCAPS2_MIPMAPSUBLEVEL) || cube_index8(flags) != face) continue;
+            if (next || !sub->lpGbl || sub == s) return FALSE;
+            next = sub;
+        }
+        if (!next) return TRUE;
+        s = next;
+    }
+}
+#endif
+
 static BOOL cube_faces8(PDD_SURFACE_LOCAL root, PDD_SURFACE_LOCAL faces[6])
 {
     PDD_SURFACE_LOCAL queue[6] = {root};
     unsigned n = 1, have = 0, size = root->lpGbl->wWidth;
-    if (size != root->lpGbl->wHeight || !rs8_dimension(size)) return FALSE;
+    unsigned height = root->lpGbl->wHeight;
+    BOOL square = size == height && rs8_dimension(size);
+#ifdef RS_XPDM_DDI9
+    if (byte_rows9(root) && rs8_dimension(height) && (size == 8*height || size == 16*height))
+        square = TRUE;
+#endif
+    if (!square) return FALSE;
     for (unsigned j = 0; j < n; ++j) {
         PDD_SURFACE_LOCAL s = queue[j];
         unsigned face = cube_index8(cube_flags8(s));
@@ -31,7 +78,10 @@ static BOOL cube_faces8(PDD_SURFACE_LOCAL root, PDD_SURFACE_LOCAL faces[6])
         for (PDD_ATTACHLIST a = s->lpAttachList; a; a = a->lpLink) {
             if (++links > 6 + RS8_WIDE_LODS) return FALSE;
             PDD_SURFACE_LOCAL peer = a->lpAttached;
-            if (!peer || !peer->lpGbl || peer->lpGbl->wWidth != size || peer->lpGbl->wHeight != size ||
+            if (!peer || !peer->lpGbl || peer->lpGbl->wWidth != size || peer->lpGbl->wHeight != height ||
+#ifdef RS_XPDM_DDI9
+                (cube_flags8(peer) & DDSCAPS2_MIPMAPSUBLEVEL) ||
+#endif
                 cube_index8(cube_flags8(peer)) == 6) continue;
             unsigned k = 0;
             while (k < n && queue[k] != peer) ++k;
@@ -57,9 +107,13 @@ static BOOL stage_cube9(const Display *p, const void *local, PDD_SURFACE_LOCAL r
         for (unsigned k = 0; k < n; ++k)
             if (faces[k]->lpSurfMore->dwSurfaceHandle == key) goto fail;
         RS8Image image = {0};
-        if (!record_chain(p, faces[n], &image, DDSCAPS_SYSTEMMEMORY) ||
-            !stage_image9(local, key, &image)) goto fail;
-        (*staged9(local, key))->cube_face = n + 1;
+        StoredChain9 rows = {0};
+        BOOL valid = byte_rows9(faces[n]) ? record_rows9(p,faces[n],&rows) :
+                     record_chain(p,faces[n],&image,DDSCAPS_SYSTEMMEMORY);
+        if (!valid || !stage_image9(local,key,&image)) goto fail;
+        Staging9 *entry = *staged9(local,key);
+        staged_rows9(entry,&rows);
+        entry->cube_face = n + 1;
     }
     return TRUE;
 fail:

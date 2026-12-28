@@ -7,35 +7,6 @@ static unsigned volume_depth9(PDD_SURFACE_LOCAL s)
     return s->lpSurfMore->ddsCapsEx.dwVolumeDepth & 65535;
 }
 
-// NT5's default FOURCC rectangle lock ignores Left (including L16)
-// and treats Top as a row of pixels even on a block-compressed volume.
-// Leave ordinary RGB and all system-memory mappings to DirectDraw.
-static DWORD lock_volume9(PDD_LOCKDATA d)
-{
-    Display *p = d->lpDD->dhpdev;
-    PDD_SURFACE_LOCAL s = d->lpDDSurface;
-    DWORD fmt = local_format(p,s);
-    if (!p->volume_formats || !rs8_volume_format(fmt,1) || !(s->dwFlags & DDRAWISURF_HASPIXELFORMAT) ||
-        !(s->lpGbl->ddpfSurface.dwFlags & DDPF_FOURCC)) return DDHAL_DRIVER_NOTHANDLED;
-    DD_SURFACE_GLOBAL *g = s->lpGbl;
-    RS8Image image = {.width=g->wWidth, .height=g->wHeight, .format=fmt, .levels=1,
-                      .offset={g->fpVidMem}, .pitch={g->lPitch}};
-    DWORD left = d->rArea.left, right = d->rArea.right;
-    if (!(d->dwFlags & DDLOCK_HASVOLUMETEXTUREBOXRECT)) {
-        // Windows 2000 passes XY alone and adds Front*SlicePitch itself.
-        if ((left | right) >> 16) return DDHAL_DRIVER_NOTHANDLED;
-        right |= 1u << 16;
-    }
-    DWORD offset = volume_lock_offset9(&image, volume_depth9(s), g->lSlicePitch,
-                                       left, d->rArea.top, right, d->rArea.bottom);
-    if (!offset || d->fpProcess < 0x10000 || d->fpProcess > 0x7fff0000u - VRAM) {
-        d->ddRVal = DDERR_INVALIDPARAMS;
-    } else {
-        d->lpSurfData = (LPVOID)(d->fpProcess + offset);
-        d->ddRVal = DD_OK;
-    }
-    return DDHAL_DRIVER_HANDLED;
-}
 
 static BOOL reserve_volume9(Display *display, PDD_SURFACE_LOCAL s)
 {

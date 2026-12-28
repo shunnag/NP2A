@@ -173,7 +173,9 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /autogen ミップマップの自動生成と立方体の各面を確認\n"
                          "A:\\RSDX9.EXE /autogensw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /volfmt 立体テクスチャ 21 形式の色、透明度と各縮小段階を確認\n"
-                         "A:\\RSDX9.EXE /volfmtsw 同じ試験をソフトウェア頂点処理で実行\n")
+                         "A:\\RSDX9.EXE /volfmtsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /blocks DXT1～5 の平面と立方体の転送と部分更新を確認\n"
+                         "A:\\RSDX9.EXE /blockssw 同じ試験をソフトウェア頂点処理で実行\n")
         elif native_ddi8:
             setup, updates = docs.split("以前の自作ドライバを更新する場合", 1)
             revision = "0.6.2" if pixel_shader else "0.6.1" if vertex_shader else "0.6.0"

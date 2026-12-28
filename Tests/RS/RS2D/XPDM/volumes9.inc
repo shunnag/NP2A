@@ -25,18 +25,11 @@ static inline DWORD volume_lock_offset9(const RS8Image *im, unsigned depth, unsi
                                         DWORD left, DWORD top, DWORD right, DWORD bottom)
 {
     unsigned front = left >> 16, back = right >> 16;
-    unsigned block = rs8_block_bytes(im->format);
-    left &= 65535;
-    right &= 65535;
     if (im->levels != 1 || !rs8_volume_valid(im, depth, FB_SIZE, VRAM) ||
         slice != im->pitch[0] * rs8_rows(im->format, im->height) ||
-        front >= back || back > depth || left >= right || right > im->width ||
-        top >= bottom || bottom > im->height) return 0;
-    unsigned start = im->offset[0] + slice * front;
-    if (!block) return start + im->pitch[0] * top + rs8_pixel_bytes(im->format) * left;
-    if (((left | top) & 3) || ((right & 3) && right != im->width) ||
-        ((bottom & 3) && bottom != im->height)) return 0;
-    return start + im->pitch[0] * (top / 4) + block * (left / 4);
+        front >= back || back > depth) return 0;
+    DWORD first = texture_lock_offset9(im,left & 65535,top,right & 65535,bottom);
+    return first ? first + slice * front : 0;
 }
 
 // NT5 may expose a managed DXT volume as untyped byte rows. Keep all

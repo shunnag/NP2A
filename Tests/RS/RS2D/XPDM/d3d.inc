@@ -65,6 +65,37 @@ static void lock_auto9(PDD_SURFACE_LOCAL s)
 
 #include "volume_surfaces9.inc"
 
+// Return only addresses in this process's linear video-memory mapping.
+// Only local FOURCC textures reach this path, including cube sublevels.
+static DWORD lock_texture9(PDD_LOCKDATA d)
+{
+    PDD_SURFACE_LOCAL s = d->lpDDSurface;
+    DD_SURFACE_GLOBAL *g = s->lpGbl;
+    RS8Image image = {.width=g->wWidth,.height=g->wHeight,.format=local_format(d->lpDD->dhpdev,s)};
+    DWORD left = d->rArea.left, right = d->rArea.right, offset = 0;
+    if (!image.format) return DDHAL_DRIVER_NOTHANDLED;
+    if (rs8_append_level(&image,g->fpVidMem,g->lPitch)) {
+        if (cube_flags8(s) & DDSCAPS2_VOLUME) {
+            if (!(d->dwFlags & DDLOCK_HASVOLUMETEXTUREBOXRECT)) {
+                // Windows 2000 passes XY alone and adds Front*SlicePitch itself.
+                if ((left | right) >> 16) return DDHAL_DRIVER_NOTHANDLED;
+                right |= 1u << 16;
+            }
+            offset = volume_lock_offset9(&image,volume_depth9(s),g->lSlicePitch,
+                                         left,d->rArea.top,right,d->rArea.bottom);
+        } else {
+            offset = texture_lock_offset9(&image,left,d->rArea.top,right,d->rArea.bottom);
+        }
+    }
+    if (!offset || d->fpProcess < 0x10000 || d->fpProcess > 0x7fff0000u - VRAM) {
+        d->ddRVal = DDERR_INVALIDPARAMS;
+    } else {
+        d->lpSurfData = (LPVOID)(d->fpProcess + offset);
+        d->ddRVal = DD_OK;
+    }
+    return DDHAL_DRIVER_HANDLED;
+}
+
 // The Direct3D 9 texture manager requests only a base level for
 // complete chains. DdCreateSurface is our opportunity to request a
 // larger block. DD owns it, including its lifetime and placement.
@@ -76,7 +107,9 @@ static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format)
         if (display->autogen && rs8_auto_format(format)) reserve_tail9(g, format);
         return;
     }
-    if (lightweight_cube9(s)) {
+    // The application may create the destination before the upload
+    // source. The LIGHTWEIGHT flag already describes a complete chain.
+    if (s->lpSurfMore && (s->lpSurfMore->ddsCapsEx.dwCaps3 & DDSCAPS3_LIGHTWEIGHTMIPMAP)) {
         reserve_tail9(g, format);
         return;
     }
@@ -87,14 +120,7 @@ static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format)
     EngAcquireSemaphore(lock);
     BOOL needed = primary == display && staged_mips9(local, g->wWidth, g->wHeight, format);
     EngReleaseSemaphore(lock);
-    if (!needed) return;
-    RS8Image layout = {.width=g->wWidth, .height=g->wHeight, .format=format};
-    if (!rs8_append_level(&layout, 0, g->dwBlockSizeX)) return;
-    DWORD bytes = mip_storage9(&layout);
-    if (bytes) {
-        g->dwBlockSizeY = (bytes + g->dwBlockSizeX - 1) / g->dwBlockSizeX;
-        g->dwReserved1 = bytes;
-    }
+    if (needed) reserve_tail9(g, format);
 }
 #endif
 
@@ -338,9 +364,12 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                        (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && !(cube_flags8(s) & DDSCAPS2_CUBEMAP);
         unsigned depth = 0, volume_layout = 1;
 #ifdef RS_XPDM_DDI9
+        StoredChain9 rows = {0};
         if (staging && (cube_flags8(s) & DDSCAPS2_VOLUME)) {
             staging = record_volume9(primary, s, &image, DDSCAPS_SYSTEMMEMORY, &volume_layout);
             depth = volume_depth9(s);
+        } else if (staging && byte_rows9(s)) {
+            staging = record_rows9(primary,s,&rows);
         } else
 #endif
         if (staging) staging = record_chain(primary, s, &image, DDSCAPS_SYSTEMMEMORY);
@@ -374,6 +403,9 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             entry->plain = offscreen;
             entry->depth = depth;
             entry->volume_layout = volume_layout;
+#ifdef RS_XPDM_DDI9
+            staged_rows9(entry,&rows);
+#endif
         }
         // An unmap retires just the staging descriptor. In particular,
         // a queued system release cannot evict a newer local cube face.

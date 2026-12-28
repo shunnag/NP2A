@@ -37,7 +37,7 @@ static BOOL check_volume_formats(IDirect3D9 *api, D3DFORMAT desktop)
     return TRUE;
 }
 
-static void volume_unit(BYTE *p, const TextureCase *c, unsigned value)
+static void texture_unit(BYTE *p, const TextureCase *c, unsigned value)
 {
     DWORD bits = value == 0 ? 0 : value == 1 ? c->texel : ~0u;
     if (c->bytes <= 4) {
@@ -74,7 +74,7 @@ static BOOL fill_volume_format(IDirect3DVolumeTexture9 *tex, const TextureCase *
         for (unsigned z = 0; ok && z < d; ++z) for (unsigned y = 0; y < groups; ++y) {
             BYTE *row = (BYTE *)b.pBits + z*b.SlicePitch + y*b.RowPitch;
             for (unsigned x = 0; x < groups; ++x)
-                volume_unit(row + x*c->bytes, c, i == 4 ? 2 : volume_pattern[(z + 2*y + x + i) & 3]);
+                texture_unit(row + x*c->bytes, c, i == 4 ? 2 : volume_pattern[(z + 2*y + x + i) & 3]);
         }
         TRY(c->name, IDirect3DVolumeTexture9_UnlockBox(tex, i));
         if (!ok) return fail("Volume format pitches");
@@ -94,7 +94,7 @@ static BOOL patch_volume_format(IDirect3DVolumeTexture9 *tex, const TextureCase 
               b.SlicePitch >= b.RowPitch*(int)(2*n) && b.SlicePitch <= 65536;
     for (unsigned z = 0; ok && z < 4; ++z) for (unsigned y = 0; y < n; ++y) {
         BYTE *row = (BYTE *)b.pBits + z*b.SlicePitch + y*b.RowPitch;
-        for (unsigned x = 0; x < n; ++x) volume_unit(row + x*c->bytes,c,z&1 ? 0 : 2);
+        for (unsigned x = 0; x < n; ++x) texture_unit(row + x*c->bytes,c,z&1 ? 0 : 2);
     }
     TRY(c->name, IDirect3DVolumeTexture9_UnlockBox(tex, 0));
     return ok || fail("Volume box pitch");

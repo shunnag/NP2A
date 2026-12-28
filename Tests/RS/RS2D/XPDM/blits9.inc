@@ -8,6 +8,18 @@ typedef struct {
 } Upload9;
 static BOOL transfer9(const Upload9 *, unsigned);
 
+// Some untyped system-memory chains report byte widths and block
+// rows. An 8x8 DXT1 chain then looks like 16x2, 8x1, 8x1, 8x1.
+// Do not guess a format or discard equal-sized attachments.
+typedef struct {
+    DWORD base;
+    unsigned short width, height, pitch;
+} StoredLevel9;
+typedef struct {
+    unsigned count;
+    StoredLevel9 level[RS8_WIDE_LODS];
+} StoredChain9;
+
 // Managed system textures outlive IDirect3DDevice9::Reset and the DP2
 // context it replaces. DirectDraw owns their handles. Keep descriptors
 // separate from sampleable video offsets, keyed by DD local and handle.
@@ -18,7 +30,11 @@ typedef struct Staging9 {
     DWORD key;
     BOOL plain;
     unsigned depth, cube_face, volume_layout;
-    RS8Image image;
+    unsigned row_count;
+    union {
+        RS8Image image;
+        StoredLevel9 rows[RS8_WIDE_LODS];
+    };
 } Staging9;
 enum { STAGING_BUCKETS = 256 };
 static Staging9 *staging9[STAGING_BUCKETS];
@@ -68,8 +84,48 @@ static BOOL stage_image9(const void *local, DWORD key, const RS8Image *image)
     }
     vertex_copy8(&(*slot)->image, image, sizeof *image);
     (*slot)->plain = FALSE;
+    (*slot)->row_count = 0;
     (*slot)->depth = (*slot)->cube_face = 0;
     (*slot)->volume_layout = 1; // Dimensions in texels unless a volume reports block rows.
+    return TRUE;
+}
+
+static inline void staged_rows9(Staging9 *entry, const StoredChain9 *rows)
+{
+    if (rows->count && rows->count <= RS8_WIDE_LODS) {
+        entry->row_count = rows->count;
+        vertex_copy8(entry->rows,rows->level,rows->count*sizeof(*entry->rows));
+    }
+}
+
+static BOOL texture_source9(RS8Image *out, const Staging9 *entry, unsigned format)
+{
+    if (!entry->row_count) {
+        vertex_copy8(out,&entry->image,sizeof *out);
+        if (!out->format) out->format = format;
+        return out->format == format;
+    }
+    const StoredLevel9 *base = entry->rows;
+    unsigned block = rs8_block_bytes(format);
+    if (entry->row_count > RS8_WIDE_LODS || (block && base->width % block)) return FALSE;
+    // An untyped L8 or A8 top level can have the same stride as DXT.
+    // Only the destination and the whole attachment chain disambiguate it.
+    unsigned w = block ? (base->width / block)*4 : base->width;
+    unsigned h = block ? base->height*4u : base->height;
+    if (!rs8_extent(w) || !rs8_extent(h)) return FALSE;
+    out->width = w;
+    out->height = h;
+    out->format = format;
+    out->levels = 0;
+    for (unsigned i = 0; i < entry->row_count; ++i) {
+        const StoredLevel9 *r = base+i;
+        unsigned width = block ? ((w+3)/4)*block : w;
+        if (r->width != width || r->height != rs8_rows(format,h) ||
+            !rs8_append_level(out,r->base,r->pitch)) return FALSE;
+        if (w == 1 && h == 1 && i+1 < entry->row_count) return FALSE;
+        if (w > 1) w >>= 1;
+        if (h > 1) h >>= 1;
+    }
     return TRUE;
 }
 
@@ -96,9 +152,31 @@ static inline BOOL staged_mips9(const void *local, DWORD w, DWORD h, DWORD forma
 {
     if (!local || !staged_count9 || (w == 1 && h == 1)) return FALSE;
     for (unsigned i = 0; i < STAGING_BUCKETS; ++i)
-        for (const Staging9 *s = staging9[i]; s; s = s->next)
-            if (s->local == local && !s->plain && !s->depth && mip_chain9(&s->image, w, h, format)) return TRUE;
+        for (const Staging9 *s = staging9[i]; s; s = s->next) {
+            if (s->local != local || s->plain || s->depth || s->cube_face) continue;
+            if (!s->row_count) {
+                if (mip_chain9(&s->image, w, h, format)) return TRUE;
+            } else {
+                RS8Image im;
+                if (texture_source9(&im,s,format) && mip_chain9(&im,w,h,format)) return TRUE;
+            }
+        }
     return FALSE;
+}
+
+// DirectDraw's default FOURCC rectangle address skips Left and treats
+// Top as a count of physical rows. Return the validated local offset.
+static inline DWORD texture_lock_offset9(const RS8Image *image, DWORD left, DWORD top,
+                                         DWORD right, DWORD bottom)
+{
+    if (image->levels != 1 || !rs8_image_valid(image, FB_SIZE, VRAM) ||
+        left >= right || right > image->width || top >= bottom || bottom > image->height) return 0;
+    unsigned base = image->offset[0], pitch = rs8_pitch_at(image,0);
+    unsigned block = rs8_block_bytes(image->format);
+    if (!block) return base + pitch * top + rs8_pixel_bytes(image->format) * left;
+    if (((left | top) & 3) || ((right & 3) && right != image->width) ||
+        ((bottom & 3) && bottom != image->height)) return 0;
+    return base + pitch * (top / 4) + block * (left / 4);
 }
 
 static BOOL upload_region9(Upload9 *u, const RS8Image *src, unsigned si, const RS8Image *dst, unsigned di,
@@ -148,11 +226,10 @@ static BOOL texblt9(Frame *f, const BYTE *p)
     if (from->cube_face != (cube ? face + 1 : 0)) return FALSE;
     const RS8Image *dst = cube ? &cube->map.face[face] : &f->images[to-1];
     RS8Image src;
-    vertex_copy8(&src, &from->image, sizeof src);
     // DDI 9 may omit the pixel format on a system-memory source even
     // when it differs from the desktop. TEXBLT guarantees equal formats.
-    if (!src.format) src.format = dst->format;
-    if (src.format != dst->format || !rs8_image_valid(&src, 0x10000, 0x7fff0000u) ||
+    if (!texture_source9(&src, from, dst->format) ||
+        !rs8_image_valid(&src, 0x10000, 0x7fff0000u) ||
         !rs8_image_valid(dst, FB_SIZE, VRAM)) return FALSE;
     DWORD x = wide(p + 8), y = wide(p + 12);
     RS8Rect r = {wide(p + 16), wide(p + 20), wide(p + 24), wide(p + 28)};

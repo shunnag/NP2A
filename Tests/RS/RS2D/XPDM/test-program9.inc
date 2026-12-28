@@ -230,9 +230,85 @@ static void test_blits9(void)
     }
 }
 
+// Build raw NT5 descriptors independently of the image / mip helpers.
+// DXT widths are reported in bytes and heights in rows of 4x4 blocks.
+static StoredChain9 byte_chain9(unsigned base, unsigned w, unsigned h, unsigned block)
+{
+    StoredChain9 chain = {0};
+    for (;;) {
+        unsigned bytes = block ? ((w+3)/4)*block : w, rows = block ? (h+3)/4 : h;
+        unsigned pitch = (bytes+3)&~3u;
+        assert(chain.count < RS8_WIDE_LODS);
+        chain.level[chain.count++] = (StoredLevel9){base,bytes,rows,pitch};
+        if (w == 1 && h == 1) return chain;
+        base += pitch*rows + 16;
+        w = w > 1 ? w/2 : 1;
+        h = h > 1 ? h/2 : 1;
+    }
+}
+
+static void test_block_rows9(Frame *f)
+{
+    const unsigned sizes[] = {4,8,12,16,20,28,32,128,256,508,512,1024,2048};
+    enum { SYS = 0x100000, VID = FB_SIZE + 256, N = sizeof sizes / sizeof *sizes };
+    DWORD local = 0;
+    RS8Image empty = {0}, image;
+    assert(stage_image9(&local,17,&empty));
+    Staging9 *entry = *staged9(&local,17);
+    for (unsigned b = 8; b <= 16; b *= 2) {
+        DWORD format = b == 8 ? RS8_DXT1 : RS8_DXT5;
+        for (unsigned i = 0; i < N; ++i) for (unsigned j = 0; j < N; ++j) {
+            unsigned w = sizes[i], h = sizes[j];
+            StoredChain9 chain = byte_chain9(SYS,w,h,b);
+            staged_rows9(entry,&chain);
+            assert(texture_source9(&image,entry,format) && image.width == w && image.height == h);
+            assert(rs8_image_valid(&image,0x10000,0x7fff0000u) && image.levels == chain.count);
+            assert(staged_mips9(&local,w,h,format) && !staged_mips9(&local,w,h,RS8_L8));
+            for (unsigned k = 0; k < chain.count; ++k) {
+                assert(rs8_offset_at(&image,k) == chain.level[k].base);
+                assert(rs8_pitch_at(&image,k) == chain.level[k].pitch);
+            }
+            entry->rows[chain.count-1].height++;
+            assert(!texture_source9(&image,entry,format));
+        }
+    }
+    StoredChain9 gray = byte_chain9(SYS,8,8,0);
+    staged_rows9(entry,&gray);
+    assert(texture_source9(&image,entry,RS8_L8) && image.levels == 4);
+    assert(!texture_source9(&image,entry,RS8_DXT1));
+    const DWORD full[] = {0x10026,18,17, 0,0, 0,0,8,8, 0};
+    const DWORD sub[] = {0x10026,18,17, 4,4, 4,4,8,8, 0};
+    f->dd_local = &local;
+    for (unsigned fmt = RS8_DXT1; fmt <= RS8_DXT5; ++fmt) {
+        unsigned b = fmt == RS8_DXT1 ? 8 : 16;
+        StoredChain9 rows = byte_chain9(SYS,8,8,b);
+        staged_rows9(entry,&rows);
+        RS8Image *dest = replace8(f,18);
+        *dest = (RS8Image){.width=8,.height=8,.format=fmt,.levels=1,.offset={VID},.pitch={2*b}};
+        assert(texture_lock_offset9(dest,4,4,8,8) == VID+3*b);
+        assert(!texture_lock_offset9(dest,3,4,8,8) && !texture_lock_offset9(dest,4,4,9,8));
+        f->mip_bytes[dest-f->images] = 7*b;
+        assert(block_send8(f,full,sizeof full,1) && transfers9 == 4 && dest->levels == 4);
+        assert(copies9[3].source == rows.level[3].base && copies9[3].destination == VID+6*b);
+        assert(block_send8(f,sub,sizeof sub,2) && transfers9 == 4);
+        assert(copies9[0].source == SYS+3*b && copies9[0].destination == VID+3*b);
+        assert(copies9[1].bytes == b && copies9[1].rows == 1);
+        transfers9 = 0;
+        entry->rows[3].base = 0x7fff0000-b+4;
+        assert(!block_send8(f,full,sizeof full,0) && !transfers9);
+        forget8(f,18,VID);
+    }
+    assert(stage_image9(&local,17,&empty) && !entry->row_count);
+    release_staging9(&local);
+    assert(!staged_count9);
+    memset(f,0,sizeof *f);
+    puts("Direct3D 9: 338 compressed chains through 2048x2048, five FOURCC locks and partial uploads OK");
+}
+
 static void test_upload9(void)
 {
     static Frame f;
+    test_block_rows9(&f);
     enum { IN = 0x340000, OUT = FB_SIZE + 1024 };
     DWORD local = 0, other = 0;
     RS8Image incoming = {.width=8, .height=8, .levels=4, .offset={IN,IN+512,IN+640,IN+728}, .pitch={36,20,8,4}};

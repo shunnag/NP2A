@@ -209,6 +209,7 @@ DX9_PROBES = {
     "volume": (36, "3D textures with partial updates, W addressing and volume mipmaps"),
     "autogen": (66, "Automatic texture mipmaps, mutable cube faces and managed cube chains"),
     "volfmt": (54, "Volume formats with dynamic, managed and UpdateTexture uploads"),
+    "blocks": (36, "Partial DXT updates on rectangular textures and all six cube faces"),
 }
 
 
@@ -368,6 +369,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # Seven formats per frame. Sample RGB and alpha at level 0,
         # then one strip per lower level down to the final 1x1x1.
         extra = (7 * 6 - calls) * n["volfmt"]
+        minimum_draws += extra
+        faces += 2 * extra
+    if n["blocks"]:
+        # Three pools, five DXT formats and eight RGB / alpha strips
+        # for each 2D image and each of the six faces of a cube.
+        extra = (3*5*8*(1+6) - 6*calls) * (n["blocks"] // 6)
         minimum_draws += extra
         faces += 2 * extra
     if software and n["surfaces"]:
