@@ -180,6 +180,13 @@ with TemporaryDirectory() as folder:
                     assert (n, calls, delta, refused) == (frames, draws, 0, 0)
 
     for d3d9, frames, draws, faces in ((False, 18, 216, 6912), (True, 24, 48, 96)):
+        (path / "log").write_bytes(b"")
+        try:
+            app["check_raster"](path, 0, "auto", d3d9=d3d9, depth24=True)
+        except SystemExit as error:
+            assert "Expected one RS8 diagnostic interval" in str(error)
+        else:
+            raise AssertionError("D24X8 requires a complete log")
         checks = [("lines", 24, 216), ("polygon", 36 if d3d9 else 24, 444 if d3d9 else 252)]
         if d3d9:
             checks.append(("lineaa", 24, 108))
@@ -194,7 +201,7 @@ with TemporaryDirectory() as folder:
                     assert (calls < packets or extra != expected) and "Incomplete RS8 draw stream" in str(error)
                 else:
                     assert calls == packets and extra == expected
-        for probe, count, triangles in (("lockz", 6, 2), ("pixel_fog", 48, 16)):
+        for probe, count, triangles in (("lockz", 6, 2), ("depth24", 30, 2), ("pixel_fog", 48, 16)):
             for calls in (0, count - 1, count, count + 1):
                 (path / "log").write_text(f"RS8 ends={frames+6} draws={draws+calls} batches=6 "
                                           f"metal={faces+triangles*calls} direct=0 replays=0 replayed=0 refused=0\n")
@@ -812,6 +819,11 @@ with TemporaryDirectory() as folder:
         opt = f"--rsdx{version}-"
         depth = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "lockz", opt + "sw"])
         assert getattr(depth, f"rsdx{version}_mode") == "lockz" and getattr(depth, f"rsdx{version}_sw")
+        d24 = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "d24x8", opt + "sw"])
+        assert getattr(d24, f"rsdx{version}_mode") == "d24x8" and getattr(d24, f"rsdx{version}_sw")
+        aax = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aax8", opt + "sw"])
+        assert getattr(aax, f"rsdx{version}_mode") == "aax8" and getattr(aax, f"rsdx{version}_sw")
+        assert version == 8 or aax.rsdx9_aa
         fog = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "fog", opt + "sw"])
         assert getattr(fog, f"rsdx{version}_mode") == "fog" and getattr(fog, f"rsdx{version}_sw")
         assert not any(getattr(fog, "rsdx9_" + name) for name in app["DX9_PROBES"])
@@ -1021,6 +1033,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fprt"], b"--rsdx9-fprt requires"),
         (["--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
+        (["--rsdx9-d24x8"], b"--rsdx9-d24x8 requires"),
         (["--rsdx9-polygon"], b"--rsdx9-polygon requires"),
         (["--rsdx9-lineaa"], b"--rsdx9-lineaa requires"),
         (["--rsdx9-lines"], b"--rsdx9-lines requires"),
@@ -1067,12 +1080,15 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lineaa", "--rsdx9-polygon"], b"--rsdx9-lineaa requires"),
         (["--rsdx9-lines", "--rsdx9-fog"], b"--rsdx9-lines requires"),
         (["--rsdx9-fog", "--rsdx9-lockz"], b"--rsdx9-fog requires"),
+        (["--rsdx9-d24x8", "--rsdx9-lockz"], b"--rsdx9-d24x8 requires"),
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-fptex", "--rsdx9-ps20"], b"--rsdx9-fptex requires"),
         (["--rsdx9-fptex", "--rsdx9-fprt"], b"--rsdx9-fprt requires"),
         (["--rsdx9-fprt", "--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-aa", "--rsdx9-lockz"], b"--rsdx9-aa requires"),
+        (["--rsdx9-aax8", "--rsdx9-aa"], b"--rsdx9-aax8 requires"),
+        (["--rsdx9-aax8", "--rsdx9-resolve"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aatex", "--rsdx9-aa"], b"--rsdx9-aatex requires"),
         (["--rsdx9-aatex", "--rsdx9-resolve"], b"--rsdx9-resolve requires"),
         (["--rsdx9-aa", "--rsdx9-ddi9"], b"--rsdx9-aa requires"),

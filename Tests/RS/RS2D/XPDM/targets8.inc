@@ -48,8 +48,8 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
     if (!key) return FALSE;
     Surface8 *p = surface8(f, key);
     if (fp ? !f->fp_targets || depth || !xpdm_float_surface(base, pitch, width, height, rs8_float_bytes(fp)) :
-        depth ? (depth > SURFACE_D24S8 || (depth == SURFACE_D24S8 && !f->d24s8) ||
-                 !heap_valid(base, width, height, pitch, depth == SURFACE_D24S8 ? 4 : 2)) :
+        depth ? (depth > SURFACE_D24X8 || (depth != SURFACE_D16 && !f->d24s8) ||
+                 !heap_valid(base, width, height, pitch, depth == SURFACE_D16 ? 2 : 4)) :
                 !targets_valid(base, width, height, pitch, 0, 0, f->target.rgb565)) {
         release_surface8(f, key, 0);
         return FALSE;
@@ -114,7 +114,7 @@ static void attach_initial8(Frame *f)
     f->reload_target = TRUE;
     keep_surface8(f, f->handle, r->base, r->pitch, r->draw.width, r->draw.height, FALSE);
     if (r->depth) keep_surface8(f, f->zHandle, r->depth, r->zPitch, r->draw.width, r->draw.height,
-                                f->packed_depth ? SURFACE_D24S8 : SURFACE_D16);
+                                f->packed_depth ? f->packed_depth : SURFACE_D16);
     Surface8 *color = surface8(f, f->handle), *z = surface8(f, f->zHandle);
     if (color) {
         color->alpha = f->alpha_target;
@@ -194,7 +194,7 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     DWORD depth = z ? z->base : 0, pitch = z ? z->pitch : 0;
     if (z && z->sample_type != color->sample_type) return FALSE;
     Samples8 s = {color->sample_type, color->sample_base, color->sample_type && z ? z->height : 0};
-    BOOL packed = z && z->depth == SURFACE_D24S8;
+    DWORD packed = z && z->depth != SURFACE_D16 ? z->depth : 0;
     if (packed && (!f->d24s8 || !heap_valid(depth, z->width, z->height, pitch, 4))) return FALSE;
     if (!valid_target9(f, color, depth, pitch)) return FALSE;
     if (r->base == color->base && r->pitch == color->pitch && r->depth == depth && r->zPitch == pitch &&

@@ -586,7 +586,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
             (f->fill != 1 && f->fill != 2)) return FALSE;
         kind |= f->fill == 1 ? RS8_FILL_POINT : RS8_FILL_WIRE;
     }
-    if (!resolve_target9(f) || (f->stencil && !f->packed_depth)) return FALSE;
+    if (!resolve_target9(f) || (f->stencil && f->packed_depth != SURFACE_D24S8)) return FALSE;
 #else
     if (f->fill != 3 || f->stencil) return FALSE;
 #endif
@@ -1096,10 +1096,14 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 q->clear_targets = address8(&f->targets);
             }
             if (f->srgb_write && !f->target.rgb565 && !f->fp_target && (q->clear & 1)) clear_op |= RS8_SRGB_WRITE;
+            if ((q->clear & 4) && f->packed_depth != SURFACE_D24S8) return FALSE;
             if (f->packed_depth) {
                 clear_op |= RS8_D24S8;
-                q->clear_stencil = wide(p + 12) & 255;
-            } else if (q->clear & 4) return FALSE;
+                // Initialise the padding with Z. A new MSAA layout requires
+                // every stored bit of the packed plane to be defined.
+                if (f->packed_depth == SURFACE_D24X8 && (q->clear & 2)) q->clear |= 4;
+                q->clear_stencil = f->packed_depth == SURFACE_D24S8 ? wide(p + 12) & 255 : 0;
+            }
 #endif
             p += 16;
             for (DWORD i = 0; i < (n ? n : 1); ++i) {

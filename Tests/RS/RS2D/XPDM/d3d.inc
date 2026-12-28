@@ -5,6 +5,13 @@
 #ifdef RS_XPDM_DX8
 #include "transport8.inc"
 #ifdef RS_XPDM_GPU
+// All callers have checked depth_format before registering the surface.
+static DWORD depth_surface8(const DDPIXELFORMAT *format)
+{
+    if (format->dwZBufferBitDepth == 16) return SURFACE_D16;
+    return format->dwFlags & DDPF_STENCILBUFFER ? SURFACE_D24S8 : SURFACE_D24X8;
+}
+
 static BOOL rectangle9(const ND2Rect *q)
 {
     return packet8(primary->registers, ND2_RECT, q);
@@ -313,7 +320,8 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->argb = primary->argb;
         owner->alpha_target = window_argb9(adapter, d->lpDDS);
         owner->alpha_blend = primary->alpha_blend;
-        owner->packed_depth = zg && zg->ddpfSurface.dwZBufferBitDepth == 32;
+        owner->packed_depth = zg && zg->ddpfSurface.dwZBufferBitDepth == 32 ?
+                              depth_surface8(&zg->ddpfSurface) : 0;
 #endif
 #endif
         owner->target.rgb565 = rgb565;
@@ -465,7 +473,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             if (flags & DDSCAPS_ZBUFFER) {
                 if ((s->dwFlags & DDRAWISURF_HASPIXELFORMAT) && depth_format(&g->ddpfSurface))
                     keep_surface8(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight,
-                                  g->ddpfSurface.dwZBufferBitDepth == 32 ? SURFACE_D24S8 : SURFACE_D16);
+                                  depth_surface8(&g->ddpfSurface));
             } else if (flags & (DDSCAPS_3DDEVICE | DDSCAPS_FLIP)) {
                 DWORD format = local_format(primary, s);
                 if ((format != RS8_8888 && !rs8_float_bytes(format)) ||

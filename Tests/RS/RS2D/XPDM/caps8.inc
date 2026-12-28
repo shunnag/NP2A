@@ -16,7 +16,8 @@ static BOOL sample_format8(DWORD format)
 #ifdef RS_XPDM_DDI9
     if (format == 21) return primary->ddi9 && primary->argb;
 #endif
-    return format == 22 || format == 23 || format == 70 || (format == 75 && primary->d24s8);
+    return format == 22 || format == 23 || format == 70 ||
+           ((format == 75 || format == 77) && primary->d24s8);
 }
 #endif
 
@@ -52,6 +53,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     if (primary && primary->channel_textures) formats_offered += CHANNELS8;
     unsigned packed = formats_offered;
     if (primary && primary->float_textures) formats_offered += FLOATS9;
+    // Keep the format indices of all older texture and depth entries.
+    unsigned d24x8 = primary && primary->d24s8 ? ++formats_offered : 0;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -342,7 +345,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
-        if (format > packed) {
+        if (format == d24x8) {
+            f.dwFourCC = 77; // D3DFMT_D24X8
+            f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
+        } else if (format > packed) {
             f.dwFourCC = FIRST_FLOAT9 + args[4] - packed;
             f.dwOperations = D3DFORMAT_OP_TEXTURE | D3DFORMAT_OP_CUBETEXTURE | D3DFORMAT_OP_VERTEXTEXTURE;
             if (primary->fp_targets)
@@ -386,7 +392,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
 #ifdef RS_XPDM_DDI9
         // On entry the first DWORD of the union contains dwDXVersion.
         // Older runtimes request the same formats through GetDriverInfo2.
-        if (primary && primary->ddi9 && args[5] >= 0x900) {
+        if (primary && primary->ddi9 && args[5] >= 0x900 && format != d24x8) {
             // GET_FORMAT also enumerates D16 and optionally D24S8 before
             // the channel textures. Their indices are not RS8 formats.
             unsigned image = format > packed ? RS8_R16F + args[4] - packed :

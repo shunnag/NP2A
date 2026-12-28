@@ -29,9 +29,13 @@ static BOOL depth_format(const DDPIXELFORMAT *p)
 {
 #ifdef RS_XPDM_DDI9
     if (primary && primary->d24s8 && p->dwSize == sizeof(*p) &&
-        p->dwFlags == (DDPF_ZBUFFER | DDPF_STENCILBUFFER) && p->dwZBufferBitDepth == 32 &&
-        p->dwStencilBitDepth == 8 && p->dwZBitMask == 0xffffff00u && p->dwStencilBitMask == 255)
-        return TRUE;
+        p->dwZBufferBitDepth == 32 && p->dwZBitMask == 0xffffff00u) {
+        // NT5 puts both formats in the high 24 bits. D24X8 has no
+        // stencil plane, even though each sample still spans a DWORD.
+        if (p->dwFlags == DDPF_ZBUFFER) return !p->dwStencilBitDepth && !p->dwStencilBitMask;
+        return p->dwFlags == (DDPF_ZBUFFER | DDPF_STENCILBUFFER) &&
+               p->dwStencilBitDepth == 8 && p->dwStencilBitMask == 255;
+    }
 #endif
     return p->dwSize == sizeof(*p) && p->dwFlags == DDPF_ZBUFFER && p->dwZBufferBitDepth == 16 &&
            p->dwZBitMask == 65535;

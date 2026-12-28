@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.65の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.36が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)に対応します。
+このFDには0.8.66の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.37が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -541,7 +541,8 @@ Direct3D 8 にも `D3DCAPS2_DYNAMICTEXTURES` を報告します。Direct3D 9 の
 ### 全画面のアンチエイリアス
 
 0.7.22 と 0.8.33 から、Mac 側も対応しているときに、フリップする全画面の描画先で
-2 倍と 4 倍を選べます。現在の対象は `R5G6B5`、`X8R8G8B8`、`D16`、対応機での `D24S8` です。
+2 倍と 4 倍を選べます。全画面での対象は `R5G6B5`、`X8R8G8B8`、`D16` と、
+対応機での `D24S8` および [`D24X8`](#ステンシルを使わない-24-ビット深度) です。
 通常の描画先と同じく最大 1024×768 です。ロックできる深度、
 複数のカラーターゲットへの同時描画との組み合わせは対象外です。
 以前の Mac 版と組み合わせる場合は追加機能を報告しません。
@@ -1315,6 +1316,40 @@ RGB565 の座標 (25, 50) は修正前に `528A`、修正後に期待値の `630
 全 6 モードで CPU と Metal の両方に合格しました。ゲストの表示ドライバを入れ替える必要はありません。
 [Metal の比較](../../Tests/RS/RS2D/XPDM/test-metal-lines8.inc)では、長さ、傾き、
 透視補正の有無を変えた 64 本について、描画結果と奥行きを CPU と照合します。
+
+### ステンシルを使わない 24 ビット深度
+
+DDI 9 版 0.8.66 は、Mac 側が D24S8 に対応するとき、Direct3D 8 と 9 に
+[`D3DFMT_D24X8`](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dformat) も報告します。
+これまでのテクスチャと深度の列挙順を保ち、形式番号 77 を最後に加えます。
+Windows 2000 SP4 と DirectX 9.0c で、0.8.65 は形式と色の組み合わせの照会に
+`D3DERR_NOTAVAILABLE` を返しました。0.8.66 では RGB565 と XRGB8888 の両方で
+[深度の組み合わせ](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3d9-checkdepthstencilmatch)
+を確認し、自動深度面を取得できます。
+
+Windows が渡す 32 ビットの上位 24 ビットが深度です。下位 8 ビットは未使用で、
+[ステンシルの消去](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3ddevice9-clear)
+は `D3DERR_INVALIDCALL` になります。ドライバは D24X8 と D24S8 を描画先ごとに区別します。
+Mac 側では同じ 32 ビットの領域を使い、D24X8 の深度を消す範囲だけ下位 8 ビットも初期化します。
+これで 2 倍と 4 倍のマルチサンプルでも、最初の全面消去だけで各サンプルの初期値が決まります。
+
+| 試験 | Direct3D 8 | Direct3D 9 |
+| --- | --- | --- |
+| 3 段階の深度と部分消去 | `RSDX8 /d24x8` または `/swd24x8` | `RSDX9 /d24x8` または `/d24x8sw` |
+| 2 倍と 4 倍の深度とマスク | `RSDX8 /aax8` または `/swaax8` | `RSDX9 /aax8` または `/aax8sw` |
+
+[精度の試験](../../Guest/Windows2000/Voodoo2/depth24.h)は、D16 では同じ値になる
+連続した 3 段階の深度で面を重ね、等値比較と中央だけの深度消去を行います。
+640×480、800×600、1024×768 の 16 ビット色と 32 ビット色で 64×64 画素ずつ、
+計 24,576 画素を Windows から読み戻します。
+[マルチサンプルの試験](../../Guest/Windows2000/Voodoo2/samples.h)は描画を一度終了して
+再開した後も各サンプルの深度が保たれることを確かめます。ハードウェアとソフトウェアの
+頂点処理それぞれで、Direct3D 8 の 24 画面 393,216 画素と、Direct3D 9 の
+`NONMASKABLE` を含む 28 画面 458,752 画素が期待値と一致しました。
+
+通常版の検査では `--rsdx8-fd 14000` に `--rsdx8-d24x8` または `--rsdx8-aax8` を、
+`--rsdx9-fd 14000` に `--rsdx9-d24x8` または `--rsdx9-aax8` を指定します。
+ソフトウェア頂点処理には対応する `--rsdx8-sw` または `--rsdx9-sw` を加えます。
 
 ### 固定機能とピクセルシェーダー 1 のマルチサンプル
 

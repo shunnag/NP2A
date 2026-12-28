@@ -3,7 +3,7 @@
  * back buffer. No driver or host constants are used for the reference.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
-static BOOL sample_test, aa_windowed, aa_argb, aa_textures;
+static BOOL sample_test, aa_windowed, aa_argb, aa_textures, aa_d24x8;
 static unsigned aa_frames, aa_count, aa_x, aa_y;
 static ZSurface *aa_front;
 static unsigned aa_left, aa_top, aa_width, aa_height;
@@ -195,7 +195,8 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
     BOOL fixed = type == 1;
     D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
     if (aa_argb) color = D3DFMT_A8R8G8B8;
-    D3DFORMAT depth = packed ? D3DFMT_D24S8 : D3DFMT_D16;
+    D3DFORMAT depth = aa_d24x8 ? D3DFMT_D24X8 : packed ? D3DFMT_D24S8 : D3DFMT_D16;
+    if (aa_d24x8 && !check_d24x8_format(api, color)) return FALSE;
     if (!aa_caps(api, color, type) || !aa_caps(api, depth, type)) return FALSE;
     D3DPRESENT_PARAMETERS p = {.BackBufferWidth=width,.BackBufferHeight=height,.BackBufferFormat=color,
         .BackBufferCount=chain_test ? (aa_count == 2 ? 2 : 3) : 1,.MultiSampleType=type,.SwapEffect=D3DSWAPEFFECT_DISCARD,.hDeviceWindow=window,
@@ -210,6 +211,7 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
     if (fixed) p.MultiSampleQuality = aa_count == 4;
 #endif
     if (!aa_open(api, &p) || (aa_textures && !aa_open_textures())) return FALSE;
+    if (aa_d24x8 && !check_d24x8_surface(type)) return FALSE;
     AA_STATE(ZENABLE,TRUE);
     AA_STATE(ZFUNC,D3DCMP_LESS);
     AA_STATE(ZWRITEENABLE,TRUE);
@@ -219,7 +221,7 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
         if (!pump(FALSE)) return aa_error("Cancelled");
         if (aa_windowed && !aa_read(fixed, pass, TRUE)) return FALSE;
         DWORD mask = pass ? (1u << (aa_count-1)) - 1 : 1;
-        AA_CALL(Clear, 0, NULL, packed ? 7 : 3, aa_argb ? 0x100000ff : 0xff0000ff, 1.f, 0);
+        AA_CALL(Clear, 0, NULL, depth == D3DFMT_D24S8 ? 7 : 3, aa_argb ? 0x100000ff : 0xff0000ff, 1.f, 0);
         TRY("AA scene", dev->lpVtbl->BeginScene(dev));
         AA_STATE(MULTISAMPLEANTIALIAS,TRUE);
         AA_STATE(MULTISAMPLEMASK,~0u);
@@ -286,7 +288,7 @@ static BOOL aa_run(ZApi *api)
         }
         D3DFORMAT color = bits == 16 ? D3DFMT_R5G6B5 : D3DFMT_X8R8G8B8;
         if (chain_test && !(ok = chain_mode(api, 1 + i/2))) break;
-        BOOL packed = bits == 32 && SUCCEEDED(api->lpVtbl->CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
+        BOOL packed = !aa_d24x8 && bits == 32 && SUCCEEDED(api->lpVtbl->CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
                             color, D3DUSAGE_DEPTHSTENCIL, D3DRTYPE_SURFACE, D3DFMT_D24S8));
         for (aa_count = 2; aa_count <= 4; aa_count += 2) {
             if (!(ok = aa_mode(api, aa_count, packed))) break;
@@ -330,8 +332,8 @@ static void aa_message(char *message, unsigned version, BOOL ok)
                       version, aa_frames, samples, width, height, bits, aa_frames == 8 ? ", NONMASKABLE" : "");
     else if (ok) wsprintfA(message, "Direct3D %u HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
-                      "2x and 4x, coverage, depth, sample mask, flip%s",
-                      version, aa_frames, samples, aa_frames == 28 ? ", NONMASKABLE" : "");
+                      "2x and 4x, coverage, %s, sample mask, flip%s",
+                      version, aa_frames, samples, aa_d24x8 ? "D24X8" : "depth", aa_frames == 28 ? ", NONMASKABLE" : "");
     else wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %ux, %u frames, %u pixels\r\n"
                    "(%u, %u) expected %06x, got %06x", operation, hr, width, height, bits,
                    aa_count, aa_frames+chain_frames, samples+chain_pixels, aa_x, aa_y, expected, actual);

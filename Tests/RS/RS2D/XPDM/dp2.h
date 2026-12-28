@@ -94,7 +94,7 @@ typedef struct {
 #endif
 #ifdef RS_XPDM_GPU
 enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
-enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2 };
+enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2, SURFACE_D24X8 = 3 };
 typedef struct {
     DWORD key, base, pitch, width, height, depth;
     BOOL plain, alpha;
@@ -184,7 +184,8 @@ typedef struct {
     BOOL alpha_blend, separate_alpha;
     DWORD alpha_op, alpha_source, alpha_dest;
     RS8Output9 output_state;
-    BOOL d24s8, packed_depth;
+    BOOL d24s8;
+    DWORD packed_depth; // 0 for no Z or D16, otherwise the 32-bit surface format.
     BOOL two_sided, two_sided_enabled;
     BOOL address_modes, has_border, glide_depth, glide_mips, glide_tmu, glide_fog, glide_dither, table_fog;
     unsigned fog_mode, w_fog;

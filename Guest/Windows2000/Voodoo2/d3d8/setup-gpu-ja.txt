@@ -37,6 +37,9 @@ A:\RSDX8.EXE /lines    線分と折れ線の終点と奥行きを検査
 A:\RSDX8.EXE /swlines  同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /lockz    深度バッファの直接転送と比較
 A:\RSDX8.EXE /swlockz  同じ試験をソフトウェア頂点処理で実行
+A:\RSDX8.EXE /d24x8    ステンシルのない 24 ビット深度の精度と部分消去を検査（DDI 9）
+A:\RSDX8.EXE /swd24x8  同じ試験をソフトウェア頂点処理で実行
+A:\RSDX8.EXE /aax8     D24X8 の 2 倍と 4 倍の深度を検査（/swaax8 でソフトウェア頂点処理）
 A:\RSDX8.EXE /aa       全画面の 2 倍と 4 倍、深度、部分消去、表示を検査
 A:\RSDX8.EXE /swaa     同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /chain    全画面 2〜4 枚の順序と色、2 倍と 4 倍での切り替え

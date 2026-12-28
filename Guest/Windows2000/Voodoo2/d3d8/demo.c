@@ -562,6 +562,7 @@ static BOOL lighting(unsigned level)
 
 #include "../scanout.h"
 #include "../lockz.h"
+#include "../depth24.h"
 #include "../pixel-fog.h"
 #include "../lines.h"
 #include "../test-window.h"
@@ -579,12 +580,15 @@ static BOOL mode(IDirect3D8 *api)
     pp.Windowed = FALSE;
     pp.EnableAutoDepthStencil = TRUE;
     if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
-    pp.AutoDepthStencilFormat = lockz ? D3DFMT_D16_LOCKABLE : D3DFMT_D16;
+    if (depth24 && !check_d24x8_format(api, pp.BackBufferFormat)) return FALSE;
+    pp.AutoDepthStencilFormat = depth24 ? D3DFMT_D24X8 : lockz ? D3DFMT_D16_LOCKABLE :
+                                D3DFMT_D16;
     pp.Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
     TRY("CreateDevice", IDirect3D8_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
         transform && !software ? D3DCREATE_HARDWARE_VERTEXPROCESSING : D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev));
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
+    if (depth24 && !check_depth24()) return FALSE;
     if (pixel_fog_test && !check_pixel_fog()) return FALSE;
     if (line_test && !check_lines()) return FALSE;
     if (skin) {
@@ -793,6 +797,7 @@ void start(void)
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
                !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat") || !lstrcmpiA(name, "swvspec");
     software = software || !lstrcmpiA(name, "swpolygon") || !lstrcmpiA(name, "swlines") || !lstrcmpiA(name, "swfog") || !lstrcmpiA(name, "swlockz") || !lstrcmpiA(name, "swdynamic");
+    software = software || !lstrcmpiA(name, "swd24x8");
     mode = software ? name + 2 : name;
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
@@ -801,11 +806,12 @@ void start(void)
     project_test = !lstrcmpiA(mode, "project");
     scanout = !lstrcmpiA(mode, "scanout");
     lockz = !lstrcmpiA(mode, "lockz");
+    depth24 = !lstrcmpiA(mode, "d24x8");
     pixel_fog_test = !lstrcmpiA(mode, "fog");
     polygon_test = !lstrcmpiA(mode, "polygon");
     line_test = polygon_test || !lstrcmpiA(mode, "lines");
     dynamic_test = !lstrcmpiA(mode, "dynamic");
-    if (scanout || lockz || pixel_fog_test || line_test || dynamic_test) mode = "tl";
+    if (scanout || lockz || depth24 || pixel_fog_test || line_test || dynamic_test) mode = "tl";
     state_test = !lstrcmpiA(mode, "state");
     if (state_test) mode = "psvb";
     keep_test = !lstrcmpiA(mode, "keep");
@@ -831,8 +837,11 @@ void start(void)
     chain_test = !lstrcmpiA(name, "chain") || !lstrcmpiA(name, "swchain");
     modes_test = !lstrcmpiA(name, "modes") || !lstrcmpiA(name, "swmodes");
     aa_textures = !lstrcmpiA(name, "aatex") || !lstrcmpiA(name, "swaatex");
-    sample_test = aa_textures || chain_test || modes_test || aa_windowed || !lstrcmpiA(name, "aa") || !lstrcmpiA(name, "swaa");
+    aa_d24x8 = !lstrcmpiA(name, "aax8") || !lstrcmpiA(name, "swaax8");
+    sample_test = aa_d24x8 || aa_textures || chain_test || modes_test || aa_windowed ||
+                  !lstrcmpiA(name, "aa") || !lstrcmpiA(name, "swaa");
     if (sample_test) software = !lstrcmpiA(name, "swchain") || !lstrcmpiA(name, "swmodes") ||
+                                !lstrcmpiA(name, "swaax8") ||
                                 !lstrcmpiA(name, "swaa") || !lstrcmpiA(name, "swaawin") || !lstrcmpiA(name, "swaatex");
     BOOL ok = api && (query ? describe8(api) : test(api));
     if (api) IDirect3D8_Release(api);
@@ -843,13 +852,14 @@ void start(void)
     if (sample_test) aa_message(info, 8, ok);
     else if (ok) wsprintfA(info, "Direct3D 8 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600%s / 16 and 32 bit\r\n"
-                      "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
+                      "%s, %s%s", tests, samples, small ? "" : ", 1024 x 768",
                       skin ? "XYZB1, XYZB2 and XYZB3" :
                       channel_test ? "7 channel formats, 3 mip levels" :
                       polygon_test ? "Wireframe, points, solid, 49152 samples" :
                       line_test ? "Line lists, strips and Z, 49152 samples" :
                       pixel_fog_test ? "Z/W pixel fog, 49152 samples" :
                       lockz ? "Depth rectangle locks and Z comparisons" :
+                      depth24 ? "Depth precision, partial clear, 24576 samples" :
                       dynamic_test ? "Dynamic textures, discard and partial writes" :
                       scanout ? "Scan lines, vertical blank and flip intervals" :
                       aniso_test ? (aniso16 ? "4x / 8x / 16x anisotropy" : "2x / 4x / 8x anisotropy") :
@@ -872,6 +882,7 @@ void start(void)
                       large_map ? "1024x1024, 11 mips, 512x512 V8U8" :
                       triple ? "Base, bump, environment" :
                       effects ? "DOT3, BUMPENVMAP, BUMPENVMAPLUMINANCE" : "6 formats, 3 mip levels",
+                      depth24 ? "D24X8" : lockz ? "D16 lock" : "D16",
                       programmable ? (software ? ", software VS" : ", HAL VS") :
                       software ? ", software T&L" : triple ? ", hardware T&L, triple textures" : dual ? ", hardware T&L, dual textures" : transform ? ", hardware T&L" : "");
     else wsprintfA(info, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
