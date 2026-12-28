@@ -238,25 +238,48 @@ def check_devices(label, files):
 
 
 def check_device_combinations(packages):
-    # Both stable changes together must reproduce the reviewed main tree,
-    # including the file modes and test hooks.
+    # The second ATAPI change follows both shared CPU changes on main.
     stable = "18ecc1e4b29a97a24280f919b1d9247b38c97c35"
+    parity = "8cf46db2aa21dd4aca41ec24cdee3dfcfba6c494"
+    catalog = "Patches/NP2kai/README.md"
 
     def by_revision(commit):
         return files_in(b"\n" + run(ROOT, "git", "diff", "--binary", "--full-index", "--no-color",
                                    "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/",
                                    "--dst-prefix=b/", BASE, commit))
+    latest = by_revision(parity)
+
+    def check_combined(actual, previous):
+        if previous == X["SYSENTER_REV"]:
+            require(actual == latest, "Combined exports differ from main through CD parity")
+            return
+        # Keep every pre-existing CPU file, mode and test hook pinned to
+        # its reviewed revision. Only the ATAPI files and tests advance.
+        expected = by_revision(previous)
+        for path in X["DEVICE_FILES"]["atapi"] | X["DEVICE_TESTS"]:
+            expected[path] = latest[path]
+        expected.pop(catalog)
+        require({p: f for p, f in actual.items() if p != catalog} == expected,
+                "Unexpected files after adding CD parity to " + previous)
+        # Only the new device row may be appended to the earlier index.
+        before = run(ROOT, "git", "show", previous + ":" + catalog)
+        after = run(ROOT, "git", "show", parity + ":" + catalog)
+        row, = (s for s in after.splitlines(keepends=True) if s.startswith(b"| [0141]"))
+        anchor = [s for s in before.splitlines(keepends=True) if s.startswith(b"| [0")][-1]
+        digest = run(ROOT, "git", "hash-object", "--stdin", data=before.replace(anchor, anchor + row)).strip()
+        require(actual[catalog].splitlines()[1].endswith(b".." + digest + b" 100644"),
+                "Wrong combined catalog after adding CD parity to " + previous)
+
     require(packages["wss"] == by_revision(X["WSS_REV"]), "WSS backport changed")
     with tempfile.TemporaryDirectory(prefix="np2a-rs-devices-") as tmp:
         both = files_in(X["export"](set(X["DEVICES"]), Path(tmp).resolve()))
-        require(both == by_revision(stable), "Combined devices differ from main")
+        check_combined(both, stable)
     for label, revision, patches in (("resume", X["RESUME_REV"], RESUME_PATCHES),
                                      ("sysenter", X["SYSENTER_REV"], CPU_PATCHES)):
         with tempfile.TemporaryDirectory(prefix="np2a-rs-cpu-") as tmp:
             together = files_in(X["export"](set(X["DEVICES"]) | {label}, Path(tmp).resolve()))
         reviewed = by_revision(revision)
-        require(together == reviewed, label + " plus devices differs from main")
-        catalog = "Patches/NP2kai/README.md"
+        check_combined(together, revision)
         independent = {k: v for k, v in reviewed.items() if k not in both}
         cpu = packages[label].copy()
         rows = [line for line in cpu.pop(catalog).splitlines() if line.startswith((b"+|", b"-|"))]

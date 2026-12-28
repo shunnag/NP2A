@@ -34,7 +34,8 @@ PARTS = {
 DEVICES = {
     "wss": (("cbus/cs4231io.c", "sound/cs4231c.c", "sound/cs4231g.c"),
             ("0135-wss-play-count.patch", "0136-wss-interpolate.patch")),
-    "atapi": (("cbus/atapicmd.c", "diskimage/cd/cdd_iso.c"), ("0137-atapi-read-cd.patch",)),
+    "atapi": (("cbus/atapicmd.c", "diskimage/cd/cdd_iso.c"),
+              ("0137-atapi-read-cd.patch", "0141-atapi-cd-parity.patch")),
 }
 DEVICE_TESTS = {"Scripts/test-core-devices", "Tests/CoreBench/Devices/main.c"}
 DEVICE_FILES = {name: ({"Sources/NP2Core/patched/" + p for p in sources}
@@ -146,7 +147,8 @@ def export(parts, work):
                     insert += b"".join(rows)
             elif core:
                 updated -= files
-                text = replace(text, b"".join(rows), b"")
+                for row in rows:
+                    text = replace(text, row, b"")
         if insert:
             anchor, = (line for line in text.splitlines(keepends=True) if line.startswith(b"| [0132]"))
             text = replace(text, anchor, anchor + insert)
@@ -284,7 +286,9 @@ def export(parts, work):
             paths.remove(catalog)
             git("restore", "--staged", "--source=" + revision, "--", *paths)
             text = git("show", ":" + catalog)
-            anchor = [line for line in text.splitlines(keepends=True) if line.startswith(b"| [0")][-1]
+            # Device fixes can also follow the CPU fixes (e.g. 0141).
+            anchor = [line for line in text.splitlines(keepends=True)
+                      if line.startswith(b"| [0") and line < rows_to_add[0]][-1]
             rows = [line for line in read(catalog, revision).splitlines(keepends=True)
                     if line.startswith(rows_to_add)]
             require(len(rows) == len(rows_to_add), "Review the shared CPU patch catalog")

@@ -39,7 +39,7 @@ Mate-X PCM 用で、RS-Mix の機能やゲスト用ドライバを含みませ�
 NP21/W rev108β7 と [Intel SDM Vol. 2B](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=673)
 を参照しました。[起動試験](../../Tests/CoreBench/sep.S)は仮想8086モードを含む呼び出し元から
 32 ビットのスタックへ切り替え、復帰後のセレクター、例外の原因と保存位置を確認します。
-`wss` と `atapi` を合わせた 3 項目の書き出しは main の `e952445d` と一致します。
+`wss` と `atapi` を合わせた 3 項目の書き出しは main の `8cf46db2` と一致します。
 
 `core` と `settings` には、手元の計測ログを読む `Scripts/report-rs` を含めます。測定表の原本、画像、それらを使う `Scripts/report-rs-fpu` と `Scripts/check-rs-win2000-samples` はRSブランチか `full` で使えます。RSを有効にするときは [isolation.S](../../Sources/NP2Core/rs/isolation.S) も一緒に取り込んでください。Releaseでのリンク時最適化をPC-9821の内部で完結させるために必要です。
 
@@ -181,11 +181,19 @@ git cat-file -e '63779cb^{tree}'
 
 ## 本流でCD読み取りの修正だけを試す
 
-`Scripts/export-rs --component atapi` は[0137](../../Patches/NP2kai/0137-atapi-read-cd.patch)と合成イメージによる試験を公開版に加えます。[MMC-3のREAD CD](https://dropje.13thmonkey.org/13thmonkey.org/documentation/SCSI/mmc3r10g.pdf#page=192)と[NP21/W rev108β8](https://simk98.github.io/np21w/version.html)を参照しました。Mode 1でユーザーデータの先頭を8バイト飛ばす問題と、2セクタ目で選択フィールドが失われる問題を修正しました。読み取りに失敗したときはゲストにエラーを返します。2048バイト単位のISOからは記録されているユーザーデータを読みます。ヘッダや訂正符号は補いません。
+`Scripts/export-rs --component atapi` は[0137](../../Patches/NP2kai/0137-atapi-read-cd.patch)、[0141](../../Patches/NP2kai/0141-atapi-cd-parity.patch)と合成イメージによる試験を公開版に加えます。[MMC-3のREAD CD](https://dropje.13thmonkey.org/13thmonkey.org/documentation/SCSI/mmc3r10g.pdf#page=192)と[NP21/W rev108β8](https://simk98.github.io/np21w/version.html)を参照しました。Mode 1でユーザーデータの先頭を8バイト飛ばす問題と、2セクタ目で選択フィールドが失われる問題を修正しました。読み取りに失敗したときはゲストにエラーを返します。2048バイト単位のISOからは記録されているユーザーデータを読みます。ヘッダや訂正符号は補いません。
 
-`Scripts/test-core-devices` はデータと音声のトラックを含むCUE、2352バイト単位の生イメージ、2048バイト単位のISOを一時的に作り、先頭から末尾までのバイト列、DRQ、次のセクタ、EDCの異常、読み出し中の取り出しを確認します。EDCの検査はMode 1とXA Form 1を対象にします。C2ポインタやサブチャネルは扱いません。
+`Scripts/test-core-devices` はデータと音声のトラックを含むCUE、2352バイト単位の生イメージ、2048バイト単位のISOを一時的に作り、先頭から末尾までのバイト列、DRQ、次のセクタ、EDC と P・Q の異常、読み出し中の取り出しを確認します。C2ポインタやサブチャネルは扱いません。
 
-`core` や `settings` と組み合わせるには `--component atapi` を追加します。公開版から `--component wss --component atapi` の2件だけを取り込むと、main の `18ecc1e` と同じツリーになります。
+`USECDECC` が有効なとき、READ CD と READ CD MSF で読み取った Mode 1 と XA Form 1 の
+EDC と P・Q パリティを検査します。[ECMA-130 付録 A](https://ecma-international.org/wp-content/uploads/ECMA-130_2nd_edition_june_1996.pdf#page=35)
+の検査行列を使い、Q には記録された P も含めます。XA Form 1 ではアドレスとモードの 4 バイトを
+検査時だけ 0 として扱います。エラー時はそのセクタを渡さず `MEDIUM ERROR / 11h` を返します。
+訂正やディスクへの書き戻しは行いません。検査を切った場合の生データと音声の転送は従来通りです。
+試験ではデータが正しくても P か Q だけが壊れた場合、同じ列の 2 バイトを変えて XOR が一致する場合、
+EDC の対象外の予約領域だけを変えた場合も確認します。
+
+`core` や `settings` と組み合わせるには `--component atapi` を追加します。`wss`、`atapi`、`sysenter` を合わせると main の `8cf46db2` と同じツリーになります。
 
 ## 書き出しと検証の仕組み
 
