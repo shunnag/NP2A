@@ -201,6 +201,7 @@ Scripts/benchmark-core --asan --video-waits --multiplier 16 --rate 96000 --stres
 
 - `--baseline-through 99` で0106だけを比較します。`47` なら4件、`37` なら14件、省略時は全28件です。以前の性能表の10件だけを比較する場合は、ビルド12のタグで `--baseline-through 37` を使います。
 - `Scripts/test-core-clocks` は基準クロック2種類、倍率25通り、音声レート6種類で、音声・MIDI・シリアルと長い待ち時間を検査します。テスト用の起動ディスクで、CPUリセット直後の時刻と、I/Oポートのアドレス設定によるリセットの違いも確認します。`resume.S` は保護モードの例外フレームを読み、フォルト、ソフトウェア割り込み、REP 途中と完了時のトラップで再開フラグ（RF）を検査します。通常実行で REP をタイマー割り込みで中断する場合も試します。
+- `sep.S` は Neko Processor II で保護モードと仮想8086モードから SYSENTER で入り、SYSEXIT でユーザーモードに戻ります。セレクターが無効な場合の一般保護例外と、SEP のない CPU での無効命令例外も確認します。
 - `Scripts/test-core-pcmp` はSSE4.2の文字列比較を検査します。Rosettaがある場合は `--rosetta` でx86_64版も実行できます。
 - `Scripts/test-core-x87` はASanとUBSanを有効にし、3種類の精度と4種類の丸め方でゼロの正規化、演算、比較、型変換と例外フラグを検査します。`--rosetta` で、Apple Siliconの平方根命令を使わないx86_64版もUBSanで検査できます。MPFRとの比較は別に実行してください。
 - `--repeat 0` は一致の検査だけを実行します。手動CIでは `--stress 12800` を併用します。`--asan` は両方をAddressSanitizer付きでビルドし、計時を省きます。

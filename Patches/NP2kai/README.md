@@ -106,6 +106,7 @@
 | [0137](0137-atapi-read-cd.patch) | READ CDとREAD CD MSFで形式別のデータ位置と長さを守り、要求を次のセクタに引き継ぐ。ISOのトラック終端と読み出し失敗の処理も修正 | Select CD fields per sector, preserve the packet across transfers and report missing media and invalid reads |
 | [0138](0138-ia32-resume-flag.patch) | IA-32のフォルトとREP途中の割り込みで再開フラグを保存し、次の命令で解除 | Save RF on IA-32 faults and interrupted repetitions and consume it on instruction entry |
 | [0139](0139-ia32-resume-compare.patch) | 0015のCMPS・SCAS一括比較にも0138の再開処理を適用 | Apply 0138 to the optional CMPS and SCAS loop from 0015 |
+| [0140](0140-ia32-sysenter.patch) | Neko Processor IIのSYSENTERとSYSEXITでCS・SSの内部状態と特権レベルを更新 | Load flat CS and SS and switch privilege on SYSENTER and SYSEXIT with SEP enabled |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 
