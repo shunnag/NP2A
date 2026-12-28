@@ -154,7 +154,7 @@ static void draw3(Vertex2 *p, unsigned at, DWORD rgba)
     if (at == 22 || at == 23) {
         // One oversized triangle clipped to a full tile. Clip-space
         // float colours are normalized, but PARGB remains byte-packed.
-        struct Clip { DWORD packed; float w, xy[2], rgb[3]; } v[3];
+        struct Clip { DWORD packed; float w, xy[2], rgb[3], q; } v[3];
         grReset(0x29);
         grCoordinateSpace(1);
         grViewport((int)p[0].x, (int)p[0].y, SIDE, SIDE);
@@ -163,13 +163,17 @@ static void draw3(Vertex2 *p, unsigned at, DWORD rgba)
         grVertexLayout(3, offsetof(struct Clip, w), 1);
         grVertexLayout(0x20, offsetof(struct Clip, rgb), 1);
         if (at == 22) grVertexLayout(0x30, offsetof(struct Clip, packed), 1);
-        // Preserve the requested eye distance through clipping. Give
-        // the unused color field a different value in both layouts.
+        else grVertexLayout(4, offsetof(struct Clip, q), 1);
+        // Scale one homogeneous corner past even x87's 64-bit significand.
+        // X/W, Y/W and Q/W (fog) must survive both clip intersections.
         float w = 1.f / p[0].oow;
-        for (unsigned i = 0; i < 3; ++i)
-            v[i] = (struct Clip){at == 22 ? rgba : 0xff00ff00, w,
-                                 {i == 1 ? 3*w : -w, i == 2 ? 3*w : -w},
-                                 {0, at == 22, at == 23}};
+        for (unsigned i = 0; i < 3; ++i) {
+            float q = at == 23 && i == 0 ? 0x1p72f : 1.f;
+            float d = w*q;
+            v[i] = (struct Clip){at == 22 ? rgba : 0xff00ff00, d,
+                                 {i == 1 ? 3*d : -d, i == 2 ? 3*d : -d},
+                                 {0, at == 22, at == 23}, q};
+        }
         grDrawTriangle(v, v+1, v+2);
         grCoordinateSpace(0);
         grViewport(0, 0, width, width * 3 / 4);

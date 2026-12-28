@@ -111,15 +111,25 @@ static inline Vertex3 decode3(const Transform3 *tr, const void *ptr)
     return v;
 }
 
-static inline float distance3(const Vertex3 *v, unsigned plane)
+static inline double distance3(const Vertex3 *v, unsigned plane)
 {
-    float f = plane < 2 ? v->x : plane < 4 ? v->y : v->z;
+    double f = plane < 2 ? v->x : plane < 4 ? v->y : v->z;
     return (plane & 1) ? v->w - f : v->w + f;
 }
 
-static inline Vertex3 cut3(Vertex3 a, Vertex3 b, float t)
+// Approach a crossing from the closer endpoint, breaking ties
+// toward the inside. Opposite edge directions must produce the same
+// position and attributes, even when the ratio of W values is large.
+static inline Vertex3 cut3(Vertex3 a, Vertex3 b, double da, double db)
 {
-#define MIX(f) a.f += (b.f - a.f) * t
+    if (__builtin_fabs(da) > __builtin_fabs(db) ||
+        (__builtin_fabs(da) == __builtin_fabs(db) && da < 0)) {
+        Vertex3 swap = a; a = b; b = swap;
+        double d = da; da = db; db = d;
+    }
+    if (!da) return a;
+    double t = da / (da - db);
+#define MIX(f) a.f = (float)(a.f + ((double)b.f - a.f) * t)
     MIX(x); MIX(y); MIX(z); MIX(w); MIX(q); MIX(r); MIX(g); MIX(b); MIX(a);
     MIX(s); MIX(t); MIX(tq); MIX(fog);
     MIX(s1); MIX(t1); MIX(tq1);
@@ -141,15 +151,15 @@ static inline unsigned clip_edges3(Vertex3 polygon[MAX_CLIP3], unsigned *edges)
     for (unsigned k = 0; k < 6; ++k) {
         Vertex3 *p = k & 1 ? tmp : polygon, *out = k & 1 ? polygon : tmp;
         Vertex3 a = p[n-1];
-        float da = distance3(&a, k);
+        double da = distance3(&a, k);
         unsigned m = 0, next = 0;
         for (unsigned i = 0; i < n; ++i) {
-            float db = distance3(&p[i], k);
+            double db = distance3(&p[i], k);
             unsigned selected = (incoming >> i) & 1;
             if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
                 if (m == MAX_CLIP3) return 0;
                 if (da > 0) next |= selected << m;
-                out[m++] = cut3(a, p[i], da / (da - db));
+                out[m++] = cut3(a, p[i], da, db);
             }
             if (db >= 0) {
                 if (m == MAX_CLIP3) return 0;
@@ -175,10 +185,10 @@ static inline unsigned clip_triangle3(Vertex3 polygon[MAX_CLIP3])
 static inline int clip_line3(Vertex3 *a, Vertex3 *b)
 {
     for (unsigned k = 0; k < 6; ++k) {
-        float da = distance3(a, k), db = distance3(b, k);
+        double da = distance3(a, k), db = distance3(b, k);
         if (da < 0 && db < 0) return 0;
-        if (da < 0) *a = cut3(*a, *b, da / (da - db));
-        else if (db < 0) *b = cut3(*a, *b, da / (da - db));
+        if (da < 0) *a = cut3(*a, *b, da, db);
+        else if (db < 0) *b = cut3(*a, *b, da, db);
     }
     return 1;
 }

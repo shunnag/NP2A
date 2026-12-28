@@ -14,6 +14,39 @@ static float coord(void)
     return ((int)(state >> 16) - 32768) / 1024.f;
 }
 
+// A shared edge has to meet each clip plane at the same point in
+// both directions, including ratios beyond x87 register precision.
+static void clip_scale(void)
+{
+    Transform3 view = {.clip=1, .width=640, .height=480, .far_z=1};
+    const float weights[] = {1, 16, 0x1p12f, 0x1p20f, 0x1p28f, 0x1p36f, 0x1p72f};
+    for (unsigned k = 0; k < 6; ++k) {
+        Vertex3 outside = {.w=1, .q=1, .b=199, .tq=2, .tq1=3};
+        float f = (k & 1) ? 2.f : -2.f;
+        if (k < 2) outside.x = f;
+        else if (k < 4) outside.y = f;
+        else outside.z = f;
+        for (unsigned i = 0; i < sizeof weights / sizeof *weights; ++i) {
+            float w = weights[i];
+            Vertex3 inside = {.w=w, .q=w, .r=21, .s=4, .s1=-5, .fog=w};
+            Vertex3 a = outside, b = inside, c = inside, d = outside;
+            assert(clip_line3(&a, &b) && clip_line3(&c, &d));
+            assert(!memcmp(&a, &d, sizeof a));
+            double t = 1. / (1. + w);
+            assert(fabs(a.w - 2.*w*t) < 1.e-6 && fabs(distance3(&a, k)) < 1.e-6);
+            assert(fabs(a.s - 4*t) < t*1.e-5 && fabs(a.s1 + 5*t) < t*1.e-5);
+            assert(fabs(a.fog - w*t) < 1.e-6 && a.q == a.w);
+            Vertex2 projected;
+            assert(window3(&view, 3, 3, &a, &projected));
+            assert(fabsf(projected.oow - 1.f) < 2.e-7f);
+            Vertex3 third = {.x=.25f, .y=.25f, .z=.25f, .w=1};
+            Vertex3 u[MAX_CLIP3] = {outside,inside,third}, v[MAX_CLIP3] = {inside,outside,third};
+            assert(clip_triangle3(u) == 4 && clip_triangle3(v) == 4);
+            assert(!memcmp(&a, u+1, sizeof a) && !memcmp(&a, v+1, sizeof a));
+        }
+    }
+}
+
 static void clipping(void)
 {
     unsigned visible = 0;
@@ -124,6 +157,7 @@ int main(void)
     assert(window3(&tr, 0, 3, &v, &p) && p.uv[0].q == .25f && p.uv[0].t == 12 && p.r == 192);
     v.w = 0;
     assert(!window3(&tr, 0, 3, &v, &p));
+    clip_scale();
     clipping();
     boundaries();
     puts("Glide 3: ordered AA clipping, unaligned records, RGB/packed transitions, viewport, depth and both TMU Q values OK");
