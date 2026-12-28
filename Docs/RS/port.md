@@ -18,6 +18,7 @@ Mate-X PCM 用で、RS-Mix の機能やゲスト用ドライバを含みませ�
 | 研究部分を試す | `modules.patch` | 単体試験付きの研究モジュール。通常のアプリの動作・ビルドは変わりません。 |
 | WSSの再生を修正する | `wss.patch` | 従来の両CPUコアで動く音源の修正とデバイス試験。RSのCPUやゲスト用の追加ドライバに依存しません。 |
 | CDの読み取りを修正する | `atapi.patch` | READ CD、READ CD MSF、ISOトラックの範囲と合成イメージを使う試験。 |
+| SCSI 起動時のキー判定を修正する | `scsi.patch` | SCSI HDD だけで起動したときの Tab 判定と、両コアで動く起動試験。 |
 | IA-32 の例外からの再開を修正する | `resume.patch` | 従来の CPU コア用の再開フラグの修正と、例外と割り込みの合成ディスク試験。 |
 | 高速システムコールを修正する | `sysenter.patch` | `resume` と Neko Processor II 用の SYSENTER・SYSEXIT、特権レベルの切り替え試験。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
@@ -195,6 +196,20 @@ EDC の対象外の予約領域だけを変えた場合も確認します。
 
 `core` や `settings` と組み合わせるには `--component atapi` を追加します。`wss`、`atapi`、`sysenter` を合わせると main の `8cf46db2` と同じツリーになります。
 
+### SCSI HDD だけで起動する場合の Tab
+
+`Scripts/export-rs --component scsi` は [0142](../../Patches/NP2kai/0142-scsi-boot-keys.patch) と
+[起動直後に Tab を調べる IPL](../../Tests/CoreBench/scsi-boot.S) を取り出します。
+[NP21/W rev108β7](https://simk98.github.io/np21w/version.html) と同様に、起動直後に Tab または
+Return を押しているとき、ディスクの BIOS 呼び出しでキーボード割り込みが処理される機会を作ります。
+SASI、IDE と待ち回数を共有します。無効なユニットの指定と初期化は回数に含めません。
+
+[機器試験](../../Scripts/test-core-devices)では空の HDI に IPL を置き、32 倍の両コアで
+Tab の有無を変えて SCSI ID 0 から起動します。最初の INT 1Bh から戻った直後の
+BIOS のキー状態を読みます。待ち回数、SENSE、押し続けた Tab と Return の扱いは
+[BIOS の単体試験](../../Tests/CoreBench/Devices/ide.inc)で確認します。
+`wss`、`atapi`、`scsi`、`sysenter` を一緒に取り出すと main の `1c99b924` と一致します。
+
 ## 書き出しと検証の仕組み
 
 ```sh
@@ -203,6 +218,8 @@ Scripts/export-rs --bundle out/RS-patches-17
 Scripts/test-rs-export --combinations
 Scripts/test-rs-export --build modules
 Scripts/test-rs-export --build wss
+Scripts/test-rs-export --build atapi
+Scripts/test-rs-export --build scsi
 Scripts/test-rs-export --build resume
 Scripts/test-rs-export --build sysenter
 Scripts/test-rs-export --build core --build settings

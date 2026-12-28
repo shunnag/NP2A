@@ -7,6 +7,8 @@
 extern int check_cirrus(void);
 extern int check_hma(void);
 extern int check_ide(void);
+extern int check_scsi_boot_ia32(void);
+extern int check_scsi_boot_i286(void);
 extern int check_atapi(const char *dir);
 extern int check_pci(const char *path, int enabled);
 extern int check_mouse_ia32(void);
@@ -16,9 +18,36 @@ extern int check_display_i286(void);
 extern int check_wss_ia32(void);
 extern int check_wss_i286(void);
 
+/* Boot a SCSI disk alone. At 32x, the first disk call can return
+ * before the keyboard interrupt makes a held Tab visible in the BIOS. */
+static int scsi_ipl(const np2a_core_api *api, const char *dir, const char *disk, int tab)
+{
+    np2a_config config;
+    api->config_init(&config);
+    config.base_dir = dir;
+    config.deterministic = true;
+    config.cpu_multiplier = 32;
+    REQUIRE(api->initialize(&config) == NP2A_OK);
+    api->set_save_on_terminate(false);
+    REQUIRE(api->hdd_set(NP2A_HDD_SCSI0, disk) == NP2A_OK);
+    api->reset();
+    uint8_t result[2] = {0};
+    for (int i = 0; i < 400; ++i) {
+        if (tab && i == 56) api->key_down(0x0f);
+        api->run_frame();
+        REQUIRE(api->debug_read_memory(0x26000, result, sizeof result) == NP2A_OK);
+        if (result[1] == 0x5a) break;
+    }
+    if (tab) api->key_up(0x0f);
+    api->terminate();
+    REQUIRE(result[1] == 0x5a);
+    REQUIRE(result[0] == (tab ? 0x80 : 0));
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    REQUIRE(argc == 5);
+    REQUIRE(argc == 6);
     const np2a_core_api *api = np2a_core_ia32();
     np2a_config config;
     api->config_init(&config);
@@ -33,6 +62,7 @@ int main(int argc, char **argv)
     REQUIRE(api->debug_read_memory(0x480, &system_type, 1) == NP2A_OK);
     REQUIRE((system_type & 0x80) != 0);
     REQUIRE(check_ide());
+    REQUIRE(check_scsi_boot_ia32());
     REQUIRE(check_atapi(argv[1]));
     int pci = !strcmp(argv[3], "true");
     int cirrus = !strcmp(argv[4], "true");
@@ -53,11 +83,18 @@ int main(int argc, char **argv)
     REQUIRE(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
     api->run_frame();
+    REQUIRE(check_scsi_boot_i286());
     REQUIRE(check_mouse_i286());
     if (cirrus) REQUIRE(check_display_i286());
     REQUIRE(check_wss_i286());
     api->terminate();
-    printf("PCI=%s Cirrus=%s: IDE, READ CD, HMA, callbacks, transfer state, WSS, mouse%s OK\n",
+    if (!pci && !cirrus) {
+        for (int tab = 0; tab <= 1; ++tab) {
+            REQUIRE(!scsi_ipl(np2a_core_ia32(), argv[1], argv[5], tab));
+            REQUIRE(!scsi_ipl(np2a_core_i286(), argv[1], argv[5], tab));
+        }
+    }
+    printf("PCI=%s Cirrus=%s: IDE, SCSI boot keys, READ CD, HMA, callbacks, transfer state, WSS, mouse%s OK\n",
            argv[3], argv[4], cirrus ? ", scanout and cursors" : "");
     return 0;
 }

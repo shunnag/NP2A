@@ -36,11 +36,19 @@ DEVICES = {
             ("0135-wss-play-count.patch", "0136-wss-interpolate.patch")),
     "atapi": (("cbus/atapicmd.c", "diskimage/cd/cdd_iso.c"),
               ("0137-atapi-read-cd.patch", "0141-atapi-cd-parity.patch")),
+    # The BIOS is already a patched source in build 17.
+    "scsi": ((), ("0142-scsi-boot-keys.patch",)),
 }
 DEVICE_TESTS = {"Scripts/test-core-devices", "Tests/CoreBench/Devices/main.c"}
 DEVICE_FILES = {name: ({"Sources/NP2Core/patched/" + p for p in sources}
-                       | {"Patches/NP2kai/" + p for p in patches} | {"Tests/CoreBench/Devices/" + name + ".inc"})
+                       | {"Patches/NP2kai/" + p for p in patches})
                 for name, (sources, patches) in DEVICES.items()}
+DEVICE_FILES["wss"].add("Tests/CoreBench/Devices/wss.inc")
+DEVICE_FILES["atapi"].add("Tests/CoreBench/Devices/atapi.inc")
+DEVICE_FILES["scsi"].update({"Sources/NP2Core/patched/bios/sxsibios.c", "Tests/CoreBench/Devices/ide.inc",
+                             "Tests/CoreBench/scsi-boot.S"})
+ATAPI_REV = "8cf46db2aa21dd4aca41ec24cdee3dfcfba6c494"
+SCSI_REV = "1c99b924883caaa9a65a29662cdeea3c92ce929b"
 WSS_REV = "229200f51036cd38a3e4846c681f17c5809ea6e4"  # Last device tests before ATAPI
 RESUME_REV = "e787b2864c768e7943dc40131907570b15517a0e"  # CPU restart changes reviewed on main
 SYSENTER_REV = "e952445d9f59249b5ee06204f7850ae5abf07d3c"  # Shared CPU work through SYSENTER
@@ -153,26 +161,39 @@ def export(parts, work):
             anchor, = (line for line in text.splitlines(keepends=True) if line.startswith(b"| [0132]"))
             text = replace(text, anchor, anchor + insert)
         stage(catalog, text)
-        if selected == {"wss"}:
-            # Keep the pre-CD data generation and calls byte-for-byte.
-            git("merge-base", "--is-ancestor", WSS_REV, tip)
-            git("restore", "--staged", "--source=" + WSS_REV, "--", *sorted(DEVICE_TESTS))
-        elif selected == {"atapi"}:
-            # Exclude exactly the WSS hook, declarations and calls. Check
-            # the same subtraction against the release before exporting.
+        if selected:
+            # Start from the last selected revision of the shared tests.
+            # Later boot tests must never leak into earlier device patches.
+            revision = SCSI_REV if "scsi" in selected else ATAPI_REV if "atapi" in selected else WSS_REV
+            git("merge-base", "--is-ancestor", revision, tip)
             for path in sorted(DEVICE_TESTS):
-                def omit_wss(data):
+                data = read(path, revision)
+                require(read(path, SCSI_REV) == read(path), "Review shared tests in " + path)
+                if "scsi" in selected and "atapi" not in selected:
+                    # The CD-only blocks were introduced in two commits.
+                    # Take their exact bytes from the last one.
+                    cd = read(path, ATAPI_REV)
                     if path.endswith(".c"):
-                        data = replace(data, b", WSS, mouse", b", mouse")
-                        for arch in (b"ia32", b"i286"):
-                            data = replace(data, b"extern int check_wss_" + arch + b"(void);\n", b"")
-                            data = replace(data, b"    REQUIRE(check_wss_" + arch + b"());\n", b"")
-                        return data
-                    return replace(data, b'                       ("patched/sound/cs4231c.c", "wss.inc"),\n', b"")
-                require(omit_wss(read(path, WSS_REV)) == read(path, BASE), "Review shared tests in " + path)
-                stage(path, omit_wss(read(path)), "100644" if path.endswith(".c") else "100755")
-        elif selected:
-            take(DEVICE_TESTS)
+                        data = replace(data, b"extern int check_atapi(const char *dir);\n", b"")
+                        data = replace(data, b"    REQUIRE(check_atapi(argv[1]));\n", b"")
+                        data = replace(data, b", READ CD, HMA", b", HMA")
+                    else:
+                        data = replace(data, b'                       ("patched/bios/sxsibios.c", "atapi.inc"),\n', b"")
+                        for start, end in ((b"def edc(", b"with tempfile.TemporaryDirectory("),
+                                           (b"        # Keep every field", b'        (machine / "np2a.ini")')):
+                            data = replace(data, cd[cd.index(start):cd.index(end)], b"")
+                if "wss" not in selected:
+                    def omit_wss(source):
+                        if path.endswith(".c"):
+                            source = replace(source, b", WSS, mouse", b", mouse")
+                            for arch in (b"ia32", b"i286"):
+                                source = replace(source, b"extern int check_wss_" + arch + b"(void);\n", b"")
+                                source = replace(source, b"    REQUIRE(check_wss_" + arch + b"());\n", b"")
+                            return source
+                        return replace(source, b'                       ("patched/sound/cs4231c.c", "wss.inc"),\n', b"")
+                    require(omit_wss(read(path, WSS_REV)) == read(path, BASE), "Review shared tests in " + path)
+                    data = omit_wss(data)
+                stage(path, data, "100644" if path.endswith(".c") else "100755")
         return replace(manifest, b"".join(sorted(original)), b"".join(sorted(updated)))
 
     if "full" in parts:
@@ -338,6 +359,7 @@ def bundle(folder):
         "PCI・早送りの最終画面・Cirrusカーソル・SSEとMMX・PITの時刻修正は基点に含まれます。\n"
         "両CPUコア用のWSS音源修正  wss.patch\n"
         "ATAPIのCD読み出し修正      atapi.patch\n"
+        "SCSIからの起動キーの修正   scsi.patch\n"
         "IA-32の例外とREPの再開     resume.patch\n"
         "上記と高速システムコール    sysenter.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"

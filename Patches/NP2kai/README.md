@@ -147,6 +147,7 @@
 | [0139](0139-ia32-resume-compare.patch) | 0015のCMPS・SCAS一括比較にも0138の再開処理を適用 | Apply 0138 to the optional CMPS and SCAS loop from 0015 |
 | [0140](0140-ia32-sysenter.patch) | Neko Processor IIのSYSENTERとSYSEXITでCS・SSの内部状態と特権レベルを更新 | Load flat CS and SS and switch privilege on SYSENTER and SYSEXIT with SEP enabled |
 | [0141](0141-atapi-cd-parity.patch) | READ CD と READ CD MSF で検査が有効なとき、Mode 1 と XA Form 1 の P・Q パリティを確認 | Check raw Mode 1 and XA Form 1 parity when CD error checking is enabled |
+| [0142](0142-scsi-boot-keys.patch) | SCSI HDD だけで起動する場合にも Tab で自動起動を解除できるよう、NP21/W rev108β7 と同様にキー待ちを共通化 | Share the bounded boot menu key wait with SCSI |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

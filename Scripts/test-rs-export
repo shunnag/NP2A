@@ -218,16 +218,22 @@ def check_devices(label, files):
         require(device <= paths and common <= paths, label + " lost device sources or tests")
         runner = files["Scripts/test-core-devices"]
         require(b"old mode" not in runner and b"new mode" not in runner, "Changed device test permissions")
-        require((name + ".inc").encode() in runner and ("check_" + name).encode() in
+        fixture = "scsi-boot.S" if name == "scsi" else name + ".inc"
+        require(fixture.encode() in runner and ("check_" + name).encode() in
                 files["Tests/CoreBench/Devices/main.c"], "Missing device checks in " + label)
         if label == name:
             for path, items in (("Patches/NP2kai/README.md", patches), ("Package.swift", sources)):
+                if not items:
+                    require(path not in files, "Device must reuse its existing source in " + path)
+                    continue
                 lines = [line for line in files[path].splitlines() if line.startswith((b"+", b"-")) and
                          not line.startswith((b"+++", b"---"))]
                 require(len(lines) == len(items) and all(line.startswith(b"+") for line in lines) and
                         all(any(p.encode() in line for line in lines) for p in items), "Unexpected edits in " + path)
     if label in X["DEVICES"]:
-        require(paths == expected | common | {"Package.swift", "Patches/NP2kai/README.md"},
+        if X["DEVICES"][label][0]:
+            expected.add("Package.swift")
+        require(paths == expected | common | {"Patches/NP2kai/README.md"},
                 "Unexpected paths for device " + label)
         tests = b"".join(files[path] for path in common)
         for other in X["DEVICES"].keys() - {label}:
@@ -240,7 +246,8 @@ def check_devices(label, files):
 def check_device_combinations(packages):
     # The second ATAPI change follows both shared CPU changes on main.
     stable = "18ecc1e4b29a97a24280f919b1d9247b38c97c35"
-    parity = "8cf46db2aa21dd4aca41ec24cdee3dfcfba6c494"
+    parity = X["ATAPI_REV"]
+    legacy = {"wss", "atapi"}
     catalog = "Patches/NP2kai/README.md"
 
     def by_revision(commit):
@@ -272,12 +279,12 @@ def check_device_combinations(packages):
 
     require(packages["wss"] == by_revision(X["WSS_REV"]), "WSS backport changed")
     with tempfile.TemporaryDirectory(prefix="np2a-rs-devices-") as tmp:
-        both = files_in(X["export"](set(X["DEVICES"]), Path(tmp).resolve()))
+        both = files_in(X["export"](legacy, Path(tmp).resolve()))
         check_combined(both, stable)
     for label, revision, patches in (("resume", X["RESUME_REV"], RESUME_PATCHES),
                                      ("sysenter", X["SYSENTER_REV"], CPU_PATCHES)):
         with tempfile.TemporaryDirectory(prefix="np2a-rs-cpu-") as tmp:
-            together = files_in(X["export"](set(X["DEVICES"]) | {label}, Path(tmp).resolve()))
+            together = files_in(X["export"](legacy | {label}, Path(tmp).resolve()))
         reviewed = by_revision(revision)
         check_combined(together, revision)
         independent = {k: v for k, v in reviewed.items() if k not in both}
@@ -287,9 +294,28 @@ def check_device_combinations(packages):
                 all(any(p.split("/")[-1].encode() in line for line in rows) for p in patches),
                 "Unexpected CPU catalog changes in " + label)
         require(cpu == independent, label + " export differs from main")
+    # The BIOS file entered patchedSources at build 17. The new patch
+    # changes its contents and test hooks, never its manifest membership.
+    devices = set(X["DEVICES"])
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-boot-") as tmp:
+        all_shared = files_in(X["export"](devices | {"sysenter"}, Path(tmp).resolve()))
+        require(all_shared == by_revision(X["SCSI_REV"]), "Shared exports differ from main through SCSI keys")
+    variants = [({"wss"}, packages["wss"]), ({"atapi"}, packages["atapi"]),
+                (legacy, both), ({"scsi"}, packages["scsi"])]
+    for names, previous in variants[:3]:
+        selected = names | {"scsi"}
+        with tempfile.TemporaryDirectory(prefix="np2a-rs-boot-") as tmp:
+            merged = files_in(X["export"](selected, Path(tmp).resolve()))
+        expected = {**previous, **packages["scsi"]}
+        require(merged.keys() == expected.keys(), "Unexpected SCSI export paths")
+        for path in merged.keys() - X["DEVICE_TESTS"] - {catalog}:
+            require(merged[path] == expected[path], "Unrelated SCSI change to " + path)
+        hooks = merged["Tests/CoreBench/Devices/main.c"]
+        for name in devices:
+            require((("check_" + name).encode() in hooks) == (name in selected), "Wrong device test for " + name)
+        variants.append((selected, merged))
     for label in ("core", "settings"):
-        for names, files in [({"wss"}, packages["wss"]), ({"atapi"}, packages["atapi"]),
-                             (set(X["DEVICES"]), both)]:
+        for names, files in variants:
             with tempfile.TemporaryDirectory(prefix="np2a-rs-devices-") as tmp:
                 combined = files_in(X["export"]({label} | names, Path(tmp).resolve()))
             expected = {**packages[label], **files}

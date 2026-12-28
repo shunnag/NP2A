@@ -18,3 +18,63 @@ __attribute__((visibility("default"))) int check_ide(void)
     return ok;
 }
 #endif
+
+/* A SCSI-only boot has no earlier SASI or IDE command to yield to the
+ * keyboard interrupt. Use a valid BIOS slot and no disk I/O. */
+__attribute__((visibility("default"))) int
+#if defined(CPUCORE_IA32)
+check_scsi_boot_ia32(void)
+#else
+check_scsi_boot_i286(void)
+#endif
+{
+    const UINT16 ax = CPU_AX;
+    const SINT32 clocks = CPU_REMCLOCK;
+    const UINT8 interfaces = pccore.hddif;
+    const UINT8 tab = keystat.ref[0x0f], enter = keystat.ref[0x1c];
+    const int wait = sxsi_workaround_bootwait;
+    const UINT8 disks = mem[MEMB_DISK_EQUIPS];
+    UINT8 table[32];
+    memcpy(table, mem + 0x460, sizeof table);
+    int ok = 1;
+
+    pccore.hddif = PCHDD_SCSI;
+    sxsi_workaround_bootwait = 3;
+    CPU_REMCLOCK = 700;
+    keystat.ref[0x1c] = NKEYREF_NC;
+    keystat.ref[0x0f] = NKEYREF_USER;
+    CPU_AX = 0x042f; /* invalid unit */
+    ok &= scsibios_operate() == 0x60;
+    CPU_AX = 0x8320; /* controller initialization */
+    ok &= scsibios_operate() == 0;
+    ok &= CPU_REMCLOCK == 700 && sxsi_workaround_bootwait == 3;
+    CPU_AX = 0x0720; /* retract, held Tab */
+    ok &= scsibios_operate() == 0;
+    ok &= CPU_REMCLOCK == -1 && sxsi_workaround_bootwait == 2;
+    CPU_REMCLOCK = 700;
+    CPU_AX = 0x0420; /* sense ends the wait but keeps Tab down */
+    ok &= scsibios_operate() == 0;
+    ok &= CPU_REMCLOCK == -1 && sxsi_workaround_bootwait == 0;
+    ok &= keystat.ref[0x0f] == NKEYREF_USER;
+    CPU_REMCLOCK = 700;
+    ok &= scsibios_operate() == 0 && CPU_REMCLOCK == 700;
+
+    keystat.ref[0x0f] = NKEYREF_NC;
+    sxsi_workaround_bootwait = 2;
+    ok &= scsibios_operate() == 0;
+    ok &= CPU_REMCLOCK == 700 && sxsi_workaround_bootwait == 1;
+    keystat.ref[0x1c] = NKEYREF_USER;
+    ok &= scsibios_operate() == 0;
+    ok &= CPU_REMCLOCK == -1 && sxsi_workaround_bootwait == 0;
+    ok &= keystat.ref[0x1c] == NKEYREF_NC;
+
+    memcpy(mem + 0x460, table, sizeof table);
+    mem[MEMB_DISK_EQUIPS] = disks;
+    keystat.ref[0x0f] = tab;
+    keystat.ref[0x1c] = enter;
+    pccore.hddif = interfaces;
+    sxsi_workaround_bootwait = wait;
+    CPU_REMCLOCK = clocks;
+    CPU_AX = ax;
+    return ok;
+}

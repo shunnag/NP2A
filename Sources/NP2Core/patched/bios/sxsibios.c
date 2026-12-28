@@ -453,6 +453,23 @@ static const SXSIFUNC sasifunc[16] = {
     sxsibios_failed,   // SASI e:
     sxsibios_succeed}; // SASI f: リトラクト
 
+/* Yield to the keyboard during the bounded boot-menu window, even
+ * when the first hard disk is SCSI. Keep Tab held across SENSE. */
+static void sxsi_boot_key_wait(void) {
+  if (sxsi_workaround_bootwait <= 0) {
+    return;
+  }
+  sxsi_workaround_bootwait--;
+  if (keystat.ref[0x1c] == NKEYREF_NC && keystat.ref[0x0f] == NKEYREF_NC) {
+    return;
+  }
+  CPU_REMCLOCK = -1;
+  if ((CPU_AH & 0x0f) == 4) {
+    keystat.ref[0x1c] = NKEYREF_NC;
+    sxsi_workaround_bootwait = 0;
+  }
+}
+
 REG8 sasibios_operate(void) {
 
   UINT type;
@@ -481,17 +498,7 @@ REG8 sasibios_operate(void) {
     if (sxsi->devtype == SXSIDEV_CDROM && !(sxsi->flag & SXSIFLAG_READY)) {
       return (0x60);
     }
-    // XXX: WORKAROUND for Win9x boot menu & PC-98 HDD boot menu
-    if (sxsi_workaround_bootwait > 0) {
-      sxsi_workaround_bootwait--;
-      if (keystat.ref[0x1c] != NKEYREF_NC || keystat.ref[0x0f] != NKEYREF_NC) {
-        CPU_REMCLOCK = -1;
-        if ((CPU_AH & 0x0f) == 4) {       // sasibios_sense
-          keystat.ref[0x1c] = NKEYREF_NC; // keystat_keyup(0x1c);
-          sxsi_workaround_bootwait = 0;
-        }
-      }
-    }
+    sxsi_boot_key_wait();
   }
   return ((*sasifunc[CPU_AH & 0x0f])(type, sxsi));
 }
@@ -614,6 +621,9 @@ REG8 scsibios_operate(void) {
   sxsi = sxsi_getptr(CPU_AL);
   if (sxsi == NULL) {
     return (0x60);
+  }
+  if ((CPU_AH & 0x0f) != 3) {
+    sxsi_boot_key_wait();
   }
   return ((*scsifunc[CPU_AH & 0x0f])(SXSIBIOS_SCSI, sxsi));
 }
