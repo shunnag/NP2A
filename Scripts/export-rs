@@ -42,7 +42,8 @@ DEVICE_FILES = {name: ({"Sources/NP2Core/patched/" + p for p in sources}
                 for name, (sources, patches) in DEVICES.items()}
 WSS_REV = "229200f51036cd38a3e4846c681f17c5809ea6e4"  # Last device tests before ATAPI
 RESUME_REV = "e787b2864c768e7943dc40131907570b15517a0e"  # CPU restart changes reviewed on main
-CHOICES = (*PARTS, *DEVICES, "resume", "core", "settings", "full")
+SYSENTER_REV = "e952445d9f59249b5ee06204f7850ae5abf07d3c"  # Shared CPU work through SYSENTER
+CHOICES = (*PARTS, *DEVICES, "resume", "sysenter", "core", "settings", "full")
 TARGETS = {name: {name} for name in CHOICES}
 TARGETS["modules"] = set(PARTS)
 LIBRARY = "Sources/NP2Kit/Library/EmulatorLibrary.swift"
@@ -269,20 +270,24 @@ def export(parts, work):
         take(names)
         if parts & DEVICES.keys():
             stage("Package.swift", add_devices(read("Package.swift", BASE), core=False))
-        if "resume" in parts:
-            # No RS instruction handlers in the independent restart fix.
+        if parts & {"resume", "sysenter"}:
+            # SYSENTER includes the earlier restart changes to system_inst.c.
             # Use main's copies, including the script modes. The catalog is
-            # also touched by WSS and READ CD, so add only these two rows.
-            git("merge-base", "--is-ancestor", RESUME_REV, tip)
+            # also touched by WSS and READ CD, so select just the CPU rows.
+            revision = SYSENTER_REV if "sysenter" in parts else RESUME_REV
+            rows_to_add = (b"| [0138]", b"| [0139]")
+            if revision == SYSENTER_REV:
+                rows_to_add += (b"| [0140]",)
+            git("merge-base", "--is-ancestor", revision, tip)
             catalog = "Patches/NP2kai/README.md"
-            paths = git("diff", "--name-only", "-z", RESUME_REV + "^", RESUME_REV).decode().split("\0")[:-1]
+            paths = git("diff", "--name-only", "-z", RESUME_REV + "^", revision).decode().split("\0")[:-1]
             paths.remove(catalog)
-            git("restore", "--staged", "--source=" + RESUME_REV, "--", *paths)
+            git("restore", "--staged", "--source=" + revision, "--", *paths)
             text = git("show", ":" + catalog)
             anchor = [line for line in text.splitlines(keepends=True) if line.startswith(b"| [0")][-1]
-            rows = [line for line in read(catalog, RESUME_REV).splitlines(keepends=True)
-                    if line.startswith((b"| [0138]", b"| [0139]"))]
-            require(len(rows) == 2, "Review the resume patch catalog")
+            rows = [line for line in read(catalog, revision).splitlines(keepends=True)
+                    if line.startswith(rows_to_add)]
+            require(len(rows) == len(rows_to_add), "Review the shared CPU patch catalog")
             stage(catalog, replace(text, anchor, anchor + b"".join(rows)))
 
     target = git("write-tree").strip()
@@ -296,7 +301,7 @@ def export(parts, work):
     git("read-tree", BASE)
     git("apply", "--cached", "--whitespace=nowarn", "-", data=patch)
     require(git("write-tree").strip() == target, "Patch replay changed the target tree")
-    if parts & {*DEVICES, "resume", "core", "settings", "full"}:
+    if parts & {*DEVICES, "resume", "sysenter", "core", "settings", "full"}:
         prefix = "Sources/NP2Core/patched/"
         installed = git("ls-files", "-z", "--", prefix).split(b"\0")[:-1]
         expected = {b'    "' + p[len(prefix):] + b'",\n' for p in installed}
@@ -330,6 +335,7 @@ def bundle(folder):
         "両CPUコア用のWSS音源修正  wss.patch\n"
         "ATAPIのCD読み出し修正      atapi.patch\n"
         "IA-32の例外とREPの再開     resume.patch\n"
+        "上記と高速システムコール    sysenter.patch\n"
         "CPUを選択できるパッケージ  core.patch\n"
         "CPUとMac版の設定画面      settings.patch\n"
         "実験版のツリー全体        full.patch\n\n"

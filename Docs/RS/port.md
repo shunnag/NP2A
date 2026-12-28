@@ -19,19 +19,27 @@ Mate-X PCM 用で、RS-Mix の機能やゲスト用ドライバを含みませ�
 | WSSの再生を修正する | `wss.patch` | 従来の両CPUコアで動く音源の修正とデバイス試験。RSのCPUやゲスト用の追加ドライバに依存しません。 |
 | CDの読み取りを修正する | `atapi.patch` | READ CD、READ CD MSF、ISOトラックの範囲と合成イメージを使う試験。 |
 | IA-32 の例外からの再開を修正する | `resume.patch` | 従来の CPU コア用の再開フラグの修正と、例外と割り込みの合成ディスク試験。 |
+| 高速システムコールを修正する | `sysenter.patch` | `resume` と Neko Processor II 用の SYSENTER・SYSEXIT、特権レベルの切り替え試験。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
 
 [書き出しツール](../../Scripts/export-rs)はコミット済みの `HEAD` を対象にします。各パッチは同じ基点から適用します。複数の項目を取り込む場合は `--component` を繰り返して1本にまとめます。`core` は研究モジュールを含み、`settings` は `core` を含みます。
 
-`core` と `settings` は、`resume` の修正と試験、RS 固有の実行経路での再開処理を含みます。
+`core` と `settings` は、`sysenter` の修正と試験、RS 固有の実行経路での再開処理を含みます。
 単独の `resume` は本流で採用した [0138](../../Patches/NP2kai/0138-ia32-resume-flag.patch) と
 [0139](../../Patches/NP2kai/0139-ia32-resume-compare.patch) を使います。NP21/W rev108β8 と
 [Intel SDM Vol. 3B の 19.3.1.1 節](https://cdrdv2-public.intel.com/843857/253669-sdm-vol-3b-dec-24.pdf#page=153)
 を参照し、フォルトや REP 途中の割り込みで保存する RF と、最後の反復やソフトウェア割り込みでの RF を区別しました。
 `Scripts/test-core-clocks` が [保護モードの起動ディスク](../../Tests/CoreBench/resume.S) を 2 通り組み立て、
 例外で保存した EFLAGS、再開先、実際にタイマーが割り込んだときの処理を調べます。
+
+`sysenter` は `resume` と同じシステム命令のソースを更新するため、`resume` に
+[0140](../../Patches/NP2kai/0140-ia32-sysenter.patch) を加えた形で取り出します。
+NP21/W rev108β7 と [Intel SDM Vol. 2B](https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf#page=673)
+を参照しました。[起動試験](../../Tests/CoreBench/sep.S)は仮想8086モードを含む呼び出し元から
+32 ビットのスタックへ切り替え、復帰後のセレクター、例外の原因と保存位置を確認します。
+`wss` と `atapi` を合わせた 3 項目の書き出しは main の `e952445d` と一致します。
 
 `core` と `settings` には、手元の計測ログを読む `Scripts/report-rs` を含めます。測定表の原本、画像、それらを使う `Scripts/report-rs-fpu` と `Scripts/check-rs-win2000-samples` はRSブランチか `full` で使えます。RSを有効にするときは [isolation.S](../../Sources/NP2Core/rs/isolation.S) も一緒に取り込んでください。Releaseでのリンク時最適化をPC-9821の内部で完結させるために必要です。
 
@@ -188,6 +196,7 @@ Scripts/test-rs-export --combinations
 Scripts/test-rs-export --build modules
 Scripts/test-rs-export --build wss
 Scripts/test-rs-export --build resume
+Scripts/test-rs-export --build sysenter
 Scripts/test-rs-export --build core --build settings
 Scripts/test-rs-release --all-cores
 ```
