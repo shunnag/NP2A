@@ -1,0 +1,63 @@
+Subject: bios: honor boot menu keys on SCSI-only machines
+Upstream-Status: backport (Neko Project 21/W rev108 beta 7, verified against beta 8)
+
+The bootstrap arms a finite wait for keyboard interrupts. Only IDE and
+SASI consumed it, so SCSI alone could miss Tab before the machine booted
+the active partition. Share the existing wait across the three interfaces.
+Controller initialization and invalid drives do not consume the budget.
+
+--- a/bios/sxsibios.c
++++ b/bios/sxsibios.c
+@@ -453,6 +453,23 @@
+     sxsibios_failed,   // SASI e:
+     sxsibios_succeed}; // SASI f: リトラクト
+ 
++/* Yield to the keyboard during the bounded boot-menu window, even
++ * when the first hard disk is SCSI. Keep Tab held across SENSE. */
++static void sxsi_boot_key_wait(void) {
++  if (sxsi_workaround_bootwait <= 0) {
++    return;
++  }
++  sxsi_workaround_bootwait--;
++  if (keystat.ref[0x1c] == NKEYREF_NC && keystat.ref[0x0f] == NKEYREF_NC) {
++    return;
++  }
++  CPU_REMCLOCK = -1;
++  if ((CPU_AH & 0x0f) == 4) {
++    keystat.ref[0x1c] = NKEYREF_NC;
++    sxsi_workaround_bootwait = 0;
++  }
++}
++
+ REG8 sasibios_operate(void) {
+ 
+   UINT type;
+@@ -481,17 +498,7 @@
+     if (sxsi->devtype == SXSIDEV_CDROM && !(sxsi->flag & SXSIFLAG_READY)) {
+       return (0x60);
+     }
+-    // XXX: WORKAROUND for Win9x boot menu & PC-98 HDD boot menu
+-    if (sxsi_workaround_bootwait > 0) {
+-      sxsi_workaround_bootwait--;
+-      if (keystat.ref[0x1c] != NKEYREF_NC || keystat.ref[0x0f] != NKEYREF_NC) {
+-        CPU_REMCLOCK = -1;
+-        if ((CPU_AH & 0x0f) == 4) {       // sasibios_sense
+-          keystat.ref[0x1c] = NKEYREF_NC; // keystat_keyup(0x1c);
+-          sxsi_workaround_bootwait = 0;
+-        }
+-      }
+-    }
++    sxsi_boot_key_wait();
+   }
+   return ((*sasifunc[CPU_AH & 0x0f])(type, sxsi));
+ }
+@@ -615,6 +622,9 @@
+   if (sxsi == NULL) {
+     return (0x60);
+   }
++  if ((CPU_AH & 0x0f) != 3) {
++    sxsi_boot_key_wait();
++  }
+   return ((*scsifunc[CPU_AH & 0x0f])(SXSIBIOS_SCSI, sxsi));
+ }
+ 

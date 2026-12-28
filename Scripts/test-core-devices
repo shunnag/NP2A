@@ -5,6 +5,7 @@ Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 from pathlib import Path
 import runpy
 import shutil
+import struct
 import subprocess
 import tempfile
 
@@ -78,6 +79,14 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
             out.write(b"\n" + (tests / test).read_bytes())
     shutil.copytree(tests, project / "Bench", ignore=shutil.ignore_patterns("*.inc"))
     exe = bench["compile_bench"](project, manifest)
+    # Sparse HDI. The PC-98 IPL checks keyboard state after INT 1Bh.
+    disk = base / "scsi.hdi"
+    size = 256 * 8 * 17 * 512
+    with disk.open("xb") as image:
+        image.write(struct.pack("<8I", 0, 0, 4096, size, 512, 17, 8, 256))
+        image.seek(4096)
+        image.write(bench["assemble"](tests.parent / "scsi-boot.S")[:1024])
+        image.truncate(4096 + size)
     for pci, cirrus in (("false", "false"), ("false", "true"), ("true", "true")):
         machine = base / f"{pci}-{cirrus}"
         machine.mkdir()
@@ -118,4 +127,4 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
             '  TRACK 03 AUDIO\n    INDEX 01 00:00:21\n')
         (machine / "np2a.ini").write_text(
             f"[NP2A]\nUSE98PCI={pci}\nUSE_CLGD={cirrus}\nCLGDTYPE=005b\n")
-        subprocess.run([exe, machine, machine / "test.s0", pci, cirrus], check=True)
+        subprocess.run([exe, machine, machine / "test.s0", pci, cirrus, disk], check=True)
