@@ -50,7 +50,7 @@ static void test_generate9(void)
         batch[4] = 2;
         assert(AUTO9(batch) && binding8(&f, 0, 11, 2, &f.packet.image));
         assert(mip_packet9.filter == 2 && f.mip_filter[slot] == 2);
-        f.anisotropy = TRUE;
+        f.anisotropy = 8;
         batch[4] = 3;
         assert(AUTO9(batch) && binding8(&f, 0, 11, 2, &f.packet.image));
         assert(mip_packet9.filter == 3);

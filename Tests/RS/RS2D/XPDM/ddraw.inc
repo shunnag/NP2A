@@ -636,6 +636,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     // It has no DDI 9 output probes or shader model 2 state.
     DWORD features = p == primary ? p->registers[ND2_GPU_FEATURES / 4] : 0;
     DWORD more = p == primary ? p->registers[ND2_GPU_FEATURES2 / 4] : 0;
+    DWORD features3 = p == primary ? p->registers[ND2_GPU_FEATURES3 / 4] : 0;
 #endif
     p->multisample = nd2_features2(more, ND2_MULTISAMPLE);
     p->address_modes = nd2_features(features, ND2_ADDRESS_MODES);
@@ -646,7 +647,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->table_fog = nd2_features2(more, ND2_TABLE_FOG);
     p->front565 = nd2_features(features, ND2_FRONT_565);
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
-    p->anisotropy = nd2_features(features, ND2_ANISOTROPY);
+    p->anisotropy = !nd2_features(features, ND2_ANISOTROPY) ? 0 :
+                    nd2_features3(features3, ND2_ANISOTROPY16) ? RS8_MAX_ANISOTROPY : 8;
     p->raster = nd2_features(features, ND2_RASTER);
     p->wait_flip = nd2_features(features, ND2_WAIT_FLIP);
     EngReleaseSemaphore(lock);

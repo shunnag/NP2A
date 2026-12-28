@@ -39,7 +39,7 @@ static const struct {
     {D3DFMT_R3G3B2,   1, {0x4d, 0x18, 0xae},       {0x496d55, 0xffffff, 0xb66daa}},
     {D3DFMT_A8R3G3B2, 2, {0x664d, 0x5218, 0x73ae}, {0x496d55, 0x525252, 0xb66daa}}
 };
-static BOOL channel_test, lod_test, aniso_test, dynamic_test;
+static BOOL channel_test, lod_test, aniso_test, aniso16, dynamic_test;
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
@@ -311,7 +311,7 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         float scale = level == 0 ? .5f : level == 1 ? 1.f : 2.f;
         if (dynamic_test) scale = 1.f;
         if (lod_test && !level) scale = .125f; // 128 texels / 64 pixels at 1/8 scale, LOD -2
-        p->u = (aniso_test ? 4.f : scale) * x / SIDE;
+        p->u = (aniso_test ? (aniso16 ? 8.f : 4.f) : scale) * x / SIDE;
         p->v = (aniso_test ? .5f : scale) * y / SIDE;
         if (transform) model[j] = (Model){p->x, p->y, p->z, 0, 0, -1, p->u, p->v};
         if (dual) {
@@ -617,15 +617,16 @@ static BOOL mode(IDirect3D8 *api)
             hr = D3DERR_NOTAVAILABLE;
             return FALSE;
         }
+        aniso16 = caps.MaxAnisotropy >= 16;
         TRY("Anisotropic minification", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MINFILTER,
                                                                               D3DTEXF_ANISOTROPIC));
     }
     for (unsigned level = 0; level < 3; level++) {
         if (dynamic_test && !update_dynamic(level)) return FALSE;
-        // Eight texels along U and one along V. At 2x/4x/8x the mip
+        // Eight or sixteen texels along U and one along V. The mip
         // should move from level two through one to zero.
         if (aniso_test)
-            TRY("Anisotropy", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MAXANISOTROPY, 2u << level));
+            TRY("Anisotropy", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MAXANISOTROPY, (aniso16 ? 4u : 2u) << level));
         if (lod_test) {
             union { float f; DWORD u; } b = {level == 0 ? 3.f : level == 1 ? -1.25f : 0.f};
             TRY("Mip bias", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MIPMAPLODBIAS, b.u));
@@ -808,7 +809,7 @@ void start(void)
                       lockz ? "Depth rectangle locks and Z comparisons" :
                       dynamic_test ? "Dynamic textures, discard and partial writes" :
                       scanout ? "Scan lines, vertical blank and flip intervals" :
-                      aniso_test ? "Anisotropic minification" :
+                      aniso_test ? (aniso16 ? "4x / 8x / 16x anisotropy" : "2x / 4x / 8x anisotropy") :
                       lod_test ? "Signed mip bias and maximum mip level" :
                       keep_test ? "CPU background, Z-only and partial clears" :
                       texture_target ? "Render to texture and restore Z" :

@@ -1151,6 +1151,7 @@ int main(void)
                 if (mip > 1) {
                     perspective_mips(sampler, mip, replay, false, 0, 0, 0, 4);
                     perspective_mips(sampler, mip, replay, true, 1.25f, 0, 0, 8);
+                    perspective_mips(sampler, mip, replay, false, .25f, 0, 0, 16);
                 }
                 if (sampler != 2 && mip == 2) {
                     perspective_mips(sampler, mip, replay, false, .75f, 0, RS8_MIP_FLOOR, 0);

@@ -697,7 +697,8 @@ void start(void)
                       psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
-                      scanout ? "\r\nScan lines, vertical blank and flip intervals OK" : "");
+                      scanout ? "\r\nScan lines, vertical blank and flip intervals OK" :
+                      aniso ? (caps.MaxAnisotropy >= 16 ? "\r\n16x anisotropy" : "\r\n8x anisotropy") : "");
     else {
         int n = wsprintfA(message, "%s failed (%08lx)\r\n%u x %u / %u bit, %u frames, %u pixels\r\n"
                           "VS %04lx PS %04lx", operation, hr, width, height, bits, frames, samples,

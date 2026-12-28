@@ -453,6 +453,7 @@ static BOOL stage8(Frame *f, const BYTE *p)
         return scalar_state8(f, &f->max_level[stage], v);
     case 21: // D3DTSS_MAXANISOTROPY
         if (!f->anisotropy) return TRUE;
+        if (v > f->anisotropy) v = f->anisotropy;
         if (v > 1) f->has_lod = TRUE;
         return scalar_state8(f, &f->max_aniso[stage], v);
     case 29: // D3DTSS_SRGBTEXTURE (D3DSAMP_SRGBTEXTURE at the API)

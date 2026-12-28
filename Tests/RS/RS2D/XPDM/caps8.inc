@@ -194,7 +194,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         if (primary && primary->anisotropy) {
             c.TextureFilterCaps |= D3DPTFILTERCAPS_MINFANISOTROPIC;
             c.RasterCaps |= D3DPRASTERCAPS_ANISOTROPY;
-            c.MaxAnisotropy = RS8_MAX_ANISOTROPY;
+            c.MaxAnisotropy = primary->anisotropy;
         }
         c.MaxVertexBlendMatrices = 4;
         c.MaxVertexBlendMatrixIndex = 0;

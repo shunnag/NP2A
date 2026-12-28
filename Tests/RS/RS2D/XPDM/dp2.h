@@ -186,7 +186,8 @@ typedef struct {
     RS8Volume volume_map[RS8_PS20_SAMPLERS];
     BOOL srgb, has_srgb;
     DWORD linearize[RS8_PS20_SAMPLERS], srgb_write;
-    BOOL sampler_lod, has_lod, anisotropy;
+    BOOL sampler_lod, has_lod;
+    DWORD anisotropy; // negotiated limit for every sampler
     DWORD max_aniso[RS8_PS20_SAMPLERS];
     DWORD lod_bias[RS8_PS20_SAMPLERS], max_level[RS8_PS20_SAMPLERS];
     DWORD ccw_fail, ccw_zfail, ccw_pass, ccw_func;
