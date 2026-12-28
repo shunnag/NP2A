@@ -37,6 +37,38 @@ static BOOL smooth_line_shader(void)
     return TRUE;
 }
 
+// Level 0 contains eight distinct stripes. Level 1 is solid red.
+// The sampler uses the projected length of each segment, excluding
+// any extra geometry the driver uses for partial coverage.
+static BOOL smooth_line_stripes(IDirect3DTexture9 *image)
+{
+    static const struct { float x,y,z,w; DWORD rgb; float u,v; } lines[] = {
+        {28,50,.25f,1,0xffffffff,1.015625f,.5f}, {20,50,.25f,1,0xffffffff,.015625f,.5f},
+        {24,56,.25f,1,0xffffffff,1.015625f,.5f}, {20,56,.25f,1,0xffffffff,.015625f,.5f}
+    };
+    for (unsigned j=0; j<2; ++j) {
+        D3DLOCKED_RECT r;
+        TRY("Lock line texture", IDirect3DTexture9_LockRect(image,j,&r,NULL,0));
+        for (unsigned i=0; i<(8u>>j); ++i)
+            ((DWORD *)r.pBits)[i] = j ? 0xffff0000 : 0xff000000 | (i+1)*0x101010;
+        TRY("Unlock line texture", IDirect3DTexture9_UnlockRect(image,j));
+    }
+    TRY("Line texture FVF", IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1));
+    TRY("Bind line texture", IDirect3DDevice9_SetTexture(dev,0,(IDirect3DBaseTexture9 *)image));
+    TRY("Clamp line texture", IDirect3DDevice9_SetSamplerState(dev,0,D3DSAMP_ADDRESSU,D3DTADDRESS_CLAMP));
+    TRY("Line mips", IDirect3DDevice9_SetSamplerState(dev,0,D3DSAMP_MIPFILTER,D3DTEXF_POINT));
+    TRY("Line alpha test", IDirect3DDevice9_SetRenderState(dev,D3DRS_ALPHATESTENABLE,TRUE));
+    TRY("Line alpha compare", IDirect3DDevice9_SetRenderState(dev,D3DRS_ALPHAFUNC,D3DCMP_GREATER));
+    TRY("Textured AA lines", IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_LINELIST,2,lines,sizeof *lines));
+    TRY("Reset line alpha compare", IDirect3DDevice9_SetRenderState(dev,D3DRS_ALPHAFUNC,D3DCMP_ALWAYS));
+    TRY("Reset line alpha test", IDirect3DDevice9_SetRenderState(dev,D3DRS_ALPHATESTENABLE,FALSE));
+    TRY("Reset line mips", IDirect3DDevice9_SetSamplerState(dev,0,D3DSAMP_MIPFILTER,D3DTEXF_NONE));
+    TRY("Reset line address", IDirect3DDevice9_SetSamplerState(dev,0,D3DSAMP_ADDRESSU,D3DTADDRESS_WRAP));
+    TRY("Remove line texture", IDirect3DDevice9_SetTexture(dev,0,NULL));
+    TRY("Restore line FVF", IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW | D3DFVF_DIFFUSE));
+    return TRUE;
+}
+
 static BOOL smooth_line_scene(void)
 {
     static const LineVertex bars[] = {
@@ -54,6 +86,12 @@ static BOOL smooth_line_scene(void)
     TRY("Enable line AA", IDirect3DDevice9_SetRenderState(dev,D3DRS_ANTIALIASEDLINEENABLE,TRUE));
     TRY("AA line list", IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_LINELIST,4,bars,sizeof *bars));
     if (!smooth_line_shader()) return FALSE;
+    IDirect3DTexture9 *image;
+    TRY("Create line texture", IDirect3DDevice9_CreateTexture(dev,8,1,2,0,D3DFMT_A8R8G8B8,
+                                                             D3DPOOL_MANAGED,&image,NULL));
+    BOOL ok = smooth_line_stripes(image);
+    IDirect3DTexture9_Release(image);
+    if (!ok) return FALSE;
     TRY("Disable line AA", IDirect3DDevice9_SetRenderState(dev,D3DRS_ANTIALIASEDLINEENABLE,FALSE));
     TRY("Aliased line", IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_LINELIST,1,restored,sizeof *restored));
     TRY("Disable line blend", IDirect3DDevice9_SetRenderState(dev,D3DRS_ALPHABLENDENABLE,FALSE));
@@ -73,5 +111,8 @@ static DWORD smooth_line_rgb(unsigned x, unsigned y)
     if (y == 22) return (cap ? 128 : 255) << 16;
     if (y == 30 || y == 31) return cap ? 32 : 64;
     if (y == 42) return 0xffff00;
+    if (y == 50 && x <= 28)
+        return x == 20 ? 0x080808 : x == 28 ? 0x404040 : (x-19)*0x101010;
+    if (y == 56 && x <= 24) return x == 20 || x == 24 ? 0x800000 : 0xff0000;
     return 0;
 }

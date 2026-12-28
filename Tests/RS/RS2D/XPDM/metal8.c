@@ -1516,6 +1516,8 @@ int main(void)
     extern unsigned rs8_metal_projected_formats(void);
     assert(rs8_metal_projected_formats() == 15);
     line_long_strip();
+    for (unsigned path=0; path<3; ++path) line_texture_grid(path);
+    puts("RS-GPU smooth lines: 64 textured stripes, alpha test, affine and projected mip levels OK");
     for (unsigned path=0; path<3; ++path) for (unsigned samples=1; samples<=4; samples*=2) {
         polygon_grid(samples, path, false, false);
         polygon_grid(samples, path, true, false);

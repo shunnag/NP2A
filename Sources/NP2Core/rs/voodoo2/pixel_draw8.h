@@ -303,7 +303,7 @@ static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8
     return true;
 }
 
-static bool rs8_ps_coords(const RS8PSState *ps, const RS8Vertex *v, RS8PSFace *face)
+static bool rs8_ps_coords_for(const RS8PSState *ps, const RS8Vertex *v, RS8PSFace *face, bool smooth)
 {
     RS8Vertex tri[3];
     memcpy(tri, v, sizeof tri);
@@ -321,13 +321,19 @@ static bool rs8_ps_coords(const RS8PSState *ps, const RS8Vertex *v, RS8PSFace *f
             tri[k].v = t.y;
         }
         if (j < 4 && area && !ps->model20 && !ps->program.phase14 && (ps->program.samples & (1u << j))) {
+            RS8Basis basis = rs8_basis(v, 1.f / area, smooth);
             if (ps->map[j].depth && v[0].rw == v[1].rw && v[1].rw == v[2].rw)
-                face->lod[j] = rs8_ps_lod(ps->map+j, rs8_affine_step(v, 1.f / area),
+                face->lod[j] = rs8_ps_lod(ps->map+j, rs8_affine_step(basis),
                                           face->v[0].t[j], face->v[1].t[j], face->v[2].t[j]);
-            else face->lod[j] = rs8_lod(ps->map[j].face, tri, 1.f / area, 0);
+            else face->lod[j] = rs8_lod(ps->map[j].face, tri, basis, 0);
         }
     }
     return true;
+}
+
+static bool rs8_ps_coords(const RS8PSState *ps, const RS8Vertex *v, RS8PSFace *face)
+{
+    return rs8_ps_coords_for(ps, v, face, false);
 }
 
 typedef struct {

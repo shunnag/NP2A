@@ -546,9 +546,10 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         if (rs8_far_plane(r, face->v)) face->edges.remainder |= RS8_FAR_PLANE;
         if (face->edges.remainder & RS8_BACK_FACE) rs8_reverse(face->v, NULL);
         face->inverse = 1.f / (float)rs8_batch[i].area;
-        face->lod = rs8_lod(image[0], face->v, RS8_UNIT_AREA * face->inverse, 0);
-        face->lod1 = rs8_lod(image[1], face->v, RS8_UNIT_AREA * face->inverse, 1);
-        face->lod2 = rs8_lod(image[2], face->v, RS8_UNIT_AREA * face->inverse, 2);
+        RS8Basis basis = rs8_basis(face->v, RS8_UNIT_AREA * face->inverse, m->style.cull == RS8_SMOOTH_CULL);
+        face->lod = rs8_lod(image[0], face->v, basis, 0);
+        face->lod1 = rs8_lod(image[1], face->v, basis, 1);
+        face->lod2 = rs8_lod(image[2], face->v, basis, 2);
     }
     return true;
 }

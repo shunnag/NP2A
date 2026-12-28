@@ -19,6 +19,32 @@
 #define AL_INV gradientReciprocal
 #endif
 RS8_SMOOTH_CODE(
+// Texture footprints and shader helpers use derivatives of the
+// actual segment, not of the padded geometry. For a smooth line v2
+// repeats v0. The only varying weight is v1's projection on (dx,dy).
+typedef struct { float x1,y1,x2,y2,inverse; } RS8Basis;
+static inline RS8Basis rs8_screen_basis(float x1, float y1, float x2, float y2,
+                                         float inverse, unsigned smooth)
+{
+    AL_MATH
+    RS8Basis b = {x1,y1,x2,y2,inverse};
+    if (smooth) {
+        float dx = x1 - .5f*y2, dy = y1 + .5f*x2;
+        float l2 = dx*dx + dy*dy;
+        b.x1 = b.y1 = 0.f;
+        b.x2 = -dy;
+        b.y2 = dx;
+        b.inverse = l2 > 0.f ? AL_INV(l2) : 0.f;
+    }
+    return b;
+}
+
+static inline RS8Color rs8_affine_step(RS8Basis b)
+{
+    RS8Color delta = {b.y2, -b.y1, -b.x2, b.x1};
+    return delta * b.inverse;
+}
+
 typedef struct { float u, alpha; } RS8SmoothLine;
 
 // CDF of a unit pixel projected on a unit vector with absolute

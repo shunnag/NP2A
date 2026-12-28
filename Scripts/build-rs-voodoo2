@@ -108,7 +108,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /sw     ソフトウェア頂点処理\n"
                          "A:\\RSDX9.EXE /polygon 三角形の線・点・塗りつぶしと表裏を検査\n"
                          "A:\\RSDX9.EXE /polygonsw 同じ試験をソフトウェア頂点処理で実行\n"
-                         "A:\\RSDX9.EXE /lineaa 線のアンチエイリアス、透明度と奥行きを検査\n"
+                         "A:\\RSDX9.EXE /lineaa 線のアンチエイリアス、テクスチャ縮小、透明度と奥行きを検査\n"
                          "A:\\RSDX9.EXE /lineaasw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /lines  線分と折れ線の終点と奥行きを検査\n"
                          "A:\\RSDX9.EXE /linessw 同じ試験をソフトウェア頂点処理で実行\n"

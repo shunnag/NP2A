@@ -182,7 +182,7 @@ with TemporaryDirectory() as folder:
     for d3d9, frames, draws, faces in ((False, 18, 216, 6912), (True, 24, 48, 96)):
         checks = [("lines", 24, 216), ("polygon", 36 if d3d9 else 24, 444 if d3d9 else 252)]
         if d3d9:
-            checks.append(("lineaa", 18, 84))
+            checks.append(("lineaa", 24, 108))
         for mode, packets, expected in checks:
             for calls, extra in ((packets-1, expected), (packets, expected-2),
                                  (packets, expected+2), (packets, expected)):

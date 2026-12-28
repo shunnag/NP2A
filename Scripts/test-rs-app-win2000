@@ -353,10 +353,10 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                      sum((lines, polygon, lineaa)) > 1), "Line and polygon tests require the base Direct3D scene")
     if lineaa:
         require(d3d9, "Line antialiasing requires Direct3D 9")
-        # Five filtered segments, followed by one aliased segment
-        # and its inclusive terminal quad, in each display mode.
-        faces += 6 * 14
-        minimum_draws += 6 * 3
+        # Seven filtered segments (including two mipmapped lines),
+        # then an aliased segment and its inclusive terminal quad.
+        faces += 6 * 18
+        minimum_draws += 6 * 4
     if lines:
         # Ten line bodies, five inclusive end quads and three
         # reversed starting quads per mode.
@@ -905,7 +905,7 @@ def check_d3d9(image, software, lockz=False, pixel_fog=False, lines=False, polyg
     if lines:
         print("Line lists, strips, LASTPIXEL and Z: 49,152 guest samples match")
     if lineaa:
-        print("Smooth lines, shader alpha, Z and restored aliasing match 49,152 guest samples")
+        print("Smooth lines, shader alpha, texture mips, Z and restored aliasing match 49,152 guest samples")
     if polygon:
         print("Wireframe, points, solid, VFACE, culling and Z: 49,152 guest samples match")
     print(f"Direct3D 9: {vp} VP, 5 resets, {frames} frames, "

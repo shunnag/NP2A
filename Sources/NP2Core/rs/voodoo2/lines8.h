@@ -94,7 +94,7 @@ static bool rs8_line_body(const RS8Packet *q, RS8PSBatch *batch, const RS8PSStat
         bool keep;
         if (!rs8_order_face(q, v, &batch->budget, &keep, face ? face->v : NULL)) return false;
         if (!keep) continue;
-        if (face && !rs8_ps_coords(ps, v, face)) return false;
+        if (face && !rs8_ps_coords_for(ps, v, face, smooth)) return false;
         // Both corners have the same major coordinate, including
         // after subpixel snapping. Their minor coordinates differ.
         batch->skip_last[batch->visible++] = drop_a || drop_b ? (nx ? RS8_LINE_ROW : RS8_LINE_COLUMN) : 0;

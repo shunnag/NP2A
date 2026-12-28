@@ -537,10 +537,10 @@ static inline float rs8_layer_lod(const RS8Image *m, const RS8Vertex *v, RS8Colo
     return rs8_quad_lod(step, rs8_uv(v, layer), rs8_uv(v+1, layer), rs8_uv(v+2, layer), m->width, m->height);
 }
 
-static inline RS8Color rs8_affine_step(const RS8Vertex *v, float inverse)
+static inline RS8Basis rs8_basis(const RS8Vertex *v, float inverse, bool smooth)
 {
-    RS8Color delta = {v[2].y - v[0].y, v[0].y - v[1].y, v[0].x - v[2].x, v[1].x - v[0].x};
-    return delta * inverse;
+    return rs8_screen_basis(v[1].x - v[0].x, v[1].y - v[0].y,
+                            v[2].x - v[0].x, v[2].y - v[0].y, inverse, smooth);
 }
 
 static inline RS8Color rs8_layer_filter(const uint8_t *ram, const RS8Image *im, const RS8Stage *s,
@@ -552,10 +552,10 @@ static inline RS8Color rs8_layer_filter(const uint8_t *ram, const RS8Image *im, 
 }
 
 // Only an affine face has a single footprint valid for the whole triangle.
-static float rs8_lod(const RS8Image *m, const RS8Vertex *v, float inverse, unsigned layer)
+static float rs8_lod(const RS8Image *m, const RS8Vertex *v, RS8Basis basis, unsigned layer)
 {
     if (!m->levels || v[0].rw != v[1].rw || v[1].rw != v[2].rw) return 0.f;
-    return rs8_layer_lod(m, v, rs8_affine_step(v, inverse), layer);
+    return rs8_layer_lod(m, v, rs8_affine_step(basis), layer);
 }
 
 // Match the distance from the far plane used by indexed Metal draws.
@@ -639,13 +639,17 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
         v2_count(r->chip + i, V2_TRI_OUT, 1);
     }
     float inverse = 1.f / (float)area;
-    bool alpha_uv = affine && s->test && !ps && rs8_active(&q->image) && s->stage.color != 1;
-    float lod = rs8_lod(&q->image, v, inverse * RS8_UNIT_AREA, 0);
+    // A smooth line uses weights from the original endpoints. The
+    // padded triangle edges are not a residual of those weights.
+    bool alpha_uv = affine && s->test && !ps && s->cull != RS8_SMOOTH_CULL &&
+                    rs8_active(&q->image) && s->stage.color != 1;
+    RS8Basis basis = rs8_basis(v, inverse * RS8_UNIT_AREA, s->cull == RS8_SMOOTH_CULL);
+    float lod = rs8_lod(&q->image, v, basis, 0);
     const RS8Layer *next = &r->next;
-    float lod1 = rs8_lod(&next->image, v, inverse * RS8_UNIT_AREA, 1);
+    float lod1 = rs8_lod(&next->image, v, basis, 1);
     const RS8Layer *last = &r->third;
-    float lod2 = rs8_lod(&last->image, v, inverse * RS8_UNIT_AREA, 2);
-    RS8Color flat_step = affine ? rs8_affine_step(v, inverse * RS8_UNIT_AREA) : (RS8Color)0.f;
+    float lod2 = rs8_lod(&last->image, v, basis, 2);
+    RS8Color flat_step = affine ? rs8_affine_step(basis) : (RS8Color)0.f;
     bool vary0 = !affine && rs8_lod_varies(q->image.levels, s->stage.mip, s->stage.min, s->stage.mag);
     bool vary1 = !affine && rs8_lod_varies(next->image.levels, next->stage.mip, next->stage.min, next->stage.mag);
     bool vary2 = !affine && rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
@@ -734,8 +738,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             RS8Color step = flat_step;
             if ((ps && (!affine || ps->program.phase14 || ps->model20)) || vary0 || vary1 || vary2) {
                 RS8Color w = pixel, rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
-                step = rs8_quad_steps(x, y, w, rhw, v[1].x - v[0].x, v[1].y - v[0].y,
-                                      v[2].x - v[0].x, v[2].y - v[0].y, inverse * RS8_UNIT_AREA);
+                step = rs8_quad_steps(x, y, w, rhw, basis.x1, basis.y1, basis.x2, basis.y2, basis.inverse);
             }
             // A projected affine coordinate still needs the other lane
             // in this quad. Its divisor can vary even with constant RHW.
@@ -754,13 +757,11 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     const RS8PS20State *wide = (const RS8PS20State *)ps;
                     RS8PS20Steps colors = {0};
                     if (wide->helpers) colors = rs8_ps20_colors(color[1]-color[0], color[2]-color[0],
-                        extra[1]-extra[0], extra[2]-extra[0], v[1].x-v[0].x, v[1].y-v[0].y,
-                        v[2].x-v[0].x, v[2].y-v[0].y, inverse * RS8_UNIT_AREA, x, y);
+                        extra[1]-extra[0], extra[2]-extra[0], basis.x1, basis.y1, basis.x2, basis.y2, basis.inverse, x, y);
                     if (wide->helpers & RS8_PS2A_QUAD) {
                         RS8Color rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
                         colors.corner = affine ? step.xy + step.zw :
-                            rs8_quad_corner(x, y, w, rhw, v[1].x-v[0].x, v[1].y-v[0].y,
-                                            v[2].x-v[0].x, v[2].y-v[0].y, inverse * RS8_UNIT_AREA);
+                            rs8_quad_corner(x, y, w, rhw, basis.x1, basis.y1, basis.x2, basis.y2, basis.inverse);
                     }
                     if (perspective_color && wide->helpers && ps->model20 != 2)
                         rs8_ps20_perspective(&colors, step, s->fog == 1, color[1] - color[0],

@@ -411,17 +411,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return (uint3(e) & 255u) * 256u + lo;
     }
     template<class F>
-    inline float4 affineSteps(F &f) {
-        auto &v = f.v;
-        return float4(v[2].y - v[0].y, v[0].y - v[1].y, v[0].x - v[2].x, v[1].x - v[0].x)
-             * (f.inverse * 65536.f);
-    }
-    template<class F>
-    inline float4 projectedSteps(F &f, float3 w, uint2 xy) {
+    inline float4 projectedSteps(F &f, float3 w, uint2 xy, RS8Basis b) {
         auto &v = f.v;
         return rs8_quad_steps(xy.x, xy.y, float4(w, 0.f), float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
-                              v[1].x - v[0].x, v[1].y - v[0].y, v[2].x - v[0].x, v[2].y - v[0].y,
-                              f.inverse * 65536.f);
+                              b.x1, b.y1, b.x2, b.y2, b.inverse);
     }
     template<class I, class S>
     inline bool varyingLod(I &im, S &s) {
@@ -448,8 +441,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint3 tail = edgeTail(e, f.remainder);
         float3 w = (float3(e >> 8) * 65536.f + float3(tail)) * f.inverse;
         auto &s = m.s;
+        bool smooth = s.cull == 4u;
+        RS8Basis basis = rs8_screen_basis(v[1].x-v[0].x, v[1].y-v[0].y,
+                                          v[2].x-v[0].x, v[2].y-v[0].y, f.inverse * 65536.f, smooth);
         float coverage = 1.f;
-        if (s.cull == 4u) {
+        if (smooth) {
             RS8SmoothLine hit = rs8_smooth_line(a.x, a.y, b.x, b.y, c.x, c.y, p.x*256, p.y*256);
             if (hit.alpha == 0.f) return 0;
             coverage = hit.alpha;
@@ -515,8 +511,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             bool wide = hasPS20 && ps->model20;
             float4 weights = float4(pixel, 0.f);
             float4 step = float4(0.f);
-            if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, pixel, xy);
-            else step = affineSteps(f);
+            if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, pixel, xy, basis);
+            else step = rs8_affine_step(basis);
             if (!affine) weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
             if (ps->program.phase14 || wide || ps->projection) {
                 if (xy.x & 1) step.xy = -step.xy;
@@ -537,14 +533,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         y.w = rgba(v[2].secondary).w - rgba(v[0].secondary).w;
                     }
                     colors = rs8_ps20_colors(rgba(v[j].diffuse)-rgba(v[0].diffuse),
-                        rgba(v[k].diffuse)-rgba(v[0].diffuse), x, y, v[1].x-v[0].x, v[1].y-v[0].y,
-                        v[2].x-v[0].x, v[2].y-v[0].y, f.inverse * 65536.f, xy.x, xy.y);
+                        rgba(v[k].diffuse)-rgba(v[0].diffuse), x, y, basis.x1, basis.y1,
+                        basis.x2, basis.y2, basis.inverse, xy.x, xy.y);
                 }
                 if (state->helpers & RS8_PS2A_QUAD)
                     colors.corner = affine ? step.xy + step.zw :
                         rs8_quad_corner(xy.x, xy.y, weights, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
-                                        v[1].x-v[0].x, v[1].y-v[0].y, v[2].x-v[0].x, v[2].y-v[0].y,
-                                        f.inverse * 65536.f);
+                                        basis.x1, basis.y1, basis.x2, basis.y2, basis.inverse);
                 if (perspectiveColor && state->helpers && ps->model20 != 2)
                     rs8_ps20_perspective(&colors, step, s.fog == 1,
                         rgba(v[1].diffuse)-rgba(v[0].diffuse), rgba(v[2].diffuse)-rgba(v[0].diffuse),
@@ -572,13 +567,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
             float4 u2 = float4(v[2].u, v[2].v, v[2].u1, v[2].v1);
             float lod = f.lod, lod1 = f.lod1, lod2 = f.lod2;
-            float4 step = affineSteps(f);
+            float4 step = rs8_affine_step(basis);
             if (!affine) {
                 bool vary0 = varyingLod(m.image, s.t);
                 bool vary1 = !baseOnly && !tintARGB && varyingLod(m.second, m.t1);
                 bool vary2 = !baseOnly && !tintARGB && varyingLod(m.third, m.t2);
                 if (vary0 || vary1 || vary2) {
-                    step = projectedSteps(f, w, xy);
+                    step = projectedSteps(f, w, xy, basis);
                     if (vary0) lod = rs8_quad_lod(step, u0.xy, u1.xy, u2.xy, m.image.width, m.image.height);
                     if (vary1) lod1 = rs8_quad_lod(step, u0.zw, u1.zw, u2.zw, m.second.width, m.second.height);
                     if (vary2) lod2 = rs8_quad_lod(step, float2(v[0].u2, v[0].v2), float2(v[1].u2, v[1].v2),
@@ -597,7 +592,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 u2 *= v[2].rw;
             }
             float4 uv = w.x * u0 + w.y * u1 + w.z * u2;
-            if (affine && s.test) {
+            if (affine && s.test && !smooth) {
                 if (!pass) {
                     // Top-left exclusion encodes a zero remainder as 256.
                     // Carry a full tail so the split matches the CPU.
@@ -644,7 +639,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         c2 *= v[2].rw;
                     }
                     float2 tc = w.x * a2 + w.y * b2 + w.z * c2;
-                    if (affine && s.test) tc = rs8_affine_uv(tc, a2, b2, c2, hi, lo, f.inverse);
+                    if (affine && s.test && !smooth) tc = rs8_affine_uv(tc, a2, b2, c2, hi, lo, f.inverse);
                     if (!affine) {
                         float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
                         tc = projectedDivide(tc, d);

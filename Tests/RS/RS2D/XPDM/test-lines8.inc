@@ -278,6 +278,48 @@ static void line_draw(ND2 *d)
     assert(point_issue(d, &call) == ND2_OK);
     for (unsigned x = 0; x < 16; ++x)
         assert((plane[1024*5+x] & 0xffffff) == (x>2 && x<9 ? tex[x>=5] & 0xffffff : 0));
+    // Turning on an always-passing alpha test must never move the
+    // stripes. The two padded faces only bound possible coverage.
+    RS8Packet saved_line = *q;
+    q->right = 12;
+    q->style.blend = 1;
+    q->style.source = 2;
+    q->style.destination = 1;
+    q->style.compare = 8;
+    q->primitive = RS8_LINES_LAST | RS8_LINE_AA;
+    q->image.width = 8;
+    q->image.pitch[0] = 32;
+    tv[1].rw = 1;
+    unsigned stripe[8];
+    for (unsigned i=0; i<8; ++i) stripe[i]=0xff000000 | (i+1)*0x10101;
+    memcpy(d->pixels+XPDM_HEAP/4, stripe, sizeof stripe);
+    memcpy(src,tv,sizeof tv);
+    for (unsigned test=0; test<2; ++test) {
+        q->style.test = test;
+        memset(plane+5*1024, 0, 64);
+        assert(point_issue(d,&call) == ND2_OK);
+        for (unsigned x=2; x<=10; ++x) {
+            unsigned actual=plane[1024*5+x]&0xffffff;
+            unsigned wanted=stripe[x<10?x-2:7]&0xffffff;
+            if (actual != wanted) fprintf(stderr,"stripe x=%u test=%u got=%x want=%x\n",x,test,actual,wanted);
+            assert(actual == wanted);
+        }
+    }
+    // Eight texels over four pixels need level 1. Including the
+    // two end pads in the slope would select level 0 instead.
+    q->style.test = 0;
+    q->style.stage.mip = 2;
+    q->image.levels = 2;
+    q->image.pitch[1] = 16;
+    q->image.offset[1] = XPDM_HEAP+32;
+    for (unsigned i=0; i<4; ++i) d->pixels[XPDM_HEAP/4+8+i]=0xffff0044u;
+    tv[0].x = 6;
+    memcpy(src,tv,sizeof tv);
+    memset(plane+5*1024, 0, 64);
+    assert(point_issue(d,&call) == ND2_OK);
+    for (unsigned x=2; x<=6; ++x)
+        assert((plane[1024*5+x]&0xffffff) == 0xff0044);
+    *q = saved_line;
     tv[1].rw = 0;
     memcpy(src, tv, sizeof tv);
     assert(point_issue(d, &call) == ND2_INVALID);
