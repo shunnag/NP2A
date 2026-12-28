@@ -373,6 +373,8 @@ def main():
             if label == "full":
                 require({"Scripts/test-rs-at-glide", "Tests/RS/Voodoo2/AT/media.py",
                          "Scripts/build-rs-glide", "Scripts/test-rs-glide", "Tests/RS/Voodoo2/Glide/layout.c",
+                         "Scripts/build-rs-mesafx", "Guest/Windows2000/OpenGL/probe.c",
+                         "Guest/Windows2000/OpenGL/runtime.c", "Guest/Windows2000/OpenGL/legacy.def",
                          "Guest/Windows2000/Glide/glide.c", "Guest/Windows2000/Glide/glide2x.def",
                          "Guest/Windows2000/Glide/glide.def", "Guest/Windows2000/Glide/api21.inc",
                          "Guest/Windows2000/Glide/lfb21.inc", "Guest/Windows2000/Glide/check21.c",

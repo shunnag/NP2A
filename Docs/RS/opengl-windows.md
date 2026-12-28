@@ -1,0 +1,86 @@
+# Windows 2000 で OpenGL を試す
+
+[RS の入口](README.md) · [RS-GPU の導入](rs-gpu.md) · [Windows 版 Glide](glide-windows.md)
+
+[試験プログラム](../../Guest/Windows2000/OpenGL/probe.c) が
+[MesaFX 6.2](https://github.com/sezero/MesaFX-6.2/tree/f991518038ee6181ba1c9e1df2e7c6b909bbcf25)
+の WGL と OpenGL を呼び、RS の Glide 3 互換 DLL を経由して描画します。
+Windows 2000 の `OPENGL32.DLL` とレジストリはそのままです。
+システム全体の ICD の登録や一般の OpenGL ゲームの互換性は未検証です。
+
+## 手元で試す
+
+1. 画面は RS-GPU、Voodoo2 は「なし」で、Windows 2000 SP4 が終了している検証用 HDD の複製を用意します。
+   [表示ドライバ](rs-gpu.md#導入手順) は 0.7.37 または 0.8.65 を使います。
+   古い版では、画面に出ているマウスポインターが読み戻した画像に入る場合があります。
+2. [llvm-mingw](windows2000-dx8.md#ドライバをビルドする) と `gcab` を用意します。
+   [MesaFX のソース一式](https://codeload.github.com/sezero/MesaFX-6.2/tar.gz/f991518038ee6181ba1c9e1df2e7c6b909bbcf25)
+   は展開せずに保存し、`mesa` にファイルのパスを指定します。
+   ビルドはローカルだけで完結します。
+3. 空の作業フォルダーを `work` に指定して次を実行します。
+
+```sh
+Scripts/build-rs-mesafx --llvm-mingw "$llvm" --mesa "$mesa" --output "$work/rs-gl.hdm"
+```
+
+4. 作った FD を A ドライブに入れ、ゲストで `A:\RSGL.EXE` を起動します。
+   640×480、800×600、1024×768 の順に全画面で描画します。
+   最後に青い背景の上に、左上から時計回りに水色・黄色・緑・赤の四角形が並びます。
+   Enter でデスクトップに戻ると結果が表示されます。
+   正常時の読み戻しは `0 / 22030848 differ` です。
+
+`RSGL.EXE` は同じ FD の `GLIDE3X.DLL` を先に読み込み、
+[Windows の SetupAPI](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdecompressorcopyfilea)
+で MSZIP 形式の `MESA.CAB` を一時ファイルに展開します。画面ごとに
+WGL コンテキストを作り直し、最後に DLL を解放して一時ファイルを消します。
+試験中は FD を入れたままにしてください。ソースに含まれる外部のバイナリは使いません。
+生成した FD は手元での検証専用です。ライセンスと出典は FD の `MESA.HTM`、
+`NOTICE.TXT` と元のソースを参照してください。
+
+## 照合するもの
+
+各解像度で 14 回、表示を切り替える前に
+[`glReadPixels`](https://learn.microsoft.com/en-us/windows/win32/opengl/glreadpixels) で
+背面全体を読み、RGB565 に戻して座標から計算した値と一画素ずつ比べます。
+色の順序、三角形の辺、深度、繰り返しテクスチャと部分更新、アルファテストと
+ブレンド、シザー、行列の変換と透視投影、頂点配列、インデックス描画、
+色成分を限定したクリアを含みます。Windows のカーソルを表示して試し、
+最後の表示時だけ隠します。
+
+[ビルドスクリプト](../../Scripts/build-rs-mesafx) は SHA-256
+`2436cdd2bf197aa660d683c05ab7abf66f9459518480c0e0a05f44513036c5be`
+のアーカイブだけを展開します。146 個の C ファイルをコンパイルし、公開関数の
+一覧にある 931 個の名前、Glide 3 のインポート 64 個と呼び出し規約を確認します。
+関数名の検査だけで各関数の動作までは保証できません。
+古い MSVCRT 用の[互換コード](../../Guest/Windows2000/OpenGL/runtime.c)をリンクし、
+一時フォルダー内のソースに次の調整を加えます。
+
+- `fxapi.c` では、呼び出し元が解放した DLL をプロセス終了時に再度呼ばないようにします。
+  試験プログラムが毎回 `wglDeleteContext` を呼びます。
+- `fxddspan.c` では、画素行を上下反転する式 `height - 1 - y` と、範囲の端を
+  上下反転する式 `height - y` を使い分けます。
+  修正前は 640×480 の左上 320×240 の赤成分だけを書き換えると、最下行の
+  320 画素が青のままでした。下端 1 行だけの矩形と、画面の途中にある矩形も検査します。
+
+## 通常版で再現する
+
+```sh
+Scripts/test-rs-glide --sanitize --llvm-mingw "$llvm" --mesa "$mesa"
+
+for renderer in metal cpu
+do
+    Scripts/test-rs-app-win2000 --app "$app" --disk "$disk" --display rs-gpu \
+        --pci --memory-mb 256 --cpu-multiplier 96 --issue --slice 4 \
+        --audio-buffer-ms 100 --frames 19200 --fast-until 13600 \
+        --glide-fd 13900 --llvm-mingw "$llvm" --glide-api 3 \
+        --glide-mesafx "$mesa" --rsdx8-renderer "$renderer" \
+        --final-png "$work/gl-$renderer.png" --gpu-log "$work/gl-$renderer.log"
+done
+```
+
+最初の試験でソースの取り違えを検出し、別のパスで 2 回ビルドしたディスクの
+全バイトと FAT12 から読み戻した内容を比べます。次の試験では起動ごとに
+一時 HDD と読み取り専用 FD を作り、最後の画面を保持した状態で
+Mac 側の 786,432 画素、42 回の描画終了、30 回の描画命令、75 個の三角形を
+照合します。描画の拒否や別の描画経路での再実行も失敗とします。
+ログインが遅い構成では FD を使う時点と終了フレームを調整してください。

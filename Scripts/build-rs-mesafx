@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""Build a private MesaFX OpenGL test disk for the RS Glide 3 adapter.
+Requires the pinned source archive, llvm-mingw and gcab. No download,
+installation, system OpenGL replacement or third-party binaries.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import io
+import os
+from pathlib import Path, PurePosixPath
+import re
+import runpy
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Guest/Windows2000/OpenGL"
+GLIDE = runpy.run_path(str(ROOT / "Scripts/build-rs-glide"))
+MEDIA = GLIDE["MEDIA"]
+REVISION = "f991518038ee6181ba1c9e1df2e7c6b909bbcf25"
+SHA256 = "2436cdd2bf197aa660d683c05ab7abf66f9459518480c0e0a05f44513036c5be"
+
+
+def extract(archive, dest):
+    # Use only the upstream sources and include files. In particular,
+    # skip the import libraries and never run scripts from the archive.
+    with archive.open("rb") as f:
+        data = f.read(4 * 1024 * 1024)
+    if hashlib.sha256(data).hexdigest() != SHA256:
+        raise SystemExit(f"Expected the MesaFX-6.2 source tarball at revision {REVISION}")
+    prefix = "MesaFX-6.2-" + REVISION + "/"
+    with tarfile.open(mode="r:gz", fileobj=io.BytesIO(data)) as tar:
+        for entry in tar:
+            if not entry.isfile() or not entry.name.startswith(prefix):
+                continue
+            name = entry.name[len(prefix):]
+            if name != "docs/license.html" and not name.startswith(
+                    ("src/mesa/", "include/GL/", "3dfx/glide3/include/")):
+                continue
+            path = PurePosixPath(name)
+            if ".." in path.parts or path.is_absolute():
+                raise SystemExit("Invalid MesaFX source path")
+            out = dest / path
+            out.parent.mkdir(parents=True, exist_ok=True)
+            with tar.extractfile(entry) as src, out.open("xb") as target:
+                shutil.copyfileobj(src, target)
+    api = dest / "src/mesa/drivers/glide/fxapi.c"
+    code = api.read_bytes()
+    # A process-wide MSVCRT exit hook must never call a DLL that the
+    # caller already unloaded. The test releases each context itself.
+    hook = b"_onexit((_onexit_t) cleangraphics);"
+    if code.count(hook) != 1:
+        raise SystemExit("Unexpected MesaFX shutdown hook")
+    api.write_bytes(code.replace(hook, b"/* Explicit wglDeleteContext in RSGL.EXE. */"))
+    # Spans use the top-left origin of a locked framebuffer. Y_FLIP
+    # converts individual rows, but clip limits are half-open edges.
+    # Applying it to the edges drops the lowest row of a masked clear.
+    span = dest / "src/mesa/drivers/glide/fxddspan.c"
+    code = span.read_bytes()
+    for edge in (b"clipMinY", b"clipMaxY"):
+        pixel = b"Y_FLIP(fxMesa->" + edge + b")"
+        if code.count(pixel) != 2:
+            raise SystemExit("Unexpected MesaFX read/write span clipping")
+        code = code.replace(pixel, b"(height - fxMesa->" + edge + b")")
+    span.write_bytes(code)
+
+
+def source_lists(src):
+    variables = {"TOP": "../.."}
+    for line in (src / "sources").read_text().replace("\\\n", " ").splitlines():
+        match = re.fullmatch(r"([A-Z_0-9]+)\s*=\s*(.*)", line)
+        if match:
+            variables[match[1]] = match[2]
+
+    def expand(name):
+        return re.sub(r"\$\((\w+)\)", lambda m: expand(m[1]), variables[name])
+
+    files = []
+    for group in ("CORE_SOURCES", "COMMON_DRIVER_SOURCES", "GLIDE_DRIVER_SOURCES"):
+        files.extend(expand(group).split())
+    files.append("drivers/glide/fxwgl.c")
+    if (len(files) != 146 or len(set(files)) != len(files) or
+            not all(re.fullmatch(r"[\w/]+\.c", f) and (src / f).is_file() for f in files)):
+        raise SystemExit("Review the MesaFX compilation units")
+    return files, expand("INCLUDE_DIRS").split()
+
+
+def inspect(tools, path, action):
+    return subprocess.check_output([tools / "llvm-readobj", "--coff-" + action, path], text=True)
+
+
+def exports(tools, path):
+    return set(re.findall(r"^\s+Name: (\S+)", inspect(tools, path, "exports"), re.M))
+
+
+def imports(tools, path):
+    result = {}
+    for name, body in re.findall(r"^\s+Name: (\S+)\n([^}]+)", inspect(tools, path, "imports"), re.M):
+        result[name.lower()] = set(re.findall(r"Symbol: (\S+)", body))
+    return result
+
+
+def verify(tools, work, src, dll):
+    defs = (src / "drivers/glide/fxopengl.def").read_text().split("EXPORTS", 1)[1]
+    expected = {s.strip() for s in defs.splitlines() if s.strip() and not s.lstrip().startswith(";")}
+    actual = exports(tools, dll)
+    if len(expected) != 931 or expected - actual:
+        raise SystemExit(f"Missing MesaFX exports {sorted(expected - actual)}")
+    deps = imports(tools, dll)
+    if set(deps) != {"msvcrt.dll", "glide3x.dll", "gdi32.dll", "kernel32.dll", "user32.dll"}:
+        raise SystemExit(f"Unexpected MesaFX dependencies {sorted(deps)}")
+    required = deps["glide3x.dll"]
+    if len(required) != 64 or required - exports(tools, work / "GLIDE3X.DLL"):
+        raise SystemExit("Review the MesaFX Glide 3 imports, including x86 calling conventions")
+    print(f"MesaFX {len(expected)} declared exports, {len(required)} RS Glide 3 imports verified")
+
+
+def build_dll(work, llvm, root):
+    src = root / "src/mesa"
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32/lib"
+    files, includes = source_lists(src)
+    flags = [tools / "i686-w64-mingw32-clang", "-std=gnu89", "-Os", "-march=i686",
+             "-mno-sse", "-mfpmath=387", "-fno-strict-aliasing", "-fno-stack-protector",
+             "-fno-common", "-D__MSVCRT_VERSION__=0x600", "-D_WIN32_WINNT=0x0500",
+             "-DWINVER=0x0500", "-DNTDDI_VERSION=0x05000000", "-DNDEBUG", "-DBUILD_GL32",
+             "-D_OPENGL32_", "-DFX", "-I../../3dfx/glide3/include", *includes]
+
+    def compile_one(f):
+        obj = work / (f.replace("/", "_") + ".o")
+        subprocess.run([*flags, "-c", f, "-o", obj], cwd=src, check=True)
+        return obj
+
+    with ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        objects = list(pool.map(compile_one, files))
+    legacy = work / "legacy.lib"
+    runtime = work / "runtime.o"
+    subprocess.run([tools / "llvm-dlltool", "-m", "i386", "-d", SOURCE / "legacy.def",
+                    "-l", legacy], check=True)
+    subprocess.run([*flags, "-fno-builtin", "-c", SOURCE / "runtime.c", "-o", runtime],
+                   cwd=src, check=True)
+    dll = work / "RSMESA.DLL"
+    builtins, = llvm.glob("lib/clang/*/lib/windows/libclang_rt.builtins-i386.a")
+    libraries = [sdk / ("lib" + n + ".a") for n in ("user32", "gdi32", "kernel32", "winmm")]
+    subprocess.run([tools / "lld-link", "/dll", "/noentry", "/machine:x86", "/nodefaultlib",
+                    "/fixed:no", "/osversion:5.00", "/subsystem:windows,5.00", "/timestamp:0",
+                    "/release", "-lldmingw", "-kill-at", "/out:" + str(dll), *objects, runtime,
+                    legacy, work / "GLIDE3X.lib", *libraries, builtins], check=True)
+    verify(tools, work, src, dll)
+    return dll
+
+
+def probe(work, llvm):
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32/lib"
+    obj, exe = work / "RSGL.obj", work / "RSGL.EXE"
+    subprocess.run([tools / "i686-w64-mingw32-clang", "-march=i486", "-mno-sse", "-mno-mmx",
+                    "-fno-stack-protector", "-ffreestanding", "-fno-builtin", "-O2", "-Wall",
+                    "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500", "-DWINVER=0x0500",
+                    "-DNTDDI_VERSION=0x05000000", "-c", SOURCE / "probe.c", "-o", obj], check=True)
+    libraries = ("kernel32", "user32", "setupapi")
+    subprocess.run([tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
+                    "/osversion:5.00", "/subsystem:windows,5.00", "/timestamp:0", "/release",
+                    "/entry:start", "/out:" + str(exe), obj,
+                    *(sdk / f"lib{lib}.a" for lib in libraries)], check=True)
+    if set(imports(tools, exe)) != {lib + ".dll" for lib in libraries}:
+        raise SystemExit("Review the Windows 2000 dependencies of the OpenGL test")
+    return exe.read_bytes()
+
+
+def notices(root):
+    # Preserve the pinned source's individual notices as well as its
+    # general license. No source or third-party DLL goes into Git.
+    groups = ["Private NP2A-RS Windows 2000 test. Start RSGL.EXE on drive A.",
+              "Leave the disk inserted. Press Enter to view the result.",
+              "Source https://github.com/sezero/MesaFX-6.2/tree/" + REVISION,
+              "The caller releases the WGL context instead of using _onexit.",
+              "Read/write spans clip to flipped edges of half-open Y intervals.",
+              (ROOT / "LICENSE").read_text()]
+    unique = set()
+    for p in sorted(root.rglob("*")):
+        if p.suffix not in {".c", ".h"}:
+            continue
+        text = p.read_bytes().decode("latin1")
+        for block in re.findall(r"/\*.*?\*/", text[:8192], re.S):
+            if not re.search(r"\bcopyright\b|permission is hereby granted", block, re.I):
+                continue
+            if block not in unique:
+                groups.append(block)
+                unique.add(block)
+    return "\n\n".join(groups).replace("\r\n", "\n").replace("\n", "\r\n").encode("latin1")
+
+
+def build(work, llvm, archive):
+    gcab = shutil.which("gcab")
+    if not gcab:
+        raise SystemExit("Install gcab to compress the temporary MesaFX DLL")
+    work = work.resolve()
+    root = work / "mesa"
+    extract(archive, root)
+    driver = GLIDE["build"](work, llvm, hold_last=True, api=3)["GLIDE3X.DLL"]
+    dll = build_dll(work, llvm, root)
+    # MSZIP fits on a 1.23 MB floppy and is supported by NT5 SetupAPI.
+    # CAB stores a local DOS date even with a zero COFF timestamp.
+    os.utime(dll, (946684800, 946684800))
+    subprocess.run([gcab, "-c", "-z", "MESA.CAB", dll.name], cwd=work, check=True,
+                   env={**os.environ, "TZ": "UTC"})
+    return {"RSGL.EXE": probe(work, llvm), "GLIDE3X.DLL": driver,
+            "MESA.CAB": (work / "MESA.CAB").read_bytes(),
+            "MESA.HTM": (root / "docs/license.html").read_bytes(),
+            "NOTICE.TXT": notices(root)}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--llvm-mingw", required=True, type=Path)
+    p.add_argument("--mesa", required=True, type=Path, help=f"MesaFX-6.2 {REVISION} .tar.gz")
+    p.add_argument("--output", required=True, type=Path, help="unused .hdm path")
+    args = p.parse_args()
+    if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
+        p.error("--output must be a new .hdm file")
+    with tempfile.TemporaryDirectory(prefix="rs-mesafx-") as folder:
+        files = build(Path(folder), args.llvm_mingw.resolve(), args.mesa)
+        data = MEDIA["floppy"](files)
+        if MEDIA["read_disk"](data) != files:
+            raise SystemExit("Failed to verify the MesaFX test disk")
+        for name, contents in files.items():
+            print(f"{name:12} {len(contents):7} bytes  {hashlib.sha256(contents).hexdigest()}")
+        with args.output.open("xb") as f:
+            f.write(data)
+        print(args.output, hashlib.sha256(data).hexdigest())
+
+
+if __name__ == "__main__":
+    main()
