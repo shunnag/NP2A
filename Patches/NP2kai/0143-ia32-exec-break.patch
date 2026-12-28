@@ -1,0 +1,135 @@
+Subject: ia32: fault on enabled instruction breakpoints before executing
+Upstream-Status: not reported
+
+What: Compare the linear CS:EIP with enabled DR0-DR3 execution
+slots in the step path. Match all slots, clear GD for #DB and
+leave the faulting IP and a clear RF for the handler. Use the
+existing RF mechanism to skip a retry. Check the STI successor
+but leave the MOV/POP SS shadow intact. Drop local enables when
+the incoming task takes over. See Intel SDM Vol. 3B section 19.3.1.1.
+
+Why: The boot sector Tests/CoreBench/exec-break.S reached its first
+instruction without #DB on both 386 and Core i Gen 1. MOV DR7
+stored the control word but the core never checked the address.
+Re-enter dispatch when arming so the usual block loop needs no
+per-instruction test. Compared with NP21/W rev108 beta 8. This
+covers code only, not data or I/O breakpoints.
+
+--- a/i386c/ia32/exception.c
++++ b/i386c/ia32/exception.c
+@@ -248,4 +248,7 @@
+ 	CPU_SET_PREV_ESP();
+ 
++	if (intrtype == INTR_TYPE_EXCEPTION && num == DB_EXCEPTION)
++		CPU_DR7 &= ~CPU_DR7_GD;
++
+ 	/* A single-step trap on HLT also resumes at the following
+ 	 * instruction. Wake before validating the gate: a fault during
+--- a/i386c/ia32/instructions/flag_ctrl.c
++++ b/i386c/ia32/instructions/flag_ctrl.c
+@@ -303,4 +303,8 @@
+ 	/* STI defers maskable interrupts only, not the debug trap. */
+ 	if (CPU_TRAP) return;
++	if (CPU_STAT_BP) {
++		extern void np2a_check_code_breakpoint(void);
++		np2a_check_code_breakpoint();
++	}
+ 	exec_1step();
+ 	IRQCHECKTERM();
+--- a/i386c/ia32/instructions/system_inst.c
++++ b/i386c/ia32/instructions/system_inst.c
+@@ -933,5 +933,7 @@
+ 		case 7:
+ 			CPU_DR7 = src;
+-			CPU_STAT_BP = 0;
++			CPU_STAT_BP = (UINT8)src;
++			/* Re-enter dispatch before executing the next opcode. */
++			if (CPU_STAT_BP) IRQCHECKTERM();
+ 			break;
+ 
+--- a/i386c/ia32/interface.c
++++ b/i386c/ia32/interface.c
+@@ -160,4 +160,41 @@
+ }
+ 
++/* Use the cached enable pairs only for code breakpoints. Rebuild
++ * them from DR7 on entry, including after loading an older state. */
++static void
++np2a_code_breakpoints(void)
++{
++	const UINT32 dr7 = CPU_DR7;
++	UINT enabled = dr7 & 0xffU;
++	UINT i;
++
++	for (i = 0; i < 4; ++i) {
++		if ((dr7 >> (16 + 4 * i)) & 15U)
++			enabled &= ~(3U << (2 * i));
++	}
++	CPU_STAT_BP = (UINT8)enabled;
++}
++
++/* A fault before the first byte, not a trap after retirement.
++ * The saved RF bit is clear. The handler can set it to retry. */
++void
++np2a_check_code_breakpoint(void)
++{
++	const UINT32 linear = CPU_STAT_CS_BASE + CPU_EIP;
++	UINT hits = 0, i;
++
++	if (CPU_EFLAG & RF_FLAG) return;
++	for (i = 0; i < 4; ++i) {
++		if ((CPU_STAT_BP & (3U << (2 * i))) && CPU_DR(i) == linear)
++			hits |= 1U << i;
++	}
++	if (hits) {
++		CPU_DR6 = (CPU_DR6 & ~15U) | hits;
++		CPU_PREV_EIP = CPU_EIP;
++		CPU_CLEAR_PREV_ESP();
++		EXCEPTION(DB_EXCEPTION, 0);
++	}
++}
++
+ /* Sample TF before dispatch. A handler may re-arm it with IRET
+  * inside this loop. POPF and IRET that clear TF still retire under
+@@ -167,4 +204,9 @@
+ {
+ 	const int armed = CPU_TRAP;
++	if (CPU_STAT_HLT) {
++		CPU_HALT();
++		return;
++	}
++	if (CPU_STAT_BP) np2a_check_code_breakpoint();
+ 	exec_1step();
+ 	if (armed && (CPU_TRAP || (CPU_STAT_BP_EVENT & CPU_STAT_BP_EVENT_STEP))) {
+@@ -179,4 +221,5 @@
+ ia32(void)
+ {
++	if (CPU_DR7 & 0xffU) np2a_code_breakpoints();
+ 	switch (sigsetjmp(exec_1step_jmpbuf, 1)) {
+ 	case 0:
+@@ -197,6 +240,6 @@
+-	if (!CPU_TRAP && !dmac.working) {
++	if (!CPU_TRAP && !CPU_STAT_BP && !dmac.working) {
+ 		if (CPU_STAT_HLT) CPU_HALT();
+ 		else exec_allstep();
+-	}else if (!CPU_TRAP) {
++	}else if (!CPU_TRAP && !CPU_STAT_BP) {
+ 		do {
+ 			if (CPU_STAT_HLT) CPU_HALT();
+@@ -216,4 +259,5 @@
+ ia32_step(void)
+ {
++	if (CPU_DR7 & 0xffU) np2a_code_breakpoints();
+ 	switch (sigsetjmp(exec_1step_jmpbuf, 1)) {
+ 	case 0:
+--- a/i386c/ia32/task.c
++++ b/i386c/ia32/task.c
+@@ -425,4 +425,8 @@
+ 	CPU_TR_DESC.type |= CPU_SYSDESC_TYPE_TSS_BUSY_IND;
+ 
++	/* Hardware task switches clear local enables, preserving globals. */
++	CPU_DR7 &= ~0x55U;
++	CPU_STAT_BP &= 0xaaU;
++
+ 	/* set CR0 image CPU_CR0_TS */
+ 	CPU_CR0 |= CPU_CR0_TS;

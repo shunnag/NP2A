@@ -944,7 +944,9 @@ MOV_DdRd(void)
 
 		case 7:
 			CPU_DR7 = src;
-			CPU_STAT_BP = 0;
+			CPU_STAT_BP = (UINT8)src;
+			/* Re-enter dispatch before executing the next opcode. */
+			if (CPU_STAT_BP) IRQCHECKTERM();
 			break;
 
 		}

@@ -424,6 +424,10 @@ task_switch(selector_t *task_sel, task_switch_type_t type)
 	CPU_TR_DESC = task_sel->desc;
 	CPU_TR_DESC.type |= CPU_SYSDESC_TYPE_TSS_BUSY_IND;
 
+	/* Hardware task switches clear local enables, preserving globals. */
+	CPU_DR7 &= ~0x55U;
+	CPU_STAT_BP &= 0xaaU;
+
 	/* set CR0 image CPU_CR0_TS */
 	CPU_CR0 |= CPU_CR0_TS;
 

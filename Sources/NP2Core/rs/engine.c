@@ -656,6 +656,10 @@ static void follow_shadow(RSShadow after)
     unsigned left = rs_modern() ? 1 : 32;
     bool enabled = false;
     do {
+        if (after == RS_AFTER_STI && CPU_STAT_BP) {
+            extern void np2a_check_code_breakpoint(void);
+            np2a_check_code_breakpoint();
+        }
         enabled |= after == RS_AFTER_STI;
         after = execute_block(true);
     } while (after != RS_NO_SHADOW && --left);

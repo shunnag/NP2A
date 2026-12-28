@@ -1,4 +1,5 @@
 /* NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+ * Give every CPU a different instruction breakpoint in the same stream.
  * Each CPU keeps its own TF, remaining count, index and interrupt stack
  * live across many switches. The handler clears TF only on the last STOS.
  */
@@ -6,9 +7,25 @@
     jnz 1f
     mov dword ptr [0x28008], 0x0008ff00
     mov dword ptr [0x2800c], 0x00018e00
-1:  lock inc dword ptr [0x26008]
+1:  .byte 0x8d, 0x86              /* lea eax, [esi + slots] */
+    .long 0x1fc00 + (slots - start)
+    mov dr0, eax
+    xor ecx, ecx
+    mov ebx, 0x401
+    mov dr7, ebx
+    lock inc dword ptr [0x26008]
 1:  cmp [0x26008], ebp
     jne 1b
+slots:
+    .rept 8
+    nop
+    .endr
+    mov [0x26120+esi*4], ecx
+    cmp ecx, 1
+    jne bad
+    xor ebx, ebx
+    mov dr7, ebx
+    mov dr6, ebx
     mov edi, esi
     shl edi, 12
     add edi, 0x40000
@@ -42,7 +59,7 @@ bad:
 trace_trap:
     mov ebx, dr6
     test ebx, 0x4000
-    jz bad
+    jz trace_code
     test dword ptr [esp+8], 0x100
     jz bad
     inc dword ptr [0x26100+esi*4]
@@ -60,4 +77,15 @@ trace_trap:
     .long 0x1fc00 + (trace_done - start)
     jne bad
     and dword ptr [esp+8], -257
+    iretd
+trace_code:
+    and ebx, 0xe00f
+    cmp ebx, 1
+    jne bad
+    cmp [esp], eax
+    jne bad
+    test dword ptr [esp+8], 0x10100
+    jnz bad
+    inc ecx
+    or dword ptr [esp+8], 0x10000
     iretd

@@ -21,13 +21,14 @@ Mate-X PCM 用で、RS-Mix の機能やゲスト用ドライバを含みませ�
 | SCSI 起動時のキー判定を修正する | `scsi.patch` | SCSI HDD だけで起動したときの Tab 判定と、両コアで動く起動試験。 |
 | IA-32 の例外からの再開を修正する | `resume.patch` | 従来の CPU コア用の再開フラグの修正と、例外と割り込みの合成ディスク試験。 |
 | 高速システムコールを修正する | `sysenter.patch` | `resume` と Neko Processor II 用の SYSENTER・SYSEXIT、特権レベルの切り替え試験。 |
+| 命令の実行前に停止する | `exec-break.patch` | `sysenter` と DR0〜DR3 による命令ブレークポイント、タスク切り替え、再開の試験。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
 
 [書き出しツール](../../Scripts/export-rs)はコミット済みの `HEAD` を対象にします。各パッチは同じ基点から適用します。複数の項目を取り込む場合は `--component` を繰り返して1本にまとめます。`core` は研究モジュールを含み、`settings` は `core` を含みます。
 
-`core` と `settings` は、`sysenter` の修正と試験、RS 固有の実行経路での再開処理を含みます。
+`core` と `settings` は、`exec-break` の修正と試験、RS 固有の実行経路での再開処理を含みます。
 単独の `resume` は本流で採用した [0138](../../Patches/NP2kai/0138-ia32-resume-flag.patch) と
 [0139](../../Patches/NP2kai/0139-ia32-resume-compare.patch) を使います。NP21/W rev108β8 と
 [Intel SDM Vol. 3B の 19.3.1.1 節](https://cdrdv2-public.intel.com/843857/253669-sdm-vol-3b-dec-24.pdf#page=153)
@@ -41,6 +42,18 @@ NP21/W rev108β7 と [Intel SDM Vol. 2B](https://www.intel.com/content/dam/www/p
 を参照しました。[起動試験](../../Tests/CoreBench/sep.S)は仮想8086モードを含む呼び出し元から
 32 ビットのスタックへ切り替え、復帰後のセレクター、例外の原因と保存位置を確認します。
 `wss` と `atapi` を合わせた 3 項目の書き出しは main の `8cf46db2` と一致します。
+
+`exec-break` は `sysenter` に [0143](../../Patches/NP2kai/0143-ia32-exec-break.patch) を加えます。
+NP21/W rev108β8 と [Intel SDM Vol. 3B §19.3.1.1](https://cdrdv2-public.intel.com/843857/253669-sdm-vol-3b-dec-24.pdf#page=153)
+を参照しました。[起動試験](../../Tests/CoreBench/exec-break.S)では CS のベースを変え、
+同じ命令を 2 箇所で指定したときの DR6、退避された EIP と再開フラグ、スタックセグメントの
+読み込み直後と STI 直後の違いを確認します。長い REP、タスク切り替え、再開直後の
+シングルステップも検査します。データと I/O へのアクセスによる停止は対象外です。
+
+`core` と `settings` では [0144](../../Patches/NP2kai/0144-rs-exec-break.patch) と
+RS の実行ループの変更も適用します。[複数 CPU の試験](../../Tests/RS/smp-trace.inc)は
+共通の 8 命令のうち各 CPU に異なる 1 命令を指定し、1 回ずつ停止してから REP の
+各反復を追跡します。
 
 `core` と `settings` には、手元の計測ログを読む `Scripts/report-rs` を含めます。測定表の原本、画像、それらを使う `Scripts/report-rs-fpu` と `Scripts/check-rs-win2000-samples` はRSブランチか `full` で使えます。RSを有効にするときは [isolation.S](../../Sources/NP2Core/rs/isolation.S) も一緒に取り込んでください。Releaseでのリンク時最適化をPC-9821の内部で完結させるために必要です。
 
@@ -214,6 +227,7 @@ Tab の有無を変えて SCSI ID 0 から起動します。最初の INT 1Bh �
 BIOS のキー状態を読みます。待ち回数、SENSE、押し続けた Tab と Return の扱いは
 [BIOS の単体試験](../../Tests/CoreBench/Devices/ide.inc)で確認します。
 `wss`、`atapi`、`scsi`、`sysenter` を一緒に取り出すと main の `1c99b924` と一致します。
+同じデバイス 3 項目に `exec-break` を合わせると main の `18a4121f` と一致します。
 
 ## 書き出しと検証の仕組み
 
@@ -227,6 +241,7 @@ Scripts/test-rs-export --build atapi
 Scripts/test-rs-export --build scsi
 Scripts/test-rs-export --build resume
 Scripts/test-rs-export --build sysenter
+Scripts/test-rs-export --build exec-break
 Scripts/test-rs-export --build core --build settings
 Scripts/test-rs-release --all-cores
 ```

@@ -19,6 +19,7 @@ CR4_PATCH = "Patches/NP2kai/0134-rs-cr4-pages.patch"
 RESUME_PATCHES = {"Patches/NP2kai/0138-ia32-resume-flag.patch",
                   "Patches/NP2kai/0139-ia32-resume-compare.patch"}
 CPU_PATCHES = RESUME_PATCHES | {"Patches/NP2kai/0140-ia32-sysenter.patch"}
+EXEC_PATCHES = CPU_PATCHES | {"Patches/NP2kai/0143-ia32-exec-break.patch"}
 # These files already ship with the base. Changes here deserve a separate
 # review instead of quietly becoming part of a CPU import.
 SHARED = {
@@ -101,7 +102,7 @@ def test_build(tree, label):
         return
     verify("Scripts/patch-upstream", "--check")
     verify("Scripts/port-contract", "--check", "ia32")
-    if label in ("resume", "sysenter"):
+    if label in X["CPU_FIXES"]:
         verify("Scripts/test-core-clocks")
         verify("Scripts/export-core-patch")
         return
@@ -173,7 +174,7 @@ def check_cr4_export(work, patch, files):
     run(tree, "git", "init", "-q")
     run(tree, "/usr/bin/tar", "-xf", "-", data=run(ROOT, "git", "archive", BASE, CR4_SOURCE))
     source = tree / CR4_SOURCE
-    original = run(ROOT, "git", "show", X["SYSENTER_REV"] + ":" + CR4_SOURCE), source.stat().st_mode
+    original = run(ROOT, "git", "show", X["EXEC_REV"] + ":" + CR4_SOURCE), source.stat().st_mode
     run(tree, "git", "apply", "--whitespace=nowarn", "--include=" + CR4_SOURCE,
         "--include=" + CR4_PATCH, "-", data=patch)
     run(tree, "git", "apply", "--reverse", "--directory=Sources/NP2Core/patched", CR4_PATCH)
@@ -300,6 +301,17 @@ def check_device_combinations(packages):
     with tempfile.TemporaryDirectory(prefix="np2a-rs-boot-") as tmp:
         all_shared = files_in(X["export"](devices | {"sysenter"}, Path(tmp).resolve()))
         require(all_shared == by_revision(X["SCSI_REV"]), "Shared exports differ from main through SCSI keys")
+    reviewed = by_revision(X["EXEC_REV"])
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-exec-") as tmp:
+        shared = files_in(X["export"](devices | {"exec-break"}, Path(tmp).resolve()))
+        require(shared == reviewed, "Shared exports differ from main through code breakpoints")
+    cpu = packages["exec-break"].copy()
+    rows = [line for line in cpu.pop(catalog).splitlines() if line.startswith((b"+|", b"-|"))]
+    require(len(rows) == len(EXEC_PATCHES) and
+            all(any(p.split("/")[-1].encode() in line for line in rows) for p in EXEC_PATCHES),
+            "Unexpected code breakpoint catalog changes")
+    expected = {p: data for p, data in reviewed.items() if p not in both and p not in packages["scsi"]}
+    require(cpu == expected, "Code breakpoint export differs from main")
     variants = [({"wss"}, packages["wss"]), ({"atapi"}, packages["atapi"]),
                 (legacy, both), ({"scsi"}, packages["scsi"])]
     for names, previous in variants[:3]:
@@ -371,7 +383,7 @@ def main():
             patch = X["export"](parts, work)
             files = files_in(patch)
             paths = set(files)
-            if label in ("core", "settings", "resume", "sysenter", *X["DEVICES"]):
+            if label in ("core", "settings", *X["CPU_FIXES"], *X["DEVICES"]):
                 packages[label] = files
             shared = fixed & paths
             check_devices(label, files)
@@ -380,15 +392,20 @@ def main():
             if label in ("core", "settings", "full"):
                 check_patched_sources(files)
                 check_cr4_export(work, patch, files)
-            if label in ("resume", "sysenter", "core", "settings", "full"):
+            if label in (*X["CPU_FIXES"], "core", "settings", "full"):
                 require(RESUME_PATCHES <= paths and "Tests/CoreBench/resume.S" in paths and
                         b"-DRESUME_IRQ" in files["Scripts/test-core-clocks"], "Missing resume tests")
                 if label != "resume":
                     require(CPU_PATCHES <= paths and "Tests/CoreBench/sep.S" in paths and
                             b"-DSEP_VM" in files["Scripts/test-core-clocks"], "Missing SYSENTER tests")
-                    for name in CPU_PATCHES | {"Scripts/test-core-clocks", "Tests/CoreBench/resume.S",
-                                               "Tests/CoreBench/sep.S", "Sources/NP2Core/patched/i386c/ia32/cpu.c"}:
-                        require(files[name] == packages["sysenter"][name], "Unreviewed CPU change in " + name)
+                    expected = CPU_PATCHES if label == "sysenter" else EXEC_PATCHES
+                    reviewed = packages["sysenter" if label == "sysenter" else "exec-break"]
+                    tests = {"Scripts/test-core-clocks", "Tests/CoreBench/resume.S", "Tests/CoreBench/sep.S"}
+                    if label != "sysenter":
+                        tests.add("Tests/CoreBench/exec-break.S")
+                        require(b'"exec-break"' in files["Scripts/test-core-clocks"], "Missing code breakpoint tests")
+                    for name in expected | tests | {"Sources/NP2Core/patched/i386c/ia32/cpu.c"}:
+                        require(files[name] == reviewed[name], "Unreviewed CPU change in " + name)
                 shared.remove("Scripts/test-core-clocks")
                 shared.remove(CR4_SOURCE)
             if label in X["PARTS"]:
@@ -654,7 +671,7 @@ def main():
                         label + " should move the NPDISP picker together with machine settings")
                 require(b'+let withRS = Context.environment["NP2A_RS"] == "1"' in patch and
                         b'path: "NP2A-RS"' not in patch, label + " changed defaults")
-                require(all("-rs-" in p for p in paths - CPU_PATCHES if p.endswith(".patch")),
+                require(all("-rs-" in p for p in paths - EXEC_PATCHES if p.endswith(".patch")),
                         label + " rewrote a released NP2kai patch")
             print(f"{label:12} {len(paths):3} paths, {len(patch):7} bytes, replay OK", flush=True)
             if label == "full":

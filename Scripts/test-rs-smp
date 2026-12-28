@@ -137,6 +137,8 @@ def debug_steps(ram, stats, n):
     require(struct.unpack_from("<4I", ram, 0x26000) == (SUCCESS, 0, n, n),
             "not every CPU completed single stepping")
     for i in range(8):
+        if i < n:
+            require(struct.unpack_from("<I", ram, 0x26120 + 4*i) == (1,), f"CPU {i}: wrong code breakpoint count")
         k = 512 + i if i < n else 0
         require(struct.unpack_from("<I", ram, 0x26100 + 4*i) == (k,), f"CPU {i}: wrong #DB count")
         begin = 0x40000 + i*4096

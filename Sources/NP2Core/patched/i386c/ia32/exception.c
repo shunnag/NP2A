@@ -251,6 +251,9 @@ interrupt(int num, int intrtype, int errorp, int error_code)
 
 	CPU_SET_PREV_ESP();
 
+	if (intrtype == INTR_TYPE_EXCEPTION && num == DB_EXCEPTION)
+		CPU_DR7 &= ~CPU_DR7_GD;
+
 	/* A single-step trap on HLT also resumes at the following
 	 * instruction. Wake before validating the gate: a fault during
 	 * interrupt delivery must not leave its handler asleep. */
