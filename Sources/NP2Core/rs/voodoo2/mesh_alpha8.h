@@ -93,13 +93,19 @@
     // Clip the same polygon as rs8_clip_polygon, including the order of
     // cuts and the diagonals chosen after snapping. No user planes in
     // the indexed path. Each plane adds at most one corner.
+    // For Gouraud draws clip W*C alongside the homogeneous position.
+    // Divide only at the surviving corners, even if a cut crosses W=0.
+    struct MipColor { float4 diffuse, secondary; };
     struct MipCorner {
         float4 position;
         float2 uv, uv1, uv2;
         int2 grid;
+        MipColor color;
     };
     inline MipCorner mipCorner(AlphaVertex a) {
-        return {a.position, a.uv, a.uv1, a.uv2, a.grid};
+        float4 d = float4(a.diffuse) * (1.f/255.f);
+        float4 s = float4(a.secondary) * (1.f/255.f);
+        return {a.position, a.uv, a.uv1, a.uv2, a.grid, {d*a.position.w, s*a.position.w}};
     }
     inline uint mipMask(AlphaVertex v) {
         if (v.grid.x != invalidGrid) return 0;
@@ -136,12 +142,15 @@
         a.depth = alphaDepth(v.position, range);
     }
     inline bool mipPolygon(thread AlphaVertex &a, thread AlphaVertex &b, thread AlphaVertex &c,
-                           float4 viewport, float2 range, int2 point) {
+                           float4 viewport, float2 range, int2 point, thread MipColor *colors) {
         uint mask = mipMask(a) | mipMask(b) | mipMask(c);
         if (!mask) return false;
         bool xy = mask < 16;
         constexpr uint limit = 3 + 7;
-        MipCorner corners[2][limit];
+        // A convex polygon can gain at most one vertex at each plane.
+        // One lookahead preserves the next input when an edge emits
+        // both the intersection and its inside endpoint.
+        MipCorner v[limit];
         MipCorner first = mipCorner(a), second = mipCorner(b), third = mipCorner(c);
         if (xy) {
             // Keep cyclic order on ties. The edge tests below normalize
@@ -159,45 +168,46 @@
                 third = t;
             }
         }
-        corners[0][0] = first;
-        corners[0][1] = second;
-        corners[0][2] = third;
-        uint n = 3, src = 0;
+        v[0] = first;
+        v[1] = second;
+        v[2] = third;
+        uint n = 3;
         while (mask) {
             uint plane = ctz((mask & 12u) ? mask & 12u : mask);
             mask &= ~(1u << plane);
-            thread const MipCorner *v = corners[src];
-            thread MipCorner *dest = corners[src ^ 1];
             uint out = 0;
-            float da = mipDistance(v[n-1].position, plane);
+            MipCorner prev = v[n-1], next = v[0];
+            float da = mipDistance(prev.position, plane);
             for (uint i = 0; i < n; ++i) {
-                float db = mipDistance(v[i].position, plane);
+                MipCorner curr = next;
+                if (i+1 < n) next = v[i+1];
+                float db = mipDistance(curr.position, plane);
                 if ((da < 0.f && db > 0.f) || (da > 0.f && db < 0.f)) {
                     if (out == limit) return false;
-                    uint prev = i ? i-1 : n-1;
                     // Match the endpoint and rounding in rs8_clip_attributes.
-                    uint start = da > 0.f ? prev : i, end = da > 0.f ? i : prev;
-                    float w = v[end].position.w;
-                    bool reverse = max(da, db) > -min(da, db) &&
-                                   w >= 0.f && w < v[start].position.w;
-                    MipCorner from = v[reverse ? end : start], to = v[reverse ? start : end];
+                    float inW = da > 0.f ? prev.position.w : curr.position.w;
+                    float outW = da > 0.f ? curr.position.w : prev.position.w;
+                    bool reverse = max(da, db) > -min(da, db) && outW >= 0.f && outW < inW;
+                    bool swap = (da < 0.f) != reverse;
+                    MipCorner from = swap ? curr : prev, to = swap ? prev : curr;
                     float t = projectedDivide(reverse ? -min(da, db) : max(da, db), abs(da - db));
-                    dest[out++] = {fma(to.position - from.position, t, from.position),
+                    v[out++] = {fma(to.position - from.position, t, from.position),
                                    fma(to.uv - from.uv, t, from.uv),
                                    fma(to.uv1 - from.uv1, t, from.uv1),
-                                   fma(to.uv2 - from.uv2, t, from.uv2), int2(invalidGrid)};
+                                   fma(to.uv2 - from.uv2, t, from.uv2), int2(invalidGrid),
+                                   {fma(to.color.diffuse - from.color.diffuse, t, from.color.diffuse),
+                                    fma(to.color.secondary - from.color.secondary, t, from.color.secondary)}};
                 }
                 if (db >= 0.f) {
-                    if (out == limit) return false;
-                    dest[out++] = v[i];
+                    if (out == limit || out > i+1) return false;
+                    v[out++] = curr;
                 }
+                prev = curr;
                 da = db;
             }
             if (out < 3) return false;
             n = out;
-            src ^= 1;
         }
-        thread MipCorner *v = corners[src];
         for (uint i = 0; i < n; ++i) {
             float4 p = v[i].position;
             if (!(p.w >= 1.e-18f && p.w < 1.e18f && all(isfinite(p)) &&
@@ -220,6 +230,11 @@
             mipRestore(a, v[j], range);
             mipRestore(b, v[k], range);
             mipRestore(c, v[l], range);
+            if (colors) {
+                colors[0] = v[j].color;
+                colors[1] = v[k].color;
+                colors[2] = v[l].color;
+            }
             return true;
         }
         return false;
@@ -229,9 +244,9 @@
     inline bool alphaWeights(thread AlphaVertex &a, thread AlphaVertex &b, thread AlphaVertex &c,
                              float4 viewport, float2 range, int2 point, constant Material &m,
                              thread uint &depth, bool snappedZ, thread long3 &e,
-                             thread float3 &w, thread float &inverse) {
+                             thread float3 &w, thread float &inverse, thread MipColor *colors) {
         if (any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid) &&
-            !mipPolygon(a, b, c, viewport, range, point)) return false;
+            !mipPolygon(a, b, c, viewport, range, point, colors)) return false;
         int2 x = a.grid - point, y = b.grid - point, z = c.grid - point;
         e = long3(alphaEdge(y,z), alphaEdge(z,x), alphaEdge(x,y));
         long area = e.x + e.y + e.z;
@@ -261,8 +276,9 @@
         float3 w;
         float inverse;
         bool clipped = any(int3(a.grid.x, first.grid.x, last.grid.x) == invalidGrid);
+        MipColor colors[3];
         if (!alphaWeights(a, first, last, state[v.material].viewport, v.depthRange, point, m,
-                          depth, snappedZ, e, w, inverse)) return;
+                          depth, snappedZ, e, w, inverse, colors)) return;
         // Subtracting rounded UVs from adjacent fragments loses the
         // small slope of a repeated texture. Differentiate the two
         // independent weights using this face for both lanes.
@@ -285,9 +301,12 @@
         // threshold. Outside the fan, preserve native interpolation.
         if (any(e < 0)) return;
         // Gouraud colour uses the screen weights in this draw mode.
-        // Texture and depth clipping reconstruct a different fan. Its
-        // colours still come from native interpolation.
-        if (!directDXT5 && snappedZ && !clipped && m.s.shade == 2) {
+        if (!directDXT5 && snappedZ && clipped && m.s.shade == 2) {
+            v.diffuse = w.x*(colors[0].diffuse * rhw.x) + w.y*(colors[1].diffuse * rhw.y) +
+                        w.z*(colors[2].diffuse * rhw.z);
+            v.secondary = w.x*(colors[0].secondary * rhw.x) + w.y*(colors[1].secondary * rhw.y) +
+                          w.z*(colors[2].secondary * rhw.z);
+        } else if (!directDXT5 && snappedZ && m.s.shade == 2) {
             float4 d0 = float4(a.diffuse) * (1.f/255.f);
             float4 d1 = float4(first.diffuse) * (1.f/255.f);
             float4 d2 = float4(last.diffuse) * (1.f/255.f);
@@ -402,7 +421,7 @@
         float3 w;
         float inverse;
         if (!alphaWeights(a, b, c, state[v.material].viewport, v.depthRange, point, m,
-                          depth, true, e, w, inverse) || !indexedPS14 || any(e < 0)) return;
+                          depth, true, e, w, inverse, nullptr) || !indexedPS14 || any(e < 0)) return;
         float4 r = float4(gradientReciprocal(a.position.w), gradientReciprocal(b.position.w),
                           gradientReciprocal(c.position.w), 0.f);
         float2 u = float2(b.grid - a.grid) * (1.f / 256.f);

@@ -286,6 +286,82 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws)
     free(ref.gpu);
 }
 
+// Unequal W, screen-space Gouraud colours, specular RGB and vertex fog
+// across guard-plane cuts. Only the first triangle is non-degenerate.
+static void mesh_clipped_colour(bool replay)
+{
+    if (!replay && !rs8_metal_alpha_supported()) return;
+    enum { W = 128 };
+    typedef struct { float x, y, w; uint32_t diffuse, secondary; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB,
+        .cards = 1, .size = sizeof q, .width = W, .height = W, .vertices = 0x100000,
+        .bytes = 3*sizeof(Vertex), .stride = sizeof(Vertex), .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 192, .fvf = 0xc2,
+        .style = {.z = 1, .write_z = 1, .compare_z = 2, .shade = 2, .cull = 1,
+                  .fog_color = 0x214578, .stage = {.color = 1, .alpha = 1}}};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[10] = 0x3f000000;
+    const Vertex triangles[][3] = {
+        {{-4.321f, -2.791f, 1, 0xff224380, 0x19251510},
+         {3.925f, -3.211f, 2.5f, 0xffe29119, 0xab0d0321},
+         {.314f, 4.621f, 1.375f, 0xff439ed2, 0x4704231b}},
+        {{-2.153f, -1.397f, 1.25f, 0xff192c28, 0xc1122201},
+         {2.167f, -1.341f, .875f, 0xffc9412b, 0x212f0c17},
+         {.123f, 2.132f, 3.5f, 0xff426ace, 0x7b0b1931}},
+    };
+    for (unsigned pass = 0; pass < 8; ++pass) {
+        Vertex *v = (Vertex *)input;
+        uint16_t *index = (uint16_t *)(input + 0x10000);
+        for (unsigned j = 0; j < 3; ++j) {
+            v[j] = triangles[pass/4][j];
+            v[j].x *= v[j].w;
+            v[j].y *= v[j].w;
+            index[j] = (pass + (pass & 1 ? 3-j : j)) % 3;
+        }
+        q.style.fog = pass & 1;
+        q.style.specular = (pass >> 1) & 1;
+        RS8Target gpu, cpu;
+        assert(rs8_target(&gpu,NULL,1,&d,&q) && rs8_target(&cpu,NULL,1,&ref,&q));
+        memset(d.gpu, 0xff, ND2_GPU_BYTES);
+        memset(ref.gpu, 0xff, ND2_GPU_BYTES);
+        unsigned cached = rs8_metal_alpha_hits(false);
+        assert(rs8_mesh_triangles(&d, &gpu, &t, NULL));
+        RS8Queue copy = rs8_queue;
+        copy.view[0] = cpu.view[0];
+        assert(rs8_mesh_recover(&copy, 0));
+        RS8Stats before = rs8_stats;
+        mesh_error = replay;
+        rs8_flush();
+        mesh_error = false;
+        assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
+        if (rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(false) == cached + 1);
+        unsigned center = W/2 * gpu.view[0].stride + W/2;
+        assert(gpu.view[0].d24s8[center] == 0x800000ff && gpu.view[0].xrgb[center] != UINT32_MAX);
+        if (memcmp(ref.gpu, d.gpu, ND2_GPU_BYTES)) {
+            unsigned rgb = 0, depth = 0;
+            for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+                unsigned i = y*gpu.view[0].stride+x;
+                rgb += gpu.view[0].xrgb[i] != cpu.view[0].xrgb[i];
+                depth += gpu.view[0].d24s8[i] != cpu.view[0].d24s8[i];
+            }
+            fprintf(stderr, "Clipped colours %u replay %u differences %u RGB, %u D24S8\n",
+                    pass, replay, rgb, depth);
+            abort();
+        }
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+    free(ref.gpu);
+}
+
 // Shallow Gouraud ramps vary across both axes. Alternate between a
 // visible draw and fully occluded draws with and without stencil. Even
 // a failed depth comparison can modify stencil after the alpha test.
