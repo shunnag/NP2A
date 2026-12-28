@@ -272,6 +272,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 // ps_2_a also supports swizzles, gradients, predication
                 // and unlimited dependent reads.
                 out.ps20[0] = primary->ps2a ? 0x1f : primary->ps2b ? 0x10 : 0;
+                out.ps20[1] = primary->ps_dynamic ? RS8_PS2D_DEPTH : 0;
                 out.ps20[2] = primary->ps2b ? RS8_PS2X_TEMPS : RS8_PS20_TEMPS;
                 out.ps20[4] = primary->ps2b ? RS8_PS2X_SLOTS : RS8_PS20_SLOTS;
                 out.ps20[3] = primary->ps_static ? RS8_PS2F_REP : 0;

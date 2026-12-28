@@ -810,6 +810,26 @@ static void test_ps9(void)
     control[5] = 0xf00f0010;
     assert(!commands(&f,(BYTE *)control,sizeof control,NULL,&error));
     assert(f.active_ps == &full->fn.shader);
+    DWORD varying[] = {
+        0x10036, 28, 0, RS8_PS20,
+        0x0200001f,0x80000000,0xb00f0000,
+        0x02010029,0xb0000000,0xa0000001,
+        0x02000001,0x800f0000,0xa0e40001,42,
+        0x02000001,0x800f0000,0xa0e40002,43,
+        0x0200005b,0x800f0001,0x80e40000,
+        0x02000001,0x800f0800,0x80e40001,0xffff
+    };
+    varying[2] = sizeof varying - 12;
+    assert(!commands(&f,(BYTE *)varying,sizeof varying,NULL,&error));
+    assert(f.active_ps == &full->fn.shader);
+    f.ps_dynamic = TRUE;
+    assert(commands(&f,(BYTE *)varying,sizeof varying,NULL,&error));
+    assert(PS9(0x10038,28) && f.active_ps);
+    full = (PixelFunction2X *)f.active_ps;
+    assert(full->fn.page.size == RS8_PS2D_BLOCK);
+    varying[8] = 0xb0e40000; // if_comp operands must be scalar
+    assert(!commands(&f,(BYTE *)varying,sizeof varying,NULL,&error));
+    assert(f.active_ps == &full->fn.shader);
     assert(PS9(0x10038, 0, 0x10037, 28));
     free_blocks8(&f);
     free_pixels8(&f);

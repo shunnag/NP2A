@@ -10,7 +10,21 @@
 #define PS20_FLOOR __builtin_elementwise_floor
 #endif
 RS8_PIXEL_CODE(
-typedef struct { RS8Color r[RS8_PS20_T]; unsigned p0; } RS8PS20Lane;
+typedef struct { RS8Color r[RS8_PS20_T]; unsigned p0, hidden; } RS8PS20Lane;
+// Each lane keeps one bit per varying branch or call, followed by
+// four independent bits for lanes that broke out of a repeat. A bit
+// can be cleared only by the matching merge point.
+static inline unsigned rs8_ps20_join(PS_LOCAL RS8PS20Lane *r, unsigned lanes,
+                                     unsigned bit, unsigned toggle)
+{
+    unsigned live = 0;
+    for (unsigned j = 0; j < lanes; ++j) {
+        if (toggle & (1u << j)) r[j].hidden ^= bit;
+        else r[j].hidden &= ~bit;
+        if (!r[j].hidden) live |= 1u << j;
+    }
+    return live;
+}
 typedef struct {
     RS8Color dx, dy, sx, sy;
     RS8UV corner;
@@ -157,6 +171,7 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
         if (cube) side[j] = rs8_ps_cube(t, uv + j);
     }
     for (unsigned j = 0; j < lanes; ++j) {
+        if (r[j].hidden) continue;
         float lod = 0.f;
         RS8Color g = PS_SPLAT(0.f);
         if (vary) {
@@ -205,7 +220,7 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
     RS8PS20Grid grid = {step, colors.corner};
     unsigned lanes = (m->helpers & RS8_PS2A_QUAD) ? 4u : m->helpers ? 3u : 1u;
     for (unsigned j = 0; j < lanes; ++j) {
-        r[j].p0 = 0;
+        r[j].p0 = r[j].hidden = 0;
         for (unsigned k = 0; k < RS8_PS20_V; ++k) r[j].r[k] = PS_SPLAT(0.f);
         RS8Color c = *src, s = secondary;
         if (j & 1) { c += colors.dx; s += colors.sx; }
@@ -213,42 +228,80 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
         r[j].r[RS8_PS20_V] = PS_LIMIT(c, 0.f, 1.f);
         r[j].r[RS8_PS20_V+1] = PS_LIMIT(s, 0.f, 1.f);
     }
-    // Uniform flow keeps every helper at the same instruction, including
-    // through a branch containing dependent reads or derivatives.
+    // Visit both paths of a divergent branch. Inactive helpers retain
+    // their values until reconvergence, including across nested calls.
+    unsigned live = (1u << lanes) - 1u, varying = 0;
     unsigned calls = 0, loops = 0, pc = 0, executed = 0;
-    unsigned back[RS8_PS2F_CALL], left[RS8_PS2F_REP], end[RS8_PS2F_REP];
+    unsigned back[RS8_PS2F_CALL], left[RS8_PS2F_REP];
     while (pc < m->base.program.count) {
         if (++executed > RS8_PS2F_EXEC) return 0;
         PS_SHARED const RS8PSInstruction *i = m->inst + pc++;
-        unsigned op = i->op & 65535;
+        unsigned op = i->op & 255;
+        unsigned dynamic = i->op & RS8_PS2D_VARY;
+        unsigned condition = 0;
+        if (op == 41 || op == 45) {
+            for (unsigned j = 0; j < lanes; ++j) if (live & (1u << j)) {
+                RS8Color a = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[0]);
+                RS8Color b = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[1]);
+                condition |= (rs8_ps20_compare(i->op >> 16, a, b) & 1) << j;
+            }
+        } else if (op == 96 || (dynamic && (op == 26 || op == 40))) {
+            unsigned selector = i->src[0];
+            for (unsigned j = 0; j < lanes; ++j) {
+                unsigned b = (r[j].p0 >> ((selector & 7) - 1)) ^ (selector >> 3);
+                condition |= (b & 1) << j;
+            }
+            condition &= live;
+        }
         if (op == 25 || op == 26) {
-            if (i->src[0]) {
+            if (dynamic ? condition : live && i->src[0]) {
                 if (calls == RS8_PS2F_CALL) return 0;
-                back[calls++] = pc;
+                if (dynamic) {
+                    if (varying == RS8_PS2D_DEPTH) return 0;
+                    live = rs8_ps20_join(r, lanes, 1u << varying++, ~condition);
+                }
+                back[calls++] = pc | (dynamic ? 0x80000000u : 0u);
                 pc = i->dst;
             }
         } else if (op == 28) {
             if (!calls) break;
             pc = back[--calls];
+            if (pc & 0x80000000u) {
+                pc &= 0x7fffffffu;
+                if (!varying) return 0;
+                live = rs8_ps20_join(r, lanes, 1u << --varying, 0);
+            }
         } else if (op == 38) {
-            if (!i->src[0]) pc = i->dst;
+            if (!live || !i->src[0]) pc = i->dst;
             else {
                 if (loops == RS8_PS2F_REP) return 0;
                 left[loops] = i->src[0];
-                end[loops++] = i->dst;
+                ++loops;
             }
         } else if (op == 39) {
             if (!loops) return 0;
-            if (--left[loops - 1]) pc = i->dst;
-            else --loops;
+            if (live && --left[loops - 1]) pc = i->dst;
+            else live = rs8_ps20_join(r, lanes, 1u << (RS8_PS2D_DEPTH + --loops), 0);
+        } else if (dynamic && (op == 40 || op == 41)) {
+            if (varying == RS8_PS2D_DEPTH) return 0;
+            live = rs8_ps20_join(r, lanes, 1u << varying++, ~condition);
+        } else if (dynamic && (op == 42 || op == 43)) {
+            if (!varying) return 0;
+            live = rs8_ps20_join(r, lanes, 1u << (varying - 1), op == 42 ? 15u : 0u);
+            if (op == 43) --varying;
         } else if (op == 40 || op == 42) {
             if (!i->src[0]) pc = i->dst;
         } else if (op == 43) {
             continue;
-        } else if (op == 44) {
+        } else if (op == 44 || op == 45 || op == 96) {
             if (!loops) return 0;
-            pc = end[--loops];
-        } else if (op == 65) {
+            unsigned leave = op == 44 ? live : condition;
+            for (unsigned j = 0; j < lanes; ++j)
+                if (leave & (1u << j)) r[j].hidden |= 1u << (RS8_PS2D_DEPTH + loops - 1);
+            live &= ~leave;
+        } else if (!live) continue;
+        else if (op == 65) {
+            if (!(live & 1)) continue;
             if (!(rs8_ps20_mask(i->dst, i->op, r[0].p0) & 0xf0000)) continue;
             RS8Color a = rs8_ps20_arg(m, f, w, perspective, grid, r, 0, (i->dst & 255) | 0xe40000u);
             if (a.x < 0.f || a.y < 0.f || a.z < 0.f || a.w < 0.f) return 0;
@@ -263,6 +316,7 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
                 value[j] = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[0]);
             unsigned axis = op == 91 ? 1u : 2u;
             for (unsigned j = 0; j < 4; ++j) {
+                if (r[j].hidden) continue;
                 unsigned lo = (j & ~axis) | (colors.phase & axis);
                 RS8Color d = value[lo ^ axis] - value[lo];
                 rs8_ps20_put(r + j, rs8_ps20_mask(i->dst, i->op, r[j].p0), d);
@@ -271,9 +325,10 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
             // Extra colours are never sources or texture coordinates.
             // Capture the value now in case its source is reused later.
             unsigned slot = (i->dst & 255) - RS8_PS20_T;
-            if (extra && slot < 3)
+            if (extra && (live & 1) && slot < 3)
                 extra[slot] = PS_LIMIT(rs8_ps20_arg(m, f, w, perspective, grid, r, 0, i->src[0]), 0.f, 1.f);
         } else for (unsigned j = 0; j < lanes; ++j) {
+            if (r[j].hidden) continue;
             RS8Color a = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[0]);
             RS8Color b = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[1]);
             RS8Color v;

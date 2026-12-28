@@ -618,6 +618,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     unsigned features3 = p->registers[ND2_GPU_FEATURES3 / 4];
     p->ps2a = p->ps2b && nd2_features3(features3, ND2_PS2A);
     p->ps_static = p->ps2a && nd2_features3(features3, ND2_PS2_STATIC);
+    p->ps_dynamic = p->ps_static && nd2_features3(features3, ND2_PS2_DYNAMIC);
     p->vertex_formats = p->vs20 && nd2_features2(more, ND2_VERTEX_FORMATS);
     p->event_query = nd2_features2(more, ND2_QUERY_EVENT);
     p->occlusion_query = nd2_features2(more, ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION);

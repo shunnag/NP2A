@@ -94,6 +94,8 @@ static inline int rs8_ps20_parse(RS8PS20Info *out, RS8PSInstruction *instruction
                                   const unsigned *code, unsigned size, int extended,
                                   const RS8PS2Controls *flow)
 {
+    int dynamic = extended == 3 && flow;
+    if (dynamic) extended = 2;
     if ((unsigned)extended > 2) return 0;
     if (flow && (!instructions || extended != 2)) return 0;
     RS8PS2Block block = {.label = ~0u};
@@ -110,7 +112,10 @@ static inline int rs8_ps20_parse(RS8PS20Info *out, RS8PSInstruction *instruction
         const unsigned *a = code + at;
         at += len;
         unsigned control = (token >> 16) & 255;
-        if (op == 94 ? control < 1 || control > 6 : control && (op != 66 || control > 2)) return 0;
+        int branch_cmp = op == 41 || op == 45;
+        if (op == 94 || branch_cmp) {
+            if (control < 1 || control > 6) return 0;
+        } else if (control && (op != 66 || control > 2)) return 0;
         if (op == 30) { // label, no fallthrough from the preceding routine
             if (!flow || !block.returned || predicated || len != 1 ||
                 !rs8_vs20_flow_arg(a[0], 18, 2048)) return 0;
@@ -118,10 +123,20 @@ static inline int rs8_ps20_parse(RS8PS20Info *out, RS8PSInstruction *instruction
             continue;
         }
         if (block.returned) return 0;
-        if (op == 25 || op == 26 || op == 28 || (op >= 38 && op <= 44)) {
-            alu += (op == 26 || op == 38 || op == 40) ? 3 : (op == 25 || op == 39) ? 2 : 1;
+        if (op == 25 || op == 26 || op == 28 || (op >= 38 && op <= 45) || op == 96) {
+            alu += (op == 26 || op == 38 || op == 40 || branch_cmp || op == 96) ? 3 :
+                   (op == 25 || op == 39) ? 2 : 1;
             if (!flow || predicated || alu + tex > RS8_PS2X_SLOTS ||
-                !rs8_ps2f_emit(&block, instructions, out->count, flow, op, a, len)) return 0;
+                !rs8_ps2f_emit(&block, instructions, out->count, flow, op, a, len, dynamic)) return 0;
+            if (branch_cmp) {
+                if (len != 2) return 0;
+                RS8PSInstruction *i = instructions + out->count;
+                i->op |= control << 16;
+                for (unsigned j = 0; j < 2; ++j) {
+                    i->src[j] = rs8_ps20_source(a[j], 1, declared, temps, out);
+                    if (i->src[j] == ~0u || ((i->src[j] >> 16) & 255) % 85) return 0;
+                }
+            }
             ++out->count;
             continue;
         }
@@ -224,6 +239,7 @@ static inline int rs8_ps20_parse(RS8PS20Info *out, RS8PSInstruction *instruction
             i.src[index] = rs8_ps20_source(src, rows, declared, temps, out);
             if (i.src[index] == ~0u) return 0;
         }
+        if (predicated && (op == 66 || op == 91 || op == 92) && (i.src[0] & 255) < temps) return 0;
         if (extended ? alu + tex > RS8_PS2X_SLOTS : (alu > RS8_PS20_ALU || tex > RS8_PS20_TEX)) return 0;
         if (instructions) instructions[out->count] = i;
         ++out->count;

@@ -99,7 +99,30 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         memmove(code.code + at + sizeof sub/4, code.code + at + 4, (code.size - at - 4) * 4);
         memcpy(code.code + at, sub, sizeof sub);
         code.size += sizeof sub/4 - 4;
-        if (extended == 3) {
+        if (extended == 4) {
+            // Split neighbouring pixels, then let derivatives and
+            // dependent reads observe both sides of the merge.
+            const unsigned branch[] = {
+                0x02010029, 0xb0000007, 0xa000001d, // if_gt t7.x,c29.x
+                0x03000002, 0x80010001, 0x80e40001, 0xa055001d, 42,
+                0x02000001, 0x80020001, 0xa0aa001d, 43,
+                0x01000026, 0xf0e40000, 0x0201002d, 0xb0550007, 0xa0ff001d,
+                0x03000002, 0x80010001, 0x80e40001, 0xa0aa001d, 39,
+                0x0301005e, 0xb00f1000, 0xb0000007, 0xa000001d,
+                0x0200001a, 0xa0e41000, 0xbd001000
+            };
+            const unsigned subroutine[] = {28, 0x0100001e, 0xa0e41000,
+                                            0x02000001, 0x80010001, 0xa0ff001d, 28};
+            unsigned n = code.size;
+            memmove(code.code+at+sizeof branch/4, code.code+at, (n-at)*4);
+            memcpy(code.code+at, branch, sizeof branch);
+            n += sizeof branch/4;
+            memcpy(code.code+n, subroutine, sizeof subroutine);
+            n += sizeof subroutine/4;
+            s.constants[29] = (RS8Color){1.03125f, .75f, .25f, 1.03125f};
+            RS8PS2Controls controls = {.count={2}};
+            assert(rs8_ps20_parse(&info, s.inst, code.code, n, 3, &controls));
+        } else if (extended == 3) {
             // Let all four helpers compute derivatives in a subroutine.
             // One path takes an early break after callnz, the other
             // repeats the call three times before writing the outputs.
