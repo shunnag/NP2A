@@ -50,6 +50,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     if (primary && primary->d24s8) ++formats_offered;
     unsigned traditional = formats_offered;
     if (primary && primary->channel_textures) formats_offered += CHANNELS8;
+    unsigned packed = formats_offered;
+    if (primary && primary->float_textures) formats_offered += FLOATS9;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -334,7 +336,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
-        if (format > traditional) {
+        if (format > packed) {
+            f.dwFourCC = FIRST_FLOAT9 + args[4] - packed;
+            f.dwOperations = D3DFORMAT_OP_TEXTURE | D3DFORMAT_OP_CUBETEXTURE | D3DFORMAT_OP_VERTEXTEXTURE;
+        } else if (format > traditional) {
             // Texture operations only. Never make these formats display
             // modes or render targets. Preserve all earlier format indices.
             f.dwFourCC = channels8[args[4] - traditional].id;
@@ -376,7 +381,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         if (primary && primary->ddi9 && args[5] >= 0x900) {
             // GET_FORMAT also enumerates D16 and optionally D24S8 before
             // the channel textures. Their indices are not RS8 formats.
-            unsigned image = format > traditional ? RS8_L8 + args[4] - traditional :
+            unsigned image = format > packed ? RS8_R16F + args[4] - packed :
+                             format > traditional ? RS8_L8 + args[4] - traditional :
                              format < FORMATS ? format : 0;
             if (primary->volume && rs8_volume_format(image, primary->volume_formats))
                 f.dwOperations |= D3DFORMAT_OP_VOLUMETEXTURE;

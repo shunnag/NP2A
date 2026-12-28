@@ -33,7 +33,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant bool indexedPS20 = variant == 16;
     constant bool legacyMSAA = variant == 17;
     constant bool usePS = variant == 5 || directDXT5 || indexedPS14 || hasPS20 || indexedPS20 || legacyMSAA;
-    constant bool withDXT = variant == 1 || usePS || variant == 6 || variant == 8 || variant == 9 || variant == 11;
+    constant bool extendedFormat = variant == 1 || usePS || variant == 6 || variant == 8 || variant == 9 || variant == 11;
     constant bool baseOnly = variant == 2;
     constant bool rgb565 = variant == 3;
     constant bool levelZero = baseOnly || rgb565 || variant == 4;
@@ -91,6 +91,14 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return uint(rs8_wrap(p, n, tintARGB || directDXT5 ? 1u : mode));
     }
     inline float4 texel(device const uchar *p, uint f) {
+        if (extendedFormat && f >= RS8_R16F) {
+            if (f == RS8_R16F) return float4(float(*(device const half *)p), 1, 1, 1);
+            if (f == RS8_G16R16F) return float4(float2(*(device const packed_half2 *)p), 1, 1);
+            if (f == RS8_ABGR16F) return float4(*(device const packed_half4 *)p);
+            if (f == RS8_R32F) return float4(*(device const float *)p, 1, 1, 1);
+            if (f == RS8_G32R32F) return float4(float2(*(device const packed_float2 *)p), 1, 1);
+            return float4(*(device const packed_float4 *)p);
+        }
         if (f >= RS8_L8) {
             uint n = rs8_channel_bytes(f);
             uint v = n == 1 ? *p : n == 2 ? *(device const ushort *)p : *(device const uint *)p;
@@ -100,14 +108,14 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (f == 16)
             return max(float4(*(device const char4 *)p) * (1.0f / 127), -1.0f);
         if (f == 17)
-            return float4(max(float2(*(device const short2 *)p) * (1.0f / 32767), -1.0f), 0, 1);
+            return float4(max(float2(*(device const short2 *)p) * (1.0f / 32767), -1.0f), 1, 1);
         if (f >= 7) {
             uint v = f == 9 ? *(device const uint *)p : *(device const ushort *)p;
             uint bits = f == 8 ? 5 : 8, bias = 1u << (bits - 1), mask = bias * 2 - 1;
             int du = int((v & mask) ^ bias) - int(bias);
             int dv = int(((v >> bits) & mask) ^ bias) - int(bias);
             float scale = f == 8 ? 1.0f / 15 : 1.0f / 127;
-            float l = f == 8 ? (v >> 10) * (1.0f / 63) : ((v >> 16) & 255) * (1.0f / 255);
+            float l = f == 8 ? (v >> 10) * (1.0f / 63) : f == 7 ? 1.0f : ((v >> 16) & 255) * (1.0f / 255);
             return float4(max(-1.0f, float(du) * scale), max(-1.0f, float(dv) * scale), l, 1.0f);
         }
         if (f >= 5) return rgba(*(device const uint *)p | (f == 5 ? 0xff000000u : 0u));
@@ -122,8 +130,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             return rgba(*(device const uint *)(p + pitch * y + 4 * x));
         if (variant == 11) f = 10;
         if (rgb565) return expand(*(device const ushort *)(p + pitch * y + 2 * x), 1);
-        if (!withDXT || !blockFormat(f)) {
-            uint bytes = f >= RS8_L8 ? rs8_channel_bytes(f) : f == 5 || f == 6 || f == 9 || f > 15 ? 4 : 2;
+        if (!extendedFormat || !blockFormat(f)) {
+            uint bytes = extendedFormat && f >= RS8_R16F ? rs8_float_bytes(f) : f >= RS8_L8 ? rs8_channel_bytes(f) :
+                         f == 5 || f == 6 || f == 9 || f > 15 ? 4 : 2;
             return texel(p + pitch * y + bytes * x, f);
         }
         uint bytes = f == 10 ? 8 : 16;
@@ -154,6 +163,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         } else {
             pitch = extent >= 512 ? (im.pitch[2 + (level >> 1)] >> ((level & 1) * 16)) & 65535u : im.pitch[level];
         }
+        if (extendedFormat && extent >= 512) pitch <<= rs8_pitch_shift(im.format);
         uint x = addressTexel(p.x, dim.x, state.u);
         uint y = addressTexel(p.y, dim.y, state.v);
         device const uchar *base = ram + (level < 9 ? im.offset[level] : im.pitch[!full && level == 11 ? 8 : level - 9]);

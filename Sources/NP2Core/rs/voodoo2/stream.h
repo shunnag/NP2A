@@ -2,6 +2,7 @@
 // memory are valid only during a synchronous command. No host pointers.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
+#include "channels8.h"
 
 enum {
     RS8_COMMAND = 0x38445352, RS8_VERSION = 0x10000, RS8_VERSION_XRGB = 0x10001,
@@ -81,7 +82,7 @@ typedef struct {
         } large;
         // Only a 4096 edge needs a thirteenth level. Preserve all
         // thirteen addresses, including unrelated DirectDraw surfaces.
-        // Each DWORD-aligned pitch is 1..4096 words, stored minus one.
+        // Store 1..4096 units of max(4, bytes per texel), minus one.
         struct {
             unsigned tail[4];
             unsigned char low[13], high[7];
@@ -112,9 +113,9 @@ static inline unsigned rs8_pitch_at(const RS8Image *s, unsigned i)
 {
     if (rs8_full(s)) {
         unsigned hi = (s->full.high[i >> 1] >> (4 * (i & 1))) & 15;
-        return (1 + s->full.low[i] + (hi << 8)) << 2;
+        return (1 + s->full.low[i] + (hi << 8)) << (2 + rs8_pitch_shift(s->format));
     }
-    return rs8_large(s) ? s->large.pitch[i] : s->pitch[i];
+    return rs8_large(s) ? (unsigned)s->large.pitch[i] << rs8_pitch_shift(s->format) : s->pitch[i];
 }
 static inline void rs8_assign_offset(RS8Image *s, unsigned i, unsigned address)
 {
@@ -126,7 +127,12 @@ static inline void rs8_assign_offset(RS8Image *s, unsigned i, unsigned address)
 static inline int rs8_append_level(RS8Image *s, unsigned address, unsigned pitch)
 {
     unsigned i = s->levels;
-    if (i >= rs8_level_limit(s) || pitch > RS8_TEXTURE_PITCH) return 0;
+    unsigned shift = rs8_pitch_shift(s->format);
+    if (i >= rs8_level_limit(s) || pitch > ((unsigned)RS8_TEXTURE_PITCH << shift)) return 0;
+    if (rs8_large(s)) {
+        if (pitch & ((1u << shift) - 1)) return 0;
+        pitch >>= shift;
+    }
     if (rs8_full(s)) {
         if (!pitch || (pitch & 3)) return 0;
         unsigned code = (pitch >> 2) - 1;
@@ -145,7 +151,7 @@ typedef struct {
     unsigned u, v, mag, min, mip, coord;
 } RS8Stage;
 
-#include "channels8.h"
+
 #include "mip8.h"
 
 // Keep the stage layout and the original WRAP and CLAMP words intact.
@@ -339,6 +345,7 @@ _Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layou
 
 static inline unsigned rs8_pixel_bytes(unsigned format)
 {
+    if (format >= RS8_R16F) return rs8_float_bytes(format);
     if (format >= RS8_L8) return rs8_channel_bytes(format);
     if (format == RS8_Q8W8V8U8 || format == RS8_V16U16) return 4;
     if (format < RS8_565 || format > RS8_X8L8V8U8) return 0;
@@ -367,7 +374,8 @@ static inline int rs8_matches_image(unsigned op, unsigned format)
 {
     if (rs8_bump(op))
         return format >= (op == RS8_BUMP_LUMINANCE ? RS8_L6V5U5 : RS8_V8U8) && format <= RS8_X8L8V8U8;
-    return (format >= RS8_565 && format <= RS8_8888) || rs8_block_bytes(format) || rs8_channel_bytes(format);
+    return (format >= RS8_565 && format <= RS8_8888) || rs8_block_bytes(format) ||
+           rs8_channel_bytes(format) || rs8_float_bytes(format);
 }
 
 static inline int rs8_extent(unsigned n)
@@ -391,7 +399,7 @@ static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned en
         unsigned base = rs8_offset_at(s, i), pitch = rs8_pitch_at(s, i);
         unsigned columns = block ? (w + 3) / 4 : w;
         if (base < first || base > end || (base & ((block ? 4 : step) - 1)) || (pitch & (step - 1)) ||
-            pitch < columns * step || pitch > RS8_TEXTURE_PITCH ||
+            pitch < columns * step || pitch > ((unsigned)RS8_TEXTURE_PITCH << rs8_pitch_shift(s->format)) ||
             pitch * rs8_rows(s->format, h) > end - base) return 0;
         if (w == 1 && h == 1 && i + 1 < s->levels) return 0;
         if (w > 1) w >>= 1;

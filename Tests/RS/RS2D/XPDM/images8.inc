@@ -53,7 +53,8 @@ static const struct {
     {32, DDPF_RGB | DDPF_ALPHAPIXELS, 255, 0xff00, 0xff0000, 0xff000000},
     {33, DDPF_RGB, 255, 0xff00, 0xff0000, 0}
 };
-enum { CHANNELS8 = sizeof channels8 / sizeof channels8[0] };
+enum { CHANNELS8 = sizeof channels8 / sizeof channels8[0],
+       FIRST_FLOAT9 = 111, FLOATS9 = RS8_FLOAT_END - RS8_R16F };
 _Static_assert(CHANNELS8 == RS8_CHANNEL_END - RS8_L8, "channel format order");
 #endif
 
@@ -61,6 +62,10 @@ static DWORD format8(const DDPIXELFORMAT *p)
 {
     if (p->dwSize != sizeof(*p)) return 0;
 #ifdef RS_XPDM_DDI9
+    // D3DFMT_R16F through A32B32G32R32F have numeric FOURCCs only.
+    if (primary && primary->float_textures && p->dwFlags == DDPF_FOURCC &&
+        p->dwFourCC - FIRST_FLOAT9 < FLOATS9)
+        return RS8_R16F + p->dwFourCC - FIRST_FLOAT9;
     if (primary && primary->channel_textures) {
         // With DDPF_ALPHA alone the depth is sufficient. The NT5
         // runtime can leave the alpha mask zero on an A8 surface.
@@ -147,17 +152,23 @@ static BOOL texture_surface(const Display *p, PDD_SURFACE_LOCAL s)
     return p && image_extent(g->wWidth) && image_extent(g->wHeight) && local_format(p, s);
 }
 
-static BOOL texture_level(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD w, DWORD h,
-                          DWORD pool)
+static BOOL texture_allocation8(PDD_SURFACE_LOCAL s, DWORD pool)
 {
     const DWORD mask = DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY | DDSCAPS_ZBUFFER |
                        DDSCAPS_PRIMARYSURFACE | DDSCAPS_NONLOCALVIDMEM;
     if (!s || (s->ddsCaps.dwCaps & mask) != (DDSCAPS_TEXTURE | pool) || !s->lpGbl)
         return FALSE;
     DD_SURFACE_GLOBAL *g = s->lpGbl;
+    return pool != DDSCAPS_SYSTEMMEMORY || (g->fpVidMem >= 0x10000 && g->fpVidMem < 0x7fff0000u && g->lPitch > 0);
+}
+
+static BOOL texture_level(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD w, DWORD h,
+                          DWORD pool)
+{
+    if (!texture_allocation8(s, pool)) return FALSE;
+    DD_SURFACE_GLOBAL *g = s->lpGbl;
     if (w != g->wWidth || h != g->wHeight || image->levels >= RS8_WIDE_LODS) return FALSE;
     if (pool == DDSCAPS_SYSTEMMEMORY) {
-        if (g->fpVidMem < 0x10000 || g->fpVidMem >= 0x7fff0000u || g->lPitch <= 0) return FALSE;
         if (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) {
             DWORD format = local_format(p, s);
             if (!format || (image->format && format != image->format)) return FALSE;

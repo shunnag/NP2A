@@ -64,7 +64,8 @@ static inline bool nd2_features2(uint32_t value, uint32_t bits)
 // The first two feature words are full. Use a new signature so a
 // mirrored register cannot enable an extended shader instruction.
 enum { ND2_FEATURE_TAG3 = 0x52330000, ND2_PS2A = 1, ND2_PS2_STATIC = 2, ND2_PS2_DYNAMIC = 4,
-       ND2_SMOOTH_565 = 8, ND2_ANISOTROPY16 = 16, ND2_TEXTURE_4K = 32, ND2_PROJECTED = 64, ND2_SM30 = 128 };
+       ND2_SMOOTH_565 = 8, ND2_ANISOTROPY16 = 16, ND2_TEXTURE_4K = 32, ND2_PROJECTED = 64, ND2_SM30 = 128,
+       ND2_FLOAT_TEXTURES = 256 };
 
 static inline bool nd2_features3(uint32_t value, uint32_t bits)
 {

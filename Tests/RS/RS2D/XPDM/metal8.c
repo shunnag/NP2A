@@ -690,7 +690,7 @@ static void geometry_test(unsigned cards, unsigned extra, bool replay, bool bloc
         tg += now() - mid;
         tc += mid - start;
     }
-    assert(rs8_queue.region.faces == layers * per_layer && !!(rs8_queue.region.features & RS8_NEEDS_DXT) == blocks);
+    assert(rs8_queue.region.faces == layers * per_layer && !!(rs8_queue.region.features & RS8_NEEDS_EXTENDED) == blocks);
     assert(rs8_queue.refs <= RS8_REFS && rs8_queue.materials == layers);
     if (cards == 2) reject_large(&test, &q, v);
     memset(ram, 0xdd, XPDM_BYTES);
@@ -1288,7 +1288,7 @@ int main(void)
     puts("RS-GPU Glide fog + independent Z/W, 262144 pixels exact on Metal, compute and replay");
     for (unsigned mask = 0; mask < 8; ++mask) metal_pixel_fog(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU Z/W linear, exp and exp2 fog, 262144 pixels exact on Metal, compute and replay");
-    for (unsigned mask = 0; mask < 8; ++mask) metal_channels(mask & 1, mask & 2, mask & 4);
+    for (unsigned mask = 0; mask < 32; ++mask) metal_channels(mask & 1, mask & 2, mask & 4, mask >> 3);
     puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");
     metal_eye_depth(false);
     metal_eye_depth(true);

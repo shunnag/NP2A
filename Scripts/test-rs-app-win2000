@@ -235,8 +235,10 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False,
                  glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
                  d3d9=False, software=False, lockz=False, pixel_fog=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
-                 aawin=False, aargb=False, chain=False, aatex=False, **probes):
+                 aawin=False, aargb=False, chain=False, aatex=False, fptex=False, **probes):
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
+    require(not fptex or (d3d9 and not aa and not any(probes.values()) and not lockz and not pixel_fog),
+            "Floating-point textures require the base Direct3D 9 test")
     require(not resolve or (d3d9 and aa and not aawin), "Offscreen resolve requires full-screen Direct3D 9 AA")
     require(not resolve_alpha or resolve, "Multisample alpha requires offscreen resolve")
     require(not centroid or resolve_alpha, "Centroid probe includes offscreen alpha")
@@ -280,6 +282,13 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         frames, per_frame, calls = dx8_layout(boards)[2], 6 * 2 * 32, 12
     faces = frames * per_frame
     minimum_draws = frames * calls
+    if fptex:
+        # Nine further passes per mode. R/G/B and alpha strips for two
+        # signed and six floating formats, plus four strips per VS lookup.
+        frames += 6 * 9
+        extra = 6 * (2*2 + 7*6*2 + 6*4)
+        minimum_draws += extra
+        faces += 2 * extra
     if lockz:
         # One strip after an inset D16 write in each of the six modes.
         faces += 12
@@ -799,11 +808,11 @@ def check_d3d9_rows(rows, software):
     require(count == 768, "Expected 768 RSDX9 rows")
 
 
-def check_d3d9(image, software, lockz=False, pixel_fog=False, **probes):
+def check_d3d9(image, software, lockz=False, pixel_fog=False, fptex=False, **probes):
     check_d3d9_rows(screen_rows(image, 1024, 768), software)
     vp = "software" if software else "hardware"
     n = dx9_counts(probes)
-    frames = DX9_FRAMES + sum(n.values())
+    frames = DX9_FRAMES + sum(n.values()) + 54 * fptex
     readbacks = n["surfaces"] + n["rtt"] // 2 + n["alpha"]
     if probes.get("mrt"):
         readbacks += 4 * 6
@@ -817,7 +826,7 @@ def check_d3d9(image, software, lockz=False, pixel_fog=False, **probes):
 
 def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False,
                        mrt=False, volume=False, vs2x=False, ps2b=False, ps2a=False, psflow=False, psdynamic=False,
-                       shared=False, inst=False, project=False, vs30=False, ps30=False, hlsl=False):
+                       shared=False, inst=False, project=False, vs30=False, ps30=False, hlsl=False, fptex=False):
     # The device capabilities alone do not prove that the guest issued
     # the second phase, depth write or all six sampler bindings.
     loader = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))["load_trace"]
@@ -825,6 +834,10 @@ def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, 
     with log.open(encoding="ascii") as stream:
         for event in loader(stream):
             last = event
+    if fptex:
+        require(last.get("vs20_draws") == (0 if software else 144), "Unexpected FP vertex lookup count")
+        require(last.get("ps20_draws") == 672, "Unexpected FP pixel lookup count")
+        return
     totals = ("pixel_shaders", "two_phase", "shader_depth", "six_samplers")
     target = (84, 12, 18, 6) if ps20 else (60 if vs20 else 36, 12, 12, 6)
     if mesh:
@@ -1396,7 +1409,10 @@ def playback(args, binary, path, profile=None):
                 passes = 14 if args.rsdx9_centroid else 6 if args.rsdx9_resolve_alpha else 4
                 print(f"Direct3D 9: {passes} offscreen resolves, {passes * 128**2:,} additional guest pixels match")
         else:
-            check_d3d9(capture, args.rsdx9_sw, lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog, **probes)
+            check_d3d9(capture, args.rsdx9_sw, lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog,
+                       fptex=args.rsdx9_fptex, **probes)
+        if args.rsdx9_fptex and args.gpu_log:
+            check_shader_draws(args.gpu_log, software=args.rsdx9_sw, fptex=True)
         if args.rsdx9_ps14 and args.gpu_log:
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20,
                                args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt,
@@ -1404,7 +1420,7 @@ def playback(args, binary, path, profile=None):
                                args.rsdx9_psdynamic, args.rsdx9_shared, args.rsdx9_inst, args.rsdx9_project,
                                args.rsdx9_vs30, args.rsdx9_ps30, args.rsdx9_hlsl)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
-                     lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog, aa=args.rsdx9_aa,
+                     lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog, aa=args.rsdx9_aa, fptex=args.rsdx9_fptex,
                      chain=args.rsdx9_chain, resolve=args.rsdx9_resolve, centroid=args.rsdx9_centroid, aatex=args.rsdx9_aatex,
                      game_modes=args.game_modes,
                      resolve_alpha=args.rsdx9_resolve_alpha, aawin=args.rsdx9_aawin, aargb=args.rsdx9_aargb,
@@ -1487,6 +1503,7 @@ def options(argv=None, *, training=False):
     probe.add_argument("--rsdx8-fd", type=int, metavar="FRAME", help="build and run the Direct3D 8 pixel checks")
     probe.add_argument("--rsdx9-fd", type=int, metavar="FRAME", help="test the system Direct3D 9 HAL on RS-GPU")
     p.add_argument("--rsdx9-sw", action="store_true", help="use Direct3D 9 software vertex processing")
+    p.add_argument("--rsdx9-fptex", action="store_true", help="test signed UV and FP16/32 texture sampling (0.8.58)")
     p.add_argument("--rsdx9-fog", action="store_true", help="test Z/W pixel fog with the base Direct3D 9 probes")
     p.add_argument("--rsdx9-lockz", action="store_true", help="test lockable D16 with the base Direct3D 9 probes")
     p.add_argument("--rsdx9-chain", action="store_true", help="check 2-4 full-screen pages with FLIP and multisample DISCARD")
@@ -1647,7 +1664,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "fog"):
+    for name in ("lockz", "fog", "fptex"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")

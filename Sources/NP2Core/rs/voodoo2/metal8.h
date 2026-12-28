@@ -11,7 +11,7 @@ static const unsigned rs8_sizes[] = {
 enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
 static id<MTLBuffer> rs8_buffers[RS8Buffers], rs8_output_buffer;
 // Match the Metal function constants in shader8.h.
-enum { RS8_GENERAL = 0, RS8_DXT = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_LAYERS = 4,
+enum { RS8_GENERAL = 0, RS8_EXTENDED = 1, RS8_BASE = 2, RS8_LAYER_565 = 3, RS8_BASE_LAYERS = 4,
        RS8_PIXEL = 5, RS8_VARIANTS, RS8_DIRECT_DXT5 = 13, RS8_PIXEL20 = 15, RS8_MSAA = 17 };
 static id<MTLComputePipelineState> rs8_pipelines[RS8_MSAA + 1];
 static id<MTLRenderPipelineState> rs8_render[RS8_MSAA + 1], rs8_large_face[RS8_VARIANTS];
@@ -259,7 +259,7 @@ static void rs8_compile(id<MTLDevice> device)
     });
     if (rs8_pipelines[RS8_GENERAL]) {
         static const unsigned variants[] = {
-            RS8_PIXEL20, RS8_MSAA, RS8_DXT, RS8_BASE, RS8_LAYER_565, RS8_BASE_LAYERS,
+            RS8_PIXEL20, RS8_MSAA, RS8_EXTENDED, RS8_BASE, RS8_LAYER_565, RS8_BASE_LAYERS,
             RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT, RS8_DIRECT_DXT5
         };
         enum { Count = sizeof variants / sizeof variants[0] };
@@ -367,7 +367,7 @@ static unsigned rs8_variant(const RS8Region *r)
     default:
         kind = (r->features & RS8_PIXEL_PROGRAM20) ? RS8_PIXEL20 :
                (r->features & RS8_PIXEL_PROGRAM) ? RS8_PIXEL :
-               (r->features & RS8_NEEDS_DXT) ? RS8_DXT : RS8_GENERAL;
+               (r->features & RS8_NEEDS_EXTENDED) ? RS8_EXTENDED : RS8_GENERAL;
         break;
     }
     return kind;
@@ -412,7 +412,7 @@ static unsigned rs8_material_pipeline(const RS8Material *m, unsigned fallback, c
         const RS8Image *im = i == 0 ? &m->image : i == 1 ? &m->next.image : &m->third.image;
         if (i && rs8_active(im)) flags |= RS8_NEEDS_LAYERS;
         if (!im->levels) continue;
-        if (rs8_block_bytes(im->format)) flags |= RS8_NEEDS_DXT;
+        if (rs8_extended_format(im->format)) flags |= RS8_NEEDS_EXTENDED;
         if (im->format != RS8_565) flags |= RS8_NON_565;
         const RS8Stage *stage = i == 0 ? &m->style.stage : i == 1 ? &m->next.stage : &m->third.stage;
         if (im->levels > 1 && (stage->mip & 3u) > 1) flags |= RS8_NEEDS_LEVELS;
@@ -480,7 +480,7 @@ static bool rs8_render_run(const RS8Region *r, unsigned kind, bool defer)
             [encoder setFragmentBufferOffset:f[i].material * sizeof(RS8Material) atIndex:1];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:i*3 vertexCount:3];
         }
-    } else if (kind == RS8_PIXEL20 || kind == RS8_PIXEL || kind == RS8_DXT || kind == RS8_GENERAL) {
+    } else if (kind == RS8_PIXEL20 || kind == RS8_PIXEL || kind == RS8_EXTENDED || kind == RS8_GENERAL) {
         const RS8Face *faces = rs8_buffers[0].contents;
         const RS8Material *materials = rs8_buffers[1].contents;
         // The allocator appends one material for each nonempty draw.
@@ -522,7 +522,7 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
         }
         id<MTLComputePipelineState> chosen = rs8_pipelines[kind];
 #ifndef RS8_VERIFY
-        if (!chosen && kind != RS8_DXT && kind != RS8_PIXEL && kind != RS8_PIXEL20 && kind != RS8_MSAA)
+        if (!chosen && kind != RS8_EXTENDED && kind != RS8_PIXEL && kind != RS8_PIXEL20 && kind != RS8_MSAA)
             chosen = rs8_pipelines[RS8_GENERAL];
 #endif
         if (!chosen) return false;

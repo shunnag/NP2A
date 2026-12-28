@@ -42,18 +42,48 @@ static inline RS8Color rs8_delta(unsigned v, unsigned format)
     }
     if (format == RS8_V16U16)
         return (RS8Color){fmaxf(-1.f, (int16_t)v * (1.f / 32767)),
-                          fmaxf(-1.f, (int16_t)(v >> 16) * (1.f / 32767)), 0, 1};
+                          fmaxf(-1.f, (int16_t)(v >> 16) * (1.f / 32767)), 1, 1};
     bool small = format == RS8_L6V5U5;
     unsigned bits = small ? 5 : 8, bias = 1u << (bits - 1), mask = bias * 2 - 1;
     int du = (int)((v & mask) ^ bias) - (int)bias;
     int dv = (int)(((v >> bits) & mask) ^ bias) - (int)bias;
     float scale = small ? 1.f / 15 : 1.f / 127;
-    float l = small ? (v >> 10) * (1.f / 63) : ((v >> 16) & 255) * (1.f / 255);
+    float l = small ? (v >> 10) * (1.f / 63) : format == RS8_V8U8 ? 1.f : ((v >> 16) & 255) * (1.f / 255);
     return (RS8Color){fmaxf(-1.f, du * scale), fmaxf(-1.f, dv * scale), l, 1.f};
+}
+
+// Expand binary16 directly, including signed zero and subnormals. A
+// declaration may be unaligned and must not require a native half type.
+static inline float rs8_half(uint16_t h)
+{
+    unsigned sign = (h & 0x8000u) << 16, exponent = h >> 10 & 31;
+    unsigned fraction = h & 1023;
+    if (!exponent) return (float)fraction * (sign ? -0x1p-24f : 0x1p-24f);
+    unsigned e = exponent == 31 ? 255 : exponent + 112;
+    uint32_t bits = sign | (e << 23) | (fraction << 13);
+    float value;
+    memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
+static inline RS8Color rs8_float_texel(const uint8_t *p, unsigned format)
+{
+    // D3D9 fills every missing component of R and RG textures with 1.
+    RS8Color v = {1, 1, 1, 1};
+    unsigned bytes = rs8_float_bytes(format);
+    if (format >= RS8_R32F) {
+        memcpy(&v, p, bytes);
+    } else {
+        uint16_t word[4];
+        memcpy(word, p, bytes);
+        for (unsigned i = 0; i < bytes / 2; ++i) v[i] = rs8_half(word[i]);
+    }
+    return v;
 }
 
 static inline RS8Color rs8_texel(const uint8_t *p, unsigned format)
 {
+    if (format >= RS8_R16F) return rs8_float_texel(p, format);
     uint32_t c = 0;
     if (format >= RS8_L8) {
         memcpy(&c, p, rs8_channel_bytes(format));

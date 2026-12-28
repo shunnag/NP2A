@@ -492,7 +492,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     m->third.stage = r->third.stage;
     memcpy(m->bump, r->bump, sizeof m->bump);
     for (unsigned i = 0; i < 3; ++i) {
-        if (image[i]->levels && rs8_block_bytes(image[i]->format)) b->features |= RS8_NEEDS_DXT;
+        if (image[i]->levels && rs8_extended_format(image[i]->format)) b->features |= RS8_NEEDS_EXTENDED;
         if (i && rs8_active(image[i])) b->features |= RS8_NEEDS_LAYERS;
         if (image[i]->levels && image[i]->format != RS8_565) b->features |= RS8_NON_565;
         const RS8Stage *stage = i == 2 ? &m->third.stage : i == 1 ? &m->next.stage : &m->style.stage;

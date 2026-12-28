@@ -1,4 +1,4 @@
-// Unsigned texture formats. CPU, NT5 and MSL use the same wire codes
+// Integer and float formats. CPU, NT5 and MSL use the same wire codes
 // and byte counts. The signed and DXT formats retain their original IDs.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #ifndef RS8_CHANNEL_CODE
@@ -22,6 +22,24 @@ static inline unsigned rs8_channel_bytes(unsigned f)
 {
     if (f < RS8_L8 || f >= RS8_CHANNEL_END) return 0;
     return f <= RS8_R332 ? 1u : f <= RS8_L16 ? 2u : 4u;
+}
+
+// Floating-point textures carry unclamped shader inputs. The three
+// formats of each precision store R, RG or RGBA in memory order.
+enum {
+    RS8_R16F = 32, RS8_G16R16F, RS8_ABGR16F, RS8_R32F, RS8_G32R32F, RS8_ABGR32F, RS8_FLOAT_END
+};
+static inline unsigned rs8_float_bytes(unsigned f)
+{
+    if (f < RS8_R16F || f >= RS8_FLOAT_END) return 0;
+    return f < RS8_R32F ? 2u << (f - RS8_R16F) : 4u << (f - RS8_R32F);
+}
+
+// Wide texels scale the packed pitch in RS8Image. Preserve the layout
+// and every value for existing formats, including block compression.
+static inline unsigned rs8_pitch_shift(unsigned f)
+{
+    return f == RS8_ABGR32F ? 2u : f == RS8_G32R32F || f == RS8_ABGR16F ? 1u : 0u;
 }
 
 // A8 has zero RGB. Luminance is broadcast to RGB. Undefined alpha

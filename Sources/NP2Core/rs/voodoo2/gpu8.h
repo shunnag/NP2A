@@ -65,9 +65,16 @@ typedef struct {
     RS8Rect scissor; // Absolute coordinates. Zero right edge disables the test.
     unsigned blend[3], mask; // Colour outputs 1..3, synchronous compute only.
 } RS8Region;
-enum { RS8_NEEDS_DXT = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
+enum { RS8_NEEDS_EXTENDED = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
        RS8_WIDE_TARGET = 32, RS8_RENDER = 64, RS8_PIXEL_PROGRAM20 = 128, RS8_WIDE_DEPTH = 256,
        RS8_POSITION_SHIFT = 9, RS8_POSITION_MASK = 127u << RS8_POSITION_SHIFT };
+
+// Use the existing DXT pipelines for floating-point textures too. This
+// keeps both decoders out of the common uncompressed integer paths.
+static inline bool rs8_extended_format(unsigned format)
+{
+    return rs8_block_bytes(format) || rs8_float_bytes(format);
+}
 
 #include "centroid8.h"
 

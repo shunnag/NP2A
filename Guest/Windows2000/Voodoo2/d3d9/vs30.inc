@@ -12,12 +12,28 @@ static DWORD vs30_color(unsigned pass)
     return expected_rgb[pass - VS30_MOVE];
 }
 
-static BOOL draw_vs30(unsigned pass)
+static BOOL vs30_bind_color(void)
 {
     static const D3DVERTEXELEMENT9 input[] = {
         {0,0,D3DDECLTYPE_FLOAT4,D3DDECLMETHOD_DEFAULT,D3DDECLUSAGE_POSITION,0},
         D3DDECL_END()
     };
+    if (!vs30_decl)
+        TRY("VS30 declaration", IDirect3DDevice9_CreateVertexDeclaration(dev,input,&vs30_decl));
+    static const DWORD copy[] = {
+        D3DPS_VERSION(3,0),
+        0x0200001f,0x8000000a,0x900f0000,
+        0x02000001,0x800f0800,0x90e40000,D3DPS_END()
+    };
+    if (!vs30_copy) TRY("VS30 paired PS", IDirect3DDevice9_CreatePixelShader(dev,copy,&vs30_copy));
+    TRY("VS30 colour", IDirect3DDevice9_SetPixelShader(dev,vs30_copy));
+    TRY("VS30 no texture", IDirect3DDevice9_SetTexture(dev,0,NULL));
+    TRY("VS30 input", IDirect3DDevice9_SetVertexDeclaration(dev,vs30_decl));
+    return TRUE;
+}
+
+static BOOL draw_vs30(unsigned pass)
+{
     static const DWORD simple[] = {
         D3DVS_VERSION(3,0),
         0x0200001f,0x80000000,0x900f0000,
@@ -40,19 +56,9 @@ static BOOL draw_vs30(unsigned pass)
     DWORD sampler = D3DVERTEXTEXTURESAMPLER0 + unit;
     texture_read[12] += unit;
     texture_read[19] += unit;
-    if (!vs30_decl)
-        TRY("VS30 declaration", IDirect3DDevice9_CreateVertexDeclaration(dev,input,&vs30_decl));
     if (!vs30_shader[k])
         TRY("VS30 shader", IDirect3DDevice9_CreateVertexShader(dev,k ? texture_read : simple,&vs30_shader[k]));
-    static const DWORD copy[] = {
-        D3DPS_VERSION(3,0),
-        0x0200001f,0x8000000a,0x900f0000,
-        0x02000001,0x800f0800,0x90e40000,D3DPS_END()
-    };
-    if (!vs30_copy) TRY("VS30 paired PS", IDirect3DDevice9_CreatePixelShader(dev,copy,&vs30_copy));
-    TRY("VS30 colour", IDirect3DDevice9_SetPixelShader(dev,vs30_copy));
-    TRY("VS30 no texture", IDirect3DDevice9_SetTexture(dev,0,NULL));
-    TRY("VS30 input", IDirect3DDevice9_SetVertexDeclaration(dev,vs30_decl));
+    if (!vs30_bind_color()) return FALSE;
     TRY("VS30 program", IDirect3DDevice9_SetVertexShader(dev,vs30_shader[k]));
     const float value[] = {0.f,-1.f,2.f,1.f};
     const float coord[] = {.125f,.125f,0.f,k == 1 ? -1.f : k == 2 ? 1.f : 0.f};

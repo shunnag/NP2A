@@ -37,6 +37,60 @@ static unsigned channel_reference(unsigned f, unsigned v)
     return (a << 24) | (r << 16) | (g << 8) | b;
 }
 
+// Decode every binary16 bit pattern from an unaligned byte array. The
+// reference uses ldexp instead of constructing a binary32 bit pattern.
+static void check_float_textures(void)
+{
+    for (unsigned code = 0; code <= 65535; ++code) {
+        uint8_t v[3] = {0, code & 255, code >> 8};
+        RS8Color c = rs8_texel(v+1, RS8_R16F);
+        unsigned e = (code >> 10) & 31, f = code & 1023;
+        assert(c.y == 1 && c.z == 1 && c.w == 1);
+        if (e == 31 && f) assert(isnan(c.x));
+        else {
+            float x = e == 31 ? INFINITY : ldexpf(e ? 1024+f : f, e ? (int)e-25 : -24);
+            assert(c.x == (code >> 15 ? -x : x));
+            assert(!!signbit(c.x) == (int)(code >> 15));
+        }
+    }
+
+    static const unsigned sizes[] = {2, 4, 8, 4, 8, 16};
+    static const unsigned widths[] = {3, 511, 512, 2048, 4095, 4096};
+    static const uint16_t words[] = {0xb800, 0x3e00, 0x3400, 0x3a00};
+    static const float values[] = {-.5f, 1.5f, .25f, .75f};
+    for (unsigned f = RS8_R16F; f < RS8_FLOAT_END; ++f) {
+        unsigned bytes = sizes[f-RS8_R16F];
+        assert(rs8_pixel_bytes(f) == bytes && !rs8_block_bytes(f));
+        assert(rs8_matches_image(2, f) && !rs8_matches_image(RS8_BUMP, f) && !rs8_srgb_format(f));
+        uint8_t *data = malloc(bytes+1);
+        assert(data);
+        if (f < RS8_R32F) memcpy(data+1, words, bytes);
+        else memcpy(data+1, values, bytes);
+        RS8Color v = rs8_texel(data+1, f);
+        for (unsigned i = 0; i < 4; ++i)
+            assert(v[i] == (i < bytes / (f < RS8_R32F ? 2 : 4) ? values[i] : 1));
+        free(data);
+
+        for (unsigned j = 0; j < sizeof widths / sizeof *widths; ++j) {
+            RS8Image im = {.width=widths[j], .height=2, .format=f};
+            unsigned base = 16;
+            for (unsigned w = im.width; w; w >>= 1) {
+                unsigned pitch = (bytes*w + 15) & ~15u;
+                unsigned level = im.levels;
+                assert(rs8_append_level(&im, base, pitch));
+                assert(rs8_pitch_at(&im, level) == pitch && rs8_offset_at(&im, level) == base);
+                base += pitch * (level ? 1 : 2);
+            }
+            assert(rs8_image_valid(&im, 16, base) && !rs8_image_valid(&im, 16, base - 1));
+            assert(rs8_pitch_at(&im, 0) == ((bytes*im.width + 15) & ~15u));
+            im.levels = 0;
+            assert(!rs8_append_level(&im, 16, 65540));
+        }
+    }
+    assert(!rs8_pixel_bytes(RS8_FLOAT_END) && !rs8_float_bytes(RS8_L8));
+    puts("RS-GPU: binary16, FP16/32 channels, missing components and wide mip pitches OK");
+}
+
 static void check_channel_textures(void)
 {
     unsigned checked = 0;

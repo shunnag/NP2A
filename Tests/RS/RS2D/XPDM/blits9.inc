@@ -13,7 +13,8 @@ static BOOL transfer9(const Upload9 *, unsigned);
 // Do not guess a format or discard equal-sized attachments.
 typedef struct {
     DWORD base;
-    unsigned short width, height, pitch;
+    unsigned short width, height;
+    DWORD pitch; // A 4096-wide RGBA32F row occupies 65536 bytes.
 } StoredLevel9;
 typedef struct {
     unsigned count;
@@ -102,6 +103,9 @@ static BOOL texture_source9(RS8Image *out, const Staging9 *entry, unsigned forma
 {
     if (!entry->row_count) {
         vertex_copy8(out,&entry->image,sizeof *out);
+        // A packed descriptor cannot be reinterpreted with larger pitch
+        // units. Untyped wide float sources must use the raw rows below.
+        if (!out->format && rs8_large(out) && rs8_pitch_shift(format)) return FALSE;
         if (!out->format) out->format = format;
         return out->format == format;
     }

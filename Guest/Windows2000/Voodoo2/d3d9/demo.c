@@ -17,7 +17,7 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
+static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, fptex;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
 static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
@@ -43,7 +43,8 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        PROJ_Z, PROJ_W, PROJ_MIP, PROJ_PS, VS30_MOVE, VS30_BASE, VS30_LOD, VS30_LAST,
        PS30_HIGH, PS30_DEF, PS30_POS, PS30_FACE, PS30_REVERSE, PS30_EXPLICIT, PS30_PAIR, PS30_INDEX,
        PS30_GOURAUD, PS30_SPECULAR, PS30_CLIP, PS30_NOCLIP, PS30_POINT, PS30_CENTER, PS30_BARE, PS30_SPRITE, PS30_PLAIN,
-       HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP };
+       HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP,
+       FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -169,10 +170,12 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "stencil.inc"
 #include "address.inc"
 #include "channels.inc"
+
 #include "srgb.inc"
 #include "lod.inc"
 #include "projection.inc"
 #include "vs30.inc"
+#include "fptex.inc"
 #include "ps30.inc"
 #include "hlsl.inc"
 #include "aniso.inc"
@@ -206,7 +209,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass >= HLSL_LIGHT) rgb = hlsl_color(pass, x, y);
+            if (pass >= FP_SIGNED) rgb = fp_color(pass, x, y);
+            else if (pass >= HLSL_LIGHT) rgb = hlsl_color(pass, x, y);
             else if (pass >= PS30_HIGH) rgb = ps30_color(pass, x, y);
             else if (pass >= VS30_MOVE) rgb = vs30_color(pass);
             else if (pass >= PROJ_Z) rgb = projected_color(pass, x);
@@ -293,6 +297,7 @@ static BOOL mode(IDirect3D9 *api)
     pp.AutoDepthStencilFormat = lockz ? D3DFMT_D16_LOCKABLE : stencil ? D3DFMT_D24S8 : D3DFMT_D16;
     if (vs30 && !software) TRY("VS30 texture format", IDirect3D9_CheckDeviceFormat(api,0,D3DDEVTYPE_HAL,
         pp.BackBufferFormat,D3DUSAGE_QUERY_VERTEXTEXTURE,D3DRTYPE_TEXTURE,D3DFMT_A8R8G8B8));
+    if (fptex && !fp_formats(api, pp.BackBufferFormat)) return FALSE;
     if (srgb && !srgb_formats(api, pp.BackBufferFormat)) return FALSE;
     if (autogen && !check_autogen(api, pp.BackBufferFormat)) return FALSE;
     if (volumes && !check_volumes(api, pp.BackBufferFormat)) return FALSE;
@@ -362,7 +367,7 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP,
+    static const unsigned all_tests[] = {HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP,
                                      PS30_HIGH, PS30_DEF, PS30_POS, PS30_FACE, PS30_REVERSE,
                                      PS30_EXPLICIT, PS30_PAIR, PS30_INDEX, PS30_GOURAUD, PS30_SPECULAR,
                                      PS30_CLIP, PS30_NOCLIP, PS30_POINT, PS30_CENTER, PS30_BARE, PS30_SPRITE, PS30_PLAIN,
@@ -392,7 +397,10 @@ static BOOL mode(IDirect3D9 *api)
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    static const unsigned fp_tests[] = {FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
+    const unsigned *tests = fptex ? fp_tests : all_tests;
+    unsigned count = fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
+    unsigned first = fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -402,7 +410,7 @@ static BOOL mode(IDirect3D9 *api)
                      ps14 ? SIX : ps13 ? SHADER13 : extended ? DYNAMIC : FLAT;
     unsigned start = 0;
     while (tests[start] != first) ++start;
-    for (unsigned step = start; step < sizeof tests / sizeof tests[0]; ++step) {
+    for (unsigned step = start; step < count; ++step) {
         unsigned pass = tests[step];
         BOOL pixel = pass == PIXEL20 || pass == LOOKUP20 || (pass >= PS_LONG && pass < SHARED_TYPE);
         BOOL output = pass == COLOR_MASK || pass == BLENDING || pass == BIASED || pass == CONSTANT_BLEND;
@@ -437,7 +445,8 @@ static BOOL mode(IDirect3D9 *api)
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = pass >= HLSL_LIGHT ? draw_hlsl(pass) :
+        BOOL ok = pass >= FP_SIGNED ? draw_fp(pass) :
+                  pass >= HLSL_LIGHT ? draw_hlsl(pass) :
                   pass >= PS30_HIGH ? draw_ps30(pass) :
                   pass >= VS30_MOVE ? draw_vs30(pass) :
                   pass >= PROJ_Z ? draw_projection(pass) :
@@ -483,7 +492,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Present", IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL));
         ++frames;
 #ifdef RS9_HOLD_LAST
-        unsigned total = MODES * (sizeof tests / sizeof tests[0] - start + surfaces + rtt);
+        unsigned total = MODES * (count - start + surfaces + rtt);
         total += separate_alpha * (MODES / 2);
         unsigned reads = surfaces * MODES + (rtt + separate_alpha) * (MODES / 2);
         if (mrt) reads += 4 * MODES;
@@ -503,7 +512,7 @@ static BOOL run(IDirect3D9 *api)
     if (mrt && (caps.NumSimultaneousRTs < 4 ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS) ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING))) TRY("MRT caps", D3DERR_NOTAVAILABLE);
-    if (vs30 && caps.VertexShaderVersion < D3DVS_VERSION(3,0)) TRY("VS30 version", D3DERR_NOTAVAILABLE);
+    if ((vs30 || fptex) && caps.VertexShaderVersion < D3DVS_VERSION(3,0)) TRY("VS30 version", D3DERR_NOTAVAILABLE);
     if (ps30 && (!(caps.RasterCaps & D3DPRASTERCAPS_COLORPERSPECTIVE) ||
                  !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_CLIPTLVERTS) ||
                  !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_CLIPPLANESCALEDPOINTS) || caps.MaxPointSize < 96.f))
@@ -633,6 +642,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/fptex") || !lstrcmpiA(p+1, "/fptexsw")) {
+            fptex = TRUE;
+            software = !lstrcmpiA(p+1, "/fptexsw");
+        }
         if (!lstrcmpiA(p+1, "/centroid") || !lstrcmpiA(p+1, "/centroidsw")) {
             resolve_test = resolve_argb = centroid_test = TRUE;
             software = !lstrcmpiA(p+1, "/centroidsw");
@@ -704,6 +717,9 @@ void start(void)
     for (unsigned i = 0; i < 4; ++i) if (vs30_shader[i]) IDirect3DVertexShader9_Release(vs30_shader[i]);
     if (vs30_image) IDirect3DTexture9_Release(vs30_image);
     if (vs30_copy) IDirect3DPixelShader9_Release(vs30_copy);
+    fp_release();
+    for (unsigned i = 0; i < 6; ++i) if (fp_reader[i]) IDirect3DPixelShader9_Release(fp_reader[i]);
+    for (unsigned i = 0; i < 2; ++i) if (fp_vs[i]) IDirect3DVertexShader9_Release(fp_vs[i]);
     release_hlsl();
     release_centroid();
     if (ps30_vertex) IDirect3DVertexShader9_Release(ps30_vertex);
@@ -762,10 +778,11 @@ void start(void)
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",
                       frames, samples, lockz ? "D16 lock" : stencil ? "D24S8" : "D16", software ? "software" : "hardware",
-                      vs30 ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
-                      vs30 ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
+                      vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
+                      vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
+                      fptex ? "\r\nSigned UV, FP16 and FP32 texels, point and linear" :
                       hlsl ? "\r\nHLSL compiled on Windows, lighting and gradients" :
                       ps30 ? "\r\nSM3 linkage, pixel position, facing and LOD" :
                       vs30 ? "\r\nVertex sampler selection and mip levels" :

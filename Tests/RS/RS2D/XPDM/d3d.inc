@@ -380,8 +380,8 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
         if (staging && (cube_flags8(s) & DDSCAPS2_VOLUME)) {
             staging = record_volume9(primary, s, &image, DDSCAPS_SYSTEMMEMORY, &volume_layout);
             depth = volume_depth9(s);
-        } else if (staging && byte_rows9(s)) {
-            staging = record_rows9(primary,s,&rows);
+        } else if (staging && raw_rows9(primary,s)) {
+            staging = record_rows9(s,&rows);
         } else
 #endif
         if (staging) staging = record_chain(primary, s, &image, DDSCAPS_SYSTEMMEMORY);

@@ -25,21 +25,28 @@ static BOOL byte_rows9(PDD_SURFACE_LOCAL s)
            g->wHeight && g->wHeight <= RS8_TEXTURE_MAX/4;
 }
 
-// The texture format can be missing from every level until TEXBLT.
+// NT5 can omit the format until TEXBLT. The pitch of a wide float
+// texture must stay in bytes until the destination tells us the units.
+static BOOL raw_rows9(const Display *p, PDD_SURFACE_LOCAL s)
+{
+    const DD_SURFACE_GLOBAL *g = s->lpGbl;
+    return byte_rows9(s) || (p->float_textures && !(s->dwFlags & DDRAWISURF_HASPIXELFORMAT) &&
+           (g->wWidth | g->wHeight) >= 512 && (DWORD)g->lPitch >= 8u*g->wWidth);
+}
+
 // Collect only the sublevels of this face. With equal storage sizes,
 // comparing the dimensions alone can follow another face or a cycle.
-static BOOL record_rows9(const Display *p, PDD_SURFACE_LOCAL s, StoredChain9 *out)
+static BOOL record_rows9(PDD_SURFACE_LOCAL s, StoredChain9 *out)
 {
     unsigned face = cube_index8(cube_flags8(s));
     for (;;) {
+        if (out->count >= RS8_WIDE_LODS || !texture_allocation8(s, DDSCAPS_SYSTEMMEMORY) ||
+            (s->dwFlags & DDRAWISURF_HASPIXELFORMAT)) return FALSE;
         DD_SURFACE_GLOBAL *g = s->lpGbl;
-        RS8Image checked = {0};
-        if (out->count >= RS8_WIDE_LODS || !g->wWidth || g->wWidth > RS8_TEXTURE_PITCH ||
-            !rs8_extent(g->wHeight) ||
-            !texture_level(p,s,&checked,g->wWidth,g->wHeight,DDSCAPS_SYSTEMMEMORY) ||
-            checked.format || g->lPitch > RS8_TEXTURE_PITCH) return FALSE;
+        if (!g->wWidth || g->wWidth > RS8_TEXTURE_PITCH || !rs8_extent(g->wHeight) ||
+            g->lPitch > 16 * RS8_TEXTURE_MAX) return FALSE;
         out->level[out->count++] = (StoredLevel9){g->fpVidMem,(unsigned short)g->wWidth,
-                                                 (unsigned short)g->wHeight,(unsigned short)g->lPitch};
+                                                 (unsigned short)g->wHeight,(DWORD)g->lPitch};
         if (!(s->ddsCaps.dwCaps & DDSCAPS_MIPMAP)) return TRUE;
         PDD_SURFACE_LOCAL next = NULL;
         unsigned links = 0;
@@ -108,7 +115,7 @@ static BOOL stage_cube9(const Display *p, const void *local, PDD_SURFACE_LOCAL r
             if (faces[k]->lpSurfMore->dwSurfaceHandle == key) goto fail;
         RS8Image image = {0};
         StoredChain9 rows = {0};
-        BOOL valid = byte_rows9(faces[n]) ? record_rows9(p,faces[n],&rows) :
+        BOOL valid = raw_rows9(p,faces[n]) ? record_rows9(faces[n],&rows) :
                      record_chain(p,faces[n],&image,DDSCAPS_SYSTEMMEMORY);
         if (!valid || !stage_image9(local,key,&image)) goto fail;
         Staging9 *entry = *staged9(local,key);

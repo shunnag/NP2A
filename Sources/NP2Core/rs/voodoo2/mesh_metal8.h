@@ -60,10 +60,10 @@ static id<MTLRenderPipelineState> rs8_object_pipeline(id<MTLLibrary> lib, NSStri
 static void rs8_build_mesh(id<MTLLibrary> lib)
 {
     static const unsigned variants[] = {
-        RS8_INDEXED_PS20, RS8_INDEXED_PS14, RS8_DXT, RS8_BASE, RS8_SINGLE_IMAGE, RS8_DIFFUSE_ONLY,
+        RS8_INDEXED_PS20, RS8_INDEXED_PS14, RS8_EXTENDED, RS8_BASE, RS8_SINGLE_IMAGE, RS8_DIFFUSE_ONLY,
         RS8_FIXED_VS, RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT, RS8_DIRECT_DXT5
     };
-    static const unsigned points[] = {RS8_DXT, RS8_ONLY_ARGB, RS8_ARGB_TINT};
+    static const unsigned points[] = {RS8_EXTENDED, RS8_ONLY_ARGB, RS8_ARGB_TINT};
     enum { PerType = sizeof variants / sizeof variants[0], Points = sizeof points / sizeof points[0] };
     rs8_build_batch(lib, 1 + Points + 2 * PerType, ^(unsigned job) {
         if (job == 0) {
@@ -71,7 +71,7 @@ static void rs8_build_mesh(id<MTLLibrary> lib)
         } else if (job <= Points) {
             unsigned k = points[job - 1];
             id<MTLRenderPipelineState> pipeline = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", k);
-            if (k == RS8_DXT) rs8_point_pipeline = pipeline;
+            if (k == RS8_EXTENDED) rs8_point_pipeline = pipeline;
             else if (k == RS8_ONLY_ARGB) rs8_point_argb = pipeline;
             else rs8_point_tint = pipeline;
         } else {
@@ -82,7 +82,7 @@ static void rs8_build_mesh(id<MTLLibrary> lib)
             id<MTLRenderPipelineState> pipeline =
                 rs8_object_pipeline(lib, p ? @"rs8VSVertex" : @"rs8MeshVertex",
                                     p ? @"rs8VSFragment" : @"rs8MeshFragment", k);
-            if (k != RS8_DXT) rs8_object_alt[p][k] = pipeline;
+            if (k != RS8_EXTENDED) rs8_object_alt[p][k] = pipeline;
             else if (p) rs8_vs_pipeline = pipeline;
             else rs8_mesh_pipeline = pipeline;
         }
@@ -153,7 +153,7 @@ static id<MTLRenderPipelineState> rs8_object_select(const RS8Material *m, const 
 #ifdef RS8_VERIFY
         ++rs8_direct_hits[1];
 #endif
-    } else if (m->program) k = RS8_DXT;
+    } else if (m->program) k = RS8_EXTENDED;
     else if (!rs8_active(&m->image) || m->style.stage.color == 1) k = RS8_DIFFUSE_ONLY;
     else if (rs8_object_alt[vs][RS8_ARGB_TINT] && rs8_argb_tint(m)) {
         k = RS8_ARGB_TINT;
@@ -167,7 +167,7 @@ static id<MTLRenderPipelineState> rs8_object_select(const RS8Material *m, const 
 #endif
     } else if (!rs8_active(&m->next.image)) {
         bool levels = m->image.levels > 1 && (m->style.stage.mip & 3u) > 1;
-        k = levels || rs8_block_bytes(m->image.format) ? RS8_SINGLE_IMAGE : RS8_BASE;
+        k = levels || rs8_extended_format(m->image.format) ? RS8_SINGLE_IMAGE : RS8_BASE;
     } else if (vs) k = RS8_FIXED_VS;
     else return full;
     if (vs) {

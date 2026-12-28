@@ -38,17 +38,6 @@ static bool rs8_vs_compile(RS8VS *vs, const RS8VSCode *code, unsigned stride)
     return position == 15;
 }
 
-// Expand binary16 directly, including signed zero and subnormals. A
-// declaration may be unaligned and must not require a native half type.
-static inline float rs8_half(uint16_t h)
-{
-    unsigned sign = (h & 0x8000u) << 16, exponent = h >> 10 & 31;
-    unsigned fraction = h & 1023;
-    if (!exponent) return (float)fraction * (sign ? -0x1p-24f : 0x1p-24f);
-    unsigned e = exponent == 31 ? 255 : exponent + 112;
-    return rs8_float(sign | (e << 23) | (fraction << 13));
-}
-
 static inline RS8Vec rs8_vs_element(const uint8_t *p, unsigned type)
 {
     if (type <= 3) return rs8_vector(p, (type + 1) * 4, 1);

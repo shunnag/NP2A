@@ -247,6 +247,46 @@ static StoredChain9 byte_chain9(unsigned base, unsigned w, unsigned h, unsigned 
     }
 }
 
+// NT5 reports the source without a pixel format. Keep the 65536-byte
+// first row and each smaller pitch in bytes until TEXBLT identifies it.
+static void test_float_rows9(Staging9 *entry)
+{
+    enum { SYS = 0x100000, VID = FB_SIZE + 256 };
+    const unsigned formats[] = {RS8_ABGR16F, RS8_G32R32F, RS8_ABGR32F};
+    for (unsigned i = 0; i < sizeof formats/sizeof *formats; ++i) {
+        unsigned fmt = formats[i], bytes = i == 2 ? 16 : 8, end = SYS;
+        StoredChain9 raw = {0};
+        RS8Image src, dst = {.width=4096,.height=2,.format=fmt};
+        for (unsigned w = 4096; w; w >>= 1) {
+            unsigned rows = w == 4096 ? 2 : 1;
+            raw.level[raw.count++] = (StoredLevel9){end,w,rows,w*bytes};
+            end += rows*w*bytes;
+        }
+        staged_rows9(entry,&raw);
+        assert(texture_source9(&src,entry,fmt) && src.levels == 13);
+        assert(rs8_image_valid(&src,SYS,end) && !rs8_image_valid(&src,SYS,end-1));
+        for (unsigned m = 0; m < 13; ++m) {
+            assert(rs8_pitch_at(&src,m) == (4096u >> m)*bytes);
+            assert(rs8_offset_at(&src,m) == raw.level[m].base);
+        }
+        assert(rs8_append_level(&dst,VID,4096*bytes));
+        Upload9 u;
+        assert(upload_region9(&u,&src,0,&dst,0,(RS8Rect){4093,1,4096,2},3,1));
+        assert(u.source == SYS+8189*bytes && u.destination == VID+4099*bytes);
+        assert(u.bytes == 3*bytes && u.rows == 1 && u.in_pitch == 4096*bytes && u.out_pitch == u.in_pitch);
+        assert(texture_lock_offset9(&dst,4095,1,4096,2) == VID+8191*bytes);
+        entry->rows[0].pitch++;
+        assert(!texture_source9(&src,entry,fmt));
+        entry->rows[0].pitch = 4095*bytes;
+        assert(texture_source9(&src,entry,fmt) && !rs8_image_valid(&src,SYS,end));
+        entry->row_count = 0;
+        entry->image = (RS8Image){.width=4096,.height=2};
+        assert(rs8_append_level(&entry->image,SYS,16384));
+        assert(!texture_source9(&src,entry,fmt));
+    }
+    puts("Direct3D 9: untyped float mip chains, 32768/65536-byte pitches and partial uploads OK");
+}
+
 static void test_block_rows9(Frame *f)
 {
     const unsigned sizes[] = {4,8,12,16,20,28,32,128,256,508,512,1024,2048,4096};
@@ -255,6 +295,7 @@ static void test_block_rows9(Frame *f)
     RS8Image empty = {0}, image;
     assert(stage_image9(&local,17,&empty));
     Staging9 *entry = *staged9(&local,17);
+    test_float_rows9(entry);
     for (unsigned b = 8; b <= 16; b *= 2) {
         DWORD format = b == 8 ? RS8_DXT1 : RS8_DXT5;
         for (unsigned i = 0; i < N; ++i) for (unsigned j = 0; j < N; ++j) {
@@ -302,7 +343,7 @@ static void test_block_rows9(Frame *f)
     release_staging9(&local);
     assert(!staged_count9);
     memset(f,0,sizeof *f);
-    puts("Direct3D 9: 338 compressed chains through 2048x2048, five FOURCC locks and partial uploads OK");
+    printf("Direct3D 9: %u compressed chains through 4096x4096, five FOURCC locks and partial uploads OK\n", 2u*N*N);
 }
 
 static void test_upload9(void)
