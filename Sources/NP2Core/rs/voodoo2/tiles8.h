@@ -26,14 +26,15 @@ typedef struct {
 // test the sign with 32-bit arithmetic. On an exclusive edge store 256
 // instead of a zero remainder: E == 0 then has quotient -1, yet the
 // weights of all covered samples still use the exact, unbiased E.
-static inline RS8Edges rs8_edges(const V2Point *p)
+static inline RS8Edges rs8_edges(const V2Point *p, bool line)
 {
-    RS8Edges edges = {0};
+    RS8Edges edges = {.remainder = line ? RS8_LINE_TIES : 0};
     for (unsigned j = 0; j < 3; ++j) {
         V2Point a = p[(j + 1) % 3], b = p[(j + 2) % 3];
         int64_t c = (int64_t)a.x * b.y - (int64_t)a.y * b.x;
         unsigned lo = (uint64_t)c & (RS8_GRID - 1);
-        if (!lo && (a.y < b.y || (a.y == b.y && a.x >= b.x))) lo = RS8_GRID;
+        bool open = a.y < b.y || (a.y == b.y && a.x >= b.x);
+        if (!lo && (open != (line && v2_line_tie(a, b)))) lo = RS8_GRID;
         edges.offset[j] = (int32_t)((c - lo) / RS8_GRID);
         edges.remainder |= lo << (9 * j);
     }
@@ -70,6 +71,7 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, int radius, RS8Bo
 {
     int min_x = (int)q->width * RS8_GRID, min_y = (int)q->height * RS8_GRID, x1 = 0, y1 = 0;
     V2Point p[3];
+    bool line = rs8_is_line(q->primitive) && !(q->preserve_winding & 2);
     bool small = false;
     for (unsigned j = 0; j < 3; ++j) {
         // Keep reduced edge products within 32 bits and reject attributes
@@ -124,7 +126,8 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, int radius, RS8Bo
         for (int i = 0; i < 3; ++i) {
             V2Point a = p[i], b = p[(i + 1) % 3];
             int64_t side = v2_side(a, b, sample);
-            if (side < 0 || (!side && (a.y < b.y || (a.y == b.y && a.x >= b.x)))) {
+            bool open = a.y < b.y || (a.y == b.y && a.x >= b.x);
+            if (side < 0 || (!side && (open != (line && v2_line_tie(a, b))))) {
                 t = (RS8Tiles){0};
                 break;
             }
@@ -133,7 +136,7 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, int radius, RS8Bo
     RS8Tiles coarse = rs8_coarse(t);
     *refs += (coarse.right - coarse.left) * (coarse.bottom - coarse.top);
     out->tiles = t;
-    out->edges = rs8_edges(p);
+    out->edges = rs8_edges(p, line);
     if (signed_area < 0) out->edges.remainder |= RS8_BACK_FACE;
     out->area = area;
     return *refs <= RS8_REFS;

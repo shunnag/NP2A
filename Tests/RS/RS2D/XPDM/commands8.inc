@@ -282,6 +282,9 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     case 9: return value != RS8_SHADE_PERSPECTIVE && scalar_state8(f, &s->shade, value);
     case 14: return scalar_state8(f, &s->write_z, value);
     case 15: return scalar_state8(f, &s->test, value);
+#ifdef RS_XPDM_GPU
+    case 16: return scalar_state8(f, &f->last_pixel, !!value);
+#endif
     case 19: return scalar_state8(f, &s->source, value);
     case 20: return scalar_state8(f, &s->destination, value);
     case 22: return scalar_state8(f, &s->cull, value);
@@ -569,8 +572,12 @@ static BOOL texture_ok(Frame *f)
 
 static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD start, DWORD indices, DWORD step)
 {
-    if (!vp || !vp->v || !vp->stride || f->fill != 3) return FALSE;
+    if (!vp || !vp->v || !vp->stride || (f->fill != 3 && !rs8_is_line(kind))) return FALSE;
 #ifdef RS_XPDM_GPU
+    if (rs8_is_line(kind)) {
+        if (!f->lines || kind > RS8_LINE_STRIP) return FALSE;
+        if (f->last_pixel) kind += RS8_LINES_LAST - RS8_LINES;
+    }
     if (!resolve_target9(f) || (f->stencil && !f->packed_depth)) return FALSE;
 #else
     if (f->stencil) return FALSE;
@@ -708,7 +715,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         f->packed_output.output.channels = channels;
         f->packed_output.depth = f->packed_depth && f->stencil ? f->stencil_state :
                                  (RS8Depth9){.d24s8 = !!f->packed_depth};
-        if (f->packed_depth && f->stencil && f->two_sided_enabled && q->primitive != RS8_POINTS)
+        if (f->packed_depth && f->stencil && f->two_sided_enabled && q->primitive != RS8_POINTS && !rs8_is_line(kind))
             f->packed_output.depth.d24s8 = rs8_two_sided(f->ccw_func, f->ccw_fail, f->ccw_zfail, f->ccw_pass);
         q->output = address8(&f->packed_output);
         op |= RS8_OUTPUT9;
@@ -739,7 +746,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     // Preserve the DP2 state for subsequent draws and state blocks. The
     // private mode only travels with this transformed D16 draw.
     DWORD bias = q->style.bias, token = bias, dither = q->style.dither;
-    BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind != RS8_POINTS &&
+    BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind != RS8_POINTS && !rs8_is_line(kind) &&
                  !(op & RS8_OUTPUT9);
     unsigned matrix = glide && f->glide_dither && f->target.rgb565 && dither == 1 ?
                       rs8_glide_dither_mode(token) : 0;
@@ -1106,6 +1113,33 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             off += 16 + n * 16;
             break;
 #ifdef RS_XPDM_GPU
+        case 15: // LINELIST and LINESTRIP have one WORD start.
+        case 16:
+            if (!n || !allow(off, 2, length) ||
+                !submit8(f, vp, n, code == 15 ? RS8_LINES : RS8_LINE_STRIP, word(p), 0, 0)) return FALSE;
+            off += 2;
+            break;
+        case 2: // INDEXEDLINELIST has no base vertex.
+        case 17:
+        case 27: {
+            DWORD prefix = code == 2 ? 0 : 2;
+            DWORD len = prefix + (code == 17 ? (n + 1) * 2 : n * 4);
+            if (!n || !allow(off, len, length) ||
+                !submit8(f, vp, n, code == 17 ? RS8_LINE_STRIP : RS8_LINES,
+                         prefix ? word(p) : 0, address8(p) + prefix, code == 17 ? 2 : 4)) return FALSE;
+            off += len;
+            break;
+        }
+        case 24: { // LINELIST_IMM is DWORD-aligned and has no edge flags.
+            if (!n || !vp || !vp->stride || vp->stride > DP2_STRIDE) return FALSE;
+            off += (0u - address8(data + off)) & 3u;
+            DWORD bytes = n * 2 * vp->stride;
+            if (!allow(off, bytes, length)) return FALSE;
+            Vertices immediate = {data + off, bytes, vp->stride, .type = vp->type};
+            if (!submit8(f, &immediate, n, RS8_LINES, 0, 0, 0)) return FALSE;
+            off += bytes;
+            break;
+        }
         case 1: // D3DHAL_DP2POINTS: n runs of (count, first vertex)
             if (!n || !allow(off, 4 * n, length)) return FALSE;
             for (unsigned i = 0; i < n; ++i, p += 4)

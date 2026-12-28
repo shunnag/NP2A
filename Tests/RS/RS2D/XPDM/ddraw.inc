@@ -670,6 +670,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->fp_targets = p->float_textures && p->mrt && nd2_features3(features3, ND2_FLOAT_TARGETS);
     p->independent_bits = p->fp_targets && nd2_features3(features3, ND2_MIXED_TARGETS);
     p->glide_dither = p->glide_mips && nd2_features3(features3, ND2_GLIDE_DITHER);
+    p->lines = nd2_features3(features3, ND2_LINES);
     p->raster = nd2_features(features, ND2_RASTER);
     p->wait_flip = nd2_features(features, ND2_WAIT_FLIP);
     EngReleaseSemaphore(lock);

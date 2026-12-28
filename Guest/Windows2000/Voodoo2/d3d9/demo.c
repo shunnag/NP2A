@@ -280,6 +280,7 @@ static BOOL check(unsigned pass)
 #include "../scanout.h"
 #include "../lockz.h"
 #include "../pixel-fog.h"
+#include "../lines.h"
 #include "../samples.h"
 #include "centroid.inc"
 #include "resolve.inc"
@@ -336,6 +337,7 @@ static BOOL mode(IDirect3D9 *api)
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
     if (pixel_fog_test && !check_pixel_fog()) return FALSE;
+    if (line_test && !check_lines()) return FALSE;
     if (event_queries && !create_events()) return FALSE;
     if (occlusion && !create_visibility()) return FALSE;
     TRY("Lighting", IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, FALSE));
@@ -696,6 +698,10 @@ void start(void)
             aa_argb = aa_windowed = sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/aargbsw");
         }
+        if (!lstrcmpiA(p+1, "/lines") || !lstrcmpiA(p+1, "/linessw")) {
+            line_test = TRUE;
+            software = !lstrcmpiA(p+1, "/linessw");
+        }
         if (!lstrcmpiA(p+1, "/fog") || !lstrcmpiA(p+1, "/fogsw")) {
             pixel_fog_test = TRUE;
             software = !lstrcmpiA(p+1, "/fogsw");
@@ -796,6 +802,7 @@ void start(void)
                       vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
+                      line_test ? "\r\nLine lists, strips and Z, 49152 samples" :
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
                       fpmrt ? "\r\nMixed FP16 and FP32 render targets and write masks" :
                       fprt ? "\r\nFP16 and FP32 render targets and texture sampling" :

@@ -442,6 +442,29 @@ int main(void)
         assert(q->vertices == address8(p + header) && !(q->vertices & 3));
         pushes = 0;
     }
+#ifdef RS_XPDM_GPU
+    // Older DX surfaces can still issue the original DP2 formats.
+    const BYTE op[] = {2, 15, 16, 17, 24, 27};
+    f.lines = TRUE;
+    for (unsigned i = 0; i < sizeof op; ++i) for (unsigned a = 0; a < 4; ++a) {
+        BYTE *p = data + a;
+        memset(p, 0, 128);
+        p[0] = op[i];
+        p[2] = 2;
+        unsigned bytes = op[i] == 2 || op[i] == 17 ? 12 : op[i] == 27 ? 14 :
+                         op[i] == 24 ? 116 + ((4-a) & 3) : 6;
+        unsigned step = op[i] == 2 || op[i] == 27 ? 4 : op[i] == 17 ? 2 : 0;
+        unsigned kind = op[i] == 16 || op[i] == 17 ? RS8_LINE_STRIP : RS8_LINES;
+        f.last_pixel = a & 1;
+        for (unsigned k = 0; k < bytes; ++k) assert(!commands(&f, p, k, &v, &error));
+        assert(!pushes && commands(&f, p, bytes, &v, &error) && pushes == 1);
+        assert(q->primitive == kind + 2*(a&1) && q->index_stride == step);
+        assert(q->indices == (step ? address8(p + (op[i] == 2 ? 4 : 6)) : 0));
+        assert(q->vertices == address8(op[i] == 24 ? p + bytes - 112 : v.v));
+        pushes = 0;
+    }
+    f.indexed = f.lines = f.last_pixel = 0;
+#endif
     BYTE ix[] = {26, 0, 2, 0, 4, 0, 0, 0, 1, 0, 2, 0, 2, 0, 1, 0, 3, 0};
     assert(commands(&f, ix, sizeof ix, &v, &error));
     assert(q->start == 4 && q->index_stride == 6 && q->indices == address8(ix + 6) && q->count == 2);

@@ -120,6 +120,23 @@ static void stream_draws(void)
     assert(TOKEN(0x10050, 0, 0, 0, 0) && !f.stream.offset && !TOKEN(0x10034, 4, 0, 1));
     assert(TOKEN(0x10050, 0, vb, 3, pitch) && TOKEN(0x10032, 0, pitch) && !f.stream.offset);
     assert(TOKEN(0x10050, 0, vb, 3, pitch) && TOKEN(0x10031, 0, vb, pitch) && !f.stream.offset);
+    // A previous core does not accept these primitives. Negotiate the
+    // feature first; LASTPIXEL is independent of indexed submission.
+    assert(!TOKEN(0x10034, 2, 1, n) && !TOKEN(0x10035, 3, 0, 0, 1, 0, 1));
+    f.lines = TRUE;
+    assert(TOKEN(0x10008, 16, 1) && f.last_pixel);
+    assert(TOKEN(0x10034, 2, 7, n) && q->primitive == RS8_LINES_LAST);
+    assert(sent.vertices == va+7*pitch && sent.bytes == 2*n*pitch && !sent.indices);
+    assert(TOKEN(0x1003b, 3, 13, n) && q->primitive == RS8_LINE_STRIP_LAST);
+    assert(sent.vertices == va+13 && sent.bytes == (n+1)*pitch);
+    assert(TOKEN(0x10008, 16, 0) && !f.last_pixel);
+    assert(TOKEN(0x10035, 2, 0u-3, 3, 25, 7, n) && q->primitive == RS8_LINES);
+    assert(sent.vertices == va && sent.indices == ia+14 && sent.index_bytes == n*4 && sent.step == 4);
+    assert(TOKEN(0x1003c, 3, 0, 0, 25, 5, n) && q->primitive == RS8_LINE_STRIP);
+    assert(sent.indices == ia+5 && sent.index_bytes == (n+1)*2 && sent.step == 2);
+    assert(!TOKEN(0x10034, 2, 0, UINT32_MAX) && !TOKEN(0x10034, 3, 0, 0));
+    assert(!TOKEN(0x1003c, 3, 0, 0, 25, 2376-(n+1)*2+1, n));
+    f.lines = FALSE;
     assert(TOKEN(0x10034, 1, 112, n));
     assert(sent.vertices == va + 112 * pitch && sent.bytes == n * pitch && sent.primitive == RS8_POINTS);
     assert(TOKEN(0x1003b, 1, 112 * pitch + 2, n));

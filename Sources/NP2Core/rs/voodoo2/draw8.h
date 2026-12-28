@@ -36,6 +36,7 @@ typedef struct {
     float bump[6];
     RS8Multiple9 *multiple;
     bool counting, clip_tl;
+    const uint8_t *skip_last; // line endpoint exclusion, one byte per face
     unsigned samples;
     unsigned pass; // sample position and enabled mask for interpolation
     unsigned aa; // draw modifiers, zero for a single sample
@@ -92,6 +93,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->next = r->third = (RS8Layer){0};
     r->counting = r->clip_tl = false;
     r->multiple = NULL;
+    r->skip_last = NULL;
     r->samples = 0;
     r->aa = 0;
     r->pass = 0;
@@ -343,6 +345,13 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
     if (bottom > (int)q->height) bottom = (int)q->height;
     if (right <= left || bottom <= top) return true;
     unsigned cost = (unsigned)(right - left) * (unsigned)(bottom - top);
+    // A projected line is at most one pixel wide across its major
+    // axis (perpendicular for MSAA). Bound scanlines and samples, not
+    // empty corners of its potentially full-screen rectangle.
+    if (rs8_is_line(q->primitive)) {
+        unsigned span = 2u * ((unsigned)(right-left) + (unsigned)(bottom-top));
+        if (cost > span) cost = span;
+    }
     if (cost > *budget) return false;
     *budget -= cost;
     // A nearly singular projection can give one corner a very large UV
@@ -649,9 +658,19 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
         dz += rs8_float(r->output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
                 v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, inverse * RS8_UNIT_AREA);
     RS8Color fog = rs8_rgba(s->fog_color);
+    unsigned trim = r->skip_last ? *r->skip_last : 0;
+    int last_x = (grid[0].x + RS8_GRID/2 - 1) >> 8;
+    int last_y = (grid[0].y + RS8_GRID/2 - 1) >> 8;
     for (int y = first_y; y < end_y; ++y) {
         unsigned left = clip.left, right = clip.right;
-        if (!v2_span_grid(grid, (V2Point){0, y * RS8_GRID}, RS8_GRID, &left, &right)) continue;
+        if (!v2_span_rule(grid, (V2Point){0, y * RS8_GRID}, RS8_GRID, &left, &right,
+                          rs8_is_line(q->primitive) && !(q->preserve_winding & 2))) continue;
+        if (trim == RS8_LINE_ROW && y == last_y) continue;
+        if (trim == RS8_LINE_COLUMN && (int)left <= last_x && last_x < (int)right) {
+            if ((int)left == last_x) ++left;
+            else right = (unsigned)last_x;
+            if (left >= right) continue;
+        }
         unsigned i = y & (q->cards - 1);
         RS8View *view = r->view + i;
         unsigned row = ((unsigned)y / q->cards) * view->stride;
@@ -963,6 +982,11 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
+    bool line = drawing && rs8_is_line(q.primitive);
+    if (line) {
+        if (!d->gpu || pair) return ND2_INVALID;
+        q.style.bias = 0;
+    }
     if (r.aa) {
         unsigned mask = (r.aa & RS8_AA_MASK) >> RS8_AA_SHIFT;
         if (!samples || samples > d->gpu_capacity || pair || multi || !d->gpu || !nd2_paged(d->state.active) ||
@@ -1020,7 +1044,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         }
         if ((r.output.bias & 0x7f800000) == 0x7f800000 ||
             (r.output.slope & 0x7f800000) == 0x7f800000) return ND2_INVALID;
-        if (q.primitive == RS8_POINTS) r.output.bias = r.output.slope = 0;
+        if (q.primitive == RS8_POINTS || line) r.output.bias = r.output.slope = 0;
         q.output = r.output.channels;
     } else if (drawing && q.style.blend &&
                (q.style.source >= 14 || q.style.destination >= 14)) return ND2_INVALID;
@@ -1045,8 +1069,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         r.multiple = &attachments;
     }
     if (drawing) {
-        // Point sprites retain the clockwise test on both halves.
-        if (q.primitive == RS8_POINTS) r.depth = rs8_stencil_side(r.depth, 0);
+        // Expanded points and lines use the clockwise stencil state.
+        if (q.primitive == RS8_POINTS || line) r.depth = rs8_stencil_side(r.depth, 0);
         q.preserve_winding = r.depth.d24s8 > 1;
         if (r.aa && !(r.aa & RS8_AA_CENTER)) q.preserve_winding |= 2;
     }
@@ -1197,7 +1221,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #ifdef RS8_METAL
         // User planes are evaluated before projection on the host.
         // The clipped triangles still enter the regular Metal queue.
-        if (!pair && !r.planes && !r.counting && !multi && ((program && q.primitive != RS8_POINTS &&
+        if (!line && !pair && !r.planes && !r.counting && !multi && ((program && q.primitive != RS8_POINTS &&
                        rs8_mesh_triangles(d, &r, &data->model.tl, &draw.binding)) ||
                       (q.op == RS8_MODEL && (q.primitive == RS8_POINTS ? rs8_mesh_points(d, &r) :
                                             rs8_mesh_triangles(d, &r, &data->model.tl, NULL))) ||
@@ -1210,14 +1234,17 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         }
 #endif
         bool vs20 = false;
-        if (q.primitive == RS8_POINTS) {
+        if (q.primitive == RS8_POINTS || line) {
             RS8PSBatch points = {.budget = RS8_AREA_LIMIT, .planes = r.planes};
             if (!rs8_points(d, &q, &points, NULL, program, dual, triple)) {
                 free(points.position);
                 return ND2_INVALID;
             }
             verts = points.position;
+            r.skip_last = points.skip_last;
             q.count = points.visible;
+            if (line && (program || (q.fvf & 14) != 4) && !rs8_limit_viewport(&r, &data->model.tl))
+                q.count = 0;
             vs20 = points.vs20;
         } else if (program || q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL ||
                    q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL) {
@@ -1236,8 +1263,12 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             rs8_stats.direct += q.count;
 #endif
             rs8_flush();
-            for (unsigned i = 0; i < q.count; ++i) rs8_triangle(&r, verts + i * 3);
+            for (unsigned i = 0; i < q.count; ++i) {
+                rs8_triangle(&r, verts + i * 3);
+                if (r.skip_last) ++r.skip_last;
+            }
         }
+        r.skip_last = NULL;
         free(verts);
         break;
     }

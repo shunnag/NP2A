@@ -29,7 +29,11 @@ typedef struct {
 
 // The low 27 bits store three 9-bit remainders. Preserve winding
 // alongside coverage so each projected face still takes 192 bytes.
-enum { RS8_BACK_FACE = 1u << 27, RS8_FAR_PLANE = 1u << 28, RS8_CLIP_Z = 1u << 29 };
+// Bits 31:30 are 0 for ordinary triangles (including MSAA), 1 for
+// diamond ties, 2 or 3 for ties plus a suppressed column or row.
+enum { RS8_BACK_FACE = 1u << 27, RS8_FAR_PLANE = 1u << 28, RS8_CLIP_Z = 1u << 29,
+       RS8_LINE_SHIFT = 30, RS8_LINE_COLUMN = 2, RS8_LINE_ROW = 3,
+       RS8_LINE_TIES = 1u << RS8_LINE_SHIFT, RS8_SKIP_LAST = 1u << 31 };
 typedef struct {
     int32_t offset[3];
     uint32_t remainder;

@@ -563,6 +563,7 @@ static BOOL lighting(unsigned level)
 #include "../scanout.h"
 #include "../lockz.h"
 #include "../pixel-fog.h"
+#include "../lines.h"
 #include "../test-window.h"
 #include "../samples.h"
 
@@ -585,6 +586,7 @@ static BOOL mode(IDirect3D8 *api)
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
     if (pixel_fog_test && !check_pixel_fog()) return FALSE;
+    if (line_test && !check_lines()) return FALSE;
     if (skin) {
         D3DCAPS8 caps;
         TRY("Blending caps", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
@@ -790,7 +792,7 @@ void start(void)
     software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
                !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat") || !lstrcmpiA(name, "swvspec");
-    software = software || !lstrcmpiA(name, "swfog") || !lstrcmpiA(name, "swlockz") || !lstrcmpiA(name, "swdynamic");
+    software = software || !lstrcmpiA(name, "swlines") || !lstrcmpiA(name, "swfog") || !lstrcmpiA(name, "swlockz") || !lstrcmpiA(name, "swdynamic");
     mode = software ? name + 2 : name;
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
@@ -800,8 +802,9 @@ void start(void)
     scanout = !lstrcmpiA(mode, "scanout");
     lockz = !lstrcmpiA(mode, "lockz");
     pixel_fog_test = !lstrcmpiA(mode, "fog");
+    line_test = !lstrcmpiA(mode, "lines");
     dynamic_test = !lstrcmpiA(mode, "dynamic");
-    if (scanout || lockz || pixel_fog_test || dynamic_test) mode = "tl";
+    if (scanout || lockz || pixel_fog_test || line_test || dynamic_test) mode = "tl";
     state_test = !lstrcmpiA(mode, "state");
     if (state_test) mode = "psvb";
     keep_test = !lstrcmpiA(mode, "keep");
@@ -842,6 +845,7 @@ void start(void)
                       "%s, D16%s", tests, samples, small ? "" : ", 1024 x 768",
                       skin ? "XYZB1, XYZB2 and XYZB3" :
                       channel_test ? "7 channel formats, 3 mip levels" :
+                      line_test ? "Line lists, strips and Z, 49152 samples" :
                       pixel_fog_test ? "Z/W pixel fog, 49152 samples" :
                       lockz ? "Depth rectangle locks and Z comparisons" :
                       dynamic_test ? "Dynamic textures, discard and partial writes" :

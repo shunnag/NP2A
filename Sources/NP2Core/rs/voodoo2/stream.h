@@ -38,7 +38,8 @@ enum {
     RS8_FLOAT_TARGETS = 1u << 29, // RS8OutputFP9 on draw, targets + formats on clear
     RS8_POINT_PLANES = 2, // bit 1 of RS8PointState.scale, independent of distance attenuation
     RS8_STREAMS = 8, RS8_FIELDS = 16,
-    RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
+    RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS,
+    RS8_LINES, RS8_LINE_STRIP, RS8_LINES_LAST, RS8_LINE_STRIP_LAST, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
     RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
     RS8_V8U8, RS8_L6V5U5, RS8_X8L8V8U8,
@@ -53,6 +54,13 @@ enum {
     RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 4096,
     RS8_TEXTURE_PITCH = 4 * RS8_TEXTURE_MAX
 };
+
+// Keep the triangle encodings intact for older drivers. The latter
+// two line modes include the terminal sample (D3DRS_LASTPIXEL).
+static inline unsigned rs8_is_line(unsigned kind)
+{
+    return kind >= RS8_LINES && kind <= RS8_LINE_STRIP_LAST;
+}
 
 // RS8_GATHER selects a descriptor in the NT driver instead of a user
 // vertex buffer. Each source is a separate, pinned user span starting

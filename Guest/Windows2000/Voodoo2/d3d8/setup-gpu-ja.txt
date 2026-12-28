@@ -31,6 +31,8 @@ A:\RSDX8.EXE /vspec    符号付き法線と視線を使った6面への反射
 A:\RSDX8.EXE /swvspec  同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /rtt      描画先の切り替えと深度の復元
 A:\RSDX8.EXE /keep     CPU で描いた背景と部分消去の境界
+A:\RSDX8.EXE /lines    線分と折れ線の終点と奥行きを検査
+A:\RSDX8.EXE /swlines  同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /lockz    深度バッファの直接転送と比較
 A:\RSDX8.EXE /swlockz  同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /aa       全画面の 2 倍と 4 倍、深度、部分消去、表示を検査

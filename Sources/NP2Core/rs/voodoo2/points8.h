@@ -65,6 +65,8 @@ static bool rs8_point_quad(const RS8Packet *q, const RS8Transform *t, RS8PSBatch
     return true;
 }
 
+#include "lines8.h"
+
 static bool rs8_point_range(const RS8Packet *q)
 {
     return !(q->indices || q->index_stride || !q->stride || q->stride > RS8_MAX_STRIDE ||
@@ -87,19 +89,20 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
     RS8VS20 vs20;
     bool screen = !program && (q->fvf & 14) == 4;
     if (screen && ctx.planes) return false;
-    bool scale = (p->scale & 1) && !screen && !program;
+    bool line = rs8_is_line(q->primitive);
+    bool scale = !line && (p->scale & 1) && !screen && !program;
     bool crop = ctx.planes && (p->scale & RS8_POINT_PLANES);
     RS8PointClip planes = {0};
     float lo = rs8_float(p->minimum), hi = rs8_float(p->maximum);
     float a = rs8_float(p->a), b = rs8_float(p->b), c = rs8_float(p->c);
-    if (!rs8_viewport(&ctx, t, q) || !isfinite(lo) || !isfinite(hi) || lo < 0 || hi < 0 ||
+    if (!rs8_viewport(&ctx, t, q) || (!line && (!isfinite(lo) || !isfinite(hi) || lo < 0 || hi < 0)) ||
         (scale && (!(a >= 0 && b >= 0 && c >= 0) || !isfinite(a+b+c)))) return false;
     hi = fminf(hi, RS8_MAX_POINT_SIZE);
     lo = fminf(hi, lo);
     unsigned mask = ps ? ps->program.coords :
         !!q->image.levels | ((dual && layers->second.layer.image.levels) << 1) |
         ((triple && draw->triple.third.layer.image.levels) << 2);
-    if (p->sprite) mask = 0;
+    if (!line && p->sprite) mask = 0;
     if (program) {
         if (!rs8_vs_open(d, &draw->binding, q->stride, &vs, &vs20)) return false;
         batch->vs20 = vs.extended != NULL;
@@ -117,6 +120,10 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
                                   &call->shader.pixel.fourth, mask, ps)) return false;
     if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
     q->style.cull = 1;
+    if (line) {
+        ctx.sampled = mask;
+        return !source && rs8_line_source(d, q, batch, ps, &ctx, program ? &vs : NULL, screen);
+    }
     // Even a maximally sized DP2 range has bounded temporary storage.
     // No geometry becomes visible until the entire range has passed.
     unsigned per = 2 + (crop ? __builtin_popcount(ctx.planes->mask) : 0);
@@ -198,7 +205,9 @@ static bool rs8_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState
                        bool program, bool dual, bool triple)
 {
     RS8PointDraw call;
-    if (!d->gpu || !d->page || !rs8_point_range(q) || !nd2_request(d, &call, sizeof call))
+    if (!d->gpu || !d->page ||
+        !(rs8_is_line(q->primitive) ? rs8_line_range(q) : rs8_point_range(q)) ||
+        !nd2_request(d, &call, sizeof call))
         return false;
     return rs8_point_source(d, q, batch, ps, program, dual, triple, &call, NULL);
 }

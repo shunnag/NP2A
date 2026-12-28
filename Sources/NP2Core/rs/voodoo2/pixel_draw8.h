@@ -334,6 +334,7 @@ typedef struct {
     RS8Vertex *position;
     RS8PSFace *face;
     unsigned visible, capacity, budget;
+    uint8_t *skip_last;
     bool vs20;
     const RS8Planes9 *planes;
 } RS8PSBatch;
@@ -604,14 +605,14 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
 #ifdef RS8_METAL
     if (!r->chip && !r->planes && !r->counting && !r->multiple &&
         state->model20 != 2 && !(wide && r->aa && !(r->aa & RS8_AA_CENTER)) &&
-        q->primitive != RS8_POINTS && call.vertex.binding.program &&
+        q->primitive != RS8_POINTS && !rs8_is_line(q->primitive) && call.vertex.binding.program &&
         rs8_mesh_program(d, r, &call.vertex.triple.env.dual.model.tl, &call.vertex.binding, state)) {
         rs8_ps_count(&state->program);
         if (wide) ++rs8_stats.ps20_draws;
         return ND2_OK;
     }
 #endif
-    bool ok = q->primitive == RS8_POINTS
+    bool ok = q->primitive == RS8_POINTS || rs8_is_line(q->primitive)
                   ? rs8_points(d, q, &batch, state, call.vertex.binding.program != 0, true, true)
                   : rs8_ps_geometry(d, q, &call, state, &batch, NULL);
     if (ok) {
@@ -619,6 +620,7 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
             !rs8_limit_viewport(r, &call.vertex.triple.env.dual.model.tl))
             batch.visible = 0;
         q->count = batch.visible;
+        r->skip_last = batch.skip_last;
         bool submitted = false;
 #ifdef RS8_METAL
         rs8_ps_count(&state->program);
@@ -630,8 +632,11 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
             rs8_flush();
         }
 #endif
-        if (!submitted) for (unsigned j = 0; j < q->count; ++j)
+        if (!submitted) for (unsigned j = 0; j < q->count; ++j) {
+            if (batch.skip_last) r->skip_last = batch.skip_last + j;
             rs8_raster(r, batch.position + 3*j, state, batch.face + j);
+        }
+        r->skip_last = NULL;
     }
     free(batch.position);
     free(batch.face);

@@ -238,6 +238,29 @@ static void ps_math30(ND2 *d)
         assert(frag->t[9].x == (verts[i].x+8)/32 && frag->t[9].y == verts[i].y/32);
         assert(frag->t[9].z == .75f && frag->t[9].w == 1);
     }
+    // Two independently linked line endpoints. Dropping the final
+    // column must not move either packed input or invert vFace.
+    uint8_t skip[2] = {0};
+    target.primitive = RS8_LINES;
+    target.preserve_winding = 1;
+    ctx.q = &target;
+    ctx.t = &viewport;
+    for (unsigned y_major=0; y_major<2; ++y_major) {
+        RS8PSBatch lines = {.face=quad,.position=verts,.skip_last=skip,.capacity=2,.budget=8192};
+        RS8LineEnd a = {.v={.x=10,.y=16,.rw=1},.tex=uv};
+        RS8LineEnd b = {.v={.x=y_major ? 13 : 42,.y=y_major ? 48 : 19,.rw=.5f},.tex=uv};
+        if (!y_major) b.v.x = 42.25f;
+        else b.v.y = 48.25f;
+        b.tex.t[9] = (RS8Vec){2,4,-1,-2};
+        assert(rs8_line_segment(&ctx, &lines, &s.base, &a, &b) && lines.visible == 2);
+        for (unsigned i=0; i<6; ++i) {
+            const RS8PSUV *frag = &quad[i/3].v[i%3];
+            const RS8Vec end = verts[i].rw == 1 ? a.tex.t[9] : b.tex.t[9];
+            assert(skip[i/3] == 2+y_major && quad[i/3].lod.w == 1.f);
+            for (unsigned k=0; k<4; ++k) assert(frag->t[9][k] == end[k]);
+            if (i%3 == 0) assert(verts[i].rw == .5f);
+        }
+    }
     screen.stride -= 4;
     assert(!rs8_screen_offsets(&screen, offsets));
     screen.fvf ^= 64;

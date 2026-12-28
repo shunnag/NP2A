@@ -7,6 +7,7 @@ _Static_assert(RS8_GLIDE_2X2 == 0x47443232 && RS8_GLIDE_4X4 == 0x47443434, "Meta
 _Static_assert(RS8_GRID == 256, "Metal edge precision");
 _Static_assert(RS8_SHADE_PERSPECTIVE == 6, "Metal colour interpolation");
 _Static_assert(RS8_CLIP_Z == 1u << 29, "Metal XYZRHW depth clip");
+_Static_assert(RS8_SKIP_LAST == 1u << 31, "Metal line endpoint");
 _Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15 && RS8_Q8W8V8U8 == 16 && RS8_V16U16 == 17, "Metal colour stage formats");
 _Static_assert(RS8_DXT1 == 10 && RS8_DXT5 == 14 && RS8_8888 == 6, "Metal texture formats");
 #define MSL8(...) @#__VA_ARGS__
@@ -436,6 +437,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
         int3 e = int3(side(c-b, p, f.offset[0]), side(a-c, p, f.offset[1]), side(b-a, p, f.offset[2]));
         if (any(e < 0)) return 0;
+        if (f.remainder & (1u << 31)) {
+            uint axis = (f.remainder >> 30) & 1u;
+            if (p[axis] == ((a[axis] + 127) >> 8)) return 0;
+        }
         // Both parts are exactly representable. Round just once,
         // as in the CPU conversion of each 64-bit edge to float.
         uint3 tail = edgeTail(e, f.remainder);
@@ -689,7 +694,21 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     vertex RasterVertex rs8Vertex(uint n [[vertex_id]], device const Face *faces [[buffer(0)]]) {
         uint face = n / 3;
         auto &v = faces[face].v[n - face * 3];
-        float2 pos = (float2(v.x, v.y) - 511.5f) * float2(1.0f / 1024, -1.0f / 1024);
+        float2 p = float2(v.x, v.y);
+        // Hardware top-left ownership can exclude a diamond tangent
+        // before shadeFragment sees it. Expand only the candidate area
+        // for aliased lines. Move each edge by at least 1/64 pixel
+        // using the reciprocal area in 1/256-pixel grid units. All
+        // actual edge tests and interpolants use the original vertices.
+        if (faces[face].remainder >> 30) {
+            auto &tri = faces[face].v;
+            float2 a = float2(tri[0].x, tri[0].y);
+            float2 b = float2(tri[1].x, tri[1].y);
+            float2 c = float2(tri[2].x, tri[2].y);
+            float2 d = max(max(abs(a-b), abs(b-c)), abs(c-a));
+            p += (3.0f*p - (a+b+c)) * ((d.x+d.y) * 1024.0f * faces[face].inverse);
+        }
+        float2 pos = (p - 511.5f) * float2(1.0f / 1024, -1.0f / 1024);
         return {float4(pos, 0.f, 1.f), face};
     }
     struct RasterColor { uint2 value [[color(0), raster_order_group(0)]]; };

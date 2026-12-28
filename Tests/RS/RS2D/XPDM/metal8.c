@@ -1092,6 +1092,7 @@ static bool checked_complete(void)
 #include "check-affine8.inc"
 #include "test-metal-channels8.inc"
 #include "test-metal-points8.inc"
+#include "test-metal-lines8.inc"
 #include "test-metal-frame8.inc"
 
 int main(void)
@@ -1456,6 +1457,16 @@ int main(void)
     geometry_test(0, 1, true, true, FORMATS);
     extern unsigned rs8_metal_projected_formats(void);
     assert(rs8_metal_projected_formats() == 15);
+    line_long_strip();
+    for (unsigned f = 0; f < 4; ++f) for (unsigned path = 0; path < 3; ++path) {
+        line_grid(f, false, path, 1);
+        line_grid(f, true, path, 1);
+    }
+    for (unsigned path = 0; path < 3; ++path) {
+        line_grid(1, true, path, 2);
+        line_grid(3, false, path, 4);
+    }
+    puts("RS-GPU 5070 lines, octants, quarter pixels, LASTPIXEL, 2x/4x exact on Metal, compute and replay");
     rs8_metal_close();
     rs_v2_metal_close();
     rs8_metal_measure(NULL);

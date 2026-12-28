@@ -417,6 +417,8 @@ def main():
                          "Guest/Windows2000/Voodoo2/scanout.h", "Guest/Windows2000/Voodoo2/test-window.h",
                          "Guest/Windows2000/Voodoo2/chain.h", "Guest/Windows2000/Voodoo2/aa-textures.h",
                          "Guest/Windows2000/Voodoo2/pixel-fog.h",
+                         "Guest/Windows2000/Voodoo2/lines.h", "Sources/NP2Core/rs/voodoo2/lines8.h",
+                         "Tests/RS/RS2D/XPDM/test-lines8.inc", "Tests/RS/RS2D/XPDM/test-metal-lines8.inc",
                          "Guest/Windows2000/Voodoo2/lockz.h", "Guest/Windows2000/Voodoo2/samples.h",
                          "Guest/Windows2000/Voodoo2/d3d9/vs20.inc", "Guest/Windows2000/Voodoo2/d3d9/vs2x.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/npot.inc",

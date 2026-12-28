@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.61の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.34が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)に対応します。
+このFDには0.8.62の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.35が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1184,6 +1184,50 @@ Windows 2000 SP4 で Mac 版とドライバのどちらか一方だけを 0.8.59
 ゲスト内の 1,425,408 画素と Mac の最終表示の 786,432 画素が一致し、拒否と再実行は 0 件でした。
 消音試験の音声バッファ不足は頂点処理の順に Metal で 19、20 回、CPU で 7、24 回、
 音声の破棄は全て 0 でした。
+
+### 0.8.62 の線分と折れ線
+
+DDI 9 版 0.8.62 と DDI 8 版 0.7.35 は、対応する Mac 版で `D3DPT_LINELIST` と
+`D3DPT_LINESTRIP` を扱います。古い Mac 版から `ND2_LINES` が返らないときは、線の機能を通知しません。
+[頂点バッファとインデックスの処理](../../Tests/RS/RS2D/XPDM/streams8.inc)に加え、
+[従来の DP2 形式](../../Tests/RS/RS2D/XPDM/commands8.inc)も受け取れます。
+
+[線の展開](../../Sources/NP2Core/rs/voodoo2/lines8.h)は座標変換とクリッピングの後に行います。
+[Direct3D 9 の画素中心](https://learn.microsoft.com/en-us/windows/win32/direct3d9/rasterization-rules)
+は整数座標です。単一サンプルでの境界の扱いには
+[後の世代で明文化された菱形の判定](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-rasterizer-stage-rules)
+を参考にしました。[D3DRS_LASTPIXEL](https://learn.microsoft.com/en-us/windows/win32/direct3d9/outline-and-fill-state)
+で終点を省いても、色や奥行き、テクスチャの補間には元の端点を使います。
+Metal では境界に触れた画素の候補を広めに取り、実際に書き込むかを元の座標で判定します。
+マルチサンプルでは線に垂直な方向に幅 1 画素の長方形を作り、各サンプルの位置で判定します。
+単一サンプル用のアンチエイリアス線と三角形のワイヤーフレーム表示は未対応です。
+
+| Windows 2000 での実行 | 通常版の試験オプション | ソフトウェア頂点処理 |
+| --- | --- | --- |
+| `A:\RSDX8 /lines` | `--rsdx8-fd 13900 --rsdx8-lines` | `/swlines` または `--rsdx8-sw` |
+| `A:\RSDX9 /lines` | `--rsdx9-fd 13900 --rsdx9-lines` | `/linessw` または `--rsdx9-sw` |
+
+ソフトウェア頂点処理を選ぶ場合、Windows では `/lines` を右端の引数に置き換えます。
+通常版の [試験スクリプト](../../Scripts/test-rs-app-win2000) では対応する `--rsdx8-sw` または
+`--rsdx9-sw` を追加します。表の 13900 は起動後に試験用 FD を挿入するフレーム番号の例です。
+
+[共通の検査プログラム](../../Guest/Windows2000/Voodoo2/lines.h)は、
+終点の初期状態、逆向きの線、インデックス付き折れ線、前後に重なる線を描きます。
+640×480、800×600、1024×768 の各 16・32 ビットで 128×64 画素ずつ、
+毎回合計 49,152 画素を読み戻します。通常の Direct3D 8 の 18 画面、Direct3D 9 の
+24 画面も続けて照合します。
+
+署名した通常版で Windows 2000 SP4 の複製を毎回起動し、DDI 8 版 0.7.35 で Direct3D 8、
+DDI 9 版 0.8.62 で Direct3D 9 を試しました。各 API とも、ハードウェア頂点処理と Metal、
+ソフトウェア頂点処理と CPU の組み合わせで、線の 49,152 画素が一致しました。
+後続の試験も Direct3D 8 は 442,368 画素、Direct3D 9 は 393,216 画素が一致し、
+4 回とも描画の拒否・再実行はありませんでした。
+
+[CPU の試験](../../Tests/RS/RS2D/XPDM/test-lines8.inc)では整数座標 338 通りと、
+1/4 画素刻み 11,552 通りを、独立した整数演算による判定と照合します。
+[Metal の試験](../../Tests/RS/RS2D/XPDM/test-metal-lines8.inc)では
+2 倍・4 倍を含む 5,070 本で色と奥行きを CPU と比較し、投入後にゲスト側のメモリを書き換えて
+失敗からの再実行も検査します。65,535 本の折れ線は展開時の容量と終点の指定を確認します。
 
 ### 固定機能とピクセルシェーダー 1 のマルチサンプル
 
