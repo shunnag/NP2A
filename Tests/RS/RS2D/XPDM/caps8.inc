@@ -262,13 +262,23 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 out.common.PrimitiveMiscCaps |= 0x2000; // _NT_D3DPMISCCAPS_FOGINFVF
                 out.common.VertexShaderVersion = RS8_VS20;
                 out.common.MaxVertexShaderConst = RS8_VS20_CONSTANTS;
-                // The reported version stays at vs_2_0. These optional
+                // Below SM3 the reported version stays at 2.0. Optional
                 // capabilities let the runtime accept a vs_2_x program.
                 out.vs20[0] = primary->vs2x ? 1 : 0; // PREDICATION
                 out.vs20[1] = primary->vs2x ? RS8_VS2X_DEPTH : 0;
                 out.vs20[2] = primary->vs2x ? RS8_VS2X_TEMPS : 12;
                 out.vs20[3] = RS8_VS20_DEPTH;
                 out.maxVS = RS8_VS20_EXEC;
+                if (primary->sm3) {
+                    out.common.VertexShaderVersion = RS8_VS30;
+                    out.common.GuardBandLeft = out.common.GuardBandTop = -8192.f;
+                    out.common.GuardBandRight = out.common.GuardBandBottom = 8192.f;
+                    out.common.RasterCaps |= D3DPRASTERCAPS_FOGVERTEX;
+                    out.vs30 = RS8_VS30_SLOTS;
+                    out.vertexFilter = D3DPTFILTERCAPS_MINFPOINT | D3DPTFILTERCAPS_MAGFPOINT |
+                                       D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFLINEAR |
+                                       D3DPTFILTERCAPS_MIPFPOINT | D3DPTFILTERCAPS_MIPFLINEAR;
+                }
             }
             if (primary && primary->ps20) {
                 // The fixed-function stage limit and DDI 8 capabilities
@@ -276,7 +286,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 out.common.PixelShaderVersion = RS8_PS20;
                 out.common.FVFCaps = (out.common.FVFCaps & ~0xffffu) | RS8_PS20_COORDS;
                 // ps_2_b adds 32 temporaries and a single slot budget.
-                // Keep the public shader version at 2.0 as NT5 expects.
+                // All 2.x profiles report 2.0 as NT5 expects.
                 // ps_2_a also supports swizzles, gradients, predication
                 // and unlimited dependent reads.
                 out.ps20[0] = primary->ps2a ? 0x1f : primary->ps2b ? 0x10 : 0;
@@ -285,6 +295,17 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 out.ps20[4] = primary->ps2b ? RS8_PS2X_SLOTS : RS8_PS20_SLOTS;
                 out.ps20[3] = primary->ps_static ? RS8_PS2F_REP : 0;
                 out.maxPS = primary->ps_static ? RS8_PS2F_EXEC : out.ps20[4];
+                if (primary->sm3) {
+                    out.common.PixelShaderVersion = RS8_PS30;
+                    out.common.PrimitiveMiscCaps |= D3DPMISCCAPS_MASKZ | D3DPMISCCAPS_CLIPTLVERTS |
+                                                    D3DPMISCCAPS_CLIPPLANESCALEDPOINTS;
+                    // This NT5 runtime still tests the obsolete paired blend
+                    // factors while it constructs a PS 3.0 HAL device.
+                    out.common.SrcBlendCaps |= D3DPBLENDCAPS_BOTHSRCALPHA | D3DPBLENDCAPS_BOTHINVSRCALPHA;
+                    out.common.RasterCaps |= D3DPRASTERCAPS_COLORPERSPECTIVE;
+                    out.ps30 = RS8_PS2X_SLOTS;
+                    out.maxPS = RS8_PS30_EXEC;
+                }
             }
             d->dwActualSize = min(sizeof out, expected);
             vertex_copy8(args, &out, d->dwActualSize);
@@ -341,6 +362,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             f.dwOperations = D3DFORMAT_OP_TEXTURE;
 #ifdef RS_XPDM_PS
             if (rs8_matches_image(2, format)) f.dwOperations |= D3DFORMAT_OP_CUBETEXTURE;
+#ifdef RS_XPDM_DDI9
+            if (primary && primary->sm3) f.dwOperations |= D3DFORMAT_OP_VERTEXTEXTURE;
+#endif
 #endif
             if (format == RS8_565 || format == RS8_X8888)
                 f.dwOperations |= D3DFORMAT_OP_DISPLAYMODE | D3DFORMAT_OP_3DACCELERATION |

@@ -101,11 +101,10 @@ static BOOL frequencies9(Frame *f, const BYTE *p, unsigned n)
 // transformed stream. For ordinary 52/53 commands, derive a separate
 // source span per used stream, including a repeated (zero-stride) value.
 static BOOL gather_streams9(Frame *f, const Vertices *user, StreamDraw8 *draw,
-                            DWORD base, DWORD minimum, DWORD vertices)
+                            DWORD base, DWORD minimum, DWORD vertices, DWORD instances)
 {
     RS8Gather *g = &f->gather;
     unsigned extent[RS8_STREAMS] = {0}, packed = 0;
-    DWORD instances = f->frequency[0];
     DWORD step[RS8_STREAMS] = {0}, origin[RS8_STREAMS];
     if (!f->vs20 || !g->count || g->count > RS8_FIELDS) return FALSE;
     for (unsigned j = 0; j < g->count; ++j) {
@@ -199,14 +198,16 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
     if (vertices > RS8_MAX_VERTICES) return FALSE;
 #ifdef RS_XPDM_GPU
     // NT5 software VP expands the instances itself. It can deliver the
-    // frequency setters *after* the resulting byte-addressed commands,
-    // even when the next operation uses DrawPrimitiveUP. Never repeat
-    // or reject a transformed stream based on mesh frequency state.
-    DWORD instances = bytes ? 0 : f->frequency[0];
+    // frequency setters *after* the resulting draws. With CLIPTLVERTS
+    // the next XYZRHW draw can also be an ordinary indexed VB command.
+    // Do not treat a vertex shader handle as FVF, and keep the original
+    // frequencies for the next mesh, including a state-block restore.
+    BOOL transformed = !f->active_vs && (f->stream.fvf & 14) == 4;
+    DWORD instances = bytes || transformed ? 0 : f->frequency[0];
     if (instances && (!indexed || draw.user || !f->active_vs ||
         instances > RS8_MAX_PRIMITIVES / count)) return FALSE;
     if (f->gather.count && !bytes)
-        return gather_streams9(f, user, &draw, wide(p + 4), minimum, vertices);
+        return gather_streams9(f, user, &draw, wide(p + 4), minimum, vertices, instances);
 #endif
     DWORD stride = f->stream.stride;
     if (!vertex_offset8(f->stream.offset, wide(clipped ? p : p + 4), minimum,

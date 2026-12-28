@@ -143,7 +143,7 @@ static bool rs8_vs_open(ND2 *d, const RS8VSBinding *b, unsigned stride, RS8VS *v
     RS8VSCode code;
     cmd.state.address = b->program;
     if (!nd2_request(&cmd, &code, sizeof code)) return false;
-    if (code.size == RS8_VS20 || code.size == RS8_VS2X)
+    if (code.size == RS8_VS20 || code.size == RS8_VS2X || code.size == RS8_VS30)
         return rs8_vs_inputs(vs, &code, stride) && rs8_vs20_read(&cmd, b, &code, vs, extra);
     if (!rs8_vs_compile(vs, &code, stride)) return false;
     cmd.state.address = b->constants;
@@ -156,16 +156,20 @@ static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, u
 {
     // Match vsStep for mad and the last component of dp4 and matrices.
 #pragma clang fp contract(off)
-    RS8Vec r[RS8_VS2X_END];
+    RS8Vec r[RS8_VS30_END];
     memset(r, 0, sizeof(*r) * RS8_VS_ADDR);
     if (vs->extended && vs->extended->program.extended)
-        memset(r + RS8_VS2X_R, 0, sizeof(*r) * RS8_VS2X_TEMPS);
+        memset(r + RS8_VS2X_R, 0, sizeof(*r) * (RS8_VS30_END - RS8_VS2X_R));
     int address = 0;
     if (size) r[RS8_VS_SIZE].x = *size;
     r[RS8_VS_COLOR] = r[RS8_VS_FOG] = (RS8Vec)1.f;
     for (unsigned j = 0; j < vs->inputs; ++j)
         r[vs->input[j].target] = rs8_vs_element(src + vs->input[j].offset, vs->input[j].type);
-    if (vs->extended && !rs8_vs20_run(vs->extended, r)) return false;
+    if (vs->extended) {
+        if (!rs8_vs20_run(vs->extended, r)) return false;
+        if (vs->extended->program.extended == RS8_VS30_MODE)
+            rs8_vs30_outputs(&vs->extended->program.output, r);
+    }
     for (unsigned pc = 0; pc < vs->count; ++pc) {
         const RS8VSInstruction *i = &vs->instruction[pc];
         RS8Vec a = rs8_vs_arg(vs, r, address, i->arg[0]), b = (RS8Vec)0, v;
@@ -221,7 +225,17 @@ static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, u
     if (fog == 1) out->secondary.w = fminf(1, fmaxf(0, r[RS8_VS_FOG].x));
     out->uv = (RS8Vec){r[RS8_VS_UV].x, r[RS8_VS_UV].y, r[RS8_VS_UV + 1].x, r[RS8_VS_UV + 1].y};
     out->uv2 = r[RS8_VS_UV + 2].xy;
-    if (uv) for (unsigned i = 0; i < RS8_PS20_COORDS; ++i) uv->t[i] = r[RS8_VS_UV + i];
+    if (uv && vs->extended && vs->extended->link.active) {
+        // Interpolate signed float outputs, including COLOR, before
+        // clamping. Packed D3DCOLOR is only for the fixed-function path.
+        const RS8VS30Link *link = &vs->extended->link;
+        for (unsigned i = 0; i < RS8_PS30_INPUTS; ++i) {
+            RS8Vec value = {0,0,0,1};
+            for (unsigned j = 0; j < 4; ++j)
+                if (link->mask[i] & (1u << j)) value[j] = r[RS8_VS30_O + link->source[i]][j];
+            uv->t[i] = value;
+        }
+    } else if (uv) for (unsigned i = 0; i < RS8_PS20_COORDS; ++i) uv->t[i] = r[RS8_VS_UV + i];
     return rs8_finite(out->uv) && isfinite(out->uv2.x) && isfinite(out->uv2.y);
 }
 

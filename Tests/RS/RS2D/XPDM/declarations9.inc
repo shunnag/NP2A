@@ -79,7 +79,14 @@ static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count, const Fr
             stride += field.size;
         }
         if ((!decl->packed || streams > 1) && stride <= RS8_MAX_STRIDE)
-            fixed_layout8(in, transformed, &decl->fvf);
+            fixed_layout8(in, transformed, f->sm3, &decl->fvf);
+    }
+    // SWVP for SM3 can supply e.g. POSITIONT plus float4 COLOR0.
+    // Only ps_3_0 can consume a transformed non-FVF declaration.
+    if (transformed && !decl->fvf && f->sm3 && count &&
+        decl->element[0].semantic == 9 && decl->element[0].field == 4) {
+        decl->fvf = RS8_PS30_SCREEN;
+        decl->packed = FALSE;
     }
     return !transformed || decl->fvf;
 }

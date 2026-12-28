@@ -2,7 +2,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static IDirect3DTexture9 *mrt_image[4];
 static IDirect3DSurface9 *mrt_view[4];
-static IDirect3DPixelShader9 *mrt_four, *mrt_two;
+static IDirect3DPixelShader9 *mrt_four, *mrt_two, *mrt_outputs;
 
 static void release_mrt(void)
 {
@@ -14,7 +14,39 @@ static void release_mrt(void)
     }
     if (mrt_four) IDirect3DPixelShader9_Release(mrt_four);
     if (mrt_two) IDirect3DPixelShader9_Release(mrt_two);
-    mrt_four = mrt_two = NULL;
+    if (mrt_outputs) IDirect3DPixelShader9_Release(mrt_outputs);
+    mrt_four = mrt_two = mrt_outputs = NULL;
+}
+
+// In ps_3_0 each export can be computed directly and written in parts.
+// On the second draw b14 is false. RT0 and RT2 must retain their clear
+// colour while RT1 becomes magenta and RT3 gets the sampled red texel.
+static BOOL mrt_draw30(void)
+{
+    static const DWORD outputs[] = {
+        D3DPS_VERSION(3,0),
+        0x0200001f,0x90000000,0xa00f080b,
+        0x02000001,0x80030801,0xa0e40000,
+        0x02000001,0x800f0000,0xa0e40002,
+        0x03000005,0x800c0801,0x80e40000,0xa0e40003,
+        0x01000028,0xe0e4080e,
+        0x02000001,0x800f0800,0xa0e40003,
+        0x02000001,0x800f0802,0xa0e40001,43,
+        0x02000001,0x800f0000,0xa0e40004,
+        0x0300005f,0x800f0803,0x80e40000,0xa0e4080b,D3DPS_END()
+    };
+    TRY("MRT30 shader", IDirect3DDevice9_CreatePixelShader(dev,outputs,&mrt_outputs));
+    TRY("MRT30 bind", IDirect3DDevice9_SetPixelShader(dev,mrt_outputs));
+    TRY("MRT30 texel", IDirect3DDevice9_SetTexture(dev,11,(IDirect3DBaseTexture9 *)texture));
+    const float coord[] = {.25f,.25f,0,0};
+    TRY("MRT30 coordinates", IDirect3DDevice9_SetPixelShaderConstantF(dev,4,coord,1));
+    for (unsigned j=0; j<2; ++j) {
+        BOOL on = !j;
+        TRY("MRT30 branch", IDirect3DDevice9_SetPixelShaderConstantB(dev,14,&on,1));
+        if (!rt_rect(56,j ? 56 : 0,8,8,0xffffffff)) return FALSE;
+    }
+    TRY("MRT30 detach", IDirect3DDevice9_SetTexture(dev,11,NULL));
+    return TRUE;
 }
 
 static BOOL mrt_draw(void)
@@ -67,6 +99,7 @@ static BOOL mrt_draw(void)
     if (!rt_rect(16, 16, 32, 32, 0xffffffff)) return FALSE;
     MRT_STATE(ALPHABLENDENABLE, FALSE);
     MRT_STATE(DESTBLEND, D3DBLEND_ZERO);
+    if (ps30 && !mrt_draw30()) return FALSE;
     MRT_STATE(ZFUNC, D3DCMP_LESS);
     TRY("MRT shader off", IDirect3DDevice9_SetPixelShader(dev, NULL));
 #undef MRT_STATE
@@ -115,6 +148,10 @@ static BOOL mrt_pass(D3DFORMAT format)
                 DWORD c = x < 8 || x >= 56 || y < 8 || y >= 56 ? 0x40204080 :
                           x >= 16 && x < 48 && y >= 16 && y < 48 ? inner[i] : outer[i];
                 if (x >= 2 && x < 6 && y >= 3 && y < 5) c = 0x81502810;
+                if (ps30 && x >= 56 && (y < 8 || y >= 56)) {
+                    static const DWORD outputs[] = {0xffffffff,0xffff00ff,0xff00ff00,0xffff0000};
+                    if (y < 8 || (i & 1)) c = outputs[i];
+                }
                 expected = pack_pixel(c);
                 actual = bits == 32 ? ((const DWORD *)row)[x] : ((const WORD *)row)[x];
                 if (expected != actual) {

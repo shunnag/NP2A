@@ -3,6 +3,8 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
 _Static_assert(RS8_GRID == 256, "Metal edge precision");
+_Static_assert(RS8_SHADE_PERSPECTIVE == 6, "Metal colour interpolation");
+_Static_assert(RS8_CLIP_Z == 1u << 29, "Metal XYZRHW depth clip");
 _Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15 && RS8_Q8W8V8U8 == 16 && RS8_V16U16 == 17, "Metal colour stage formats");
 _Static_assert(RS8_DXT1 == 10 && RS8_DXT5 == 14 && RS8_8888 == 6, "Metal texture formats");
 #define MSL8(...) @#__VA_ARGS__
@@ -16,6 +18,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define RS8_CHANNEL_CODE(...) MSL8(__VA_ARGS__)
 #include "channels8.h"
     MSL8(typedef metal::float4 RS8Color;)
+    MSL8(enum { RS8_SHADE_PERSPECTIVE = 6 };)
 #define RS8_SRGB_CODE(...) MSL8(__VA_ARGS__)
 #include "srgb8.h"
     MSL8(using namespace metal;)
@@ -239,18 +242,22 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint textureMatrices[2][16], transform[2], helpers, outputs;
         uint padding[2];
         RS8PSInstruction inst[512];
+        float4 high[192];
+
     };
     enum { RS8_PS2A_QUAD = 1u << 16, RS8_PS20_COLOR = 32, RS8_PS20_DEPTH, RS8_PS20_V, RS8_PS20_T = 36, RS8_PS20_C = 44 };
     enum { RS8_PS2F_REP = 4, RS8_PS2F_CALL = 4, RS8_PS2F_EXEC = 65535, RS8_PS2D_DEPTH = 24, RS8_PS2D_VARY = 256 };
-    struct RS8PSUV { float4 t[8]; };
+    enum { RS8_PS30_EXEC = 65536, RS8_PS30_REL = 512, RS8_PS30_LOOP = 512,
+           RS8_PS30_POS = 510, RS8_PS30_FACE = 511, RS8_PS30_INPUTS = 10, RS8_PS20_CONSTANTS = 32 };
+    struct RS8PSUV { float4 t[10]; };
     struct RS8PSFace { RS8PSUV v[3]; float4 lod; };
     // Indexed draws receive interpolated quad values, while projected
     // triangles use the device-space overload in pixel_math14.h.
     inline float4 rs8_ps14_coord(thread const RS8PSUV *q, uint unit, float4, int, float4, uint lane) {
         return q[lane].t[unit];
     }
-    static_assert(sizeof(RS8PSState) == 4864 && sizeof(RS8PS20State) == 21888 &&
-                  sizeof(RS8PSFace) == 400, "pixel layout");
+    static_assert(sizeof(RS8PSState) == 4864 && sizeof(RS8PS20State) == 24960 &&
+                  sizeof(RS8PSFace) == 496, "pixel layout");
     // Match the CPU reciprocal before reducing perspective differences.
     // A one-bit change can cross a mip or RGB565 rounding boundary.
     inline float gradientReciprocal(float d) {
@@ -384,7 +391,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     template<class F, class M>
     inline uint shadeFragment(F &f, M &m,
                               device const uchar *ram, uint index, uint2 xy, bool wide,
-                              thread uint &rgb, thread uint &depth, thread float4 *extra) {
+                              thread uint &rgb, thread uint &depth, thread float4 *extra, thread uint &written) {
         int2 p = int2(xy);
         auto &v = f.v;
         int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
@@ -398,6 +405,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         device const RS8PSState *ps = usePS && m.program ?
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
         uint z = 0;
+        // Clip before stencil, even with depth testing off or a shader
+        // that writes its own depth. Coverage still uses the original
+        // triangle, preserving the 2x2 helper quad across the new edge.
+        if (f.remainder & (1u << 29)) {
+            float p = rs8_depth_plane(v[0].z, v[1].z, v[2].z, w.x, w.y, w.z);
+            if (p < 0.f || p > 1.f) return 0;
+        }
         if (s.z && !(ps && ps->program.writes_depth)) {
             float dz = depthOffset(m);
             if (m.output.slope)
@@ -417,6 +431,14 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (s.shade == 1 && s.fog == 1)
             second.w = w.x * rgba(v[0].secondary).w + w.y * rgba(v[1].secondary).w + w.z * rgba(v[2].secondary).w;
         bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
+        bool perspectiveColor = !affine && s.shade == RS8_SHADE_PERSPECTIVE;
+        if (perspectiveColor) {
+            float2 t = rs8_color_weights(float4(w,0.f), float4(v[0].rw,v[1].rw,v[2].rw,0.f));
+            src = rs8_color_at(t, rgba(v[0].diffuse), rgba(v[1].diffuse), rgba(v[2].diffuse));
+            float ramp = second.w;
+            second = rs8_color_at(t, rgba(v[0].secondary), rgba(v[1].secondary), rgba(v[2].secondary));
+            if (s.fog == 1) second.w = ramp;
+        }
         if (ps) {
             bool wide = hasPS20 && ps->model20;
             float4 weights = float4(w, 0.f);
@@ -432,7 +454,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (wide) {
                 auto state = reinterpret_cast<device const RS8PS20State *>(ps);
                 uint slots = (ps->program.count + 3u) & ~3u;
-                auto uv = reinterpret_cast<device const RS8PSFace *>(state->inst + slots);
+                auto uv = ps->model20 == 2 ? reinterpret_cast<device const RS8PSFace *>(state + 1) :
+                                             reinterpret_cast<device const RS8PSFace *>(state->inst + slots);
                 RS8PS20Steps colors = {};
                 if (state->helpers) {
                     float4 x = rgba(v[j].secondary) - rgba(v[0].secondary);
@@ -450,8 +473,16 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         rs8_quad_corner(xy.x, xy.y, weights, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
                                         v[1].x-v[0].x, v[1].y-v[0].y, v[2].x-v[0].x, v[2].y-v[0].y,
                                         f.inverse * 65536.f);
+                if (perspectiveColor && state->helpers && ps->model20 != 2)
+                    rs8_ps20_perspective(&colors, step, s.fog == 1,
+                        rgba(v[1].diffuse)-rgba(v[0].diffuse), rgba(v[2].diffuse)-rgba(v[0].diffuse),
+                        rgba(v[1].secondary)-rgba(v[0].secondary), rgba(v[2].secondary)-rgba(v[0].secondary));
+                if (ps->model20 == 2) {
+                    colors.origin = float4(float2(xy), uv[index - m.first].lod.w, 0.f);
+                    colors.phase = (xy.x & 1) | ((xy.y & 1) << 1);
+                }
                 if (!rs8_ps20_shade(ram, state, uv + (index - m.first), weights, &src, second,
-                                        !affine, step, &shaderDepth, colors, extra)) return 3;
+                                        !affine, step, &shaderDepth, colors, extra, &written)) return 3;
             } else {
                 auto uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
                 if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second,
@@ -581,7 +612,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 src.rgb = fog + (src.rgb - fog) * factor;
             }
         }
-        rgb = finishColor(m, src, rgb, wide, xy);
+        if (written & 1u) rgb = finishColor(m, src, rgb, wide, xy);
         return 1;
     }
 
@@ -602,8 +633,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                      device const uchar *ram [[buffer(2)]],
                                      constant Region &r [[buffer(6)]]) {
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
-        uint rgb = pixel.value.x, z = pixel.value.y;
-        shadeFragment(faces[v.face], materials[faces[v.face].material], ram, v.face, xy, (r.features & 32u) != 0, rgb, z, nullptr);
+        uint rgb = pixel.value.x, z = pixel.value.y, written = 15;
+        shadeFragment(faces[v.face], materials[faces[v.face].material], ram, v.face, xy, (r.features & 32u) != 0, rgb, z, nullptr, written);
         return {uint2(rgb, z)};
     }
     // Large projected faces amortize one draw per triangle. Keep
@@ -614,8 +645,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                         device const uchar *ram [[buffer(2)]],
                                         constant Region &r [[buffer(6)]]) {
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
-        uint rgb = pixel.value.x, z = pixel.value.y;
-        shadeFragment(f, m, ram, v.face, xy, (r.features & 32u) != 0, rgb, z, nullptr);
+        uint rgb = pixel.value.x, z = pixel.value.y, written = 15;
+        shadeFragment(f, m, ram, v.face, xy, (r.features & 32u) != 0, rgb, z, nullptr, written);
         return {uint2(rgb, z)};
     }
     inline void count(device atomic_uint *dst, uint n) {
@@ -651,10 +682,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             uint index = r.tiled ? bins[i] : i;
             auto &m = materials[faces[index].material];
             float4 extra[3];
+            uint written = 15;
             uint event = shadeFragment(faces[index], m, ram, index, xy, wide, rgb, depth,
-                                       hasPS20 && r.targets.w ? extra : nullptr);
+                                       hasPS20 && r.targets.w ? extra : nullptr, written);
             if (hasPS20 && event == 1 && r.targets.w) {
-                for (uint k = 0; k < 3; ++k) if (r.targets.w & (1u << k)) {
+                for (uint k = 0; k < 3; ++k) if (r.targets.w & (written >> 1) & (1u << k)) {
                     uint at = offset + k * 786432;
                     outputs[at] = finishOutput(m, extra[k], outputs[at], wide, xy, r.targets[k]);
                 }

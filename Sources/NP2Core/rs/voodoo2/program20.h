@@ -1,4 +1,4 @@
-// Shader model 2.0 vertex program transport and validation. Shared by
+// Shader models 2 and 3 vertex program transport and validation. Shared by
 // the NT5 DP2 parser and RS-GPU. All references are indices or synchronous
 // guest addresses. No executable data or host pointers cross the interface.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -15,20 +15,29 @@ enum {
     RS8_VS20_PAGE = 1024, RS8_VS20_WORDS = 2 * RS8_VS20_PAGE
 };
 
+#include "program30.h"
+
 // A size of RS8_VS20 in the old program page selects this header in
 // code[]. A non-supporting host would reject that size. The two additional
 // reads are independently bounded to 4096 bytes, even for relative MADs.
 typedef struct {
     unsigned words, address[2], booleans, integers[16][4];
 } RS8VS20Header;
+typedef struct {
+    RS8VS20Header base;
+    unsigned more[RS8_VS30_PAGES - 2];
+    unsigned maps[RS8_VS30_SAMPLERS];
+    RS8Stage stages[RS8_VS30_SAMPLERS];
+} RS8VS30Header;
 typedef struct { unsigned bits[RS8_VS20_CONSTANTS][4]; } RS8VS20Constants;
 typedef struct {
     unsigned count, slots, extended;
-    unsigned char predicate[RS8_VS20_SLOTS];
-    RS8VSInstruction instruction[RS8_VS20_SLOTS];
+    RS8VS30Signature output;
+    unsigned char predicate[RS8_VS30_SLOTS];
+    RS8VSInstruction instruction[RS8_VS30_SLOTS];
 } RS8VS20Program;
 _Static_assert(RS8_VS2X_END <= RS8_VS_C, "temporary bank and constants must not overlap");
-_Static_assert(sizeof(RS8VS20Constants) == 4096 && sizeof(RS8VS20Header) <= RS8_VS_WORDS * 4,
+_Static_assert(sizeof(RS8VS20Constants) == 4096 && sizeof(RS8VS30Header) <= RS8_VS_WORDS * 4,
                "RS3D shader 2.0 control pages");
 
 static inline unsigned rs8_vs20_sources(unsigned op)
@@ -68,11 +77,13 @@ static inline int rs8_vs20_operands(RS8VSInstruction *i, const unsigned *p, unsi
         if (!n) return 0;
         unsigned a = *p++, reg = a & 0x7ff, offset = 0;
         --n;
-        if (!(a >> 31) || (a & 0x0e00c000u)) return 0;
+        unsigned mod = (a >> 24) & 15;
+        if (!(a >> 31) || (a & 0xc000u) ||
+            (mod > 1 && !(extended == RS8_VS30_MODE && (mod == 11 || mod == 12)))) return 0;
         unsigned count = j == 1 ? i->rows : 1;
         unsigned bank = rs8_sm2_bank(a);
         if (a & 0x2000) {
-            if (!n || bank != 2) return 0;
+            if (!n || (bank != 2 && !(extended == RS8_VS30_MODE && bank == 1))) return 0;
             unsigned r = *p++, sw = (r >> 16) & 255;
             --n;
             if ((r & 0xff00ffffu) == 0xb0000000u && sw % 85 == 0) offset = 1 + sw / 85;
@@ -97,7 +108,7 @@ static inline int rs8_vs20_operands(RS8VSInstruction *i, const unsigned *p, unsi
             break;
         default: return 0;
         }
-        i->arg[j] = reg | (offset << 10) | (a & 0x01ff0000u);
+        i->arg[j] = reg | (offset << 10) | (a & 0x0fff0000u);
     }
     return !n;
 }
@@ -112,39 +123,76 @@ static inline unsigned char rs8_sm2_predicate(unsigned t, int scalar)
     return (unsigned char)(selector && mod ? selector | 8 : selector);
 }
 
-static inline int rs8_vs20_alu(RS8VSInstruction *i, const unsigned *p, unsigned n, unsigned inputs,
-                               int extended, unsigned char *pred)
+static inline unsigned rs8_vs_sources_mode(unsigned op, unsigned mode)
 {
-    unsigned op = i->op, args = rs8_vs20_sources(op);
+    if (mode == RS8_VS30_MODE) {
+        if (op == 34 || op == 37) return 1;
+        if (op == 95) return 2;
+    }
+    return rs8_vs20_sources(op);
+}
+
+static inline int rs8_vs20_alu(RS8VSInstruction *i, const unsigned *p, unsigned n, unsigned inputs,
+                               RS8VS20Program *program, unsigned char *pred)
+{
+    unsigned extended = program->extended, sm3 = extended == RS8_VS30_MODE;
+    unsigned op = i->op, args = rs8_vs_sources_mode(op, extended);
     if (!args || n < args + 1) return 0;
     unsigned d = *p++, dst = d & 0x7ff, mask = (d >> 16) & 15;
     --n;
+    unsigned bank = rs8_sm2_bank(d);
+    if (!(d >> 31) || (d & (sm3 ? 0x0fe0c000u : 0x0ff0e000u)) || !mask) return 0;
+    if (d & 0x2000) {
+        if (!n || bank != 6 || !rs8_vs30_indexable(&program->output, dst) ||
+            (*p != 0xf0e40800u && *p != 0xf0000800u)) return 0;
+        ++p;
+        --n;
+        mask |= RS8_VS30_INDEX;
+    }
     if (pred) {
-        if (!n || !(*pred = rs8_sm2_predicate(*p++, op == 37))) return 0;
+        if (!n || !(*pred = rs8_sm2_predicate(*p++, op == 37 && !sm3))) return 0;
         --n;
     }
-    if (!(d >> 31) || (d & 0x0ff0e000u) || !mask) return 0;
-    unsigned bank = rs8_sm2_bank(d);
+    if (d & 0x100000) mask |= RS8_VS30_SAT;
     if ((op == 46) != (bank == 3)) return 0;
     switch (bank) {
     case 0:
         if (dst >= (extended ? RS8_VS2X_TEMPS : 12u)) return 0;
         if (extended) dst += RS8_VS2X_R;
         break;
-    case 3: if (dst) return 0; dst = RS8_VS_ADDR; break;
-    case 4: if (dst > 2) return 0; dst += RS8_VS_POS; break;
-    case 5: if (dst > 1) return 0; dst += RS8_VS_COLOR; break;
-    case 6: if (dst >= 8) return 0; dst += RS8_VS_UV; break;
+    case 3: if (dst || (mask & RS8_VS30_SAT)) return 0; dst = RS8_VS_ADDR; break;
+    case 4: if (sm3 || dst > 2) return 0; dst += RS8_VS_POS; break;
+    case 5: if (sm3 || dst > 1) return 0; dst += RS8_VS_COLOR; break;
+    case 6:
+        if (sm3) {
+            if (dst >= RS8_VS30_OUTPUTS || (mask & 15 & ~program->output.mask[dst])) return 0;
+            dst += RS8_VS30_O;
+        } else {
+            if (dst >= 8) return 0;
+            dst += RS8_VS_UV;
+        }
+        break;
     default: return 0;
     }
     i->result = (unsigned char)dst;
     i->mask = (unsigned char)mask;
     i->rows = (unsigned char)(op >= 20 && op <= 24 ? rs8_vs20_cost(op) : 1);
+    if (op == 95) {
+        if (n < 2 || bank != 0) return 0;
+        unsigned t = p[n-1], unit = t & 3, type = program->output.sampler[unit];
+        if ((t & 0xff00fffcu) != 0xa0000800u || !type) return 0;
+        program->output.sampled |= type << (4*unit);
+        i->arg[1] = (t & 0x00ff0000u) | unit;
+        i->arg[2] = type == 3 ? 5 : 2;
+        program->slots += i->arg[2] - 1;
+        return program->slots <= RS8_VS30_SLOTS &&
+               rs8_vs20_operands(i, p, n - 1, inputs, 1, extended);
+    }
     return rs8_vs20_operands(i, p, n, inputs, args, extended);
 }
 
 static inline int rs8_vs2x_compare_args(RS8VSInstruction *i, const unsigned *p, unsigned n,
-                                       unsigned inputs, unsigned comparison)
+                                       unsigned inputs, unsigned comparison, int extended)
 {
     if (comparison < 1 || comparison > 6) return 0;
     if (i->op == 94) {
@@ -155,7 +203,7 @@ static inline int rs8_vs2x_compare_args(RS8VSInstruction *i, const unsigned *p, 
     }
     i->result = (unsigned char)comparison;
     i->rows = 1;
-    if (!rs8_vs20_operands(i, p, n, inputs, 2, 1)) return 0;
+    if (!rs8_vs20_operands(i, p, n, inputs, 2, extended)) return 0;
     if (i->op != 94)
         for (unsigned j = 0; j < 2; ++j)
             if (((i->arg[j] >> 16) & 255) % 85) return 0;
@@ -177,27 +225,36 @@ static inline unsigned rs8_vs20_boolean(unsigned t)
 }
 
 // Resolve structured control flow and labels once, before touching any
-// vertices. Declarations, DEFs, comments, version and END stay in the DDI.
+// vertices. Keep only SM3 output and sampler declarations in the stream.
+// DEFs, comments, version, input declarations and END stay in the DDI.
 static inline int rs8_vs20_decode_mode(RS8VS20Program *out, const unsigned *words, unsigned size,
                                       unsigned inputs, int extended)
 {
-    unsigned short stack[RS8_VS20_SLOTS];
-    struct { unsigned short id, target; } labels[RS8_VS20_SLOTS];
+    int sm3 = extended == RS8_VS30_MODE;
+    unsigned slots = sm3 ? RS8_VS30_SLOTS : RS8_VS20_SLOTS;
+    unsigned short stack[RS8_VS30_SLOTS];
+    struct { unsigned short id, target; } labels[RS8_VS30_SLOTS];
     unsigned depth = 0, entries = 0, position = 0, loops = 0, dynamic = 0;
     int returned = 0;
     out->count = out->slots = 0;
     out->extended = extended;
-    if (!size || size > RS8_VS20_WORDS) return 0;
+    if (sm3) out->output = (RS8VS30Signature){.position = RS8_VS30_OUTPUTS, .size = RS8_VS30_OUTPUTS};
+    if (out->extended > RS8_VS30_MODE || !size || size > (sm3 ? RS8_VS30_WORDS : RS8_VS20_WORDS))
+        return 0;
     for (unsigned pc = 0; pc < size;) {
         unsigned token = words[pc++], op = token & 0xffff, n = (token >> 24) & 15;
         unsigned comparison = (token >> 16) & 255, predicated = (token >> 28) & 1;
-        if ((token >> 29) || n > 7 + predicated || n > size - pc) return 0;
-        if (predicated && (!extended || !rs8_vs20_sources(op))) return 0;
+        if ((token >> 29) || n > 7 + sm3 + predicated || n > size - pc) return 0;
+        if (predicated && (!extended || !rs8_vs_sources_mode(op, extended))) return 0;
         if (comparison && op != 41 && op != 45 && op != 94) return 0;
         const unsigned *p = words + pc;
         pc += n;
+        if (op == 31 && sm3) {
+            if (out->count || n != 2 || !rs8_vs30_declare(&out->output, p[0], p[1])) return 0;
+            continue;
+        }
         if (op == 30) { // label, never fall through into a subroutine
-            if (n != 1 || !returned || entries == RS8_VS20_SLOTS ||
+            if (n != 1 || !returned || entries == slots ||
                 !rs8_vs20_flow_arg(p[0], 18, 2048)) return 0;
             unsigned id = p[0] & 0x7ff;
             for (unsigned j = 0; j < entries; ++j) if (labels[j].id == id) return 0;
@@ -207,9 +264,9 @@ static inline int rs8_vs20_decode_mode(RS8VS20Program *out, const unsigned *word
             continue;
         }
         unsigned k = out->count;
-        if (returned || k >= RS8_VS20_SLOTS) return 0;
+        if (returned || k >= slots) return 0;
         out->slots += rs8_vs20_cost(op) + predicated;
-        if (out->slots > RS8_VS20_SLOTS) return 0;
+        if (out->slots > slots) return 0;
         if (op > 255) return 0;
         RS8VSInstruction *i = &out->instruction[out->count++];
         *i = (RS8VSInstruction){.op = (unsigned char)op};
@@ -256,7 +313,7 @@ static inline int rs8_vs20_decode_mode(RS8VS20Program *out, const unsigned *word
             break;
         case 41: // if_comp
             if (!extended || ++dynamic > RS8_VS2X_DEPTH ||
-                !rs8_vs2x_compare_args(i, p, n, inputs, comparison)) return 0;
+                !rs8_vs2x_compare_args(i, p, n, inputs, comparison, extended)) return 0;
             stack[depth++] = (unsigned short)k;
             break;
         case 42: case 43: { // else, endif
@@ -278,17 +335,18 @@ static inline int rs8_vs20_decode_mode(RS8VS20Program *out, const unsigned *word
             break;
         case 45: // break_comp
             if (!extended || !loops || dynamic == RS8_VS2X_DEPTH ||
-                !rs8_vs2x_compare_args(i, p, n, inputs, comparison)) return 0;
+                !rs8_vs2x_compare_args(i, p, n, inputs, comparison, extended)) return 0;
             break;
         case 96: // breakp
             if (!extended || !loops || n != 1 || !(*pred = rs8_sm2_predicate(p[0], 1))) return 0;
             break;
         case 94: // setp_comp
-            if (!extended || !rs8_vs2x_compare_args(i, p, n, inputs, comparison)) return 0;
+            if (!extended || !rs8_vs2x_compare_args(i, p, n, inputs, comparison, extended)) return 0;
             break;
         default:
-            if (!rs8_vs20_alu(i, p, n, inputs, extended, predicated ? pred : 0)) return 0;
-            if (i->result == RS8_VS_POS) position |= i->mask;
+            if (!rs8_vs20_alu(i, p, n, inputs, out, predicated ? pred : 0)) return 0;
+            if (i->result == (sm3 ? RS8_VS30_O + out->output.position : RS8_VS_POS))
+                position |= i->mask & 15;
         }
     }
     if (depth || dynamic || (entries && !returned) || position != 15) return 0;

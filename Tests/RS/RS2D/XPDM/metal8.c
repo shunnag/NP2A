@@ -1077,6 +1077,7 @@ static bool checked_complete(void)
 #undef rs8_metal_complete
 #include "test-metal-ps8.inc"
 #include "test-metal-ps20.inc"
+#include "test-metal-ps30.inc"
 #include "test-metal-volume8.inc"
 #include "test-metal-mesh8.inc"
 #include "test-metal-alpha8.inc"
@@ -1205,6 +1206,10 @@ int main(void)
     puts("RS-GPU ps_2_x: derivatives through rep, static branches, calls, breaks and recovery OK");
     for (unsigned i = 0; i < 16; ++i) pixel_program20(i & 1, i & 2, true, false, false, i & 4, i & 8, 4);
     puts("RS-GPU ps_2_x: divergent pixel branches, early loop exits, predicated calls and derivatives OK");
+    for (unsigned i=0; i<4; ++i) outputs30(i & 1, i & 2);
+    puts("RS-GPU ps_3_0: four conditional, split and texture exports, Metal and recovery OK");
+    for (unsigned i=0; i<8; ++i) pixel_program30(i & 1, i & 2, i & 4);
+    puts("RS-GPU ps_3_0: c223, indexed v8/v9, explicit LOD, both windings and pixel centres OK");
     for (unsigned i = 0; i < 120; ++i)
         volume_program(i%4, 1 + (i/4)%5, (i/20)%3, i >= 60, 0, 0, false);
     volume_formats();
@@ -1221,8 +1226,11 @@ int main(void)
                 sample_frame(n, format & 1, format & 2, mode);
     printf("RS-GPU 2x/4x: %d deferred pass tests, sample masks, polling, early reads and failed passes OK\n",
            AA_TESTS * 8);
-    mesh_perspective(4, false);
-    mesh_perspective(4, true);
+    for (unsigned i = 0; i < 2; ++i) {
+        mesh_perspective(4, i, 0);
+        mesh_perspective(4, i, 2);
+        mesh_perspective(4, i, RS8_SHADE_PERSPECTIVE);
+    }
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_clipped_ramp(mask & 1, mask & 2, !!(mask & 4), mask & 8, mask & 16);
     puts("RS-GPU clipped flat and smooth colours with fog, 262144 pixels exact on Metal and replay");

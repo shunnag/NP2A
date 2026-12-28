@@ -22,12 +22,24 @@
         float4 position [[position]];
         float4 diffuse [[center_no_perspective]];
         float4 secondary [[center_no_perspective]];
+        float4 diffuseP, secondaryP;
         float2 uv, uv1, uv2;
         uint material [[flat]];
         uint wide [[flat]];
         float2 clipZ;
         float2 depthRange [[flat]];
     };
+    // Use native perspective interpolation through the clipper. The
+    // legacy stream and the vertex fog factor still use screen weights.
+    template<class T> inline void meshColors(thread T &v, constant Style &s) {
+        if (s.shade == RS8_SHADE_PERSPECTIVE) {
+            v.diffuse = v.diffuseP;
+            float fog = v.secondary.w;
+            v.secondary = v.secondaryP;
+            if (s.fog == 1) v.secondary.w = fog;
+        }
+    }
+
     inline float4 meshMap(float4 v, constant float4 *m) {
         return v.x*m[0] + v.y*m[1] + v.z*m[2] + v.w*m[3];
     }
@@ -108,6 +120,8 @@
         }
         out.diffuse = floor(saturate(diffuse)*255.f + 0.5f) * (1.f/255);
         out.secondary = floor(saturate(second)*255.f + 0.5f) * (1.f/255);
+        out.diffuseP = out.diffuse;
+        out.secondaryP = out.secondary;
         float2 coords[3] = {};
         for (unsigned j = 0; j < 3; ++j) {
             if (!(c.sampled & (1u << j))) continue;
@@ -289,6 +303,7 @@
     inline RasterColor meshShade(MeshOutput v, RasterColor pixel,
                                  constant Material &m, device const uchar *ram, bool back) {
         constant Style &s = m.s;
+        meshColors(v, s);
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
@@ -313,6 +328,7 @@
         // to select the preceding texel on odd-sized sprites.
         float2 uv = (point.position.xy - point.center.xy) * point.center.z + .5f;
         MeshOutput v = {point.position, point.diffuse, point.secondary,
+                        point.diffuse, point.secondary,
                         point.sprite ? uv : point.uv, float2(0.f), float2(0.f), point.material, point.wide,
                         float2(0.f), float2(0.f)};
         return meshShade(v, pixel, m, ram, false);

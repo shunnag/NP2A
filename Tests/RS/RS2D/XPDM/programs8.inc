@@ -164,7 +164,7 @@ static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes, DWORD *s
 
 // A declaration with no code can still describe ordinary T&L. Only
 // accept layouts with an exact fixed-function representation.
-static BOOL fixed_layout8(const unsigned *in, BOOL transformed, DWORD *result)
+static BOOL fixed_layout8(const unsigned *in, BOOL transformed, BOOL float_colors, DWORD *result)
 {
     if (in[0] != (transformed ? 4u : 3u) || in[2] || in[15]) return FALSE;
     if (transformed && (in[1] || in[3])) return FALSE;
@@ -190,9 +190,11 @@ static BOOL fixed_layout8(const unsigned *in, BOOL transformed, DWORD *result)
         offset += 4;
     }
     for (unsigned i = 5; i <= 6; ++i) if (in[i]) {
-        if (in[i] != offset * 256 + 5) return FALSE;
+        BOOL wide_color = transformed && float_colors && in[i] == offset * 256 + 4;
+        if (wide_color) fvf |= i == 5 ? RS8_FVF_DIFFUSE4 : RS8_FVF_SPECULAR4;
+        else if (in[i] != offset * 256 + 5) return FALSE;
         fvf |= i == 5 ? 64 : 128;
-        offset += 4;
+        offset += wide_color ? 16 : 4;
     }
     unsigned count = 0;
     for (unsigned i = 7; i <= 14; ++i) if (in[i]) {
@@ -208,7 +210,7 @@ static BOOL fixed_layout8(const unsigned *in, BOOL transformed, DWORD *result)
 
 static BOOL vs_fixed8(VertexFunction8 *s)
 {
-    return !s->code.input[4] && fixed_layout8(s->code.input, FALSE, &s->fvf);
+    return !s->code.input[4] && fixed_layout8(s->code.input, FALSE, FALSE, &s->fvf);
 }
 
 static BOOL set_vertex8(Frame *f, DWORD handle)

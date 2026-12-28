@@ -1,9 +1,10 @@
-/* Test the system Direct3D 9 runtime, without D3DX or a reference device.
+/* Test the system Direct3D 9 runtime. Only /hlsl needs D3DX.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include <windows.h>
 #include <d3d9.h>
+#include <d3dx9.h>
 
 int _fltused;
 typedef IDirect3D9 *(WINAPI *Create9)(UINT);
@@ -19,7 +20,7 @@ static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
-static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection;
+static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -39,7 +40,10 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        PS_BRANCH, PS_BREAKP, PS_CALLNZ, PS_MERGE, SHARED_TYPE, SHARED_PART, SHARED_ORDER, SHARED_STREAM,
        INSTANCE_ONCE, INSTANCE_DIV, INSTANCE_THREE, INSTANCE_FOUR,
        WIDE_U, WIDE_V, WIDE_ODD, WIDE_DYNAMIC,
-       PROJ_Z, PROJ_W, PROJ_MIP, PROJ_PS };
+       PROJ_Z, PROJ_W, PROJ_MIP, PROJ_PS, VS30_MOVE, VS30_BASE, VS30_LOD, VS30_LAST,
+       PS30_HIGH, PS30_DEF, PS30_POS, PS30_FACE, PS30_REVERSE, PS30_EXPLICIT, PS30_PAIR, PS30_INDEX,
+       PS30_GOURAUD, PS30_SPECULAR, PS30_CLIP, PS30_NOCLIP, PS30_POINT, PS30_CENTER, PS30_BARE, PS30_SPRITE, PS30_PLAIN,
+       HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -168,6 +172,9 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "srgb.inc"
 #include "lod.inc"
 #include "projection.inc"
+#include "vs30.inc"
+#include "ps30.inc"
+#include "hlsl.inc"
 #include "aniso.inc"
 #include "clip.inc"
 #include "formats.inc"
@@ -199,7 +206,10 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass >= PROJ_Z) rgb = projected_color(pass, x);
+            if (pass >= HLSL_LIGHT) rgb = hlsl_color(pass, x, y);
+            else if (pass >= PS30_HIGH) rgb = ps30_color(pass, x, y);
+            else if (pass >= VS30_MOVE) rgb = vs30_color(pass);
+            else if (pass >= PROJ_Z) rgb = projected_color(pass, x);
             else if (pass >= WIDE_U) rgb = wide_color(pass, x);
             else if (pass >= INSTANCE_ONCE) rgb = instance_color(pass, x);
             else if (pass >= SHARED_TYPE) rgb = shared_color(pass);
@@ -280,6 +290,8 @@ static BOOL mode(IDirect3D9 *api)
     pp.EnableAutoDepthStencil = TRUE;
     if (lockz && !check_z_formats(api, pp.BackBufferFormat)) return FALSE;
     pp.AutoDepthStencilFormat = lockz ? D3DFMT_D16_LOCKABLE : stencil ? D3DFMT_D24S8 : D3DFMT_D16;
+    if (vs30 && !software) TRY("VS30 texture format", IDirect3D9_CheckDeviceFormat(api,0,D3DDEVTYPE_HAL,
+        pp.BackBufferFormat,D3DUSAGE_QUERY_VERTEXTEXTURE,D3DRTYPE_TEXTURE,D3DFMT_A8R8G8B8));
     if (srgb && !srgb_formats(api, pp.BackBufferFormat)) return FALSE;
     if (autogen && !check_autogen(api, pp.BackBufferFormat)) return FALSE;
     if (volumes && !check_volumes(api, pp.BackBufferFormat)) return FALSE;
@@ -349,7 +361,12 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {PROJ_Z, PROJ_W, PROJ_MIP, PROJ_PS,
+    static const unsigned tests[] = {HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP,
+                                     PS30_HIGH, PS30_DEF, PS30_POS, PS30_FACE, PS30_REVERSE,
+                                     PS30_EXPLICIT, PS30_PAIR, PS30_INDEX, PS30_GOURAUD, PS30_SPECULAR,
+                                     PS30_CLIP, PS30_NOCLIP, PS30_POINT, PS30_CENTER, PS30_BARE, PS30_SPRITE, PS30_PLAIN,
+                                     VS30_MOVE, VS30_BASE, VS30_LOD, VS30_LAST,
+                                     PROJ_Z, PROJ_W, PROJ_MIP, PROJ_PS,
                                      WIDE_U, WIDE_V, WIDE_ODD, WIDE_DYNAMIC,
                                      INSTANCE_ONCE, INSTANCE_DIV, INSTANCE_THREE, INSTANCE_FOUR,
                                      SHARED_TYPE, SHARED_PART, SHARED_ORDER, SHARED_STREAM,
@@ -374,7 +391,7 @@ static BOOL mode(IDirect3D9 *api)
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -419,7 +436,10 @@ static BOOL mode(IDirect3D9 *api)
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = pass >= PROJ_Z ? draw_projection(pass) :
+        BOOL ok = pass >= HLSL_LIGHT ? draw_hlsl(pass) :
+                  pass >= PS30_HIGH ? draw_ps30(pass) :
+                  pass >= VS30_MOVE ? draw_vs30(pass) :
+                  pass >= PROJ_Z ? draw_projection(pass) :
                   pass >= WIDE_U ? draw_wide(pass) :
                   pass >= INSTANCE_ONCE ? draw_instances(pass) :
                   pass >= SHARED_TYPE ? draw_shared(pass) :
@@ -482,6 +502,17 @@ static BOOL run(IDirect3D9 *api)
     if (mrt && (caps.NumSimultaneousRTs < 4 ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS) ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING))) TRY("MRT caps", D3DERR_NOTAVAILABLE);
+    if (vs30 && caps.VertexShaderVersion < D3DVS_VERSION(3,0)) TRY("VS30 version", D3DERR_NOTAVAILABLE);
+    if (ps30 && (!(caps.RasterCaps & D3DPRASTERCAPS_COLORPERSPECTIVE) ||
+                 !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_CLIPTLVERTS) ||
+                 !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_CLIPPLANESCALEDPOINTS) || caps.MaxPointSize < 96.f))
+        TRY("D3D9 colour and clipping caps", D3DERR_NOTAVAILABLE);
+    if (vs30 && (caps.PixelShaderVersion < D3DPS_VERSION(3,0) ||
+                 caps.MaxPixelShader30InstructionSlots < 512 || caps.MaxPShaderInstructionsExecuted < 65535))
+        TRY("PS30 caps", D3DERR_NOTAVAILABLE);
+    if (vs30 && (caps.MaxVertexShader30InstructionSlots < 512 ||
+        !(caps.VertexTextureFilterCaps & D3DPTFILTERCAPS_MINFPOINT) || !(caps.VertexTextureFilterCaps & D3DPTFILTERCAPS_MAGFPOINT)))
+        TRY("VS30 caps", D3DERR_NOTAVAILABLE);
     if (projection && (!(caps.TextureCaps & D3DPTEXTURECAPS_PROJECTED) ||
                        !(caps.TextureCaps & D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE)))
         TRY("Projection caps", D3DERR_NOTAVAILABLE);
@@ -595,7 +626,8 @@ void start(void)
         PROBE("mrt", mrt), PROBE("volume", volumes), PROBE("autogen", autogen),
         PROBE("volfmt", volume_formats), PROBE("blocks", blocks), PROBE("vs2x", vs2x),
         PROBE("ps2b", ps2b), PROBE("ps2a", ps2a), PROBE("psflow", psflow), PROBE("psdynamic", psdynamic),
-        PROBE("shared", shared), PROBE("inst", instances), PROBE("wide", wide_maps), PROBE("project", projection)
+        PROBE("shared", shared), PROBE("inst", instances), PROBE("wide", wide_maps), PROBE("project", projection),
+        PROBE("vs30", vs30), PROBE("ps30", ps30), PROBE("hlsl", hlsl)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
@@ -659,6 +691,15 @@ void start(void)
     release_instances();
     for (int i = 0; i < 2; ++i) if (instance_shader[i]) IDirect3DVertexShader9_Release(instance_shader[i]);
     if (instance_layout) IDirect3DVertexDeclaration9_Release(instance_layout);
+    if (vs30_decl) IDirect3DVertexDeclaration9_Release(vs30_decl);
+    for (unsigned i = 0; i < 4; ++i) if (vs30_shader[i]) IDirect3DVertexShader9_Release(vs30_shader[i]);
+    if (vs30_image) IDirect3DTexture9_Release(vs30_image);
+    if (vs30_copy) IDirect3DPixelShader9_Release(vs30_copy);
+    release_hlsl();
+    if (ps30_vertex) IDirect3DVertexShader9_Release(ps30_vertex);
+    if (sprite_vertex) IDirect3DVertexShader9_Release(sprite_vertex);
+    if (ps30_image) IDirect3DTexture9_Release(ps30_image);
+    for (unsigned i = 0; i < 10; ++i) if (ps30_code[i]) IDirect3DPixelShader9_Release(ps30_code[i]);
     if (shared_vs) IDirect3DVertexShader9_Release(shared_vs);
     for (unsigned k = 0; k < 4; ++k)
         if (shared_layout[k]) IDirect3DVertexDeclaration9_Release(shared_layout[k]);
@@ -711,10 +752,13 @@ void start(void)
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",
                       frames, samples, lockz ? "D16 lock" : stencil ? "D24S8" : "D16", software ? "software" : "hardware",
-                      instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
-                      psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
+                      vs30 ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
+                      vs30 ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
+                      hlsl ? "\r\nHLSL compiled on Windows, lighting and gradients" :
+                      ps30 ? "\r\nSM3 linkage, pixel position, facing and LOD" :
+                      vs30 ? "\r\nVertex sampler selection and mip levels" :
                       projection ? "\r\nProjected textures on stages 0, 1 and ps_1_3" :
                       wide_maps ? "\r\n4096 edge and 13 mip levels" :
                       scanout ? "\r\nScan lines, vertical blank and flip intervals OK" :

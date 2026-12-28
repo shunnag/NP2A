@@ -13,6 +13,10 @@ enum {
     // earlier clear, including on every driver through 0.7.13.
     RS8_SCISSOR = 0x100, RS8_GATHER = 0x200,
     RS8_SEPARATE_FOG = 0x400, RS8_FVF_FOG = 0x2000, RS8_FOG_FACTOR = 2,
+    // Only for already transformed DDI 9 vertices. The runtime can
+    // send float colours even with fixed-function pixel processing.
+    RS8_FVF_DIFFUSE4 = 0x1000, RS8_FVF_SPECULAR4 = 0x8000,
+    RS8_SHADE_PERSPECTIVE = 6, // DDI 9 Gouraud with COLORPERSPECTIVE
     RS8_OUTPUT = 0x800, RS8_OUTPUT9 = 0x1000, RS8_D24S8 = 0x2000,
     // Preserve target alpha on a 32-bit offscreen draw or clear.
     // The display format and the layout of both planes stay unchanged.
@@ -29,6 +33,8 @@ enum {
     RS8_AA = RS8_AA2 | RS8_AA4 | RS8_AA_CENTER | RS8_AA_MASK,
     RS8_GLIDE_FOG = 1u << 26, RS8_FOG_FBI = 0x400,
     RS8_TABLE_FOG = 1u << 27, RS8_FOG_PIXEL = 8, RS8_FOG_W = 4,
+    RS8_CLIP_TL = 1u << 28, // DDI 9 post-transform Z clip before bias, depth and stencil
+    RS8_POINT_PLANES = 2, // bit 1 of RS8PointState.scale, independent of distance attenuation
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS, RS8_MAX_POINT_SIZE = 256,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,

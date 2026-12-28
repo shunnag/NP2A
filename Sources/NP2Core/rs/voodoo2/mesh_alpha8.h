@@ -49,7 +49,7 @@
                                      constant RS8MeshState &c [[buffer(1)]]) {
         AlphaVertex a = src[id];
         float4 p = a.position;
-        return {p, a.diffuse, a.secondary, a.uv, a.uv1, a.uv2, c.material, c.wide,
+        return {p, a.diffuse, a.secondary, a.diffuse, a.secondary, a.uv, a.uv1, a.uv2, c.material, c.wide,
                 float2(p.z, p.w - p.z), c.guard.zw};
     }
 
@@ -95,6 +95,7 @@
         if (!m.depth.d24s8 && m.s.z && !compare(m.s.compareZ, z, pixel.value.y)) return pixel;
         int2 point = int2(uint2(v.position.xy))*256 + int2(shift * 256.f);
         alphaInterpolate(v, point, m, src, indices + 3u*face);
+        meshColors(v, m.s);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
         float4 color = meshLayers(v.diffuse, v.secondary, v.uv, v.uv1, v.uv2, g, m, ram);
         return meshFinish(m, pixel, color, v.secondary, v.position, z, v.wide, !front);

@@ -530,7 +530,7 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
 // Depth varies linearly across each strip, u varies as a ratio. Choose
 // coordinates away from texel boundaries to distinguish the
 // right perspective divide from either affine or double correction.
-static void mesh_perspective(unsigned cell, bool recovery)
+static void mesh_perspective(unsigned cell, bool recovery, unsigned shade)
 {
     enum { W = 256, H = 128, LEFT = 9, TOP = 13 };
     assert(cell == 4 || cell == 16);
@@ -550,6 +550,13 @@ static void mesh_perspective(unsigned cell, bool recovery)
                             .u = 1, .v = 1, .min = 1, .mag = 1, .mip = 1}},
         .image = {.width = 8, .height = 1, .levels = 1, .format = RS8_8888,
                   .offset = {XPDM_HEAP}, .pitch = {32}}};
+    if (shade) {
+        q.fvf = 0xc2; // untextured XYZ, diffuse and specular
+        q.style.shade = shade;
+        q.style.specular = 1;
+        q.style.stage = (RS8Stage){.color=1, .alpha=1};
+        q.image = (RS8Image){0};
+    }
     RS8Transform t = {.x = LEFT, .y = TOP, .width = W, .height = H, .far_z = 0x3f800000};
     for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
     // (x,y,z,1) -> (x,y,0.5,z)
@@ -565,6 +572,11 @@ static void mesh_perspective(unsigned cell, bool recovery)
         float w = 1+(x&1);
         float v[] = {(x*2.f/cols - 1.f)*w, (1.f - y*2.f/rows)*w, w,
                      (x&1) ? 31.f/32 : 1.f/32, .5f};
+        if (shade) {
+            uint32_t a[] = {x&1 ? 0xffff0000u : 0xff000000u,
+                            x&1 ? 0xff000000u : 0xff00ff00u};
+            memcpy(v+3, a, sizeof a);
+        }
         memcpy(input + 4092 + i*20, v, sizeof v);
         if (x == cols || y == rows) continue;
         unsigned b = i + cols + 1;
@@ -592,6 +604,12 @@ static void mesh_perspective(unsigned cell, bool recovery)
             unsigned texel = (2*(cell-i) + 31*i) / (4*(2*cell-i));
             assert(texel < sizeof colors / sizeof *colors);
             color = colors[texel] & 0xffffff;
+            if (shade) {
+                unsigned den = shade == 2 ? cell : 2*cell-i;
+                unsigned red = (255*i + den/2)/den;
+                unsigned green = (255*(den-i) + den/2)/den;
+                color = (red << 16) | (green << 8);
+            }
             z = ((2*cell-i)*65535u + 2*cell)/(4*cell);
         }
         unsigned at = y*ND2_GPU_PITCH + x;
@@ -602,8 +620,9 @@ static void mesh_perspective(unsigned cell, bool recovery)
             abort();
         }
     }
-    printf("RS-GPU perspective: %u triangles, %s, viewport, texture and depth OK\n",
-           q.count, recovery ? "recovery" : "Metal");
+    printf("RS-GPU perspective: %u triangles, %s, viewport, %s and depth OK\n",
+           q.count, recovery ? "recovery" : "Metal",
+           !shade ? "texture" : shade == 2 ? "affine colours" : "perspective colours");
     free(input);
     free(ram);
     free(d.gpu);
@@ -1196,7 +1215,7 @@ static void mesh_far_depth(void)
         unsigned offset[9];
         assert(rs8_screen_offsets(&q, offset));
         assert(rs8_decode_vertex(&basic, &q, &empty, NULL, &reader, 0, offset));
-        assert(rs8_ps_screen(&ctx, &q, input, &shader, &uv));
+        assert(rs8_ps_screen(&ctx, &q, input, NULL, &shader, &uv));
         assert(basic.z == raw[2] && shader.z == raw[2] && basic.fog == want && shader.fog == want);
     }
     free(input);

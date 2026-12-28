@@ -140,13 +140,43 @@ static void point_draw(ND2 *d)
     clip.planes.equation[0][0] = one;
     clip.planes.equation[0][3] = 0xbd800000; // x >= 1/16
     q->op |= RS8_USER_CLIP | RS8_OUTPUT9;
-    q->output = 0x4d02;
-    memcpy((BYTE *)m->pages + 0xd02, &clip, sizeof clip);
+    q->output = 0x4d21;
+    memcpy((BYTE *)m->pages + 0xd21, &clip, sizeof clip);
     assert(point_issue(d, &call) == ND2_OK);
     assert(!plane[1024*4+4] && !plane[1024*11+11]);
     clip.planes.equation[0][3] = 0;
-    memcpy((BYTE *)m->pages + 0xd02, &clip, sizeof clip);
+    memcpy((BYTE *)m->pages + 0xd21, &clip, sizeof clip);
     assert(point_issue(d, &call) == ND2_OK);
     assert(plane[1024*4+4] && plane[1024*11+11]);
-    puts("RS-GPU: DP2 points, four texels, Z, eye distance, clipping and oPts OK");
+    // Clip a sprite whose centre is outside the first plane. Avoid
+    // overlapping either the vertex (d00) or the VS code (dff).
+    assert(0xd21 + sizeof clip <= 0xdff);
+    call.state.scale = RS8_POINT_PLANES;
+    call.state.size = 0x41000000;
+    for (unsigned fixed=0; fixed<2; ++fixed) {
+        if (fixed) {
+            q->op = RS8_MODEL | RS8_USER_CLIP | RS8_OUTPUT9;
+            q->fvf = 2;
+            // Rotated view and clip W=2. One world Y unit moves
+            // eight pixels right and one world X unit moves eight down.
+            t->view[0] = t->view[5] = 0;
+            t->view[1] = 0xc0000000;
+            t->view[4] = t->projection[15] = 0x40000000;
+        }
+        const float eq[2][3][4] = {
+            {{1,0,0,-.0625f}, {0,-1,0,.3125f}, {-1,1,0,.3125f}},
+            {{0,1,0,-.0625f}, {1,0,0,.3125f}, {-1,-1,0,.3125f}}
+        };
+        clip.planes.mask = 7;
+        memcpy(clip.planes.equation, eq[fixed], sizeof eq[fixed]);
+        memcpy((BYTE *)m->pages + 0xd21, &clip, sizeof clip);
+        for (unsigned i=0; i<16; ++i) memset(plane + i*1024, 0, 16*4);
+        assert(point_issue(d, &call) == ND2_OK);
+        for (unsigned y=0; y<16; ++y) for (unsigned x=0; x<16; ++x) {
+            bool hit = x >= 9 && x < 12 && y >= 6 && x+y <= 18;
+            unsigned want = hit ? color[1 + 2*(y>=8)] & 0xffffff : 0;
+            assert((plane[y*1024+x] & 0xffffff) == want);
+        }
+    }
+    puts("RS-GPU: DP2 points, four texels, Z, eye distance, scaled clipping and oPts OK");
 }

@@ -41,14 +41,14 @@ typedef struct {
     DWORD semantic[RS8_VS_INPUTS]; // one plus usage | (usage index << 16)
     BOOL local_constants;
 } VertexFunction9;
-// Allocate this tail only for a vs_2_0 object. A shader may outlive
+// Allocate this tail only for a vs_2_0 or later object. A shader may outlive
 // both the command buffer and several declarations.
 typedef struct {
     VertexFunction9 base;
     RS8VS20Constants initial;
     unsigned defined[RS8_VS20_CONSTANTS / 32];
     unsigned integers[16][4], defined_i, booleans, defined_b;
-    unsigned count, words[RS8_VS20_WORDS];
+    unsigned sampled, count, words[];
 } VertexFunction20;
 #endif
 #ifdef RS_XPDM_PS
@@ -70,6 +70,7 @@ typedef struct {
 } PixelFunction8;
 #ifdef RS_XPDM_GPU
 #include "pixel_program20.h"
+enum { SAMPLERS9 = RS8_PS20_SAMPLERS + RS8_VS30_SAMPLERS };
 typedef struct {
     PixelFunction8 shader;
     RS8PS20Code page;
@@ -79,8 +80,14 @@ typedef struct {
     PixelFunction20 fn;
     RS8PS2Controls local;
     unsigned defined_i, defined_b;
-    unsigned words[RS8_PS2X_WORDS];
+    unsigned *words; // tail of this allocation, sized for the negotiated version
 } PixelFunction2X;
+typedef struct {
+    PixelFunction2X base;
+    RS8PS30Loop loop;
+    RS8PS30Signature input;
+    unsigned initial[RS8_PS30_EXTRA][4], defined[RS8_PS30_EXTRA / 32];
+} PixelFunction30;
 #endif
 #endif
 #endif
@@ -171,6 +178,7 @@ typedef struct {
     union { RS8VSConstants local_vs; RS8VS20Constants local_vs20; };
     unsigned vs_int[16][4], vs_bool[16];
     BOOL split_constants, ps13, ps14, vs20, vs2x, ps20, ps2b, ps2a, ps_static, ps_dynamic, output_ops, output9;
+    BOOL sm3;
     DWORD color_write, blend_op;
     BOOL alpha_blend, separate_alpha;
     DWORD alpha_op, alpha_source, alpha_dest;
@@ -179,17 +187,17 @@ typedef struct {
     BOOL two_sided, two_sided_enabled;
     BOOL address_modes, has_border, glide_depth, glide_mips, glide_tmu, glide_fog, table_fog;
     unsigned fog_mode, w_fog;
-    DWORD border[RS8_PS20_SAMPLERS];
+    DWORD border[SAMPLERS9];
     BOOL volume, volume_formats;
-    DWORD address_w[RS8_PS20_SAMPLERS], volume_count;
+    DWORD address_w[SAMPLERS9], volume_count;
     BYTE volume_depth[RS8_HANDLES];
-    RS8Volume volume_map[RS8_PS20_SAMPLERS];
+    RS8Volume volume_map[SAMPLERS9];
     BOOL srgb, has_srgb;
-    DWORD linearize[RS8_PS20_SAMPLERS], srgb_write;
+    DWORD linearize[SAMPLERS9], srgb_write;
     BOOL sampler_lod, has_lod, texture4k, projected;
     DWORD anisotropy; // negotiated limit for every sampler
-    DWORD max_aniso[RS8_PS20_SAMPLERS];
-    DWORD lod_bias[RS8_PS20_SAMPLERS], max_level[RS8_PS20_SAMPLERS];
+    DWORD max_aniso[SAMPLERS9];
+    DWORD lod_bias[SAMPLERS9], max_level[SAMPLERS9];
     DWORD ccw_fail, ccw_zfail, ccw_pass, ccw_func;
     BOOL argb, alpha_target;
     RS8Depth9 stencil_state;
@@ -204,10 +212,10 @@ typedef struct {
     unsigned long long samples;
     Query9 query[QUERY_LIMIT9];
     unsigned clipping;
-    unsigned global_ps[RS8_PS20_CONSTANTS][4];
+    unsigned global_ps[RS8_PS30_CONSTANTS][4], local_ps30[RS8_PS30_EXTRA][4];
     unsigned ps_int[16][4], ps_bool[16];
-    DWORD tex20[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
-    RS8Stage sampler20[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
+    DWORD tex20[SAMPLERS9 - RS8_PS14_SAMPLERS];
+    RS8Stage sampler20[SAMPLERS9 - RS8_PS14_SAMPLERS];
     unsigned transform20[2], texture20[2][16];
     BOOL scissor;
     RS8Rect rect;

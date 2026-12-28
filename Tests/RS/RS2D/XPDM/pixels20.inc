@@ -1,5 +1,5 @@
-// ps_2_0 has a different register file and explicit instruction lengths.
-// Only allocate this payload for a version 2 program. The host validates
+// Models 2 and 3 have a different register file and explicit instruction
+// lengths. Only allocate the payload for that model. The host validates
 // the normalized stream again, before reading any texture descriptions.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL mrt, BOOL volume,
@@ -7,7 +7,8 @@ static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL
 {
     RS8PS20Code *page = &s->page;
     unsigned *code = extended ? ((PixelFunction2X *)s)->words : page->code;
-    unsigned size = 0, limit = extended ? RS8_PS2X_WORDS : RS8_PS20_WORDS;
+    PixelFunction30 *three = extended == 5 ? (PixelFunction30 *)s : NULL;
+    unsigned size = 0, limit = three ? RS8_PS30_WORDS : extended ? RS8_PS2X_WORDS : RS8_PS20_WORDS;
     while (bytes >= 4) {
         DWORD token = wide(p);
         if (token == 0xffff) {
@@ -18,13 +19,24 @@ static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL
                 // it off the NT kernel stack and out of the saved shader.
                 RS8PSInstruction *ins = EngAllocMem(0, RS8_PS2X_SLOTS * sizeof(*ins), 0x38505352);
                 if (!ins) return FALSE;
-                BOOL ok = rs8_ps20_parse(&info, ins, code, size, extended - 1, &((PixelFunction2X *)s)->local);
+                BOOL ok = rs8_ps_parse_mode(&info, ins, code, size, three ? 3 : extended - 1,
+                                            &((PixelFunction2X *)s)->local, three ? &three->loop : NULL);
                 EngFreeMem(ins);
                 if (!ok) return FALSE;
             } else if (!rs8_ps20_stream(&info, NULL, code, size, extended)) return FALSE;
             if (!mrt && info.outputs > 1) return FALSE;
             if (!volume && (info.cubes >> 16)) return FALSE;
-            if (extended) {
+            if (three) {
+                three->input = info.input;
+                page->size = RS8_PS30;
+                RS8PS30Header h = {.base.program.words = size};
+                for (unsigned k = 0; k < size; k += RS8_PS2X_PAGE) {
+                    unsigned i = k / RS8_PS2X_PAGE;
+                    if (i < 3) h.base.program.address[i] = address8(code + k);
+                    else h.more[i-3] = address8(code + k);
+                }
+                vertex_copy8(page->code, &h, sizeof h);
+            } else if (extended) {
                 RS8PS2XHeader h = {.words = size};
                 for (unsigned k = 0; k < size; k += RS8_PS2X_PAGE)
                     h.address[k / RS8_PS2X_PAGE] = address8(code + k);
@@ -43,9 +55,16 @@ static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL
         } else if (token == 0x05000051) {
             if (bytes < 24) return FALSE;
             unsigned d = wide(p + 4), i = d & 0x7ff;
-            if ((d & ~0x7ffu) != 0xa00f0000u || i >= RS8_PS20_CONSTANTS) return FALSE;
-            s->shader.defined |= 1u << i;
-            vertex_copy8(s->initial[i], p + 8, 16);
+            if ((d & ~0x7ffu) != 0xa00f0000u || i >= (three ? RS8_PS30_CONSTANTS : RS8_PS20_CONSTANTS))
+                return FALSE;
+            if (i >= RS8_PS20_CONSTANTS) {
+                i -= RS8_PS20_CONSTANTS;
+                three->defined[i/32] |= 1u << (i%32);
+                vertex_copy8(three->initial[i], p + 8, 16);
+            } else {
+                s->shader.defined |= 1u << i;
+                vertex_copy8(s->initial[i], p + 8, 16);
+            }
             words = 6;
         } else if (token == 0x05000030 || token == 0x0200002f) {
             if (extended < 3) return FALSE;
@@ -56,6 +75,10 @@ static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL
             if (words == 6) { // defi
                 if ((dst & ~15u) != 0xf00f0000u) return FALSE;
                 x->local.count[k] = wide(p + 8);
+                if (three) {
+                    three->loop.first[k] = wide(p + 12);
+                    three->loop.step[k] = wide(p + 16);
+                }
                 x->defined_i |= mask;
             } else { // defb
                 if ((dst & ~15u) != 0xe00f0800u) return FALSE;
@@ -79,14 +102,18 @@ static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL
 // Prefer the compact encoding when possible. Only a negotiated host
 // can receive a program that requires the extended register file or
 // instruction budget. Don't publish any state from a failed decode.
-static PixelFunction8 *create_pixel20(Frame *f, const BYTE *p, unsigned bytes, BOOL extended)
+static PixelFunction8 *create_pixel20(Frame *f, const BYTE *p, unsigned bytes, DWORD version)
 {
-    if (!f->ps20 || (extended && !f->ps2b)) return NULL;
-    unsigned profile = !extended ? 0 : f->ps2a ? 2 : 1;
+    if (!f->ps20 || (version == RS8_PS2X && !f->ps2b) || (version == RS8_PS30 && !f->sm3))
+        return NULL;
+    unsigned profile = version == RS8_PS30 ? 5 : version == RS8_PS20 ? 0 : f->ps2a ? 2 : 1;
     for (;;) {
-        unsigned size = profile ? sizeof(PixelFunction2X) : sizeof(PixelFunction20);
-        PixelFunction20 *s = EngAllocMem(FL_ZERO_MEMORY, size, 0x38505352);
+        unsigned size = profile == 5 ? sizeof(PixelFunction30) :
+                        profile ? sizeof(PixelFunction2X) : sizeof(PixelFunction20);
+        unsigned words = profile == 5 ? RS8_PS30_WORDS : profile ? RS8_PS2X_WORDS : 0;
+        PixelFunction20 *s = EngAllocMem(FL_ZERO_MEMORY, size + 4 * words, 0x38505352);
         if (!s) return NULL;
+        if (profile) ((PixelFunction2X *)s)->words = (unsigned *)((BYTE *)s + size);
         if (pixel_code20(s, p, bytes, f->mrt, f->volume, profile)) {
             if (!f->split_constants) {
                 vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->pixel.constants);
@@ -112,13 +139,71 @@ static void pixel_flow20(Frame *f, PixelFunction2X *x)
         h.constants.count[k] = x->defined_i & mask ? x->local.count[k] : f->ps_int[k][0];
     }
     vertex_copy8(x->fn.page.code, &h, sizeof h);
+    if (x->fn.page.size == RS8_PS30) {
+        RS8PS30Header data;
+        vertex_copy8(&data, x->fn.page.code, sizeof data);
+        PixelFunction30 *s = (PixelFunction30 *)x;
+        for (unsigned j = 0; j < 16; ++j) {
+            BOOL local = !!(x->defined_i & (1u << j));
+            data.loop.first[j] = local ? s->loop.first[j] : f->ps_int[j][1];
+            data.loop.step[j] = local ? s->loop.step[j] : f->ps_int[j][2];
+        }
+        unsigned (*high)[4] = f->global_ps + RS8_PS20_CONSTANTS;
+        for (unsigned j = 0; j < RS8_PS30_EXTRA / 32; ++j) {
+            if (!s->defined[j]) continue;
+            if (high != f->local_ps30) {
+                vertex_copy8(f->local_ps30, high, sizeof f->local_ps30);
+                high = f->local_ps30;
+            }
+            for (unsigned bits = s->defined[j]; bits; bits &= bits - 1) {
+                unsigned i = j*32 + __builtin_ctz(bits);
+                vertex_copy8(high[i], s->initial[i], 16);
+            }
+        }
+        data.high = address8(high);
+        vertex_copy8(x->fn.page.code, &data, sizeof data);
+    }
+}
+
+// Byte-addressed SWVP draws refer to the original POSITIONT record.
+// They bypass the fixed-function gather that otherwise sorts fields.
+static BOOL post_vertex30(Frame *f, RS8Packet *q)
+{
+    if (!f->sm3 || !(f->declaration & 1) || !f->active_ps || !f->active_ps->ps20 ||
+        ((PixelFunction20 *)f->active_ps)->page.size != RS8_PS30) return q->fvf != RS8_PS30_SCREEN;
+    unsigned n = 0;
+    while (n < f->decl_count && f->decl[n]->handle != f->declaration) ++n;
+    if (n == f->decl_count) return FALSE;
+    const VertexDecl9 *d = f->decl[n];
+    if (!d->count || d->element[0].semantic != 9 || d->element[0].field != 4 || d->multiple ||
+        q->stride < 16 || q->stride > RS8_MAX_STRIDE) return FALSE;
+    PixelFunction30 *s = (PixelFunction30 *)f->active_ps;
+    RS8PS30Post post = {0};
+    for (unsigned i = 0; i < RS8_PS30_INPUTS; ++i) {
+        for (unsigned j = 0; j < 4; ++j) {
+            unsigned id = s->input.semantic[i][j];
+            if (!id) continue;
+            unsigned semantic = ((id - 1) & 15) | (((id - 1) >> 4) << 16);
+            unsigned p = 1;
+            while (p < d->count && d->element[p].semantic != semantic) ++p;
+            if (p == d->count) return FALSE;
+            DWORD field = d->element[p].field;
+            unsigned size = rs8_vs_width9((field & 255) - 1);
+            if (!size || (field >> 8) + size > q->stride) return FALSE;
+            post.field[i][j] = (unsigned short)field;
+        }
+    }
+    BYTE *data = (BYTE *)s->base.fn.page.code;
+    vertex_copy8(data + __builtin_offsetof(RS8PS30Header, post), &post, sizeof post);
+    q->fvf = RS8_PS30_SCREEN;
+    return TRUE;
 }
 
 static BOOL pixel_images20(Frame *f, const DWORD *tex, const RS8Stage *const *stages)
 {
     PixelFunction20 *s = (PixelFunction20 *)f->active_ps;
     RS8PS20Code *page = &s->page;
-    if (page->size == RS8_PS2F_BLOCK || page->size == RS8_PS2D_BLOCK)
+    if (page->size == RS8_PS2F_BLOCK || page->size == RS8_PS2D_BLOCK || page->size == RS8_PS30)
         pixel_flow20(f, (PixelFunction2X *)s);
     vertex_copy8(page->constants, f->global_ps, sizeof page->constants);
     for (unsigned mask = s->shader.defined; mask; mask &= mask - 1) {

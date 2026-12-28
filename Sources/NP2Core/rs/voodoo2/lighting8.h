@@ -558,7 +558,7 @@ static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *o
             p->fog = in->fog + (ex->fog - in->fog) * k;
             p->uv = in->uv + (ex->uv - in->uv) * k;
             p->uv2 = in->uv2 + (ex->uv2 - in->uv2) * k;
-            if (before) for (unsigned j = 0; j < RS8_PS20_COORDS; ++j) {
+            if (before) for (unsigned j = 0; j < RS8_PS30_INPUTS; ++j) {
                 RS8Vec uv = before[in - v].t[j];
                 after[n - 1].t[j] = uv + (before[ex - v].t[j] - uv) * k;
             }
@@ -675,7 +675,7 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     v->x = fmaf(ndc.x, half_w, t->x + half_w);
     v->y = fmaf(-ndc.y, half_h, t->y + half_h);
     v->z = fmaf(c->z1 - c->z0, fmaxf(0.f, fminf(1.f, ndc.z)), c->z0);
-    v->rw = c->sampled || rs8_eye_fog(c->q->style.fog) ? rw : 1.f;
+    v->rw = c->sampled || c->q->style.shade == RS8_SHADE_PERSPECTIVE || rs8_eye_fog(c->q->style.fog) ? rw : 1.f;
     v->u = p->uv.x;
     v->v = p->uv.y;
     v->u1 = p->uv.z;
@@ -725,7 +725,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
     // Keep separate tags: two corners can collide in the clip cache.
     unsigned ready[CACHE] = {0};
     RS8Vertex screen[CACHE];
-    bool reuse = q->style.shade == 2 && (ix || q->primitive != RS8_SINGLE);
+    bool reuse = q->style.shade != 1 && (ix || q->primitive != RS8_SINGLE);
     RS8Reader reader = {.d = d};
     unsigned budget = RS8_AREA_LIMIT, visible = 0, capacity = span->end - span->start;
     if (span->capacity) capacity = span->capacity;

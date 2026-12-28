@@ -64,6 +64,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
         const RS8Face *face = a->map.faces + i;
         const RS8Material *m = a->map.materials + face->material;
         q.style = m->style;
+        r.clip_tl = (face->edges.remainder & RS8_CLIP_Z) != 0;
         r.fog_table = m->fog_table;
         if (m->style.fog & RS8_FOG_PIXEL) r.pixel_fog = m->pixel_fog;
         r.output = m->output;
@@ -274,7 +275,7 @@ static void rs8_move_faces(RS8Queue *a, RS8Offset from, RS8Offset to)
             f->v[j].y += dy;
             p[j] = (V2Point){(int)(f->v[j].x * RS8_GRID), (int)(f->v[j].y * RS8_GRID)};
         }
-        unsigned flags = f->edges.remainder & (RS8_BACK_FACE | RS8_FAR_PLANE);
+        unsigned flags = f->edges.remainder & (RS8_BACK_FACE | RS8_FAR_PLANE | RS8_CLIP_Z);
         f->edges = rs8_edges(p);
         f->edges.remainder |= flags;
     }
@@ -530,6 +531,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         memcpy(face->v, vertices + 3*i, sizeof(face->v));
         face->material = index;
         face->edges = rs8_batch[i].edges;
+        if (r->clip_tl) face->edges.remainder |= RS8_CLIP_Z;
         if (rs8_far_plane(r, face->v)) face->edges.remainder |= RS8_FAR_PLANE;
         if (face->edges.remainder & RS8_BACK_FACE) rs8_reverse(face->v, NULL);
         face->inverse = 1.f / (float)rs8_batch[i].area;

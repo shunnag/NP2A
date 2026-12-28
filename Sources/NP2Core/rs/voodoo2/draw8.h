@@ -35,7 +35,7 @@ typedef struct {
     RS8Layer next, third;
     float bump[6];
     RS8Multiple9 *multiple;
-    bool counting;
+    bool counting, clip_tl;
     unsigned samples;
     unsigned aa; // draw modifiers, zero for a single sample
     RS8Offset offset; // selected sample during object-space replay
@@ -89,7 +89,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->output = (RS8Output9){0};
     r->depth = (RS8Depth9){.d24s8 = !!r->view[0].d24s8};
     r->next = r->third = (RS8Layer){0};
-    r->counting = false;
+    r->counting = r->clip_tl = false;
     r->multiple = NULL;
     r->samples = 0;
     r->aa = 0;
@@ -159,7 +159,7 @@ static bool rs8_layer_ok(const RS8Image *image, const RS8Stage *t)
 static bool rs8_style_ok(const RS8Packet *q)
 {
     const RS8Style *s = &q->style;
-    if (s->cull < 1 || s->cull > 3 || s->shade < 1 || s->shade > 2 ||
+    if (s->cull < 1 || s->cull > 3 || (s->shade != RS8_SHADE_PERSPECTIVE && (s->shade < 1 || s->shade > 2)) ||
         (s->z > 1 && (s->z <= RS8_GLIDE_Z || s->z > RS8_GLIDE_Z + 4 || s->bias > 65535)) ||
         (s->z && (s->compare_z < 1 || s->compare_z > 8)) ||
         (s->test && (s->compare < 1 || s->compare > 8 || s->reference > 255)) ||
@@ -212,9 +212,13 @@ static bool rs8_source(const RS8Packet *q, RS8Reader *r, unsigned index,
 static bool rs8_screen_offsets(const RS8Packet *q, unsigned offset[9])
 {
     unsigned sets = (q->fvf >> 8) & 15;
-    if (sets > 8 || (q->fvf & (0xf01fu & ~RS8_FVF_FOG)) != 4 ||
+    unsigned wide = RS8_FVF_DIFFUSE4 | RS8_FVF_SPECULAR4;
+    if (sets > 8 || (q->fvf & (0xf01fu & ~(RS8_FVF_FOG | wide))) != 4 ||
+        ((q->fvf & RS8_FVF_DIFFUSE4) && !(q->fvf & 64)) ||
+        ((q->fvf & RS8_FVF_SPECULAR4) && !(q->fvf & 128)) ||
         (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
     offset[0] = 16 + 4 * (!!(q->fvf & 32) + !!(q->fvf & 64) + !!(q->fvf & 128) + !!(q->fvf & RS8_FVF_FOG));
+    offset[0] += 12 * (!!(q->fvf & RS8_FVF_DIFFUSE4) + !!(q->fvf & RS8_FVF_SPECULAR4));
     for (unsigned i = 0; i < sets; ++i)
         offset[i+1] = offset[i] + 4 * ((((q->fvf >> (16 + 2*i)) + 1) & 3) + 1);
     return q->stride == offset[sets];
@@ -225,6 +229,23 @@ static inline void rs8_screen_uv(float *uv, const uint8_t *src, const unsigned o
     // The destination has already been zeroed. A 1D set supplies U only.
     if (offset[set+1] - offset[set] == 4) memcpy(uv, src + offset[set], 4);
     else memcpy(uv, src + offset[set], 8);
+}
+
+// Read both packed D3DCOLOR and unaligned SWVP FLOAT4 fields. For a
+// programmable SM3 input keep the original range and all four lanes.
+static inline const uint8_t *rs8_screen_color(const uint8_t *src, unsigned wide,
+                                              uint32_t *packed, RS8Color *full)
+{
+    if (wide) {
+        RS8Color c;
+        memcpy(&c, src, sizeof c);
+        if (full) *full = c;
+        *packed = rs8_pack(c);
+        return src + 16;
+    }
+    memcpy(packed, src, 4);
+    if (full) *full = rs8_rgba(*packed);
+    return src + 4;
 }
 
 static bool rs8_fog_plane(RS8Vertex *v, const uint8_t *src)
@@ -245,14 +266,8 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
     const uint8_t *attributes = src + 16 + 4 * !!(q->fvf & 32);
     v->diffuse = 0xffffffffu;
     v->secondary = 0xffffffffu;
-    if (q->fvf & 64) {
-        memcpy(&v->diffuse, attributes, 4);
-        attributes += 4;
-    }
-    if (q->fvf & 128) {
-        memcpy(&v->secondary, attributes, 4);
-        attributes += 4;
-    }
+    if (q->fvf & 64) attributes = rs8_screen_color(attributes, q->fvf & RS8_FVF_DIFFUSE4, &v->diffuse, NULL);
+    if (q->fvf & 128) attributes = rs8_screen_color(attributes, q->fvf & RS8_FVF_SPECULAR4, &v->secondary, NULL);
     v->fog = 0.f;
     if ((q->style.fog & RS8_FOG_FBI) && !rs8_fog_plane(v, src)) return false;
     if (q->fvf & RS8_FVF_FOG) {
@@ -265,7 +280,8 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
     if (next->image.levels) rs8_screen_uv(&v->u1, src, offset, next->stage.coord);
     if (q->image.levels) {
         rs8_screen_uv(&v->u, src, offset, q->style.stage.coord);
-    } else if (!next->image.levels && !(third && third->image.levels) && !rs8_eye_fog(q->style.fog)) v->rw = 1.f;
+    } else if (!next->image.levels && !(third && third->image.levels) && !rs8_eye_fog(q->style.fog) &&
+               q->style.shade != RS8_SHADE_PERSPECTIVE) v->rw = 1.f;
     return true;
 }
 
@@ -647,6 +663,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             float w0 = (float)e0 * inverse, w1 = (float)e1 * inverse, w2 = (float)e2 * inverse;
             float plane = rs8_depth_plane(za, zb, zc, w0, w1, w2);
             if (far_plane) plane = 1.f - plane;
+            if (r->clip_tl && (plane < 0.f || plane > 1.f)) continue;
             unsigned z = s->z > 1 ? rs8_glide_depth(plane, s->z, s->bias) :
                          packed ? rs8_z24(plane + dz) : rs8_z(plane + dz);
             if (!packed && s->z && !(ps && ps->program.writes_depth) &&
@@ -656,6 +673,15 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             }
             RS8Color src = w0 * color[0] + w1 * color[1] + w2 * color[2];
             RS8Color second = w0 * extra[0] + w1 * extra[1] + w2 * extra[2];
+            bool perspective_color = !affine && s->shade == RS8_SHADE_PERSPECTIVE;
+            if (perspective_color) {
+                RS8UV t = rs8_color_weights((RS8Color){w0,w1,w2,0},
+                                             (RS8Color){v[0].rw,v[1].rw,v[2].rw,0});
+                src = rs8_color_at(t, color[0], color[1], color[2]);
+                float ramp = second.w;
+                second = rs8_color_at(t, extra[0], extra[1], extra[2]);
+                if (s->fog == 1) second.w = ramp;
+            }
             RS8Color step = flat_step;
             if ((ps && (!affine || ps->program.phase14 || ps->model20)) || vary0 || vary1 || vary2) {
                 RS8Color w = {w0, w1, w2, 0}, rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
@@ -669,6 +695,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 if (y & 1) step.zw = -step.zw;
             }
             RS8Color targets[RS8_TARGET_COUNT - 1];
+            unsigned written = 15;
             if (ps) {
                 RS8Color w = {w0, w1, w2, 0};
                 if (!affine) w *= (RS8Color){v[0].rw, v[1].rw, v[2].rw, 0};
@@ -686,8 +713,15 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                             rs8_quad_corner(x, y, w, rhw, v[1].x-v[0].x, v[1].y-v[0].y,
                                             v[2].x-v[0].x, v[2].y-v[0].y, inverse * RS8_UNIT_AREA);
                     }
+                    if (perspective_color && wide->helpers && ps->model20 != 2)
+                        rs8_ps20_perspective(&colors, step, s->fog == 1, color[1] - color[0],
+                            color[2] - color[0], extra[1] - extra[0], extra[2] - extra[0]);
+                    if (ps->model20 == 2) {
+                        colors.origin = (RS8Color){x, y, face->lod.w, 0.f};
+                        colors.phase = (x & 1) | ((y & 1) << 1);
+                    }
                     keep = rs8_ps20_shade(r->ram, wide, face, w, &src, second, !affine, step, &depth,
-                                          colors, r->multiple ? targets : NULL);
+                                          colors, r->multiple ? targets : NULL, &written);
                 } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth,
                                                  rs8_phase(x, y));
                 if (!keep) {
@@ -779,16 +813,18 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 src.w = a;
             }
             bool wide = view->xrgb != NULL;
-            unsigned old = s->blend ? (wide ? view->xrgb[row + x] : out[x]) : 0;
-            unsigned rgb = rs8_shade_color(s, s->blend, r->output.factor, src, old, wide, x, y);
-            if (wide) view->xrgb[row + x] = rgb;
-            else out[x] = (uint16_t)rgb;
+            if (written & 1u) {
+                unsigned old = s->blend ? (wide ? view->xrgb[row + x] : out[x]) : 0;
+                unsigned rgb = rs8_shade_color(s, s->blend, r->output.factor, src, old, wide, x, y);
+                if (wide) view->xrgb[row + x] = rgb;
+                else out[x] = (uint16_t)rgb;
+            }
             if (r->multiple) for (unsigned k = 0; k < RS8_TARGET_COUNT - 1; ++k) {
-                if (!(r->multiple->mask & (1u << k))) continue;
+                if (!(r->multiple->mask & (written >> 1) & (1u << k))) continue;
                 const RS8Attachment9 *a = r->multiple->extra + k;
                 uint8_t *dst = a->pixels + y * a->pitch;
-                old = wide ? ((uint32_t *)dst)[x] : ((uint16_t *)dst)[x];
-                rgb = rs8_shade_color(s, a->blend, r->output.factor, targets[k], old, wide, x, y);
+                unsigned old = wide ? ((uint32_t *)dst)[x] : ((uint16_t *)dst)[x];
+                unsigned rgb = rs8_shade_color(s, a->blend, r->output.factor, targets[k], old, wide, x, y);
                 if (wide) ((uint32_t *)dst)[x] = rgb;
                 else ((uint16_t *)dst)[x] = (uint16_t)rgb;
             }
@@ -840,6 +876,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *v)
 }
 #endif
 
+#include "sampler8.h"
 #include "lighting8.h"
 #include "pixel_draw8.h"
 #ifdef RS8_METAL
@@ -881,8 +918,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     r.aa = q.op & RS8_AA;
     unsigned samples = rs8_sample_count(r.aa);
     r.counting = (q.op & RS8_COUNT_SAMPLES) != 0;
+    r.clip_tl = (q.op & RS8_CLIP_TL) != 0;
     q.op &= ~(RS8_AA | RS8_SCISSOR | RS8_GATHER | RS8_SEPARATE_FOG | RS8_GLIDE_FOG | RS8_TABLE_FOG |
-              RS8_OUTPUT | RS8_OUTPUT9 |
+              RS8_OUTPUT | RS8_OUTPUT9 | RS8_CLIP_TL |
               RS8_D24S8 | RS8_ARGB | RS8_SRGB_WRITE | RS8_USER_CLIP | RS8_COUNT_SAMPLES | RS8_MRT);
     bool env = q.op == RS8_ENV || q.op == RS8_ENV_MODEL;
     bool triple = q.op == RS8_TRIPLE || q.op == RS8_TRIPLE_MODEL;
@@ -900,6 +938,9 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
                        q.op != RS8_CLEAR || mask || (r.aa & RS8_AA_CENTER))) return ND2_INVALID;
     } else if (drawing && d->gpu_samples) return ND2_INVALID;
     if (r.counting && (!drawing || pair || !d->gpu)) return ND2_INVALID;
+    if (r.clip_tl && (pair || !d->gpu || !drawing || (q.fvf & 14) != 4 ||
+        (!pixel && q.op != RS8_DRAW && q.op != RS8_DUAL && q.op != RS8_TRIPLE && q.op != RS8_ENV)))
+        return ND2_INVALID;
     if (multi) {
         if (pair || !d->gpu) return ND2_INVALID;
         if (q.op == RS8_CLEAR) {

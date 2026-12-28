@@ -844,6 +844,46 @@ static void test_ps9(void)
     assert(!commands(&f,(BYTE *)varying,sizeof varying,NULL,&error));
     assert(f.active_ps == &full->fn.shader);
     assert(PS9(0x10038, 0, 0x10037, 28));
+    // An SM3 program cannot bind on an older host. DEF and DEFI
+    // override only the draw. Recording a block still updates c223.
+    DWORD three[] = {
+        0x10036,29,0,RS8_PS30,
+        0x05000051,0xa00f00df,4,3,2,1,
+        0x05000030,0xf00f000f,2,1,~0u,0,
+        0x0200001f,0x80000005,0x900f0008,
+        0x0200001f,0x80010005,0x900f0009,
+        0x02000001,0x800f001f,0xa0e400df,
+        0x0200001b,0xf0e40800,0xf0e4000f,
+        0x04000002,0x800f001f,0x80e4001f,0x90e42008,0xf0e40800,29,
+        0x02000001,0x800f0800,0x80e4001f,0xffff
+    };
+    three[2] = sizeof three - 12;
+    assert(!commands(&f,(BYTE *)three,sizeof three,NULL,&error));
+    assert(!PS9(0x10039,223,1,5,6,7,8));
+    f.sm3 = TRUE;
+    assert(commands(&f,(BYTE *)three,sizeof three,NULL,&error));
+    assert(PS9(0x10038,29, 0x10039,223,1,5,6,7,8));
+    assert(!PS9(0x10039,224,1,1,2,3,4));
+    assert(PS9(0x10027,0,29,0, 0x10039,223,1,9,10,11,12, 0x10027,1,29,0));
+    assert(f.global_ps[223][0]==5 && PS9(0x10027,3,29,0));
+    assert(PS9(0x1005d,15,1,7,4,3,2, 0x10008,27,1, 0x10008,20,2));
+    for (unsigned k=12; k<=13; ++k) {
+        assert(PS9(0x10008,19,k, 0x10034,4,0,1));
+        assert(sent_style.source == k-7 && sent_style.destination == 18-k);
+        assert(f.packet.style.source == k && f.packet.style.destination == 2);
+    }
+    assert(PS9(0x10008,19,2, 0x10034,4,0,1));
+    assert(sent_style.source == 2 && sent_style.destination == 2);
+    PixelFunction30 *sm = (PixelFunction30 *)f.active_ps;
+    assert(sm->base.fn.page.size == RS8_PS30);
+    RS8PS30Header h3;
+    memcpy(&h3,sm->base.fn.page.code,sizeof h3);
+    assert(h3.base.program.words == 21 && h3.base.program.address[0] == address8(sm->base.words));
+    assert(h3.high == address8(f.local_ps30) && f.local_ps30[191][0]==4);
+    assert(f.global_ps[223][0]==9 && f.ps_int[15][0]==7);
+    assert(h3.base.constants.count[15]==2 && h3.loop.first[15]==1 && h3.loop.step[15]==~0u);
+    assert(PS9(0x10038,0,0x10037,29));
+    puts("Direct3D 9: ps_3_0 DP2, c223, indexed loops and paired blend states OK");
     free_blocks8(&f);
     free_pixels8(&f);
 #undef PS9
@@ -856,6 +896,23 @@ static void test_layout9(void)
     f.fill = 3;
     register_buffer8(&f, 7, 0x70000, 4096);
 #define TOKEN9(...) token8(&f, NULL, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}))
+    // Windows 2000 sends FLOAT4 rather than D3DCOLOR with VS3 SWVP
+    // and no pixel shader. Only accept this layout with a new host.
+    assert(!TOKEN9(0x10047, 9, 2, 0, 0x90003, 16<<16, 0xa0003));
+    f.sm3 = TRUE;
+    assert(TOKEN9(0x10047, 9, 2, 0, 0x90003, 16<<16, 0xa0003));
+    assert(TOKEN9(0x10049, 9) && f.stream.fvf == (0x44 | RS8_FVF_DIFFUSE4));
+    assert(TOKEN9(0x10050, 0, 7, 0, 32) && TOKEN9(0x10034, 4, 0, 1));
+    assert(f.packet.op == RS8_DRAW && f.packet.fvf == (0x44 | RS8_FVF_DIFFUSE4));
+    assert(TOKEN9(0x10008, 9, 2) && TOKEN9(0x10008, 136, 1));
+    assert(TOKEN9(0x10034, 4, 0, 1) && f.packet.op == (RS8_DRAW | RS8_CLIP_TL));
+    assert(sent_style.shade == RS8_SHADE_PERSPECTIVE && f.packet.style.shade == 2);
+    assert(!TOKEN9(0x10008, 9, RS8_SHADE_PERSPECTIVE));
+    assert(TOKEN9(0x10008, 136, 0) && TOKEN9(0x10008, 9, 1));
+    assert(TOKEN9(0x10034, 4, 0, 1) && f.packet.op == RS8_DRAW && sent_style.shade == 1);
+    assert(TOKEN9(0x10008, 9, 2));
+    assert(block_send8(&f, (DWORD[]){0x10048, 9}, 8, 1));
+    f.sm3 = FALSE;
     // XYZRHW, diffuse and specular, then a vertex stream at byte 12.
     assert(TOKEN9(0x10047, 3, 3, 0, 0x90003, 16<<16, 0xa0004, 20<<16, 0x10a0004));
     assert(f.decl_count == 1 && TOKEN9(0x10049, 3) && f.stream.fvf == 0xc4);
@@ -870,6 +927,11 @@ static void test_layout9(void)
     assert(TOKEN9(0x1003b, 5, 1648, 2) && pushes == delivered + 4);
     assert(TOKEN9(0x10033, 7, 2) && TOKEN9(0x1003c, 4, 1228, 0, 4, 40, 2));
     assert(pushes == delivered + 8 && f.frequency[0] == 4 && f.frequency[2] == 2);
+    // The same transformed VB can also arrive in element units when
+    // the driver advertises post-transform clipping. Submit it once.
+    assert(TOKEN9(0x10035, 4, 0, 0, 4, 0, 2) && pushes == delivered + 12);
+    assert(TOKEN9(0x10034, 5, 0, 2) && pushes == delivered + 16);
+    assert(f.frequency[0] == 4 && f.frequency[2] == 2);
     assert(TOKEN9(0x3005f, 0, 1, 1, 1, 2, 1));
     f.vs20 = FALSE;
     // Software VP has already clipped this XYZRHW stream.
@@ -1103,6 +1165,54 @@ static void test_functions20(void)
         assert(f.active_vs && f.active_vs->code.size == RS8_VS2X);
         memcpy(&h, f.active_vs->code.code, sizeof h);
         assert(h.words == 14 && h.booleans == (1u << 15));
+        DWORD three[] = {
+            0x1004a, 3, 0, RS8_VS30,
+            0x0200001f, 0x80000000, 0xe00f0009, // dcl_position o9
+            0x0200001f, 0x80000000, 0x900f0005,
+            0x0200001f, 0x8000000a, 0xe00f0002,
+            0x05000051, 0xa00f00ff, 17, 18, 19, 20,
+            0x02000001, 0xe00f0009, 0x90e40005,
+            0x02000001, 0xe01f0002, 0xabe400ff, 0xffff
+        };
+        three[2] = sizeof three - 12;
+        VertexFunction9 *old = f.function;
+        assert(!block_send8(&f,three,sizeof three,a) && f.function == old);
+        f.sm3 = TRUE;
+        for (unsigned j=1; j<sizeof three; ++j)
+            assert(!block_send8(&f,three,j,a) && f.function == old);
+        three[12] = 0xe00f0009;
+        assert(!block_send8(&f,three,sizeof three,a) && f.function == old);
+        three[12] = 0xe00f0002;
+        assert(block_send8(&f,three,sizeof three,a) && f.function_count == 1);
+        assert(VS20(0x10034, 4, 0, 1) && f.binding.constants == address8(&f.local_vs20));
+        assert(f.active_vs && f.active_vs->code.size == RS8_VS30 && f.active_vs->code.input[5] == 3);
+        assert(f.local_vs20.bits[255][0] == 17 && f.constants20.bits[255][0] == 5);
+        RS8VS30Header h3;
+        memcpy(&h3, f.active_vs->code.code, sizeof h3);
+        s = (VertexFunction20 *)f.function;
+        assert(h3.base.words == 12 && h3.base.address[0] == address8(s->words));
+        assert(h3.more[2] == address8(s->words+4096) && s->words[2] == 0xe00f0009);
+        assert(!VS20(0x10019, 261, 10) && !VS20(0x10019, 256, 10));
+        assert(!VS20(0x10019, (17 << 16) | 260, 3));
+        assert(VS20(0x1004a, 3, 84, RS8_VS30,
+                    0x0200001f, 0x80000000, 0x900f0005,
+                    0x0200001f, 0x80000000, 0xe00f0009,
+                    0x0200001f, 0x90000000, 0xa00f0803,
+                    0x02000001, 0xe00f0009, 0x90e40005,
+                    0x0300005f, 0x800f001f, 0xa0e4000a, 0xa0e40803,
+                    0x02000001, 0x800f0010, 0x80e4001f, 0xffff));
+        assert(!VS20(0x10034, 4, 0, 1));
+        RS8Image *image = replace8(&f, 10);
+        *image = (RS8Image){1,1,RS8_8888,1,.offset={FB_SIZE},.pitch={4}};
+        f.ps20 = TRUE;
+        assert(VS20(0x10019, 15, 12, 0x10019, 257, 13,
+                    0x10027, 0, 32, 0, 0x10019, 260, 10, 0x10019, (18<<16) | 260, 2,
+                    0x10027, 1, 32, 0));
+        assert(!VS20(0x10034, 4, 0, 1));
+        assert(VS20(0x10027, 3, 32, 0, 0x10034, 4, 0, 1));
+        memcpy(&h3, f.active_vs->code.code, sizeof h3);
+        assert(h3.maps[3] == address8(image) && h3.stages[3].mip == 3 && !h3.maps[0]);
+        assert(f.tex20[9] == 12 && f.tex20[10] == 13);
         assert(VS20(0x1004c, 0, 0x1004b, 3) && !f.function && !f.function_count);
         free_blocks8(&f);
         free_programs8(&f);

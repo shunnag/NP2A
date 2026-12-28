@@ -58,7 +58,7 @@ static void ps_math20(void)
     s.base.program.count = info.count;
     RS8Color extra[3];
     for (unsigned i = 0; i < 4; ++i) s.constants[i] = (RS8Color){.25f*i, .5f, .75f, 1.f};
-    assert(rs8_ps20_shade(NULL, &s, &face, w, &got, zero, false, zero, &depth, (RS8PS20Steps){0}, extra));
+    assert(rs8_ps20_shade(NULL, &s, &face, w, &got, zero, false, zero, &depth, (RS8PS20Steps){0}, extra, NULL));
     assert(!got.x && extra[0].x == .25f && extra[1].x == .5f && extra[2].x == .75f);
     assert(rs8_ps20_fragment(NULL, &s, &face, w, &got, zero, false, zero, &depth, (RS8PS20Steps){0}));
     assert(!got.x && got.w == 1);
@@ -101,6 +101,7 @@ static void ps_math20(void)
 #include "test-pixel2a.inc"
 #include "test-pixel-flow20.inc"
 #include "test-pixel-dynamic20.inc"
+#include "test-pixel30.inc"
 
 static void pixel_draw20(ND2 *d)
 {
@@ -109,6 +110,7 @@ static void pixel_draw20(ND2 *d)
     ps_math2a();
     ps_flow20(d);
     ps_diverge20();
+    ps_math30(d);
     Machine *m = d->context;
     BYTE *ram = (BYTE *)m->pages;
     enum { addr = 0xf91, vertices = 0x1e20, image = 0x1f81 };

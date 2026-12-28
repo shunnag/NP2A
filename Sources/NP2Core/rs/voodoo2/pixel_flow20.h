@@ -7,7 +7,7 @@ enum {
     RS8_PS2F_BLOCK = 0x46325350u, // PS2F, followed by a checked page table
     RS8_PS2D_BLOCK = 0x44325350u,
     RS8_PS2F_IF = 24, RS8_PS2F_REP = 4, RS8_PS2F_CALL = 4, RS8_PS2F_EXEC = 65535,
-    RS8_PS2D_DEPTH = 24, RS8_PS2D_VARY = 256, RS8_PS2D_GRAD = 1u << 24
+    RS8_PS2D_DEPTH = 24, RS8_PS2D_VARY = 256, RS8_PS30_LOOP = 512, RS8_PS2D_GRAD = 1u << 24
 };
 
 typedef struct {
@@ -89,7 +89,7 @@ static inline int rs8_ps2f_emit(RS8PS2Block *b, RS8PSInstruction *ins, unsigned 
         unsigned start = b->open[--b->depth];
         RS8PSInstruction *begin = ins + start;
         if (op == 39) {
-            if (begin->op != 38) return 0;
+            if ((begin->op & 255) != 38) return 0;
             i->dst = start + 1;
             --b->loops;
         } else {
@@ -111,7 +111,7 @@ static inline int rs8_ps2f_emit(RS8PS2Block *b, RS8PSInstruction *ins, unsigned 
             if (b->varying + 1 > b->max_varying) b->max_varying = b->varying + 1;
         }
         unsigned at = b->depth;
-        while (at && ins[b->open[at-1]].op != 38) --at;
+        while (at && (ins[b->open[at-1]].op & 255) != 38) --at;
         if (!at) return 0;
         RS8PSInstruction *rep = ins + b->open[at-1];
         if (op != 44 || b->varying != rep->src[1]) rep->src[2] = 1;
@@ -137,7 +137,7 @@ static inline int rs8_ps2f_link(RS8PSInstruction *ins, unsigned count)
         if (op == 43 && (i->op & RS8_PS2D_VARY)) --divergent;
         if (op == 38) divergent += i->src[2];
         if (op == 39) divergent -= ins[i->dst - 1].src[2];
-        if ((op == 66 || op == 91 || op == 92) && (i->src[0] & 255) < RS8_PS2X_TEMPS) {
+        if ((op == 66 || op == 91 || op == 92) && (i->src[0] & 511) < RS8_PS2X_TEMPS) {
             if (divergent || (i->op >> 20)) return 0;
             uniform = RS8_PS2D_GRAD;
         }

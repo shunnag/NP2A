@@ -60,7 +60,10 @@ static void ps_math2b(ND2 *d)
     }
     m->shader_pages = NULL;
     memset(pages, 0xcc, sizeof pages);
-    assert(rs8_ps_bytes(&state.base) == sizeof state);
+    assert(rs8_ps_bytes(&state.base) == __builtin_offsetof(RS8PS20State, high));
+    state.base.model20 = 2;
+    assert(rs8_ps_bytes(&state.base) == __builtin_offsetof(RS8PS20State, input));
+    state.base.model20 = 1;
     RS8PSFace face = {0};
     RS8Color color = {0}, zero = {0};
     float depth = -1;

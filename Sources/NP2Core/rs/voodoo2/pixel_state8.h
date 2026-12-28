@@ -19,7 +19,7 @@ typedef struct {
     unsigned projection;
     RS8Color constants[8];
 } RS8PSState;
-// Only ps_2_0 pays for the larger register file, instructions and
+// Only ps_2_0 and later pay for the larger register file, instructions and
 // independent samplers. Keep the old prefix for geometry and replay.
 typedef struct {
     RS8PSState base;
@@ -28,15 +28,21 @@ typedef struct {
     unsigned texture[2][16], transform[2], helpers, outputs;
     unsigned padding[2];
     RS8PSInstruction inst[RS8_PS2X_SLOTS];
+    RS8Color high[RS8_PS30_EXTRA];
+    // Draw-time linkage ends before submission to Metal.
+    RS8PS30Signature input;
+    RS8PS30Post post;
 } RS8PS20State;
-typedef struct { RS8Color t[RS8_PS20_COORDS]; } RS8PSUV;
+typedef struct { RS8Color t[RS8_PS30_INPUTS]; } RS8PSUV;
 typedef struct { RS8PSUV v[3]; RS8Color lod; } RS8PSFace;
 _Static_assert(sizeof(RS8PSMap) == 612 && sizeof(RS8PSState) == 4864 &&
-               __builtin_offsetof(RS8PS20State, inst) == 11648 && sizeof(RS8PS20State) == 21888 && sizeof(RS8PSFace) == 400,
+               __builtin_offsetof(RS8PS20State, inst) == 11648 && __builtin_offsetof(RS8PS20State, input) == 24960 &&
+               sizeof(RS8PSFace) == 496,
                "RS3D programmed fragment layout");
 static inline unsigned rs8_ps_bytes(const RS8PSState *s)
 {
     if (!s->model20) return sizeof(*s);
+    if (s->model20 == 2) return __builtin_offsetof(RS8PS20State, input);
     // Only copy the occupied slots. The following per-face data is
     // aligned for float4 reads on both CPU and Metal.
     unsigned count = (s->program.count + 3u) & ~3u;

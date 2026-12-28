@@ -279,7 +279,7 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     switch (id) {
     case 7: return scalar_state8(f, &s->z, value);
     case 8: return scalar_state8(f, &f->fill, value);
-    case 9: return scalar_state8(f, &s->shade, value);
+    case 9: return value != RS8_SHADE_PERSPECTIVE && scalar_state8(f, &s->shade, value);
     case 14: return scalar_state8(f, &s->write_z, value);
     case 15: return scalar_state8(f, &s->test, value);
     case 19: return scalar_state8(f, &s->source, value);
@@ -385,7 +385,15 @@ static BOOL stage8(Frame *f, const BYTE *p)
         return scalar_state8(f, &matrix[state <= 10 ? state - 7 : state - 18], v);
     }
 #ifdef RS_XPDM_GPU
-    if (f->ps20 && stage >= RS8_PS14_SAMPLERS && stage < RS8_PS20_SAMPLERS) {
+    // NT5 retains the public vertex sampler numbers after the displacement
+    // sampler. Keep those four bindings distinct from the pixel registers.
+    BOOL vertex = f->sm3 && stage >= 257 && stage < 257 + RS8_VS30_SAMPLERS;
+    if (vertex) {
+        stage = RS8_PS20_SAMPLERS + stage - 257;
+        if (state == 24 || state == 21) return TRUE;
+        if ((state == 16 || state == 17) && v > 2) return FALSE;
+    }
+    if (vertex || (f->ps20 && stage >= RS8_PS14_SAMPLERS && stage < RS8_PS20_SAMPLERS)) {
         unsigned index = stage - RS8_PS14_SAMPLERS;
         if (!state) return scalar_state8(f, &f->tex20[index], v);
         if (state == 24) return index >= 2 || scalar_state8(f, &f->transform20[index], v);
@@ -592,6 +600,10 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #endif
     q->stride = vp->stride;
     q->fvf = vp->type;
+#ifdef RS_XPDM_GPU
+    if (!f->active_vs && (q->fvf & 14) == 4 && vp->v != (const BYTE *)&f->gather &&
+        !post_vertex30(f, q)) return FALSE;
+#endif
     q->start = start;
     q->count = n;
     q->primitive = kind;
@@ -603,7 +615,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     if (f->active_vs && !f->active_vs->fvf && q->fvf == f->active_vs->handle) {
         const void *constants = &f->constants;
 #ifdef RS_XPDM_GPU
-        if (f->function) constants = constants9(f);
+        if (f->function && !(constants = constants9(f))) return FALSE;
 #endif
         f->binding = (RS8VSBinding){f->layers ? f->layers : 1, address8(&f->active_vs->code),
                                     address8(constants)};
@@ -633,6 +645,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     BOOL viewport = op == RS8_DRAW && f->tl.width && f->tl.height &&
                     (f->tl.x || f->tl.y || f->tl.width != q->width || f->tl.height != q->height);
     BOOL user = f->clipping && f->clip_mask && op != RS8_DRAW;
+    BOOL clip_tl = f->sm3 && f->split_constants && f->clipping && op == RS8_DRAW;
     if (user && (!f->user_clip || !f->output9 || (f->clip_mask >> RS8_USER_PLANES))) return FALSE;
 #endif
 #ifdef RS_XPDM_PS
@@ -767,8 +780,29 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     // Keep the running total in the guest. Overlapping intervals share
     // one counted draw. Clears, target exchanges and presents are excluded.
     if (f->counting) op |= RS8_COUNT_SAMPLES;
+    if (clip_tl) op |= RS8_CLIP_TL;
     op |= sample_flags8(f, FALSE);
+    // The two legacy source factors also select the destination.
+    // Keep the independent render states intact across draws, including
+    // failed submissions and subsequent state-block capture.
+    unsigned src_blend = q->style.source, dst_blend = q->style.destination;
+    if (q->style.blend && (src_blend == 12 || src_blend == 13)) {
+        q->style.source = src_blend == 12 ? 5 : 6;
+        q->style.destination = src_blend == 12 ? 6 : 5;
+    }
+    // COLORPERSPECTIVE is advertised only to DDI 9. Keep the original
+    // Gouraud selector for state blocks, D3D8 and legacy Glide draws.
+    unsigned shade = q->style.shade;
+    if (f->sm3 && f->split_constants && shade == 2 && !(mode || selectors || tmu || fog))
+        q->style.shade = RS8_SHADE_PERSPECTIVE;
+    unsigned scale = f->point.scale;
+    if (user && kind == RS8_POINTS && f->sm3 && f->split_constants)
+        f->point.scale |= RS8_POINT_PLANES;
     BOOL sent = send8(f, op);
+    f->point.scale = scale;
+    q->style.shade = shade;
+    q->style.source = src_blend;
+    q->style.destination = dst_blend;
     q->style.fog = old_fog;
     q->fog_table = old_table;
     if (tmu) {

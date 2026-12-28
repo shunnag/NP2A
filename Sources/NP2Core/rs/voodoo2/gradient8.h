@@ -9,6 +9,22 @@
 #define GRAD_RECIP(x) (1.f / (x))
 #endif
 RS8_GRADIENT(
+// A colour, unlike depth or the vertex fog factor, can follow the
+// homogeneous texture weights. Interpolate differences from vertex 0
+// so a constant component stays exact even at an 8-bit rounding edge.
+static inline RS8UV rs8_color_weights(RS8Color w, RS8Color rhw)
+{
+    GRAD_MATH
+    RS8Color t = w * rhw;
+    return t.yz * GRAD_RECIP(t.x + t.y + t.z);
+}
+
+static inline RS8Color rs8_color_at(RS8UV t, RS8Color a, RS8Color b, RS8Color c)
+{
+    GRAD_MATH
+    return a + ((b-a) * t.x + (c-a) * t.y);
+}
+
 // A repeated constant can lie one float step below the wrap. Neither
 // the sum of the rounded screen weights nor a perspective divide by
 // their weighted RHW is guaranteed to preserve that step. Use the

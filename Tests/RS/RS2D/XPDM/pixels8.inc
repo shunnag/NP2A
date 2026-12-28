@@ -152,7 +152,7 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
             unsigned (*constants)[4] = f->pixel.constants;
 #ifdef RS_XPDM_GPU
             if (f->split_constants) constants = f->global_ps;
-            if (f->split_constants && f->ps20) limit = RS8_PS20_CONSTANTS;
+            if (f->split_constants && f->ps20) limit = f->sm3 ? RS8_PS30_CONSTANTS : RS8_PS20_CONSTANTS;
             // NT5 / DX8.1b emits 16 vectors from c0 when recording the
             // pixel group, but only eight for ALL. Consume the complete
             // record and retain only the eight registers visible to ps_1_x.
@@ -188,8 +188,8 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
 #ifdef RS_XPDM_GPU
             if (f->ps13) limit = f->ps14 ? RS8_PS14 : RS8_PS13;
             DWORD version = bytes >= 8 ? wide(p + 8) : 0;
-            if (version == RS8_PS20 || version == RS8_PS2X) {
-                s = create_pixel20(f, p + 12, bytes - 4, version == RS8_PS2X);
+            if (version == RS8_PS20 || version == RS8_PS2X || version == RS8_PS30) {
+                s = create_pixel20(f, p + 12, bytes - 4, version);
                 if (!s) return FALSE;
             } else
 #endif

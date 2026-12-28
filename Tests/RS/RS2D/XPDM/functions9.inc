@@ -41,7 +41,7 @@ static void link_vertex9(Frame *f, const VertexDecl9 *decl)
     f->gather.count = 0;
     BOOL repeat = f->vs20 && f->stream.vb && !f->stream.stride;
     if (!f->function || (fvf & 14) == 4) {
-        if (decl && fvf && (decl->packed || repeat)) {
+        if (decl && fvf && fvf != RS8_PS30_SCREEN && (decl->packed || repeat)) {
             f->gather.count = decl->count;
             vertex_copy8(f->gather.field, decl->fixed, decl->count * sizeof(RS8Field));
         }
@@ -93,7 +93,8 @@ static BOOL set_func9(Frame *f, DWORD key)
 static const void *constants9(Frame *f)
 {
     VertexFunction9 *fn = f->function;
-    if (fn->shader.code.size == RS8_VS20 || fn->shader.code.size == RS8_VS2X)
+    if (fn->shader.code.size == RS8_VS20 || fn->shader.code.size == RS8_VS2X ||
+        fn->shader.code.size == RS8_VS30)
         return constants20(f, (VertexFunction20 *)fn);
     if (!fn->local_constants) return &f->constants;
     vertex_copy8(&f->local_vs, &f->constants, sizeof f->local_vs);
@@ -133,10 +134,13 @@ static BOOL function9(Frame *f, DWORD op, DWORD count, const BYTE *data, DWORD *
         *off += 4;
         if ((bytes & 3) || !allow(*off, bytes, length)) return FALSE;
         DWORD version = bytes >= 4 ? wide(data + *off) : 0;
-        BOOL sm2 = version == RS8_VS20 || version == RS8_VS2X;
+        BOOL sm3 = version == RS8_VS30;
+        BOOL sm2 = version == RS8_VS20 || version == RS8_VS2X || sm3;
+        if (sm3 && (!f->sm3 || !f->vs2x)) return FALSE;
         if (version == RS8_VS2X && !f->vs2x) return FALSE;
         if (sm2 && !f->vs20) return FALSE;
-        unsigned size = sm2 ? sizeof(VertexFunction20) : sizeof(VertexFunction9);
+        unsigned words = sm3 ? RS8_VS30_WORDS : RS8_VS20_WORDS;
+        unsigned size = sm2 ? sizeof(VertexFunction20) + 4 * words : sizeof(VertexFunction9);
         VertexFunction9 *fn = EngAllocMem(FL_ZERO_MEMORY, size, 0x39465352);
         if (!fn) return FALSE;
         fn->shader.handle = key;

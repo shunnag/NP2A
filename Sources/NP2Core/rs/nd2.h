@@ -64,7 +64,7 @@ static inline bool nd2_features2(uint32_t value, uint32_t bits)
 // The first two feature words are full. Use a new signature so a
 // mirrored register cannot enable an extended shader instruction.
 enum { ND2_FEATURE_TAG3 = 0x52330000, ND2_PS2A = 1, ND2_PS2_STATIC = 2, ND2_PS2_DYNAMIC = 4,
-       ND2_SMOOTH_565 = 8, ND2_ANISOTROPY16 = 16, ND2_TEXTURE_4K = 32, ND2_PROJECTED = 64 };
+       ND2_SMOOTH_565 = 8, ND2_ANISOTROPY16 = 16, ND2_TEXTURE_4K = 32, ND2_PROJECTED = 64, ND2_SM30 = 128 };
 
 static inline bool nd2_features3(uint32_t value, uint32_t bits)
 {
@@ -84,6 +84,18 @@ typedef struct { uint8_t red[256], green[256], blue[256]; } ND2Ramp;
 static inline bool nd2_features(uint32_t value, uint32_t bits)
 {
     return (value & 0xffff0000u) == ND2_FEATURE_TAG && (value & bits) == bits;
+}
+
+// The runtime validates the pair of Shader Model 3 versions together
+// with its fixed-function prerequisites. Never infer those prerequisites
+// from an isolated new feature bit or a mirrored capabilities register.
+static inline bool nd2_sm30(uint32_t first, uint32_t second, uint32_t third)
+{
+    return nd2_features(first, ND2_D24S8 | ND2_TWO_SIDED | ND2_USER_CLIP |
+                       ND2_ADDRESS_MODES | ND2_SAMPLER_LOD | ND2_ANISOTROPY) &&
+           nd2_features2(second, ND2_VERTEX_FORMATS | ND2_VOLUME | ND2_VS2X | ND2_PS2B) &&
+           nd2_features3(third, ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC |
+                         ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30);
 }
 
 // Aligned, read-only status. A queued offscreen transfer can accept

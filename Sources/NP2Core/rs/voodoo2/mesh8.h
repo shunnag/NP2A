@@ -92,7 +92,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
                            const RS8Second *next, const RS8Second *third)
 {
     const RS8Packet *q = target->q;
-    if (v2_unavailable || q->style.shade != 2 || q->style.fog == RS8_FOG_FACTOR) return false;
+    if (v2_unavailable || q->style.shade == 1 || q->style.fog == RS8_FOG_FACTOR) return false;
     bool ps14 = ps && ps->program.phase14;
     bool ps20 = ps && ps->model20;
     // One vertex path for multipass materials, even when the pixel

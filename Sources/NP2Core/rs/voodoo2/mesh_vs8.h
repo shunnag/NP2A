@@ -16,6 +16,7 @@
         float4 position [[position]];
         float4 diffuse [[center_no_perspective]];
         float4 secondary [[center_no_perspective]];
+        float4 diffuseP, secondaryP;
         float4 t0, t1, t2, t3, t4, t5, t6, t7;
         uint material [[flat]];
         uint wide [[flat]];
@@ -124,8 +125,9 @@
         if (c.fog_mode) secondary.a = saturate(r[29].x);
         // A NaN position discards its whole primitive in the rasterizer.
         float4 p = all(isfinite(r[28])) ? r[28] : float4(as_type<float>(0x7fc00000u));
-        return {p, floor(saturate(r[31])*255.f + .5f)*(1.f/255.f),
-                floor(secondary*255.f + .5f)*(1.f/255.f),
+        float4 a = floor(saturate(r[31])*255.f + .5f)*(1.f/255.f);
+        float4 b = floor(secondary*255.f + .5f)*(1.f/255.f);
+        return {p, a, b, a, b,
                 r[33], r[34], r[35], r[36], r[37], r[38], r[39], r[40], c.material, c.wide,
                 float2(p.z, p.w - p.z), c.guard.zw};
     }
@@ -205,6 +207,7 @@
                                         device const uchar *ram [[buffer(2)]]) {
         if (!MESH_VALID) return pixel;
         constant Style &s = m.s;
+        meshColors(v, s);
         Gradients g = {gradient(v.t0.xy), gradient(v.t1.xy), gradient(v.t2.xy), gradient(v.t3.xy)};
         float4 third = float4(v.t0.z, v.t1.z, v.t2.z, v.t3.z);
         float4 dzx = dfdx(third), dzy = dfdy(third);
@@ -227,6 +230,8 @@
                 colors.dy = sign.y * dfdy(v.diffuse);
                 colors.sx = sign.x * dfdx(v.secondary);
                 colors.sy = sign.y * dfdy(v.secondary);
+                colors.dxy = quad_shuffle_xor(v.diffuse, 3) - v.diffuse;
+                colors.sxy = quad_shuffle_xor(v.secondary, 3) - v.secondary;
                 colors.phase = (uint(v.position.x) & 1) | ((uint(v.position.y) & 1) << 1);
             }
         }

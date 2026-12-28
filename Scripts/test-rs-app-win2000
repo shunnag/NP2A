@@ -219,6 +219,9 @@ DX9_PROBES = {
     "inst": (24, "four copies per draw, per-instance position and colour, SW vertex divisors"),
     "wide": (24, "4096 texels on each axis, managed and dynamic uploads, thirteen levels and repeated coordinates"),
     "project": (24, "fixed and ps_1_3 texture projection, multiple stages and post-divide mip selection"),
+    "vs30": (24, "paired VS/PS 3.0, vertex texture fetch and explicit mip levels"),
+    "ps30": (102, "Perspective colours, Shader Model 3 linkage, position, facing, loops, upper constants and explicit LOD"),
+    "hlsl": (30, "compile SM3 lighting, texture gradients, position, facing and loops with D3DX9_42 in the guest"),
 }
 
 
@@ -366,10 +369,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         minimum_draws += 3 * 6
         faces += 3 * 2 * 6
     if probes.get("mrt"):
-        # Four off-screen strips per mode. Each fragment evaluates
+        # SM3 adds two strips with sparse, conditional exports to
+        # the four existing off-screen strips. Each fragment evaluates
         # depth, alpha and visibility just once across all targets.
-        minimum_draws += 4 * 6
-        faces += 4 * 2 * 6
+        strips = 6 if probes.get("ps30") else 4
+        minimum_draws += strips * 6
+        faces += strips * 2 * 6
     if n["volume"]:
         # Five single strips, plus a pair on the W-filter test.
         modes = n["volume"] // 6
@@ -397,6 +402,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         minimum_draws += (1 - calls) * n["vs2x"]
         faces += (32 - per_frame) * n["vs2x"]
     simple = n["ps2b"] + n["ps2a"] + n["psflow"] + n["psdynamic"] + n["shared"] + n["project"]
+    simple += n["vs30"] + n["ps30"] + n["hlsl"]
+    if software and n["ps30"]:
+        # NT5 software VP culls PS30_POINT by its centre, before
+        # submitting a two-triangle sprite to the driver.
+        minimum_draws -= 6
+        faces -= 12
     minimum_draws += (1 - calls) * simple
     faces += (2 - per_frame) * simple
     if n["inst"]:
@@ -775,7 +786,7 @@ def check_d3d9(image, software, lockz=False, pixel_fog=False, **probes):
 
 def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False,
                        mrt=False, volume=False, vs2x=False, ps2b=False, ps2a=False, psflow=False, psdynamic=False,
-                       shared=False, inst=False, project=False):
+                       shared=False, inst=False, project=False, vs30=False, ps30=False, hlsl=False):
     # The device capabilities alone do not prove that the guest issued
     # the second phase, depth write or all six sampler bindings.
     loader = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))["load_trace"]
@@ -793,17 +804,22 @@ def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, 
         # One extra ps_1_1 strip in each display mode. Software VP
         # sends its two clipped polygons as separate fans.
         target = (target[0] + (12 if software else 6), *target[1:])
-    extra = (4 * 6 if mrt else 0) + (5 * 6 if volume else 0)
+    extra = (4 * 6 if mrt else 0) + (2 * 6 if ps30 else 0) + (5 * 6 if volume else 0)
     if ps2b:
         extra += 18
         target = (target[0], target[1], target[2] + 6, target[3])
-    extra += 24 * (ps2a + psflow + psdynamic)
+    # Of the 17 /ps30 frames per mode, ten bind both shaders and
+    # one binds only ps_2_0 (specular). Gouraud, two TL depth cases
+    # and three point clipping cases use the fixed-function path.
+    paired = 6 * (4*vs30 + 10*ps30 + 5*hlsl)
+    extra += 6 * ps30
+    extra += 24 * (ps2a + psflow + psdynamic) + paired
     target = (target[0] + extra + 6*project, *target[1:])
     measured = tuple(last.get(key) for key in totals)
     require(measured == target, f"Incomplete ps_1_4 shader coverage: {measured}, expected {target}")
     if vs20:
         vertex = (36 if ps20 else 24) + (18 * 6 if formats else 0) + (18 if vs2x else 0) + (24 if shared else 0)
-        vertex += 96 if inst else 0
+        vertex += (96 if inst else 0) + paired
         require(last.get("vs20_draws") == (0 if software else vertex), "Unexpected vs_2_0 draw count")
     if ps20:
         require(last.get("ps20_draws") == (36 if mesh else 24) + extra, "Unexpected ps_2_0 draw count")
@@ -1354,7 +1370,8 @@ def playback(args, binary, path, profile=None):
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20,
                                args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt,
                                args.rsdx9_volume, args.rsdx9_vs2x, args.rsdx9_ps2b, args.rsdx9_ps2a, args.rsdx9_psflow,
-                               args.rsdx9_psdynamic, args.rsdx9_shared, args.rsdx9_inst, args.rsdx9_project)
+                               args.rsdx9_psdynamic, args.rsdx9_shared, args.rsdx9_inst, args.rsdx9_project,
+                               args.rsdx9_vs30, args.rsdx9_ps30, args.rsdx9_hlsl)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
                      lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog, aa=args.rsdx9_aa,
                      chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,

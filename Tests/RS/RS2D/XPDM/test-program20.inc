@@ -160,11 +160,13 @@ static void vs_rounding(void)
 }
 
 #include "test-program2x.inc"
+#include "test-program30.inc"
 
 static void vs20_draw(ND2 *d)
 {
     vs20_math();
     vs2x_math();
+    vs30_math();
     vs_formats9();
     vs_rounding();
     Machine *m = d->context;
@@ -251,6 +253,7 @@ static void vs20_draw(ND2 *d)
             assert(d->gpu[ND2_GPU_WORDS+n] == (inside ? 16384 : 0));
         }
     }
+    vs30_draw(d, &call);
     cst[0].z = 0;
     code.size = RS8_VS20;
     memcpy(code.code, &h, sizeof h);

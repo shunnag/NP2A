@@ -1,6 +1,6 @@
 // A programmable fragment draw uses the existing DP2 stream, clipping,
 // setup and Z/blend rules. Validate the entire batch before touching any
-// pixel. Up to eight sets of homogeneous coordinates live only for this draw.
+// pixel. Up to ten sets of homogeneous coordinates live only for this draw.
 static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned units, bool cascade)
 {
     ND2 request = *d;
@@ -8,34 +8,22 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
         if (!(ps->program.samples & (1u << j))) continue;
         RS8PSMap *m = rs8_ps_mutable(ps, j);
         const RS8Stage *s = &m->stage;
-        if (!rs8_address_valid(s) ||
-            s->mag < 1 || s->mag > 2 || s->min < 1 || s->min > RS8_MIN_LIMIT || !rs8_mip_valid(s)) return false;
         unsigned faces = ps->cubes & (1u << j) ? 6 : 1;
         bool tmu = rs8_tmu_active(s->color);
         if (tmu && (ps->model20 || !ps->program.phase14 || cascade || j >= 2 ||
                     faces != 1 || (ps->cubes & rs8_volume_bit(j)) || s->min > 2 ||
                     !rs8_tmu_valid(s->color) || rs8_max_mip(s->u))) return false;
         request.state.address = maps[j];
-        if (ps->cubes & rs8_volume_bit(j)) {
-            RS8Volume v;
-            if (faces != 1 || s->min > 2 || !nd2_request(&request, &v, sizeof v) ||
-                !rs8_volume_valid(&v.image, v.depth, XPDM_HEAP, XPDM_BYTES) ||
-                v.address_w < 1 || v.address_w > 5) return false;
-            if (cascade && (s->color <= 1 || !rs8_layer_state(s) || !rs8_matches_image(s->color, v.image.format)))
-                return false;
-            m->face[0] = v.image;
-            m->depth = v.depth;
-            m->address_w = v.address_w;
-            m->border = v.border;
-        } else if (!nd2_request(&request, m->face, (unsigned)sizeof(RS8Image) * faces)) return false;
-        for (unsigned k = 0; !m->depth && k < faces; ++k) {
-            const RS8Image *im = m->face + k;
-            if (!rs8_image_valid(im, XPDM_HEAP, XPDM_BYTES)) return false;
-            if (cascade && (s->color <= 1 || !rs8_layer_ok(im, s) ||
-                (rs8_bump(s->color) && (j + 1 >= ps->program.addressing || !maps[j+1] ||
-                                         (j && rs8_bump(ps->map[j-1].stage.color)))))) return false;
-            if (faces == 6 && (!rs8_dimension(im->width) || im->width != im->height || im->width != m->face->width ||
-                im->levels != m->face->levels || im->format != m->face->format)) return false;
+        if (!rs8_program_map(&request, m, faces, ps->cubes & rs8_volume_bit(j))) return false;
+        if (cascade) {
+            if (s->color <= 1) return false;
+            if (m->depth) {
+                if (!rs8_layer_state(s) || !rs8_matches_image(s->color, m->face[0].format)) return false;
+            } else {
+                if (rs8_bump(s->color) && (j + 1 >= ps->program.addressing || !maps[j+1] ||
+                                           (j && rs8_bump(ps->map[j-1].stage.color)))) return false;
+                for (unsigned k = 0; k < faces; ++k) if (!rs8_layer_ok(m->face + k, s)) return false;
+            }
         }
         if (tmu) {
             unsigned top = (s->color >> 17) & 15u;
@@ -50,17 +38,30 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
 }
 
 static bool rs8_ps2x_read(ND2 *request, const RS8PS20Code *code,
-                           RS8PS20Info *info, RS8PSInstruction *inst)
+                           RS8PS20Info *info, RS8PS20State *state)
 {
+    RS8PSInstruction *inst = state->inst;
+    bool sm3 = code->size == RS8_PS30;
+    RS8PS30Header full;
+    memcpy(&full, code->code, sizeof full);
     RS8PS2XHeader h;
     memcpy(&h, code->code, sizeof h);
-    if (!h.words || h.words > RS8_PS2X_WORDS) return false;
-    unsigned words[RS8_PS2X_WORDS];
+    if (!h.words || h.words > (sm3 ? RS8_PS30_WORDS : RS8_PS2X_WORDS)) return false;
+    unsigned words[RS8_PS30_WORDS];
     for (unsigned k = 0; k < h.words; k += RS8_PS2X_PAGE) {
-        request->state.address = h.address[k / RS8_PS2X_PAGE];
+        unsigned page = k / RS8_PS2X_PAGE;
+        request->state.address = page < 3 ? h.address[page] : full.more[page - 3];
         unsigned n = h.words - k;
         if (n > RS8_PS2X_PAGE) n = RS8_PS2X_PAGE;
         if (!nd2_request(request, words + k, 4*n)) return false;
+    }
+    if (sm3) {
+        state->post = full.post;
+        request->state.address = full.high;
+        if (!nd2_request(request, state->high, sizeof state->high)) return false;
+        for (unsigned i = 0; i < RS8_PS30_EXTRA; ++i)
+            if (!rs8_finite(state->high[i])) return false;
+        return rs8_ps_parse_mode(info, inst, words, h.words, 3, &full.base.constants, &full.loop);
     }
     if (code->size == RS8_PS2F_BLOCK || code->size == RS8_PS2D_BLOCK) {
         RS8PS2FlowHeader flow;
@@ -78,12 +79,13 @@ static bool rs8_ps20_open(ND2 *d, const RS8PSBinding *p, RS8PS20State *state)
     RS8PS20Info info;
     if (!nd2_request(&request, &code, sizeof code)) return false;
     if (code.size == RS8_PS2X || code.size == RS8_PS2A_BLOCK ||
-        code.size == RS8_PS2F_BLOCK || code.size == RS8_PS2D_BLOCK) {
-        if (!rs8_ps2x_read(&request, &code, &info, state->inst)) return false;
+        code.size == RS8_PS2F_BLOCK || code.size == RS8_PS2D_BLOCK || code.size == RS8_PS30) {
+        if (!rs8_ps2x_read(&request, &code, &info, state)) return false;
     } else if (!rs8_ps20_decode(&info, state->inst, &code)) return false;
     if ((rs8_sampler_mask(info.samples) & p->cubes) != info.cubes) return false;
     RS8PSState *ps = &state->base;
-    ps->model20 = 1;
+    ps->model20 = code.size == RS8_PS30 ? 2 : 1;
+    state->input = info.input;
     ps->program.count = info.count;
     ps->program.coords = info.coords;
     ps->program.samples = info.samples;
@@ -206,30 +208,97 @@ static bool rs8_screen_layout(RS8Context *ctx, const RS8Packet *q, unsigned mask
 
 static bool rs8_ps_layout(RS8Context *ctx, const RS8PSState *ps, const RS8Packet *q)
 {
+    if (q->fvf == RS8_PS30_SCREEN) {
+        if (ps->model20 != 2 || q->stride < 16 || q->stride > RS8_MAX_STRIDE) return false;
+        const RS8PS20State *s = (const RS8PS20State *)ps;
+        for (unsigned i = 0; i < RS8_PS30_INPUTS; ++i) {
+            for (unsigned j = 0; j < 4; ++j) {
+                unsigned field = s->post.field[i][j];
+                if (!field && !s->input.semantic[i][j]) continue;
+                unsigned offset = field >> 8, size = rs8_vs_width9((field & 255u) - 1);
+                if (!size || offset < 16 || (offset & 3) || offset + size > q->stride ||
+                    !s->input.semantic[i][j]) return false;
+            }
+        }
+        return true;
+    }
     unsigned set[RS8_PS20_COORDS] = {0};
+    if (ps->model20 == 2) {
+        // Software VP can carry COLOR0/1 and up to eight texture sets
+        // through the legacy, transformed FVF interface.
+        const RS8PS30Signature *s = &((const RS8PS20State *)ps)->input;
+        unsigned mask = 0;
+        for (unsigned i = 0; i < RS8_PS30_INPUTS; ++i)
+            for (unsigned j = 0; j < 4; ++j) {
+                unsigned id = s->semantic[i][j];
+                if (!id || id == RS8_SEM_COLOR || id == RS8_SEM_COLOR + 16) continue;
+                unsigned which = (id - 1) >> 4;
+                if ((id & 15) != RS8_SEM_TEX || which >= RS8_PS20_COORDS) return false;
+                mask |= 1u << which;
+                set[which] = which;
+            }
+        return rs8_screen_layout(ctx, q, mask, set);
+    }
     for (unsigned i = 0; i < (ps->model20 ? RS8_PS20_COORDS : RS8_PS14_SAMPLERS); ++i)
         set[i] = rs8_ps_map(ps, i)->stage.coord;
     return rs8_screen_layout(ctx, q, ps->program.coords, set);
 }
 
 static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8_t *src,
+                          const RS8PSState *ps,
                           RS8Vertex *v, RS8PSUV *uv)
 {
     *v = (RS8Vertex){.diffuse = 0xffffffffu, .secondary = 0xff000000u};
     memcpy(v, src, 16);
     if (!(fabsf(v->x) <= 8192.f && fabsf(v->y) <= 8192.f && fabsf(v->z) <= 65536.f)) return false;
-    unsigned color = 16 + 4 * !!(q->fvf & 32);
-    if (q->fvf & 64) memcpy(&v->diffuse, src + color, 4);
-    if (q->fvf & 128) memcpy(&v->secondary, src + color + 4 * !!(q->fvf & 64), 4);
+    if (q->fvf == RS8_PS30_SCREEN) {
+        // All selected reads were checked against stride in rs8_ps_layout.
+        if (!ps || ps->model20 != 2) return false;
+        const RS8PS20State *s = (const RS8PS20State *)ps;
+        for (unsigned i = 0; i < RS8_PS30_INPUTS; ++i) {
+            RS8Vec t = {0,0,0,1}, value = {0};
+            unsigned last = 0;
+            for (unsigned j = 0; j < 4; ++j) {
+                unsigned field = s->post.field[i][j];
+                if (!field) continue;
+                if (field != last) value = rs8_vs_element(src + (field >> 8), (field & 255u) - 1);
+                last = field;
+                t[j] = value[j];
+            }
+            uv->t[i] = t;
+        }
+        return true;
+    }
+    const uint8_t *attr = src + 16 + 4 * !!(q->fvf & 32);
+    bool full = ps && ps->model20 == 2;
+    RS8Color diffuse = {1,1,1,1}, specular = {0,0,0,1};
+    if (q->fvf & 64)
+        attr = rs8_screen_color(attr, q->fvf & RS8_FVF_DIFFUSE4, &v->diffuse, full ? &diffuse : NULL);
+    if (q->fvf & 128)
+        attr = rs8_screen_color(attr, q->fvf & RS8_FVF_SPECULAR4, &v->secondary, full ? &specular : NULL);
     if ((q->style.fog & RS8_FOG_FBI) && !rs8_fog_plane(v, src)) return false;
     if (q->fvf & RS8_FVF_FOG) {
-        unsigned offset = color + 4 * (!!(q->fvf & 64) + !!(q->fvf & 128));
-        memcpy(&v->fog, src + offset, 4);
+        memcpy(&v->fog, attr, 4);
         if (!isfinite(v->fog)) return false;
         if (q->style.fog != RS8_FOG_FACTOR) v->far_z = 0.f;
     }
     for (unsigned j = 0; j < RS8_PS20_COORDS; ++j)
         uv->t[j] = rs8_vector(src + ctx->tex_offset[j], ctx->tex_size[j], 1.f);
+    uv->t[8] = uv->t[9] = (RS8Vec)0;
+    if (ps && ps->model20 == 2) {
+        const RS8PS30Signature *s = &((const RS8PS20State *)ps)->input;
+        RS8PSUV sets = *uv;
+        for (unsigned i = 0; i < RS8_PS30_INPUTS; ++i) {
+            RS8Vec t = {0,0,0,1};
+            for (unsigned j = 0; j < 4; ++j) {
+                unsigned id = s->semantic[i][j];
+                if (id == RS8_SEM_COLOR) t[j] = diffuse[j];
+                else if (id == RS8_SEM_COLOR + 16) t[j] = specular[j];
+                else if (id && id < 128 && (id & 15) == RS8_SEM_TEX) t[j] = sets.t[id >> 4][j];
+            }
+            uv->t[i] = t;
+        }
+    }
     return true;
 }
 
@@ -241,7 +310,9 @@ static bool rs8_ps_coords(const RS8PSState *ps, const RS8Vertex *v, RS8PSFace *f
         if (!(v[i].rw > 1.e-18f && v[i].rw <= 1.e18f)) return false;
     float area = (v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[2].x - v[0].x) * (v[1].y - v[0].y);
     face->lod = (RS8Color)0.f;
-    for (unsigned j = 0; j < RS8_PS20_COORDS; ++j) {
+    if (ps->model20 == 2) face->lod.w = area < 0.f ? -1.f : 1.f;
+    unsigned sets = ps->model20 == 2 ? RS8_PS30_INPUTS : RS8_PS20_COORDS;
+    for (unsigned j = 0; j < sets; ++j) {
         for (unsigned k = 0; k < 3; ++k) {
             RS8Vec t = face->v[k].t[j];
             if (!rs8_uv_range(t)) return false;
@@ -306,10 +377,12 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         if (!rs8_viewport(&ctx, &dual->model.tl, q) ||
             (!saved && !rs8_vs_open(d, &state->binding, q->stride, &vs, &vs20))) return false;
         batch->vs20 = !saved && vs.extended;
+        if (ps->model20 == 2 && (!batch->vs20 ||
+            !rs8_vs30_link(&vs20, &((const RS8PS20State *)ps)->input))) return false;
         ctx.sampled = ps->program.coords;
     } else if (screen) {
         if (!rs8_ps_layout(&ctx, ps, q)) return false;
-    } else if (!rs8_skin_open(saved ? NULL : d, &ctx, &skin, q) ||
+    } else if (ps->model20 == 2 || !rs8_skin_open(saved ? NULL : d, &ctx, &skin, q) ||
                !rs8_camera_stages(&ctx, &dual->model.tl, q, &dual->second,
                                   &state->triple.third, &call->pixel.fourth, ps->program.coords, ps)) return false;
     if (!rs8_ps_grow(batch, q->count)) return false;
@@ -336,7 +409,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                 if (saved) src = saved->stream + index * q->stride;
                 else if (!rs8_source(q, &reader, index, &src, bytes)) goto fail;
                 if (screen) {
-                    if (!rs8_ps_screen(&ctx, q, src, poly + k, uv[0] + k)) goto fail;
+                    if (!rs8_ps_screen(&ctx, q, src, ps, poly + k, uv[0] + k)) goto fail;
                     continue;
                 }
                 RS8Clip *p = cache + slot;
@@ -524,11 +597,12 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
         !(wide ? rs8_ps20_open(d, &call.pixel, &storage) : rs8_ps_open(d, &call, state, q->op)))
         return ND2_INVALID;
     if (q->style.z > 1 && state->program.writes_depth) return ND2_INVALID;
+    if (state->model20 == 2) q->preserve_winding |= 1;
     if (r->multiple) r->multiple->mask &= storage.outputs >> 1;
     if (!cascade) q->style.specular = 0;
 #ifdef RS8_METAL
     if (!r->chip && !r->planes && !r->counting && !r->multiple &&
-        q->primitive != RS8_POINTS && call.vertex.binding.program &&
+        state->model20 != 2 && q->primitive != RS8_POINTS && call.vertex.binding.program &&
         rs8_mesh_program(d, r, &call.vertex.triple.env.dual.model.tl, &call.vertex.binding, state)) {
         rs8_ps_count(&state->program);
         if (wide) ++rs8_stats.ps20_draws;

@@ -1622,8 +1622,16 @@ static void drain(void)
 static void event_wait(void)
 {
     assert(device.gpu && !device.fence && !device.gpu_finish);
-    unsigned flags = ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC | ND2_SMOOTH_565 | ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED;
+    unsigned flags = ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC | ND2_SMOOTH_565 |
+                     ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30;
     assert(nd2_features3(get(ND2_GPU_FEATURES3), flags));
+    unsigned a = get(ND2_GPU_FEATURES), b = get(ND2_GPU_FEATURES2), c = get(ND2_GPU_FEATURES3);
+    assert(nd2_sm30(a,b,c) && !nd2_sm30(a,b,b) && !nd2_sm30(a,~0u,c) && !nd2_sm30(0,b,c));
+    assert(!nd2_sm30(a & ~ND2_TWO_SIDED,b,c) && !nd2_sm30(a & ~ND2_ADDRESS_MODES,b,c));
+    assert(!nd2_sm30(a & ~ND2_USER_CLIP,b,c) && !nd2_sm30(a,b & ~ND2_VOLUME,c));
+    assert(!nd2_sm30(a,b & ~ND2_VERTEX_FORMATS,c) && !nd2_sm30(a,b & ~ND2_VS2X,c));
+    for (unsigned bit=1; bit<=ND2_SM30; bit*=2)
+        assert(nd2_sm30(a,b,c & ~bit) == (bit == ND2_SMOOTH_565));
     assert(nd2_read(&device, ND2_CONTROL + ND2_GPU_FEATURES3 - 3, 4) == (flags << 24));
     assert(!nd2_features3(get(ND2_GPU_FEATURES), ND2_PS2A));
     assert(!nd2_features3(get(ND2_GPU_FEATURES2), ND2_PS2A));
