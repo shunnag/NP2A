@@ -15,13 +15,31 @@ static VertexFunction9 **find_func9(Frame *f, DWORD key, BOOL create)
 static unsigned fvf_input9(DWORD fvf, DWORD semantic)
 {
     int slot = fixed_slot9(semantic & 15, semantic >> 16);
-    unsigned fields = rs8_weight_fields(fvf), count = (fvf >> 8) & 15;
-    if (slot < 0 || count > 8 || (!fields && (fvf & 0xf00f) != 2)) return 0;
+    unsigned position = fvf & 15, tag = fvf & 0xf000, count = (fvf >> 8) & 15;
+    if (slot < 0 || count > 8) return 0;
+    // Shader declarations can carry a FLOAT4 weight and a fifth
+    // beta slot, independently of the three fixed-function weights.
+    unsigned weight = 0, index = 0;
+    if (position >= 6 && !(position & 1)) {
+        unsigned fields = (position - 4) / 2;
+        if (tag == RS8_BETA_BYTES) index = 6;
+        else if (tag == RS8_BETA_COLOR) index = 5;
+        else if (tag) return 0;
+        else if (fields == 5) index = 1; // untagged XYZB5
+        weight = fields - !!index;
+        if (tag == RS8_BETA_COLOR && fields == 2) {
+            // GetVertexDeclaration on NT5 returns D3DCOLOR then
+            // UBYTE4 for this one FVF. Keep the shader types intact.
+            weight = 5;
+            index = 6;
+        }
+    } else if (position != 2 || tag) return 0;
     unsigned offset = 0;
     for (int i = 0; i <= slot; ++i) {
         unsigned size = 0;
         if (i == 0) size = 3; // float3 position
-        else if (i == 1) size = fields;
+        else if (i == 1) size = weight;
+        else if (i == 2) size = index;
         else if (i == 3 && (fvf & 16)) size = 3;
         else if (i == 4 && (fvf & 32)) size = 1;
         else if (i == 5 && (fvf & 64)) size = 5; // D3DCOLOR

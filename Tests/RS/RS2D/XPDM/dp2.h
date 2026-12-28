@@ -136,7 +136,8 @@ typedef struct {
     RS8Light sources[RS8_LIGHT_HANDLES];
     unsigned enabled[RS8_LIGHTS], vertex_blend, clip_mask;
 #ifdef RS_XPDM_GPU
-    unsigned extra_world[3][16], indexed_blend;
+    unsigned extra_world[RS8_WORLD_COUNT - 1][16], indexed_blend;
+    BOOL matrix_palette;
 #endif
 #endif
 #ifdef RS_XPDM_DDI8

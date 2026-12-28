@@ -602,7 +602,62 @@ int main(void)
         vertex_state8(&f, 151, 0);
         assert(commands(&f, ix, sizeof ix, &v, &error) && !q->weights);
     }
-    puts("RS-GPU: XYZB1..3 DP2 world matrices, declarations, toggles and unsupported indices OK");
+    // Matrix indices are distinct from mesh indices. The same DP2
+    // stream must be rejected by an older host before submission.
+    v.type = 0x1046;
+    v.stride = 20;
+    v.bytes = 4*v.stride;
+    vertex_state8(&f, 167, 1);
+    vertex_state8(&f, 151, 256);
+    assert(!commands(&f, ix, sizeof ix, &v, &error));
+    f.matrix_palette = TRUE;
+    matrix[4] = 255;
+    matrix[5] = 1;
+    matrix[7] = 0;
+    assert(commands(&f, matrix, sizeof matrix, &v, &error) && f.extra_world[254][0] == 0x40000000);
+    matrix[4] = 0;
+    matrix[5] = 2;
+    assert(!commands(&f, matrix, sizeof matrix, &v, &error));
+    for (unsigned n = 0; n <= 3; ++n) for (unsigned packed = 5; packed <= 6; ++packed) {
+        VertexFunction8 fixed = {0};
+        unsigned *a = fixed.code.input;
+        a[0] = 3;
+        if (n) a[1] = 12*256 + n;
+        a[2] = (12+4*n)*256 + packed;
+        a[5] = (16+4*n)*256 + 5;
+        assert(vs_fixed8(&fixed));
+        assert(fixed.fvf == (packed == 6 ? 0x1046u : 0x8046u) + 2*n);
+        a[2] += 256;
+        assert(!vs_fixed8(&fixed));
+        v.type = fixed.fvf;
+        v.stride = 20+4*n;
+        v.bytes = 4*v.stride;
+        vertex_state8(&f, 167, 1);
+        vertex_state8(&f, 151, n ? n : 256);
+        assert(commands(&f, ix, sizeof ix, &v, &error) && q->op == RS8_MODEL);
+        assert(q->weights == RS8_INDEXED_WEIGHTS+n && q->extra_world == address8(f.extra_world));
+        if (packed == 6) {
+            v.type &= ~RS8_BETA_BYTES;
+            f.stream.fvf = v.type;
+            assert(commands(&f, ix, sizeof ix, &v, &error) && q->fvf == fixed.fvf);
+            assert(q->weights == RS8_INDEXED_WEIGHTS+n && f.stream.fvf == v.type);
+            f.declaration = 1;
+            assert(!commands(&f, ix, sizeof ix, &v, &error));
+            f.declaration = 0;
+            f.stream.fvf = 0;
+            v.type = fixed.fvf;
+        }
+        for (unsigned value = 0; value <= 4; ++value) if (value != n) {
+            vertex_state8(&f, 151, value ? value : 256);
+            assert(!commands(&f, ix, sizeof ix, &v, &error));
+        }
+        vertex_state8(&f, 167, 0);
+        vertex_state8(&f, 151, n);
+        assert(commands(&f, ix, sizeof ix, &v, &error) && q->weights == n);
+    }
+    vertex_state8(&f, 151, 0);
+    f.matrix_palette = FALSE;
+    puts("RS-GPU: DP2 world matrices through 255, packed indices, declarations and toggles OK");
 #endif
     v.type = 0x112;
     v.stride = 32;

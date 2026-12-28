@@ -166,8 +166,8 @@ static BOOL vs_code8(VertexFunction8 *s, const BYTE *p, unsigned bytes, DWORD *s
 // accept layouts with an exact fixed-function representation.
 static BOOL fixed_layout8(const unsigned *in, BOOL transformed, BOOL float_colors, DWORD *result)
 {
-    if (in[0] != (transformed ? 4u : 3u) || in[2] || in[15]) return FALSE;
-    if (transformed && (in[1] || in[3])) return FALSE;
+    if (in[0] != (transformed ? 4u : 3u) || in[15]) return FALSE;
+    if (transformed && (in[1] || in[2] || in[3])) return FALSE;
     unsigned fvf = transformed ? 4 : 2, offset = transformed ? 16 : 12;
     if (in[1]) {
 #ifdef RS_XPDM_GPU
@@ -175,6 +175,16 @@ static BOOL fixed_layout8(const unsigned *in, BOOL transformed, BOOL float_color
         if ((in[1] >> 8) != offset || !fields || fields > 3) return FALSE;
         fvf = 4 + 2 * fields;
         offset += 4 * fields;
+#else
+        return FALSE;
+#endif
+    }
+    if (in[2]) {
+#ifdef RS_XPDM_GPU
+        unsigned type = in[2] & 255;
+        if ((in[2] >> 8) != offset || (type != 5 && type != 6)) return FALSE;
+        fvf = (in[1] ? fvf + 2 : 6) | (type == 6 ? RS8_BETA_BYTES : RS8_BETA_COLOR);
+        offset += 4;
 #else
         return FALSE;
 #endif

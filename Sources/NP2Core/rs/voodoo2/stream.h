@@ -347,8 +347,8 @@ static inline unsigned rs8_two_sided(unsigned func, unsigned fail, unsigned zfai
 typedef struct {
     unsigned version, size, op, cards;
     unsigned width, height;
-    // These two clear values are unused on a draw. Only XYZB1..3
-    // model vertices can carry the second interpretation.
+    // Model draws use these clear fields for skin weights and an
+    // optional table of additional world transforms.
     // Transformed Glide draws can reference 64 bytes here during
     // submission only. They never carry model-space blend weights.
     union { unsigned clear; unsigned weights; unsigned fog_table; };
@@ -370,9 +370,24 @@ typedef struct {
     RS8Image image;
     RS8Style style;
 } RS8Packet;
-static inline unsigned rs8_weight_fields(unsigned fvf)
+// On XYZBn (never XYZRHW), the final beta slot may hold four
+// matrix indices. In that case n includes the packed index slot.
+enum {
+    RS8_BETA_BYTES = 0x1000, RS8_BETA_COLOR = 0x8000,
+    RS8_INDEXED_WEIGHTS = 0x100, RS8_WORLD_COUNT = 256
+};
+
+static inline unsigned rs8_index_format(unsigned fvf)
 {
-    unsigned kind = fvf & 0xf00fu; // no LASTBETA_UBYTE4 or indexed palette
+    unsigned kind = fvf & 15, tag = fvf & 0xf000;
+    if ((kind & 1) || kind < 6 || kind > 12) return 0;
+    return tag == RS8_BETA_BYTES || tag == RS8_BETA_COLOR ? tag : 0;
+}
+
+static inline unsigned rs8_beta_slots(unsigned fvf)
+{
+    if (rs8_index_format(fvf)) return ((fvf & 15) - 4) / 2;
+    unsigned kind = fvf & 0xf00fu;
     return kind == 6 || kind == 8 || kind == 10 ? (kind - 4) / 2 : 0;
 }
 _Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layout");

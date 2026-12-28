@@ -17,7 +17,9 @@ static void test_blocks8(void)
         memset(&f, 0, sizeof f);
         f.packet.width = 800;
         f.packet.height = 600;
+        f.matrix_palette = TRUE;
         vertex_init8(&f);
+        assert(f.extra_world[254][0] == 0x3f800000);
         f.extra_world[0][0] = 0;
         DWORD key = UINT32_MAX, light = 0xff334400;
 #define PUSH_STATE8(...) block_send8(&f, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}), a)
@@ -41,6 +43,8 @@ static void test_blocks8(void)
         assert(!f.scissor && f.rect.right == 800 && f.rect.bottom == 600);
         assert(PUSH_STATE8(0x10021, 42, 0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0, 65));
         assert(PUSH_STATE8(0x10024, 0x80000101, 99,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0));
+        assert(PUSH_STATE8(0x10024, 511, 65,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,37));
+        assert(f.extra_world[254][0] == 0x3f800000);
         assert(PUSH_STATE8(0x1002f, 0x102, 0x10038, 0));
         assert(PUSH_STATE8(0x10030, RS8_VS_CONSTANTS - 1, 1, 1, 2, 3, 4));
         assert(PUSH_STATE8(0x10039, 7, 1, 5, 6, 7, 8));
@@ -59,6 +63,7 @@ static void test_blocks8(void)
         assert(f.scissor && f.rect.left == 7 && f.rect.top == 8 && f.rect.right == 793 && f.rect.bottom == 592);
         assert(f.tl.near_z == 5 && f.tl.far_z == 13 && f.tl.surface.diffuse[0] == 42);
         assert(f.stream.fvf == 0x102 && f.extra_world[0][0] == 0x3f800000);
+        assert(f.extra_world[254][0] == 65 && f.extra_world[254][15] == 37);
         assert(f.constants.bits[RS8_VS_CONSTANTS - 1][3] == 4 && f.pixel.constants[7][3] == 8);
         assert(f.tl.count == 1 && f.tl.lights[0].diffuse[0] == 22);
 

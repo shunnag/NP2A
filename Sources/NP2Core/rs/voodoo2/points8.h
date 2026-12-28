@@ -78,9 +78,9 @@ static bool rs8_point_range(const RS8Packet *q)
         q->count > q->bytes / q->stride || q->start > q->bytes / q->stride - q->count);
 }
 
-static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState *ps,
-                             bool program, bool dual, bool triple, const RS8PointDraw *call,
-                             const uint8_t *source)
+static bool rs8_expand_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState *ps,
+                              bool program, bool dual, bool triple, const RS8PointDraw *call,
+                              const uint8_t *source, RS8Skin *skin)
 {
     // Match the separate multiply and add for XY in Metal. With a
     // nonzero viewport origin, fusing them can cross a grid tie.
@@ -90,7 +90,6 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
     const RS8Dual *layers = &draw->triple.env.dual;
     const RS8Transform *t = &layers->model.tl;
     RS8Context ctx = {.planes = batch->planes};
-    RS8Skin skin;
     RS8VS vs;
     RS8VS20 vs20;
     bool screen = !program && (q->fvf & 14) == 4;
@@ -122,7 +121,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
         if (ps && ps->model20 == 2) {
             if (!rs8_ps_layout(&ctx, ps, q)) return false;
         } else if (!rs8_screen_layout(&ctx, q, mask, set)) return false;
-    } else if ((ps && ps->model20 == 2) || !rs8_skin_open(source ? NULL : d, &ctx, &skin, q) ||
+    } else if ((ps && ps->model20 == 2) || !rs8_skin_open(source ? NULL : d, &ctx, skin, q) ||
                !rs8_camera_stages(&ctx, t, q, &layers->second, &draw->triple.third,
                                   &call->shader.pixel.fourth, mask, ps)) return false;
     if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
@@ -198,6 +197,17 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
         if (size > 0 && !rs8_point_quad(q, t, batch, ps, &v, &tex, size, p->sprite, limit)) return false;
     }
     return true;
+}
+
+static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState *ps,
+                             bool program, bool dual, bool triple, const RS8PointDraw *call,
+                             const uint8_t *source)
+{
+    RS8Skin skin;
+    skin.palette = NULL;
+    bool ok = rs8_expand_points(d, q, batch, ps, program, dual, triple, call, source, &skin);
+    if (skin.palette) free(skin.palette);
+    return ok;
 }
 
 static bool rs8_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState *ps,

@@ -616,6 +616,15 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     q->stride = vp->stride;
     q->fvf = vp->type;
 #ifdef RS_XPDM_GPU
+    // NT5 D3D8 SETVERTEXSHADER sends XYZBn without LASTBETA_UBYTE4
+    // even for an indexed blend. Only the inline DDI 8 FVF has this
+    // ambiguity. The extra beta must be exactly one packed DWORD.
+    // Do not change the binding when a render state toggles.
+    if (f->matrix_palette && f->indexed_blend && f->vertex_blend &&
+        !f->active_vs && !f->declaration && q->fvf == f->stream.fvf) {
+        unsigned count = f->vertex_blend == 256 ? 0 : f->vertex_blend;
+        if (count <= 3 && (q->fvf & 0xf00f) == 6 + 2*count) q->fvf |= RS8_BETA_BYTES;
+    }
     if (!f->active_vs && (q->fvf & 14) == 4 && vp->v != (const BYTE *)&f->gather &&
         !post_vertex30(f, q)) return FALSE;
 #endif
@@ -637,22 +646,32 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         op = RS8_VS_DRAW;
     } else
 #endif
-    if ((q->fvf & 14) == 2 || rs8_weight_fields(q->fvf)) {
+    if ((q->fvf & 14) == 2 || rs8_beta_slots(q->fvf)) {
 #ifdef RS_XPDM_GPU
-        unsigned fields = rs8_weight_fields(q->fvf);
-        if (f->vertex_blend > fields || (f->indexed_blend && f->vertex_blend))
-            return FALSE;
-        if (fields) {
-            q->weights = f->vertex_blend;
+        unsigned slots = rs8_beta_slots(q->fvf), format = rs8_index_format(q->fvf);
+        unsigned weights = f->vertex_blend;
+        BOOL indexed = f->indexed_blend && weights;
+        if ((format && !f->matrix_palette) || (indexed && !format)) return FALSE;
+        // D3DVBF_0WEIGHTS selects one matrix, unlike D3DVBF_DISABLE.
+        if (indexed && weights == 256) weights = 0;
+        // Indices must immediately follow the active weights. A
+        // second possible index offset is ambiguous on NT5 SWVP.
+        if (weights > 3 || weights > slots - !!format ||
+            (indexed && weights + 1 != slots)) return FALSE;
+        if (slots) {
+            q->weights = weights | (indexed ? RS8_INDEXED_WEIGHTS : 0);
             q->extra_world = address8(f->extra_world);
         }
 #else
-        if (rs8_weight_fields(q->fvf) || f->vertex_blend || f->clip_mask) return FALSE;
+        if (rs8_beta_slots(q->fvf) || f->vertex_blend || f->clip_mask) return FALSE;
 #endif
         op = RS8_MODEL;
         f->tl.transform = f->transform;
     }
 #ifdef RS_XPDM_GPU
+    // An unrecognised XYZBn layout (including a plain B4) is not
+    // pre-transformed. Never pass it to the XYZRHW path.
+    if (op == RS8_DRAW && (q->fvf & 14) >= 6) return FALSE;
     // Record the actual vertex path before a pixel shader replaces
     // the opcode. Software VP can leave XYZRHW inside the guard band
     // but outside the viewport. Preserve subpixel positions and clip

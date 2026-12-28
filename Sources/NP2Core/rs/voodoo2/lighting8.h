@@ -7,7 +7,12 @@ typedef RS8Color RS8Vec;
 typedef struct RS8VS RS8VS;
 typedef struct { RS8Vec row[4]; } RS8Matrix;
 typedef struct {
-    unsigned fields, count;
+    RS8Matrix world[RS8_WORLD_COUNT], camera[RS8_WORLD_COUNT], normal[RS8_WORLD_COUNT];
+    bool valid[RS8_WORLD_COUNT];
+} RS8Palette;
+typedef struct {
+    unsigned fields, count, index_format;
+    RS8Palette *palette;
     RS8Matrix camera[3], normal[3], world[3];
 } RS8Skin;
 typedef struct {
@@ -105,24 +110,46 @@ static bool rs8_limit_viewport(RS8Target *r, const RS8Transform *t)
     return s.left < s.right && s.top < s.bottom;
 }
 
-// Non-indexed vertex blending. The initial world matrix lives in
-// the base packet. Snapshot the remaining matrices in draw-local
-// storage before the first vertex or any parallel work. Never retain
-// guest pointers or fetch a palette for an ordinary XYZ vertex.
+// World 0 travels with the base packet. Snapshot additional matrices
+// before any worker starts. The XPDM context is kernel memory, just
+// like VS constants, so use bounded ND2 requests rather than stream reads.
+static bool rs8_read_worlds(ND2 *d, unsigned address, RS8Matrix *dst, unsigned n)
+{
+    enum { CHUNK = ND2_PAGE / sizeof(RS8Matrix) };
+    if (!address || !n || n > RS8_WORLD_COUNT - 1 || n * sizeof(*dst) - 1 > UINT32_MAX - address)
+        return false;
+    ND2 cmd = *d;
+    for (unsigned i = 0; i < n; i += CHUNK) {
+        unsigned count = n - i < CHUNK ? n - i : CHUNK;
+        cmd.state.address = address + i * sizeof(*dst);
+        if (!nd2_request(&cmd, dst + i, count * sizeof(*dst))) return false;
+    }
+    return true;
+}
+
 static bool rs8_skin_open(ND2 *d, RS8Context *c, RS8Skin *skin, const RS8Packet *q)
 {
-    unsigned fields = rs8_weight_fields(q->fvf);
+    unsigned fields = rs8_beta_slots(q->fvf);
     if (!fields) return true;
-    if (!d || !d->gpu || q->weights > fields) return false;
+    unsigned format = rs8_index_format(q->fvf);
+    bool indexed = (q->weights & RS8_INDEXED_WEIGHTS) != 0;
+    unsigned weights = q->weights & ~RS8_INDEXED_WEIGHTS;
+    if (!d || !d->gpu || weights > 3 || weights > fields - !!format ||
+        (indexed && (!format || weights + 1 != fields))) return false;
     skin->fields = fields;
-    skin->count = q->weights;
-    if (skin->count) {
-        // The XPDM context is kernel memory, like the VS constants.
-        // Use the same fixed-size ND2 read as a vertex program.
-        ND2 cmd = *d;
-        cmd.state.address = q->extra_world;
-        if (!nd2_request(&cmd, skin->camera, sizeof(RS8Matrix) * skin->count)) return false;
-        if (c->planes) memcpy(skin->world, skin->camera, sizeof(RS8Matrix) * skin->count);
+    skin->count = weights;
+    skin->index_format = format;
+    skin->palette = NULL;
+    if (indexed) {
+        RS8Palette *p = malloc(sizeof(*p));
+        if (!p || !rs8_read_worlds(d, q->extra_world, p->world + 1, RS8_WORLD_COUNT - 1)) {
+            free(p);
+            return false;
+        }
+        skin->palette = p;
+    } else if (weights) {
+        if (!rs8_read_worlds(d, q->extra_world, skin->camera, weights)) return false;
+        if (c->planes) memcpy(skin->world, skin->camera, sizeof(RS8Matrix) * weights);
     }
     c->skin = skin;
     return true;
@@ -154,13 +181,18 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
     memcpy(&world, t->world, 64);
     memcpy(&view, t->view, 64);
     memcpy(&c->projection, t->projection, 64);
+    RS8Palette *palette = c->skin ? c->skin->palette : NULL;
     for (unsigned i = 0; i < 4; ++i) {
-        c->camera.row[i] = rs8_mul(world.row[i], &view);
-        if (!rs8_finite(c->camera.row[i]) || !rs8_finite(c->projection.row[i])) return false;
+        if (!rs8_finite(c->projection.row[i])) return false;
+        if (!palette) {
+            c->camera.row[i] = rs8_mul(world.row[i], &view);
+            if (!rs8_finite(c->camera.row[i])) return false;
+        }
     }
     unsigned sets = (q->fvf >> 8) & 15;
     unsigned fields = c->skin ? c->skin->fields : 0;
-    if (sets > 8 || (q->fvf & 0xf00fu) != (fields ? 4+2*fields : 2) ||
+    unsigned position = fields ? (4 + 2*fields) | c->skin->index_format : 2;
+    if (sets > 8 || (q->fvf & 0xf00fu) != position ||
         (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
     unsigned stride = 12 + !!(q->fvf & 16) * 12 + !!(q->fvf & 32) * 4 + !!(q->fvf & 64) * 4 + !!(q->fvf & 128) * 4;
     stride += fields * 4;
@@ -205,8 +237,21 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         if (matrix) memcpy(&c->texture[i], i >= 6 ? wide->texture[i-6] :
                            i >= 4 ? ps->texture[i-4] : i ? extra->texture : t->texture, 64);
     }
-    if (c->normal_needed && !rs8_normal_matrix(&c->normal, &c->camera)) return false;
-    if (c->skin) {
+    if (palette) {
+        // Unused entries can be singular or stale, including world 0.
+        // Reject an invalid transform only if a vertex selects it.
+        palette->world[0] = world;
+        for (unsigned m = 0; m < RS8_WORLD_COUNT; ++m) {
+            RS8Matrix *matrix = palette->camera + m;
+            bool ok = true;
+            for (unsigned i = 0; i < 4; ++i) {
+                matrix->row[i] = rs8_mul(palette->world[m].row[i], &view);
+                if (!rs8_finite(matrix->row[i])) ok = false;
+            }
+            palette->valid[m] = ok && (!c->normal_needed || rs8_normal_matrix(palette->normal + m, matrix));
+        }
+    } else if (c->normal_needed && !rs8_normal_matrix(&c->normal, &c->camera)) return false;
+    if (c->skin && !palette) {
         for (unsigned m = 0; m < c->skin->count; ++m) {
             RS8Matrix *matrix = c->skin->camera + m;
             for (unsigned i = 0; i < 4; ++i) {
@@ -344,6 +389,17 @@ static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
 static inline RS8Vec rs8_weighted_matrices(const RS8Skin *skin, const uint8_t *src, RS8Vec v,
                                           const RS8Matrix *base, const RS8Matrix *more)
 {
+    // In indexed mode more points to the entire palette. NT5 software
+    // T&L reads both UBYTE4 and D3DCOLOR indices low byte first.
+    // Vertex shader colour inputs still use normalized RGBA.
+    // The non-indexed path keeps matrix 0 in base and 1..3 in more.
+    unsigned char index[4] = {0,0,1,2};
+    if (skin && skin->palette) {
+        memcpy(index, src + 8 + 4*skin->fields, 4);
+        for (unsigned j = 0; j <= skin->count; ++j)
+            if (!skin->palette->valid[index[j]]) return (RS8Vec)NAN;
+        base = more + index[0];
+    }
     RS8Vec out = rs8_mul(v, base);
     if (!skin || !skin->count) return out;
     float weights[3];
@@ -351,17 +407,20 @@ static inline RS8Vec rs8_weighted_matrices(const RS8Skin *skin, const uint8_t *s
     out *= weights[0];
     float remaining = 1.f - weights[0];
     for (unsigned i = 1; i < skin->count; ++i) {
-        out += rs8_mul(v, &more[i-1]) * weights[i];
+        out += rs8_mul(v, &more[index[i]]) * weights[i];
         remaining -= weights[i];
     }
-    return out + rs8_mul(v, &more[skin->count-1]) * remaining;
+    return out + rs8_mul(v, &more[index[skin->count]]) * remaining;
 }
 
 static inline RS8Vec rs8_weighted(const RS8Context *c, const uint8_t *src, RS8Vec v, bool normal)
 {
     const RS8Skin *s = c->skin;
-    return rs8_weighted_matrices(s, src, v, normal ? &c->normal : &c->camera,
-                                 s ? (normal ? s->normal : s->camera) : NULL);
+    const RS8Matrix *base = normal ? &c->normal : &c->camera;
+    if (!s) return rs8_mul(v, base);
+    const RS8Matrix *more = s->palette ? (normal ? s->palette->normal : s->palette->camera) :
+                                        (normal ? s->normal : s->camera);
+    return rs8_weighted_matrices(s, src, v, base, more);
 }
 
 enum { RS8_USER_BIT = 8, RS8_USER_BITS = ((1u << RS8_USER_PLANES) - 1) << RS8_USER_BIT };
@@ -384,8 +443,9 @@ static bool rs8_user_vertex(const RS8Context *c, const uint8_t *src, RS8Clip *v,
     else {
         RS8Matrix world;
         memcpy(&world, c->t->world, sizeof world);
-        v->against = rs8_weighted_matrices(c->skin, src, rs8_vector(src, 12, 1),
-                                           &world, c->skin ? c->skin->world : NULL);
+        const RS8Skin *s = c->skin;
+        const RS8Matrix *more = s ? (s->palette ? s->palette->world : s->world) : NULL;
+        v->against = rs8_weighted_matrices(s, src, rs8_vector(src, 12, 1), &world, more);
         if (!rs8_finite(v->against)) return false;
     }
     for (unsigned active = c->planes->mask; active; active &= active - 1) {
@@ -951,6 +1011,7 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
 {
     RS8Context ctx = {.planes = clipped ? clipped->planes : NULL};
     RS8Skin skin;
+    skin.palette = NULL;
     unsigned size;
     if (!rs8_input(d, q, q->stride, &size)) return NULL;
     if (program) {
@@ -959,12 +1020,16 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
         ctx.sampled = q->image.levels || (next && next->layer.image.levels) ||
                       (third && third->layer.image.levels);
     } else if (!rs8_skin_open(d, &ctx, &skin, q) ||
-               !rs8_camera(&ctx, t, q, next, third)) return NULL;
+               !rs8_camera(&ctx, t, q, next, third)) {
+        free(skin.palette);
+        return NULL;
+    }
     // Lit vertices generate their own secondary color even when
     // there was none in the input stream.
     if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
     uint8_t *ix = size ? malloc(size) : NULL;
     if (size && (!ix || !rs8_read(d, ix, q->indices, size))) {
+        free(skin.palette);
         free(ix);
         return NULL;
     }
@@ -981,6 +1046,7 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
         }
     }
     free(ix);
+    if (skin.palette) free(skin.palette);
     if (all.out) q->count = all.written;
     return all.out;
 }

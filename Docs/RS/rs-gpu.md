@@ -6,9 +6,9 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.38 | RS-GPU | なし |
-| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.38 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.67 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.39 | RS-GPU | なし |
+| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.39 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.68 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -754,7 +754,7 @@ RS-GPU 0.7.11で、通常のDirect3D 8デバイスの[ステートブロック](
 
 ### 複数の行列で頂点を変形する
 
-RS-GPU 0.7.9は、固定機能で2〜4個のワールド行列を使う頂点ブレンドに対応します。非インデックス方式の `XYZB1`、`XYZB2`、`XYZB3` を扱います。メッシュの頂点インデックスは併用できます。各頂点から行列の番号を指定する方式はまだ使えないため、`MaxVertexBlendMatrixIndex` は0です。
+RS-GPU 0.7.9は、固定機能で2〜4個のワールド行列を使う頂点ブレンドに対応します。非インデックス方式の `XYZB1`、`XYZB2`、`XYZB3` を扱います。メッシュの頂点インデックスは併用できます。この版では `MaxVertexBlendMatrixIndex` は 0 です。0.7.39 と 0.8.68 からは、対応する Mac 版と組み合わせると[各頂点から行列の番号を指定](windows2000-dx9.md#頂点ごとに行列を選ぶ変形)できます。
 
 - 頂点が持つ1〜3個の重みの合計を1から引いた値を、最後の行列に掛けます。無効にしたときは重みの欄を読み飛ばして最初の行列だけを使います。DirectX 8.1のヘッダーと[後継APIでの重みの説明](https://learn.microsoft.com/en-us/windows/win32/direct3d9/geometry-blending)を参照しました。
 - XPDMドライバが指定した追加行列を描画のたびにMac側で読み取り、RS-GPU内で頂点を変換します。法線は各行列の逆転置で変換してから加重和を取り、正規化が有効なら最後に長さをそろえます。変形する頂点はMacのCPUで処理し、投影後の三角形をMetalで描画できます。

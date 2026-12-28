@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.67の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.38が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)に対応します。
+このFDには0.8.68の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.39が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1350,6 +1350,89 @@ Mac 側では同じ 32 ビットの領域を使い、D24X8 の深度を消す範
 通常版の検査では `--rsdx8-fd 14000` に `--rsdx8-d24x8` または `--rsdx8-aax8` を、
 `--rsdx9-fd 14000` に `--rsdx9-d24x8` または `--rsdx9-aax8` を指定します。
 ソフトウェア頂点処理には対応する `--rsdx8-sw` または `--rsdx9-sw` を加えます。
+
+### 頂点ごとに行列を選ぶ変形
+
+RS-GPU 0.7.39（DDI 8）と 0.8.68（DDI 9）で、
+[インデックス付き頂点ブレンド](https://learn.microsoft.com/en-us/windows/win32/direct3d9/using-indexed-vertex-blending)
+を利用できます。対応する Mac 版で `MaxVertexBlendMatrixIndex` は 255 です。
+[Direct3D の仕様](https://learn.microsoft.com/en-us/windows/win32/api/d3d9caps/ns-d3d9caps-d3dcaps9)では
+行列番号は 0～255 で、照明用の法線もある場合、アプリから利用できる個数は半分です。
+古い Mac 版では従来どおり 0 として報告します。ドライバが利用できない機能を
+選ばないように、起動時に対応の有無を確認しています。
+
+メッシュの頂点を指定する番号と、頂点に対して使う行列の番号は別々です。
+`D3DRS_INDEXEDVERTEXBLENDENABLE` をオンにして、`D3DRS_VERTEXBLEND` を
+[`D3DVBF_0WEIGHTS`～`D3DVBF_3WEIGHTS`](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dvertexblendflags)
+に設定します。各頂点に 0～3 個の重みと 4 バイトの行列番号を渡すと、
+1～4 個の行列を選べます。最後の重みは 1 から明示した重みの和を引いた値です。
+`D3DVBF_0WEIGHTS` でも最初の番号が有効です。`D3DVBF_DISABLE` に戻すと
+番号を使わず、ワールド行列 0 だけを適用します。
+
+Windows 2000 SP4 と DirectX 9.0c では、Direct3D 8 に
+`XYZB1 | LASTBETA_UBYTE4 | DIFFUSE`（`0x1046`）を渡すと、
+ドライバの `SETVERTEXSHADER` に届いた値は `0x46` でした。後続の描画では
+インデックスが有効で重みが 0 個でも、頂点形式の上では重みが 1 個に見えます。
+このため DDI 8 の直接指定でインデックスが有効な場合に限り、重みの直後に
+ちょうど 4 バイトあるときにそこを行列番号として解釈します。
+後でブレンドを解除しても元の登録内容は変わりません。
+
+[Mac の描画処理](../../Sources/NP2Core/rs/voodoo2/lighting8.h)は、
+番号付きの描画ごとに追加の 255 行列を読み取り、ワールド・ビュー変換と
+必要な逆転置行列を作ります。並列に頂点を処理する間はこの内容を変えません。
+選択していない行列が未初期化でも、それだけでほかの頂点が消えないようにします。
+通常の `XYZ` と番号を使わない描画にこの追加領域は不要です。
+[Mac の検査](../../Tests/RS/RS2D/XPDM/test-skin8.inc)は位置と法線、
+ユーザー指定の平面による切り抜きを新たに 2,048 通り比較します。
+5 ページにまたがる読み出し、末尾のページが読めない場合と
+描画要求後に行列が書き替わる場合も検査します。
+
+Direct3D 9 の `GetVertexDeclaration` で調べると、`XYZB2 | LASTBETA_D3DCOLOR` に限り、
+[通常の対応表](https://learn.microsoft.com/en-us/windows/win32/direct3d9/mapping-fvf-codes-to-a-directx-9-declaration)
+とは異なり、バイト位置 12 の重みが `D3DCOLOR`、位置 16 の番号が `UBYTE4` でした。
+[Wine の頂点宣言の試験](https://github.com/wine-mirror/wine/blob/master/dlls/d3d9/tests/device.c#L607-L613)
+にも同じ例があります。固定機能では元の重みを浮動小数で読みます。行列番号はどちらの
+形式でも下位バイトから読み、色の入れ替えや正規化は行いません。
+プログラム可能な頂点シェーダーでは、宣言された型に応じて色とバイト列を区別します。
+
+固定機能では、指定した重みの個数と行列番号の手前にある重みの欄の数が一致する
+`XYZB1`～`XYZB4` を扱います。余分な欄のある形式はソフトウェア頂点処理で
+指定数のすぐ後ろが読まれ、宣言が示す番号の位置とは一致しない例がありました。
+[固定機能の重みは 3 個まで](https://learn.microsoft.com/en-us/windows/win32/direct3d9/geometry-blending)
+です。重み用の欄が余る形式や `XYZB5` の固定機能描画は拒否します。
+シェーダー用の宣言では `XYZB5` の 4 成分と最後の欄を区別できます。
+
+#### Windows 2000 での確認
+
+[共通の試験](../../Guest/Windows2000/Voodoo2/world-palette.h)は、行列番号 0、3、79、255 と
+三角形ストリップ、頂点番号を使ったリストを組み合わせます。4 本の帯を上下に離し、
+周囲の黒い部分も含めて 64×64 画素を読み戻します。横に隣接して並べる試作では、
+後の帯が先の帯のはみ出しを隠すことがありました。
+
+| API | ハードウェア頂点処理 | ソフトウェア頂点処理 | 行列の照合点数 |
+| --- | --- | --- | ---: |
+| Direct3D 8 | `A:\RSDX8 /palette` | `A:\RSDX8 /swpalette` | 24,576 |
+| Direct3D 9 | `A:\RSDX9 /palette` | `A:\RSDX9 /palettesw` | 98,304 |
+
+Direct3D 8 は `LASTBETA_UBYTE4`、Direct3D 9 は `UBYTE4` と `D3DCOLOR` を
+`SetFVF` と明示的な頂点宣言の両方で試します。いずれも 3 解像度と 16・32 ビット色です。
+DDI 8 版で Direct3D 9 も試す場合は、DDI 9 版の試験用 FD にある `RSDX9.EXE` を実行します。
+
+DirectX 9.0c のソフトウェア頂点処理には違いが 1 つあります。
+`D3DVBF_0WEIGHTS` で左端が 16 の図形に、行列 0 で −8、指定した行列 32 で
++8 の平行移動を設定すると、Direct3D 9 のソフトウェア頂点処理だけが左端 8、
+Direct3D 8 の両経路と Direct3D 9 のハードウェア頂点処理では 24 でした。
+このため Direct3D 9 のソフトウェア試験だけは最初の赤い帯に行列 0 を適用した
+位置を検査します。ハードウェア処理では指定した行列 255 が必須です。
+
+2 CPU の Windows 2000 SP4 の複製で DDI 8 と 9 の両版を試し、各版で上記 4 通りが
+それぞれの期待値に一致しました。CPU 描画で基礎試験を含め各版 768 回の描画と
+14,496 枚の三角形を処理し、拒否と再実行は 0 件でした。
+通常版の試験では `--rsdx8-palette` と `--rsdx9-palette` を使います。
+ソフトウェア頂点処理を選ぶには対応する `--rsdx8-sw` か `--rsdx9-sw` を併用します。
+0.8.68 と旧 Mac 版（`99da440d`）では両 API で行列番号の上限が 0 となり、
+`/palette` は最初の描画前に未対応を返します。その後で Direct3D 9 の `/raster`
+と Direct3D 8 の `/skin` の合計 42 画面、7,008 三角形を確認しました。
 
 ### 固定機能とピクセルシェーダー 1 のマルチサンプル
 

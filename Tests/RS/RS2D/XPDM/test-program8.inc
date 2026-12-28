@@ -80,6 +80,11 @@ static void vs_math(void)
     assert(rs8_vs_compile(&vs, &fn, 12));
     uint8_t raw[9] = {0, 0, 255, 0, 128, 1, 0, 2, 0};
     assert(rs8_vs_element(raw + 1, 4).y == 1 && rs8_vs_element(raw + 1, 5).w == 128);
+    // Unlike a fixed-function matrix index, a shader D3DCOLOR
+    // input exchanges red and blue and normalizes the components.
+    const uint8_t packed[] = {0,255,2,0,255};
+    RS8Vec rgba = rs8_vs_element(packed + 1, 4), bytes = rs8_vs_element(packed + 1, 5);
+    assert(rgba.x == 0 && rgba.z == 1 && bytes.x == 255 && bytes.z == 0);
     assert(rs8_vs_element(raw + 1, 6).x == -256 && rs8_vs_element(raw + 1, 6).w == 1);
     assert(rs8_vs_element(raw + 1, 7).y == -32768 && rs8_vs_element(raw + 1, 7).w == 2);
 }

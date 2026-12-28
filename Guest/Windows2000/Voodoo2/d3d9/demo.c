@@ -280,6 +280,7 @@ static BOOL check(unsigned pass)
 #include "../scanout.h"
 #include "../lockz.h"
 #include "../depth24.h"
+#include "../world-palette.h"
 #include "../pixel-fog.h"
 #include "../lines.h"
 #include "../samples.h"
@@ -340,6 +341,7 @@ static BOOL mode(IDirect3D9 *api)
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
     if (depth24 && !check_depth24()) return FALSE;
+    if (palette_test && !check_palette()) return FALSE;
     if (pixel_fog_test && !check_pixel_fog()) return FALSE;
     if (line_test && !check_lines()) return FALSE;
     if (event_queries && !create_events()) return FALSE;
@@ -726,6 +728,10 @@ void start(void)
             lockz = TRUE;
             software = !lstrcmpiA(p+1, "/lockzsw");
         }
+        if (!lstrcmpiA(p+1, "/palette") || !lstrcmpiA(p+1, "/palettesw")) {
+            palette_test = TRUE;
+            software = !lstrcmpiA(p+1, "/palettesw");
+        }
         if (!lstrcmpiA(p+1, "/d24x8") || !lstrcmpiA(p+1, "/d24x8sw")) {
             depth24 = TRUE;
             software = !lstrcmpiA(p+1, "/d24x8sw");
@@ -823,6 +829,8 @@ void start(void)
                       vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
+                      palette_test && software ? "\r\nMatrix palette, 98304 samples, SW zero uses world 0" :
+                      palette_test ? "\r\nMatrix palette, 98304 samples" :
                       depth24 ? "\r\nD24X8 precision, partial clear, 24576 samples" :
                       smooth_line_test ? "\r\nSmooth lines, alpha, Z, PS, 49152 samples" :
                       polygon_test ? "\r\nWireframe, points, solid, VFACE, 49152 samples" :

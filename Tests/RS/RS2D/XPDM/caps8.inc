@@ -213,7 +213,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             c.MaxAnisotropy = primary->anisotropy;
         }
         c.MaxVertexBlendMatrices = 4;
-        c.MaxVertexBlendMatrixIndex = 0;
+        c.MaxVertexBlendMatrixIndex = primary && primary->matrix_palette ? RS8_WORLD_COUNT - 1 : 0;
         c.MaxPointSize = RS8_MAX_POINT_SIZE;
         c.FVFCaps |= D3DFVFCAPS_PSIZE;
 #endif

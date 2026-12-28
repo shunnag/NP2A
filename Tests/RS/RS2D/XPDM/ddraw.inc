@@ -674,8 +674,10 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->fp_targets = p->float_textures && p->mrt && nd2_features3(features3, ND2_FLOAT_TARGETS);
     p->independent_bits = p->fp_targets && nd2_features3(features3, ND2_MIXED_TARGETS);
     p->glide_dither = p->glide_mips && nd2_features3(features3, ND2_GLIDE_DITHER);
-    p->glide_alpha = p == primary && p->glide_dither && p->glide_depth && p->sampler_lod &&
-                     nd2_features4(p->registers[ND2_GPU_FEATURES4 / 4], ND2_GLIDE_AUX_ALPHA);
+    DWORD features4 = p == primary ? p->registers[ND2_GPU_FEATURES4 / 4] : 0;
+    p->glide_alpha = p->glide_dither && p->glide_depth && p->sampler_lod &&
+                     nd2_features4(features4, ND2_GLIDE_AUX_ALPHA);
+    p->matrix_palette = nd2_features4(features4, ND2_MATRIX_PALETTE);
     p->lines = nd2_features3(features3, ND2_LINES);
     p->polygon_fill = nd2_features3(features3, ND2_LINES | ND2_POLYGON_FILL);
 #ifdef RS_XPDM_DDI9

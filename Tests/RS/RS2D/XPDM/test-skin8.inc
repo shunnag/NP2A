@@ -1,4 +1,4 @@
-// Non-indexed XYZB1..3 vertex blending on the integrated GPU.
+// Fixed-function vertex blending on the integrated GPU.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static void skin_draw(ND2 *d)
 {
@@ -95,7 +95,141 @@ static void skin_draw(ND2 *d)
     q->extra_world = 0xfffffff0;
     assert(object8(d, &model) == ND2_INVALID);
     q->extra_world = 0x4003;
-    q->fvf |= 0x1000; // LASTBETA_UBYTE4 not supported
+    q->fvf |= 0x1000; // one packed slot cannot also contain a weight
     assert(object8(d, &model) == ND2_INVALID);
     puts("RS-GPU: 3072 XYZB positions and inverse-transpose normals, palette snapshots and draw OK");
+}
+
+// Index 0 is in the model packet. Indices 1..255 cross five guest pages.
+static void indexed_skin(ND2 *d)
+{
+    Machine *m = d->context;
+    assert(!m->vertex_pages);
+    BYTE pages[5*ND2_PAGE] = {0};
+    m->vertex_pages = pages;
+    BYTE *table = pages + ND2_PAGE - 5;
+    RS8Model model = {
+        .packet = {.version=RS8_VERSION_XRGB, .size=sizeof(RS8Packet), .cards=1,
+                   .op=RS8_MODEL, .width=16, .height=16, .vertices=0x4101,
+                   .count=1, .primitive=RS8_SINGLE, .style={.cull=1, .shade=2}},
+        .tl = {.width=16, .height=16, .far_z=0x3f800000, .lighting=1}
+    };
+    RS8Packet *q = &model.packet;
+    RS8Transform *t = &model.tl;
+    const float identity[16] = {[0]=1,[5]=1,[10]=1,[15]=1};
+    memcpy(t->world, identity, 64);
+    memcpy(t->view, identity, 64);
+    t->view[12] = 0x3e000000; // .125, absent from the world-space clip test
+    memcpy(t->projection, identity, 64);
+    RS8Planes9 planes = {.mask=1, .equation={{0x3f800000,0,0,0xbf000000}}};
+    float world[255][16];
+    for (unsigned i = 1; i <= 255; ++i) {
+        memcpy(world[i-1], identity, 64);
+        world[i-1][0] = 1u << (i & 3);
+        world[i-1][12] = i / 512.f;
+    }
+    for (unsigned color = 0; color < 2; ++color) for (unsigned n = 0; n < 4; ++n) {
+        q->fvf = (color ? 0x8000 : 0x1000) | (0x116 + n*2);
+        q->stride = 36 + 4*n; // XYZ, weights, indices, normal and UV
+        q->weights = RS8_INDEXED_WEIGHTS | n;
+        q->extra_world = 0xaffb;
+        q->image.levels = 1;
+        memcpy(table, world, sizeof world);
+        RS8Skin skin;
+        RS8Context ctx = {.planes=&planes};
+        assert(rs8_skin_open(d, &ctx, &skin, q));
+        memset(table, 0xff, sizeof world);
+        assert(rs8_camera(&ctx, t, q, NULL, NULL));
+        assert(ctx.tex_offset[0] == 28 + 4*n);
+        float vertex[12] = {.03125f,0,.5f};
+        vertex[4+n] = 1; // normal
+        for (unsigned i = 0; i < 256; ++i) {
+            BYTE index[4] = {0};
+            float x = 0, nx = 0, remaining = 1;
+            for (unsigned j = 0; j <= n; ++j) {
+                unsigned id = (i + 83*j) & 255;
+                index[j] = id;
+                float scale = 1u << (id & 3);
+                float w = j == n ? remaining : (j+1) / 8.f;
+                if (j < n) vertex[3+j] = w;
+                remaining -= w;
+                x += w * (scale*.03125f + id/512.f);
+                nx += w / scale;
+            }
+            memcpy(vertex + 3+n, index, 4);
+            RS8Clip out;
+            const BYTE *v = (const BYTE *)vertex;
+            assert(rs8_transform(&ctx, v, &out) && rs8_user_vertex(&ctx, v, &out, false));
+            assert(out.p.x == x+.125f && out.p.z == .5f && out.p.w == 1);
+            assert(out.against.x == x && !!(out.outside & RS8_USER_BITS) == (x < .5f));
+            RS8Vec normal = rs8_weighted(&ctx, v, (RS8Vec){1,0,0,0}, true);
+            assert(normal.x == nx && !normal.y && !normal.z && !normal.w);
+        }
+        free(skin.palette);
+    }
+
+    // A singular world matrix 0 must not reject vertices using 255.
+    memset(t->world, 0, sizeof t->world);
+    memcpy(table, world, sizeof world);
+    RS8Context ctx = {0};
+    RS8Skin skin;
+    assert(rs8_skin_open(d, &ctx, &skin, q) && rs8_camera(&ctx, t, q, NULL, NULL));
+    float test[12] = {0,0,.5f,.125f,.25f,.125f,0,1};
+    memset(test+6,255,4);
+    RS8Clip out;
+    assert(rs8_transform(&ctx, (BYTE *)test, &out));
+    ((BYTE *)(test+6))[1] = 0;
+    assert(!rs8_transform(&ctx, (BYTE *)test, &out));
+    free(skin.palette);
+
+    // Test real geometry and pixel writes through the MMIO port.
+    memcpy(t->world, identity, 64);
+    memcpy(t->view, identity, 64);
+    memcpy(world[254], identity, 64);
+    world[254][12] = 1;
+    memcpy(table, world, sizeof world);
+    t->lighting = q->image.levels = 0;
+    q->weights = RS8_INDEXED_WEIGHTS;
+    q->fvf = 0x1046;
+    q->stride = 20;
+    q->bytes = 60;
+    struct {float x,y,z; unsigned indices,color;} v[] = {
+        {-.875f,.875f,.5f,255,0xff00ff00},
+        {-.125f,.875f,.5f,255,0xff00ff00},
+        {-.875f,.125f,.5f,255,0xff00ff00}
+    };
+    memcpy(m->pages[0]+0x101, v, sizeof v);
+    unsigned *plane = (unsigned *)d->gpu + ND2_GPU_WORDS;
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        q->weights = mode ? RS8_INDEXED_WEIGHTS : 0;
+        q->fvf = mode == 2 ? 0x8046 : 0x1046;
+        for (unsigned y = 0; y < 16; ++y) memset(plane + 1024*y, 0, 16*4);
+        assert(object8(d, &model) == ND2_OK);
+        unsigned x = mode ? 10 : 2;
+        assert((plane[2*1024+x] & 0xffffff) == 0xff00 && !plane[2*1024+12-x]);
+    }
+    for (unsigned y = 0; y < 16; ++y) memset(plane + 1024*y, 0, 16*4);
+    q->extra_world = 0xb041; // last byte on an unmapped page
+    assert(object8(d, &model) == ND2_INVALID);
+    q->extra_world = 0xffffc041; // address wraps by one
+    assert(object8(d, &model) == ND2_INVALID);
+    q->extra_world = 0xaffb;
+    q->weights++;
+    assert(object8(d, &model) == ND2_INVALID); // no room for an explicit weight
+    q->weights--;
+    q->fvf = 0x1048;
+    assert(!rs8_skin_open(d, &ctx, &skin, q));
+    assert(object8(d, &model) == ND2_INVALID); // extra beta before the indices
+    q->fvf = 0x104e;
+    q->weights = RS8_INDEXED_WEIGHTS | 4;
+    assert(object8(d, &model) == ND2_INVALID); // XYZB5 cannot request four explicit weights
+    q->weights = RS8_INDEXED_WEIGHTS;
+    q->fvf = 0x46;
+    assert(object8(d, &model) == ND2_INVALID);
+    q->fvf = 0x9046;
+    assert(object8(d, &model) == ND2_INVALID);
+    for (unsigned y = 0; y < 16; ++y) for (unsigned x = 0; x < 16; ++x)
+        assert(!plane[1024*y+x]);
+    m->vertex_pages = NULL;
+    puts("RS-GPU: 2048 indexed positions, inverse-transpose normals, clipping, five-page palette and draw OK");
 }

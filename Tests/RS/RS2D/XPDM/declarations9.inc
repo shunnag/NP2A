@@ -78,6 +78,12 @@ static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count, const Fr
             in[j] = (stride << 8) | (in[j] & 255);
             stride += field.size;
         }
+        // Direct3D 9.0c maps XYZB2 | LASTBETA_D3DCOLOR to a
+        // D3DCOLOR weight plus UBYTE4 indices. Fixed T&L consumes
+        // the original float in that slot. Preserve the declaration
+        // itself for any shader subsequently bound to the same data.
+        if (f->matrix_palette && in[1] == 12*256+5 && in[2] == 16*256+6)
+            in[1] = 12*256+1;
         if ((!decl->packed || streams > 1) && stride <= RS8_MAX_STRIDE)
             fixed_layout8(in, transformed, f->sm3, &decl->fvf);
     }

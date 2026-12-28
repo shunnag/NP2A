@@ -382,6 +382,8 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
     if (!saved && !rs8_input(d, q, q->stride, &size)) return false;
     RS8Context ctx = {.planes = batch->planes};
     RS8Skin skin;
+    skin.palette = NULL;
+    uint8_t *ix = NULL;
     RS8VS vs;
     RS8VS20 vs20;
     bool program = state->binding.program != 0, screen = !program && (q->fvf & 14) == 4;
@@ -397,10 +399,10 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         if (!rs8_ps_layout(&ctx, ps, q)) return false;
     } else if (ps->model20 == 2 || !rs8_skin_open(saved ? NULL : d, &ctx, &skin, q) ||
                !rs8_camera_stages(&ctx, &dual->model.tl, q, &dual->second,
-                                  &state->triple.third, &call->pixel.fourth, ps->program.coords, ps)) return false;
-    if (!rs8_ps_grow(batch, q->count)) return false;
+                                  &state->triple.third, &call->pixel.fourth, ps->program.coords, ps)) goto fail;
+    if (!rs8_ps_grow(batch, q->count)) goto fail;
     RS8Reader reader = {.d = d};
-    uint8_t *ix = size ? malloc(size) : NULL;
+    ix = size ? malloc(size) : NULL;
     if (size && (!ix || !rs8_read(d, ix, q->indices, size))) goto fail;
     enum { CACHE = 64 };
     unsigned tags[CACHE] = {0};
@@ -477,8 +479,10 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         }
     }
     free(ix);
+    if (skin.palette) free(skin.palette);
     return true;
 fail:
+    free(skin.palette);
     free(ix);
     return false;
 }

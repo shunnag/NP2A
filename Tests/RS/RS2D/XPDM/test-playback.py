@@ -201,9 +201,11 @@ with TemporaryDirectory() as folder:
                     assert (calls < packets or extra != expected) and "Incomplete RS8 draw stream" in str(error)
                 else:
                     assert calls == packets and extra == expected
-        for probe, count, triangles in (("lockz", 6, 2), ("depth24", 30, 2), ("pixel_fog", 48, 16)):
+        for probe, count, triangles in (("lockz", 6, 2), ("depth24", 30, 2),
+                                        ("palette", 96 if d3d9 else 24, 2), ("pixel_fog", 48, 16)):
+            ends = frames + (24 if d3d9 and probe == "palette" else 6)
             for calls in (0, count - 1, count, count + 1):
-                (path / "log").write_text(f"RS8 ends={frames+6} draws={draws+calls} batches=6 "
+                (path / "log").write_text(f"RS8 ends={ends} draws={draws+calls} batches=6 "
                                           f"metal={faces+triangles*calls} direct=0 replays=0 replayed=0 refused=0\n")
                 try:
                     app["check_raster"](path, 0, "metal", d3d9=d3d9, **{probe: True})
@@ -844,6 +846,8 @@ with TemporaryDirectory() as folder:
         assert getattr(depth, f"rsdx{version}_mode") == "lockz" and getattr(depth, f"rsdx{version}_sw")
         d24 = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "d24x8", opt + "sw"])
         assert getattr(d24, f"rsdx{version}_mode") == "d24x8" and getattr(d24, f"rsdx{version}_sw")
+        pal = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "palette", opt + "sw"])
+        assert getattr(pal, f"rsdx{version}_mode") == "palette" and getattr(pal, f"rsdx{version}_sw")
         aax = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aax8", opt + "sw"])
         assert getattr(aax, f"rsdx{version}_mode") == "aax8" and getattr(aax, f"rsdx{version}_sw")
         assert version == 8 or aax.rsdx9_aa
@@ -1067,6 +1071,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--rsdx9-d24x8"], b"--rsdx9-d24x8 requires"),
+        (["--rsdx9-palette"], b"--rsdx9-palette requires"),
         (["--rsdx9-polygon"], b"--rsdx9-polygon requires"),
         (["--rsdx9-lineaa"], b"--rsdx9-lineaa requires"),
         (["--rsdx9-lines"], b"--rsdx9-lines requires"),
@@ -1115,6 +1120,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lines", "--rsdx9-fog"], b"--rsdx9-lines requires"),
         (["--rsdx9-fog", "--rsdx9-lockz"], b"--rsdx9-fog requires"),
         (["--rsdx9-d24x8", "--rsdx9-lockz"], b"--rsdx9-d24x8 requires"),
+        (["--rsdx9-palette", "--rsdx9-d24x8"], b"--rsdx9-palette requires"),
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-fptex", "--rsdx9-ps20"], b"--rsdx9-fptex requires"),

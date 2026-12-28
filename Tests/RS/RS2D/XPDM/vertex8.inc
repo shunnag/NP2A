@@ -62,7 +62,8 @@ static void vertex_init8(Frame *f)
     f->two_sided_enabled = FALSE;
     f->ccw_func = 8;
     f->ccw_fail = f->ccw_zfail = f->ccw_pass = 1;
-    for (unsigned i = 0; i < 3; ++i) identity8(f->extra_world[i]);
+    unsigned worlds = f->matrix_palette ? RS8_WORLD_COUNT : 4;
+    for (unsigned i = 1; i < worlds; ++i) identity8(f->extra_world[i-1]);
     for (unsigned i = 0; i < 2; ++i) identity8(f->texture20[i]);
     for (unsigned i = RS8_PS14_SAMPLERS; i < SAMPLERS9; ++i) {
         RS8Stage *stage = &f->sampler20[i - RS8_PS14_SAMPLERS];
@@ -240,7 +241,8 @@ static BOOL vertex_command8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWO
 #endif
 #ifdef RS_XPDM_GPU
             if (id == 3 && f->table_fog && !scalar_state8(f, &f->w_fog, 0)) return FALSE;
-            if (id >= 257 && id <= 259) m = f->extra_world[id - 257];
+            if (id >= 257 && id < 256 + (f->matrix_palette ? RS8_WORLD_COUNT : 4))
+                m = f->extra_world[id - 257];
             if (id == 22 || id == 23) m = f->texture20[id-22];
             if (id >= 4 && id <= 6) m = f->extra_world[id - 4];
 #endif

@@ -999,6 +999,31 @@ static void test_layout9(void)
     f.fill = 3;
     register_buffer8(&f, 7, 0x70000, 4096);
 #define TOKEN9(...) token8(&f, NULL, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}))
+    // Inline and explicit declarations must put the index DWORD
+    // directly after the final explicit weight, before the normal.
+    for (unsigned n = 0; n < 4; ++n) for (unsigned color = 0; color < 2; ++color) {
+        unsigned fvf = (color ? 0x8016 : 0x1016) + 2*n;
+        BOOL b2 = color && n == 1;
+        assert(fvf_input9(fvf, 1) == (n ? 12*256+(b2 ? 5 : n) : 0));
+        assert(fvf_input9(fvf, 2) == (12+4*n)*256 + (color && !b2 ? 5 : 6));
+        assert(fvf_input9(fvf, 3) == (16+4*n)*256+3);
+    }
+    assert(fvf_input9(0x1c, 1) == 12*256+4 && !fvf_input9(0x1c, 2));
+    assert(fvf_input9(0x1c, 3) == 28*256+3);
+    assert(fvf_input9(0x1e, 1) == 12*256+4 && fvf_input9(0x1e, 2) == 28*256+1);
+    assert(fvf_input9(0x101e, 2) == 28*256+6 && fvf_input9(0x801e, 2) == 28*256+5);
+    assert(fvf_input9(0x801e, 3) == 32*256+3 && !fvf_input9(0x901e, 1));
+    assert(TOKEN9(0x10047, 41, 4, 0, 2, 12<<16, 0x10002, 24<<16, 0x20005, 28<<16, 0x30002));
+    assert(TOKEN9(0x10049, 41) && f.stream.fvf == 0x101c);
+    assert(block_send8(&f, (DWORD[]){0x10048, 41}, 8, 2) && !f.decl_count);
+    // XYZB2 | LASTBETA_D3DCOLOR. A programmable shader still
+    // receives the declared D3DCOLOR, not the fixed-function float.
+    f.matrix_palette = TRUE;
+    assert(TOKEN9(0x10047, 41, 4, 0, 2, 12<<16, 0x10004, 16<<16, 0x20005, 20<<16, 0xa0004));
+    assert(TOKEN9(0x10049, 41) && f.stream.fvf == 0x1048);
+    assert(f.decl[0]->element[1].field == 12*256+5 && f.decl[0]->element[2].field == 16*256+6);
+    assert(block_send8(&f, (DWORD[]){0x10048, 41}, 8, 1) && !f.decl_count);
+    f.matrix_palette = FALSE;
     // Windows 2000 sends FLOAT4 rather than D3DCOLOR with VS3 SWVP
     // and no pixel shader. Only accept this layout with a new host.
     assert(!TOKEN9(0x10047, 9, 2, 0, 0x90003, 16<<16, 0xa0003));
