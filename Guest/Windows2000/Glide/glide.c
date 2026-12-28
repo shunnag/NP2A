@@ -131,6 +131,32 @@ static struct {
     unsigned used;
 } g;
 
+// These belong to the library. Closing a window or restoring a saved
+// rendering state must not lose a callback or rewind the counters.
+typedef void (__cdecl *ErrorCallback)(const char *, BOOL);
+static ErrorCallback error_callback;
+static BOOL reporting_error;
+
+void WINAPI grErrorSetCallback(ErrorCallback callback)
+{
+    error_callback = callback;
+}
+
+#ifndef RS_GLIDE3
+static unsigned tris_processed, tris_drawn;
+
+void WINAPI grResetTriStats(void)
+{
+    tris_processed = tris_drawn = 0;
+}
+
+void WINAPI grTriStats(unsigned *processed, unsigned *drawn)
+{
+    if (processed) *processed = tris_processed;
+    if (drawn) *drawn = tris_drawn;
+}
+#endif
+
 static BOOL success(HRESULT hr)
 {
     if (SUCCEEDED(hr)) return TRUE;
@@ -204,11 +230,15 @@ void WINAPI grGlideInit(void)
 {
     GLIDE_EVENT("init");
     close_device();
+#ifndef RS_GLIDE3
+    grResetTriStats();
+#endif
 }
 
 void WINAPI grGlideShutdown(void)
 {
     GLIDE_EVENT("shutdown");
+    error_callback = NULL;
     close_device();
 }
 
@@ -245,7 +275,16 @@ static unsigned texture_units(void)
 }
 
 BOOL WINAPI grSstQueryHardware(Board2 *boards) { return grSstQueryBoards(boards); }
-void WINAPI grSstSelect(int index) { g.state.selected = index; }
+void WINAPI grSstSelect(int index)
+{
+    g.state.selected = index;
+    if (index != 0 && error_callback && !reporting_error) {
+        // A returning handler can select the available board or unregister.
+        reporting_error = TRUE;
+        error_callback("grSstSelect: only board 0 is available", TRUE);
+        reporting_error = FALSE;
+    }
+}
 
 // Keep display gamma local to an RS-GPU context even if these DLLs
 // are accidentally used on hardware with full-screen gamma support.

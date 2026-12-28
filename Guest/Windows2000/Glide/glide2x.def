@@ -34,6 +34,7 @@ EXPORTS
     _grDrawPolygon@12
     _grDrawPolygonVertexList@8
     _grDrawTriangle@12
+    _grErrorSetCallback@4
     _grFogColorValue@4
     _grFogMode@4
     _grFogTable@4
@@ -53,6 +54,7 @@ EXPORTS
     _grLfbWriteColorSwizzle@8
     _grLfbWriteRegion@32
     _grRenderBuffer@4
+    _grResetTriStats@0
     _grSstControl@4
     _grSstIdle@0
     _grSstIsBusy@0
@@ -87,6 +89,7 @@ EXPORTS
     _grTexMultibaseAddress@20
     _grTexSource@16
     _grTexTextureMemRequired@8
+    _grTriStats@8
     _gu3dfGetInfo@8
     _gu3dfLoad@8
     _guAlphaSource@4

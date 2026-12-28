@@ -32,6 +32,7 @@ EXPORTS
     _grDrawVertexArrayContiguous@16
     _grFinish@0
     _grFlush@0
+    _grErrorSetCallback@4
     _grFogColorValue@4
     _grFogMode@4
     _grFogTable@4

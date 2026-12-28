@@ -349,6 +349,10 @@ static BOOL test(void)
     char version[80];
     grGlideGetVersion(version);
     if (version[0] != '2' || !grSstQueryHardware(boards) || !boards[0]) return FALSE;
+    if (ordered_test) {
+        stage = 52;
+        if (!check_callback()) return FALSE;
+    }
     grSstSelect(0);
     if (grSstOpen(7,0,0,0,0,1) || grSstOpen(7,0,0,0,0,4)) return FALSE;
     HWND window = NULL;

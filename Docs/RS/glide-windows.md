@@ -642,6 +642,33 @@ DirectX 9.0c と 0.8.26 の組み合わせと照合しました。両 DLL の `/
 10 本の結果ダイアログが一致しました。どちらも Metal で 6,360 枚の三角形を処理し、
 描画の拒否と再実行は 0 件です。
 
+### エラー通知と三角形の数
+
+Glide 2.1、2.x、3 のいずれも `grErrorSetCallback` を読み込めます。
+[初期の仕様書](https://www.gamers.org/dEngine/xf3D/glide/glideref.htm)では
+デバッグ版の機能です。RS では [公開されているボード選択の処理](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/disst.c#L154-L164)
+を参考に、存在しないボード番号を `grSstSelect` に渡した場合だけ、
+登録された関数に説明と `TRUE` を渡します。コールバックは C の呼出規約を使います。
+処理中に再び無効な番号を指定しても通知は入れ子になりません。
+0 を選び直せば続行できます。`NULL` の登録か `grGlideShutdown` で通知を解除します。
+
+Glide 2.x の [grTriStats と grResetTriStats](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/diglide.c#L374-L400)
+を提供します。互換性のため 2.1 用 DLL にも同じ関数を追加しました。
+三角形を処理した数と、面積ゼロと裏面を除いた数を数えます。
+`guDrawTriangleWithClip` などで事前に切り分けた場合は各三角形を数えます。
+通常の描画で矩形からはみ出した部分を切るときや、輪郭を滑らかにするときに
+内部で生成する面は数えません。読み出しや描画設定の復元で数は変わりません。
+`grGlideInit` と `grResetTriStats` でゼロに戻ります。Glide 3 では
+`grGet` の `GR_STATS_TRIANGLES_IN` と `GR_STATS_TRIANGLES_OUT`、
+`grReset(GR_STATS_TRIANGLES)` を使います。
+
+通常版と RS-GPU 0.8.67 を使い、3 種類の DLL で `/aa` を Metal と CPU の
+両方で実行しました。各解像度で 32 個を処理して 20 個を描画し、面積がゼロの
+三角形を 1 個加えると 33 個と 20 個になりました。設定を復元したあとの値、
+カウンタのリセット、誤ったボード指定の通知とその解除も 6 回すべてで一致しました。
+色と深度、Mac の最終表示は[輪郭の検査](#点線三角形の輪郭のアンチエイリアス)
+と同じ結果です。描画の拒否と再実行はどちらも 0 件でした。
+
 ### 表示中の画面への描画
 
 対応する Mac 版と RS-GPU 0.7.19 または 0.8.26 以降を使います。

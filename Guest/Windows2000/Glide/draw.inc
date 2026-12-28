@@ -463,12 +463,24 @@ static BOOL drawing_enabled(void)
     return g.dev && !g.locked && s->left < s->right && s->top < s->bottom;
 }
 
+static float setup_area(const GlideVertex *a, const GlideVertex *b, const GlideVertex *c)
+{
+    float area = visible_area(a, b, c, g.state.origin, g.state.cull);
+#ifndef RS_GLIDE3
+    // Count Glide triangle setup, before scissoring and AA expansion.
+    // guDraw*WithClip has already clipped its polygon at this point.
+    ++tris_processed;
+    if (area) ++tris_drawn;
+#endif
+    return area;
+}
+
 static BOOL triangle_edges(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *v2, unsigned edges)
 {
     State *s = &g.state;
     if (!v0 || !v1 || !v2 || !drawing_enabled()) return FALSE;
     GlideVertex a = project(v0), b = project(v1), c = project(v2);
-    float area = visible_area(&a,&b,&c,s->origin,s->cull);
+    float area = setup_area(&a,&b,&c);
     if (!area) return FALSE;
     if (s->left || s->top || s->right != s->width || s->bottom != s->height)
         clipped(a, b, c);
@@ -527,7 +539,7 @@ static void utility_fan(GlideVertex *p, unsigned n, unsigned capacity, BOOL orde
         p[i].v.y = snap_window(p[i].v.y);
     }
     for (unsigned i = 2; i < n; ++i) {
-        float area = visible_area(p,p+i-1,p+i,g.state.origin,g.state.cull);
+        float area = setup_area(p,p+i-1,p+i);
         if (!area) continue;
         emit(p,p+i-1,p+i);
         if (ordered) aa_outline(p[0],p[i-1],p[i],area > 0,aa_edges(i==2,TRUE,i+1==n));

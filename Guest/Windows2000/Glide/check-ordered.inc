@@ -2,6 +2,62 @@
 // border in both the RGB565 back buffer and the 16-bit depth plane.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static BOOL ordered_test;
+API(void, grErrorSetCallback, void (__cdecl *)(const char *, BOOL));
+#ifndef RS_GLIDE3
+API(void, grResetTriStats, void);
+API(void, grTriStats, unsigned *, unsigned *);
+#endif
+
+static unsigned error_count;
+static BOOL board_error;
+static void __cdecl on_board_error(const char *message, BOOL fatal)
+{
+    if (++error_count != 1) return;
+    board_error = message && *message && fatal;
+    // A bad selection in the handler itself must not recurse.
+    grSstSelect(-1);
+    grSstSelect(0);
+}
+
+static BOOL check_callback(void)
+{
+#ifdef RS_GLIDE3
+    if (!grGetProcAddress("grErrorSetCallback")) return FALSE;
+#endif
+    grErrorSetCallback(on_board_error);
+    grSstSelect(0);
+    if (error_count) return FALSE;
+    grSstSelect(1);
+    grErrorSetCallback(NULL);
+    grSstSelect(1);
+    grSstSelect(0);
+    return board_error && error_count == 1;
+}
+
+static BOOL reset_stats(void)
+{
+#ifdef RS_GLIDE3
+    return grReset(0x21);
+#else
+    grResetTriStats();
+    return TRUE;
+#endif
+}
+
+static BOOL check_stats(unsigned processed, unsigned drawn)
+{
+#ifdef RS_GLIDE3
+    int p = -1, d = -1;
+    if (grGet(0x1f, sizeof p, &p) != sizeof p ||
+        grGet(0x20, sizeof d, &d) != sizeof d) return FALSE;
+    return (unsigned)p == processed && (unsigned)d == drawn;
+#else
+    unsigned p = ~0u, d = ~0u;
+    grTriStats(&p, &d);
+    return p == processed && d == drawn;
+#endif
+}
+
 enum { AA_WIDTH=64, AA_HEIGHT=32 };
 static WORD aa_pixels[AA_HEIGHT][AA_WIDTH+1];
 API(void, grDitherMode, unsigned);
@@ -136,6 +192,12 @@ static unsigned cull_reference(unsigned x, unsigned y, BOOL z)
 static BOOL check_cull(unsigned height)
 {
     grBufferClear(0,0,65535);
+#ifdef CHECK_EARLY
+    stage=49;
+#else
+    step="Reset triangle statistics";
+#endif
+    if (!reset_stats() || !check_stats(0,0)) return FALSE;
     for (unsigned row=0; row<4; ++row) {
         BOOL lower=row>=2;
         unsigned y=row*8, top=lower ? height-y-8 : y;
@@ -280,6 +342,16 @@ static BOOL check_ordered(unsigned height)
     step="Ordered AA depth";
 #endif
     if (!check_tile(AUX_BUFFER, ordered_reference) || !check_cull(height)) return FALSE;
+#ifdef CHECK_EARLY
+    stage=50;
+#else
+    step="Triangle statistics";
+#endif
+    // Five of eight triangles per row survive. Reads and a state
+    // restore must leave the counters alone.
+    if (!check_stats(32,20)) return FALSE;
+    grDrawTriangle(&a,&a,&a);
+    if (!check_stats(33,20)) return FALSE;
     grGlideSetState(initial);
-    return TRUE;
+    return check_stats(33,20) && reset_stats() && check_stats(0,0);
 }

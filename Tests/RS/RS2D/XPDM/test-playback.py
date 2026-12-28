@@ -312,8 +312,10 @@ with TemporaryDirectory() as folder:
                 assert (faces != total or draws < minimum) and "Incomplete RS8 draw stream" in str(error)
             else:
                 assert (faces, draws) == (total, minimum)
-    for api, total, minimum in ((2, 648, 165), (3, 648, 147), (21, 150, 51)):
-        for faces, draws in ((total-138, minimum), (total-1, minimum), (total, minimum),
+    # Reject the previous AA stream even if its draw count is high
+    # enough. Both origins add 84 triangles, including the AA fringes.
+    for api, total, minimum in ((2, 732, 192), (3, 732, 174), (21, 234, 78)):
+        for faces, draws in ((total-222, minimum), (total-84, minimum), (total-1, minimum), (total, minimum),
                              (total+1, minimum), (total, minimum-1), (total, minimum+24)):
             (path / "log").write_text(f"RS8 ends=12 draws={draws} batches=6 metal={faces} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")

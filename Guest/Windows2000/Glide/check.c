@@ -787,6 +787,10 @@ static BOOL test(HWND window)
     Board2 hw;
     if (!grSstQueryHardware(&hw) || hw.count != 1) return FALSE;
 #endif
+    if (ordered_test) {
+        step = "Board error callback";
+        if (!check_callback()) return FALSE;
+    }
     grSstSelect(0);
     step = "3df files";
     if (files_test && !load_samples()) return FALSE;
