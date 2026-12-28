@@ -756,6 +756,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     DWORD bias = q->style.bias, token = bias, dither = q->style.dither;
     BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind <= RS8_FAN &&
                  !(op & RS8_OUTPUT9);
+    unsigned aux = glide && f->glide_alpha && f->target.rgb565 && q->style.z == 1 &&
+                   q->style.compare_z == 8 ? rs8_glide_alpha_base(token) : 0;
+    if (aux) token = aux;
     unsigned matrix = glide && f->glide_dither && f->target.rgb565 && dither == 1 ?
                       rs8_glide_dither_mode(token) : 0;
     if (matrix) token &= ~(RS8_GLIDE_DITHER_TAG | RS8_GLIDE_SMALL);
@@ -781,8 +784,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         if ((a->mip & 3) == 2) a->v |= (selectors & 3) * RS8_MIP_FLOOR;
         if ((b->mip & 3) == 2) b->v |= (selectors >> 2) * RS8_MIP_FLOOR;
     }
-    if (mode) q->style.z = mode;
-    if (mode || selectors || tmu || fog || matrix) q->style.bias = mode ? token & 65535 : 0;
+    if (mode) q->style.z = aux ? RS8_GLIDE_ALPHA : mode;
+    if (mode || selectors || tmu || fog || matrix)
+        q->style.bias = !mode ? 0 : aux ? bias & 1023 : token & 65535;
     unsigned old_fog = q->style.fog, old_table = q->fog_table;
     unsigned short table[32];
     RS8PixelFog parameters;

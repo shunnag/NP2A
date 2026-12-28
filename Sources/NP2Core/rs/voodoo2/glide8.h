@@ -15,6 +15,8 @@ enum {
     RS8_GLIDE_FOG_QUERY = 0x52534748, RS8_GLIDE_FOG_REPLY = 0x47480001,
     RS8_GLIDE_FOG_TAG = 0x50000000, RS8_GLIDE_FOG_TMU = 0x08000000,
     RS8_GLIDE_FOG_REG = 80,
+    RS8_GLIDE_ALPHA_QUERY = 0x52534741, RS8_GLIDE_ALPHA_REPLY = 0x47410001,
+    RS8_GLIDE_ALPHA = RS8_GLIDE_Z + 5, RS8_GLIDE_ALPHA_TAG = 0x5ac00,
     RS8_GLIDE_DITHER_QUERY = 0x52534749, RS8_GLIDE_DITHER_REPLY = 0x47490001,
     RS8_GLIDE_DITHER_TAG = 0x20000000, RS8_GLIDE_SMALL = 0x80000000u,
     RS8_GLIDE_2X2 = 0x47443232, RS8_GLIDE_4X4 = 0x47443434,
@@ -74,6 +76,30 @@ static inline unsigned rs8_glide_mode(unsigned token)
 {
     unsigned mode = (token - RS8_GLIDE_TAG) >> 16;
     return mode && mode <= 4 ? RS8_GLIDE_Z | mode : 0;
+}
+
+// No Z bias is needed with an alpha plane. Reuse those bits for
+// the two RGB selectors (including pre-fog colour) and two alpha
+// selectors. Zero alpha flags preserve Glide's ONE/ZERO defaults.
+static inline unsigned rs8_glide_alpha_valid(unsigned bits)
+{
+    unsigned a = (bits >> 2) & 15, b = bits >> 6;
+    return (a <= 7 || a == 15) && (b <= 7 || b == 15);
+}
+
+// Wrap a Z-mode 1 tag, retaining any fog, TMU and dither fields.
+// Older decoders reject mode 5. Restore mode 1 for validation by
+// the ordinary tag decoders before accepting the alpha request.
+static inline unsigned rs8_glide_alpha_tag(unsigned token, unsigned bits)
+{
+    return ((token >> 16) & 7) == 1 && rs8_glide_alpha_valid(bits) ?
+           (token & ~0x7ffffu) | RS8_GLIDE_ALPHA_TAG | bits : 0;
+}
+
+static inline unsigned rs8_glide_alpha_base(unsigned token)
+{
+    return (token & 0x7fc00u) == RS8_GLIDE_ALPHA_TAG && rs8_glide_alpha_valid(token & 1023) ?
+           (token & ~0x7ffffu) | (1u << 16) : 0;
 }
 
 // The second escape enables two 2-bit mip selectors alongside Z/W.

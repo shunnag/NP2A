@@ -39,27 +39,36 @@ static inline unsigned v2_dither_sub(unsigned x, unsigned y)
     return (15 - v2_matrix(x, y, false)) >> 1;
 }
 
-// No destination alpha plane. Selector 15 is source saturation
+// Alpha uses independent ZERO/ONE factors. Bit 0 removes the source,
+// bit 1 adds the old low byte, and their sum saturates.
+static inline unsigned v2_aux_alpha(unsigned factors, unsigned src, unsigned stored)
+{
+    unsigned value = (factors & 1 ? 0 : src) + (factors & 2 ? stored & 255 : 0);
+    return value > 255 ? 255 : value;
+}
+
+// Selector 15 is source saturation
 // on the left and pre-fog colour on the right.
-static inline int v2_blend_scale(unsigned op, int alpha, int other, int prefog, int source)
+static inline int v2_blend_scale(unsigned op, int alpha, int da, int other, int prefog, int source)
 {
     switch (op) {
     case 1: return alpha + 1;
     case 2: return other + 1;
-    case 3: case 4: return 256;
+    case 3: return da + 1;
+    case 4: return 256;
     case 5: return 256 - alpha;
     case 6: return 256 - other;
-    case 7: return 1;
-    case 15: return source ? 1 + !!alpha : prefog + 1;
+    case 7: return 256 - da;
+    case 15: return source ? 1 + (alpha < 256 - da ? alpha : 256 - da) : prefog + 1;
     default: return 0;
     }
 }
 
 static inline unsigned v2_blend_channel(unsigned source, unsigned destination, int alpha,
-                                         int src, int dst, int prefog)
+                                         int da, int src, int dst, int prefog)
 {
-    int a = v2_blend_scale(source, alpha, dst, prefog, true);
-    int b = v2_blend_scale(destination, alpha, src, prefog, false);
+    int a = v2_blend_scale(source, alpha, da, dst, prefog, true);
+    int b = v2_blend_scale(destination, alpha, da, src, prefog, false);
     int value = (a * src + b * dst) >> 8;
     return value < 0 ? 0u : value > 255 ? 255u : (unsigned)value;
 }

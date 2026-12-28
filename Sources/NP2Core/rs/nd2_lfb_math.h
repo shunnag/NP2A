@@ -63,12 +63,13 @@ static inline unsigned nd2_lfb_fog(const ND2Lfb *p, ND2LfbSample s)
 }
 
 static inline uint16_t nd2_lfb_blended(const ND2Lfb *p, ND2LfbSample s, uint16_t to,
-                                        unsigned x, unsigned y)
+                                        unsigned x, unsigned y, unsigned stored)
 {
     uint32_t rgb = s.rgb;
     if (p->fog || p->src != 4 || p->dst) {
         unsigned fog = p->fog ? nd2_lfb_fog(p, s) + 1 : 0;
         unsigned target = nd2_lfb_rgb(to, 0);
+        unsigned da = nd2_lfb_alpha(p) ? stored & 255 : 255;
         unsigned adjust = p->dither == 2 ? v2_dither_sub(x, y) : 0;
         rgb = 0;
         for (unsigned shift = 0; shift < 24; shift += 8) {
@@ -77,7 +78,7 @@ static inline uint16_t nd2_lfb_blended(const ND2Lfb *p, ND2LfbSample s, uint16_t
             unsigned tint = p->fog & ND2_LFB_ADD2 ? 0 : (p->fog_color >> shift) & 255;
             unsigned src = (input * (256 - fog) + tint * fog) >> 8;
             dst += shift == 8 ? adjust >> 1 : adjust;
-            rgb |= v2_blend_channel(p->src, p->dst, s.alpha, src, dst, before) << shift;
+            rgb |= v2_blend_channel(p->src, p->dst, s.alpha, da, src, dst, before) << shift;
         }
     }
     if (p->dither) return v2_dither(rgb, x, y, p->dither == 1);
@@ -86,6 +87,6 @@ static inline uint16_t nd2_lfb_blended(const ND2Lfb *p, ND2LfbSample s, uint16_t
 
 static inline bool nd2_lfb_pass(const ND2Lfb *p, ND2LfbSample s, unsigned stored)
 {
-    if (p->mode && !nd2_lfb_compare(p->compare, p->mode >= 3 ? p->depth : s.z, stored)) return false;
+    if (p->mode && !nd2_lfb_alpha(p) && !nd2_lfb_compare(p->compare, p->mode >= 3 ? p->depth : s.z, stored)) return false;
     return (!p->chroma || s.rgb != p->key) && nd2_lfb_compare(p->test, s.alpha, p->reference);
 }

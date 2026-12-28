@@ -42,7 +42,7 @@ static void check_pipeline(void)
                 p.format = f;
                 ND2LfbSample s = nd2_lfb_decode(&p, c);
                 assert(s.alpha == (f == 2 ? a : 73) && s.z == 3210);
-                assert(nd2_lfb_blended(&p, s, 0x1234, 7, 8) == rgb);
+                assert(nd2_lfb_blended(&p, s, 0x1234, 7, 8, 0) == rgb);
                 p.format = f + 12;
                 ND2LfbSample z = nd2_lfb_decode(&p, word);
                 assert(z.alpha == s.alpha && z.rgb == s.rgb && z.z == 65535u - c);
@@ -52,7 +52,7 @@ static void check_pipeline(void)
                 ND2LfbSample s = nd2_lfb_decode(&p, word);
                 unsigned alpha = order < 2 ? word >> 24 : word & 255;
                 assert(s.alpha == (f == 5 ? alpha : 73) && s.z == 3210);
-                assert(nd2_lfb_blended(&p, s, 0x1234, 7, 8) == lfb_decode32(word, order));
+                assert(nd2_lfb_blended(&p, s, 0x1234, 7, 8, 0) == lfb_decode32(word, order));
             }
             p.format = 15;
             assert(nd2_lfb_decode(&p, word).z == c);
@@ -61,24 +61,48 @@ static void check_pipeline(void)
     p.fog_color = 0xff0000;
     p.fog = 3;
     ND2LfbSample s = {0xff, 127, 0x7fff};
-    assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0x780f);
+    assert(nd2_lfb_blended(&p, s, 0, 0, 0, 0) == 0x780f);
     p.fog = 1;
-    assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0x780f);
+    assert(nd2_lfb_blended(&p, s, 0, 0, 0, 0) == 0x780f);
     p.fog = 1 | ND2_LFB_ADD2;
-    assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0x000f);
+    assert(nd2_lfb_blended(&p, s, 0, 0, 0, 0) == 0x000f);
     p.fog = 3 | ND2_LFB_MULT2;
-    assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0x7800);
+    assert(nd2_lfb_blended(&p, s, 0, 0, 0, 0) == 0x7800);
     p.fog |= ND2_LFB_ADD2;
-    assert(!nd2_lfb_blended(&p, s, 0, 0, 0));
+    assert(!nd2_lfb_blended(&p, s, 0, 0, 0, 0));
     p.fog = 2;
     p.fog_table[32] = 254;
     assert(nd2_lfb_fog(&p, s) == 253);
     s.z = 65535;
     p.fog_table[63] = 255;
-    assert(nd2_lfb_blended(&p, s, 0, 0, 0) == 0xf800);
+    assert(nd2_lfb_blended(&p, s, 0, 0, 0, 0) == 0xf800);
     p.src = 0;
     p.dst = 15;
-    assert(nd2_lfb_blended(&p, s, 65535, 0, 0) == 31);
+    assert(nd2_lfb_blended(&p, s, 65535, 0, 0, 0) == 31);
+}
+
+static void check_alpha(void)
+{
+    ND2Lfb p = {.mode=ND2_LFB_AUX_ALPHA, .compare=7, .src=3, .dst=7, .test=7};
+    ND2LfbSample s = {.rgb=0xff0000};
+    for (unsigned d = 0; d < 256; ++d) {
+        unsigned stored = d | 0x6700;
+        assert(nd2_lfb_blended(&p, s, 31, 0, 0, stored) == (d >> 3) * 2048 + ((255 - d) >> 3));
+        for (unsigned a = 0; a < 256; ++a) {
+            unsigned sum = a + d;
+            assert(v2_aux_alpha(0,a,stored) == a);
+            assert(v2_aux_alpha(1,a,stored) == 0);
+            assert(v2_aux_alpha(2,a,stored) == (sum < 255 ? sum : 255));
+            assert(v2_aux_alpha(3,a,stored) == d);
+            // ASATURATE applies the CVG multiplier to each RGB channel.
+            unsigned effective = sum > 256 ? 256 - d : a;
+            assert(v2_blend_channel(15,0,a,d,255,255,0) == effective);
+        }
+    }
+    // Reuse D16 for depth. Neither its high nor low byte may enter RGB.
+    p.mode = 1;
+    assert(nd2_lfb_blended(&p,s,31,0,0,0xbe22) == 0xf800);
+    puts("Glide: 65536 source and destination alpha pairs OK");
 }
 
 static void check_rows(void)
@@ -187,6 +211,7 @@ int main(void)
 {
     check_channels();
     check_pipeline();
+    check_alpha();
     check_rows();
     check_aux();
     check_copy();

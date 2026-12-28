@@ -103,7 +103,8 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
 {
     unsigned w = g.state.width, h = g.state.height;
     BOOL pair = lfb_combined(format) || (pipeline && buffer != AUX_BUFFER &&
-                                        g.pp.EnableAutoDepthStencil && (g.state.depth || g.state.write_z));
+                                        g.pp.EnableAutoDepthStencil &&
+                                        (g.state.depth || g.state.write_z || use_aux_alpha(&g.state)));
     if (mode > 1 || !lfb_write_format(buffer, format) || (buffer == FRONT && !g.pages) ||
         ((pair || buffer == AUX_BUFFER) && (!g.pp.EnableAutoDepthStencil ||
          g.pp.AutoDepthStencilFormat != D3DFMT_D16_LOCKABLE)) ||

@@ -21,7 +21,8 @@ typedef struct {
 // offset. Older tags decode to a back target with ARGB LFB writes.
 // The Glide 2 / 3 discriminator (bit 24) is outside the flag field.
 enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
-       SAVED_LIGHT = 1u << 25, SAVED_DELTA = 1u << 23, SAVED_BASES = 1u << 22 };
+       SAVED_LIGHT = 1u << 25, SAVED_DELTA = 1u << 23, SAVED_BASES = 1u << 22,
+       SAVED_ALPHA_SHIFT = 14, SAVED_ALPHA = 7u << SAVED_ALPHA_SHIFT };
 
 #ifdef RS_GLIDE3
 enum { STATE_MAGIC = 0x33544752, SAVED_FILTER = 1u << 21, SAVED_MIP_DITHER = 1u << 20,
@@ -37,6 +38,7 @@ void WINAPI grGlideGetState(void *out)
     const State *s = &g.state;
     unsigned flags = (s->front ? SAVED_FRONT : 0) | (s->lfb << SAVED_LFB_SHIFT);
     if (s->texture_lighting) flags |= SAVED_LIGHT;
+    flags |= s->aux_alpha << SAVED_ALPHA_SHIFT;
 #ifdef RS_GLIDE3
     if (g.video_filter) flags |= SAVED_FILTER;
     if (g.allow_mip_dither) flags |= SAVED_MIP_DITHER;
@@ -115,6 +117,8 @@ void WINAPI grGlideSetState(const void *in)
     unsigned ordered = (flags & SAVED_ORDERED) >> SAVED_AA_SHIFT;
     flags &= ~(SAVED_FILTER | SAVED_MIP_DITHER | SAVED_ORDERED);
 #endif
+    if (g.glide_alpha) s.aux_alpha = (flags & SAVED_ALPHA) >> SAVED_ALPHA_SHIFT;
+    flags &= ~SAVED_ALPHA;
     if (flags & (SAVED_LIGHT - 1)) return;
 #ifdef RS_GLIDE21
     if (!nd2_lfb_size(saved.image[1].lfb[0]) ||

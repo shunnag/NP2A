@@ -1,7 +1,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Adjacent strips use different depth sources and comparisons in the
 // same batch. A ramp spans several W exponents, independently of RHW.
-static void metal_glide_depth(bool compute, bool replay, bool fog)
+static void metal_glide_depth(bool compute, bool replay, bool fog, bool alpha)
 {
     enum { W = 256, H = 256 };
     unsigned saved = state, before = submissions, draws = rendered;
@@ -39,6 +39,23 @@ static void metal_glide_depth(bool compute, bool replay, bool fog)
             for (unsigned j = 0; j < 6; ++j) {
                 v[j].fog = v[j].x < 0 ? (kind == 1 ? 256.f : kind == 3 ? 65536.f : 1.f) : 0.f;
                 v[j].diffuse = 0xff8400ff;
+            }
+        }
+        if (alpha) {
+            static const unsigned src[] = {3,7,15,1,5,2,6,4}, dst[] = {7,3,4,15,1,2,6,0};
+            q.style.z = RS8_GLIDE_ALPHA;
+            q.style.compare_z = 8;
+            q.style.write_z = (i % 5) != 0;
+            q.style.bias = (src[i%8] << 2) | (dst[i%8] << 6) | (i/8);
+            q.style.dither = i%3 == 1 ? RS8_GLIDE_2X2 : i%3 == 2 ? RS8_GLIDE_4X4 : 0;
+            q.style.blend = i == 2 ? 0x39 : 1;
+            q.style.test = i == 7;
+            q.style.compare = 5;
+            q.style.reference = 128;
+            for (unsigned j = 0; j < 6; ++j) v[j].diffuse = 0x71be3463;
+            for (unsigned y = i*8; y < i*8+8; ++y) for (unsigned x = 0; x < W; ++x) {
+                unsigned at = y*ND2_GPU_PITCH+x;
+                cpu.view[0].color[at] = gpu.view[0].color[at] = (uint16_t)random_word();
             }
         }
         rs8_triangle(&cpu, v);

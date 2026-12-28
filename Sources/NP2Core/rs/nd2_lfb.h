@@ -8,7 +8,7 @@ enum {
     ND2_LFB_QUERY = 0x52534c51, ND2_LFB_REPLY = 0x4c460001,
     ND2_LFB_READ_QUERY = 0x52534c52,
     ND2_LFB_READ_RGB = 0x4c460101, ND2_LFB_READ_Z = 0x4c460201,
-    ND2_LFB_PITCH21 = 1024,
+    ND2_LFB_PITCH21 = 1024, ND2_LFB_AUX_ALPHA = 0x4100,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
     ND2_LFB_BEGIN = 0x52534c42, ND2_LFB_END = 0x52534c45,
     ND2_FILTER_ON = 0x52534631, ND2_FILTER_OFF = 0x52534630
@@ -55,6 +55,11 @@ static inline int nd2_lfb_blend(unsigned f)
     return f <= 7 || f == 15;
 }
 
+static inline int nd2_lfb_alpha(const ND2Lfb *p)
+{
+    return (p->mode & ~3u) == ND2_LFB_AUX_ALPHA;
+}
+
 // Use the same checks at bind and when restoring an in-progress lock.
 // All additions below are bounded by the span tests and the mode.
 static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height, unsigned scan)
@@ -65,7 +70,8 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
         !width || width > 1024 || (width & 1) || !height || height > 768 ||
         p->width != width || p->height != height || p->left > width || p->right > width ||
         p->top > height || p->bottom > height || p->alpha > 255 || p->depth > 65535 ||
-        p->mode > 4 || p->compare > 7 || p->write_z > 1 || p->write_rgb > 1 ||
+        (p->mode > 4 && (!nd2_lfb_alpha(p) || p->compare != 7)) ||
+        p->compare > 7 || p->write_z > 1 || p->write_rgb > 1 ||
         p->chroma > 1 || p->key > 0xffffff || p->test > 7 || p->reference > 255 ||
         !nd2_lfb_blend(p->src) || !nd2_lfb_blend(p->dst) || p->dither > 2 ||
         (p->fog & ~(ND2_LFB_MULT2 | ND2_LFB_ADD2)) > 4 ||

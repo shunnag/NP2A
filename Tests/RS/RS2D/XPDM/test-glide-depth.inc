@@ -207,9 +207,54 @@ static void check_glide_depth(ND2 *d)
     q.style.bias = 65536;
     assert(issue8(d, &q, RS8_DRAW) == ND2_UNSUPPORTED);
     q.style.bias = 0;
-    q.style.z = RS8_GLIDE_Z + 5;
+    q.style.z = RS8_GLIDE_Z + 6;
     assert(issue8(d, &q, RS8_DRAW) == ND2_UNSUPPORTED);
     q.style.z = RS8_GLIDE_Z;
     assert(issue8(d, &q, RS8_DRAW) == ND2_UNSUPPORTED);
+    q.style.z = RS8_GLIDE_ALPHA;
+    q.style.compare_z = 8;
+    for (unsigned bad = 0; bad < 4; ++bad) {
+        q.style.bias = (unsigned[]){8u << 2, 14u << 6, 1024u, UINT32_MAX}[bad];
+        assert(issue8(d, &q, RS8_DRAW) == ND2_UNSUPPORTED);
+    }
+    q.style.bias = (3u << 2) | (7u << 6);
+    q.style.compare_z = 3;
+    assert(issue8(d, &q, RS8_DRAW) == ND2_UNSUPPORTED);
+    q.style.compare_z = 8;
+    q.style.write_z = 2;
+    assert(issue8(d, &q, RS8_DRAW) == ND2_UNSUPPORTED);
+    q.style.write_z = 1;
+    q.version = RS8_VERSION_XRGB;
+    d->state.active = ND2_XRGB;
+    assert(issue8(d, &q, RS8_DRAW) == ND2_UNSUPPORTED);
+    q.version = RS8_VERSION;
+    d->state.active = ND2_RGB565;
+    for (unsigned i = 0; i < 4; ++i)
+        v[i].color = 0x70ff0000;
+    memcpy(m->pages[1] + 0x201, v, sizeof v);
+    // Read the previous alpha even when the same fragment updates
+    // the plane. A failed alpha test must preserve both outputs.
+    for (unsigned flags = 0; flags < 4; ++flags)
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        q.style.bias = (3u << 2) | (7u << 6) | flags;
+        q.style.write_z = pass != 1;
+        q.style.test = pass == 2;
+        q.style.compare = 5;
+        q.style.reference = 112;
+        for (unsigned i = 0; i < 64; ++i) {
+            unsigned p = i / 8 * ND2_GPU_PITCH + i % 8;
+            d->gpu[p] = 31;
+            d->gpu[ND2_GPU_WORDS+p] = 0xab00 + (i * 255 / 63);
+        }
+        assert(issue8(d, &q, RS8_DRAW) == ND2_OK);
+        for (unsigned i = 0; i < 64; ++i) {
+            unsigned p = i / 8 * ND2_GPU_PITCH + i % 8, a = i * 255 / 63;
+            unsigned alpha = (flags & 1 ? 0 : 112) + (flags & 2 ? a : 0);
+            unsigned color = ((a >> 3) << 11) | ((255 - a) >> 3);
+            assert(d->gpu[p] == (pass == 2 ? 31 : color));
+            assert(d->gpu[ND2_GPU_WORDS+p] == (pass ? 0xab00 + a : alpha > 255 ? 255 : alpha));
+        }
+    }
+    puts("RS-GPU: auxiliary destination alpha, independent write masks and discard OK");
     puts("RS-GPU: 65536 W intervals, Z/W signed bias, constant comparison and D16 writeback OK");
 }

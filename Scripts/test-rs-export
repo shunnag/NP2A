@@ -426,6 +426,7 @@ def main():
                          "Guest/Windows2000/Glide/check-fog.inc", "Guest/Windows2000/Glide/check-smooth.inc",
                          "Guest/Windows2000/Glide/ordered.inc", "Guest/Windows2000/Glide/check-ordered.inc",
                          "Guest/Windows2000/Glide/check-dither.inc",
+                         "Guest/Windows2000/Glide/check-alpha.inc",
                          "Guest/Windows2000/Glide/check-clip.inc",
                          "Guest/Windows2000/Glide/clip.h", "Tests/RS/Voodoo2/Glide/clip.c",
                          "Guest/Windows2000/Glide/check-detail.inc", "Guest/Windows2000/Glide/check-multibase.inc",

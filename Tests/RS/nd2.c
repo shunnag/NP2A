@@ -1827,7 +1827,8 @@ static void linear_writes(void)
     blocked = ND2_PAGE;
     assert(bind_linear(p) == ND2_INVALID && !device.lfb.window);
     blocked = UINT32_MAX;
-    for (unsigned i = 0; i < 28; ++i) {
+    assert(nd2_features4(get(ND2_GPU_FEATURES4), ND2_GLIDE_AUX_ALPHA));
+    for (unsigned i = 0; i < 31; ++i) {
         ND2Lfb q = p;
         switch (i) {
         case 0: q.window = 0; break;
@@ -1858,6 +1859,9 @@ static void linear_writes(void)
         case 25: q.fog = ND2_LFB_ADD2 | 5; break;
         case 26: q.fog = 0x401; break;
         case 27: q.fog = UINT32_MAX; break;
+        case 28: q.mode = ND2_LFB_AUX_ALPHA; break;
+        case 29: q.mode = ND2_LFB_AUX_ALPHA + 4; q.compare = 7; break;
+        case 30: q.mode = ND2_LFB_AUX_ALPHA; q.compare = 7; q.z = q.z_pitch = 0; break;
         }
         assert(bind_linear(q) == ND2_INVALID && !device.lfb.window);
     }
@@ -1882,6 +1886,33 @@ static void linear_writes(void)
         }
         assert(command(ND2_LFB_END) == ND2_OK);
     }
+    // The old auxiliary value contributes to both sums. The second
+    // green store must observe the result of the first, even when
+    // writing the same bit pattern to the same LFB address.
+    ND2Lfb opacity = p;
+    opacity.mode = ND2_LFB_AUX_ALPHA | 2;
+    opacity.compare = 7;
+    opacity.src = 3;
+    opacity.dst = 7;
+    opacity.write_z = 1;
+    assert(bind_linear(opacity) == ND2_OK);
+    rgb[0] = 31;
+    z[0] = 0xab40;
+    nd2_write(&device, address, 4, 0x6000ff00);
+    assert(rgb[0] == 0x217 && z[0] == 160);
+    nd2_write(&device, address, 4, 0x6000ff00);
+    assert(rgb[0] == 0x5c8 && z[0] == 255);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    opacity.write_z = 0;
+    opacity.chroma = 1;
+    opacity.key = 0x00ff00;
+    assert(bind_linear(opacity) == ND2_OK);
+    nd2_write(&device, address, 4, 0x0100ff00);
+    assert(rgb[0] == 0x5c8 && z[0] == 255);
+    nd2_write(&device, address, 4, 0x01ff0000);
+    assert(rgb[0] == 0xf800 && z[0] == 255);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    rgb[0] = z[0] = 0;
     // A retained read pointer needs a disjoint, fixed-pitch shadow.
     enum { READ = 24 << 20, PITCH = 1024 };
     ND2Lfb live = p;
@@ -1996,7 +2027,7 @@ static void linear_writes(void)
     assert(rgb[W+1] == 0x07ff && z[649] == 0xcdef);
     put(24, 2);
     assert(!device.lfb.window);
-    puts("RS-GPU LFB: repeated blends, mixed pitches, ordered transfers, depth masks and 24 invalid locks OK");
+    puts("RS-GPU LFB: repeated blends, mixed pitches, depth/alpha masks, ordered transfers and invalid locks OK");
 }
 
 // Use literal ABI offsets as an independent 0.4 guest. All three

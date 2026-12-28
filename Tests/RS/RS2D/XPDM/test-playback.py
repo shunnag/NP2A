@@ -291,6 +291,16 @@ with TemporaryDirectory() as folder:
                 assert (faces != total or draws < minimum) and "Incomplete RS8 draw stream" in str(error)
             else:
                 assert (faces, draws) == (total, minimum)
+    for early, total, minimum in ((False, 570, 153), (True, 78, 39)):
+        for faces, draws in ((total-1, minimum), (total, minimum), (total+1, minimum), (total, minimum-1)):
+            (path / "log").write_text(f"RS8 ends=12 draws={draws} batches=6 metal={faces} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", glide=True, glide_early=early, glide_alpha=True)
+            except SystemExit as error:
+                assert (faces != total or draws < minimum) and "Incomplete RS8 draw stream" in str(error)
+            else:
+                assert (faces, draws) == (total, minimum)
     for api, total, minimum in ((2, 642, 165), (3, 642, 147), (21, 150, 51)):
         for faces, draws in ((total-138, minimum), (total-1, minimum), (total, minimum),
                              (total+1, minimum), (total, minimum-1), (total, minimum+24)):
@@ -950,6 +960,9 @@ with TemporaryDirectory() as folder:
         d = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", version, "--glide-dither"])
         assert d.glide_dither and d.glide_api == int(version) and d.glide_mode == "dither"
+        alpha = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                                "--glide-api", version, "--glide-alpha"])
+        assert alpha.glide_alpha and alpha.glide_api == int(version) and alpha.glide_mode == "alpha"
     for mode in ("key", "lfb", "triple", "multibase"):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
                               "--glide-" + mode], capture_output=True)
@@ -1055,6 +1068,7 @@ with TemporaryDirectory() as folder:
         (["--glide-fog"], b"--glide-fog requires"),
         (["--glide-aa"], b"--glide-aa requires"),
         (["--glide-dither"], b"--glide-dither requires"),
+        (["--glide-alpha"], b"--glide-alpha requires"),
         (["--glide-multibase"], b"--glide-multibase requires"),
         (["--glide-ncc"], b"--glide-ncc requires"),
         (["--glide-3df"], b"--glide-3df requires"),

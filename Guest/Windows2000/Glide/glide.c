@@ -75,6 +75,7 @@ typedef struct {
     TextureSource image[2];
     unsigned front, lfb;
     unsigned lfb_alpha, lfb_depth;
+    unsigned aux_alpha; // low two bits select ZERO/ONE factors, bit 2 enables writes
     unsigned texture_lighting;
     unsigned ncc[2];
 #ifndef RS_GLIDE3
@@ -93,7 +94,7 @@ static struct {
     D3DLOCKED_RECT rect, rect_z;
     unsigned lock_type, lock_target, lock_origin, lock_format, lock_layout;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
-    BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, color_mask;
+    BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
     BOOL timing, pages;
     unsigned page, swap_phase, rotation;
 #ifdef RS_GLIDE21
@@ -322,6 +323,8 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.glide_fog = g.glide_mips && caps.MaxVertexShaderConst >= RS8_GLIDE_FOG_REG + 8 &&
                   display_query(RS8_GLIDE_FOG_QUERY) == RS8_GLIDE_FOG_REPLY;
     g.glide_dither = g.glide_mips && display_query(RS8_GLIDE_DITHER_QUERY) == RS8_GLIDE_DITHER_REPLY;
+    g.glide_alpha = aux && colors != 3 && g.glide_dither &&
+                    display_query(RS8_GLIDE_ALPHA_QUERY) == RS8_GLIDE_ALPHA_REPLY;
     g.color_mask = got_caps && (caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE);
     g.timing = rs && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
     g.pages = pages && g.timing && display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
@@ -411,11 +414,13 @@ BOOL WINAPI grSstControl(unsigned code)
 void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 {
     GLIDE_EVENT("clear %08lx %d %u", color, alpha, depth);
-    (void)alpha;
     if (!end_scene() || !available() || !select_page(g.state.front)) return;
     State *s = &g.state;
     DWORD flags = s->mask ? D3DCLEAR_TARGET : 0;
-    if (s->write_z && g.pp.EnableAutoDepthStencil) flags |= D3DCLEAR_ZBUFFER;
+    if (use_aux_alpha(s)) {
+        if (s->aux_alpha & 4) flags |= D3DCLEAR_ZBUFFER;
+        depth = alpha;
+    } else if (s->write_z && g.pp.EnableAutoDepthStencil) flags |= D3DCLEAR_ZBUFFER;
     if (!flags || s->left >= s->right || s->top >= s->bottom) return;
     D3DRECT r = {s->left, s->top, s->right, s->bottom};
     success(IDirect3DDevice8_Clear(g.dev, 1, &r, flags, pack_color(s->order, color),

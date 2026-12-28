@@ -49,8 +49,18 @@ static DWORD blend_factor(unsigned value, BOOL source)
     }
 }
 
+// The double-buffered auxiliary surface is either Z/W or alpha.
+// A destination factor still reads it with alpha writes masked off.
+static BOOL use_aux_alpha(const State *s)
+{
+    return g.glide_alpha && !s->depth && nd2_lfb_blend(s->src) && nd2_lfb_blend(s->dst) &&
+           ((s->aux_alpha & 4) || s->src == 3 || s->src == 7 || s->src == 15 ||
+            s->dst == 3 || s->dst == 7);
+}
+
 static BOOL needs_alpha(const State *s)
 {
+    if (use_aux_alpha(s) && ((s->aux_alpha & 4) || s->src == 15)) return TRUE;
     return s->test != 7 || s->src == 1 || s->src == 5 || s->dst == 1 || s->dst == 5;
 }
 
@@ -186,11 +196,12 @@ static BOOL apply_state(void)
     // can change it. Older devices without a write mask must truncate.
     if (g.color_mask) R(COLORWRITEENABLE, s->mask ? 15 : 0);
     R(DITHERENABLE, s->mask && s->dither);
-    R(ZENABLE, g.pp.EnableAutoDepthStencil && s->depth);
+    BOOL aux = use_aux_alpha(s);
+    R(ZENABLE, aux || (g.pp.EnableAutoDepthStencil && s->depth));
     if (g.glide_mips) {
         unsigned modes = glide_selector(s->sampler[0].mip);
         if (g.second_bound) modes |= glide_selector(s->sampler[1].mip) << 2;
-        unsigned depth = g.glide_depth ? s->depth : 0;
+        unsigned depth = aux ? 1 : g.glide_depth ? s->depth : 0;
         if ((fog & 255) == 4) fog = (fog & ~255u) | 2;
         if ((fog & 255) == 2) {
             // Carry two bytes per normal finite float. A runtime can
@@ -204,10 +215,14 @@ static BOOL apply_state(void)
                  g.pipe.factors ? rs8_glide_tmu_tag(depth, s->bias, modes) :
                                   rs8_glide_mip_tag(depth, s->bias, modes);
         if (g.glide_dither && s->mask) tag = rs8_glide_dither_tag(tag, s->dither);
+        if (aux) {
+            unsigned rgb = s->mask ? (s->src << 2) | (s->dst << 6) : 4u << 6;
+            tag = rs8_glide_alpha_tag(tag, rgb | (s->aux_alpha & 3));
+        }
         R(ZBIAS, tag);
     } else if (g.glide_depth) R(ZBIAS, rs8_glide_tag(s->depth, s->bias));
-    R(ZWRITEENABLE, s->write_z);
-    R(ZFUNC, s->compare + 1);
+    R(ZWRITEENABLE, aux ? !!(s->aux_alpha & 4) : s->write_z);
+    R(ZFUNC, aux ? D3DCMP_ALWAYS : s->compare + 1);
     R(ALPHATESTENABLE, s->test != 7);
     R(ALPHAFUNC, s->test + 1);
     R(ALPHAREF, s->reference);

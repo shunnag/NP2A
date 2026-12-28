@@ -530,6 +530,28 @@ static void test_ps9(void)
     assert(sent_style.dither == RS8_GLIDE_2X2 && sent_style.stage.v == (1 | RS8_MIP_DITHER) &&
            sent_style.z == RS8_GLIDE_Z + 2 && sent_style.bias == 65529);
     assert(f.packet.style.dither == 1 && f.packet.style.bias == matrix && f.packet.style.z == 1);
+    // Alpha and depth share the auxiliary plane. Neither a plain
+    // D3D8 bias nor an unnegotiated token may redirect a depth write.
+    unsigned factors = (3 << 2) | (7 << 6) | 2;
+    unsigned base = rs8_glide_dither_tag(rs8_glide_mip_tag(1, 0, 2), 1);
+    unsigned aux = rs8_glide_alpha_tag(base, factors);
+    assert(aux && rs8_glide_alpha_base(aux) == base && !rs8_glide_alpha_base(matrix));
+    assert(!rs8_glide_alpha_tag(matrix, factors) && !rs8_glide_alpha_tag(base, 8 << 6));
+    assert(PS9(0x10008, 23, 8, 0x10008, 47, aux, 0x10034, 4, 0, 1));
+    assert(sent_style.z == 1 && sent_style.bias == aux && sent_style.dither == 1);
+    f.glide_alpha = TRUE;
+    assert(PS9(0x10034, 4, 0, 1));
+    assert(sent_style.z == RS8_GLIDE_ALPHA && sent_style.bias == factors &&
+           sent_style.dither == RS8_GLIDE_2X2 && sent_style.stage.v == (1 | RS8_MIP_DITHER));
+    assert(f.packet.style.z == 1 && f.packet.style.bias == aux && f.packet.style.dither == 1);
+    f.target.rgb565 = FALSE;
+    assert(PS9(0x10034, 4, 0, 1) && sent_style.z == 1 && sent_style.bias == aux);
+    f.target.rgb565 = TRUE;
+    assert(PS9(0x10008, 23, 4, 0x10034, 4, 0, 1) && sent_style.z == 1 && sent_style.bias == aux);
+    assert(PS9(0x10008, 23, 8, 0x10008, 47, aux ^ 0x400, 0x10034, 4, 0, 1));
+    assert(sent_style.z == 1 && sent_style.bias == (aux ^ 0x400));
+    assert(PS9(0x10008, 23, 4, 0x10008, 47, matrix));
+    f.glide_alpha = FALSE;
     f.target.rgb565 = FALSE;
     assert(PS9(0x10034, 4, 0, 1));
     assert(sent_style.dither == 1 && sent_style.bias == matrix);

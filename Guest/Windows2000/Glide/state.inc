@@ -104,8 +104,9 @@ void WINAPI grDepthMask(BOOL enabled)
 
 void WINAPI grColorMask(BOOL rgb, BOOL alpha)
 {
-    (void)alpha;
     set_state(&g.state.mask, !!rgb);
+    if (g.glide_alpha && !g.state.depth)
+        set_state(&g.state.aux_alpha, (g.state.aux_alpha & 3) | (alpha ? 4 : 0));
 }
 
 void WINAPI grAlphaTestFunction(unsigned mode)
@@ -123,9 +124,10 @@ void WINAPI grAlphaTestReferenceValue(BYTE value)
 void WINAPI grAlphaBlendFunction(unsigned src, unsigned dest, unsigned asrc, unsigned adest)
 {
     GLIDE_EVENT("blend %u %u %u %u", src, dest, asrc, adest);
-    // The RGB565 target has no alpha channel to write.
-    (void)asrc;
-    (void)adest;
+    // CVG accepts only ZERO and ONE on the two alpha multipliers.
+    // Its defaults for unsupported selectors are ONE and ZERO.
+    if (g.glide_alpha)
+        set_state(&g.state.aux_alpha, (g.state.aux_alpha & 4) | (asrc == 0) | ((adest == 4) << 1));
     set_state(&g.state.src, src);
     set_state(&g.state.dst, dest);
 }

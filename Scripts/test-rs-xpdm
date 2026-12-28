@@ -48,8 +48,8 @@ def inputs(path, out):
 
 # A single value controls the installed binary checks, resource versions,
 # Windows INF and the installation guide for the integrated adapter.
-GPU_RELEASE = (0, 7, 37)
-GPU_DDI9_RELEASE = (0, 8, 66)
+GPU_RELEASE = (0, 7, 38)
+GPU_DDI9_RELEASE = (0, 8, 67)
 GPU_VERSION = ".".join(map(str, GPU_RELEASE))
 GPU_DDI9_VERSION = ".".join(map(str, GPU_DDI9_RELEASE))
 

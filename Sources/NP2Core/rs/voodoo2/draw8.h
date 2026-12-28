@@ -175,7 +175,9 @@ static bool rs8_style_ok(const RS8Packet *q)
 {
     const RS8Style *s = &q->style;
     if (s->cull < 1 || s->cull > 3 || (s->shade != RS8_SHADE_PERSPECTIVE && (s->shade < 1 || s->shade > 2)) ||
-        (s->z > 1 && (s->z <= RS8_GLIDE_Z || s->z > RS8_GLIDE_Z + 4 || s->bias > 65535)) ||
+        (s->z == RS8_GLIDE_ALPHA ? q->version != RS8_VERSION || s->compare_z != 8 ||
+             !rs8_glide_alpha_valid(s->bias) || s->write_z > 1 :
+             s->z > 1 && (s->z <= RS8_GLIDE_Z || s->z > RS8_GLIDE_Z + 4 || s->bias > 65535)) ||
         (s->z && (s->compare_z < 1 || s->compare_z > 8)) ||
         (s->test && (s->compare < 1 || s->compare > 8 || s->reference > 255)) ||
         ((s->blend & 7) && (!rs8_blend_factor(s->source) || !rs8_blend_factor(s->destination)))) return false;
@@ -729,9 +731,10 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             float plane = rs8_depth_plane(za, zb, zc, w0, w1, w2);
             if (far_plane) plane = 1.f - plane;
             if (r->clip_tl && (plane < 0.f || plane > 1.f)) continue;
-            unsigned z = s->z > 1 ? rs8_glide_depth(plane, s->z, s->bias) :
+            bool aux_alpha = s->z == RS8_GLIDE_ALPHA;
+            unsigned z = aux_alpha ? 0 : s->z > 1 ? rs8_glide_depth(plane, s->z, s->bias) :
                          packed ? rs8_z24(plane + dz) : rs8_z(plane + dz);
-            if (!packed && s->z && !(ps && ps->program.writes_depth) &&
+            if (!packed && s->z && !aux_alpha && !(ps && ps->program.writes_depth) &&
                 !rs8_compare(s->compare_z, rs8_depth_ref(z, s->z, s->bias), aux[x])) {
                 ++fail;
                 continue;
@@ -869,7 +872,12 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 ++alpha;
                 continue;
             }
-            if (packed) {
+            unsigned old_alpha = 0, prefog = 0;
+            if (aux_alpha) {
+                old_alpha = aux[x];
+                if ((s->bias >> 6) == 15) prefog = rs8_pack(src);
+                if (s->write_z) aux[x] = (uint16_t)v2_aux_alpha(s->bias, rs8_pack(src) >> 24, old_alpha);
+            } else if (packed) {
                 uint32_t *dst = view->d24s8 + row + x;
                 RS8DepthResult result = rs8_test_ds(ds, *dst, z, s->z ? s->compare_z : 0, s->write_z);
                 *dst = result.value;
@@ -900,7 +908,11 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 src.w = a;
             }
             bool wide = view->xrgb != NULL;
-            if ((written & 1u) && r->multiple && r->multiple->first.format) {
+            if ((written & 1u) && aux_alpha) {
+                unsigned matrix = s->dither == RS8_GLIDE_2X2 ? 1 : s->dither ? 2 : 0;
+                unsigned rgb = rs8_glide_aux_color(rs8_pack(src), out[x], old_alpha, prefog, s->bias, matrix, x, y);
+                out[x] = (uint16_t)rs8_color_write(s->blend, out[x], rgb, false);
+            } else if ((written & 1u) && r->multiple && r->multiple->first.format) {
                 rs8_float_fragment(&r->multiple->first, s, r->output.factor, src, x, y);
             } else if (written & 1u) {
                 unsigned old = s->blend ? (wide ? view->xrgb[row + x] : out[x]) : 0;

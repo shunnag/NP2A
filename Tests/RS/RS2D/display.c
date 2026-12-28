@@ -24,7 +24,7 @@ typedef struct {
     ULONG cards;
 #ifdef RS_XPDM_GPU
     BOOL ddi9, ps13, ps14, vs20, vs2x, npot, volume, volume_formats, autogen, ps20, ps2b, ps2a, ps_static, ps_dynamic, output_ops, output9, d24s8, argb, alpha_blend, two_sided, address_modes;
-    BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, glide_tmu, glide_fog, glide_dither, table_fog, raster;
+    BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, table_fog, raster;
     DWORD anisotropy; // 0, 8 or 16 taps
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
     BOOL multisample, texture4k, projected, sm3, lines, polygon_fill, smooth_lines, float_textures, fp_targets, independent_bits;
@@ -312,7 +312,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     if (!so || (!linear && !filter && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
-                escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY) ||
+                escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY &&
+                escape != RS8_GLIDE_ALPHA_QUERY) ||
         (escape == ND2_LFB_BEGIN ? !in || in_size != sizeof(ND2Lfb) : in_size != 0) || out_size) return 0;
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
@@ -336,6 +337,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
             vertex_copy8(&request, in, sizeof request);
             ok = owner && !owner->failed && !primary->lfb_window && primary->bpp == 16 &&
                  (request.version == ND2_LFB_REPLY || readback) &&
+                 (request.mode <= 4 || primary->glide_alpha) &&
                  nd2_lfb_valid(&request, primary->width, primary->height, primary->registers[ND2_SCAN / 4]) &&
                  packet8(primary->registers, escape, &request);
             if (ok) primary->lfb_window = request.window;
@@ -349,6 +351,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     BOOL tmu = mip && primary->glide_tmu;
     BOOL fog = mip && primary->glide_fog;
     BOOL dither = mip && primary->glide_dither;
+    BOOL alpha = mip && primary->glide_alpha;
     BOOL pages = (escape == RS8_GLIDE_PAGE_QUERY || escape == RS8_GLIDE_TRIPLE_QUERY) &&
                  enabled && primary->front565 &&
                  queue_supported(primary) &&
@@ -369,6 +372,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     if (escape == RS8_GLIDE_MIP_QUERY) return mip ? RS8_GLIDE_MIP_REPLY : 0;
     if (escape == RS8_GLIDE_TMU_QUERY) return tmu ? RS8_GLIDE_TMU_REPLY : 0;
     if (escape == RS8_GLIDE_FOG_QUERY) return fog ? RS8_GLIDE_FOG_REPLY : 0;
+    if (escape == RS8_GLIDE_ALPHA_QUERY) return alpha ? RS8_GLIDE_ALPHA_REPLY : 0;
     if (escape == RS8_GLIDE_DITHER_QUERY) return dither ? RS8_GLIDE_DITHER_REPLY : 0;
     return enabled ? RS8_GLIDE_REPLY : 0;
 }

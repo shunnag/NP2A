@@ -33,7 +33,7 @@ enum {
     ND2_RASTER_POSITION = 0x6c, // high half is X instead of the frame sequence
     ND2_GPU_FEATURES2 = 0x70, ND2_GPU_WAIT = 0x74, ND2_GPU_IDLE = 0x454c4449,
     // Keep 0x78 clear so even a misaligned GPU_WAIT poll remains zero.
-    ND2_GPU_FEATURES3 = 0x7c,
+    ND2_GPU_FEATURES3 = 0x7c, ND2_GPU_FEATURES4 = 0x80,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -71,6 +71,15 @@ enum { ND2_FEATURE_TAG3 = 0x52330000, ND2_PS2A = 1, ND2_PS2_STATIC = 2, ND2_PS2_
 static inline bool nd2_features3(uint32_t value, uint32_t bits)
 {
     return (value & 0xffff0000u) == ND2_FEATURE_TAG3 && (value & bits) == bits;
+}
+
+// A fourth independent word. Old adapters may return zero, all ones
+// or mirror earlier offsets. None may enable an auxiliary write.
+enum { ND2_FEATURE_TAG4 = 0x52340000, ND2_GLIDE_AUX_ALPHA = 1 };
+
+static inline bool nd2_features4(uint32_t value, uint32_t bits)
+{
+    return (value & 0xffff0000u) == ND2_FEATURE_TAG4 && (value & bits) == bits;
 }
 
 // The high word counts starts of active scanout modulo 65536. Lines

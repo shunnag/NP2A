@@ -384,6 +384,7 @@ static void mirror(void)
 #include "check-fog.inc"
 #include "check-ordered.inc"
 #include "check-dither.inc"
+#include "check-alpha.inc"
 #ifndef RS_GLIDE3
 #include "check-clip.inc"
 #endif
@@ -794,6 +795,7 @@ static BOOL test(HWND window)
 #endif
         BYTE initial[512];
         if (dither_test && !check_dither()) return FALSE;
+        if (alpha_test && !check_alpha()) return FALSE;
 #ifndef RS_GLIDE3
         if (clip_test && !check_clip(width,width*3/4)) return FALSE;
 #endif
@@ -848,6 +850,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/triple")) triple_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/aa")) ordered_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/dither")) dither_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/alpha")) alpha_test = TRUE;
 #ifndef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/clip")) clip_test = TRUE;
 #endif
