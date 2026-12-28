@@ -811,12 +811,39 @@ Mac 側は `--glide-3df` と `--glide-api` で指定します。
 `grTexCombineFunction` と `guTexCombineFunction` は同じ設定を使います。
 2 個の TMU での加減算、乗算、通過、単色、片方の画像を使う設定を検査しています。
 細部強調と LOD 小数部での合成は、下記の RS-GPU 0.7.27 または 0.8.39 以降で使えます。
-`grDrawPlanarPolygon`、`grDrawPlanarPolygonVertexList`、
-`guDrawPolygonVertexListWithClip` は凸多角形を三角形に分けて切り抜きます。
+`grDrawPlanarPolygon` と `grDrawPlanarPolygonVertexList` は三角形の扇として描きます。
 
 `A:\RSGLTEST.EXE /legacy` は 17 種類の色合成、7 種類のテクスチャ合成、
 4 種類のアルファ指定、状態復元と半分だけ見える四角形を含む 6 画面で
 442,368 画素を検査します。Mac 側の `--glide-legacy` は最後の 73,728 画素を照合します。
+
+### 画面外に頂点がある場合
+
+Glide 2.1 と 2.x の `guDrawTriangleWithClip`、`guAADrawTriangleWithClip`、
+`guDrawPolygonVertexListWithClip` は、全画面でも切り抜きます。
+従来の DLL では、縦に ±16,384 まで伸びる図形を渡すと、同じ描画命令に含まれる
+画面内の図形も消えていました。Mac 側で受け取れる頂点座標の範囲は ±8,192 です。
+
+[3dfx の処理順](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/guclip.c#L253-L442)
+に合わせ、凸多角形を右、下、左、上の順で切り抜き、頂点を 1/16 画素単位に丸めてから
+三角形に分けます。先に分割すると、画面外まで延びた対角線に沿って色を補間するため、
+右下の頂点だけが赤い四角形で、上端の色が RGB565 の赤 1 段分ずれました。
+アンチエイリアスは切り抜き後の外周にだけ掛けます。
+
+[`/clip` の試験](../../Guest/Windows2000/Glide/check-clip.inc)は、
+全画面と小さな矩形で、前後に置いた緑の目印、大きな三角形と四角形、
+赤の濃淡、画素中心から 1/64 画素ずれた水色の境界を調べます。
+3 解像度で追加する検査は色と深度が各 12,288 点です。
+
+| Windows 2000 | 通常版の追加引数 | 基本試験を含むゲストの照合点数 |
+| --- | --- | ---: |
+| `A:\RSGL21 /clip` | `--glide-api 21 --glide-clip` | 129,024 |
+| `A:\RSGLTEST /clip` | `--glide-api 2 --glide-clip` | 270,336 |
+
+Windows 2000 の RS-GPU 0.8.64 と署名済み通常版で、両 API とも Metal と CPU で
+上記の検査に合格し、Mac 側で最後の表示の 8,192 画素と 40,960 画素が一致しました。
+Glide 2.1 は 60 枚、2.x は 552 枚の三角形が選択した経路で処理され、拒否と再実行は
+0 件でした。0.7.36 でも同じ DLL で上記の照合点数が一致しました。
 
 ### フレームバッファの色合成
 

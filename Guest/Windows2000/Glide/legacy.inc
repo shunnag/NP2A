@@ -10,19 +10,13 @@ DWORD WINAPI guEndianSwapWords(DWORD value)
     return (value >> 16) | (value << 16);
 }
 
-// All vertices on a planar polygon have the same gradients. The
-// indexed and contiguous fan paths already clip each triangle.
+// The same triangle fan also covers polygons with constant gradients.
 void WINAPI grDrawPlanarPolygon(int count, const int *indices, const Vertex2 *v)
 {
     grDrawPolygon(count, indices, v);
 }
 
 void WINAPI grDrawPlanarPolygonVertexList(int count, const Vertex2 *v)
-{
-    grDrawPolygonVertexList(count, v);
-}
-
-void WINAPI guDrawPolygonVertexListWithClip(int count, const Vertex2 *v)
 {
     grDrawPolygonVertexList(count, v);
 }

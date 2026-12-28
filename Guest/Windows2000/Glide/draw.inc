@@ -422,9 +422,10 @@ static void emit(const GlideVertex *a, const GlideVertex *b, const GlideVertex *
     g.list[g.used++] = c->v;
 }
 
-static GlideVertex crossing(GlideVertex start_vertex, GlideVertex end_vertex, float t)
+static GlideVertex crossing(GlideVertex start_vertex, GlideVertex end_vertex, double fraction)
 {
     TL a = start_vertex.v, b = end_vertex.v;
+    float t = (float)fraction;
     float q = a.rhw + (b.rhw - a.rhw) * t;
     float w = q > 0 ? t * b.rhw / q : t;
     DWORD rgba = 0;
@@ -436,7 +437,8 @@ static GlideVertex crossing(GlideVertex start_vertex, GlideVertex end_vertex, fl
     float za = (a.specular >> 16) & 255, zb = (b.specular >> 16) & 255;
     Projected p = start_vertex.second, r = end_vertex.second;
     return (GlideVertex){
-        {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, q, rgba,
+        {(float)(a.x + ((double)b.x - a.x) * fraction),
+         (float)(a.y + ((double)b.y - a.y) * fraction), a.z + (b.z - a.z) * t, q, rgba,
          (component(start + (end - start) * t) << 24) | (component(za + (zb - za) * t) << 16),
          a.u + (b.u - a.u) * w, a.v + (b.v - a.v) * w},
         {p.s + (r.s - p.s)*t, p.t + (r.t - p.t)*t, p.q + (r.q - p.q)*t},
@@ -444,45 +446,79 @@ static GlideVertex crossing(GlideVertex start_vertex, GlideVertex end_vertex, fl
     };
 }
 
-static void clipped(GlideVertex a, GlideVertex b, GlideVertex c)
+// A convex polygon gains at most one vertex per clipping plane.
+// Four passes leave the result in the caller's original buffer.
+static unsigned clip_window(GlideVertex *p, GlideVertex *scratch, unsigned n, unsigned capacity)
 {
     const State *s = &g.state;
-    float edge[4] = {s->left - .5f, s->right - .5f, s->top - .5f, s->bottom - .5f};
-    GlideVertex polygon[2][8] = {{a, b, c}};
-    unsigned n = 3;
+    for (unsigned i = 0; i < n; ++i)
+        if (!__builtin_isfinite(p[i].v.x) || !__builtin_isfinite(p[i].v.y)) return 0;
+    const float edge[4] = {s->right - .5f, s->bottom - .5f, s->left - .5f, s->top - .5f};
     for (unsigned k = 0; k < 4 && n >= 3; ++k) {
-        GlideVertex *p = polygon[k & 1], *out = polygon[1 - (k & 1)];
         GlideVertex prev = p[n-1];
-        float last = (k < 2 ? prev.v.x : prev.v.y) - edge[k];
+        double last = (double)(k & 1 ? prev.v.y : prev.v.x) - edge[k];
         unsigned m = 0;
         for (unsigned i = 0; i < n; ++i) {
-            float d = (k < 2 ? p[i].v.x : p[i].v.y) - edge[k];
+            double d = (double)(k & 1 ? p[i].v.y : p[i].v.x) - edge[k];
             if ((last < 0 && d > 0) || (last > 0 && d < 0)) {
-                if (m == 8) return;
-                out[m++] = crossing(prev, p[i], last / (last - d));
+                if (m == capacity) return 0;
+                // Use the nearer endpoint first on both sides of a shared
+                // edge. Pin the constrained coordinate even for long edges.
+                GlideVertex *cut = scratch + m++;
+                if (__builtin_fabs(last) < __builtin_fabs(d) ||
+                    (__builtin_fabs(last) == __builtin_fabs(d) && last < 0))
+                    *cut = crossing(prev, p[i], last / (last - d));
+                else
+                    *cut = crossing(p[i], prev, d / (d - last));
+                if (k & 1) cut->v.y = edge[k];
+                else cut->v.x = edge[k];
             }
-            if (k & 1 ? d <= 0 : d >= 0) {
-                if (m == 8) return;
-                out[m++] = p[i];
+            if (k < 2 ? d <= 0 : d >= 0) {
+                if (m == capacity) return 0;
+                scratch[m++] = p[i];
             }
             prev = p[i];
             last = d;
         }
         n = m;
+        GlideVertex *swap = p;
+        p = scratch;
+        scratch = swap;
     }
-    for (unsigned i = 2; i < n; ++i) emit(polygon[0], polygon[0] + i-1, polygon[0] + i);
+    return n;
+}
+
+static void clipped(GlideVertex a, GlideVertex b, GlideVertex c)
+{
+    GlideVertex p[7] = {a,b,c}, scratch[7];
+    unsigned n = clip_window(p,scratch,3,7);
+    for (unsigned i = 2; i < n; ++i) emit(p,p+i-1,p+i);
 }
 
 #include "ordered.inc"
 
-static BOOL triangle_edges(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *v2, unsigned edges, BOOL clip)
+static float visible_area(const GlideVertex *a, const GlideVertex *b, const GlideVertex *c)
+{
+    float area = (b->v.x - a->v.x) * (c->v.y - a->v.y) - (b->v.y - a->v.y) * (c->v.x - a->v.x);
+    if (!area || !__builtin_isfinite(area) || (g.state.cull == 1 && area < 0) ||
+        (g.state.cull == 2 && area > 0)) return 0;
+    return area;
+}
+
+static BOOL drawing_enabled(void)
+{
+    const State *s = &g.state;
+    return g.dev && !g.locked && s->left < s->right && s->top < s->bottom;
+}
+
+static BOOL triangle_edges(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *v2, unsigned edges)
 {
     State *s = &g.state;
-    if (!g.dev || !v0 || !v1 || !v2 || s->left >= s->right || s->top >= s->bottom || g.locked) return FALSE;
+    if (!v0 || !v1 || !v2 || !drawing_enabled()) return FALSE;
     GlideVertex a = project(v0), b = project(v1), c = project(v2);
-    float area = (b.v.x - a.v.x) * (c.v.y - a.v.y) - (b.v.y - a.v.y) * (c.v.x - a.v.x);
-    if (!area || (s->cull == 1 && area < 0) || (s->cull == 2 && area > 0)) return FALSE;
-    if (clip || s->left || s->top || s->right != s->width || s->bottom != s->height)
+    float area = visible_area(&a,&b,&c);
+    if (!area) return FALSE;
+    if (s->left || s->top || s->right != s->width || s->bottom != s->height)
         clipped(a, b, c);
     else emit(&a, &b, &c);
     if (edges) aa_outline(a,b,c,area > 0,edges);
@@ -528,14 +564,64 @@ static void draw_point(const Vertex2 *v)
 }
 
 #ifndef RS_GLIDE3
+// Glide utility output uses 12.4 window coordinates. Resolve ties to
+// even in the original non-negative window before the D3D half-pixel shift.
+static float snap_window(float coordinate)
+{
+    float units = (coordinate + .5f) * 16.f;
+    unsigned whole = (unsigned)units;
+    float part = units - (float)whole;
+    if (part > .5f || (part == .5f && (whole & 1))) ++whole;
+    return (float)whole * (1.f/16.f) - .5f;
+}
+
+// The utility API clips the entire convex vertex list. Fanning first
+// preserves the old diagonals and changes interpolation after clipping.
+static void utility_fan(GlideVertex *p, unsigned n, unsigned capacity, BOOL ordered)
+{
+    n = clip_window(p,p+capacity,n,capacity);
+    if (n < 3) return;
+    for (unsigned i = 0; i < n; ++i) {
+        p[i].v.x = snap_window(p[i].v.x);
+        p[i].v.y = snap_window(p[i].v.y);
+    }
+    for (unsigned i = 2; i < n; ++i) {
+        float area = visible_area(p,p+i-1,p+i);
+        if (!area) continue;
+        emit(p,p+i-1,p+i);
+        if (ordered) aa_outline(p[0],p[i-1],p[i],area > 0,aa_edges(i==2,TRUE,i+1==n));
+    }
+}
+
+static void utility_triangle(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c, BOOL ordered)
+{
+    if (!a || !b || !c || !drawing_enabled()) return;
+    GlideVertex p[14] = {project(a),project(b),project(c)};
+    utility_fan(p,3,7,ordered);
+}
+
+void WINAPI guDrawPolygonVertexListWithClip(int count, const Vertex2 *v)
+{
+    if (!v || count < 3 || !drawing_enabled()) return;
+    if ((unsigned)count > 0x7fffffffu / (2 * sizeof(GlideVertex)) - 4) return;
+    unsigned capacity = (unsigned)count + 4;
+    // Reserve two buffers for the original 100-vertex limit.
+    static GlideVertex local[2 * (100+4)];
+    GlideVertex *p = count <= 100 ? local : HeapAlloc(GetProcessHeap(),0,2*capacity*sizeof *p);
+    if (!p) return;
+    for (int i = 0; i < count; ++i) p[i] = project(v+i);
+    utility_fan(p,count,capacity,FALSE);
+    if (p != local) HeapFree(GetProcessHeap(),0,p);
+}
+
 void WINAPI grDrawTriangle(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c)
 {
-    triangle_edges(a,b,c,0,FALSE);
+    triangle_edges(a,b,c,0);
 }
 
 void WINAPI guDrawTriangleWithClip(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c)
 {
-    triangle_edges(a,b,c,0,FALSE);
+    utility_triangle(a,b,c,FALSE);
 }
 
 void WINAPI grDrawPoint(const Vertex2 *v) { draw_point(v); }
@@ -547,12 +633,12 @@ void WINAPI grAADrawLine(const Vertex2 *a, const Vertex2 *b) { aa_line(a,b); }
 void WINAPI grAADrawTriangle(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c,
                              BOOL ab, BOOL bc, BOOL ca)
 {
-    triangle_edges(a,b,c,aa_edges(ab,bc,ca),FALSE);
+    triangle_edges(a,b,c,aa_edges(ab,bc,ca));
 }
 
 void WINAPI guAADrawTriangleWithClip(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c)
 {
-    triangle_edges(a,b,c,7,TRUE);
+    utility_triangle(a,b,c,TRUE);
 }
 
 static void polygon2(int count, const int *indices, const Vertex2 *list, BOOL ordered)
@@ -566,7 +652,7 @@ static void polygon2(int count, const int *indices, const Vertex2 *list, BOOL or
         if (i == 0) first = v;
         if (i >= 2) {
             unsigned edges = ordered ? aa_edges(i==2,TRUE,i+1==count) : 0;
-            triangle_edges(first,prev,v,edges,FALSE);
+            triangle_edges(first,prev,v,edges);
         }
         prev = v;
     }

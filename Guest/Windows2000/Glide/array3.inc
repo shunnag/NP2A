@@ -31,7 +31,7 @@ static void triangle3_edges(const Vertex3 *a, const Vertex3 *b, const Vertex3 *c
     for (unsigned i = 2; i < count; ++i) {
         if (!project3(polygon+i, v+2)) return;
         unsigned mask = edges ? aa_fan(edges,i,count) : 0;
-        if (triangle_edges(v,v+1,v+2,mask,FALSE)) ++g.submitted;
+        if (triangle_edges(v,v+1,v+2,mask)) ++g.submitted;
         v[1] = v[2];
     }
 }

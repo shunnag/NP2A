@@ -384,6 +384,9 @@ static void mirror(void)
 #include "check-fog.inc"
 #include "check-ordered.inc"
 #include "check-dither.inc"
+#ifndef RS_GLIDE3
+#include "check-clip.inc"
+#endif
 #include "check-multibase.inc"
 #include "check-lfb.inc"
 #include "check-aux.inc"
@@ -791,6 +794,9 @@ static BOOL test(HWND window)
 #endif
         BYTE initial[512];
         if (dither_test && !check_dither()) return FALSE;
+#ifndef RS_GLIDE3
+        if (clip_test && !check_clip(width,width*3/4)) return FALSE;
+#endif
         // Other probes compare exact bit truncation, independent of the power-on matrix.
         grDitherMode(0);
         if (ordered_test && !check_ordered()) return FALSE;
@@ -842,6 +848,9 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/triple")) triple_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/aa")) ordered_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/dither")) dither_test = TRUE;
+#ifndef RS_GLIDE3
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/clip")) clip_test = TRUE;
+#endif
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;
