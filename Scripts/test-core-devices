@@ -23,6 +23,45 @@ def edc(block):
     return value.to_bytes(4, "little")
 
 
+def parity(data):
+    # Divide by (x+1)(x+2) in the sector generator. The emulated
+    # drive checks two syndromes of the complete codeword instead.
+    high = low = 0
+    for byte in data:
+        carry = byte ^ high
+        twice = (carry << 1) ^ (0x11d if carry & 128 else 0)
+        high, low = low ^ carry ^ twice, twice
+    return high, low
+
+
+def ecc(sector, lba):
+    # ECMA-130 Annex A, alternating bytes are independent codewords.
+    matrix = sector[12:2076]
+    if sector[15] == 2:
+        matrix[:4] = bytes(4)
+    for i in range(86):
+        sector[2076+i], sector[2162+i] = parity(matrix[i::86])
+    if lba == 4:
+        sector[2076] ^= 1
+    if lba == 5:
+        # Equal changes preserve the simple XOR of the vector.
+        sector[2161] ^= 0x80
+        sector[2247] ^= 0x80
+    # Recompute Q even when only P was damaged.
+    matrix += sector[2076:2248]
+    for i in range(52):
+        start = (i // 2) * 86 + i % 2
+        sector[2248+i], sector[2300+i] = parity(matrix[(start + 88*j) % 2236] for j in range(43))
+    if lba == 6:
+        sector[2248] ^= 1
+    if lba == 7:
+        sector[2299] ^= 0x80
+        sector[2351] ^= 0x80
+    if lba == 8:
+        # A reserved byte is outside the EDC but covered by ECC.
+        sector[2068] ^= 1
+
+
 with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
     base = Path(tmp)
     project = base / "test"
@@ -51,18 +90,25 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
                 if lba == 16:
                     sector[16:23] = b"\x01CD001\x01"
                     sector[144:146] = b"\x00\x08"
-                if lba in (17, 18, 19):
+                # Sector 22 belongs to the audio track on the CUE.
+                # Open the same file as raw data to check a bad XA sector.
+                if lba in (17, 18, 19, 22):
                     sector[15] = 2
-                    if lba in (18, 19):
+                    if lba in (18, 19, 22):
                         sector[16:24] = bytes((1, 2, 0x20 if lba == 19 else 0, 0)) * 2
-                    if lba == 18:
+                    if lba in (18, 22):
                         sector[2072:2076] = edc(sector[16:2072])
+                        ecc(sector, lba)
+                        if lba == 22:
+                            sector[2351] ^= 4
                 elif lba == 20:
                     sector[15] = 0  # unknown data format
                 else:
                     sector[2064:2068] = edc(sector[:2064])
+                    sector[2068:2076] = bytes(8)
                     if lba == 2:
                         sector[2064] ^= 1
+                    ecc(sector, lba)
                 raw.write(sector)
                 iso.write(sector[16:2064])
         (machine / "test.cue").write_text(

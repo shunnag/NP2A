@@ -143,7 +143,32 @@ __attribute__((visibility("default"))) int check_atapi(const char *dir)
     CD_REQUIRE(cd_failed(&d, ATAPI_SK_MEDIUM_ERROR, 0x11));
     cd_packet(&d, 4, 0xf8, 18, 1);
     CD_REQUIRE(cd_result(&d, raw[18], 2352, 19, 0));
+    /* P alone, Q alone and a byte outside the EDC. Errors must
+       terminate a transfer even when only user data was requested. */
+    cd_packet(&d, 2, 0x10, 3, 3);
+    CD_REQUIRE(cd_result(&d, raw[3] + 16, 2048, 4, 2));
+    atapi_dataread(&d);
+    CD_REQUIRE(cd_failed(&d, ATAPI_SK_MEDIUM_ERROR, 0x11));
+    for (unsigned lba = 4; lba <= 8; ++lba) {
+        cd_packet(&d, 2, 0xf8, lba, 1);
+        CD_REQUIRE(cd_failed(&d, ATAPI_SK_MEDIUM_ERROR, 0x11));
+    }
+    cd_msf(&d, 156, 157);
+    CD_REQUIRE(cd_failed(&d, ATAPI_SK_MEDIUM_ERROR, 0x11));
+    cd_packet(&d, 2, 0x10, 9, 1);
+    CD_REQUIRE(cd_result(&d, raw[9] + 16, 2048, 10, 0));
+    /* These formats do not have the Mode 1 / XA Form 1 parity. */
+    cd_packet(&d, 3, 0xf8, 17, 1);
+    CD_REQUIRE(cd_result(&d, raw[17], 2352, 18, 0));
+    cd_packet(&d, 5, 0xf8, 19, 1);
+    CD_REQUIRE(cd_result(&d, raw[19], 2352, 20, 0));
+    cd_packet(&d, 1, 0xf8, 21, 1);
+    CD_REQUIRE(cd_result(&d, raw[21], 2352, 22, 0));
     np2cfg.usecdecc = 0;
+    for (unsigned lba = 4; lba <= 8; ++lba) {
+        cd_packet(&d, 2, 0xf8, lba, 1);
+        CD_REQUIRE(cd_result(&d, raw[lba], 2352, lba + 1, 0));
+    }
     cd_packet(&d, 2, 0x12, 1, 1); /* C2 pointers unavailable */
     CD_REQUIRE(cd_failed(&d, ATAPI_SK_ILLEGAL_REQUEST, 0x24));
     cd_packet(&d, 2, 0x90, 1, 1); /* sync cannot skip the header */
@@ -169,6 +194,12 @@ __attribute__((visibility("default"))) int check_atapi(const char *dir)
     CD_REQUIRE(sxsi_devopen(d.sxsidrv, path) == SUCCESS);
     cd_packet(&d, 2, 0xf8, 23, 1);
     CD_REQUIRE(cd_result(&d, raw[23], 2352, 24, 0));
+    np2cfg.usecdecc = 1;
+    cd_packet(&d, 4, 0x10, 22, 1);
+    CD_REQUIRE(cd_failed(&d, ATAPI_SK_MEDIUM_ERROR, 0x11));
+    np2cfg.usecdecc = 0;
+    cd_packet(&d, 4, 0x10, 22, 1);
+    CD_REQUIRE(cd_result(&d, raw[22] + 24, 2048, 23, 0));
     UINT count = 0;
     CDTRK t = sxsicd_gettrk(sxsi_getptr(d.sxsidrv), &count);
     CD_REQUIRE(count == 1 && t && !t->start_offset);
@@ -180,6 +211,7 @@ __attribute__((visibility("default"))) int check_atapi(const char *dir)
     snprintf(path, sizeof(path), "%s/test.iso", dir);
     CD_REQUIRE(sxsi_devopen(d.sxsidrv, path) == SUCCESS);
     d.media = IDEIO_MEDIA_LOADED | IDEIO_MEDIA_DATA;
+    np2cfg.usecdecc = 1;
     cd_packet(&d, 0, 0x10, 22, 2);
     CD_REQUIRE(cd_result(&d, raw[22] + 16, 2048, 23, 1));
     atapi_dataread(&d);

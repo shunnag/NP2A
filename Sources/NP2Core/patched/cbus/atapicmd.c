@@ -857,6 +857,42 @@ static UINT atapi_cd_fields(UINT8 *dst, const UINT8 *raw, UINT type, UINT fields
 	return n;
 }
 
+/* ECMA-130 Annex A. Evaluate each complete codeword at 1 and 2
+ * in GF(256), without rewriting any part of the recorded sector. */
+static UINT atapi_cd_twice(UINT value)
+{
+	return (value << 1) ^ ((value & 0x80) ? 0x11d : 0);
+}
+
+static BOOL atapi_cd_parity(const UINT8 *raw, BOOL xa)
+{
+	UINT q, i, j;
+	for (q = 0; q < 2; ++q) {
+		/* P traverses columns. Q traverses diagonals of the same
+		 * matrix extended with the two recorded P rows. */
+		const UINT vectors = q ? 52 : 86;
+		const UINT length = q ? 43 : 24;
+		const UINT step = q ? 88 : 86;
+		const UINT8 *tail = raw + (q ? 2248 : 2076);
+		for (i = 0; i < vectors; ++i) {
+			UINT pos = q ? (i / 2) * 86 + (i & 1) : i;
+			UINT sum = 0, weighted = 0;
+			for (j = 0; j < length; ++j) {
+				/* XA Form 1 replaces the address and mode with zeros. */
+				const UINT v = xa && pos < 4 ? 0 : raw[12 + pos];
+				sum ^= v;
+				weighted = atapi_cd_twice(weighted) ^ v;
+				pos += step;
+				if (pos >= 2236) pos -= 2236;
+			}
+			if ((sum ^ tail[i]) != tail[i + vectors]) return FALSE;
+			weighted = atapi_cd_twice(weighted) ^ tail[i];
+			if (atapi_cd_twice(weighted) != tail[i + vectors]) return FALSE;
+		}
+	}
+	return TRUE;
+}
+
 static void atapi_cd_next(IDEDRV drv)
 {
 	SXSIDEV sxsi = sxsi_getptr(drv->sxsidrv);
@@ -912,7 +948,8 @@ static void atapi_cd_next(IDEDRV drv)
 			extern UINT32 calcCRC(UINT8 *buf, int len);
 			const UINT start = type == 2 ? 0 : 16;
 			const UINT end = type == 2 ? 2064 : 2072;
-			if (calcCRC(raw + start, end - start) != LOADINTELDWORD(raw + end)) {
+			if (calcCRC(raw + start, end - start) != LOADINTELDWORD(raw + end) ||
+			    !atapi_cd_parity(raw, type == 4)) {
 				atapi_cd_fail(drv, ATAPI_SK_MEDIUM_ERROR, 0x11);
 				return;
 			}
