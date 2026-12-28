@@ -2,15 +2,16 @@
 
 [配布ページ](https://simk98.github.io/np21w/download.html#np21w-main)の ver0.86 rev108β8 および β7 の本体に含まれる `np21w-src-rev108-scanlines-v2.zip` 用です。NP2Aのビルドでは使用しません。上流への送付は行っていません。
 
-[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。版ごとに17件の共通の差分と、次の1件を選びます。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
+[β8の更新](https://simk98.github.io/np21w/version.html)で線と色の処理が本体に加わりました。17件の共通の差分に加えて、β8は2件、β7は1件を選びます。共通のファイル名は初出の `rev108b7-` で始まります。各版の内部ZIPは同名で、試験時に内容を区別します。
 
 | 版 | その版だけで使う差分 | ソースZIPのSHA-256 |
 | --- | --- | --- |
-| β8 | [矩形のグラデーション](rev108b8-npdisp-gradient.patch) | `59fa63ce755474d18d5c6b0f0e49e14ff99c1a6a489eb2b986ca85e82e0f78b1` |
+| β8 | [矩形のグラデーション](rev108b8-npdisp-gradient.patch)・[再開フラグ](rev108b8-ia32-resume.patch) | `59fa63ce755474d18d5c6b0f0e49e14ff99c1a6a489eb2b986ca85e82e0f78b1` |
 | β7 | [線と色の処理](rev108b7-npdisp-effects.patch) | `c47f566fc6f70ccfb5b9317a2a4f363c8b4d9fe44dde23e3303c8ccdc1a3b482` |
 
 | 提案する差分 | 確認する動作 | 個別試験 |
 | --- | --- | --- |
+| [再開フラグ（β8）](rev108b8-ia32-resume.patch) | 命令とデータのブレークポイント、MOV DR、反復命令の途中と終了時 | [test-resume.py](test-resume.py) |
 | [PITとRDTSC](rev108b7-pit-tsc.patch) | タイマーを早めた直後の時刻、リセット、倍率の計算 | [test-pit-tsc.py](test-pit-tsc.py) |
 | [SSEとSSE2](rev108b7-sse-alias.patch) | UNPCKLPSとSHUFPDで同じXMMレジスタを読み書きするときの順序 | [test-sse-alias.py](test-sse-alias.py) |
 | [MMXとSSE2のシフト](rev108b7-packed-shift.patch) | PSRADの上位2要素、シフト量と境界値 | [test-sse-alias.py](test-sse-alias.py) |
@@ -49,6 +50,19 @@ python3 Patches/NP21W/test-pci-function.py "$src"
 python3 Patches/NP21W/test-npmouse.py "$src"
 python3 Patches/NP21W/test-wheel.py "$src"
 ```
+
+## β8で命令を再開するときのRF
+
+[Intel SDM Vol. 3Bの19.3.1.1節](https://cdrdv2-public.intel.com/843857/253669-sdm-vol-3b-dec-24.pdf#page=153)に合わせて、例外や割り込みで保存するEFLAGSのRFを決めます。β8ではDR7を設定していないときの一般のフォルトでもRFが立つようになりました。次の差分は残る二つのケースを扱います。
+
+- 命令アドレスのブレークポイントで停止した場合はRFを立てません。デバッガが保存したRFを1にすれば再開時だけ判定を飛ばせます。同じベクタ1でもDR7.GDによるMOV DRのフォルトは従来どおりRFを立てます。
+- REPの残りを実行するため命令の先頭に戻る時点でRFを立てます。これで単一ステップ、データのブレークポイント、実行時間の区切りで同じ結果になります。カウンタが0になったとき、比較条件が外れたとき、REPプレフィックスを無視する分岐命令では立てません。
+
+```sh
+python3 Patches/NP21W/test-resume.py "$src" --sanitize
+```
+
+β8の例外処理、MOV DR、命令ループとデバッグ判定を取り出し、デバッグレジスタ対応あり・なしで修正前の差を再現して修正後を検査します。16・32ビットのカウンタ、REP MOVS、REPE CMPS、REPNE SCASを使います。命令の各要素と高速反復のコールバックは模擬し、割り込み処理への引き渡し時点の値を確認します。ゲストでのスタックの検査にはNP2Aの[保護モードの試験](../../Tests/CoreBench/resume.S)も参照できます。
 
 ## PITとRDTSC
 
@@ -111,7 +125,7 @@ python3 Patches/NP21W/test-wheel.py "$src" --bin "$bin" --hdi "$disk" --legacy
 
 ## エミュレータ本体の変更対象をWindows向けにコンパイルする
 
-本体用の14件を対象にします。β8は13ファイル、β7は14ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
+ホイール関係を除く本体用の差分を対象にします。β8は15件で15ファイル、β7は14件で14ファイルに変更が入ります。個別にも適用できるパッチを、[試験スクリプト](test-win-objects.py) の `PATCHES` の順で重ねます。同じファイルに変更を加える画面転送の各修正、SSE2の並べ替えとパック整数シフトも併用します。まとめて確認する場合は、元のソースZIPと [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261215) を用意します。次の試験はソースを一時ディレクトリに展開し、適用前と適用後の両方をコンパイルします。ZIP内のビルドイベントや実行ファイルは使いません。ホイールは上記の別試験で扱います。
 
 ```sh
 python3 Patches/NP21W/test-win-objects.py \
@@ -119,9 +133,11 @@ python3 Patches/NP21W/test-win-objects.py \
   --bin /path/to/llvm-mingw/bin
 ```
 
-M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcxproj` のReleaseの定義とヘッダ検索順を使用しました。Clang用にCP932をUTF-8に変換し、元のMSVC側と同じ `sigjmp_buf` の別名を指定しました。Cではさらに空の引数リストを引数なしとして扱うC23と `tchar.h` を使いました。Cirrusと共有ドライブに元からあるポインタ型の不一致は警告として両方で比較しました。別のソース版に差し替えた場合は照合を中止します。
+M4 MaxとLLVM-MinGW 20261215（Clang 23.1.8、UCRT）で、`win9x/np21vs2019.vcxproj` のReleaseの定義とヘッダ検索順を使用しました。Clang用にCP932をUTF-8に変換し、元のMSVC側と同じ `sigjmp_buf` と `siglongjmp` の別名を指定しました。Cではさらに空の引数リストを引数なしとして扱うC23と `tchar.h` を使いました。Cirrusと共有ドライブに元からあるポインタ型の不一致は警告として両方で比較しました。別のソース版に差し替えた場合は照合を中止します。
 
-β8ではWin32・x64計26組で新しい警告はなく、既存の外部関数名もすべて維持しました。線と色の処理は `npdisp_w2k_effects.cpp` にまとまり、警告数は変更前後ともWin32で0件、x64で1件です。
+β8の `exception.c` では、最適化により分岐表の第1ベクタの飛び先だけが変わり、命令列が同じになりました。命令列を比較するため、このファイルだけ前後とも `-fno-jump-tables` を指定します。
+
+β8ではWin32・x64計30組で新しい警告はなく、既存の外部関数名もすべて維持しました。線と色の処理は `npdisp_w2k_effects.cpp` にまとまり、警告数は変更前後ともWin32で0件、x64で1件です。
 
 次はβ7の結果です。
 

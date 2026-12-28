@@ -109,9 +109,9 @@ def build(root, tools, platform, source, params, *, tsc_call=None):
     cxx = source.endswith(".cpp")
     cc = tools / (arch + "-w64-mingw32-clang" + ("++" if cxx else ""))
     # Empty TLB argument lists mean (void) in C23. Restore the jump buffer
-    # alias of win9x/compiler.h and include the Windows TCHAR declarations.
+    # aliases of win9x/compiler.h and include the Windows TCHAR declarations.
     # Keep existing incompatible pointer diagnostics visible to the comparison.
-    compat = ["-Dsigjmp_buf=jmp_buf"]
+    compat = ["-Dsigjmp_buf=jmp_buf", "-Dsiglongjmp(env,val)=longjmp(env,val)"]
     if not cxx:
         compat += ["-std=c23", "-include", "tchar.h",
                    "-Wno-error=incompatible-pointer-types",
@@ -148,8 +148,8 @@ def main():
         # Upstream now dispatches its own line and effects commands.
         patches = tuple(p for p in patches if p != "rev108b7-npdisp-effects.patch")
         sources = tuple(s for s in sources if Path(s).name not in {"npdisp_w2k.cpp", "npdisp_w2k_gdi.cpp"})
-        patches += ("rev108b8-npdisp-gradient.patch",)
-        sources += ("wab/npdisp2k/npdisp_w2k_effects.cpp",)
+        patches += ("rev108b8-npdisp-gradient.patch", "rev108b8-ia32-resume.patch")
+        sources += ("wab/npdisp2k/npdisp_w2k_effects.cpp", "i386c/ia32/cpu.c", "i386c/ia32/exception.c")
     print(f"NP21/W rev108 beta {beta}", flush=True)
     with tempfile.TemporaryDirectory(prefix="np21w-coff-") as tmp:
         base, patched = (Path(tmp).resolve() / name for name in ("original", "proposed"))
@@ -163,9 +163,12 @@ def main():
                 if "../" + source not in units:
                     raise SystemExit(f"{source} not in the Visual Studio project")
                 check_tsc = source == "i386c/ia32/instructions/system_inst.c"
-                a, names, old = build(base, args.bin.resolve(), platform, source, params,
+                # Otherwise Clang may put the entire RF change in entry 1
+                # of the read-only switch table and emit identical .text.
+                options = params + (["-fno-jump-tables"] if source == "i386c/ia32/exception.c" else [])
+                a, names, old = build(base, args.bin.resolve(), platform, source, options,
                                       tsc_call=False if check_tsc else None)
-                b, current, new = build(patched, args.bin.resolve(), platform, source, params,
+                b, current, new = build(patched, args.bin.resolve(), platform, source, options,
                                         tsc_call=True if check_tsc else None)
                 expected = names.copy()
                 if beta == 7 and source.endswith("/npdisp_w2k_stretch.cpp"):

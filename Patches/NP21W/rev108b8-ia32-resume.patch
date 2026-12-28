@@ -1,0 +1,80 @@
+Subject: [PATCH] ia32: distinguish execution breakpoints and interrupted REP for RF
+
+Intel SDM 3B, section 19.3.1.1. A code breakpoint does not force RF in
+the frame. A general-detect fault still does. Mark interrupted strings
+where they actually yield, before either the data trap or the next IRQ.
+An ignored repeat prefix on a self-branch does not restart a string.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -311,6 +311,8 @@
+ 			}
+ 		}
+ 	}
++	/* An event between string iterations must resume this REP. */
++	if (CPU_EIP == CPU_PREV_EIP) CPU_EFLAG |= RF_FLAG;
+ }
+ 
+ #if defined(SUPPORT_CPU_DEBUGREG)
+@@ -361,10 +363,10 @@
+ void
+ exec_debugstep(void)
+ {
++#if defined(SUPPORT_CPU_DEBUGREG)
+ 	UINT32 ip = CPU_EIP;
+ 	UINT32 base = CPU_STAT_CS_BASE;
+ 	UINT32 rf = CPU_EFLAG & RF_FLAG;
+-#if defined(SUPPORT_CPU_DEBUGREG)
+ 	UINT32 dr7 = CPU_DR7;
+ 	UINT32 hits = 0;
+ 	int i;
+@@ -423,9 +425,6 @@
+ 		siglongjmp(exec_1step_jmpbuf, 1);
+ 	}
+ #endif
+-	if (rf && CPU_INST_REPUSE && CPU_EIP == ip && CPU_STAT_CS_BASE == base) {
+-		CPU_EFLAG |= RF_FLAG;
+-	}
+ }
+ 
+ #if defined(SUPPORT_CPU_DEBUGREG)
+@@ -790,5 +789,7 @@
+ 				}
+ 			}
+ 		}
++		/* Also covers callbacks that yield from the fast REP path. */
++		if (CPU_EIP == CPU_PREV_EIP) CPU_EFLAG |= RF_FLAG;
+ 	} while (CPU_REMCLOCK > 0);
+ }
+\ No newline at end of file
+--- a/i386c/ia32/exception.c
++++ b/i386c/ia32/exception.c
+@@ -244,8 +244,8 @@
+ 	case BR_EXCEPTION:	/* (F) BOUND の範囲外 */
+ 	case NM_EXCEPTION:	/* (F) デバイス使用不可 (FPU が無い) */
+ 	case MF_EXCEPTION:	/* (F) 浮動小数点エラー */
+-		/* Non-DB faults save RF regardless of DR7; keep existing DB handling. */
+-		CPU_EFLAG |= RF_FLAG;
++		/* Execution breakpoints leave RF alone. MOV DR sets it for GD. */
++		if (num != DB_EXCEPTION) CPU_EFLAG |= RF_FLAG;
+ 		CPU_EIP = CPU_PREV_EIP;
+ 		if (CPU_STATSAVE.cpu_stat.backout_sp)
+ 			CPU_ESP = CPU_PREV_ESP;
+--- a/i386c/ia32/instructions/system_inst.c
++++ b/i386c/ia32/instructions/system_inst.c
+@@ -909,6 +909,7 @@
+ 		if (CPU_DR7 & CPU_DR7_GD) {
+ 			CPU_DR6 |= CPU_DR6_BD;
+ 			CPU_DR7 &= ~CPU_DR7_GD;
++			CPU_EFLAG |= RF_FLAG;
+ 			EXCEPTION(DB_EXCEPTION, 0);
+ 		}
+ 
+@@ -990,6 +991,7 @@
+ 		if (CPU_DR7 & CPU_DR7_GD) {
+ 			CPU_DR6 |= CPU_DR6_BD;
+ 			CPU_DR7 &= ~CPU_DR7_GD;
++			CPU_EFLAG |= RF_FLAG;
+ 			EXCEPTION(DB_EXCEPTION, 0);
+ 		}
+ 
