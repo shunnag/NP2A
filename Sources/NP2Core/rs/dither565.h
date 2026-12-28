@@ -72,6 +72,21 @@ static inline unsigned v2_blend_channel(unsigned source, unsigned destination, i
     int value = (a * src + b * dst) >> 8;
     return value < 0 ? 0u : value > 255 ? 255u : (unsigned)value;
 }
+
+static inline unsigned v2_blend_rgb(unsigned src, unsigned old, unsigned a, unsigned b,
+                                   unsigned adjust, unsigned da, unsigned prefog)
+{
+    unsigned rgb = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned shift = 8 * i;
+        unsigned s = (src >> shift) & 255;
+        unsigned c = i == 0 ? old & 31 : i == 1 ? (old >> 5) & 63 : (old >> 11) & 31;
+        unsigned d = i == 1 ? ((c << 2) | (c >> 4)) + (adjust >> 1) :
+                              ((c << 3) | (c >> 2)) + adjust;
+        rgb |= v2_blend_channel(a, b, src >> 24, da, s, d, (prefog >> shift) & 255) << shift;
+    }
+    return rgb;
+}
 )
 #undef V2_DITHER_CODE
 #undef V2_TABLE

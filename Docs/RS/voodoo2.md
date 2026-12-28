@@ -145,6 +145,22 @@ Scripts/test-rs-voodoo2 --benchmark-upload --textures --verify-metal
 
 単色の塗りつぶしと半透明描画以外でも、色補間やテクスチャと頂点色の積の下位ビットを最後まで保持します。[画素テスト](../../Tests/RS/Voodoo2/video-test.inc)では単色、頂点色、テクスチャの3通りで同じ色を作り、Z比較の有無、1枚とSLIの両方で期待する4×4のパターンと一致させています。SLIでもしきい値の行は合成後の走査線番号で決まります。ディザを要求した命令はCPUが描画します。
 
+### PCI経由のアルファ合成
+
+[fbzMode のビット18と19](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=49)に対応しました。
+ビット18を立てると3枚目の面の下位8ビットが画素ごとのアルファ値になります。深度比較と同時には使えません。
+FASTFILLは `zaColor` の上位8ビットを使います。三角形は合成前の値を読み、RGBとアルファを別々に書き込みます。
+アルファ比較に失敗した画素はどちらも保持します。ビット18を落とすと、合成で参照する相手のアルファは255に戻ります。
+
+RGBの係数は0～7と15、アルファの係数はZEROとONEです。ビット19を立てると、合成前にRGB565の色に位置ごとの補正をかけます。
+[合成の式](../../Sources/NP2Core/rs/dither565.h)を[Windows用Glide](glide-windows.md)と共有し、
+[MAMEの実装](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_render.cpp#L1987-L2115)と照合しました。
+入力が完全に不透明でも、補正後の白は255を超えるため、乗算と加算の後で範囲を制限します。
+
+[レジスタ試験](../../Tests/RS/Voodoo2/direct-test.inc)は1枚とSLIの両方で部分クリア、書き込みマスク、アルファの飽和、深度面への切り替えを検査します。
+[パケット3の試験](../../Tests/RS/Voodoo2/setup-test.inc)では描画と間引き、独立三角形・ストリップ・ファンの組み合わせで、RGBと深度またはアルファの43,008組を照合します。
+PCIからのアルファ面操作はCPUで処理します。実機との差は未検証です。
+
 ### Wバッファでの奥行き
 
 手前と奥の判定にWを指定するソフトでは、テクスチャ用の1/Wと奥行き用の1/Wを別々に補間します。PCIの宛先がFBIだけなら奥行きだけを更新します。パケット3の `WB` と `W0` の両方を指定した場合も、後から受け取った `W0` はテクスチャにだけ使います。従来のZ比較とクリアは独立しています。
@@ -318,7 +334,7 @@ Glide 3の方式ではMacのプロセスCPU時間が中央値で約54%減りま�
 
 ### セットアップエンジンの範囲
 
-[仕様書5.69～5.85節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=76)と[11.3.6節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=125)、[Glideのヘッダー](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/incsrc/cvgdefs.h#L77-L96)、[MAMEでの頂点の扱い](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_2.cpp#L398-L522)を参照しました。[実験実装](../../Sources/NP2Core/rs/voodoo2/setup.h)は独立三角形、ストリップ、ファン、同じ属性での継続、向きによる除外、パック色・浮動小数点色、Z、Wb、W0、ST0に対応します。W0を指定した場合はWbより優先します。2基は同じ座標とWを使い、独立したW1とST1は受け付けません。アルファ成分は読み飛ばします。座標は12.4固定小数点、傾きは64ビット整数で計算します。非有限値や未対応の属性は拒否します。
+[仕様書5.69～5.85節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=76)と[11.3.6節](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=125)、[Glideのヘッダー](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/incsrc/cvgdefs.h#L77-L96)、[MAMEでの頂点の扱い](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_2.cpp#L398-L522)を参照しました。[実験実装](../../Sources/NP2Core/rs/voodoo2/setup.h)は独立三角形、ストリップ、ファン、同じ属性での継続、向きによる除外、パック色・浮動小数点色、Z、Wb、W0、ST0に対応します。W0を指定した場合はWbより優先します。2基は同じ座標とWを使い、独立したW1とST1は受け付けません。アルファは単独でもRGBと一緒でも指定できます。色と同じ8.12固定小数点で三角形の途中や継続パケットにも引き継ぎます。座標は12.4固定小数点、傾きは64ビット整数で計算します。非有限値や未対応の属性は拒否します。
 
 ## 透視補正とテクスチャの境界
 

@@ -11,15 +11,18 @@ static uint32_t bits(float value)
 static void patch_vertex(V2Stream *s, unsigned *p, unsigned format, unsigned x, unsigned y)
 {
     unsigned r = 8 + 4*x + 2*y, g = 200 - 4*x, b = 40 + 8*y;
+    unsigned a = 100 + 3*x - 2*y;
     v2_push(s, V2_CMD+4*(*p)++, bits(x));
     v2_push(s, V2_CMD+4*(*p)++, bits(y));
     if (format & V2_P3_PACKED) {
-        v2_push(s, V2_CMD+4*(*p)++, 0xff000000u | (r << 16) | (g << 8) | b);
-    } else if (format & V2_P3_RGB) {
-        v2_push(s, V2_CMD+4*(*p)++, bits(r));
-        v2_push(s, V2_CMD+4*(*p)++, bits(g));
-        v2_push(s, V2_CMD+4*(*p)++, bits(b));
-        v2_push(s, V2_CMD+4*(*p)++, bits(255));
+        v2_push(s, V2_CMD+4*(*p)++, (a << 24) | (r << 16) | (g << 8) | b);
+    } else {
+        if (format & V2_P3_RGB) {
+            v2_push(s, V2_CMD+4*(*p)++, bits(r));
+            v2_push(s, V2_CMD+4*(*p)++, bits(g));
+            v2_push(s, V2_CMD+4*(*p)++, bits(b));
+        }
+        if (format & V2_P3_A) v2_push(s, V2_CMD+4*(*p)++, bits(a + .75f));
     }
     v2_push(s, V2_CMD+4*(*p)++, bits(100+2*x+4*y));
     if (format & V2_P3_ST) {
@@ -35,10 +38,12 @@ static void packet3(void)
     REQUIRE(c && s);
     unsigned checked = 0;
     for (unsigned mode = 0; mode < 3; ++mode)  /* independent, strip, fan */
-    for (unsigned attr = 0; attr < 3; ++attr)  /* float RGBA, packed, ST */
+    for (unsigned attr = 0; attr < 7; ++attr)  /* RGBA, ST, RGBA or A with auxiliary writes */
     for (unsigned rule = 0; rule < 4; ++rule) {
         unsigned format = V2_P3_Z | (attr == 2 ? V2_P3_ST : V2_P3_RGB | V2_P3_A);
-        if (attr == 1) format |= V2_P3_PACKED;
+        bool aux = attr >= 3, only_alpha = attr >= 5;
+        if (only_alpha) format &= ~V2_P3_RGB;
+        if (attr == 1 || attr == 4 || attr == 6) format |= V2_P3_PACKED;
         if (mode == 2) format |= V2_P3_FAN;
         if (rule) format |= V2_P3_CULL;
         if (rule == 1 || rule == 3) format |= V2_P3_NEG;
@@ -71,8 +76,9 @@ static void packet3(void)
             b->pci |= V2_PCI_FIFO;
             REQUIRE(v2_put(b, V2_CLIP_X, 32) && v2_put(b, V2_CLIP_Y, 16));
             REQUIRE(v2_put(b, V2_FBZ, V2_WRITE_Z) && v2_put(b, V2_ZA, 0xffff) && v2_put(b, V2_FILL, 0));
-            REQUIRE(v2_put(b, V2_COLOR_PATH, V2_CLAMP | (attr == 2 ? V2_TEX_COLOR : 0)));
-            REQUIRE(v2_put(b, V2_FBZ, V2_WRITE_Z | V2_TEST_Z | V2_LT | V2_RGB));
+            REQUIRE(v2_put(b, V2_COLOR_PATH, V2_CLAMP | (attr == 2 ? V2_TEX_COLOR : only_alpha ? 2 : 0)));
+            REQUIRE(v2_put(b, V2_COLOR1, 0xff0000));
+            REQUIRE(v2_put(b, V2_FBZ, V2_WRITE_Z | V2_RGB | (aux ? V2_ALPHA_PLANES : V2_TEST_Z | V2_LT)));
             if (attr == 2) {
                 REQUIRE(v2_put(b, V2_TEX_MODE, V2_565 | V2_REPLACE));
                 for (unsigned j = 0; j < 16*256; j += 2)
@@ -87,9 +93,13 @@ static void packet3(void)
             for (unsigned y = phase; y < 16; y += 2) for (unsigned x = 0; x < 32; x++) {
                 bool drawn = culled == 0 || (culled == 1 && x+2*y < 31);
                 unsigned rgb = ((11+4*x+2*y) << 16) | ((198-4*x) << 8) | (44+8*y);
-                unsigned color = attr == 2 ? y*256+x : v2_rgb(rgb);
+                unsigned color = attr == 2 ? y*256+x : only_alpha ? 0xf800 : v2_rgb(rgb);
+                // The centre adds .5. The non-packed .75 crosses
+                // the next integer only after interpolation.
+                unsigned a = 100 + 3*x - 2*y + !(format & V2_P3_PACKED);
+                unsigned za = aux ? a : 103+2*x+4*y;
                 REQUIRE(b->frame[v2_index(&view,0,x,y)] == (drawn ? color : 0));
-                REQUIRE(b->frame[v2_index(&view,2,x,y)] == (drawn ? 103+2*x+4*y : 65535));
+                REQUIRE(b->frame[v2_index(&view,2,x,y)] == (drawn ? za : 65535));
                 checked++;
             }
         }
@@ -121,7 +131,7 @@ static void packet3(void)
     feed(c, s);
     REQUIRE(v2_put(c, V2_CMD, (1 << 6) | 16 | 3) && v2_put(c, V2_CMD+4, 0));
     REQUIRE(!v2_put(c, V2_CMD+8, 0) && !c->triangles);
-    printf("Packet 3: %u RGB and Z pairs, independent/strip/fan, culling, RGB/A and ST OK\n", checked);
+    printf("Packet 3: %u RGB and Z/A pairs, independent/strip/fan, culling, RGB/A and ST OK\n", checked);
     free(s);
     free(c);
 }

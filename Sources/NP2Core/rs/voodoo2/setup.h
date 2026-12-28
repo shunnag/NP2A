@@ -15,8 +15,7 @@ enum {
 static unsigned v2_vertex_size(uint32_t h)
 {
     /* Support global W and local W0 (which overrides W for both TMUs).
-       Reject independent TMU1 planes and reserved bits.
-       Alpha is consumed but has no effect in the supported RGB565 modes. */
+       Reject independent TMU1 planes and reserved bits. */
     if (h & (0x0c000000u | (0xfffu << 10 & ~(V2_P3_RGB | V2_P3_A | V2_P3_Z |
                                           V2_P3_WB | V2_P3_W0 | V2_P3_ST)))) return 0;
     unsigned n = 2 + !!(h & V2_P3_Z) + 2 * !!(h & V2_P3_ST);
@@ -38,21 +37,34 @@ static bool v2_float_word(const V2Card *c, unsigned *i, int scale, int lo, int h
     return true;
 }
 
+// Four 8.12 colour components fit in the three original words.
+// Keep both saved continuation vertices and every following offset
+// unchanged. Older zero-extended RGB triples have no alpha bits.
+static inline int32_t v2_setup_value(const V2Vertex *v, unsigned k)
+{
+    if (k == 8) return ((uint32_t)v->value[0] >> 20 & 1023) |
+                       (((uint32_t)v->value[1] >> 20 & 1023) << 10);
+    return k < 2 ? v->value[k] & 0xfffff : v->value[k];
+}
+
 static bool v2_vertex(const V2Card *c, unsigned *i, uint32_t h, V2Vertex *v)
 {
     if (!v2_float_word(c, i, 16, INT16_MIN, INT16_MAX, &v->at.x) ||
         !v2_float_word(c, i, 16, INT16_MIN, INT16_MAX, &v->at.y)) return false;
+    int32_t alpha = 0;
     if (h & V2_P3_PACKED) {
         if (h & (V2_P3_RGB | V2_P3_A)) {
             unsigned argb = v2_command(c, (*i)++);
+            if (h & V2_P3_A) alpha = (argb >> 24) << 12;
             for (int k = 0; k < 3; k++) v->value[k] = ((argb >> (16 - 8*k)) & 255) << 12;
         }
     } else {
         if (h & V2_P3_RGB) for (int k = 0; k < 3; k++)
             if (!v2_float_word(c, i, 4096, 0, 255 << 12, &v->value[k])) return false;
-        int32_t alpha;
         if ((h & V2_P3_A) && !v2_float_word(c, i, 4096, 0, 255 << 12, &alpha)) return false;
     }
+    v->value[0] |= (alpha & 1023) << 20;
+    v->value[1] |= (alpha >> 10) << 20;
     if ((h & V2_P3_Z) && !v2_float_word(c, i, 4096, 0, 65535 << 12, &v->value[3])) return false;
     if (h & V2_P3_WB) {
         if (!v2_float_word(c, i, 1 << 30, INT32_MIN, INT32_MAX, &v->value[7])) return false;
@@ -82,14 +94,14 @@ static bool v2_setup_triangle(V2Card *c, uint32_t h, const V2Vertex *third)
             return true;
         }
     }
-    static const unsigned param[] = {V2_RED, V2_RED+4, V2_RED+8, V2_Z, V2_S, V2_T, V2_W, V2_W};
+    static const unsigned param[] = {V2_RED, V2_RED+4, V2_RED+8, V2_Z, V2_S, V2_T, V2_W, V2_W, V2_A};
     static const unsigned flags[] = {V2_P3_RGB, V2_P3_RGB, V2_P3_RGB, V2_P3_Z, V2_P3_ST,
-                                     V2_P3_ST, V2_P3_WB | V2_P3_W0, V2_P3_WB};
+                                     V2_P3_ST, V2_P3_WB | V2_P3_W0, V2_P3_WB, V2_P3_A};
     int32_t gx[sizeof(param)/sizeof(*param)], gy[sizeof(param)/sizeof(*param)];
     for (unsigned k = 0; k < sizeof(param)/sizeof(*param); ++k) {
         if (!(h & flags[k])) continue;
-        int64_t start = first->value[k];
-        int64_t u = second->value[k] - start, v = third->value[k] - start;
+        int64_t start = v2_setup_value(first,k);
+        int64_t u = v2_setup_value(second,k) - start, v = v2_setup_value(third,k) - start;
         int64_t x = (u * (d.y-a.y) - v * (b.y-a.y)) * 16 / area;
         int64_t y = (v * (b.x-a.x) - u * (d.x-a.x)) * 16 / area;
         // Snapping to 12.4 coordinates can collapse a finite input to a
@@ -111,7 +123,7 @@ static bool v2_setup_triangle(V2Card *c, uint32_t h, const V2Vertex *third)
             continue;
         }
         uint32_t *plane = c->reg + param[k]/4;
-        plane[0] = (uint32_t)first->value[k];
+        plane[0] = (uint32_t)v2_setup_value(first,k);
         plane[8] = (uint32_t)gx[k];
         plane[16] = (uint32_t)gy[k];
     }

@@ -14,30 +14,44 @@ static void constant_probes(V2Card *cards)
         REQUIRE(v2_put(c, V2_AX + 8, 64*16) && v2_put(c, V2_AX + 20, 64*16));
         uint32_t path = (1u << 17) | (1u << 24) | (1u << 5) | 2;
         REQUIRE(v2_put(c, V2_COLOR1, 0x4c9137));
-        for (unsigned k = 0; k < 128; ++k) {
+        for (unsigned k = 0; k < 256; ++k) {
             unsigned p = path ^ ((k & 1) << 25);
             unsigned a = (unsigned[]){0, 128, 254, 255}[(k>>1)&3];
             unsigned alpha = (k & 8 ? 0x5110u : 0x0410u) | (k & 16 ? 0x80000009u : 0);
             unsigned left = k & 7, end = 31 + ((k >> 3) & 7);
-            unsigned fbz = V2_RGB | 1 | (k & 32 ? V2_DITHER : 0) | (k & 64 ? V2_SMALL : 0);
+            unsigned fbz = V2_RGB | 1 | (k & 32 ? V2_DITHER : 0) | (k & 64 ? V2_SMALL : 0) |
+                           (k & 128 ? V2_DITHER_SUB : 0);
             REQUIRE(v2_put(c, V2_COLOR_PATH, p) && v2_put(c, V2_COLOR0, a << 24));
             REQUIRE(v2_put(c, V2_CLIP_X, (left << 16) | end) && v2_put(c, V2_CLIP_Y, 16));
             REQUIRE(v2_put(c, V2_FBZ, fbz) && v2_put(c, V2_ALPHA, alpha));
             REQUIRE(v2_put(c, V2_NOP, 1));
             for (unsigned y = phase; y < 16; y += 2)
-                for (unsigned x = 0; x < 64; ++x) c->frame[v2_index(&s, 0, x, y)] = 0x37de;
+                for (unsigned x = 0; x < 64; ++x) c->frame[v2_index(&s, 0, x, y)] = x & 1 ? 0xffff : 0x37de;
             unsigned actual = (k & 1) ? 255-a : a;
             bool pass = !(alpha & 1) || actual > 128;
-            bool opaque = pass && (!(k & 8) || actual == 255);
+            bool opaque = pass && (!(k & 8) || (actual == 255 && !(k & 128)));
             REQUIRE(v2_opaque_constant(c, alpha) == opaque);
             REQUIRE(v2_put(c, V2_TRI, 0));
             unsigned count = (end-left)*8;
             REQUIRE(c->reg[V2_ALPHA_FAIL/4] == (pass ? 0 : count));
             REQUIRE(c->reg[V2_PIX_OUT/4] == (pass ? count : 0));
             for (unsigned y = phase; y < 16; y += 2) for (unsigned x = 0; x < 64; ++x) {
-                uint16_t expected = 0x37de;
-                if (pass && x >= left && x < end && (!(k & 8) || actual)) {
-                    uint32_t rgb = v2_blend(alpha, actual, 0x4c9137, expected);
+                uint16_t expected = x & 1 ? 0xffff : 0x37de;
+                if (pass && x >= left && x < end) {
+                    uint32_t rgb = 0x4c9137;
+                    if (k & 8) {
+                        // At either endpoint the nominally zero term
+                        // has weight 1/256. White may exceed 255 before
+                        // multiplying. Quantize only after both terms.
+                        unsigned old = v2_expand565(expected);
+                        unsigned add = k & 128 ? (15 - v2_matrix(x, y, false)) / 2 : 0;
+                        rgb = 0;
+                        for (unsigned n = 0; n <= 16; n += 8) {
+                            unsigned d = ((old >> n) & 255) + (n == 8 ? add / 2 : add);
+                            unsigned m = ((0x4c9137u >> n) & 255) * (actual + 1) + d * (256 - actual);
+                            rgb |= (m > 65535 ? 255 : m / 256) << n;
+                        }
+                    }
                     expected = v2_output565(fbz, x, y, rgb);
                 }
                 REQUIRE(c->frame[v2_index(&s, 0, x, y)] == expected);
@@ -154,6 +168,65 @@ static void posted_test(V2Card *cards)
     REQUIRE(!c->front && !c->pending && !c->host.used && v2_host_valid(c));
 }
 
+// The two boards interleave rows while the third page of each card
+// alternates between a full Z value and a single alpha byte.
+static void auxiliary_probes(V2Card *card)
+{
+    for (unsigned step = 1; step <= 2; ++step) {
+        configure(card, 64, 16, step == 2);
+        for (unsigned phase = 0; phase < step; ++phase) {
+            V2Card *c = card + phase;
+            V2Surface s;
+            REQUIRE(v2_surface(c,&s));
+            const unsigned both = V2_ALPHA_PLANES | V2_BACK | V2_RGB | V2_WRITE_Z | 1;
+            REQUIRE(v2_put(c, V2_AX + 8, 64*16) && v2_put(c, V2_AX + 20, 64*16));
+            REQUIRE(v2_put(c, V2_CLIP_X, (4 << 16) | 25) && v2_put(c, V2_CLIP_Y, (1 << 16) | 15));
+            REQUIRE(v2_put(c, V2_COLOR_PATH, 2) && v2_put(c, V2_ZA, 0x4000beef));
+            REQUIRE(v2_put(c, V2_A, 192 << 12));
+            for (unsigned y = phase; y < 16; y += step) for (unsigned x = 0; x < 64; ++x) {
+                c->frame[v2_index(&s,1,x,y)] = 0xbdef;
+                c->frame[v2_index(&s,2,x,y)] = 0x7777;
+            }
+            for (unsigned k = 0; k < 9; ++k) {
+                REQUIRE(v2_put(c,V2_FBZ,both) && v2_put(c,V2_COLOR1,255));
+                REQUIRE(v2_put(c,V2_FILL,0));
+                const unsigned rgb[] = {0x4017,0x4017,0x4017,0x4017,0xb808,31,31,0xc000,0xf800};
+                const unsigned opacity[] = {0,192,64,255,64,192,64,192,192};
+                unsigned fbz = (k == 4 ? both & ~V2_WRITE_Z : k == 5 ? both & ~V2_RGB : both);
+                unsigned mode = k < 4 ? 0x7310 | ((k & 1) << 18) | ((k & 2) << 21) :
+                                k == 4 ? 0x003710 : k == 5 ? 0 : k == 6 ? 0xc0047319 :
+                                k == 7 ? 0x040f10 : 0;
+                REQUIRE(v2_put(c,V2_FBZ,fbz) && v2_put(c,V2_COLOR1,0xff0000));
+                REQUIRE(v2_put(c,V2_ALPHA,mode) && v2_put(c,V2_TRI,0));
+                for (unsigned y = phase; y < 16; y += step) for (unsigned x = 0; x < 64; ++x) {
+                    bool inside = x >= 4 && x < 25 && y >= 1 && y < 15;
+                    REQUIRE(c->frame[v2_index(&s,1,x,y)] == (inside ? rgb[k] : 0xbdef));
+                    REQUIRE(c->frame[v2_index(&s,2,x,y)] == (inside ? opacity[k] : 0x7777));
+                }
+            }
+            REQUIRE(v2_put(c,V2_FBZ,both | V2_TEST_Z) && !v2_put(c,V2_TRI,0));
+            REQUIRE(v2_put(c,V2_FBZ,both) && v2_put(c,V2_ALPHA,0x017310) && !v2_put(c,V2_TRI,0));
+            unsigned z = v2_index(&s,2,4,2+phase);
+            REQUIRE(c->frame[z] == 192);
+            REQUIRE(v2_put(c,V2_FBZ,V2_WRITE_Z | V2_BACK | 1) && v2_put(c,V2_FILL,0));
+            REQUIRE(c->frame[z] == 0xbeef);
+            // The low byte of a depth value must not become a blend factor.
+            // Destination alpha is opaque with the alpha plane disabled.
+            unsigned dest = v2_index(&s,1,4,2+phase);
+            const unsigned modes[] = {0x7310,0x3710,0x0f10,0xf010};
+            const unsigned colors[] = {0xf800,31,0,0};
+            REQUIRE(v2_put(c,V2_FBZ,V2_RGB | V2_BACK | 1));
+            for (unsigned i = 0; i < sizeof modes / sizeof *modes; ++i) {
+                REQUIRE(v2_put(c,V2_COLOR1,255) && v2_put(c,V2_FILL,0));
+                REQUIRE(v2_put(c,V2_ALPHA,modes[i]) && v2_put(c,V2_COLOR1,0xff0000));
+                REQUIRE(v2_put(c,V2_TRI,0) && c->frame[dest] == colors[i]);
+                REQUIRE(c->frame[z] == 0xbeef);
+            }
+        }
+    }
+    puts("Voodoo2: auxiliary alpha, FASTFILL, saturate, masks, reject and Z reuse on 1 or 2 boards OK");
+}
+
 static void direct_test(void)
 {
     V2Card *card = calloc(2, sizeof *card);
@@ -161,6 +234,7 @@ static void direct_test(void)
     filter1555_test(card);
     posted_test(card);
     constant_probes(card);
+    auxiliary_probes(card);
     uint32_t x = 42;
     REQUIRE(!v2_fixed(0x7fc12345, 12, &x) && !v2_fixed(0xff800000, 12, &x) && x == 42);
     REQUIRE(v2_fixed(0x80000001, 30, &x) && !x);
@@ -170,11 +244,11 @@ static void direct_test(void)
     REQUIRE(v2_argb(V2_1555, 0x7c00) == 0x00ff0000);
     REQUIRE(v2_argb(V2_1555, 0x83ff) == 0xff00ffff);
     REQUIRE(v2_argb(V2_565, 0x07e0) == 0xff00ff00);
-    REQUIRE(v2_blend(0x0210, 0, 0x4299ed, 0xf81f) == 0x4200ed);
-    REQUIRE(v2_blend(0x0610, 0, 0x4299ed, 0xf81f) == 0x009900);
-    REQUIRE(v2_blend(0x2010, 0, 0xff00ff, 0xffff) == 0xff00ff);
-    REQUIRE(v2_blend(0x6010, 0, 0xff00ff, 0xffff) == 0x00ff00);
-    REQUIRE(v2_blend(0x0210, 0, 0x808080, 0x8410) == 0x424142);
+    REQUIRE(v2_blend(0x0210, 0, 0x4299ed, 0xf81f, 255, 0) == 0x4200ed);
+    REQUIRE(v2_blend(0x0610, 0, 0x4299ed, 0xf81f, 255, 0) == 0x009900);
+    REQUIRE(v2_blend(0x2010, 0, 0xff00ff, 0xffff, 255, 0) == 0xff00ff);
+    REQUIRE(v2_blend(0x6010, 0, 0xff00ff, 0xffff, 255, 0) == 0x00ff00);
+    REQUIRE(v2_blend(0x0210, 0, 0x808080, 0x8410, 255, 0) == 0x424142);
 
     for (unsigned count = 1; count <= 2; ++count) {
         configure(card, 640, 480, count == 2);
@@ -214,7 +288,9 @@ static void direct_test(void)
             REQUIRE(c->frame[back] == 0x800f && c->frame[z] == 100);
             REQUIRE(v2_put(c, 0x30, 0xff000) && v2_put(c, V2_TRI, 0));
             REQUIRE(c->frame[back] == 0x800f && c->reg[V2_Z_FAIL / 4]);
-            REQUIRE(v2_put(c, V2_ALPHA, 0x00002310) && !v2_put(c, V2_TRI, 0));
+            REQUIRE(v2_put(c, V2_ALPHA, 0x00002310) && v2_put(c, V2_TRI, 0));
+            REQUIRE(c->frame[back] == 0x800f && c->frame[z] == 100);
+            REQUIRE(v2_put(c, V2_ALPHA, 0x00002810) && !v2_put(c, V2_TRI, 0));
 
             REQUIRE(v2_put(c, V2_FBZ, V2_RGB | V2_BACK));
             REQUIRE(v2_put(c, V2_TEX_MODE, V2_1555 | V2_REPLACE));

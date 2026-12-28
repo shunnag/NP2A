@@ -9,7 +9,7 @@
 #include <string.h>
 
 enum {
-    V2_STATUS = 0, V2_AX = 8, V2_RED = 0x20, V2_Z = 0x2c, V2_S = 0x34, V2_T = 0x38, V2_W = 0x3c,
+    V2_STATUS = 0, V2_AX = 8, V2_RED = 0x20, V2_Z = 0x2c, V2_A = 0x30, V2_S = 0x34, V2_T = 0x38, V2_W = 0x3c,
     V2_TRI = 0x80, V2_COLOR_PATH = 0x104, V2_FBZ = 0x110, V2_LFB_MODE = 0x114,
     V2_CLIP_X = 0x118, V2_CLIP_Y = 0x11c, V2_NOP = 0x120, V2_FILL = 0x124,
     V2_SWAP = 0x128, V2_ZA = 0x130, V2_COLOR1 = 0x148, V2_DIM = 0x20c,
@@ -17,7 +17,8 @@ enum {
     V2_PIX_OUT = 0x15c, V2_TRI_OUT = 0x25c,
     V2_FOG = 0x108, V2_ALPHA = 0x10c, V2_FOG_COLOR = 0x12c, V2_STIPPLE = 0x140, V2_COLOR0 = 0x144,
     V2_CLUT = 0x228, V2_BLT_DST = 0x2e4, V2_BLT_SIZE = 0x2e8, V2_BLT_COLOR = 0x2f0,
-    V2_BLT_CMD = 0x2f8, V2_Z_BIAS = 1 << 16, V2_Y_FLIP = 1 << 17, V2_DITHER_SUB = 1 << 19,
+    V2_BLT_CMD = 0x2f8, V2_Z_BIAS = 1 << 16, V2_Y_FLIP = 1 << 17,
+    V2_ALPHA_PLANES = 1 << 18, V2_DITHER_SUB = 1 << 19,
     V2_COMPARE_ZA = 1 << 20,
     V2_CMD_BASE = 0x1e0, V2_CMD_BUMP = 0x1e4, V2_CMD_READ = 0x1e8,
     V2_CMD_MIN = 0x1ec, V2_CMD_MAX = 0x1f0, V2_CMD_DEPTH = 0x1f4, V2_CMD_HOLES = 0x1f8,
@@ -47,7 +48,7 @@ enum {
 typedef struct { int x, y; } V2Point;
 typedef struct {
     V2Point at;
-    int32_t value[8]; /* RGB, Z, ST, TMU 1/W, FBI 1/W */
+    int32_t value[8]; /* RGB with split alpha, Z, ST, TMU 1/W, FBI 1/W */
 } V2Vertex;
 
 typedef struct {
@@ -330,13 +331,17 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     uint32_t fbz = c->reg[V2_FBZ/4], path = c->reg[V2_COLOR_PATH/4];
     bool clamp = (path & V2_CLAMP) != 0;
     int bias = (fbz & V2_Z_BIAS) ? (int16_t)c->reg[V2_ZA/4] : 0;
-    fbz &= ~(V2_Z_BIAS | V2_DITHER_SUB); // no destination subtraction without alpha blending
+    bool aux = (fbz & V2_ALPHA_PLANES) != 0;
+    if (aux && (fbz & V2_TEST_Z)) return false;
+    bool adjust = (fbz & V2_DITHER_SUB) != 0;
+    fbz &= ~(V2_Z_BIAS | V2_ALPHA_PLANES | V2_DITHER_SUB);
     if (fbz & ~(V2_STIPPLE_ENABLE | V2_STIPPLE_PATTERN | V2_RGB | V2_BACK | V2_Y_FLIP |
                 1u | V2_DITHER | V2_SMALL | V2_USE_W |
                 V2_TEST_Z | V2_LT | V2_EQ | V2_GT | V2_WRITE_Z | V2_COMPARE_ZA))
         return false;
     bool depth = (fbz & (V2_WRITE_Z | (triangle ? V2_TEST_Z : 0))) != 0;
-    /* Double-buffered RGB and a shared integer Z or floating W buffer. */
+    // A read-only destination factor also needs a full third page.
+    if (aux && triangle) depth = true;
     if (depth && s.words > V2_WORDS / 3) return false;
     path &= ~V2_CLAMP;
     if (!(fbz & (V2_RGB | V2_WRITE_Z))) return false;
@@ -383,10 +388,10 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         path = 2;
     }
     unsigned alpha = c->reg[V2_ALPHA / 4];
-    bool blend = triangle && (alpha & 17);
-    if (blend && !v2_alpha_valid(c->reg[V2_COLOR_PATH / 4], alpha, path == V2_TEX_COLOR))
+    bool blend = triangle && (aux || (alpha & 17));
+    if (blend && !v2_alpha_valid(c->reg[V2_COLOR_PATH / 4], alpha, path == V2_TEX_COLOR, aux))
         return false;
-    if (blend && path == 2 && v2_opaque_constant(c, alpha)) blend = false;
+    if (blend && !aux && path == 2 && v2_opaque_constant(c, alpha)) blend = false;
     uint16_t solid = v2_rgb(flat);
     V2Point v[3];
     unsigned unit = 0;
@@ -431,7 +436,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     bool rotate = triangle && !(fbz & V2_STIPPLE_PATTERN);
     uint32_t stipple = c->reg[V2_STIPPLE/4];
 #ifdef V2_BATCH
-    if (v2_collect) return !blend && !(mask && rotate) &&
+    if (v2_collect) return !aux && !blend && !(mask && rotate) &&
                            v2_record(c, &s, triangle ? v : NULL);
 #endif
     unsigned pixels = 0, alpha_fail = 0, masked = 0;
@@ -463,7 +468,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                 }
                 int dx = (int)x * 16 + 8 - v[0].x, dy = y16 - v[0].y;
                 uint16_t src = 0;
-                if (z) {
+                if (z && !aux) {
                     src = v2_depth_sample(c, fbz, dx, dy, clamp, bias);
                     if (!v2_depth_pass(c, fbz, src, z[x])) {
                         c->rejected++;
@@ -477,20 +482,20 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                     continue;
                 }
                 // Neither plane changes if the alpha comparison fails.
-                if (z && (fbz & V2_WRITE_Z)) z[x] = src;
+                unsigned da = aux ? z[x] & 255 : 255;
+                if (z && (fbz & V2_WRITE_Z))
+                    z[x] = aux ? (uint16_t)v2_alpha_result(alpha, a, da) : src;
                 if (!(fbz & V2_RGB)) continue;
                 uint32_t rgb = path == 2 ? flat : path == V2_TEX_COLOR ? texel : v2_shade(c, dx, dy);
                 if (combine) {
                     uint32_t shade = v2_shade(c, dx, dy);
                     rgb = combine == 1 ? v2_modulate(texel, shade) : v2_modulate(shade, texel);
                 }
-                // Preserve a transparent destination exactly, including
-                // the original quantization pattern on a dithered surface.
-                if ((alpha & 0xff10) != 0x5110 || a) {
-                    if (blend && (alpha & 16) && !((alpha & 0xff00) == 0x5100 && a == 255))
-                        rgb = v2_blend(alpha, a, rgb, row[x]);
-                    row[x] = v2_output565(fbz, x, y, rgb);
-                }
+                // The dither correction can carry into the result even
+                // at alpha 255. At zero the final quantizer still runs.
+                if (blend && (alpha & 16))
+                    rgb = v2_blend(alpha, a, rgb, row[x], da, adjust ? v2_dither_sub(x, y) : 0);
+                row[x] = v2_output565(fbz, x, y, rgb);
                 c->fragments++;
             }
             continue;
@@ -500,7 +505,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
             if (!triangle) {
                 /* FASTFILL ignores the comparison, obeys both write masks. */
                 if (fbz & V2_WRITE_Z) for (unsigned x = first; x < end; ++x)
-                    z[x] = (uint16_t)c->reg[V2_ZA/4];
+                    z[x] = (uint16_t)(c->reg[V2_ZA/4] >> (aux ? 24 : 0));
                 if (!(fbz & V2_RGB)) continue;
             } else {
                 for (unsigned x = first; x < end; ++x) {

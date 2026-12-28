@@ -95,25 +95,10 @@ static inline unsigned rs8_glide_scale(unsigned d3d)
     }
 }
 
-static inline unsigned rs8_glide_rgb(unsigned src, unsigned old, unsigned a, unsigned b,
-                                     unsigned adjust, unsigned da, unsigned prefog)
-{
-    unsigned rgb = 0;
-    for (unsigned i = 0; i < 3; ++i) {
-        unsigned shift = 8 * i;
-        unsigned s = (src >> shift) & 255;
-        unsigned c = i == 0 ? old & 31 : i == 1 ? (old >> 5) & 63 : (old >> 11) & 31;
-        unsigned d = i == 1 ? ((c << 2) | (c >> 4)) + (adjust >> 1) :
-                              ((c << 3) | (c >> 2)) + adjust;
-        rgb |= v2_blend_channel(a, b, src >> 24, da, s, d, (prefog >> shift) & 255) << shift;
-    }
-    return rgb;
-}
-
 static inline unsigned rs8_glide_blend(unsigned src, unsigned old, unsigned source,
                                        unsigned destination, unsigned adjust)
 {
-    return rs8_glide_rgb(src, old, rs8_glide_scale(source), rs8_glide_scale(destination), adjust, 255, src);
+    return v2_blend_rgb(src, old, rs8_glide_scale(source), rs8_glide_scale(destination), adjust, 255, src);
 }
 
 // The two multipliers read the old auxiliary pixel, even when this
@@ -124,7 +109,7 @@ static inline unsigned rs8_glide_aux_color(unsigned src, unsigned old, unsigned 
 {
     unsigned a = (bits >> 2) & 15, b = bits >> 6;
     unsigned adjust = dither == 2 ? v2_dither_sub(x, y) : 0;
-    unsigned rgb = rs8_glide_rgb(src, old, a, b, adjust, stored & 255, prefog);
+    unsigned rgb = v2_blend_rgb(src, old, a, b, adjust, stored & 255, prefog);
     if (dither) return v2_dither(rgb, x, y, dither == 1);
     return ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31);
 }
