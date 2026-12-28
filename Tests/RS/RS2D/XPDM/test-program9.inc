@@ -844,6 +844,30 @@ static void test_functions20(void)
             assert(!block_send8(&f, shader, sizeof shader, a) && (void *)f.function == s);
             shader[i] = old;
         }
+        // Request vs_2_x on the same live handle. Refuse an older
+        // host without displacing the active vs_2_0. Predicate tokens
+        // occupy one extra parameter, not sixteen.
+        DWORD x[] = {
+            0x1004a, 3, 0, RS8_VS2X,
+            0x0200001f, 0x80000000, 0x900f0005,
+            0x02000001, 0xc00f0000, 0x90e40005,
+            0x0301005e, 0xb00f1000, 0x90e40005, 0xa0e400ff,
+            0x13000001, 0x800f001f, 0xbde41000, 0xa0e400fe,
+            0x02000001, 0xd00f0000, 0x80e4001f, 0xffff
+        };
+        x[2] = sizeof x - 12;
+        assert(!block_send8(&f, x, sizeof x, a) && (void *)f.function == s);
+        x[3] = RS8_VS20; // Normalised by the Windows 2000 runtime.
+        assert(!block_send8(&f, x, sizeof x, a) && (void *)f.function == s);
+        if (a & 1) x[3] = RS8_VS2X;
+        f.vs2x = TRUE;
+        for (unsigned j = 1; j < sizeof x; ++j)
+            assert(!block_send8(&f, x, j, a) && (void *)f.function == s);
+        assert(block_send8(&f, x, sizeof x, a) && f.function_count == 1);
+        assert(VS20(0x10034, 4, 0, 1) && f.binding.constants == address8(&f.constants20));
+        assert(f.active_vs && f.active_vs->code.size == RS8_VS2X);
+        memcpy(&h, f.active_vs->code.code, sizeof h);
+        assert(h.words == 14 && h.booleans == (1u << 15));
         assert(VS20(0x1004c, 0, 0x1004b, 3) && !f.function && !f.function_count);
         free_blocks8(&f);
         free_programs8(&f);

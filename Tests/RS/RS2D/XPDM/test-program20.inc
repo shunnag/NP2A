@@ -159,9 +159,12 @@ static void vs_rounding(void)
     }
 }
 
+#include "test-program2x.inc"
+
 static void vs20_draw(ND2 *d)
 {
     vs20_math();
+    vs2x_math();
     vs_formats9();
     vs_rounding();
     Machine *m = d->context;
@@ -221,6 +224,39 @@ static void vs20_draw(ND2 *d)
             assert(d->gpu[ND2_GPU_WORDS+n] == (inside ? 16384 : 0));
         }
     }
+    // Use the same two guest pages and input quad for vs_2_x.
+    // Enable each comparison path in turn and verify the depth too.
+    unsigned varying[] = {
+        0x02000001,pos,v,
+        0x02000001,dst+31,c+2,
+        0x0301005e,0xb00f1000,v,c,             // p0.z = v0.z > c0.z
+        0x13000001,dst+31,0xb0aa1000,c+5,
+        0x02000001,color,r+31
+    };
+    RS8VS20Header transport = {.words=sizeof varying/4, .address={0x6005,0x7005}};
+    memcpy(code.code,&transport,sizeof transport);
+    memcpy(pages+5,varying,sizeof varying);
+    memcpy((BYTE *)m->pages+0xdff,&code,sizeof code);
+    assert(vs_issue(d,&call) == ND2_INVALID); // cannot masquerade as simple vs_2_0
+    code.size = RS8_VS2X;
+    memcpy((BYTE *)m->pages+0xdff,&code,sizeof code);
+    for (unsigned k = 0; k < 2; ++k) {
+        cst[0].z = k ? .25f : 0.f;
+        memcpy(pages + 0x2f01, cst, sizeof cst);
+        assert(vs_issue(d,&call) == ND2_OK);
+        for (unsigned y=0;y<8;++y) for (unsigned x=0;x<8;++x) {
+            unsigned n = y*ND2_GPU_PITCH + x;
+            bool inside = x && y && x < 7 && y < 7;
+            assert(d->gpu[n] == (inside ? k ? 0xf800 : 0x07e0 : 31));
+            assert(d->gpu[ND2_GPU_WORDS+n] == (inside ? 16384 : 0));
+        }
+    }
+    cst[0].z = 0;
+    code.size = RS8_VS20;
+    memcpy(code.code, &h, sizeof h);
+    memcpy((BYTE *)m->pages + 0xdff, &code, sizeof code);
+    memcpy(pages + 0x2f01, cst, sizeof cst);
+    memcpy(pages + 5, body, sizeof body);
     // Repeat the clipped quad using three simultaneous streams. X
     // crosses a page, Y has a prefix and Z has zero stride.
     BYTE descriptor[ND2_PAGE] = {0};

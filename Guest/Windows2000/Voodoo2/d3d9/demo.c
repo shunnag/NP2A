@@ -19,7 +19,7 @@ static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
-static BOOL autogen, volume_formats, blocks;
+static BOOL autogen, volume_formats, blocks, vs2x;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -33,7 +33,8 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        VOL_DYNAMIC, VOL_MANAGED, VOL_DIRTY, VOL_MIP, VOL_SYSTEM, VOL_LINEAR,
        AUTO_DYNAMIC, AUTO_WRITE, AUTO_MANAGED, AUTO_POINT, AUTO_FILL,
        CUBE_DYNAMIC, CUBE_WRITE, CUBE_MANAGED, CUBE_POINT, CUBE_FILL, CUBE_MIP,
-       VFMT_FIRST, VFMT_LAST = VFMT_FIRST + 8, BLOCK_FIRST, BLOCK_LAST = BLOCK_FIRST + 5 };
+       VFMT_FIRST, VFMT_LAST = VFMT_FIRST + 8, BLOCK_FIRST, BLOCK_LAST = BLOCK_FIRST + 5,
+       VS_BRANCH, VS_MASK, VS_LOOP };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -144,6 +145,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "ps13.inc"
 #include "ps14.inc"
 #include "vs20.inc"
+#include "vs2x.inc"
 #include "npot.inc"
 #include "ps20.inc"
 #include "output.inc"
@@ -184,7 +186,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass >= BLOCK_FIRST) rgb = block_color(pass, x, y);
+            if (pass >= VS_BRANCH) rgb = vs2x_color(pass, x, y);
+            else if (pass >= BLOCK_FIRST) rgb = block_color(pass, x, y);
             else if (pass >= VFMT_FIRST) rgb = volume_format_color(pass, x, y);
             else if (pass >= AUTO_DYNAMIC) rgb = auto_color(pass, x);
             else if (pass >= VOL_DYNAMIC) rgb = volume_color(pass, x, y);
@@ -323,7 +326,8 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {BLOCK_FIRST, BLOCK_FIRST+1, BLOCK_FIRST+2,
+    static const unsigned tests[] = {VS_BRANCH, VS_MASK, VS_LOOP,
+                                     BLOCK_FIRST, BLOCK_FIRST+1, BLOCK_FIRST+2,
                                      BLOCK_FIRST+3, BLOCK_FIRST+4, BLOCK_LAST,
                                      VFMT_FIRST, VFMT_FIRST+1, VFMT_FIRST+2,
                                      VFMT_FIRST+3, VFMT_FIRST+4, VFMT_FIRST+5,
@@ -339,7 +343,7 @@ static BOOL mode(IDirect3D9 *api)
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -383,7 +387,8 @@ static BOOL mode(IDirect3D9 *api)
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = pass >= BLOCK_FIRST ? draw_blocks(pass) :
+        BOOL ok = pass >= VS_BRANCH ? draw_vs2x(pass) :
+                  pass >= BLOCK_FIRST ? draw_blocks(pass) :
                   pass >= VFMT_FIRST ? draw_volume_formats(pass) :
                   generate ? draw_autogen(pass) :
                   pass >= VOL_DYNAMIC ? draw_volume(pass) :
@@ -435,6 +440,8 @@ static BOOL run(IDirect3D9 *api)
     if (mrt && (caps.NumSimultaneousRTs < 4 ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS) ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING))) TRY("MRT caps", D3DERR_NOTAVAILABLE);
+    if (vs2x && (!(caps.VS20Caps.Caps & D3DVS20CAPS_PREDICATION) || caps.VS20Caps.NumTemps < 32 ||
+                 caps.VS20Caps.DynamicFlowControlDepth < 24)) TRY("vs_2_x caps", D3DERR_NOTAVAILABLE);
     if (vs20 && (caps.VertexShaderVersion < D3DVS_VERSION(2, 0) || caps.MaxVertexShaderConst < 256 ||
                  caps.MaxStreams < 8 || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_FOGANDSPECULARALPHA) ||
                  caps.VS20Caps.NumTemps < 12 || caps.VS20Caps.StaticFlowControlDepth < 4 ||
@@ -529,7 +536,7 @@ void start(void)
         PROBE("aniso", aniso), PROBE("scanout", scanout), PROBE("clip", planes),
         PROBE("formats", formats), PROBE("event", event_queries), PROBE("occlusion", occlusion),
         PROBE("mrt", mrt), PROBE("volume", volumes), PROBE("autogen", autogen),
-        PROBE("volfmt", volume_formats), PROBE("blocks", blocks)
+        PROBE("volfmt", volume_formats), PROBE("blocks", blocks), PROBE("vs2x", vs2x)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
@@ -585,6 +592,7 @@ void start(void)
     BOOL ok = api && run(api);
     release_volumes();
     release_blocks();
+    for (unsigned k = 0; k < 3; ++k) if (varying_vs[k]) IDirect3DVertexShader9_Release(varying_vs[k]);
     release_autogen();
     if (managed_volume) IDirect3DVolumeTexture9_Release(managed_volume);
     if (volume_shader) IDirect3DPixelShader9_Release(volume_shader);
@@ -627,7 +635,7 @@ void start(void)
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",
                       frames, samples, lockz ? "D16 lock" : stencil ? "D24S8" : "D16", software ? "software" : "hardware",
-                      vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
+                      vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
                       scanout ? "\r\nScan lines, vertical blank and flip intervals OK" : "");

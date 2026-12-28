@@ -1,9 +1,11 @@
-// DDI 9 vs_2_0. Copy parameter words while the DP2 stream is pinned.
+// DDI 9 vs_2_0 and vs_2_x. Copy parameter words while the DP2 stream is pinned.
 // Neither DEF data nor comment payloads consume executable space.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static BOOL vs_code20(VertexFunction20 *s, const BYTE *p, unsigned bytes)
+static BOOL vs_code20(VertexFunction20 *s, const BYTE *p, unsigned bytes, BOOL allow_2x)
 {
-    if (bytes < 8 || wide(p) != RS8_VS20) return FALSE;
+    if (bytes < 8) return FALSE;
+    DWORD model = wide(p);
+    if (model != RS8_VS20 && model != RS8_VS2X) return FALSE;
     unsigned inputs = 0;
     p += 4;
     bytes -= 4;
@@ -15,12 +17,19 @@ static BOOL vs_code20(VertexFunction20 *s, const BYTE *p, unsigned bytes)
             // independently performs the same validation before drawing.
             RS8VS20Program *check = EngAllocMem(0, sizeof(*check), 0x32465352);
             if (!check) return FALSE;
-            BOOL ok = rs8_vs20_decode(check, s->words, s->count, inputs);
+            BOOL ok = rs8_vs20_decode_mode(check, s->words, s->count, inputs, model == RS8_VS2X);
+            // Direct3D 9 on NT5 rewrites vs_2_x to 0xfffe0200 before
+            // CREATE_FUNC9, retaining r31, p0 and the flow instructions.
+            // Keep ordinary vs_2_0 on its original register path.
+            if (!ok && allow_2x && model == RS8_VS20) {
+                ok = rs8_vs20_decode_mode(check, s->words, s->count, inputs, 1);
+                if (ok) model = RS8_VS2X;
+            }
             EngFreeMem(check);
-            if (ok) s->base.shader.code.size = RS8_VS20;
+            if (ok) s->base.shader.code.size = model;
             return ok;
         }
-        unsigned n = (1 + (t >> 24)) * 4;
+        unsigned n = (1 + ((t >> 24) & 15)) * 4;
         if ((t & 0x8000ffffu) == 0xfffe) {
             n = (1 + (t >> 16)) * 4;
             if (n > bytes) return FALSE;

@@ -81,24 +81,56 @@ static inline RS8Vec rs8_vs20_math(const RS8VS20 *vs, const RS8VSInstruction *i,
     }
 }
 
-// A dry run (r == NULL) checks the complete uniform path before any
-// vertex fetch. A subroutine may use the caller's aL. REP preserves it.
+static inline unsigned rs8_vs2x_mask(unsigned pred, unsigned p0)
+{
+    unsigned sw = pred & 7;
+    if (!sw) return 15;
+    if (pred & 8) p0 ^= 15;
+    return sw == 5 ? p0 : (p0 >> (sw-1) & 1) * 15;
+}
+
+static inline unsigned rs8_vs2x_compare(const RS8VS20 *vs, const RS8VSInstruction *i,
+                                       const RS8Vec *r, const int address[5])
+{
+    RS8Vec a = rs8_vs20_arg(vs, r, address, i->arg[0]);
+    RS8Vec b = rs8_vs20_arg(vs, r, address, i->arg[1]);
+    unsigned bits = 0;
+    for (unsigned k = 0; k < 4; ++k) {
+        bool pass;
+        switch (i->result) {
+        case 1: pass = a[k] > b[k]; break;
+        case 2: pass = a[k] == b[k]; break;
+        case 3: pass = a[k] >= b[k]; break;
+        case 4: pass = a[k] < b[k]; break;
+        case 5: pass = a[k] != b[k]; break;
+        default: pass = a[k] <= b[k]; break;
+        }
+        bits |= (unsigned)pass << k;
+    }
+    return bits;
+}
+
+// For vs_2_0 a dry run (r == NULL) can check the entire uniform path.
+// With vs_2_x the path and predicate are local to each vertex. Keep
+// execution limits active even when a branch or a call is taken late.
 static bool rs8_vs20_run(const RS8VS20 *vs, RS8Vec *r)
 {
-    typedef struct { int saved, step; unsigned left; } Loop;
+    typedef struct { int saved, step; unsigned left, end; } Loop;
     Loop loops[RS8_VS20_DEPTH];
-    unsigned back[RS8_VS20_DEPTH], depth = 0, calls = 0, budget = RS8_VS20_EXEC;
+    unsigned back[RS8_VS20_DEPTH], depth = 0, calls = 0, budget = RS8_VS20_EXEC, p0 = 0;
     int address[5] = {0};
     const RS8VS20Program *p = &vs->program;
+    if (p->extended && !r) return false;
     for (unsigned pc = 0; pc < p->count;) {
+        unsigned pred = p->predicate[pc];
         const RS8VSInstruction *i = &p->instruction[pc++];
-        unsigned cost = rs8_vs20_cost(i->op);
+        unsigned cost = rs8_vs20_cost(i->op) + (pred && rs8_vs20_sources(i->op));
         if (budget < cost) return false;
         budget -= cost;
         switch (i->op) {
         case 0: case 43: break;
         case 25: case 26:
-            if (i->op == 26 && !rs8_vs20_cond(vs, i->arg[1])) break;
+            if (i->op == 26 && !(pred ? rs8_vs2x_mask(pred, p0) : rs8_vs20_cond(vs, i->arg[1]))) break;
             if (calls == RS8_VS20_DEPTH) return false;
             back[calls++] = pc;
             pc = i->arg[0];
@@ -112,7 +144,7 @@ static bool rs8_vs20_run(const RS8VS20 *vs, RS8Vec *r)
             if (!v[0]) { pc = i->arg[1]; break; }
             if (v[0] > 255 || depth == RS8_VS20_DEPTH) return false;
             Loop *loop = &loops[depth++];
-            *loop = (Loop){address[4], 0, v[0]};
+            *loop = (Loop){address[4], 0, v[0], i->arg[1]};
             if (i->op == 27) {
                 if (v[1] > 255 || v[2] + 128u > 255) return false;
                 address[4] = (int)v[1];
@@ -128,14 +160,31 @@ static bool rs8_vs20_run(const RS8VS20 *vs, RS8Vec *r)
             } else address[4] = loops[--depth].saved;
             break;
         case 40:
-            if (!rs8_vs20_cond(vs, i->arg[0])) pc = i->arg[1];
+            if (!(pred ? rs8_vs2x_mask(pred, p0) : rs8_vs20_cond(vs, i->arg[0]))) pc = i->arg[2];
             break;
-        case 42: pc = i->arg[1]; break;
+        case 41:
+            if (!(rs8_vs2x_compare(vs, i, r, address) & 1)) pc = i->arg[2];
+            break;
+        case 42: pc = i->arg[2]; break;
+        case 44: case 45: case 96:
+            if (i->op == 45 && !(rs8_vs2x_compare(vs, i, r, address) & 1)) break;
+            if (i->op == 96 && !rs8_vs2x_mask(pred, p0)) break;
+            if (!depth) return false;
+            pc = loops[--depth].end;
+            address[4] = loops[depth].saved;
+            break;
+        case 94: {
+            unsigned value = rs8_vs2x_compare(vs, i, r, address);
+            p0 = (p0 & ~i->mask) | (value & i->mask);
+            break;
+        }
         default:
             if (r) {
+                unsigned mask = i->mask & rs8_vs2x_mask(pred, p0);
+                if (!mask) break;
                 RS8Vec v = rs8_vs20_math(vs, i, r, address);
-                if (i->result != RS8_VS_ADDR) rs8_write_mask(r + i->result, v, i->mask);
-                else for (unsigned j = 0; j < 4; ++j) if (i->mask & (1u << j)) {
+                if (i->result != RS8_VS_ADDR) rs8_write_mask(r + i->result, v, mask);
+                else for (unsigned j = 0; j < 4; ++j) if (mask & (1u << j)) {
                     // No legal base constant can offset a larger index.
                     address[j] = fabsf(v[j]) <= 256.f ? (int)__builtin_roundevenf(v[j]) : 257;
                 }
@@ -160,7 +209,9 @@ static bool rs8_vs20_read(ND2 *cmd, const RS8VSBinding *binding, const RS8VSCode
         if (n > RS8_VS20_PAGE) n = RS8_VS20_PAGE;
         if (!nd2_request(cmd, words + k, 4*n)) return false;
     }
-    if (!rs8_vs20_decode(&extended->program, words, h->words, used) || !rs8_vs20_run(extended, NULL))
+    bool varying = code->size == RS8_VS2X;
+    if (!rs8_vs20_decode_mode(&extended->program, words, h->words, used, varying) ||
+        (!varying && !rs8_vs20_run(extended, NULL)))
         return false;
     cmd->state.address = binding->constants;
     _Static_assert(sizeof extended->c == sizeof(RS8VS20Constants), "vertex 2.0 constants");

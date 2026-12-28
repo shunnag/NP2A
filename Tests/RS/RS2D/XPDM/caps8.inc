@@ -252,7 +252,11 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 out.common.PrimitiveMiscCaps |= 0x2000; // _NT_D3DPMISCCAPS_FOGINFVF
                 out.common.VertexShaderVersion = RS8_VS20;
                 out.common.MaxVertexShaderConst = RS8_VS20_CONSTANTS;
-                out.vs20[2] = 12; // NumTemps, no dynamic control flow
+                // The reported version stays at vs_2_0. These optional
+                // capabilities let the runtime accept a vs_2_x program.
+                out.vs20[0] = primary->vs2x ? 1 : 0; // PREDICATION
+                out.vs20[1] = primary->vs2x ? RS8_VS2X_DEPTH : 0;
+                out.vs20[2] = primary->vs2x ? RS8_VS2X_TEMPS : 12;
                 out.vs20[3] = RS8_VS20_DEPTH;
                 out.maxVS = RS8_VS20_EXEC;
             }

@@ -143,7 +143,7 @@ static bool rs8_vs_open(ND2 *d, const RS8VSBinding *b, unsigned stride, RS8VS *v
     RS8VSCode code;
     cmd.state.address = b->program;
     if (!nd2_request(&cmd, &code, sizeof code)) return false;
-    if (code.size == RS8_VS20)
+    if (code.size == RS8_VS20 || code.size == RS8_VS2X)
         return rs8_vs_inputs(vs, &code, stride) && rs8_vs20_read(&cmd, b, &code, vs, extra);
     if (!rs8_vs_compile(vs, &code, stride)) return false;
     cmd.state.address = b->constants;
@@ -156,7 +156,10 @@ static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, u
 {
     // Match vsStep for mad and the last component of dp4 and matrices.
 #pragma clang fp contract(off)
-    RS8Vec r[RS8_VS_ADDR] = {0};
+    RS8Vec r[RS8_VS2X_END];
+    memset(r, 0, sizeof(*r) * RS8_VS_ADDR);
+    if (vs->extended && vs->extended->program.extended)
+        memset(r + RS8_VS2X_R, 0, sizeof(*r) * RS8_VS2X_TEMPS);
     int address = 0;
     if (size) r[RS8_VS_SIZE].x = *size;
     r[RS8_VS_COLOR] = r[RS8_VS_FOG] = (RS8Vec)1.f;
