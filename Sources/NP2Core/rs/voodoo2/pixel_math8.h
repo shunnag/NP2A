@@ -320,12 +320,8 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
     RS8Color lod = f->lod;
     RS8UV high = {0.f, 0.f};
     int wide = !PS_DIRECT && m->program.phase14;
-    float denominator = weights.x + weights.y + weights.z;
     for (unsigned j = 0; j < (wide ? m->program.addressing : 4u); ++j) {
-        // Divide after interpolation. Normalizing each weight separately
-        // can turn a constant 0.5 into the texel just before the boundary.
-        tc[j] = weights.x * f->v[0].t[j] + weights.y * f->v[1].t[j] + weights.z * f->v[2].t[j];
-        if (perspective) tc[j] = PS_DIVIDE(tc[j], denominator);
+        tc[j] = rs8_ps14_coord(f, j, weights, perspective, step, 0);
         grad[j] = PS_SPLAT(0.f);
         if (!PS_DIRECT && (m->program.samples & (1u << j)) && PS_MIN_FILTER(m->map[j].stage) > 3)
             grad[j] = rs8_quad_gradient(step, f->v[0].t[j].xy, f->v[1].t[j].xy, f->v[2].t[j].xy);

@@ -17,7 +17,7 @@ typedef struct Staging9 {
     const void *local;
     DWORD key;
     BOOL plain;
-    unsigned depth, cube_face;
+    unsigned depth, cube_face, volume_layout;
     RS8Image image;
 } Staging9;
 enum { STAGING_BUCKETS = 256 };
@@ -69,6 +69,7 @@ static BOOL stage_image9(const void *local, DWORD key, const RS8Image *image)
     vertex_copy8(&(*slot)->image, image, sizeof *image);
     (*slot)->plain = FALSE;
     (*slot)->depth = (*slot)->cube_face = 0;
+    (*slot)->volume_layout = 1; // Dimensions in texels unless a volume reports block rows.
     return TRUE;
 }
 

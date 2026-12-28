@@ -29,7 +29,8 @@ static inline RS8Color rs8_volume_level(PS_SHARED const unsigned char *ram, PS_S
     unsigned height = m->face[0].height >> level, depth = m->depth >> level;
     if (!depth) depth = 1;
     // Volume dimensions fit the ordinary pitch array, including 1x1xN.
-    unsigned slice = m->face[0].pitch[level] * (height ? height : 1);
+    unsigned rows = rs8_rows(m->face[0].format, height ? height : 1);
+    unsigned slice = m->face[0].pitch[level] * rows;
     float p = z * (float)depth - (linear ? .5f : 0.f);
     int index = (int)PS_FLOOR(p);
     int lo = rs8_wrap(index, (int)depth, m->address_w);

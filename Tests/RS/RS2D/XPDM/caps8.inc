@@ -328,7 +328,12 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         // On entry the first DWORD of the union contains dwDXVersion.
         // Older runtimes request the same formats through GetDriverInfo2.
         if (primary && primary->ddi9 && args[5] >= 0x900) {
-            if (primary->volume && rs8_volume_format(format)) f.dwOperations |= D3DFORMAT_OP_VOLUMETEXTURE;
+            // GET_FORMAT also enumerates D16 and optionally D24S8 before
+            // the channel textures. Their indices are not RS8 formats.
+            unsigned image = format > traditional ? RS8_L8 + args[4] - traditional :
+                             format < FORMATS ? format : 0;
+            if (primary->volume && rs8_volume_format(image, primary->volume_formats))
+                f.dwOperations |= D3DFORMAT_OP_VOLUMETEXTURE;
             if (primary->autogen && rs8_auto_format(format)) f.dwOperations |= D3DFORMAT_OP_AUTOGENMIPMAP;
             if (primary->srgb && rs8_srgb_format(format)) {
                 f.dwOperations |= D3DFORMAT_OP_SRGBREAD;

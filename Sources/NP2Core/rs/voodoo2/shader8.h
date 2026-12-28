@@ -108,6 +108,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (f >= 5) return rgba(*(device const uint *)p | (f == 5 ? 0xff000000u : 0u));
         return expand(*(device const ushort *)p, f);
     }
+    inline bool blockFormat(uint f) { return f >= 10 && f <= 14; }
+    inline uint rs8_rows(uint f, uint h) { return blockFormat(f) ? (h + 3) / 4 : h; }
     inline float4 unpackTexel(device const uchar *p, uint f, uint pitch, uint x, uint y) {
         if (directDXT5) f = 14;
         if (variant == 9) f = 10;
@@ -115,7 +117,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             return rgba(*(device const uint *)(p + pitch * y + 4 * x));
         if (variant == 11) f = 10;
         if (rgb565) return expand(*(device const ushort *)(p + pitch * y + 2 * x), 1);
-        if (!withDXT || f < 10 || f > 14) {
+        if (!withDXT || !blockFormat(f)) {
             uint bytes = f >= RS8_L8 ? rs8_channel_bytes(f) : f == 5 || f == 6 || f == 9 || f > 15 ? 4 : 2;
             return texel(p + pitch * y + bytes * x, f);
         }

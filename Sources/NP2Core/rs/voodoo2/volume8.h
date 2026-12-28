@@ -23,9 +23,17 @@ static inline unsigned rs8_sampler_mask(unsigned mask)
     return mask | (mask << 16);
 }
 
-static inline int rs8_volume_format(unsigned format)
+static inline int rs8_volume_format(unsigned format, int extended)
 {
-    return format == RS8_X8888 || format == RS8_8888;
+    if (format == RS8_X8888 || format == RS8_8888) return 1;
+    // Only ordinary colour samples, never signed bump data or depth.
+    return extended && rs8_matches_image(2, format);
+}
+
+static inline unsigned rs8_volume_row(unsigned format, unsigned width)
+{
+    unsigned block = rs8_block_bytes(format);
+    return block ? block * ((width + 3) / 4) : rs8_pixel_bytes(format) * width;
 }
 
 static inline int rs8_volume_extent(unsigned size)
@@ -42,14 +50,16 @@ static inline unsigned rs8_volume_dim(unsigned size, unsigned level)
 static inline int rs8_volume_valid(const RS8Image *s, unsigned depth, unsigned first, unsigned end)
 {
     if (!rs8_volume_extent(s->width) || !rs8_volume_extent(s->height) || !rs8_volume_extent(depth) ||
-        !rs8_volume_format(s->format) || !s->levels || s->levels > RS8_LODS) return 0;
-    unsigned step = rs8_pixel_bytes(s->format);
+        !rs8_volume_format(s->format, 1) || !s->levels || s->levels > RS8_LODS) return 0;
+    unsigned block = rs8_block_bytes(s->format);
+    unsigned align = block ? 4 : rs8_pixel_bytes(s->format);
     for (unsigned i = 0; i < s->levels; ++i) {
         unsigned w = rs8_volume_dim(s->width, i), h = rs8_volume_dim(s->height, i);
         unsigned d = rs8_volume_dim(depth, i), pitch = s->pitch[i], at = s->offset[i];
         // The upper bounds make the product fit even with row padding.
-        if (at < first || at > end || ((at | pitch) & (step - 1)) ||
-            pitch < step * w || pitch > RS8_TEXTURE_PITCH || pitch * h * d > end - at) return 0;
+        if (at < first || at > end || (at & (align - 1)) || (pitch & ((block ? block : align) - 1)) ||
+            pitch < rs8_volume_row(s->format, w) || pitch > RS8_TEXTURE_PITCH ||
+            pitch * rs8_rows(s->format, h) * d > end - at) return 0;
         if (w == 1 && h == 1 && d == 1 && i + 1 < s->levels) return 0;
     }
     return 1;

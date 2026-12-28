@@ -1,12 +1,13 @@
 // Distinguish channel order, undefined components and pitched rows on
 // the real runtime. The right half of each strip displays replicated A.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static const struct {
+typedef struct {
     D3DFORMAT format;
     unsigned bytes;
     DWORD texel, argb, zero, ones;
     const char *name;
-} channel_cases[] = {
+} TextureCase;
+static const TextureCase channel_cases[] = {
     {D3DFMT_L8,       1, 0xd7,       0xffd7d7d7, 0xff000000, ~0u, "L8"},
     {D3DFMT_A8,       1, 0x93,       0x93000000, 0, 0xff000000, "A8"},
     {D3DFMT_A4L4,     1, 0xb3,       0xbb333333, 0, ~0u, "A4L4"},

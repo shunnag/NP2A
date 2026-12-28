@@ -1183,7 +1183,8 @@ int main(void)
     for (unsigned i = 0; i < 64; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, i & 16, i & 32, false);
     for (unsigned i = 0; i < 32; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, false, i & 16, true);
     for (unsigned i = 0; i < 120; ++i)
-        volume_program(i%4, 1 + (i/4)%5, (i/20)%3, i >= 60);
+        volume_program(i%4, 1 + (i/4)%5, (i/20)%3, i >= 60, 0, 0, false);
+    volume_formats();
     puts("RS-GPU volumes: 122880 pixels, five W modes, depth-only LOD and replay exact");
     puts("RS-GPU: ps_2_0 MRT colour masks, blend, TEXKILL, counts and failed GPU recovery OK");
     puts("RS-GPU occlusion after TEXKILL, 6144 samples exact on CPU, Metal and failed submissions");

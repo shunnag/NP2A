@@ -317,15 +317,16 @@ with TemporaryDirectory() as folder:
             else:
                 assert not (late or off or diff)
     for sw, total in ((False, 5388), (True, 5457)):
-        for count, mrt, volume, auto in ((False, False, False, False), (True, False, False, False),
-                                         (True, True, False, False), (True, True, True, False),
-                                         (True, True, True, True)):
+        for stage in range(6):
+            count, mrt, volume, auto, volfmt = (stage > i for i in range(5))
             flags = {name: True for name in app["DX9_PROBES"]}
             flags["occlusion"], flags["mrt"], flags["volume"] = count, mrt, volume
-            flags["autogen"] = auto
-            faces = total + 36 * count + 48 * mrt + 84 * volume + 492 * auto
+            flags["autogen"], flags["volfmt"] = auto, volfmt
+            faces = total + 36 * count + 48 * mrt + 84 * volume + 492 * auto + 4536 * volfmt
+            ends = 315 + 36 * volume + 66 * auto + 54 * volfmt
+            draws = 1239 + 42 * volume + 246 * auto + 2268 * volfmt
             for direct in (0, 2, 108):
-                (path / "log").write_text(f"RS8 ends={315+36*volume+66*auto} draws={1239+42*volume+246*auto} "
+                (path / "log").write_text(f"RS8 ends={ends} draws={draws} "
                                           f"batches=300 metal={faces - direct} "
                                           f"direct={direct} replays=0 replayed=0 refused=0\n")
                 try:
@@ -340,7 +341,7 @@ with TemporaryDirectory() as folder:
                                   "replays=0 replayed=0 refused=0\n")
         try:
             app["check_raster"](path, 0, "metal", d3d9=True, software=True,
-                                **{name: name not in ("volume", "autogen") for name in app["DX9_PROBES"]})
+                                **{name: name not in ("volume", "autogen", "volfmt") for name in app["DX9_PROBES"]})
         except SystemExit as error:
             assert not valid and "Incomplete RS8 draw stream" in str(error)
         else:
@@ -524,6 +525,7 @@ with TemporaryDirectory() as folder:
     assert "private" not in message and "920.2 s" in message
     assert "signal 9" in app["playback_failure"](failed, -9, 45)
     assert "without a report" in app["playback_failure"](failed, 0, 45)
+    assert "test log missing" in app["playback_failure"](Path(folder) / "missing", 2, 45)
     probe9 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                              "--renderer", "cpu", "--rsdx9-sw"])
     assert probe9.rsdx9_fd == probe9.probe_frame == 13900
@@ -598,13 +600,16 @@ with TemporaryDirectory() as folder:
     assert event.rsdx9_mode == "event" and event.rsdx9_formats and not event.rsdx9_occlusion
     occlusion = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-occlusion"])
     assert occlusion.rsdx9_mode == "occlusion"
-    assert all(getattr(occlusion, "rsdx9_" + name) == (name not in ("mrt", "volume", "autogen")) for name in app["DX9_PROBES"])
+    assert all(getattr(occlusion, "rsdx9_" + name) == (name not in ("mrt", "volume", "autogen", "volfmt"))
+               for name in app["DX9_PROBES"])
     mrt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-mrt"])
     assert mrt.rsdx9_mode == "mrt" and not mrt.rsdx9_volume and mrt.rsdx9_mrt and mrt.rsdx9_occlusion
     volume = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-volume"])
     assert volume.rsdx9_mode == "volume" and not volume.rsdx9_autogen and volume.rsdx9_mrt
     auto = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-autogen"])
-    assert auto.rsdx9_mode == "autogen" and all(getattr(auto, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert auto.rsdx9_mode == "autogen" and auto.rsdx9_volume and not auto.rsdx9_volfmt
+    vfmt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-volfmt"])
+    assert vfmt.rsdx9_mode == "volfmt" and all(getattr(vfmt, "rsdx9_" + name) for name in app["DX9_PROBES"])
     base_scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                  "--rsdx9-raster", "--rsdx9-sw"])
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
@@ -628,7 +633,7 @@ with TemporaryDirectory() as folder:
     assert res.rsdx9_aa and res.rsdx9_resolve and res.rsdx9_mode == "resolvealpha"
     rgb = app["options"]([*window_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-aargb"])
     assert rgb.rsdx9_aa and rgb.rsdx9_aawin and rgb.rsdx9_mode == "aargb"
-    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 339-24
+    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 393-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window

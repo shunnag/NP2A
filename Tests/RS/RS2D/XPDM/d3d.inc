@@ -252,6 +252,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->vs20 = primary->vs20;
         owner->ps20 = primary->ps20;
         owner->volume = primary->volume;
+        owner->volume_formats = primary->volume_formats;
         owner->autogen = primary->autogen;
         owner->output_ops = primary->output_ops;
         owner->output9 = primary->output9;
@@ -335,10 +336,10 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
         // can arrive between ContextDestroy and the next ContextCreate.
         BOOL staging = g && g->fpVidMem && (s->ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY) &&
                        (s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && !(cube_flags8(s) & DDSCAPS2_CUBEMAP);
-        unsigned depth = 0;
+        unsigned depth = 0, volume_layout = 1;
 #ifdef RS_XPDM_DDI9
         if (staging && (cube_flags8(s) & DDSCAPS2_VOLUME)) {
-            staging = record_volume9(primary, s, &image, DDSCAPS_SYSTEMMEMORY);
+            staging = record_volume9(primary, s, &image, DDSCAPS_SYSTEMMEMORY, &volume_layout);
             depth = volume_depth9(s);
         } else
 #endif
@@ -372,6 +373,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             Staging9 *entry = *staged9(d->lpDDLcl, handle);
             entry->plain = offscreen;
             entry->depth = depth;
+            entry->volume_layout = volume_layout;
         }
         // An unmap retires just the staging descriptor. In particular,
         // a queued system release cannot evict a newer local cube face.

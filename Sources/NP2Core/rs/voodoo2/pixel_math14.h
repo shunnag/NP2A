@@ -17,6 +17,13 @@ static inline RS8Color rs8_ps14_coord(PS_SHARED const RS8PSFace *f, unsigned uni
     RS8Color a = f->v[0].t[unit], b = f->v[1].t[unit], c = f->v[2].t[unit];
     RS8Color p = w.x * a + w.y * b + w.z * c;
     if (perspective) p = PS_DIVIDE(p, w.x + w.y + w.z);
+    // A constant component is exact, even if the other components vary.
+    // Rounded weights can turn 0.75 into the previous point sample on
+    // a 32x18 strip. Preserve the original value without biasing edges.
+    if (a.x == b.x && a.x == c.x) p.x = a.x;
+    if (a.y == b.y && a.y == c.y) p.y = a.y;
+    if (a.z == b.z && a.z == c.z) p.z = a.z;
+    if (a.w == b.w && a.w == c.w) p.w = a.w;
     if (lane == 1) p += step.x * (b - a) + step.y * (c - a);
     if (lane == 2) p += step.z * (b - a) + step.w * (c - a);
     return p;

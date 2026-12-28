@@ -1,6 +1,144 @@
 // Exercise the D3D9 volume BLT at all byte alignments. The runtime
 // sends the first level and the driver must derive the smaller boxes.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static void test_volume_rows9(void)
+{
+    RS8Image image = {.width=8,.height=8,.levels=1,.format=RS8_DXT1,.offset={FB_SIZE},.pitch={16}};
+    const DWORD x = 4 | (4 << 16), y = 8 | (8 << 16);
+    assert(volume_lock_offset9(&image,16,32,x,4,y,8) == FB_SIZE+152);
+    assert(!volume_lock_offset9(&image,16,32,x+1,4,y,8));
+    assert(!volume_lock_offset9(&image,16,32,x,4,y,6));
+    assert(!volume_lock_offset9(&image,16,32,x,4,y+(9<<16),8));
+    assert(!volume_lock_offset9(&image,16,32,x,4,y-(4<<16),8));
+    assert(!volume_lock_offset9(&image,16,128,x,4,y,8));
+    image.format = RS8_L16;
+    assert(volume_lock_offset9(&image,16,128,x,4,y,8) == FB_SIZE+584);
+    assert(volume_lock_offset9(&image,16,128,1,3,5|(1<<16),8) == FB_SIZE+50);
+    image.width = image.height = 2;
+    image.format = RS8_DXT5;
+    image.offset[0] = VRAM-64;
+    assert(volume_lock_offset9(&image,4,16,3<<16,0,2|(4<<16),2) == VRAM-16);
+    image.offset[0] += 4;
+    assert(!volume_lock_offset9(&image,4,16,3<<16,0,2|(4<<16),2));
+    // Untyped system DXT surfaces can be wider than the maximum volume,
+    // and the reported byte width stops halving at one whole block.
+    for (unsigned block = 8; block <= 16; block *= 2) {
+        Staging9 from = {.depth=128,.volume_layout=1|8|16};
+        RS8Image *raw = &from.image;
+        raw->width = block * 32;
+        raw->height = 32;
+        unsigned base = 0x10000;
+        for (unsigned i = 0; i < 8; ++i) {
+            unsigned blocks = i < 5 ? 32 >> i : 1;
+            unsigned bytes = block * blocks;
+            assert(rs8_append_level(raw, base, bytes));
+            from.volume_layout &= volume_layout9(raw,i,bytes,blocks,bytes);
+            base += bytes * blocks * (128 >> i);
+        }
+        assert(from.volume_layout == block);
+        assert(!volume_layout9(raw,1,32*block,16,32*block));
+        assert(!volume_layout9(raw,0,32*block,31,32*block));
+        RS8Image im;
+        unsigned fmt = block == 8 ? RS8_DXT1 : RS8_DXT5;
+        assert(volume_source9(&im,&from,fmt) && im.width == 128 && im.height == 128 && im.levels == 8);
+        assert(im.pitch[0] == 32*block && im.pitch[7] == block && im.offset[7] == base-block);
+        assert(!volume_source9(&im,&from,block == 8 ? RS8_DXT5 : RS8_DXT1));
+        assert(!volume_source9(&im,&from,RS8_L8));
+        raw->offset[7] = 0x7fff0000-block+4;
+        assert(!volume_source9(&im,&from,fmt));
+    }
+}
+
+static void test_volume_formats9(Frame *f)
+{
+    test_volume_rows9();
+    enum { IN = 0x360000, OUT = FB_SIZE + 4096 };
+    const DWORD full[] = {0x1003f,11,10, 0,0,0, 0,0,8,8,0,16, 0};
+    const DWORD box[] = {0x1003f,11,10, 4,4,12, 4,4,8,8,12,14, 0};
+    unsigned formats = 0;
+    for (unsigned fmt = 0; fmt <= RS8_CHANNEL_END; ++fmt) {
+        int legacy = fmt == RS8_8888 || fmt == RS8_X8888;
+        assert(rs8_volume_format(fmt, 0) == legacy);
+        if (!rs8_volume_format(fmt, 1)) continue;
+        ++formats;
+        DWORD local = 0;
+        memset(f,0,sizeof *f);
+        f->dd_local = &local;
+        f->ps20 = f->address_modes = f->volume = TRUE;
+        unsigned block = fmt == RS8_DXT1 ? 8 : fmt >= RS8_DXT2 && fmt <= RS8_DXT5 ? 16 : 0;
+        unsigned step = block ? block : rs8_pixel_bytes(fmt);
+        RS8Image src = {.width=8,.height=8,.levels=5,.format=fmt};
+        unsigned end = IN;
+        for (unsigned i = 0; i < 5; ++i) {
+            unsigned n = i < 3 ? 8 >> i : 1, units = block ? (n+3)/4 : n;
+            src.offset[i] = end;
+            src.pitch[i] = units * step + 16;
+            end += src.pitch[i] * units * (16 >> i);
+        }
+        assert(rs8_volume_valid(&src,16,IN,end) && !rs8_volume_valid(&src,16,IN,end-1));
+        RS8Image bad = src;
+        bad.pitch[3] = step-1;
+        assert(!rs8_volume_valid(&bad,16,IN,end));
+        bad = src;
+        if (step > 1) {
+            ++bad.offset[1];
+            assert(!rs8_volume_valid(&bad,16,IN,end));
+        }
+        assert(stage_image9(&local,10,&src));
+        (*staged9(&local,10))->depth = 16;
+        RS8Image *dest = replace8(f,11);
+        *dest = (RS8Image){.width=8,.height=8,.format=fmt,.levels=1,.offset={OUT},.pitch={64}};
+        unsigned slot = dest - f->images;
+        f->volume_depth[slot] = 16;
+        f->volume_count = 1;
+        RS8Image layout = *dest;
+        unsigned bytes = volume_storage9(&layout,16);
+        unsigned tail = step < 4 ? 4 : step;
+        assert(bytes && layout.levels == 5 && layout.offset[4] == OUT + bytes - tail);
+        if (block) assert(bytes == 64*2*16 + step*(8+4+2+1));
+        f->mip_bytes[slot] = bytes;
+        transfers9 = 0;
+        if (!legacy) assert(!block_send8(f,full,sizeof full,0) && !transfers9 && dest->levels == 1);
+        f->volume_formats = TRUE;
+        assert(block_send8(f,full,sizeof full,1) && transfers9 == 5 && dest->levels == 5);
+        assert(copies9[0].rows == (block ? 2 : 8) && copies9[0].slices == 16);
+        assert(copies9[0].out_slice == 64 * (block ? 2 : 8));
+        assert(copies9[4].bytes == step && copies9[4].destination == OUT + bytes - tail);
+        assert(block_send8(f,box,sizeof box,3) && transfers9 == 5);
+        unsigned start = block ? 1 : 4;
+        assert(copies9[0].source == IN + 12*copies9[0].in_slice + start*(src.pitch[0]+step));
+        assert(copies9[0].destination == OUT + 12*copies9[0].out_slice + start*(64+step));
+        assert(copies9[0].bytes == start*step && copies9[0].rows == start && copies9[0].slices == 2);
+        assert(copies9[3].source == src.offset[3] + src.pitch[3] && copies9[3].slices == 1);
+        if (block) {
+            assert(copies9[1].source == src.offset[1] + 6*src.pitch[1]);
+            Staging9 *entry = *staged9(&local,10);
+            RS8Image *raw = &entry->image;
+            raw->format = 0;
+            raw->width = 2*block;
+            raw->height = 2;
+            entry->volume_layout = 1|8|16;
+            for (unsigned i = 0; i < 5; ++i) {
+                raw->pitch[i] = i ? block : block*2;
+                entry->volume_layout &= volume_layout9(raw,i,raw->pitch[i],i ? 1 : 2,raw->pitch[i]);
+            }
+            assert(entry->volume_layout == block);
+            assert(block_send8(f,box,sizeof box,2) && transfers9 == 5);
+            assert(copies9[0].source == IN + 12*4*block + 3*block && copies9[0].in_slice == 4*block);
+            assert(copies9[2].rows == 1 && copies9[2].bytes == block && raw->width == 2*block);
+            DWORD shifted[sizeof box/sizeof *box];
+            memcpy(shifted,box,sizeof box);
+            shifted[3] = 1;
+            transfers9 = 0;
+            assert(!block_send8(f,shifted,sizeof shifted,0) && !transfers9);
+        }
+        forget8(f,11,OUT);
+        release_staging9(&local);
+    }
+    assert(formats == 21 && !staged_count9);
+    puts("Direct3D 9 volume formats: 21 padded chains, partial uploads and legacy capability OK");
+}
+
 static void test_volumes9(void)
 {
     static Frame f;
@@ -87,4 +225,5 @@ static void test_volumes9(void)
 #undef VBLT9
     }
     puts("Direct3D 9 volume uploads, 1x1xN tails, W state blocks and partial slices OK");
+    test_volume_formats9(&f);
 }

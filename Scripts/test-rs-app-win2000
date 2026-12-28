@@ -208,6 +208,7 @@ DX9_PROBES = {
     "mrt": (0, "Direct3D 9 four simultaneous targets with independent write masks and blending"),
     "volume": (36, "3D textures with partial updates, W addressing and volume mipmaps"),
     "autogen": (66, "Automatic texture mipmaps, mutable cube faces and managed cube chains"),
+    "volfmt": (54, "Volume formats with dynamic, managed and UpdateTexture uploads"),
 }
 
 
@@ -361,6 +362,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     if n["autogen"]:
         # Five 2D strips and six passes over six cube faces per mode.
         extra = (5 + 6*6 - 2*11) * (n["autogen"] // 11)
+        minimum_draws += extra
+        faces += 2 * extra
+    if n["volfmt"]:
+        # Seven formats per frame. Sample RGB and alpha at level 0,
+        # then one strip per lower level down to the final 1x1x1.
+        extra = (7 * 6 - calls) * n["volfmt"]
         minimum_draws += extra
         faces += 2 * extra
     if software and n["surfaces"]:
@@ -962,6 +969,8 @@ def playback_failure(log, code, seconds):
         frames = re.findall(rb"^RS-GPU frame=([0-9]{1,20}) ns=[0-9]+ ", tail, re.M)
         if frames:
             cause += f", last GPU presentation {int(frames[-1])}"
+    else:
+        cause += ", test log missing"
     return f"Playback failed after {seconds:.1f} s ({cause})"
 
 
@@ -1608,7 +1617,10 @@ def run(args, *, profile=None):
         other, _, ref_version = checked_app(args.compare_app)
         require(not other.samefile(binary), "Expected two different application builds")
         apps = [apps[0], (other, ref_version), (other, ref_version), apps[0]]
-    sandbox = Path.home() / "Library/Containers" / ident / "Data/tmp"
+    # The test harness needs the cloned disk, log and report to survive
+    # the app's exit. The container's tmp directory can be purged before
+    # the parent reads them. Keep the same private, per-run lifetime.
+    sandbox = Path.home() / "Library/Containers" / ident / "Data/Library/Application Support"
     require(sandbox.is_dir(), "Run Scripts/build-mac --test first")
     digest = SETUP["B"]["disk_hash"]
     before = digest(args.disk)
@@ -1617,7 +1629,7 @@ def run(args, *, profile=None):
         for i, (exe, build) in enumerate(apps, 1):
             print(f"Boot {i}/{len(apps)} NP2A-RS", build, "2 CPUs", args.mode, args.display, args.audio,
                   "temporary", args.disk.suffix[1:].upper(), flush=True)
-            with tempfile.TemporaryDirectory(dir=sandbox, prefix="NP2A-RS-win-") as tmp:
+            with tempfile.TemporaryDirectory(dir=sandbox, prefix="NP2A-RS-win-", suffix=".noindex") as tmp:
                 runs.append(playback(args, exe, Path(tmp), profile))
     finally:
         require(before == digest(args.disk), "The source disk changed during the test")

@@ -2,7 +2,8 @@
 // entirely along Z. Compare the delayed Metal draw and CPU replay with
 // analytically chosen colours after overwriting the original allocation.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void volume_program(unsigned program, unsigned mode, unsigned filter, bool replay)
+static void volume_program(unsigned program, unsigned mode, unsigned filter, bool replay,
+                           unsigned format, unsigned finest, bool alpha)
 {
     enum { W = 64, H = 16 };
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
@@ -26,6 +27,7 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
         RS8PS20Code fn = {.size=13, .code={
             0x0200001f,0x80000000,0xb00f0000, 0x0200001f,0xa0000000,0xa00f080f,
             0x03000042,0x800f0000,0xb0e40000,0xa0e4080f, 0x02000001,0x800f0800,0x80e40000}};
+        if (alpha) fn.code[12] = 0x80ff0000; // mov oC0, r0.aaaa
         RS8PS20Info info;
         assert(rs8_ps20_decode(&info, state20.inst, &fn) && info.cubes == 0x80000000u);
         state20.outputs = info.outputs;
@@ -39,13 +41,38 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
     map->stage = (RS8Stage){.color=2,.color1=2,.alpha=2,.alpha1=2,.u=3,.v=3,
                             .min=filter ? 2 : 1,.mag=filter ? 2 : 1,.mip=3};
     if (filter == 2) rs8_set_levels(&map->stage, 0x3f000000, 0); // +0.5
+    if (format) rs8_set_levels(&map->stage, 0, finest);
     map->depth = 16;
     map->address_w = mode;
     map->border = 0xff101010;
     RS8Image *image = map->face;
     *image = (RS8Image){.width=4,.height=2,.format=RS8_8888};
+    if (format) *image = (RS8Image){.width=8,.height=8,.format=format};
     unsigned at = XPDM_HEAP;
     for (unsigned i = 0; i < 5; ++i) {
+        if (format) {
+            unsigned block = rs8_block_bytes(format);
+            unsigned step = block ? block : rs8_pixel_bytes(format);
+            unsigned n = i < 3 ? 8 >> i : 1, units = block ? (n+3)/4 : n;
+            unsigned pitch = units*step + 16;
+            assert(rs8_append_level(image, at, pitch));
+            for (unsigned z = 0; z < (16u >> i); ++z) {
+                // Alternate white and transparent black in Z. At the
+                // top level, test a constant UV right on a texel edge.
+                for (unsigned y = 0; y < units; ++y) {
+                    for (unsigned x = 0; x < units; ++x) {
+                        bool white = ((z+i+1)&1) && (i || (x == units*3/4 && y == units*3/4));
+                        uint8_t *p = (uint8_t *)d.pixels + at + x*step;
+                        memset(p, white ? 255 : 0, step);
+                        // Equal DXT1 endpoints use selector 3 for transparent black.
+                        if (format == RS8_DXT1) memset(p + 4, white ? 0 : 255, 4);
+                    }
+                    at += pitch;
+                }
+            }
+            at += 16;
+            continue;
+        }
         unsigned w = rs8_volume_dim(4,i), h = rs8_volume_dim(2,i), dcount = 16 >> i;
         unsigned pitch = 4*w + 12;
         assert(rs8_append_level(image, at, pitch));
@@ -63,11 +90,13 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
     RS8Vertex v[6];
     RS8PSFace extra[2] = {0};
     uint32_t seed = state;
-    quad(v, 0, 0, W, H, 1);
+    if (format) quad(v, -.5f, -.5f, W, 18, 1);
+    else quad(v, 0, 0, W, H, 1);
     state = seed;
     for (unsigned j = 0; j < 6; ++j) {
-        float z = v[j].x / (filter == 2 ? 4.f : 32.f) - .5f;
-        extra[j/3].v[j%3].t[0] = (RS8Color){.5f,.5f,z,1.f};
+        float z = (v[j].x + (format ? .5f : 0.f)) / (filter == 2 ? 4.f : 32.f) - .5f;
+        float uv = format ? .75f : .5f;
+        extra[j/3].v[j%3].t[0] = (RS8Color){uv,uv,z,1.f};
     }
     for (unsigned i = 0; i < 2; ++i) assert(rs8_ps_coords(ps, v + i*3, extra+i));
     RS8PSBatch batch = {.position=v, .face=extra, .visible=2, .capacity=2};
@@ -102,6 +131,15 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
             expected += (unsigned)sum;
         }
         if (filter == 2) expected /= 2;
+        if (format) {
+            int n = 16 >> finest, k = (int)floorf(z*n);
+            k = k < 0 ? 0 : k < n ? k : n-1;
+            bool opaque = format == RS8_565 || format == RS8_X1555 || format == RS8_X8888 ||
+                          format == RS8_L8 || format == RS8_R332 || format == RS8_X4444 ||
+                          format == RS8_L16 || format == RS8_XBGR8;
+            bool white = (k+finest+1)&1;
+            expected = (alpha ? (white || opaque) : (white && format != RS8_A8)) ? 255 : 0;
+        }
         for (unsigned y = 0; y < H; ++y) {
             unsigned got = target.view[0].xrgb[y * ND2_GPU_PITCH + x] & 0xffffff;
             assert(got == expected * 0x10101);
@@ -109,4 +147,18 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
     }
     free(d.pixels);
     free(d.gpu);
+}
+
+static void volume_formats(void)
+{
+    unsigned runs = 0;
+    for (unsigned f = RS8_565; f < RS8_CHANNEL_END; ++f) {
+        if (!rs8_volume_format(f,1)) continue;
+        for (unsigned i = 0; i < 20; ++i) {
+            volume_program(3, 3, 0, i >= 10, f, i%5, (i/5)&1);
+            ++runs;
+        }
+    }
+    assert(runs == 420);
+    puts("RS-GPU volume formats: 430080 pixels, 21 formats, five levels, RGB, alpha and replay exact");
 }

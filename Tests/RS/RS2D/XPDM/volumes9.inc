@@ -5,17 +5,76 @@
 static DWORD volume_storage9(RS8Image *im, unsigned depth)
 {
     if (im->levels != 1 || !rs8_volume_valid(im, depth, 0, VRAM)) return 0;
-    unsigned w = im->width, h = im->height, bytes = im->pitch[0] * h * depth;
-    unsigned base = im->offset[0], step = rs8_pixel_bytes(im->format);
+    unsigned w = im->width, h = im->height, format = im->format;
+    unsigned base = im->offset[0], bytes = im->pitch[0] * rs8_rows(format, h) * depth;
     while (w > 1 || h > 1 || depth > 1) {
         w = rs8_volume_dim(w, 1);
         h = rs8_volume_dim(h, 1);
         depth = rs8_volume_dim(depth, 1);
-        unsigned pitch = (w * step + 3) & ~3u;
+        unsigned pitch = (rs8_volume_row(format, w) + 3) & ~3u;
         if (!allow(base, bytes, VRAM) || !rs8_append_level(im, base + bytes, pitch)) return 0;
-        bytes += pitch * h * depth;
+        bytes += pitch * rs8_rows(format, h) * depth;
     }
     return allow(base, bytes, VRAM) ? bytes : 0;
+}
+
+// DdLock packs the two Z bounds into the high words of left and right.
+// Return a byte offset in the caller's DirectDraw mapping. The last
+// two levels of a DXT chain may be smaller than a single block.
+static inline DWORD volume_lock_offset9(const RS8Image *im, unsigned depth, unsigned slice,
+                                        DWORD left, DWORD top, DWORD right, DWORD bottom)
+{
+    unsigned front = left >> 16, back = right >> 16;
+    unsigned block = rs8_block_bytes(im->format);
+    left &= 65535;
+    right &= 65535;
+    if (im->levels != 1 || !rs8_volume_valid(im, depth, FB_SIZE, VRAM) ||
+        slice != im->pitch[0] * rs8_rows(im->format, im->height) ||
+        front >= back || back > depth || left >= right || right > im->width ||
+        top >= bottom || bottom > im->height) return 0;
+    unsigned start = im->offset[0] + slice * front;
+    if (!block) return start + im->pitch[0] * top + rs8_pixel_bytes(im->format) * left;
+    if (((left | top) & 3) || ((right & 3) && right != im->width) ||
+        ((bottom & 3) && bottom != im->height)) return 0;
+    return start + im->pitch[0] * (top / 4) + block * (left / 4);
+}
+
+// NT5 may expose a managed DXT volume as untyped byte rows. Keep all
+// compatible layouts until VOLUMEBLT supplies the destination format.
+// One bit for texels, 8 and 16 for the two possible DXT block sizes.
+static inline unsigned volume_layout9(const RS8Image *im, unsigned level,
+                                     unsigned width, unsigned height, unsigned pitch)
+{
+    unsigned w = rs8_volume_dim(im->width,level), h = rs8_volume_dim(im->height,level);
+    if (h != height) return 0;
+    unsigned kinds = w == width && rs8_volume_extent(im->width) ? 1 : 0;
+    if (im->format || width != pitch || im->height > RS8_VOLUME_MAX/4) return kinds;
+    for (unsigned block = 8; block <= 16; block *= 2) {
+        if (!(im->width % block) && rs8_volume_extent(im->width / block * 4) &&
+            width == (w < block ? block : w)) kinds |= block;
+    }
+    return kinds;
+}
+
+static BOOL volume_source9(RS8Image *dst, const Staging9 *from, unsigned format)
+{
+    const RS8Image *s = &from->image;
+    unsigned block = rs8_block_bytes(format);
+    if (!s->levels || s->levels > RS8_LODS || (s->format && s->format != format)) return FALSE;
+    if (block && !s->format && (from->volume_layout & block)) {
+        // A 128-wide DXT5 image spans 512 bytes. Its staging descriptor
+        // uses the wide pitch array, while its sampler uses the short one.
+        dst->width = s->width / block * 4;
+        dst->height = s->height * 4;
+        dst->levels = 0;
+        for (unsigned i = 0; i < s->levels; ++i)
+            if (!rs8_append_level(dst,rs8_offset_at(s,i),rs8_pitch_at(s,i))) return FALSE;
+    } else {
+        if (!(from->volume_layout & 1)) return FALSE;
+        vertex_copy8(dst,s,sizeof *dst);
+    }
+    dst->format = format;
+    return rs8_volume_valid(dst, from->depth, 0x10000, 0x7fff0000u);
 }
 
 static BOOL volumeblt9(Frame *f, const BYTE *p)
@@ -26,9 +85,8 @@ static BOOL volumeblt9(Frame *f, const BYTE *p)
     if (!to || !from || from->plain || !from->depth || f->cube[to-1] || wide(p+44)) return FALSE;
     unsigned depth = f->volume_depth[to-1];
     RS8Image *local = &f->images[to-1], src, expanded;
-    vertex_copy8(&src, &from->image, sizeof src);
-    if (!src.format) src.format = local->format;
-    if (src.format != local->format || !rs8_volume_valid(&src, from->depth, 0x10000, 0x7fff0000u) ||
+    if (!rs8_volume_format(local->format, f->volume_formats) ||
+        !volume_source9(&src, from, local->format) ||
         !rs8_volume_valid(local, depth, FB_SIZE, VRAM)) return FALSE;
 
     DWORD x = wide(p+8), y = wide(p+12), z = wide(p+16);
@@ -64,8 +122,8 @@ static BOOL volumeblt9(Frame *f, const BYTE *p)
             if (!allow(z, back-front, rs8_volume_dim(depth,j)) ||
                 !upload_region9(u,&src,i,dst,j,box,x,y)) return FALSE;
             u->slices = back-front;
-            u->in_slice = u->in_pitch * rs8_volume_dim(src.height,i);
-            u->out_slice = u->out_pitch * rs8_volume_dim(dst->height,j);
+            u->in_slice = u->in_pitch * rs8_rows(src.format, rs8_volume_dim(src.height,i));
+            u->out_slice = u->out_pitch * rs8_rows(dst->format, rs8_volume_dim(dst->height,j));
             u->source += front * u->in_slice;
             u->destination += z * u->out_slice;
         }

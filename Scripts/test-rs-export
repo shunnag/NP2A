@@ -416,6 +416,7 @@ def main():
                          "Tests/RS/RS2D/XPDM/check-autogen9.inc", "Tests/RS/RS2D/XPDM/test-autogen9.inc",
                          "Tests/RS/RS2D/XPDM/check-affine8.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/autogen.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/volume-formats.inc",
                          "Sources/NP2Core/rs/voodoo2/resolve8.h", "Tests/RS/RS2D/XPDM/test-samples8.inc",
                          "Tests/RS/RS2D/XPDM/test-metal-samples8.inc",
                          "Tests/RS/RS2D/XPDM/test-output8.inc", "Sources/NP2Core/rs/voodoo2/blend8.h",
