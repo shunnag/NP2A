@@ -1463,6 +1463,13 @@ static void create_file(INTRST intrst)
 		fill_sft(intrst, &sft, listarray_getpos(hostdrv.fhdl, hdf), &hdp.file);
 		init_sft(&sft);
 
+		/* DOS 3 can leave access at zero on a successful CREATE.
+		 * The handle above was opened read/write. Do not change
+		 * existing opens, explicit access modes or FCB requests. */
+		if (hostdrv.stat.dosver_major == 3 && !(sft.open_mode[1] & 0x80) &&
+			!(sft.open_mode[0] & 7)) {
+			sft.open_mode[0] |= 2;
+		}
 		store_sft(intrst, &sft);
 		store_sda_currcds(&sc);
 	} while (FALSE /*CONSTCOND*/);

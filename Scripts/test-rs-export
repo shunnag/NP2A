@@ -200,6 +200,9 @@ def check_guide(text):
     rows = re.findall(r"^\| `([^`]+)` \|", sections[1].split("\n\n", 1)[0], re.M)
     require(sorted(rows) == sorted(X["PARTS"]), "Review the module table in Docs/RS/port.md")
     require(BASE in text and X["VERSION"] in text, "Wrong base in Docs/RS/port.md")
+    targets, modules = len(X["TARGETS"]), len(X["PARTS"])
+    require(f"{targets}本の差分（研究モジュール{modules}本、一式{targets - modules}本）" in text,
+            "Review the bundle size in Docs/RS/port.md")
     for label in X["TARGETS"].keys() - X["PARTS"].keys():
         require(f"`{label}.patch`" in text, f"Missing {label}.patch in Docs/RS/port.md")
 
@@ -211,6 +214,12 @@ def check_devices(label, files):
     expected = set()
     for name, (sources, patches) in X["DEVICES"].items():
         device = X["DEVICE_FILES"][name]
+        if name == "hostdrv" and label in ("core", "settings"):
+            # The RS NT share has a separate edit in the same file.
+            source = X["HOSTDRV_SOURCE"]
+            require(source in paths and b"hdrvntenable" in files[source] and
+                    b"sft.open_mode[0] |= 2;" not in files[source], "Wrong DOS/NT share split")
+            device = device - {source}
         if label not in (name, "full"):
             require(not paths & device and not any(p.encode() in files.get("Patches/NP2kai/README.md", b"")
                                                     for p in patches), label + " includes " + name)
@@ -297,7 +306,7 @@ def check_device_combinations(packages):
         require(cpu == independent, label + " export differs from main")
     # The BIOS file entered patchedSources at build 17. The new patch
     # changes its contents and test hooks, never its manifest membership.
-    devices = set(X["DEVICES"])
+    devices = set(X["DEVICES"]) - {"hostdrv"}
     with tempfile.TemporaryDirectory(prefix="np2a-rs-boot-") as tmp:
         all_shared = files_in(X["export"](devices | {"sysenter"}, Path(tmp).resolve()))
         require(all_shared == by_revision(X["SCSI_REV"]), "Shared exports differ from main through SCSI keys")
@@ -305,6 +314,9 @@ def check_device_combinations(packages):
     with tempfile.TemporaryDirectory(prefix="np2a-rs-exec-") as tmp:
         shared = files_in(X["export"](devices | {"exec-break"}, Path(tmp).resolve()))
         require(shared == reviewed, "Shared exports differ from main through code breakpoints")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-hostdrv-") as tmp:
+        shared = files_in(X["export"](devices | {"exec-break", "hostdrv"}, Path(tmp).resolve()))
+        require(shared == by_revision(X["HOSTDRV_REV"]), "Shared exports differ from main through DOS 3 CREATE")
     cpu = packages["exec-break"].copy()
     rows = [line for line in cpu.pop(catalog).splitlines() if line.startswith((b"+|", b"-|"))]
     require(len(rows) == len(EXEC_PATCHES) and
@@ -326,11 +338,33 @@ def check_device_combinations(packages):
         for name in devices:
             require((("check_" + name).encode() in hooks) == (name in selected), "Wrong device test for " + name)
         variants.append((selected, merged))
+    dos = packages["hostdrv"]
+    source = X["HOSTDRV_SOURCE"]
+    require(b"hdrvntenable" not in dos[source] and b"sft.open_mode[0] |= 2;" in dos[source],
+            "Standalone DOS patch contains the wrong redirector")
+    host_variants = [({"hostdrv"}, dos)]
+    for names, previous in variants:
+        selected = names | {"hostdrv"}
+        with tempfile.TemporaryDirectory(prefix="np2a-rs-share-") as tmp:
+            merged = files_in(X["export"](selected, Path(tmp).resolve()))
+        expected = {**previous, **dos}
+        require(merged.keys() == expected.keys(), "Unexpected HOSTDRV export paths")
+        for path in merged.keys() - X["DEVICE_TESTS"] - {catalog, "Package.swift"}:
+            require(merged[path] == expected[path], "Unrelated HOSTDRV change to " + path)
+        hooks = merged["Tests/CoreBench/Devices/main.c"]
+        for name in X["DEVICES"]:
+            require((("check_" + name).encode() in hooks) == (name in selected), "Wrong device test for " + name)
+        host_variants.append((selected, merged))
+    complete = files_in(b"\n" + run(ROOT, "git", "diff", "--binary", "--full-index", "--no-color",
+                                    "--no-ext-diff", "--no-textconv", "--no-renames", "--src-prefix=a/",
+                                    "--dst-prefix=b/", BASE, "HEAD", "--", source))[source]
     for label in ("core", "settings"):
-        for names, files in variants:
+        for names, files in variants + host_variants:
             with tempfile.TemporaryDirectory(prefix="np2a-rs-devices-") as tmp:
                 combined = files_in(X["export"]({label} | names, Path(tmp).resolve()))
             expected = {**packages[label], **files}
+            if "hostdrv" in names:
+                expected[source] = complete
             require(combined.keys() == expected.keys(), "Wrong device paths for " + label)
             for path in combined.keys() - {"Package.swift", "Patches/NP2kai/README.md"}:
                 require(combined[path] == expected[path], "Unrelated device change to " + path)

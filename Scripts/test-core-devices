@@ -70,6 +70,7 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
     # Inspect private device types in a temporary build only.
     for path, test in (("patched/bios/sxsibios.c", "ide.inc"),
                        ("patched/bios/sxsibios.c", "atapi.inc"),
+                       ("patched/generic/hostdrv.c", "hostdrv.inc"),
                        ("patched/sound/cs4231c.c", "wss.inc"),
                        ("patched/i386c/cpumem.c", "hma.inc"),
                        ("patched/wab/cirrus_vga.c", "cirrus.inc"),
@@ -127,4 +128,11 @@ with tempfile.TemporaryDirectory(prefix="np2a-devices-") as tmp:
             '  TRACK 03 AUDIO\n    INDEX 01 00:00:21\n')
         (machine / "np2a.ini").write_text(
             f"[NP2A]\nUSE98PCI={pci}\nUSE_CLGD={cirrus}\nCLGDTYPE=005b\n")
+        shares = [machine / name for name in ("share-ia32", "share-i286")]
+        for share in shares:
+            share.mkdir()
         subprocess.run([exe, machine, machine / "test.s0", pci, cirrus, disk], check=True)
+        for share in shares:
+            files = list(share.iterdir())
+            if len(files) != 1 or files[0].name.upper() != "CHECK.TXT" or files[0].read_bytes() != b"DOS3":
+                raise SystemExit(f"Incorrect DOS redirector output in {share.name}")

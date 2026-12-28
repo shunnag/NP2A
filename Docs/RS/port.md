@@ -19,6 +19,7 @@ Mate-X PCM 用で、RS-Mix の機能やゲスト用ドライバを含みませ�
 | WSSの再生を修正する | `wss.patch` | 従来の両CPUコアで動く音源の修正とデバイス試験。RSのCPUやゲスト用の追加ドライバに依存しません。 |
 | CDの読み取りを修正する | `atapi.patch` | READ CD、READ CD MSF、ISOトラックの範囲と合成イメージを使う試験。 |
 | SCSI 起動時のキー判定を修正する | `scsi.patch` | SCSI HDD だけで起動したときの Tab 判定と、両コアで動く起動試験。 |
+| DOS 3 で作成した共有ファイルに書き込めるようにする | `hostdrv.patch` | DOS 用の作成処理と検査。Windows NT 用の共有機能は含みません。 |
 | IA-32 の例外からの再開を修正する | `resume.patch` | 従来の CPU コア用の再開フラグの修正と、例外と割り込みの合成ディスク試験。 |
 | 高速システムコールを修正する | `sysenter.patch` | `resume` と Neko Processor II 用の SYSENTER・SYSEXIT、特権レベルの切り替え試験。 |
 | 命令の実行前に停止する | `exec-break.patch` | `sysenter` と DR0〜DR3 による命令ブレークポイント、タスク切り替え、再開の試験。 |
@@ -50,7 +51,7 @@ NP21/W rev108β8 と [Intel SDM Vol. 3B §19.3.1.1](https://cdrdv2-public.intel.
 読み込み直後と STI 直後の違いを確認します。長い REP、タスク切り替え、再開直後の
 シングルステップも検査します。データと I/O へのアクセスによる停止は対象外です。
 
-`core` と `settings` では [0144](../../Patches/NP2kai/0144-rs-exec-break.patch) と
+`core` と `settings` では [0145](../../Patches/NP2kai/0145-rs-exec-break.patch) と
 RS の実行ループの変更も適用します。[複数 CPU の試験](../../Tests/RS/smp-trace.inc)は
 共通の 8 命令のうち各 CPU に異なる 1 命令を指定し、1 回ずつ停止してから REP の
 各反復を追跡します。
@@ -229,6 +230,27 @@ BIOS のキー状態を読みます。待ち回数、SENSE、押し続けた Tab
 `wss`、`atapi`、`scsi`、`sysenter` を一緒に取り出すと main の `1c99b924` と一致します。
 同じデバイス 3 項目に `exec-break` を合わせると main の `18a4121f` と一致します。
 
+### DOS 3 の共有フォルダで作成直後に書き込めない場合
+
+`Scripts/export-rs --component hostdrv` で [0144](../../Patches/NP2kai/0144-hostdrv-dos3-create.patch) と
+[両コアの試験](../../Tests/CoreBench/Devices/hostdrv.inc)を取り出せます。
+[NP21/W rev108β6 の変更](https://simk98.github.io/np21w/version.html)を β8 の配布ソースで照合しました。
+DOS 3 でファイルを作成できても、システムファイル表のアクセスモードが 0 のままでは
+直後の書き込みがエラー 5 になります。作成が成功し、FCB を使わず、アクセス指定が 0 の
+場合に限り、作成したハンドルと同じ読み書き可能なモードを記録します。
+
+両コアのメモリに DOS 3.3 と 5 のデータ領域とレジスタ退避領域を組み立て、共有処理を呼びます。
+未修正の DOS 3.3 相当の条件ではモード `0000h` と `0008h` のどちらも書き込みが失敗しました。
+修正後は一時フォルダへの 4 バイトの書き込み、クローズ、読み直し、Mac 側の内容を確認します。
+共有先が読み取り専用の場合、開いた後に許可を外した場合、既存ファイルを読み取り専用で
+開いた場合にも書き込みを拒否します。実際の DOS 3.3 の起動を伴わない合成試験です。
+
+`core` と `settings` では同じソースファイルに Windows NT 共有用の
+[0116](../../Patches/NP2kai/0116-rs-hostdrive.patch) が適用されています。
+DOS 3 の修正も含めたいときは `--component hostdrv` を追加します。
+Windows 2000 の共有はどちらでも読み取り専用です。
+`wss`、`atapi`、`scsi`、`hostdrv`、`exec-break` を合わせると main の `d5c3939d` と一致します。
+
 ## 書き出しと検証の仕組み
 
 ```sh
@@ -239,6 +261,7 @@ Scripts/test-rs-export --build modules
 Scripts/test-rs-export --build wss
 Scripts/test-rs-export --build atapi
 Scripts/test-rs-export --build scsi
+Scripts/test-rs-export --build hostdrv
 Scripts/test-rs-export --build resume
 Scripts/test-rs-export --build sysenter
 Scripts/test-rs-export --build exec-break
@@ -246,7 +269,7 @@ Scripts/test-rs-export --build core --build settings
 Scripts/test-rs-release --all-cores
 ```
 
-- `--bundle` は新しいディレクトリに15本の差分（研究モジュール8本、一式7本）と説明、SHA-256を保存します。既存の出力を上書きしません。
+- `--bundle` は新しいディレクトリに19本の差分（研究モジュール8本、一式11本）と説明、SHA-256を保存します。既存の出力を上書きしません。
 - [書き出し](../../Scripts/export-rs)には一時インデックスと一時オブジェクト領域を使用します。生成したパッチを基点に再適用し、GitのツリーIDを照合します。`full` は画像や実行権限を含めてRSのコミットと同じツリーであることも確認します。
 - 差分を適用した `Package.swift` の `patchedSources` を実際のファイルと照合します。公開版の全パッチと共通ファイルを保ち、RSで追加するマウス・割り込み制御と検査用コードがそろうことを確認します。`system_inst.c` は書き出した[CR4の警告判定](../../Patches/NP2kai/0134-rs-cr4-pages.patch)だけを逆適用し、内容と実行権限が公開版に戻ることを確認します。
 - [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合し、本流のパッチや共通化した演算ヘッダーが変わっていないことも確かめます。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。

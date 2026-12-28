@@ -149,7 +149,8 @@
 | [0141](0141-atapi-cd-parity.patch) | READ CD と READ CD MSF で検査が有効なとき、Mode 1 と XA Form 1 の P・Q パリティを確認 | Check raw Mode 1 and XA Form 1 parity when CD error checking is enabled |
 | [0142](0142-scsi-boot-keys.patch) | SCSI HDD だけで起動する場合にも Tab で自動起動を解除できるよう、NP21/W rev108β7 と同様にキー待ちを共通化 | Share the bounded boot menu key wait with SCSI |
 | [0143](0143-ia32-exec-break.patch) | IA-32 の命令ブレークポイントで実行前に停止し、RF による再開とタスク切り替え時のローカル指定解除に対応 | Fault on enabled instruction breakpoints, respect RF and clear local enables on a hardware task switch |
-| [0144](0144-rs-exec-break.patch) | RS の 2 個目以降の CPU でも命令ブレークポイントを検査 | Check instruction breakpoints on secondary RS processors |
+| [0144](0144-hostdrv-dos3-create.patch) | DOS 3 の共有フォルダで、ファイル作成に成功した直後の書き込みが拒否される問題を修正 | Preserve read/write access after a non-FCB DOS 3 CREATE on a writable share |
+| [0145](0145-rs-exec-break.patch) | RS の 2 個目以降の CPU でも命令ブレークポイントを検査 | Check instruction breakpoints on secondary RS processors |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

@@ -38,11 +38,15 @@ DEVICES = {
               ("0137-atapi-read-cd.patch", "0141-atapi-cd-parity.patch")),
     # The BIOS is already a patched source in build 17.
     "scsi": ((), ("0142-scsi-boot-keys.patch",)),
+    "hostdrv": (("generic/hostdrv.c",), ("0144-hostdrv-dos3-create.patch",)),
 }
 DEVICE_TESTS = {"Scripts/test-core-devices", "Tests/CoreBench/Devices/main.c"}
 DEVICE_FILES = {name: ({"Sources/NP2Core/patched/" + p for p in sources}
                        | {"Patches/NP2kai/" + p for p in patches})
                 for name, (sources, patches) in DEVICES.items()}
+HOSTDRV_SOURCE = "Sources/NP2Core/patched/generic/hostdrv.c"
+HOSTDRV_REV = "d5c3939da71327e2e320caa003d6291003735a10"
+DEVICE_FILES["hostdrv"].add("Tests/CoreBench/Devices/hostdrv.inc")
 DEVICE_FILES["wss"].add("Tests/CoreBench/Devices/wss.inc")
 DEVICE_FILES["atapi"].add("Tests/CoreBench/Devices/atapi.inc")
 DEVICE_FILES["scsi"].update({"Sources/NP2Core/patched/bios/sxsibios.c", "Tests/CoreBench/Devices/ide.inc",
@@ -141,6 +145,30 @@ def export(parts, work):
                 git("apply", "--cached", "--3way", "--quiet", "--whitespace=nowarn", "-", data=patch)
         return git("show", ":" + path)
 
+    def hostdrv_tests(path, data):
+        # The WSS hooks are present in every starting revision. Add the
+        # DOS checks first so WSS can still be omitted independently.
+        new = read(path, HOSTDRV_REV)
+        if path.endswith(".c"):
+            hooks = b"".join(line for line in new.splitlines(keepends=True)
+                             if line.startswith(b"extern int check_hostdrv_"))
+            anchor = b"extern int check_wss_i286(void);\n"
+            data = replace(data, anchor, anchor + hooks)
+            for arch in (b"ia32", b"i286"):
+                anchor = b"    REQUIRE(check_wss_" + arch + b"());\n"
+                hook, = (line for line in new.splitlines(keepends=True)
+                         if b"REQUIRE(check_hostdrv_" + arch in line)
+                data = replace(data, anchor, anchor + hook)
+            return replace(data, b"transfer state, WSS", b"transfer state, HOSTDRV, WSS")
+        anchor = b'                       ("patched/sound/cs4231c.c", "wss.inc"),\n'
+        fixture, = (line for line in new.splitlines(keepends=True) if b'"hostdrv.inc"' in line)
+        data = replace(data, anchor, fixture + anchor)
+        # Keep the invocation of the selected revision. Only SCSI has a disk argument.
+        launch = b"        subprocess.run([exe, machine,"
+        setup = new[new.index(b"        shares = "):new.index(launch)]
+        checks = new[new.index(b"\n", new.index(launch)) + 1:]
+        return replace(data, launch, setup + launch) + checks
+
     def add_devices(manifest, *, core):
         selected = parts & DEVICES.keys()
         if not core and not selected:
@@ -158,11 +186,21 @@ def export(parts, work):
             require(files <= original if core else not original & files, "Review source set for " + name)
             if name in selected:
                 take(DEVICE_FILES[name])
+                if not core and name == "hostdrv":
+                    # The RS copy also contains the NT share guards in 0116.
+                    git("restore", "--staged", "--source=" + HOSTDRV_REV, "--", HOSTDRV_SOURCE)
                 if not core:
                     updated.update(files)
                     insert += b"".join(rows)
             elif core:
-                updated -= files
+                if name == "hostdrv":
+                    # 0116 alone also needs this translation unit in patchedSources.
+                    # Remove just the DOS CREATE change from the temporary index.
+                    take({HOSTDRV_SOURCE})
+                    git("apply", "--cached", "--reverse", "--directory=Sources/NP2Core/patched",
+                        "--whitespace=nowarn", "-", data=read("Patches/NP2kai/" + patches[0]))
+                else:
+                    updated -= files
                 for row in rows:
                     text = replace(text, row, b"")
         if insert:
@@ -173,10 +211,13 @@ def export(parts, work):
             # Start from the last selected revision of the shared tests.
             # Later boot tests must never leak into earlier device patches.
             revision = SCSI_REV if "scsi" in selected else ATAPI_REV if "atapi" in selected else WSS_REV
-            git("merge-base", "--is-ancestor", revision, tip)
+            git("merge-base", "--is-ancestor", HOSTDRV_REV, tip)
             for path in sorted(DEVICE_TESTS):
                 data = read(path, revision)
-                require(read(path, SCSI_REV) == read(path), "Review shared tests in " + path)
+                require(hostdrv_tests(path, read(path, SCSI_REV)) == read(path, HOSTDRV_REV) == read(path),
+                        "Review shared tests in " + path)
+                if "hostdrv" in selected:
+                    data = hostdrv_tests(path, data)
                 if "scsi" in selected and "atapi" not in selected:
                     # The CD-only blocks were introduced in two commits.
                     # Take their exact bytes from the last one.
@@ -370,6 +411,7 @@ def bundle(folder):
         "両CPUコア用のWSS音源修正  wss.patch\n"
         "ATAPIのCD読み出し修正      atapi.patch\n"
         "SCSIからの起動キーの修正   scsi.patch\n"
+        "DOS 3の共有ファイル作成    hostdrv.patch\n"
         "IA-32の例外とREPの再開     resume.patch\n"
         "上記と高速システムコール    sysenter.patch\n"
         "上記と命令ブレークポイント   exec-break.patch\n"
