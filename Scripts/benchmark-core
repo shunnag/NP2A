@@ -233,6 +233,9 @@ def prepare_project(project, reference, *, sound_reference=False, baseline_throu
         if sound_reference and not any(p.name == "0028-fmgen-quiet.patch" for p in patches):
             raise ValueError("missing optional fmgen optimisation")
         for patch in patches:
+            # 0139 updates the optional compare loop introduced in 0015.
+            if reference and baseline_through < 15 and patch.name == "0139-ia32-resume-compare.patch":
+                continue
             # The original NP2kai optimisations form an independent
             # series. RS-only CPU hooks require some of those patches.
             if ((reference and "-rs-" in patch.name) or

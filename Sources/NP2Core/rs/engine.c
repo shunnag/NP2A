@@ -485,6 +485,8 @@ static RSShadow execute_block(bool step)
 {
     const uint32_t pc = CPU_EIP;
     CPU_PREV_EIP = pc;
+    // Consume the RF restored by IRETD or a pending REP restart.
+    if (CPU_EFLAG & RF_FLAG) CPU_EFLAG &= ~RF_FLAG;
     unsigned available = 0;
     const uint8_t *code = rs_fetch_window(pc, &available);
     // A single byte may be a complete 32-bit-mode instruction, such

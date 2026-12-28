@@ -1,0 +1,20 @@
+Subject: ia32: include the bulk CMPS and SCAS path in REP restart
+Upstream-Status: not reported
+
+What: Apply the RF handling from 0138 to the optional compare loop
+from 0015. The benchmark skips this hunk when it omits that loop.
+
+Why: After consuming part of a span, the fast path may return
+directly to the scheduler without visiting the scalar REP exit.
+See the RESUME_IRQ variant of Tests/CoreBench/resume.S.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -524,6 +524,7 @@
+ 		}
+ 		if (CPU_REMCLOCK <= 0) {
+ 			CPU_EIP = CPU_PREV_EIP;
++			np2a_finish_rep();
+ 			return 1;
+ 		}
+ 	}

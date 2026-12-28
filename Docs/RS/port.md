@@ -18,11 +18,20 @@ Mate-X PCM 用で、RS-Mix の機能やゲスト用ドライバを含みませ�
 | 研究部分を試す | `modules.patch` | 単体試験付きの研究モジュール。通常のアプリの動作・ビルドは変わりません。 |
 | WSSの再生を修正する | `wss.patch` | 従来の両CPUコアで動く音源の修正とデバイス試験。RSのCPUやゲスト用の追加ドライバに依存しません。 |
 | CDの読み取りを修正する | `atapi.patch` | READ CD、READ CD MSF、ISOトラックの範囲と合成イメージを使う試験。 |
+| IA-32 の例外からの再開を修正する | `resume.patch` | 従来の CPU コア用の再開フラグの修正と、例外と割り込みの合成ディスク試験。 |
 | ライブラリでRSを試す | `core.patch` | RSとマシン側の変更、C API、Swift側の対応、試験。既定は従来のCPUです。 |
 | 設定画面も含める | `settings.patch` | `core` に実行方式・CPU数などの画面とヘルプを追加。アプリ名・設定場所・署名・自動更新は本流のままです。 |
 | 実験機全体を再現する | `full.patch` | 版番号、アプリ名、別の設定場所、署名設定、資料を含むRSブランチのファイルツリーそのもの。自動更新・リリースは停止します。 |
 
 [書き出しツール](../../Scripts/export-rs)はコミット済みの `HEAD` を対象にします。各パッチは同じ基点から適用します。複数の項目を取り込む場合は `--component` を繰り返して1本にまとめます。`core` は研究モジュールを含み、`settings` は `core` を含みます。
+
+`core` と `settings` は、`resume` の修正と試験、RS 固有の実行経路での再開処理を含みます。
+単独の `resume` は本流で採用した [0138](../../Patches/NP2kai/0138-ia32-resume-flag.patch) と
+[0139](../../Patches/NP2kai/0139-ia32-resume-compare.patch) を使います。NP21/W rev108β8 と
+[Intel SDM Vol. 3B の 19.3.1.1 節](https://cdrdv2-public.intel.com/843857/253669-sdm-vol-3b-dec-24.pdf#page=153)
+を参照し、フォルトや REP 途中の割り込みで保存する RF と、最後の反復やソフトウェア割り込みでの RF を区別しました。
+`Scripts/test-core-clocks` が [保護モードの起動ディスク](../../Tests/CoreBench/resume.S) を 2 通り組み立て、
+例外で保存した EFLAGS、再開先、実際にタイマーが割り込んだときの処理を調べます。
 
 `core` と `settings` には、手元の計測ログを読む `Scripts/report-rs` を含めます。測定表の原本、画像、それらを使う `Scripts/report-rs-fpu` と `Scripts/check-rs-win2000-samples` はRSブランチか `full` で使えます。RSを有効にするときは [isolation.S](../../Sources/NP2Core/rs/isolation.S) も一緒に取り込んでください。Releaseでのリンク時最適化をPC-9821の内部で完結させるために必要です。
 
@@ -178,11 +187,12 @@ Scripts/export-rs --bundle out/RS-patches-17
 Scripts/test-rs-export --combinations
 Scripts/test-rs-export --build modules
 Scripts/test-rs-export --build wss
+Scripts/test-rs-export --build resume
 Scripts/test-rs-export --build core --build settings
 Scripts/test-rs-release --all-cores
 ```
 
-- `--bundle` は新しいディレクトリに14本の差分（研究モジュール8本、一式6本）と説明、SHA-256を保存します。既存の出力を上書きしません。
+- `--bundle` は新しいディレクトリに15本の差分（研究モジュール8本、一式7本）と説明、SHA-256を保存します。既存の出力を上書きしません。
 - [書き出し](../../Scripts/export-rs)には一時インデックスと一時オブジェクト領域を使用します。生成したパッチを基点に再適用し、GitのツリーIDを照合します。`full` は画像や実行権限を含めてRSのコミットと同じツリーであることも確認します。
 - 差分を適用した `Package.swift` の `patchedSources` を実際のファイルと照合します。公開版の全パッチと共通ファイルを保ち、RSで追加するマウス・割り込み制御と検査用コードがそろうことを確認します。`system_inst.c` は書き出した[CR4の警告判定](../../Patches/NP2kai/0134-rs-cr4-pages.patch)だけを逆適用し、内容と実行権限が公開版に戻ることを確認します。
 - [移植試験](../../Scripts/test-rs-export)の `--combinations` は8モジュールの全255通りでファイルごとの差分を照合し、本流のパッチや共通化した演算ヘッダーが変わっていないことも確かめます。`--build all` は8つの単体と一式を試し、`core` と `settings` の各々をRS無効・有効の両方でビルドしてテストします。`settings` のMacアプリは起動しません。

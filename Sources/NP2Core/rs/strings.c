@@ -72,6 +72,7 @@ void repeat_bus(unsigned seg, unsigned aw, unsigned width, unsigned delta, bool 
         rs_put(RS_CX, aw, left);
         if (!left) return;
     } while (CPU_REMCLOCK > 0);
+    CPU_EFLAG |= RF_FLAG;
     CPU_EIP = CPU_PREV_EIP;
 }
 
@@ -202,6 +203,7 @@ void rs_string(unsigned opcode, bool step)
         rs_put(RS_CX, aw, count);
         if (!count || (compare && !!(CPU_FLAGL & RS_ZF) != equal)) return;
         if (trace || CPU_REMCLOCK <= 0) {
+            CPU_EFLAG |= RF_FLAG;
             CPU_EIP = CPU_PREV_EIP;
             return;
         }

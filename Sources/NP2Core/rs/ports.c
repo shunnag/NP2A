@@ -50,6 +50,7 @@ static void io_string(unsigned b, unsigned w)
         if (!repeat) return;
         rs_put(RS_CX, aw, --left);
         if (left && (CPU_TRAP || CPU_REMCLOCK <= 0)) {
+            CPU_EFLAG |= RF_FLAG;
             CPU_EIP = CPU_PREV_EIP;
             return;
         }

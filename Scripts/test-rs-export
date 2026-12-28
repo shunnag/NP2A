@@ -16,6 +16,8 @@ X = runpy.run_path(str(Path(__file__).resolve().with_name("export-rs")))
 ROOT, BASE, require = X["ROOT"], X["BASE"], X["require"]
 CR4_SOURCE = "Sources/NP2Core/patched/i386c/ia32/instructions/system_inst.c"
 CR4_PATCH = "Patches/NP2kai/0134-rs-cr4-pages.patch"
+RESUME_PATCHES = {"Patches/NP2kai/0138-ia32-resume-flag.patch",
+                  "Patches/NP2kai/0139-ia32-resume-compare.patch"}
 # These files already ship with the base. Changes here deserve a separate
 # review instead of quietly becoming part of a CPU import.
 SHARED = {
@@ -98,6 +100,10 @@ def test_build(tree, label):
         return
     verify("Scripts/patch-upstream", "--check")
     verify("Scripts/port-contract", "--check", "ia32")
+    if label == "resume":
+        verify("Scripts/test-core-clocks")
+        verify("Scripts/export-core-patch")
+        return
     if label in X["DEVICES"]:
         verify("Scripts/port-contract", "--check", "i286")
         verify("Scripts/test-core-devices")
@@ -157,7 +163,7 @@ def files_in(patch):
 
 
 def check_cr4_export(work, patch, files):
-    """Removing just the exported RS diagnostics must restore the released CPU file."""
+    """Removing the RS diagnostics must recover main's reviewed RF fix."""
     require({CR4_SOURCE, CR4_PATCH, "Tests/RS/ND2/mov.inc"} <= files.keys()
             and b"mov_cr4_diagnostics" in files["Tests/RS/ND2/mov.inc"],
             "Missing CR4 diagnostics or Windows paging cases")
@@ -166,7 +172,7 @@ def check_cr4_export(work, patch, files):
     run(tree, "git", "init", "-q")
     run(tree, "/usr/bin/tar", "-xf", "-", data=run(ROOT, "git", "archive", BASE, CR4_SOURCE))
     source = tree / CR4_SOURCE
-    original = source.read_bytes(), source.stat().st_mode
+    original = run(ROOT, "git", "show", X["RESUME_REV"] + ":" + CR4_SOURCE), source.stat().st_mode
     run(tree, "git", "apply", "--whitespace=nowarn", "--include=" + CR4_SOURCE,
         "--include=" + CR4_PATCH, "-", data=patch)
     run(tree, "git", "apply", "--reverse", "--directory=Sources/NP2Core/patched", CR4_PATCH)
@@ -243,6 +249,17 @@ def check_device_combinations(packages):
     with tempfile.TemporaryDirectory(prefix="np2a-rs-devices-") as tmp:
         both = files_in(X["export"](set(X["DEVICES"]), Path(tmp).resolve()))
         require(both == by_revision(stable), "Combined devices differ from main")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-resume-") as tmp:
+        together = files_in(X["export"](set(X["DEVICES"]) | {"resume"}, Path(tmp).resolve()))
+        reviewed = by_revision(X["RESUME_REV"])
+        require(together == reviewed, "Combined stable fixes differ from main")
+        catalog = "Patches/NP2kai/README.md"
+        independent = {k: v for k, v in reviewed.items() if k not in both}
+        restart = packages["resume"].copy()
+        rows = [line for line in restart.pop(catalog).splitlines() if line.startswith((b"+|", b"-|"))]
+        require(len(rows) == 2 and all(any(p.split("/")[-1].encode() in line for line in rows)
+                                       for p in RESUME_PATCHES), "Unexpected resume catalog changes")
+        require(restart == independent, "Standalone resume export differs from main")
     for label in ("core", "settings"):
         for names, files in [({"wss"}, packages["wss"]), ({"atapi"}, packages["atapi"]),
                              (set(X["DEVICES"]), both)]:
@@ -301,7 +318,7 @@ def main():
             patch = X["export"](parts, work)
             files = files_in(patch)
             paths = set(files)
-            if label in ("core", "settings", *X["DEVICES"]):
+            if label in ("core", "settings", "resume", *X["DEVICES"]):
                 packages[label] = files
             shared = fixed & paths
             check_devices(label, files)
@@ -310,6 +327,14 @@ def main():
             if label in ("core", "settings", "full"):
                 check_patched_sources(files)
                 check_cr4_export(work, patch, files)
+            if label in ("resume", "core", "settings", "full"):
+                require(RESUME_PATCHES <= paths and "Tests/CoreBench/resume.S" in paths and
+                        b"-DRESUME_IRQ" in files["Scripts/test-core-clocks"], "Missing resume tests")
+                if label != "resume":
+                    for name in RESUME_PATCHES | {"Scripts/test-core-clocks", "Tests/CoreBench/resume.S",
+                                                  "Sources/NP2Core/patched/i386c/ia32/cpu.c"}:
+                        require(files[name] == packages["resume"][name], "Unreviewed resume change in " + name)
+                shared.remove("Scripts/test-core-clocks")
                 shared.remove(CR4_SOURCE)
             if label in X["PARTS"]:
                 units[label] = files
@@ -543,7 +568,7 @@ def main():
                         label + " should move the NPDISP picker together with machine settings")
                 require(b'+let withRS = Context.environment["NP2A_RS"] == "1"' in patch and
                         b'path: "NP2A-RS"' not in patch, label + " changed defaults")
-                require(all("-rs-" in p for p in paths if p.endswith(".patch")),
+                require(all("-rs-" in p for p in paths - RESUME_PATCHES if p.endswith(".patch")),
                         label + " rewrote a released NP2kai patch")
             print(f"{label:12} {len(paths):3} paths, {len(patch):7} bytes, replay OK", flush=True)
             if label == "full":

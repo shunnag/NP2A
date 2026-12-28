@@ -143,6 +143,8 @@
 | [0135](0135-wss-play-count.patch) | WSSのDMAとPIOで再生単位を揃え、割り込み出力を無効にしても完了を記録 | Count WSS playback units consistently and latch completion independently of the IRQ pin |
 | [0136](0136-wss-interpolate.patch) | WSSで未転送の音を補間に使わず、高音量時の整数オーバーフローを防ぐ | Interpolate only queued WSS samples and widen the gain calculation |
 | [0137](0137-atapi-read-cd.patch) | READ CDとREAD CD MSFで形式別のデータ位置と長さを守り、要求を次のセクタに引き継ぐ。ISOのトラック終端と読み出し失敗の処理も修正 | Select CD fields per sector, preserve the packet across transfers and report missing media and invalid reads |
+| [0138](0138-ia32-resume-flag.patch) | IA-32のフォルトとREP途中の割り込みで再開フラグを保存し、次の命令で解除 | Save RF on IA-32 faults and interrupted repetitions and consume it on instruction entry |
+| [0139](0139-ia32-resume-compare.patch) | 0015のCMPS・SCAS一括比較にも0138の再開処理を適用 | Apply 0138 to the optional CMPS and SCAS loop from 0015 |
 
 [旧0010](retired/0010-ymfm-opl3-key-request.patch)は、[新しいOPL3のキー処理](../../Sources/NP2Core/ymfm/np2_opl.cpp)への移行時に廃止しました。The OPL3 adapter supersedes the retired 0010 patch.
 

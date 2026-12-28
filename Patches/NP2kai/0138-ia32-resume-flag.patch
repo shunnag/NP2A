@@ -1,0 +1,89 @@
+Subject: ia32: save RF on faults and interrupted repetitions
+Upstream-Status: not reported
+
+What: Clear RF on instruction entry. Set it for restartable faults
+regardless of DR7, for a MOV DR general-detect fault and between
+iterations of a repeated string. Leave software interrupts, ordinary
+traps and the last element alone. See Intel SDM Vol. 3B, section
+19.3.1.1 (instruction-breakpoint exception condition).
+
+Why: The protected-mode sector in Tests/CoreBench/resume.S got a
+clear RF even on #DE. Using PUSHFD to check it would miss the bug.
+The test reads the actual frame, including for #GP and #PF, returns
+with IRETD, and checks the next trap. Compared with NP21/W rev108
+beta 8. Instruction breakpoints must not unconditionally set RF.
+
+--- a/i386c/ia32/cpu.c
++++ b/i386c/ia32/cpu.c
+@@ -74,4 +74,12 @@
+ #endif
+ 
++/* Only an unfinished REP rewinds EIP. The board can deliver an
++ * interrupt or a trace trap before the following iteration. */
++static inline void
++np2a_finish_rep(void)
++{
++	if (CPU_EIP == CPU_PREV_EIP) CPU_EFLAG |= RF_FLAG;
++}
++
+ void
+ exec_1step(void)
+@@ -81,4 +89,5 @@
+ 
+ 	CPU_PREV_EIP = CPU_EIP;
++	if (CPU_EFLAG & RF_FLAG) CPU_EFLAG &= ~RF_FLAG;
+ 	CPU_STATSAVE.cpu_inst = CPU_STATSAVE.cpu_inst_default;
+ 
+@@ -275,4 +284,5 @@
+ 		}
+ 	}
++	np2a_finish_rep();
+ }
+ 
+@@ -892,4 +902,5 @@
+ 
+ 		CPU_PREV_EIP = CPU_EIP;
++		if (CPU_EFLAG & RF_FLAG) CPU_EFLAG &= ~RF_FLAG;
+ 		CPU_STATSAVE.cpu_inst = CPU_STATSAVE.cpu_inst_default;
+ 
+@@ -1443,4 +1454,5 @@
+ 					}
+ 				}
++				np2a_finish_rep();
+ 			}
+ 		} else {
+@@ -1509,4 +1521,5 @@
+ 					}
+ 				}
++				np2a_finish_rep();
+ 			}
+ 		}
+--- a/i386c/ia32/exception.c
++++ b/i386c/ia32/exception.c
+@@ -123,4 +123,6 @@
+ 	case NM_EXCEPTION:	/* (F) デバイス使用不可 (FPU が無い) */
+ 	case MF_EXCEPTION:	/* (F) 浮動小数点エラー */
++		/* MOV DR handles general detect at the fault site. */
++		if (num != DB_EXCEPTION) CPU_EFLAG |= RF_FLAG;
+ 		CPU_EIP = CPU_PREV_EIP;
+ 		if (CPU_STATSAVE.cpu_stat.backout_sp)
+@@ -146,4 +148,5 @@
+ 	case GP_EXCEPTION:	/* (F) 一般保護例外 (errcode) */
+ 	case PF_EXCEPTION:	/* (F) ページフォルト (errcode) */
++		CPU_EFLAG |= RF_FLAG;
+ 		CPU_EIP = CPU_PREV_EIP;
+ 		if (CPU_STATSAVE.cpu_stat.backout_sp)
+--- a/i386c/ia32/instructions/system_inst.c
++++ b/i386c/ia32/instructions/system_inst.c
+@@ -913,4 +913,5 @@
+ 			CPU_DR6 |= CPU_DR6_BD;
+ 			CPU_DR7 &= ~CPU_DR7_GD;
++			CPU_EFLAG |= RF_FLAG;
+ 			EXCEPTION(DB_EXCEPTION, 0);
+ 		}
+@@ -963,4 +964,5 @@
+ 			CPU_DR6 |= CPU_DR6_BD;
+ 			CPU_DR7 &= ~CPU_DR7_GD;
++			CPU_EFLAG |= RF_FLAG;
+ 			EXCEPTION(DB_EXCEPTION, 0);
+ 		}
