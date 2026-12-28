@@ -56,6 +56,7 @@ API(void, grLfbOrigin, unsigned);
 API(void, grLfbBypassMode, unsigned);
 API(void, guFbWriteRegion, int, int, int, int, const void *, int);
 API(void, guFbReadRegion, int, int, int, int, void *, int);
+#include "check-fpu.inc"
 #include "check-files.inc"
 #include "check-handles.inc"
 
@@ -363,6 +364,7 @@ static BOOL test(void)
         unsigned index = (i + 3) % count;
         stage = 1;
         if (!grSstOpen(modes[index][0], 0, 0, 0, (fog_test || dither_test || alpha_test || clip_test) ? 0 : i & 1, window ? 3 : 2)) return FALSE;
+        if (!check_precision()) return FALSE;
         if (dither_test && !window && !check_dither()) return FALSE;
         if (alpha_test && !window && !check_alpha()) return FALSE;
         if (clip_test && !window && !check_clip(modes[index][1],modes[index][2])) return FALSE;
@@ -392,6 +394,7 @@ void start(void)
     grGlideShutdown();
     char text[200];
     if (ok) wsprintfA(text, "PASS  %u frames / %u pixels\r\n%u RGB565 modes", frames, samples, frames / 2);
+    else if (*precision_error) lstrcpyA(text, precision_error);
     else wsprintfA(text, "FAIL %u / %u at %u,%u = %04x", frames, stage, px, py, actual);
     MessageBoxA(NULL, text, "RS Glide 2.1", MB_OK);
     ExitProcess(ok ? 0 : 1);

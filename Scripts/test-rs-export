@@ -446,6 +446,7 @@ def main():
                          "Guest/Windows2000/Glide/state.inc", "Guest/Windows2000/Glide/framebuffer.inc",
                          "Guest/Windows2000/Glide/textures.inc", "Guest/Windows2000/Glide/readme-ja.txt",
                          "Guest/Windows2000/Glide/ncc.h", "Guest/Windows2000/Glide/check-ncc.inc",
+                         "Guest/Windows2000/Glide/check-fpu.inc",
                          "Guest/Windows2000/Glide/palette.h", "Guest/Windows2000/Glide/check-palette.inc",
                          "Guest/Windows2000/Glide/file3df.h", "Guest/Windows2000/Glide/file3df.inc",
                          "Guest/Windows2000/Glide/check-files.inc", "Tests/RS/Voodoo2/Glide/file3df.c",

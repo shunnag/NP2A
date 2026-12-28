@@ -20,7 +20,7 @@ API(void, grDrawPlanarPolygonVertexList, int, const Vertex2 *);
 API(void, guDrawPolygonVertexListWithClip, int, const Vertex2 *);
 static BOOL legacy_test;
 API(BOOL, grSstQueryHardware, Board2 *);
-API(void, grHints, unsigned, unsigned);
+#include "check-fpu.inc"
 API(void, grSstWinClose, void);
 API(void, grTexDownloadTable, unsigned, unsigned, const void *);
 API(void, grTexDownloadTablePartial, unsigned, unsigned, const void *, int, int);
@@ -807,7 +807,9 @@ static BOOL test(HWND window)
         step = "Open";
         unsigned context = grSstWinOpen(window, modes[i], 0, 0, 0, triple_test ? 3 : 2, 1);
         if (!context) return FALSE;
-#ifdef RS_GLIDE3
+#ifndef RS_GLIDE3
+        if (!check_precision()) return FALSE;
+#else
         step = "Context / layout";
         if (!setup3(context)) return FALSE;
 #endif
@@ -896,6 +898,9 @@ void start(void)
     DestroyWindow(window);
     char message[256];
     if (ok) wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 RGB565", frames, samples);
+#ifndef RS_GLIDE3
+    else if (*precision_error) lstrcpyA(message, precision_error);
+#endif
     else wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %04x, got %04x",
                    step, width, frames + 1, failed_x, failed_y, wanted, actual);
     MessageBoxA(NULL, message, TITLE, MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONERROR));

@@ -22,6 +22,17 @@ void WINAPI grCullMode(unsigned mode) { set_state(&g.state.cull, mode); }
 void WINAPI grHints(unsigned type, unsigned mask)
 {
     if (type == 0) set_state(&g.state.hints, mask & (2 | 8 | 16));
+#ifndef RS_GLIDE3
+    else if (type == 2) {
+        // GR_HINT_FPUPRECISION affects the calling thread, not the
+        // saved graphics state. The 3dfx double mode also masks all
+        // exceptions. Both modes retain the caller's rounding mode.
+        WORD cw;
+        __asm__ volatile ("fnclex\n\tfnstcw %0" : "=m"(cw) : : "memory");
+        cw = (cw & ~0x0300u) | (mask ? 0x023f : 0);
+        __asm__ volatile ("fldcw %0" : : "m"(cw) : "memory");
+    }
+#endif
 }
 
 void WINAPI grFogMode(unsigned mode)
