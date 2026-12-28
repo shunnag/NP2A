@@ -68,8 +68,8 @@ static bool rs8_cached_coordinates(const RS8Material *m, bool center)
 }
 
 // Offsets are in bytes plus one. Uncached draws keep the normal indexed
-// pipeline, including sparse index ranges that would transform mostly
-// unused vertices. The compute and render encoders share a command buffer.
+// pipeline. Sparse inputs were already packed by rs8_mesh_snapshot.
+// The compute and render encoders share a command buffer.
 static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *draw,
                               unsigned count, const RS8Material *materials, unsigned *offset, bool center)
 {

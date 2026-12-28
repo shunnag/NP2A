@@ -85,6 +85,33 @@ static bool rs8_mesh_indices(const RS8Packet *q, const uint8_t *ix, uint32_t *in
     return true;
 }
 
+// Compact sparse ranges in first-use order. A draw of N indices can
+// reference at most N vertices. The packed indices fit in a WORD and
+// cannot reach 0xffff here, even if the input references vertex 65535.
+static bool rs8_mesh_snapshot(ND2 *d, uint8_t *dst, const RS8Packet *q, unsigned base,
+                              unsigned *length, uint32_t *indices, uint16_t *remap)
+{
+    unsigned available = *length / q->stride, words = 3*q->count;
+    if (available <= words) return rs8_copy_vertices(d, dst, q, base, *length);
+    unsigned first = base / q->stride, count = 0;
+    memset(remap, 0xff, available * sizeof *remap);
+    RS8Reader reader = {.d = d};
+    for (unsigned i = 0; i < words; ++i) {
+        unsigned index = indices[i];
+        if (index >= available) return false;
+        if (remap[index] == UINT16_MAX) {
+            const uint8_t *src;
+            uint8_t *out = dst + count*q->stride;
+            if (!rs8_source(q, &reader, first + index, &src, out)) return false;
+            if (src != out) memcpy(out, src, q->stride);
+            remap[index] = (uint16_t)count++;
+        }
+        indices[i] = remap[index];
+    }
+    *length = count * q->stride;
+    return true;
+}
+
 // Both vertex paths use the same checked index range and immutable
 // snapshot. The programmable path fetches only declared DWORD fields.
 static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *t,
@@ -130,11 +157,12 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     unsigned offset = a->mesh_bytes;
     uint8_t *data = rs8_mesh_arena.bytes;
     uint32_t *indices = (uint32_t *)(data + offset);
-    static uint8_t ix[RS8_MAX_INDICES];
+    // Once every index has been validated we can reuse its input space.
+    static union { uint8_t raw[RS8_MAX_INDICES]; uint16_t remap[RS8_MAX_VERTICES]; } ix;
     unsigned base, length;
-    if ((size && !rs8_read(d, ix, q->indices, size)) ||
-        !rs8_mesh_indices(q, size ? ix : NULL, indices, &base, &length) ||
-        !rs8_copy_vertices(d, data + offset + padded, q, base, length)) return false;
+    if ((size && !rs8_read(d, ix.raw, q->indices, size)) ||
+        !rs8_mesh_indices(q, size ? ix.raw : NULL, indices, &base, &length) ||
+        !rs8_mesh_snapshot(d, data + offset + padded, q, base, &length, indices, ix.remap)) return false;
     RS8Packet copy = *q;
     if (!binding && !c.lit && !(q->fvf & 128)) copy.style.specular = 0;
     RS8Target r = *target;

@@ -1369,6 +1369,7 @@ int main(void)
     unsigned alpha_start = rs8_metal_special_hits();
     for (unsigned i = 0; i < 4; ++i) mesh_alpha_ramp(i & 1, i & 2);
     if (rs8_metal_alpha_supported()) assert(rs8_metal_special_hits() > alpha_start);
+    mesh_sparse_snapshot();
     mesh_alpha_batch(false, false);
     mesh_alpha_batch(true, false);
     mesh_alpha_batch(false, true);

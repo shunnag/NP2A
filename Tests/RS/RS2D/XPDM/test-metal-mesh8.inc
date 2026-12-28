@@ -9,6 +9,51 @@ static uint8_t *mesh_page(void *ptr, uint32_t linear, bool write)
     return (uint8_t *)ptr + (linear - 0x100000);
 }
 
+// Omit a page between used vertices. Vertex 341 crosses a page and
+// vertex 65535 must stay addressable in both single and split streams.
+static uint8_t *mesh_sparse_page(void *ptr, uint32_t linear, bool write)
+{
+    if (linear == 0x80000000) return (uint8_t *)ptr + 0xf0000;
+    if (linear == 0x102000) return NULL;
+    return mesh_page(ptr, linear, write);
+}
+
+static void mesh_sparse_snapshot(void)
+{
+    uint8_t *input = malloc(MESH8_DATA);
+    uint16_t *remap = malloc(RS8_MAX_VERTICES * sizeof *remap);
+    ND2 d = {.page = mesh_sparse_page, .context = input, .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && remap && d.gpu);
+    for (unsigned i = 0; i < 65536; ++i) {
+        uint32_t data[3] = {i, i+1, 2*i};
+        memcpy(input + i*12, data, 12);
+    }
+    const RS8Gather layout = {.count=2, .source={{0x100000, 65536*12, 12}, {0x100000, 65536*12, 12}},
+                              .field={{1,0,4}, {0,4,8}}};
+    memcpy(input+0xf0000, &layout, sizeof layout);
+    for (unsigned split = 0; split <= 1; ++split) {
+        RS8Packet q = {.vertices = split ? 0x80000000 : 0x100000, .stride = 12, .bytes = 65536*12,
+                       .primitive = RS8_SINGLE, .count = 2, .indices = 0x1e0000, .index_stride = 6};
+        uint16_t ix[6] = {65535, 341, 0, 341, 65535, 341};
+        const uint32_t expected[] = {0, 1, 2, 1, 0, 1};
+        uint32_t indices[6];
+        unsigned base, length;
+        assert(rs8_mesh_indices(&q, (uint8_t *)ix, indices, &base, &length) && !base && length == q.bytes);
+        uint8_t packed[6*12];
+        memset(packed, 0x5a, sizeof packed);
+        assert(rs8_mesh_snapshot(&d, packed, &q, base, &length, indices, remap));
+        assert(length == 36 && packed[length] == 0x5a && !memcmp(indices, expected, sizeof expected));
+        for (unsigned i = 0; i < 6; ++i)
+            assert(!memcmp(packed + 12*indices[i], input + 12*ix[i], 12));
+        ix[5] = 700;
+        assert(rs8_mesh_indices(&q, (uint8_t *)ix, indices, &base, &length));
+        assert(!rs8_mesh_snapshot(&d, packed, &q, base, &length, indices, remap));
+    }
+    free(input);
+    free(remap);
+    free(d.gpu);
+}
+
 // A whole draw between two meshes overlaps both at equal depth.
 // Treating it as a separate pass, skipping it, or replaying all
 // expanded draws last will change the colour or the packet counts.

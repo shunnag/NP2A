@@ -169,7 +169,7 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
 }
 
 // One command stream switches between prepared T&L, an ordinary
-// projected quad, prepared VS, two ordinary T&L draws, varying W and
+// projected quad, prepared VS, ordinary and sparse T&L, varying W and
 // a clipped VS quad. The four sample positions straddle each cutout.
 // Alpha testing a texture is a per-pixel decision, even at 4x MSAA.
 static void mesh_alpha_batch(bool disabled, bool replay)
@@ -202,7 +202,7 @@ static void mesh_alpha_batch(bool disabled, bool replay)
     RS8Target target;
     for (unsigned i = 0; i < 7; ++i) {
         bool shader = i == 2 || i == 6;
-        unsigned last = i == 4 ? 3*F + 10 : 10;
+        unsigned last = (i == 4 || i == 6) ? 3*F + 10 : 10;
         t.x = i*N;
         q.op = (shader ? RS8_VS_DRAW : RS8_MODEL) | RS8_D24S8;
         q.stride = shader ? 24 : 20;
@@ -236,6 +236,12 @@ static void mesh_alpha_batch(bool disabled, bool replay)
             v[q.stride/4-1] = .5f;
         }
         assert(rs8_mesh_triangles(&d, &target, &t, shader ? &bind : NULL));
+        if (last > 10) {
+            const RS8MeshDraw *draw = rs8_mesh_draws + i;
+            const uint32_t *out = (const uint32_t *)(rs8_mesh_arena.bytes + draw->indices);
+            assert(draw->vertices == 4 && rs8_mesh_backup[i].packet.bytes == 4*q.stride);
+            for (unsigned j = 0; j < 6; ++j) assert(out[j] == (j == 5 ? 3 : (unsigned)corners[j]-7));
+        }
     }
     assert(rs8_queue.materials == 7 && rs8_queue.region.faces == 2);
     memset(input, 0xcc, MESH8_DATA);
@@ -246,9 +252,9 @@ static void mesh_alpha_batch(bool disabled, bool replay)
     rs8_metal_alpha_disable(false);
     mesh_error = false;
     assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + 4*replay);
-    unsigned expected = !disabled && rs8_metal_alpha_supported() ? 8 : 0;
-    assert(rs8_metal_alpha_hits(false) == fixed + expected);
-    assert(rs8_metal_alpha_hits(true) == program + expected);
+    unsigned passes = !disabled && rs8_metal_alpha_supported() ? 4 : 0;
+    assert(rs8_metal_alpha_hits(false) == fixed + 3*passes);
+    assert(rs8_metal_alpha_hits(true) == program + 2*passes);
     for (unsigned k = 0; k < 4; ++k) {
         RS8View view = rs8_sample_view(target.view[0], k);
         for (unsigned i = 0; i < 7; ++i) for (int y = 1; y < N; ++y) for (int x = 1; x < N; ++x) {
