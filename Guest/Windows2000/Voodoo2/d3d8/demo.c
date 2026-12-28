@@ -39,7 +39,7 @@ static const struct {
     {D3DFMT_R3G3B2,   1, {0x4d, 0x18, 0xae},       {0x496d55, 0xffffff, 0xb66daa}},
     {D3DFMT_A8R3G3B2, 2, {0x664d, 0x5218, 0x73ae}, {0x496d55, 0x525252, 0xb66daa}}
 };
-static BOOL channel_test, lod_test, aniso_test, aniso16, edge_test, dynamic_test;
+static BOOL channel_test, lod_test, aniso_test, aniso16, edge_test, project_test, dynamic_test;
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
@@ -607,6 +607,14 @@ static BOOL mode(IDirect3D8 *api)
     TRY("Lighting", IDirect3DDevice8_SetRenderState(dev, D3DRS_LIGHTING, transform && !programmable));
     TRY("Cull", IDirect3DDevice8_SetRenderState(dev, D3DRS_CULLMODE, D3DCULL_NONE));
     TRY("Z test", IDirect3DDevice8_SetRenderState(dev, D3DRS_ZENABLE, TRUE));
+    if (project_test) {
+        D3DCAPS8 caps;
+        TRY("Projection caps", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
+        if (!(caps.TextureCaps & D3DPTEXTURECAPS_PROJECTED)) {
+            hr = D3DERR_NOTAVAILABLE;
+            return FALSE;
+        }
+    }
     if (edge_test) {
         D3DCAPS8 caps;
         TRY("4096 texture caps", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
@@ -639,6 +647,16 @@ static BOOL mode(IDirect3D8 *api)
     }
     for (unsigned level = 0; level < 3; level++) {
         if (dynamic_test && !update_dynamic(level)) return FALSE;
+        if (project_test) {
+            // The texture matrix scales both coordinates and the homogeneous
+            // component. Every post-divide footprint must remain unchanged.
+            float q = (float)(2u << level);
+            D3DMATRIX matrix = {.m = {{q,0,0,0},{0,q,0,0},{0,0,q,q},{0,0,0,1}}};
+            TRY("Texture matrix", IDirect3DDevice8_SetTransform(dev, D3DTS_TEXTURE0, &matrix));
+            DWORD count = level == 1 ? D3DTTFF_COUNT4 : D3DTTFF_COUNT3;
+            TRY("Projected mip", IDirect3DDevice8_SetTextureStageState(dev, 0,
+                D3DTSS_TEXTURETRANSFORMFLAGS, count | D3DTTFF_PROJECTED));
+        }
         // Eight or sixteen texels along U and one along V. The mip
         // should move from level two through one to zero.
         if (aniso_test)
@@ -767,7 +785,7 @@ void start(void)
     compressed = !lstrcmpiA(name, "dxt");
     software = !lstrcmpiA(name, "swbump") || !lstrcmpiA(name, "swtriple") ||
                !lstrcmpiA(name, "swwide") || !lstrcmpiA(name, "swcolor") || !lstrcmpiA(name, "swbuffer");
-    software = software || !lstrcmpiA(name, "swrtt");
+    software = software || !lstrcmpiA(name, "swrtt") || !lstrcmpiA(name, "swproject");
     software = software || !lstrcmpiA(name, "swxrgb") || !lstrcmpiA(name, "swvs") || !lstrcmpiA(name, "swvsvb");
     software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
@@ -778,6 +796,7 @@ void start(void)
     lod_test = !lstrcmpiA(mode, "lod");
     aniso_test = !lstrcmpiA(mode, "aniso");
     edge_test = !lstrcmpiA(mode, "edge");
+    project_test = !lstrcmpiA(mode, "project");
     scanout = !lstrcmpiA(mode, "scanout");
     lockz = !lstrcmpiA(mode, "lockz");
     pixel_fog_test = !lstrcmpiA(mode, "fog");
@@ -803,7 +822,7 @@ void start(void)
     programmable = (pixel_program && !cube_test && !quad_test) || !lstrcmpiA(mode, "vs") || !lstrcmpiA(mode, "vsvb");
     texture_target = !lstrcmpiA(mode, "rtt");
     skin = !lstrcmpiA(mode, "skin");
-    transform = skin || texture_target || cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
+    transform = project_test || skin || texture_target || cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
     aa_windowed = !lstrcmpiA(name, "aawin") || !lstrcmpiA(name, "swaawin");
     chain_test = !lstrcmpiA(name, "chain") || !lstrcmpiA(name, "swchain");
     modes_test = !lstrcmpiA(name, "modes") || !lstrcmpiA(name, "swmodes");
@@ -827,6 +846,7 @@ void start(void)
                       dynamic_test ? "Dynamic textures, discard and partial writes" :
                       scanout ? "Scan lines, vertical blank and flip intervals" :
                       aniso_test ? (aniso16 ? "4x / 8x / 16x anisotropy" : "2x / 4x / 8x anisotropy") :
+                      project_test ? "Projected textures through Z and W" :
                       edge_test ? "4096 texture edges and levels 0, 11, 12" :
                       lod_test ? "Signed mip bias and maximum mip level" :
                       keep_test ? "CPU background, Z-only and partial clears" :

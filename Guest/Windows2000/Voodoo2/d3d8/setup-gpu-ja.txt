@@ -21,6 +21,7 @@ A:\RSDX8.EXE /vs       頂点シェーダー
 A:\RSDX8.EXE /skin     複数の行列を使った頂点の変形
 A:\RSDX8.EXE /ps       頂点とピクセルのシェーダー
 A:\RSDX8.EXE /state    描画状態の記録、再取得と復元
+A:\RSDX8.EXE /project  3、4 成分目を使う投影とミップ選択（ソフトウェア頂点処理は /swproject）
 A:\RSDX8.EXE /edge     4096×4 と 4×4096 の 0、11、12 段目を検査（対応する Mac 版が必要）
 A:\RSDX8.EXE /lod      正負の LOD 補正とミップレベルの制限を検査
 A:\RSDX8.EXE /aniso    2、4、8 倍または 4、8、16 倍の異方性フィルタ（対応する Mac 版が必要）

@@ -15,6 +15,8 @@ typedef struct {
     unsigned cubes, transform[2], model20;
     unsigned texture[2][16];
     RS8PSMap map[RS8_PS14_SAMPLERS];
+    // Three bits per stage in the padding before the vector constants.
+    unsigned projection;
     RS8Color constants[8];
 } RS8PSState;
 // Only ps_2_0 pays for the larger register file, instructions and

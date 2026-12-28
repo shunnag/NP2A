@@ -19,7 +19,7 @@ static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
-static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps;
+static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -38,7 +38,8 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        PS_MASK, PS_DERIVE, PS_EXPLICIT, PS_CHAIN, PS_REPEAT, PS_ZERO, PS_LOCAL, PS_CALL,
        PS_BRANCH, PS_BREAKP, PS_CALLNZ, PS_MERGE, SHARED_TYPE, SHARED_PART, SHARED_ORDER, SHARED_STREAM,
        INSTANCE_ONCE, INSTANCE_DIV, INSTANCE_THREE, INSTANCE_FOUR,
-       WIDE_U, WIDE_V, WIDE_ODD, WIDE_DYNAMIC };
+       WIDE_U, WIDE_V, WIDE_ODD, WIDE_DYNAMIC,
+       PROJ_Z, PROJ_W, PROJ_MIP, PROJ_PS };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -166,6 +167,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "channels.inc"
 #include "srgb.inc"
 #include "lod.inc"
+#include "projection.inc"
 #include "aniso.inc"
 #include "clip.inc"
 #include "formats.inc"
@@ -197,7 +199,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass >= WIDE_U) rgb = wide_color(pass, x);
+            if (pass >= PROJ_Z) rgb = projected_color(pass, x);
+            else if (pass >= WIDE_U) rgb = wide_color(pass, x);
             else if (pass >= INSTANCE_ONCE) rgb = instance_color(pass, x);
             else if (pass >= SHARED_TYPE) rgb = shared_color(pass);
             else if (pass >= PS_BRANCH) rgb = varying_color(pass, x, y);
@@ -346,7 +349,8 @@ static BOOL mode(IDirect3D9 *api)
         ++frames;
         Sleep(160);
     }
-    static const unsigned tests[] = {WIDE_U, WIDE_V, WIDE_ODD, WIDE_DYNAMIC,
+    static const unsigned tests[] = {PROJ_Z, PROJ_W, PROJ_MIP, PROJ_PS,
+                                     WIDE_U, WIDE_V, WIDE_ODD, WIDE_DYNAMIC,
                                      INSTANCE_ONCE, INSTANCE_DIV, INSTANCE_THREE, INSTANCE_FOUR,
                                      SHARED_TYPE, SHARED_PART, SHARED_ORDER, SHARED_STREAM,
                                      PS_BRANCH, PS_BREAKP, PS_CALLNZ, PS_MERGE,
@@ -370,7 +374,7 @@ static BOOL mode(IDirect3D9 *api)
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
-    unsigned first = wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -395,11 +399,12 @@ static BOOL mode(IDirect3D9 *api)
         if (pass == SCREEN)
             TRY("SetTexture", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)texture));
         BOOL odd = pass >= ODD && pass <= EVEN_MIP;
-        BOOL transformed = pass >= WIDE_U || pass <= SCREEN || pass == DYNAMIC || pass == ADDRESSING ||
+        BOOL wide = pass >= WIDE_U && pass <= WIDE_DYNAMIC;
+        BOOL transformed = wide || pass <= SCREEN || pass == DYNAMIC || pass == ADDRESSING ||
                            pass == CHANNELS || pass == SRGB || pass == SAMPLER_LOD || pass == ANISOTROPIC || odd;
         DWORD fvf = (transformed ? D3DFVF_XYZRHW : D3DFVF_XYZ) | D3DFVF_DIFFUSE |
                     (pass == FLAT ? D3DFVF_SPECULAR : D3DFVF_TEX1);
-        if ((pass < CLIP_WORLD || pass >= WIDE_U) && !overlay && !output && !shader && pass != SIX)
+        if ((pass < CLIP_WORLD || wide) && !overlay && !output && !shader && pass != SIX)
             TRY("SetFVF", IDirect3DDevice9_SetFVF(dev, fvf));
         if (pass == COLOR_MASK)
             TRY("Mask before clear", IDirect3DDevice9_SetRenderState(dev, D3DRS_COLORWRITEENABLE, 0));
@@ -414,7 +419,8 @@ static BOOL mode(IDirect3D9 *api)
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = pass >= WIDE_U ? draw_wide(pass) :
+        BOOL ok = pass >= PROJ_Z ? draw_projection(pass) :
+                  pass >= WIDE_U ? draw_wide(pass) :
                   pass >= INSTANCE_ONCE ? draw_instances(pass) :
                   pass >= SHARED_TYPE ? draw_shared(pass) :
                   pass >= PS_BRANCH ? draw_ps_dynamic(pass) :
@@ -476,6 +482,9 @@ static BOOL run(IDirect3D9 *api)
     if (mrt && (caps.NumSimultaneousRTs < 4 ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS) ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING))) TRY("MRT caps", D3DERR_NOTAVAILABLE);
+    if (projection && (!(caps.TextureCaps & D3DPTEXTURECAPS_PROJECTED) ||
+                       !(caps.TextureCaps & D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE)))
+        TRY("Projection caps", D3DERR_NOTAVAILABLE);
     if (wide_maps && (caps.MaxTextureWidth < 4096 || caps.MaxTextureHeight < 4096 ||
                       caps.MaxTextureAspectRatio < 4096 || caps.MaxTextureRepeat < 8192))
         TRY("4096 texture caps", D3DERR_NOTAVAILABLE);
@@ -586,7 +595,7 @@ void start(void)
         PROBE("mrt", mrt), PROBE("volume", volumes), PROBE("autogen", autogen),
         PROBE("volfmt", volume_formats), PROBE("blocks", blocks), PROBE("vs2x", vs2x),
         PROBE("ps2b", ps2b), PROBE("ps2a", ps2a), PROBE("psflow", psflow), PROBE("psdynamic", psdynamic),
-        PROBE("shared", shared), PROBE("inst", instances), PROBE("wide", wide_maps)
+        PROBE("shared", shared), PROBE("inst", instances), PROBE("wide", wide_maps), PROBE("project", projection)
 #undef PROBE
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
@@ -664,6 +673,7 @@ void start(void)
     if (back) IDirect3DSurface9_Release(back);
     if (ps) IDirect3DPixelShader9_Release(ps);
     if (depth_ps) IDirect3DPixelShader9_Release(depth_ps);
+    if (project_ps) IDirect3DPixelShader9_Release(project_ps);
     if (matrix_ps) IDirect3DPixelShader9_Release(matrix_ps);
     if (depth14) IDirect3DPixelShader9_Release(depth14);
     if (color14) IDirect3DPixelShader9_Release(color14);
@@ -705,6 +715,7 @@ void start(void)
                       psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
+                      projection ? "\r\nProjected textures on stages 0, 1 and ps_1_3" :
                       wide_maps ? "\r\n4096 edge and 13 mip levels" :
                       scanout ? "\r\nScan lines, vertical blank and flip intervals OK" :
                       aniso ? (caps.MaxAnisotropy >= 16 ? "\r\n16x anisotropy" : "\r\n8x anisotropy") : "");

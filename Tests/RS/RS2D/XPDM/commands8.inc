@@ -503,7 +503,7 @@ static BOOL texture_ok(Frame *f)
 {
     // For XYZRHW the software vertex pipeline has already applied the
     // texture matrix. For XYZ the RS model-space path applies it.
-    // Projected coordinates require a different vertex layout.
+    // Projected stages need the full vector through interpolation.
 #ifdef RS_XPDM_TL
 #ifdef RS_XPDM_PS
     f->extended = 0;
@@ -525,7 +525,7 @@ static BOOL texture_ok(Frame *f)
 #endif
     if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1
 #ifdef RS_XPDM_GPU
-        || f->volume_count
+        || f->volume_count || projection8(f)
 #endif
     ) {
         if (!pixel_images8(f)) return FALSE;

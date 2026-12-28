@@ -308,6 +308,22 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
 #undef PS_COORD_TEMPLATE
 #undef PS_COORD_SOURCE
 RS8_PIXEL_CODE(
+// D3DTTFF_PROJECTED belongs to the stage, independently of the RHW
+// used to interpolate the original vector. Form the denominator at
+// the sample. A zero divisor follows the ps_1_4 projected-read rule.
+static inline RS8Color rs8_project_texture(RS8Color p, unsigned count)
+{
+    PS_MATH
+    float q = count == 4 ? p.w : count == 3 ? p.z : p.y;
+    RS8Color uv = q != 0.f ? PS_DIVIDE(p, q) : PS_SPLAT(0.f);
+    if (count < 4) uv.z = 0.f;
+    if (count < 3) uv.y = 0.f;
+    if (!(PS_ABS(uv.x) <= 1.e30f && PS_ABS(uv.y) <= 1.e30f && PS_ABS(uv.z) <= 1.e30f))
+        uv = PS_SPLAT(0.f);
+    uv.w = 1.f;
+    return uv;
+}
+
 static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                       PS_SHARED const RS8PSFace *f, RS8Color weights,
                                       PS_LOCAL RS8Color *src, RS8Color secondary,
@@ -323,6 +339,23 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
     for (unsigned j = 0; j < (wide ? m->program.addressing : 4u); ++j) {
         tc[j] = rs8_ps14_coord(f, j, weights, perspective, step, 0);
         grad[j] = PS_SPLAT(0.f);
+        unsigned count = (m->projection >> (3*j)) & 7u;
+        if (!PS_DIRECT && count) {
+            PS_SHARED const RS8PSMap *map = m->map + j;
+            tc[j] = rs8_project_texture(tc[j], count);
+            // Dividing a derivative by the local q would miss changes
+            // to q itself. Divide both neighbours of the aligned quad.
+            if ((m->program.samples & (1u << j)) && rs8_ps14_vary(map)) {
+                RS8Color dx = rs8_project_texture(rs8_ps14_coord(f, j, weights, perspective, step, 1), count);
+                RS8Color dy = rs8_project_texture(rs8_ps14_coord(f, j, weights, perspective, step, 2), count);
+                RS8Color axes = {1.f, 0.f, 0.f, 1.f};
+                grad[j] = rs8_quad_gradient(axes, tc[j].xy, dx.xy, dy.xy);
+                float level = rs8_ps_lod(map, axes, tc[j], dx, dy);
+                if (j < 4) lod[j] = level;
+                else high[j-4] = level;
+            }
+            continue;
+        }
         if (!PS_DIRECT && (m->program.samples & (1u << j)) && PS_MIN_FILTER(m->map[j].stage) > 3)
             grad[j] = rs8_quad_gradient(step, f->v[0].t[j].xy, f->v[1].t[j].xy, f->v[2].t[j].xy);
         if ((wide || perspective) && (m->program.samples & (1u << j))) {

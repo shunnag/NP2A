@@ -97,7 +97,9 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     bool ps20 = ps && ps->model20;
     // One vertex path for multipass materials, even when the pixel
     // shader version or number of fixed texture stages changes.
-    if (ps && !binding) return false;
+    // Texture projection needs the full coordinate and both neighbours
+    // through the divide. Use the projected Metal path for these faces.
+    if (ps && (!binding || ps->projection)) return false;
     RS8Context c = {0};
     RS8VS vs;
     unsigned size, extra = binding ? sizeof vs : 0;

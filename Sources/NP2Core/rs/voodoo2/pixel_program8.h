@@ -10,7 +10,11 @@ enum {
     RS8_PS_PROBE = 21, RS8_PS_DRAW, RS8_PS_CASCADE,
     RS8_PS_CONSTANTS = 8, RS8_PS_SAMPLERS = 4, RS8_PS_WORDS = 96,
     RS8_PS_SLOTS = 20, RS8_PS_T = 2, RS8_PS_V = 6, RS8_PS_C = 8,
-    RS8_PS14_SLOTS = 2 * (6 + 2 * 8), RS8_PS14_SAMPLERS = 6
+    RS8_PS14_SLOTS = 2 * (6 + 2 * 8), RS8_PS14_SAMPLERS = 6,
+    // The cascade and ps_1_1..1_3 have at most six samplers. Reserve
+    // a bit outside their cube and volume masks for a per-stage divide.
+    // In a ps_2_0 packet this bit still denotes volume sampler 15.
+    RS8_PS_PROJECTED = 1u << 31
 };
 typedef struct { unsigned size, code[RS8_PS_WORDS]; } RS8PSCode;
 typedef struct { RS8Image face[6]; } RS8Cube;

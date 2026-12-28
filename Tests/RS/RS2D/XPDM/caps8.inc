@@ -191,9 +191,11 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         c.TextureCaps |= D3DPTEXTURECAPS_CUBEMAP | D3DPTEXTURECAPS_CUBEMAP_POW2 | D3DPTEXTURECAPS_MIPCUBEMAP;
         c.CubeTextureFilterCaps = c.TextureFilterCaps;
 #ifdef RS_XPDM_GPU
+        if (primary && primary->projected) c.TextureCaps |= D3DPTEXTURECAPS_PROJECTED;
         if (primary && primary->texture4k) {
             c.MaxTextureWidth = c.MaxTextureHeight = c.MaxTextureAspectRatio = RS8_TEXTURE_MAX;
             c.MaxTextureRepeat = 8192;
+            c.TextureCaps |= D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE;
         }
         if (primary && primary->anisotropy) {
             c.TextureFilterCaps |= D3DPTFILTERCAPS_MINFANISOTROPIC;

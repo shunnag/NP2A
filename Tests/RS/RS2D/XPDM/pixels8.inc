@@ -218,6 +218,14 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
     return TRUE;
 }
 
+#ifdef RS_XPDM_GPU
+static BOOL projection8(const Frame *f)
+{
+    return f->projected && ((f->transform | f->second.transform | f->third.transform |
+        f->pixel.fourth.transform | f->high.extra[0].transform | f->high.extra[1].transform) & 0x100);
+}
+#endif
+
 // Unused samplers may be null or contain a stale binding. Only sampled
 // stages must resolve. Four or more fixed stages or a cube or volume use
 // the extended coordinate path; ordinary draws keep the small packet.
@@ -262,6 +270,15 @@ static BOOL pixel_images8(Frame *f)
         *map = pixel_map8(f, slot - 1, j);
     }
     if (full) vertex_copy8(&full->upper, &f->high, sizeof f->high);
+#ifdef RS_XPDM_GPU
+    // A software vertex pipeline can leave a projected coordinate in
+    // XYZRHW. Carry the count even though its matrix is already applied.
+    // ps_1_4 and ps_2_0 specify projection in their own instructions.
+    if (!full && (f->active_ps || layers) && projection8(f)) {
+        f->tl.transform = f->transform;
+        p->cubes |= RS8_PS_PROJECTED;
+    }
+#endif
     p->program = full ? address8(full) : f->active_ps ? address8(&f->active_ps->code) :
                  layers > 4 ? address8(&f->high) : 0;
     f->extended = !!f->active_ps || p->cubes || layers >= 4;

@@ -50,6 +50,83 @@ static void repeat_boundary(unsigned sampler, bool replay)
     free(d.pixels);
 }
 
+// The three input layouts, both RHW paths and both signs of the
+// divisor must all yield u = 64t/(1+t). Compute the footprint in
+// double precision across the independently aligned pair of pixels.
+static void projected_mips(unsigned unit, bool replay)
+{
+    enum { W = 128, H = 16, X = 8, Y = 6 };
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(d.pixels && d.gpu && !rs8_pending());
+    RS8Image image = {.width = 8, .height = 8, .format = RS8_8888};
+    unsigned at = XPDM_HEAP;
+    for (unsigned n = 8; n; n >>= 1) {
+        unsigned level = image.levels;
+        assert(rs8_append_level(&image, at, n*4));
+        for (unsigned i = 0; i < n*n; ++i) d.pixels[at/4+i] = 0xffbca014 + level*0x00010320;
+        at += n*n*4;
+    }
+    RS8Stage stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                      .u = 1, .v = 1, .mag = 1, .min = 1, .mip = 2};
+    RS8Packet q = {.version = RS8_VERSION_XRGB, .size = sizeof q, .cards = 1,
+        .width = 160, .height = 128, .count = 2, .style = {.cull = 1, .shade = 2}};
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    uint32_t seed = state;
+    for (unsigned strip = 0; strip < 6; ++strip) {
+        unsigned count = 2 + strip/2;
+        RS8Vertex v[6];
+        quad(v, X-.5f, Y+strip*H-.5f, W, H, 1);
+        RS8PSFace faces[2] = {0};
+        RS8PSBatch batch = {.position=v, .face=faces, .visible=2, .capacity=2};
+        RS8PSState ps = {.projection = count << (3*unit)};
+        ps.program.addressing = unit + 1;
+        ps.program.samples = ps.program.coords = (1u << (unit+1)) - 1;
+        ps.program.phase14 = unit >= 4;
+        if (!unit && count == 4) {
+            RS8PSCode fn = {.size=5, .code={66,0xb00f0000,1,0x800f0000,0xb0e40000}};
+            assert(rs8_ps_decode(&ps.program, &fn));
+        }
+        for (unsigned j = 0; j <= unit; ++j) {
+            ps.map[j].face[0] = image;
+            ps.map[j].stage = stage;
+        }
+        for (unsigned i = 0; i < 6; ++i) {
+            bool right = v[i].x > X;
+            float scale = 1;
+            if (strip & 1) {
+                if (right) v[i].rw *= .5f;
+                scale = right ? -2 : -1;
+            }
+            RS8Color t = {right ? 64.f : 0.f, .5f, .5f, .5f};
+            t[count-1] = right ? 2 : 1;
+            faces[i/3].v[i%3].t[unit] = scale*t;
+        }
+        for (unsigned i = 0; i < 2; ++i) assert(rs8_ps_coords(&ps, v + i*3, faces + i));
+        assert(rs8_ps_enqueue(&target, &ps, &batch));
+    }
+    state = seed;
+    fail = replay;
+    failed = false;
+    rs8_flush();
+    fail = false;
+    assert(failed == replay);
+    unsigned errors = 0, seen = 0;
+    for (unsigned x = 0; x < W; ++x) {
+        double t = ((x & ~1u) + .5) / W, u = t + 1. / W;
+        double extent = 8. * (64.*u/(1.+u) - 64.*t/(1.+t));
+        unsigned l = (unsigned)(log2(extent) + .5);
+        seen |= 1u << l;
+        unsigned expected = 0xbca014 + l*0x00010320;
+        for (unsigned y = 0; y < 6*H; ++y)
+            errors += (target.view[0].xrgb[(y+Y)*ND2_GPU_PITCH + X+x] & 0xffffff) != expected;
+    }
+    printf("RS-GPU projected stage %u %s: %u of %u wrong\n", unit, replay ? "replay" : "Metal", errors, W*6*H);
+    assert(!errors && seen == 7);
+    free(d.gpu);
+    free(d.pixels);
+}
+
 static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool clipped,
                              float bias, unsigned finest, unsigned glide, unsigned aniso)
 {

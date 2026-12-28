@@ -661,10 +661,12 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 RS8Color w = {w0, w1, w2, 0}, rhw = {v[0].rw, v[1].rw, v[2].rw, 0};
                 step = rs8_quad_steps(x, y, w, rhw, v[1].x - v[0].x, v[1].y - v[0].y,
                                       v[2].x - v[0].x, v[2].y - v[0].y, inverse * RS8_UNIT_AREA);
-                if (ps && (ps->program.phase14 || ps->model20)) {
-                    if (x & 1) step.xy = -step.xy;
-                    if (y & 1) step.zw = -step.zw;
-                }
+            }
+            // A projected affine coordinate still needs the other lane
+            // in this quad. Its divisor can vary even with constant RHW.
+            if (ps && (ps->program.phase14 || ps->model20 || ps->projection)) {
+                if (x & 1) step.xy = -step.xy;
+                if (y & 1) step.zw = -step.zw;
             }
             RS8Color targets[RS8_TARGET_COUNT - 1];
             if (ps) {

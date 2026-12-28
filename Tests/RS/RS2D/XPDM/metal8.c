@@ -1146,6 +1146,10 @@ int main(void)
     geometry_test(0, 2, false, true, MIXED);
     geometry_test(0, 2, true, true, SUBPIXEL);
     mip_lookup();
+    for (unsigned sampler = 0; sampler < 6; ++sampler) {
+        projected_mips(sampler, false);
+        projected_mips(sampler, true);
+    }
     for (unsigned sampler = 0; sampler < 3; ++sampler) {
         repeat_boundary(sampler, false);
         repeat_boundary(sampler, true);

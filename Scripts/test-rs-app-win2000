@@ -218,6 +218,7 @@ DX9_PROBES = {
     "shared": (24, "shared vertex offsets, partial overlaps, reversed fields and shared stream bindings"),
     "inst": (24, "four copies per draw, per-instance position and colour, SW vertex divisors"),
     "wide": (24, "4096 texels on each axis, managed and dynamic uploads, thirteen levels and repeated coordinates"),
+    "project": (24, "fixed and ps_1_3 texture projection, multiple stages and post-divide mip selection"),
 }
 
 
@@ -395,7 +396,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # One triangle list paints sixteen independent tiles per pass.
         minimum_draws += (1 - calls) * n["vs2x"]
         faces += (32 - per_frame) * n["vs2x"]
-    simple = n["ps2b"] + n["ps2a"] + n["psflow"] + n["psdynamic"] + n["shared"]
+    simple = n["ps2b"] + n["ps2a"] + n["psflow"] + n["psdynamic"] + n["shared"] + n["project"]
     minimum_draws += (1 - calls) * simple
     faces += (2 - per_frame) * simple
     if n["inst"]:
@@ -774,7 +775,7 @@ def check_d3d9(image, software, lockz=False, pixel_fog=False, **probes):
 
 def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False,
                        mrt=False, volume=False, vs2x=False, ps2b=False, ps2a=False, psflow=False, psdynamic=False,
-                       shared=False, inst=False):
+                       shared=False, inst=False, project=False):
     # The device capabilities alone do not prove that the guest issued
     # the second phase, depth write or all six sampler bindings.
     loader = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))["load_trace"]
@@ -797,7 +798,7 @@ def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, 
         extra += 18
         target = (target[0], target[1], target[2] + 6, target[3])
     extra += 24 * (ps2a + psflow + psdynamic)
-    target = (target[0] + extra, *target[1:])
+    target = (target[0] + extra + 6*project, *target[1:])
     measured = tuple(last.get(key) for key in totals)
     require(measured == target, f"Incomplete ps_1_4 shader coverage: {measured}, expected {target}")
     if vs20:
@@ -869,6 +870,7 @@ def check_d3d8(image, cards, mode, software):
               "fog": "Z/W pixel fog and 49,152 matching guest samples",
               "lockz": "D16 locks and 43,368 matching guest depth samples",
               "dynamic": "dynamic textures with discard and partial updates",
+              "project": "texture projection and mip selection",
               "edge": "4096 texture edges and mip levels 0, 11 and 12",
               "aniso": "anisotropic minification",
               "scanout": "DirectDraw blanking, scan lines and full-screen flip intervals",
@@ -1352,7 +1354,7 @@ def playback(args, binary, path, profile=None):
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20,
                                args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt,
                                args.rsdx9_volume, args.rsdx9_vs2x, args.rsdx9_ps2b, args.rsdx9_ps2a, args.rsdx9_psflow,
-                               args.rsdx9_psdynamic, args.rsdx9_shared, args.rsdx9_inst)
+                               args.rsdx9_psdynamic, args.rsdx9_shared, args.rsdx9_inst, args.rsdx9_project)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
                      lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog, aa=args.rsdx9_aa,
                      chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,
@@ -1504,6 +1506,7 @@ def options(argv=None, *, training=False):
         ("dynamic", "test discard and partial texture updates (RS-GPU 0.7.21 or 0.8.32)"),
         ("channels", "check alpha, luminance and packed colour in managed mips (RS-GPU 0.8.15)"),
         ("scanout", "test vertical blank, scan lines and flip intervals (RS-GPU 0.7.16 or 0.8.21)"),
+        ("project", "check 3- and 4-component projected textures and mip selection"),
         ("edge", "check 4096x4 and 4x4096 mip levels 0, 11, 12"),
         ("aniso", "check 2x/4x/8x or 4x/8x/16x anisotropic minification"),
         ("lod", "check signed mip bias and maximum mip level (RS-GPU 0.7.15 or 0.8.18)"),
@@ -1644,7 +1647,7 @@ def options(argv=None, *, training=False):
     if not args.rsdx8_mode:
         args.rsdx8_mode = "tl" if args.rsdx8_tl else ""
     args.game_modes = args.glide_modes or args.rsdx9_modes or args.rsdx8_mode == "modes"
-    if args.rsdx8_sw and args.rsdx8_mode not in ("buffer", "bump", "triple", "wide", "color",
+    if args.rsdx8_sw and args.rsdx8_mode not in ("project", "buffer", "bump", "triple", "wide", "color",
                                                 "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "vspec", "fog", "lockz",
                                                 "dynamic", "aa", "aawin", "chain", "modes"):
         p.error("--rsdx8-sw requires a scene with software vertex support")
@@ -1675,7 +1678,7 @@ def options(argv=None, *, training=False):
     elif args.rshal_png or args.rshal_flip:
         p.error("--rshal-png, --rshal-flip, --rshal-modes and --rshal-light require --rshal-fd")
     if args.rsdx8_fd is not None:
-        if args.rsdx8_mode in ("skin", "state", "keep", "channels", "lod", "aniso", "edge", "scanout", "vspec",
+        if args.rsdx8_mode in ("skin", "state", "keep", "channels", "lod", "aniso", "edge", "project", "scanout", "vspec",
                                 "fog", "lockz", "dynamic", "aa", "aawin", "chain", "modes") and args.display != "rs-gpu":
             p.error(f"--rsdx8-{args.rsdx8_mode} requires --display rs-gpu")
         size = dx8_layout(args.voodoo2)[:2]

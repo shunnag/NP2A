@@ -187,8 +187,9 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         unsigned coord = i >= 4 ? rs8_ps_map(ps, i)->stage.coord : i ? extra->layer.stage.coord : q->style.stage.coord;
         unsigned gen = coord >> 16, matrix = i >= 6 ? wide->transform[i-6] :
             i >= 4 ? ps->transform[i-4] : i ? extra->transform : t->transform;
-        // ps_1_4 and ps_2_0 request the divide explicitly.
-        if (wide || (extended && ps->program.count)) matrix &= ~0x100u;
+        // The transform uses the component count. For ps_1_4 and
+        // ps_2_0, only a shader instruction may request a divide.
+        if (fourth) matrix &= ~0x100u;
         coord &= 65535;
         if (gen > 3 || (!gen && coord >= sets) ||
             (fourth ? matrix > 4 : (matrix && matrix != 2))) return false;

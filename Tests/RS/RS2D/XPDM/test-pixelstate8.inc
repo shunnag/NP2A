@@ -62,6 +62,9 @@ static void pixel_commands(void)
     RS8Image *sample5 = replace8(&f, 3);
     *sample5 = (RS8Image){1,1,RS8_565,1,.offset={FB_SIZE},.pitch={4}};
     assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_PS14_DRAW);
+    f.projected = TRUE;
+    assert(SEND(0x10019, 24 << 16, 0x103));
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_PS14_DRAW && !(f.pixel.cubes & RS8_PS_PROJECTED));
     RS8PS14Code *full = &f.active_ps->full;
     assert(full->size == 11 && full->code[0] == RS8_PS14 && full->code[4] == RS8_PHASE);
     assert(!full->upper.maps[0] && full->upper.maps[1] == address8(sample5) && full->upper.bump[1][0] == 23);
@@ -73,11 +76,17 @@ static void pixel_commands(void)
         assert(SEND(0x10019, (1u << 16) | j, 4));
     }
     assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_CASCADE6 && f.binding.layers == 6);
+    assert(f.tl.transform == 0x103 && f.pixel.cubes == RS8_PS_PROJECTED);
     assert(f.pixel.program == address8(&f.high) && f.high.maps[1] == address8(sample5));
     assert(SEND(0x10019, 5 | (1u << 16), 1));
     assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_CASCADE6 && f.binding.layers == 5);
     assert(SEND(0x10019, 4 | (1u << 16), 1));
     assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_PS_CASCADE && !f.pixel.program);
+    assert(SEND(0x10019, 3 | (1u << 16), 1));
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_PS_CASCADE && f.binding.layers == 3);
+    assert(SEND(0x10019, 24 << 16, 0));
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op != RS8_PS_CASCADE);
+    f.projected = FALSE;
     for (unsigned j = 0; j < 6; ++j) {
         assert(SEND(0x10019, j, 0));
         assert(SEND(0x10019, (1u << 16) | j, j ? 1 : 0));

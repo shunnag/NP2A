@@ -387,6 +387,19 @@ static void pixel_draw(ND2 *d, V2Card *pair, unsigned cards)
     q->style.stage.color1 = 2;
     call.vertex.binding.layers = 1;
     assert(pixel_issue(d, &call) == ND2_OK);
+    call.pixel.cubes |= RS8_PS_PROJECTED;
+    for (unsigned count = 0; count < 8; ++count) {
+        model->tl.transform = 0x100 | count;
+        before = pair->fragments;
+        unsigned expected = count >= 2 && count <= 4 ? ND2_OK : ND2_INVALID;
+        assert(pixel_issue(d, &call) == expected);
+        if (expected == ND2_INVALID) assert(before == pair->fragments);
+    }
+    // Ignore unused transform state, including other units' selectors.
+    call.vertex.triple.third.transform = 0x1ff;
+    model->tl.transform = 0;
+    assert(pixel_issue(d, &call) == ND2_OK);
+    call.pixel.cubes = 1;
     before = pair->fragments;
     call.vertex.binding.layers = 5;
     assert(pixel_issue(d, &call) == ND2_INVALID && before == pair->fragments);

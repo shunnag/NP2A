@@ -118,7 +118,9 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PSState *ps, unsigned 
     unsigned maps[RS8_PS14_SAMPLERS] = {p->maps[0], p->maps[1], p->maps[2], p->maps[3]};
     unsigned units = extended ? RS8_PS14_SAMPLERS : RS8_PS_SAMPLERS;
     ND2 request = *d;
-    if (p->cubes & ~rs8_sampler_mask((1u << units) - 1)) return false;
+    bool project = (p->cubes & RS8_PS_PROJECTED) != 0;
+    if ((project && op == RS8_PS14_DRAW) ||
+        (p->cubes & ~(RS8_PS_PROJECTED | rs8_sampler_mask((1u << units) - 1)))) return false;
     request.state.address = p->program;
     if (extended) {
         if (cascade) {
@@ -152,6 +154,17 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PSState *ps, unsigned 
         }
     }
     ps->cubes = p->cubes & rs8_sampler_mask(ps->program.samples);
+    ps->projection = 0;
+    if (project) {
+        const unsigned flags[] = {dual->model.tl.transform, dual->second.transform, t->third.transform,
+                                  p->fourth.transform, ps->transform[0], ps->transform[1]};
+        for (unsigned j = 0; j < units; ++j) {
+            if (!(ps->program.coords & (1u << j)) || !(flags[j] & 0x100u)) continue;
+            unsigned count = flags[j] ^ 0x100u;
+            if (count < 2 || count > 4) return false;
+            ps->projection |= count << (3*j);
+        }
+    }
     for (unsigned j = 0; j < units; ++j) {
         RS8PSMap *m = ps->map + j;
         m->stage = j >= 4 ? full.upper.extra[j-4].layer.stage :
@@ -388,7 +401,7 @@ static bool rs8_ps_direct_dxt5(const RS8PSState *ps)
     const RS8PSProgram *p = &ps->program;
     const RS8Stage *t = &ps->map[0].stage;
     const RS8Image *im = &ps->map[0].face[0];
-    if (ps->model20 || p->phase14 || (p->addressing != 1 && p->addressing != 2)) return false;
+    if (ps->model20 || ps->projection || p->phase14 || (p->addressing != 1 && p->addressing != 2)) return false;
     if (p->count != p->addressing + 1 || ps->cubes || p->samples != 1 ||
         p->inst[0].op != 66 || (p->inst[0].dst & 255) != RS8_PS_T) return false;
     if (p->addressing == 2) {

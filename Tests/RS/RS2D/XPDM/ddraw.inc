@@ -648,6 +648,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->front565 = nd2_features(features, ND2_FRONT_565);
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
     p->texture4k = p->sampler_lod && nd2_features3(features3, ND2_TEXTURE_4K);
+    p->projected = p->ps14 && nd2_features3(features3, ND2_PROJECTED);
     p->anisotropy = !nd2_features(features, ND2_ANISOTROPY) ? 0 :
                     nd2_features3(features3, ND2_ANISOTROPY16) ? RS8_MAX_ANISOTROPY : 8;
     p->raster = nd2_features(features, ND2_RASTER);
