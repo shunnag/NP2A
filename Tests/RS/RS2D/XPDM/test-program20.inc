@@ -162,6 +162,72 @@ static void vs_rounding(void)
 #include "test-program2x.inc"
 #include "test-program30.inc"
 
+// Check both the lazy reader and the immutable snapshot. Position
+// crosses a page in stream 0. The second normal is repeated on stream 7.
+static void tween_inputs(ND2 *d, BYTE *pages, BYTE *descriptor)
+{
+    RS8Packet q = {.op=RS8_MODEL | RS8_GATHER, .fvf=0x52, .vertices=0x80004007u,
+                   .bytes=4*28, .stride=28};
+    RS8Gather input = {.source={{0x6ff5,4*32,32}, [3]={0x7ffd,4*12,12}, [7]={0x8303,12,0}},
+                       .field={{0,0,12},{0,16,12},{0,12,4},{3,0,12},{7,0,12}}};
+    for (unsigned k = 0; k < 4; ++k) {
+        float a[] = {4.f*k, -8.f, 4.f}, n[] = {1.f,0.f,0.f}, b[] = {4.f*k+16.f,4.f,-4.f};
+        memcpy(pages + 0xff5 + 32*k, a, 12);
+        memset(pages + 0xff5 + 32*k + 12, 0xe1+k, 4);
+        memcpy(pages + 0xff5 + 32*k + 16, n, 12);
+        memcpy(pages + 0x1ffd + 12*k, b, 12);
+    }
+    memcpy(pages + 0x2303, (float[]){0,1,0}, 12);
+    for (unsigned flags = 1; flags <= 3; ++flags) {
+        RS8Gather g = input;
+        g.count = 3 | flags * RS8_TWEEN_POSITION;
+        if (flags == 2) g.field[3] = g.field[4];
+        memcpy(descriptor + 7, &g, sizeof g);
+        for (unsigned j = 0; j <= 256; ++j) {
+            float t = j * (1.f/256), p = flags & 1 ? t : 0, n = flags & 2 ? t : 0;
+            memcpy(&q.tween_factor, &t, 4);
+            RS8Reader reader = {.d = d};
+            BYTE snapshot[2*28+2], split[RS8_MAX_STRIDE];
+            memset(snapshot, 0x55, sizeof snapshot);
+            assert(rs8_copy_vertices(d, snapshot + 1, &q, 28, 2*28));
+            assert(snapshot[0] == 0x55 && snapshot[57] == 0x55);
+            for (unsigned k = 0; k < 4; ++k) {
+                const uint8_t *v;
+                assert(rs8_source(&q, &reader, k, &v, split) && v == split);
+                float expected[] = {4.f*k + 16*p, -8.f + 12*p, 4.f - 8*p, 1.f-n, n, 0.f};
+                // Compare values so either sign of exact zero is allowed.
+                float actual[6];
+                memcpy(actual, v, sizeof actual);
+                for (unsigned i = 0; i < 6; ++i) assert(actual[i] == expected[i]);
+                for (unsigned i = 24; i < 28; ++i) assert(v[i] == 0xe1+k);
+                if (k && k < 3) assert(!memcmp(snapshot + 1 + (k-1)*28, v, 28));
+            }
+        }
+    }
+    for (unsigned i = 0; i < 13; ++i) {
+        RS8Gather g = input;
+        g.count = 3 | RS8_TWEEN_MASK;
+        RS8Packet test = q;
+        if (i == 0) --g.source[3].bytes;
+        if (i == 1) g.field[4].size = 8;
+        if (i == 2) g.field[3].stream = RS8_STREAMS;
+        if (i == 3) g.count = RS8_TWEEN_MASK | 15;
+        if (i == 4) g.count |= 0x400;
+        if (i == 5) g.field[1].size = 4;
+        if (i == 6) test.fvf = 0x42;
+        if (i == 7) test.fvf = 0x54;
+        if (i == 8) test.weights = 1;
+        if (i == 9) test.tween_factor = 0x7fc00000;
+        if (i == 10) test.tween_factor = 0xff800000;
+        if (i == 11) g.field[0].size = 16;
+        if (i == 12) g.field[3].offset = UINT32_MAX;
+        memcpy(descriptor + 7, &g, sizeof g);
+        RS8Reader r = {.d = d};
+        assert(!rs8_gather_open(&r, &test) && !r.gather.count);
+    }
+    puts("RS-GPU: 3084 position and normal tweens, unaligned snapshots and malformed inputs OK");
+}
+
 static void vs20_draw(ND2 *d)
 {
     vs20_math();
@@ -264,6 +330,7 @@ static void vs20_draw(ND2 *d)
     // crosses a page, Y has a prefix and Z has zero stride.
     BYTE descriptor[ND2_PAGE] = {0};
     m->gather_page = descriptor;
+    tween_inputs(d, pages, descriptor);
     RS8Gather inputs = {.count=3, .source={[0]={0x6ffe,28,8},[3]={0x704b,44,12},[7]={0x7653,4,0}},
                         .field={{0,0,4},{3,4,4},{7,0,4}}};
     for (unsigned k = 0; k < 4; ++k) {

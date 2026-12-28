@@ -56,11 +56,12 @@ static void link_vertex9(Frame *f, const VertexDecl9 *decl)
 {
     DWORD fvf = decl ? decl->fvf : f->declaration;
     f->active_vs = NULL;
-    f->gather.count = 0;
+    f->tween_layout = f->gather.count = 0;
     BOOL repeat = f->vs20 && f->stream.vb && !f->stream.stride;
     if (!f->function || (fvf & 14) == 4) {
         if (decl && fvf && fvf != RS8_PS30_SCREEN && (decl->packed || repeat)) {
-            f->gather.count = decl->count;
+            f->tween_layout = decl->tween_layout;
+            f->gather.count = decl->count - rs8_tween_fields(decl->tween_layout);
             vertex_copy8(f->gather.field, decl->fixed, decl->count * sizeof(RS8Field));
         }
         f->stream.fvf = fvf;

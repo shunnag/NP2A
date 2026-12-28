@@ -106,12 +106,13 @@ static BOOL gather_streams9(Frame *f, const Vertices *user, StreamDraw8 *draw,
     RS8Gather *g = &f->gather;
     unsigned extent[RS8_STREAMS] = {0}, packed = 0;
     DWORD step[RS8_STREAMS] = {0}, origin[RS8_STREAMS];
-    if (!f->vs20 || !g->count || g->count > RS8_FIELDS) return FALSE;
-    for (unsigned j = 0; j < g->count; ++j) {
+    unsigned extra = f->vertex_blend == 255 ? rs8_tween_fields(f->tween_layout) : 0;
+    if ((!f->vs20 && !f->tween_layout) || !g->count || g->count > RS8_FIELDS - extra) return FALSE;
+    for (unsigned j = 0; j < g->count + extra; ++j) {
         const RS8Field *part = &g->field[j];
         unsigned high = part->offset + part->size;
         if (high > extent[part->stream]) extent[part->stream] = high;
-        packed += part->size;
+        if (j < g->count) packed += part->size;
     }
     if (!packed || packed > RS8_MAX_STRIDE) return FALSE;
     for (unsigned i = 0; i < RS8_STREAMS; ++i) {
@@ -235,7 +236,9 @@ static BOOL bind_vertex8(Frame *f, DWORD value)
 #ifdef RS_XPDM_GPU
     f->function = NULL;
     f->declaration = 0;
-    f->gather.count = 0;
+    f->tween_layout = f->gather.count = 0;
+    if (f->active_vs && f->active_vs->fvf && (f->active_vs->code.input[15] || f->active_vs->normal2))
+        f->tween_layout = tween_layout8(f->active_vs, &f->gather);
     if (!value) for (unsigned i = 0; i < RS8_STREAMS - 1; ++i) f->additional[i] = (Stream9){0};
 #endif
 #else

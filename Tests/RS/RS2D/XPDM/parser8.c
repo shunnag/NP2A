@@ -30,12 +30,14 @@ static void xpdm_report(unsigned code, unsigned data)
 
 #ifdef RS_XPDM_GPU
 static RS8Style sent_style;
+static unsigned sent_gather;
 #endif
 static BOOL send8(Frame *f, unsigned op)
 {
     f->packet.op = op;
 #ifdef RS_XPDM_GPU
     sent_style = f->packet.style;
+    sent_gather = (op & RS8_GATHER) ? f->gather.count : 0;
     if (op & RS8_CLIP_TL) {
         assert(f->sm3 && f->split_constants && f->clipping && (f->packet.fvf & 14) == 4);
         op &= ~RS8_CLIP_TL;
@@ -396,6 +398,7 @@ int main(void)
     test_functions9();
     test_functions20();
     test_streams9();
+    test_tween_layout();
     test_targets9();
     test_upload9();
     test_volumes9();

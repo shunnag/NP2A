@@ -70,7 +70,7 @@ static void vertex_init8(Frame *f)
         *stage = *next;
         stage->coord = i;
     }
-    f->vertex_blend = f->indexed_blend = 0;
+    f->vertex_blend = f->indexed_blend = f->tween_factor = 0;
     f->rect = (RS8Rect){0, 0, f->packet.width, f->packet.height};
     f->clipping = TRUE;
     f->point = (RS8PointState){.size=0x3f800000, .minimum=0x3f800000, .a=0x3f800000,
@@ -119,6 +119,7 @@ static BOOL vertex_state8(Frame *f, DWORD id, DWORD value)
     case 160: return scalar_state8(f, &f->point.c, value);
     case 166: return scalar_state8(f, &f->point.maximum, value);
     case 167: return scalar_state8(f, &f->indexed_blend, !!value);
+    case 170: return scalar_state8(f, &f->tween_factor, value);
 #endif
     }
     return TRUE;

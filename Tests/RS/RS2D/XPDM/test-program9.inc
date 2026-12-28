@@ -1103,6 +1103,75 @@ static void test_layout9(void)
     puts("Direct3D 9: separate declarations, transformed and fixed inputs OK");
 }
 
+static void test_tween_layout(void)
+{
+    static Frame f;
+    f.fill = 3;
+    register_buffer8(&f, 21, 0x21000, 512);
+#define MORPH(...) block_send8(&f, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}), 3)
+    // An older host must not accept this fixed-function declaration.
+    const DWORD decl8[] = {0x1002d, 5, 32, 0, 0x20000000, 0x40020000, 0x40020003, 0x50010000,
+                           0x4002000f, 0x40020010, 0x40040005, UINT32_MAX};
+    assert(!block_send8(&f, decl8, sizeof decl8, 1));
+    f.vertex_tween = TRUE;
+    assert(block_send8(&f, decl8, sizeof decl8, 1));
+    assert(MORPH(0x1002f, 5, 0x10031, 0, 21, 56));
+    assert(f.stream.fvf == 0x52 && f.gather.count == 3 && f.tween_layout == RS8_TWEEN_MASK);
+    assert(f.gather.field[2].offset == 52 && f.gather.field[3].offset == 28 && f.gather.field[4].offset == 40);
+    assert(MORPH(0x20008, 151, 255, 170, 0x3e800000, 0x10034, 4, 0, 1));
+    assert(sent_gather == (3 | RS8_TWEEN_MASK) && f.packet.stride == 28 && f.packet.bytes == 84 &&
+           f.packet.tween_factor == 0x3e800000 && !f.packet.weights && f.gather.count == 3);
+    assert(!MORPH(0x1002d, 7, 16, 0, 0x20000000, 0x40020000, 0x40020010, UINT32_MAX));
+    assert(!MORPH(0x1002d, 7, 16, 0, 0x20000000, 0x40020000, 0x4001000f, UINT32_MAX));
+    assert(MORPH(0x1002f, 2) && !f.gather.count && !f.tween_layout && !MORPH(0x10034, 4, 0, 1));
+    assert(MORPH(0x1002f, 5) && !MORPH(0x10008, 170, 0x7f800000, 0x10034, 4, 0, 1));
+    assert(!MORPH(0x10008, 151, 1, 0x10034, 4, 0, 1));
+    assert(MORPH(0x10008, 151, 0, 0x10034, 4, 0, 1) && sent_gather == 3);
+
+    // Replacing or deleting the live declaration also unbinds its fields.
+    assert(!MORPH(0x1002d, 5, 16, 0, 0x20000000, 0x40020000, 0x40020010, UINT32_MAX));
+    assert(f.gather.count == 3 && f.tween_layout == RS8_TWEEN_MASK);
+    assert(block_send8(&f, decl8, sizeof decl8, 1));
+    assert(!f.active_vs && !f.stream.fvf && !f.gather.count && !f.tween_layout);
+    assert(MORPH(0x1002f, 5) && f.gather.count == 3 && MORPH(0x1002e, 5));
+    assert(!f.active_vs && !f.stream.fvf && !f.gather.count && !f.tween_layout);
+
+    // A single-stream DDI9 tween does not require shader model 2.
+    assert(MORPH(0x10047, 11, 3, 0, 2, 12<<16, 0x30002, 24<<16, 0x1030002,
+                 0x10049, 11, 0x10031, 0, 21, 36, 0x20008, 151, 255, 170, 0x3f000000,
+                 0x10034, 4, 0, 1));
+    assert(sent_gather == (2 | RS8_TWEEN_NORMAL) && f.packet.stride == 24);
+    assert(MORPH(0x10008, 151, 0));
+
+    // DDI9. Leave the two extra streams unbound with tweening off.
+    f.vs20 = TRUE;
+    assert(MORPH(0x10047, 3, 4, 0, 2, 12<<16, 0x30002, 4, 0x1030002, 7 | (4<<16), 0x1000002,
+                 0x10049, 3, 0x10050, 0, 21, 0, 24));
+    assert(f.stream.fvf == 0x12 && f.gather.count == 2 && !f.active_vs);
+    assert(MORPH(0x10034, 4, 0, 1) && sent_gather == 2);
+    assert(MORPH(0x10027, 0, 33, 1, 0x20008, 151, 255, 170, 0x3f400000, 0x10027, 1, 33, 0));
+    assert(MORPH(0x10027, 3, 33, 0) && !MORPH(0x10034, 4, 0, 1));
+    register_buffer8(&f, 24, 0x24000, 12);
+    register_buffer8(&f, 27, 0x27000, 48);
+    assert(MORPH(0x20050, 4, 24, 0, 0, 7, 27, 0, 16, 0x10034, 4, 0, 1));
+    assert(sent_gather == (2 | RS8_TWEEN_MASK) && f.packet.stride == 24 && f.packet.bytes == 72);
+    assert(f.gather.field[2].stream == 7 && f.gather.field[3].stream == 4 && f.packet.tween_factor == 0x3f400000);
+    assert(f.gather.source[4].bytes == 12 && f.gather.source[7].bytes == 48);
+    assert(!MORPH(0x10034, 4, 1, 1));
+    assert(MORPH(0x10008, 151, 0, 0x10034, 4, 1, 1) && sent_gather == 2 &&
+           !f.gather.source[4].bytes && !f.gather.source[7].bytes);
+    assert(MORPH(0x10027, 3, 33, 0, 0x10034, 4, 0, 1) && sent_gather == (2 | RS8_TWEEN_MASK));
+    // The identical secondary inputs remain accessible to a vs_2_0 shader.
+    assert(MORPH(0x1004a, 9, 32, 0xfffe0200, 0x0200001f, 0x80010000, 0x900f0003,
+                 0x02000001, 0xc00f0000, 0x90e40003, 0xffff, 0x1004c, 9, 0x10034, 4, 0, 1));
+    assert(sent_gather == 1 && f.gather.field[0].stream == 7 && f.active_vs && !f.tween_layout);
+    assert(MORPH(0x1004c, 0, 0x10034, 4, 0, 1) && sent_gather == (2 | RS8_TWEEN_MASK));
+    free_blocks8(&f);
+    free_programs8(&f);
+    puts("RS-GPU: DDI 8 and 9 tween declarations, state restore, split streams and VS rebinding OK");
+#undef MORPH
+}
+
 static void test_streams9(void)
 {
     static Frame f;

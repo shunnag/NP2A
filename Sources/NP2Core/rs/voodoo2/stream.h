@@ -80,7 +80,17 @@ static inline unsigned rs8_polygon_fill(unsigned kind)
 
 // RS8_GATHER selects a descriptor in the NT driver instead of a user
 // vertex buffer. Each source is a separate, pinned user span starting
-// at MinIndex. The fields concatenate into the stride of the packet.
+// at MinIndex. The low part of count gives the number of fields
+// concatenated into the packet stride. For fixed-function tweening,
+// one or two additional FLOAT3 fields follow, position before normal.
+// They never change the output FVF or occupy space in the snapshot.
+enum { RS8_TWEEN_POSITION = 0x100, RS8_TWEEN_NORMAL = 0x200,
+       RS8_TWEEN_MASK = RS8_TWEEN_POSITION | RS8_TWEEN_NORMAL };
+static inline unsigned rs8_tween_fields(unsigned flags)
+{
+    return !!(flags & RS8_TWEEN_POSITION) + !!(flags & RS8_TWEEN_NORMAL);
+}
+
 typedef struct { unsigned base, bytes, stride; } RS8Source;
 typedef struct { unsigned stream, offset, size; } RS8Field;
 typedef struct {
@@ -352,7 +362,7 @@ typedef struct {
     // Transformed Glide draws can reference 64 bytes here during
     // submission only. They never carry model-space blend weights.
     union { unsigned clear; unsigned weights; unsigned fog_table; };
-    union { unsigned background; unsigned extra_world; };
+    union { unsigned background; unsigned extra_world; unsigned tween_factor; };
     // RS8_OUTPUT stores channels inline. RS8_OUTPUT9 stores the guest
     // address of RS8Output9. In both cases the low four channel bits
     // select RGBA and bits 4..6 hold D3DBLENDOP (1..5).

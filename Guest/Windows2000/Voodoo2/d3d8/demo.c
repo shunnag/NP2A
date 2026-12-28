@@ -564,6 +564,7 @@ static BOOL lighting(unsigned level)
 #include "../lockz.h"
 #include "../depth24.h"
 #include "../world-palette.h"
+#include "../world-tween.h"
 #include "../pixel-fog.h"
 #include "../lines.h"
 #include "../test-window.h"
@@ -591,6 +592,7 @@ static BOOL mode(IDirect3D8 *api)
     if (lockz && !check_lockz()) return FALSE;
     if (depth24 && !check_depth24()) return FALSE;
     if (palette_test && !check_palette()) return FALSE;
+    if (tween_test && !check_tween()) return FALSE;
     if (pixel_fog_test && !check_pixel_fog()) return FALSE;
     if (line_test && !check_lines()) return FALSE;
     if (skin) {
@@ -799,7 +801,7 @@ void start(void)
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
                !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat") || !lstrcmpiA(name, "swvspec");
     software = software || !lstrcmpiA(name, "swpolygon") || !lstrcmpiA(name, "swlines") || !lstrcmpiA(name, "swfog") || !lstrcmpiA(name, "swlockz") || !lstrcmpiA(name, "swdynamic");
-    software = software || !lstrcmpiA(name, "swd24x8") || !lstrcmpiA(name, "swpalette");
+    software = software || !lstrcmpiA(name, "swd24x8") || !lstrcmpiA(name, "swpalette") || !lstrcmpiA(name, "swtween");
     mode = software ? name + 2 : name;
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
@@ -810,11 +812,12 @@ void start(void)
     lockz = !lstrcmpiA(mode, "lockz");
     depth24 = !lstrcmpiA(mode, "d24x8");
     palette_test = !lstrcmpiA(mode, "palette");
+    tween_test = !lstrcmpiA(mode, "tween");
     pixel_fog_test = !lstrcmpiA(mode, "fog");
     polygon_test = !lstrcmpiA(mode, "polygon");
     line_test = polygon_test || !lstrcmpiA(mode, "lines");
     dynamic_test = !lstrcmpiA(mode, "dynamic");
-    if (scanout || lockz || depth24 || palette_test || pixel_fog_test || line_test || dynamic_test) mode = "tl";
+    if (scanout || lockz || depth24 || palette_test || tween_test || pixel_fog_test || line_test || dynamic_test) mode = "tl";
     state_test = !lstrcmpiA(mode, "state");
     if (state_test) mode = "psvb";
     keep_test = !lstrcmpiA(mode, "keep");
@@ -863,6 +866,8 @@ void start(void)
                       pixel_fog_test ? "Z/W pixel fog, 49152 samples" :
                       lockz ? "Depth rectangle locks and Z comparisons" :
                       depth24 ? "Depth precision, partial clear, 24576 samples" :
+                      tween_test && software ? "Tween, 294912 samples, SW primary normal" :
+                      tween_test ? "Vertex tween, 294912 samples" :
                       palette_test ? "Matrix palette, 24576 samples" :
                       dynamic_test ? "Dynamic textures, discard and partial writes" :
                       scanout ? "Scan lines, vertical blank and flip intervals" :

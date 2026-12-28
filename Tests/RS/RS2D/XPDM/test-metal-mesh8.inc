@@ -49,6 +49,33 @@ static void mesh_sparse_snapshot(void)
         assert(rs8_mesh_indices(&q, (uint8_t *)ix, indices, &base, &length));
         assert(!rs8_mesh_snapshot(&d, packed, &q, base, &length, indices, remap));
     }
+    // A tween may use just three vertices of a large source buffer.
+    // Do not read its unused gap or fold the repeated second key frame
+    // into a different index after the sparse remap.
+    const RS8Gather tween = {.count=1 | RS8_TWEEN_POSITION,
+        .source={{0x100000,65536*12,12}, {0x1e0ffb,12,0}}, .field={{0,0,12},{1,0,12}}};
+    memcpy(input+0xf0000, &tween, sizeof tween);
+    const float to[3] = {32,-16,8};
+    memcpy(input+0xe0ffb, to, sizeof to);
+    RS8Packet q = {.vertices=0x80000000, .stride=12, .bytes=65536*12, .fvf=2, .tween_factor=0x3e800000,
+                   .primitive=RS8_SINGLE, .count=2, .indices=0x1e0000, .index_stride=6};
+    uint16_t ix[6] = {65535,341,0,341,65535,341};
+    uint32_t indices[6];
+    unsigned base, length;
+    float snapshot[6][3];
+    for (unsigned i = 0; i < 6; ++i) {
+        float from[3] = {ix[i],-2.f*ix[i],4};
+        memcpy(input + 12*ix[i], from, sizeof from);
+    }
+    assert(rs8_mesh_indices(&q, (uint8_t *)ix, indices, &base, &length));
+    assert(rs8_mesh_snapshot(&d, (uint8_t *)snapshot, &q, base, &length, indices, remap));
+    assert(length == 36);
+    memset(input, 0, MESH8_DATA);
+    for (unsigned i = 0; i < 6; ++i) {
+        assert(indices[i] < 3);
+        const float *v = snapshot[indices[i]];
+        assert(v[0] == .75f*ix[i] + 8 && v[1] == -1.5f*ix[i] - 4 && v[2] == 5);
+    }
     free(input);
     free(remap);
     free(d.gpu);

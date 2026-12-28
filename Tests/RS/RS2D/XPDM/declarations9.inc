@@ -32,7 +32,7 @@ static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count, const Fr
 {
     unsigned streams = f->vs20 ? RS8_STREAMS : 1;
     unsigned in[RS8_VS_INPUTS] = {0}, end[RS8_STREAMS] = {0};
-    const Element9 *order[RS8_VS_INPUTS] = {0};
+    const Element9 *order[RS8_VS_INPUTS] = {0}, *second[2] = {0};
     BOOL transformed = FALSE, fixed = TRUE, shared = FALSE;
     for (unsigned i = 0; i < count; ++i, p += 8) {
         DWORD offset = word(p + 2), type = p[4], usage = p[6], index = p[7];
@@ -54,6 +54,10 @@ static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count, const Fr
         decl->element[i].semantic = semantic;
         decl->element[i].field = (offset << 8) | (type + 1);
         if (usage == 9 && !index) transformed = TRUE;
+        if (f->vertex_tween && index == 1 && (usage == 0 || usage == 3)) {
+            second[usage == 3] = &decl->element[i];
+            continue;
+        }
         int slot = fixed_slot9(usage, index);
         if (slot < 0) fixed = FALSE;
         else if (in[slot]) return FALSE;
@@ -78,13 +82,24 @@ static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count, const Fr
             in[j] = (stride << 8) | (in[j] & 255);
             stride += field.size;
         }
+        if (second[0] || second[1]) {
+            // Preserve the original elements for a subsequent shader.
+            // A non-tweenable declaration may still be programmable.
+            if (transformed || in[1] || in[2] || (second[1] && !in[3])) return !transformed;
+            for (unsigned j = 0; j < 2; ++j) if (second[j]) {
+                if ((second[j]->field & 255) != 3) return TRUE; // FLOAT3 only
+                decl->fixed[k++] = input_field9(second[j]);
+                decl->tween_layout |= j ? RS8_TWEEN_NORMAL : RS8_TWEEN_POSITION;
+            }
+            decl->packed = TRUE;
+        }
         // Direct3D 9.0c maps XYZB2 | LASTBETA_D3DCOLOR to a
         // D3DCOLOR weight plus UBYTE4 indices. Fixed T&L consumes
         // the original float in that slot. Preserve the declaration
         // itself for any shader subsequently bound to the same data.
         if (f->matrix_palette && in[1] == 12*256+5 && in[2] == 16*256+6)
             in[1] = 12*256+1;
-        if ((!decl->packed || streams > 1) && stride <= RS8_MAX_STRIDE)
+        if ((!decl->packed || streams > 1 || decl->tween_layout) && stride <= RS8_MAX_STRIDE)
             fixed_layout8(in, transformed, f->sm3, &decl->fvf);
     }
     // SWVP for SM3 can supply e.g. POSITIONT plus float4 COLOR0.

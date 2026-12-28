@@ -16,7 +16,7 @@ static void free_programs8(Frame *f)
         f->decl[i] = NULL;
     }
     f->declaration = 0;
-    f->gather.count = 0;
+    f->tween_layout = f->gather.count = 0;
     f->function = NULL;
     while (f->function_count) {
         unsigned i = --f->function_count;
@@ -62,9 +62,17 @@ static BOOL vs_declare8(VertexFunction8 *s, const BYTE *p, unsigned bytes)
                 cursor += type * 4; // D3DVSD_SKIP counts DWORDs
             } else {
                 unsigned reg = token & 31;
-                if ((token & 0x0ff0ffe0u) || reg >= RS8_VS_INPUTS || !rs8_vs_width(type) ||
-                    s->code.input[reg]) return FALSE;
-                s->code.input[reg] = (cursor << 8) | (type + 1);
+                if ((token & 0x0ff0ffe0u) || !rs8_vs_width(type)) return FALSE;
+#ifdef RS_XPDM_GPU
+                if (reg == 16) {
+                    if (s->normal2 || type != 2) return FALSE;
+                    s->normal2 = (cursor << 8) | 3;
+                } else
+#endif
+                {
+                    if (reg >= RS8_VS_INPUTS || s->code.input[reg]) return FALSE;
+                    s->code.input[reg] = (cursor << 8) | (type + 1);
+                }
                 cursor += rs8_vs_width(type);
             }
             if (cursor > RS8_MAX_STRIDE) return FALSE;
@@ -223,6 +231,44 @@ static BOOL vs_fixed8(VertexFunction8 *s)
     return !s->code.input[4] && fixed_layout8(s->code.input, FALSE, FALSE, &s->fvf);
 }
 
+#ifdef RS_XPDM_GPU
+// A declaration-only DX8 shader can interleave both key frames, with
+// skips between attributes. Repack the ordinary FVF first. POSITION2
+// and NORMAL2 are additional model-space inputs, never shader registers.
+static unsigned tween_layout8(VertexFunction8 *s, RS8Gather *g)
+{
+    const unsigned *in = s->code.input;
+    if (in[1] || in[2] || (in[15] && (in[15] & 255) != 3) ||
+        (s->normal2 && (!in[3] || (s->normal2 & 255) != 3))) return 0;
+    unsigned layout[RS8_VS_INPUTS] = {0}, packed = 0, n = 0;
+    for (unsigned i = 0; i < 15; ++i) if (in[i]) {
+        unsigned type = in[i] & 255, size = rs8_vs_width(type - 1);
+        if (g) g->field[n] = (RS8Field){0, in[i] >> 8, size};
+        layout[i] = (packed << 8) | type;
+        packed += size;
+        ++n;
+    }
+    if (!fixed_layout8(layout, FALSE, FALSE, &s->fvf)) return 0;
+    if (g) {
+        g->count = n;
+        if (in[15]) g->field[n++] = (RS8Field){0, in[15] >> 8, 12};
+        if (s->normal2) g->field[n] = (RS8Field){0, s->normal2 >> 8, 12};
+    }
+    return (in[15] ? RS8_TWEEN_POSITION : 0) | (s->normal2 ? RS8_TWEEN_NORMAL : 0);
+}
+#endif
+
+static BOOL complete_vertex8(Frame *f, VertexFunction8 *s, const BYTE *data, DWORD size)
+{
+#ifdef RS_XPDM_GPU
+    if (s->normal2 || (!size && s->code.input[15]))
+        return !size && f->vertex_tween && tween_layout8(s, NULL);
+#else
+    (void)f;
+#endif
+    return size ? vs_code8(s, data, size, NULL) : vs_fixed8(s);
+}
+
 static BOOL set_vertex8(Frame *f, DWORD handle)
 {
     VertexFunction8 *s = f->active_vs;
@@ -247,6 +293,18 @@ static BOOL set_vertex8(Frame *f, DWORD handle)
         f->stream.fvf = handle;
     }
     return TRUE;
+}
+
+static void free_vertex8(Frame *f, VertexFunction8 *s)
+{
+    if (f->active_vs == s) {
+        f->active_vs = NULL;
+        f->stream.fvf = 0;
+#ifdef RS_XPDM_GPU
+        f->tween_layout = f->gather.count = 0;
+#endif
+    }
+    EngFreeMem(s);
 }
 
 static BOOL program_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD *off, DWORD length)
@@ -289,11 +347,7 @@ static BOOL program_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWOR
         VertexFunction8 **slot = find_vertex8(f, key, code == CREATE_VS);
         if (!slot) return FALSE;
         if (code == DELETE_VS) {
-            if (f->active_vs == *slot) {
-                f->active_vs = NULL;
-                f->stream.fvf = 0;
-            }
-            EngFreeMem(*slot);
+            free_vertex8(f, *slot);
             unsigned tail = --f->vs_count;
             if (slot != &f->vs[tail]) *slot = f->vs[tail];
             f->vs[tail] = NULL;
@@ -305,18 +359,13 @@ static BOOL program_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWOR
             if (!s) return FALSE;
             s->handle = key;
             if (!vs_declare8(s, p + 12, decl) ||
-                !(size ? vs_code8(s, p + 12 + decl, size, NULL) : vs_fixed8(s))) {
+                !complete_vertex8(f, s, p + 12 + decl, size)) {
                 EngFreeMem(s);
                 return FALSE;
             }
             // Do not disturb a live shader on a malformed replacement.
-            if (*slot) {
-                if (f->active_vs == *slot) {
-                    f->active_vs = NULL;
-                    f->stream.fvf = 0;
-                }
-                EngFreeMem(*slot);
-            } else ++f->vs_count;
+            if (*slot) free_vertex8(f, *slot);
+            else ++f->vs_count;
             *slot = s;
             *off += decl + size;
         }

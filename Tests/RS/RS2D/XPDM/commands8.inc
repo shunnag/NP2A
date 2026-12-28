@@ -616,6 +616,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     q->stride = vp->stride;
     q->fvf = vp->type;
 #ifdef RS_XPDM_GPU
+    unsigned tween = 0;
     // NT5 D3D8 SETVERTEXSHADER sends XYZBn without LASTBETA_UBYTE4
     // even for an indexed blend. Only the inline DDI 8 FVF has this
     // ambiguity. The extra beta must be exactly one packed DWORD.
@@ -650,6 +651,13 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #ifdef RS_XPDM_GPU
         unsigned slots = rs8_beta_slots(q->fvf), format = rs8_index_format(q->fvf);
         unsigned weights = f->vertex_blend;
+        if (weights == 255) { // D3DVBF_TWEENING
+            if (!f->vertex_tween || !f->tween_layout || slots || vp->v != (const BYTE *)&f->gather ||
+                (f->tween_factor & 0x7fffffffu) >= 0x7f800000u) return FALSE;
+            tween = f->tween_layout;
+            q->tween_factor = f->tween_factor;
+            q->weights = weights = 0;
+        }
         BOOL indexed = f->indexed_blend && weights;
         if ((format && !f->matrix_palette) || (indexed && !format)) return FALSE;
         // D3DVBF_0WEIGHTS selects one matrix, unlike D3DVBF_DISABLE.
@@ -854,7 +862,11 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     unsigned scale = f->point.scale;
     if (user && kind == RS8_POINTS && f->sm3 && f->split_constants)
         f->point.scale |= RS8_POINT_PLANES;
+    // The base layout stays bound when a state block turns tweening
+    // off. Only this submission references the extra fields.
+    f->gather.count |= tween;
     BOOL sent = send8(f, op);
+    f->gather.count &= ~tween;
     f->point.scale = scale;
     q->style.shade = shade;
     q->style.source = src_blend;

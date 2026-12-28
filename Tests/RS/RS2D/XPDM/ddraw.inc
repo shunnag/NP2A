@@ -678,6 +678,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->glide_alpha = p->glide_dither && p->glide_depth && p->sampler_lod &&
                      nd2_features4(features4, ND2_GLIDE_AUX_ALPHA);
     p->matrix_palette = nd2_features4(features4, ND2_MATRIX_PALETTE);
+    p->vertex_tween = nd2_features4(features4, ND2_VERTEX_TWEEN);
     p->lines = nd2_features3(features3, ND2_LINES);
     p->polygon_fill = nd2_features3(features3, ND2_LINES | ND2_POLYGON_FILL);
 #ifdef RS_XPDM_DDI9

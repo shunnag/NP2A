@@ -15,6 +15,9 @@ typedef struct { DWORD base, size; } Buffer8;
 enum { VS_HANDLES = 128 };
 typedef struct {
     DWORD handle, fvf;
+#ifdef RS_XPDM_GPU
+    DWORD normal2; // D3DVSDE_NORMAL2 is outside the 16 shader input registers.
+#endif
     RS8VSCode code;
     RS8VSConstants initial;
     DWORD defined[(RS8_VS_CONSTANTS + 31) / 32];
@@ -33,6 +36,7 @@ typedef struct { DWORD semantic, field, stream; } Element9;
 typedef struct {
     DWORD handle, count, fvf;
     BOOL multiple, packed;
+    unsigned tween_layout;
     RS8Field fixed[RS8_FIELDS];
     Element9 element[ELEMENTS9];
 } VertexDecl9;
@@ -137,7 +141,8 @@ typedef struct {
     unsigned enabled[RS8_LIGHTS], vertex_blend, clip_mask;
 #ifdef RS_XPDM_GPU
     unsigned extra_world[RS8_WORLD_COUNT - 1][16], indexed_blend;
-    BOOL matrix_palette;
+    BOOL matrix_palette, vertex_tween;
+    unsigned tween_layout, tween_factor;
 #endif
 #endif
 #ifdef RS_XPDM_DDI8
