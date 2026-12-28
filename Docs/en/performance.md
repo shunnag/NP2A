@@ -201,6 +201,7 @@ Scripts/benchmark-core --asan --video-waits --multiplier 16 --rate 96000 --stres
 
 - `--baseline-through 99` isolates 0106. Use `47` for the last four optimisations, `37` for the last fourteen or omit the option for all 28. To reproduce the ten-patch comparison in the earlier tables, use `--baseline-through 37` at the build 12 tag.
 - `Scripts/test-core-clocks` checks audio, MIDI, serial timing and long waits with two base clocks, 25 multipliers and six audio rates. Synthetic disks check the timestamp immediately after reset and which I/O addresses can reset the CPU. `resume.S` reads the RF bit in protected-mode frames for faults, software interrupts and traps during and after REP. A second boot interrupts ordinary REP execution with the PIT.
+- `sep.S` enters the kernel with SYSENTER from protected and virtual 8086 modes on Neko Processor II, then returns with SYSEXIT. It checks #GP for null selectors and #UD on a preset without SEP.
 - `Scripts/test-core-pcmp` checks SSE4.2 string comparisons. Add `--rosetta` to run the x86_64 tests as well on a Mac with Rosetta.
 - `Scripts/test-core-x87` checks zero normalization, arithmetic, comparisons, conversions and exception flags with ASan and UBSan at three precisions and in all four rounding modes. Use `--rosetta` to also test the x86_64 build with UBSan, without the Apple silicon square root estimate. Run the optional MPFR check separately.
 - `--repeat 0` runs only the consistency checks. Manual CI combines this with `--stress 12800`. `--asan` builds both versions with AddressSanitizer and skips timing.

@@ -45,7 +45,7 @@ def check(exe, tmp, config):
         raise SystemExit(f"{config}: " + ", ".join(issues))
 
 
-def check_boot(exe, tmp, sector, settings, flags=(), multiple=8):
+def check_boot(exe, tmp, sector, settings, flags=(), multiple=8, cpu="Intel Core i Gen 1"):
     # Exercise ITF and OUT F0h on the same CPU as an installed guest.
     # Setting SYSIOMSK controls whether OUT 02F0h also causes a reset.
     with tempfile.TemporaryDirectory(dir=tmp) as folder:
@@ -55,10 +55,10 @@ def check_boot(exe, tmp, sector, settings, flags=(), multiple=8):
         (base / "np2a.ini").write_text("[NP2A]\n" + settings + "\n")
         result = subprocess.check_output([exe, "pc9821", base, disk, "time", "480", "3", str(multiple), "44100"],
                                          cwd=base, timeout=60,
-                                         env=dict(os.environ, NP2A_TEST_CPU="Intel Core i Gen 1"))
+                                         env=dict(os.environ, NP2A_TEST_CPU=cpu))
         checkpoint = int(result.split()[-1])
         if checkpoint != 0x98210001:
-            raise SystemExit(f"{sector} ({settings}, {multiple}x): stopped at {checkpoint:08x}")
+            raise SystemExit(f"{sector} {flags} ({cpu}, {settings}, {multiple}x): stopped at {checkpoint:08x}")
 
 
 def main():
@@ -85,6 +85,10 @@ def main():
         check_boot(exe, tmp, "resume", "")
         check_boot(exe, tmp, "resume", "", ("-DRESUME_IRQ",))
         print("RF in protected-mode fault, trace and timer IRQ frames OK", flush=True)
+        check_boot(exe, tmp, "sep", "", ("-DNO_SEP",))
+        check_boot(exe, tmp, "sep", "", cpu="Neko Processor II")
+        check_boot(exe, tmp, "sep", "", ("-DSEP_VM",), cpu="Neko Processor II")
+        print("SYSENTER and SYSEXIT from protected and virtual 8086 modes, missing SEP OK", flush=True)
         multiples = (8, 204, 407, 512, 1748) if args.quick else MULTIPLIERS
         rates = (11025, 44100) if args.quick else RATES
         configs = list(itertools.product(BASES, multiples, rates))

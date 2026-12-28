@@ -1288,64 +1288,57 @@ MOV_RdTd(void)
 	np2a_mov_test(0);
 }
 
-// 中途半端＆ノーチェック注意
+/* NP2A: SYSENTER and SYSEXIT synthesize descriptors without a
+ * descriptor-table lookup. Use the normal loaders even when the
+ * caller's cached stack or instruction size is 16 bits. */
+static void CPUCALL
+np2a_sep(int leave)
+{
+	UINT16 base = (UINT16)(i386msr.reg.ia32_sysenter_cs & 0xfffc);
+	UINT16 cs = (UINT16)(base + (leave ? 16 : 0));
+	UINT8 cpl = leave ? 3 : 0;
+	descriptor_t seg;
+
+	if (!(i386cpuid.cpu_feature & CPU_FEATURE_SEP)) {
+		EXCEPTION(UD_EXCEPTION, 0);
+		return;
+	}
+	if (!CPU_STAT_PM || !base || (leave && (CPU_STAT_VM86 || CPU_STAT_CPL))) {
+		EXCEPTION(GP_EXCEPTION, 0);
+		return;
+	}
+
+	CPU_WORKCLOCK(12);
+	if (!leave) {
+		UINT32 mask = VM_FLAG | I_FLAG | RF_FLAG;
+		set_eflags(REAL_EFLAGREG & ~mask, mask);
+	}
+
+	memset(&seg, 0, sizeof(seg));
+	seg.valid = seg.p = seg.s = seg.d = 1;
+	seg.dpl = seg.rpl = cpl;
+	seg.u.seg.limit = 0xffffffff;
+	seg.u.seg.g = seg.u.seg.wr = seg.u.seg.c = 1;
+	seg.type = 0x0b;	/* accessed, readable code */
+	seg.flag = CPU_DESC_FLAG_READABLE | CPU_DESC_FLAG_WHOLEADR;
+	load_cs(cs, &seg, cpl);
+
+	seg.u.seg.c = 0;
+	seg.type = 0x03;	/* accessed, writable data */
+	seg.flag |= CPU_DESC_FLAG_WRITABLE;
+	load_ss((UINT16)(cs + 8), &seg, cpl);
+	CPU_ESP = leave ? CPU_ECX : (UINT32)i386msr.reg.ia32_sysenter_esp;
+	CPU_EIP = leave ? CPU_EDX : (UINT32)i386msr.reg.ia32_sysenter_eip;
+}
+
 void
 SYSENTER(void)
 {
-	// SEPなしならUD(無効オペコード例外)を発生させる
-	if(!(i386cpuid.cpu_feature & CPU_FEATURE_SEP)){
-		EXCEPTION(UD_EXCEPTION, 0);
-	}
-	// プロテクトモードチェック
-	if (!CPU_STAT_PM) {
-		EXCEPTION(GP_EXCEPTION, 0);
-	}
-	// MSRレジスタチェック
-	if (i386msr.reg.ia32_sysenter_cs == 0) {
-		EXCEPTION(GP_EXCEPTION, 0);
-	}
-
-	CPU_EFLAG = CPU_EFLAG & ~(VM_FLAG|I_FLAG|RF_FLAG);
-	CPU_CS = (UINT32)i386msr.reg.ia32_sysenter_cs;
-
-	CPU_SS = CPU_CS + 8;
-	
-	CPU_ESP = (UINT32)i386msr.reg.ia32_sysenter_esp;
-	CPU_EIP = (UINT32)i386msr.reg.ia32_sysenter_eip;
-
-	CPU_STAT_CPL = 0;
-	CPU_STAT_USER_MODE = (CPU_STAT_CPL == 3) ? CPU_MODE_USER : CPU_MODE_SUPERVISER;
+	np2a_sep(0);
 }
 
-// 中途半端＆ノーチェック注意
 void
 SYSEXIT(void)
 {
-	// SEPなしならUD(無効オペコード例外)を発生させる
-	if(!(i386cpuid.cpu_feature & CPU_FEATURE_SEP)){
-		EXCEPTION(UD_EXCEPTION, 0);
-	}
-	// プロテクトモードチェック
-	if (!CPU_STAT_PM) {
-		EXCEPTION(GP_EXCEPTION, 0);
-	}
-	// MSRレジスタチェック
-	if (i386msr.reg.ia32_sysenter_cs == 0) {
-		EXCEPTION(GP_EXCEPTION, 0);
-	}
-	// 特権レベルチェック
-	if (CPU_STAT_CPL != 0) {
-		VERBOSE(("SYSENTER: CPL(%d) != 0", CPU_STAT_CPL));
-		EXCEPTION(GP_EXCEPTION, 0);
-	}
-
-	CPU_CS = (UINT32)i386msr.reg.ia32_sysenter_cs + 16;
-
-	CPU_SS = (UINT32)i386msr.reg.ia32_sysenter_cs + 24;
-	
-	CPU_ESP = CPU_ECX;
-	CPU_EIP = CPU_EDX;
-
-	CPU_STAT_CPL = 3;
-	CPU_STAT_USER_MODE = (CPU_STAT_CPL == 3) ? CPU_MODE_USER : CPU_MODE_SUPERVISER;
+	np2a_sep(1);
 }
