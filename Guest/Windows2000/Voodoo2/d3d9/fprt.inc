@@ -48,37 +48,76 @@ static BOOL check_fp_target(D3DFORMAT format, unsigned index)
     return TRUE;
 }
 
-static BOOL fp_targets_pass(void)
+// Make one draw per strip and output as in /fprt. For /fpmrt the
+// first pass writes all slots, and each later pass must preserve the
+// earlier ones even though the shader supplies the opposite colour.
+static BOOL fp_group(const unsigned *order, unsigned count)
 {
-    static const DWORD code[] = {
-        D3DPS_VERSION(2,0), 0x02000001, 0x800f0800, 0xa0e40000, D3DPS_END()
+    static const D3DRENDERSTATETYPE masks[] = {
+        D3DRS_COLORWRITEENABLE, D3DRS_COLORWRITEENABLE1, D3DRS_COLORWRITEENABLE2, D3DRS_COLORWRITEENABLE3
     };
     static const float values[2][4] = {{-.5f,1.5f,.25f,.75f},{1.5f,-.5f,.75f,-.25f}};
-    TRY("FP back", IDirect3DDevice9_GetBackBuffer(dev,0,0,D3DBACKBUFFER_TYPE_MONO,&back));
+    DWORD code[14] = {D3DPS_VERSION(2,0)};
+    unsigned n = 1;
+    for (unsigned k = 0; k < count; ++k) {
+        TRY("FP surface", IDirect3DTexture9_GetSurfaceLevel(fp_rendered[order[k]],0,&target));
+        TRY("Bind FP target", IDirect3DDevice9_SetRenderTarget(dev,k,target));
+        release_surfaces();
+        code[n++] = 0x02000001; // mov oCk, ck
+        code[n++] = 0x800f0800 + k;
+        code[n++] = 0xa0e40000 + k;
+    }
+    code[n] = D3DPS_END();
     TRY("FP writer", IDirect3DDevice9_CreatePixelShader(dev,code,&fp_writer));
-    TRY("FP layout", IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW | D3DFVF_DIFFUSE));
-    for (unsigned i = 0; i < 6; ++i) {
-        D3DFORMAT format = D3DFMT_R16F + i;
-        TRY("FP target", IDirect3DDevice9_CreateTexture(dev,64,64,1,D3DUSAGE_RENDERTARGET,
-                                                          format,D3DPOOL_DEFAULT,fp_rendered+i,NULL));
-        TRY("FP surface", IDirect3DTexture9_GetSurfaceLevel(fp_rendered[i],0,&target));
-        TRY("Bind FP target", IDirect3DDevice9_SetRenderTarget(dev,0,target));
-        TRY("Clear FP", IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,0,1,0));
-        TRY("Set FP writer", IDirect3DDevice9_SetPixelShader(dev,fp_writer));
-        TRY("Begin FP", IDirect3DDevice9_BeginScene(dev));
+    TRY("Clear FP", IDirect3DDevice9_Clear(dev,0,NULL,D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER,0,1,0));
+    TRY("Set FP writer", IDirect3DDevice9_SetPixelShader(dev,fp_writer));
+    TRY("Begin FP", IDirect3DDevice9_BeginScene(dev));
+    for (unsigned pass = 0; pass < count; ++pass) {
+        if (pass) TRY("Mask FP", IDirect3DDevice9_SetRenderState(dev,masks[pass-1],0));
         for (unsigned j = 0; j < 2; ++j) {
             typedef struct { float x,y,z,w; DWORD diffuse; } Vertex;
+            // The device uses D3DCMP_LESS with depth writes. Later
+            // passes must reach the colour masks at the same pixels.
+            float z = .5f - pass*.0625f;
             Vertex v[4];
             for (unsigned k = 0; k < 4; ++k)
-                v[k] = (Vertex){32*(j+(k&1))-.5f,32*(1+(k>>1))-.5f,.5f,1,~0u};
-            TRY("FP output", IDirect3DDevice9_SetPixelShaderConstantF(dev,0,values[j],1));
+                v[k] = (Vertex){32*(j+(k&1))-.5f,32*(1+(k>>1))-.5f,z,1,~0u};
+            for (unsigned k = 0; k < count; ++k)
+                TRY("FP output", IDirect3DDevice9_SetPixelShaderConstantF(dev,k,values[k == pass ? j : 1-j],1));
             TRY("Draw FP", IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLESTRIP,2,v,sizeof *v));
         }
-        TRY("End FP", IDirect3DDevice9_EndScene(dev));
-        TRY("Clear FP writer", IDirect3DDevice9_SetPixelShader(dev,NULL));
-        TRY("Restore FP back", IDirect3DDevice9_SetRenderTarget(dev,0,back));
-        if (!check_fp_target(format,i)) return FALSE;
+    }
+    TRY("End FP", IDirect3DDevice9_EndScene(dev));
+    TRY("Clear FP writer", IDirect3DDevice9_SetPixelShader(dev,NULL));
+    IDirect3DPixelShader9_Release(fp_writer);
+    fp_writer = NULL;
+    for (unsigned k = 1; k < count; ++k) {
+        TRY("Restore FP mask", IDirect3DDevice9_SetRenderState(dev,masks[k-1],15));
+        TRY("Unbind FP", IDirect3DDevice9_SetRenderTarget(dev,k,NULL));
+    }
+    TRY("Restore FP back", IDirect3DDevice9_SetRenderTarget(dev,0,back));
+    for (unsigned k = 0; k < count; ++k) {
+        unsigned i = order[k];
+        TRY("FP result", IDirect3DTexture9_GetSurfaceLevel(fp_rendered[i],0,&target));
+        if (!check_fp_target(D3DFMT_R16F+i,i)) return FALSE;
         release_surfaces();
+    }
+    return TRUE;
+}
+
+static BOOL fp_targets_pass(void)
+{
+    // R16F / RG16F / RGBA16F / RGBA32F (16,32,64,128 bits), then RG32F / R32F.
+    static const unsigned order[] = {0,1,2,5,4,3};
+    TRY("FP back", IDirect3DDevice9_GetBackBuffer(dev,0,0,D3DBACKBUFFER_TYPE_MONO,&back));
+    TRY("FP layout", IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW | D3DFVF_DIFFUSE));
+    for (unsigned i = 0; i < 6; ++i)
+        TRY("FP target", IDirect3DDevice9_CreateTexture(dev,64,64,1,D3DUSAGE_RENDERTARGET,
+                                                       D3DFMT_R16F+i,D3DPOOL_DEFAULT,fp_rendered+i,NULL));
+    if (fpmrt) {
+        if (!fp_group(order,4) || !fp_group(order+4,2)) return FALSE;
+    } else {
+        for (unsigned i = 0; i < 6; ++i) if (!fp_group(&i,1)) return FALSE;
     }
     IDirect3DSurface9_Release(back);
     back = NULL;

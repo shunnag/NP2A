@@ -206,7 +206,7 @@ typedef struct {
     RS8Targets9 targets;
     unsigned formats[RS8_TARGET_COUNT];
     DWORD fp_target;
-    BOOL fp_targets, fp_bound;
+    BOOL fp_targets, independent_bits, fp_bound;
     BOOL mrt, extra_bound;
     DWORD extra_handle[RS8_TARGET_COUNT - 1], extra_write[RS8_TARGET_COUNT - 1];
     BOOL user_clip, vertex_formats;

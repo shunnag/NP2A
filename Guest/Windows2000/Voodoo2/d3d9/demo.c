@@ -17,7 +17,7 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, fptex, fprt;
+static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
 static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
@@ -513,7 +513,9 @@ static BOOL run(IDirect3D9 *api)
 {
     static const unsigned widths[] = {640, 800, 1024};
     TRY("GetDeviceCaps", IDirect3D9_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, &caps));
-    if (mrt && (caps.NumSimultaneousRTs < 4 ||
+    if (fpmrt && !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS))
+        TRY("Mixed MRT caps", D3DERR_NOTAVAILABLE);
+    if ((mrt || fpmrt) && (caps.NumSimultaneousRTs < 4 ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS) ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING))) TRY("MRT caps", D3DERR_NOTAVAILABLE);
     if ((vs30 || fptex) && caps.VertexShaderVersion < D3DVS_VERSION(3,0)) TRY("VS30 version", D3DERR_NOTAVAILABLE);
@@ -646,6 +648,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/fpmrt") || !lstrcmpiA(p+1, "/fpmrtsw")) {
+            fpmrt = fprt = fptex = TRUE;
+            software = !lstrcmpiA(p+1, "/fpmrtsw");
+        }
         if (!lstrcmpiA(p+1, "/fprt") || !lstrcmpiA(p+1, "/fprtsw")) {
             fprt = fptex = TRUE;
             software = !lstrcmpiA(p+1, "/fprtsw");
@@ -791,6 +797,7 @@ void start(void)
                       vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
+                      fpmrt ? "\r\nMixed FP16 and FP32 render targets and write masks" :
                       fprt ? "\r\nFP16 and FP32 render targets and texture sampling" :
                       fptex ? "\r\nSigned UV, FP16 and FP32 texels, point and linear" :
                       hlsl ? "\r\nHLSL compiled on Windows, lighting and gradients" :

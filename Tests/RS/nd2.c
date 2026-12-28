@@ -1688,12 +1688,15 @@ static void event_wait(void)
 {
     assert(device.gpu && !device.fence && !device.gpu_finish);
     unsigned flags = ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC | ND2_SMOOTH_565 |
-                     ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 | ND2_FLOAT_TEXTURES | ND2_FLOAT_TARGETS;
+                     ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 | ND2_FLOAT_TEXTURES | ND2_FLOAT_TARGETS |
+                     ND2_MIXED_TARGETS;
     assert(nd2_features3(get(ND2_GPU_FEATURES3), flags));
     unsigned a = get(ND2_GPU_FEATURES), b = get(ND2_GPU_FEATURES2), c = get(ND2_GPU_FEATURES3);
     assert(!nd2_features3(c & ~ND2_FLOAT_TEXTURES, ND2_FLOAT_TEXTURES));
     assert(!nd2_features3(c & ~ND2_FLOAT_TARGETS, ND2_FLOAT_TARGETS));
     assert(nd2_features3(c & ~ND2_FLOAT_TARGETS, ND2_FLOAT_TEXTURES));
+    assert(!nd2_features3(c & ~ND2_MIXED_TARGETS, ND2_MIXED_TARGETS));
+    assert(nd2_features3(c & ~ND2_MIXED_TARGETS, ND2_FLOAT_TARGETS));
     assert(nd2_sm30(a,b,c & ~ND2_FLOAT_TEXTURES));
     assert(nd2_sm30(a,b,c) && !nd2_sm30(a,b,b) && !nd2_sm30(a,~0u,c) && !nd2_sm30(0,b,c));
     assert(!nd2_sm30(a & ~ND2_TWO_SIDED,b,c) && !nd2_sm30(a & ~ND2_ADDRESS_MODES,b,c));

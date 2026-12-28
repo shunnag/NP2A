@@ -288,7 +288,8 @@ static BOOL extra_targets9(Frame *f, const Surface8 *color, DWORD zKey)
         if (!f->extra_handle[i]) continue;
         Surface8 *p = surface8(f, f->extra_handle[i]);
         if (!p || p->depth || p->plain || p->sample_type || p->width != color->width || p->height != color->height ||
-            !valid_target9(f, p, set->z, set->z_pitch) || (p->fp ? rs8_float_bytes(p->fp) : bytes) != size)
+            !valid_target9(f, p, set->z, set->z_pitch) ||
+            (!f->independent_bits && (p->fp ? rs8_float_bytes(p->fp) : bytes) != size))
             return FALSE;
         f->formats[i + 1] = p->fp;
         if (p->fp) f->fp_bound = TRUE;

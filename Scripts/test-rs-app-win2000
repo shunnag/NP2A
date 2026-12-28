@@ -235,7 +235,8 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False,
                  glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
                  d3d9=False, software=False, lockz=False, pixel_fog=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
-                 aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, **probes):
+                 aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, **probes):
+    fprt = fprt or fpmrt
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
     require(not (fptex or fprt) or (d3d9 and not aa and not any(probes.values()) and not lockz and not pixel_fog),
             "Floating-point textures require the base Direct3D 9 test")
@@ -285,8 +286,9 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
     if fptex or fprt:
         # Nine further passes per mode. R/G/B and alpha strips for two
         # signed and six floating formats, plus four strips per VS lookup.
-        frames += 6 * 9 + 36 * fprt
-        # /fprt also draws two strips per 64x64 offscreen target.
+        # Each mode has six individual offscreen passes or two mixed
+        # groups. Both paths draw 12 strips and read back six surfaces.
+        frames += 6 * 9 + (12 if fpmrt else 36) * fprt
         extra = 6 * (2*2 + 7*6*2 + 6*4) + 72 * fprt
         minimum_draws += extra
         faces += 2 * extra
@@ -498,7 +500,8 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             faces += (48 + 12) * 2
         require(ends == frames and draws == minimum_draws and not (metal and direct or replays or replayed),
                 "Incomplete multisample pass or fallback")
-    require(ends >= frames and draws >= minimum_draws and metal + direct + replayed == faces and not refused,
+    require((not fpmrt or (ends == frames and draws == minimum_draws)) and
+            ends >= frames and draws >= minimum_draws and metal + direct + replayed == faces and not refused,
             "Incomplete RS8 draw stream")
     if chain:
         print(f"Direct3D {9 if d3d9 else 8}: 48 flips, 2 to 4 pages, 176,128 front and back pixels match")
@@ -1399,6 +1402,7 @@ def playback(args, binary, path, profile=None):
                 dest.write(capture.read_bytes())
     elif args.rsdx9_fd:
         probes = {name: getattr(args, "rsdx9_" + name) for name in DX9_PROBES}
+        fp_targets = args.rsdx9_fprt or args.rsdx9_fpmrt
         capture = result / f"frame-{args.frames:06d}.png"
         if args.game_modes:
             check_mode_image(capture, 9)
@@ -1411,9 +1415,9 @@ def playback(args, binary, path, profile=None):
                 print(f"Direct3D 9: {passes} offscreen resolves, {passes * 128**2:,} additional guest pixels match")
         else:
             check_d3d9(capture, args.rsdx9_sw, lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog,
-                       fptex=args.rsdx9_fptex, fprt=args.rsdx9_fprt, **probes)
-        if (args.rsdx9_fptex or args.rsdx9_fprt) and args.gpu_log:
-            check_shader_draws(args.gpu_log, software=args.rsdx9_sw, fptex=args.rsdx9_fptex, fprt=args.rsdx9_fprt)
+                       fptex=args.rsdx9_fptex, fprt=fp_targets, **probes)
+        if (args.rsdx9_fptex or fp_targets) and args.gpu_log:
+            check_shader_draws(args.gpu_log, software=args.rsdx9_sw, fptex=args.rsdx9_fptex, fprt=fp_targets)
         if args.rsdx9_ps14 and args.gpu_log:
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20,
                                args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt,
@@ -1422,7 +1426,8 @@ def playback(args, binary, path, profile=None):
                                args.rsdx9_vs30, args.rsdx9_ps30, args.rsdx9_hlsl)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
                      lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog, aa=args.rsdx9_aa, fptex=args.rsdx9_fptex, fprt=args.rsdx9_fprt,
-                     chain=args.rsdx9_chain, resolve=args.rsdx9_resolve, centroid=args.rsdx9_centroid, aatex=args.rsdx9_aatex,
+                     fpmrt=args.rsdx9_fpmrt, chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,
+                     centroid=args.rsdx9_centroid, aatex=args.rsdx9_aatex,
                      game_modes=args.game_modes,
                      resolve_alpha=args.rsdx9_resolve_alpha, aawin=args.rsdx9_aawin, aargb=args.rsdx9_aargb,
                      **probes)
@@ -1505,6 +1510,7 @@ def options(argv=None, *, training=False):
     probe.add_argument("--rsdx9-fd", type=int, metavar="FRAME", help="test the system Direct3D 9 HAL on RS-GPU")
     p.add_argument("--rsdx9-sw", action="store_true", help="use Direct3D 9 software vertex processing")
     p.add_argument("--rsdx9-fprt", action="store_true", help="test FP16/32 targets, readback and sampling (0.8.59)")
+    p.add_argument("--rsdx9-fpmrt", action="store_true", help="test independent MRT bit depths and masks (0.8.60)")
     p.add_argument("--rsdx9-fptex", action="store_true", help="test signed UV and FP16/32 texture sampling (0.8.58)")
     p.add_argument("--rsdx9-fog", action="store_true", help="test Z/W pixel fog with the base Direct3D 9 probes")
     p.add_argument("--rsdx9-lockz", action="store_true", help="test lockable D16 with the base Direct3D 9 probes")
@@ -1666,7 +1672,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "fog", "fptex", "fprt"):
+    for name in ("lockz", "fog", "fptex", "fprt", "fpmrt"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")

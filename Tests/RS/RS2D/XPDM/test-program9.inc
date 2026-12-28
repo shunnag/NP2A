@@ -1414,6 +1414,23 @@ static void test_targets9(void)
     release_surface8(&f, 36, 0);
     assert(!resolve_target9(&f));
     assert(MRT9(0x10055, 2, 0, 0x10055, 3, 0, 0x10055, 1, 0) && !f.extra_bound && resolve_target9(&f));
+    // An old device accepts the equal-width floating surface only.
+    f.fp_targets = TRUE;
+    assert(keep_color9(&f, 38, 9*FB_SIZE, 512, 128, 128, RS8_R32F, FALSE));
+    assert(keep_color9(&f, 39, 10*FB_SIZE, 256, 128, 128, RS8_R16F, FALSE));
+    assert(keep_color9(&f, 40, 11*FB_SIZE, 2048, 128, 128, RS8_ABGR32F, FALSE));
+    assert(RT9(0x10055, 1, 38) && resolve_target9(&f) && f.fp_bound);
+    assert(RT9(0x10055, 2, 39) && !resolve_target9(&f));
+    f.independent_bits = TRUE;
+    assert(RT9(0x10055, 3, 40) && resolve_target9(&f));
+    assert(!f.formats[0] && f.formats[1] == RS8_R32F && f.formats[2] == RS8_R16F &&
+           f.formats[3] == RS8_ABGR32F && f.targets.extra[2].flags == 25);
+    assert(RT9(0x2a, 1, 0, 0, 0) && f.packet.op == (RS8_CLEAR | RS8_D24S8 | RS8_MRT | RS8_FLOAT_TARGETS));
+    assert(keep_color9(&f, 40, 10*FB_SIZE+128, 2048, 128, 128, RS8_ABGR32F, FALSE));
+    assert(!resolve_target9(&f)); // overlap despite differing pitches
+    assert(keep_color9(&f, 40, 11*FB_SIZE, 2048, 128, 127, RS8_ABGR32F, FALSE));
+    assert(!resolve_target9(&f)); // differing height
+    assert(MRT9(0x10055, 2, 0, 0x10055, 3, 0, 0x10055, 1, 0) && resolve_target9(&f) && !f.fp_bound);
     assert(!keep_color9(&f, 34, 5*FB_SIZE, 512, 128, 128, RS8_565, FALSE));
     assert(!surface8(&f, 34));
     assert(RT9(0x10055, 0, 31));

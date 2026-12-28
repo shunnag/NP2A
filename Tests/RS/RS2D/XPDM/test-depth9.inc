@@ -162,7 +162,11 @@ static void check_float_targets(ND2 *d)
             if (!i) bad.formats[0] = RS8_FLOAT_END;
             if (i == 1) bad.targets.extra[0].base = start+span-4;
             if (i == 2) bad.targets.pitch = 8*step-4;
-            if (i == 3) bad.formats[1] = step == 2 ? RS8_R32F : RS8_R16F;
+            if (i == 3) {
+                bad.formats[1] = RS8_ABGR32F;
+                bad.targets.extra[0].pitch = 8*16-4;
+                bad.targets.extra[0].flags = 16;
+            }
             if (i == 4) bad.targets.extra[0].flags ^= 16;
             if (i == 5) bad.targets.extra[0].base = XPDM_BYTES-span+4;
             if (i == 6) bad.targets.base = 0;
@@ -185,6 +189,7 @@ static void check_float_targets(ND2 *d)
         z[0] = 0;
         assert(target_request(d, XPDM_BIND, t) == ND2_OK && z[0] == 0xffffffe5);
         assert(!memcmp(ram, ram + 2*span, span));
+        RS8Packet clear = q;
         q.output = q.clear_targets;
         q.fvf = 0x44;
         q.vertices = 0x5201;
@@ -202,6 +207,36 @@ static void check_float_targets(ND2 *d)
         for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
             RS8Color c = rs8_float_texel(ram + y*pitch + x*step, f);
             assert(c.x == 1 && c.y == 1 && c.w == (alpha ? 0 : 1));
+        }
+        // Exercise both directions at the transport boundary, including
+        // the separate integer plane, an inactive slot and row padding.
+        for (unsigned primary = 0; primary < 2; ++primary) {
+            memset(ram, 0x8d, 4*span);
+            memset(d->gpu, 0x65, ND2_GPU_BYTES);
+            clear.background = 0xffff0000;
+            s.formats[0] = primary ? f : 0;
+            s.formats[2] = primary ? 0 : f;
+            s.formats[3] = RS8_ABGR32F;
+            s.targets.extra[1] = (RS8ColorTarget9){start+2*span, pitch-4, !primary && alpha ? 16u : 0u};
+            s.targets.extra[2] = (RS8ColorTarget9){start+3*span, pitch, 16};
+            memcpy(state, (uint8_t *)&s + sizeof s.clip, sizeof s - sizeof s.clip);
+            unsigned op = RS8_CLEAR | RS8_MRT | RS8_D24S8 | RS8_FLOAT_TARGETS;
+            assert(issue8(d, &clear, op | (primary ? alpha : 0)) == ND2_OK);
+            assert(z[0] == 0xffffffe5);
+            assert(wide ? xrgb[0] == (primary ? 0x65656565 : 0xff0000) :
+                          d->gpu[0] == (primary ? 0x6565 : 0xf800));
+            for (unsigned y = 0; y < 8; ++y) {
+                uint8_t *other = ram + 2*span + y*(pitch-4);
+                uint8_t *fp = primary ? ram + y*pitch : other;
+                uint8_t *rgba = ram + 3*span + y*pitch;
+                assert(rs8_float_texel(fp+7*step,f).x == 1);
+                if (step*8 < (primary ? pitch : pitch-4)) assert(fp[8*step] == 0x8d);
+                assert(rs8_float_texel(rgba+7*16,RS8_ABGR32F).x == 1 && rgba[128] == 0x8d);
+                if (primary) {
+                    assert(wide ? ((uint32_t *)other)[7] == 0xff0000 : ((uint16_t *)other)[7] == 0xf800);
+                    assert(other[wide ? 32 : 16] == 0x8d);
+                } else assert(ram[y*pitch] == 0x8d);
+            }
         }
     }
 }

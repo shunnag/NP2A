@@ -190,14 +190,16 @@ with TemporaryDirectory() as folder:
                     assert calls != count and "Incomplete RS8 draw stream" in str(error)
                 else:
                     assert calls == count
-    for rt in (False, True):
-        target = (114, 792, 1584) if rt else (78, 720, 1440)
+    for mode, target in (("fptex", (78, 720, 1440)), ("fprt", (114, 792, 1584)), ("fpmrt", (90, 792, 1584))):
         n, c, t = target
-        for frames, draws, faces in ((n-1,c,t), (n,c-1,t), (n,c,t-2), target):
+        wrong = [(n-1,c,t), (n,c-1,t), (n,c,t-2)]
+        if mode == "fpmrt":
+            wrong.append((114,c,t))  # /fprt with only individual surfaces
+        for frames, draws, faces in [*wrong, target]:
             (path / "log").write_text(f"RS8 ends={frames} draws={draws} batches={frames} metal={faces} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
             try:
-                app["check_raster"](path, 0, "metal", d3d9=True, fptex=not rt, fprt=rt)
+                app["check_raster"](path, 0, "metal", d3d9=True, **{mode: True})
             except SystemExit as error:
                 assert (frames, draws, faces) != target and "Incomplete RS8 draw stream" in str(error)
             else:
@@ -740,6 +742,9 @@ with TemporaryDirectory() as folder:
     assert fp.rsdx9_mode == "fptex" and fp.rsdx9_sw and not fp.rsdx9_ddi9
     rt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-fprt"])
     assert rt.rsdx9_mode == "fprt" and not rt.rsdx9_sw and not rt.rsdx9_ddi9
+    mixed = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                            "--rsdx9-fpmrt", "--rsdx9-sw"])
+    assert mixed.rsdx9_mode == "fpmrt" and mixed.rsdx9_fpmrt and mixed.rsdx9_sw and not mixed.rsdx9_ddi9
     assert not any(getattr(base_scan, "rsdx9_" + name) for name in app["DX9_PROBES"])
     for version in (8, 9):
         opt = f"--rsdx{version}-"
@@ -947,6 +952,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--rsdx9-fptex"], b"--rsdx9-fptex requires"),
         (["--rsdx9-fprt"], b"--rsdx9-fprt requires"),
+        (["--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
         (["--rsdx9-fog"], b"--rsdx9-fog requires"),
         (["--rsdx9-aa"], b"--rsdx9-aa requires"),
@@ -991,6 +997,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-fptex", "--rsdx9-ps20"], b"--rsdx9-fptex requires"),
         (["--rsdx9-fptex", "--rsdx9-fprt"], b"--rsdx9-fprt requires"),
+        (["--rsdx9-fprt", "--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-aa", "--rsdx9-lockz"], b"--rsdx9-aa requires"),
         (["--rsdx9-aatex", "--rsdx9-aa"], b"--rsdx9-aatex requires"),
         (["--rsdx9-aatex", "--rsdx9-resolve"], b"--rsdx9-resolve requires"),

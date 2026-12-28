@@ -35,6 +35,11 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
         unsigned format = f;
         if (k == 1 && rs8_float_bytes(f) <= 4 && mode == 2) format = 0;
         if (k == 2 && wide) format = f == RS8_R32F ? RS8_G16R16F : RS8_R32F;
+        if (mode == 3 && k) {
+            static const unsigned others[] = {0,RS8_R16F,RS8_ABGR32F,RS8_G32R32F};
+            format = others[k];
+        }
+        if (mode == 4 && k) format = k == 1 ? 0 : k == 2 ? RS8_ABGR16F : RS8_R32F;
         unsigned blend = rs8_float_alpha(format) ? RS8_DEST_ALPHA : 0;
         if (mode) blend |= 1u | (k ? (8u << k) : 0u);
         unsigned stride = pitch - k*4;
@@ -118,7 +123,7 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
 static void test_float_outputs(void)
 {
     for (unsigned f=RS8_R16F; f<RS8_FLOAT_END; ++f)
-        for (unsigned m=0; m<3; ++m)
+        for (unsigned m=0; m<5; ++m)
             for (unsigned i=0; i<4; ++i) float_outputs(i & 1, i & 2, f, m);
-    puts("RS-GPU FP16/32 outputs: D16 and D24S8, sparse MRT, masks, saturation, blend and replay OK");
+    puts("RS-GPU FP16/32 outputs: D16 and D24S8, sparse and mixed-width MRT, masks, saturation, blend and replay OK");
 }

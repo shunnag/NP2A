@@ -31,7 +31,6 @@ static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, cons
     if (!nd2_geometry(d, &w, &h) || wide == (d->state.active == ND2_RGB565) ||
         (!t->z && (packed || t->z_pitch))) return false;
     unsigned bytes = wide ? 4 : 2, code = wide ? XPDM_XRGB : XPDM_565;
-    unsigned size = formats && formats[0] ? rs8_float_bytes(formats[0]) : bytes;
     unsigned start[RS8_TARGET_COUNT + 1], end[RS8_TARGET_COUNT + 1], n = 0;
     *m = (RS8Multiple9){0};
     for (unsigned i = 0; i <= RS8_TARGET_COUNT; ++i) {
@@ -51,10 +50,10 @@ static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, cons
             p.pitch = a->pitch;
         }
         if (format) {
-            if (rs8_float_bytes(format) != size ||
-                !xpdm_float_surface(p.base, p.pitch, q->width, q->height, size)) return false;
+            unsigned size = rs8_float_bytes(format);
+            if (!size || !xpdm_float_surface(p.base, p.pitch, q->width, q->height, size)) return false;
             m->floating |= 1u << slot;
-        } else if ((!z && bytes != size) || !valid_copy(&p, z ? XPDM_HEAP : 0, XPDM_BYTES)) return false;
+        } else if (!valid_copy(&p, z ? XPDM_HEAP : 0, XPDM_BYTES)) return false;
         unsigned check = format ? XPDM_Z : p.code;
         if (!xpdm_hidden(check, p.base, p.pitch, q->width, q->height, w, h, d->scan_base, bytes) ||
             (d->swap.request && !xpdm_hidden(check, p.base, p.pitch, q->width, q->height,

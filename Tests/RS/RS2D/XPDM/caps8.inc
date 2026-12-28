@@ -234,8 +234,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             if (primary && primary->mrt) {
                 out.targets = RS8_TARGET_COUNT;
                 // INDEPENDENTWRITEMASKS and MRTPOSTPIXELSHADERBLENDING.
-                // Colour formats may differ, bit depths may not.
                 out.common.PrimitiveMiscCaps |= 0x4000u | 0x80000u;
+                if (primary->independent_bits)
+                    out.common.PrimitiveMiscCaps |= 0x40000u; // MRTINDEPENDENTBITDEPTHS
             }
             // Full 2D support, including wrap and mips. Cubes still
             // require square, power-of-two faces.

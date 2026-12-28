@@ -27,7 +27,7 @@ typedef struct {
     BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, glide_tmu, glide_fog, table_fog, raster;
     DWORD anisotropy; // 0, 8 or 16 taps
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
-    BOOL multisample, texture4k, projected, sm3, float_textures, fp_targets;
+    BOOL multisample, texture4k, projected, sm3, float_textures, fp_targets, independent_bits;
     ULONG last_blank;
     ULONG lfb_window;
 #endif

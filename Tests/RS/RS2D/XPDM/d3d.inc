@@ -300,6 +300,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->occlusion_query = primary->occlusion_query;
         owner->mrt = primary->mrt;
         owner->fp_targets = primary->fp_targets;
+        owner->independent_bits = primary->independent_bits;
         owner->d24s8 = primary->d24s8;
         owner->two_sided = primary->two_sided;
         owner->srgb = primary->srgb;
