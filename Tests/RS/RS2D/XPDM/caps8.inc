@@ -216,6 +216,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             if (primary->multisample) c.RasterCaps |= 0x08000000u; // MULTISAMPLE_TOGGLE
             vertex_copy8(&out.common, &c, sizeof c);
             out.devCaps2 = 1; // D3DDEVCAPS2_STREAMOFFSET
+            if (primary && primary->vertex_formats)
+                out.devCaps2 |= 0x40; // D3DDEVCAPS2_VERTEXELEMENTSCANSHARESTREAMOFFSET
             out.stretchFilter = D3DPTFILTERCAPS_MINFPOINT | D3DPTFILTERCAPS_MAGFPOINT |
                                 D3DPTFILTERCAPS_MINFLINEAR | D3DPTFILTERCAPS_MAGFLINEAR;
             // D3DDTCAPS_UBYTE4 through FLOAT16_4, or the original UBYTE4.

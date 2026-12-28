@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.50の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.30が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)に対応します。
+このFDには0.8.51の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.30が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -876,6 +876,28 @@ Mac と表示ドライバの一方だけ 0.8.48 を使った 2 通りでは、�
 Mac で取得した最終画面の 786,432 画素が一致し、描画拒否、再実行、フレーム落ちは 0 件でした。
 通常速度の消音試験で音声バッファ不足は、頂点処理をハードウェア、ソフトウェアの順に試して、
 Metal が 4 件と 1 件、CPU が 48 件と 56 件でした。
+
+### 0.8.51 の頂点入力の共有
+
+同じデータを異なる形式で読む [Direct3D 9 の頂点宣言](https://learn.microsoft.com/en-us/windows/win32/direct3d9/mapping-fvf-codes-to-a-directx-9-declaration)を使えます。
+DDI 9 で追加の頂点形式が使えるときに `D3DDEVCAPS2_VERTEXELEMENTSCANSHARESTREAMOFFSET` を返します。
+すでに変換を終えた `POSITIONT` は、これまで通り 0 番のストリームに順番に置きます。
+
+- [ドライバ](../../Tests/RS/RS2D/XPDM/declarations9.inc)は入力ごとの開始位置と長さを調べます。
+  固定機能用に並べ直すときも、メモリの検査には並べ直す前の最後の読み出し位置を使います。
+  `DrawPrimitiveUP` はその呼び出しのデータだけを参照します。
+- [Windows 側の試験](../../Guest/Windows2000/Voodoo2/d3d9/shared.inc)は、同じ 4 バイトを
+  `D3DCOLOR` と `UBYTE4N` の 2 通りで読み、赤と青の順番の違いを調べます。
+  `FLOAT4` と `FLOAT2` の部分的な重なり、逆順の入力、2 本目のストリームでの共有も試します。
+
+`A:\RSDX9 /shared` と `/sharedsw` は 6 モードで計 24 画面を追加します。
+通常版の検査は `--rsdx9-shared` を使い、ソフトウェア頂点処理には `--rsdx9-sw` を加えます。
+
+署名済み通常版は Metal と CPU 描画にハードウェア・ソフトウェアの両頂点処理を組み合わせ、
+4 通りとも各 5 回のデバイス再設定と 561 画面を完了しました。Windows 側の 9,338,880 画素と
+Mac で取得した最終画面の 786,432 画素が一致し、描画拒否、再実行、フレーム落ちは 0 件でした。
+通常速度の消音試験で音声バッファ不足は、頂点処理をハードウェア、ソフトウェアの順に試して、
+Metal が 1 件と 5 件、CPU が 42 件と 73 件でした。
 
 ### 全画面の解像度の変更
 

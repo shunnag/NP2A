@@ -664,7 +664,7 @@ static BOOL send_stream8(Frame *f, const StreamDraw8 *draw)
         v.stride = draw->packed_stride;
         for (unsigned j = 0; j < RS8_STREAMS; ++j) {
             const RS8Source *s = &f->gather.source[j];
-            if (!s->bytes) continue;
+            if (!s->bytes || (draw->user && !j)) continue;
             pin[n] = EngSecureMem((PVOID)s->base, s->bytes);
             if (!pin[n]) { ok = FALSE; break; }
             ++n;

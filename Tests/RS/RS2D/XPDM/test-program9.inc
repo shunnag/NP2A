@@ -933,9 +933,43 @@ static void test_streams9(void)
     assert(SEND_STREAM9(0x1004c, 0, 0x10049, 2) && !f.gather.count);
     assert(SEND_STREAM9(0x10031, 0, 20, 12, 0x10034, 5, 0, 2));
     assert(f.packet.vertices == 0x20000 && !(f.packet.op & RS8_GATHER));
+    // One FLOAT3 also supplies the final two components as TEXCOORD0
+    // and the last word as D3DCOLOR. The packed stride is twice the
+    // source stride. Include a nonzero byte offset and base vertex.
+    assert(!SEND_STREAM9(0x10047, 7, 3, 0, 2, 8<<16, 0xa0004, 4<<16, 0x50001));
+    f.vertex_formats = TRUE;
+    assert(SEND_STREAM9(0x10047, 7, 3, 0, 2, 8<<16, 0xa0004, 4<<16, 0x50001, 0x10049, 7));
+    assert(f.gather.count == 3 && f.stream.fvf == 0x142);
+    assert(SEND_STREAM9(0x10050, 0, 20, 452, 12, 0x10034, 5, 1, 2));
+    assert(f.packet.op == (RS8_MODEL | RS8_GATHER) && f.packet.stride == 24);
+    assert(f.gather.source[0].base == 0x201d0 && f.gather.source[0].bytes == 48);
+    assert(f.gather.field[1].offset == 8 && f.gather.field[2].offset == 4);
+    assert(SEND_STREAM9(0x10050, 0, 20, 453, 12) && !SEND_STREAM9(0x10034, 5, 1, 2));
+    assert(SEND_STREAM9(0x10050, 0, 20, 0, 8) && !SEND_STREAM9(0x10034, 5, 0, 2));
+    assert(SEND_STREAM9(0x10032, 0, 12));
+    Vertices user = {.v = (const BYTE *)(uintptr_t)0x34000, .bytes = 60};
+    DWORD up[] = {0x10034, 5, 1, 2};
+    assert(token8(&f, &user, up, sizeof up) && sent.user && sent.packed_stride == 24);
+    assert(f.gather.source[0].base == 0x3400c && f.gather.source[0].bytes == 48);
+    --user.bytes;
+    assert(!token8(&f, &user, up, sizeof up));
+    // A vertex shader reads the distinct types directly from offset
+    // zero, without copying or changing the order of the source.
+    assert(SEND_STREAM9(0x10047, 7, 2, 0, 2, 0, 0xa0004,
+                        0x10050, 0, 20, 12, 12, 0x1004c, 5, 0x10034, 5, 0, 2));
+    assert(!f.gather.count && f.packet.op == RS8_VS_DRAW && f.packet.stride == 12);
+    assert(f.active_vs->code.input[1] == 5 && f.active_vs->code.input[3] == 3);
+    // Still reject unaligned offsets, duplicate semantics and
+    // transformed declarations with aliasing or multiple streams.
+    assert(!SEND_STREAM9(0x10047, 7, 2, 0, 2, 6<<16, 0xa0004));
+    assert(!SEND_STREAM9(0x10047, 7, 2, 0, 2, 0, 2));
+    assert(!SEND_STREAM9(0x10047, 7, 2, 0, 0x90003, 12<<16, 0xa0004));
+    assert(!SEND_STREAM9(0x10047, 7, 2, 0, 0x90003, 1, 0xa0004));
+    assert(!SEND_STREAM9(0x10047, 7, 2, 16<<16, 0xa0004, 0, 0x90003));
+    assert(SEND_STREAM9(0x10034, 5, 0, 2) && f.packet.op == RS8_VS_DRAW);
     free_programs8(&f);
 #undef SEND_STREAM9
-    puts("Direct3D 9: separate sources, offsets, zero stride, sparse inputs and release OK");
+    puts("Direct3D 9: separate sources, shared offsets, user data, zero stride, sparse inputs and release OK");
 }
 
 static void test_functions20(void)

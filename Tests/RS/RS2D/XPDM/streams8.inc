@@ -76,10 +76,11 @@ static BOOL send_stream8(Frame *, const StreamDraw8 *);
 #ifdef RS_XPDM_GPU
 static BOOL set_decl9(Frame *, DWORD);
 
-// Byte-indexed and user-pointer draws use the runtime's single,
+// Byte-indexed draws use the runtime's single,
 // transformed stream. For ordinary 52/53 commands, derive a separate
 // source span per used stream, including a repeated (zero-stride) value.
-static BOOL gather_streams9(Frame *f, StreamDraw8 *draw, DWORD base, DWORD minimum, DWORD vertices)
+static BOOL gather_streams9(Frame *f, const Vertices *user, StreamDraw8 *draw,
+                            DWORD base, DWORD minimum, DWORD vertices)
 {
     RS8Gather *g = &f->gather;
     unsigned extent[RS8_STREAMS] = {0}, packed = 0;
@@ -101,7 +102,13 @@ static BOOL gather_streams9(Frame *f, StreamDraw8 *draw, DWORD base, DWORD minim
             !vertex_offset8(binding.offset, base, minimum, binding.stride, FALSE, draw->indices != 0, &first)))
             return FALSE;
         DWORD bytes = (vertices - 1) * binding.stride + extent[i];
-        if (!stream_range8(f, binding.vb, first, bytes, &address)) return FALSE;
+        if (draw->user) {
+            // DrawPrimitiveUP can use a packed fixed-function layout,
+            // but its memory covers only stream zero in this DP2 call.
+            if (i || !user || !user->v || !allow(first, bytes, user->bytes) ||
+                !process_range(address8(user->v), first, bytes)) return FALSE;
+            address = address8(user->v) + first;
+        } else if (!stream_range8(f, binding.vb, first, bytes, &address)) return FALSE;
         *s = (RS8Source){address, bytes, binding.stride};
     }
     draw->packed_stride = packed;
@@ -147,8 +154,8 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
     }
     if (vertices > RS8_MAX_VERTICES) return FALSE;
 #ifdef RS_XPDM_GPU
-    if (f->gather.count && !bytes && !draw.user)
-        return gather_streams9(f, &draw, wide(p + 4), minimum, vertices);
+    if (f->gather.count && !bytes)
+        return gather_streams9(f, user, &draw, wide(p + 4), minimum, vertices);
 #endif
     DWORD stride = f->stream.stride;
     if (!vertex_offset8(f->stream.offset, wide(clipped ? p : p + 4), minimum,

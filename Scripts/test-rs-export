@@ -413,6 +413,7 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d9/ps2a.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/psflow.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/psdynamic.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/shared.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/output.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/multipass.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/stencil.inc",

@@ -33,14 +33,18 @@ static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count, const Fr
     unsigned streams = f->vs20 ? RS8_STREAMS : 1;
     unsigned in[RS8_VS_INPUTS] = {0}, end[RS8_STREAMS] = {0};
     const Element9 *order[RS8_VS_INPUTS] = {0};
-    BOOL transformed = FALSE, fixed = TRUE;
+    BOOL transformed = FALSE, fixed = TRUE, shared = FALSE;
     for (unsigned i = 0; i < count; ++i, p += 8) {
         DWORD offset = word(p + 2), type = p[4], usage = p[6], index = p[7];
         unsigned bytes = f->vertex_formats ? rs8_vs_width9(type) : rs8_vs_width(type);
         unsigned stream = word(p);
-        if (stream >= streams || (offset & 3) || offset < end[stream] ||
+        if (stream >= streams || (offset & 3) ||
             !bytes || offset + bytes > RS8_MAX_STRIDE ||
             p[5] || usage > 13 || index > 15) return FALSE;
+        // An untransformed declaration may reinterpret the same bytes
+        // in several formats, start inside a previous field or go back
+        // to a lower offset. Validate each separate read against stride.
+        if (offset < end[stream]) shared = TRUE;
         end[stream] = offset + bytes;
         if (stream) decl->multiple = TRUE;
         decl->element[i].stream = stream;
@@ -58,6 +62,9 @@ static BOOL elements9(VertexDecl9 *decl, const BYTE *p, unsigned count, const Fr
             order[slot] = &decl->element[i];
         }
     }
+    // POSITIONT is already in screen coordinates and must remain
+    // ordered in stream zero, even with the shared-offset capability.
+    if ((shared && !f->vertex_formats) || (transformed && (shared || decl->multiple))) return FALSE;
     decl->count = count;
     if (fixed) {
         // The fixed-function host expects tightly packed FVF order.
