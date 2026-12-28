@@ -210,6 +210,9 @@ def prepare_project(project, reference, *, sound_reference=False, baseline_throu
         if sound_reference and not any(p.name == "0028-fmgen-quiet.patch" for p in patches):
             raise ValueError("missing optional fmgen optimisation")
         for patch in patches:
+            # 0139 updates the optional compare loop introduced in 0015.
+            if reference and baseline_through < 15 and patch.name == "0139-ia32-resume-compare.patch":
+                continue
             if ((reference and "-perf-" in patch.name and int(patch.name[:4]) > baseline_through) or
                     (sound_reference and patch.name == "0028-fmgen-quiet.patch")):
                 continue

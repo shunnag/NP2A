@@ -122,6 +122,8 @@ exception(int num, int error_code)
 	case XF_EXCEPTION:	/* (F) SIMD floating-point exception, no error code */
 	case NM_EXCEPTION:	/* (F) デバイス使用不可 (FPU が無い) */
 	case MF_EXCEPTION:	/* (F) 浮動小数点エラー */
+		/* MOV DR handles general detect at the fault site. */
+		if (num != DB_EXCEPTION) CPU_EFLAG |= RF_FLAG;
 		CPU_EIP = CPU_PREV_EIP;
 		if (CPU_STATSAVE.cpu_stat.backout_sp)
 			CPU_ESP = CPU_PREV_ESP;
@@ -145,6 +147,7 @@ exception(int num, int error_code)
 	case SS_EXCEPTION:	/* (F) スタックセグメントフォルト (errcode) */
 	case GP_EXCEPTION:	/* (F) 一般保護例外 (errcode) */
 	case PF_EXCEPTION:	/* (F) ページフォルト (errcode) */
+		CPU_EFLAG |= RF_FLAG;
 		CPU_EIP = CPU_PREV_EIP;
 		if (CPU_STATSAVE.cpu_stat.backout_sp)
 			CPU_ESP = CPU_PREV_ESP;

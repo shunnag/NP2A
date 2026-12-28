@@ -912,6 +912,7 @@ MOV_DdRd(void)
 		if (CPU_DR7 & CPU_DR7_GD) {
 			CPU_DR6 |= CPU_DR6_BD;
 			CPU_DR7 &= ~CPU_DR7_GD;
+			CPU_EFLAG |= RF_FLAG;
 			EXCEPTION(DB_EXCEPTION, 0);
 		}
 
@@ -962,6 +963,7 @@ MOV_RdDd(void)
 		if (CPU_DR7 & CPU_DR7_GD) {
 			CPU_DR6 |= CPU_DR6_BD;
 			CPU_DR7 &= ~CPU_DR7_GD;
+			CPU_EFLAG |= RF_FLAG;
 			EXCEPTION(DB_EXCEPTION, 0);
 		}
 

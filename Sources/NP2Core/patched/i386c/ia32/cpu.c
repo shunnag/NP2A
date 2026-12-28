@@ -73,6 +73,14 @@ int cpu_debug_rep_cont = 0;
 CPU_REGS cpu_debug_rep_regs;
 #endif
 
+/* Only an unfinished REP rewinds EIP. The board can deliver an
+ * interrupt or a trace trap before the following iteration. */
+static inline void
+np2a_finish_rep(void)
+{
+	if (CPU_EIP == CPU_PREV_EIP) CPU_EFLAG |= RF_FLAG;
+}
+
 void
 exec_1step(void)
 {
@@ -80,6 +88,7 @@ exec_1step(void)
 	UINT32 op;
 
 	CPU_PREV_EIP = CPU_EIP;
+	if (CPU_EFLAG & RF_FLAG) CPU_EFLAG &= ~RF_FLAG;
 	CPU_STATSAVE.cpu_inst = CPU_STATSAVE.cpu_inst_default;
 
 #if defined(ENABLE_TRAP)
@@ -274,6 +283,7 @@ exec_1step(void)
 			}
 		}
 	}
+	np2a_finish_rep();
 }
 
 #if !defined(USE_LEGACY_MEMORY_ACCESS) && !defined(SUPPORT_IA32_HAXM)
@@ -514,6 +524,7 @@ rep_compare(UINT op, void (*single)(void))
 		}
 		if (CPU_REMCLOCK <= 0) {
 			CPU_EIP = CPU_PREV_EIP;
+			np2a_finish_rep();
 			return 1;
 		}
 	}
@@ -891,6 +902,7 @@ exec_allstep(void)
 	do {
 
 		CPU_PREV_EIP = CPU_EIP;
+		if (CPU_EFLAG & RF_FLAG) CPU_EFLAG &= ~RF_FLAG;
 		CPU_STATSAVE.cpu_inst = CPU_STATSAVE.cpu_inst_default;
 
 #if defined(ENABLE_TRAP)
@@ -1442,6 +1454,7 @@ other_pair:
 						}
 					}
 				}
+				np2a_finish_rep();
 			}
 		} else {
 			if (CPU_ECX != 0) {
@@ -1508,6 +1521,7 @@ other_pair:
 						}
 					}
 				}
+				np2a_finish_rep();
 			}
 		}
 #if defined(IA32_CODE_PAIR)
