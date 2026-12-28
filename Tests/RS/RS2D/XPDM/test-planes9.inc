@@ -92,7 +92,7 @@ static void check_planes9(ND2 *d)
         for (unsigned j = 0; j < RS8_PS20_COORDS; ++j) uv[0][i].t[j] = a->p;
     }
     RS8Polygon shape;
-    unsigned n = rs8_clip_polygon(p, uv, mask, &shape, &planes);
+    unsigned n = rs8_clip_polygon(p, uv, mask, &shape, &ctx);
     unsigned side = shape.side;
     assert(n == 3);
     for (unsigned i = 0; i < n; ++i) {

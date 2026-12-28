@@ -186,7 +186,7 @@ static bool rs8_polygon_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS
             RS8Clip first = clip[0][0];
             mask = rs8_prepare_clip(ctx, clip[0], mask);
             for (unsigned k = 0; k < 3; ++k) clip[0][k].outside = tags[k] << RS8_EDGE_SHIFT;
-            if (mask) count = rs8_clip_polygon(clip, uv, mask, &shape, ctx->planes);
+            if (mask) count = rs8_clip_polygon(clip, uv, mask, &shape, ctx);
             if (count > RS8_CLIP_MAX) goto done;
             if (count < 3) continue;
             for (unsigned k = 0; k < count; ++k) {

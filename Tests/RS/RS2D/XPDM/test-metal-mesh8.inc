@@ -843,6 +843,81 @@ static void mesh_coverage_grid(bool replay)
     free(d.gpu);
 }
 
+// One vertex behind the eye projects onto x = -3. The others project
+// onto x = -1. After clipping they cover the viewport. At pixel x the
+// screen-linear color is B + (B-A)*x/W, which may lie outside [0,1].
+// The perspective-correct interpolation instead uses the homogeneous
+// edge parameter x/(W+2*x). Fog remains linear on the screen.
+static unsigned eye_color(unsigned a, unsigned b, unsigned x, bool perspective)
+{
+    double value = b + ((double)b-a) * (perspective ? -(double)x/(64+2*x) : x/64.);
+    return (unsigned)floor(fmax(0., fmin(255., value))+.5);
+}
+
+static void mesh_eye_plane(unsigned mode, unsigned side, unsigned path)
+{
+    enum { W = 64, H = 32, COUNT = 192 };
+    typedef struct { float x, y, w; uint32_t diffuse, secondary; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width = W, .height = H, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[14] = 0x3e800000; // (x,y,w,1) -> (x,y,.25,w)
+    bool perspective = mode & 4, fog = mode & 2, specular = mode & 1;
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = W, .height = H, .preserve_winding = side >> 1,
+        .vertices = 0x100000, .bytes = 3*sizeof(Vertex), .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = COUNT, .stride = sizeof(Vertex), .fvf = 0xc2,
+        .style = {.cull = 1, .shade = perspective ? RS8_SHADE_PERSPECTIVE : 2,
+                  .specular = specular, .fog = fog, .stage = {.color = 1, .alpha = 1}}};
+    Vertex *p = (Vertex *)input;
+    for (unsigned i = 0; i < 3; ++i) {
+        uint32_t c = i ? 0xc06068 : 0x00e028;
+        uint32_t f = i ? 64 : 192;
+        p[i] = (Vertex){i ? -1 : 3, i ? (i == 1 ? 1 : -1) : 0, i ? 1 : -1,
+            0xff000000 | (specular ? 0 : fog ? 0xffffff : c),
+            (f << 24) | (specular ? (fog ? 0xffffff : c) : 0)};
+    }
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    ix[1] = 1 + (side & 1);
+    ix[2] = 2 - (side & 1);
+    RS8View v;
+    if (path < 2) {
+        v = mesh_ramp_draw(&d, &q, &t, path == 1);
+    } else {
+        RS8Target target;
+        assert(rs8_target(&target, NULL, 1, &d, &q));
+        RS8PSBatch batch = {0};
+        batch.position = rs8_model_vertices(&d, &q, &t, NULL, NULL, &batch.colors);
+        assert(batch.position && q.count && batch.colors.used == q.count);
+        batch.visible = q.count;
+        target.counting = side & 2;
+        rs8_submit_expanded(&target, &q, NULL, &batch);
+        rs8_flush();
+        if (target.counting) assert(target.samples == W*H);
+        free(batch.colors.data);
+        free(batch.position);
+        v = target.view[0];
+    }
+    unsigned errors = 0;
+    for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned want = fog ? 0x010101 * eye_color(192,64,x,false) :
+            (eye_color(0,192,x,perspective) << 16) | (eye_color(224,96,x,perspective) << 8) |
+            eye_color(40,104,x,perspective);
+        unsigned got = v.xrgb[y*v.stride+x] & 0xffffff;
+        if (got != want && !errors++)
+            fprintf(stderr, "eye (%u,%u) mode=%u side=%u path=%u: expected %06x, got %06x\n",
+                    x, y, mode, side, path, want, got);
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+    assert(!errors);
+}
+
 // Each strip is twice as wide as the viewport. Its endpoints have
 // different W, so clipping in homogeneous coordinates divides the
 // edge at t=1/4, but the framebuffer boundary is at the midpoint.

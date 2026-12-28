@@ -320,9 +320,11 @@ static unsigned rs8_outside_xy(RS8Vec p, float w)
     return (p.x < -w) | ((p.x > w) << 1) | ((p.y < -w) << 2) | ((p.y > w) << 3);
 }
 
+enum { RS8_CLIP_EYE = 1u << 6 };
+
 static unsigned rs8_outside(RS8Vec p)
 {
-    return rs8_outside_xy(p, p.w) | ((p.z < 0) << 4) | ((p.z > p.w) << 5) | ((p.w < 1.e-12f) << 6);
+    return rs8_outside_xy(p, p.w) | ((p.z < 0) << 4) | ((p.z > p.w) << 5) | (p.w < 1.e-12f ? RS8_CLIP_EYE : 0);
 }
 
 // The seven ordinary clip bits are intersected across the corners.
@@ -605,13 +607,34 @@ static inline void rs8_polygon_triangle(const RS8Polygon *p, unsigned i, unsigne
     index[2 - p->reverse] = i + first;
 }
 
-// Texture coordinates follow the homogeneous edge parameter. Diffuse,
-// specular and fog are linear on screen (center_no_perspective in Metal).
-// At a crossing C = ((1-t)*Wa*Ca + t*Wb*Cb) / W. Carry W*C through all
-// planes so even an intermediate vertex on the eye plane needs no divide.
-static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_CLIP_MAX],
-                                 unsigned mask, RS8Polygon *poly, const RS8Planes9 *user)
+// Screen-linear values at an intersection satisfy
+// C = ((1-t)*Wa*Ca + t*Wb*Cb) / W. Carry W*C through every plane, even
+// through intermediate W=0. Perspective colors, like texture coordinates,
+// already follow the homogeneous edge parameter. Fog stays screen-linear.
+static void rs8_clip_weight(RS8Clip *p, float weight, const RS8Packet *q)
 {
+    if (!q || q->style.shade != RS8_SHADE_PERSPECTIVE) {
+        p->diffuse *= weight;
+        p->secondary *= weight;
+    } else if (q->style.fog == 1) p->secondary.w *= weight;
+    p->fog *= weight;
+}
+
+static void rs8_vertex_colors(RS8Clip *v, unsigned count)
+{
+    // Match the original vertex output of meshAttributes. Rounding
+    // a newly clipped corner instead changes the interpolation plane.
+    for (unsigned k = 0; k < count; ++k) {
+        v[k].diffuse = rs8_rgba(rs8_pack(v[k].diffuse));
+        v[k].secondary = rs8_rgba(rs8_pack(v[k].secondary));
+    }
+}
+
+static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_CLIP_MAX],
+                                 unsigned mask, RS8Polygon *poly, const RS8Context *ctx)
+{
+    const RS8Packet *q = ctx ? ctx->q : NULL;
+    const RS8Planes9 *user = ctx ? ctx->planes : NULL;
     unsigned src = 0, count = 3;
     bool xy = mask && mask < 16;
     *poly = (RS8Polygon){0};
@@ -630,11 +653,9 @@ static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_C
             src = 1;
         }
     }
-    for (unsigned i = 0; i < 3; ++i) {
-        v[src][i].diffuse *= v[src][i].p.w;
-        v[src][i].secondary *= v[src][i].p.w;
-        v[src][i].fog *= v[src][i].p.w;
-    }
+    if (q) rs8_vertex_colors(v[src], 3);
+    for (unsigned i = 0; i < 3; ++i)
+        rs8_clip_weight(&v[src][i], v[src][i].p.w, q);
     while (mask && count >= 3) {
         // Cut Y before X, including on an edge shared with a face
         // which also needs Z, eye or user clipping.
@@ -649,10 +670,7 @@ static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_C
     for (unsigned i = 0; i < count; ++i) {
         RS8Clip *p = &v[src][i];
         if (!(p->p.w > 0)) return RS8_CLIP_MAX + 1;
-        float rw = 1.f / p->p.w;
-        p->diffuse *= rw;
-        p->secondary *= rw;
-        p->fog *= rw;
+        rs8_clip_weight(p, 1.f / p->p.w, q);
     }
     poly->side = src;
     if (xy && count >= 6) poly->split = count - 3;
@@ -702,6 +720,46 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     return true;
 }
 
+// Most faces fit in RS8Vertex. Only store extra attributes where an
+// eye-plane crossing may extrapolate the color. Indexed mesh recovery
+// already runs on the CPU, so retain all interpolated clip corners.
+typedef struct {
+    const RS8Planes9 *planes;
+    RS8ClipColors *data;
+    unsigned used, capacity;
+    bool replay, fixed;
+} RS8ClipBatch;
+
+static bool rs8_save_colors(RS8ClipBatch *b, unsigned face, const RS8Style *s,
+                            const RS8Clip *first, const RS8Clip *v, const unsigned *index)
+{
+    if (b->used == b->capacity) {
+        if (b->fixed || b->capacity >= 65536) return false;
+        unsigned n = b->capacity ? b->capacity * 2 : 8;
+        RS8ClipColors *p = realloc(b->data, n * sizeof *p);
+        if (!p) return false;
+        b->data = p;
+        b->capacity = n;
+    }
+    RS8ClipColors *colors = b->data + b->used++;
+    colors->face = face;
+    for (unsigned k = 0; k < 3; ++k) {
+        const RS8Clip *p = v + index[k];
+        const RS8Clip *attr = s->shade == 1 ? first : p;
+        colors->diffuse[k] = attr->diffuse;
+        colors->secondary[k] = attr->secondary;
+        if (s->fog == 1) colors->secondary[k].w = p->secondary.w;
+        if (!rs8_finite(colors->diffuse[k]) || !rs8_finite(colors->secondary[k])) return false;
+    }
+    return true;
+}
+
+static const RS8ClipColors *rs8_face_colors(const RS8ClipBatch *b, unsigned *next, unsigned face)
+{
+    if (*next == b->used || b->data[*next].face != face) return NULL;
+    return &b->data[(*next)++];
+}
+
 // Staging runs on the only CPU allowed to read guest memory. Helpers
 // see immutable host data and write disjoint spans in primitive order.
 // If clipping grows a span, retry serially with the normal growable buffer.
@@ -710,6 +768,7 @@ typedef struct {
     const RS8Context *ctx;
     const uint8_t *ix, *source;
     RS8Vertex *out;
+    RS8ClipBatch *clipped;
     unsigned start, end, written, cost, capacity;
 } RS8Span;
 
@@ -776,9 +835,11 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             visible += keep;
             continue;
         }
+        bool precise = mask && span->clipped && (span->clipped->replay || (mask & RS8_CLIP_EYE));
         RS8Clip first = temp[0][0];
+        if (precise && q->style.shade == 1) rs8_vertex_colors(&first, 1);
         RS8Polygon shape = {0};
-        unsigned count = mask ? rs8_clip_polygon(temp, NULL, mask, &shape, ctx->planes) : 3;
+        unsigned count = mask ? rs8_clip_polygon(temp, NULL, mask, &shape, ctx) : 3;
         if (count > RS8_CLIP_MAX) goto bad;
         if (count < 3) continue;
         RS8Vertex poly[RS8_CLIP_MAX];
@@ -797,7 +858,14 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             rs8_polygon_triangle(&shape, i, index);
             for (unsigned k = 0; k < 3; ++k) v[k] = poly[index[k]];
             bool keep;
-            if (!rs8_face(q, v, &budget, &keep)) goto bad;
+            if (!rs8_order_corners(q, v, &budget, &keep, NULL, index)) goto bad;
+            if (keep && precise) {
+                // Parallel spans have no private storage. Retry serially
+                // just as for a span which grew beyond its output slice.
+                if (span->source && !span->capacity) goto bad;
+                if (!rs8_save_colors(span->clipped, visible, &q->style, &first,
+                                      temp[shape.side], index)) goto bad;
+            }
             visible += keep;
         }
     }
@@ -872,9 +940,9 @@ static bool rs8_distribute(RS8Span *all, ND2 *d)
 
 static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *t,
                                      const RS8Second *next, const RS8Second *third,
-                                     const RS8VS *program, const RS8Planes9 *planes)
+                                     const RS8VS *program, RS8ClipBatch *clipped)
 {
-    RS8Context ctx = {.planes = planes};
+    RS8Context ctx = {.planes = clipped ? clipped->planes : NULL};
     RS8Skin skin;
     unsigned size;
     if (!rs8_input(d, q, q->stride, &size)) return NULL;
@@ -893,7 +961,7 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
         free(ix);
         return NULL;
     }
-    RS8Span all = {.ctx = &ctx, .ix = ix, .end = q->count};
+    RS8Span all = {.ctx = &ctx, .ix = ix, .end = q->count, .clipped = clipped};
     all.out = malloc(3 * q->count * sizeof(*all.out));
     if (all.out) {
         bool projected = false;
@@ -911,13 +979,13 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
 }
 
 static RS8Vertex *rs8_model_vertices(ND2 *d, RS8Packet *q, const RS8Transform *t,
-                                     const RS8Second *next, const RS8Second *third, const RS8Planes9 *planes)
+                                     const RS8Second *next, const RS8Second *third, RS8ClipBatch *clipped)
 {
-    return rs8_transform_batch(d, q, t, next, third, NULL, planes);
+    return rs8_transform_batch(d, q, t, next, third, NULL, clipped);
 }
 
 static RS8Vertex *rs8_vs_vertices(ND2 *d, RS8Packet *q, const RS8VSDraw *state, bool *vs20,
-                                  const RS8Planes9 *planes)
+                                  RS8ClipBatch *clipped)
 {
     RS8VS program;
     RS8VS20 extra;
@@ -926,5 +994,5 @@ static RS8Vertex *rs8_vs_vertices(ND2 *d, RS8Packet *q, const RS8VSDraw *state, 
     const RS8Dual *data = &state->triple.env.dual;
     return rs8_transform_batch(d, q, &data->model.tl,
                                state->binding.layers >= 2 ? &data->second : NULL,
-                               state->binding.layers >= 3 ? &state->triple.third : NULL, &program, planes);
+                               state->binding.layers >= 3 ? &state->triple.third : NULL, &program, clipped);
 }

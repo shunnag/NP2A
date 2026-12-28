@@ -313,14 +313,19 @@ static bool rs8_mesh_recover_pixel(RS8Target *target, const RS8Transform *t,
         q.count = total - i < 256 ? total - i : 256;
         batch.budget = RS8_AREA_LIMIT;
         batch.visible = 0;
+        batch.colors.used = 0;
         if (!rs8_ps_geometry(NULL, &q, &call, ps, &batch, &saved)) {
             ok = false;
             break;
         }
-        for (unsigned j = 0; j < batch.visible; ++j)
+        for (unsigned j = 0, next = 0; j < batch.visible; ++j) {
+            target->colors = rs8_face_colors(&batch.colors, &next, j);
             rs8_raster(target, batch.position + 3*j, ps, batch.face + j);
+        }
         saved.indices += q.count * 3;
     }
+    target->colors = NULL;
+    free(batch.colors.data);
     free(batch.position);
     free(batch.face);
     return ok;
@@ -368,6 +373,8 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
     // maximum clipping expansion and process triangles in input order.
     enum { STEP = 8, CAPACITY = STEP * RS8_CLIP_MAX };
     uint16_t ix[3 * STEP];
+    RS8ClipColors colors[CAPACITY];
+    RS8ClipBatch clipped = {.data = colors, .capacity = CAPACITY, .replay = true, .fixed = true};
     RS8Vertex vertices[3 * CAPACITY];
     RS8Span span = {.ctx = &c, .ix = (const uint8_t *)ix, .out = vertices,
                     .source = rs8_mesh_arena.bytes + draw->data, .capacity = CAPACITY};
@@ -375,8 +382,13 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
         unsigned count = target.q->count - n;
         span.end = count < STEP ? count : STEP;
         for (unsigned k = 0; k < span.end * 3; ++k) ix[k] = (uint16_t)words[n * 3 + k];
+        span.clipped = &clipped;
+        clipped.used = 0;
         if (!rs8_project_span(&span, NULL)) return false;
-        for (unsigned k = 0; k < span.written; ++k) rs8_triangle(&target, vertices + 3*k);
+        for (unsigned k = 0, j = 0; k < span.written; ++k) {
+            target.colors = rs8_face_colors(&clipped, &j, k);
+            rs8_triangle(&target, vertices + 3*k);
+        }
     }
     return true;
 }

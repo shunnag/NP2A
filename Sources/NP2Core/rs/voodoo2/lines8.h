@@ -24,6 +24,9 @@ static unsigned rs8_clip_line(const RS8Context *ctx, RS8Clip *p, RS8PSUV *uv)
 {
     unsigned mask = p[0].outside | p[1].outside;
     if (mask & RS8_CLIP_NONFINITE) return 0;
+    if (!mask) return 2;
+    rs8_vertex_colors(p, 2);
+    for (unsigned i = 0; i < 2; ++i) rs8_clip_weight(p+i, p[i].p.w, ctx->q);
     for (unsigned bits = mask & (127 | RS8_USER_BITS); bits; bits &= bits-1) {
         unsigned plane = __builtin_ctz(bits);
         double d[2];
@@ -43,6 +46,10 @@ static unsigned rs8_clip_line(const RS8Context *ctx, RS8Clip *p, RS8PSUV *uv)
         if (!rs8_clip_attributes(p, 2, cut, plane, uv, attrib, ctx->planes)) return 0;
         p[out] = cut[0];
         uv[out] = attrib[0];
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!(p[i].p.w > 0)) return 0;
+        rs8_clip_weight(p+i, 1.f / p[i].p.w, ctx->q);
     }
     return 2;
 }

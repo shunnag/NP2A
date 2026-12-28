@@ -1317,6 +1317,11 @@ int main(void)
         mesh_perspective(4, i, 2);
         mesh_perspective(4, i, RS8_SHADE_PERSPECTIVE);
     }
+    for (unsigned mode = 0; mode < 8; ++mode)
+        for (unsigned side = 0; side < 4; ++side)
+            for (unsigned path = 0; path < 3; ++path)
+                mesh_eye_plane(mode, side, path);
+    puts("RS-GPU colors across W=0, 196608 pixels exact on Metal, replay and CPU");
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_clipped_ramp(mask & 1, mask & 2, !!(mask & 4), mask & 8, mask & 16);
     puts("RS-GPU clipped flat and smooth colours with fog, 262144 pixels exact on Metal and replay");

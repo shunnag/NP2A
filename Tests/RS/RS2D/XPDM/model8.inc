@@ -10,6 +10,33 @@ static unsigned object8(ND2 *d, RS8Model *model)
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
 }
 
+// The left guard is x = -1.5*w. A=(-3,0,.5,1), B=(1,0,.5,3)
+// cross at t=3/14, or 9/20 of the projected segment on screen.
+static void model_line_colors(void)
+{
+    for (unsigned mode = 0; mode < 8; ++mode) {
+        bool perspective = mode & 1, fog = mode & 2;
+        unsigned a = mode >> 2;
+        RS8Packet q = {.style = {.shade = perspective ? RS8_SHADE_PERSPECTIVE : 2, .fog = fog}};
+        RS8Context ctx = {.q = &q};
+        RS8Clip v[2] = {0};
+        RS8PSUV uv[2] = {0};
+        v[a].p = (RS8Vec){-3,0,.5f,1};
+        v[a].outside = rs8_outside(v[a].p);
+        v[a].fog = -1;
+        v[1-a].p = (RS8Vec){1,0,.5f,3};
+        v[1-a].diffuse = v[1-a].secondary = (RS8Color)1.f;
+        v[1-a].fog = 3;
+        uv[1-a].t[0] = (RS8Vec)1.f;
+        assert(rs8_clip_line(&ctx, v, uv) == 2);
+        const float c = perspective ? 3.f/14 : .45f;
+        assert(fabsf(v[a].diffuse.x - c) < 1.e-6f && fabsf(v[a].diffuse.w - c) < 1.e-6f);
+        assert(fabsf(v[a].secondary.y - c) < 1.e-6f);
+        assert(fabsf(v[a].secondary.w - (fog ? .45f : c)) < 1.e-6f);
+        assert(fabsf(v[a].fog - .8f) < 1.e-6f && fabsf(uv[a].t[0].x - 3.f/14) < 1.e-6f);
+    }
+}
+
 // A colour on an affine screen-space plane should stay on that plane
 // regardless of clipping order, vertex order and projection. UVs, in
 // contrast, are linear in the homogeneous inputs. Check both kinds
@@ -372,6 +399,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     q->op = RS8_MODEL;
     model_reuse(model);
     model_clip_attributes();
+    model_line_colors();
     model_shared_edge();
     model_wide_span();
     model_snapped_attributes();

@@ -339,6 +339,7 @@ static bool rs8_ps_coords(const RS8PSState *ps, const RS8Vertex *v, RS8PSFace *f
 typedef struct {
     RS8Vertex *position;
     RS8PSFace *face;
+    RS8ClipBatch colors;
     unsigned visible, capacity, budget;
     // Only wireframe draws with a slope-scale bias need boundaries.
     struct RS8FillRun { unsigned end, bias; } *runs;
@@ -410,6 +411,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         RS8Clip clip[2][RS8_CLIP_MAX];
         RS8PSUV uv[2][RS8_CLIP_MAX];
         RS8Polygon shape = {0};
+        RS8Clip first;
         unsigned count = 3, mask = 0, reject = 127 | RS8_USER_BITS;
         for (unsigned k = 0; k < 3; ++k) {
             unsigned index = saved ? saved->indices[3*j + k] : rs8_vertex_index(q, ix, j, k);
@@ -443,9 +445,10 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         }
         if (!screen) {
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
-            RS8Clip first = clip[0][0];
             mask = rs8_prepare_clip(&ctx, clip[0], mask);
-            if (mask) count = rs8_clip_polygon(clip, uv, mask, &shape, ctx.planes);
+            first = clip[0][0];
+            if (mask && q->style.shade == 1) rs8_vertex_colors(&first, 1);
+            if (mask) count = rs8_clip_polygon(clip, uv, mask, &shape, &ctx);
             if (count > RS8_CLIP_MAX) goto fail;
             for (unsigned k = 0; k < count; ++k)
                 if (!rs8_project(&ctx, clip[shape.side] + k, &first, poly + k)) goto fail;
@@ -464,9 +467,12 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                 face->v[k] = uv[shape.side][p];
             }
             bool keep;
-            if (!rs8_order_face(q, v, &batch->budget, &keep, face->v)) goto fail;
+            if (!rs8_order_corners(q, v, &batch->budget, &keep, face->v, index)) goto fail;
             if (!keep) continue;
             if (!rs8_ps_coords(ps, v, face)) goto fail;
+            if (mask && (saved || (mask & RS8_CLIP_EYE)) &&
+                !rs8_save_colors(&batch->colors, batch->visible, &q->style, &first,
+                                  clip[shape.side], index)) goto fail;
             ++batch->visible;
         }
     }
@@ -598,7 +604,7 @@ static void rs8_ps_count(const RS8PSProgram *p)
 static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps, RS8PSBatch *batch)
 {
     RS8Output9 output = r->output;
-    unsigned first = 0, run = 0;
+    unsigned first = 0, run = 0, next = 0;
     while (first < batch->visible) {
         RS8PSBatch part = *batch;
         unsigned end = batch->visible;
@@ -607,13 +613,28 @@ static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps
             r->output.slope = 0;
             r->output.bias = batch->runs[run++].bias;
         }
+        // Only the faces with extrapolated corner colors need a
+        // wider representation than the projected Metal queue accepts.
+        // Keep the surrounding draws in their original order.
+        const RS8ClipBatch *colors = &batch->colors;
+        // Occlusion queries and extra render targets must be drained
+        // as a unit. Do not split them across immediate and queued work.
+        bool precise = colors->used && (r->counting || r->multiple);
+        if (!precise && next < colors->used) {
+            precise = colors->data[next].face == first;
+            if (precise) {
+                end = first + 1;
+                while (end - first < colors->used - next &&
+                       colors->data[next + end - first].face == end) ++end;
+            } else end = colors->data[next].face;
+        }
         part.position += 3*first;
         if (ps) part.face += first;
         if (part.skip_last) part.skip_last += first;
         r->skip_last = part.skip_last;
         q->count = part.visible = end - first;
 #ifdef RS8_METAL
-        if (ps ? rs8_ps_enqueue(r, ps, &part) : rs8_enqueue(r, part.position)) {
+        if (!precise && (ps ? rs8_ps_enqueue(r, ps, &part) : rs8_enqueue(r, part.position))) {
             first = end;
             continue;
         }
@@ -621,9 +642,11 @@ static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps
         rs8_flush();
 #endif
         for (unsigned j = 0; j < part.visible; ++j) {
+            r->colors = rs8_face_colors(colors, &next, first + j);
             if (part.skip_last) r->skip_last = part.skip_last + j;
             rs8_raster(r, part.position + 3*j, ps, ps ? part.face + j : NULL);
         }
+        r->colors = NULL;
         first = end;
     }
     r->skip_last = NULL;
@@ -678,6 +701,7 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
 #endif
         rs8_submit_expanded(r, q, state, &batch);
     }
+    free(batch.colors.data);
     free(batch.runs);
     free(batch.position);
     free(batch.face);

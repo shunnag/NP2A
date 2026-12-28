@@ -21,6 +21,14 @@ typedef struct {
     uint32_t *d24s8;
 } RS8View;
 
+// A clipped corner can extrapolate a screen-linear color beyond [0,1]
+// when an original vertex is behind the eye. Retain the plane until
+// shading without widening the vertex format shared with Metal.
+typedef struct {
+    RS8Color diffuse[3], secondary[3];
+    unsigned face;
+} RS8ClipColors;
+
 typedef struct {
     V2Card *chip;
     RS8View view[2];
@@ -37,6 +45,7 @@ typedef struct {
     float bump[6];
     RS8Multiple9 *multiple;
     bool counting, clip_tl;
+    const RS8ClipColors *colors;
     const uint8_t *skip_last; // line endpoint exclusion, one byte per face
     unsigned samples;
     unsigned pass; // sample position and enabled mask for interpolation
@@ -94,6 +103,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->next = r->third = (RS8Layer){0};
     r->counting = r->clip_tl = false;
     r->multiple = NULL;
+    r->colors = NULL;
     r->skip_last = NULL;
     r->samples = 0;
     r->aa = 0;
@@ -317,8 +327,8 @@ static inline void rs8_reverse(RS8Vertex *v, RS8PSUV *attr)
 // Perform culling before evaluating attributes. Software T&L may leave
 // unused texture coordinates undefined on a back face. Never interpolate
 // an invalid coordinate on a visible face, even in a deferred draw.
-static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
-                           RS8PSUV *attr)
+static bool rs8_order_corners(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
+                              RS8PSUV *attr, unsigned *index)
 {
     V2Point p[3];
     int left = (int)q->width, top = (int)q->height, right = 0, bottom = 0;
@@ -372,9 +382,22 @@ static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, b
     }
     // Two-sided triangles keep their winding up to the point where
     // we can store the side independently of the coverage equations.
-    if (area < 0 && !(q->preserve_winding & 1)) rs8_reverse(v, attr);
+    if (area < 0 && !(q->preserve_winding & 1)) {
+        rs8_reverse(v, attr);
+        if (index) {
+            unsigned swap = index[1];
+            index[1] = index[2];
+            index[2] = swap;
+        }
+    }
     *keep = true;
     return true;
+}
+
+static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
+                           RS8PSUV *attr)
+{
+    return rs8_order_corners(q, v, budget, keep, attr, NULL);
 }
 
 static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep)
@@ -624,9 +647,15 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
     RS8Color uv[3];
     RS8UV uv2[3];
     for (unsigned j = 0; j < 3; ++j) {
-        color[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].diffuse);
-        extra[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].secondary);
-        if (s->shade == 1 && s->fog == 1) extra[j].w = rs8_rgba(v[j].secondary).w;
+        if (r->colors) {
+            unsigned k = v == vertices || !j ? j : 3 - j;
+            color[j] = r->colors->diffuse[k];
+            extra[j] = r->colors->secondary[k];
+        } else {
+            color[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].diffuse);
+            extra[j] = rs8_rgba(v[s->shade == 1 ? 0 : j].secondary);
+            if (s->shade == 1 && s->fog == 1) extra[j].w = rs8_rgba(v[j].secondary).w;
+        }
         uv[j] = (RS8Color){v[j].u, v[j].v, v[j].u1, v[j].v1};
         uv2[j] = (RS8UV){v[j].u2, v[j].v2};
         if (!affine) {
@@ -1255,6 +1284,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             break;
         }
 #endif
+        RS8ClipBatch clipped_colors = {.planes = r.planes};
         bool vs20 = false;
         if (q.primitive == RS8_POINTS || line || fill) {
             RS8PSBatch points = {.budget = RS8_AREA_LIMIT, .planes = r.planes,
@@ -1277,17 +1307,24 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             break;
         } else if (program || q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL ||
                    q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL) {
-            verts = program ? rs8_vs_vertices(d, &q, &draw, &vs20, r.planes)
+            verts = program ? rs8_vs_vertices(d, &q, &draw, &vs20, &clipped_colors)
                             : rs8_model_vertices(d, &q, &data->model.tl, dual ? &data->second : NULL,
-                                                 triple ? &state->third : NULL, r.planes);
+                                                 triple ? &state->third : NULL, &clipped_colors);
             if (verts && !rs8_limit_viewport(&r, &data->model.tl)) q.count = 0;
         } else verts = rs8_vertices(d, &q, &r.next, triple ? &r.third : NULL);
-        if (!verts) return ND2_INVALID;
+        if (!verts) {
+            free(clipped_colors.data);
+            return ND2_INVALID;
+        }
 #ifdef RS8_METAL
         rs8_stats.draws++;
         if (vs20) ++rs8_stats.vs20_draws;
 #endif
-        if (q.count && !rs8_enqueue(&r, verts)) {
+        if (clipped_colors.used) {
+            RS8PSBatch triangles = {.position = verts, .visible = q.count, .colors = clipped_colors};
+            rs8_submit_expanded(&r, &q, NULL, &triangles);
+            free(clipped_colors.data);
+        } else if (q.count && !rs8_enqueue(&r, verts)) {
 #ifdef RS8_METAL
             rs8_stats.direct += q.count;
 #endif
