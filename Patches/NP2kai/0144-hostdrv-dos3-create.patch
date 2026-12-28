@@ -1,0 +1,33 @@
+Subject: hostdrv: retain read/write access on DOS 3 create
+Upstream-Status: backport (Neko Project 21/W rev108 beta 6, checked against beta 8)
+
+What: Set the access bits in a non-FCB DOS 3 system file table entry
+when CREATE has opened a read/write file but DOS supplied mode zero.
+Keep the write permission check on both CREATE and WRITE.
+
+Why: The DOS 3.3 redirector can otherwise create or truncate a file
+and immediately fail to write the first bytes with access denied.
+An ordinary read-only OPEN must continue to reject writes.
+
+--- a/generic/hostdrv.c
++++ b/generic/hostdrv.c
+@@ -1460,12 +1460,19 @@
+ 		hdf->mode = HDFMODE_READ | HDFMODE_WRITE;
+ 		file_cpyname(hdf->path, hdp.szPath, NELEMENTS(hdf->path));
+ 
+ 		fill_sft(intrst, &sft, listarray_getpos(hostdrv.fhdl, hdf), &hdp.file);
+ 		init_sft(&sft);
+ 
++		/* DOS 3 can leave access at zero on a successful CREATE.
++		 * The handle above was opened read/write. Do not change
++		 * existing opens, explicit access modes or FCB requests. */
++		if (hostdrv.stat.dosver_major == 3 && !(sft.open_mode[1] & 0x80) &&
++			!(sft.open_mode[0] & 7)) {
++			sft.open_mode[0] |= 2;
++		}
+ 		store_sft(intrst, &sft);
+ 		store_sda_currcds(&sc);
+ 	} while (FALSE /*CONSTCOND*/);
+ 
+ 	if (nResult == ERR_NOERROR)
+ 	{

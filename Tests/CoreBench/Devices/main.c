@@ -17,6 +17,8 @@ extern int check_display_ia32(void);
 extern int check_display_i286(void);
 extern int check_wss_ia32(void);
 extern int check_wss_i286(void);
+extern int check_hostdrv_ia32(const char *temporary);
+extern int check_hostdrv_i286(const char *temporary);
 
 /* Boot a SCSI disk alone. At 32x, the first disk call can return
  * before the keyboard interrupt makes a held Tab visible in the BIOS. */
@@ -75,6 +77,7 @@ int main(int argc, char **argv)
     REQUIRE(check_cirrus());
     if (cirrus) REQUIRE(check_display_ia32());
     REQUIRE(check_wss_ia32());
+    REQUIRE(check_hostdrv_ia32(argv[1]));
     api->terminate();
     api = np2a_core_i286();
     api->config_init(&config);
@@ -87,6 +90,7 @@ int main(int argc, char **argv)
     REQUIRE(check_mouse_i286());
     if (cirrus) REQUIRE(check_display_i286());
     REQUIRE(check_wss_i286());
+    REQUIRE(check_hostdrv_i286(argv[1]));
     api->terminate();
     if (!pci && !cirrus) {
         for (int tab = 0; tab <= 1; ++tab) {
@@ -94,7 +98,7 @@ int main(int argc, char **argv)
             REQUIRE(!scsi_ipl(np2a_core_i286(), argv[1], argv[5], tab));
         }
     }
-    printf("PCI=%s Cirrus=%s: IDE, SCSI boot keys, READ CD, HMA, callbacks, transfer state, WSS, mouse%s OK\n",
+    printf("PCI=%s Cirrus=%s: IDE, SCSI boot keys, READ CD, HMA, callbacks, transfer state, HOSTDRV, WSS, mouse%s OK\n",
            argv[3], argv[4], cirrus ? ", scanout and cursors" : "");
     return 0;
 }

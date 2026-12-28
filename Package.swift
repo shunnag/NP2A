@@ -291,6 +291,7 @@ let patchedSources: Set<String> = [
     "fdd/diskdrv.c",
     "fdd/newdisk.c",
     "generic/cmjasts.c",
+    "generic/hostdrv.c",
     "i286c/cpumem.c",
     "i286c/i286c.c",
     "i286c/i286c_mn.c",
