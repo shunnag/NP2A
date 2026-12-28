@@ -231,6 +231,17 @@ with TemporaryDirectory() as folder:
             assert faces < 534 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 534
+    for api, total, minimum in ((2, 642, 165), (3, 642, 147), (21, 150, 51)):
+        for faces, draws in ((total-138, minimum), (total-1, minimum), (total, minimum),
+                             (total+1, minimum), (total, minimum-1), (total, minimum+24)):
+            (path / "log").write_text(f"RS8 ends=12 draws={draws} batches=6 metal={faces} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", glide=True, glide_early=api == 21, glide_aa_api=api)
+            except SystemExit as error:
+                assert (faces != total or draws < minimum) and "Incomplete RS8 draw stream" in str(error)
+            else:
+                assert faces == total and draws >= minimum
     for mode in ("glide_detail", "glide_multibase", "glide_fog"):
         required = 816 if mode == "glide_fog" else 792
         for faces in (600, 696, required-2, required-1, required, required+1):
@@ -806,6 +817,10 @@ with TemporaryDirectory() as folder:
     fog21 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "21", "--glide-fog"])
     assert fog21.glide_api == 21 and fog21.glide_mode == "fog"
+    for version in ("2", "21", "3"):
+        a = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                            "--glide-api", version, "--glide-aa"])
+        assert a.glide_aa and a.glide_api == int(version) and a.glide_mode == "aa"
     for mode in ("key", "lfb", "triple", "multibase"):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
                               "--glide-" + mode], capture_output=True)
@@ -899,6 +914,7 @@ with TemporaryDirectory() as folder:
         (["--glide-lod"], b"--glide-lod requires"),
         (["--glide-detail"], b"--glide-detail requires"),
         (["--glide-fog"], b"--glide-fog requires"),
+        (["--glide-aa"], b"--glide-aa requires"),
         (["--glide-multibase"], b"--glide-multibase requires"),
         (["--glide-ncc"], b"--glide-ncc requires"),
         (["--glide-3df"], b"--glide-3df requires"),

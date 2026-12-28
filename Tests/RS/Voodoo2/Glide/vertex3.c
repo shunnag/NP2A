@@ -42,6 +42,51 @@ static void clipping(void)
     printf("Glide 3: 16,000 homogeneous clipping cases, %u visible\n", visible);
 }
 
+// The first vertex lies outside each of the six clip planes in turn.
+// Check all edge selections, including when CA and AB are shortened,
+// and then place B on the cut so only one extra vertex is generated.
+static void boundaries(void)
+{
+    for (unsigned k=0; k<6; ++k) for (unsigned on=0; on<2; ++on)
+        for (unsigned flags=0; flags<8; ++flags) {
+            Vertex3 p[MAX_CLIP3] = {{.w=1}, {.w=1}, {.w=1}};
+            float d = k&1 ? 1.f : -1.f;
+            if (k<2) {
+                p[0].x=2*d; p[1].x=on*d; p[1].y=-.5f; p[2].y=.5f;
+            } else if (k<4) {
+                p[0].y=2*d; p[1].y=on*d; p[1].x=-.5f; p[2].x=.5f;
+            } else {
+                p[0].z=2*d; p[1].z=on*d; p[1].x=-.5f; p[2].y=.5f;
+            }
+            unsigned edges = flags;
+            unsigned n = clip_edges3(p,&edges);
+            assert(n == (on ? 3 : 4));
+            assert(edges == (on ? flags & 6u : flags << 1));
+            assert(distance3(p,k)==0 && distance3(p+1,k)==0);
+        }
+
+    // A face spanning the frustum must not attribute the clip plane to
+    // a real edge. Mark each original vertex with its own colour basis.
+    for (unsigned j=0; j<4096; ++j) {
+        Vertex3 p[MAX_CLIP3];
+        for (unsigned i=0; i<3; ++i) {
+            float x=coord(), y=coord(), z=coord();
+            p[i]=(Vertex3){.x=x,.y=y,.z=z,.w=8,.r=i==0,.g=i==1,.b=i==2};
+        }
+        Vertex3 a[MAX_CLIP3];
+        memcpy(a,p,3*sizeof *p);
+        unsigned edges=j&7, n=clip_edges3(p,&edges);
+        assert(n==clip_triangle3(a) && !memcmp(a,p,n*sizeof *p));
+        for (unsigned i=0; i<n; ++i) {
+            Vertex3 u=p[i],v=p[(i+1)%n];
+            if (edges & (1u<<i)) {
+                assert(((j&1) && u.b==0 && v.b==0) || ((j&2) && u.r==0 && v.r==0) ||
+                       ((j&4) && u.g==0 && v.g==0));
+            }
+        }
+    }
+}
+
 int main(void)
 {
     Transform3 tr = {.x=10, .y=20, .width=320, .height=200, .near_z=.25f, .far_z=.75f};
@@ -80,5 +125,6 @@ int main(void)
     v.w = 0;
     assert(!window3(&tr, 0, 3, &v, &p));
     clipping();
-    puts("Glide 3: unaligned records, RGB/packed transitions, viewport, depth and both TMU Q values OK");
+    boundaries();
+    puts("Glide 3: ordered AA clipping, unaligned records, RGB/packed transitions, viewport, depth and both TMU Q values OK");
 }

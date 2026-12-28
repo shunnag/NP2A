@@ -1,5 +1,10 @@
 LIBRARY glide2x.dll
 EXPORTS
+    _grAADrawLine@8
+    _grAADrawPoint@4
+    _grAADrawPolygon@12
+    _grAADrawPolygonVertexList@8
+    _grAADrawTriangle@24
     _grAlphaBlendFunction@16
     _grAlphaCombine@20
     _grAlphaControlsITRGBLighting@4
@@ -86,6 +91,7 @@ EXPORTS
     _gu3dfLoad@8
     _guAlphaSource@4
     _guColorCombineFunction@4
+    _guAADrawTriangleWithClip@12
     _guDrawPolygonVertexListWithClip@8
     _guDrawTriangleWithClip@12
     _guEndianSwapBytes@4

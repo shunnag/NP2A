@@ -7,6 +7,16 @@ static void enable_mode3(unsigned mode, BOOL enabled)
 {
     if (!g.dev) return;
     switch (mode) {
+    case 1: // GR_AA_ORDERED only changes the geometry we emit.
+        g.ordered = enabled ? AA_ALL : 0;
+        break;
+    // Glide 3 also exposes individual controls to its OpenGL layer.
+    case 0x10001: case 0x10002: case 0x10003: {
+        unsigned mask = 1u << (mode-0x10001);
+        if (enabled) g.ordered |= mask;
+        else g.ordered &= ~mask;
+        break;
+    }
     case 2: // GR_ALLOW_MIPMAP_DITHER gates subsequent grTexMipMapMode calls.
         g.allow_mip_dither = enabled;
         break;

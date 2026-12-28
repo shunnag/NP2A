@@ -382,6 +382,7 @@ static void mirror(void)
 #include "check-lod.inc"
 #include "check-detail.inc"
 #include "check-fog.inc"
+#include "check-ordered.inc"
 #include "check-multibase.inc"
 #include "check-lfb.inc"
 #include "check-aux.inc"
@@ -788,6 +789,7 @@ static BOOL test(HWND window)
         if (!setup3(context)) return FALSE;
 #endif
         BYTE initial[512];
+        if (ordered_test && !check_ordered()) return FALSE;
         if (front_test || triple_test) grGlideGetState(initial);
         if (triple_test) {
             if (!check_triple()) return FALSE;
@@ -834,6 +836,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/scanout")) scanout_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/front")) front_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/triple")) triple_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/aa")) ordered_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pair")) pair_test = key_test = TRUE;
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;

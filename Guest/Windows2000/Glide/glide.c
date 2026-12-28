@@ -124,6 +124,7 @@ static struct {
 #ifdef RS_GLIDE3
     unsigned context;
     BOOL mirror, allow_mip_dither;
+    unsigned ordered;
     unsigned points, lines, incoming, submitted;
     struct { unsigned mode, count; Vertex3 a, b; } chain;
 #endif

@@ -1,5 +1,6 @@
 LIBRARY glide3x.dll
 EXPORTS
+    _grAADrawTriangle@24
     _grAlphaBlendFunction@16
     _grAlphaCombine@20
     _grAlphaControlsITRGBLighting@4

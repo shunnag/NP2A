@@ -66,6 +66,8 @@ static unsigned samples, stage, frames, px, py, actual;
 static BOOL live, fog_test, smooth_test;
 
 #include "check-smooth.inc"
+#define CHECK_EARLY
+#include "check-ordered.inc"
 
 static BOOL read_stripes(unsigned page)
 {
@@ -333,6 +335,7 @@ static BOOL test(void)
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/read")) live = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/fog")) fog_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/smooth")) smooth_test = TRUE;
+        else if (*p == ' ' && !lstrcmpiA(p + 1, "/aa")) ordered_test = TRUE;
     if (files_test && !load_samples()) return FALSE;
     char version[80];
     grGlideGetVersion(version);
@@ -354,6 +357,7 @@ static BOOL test(void)
         unsigned index = (i + 3) % count;
         stage = 1;
         if (!grSstOpen(modes[index][0], 0, 0, 0, fog_test ? 0 : i & 1, window ? 3 : 2)) return FALSE;
+        if (ordered_test && !window && !check_ordered()) return FALSE;
         if (!scene(modes[index][1], modes[index][2], !!window)) return FALSE;
 #ifdef RS_GLIDE_HOLD
         if (i + 1 == count * 2) {

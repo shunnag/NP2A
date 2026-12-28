@@ -130,32 +130,46 @@ static inline Vertex3 cut3(Vertex3 a, Vertex3 b, float t)
 // Clip homogeneous coordinates and attributes before dividing by W.
 // One extra vertex per clipping plane is sufficient for a triangle.
 enum { MAX_CLIP3 = 9 };
-static inline unsigned clip_triangle3(Vertex3 polygon[MAX_CLIP3])
+// Bit i names the edge starting at vertex i. While clipping, attach
+// each flag to the end of its edge instead. A new segment along the
+// clipping plane never inherits a boundary requested by the caller.
+static inline unsigned clip_edges3(Vertex3 polygon[MAX_CLIP3], unsigned *edges)
 {
     Vertex3 tmp[MAX_CLIP3];
+    unsigned incoming = edges ? ((*edges & 3u) << 1) | ((*edges >> 2) & 1u) : 0;
     unsigned n = 3;
     for (unsigned k = 0; k < 6; ++k) {
         Vertex3 *p = k & 1 ? tmp : polygon, *out = k & 1 ? polygon : tmp;
         Vertex3 a = p[n-1];
         float da = distance3(&a, k);
-        unsigned m = 0;
+        unsigned m = 0, next = 0;
         for (unsigned i = 0; i < n; ++i) {
             float db = distance3(&p[i], k);
+            unsigned selected = (incoming >> i) & 1;
             if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
                 if (m == MAX_CLIP3) return 0;
+                if (da > 0) next |= selected << m;
                 out[m++] = cut3(a, p[i], da / (da - db));
             }
             if (db >= 0) {
                 if (m == MAX_CLIP3) return 0;
+                if (da >= 0 || db > 0) next |= selected << m;
                 out[m++] = p[i];
             }
             a = p[i];
             da = db;
         }
         if (m < 3) return 0;
+        incoming = next;
         n = m;
     }
+    if (edges) *edges = (incoming >> 1) | ((incoming & 1u) << (n-1));
     return n;
+}
+
+static inline unsigned clip_triangle3(Vertex3 polygon[MAX_CLIP3])
+{
+    return clip_edges3(polygon,0);
 }
 
 static inline int clip_line3(Vertex3 *a, Vertex3 *b)

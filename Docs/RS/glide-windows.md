@@ -85,6 +85,43 @@ RS-GPU 0.7.24 または 0.8.35 以降を使います。
 独立した VGA 画面の保持、独立した補助アルファ面、詳細度による 2 枚のテクスチャの
 合成には対応していません。初期版の検証は自作のテストによるものです。
 
+## 点、線、三角形の輪郭のアンチエイリアス
+
+[Glide 2 のプログラミングガイド](https://www.gamers.org/dEngine/xf3D/glide/glidepgm.htm)
+と [Glide 3 のリファレンス](https://www.3dfxglide.com/download/GL3REF.PDF#page=9)
+に沿って、アプリ専用 DLL で頂点のアルファ値を外側に向けて下げる
+[輪郭の描画](../../Guest/Windows2000/Glide/ordered.inc)を試せます。
+ゲーム側の色とアルファの計算、アルファテスト、ブレンドの設定を使います。
+輪郭が不透明になる場合は、頂点のアルファ値が描画に使われているかを確認してください。
+
+- Glide 2.1 と 2.x は `grAADrawPoint`、`grAADrawLine`、`grAADrawTriangle`、
+  `grAADrawPolygon`、`grAADrawPolygonVertexList`、`guAADrawTriangleWithClip` に対応します。
+  凸多角形を三角形に分けるとき、内部の対角線はなめらかにしません。
+- Glide 3 は `grEnable(GR_AA_ORDERED)` と `grDisable(GR_AA_ORDERED)` で点、線、独立した三角形の
+  輪郭の描画を切り替えます。[元の配列処理](https://sources.debian.org/src/glide/2002.04.10ds1-12/glide3x/h3/glide3/src/distrip.c)
+  と同様、ストリップ、ファン、多角形には適用しません。
+  点、線、三角形を個別に選ぶ [OpenGL 用の設定](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/cvg/glide3/src/distate.c#L966-L981)
+  も保存、復元できます。OpenGL ドライバ自体は含みません。
+- 3 種類とも `grAADrawTriangle` の引数で辺 AB、BC、CA を個別に指定できます。
+  三角形の外側の細い帯は深度を比較し、深度への書き込みを止めます。
+  クリップによって新たにできた辺や、描画を省いた裏面には帯を追加しません。
+
+[検査プログラム](../../Guest/Windows2000/Glide/check-ordered.inc)は、両端の透明度が異なる横線と縦線、
+平滑化する辺の選択、深度への書き込みの復元を 640、800、1024 ドット幅で調べます。
+各幅で 64×32 の RGB565 と深度の値を比較します。実機との画素単位の照合は未実施です。
+
+| Windows 2000 | 通常版の追加オプション | Windows 内で照合した色と深度 |
+| --- | --- | ---: |
+| `A:\RSGL21 /aa` | `--glide-api 21 --glide-aa` | 116,736 点 |
+| `A:\RSGLTEST /aa` | `--glide-api 2 --glide-aa` | 258,048 点 |
+| `A:\RSGL3TST /aa` | `--glide-api 3 --glide-aa` | 258,048 点 |
+
+RS-GPU 0.8.57 と署名した通常版で、3 種類をそれぞれ Metal と CPU で実行しました。
+表の点数には従来の試験も含みます。各実行で輪郭の色 6,144 点と深度 6,144 点を含む
+Windows 内の照合がすべて一致し、Mac の最終表示でも 2.1 は 8,192 画素、
+2.x と 3 は各 40,960 画素が一致しました。Metal はそれぞれ 150、642、642 面を処理し、
+6 回とも描画の拒否や CPU への再実行は 0 件でした。
+
 ## Glide 2.1 と 3 の表示時の平滑化
 
 RS-GPU 0.7.30（DDI 8）または 0.8.50（DDI 9）以降と対応する Mac 版、アプリ専用 DLL を使います。
@@ -92,8 +129,8 @@ RS-GPU 0.7.30（DDI 8）または 0.8.50（DDI 9）以降と対応する Mac 版
 `GR_SMOOTHING_ENABLE` を指定します。[Glide 3](https://www.bitsavers.org/components/3dfx/Glide_Reference_Manual_3.0_199806.pdf#page=73)
 は `grEnable(GR_VIDEO_SMOOTHING)` と `grDisable(GR_VIDEO_SMOOTHING)` で切り替えます。
 Glide 3 の `grGlideGetState` と `grGlideSetState` でも復元できます。
-`grEnable` と `grDisable` に追加したのは表示の平滑化とミップマップのディザ許可です。
-輪郭のアンチエイリアスなど、他の動作モードは未対応です。
+`grEnable` と `grDisable` は表示の平滑化、ミップマップのディザ許可、点・線・三角形の輪郭の処理に対応します。
+これら以外の動作モードには未対応のものがあります。
 
 [3dfx の初期化コード](https://sources.debian.org/src/glide/2002.04.10ds1-12/glide2x/sst1/init/initvg/video.c)
 にある赤 8、緑 4、青 8 のしきい値を RGB565 の各成分の 1 段と解釈し、

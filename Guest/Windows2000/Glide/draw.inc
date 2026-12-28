@@ -468,16 +468,19 @@ static void clipped(GlideVertex a, GlideVertex b, GlideVertex c)
     for (unsigned i = 2; i < n; ++i) emit(polygon[0], polygon[0] + i-1, polygon[0] + i);
 }
 
-static BOOL draw_triangle(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *v2)
+#include "ordered.inc"
+
+static BOOL triangle_edges(const Vertex2 *v0, const Vertex2 *v1, const Vertex2 *v2, unsigned edges, BOOL clip)
 {
     State *s = &g.state;
     if (!g.dev || !v0 || !v1 || !v2 || s->left >= s->right || s->top >= s->bottom || g.locked) return FALSE;
     GlideVertex a = project(v0), b = project(v1), c = project(v2);
     float area = (b.v.x - a.v.x) * (c.v.y - a.v.y) - (b.v.y - a.v.y) * (c.v.x - a.v.x);
     if (!area || (s->cull == 1 && area < 0) || (s->cull == 2 && area > 0)) return FALSE;
-    if (s->left || s->top || s->right != s->width || s->bottom != s->height)
+    if (clip || s->left || s->top || s->right != s->width || s->bottom != s->height)
         clipped(a, b, c);
     else emit(&a, &b, &c);
+    if (edges) aa_outline(a,b,c,area > 0,edges);
     return TRUE;
 }
 
@@ -522,29 +525,65 @@ static void draw_point(const Vertex2 *v)
 #ifndef RS_GLIDE3
 void WINAPI grDrawTriangle(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c)
 {
-    draw_triangle(a, b, c);
+    triangle_edges(a,b,c,0,FALSE);
 }
 
 void WINAPI guDrawTriangleWithClip(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c)
 {
-    draw_triangle(a, b, c);
+    triangle_edges(a,b,c,0,FALSE);
 }
 
 void WINAPI grDrawPoint(const Vertex2 *v) { draw_point(v); }
 void WINAPI grDrawLine(const Vertex2 *a, const Vertex2 *b) { draw_line(a, b); }
 
+void WINAPI grAADrawPoint(const Vertex2 *v) { aa_point(v); }
+void WINAPI grAADrawLine(const Vertex2 *a, const Vertex2 *b) { aa_line(a,b); }
+
+void WINAPI grAADrawTriangle(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c,
+                             BOOL ab, BOOL bc, BOOL ca)
+{
+    triangle_edges(a,b,c,aa_edges(ab,bc,ca),FALSE);
+}
+
+void WINAPI guAADrawTriangleWithClip(const Vertex2 *a, const Vertex2 *b, const Vertex2 *c)
+{
+    triangle_edges(a,b,c,7,TRUE);
+}
+
+static void polygon2(int count, const int *indices, const Vertex2 *list, BOOL ordered)
+{
+    if (!list || count < 3 || (unsigned)count > 0x7fffffffu / (indices ? sizeof *indices : sizeof *list)) return;
+    const Vertex2 *first = NULL, *prev = NULL;
+    for (int i = 0; i < count; ++i) {
+        unsigned index = indices ? (unsigned)indices[i] : (unsigned)i;
+        if (index >= 0x7fffffffu / sizeof *list) return;
+        const Vertex2 *v = list + index;
+        if (i == 0) first = v;
+        if (i >= 2) {
+            unsigned edges = ordered ? aa_edges(i==2,TRUE,i+1==count) : 0;
+            triangle_edges(first,prev,v,edges,FALSE);
+        }
+        prev = v;
+    }
+}
+
 void WINAPI grDrawPolygonVertexList(int count, const Vertex2 *list)
 {
-    if (!list || count < 3 || (unsigned)count > 0x7fffffffu / sizeof *list) return;
-    for (int i = 2; i < count; ++i) draw_triangle(list, list+i-1, list+i);
+    polygon2(count,NULL,list,FALSE);
 }
 
 void WINAPI grDrawPolygon(int count, const int *indices, const Vertex2 *list)
 {
-    if (!list || !indices || count < 3 || (unsigned)count > 0x7fffffffu / sizeof *indices) return;
-    for (int i = 0; i < count; ++i) {
-        if ((unsigned)indices[i] >= 0x7fffffffu / sizeof *list) return;
-        if (i >= 2) draw_triangle(list+indices[0], list+indices[i-1], list+indices[i]);
-    }
+    if (indices) polygon2(count,indices,list,FALSE);
+}
+
+void WINAPI grAADrawPolygonVertexList(int count, const Vertex2 *list)
+{
+    polygon2(count,NULL,list,TRUE);
+}
+
+void WINAPI grAADrawPolygon(int count, const int *indices, const Vertex2 *list)
+{
+    if (indices) polygon2(count,indices,list,TRUE);
 }
 #endif
