@@ -2,7 +2,8 @@
 // use the old coordinates of every helper lane, even after the source
 // textures and program have been overwritten for a later frame.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, bool aniso, bool counted, bool mrt)
+static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, bool aniso, bool counted,
+                            bool mrt, bool extended)
 {
     enum { width = 128, height = 64 };
     uint8_t *ram = calloc(1, XPDM_BYTES);
@@ -81,7 +82,26 @@ static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, b
         }
     }
     RS8PS20Info info;
-    assert(rs8_ps20_decode(&info, s.inst, &code));
+    if (extended) {
+        // Consume all 512 slots, including the cube, TEXLDB, TEXLDP,
+        // TEXKILL, LRP and depth export costs. Keep r31 live across
+        // both program-page boundaries and check the MRT outputs.
+        unsigned data[RS8_PS2X_WORDS], n = sizeof words / 4 - 3;
+        memcpy(data, code.code, 4*n);
+        assert(rs8_ps20_stream(&info, NULL, code.code, code.size, 1));
+        unsigned count = RS8_PS2X_SLOTS - info.slots;
+        s.constants[29] = (RS8Color){1,1,1,1};
+        for (unsigned k = 0; k < count; ++k) {
+            unsigned op[] = {0x04000004, 0x800f001f, k ? 0x80e4001f : 0x80e4000b, 0xa0e4001d, 0xa0e40000};
+            memcpy(data + n, op, sizeof op);
+            n += 5;
+        }
+        unsigned tail = sizeof words / 4 - 3;
+        code.code[tail+2] = 0x80e4001f;
+        memcpy(data+n, code.code+tail, (code.size-tail)*4);
+        n += code.size-tail;
+        assert(n > 2*RS8_PS2X_PAGE && rs8_ps20_stream(&info, s.inst, data, n, 1) && info.slots == 512);
+    } else assert(rs8_ps20_decode(&info, s.inst, &code));
     assert(info.coords == 0xc0 && info.samples == 0x8041 && info.cubes == 1 &&
            info.dependent == 0x40 && info.writes_depth);
     s.outputs = info.outputs;

@@ -21,19 +21,24 @@ typedef struct {
 // independent samplers. Keep the old prefix for geometry and replay.
 typedef struct {
     RS8PSState base;
-    RS8PSInstruction inst[RS8_PS20_SLOTS];
     RS8Color constants[RS8_PS20_CONSTANTS];
     RS8PSMap extra[RS8_PS20_SAMPLERS - RS8_PS14_SAMPLERS];
     unsigned texture[2][16], transform[2], helpers, outputs;
+    unsigned padding[2];
+    RS8PSInstruction inst[RS8_PS2X_SLOTS];
 } RS8PS20State;
 typedef struct { RS8Color t[RS8_PS20_COORDS]; } RS8PSUV;
 typedef struct { RS8PSUV v[3]; RS8Color lod; } RS8PSFace;
 _Static_assert(sizeof(RS8PSMap) == 612 && sizeof(RS8PSState) == 4864 &&
-               sizeof(RS8PS20State) == 13568 && sizeof(RS8PSFace) == 400,
+               __builtin_offsetof(RS8PS20State, inst) == 11648 && sizeof(RS8PS20State) == 21888 && sizeof(RS8PSFace) == 400,
                "RS3D programmed fragment layout");
 static inline unsigned rs8_ps_bytes(const RS8PSState *s)
 {
-    return s->model20 ? sizeof(RS8PS20State) : sizeof(*s);
+    if (!s->model20) return sizeof(*s);
+    // Only copy the occupied slots. The following per-face data is
+    // aligned for float4 reads on both CPU and Metal.
+    unsigned count = (s->program.count + 3u) & ~3u;
+    return __builtin_offsetof(RS8PS20State, inst) + count * sizeof(RS8PSInstruction);
 }
 
 static inline const RS8PSMap *rs8_ps_map(const RS8PSState *s, unsigned i)

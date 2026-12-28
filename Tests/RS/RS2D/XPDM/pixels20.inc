@@ -2,16 +2,26 @@
 // Only allocate this payload for a version 2 program. The host validates
 // the normalized stream again, before reading any texture descriptions.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL mrt, BOOL volume)
+static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL mrt, BOOL volume,
+                         BOOL extended)
 {
     RS8PS20Code *page = &s->page;
+    unsigned *code = extended ? ((PixelFunction2X *)s)->words : page->code;
+    unsigned size = 0, limit = extended ? RS8_PS2X_WORDS : RS8_PS20_WORDS;
     while (bytes >= 4) {
         DWORD token = wide(p);
         if (token == 0xffff) {
             RS8PS20Info info;
-            if (bytes != 4 || !rs8_ps20_decode(&info, NULL, page)) return FALSE;
+            if (bytes != 4 || !rs8_ps20_stream(&info, NULL, code, size, extended)) return FALSE;
             if (!mrt && info.outputs > 1) return FALSE;
             if (!volume && (info.cubes >> 16)) return FALSE;
+            if (extended) {
+                RS8PS2XHeader h = {.words = size};
+                for (unsigned k = 0; k < size; k += RS8_PS2X_PAGE)
+                    h.address[k / RS8_PS2X_PAGE] = address8(code + k);
+                vertex_copy8(page->code, &h, sizeof h);
+                page->size = RS8_PS2X;
+            } else page->size = size;
             s->shader.samples = info.samples;
             s->shader.ps20 = TRUE;
             return TRUE;
@@ -29,14 +39,39 @@ static BOOL pixel_code20(PixelFunction20 *s, const BYTE *p, unsigned bytes, BOOL
             words = 6;
         } else {
             words = 1 + (token >> 24);
-            if (words > bytes / 4 || words > RS8_PS20_WORDS - page->size) return FALSE;
-            vertex_copy8(page->code + page->size, p, words * 4);
-            page->size += words;
+            if (words > bytes / 4 || words > limit - size) return FALSE;
+            vertex_copy8(code + size, p, words * 4);
+            size += words;
         }
         p += words * 4;
         bytes -= words * 4;
     }
     return FALSE;
+}
+
+// The NT5 Direct3D 9 runtime accepts ps_2_x at CreatePixelShader,
+// then rewrites the DP2 version to 2.0, even for 512-slot programs.
+// Prefer the compact encoding when possible. Only a negotiated host
+// can receive a program that requires the extended register file or
+// instruction budget. Don't publish any state from a failed decode.
+static PixelFunction8 *create_pixel20(Frame *f, const BYTE *p, unsigned bytes, BOOL extended)
+{
+    if (!f->ps20 || (extended && !f->ps2b)) return NULL;
+    for (;;) {
+        unsigned size = extended ? sizeof(PixelFunction2X) : sizeof(PixelFunction20);
+        PixelFunction20 *s = EngAllocMem(FL_ZERO_MEMORY, size, 0x38505352);
+        if (!s) return NULL;
+        if (pixel_code20(s, p, bytes, f->mrt, f->volume, extended)) {
+            if (!f->split_constants) {
+                vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->pixel.constants);
+                f->split_constants = TRUE;
+            }
+            return &s->shader;
+        }
+        EngFreeMem(s);
+        if (extended || !f->ps2b) return NULL;
+        extended = TRUE;
+    }
 }
 
 static BOOL pixel_images20(Frame *f, const DWORD *tex, const RS8Stage *const *stages)

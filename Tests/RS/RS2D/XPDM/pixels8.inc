@@ -169,32 +169,24 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
         if (code == CREATE_PS) {
             DWORD bytes = wide(p + 4);
             if ((bytes & 3) || !allow(*off, bytes, length)) return FALSE;
-            unsigned size = sizeof(*s);
-#ifdef RS_XPDM_GPU
-            BOOL sm2 = bytes >= 8 && wide(p + 8) == RS8_PS20;
-            if (sm2 && !f->ps20) return FALSE;
-            if (sm2) size = sizeof(PixelFunction20);
-#endif
-            s = EngAllocMem(FL_ZERO_MEMORY, size, 0x38505352);
-            if (!s) return FALSE;
-            s->handle = key;
             DWORD limit = 0xffff0101u;
-            BOOL ok;
 #ifdef RS_XPDM_GPU
             if (f->ps13) limit = f->ps14 ? RS8_PS14 : RS8_PS13;
-            if (sm2) {
-                ok = pixel_code20((PixelFunction20 *)s, p + 12, bytes - 4, f->mrt, f->volume);
-                if (ok && !f->split_constants) {
-                    vertex_copy8(f->global_ps, f->pixel.constants, sizeof f->pixel.constants);
-                    f->split_constants = TRUE;
-                }
+            DWORD version = bytes >= 8 ? wide(p + 8) : 0;
+            if (version == RS8_PS20 || version == RS8_PS2X) {
+                s = create_pixel20(f, p + 12, bytes - 4, version == RS8_PS2X);
+                if (!s) return FALSE;
             } else
 #endif
-            ok = ps_code8(s, p + 8, bytes, limit);
-            if (!ok) {
-                EngFreeMem(s);
-                return FALSE;
+            {
+                s = EngAllocMem(FL_ZERO_MEMORY, sizeof(*s), 0x38505352);
+                if (!s) return FALSE;
+                if (!ps_code8(s, p + 8, bytes, limit)) {
+                    EngFreeMem(s);
+                    return FALSE;
+                }
             }
+            s->handle = key;
             *off += bytes;
         }
         if (*slot) {

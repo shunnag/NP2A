@@ -319,15 +319,15 @@ with TemporaryDirectory() as folder:
             else:
                 assert not (late or off or diff)
     for sw, total in ((False, 5388), (True, 5457)):
-        for stage in range(8):
-            count, mrt, volume, auto, volfmt, blocks, vs2x = (stage > i for i in range(7))
+        for stage in range(9):
+            count, mrt, volume, auto, volfmt, blocks, vs2x, ps2b = (stage > i for i in range(8))
             flags = {name: True for name in app["DX9_PROBES"]}
             flags["occlusion"], flags["mrt"], flags["volume"] = count, mrt, volume
             flags["autogen"], flags["volfmt"], flags["blocks"] = auto, volfmt, blocks
-            flags["vs2x"] = vs2x
-            faces = total + 36*count + 48*mrt + 84*volume + 492*auto + 4536*volfmt + 10080*blocks + 576*vs2x
-            ends = 315 + 36*volume + 66*auto + 54*volfmt + 36*blocks + 18*vs2x
-            draws = 1239 + 42*volume + 246*auto + 2268*volfmt + 5040*blocks + 18*vs2x
+            flags["vs2x"], flags["ps2b"] = vs2x, ps2b
+            faces = total + 36*count + 48*mrt + 84*volume + 492*auto + 4536*volfmt + 10080*blocks + 576*vs2x + 36*ps2b
+            ends = 315 + 36*volume + 66*auto + 54*volfmt + 36*blocks + 18*vs2x + 18*ps2b
+            draws = 1239 + 42*volume + 246*auto + 2268*volfmt + 5040*blocks + 18*vs2x + 18*ps2b
             for direct in (0, 2, 108):
                 (path / "log").write_text(f"RS8 ends={ends} draws={draws} "
                                           f"batches=300 metal={faces - direct} "
@@ -344,7 +344,7 @@ with TemporaryDirectory() as folder:
                                   "replays=0 replayed=0 refused=0\n")
         try:
             app["check_raster"](path, 0, "metal", d3d9=True, software=True,
-                                **{name: name not in ("volume", "autogen", "volfmt", "blocks", "vs2x")
+                                **{name: name not in ("volume", "autogen", "volfmt", "blocks", "vs2x", "ps2b")
                                    for name in app["DX9_PROBES"]})
         except SystemExit as error:
             assert not valid and "Incomplete RS8 draw stream" in str(error)
@@ -459,6 +459,18 @@ with TemporaryDirectory() as folder:
         app["check_shader_draws"](shader_log, True, sw, True, True, True, True, True, True)
         shader_log.write_bytes(shader_log.read_bytes().replace(b"vs20_draws=144", b"vs20_draws=162"))
         app["check_shader_draws"](shader_log, True, sw, True, True, True, True, True, True, True)
+        extended = shader_log.read_bytes().replace(b"pixel_shaders=174" if sw else b"pixel_shaders=168",
+                                                   b"pixel_shaders=192" if sw else b"pixel_shaders=186")
+        extended = extended.replace(b"ps20_draws=90", b"ps20_draws=108")
+        shader_log.write_bytes(extended)
+        try:
+            app["check_shader_draws"](shader_log, True, sw, True, True, True, True, True, True, True, True)
+        except SystemExit as error:
+            assert "shader coverage" in str(error)
+        else:
+            raise AssertionError("missing ps_2_b depth writes")
+        shader_log.write_bytes(extended.replace(b"shader_depth=18", b"shader_depth=24"))
+        app["check_shader_draws"](shader_log, True, sw, True, True, True, True, True, True, True, True)
         shader_log.write_bytes(mesh_log.replace(b"object_draws=", b"object_draws=1"))
         try:
             app["check_shader_draws"](shader_log, True, sw, True, True)
@@ -606,7 +618,7 @@ with TemporaryDirectory() as folder:
     assert event.rsdx9_mode == "event" and event.rsdx9_formats and not event.rsdx9_occlusion
     occlusion = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-occlusion"])
     assert occlusion.rsdx9_mode == "occlusion"
-    assert all(getattr(occlusion, "rsdx9_" + name) == (name not in ("mrt", "volume", "autogen", "volfmt", "blocks", "vs2x"))
+    assert all(getattr(occlusion, "rsdx9_" + name) == (name not in ("mrt", "volume", "autogen", "volfmt", "blocks", "vs2x", "ps2b"))
                for name in app["DX9_PROBES"])
     mrt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-mrt"])
     assert mrt.rsdx9_mode == "mrt" and not mrt.rsdx9_volume and mrt.rsdx9_mrt and mrt.rsdx9_occlusion
@@ -619,7 +631,9 @@ with TemporaryDirectory() as folder:
     blocks = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-blocks"])
     assert blocks.rsdx9_mode == "blocks" and blocks.rsdx9_volfmt and not blocks.rsdx9_vs2x
     vs2x = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-vs2x"])
-    assert vs2x.rsdx9_mode == "vs2x" and all(getattr(vs2x, "rsdx9_" + name) for name in app["DX9_PROBES"])
+    assert vs2x.rsdx9_mode == "vs2x" and vs2x.rsdx9_blocks and not vs2x.rsdx9_ps2b
+    ps2b = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-ps2b"])
+    assert ps2b.rsdx9_mode == "ps2b" and all(getattr(ps2b, "rsdx9_" + name) for name in app["DX9_PROBES"])
     base_scan = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                                  "--rsdx9-raster", "--rsdx9-sw"])
     assert base_scan.rsdx9_mode == "raster" and base_scan.rsdx9_sw
@@ -646,7 +660,7 @@ with TemporaryDirectory() as folder:
     assert res.rsdx9_aa and res.rsdx9_resolve and res.rsdx9_mode == "resolvealpha"
     rgb = app["options"]([*window_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-aargb"])
     assert rgb.rsdx9_aa and rgb.rsdx9_aawin and rgb.rsdx9_mode == "aargb"
-    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 447-24
+    assert sum(app["dx9_counts"]({name: True for name in app["DX9_PROBES"]}).values()) == 465-24
     assert app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-ddi9"]).rsdx9_ddi9
     assert not app["options"](base_args).presentation_window

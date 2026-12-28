@@ -267,8 +267,11 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 // do not change. DDI 9 has sixteen independent samplers.
                 out.common.PixelShaderVersion = RS8_PS20;
                 out.common.FVFCaps = (out.common.FVFCaps & ~0xffffu) | RS8_PS20_COORDS;
-                out.ps20[2] = RS8_PS20_TEMPS;
-                out.ps20[4] = out.maxPS = RS8_PS20_SLOTS;
+                // ps_2_b adds 32 temporaries and a single slot budget.
+                // Keep the public shader version at 2.0 as NT5 expects.
+                out.ps20[0] = primary->ps2b ? 0x10 : 0; // NOTEXINSTRUCTIONLIMIT
+                out.ps20[2] = primary->ps2b ? RS8_PS2X_TEMPS : RS8_PS20_TEMPS;
+                out.ps20[4] = out.maxPS = primary->ps2b ? RS8_PS2X_SLOTS : RS8_PS20_SLOTS;
             }
             d->dwActualSize = min(sizeof out, expected);
             vertex_copy8(args, &out, d->dwActualSize);

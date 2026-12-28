@@ -75,6 +75,10 @@ typedef struct {
     RS8PS20Code page;
     unsigned initial[RS8_PS20_CONSTANTS][4];
 } PixelFunction20;
+typedef struct {
+    PixelFunction20 fn;
+    unsigned words[RS8_PS2X_WORDS];
+} PixelFunction2X;
 #endif
 #endif
 #endif
@@ -163,7 +167,7 @@ typedef struct {
     VertexFunction9 *functions[VS_HANDLES], *function;
     union { RS8VSConstants local_vs; RS8VS20Constants local_vs20; };
     unsigned vs_int[16][4], vs_bool[16];
-    BOOL split_constants, ps13, ps14, vs20, vs2x, ps20, output_ops, output9;
+    BOOL split_constants, ps13, ps14, vs20, vs2x, ps20, ps2b, output_ops, output9;
     DWORD color_write, blend_op;
     BOOL alpha_blend, separate_alpha;
     DWORD alpha_op, alpha_source, alpha_dest;

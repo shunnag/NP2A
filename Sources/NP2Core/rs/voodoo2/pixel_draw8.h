@@ -49,14 +49,33 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
     return true;
 }
 
+static bool rs8_ps2x_read(ND2 *request, const RS8PS20Code *code,
+                           RS8PS20Info *info, RS8PSInstruction *inst)
+{
+    RS8PS2XHeader h;
+    memcpy(&h, code->code, sizeof h);
+    if (!h.words || h.words > RS8_PS2X_WORDS) return false;
+    unsigned words[RS8_PS2X_WORDS];
+    for (unsigned k = 0; k < h.words; k += RS8_PS2X_PAGE) {
+        request->state.address = h.address[k / RS8_PS2X_PAGE];
+        unsigned n = h.words - k;
+        if (n > RS8_PS2X_PAGE) n = RS8_PS2X_PAGE;
+        if (!nd2_request(request, words + k, 4*n)) return false;
+    }
+    return rs8_ps20_stream(info, inst, words, h.words, 1);
+}
+
 static bool rs8_ps20_open(ND2 *d, const RS8PSBinding *p, RS8PS20State *state)
 {
     ND2 request = *d;
     request.state.address = p->program;
     RS8PS20Code code;
     RS8PS20Info info;
-    if (!nd2_request(&request, &code, sizeof code) || !rs8_ps20_decode(&info, state->inst, &code) ||
-        (rs8_sampler_mask(info.samples) & p->cubes) != info.cubes) return false;
+    if (!nd2_request(&request, &code, sizeof code)) return false;
+    if (code.size == RS8_PS2X) {
+        if (!rs8_ps2x_read(&request, &code, &info, state->inst)) return false;
+    } else if (!rs8_ps20_decode(&info, state->inst, &code)) return false;
+    if ((rs8_sampler_mask(info.samples) & p->cubes) != info.cubes) return false;
     RS8PSState *ps = &state->base;
     ps->model20 = 1;
     ps->program.count = info.count;

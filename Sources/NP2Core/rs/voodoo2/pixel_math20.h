@@ -1,4 +1,4 @@
-// ps_2_0. Share math, register access, masks, texture projections and
+// ps_2_0 and ps_2_b. Share math, register access, masks, texture projections and
 // dependent reads between the scalar fallback and Metal. The sampler
 // number, coordinate number and destination are independent.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -10,7 +10,7 @@
 #define PS20_FLOOR __builtin_elementwise_floor
 #endif
 RS8_PIXEL_CODE(
-typedef struct { RS8Color r[16]; } RS8PS20Lane;
+typedef struct { RS8Color r[RS8_PS20_T]; } RS8PS20Lane;
 typedef struct { RS8Color dx, dy, sx, sy; } RS8PS20Steps;
 
 static inline RS8PS20Steps rs8_ps20_colors(RS8Color x, RS8Color y, RS8Color u, RS8Color v,
@@ -30,8 +30,8 @@ static inline RS8Color rs8_ps20_arg(PS_SHARED const RS8PS20State *m, PS_COORD_SO
                                      PS_LOCAL const RS8PS20Lane *r, unsigned lane, unsigned token)
 {
     unsigned n = token & 255;
-    RS8Color c = n < 16 ? r[lane].r[n] : n < 24 ?
-        rs8_ps14_coord(f, n - 16, w, perspective, step, lane) : m->constants[n-24];
+    RS8Color c = n < RS8_PS20_T ? r[lane].r[n] : n < RS8_PS20_C ?
+        rs8_ps14_coord(f, n - RS8_PS20_T, w, perspective, step, lane) : m->constants[n-RS8_PS20_C];
     unsigned sw = (token >> 16) & 255;
     if (sw != 228) {
         RS8Color t = {c[sw & 3], c[(sw >> 2) & 3], c[(sw >> 4) & 3], c[sw >> 6]};
@@ -140,12 +140,12 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
     RS8PS20Lane r[3];
     unsigned lanes = m->helpers ? 3u : 1u;
     for (unsigned j = 0; j < lanes; ++j) {
-        for (unsigned k = 0; k < 14; ++k) r[j].r[k] = PS_SPLAT(0.f);
+        for (unsigned k = 0; k < RS8_PS20_V; ++k) r[j].r[k] = PS_SPLAT(0.f);
         RS8Color c = *src, s = secondary;
         if (j == 1) { c += colors.dx; s += colors.sx; }
         if (j == 2) { c += colors.dy; s += colors.sy; }
-        r[j].r[14] = PS_LIMIT(c, 0.f, 1.f);
-        r[j].r[15] = PS_LIMIT(s, 0.f, 1.f);
+        r[j].r[RS8_PS20_V] = PS_LIMIT(c, 0.f, 1.f);
+        r[j].r[RS8_PS20_V+1] = PS_LIMIT(s, 0.f, 1.f);
     }
     for (unsigned k = 0; k < m->base.program.count; ++k) {
         PS_SHARED const RS8PSInstruction *i = m->inst + k;
@@ -155,10 +155,10 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
             if (a.x < 0.f || a.y < 0.f || a.z < 0.f || a.w < 0.f) return 0;
         } else if (op == 66) {
             rs8_ps20_tex(ram, m, f, w, perspective, step, r, lanes, i);
-        } else if ((i->dst & 255) >= 16) {
+        } else if ((i->dst & 255) >= RS8_PS20_T) {
             // Extra colours are never sources or texture coordinates.
             // Capture the value now in case its source is reused later.
-            unsigned slot = (i->dst & 255) - 16;
+            unsigned slot = (i->dst & 255) - RS8_PS20_T;
             if (extra && slot < 3)
                 extra[slot] = PS_LIMIT(rs8_ps20_arg(m, f, w, perspective, step, r, 0, i->src[0]), 0.f, 1.f);
         } else for (unsigned j = 0; j < lanes; ++j) {
@@ -179,8 +179,8 @@ static inline int rs8_ps20_shade(PS_SHARED const unsigned char *ram, PS_SHARED c
             rs8_ps20_put(r + j, i->dst, v);
         }
     }
-    *src = PS_LIMIT(r[0].r[12], 0.f, 1.f);
-    if (m->base.program.writes_depth) *depth = PS_LIMIT(r[0].r[13], 0.f, 1.f).x;
+    *src = PS_LIMIT(r[0].r[RS8_PS20_COLOR], 0.f, 1.f);
+    if (m->base.program.writes_depth) *depth = PS_LIMIT(r[0].r[RS8_PS20_DEPTH], 0.f, 1.f).x;
     return 1;
 }
 

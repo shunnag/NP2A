@@ -279,6 +279,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
 #ifdef RS_XPDM_DDI9
         owner->vs20 = primary->vs20;
         owner->vs2x = primary->vs2x;
+        owner->ps2b = primary->ps2b;
         owner->ps20 = primary->ps20;
         owner->volume = primary->volume;
         owner->volume_formats = primary->volume_formats;

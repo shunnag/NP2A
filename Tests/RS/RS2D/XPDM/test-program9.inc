@@ -483,6 +483,7 @@ static void test_ps9(void)
     assert(!PS9(0x10036, 19, 20, RS8_PS20, 0x02000001, 0x800f0800, 0xa0e40000, 0xffff));
     assert(!PS9(0x10019, 15, 9));
     f.ps13 = f.ps14 = f.ps20 = TRUE;
+    assert(!PS9(0x10036, 28, 20, RS8_PS2X, 0x02000001, 0x800f0800, 0xa0e40000, 0xffff));
     // The private colour word exists only while sending a negotiated
     // ps_1_4 draw. State blocks and ordinary draws keep the DP2 values.
     unsigned old_color = f.packet.style.stage.color;
@@ -719,6 +720,44 @@ static void test_ps9(void)
     assert(PS9(0x10008, 52, 1, 0x10008, 185, 0, 0x10034, 4, 0, 1));
     ds.d24s8 = 1;
     assert(!memcmp(&ds, &f.packed_output.depth, sizeof ds));
+    assert(!PS9(0x10036, 28, 20, RS8_PS20, 0x02000001, 0x800f0800, 0x80e4001f, 0xffff));
+    f.ps2b = TRUE;
+    // NT5 can normalize a 2.x shader to 2.0 before the DP2 call.
+    // Keep a genuine short 2.0 program inline on the same device.
+    assert(PS9(0x10036, 28, 20, RS8_PS20, 0x02000001, 0x800f0800, 0xa0e40000, 0xffff));
+    PixelFunction8 **short_ps = find_pixel8(&f, 28, FALSE);
+    assert(short_ps && ((PixelFunction20 *)*short_ps)->page.size == 3);
+    assert(PS9(0x10036, 28, 20, RS8_PS20, 0x02000001, 0x800f0800, 0x80e4001f, 0xffff));
+    assert(((PixelFunction20 *)*short_ps)->page.size == RS8_PS2X);
+    PixelFunction8 *kept = *short_ps;
+    assert(!PS9(0x10036, 28, 20, RS8_PS20, 0x02000001, 0x800f0800, 0x80e40020, 0xffff));
+    assert(!PS9(0x10036, 28, 20, RS8_PS2X, 0x02000001, 0x800f0800, 0x80e40020, 0xffff));
+    assert(*short_ps == kept);
+    // A full-length shader crosses both extra-page boundaries. The
+    // runtime can discard the DP2 stream as soon as CREATE returns.
+    DWORD long_ps[5*511 + 8] = {0x10036, 28, sizeof long_ps - 12, RS8_PS2X};
+    unsigned cur = 4;
+    for (unsigned k = 0; k < 511; ++k) {
+        DWORD mad[] = {0x04000004, 0x800f001f, 0xa0e40000, 0xa0e40001, k ? 0x80e4001f : 0xa0e40002};
+        memcpy(long_ps + cur, mad, sizeof mad);
+        cur += 5;
+    }
+    DWORD end[] = {0x02000001, 0x800f0800, 0x80e4001f, 0xffff};
+    memcpy(long_ps + cur, end, sizeof end);
+    DWORD error;
+    assert(commands(&f, (BYTE *)long_ps, sizeof long_ps, NULL, &error));
+    long_ps[3] = RS8_PS20;
+    assert(commands(&f, (BYTE *)long_ps, sizeof long_ps, NULL, &error));
+    memset(long_ps, 0xcc, sizeof long_ps);
+    assert(PS9(0x10038, 28, 0x10034, 4, 0, 1) && f.active_ps && f.active_ps->ps20);
+    PixelFunction2X *full = (PixelFunction2X *)f.active_ps;
+    RS8PS2XHeader h;
+    memcpy(&h, full->fn.page.code, sizeof h);
+    assert(f.pixel.program == address8(&full->fn.page) && full->fn.page.size == RS8_PS2X);
+    assert(h.words == 511*5 + 3 && full->words[h.words-1] == 0x80e4001f);
+    for (unsigned i = 0; i < 3; ++i)
+        assert(h.address[i] == address8(full->words + i*RS8_PS2X_PAGE));
+    assert(PS9(0x10038, 0, 0x10037, 28));
     free_blocks8(&f);
     free_pixels8(&f);
 #undef PS9

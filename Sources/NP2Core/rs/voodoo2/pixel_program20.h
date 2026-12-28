@@ -1,4 +1,4 @@
-// ps_2_0 is straight-line code. Check the stream independently on both
+// ps_2_0 and ps_2_b are straight-line code. Check the stream on both
 // sides of the PCI interface. No guest pointers survive an accepted draw.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
@@ -12,9 +12,19 @@ enum {
     // Up to 26 declarations, one destination and up to three sources.
     // DEF is applied to the constant page. Comments and END are stripped.
     RS8_PS20_WORDS = 26*3 + RS8_PS20_ALU*5 + RS8_PS20_TEX*4,
-    RS8_PS20_COLOR = 12, RS8_PS20_DEPTH = 13, RS8_PS20_V = 14,
-    RS8_PS20_T = 16, RS8_PS20_C = 24
+    RS8_PS2X = 0xffff0201u, RS8_PS2X_TEMPS = 32, RS8_PS2X_SLOTS = 512,
+    RS8_PS2X_PAGE = 1024, RS8_PS2X_WORDS = 26*3 + RS8_PS2X_SLOTS*5,
+    // Register numbering is host-local. Keep the entire temporary bank
+    // contiguous for matrices which span r11 and r12.
+    RS8_PS20_COLOR = RS8_PS2X_TEMPS, RS8_PS20_DEPTH, RS8_PS20_V,
+    RS8_PS20_T = RS8_PS20_V + 2, RS8_PS20_C = RS8_PS20_T + RS8_PS20_COORDS
 };
+
+// A size of RS8_PS2X selects up to three extra pages instead of inline
+// tokens. Legacy hosts reject this sentinel before accessing the pages.
+typedef struct {
+    unsigned words, address[(RS8_PS2X_WORDS + RS8_PS2X_PAGE - 1) / RS8_PS2X_PAGE];
+} RS8PS2XHeader;
 
 typedef struct {
     unsigned size, code[RS8_PS20_WORDS];
@@ -26,7 +36,7 @@ typedef struct {
 _Static_assert(sizeof(RS8PS20Code) <= 4096, "RS-GPU 2.0 pixel program transport");
 
 typedef struct {
-    unsigned count, coords, samples, cubes, writes_depth, dependent, outputs;
+    unsigned count, coords, samples, cubes, writes_depth, dependent, outputs, slots;
 } RS8PS20Info;
 
 static inline unsigned rs8_ps20_args(unsigned op)
@@ -43,12 +53,12 @@ static inline unsigned rs8_ps20_args(unsigned op)
 // Fold read-only bank indices into the low byte. Check the entire
 // consecutive span for matrix operations before adding any row offset.
 static inline unsigned rs8_ps20_source(unsigned token, unsigned rows, unsigned declared,
-                                        RS8PS20Info *out)
+                                        unsigned temps, RS8PS20Info *out)
 {
     unsigned n = token & 0x7ff;
     if (!(token >> 31) || (token & 0x0e00e000u)) return ~0u;
     switch (rs8_sm2_bank(token)) {
-    case 0: if (n + rows > RS8_PS20_TEMPS) return ~0u; break;
+    case 0: if (n + rows > temps) return ~0u; break;
     case 1:
         if (n + rows > 2) return ~0u;
         n += RS8_PS20_V;
@@ -71,16 +81,17 @@ static inline unsigned rs8_ps20_source(unsigned token, unsigned rows, unsigned d
     return (token & 0x01ff0000u) | n;
 }
 
-static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructions,
-                                   const RS8PS20Code *code)
+static inline int rs8_ps20_stream(RS8PS20Info *out, RS8PSInstruction *instructions,
+                                   const unsigned *code, unsigned size, int extended)
 {
-    if (code->size > RS8_PS20_WORDS) return 0;
+    if (size > (extended ? RS8_PS2X_WORDS : RS8_PS20_WORDS)) return 0;
+    unsigned temps = extended ? RS8_PS2X_TEMPS : RS8_PS20_TEMPS;
     *out = (RS8PS20Info){0};
     unsigned declared = 0, samplers = 0, alu = 0, tex = 0, legacy = 0;
-    for (unsigned at = 0; at < code->size;) {
-        unsigned token = code->code[at++], op = token & 0xffff, len = token >> 24;
-        if (len > 4 || len > code->size - at) return 0;
-        const unsigned *a = code->code + at;
+    for (unsigned at = 0; at < size;) {
+        unsigned token = code[at++], op = token & 0xffff, len = token >> 24;
+        if (len > 4 || len > size - at) return 0;
+        const unsigned *a = code + at;
         at += len;
         unsigned control = (token >> 16) & 255;
         if (control && (op != 66 || control > 2)) return 0;
@@ -104,15 +115,18 @@ static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructio
             continue;
         }
         if (!op) {
-            if (len || ++alu > RS8_PS20_ALU) return 0;
+            if (len || ++alu > (extended ? RS8_PS2X_SLOTS - tex : RS8_PS20_ALU)) return 0;
             continue;
         }
         unsigned args = rs8_ps20_args(op);
         if (op == 65 || op == 66) {
-            if (++tex > RS8_PS20_TEX) return 0;
+            // NOTEXINSTRUCTIONLIMIT uses a shared budget. TEXKILL,
+            // TEXLDB, projective and cube reads have distinct costs.
+            ++tex;
+            if (extended) tex += op == 65 ? 1 : control == 2 ? 5 : 0;
         } else {
             alu += op == 90 ? 2 : rs8_vs20_cost(op);
-            if (!args || alu > RS8_PS20_ALU) return 0;
+            if (!args) return 0;
         }
         if (len != args + 1 || !(a[0] >> 31) || (a[0] & 0x0fc0e000u) ||
             !(a[0] & 0xf0000)) return 0;
@@ -120,11 +134,11 @@ static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructio
         RS8PSInstruction i = {.op = op | (control << 16)};
         if (op == 65) {
             if (bank != 0 && bank != 3) return 0;
-            dst = rs8_ps20_source((a[0] & 0xf0001fffu) | 0xe40000u, 1, declared, out);
+            dst = rs8_ps20_source((a[0] & 0xf0001fffu) | 0xe40000u, 1, declared, temps, out);
             if (dst == ~0u) return 0;
             dst &= 255;
         } else if (bank == 0) {
-            if (dst >= RS8_PS20_TEMPS) return 0;
+            if (dst >= temps) return 0;
         } else if (bank == 8 && dst < 4 && op != 66) {
             // ps_2_0 exports are write-only. Keep the original oC0
             // arithmetic path, including existing driver-generated code.
@@ -132,7 +146,7 @@ static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructio
             if (op != 1 || (a[0] & 0x00ff0000u) != 0x000f0000u ||
                 (a[1] & 0x0fff0000u) != 0x00e40000u || (out->outputs & (1u << dst))) legacy = 1;
             out->outputs |= 1u << dst;
-            dst = dst ? 15 + dst : RS8_PS20_COLOR;
+            dst = dst ? RS8_PS20_T - 1 + dst : RS8_PS20_COLOR;
         } else if (bank == 9 && !dst && op != 66) {
             dst = RS8_PS20_DEPTH;
             out->writes_depth = 1;
@@ -148,20 +162,30 @@ static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructio
                         !(samplers & (1u << unit))) return 0;
                     i.src[1] = unit;
                     out->samples |= 1u << unit;
-                    if ((i.src[0] & 255) < RS8_PS20_TEMPS) out->dependent |= 1u << unit;
+                    if ((i.src[0] & 255) < temps) out->dependent |= 1u << unit;
+                    if (extended && control != 2)
+                        tex += out->cubes & (1u << unit) ? 3 : control ? 2 : 0;
                     break;
                 }
                 if (rs8_sm2_bank(src) != 0 && rs8_sm2_bank(src) != 3) return 0;
             }
             unsigned rows = j == 1 && op >= 20 && op <= 24 ? rs8_vs20_cost(op) : 1;
-            i.src[j] = rs8_ps20_source(src, rows, declared, out);
+            i.src[j] = rs8_ps20_source(src, rows, declared, temps, out);
             if (i.src[j] == ~0u) return 0;
         }
+        if (extended ? alu + tex > RS8_PS2X_SLOTS : (alu > RS8_PS20_ALU || tex > RS8_PS20_TEX)) return 0;
         if (instructions) instructions[out->count] = i;
         ++out->count;
     }
+    out->slots = alu + tex;
     out->cubes &= rs8_sampler_mask(out->samples);
     // No holes in the output register sequence, whatever the binding.
     if ((legacy && out->outputs > 1) || (out->outputs & (out->outputs + 1))) return 0;
     return out->outputs || out->writes_depth;
+}
+
+static inline int rs8_ps20_decode(RS8PS20Info *out, RS8PSInstruction *instructions,
+                                   const RS8PS20Code *code)
+{
+    return rs8_ps20_stream(out, instructions, code->code, code->size, 0);
 }

@@ -211,6 +211,7 @@ DX9_PROBES = {
     "volfmt": (54, "Volume formats with dynamic, managed and UpdateTexture uploads"),
     "blocks": (36, "Partial DXT updates on rectangular textures and all six cube faces"),
     "vs2x": (18, "vs_2_x per-vertex branches, predicates and loop exits"),
+    "ps2b": (18, "ps_2_b 512 slots, 32 live temporaries, 36 texture reads and depth export"),
 }
 
 
@@ -388,6 +389,9 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # One triangle list paints sixteen independent tiles per pass.
         minimum_draws += (1 - calls) * n["vs2x"]
         faces += (32 - per_frame) * n["vs2x"]
+    if n["ps2b"]:
+        minimum_draws += (1 - calls) * n["ps2b"]
+        faces += (2 - per_frame) * n["ps2b"]
     if software and n["surfaces"]:
         # With a guard band the NT5 software vertex pipeline leaves
         # the -0.5 screen edges intact. Accept that exact draw/face
@@ -722,7 +726,7 @@ def check_d3d9(image, software, lockz=False, pixel_fog=False, **probes):
 
 
 def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False,
-                       mrt=False, volume=False, vs2x=False):
+                       mrt=False, volume=False, vs2x=False, ps2b=False):
     # The device capabilities alone do not prove that the guest issued
     # the second phase, depth write or all six sampler bindings.
     loader = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))["load_trace"]
@@ -741,6 +745,9 @@ def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, 
         # sends its two clipped polygons as separate fans.
         target = (target[0] + (12 if software else 6), *target[1:])
     extra = (4 * 6 if mrt else 0) + (5 * 6 if volume else 0)
+    if ps2b:
+        extra += 18
+        target = (target[0], target[1], target[2] + 6, target[3])
     target = (target[0] + extra, *target[1:])
     measured = tuple(last.get(key) for key in totals)
     require(measured == target, f"Incomplete ps_1_4 shader coverage: {measured}, expected {target}")
@@ -1291,7 +1298,7 @@ def playback(args, binary, path, profile=None):
         if args.rsdx9_ps14 and args.gpu_log:
             check_shader_draws(args.gpu_log, args.rsdx9_vs20, args.rsdx9_sw, args.rsdx9_ps20,
                                args.rsdx9_mesh, args.rsdx9_clip, args.rsdx9_formats, args.rsdx9_mrt,
-                               args.rsdx9_volume, args.rsdx9_vs2x)
+                               args.rsdx9_volume, args.rsdx9_vs2x, args.rsdx9_ps2b)
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
                      lockz=args.rsdx9_lockz, pixel_fog=args.rsdx9_fog, aa=args.rsdx9_aa,
                      chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,

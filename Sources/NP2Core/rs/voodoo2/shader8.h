@@ -224,11 +224,13 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     };
     struct RS8PS20State {
         RS8PSState base;
-        RS8PSInstruction inst[96];
         float4 constants[32];
         RS8PSMap extra[10];
         uint textureMatrices[2][16], transform[2], helpers, outputs;
+        uint padding[2];
+        RS8PSInstruction inst[512];
     };
+    enum { RS8_PS20_COLOR = 32, RS8_PS20_DEPTH, RS8_PS20_V, RS8_PS20_T = 36, RS8_PS20_C = 44 };
     struct RS8PSUV { float4 t[8]; };
     struct RS8PSFace { RS8PSUV v[3]; float4 lod; };
     // Indexed draws receive interpolated quad values, while projected
@@ -236,7 +238,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline float4 rs8_ps14_coord(thread const RS8PSUV *q, uint unit, float4, int, float4, uint lane) {
         return q[lane].t[unit];
     }
-    static_assert(sizeof(RS8PSState) == 4864 && sizeof(RS8PS20State) == 13568 &&
+    static_assert(sizeof(RS8PSState) == 4864 && sizeof(RS8PS20State) == 21888 &&
                   sizeof(RS8PSFace) == 400, "pixel layout");
     // Match the CPU reciprocal before reducing perspective differences.
     // A one-bit change can cross a mip or RGB565 rounding boundary.
@@ -418,7 +420,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float shaderDepth = 0.f;
             if (wide) {
                 auto state = reinterpret_cast<device const RS8PS20State *>(ps);
-                auto uv = reinterpret_cast<device const RS8PSFace *>(state + 1);
+                uint slots = (ps->program.count + 3u) & ~3u;
+                auto uv = reinterpret_cast<device const RS8PSFace *>(state->inst + slots);
                 RS8PS20Steps colors = {};
                 if (state->helpers) {
                     float4 x = rgba(v[j].secondary) - rgba(v[0].secondary);

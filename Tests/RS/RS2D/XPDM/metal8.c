@@ -1181,8 +1181,10 @@ int main(void)
     pixel_programs(1, false, true, true, true);
     pixel_programs(1, true, true, true, true);
     pixel_programs(2, false, false, false, true);
-    for (unsigned i = 0; i < 64; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, i & 16, i & 32, false);
-    for (unsigned i = 0; i < 32; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, false, i & 16, true);
+    for (unsigned i = 0; i < 64; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, i & 16, i & 32, false, false);
+    for (unsigned i = 0; i < 32; ++i) pixel_program20(i & 1, i & 2, i & 4, i & 8, false, i & 16, true, false);
+    for (unsigned i = 0; i < 8; ++i) pixel_program20(i & 1, true, true, false, false, i & 2, i & 4, true);
+    puts("RS-GPU ps_2_b: 512 slots, r31, texture helpers, depth, MRT, Metal and recovery OK");
     for (unsigned i = 0; i < 120; ++i)
         volume_program(i%4, 1 + (i/4)%5, (i/20)%3, i >= 60, 0, 0, false);
     volume_formats();
