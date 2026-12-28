@@ -368,10 +368,11 @@ static void exercise(unsigned cards, bool fill)
     for (unsigned j = 0; j < (fill ? 64 : 32); ++j) {
         RS8Vertex v[6];
         if (fill) quad(v, 0, 0, w, h, 1);
-        else if (j == 4) {
-            // Span the entire guard band. Both doubled areas exceed
+        else if (j == 4 || j == 20) {
+            // Span the old and new guard bands. Both doubled areas exceed
             // UINT32_MAX, and the slanted edge has a nonzero remainder.
-            quad(v, -256, -256, 1536, 1280, 1);
+            if (j == 4) quad(v, -256, -256, 1536, 1280, 1);
+            else quad(v, -512, -512, 2047, 2047, 1);
             v[0].x += 1.f/256;
             v[0].y += 3.f/256;
             v[5].x -= 5.f/256;
@@ -461,9 +462,6 @@ static void reject_large(RS8Target *test, RS8Packet *q, RS8Vertex *v)
     q->count = saved;
 }
 
-// The CPU scan converter applies its half-pixel bias before computing
-// spans. Prove both list sizes retain every such sample, including at
-// a clipped edge, either diagonal and a non-tile-aligned origin.
 static void tiny_uv(void)
 {
     RS8Vertex v[3] = {{.rw=1,.u=0x1p-68f}, {.rw=1,.v2=-0x1p-36f}, {.rw=1}};
@@ -482,6 +480,64 @@ static void tiny_uv(void)
     assert(rs8_small_coordinates(v, 1ull << 37));
 }
 
+// Match the signed, reduced Metal equation at the extreme pixels of
+// the screen, including all 2x/4x sample shifts and exclusive edges.
+static void guard_edges(void)
+{
+    RS8Packet q = {.width=1024, .height=768};
+    const int edge[] = {-512, 1535};
+    for (unsigned i = 0; i < 4; ++i) {
+        RS8Vertex v[3] = {0};
+        for (unsigned j = 0; j < 3; ++j) {
+            unsigned n = i ^ j;
+            v[j].x = edge[n & 1];
+            v[j].y = edge[n >> 1];
+        }
+        RS8Bounds bounds;
+        unsigned refs = 0;
+        int l=1024, t=768, r=0, b=0;
+        assert(rs8_bounds(&q,v,96,&bounds,&refs,&l,&t,&r,&b));
+        assert(bounds.area == 2047ull*2047*256*256);
+        q.primitive = RS8_LINES;
+        assert(!rs8_bounds(&q,v,0,&bounds,&refs,&l,&t,&r,&b));
+        q.primitive = RS8_SINGLE;
+        q.image.levels = 1;
+        v[0].rw = 0x1p-20f; v[1].rw = 0x1p20f; v[2].rw = 1.f;
+        v[0].u = 0x1p-20f;
+        assert(!rs8_bounds(&q,v,0,&bounds,&refs,&l,&t,&r,&b));
+        v[0].u = 0x1p-19f;
+        assert(rs8_bounds(&q,v,0,&bounds,&refs,&l,&t,&r,&b));
+        q.image.levels = 0;
+        for (unsigned a = 0; a < 7; ++a) {
+            RS8Offset off = rs8_offset(a);
+            V2Point p[3];
+            for (unsigned j = 0; j < 3; ++j)
+                p[j] = (V2Point){(int)v[j].x*256-off.x, (int)v[j].y*256-off.y};
+            RS8Edges e = rs8_edges(p,false);
+            for (unsigned j = 0; j < 3; ++j) for (unsigned k = 0; k < 4; ++k) {
+                V2Point a=p[(j+1)%3], b=p[(j+2)%3];
+                int x=(k&1)?1023:0, y=(k&2)?767:0;
+                int hi = (b.x-a.x)*y - (b.y-a.y)*x + e.offset[j];
+                unsigned tail = (e.remainder >> (9*j)) & 511u;
+                int64_t full = v2_side(a,b,(V2Point){256*x,256*y});
+                assert((int64_t)hi*256+tail == full);
+                bool open = a.y < b.y || (a.y == b.y && a.x >= b.x);
+                assert((hi >= 0) == (full > 0 || (!full && !open)));
+            }
+        }
+        for (unsigned axis = 0; axis < 2; ++axis) {
+            float *component = axis ? &v[0].y : &v[0].x;
+            float original = *component;
+            *component += original < 0 ? -1.f/256 : 1.f/256;
+            assert(!rs8_bounds(&q,v,0,&bounds,&refs,&l,&t,&r,&b));
+            *component = original;
+        }
+    }
+}
+
+// The CPU scan converter applies its half-pixel bias before computing
+// spans. Prove both list sizes retain every such sample, including at
+// a clipped edge, either diagonal and a non-tile-aligned origin.
 static void subpixel_tiles(void)
 {
     RS8Packet q = {.width = 48, .height = 48};
@@ -1149,6 +1205,7 @@ int main(void)
     full_bins(w.bins, false);
     full_bins(w.bins, true);
     tiny_uv();
+    guard_edges();
     subpixel_tiles();
     geometry_test(1, 0, false, false, SUBPIXEL);
     for (unsigned mode = MIXED; mode < LARGE; ++mode) {
