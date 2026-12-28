@@ -75,11 +75,19 @@
     inline long alphaEdge(int2 a, int2 b) {
         return long(a.x) * b.y - long(a.y) * b.x;
     }
-    inline float2 alphaUV(float2 a, float2 b, float2 c, float3 w, float4 hi, float4 lo, float inverse) {
-        return rs8_affine_uv(w.x*a + w.y*b + w.z*c, a, b, c, hi, lo, inverse);
+    inline float2 alphaUV(float2 a, float2 b, float2 c, float3 w, float4 hi, float4 lo, float inverse,
+                          bool refine) {
+        float2 uv = w.x*a + w.y*b + w.z*c;
+        return refine ? rs8_affine_uv(uv, a, b, c, hi, lo, inverse) : rs8_constant_uv(uv, a, b, c);
     }
     inline float2 alphaProjected(float2 a, float2 b, float2 c, float3 w, float3 rw, float d) {
-        float2 uv = w.x * (a * rw.x) + w.y * (b * rw.y) + w.z * (c * rw.z);
+        // Pixel programs fold RHW into the weights in rs8_ps14_coord.
+        // Fixed-function replay multiplies the vertex UVs first.
+        float2 uv;
+        if (directDXT5) {
+            float3 t = w * rw;
+            uv = t.x * a + t.y * b + t.z * c;
+        } else uv = w.x * (a * rw.x) + w.y * (b * rw.y) + w.z * (c * rw.z);
         return rs8_constant_uv(projectedDivide(uv, d), a, b, c);
     }
     // Clip the same polygon as rs8_clip_polygon, including the order of
@@ -252,6 +260,7 @@
         long3 e;
         float3 w;
         float inverse;
+        bool clipped = any(int3(a.grid.x, first.grid.x, last.grid.x) == invalidGrid);
         if (!alphaWeights(a, first, last, state[v.material].viewport, v.depthRange, point, m,
                           depth, snappedZ, e, w, inverse)) return;
         // Subtracting rounded UVs from adjacent fragments loses the
@@ -271,20 +280,40 @@
             g.b = rs8_quad_gradient(step, a.uv1, first.uv1, last.uv1);
         if (m.third.levels > 1 && (m.t2.mip & 3u) == 2)
             g.c = rs8_quad_gradient(step, a.uv2, first.uv2, last.uv2);
-        if ((!directDXT5 && !m.s.test) || any(e < 0)) return;
+        // Reuse the snapped weights for opaque textures too. Even a
+        // one-ULP change in the sample position can cross a rounding
+        // threshold. Outside the fan, preserve native interpolation.
+        if (any(e < 0)) return;
+        // Gouraud colour uses the screen weights in this draw mode.
+        // Texture and depth clipping reconstruct a different fan. Its
+        // colours still come from native interpolation.
+        if (!directDXT5 && snappedZ && !clipped && m.s.shade == 2) {
+            float4 d0 = float4(a.diffuse) * (1.f/255.f);
+            float4 d1 = float4(first.diffuse) * (1.f/255.f);
+            float4 d2 = float4(last.diffuse) * (1.f/255.f);
+            v.diffuse = w.x*d0 + w.y*d1 + w.z*d2;
+            if (m.s.fog == 1) {
+                float3 fog = float3(a.secondary.w, first.secondary.w, last.secondary.w) * (1.f/255.f);
+                v.secondary.w = w.x*fog.x + w.y*fog.y + w.z*fog.z;
+            }
+        }
+        bool second = !tintARGB && !directDXT5 && activeStage(m.second);
+        bool third = second && activeStage(m.third);
         if (!affine) {
             float d = w.x * rhw.x + w.y * rhw.y + w.z * rhw.z;
             if (!(d > 0.f)) return;
             v.uv = alphaProjected(a.uv, first.uv, last.uv, w, rhw.xyz, d);
-            if (activeStage(m.second)) v.uv1 = alphaProjected(a.uv1, first.uv1, last.uv1, w, rhw.xyz, d);
-            if (activeStage(m.third)) v.uv2 = alphaProjected(a.uv2, first.uv2, last.uv2, w, rhw.xyz, d);
+            if (second) v.uv1 = alphaProjected(a.uv1, first.uv1, last.uv1, w, rhw.xyz, d);
+            if (third) v.uv2 = alphaProjected(a.uv2, first.uv2, last.uv2, w, rhw.xyz, d);
             return;
         }
+        // Pixel programs use their ordinary affine coordinates.
+        bool refine = !directDXT5 && m.s.test;
         float4 hi = float4(float3(e >> 16) * 65536.f, 0.f);
         float4 lo = float4(float3(e & 65535L), 0.f);
-        v.uv = alphaUV(a.uv, first.uv, last.uv, w, hi, lo, inverse);
-        if (activeStage(m.second)) v.uv1 = alphaUV(a.uv1, first.uv1, last.uv1, w, hi, lo, inverse);
-        if (activeStage(m.third)) v.uv2 = alphaUV(a.uv2, first.uv2, last.uv2, w, hi, lo, inverse);
+        v.uv = alphaUV(a.uv, first.uv, last.uv, w, hi, lo, inverse, refine);
+        if (second) v.uv1 = alphaUV(a.uv1, first.uv1, last.uv1, w, hi, lo, inverse, refine);
+        if (third) v.uv2 = alphaUV(a.uv2, first.uv2, last.uv2, w, hi, lo, inverse, refine);
     }
     fragment RasterColor rs8AlphaFragment(MeshInput srcIn [[stage_in]], RasterColor pixel,
                                            bool front [[front_facing]], uint face [[primitive_id]],
@@ -304,7 +333,10 @@
         bool snappedZ = m.s.z == 1 && !m.output.slope && all(shift == 0.f);
         int2 point = int2(uint2(v.position.xy))*256;
         alphaInterpolate(v, g, point, m, src, indices + 3u*face, state, z, snappedZ);
-        if (!m.depth.d24s8 && m.s.z && !compare(m.s.compareZ, z, pixel.value.y)) return pixel;
+        // Alpha rejection must precede stencil FAIL and ZFAIL updates.
+        // With stencil disabled the fragment can only lose a depth test.
+        if (m.s.z && (!m.depth.d24s8 || (m.depth.d24s8 == 1 && !m.depth.func)) &&
+            !compare(m.s.compareZ, z, m.depth.d24s8 ? pixel.value.y >> 8 : pixel.value.y)) return pixel;
         meshColors(v, m.s);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
         float4 color;

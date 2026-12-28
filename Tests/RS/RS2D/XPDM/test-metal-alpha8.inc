@@ -115,8 +115,10 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
                       .u = 3, .v = 3, .min = 2, .mag = 2, .mip = 1}},
         .image = {.width = 2, .height = 1, .levels = 1, .format = RS8_8888,
                   .offset = {XPDM_HEAP}, .pitch = {8}}};
-    d.pixels[XPDM_HEAP/4] = 0x00ffffff;
-    d.pixels[XPDM_HEAP/4+1] = 0xfdffffff;
+    // With no alpha test, make one ULP in U visible in the RGB result
+    // instead. At the midpoint linear filtering gives 126.5 exactly.
+    d.pixels[XPDM_HEAP/4] = test ? 0x00ffffff : 0xff000000;
+    d.pixels[XPDM_HEAP/4+1] = test ? 0xfdffffff : 0xfffdfdfd;
     RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
     RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
     for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
@@ -124,8 +126,9 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     t.projection[14] = 0xbc000000; // Z = W - 1/128
     RS8PSState ps = {0};
     if (pixel) {
-        // TEX t0, MOV r0,t0. Both sides of the DXT5 block have
-        // white colour, with alpha 0 on the left and 253 on the right.
+        // TEX t0, MOV r0,t0. Alpha runs from 0 to 253. In the D24
+        // opaque case use red on the left and blue on the right so
+        // the colour also straddles an 8-bit rounding threshold.
         assert(program);
         RS8PSCode fn = {.size = 5, .code = {66, 0xb00f0000, 1, 0x800f0000, 0xb0e40000}};
         assert(rs8_ps_decode(&ps.program, &fn));
@@ -136,7 +139,8 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
         for (unsigned i = 0; i < 16; ++i)
             if (i & 2) a |= UINT64_C(1) << (16 + i*3);
         memcpy(d.pixels + XPDM_HEAP/4, &a, 8);
-        d.pixels[XPDM_HEAP/4 + 2] = 0xffffffff;
+        d.pixels[XPDM_HEAP/4 + 2] = test || !packed ? 0xffffffff : 0x001ff800;
+        d.pixels[XPDM_HEAP/4 + 3] = test || !packed ? 0 : 0x50505050;
         q.image = (RS8Image){0};
     }
     if (packed) q.op |= RS8_D24S8;
@@ -155,7 +159,11 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
         v[1] = (1-y*2/W)*w;
         v[2] = program ? w - 1.f/128 : w;
         if (program) v[3] = w;
-        v[stride/4-2] = (j == 1 ? 1.f : .25f) + ((int)(i%5)-2)*0x1p-23f;
+        // 2*U(left) + U(right) = 1.5 in both cases. Use non-powers
+        // of two for the opaque DXT5 case to distinguish w*(u*rw)
+        // from (w*rw)*u in a one-instruction pixel shader.
+        float u = pixel && packed && !test ? (j == 1 ? .875f : .3125f) : (j == 1 ? 1.f : .25f);
+        v[stride/4-2] = u + ((int)(i%5)-2)*0x1p-23f;
         v[stride/4-1] = .5f;
         ix[3*i+j] = 3*i + (j && (i&1) ? 3-j : j);
     }
@@ -176,11 +184,17 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     mesh_error = false;
     assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
     if (pixel && rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(true) == cached + 1);
-    unsigned hits = 0;
+    unsigned hits = 0, low = 0, high = 0;
     for (unsigned i = 0; i < F; ++i) for (unsigned y = 2; y <= 14; ++y) {
         unsigned at = (i/C*N+y)*cpu.view[0].stride + i%C*N + 16;
         hits += packed ? cpu.view[0].d24s8[at] != 0 : cpu.view[0].depth[at] != 0;
+        if (packed && !test) {
+            unsigned blue = cpu.view[0].xrgb[at] & 255;
+            low += blue == (pixel ? 127u : 126u);
+            high += blue == (pixel ? 128u : 127u);
+        }
     }
+    if (packed && !test) assert(low && high && low + high == 13*F);
     if (test) assert(hits > 1000 && hits < 2400);
     else assert(hits == 13*F);
     assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
@@ -266,6 +280,81 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws)
         }
     }
     assert(hits == 21696 && colors == UINT32_MAX);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+    free(ref.gpu);
+}
+
+// Shallow Gouraud ramps vary across both axes. Alternate between a
+// visible draw and fully occluded draws with and without stencil. Even
+// a failed depth comparison can modify stencil after the alpha test.
+static void mesh_hidden_colour(bool replay)
+{
+    if (!replay && !rs8_metal_alpha_supported()) return;
+    enum { N = 32, C = 16, F = C*C, W = C*N };
+    typedef struct { float x, y, w; uint32_t diffuse, secondary; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB,
+        .cards = 1, .size = sizeof q, .width = W, .height = W, .vertices = 0x100000,
+        .bytes = 3*F*sizeof(Vertex), .stride = sizeof(Vertex), .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = F, .fvf = 0xc2,
+        .style = {.z = 1, .write_z = 1, .compare_z = 2, .compare = 7, .reference = 127,
+                  .shade = 2, .cull = 1, .fog_color = 0x214578, .stage = {.color=1, .alpha=1}}};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[10] = 0x3f000000;
+    Vertex *vertex = (Vertex *)input;
+    uint16_t *index = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < F; ++i) for (unsigned j = 0; j < 3; ++j) {
+        float x = (i%C)*N + (j == 1 ? 31 : 1);
+        float y = (i/C)*N + (j == 2 ? 31 : 1);
+        float w = (1.f + i/128.f) * (j == 1 ? 2.f : 1.f);
+        unsigned rgb = j == 0 ? 0x244770 : j == 1 ? 0xf37921 : 0x63a9fe;
+        unsigned fog = (i + j*79) & 255;
+        vertex[3*i+j] = (Vertex){(x*2/W-1)*w, (1-y*2/W)*w, w,
+                                 rgb | (i & 1 ? 0xff000000 : 0), fog<<24};
+        index[3*i+j] = 3*i + (j && (i&2) ? 3-j : j);
+    }
+    for (unsigned pass = 0; pass < 5; ++pass) {
+        bool hidden = pass >= 2;
+        q.style.test = hidden;
+        q.style.fog = pass == 1;
+        RS8Target gpu, cpu;
+        assert(rs8_target(&gpu,NULL,1,&d,&q) && rs8_target(&cpu,NULL,1,&ref,&q));
+        if (pass >= 3) gpu.depth = (RS8Depth9){1, pass == 3 ? 8 : 1, 6, 3, 2, 0x63, 255, 255};
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+            unsigned at = y * gpu.view[0].stride + x;
+            gpu.view[0].d24s8[at] = hidden ? 0x5a : 0xffffff5a;
+            gpu.view[0].xrgb[at] = 0x123456;
+        }
+        memcpy(ref.gpu, d.gpu, ND2_GPU_BYTES);
+        unsigned cached = rs8_metal_alpha_hits(false);
+        assert(rs8_mesh_triangles(&d, &gpu, &t, NULL));
+        assert(rs8_queue.materials == 1 && rs8_queue.mesh_bytes);
+        RS8Queue copy = rs8_queue;
+        copy.view[0] = cpu.view[0];
+        assert(rs8_mesh_recover(&copy, 0));
+        RS8Stats before = rs8_stats;
+        mesh_error = replay;
+        rs8_flush();
+        mesh_error = false;
+        assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
+        if (rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(false) == cached + 1);
+        assert(!memcmp(ref.gpu, d.gpu, ND2_GPU_BYTES));
+        for (unsigned i = 0; i < F; ++i) {
+            unsigned at = (N*(i/C)+5)*gpu.view[0].stride + N*(i%C)+6;
+            unsigned ds = gpu.view[0].d24s8[at];
+            unsigned stencil = pass < 3 || !(i & 1) ? 0x5a : pass == 3 ? 0x63 : 0xa5;
+            assert((ds & 255) == stencil && (ds >> 8) == (hidden ? 0 : 0x800000));
+            assert((gpu.view[0].xrgb[at] == 0x123456) == hidden);
+        }
+    }
     free(input);
     free(d.pixels);
     free(d.gpu);

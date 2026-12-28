@@ -1517,6 +1517,8 @@ int main(void)
     // 64 bytes. The next draw must not switch depth planes alone.
     mesh_clipped_ps14(false, false, 456);
     puts("RS-GPU ps_1_4: clipped T5, D24, cache exhaustion and recovery OK");
+    mesh_hidden_colour(false);
+    mesh_hidden_colour(true);
     mesh_alpha_batch(false, false);
     mesh_alpha_batch(true, false);
     mesh_alpha_batch(false, true);
