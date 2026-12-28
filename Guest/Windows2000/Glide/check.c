@@ -114,6 +114,15 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
         if (depth_test && at == 43 && rgba == 0xff00ff00) p[i].oow = i & 1 ? 1.f : .125f;
         if (depth_test && at == 45 && rgba == 0xffff0000) p[i].ooz += i & 1 ? 32.f : 0.f;
         p[i].uv[0] = (Projected){u * q, v * q, 0};
+        if (at == 8) {
+            // Clip halfway across a perspective-mapped quad. The
+            // left edge's small negative S/W keeps U below 1/2
+            // at every pixel centre. Losing it selects green.
+            if (!(i & 1)) p[i].x -= SIDE;
+            p[i].oow = (i & 1) ? 1.f : 0x1p-26f;
+            float s = (i & 1) ? 128.f : -61440.f * 256.f;
+            p[i].uv[0] = (Projected){s * p[i].oow, v * p[i].oow, 0};
+        }
         if ((lod_test || detail_test || multibase_test) && at >= 40) {
             p[i].uv[0].s = (i & 1) ? u : 0;
             p[i].uv[1] = (Projected){p[i].uv[0].s, 0, 1};
@@ -511,7 +520,16 @@ static BOOL scene(void)
     grClipWindow(0, 0, 0, 0);
     grTexSource(0, ~0u, 3, &map);
     grGlideSetState(saved);
-    for (unsigned i = 0; i < 4; ++i)
+    grTexFilterMode(0, 0, 0); // The previous frame left bilinear filtering on.
+    grClipWindow(LEFT, 0, width, width * 3 / 4);
+    WORD saved_cw;
+    __asm__ volatile ("fnstcw %0" : "=m"(saved_cw) : : "memory");
+    WORD single = saved_cw & ~0x0300u;
+    __asm__ volatile ("fldcw %0" : : "m"(single) : "memory");
+    draw(8, 0xffffffff, 0, .25f, 64, 64, FALSE);
+    __asm__ volatile ("fldcw %0" : : "m"(saved_cw) : "memory");
+    grClipWindow(0, 0, width, width * 3 / 4);
+    for (unsigned i = 1; i < 4; ++i)
         draw(8 + i, 0xffffffff, 0, .25f, (i & 1) ? 192 : 64, (i & 2) ? 192 : 64, FALSE);
     grColorCombine(1, 0, 0, 0, FALSE);
     tile(12, 0xff0000ff);

@@ -20,8 +20,20 @@ static inline GlideVertex crossing(const GlideVertex *start_vertex, const GlideV
 {
     TL a = start_vertex->v, b = end_vertex->v;
     float t = (float)fraction;
-    float q = a.rhw + (b.rhw - a.rhw) * t;
-    float w = q > 0 ? t * b.rhw / q : t;
+    // Interpolate S/W, T/W and Q, then divide. A weight rounded to
+    // one would lose a small but visible contribution from the other
+    // endpoint when the application uses single-precision x87.
+    double qa = (1. - fraction) * a.rhw, qb = fraction * b.rhw;
+    double q = a.rhw == b.rhw ? a.rhw : qa + qb;
+    float u = a.u, v = a.v;
+    if (a.rhw == b.rhw || q <= 0) {
+        u = (float)(a.u + ((double)b.u - a.u) * fraction);
+        v = (float)(a.v + ((double)b.v - a.v) * fraction);
+    } else if (u != b.u || v != b.v) {
+        double inverse = 1. / q;
+        u = (float)((qa * a.u + qb * b.u) * inverse);
+        v = (float)((qa * a.v + qb * b.v) * inverse);
+    }
     // Flat colours are common on textured geometry. Preserve their
     // exact codes without six guest x87 conversions per intersection.
     uint32_t rgba = a.color, specular = a.specular;
@@ -40,11 +52,12 @@ static inline GlideVertex crossing(const GlideVertex *start_vertex, const GlideV
     float x = edge, y = edge;
     if (axis) x = (float)(a.x + ((double)b.x - a.x) * fraction);
     else y = (float)(a.y + ((double)b.y - a.y) * fraction);
-    GlideVertex cut = {.v = {x, y, a.z + (b.z - a.z) * t, q, rgba, specular,
-                             a.u + (b.u - a.u) * w, a.v + (b.v - a.v) * w}};
+    GlideVertex cut = {.v = {x, y, a.z + (b.z - a.z) * t, (float)q, rgba, specular, u, v}};
     if (window->second) {
         Projected p = start_vertex->second, r = end_vertex->second;
-        cut.second = (Projected){p.s + (r.s - p.s)*t, p.t + (r.t - p.t)*t, p.q + (r.q - p.q)*t};
+        cut.second = (Projected){(float)(p.s + ((double)r.s - p.s)*fraction),
+                                 (float)(p.t + ((double)r.t - p.t)*fraction),
+                                 (float)(p.q + ((double)r.q - p.q)*fraction)};
     }
     if (window->fog)
         cut.fog = start_vertex->fog + (end_vertex->fog - start_vertex->fog) * t;

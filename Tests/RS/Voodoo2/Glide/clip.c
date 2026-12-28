@@ -80,6 +80,38 @@ static void varyings(void)
     assert(p[0].v.x == -.5f && p[3].v.x == -.5f);
 }
 
+// The left crossing lies halfway down each edge. The first TMU
+// carries (u,v), the second (u*q,v*q,q). Both must see the same
+// position even when the first endpoint has a small reciprocal W.
+static void texture_crossing(void)
+{
+    const float weights[] = {1.f, 0x1p-4f, 0x1p-12f, 0x1p-20f, 0x1p-26f, 0x1p-36f};
+    for (unsigned i = 0; i < sizeof weights / sizeof *weights; ++i) {
+        float q = weights[i];
+        GlideVertex src[7] = {vertex(-4.5f, 4), vertex(3.5f, 8), vertex(3.5f, 24)};
+        GlideVertex work[7], *p = src;
+        src[0].v.rhw = q;
+        src[0].v.u = 61440;
+        src[0].v.v = -24576;
+        for (unsigned j = 0; j < 3; ++j) {
+            TL v = src[j].v;
+            src[j].second = (Projected){v.u*v.rhw, v.v*v.rhw, v.rhw};
+        }
+        assert(clip_convex(&p, work, 3, 7, &window) == 4);
+        double u = (61440.*q + .25)/(q + 1.);
+        double v = (-24576.*q + .5)/(q + 1.);
+        for (unsigned j = 0; j < 2; ++j) {
+            TL t = p[j].v;
+            Projected s = p[j].second;
+            assert(t.x == -.5f && t.rhw == s.q);
+            assert(fabs(t.u - u) <= FLT_EPSILON*fabs(u));
+            assert(fabs(t.v - v) <= FLT_EPSILON*fabs(v));
+            assert(fabs(t.u*t.rhw - s.s) <= 2.f*FLT_EPSILON*fabs(s.s));
+            assert(fabs(t.v*t.rhw - s.t) <= 2.f*FLT_EPSILON*fabs(s.t));
+        }
+    }
+}
+
 static void rectangles(void)
 {
     // Each axis can be completely before, overlapping either side,
@@ -129,6 +161,7 @@ int main(void)
 {
     rounding();
     varyings();
+    texture_crossing();
     rectangles();
     return 0;
 }
