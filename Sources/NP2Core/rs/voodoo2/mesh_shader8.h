@@ -192,10 +192,11 @@
         uint material [[flat]];
         uint wide [[flat]];
         uint sprite [[flat]];
-        float3 center [[flat]];
+        float4 center [[flat]];
     };
     vertex PointOutput rs8PointVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
-                                      constant RS8MeshState &c [[buffer(1)]]) {
+                                      constant RS8MeshState &c [[buffer(1)]],
+                                      constant float2 &shift [[buffer(7)]]) {
         float4 eye;
         MeshOutput v = meshAttributes(id, raw, c, eye);
         float size = c.point.x;
@@ -208,13 +209,30 @@
         size = clamp(size, c.point.y, c.point.z);
         // The viewport includes a 128 px guard on each side. Clip
         // only behind the eye or past near/far, then scissor the square.
-        float2 ndc = v.position.xy / v.position.w;
-        float2 center = c.viewport.xy + (float2(ndc.x,-ndc.y) + 1.f) * c.viewport.zw;
-        v.position.xy *= c.guard.xy;
-        if (!(size > 0) || !all(isfinite(v.position)) || v.position.w <= 0.f)
+        float3 ndc = v.position.xyz / v.position.w;
+        float2 xy = (c.viewport.xy - .5f) + (float2(ndc.x,-ndc.y) + 1.f) * c.viewport.zw;
+        float depth = fma(c.guard.w - c.guard.z, saturate(ndc.z), c.guard.z);
+        // Treat a sprite as a square on the D3D sample grid. Compute
+        // the half-open range of covered pixels for this sample, then
+        // put Metal's edges safely between adjacent pixel centres.
+        // The two spans differ by at most one, so their mean diameter
+        // leaves a margin of at least 1/4 pixel on both axes.
+        // Round the four edges only once. TwoSum recovers the low
+        // bits when adding the radius first rounded to a grid tie.
+        float4 a = xy.xyxy * 256.f, b = size * float4(-128,-128,128,128);
+        float4 edge = a + b, addend = edge - a;
+        float4 residual = (a - (edge - addend)) + (b - addend);
+        float4 grid = round(edge), delta = edge - grid;
+        grid += select(float4(0.f), 2.f * delta, (abs(delta) == .5f) & (residual * delta > 0.f));
+        float4 bounds = ceil(grid * (1.f / 256.f) - shift.xyxy);
+        float2 from = bounds.xy, to = bounds.zw;
+        float2 span = to - from;
+        float2 center = (from + to) * .5f + shift - c.viewport.xy;
+        v.position.xy = (center - c.viewport.zw) * c.guard.xy * v.position.w;
+        if (!(size > 0) || any(span <= 0.f) || !all(isfinite(v.position)) || v.position.w <= 0.f)
             v.position = float4(0,0,-1,1);
-        return {v.position, max(1.f/16, size), v.diffuse, v.secondary, v.uv,
-                v.material, v.wide, uint(c.point.w), float3(center, size > 0.f ? 1.f/size : 0.f)};
+        return {v.position, max(1.f, (span.x + span.y) * .5f), v.diffuse, v.secondary, v.uv,
+                v.material, v.wide, uint(c.point.w), float4(xy, size > 0.f ? 1.f/size : 0.f, depth)};
     }
     // Interpolate Z and W-Z in homogeneous space. The common perspective
     // divisor cancels, even on a triangle with a vertex on the eye plane.
@@ -340,11 +358,14 @@
                                             device const uchar *ram [[buffer(2)]]) {
         // Native point_coord loses enough precision at exactly 0.5
         // to select the preceding texel on odd-sized sprites.
-        float2 uv = (point.position.xy - point.center.xy) * point.center.z + .5f;
+        float2 uv = (point.position.xy - .5f - point.center.xy) * point.center.z + .5f;
         MeshOutput v = {point.position, point.diffuse, point.secondary,
                         point.diffuse, point.secondary,
                         point.sprite ? uv : point.uv, float2(0.f), float2(0.f), point.material, point.wide,
                         float2(0.f), float2(0.f)};
+        // The hardware viewport can round D24 differently from Z/W.
+        // A whole point has the depth computed at its original center.
+        v.position.z = point.center.w;
         return meshShade(v, pixel, m, ram, false);
     }
     )

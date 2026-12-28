@@ -263,7 +263,8 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
     u->point = (MeshVec){size, lo, hi, !!p->sprite};
     u->attenuation = (MeshVec){a, b, k, p->scale ? (float)t->height : 0.f};
     u->viewport = (MeshVec){t->x + .5f, t->y + .5f, t->width * .5f, t->height * .5f};
-    u->guard = (MeshVec){t->width / (t->width + 256.f), t->height / (t->height + 256.f), 0, 0};
+    // Map the chosen pixel range back through the padded viewport.
+    u->guard = (MeshVec){2.f / (t->width + 256.f), -2.f / (t->height + 256.f), c.z0, c.z1};
     rs8_mesh_draws[i] = (RS8MeshDraw){offset, UINT32_MAX, q->count, 1,
         t->x, t->y, t->width, t->height, c.z0, c.z1, 0, false, false, q->count};
     copy.image = queue->map.materials[i].image;

@@ -247,6 +247,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         RS8Offset offset = rs8_offset(r->features >> RS8_POSITION_SHIFT);
         float shift[2] = {offset.x / 256.f, offset.y / 256.f};
         [e setFragmentBytes:shift length:sizeof shift atIndex:7];
+        [e setVertexBytes:shift length:sizeof shift atIndex:7];
         if (cached) {
             [e setFragmentBuffer:rs8_alpha_vertices offset:0 atIndex:4];
             [e setFragmentBuffer:rs8_mesh_data offset:0 atIndex:5];

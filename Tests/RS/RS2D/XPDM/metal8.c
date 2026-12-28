@@ -1466,6 +1466,10 @@ int main(void)
     puts("RS-GPU derivatives at shared edges, repeated UVs and guard-band mips exact on Metal and replay");
     mesh_target_alpha();
     puts("RS-GPU 1179648 ARGB pixels with common and separate blending, Metal indexed/projected, compute and replay exact");
+    for (unsigned samples = 1; samples <= 4; samples *= 2)
+        for (unsigned mode = 0; mode < 4; ++mode)
+            point_depth_grid(samples, mode & 1, mode & 2);
+    puts("RS-GPU point edges and D24, 3670016 samples exact on Metal and replay");
     point_grid(false, false, 1, false, 1);
     point_grid(true, false, 16, false, 1);
     point_grid(true, true, 1, false, 1);

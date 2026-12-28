@@ -9,13 +9,13 @@ static bool rs8_point_quad(const RS8Packet *q, const RS8Transform *t, RS8PSBatch
                            const RS8PSState *ps, const RS8Vertex *center, const RS8PSUV *tex,
                            float size, bool sprite, const RS8PointClip *planes)
 {
-    float x = center->x, y = center->y;
-    float left = x - size * .5f, top = y - size * .5f;
+    double x = center->x, y = center->y;
+    double left = x - size * .5, top = y - size * .5;
     // Clip the footprint, not the centre, retaining the fraction of
     // the texture visible at a sub-viewport edge. D3D8 samples at integers.
-    float l = fmaxf(left, t->x - .5f), u = fmaxf(top, t->y - .5f);
-    float r = fminf(x + size * .5f, t->x + t->width - .5f);
-    float b = fminf(y + size * .5f, t->y + t->height - .5f);
+    double l = fmax(left, t->x - .5), u = fmax(top, t->y - .5);
+    double r = fmin(x + size * .5, t->x + t->width - .5);
+    double b = fmin(y + size * .5, t->y + t->height - .5);
     if (!(l < r && u < b)) return true;
     RS8PointXY polygon[RS8_POINT_CORNERS] = {{l,u}, {r,u}, {r,b}, {l,b}};
     unsigned count = 4;
@@ -28,10 +28,12 @@ static bool rs8_point_quad(const RS8Packet *q, const RS8Transform *t, RS8PSBatch
         for (unsigned k = 0; k < 3; ++k) {
             unsigned index = count == 4 ? order[3*j + k] : k == 0 ? count - 1 : j + k - 1;
             v[k] = *center;
-            v[k].x = (float)polygon[index].x;
-            v[k].y = (float)polygon[index].y;
-            float s = (v[k].x - left) / size;
-            float h = (v[k].y - top) / size;
+            // Round each edge once. An edge just across a power of two
+            // can lose one bit if rounded to float before the grid.
+            v[k].x = (float)(round(polygon[index].x * RS8_GRID) / RS8_GRID);
+            v[k].y = (float)(round(polygon[index].y * RS8_GRID) / RS8_GRID);
+            float s = (float)((v[k].x - left) / size);
+            float h = (float)((v[k].y - top) / size);
             if (face) {
                 if (!sprite) face->v[k] = *tex;
                 else if (ps->model20 == 2) {
@@ -80,6 +82,9 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
                              bool program, bool dual, bool triple, const RS8PointDraw *call,
                              const uint8_t *source)
 {
+    // Match the separate multiply and add for XY in Metal. With a
+    // nonzero viewport origin, fusing them can cross a grid tie.
+#pragma clang fp contract(off)
     const RS8PointState *p = &call->state;
     const RS8VSDraw *draw = &call->shader.vertex;
     const RS8Dual *layers = &draw->triple.env.dual;
@@ -170,7 +175,7 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
             if (!rs8_finite(ndc)) return false;
             v.x = t->x + (1.f + ndc.x) * (.5f * t->width);
             v.y = t->y + (1.f - ndc.y) * (.5f * t->height);
-            v.z = ctx.z0 + (ctx.z1 - ctx.z0) * ndc.z;
+            v.z = fmaf(ctx.z1 - ctx.z0, ndc.z, ctx.z0);
             v.diffuse = rs8_pack(clip.diffuse);
             v.secondary = rs8_pack(clip.secondary);
             v.fog = clip.fog;

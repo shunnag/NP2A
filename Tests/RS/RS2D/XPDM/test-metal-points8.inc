@@ -95,3 +95,110 @@ static void point_grid(bool wide, bool recovery, unsigned draws, bool tint, unsi
     free(cpu);
     free(d.gpu);
 }
+
+// Each point has a different W. Put its sides at or near a 1/512-pixel
+// rounding boundary. The top and left edges own ties. Compute the covered
+// samples directly, without the CPU triangle rasterizer or a texture.
+static void point_depth_grid(unsigned samples, bool replay, bool subrange)
+{
+#pragma clang fp contract(off)
+    enum { W = 1024, H = 128, N = 64*8 };
+    typedef struct { float x, y, w, size; uint32_t color; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = malloc(samples * ND2_GPU_BYTES), .gpu_capacity = samples};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    memset(d.gpu, 0xff, samples * ND2_GPU_BYTES);
+    d.state.address = 0x100001;
+    RS8PointDraw call = {.state = {.minimum = 0x3f800000, .maximum = 0x43800000, .sprite = 1}};
+    RS8Model *m = &call.shader.vertex.triple.env.dual.model;
+    RS8Packet *q = &m->packet;
+    *q = (RS8Packet){.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof *q, .width = W, .height = H, .primitive = RS8_POINTS,
+        .vertices = 0x101000, .count = N, .stride = sizeof(Vertex), .fvf = 0x62, .bytes = N*sizeof(Vertex),
+        .style = {.cull = 1, .shade = 2, .z = 1, .write_z = 1, .compare_z = 4,
+                  .stage = {.color = 1, .alpha = 1}}};
+    RS8Target r;
+    assert(rs8_target(&r, NULL, 1, &d, q));
+    q->op = RS8_MODEL;
+    if (samples > 1) {
+        q->preserve_winding = 2;
+        r.aa = (samples == 4 ? RS8_AA4 : RS8_AA2) | (((1u << samples) - 1) << RS8_AA_SHIFT);
+    }
+    RS8Transform *t = &m->tl;
+    *t = subrange ? (RS8Transform){.x = 13, .y = 5, .width = 1000, .height = 116} :
+                    (RS8Transform){.width = W, .height = H};
+    for (unsigned i = 0; i < 4; ++i) t->world[5*i] = t->view[5*i] = 0x3f800000;
+    t->projection[0] = t->projection[5] = t->projection[11] = 0x3f800000;
+    t->projection[14] = 0x3f000000; // clip = (x, y, 0.5, w)
+    float lo = subrange ? .125f : 0.f, hi = subrange ? .875f : 1.f;
+    memcpy(&t->near_z, &lo, 4);
+    memcpy(&t->far_z, &hi, 4);
+    assert(sizeof call + 1 <= 4096);
+    memcpy(input + 1, &call, sizeof call);
+    Vertex *p = (Vertex *)(input + 4096);
+    for (unsigned i = 0; i < N; ++i) {
+        const float sizes[] = {3.f, 4.5f, 2.3f, 4.75f, 1.875f, 1.05f, 2.601f, 3.4f};
+        float size = sizes[i % 8];
+        float w = .53125f + i * .01171875f;
+        float bias = (i % 3) * (1.f/32768) + 63.f/32768;
+        RS8Offset o = rs8_offset(i % 7);
+        float x = (i%64)*16 + 6 + size*.5f + bias + o.x/256.f;
+        float y = (i/64)*16 + 6 + size*.5f + bias + o.y/256.f;
+        // Straddle 512, check native point expansion near the top and
+        // at the centre, and put an edge on a negative sample position.
+        switch (i) {
+        case 160: size = 4.5f; x = 511.75f + 63.f/32768; break;
+        case 225: size = 4.5f; x = 509.71875f - 1.f/32768; break;
+        case 39: size = 4.5f; y = 1.71875f; break;
+        case 64: size = 4.5f; x = 2.25f - .375f + 1.f/512; break;
+        case 128: size = 4.5f; x = 1.f/512 - .375f - 2.25f; break;
+        }
+        p[i] = (Vertex){((x-t->x)*2/t->width - 1)*w, (1 - (y-t->y)*2/t->height)*w,
+                        w, size, 0xff325400u + i};
+    }
+    RS8Stats before = rs8_stats;
+    mesh_error = replay;
+    assert(rs8_mesh_points(&d, &r));
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.replays == before.replays + replay*samples && rs8_stats.refused == before.refused);
+    assert(rs8_stats.points == before.points + (replay ? 0 : N*samples));
+    unsigned errors = 0;
+    uint32_t *expect = malloc(W*H*2*sizeof *expect);
+    assert(expect);
+    for (unsigned pass = 0; pass < samples; ++pass) {
+        RS8View view = rs8_sample_view(r.view[0], pass);
+        RS8Offset o = rs8_offset(samples == 1 ? 0 : rs8_position(r.aa, pass));
+        memset(expect, 0xff, W*H*2*sizeof *expect);
+        for (unsigned i = 0; i < N; ++i) {
+            Vertex v = p[i];
+            float x = t->x + (1 + v.x/v.w) * (.5f*t->width);
+            float y = t->y + (1 - v.y/v.w) * (.5f*t->height);
+            float z = fmaf(hi-lo, .5f/v.w, lo);
+            uint32_t depth = (uint32_t)round(z*16777215.);
+            int left = (int)round((x - v.size*.5) * 256), top = (int)round((y - v.size*.5) * 256);
+            int right = (int)round((x + v.size*.5) * 256), bottom = (int)round((y + v.size*.5) * 256);
+            for (int j = (int)y-3; j <= (int)y+3; ++j) for (int k = (int)x-3; k <= (int)x+3; ++k) {
+                if ((unsigned)k - t->x >= t->width || (unsigned)j - t->y >= t->height ||
+                    k*256 + o.x < left || k*256 + o.x >= right ||
+                    j*256 + o.y < top || j*256 + o.y >= bottom) continue;
+                expect[j*W+k] = v.color;
+                expect[W*H+j*W+k] = (depth << 8) | 255;
+            }
+        }
+        for (unsigned i = 0; i < W*H; ++i) {
+            unsigned pos = i/W*view.stride + i%W;
+            if (!((view.xrgb[pos] ^ expect[i]) & 0xffffff) && view.d24s8[pos] == expect[W*H+i]) continue;
+            if (errors++ < 3)
+                fprintf(stderr, "point %u/%u replay=%d subrange=%d (%u,%u) %08x/%08x expected %08x/%08x\n",
+                        pass, samples, replay, subrange, i%W, i/W, view.xrgb[pos], view.d24s8[pos],
+                        expect[i], expect[W*H+i]);
+        }
+    }
+    assert(!errors);
+    free(expect);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
