@@ -687,6 +687,7 @@ static void check_clear_planes(ND2 *d, RS8Packet q)
 #include "test-aniso8.inc"
 #include "test-points8.inc"
 #include "test-lines8.inc"
+#include "test-polygon8.inc"
 #include "test-skin8.inc"
 #include "test-planes9.inc"
 
@@ -839,6 +840,7 @@ static void integrated_gpu(void)
     check_aniso8();
     point_draw(&d);
     line_draw(&d);
+    polygon_draw(&d);
     assert(issue8(&d, &q, RS8_SKIN_PROBE) == ND2_OK);
     skin_draw(&d);
     check_planes9(&d);

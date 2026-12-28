@@ -440,6 +440,31 @@ int main(void)
         assert(!pushes && commands(&f, p, header + 112, &ref, &error) && pushes == 1);
         assert(q->primitive == RS8_FAN && q->bytes == 112 && !q->indices && q->count == 2);
         assert(q->vertices == address8(p + header) && !(q->vertices & 3));
+#ifdef RS_XPDM_GPU
+        pushes = 0;
+        f.fill = 2;
+        assert(!commands(&f, p, header + 112, &ref, &error) && !pushes);
+        f.polygon_fill = TRUE;
+        assert(commands(&f, p, header + 112, &ref, &error) && pushes == 1);
+        assert(q->primitive == RS8_WIRE_FAN && q->index_stride == 7 && !q->indices);
+        for (unsigned kind = RS8_SINGLE; kind <= RS8_FAN; ++kind) {
+            p[0] = kind == RS8_SINGLE ? 18 : kind == RS8_STRIP ? 19 : 21;
+            p[2] = 1;
+            p[4] = 0;
+            for (f.fill = 1; f.fill <= 4; ++f.fill) {
+                pushes = 0;
+                if (f.fill == 4) {
+                    assert(!commands(&f, p, 6, &v, &error) && !pushes);
+                } else {
+                    assert(commands(&f, p, 6, &v, &error) && pushes == 1);
+                    unsigned fill = f.fill == 1 ? RS8_FILL_POINT : f.fill == 2 ? RS8_FILL_WIRE : 0;
+                    assert(q->primitive == (kind | fill) && !q->index_stride && !q->indices);
+                }
+            }
+        }
+        f.fill = 3;
+        f.polygon_fill = FALSE;
+#endif
         pushes = 0;
     }
 #ifdef RS_XPDM_GPU

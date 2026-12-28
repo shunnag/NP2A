@@ -6,6 +6,7 @@
 static BOOL line_test;
 
 typedef struct { float x,y,z,w; DWORD color; } LineVertex;
+#include "polygon.h"
 
 static BOOL line_fvf(DWORD fvf)
 {
@@ -78,7 +79,7 @@ static BOOL line_pixels(LineSurface *surface)
     for (unsigned y = 0; ok && y < 64; ++y) {
         BYTE *row = (BYTE *)r.pBits + y*r.Pitch;
         for (unsigned x = 0; x < 128; ++x) {
-            DWORD rgb = line_rgb(x+16,y+16);
+            DWORD rgb = polygon_test ? polygon_rgb(x+16,y+16) : line_rgb(x+16,y+16);
             expected = bits == 16 ? ((rgb>>8)&0xf800) | ((rgb>>5)&0x7e0) | ((rgb>>3)&31) : rgb;
             actual = bits == 16 ? ((WORD *)row)[x] : ((DWORD *)row)[x] & 0xffffff;
             if (expected != actual) {
@@ -93,7 +94,7 @@ static BOOL line_pixels(LineSurface *surface)
     }
     TRY("Unlock lines", surface->lpVtbl->UnlockRect(surface));
     if (!ok) {
-        operation = "Line coverage";
+        operation = polygon_test ? "Polygon coverage" : "Line coverage";
         hr = E_FAIL;
     }
     return ok;
@@ -127,7 +128,7 @@ static BOOL check_lines(void)
     TRY("Line Z compare", dev->lpVtbl->SetRenderState(dev, D3DRS_ZFUNC, D3DCMP_LESS));
     if (!line_fvf(D3DFVF_XYZRHW | D3DFVF_DIFFUSE)) return FALSE;
     TRY("Begin lines", dev->lpVtbl->BeginScene(dev));
-    BOOL ok = line_scene();
+    BOOL ok = polygon_test ? polygon_scene() : line_scene();
     HRESULT end = dev->lpVtbl->EndScene(dev);
     if (!ok) return FALSE;
     TRY("End lines", end);

@@ -982,8 +982,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
                  q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
+    unsigned fill = drawing ? rs8_polygon_fill(q.primitive) : 0;
+    if (fill && (!d->gpu || pair || q.style.z > 1)) return ND2_INVALID;
     bool line = drawing && rs8_is_line(q.primitive);
-    if (line) {
+    if (line || fill == RS8_FILL_POINT) {
         if (!d->gpu || pair) return ND2_INVALID;
         q.style.bias = 0;
     }
@@ -1044,7 +1046,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         }
         if ((r.output.bias & 0x7f800000) == 0x7f800000 ||
             (r.output.slope & 0x7f800000) == 0x7f800000) return ND2_INVALID;
-        if (q.primitive == RS8_POINTS || line) r.output.bias = r.output.slope = 0;
+        if (q.primitive == RS8_POINTS || line || fill == RS8_FILL_POINT) r.output.bias = r.output.slope = 0;
         q.output = r.output.channels;
     } else if (drawing && q.style.blend &&
                (q.style.source >= 14 || q.style.destination >= 14)) return ND2_INVALID;
@@ -1221,7 +1223,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
 #ifdef RS8_METAL
         // User planes are evaluated before projection on the host.
         // The clipped triangles still enter the regular Metal queue.
-        if (!line && !pair && !r.planes && !r.counting && !multi && ((program && q.primitive != RS8_POINTS &&
+        if (!fill && !line && !pair && !r.planes && !r.counting && !multi && ((program && q.primitive != RS8_POINTS &&
                        rs8_mesh_triangles(d, &r, &data->model.tl, &draw.binding)) ||
                       (q.op == RS8_MODEL && (q.primitive == RS8_POINTS ? rs8_mesh_points(d, &r) :
                                             rs8_mesh_triangles(d, &r, &data->model.tl, NULL))) ||
@@ -1234,18 +1236,25 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         }
 #endif
         bool vs20 = false;
-        if (q.primitive == RS8_POINTS || line) {
-            RS8PSBatch points = {.budget = RS8_AREA_LIMIT, .planes = r.planes};
+        if (q.primitive == RS8_POINTS || line || fill) {
+            RS8PSBatch points = {.budget = RS8_AREA_LIMIT, .planes = r.planes,
+                .slope = fill == RS8_FILL_WIRE ? rs8_float(r.output.slope) : 0.f,
+                .constant = rs8_float(r.output.bias)};
             if (!rs8_points(d, &q, &points, NULL, program, dual, triple)) {
+                free(points.runs);
                 free(points.position);
                 return ND2_INVALID;
             }
-            verts = points.position;
-            r.skip_last = points.skip_last;
-            q.count = points.visible;
-            if (line && (program || (q.fvf & 14) != 4) && !rs8_limit_viewport(&r, &data->model.tl))
-                q.count = 0;
-            vs20 = points.vs20;
+            if ((line || fill == RS8_FILL_WIRE) && (program || (q.fvf & 14) != 4) &&
+                !rs8_limit_viewport(&r, &data->model.tl)) points.visible = 0;
+#ifdef RS8_METAL
+            rs8_stats.draws++;
+            if (points.vs20) ++rs8_stats.vs20_draws;
+#endif
+            rs8_submit_expanded(&r, &q, NULL, &points);
+            free(points.runs);
+            free(points.position);
+            break;
         } else if (program || q.op == RS8_MODEL || q.op == RS8_DUAL_MODEL ||
                    q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL) {
             verts = program ? rs8_vs_vertices(d, &q, &draw, &vs20, r.planes)
@@ -1263,12 +1272,8 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             rs8_stats.direct += q.count;
 #endif
             rs8_flush();
-            for (unsigned i = 0; i < q.count; ++i) {
-                rs8_triangle(&r, verts + i * 3);
-                if (r.skip_last) ++r.skip_last;
-            }
+            for (unsigned i = 0; i < q.count; ++i) rs8_triangle(&r, verts + i * 3);
         }
-        r.skip_last = NULL;
         free(verts);
         break;
     }

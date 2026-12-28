@@ -40,6 +40,11 @@ enum {
     RS8_STREAMS = 8, RS8_FIELDS = 16,
     RS8_SINGLE = 1, RS8_STRIP, RS8_FAN, RS8_POINTS,
     RS8_LINES, RS8_LINE_STRIP, RS8_LINES_LAST, RS8_LINE_STRIP_LAST, RS8_MAX_POINT_SIZE = 256,
+    // Combine with SINGLE, STRIP or FAN. The original topology and
+    // orientation are needed for clipping, culling and slope bias.
+    RS8_FILL_POINT = 16, RS8_FILL_WIRE = 32,
+    // TRIANGLEFAN_IMM carries the 32-bit perimeter mask in index_stride.
+    RS8_WIRE_FAN = 64 | RS8_FAN,
     RS8_BUMP = 22, RS8_BUMP_LUMINANCE, RS8_DOT3,
     RS8_565 = 1, RS8_X1555, RS8_1555, RS8_4444, RS8_X8888, RS8_8888,
     RS8_V8U8, RS8_L6V5U5, RS8_X8L8V8U8,
@@ -60,6 +65,13 @@ enum {
 static inline unsigned rs8_is_line(unsigned kind)
 {
     return kind >= RS8_LINES && kind <= RS8_LINE_STRIP_LAST;
+}
+
+static inline unsigned rs8_polygon_fill(unsigned kind)
+{
+    if (kind == RS8_WIRE_FAN) return RS8_FILL_WIRE;
+    unsigned mode = kind & ~3u;
+    return (kind & 3u) && (mode == RS8_FILL_POINT || mode == RS8_FILL_WIRE) ? mode : 0;
 }
 
 // RS8_GATHER selects a descriptor in the NT driver instead of a user

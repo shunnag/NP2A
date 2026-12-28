@@ -327,7 +327,7 @@ static unsigned rs8_outside(RS8Vec p)
 
 // The seven ordinary clip bits are intersected across the corners.
 // A non-finite shader position invalidates any primitive that refers to it.
-enum { RS8_CLIP_NONFINITE = 1u << 7 };
+enum { RS8_CLIP_NONFINITE = 1u << 7, RS8_EDGE_SHIFT = 24, RS8_EDGE_MASK = 7u << RS8_EDGE_SHIFT };
 #include "vertex_program8.h"
 
 static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
@@ -562,7 +562,9 @@ static unsigned rs8_clip_attributes(const RS8Clip *v, unsigned count, RS8Clip *o
                 RS8Vec uv = before[in - v].t[j];
                 after[n - 1].t[j] = uv + (before[ex - v].t[j] - uv) * k;
             }
-            p->outside = 0;
+            // An intersection belongs only to original edges common
+            // to both vertices. Ordinary triangles carry no edge tags.
+            p->outside = (in->outside & ex->outside) & RS8_EDGE_MASK;
         }
         if (db >= 0) {
             if (n == RS8_CLIP_MAX) return RS8_CLIP_MAX + 1;

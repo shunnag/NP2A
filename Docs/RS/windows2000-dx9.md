@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.62の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.35が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)に対応します。
+このFDには0.8.63の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.36が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1200,7 +1200,7 @@ DDI 9 版 0.8.62 と DDI 8 版 0.7.35 は、対応する Mac 版で `D3DPT_LINEL
 で終点を省いても、色や奥行き、テクスチャの補間には元の端点を使います。
 Metal では境界に触れた画素の候補を広めに取り、実際に書き込むかを元の座標で判定します。
 マルチサンプルでは線に垂直な方向に幅 1 画素の長方形を作り、各サンプルの位置で判定します。
-単一サンプル用のアンチエイリアス線と三角形のワイヤーフレーム表示は未対応です。
+単一サンプル用のアンチエイリアス線は未対応です。三角形のワイヤーフレーム表示は次節で扱います。
 
 | Windows 2000 での実行 | 通常版の試験オプション | ソフトウェア頂点処理 |
 | --- | --- | --- |
@@ -1228,6 +1228,47 @@ DDI 9 版 0.8.62 で Direct3D 9 を試しました。各 API とも、ハード�
 [Metal の試験](../../Tests/RS/RS2D/XPDM/test-metal-lines8.inc)では
 2 倍・4 倍を含む 5,070 本で色と奥行きを CPU と比較し、投入後にゲスト側のメモリを書き換えて
 失敗からの再実行も検査します。65,535 本の折れ線は展開時の容量と終点の指定を確認します。
+
+### 0.8.63 のワイヤーフレームと点表示
+
+DDI 9 版 0.8.63 と DDI 8 版 0.7.36 は、Mac 版から `ND2_POLYGON_FILL` と
+`ND2_LINES` が返る場合に三角形リスト、ストリップ、ファンの
+[点・線・塗りつぶし](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dfillmode)
+を切り替えられます。旧版の Mac で点や線による三角形の表示を要求した場合はその要求を拒否します。
+
+[クリッピング](../../Sources/NP2Core/rs/voodoo2/lighting8.h)で元の辺を記録し、
+[面の向きと領域を判定](../../Sources/NP2Core/rs/voodoo2/polygon8.h)した後に、残った辺または元の頂点を展開します。
+切り口と、クリッピング後に分割した三角形の対角線は描きません。
+[添字付きリストの三辺](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2indexedtrianglelist)
+と[即値ファンの外周](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2trianglefan_imm)
+は DP2 の指定に従います。32 ビットの外周マスクを持つ即値ファンでは最大 30 枚です。
+通常のストリップは各三角形の共有辺も描きます。
+
+線で囲んだ三角形の[奥行き補正](https://learn.microsoft.com/en-us/windows/win32/direct3d9/depth-bias)
+はクリッピング後の面の傾きから求めます。両面ステンシルと Shader Model 3 の `VFACE` には
+展開前の面の向きを使います。切り口の扱いと面積 0 の面を裏とする規則は
+[後の Direct3D の公開仕様の 15.11〜15.13 節](https://microsoft.github.io/DirectX-Specs/d3d/archive/D3D11_3_FunctionalSpec.htm)
+を参考にしています。個々の DirectX 9 世代のカードとの全画素比較は行っていません。
+
+| Windows 2000 での実行 | ソフトウェア頂点処理での実行 | 通常版の試験オプション |
+| --- | --- | --- |
+| `A:\RSDX8 /polygon` | `A:\RSDX8 /swpolygon` | `--rsdx8-fd 13900 --rsdx8-polygon` |
+| `A:\RSDX9 /polygon` | `A:\RSDX9 /polygonsw` | `--rsdx9-fd 13900 --rsdx9-polygon` |
+
+ソフトウェア頂点処理は試験スクリプトで `--rsdx8-sw` または `--rsdx9-sw` を追加して選べます。
+[共通の試験](../../Guest/Windows2000/Voodoo2/polygon.h)では、裏向きの面、添字付きの線、
+幅 3 の点、通常の塗りつぶしに戻した後の矩形を 6 モードで計 49,152 画素照合します。
+Direct3D 9 の試験は DDI 9 と Shader Model 3 が必要です。
+表を白、裏を赤にする[シェーダー](../../Guest/Windows2000/Voodoo2/d3d9/ps30.inc)で
+線と点を照合します。開発中は裏向きの線を白で描く誤りがあり、640×480 の RGB565 では
+座標 (120, 28) が `F800` になるところで `FFFF` が返りました。
+修正後は Windows 2000 SP4 のハードウェア・ソフトウェア両方の頂点処理で CPU と Metal の検査を通過しました。
+同じ DDI 9 の `/ps30` と `/ps30sw` も各 759 画面、12,582,912 画素が一致しました。
+
+[CPU の検査](../../Tests/RS/RS2D/XPDM/test-polygon8.inc)は外周マスク 16 通りを
+フラットとグーローで試し、クリッピング後の色、傾き、末尾の不正な添字で部分的に描かないことも確認します。
+[Metal の検査](../../Tests/RS/RS2D/XPDM/test-metal-polygon8.inc)は 1、2、4 サンプルで
+計 1,152 枚の三角形を描画し、色と D24S8 を CPU と比較します。Metal の失敗による再実行も含みます。
 
 ### 固定機能とピクセルシェーダー 1 のマルチサンプル
 

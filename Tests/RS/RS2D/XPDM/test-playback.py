@@ -180,15 +180,17 @@ with TemporaryDirectory() as folder:
                     assert (n, calls, delta, refused) == (frames, draws, 0, 0)
 
     for d3d9, frames, draws, faces in ((False, 18, 216, 6912), (True, 24, 48, 96)):
-        for calls, extra in ((23, 216), (24, 214), (24, 218), (24, 216)):
-            (path / "log").write_text(f"RS8 ends={frames+6} draws={draws+calls} batches=6 "
-                                      f"metal={faces+extra} direct=0 replays=0 replayed=0 refused=0\n")
-            try:
-                app["check_raster"](path, 0, "metal", d3d9=d3d9, lines=True)
-            except SystemExit as error:
-                assert (calls < 24 or extra != 216) and "Incomplete RS8 draw stream" in str(error)
-            else:
-                assert calls == 24 and extra == 216
+        for mode, packets, expected in (("lines", 24, 216), ("polygon", 36 if d3d9 else 24, 444 if d3d9 else 252)):
+            for calls, extra in ((packets-1, expected), (packets, expected-2),
+                                 (packets, expected+2), (packets, expected)):
+                (path / "log").write_text(f"RS8 ends={frames+6} draws={draws+calls} batches=6 "
+                                          f"metal={faces+extra} direct=0 replays=0 replayed=0 refused=0\n")
+                try:
+                    app["check_raster"](path, 0, "metal", d3d9=d3d9, **{mode: True})
+                except SystemExit as error:
+                    assert (calls < packets or extra != expected) and "Incomplete RS8 draw stream" in str(error)
+                else:
+                    assert calls == packets and extra == expected
         for probe, count, triangles in (("lockz", 6, 2), ("pixel_fog", 48, 16)):
             for calls in (0, count - 1, count, count + 1):
                 (path / "log").write_text(f"RS8 ends={frames+6} draws={draws+calls} batches=6 "
@@ -772,10 +774,9 @@ with TemporaryDirectory() as folder:
         fog = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "fog", opt + "sw"])
         assert getattr(fog, f"rsdx{version}_mode") == "fog" and getattr(fog, f"rsdx{version}_sw")
         assert not any(getattr(fog, "rsdx9_" + name) for name in app["DX9_PROBES"])
-        lines = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "lines", opt + "sw"])
-        assert getattr(lines, f"rsdx{version}_mode") == "lines" and getattr(lines, f"rsdx{version}_sw")
-        aa = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aa", opt + "sw"])
-        assert getattr(aa, f"rsdx{version}_mode") == "aa" and getattr(aa, f"rsdx{version}_sw")
+        for probe in ("lines", "polygon"):
+            edge = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + probe, opt + "sw"])
+            assert getattr(edge, f"rsdx{version}_mode") == probe and getattr(edge, f"rsdx{version}_sw")
         tx = app["options"]([*base_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aatex", opt + "sw"])
         assert getattr(tx, f"rsdx{version}_mode") == "aatex" and getattr(tx, f"rsdx{version}_sw")
         win = app["options"]([*window_args, opt + "fd", "13900", "--llvm-mingw", folder, opt + "aawin", opt + "sw"])
@@ -978,6 +979,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fprt"], b"--rsdx9-fprt requires"),
         (["--rsdx9-fpmrt"], b"--rsdx9-fpmrt requires"),
         (["--rsdx9-lockz"], b"--rsdx9-lockz requires"),
+        (["--rsdx9-polygon"], b"--rsdx9-polygon requires"),
         (["--rsdx9-lines"], b"--rsdx9-lines requires"),
         (["--rsdx9-fog"], b"--rsdx9-fog requires"),
         (["--rsdx9-aa"], b"--rsdx9-aa requires"),
@@ -1018,6 +1020,7 @@ with TemporaryDirectory() as folder:
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),
+        (["--rsdx9-polygon", "--rsdx9-lines"], b"--rsdx9-polygon requires"),
         (["--rsdx9-lines", "--rsdx9-fog"], b"--rsdx9-lines requires"),
         (["--rsdx9-fog", "--rsdx9-lockz"], b"--rsdx9-fog requires"),
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),

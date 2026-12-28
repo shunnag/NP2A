@@ -279,6 +279,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->glide_fog = primary->glide_fog;
         owner->glide_dither = primary->glide_dither;
         owner->lines = primary->lines;
+        owner->polygon_fill = primary->polygon_fill;
         owner->last_pixel = TRUE;
         owner->table_fog = primary->table_fog;
         owner->ps13 = primary->ps13;

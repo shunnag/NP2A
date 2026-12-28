@@ -261,6 +261,35 @@ static void ps_math30(ND2 *d)
             if (i%3 == 0) assert(verts[i].rw == .5f);
         }
     }
+    // The generated triangles have positive winding before the
+    // original face is applied. The packed SM3 vFace lane must change
+    // with the source triangle, including wire end caps and point sprites.
+    for (unsigned flip=0; flip<2; ++flip) for (unsigned points=0; points<2; ++points) {
+        RS8PSBatch fill = {.budget=8192};
+        RS8PointState state = {.sprite=1};
+        target.preserve_winding = 0;
+        target.primitive = points ? RS8_POINTS : RS8_LINES;
+        target.count = 1;
+        RS8LineEnd original[3] = {
+            {.v={.x=8,.y=8,.rw=1}, .tex=uv},
+            {.v={.x=32,.y=8,.rw=1}, .tex=uv},
+            {.v={.x=8,.y=32,.rw=1}, .tex=uv}
+        };
+        unsigned order[] = {0,flip ? 2u : 1u,flip ? 1u : 2u};
+        const unsigned tags[] = {5,3,6};
+        const float sizes[] = {3,3,3};
+        assert(rs8_fill_triangle(&ctx, &fill, &s.base, &state, original, tags, sizes, 3, order, 7, 1, true));
+        assert(fill.visible >= 6);
+        for (unsigned i=0; i<fill.visible; ++i) {
+            const RS8Vertex *v = fill.position + 3*i;
+            assert(((v[1].x-v[0].x)*(v[2].y-v[0].y) < (v[2].x-v[0].x)*(v[1].y-v[0].y)) == flip);
+            assert(fill.face[i].lod.w == (flip ? -1.f : 1.f));
+            for (unsigned j=0; j<3; ++j)
+                assert(fill.face[i].v[j].t[9].z == .75f);
+        }
+        free(fill.position);
+        free(fill.face);
+    }
     screen.stride -= 4;
     assert(!rs8_screen_offsets(&screen, offsets));
     screen.fvf ^= 64;

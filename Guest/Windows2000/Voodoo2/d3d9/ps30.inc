@@ -161,7 +161,7 @@ static BOOL draw_sprite30(BOOL sprite)
     return TRUE;
 }
 
-static BOOL draw_ps30(unsigned pass)
+static BOOL draw_ps30(unsigned pass, const float (*triangles)[4])
 {
     if (pass >= PS30_SPRITE) return draw_sprite30(pass == PS30_SPRITE);
     if (pass >= PS30_POINT) return draw_point_clip(pass);
@@ -271,7 +271,11 @@ static BOOL draw_ps30(unsigned pass)
         quad[i][2] = .25f;
         quad[i][3] = 1.f;
     }
-    TRY("PS30 draw", IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLESTRIP,2,quad,16));
+    if (triangles) {
+        TRY("PS30 face list", IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLELIST,2,triangles,16));
+    } else {
+        TRY("PS30 draw", IDirect3DDevice9_DrawPrimitiveUP(dev,D3DPT_TRIANGLESTRIP,2,quad,16));
+    }
     if (pass == PS30_EXPLICIT) {
         TRY("PS30 reset", IDirect3DDevice9_SetSamplerState(dev,15,D3DSAMP_MIPFILTER,D3DTEXF_NONE));
         TRY("PS30 detach", IDirect3DDevice9_SetTexture(dev,15,NULL));

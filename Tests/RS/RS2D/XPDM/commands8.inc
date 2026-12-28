@@ -572,15 +572,21 @@ static BOOL texture_ok(Frame *f)
 
 static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD start, DWORD indices, DWORD step)
 {
-    if (!vp || !vp->v || !vp->stride || (f->fill != 3 && !rs8_is_line(kind))) return FALSE;
+    if (!vp || !vp->v || !vp->stride) return FALSE;
 #ifdef RS_XPDM_GPU
     if (rs8_is_line(kind)) {
         if (!f->lines || kind > RS8_LINE_STRIP) return FALSE;
         if (f->last_pixel) kind += RS8_LINES_LAST - RS8_LINES;
+    } else if (kind == RS8_WIRE_FAN) {
+        if (f->fill != 2 || !f->polygon_fill || n > 30) return FALSE;
+    } else if (kind != RS8_POINTS && f->fill != 3) {
+        if (!f->polygon_fill || kind < RS8_SINGLE || kind > RS8_FAN ||
+            (f->fill != 1 && f->fill != 2)) return FALSE;
+        kind |= f->fill == 1 ? RS8_FILL_POINT : RS8_FILL_WIRE;
     }
     if (!resolve_target9(f) || (f->stencil && !f->packed_depth)) return FALSE;
 #else
-    if (f->stencil) return FALSE;
+    if (f->fill != 3 || f->stencil) return FALSE;
 #endif
     RS8Packet *q = &f->packet;
 #ifdef RS_XPDM_TL
@@ -746,7 +752,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     // Preserve the DP2 state for subsequent draws and state blocks. The
     // private mode only travels with this transformed D16 draw.
     DWORD bias = q->style.bias, token = bias, dither = q->style.dither;
-    BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind != RS8_POINTS && !rs8_is_line(kind) &&
+    BOOL glide = !f->sampling.type && f->glide_depth && (q->fvf & 14) == 4 && kind <= RS8_FAN &&
                  !(op & RS8_OUTPUT9);
     unsigned matrix = glide && f->glide_dither && f->target.rgb565 && dither == 1 ?
                       rs8_glide_dither_mode(token) : 0;
@@ -1147,14 +1153,16 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             off += 4 * n;
             break;
 #endif
-        case 23: { // TRIANGLEFAN_IMM. Skip edge flags, then DWORD-align vertex data.
+        case 23: { // TRIANGLEFAN_IMM. Perimeter flags precede aligned vertices.
             if (!allow(off, 4, length) || !vp->stride || vp->stride > DP2_STRIDE) return FALSE;
             off += 4;
             off += (0u - address8(data + off)) & 3u;
             DWORD bytes = (n + 2) * vp->stride;
             if (!allow(off, bytes, length)) return FALSE;
             Vertices immediate = {data + off, bytes, vp->stride, .type = vp->type};
-            if (!submit8(f, &immediate, n, RS8_FAN, 0, 0, 0)) return FALSE;
+            BOOL edges = f->fill == 2;
+            if (!submit8(f, &immediate, n, edges ? RS8_WIRE_FAN : RS8_FAN,
+                         0, 0, edges ? wide(p) : 0)) return FALSE;
             off += bytes;
             break;
         }

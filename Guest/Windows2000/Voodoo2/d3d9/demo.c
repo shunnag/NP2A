@@ -451,7 +451,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
         BOOL ok = pass >= FP_SIGNED ? draw_fp(pass) :
                   pass >= HLSL_LIGHT ? draw_hlsl(pass) :
-                  pass >= PS30_HIGH ? draw_ps30(pass) :
+                  pass >= PS30_HIGH ? draw_ps30(pass,NULL) :
                   pass >= VS30_MOVE ? draw_vs30(pass) :
                   pass >= PROJ_Z ? draw_projection(pass) :
                   pass >= WIDE_U ? draw_wide(pass) :
@@ -698,6 +698,10 @@ void start(void)
             aa_argb = aa_windowed = sample_test = TRUE;
             software = !lstrcmpiA(p+1, "/aargbsw");
         }
+        if (!lstrcmpiA(p+1, "/polygon") || !lstrcmpiA(p+1, "/polygonsw")) {
+            polygon_test = line_test = TRUE;
+            software = !lstrcmpiA(p+1, "/polygonsw");
+        }
         if (!lstrcmpiA(p+1, "/lines") || !lstrcmpiA(p+1, "/linessw")) {
             line_test = TRUE;
             software = !lstrcmpiA(p+1, "/linessw");
@@ -802,6 +806,7 @@ void start(void)
                       vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
+                      polygon_test ? "\r\nWireframe, points, solid, VFACE, 49152 samples" :
                       line_test ? "\r\nLine lists, strips and Z, 49152 samples" :
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
                       fpmrt ? "\r\nMixed FP16 and FP32 render targets and write masks" :

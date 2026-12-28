@@ -106,6 +106,8 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX8.EXE /channels  輝度、アルファ、圧縮なしの RGB など7形式を検査\n"
                          "A:\\RSDX9.EXE         ハードウェア頂点処理\n"
                          "A:\\RSDX9.EXE /sw     ソフトウェア頂点処理\n"
+                         "A:\\RSDX9.EXE /polygon 三角形の線・点・塗りつぶしと表裏を検査\n"
+                         "A:\\RSDX9.EXE /polygonsw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /lines  線分と折れ線の終点と奥行きを検査\n"
                          "A:\\RSDX9.EXE /linessw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /lockz  深度バッファの直接転送と比較（DDI 8 も可）\n"

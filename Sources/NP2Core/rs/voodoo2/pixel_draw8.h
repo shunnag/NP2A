@@ -334,6 +334,10 @@ typedef struct {
     RS8Vertex *position;
     RS8PSFace *face;
     unsigned visible, capacity, budget;
+    // Only wireframe draws with a slope-scale bias need boundaries.
+    struct RS8FillRun { unsigned end, bias; } *runs;
+    unsigned run_count, run_capacity;
+    float slope, constant;
     uint8_t *skip_last;
     bool vs20;
     const RS8Planes9 *planes;
@@ -582,6 +586,45 @@ static void rs8_ps_count(const RS8PSProgram *p)
 }
 #endif
 
+// All input has been validated before the first submission, including
+// indices at the tail of the last primitive. If depth slope is enabled,
+// use the post-clip triangle plane for the entire run of line faces.
+static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps, RS8PSBatch *batch)
+{
+    RS8Output9 output = r->output;
+    unsigned first = 0, run = 0;
+    while (first < batch->visible) {
+        RS8PSBatch part = *batch;
+        unsigned end = batch->visible;
+        if (batch->runs) {
+            end = batch->runs[run].end;
+            r->output.slope = 0;
+            r->output.bias = batch->runs[run++].bias;
+        }
+        part.position += 3*first;
+        if (ps) part.face += first;
+        if (part.skip_last) part.skip_last += first;
+        r->skip_last = part.skip_last;
+        q->count = part.visible = end - first;
+#ifdef RS8_METAL
+        if (ps ? rs8_ps_enqueue(r, ps, &part) : rs8_enqueue(r, part.position)) {
+            first = end;
+            continue;
+        }
+        rs8_stats.direct += part.visible;
+        rs8_flush();
+#endif
+        for (unsigned j = 0; j < part.visible; ++j) {
+            if (part.skip_last) r->skip_last = part.skip_last + j;
+            rs8_raster(r, part.position + 3*j, ps, ps ? part.face + j : NULL);
+        }
+        first = end;
+    }
+    r->skip_last = NULL;
+    r->output = output;
+    q->count = batch->visible;
+}
+
 static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
 {
     RS8PSDraw call;
@@ -589,7 +632,10 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
     RS8PSState *state = &storage.base;
     bool wide = q->op == RS8_PS20_DRAW;
     memset(&storage, 0, wide ? sizeof storage : sizeof(*state));
-    RS8PSBatch batch = {.budget = RS8_AREA_LIMIT, .planes = r->planes};
+    unsigned fill = rs8_polygon_fill(q->primitive);
+    RS8PSBatch batch = {.budget = RS8_AREA_LIMIT, .planes = r->planes,
+        .slope = fill == RS8_FILL_WIRE ? rs8_float(r->output.slope) : 0.f,
+        .constant = rs8_float(r->output.bias)};
     // The fixed function texture cascade and additive specular stage
     // are bypassed by pixel shaders. Fog, alpha, depth and blending remain.
     q->image = (RS8Image){0};
@@ -605,39 +651,28 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
 #ifdef RS8_METAL
     if (!r->chip && !r->planes && !r->counting && !r->multiple &&
         state->model20 != 2 && !(wide && r->aa && !(r->aa & RS8_AA_CENTER)) &&
-        q->primitive != RS8_POINTS && !rs8_is_line(q->primitive) && call.vertex.binding.program &&
+        !fill && q->primitive != RS8_POINTS && !rs8_is_line(q->primitive) && call.vertex.binding.program &&
         rs8_mesh_program(d, r, &call.vertex.triple.env.dual.model.tl, &call.vertex.binding, state)) {
         rs8_ps_count(&state->program);
         if (wide) ++rs8_stats.ps20_draws;
         return ND2_OK;
     }
 #endif
-    bool ok = q->primitive == RS8_POINTS || rs8_is_line(q->primitive)
+    bool ok = fill || q->primitive == RS8_POINTS || rs8_is_line(q->primitive)
                   ? rs8_points(d, q, &batch, state, call.vertex.binding.program != 0, true, true)
                   : rs8_ps_geometry(d, q, &call, state, &batch, NULL);
     if (ok) {
         if (q->primitive != RS8_POINTS && (call.vertex.binding.program || (q->fvf & 14) != 4) &&
             !rs8_limit_viewport(r, &call.vertex.triple.env.dual.model.tl))
             batch.visible = 0;
-        q->count = batch.visible;
-        r->skip_last = batch.skip_last;
-        bool submitted = false;
 #ifdef RS8_METAL
         rs8_ps_count(&state->program);
         if (wide) ++rs8_stats.ps20_draws;
         if (batch.vs20) ++rs8_stats.vs20_draws;
-        submitted = rs8_ps_enqueue(r, state, &batch);
-        if (!submitted && q->count) {
-            rs8_stats.direct += q->count;
-            rs8_flush();
-        }
 #endif
-        if (!submitted) for (unsigned j = 0; j < q->count; ++j) {
-            if (batch.skip_last) r->skip_last = batch.skip_last + j;
-            rs8_raster(r, batch.position + 3*j, state, batch.face + j);
-        }
-        r->skip_last = NULL;
+        rs8_submit_expanded(r, q, state, &batch);
     }
+    free(batch.runs);
     free(batch.position);
     free(batch.face);
     return ok ? ND2_OK : ND2_INVALID;

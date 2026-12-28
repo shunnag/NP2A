@@ -66,6 +66,7 @@ static bool rs8_point_quad(const RS8Packet *q, const RS8Transform *t, RS8PSBatch
 }
 
 #include "lines8.h"
+#include "polygon8.h"
 
 static bool rs8_point_range(const RS8Packet *q)
 {
@@ -89,7 +90,8 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
     RS8VS20 vs20;
     bool screen = !program && (q->fvf & 14) == 4;
     if (screen && ctx.planes) return false;
-    bool line = rs8_is_line(q->primitive);
+    unsigned fill = rs8_polygon_fill(q->primitive);
+    bool line = rs8_is_line(q->primitive) || fill == RS8_FILL_WIRE;
     bool scale = !line && (p->scale & 1) && !screen && !program;
     bool crop = ctx.planes && (p->scale & RS8_POINT_PLANES);
     RS8PointClip planes = {0};
@@ -119,6 +121,10 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
                !rs8_camera_stages(&ctx, t, q, &layers->second, &draw->triple.third,
                                   &call->shader.pixel.fourth, mask, ps)) return false;
     if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
+    if (fill) {
+        ctx.sampled = mask;
+        return !source && rs8_polygon_source(d, q, batch, ps, &ctx, program ? &vs : NULL, screen, p, lo, hi, scale);
+    }
     q->style.cull = 1;
     if (line) {
         ctx.sampled = mask;
@@ -141,13 +147,8 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
         const uint8_t *src;
         if (source) src = source + (q->start + i) * q->stride;
         else if (!rs8_source(q, &reader, q->start + i, &src, split)) return false;
-        float size = rs8_float(p->size);
+        float size = rs8_initial_size(&ctx, p, src, program, screen);
         RS8Clip clip;
-        if (!program && (q->fvf & 32)) {
-            unsigned offset = screen ? 16 : (q->fvf & 16) ? 24 : 12;
-            if (ctx.skin) offset += 4 * ctx.skin->fields;
-            memcpy(&size, src + offset, 4);
-        }
         RS8Vertex v = {0};
         RS8PSUV tex = {0};
         if (screen) {
@@ -174,18 +175,11 @@ static bool rs8_point_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8P
             v.secondary = rs8_pack(clip.secondary);
             v.fog = clip.fog;
             if (rs8_eye_fog(q->style.fog)) v.rw = 1.f / clip.p.w;
-            if (scale) {
-                RS8Vec eye = rs8_weighted(&ctx, src, rs8_vector(src, 12, 1), false);
-                float d2 = rs8_dot(eye, eye);
-                float denom = a + b * sqrtf(d2) + c * d2;
-                if (!isfinite(denom)) return false;
-                size = denom > 0 ? t->height * size / sqrtf(denom) : hi;
-            }
         }
         // Constant reciprocal W across the quad cancels in interpolation.
         if (!rs8_eye_fog(q->style.fog)) v.rw = 1.f;
-        if (!isfinite(size) || !isfinite(v.x) || !isfinite(v.y)) return false;
-        size = fminf(hi, fmaxf(lo, size));
+        if (!isfinite(v.x) || !isfinite(v.y) || !rs8_fill_size(&ctx, p, src, lo, hi, scale, &size))
+            return false;
         const RS8PointClip *limit = NULL;
         if (crop && size > 1.f) {
             if (!planes.mask && !rs8_point_axes(&ctx, program, &planes)) return false;
@@ -206,7 +200,7 @@ static bool rs8_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PSState
 {
     RS8PointDraw call;
     if (!d->gpu || !d->page ||
-        !(rs8_is_line(q->primitive) ? rs8_line_range(q) : rs8_point_range(q)) ||
+        (!rs8_polygon_fill(q->primitive) && !(rs8_is_line(q->primitive) ? rs8_line_range(q) : rs8_point_range(q))) ||
         !nd2_request(d, &call, sizeof call))
         return false;
     return rs8_point_source(d, q, batch, ps, program, dual, triple, &call, NULL);

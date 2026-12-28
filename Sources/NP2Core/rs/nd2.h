@@ -66,7 +66,7 @@ static inline bool nd2_features2(uint32_t value, uint32_t bits)
 enum { ND2_FEATURE_TAG3 = 0x52330000, ND2_PS2A = 1, ND2_PS2_STATIC = 2, ND2_PS2_DYNAMIC = 4,
        ND2_SMOOTH_565 = 8, ND2_ANISOTROPY16 = 16, ND2_TEXTURE_4K = 32, ND2_PROJECTED = 64, ND2_SM30 = 128,
        ND2_FLOAT_TEXTURES = 256, ND2_FLOAT_TARGETS = 512, ND2_MIXED_TARGETS = 1024, ND2_GLIDE_DITHER = 2048,
-       ND2_LINES = 4096 };
+       ND2_LINES = 4096, ND2_POLYGON_FILL = 8192 };
 
 static inline bool nd2_features3(uint32_t value, uint32_t bits)
 {

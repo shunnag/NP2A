@@ -1093,6 +1093,7 @@ static bool checked_complete(void)
 #include "test-metal-channels8.inc"
 #include "test-metal-points8.inc"
 #include "test-metal-lines8.inc"
+#include "test-metal-polygon8.inc"
 #include "test-metal-frame8.inc"
 
 int main(void)
@@ -1458,6 +1459,11 @@ int main(void)
     extern unsigned rs8_metal_projected_formats(void);
     assert(rs8_metal_projected_formats() == 15);
     line_long_strip();
+    for (unsigned path=0; path<3; ++path) for (unsigned samples=1; samples<=4; samples*=2) {
+        polygon_grid(samples, path, false);
+        polygon_grid(samples, path, true);
+    }
+    puts("RS-GPU polygon fill: 1152 triangles, 2x/4x, slope bias and both stencil faces exact on Metal, compute and replay");
     for (unsigned f = 0; f < 4; ++f) for (unsigned path = 0; path < 3; ++path) {
         line_grid(f, false, path, 1);
         line_grid(f, true, path, 1);
