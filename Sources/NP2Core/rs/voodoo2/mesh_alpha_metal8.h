@@ -3,6 +3,8 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static id<MTLComputePipelineState> rs8_alpha_prepare[2];
 static id<MTLRenderPipelineState> rs8_alpha_render, rs8_alpha_tint;
+enum { RS8_CACHED_FORMATS = RS8_DXT1_ARGB - RS8_ONLY_DXT1 + 1 };
+static id<MTLRenderPipelineState> rs8_alpha_format[RS8_CACHED_FORMATS];
 static id<MTLBuffer> rs8_alpha_vertices;
 enum { RS8_ALPHA_STRIDE = 80, RS8_ALPHA_LIMIT = 4 * RS8_MAX_VERTICES };
 #ifdef RS8_VERIFY
@@ -32,13 +34,35 @@ static void rs8_alpha_open(id<MTLLibrary> lib)
     }
 }
 
+static void rs8_cached_open(id<MTLLibrary> lib, unsigned i)
+{
+    if (lib.device.supportsShaderBarycentricCoordinates &&
+        [lib.functionNames containsObject:@"rs8AlphaVertex"])
+        rs8_alpha_format[i] = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_ONLY_DXT1 + i);
+}
+
 static void rs8_alpha_close(void)
 {
+    for (unsigned i = 0; i < RS8_CACHED_FORMATS; ++i) DROP(rs8_alpha_format[i]);
     DROP(rs8_alpha_prepare[0]);
     DROP(rs8_alpha_prepare[1]);
     DROP(rs8_alpha_render);
     DROP(rs8_alpha_tint);
     DROP(rs8_alpha_vertices);
+}
+
+static bool rs8_point_mips(const RS8Image *image, const RS8Stage *s)
+{
+    // Discrete level selection is sensitive to cancelling UVs. A
+    // single-level image never needs this extra vertex processing.
+    return image->levels > 1 && (s->mip & 3u) == 2;
+}
+
+static bool rs8_cached_coordinates(const RS8Material *m)
+{
+    return (m->style.test && m->style.compare > 1 && m->style.compare < 8) ||
+           rs8_point_mips(&m->image, &m->style.stage) || rs8_point_mips(&m->next.image, &m->next.stage) ||
+           rs8_point_mips(&m->third.image, &m->third.stage);
 }
 
 // Offsets are in bytes plus one. Uncached draws keep the normal indexed
@@ -54,8 +78,8 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         const RS8Material *m = materials + i;
         if (!d->count || d->indices == UINT32_MAX || !d->vertices || d->vertices > d->count ||
             d->vertices > RS8_ALPHA_LIMIT - total || !rs8_alpha_prepare[!!d->program] ||
-            !m->style.test || m->style.compare <= 1 || m->style.compare >= 8 ||
-            m->program || !rs8_active(&m->image) || m->style.stage.color == 1) continue;
+            m->program || !rs8_active(&m->image) || m->style.stage.color == 1 ||
+            !rs8_cached_coordinates(m)) continue;
         offset[i] = total * RS8_ALPHA_STRIDE + 1;
         total += d->vertices;
     }
@@ -72,7 +96,11 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         DROP(rs8_alpha_vertices);
         rs8_alpha_vertices = data;
     }
-    id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
+    // All inputs are immutable for this command buffer. Every draw
+    // writes a disjoint range. The next render encoder consumes them
+    // through the same tracked buffer.
+    id<MTLComputeCommandEncoder> encoder =
+        [command computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
     if (!encoder) return false;
     [encoder setBuffer:rs8_mesh_data offset:0 atIndex:0];
     [encoder setBuffer:rs8_mesh_uniforms offset:0 atIndex:1];

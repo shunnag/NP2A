@@ -1372,6 +1372,10 @@ int main(void)
     mesh_alpha_batch(true, false);
     mesh_alpha_batch(false, true);
     puts("RS-GPU indexed alpha: mixed 4x draws, cache fallback and recovery OK");
+    // Cached alpha draws can hit the same tint and format pipelines.
+    // Count the following format tests independently.
+    extern void rs8_metal_clear_formats(void);
+    rs8_metal_clear_formats();
     for (unsigned mode = 5; mode <= 6; ++mode) {
         mesh_grid(true, false, 1, mode);
         mesh_grid(false, true, 1, mode);
@@ -1388,7 +1392,7 @@ int main(void)
     // This case exercises specialized pipelines too. Keep it after
     // the cold-start and per-grid specialization checks above.
     mesh_adjacent_mips();
-    puts("RS-GPU derivatives at a shared edge, 524288 indexed mip results exact on Metal and replay");
+    puts("RS-GPU derivatives at shared edges, repeated UVs and guard-band mips exact on Metal and replay");
     mesh_target_alpha();
     puts("RS-GPU 1179648 ARGB pixels with common and separate blending, Metal indexed/projected, compute and replay exact");
     point_grid(false, false, 1, false, 1);
@@ -1430,6 +1434,11 @@ int main(void)
     point_grid(true, false, 1, true, 1);
     point_grid(true, true, 1, true, 1);
     assert(rs8_metal_formats() == 127);
+    rs8_metal_alpha_disable(true);
+    rs8_metal_clear_formats();
+    for (unsigned mode = 16; mode <= 21; ++mode) mesh_grid(true, false, 1, mode);
+    rs8_metal_alpha_disable(false);
+    assert(rs8_metal_formats() == (32 | 64));
     extern unsigned rs8_metal_direct(bool);
     assert(rs8_metal_direct(false) > 0);
     mesh_grid(true, false, 2, 22);

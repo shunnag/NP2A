@@ -1,6 +1,6 @@
-// For alpha-tested meshes a one-ULP UV error can replace the whole
-// visible surface. Cache the vertex results once so a fragment can use
-// the same snapped edges as CPU recovery. The cache is draw-local.
+// A small UV error can change alpha coverage or select a different
+// mip level. Cache indexed vertex results for the duration of the draw
+// to recover the same snapped edges as the CPU.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
     @"\n#ifdef RS8_BARYCENTRICS\n"
     MSL8(
@@ -10,16 +10,18 @@
         int2 grid;
     };
     static_assert(sizeof(AlphaVertex) == 80, "indexed alpha vertex");
+    // Negative coordinates are valid inside the 1.5 W guard band in
+    // lighting8.h. Reserve a value outside every legal viewport.
+    constant int invalidGrid = -0x40000000;
     inline int2 alphaGrid(float4 p, constant RS8MeshState &c) {
-        // Homogeneous clipping can add vertices that need their own
-        // rounding. Retain native perspective interpolation in that case.
+        // New vertices produced by clipping require separate rounding.
         if (!(p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0.f && p.z <= p.w &&
-              all(abs(p.xy) <= p.w))) return int2(-1);
+              all(abs(p.xy) <= 1.5f * p.w))) return int2(invalidGrid);
         float2 xy = fma(p.xy * (1.f / p.w), c.viewport.zw, c.viewport.xy);
         return int2(round(xy * 256.f));
     }
     inline AlphaVertex alphaOutput(VSOutput v, constant RS8MeshState &c) {
-        return {meshCoverage(v.position, c), v.diffuse, v.secondary, v.t0.xy, v.t1.xy,
+        return {v.position, v.diffuse, v.secondary, v.t0.xy, v.t1.xy,
                 v.t2.xy, alphaGrid(v.position, c)};
     }
     kernel void rs8PrepareVS(uint id [[thread_position_in_grid]],
@@ -42,13 +44,15 @@
                                device AlphaVertex *dst [[buffer(3)]]) {
         float4 eye;
         MeshOutput v = meshAttributes(id, raw, c, eye);
-        dst[id] = AlphaVertex{meshCoverage(v.position, c), v.diffuse, v.secondary, v.uv,
+        dst[id] = AlphaVertex{v.position, v.diffuse, v.secondary, v.uv,
                               v.uv1, v.uv2, alphaGrid(v.position, c)};
     }
     vertex MeshOutput rs8AlphaVertex(uint id [[vertex_id]], device const AlphaVertex *src [[buffer(0)]],
                                      constant RS8MeshState &c [[buffer(1)]]) {
         AlphaVertex a = src[id];
-        float4 p = a.position;
+        // Keep the original clip position for intersections below. The
+        // subpixel nudge only applies to coverage in the rasterizer.
+        float4 p = meshCoverage(a.position, c);
         return {p, a.diffuse, a.secondary, a.diffuse, a.secondary, a.uv, a.uv1, a.uv2, c.material, c.wide,
                 float2(p.z, p.w - p.z), c.guard.zw};
     }
@@ -59,23 +63,87 @@
     inline float2 alphaUV(float2 a, float2 b, float2 c, float3 w, float4 hi, float4 lo, float inverse) {
         return rs8_affine_uv(w.x*a + w.y*b + w.z*c, a, b, c, hi, lo, inverse);
     }
-    inline void alphaInterpolate(thread MeshOutput &v, int2 point, constant Material &m,
-                                  device const AlphaVertex *src, device const uint *indices) {
-        device const AlphaVertex &a = src[indices[0]], &b = src[indices[1]], &c = src[indices[2]];
-        if (a.position.w != b.position.w || a.position.w != c.position.w ||
-            a.grid.x < 0 || b.grid.x < 0 || c.grid.x < 0) return;
+    // Match rs8_clip_attributes, interpolating from the inside endpoint
+    // even when another triangle traverses the same edge backwards.
+    inline bool cutMipEdge(thread const AlphaVertex &base, thread AlphaVertex &v, float2 axis) {
+        float a = 1.5f * base.position.w - dot(axis, base.position.xy);
+        float b = 1.5f * v.position.w - dot(axis, v.position.xy);
+        if (!(a > 0.f && b < 0.f)) return false;
+        float k = projectedDivide(a, a - b);
+        v.position = base.position + (v.position - base.position) * k;
+        v.uv = base.uv + (v.uv - base.uv) * k;
+        v.uv1 = base.uv1 + (v.uv1 - base.uv1) * k;
+        v.uv2 = base.uv2 + (v.uv2 - base.uv2) * k;
+        return true;
+    }
+    inline int guardCorner(thread const AlphaVertex &base, thread AlphaVertex &v, float4 viewport) {
+        if (!(v.position.w >= 1.e-12f && v.position.w < 1.e18f &&
+              v.position.z >= 0.f && v.position.z <= v.position.w)) return 0;
+        int plane = 0;
+        // Y before X, as in rs8_clip_polygon. The second cut may use
+        // the rounded intersection made by the first.
+        if (abs(v.position.y) > 1.5f * v.position.w) {
+            plane = v.position.y < 0.f ? -1 : 1;
+            if (!cutMipEdge(base, v, float2(0, plane))) return 0;
+        }
+        if (abs(v.position.x) > 1.5f * v.position.w) {
+            plane = v.position.x < 0.f ? -2 : 2;
+            if (!cutMipEdge(base, v, float2(plane / 2, 0))) return 0;
+        }
+        float4 p = v.position;
+        if (!plane || !(p.w > 0.f && all(abs(p.xy) <= 1.51f * p.w))) return 0;
+        float2 xy = fma(p.xy * gradientReciprocal(p.w), viewport.zw, viewport.xy);
+        v.grid = int2(round(xy * 256.f));
+        return plane;
+    }
+    inline bool guardTriangle(thread const AlphaVertex &a, thread AlphaVertex &b,
+                              thread AlphaVertex &c, float4 viewport) {
+        // Two edges ending on the same plane still bound one triangle.
+        // A fan can have several gradients. Keep its native derivatives.
+        int plane = guardCorner(a, b, viewport);
+        return plane && plane == guardCorner(a, c, viewport);
+    }
+    inline void alphaInterpolate(thread MeshOutput &v, thread Gradients &g, int2 point, constant Material &m,
+                                  device const AlphaVertex *src, device const uint *indices,
+                                  device const RS8MeshState *state) {
+        AlphaVertex a = src[indices[0]], b = src[indices[1]], c = src[indices[2]];
+        bool3 valid = int3(a.grid.x, b.grid.x, c.grid.x) != invalidGrid;
+        bool clipped = !all(valid);
+        if (clipped) {
+            if (int(valid.x) + int(valid.y) + int(valid.z) != 1) return;
+            float4 viewport = state[v.material].viewport;
+            if (!(valid.x ? guardTriangle(a, b, c, viewport) :
+                  valid.y ? guardTriangle(b, c, a, viewport) : guardTriangle(c, a, b, viewport))) return;
+        }
         int2 x = a.grid - point, y = b.grid - point, z = c.grid - point;
         long3 e = long3(alphaEdge(y,z), alphaEdge(z,x), alphaEdge(x,y));
         long area = e.x + e.y + e.z;
         if (!area) return;
         bool reverse = area < 0;
         if (reverse) { area = -area; e = -e.xzy; }
-        if (any(e < 0)) return;
-        float inverse = 1.f / float(area);
+        thread const AlphaVertex &first = reverse ? c : b, &last = reverse ? b : c;
+        float inverse = gradientReciprocal(float(area));
         float3 w = float3(e) * inverse;
+        // Subtracting rounded UVs from adjacent fragments loses the
+        // small slope of a repeated texture. Differentiate the two
+        // independent weights using this face for both lanes.
+        float4 rhw = float4(gradientReciprocal(a.position.w), gradientReciprocal(first.position.w),
+                            gradientReciprocal(last.position.w), 0.f);
+        float2 u = float2(first.grid - a.grid) * (1.f / 256.f);
+        float2 t = float2(last.grid - a.grid) * (1.f / 256.f);
+        bool affine = rhw.x == rhw.y && rhw.x == rhw.z;
+        float4 step = affine ? float4(t.y, -u.y, -t.x, u.x) * (65536.f * inverse) :
+            rs8_quad_steps(uint(point.x) >> 8, uint(point.y) >> 8, float4(w, 0.f), rhw, u.x, u.y, t.x, t.y,
+                           65536.f * inverse);
+        if (m.image.levels > 1 && (m.s.t.mip & 3u) == 2)
+            g.a = rs8_quad_gradient(step, a.uv, first.uv, last.uv);
+        if (m.second.levels > 1 && (m.t1.mip & 3u) == 2)
+            g.b = rs8_quad_gradient(step, a.uv1, first.uv1, last.uv1);
+        if (m.third.levels > 1 && (m.t2.mip & 3u) == 2)
+            g.c = rs8_quad_gradient(step, a.uv2, first.uv2, last.uv2);
+        if (clipped || !m.s.test || !affine || any(e < 0)) return;
         float4 hi = float4(float3(e >> 16) * 65536.f, 0.f);
         float4 lo = float4(float3(e & 65535L), 0.f);
-        device const AlphaVertex &first = reverse ? c : b, &last = reverse ? b : c;
         v.uv = alphaUV(a.uv, first.uv, last.uv, w, hi, lo, inverse);
         if (activeStage(m.second)) v.uv1 = alphaUV(a.uv1, first.uv1, last.uv1, w, hi, lo, inverse);
         if (activeStage(m.third)) v.uv2 = alphaUV(a.uv2, first.uv2, last.uv2, w, hi, lo, inverse);
@@ -87,15 +155,17 @@
                                            constant Material &m [[buffer(3)]],
                                            device const AlphaVertex *src [[buffer(4)]],
                                            device const uint *indices [[buffer(5)]],
-                                           constant float2 &shift [[buffer(7)]]) {
+                                           constant float2 &shift [[buffer(7)]],
+                                           device const RS8MeshState *state [[buffer(8)]]) {
         if (!MESH_VALID) return pixel;
         MeshOutput v = meshFragment(srcIn,shift);
-        // The mip footprint still belongs to the original helper quad.
+        // Keep native derivatives for continuous filters and complex
+        // clips. Evaluate them before divergent depth tests.
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
         if (!m.depth.d24s8 && m.s.z && !compare(m.s.compareZ, z, pixel.value.y)) return pixel;
         int2 point = int2(uint2(v.position.xy))*256;
-        alphaInterpolate(v, point, m, src, indices + 3u*face);
+        alphaInterpolate(v, g, point, m, src, indices + 3u*face, state);
         meshColors(v, m.s);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
         float4 color = meshLayers(v.diffuse, v.secondary, v.uv, v.uv1, v.uv2, g, m, ram);

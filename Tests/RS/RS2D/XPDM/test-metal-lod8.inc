@@ -260,11 +260,13 @@ static void mesh_adjacent_mips(void)
     RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
     *vs = (RS8VSCode){.input = {3, (16 << 8) | 2}, .size = 6,
                       .code = {1, 0xc00f0000, 0x90e40000, 1, 0xe00f0000, 0x90e40001}};
-    for (unsigned k = 0; k < 128; ++k) {
+    for (unsigned k = 0; k < 256; ++k) {
         bool close = k & 1, replay = k & 8, program = k & 16;
-        bool aniso = k >= 96;
+        bool repeat = k >= 128, aniso = k >= 96 && !repeat;
+        bool clipped = k >= 192, vertical = k >= 224, perspective = k >= 160 && !clipped;
+        if (repeat && !replay && !rs8_metal_alpha_supported()) continue;
         q.style.stage.min = aniso ? 6 : 2;
-        rs8_set_levels(&q.style.stage, !aniso && (k & 32) ? 0x3f800000 : 0, !aniso && (k & 64) ? 2 : 0);
+        rs8_set_levels(&q.style.stage, k < 96 && (k & 32) ? 0x3f800000 : 0, k < 96 && (k & 64) ? 2 : 0);
         // 1.375 and 1.5 texels straddle sqrt(2). The wider pair is
         // 0.25 and 4 texels, requiring mip levels zero and two.
         float a = close ? 2.75f : .5f, b = close ? 3.f : 8.f;
@@ -273,8 +275,65 @@ static void mesh_adjacent_mips(void)
         if (aniso && !close) b = 12.f;
         Vertex v[] = {{-1,1,.5f,~0u,-a,0}, {1,1,.5f,~0u,0,0},
                       {-1,-1,.5f,~0u,0,0}, {1,-1,.5f,~0u,b,0}};
+        // At a large repeat, rounding two interpolated values before
+        // subtraction can move the footprint across sqrt(2). Widening
+        // the viewport coverage keeps dU/dy as the largest derivative.
+        if (clipped) {
+            // The two remote corners cross the same guard plane. With
+            // Y cut first, the horizontal case uses both intersections.
+            // The surviving wedge has a rise of seven pixels per 16.
+            float origin = k & 2 ? -48.f : 48.f;
+            float end = origin + (close ? 5.65705f : 5.65665f);
+            assert(((end-origin)*64.0/(2*W) > sqrt(2.0)) == close);
+            t.projection[10] = t.projection[15] = 0x3f800000;
+            t.projection[11] = 0;
+            vs->input[0] = 3;
+            q.fvf = 0x142;
+            v[0] = (Vertex){-1.5f,0,.5f,~0u,origin,0};
+            v[1] = (Vertex){2.5f,1.75f,.5f,~0u,end,0};
+            v[2] = (Vertex){2.5f,-1.75f,.5f,~0u,end,0};
+            if (vertical) for (unsigned i = 0; i < 3; ++i) {
+                float x = v[i].x;
+                v[i].x = v[i].y;
+                v[i].y = -x;
+            }
+        } else if (perspective) {
+            // Left W=1, right W=1/2. In a pair beginning at even x,
+            // U(x) = origin + span * 2x/(W+x). Put the pair 32..33
+            // either side of the level boundary, using the rounded
+            // vertex coordinates for the independent double reference.
+            float origin = k & 2 ? -48.f : 48.f;
+            float end = origin + (close ? 2.22357f : 2.22347f);
+            t.projection[10] = 0x3f000000;
+            t.projection[11] = 0x3f800000;
+            t.projection[15] = 0;
+            vs->input[0] = 4;
+            q.fvf = program ? 3 : 0x142;
+            for (unsigned i = 0; i < 4; ++i) {
+                float w = i & 1 ? .5f : 1.f;
+                v[i].x *= w;
+                v[i].y *= w;
+                v[i].z = program ? .5f*w : w;
+                if (program) memcpy(&v[i].diffuse, &w, sizeof w);
+                v[i].u = i & 1 ? end : origin;
+            }
+            assert(((end-origin)*128.0*W/(160*161) > sqrt(2.0)) == close);
+        } else if (repeat) {
+            float origin = k & 2 ? -48.f : 48.f;
+            for (unsigned i = 0; i < 4; ++i) {
+                v[i].u = origin;
+                if (close) v[i].x *= 1.5f;
+            }
+            v[0].u -= 2.82835f;
+            v[3].u += 2.82851f;
+            assert((origin - v[0].u)*64.0/W < sqrt(2.0));
+            assert((v[3].u - origin)*64.0/W > sqrt(2.0));
+        }
         uint16_t ix[192*3] = {0,1,2,2,1,3};
-        if (k & 2) { ix[3] = 1; ix[4] = 3; ix[5] = 2; }
+        if (clipped) {
+            ix[3] = ix[4] = ix[5] = 0;
+            if (k & 2) { ix[0] = 1; ix[1] = 0; }
+        } else if (k & 2) { ix[3] = 1; ix[4] = 3; ix[5] = 2; }
         memcpy(input, v, sizeof v);
         memcpy(input+0x10000, ix, sizeof ix);
         q.op = (program ? RS8_VS_DRAW : RS8_MODEL) | (k & 4 ? RS8_D24S8 : 0);
@@ -293,6 +352,20 @@ static void mesh_adjacent_mips(void)
             if ((k & 32) && (close || x+y >= W)) ++level;
             if (k & 64) level = 2;
             if (aniso) level = x+y >= W && !close;
+            if (clipped) {
+                int along = (vertical ? y : x) + 32, across = (int)(vertical ? x : y) - 64;
+                // Both slanted edges of the right-facing wedge are
+                // left edges. After rotation only the left one is.
+                if (7*along < -16*across || 7*along < 16*across + vertical) {
+                    assert(!view.xrgb[y*view.stride+x]);
+                    continue;
+                }
+                level = close;
+            } else if (perspective) {
+                double t0 = W + (x & ~1u);
+                double length = (v[1].u - v[0].u)*128.0*W/(t0*(t0+1));
+                level = length > sqrt(2.0);
+            } else if (repeat) level = close ? 2*x+3*y >= 320 : x+y >= W;
             assert(view.xrgb[y*view.stride+x] == (level+1)*0x1f1f1fu);
         }
     }

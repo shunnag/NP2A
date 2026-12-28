@@ -16,6 +16,7 @@ _Static_assert(RS8_ONLY_DXT1 == 9 && RS8_ONLY_ARGB == 10 && RS8_DXT1_ARGB == 11 
 static unsigned rs8_format_mask, rs8_direct_hits[2];
 unsigned rs8_metal_direct(bool object) { return rs8_direct_hits[object]; }
 unsigned rs8_metal_formats(void) { return rs8_format_mask; }
+void rs8_metal_clear_formats(void) { rs8_format_mask = 0; }
 #endif
 static id<MTLRenderPipelineState> rs8_object_alt[2][RS8_OBJECT_KINDS];
 static id<MTLRenderPipelineState> rs8_point_argb, rs8_point_tint;
@@ -65,9 +66,11 @@ static void rs8_build_mesh(id<MTLLibrary> lib)
     };
     static const unsigned points[] = {RS8_EXTENDED, RS8_ONLY_ARGB, RS8_ARGB_TINT};
     enum { PerType = sizeof variants / sizeof variants[0], Points = sizeof points / sizeof points[0] };
-    rs8_build_batch(lib, 1 + Points + 2 * PerType, ^(unsigned job) {
+    rs8_build_batch(lib, 1 + Points + 2 * PerType + RS8_CACHED_FORMATS, ^(unsigned job) {
         if (job == 0) {
             rs8_alpha_open(lib);
+        } else if (job > Points + 2 * PerType) {
+            rs8_cached_open(lib, job - (1 + Points + 2 * PerType));
         } else if (job <= Points) {
             unsigned k = points[job - 1];
             id<MTLRenderPipelineState> pipeline = rs8_object_pipeline(lib, @"rs8PointVertex", @"rs8PointFragment", k);
@@ -122,6 +125,24 @@ static bool rs8_argb_tint(const RS8Material *m)
 #ifdef RS8_VERIFY
 bool rs8_metal_tint(const RS8Material *m) { return rs8_argb_tint(m); }
 #endif
+
+static id<MTLRenderPipelineState> rs8_cached_pipeline(const RS8Material *m, bool vs)
+{
+    if (rs8_alpha_tint && rs8_argb_tint(m)) {
+#ifdef RS8_VERIFY
+        rs8_format_mask |= vs ? 32 : 64;
+#endif
+        return rs8_alpha_tint;
+    }
+    unsigned kind = rs8_formats(m);
+    if (kind && rs8_alpha_format[kind - RS8_ONLY_DXT1]) {
+#ifdef RS8_VERIFY
+        rs8_format_mask |= 1u << (kind - RS8_ONLY_DXT1);
+#endif
+        return rs8_alpha_format[kind - RS8_ONLY_DXT1];
+    }
+    return rs8_alpha_render;
+}
 
 static id<MTLRenderPipelineState> rs8_point_select(const RS8Material *m)
 {
@@ -227,6 +248,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         if (cached) {
             [e setFragmentBuffer:rs8_alpha_vertices offset:0 atIndex:4];
             [e setFragmentBuffer:rs8_mesh_data offset:0 atIndex:5];
+            [e setFragmentBuffer:rs8_mesh_uniforms offset:0 atIndex:8];
         }
         [e setFragmentBuffer:rs8_buffers[0] offset:0 atIndex:0];
         [e setFragmentBytes:r length:sizeof *r atIndex:6];
@@ -274,7 +296,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
                 [e setVertexBuffer:rs8_mesh_data offset:d->program - 1 atIndex:2];
             id<MTLRenderPipelineState> pipeline;
             if (prepared)
-                pipeline = rs8_alpha_tint && rs8_argb_tint(materials+i) ? rs8_alpha_tint : rs8_alpha_render;
+                pipeline = rs8_cached_pipeline(materials+i, !!d->program);
             else pipeline = points ? rs8_point_select(materials+i) : rs8_object_select(materials+i, d);
             [e setRenderPipelineState:pipeline];
             [e setViewport:(MTLViewport){d->x + .5 - pad - shift[0],
