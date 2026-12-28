@@ -598,10 +598,13 @@ static void transfer(unsigned cards)
     free(pair);
 }
 
+#include "check-affine8.inc"
+
 int main(void)
 {
     (void)rs3dInterface;
     integrated_gpu();
+    affine_alpha();
     automatic_levels9();
     (void)xpdmInterface;
     parser();

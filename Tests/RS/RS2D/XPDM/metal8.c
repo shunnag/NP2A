@@ -1078,6 +1078,7 @@ static bool checked_complete(void)
 #include "test-metal-depth9.inc"
 #include "test-metal-lod8.inc"
 #include "test-metal-address8.inc"
+#include "check-affine8.inc"
 #include "test-metal-channels8.inc"
 #include "test-metal-points8.inc"
 #include "test-metal-frame8.inc"
@@ -1230,6 +1231,13 @@ int main(void)
     metal_eye_depth(true);
     mesh_coverage_grid(false);
     mesh_coverage_grid(true);
+    affine_alpha();
+    compute_only = true;
+    affine_alpha();
+    compute_only = false;
+    fail = true;
+    affine_alpha();
+    fail = false;
     for (unsigned mask = 0; mask < 8; ++mask) metal_samples8(mask & 1 ? 2 : 4, mask & 2, mask & 4);
     for (unsigned deferred = 0; deferred < 2; ++deferred) {
         mesh_samples8(false, deferred);

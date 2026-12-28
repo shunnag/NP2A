@@ -342,11 +342,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline int side(int2 d, int2 p, int offset) {
         return d.x * p.y - d.y * p.x + offset;
     }
-    inline float3 weights(int3 e, uint low) {
-        // Both parts are exactly representable. Round just once,
-        // as in the CPU conversion of each 64-bit edge to float.
+    inline uint3 edgeTail(int3 e, uint low) {
         uint3 lo = uint3(low, low >> 9, low >> 18) & 511u;
-        return float3(e >> 8) * 65536.f + float3((uint3(e) & 255u) * 256u + lo);
+        return (uint3(e) & 255u) * 256u + lo;
     }
     template<class F>
     inline float4 affineSteps(F &f) {
@@ -376,7 +374,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         int2 a = grid(v[0]), b = grid(v[1]), c = grid(v[2]);
         int3 e = int3(side(c-b, p, f.offset[0]), side(a-c, p, f.offset[1]), side(b-a, p, f.offset[2]));
         if (any(e < 0)) return 0;
-        float3 w = weights(e, f.remainder) * f.inverse;
+        // Both parts are exactly representable. Round just once,
+        // as in the CPU conversion of each 64-bit edge to float.
+        uint3 tail = edgeTail(e, f.remainder);
+        float3 w = (float3(e >> 8) * 65536.f + float3(tail)) * f.inverse;
         auto &s = m.s;
         device const RS8PSState *ps = usePS && m.program ?
             reinterpret_cast<device const RS8PSState *>(ram + (m.program - 1)) : nullptr;
@@ -468,6 +469,16 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 u2 *= v[2].rw;
             }
             float4 uv = w.x * u0 + w.y * u1 + w.z * u2;
+            float4 hi, lo;
+            if (affine && s.test) {
+                // Top-left exclusion encodes a zero remainder as 256.
+                // Carry a full tail so the split matches the CPU.
+                hi = float4(float3((uint3(e) >> 8) + (tail >> 16)) * 65536.f, 0.f);
+                lo = float4(float3(tail & 65535u), 0.f);
+                uv.xy = rs8_affine_uv(uv.xy, u0.xy, u1.xy, u2.xy, hi, lo, f.inverse);
+                if (!baseOnly && !tintARGB && activeStage(m.second))
+                    uv.zw = rs8_affine_uv(uv.zw, u0.zw, u1.zw, u2.zw, hi, lo, f.inverse);
+            }
             if (!affine) {
                 float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
                 uv = projectedDivide(uv, d);
@@ -500,6 +511,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         c2 *= v[2].rw;
                     }
                     float2 tc = w.x * a2 + w.y * b2 + w.z * c2;
+                    if (affine && s.test) tc = rs8_affine_uv(tc, a2, b2, c2, hi, lo, f.inverse);
                     if (!affine) {
                         float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
                         tc = projectedDivide(tc, d);

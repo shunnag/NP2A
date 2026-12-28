@@ -9,6 +9,25 @@
 #define GRAD_RECIP(x) (1.f / (x))
 #endif
 RS8_GRADIENT(
+// An affine texture coordinate that drifts by one float step can
+// switch an alpha test and all subsequent depth comparisons. Correct
+// the first interpolation using its residual at each vertex. Split the
+// snapped edge values at bit 16 so both pieces are exact floats, as
+// in the projected Metal rasterizer. Constant inputs stay constant.
+static inline RS8UV rs8_affine_uv(RS8UV value, RS8UV a, RS8UV b, RS8UV c,
+                                   RS8Color hi, RS8Color lo, float inverse)
+{
+    GRAD_MATH
+    RS8UV x = a - value, y = b - value, z = c - value;
+    RS8UV coarse = x * hi.x + y * hi.y + z * hi.z;
+    RS8UV tail = x * lo.x + y * lo.y + z * lo.z;
+    // At a 0-to-1 midpoint, 1 - the float below 0.5 rounds to 0.5.
+    // Retain the lost part before applying the residual correction.
+    RS8Color e = hi + lo;
+    RS8UV lost = ((a - x) - value) * e.x + ((b - y) - value) * e.y + ((c - z) - value) * e.z;
+    return value + (coarse + tail + lost) * inverse;
+}
+
 static inline int rs8_lod_varies(unsigned levels, unsigned mip, unsigned min_filter, unsigned mag)
 {
     return levels && ((levels > 1 && (mip & 3u) > 1) || min_filter != mag);

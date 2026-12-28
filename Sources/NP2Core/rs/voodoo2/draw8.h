@@ -538,6 +538,7 @@ static RS8UV rs8_perturb(RS8UV uv, RS8Color t, const float m[6], unsigned op, fl
     return uv;
 }
 
+
 static inline __attribute__((always_inline)) void
 rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps, const RS8PSFace *face)
 {
@@ -597,6 +598,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
         v2_count(r->chip + i, V2_TRI_OUT, 1);
     }
     float inverse = 1.f / (float)area;
+    bool alpha_uv = affine && s->test && !ps && rs8_active(&q->image) && s->stage.color != 1;
     float lod = rs8_lod(&q->image, v, inverse * RS8_UNIT_AREA, 0);
     const RS8Layer *next = &r->next;
     float lod1 = rs8_lod(&next->image, v, inverse * RS8_UNIT_AREA, 1);
@@ -628,9 +630,10 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
         unsigned fail = 0, alpha = 0;
         for (unsigned x = left; x < right; ++x) {
             V2Point sample = {(int)x * RS8_GRID, y * RS8_GRID};
-            float w0 = (float)v2_side(grid[1], grid[2], sample) * inverse;
-            float w1 = (float)v2_side(grid[2], grid[0], sample) * inverse;
-            float w2 = (float)v2_side(grid[0], grid[1], sample) * inverse;
+            int64_t e0 = v2_side(grid[1], grid[2], sample);
+            int64_t e1 = v2_side(grid[2], grid[0], sample);
+            int64_t e2 = v2_side(grid[0], grid[1], sample);
+            float w0 = (float)e0 * inverse, w1 = (float)e1 * inverse, w2 = (float)e2 * inverse;
             float plane = rs8_depth_plane(za, zb, zc, w0, w1, w2);
             if (far_plane) plane = 1.f - plane;
             unsigned z = s->z > 1 ? rs8_glide_depth(plane, s->z, s->bias) :
@@ -681,7 +684,15 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 }
             } else if (rs8_active(&q->image) && s->stage.color != 1) {
                 RS8Color location = w0 * uv[0] + w1 * uv[1] + w2 * uv[2];
-                if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
+                RS8Color hi, lo;
+                if (alpha_uv) {
+                    hi = (RS8Color){(float)(e0 >> 16), (float)(e1 >> 16), (float)(e2 >> 16), 0};
+                    lo = (RS8Color){(float)(e0 & 65535), (float)(e1 & 65535), (float)(e2 & 65535), 0};
+                    hi *= 65536.f;
+                    location.xy = rs8_affine_uv(location.xy, uv[0].xy, uv[1].xy, uv[2].xy, hi, lo, inverse);
+                    if (rs8_active(&next->image))
+                        location.zw = rs8_affine_uv(location.zw, uv[0].zw, uv[1].zw, uv[2].zw, hi, lo, inverse);
+                } else if (!affine) location /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
                 RS8Color diffuse = src, factor = rs8_rgba(s->factor);
                 if (vary0) lod = rs8_layer_lod(&q->image, v, step, 0);
                 RS8Color t = rs8_layer_filter(r->ram, &q->image, &s->stage, location.xy,
@@ -699,6 +710,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     if (!bump) src = rs8_combine(&next->stage, factor, diffuse, src, other, second);
                     if (rs8_active(&last->image)) {
                         RS8UV tc = w0 * uv2[0] + w1 * uv2[1] + w2 * uv2[2];
+                        if (alpha_uv) tc = rs8_affine_uv(tc, uv2[0], uv2[1], uv2[2], hi, lo, inverse);
                         if (!affine) tc /= w0 * v[0].rw + w1 * v[1].rw + w2 * v[2].rw;
                         light = 1.f;
                         if (bump) tc = rs8_perturb(tc, other, r->bump, next->stage.color, &light);
