@@ -159,6 +159,43 @@ ia32a20enable(BOOL enable)
 	}
 }
 
+/* Use the cached enable pairs only for code breakpoints. Rebuild
+ * them from DR7 on entry, including after loading an older state. */
+static void
+np2a_code_breakpoints(void)
+{
+	const UINT32 dr7 = CPU_DR7;
+	UINT enabled = dr7 & 0xffU;
+	UINT i;
+
+	for (i = 0; i < 4; ++i) {
+		if ((dr7 >> (16 + 4 * i)) & 15U)
+			enabled &= ~(3U << (2 * i));
+	}
+	CPU_STAT_BP = (UINT8)enabled;
+}
+
+/* A fault before the first byte, not a trap after retirement.
+ * The saved RF bit is clear. The handler can set it to retry. */
+void
+np2a_check_code_breakpoint(void)
+{
+	const UINT32 linear = CPU_STAT_CS_BASE + CPU_EIP;
+	UINT hits = 0, i;
+
+	if (CPU_EFLAG & RF_FLAG) return;
+	for (i = 0; i < 4; ++i) {
+		if ((CPU_STAT_BP & (3U << (2 * i))) && CPU_DR(i) == linear)
+			hits |= 1U << i;
+	}
+	if (hits) {
+		CPU_DR6 = (CPU_DR6 & ~15U) | hits;
+		CPU_PREV_EIP = CPU_EIP;
+		CPU_CLEAR_PREV_ESP();
+		EXCEPTION(DB_EXCEPTION, 0);
+	}
+}
+
 /* Sample TF before dispatch. A handler may re-arm it with IRET
  * inside this loop. POPF and IRET that clear TF still retire under
  * the old value. An INT entering its handler does not. */
@@ -166,6 +203,11 @@ static void
 np2a_debug_step(void)
 {
 	const int armed = CPU_TRAP;
+	if (CPU_STAT_HLT) {
+		CPU_HALT();
+		return;
+	}
+	if (CPU_STAT_BP) np2a_check_code_breakpoint();
 	exec_1step();
 	if (armed && (CPU_TRAP || (CPU_STAT_BP_EVENT & CPU_STAT_BP_EVENT_STEP))) {
 		CPU_STAT_BP_EVENT &= ~CPU_STAT_BP_EVENT_STEP;
@@ -178,6 +220,7 @@ np2a_debug_step(void)
 void
 ia32(void)
 {
+	if (CPU_DR7 & 0xffU) np2a_code_breakpoints();
 	switch (sigsetjmp(exec_1step_jmpbuf, 1)) {
 	case 0:
 		break;
@@ -194,10 +237,10 @@ ia32(void)
 		VERBOSE(("ia32: return from unknown cause"));
 		break;
 	}
-	if (!CPU_TRAP && !dmac.working) {
+	if (!CPU_TRAP && !CPU_STAT_BP && !dmac.working) {
 		if (CPU_STAT_HLT) CPU_HALT();
 		else exec_allstep();
-	}else if (!CPU_TRAP) {
+	}else if (!CPU_TRAP && !CPU_STAT_BP) {
 		do {
 			if (CPU_STAT_HLT) CPU_HALT();
 			else exec_1step();
@@ -215,6 +258,7 @@ ia32(void)
 void
 ia32_step(void)
 {
+	if (CPU_DR7 & 0xffU) np2a_code_breakpoints();
 	switch (sigsetjmp(exec_1step_jmpbuf, 1)) {
 	case 0:
 		if (CPU_STAT_HLT) {

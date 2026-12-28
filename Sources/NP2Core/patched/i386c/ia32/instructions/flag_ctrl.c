@@ -302,6 +302,10 @@ STI(void)
 	CPU_FLAG |= I_FLAG;
 	/* STI defers maskable interrupts only, not the debug trap. */
 	if (CPU_TRAP) return;
+	if (CPU_STAT_BP) {
+		extern void np2a_check_code_breakpoint(void);
+		np2a_check_code_breakpoint();
+	}
 	exec_1step();
 	IRQCHECKTERM();
 }
