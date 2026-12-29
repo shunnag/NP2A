@@ -326,7 +326,7 @@
                              Gradients g, constant Material &m, device const uchar *ram, uint2 xy) {
         constant Style &s = m.s;
         float4 src = diffuse;
-        if (variant == 7 || !activeStage(m.image) || s.t.color == 1) return src;
+        if (diffuseOnly || !activeStage(m.image) || s.t.color == 1) return src;
         float4 factor = rgba(s.factor);
         float4 temp = 0.f;
         float lod1 = vsLod(g.b, m.second, m.t1), lod2 = vsLod(g.c, m.third, m.t2);

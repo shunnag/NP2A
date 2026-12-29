@@ -125,6 +125,8 @@ static void mesh_light_ramp(bool lit)
     }
     RS8Target gpu, cpu;
     assert(rs8_target(&gpu, NULL, 1, &d, &q) && rs8_target(&cpu, NULL, 1, &ref, &q));
+    extern unsigned rs8_metal_diffuse_hits(void);
+    unsigned fast = rs8_metal_diffuse_hits();
     unsigned hits = rs8_metal_alpha_hits(false);
     RS8Stats before = rs8_stats;
     assert(rs8_mesh_triangles(&d, &gpu, &t, NULL));
@@ -133,6 +135,7 @@ static void mesh_light_ramp(bool lit)
     assert(rs8_mesh_recover(&copy, 0));
     rs8_flush();
     assert(rs8_metal_alpha_hits(false) == hits+1 && rs8_stats.batches == before.batches+1);
+    assert(rs8_metal_diffuse_hits() == fast+1);
     unsigned wrong = 0;
     for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
         unsigned i = y*cpu.view[0].stride+x;
@@ -152,6 +155,20 @@ static void mesh_light_ramp(bool lit)
     printf("RS-GPU indexed %s: %u of %u colours differ from CPU recovery\n",
            lit ? "normalized normals" : "specular ramp", wrong, W*W);
     assert(!wrong);
+
+    // A constant-only texture stage still replaces diffuse, even with
+    // no texels or UVs. It must keep using the full cached pipeline.
+    if (lit) {
+        q.image.format = RS8_COLOR_ONLY;
+        q.style.factor = 0xff079cd4;
+        q.style.stage = (RS8Stage){.color = 2, .color1 = 3, .alpha = 2, .alpha1 = 1,
+                                   .u = 1, .v = 1, .mag = 1, .min = 1};
+        assert(rs8_target(&gpu, NULL, 1, &d, &q) && rs8_mesh_triangles(&d, &gpu, &t, NULL));
+        rs8_flush();
+        assert(rs8_metal_alpha_hits(false) == hits+2 && rs8_metal_diffuse_hits() == fast+1);
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x)
+            assert((gpu.view[0].xrgb[y*gpu.view[0].stride+x] & 0xffffff) == 0x079cd4);
+    }
     free(input);
     free(d.pixels);
     free(d.gpu);

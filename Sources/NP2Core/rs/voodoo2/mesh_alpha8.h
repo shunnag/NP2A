@@ -429,6 +429,9 @@
             v.diffuse = alphaColor(a.diffuse, first.diffuse, last.diffuse, w);
             v.secondary = alphaColor(a.secondary, first.secondary, last.secondary, w);
         }
+        // The fixed untextured variant still uses the snapped colour,
+        // fog and depth above. No texture coordinate can contribute.
+        if (diffuseOnly) return;
         bool second = !tintARGB && !directDXT5 && activeStage(m.second);
         bool third = second && activeStage(m.third);
         if (!affine) {
@@ -471,7 +474,7 @@
         if (m.s.z && (!m.depth.d24s8 || (m.depth.d24s8 == 1 && !m.depth.func)) &&
             !compare(m.s.compareZ, z, m.depth.d24s8 ? pixel.value.y >> 8 : pixel.value.y)) return pixel;
         meshColors(v, m.s);
-        if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
+        if (!diffuseOnly && (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2)))) return pixel;
         float4 color;
         if (directDXT5) {
             // The selector proved T0.xy is the only texture input.

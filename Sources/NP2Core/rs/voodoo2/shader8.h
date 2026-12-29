@@ -41,6 +41,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant uint pipelineKind [[function_constant(0)]];
     constant bool cachedProgram = (pipelineKind & 32u) != 0;
     constant uint variant = pipelineKind & 31u;
+    constant bool diffuseOnly = variant == 7;
     constant bool tintARGB = variant == 12;
     constant bool directDXT5 = variant == 13;
     constant bool indexedPS14 = variant == 14;

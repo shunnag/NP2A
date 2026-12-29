@@ -9,7 +9,7 @@ enum { RS8_SINGLE_IMAGE = 6, RS8_DIFFUSE_ONLY, RS8_FIXED_VS,
        RS8_ONLY_DXT1, RS8_ONLY_ARGB, RS8_DXT1_ARGB, RS8_ARGB_TINT,
        RS8_INDEXED_PS14 = RS8_DIRECT_DXT5 + 1, RS8_INDEXED_PS20 = RS8_PIXEL20 + 1, RS8_OBJECT_KINDS,
        RS8_CACHED_PROGRAM = 32 };
-_Static_assert(RS8_ONLY_DXT1 == 9 && RS8_ONLY_ARGB == 10 && RS8_DXT1_ARGB == 11 &&
+_Static_assert(RS8_DIFFUSE_ONLY == 7 && RS8_ONLY_DXT1 == 9 && RS8_ONLY_ARGB == 10 && RS8_DXT1_ARGB == 11 &&
                RS8_ARGB_TINT == 12 && RS8_DIRECT_DXT5 == 13 && RS8_INDEXED_PS14 == 14 &&
                RS8_INDEXED_PS20 == 16 && RS8_OBJECT_KINDS <= RS8_CACHED_PROGRAM,
                "Metal object texture variants");
@@ -129,12 +129,20 @@ bool rs8_metal_tint(const RS8Material *m) { return rs8_argb_tint(m); }
 
 static id<MTLRenderPipelineState> rs8_cached_pipeline(const RS8Material *m, bool vs)
 {
-    (void)vs; // Only verification distinguishes the source of cached vertices.
     if (m->program) {
 #ifdef RS8_VERIFY
         ++rs8_direct_hits[1];
 #endif
         return rs8_alpha_dxt5;
+    }
+    // With every stage inactive the fixed transform supplies zero UVs.
+    // A constant-only stage can still change the colour without an image.
+    if (rs8_alpha_diffuse && !vs && !rs8_active(&m->image) &&
+        !rs8_active(&m->next.image) && !rs8_active(&m->third.image)) {
+#ifdef RS8_VERIFY
+        ++rs8_alpha_diffuse_hits;
+#endif
+        return rs8_alpha_diffuse;
     }
     if (rs8_alpha_tint && rs8_argb_tint(m)) {
 #ifdef RS8_VERIFY

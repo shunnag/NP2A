@@ -4,7 +4,7 @@
 enum { RS8_ALPHA_FIXED, RS8_ALPHA_VS, RS8_ALPHA_PROGRAM, RS8_ALPHA_KERNELS };
 static id<MTLComputePipelineState> rs8_alpha_prepare[RS8_ALPHA_KERNELS];
 static id<MTLRenderPipelineState> rs8_alpha_program[RS8_OBJECT_KINDS];
-static id<MTLRenderPipelineState> rs8_alpha_render, rs8_alpha_tint, rs8_alpha_dxt5;
+static id<MTLRenderPipelineState> rs8_alpha_render, rs8_alpha_tint, rs8_alpha_dxt5, rs8_alpha_diffuse;
 enum { RS8_CACHED_FORMATS = RS8_DXT1_ARGB - RS8_ONLY_DXT1 + 1 };
 static id<MTLRenderPipelineState> rs8_alpha_format[RS8_CACHED_FORMATS];
 #define RS8_CUT_LAYOUT(...) __VA_ARGS__
@@ -12,7 +12,8 @@ static id<MTLRenderPipelineState> rs8_alpha_format[RS8_CACHED_FORMATS];
 static id<MTLComputePipelineState> rs8_alpha_cut;
 static id<MTLBuffer> rs8_alpha_vertices, rs8_cut_buffer;
 #ifdef RS8_VERIFY
-static unsigned rs8_alpha_hits[2];
+static unsigned rs8_alpha_hits[2], rs8_alpha_diffuse_hits;
+unsigned rs8_metal_diffuse_hits(void) { return rs8_alpha_diffuse_hits; }
 static bool rs8_alpha_disabled;
 static unsigned rs8_cut_budget = ~0u;
 static bool rs8_cuts_prepared;
@@ -48,6 +49,8 @@ static void rs8_alpha_open(id<MTLLibrary> lib)
                                                        RS8_CACHED_PROGRAM | kind);
     }
     if (rs8_cancelled()) return;
+    rs8_alpha_diffuse = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_DIFFUSE_ONLY);
+    if (rs8_cancelled()) return;
     rs8_alpha_tint = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_ARGB_TINT);
     if (rs8_cancelled()) return;
     rs8_alpha_dxt5 = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_DIRECT_DXT5);
@@ -79,6 +82,7 @@ static void rs8_alpha_drop_pipelines(void)
     for (unsigned i = 0; i < RS8_OBJECT_KINDS; ++i) DROP(rs8_alpha_program[i]);
     DROP(rs8_alpha_render);
     DROP(rs8_alpha_tint);
+    DROP(rs8_alpha_diffuse);
     DROP(rs8_alpha_dxt5);
     DROP(rs8_alpha_cut);
 }

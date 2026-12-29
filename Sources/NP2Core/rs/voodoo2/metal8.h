@@ -145,7 +145,8 @@ static void rs8_build_batch(id<MTLLibrary> lib, unsigned count, void (^build)(un
 unsigned rs8_metal_pipeline_count(void)
 {
     unsigned n = !!rs8_mesh_pipeline + !!rs8_vs_pipeline + !!rs8_point_pipeline +
-                 !!rs8_point_argb + !!rs8_point_tint + !!rs8_alpha_render + !!rs8_alpha_tint;
+                 !!rs8_point_argb + !!rs8_point_tint + !!rs8_alpha_render + !!rs8_alpha_tint +
+                 !!rs8_alpha_diffuse;
     for (unsigned i = 0; i < RS8_CACHED_FORMATS; ++i) n += !!rs8_alpha_format[i];
     n += !!rs8_alpha_dxt5;
     for (unsigned i = 0; i < RS8_ALPHA_KERNELS; ++i) n += !!rs8_alpha_prepare[i];
