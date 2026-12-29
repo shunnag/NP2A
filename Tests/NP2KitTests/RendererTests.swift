@@ -370,6 +370,74 @@ struct RendererTests {
     }
     #endif
 
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
+    func anUnavailableDrawableDoesNotConsumeTheFrame() throws {
+        let store = FrameStore()
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        let layer = CAMetalLayer()
+        let size = CGSize(width: 640, height: 400)
+        renderer.configure(layer, drawableSize: size)
+        Self.publish(store, value: 0x10)
+        renderer.draw(to: layer)
+        renderer.waitForDraws()
+
+        Self.publish(store, value: 0x20)
+        renderer.drawRefresh(drawableSize: size, window: false) { nil }
+        #expect(renderer.statistics.droppedNoDrawable == 1)
+        #expect(renderer.statistics.uploads == 1)
+        #expect(renderer.statistics.draws == 1)
+
+        // The next refresh should use the latest desktop and count the
+        // one that never reached a drawable as a skipped frame.
+        Self.publish(store, value: 0x30)
+        renderer.draw(to: layer)
+        renderer.waitForDraws()
+        #expect(renderer.statistics.uploads == 2)
+        #expect(renderer.statistics.draws == 2)
+        #expect(renderer.statistics.framesNotShown == 1)
+
+        // A static picture has no further publication to trigger a retry.
+        Self.publish(store, value: 0x40)
+        renderer.drawRefresh(drawableSize: size, window: false) { nil }
+        #expect(renderer.statistics.uploads == 2)
+        renderer.draw(to: layer)
+        renderer.waitForDraws()
+        #expect(renderer.statistics.uploads == 3)
+        #expect(renderer.statistics.draws == 3)
+        #expect(renderer.statistics.framesNotShown == 1)
+        renderer.draw(to: layer)
+        #expect(renderer.statistics.idleTicks == 1)
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
+    func aMissedRefreshPreservesTheFirstUnseenFlip() throws {
+        let store = FrameStore(flipHold: .seconds(60))
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        let layer = CAMetalLayer()
+        let size = CGSize(width: 640, height: 400)
+        renderer.configure(layer, drawableSize: size)
+        [UInt8](repeating: 0x20, count: 640 * 400 * 4).withUnsafeBytes {
+            store.publish(width: 640, height: 400, bytesPerRow: 640 * 4, pixels: $0, flip: true, renderID: 77)
+        }
+        renderer.drawRefresh(drawableSize: size, window: false) { nil }
+        #expect(renderer.statistics.uploads == 0)
+
+        // Switch to a packed desktop before a drawable becomes available.
+        // The first successful draw must still use the original page.
+        _ = publish565(to: store, width: 640, height: 320, pitch: 640, sli: false)
+        renderer.draw(to: layer)
+        renderer.waitForDraws()
+        #expect(renderer.statistics.draws == 1)
+        #expect(renderer.statistics.uploads == 1)
+        #expect(renderer.viewport(in: size).height == 400)
+        renderer.draw(to: layer)
+        renderer.waitForDraws()
+        #expect(renderer.statistics.draws == 2)
+        #expect(renderer.statistics.uploads == 2)
+        #expect(renderer.viewport(in: size).height == 320)
+        #expect(renderer.statistics.framesNotShown == 0)
+    }
+
     /// Draws into a CAMetalLayer the way the window's view does: a refresh
     /// uploads a newer frame and draws, and draws nothing otherwise.
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
