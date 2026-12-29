@@ -12,12 +12,12 @@
 #endif
 
 RS8_CAMERA_POSITION(
-// Evaluate [x y z 1] times the camera matrix. A large translation and
-// the products can almost cancel. Preserve the low part of each fused
-// multiply-add until all three axes have contributed.
-static inline CAMERA_VECTOR rs8_camera_position(CAMERA_VECTOR p, CAMERA_ROWS m)
+// A large translation and the products can almost cancel. Preserve
+// the low part of each fused multiply-add until all three axes
+// have contributed. The initial pair holds the homogeneous term.
+static inline CAMERA_VECTOR rs8_position_sum(CAMERA_VECTOR p, CAMERA_ROWS m,
+                                            CAMERA_VECTOR sum, CAMERA_VECTOR tail)
 {
-    CAMERA_VECTOR sum = m[3], tail = (CAMERA_VECTOR)0.f;
     for (unsigned i = 0; i < 3; ++i) {
         CAMERA_VECTOR coord = (CAMERA_VECTOR)p[i];
         CAMERA_VECTOR next = CAMERA_FMA(coord, m[i], sum);
@@ -30,6 +30,20 @@ static inline CAMERA_VECTOR rs8_camera_position(CAMERA_VECTOR p, CAMERA_ROWS m)
         sum = next;
     }
     return sum + tail;
+}
+
+static inline CAMERA_VECTOR rs8_camera_position(CAMERA_VECTOR p, CAMERA_ROWS m)
+{
+    return rs8_position_sum(p, m, m[3], (CAMERA_VECTOR)0.f);
+}
+
+static inline CAMERA_VECTOR rs8_clip_position(CAMERA_VECTOR p, CAMERA_ROWS m)
+{
+    // W is usually one. A non-affine world or view transform or
+    // blended position can also deliver a non-unit W to projection.
+    if (p.w == 1.f) return rs8_camera_position(p, m);
+    CAMERA_VECTOR w = (CAMERA_VECTOR)p.w, sum = w * m[3];
+    return rs8_position_sum(p, m, sum, CAMERA_FMA(w, m[3], -sum));
 }
 )
 #undef CAMERA_FMA

@@ -270,7 +270,10 @@ static void metal_constant_w(bool replay)
             }
             static const unsigned order[] = {0,1,2,2,1,3};
             for (unsigned j = 0; j < 6; ++j) ix[6*n+j] = 4*n + order[j];
-            float ndc = (w * scale[m] + offset) / w;
+            // Project in double, round once to a float clip coordinate,
+            // then perform the separate perspective divide and viewport map.
+            float clip = (float)((double)w * scale[m] + offset);
+            float ndc = clip / w;
             float ref = fmaf(range[r][1] - range[r][0], ndc, range[r][0]);
             expected[n] = (unsigned)round(ref * 16777215.);
         }

@@ -391,6 +391,26 @@ static void model_matrix_rounding(void)
     assert(p.x == 0 && p.w == 0);
 }
 
+// Keep the sign of Z' = Z * Q - W * N across the near plane, even
+// when both products round to one before subtraction.
+static void model_projection_precision(void)
+{
+    const float a = 1.f + 0x1p-13f, b = 1.f - 0x1p-13f;
+    RS8Packet q = {.fvf = 2};
+    RS8Context c = {.q = &q, .camera.row = {{1,0,0,0}, {0,1,0,0}, {0,0,1,0}, {0,0,0,1}},
+                    .projection.row = {{1,0,0,0}, {0,1,0,0}, {0,0,a,1}, {0,0,-1,0}}};
+    float xyz[] = {.25f, -.25f, b};
+    RS8Clip v;
+    assert(rs8_transform(&c, (const uint8_t *)xyz, &v));
+    assert(v.p.z == -0x1p-26f && v.p.w == b && v.outside);
+
+    xyz[2] = c.projection.row[2].z = 1.f;
+    c.camera.row[3].w = a;
+    c.projection.row[3].z = -b;
+    assert(rs8_transform(&c, (const uint8_t *)xyz, &v));
+    assert(v.p.z == 0x1p-26f && v.p.w == 1.f && !v.outside);
+}
+
 static void model_flat_attributes(void)
 {
     RS8Packet q = {.style = {.shade = 1}};
@@ -574,6 +594,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_snapped_attributes();
     model_flat_order();
     model_matrix_rounding();
+    model_projection_precision();
     model_camera_precision(model);
     model_flat_attributes();
 #if defined(__APPLE__)

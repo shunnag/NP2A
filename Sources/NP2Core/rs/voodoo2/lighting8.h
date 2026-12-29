@@ -488,7 +488,7 @@ static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, 
     const RS8Packet *q = c->q;
     const RS8Transform *t = c->t;
     RS8Vec pos = rs8_weighted(c, src, rs8_vector(src, 12, 1), false);
-    o->p = rs8_mul(pos, &c->projection);
+    o->p = rs8_clip_position(pos, c->projection.row);
     if (!rs8_finite(pos) || !rs8_finite(o->p)) return false;
     o->outside = rs8_outside(o->p);
     RS8Vec normal = (RS8Vec)0.f;

@@ -1641,8 +1641,10 @@ int main(void)
     puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");
     metal_eye_depth(false);
     metal_eye_depth(true);
-    mesh_camera_edges(false);
-    mesh_camera_edges(true);
+    mesh_camera_edges(false, false);
+    mesh_camera_edges(true, false);
+    mesh_camera_edges(false, true);
+    mesh_camera_edges(true, true);
     mesh_coverage_grid(false);
     mesh_coverage_grid(true);
     mesh_cut_edge(false, ~0u);

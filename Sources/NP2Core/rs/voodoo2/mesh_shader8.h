@@ -80,7 +80,7 @@
         float4 pos = rs8_camera_position(float4(v[0], v[1], v[2], 1.f), c.camera);
         eyePosition = pos;
         MeshOutput out;
-        out.position = meshMap(pos, c.projection);
+        out.position = rs8_clip_position(pos, c.projection);
         out.clipZ = float2(out.position.z, out.position.w - out.position.z);
         out.depthRange = c.guard.zw;
         out.material = c.material;

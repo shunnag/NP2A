@@ -868,7 +868,10 @@ static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool 
 // A 1/64 pixel shift decides which edge includes an integer centre.
 // Add the horizontal coordinate to -4096 before cancelling that offset.
 // The Z gradient is below one ULP of the intermediate translation.
-static void mesh_camera_edges(bool recovery)
+// For projection use Q = 1 + 2^-13, Z' = Q * Z - 1, W' = Z.
+// The first of five repeating rows falls just outside the near plane
+// (Z' = -2^-26). The others straddle D16 thresholds in both directions.
+static void mesh_camera_edges(bool recovery, bool projection)
 {
     enum { N = 16, W = 16*N };
     typedef struct { float x, y, z; uint32_t diffuse; } Vertex;
@@ -886,6 +889,16 @@ static void mesh_camera_edges(bool recovery)
     for (unsigned j = 0; j < 4; ++j) t.view[5*j] = t.projection[5*j] = 0x3f800000;
     const float world[] = {1,0,0x1p-13f,0, 1,0,1,0, 0,1,0,0, -4096,0,-4095.5f,1};
     memcpy(t.world, world, sizeof world);
+    static const int offset[] = {-8, 2337, 4314, 83533, 88893};
+    enum { rows = sizeof offset / sizeof *offset };
+    const float qz = 1.f + 0x1p-13f;
+    if (projection) {
+        memcpy(t.world, t.view, sizeof t.world);
+        memcpy(&t.projection[10], &qz, sizeof qz);
+        t.projection[11] = 0x3f800000;
+        t.projection[14] = 0xbf800000;
+        t.projection[15] = 0;
+    }
     Vertex *v = (Vertex *)input;
     uint16_t *ix = (uint16_t *)(input + 0x10000);
     for (unsigned i = 0; i < N*N; ++i) {
@@ -893,7 +906,9 @@ static void mesh_camera_edges(bool recovery)
         for (unsigned k = 0; k < 4; ++k) {
             float x = (16*(i%N) + 4 + 8*(k&1)) / 128.f - 1.f;
             float y = 1.f - (16*(i/N) + 4 + 8*(k>>1)) / 128.f;
-            *v++ = (Vertex){x + shift, 4096, y, ~0u};
+            float z = 1.f + offset[(i/N) % rows] * 0x1p-16f;
+            *v++ = projection ? (Vertex){(x + shift)*z, y*z, z, ~0u}
+                              : (Vertex){x + shift, 4096, y, ~0u};
         }
         unsigned j = 4*i;
         *ix++ = j; *ix++ = j+1; *ix++ = j+2;
@@ -905,6 +920,11 @@ static void mesh_camera_edges(bool recovery)
         unsigned first = 4 + ((x/16) & 1);
         bool inside = x%16 >= first && x%16 < first+8 && y%16 >= 4 && y%16 < 12;
         double depth = .5 + (x/128. - 1.) / 8192.;
+        if (projection) {
+            double z = 1. + offset[(y/16) % rows] * 0x1p-16;
+            depth = (qz*z - 1.) / z;
+            inside = inside && depth >= 0.;
+        }
         assert((view.xrgb[i] & 0xffffff) == (inside ? 0xffffff : 0));
         assert(view.depth[i] == (inside ? (unsigned)(depth*65535 + .5) : 0));
     }
