@@ -307,11 +307,13 @@ static void mesh_alpha_ramp(bool program, bool replay)
     free(d.gpu);
 }
 
+enum MeshPS { MESH_PS_NONE, MESH_PS_SAMPLE, MESH_PS_KILL };
+
 // At x=16 the screen weights of the left and right vertices are
 // equal. With twice the W on the right, U=1/4 and U=1 project to
 // U=1/2. Vary the texture coordinate around that boundary and vary
 // depth independently so two forms of rounding are observable.
-static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool test, bool pixel)
+static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool test, enum MeshPS pixel)
 {
     if (!replay && !rs8_metal_alpha_supported()) return;
     enum { N = 32, C = 16, F = C*C, W = C*N };
@@ -320,12 +322,13 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
              .gpu = calloc(1, ND2_GPU_BYTES)};
     ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
     assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
-    unsigned stride = program ? 24 : 20;
+    bool kill = pixel == MESH_PS_KILL;
+    unsigned stride = kill ? 40 : program ? 24 : 20;
     RS8Packet q = {.op = program ? RS8_VS_DRAW : RS8_MODEL, .version = RS8_VERSION_XRGB,
         .cards = 1, .size = sizeof q, .width = W, .height = W,
         .vertices = 0x100000, .bytes = 3*F*stride, .stride = stride,
         .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = F,
-        .fvf = program ? 3 : 0x102,
+        .fvf = kill ? 7 : program ? 3 : 0x102,
         .style = {.z = 1, .write_z = 1, .compare_z = 8, .test = 1, .compare = 7, .reference = 127,
                   .shade = 2, .cull = 1, .stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
                       .u = 3, .v = 3, .min = 2, .mag = 2, .mip = 1}},
@@ -347,16 +350,20 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
         // the colour also straddles an 8-bit rounding threshold.
         assert(program);
         RS8PSCode fn = {.size = 5, .code = {66, 0xb00f0000, 1, 0x800f0000, 0xb0e40000}};
+        if (kill) fn = (RS8PSCode){.size = 7, .code = {
+            66, 0xb00f0000, 65, 0xb00f0001, 1, 0x800f0000, 0xb0e40000}};
         assert(rs8_ps_decode(&ps.program, &fn));
         ps.map[0].face[0] = (RS8Image){.width = 4, .height = 4, .levels = 1,
             .format = RS8_DXT5, .offset = {XPDM_HEAP}, .pitch = {16}};
         ps.map[0].stage = (RS8Stage){.u = 1, .v = 1, .min = 2, .mag = 2, .mip = 2};
+        // Exercise both the general interpreter and the DXT5 fast path.
+        if (kill && !packed) ps.map[0].stage.u = 3;
         uint64_t a = 0xfd00;
         for (unsigned i = 0; i < 16; ++i)
             if (i & 2) a |= UINT64_C(1) << (16 + i*3);
         memcpy(d.pixels + XPDM_HEAP/4, &a, 8);
-        d.pixels[XPDM_HEAP/4 + 2] = test || !packed ? 0xffffffff : 0x001ff800;
-        d.pixels[XPDM_HEAP/4 + 3] = test || !packed ? 0 : 0x50505050;
+        d.pixels[XPDM_HEAP/4 + 2] = test || !packed || kill ? 0xffffffff : 0x001ff800;
+        d.pixels[XPDM_HEAP/4 + 3] = test || !packed || kill ? 0 : 0x50505050;
         q.image = (RS8Image){0};
     }
     if (packed) q.op |= RS8_D24S8;
@@ -365,6 +372,11 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
     *vs = (RS8VSCode){.input = {4,(16<<8)+2}, .size = 6, .code = {
         1,0xc00f0000,0x90e40000, 1,0xe00f0000,0x90e40001}};
+    if (kill) {
+        vs->input[2] = (24<<8) + 4;
+        vs->size = 9;
+        vs->code[6] = 1; vs->code[7] = 0xe00f0001; vs->code[8] = 0x90e40002;
+    }
     uint16_t *ix = (uint16_t *)(input + 0x10000);
     for (unsigned i = 0; i < F; ++i) for (unsigned j = 0; j < 3; ++j) {
         float w = (1.f + i/128.f) * (j == 1 ? 2.f : 1.f);
@@ -379,8 +391,18 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
         // of two for the opaque DXT5 case to distinguish w*(u*rw)
         // from (w*rw)*u in a one-instruction pixel shader.
         float u = pixel && packed && !test ? (j == 1 ? .875f : .3125f) : (j == 1 ? 1.f : .25f);
-        v[stride/4-2] = u + ((int)(i%5)-2)*0x1p-23f;
-        v[stride/4-1] = .5f;
+        if (kill) {
+            // No texture on t1. Only Z crosses zero, with a negative
+            // W to catch accidental inclusion of the fourth component.
+            v[4] = v[5] = .5f;
+            v[6] = v[7] = 1.f;
+            static const float offset[] = {-0x1p-18f, -0x1p-22f, 0.f, 0x1p-22f, 0x1p-18f};
+            v[8] = j == 1 ? 2.f + offset[i%5] : -1.f;
+            v[9] = -1.f;
+        } else {
+            v[stride/4-2] = u + ((int)(i%5)-2)*0x1p-23f;
+            v[stride/4-1] = .5f;
+        }
         ix[3*i+j] = 3*i + (j && (i&1) ? 3-j : j);
     }
     RS8Target gpu, cpu;
@@ -388,7 +410,8 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     unsigned cached = rs8_metal_alpha_hits(program);
     if (pixel) {
         assert(rs8_mesh_program(&d, &gpu, &t, &bind, &ps));
-        assert(rs8_queue.map.materials[0].direct_dxt5 == RS8_DXT5_XY);
+        unsigned path = !kill ? RS8_DXT5_XY : packed ? RS8_DXT5_DIRECT : 0;
+        assert(rs8_queue.map.materials[0].direct_dxt5 == path);
     } else assert(rs8_mesh_triangles(&d,&gpu,&t,program ? &bind : NULL));
     assert(rs8_queue.materials == 1 && rs8_queue.mesh_bytes);
     RS8Queue copy = rs8_queue;
@@ -403,15 +426,17 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     unsigned hits = 0, low = 0, high = 0;
     for (unsigned i = 0; i < F; ++i) for (unsigned y = 2; y <= 14; ++y) {
         unsigned at = (i/C*N+y)*cpu.view[0].stride + i%C*N + 16;
-        hits += packed ? cpu.view[0].d24s8[at] != 0 : cpu.view[0].depth[at] != 0;
-        if (packed && !test) {
+        bool hit = packed ? cpu.view[0].d24s8[at] != 0 : cpu.view[0].depth[at] != 0;
+        hits += hit;
+        if (kill && (i%5 == 0 || i%5 == 4)) assert(hit == (i%5 == 4));
+        if (packed && !test && !kill) {
             unsigned blue = cpu.view[0].xrgb[at] & 255;
             low += blue == (pixel ? 127u : 126u);
             high += blue == (pixel ? 128u : 127u);
         }
     }
-    if (packed && !test) assert(low && high && low + high == 13*F);
-    if (test) assert(hits > 1000 && hits < 2400);
+    if (packed && !test && !kill) assert(low && high && low + high == 13*F);
+    if (test || kill) assert(hits > 1000 && hits < 2400);
     else assert(hits == 13*F);
     assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
     free(input);

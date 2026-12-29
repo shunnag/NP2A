@@ -121,6 +121,13 @@ static unsigned rs8_mesh_program_coords(const RS8PSState *ps)
     if (ps->program.phase14) return ps->program.coords & 63u;
     // A dependent read can use a source register with no texture bound.
     unsigned coords = ps->legacy_steps ? ps->program.coords & 15u : 0;
+    // TEXKILL tests a signed interpolant even without a texture at
+    // that stage. Native interpolation can flip its sign near zero.
+    for (unsigned j = 0; j < ps->program.addressing; ++j) {
+        const RS8PSInstruction *p = ps->program.inst + j;
+        unsigned unit = (p->dst & 255u) - RS8_PS_T;
+        if (p->op == 65 && unit < RS8_PS_SAMPLERS) coords |= 1u << unit;
+    }
     for (unsigned j = 0; j < 4; ++j) {
         if (!(ps->program.samples & (1u << j))) continue;
         const RS8PSMap *map = ps->map + j;
