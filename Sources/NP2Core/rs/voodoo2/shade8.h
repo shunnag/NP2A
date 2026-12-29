@@ -74,6 +74,10 @@ static inline RS8Color rs8_float_texel(const uint8_t *p, unsigned format)
 static inline RS8Color rs8_texel(const uint8_t *p, unsigned format)
 {
     uint32_t c = 0;
+    if (format == RS8_CXV8U8) {
+        memcpy(&c, p, 2);
+        return rs8_normal_uv(c);
+    }
     if (format >= RS8_A2W10V10U10) {
         uint32_t hi = 0;
         memcpy(&c, p, 4);
@@ -194,7 +198,7 @@ static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const R
 {
     if (!m->levels) return (RS8Color)0.f;
     RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, m->levels - 1, lod);
-    return rs8_filter_mip(ram, m, s, uv, p);
+    return rs8_complete_sample(m->format, rs8_filter_mip(ram, m, s, uv, p));
 }
 
 #include "combiner8.h"

@@ -98,7 +98,7 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
                 // per-fragment factors. Recompute them after a phase.
                 RS8TmuSample sample = rs8_tmu_sample(s->stage.color, s->stage.u, s->stage.v,
                     s->stage.mip, PS_MIN_FILTER(s->stage), s->stage.mag, s->face[0].levels - 1, lod, cell);
-                r[dst] = PS_FILTER_MIP(ram, s, uv[lane], sample.mip);
+                r[dst] = rs8_complete_sample(s->face[0].format, PS_FILTER_MIP(ram, s, uv[lane], sample.mip));
                 RS8Color factors = {sample.detail, sample.fraction, 0.f, 0.f};
                 r[4+dst] = factors;
                 continue;

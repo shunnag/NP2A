@@ -100,11 +100,47 @@ static double signed_reference(unsigned value, unsigned mask)
     return v < -maximum ? -1. : (double)v / maximum;
 }
 
+// CxV8U8 stores the first two components only. Project after all
+// filtering, including the last pair of slices and anisotropic taps.
+static void check_cxv8u8(void)
+{
+    const unsigned fmt = RS8_CXV8U8;
+    assert(rs8_pixel_bytes(fmt) == 2 && !rs8_block_bytes(fmt));
+    assert(rs8_matches_image(2, fmt) && !rs8_matches_image(RS8_BUMP, fmt));
+    assert(!rs8_srgb_format(fmt) && !rs8_auto_format(fmt));
+    RS8Stage s = {.u=3, .v=3, .mag=2, .min=2, .mip=3};
+    RS8Image im = {.width=1, .height=1, .levels=1, .format=fmt, .pitch={2}, .offset={0}};
+    RS8UV center = {.5f, .5f};
+    for (unsigned code = 0; code < 65536; ++code) {
+        uint8_t v[3] = {0, code & 255, code >> 8};
+        RS8Color c = rs8_filter(v + 1, &im, &s, center, 0.f);
+        double u = signed_reference(v[1], 255), t = signed_reference(v[2], 255);
+        double z = sqrt(fmax(0., 1. - u*u - t*t));
+        assert(fabs(c.x-u) < 0x1p-24 && fabs(c.y-t) < 0x1p-24 && c.w == 1.f);
+        assert(fabs(c.z-z) < 0x1p-17);
+    }
+
+    // Either end alone has Z=0. At the midpoint Z must be 1.
+    const uint8_t p[] = {127,0, 128,0, 129,0};
+    im = (RS8Image){.width=2, .height=1, .levels=2, .format=fmt, .pitch={4,2}, .offset={0,4}};
+    assert(rs8_image_valid(&im, 0, 6) && !rs8_image_valid(&im, 0, 5));
+    assert(rs8_pack(rs8_filter(p, &im, &s, center, 0.f)) == 0xff0000ff);
+    assert(rs8_pack(rs8_filter(p, &im, &s, (RS8UV){.25f,.5f}, .5f)) == 0xff0000ff);
+    RS8PSMap volume = {.face={{.width=1, .height=1, .format=fmt, .levels=1, .pitch={2}}},
+                       .depth=2, .stage=s, .address_w=3};
+    RS8Color g = {1,0,0,0};
+    assert(rs8_pack(rs8_ps_filter(p, &volume, 0, center, .5f, 0.f, g, 0.f)) == 0xff0000ff);
+    s.min = 3;
+    rs8_set_anisotropy(&s, 2);
+    assert(rs8_pack(rs8_filter_grad(p, &im, &s, center, 1.f, g, 0.f)) == 0xff0000ff);
+    puts("RS-GPU: 65536 CxV8U8 normals, bilinear, mip, anisotropic and volume filtering OK");
+}
+
 static void check_wide_normalized(void)
 {
     assert(!rs8_snorm_bytes(RS8_ABGR32F) && !rs8_snorm_bytes(RS8_SNORM_END));
     unsigned count = 0;
-    for (unsigned f = RS8_A2B10G10R10; f < RS8_SNORM_END; ++f) {
+    for (unsigned f = RS8_A2B10G10R10; f < RS8_CXV8U8; ++f) {
         if (f >= RS8_R16F && f < RS8_FLOAT_END) continue;
         bool snorm = f == RS8_A2W10V10U10 || f == RS8_Q16W16V16U16;
         unsigned n = f == RS8_ABGR16 || f == RS8_Q16W16V16U16 ? 8 : 4;
@@ -189,5 +225,6 @@ static void check_channel_textures(void)
     }
     assert(!rs8_channel_bytes(RS8_CHANNEL_END) && !rs8_matches_image(2, UINT32_MAX));
     check_wide_normalized();
+    check_cxv8u8();
     printf("RS-GPU: %u alpha, luminance, packed RGB and ABGR decodes OK\n", checked);
 }

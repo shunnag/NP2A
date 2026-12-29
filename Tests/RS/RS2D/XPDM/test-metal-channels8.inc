@@ -15,7 +15,7 @@ static void metal_float_texel(uint8_t *p, unsigned f, unsigned index)
     }
 }
 
-// Standard channels, then three layouts each for FP, wide UNORM and SNORM.
+// Standard channels, then three layouts each for FP, wide UNORM and signed formats (including CxV8U8).
 // Exercise a padded square, a wide base level and its final 1x1 mip.
 static void metal_channels(bool linear, bool compute, bool replay, unsigned layout)
 {

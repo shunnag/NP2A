@@ -42,10 +42,10 @@ static inline int rs8_float_alpha(unsigned f)
 
 // High-precision signed vectors. Keep all earlier wire numbers and
 // never classify these formats as writable floating-point surfaces.
-enum { RS8_A2W10V10U10 = 38, RS8_Q16W16V16U16, RS8_SNORM_END };
+enum { RS8_A2W10V10U10 = 38, RS8_Q16W16V16U16, RS8_CXV8U8, RS8_SNORM_END };
 static inline unsigned rs8_snorm_bytes(unsigned f)
 {
-    return f == RS8_A2W10V10U10 ? 4u : f == RS8_Q16W16V16U16 ? 8u : 0u;
+    return f == RS8_A2W10V10U10 ? 4u : f == RS8_Q16W16V16U16 ? 8u : f == RS8_CXV8U8 ? 2u : 0u;
 }
 
 // Convert an IEEE binary32 word to binary16 with round-to-nearest-even.

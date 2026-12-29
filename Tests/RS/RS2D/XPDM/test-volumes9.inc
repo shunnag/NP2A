@@ -136,8 +136,8 @@ static void test_volume_formats9(Frame *f)
         forget8(f,11,OUT);
         release_staging9(&local);
     }
-    assert(formats == 33 && !staged_count9);
-    puts("Direct3D 9 volume formats: 33 padded chains, partial uploads and legacy capability OK");
+    assert(formats == 34 && !staged_count9);
+    puts("Direct3D 9 volume formats: 34 padded chains, partial uploads and legacy capability OK");
 }
 
 static void test_volumes9(void)

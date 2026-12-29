@@ -687,6 +687,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
 #ifdef RS_XPDM_DDI9
     p->wide_unorm = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_WIDE_UNORM);
     p->wide_snorm = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_WIDE_SNORM);
+    p->cxv8u8 = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_CXV8U8);
     p->smooth_lines = nd2_features3(features3, ND2_LINES | ND2_SMOOTH_LINES);
 #endif
     p->raster = nd2_features(features, ND2_RASTER);

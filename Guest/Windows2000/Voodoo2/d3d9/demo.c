@@ -19,7 +19,7 @@ static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
-static BOOL channel_textures, unorm, snorm, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
+static BOOL channel_textures, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
 static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
 static const char *operation;
 static HRESULT hr;
@@ -210,7 +210,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass >= FP_SIGNED) rgb = snorm ? snorm_color(pass, x, y) :
+            if (pass >= FP_SIGNED) rgb = cxv8u8 ? cx_color(pass, x) :
+                                        snorm ? snorm_color(pass, x, y) :
                                         unorm ? unorm_color(pass, x, y) : fp_color(pass, x, y);
             else if (pass >= HLSL_LIGHT) rgb = hlsl_color(pass, x, y);
             else if (pass >= PS30_HIGH) rgb = ps30_color(pass, x, y);
@@ -318,11 +319,11 @@ static BOOL mode(IDirect3D9 *api)
         if (bits == 32) TRY("Check ARGB blend", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
             pp.BackBufferFormat, usage, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8));
     }
-    if (channel_textures || unorm || snorm) for (unsigned i = 0; i < channel_count(); ++i) {
+    if (channel_textures || unorm || snorm || cxv8u8) for (unsigned i = 0; i < channel_count(); ++i) {
         const TextureCase *c = selected_channels() + i;
         TRY(c->name, IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
             0, D3DRTYPE_TEXTURE, c->format));
-        if (unorm || snorm) {
+        if (unorm || snorm || cxv8u8) {
             TRY(c->name, IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
                 D3DUSAGE_QUERY_FILTER, D3DRTYPE_TEXTURE, c->format));
             TRY(c->name, IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
@@ -426,10 +427,10 @@ static BOOL mode(IDirect3D9 *api)
     static const unsigned fp_tests[] = {FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned norm_tests[] = {CHANNELS, FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_CUBE,
                                           FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
-    const unsigned *tests = unorm || snorm ? norm_tests : fptex ? fp_tests : all_tests;
-    unsigned count = unorm || snorm ? sizeof norm_tests / sizeof *norm_tests :
+    const unsigned *tests = unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
+    unsigned count = unorm || snorm || cxv8u8 ? sizeof norm_tests / sizeof *norm_tests :
                      fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
-    unsigned first = unorm || snorm ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -560,7 +561,7 @@ static BOOL run(IDirect3D9 *api)
     if (projection && (!(caps.TextureCaps & D3DPTEXTURECAPS_PROJECTED) ||
                        !(caps.TextureCaps & D3DPTEXTURECAPS_TEXREPEATNOTSCALEDBYSIZE)))
         TRY("Projection caps", D3DERR_NOTAVAILABLE);
-    if ((unorm || snorm) && caps.MaxTextureWidth < 4096)
+    if ((unorm || snorm || cxv8u8) && caps.MaxTextureWidth < 4096)
         TRY("4096 normalized texture width", D3DERR_NOTAVAILABLE);
     if (wide_maps && (caps.MaxTextureWidth < 4096 || caps.MaxTextureHeight < 4096 ||
                       caps.MaxTextureAspectRatio < 4096 || caps.MaxTextureRepeat < 8192))
@@ -685,6 +686,10 @@ void start(void)
         if (!lstrcmpiA(p+1, "/fprt") || !lstrcmpiA(p+1, "/fprtsw")) {
             fprt = fptex = TRUE;
             software = !lstrcmpiA(p+1, "/fprtsw");
+        }
+        if (!lstrcmpiA(p+1, "/cx") || !lstrcmpiA(p+1, "/cxsw")) {
+            cxv8u8 = ps20 = TRUE;
+            software = !lstrcmpiA(p+1, "/cxsw");
         }
         if (!lstrcmpiA(p+1, "/snorm") || !lstrcmpiA(p+1, "/snormsw")) {
             snorm = ps20 = TRUE;
@@ -890,6 +895,7 @@ void start(void)
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
                       fpmrt ? "\r\nMixed FP16 and FP32 render targets and write masks" :
                       fprt ? "\r\nFP16 and FP32 render targets and texture sampling" :
+                      cxv8u8 ? "\r\nCxV8U8, signed UV, filtered normals, cube, volume and mips" :
                       snorm ? "\r\n10- and 16-bit SNORM, signs, alpha, cube, volume and mips" :
                       unorm ? "\r\n10- and 16-bit UNORM, low bits, cube, volume and mips" :
                       fptex ? "\r\nSigned UV, FP16 and FP32 texels, point and linear" :

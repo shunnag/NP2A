@@ -33,6 +33,20 @@ static const TextureCase snorm_cases[] = {
     {D3DFMT_Q16W16V16U16, 8, 0x400080007fff2000ull, 0x8040ff00, 0, 0, "Q16W16V16U16"}
 };
 
+static const TextureCase cx_case = {
+    D3DFMT_CxV8U8, 2, 0x3040, 0xff8160c6, 0xff0000ff, 0xff0000ff, "CxV8U8"
+};
+
+// Both horizontal normals have Z = 0. Their equal mix points at
+// the viewer. The signed pass also samples an oblique normal.
+static unsigned cx_color(unsigned pass, unsigned x)
+{
+    if (x >= 64) return 0xffffff;
+    if (pass == FP_LINEAR) return 0x8080ff;
+    if (pass == FP_SIGNED) return x >= 32 ? 0x3fb0e3 : 0x800080;
+    return x >= 32 ? 0xff8080 : 0x008080;
+}
+
 // The two smallest codes must both read as -1. For the low-bit pass,
 // filter first, then magnify one signed step to a quarter of full scale.
 static unsigned long long snorm_pair(D3DFORMAT f, unsigned col, BOOL limits)
@@ -63,12 +77,12 @@ static unsigned snorm_color(unsigned pass, unsigned x, unsigned y)
 
 static const TextureCase *selected_channels(void)
 {
-    return snorm ? snorm_cases : unorm ? wide_cases : channel_cases;
+    return cxv8u8 ? &cx_case : snorm ? snorm_cases : unorm ? wide_cases : channel_cases;
 }
 
 static unsigned channel_count(void)
 {
-    return snorm ? sizeof snorm_cases / sizeof *snorm_cases :
+    return cxv8u8 ? 1 : snorm ? sizeof snorm_cases / sizeof *snorm_cases :
            unorm ? sizeof wide_cases / sizeof *wide_cases : CHANNEL_CASES;
 }
 

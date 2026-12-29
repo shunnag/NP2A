@@ -60,6 +60,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     if (enumerate && wide_unorm9()) formats_offered += WIDE_UNORM9;
     unsigned normalized = formats_offered;
     if (enumerate && wide_snorm9()) formats_offered += SIGNED9;
+    unsigned wide = formats_offered;
+    if (enumerate && cxv8u8_9()) ++formats_offered;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -365,7 +367,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
         if (format > previous) {
-            f.dwFourCC = format > normalized ? signed9[args[4] - normalized] :
+            f.dwFourCC = format > wide ? CXV8U8_9 :
+                         format > normalized ? signed9[args[4] - normalized] :
                          channels8[CHANNELS8 + args[4] - previous].id;
             f.dwOperations = D3DFORMAT_OP_TEXTURE | D3DFORMAT_OP_CUBETEXTURE;
         } else if (format == d24x8) {
@@ -418,7 +421,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         if (primary && primary->ddi9 && args[5] >= 0x900 && format != d24x8) {
             // GET_FORMAT also enumerates D16 and optionally D24S8 before
             // the channel textures. Their indices are not RS8 formats.
-            unsigned image = format > normalized ? RS8_A2W10V10U10 + args[4] - normalized :
+            unsigned image = format > wide ? RS8_CXV8U8 :
+                             format > normalized ? RS8_A2W10V10U10 + args[4] - normalized :
                              format > previous ? RS8_A2B10G10R10 + args[4] - previous :
                              format > packed ? RS8_R16F + args[4] - packed :
                              format > traditional ? RS8_L8 + args[4] - traditional :

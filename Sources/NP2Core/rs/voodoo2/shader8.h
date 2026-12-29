@@ -105,6 +105,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     inline float4 texel(device const uchar *p, uint f) {
         if (extendedFormat && f >= RS8_R16F) {
+            if (f == RS8_CXV8U8) return rs8_normal_uv(*(device const ushort *)p);
             if (f >= RS8_A2W10V10U10)
                 return rs8_wide_snorm(*(device const uint *)p,
                                       f == RS8_Q16W16V16U16 ? *(device const uint *)(p + 4) : 0u, f);
@@ -218,7 +219,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         }
         RS8Mip p = rs8_choose_mip(state.u, state.v, state.mip, state.minFilter, state.mag,
                                   levelZero ? 0u : im.levels - 1, lod);
-        return filterMip(ram, im, state, uv, p);
+        float4 value = filterMip(ram, im, state, uv, p);
+        return extendedFormat ? rs8_complete_sample(im.format, value) : value;
     }
 
     )
@@ -297,7 +299,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             RS8AnisoSpan span = rs8_aniso_span(gradient, im.width, im.height, s.minFilter - 2);
             if (span.taps > 1) {
                 RS8Mip p = rs8_choose_mip(s.u, s.v, s.mip, 2, 2, levelZero ? 0u : im.levels - 1, span.lod + bias);
-                return rs8_average_span(ram, im, s, uv, span, p);
+                float4 value = rs8_average_span(ram, im, s, uv, span, p);
+                return extendedFormat ? rs8_complete_sample(im.format, value) : value;
             }
         }
         return filtered(ram, im, s, uv, lod + bias);

@@ -59,7 +59,7 @@ static const struct {
 };
 static const DWORD signed9[] = {67, 110}; // A2W10V10U10 and Q16W16V16U16
 enum { SIGNED9 = sizeof signed9 / sizeof signed9[0] };
-_Static_assert(SIGNED9 == RS8_SNORM_END - RS8_A2W10V10U10, "signed format order");
+_Static_assert(SIGNED9 == RS8_CXV8U8 - RS8_A2W10V10U10, "signed format order");
 enum { CHANNELS8 = RS8_A2B10G10R10 - RS8_L8, WIDE_UNORM9 = RS8_CHANNEL_END - RS8_A2B10G10R10,
        FIRST_FLOAT9 = 111, FLOATS9 = RS8_FLOAT_END - RS8_R16F };
 _Static_assert(CHANNELS8 + WIDE_UNORM9 == sizeof channels8 / sizeof channels8[0], "channel format order");
@@ -77,6 +77,14 @@ static BOOL wide_snorm9(void)
     return primary && primary->wide_snorm && primary->registers &&
            nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_WIDE_SNORM);
 }
+
+enum { CXV8U8_9 = 117 };
+
+static BOOL cxv8u8_9(void)
+{
+    return primary && primary->cxv8u8 && primary->registers &&
+           nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_CXV8U8);
+}
 #endif
 
 static DWORD format8(const DDPIXELFORMAT *p)
@@ -91,6 +99,8 @@ static DWORD format8(const DDPIXELFORMAT *p)
         // RGB masks with the same layout describe unsigned channels.
         // Require a bump surface for the signed U, V and W fields.
         if (p->dwFlags == DDPF_FOURCC) {
+            // The same two bytes with bump masks are ordinary V8U8.
+            if (p->dwFourCC == CXV8U8_9) return cxv8u8_9() ? RS8_CXV8U8 : 0;
             for (unsigned i = 0; i < SIGNED9; ++i)
                 if (p->dwFourCC == signed9[i]) return wide_snorm9() ? RS8_A2W10V10U10 + i : 0;
         } else if ((p->dwFlags & ~DDPF_ALPHAPIXELS) == DDPF_BUMPDUDV && p->dwRGBBitCount == 32 &&

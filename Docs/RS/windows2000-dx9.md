@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.75の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.43が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)に対応します。
+このFDには0.8.76の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.43が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -349,6 +349,42 @@ Mac 側の対応を確かめ、既存の列挙順を保ったまま末尾に 2 �
 - 0.8.73 のドライバと新しい Mac 版、0.8.74 のドライバと対応前の Mac 版も試しました。
   どちらも最初の `A2W10V10U10` の照会が `D3DERR_NOTAVAILABLE` となり、
   描画を始めずに試験を終了してデスクトップに戻れました。
+
+### CxV8U8 の法線マップ
+
+RS-GPU 0.8.76（DDI 9）と対応する Mac 版で、
+[Direct3D 9 の形式 117](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dformat)
+を使えます。1 画素の下位 8 ビットが U、上位 8 ビットが V です。それぞれ符号付きで
+−128 と −127 はともに −1、0 は 0、127 は 1 に変換します。
+[CPU と Metal の共通処理](../../Sources/NP2Core/rs/voodoo2/snorm8.h)で
+`C = sqrt(max(0, 1 - U² - V²))` を求め、`(U, V, C, 1)` を返します。
+同じ幅の `V8U8` は従来どおりの読み方を保ちます。
+
+Microsoft の資料は計算式を示していますが、補間との順序までは示していません。
+[当時の GeForce の解説](https://developer.download.nvidia.com/GPU_Programming_Guide/GPU_Programming_Guide.pdf#page=49)
+と [NV_texture_shader の符号付き HILO](https://registry.khronos.org/OpenGL/extensions/NV/NV_texture_shader.txt)
+を参考に、RS では各軸と縮小段の補間や異方性フィルタで U、V を求めてから
+C を復元します。例えば `(-1, 0)` と `(1, 0)` の中点は `(0, 0, 1)` になります。
+当時のビデオカードとの画素比較は行っていません。
+
+2D、キューブ、立体テクスチャで読み出せます。描画先、頂点からの読み出し、
+sRGB 変換、自動ミップ生成、固定機能のバンプマップとしては公開しません。
+[形式を照会するたびに](../../Tests/RS/RS2D/XPDM/images8.inc)
+Mac 側の対応も調べます。
+
+- Windows で `A:\RSDX9.EXE /cx` または `/cxsw` を実行します。通常版の試験では
+  `--rsdx9-fd 13900 --rsdx9-cx` を使い、ソフトウェア頂点処理では `--rsdx9-sw`
+  を追加します。点と線形フィルタ、負の値、アルファ、動的更新、キューブ、
+  立体テクスチャ、幅 4,096 の最終列と 13 段のうちの幅 2 の段を確認します。
+- CPU では全 65,536 通りを倍精度の計算と照合し、補間前後で C が変わる入力も
+  検査しました。Metal の描画、計算シェーダー、失敗時の再実行は CPU と一致しました。
+  立体テクスチャは 34 形式、5 段の色とアルファを合計 696,320 画素で確認しました。
+- Windows 2000 SP4 のハードウェア、ソフトウェア頂点処理を CPU と Metal で
+  試しました。4 通りとも 6 モード、78 画面、1,277,952 画素が一致し、
+  156 回の描画、312 三角形で拒否と再実行はありませんでした。
+- 0.8.75 と新しい Mac 版、0.8.76 と対応前の Mac 版では、`/cx` は描画前の
+  照会で `D3DERR_NOTAVAILABLE` を返しました。そのまま `/snorm` を実行し、
+  どちらも 78 画面、1,277,952 画素が一致しました。
 
 ### 0.8.16のsRGB変換
 

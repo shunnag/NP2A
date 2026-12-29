@@ -8,7 +8,7 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.44 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.44 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.75 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.76 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -920,6 +920,11 @@ Windowsでドライバを更新し再起動してから、[署名済みアプリ
 
 0.7.44 と 0.8.75 から、[Glide 3 の色範囲による透過](glide-windows.md#glide-3-で範囲を指定して透明にする)が使えます。
 直接書き込みも通常の描画と同じく、元の色の各成分を 8 ビットで比較してから、RGB565 に変換します。
+Glide 3 DLL で [テクスチャごとの透過](glide-windows.md#glide-3-でテクスチャごとに透明な色を指定する)
+を使うと、指定範囲の色を補間前に透明な黒に置き換えられます。
+
+0.8.76 からは [CxV8U8 の法線マップ](windows2000-dx9.md#cxv8u8-の法線マップ)を
+Direct3D 9 で使えます。符号付きの 2 成分を補間した後に 3 成分目を求めます。
 
 ### 同じシェーダーを使う描画
 

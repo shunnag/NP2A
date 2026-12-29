@@ -70,7 +70,7 @@ static inline RS8Color rs8_filter_grad(const uint8_t *ram, const RS8Image *im, c
         RS8AnisoSpan span = rs8_aniso_span(gradient, im->width, im->height, s->min - 2);
         if (span.taps > 1) {
             RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, 2, 2, im->levels - 1, span.lod + bias);
-            return rs8_average_span(ram, im, s, uv, span, p);
+            return rs8_complete_sample(im->format, rs8_average_span(ram, im, s, uv, span, p));
         }
     }
     return rs8_filter(ram, im, s, uv, lod + bias);

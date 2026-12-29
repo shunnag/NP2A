@@ -53,8 +53,8 @@ static inline RS8Color rs8_ps_filter(PS_SHARED const unsigned char *ram, PS_SHAR
     RS8Mip p = rs8_choose_mip(m->stage.u, m->stage.v, m->stage.mip, PS_MIN_FILTER(m->stage),
                               m->stage.mag, m->face[0].levels - 1, lod + bias);
     RS8Color a = rs8_volume_level(ram, m, uv, z, p.level, p.linear);
-    if (!p.fraction) return a;
-    return a + (rs8_volume_level(ram, m, uv, z, p.level + 1, p.linear) - a) * p.fraction;
+    if (p.fraction) a += (rs8_volume_level(ram, m, uv, z, p.level + 1, p.linear) - a) * p.fraction;
+    return rs8_complete_sample(m->face[0].format, a);
 }
 )
 #undef PS_SLICE

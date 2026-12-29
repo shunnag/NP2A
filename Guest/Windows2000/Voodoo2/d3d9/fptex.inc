@@ -60,7 +60,7 @@ static BOOL fp_rows(D3DFORMAT format, BYTE *base, int pitch, unsigned columns, u
     static const float fp32[2][4] = {{-.5f, 1.5f, .25f, .75f}, {1.5f, -.5f, .75f, -.25f}};
     static const WORD uv8[] = {0x7f80, 0x817f};
     static const DWORD uv16[] = {0x7fff8000, 0x80017fff};
-    unsigned n = snorm ? (format == D3DFMT_Q16W16V16U16 ? 8 : 4) :
+    unsigned n = cxv8u8 ? 2 : snorm ? (format == D3DFMT_Q16W16V16U16 ? 8 : 4) :
                  unorm ? (format == D3DFMT_A16B16G16R16 ? 8 : 4) :
                  format == D3DFMT_V8U8 ? 2 : format == D3DFMT_V16U16 ? 4 :
                  format >= D3DFMT_R32F ? 4u << (format - D3DFMT_R32F) : 2u << (format - D3DFMT_R16F);
@@ -69,8 +69,9 @@ static BOOL fp_rows(D3DFORMAT format, BYTE *base, int pitch, unsigned columns, u
     for (unsigned y = 0; y < rows; ++y)
         for (unsigned j = 0; j < columns*n; ++j) base[y*pitch+j] = 0;
     if (active) for (unsigned x = 0; x < 2; ++x) {
-        unsigned long long pair = snorm ? snorm_pair(format, x, limits) : unorm ? unorm_pair(format, x) : 0;
-        const BYTE *src = unorm || snorm ? (const BYTE *)&pair :
+        unsigned long long pair = cxv8u8 ? (limits ? (x ? 0x30c0 : 0x8000) : (x ? 0x007f : 0x0081)) :
+                                  snorm ? snorm_pair(format, x, limits) : unorm ? unorm_pair(format, x) : 0;
+        const BYTE *src = unorm || snorm || cxv8u8 ? (const BYTE *)&pair :
                           format == D3DFMT_V8U8 ? (const BYTE *)&uv8[x] :
                           format == D3DFMT_V16U16 ? (const BYTE *)&uv16[x] :
                           format >= D3DFMT_R32F ? (const BYTE *)fp32[x] : (const BYTE *)fp16[x];
@@ -197,7 +198,7 @@ static BOOL draw_fp(unsigned pass)
     if (pass == FP_VERTEX) return fp_vertex();
     BOOL linear = pass == FP_LINEAR;
     unsigned filter = linear ? D3DTEXF_LINEAR : D3DTEXF_POINT;
-    unsigned rows = unorm || snorm ? channel_count() : pass == FP_SIGNED ? 2 : 6;
+    unsigned rows = unorm || snorm || cxv8u8 ? channel_count() : pass == FP_SIGNED ? 2 : 6;
     unsigned kind = pass == FP_CUBE ? 1 : pass == FP_VOLUME ? 2 : 0;
     typedef struct { float x, y, z, rhw, uvw[3]; } Vertex;
     TRY("FP layout", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE3(0)));
@@ -208,12 +209,15 @@ static BOOL draw_fp(unsigned pass)
     TRY("FP mag", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, filter));
     TRY("FP min", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, filter));
     for (unsigned i = 0; i < rows; ++i) {
-        D3DFORMAT format = unorm || snorm ? selected_channels()[i].format :
+        D3DFORMAT format = unorm || snorm || cxv8u8 ? selected_channels()[i].format :
                            pass == FP_SIGNED ? (i ? D3DFMT_V16U16 : D3DFMT_V8U8) : D3DFMT_R16F + i;
         if (!fp_upload(format, pass, i)) return FALSE;
         TRY("FP sampler", IDirect3DDevice9_SetTexture(dev, 0, fp_image));
         for (unsigned alpha = 0; alpha < 2; ++alpha) {
-            if (snorm) {
+            if (cxv8u8) {
+                const float gain[] = {.5f, .5f, 0, 0};
+                TRY("CxV8U8 gain", IDirect3DDevice9_SetPixelShaderConstantF(dev, 1, gain, 1));
+            } else if (snorm) {
                 BOOL ten = format == D3DFMT_A2W10V10U10;
                 float gain[] = {ten ? (alpha ? 1.f : 128.f) : 8192.f, ten && alpha ? 0.f : .5f, 0, 0};
                 if (pass == FP_SIGNED) { gain[0] = .25f; gain[1] = .375f; }
@@ -226,7 +230,7 @@ static BOOL draw_fp(unsigned pass)
             if (!fp_reader[2*kind+alpha]) {
                 // c0 maps signed/float samples to the display range.
                 // c1 magnifies the low bits. The 2-bit alpha bypasses this gain.
-                const DWORD scale = unorm || snorm ? 1u : 0u;
+                const DWORD scale = unorm || snorm || cxv8u8 ? 1u : 0u;
                 const DWORD code[] = {
                     D3DPS_VERSION(2, 0),
                     0x0200001f, 0x80000000, 0xb00f0000, // dcl t0

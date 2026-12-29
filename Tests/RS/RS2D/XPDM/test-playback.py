@@ -214,11 +214,11 @@ with TemporaryDirectory() as folder:
                     assert calls != count and "Incomplete RS8 draw stream" in str(error)
                 else:
                     assert calls == count
-    for mode, target in (("unorm", (72, 432, 864)), ("snorm", (78, 264, 528)),
+    for mode, target in (("unorm", (72, 432, 864)), ("snorm", (78, 264, 528)), ("cx", (78, 156, 312)),
                          ("fptex", (78, 720, 1440)), ("fprt", (114, 792, 1584)), ("fpmrt", (90, 792, 1584))):
         n, c, t = target
         wrong = [(n-1,c,t), (n,c-1,t), (n,c,t-2)]
-        if mode in ("unorm", "snorm"):
+        if mode in ("unorm", "snorm", "cx"):
             wrong.extend(((n+1,c,t), (n,c+1,t)))
         if mode == "fpmrt":
             wrong.append((114,c,t))  # /fprt with only individual surfaces
@@ -869,6 +869,8 @@ with TemporaryDirectory() as folder:
     unorm = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-unorm", "--rsdx9-sw"])
     assert unorm.rsdx9_mode == "unorm" and unorm.rsdx9_sw and not unorm.rsdx9_ddi9
     snorm = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-snorm", "--rsdx9-sw"])
+    cx = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-cx"])
+    assert cx.rsdx9_mode == "cx" and not cx.rsdx9_sw and not cx.rsdx9_ddi9
     assert snorm.rsdx9_mode == "snorm" and snorm.rsdx9_sw and not snorm.rsdx9_ddi9
     rt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-fprt"])
     assert rt.rsdx9_mode == "fprt" and not rt.rsdx9_sw and not rt.rsdx9_ddi9
@@ -1130,6 +1132,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-mrt"], b"--rsdx9-mrt requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--rsdx9-unorm"], b"--rsdx9-unorm requires"),
+        (["--rsdx9-cx"], b"--rsdx9-cx requires"),
         (["--rsdx9-snorm"], b"--rsdx9-snorm requires"),
         (["--rsdx9-fptex"], b"--rsdx9-fptex requires"),
         (["--rsdx9-fprt"], b"--rsdx9-fprt requires"),
@@ -1196,6 +1199,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-unorm", "--rsdx9-channels"], b"--rsdx9-unorm requires"),
+        (["--rsdx9-cx", "--rsdx9-snorm"], b"--rsdx9-cx requires"),
         (["--rsdx9-snorm", "--rsdx9-unorm"], b"--rsdx9-snorm requires"),
         (["--rsdx9-fptex", "--rsdx9-ps20"], b"--rsdx9-fptex requires"),
         (["--rsdx9-fptex", "--rsdx9-fprt"], b"--rsdx9-fprt requires"),
