@@ -429,7 +429,7 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
     enum { STEP = 8, CAPACITY = STEP * RS8_CLIP_MAX };
     uint16_t ix[3 * STEP];
     RS8ClipColors colors[CAPACITY];
-    RS8ClipBatch clipped = {.data = colors, .capacity = CAPACITY, .replay = true, .fixed = true};
+    RS8ClipBatch clipped = {.data = colors, .capacity = CAPACITY, .fixed = true};
     RS8Vertex vertices[3 * CAPACITY];
     RS8Span span = {.ctx = &c, .ix = (const uint8_t *)ix, .out = vertices,
                     .source = rs8_mesh_arena.bytes + draw->data, .capacity = CAPACITY};

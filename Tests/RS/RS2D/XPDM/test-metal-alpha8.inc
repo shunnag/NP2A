@@ -355,6 +355,101 @@ static void mesh_clipped_colour(bool replay)
                     pass, replay, rgb, depth);
             abort();
         }
+
+        // A short draw uses the projected path even on systems with
+        // mesh support. Match the unclamped mesh corner colours on
+        // the CPU, in the queue, and after a failed GPU submission.
+        RS8Packet small = q;
+        small.count = 1;
+        RS8ClipBatch colors = {0};
+        RS8Vertex *out = rs8_model_vertices(&d, &small, &t, NULL, NULL, &colors);
+        assert(out && colors.used && colors.used == small.count);
+        RS8PSBatch batch = {.position = out, .visible = small.count, .colors = colors};
+        RS8Target projected;
+        assert(rs8_target(&projected, NULL, 1, &d, &small));
+        assert(rs8_limit_viewport(&projected, &t));
+        memset(d.gpu, 0xff, ND2_GPU_BYTES);
+        v2_unavailable = true;
+        rs8_submit_expanded(&projected, &small, NULL, &batch);
+        v2_unavailable = false;
+        assert(!rs8_pending() && !memcmp(ref.gpu, d.gpu, ND2_GPU_BYTES));
+
+        memset(d.gpu, 0xff, ND2_GPU_BYTES);
+        before = rs8_stats;
+        unsigned sent = submissions;
+        compute_only = pass & 2;
+        rs8_submit_expanded(&projected, &small, NULL, &batch);
+        assert(rs8_pending() && rs8_queue.materials == 1 && before.direct == rs8_stats.direct);
+        for (unsigned i = 0; i < colors.used; ++i) {
+            unsigned offset = rs8_queue.map.faces[i].colors;
+            assert(offset == 16 + i*sizeof(RS8ClipColors));
+        }
+        memset(colors.data, 0, colors.used*sizeof *colors.data);
+        memset(out, 0, 3*small.count*sizeof *out);
+        free(colors.data);
+        free(out);
+        failed = false;
+        fail = replay;
+        rs8_flush();
+        fail = compute_only = false;
+        assert(failed == replay && submissions == sent + 1 && rs8_stats.replays == before.replays + replay);
+        assert(!memcmp(ref.gpu, d.gpu, ND2_GPU_BYTES));
+
+        // A pass-through pixel shader should preserve the same diffuse
+        // ramp, vertex fog and depth for cuts with all three W positive.
+        if (!q.style.specular) {
+            small = q;
+            small.op = RS8_PS_DRAW | RS8_D24S8;
+            small.count = 1;
+            RS8PSDraw call = {0};
+            call.vertex.triple.env.dual.model.tl = t;
+            RS8PSState ps = {0};
+            RS8PSCode mov = {.size = 3, .code = {1, 0x800f0000, 0x90e40000}};
+            assert(rs8_ps_decode(&ps.program, &mov));
+            batch = (RS8PSBatch){.budget = RS8_AREA_LIMIT};
+            assert(rs8_ps_geometry(&d, &small, &call, &ps, &batch, NULL));
+            assert(batch.visible == colors.used && batch.colors.used == batch.visible);
+            memset(d.gpu, 0xff, ND2_GPU_BYTES);
+            assert(rs8_target(&projected, NULL, 1, &d, &small));
+            assert(rs8_limit_viewport(&projected, &t));
+            rs8_submit_expanded(&projected, &small, &ps, &batch);
+            assert(rs8_pending());
+            free(batch.colors.data);
+            free(batch.face);
+            free(batch.position);
+            failed = false;
+            fail = replay;
+            rs8_flush();
+            fail = false;
+            assert(failed == replay);
+            assert(!memcmp(ref.gpu, d.gpu, ND2_GPU_BYTES));
+
+            // Clipped overlays in Nature have identical vertex colours.
+            // A one-step change in the fog factor still needs a plane.
+            for (unsigned k = 0; k < 3; ++k) {
+                v[k].diffuse = 0xffffffff;
+                v[k].secondary = 0x81104020;
+            }
+            small = q;
+            small.count = 1;
+            colors = (RS8ClipBatch){0};
+            out = rs8_model_vertices(&d, &small, &t, NULL, NULL, &colors);
+            assert(out && small.count && !colors.data && !colors.used);
+            for (unsigned k = 0; k < 3*small.count; ++k)
+                assert(out[k].diffuse == 0xffffffff && out[k].secondary == 0x81104020);
+            free(out);
+            small.op = RS8_PS_DRAW | RS8_D24S8;
+            small.count = 1;
+            for (unsigned k = 0; k <= q.style.fog; ++k) {
+                v[0].secondary += k << 24;
+                batch = (RS8PSBatch){.budget = RS8_AREA_LIMIT};
+                assert(rs8_ps_geometry(&d, &small, &call, &ps, &batch, NULL));
+                assert(batch.visible && batch.colors.used == k*batch.visible);
+                free(batch.colors.data);
+                free(batch.face);
+                free(batch.position);
+            }
+        }
     }
     free(input);
     free(d.pixels);

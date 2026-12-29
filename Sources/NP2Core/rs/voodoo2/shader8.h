@@ -519,7 +519,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         // Clipping across the eye may extrapolate colors outside 0..1.
         // The optional plane is in normalized face order and already
         // incorporates flat shading and the independent fog ramp.
-        bool plane = ps && f.lod2OrColors;
+        bool plane = !m.third.levels && f.lod2OrColors;
         float4 d0, d1, d2, s0, s1, s2;
         if (plane) {
             auto c = reinterpret_cast<device const float4 *>(ram + f.lod2OrColors);

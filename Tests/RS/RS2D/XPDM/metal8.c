@@ -1495,6 +1495,7 @@ int main(void)
     alternating(false);
     alternating(true);
     for (unsigned mask = 0; mask < 34; ++mask) {
+        sparse_pixel_colors(mask, NULL);
         unsigned second = (mask >> 1) & 1;
         RS8PS20State storage = {0};
         RS8PSCode mov = {.size = 3, .code = {1, 0x800f0000, 0x90e40000 + second}};
@@ -1512,8 +1513,8 @@ int main(void)
         mesh_pole_program(&storage, second ? POLE_SECONDARY : POLE_DIFFUSE);
         sparse_pixel_colors(mask, &storage.base);
     }
-    puts("RS-GPU sparse clipped colors, PS 1.1 / 2.0 / 2.a derivatives, capacity and replay exact");
-    puts("RS-GPU sparse colors: 786432 pixels exact on Metal, compute and replay");
+    puts("RS-GPU sparse clipped colors, fixed / PS 1.1 / 2.0 / 2.a derivatives, capacity and replay exact");
+    puts("RS-GPU sparse colors: 136 cases, 3342336 pixels exact on Metal, compute and replay");
     pixel_programs(1, false, false, false, false);
     pixel_programs(2, false, false, false, false);
     pixel_programs(2, true, false, false, false);

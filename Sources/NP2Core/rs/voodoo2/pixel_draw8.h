@@ -475,7 +475,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
             if (!rs8_order_corners(q, v, &batch->budget, &keep, face->v, index)) goto fail;
             if (!keep) continue;
             if (!rs8_ps_coords(ps, v, face)) goto fail;
-            if (mask && (saved || (mask & RS8_CLIP_EYE)) &&
+            if (mask && !shape.uniform &&
                 !rs8_save_colors(&batch->colors, batch->visible, &q->style, &first,
                                   clip[shape.side], index)) goto fail;
             ++batch->visible;
@@ -520,6 +520,54 @@ static unsigned rs8_ps_dxt5_path(const RS8PSState *ps, bool indexed)
     return RS8_DXT5_DIRECT;
 }
 
+// Plane offsets refer to the projected face order, before the
+// allocator normalizes winding. Check all indices before enqueueing.
+static bool rs8_planes_ok(const RS8ClipBatch *colors, unsigned faces)
+{
+    unsigned planes = colors->used;
+    if (planes > faces || (planes && !colors->data)) return false;
+    for (unsigned i = 0; i < planes; ++i) {
+        unsigned face = colors->data[i].face;
+        if (face >= faces || (i && face <= colors->data[i-1].face)) return false;
+    }
+    return true;
+}
+
+static void rs8_copy_planes(RS8Queue *a, const RS8Material *m, const RS8ClipBatch *colors)
+{
+    // Match the normalized face order on both Metal and CPU replay.
+    for (unsigned i = 0; i < colors->used; ++i) {
+        const RS8ClipColors *src = colors->data + i;
+        RS8ClipColors *dst = (RS8ClipColors *)(a->map.textures + a->used);
+        RS8Face *f = a->map.faces + m->first + src->face;
+        f->colors = a->used;
+        *dst = *src;
+        if (f->edges.remainder & RS8_BACK_FACE) {
+            dst->diffuse[1] = src->diffuse[2];
+            dst->diffuse[2] = src->diffuse[1];
+            dst->secondary[1] = src->secondary[2];
+            dst->secondary[2] = src->secondary[1];
+        }
+        a->used += sizeof *dst;
+    }
+}
+
+// The third-stage LOD slot can hold the same sparse offset as for
+// programs. With three texture maps the existing ordered split handles
+// the clipped spans instead. Offset zero is reserved for packed colours.
+static bool rs8_fixed_planes(const RS8Target *r, const RS8PSBatch *batch)
+{
+    unsigned faces = batch->visible;
+    if (r->third.image.levels || faces > RS8_GROUP || faces != r->q->count ||
+        !rs8_planes_ok(&batch->colors, faces)) return false;
+    unsigned reserve = 16 + batch->colors.used * sizeof(RS8ClipColors);
+    if (!rs8_enqueue_reserved(r, batch->position, reserve)) return false;
+    RS8Queue *a = &rs8_queue;
+    a->used = a->used ? (a->used + 15u) & ~15u : 16;
+    rs8_copy_planes(a, a->map.materials + a->materials - 1, &batch->colors);
+    return true;
+}
+
 // Keep all faces in issue order, even across fixed and programmable
 // draws. Preflight the whole packet before committing any queue entry.
 // The aligned program, extra vertex attributes and texels form an
@@ -532,11 +580,7 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
         rs8_active(&r->q->image) ||
         rs8_active(&r->next.image) || rs8_active(&r->third.image)) return false;
     unsigned planes = batch ? batch->colors.used : 0;
-    if (planes > faces || (planes && !batch->colors.data)) return false;
-    for (unsigned i = 0; i < planes; ++i) {
-        unsigned face = batch->colors.data[i].face;
-        if (face >= faces || (i && face <= batch->colors.data[i-1].face)) return false;
-    }
+    if (planes && !rs8_planes_ok(&batch->colors, faces)) return false;
     _Static_assert(sizeof(RS8PS20State) + (sizeof(RS8PSFace)+sizeof(RS8ClipColors))*RS8_GROUP <= RS8_SNAPSHOT,
                    "a batch of untextured faces must fit");
     _Static_assert(__builtin_offsetof(RS8ClipColors, secondary) == 48 && sizeof(RS8ClipColors) % 16 == 0,
@@ -579,22 +623,7 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
             if (rs8_batch[i].edges.remainder & RS8_BACK_FACE) rs8_reverse(NULL, dest[i].v);
     }
     a->used += size + uv;
-    // Only projected faces with extrapolated colors need a plane.
-    // Copy before returning, as with the per-face sampler coordinates.
-    for (unsigned i = 0; i < planes; ++i) {
-        const RS8ClipColors *src = batch->colors.data + i;
-        RS8ClipColors *dst = (RS8ClipColors *)(a->map.textures + a->used);
-        RS8Face *f = a->map.faces + m->first + src->face;
-        f->colors = a->used;
-        *dst = *src;
-        if (f->edges.remainder & RS8_BACK_FACE) {
-            dst->diffuse[1] = src->diffuse[2];
-            dst->diffuse[2] = src->diffuse[1];
-            dst->secondary[1] = src->secondary[2];
-            dst->secondary[2] = src->secondary[1];
-        }
-        a->used += sizeof *dst;
-    }
+    if (planes) rs8_copy_planes(a, m, &batch->colors);
     for (unsigned i = 0; i < units; ++i) for (unsigned k = 0; k < 6; ++k) {
         RS8PSMap *map = rs8_ps_mutable(copy, i);
         RS8Image *im = map->face + k;
@@ -647,10 +676,10 @@ static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps
 #ifdef RS8_METAL
     // Try the complete ordered draw first. Keep the original split
     // fallback if it cannot fit or any face needs the CPU.
-    if (ps && batch->visible && batch->colors.used && !batch->runs &&
+    if (batch->visible && batch->colors.used && !batch->runs &&
         !batch->skip_last && !r->counting && !r->multiple && !r->chip && !r->aa) {
         q->count = batch->visible;
-        if (rs8_ps_enqueue(r, ps, batch)) return;
+        if (ps ? rs8_ps_enqueue(r, ps, batch) : rs8_fixed_planes(r, batch)) return;
     }
 #endif
     r->sprite = batch->sprite;

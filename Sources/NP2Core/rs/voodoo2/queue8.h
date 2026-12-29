@@ -67,7 +67,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
         const RS8Face *face = a->map.faces + i;
         const RS8Material *m = a->map.materials + face->material;
         r.scissor = rs8_mesh_draws[face->material].scissor;
-        r.colors = m->program && face->colors ?
+        r.colors = !m->third.image.levels && face->colors ?
             (const RS8ClipColors *)(a->map.textures + face->colors) : NULL;
         q.style = m->style;
         q.primitive = face->edges.remainder >= RS8_LINE_TIES ? RS8_LINES : RS8_SINGLE;
@@ -416,7 +416,7 @@ static const RS8Image *rs8_recent(const RS8Queue *a, const RS8Target *r, const u
     return other;
 }
 
-static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
+static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, unsigned reserve)
 {
     const RS8Packet *q = r->q;
     bool mesh = vertices == NULL;
@@ -464,7 +464,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
             bytes[i] += (sizes[i][j] + 3) & ~3u;
         }
     }
-    if (bytes[0] + bytes[1] + bytes[2] > RS8_SNAPSHOT) return false;
+    if (reserve > RS8_SNAPSHOT || bytes[0] + bytes[1] + bytes[2] > RS8_SNAPSHOT - reserve) return false;
     RS8Queue *a = &rs8_queue;
     RS8Region *b = &a->region;
     // The mesh encoder sets a rectangle per draw. Projected-only
@@ -486,7 +486,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         if (bytes[1]) reuse[1] = rs8_recent(a, r, sizes[1], image[1], &old->next.image);
         if (bytes[2]) reuse[2] = rs8_recent(a, r, sizes[2], image[2], &old->third.image);
         unsigned need = (reuse[0] ? 0 : bytes[0]) + (reuse[1] ? 0 : bytes[1]) + (reuse[2] ? 0 : bytes[2]);
-        if (need > RS8_SNAPSHOT - a->used) {
+        if (need + reserve > RS8_SNAPSHOT - a->used) {
             rs8_flush();
             reuse[0] = reuse[1] = reuse[2] = NULL;
         }
@@ -585,4 +585,9 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         else face->colors = 0;
     }
     return true;
+}
+
+static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
+{
+    return rs8_enqueue_reserved(r, vertices, 0);
 }

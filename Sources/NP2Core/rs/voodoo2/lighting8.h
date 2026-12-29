@@ -696,7 +696,7 @@ static bool rs8_clip_before(RS8Vec a, RS8Vec b)
 
 typedef struct {
     unsigned side, split;
-    bool reverse;
+    bool reverse, uniform;
 } RS8Polygon;
 
 // Up to five corners form a fan about 0. On the measured GPU, a
@@ -724,14 +724,21 @@ static void rs8_clip_weight(RS8Clip *p, float weight, const RS8Packet *q)
     p->fog *= weight;
 }
 
-static void rs8_vertex_colors(RS8Clip *v, unsigned count)
+static bool rs8_vertex_colors(RS8Clip *v, unsigned count)
 {
     // Match the original vertex output of meshAttributes. Rounding
     // a newly clipped corner instead changes the interpolation plane.
+    bool uniform = true;
+    uint32_t color = 0, second = 0;
     for (unsigned k = 0; k < count; ++k) {
-        v[k].diffuse = rs8_rgba(rs8_pack(v[k].diffuse));
-        v[k].secondary = rs8_rgba(rs8_pack(v[k].secondary));
+        uint32_t d = rs8_pack(v[k].diffuse), s = rs8_pack(v[k].secondary);
+        if (k && (d != color || s != second)) uniform = false;
+        color = d;
+        second = s;
+        v[k].diffuse = rs8_rgba(d);
+        v[k].secondary = rs8_rgba(s);
     }
+    return uniform;
 }
 
 static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_CLIP_MAX],
@@ -763,7 +770,15 @@ static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_C
         corners = rs8_begin_cut(v[src], 3);
         source = &corners;
     }
-    if (q) rs8_vertex_colors(v[src], 3);
+    // A constant input must remain constant through both W divisions
+    // and the pixel interpolation. Check the three original corners,
+    // never the rounded colours after clipping a shallow gradient.
+    RS8Vec diffuse = {0}, secondary = {0};
+    if (q) {
+        poly->uniform = rs8_vertex_colors(v[src], 3);
+        diffuse = v[src][0].diffuse;
+        secondary = v[src][0].secondary;
+    }
     for (unsigned i = 0; i < 3; ++i)
         rs8_clip_weight(&v[src][i], v[src][i].p.w, q);
     while (mask && count >= 3) {
@@ -780,6 +795,10 @@ static unsigned rs8_clip_polygon(RS8Clip v[2][RS8_CLIP_MAX], RS8PSUV uv[2][RS8_C
         if (!(p->p.w > 0)) return RS8_CLIP_MAX + 1;
         rs8_end_cut(p, source);
         rs8_clip_weight(p, 1.f / p->p.w, q);
+        if (poly->uniform) {
+            p->diffuse = diffuse;
+            p->secondary = secondary;
+        }
     }
     poly->side = src;
     if (xy && count >= 6) poly->split = count - 3;
@@ -842,14 +861,14 @@ static bool rs8_project(const RS8Context *c, const RS8Clip *p, const RS8Clip *fi
     return true;
 }
 
-// Most faces fit in RS8Vertex. Only store extra attributes where an
-// eye-plane crossing may extrapolate the color. Indexed mesh recovery
-// already runs on the CPU, so retain all interpolated clip corners.
+// Most faces fit in RS8Vertex. Keep interpolated clip colours in a
+// sparse array. Rounding a new corner to RGBA8 moves the colour or
+// vertex fog ramp for an entire triangle, even for positive W.
 typedef struct {
     const RS8Planes9 *planes;
     RS8ClipColors *data;
     unsigned used, capacity;
-    bool replay, fixed;
+    bool fixed;
 } RS8ClipBatch;
 
 static bool rs8_save_colors(RS8ClipBatch *b, unsigned face, const RS8Style *s,
@@ -957,7 +976,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             visible += keep;
             continue;
         }
-        bool precise = mask && span->clipped && (span->clipped->replay || (mask & RS8_CLIP_EYE));
+        bool precise = mask && span->clipped;
         RS8Clip first = temp[0][0];
         if (precise && q->style.shade == 1) rs8_vertex_colors(&first, 1);
         RS8Polygon shape = {0};
@@ -981,7 +1000,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             for (unsigned k = 0; k < 3; ++k) v[k] = poly[index[k]];
             bool keep;
             if (!rs8_order_corners(q, v, &budget, &keep, NULL, index)) goto bad;
-            if (keep && precise) {
+            if (keep && precise && !shape.uniform) {
                 // Parallel spans have no private storage. Retry serially
                 // just as for a span which grew beyond its output slice.
                 if (span->source && !span->capacity) goto bad;

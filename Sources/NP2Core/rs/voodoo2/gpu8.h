@@ -45,8 +45,8 @@ typedef struct {
     RS8Vertex v[3];
     unsigned material;
     float inverse, lod, lod1;
-    // Programs carry their own LODs. Use the third fixed-stage slot
-    // for a byte offset into the immutable snapshot, zero for RGBA8.
+    // Programs and fixed draws without a third texture use this
+    // slot for a byte offset into the snapshot, zero for RGBA8.
     union { float lod2; unsigned colors; };
     RS8Edges edges;
 } RS8Face;

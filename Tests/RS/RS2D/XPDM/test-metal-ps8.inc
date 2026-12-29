@@ -255,6 +255,11 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
     free(ram);
 }
 
+static bool sparse_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PSBatch *batch)
+{
+    return ps ? rs8_ps_enqueue(r, ps, batch) : rs8_fixed_planes(r, batch);
+}
+
 // One draw mixes RGBA8 and clipped colors, including consecutive planes.
 // Surround it with ordinary materials, overwrite every caller allocation,
 // then compare normal submission and a forced replay with immediate CPU.
@@ -271,7 +276,19 @@ static void sparse_pixel_colors(unsigned mode, RS8PSState *ps)
         .style = {.cull=1, .shade=shade, .fog=(mode>>3)&1, .fog_color=0x80aa22}};
     RS8Target ref, test;
     assert(rs8_target(&ref,NULL,1,&cpu,&q) && rs8_target(&test,NULL,1,&d,&q));
-    if (ps->model20) q.op = RS8_PS20_DRAW;
+    if (!ps) {
+        q.op = RS8_DRAW;
+        q.style.stage.color = q.style.stage.alpha = 1;
+        if (mode & 8 || (mode & 32 && mode & 1)) {
+            // Include non-aligned texture ends and matches that must
+            // be invalidated when the last color plane forces a flush.
+            q.image = (RS8Image){.width=1, .height=1, .levels=1, .pitch={4}, .format=RS8_8888};
+            d.pixels[0] = 0xffbedbc3;
+            q.style.stage = (RS8Stage){.color=4, .color1=2, .color2=1, .alpha=2, .alpha1=2,
+                                       .u=1, .v=1, .mag=1, .min=1};
+            if (mode & (2|32)) test.next = ref.next = (RS8Layer){.image=q.image, .stage=q.style.stage};
+        }
+    } else if (ps->model20) q.op = RS8_PS20_DRAW;
     RS8Vertex v[3*F];
     RS8PSFace extra[F] = {0};
     RS8ClipColors planes[3] = {{.face=1}, {.face=2}, {.face=6}};
@@ -288,19 +305,25 @@ static void sparse_pixel_colors(unsigned mode, RS8PSState *ps)
             unsigned used = rs8_queue.used;
             RS8PSBatch bad = batch;
             bad.colors.used = F + 1;
-            assert(!rs8_ps_enqueue(&test, ps, &bad));
+            assert(!sparse_enqueue(&test, ps, &bad));
             bad.colors.used = 3;
             bad.colors.data = NULL;
-            assert(!rs8_ps_enqueue(&test, ps, &bad));
+            assert(!sparse_enqueue(&test, ps, &bad));
             planes[2].face = F;
-            assert(!rs8_ps_enqueue(&test, ps, &batch));
+            assert(!sparse_enqueue(&test, ps, &batch));
             planes[2].face = 2;
-            assert(!rs8_ps_enqueue(&test, ps, &batch));
+            assert(!sparse_enqueue(&test, ps, &batch));
             planes[2].face = 6;
+            if (!ps) {
+                test.third.image.levels = 1;
+                assert(!rs8_fixed_planes(&test, &batch));
+                test.third.image.levels = 0;
+            }
             assert(rs8_queue.materials == 1 && submissions == before && rs8_queue.used == used);
             if (boundary) {
                 // Space for the whole draw except its last plane.
-                rs8_queue.used = RS8_SNAPSHOT - rs8_ps_bytes(ps) - F*sizeof(RS8PSFace) - 2*sizeof(RS8ClipColors);
+                unsigned extra_bytes = ps ? rs8_ps_bytes(ps) + F*sizeof(RS8PSFace) : 0;
+                rs8_queue.used = RS8_SNAPSHOT - extra_bytes - 2*sizeof(RS8ClipColors);
                 assert(!(rs8_queue.used & 15) && rs8_queue.used > used);
             }
             for (unsigned j = 0; j < 3; ++j) {
@@ -319,7 +342,7 @@ static void sparse_pixel_colors(unsigned mode, RS8PSState *ps)
         unsigned next = 0;
         for (unsigned j = 0; j < F; ++j) {
             ref.colors = rs8_face_colors(&batch.colors,&next,j);
-            rs8_raster(&ref, v+3*j, ps, extra+j);
+            rs8_raster(&ref, v+3*j, ps, ps ? extra+j : NULL);
         }
         rs8_submit_expanded(&test, &q, ps, &batch);
         unsigned flushed = boundary && i != 0;
@@ -333,7 +356,7 @@ static void sparse_pixel_colors(unsigned mode, RS8PSState *ps)
     memset(v, 0, sizeof v);
     memset(planes, 0, sizeof planes);
     memset(extra, 0, sizeof extra);
-    memset(ps, 0, rs8_ps_bytes(ps));
+    if (ps) memset(ps, 0, rs8_ps_bytes(ps));
     failed = false;
     fail = mode & 1;
     rs8_flush();
