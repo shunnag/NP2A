@@ -580,6 +580,26 @@ with TemporaryDirectory() as folder:
         image.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d494844520000040000000300"))
     check = app["check_frames"]
     assert check(log.parent, images, 100, 100, (1024, 768), [19, 7]) == (1024, 768)
+    capture = app["check_captures"]
+    early, last = log.parent / "early.png", log.parent / "last.png"
+    opts = Mock(compare_app=None, expect_size=None, frames=100, final_png=last,
+                shot_at={7: early, 19: log.parent / "middle.png"})
+    try:
+        capture(opts, log.parent, images[:2] + [images[1]], 100)
+    except SystemExit:
+        assert not early.exists() and not last.exists()
+    else:
+        raise AssertionError("exported an incomplete capture list")
+    assert capture(opts, log.parent, images, 100) == (1024, 768)
+    for dest, image in zip([early, opts.shot_at[19], last], images):
+        assert dest.read_bytes() == image.read_bytes() and not S_IMODE(dest.stat().st_mode) & 0o077
+    early.write_bytes(b"keep")
+    try:
+        capture(opts, log.parent, images, 100)
+    except FileExistsError:
+        assert early.read_bytes() == b"keep"
+    else:
+        raise AssertionError("overwrote a diagnostic capture")
     for invalid in (images[:-1], images[::-1], [images[0], images[0], images[2]]):
         try:
             check(log.parent, invalid, 100, 100, None, [19, 7])

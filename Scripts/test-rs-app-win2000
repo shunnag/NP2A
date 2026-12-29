@@ -1386,6 +1386,18 @@ def check_frames(result, shots, frames, period, expected, extra=()):
     return sizes[-1]
 
 
+def check_captures(args, result, shots, period):
+    """Validate the complete capture list before saving any requested image."""
+    if not (args.compare_app or args.expect_size or args.final_png):
+        return None
+    resolution = check_frames(result, shots, args.frames, period, args.expect_size, args.shot_at)
+    if args.final_png:
+        for at, output in sorted({**args.shot_at, args.frames: args.final_png}.items()):
+            with private_output(output) as dest:
+                dest.write((result / f"frame-{at:06d}.png").read_bytes())
+    return resolution
+
+
 def compare(runs):
     """The final minute is an interval of Mac process time, not guest CPU utilisation."""
     require(len(runs) == 4, "Expected four separate boots")
@@ -1575,6 +1587,10 @@ def playback(args, binary, path, profile=None):
             r["baseDirectoryKind"] == ("temporary" if args.defaults else "given") and
             Path(r["hardDisks"][0]["path"]).samefile(disk),
             "Unexpected app session or disk")
+    # A guest error can prevent both the first presentation and CPU
+    # boost. Keep the requested screenshots after validating the session
+    # and disk, even if a later engine or timing check fails.
+    resolution = check_captures(args, result, r.get("screenshots", []), period)
     rs = r["rs"]
     check_execution(rs, args.mode)
     if args.mouse:
@@ -1604,13 +1620,6 @@ def playback(args, binary, path, profile=None):
     if args.gpu_log:
         count = save_timing(path / "log", args.gpu_log)
         print(f"RS-GPU presentations: {count}")
-    if args.compare_app or args.expect_size or args.final_png:
-        resolution = check_frames(result, r.get("screenshots", []), args.frames, period, args.expect_size,
-                                  args.shot_at)
-    if args.final_png:
-        for at, output in sorted({**args.shot_at, args.frames: args.final_png}.items()):
-            with private_output(output) as dest:
-                dest.write((result / f"frame-{at:06d}.png").read_bytes())
     if args.defaults:
         defaults = r["settingsDefaults"]
         require("rsWindows2000" not in r and defaults["cpuType"] == "RS-CPU (IA-32)" and

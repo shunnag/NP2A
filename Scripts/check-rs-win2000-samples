@@ -581,6 +581,13 @@ def write_gpu_table(host_path, guest_path, destination):
                 if not (isinstance(delivery, dict) and delivery.get("surface") == "detached" and
                         delivery.get("shown") == 0):
                     raise ValueError(f"Test {i}: expected detached Metal delivery counters")
+                # A CPU-only pass has no render command time. The delivery
+                # counters still include Metal presentation. Missing device
+                # timestamps for issued commands must remain an error.
+                if ("gpu_ms_per_frame" not in test and
+                        all(type(test.get(k)) is int and test[k] == 0 for k in ("commands", "measured", "metal")) and
+                        type(test.get("direct")) is int and test["direct"] > 0):
+                    test = dict(test, gpu_ms_per_frame=0.0)
                 counters = []
                 for source, keys in ((test, GPU_TIMING), (delivery, GPU_DELIVERY)):
                     for key in keys:

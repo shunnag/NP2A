@@ -214,6 +214,23 @@ class GPUSamples(unittest.TestCase):
             write()
         self.assertEqual(table.read_bytes(), self.path.read_bytes())
 
+        table = root / "cpu.tsv"
+        last = host["tests"][-1]
+        del last["gpu_ms_per_frame"]
+        last.update(commands=0, measured=0, direct=100, metal=0)
+        for key, bad in (("commands", 1), ("measured", 1), ("metal", 1), ("direct", 0),
+                         ("commands", False), ("direct", True)):
+            with self.subTest(key=key, bad=bad):
+                old = last[key]
+                last[key] = bad
+                with self.assertRaises(ValueError):
+                    write()
+                self.assertFalse(table.exists())
+                last[key] = old
+        self.assertEqual(write(), 3906)
+        row = dict(zip(CHECK["GPU_COLUMNS"], table.read_text().splitlines()[-1].split("\t")))
+        self.assertEqual(row["gpu_ms_per_frame"], "0.0")
+
     def test_ranges_rates_and_delivery(self):
         columns = self.rows[0].split("\t")
         for name, value in (("name", "Nature"), ("guest_unit", "MSprites/s"), ("switch_ms", "1"),

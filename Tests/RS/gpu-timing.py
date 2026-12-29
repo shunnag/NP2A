@@ -259,6 +259,20 @@ assert piece["mode_change_after_last"] and piece["intervals"] == 6
 assert suite(data[:5], {5: 0}, select("2"))["tests"][0]["name"] == "Car Chase High"
 points = data[:5] + [dict(r, ends=r["ends"] - 4) for r in data[5:10]]
 assert suite(points, {10: 0}, select("2,17"))["tests"][-1]["name"] == "Point Sprites"
+# Build 330 can also enter Point Sprites directly from High Polygon.
+subset = [dict(r, draws=8*r["frame"]) for r in data[:15]]
+piece = suite(subset, {}, select("10,11,17"))
+assert piece["tests"][-1]["name"] == "Point Sprites" and piece["intervals"] == 6
+wrong = [dict(r) for r in subset]
+wrong[-2]["draws"] += 1  # Same total, two invalid intervals.
+for bad, chosen in ((wrong, select("10,11,17")), (subset, select("10,16,17")),
+                    ([dict(r, draws=8*r["frame"], ends=r["ends"] + 4*(i >= 80))
+                      for i, r in enumerate(data)], None)):
+    try:
+        suite(bad, {}, chosen)
+    except ValueError:
+        continue
+    raise AssertionError("accepted ambiguous Point Sprites transition")
 for bad in ("", "1,", "02", "a", "0", "18", "2,1", "1,1", ",".join(map(str, range(1, 18)))):
     try:
         select(bad)
