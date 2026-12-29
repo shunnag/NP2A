@@ -3,6 +3,7 @@
 // supplies its entire state. No cached guest mappings or hidden transform
 // registers survive the synchronous call or need a save-state extension.
 #pragma once
+#include "light_power8.h"
 typedef RS8Color RS8Vec;
 typedef struct RS8VS RS8VS;
 typedef struct { RS8Vec row[4]; } RS8Matrix;
@@ -347,14 +348,14 @@ static void rs8_light(const RS8Context *c, RS8Clip *out, RS8Vec pos, RS8Vec norm
                 float angle = rs8_dot(direction, s->direction);
                 if (angle < s->outer) continue;
                 if (angle < s->inner)
-                    weight *= powf((angle - s->outer) / (s->inner - s->outer), s->falloff);
+                    weight *= rs8_light_power((angle - s->outer) / (s->inner - s->outer), s->falloff);
             }
         }
         float nl = fmaxf(rs8_dot(normal, direction), 0.f);
         diffuse += weight * (ka * s->ambient + nl * kd * s->diffuse);
         if (c->q->style.specular && nl > 0) {
             float nh = fmaxf(0, rs8_dot(normal, rs8_unit(direction + eye)));
-            specular += weight * powf(nh, c->power) * ks * s->specular;
+            specular += weight * rs8_light_power(nh, c->power) * ks * s->specular;
         }
     }
     diffuse.w = kd.w;

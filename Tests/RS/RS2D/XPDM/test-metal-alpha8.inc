@@ -169,6 +169,53 @@ static void mesh_light_ramp(bool lit)
         for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x)
             assert((gpu.view[0].xrgb[y*gpu.view[0].stride+x] & 0xffffff) == 0x079cd4);
     }
+    // Common material powers put the highlight on a colour rounding boundary.
+    // A directional light and a fixed eye make N.H exactly the supplied Z.
+    if (lit) {
+        t.normalize = 0;
+        for (unsigned i = 0; i < 3; ++i) {
+            t.surface.diffuse[i] = 0;
+            t.surface.specular[i] = t.lights[0].specular[i] = 0x3f800000;
+        }
+        q.style.specular = 1;
+        q.image.format = 0;
+        q.style.stage = (RS8Stage){.color = 1, .alpha = 1};
+        for (unsigned e = 1; e <= 128; e *= 2) {
+            float power = (float)e;
+            memcpy(&t.surface.power, &power, sizeof power);
+            unsigned expected[TILES];
+            for (unsigned i = 0; i < TILES; ++i) {
+                float z = powf(((i % 255) + .5f) / 255.f, 1.f / power);
+                if (i / 255 == 1) z = nextafterf(z, 0.f);
+                if (i / 255 == 2) z = nextafterf(z, 1.f);
+                if (i / 255 >= 3) z = (float)(i % 255) / 254.f;
+                // Use binary64 as an independent reference, then round
+                // to binary32 before the last scale to an 8-bit colour.
+                float reference = (float)pow((double)z, (double)power);
+                expected[i] = (unsigned)(reference * 255.f + .5f) * 0x010101u;
+                for (unsigned k = 0; k < 4; ++k) {
+                    float *v = (float *)(input + (4*i+k)*stride);
+                    v[3] = sqrtf(1.f - z*z);
+                    v[4] = 0.f;
+                    v[5] = -z;
+                }
+            }
+            assert(rs8_target(&gpu, NULL, 1, &d, &q) && rs8_mesh_triangles(&d, &gpu, &t, NULL));
+            RS8Queue saved = rs8_queue;
+            saved.view[0] = cpu.view[0];
+            assert(rs8_mesh_recover(&saved, 0));
+            rs8_flush();
+            unsigned mismatches = 0;
+            for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+                unsigned p = y*cpu.view[0].stride + x;
+                unsigned color = expected[y/STEP*N + x/STEP];
+                assert((cpu.view[0].xrgb[p] & 0xffffff) == color);
+                mismatches += (gpu.view[0].xrgb[p] & 0xffffff) != color;
+            }
+            printf("RS-GPU specular power %u: %u of %u colours differ\n", e, mismatches, W*W);
+            assert(!mismatches);
+        }
+    }
     free(input);
     free(d.pixels);
     free(d.gpu);

@@ -2,6 +2,8 @@
 // Fixed-function lighting matches lighting8.h. Metal performs indexed
 // vertex reuse, homogeneous clipping and perspective interpolation.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#define RS8_LIGHT_POWER(...) MSL8(__VA_ARGS__)
+#include "light_power8.h"
     // Adjacent indexed triangles can share UVs on their common edge,
     // yet require very different derivatives. Request per-triangle
     // barycentrics on supporting devices and reject invalid planes.
@@ -114,14 +116,14 @@
                         float angle = meshDot(dir, l.direction.xyz);
                         if (angle < l.cone.y) continue;
                         if (angle < l.cone.x)
-                            intensity *= pow((angle-l.cone.y)/(l.cone.x-l.cone.y),l.cone.z);
+                            intensity *= rs8_light_power((angle-l.cone.y)/(l.cone.x-l.cone.y),l.cone.z);
                     }
                 }
                 float nl = max(meshDot(n, dir), 0.f);
                 diffuse += intensity * (ka * l.ambient + nl * kd * l.diffuse);
                 if (c.specular_on && nl > 0.f) {
                     float nh = max(0.f, meshDot(n, meshUnit(dir + eye)));
-                    second += intensity * (c.fog.w == 0 ? 1.f : pow(nh, c.fog.w)) * ks * l.specular;
+                    second += intensity * rs8_light_power(nh, c.fog.w) * ks * l.specular;
                 }
             }
             diffuse.w = kd.w;
