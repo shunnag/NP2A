@@ -18,6 +18,7 @@
 #ifdef RS_GLIDE3
 #include "vertex3.h"
 #include "texchroma.h"
+#include "fxt1.h"
 #include "../../../Sources/NP2Core/rs/stipple.h"
 #endif
 

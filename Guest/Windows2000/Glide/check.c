@@ -82,6 +82,9 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL detail_test, multibase_test, fog_test, range_test, texchroma_test;
 #ifdef RS_GLIDE3
+static BOOL fxt1_test;
+#endif
+#ifdef RS_GLIDE3
 static BOOL history_test;
 #endif
 #ifdef RS_GLIDE3
@@ -415,6 +418,7 @@ static void mirror(void)
 #include "check-palette.inc"
 #include "check-range.inc"
 #include "check-texchroma.inc"
+#include "check-fxt1.inc"
 #else
 #include "check-legacy.inc"
 #include "check-handles.inc"
@@ -674,6 +678,11 @@ static BOOL scene(void)
         step = "Per-TMU tables";
         if (!pointcast_tiles()) return FALSE;
     }
+    if (fxt1_test) {
+        step = "FXT1";
+        if (!fxt1_tiles()) return FALSE;
+        height = 6 * SIDE;
+    }
     if (texchroma_test) {
         step = "TMU chroma";
         if (!tex_chroma_tiles()) return FALSE;
@@ -727,7 +736,10 @@ static BOOL scene(void)
             unsigned slot = x / SIDE + 8 * (y / SIDE);
             wanted = reference[slot];
 #ifdef RS_GLIDE3
-            if (texchroma_test && slot >= 40) {
+            if (fxt1_test && slot >= 40) {
+                static const WORD colors[] = {0x8010, 0x07e0, 0xffe0, 0, 0xad5f, 0xaaa0, 0x780f, 0x07ff};
+                wanted = colors[slot - 40];
+            } else if (texchroma_test && slot >= 40) {
                 static const WORD colors[] = {
                     0xf800, 0, 0x07e0, 0x0400, 0xf800, 0, 31, 31,
                     0, 0x07e0, 0, 0x07ff, 0, 0, 0x07e0, 0x07e0
@@ -979,6 +991,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pointcast")) pointcast_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/range")) range_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/fxt1")) fxt1_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/stipple")) stipple_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/history")) history_test = scanout_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/smooth")) smooth_test = TRUE;

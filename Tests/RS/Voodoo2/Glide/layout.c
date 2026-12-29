@@ -203,11 +203,12 @@ static void chain(int a, int begin, int end, int format, unsigned stride, unsign
         unsigned w = a > 3 ? short_axis : size;
         unsigned h = a < 3 ? short_axis : size;
         Mip m = l.level[i - begin];
-        assert(m.input == host && m.row == w * stride && m.height == h && m.width == w);
+        assert(m.input == host && m.row == w * stride && m.rows == h && m.height == h && m.width == w);
         host += w * h * stride;
         if (((i % 2) ? 2 : 1) & mask) {
             assert(m.offset == ram);
             unsigned span = size == 1 ? 4 : short_axis < 2 ? 2 * size : short_axis * size;
+            assert(m.footprint == span * stride);
             ram += span * stride;
         } else assert(m.offset == ABSENT_MIP);
         if (actual) {
@@ -248,7 +249,9 @@ int main(void)
     assert(!mip_layout(&l, &t, 0) && !mip_layout(&l, &t, 4));
     t.format = ARGB8888;
     assert(mip_layout(&l, &t, 3) == 349536);
-    assert(!color_bytes(0x11) && !color_bytes(0x13));
+    assert(!color_bytes(ARGB_CMP_FXT1) && !color_bytes(0x13));
+    t.format = 0x13;
+    assert(!mip_layout(&l, &t, 3));
     t.format = 15;
     assert(!mip_layout(&l, &t, 3));
     t.format = RGB565;

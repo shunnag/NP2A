@@ -101,7 +101,7 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
         const Mip *m = l->level + i;
         const Mip *src = sampled_mip(l, i);
         unsigned address = mip_memory_address(&image->map, src->offset);
-        if (address == ABSENT_MIP || address > MEM_BYTES - src->height * src->row) return FALSE;
+        if (address == ABSENT_MIP || address > MEM_BYTES - src->rows * src->row) return FALSE;
         unsigned unit = color_bytes(l->format);
         D3DLOCKED_RECT lock;
         if (!success(IDirect3DTexture8_LockRect(image->tex, i, &lock, NULL, 0))) return FALSE;
@@ -111,6 +111,9 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
         BOOL direct = stride == 2;
 #ifdef RS_GLIDE3
         if (unit == 4 && !image->chroma.enabled) direct = TRUE;
+        if (ok && l->format == ARGB_CMP_FXT1) {
+            fxt1_upload(tm->ram + address, src, m, lock.pBits, (unsigned)lock.Pitch / 4, image->chroma);
+        } else
 #endif
         if (ok) for (unsigned y = 0; y < m->height; ++y) {
             const BYTE *row = tm->ram + address +
@@ -247,7 +250,7 @@ void WINAPI grTexDownloadMipMap(unsigned unit, unsigned address, unsigned mask, 
     for (unsigned i = 0; i < l.count; ++i) {
         const Mip *m = l.level + i;
         if (m->offset != ABSENT_MIP)
-            write_texels(unit, address + m->offset, m->height * m->row, (const BYTE *)info->pixels + m->input);
+            write_texels(unit, address + m->offset, m->rows * m->row, (const BYTE *)info->pixels + m->input);
     }
 }
 
@@ -259,8 +262,8 @@ static void write_level(unsigned unit, unsigned address, int lod, int large, int
     unsigned n = api_layout(&l, &spec, mask);
     if (!valid_unit(unit) || !data || !n || address > MEM_BYTES - n) return;
     const Mip *m = l.level + l.count - 1;
-    if (full) last = (int)m->height - 1;
-    if (m->offset == ABSENT_MIP || first < 0 || first > last || (unsigned)last >= m->height) return;
+    if (full) last = (int)m->rows - 1;
+    if (m->offset == ABSENT_MIP || first < 0 || first > last || (unsigned)last >= m->rows) return;
     write_texels(unit, address + m->offset + first * m->row, (last - first + 1) * m->row, data);
 }
 

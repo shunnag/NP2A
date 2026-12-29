@@ -1751,6 +1751,29 @@ Mac 側で読み戻した最後の 49,152 画素が一致しました。
 拡張 `TEXFMT` には未対応の形式も含まれるため、拡張一覧には載せません。
 Glide 2.1 と 2.x で受け付けるテクスチャ形式は変わりません。
 
+### Glide 3 で FXT1 を使う
+
+`GR_TEXFMT_ARGB_CMP_FXT1`（0x11）では、8×4 テクセルを 16 バイトに収めます。
+[3DFX_texture_compression_FXT1 の仕様](https://registry.khronos.org/OpenGL/extensions/3DFX/3DFX_texture_compression_FXT1.txt)
+に従い、HI、CHROMA、ALPHA、MIXED を ARGB8888 に展開してから、透明色の置換と補間を行います。
+HI の中点は四捨五入し、透明色を含む MIXED の中点は切り捨てます。
+赤と青なら、RGB565 に変換した結果はそれぞれ `8010` と `780f` です。
+
+- [H5 の転送処理](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/ditex.c#L1658-L1668)
+  に合わせ、入力側でも TMU 側でも最小単位を 8×4 とします。幅 1、高さ 1 でも 16 バイトです。
+  8×8 から 1×1 までの全段は 80 バイトで、偶数段のみなら 32 バイト、奇数段のみなら 48 バイトです。
+- [部分更新](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/gtexdl.c#L750-L766)
+  の行幅は 8 以上に切り上げた幅の半分です。8×8 画像の第 7 行（0 始まり）だけを更新すると、
+  下のブロックの最後の 4 バイトが変わります。TMU 内には元の圧縮データを保持します。
+
+`Scripts/test-rs-glide --sanitize` は 9 ブロックの全要素、945 通りの縮小段と配置、
+隣の段を参照する場合の端の切り取りや透明色の置換を検査します。
+Windows 2000 では `A:\RSGL3TST.EXE /fxt1` を使います。
+`Scripts/test-rs-app-win2000` では `--glide-fd 16100 --glide-api 3 --glide-fxt1` を指定します。
+署名済み通常版 `8ce6c296` では Metal（RS-GPU 0.8.86）と CPU（0.7.48）の両方で、
+6 画面の 294,912 画素と Mac 側の最後の 49,152 画素を照合しました。
+どちらも描画拒否、失敗後の再実行は 0 件です。
+
 ### Glide 3 でテクスチャごとに透明な色を指定する
 
 `grGetString(GR_EXTENSION)` に `TEXCHROMA` があれば、`grGetProcAddress` から

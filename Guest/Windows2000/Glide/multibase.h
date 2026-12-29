@@ -60,7 +60,7 @@ static inline int fragment_address(const Layout *l, unsigned range, unsigned sta
     for (unsigned i = 0; i < l->count; ++i) {
         const Mip *m = l->level + i;
         if (m->offset != ABSENT_MIP && texture_fragment(l->large + i) == range)
-            bytes += mip_footprint(m->width, m->height, color_bytes(l->format));
+            bytes += m->footprint;
     }
     return fragment_fits(start, bytes);
 }
@@ -90,7 +90,7 @@ static inline int texture_map(TexMap *out, const Layout *l, unsigned start, cons
             out->span[count++] = (TexSpan){a, 0};
             last = region;
         }
-        out->span[count-1].bytes += mip_footprint(m->width, m->height, color_bytes(l->format));
+        out->span[count-1].bytes += m->footprint;
     }
     for (unsigned i = 0; i < count; ++i)
         if (!fragment_fits(out->span[i].start, out->span[i].bytes)) return 0;

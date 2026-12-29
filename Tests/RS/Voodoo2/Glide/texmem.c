@@ -126,6 +126,9 @@ static void limits(void)
 
 int main(void)
 {
+    Texture2 compressed = {8, 0, 3, ARGB_CMP_FXT1, NULL};
+    Layout rejected;
+    assert(!mip_layout(&rejected, &compressed, 3));
     assert(!color_bytes(ARGB8888)); // Glide 2.x does not accept the H5 format.
     color_mips();
     layouts();

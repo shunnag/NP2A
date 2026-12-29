@@ -411,15 +411,16 @@ with TemporaryDirectory() as folder:
         (path / "log").write_text(f"RS8 Glide counters starts=3 reads=0\nRS8 ends=12 draws=312 batches=6 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
         app["check_raster"](path, 0, "metal", glide=True, **{mode: True})
-    for faces in (510, 605, 606, 607):
-        (path / "log").write_text(f"RS8 ends=18 draws=192 batches=12 metal={faces} "
-                                  "direct=0 replays=0 replayed=0 refused=0\n")
-        try:
-            app["check_raster"](path, 0, "metal", glide=True, glide_range=True)
-        except SystemExit as error:
-            assert faces != 606 and "Incomplete RS8 draw stream" in str(error)
-        else:
-            assert faces == 606
+    for mode in ("glide_range", "glide_fxt1"):
+        for faces in (510, 605, 606, 607):
+            (path / "log").write_text(f"RS8 ends=18 draws=192 batches=12 metal={faces} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", glide=True, **{mode: True})
+            except SystemExit as error:
+                assert faces != 606 and "Incomplete RS8 draw stream" in str(error)
+            else:
+                assert faces == 606
     for faces in (510, 606, 737, 738, 739):
         (path / "log").write_text(f"RS8 ends=12 draws=240 batches=6 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -1238,6 +1239,9 @@ with TemporaryDirectory() as folder:
     unit = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                            "--glide-api", "3", "--glide-pointcast"])
     assert unit.glide_mode == "pointcast" and not unit.glide_palette and not unit.glide_ncc
+    compressed = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                                 "--glide-api", "3", "--glide-fxt1"])
+    assert compressed.glide_mode == "fxt1" and not compressed.glide_texchroma
     chroma = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-range"])
     assert chroma.glide_mode == "range" and not chroma.glide_palette
@@ -1464,6 +1468,7 @@ with TemporaryDirectory() as folder:
         (["--glide-3df"], b"--glide-3df requires"),
         (["--glide-palette"], b"--glide-palette requires"),
         (["--glide-pointcast"], b"--glide-pointcast requires"),
+        (["--glide-fxt1"], b"--glide-fxt1 requires"),
         (["--glide-range"], b"--glide-range requires"),
         (["--glide-texchroma"], b"--glide-texchroma requires"),
         (["--glide-legacy"], b"--glide-legacy requires"),

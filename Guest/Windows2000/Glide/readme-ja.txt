@@ -110,6 +110,9 @@ Glide 3 の /texchroma は TMU ごとの RGBA 置換、補間、部分更新と�
 RGB565 と ARGB8888 を交互に使います。拡張 TEXFMT のうち、32 ビット ARGB
 （形式 0x12）を受け付けます。拡張全体は公開しません。
 例  A:\RSGL3TST.EXE /texchroma
+Glide 3 の /fxt1 は 4 種類の圧縮方式の色、透明度、行の部分更新と
+1×1 までの縮小段の転送を調べます。形式 0x11 では 8×4 が 16 バイトです。
+例  A:\RSGL3TST.EXE /fxt1
 Glide 2 と 3 の /depth では画素ごとの Z と W、固定値での深度比較を検査します。
 対応する Mac 版と RS-GPU 0.8.14 以降が必要です。
 例  A:\RSGLTEST.EXE /depth

@@ -33,12 +33,14 @@ typedef struct {
 enum {
     FRONT = 0, BACK = 1, AUX_BUFFER = 2, READ_BUFFER = 0, WRITE_BUFFER = 1,
     RGB332 = 0, YIQ422, A8, I8, AI44, PAL8, ARGB8332 = 8, AYIQ8422, RGB565, ARGB1555, ARGB4444, AI88, AP88,
-    ARGB8888 = 0x12,
+    ARGB_CMP_FXT1 = 0x11, ARGB8888 = 0x12,
     MEM_BYTES = 4 * 1024 * 1024, LOD_COUNT = 9
 };
 
 typedef struct {
-    unsigned width, height, row, offset, input;
+    unsigned width, height; // dimensions exposed to the sampler
+    unsigned row, rows;     // packed transfer stride and row count
+    unsigned offset, input, footprint;
 } Mip;
 
 typedef struct {
@@ -60,21 +62,20 @@ static inline unsigned color_bytes(unsigned format)
     }
 }
 
-// The caller supplies packed texels for every level. TMU memory instead
-// has a 2x2 minimum footprint, and may omit either parity of levels.
-// Keep the two address spaces distinct, including for the 1x1 tail.
+// Ordinary texels are packed on the host but have a 2x2 minimum in
+// TMU memory. FXT1 pads both sides to whole 8x4 blocks. Either format
+// can omit one parity in TMU memory while retaining it in the input.
 #define ABSENT_MIP UINT32_MAX
-static inline unsigned mip_footprint(unsigned w, unsigned h, unsigned unit)
-{
-    return (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * unit;
-}
-
 static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned mask)
 {
     if (!layout || !spec || spec->large < 0 || spec->large > spec->small ||
         spec->small >= LOD_COUNT || (unsigned)spec->aspect > 6 || !mask || mask > 3) return 0;
     unsigned unit = color_bytes(spec->format);
+#ifdef RS_GLIDE3
+    if (!unit && spec->format != ARGB_CMP_FXT1) return 0;
+#else
     if (!unit) return 0;
+#endif
     unsigned a = spec->aspect;
     unsigned x = a > 3 ? a - 3 : 0, y = a < 3 ? 3 - a : 0;
     unsigned count = 0, bytes = 0, packed = 0;
@@ -83,9 +84,18 @@ static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned
         if (!w) w = 1;
         if (!h) h = 1;
         unsigned selected = mask & (1u << (lod & 1));
-        layout->level[count++] = (Mip){w, h, w * unit, selected ? bytes : ABSENT_MIP, packed};
-        packed += w * h * unit;
-        if (selected) bytes += mip_footprint(w, h, unit);
+        unsigned row = w * unit, rows = h;
+        unsigned footprint = (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * unit;
+#ifdef RS_GLIDE3
+        if (spec->format == ARGB_CMP_FXT1) {
+            row = (w < 8 ? 8 : w) / 2;
+            rows = h < 4 ? 4 : h;
+            footprint = row * rows;
+        }
+#endif
+        layout->level[count++] = (Mip){w, h, row, rows, selected ? bytes : ABSENT_MIP, packed, footprint};
+        packed += row * rows;
+        if (selected) bytes += footprint;
     }
     layout->count = count;
     layout->format = spec->format;
