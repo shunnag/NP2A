@@ -351,7 +351,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False,
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False, glide_range=False, glide_texchroma=False,
                  glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
-                 glide_stats_api=0, glide_stipple=False, glide_pointcast=False, glide_fxt1=False, glide_uma=False, glide_combine=False,
+                 glide_stats_api=0, glide_stipple=False, glide_pointcast=False, glide_fxt1=False, glide_dxt=False, glide_uma=False, glide_combine=False,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False,
                  d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, psmip=False, sprite=False, bumpmip=False, viewport=False, **probes):
@@ -407,12 +407,14 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # quads instead of two triangles, adding four faces per frame.
         per_frame = (165 if glide_mirror else 149 if glide_pair or glide_legacy else 136 if glide_fog
                      else 132 if glide_detail or glide_multibase or glide_combine else 122 if glide_texchroma
-                     else 116 if glide_key or glide_depth or glide_uma
+                     else 116 if glide_key or glide_depth or glide_uma or glide_dxt
                      else 100 if glide_lod or glide_ncc or glide_palette or glide_pointcast or glide_fxt1 or glide_range or glide_3df else 84)
         # Clipping the single-precision texture tile through its
         # diagonal leaves a triangle and a quad in every scene.
         per_frame += 1
         frames, calls = 6, 20
+        if glide_dxt:
+            require((ends, draws) == (12, 192), "Incomplete DXT transfer sequence")
         if glide_aux16:
             per_frame += 6  # Three strips test depth after LFB writes.
         if glide_scanout:
@@ -883,7 +885,7 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
                 front=False, lfb=False, aux16=False, pipe=False, triple=False, modes=False, ncc=False,
                 palette6=False, legacy=False, files=False, live_read=False, detail=False, multibase=False,
                 fog=False, smooth=False, ordered=False, dither=False, clip=False, alpha=False, mp=False, chroma_range=False,
-                texchroma=False, stipple=False, pointcast=False, fxt1=False, uma=False, combine=False):
+                texchroma=False, stipple=False, pointcast=False, fxt1=False, dxt=False, uma=False, combine=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -962,6 +964,8 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
         for code, (r, g, b) in zip("abcdefghijklmnopqrstuvwx", colors):
             palette[code] = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)
         pattern.extend(["abcdefgh", "ijklmnop", "qrstuvwx"])
+    if dxt:
+        pattern.extend(["RGBCYWRG", "KRGKBKKY"])
     if fxt1:
         palette.update(U=0xad5f, V=0xaaa0, T=0x780f)
         pattern.append("3GYKUVTC")
@@ -1947,7 +1951,7 @@ def playback(args, binary, path, profile=None):
                     ordered=args.glide_aa, dither=args.glide_dither, clip=args.glide_clip, alpha=args.glide_alpha,
                     mp=args.glide_mp, chroma_range=args.glide_range, texchroma=args.glide_texchroma,
                     stipple=args.glide_stipple, pointcast=args.glide_pointcast, fxt1=args.glide_fxt1,
-                    uma=args.glide_uma, combine=args.glide_combine)
+                    dxt=args.glide_dxt, uma=args.glide_uma, combine=args.glide_combine)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
                      glide_lod=args.glide_lod, glide_scanout=args.glide_scanout or args.glide_history, glide_front=args.glide_front,
@@ -1955,7 +1959,8 @@ def playback(args, binary, path, profile=None):
                      glide_early=args.glide_api == 21, game_modes=args.game_modes,
                      glide_ncc=args.glide_ncc, glide_palette=args.glide_palette, glide_range=args.glide_range,
                      glide_texchroma=args.glide_texchroma, glide_stipple=args.glide_stipple,
-                     glide_pointcast=args.glide_pointcast, glide_fxt1=args.glide_fxt1, glide_uma=args.glide_uma,
+                     glide_pointcast=args.glide_pointcast, glide_fxt1=args.glide_fxt1, glide_dxt=args.glide_dxt,
+                     glide_uma=args.glide_uma,
                      glide_combine=args.glide_combine,
                      glide_legacy=args.glide_legacy, glide_stats_api=args.glide_api if args.glide_stats else 0,
                      glide_3df=args.glide_3df, glide_detail=args.glide_detail, glide_multibase=args.glide_multibase,
@@ -2105,6 +2110,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-combine", action="store_true", help="check Glide 3 COMBINE and mixed legacy state")
     p.add_argument("--glide-nocombine", action="store_true", help="verify that an older driver or host hides COMBINE")
     p.add_argument("--glide-uma", action="store_true", help="check Glide 3 shared texture RAM and separate palettes")
+    p.add_argument("--glide-dxt", action="store_true", help="check Glide 3 DXT1-5 texture and alpha decoding")
     p.add_argument("--glide-fxt1", action="store_true", help="check Glide 3 FXT1 block decoding and partial uploads")
     p.add_argument("--glide-pointcast", action="store_true", help="check Glide 3 palette and NCC changes on individual TMUs")
     p.add_argument("--glide-palette", action="store_true", help="check Glide 3 PALETTE6666 and RGB8 switching")
@@ -2226,6 +2232,8 @@ def options(argv=None, *, training=False):
         p.error("--glide-combine and --glide-nocombine require --glide-api 3")
     if args.glide_uma and args.glide_api != 3:
         p.error("--glide-uma requires --glide-api 3")
+    if args.glide_dxt and args.glide_api != 3:
+        p.error("--glide-dxt requires --glide-api 3")
     if args.glide_fxt1 and args.glide_api != 3:
         p.error("--glide-fxt1 requires --glide-api 3")
     if args.glide_pointcast and args.glide_api != 3:
@@ -2238,7 +2246,7 @@ def options(argv=None, *, training=False):
         p.error("--glide-mp requires --glide-api 2 or 21")
     if args.glide_clip and args.glide_api not in (2, 21):
         p.error("--glide-clip requires --glide-api 2 or 21")
-    for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "pointcast", "fxt1", "uma", "combine", "nocombine", "range", "texchroma", "legacy", "scanout", "history", "stats", "stipple",
+    for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "pointcast", "fxt1", "dxt", "uma", "combine", "nocombine", "range", "texchroma", "legacy", "scanout", "history", "stats", "stipple",
                  "front", "triple", "lfb", "aux16", "pipe", "aa", "dither", "clip", "alpha", "mp"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:

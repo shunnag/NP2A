@@ -89,7 +89,7 @@ static BOOL extensions3(void)
         for (unsigned j = 0; j < 5; ++j)
             if (!!grGetProcAddress(functions[j]) != !!combine_test) return FALSE;
     }
-    const char *name = uma_test ? "TEXUMA" : fxt1_test ? "TEXFMT" : texchroma_test ? "TEXCHROMA" :
+    const char *name = uma_test ? "TEXUMA" : (fxt1_test || dxt_test) ? "TEXFMT" : texchroma_test ? "TEXCHROMA" :
                        range_test ? "CHROMARANGE" : fog_test ? "FOGCOORD" :
                        mirror_test ? "TEXMIRROR" : (palette_test || pointcast_test) ? "PALETTE6666" :
                        gamma_test ? "GETGAMMA" : NULL;

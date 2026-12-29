@@ -131,7 +131,7 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
         const Mip *m = l->level + i;
         const Mip *src = sampled_mip(l, i);
         unsigned address = mip_memory_address(&image->map, src->offset);
-        if (address == ABSENT_MIP || address > sizeof texture_ram - src->rows * src->row) return FALSE;
+        if (address == ABSENT_MIP || address > sizeof texture_ram - src->footprint) return FALSE;
         unsigned unit = color_bytes(l->format);
         D3DLOCKED_RECT lock;
         if (!success(IDirect3DTexture8_LockRect(image->tex, i, &lock, NULL, 0))) return FALSE;
@@ -141,7 +141,10 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
         BOOL direct = stride == 2;
 #ifdef RS_GLIDE3
         if (unit == 4 && !image->chroma.enabled) direct = TRUE;
-        if (ok && l->format == ARGB_CMP_FXT1) {
+        if (ok && dxt_kind(l->format)) {
+            dxt_upload(dxt_kind(l->format), texture_ram + address, src, m, lock.pBits,
+                       (unsigned)lock.Pitch / 4, image->chroma);
+        } else if (ok && l->format == ARGB_CMP_FXT1) {
             fxt1_upload(texture_ram + address, src, m, lock.pBits, (unsigned)lock.Pitch / 4, image->chroma);
         } else
 #endif
@@ -291,6 +294,28 @@ unsigned WINAPI grTexCalcMemRequired(int small_lod, int large_lod, int aspect, i
     return grTexTextureMemRequired(3, &spec);
 }
 
+static void write_rows(unsigned unit, unsigned address, const Mip *m, unsigned format,
+                       const BYTE *p, unsigned first, unsigned count)
+{
+    address += m->offset;
+#ifdef RS_GLIDE3
+    if (format == ARGB_CMP_DXT1 && m->row == 2) {
+        while (count) {
+            unsigned n = 4 - (first & 3);
+            if (n > count) n = count;
+            write_texels(unit, address + dxt_offset(m, first), n * m->row, p);
+            count -= n;
+            first += n;
+            p += n * m->row;
+        }
+        return;
+    }
+#else
+    (void)format;
+#endif
+    write_texels(unit, address + first * m->row, count * m->row, p);
+}
+
 void WINAPI grTexDownloadMipMap(unsigned unit, unsigned address, unsigned mask, const Texture2 *info)
 {
     Layout l;
@@ -301,7 +326,7 @@ void WINAPI grTexDownloadMipMap(unsigned unit, unsigned address, unsigned mask, 
     for (unsigned i = 0; i < l.count; ++i) {
         const Mip *m = l.level + i;
         if (m->offset != ABSENT_MIP)
-            write_texels(unit, address + m->offset, m->rows * m->row, (const BYTE *)info->pixels + m->input);
+            write_rows(unit, address, m, l.format, (const BYTE *)info->pixels + m->input, 0, m->rows);
     }
 }
 
@@ -315,7 +340,7 @@ static void write_level(unsigned unit, unsigned address, int lod, int large, int
     const Mip *m = l.level + l.count - 1;
     if (full) last = (int)m->rows - 1;
     if (m->offset == ABSENT_MIP || first < 0 || first > last || (unsigned)last >= m->rows) return;
-    write_texels(unit, address + m->offset + first * m->row, (last - first + 1) * m->row, data);
+    write_rows(unit, address, m, l.format, data, first, last - first + 1);
 }
 
 void WINAPI grTexDownloadMipMapLevel(unsigned unit, unsigned address, int lod, int large, int aspect,

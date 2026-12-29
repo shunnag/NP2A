@@ -20,6 +20,7 @@
 #include "h5combine.h"
 #include "texchroma.h"
 #include "fxt1.h"
+#include "dxt.h"
 #include "../../../Sources/NP2Core/rs/stipple.h"
 #endif
 

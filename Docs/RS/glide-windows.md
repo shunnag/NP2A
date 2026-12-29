@@ -1856,8 +1856,8 @@ Mac 側で読み戻した最後の 49,152 画素が一致しました。
 Windows 側で ARGB8888 のテクスチャが使える場合は `grGetString(GR_EXTENSION)` に
 `TEXFMT` が含まれます。対応する形式は
 [H5 のビット数表](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/ditex.c#L253-L262)
-で 4 ビットと 32 ビットの指定がある FXT1 と ARGB8888 です。定数だけが定義されている
-0x13〜0x1a の YUV と DXT はこの DLL では扱いません。
+で 4 ビットと 32 ビットの指定がある FXT1 と ARGB8888、および下記の DXT1〜5 です。
+0x13〜0x15 の YUV はこの DLL では扱いません。
 Glide 2.1 と 2.x で受け付けるテクスチャ形式は変わりません。
 
 ### Glide 3 で FXT1 を使う
@@ -1882,6 +1882,28 @@ Windows 2000 では `A:\RSGL3TST.EXE /fxt1` を使います。
 署名済み通常版 `8ce6c296` では Metal（RS-GPU 0.8.86）と CPU（0.7.48）の両方で、
 6 画面の 294,912 画素と Mac 側の最後の 49,152 画素を照合しました。
 どちらも描画拒否、失敗後の再実行は 0 件です。
+
+### Glide 3 で DXT1〜5 を使う
+
+`GR_TEXFMT_ARGB_CMP_DXT1` から `GR_TEXFMT_ARGB_CMP_DXT5`（0x16〜0x1a）
+のブロックを TMU 内に保持します。描画時は Direct3D と同じ展開処理で色とアルファを復元し、
+透明色の置換を行います。DXT2 と DXT4 は入力の乗算済み RGB を維持します。
+
+[H5 の参照実装の表](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/ditex.c#L253-L262)
+では DXT のビット数が 0 です。RS では次の配置を使います。
+
+- 入力は [S3TC](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_compression_s3tc.txt)
+  の 4×4 単位で詰めます。DXT1 は 8 バイト、DXT2〜5 は 16 バイトです。
+- TMU は [Napalm 仕様書](https://ftpmirror.your.org/pub/misc/bitsavers/components/3dfx/Voodoo45_Napalm_Spec_r1.13_199910.pdf)
+  の 145、235〜236 ページを参考に、DXT1 は最小 8×4、DXT2〜5 は最小 4×4 で領域を確保します。
+  例えば DXT1 の 4×8 は入力 16 バイト、TMU 32 バイトです。行の部分更新でもこの間隔を保ちます。
+
+`Scripts/test-rs-glide --sanitize` は 4,725 通りの配置と 1,080 通りの展開を検査します。
+Windows 2000 では `A:\RSGL3TST.EXE /dxt`、`Scripts/test-rs-app-win2000` では
+`--glide-fd 16100 --glide-api 3 --glide-dxt` を指定します。
+署名済み通常版 `298176bc` では Metal（RS-GPU 0.8.89）と CPU（0.7.50）の両方で、
+6 画面の 344,064 画素、Mac 側の 57,344 画素が一致しました。どちらも 192 回の描画命令で
+702 個の三角形を処理し、描画拒否と再実行は 0 件でした。
 
 ### Glide 3 でテクスチャごとに透明な色を指定する
 

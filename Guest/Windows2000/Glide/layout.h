@@ -34,6 +34,7 @@ enum {
     FRONT = 0, BACK = 1, AUX_BUFFER = 2, READ_BUFFER = 0, WRITE_BUFFER = 1,
     RGB332 = 0, YIQ422, A8, I8, AI44, PAL8, ARGB8332 = 8, AYIQ8422, RGB565, ARGB1555, ARGB4444, AI88, AP88,
     ARGB_CMP_FXT1 = 0x11, ARGB8888 = 0x12,
+    ARGB_CMP_DXT1 = 0x16, ARGB_CMP_DXT2, ARGB_CMP_DXT3, ARGB_CMP_DXT4, ARGB_CMP_DXT5,
     MEM_BYTES = 4 * 1024 * 1024, LOD_COUNT = 9
 };
 
@@ -62,9 +63,16 @@ static inline unsigned color_bytes(unsigned format)
     }
 }
 
+#ifdef RS_GLIDE3
+static inline unsigned dxt_kind(unsigned format)
+{
+    return format >= ARGB_CMP_DXT1 && format <= ARGB_CMP_DXT5 ? format - ARGB_CMP_DXT1 + 1 : 0;
+}
+#endif
+
 // Ordinary texels are packed on the host but have a 2x2 minimum in
-// TMU memory. FXT1 pads both sides to whole 8x4 blocks. Either format
-// can omit one parity in TMU memory while retaining it in the input.
+// TMU memory. FXT1 pads both sides to whole 8x4 blocks. DXT inputs
+// contain 4x4 blocks. Omitted levels still occupy space in the input.
 #define ABSENT_MIP UINT32_MAX
 static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned mask)
 {
@@ -72,7 +80,8 @@ static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned
         spec->small >= LOD_COUNT || (unsigned)spec->aspect > 6 || !mask || mask > 3) return 0;
     unsigned unit = color_bytes(spec->format);
 #ifdef RS_GLIDE3
-    if (!unit && spec->format != ARGB_CMP_FXT1) return 0;
+    unsigned dxt = dxt_kind(spec->format);
+    if (!unit && spec->format != ARGB_CMP_FXT1 && !dxt) return 0;
 #else
     if (!unit) return 0;
 #endif
@@ -91,6 +100,10 @@ static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned
             row = (w < 8 ? 8 : w) / 2;
             rows = h < 4 ? 4 : h;
             footprint = row * rows;
+        } else if (dxt) {
+            row = (w < 4 ? 4 : w) / (dxt == 1 ? 2 : 1);
+            rows = h < 4 ? 4 : h;
+            footprint = (row < 4 ? 4 : row) * rows;
         }
 #endif
         layout->level[count++] = (Mip){w, h, row, rows, selected ? bytes : ABSENT_MIP, packed, footprint};
