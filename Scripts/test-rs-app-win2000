@@ -39,7 +39,7 @@ def private_output(path):
     return open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
 
 
-def save_black_intervals(log, target, required_flips):
+def save_black_intervals(log, target, required_flips, *, required_pages=0):
     """Time black pages published to the Mac frame store, including GDI draws."""
     # Reject gaps, truncated records and impossible links. Never export arbitrary
     # log strings. A run can start or finish on black, outside a D3D scene.
@@ -78,7 +78,9 @@ def save_black_intervals(log, target, required_flips):
                               duration_ms=(now - active["start_ns"]) / 1e6)
                 active = None
             last_render = render or last_render
-    require(count and flips >= required_flips, "Missing frame publication records")
+    # Playback counts exclude any startup publications. Check this lower
+    # bound even on the normal display path, which publishes no flip IDs.
+    require(count and count >= required_pages and flips >= required_flips, "Missing frame publication records")
     result = dict(first_ns=first, last_ns=last, pages=count, flips=flips,
                   black_pages=pages, intervals=intervals)
     with private_output(target) as out:
@@ -1644,7 +1646,8 @@ def playback(args, binary, path, profile=None):
     if args.game_modes:
         check_game_modes(path, bool(args.glide_fd))
     if args.black_log:
-        stats = save_black_intervals(path / "log", args.black_log, r.get("pageFlipsPublished", 0))
+        stats = save_black_intervals(path / "log", args.black_log, r.get("pageFlipsPublished", 0),
+                                     required_pages=r["renderer"]["framesPublished"])
         print(f"Frame store: {stats['black_pages']} black of {stats['pages']} publications, "
               f"{len(stats['intervals'])} black intervals")
     if args.gpu_log:
@@ -1859,7 +1862,7 @@ def options(argv=None, *, training=False):
                    help="delay showing the panel until FRAME, before the first timed RS-GPU flip")
     p.add_argument("--presentation-window", action="store_true",
                    help="show the Windows guest on this Mac in a nonactivating MTKView panel for display timing")
-    p.add_argument("--black-log", type=Path, help="record all-black frame store intervals in a new private JSON file")
+    p.add_argument("--black-log", type=Path, help="record black intervals in a new private JSON file with or without page flips")
     p.add_argument("--gpu-log", type=Path, help="save only host timing events for Scripts/report-rs-gpu")
     p.add_argument("--issue", action="store_true", help="enable the experimental RS-CPU instruction costs")
     p.add_argument("--slice", type=int, choices=(1, 4, 16, 64), help="set the single-active-CPU slice experiment")
@@ -2029,7 +2032,7 @@ def options(argv=None, *, training=False):
     if args.timeout is None:
         # Leave the app's 40-second watchdog and report writer time to finish.
         args.timeout = max(720, (args.playback_timeout or 0) + 60)
-    if training and (args.app or args.compare_app or args.gpu_log or args.trace_pacing):
+    if training and (args.app or args.compare_app or args.gpu_log or args.black_log or args.trace_pacing):
         p.error("training chooses its own app and cannot be used for performance comparisons")
     if args.cpu_multiplier is not None or args.memory_mb is not None:
         if args.defaults or args.compare_app:
@@ -2038,7 +2041,8 @@ def options(argv=None, *, training=False):
             p.error("--cpu-multiplier must be 1..1747")
         if args.memory_mb is not None and not 1 <= args.memory_mb <= 4000:
             p.error("--memory-mb must be 1..4000")
-    if args.compare_app and (args.mouse or args.keys or args.final_png or args.gpu_log or args.issue or args.slice):
+    if args.compare_app and (args.mouse or args.keys or args.final_png or args.gpu_log or
+                             args.black_log or args.issue or args.slice):
         p.error("manual playback, timing and CPU experiments require a single app")
     if args.defaults and (args.issue or args.slice):
         p.error("--defaults cannot select CPU experiments")
@@ -2157,9 +2161,8 @@ def options(argv=None, *, training=False):
         args.shot_at = extra_shots(args.shot_at, args.frames, args.final_png)
     except ValueError as error:
         p.error(str(error))
-    if args.black_log and (args.black_log.suffix.lower() != ".json" or os.path.lexists(args.black_log)
-                           or not args.flips or not args.gpu_log):
-        p.error("--black-log requires --flips, --gpu-log and an unused .json path")
+    if args.black_log and (args.black_log.suffix.lower() != ".json" or os.path.lexists(args.black_log)):
+        p.error("--black-log requires an unused .json path")
     if args.gpu_log and (args.gpu_log.suffix.lower() != ".log" or os.path.lexists(args.gpu_log)
                          or args.display not in ("rs-gpu", "npdisp")):
         p.error("--gpu-log requires an unused .log path and --display rs-gpu or npdisp")

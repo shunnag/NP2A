@@ -572,6 +572,18 @@ with TemporaryDirectory() as folder:
         pass
     else:
         raise AssertionError("overwrote an existing screen history")
+    ordinary = log.with_suffix(".ordinary.json")
+    log.write_bytes(page(1, 3000, 1) + page(2, 1003000, 0))
+    try:
+        track(log, ordinary, 0, required_pages=3)
+    except SystemExit:
+        assert not ordinary.exists()
+    else:
+        raise AssertionError("accepted an incomplete frame-store log without flips")
+    plain = track(log, ordinary, 0, required_pages=2)
+    assert plain["pages"] == 2 and plain["flips"] == 0 and plain["black_pages"] == 1
+    interval, = plain["intervals"]
+    assert interval["duration_ms"] == 1 and interval["first"] == 1 and interval["next_render"] == 0
     parse = app["extra_shots"]
     assert parse([], 100, None) == {}
     assert parse([f"50={log}=1.png", f"2={log}2.png"], 100, final) == {
@@ -823,6 +835,9 @@ with TemporaryDirectory() as folder:
     base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
     valid_black = log.with_suffix(".black.json")
     assert app["options"]([*base_args, "--black-log", str(valid_black)]).black_log == valid_black
+    for cfg in (window_args, ["--disk", str(dummy), "--defaults"]):
+        plain = app["options"]([*cfg, "--black-log", str(valid_black)])
+        assert plain.black_log == valid_black and not plain.flips and not plain.gpu_log
     assert app["options"]([*base_args, "--renderer", "cpu"]).rsdx8_renderer == "cpu"
     for invalid in ([*base_args, "--renderer", "metal"], [*window_args, "--renderer", "cpu", "--flips"],
                     [*window_args, "--renderer", "cpu", "--gpu-log", str(log.with_suffix(".capture.log"))],
@@ -1202,7 +1217,9 @@ with TemporaryDirectory() as folder:
         (["--playback-timeout", "4294967296"], b"--playback-timeout requires"),
         (["--presentation-window", "--presentation-start", "0"], b"a positive frame"),
         (["--presentation-window", "--presentation-start", "12000", "--frames", "12000"], b"a positive frame"),
-        (["--black-log", "a.json"], b"--black-log requires"),
+        (["--black-log", "a.log"], b"--black-log requires"),
+        (["--black-log", str(ordinary)], b"--black-log requires"),
+        (["--black-log", str(valid_black), "--compare-app", str(folder)], b"require a single app"),
         (["--presentation-window"], b"requires --flips and --gpu-log"),
         (["--presentation-window", "--flips"], b"requires --flips and --gpu-log"),
         ([], b"requires --display rs-gpu"),
