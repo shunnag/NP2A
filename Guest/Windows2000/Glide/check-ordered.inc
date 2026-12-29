@@ -201,10 +201,13 @@ static BOOL check_cull(unsigned height)
     for (unsigned row=0; row<4; ++row) {
         BOOL lower=row>=2;
         unsigned y=row*8, top=lower ? height-y-8 : y;
-        grSstOrigin(lower);
         for (unsigned col=0; col<8; ++col) {
             unsigned x=col*8, group=col/2;
+            // Set four of the rectangles before changing the origin,
+            // including a partially clipped triangle in each row.
+            grSstOrigin(col & 1 ? lower : !lower);
             grClipWindow(x+(group==2 ? 2 : 0),top,x+8,top+8);
+            grSstOrigin(lower);
             grCullMode(group==3 ? 0 : 1+(row&1));
             float start=lower ? height-y-1 : y+1;
             Vertex2 a=ordered_vertex(x+1,start), b=a, c=a;
@@ -241,6 +244,13 @@ static BOOL check_cull(unsigned height)
     return check_tile(AUX_BUFFER,cull_reference);
 }
 
+static unsigned origin_reference(unsigned x, unsigned y, BOOL z)
+{
+    if (x>=3 && x<23 && y>=4 && y<17) return z ? 0x2157 : 0xffff;
+    if (x>=34 && x<59 && y>=8 && y<24) return z ? 0x4276 : 0xffff;
+    return z ? 65535 : 0;
+}
+
 static BOOL check_ordered(unsigned height)
 {
     BYTE initial[512];
@@ -250,7 +260,22 @@ static BOOL check_ordered(unsigned height)
     grDepthBufferFunction(1);
     grDepthMask(TRUE);
     grBufferClear(0,0,65535);
+#ifdef CHECK_EARLY
+    stage=54;
+#else
+    step="Clip after origin change";
+#endif
+    grClipWindow(3,height-17,23,height-4);
+    grSstOrigin(1);
+    grSstOrigin(1);
+    grBufferClear(0xffffffff,0,0x2157);
+    grClipWindow(34,8,59,24);
+    grSstOrigin(0);
+    grSstOrigin(0);
+    grBufferClear(0xffffffff,0,0x4276);
+    if (!check_tile(BACK,origin_reference) || !check_tile(AUX_BUFFER,origin_reference)) return FALSE;
     grClipWindow(0,0,AA_WIDTH,AA_HEIGHT);
+    grBufferClear(0,0,65535);
     grColorCombine(1,0,0,0,FALSE);
     grAlphaCombine(1,0,0,0,FALSE);
     grAlphaBlendFunction(1,5,4,0);

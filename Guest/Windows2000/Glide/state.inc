@@ -11,10 +11,23 @@ static void set_state(unsigned *p, unsigned value)
     }
 }
 
+// The API clip window follows the drawing origin. Keep the stored
+// rectangle in top-down surface coordinates for draws, clears and LFB.
+static void flip_clip_y(unsigned height, unsigned *top, unsigned *bottom)
+{
+    unsigned y = height - *bottom;
+    *bottom = height - *top;
+    *top = y;
+}
+
 void WINAPI grSstOrigin(unsigned origin)
 {
     GLIDE_EVENT("origin %u", origin);
-    if (origin < 2) set_state(&g.state.origin, origin);
+    State *s = &g.state;
+    if (origin > 1 || origin == s->origin) return;
+    invalidate();
+    flip_clip_y(s->height, &s->top, &s->bottom);
+    s->origin = origin;
 }
 
 void WINAPI grCullMode(unsigned mode) { set_state(&g.state.cull, mode); }
@@ -84,11 +97,7 @@ void WINAPI grClipWindow(unsigned left, unsigned top, unsigned right, unsigned b
     if (right > s->width) right = s->width;
     if (top > s->height) top = s->height;
     if (bottom > s->height) bottom = s->height;
-    if (s->origin) {
-        unsigned y = s->height - bottom;
-        bottom = s->height - top;
-        top = y;
-    }
+    if (s->origin) flip_clip_y(s->height, &top, &bottom);
     set_state(&s->left, left);
     set_state(&s->right, right);
     set_state(&s->top, top);

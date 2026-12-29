@@ -1003,8 +1003,11 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
         samples += 3 * 64 * 32
         print(f"Glide {api}: RGB565 dithering, masks and blending, 6,144 samples match")
     if ordered:
-        samples += 3 * 2 * 2 * 64 * 32
-        print(f"Glide {api}: ordered AA and culling at both origins, 12,288 RGB565 pixels and 12,288 depths match")
+        # Clear after changing the origin, ordered AA and culling in each mode.
+        plane = 3 * 3 * 64 * 32
+        samples += 2 * plane
+        print(f"Glide {api}: ordered AA, culling and clip windows across both origins, "
+              f"{plane:,} RGB565 pixels and {plane:,} depths match")
         print(f"Glide {api}: 33 triangles processed, 20 drawn per mode, board error callback OK")
     print(f"Glide {api}: {frames} frames, {samples:,} guest samples, {pixels:,} displayed pixels match")
 
