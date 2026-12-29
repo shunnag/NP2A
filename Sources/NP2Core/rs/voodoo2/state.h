@@ -6,8 +6,8 @@
 #define RS_V2_STATE_H
 #include <stddef.h>
 
-// A card with its 2 KiB of palette RAM still uses the same map length.
-enum { V2_OLD_BYTES = offsetof(V2Card, palette) };
+// All three card layouts share the same page map.
+enum { V2_OLD_BYTES = offsetof(V2Card, palette), V2_PAL_BYTES = offsetof(V2Card, mipbase) };
 
 enum { V2_BLOCK = 4096, V2_BLOCKS = (sizeof(V2Card) + V2_BLOCK - 1) / V2_BLOCK };
 typedef struct {
@@ -31,6 +31,9 @@ static bool v2_valid(const V2Card *c)
 {
     for (unsigned unit = 0; unit < 2; ++unit)
         for (unsigned i = 0; i < 256; ++i) if (c->palette[unit][i] >> 24) return false;
+    for (unsigned unit = 0; unit < 2; ++unit)
+        for (unsigned i = 0; i < 3; ++i)
+            if (c->mipbase[unit][i] & ~(V2_WORDS-4u)) return false;
     const V2Fifo *q = &c->fifo;
     if (c->front > 1 || c->pending > 1 || c->enabled > 1 || !v2_host_valid(c) ||
         ((c->texbase[0] | c->texbase[1]) & 3) || c->texbase[0] >= V2_WORDS ||
@@ -54,8 +57,8 @@ static bool v2_valid(const V2Card *c)
     return stored == q->stored;
 }
 
-// Keep the old wire image when both palettes are empty. Only the
-// block straddling the two cards needs a temporary contiguous copy.
+// Use the shortest layout that retains the settings on both boards.
+// Only a block straddling the cards needs a contiguous temporary copy.
 static const uint8_t *v2_state_page(unsigned stride, unsigned off, unsigned n, uint8_t *split)
 {
     const uint8_t *p = (const uint8_t *)v2_chip;
@@ -76,8 +79,13 @@ bool rs_v2_save(STFLAGH file)
     if (!rs_v2_count || rs_v2_count > 2) return false;
     V2Header h = {rs_v2_count, V2_OLD_BYTES, {0}};
     uint8_t split[V2_BLOCK];
-    for (unsigned i = 0; i < h.count; ++i)
-        if (memcmp(v2_chip[i].palette, empty, sizeof v2_chip[i].palette)) h.bytes = sizeof(V2Card);
+    for (unsigned i = 0; i < h.count; ++i) {
+        if (memcmp(v2_chip[i].mipbase, empty, sizeof v2_chip[i].mipbase)) {
+            h.bytes = sizeof(V2Card);
+            break;
+        }
+        if (memcmp(v2_chip[i].palette, empty, sizeof v2_chip[i].palette)) h.bytes = V2_PAL_BYTES;
+    }
     unsigned bytes = h.count * h.bytes;
     for (unsigned i = 0, off = 0; off < bytes; ++i, off += V2_BLOCK) {
         unsigned n = bytes - off < V2_BLOCK ? bytes - off : V2_BLOCK;
@@ -102,7 +110,7 @@ bool rs_v2_load(STFLAGH file, unsigned size, bool restore)
     uint32_t expected;
     if (!rs_v2_count || rs_v2_count > 2 || size < sizeof h + sizeof expected ||
         statflag_read(file, &h, sizeof h) || h.count != rs_v2_count ||
-        (h.bytes != sizeof(V2Card) && h.bytes != V2_OLD_BYTES)) return false;
+        (h.bytes != sizeof(V2Card) && h.bytes != V2_PAL_BYTES && h.bytes != V2_OLD_BYTES)) return false;
     size -= sizeof h + sizeof expected;
     V2Card *copy = calloc(h.count, sizeof *copy);
     if (!copy) return false;
@@ -119,10 +127,10 @@ bool rs_v2_load(STFLAGH file, unsigned size, bool restore)
         crc = v2_crc(crc, p + off, n);
     }
     if (size || statflag_read(file, &expected, sizeof expected) || crc != expected) goto done;
-    if (h.bytes == V2_OLD_BYTES && h.count == 2) {
+    if (h.bytes < sizeof(V2Card) && h.count == 2) {
         // Verify the original byte stream before widening the stride.
         memmove(copy+1, p+h.bytes, h.bytes);
-        memset(copy->palette, 0, sizeof copy->palette);
+        memset(p+h.bytes, 0, sizeof(V2Card)-h.bytes);
     }
     for (unsigned i = 0; i < h.count; ++i) if (!v2_valid(copy + i)) goto done;
     if (restore) {

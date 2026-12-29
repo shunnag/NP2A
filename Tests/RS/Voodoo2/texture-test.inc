@@ -101,7 +101,7 @@ static void byte_maps(V2Card *cards)
             REQUIRE(v2_put(c, last - (1u << 17), 0xffffffff) && c->texture[unit][43688] == 0xffff);
             REQUIRE(v2_put(c, last - (1u << 17) + 512, 0x1234) && c->texture[unit][43689] == 0x1234);
             REQUIRE(c->texture[unit][43690] == 0x43ba);
-            REQUIRE(v2_put(c, chip + V2_TLOD, 1u << 24) && !v2_put(c, last, ~0u));
+            REQUIRE(v2_put(c, chip + V2_TLOD, 1u << 27) && !v2_put(c, last, ~0u));
             REQUIRE(!v2_put(c, V2_TRI, 0) && c->texture[unit][43690] == 0x43ba);
         }
     }
@@ -378,6 +378,53 @@ static void split_maps(V2Card *cards)
     puts("TMU: split chains, adjacent sampling, swizzle and masked subword downloads OK");
 }
 
+static void multibase_maps(V2Card *cards)
+{
+    // Independent byte positions after subtracting each group's prefix.
+    const unsigned at[] = {0x100000,0,0x40000,0x80000,0x80800,0x80a00,0x80a80,0x80aa0,0x80aa8};
+    for (unsigned unit = 0; unit < 2; ++unit) {
+        unsigned chip = 0x800u << unit, start = V2_TEX + V2_TMU_APERTURE*unit;
+        configure(cards, 32, 16, true);
+        for (unsigned phase = 0; phase < 2; ++phase) {
+            V2Card *c = cards + phase;
+            V2Surface surface;
+            REQUIRE(v2_surface(c, &surface));
+            REQUIRE(v2_put(c, V2_COLOR_PATH, V2_TEX_COLOR) && v2_put(c, V2_FBZ, V2_RGB));
+            REQUIRE(v2_put(c, V2_AX + 8, 16*16) && v2_put(c, V2_AX + 20, 16*16));
+            REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_REPLACE | V2_565));
+            REQUIRE(v2_put(c, chip + V2_TEX_BASE, 0x20000));
+            REQUIRE(v2_put(c, chip + V2_BASE1, 0xffffc000));
+            REQUIRE(v2_put(c, chip + V2_BASE2, 0x03000));
+            REQUIRE(v2_put(c, chip + V2_BASE38, 0x0ac00));
+            for (unsigned i = 0; i < 3; ++i) REQUIRE(!c->mipbase[unit^1][i]);
+            REQUIRE(!v2_put(c, 0x400 + V2_BASE38, 0x70));
+            REQUIRE(v2_put(c, chip + V2_TLOD, 0x1000800));
+            for (unsigned i = 0; i <= 8; ++i) {
+                V2Mip m;
+                REQUIRE(v2_mip_level(c, unit, i, &m) && m.base == at[i]);
+                REQUIRE(v2_put(c, start + (i << 17), 0x07e0u | i));
+                REQUIRE(c->texture[unit][at[i] >> 1] == (0x07e0u | i));
+            }
+            for (unsigned i = 0; i <= 8; ++i) {
+                REQUIRE(v2_put(c, chip + V2_TLOD, 0x1000800 | (i << 2)));
+                REQUIRE(v2_put(c, V2_TRI, 0));
+                REQUIRE(c->frame[v2_index(&surface, 0, 0, phase)] == (0x07e0u | i));
+            }
+            V2Mip m;
+            REQUIRE(v2_put(c, chip + V2_TLOD, 0x1080800));
+            REQUIRE(v2_mip_level(c, unit, 2, &m) && m.base == 0x38000);
+            REQUIRE(v2_mip_level(c, unit, 4, &m) && m.base == 0x78000);
+            REQUIRE(v2_put(c, chip + V2_TLOD, 0x10c0800));
+            REQUIRE(v2_mip_level(c, unit, 1, &m) && m.base == 0x3e0000);
+            REQUIRE(v2_put(c, chip + V2_TLOD, 0x800));
+            REQUIRE(v2_mip_level(c, unit, 1, &m) && m.base == 0x120000);
+            REQUIRE(v2_put(c, V2_BASE1, 0x422));
+            REQUIRE(c->mipbase[0][0] == 0x1088 && c->mipbase[1][0] == 0x1088);
+        }
+    }
+    puts("TMU: all four base registers, wrapped prefixes, split offsets and per-board draws OK");
+}
+
 static void texture_test(void)
 {
     V2Card *cards = calloc(2, sizeof *cards);
@@ -386,6 +433,7 @@ static void texture_test(void)
     byte_maps(cards);
     packed_maps(cards);
     split_maps(cards);
+    multibase_maps(cards);
     palette_maps(cards, s);
     unsigned tested = 0;
     const unsigned paths[] = {0x08000001, 0x08002401, 0x08003400};

@@ -6,6 +6,7 @@ extern void v2_depth_frames(unsigned);
 extern void v2_publish(unsigned, int);
 extern void v2_check_queued(int);
 extern void v2_saved_palette(unsigned, int);
+extern void v2_saved_bases(unsigned, int);
 extern void v2_verify_batches(unsigned, unsigned);
 
 static void v2_check_image(unsigned cards, int after)
@@ -78,6 +79,12 @@ static void v2_lifecycle(const char *base)
         api->reset();
         CHECK(!api->get_rgb565(&f));
         CHECK(api->state_load(state) == NP2A_OK);
+        v2_saved_palette(n, 0);
+        v2_saved_bases(n, 1);
+        CHECK(api->state_save(state) == NP2A_OK);
+        api->reset();
+        CHECK(api->state_load(state) == NP2A_OK);
+        v2_saved_bases(n, 0);
         v2_saved_palette(n, 0);
         v2_pattern(n, 2);
         v2_check_image(n, 1);

@@ -13,7 +13,7 @@ enum {
     V2_P8 = 5 << 8, V2_P6666 = 6 << 8, V2_AP88 = 14 << 8,
     V2_ARGB8332 = 8 << 8, V2_AYIQ = 9 << 8, V2_AI88 = 13 << 8,
     V2_LOD_ODD = 1 << 18, V2_LOD_SPLIT = 1 << 19,
-    V2_TDATA_SWIZZLE = 1 << 25, V2_TDATA_SWAP = 1 << 26,
+    V2_MULTIBASE = 1 << 24, V2_TDATA_SWIZZLE = 1 << 25, V2_TDATA_SWAP = 1 << 26,
     V2_NCC_SELECT = 1 << 5, V2_TLOD = 0x304, V2_NCC0 = 0x324, V2_NCC1 = 0x354
 };
 
@@ -49,12 +49,16 @@ static inline uint32_t v2_download_lanes(unsigned lod, uint32_t value)
 static inline bool v2_mip_level(const V2Card *c, unsigned unit, unsigned level, V2Mip *m)
 {
     unsigned lod = c->lod[unit], bytes = v2_texel_bytes(c->mode[unit]);
-    if (!bytes || level > 8 || (lod & ~0x06ffffffu) || !v2_resident(lod, level)) return false;
+    if (!bytes || level > 8 || (lod & ~0x07ffffffu) || !v2_resident(lod, level)) return false;
     unsigned aspect = (lod >> 21) & 3;
     unsigned w = 256, h = 256;
     if (lod & (1 << 20)) h >>= aspect;
     else w >>= aspect;
-    unsigned offset = c->texbase[unit] * 2;
+    // Glide subtracts the preceding resident levels when programming
+    // each base register. Accumulate their offsets even after rebasing.
+    unsigned base = c->texbase[unit];
+    if ((lod & V2_MULTIBASE) && level) base = c->mipbase[unit][level < 3 ? level-1 : 2];
+    unsigned offset = base * 2;
     for (unsigned i = 0; i < level; ++i) {
         // Glide CVG ditex.c: each dimension occupies at least two
         // texels, even when the visible map is e.g. 8x1 or 1x4.

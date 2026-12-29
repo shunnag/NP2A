@@ -26,7 +26,8 @@ enum {
     V2_INIT3 = 0x21c, V2_INIT4 = 0x200, V2_INIT5 = 0x244, V2_DAC = 0x22c,
     V2_VBEAM = 0x204, V2_PORCH = 0x208, V2_HSYNC = 0x220, V2_VSYNC = 0x224, V2_BEAM = 0x240,
     V2_DAC_REMAP = 4, V2_CABLE = 1 << 14, V2_DITHER = 1 << 8, V2_SMALL = 1 << 11,
-    V2_TEX_MODE = 0x300, V2_TEX_BASE = 0x30c, V2_TREX0 = 0x31c, V2_TREX1 = 0x320,
+    V2_TEX_MODE = 0x300, V2_TEX_BASE = 0x30c,
+    V2_BASE1 = 0x310, V2_BASE2 = 0x314, V2_BASE38 = 0x318, V2_TREX0 = 0x31c, V2_TREX1 = 0x320,
     V2_3D = 1, V2_GFX_RESET = 2, V2_FIFO_RESET = 4, V2_VIDEO_RESET = 1 << 8, V2_VIDEO_BLANK = 1 << 12,
     V2_OUTPUT = (1 << 13) | (1 << 15) | (1 << 16), /* data, H/V sync, DCLK */
     V2_INIT7 = 0x24c, V2_EN = 1 << 8, V2_OFFSCREEN = 1 << 9, V2_MANUAL = 1 << 10,
@@ -88,6 +89,7 @@ typedef struct {
     V2Host host;
     // Keep the entire pre-palette save image as a prefix.
     uint32_t palette[2][256];
+    uint32_t mipbase[2][3]; // 16-bit word offsets, just like texbase
 } V2Card;
 
 typedef struct {
@@ -666,12 +668,13 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
     if (off >= V2_LFB) return v2_linear(c, off, true, &val);
     if (off & 0x300000) return false;
     unsigned chip = (off >> 10) & 15, reg = off & 1023;
-    if (reg == V2_TEX_MODE || reg == V2_TEX_BASE || reg == V2_TREX0 || reg == V2_TREX1) {
+    if (reg == V2_TEX_MODE || (reg >= V2_TEX_BASE && reg <= V2_TREX1)) {
         if (chip && !(chip & 6)) return false;
         for (unsigned i = 0; i < 2; ++i) {
             if (chip && !(chip & (2u << i))) continue;
             if (reg == V2_TEX_MODE) c->mode[i] = val;
             else if (reg == V2_TEX_BASE) c->texbase[i] = (val & 0x7ffff) * 4;
+            else if (reg <= V2_BASE38) c->mipbase[i][(reg - V2_BASE1)/4] = (val & 0x7ffff) * 4;
             else c->trex[i][(reg - V2_TREX0) / 4] = val;
         }
         return true;
@@ -697,9 +700,7 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
         }
         return true;
     }
-    // Glide initialises detail and the unused multibase addresses as a group.
-    if (reg == 0x308 || (reg >= 0x310 && reg <= 0x318))
-        return !chip || (chip & 6);
+    if (reg == 0x308) return !chip || (chip & 6); // tDetail
     if (chip && !(chip & 1))
         return (chip & 6) && (reg == 0x134 || reg == 0x138); // per-TMU chroma key/range (disabled)
     switch (reg) {

@@ -151,7 +151,7 @@ static uint32_t video_config(unsigned index, unsigned offset, uint32_t value)
     return result;
 }
 
-// Exercise both saved card strides, including a distinct palette on
+// Preserve the palette-only save layout, with a distinct colour on
 // the second board. Writes through board 0 can be snooped by board 1.
 V2_API void v2_saved_palette(unsigned count, int write)
 {
@@ -164,6 +164,19 @@ V2_API void v2_saved_palette(unsigned count, int write)
             V2_REQUIRE(v2_chip[i].palette[unit][255] == color);
         }
     }
+}
+
+V2_API void v2_saved_bases(unsigned count, int write)
+{
+    V2_REQUIRE(rs_v2_count == count && v2_chip);
+    for (unsigned i = 0; i < count; ++i)
+        for (unsigned unit = 0; unit < 2; ++unit)
+            for (unsigned k = 0; k < 3; ++k) {
+                uint32_t addr = V2_BASE(i) + (0x800u << unit) + V2_BASE1 + 4*k;
+                uint32_t base = 0x7ffffu - 64*i - 8*unit - k;
+                if (write) rs_v2_write(addr, 4, base);
+                V2_REQUIRE(v2_chip[i].mipbase[unit][k] == 4*base);
+            }
 }
 
 V2_API void v2_pattern(unsigned count, unsigned action)
