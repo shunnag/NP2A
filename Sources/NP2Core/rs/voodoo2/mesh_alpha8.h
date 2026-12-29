@@ -538,7 +538,7 @@
         float3 w;
         float inverse;
         if (!alphaWeights(a, b, c, state[v.material].viewport, v.depthRange, point, m,
-                          depth, true, e, w, inverse, nullptr, cuts, v.material, face) || indexedPS20 || any(e < 0)) return;
+                          depth, m.s.z == 1, e, w, inverse, nullptr, cuts, v.material, face) || indexedPS20 || any(e < 0)) return;
         uint coords = state[v.material].sampled;
         if (!coords) return;
         float4 r = float4(gradientReciprocal(a.position.w), gradientReciprocal(b.position.w),

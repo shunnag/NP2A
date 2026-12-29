@@ -1753,12 +1753,14 @@ int main(void)
     mesh_alpha_capacity(true);
     if (rs8_metal_alpha_supported()) assert(rs8_metal_special_hits() > alpha_start);
     mesh_sparse_snapshot();
-    mesh_clipped_ps14(false, false, 1);
-    mesh_clipped_ps14(false, true, 1);
-    mesh_clipped_ps14(true, false, 1);
+    mesh_clipped_ps14(false, false, 1, true);
+    mesh_clipped_ps14(false, false, 1, false);
+    mesh_clipped_ps14(false, true, 1, true);
+    mesh_clipped_ps14(true, false, 1, true);
+    mesh_clipped_ps14(true, false, 1, false);
     // Just beyond the old 16 MiB limit. Every T5 draw must retain
     // the same depth plane, including the last 192 vertices.
-    mesh_clipped_ps14(false, false, 456);
+    mesh_clipped_ps14(false, false, 456, true);
     puts("RS-GPU ps_1_4: clipped T5, D24, large batch and recovery OK");
     mesh_clipped_colour(false);
     mesh_clipped_colour(true);
@@ -1790,6 +1792,7 @@ int main(void)
     for (unsigned i = 0; i < 12; ++i) mesh_alpha_perspective(i & 1, i & 2, i >= 4, i < 8, MESH_PS_NONE);
     for (unsigned i = 0; i < 8; ++i) mesh_alpha_perspective(true, i & 1, i & 2, i & 4, MESH_PS_SAMPLE);
     for (unsigned i = 0; i < 4; ++i) mesh_alpha_perspective(true, i & 1, i & 2, false, MESH_PS_KILL);
+    for (unsigned i = 0; i < 4; ++i) mesh_alpha_perspective(true, i & 1, i & 2, false, MESH_PS_KILL_NO_Z);
     puts("RS-GPU perspective alpha, D16 and D24S8: fixed and programmable vertices agree with replay");
     for (unsigned mode = 0; mode < 36; ++mode)
         for (unsigned path = 0; path < 6; ++path)

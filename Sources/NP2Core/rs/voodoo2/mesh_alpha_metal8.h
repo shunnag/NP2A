@@ -204,6 +204,7 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
                               unsigned count, const RS8Material *materials, unsigned *offset, bool center)
 {
     if (!rs8_alpha_render) return false;
+    const RS8MeshState *state = rs8_mesh_uniforms.contents;
     unsigned total = 0;
     for (unsigned i = 0; i < count; ++i) {
         const RS8MeshDraw *d = draw + i;
@@ -219,8 +220,13 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         unsigned program = rs8_cached_program(d, m);
         unsigned slots = d->vertices;
         if (program) {
-            if (!depth) continue;
-            if (!rs8_alpha_program[program] || slots > RS8_ALPHA_LIMIT / RS8_ALPHA_PROGRAM_SLOTS) return false;
+            // TEXKILL and point mip selection also need the sample
+            // position when this pass leaves depth untouched.
+            if (!depth && !(center && !m->style.z && state[i].sampled)) continue;
+            if (!rs8_alpha_program[program] || slots > RS8_ALPHA_LIMIT / RS8_ALPHA_PROGRAM_SLOTS) {
+                if (depth) return false;
+                continue;
+            }
             slots *= RS8_ALPHA_PROGRAM_SLOTS; // ProgramVertex stores all eight float4 coordinates.
         } else if (m->program) {
             if (!d->program || m->direct_dxt5 != RS8_DXT5_XY || !rs8_alpha_dxt5) {

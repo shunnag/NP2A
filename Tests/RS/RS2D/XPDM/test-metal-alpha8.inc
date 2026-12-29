@@ -307,7 +307,7 @@ static void mesh_alpha_ramp(bool program, bool replay)
     free(d.gpu);
 }
 
-enum MeshPS { MESH_PS_NONE, MESH_PS_SAMPLE, MESH_PS_KILL };
+enum MeshPS { MESH_PS_NONE, MESH_PS_SAMPLE, MESH_PS_KILL, MESH_PS_KILL_NO_Z };
 
 // At x=16 the screen weights of the left and right vertices are
 // equal. With twice the W on the right, U=1/4 and U=1 project to
@@ -322,7 +322,7 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
              .gpu = calloc(1, ND2_GPU_BYTES)};
     ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
     assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
-    bool kill = pixel == MESH_PS_KILL;
+    bool kill = pixel == MESH_PS_KILL || pixel == MESH_PS_KILL_NO_Z;
     unsigned stride = kill ? 40 : program ? 24 : 20;
     RS8Packet q = {.op = program ? RS8_VS_DRAW : RS8_MODEL, .version = RS8_VERSION_XRGB,
         .cards = 1, .size = sizeof q, .width = W, .height = W,
@@ -369,6 +369,7 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     if (packed) q.op |= RS8_D24S8;
     // Single-level textures with no cutout still need precise D24.
     q.style.test = test;
+    if (pixel == MESH_PS_KILL_NO_Z) q.style.z = q.style.write_z = 0;
     RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
     *vs = (RS8VSCode){.input = {4,(16<<8)+2}, .size = 6, .code = {
         1,0xc00f0000,0x90e40000, 1,0xe00f0000,0x90e40001}};
@@ -422,11 +423,17 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     rs8_flush();
     mesh_error = false;
     assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+    assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
     if (pixel && rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(true) == cached + 1);
     unsigned hits = 0, low = 0, high = 0;
     for (unsigned i = 0; i < F; ++i) for (unsigned y = 2; y <= 14; ++y) {
         unsigned at = (i/C*N+y)*cpu.view[0].stride + i%C*N + 16;
         bool hit = packed ? cpu.view[0].d24s8[at] != 0 : cpu.view[0].depth[at] != 0;
+        if (kill) {
+            bool visible = (cpu.view[0].xrgb[at] & 0xffffff) != 0;
+            assert(hit == (q.style.write_z && visible));
+            hit = visible;
+        }
         hits += hit;
         if (kill && (i%5 == 0 || i%5 == 4)) assert(hit == (i%5 == 4));
         if (packed && !test && !kill) {
@@ -438,7 +445,6 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     if (packed && !test && !kill) assert(low && high && low + high == 13*F);
     if (test || kill) assert(hits > 1000 && hits < 2400);
     else assert(hits == 13*F);
-    assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
     free(input);
     free(d.pixels);
     free(d.gpu);
@@ -447,7 +453,7 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
 
 // The right-hand clipping plane crosses two edges of each thin strip.
 // MOV oT5, v1 and TEXLD r0, t5 exercise the last ps_1_4 coordinate.
-static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws)
+static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws, bool depth)
 {
     if (!rs8_metal_alpha_supported()) return;
     enum { W = 256, F = 64, STRIDE = 24 };
@@ -460,7 +466,7 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws)
         .cards = 1, .size = sizeof q, .width = W, .height = W,
         .vertices = 0x100000, .bytes = 3*F*STRIDE, .stride = STRIDE,
         .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = F, .fvf = 3,
-        .style = {.z = 1, .write_z = 1, .compare_z = 8, .shade = 2, .cull = 1}};
+        .style = {.z = depth, .write_z = depth, .compare_z = 8, .shade = 2, .cull = 1}};
     RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
     RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
     RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
@@ -514,10 +520,12 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws)
     unsigned hits = 0, colors = 0;
     for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
         unsigned at = y * cpu.view[0].stride + x;
-        if (cpu.view[0].d24s8[at]) {
+        bool visible = (cpu.view[0].xrgb[at] & 0xffffff) != 0;
+        assert((cpu.view[0].d24s8[at] != 0) == (depth && visible));
+        if (visible) {
             ++hits;
             colors |= 1u << (cpu.view[0].xrgb[at] & 31u);
-            if (disabled) assert(gpu.view[0].d24s8[at] && gpu.view[0].xrgb[at]);
+            if (disabled) assert((!depth || gpu.view[0].d24s8[at]) && gpu.view[0].xrgb[at]);
         }
     }
     assert(hits == 21696 && colors == UINT32_MAX);
