@@ -83,7 +83,7 @@
         return float4(float(e - 1), m * 2.f, log2(a), 1.f);
     }
     inline float vsDot(float4 a, float4 b) {
-        return a.x*b.x + a.y*b.y + a.z*b.z;
+        return meshDot(a.xyz, b.xyz);
     }
     inline void vsStep(thread float4 *r, thread int &addr, constant VSProgram &vs, VSOp i) {
         float4 a = vsRead(vs, r, addr, i.a);

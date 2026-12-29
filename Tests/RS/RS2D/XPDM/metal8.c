@@ -1736,6 +1736,8 @@ int main(void)
     mesh_packed_inputs(false);
     mesh_packed_inputs(true);
     unsigned alpha_start = rs8_metal_special_hits();
+    mesh_light_ramp(false);
+    mesh_light_ramp(true);
     for (unsigned i = 0; i < 4; ++i) mesh_alpha_ramp(i & 1, i & 2);
     mesh_alpha_capacity(false);
     mesh_alpha_capacity(true);

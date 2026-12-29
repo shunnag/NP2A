@@ -74,6 +74,90 @@ static void mesh_alpha_capacity(bool replay)
     free(d.gpu);
 }
 
+// A one-ULP change in a normalized normal can round a vertex to the
+// neighbouring byte. Also test an independent specular ramp with ties
+// between bytes at every other pixel on the horizontal and vertical axes.
+static void mesh_light_ramp(bool lit)
+{
+    if (!rs8_metal_alpha_supported()) return;
+    enum { N = 32, STEP = 10, W = N*STEP, TILES = N*N };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000,
+        .lighting = lit, .count = lit, .normalize = lit};
+    for (unsigned i = 0; i < 4; ++i) {
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+        t.surface.diffuse[i] = t.lights[0].diffuse[i] = 0x3f800000;
+    }
+    t.lights[0].kind = 3;
+    t.lights[0].direction[2] = 0x3f800000;
+    unsigned stride = lit ? 24 : 20;
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = W, .height = W,
+        .vertices = 0x100000, .bytes = 4*TILES*stride, .indices = 0x120000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*TILES, .stride = stride,
+        .fvf = lit ? 0x12 : 0xc2, .style = {.cull = 1, .shade = 2, .specular = !lit,
+            .stage = {.color = 1, .alpha = 1}, .z = 1, .write_z = 1, .compare_z = 8}};
+    uint16_t *ix = (uint16_t *)(input + 0x20000);
+    for (unsigned i = 0; i < TILES; ++i) {
+        float z = ((i % 255) + .5f) / 255.f, r = sqrtf(1.f - z*z);
+        float scale = 1.f + (i / 255)*.8125f;
+        for (unsigned k = 0; k < 4; ++k) {
+            float *v = (float *)(input + (4*i+k)*stride);
+            v[0] = (i%N + (k&1))*(2.f/N) - 1.f;
+            v[1] = 1.f - (i/N + (k>>1))*(2.f/N);
+            v[2] = .25f;
+            if (lit) {
+                v[3] = .6f*r*scale;
+                v[4] = .8f*r*scale;
+                v[5] = -z*scale;
+            } else {
+                uint32_t colors[] = {0xff000000, 0xff000017u | (k&1 ? 0xff0000u : 0) | (k&2 ? 0xff00u : 0)};
+                memcpy(v+3, colors, sizeof colors);
+            }
+        }
+        unsigned j = 4*i;
+        *ix++ = j; *ix++ = j+1; *ix++ = j+2;
+        *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
+    }
+    RS8Target gpu, cpu;
+    assert(rs8_target(&gpu, NULL, 1, &d, &q) && rs8_target(&cpu, NULL, 1, &ref, &q));
+    unsigned hits = rs8_metal_alpha_hits(false);
+    RS8Stats before = rs8_stats;
+    assert(rs8_mesh_triangles(&d, &gpu, &t, NULL));
+    RS8Queue copy = rs8_queue;
+    copy.view[0] = cpu.view[0];
+    assert(rs8_mesh_recover(&copy, 0));
+    rs8_flush();
+    assert(rs8_metal_alpha_hits(false) == hits+1 && rs8_stats.batches == before.batches+1);
+    unsigned wrong = 0;
+    for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned i = y*cpu.view[0].stride+x;
+        assert(cpu.view[0].depth[i] == rs8_z(.25f));
+        assert(cpu.view[0].depth[i] == gpu.view[0].depth[i]);
+        unsigned a = cpu.view[0].xrgb[i] & 0xffffff, b = gpu.view[0].xrgb[i] & 0xffffff;
+        if (a != b) ++wrong;
+        if (lit) {
+            unsigned base = (y/STEP*N + x/STEP) % 255;
+            assert(a == base*0x010101u || a == (base+1)*0x010101u);
+        } else {
+            assert((a & 255) == 23);
+            assert(abs(10*(int)(a>>16) - 255*(int)(x%STEP)) <= 5);
+            assert(abs(10*(int)((a>>8)&255) - 255*(int)(y%STEP)) <= 5);
+        }
+    }
+    printf("RS-GPU indexed %s: %u of %u colours differ from CPU recovery\n",
+           lit ? "normalized normals" : "specular ramp", wrong, W*W);
+    assert(!wrong);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+    free(ref.gpu);
+}
+
 static void mesh_alpha_ramp(bool program, bool replay)
 {
     if (!replay && !rs8_metal_alpha_supported()) return;

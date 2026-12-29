@@ -57,9 +57,14 @@
     inline float4 meshMap(float4 v, constant float4 *m) {
         return v.x*m[0] + v.y*m[1] + v.z*m[2] + v.w*m[3];
     }
+    // Match rs8_dot and rs8_unit before conversion to 8-bit colours.
+    // A fused dot or a single rsqrt can move an entire highlight.
+    inline float meshDot(float3 a, float3 b) {
+        return a.x*b.x + a.y*b.y + a.z*b.z;
+    }
     inline float3 meshUnit(float3 v) {
-        float n = dot(v, v);
-        return n > 0 && isfinite(n) ? v * rsqrt(n) : float3(0.f);
+        float n = meshDot(v, v);
+        return n > 0 && isfinite(n) ? v * gradientReciprocal(precise::sqrt(n)) : float3(0.f);
     }
     inline float4 meshSource(uint source, float4 material, float4 a, float4 b) {
         return source == 1 ? a : source == 2 ? b : material;
@@ -99,23 +104,23 @@
                 float intensity = 1.f;
                 if (l.cone.w != 3.f) {
                     dir = l.position.xyz - pos.xyz;
-                    float square = dot(dir,dir), dist = sqrt(square);
+                    float square = meshDot(dir, dir), dist = precise::sqrt(square);
                     if (dist > l.attenuation.w) continue;
                     float att = l.attenuation.x + dist*l.attenuation.y + square*l.attenuation.z;
                     if (!(att > 0)) continue;
-                    intensity = 1.f / att;
-                    if (dist > 0) dir *= 1.f / dist;
+                    intensity = isfinite(att) ? gradientReciprocal(att) : 0.f;
+                    if (dist > 0) dir *= gradientReciprocal(dist);
                     if (l.cone.w == 2.f) {
-                        float angle = dot(dir, l.direction.xyz);
+                        float angle = meshDot(dir, l.direction.xyz);
                         if (angle < l.cone.y) continue;
                         if (angle < l.cone.x)
                             intensity *= pow((angle-l.cone.y)/(l.cone.x-l.cone.y),l.cone.z);
                     }
                 }
-                float nl = max(dot(n, dir), 0.f);
+                float nl = max(meshDot(n, dir), 0.f);
                 diffuse += intensity * (ka * l.ambient + nl * kd * l.diffuse);
                 if (c.specular_on && nl > 0.f) {
-                    float nh = max(0.f, dot(n, meshUnit(dir + eye)));
+                    float nh = max(0.f, meshDot(n, meshUnit(dir + eye)));
                     second += intensity * (c.fog.w == 0 ? 1.f : pow(nh, c.fog.w)) * ks * l.specular;
                 }
             }
@@ -148,7 +153,7 @@
                 if (slot.components > 3) tc.w = v[slot.coord + 3];
             } else {
                 float3 incident = meshUnit(pos.xyz);
-                float3 uv = slot.generate == 1 ? n : slot.generate == 2 ? pos.xyz : incident - 2.f*dot(incident,n)*n;
+                float3 uv = slot.generate == 1 ? n : slot.generate == 2 ? pos.xyz : incident - 2.f*meshDot(incident,n)*n;
                 tc = float4(uv, 1.f);
             }
             if (slot.transform) tc = meshMap(tc, slot.texture);

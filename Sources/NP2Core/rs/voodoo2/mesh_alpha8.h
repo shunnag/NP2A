@@ -75,6 +75,13 @@
     inline long alphaEdge(int2 a, int2 b) {
         return long(a.x) * b.y - long(a.y) * b.x;
     }
+    inline float4 alphaColor(uchar4 a, uchar4 b, uchar4 c, float3 w) {
+        float4 x = float4(a) * (1.f/255.f);
+        if (all(a == b) && all(b == c)) return x;
+        float4 y = float4(b) * (1.f/255.f);
+        float4 z = float4(c) * (1.f/255.f);
+        return w.x*x + w.y*y + w.z*z;
+    }
     inline float2 alphaUV(float2 a, float2 b, float2 c, float3 w, float4 hi, float4 lo, float inverse,
                           bool refine) {
         float2 uv = w.x*a + w.y*b + w.z*c;
@@ -410,16 +417,9 @@
             v.secondary = w.x*(colors[0].secondary * rhw.x) + w.y*(colors[1].secondary * rhw.y) +
                           w.z*(colors[2].secondary * rhw.z);
         } else if (!directDXT5 && snappedZ && m.s.shade == 2) {
-            float4 d0 = float4(a.diffuse) * (1.f/255.f);
-            float4 d1 = float4(first.diffuse) * (1.f/255.f);
-            float4 d2 = float4(last.diffuse) * (1.f/255.f);
-            v.diffuse = all(a.diffuse == first.diffuse) && all(first.diffuse == last.diffuse) ?
-                        d0 : w.x*d0 + w.y*d1 + w.z*d2;
-            if (m.s.fog == 1) {
-                float3 fog = float3(a.secondary.w, first.secondary.w, last.secondary.w) * (1.f/255.f);
-                bool same = all(a.secondary == first.secondary) && all(first.secondary == last.secondary);
-                v.secondary.w = same ? fog.x : w.x*fog.x + w.y*fog.y + w.z*fog.z;
-            }
+            // Specular RGB and vertex fog need the same sample as diffuse.
+            v.diffuse = alphaColor(a.diffuse, first.diffuse, last.diffuse, w);
+            v.secondary = alphaColor(a.secondary, first.secondary, last.secondary, w);
         }
         bool second = !tintARGB && !directDXT5 && activeStage(m.second);
         bool third = second && activeStage(m.third);

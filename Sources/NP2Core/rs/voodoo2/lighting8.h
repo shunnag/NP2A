@@ -320,6 +320,7 @@ static RS8Vec rs8_source_color(const RS8Context *c, unsigned which, RS8Vec surfa
 
 static void rs8_light(const RS8Context *c, RS8Clip *out, RS8Vec pos, RS8Vec normal)
 {
+#pragma clang fp contract(off)
     const RS8Transform *t = c->t;
     RS8Vec a = out->diffuse, b = out->secondary;
     RS8Vec kd = rs8_source_color(c, t->diffuse, c->diffuse, a, b);
