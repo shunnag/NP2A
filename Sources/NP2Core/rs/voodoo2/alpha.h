@@ -66,12 +66,10 @@ static inline unsigned v2_alpha_result(unsigned mode, unsigned a, unsigned store
 }
 
 static inline uint32_t v2_blend(unsigned mode, unsigned a, uint32_t src, uint16_t dst,
-                                unsigned da, unsigned adjust)
+                                unsigned da, unsigned adjust, uint32_t prefog)
 {
-    // The direct path does not accept fog. The pre-fog input is the
-    // same RGB value and the alpha source has its own combiner.
     return v2_blend_rgb((src & 0xffffffu) | (a << 24), dst, (mode >> 8) & 15,
-                        (mode >> 12) & 15, adjust, da, src);
+                        (mode >> 12) & 15, adjust, da, prefog);
 }
 
 #endif

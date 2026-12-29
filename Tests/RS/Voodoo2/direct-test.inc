@@ -235,6 +235,7 @@ static void direct_test(void)
     posted_test(card);
     constant_probes(card);
     auxiliary_probes(card);
+    fog_probes(card);
     uint32_t x = 42;
     REQUIRE(!v2_fixed(0x7fc12345, 12, &x) && !v2_fixed(0xff800000, 12, &x) && x == 42);
     REQUIRE(v2_fixed(0x80000001, 30, &x) && !x);
@@ -244,11 +245,11 @@ static void direct_test(void)
     REQUIRE(v2_argb(V2_1555, 0x7c00) == 0x00ff0000);
     REQUIRE(v2_argb(V2_1555, 0x83ff) == 0xff00ffff);
     REQUIRE(v2_argb(V2_565, 0x07e0) == 0xff00ff00);
-    REQUIRE(v2_blend(0x0210, 0, 0x4299ed, 0xf81f, 255, 0) == 0x4200ed);
-    REQUIRE(v2_blend(0x0610, 0, 0x4299ed, 0xf81f, 255, 0) == 0x009900);
-    REQUIRE(v2_blend(0x2010, 0, 0xff00ff, 0xffff, 255, 0) == 0xff00ff);
-    REQUIRE(v2_blend(0x6010, 0, 0xff00ff, 0xffff, 255, 0) == 0x00ff00);
-    REQUIRE(v2_blend(0x0210, 0, 0x808080, 0x8410, 255, 0) == 0x424142);
+    REQUIRE(v2_blend(0x0210, 0, 0x4299ed, 0xf81f, 255, 0, 0x4299ed) == 0x4200ed);
+    REQUIRE(v2_blend(0x0610, 0, 0x4299ed, 0xf81f, 255, 0, 0x4299ed) == 0x009900);
+    REQUIRE(v2_blend(0x2010, 0, 0xff00ff, 0xffff, 255, 0, 0xff00ff) == 0xff00ff);
+    REQUIRE(v2_blend(0x6010, 0, 0xff00ff, 0xffff, 255, 0, 0xff00ff) == 0x00ff00);
+    REQUIRE(v2_blend(0x0210, 0, 0x808080, 0x8410, 255, 0, 0x808080) == 0x424142);
 
     for (unsigned count = 1; count <= 2; ++count) {
         configure(card, 640, 480, count == 2);

@@ -20,6 +20,7 @@ enum {
     V2_BLT_CMD = 0x2f8, V2_Z_BIAS = 1 << 16, V2_Y_FLIP = 1 << 17,
     V2_ALPHA_PLANES = 1 << 18, V2_DITHER_SUB = 1 << 19,
     V2_COMPARE_ZA = 1 << 20,
+    V2_FOG_TABLE = 0x160,
     V2_CMD_BASE = 0x1e0, V2_CMD_BUMP = 0x1e4, V2_CMD_READ = 0x1e8,
     V2_CMD_MIN = 0x1ec, V2_CMD_MAX = 0x1f0, V2_CMD_DEPTH = 0x1f4, V2_CMD_HOLES = 0x1f8,
     V2_INIT0 = 0x210, V2_INIT1 = 0x214, V2_INIT2 = 0x218, V2_INIT6 = 0x248,
@@ -289,12 +290,17 @@ static inline uint16_t v2_w_value(int64_t raw, int bias)
     return d < 0 ? 0 : d > 65535 ? 65535 : (uint16_t)d;
 }
 
+static inline int64_t v2_fbi_w(const V2Card *c, int dx, int dy)
+{
+    const int32_t *w = c->fbi_w;
+    return (int64_t)w[0] * 16 + (int64_t)w[1] * dx + (int64_t)w[2] * dy;
+}
+
+#include "fog.h"
+
 static inline uint16_t v2_depth_sample(const V2Card *c, unsigned fbz, int dx, int dy, bool clamp, int bias)
 {
-    if (fbz & V2_USE_W) {
-        const int32_t *w = c->fbi_w;
-        return v2_w_value((int64_t)w[0] * 16 + (int64_t)w[1] * dx + (int64_t)w[2] * dy, bias);
-    }
+    if (fbz & V2_USE_W) return v2_w_value(v2_fbi_w(c, dx, dy), bias);
     return v2_z_value(v2_plane(c, V2_Z, dx, dy, 12), clamp, bias);
 }
 
@@ -392,6 +398,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         path = 2;
     }
     unsigned alpha = c->reg[V2_ALPHA / 4];
+    unsigned fog = triangle && (c->reg[V2_FOG/4] & V2_FOG_ENABLE) ? c->reg[V2_FOG/4] : 0;
     bool blend = triangle && (aux || (alpha & 17));
     if (blend && !v2_alpha_valid(c->reg[V2_COLOR_PATH / 4], alpha, path == V2_TEX_COLOR, aux))
         return false;
@@ -445,7 +452,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     bool rotate = triangle && !(fbz & V2_STIPPLE_PATTERN);
     uint32_t stipple = c->reg[V2_STIPPLE/4];
 #ifdef V2_BATCH
-    if (v2_collect) return !aux && !blend && !(mask && rotate) &&
+    if (v2_collect) return !fog && !aux && !blend && !(mask && rotate) &&
                            v2_record(c, &s, triangle ? v : NULL);
 #endif
     unsigned pixels = 0, alpha_fail = 0, masked = 0;
@@ -461,7 +468,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         int y16 = (int)line * 16 + 8;
         if (triangle && !v2_span(v, y16, &first, &end)) continue;
         pixels += end - first;
-        if (blend || mask) {
+        if (blend || mask || fog) {
             uint16_t *z = depth ? c->frame + v2_index(&s, 2, 0, y) : NULL;
             for (unsigned x = first; x < end; ++x) {
                 if (mask) {
@@ -500,10 +507,12 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                     uint32_t shade = v2_shade(c, dx, dy);
                     rgb = combine == 1 ? v2_modulate(texel, shade) : v2_modulate(shade, texel);
                 }
+                uint32_t prefog = rgb;
+                if (fog) rgb = v2_fog_rgb(c, fog, rgb, dx, dy, x, y, clamp, bias);
                 // The dither correction can carry into the result even
                 // at alpha 255. At zero the final quantizer still runs.
                 if (blend && (alpha & 16))
-                    rgb = v2_blend(alpha, a, rgb, row[x], da, adjust ? v2_dither_sub(x, y) : 0);
+                    rgb = v2_blend(alpha, a, rgb, row[x], da, adjust ? v2_dither_sub(x, y) : 0, prefog);
                 row[x] = v2_output565(fbz, x, y, rgb);
                 c->fragments++;
             }
@@ -733,7 +742,7 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
     case V2_CLIP_X: case V2_CLIP_Y: case V2_FBZ: case V2_COLOR_PATH:
     case V2_LFB_MODE: case V2_COLOR1: case V2_ZA: break;
     default: {
-        if (reg >= 0x160 && reg < V2_CMD_BASE) break; // fog table
+        if (reg >= V2_FOG_TABLE && reg < V2_CMD_BASE) break;
         // Position followed by RGB, Z, A, S, T, W and their X/Y slopes.
         if (reg < V2_AX || reg >= V2_TRI) return false;
         break;
