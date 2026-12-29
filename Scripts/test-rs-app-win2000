@@ -333,7 +333,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_stats_api=0,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False,
                  d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
-                 aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, psmip=False, sprite=False, bumpmip=False, **probes):
+                 aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, psmip=False, sprite=False, bumpmip=False, viewport=False, **probes):
     fprt = fprt or fpmrt
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
     require(not (fptex or fprt) or (d3d9 and not aa and not any(probes.values()) and not lockz and not pixel_fog),
@@ -413,7 +413,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             minimum_draws += 3 * 5
         print(f"Glide {glide_stats_api}: {starts} counter starts and resets, {reads} snapshots")
     if yuv:
-        require(d3d9 and not (aa or fptex or fprt or unorm or snorm or cx or p8 or volnpot or cubenpot or psmip or sprite or bumpmip or any(probes.values())
+        require(d3d9 and not (aa or fptex or fprt or unorm or snorm or cx or p8 or volnpot or cubenpot or psmip or sprite or bumpmip or viewport or any(probes.values())
                               or lockz or depth24 or palette or tween or texblend or texargs or premod
                               or pixel_fog or lines or polygon or lineaa or game_modes),
                 "YUV requires the base Direct3D 9 test")
@@ -421,17 +421,18 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # each 32-bit mode. No scene or triangle for these 12 frames.
         totals = re.findall(rb"^RS8 YUV yuy2=(\d+) uyvy=(\d+) linear=(\d+)$", (path / "log").read_bytes(), re.M)
         require(totals == [(b"27", b"27", b"24")], "Incomplete YUV conversion probe")
-    if unorm or snorm or cx or p8 or volnpot or cubenpot or psmip or sprite or bumpmip:
-        require(d3d9 and sum((unorm, snorm, cx, p8, volnpot, cubenpot, psmip, sprite, bumpmip)) == 1 and not (aa or fptex or fprt or any(probes.values()) or lockz or pixel_fog
+    if unorm or snorm or cx or p8 or volnpot or cubenpot or psmip or sprite or bumpmip or viewport:
+        require(d3d9 and sum((unorm, snorm, cx, p8, volnpot, cubenpot, psmip, sprite, bumpmip, viewport)) == 1 and not (aa or fptex or fprt or any(probes.values()) or lockz or pixel_fog
                 or depth24 or palette or tween or texblend or texargs or premod or lines or polygon or lineaa),
-                "Texture and sprite probes require the base Direct3D 9 test")
+                "Texture, sprite and viewport probes require the base Direct3D 9 test")
         if sprite:
             # Metal submits one native point, CPU expands two triangles.
             require(not (direct and metal), "Mixed point sprite renderers")
             passes = 2
             draws_per_mode = passes
             faces += 6 * draws_per_mode * 2048 * (2 if direct else 1)
-        elif bumpmip:
+        elif bumpmip or viewport:
+            # Each of the four passes draws a single strip.
             passes, strips = 4, 4
         elif psmip:
             # Each pass uses 64 two-pixel pairs in each half.
@@ -737,7 +738,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             faces += (48 + 12) * 2
         require(ends == frames and draws == minimum_draws and not (metal and direct or replays or replayed),
                 "Incomplete multisample pass or fallback")
-    require((not (unorm or snorm or cx or p8 or yuv or volnpot or cubenpot or psmip or sprite or bumpmip or fpmrt or depth24 or palette or tween or texblend or texargs or premod) or (ends == frames and draws == minimum_draws)) and
+    require((not (unorm or snorm or cx or p8 or yuv or volnpot or cubenpot or psmip or sprite or bumpmip or viewport or fpmrt or depth24 or palette or tween or texblend or texargs or premod) or (ends == frames and draws == minimum_draws)) and
             ends >= frames and draws >= minimum_draws and metal + direct + replayed == faces and not refused,
             "Incomplete RS8 draw stream")
     if chain:
@@ -1074,7 +1075,7 @@ def check_d3d9_rows(rows, software):
     require(count == 768, "Expected 768 RSDX9 rows")
 
 
-def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, fptex=False, fprt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, psmip=False, sprite=False, bumpmip=False, **probes):
+def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, fptex=False, fprt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, psmip=False, sprite=False, bumpmip=False, viewport=False, **probes):
     check_d3d9_rows(screen_rows(image, 1024, 768), software)
     vp = "software" if software else "hardware"
     n = dx9_counts(probes)
@@ -1126,8 +1127,14 @@ def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween
         print("Smooth lines, shader alpha, texture mips, Z and restored aliasing match 49,152 guest samples")
     if polygon:
         print("Wireframe, points, solid, VFACE, culling and Z: 49,152 guest samples match")
+    samples = frames * 128 * 128 + readbacks * 64 * 64
+    if viewport:
+        # Four whole back buffers in each of two colour formats.
+        frames += 24
+        samples += 8 * (640 * 480 + 800 * 600 + 1024 * 768)
+        print("Viewport, depth range and scissor after Present and explicit SetRenderTarget match")
     print(f"Direct3D 9: {vp} VP, 5 resets, {frames} frames, "
-          f"{frames*128*128+readbacks*64*64:,} guest samples, 786,432 displayed pixels match")
+          f"{samples:,} guest samples, 786,432 displayed pixels match")
 
 
 def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False,
@@ -1775,7 +1782,7 @@ def playback(args, binary, path, profile=None):
                      pixel_fog=args.rsdx9_fog, lines=args.rsdx9_lines, polygon=args.rsdx9_polygon, lineaa=args.rsdx9_lineaa,
                      unorm=args.rsdx9_unorm, snorm=args.rsdx9_snorm, cx=args.rsdx9_cx, p8=args.rsdx9_p8,
                      yuv=args.rsdx9_yuv, volnpot=args.rsdx9_volnpot, cubenpot=args.rsdx9_cubenpot, psmip=args.rsdx9_psmip,
-                     sprite=args.rsdx9_sprite, bumpmip=args.rsdx9_bumpmip,
+                     sprite=args.rsdx9_sprite, bumpmip=args.rsdx9_bumpmip, viewport=args.rsdx9_viewport,
                      fptex=args.rsdx9_fptex, fprt=fp_targets, **probes)
         if (args.rsdx9_fptex or fp_targets) and args.gpu_log:
             check_shader_draws(args.gpu_log, software=args.rsdx9_sw, fptex=args.rsdx9_fptex, fprt=fp_targets)
@@ -1795,7 +1802,7 @@ def playback(args, binary, path, profile=None):
                      pixel_fog=args.rsdx9_fog, lines=args.rsdx9_lines, polygon=args.rsdx9_polygon, lineaa=args.rsdx9_lineaa, aa=args.rsdx9_aa,
                      unorm=args.rsdx9_unorm, snorm=args.rsdx9_snorm, cx=args.rsdx9_cx, p8=args.rsdx9_p8,
                      yuv=args.rsdx9_yuv, volnpot=args.rsdx9_volnpot, cubenpot=args.rsdx9_cubenpot, psmip=args.rsdx9_psmip,
-                     sprite=args.rsdx9_sprite, bumpmip=args.rsdx9_bumpmip,
+                     sprite=args.rsdx9_sprite, bumpmip=args.rsdx9_bumpmip, viewport=args.rsdx9_viewport,
                      fptex=args.rsdx9_fptex, fprt=args.rsdx9_fprt,
                      fpmrt=args.rsdx9_fpmrt, chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,
                      centroid=args.rsdx9_centroid, aatex=args.rsdx9_aatex,
@@ -1893,6 +1900,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-fprt", action="store_true", help="test FP16/32 targets, readback and sampling (0.8.59)")
     p.add_argument("--rsdx9-fpmrt", action="store_true", help="test independent MRT bit depths and masks (0.8.60)")
     p.add_argument("--rsdx9-yuv", action="store_true", help="test packed YUY2/UYVY StretchRect conversions (0.8.80)")
+    p.add_argument("--rsdx9-viewport", action="store_true", help="check D3D9 viewport, depth range and scissor after Present (0.8.83)")
     p.add_argument("--rsdx9-bumpmip", action="store_true", help="test mip selection after bump mapping in 2, 3, 4 and 6 texture stages")
     p.add_argument("--rsdx9-sprite", action="store_true", help="test pre-transformed sprites with constant and per-vertex sizes")
     p.add_argument("--rsdx9-psmip", action="store_true", help="test ps_1_x dependent 2D and cube mip levels")
@@ -2109,7 +2117,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "volnpot", "cubenpot", "psmip", "sprite", "bumpmip", "fptex", "fprt", "fpmrt"):
+    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "volnpot", "cubenpot", "psmip", "sprite", "bumpmip", "viewport", "fptex", "fprt", "fpmrt"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")

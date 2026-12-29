@@ -328,6 +328,7 @@ static BOOL check(unsigned pass)
 #include "../samples.h"
 #include "centroid.inc"
 #include "resolve.inc"
+#include "viewport.inc"
 
 static BOOL mode(IDirect3D9 *api)
 {
@@ -425,6 +426,7 @@ static BOOL mode(IDirect3D9 *api)
     TRY("Z write", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZWRITEENABLE, TRUE));
     TRY("Z compare", IDirect3DDevice9_SetRenderState(dev, D3DRS_ZFUNC, D3DCMP_LESS));
     TRY("Dither off", IDirect3DDevice9_SetRenderState(dev, D3DRS_DITHERENABLE, FALSE));
+    if (viewport_test && !check_viewport()) return FALSE;
     TRY("Mag filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT));
     TRY("Min filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT));
     if (fprt && !fp_targets_pass()) return FALSE;
@@ -780,6 +782,10 @@ void start(void)
             fprt = fptex = TRUE;
             software = !lstrcmpiA(p+1, "/fprtsw");
         }
+        if (!lstrcmpiA(p+1, "/viewport") || !lstrcmpiA(p+1, "/viewportsw")) {
+            viewport_test = TRUE;
+            software = !lstrcmpiA(p+1, "/viewportsw");
+        }
         if (!lstrcmpiA(p+1, "/bumpmip") || !lstrcmpiA(p+1, "/bumpmipsw")) {
             bumpmip = TRUE;
             software = !lstrcmpiA(p+1, "/bumpmipsw");
@@ -998,11 +1004,13 @@ void start(void)
     else if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",
-                      frames, samples, depth24 ? "D24X8" : lockz ? "D16 lock" : stencil ? "D24S8" : "D16",
+                      frames + viewport_frames, samples + viewport_samples,
+                      depth24 ? "D24X8" : lockz ? "D16 lock" : stencil ? "D24S8" : "D16",
                       software ? "software" : "hardware",
                       vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
                       vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
+                      viewport_test ? "\r\nViewport, scissor and depth range after Present" :
                       premod_test ? "\r\nPREMODULATE, 98304 samples" :
                       texargs_test ? (stage_constants ? "\r\nTexture args + constants, 98304 samples" :
                                          "\r\nTexture args, 98304 samples") :
