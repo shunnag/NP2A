@@ -293,17 +293,21 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         _Static_assert(sizeof(RS8Material) % 4 == 0, "Apple GPU constant offset");
         [e setFragmentBuffer:rs8_buffers[1] offset:0 atIndex:3];
         [e setFrontFacingWinding:MTLWindingClockwise];
+        // A guard-band cut can reverse the winding of a near-degenerate
+        // triangle on the subpixel grid. Metal may drop it for *both*
+        // cull modes. Use front_facing on the clipped triangle, before
+        // any fragment changes colour, depth or stencil.
+        [e setCullMode:MTLCullModeNone];
         for (unsigned i = 0; i < count; ++i) {
             const RS8MeshDraw *d = draw + i;
             if (!d->count) {
-                // Resume the ordinary projected path with its own viewport,
-                // culling and face offsets. Never draw across an intervening
+                // Resume the ordinary projected path with its own viewport
+                // and face offsets. Never draw across an intervening
                 // object-space command, even for the same shader.
                 if (!i || object) {
                     object = false;
                     [e setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
                     [e setViewport:(MTLViewport){-512., -512., 2048, 2048, 0, 1}];
-                    [e setCullMode:MTLCullModeNone];
                 }
                 unsigned first = materials[i].first;
                 unsigned pipeline = rs8_material_pipeline(materials+i, kind, r);
@@ -337,7 +341,6 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
                                          d->y + .5 - pad - shift[1], d->width + pad*2,
                                          d->height + pad*2, d->near_z, d->far_z}];
             if (!rs8_set_scissor(e, r, d->scissor, d->x, d->y, d->width, d->height)) continue;
-            [e setCullMode:d->cull == 2 ? MTLCullModeFront : d->cull == 3 ? MTLCullModeBack : MTLCullModeNone];
             [e setFragmentBufferOffset:i * sizeof(RS8Material) atIndex:3];
             if (prepared) {
                 [e setVertexBuffer:rs8_alpha_vertices offset:offsets[i] - 1 atIndex:0];
@@ -348,8 +351,16 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
             [e setVertexBufferOffset:i * sizeof(RS8MeshState) atIndex:1];
             if (points)
                 [e drawPrimitives:MTLPrimitiveTypePoint vertexStart:0 vertexCount:d->count];
-            else [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:d->count indexType:MTLIndexTypeUInt32
-                         indexBuffer:rs8_mesh_data indexBufferOffset:d->indices];
+            else {
+                bool filtered = cuts && prepared && (d->cull == 2 || d->cull == 3);
+                unsigned first = d->indices;
+                if (filtered) {
+                    const unsigned *table = rs8_cut_buffer.contents;
+                    first = (table[RS8_CUT_DRAWS + i] + d->count / 3) * sizeof(unsigned);
+                }
+                [e drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:d->count indexType:MTLIndexTypeUInt32
+                             indexBuffer:filtered ? rs8_cut_buffer : rs8_mesh_data indexBufferOffset:first];
+            }
         }
         [e endEncoding];
         return rs8_execute(command, start, defer);

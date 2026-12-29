@@ -236,7 +236,7 @@
                                         PROGRAM_COORDS
                                         constant Material &m [[buffer(3)]],
                                         device const uchar *ram [[buffer(2)]]) {
-        if (!MESH_VALID) return pixel;
+        if (!MESH_VALID || m.s.cull == (front ? 2u : 3u)) return pixel;
         // Shader model 2 derivatives use the pixel centre across
         // shifted coverage passes, just like texture coordinates.
         float2 colorShift = indexedPS20 ? shift : float2(0.f);

@@ -132,12 +132,13 @@ static bool rs8_prepare_cuts(id<MTLCommandBuffer> command, const RS8MeshDraw *dr
     if (!rs8_cut_budget) return false;
 #endif
     if (!rs8_alpha_cut) return false;
-    unsigned faces = 0, groups = 0;
+    unsigned faces = 0, groups = 0, filtered = 0;
     for (unsigned i = 0; i < count; ++i) {
         if (!offset[i]) continue;
         unsigned n = draw[i].count / 3;
         if (n > RS8_MAX_PRIMITIVES || n > RS8_MESH_BYTES/12 - faces) return false;
         faces += n;
+        if (draw[i].cull == 2 || draw[i].cull == 3) filtered += 3*n;
         groups += (n + RS8_CUT_GROUP - 1) / RS8_CUT_GROUP;
     }
     if (!faces) return false;
@@ -145,7 +146,10 @@ static bool rs8_prepare_cuts(id<MTLCommandBuffer> command, const RS8MeshDraw *dr
     // index in the corner array plus a byte for the two triangle fans.
     unsigned jobs = RS8_CUT_DRAWS + count;
     unsigned entries = jobs + groups * (sizeof(RS8CutGroup) / sizeof(unsigned));
-    unsigned corners = (entries + faces + 3u) & ~3u;
+    // Preserve the original indices for interpolation, software recovery
+    // and subsequent samples. Append one filtered copy to each table
+    // requiring culling, within the existing allocation limit.
+    unsigned corners = (entries + faces + filtered + 3u) & ~3u;
     // The clipping cache, including all tables, never exceeds 8 MiB.
     // A convex triangle gains at most one vertex per clip plane.
     enum { CutBytes = 8u * 1024u * 1024u };
@@ -176,10 +180,11 @@ static bool rs8_prepare_cuts(id<MTLCommandBuffer> command, const RS8MeshDraw *dr
         unsigned n = d->count / 3;
         unsigned step = rs8_cached_program(d, materials + i) ? 3 : 1;
         table[RS8_CUT_DRAWS+i] = entries;
-        entries += n;
+        unsigned cull = d->cull == 2 || d->cull == 3 ? d->cull : 0;
+        entries += cull ? 4*n : n;
         for (unsigned j = 0; j < n; j += RS8_CUT_GROUP)
             *next++ = (RS8CutGroup){d->indices/4, (offset[i]-1)/RS8_ALPHA_STRIDE, step, i, j, n,
-                                   materials[i].style.shade, materials[i].style.fog};
+                                   materials[i].style.shade, materials[i].style.fog, cull};
     }
     id<MTLComputeCommandEncoder> e = [command computeCommandEncoder];
     if (!e) return false;

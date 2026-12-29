@@ -1653,6 +1653,11 @@ int main(void)
     mesh_fog_ramp(true);
     mesh_coverage_grid(false);
     mesh_coverage_grid(true);
+    mesh_cut_winding(false);
+    mesh_cut_winding(true);
+    rs8_metal_alpha_disable(true);
+    mesh_cut_winding(false);
+    rs8_metal_alpha_disable(false);
     mesh_cut_edge(false, ~0u);
     mesh_cut_edge(false, 1);  // Force a full cache at the first polygon.
     mesh_cut_edge(false, 0);  // No cache available.

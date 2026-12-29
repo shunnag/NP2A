@@ -393,7 +393,7 @@
                                           MESH_COORDS
                                           constant Material &m [[buffer(3)]],
                                           device const uchar *ram [[buffer(2)]]) {
-        if (!MESH_VALID) return pixel;
+        if (!MESH_VALID || m.s.cull == (front ? 2u : 3u)) return pixel;
         return meshShade(meshFragment(v,shift), pixel, m, ram, !front);
     }
     fragment RasterColor rs8PointFragment(PointOutput point [[stage_in]],

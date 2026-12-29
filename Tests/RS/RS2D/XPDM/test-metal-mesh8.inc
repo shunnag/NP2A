@@ -1109,6 +1109,75 @@ static void mesh_coverage_grid(bool replay)
     free(d.gpu);
 }
 
+// In units of 1/256 pixel to the right of x=512, A and C start
+// at 15/16 and 9/16. Snapping before clipping puts both at 1.
+// At the upper guard y=-192 the two edges are at 5/8 and 9/20.
+// They snap to 1 and 0 respectively, reversing the winding. The
+// vertical left edge then includes (512,96) under the top-left rule.
+static void mesh_cut_winding(bool replay)
+{
+    typedef struct { float x, y, w; uint32_t color; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB,
+        .cards = 1, .size = sizeof q, .width = 1024, .height = 768, .vertices = 0x100000,
+        .bytes = 6*sizeof(Vertex), .stride = sizeof(Vertex), .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 192, .fvf = 0x42,
+        .style = {.z = 1, .write_z = 1, .compare_z = 8, .shade = 2, .cull = 1,
+                  .stage = {.color = 1, .alpha = 1}}};
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    RS8Transform t = {.width = 1024, .height = 768, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[10] = 0x3f000000;
+    Vertex *v = (Vertex *)input;
+    uint16_t *index = (uint16_t *)(input + 0x10000);
+    v[0] = (Vertex){15.f / (16*256*512), 2.25f, 1, ~0u};
+    v[1] = (Vertex){0, 0, 1, ~0u};
+    v[2] = (Vertex){9.f / (16*256*512), 1.875f, 1, ~0u};
+    // Include an ordinary face with the opposite winding in the
+    // same call. Its colour and depth must keep their primitive ID.
+    v[3] = (Vertex){.0625f, .75f, 1, 0xff3366cc};
+    v[4] = (Vertex){.1875f, .75f, 1, 0xff3366cc};
+    v[5] = (Vertex){.125f,  .50f, 1, 0xff3366cc};
+    unsigned at = 96 * target.view[0].stride + 512;
+    unsigned other = 144 * target.view[0].stride + 576;
+    uint16_t *end = index + 3 * (q.count - 1);
+    for (unsigned reverse = 0; reverse < 2; ++reverse) {
+        index[0] = reverse ? 2 : 0;
+        index[1] = 1;
+        index[2] = reverse ? 0 : 2;
+        end[0] = reverse ? 3 : 5;
+        end[1] = 4;
+        end[2] = reverse ? 5 : 3;
+        for (unsigned cull = 1; cull <= 3; ++cull) {
+            q.style.cull = cull;
+            target.view[0].xrgb[at] = 0;
+            target.view[0].d24s8[at] = 0xffffff5a;
+            target.view[0].xrgb[other] = 0;
+            target.view[0].d24s8[other] = 0xffffff5a;
+            RS8Stats before = rs8_stats;
+            mesh_error = replay;
+            assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+            rs8_flush();
+            mesh_error = false;
+            assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+            bool drawn = cull != (reverse ? 3u : 2u);
+            assert((target.view[0].xrgb[at] & 0xffffff) == (drawn ? 0xffffffu : 0u));
+            assert(target.view[0].d24s8[at] == (drawn ? 0x8000005au : 0xffffff5au));
+            bool ordinary = cull != (reverse ? 2u : 3u);
+            assert((target.view[0].xrgb[other] & 0xffffff) == (ordinary ? 0x3366ccu : 0u));
+            assert(target.view[0].d24s8[other] == (ordinary ? 0x8000005au : 0xffffff5au));
+        }
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // In screen pixels each AB edge goes through the indicated sample.
 // Decide inclusion from its direction, without using the clipper or
 // the rasterizer. Cut at the guard band, the near plane, or both.

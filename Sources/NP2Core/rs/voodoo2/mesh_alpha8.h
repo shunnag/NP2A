@@ -299,8 +299,22 @@
         AlphaVertex a = src[indices[0]*g.step];
         AlphaVertex b = src[indices[1]*g.step];
         AlphaVertex c = src[indices[2]*g.step];
-        if (!any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid)) return;
-        device uint &entry = cuts[cuts[RS8_CUT_DRAWS + g.material] + i];
+        bool clipped = any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid);
+        uint table = cuts[RS8_CUT_DRAWS + g.material];
+        if (g.cull) {
+            // A repeated index removes a face without renumbering later
+            // primitives. The fragment still uses the original indices.
+            // Only reject uncut triangles on the final snapped grid.
+            bool remove = false;
+            if (!clipped) {
+                long area = alphaEdge(b.grid - a.grid, c.grid - a.grid);
+                remove = g.cull == 2 ? area > 0 : area < 0;
+            }
+            device uint *dst = cuts + table + g.count + 3u*i;
+            for (uint j = 0; j < 3; ++j) dst[j] = remove ? 0 : indices[j];
+        }
+        if (!clipped) return;
+        device uint &entry = cuts[table + i];
         entry = 0;
         if (mipMask(a) & mipMask(b) & mipMask(c)) return;
         if (g.step == 3) mipBasis(a, b, c);
@@ -518,7 +532,7 @@
                                            constant float2 &shift [[buffer(7)]],
                                            device const RS8MeshState *state [[buffer(8)]],
                                            device const uint *cuts [[buffer(9)]]) {
-        if (!MESH_VALID) return pixel;
+        if (!MESH_VALID || m.s.cull == (front ? 2u : 3u)) return pixel;
         MeshOutput v = meshFragment(srcIn,shift);
         // Keep native derivatives for continuous filters and for samples
         // outside the snapped fan. Compute before divergent depth tests.
