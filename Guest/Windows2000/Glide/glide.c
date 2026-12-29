@@ -83,6 +83,7 @@ typedef struct {
     unsigned ncc[2];
 #ifdef RS_GLIDE3
     TexChroma tex_chroma[2];
+    BOOL unified;
 #else
     unsigned delta_rgb;
 #endif
@@ -406,6 +407,9 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         aux < 0 || aux > 1 || !resolution(mode, &w, &h)) return FALSE;
     if (!window) window = GetActiveWindow();
     if (!window || !IsWindow(window)) return FALSE;
+#ifdef RS_GLIDE3
+    BOOL unified = !g.dev && g.state.unified;
+#endif
     close_device();
     g.api = Direct3DCreate8(D3D_SDK_VERSION);
     BOOL pages = display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
@@ -471,6 +475,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     static unsigned serial;
     g.state.transform = (Transform3){.width = w, .height = h, .far_z = 1};
     g.state.hints = 2 | 8 | 16;
+    g.state.unified = unified && g.ps14;
     if (!++serial) ++serial;
     return g.context = serial;
 #else

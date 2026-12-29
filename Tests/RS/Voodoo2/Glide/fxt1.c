@@ -117,14 +117,15 @@ static void chain(int aspect, int first, int last, unsigned mask)
                 upload(sampled_mip(&l, i), m, key);
     }
     assert(total == ram);
+    TexSpan local = texture_window(0, 0);
     TexMap map;
     TexBases bases = {0};
-    assert(texture_map(&map, &l, MEM_BYTES - total, &bases) == (total != 0));
+    assert(texture_map(local, &map, &l, MEM_BYTES - total, &bases) == (total != 0));
     if (!total) return;
     assert(mip_memory_address(&map, total-1) == MEM_BYTES-1);
-    assert(!texture_map(&map, &l, MEM_BYTES - total + 1, &bases));
+    assert(!texture_map(local, &map, &l, MEM_BYTES - total + 1, &bases));
     bases = (TexBases){{0x10001, 0x20001, 0x30001}, 1};
-    assert(texture_map(&map, &l, 0, &bases));
+    assert(texture_map(local, &map, &l, 0, &bases));
     unsigned tail = 0;
     for (unsigned i = 0; i < l.count; ++i) {
         const Mip *m = &l.level[i];
@@ -136,8 +137,8 @@ static void chain(int aspect, int first, int last, unsigned mask)
         assert(mip_memory_address(&map, m->offset + m->footprint - 1) == start + m->footprint - 1);
     }
     assert(mip_memory_address(&map, total) == ABSENT_MIP);
-    assert(fragment_address(&l, 3, MEM_BYTES - tail) == (tail != 0));
-    if (tail) assert(!fragment_address(&l, 3, MEM_BYTES - tail + 8));
+    assert(fragment_address(local, &l, 3, MEM_BYTES - tail) == (tail != 0));
+    if (tail) assert(!fragment_address(local, &l, 3, MEM_BYTES - tail + 8));
 }
 
 int main(void)

@@ -5,6 +5,10 @@ typedef struct { int mode, refresh, colors, auxiliary; } Mode3;
 
 static void enable_mode3(unsigned mode, BOOL enabled)
 {
+    if (mode == 6) { // GR_TEXTURE_UMA_EXT is also valid before opening a context.
+        texture_uma(enabled);
+        return;
+    }
     if (!g.dev) return;
     switch (mode) {
     case 1: // GR_AA_ORDERED only changes the geometry we emit.
@@ -60,11 +64,13 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
         data[0] = grSstIsBusy();
         break;
     case 0x09: data[0] = linear_supported(); break;
+    // GR_MEMORY_UMA describes a unified framebuffer and texture
+    // store. TEXUMA only joins the two texture address spaces.
     case 0x0e: case 0x10: case 0x23: break;
     case 0x0a: data[0] = 256; break;
     case 0x0b: data[0] = 3; break;
     case 0x0c: data[0] = 4 << 20; break;
-    case 0x0d: data[0] = MEM_BYTES; break;
+    case 0x0d: data[0] = tmu_window(&g.state, 0).bytes; break;
     case 0x0f: {
         Board2 board;
         data[0] = grSstQueryBoards(&board) ? board.count : 0;
@@ -137,13 +143,14 @@ const char *WINAPI grGetString(unsigned id)
         // Applications can enumerate extensions before opening a window.
         D3DCAPS8 caps;
         BOOL mirror = g.mirror, range = g.glide_range, fog = g.glide_fog, tex = g.tex_chroma;
-        BOOL gamma = g.gamma_supported;
+        BOOL gamma = g.gamma_supported, dual = g.ps14;
         if (!g.dev) {
             BOOL query = board_caps(&caps, &tex);
             BOOL rs = query && virtual_screen();
             gamma = rs && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA);
             mirror = query && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
-            range = has_glide_range(rs, query && caps.PixelShaderVersion >= D3DPS_VERSION(1,4));
+            dual = query && caps.PixelShaderVersion >= D3DPS_VERSION(1,4);
+            range = has_glide_range(rs, dual);
             fog = has_glide_fog(has_glide_mips(rs, query && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS)),
                                 &caps);
         }
@@ -155,11 +162,14 @@ const char *WINAPI grGetString(unsigned id)
 #define GLIDE_DISPLAY(extra) GLIDE_EXTENSIONS(extra), GLIDE_EXTENSIONS(" FOGCOORD" extra), \
                              GLIDE_EXTENSIONS(" TEXCHROMA TEXFMT" extra), \
                              GLIDE_EXTENSIONS(" FOGCOORD TEXCHROMA TEXFMT" extra)
-        static const char *const names[] = { GLIDE_DISPLAY(""), GLIDE_DISPLAY(" GETGAMMA") };
+        static const char *const names[] = {
+            GLIDE_DISPLAY(""), GLIDE_DISPLAY(" GETGAMMA"),
+            GLIDE_DISPLAY(" TEXUMA"), GLIDE_DISPLAY(" GETGAMMA TEXUMA")
+        };
 #undef GLIDE_DISPLAY
 #undef GLIDE_EXTENSIONS
         return names[(mirror ? 1 : 0) | (range ? 2 : 0) | (fog ? 4 : 0) |
-                     (tex ? 8 : 0) | (gamma ? 16 : 0)];
+                     (tex ? 8 : 0) | (gamma ? 16 : 0) | (dual ? 32 : 0)];
     }
     case 0xa1: return "RS-GPU";
     case 0xa2: return "NP2A-RS Glide (Direct3D 8)";

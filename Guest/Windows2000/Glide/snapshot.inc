@@ -29,7 +29,7 @@ enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
        SAVED_ALPHA_SHIFT = 14, SAVED_ALPHA = 7u << SAVED_ALPHA_SHIFT };
 
 #ifdef RS_GLIDE3
-enum { STATE_MAGIC = 0x33544752, SAVED_STIPPLE = 1u << 12, SAVED_TEXCHROMA = 1u << 13,
+enum { STATE_MAGIC = 0x33544752, SAVED_UMA = 1u << 11, SAVED_STIPPLE = 1u << 12, SAVED_TEXCHROMA = 1u << 13,
        SAVED_FILTER = 1u << 21, SAVED_MIP_DITHER = 1u << 20,
        SAVED_AA_SHIFT = 17, SAVED_ORDERED = AA_ALL << SAVED_AA_SHIFT };
 #else
@@ -45,6 +45,7 @@ void WINAPI grGlideGetState(void *out)
     if (s->texture_lighting) flags |= SAVED_LIGHT;
     flags |= s->aux_alpha << SAVED_ALPHA_SHIFT;
 #ifdef RS_GLIDE3
+    if (s->unified) flags |= SAVED_UMA;
     if (g.video_filter) flags |= SAVED_FILTER;
     if (g.allow_mip_dither) flags |= SAVED_MIP_DITHER;
     flags |= g.ordered << SAVED_AA_SHIFT;
@@ -124,11 +125,18 @@ void WINAPI grGlideSetState(const void *in)
     memcpy(&saved, in, offsetof(SavedState, bases));
     unsigned flags = saved.magic ^ STATE_MAGIC;
     State s = {0};
+#ifdef RS_GLIDE3
+    if (flags & SAVED_UMA) {
+        if (!g.ps14) return;
+        s.unified = TRUE;
+        flags ^= SAVED_UMA;
+    }
+#endif
     BOOL extended = !!(flags & SAVED_BASES);
     if (extended) {
         memcpy(saved.bases, (const BYTE *)in + offsetof(SavedState, bases), sizeof saved.bases);
         for (unsigned i = 0; i < 2; ++i)
-            if (!restore_bases(&s.image[i].bases, saved.bases + i)) return;
+            if (!restore_bases(tmu_window(&s, i), &s.image[i].bases, saved.bases + i)) return;
         flags ^= SAVED_BASES;
     }
 #ifndef RS_GLIDE3
@@ -198,11 +206,12 @@ void WINAPI grGlideSetState(const void *in)
         Texture2 desc = {img->small, img->large, img->aspect, img->format, NULL};
         TextureSource *src = s.image + i;
         unsigned size = mip_layout(&src->layout, &desc, mask);
-        if (!size || start >= MEM_BYTES || (!extended && start > MEM_BYTES - size)) return;
+        TexSpan window = tmu_window(&s, i);
+        if (!size || start >= window.bytes || (!extended && !texture_fits(window, start, size))) return;
         src->address = start;
         src->bound = TRUE;
         // An incomplete map has zero spans and cannot be sampled.
-        texture_map(&src->map, &src->layout, start, &src->bases);
+        texture_map(window, &src->map, &src->layout, start, &src->bases);
 #ifndef RS_GLIDE3
         if (img->mask & SAVED_HANDLE) {
             unsigned id = img->address >> 22;

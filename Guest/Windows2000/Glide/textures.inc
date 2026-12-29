@@ -1,4 +1,5 @@
-/* Separate texture memory and decoded image cache for each TMU.
+/* A decoded image cache and colour tables for each TMU. Glide 3 can
+ * map both units onto the same bytes without sharing their palettes.
  * Keep a byte-addressable copy independent of D3D
  * objects so an overwritten, resized or evicted image can be rebound.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
@@ -18,7 +19,6 @@ typedef struct {
 #endif
 } Image;
 typedef struct {
-    BYTE ram[MEM_BYTES];
     DWORD palette[256];
 #ifdef RS_GLIDE3
     BOOL palette6;
@@ -28,6 +28,36 @@ typedef struct {
     unsigned count, victim, written;
 } TextureBank;
 static TextureBank banks[2];
+static BYTE texture_ram[2 * MEM_BYTES];
+
+static TexSpan tmu_window(const State *s, unsigned unit)
+{
+#ifdef RS_GLIDE3
+    return texture_window(unit, s->unified);
+#else
+    (void)s;
+    return texture_window(unit, 0);
+#endif
+}
+
+#ifdef RS_GLIDE3
+static void texture_uma(BOOL enabled)
+{
+    if (g.state.unified == enabled || (enabled && texture_units() < 2)) return;
+    invalidate_image();
+    g.state.unified = enabled;
+    for (unsigned i = 0; i < 2; ++i) {
+        TexSpan window = tmu_window(&g.state, i);
+        TextureSource *s = g.state.image + i;
+        // A register in the upper half no longer has a local address
+        // after the split. Never wrap it into unrelated texture data.
+        for (unsigned j = 0; j < 3; ++j)
+            if (s->bases.next[j] > window.bytes) s->bases.next[j] = 0;
+        if (s->address >= window.bytes) s->bound = FALSE;
+        if (s->bound) texture_map(window, &s->map, &s->layout, s->address, &s->bases);
+    }
+}
+#endif
 
 static void free_images(void)
 {
@@ -36,7 +66,7 @@ static void free_images(void)
         for (unsigned i = 0; i < tm->count; ++i)
             if (tm->slot[i].tex) IDirect3DTexture8_Release(tm->slot[i].tex);
         // An untouched unit need never fault in four MiB of guest RAM.
-        memset(tm->ram, 0, tm->written);
+        memset(texture_ram + unit * MEM_BYTES, 0, tm->written);
         memset(tm->palette, 0, sizeof tm->palette);
 #ifdef RS_GLIDE3
         tm->palette6 = FALSE;
@@ -101,7 +131,7 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
         const Mip *m = l->level + i;
         const Mip *src = sampled_mip(l, i);
         unsigned address = mip_memory_address(&image->map, src->offset);
-        if (address == ABSENT_MIP || address > MEM_BYTES - src->rows * src->row) return FALSE;
+        if (address == ABSENT_MIP || address > sizeof texture_ram - src->rows * src->row) return FALSE;
         unsigned unit = color_bytes(l->format);
         D3DLOCKED_RECT lock;
         if (!success(IDirect3DTexture8_LockRect(image->tex, i, &lock, NULL, 0))) return FALSE;
@@ -112,11 +142,11 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
 #ifdef RS_GLIDE3
         if (unit == 4 && !image->chroma.enabled) direct = TRUE;
         if (ok && l->format == ARGB_CMP_FXT1) {
-            fxt1_upload(tm->ram + address, src, m, lock.pBits, (unsigned)lock.Pitch / 4, image->chroma);
+            fxt1_upload(texture_ram + address, src, m, lock.pBits, (unsigned)lock.Pitch / 4, image->chroma);
         } else
 #endif
         if (ok) for (unsigned y = 0; y < m->height; ++y) {
-            const BYTE *row = tm->ram + address +
+            const BYTE *row = texture_ram + address +
                               mip_coordinate(y, src->height, m->height) * src->row;
             BYTE *dest = (BYTE *)lock.pBits + y * lock.Pitch;
             if (direct && src == m) memcpy(dest, row, m->row);
@@ -198,21 +228,42 @@ static IDirect3DTexture8 *get_image(unsigned unit)
 
 static void write_texels(unsigned unit, unsigned addr, unsigned n, const void *p)
 {
-    if (!p || !n || n > MEM_BYTES || addr > MEM_BYTES - n) return;
+    TexSpan window = tmu_window(&g.state, unit);
+    if (!p || !texture_fits(window, addr, n)) return;
+    addr += window.start;
     unsigned end = addr + n;
-    TextureBank *tm = banks + unit;
-    const TextureSource *s = g.state.image + unit;
-    if (s->bound && texture_overlap(&s->map, addr, end)) invalidate_image();
-    for (unsigned i = 0; i < tm->count; ++i) {
-        Image *image = tm->slot + i;
-        if (texture_overlap(&image->map, addr, end)) image->dirty = TRUE;
+    // Even in split mode a write can hit a cached UMA image on the
+    // other unit. Finish all draws using the old data before replacing it.
+    for (unsigned i = 0; i < 2; ++i) {
+        const TextureSource *s = g.state.image + i;
+        if (s->bound && texture_overlap(&s->map, addr, end)) {
+            invalidate_image();
+            break;
+        }
     }
-    memcpy(tm->ram + addr, p, n);
-    if (tm->written < end) tm->written = end;
+    for (unsigned i = 0; i < 2; ++i) {
+#ifndef RS_GLIDE3
+        if (unit != i) continue;
+#endif
+        TextureBank *tm = banks + i;
+        for (unsigned j = 0; j < tm->count; ++j) {
+            Image *image = tm->slot + j;
+            if (texture_overlap(&image->map, addr, end)) image->dirty = TRUE;
+        }
+    }
+    memcpy(texture_ram + addr, p, n);
+    for (unsigned i = addr / MEM_BYTES; i <= (end - 1) / MEM_BYTES; ++i) {
+        unsigned used = end - i * MEM_BYTES;
+        if (used > MEM_BYTES) used = MEM_BYTES;
+        if (banks[i].written < used) banks[i].written = used;
+    }
 }
 
 unsigned WINAPI grTexMinAddress(unsigned unit) { (void)unit; return 0; }
-unsigned WINAPI grTexMaxAddress(unsigned unit) { return !unit || unit < texture_units() ? MEM_BYTES - 8 : 0; }
+unsigned WINAPI grTexMaxAddress(unsigned unit)
+{
+    return !unit || unit < texture_units() ? tmu_window(&g.state, unit).bytes - 8 : 0;
+}
 
 // Internally LOD zero denotes a 256-pixel edge. Glide 3 passes
 // log2(size) and log2(width / height) instead. The parity is unchanged.
@@ -246,7 +297,7 @@ void WINAPI grTexDownloadMipMap(unsigned unit, unsigned address, unsigned mask, 
     if (!info || !info->pixels || !valid_unit(unit)) return;
     GLIDE_EVENT("tex %x %x %d %d %d %d", address, mask, info->small, info->large, info->aspect, info->format);
     unsigned n = api_layout(&l, info, mask);
-    if (!n || address > MEM_BYTES - n) return;
+    if (!texture_fits(tmu_window(&g.state, unit), address, n)) return;
     for (unsigned i = 0; i < l.count; ++i) {
         const Mip *m = l.level + i;
         if (m->offset != ABSENT_MIP)
@@ -260,7 +311,7 @@ static void write_level(unsigned unit, unsigned address, int lod, int large, int
     Texture2 spec = {lod, large, aspect, format, NULL};
     Layout l;
     unsigned n = api_layout(&l, &spec, mask);
-    if (!valid_unit(unit) || !data || !n || address > MEM_BYTES - n) return;
+    if (!valid_unit(unit) || !data || !texture_fits(tmu_window(&g.state, unit), address, n)) return;
     const Mip *m = l.level + l.count - 1;
     if (full) last = (int)m->rows - 1;
     if (m->offset == ABSENT_MIP || first < 0 || first > last || (unsigned)last >= m->rows) return;
@@ -378,7 +429,8 @@ void WINAPI grTexSource(unsigned unit, unsigned address, unsigned mask, const Te
 #endif
     Layout l = {0};
     unsigned n = api_layout(&l, info, mask);
-    if (!n || address >= MEM_BYTES || (!s->bases.enabled && address > MEM_BYTES - n)) {
+    TexSpan window = tmu_window(&g.state, unit);
+    if (!n || address >= window.bytes || (!s->bases.enabled && !texture_fits(window, address, n))) {
         GLIDE_EVENT("bad source %x %x", address, mask);
         invalidate_image();
         s->bound = FALSE;
@@ -389,7 +441,7 @@ void WINAPI grTexSource(unsigned unit, unsigned address, unsigned mask, const Te
     invalidate_image();
     s->address = address;
     s->layout = l;
-    texture_map(&s->map, &l, address, &s->bases);
+    texture_map(window, &s->map, &l, address, &s->bases);
     s->bound = TRUE;
 }
 
@@ -400,7 +452,7 @@ void WINAPI grTexMultibase(unsigned unit, BOOL enable)
     if (s->bases.enabled == (unsigned)!!enable) return;
     if (s->bound) invalidate_image();
     s->bases.enabled = !!enable;
-    if (s->bound) texture_map(&s->map, &s->layout, s->address, &s->bases);
+    if (s->bound) texture_map(tmu_window(&g.state, unit), &s->map, &s->layout, s->address, &s->bases);
 }
 
 void WINAPI grTexMultibaseAddress(unsigned unit, unsigned range, unsigned address,
@@ -411,7 +463,7 @@ void WINAPI grTexMultibaseAddress(unsigned unit, unsigned range, unsigned addres
     range = 3 - range;
 #endif
     Layout l;
-    if (!api_layout(&l, info, mask) || !fragment_address(&l, range, address)) return;
+    if (!api_layout(&l, info, mask) || !fragment_address(tmu_window(&g.state, unit), &l, range, address)) return;
     TextureSource *s = g.state.image + unit;
     unsigned *reg = range ? &s->bases.next[range-1] : &s->address;
     unsigned value = range ? address + 1 : address;
@@ -422,5 +474,5 @@ void WINAPI grTexMultibaseAddress(unsigned unit, unsigned range, unsigned addres
 #ifndef RS_GLIDE3
     if (!range) s->handle = 0;
 #endif
-    if (active) texture_map(&s->map, &s->layout, s->address, &s->bases);
+    if (active) texture_map(tmu_window(&g.state, unit), &s->map, &s->layout, s->address, &s->bases);
 }
