@@ -1433,6 +1433,9 @@ int main(void)
     for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode)
         for (unsigned i = 0; i < 6; ++i) cube_lod_metal8(mode, i%3, i >= 3);
     puts("RS-GPU cube LOD: 4608 seam, Z and radial samples exact on Metal and replay");
+    for (unsigned mode = STEP_AR; mode < STEP_PROGRAMS; ++mode)
+        for (unsigned i = 0; i < 4; ++i) cube_lod_metal8(mode, i%2, i >= 2);
+    puts("RS-GPU dependent LOD: 3072 samples exact on Metal and replay");
     puts("RS-GPU volumes: 122880 pixels, five W modes, depth-only LOD and replay exact");
     puts("RS-GPU: ps_2_0 MRT colour masks, blend, TEXKILL, counts and failed GPU recovery OK");
     puts("RS-GPU occlusion after TEXKILL, 6144 samples exact on CPU, Metal and failed submissions");
@@ -1624,6 +1627,11 @@ int main(void)
     puts("RS-GPU perspective alpha, D16 and D24S8: fixed and programmable vertices agree with replay");
     mesh_adjacent_mips();
     for (unsigned i = 0; i < 8; ++i) mesh_program_mips(i & 3, i & 4);
+    for (unsigned mode = STEP_AR; mode < STEP_PROGRAMS; ++mode) {
+        mesh_dependent_mips(mode, false);
+        mesh_dependent_mips(mode, true);
+    }
+    puts("RS-GPU indexed dependent LOD: 1536 samples exact on Metal and replay");
     for (unsigned n = 1; n <= 4; n *= 2)
         for (unsigned i = 0; i < POLE_PROGRAMS; ++i) {
             mesh_helper_poles(i, false, n);

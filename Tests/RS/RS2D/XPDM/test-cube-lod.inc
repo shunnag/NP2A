@@ -48,3 +48,74 @@ static void cube_levels8(uint16_t *pixels)
             pixels[j*88+i] = i < 64 ? 0xf800 : i < 80 ? 0x07e0 : i < 84 ? 0x001f : 0xffff;
     }
 }
+
+// All final destinations have constant input coordinates. Only the
+// register read by the address instruction varies across the quad.
+enum { STEP_AR = CUBE_PROGRAMS, STEP_GB, STEP_RGB, STEP_BEM, STEP_BEML,
+       STEP_DP3, STEP_2D, STEP_CUBE, STEP_SPEC, STEP_VSPEC, STEP_CHAIN, STEP_VOLUME, STEP_PROGRAMS };
+
+static void dependent_program8(RS8PS20State *s, unsigned mode, unsigned base, uint16_t *pixels)
+{
+    enum { tex=0xb00f0000u, t0=0xb0e40000u, out=0x800f0000u };
+    RS8PSState *p = &s->base;
+    cube_program8(s, CUBE_FIXED, base);
+    unsigned j = 1;
+    RS8PSCode fn;
+    if (mode == STEP_CHAIN) {
+        j = 2;
+        fn = (RS8PSCode){.size=11, .code={64,tex,69,tex+1,t0,69,tex+2,t0+1,1,out,t0+2}};
+    } else if (mode == STEP_2D) {
+        j = 2;
+        fn = (RS8PSCode){.size=11, .code={64,tex,71,tex+1,t0,72,tex+2,t0,1,out,t0+2}};
+    } else if (mode == STEP_SPEC) {
+        j = 3;
+        fn = (RS8PSCode){.size=15, .code={64,tex,73,tex+1,t0,73,tex+2,t0,76,tex+3,t0,0xa0e40000u,1,out,t0+3}};
+        p->constants[0].x = 1;
+    } else if (mode == STEP_CUBE || mode == STEP_VSPEC) {
+        j = 3;
+        unsigned op = mode == STEP_CUBE ? 74 : 77;
+        fn = (RS8PSCode){.size=14, .code={64,tex,73,tex+1,t0,73,tex+2,t0,op,tex+3,t0,1,out,t0+3}};
+    } else {
+        const unsigned op[] = {69,70,82,67,68,83};
+        fn = (RS8PSCode){.size=9, .code={RS8_PS12,64,tex,mode == STEP_VOLUME ? 82 : op[mode-STEP_AR],tex+1,t0,1,out,t0+1}};
+    }
+    assert(rs8_ps_decode(&p->program, &fn));
+    p->cubes = mode == STEP_RGB || j == 3 ? 1u << j : 0;
+    p->map[j] = p->map[0];
+    p->map[0] = (RS8PSMap){0};
+    p->map[j].bump[0] = p->map[j].bump[5] = 1;
+    if (mode == STEP_CHAIN) {
+        // Use four red values in the space reserved for the second face.
+        // The first dependent read must produce a result in both neighbours.
+        p->map[1].face[0] = (RS8Image){.width=4,.height=4,.levels=1,.format=RS8_565,
+            .offset={base+176},.pitch={8}};
+        p->map[1].stage = (RS8Stage){.min=1,.mag=2,.mip=1,.u=3,.v=3};
+        for (unsigned n = 0; n < 16; ++n) pixels[88+n] = (uint16_t)((n/4) << 14);
+    }
+    if (mode == STEP_VOLUME) {
+        p->cubes = rs8_volume_bit(j);
+        p->map[j].depth = 8;
+        p->map[j].address_w = 3;
+        p->map[j].face[0] = (RS8Image){.width=4,.height=4,.levels=4,.format=RS8_565,
+            .offset={base,base+256,base+288,base+292},.pitch={8,4,2,2}};
+        for (unsigned n = 0; n < 147; ++n)
+            pixels[n] = n < 128 ? 0xf800 : n < 144 ? 0x07e0 : n < 146 ? 0x001f : 0xffff;
+    }
+    p->legacy_steps = rs8_legacy_steps(p);
+    assert(p->legacy_steps == (mode == STEP_CHAIN ? 6u : 1u << j));
+}
+
+static void dependent_input8(RS8PSUV *in, unsigned mode, float y)
+{
+    float u = y * .25f;
+    in->t[0] = (RS8Color){1, 0, u, 1};
+    if (mode == STEP_AR || mode == STEP_BEM || mode == STEP_BEML || mode == STEP_CHAIN)
+        in->t[0].x = u + .125f;
+    if (mode == STEP_RGB || mode == STEP_CUBE) in->t[0].z = 2.f * u;
+    if (mode == STEP_DP3) in->t[1].z = 1;
+    if (mode >= STEP_2D && mode <= STEP_VSPEC) {
+        in->t[1].x = in->t[1].w = 1;
+        in->t[2][mode == STEP_2D ? 2 : 1] = 1;
+        in->t[3].z = 1;
+    }
+}

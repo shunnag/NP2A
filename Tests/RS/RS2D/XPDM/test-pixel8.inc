@@ -38,6 +38,26 @@ static void test_cube_lod8(void)
         }
     }
     puts("RS-GPU cube LOD: six faces, projected axes, dependent reads and radial changes OK");
+
+    for (unsigned mode = STEP_AR; mode < STEP_PROGRAMS; ++mode) {
+        RS8PS20State s = {0};
+        dependent_program8(&s, mode, 0, pixels);
+        for (unsigned axis = 0; axis < 2; ++axis) for (unsigned i = 0; i < 4; ++i) {
+            RS8PSFace f = {0};
+            for (unsigned v = 0; v < 3; ++v)
+                dependent_input8(&f.v[v], mode, v == 1+axis && (i & 1) ? 1.f : 0.f);
+            RS8Color w = {1,0,0,0}, step = {1,0,0,1}, zero = {0}, got = {0};
+            float z = -1.f;
+            assert(rs8_ps_fragment_at(ram, &s.base, &f, w, &got, zero, i >> 1, step, &z, 0));
+            assert(got.x == !(i & 1) && got.y == (i & 1) && !got.z && got.w == 1);
+        }
+        for (unsigned j = 0; j < 4; ++j) {
+            s.base.map[j].stage.mip = 1;
+            s.base.map[j].stage.mag = s.base.map[j].stage.min;
+        }
+        assert(!rs8_legacy_steps(&s.base));
+    }
+    puts("RS-GPU ps_1_1 to ps_1_3: dependent addresses, matrix rows and chained LOD OK");
 }
 
 static void check_mip8(void)

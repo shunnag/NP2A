@@ -456,6 +456,28 @@ Lobby、Nature の 4 場面、各 1024×768 で、Hardware T&L と Software T&L 
 Car Chase の (896, 320) で CPU が `#5c5a54`、Metal が `#bfbdb7` を返した
 原因は、この比較だけでは特定できません。
 
+### ps_1_1 から ps_1_3 の座標変換後の縮小画像
+
+バンプ、行列、反射ベクトルなどを使った読み出しでは、座標の計算結果から
+テクスチャの縮小率を求めます。例えば
+[texm3x3tex](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/texm3x3tex---ps)
+の最後の行が一定でも、入力の法線が変われば参照方向は変化します。
+当時の実装例は [NVIDIA Texture Shaders の 30 ページ](https://developer.download.nvidia.com/assets/gamedev/docs/TextureShaders.pdf#page=30)
+にあります。
+
+- 拡大と縮小でフィルタが異なる場合や、縮小画像の選択が必要な場合は、
+  2×2 画素の組に沿って横と縦の隣の結果も求めます。先の命令で読んだ色が
+  次の座標になる場合は隣でも読み出します。立体の奥行きや反射計算の視線も対象です。
+- [CPU と Metal の比較試験](../../Tests/RS/RS2D/XPDM/test-metal-lod8.inc)
+  では 12 通りを投影後の頂点とインデックス付きメッシュで描き、描画のやり直しも調べます。
+  変更は Mac 側で、RS-GPU 0.8.82 を再導入する必要はありません。
+- Windows 2000 では `RSDX9 /psmip` または `RSDX9 /psmipsw` で確認できます。
+  `TEXM3x2TEX`、`TEXM3x3TEX`、`TEXREG2RGB` の座標を変化させ、
+  左半分が原寸の赤、右半分が一段小さい緑になるかを調べます。
+  `Scripts/test-rs-app-win2000` では `--rsdx9-fd` と `--rsdx9-psmip` を使います。
+  640×480、800×600、1024×768 の 16 / 32 ビット、D16 で計 42 画面、
+  基本試験を含む 688,128 画素のうち 294,912 画素がこの 3 通りです。
+
 ### 2 の累乗に限らない立体テクスチャ
 
 RS-GPU 0.8.81（DDI 9）と対応する Mac 版では、

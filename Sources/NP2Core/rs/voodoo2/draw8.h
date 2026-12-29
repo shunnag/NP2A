@@ -805,7 +805,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             }
             // A projected affine coordinate still needs the other lane
             // in this quad. Its divisor can vary even with constant RHW.
-            if (ps && (ps->program.phase14 || ps->model20 || ps->projection)) {
+            if (ps && (ps->program.phase14 || ps->model20 || ps->projection || ps->legacy_steps)) {
                 if (x & 1) step.xy = -step.xy;
                 if (y & 1) step.zw = -step.zw;
             }

@@ -119,7 +119,8 @@ static unsigned rs8_mesh_program_coords(const RS8PSState *ps)
 {
     if (!ps || ps->model20) return 0;
     if (ps->program.phase14) return ps->program.coords & 63u;
-    unsigned coords = 0;
+    // A dependent read can use a source register with no texture bound.
+    unsigned coords = ps->legacy_steps ? ps->program.coords & 15u : 0;
     for (unsigned j = 0; j < 4; ++j) {
         if (!(ps->program.samples & (1u << j))) continue;
         const RS8PSMap *map = ps->map + j;

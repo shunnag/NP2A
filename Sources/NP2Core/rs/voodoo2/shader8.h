@@ -256,7 +256,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint cubes, transform[2], model20;
         uint textureMatrices[2][16];
         RS8PSMap map[6];
-        uint projection;
+        uint projection, legacy_steps;
         float4 constants[8];
     };
     struct RS8PS20State {
@@ -543,7 +543,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, pixel, xy, basis);
             else step = rs8_affine_step(basis);
             if (!affine) weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
-            if (ps->program.phase14 || wide || ps->projection) {
+            if (ps->program.phase14 || wide || ps->projection || ps->legacy_steps) {
                 if (xy.x & 1) step.xy = -step.xy;
                 if (xy.y & 1) step.zw = -step.zw;
             }

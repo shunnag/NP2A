@@ -506,6 +506,7 @@
     }
     inline void sampleProgram(thread RS8PSUV *q, thread uint &depth, thread VSOutput &v,
                          constant Material &m, thread Gradients &g,
+                         thread float4 &dzx, thread float4 &dzy, thread float4 &dwx, thread float4 &dwy,
                          device const ProgramVertex *src, device const uint *indices,
                          device const RS8MeshState *state, device const uint *cuts, uint face) {
         AlphaVertex a = src[indices[0]].base, b = src[indices[1]].base, c = src[indices[2]].base;
@@ -554,6 +555,13 @@
                 // Subtracting rounded samples can change the nearest
                 // mip. Derive both axes directly from this triangle.
                 float4 grad = rs8_quad_gradient(step, x.xy, y.xy, z.xy);
+                // All four components must refer to the same clipped
+                // triangle when an address instruction reads Z or W.
+                float4 zw = rs8_quad_gradient(step, x.zw, y.zw, z.zw);
+                dzx[j] = zw.x;
+                dwx[j] = zw.y;
+                dzy[j] = zw.z;
+                dwy[j] = zw.w;
                 if (j == 0) { g.a = grad; v.t0 = p; }
                 else if (j == 1) { g.b = grad; v.t1 = p; }
                 else if (j == 2) { g.c = grad; v.t2 = p; }
@@ -573,5 +581,5 @@
     @"device const uint *indices [[buffer(5), function_constant(cachedProgram)]], "
     @"device const RS8MeshState *state [[buffer(8), function_constant(cachedProgram)]], "
     @"device const uint *cuts [[buffer(9), function_constant(cachedProgram)]],\n"
-    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, z, v, m, g, vertices, indices + 3u*face, state, cuts, face);\n"
+    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, z, v, m, g, dzx, dzy, dwx, dwy, vertices, indices + 3u*face, state, cuts, face);\n"
     @"#else\n#define PROGRAM_COORDS\n#define PROGRAM_SAMPLE\n#endif\n"

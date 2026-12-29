@@ -252,6 +252,8 @@
         Gradients g = {gradient(v.t0.xy), gradient(v.t1.xy), gradient(v.t2.xy), gradient(v.t3.xy)};
         float4 third = float4(v.t0.z, v.t1.z, v.t2.z, v.t3.z);
         float4 dzx = dfdx(third), dzy = dfdy(third);
+        float4 fourth = float4(v.t0.w, v.t1.w, v.t2.w, v.t3.w);
+        float4 dwx = dfdx(fourth), dwy = dfdy(fourth);
         // Capture adjacent lanes before any per-pixel rejection. Both
         // shader versions can derive coordinates from earlier samples.
         // ps_2_0 also allows the two input colors to feed a texture read.
@@ -348,7 +350,16 @@
                     } else lod[j] = map.depth ? rs8_volume_lod(&map, grad[j], dzx[j], dzy[j]) :
                                                vsLod(grad[j], map.face[0], map.stage);
                 }
-                if (!rs8_ps_pixel(ram, ps, tc, lod, grad, &src, v.secondary, &shaderDepth)) return pixel;
+                if (!directDXT5 && ps->legacy_steps) {
+                    RS8LegacyCoords adj[2];
+                    float2 sign = select(float2(1.f), float2(-1.f), (uint2(v.position.xy) & 1u) != 0);
+                    float4 slopes[4] = {g.a, g.b, g.c, g.d};
+                    for (uint j = 0; j < 4; ++j) {
+                        adj[0].t[j] = tc[j] + sign.x * float4(slopes[j].xy, dzx[j], dwx[j]);
+                        adj[1].t[j] = tc[j] + sign.y * float4(slopes[j].zw, dzy[j], dwy[j]);
+                    }
+                    if (!rs8_ps_pixel_lanes(ram, ps, tc, lod, grad, &src, v.secondary, &shaderDepth, adj)) return pixel;
+                } else if (!rs8_ps_pixel(ram, ps, tc, lod, grad, &src, v.secondary, &shaderDepth)) return pixel;
             }
             if (s.z && ps->program.writes_depth) {
                 z = encodeDepth(m, shaderDepth);

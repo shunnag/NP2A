@@ -244,11 +244,83 @@ static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED c
     return true;
 }
 
+// A dependent address may use a modified register, three matrix rows
+// or a reflected eye vector. Evaluate it identically in each active lane.
+typedef struct { RS8Color t[4]; } RS8LegacyCoords;
+typedef struct { RS8Color r[6], normal; } RS8LegacyRegisters;
+
+static inline RS8Color rs8_legacy_coord(PS_SHARED const RS8PSInstruction *i, PS_SHARED const RS8PSMap *s,
+                                        unsigned j, unsigned row, PS_LOCAL const RS8Color *tc,
+                                        PS_LOCAL const RS8Color *r, PS_LOCAL RS8Color *normal,
+                                        RS8Color eye, PS_LOCAL float *light)
+{
+    PS_MATH
+    RS8Color tex = tc[j];
+    unsigned op = i->op;
+    *light = 1.f;
+    if (op == 64) {
+        tex.w = 1.f;
+        return PS_LIMIT(tex, 0.f, 1.f);
+    }
+    if (op == 66) return tex;
+    // The decoder restricts the first source to an earlier t register.
+    RS8Color arg = rs8_ps_arg(r, i->src[0]);
+    if (op == 67 || op == 68) {
+        tex.x += arg.x * s->bump[0] + arg.y * s->bump[2];
+        tex.y += arg.x * s->bump[1] + arg.y * s->bump[3];
+        if (op == 68) *light = arg.z * s->bump[4] + s->bump[5];
+    } else if (op == 69) tex.xy = arg.wx;
+    else if (op == 70) tex.xy = arg.yz;
+    else if (op == 82) tex = arg;
+    else if (op == 83 || op == 85) {
+        float u = rs8_ps_dot(tex, arg);
+        if (op == 85) return PS_SPLAT(u);
+        tex = PS_SPLAT(0.f);
+        tex.x = u;
+    } else {
+        (*normal)[row] = rs8_ps_dot(tex, arg);
+        tex = *normal;
+        if (op == 86) tex.w = 1.f;
+        if (op == 76 || op == 77) {
+            if (op == 77) {
+                eye.x = tc[j - 2].w;
+                eye.y = tc[j - 1].w;
+                eye.z = tc[j].w;
+                eye.w = 0.f;
+            }
+            float norm = rs8_ps_dot(tex, tex);
+            if (norm > 1.e-20f) tex = (2.f * rs8_ps_dot(tex, eye) / norm) * tex - eye;
+        }
+    }
+    return tex;
+}
+
+static inline RS8Color rs8_legacy_sample(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *s,
+                                         int cube, RS8Color t, float lod, RS8Color g, float light)
+{
+    PS_MATH
+    RS8UV uv = t.xy;
+    unsigned face = cube ? rs8_ps_cube(t, &uv) : 0;
+    return rs8_ps_filter(ram, s, face, uv, t.z, lod, g, 0.f) * light;
+}
+
+static inline float rs8_dependent_lod(PS_SHARED const RS8PSMap *s, int cube, RS8Color t,
+                                       RS8Color x, RS8Color y, PS_LOCAL RS8Color *g)
+{
+    PS_MATH
+    RS8Color dx = x - t, dy = y - t;
+    if (cube) return rs8_direction_lod(s, t, dx, dy, g);
+    g->xy = dx.xy;
+    g->zw = dy.xy;
+    return s->depth ? rs8_volume_lod(s, *g, dx.z, dy.z) : rs8_map_lod(s, *g);
+}
+
 // Both the software rasterizer and native perspective varyings feed
 // the same program. Texture instructions can modify later coordinates.
-static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+static inline int rs8_ps_pixel_lanes(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                PS_LOCAL RS8Color *tc, RS8Color lod, PS_LOCAL const RS8Color *grad,
-                               PS_LOCAL RS8Color *src, RS8Color secondary, PS_LOCAL float *depth)
+                               PS_LOCAL RS8Color *src, RS8Color secondary, PS_LOCAL float *depth,
+                               PS_LOCAL const RS8LegacyCoords *adj)
 {
     PS_MATH
     RS8Color r[16];
@@ -279,80 +351,65 @@ static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED con
         return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary);
     }
     RS8Color normal = PS_SPLAT(0.f);
+    RS8LegacyRegisters other[2];
+    if (adj) for (unsigned l = 0; l < 2; ++l) {
+        other[l].normal = PS_SPLAT(0.f);
+        for (unsigned j = 0; j < 6; ++j) other[l].r[j] = PS_SPLAT(0.f);
+    }
     unsigned row = 0;
     for (unsigned k = 0; k < m->program.addressing; ++k) {
         PS_SHARED const RS8PSInstruction *i = m->program.inst + k;
-        unsigned target = i->dst & 255, j = target - 2;
-        RS8Color tex = tc[j];
-        unsigned op = i->op;
-        if (op == 64) {
-            tex.w = 1;
-            r[target] = PS_LIMIT(tex, 0.f, 1.f);
-            continue;
-        }
+        unsigned op = i->op, target = i->dst & 255, j = target - 2;
         if (op == 65) {
-            if (tex.x < 0 || tex.y < 0 || tex.z < 0) return false;
+            if (tc[j].x < 0 || tc[j].y < 0 || tc[j].z < 0) return false;
             continue;
         }
         PS_SHARED const RS8PSMap *s = m->map + j;
-        float light = 1.f;
-        if (op != 66) {
-            RS8Color arg = rs8_ps_arg(r, i->src[0]);
-            if (op == 67 || op == 68) {
-                tex.x += arg.x * s->bump[0] + arg.y * s->bump[2];
-                tex.y += arg.x * s->bump[1] + arg.y * s->bump[3];
-                if (op == 68) light = arg.z * s->bump[4] + s->bump[5];
-            } else if (op == 69) tex.xy = arg.wx;
-            else if (op == 70) tex.xy = arg.yz;
-            else if (op == 82) tex = arg; // texreg2rgb
-            else if (op == 83 || op == 85) {
-                float u = rs8_ps_dot(tex, arg);
-                if (op == 85) {
-                    r[target] = PS_SPLAT(u);
-                    continue;
-                }
-                tex = PS_SPLAT(0.f);
-                tex.x = u; // texdp3tex uses a one-dimensional lookup
-            } else {
-                normal[row++] = rs8_ps_dot(tex, arg);
-                if (op == 71 || op == 73) continue;
-                row = 0;
-                if (op == 84) {
-                    // texm3x2depth replaces interpolated Z, including
-                    // for the test against the previous destination.
-                    float z = normal.y == 0.f ? 1.f : normal.x / normal.y;
-                    *depth = z > 0.f ? (z < 1.f ? z : 1.f) : 0.f;
-                    continue;
-                }
-                if (op == 86) {
-                    normal.w = 1.f;
-                    r[target] = normal;
-                    continue;
-                }
-                tex = normal;
-                if (op == 76 || op == 77) {
-                    RS8Color eye;
-                    if (op == 76) eye = rs8_ps_arg(r, i->src[1]);
-                    else {
-                        eye.x = tc[j - 2].w;
-                        eye.y = tc[j - 1].w;
-                        eye.z = tc[j].w;
-                        eye.w = 0;
-                    }
-                    float norm = rs8_ps_dot(tex, tex);
-                    if (norm > 1.e-20f) tex = (2.f * rs8_ps_dot(tex, eye) / norm) * tex - eye;
-                }
-            }
+        RS8Color eye = op == 76 ? rs8_ps_arg(r, i->src[1]) : PS_SPLAT(0.f);
+        float light, factor[2];
+        RS8Color tex = rs8_legacy_coord(i, s, j, row, tc, r, &normal, eye, &light);
+        unsigned steps = adj ? m->legacy_steps >> k : 0;
+        RS8Color at[2];
+        if (steps) for (unsigned l = 0; l < 2; ++l)
+            at[l] = rs8_legacy_coord(i, s, j, row, adj[l].t, other[l].r, &other[l].normal, eye, factor+l);
+        if (op == 71 || op == 73) {
+            ++row;
+            continue;
+        }
+        row = 0;
+        if (op == 84) {
+            float z = normal.y == 0.f ? 1.f : normal.x / normal.y;
+            *depth = z > 0.f ? (z < 1.f ? z : 1.f) : 0.f;
+            continue;
+        }
+        if (op == 64 || op == 85 || op == 86) {
+            r[target] = tex;
+            if (steps > 1) for (unsigned l = 0; l < 2; ++l) other[l].r[target] = at[l];
+            continue;
         }
         if (!(PS_ABS(tex.x) <= 1.e30f && PS_ABS(tex.y) <= 1.e30f && PS_ABS(tex.z) <= 1.e30f))
             return false;
-        RS8UV uv = tex.xy;
-        unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tex, &uv) : 0;
-        r[target] = rs8_ps_filter(ram, s, face, uv, tex.z, lod[j], grad[j], 0.f) * light;
+        if (steps) for (unsigned l = 0; l < 2; ++l)
+            if (!(PS_ABS(at[l].x) <= 1.e30f && PS_ABS(at[l].y) <= 1.e30f && PS_ABS(at[l].z) <= 1.e30f))
+                at[l] = tex;
+        int cube = (m->cubes >> j) & 1;
+        RS8Color g = grad[j];
+        float level = steps & 1 ? rs8_dependent_lod(s, cube, tex, at[0], at[1], &g) : lod[j];
+        r[target] = rs8_legacy_sample(ram, s, cube, tex, level, g, light);
+        // Skip the extra reads after the last instruction needing a footprint.
+        if (steps > 1) for (unsigned l = 0; l < 2; ++l)
+            other[l].r[target] = rs8_legacy_sample(ram, s, cube, at[l], level, g, factor[l]);
     }
     rs8_ps_arithmetic(r, m, m->program.addressing, m->program.count);
     *src = PS_LIMIT(r[0], 0.f, 1.f);
     return true;
+}
+
+static inline int rs8_ps_pixel(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                               PS_LOCAL RS8Color *tc, RS8Color lod, PS_LOCAL const RS8Color *grad,
+                               PS_LOCAL RS8Color *src, RS8Color secondary, PS_LOCAL float *depth)
+{
+    return rs8_ps_pixel_lanes(ram, m, tc, lod, grad, src, secondary, depth, 0);
 }
 
 )
@@ -439,6 +496,17 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
     lod.x = rs8_mip_lod(m->map[0].stage.v, lod.x, phase);
     lod.y = rs8_mip_lod(m->map[1].stage.v, lod.y, phase);
     if (wide) return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary);
+    if (!PS_DIRECT && m->legacy_steps) {
+        RS8LegacyCoords adj[2];
+        for (unsigned j = 0; j < 4; ++j) {
+            unsigned count = (m->projection >> (3*j)) & 7u;
+            for (unsigned l = 0; l < 2; ++l) {
+                RS8Color t = rs8_ps14_coord(f, j, weights, perspective, step, l+1);
+                adj[l].t[j] = count ? rs8_project_texture(t, count) : t;
+            }
+        }
+        return rs8_ps_pixel_lanes(ram, m, tc, lod, grad, src, secondary, depth, adj);
+    }
     return rs8_ps_pixel(ram, m, tc, lod, grad, src, secondary, depth);
 }
 

@@ -55,3 +55,94 @@ static BOOL draw_shader13(void)
     TRY("Clear pixel shader", IDirect3DDevice9_SetPixelShader(dev, NULL));
     return TRUE;
 }
+
+// The last sampler's own coordinates never change across a triangle.
+// The left half reads mip zero. On the right, each vertical pair spans
+// two texels in the final address, even for a projected cube direction.
+static IDirect3DTexture9 *dependent_map;
+static IDirect3DCubeTexture9 *dependent_cube;
+static IDirect3DPixelShader9 *dependent_ps;
+
+static void release_dependent(void)
+{
+    if (dependent_ps) IDirect3DPixelShader9_Release(dependent_ps);
+    if (dependent_map) IDirect3DTexture9_Release(dependent_map);
+    if (dependent_cube) IDirect3DCubeTexture9_Release(dependent_cube);
+    dependent_ps = NULL;
+    dependent_map = NULL;
+    dependent_cube = NULL;
+}
+
+static BOOL prepare_dependent(unsigned pass)
+{
+    static const DWORD plane[] = {
+        D3DPS_VERSION(1,1), D3DSIO_TEXCOORD,0xb00f0000,
+        D3DSIO_TEXM3x2PAD,0xb00f0001,0xb0e40000, D3DSIO_TEXM3x2TEX,0xb00f0002,0xb0e40000,
+        D3DSIO_MOV,0x800f0000,0xb0e40002, D3DPS_END()
+    };
+    static const DWORD cube[] = {
+        D3DPS_VERSION(1,1), D3DSIO_TEXCOORD,0xb00f0000,
+        D3DSIO_TEXM3x3PAD,0xb00f0001,0xb0e40000, D3DSIO_TEXM3x3PAD,0xb00f0002,0xb0e40000,
+        D3DSIO_TEXM3x3TEX,0xb00f0003,0xb0e40000, D3DSIO_MOV,0x800f0000,0xb0e40003, D3DPS_END()
+    };
+    static const DWORD rgb[] = {
+        D3DPS_VERSION(1,2), D3DSIO_TEXCOORD,0xb00f0000,
+        D3DSIO_TEXREG2RGB,0xb00f0001,0xb0e40000, D3DSIO_MOV,0x800f0000,0xb0e40001, D3DPS_END()
+    };
+    const DWORD *code = pass == MIP_PLANE ? plane : pass == MIP_CUBE ? cube : rgb;
+    TRY("Dependent ps_1_x", IDirect3DDevice9_CreatePixelShader(dev, code, &dependent_ps));
+    if (pass == MIP_PLANE)
+        TRY("Dependent 2D", IDirect3DDevice9_CreateTexture(dev, 8, 8, 4, 0, D3DFMT_A8R8G8B8,
+                                                            D3DPOOL_MANAGED, &dependent_map, NULL));
+    else
+        TRY("Dependent cube", IDirect3DDevice9_CreateCubeTexture(dev, 8, 4, 0, D3DFMT_A8R8G8B8,
+                                                                  D3DPOOL_MANAGED, &dependent_cube, NULL));
+    const DWORD colors[] = {0xffff0000,0xff00ff00,0xff0000ff,0xffffffff};
+    for (unsigned side = 0; side < (dependent_cube ? 6u : 1u); ++side) for (unsigned l = 0; l < 4; ++l) {
+        D3DLOCKED_RECT lock;
+        TRY("Lock dependent mip", dependent_cube ?
+            IDirect3DCubeTexture9_LockRect(dependent_cube, (D3DCUBEMAP_FACES)side, l, &lock, NULL, 0) :
+            IDirect3DTexture9_LockRect(dependent_map, l, &lock, NULL, 0));
+        for (unsigned y = 0; y < (8u >> l); ++y) {
+            DWORD *p = (DWORD *)((BYTE *)lock.pBits + y * lock.Pitch);
+            for (unsigned x = 0; x < (8u >> l); ++x) p[x] = colors[l];
+        }
+        TRY("Unlock dependent mip", dependent_cube ?
+            IDirect3DCubeTexture9_UnlockRect(dependent_cube, (D3DCUBEMAP_FACES)side, l) :
+            IDirect3DTexture9_UnlockRect(dependent_map, l));
+    }
+    return TRUE;
+}
+
+static BOOL draw_dependent(unsigned pass)
+{
+    unsigned j = pass == MIP_PLANE ? 2 : pass == MIP_CUBE ? 3 : 1;
+    IDirect3DBaseTexture9 *map = dependent_cube ? (IDirect3DBaseTexture9 *)dependent_cube :
+                                                  (IDirect3DBaseTexture9 *)dependent_map;
+    DWORD fvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX4 |
+                D3DFVF_TEXCOORDSIZE3(0) | D3DFVF_TEXCOORDSIZE3(1) |
+                D3DFVF_TEXCOORDSIZE3(2) | D3DFVF_TEXCOORDSIZE3(3);
+    TRY("Dependent FVF", IDirect3DDevice9_SetFVF(dev, fvf));
+    TRY("Dependent sampler", IDirect3DDevice9_SetTexture(dev, j, map));
+    TRY("Dependent mip", IDirect3DDevice9_SetSamplerState(dev, j, D3DSAMP_MIPFILTER, D3DTEXF_POINT));
+    TRY("Set dependent ps", IDirect3DDevice9_SetPixelShader(dev, dependent_ps));
+    for (unsigned half = 0; half < 2; ++half) for (unsigned y = 0; y < SIDE; y += 2) {
+        typedef struct { float x,y,z,rw; DWORD color; float t[4][3]; } Vertex;
+        Vertex v[4];
+        for (unsigned i = 0; i < 4; ++i) {
+            float a = (width-SIDE)*.5f + (half+(i&1))*(SIDE/2) - .5f;
+            float b = (height-SIDE)*.5f + y + (i&2) - .5f;
+            float z = half && (i&2) ? (pass == MIP_PLANE ? .5f : 1.f) : 0.f;
+            v[i] = (Vertex){a,b,.25f,1,0xffffffff,{{1,0,z},{1,0,0},{0,1,0},{0,0,1}}};
+            if (pass == MIP_PLANE) {
+                v[i].t[2][1] = 0;
+                v[i].t[2][2] = 1;
+            }
+        }
+        TRY("Draw dependent pair", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, v, sizeof(Vertex)));
+    }
+    TRY("Clear dependent ps", IDirect3DDevice9_SetPixelShader(dev, NULL));
+    TRY("Clear dependent sampler", IDirect3DDevice9_SetTexture(dev, j, NULL));
+    TRY("Clear dependent mip", IDirect3DDevice9_SetSamplerState(dev, j, D3DSAMP_MIPFILTER, D3DTEXF_NONE));
+    return TRUE;
+}

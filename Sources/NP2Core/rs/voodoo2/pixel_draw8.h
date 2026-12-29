@@ -34,6 +34,7 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
         if (ps->model20 && (((RS8PS20State *)ps)->helpers & (1u << j)) && !rs8_ps14_vary(m))
             ((RS8PS20State *)ps)->helpers &= ~(1u << j);
     }
+    ps->legacy_steps = rs8_legacy_steps(ps);
     return true;
 }
 

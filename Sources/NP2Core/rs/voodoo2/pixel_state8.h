@@ -15,8 +15,9 @@ typedef struct {
     unsigned cubes, transform[2], model20;
     unsigned texture[2][16];
     RS8PSMap map[RS8_PS14_SAMPLERS];
-    // Three bits per stage in the padding before the vector constants.
-    unsigned projection;
+    // Projection has three bits per stage. The dependent-read mask has
+    // one bit per address instruction. Both fit before the constants.
+    unsigned projection, legacy_steps;
     RS8Color constants[8];
 } RS8PSState;
 // Only ps_2_0 and later pay for the larger register file, instructions and
@@ -77,3 +78,19 @@ static inline RS8Color rs8_filter_grad(const uint8_t *ram, const RS8Image *im, c
 }
 
 #include "pixel_math8.h"
+
+// Bits name address instructions, not texture units. A tex instruction
+// and a later dependent read may write the same register. Only schedule
+// neighbours for reads whose mip level or min/mag choice can vary.
+static inline unsigned rs8_legacy_steps(const RS8PSState *ps)
+{
+    if (ps->model20 || ps->program.phase14 || !ps->program.count) return 0;
+    unsigned mask = 0;
+    for (unsigned k = 0; k < ps->program.addressing; ++k) {
+        const RS8PSInstruction *i = ps->program.inst + k;
+        unsigned j = (i->dst & 255) - 2;
+        if (i->op > 66 && i->op < 84 && i->op != 71 && i->op != 73 &&
+            j < 4 && rs8_ps14_vary(ps->map + j)) mask |= 1u << k;
+    }
+    return mask;
+}
