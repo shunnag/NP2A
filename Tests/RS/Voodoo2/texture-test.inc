@@ -75,7 +75,7 @@ static void byte_maps(V2Card *cards)
             REQUIRE(v2_put(c, V2_COLOR_PATH, V2_TEX_COLOR));
             REQUIRE(v2_put(c, V2_FBZ, V2_RGB));
             REQUIRE(v2_put(c, V2_AX + 8, 16*16) && v2_put(c, V2_AX + 20, 16*16));
-            REQUIRE(v2_byte_color(c, unit, 0xb6) == 0xffffae00u);
+            REQUIRE(v2_mip_color(c, unit, 0xb6) == 0xffffae00u);
             REQUIRE(v2_put(c, V2_TRI, 0));
             REQUIRE(c->frame[v2_index(&surface, 0, 0, phase)] == 0xfd60);
             REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_YIQ | V2_NCC_SELECT | V2_REPLACE));
@@ -83,14 +83,14 @@ static void byte_maps(V2Card *cards)
             REQUIRE(c->frame[v2_index(&surface, 0, 0, phase)] == 0x7bef);
             REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_I8 | V2_REPLACE | V2_LINEAR));
             REQUIRE(v2_put(c, port, 0x00008000) && v2_put(c, port + 512, 0x0000ff40));
-            V2ByteLevel m;
-            REQUIRE(v2_byte_level(c, unit, 2, &m) && !m.base && m.width == 64 && m.height == 32);
-            REQUIRE(v2_byte_sample(c, unit, &m, 1024, 1024) == 0xff6f6f6fu);
-            REQUIRE(v2_byte_axis(-1, 32, true) == 0 && v2_byte_axis(-1, 32, false) == 31);
+            V2Mip m;
+            REQUIRE(v2_mip_level(c, unit, 2, &m) && !m.base && m.width == 64 && m.height == 32);
+            REQUIRE(v2_mip_sample(c, unit, &m, 1024, 1024) == 0xff6f6f6fu);
+            REQUIRE(v2_mip_axis(-1, 32, true) == 0 && v2_mip_axis(-1, 32, false) == 31);
             REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_A8 | V2_REPLACE));
-            REQUIRE(v2_byte_color(c, unit, 0x7a) == 0x7a7a7a7a);
+            REQUIRE(v2_mip_color(c, unit, 0x7a) == 0x7a7a7a7a);
             REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_AI44 | V2_REPLACE));
-            REQUIRE(v2_byte_color(c, unit, 0xd2) == 0xdd222222);
+            REQUIRE(v2_mip_color(c, unit, 0xd2) == 0xdd222222);
             // For 2x2 and 1x1, writes must preserve the unused lanes.
             REQUIRE(v2_put(c, chip + V2_TLOD, 0x820) && v2_put(c, chip + V2_TEX_BASE, 0));
             unsigned last = V2_TEX + V2_TMU_APERTURE*unit + (8u << 17);
@@ -106,12 +106,128 @@ static void byte_maps(V2Card *cards)
     puts("TMU: byte maps, YIQ, both NCC tables, edge lanes and wrapped base OK");
 }
 
+// A distinct literal for each 3-bit code. Check the high byte as
+// well: accidentally using its low nibble to index NCC corrupts AYIQ.
+static unsigned rgb332_reference(unsigned p)
+{
+    static const unsigned expand[] = {0, 36, 73, 109, 146, 182, 219, 255};
+    return (expand[p >> 5 & 7] << 16) | (expand[p >> 2 & 7] << 8) | (p & 3)*85;
+}
+
+static void packed_maps(V2Card *cards)
+{
+    // Physical footprints, in texels, anchored independently of the
+    // address code. The order here is square through 8:1.
+    static const unsigned size[4][9] = {
+        {65536,16384,4096,1024,256,64,16,4,4},
+        {32768,8192,2048,512,128,32,8,4,4},
+        {16384,4096,1024,256,64,16,8,4,4},
+        {8192,2048,512,128,32,16,8,4,4}
+    };
+    for (unsigned unit = 0; unit < 2; ++unit) {
+        unsigned chip = 0x800u << unit, start = V2_TEX + V2_TMU_APERTURE*unit;
+        configure(cards, 32, 16, true);
+        for (unsigned phase = 0; phase < 2; ++phase) {
+            V2Card *c = cards + phase;
+            V2Surface surface;
+            REQUIRE(v2_surface(c, &surface));
+            REQUIRE(v2_put(c, V2_COLOR_PATH, V2_TEX_COLOR) && v2_put(c, V2_FBZ, V2_RGB));
+            REQUIRE(v2_put(c, V2_AX + 8, 16*16) && v2_put(c, V2_AX + 20, 16*16));
+            REQUIRE(v2_put(c, chip + V2_TEX_BASE, 0x7ffff));
+            for (unsigned bytes = 1; bytes <= 2; ++bytes) {
+                REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_REPLACE | (bytes == 2 ? V2_ARGB8332 : V2_RGB332)));
+                for (unsigned j = 0; j < (bytes == 2 ? 65536 : 256); ++j) {
+                    unsigned a = bytes == 2 ? j >> 8 : 255;
+                    REQUIRE(v2_mip_color(c, unit, j) == ((a << 24) | rgb332_reference(j)));
+                }
+                for (unsigned aspect = 0; aspect <= 6; ++aspect) {
+                    unsigned wide = aspect > 3;
+                    unsigned k = wide ? aspect - 3 : 3 - aspect;
+                    unsigned before = 0;
+                    for (unsigned i = 0; i < 9; ++i) {
+                        unsigned port = start + (i << 17);
+                        unsigned lod = (wide << 20) | (k << 21) | (i*4) | (32 << 6);
+                        REQUIRE(v2_put(c, chip + V2_TLOD, lod));
+                        unsigned w = 256 >> i, h = 256 >> i;
+                        if (wide) h >>= k;
+                        else w >>= k;
+                        if (!w) w = 1;
+                        if (!h) h = 1;
+                        unsigned base = (4194304 - 8 + before*bytes) & 4194303;
+                        V2Mip m;
+                        REQUIRE(v2_mip_level(c, unit, i, &m));
+                        REQUIRE(m.base == base && m.width == w && m.height == h && m.bytes == bytes);
+                        unsigned n = w*bytes < 4 ? w*bytes : 4;
+                        unsigned char *mem = (unsigned char *)c->texture[unit];
+                        uint64_t old = c->downloads;
+                        unsigned mark = (base + n) & 4194303;
+                        unsigned char guard = mem[mark];
+                        REQUIRE(v2_put(c, port, 0x4ab26bf5));
+                        REQUIRE(mem[mark] == guard && c->downloads == old + n/bytes);
+                        REQUIRE(mem[base] == 0xf5);
+                        REQUIRE(v2_host_write(c, port, 0x00000036, 0xff));
+                        REQUIRE(mem[base] == 0x36 && mem[mark] == guard);
+                        unsigned a = bytes == 2 ? 0x6b : 255;
+                        unsigned rgb = rgb332_reference(0x36);
+                        REQUIRE(v2_mip_sample(c, unit, &m, 0, 0) == ((a << 24) | rgb));
+                        REQUIRE(v2_put(c, V2_TRI, 0));
+                        unsigned expected = ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31);
+                        REQUIRE(c->frame[v2_index(&surface, 0, 0, phase)] == expected);
+                        if (w < 256) REQUIRE(!v2_put(c, port + (w < 4 ? 8 : 2*w), ~0u));
+                        if (h < 256) REQUIRE(!v2_put(c, port + 512*h, ~0u));
+                        if (h > 1) {
+                            REQUIRE(v2_put(c, port + (h-1)*512, 0xebabef91));
+                            unsigned at = (base + (h-1)*w*bytes) & 4194303;
+                            REQUIRE(mem[at] == 0x91);
+                            int64_t t = (int64_t)(h-1) << (8+i);
+                            REQUIRE((v2_mip_sample(c, unit, &m, 0, t) & 0xffffff) == rgb332_reference(0x91));
+                        }
+                        before += size[k][i];
+                    }
+                }
+            }
+            REQUIRE(v2_put(c, chip + V2_TLOD, 0x300808));
+            REQUIRE(v2_put(c, chip + V2_TEX_BASE, 0x7d800));
+            unsigned port = start + (2u << 17);
+            V2Mip m;
+            REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_AI88 | V2_REPLACE | V2_LINEAR));
+            REQUIRE(v2_mip_level(c, unit, 2, &m) && !m.base);
+            REQUIRE(v2_put(c, port, 0x40808000) && v2_put(c, port+512, 0xffff0040));
+            REQUIRE(v2_mip_sample(c, unit, &m, 1024, 1024) == 0x6f6f6f6f);
+            // Conventional word formats can take the same mip path.
+            // Check a half-green sample at an edge, then restore AYIQ.
+            for (unsigned fmt = V2_565; fmt <= V2_4444; fmt += 1 << 8) {
+                REQUIRE(v2_put(c, chip + V2_TEX_MODE, fmt | V2_REPLACE | V2_LINEAR | V2_CLAMP_T | V2_CLAMP_S));
+                unsigned green = fmt == V2_565 ? 0x7e0 : fmt == V2_1555 ? 0x83e0 : 0xf0f0;
+                REQUIRE(v2_put(c, port, green));
+                REQUIRE(v2_mip_sample(c, unit, &m, 1024, 0) ==
+                        (fmt == V2_565 ? 0xff007f00u : 0x7f007f00u));
+                REQUIRE(v2_put(c, V2_TRI, 0));
+                REQUIRE(c->frame[v2_index(&surface, 0, 0, phase)] == 0x07e0);
+            }
+            REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_AYIQ | V2_REPLACE));
+            REQUIRE(v2_put(c, chip + V2_NCC0 + 8, 200u << 24));
+            REQUIRE(v2_put(c, chip + V2_NCC1 + 8, 127u << 24));
+            REQUIRE(v2_put(c, chip + V2_NCC0 + 4*5, (100 << 18) | (477 << 9) | 257));
+            REQUIRE(v2_put(c, chip + V2_NCC0 + 4*10, (500 << 18) | (9 << 9) | 492));
+            REQUIRE(v2_put(c, port, 0x12b6fab6));
+            REQUIRE(v2_mip_sample(c, unit, &m, 0, 0) == 0xfaffae00);
+            REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_AYIQ | V2_REPLACE | V2_NCC_SELECT));
+            REQUIRE(v2_mip_sample(c, unit, &m, 1024, 0) == 0x127f7f7f);
+            REQUIRE(v2_put(c, V2_TRI, 0));
+            REQUIRE(c->frame[v2_index(&surface, 0, 0, phase)] == 0x7bef);
+        }
+    }
+    puts("TMU: RGB332, ARGB8332, AI88, AYIQ, both widths, 7 shapes, 9 levels, 2 TMUs and SLI OK");
+}
+
 static void texture_test(void)
 {
     V2Card *cards = calloc(2, sizeof *cards);
     V2Stream *s = calloc(1, sizeof *s);
     REQUIRE(cards && s);
     byte_maps(cards);
+    packed_maps(cards);
     unsigned tested = 0;
     const unsigned paths[] = {0x08000001, 0x08002401, 0x08003400};
     for (unsigned combine = 0; combine < 3; ++combine)

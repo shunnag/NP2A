@@ -1,65 +1,78 @@
-// Voodoo2 §5.92 and §10. Byte maps, including YIQ/NCC. The TMU backing
-// store is still a single ring shared with the 16-bit texture formats.
+// Voodoo2 §§5.86–87, 5.92 and 10. The two port widths address
+// the same 4 MiB ring on each TMU. Offsets here are in bytes.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
-#ifndef RS_V2_BYTE_TEXTURE_H
-#define RS_V2_BYTE_TEXTURE_H
+#ifndef RS_V2_TEXMAP_H
+#define RS_V2_TEXMAP_H
 
 typedef struct {
-    unsigned base, width, height, level;
-} V2ByteLevel;
+    unsigned base, width, height, level, bytes;
+} V2Mip;
 
 enum {
-    V2_YIQ = 1 << 8, V2_A8 = 2 << 8, V2_I8 = 3 << 8, V2_AI44 = 4 << 8,
+    V2_RGB332 = 0, V2_YIQ = 1 << 8, V2_A8 = 2 << 8, V2_I8 = 3 << 8, V2_AI44 = 4 << 8,
+    V2_ARGB8332 = 8 << 8, V2_AYIQ = 9 << 8, V2_AI88 = 13 << 8,
     V2_NCC_SELECT = 1 << 5, V2_TLOD = 0x304, V2_NCC0 = 0x324, V2_NCC1 = 0x354
 };
 
-static inline bool v2_byte_format(unsigned mode)
+static inline unsigned v2_texel_bytes(unsigned mode)
 {
-    unsigned format = mode & 0xf00;
-    return format >= V2_YIQ && format <= V2_AI44;
+    unsigned fmt = mode & 0xf00;
+    if (fmt <= V2_AI44) return 1;
+    return fmt >= V2_ARGB8332 && fmt <= V2_AI88 ? 2 : 0;
 }
 
-static inline bool v2_byte_level(const V2Card *c, unsigned unit, unsigned level, V2ByteLevel *m)
+// Only an unsplit square base level can use a linear 256-texel row.
+static inline bool v2_square_base(unsigned lod)
 {
-    unsigned lod = c->lod[unit];
-    // Contiguous, non-split mipmaps. All addresses wrap in this TMU,
-    // including a base chosen below zero to skip missing large levels.
-    if (level > 8 || (lod & ~0x00f3ffffu)) return false;
+    return !(lod & ~0x0093ffffu);
+}
+
+static inline bool v2_mip_level(const V2Card *c, unsigned unit, unsigned level, V2Mip *m)
+{
+    unsigned lod = c->lod[unit], bytes = v2_texel_bytes(c->mode[unit]);
+    if (!bytes || level > 8 || (lod & ~0x00f3ffffu)) return false;
     unsigned aspect = (lod >> 21) & 3;
     unsigned w = 256, h = 256;
     if (lod & (1 << 20)) h >>= aspect;
     else w >>= aspect;
     unsigned offset = c->texbase[unit] * 2;
     for (unsigned i = 0; i < level; ++i) {
-        offset += w*h < 4 ? 4 : w*h;
+        // Glide CVG ditex.c: each dimension occupies at least two
+        // texels, even when the visible map is e.g. 8x1 or 1x4.
+        offset += (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * bytes;
         if (w > 1) w >>= 1;
         if (h > 1) h >>= 1;
     }
-    *m = (V2ByteLevel){offset & (2*V2_WORDS-1), w, h, level};
+    *m = (V2Mip){offset & (2*V2_WORDS-1), w, h, level, bytes};
     return true;
 }
 
-static inline unsigned v2_byte_destination(const V2Card *c, unsigned off, unsigned *offset)
+// Return the number of writable bytes in a dword. Do not extend a
+// narrow row into the next one, including during FIFO preflight.
+static inline unsigned v2_tex_destination(const V2Card *c, unsigned off, unsigned *offset)
 {
     unsigned unit = (off - V2_TEX) / V2_TMU_APERTURE;
-    if (unit >= 2 || (off & 3) || !v2_byte_format(c->mode[unit])) return 0;
-    V2ByteLevel m;
-    if (!v2_byte_level(c, unit, (off >> 17) & 15, &m)) return 0;
+    V2Mip m;
+    if (unit >= 2 || (off & 3) || !v2_mip_level(c, unit, (off >> 17) & 15, &m)) return 0;
     unsigned t = (off >> 9) & 255, s = off & 511;
-    // Legacy upload uses every other dword. With seq_8_downld only
-    // S[7:2] is in the address. Each transaction supplies four bytes.
-    if (c->mode[unit] >> 31) {
+    if (m.bytes == 2) s >>= 1;
+    else if (c->mode[unit] >> 31) {
         if (s & 256) return 0;
     } else s = (s >> 1) & ~3u;
     if (s >= m.width || t >= m.height) return 0;
-    *offset = (m.base + t*m.width + s) & (2*V2_WORDS-1);
-    return m.width < 4 ? m.width : 4;
+    *offset = (m.base + (t*m.width + s)*m.bytes) & (2*V2_WORDS-1);
+    unsigned left = (m.width - s)*m.bytes;
+    return left < 4 ? left : 4;
 }
 
-static inline bool v2_store_bytes(V2Card *c, unsigned off, uint32_t value)
+static inline unsigned v2_tex_byte(const V2Card *c, unsigned unit, unsigned pos)
 {
-    unsigned pos;
-    unsigned n = v2_byte_destination(c, off, &pos);
+    return (c->texture[unit][(pos >> 1) & (V2_WORDS-1)] >> ((pos & 1)*8)) & 255;
+}
+
+static inline bool v2_store_mip(V2Card *c, unsigned off, uint32_t value)
+{
+    unsigned pos, n = v2_tex_destination(c, off, &pos);
     if (!n) return false;
     unsigned unit = (off - V2_TEX) / V2_TMU_APERTURE;
     for (unsigned i = 0; i < n; ++i) {
@@ -67,8 +80,14 @@ static inline bool v2_store_bytes(V2Card *c, unsigned off, uint32_t value)
         uint16_t *pixel = &c->texture[unit][addr >> 1];
         *pixel = (uint16_t)((*pixel & ~(255u << shift)) | (((value >> (i*8)) & 255) << shift));
     }
-    c->downloads += n;
+    c->downloads += n / v2_texel_bytes(c->mode[unit]);
     return true;
+}
+
+static inline uint32_t v2_rgb332(unsigned p)
+{
+    unsigned r = (p >> 5) & 7, g = (p >> 2) & 7;
+    return ((r*36 + r/2) << 16) | ((g*36 + g/2) << 8) | ((p & 3)*85);
 }
 
 static inline int v2_coeff(uint32_t value, unsigned shift)
@@ -76,20 +95,25 @@ static inline int v2_coeff(uint32_t value, unsigned shift)
     return (int)(((value >> shift) & 511) ^ 256) - 256;
 }
 
-static inline uint32_t v2_byte_color(const V2Card *c, unsigned unit, unsigned pixel)
+static inline uint32_t v2_mip_color(const V2Card *c, unsigned unit, unsigned pixel)
 {
     unsigned mode = c->mode[unit];
     switch (mode & 0xf00) {
+    case V2_RGB332: return 0xff000000u | v2_rgb332(pixel);
+    case V2_ARGB8332: return ((pixel >> 8) << 24) | v2_rgb332(pixel);
+    case V2_AI88: return ((pixel >> 8) << 24) | ((pixel & 255) * 0x010101);
+    case V2_565: case V2_1555: case V2_4444: return v2_argb(mode, (uint16_t)pixel);
     case V2_I8: return 0xff000000u | (pixel * 0x010101);
     case V2_A8: return pixel * 0x01010101u;
     case V2_AI44: return (pixel & 15) * 0x111111u | (pixel >> 4) * 0x11000000u;
-    default: break;
+    case V2_YIQ: case V2_AYIQ: break;
+    default: return 0;
     }
     const uint32_t *table = c->ncc[unit][!!(mode & V2_NCC_SELECT)];
-    unsigned y = pixel >> 4;
+    unsigned y = (pixel >> 4) & 15;
     int luma = (table[y >> 2] >> (8 * (y & 3))) & 255;
     unsigned i = table[4 + ((pixel >> 2) & 3)], q = table[8 + (pixel & 3)];
-    uint32_t color = 0xff000000;
+    uint32_t color = (mode & 0xf00) == V2_AYIQ ? (pixel >> 8) << 24 : 0xff000000u;
     for (unsigned channel = 0; channel < 3; ++channel) {
         int v = luma + v2_coeff(i, channel * 9) + v2_coeff(q, channel * 9);
         color |= (unsigned)(v < 0 ? 0 : v > 255 ? 255 : v) << (channel * 8);
@@ -97,36 +121,36 @@ static inline uint32_t v2_byte_color(const V2Card *c, unsigned unit, unsigned pi
     return color;
 }
 
-static inline unsigned v2_byte_axis(int64_t p, unsigned size, bool clamp)
+static inline unsigned v2_mip_axis(int64_t p, unsigned size, bool clamp)
 {
     if (clamp) return p < 0 ? 0 : p >= size ? size-1 : (unsigned)p;
     return (unsigned)p & (size-1);
 }
 
-static inline uint32_t v2_byte_fetch(const V2Card *c, unsigned unit, const V2ByteLevel *m,
+static inline uint32_t v2_mip_fetch(const V2Card *c, unsigned unit, const V2Mip *m,
                                      int64_t s, int64_t t)
 {
     unsigned mode = c->mode[unit];
-    unsigned u = v2_byte_axis(s, m->width, mode & V2_CLAMP_S);
-    unsigned v = v2_byte_axis(t, m->height, mode & V2_CLAMP_T);
-    unsigned addr = (m->base + u + v*m->width) & (2*V2_WORDS-1);
-    unsigned pixel = c->texture[unit][addr >> 1] >> ((addr & 1) * 8);
-    return v2_byte_color(c, unit, pixel & 255);
+    unsigned u = v2_mip_axis(s, m->width, mode & V2_CLAMP_S);
+    unsigned v = v2_mip_axis(t, m->height, mode & V2_CLAMP_T);
+    unsigned addr = (m->base + (u + v*m->width)*m->bytes) & (2*V2_WORDS-1);
+    unsigned pixel = m->bytes == 1 ? v2_tex_byte(c, unit, addr) : c->texture[unit][addr >> 1];
+    return v2_mip_color(c, unit, pixel);
 }
 
-static uint32_t v2_byte_sample(const V2Card *c, unsigned unit, const V2ByteLevel *m,
+static uint32_t v2_mip_sample(const V2Card *c, unsigned unit, const V2Mip *m,
                                int64_t s, int64_t t)
 {
     s >>= m->level;
     t >>= m->level;
-    if (!(c->mode[unit] & V2_LINEAR)) return v2_byte_fetch(c, unit, m, s >> 8, t >> 8);
+    if (!(c->mode[unit] & V2_LINEAR)) return v2_mip_fetch(c, unit, m, s >> 8, t >> 8);
     s -= 128;
     t -= 128;
     unsigned x = (unsigned)s & 255, y = (unsigned)t & 255;
     unsigned sum[4] = {0};
     for (unsigned i = 0; i < 4; ++i) {
         unsigned weight = ((i & 1) ? x : 256-x) * ((i & 2) ? y : 256-y);
-        uint32_t argb = v2_byte_fetch(c, unit, m, (s >> 8) + (i & 1), (t >> 8) + (i >> 1));
+        uint32_t argb = v2_mip_fetch(c, unit, m, (s >> 8) + (i & 1), (t >> 8) + (i >> 1));
         for (unsigned k = 0; k < 4; ++k) sum[k] += ((argb >> (8*k)) & 255) * weight;
     }
     return (sum[0] >> 16) | (sum[1] >> 16) << 8 | (sum[2] >> 16) << 16 | (sum[3] >> 16) << 24;

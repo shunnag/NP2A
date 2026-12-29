@@ -1,4 +1,4 @@
-/* RGB565, ARGB1555 and ARGB4444 plus selected byte formats. See Voodoo2 §§5.6–7 and textureMode.
+/* Texture setup and sampling. See Voodoo2 §§5.86–87 and 10.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #ifndef RS_V2_TEXTURE_H
 #define RS_V2_TEXTURE_H
@@ -10,20 +10,40 @@ enum {
     V2_CLAMP_S = 1 << 6, V2_CLAMP_T = 1 << 7
 };
 
-#include "texmap.h"
-
-static inline bool v2_texture16(unsigned mode)
+// The color combiner takes eight-bit channels. Do not discard the low
+// bits from filtering by packing an intermediate RGB565 surface.
+static inline uint32_t v2_expand565(uint16_t p)
 {
-    unsigned fmt = mode & 0xf00;
-    return fmt == V2_565 || fmt == V2_1555 || fmt == V2_4444;
+    unsigned r = p >> 11, g = p >> 5 & 63, b = p & 31;
+    return ((r*8 + r/4) << 16) | ((g*4 + g/16) << 8) | (b*8 + b/4);
 }
+
+static inline uint32_t v2_argb(unsigned mode, uint16_t p)
+{
+    switch (mode & 0xf00) {
+    case V2_1555: {
+        unsigned rb = (p & 31) | ((p & 0x7c00u) << 6);
+        unsigned g = (p >> 5) & 31;
+        return (p & 0x8000 ? 0xff000000u : 0) | (rb << 3) | ((rb >> 2) & 0x070007) |
+               ((g * 8 + g / 4) << 8);
+    }
+    case V2_4444:
+        return (((p & 0x000fu) | ((p & 0x00f0u) << 4) | ((p & 0x0f00u) << 8) |
+                 ((p & 0xf000u) << 12)) * 17u);
+    default:
+        return v2_expand565(p) | 0xff000000u;
+    }
+}
+
+#include "texmap.h"
 
 static bool v2_tex_setup(const V2Card *c, unsigned unit, const V2Point *v)
 {
     unsigned mode = c->mode[unit];
     // ZERO_OTHER + ADD_LOCAL is independent of the multiplier polarity.
-    unsigned ncc = v2_byte_format(mode) ? V2_NCC_SELECT : 0;
-    if ((!v2_texture16(mode) && !v2_byte_format(mode)) ||
+    unsigned width = v2_texel_bytes(mode);
+    unsigned ncc = (width == 1 || (mode & 0xf00) == V2_AYIQ) ? V2_NCC_SELECT : 0;
+    if (!width ||
         (mode & ~(V2_PERSPECTIVE | V2_CLAMP_W | V2_REVERSE | V2_LINEAR |
                   V2_CLAMP_S | V2_CLAMP_T | ncc | 0xffe00f00u)) != V2_REPLACE) return false;
     /* Use the most detailed resident level and require both filters to agree. */
@@ -69,31 +89,6 @@ static inline uint16_t v2_fetch565(const V2Card *c, unsigned unit, unsigned s, u
     return c->texture[unit][(c->texbase[unit] + t * 256 + s) & (V2_WORDS - 1)];
 }
 
-// The color combiner takes eight-bit channels. Do not discard the low
-// bits from filtering by packing an intermediate RGB565 surface.
-static inline uint32_t v2_expand565(uint16_t p)
-{
-    unsigned r = p >> 11, g = p >> 5 & 63, b = p & 31;
-    return ((r*8 + r/4) << 16) | ((g*4 + g/16) << 8) | (b*8 + b/4);
-}
-
-static inline uint32_t v2_argb(unsigned mode, uint16_t p)
-{
-    switch (mode & 0xf00) {
-    case V2_1555: {
-        unsigned rb = (p & 31) | ((p & 0x7c00u) << 6);
-        unsigned g = (p >> 5) & 31;
-        return (p & 0x8000 ? 0xff000000u : 0) | (rb << 3) | ((rb >> 2) & 0x070007) |
-               ((g * 8 + g / 4) << 8);
-    }
-    case V2_4444:
-        return (((p & 0x000fu) | ((p & 0x00f0u) << 4) | ((p & 0x0f00u) << 8) |
-                 ((p & 0xf000u) << 12)) * 17u);
-    default:
-        return v2_expand565(p) | 0xff000000u;
-    }
-}
-
 static inline uint32_t v2_filter(const uint16_t p[4], unsigned x, unsigned y)
 {
     const unsigned w[] = {(256-x)*(256-y), x*(256-y), (256-x)*y, x*y};
@@ -133,7 +128,7 @@ static inline uint32_t v2_filter1555(const uint16_t p[4], unsigned x, unsigned y
 #endif
 
 static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy,
-                                 const V2ByteLevel *map)
+                                 const V2Mip *map)
 {
     unsigned mode = c->mode[unit];
     int64_t s = v2_raw_plane(c, V2_S, dx, dy), t = v2_raw_plane(c, V2_T, dx, dy);
@@ -150,7 +145,7 @@ static inline uint32_t v2_sample(const V2Card *c, unsigned unit, int dx, int dy,
         s >>= 14; /* S/T have 18 fractional bits plus the four subpixel bits. */
         t >>= 14;
     }
-    if (map) return v2_byte_sample(c, unit, map, s, t);
+    if (map) return v2_mip_sample(c, unit, map, s, t);
     unsigned cx = mode & V2_CLAMP_S, cy = mode & V2_CLAMP_T;
     if (!(mode & V2_LINEAR))
         return v2_argb(mode, v2_fetch565(c, unit, v2_tex_axis(s >> 8, cx), v2_tex_axis(t >> 8, cy)));

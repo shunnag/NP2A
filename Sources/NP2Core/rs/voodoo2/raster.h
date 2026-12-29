@@ -238,7 +238,7 @@ static inline uint32_t v2_modulate(uint32_t color, uint32_t factor)
 }
 
 static inline uint32_t v2_texel(const V2Card *c, unsigned unit, int dx, int dy, unsigned combine,
-                                const V2ByteLevel *map)
+                                const V2Mip *map)
 {
     uint32_t image = v2_sample(c, unit, dx, dy, map);
     if (!combine) return image;
@@ -395,8 +395,8 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     uint16_t solid = v2_rgb(flat);
     V2Point v[3];
     unsigned unit = 0;
-    V2ByteLevel level;
-    const V2ByteLevel *map = NULL;
+    V2Mip level;
+    const V2Mip *map = NULL;
     if (triangle) {
         int xmin = 32767, xmax = -32768, ymin = 32767, ymax = -32768;
         for (int i = 0; i < 3; ++i) {
@@ -411,10 +411,10 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         if (path == V2_TEX_COLOR) {
             unit = (c->mode[0] & 0x001ff000) == 0;
             if (!v2_tex_setup(c, unit, v)) return false;
-            if (v2_byte_format(c->mode[unit])) {
-                unsigned lod = c->lod[unit], low = lod & 63, high = (lod >> 6) & 63;
-                if ((low & 3) || low > high || high > 32 || !v2_byte_level(c, unit, low >> 2, &level))
-                    return false;
+            unsigned lod = c->lod[unit], low = lod & 63, high = (lod >> 6) & 63;
+            unsigned fmt = c->mode[unit] & 0xf00;
+            if (low || !v2_square_base(lod) || (fmt != V2_565 && fmt != V2_1555 && fmt != V2_4444)) {
+                if ((low & 3) || low > high || !v2_mip_level(c, unit, low >> 2, &level)) return false;
                 map = &level;
             }
         } else if (path != 0 && path != 2) return false;
@@ -614,7 +614,8 @@ static uint16_t *v2_tex_target(V2Card *c, unsigned off)
 {
     unsigned unit = (off - V2_TEX) / V2_TMU_APERTURE;
     /* Square 256x256, level 0, two 16-bit texels per store. */
-    if (unit >= 2 || (off & 0x1e0000) || !v2_texture16(c->mode[unit])) return NULL;
+    if (unit >= 2 || (off & 0x1e0003) || v2_texel_bytes(c->mode[unit]) != 2 ||
+        !v2_square_base(c->lod[unit])) return NULL;
     unsigned where = (c->texbase[unit] + ((off >> 1) & 65535)) & (V2_WORDS - 1);
     return &c->texture[unit][where];
 }
@@ -649,7 +650,7 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
     if (off & 3 || off >= 0x1000000) return false;
     if (off >= V2_TEX) {
         uint16_t *p = v2_tex_target(c, off);
-        if (!p) return v2_store_bytes(c, off, val);
+        if (!p) return v2_store_mip(c, off, val);
         p[0] = (uint16_t)val;
         p[1] = (uint16_t)(val >> 16);
         c->downloads += 2;

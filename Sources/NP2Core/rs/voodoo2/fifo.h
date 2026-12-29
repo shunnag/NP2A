@@ -26,12 +26,15 @@ static bool v2_download(V2Card *c, unsigned space, unsigned count)
     unsigned port = space == 3 ? V2_TEX : V2_LFB;
     unsigned offset = address & (port - 1);
     if (count > (port - offset) / 4) return false;
+    // Keep the existing one-level packet limit. Now that the next
+    // level can also be valid, checking each dword is insufficient.
+    if (space == 3 && count > (0x20000u - (offset & 0x1ffffu)) / 4) return false;
     unsigned base = port + offset;
     for (unsigned i = 0; i < count; ++i) {
         uint16_t *target;
         if (space == 3) {
             unsigned pos;
-            if (!v2_tex_target(c, base + i*4) && !v2_byte_destination(c, base + i*4, &pos)) return false;
+            if (!v2_tex_target(c, base + i*4) && !v2_tex_destination(c, base + i*4, &pos)) return false;
         } else if (!v2_lfb_target(c, base + i*4, true, &target)) return false;
     }
     for (unsigned i = 0; i < count; ++i)

@@ -70,7 +70,10 @@ static void guards(V2Card *a)
     REQUIRE(!v2_put(a, V2_LFB + 1600, 0));
     REQUIRE(!v2_put(a, V2_LFB + 600 * 2048, 0));
     REQUIRE(!v2_put(a, V2_LFB + 2, 0));
-    REQUIRE(!v2_put(a, V2_TEX, 0));
+    // Zero is RGB332. Formats 7 and 15 are reserved.
+    REQUIRE(v2_put(a, V2_TEX_MODE, 7u << 8) && !v2_put(a, V2_TEX, 0));
+    REQUIRE(v2_put(a, V2_TEX_MODE, 15u << 8) && !v2_put(a, V2_TEX, 0));
+    REQUIRE(v2_put(a, V2_TEX_MODE, 0) && v2_put(a, V2_TEX, 0));
     REQUIRE(!v2_put(a, V2_TEX + 2 * V2_TMU_APERTURE, 0));
     REQUIRE(!v2_put(a, V2_TEX + 4 * V2_TMU_APERTURE, 0));
     uint32_t val;

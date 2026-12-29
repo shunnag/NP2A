@@ -35,17 +35,20 @@ static bool v2_execute(V2Card *c, unsigned off, uint32_t data, uint32_t mask)
 {
     if (mask != UINT32_MAX) {
         uint32_t old;
-        if (off >= V2_LFB) {
-            uint16_t *p = NULL;
-            if (off >= V2_TEX) p = v2_tex_target(c, off);
-            else if (!v2_lfb_target(c, off, true, &p)) return false;
-            if (!p) return false;
+        if (off >= V2_TEX) {
+            unsigned pos, n = v2_tex_destination(c, off, &pos);
+            if (!n) return false;
+            unsigned unit = (off - V2_TEX) / V2_TMU_APERTURE;
+            old = 0;
+            for (unsigned i = 0; i < n; ++i)
+                old |= (uint32_t)v2_tex_byte(c, unit, pos+i) << (8*i);
+        } else if (off >= V2_LFB) {
+            uint16_t *p;
+            if (!v2_lfb_target(c, off, true, &p) || !p) return false;
             old = p[0] | ((uint32_t)p[1] << 16);
-            if (off < V2_TEX) {
-                unsigned pixels = !!(mask & 0xffffu) + !!(mask >> 16);
-                v2_lfb_store(c, p, (old & ~mask) | (data & mask), pixels);
-                return true;
-            }
+            unsigned pixels = !!(mask & 0xffffu) + !!(mask >> 16);
+            v2_lfb_store(c, p, (old & ~mask) | (data & mask), pixels);
+            return true;
         } else if (off < 1024) old = c->reg[off/4];
         else return false;
         data = (old & ~mask) | (data & mask);
