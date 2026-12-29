@@ -584,49 +584,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     return true;
 }
 
-/* The same address checks apply to direct writes and packet 5. A line
-   owned by the partner is a valid write with no local destination. */
-static bool v2_lfb_target(V2Card *c, unsigned off, bool write, uint16_t **dest)
-{
-    V2Surface s;
-    uint32_t fmt = c->reg[V2_LFB_MODE/4];
-    if (!v2_surface(c, &s) || (fmt & ~0xdfu) || (fmt & 0xc0) == 0xc0 ||
-        ((fmt & 15) && (fmt & 15) != 15)) return false;
-    unsigned x = (off >> 1) & 1023, y = (off - V2_LFB) >> 11;
-    if (x + 1 >= s.width || y >= s.height) return false;
-    if (y % s.step != s.phase) {
-        *dest = NULL;
-        return write;
-    }
-    unsigned buf = c->front ^ !!(fmt & (write ? 16 : 64)) ^ (write && c->pending);
-    if (write ? (fmt & 15) == 15 : (fmt & V2_READ_Z) != 0) {
-        if (s.words > V2_WORDS / 3) return false;
-        buf = 2;
-    }
-    *dest = c->frame + v2_index(&s, buf, x, y);
-    return true;
-}
-
-static inline void v2_lfb_store(V2Card *c, uint16_t *p, uint32_t value, unsigned pixels)
-{
-    p[0] = (uint16_t)value;
-    p[1] = (uint16_t)(value >> 16);
-    c->stores += 2;
-    if (!(c->reg[V2_LFB_MODE/4] & 15)) {
-        v2_count(c, V2_PIX_OUT, pixels);
-        ++c->generation[c->front ^ !!(c->reg[V2_LFB_MODE/4] & 16) ^ c->pending];
-    }
-}
-
-static bool v2_linear(V2Card *c, unsigned off, bool write, uint32_t *value)
-{
-    uint16_t *p;
-    if (!v2_lfb_target(c, off, write, &p)) return false;
-    if (!p) return true;
-    if (write) v2_lfb_store(c, p, *value, 2);
-    else *value = p[0] | ((uint32_t)p[1] << 16);
-    return true;
-}
+#include "lfb.h"
 
 static uint16_t *v2_tex_target(V2Card *c, unsigned off)
 {
@@ -674,7 +632,7 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
         c->downloads += 2;
         return true;
     }
-    if (off >= V2_LFB) return v2_linear(c, off, true, &val);
+    if (off >= V2_LFB) return v2_lfb_write(c, off, val, UINT32_MAX);
     if (off & 0x300000) return false;
     unsigned chip = (off >> 10) & 15, reg = off & 1023;
     if (reg == V2_TEX_MODE || (reg >= V2_TEX_BASE && reg <= V2_TREX1)) {
@@ -780,7 +738,7 @@ static bool v2_put(V2Card *c, unsigned off, uint32_t val)
 static bool v2_get(V2Card *c, unsigned off, uint32_t *value)
 {
     if (off & 3 || off >= V2_TEX || off == V2_CMD_BUMP) return false;
-    if (off >= V2_LFB) return v2_linear(c, off, false, value);
+    if (off >= V2_LFB) return v2_lfb_read(c, off, value);
     if (off >= 1024) return false; // v2_target_count already arbitrated this read
     if (off == V2_INIT2 && (c->pci & V2_DAC_REMAP)) {
         *value = c->dac.latch;
@@ -819,7 +777,8 @@ static unsigned v2_target_count(const V2Card *cards, unsigned count, uint32_t ad
     // rows without switching PCI register ownership in between.
     if (!write && count == 2 && page == cards[0].base &&
         (address & 0xc00000u) == V2_LFB && v2_linked(cards, cards+1))
-        return 1u << ((address >> 11) & 1u);
+        return 1u << (v2_lfb_y(cards, (address & 0x3fffffu) >> 11,
+                               cards->reg[V2_LFB_MODE/4] & V2_LFB_FLIP) & 1u);
     for (unsigned i = 0; i < count; ++i) {
         const V2Card *c = cards + i;
         if (!c->enabled || !c->base) continue;

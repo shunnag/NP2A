@@ -891,6 +891,7 @@ static void filter_scene(const char *dump)
 
 #include "video-test.inc"
 #include "upload-test.inc"
+#include "lfb-test.inc"
 #include "fog-test.inc"
 #include "direct-test.inc"
 

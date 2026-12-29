@@ -31,7 +31,7 @@ static bool v2_download(V2Card *c, unsigned space, unsigned count)
     if (space == 3 && count > (0x20000u - (offset & 0x1ffffu)) / 4) return false;
     unsigned base = port + offset;
     for (unsigned i = 0; i < count; ++i) {
-        uint16_t *target;
+        V2Lfb target;
         if (space == 3) {
             unsigned pos;
             if (!v2_tex_target(c, base + i*4) && !v2_tex_destination(c, base + i*4, &pos)) return false;

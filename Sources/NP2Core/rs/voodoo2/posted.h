@@ -44,12 +44,7 @@ static bool v2_execute(V2Card *c, unsigned off, uint32_t data, uint32_t mask)
                 old |= (uint32_t)v2_tex_byte(c, unit, pos+i) << (8*i);
             old = v2_download_lanes(c->lod[unit], old);
         } else if (off >= V2_LFB) {
-            uint16_t *p;
-            if (!v2_lfb_target(c, off, true, &p) || !p) return false;
-            old = p[0] | ((uint32_t)p[1] << 16);
-            unsigned pixels = !!(mask & 0xffffu) + !!(mask >> 16);
-            v2_lfb_store(c, p, (old & ~mask) | (data & mask), pixels);
-            return true;
+            return v2_lfb_write(c, off, data, mask);
         } else if (off < 1024) old = c->reg[off/4];
         else return false;
         data = (old & ~mask) | (data & mask);
