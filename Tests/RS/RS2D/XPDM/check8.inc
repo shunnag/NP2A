@@ -1,6 +1,7 @@
 /* Exercise the guest-address packet path without an OS. Deliberately
  * use unaligned, discontiguous pages and verify both planes.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include "test-wrap8.inc"
 #include "model8.inc"
 #include "test-program8.inc"
 #include "test-program20.inc"
@@ -888,6 +889,7 @@ static void integrated_gpu(void)
     assert(!nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES4, 4));
     assert(!nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4));
     assert(!nd2_features5(0, ND2_CUBE_ANISOTROPY));
+    assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY, ND2_COORD_WRAP));
     assert(!nd2_features5(UINT32_MAX, ND2_CUBE_ANISOTROPY));
     assert(!nd2_features5(ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA, ND2_CUBE_ANISOTROPY));
     assert(!nd2_features5(ND2_FEATURE_TAG5, ND2_CUBE_ANISOTROPY));
@@ -946,6 +948,7 @@ static void integrated_gpu(void)
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4, 0);
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES4, 4, 0);
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4, 0);
+    assert(nd2_features5(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4), ND2_COORD_WRAP));
     assert(nd2_features5(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4), ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY));
     nd2_write(&d, ND2_CONTROL + ND2_STATS_CONTROL, 4, ND2_STATS_START);
     assert(!d.counting_pixels);
@@ -1122,6 +1125,7 @@ static void stream_test(V2Card *pair, unsigned cards)
 {
     wide_dimensions();
     check_address_modes();
+    check_wrap();
     screen_sets8();
 
     long_indices();

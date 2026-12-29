@@ -200,7 +200,7 @@ static bool rs8_screen_layout(RS8Context *ctx, const RS8Packet *q, unsigned mask
     if (!rs8_screen_offsets(q, offset)) return false;
     for (unsigned j = 0; j < RS8_PS20_COORDS; ++j) {
         if (!(mask & (1u << j))) continue;
-        unsigned coord = coord_set[j];
+        unsigned coord = rs8_coord_index(coord_set[j]);
         if (coord >= sets) return false;
         ctx->tex_offset[j] = offset[coord];
         ctx->tex_size[j] = offset[coord + 1] - offset[coord];
@@ -404,6 +404,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
     } else if (ps->model20 == 2 || !rs8_skin_open(saved ? NULL : d, &ctx, &skin, q) ||
                !rs8_camera_stages(&ctx, &dual->model.tl, q, &dual->second,
                                   &state->triple.third, &call->pixel.fourth, ps->program.coords, ps)) goto fail;
+    uint64_t wrap = rs8_wrap_inputs(ps);
     if (!rs8_ps_grow(batch, q->count)) goto fail;
     RS8Reader reader = {.d = d};
     ix = size ? malloc(size) : NULL;
@@ -451,6 +452,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
             reject &= cache[slot].outside;
         }
         if (discard) continue;
+        if (wrap) rs8_wrap_attributes(wrap, uv[0], 3);
         if (!screen) {
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
             mask = rs8_prepare_clip(&ctx, clip[0], mask);

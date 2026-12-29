@@ -587,6 +587,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     assert(object8(d, &model) == ND2_OK);
     q->op = RS8_MODEL;
     model_reuse(model);
+    model_wrap(model);
     model_clip_attributes();
     model_line_colors();
     model_clip_w_range();

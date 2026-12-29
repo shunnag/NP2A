@@ -239,6 +239,7 @@ static bool rs8_screen_offsets(const RS8Packet *q, unsigned offset[9])
 
 static inline void rs8_screen_uv(float *uv, const uint8_t *src, const unsigned offset[9], unsigned set)
 {
+    set = rs8_coord_index(set);
     // The destination has already been zeroed. A 1D set supplies U only.
     if (offset[set+1] - offset[set] == 4) memcpy(uv, src + offset[set], 4);
     else memcpy(uv, src + offset[set], 8);
@@ -453,10 +454,10 @@ static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigne
 
 static inline bool rs8_screen_coords(const RS8Image *image, const RS8Stage *stage, unsigned sets)
 {
-    if (!image->levels || stage->coord < sets) return true;
+    if (!image->levels || rs8_coord_index(stage->coord) < sets) return true;
     // Software T&L can omit TEXCOORD entirely for a constant texture.
     // With one texel and no border every sample returns that texel.
-    return !sets && stage->coord < 8 && image->levels == 1 && image->width == 1 && image->height == 1 &&
+    return !sets && rs8_coord_index(stage->coord) < 8 && image->levels == 1 && image->width == 1 && image->height == 1 &&
            (stage->u & 255u) != 4 && (stage->v & 255u) != 4;
 }
 
@@ -467,6 +468,8 @@ static inline bool rs8_screen_layers(const RS8Packet *q, const RS8Layer *next, c
            (!next || rs8_screen_coords(&next->image, &next->stage, sets)) &&
            (!third || rs8_screen_coords(&third->image, &third->stage, sets));
 }
+
+#include "wrap8.h"
 
 // Validate an entire draw before touching either frame buffer. No pointer
 // into a CPU page survives this function, even if the draw is deferred.
@@ -485,6 +488,7 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
     uint8_t *ix = (uint8_t *)verts + out;
     RS8Reader reader = {.d = d};
     if (size && !rs8_read(d, ix, q->indices, size)) goto bad;
+    unsigned wrap = rs8_wrap_layers(q, next, third);
     // Cap worst-case overdraw independently of the vertex/index byte cap.
     unsigned budget = 128 * 1024 * 1024, visible = 0;
     for (unsigned j = 0; j < q->count; ++j) {
@@ -495,6 +499,7 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
             if (!rs8_decode_vertex(v + i, q, next, third, &reader, n, offset, &discard)) goto bad;
         }
         if (discard) continue;
+        if (wrap) rs8_wrap_screen(wrap, v);
         bool keep;
         if (!rs8_face(q, v, &budget, &keep)) goto bad;
         visible += keep;

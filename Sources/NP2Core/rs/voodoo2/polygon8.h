@@ -184,6 +184,7 @@ static bool rs8_polygon_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS
             if (!wire && !rs8_fill_size(ctx, point, src, lo, hi, scale, sizes+k)) goto done;
         }
         if (discard) continue;
+        if (ctx->wrap) rs8_wrap_attributes(ctx->wrap, uv[0], 3);
         if (!screen) {
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
             RS8Clip first = clip[0][0];

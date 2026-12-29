@@ -30,6 +30,7 @@ typedef struct {
     float power, fog_start, fog_end, density, z0, z1;
     unsigned tex_offset[RS8_PS20_COORDS], tex_size[RS8_PS20_COORDS];
     unsigned generate[RS8_PS20_COORDS], transform[RS8_PS20_COORDS], layers, sampled;
+    uint64_t wrap;
     bool lit, normal_needed;
     const RS8VS *program;
     RS8Skin *skin;
@@ -234,7 +235,7 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         if (fourth ? !(coords & (1u << i)) : !(i ? extra->layer.image.levels : q->image.levels)) continue;
         c->sampled |= 1u << i;
         unsigned coord = i >= 4 ? rs8_ps_map(ps, i)->stage.coord : i ? extra->layer.stage.coord : q->style.stage.coord;
-        unsigned gen = coord >> 16, matrix = i >= 6 ? wide->transform[i-6] :
+        unsigned gen = rs8_coord_index(coord) >> 16, matrix = i >= 6 ? wide->transform[i-6] :
             i >= 4 ? ps->transform[i-4] : i ? extra->transform : t->transform;
         // The transform uses the component count. For ps_1_4 and
         // ps_2_0, only a shader instruction may request a divide.
@@ -937,6 +938,22 @@ typedef struct {
     unsigned start, end, written, cost, capacity;
 } RS8Span;
 
+static void rs8_wrap_clip(unsigned mask, RS8Clip *v)
+{
+    // The first two layers occupy xy and zw of the same vector.
+    unsigned axes = (mask & 3) | ((mask >> 2) & 12);
+    for (unsigned i = 0; i < 4; ++i) {
+        if (!(axes & (1u << i))) continue;
+        RS8Vec p = rs8_unwrap(v[0].uv[i], v[1].uv[i], v[2].uv[i]);
+        for (unsigned k = 0; k < 3; ++k) v[k].uv[i] = p[k];
+    }
+    for (unsigned i = 0; i < 2; ++i) {
+        if (!(mask & (0x100u << i))) continue;
+        RS8Vec p = rs8_unwrap(v[0].uv2[i], v[1].uv2[i], v[2].uv2[i]);
+        for (unsigned k = 0; k < 3; ++k) v[k].uv2[i] = p[k];
+    }
+}
+
 static bool rs8_project_span(RS8Span *span, ND2 *d)
 {
     const RS8Context *ctx = span->ctx;
@@ -951,7 +968,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
     // Keep separate tags: two corners can collide in the clip cache.
     unsigned ready[CACHE] = {0};
     RS8Vertex screen[CACHE];
-    bool reuse = q->style.shade != 1 && (ix || q->primitive != RS8_SINGLE);
+    bool reuse = !ctx->wrap && q->style.shade != 1 && (ix || q->primitive != RS8_SINGLE);
     RS8Reader reader = {.d = d};
     unsigned budget = RS8_AREA_LIMIT, visible = 0, capacity = span->end - span->start;
     if (span->capacity) capacity = span->capacity;
@@ -984,6 +1001,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             temp[0][i] = *v;
         }
         if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
+        if (ctx->wrap) rs8_wrap_clip((unsigned)ctx->wrap, temp[0]);
         mask = rs8_prepare_clip(ctx, temp[0], mask);
         if (reuse && !mask && visible < capacity) {
             RS8Vertex *v = vertices + 3 * visible;
@@ -1122,6 +1140,7 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
         free(skin.palette);
         return NULL;
     }
+    ctx.wrap = rs8_wrap_layers(q, next ? &next->layer : NULL, third ? &third->layer : NULL);
     // Lit vertices generate their own secondary color even when
     // there was none in the input stream.
     if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;

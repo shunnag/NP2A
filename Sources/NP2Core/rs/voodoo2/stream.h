@@ -186,6 +186,15 @@ typedef struct {
     unsigned u, v, mag, min, mip, coord;
 } RS8Stage;
 
+// The upper nibble is negotiated independently of TEXCOORDINDEX.
+// The fixed-size packet and the generated-coordinate selector are unchanged.
+static inline unsigned rs8_coord_index(unsigned coord) { return coord & 0x0fffffffu; }
+static inline unsigned rs8_wrap_flags(const RS8Stage *s) { return s->coord >> 28; }
+static inline void rs8_set_wrap(RS8Stage *s, unsigned flags)
+{
+    s->coord = rs8_coord_index(s->coord) | ((flags & 15u) << 28);
+}
+
 // Keep the original stage and draw packet sizes. The low bytes of
 // ARG1/ARG2 still hold the public arguments. ARG0, RESULTARG and the
 // per-stage ARGB colour live in their otherwise unused upper bits.

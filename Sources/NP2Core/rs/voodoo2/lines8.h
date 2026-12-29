@@ -251,6 +251,7 @@ static bool rs8_line_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PS
             }
         }
         if (discard) continue;
+        if (ctx->wrap) rs8_wrap_attributes(ctx->wrap, uv, 2);
         if (!screen) {
             RS8Clip first = p[0];
             if (!rs8_clip_line(ctx, p, uv)) continue;

@@ -142,6 +142,9 @@ static bool rs8_expand_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8
                !rs8_camera_stages(&ctx, t, q, &layers->second, &draw->triple.third,
                                   &call->shader.pixel.fourth, mask, ps)) return false;
     if (!program && !ctx.lit && !(q->fvf & 128)) q->style.specular = 0;
+    if (fill || line)
+        ctx.wrap = ps ? rs8_wrap_inputs(ps) :
+                   rs8_wrap_layers(q, dual ? &layers->second.layer : NULL, triple ? &draw->triple.third.layer : NULL);
     if (fill) {
         ctx.sampled = mask;
         return !source && rs8_polygon_source(d, q, batch, ps, &ctx, program ? &vs : NULL, screen, p, lo, hi, scale);
