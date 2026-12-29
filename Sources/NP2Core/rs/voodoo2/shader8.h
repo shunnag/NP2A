@@ -430,6 +430,18 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline bool varyingLod(I &im, S &s) {
         return rs8_lod_varies(im.levels, s.mip, s.minFilter, s.mag);
     }
+    // Coverage and early depth tests can mask the other fragment in a
+    // quad. Use the unmodified source footprint for both neighbour reads.
+    template<class I, class S, class M>
+    inline float4 bumpGradient(device const uchar *ram, I &im, S &s, M &m, uint2 xy,
+                               float2 uv, float4 t, float lod, float4 source, float4 surface) {
+        float2 u = uv + ((xy.x & 1) ? -source.xy : source.xy);
+        float2 v = uv + ((xy.y & 1) ? -source.zw : source.zw);
+        float4 across = filteredGrad(ram, im, s, u, lod, source);
+        float4 down = filteredGrad(ram, im, s, v, lod, source);
+        float4 matrix = float4(m.bump[0], m.bump[1], m.bump[2], m.bump[3]);
+        return rs8_bump_gradient(surface, matrix, t, across, down, xy.x, xy.y);
+    }
     // The compute path also counts PCI board events. The render path
     // runs exactly this depth, pixel-program and blend math in tile memory.
     template<class F, class M>
@@ -600,10 +612,14 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                                   float2(v[2].u2, v[2].v2), m.third.width, m.third.height);
                 }
             }
+            bool bump1 = !baseOnly && !tintARGB && (s.t.color == 22 || s.t.color == 23) &&
+                         varyingLod(m.second, m.t1);
+            bool bump2 = !baseOnly && !tintARGB && (m.t1.color == 22 || m.t1.color == 23) &&
+                         varyingLod(m.third, m.t2);
             float4 g0 = 0.f, g1 = 0.f, g2 = 0.f;
-            if (!tintARGB && s.t.minFilter > 3) g0 = rs8_quad_gradient(step, u0.xy, u1.xy, u2.xy);
-            if (!baseOnly && !tintARGB && m.t1.minFilter > 3) g1 = rs8_quad_gradient(step, u0.zw, u1.zw, u2.zw);
-            if (!baseOnly && !tintARGB && m.t2.minFilter > 3)
+            if (!tintARGB && (s.t.minFilter > 3 || bump1)) g0 = rs8_quad_gradient(step, u0.xy, u1.xy, u2.xy);
+            if (!baseOnly && !tintARGB && (m.t1.minFilter > 3 || bump1 || bump2)) g1 = rs8_quad_gradient(step, u0.zw, u1.zw, u2.zw);
+            if (!baseOnly && !tintARGB && (m.t2.minFilter > 3 || bump2))
                 g2 = rs8_quad_gradient(step, float2(v[0].u2, v[0].v2), float2(v[1].u2, v[1].v2),
                                        float2(v[2].u2, v[2].v2));
             if (!affine) {
@@ -642,6 +658,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 if (s.t.alpha == 2) src.w = t.w;
                 src = saturate(src);
             } else if (s.t.color == 22 || s.t.color == 23) {
+                if (bump1) {
+                    g1 = bumpGradient(ram, m.image, s.t, m, xy, uv.xy, t, lod, g0, g1);
+                    lod1 = rs8_gradient_lod(g1, m.second.width, m.second.height);
+                }
                 uv.z += t.x * m.bump[0] + t.y * m.bump[2];
                 uv.w += t.x * m.bump[1] + t.y * m.bump[3];
                 if (s.t.color == 23) light = saturate(t.z * m.bump[4] + m.bump[5]);
@@ -672,6 +692,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                         float2(v[2].u2, v[2].v2));
                     light = 1.0f;
                     if (bump) {
+                        if (bump2) {
+                            g2 = bumpGradient(ram, m.second, m.t1, m, xy, uv.zw, other, lod1, g1, g2);
+                            lod2 = rs8_gradient_lod(g2, m.third.width, m.third.height);
+                        }
                         tc.x += other.x * m.bump[0] + other.y * m.bump[2];
                         tc.y += other.x * m.bump[1] + other.y * m.bump[3];
                         if (m.t1.color == 23) light = saturate(other.z * m.bump[4] + m.bump[5]);

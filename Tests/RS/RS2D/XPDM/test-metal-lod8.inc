@@ -1,6 +1,125 @@
 // Check the mip selection against a rational texture coordinate, not
 // against another renderer. Each level has its own solid grey value.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// The base coordinates of the environment are either constant or
+// advance by two texels per pixel. In the right half the bump either
+// creates or cancels this slope across each 2x2 pixel quad.
+static void bump_mips(unsigned mode, unsigned path)
+{
+    enum { W=16, H=16, Faces=192 };
+    bool middle = mode & 1, vertical = mode & 2, cancel = mode & 4, luminance = mode & 8;
+    bool model = path >= 4, repeated = (mode & 32) != 0, linear = (mode & 16) || repeated;
+    uint8_t *ram = calloc(1, XPDM_BYTES), *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = (uint32_t *)ram, .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES), .gpu_capacity = 1};
+    assert(input && ram && d.gpu && !rs8_pending());
+    d.state.address = 0x100001;
+    d.state.active = ND2_XRGB;
+    RS8Triple call = {0};
+    RS8Model *m = &call.env.dual.model;
+    RS8Packet *q = &m->packet;
+    RS8Stage stage = {.color=2, .color1=2, .color2=1, .alpha=2, .alpha1=2,
+                      .u=3, .v=3, .min=1, .mag=1, .mip=1};
+    RS8Layer bump = {.image={.width=W, .height=H, .levels=1, .format=RS8_X8L8V8U8,
+                             .offset={XPDM_HEAP}, .pitch={4*W}}, .stage=stage};
+    bump.stage.color = luminance ? RS8_BUMP_LUMINANCE : RS8_BUMP;
+    if (linear) bump.stage.mag = bump.stage.min = 2;
+    if (repeated) bump.stage.u = bump.stage.v = 1;
+    RS8Layer env = {.image={.width=8, .height=8, .levels=1, .format=RS8_8888,
+                            .offset={XPDM_HEAP+1024}, .pitch={32}}, .stage=stage};
+    env.stage.coord = 1;
+    env.stage.mip = repeated ? 3 : 2;
+    assert(rs8_append_level(&env.image, XPDM_HEAP+1280, 16));
+    for (unsigned j=0; j<W*H; ++j) {
+        unsigned i = vertical ? j/W : j%W;
+        ((uint32_t *)(ram+XPDM_HEAP))[j] = 0xff0000u | (j%W >= W/2 && (i&1) ? 127 : 0);
+    }
+    for (unsigned j=0; j<80; ++j)
+        ((uint32_t *)(ram+XPDM_HEAP+1024))[j] = j<64 ? 0xffff0000 : 0xff00ff00;
+    RS8Layer base = bump;
+    if (middle) {
+        base = (RS8Layer){.image={.width=1, .height=1, .levels=1, .format=RS8_8888,
+                                  .offset={XPDM_HEAP+1344}, .pitch={4}}, .stage=stage};
+        memset(ram+XPDM_HEAP+1344, 0xff, 4);
+        call.env.dual.second.layer = bump;
+        call.third.layer = env;
+    } else call.env.dual.second.layer = env;
+    float matrix[6] = {0,0,0,0,.5f,0};
+    matrix[vertical] = cancel ? -.25f : linear && !repeated ? .24f : .25f;
+    memcpy(middle ? call.middle_bump : call.env.bump, matrix, sizeof matrix);
+    unsigned stride = model ? 28 : 32;
+    *q = (RS8Packet){.op=middle ? (model ? RS8_TRIPLE_MODEL : RS8_TRIPLE) : (model ? RS8_ENV_MODEL : RS8_ENV),
+        .version=RS8_VERSION_XRGB, .cards=1, .size=sizeof *q, .width=W, .height=H,
+        .primitive=RS8_SINGLE, .vertices=0x101000, .indices=0x102000, .index_stride=6,
+        .count=model ? Faces : 2, .stride=stride, .bytes=4*stride, .fvf=model ? 0x202 : 0x204,
+        .style={.cull=1, .shade=2, .stage=base.stage}, .image=base.image};
+    m->tl = (RS8Transform){.width=W, .height=H, .far_z=0x3f800000};
+    for (unsigned i=0; i<4; ++i)
+        m->tl.world[5*i] = m->tl.view[5*i] = m->tl.projection[5*i] = 0x3f800000;
+    assert(sizeof call + 1 <= 4096);
+    memcpy(input+1, &call, sizeof call);
+    const uint16_t indices[] = {0,1,2, 2,1,3};
+    memcpy(input+8192, indices, sizeof indices);
+    for (unsigned i=0; i<4; ++i) {
+        float x = (i&1) ? W : 0, y = (i&2) ? H : 0;
+        float p[] = {model ? x*(2.f/W)-1 : x, model ? 1-y*(2.f/H) : y, .25f, 1.f};
+        float uv[] = {(x+.5f)/W, (y+.5f)/H, cancel && !vertical ? x*.25f : .25f,
+                       cancel && vertical ? y*.25f : .25f};
+        if (linear) {
+            // Keep the projected edge in the same 1/256-pixel cell.
+            // A 1/8 texel shift makes the interior bump step 3/4.
+            p[0] -= x ? (model ? .0002f : .0016f) : 0.f;
+            p[1] += y ? (model ? .0002f : -.0016f) : 0.f;
+            uv[vertical] += .125f/W;
+            if (repeated) {
+                // Advance by 15 extra float steps across the whole quad.
+                // Subtracting adjacent rounded UVs would lose part of this
+                // slope and change the mixture of red and green.
+                uv[vertical] += 512.f + ((vertical ? y : x) ? 15 * 0x1p-14f : 0.f);
+            }
+        }
+        memcpy(input+4096+i*stride, p, stride-sizeof uv);
+        memcpy(input+4096+i*stride+stride-sizeof uv, uv, sizeof uv);
+    }
+    RS8Target r;
+    assert(rs8_target(&r, NULL, 1, &d, q));
+    RS8Stats before = rs8_stats;
+    v2_unavailable = path == 0;
+    compute_only = path == 2;
+    mesh_error = path == 5;
+    fail = path == 3;
+    failed = false;
+    unsigned result = rs8_issue(&d, NULL, 1);
+    assert(result == ND2_OK && rs8_pending() == (path != 0));
+    assert(!!rs8_queue.mesh_bytes == model);
+    memset(input, 0xcc, MESH8_DATA);
+    memset(ram+XPDM_HEAP, 0xcc, 1360);
+    rs8_flush();
+    assert(failed == fail && rs8_stats.replays == before.replays + (fail || mesh_error));
+    assert(rs8_stats.refused == before.refused);
+    v2_unavailable = compute_only = fail = mesh_error = false;
+    static uint32_t reference[W*H];
+    unsigned errors = 0;
+    for (unsigned y=0; y<H; ++y) for (unsigned x=0; x<W; ++x) {
+        unsigned at = y*r.view[0].stride + x;
+        uint32_t rgb = r.view[0].xrgb[at] & 0xffffff;
+        uint32_t expected = (luminance ? 128u : 255u) << (((x >= W/2) != cancel) ? 8 : 16);
+        if (repeated && x >= W/2) {
+            // The two levels must both contribute. Compare the exact
+            // trilinear weights to the CPU path, run first for this mode.
+            assert((rgb >> 16) > 80 && ((rgb >> 8) & 255) > 80 && !(rgb & 255));
+            if (!path) reference[y*W+x] = rgb;
+            expected = reference[y*W+x];
+        }
+        if (rgb != expected && ++errors <= 2)
+            fprintf(stderr,"Bump %u path %u at %u,%u: %06x expected %06x\n", mode,path,x,y,rgb,expected);
+    }
+    assert(!errors);
+    free(input);
+    free(ram);
+    free(d.gpu);
+}
+
 // One component stays constant on the final texel of a 4096-texel
 // row. A one-ULP drift at this repeat wraps around to black. Exercise
 // each texture stage both with and without perspective division.

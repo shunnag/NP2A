@@ -365,7 +365,7 @@
                 z = encodeDepth(m, shaderDepth);
                 if (!m.depth.d24s8 && !compare(s.compareZ, z, pixel.value.y)) return pixel;
             }
-        } else src = meshLayers(v.diffuse, v.secondary, v.t0.xy, v.t1.xy, v.t2.xy, g, m, ram);
+        } else src = meshLayers(v.diffuse, v.secondary, v.t0.xy, v.t1.xy, v.t2.xy, g, m, ram, uint2(v.position.xy));
         return meshFinish(m, pixel, src, v.secondary, v.position, z, v.wide, !front);
     }
     )

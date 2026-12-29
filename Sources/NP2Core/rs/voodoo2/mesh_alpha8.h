@@ -387,11 +387,17 @@
         float4 step = affine ? float4(t.y, -u.y, -t.x, u.x) * (65536.f * inverse) :
             rs8_quad_steps(uint(point.x) >> 8, uint(point.y) >> 8, float4(w, 0.f), rhw, u.x, u.y, t.x, t.y,
                            65536.f * inverse);
-        if (directDXT5 || (m.image.levels > 1 && (m.s.t.mip & 3u) == 2))
+        // A bump map with just one level can still select a mip on
+        // the next stage. Use the same snapped plane for both slopes.
+        bool bump1 = !directDXT5 && !tintARGB && (m.s.t.color == 22 || m.s.t.color == 23) &&
+                     varyingLod(m.second, m.t1);
+        bool bump2 = !directDXT5 && !tintARGB && (m.t1.color == 22 || m.t1.color == 23) &&
+                     varyingLod(m.third, m.t2);
+        if (directDXT5 || bump1 || (m.image.levels > 1 && (m.s.t.mip & 3u) == 2))
             g.a = rs8_quad_gradient(step, a.uv, first.uv, last.uv);
-        if (m.second.levels > 1 && (m.t1.mip & 3u) == 2)
+        if (bump1 || bump2 || (m.second.levels > 1 && (m.t1.mip & 3u) == 2))
             g.b = rs8_quad_gradient(step, a.uv1, first.uv1, last.uv1);
-        if (m.third.levels > 1 && (m.t2.mip & 3u) == 2)
+        if (bump2 || (m.third.levels > 1 && (m.t2.mip & 3u) == 2))
             g.c = rs8_quad_gradient(step, a.uv2, first.uv2, last.uv2);
         // Reuse the snapped weights for opaque textures too. Even a
         // one-ULP change in the sample position can cross a rounding
@@ -469,7 +475,7 @@
             float unused = 0.f;
             color = v.diffuse;
             if (!rs8_ps_pixel(ram, ps, tc, lod, grad, &color, v.secondary, &unused)) return pixel;
-        } else color = meshLayers(v.diffuse, v.secondary, v.uv, v.uv1, v.uv2, g, m, ram);
+        } else color = meshLayers(v.diffuse, v.secondary, v.uv, v.uv1, v.uv2, g, m, ram, uint2(v.position.xy));
         return meshFinish(m, pixel, color, v.secondary, v.position, z, v.wide, !front);
     }
 

@@ -310,19 +310,18 @@
     template<class I, class S>
     inline float vsLod(float4 g, I &im, S &s) {
         if (!rs8_lod_varies(im.levels, s.mip, s.minFilter, s.mag)) return 0.f;
-        float2 size = float2(im.width, im.height);
-        float2 dx = g.xy * size, dy = g.zw * size;
-        return rs8_footprint_lod(max(dot(dx,dx), dot(dy,dy)));
+        return rs8_gradient_lod(g, im.width, im.height);
     }
     inline float4 meshLayers(float4 diffuse, float4 second, float2 uv, float2 uv1, float2 uv2,
-                             Gradients g, constant Material &m, device const uchar *ram) {
+                             Gradients g, constant Material &m, device const uchar *ram, uint2 xy) {
         constant Style &s = m.s;
         float4 src = diffuse;
         if (variant == 7 || !activeStage(m.image) || s.t.color == 1) return src;
         float4 factor = rgba(s.factor);
         float4 temp = 0.f;
         float lod1 = vsLod(g.b, m.second, m.t1), lod2 = vsLod(g.c, m.third, m.t2);
-        float4 t = filteredGrad(ram, m.image, s.t, uv, vsLod(g.a, m.image, s.t), g.a);
+        float lod = vsLod(g.a, m.image, s.t);
+        float4 t = filteredGrad(ram, m.image, s.t, uv, lod, g.a);
         if (tintARGB) {
             float4 c = t * diffuse;
             if (s.t.alpha == 2) c.w = t.w;
@@ -330,6 +329,10 @@
         }
         float light = 1.f;
         if (s.t.color == 22 || s.t.color == 23) {
+            if (varyingLod(m.second, m.t1)) {
+                g.b = bumpGradient(ram, m.image, s.t, m, xy, uv, t, lod, g.a, g.b);
+                lod1 = rs8_gradient_lod(g.b, m.second.width, m.second.height);
+            }
             uv1.x += t.x*m.bump[0] + t.y*m.bump[2];
             uv1.y += t.x*m.bump[1] + t.y*m.bump[3];
             if (s.t.color == 23) light = saturate(t.z*m.bump[4] + m.bump[5]);
@@ -339,6 +342,10 @@
         other.rgb *= light;
         light = 1.f;
         if (m.t1.color == 22 || m.t1.color == 23) {
+            if (varyingLod(m.third, m.t2)) {
+                g.c = bumpGradient(ram, m.second, m.t1, m, xy, uv1, other, lod1, g.b, g.c);
+                lod2 = rs8_gradient_lod(g.c, m.third.width, m.third.height);
+            }
             uv2.x += other.x*m.bump[0] + other.y*m.bump[2];
             uv2.y += other.x*m.bump[1] + other.y*m.bump[3];
             if (m.t1.color == 23) light = saturate(other.z*m.bump[4] + m.bump[5]);
@@ -363,7 +370,7 @@
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
         if (!m.depth.d24s8 && s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
         float4 second = v.secondary;
-        float4 src = meshLayers(v.diffuse, second, v.uv, v.uv1, v.uv2, g, m, ram);
+        float4 src = meshLayers(v.diffuse, second, v.uv, v.uv1, v.uv2, g, m, ram, uint2(v.position.xy));
         return meshFinish(m, pixel, src, second, v.position, z, v.wide, back);
     }
     fragment RasterColor rs8MeshFragment(MeshInput v [[stage_in]], RasterColor pixel,

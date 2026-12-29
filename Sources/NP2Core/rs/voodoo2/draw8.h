@@ -626,6 +626,27 @@ static inline bool rs8_far_plane(const RS8Target *r, const RS8Vertex *v)
            (v[0].far_z > 0.f || v[1].far_z > 0.f || v[2].far_z > 0.f);
 }
 
+// Evaluate the two other texels with the original bump-map footprint.
+// They belong to the same face even if depth rejected those neighbours.
+static RS8Color rs8_bump_filter(const RS8Target *r, const RS8Vertex *v, RS8Color step, unsigned layer,
+                                unsigned x, unsigned y, RS8UV uv, RS8Color t, float lod, RS8UV displaced)
+{
+    const RS8Image *im = layer ? &r->next.image : &r->q->image;
+    const RS8Stage *s = layer ? &r->next.stage : &r->q->style.stage;
+    const RS8Layer *env = layer ? &r->third : &r->next;
+    RS8Color source = rs8_quad_gradient(step, rs8_uv(v, layer), rs8_uv(v+1, layer), rs8_uv(v+2, layer));
+    ++layer;
+    RS8Color surface = rs8_quad_gradient(step, rs8_uv(v, layer), rs8_uv(v+1, layer), rs8_uv(v+2, layer));
+    RS8UV u = uv + ((x & 1) ? -source.xy : source.xy);
+    RS8UV w = uv + ((y & 1) ? -source.zw : source.zw);
+    RS8Color across = rs8_filter_grad(r->ram, im, s, u, lod, source, 0.f);
+    RS8Color down = rs8_filter_grad(r->ram, im, s, w, lod, source, 0.f);
+    RS8Color matrix = {r->bump[0], r->bump[1], r->bump[2], r->bump[3]};
+    RS8Color g = rs8_bump_gradient(surface, matrix, t, across, down, x, y);
+    float level = rs8_gradient_lod(g, env->image.width, env->image.height);
+    return rs8_filter_grad(r->ram, &env->image, &env->stage, displaced, level, g, 0.f);
+}
+
 // A bump stage changes only the following lookup. CURRENT keeps the
 // previous colour, including the base layer of a three-stage material.
 static RS8UV rs8_perturb(RS8UV uv, RS8Color t, const float m[6], unsigned op, float *light)
@@ -722,6 +743,10 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
     bool vary0 = !affine && rs8_lod_varies(q->image.levels, s->stage.mip, s->stage.min, s->stage.mag);
     bool vary1 = !affine && rs8_lod_varies(next->image.levels, next->stage.mip, next->stage.min, next->stage.mag);
     bool vary2 = !affine && rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
+    bool bump1 = !ps && rs8_bump(s->stage.color) &&
+                 rs8_lod_varies(next->image.levels, next->stage.mip, next->stage.min, next->stage.mag);
+    bool bump2 = !ps && rs8_bump(next->stage.color) &&
+                 rs8_lod_varies(last->image.levels, last->stage.mip, last->stage.min, last->stage.mag);
     bool packed = r->depth.d24s8 != 0;
     bool far_plane = rs8_far_plane(r, v);
     float za = far_plane ? v[0].far_z : v[0].z;
@@ -884,8 +909,10 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 else src = rs8_cascade(s->stage, factor, diffuse, src, t, second, &temp, 0);
                 if (rs8_active(&next->image)) {
                     if (vary1) lod1 = rs8_layer_lod(&next->image, v, step, 1);
-                    RS8Color other = rs8_layer_filter(r->ram, &next->image, &next->stage, location.zw,
-                                                      rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)), v, step, 1, false);
+                    RS8Color other = bump1 ?
+                        rs8_bump_filter(r, v, step, 0, x, y, location.xy, t, lod, location.zw) :
+                        rs8_layer_filter(r->ram, &next->image, &next->stage, location.zw,
+                                         rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)), v, step, 1, false);
                     other.xyz *= light;
                     bool bump = rs8_bump(next->stage.color);
                     if (!bump) src = rs8_cascade(next->stage, factor, diffuse, src, other, second, &temp,
@@ -898,7 +925,9 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                         light = 1.f;
                         if (bump) tc = rs8_perturb(tc, other, r->bump, next->stage.color, &light);
                         if (vary2) lod2 = rs8_layer_lod(&last->image, v, step, 2);
-                        RS8Color tex = rs8_layer_filter(r->ram, &last->image, &last->stage, tc, lod2, v, step, 2, false);
+                        RS8Color tex = bump2 ?
+                            rs8_bump_filter(r, v, step, 1, x, y, location.zw, other, lod1, tc) :
+                            rs8_layer_filter(r->ram, &last->image, &last->stage, tc, lod2, v, step, 2, false);
                         tex.xyz *= light;
                         src = rs8_cascade(last->stage, factor, diffuse, src, tex, second, &temp,
                                           last->image.levels ? rs8_premod(next->stage) : 0u);

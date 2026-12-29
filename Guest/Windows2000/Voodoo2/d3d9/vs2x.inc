@@ -73,7 +73,9 @@ static BOOL draw_vs2x(unsigned pass)
     static const int count[4] = {3,0,1,0};
     static const char *const names[] = {"vs_2_x branch","vs_2_x predicate","vs_2_x break"};
     static const BYTE order[] = {0,1,2,2,1,3};
-    Model v[16*6];
+    // Keep the 2304-byte grid out of mode() when this pass is inlined.
+    // The freestanding x86 test has no CRT stack probe helper.
+    static Model v[16*6];
     for (unsigned k = 0; k < 16; ++k) {
         DWORD color = (k&1 ? 0xff0000 : 0) | (k&2 ? 0xff00 : 0) |
                       (k&4 ? 0xff : 0) | (k&8 ? 0xff000000 : 0);

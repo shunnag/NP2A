@@ -18,6 +18,11 @@ enum { RS8_MIP_EXT = 0x8000, RS8_MIP_BITS = 0xfe00 };
 // after its optional 4x4 ordered perturbation.
 enum { RS8_MIP_FLOOR = 0x200, RS8_MIP_DITHER = 0x400, RS8_GLIDE_MIP_BITS = 0x600 };
 
+static inline int rs8_lod_varies(unsigned levels, unsigned mip, unsigned min_filter, unsigned mag)
+{
+    return levels && ((levels > 1 && (mip & 3u) > 1) || min_filter != mag);
+}
+
 static inline unsigned rs8_phase(unsigned x, unsigned y)
 {
     return (x & 3u) | ((y & 3u) << 2);

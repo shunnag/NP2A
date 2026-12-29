@@ -164,6 +164,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /twosidesw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /address  テクスチャ反転、境界色と補間も検査\n"
                          "A:\\RSDX9.EXE /addresssw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /bumpmip  バンプによるミップレベルの変化を検査（ソフトウェア頂点処理は /bumpmipsw）\n"
                          "A:\\RSDX9.EXE /sprite   変換済みスプライトの寸法・テクスチャ・深度を検査（ソフトウェア頂点処理は /spritesw）\n"
                          "A:\\RSDX9.EXE /psmip    ps_1_x の行列変換後と連続読み出しの縮小段を検査（ソフトウェア頂点処理は /psmipsw）\n"
                          "A:\\RSDX9.EXE /cubenpot 1辺13画素の立方体の縮小と12画素のDXT1～5の部分更新を検査（ソフトウェア頂点処理は /cubenpotsw）\n"

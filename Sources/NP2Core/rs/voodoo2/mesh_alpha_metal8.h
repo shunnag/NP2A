@@ -103,11 +103,20 @@ static bool rs8_point_mips(const RS8Image *image, const RS8Stage *s)
     return image->levels > 1 && (s->mip & 3u) == 2;
 }
 
+// The slope of a single-level source can move the next stage across
+// a minification threshold even when it blends adjacent mip levels.
+static bool rs8_bump_mips(const RS8Stage *s, const RS8Layer *next)
+{
+    const RS8Stage *env = &next->stage;
+    return rs8_bump(s->color) && rs8_lod_varies(next->image.levels, env->mip, env->min, env->mag);
+}
+
 static bool rs8_cached_coordinates(const RS8Material *m)
 {
     return (m->style.test && m->style.compare > 1 && m->style.compare < 8) ||
            rs8_point_mips(&m->image, &m->style.stage) || rs8_point_mips(&m->next.image, &m->next.stage) ||
-           rs8_point_mips(&m->third.image, &m->third.stage);
+           rs8_point_mips(&m->third.image, &m->third.stage) ||
+           rs8_bump_mips(&m->style.stage, &m->next) || rs8_bump_mips(&m->next.stage, &m->third);
 }
 
 // The transformed vertices are immutable until rs8_execute completes.

@@ -1726,6 +1726,10 @@ int main(void)
     for (unsigned i = 0; i < 12; ++i) mesh_alpha_perspective(i & 1, i & 2, i >= 4, i < 8, false);
     for (unsigned i = 0; i < 8; ++i) mesh_alpha_perspective(true, i & 1, i & 2, i & 4, true);
     puts("RS-GPU perspective alpha, D16 and D24S8: fixed and programmable vertices agree with replay");
+    for (unsigned mode = 0; mode < 36; ++mode)
+        for (unsigned path = 0; path < 6; ++path)
+            bump_mips(mode, path);
+    puts("RS-GPU: 55296 fixed-function bump mip samples exact including projected and indexed replay");
     mesh_adjacent_mips();
     for (unsigned i = 0; i < 8; ++i) mesh_program_mips(i & 3, i & 4);
     for (unsigned mode = STEP_AR; mode < STEP_PROGRAMS; ++mode) {

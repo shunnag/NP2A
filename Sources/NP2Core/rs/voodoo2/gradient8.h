@@ -70,11 +70,6 @@ static inline RS8UV rs8_affine_uv(RS8UV value, RS8UV a, RS8UV b, RS8UV c,
     return value + (coarse + tail + lost) * inverse;
 }
 
-static inline int rs8_lod_varies(unsigned levels, unsigned mip, unsigned min_filter, unsigned mag)
-{
-    return levels && ((levels > 1 && (mip & 3u) > 1) || min_filter != mag);
-}
-
 // w is the screen-space barycentric vector. D = sum(w[i] * rhw[i]).
 // For perspective weight b[i] = w[i] * rhw[i] / D, its finite difference
 // across a pixel pair is (dw[i] * rhw[i] - b[i] * dD) / D_other.
@@ -152,15 +147,33 @@ static inline RS8Color rs8_quad_gradient(RS8Color step, RS8UV uv0, RS8UV uv1, RS
     return g;
 }
 
+// The next fixed-function stage samples a texture at (uv + M*bump).
+// A displaced neighbour can create a slope or cancel the original one.
+// Input gradients run left to right and top to bottom even on odd lanes.
+static inline RS8Color rs8_bump_gradient(RS8Color surface, RS8Color matrix,
+                                        RS8Color center, RS8Color across, RS8Color down,
+                                        unsigned x, unsigned y)
+{
+    GRAD_MATH
+    RS8UV dx = (x & 1) ? center.xy - across.xy : across.xy - center.xy;
+    RS8UV dy = (y & 1) ? center.xy - down.xy : down.xy - center.xy;
+    surface.xy += dx.x * matrix.xy + dx.y * matrix.zw;
+    surface.zw += dy.x * matrix.xy + dy.y * matrix.zw;
+    return surface;
+}
+
+static inline float rs8_gradient_lod(RS8Color g, unsigned width, unsigned height)
+{
+    GRAD_MATH
+    RS8UV size = {(float)width, (float)height};
+    RS8UV dx = g.xy * size, dy = g.zw * size;
+    return rs8_footprint_lod(GRAD_MAX(dx.x*dx.x + dx.y*dx.y, dy.x*dy.x + dy.y*dy.y));
+}
+
 static inline float rs8_quad_lod(RS8Color step, RS8UV uv0, RS8UV uv1, RS8UV uv2,
                                  unsigned width, unsigned height)
 {
-    GRAD_MATH
-    RS8UV a = uv1 - uv0, b = uv2 - uv0, size = {(float)width, (float)height};
-    RS8UV dx = (a * step.x + b * step.y) * size;
-    RS8UV dy = (a * step.z + b * step.w) * size;
-    float xx = dx.x * dx.x + dx.y * dx.y, yy = dy.x * dy.x + dy.y * dy.y;
-    return rs8_footprint_lod(GRAD_MAX(xx, yy));
+    return rs8_gradient_lod(rs8_quad_gradient(step, uv0, uv1, uv2), width, height);
 }
 )
 #undef RS8_GRADIENT
