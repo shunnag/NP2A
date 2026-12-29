@@ -224,6 +224,7 @@ static bool rs8_line_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PS
     if (!rs8_line_space(batch, q->count, ps != NULL)) goto done;
     for (unsigned j = 0; j < q->count; ++j) {
         RS8LineEnd ends[2] = {0};
+        bool discard = false;
         RS8Clip p[2] = {0};
         RS8PSUV uv[2] = {0};
         for (unsigned i = 0; i < 2; ++i) {
@@ -234,7 +235,8 @@ static bool rs8_line_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PS
             if (!rs8_source(q, &reader, index, &src, split)) goto done;
             if (screen) {
                 RS8Vertex *v = &ends[i].v;
-                if (!rs8_ps_screen(ctx, q, src, ps, v, uv+i)) goto done;
+                if (!rs8_ps_screen(ctx, q, src, ps, v, uv+i, &discard)) goto done;
+                if (discard) continue;
                 if (!ctx->sampled && !rs8_eye_fog(q->style.fog) && q->style.shade != RS8_SHADE_PERSPECTIVE)
                     v->rw = 1;
                 if (!(v->rw > 1.e-18f && v->rw <= 1.e18f)) goto done;
@@ -248,6 +250,7 @@ static bool rs8_line_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PS
                 if (ctx->planes && !rs8_user_vertex(ctx, src, p+i, vs != NULL)) goto done;
             }
         }
+        if (discard) continue;
         if (!screen) {
             RS8Clip first = p[0];
             if (!rs8_clip_line(ctx, p, uv)) continue;

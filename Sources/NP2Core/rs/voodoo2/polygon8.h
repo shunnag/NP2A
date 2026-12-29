@@ -149,6 +149,7 @@ static bool rs8_polygon_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS
             if (q->style.shade == 1) edges = (edges >> 1) | ((edges & 1) << 2);
         }
         float sizes[3] = {0};
+        bool discard = false;
         for (unsigned k = 0; k < 3; ++k) {
             const uint8_t *src;
             uint8_t split[RS8_MAX_STRIDE];
@@ -159,7 +160,8 @@ static bool rs8_polygon_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS
             *tex = (RS8PSUV){0};
             if (screen) {
                 RS8Vertex *v = &poly[k].v;
-                if (!rs8_ps_screen(ctx, q, src, ps, v, tex)) goto done;
+                if (!rs8_ps_screen(ctx, q, src, ps, v, tex, &discard)) goto done;
+                if (discard) continue;
                 if (!ctx->sampled && !rs8_eye_fog(q->style.fog) && q->style.shade != RS8_SHADE_PERSPECTIVE)
                     v->rw = 1.f;
                 if (q->style.shade == 1 && k) {
@@ -181,6 +183,7 @@ static bool rs8_polygon_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS
             }
             if (!wire && !rs8_fill_size(ctx, point, src, lo, hi, scale, sizes+k)) goto done;
         }
+        if (discard) continue;
         if (!screen) {
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
             RS8Clip first = clip[0][0];

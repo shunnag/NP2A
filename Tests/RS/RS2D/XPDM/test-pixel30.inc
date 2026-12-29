@@ -184,7 +184,8 @@ static void ps_math30(ND2 *d)
     assert(!rs8_ps_layout(&ctx, &s.base, &screen));
     s.post.field[9][3] = 0x1004;
     assert(rs8_ps_layout(&ctx, &s.base, &screen));
-    assert(rs8_ps_screen(&ctx, &screen, (const BYTE *)record, &s.base, &point, &uv));
+    bool discard = false;
+    assert(rs8_ps_screen(&ctx, &screen, (const BYTE *)record, &s.base, &point, &uv, &discard) && !discard);
     assert(uv.t[2].x == -2 && uv.t[2].y == 3 && uv.t[9].w == 5);
     screen.stride = 44;
     assert(!rs8_ps_layout(&ctx, &s.base, &screen));
@@ -210,14 +211,14 @@ static void ps_math30(ND2 *d)
     assert(rs8_screen_offsets(&screen, offsets) && offsets[0] == 56 && offsets[1] == 64);
     ctx.tex_size[0] = 8;
     ctx.tex_offset[0] = offsets[0];
-    assert(rs8_ps_screen(&ctx, &screen, (const BYTE *)colors, NULL, &point, &uv));
+    assert(rs8_ps_screen(&ctx, &screen, (const BYTE *)colors, NULL, &point, &uv, &discard) && !discard);
     assert(point.diffuse == 0xffff0080 && point.secondary == 0xff400000);
     assert(point.fog == .375f && uv.t[0].x == 7 && uv.t[0].y == 8);
     s.base.model20 = 2;
     s.input = (RS8PS30Signature){0};
     s.input.semantic[1][0] = s.input.semantic[1][1] = RS8_SEM_COLOR;
     s.input.semantic[2][0] = RS8_SEM_COLOR+16;
-    assert(rs8_ps_screen(&ctx, &screen, (const BYTE *)colors, &s.base, &point, &uv));
+    assert(rs8_ps_screen(&ctx, &screen, (const BYTE *)colors, &s.base, &point, &uv, &discard) && !discard);
     assert(uv.t[1].x == 2 && uv.t[1].y == -1 && uv.t[2].x == .25f);
     // A clipped sprite must keep non-UV lanes even when packed in v9.
     RS8PSFace quad[2] = {0};

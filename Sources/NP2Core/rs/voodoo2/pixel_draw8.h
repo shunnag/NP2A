@@ -247,11 +247,11 @@ static bool rs8_ps_layout(RS8Context *ctx, const RS8PSState *ps, const RS8Packet
 
 static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8_t *src,
                           const RS8PSState *ps,
-                          RS8Vertex *v, RS8PSUV *uv)
+                          RS8Vertex *v, RS8PSUV *uv, bool *discard)
 {
     *v = (RS8Vertex){.diffuse = 0xffffffffu, .secondary = 0xff000000u};
-    memcpy(v, src, 16);
-    if (!(fabsf(v->x) <= 8192.f && fabsf(v->y) <= 8192.f && fabsf(v->z) <= 65536.f)) return false;
+    if (!rs8_screen_position(v, src, discard)) return false;
+    if (*discard) return true;
     if (q->fvf == RS8_PS30_SCREEN) {
         // All selected reads were checked against stride in rs8_ps_layout.
         if (!ps || ps->model20 != 2) return false;
@@ -414,6 +414,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         RS8PSUV uv[2][RS8_CLIP_MAX];
         RS8Polygon shape = {0};
         RS8Clip first;
+        bool discard = false;
         unsigned count = 3, mask = 0, reject = 127 | RS8_USER_BITS;
         for (unsigned k = 0; k < 3; ++k) {
             unsigned index = saved ? saved->indices[3*j + k] : rs8_vertex_index(q, ix, j, k);
@@ -425,7 +426,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                 if (saved) src = saved->stream + index * q->stride;
                 else if (!rs8_source(q, &reader, index, &src, bytes)) goto fail;
                 if (screen) {
-                    if (!rs8_ps_screen(&ctx, q, src, ps, poly + k, uv[0] + k)) goto fail;
+                    if (!rs8_ps_screen(&ctx, q, src, ps, poly + k, uv[0] + k, &discard)) goto fail;
                     continue;
                 }
                 RS8Clip *p = cache + slot;
@@ -445,6 +446,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
             mask |= cache[slot].outside;
             reject &= cache[slot].outside;
         }
+        if (discard) continue;
         if (!screen) {
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
             mask = rs8_prepare_clip(&ctx, clip[0], mask);

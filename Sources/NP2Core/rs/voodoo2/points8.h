@@ -120,7 +120,18 @@ static bool rs8_expand_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8
         if (ps) for (unsigned j = 0; j < (ps->model20 ? RS8_PS20_COORDS : RS8_PS14_SAMPLERS); ++j) set[j] = rs8_ps_map(ps, j)->stage.coord;
         if (ps && ps->model20 == 2) {
             if (!rs8_ps_layout(&ctx, ps, q)) return false;
-        } else if (!rs8_screen_layout(&ctx, q, mask, set)) return false;
+        } else {
+            unsigned inputs = mask;
+            // Point sprites generate UVs. Other fixed-function primitives
+            // can omit the stream only if all active images are constant.
+            // Keep the sampler mask for interpolation and W validation.
+            if (!ps && mask && !(q->fvf & 0xf00)) {
+                if (!rs8_screen_layers(q, dual ? &layers->second.layer : NULL,
+                                       triple ? &draw->triple.third.layer : NULL, 0)) return false;
+                inputs = 0;
+            }
+            if (!rs8_screen_layout(&ctx, q, inputs, set)) return false;
+        }
     } else if ((ps && ps->model20 == 2) || !rs8_skin_open(source ? NULL : d, &ctx, skin, q) ||
                !rs8_camera_stages(&ctx, t, q, &layers->second, &draw->triple.third,
                                   &call->shader.pixel.fourth, mask, ps)) return false;
@@ -156,7 +167,9 @@ static bool rs8_expand_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8
         RS8Vertex v = {0};
         RS8PSUV tex = {0};
         if (screen) {
-            if (!rs8_ps_screen(&ctx, q, src, ps, &v, &tex)) return false;
+            bool discard = false;
+            if (!rs8_ps_screen(&ctx, q, src, ps, &v, &tex, &discard)) return false;
+            if (discard) continue;
             if (v.z < fminf(ctx.z0, ctx.z1) || v.z > fmaxf(ctx.z0, ctx.z1)) continue;
         } else {
             if (program) {

@@ -383,7 +383,30 @@ static void pixel_draw(ND2 *d, V2Card *pair, unsigned cards)
             }
         }
     }
+    // The first corner is unique to triangle 0. Drop that triangle
+    // before expansion while keeping triangle 1 and its cube sample.
+    float partial[4][7];
+    memcpy(partial, vertices, sizeof partial);
+    partial[0][0] = NAN;
+    for (unsigned k = 1; k < 4; ++k) {
+        partial[k][2] = .25f;
+        partial[k][4] = 1;
+        partial[k][6] = 0;
+    }
+    memcpy(ram + 1, partial, sizeof partial);
+    assert(pixel_issue(d, &call) == ND2_OK);
+    V2Surface view;
+    assert(v2_surface(pair, &view));
+    assert(pair->frame[v2_index(&view, pair->front ^ 1, 2, 2)] == colors[5]);
+    assert(pair->frame[v2_index(&view, pair->front ^ 1, 6, 6)] == colors[0]);
+    partial[1][1] = NAN;
+    memcpy(ram + 1, partial, sizeof partial);
     uint64_t before = pair->fragments;
+    assert(pixel_issue(d, &call) == ND2_OK && pair->fragments == before);
+    partial[3][2] = INFINITY;
+    memcpy(ram + 1, partial, sizeof partial);
+    assert(pixel_issue(d, &call) == ND2_INVALID && pair->fragments == before);
+    memcpy(ram + 1, vertices, sizeof vertices);
     q->op = RS8_PS_CASCADE;
     q->style.stage.color = 2;
     q->style.stage.color1 = 2;

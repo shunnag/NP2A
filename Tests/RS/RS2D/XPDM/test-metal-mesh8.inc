@@ -1579,7 +1579,7 @@ static void mesh_far_depth(void)
         assert(rs8_screen_offsets(&q, offset));
         bool discard = false;
         assert(rs8_decode_vertex(&basic, &q, &empty, NULL, &reader, 0, offset, &discard) && !discard);
-        assert(rs8_ps_screen(&ctx, &q, input, NULL, &shader, &uv));
+        assert(rs8_ps_screen(&ctx, &q, input, NULL, &shader, &uv, &discard) && !discard);
         assert(basic.z == raw[2] && shader.z == raw[2] && basic.fog == want && shader.fog == want);
     }
     free(input);

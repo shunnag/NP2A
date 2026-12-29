@@ -265,6 +265,18 @@ static bool rs8_fog_plane(RS8Vertex *v, const uint8_t *src)
     return fabsf(v->fog) <= 65536.f;
 }
 
+// The position is the first four floats of every screen-space layout.
+// NT5 software vertex processing can emit NaN after projection. Discard
+// only the affected primitive, before snapping or expanding its vertices.
+// Keep reading the remaining indices, spans and positions on that primitive.
+static inline bool rs8_screen_position(RS8Vertex *v, const uint8_t *src, bool *discard)
+{
+    memcpy(v, src, 16);
+    if (fabsf(v->x) > 8192.f || fabsf(v->y) > 8192.f || fabsf(v->z) > 65536.f) return false;
+    if (isnan(v->x) || isnan(v->y) || isnan(v->z)) *discard = true;
+    return true;
+}
+
 static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *next,
                               const RS8Layer *third, RS8Reader *r, unsigned index, const unsigned offset[9],
                               bool *discard)
@@ -272,15 +284,8 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
     uint8_t split[RS8_MAX_STRIDE];
     const uint8_t *src;
     if (!rs8_source(q, r, index, &src, split)) return false;
-    memcpy(v, src, 16);
-    if (fabsf(v->x) > 8192.f || fabsf(v->y) > 8192.f || fabsf(v->z) > 65536.f) return false;
-    // NT5 software vertex processing can emit NaN after projection.
-    // Drop this primitive before snapping its coordinates. The caller
-    // must still validate the remaining indices and vertex spans.
-    if (isnan(v->x) || isnan(v->y) || isnan(v->z)) {
-        *discard = true;
-        return true;
-    }
+    if (!rs8_screen_position(v, src, discard)) return false;
+    if (*discard) return true;
     const uint8_t *attributes = src + 16 + 4 * !!(q->fvf & 32);
     v->diffuse = 0xffffffffu;
     v->secondary = 0xffffffffu;
@@ -453,6 +458,14 @@ static inline bool rs8_screen_coords(const RS8Image *image, const RS8Stage *stag
            (stage->u & 255u) != 4 && (stage->v & 255u) != 4;
 }
 
+static inline bool rs8_screen_layers(const RS8Packet *q, const RS8Layer *next, const RS8Layer *third,
+                                     unsigned sets)
+{
+    return rs8_screen_coords(&q->image, &q->style.stage, sets) &&
+           (!next || rs8_screen_coords(&next->image, &next->stage, sets)) &&
+           (!third || rs8_screen_coords(&third->image, &third->stage, sets));
+}
+
 // Validate an entire draw before touching either frame buffer. No pointer
 // into a CPU page survives this function, even if the draw is deferred.
 static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const RS8Layer *third)
@@ -462,9 +475,7 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
     // not add a white highlight after the texture cascade.
     if (!(q->fvf & 128)) q->style.specular = 0;
     unsigned size, offset[9];
-    if (!rs8_screen_offsets(q, offset) || !rs8_screen_coords(&q->image, &q->style.stage, coords) ||
-        !rs8_screen_coords(&next->image, &next->stage, coords) ||
-        (third && !rs8_screen_coords(&third->image, &third->stage, coords)) ||
+    if (!rs8_screen_offsets(q, offset) || !rs8_screen_layers(q, next, third, coords) ||
         !rs8_input(d, q, offset[coords], &size)) return NULL;
     unsigned out = 3 * q->count * sizeof(RS8Vertex);
     RS8Vertex *verts = malloc(out + size);

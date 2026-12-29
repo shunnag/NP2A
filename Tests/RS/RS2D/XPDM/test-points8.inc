@@ -11,6 +11,50 @@ static unsigned point_issue(ND2 *d, const RS8PointDraw *call)
     return nd2_read(d, ND2_CONTROL + 0x3c, 4);
 }
 
+// Use three independent primitives at x=2,7,12. A NaN drops only the
+// middle primitive. The sampler still needs the one texel, without UVs.
+static void projected_expansion(ND2 *d)
+{
+    Machine *m = d->context;
+    const unsigned one = 0x3f800000, color = 0xff1278ef;
+    RS8PointDraw call = {.state={.size=one, .minimum=one, .maximum=one, .a=one}};
+    RS8Model *model = &call.shader.vertex.triple.env.dual.model;
+    model->tl = (RS8Transform){.width=16, .height=16, .far_z=one};
+    RS8Packet *q = &model->packet;
+    *q = (RS8Packet){.version=RS8_VERSION_XRGB, .size=sizeof *q, .cards=1,
+        .op=RS8_DRAW, .width=16, .height=16, .vertices=0x4ffd, .fvf=4, .stride=16, .count=3,
+        .style={.cull=1, .shade=1, .stage={.u=3, .v=1, .min=1, .mag=1, .mip=1,
+                                        .color=2, .color1=2, .alpha=2, .alpha1=2}},
+        .image={1,1, RS8_8888, 1, .offset={XPDM_HEAP}, .pitch={8}}};
+    d->pixels[XPDM_HEAP/4] = color;
+    unsigned *plane = (unsigned *)d->gpu + ND2_GPU_WORDS;
+    static const unsigned shape[] = {RS8_POINTS, RS8_LINES, RS8_SINGLE|RS8_FILL_WIRE, RS8_SINGLE|RS8_FILL_POINT};
+    for (unsigned i = 0; i < 4; ++i) {
+        q->primitive = shape[i];
+        unsigned corners = i < 2 ? i+1 : 3;
+        q->bytes = 3*corners*q->stride;
+        for (unsigned j = 0; j < 3; ++j) {
+            float x = 2 + j*5;
+            float vertices[][4] = {{x,4,.5f,1},{x+2,4,.5f,1},{x,7,.5f,1}};
+            if (j == 1) vertices[0][i%3] = NAN;
+            memcpy((BYTE *)m->pages + ND2_PAGE - 3 + j*corners*q->stride,
+                   vertices, corners*q->stride);
+        }
+        for (unsigned y = 0; y < 16; ++y) memset(plane + y*1024, 0, 64);
+        q->image.width = 2;
+        assert(point_issue(d, &call) == ND2_INVALID);
+        q->image.width = 1;
+        q->style.stage.v = 4;
+        assert(point_issue(d, &call) == ND2_INVALID);
+        q->style.stage.v = 1;
+        assert(point_issue(d, &call) == ND2_OK);
+        assert((plane[4*1024+2] & 0xffffff) == (color & 0xffffff));
+        assert((plane[4*1024+12] & 0xffffff) == (color & 0xffffff));
+        for (unsigned y = 0; y < 16; ++y) for (unsigned x = 6; x <= 10; ++x)
+            assert(!plane[y*1024+x]);
+    }
+}
+
 static void point_draw(ND2 *d)
 {
     Machine *m = d->context;

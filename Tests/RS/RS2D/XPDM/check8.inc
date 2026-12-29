@@ -1019,6 +1019,7 @@ static void integrated_gpu(void)
     output_test(&d);
     check_srgb8(&d);
     check_aniso8();
+    projected_expansion(&d);
     point_draw(&d);
     line_draw(&d);
     polygon_draw(&d);
