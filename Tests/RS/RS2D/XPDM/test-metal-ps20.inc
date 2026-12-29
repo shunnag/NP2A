@@ -4,6 +4,49 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include "test-cube-lod.inc"
 
+// The two rows of a quad sample a single face or start at its edge.
+static void cube_span_metal8(unsigned mode, unsigned test, bool replay)
+{
+    enum { W = 32, H = 24 };
+    ND2 d = {.pixels=calloc(1,XPDM_BYTES), .gpu=calloc(1,ND2_GPU_BYTES)};
+    RS8Packet q = {.version=RS8_VERSION_XRGB, .size=sizeof q, .cards=1,
+                   .width=W, .height=H, .count=H, .style={.cull=1, .shade=2}};
+    RS8Target target;
+    assert(d.pixels && d.gpu && !rs8_pending() && rs8_target(&target,NULL,1,&d,&q));
+    RS8PS20State s = {0};
+    uint16_t *pixels = (uint16_t *)((uint8_t *)d.pixels + XPDM_HEAP);
+    cube_span8(&s,mode,XPDM_HEAP,pixels,test);
+    RS8PSFace faces[H] = {0};
+    RS8Vertex v[3*H];
+    uint32_t seed = state;
+    for (unsigned y = 0; y < H; y += 2) {
+        // D3D8 pixel centres are at integer coordinates.
+        quad(v+3*y,-.5f,y-.5f,W,2,1);
+        for (unsigned i = 0; i < 6; ++i)
+            faces[y+i/3].v[i%3].t[0] = cube_span_coord8(y/2,v[3*y+i].y-y+cube_span_t8(test,0));
+    }
+    state = seed;
+    for (unsigned i = 0; i < H; ++i) assert(rs8_ps_coords(&s.base,v+3*i,faces+i));
+    RS8PSBatch batch = {.position=v, .face=faces, .visible=H, .capacity=H};
+    assert(rs8_ps_enqueue(&target,&s.base,&batch));
+    memset(pixels,0xee,6*CUBE_SPAN_WORDS*sizeof *pixels);
+    fail = replay;
+    failed = false;
+    rs8_flush();
+    fail = false;
+    assert(failed == replay);
+    for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned want = cube_span_rgb8(test,y&1);
+        unsigned got = target.view[0].xrgb[y*ND2_GPU_PITCH+x] & 0xffffff;
+        if (got != want) fprintf(stderr,"Cube mode %u test %u face %u replay %u at %u,%u expected %06x got %06x\n",
+                                 mode,test,y/4,replay,x,y,want,got);
+        assert(got == want);
+    }
+    free(d.pixels);
+    free(d.gpu);
+}
+
+
 // Keep each direction inside one implicit quad or cross a seam in the
 // middle of it. Also vary only Z (two texels) and only the vector length.
 static void cube_lod_metal8(unsigned mode, unsigned sample, bool replay)

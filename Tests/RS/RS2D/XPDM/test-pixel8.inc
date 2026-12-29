@@ -39,6 +39,27 @@ static void test_cube_lod8(void)
     }
     puts("RS-GPU cube LOD: six faces, projected axes, dependent reads and radial changes OK");
 
+    uint16_t span[6*CUBE_SPAN_WORDS];
+    for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode) for (unsigned test = 0; test < CUBE_SPAN_CASES; ++test) {
+        RS8PS20State s = {0};
+        cube_span8(&s,mode,0,span,test);
+        const uint8_t *bytes = (const uint8_t *)span;
+        for (unsigned strip = 0; strip < 12; ++strip) for (unsigned axis = 0; axis < 2; ++axis)
+            for (int sign = -1; sign <= 1; sign += 2) {
+                RS8PSFace f = {0};
+                RS8Color w = {1,0,0,0}, step = {1,0,0,1}, zero = {0}, got = {0};
+                float depth = -1.f;
+                float t = cube_span_t8(test,0);
+                f.v[0].t[0] = f.v[2-axis].t[0] = cube_span_coord8(strip,t*sign);
+                f.v[1+axis].t[0] = cube_span_coord8(strip,(t+1.f)*sign);
+                if (s.base.model20)
+                    assert(rs8_ps20_fragment(bytes,&s,&f,w,&got,zero,1,step,&depth,(RS8PS20Steps){0}));
+                else assert(rs8_ps_fragment_at(bytes,&s.base,&f,w,&got,zero,1,step,&depth,0));
+                assert(rs8_pack(got) == (0xff000000u | cube_span_rgb8(test,0)));
+            }
+    }
+    puts("RS-GPU anisotropic cube: both axes and signs on six faces, 1x-16x, level clamps and bias OK");
+
     for (unsigned mode = STEP_AR; mode < STEP_PROGRAMS; ++mode) {
         RS8PS20State s = {0};
         dependent_program8(&s, mode, 0, pixels);

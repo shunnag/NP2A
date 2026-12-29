@@ -1575,6 +1575,10 @@ int main(void)
     for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode)
         for (unsigned i = 0; i < 6; ++i) cube_lod_metal8(mode, i%3, i >= 3);
     puts("RS-GPU cube LOD: 4608 seam, Z and radial samples exact on Metal and replay");
+    for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode)
+        for (unsigned test = 0; test < CUBE_SPAN_CASES; ++test) for (unsigned replay = 0; replay < 2; ++replay)
+            cube_span_metal8(mode,test,replay);
+    puts("RS-GPU anisotropic cube: 82944 samples on six faces, 1x-16x, clamp and bias, shaders and replay OK");
     for (unsigned mode = STEP_AR; mode < STEP_PROGRAMS; ++mode)
         for (unsigned i = 0; i < 4; ++i) cube_lod_metal8(mode, i%2, i >= 2);
     puts("RS-GPU dependent LOD: 3072 samples exact on Metal and replay");

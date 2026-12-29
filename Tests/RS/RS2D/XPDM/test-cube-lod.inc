@@ -49,6 +49,65 @@ static void cube_levels8(uint16_t *pixels)
     }
 }
 
+// One pixel spans 16 texels on a single face. Four are red, the
+// other twelve blue. A sample at the centre alone would see red.
+enum { CUBE_SPAN_WORDS = 1364, CUBE_SPAN_CASES = 9 };
+
+static void cube_span8(RS8PS20State *s, unsigned mode, unsigned base, uint16_t *pixels, unsigned test)
+{
+    static const unsigned limits[] = {1,2,4,8,16,16,16,8,16};
+    cube_program8(s,mode,base);
+    RS8PSMap *m = &s->base.map[0];
+    m->stage.min = 3;
+    m->stage.mag = 2;
+    rs8_set_anisotropy(&m->stage,limits[test]);
+    if (test == 5) m->stage.mip = 1;
+    if (test == 6) rs8_set_levels(&m->stage,0,2);
+    if (test == 7) {
+        m->stage.mip = 3;
+        rs8_set_levels(&m->stage,0x3f000000,0); // +0.5
+    }
+    for (unsigned j = 0; j < 6; ++j) {
+        unsigned at = base + 2*j*CUBE_SPAN_WORDS;
+        m->face[j] = (RS8Image){.width=32, .height=32, .levels=5, .format=RS8_565,
+            .offset={at,at+2048,at+2560,at+2688,at+2720}, .pitch={64,32,16,8,4}};
+        uint16_t *p = pixels + j*CUBE_SPAN_WORDS;
+        for (unsigned y = 0; y < 32; ++y) for (unsigned x = 0; x < 32; ++x) {
+            bool stripe = (x+10)%16 < 4 || (y+10)%16 < 4;
+            p[y*32+x] = stripe ? 0xf800 : 0x001f;
+        }
+        for (unsigned i = 1024; i < CUBE_SPAN_WORDS; ++i)
+            p[i] = i < 1280 ? 0x07e0 : i < 1344 ? 0x001f : i < 1360 ? 0xffff : 0xffe0;
+    }
+}
+
+// Twelve strips. Vary each of the two minor coordinates per face.
+static RS8Color cube_span_coord8(unsigned strip, float t)
+{
+    RS8Color v = {0,0,0,1};
+    v[strip/4] = strip & 2 ? -1.f : 1.f;
+    v[(strip/4 + 1 + (strip&1)) % 3] = t;
+    return v;
+}
+
+// Last case: a tap span centred on a clamped edge covers only
+// two red texels. The next pixel lies in the middle of the face.
+static float cube_span_t8(unsigned test, unsigned row)
+{
+    return row - (test == 8 ? 1.f : .5f);
+}
+
+static unsigned cube_span_rgb8(unsigned test, unsigned row)
+{
+    // Mip 4, 3, 2, 1 then all 16 taps at mip 0 with and without
+    // mips, MAXMIPLEVEL 2 and halfway between mips 1 and 2.
+    static const unsigned expected[] = {
+        0xffff00,0xffffff,0x0000ff,0x00ff00,0x4000bf,0x4000bf,0x0000ff,0x008080
+    };
+    if (test == 8) return row ? 0x4000bf : 0x2000df;
+    return expected[test];
+}
+
 // All final destinations have constant input coordinates. Only the
 // register read by the address instruction varies across the quad.
 enum { STEP_AR = CUBE_PROGRAMS, STEP_GB, STEP_RGB, STEP_BEM, STEP_BEML,

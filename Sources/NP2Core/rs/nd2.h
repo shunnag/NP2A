@@ -44,6 +44,7 @@ enum {
     // while the fullscreen Glide pixel counters own an RGB565 target.
     ND2_STIPPLE_CONTROL = 0xa4, ND2_STIPPLE_DATA = 0xa8,
     ND2_STIPPLE_TAG = 0x53335400,
+    ND2_GPU_FEATURES5 = 0xac,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -95,6 +96,15 @@ enum { ND2_FEATURE_TAG4 = 0x52340000, ND2_GLIDE_AUX_ALPHA = 1,
 static inline bool nd2_features4(uint32_t value, uint32_t bits)
 {
     return (value & 0xffff0000u) == ND2_FEATURE_TAG4 && (value & bits) == bits;
+}
+
+// The fourth feature word is full. Hosts with 2D anisotropy may
+// predate the projected direction gradients needed by cube maps.
+enum { ND2_FEATURE_TAG5 = 0x52350000, ND2_CUBE_ANISOTROPY = 1 };
+
+static inline bool nd2_features5(uint32_t value, uint32_t bits)
+{
+    return (value & 0xffff0000u) == ND2_FEATURE_TAG5 && (value & bits) == bits;
 }
 
 // The high word counts starts of active scanout modulo 65536. Lines
