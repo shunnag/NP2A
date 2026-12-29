@@ -1022,6 +1022,20 @@ static void test_ps9(void)
     assert(h3.high == address8(f.local_ps30) && f.local_ps30[191][0]==4);
     assert(f.global_ps[223][0]==9 && f.ps_int[15][0]==7);
     assert(h3.base.constants.count[15]==2 && h3.loop.first[15]==1 && h3.loop.step[15]==~0u);
+    // No sampler is bound. The command range, semantic set and
+    // application of state blocks are independent of the sample mask.
+    assert(PS9(0x20008,198,1,205,8) && !f.upper_wrap[0] && !f.upper_wrap[7]);
+    f.wrap_sm3 = TRUE;
+    assert(PS9(0x10027,0,31,1, 0x20008,198,1,205,0xfffffff8, 0x10027,1,31,1));
+    assert(!f.upper_wrap[0] && !f.upper_wrap[7]);
+    assert(PS9(0x10027,3,31,0, 0x10034,4,0,1));
+    assert(rs8_wrap_flags(&sm->base.fn.page.stages[8]) == 1);
+    assert(rs8_wrap_flags(&sm->base.fn.page.stages[15]) == 8);
+    assert(!rs8_wrap_flags(&sm->base.fn.page.stages[7]));
+    assert(!rs8_wrap_flags(&f.sampler20[15-RS8_PS14_SAMPLERS]));
+    assert(PS9(0x20008,198,0,205,0, 0x10034,4,0,1));
+    assert(!rs8_wrap_flags(&sm->base.fn.page.stages[8]));
+    assert(!rs8_wrap_flags(&sm->base.fn.page.stages[15]));
     assert(PS9(0x10038,0,0x10037,29));
     puts("Direct3D 9: ps_3_0 DP2, c223, indexed loops and paired blend states OK");
     free_blocks8(&f);

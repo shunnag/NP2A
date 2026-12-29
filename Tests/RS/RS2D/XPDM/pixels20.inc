@@ -219,6 +219,12 @@ static BOOL pixel_images20(Frame *f, const DWORD *tex, const RS8Stage *const *st
     f->pixel.cubes = 0;
     for (unsigned j = 0; j < RS8_PS20_SAMPLERS; ++j) {
         page->stages[j] = j < RS8_PS14_SAMPLERS ? *stages[j] : f->sampler20[j-RS8_PS14_SAMPLERS];
+#ifdef RS_XPDM_WRAP_SM3
+        // Wrap is keyed by the TEXCOORD usage index, including inputs
+        // with no sampler. Keep it local to the SM3 draw descriptor.
+        if (j >= RS8_PS20_COORDS && page->size == RS8_PS30 && f->wrap_sm3)
+            rs8_set_wrap(&page->stages[j], f->upper_wrap[j-RS8_PS20_COORDS]);
+#endif
         if (j >= RS8_PS14_SAMPLERS && (f->has_border || f->has_srgb))
             rs8_set_sampler(&page->stages[j], f->border[j], f->linearize[j]);
         if (j >= RS8_PS14_SAMPLERS && f->has_lod) {

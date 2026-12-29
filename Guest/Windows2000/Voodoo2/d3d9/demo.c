@@ -18,7 +18,7 @@ static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
-static BOOL wrap_test, wrap_fallback;
+static BOOL wrap_test, wrap_fallback, wrap_sm3;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
 static BOOL autogen, volume_formats, volnpot, cubenpot, cubeaniso, volaniso, volfallback, psmip, sprites, bumpmip, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
@@ -655,6 +655,8 @@ static BOOL run(IDirect3D9 *api)
     if ((mrt || fpmrt) && (caps.NumSimultaneousRTs < 4 ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS) ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING))) TRY("MRT caps", D3DERR_NOTAVAILABLE);
+    if (wrap_sm3 && (caps.VertexShaderVersion < D3DVS_VERSION(3,0) ||
+                     caps.PixelShaderVersion < D3DPS_VERSION(3,0))) TRY("Wrap SM3", D3DERR_NOTAVAILABLE);
     if ((vs30 || fptex) && caps.VertexShaderVersion < D3DVS_VERSION(3,0)) TRY("VS30 version", D3DERR_NOTAVAILABLE);
     if (ps30 && (!(caps.RasterCaps & D3DPRASTERCAPS_COLORPERSPECTIVE) ||
                  !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_CLIPTLVERTS) ||
@@ -817,6 +819,12 @@ void start(void)
         if (!lstrcmpiA(p+1, "/psmip") || !lstrcmpiA(p+1, "/psmipsw")) {
             psmip = ps13 = TRUE;
             software = !lstrcmpiA(p+1, "/psmipsw");
+        }
+        if (!lstrcmpiA(p+1, "/wrap3") || !lstrcmpiA(p+1, "/wrap3sw") ||
+            !lstrcmpiA(p+1, "/wrap3fallback") || !lstrcmpiA(p+1, "/wrap3fallbacksw")) {
+            wrap_test = wrap_sm3 = ps20 = TRUE;
+            wrap_fallback = !lstrcmpiA(p+1, "/wrap3fallback") || !lstrcmpiA(p+1, "/wrap3fallbacksw");
+            software = !lstrcmpiA(p+1, "/wrap3sw") || !lstrcmpiA(p+1, "/wrap3fallbacksw");
         }
         if (!lstrcmpiA(p+1, "/wrap") || !lstrcmpiA(p+1, "/wrapsw") ||
             !lstrcmpiA(p+1, "/wrapfallback") || !lstrcmpiA(p+1, "/wrapfallbacksw")) {
@@ -1043,8 +1051,8 @@ void start(void)
                       frames + viewport_frames, samples + viewport_samples,
                       depth24 ? "D24X8" : lockz ? "D16 lock" : stencil ? "D24S8" : "D16",
                       software ? "software" : "hardware",
-                      vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
-                      vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
+                      wrap_sm3 ? "vs_3_0 TEXCOORD8-15" : vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
+                      wrap_sm3 ? "ps_3_0 v9.x and v2.w" : vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
                       viewport_test ? "\r\nViewport, scissor and depth range after Present" :
                       premod_test ? "\r\nPREMODULATE, 98304 samples" :
@@ -1066,6 +1074,7 @@ void start(void)
                       sprites ? "\r\n24,576 point sprites, fixed and per-vertex size, Z overlap" :
                       psmip ? "\r\nDependent mips, TEXM3x2, TEXM3x3 and TEXREG2RGB" :
                       wrap_fallback ? "\r\nOrdinary interpolation on an older host" :
+                      wrap_sm3 ? "\r\nWRAP8 through WRAP15, 393216 samples" :
                       wrap_test ? "\r\nWRAP0, WRAP1, WRAP7, 393216 samples" :
                       volfallback ? "\r\nVolume linear fallback on a pre-anisotropy host" :
                       volaniso ? "\r\nVolume anisotropy 1x-16x and oblique UVW" :

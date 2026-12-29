@@ -26,6 +26,7 @@ typedef struct {
 #if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
 #define RS_XPDM_PALETTE9 1
 #define RS_XPDM_VOLUME_ANISO9 1
+#define RS_XPDM_WRAP_SM3 1
 #endif
 #include "program20.h"
 enum { ELEMENTS9 = 64 };
@@ -218,6 +219,10 @@ typedef struct {
     BOOL cube_anisotropy;
     BOOL coordinate_wrap, has_wrap;
     DWORD wrap[RS8_PS20_COORDS];
+#ifdef RS_XPDM_WRAP_SM3
+    BOOL wrap_sm3;
+    DWORD upper_wrap[RS8_PS20_SAMPLERS - RS8_PS20_COORDS];
+#endif
     DWORD max_aniso[SAMPLERS9];
     DWORD lod_bias[SAMPLERS9], max_level[SAMPLERS9];
     DWORD ccw_fail, ccw_zfail, ccw_pass, ccw_func;

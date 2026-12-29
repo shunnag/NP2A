@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.87の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.48が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.88の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.49が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1472,6 +1472,34 @@ GTA2 の Direct3D 経路では、`WRAP0` に `0xfffffffe` が届きました。
 [ゲスト側](../../Tests/RS/RS2D/XPDM/vertex8.inc)で下位 4 ビットだけを取り出します。
 予約ビットが立っていても後続の描画を止めません。
 [状態ブロックの試験](../../Tests/RS/RS2D/XPDM/test-blocks8.inc)でこの入力と解除を検査します。
+
+### Shader Model 3 の TEXCOORD8 から TEXCOORD15
+
+0.8.88（DDI 9）は、Mac 版が `ND2_COORD_WRAP_SM3` を通知したときに
+`D3DRS_WRAP8` から `D3DRS_WRAP15` も渡します。
+[Shader Model 3 の規則](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/shader-model-3)
+に従い、座標と状態を `TEXCOORD` の番号で対応付けます。
+頂点シェーダーの出力先、ピクセルシェーダーの入力先、サンプラーには
+それぞれ別の番号を使えます。通常の 2D 描画では、参照しない Z と W の
+指定だけが残っていても、頂点を共有できる描画経路を維持します。
+
+[検査用シェーダー](../../Guest/Windows2000/Voodoo2/d3d9/wrap.inc)は
+8〜15 を 2 組ずつ使い、偶数番の X と奇数番の W を `v9.x` と `v2.w` で読みます。
+`WRAP0` には逆の指定を入れ、ラップなし、横だけ、縦だけ、両方の 4 通りを
+検査します。テクスチャを外した後にも霧などの描画を続けます。
+
+| Mac 版 | Hardware T&L | Software T&L | 通常版の試験オプション |
+| --- | --- | --- | --- |
+| 上位 8 組に対応 | `A:\RSDX9 /wrap3` | `A:\RSDX9 /wrap3sw` | `--rsdx9-wrap3` |
+| 上位 8 組の通知なし | `A:\RSDX9 /wrap3fallback` | `A:\RSDX9 /wrap3fallbacksw` | `--rsdx9-wrap3fallback` |
+
+Windows 2000 SP4 上で、署名済み通常版 `805b0d20` の Metal と CPU について、
+それぞれ Hardware T&L と Software T&L を調べました。4 通りとも 5 回の
+デバイス再設定を含む 48 画面で、ゲスト内の 786,432 画素と Mac の最終表示の
+786,432 画素が一致しました。ゲスト内のうち 393,216 画素が上位 8 組を使う検査です。
+同じ FD と表示ドライバで `fad56569` の Hardware T&L と Metal を使うと、
+上位 8 組は従来の補間で一致しました。各回とも 144 回の描画と 288 枚の
+三角形を処理し、描画拒否と再実行は 0 件でした。
 
 ### 0.8.54 のテクスチャ寸法と繰り返し
 

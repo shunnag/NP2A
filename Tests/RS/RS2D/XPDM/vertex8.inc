@@ -94,6 +94,11 @@ static BOOL vertex_state8(Frame *f, DWORD id, DWORD value)
     RS8Transform *t = &f->tl;
     switch (id) {
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_WRAP_SM3
+    case 198: case 199: case 200: case 201: // D3DRS_WRAP8..15 use a separate range.
+    case 202: case 203: case 204: case 205:
+        return !f->wrap_sm3 || scalar_state8(f, &f->upper_wrap[id-198], value & 15u);
+#endif
     case 128: case 129: case 130: case 131: // D3DRS_WRAP0..7
     case 132: case 133: case 134: case 135:
         if (!f->coordinate_wrap) return TRUE;
