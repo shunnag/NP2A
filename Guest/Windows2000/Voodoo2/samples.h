@@ -245,7 +245,11 @@ static BOOL aa_mode(ZApi *api, unsigned type, BOOL packed)
         }
         D3DRECT rect = {112,112,144,144};
         DWORD fill = (aa_argb ? 0x7c000000 : 0xff000000) | (software ? 0x00ffff : 0xffff00);
-        AA_CALL(Clear, 1, &rect, D3DCLEAR_TARGET, fill, 1.f, 0);
+        if (aa_textures) {
+            if (!aa_mesh_depth(fill)) return FALSE;
+        } else {
+            AA_CALL(Clear, 1, &rect, D3DCLEAR_TARGET, fill, 1.f, 0);
+        }
         TRY("Finish AA", dev->lpVtbl->EndScene(dev));
 #if DIRECT3D_VERSION >= 0x0900
         if (aa_argb && !aa_check_alpha(fixed, pass)) return FALSE;

@@ -81,5 +81,54 @@ static BOOL aa_cutouts(void)
     AA_STATE(ALPHATESTENABLE,FALSE);
     return TRUE;
 }
+
+// Write the same depth plane in one indexed draw and in four shorter
+// draws. EQUAL must replace every magenta sample, even on shared edges.
+// The outside of the grid follows the original 32x32 clear rectangle.
+static BOOL aa_mesh_depth(DWORD fill)
+{
+#if DIRECT3D_VERSION >= 0x0900
+    D3DVIEWPORT9 saved, tile = {0,0,256,256,0,1};
+#else
+    D3DVIEWPORT8 saved, tile = {0,0,256,256,0,1};
+#endif
+    static struct { float x,y,z; DWORD diffuse; } v[17*17];
+    static WORD indices[16*16*6];
+    AA_CALL(GetViewport,&saved);
+    AA_CALL(SetViewport,&tile);
+    AA_FORMAT(D3DFVF_XYZ|D3DFVF_DIFFUSE);
+    DWORD seed = 1;
+    for (unsigned j=0; j<=16; ++j) for (unsigned i=0; i<=16; ++i) {
+        unsigned k = 17*j+i;
+        seed = seed*1664525u + 1013904223u;
+        // All coordinates land on the 1/256 pixel grid. Vary the
+        // interior so adjacent triangles have different slopes.
+        float x = 111.5f + 2*i, y = 111.5f + 2*j;
+        if (i && j && i<16 && j<16) {
+            x += (int)((seed >> 24) & 127) / 256.f;
+            y += (int)((seed >> 16) & 127) / 256.f;
+        }
+        v[k].x = x/128 - 1;
+        v[k].y = 1 - y/128;
+        v[k].z = .5f + (seed >> 10) / 8388608.f;
+        v[k].diffuse = 0xffff00ff;
+        if (i<16 && j<16) {
+            WORD *p = indices + 6*(16*j+i);
+            p[0]=k; p[1]=p[4]=k+1; p[2]=p[3]=k+17; p[5]=k+18;
+        }
+    }
+    AA_CALL(DrawIndexedPrimitiveUP,D3DPT_TRIANGLELIST,0,17*17,512,
+            indices,D3DFMT_INDEX16,v,sizeof v[0]);
+    AA_STATE(ZFUNC,D3DCMP_EQUAL);
+    for (unsigned i=0; i<17*17; ++i) v[i].diffuse = fill;
+    for (unsigned i=0; i<4; ++i) {
+        AA_CALL(DrawIndexedPrimitiveUP,D3DPT_TRIANGLELIST,0,17*17,128,
+                indices+3*128*i,D3DFMT_INDEX16,v,sizeof v[0]);
+    }
+    AA_STATE(ZFUNC,D3DCMP_LESS);
+    AA_FORMAT(D3DFVF_XYZRHW|D3DFVF_DIFFUSE);
+    AA_CALL(SetViewport,&saved);
+    return TRUE;
+}
 #undef AA_FILTER
 #undef AA_FORMAT
