@@ -203,6 +203,17 @@ void WINAPI grTexChromaRangeExt(unsigned unit, DWORD first, DWORD second, unsign
     }
 }
 
+// Windows Glide 3 delegates this optional screen to a splash plug-in.
+// With none installed, leave the current frame and all state intact.
+void WINAPI grSplash(float x, float y, float width, float height, DWORD frame)
+{
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    (void)frame;
+}
+
 FARPROC WINAPI grGetProcAddress(const char *name)
 {
     if (!name || *name != 'g') return NULL;

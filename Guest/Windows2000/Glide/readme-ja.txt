@@ -121,7 +121,11 @@ Glide 2 と 3 の /scanout では走査位置と画面の切り替え間隔に�
 grCheckForRoom と送信待ちの頂点数に応じた FIFO の値を検査します。
 対応する Mac 版と RS-GPU 0.8.24 以降が必要です。
 例  A:\RSGL3TST.EXE /scanout
+Glide 3 では grSetNumPendingBuffers(0) で直前の交換が終わってから次を要求します。
+正の値では表示待ちを 1 枚まで許可します。grSplash はプラグインがない場合と
+同じく、現在の描画と表示を保ちます。
 Glide 3 の /history は直近 8 回のバッファ交換の垂直同期間隔も検査します。
+途中に描画や完了待ちを挟まない 2 回の交換も含みます。
 RS-GPU 0.7.45 または 0.8.77 以降と対応する Mac 版が必要です。
 例  A:\RSGL3TST.EXE /history
 Glide 2.1、2.x、3 の /stats は入力、クロマキー・深度・アルファによる除外、

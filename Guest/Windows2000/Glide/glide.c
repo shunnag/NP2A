@@ -251,11 +251,18 @@ static void close_device(void)
 #endif
 }
 
+#ifdef RS_GLIDE3
+unsigned WINAPI grBufferNumPending(void);
+#include "pending.inc"
+#endif
+
 void WINAPI grGlideInit(void)
 {
     GLIDE_EVENT("init");
     close_device();
-#ifndef RS_GLIDE3
+#ifdef RS_GLIDE3
+    grSetNumPendingBuffers(1);
+#else
     grResetTriStats();
 #endif
 }
@@ -265,6 +272,9 @@ void WINAPI grGlideShutdown(void)
     GLIDE_EVENT("shutdown");
     error_callback = NULL;
     close_device();
+#ifdef RS_GLIDE3
+    grSetNumPendingBuffers(1);
+#endif
 }
 
 static BOOL supports_argb(IDirect3D8 *api)

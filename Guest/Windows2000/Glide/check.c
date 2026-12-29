@@ -503,7 +503,10 @@ static BOOL scene(void)
     tile(2, 0xff0000ff);
     // Glide 3 flushes between the initial strip and its continuation.
 #ifdef RS_GLIDE3
-    if (scanout_test && !check_fifo(3, FALSE)) return FALSE;
+    if (scanout_test) {
+        grSplash(0.f, 0.f, (float)width, (float)(width*3/4), frames);
+        if (!check_fifo(3, FALSE)) return FALSE;
+    }
 #else
     if (scanout_test && !check_fifo(6, FALSE)) return FALSE;
 #endif

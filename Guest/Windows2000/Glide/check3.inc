@@ -23,6 +23,8 @@ API(void, grCoordinateSpace, unsigned);
 API(void, grDepthRange, float, float);
 API(void, grFlush, void);
 API(void, grFinish, void);
+API(void, grSetNumPendingBuffers, int);
+API(void, grSplash, float, float, float, float, DWORD);
 
 static BYTE layout_bytes[128];
 static BOOL smooth_test;
@@ -106,6 +108,7 @@ static BOOL query3(void)
     state_bytes = (unsigned)value;
     if (!grGetString(0xa4) || !grGetProcAddress("grDrawVertexArray") ||
         !grGetProcAddress("guFogGenerateExp") || !grGetProcAddress("guFogGenerateExp2") ||
+        !grGetProcAddress("grSetNumPendingBuffers") || !grGetProcAddress("grSplash") ||
         grGetProcAddress("grMissing"))
         return FALSE;
     // Check the wildcard count before writing the list, including on

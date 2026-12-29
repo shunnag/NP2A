@@ -955,10 +955,21 @@ Metal の結果が反映される前の行を読めることが分かりまし�
 - Glide 2 の `grSstVideoLine`、`grSstVRetraceOn` は仮想画面の行番号と帰線の有無を返します。
   `grSstStatus` の第 6 ビットは帰線中に 0 になり、ほかに表示中のページ、
   処理中のフラグと切り替え待ちの枚数を返します。
-  `grBufferNumPending` は背面バッファが 1 枚なので 0 または 1 です。
+  `grBufferNumPending` は RS の表示待ちが最大 1 枚なので 0 または 1 です。
 - Glide 3 の `grGet` で処理中のフラグと切り替え待ちの枚数を取得できます。
   [GR_VIDEO_POSITION](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/cvg/glide3/src/diget.c#L680-L691)
   は行、列の順に、帰線期間を含めた位置を 32 ビット整数 2 個で返します。
+- Glide 3 の [`grSetNumPendingBuffers`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/gsst.c#L3130-L3146)
+  は [次の交換を要求する前](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/gglide.c#L2623) の待ち方を指定します。
+  0 なら前の交換が完了するまで待ち、正の値では 1 枚の表示待ちを許します。
+  初期値は 1 で、負の値は無視します。状態が更新されない場合に備え、
+  250 ミリ秒または 64 回の待機で打ち切り、エラーを通知します。
+  `/history` では間に描画や完了待ちを挟まず 2 回交換し、最新の 2 件と
+  それ以前の 6 件が正しい順で残ることも検査します。
+- [Windows 版の `grSplash`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/gsplash.c#L187-L215)
+  は、オプションのプラグインがない構成として扱います。Glide 3 DLL から関数を
+  直接インポートする場合も `grGetProcAddress` を使う場合も呼び出せます。
+  画像は出さず、描画待ちの頂点と画面を維持します。
 - `grSstIdle` と `grFinish` は描画を送り出し、選択中のページを読み出せるまで待ちます。
   古いドライバと組み合わせた場合、間隔の設定と水平位置の取得はできません。
   行番号と帰線の有無には Direct3D 8 が返す値を使います。

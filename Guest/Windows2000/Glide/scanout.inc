@@ -160,7 +160,14 @@ void WINAPI grBufferSwap(int interval)
 #ifdef RS_GLIDE21
     if (g.lfb21.active) grLfbEnd();
 #endif
-    if ((unsigned)interval > 255 || !end_scene() || !available() || !select_page(FALSE)) return;
+    if ((unsigned)interval > 255 || !end_scene() || !available()) return;
+#ifdef RS_GLIDE3
+    if (g.timing && !previous_swap_ready()) {
+        glide_error("grBufferSwap: previous flip did not complete", FALSE);
+        return;
+    }
+#endif
+    if (!select_page(FALSE)) return;
     // Leave the normal one-blank path untouched. The private marker
     // travels with this context's Present even after a clear-only frame.
     if (g.timing && interval != 1) {

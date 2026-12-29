@@ -118,6 +118,16 @@ static BOOL check_scanout(unsigned mode)
     grBufferSwap(-1);
     grBufferSwap(256);
     for (unsigned k = 0; k < sizeof intervals / sizeof *intervals; ++k) {
+#ifdef RS_GLIDE3
+        // Exercise both the imported symbol and bare-name lookup.
+        if (k & 1) grSetNumPendingBuffers(2);
+        else {
+            typedef void (WINAPI *SetLimit)(int);
+            SetLimit limit = (SetLimit)grGetProcAddress("grSetNumPendingBuffers");
+            if (!limit) return FALSE;
+            limit(0);
+        }
+#endif
         step = "Swap status";
         grBufferClear(0, 0, 65535);
         grBufferSwap(1);
@@ -146,5 +156,20 @@ static BOOL check_scanout(unsigned mode)
         wanted = 200 * n;
         if (actual + 40 < wanted || actual > wanted + 140) return FALSE;
     }
+#ifdef RS_GLIDE3
+    if (history_test) {
+        // Submit again without a draw, status read or finish in between.
+        // Both flips should appear in order in the completed history.
+        step = "Back-to-back swaps";
+        int recent[8] = {0};
+        grSetNumPendingBuffers(0);
+        grBufferSwap(1);
+        grBufferSwap(2);
+        if (!wait_swap(page) || grGet(0x22, 32, recent) != 32 ||
+            recent[0] < 2 || recent[0] > 15 || recent[1] < 1 || recent[1] > 15) return FALSE;
+        for (unsigned j = 2; j < 8; ++j) if (recent[j] != past[j-2]) return FALSE;
+    }
+    grSetNumPendingBuffers(1);
+#endif
     return TRUE;
 }
