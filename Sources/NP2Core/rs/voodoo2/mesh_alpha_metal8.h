@@ -32,7 +32,7 @@ static void rs8_alpha_open(id<MTLLibrary> lib)
     if (!lib.device.supportsShaderBarycentricCoordinates ||
         ![lib.functionNames containsObject:@"rs8AlphaVertex"]) return;
     rs8_alpha_render = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_FIXED_VS);
-    if (!rs8_alpha_render) return;
+    if (!rs8_alpha_render || rs8_cancelled()) return;
     id<MTLFunction> clip = [lib newFunctionWithName:@"rs8PrepareCuts"];
     NSError *clipError = nil;
     if (clip) rs8_alpha_cut = [lib.device newComputePipelineStateWithFunction:clip error:&clipError];
@@ -43,14 +43,18 @@ static void rs8_alpha_open(id<MTLLibrary> lib)
     DROP(clip);
     const unsigned variants[] = {RS8_EXTENDED, RS8_INDEXED_PS14, RS8_INDEXED_PS20};
     for (unsigned i = 0; i < sizeof variants / sizeof variants[0]; ++i) {
+        if (rs8_cancelled()) return;
         unsigned kind = variants[i];
         rs8_alpha_program[kind] = rs8_object_pipeline(lib, @"rs8ProgramVertex", @"rs8VSFragment",
                                                        RS8_CACHED_PROGRAM | kind);
     }
+    if (rs8_cancelled()) return;
     rs8_alpha_tint = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_ARGB_TINT);
+    if (rs8_cancelled()) return;
     rs8_alpha_dxt5 = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_DIRECT_DXT5);
     NSString *names[RS8_ALPHA_KERNELS] = {@"rs8PrepareMesh", @"rs8PrepareVS", @"rs8PrepareProgram"};
     for (unsigned i = 0; i < RS8_ALPHA_KERNELS; ++i) {
+        if (rs8_cancelled()) return;
         id<MTLFunction> f = [lib newFunctionWithName:names[i]];
         NSError *error = nil;
         if (f) rs8_alpha_prepare[i] = [lib.device newComputePipelineStateWithFunction:f error:&error];
@@ -69,7 +73,7 @@ static void rs8_cached_open(id<MTLLibrary> lib, unsigned i)
         rs8_alpha_format[i] = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_ONLY_DXT1 + i);
 }
 
-static void rs8_alpha_close(void)
+static void rs8_alpha_drop_pipelines(void)
 {
     for (unsigned i = 0; i < RS8_CACHED_FORMATS; ++i) DROP(rs8_alpha_format[i]);
     for (unsigned i = 0; i < RS8_ALPHA_KERNELS; ++i) DROP(rs8_alpha_prepare[i]);
@@ -78,11 +82,6 @@ static void rs8_alpha_close(void)
     DROP(rs8_alpha_tint);
     DROP(rs8_alpha_dxt5);
     DROP(rs8_alpha_cut);
-    DROP(rs8_cut_buffer);
-    DROP(rs8_alpha_vertices);
-#ifdef RS8_VERIFY
-    rs8_cuts_prepared = false;
-#endif
 }
 
 static unsigned rs8_cached_program(const RS8MeshDraw *d, const RS8Material *m)

@@ -1273,6 +1273,50 @@ static void hold_build(void *context)
     gate->expired = dispatch_semaphore_wait(gate->finish, dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC));
 }
 
+// Hold a real warm-up group open even on a hot driver cache. Closing
+// or opening a replacement must neither wait for that group nor publish
+// its pipeline slots. Repeated cancellation must leave only the last set.
+static void warm_reset(unsigned expected)
+{
+    extern unsigned rs8_metal_pipeline_count(void);
+    RS8Workspace w;
+    rs8_metal_warm();
+    dispatch_group_t old = rs8_metal_test_group();
+    assert(old);
+    // Start with populated slots. The extra gate prevents publication
+    // until the replacement has been requested.
+    dispatch_group_wait(old, DISPATCH_TIME_FOREVER);
+    assert(rs8_metal_pipeline_count() == expected);
+    dispatch_retain(old);
+    WarmGate gate = {.finish = dispatch_semaphore_create(0)};
+    dispatch_group_async_f(old, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), &gate, hold_build);
+    uint64_t t = now();
+    rs8_metal_close();
+    rs8_metal_close();
+    uint64_t dt = now() - t;
+    // The device queue can disappear before the worker returns.
+    rs_v2_metal_close();
+    bool mapped = false;
+    for (unsigned i = 0; i < 8; ++i) {
+        // The first restart reaches map without an explicit warm-up.
+        if (i) rs8_metal_warm();
+        mapped |= rs8_metal_map(&w);
+        if (i < 7) rs8_metal_close();
+    }
+    dispatch_semaphore_signal(gate.finish);
+    dispatch_group_wait(old, DISPATCH_TIME_FOREVER);
+    dispatch_release(old);
+    dispatch_release(gate.finish);
+    printf("RS-GPU warm reset: mapped=%u timeout=%u %.3f ms\n", mapped, !!gate.expired, dt*1.e-6);
+    assert(!mapped && !gate.expired);
+    dispatch_group_t replacement = rs8_metal_test_group();
+    assert(replacement);
+    dispatch_group_wait(replacement, DISPATCH_TIME_FOREVER);
+    assert(rs8_metal_map(&w) && rs8_metal_pipeline_count() == expected);
+    rs8_metal_close();
+    assert(rs8_metal_pipeline_count() == 0);
+}
+
 static void warm_draw(RS8Workspace *w)
 {
     enum { W = 128, H = 128, N = 16*16 };
@@ -1354,6 +1398,7 @@ int main(void)
     unsigned pipelines = rs8_metal_pipeline_count();
     assert(pipelines);
     rs8_metal_close();
+    warm_reset(pipelines);
     for (unsigned reset = 0; reset < 8; ++reset) {
         rs8_metal_warm();
         rs8_metal_warm();
@@ -1362,6 +1407,8 @@ int main(void)
             assert(rs8_metal_pipeline_count() == pipelines);
         }
         rs8_metal_close();
+        dispatch_group_t retiring = rs8_metal_test_group();
+        if (retiring) dispatch_group_wait(retiring, DISPATCH_TIME_FOREVER);
         assert(rs8_metal_pipeline_count() == 0);
     }
     printf("RS-GPU Metal warm-up and reset: %u pipelines, no stale slots\n", pipelines);

@@ -110,10 +110,15 @@ static bool rs8_set_scissor(id<MTLRenderCommandEncoder> encoder, const RS8Region
 // compilation policy. Limit CPU contention with the guest and its audio.
 // dispatch_apply joins every lane before the next phase reads its slots.
 #include <stdatomic.h>
-static atomic_bool rs8_cancel_build;
+// The owner advances the generation when a pending build is abandoned.
+// A queued build can thus be cancelled before its first Metal call.
+// Only one build runs at a time, including all its dispatch_apply lanes.
+static atomic_uint_fast64_t rs8_generation;
+static uint_fast64_t rs8_compiling;
+
 static bool rs8_cancelled(void)
 {
-    return atomic_load_explicit(&rs8_cancel_build, memory_order_relaxed);
+    return atomic_load_explicit(&rs8_generation, memory_order_relaxed) != rs8_compiling;
 }
 
 static void rs8_build_batch(id<MTLLibrary> lib, unsigned count, void (^build)(unsigned))
@@ -135,8 +140,8 @@ static void rs8_build_batch(id<MTLLibrary> lib, unsigned count, void (^build)(un
 
 #include "mesh_metal8.h"
 #ifdef RS8_VERIFY
-// Read only after map or close on the owner. Compare async and synchronous
-// builds on the same device even if optional pipelines are unsupported.
+// Read only after map or completion of the last group. Compare asynchronous
+// and synchronous builds even if optional pipelines are unsupported.
 unsigned rs8_metal_pipeline_count(void)
 {
     unsigned n = !!rs8_mesh_pipeline + !!rs8_vs_pipeline + !!rs8_point_pipeline +
@@ -156,16 +161,16 @@ static bool rs8_tried;
 static dispatch_group_t rs8_building;
 
 #ifdef RS8_VERIFY
-// The owner borrows this group until the first successful map or close.
+// Borrowed until the next successful map, close or new warm-up.
 dispatch_group_t rs8_metal_test_group(void) { return rs8_building; }
 #endif
 
-// The serial owner creates and joins the group. Its worker captures only
-// the device, builds immutable pipelines and never reads guest state.
-static bool rs8_join(dispatch_time_t timeout)
+// Only the serial owner touches the group handle. A successful poll
+// publishes every completed slot, including release of an old build.
+static bool rs8_build_done(void)
 {
     if (!rs8_building) return true;
-    if (dispatch_group_wait(rs8_building, timeout)) return false;
+    if (dispatch_group_wait(rs8_building, DISPATCH_TIME_NOW)) return false;
 #if !__has_feature(objc_arc)
     dispatch_release(rs8_building);
 #endif
@@ -173,20 +178,39 @@ static bool rs8_join(dispatch_time_t timeout)
     return true;
 }
 
-void rs8_metal_close(void)
+// The bus owner chains compilation and release. Only the last group
+// can hand the pipeline slots back to it. Never block a dispatch worker
+// waiting for its predecessor, even during a burst of resets.
+static void rs8_enqueue_build(dispatch_block_t block)
 {
-    if (rs8_submitted) (void)rs8_metal_complete();
-    // A reset can discard a warm-up before the first draw. Let any
-    // in-flight Metal calls return, then drop all partially built slots.
-    if (rs8_building) {
-        atomic_store_explicit(&rs8_cancel_build, true, memory_order_relaxed);
-        rs8_join(DISPATCH_TIME_FOREVER);
-        atomic_store_explicit(&rs8_cancel_build, false, memory_order_relaxed);
+    dispatch_queue_t worker = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+    dispatch_group_t previous = rs8_building;
+    dispatch_group_t next = dispatch_group_create();
+    rs8_building = next;
+    if (!previous) {
+        dispatch_group_async(next, worker, block);
+        return;
     }
+    dispatch_group_enter(next);
+#if !__has_feature(objc_arc)
+    dispatch_retain(next);
+#endif
+    dispatch_group_notify(previous, worker, ^{
+        block();
+        dispatch_group_leave(next);
+#if !__has_feature(objc_arc)
+        dispatch_release(next);
+#endif
+    });
+#if !__has_feature(objc_arc)
+    dispatch_release(previous);
+#endif
+}
+
+static void rs8_drop_pipelines(void)
+{
     rs8_special_close();
-    DROP(rs8_mesh_data);
-    rs8_alpha_close();
-    DROP(rs8_mesh_uniforms);
+    rs8_alpha_drop_pipelines();
     DROP(rs8_mesh_pipeline);
     DROP(rs8_vs_pipeline);
     DROP(rs8_point_pipeline);
@@ -194,8 +218,6 @@ void rs8_metal_close(void)
     DROP(rs8_point_tint);
     for (unsigned p = 0; p < 2; ++p)
         for (unsigned k = 0; k < RS8_OBJECT_KINDS; ++k) DROP(rs8_object_alt[p][k]);
-    DROP(rs8_target_image);
-    DROP(rs8_output_buffer);
     for (int i = 0; i < RS8_VARIANTS; ++i) {
         DROP(rs8_render[i]);
         DROP(rs8_large_face[i]);
@@ -205,9 +227,35 @@ void rs8_metal_close(void)
     DROP(rs8_pipelines[RS8_PIXEL20]);
     DROP(rs8_render[RS8_MSAA]);
     DROP(rs8_pipelines[RS8_MSAA]);
-    for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
     for (int i = 0; i < RS8_VARIANTS; ++i) DROP(rs8_pipelines[i]);
+}
+
+void rs8_metal_close(void)
+{
+    if (rs8_submitted) (void)rs8_metal_complete();
+    if (!rs8_tried) return;
     rs8_tried = false;
+    if (!rs8_build_done()) {
+        // No workspace can have been mapped before the first join.
+        // The worker retains its own device. Release the partial set
+        // after all in-flight Metal calls and before any replacement.
+        atomic_fetch_add_explicit(&rs8_generation, 1, memory_order_relaxed);
+        rs8_enqueue_build(^{
+            @autoreleasepool { rs8_drop_pipelines(); }
+        });
+        return;
+    }
+    rs8_drop_pipelines();
+    DROP(rs8_cut_buffer);
+    DROP(rs8_alpha_vertices);
+#ifdef RS8_VERIFY
+    rs8_cuts_prepared = false;
+#endif
+    DROP(rs8_mesh_data);
+    DROP(rs8_mesh_uniforms);
+    DROP(rs8_target_image);
+    DROP(rs8_output_buffer);
+    for (int i = 0; i < RS8Buffers; ++i) DROP(rs8_buffers[i]);
 }
 
 static void rs8_build_render(id<MTLLibrary> lib, unsigned variant)
@@ -234,8 +282,9 @@ static void rs8_build_render(id<MTLLibrary> lib, unsigned variant)
 #endif
 }
 
-static void rs8_compile(id<MTLDevice> device)
+static void rs8_compile(id<MTLDevice> device, uint_fast64_t generation)
 {
+    rs8_compiling = generation;
     if (rs8_cancelled()) return;
     MTLCompileOptions *options = [[MTLCompileOptions alloc] init];
     // Match the CPU's separate multiply/add rounding for depth and filtering.
@@ -300,18 +349,23 @@ void rs8_metal_warm(void)
     if (rs8_tried || !queue) return;
     rs8_tried = true;
     id<MTLDevice> device = queue.device;
-    rs8_building = dispatch_group_create();
-    dispatch_group_async(rs8_building, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        @autoreleasepool { rs8_compile(device); }
+    uint_fast64_t generation = atomic_load_explicit(&rs8_generation, memory_order_relaxed);
+    rs8_enqueue_build(^{
+        @autoreleasepool { rs8_compile(device, generation); }
     });
 }
 
 static void rs8_prepare(void)
 {
     if (!rs8_tried) {
+        // A draw can follow a reset before the next explicit warm-up.
+        if (!rs8_build_done()) {
+            if (prepare()) rs8_metal_warm();
+            return;
+        }
         rs8_tried = true;
-        if (prepare()) rs8_compile(queue.device);
-    } else if (!rs8_join(DISPATCH_TIME_NOW)) {
+        if (prepare()) rs8_compile(queue.device, atomic_load_explicit(&rs8_generation, memory_order_relaxed));
+    } else if (!rs8_build_done()) {
         // A cold pipeline cache can take many frames to populate.
         // The caller draws on the CPU this time and tries again next
         // draw. No pipeline slot may be read until the group completes.
