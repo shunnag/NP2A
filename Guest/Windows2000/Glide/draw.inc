@@ -68,6 +68,16 @@ static unsigned required_inputs(void)
 {
     if (!g.combine.inputs) {
         const State *s = &g.state;
+#ifdef RS_GLIDE3
+        g.h5_active = g.glide_combine && h5_active(&s->h5);
+        if (g.h5_active) {
+            g.combine = (Combiner){.rgb={.add=SRC_RGB}, .alpha={.add=SRC_ALPHA}};
+            g.combine.inputs = h5_prepare(&g.h5, &g.pipe, &s->h5, s->op, &s->rgb, &s->alpha,
+                                          s->constant, s->texture_lighting, needs_alpha(s), s->key, s->chroma);
+            if ((s->fog & 255) == 1) g.combine.inputs |= USE_ALPHA;
+            return g.combine.inputs;
+        }
+#endif
         const TexOp *op = s->op;
         g.combine = combiner(&s->rgb, &s->alpha, op->inverse_rgb, op->inverse_alpha, needs_alpha(s),
                              g.ps14 && s->texture_lighting);
@@ -102,7 +112,14 @@ static BOOL select_program(DWORD handle)
 static BOOL apply_program(const Combiner *c)
 {
     GlideProgram p;
-    compile_textures(&p, c, &g.pipe);
+#ifdef RS_GLIDE3
+    if (g.h5_active) {
+        unsigned mask = !!(c->inputs & USE_IMAGE) | ((unsigned)!!(c->inputs & USE_SECOND) << 1);
+        p.count = rs8_h5_shader(p.code, mask);
+        p.code[p.count++] = 0xffff;
+    } else
+#endif
+        compile_textures(&p, c, &g.pipe);
     DWORD handle = 0;
     for (unsigned i = 0; i < MAX_PROGRAMS; ++i) {
         const CachedProgram *entry = &g.programs[i];
@@ -123,6 +140,14 @@ static BOOL apply_program(const Combiner *c)
         memcpy(entry->program.code, p.code, p.count * sizeof *p.code);
         entry->handle = handle;
     }
+#ifdef RS_GLIDE3
+    if (g.h5_active) {
+        unsigned data[8][4];
+        rs8_h5_encode(&g.h5, data);
+        return select_program(handle) &&
+               success(IDirect3DDevice8_SetPixelShaderConstant(g.dev, 0, data, 8));
+    }
+#endif
     float constants[8][4];
     combine_constants(constants, g.state.constant, key_interval(g.state.key, g.state.chroma));
     return select_program(handle) &&
@@ -140,8 +165,15 @@ static unsigned tmu_word(const State *s, unsigned j)
     int blend = (mip & 3) == MIP_BLEND;
     if (blend && mask == 3) {
         unsigned factor = (op->rf & 7) == 5 ? op->rf : op->af;
+        unsigned low = (s->op->rf & 7) == 5 ? s->op->rf : s->op->af;
+#ifdef RS_GLIDE3
+        if (g.h5_active) {
+            factor = h5_fraction(&g.h5, j);
+            low = h5_fraction(&g.h5, 0);
+        }
+#endif
         int other = j && (factor & 7) != 5;
-        if (other) factor = (s->op->rf & 7) == 5 ? s->op->rf : s->op->af;
+        if (other) factor = low;
         if ((factor & 7) == 5) mask = (!!(factor & 8) ^ other) ? 2 : 1;
     }
     return rs8_tmu_word(mip >> 8, l->large, mask, blend);
@@ -173,7 +205,15 @@ static BOOL apply_state(void)
     State *s = &g.state;
     if (!apply_texture()) return FALSE;
     FixedCombine r = fixed_combine(g.combine.rgb), a = fixed_combine(g.combine.alpha);
-    if (g.pipe.needs_low || g.combine.key_source || !r.op || !a.op) {
+    BOOL program = g.pipe.needs_low || g.combine.key_source || !r.op || !a.op;
+    unsigned factor = s->constant;
+#ifdef RS_GLIDE3
+    if (g.h5_active) {
+        program = TRUE;
+        factor = RS8_H5_FACTOR;
+    }
+#endif
+    if (program) {
         if (!apply_program(&g.combine)) return FALSE;
     } else if (!select_program(0)) return FALSE;
     Layer rgb = combine_layer(r, FALSE);
@@ -231,7 +271,7 @@ static BOOL apply_state(void)
     R(ALPHABLENDENABLE, !s->mask || s->src != 4 || s->dst != 0);
     R(SRCBLEND, s->mask ? blend_factor(s->src, TRUE) : D3DBLEND_ZERO);
     R(DESTBLEND, s->mask ? blend_factor(s->dst, FALSE) : D3DBLEND_ONE);
-    R(TEXTUREFACTOR, s->constant);
+    R(TEXTUREFACTOR, factor);
     R(FOGENABLE, !!s->fog);
     if (s->fog) R(FOGCOLOR, s->fog & RS8_GLIDE_ADD2 ? 0 : s->fog_color);
     for (unsigned j = 0; j <= (unsigned)g.second_bound; ++j) {

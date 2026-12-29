@@ -80,9 +80,9 @@ API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, uns
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
 static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test;
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
-static BOOL detail_test, multibase_test, fog_test, range_test, texchroma_test, uma_test;
+static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, texchroma_test, uma_test;
 #ifdef RS_GLIDE3
-static BOOL fxt1_test;
+static BOOL fxt1_test, no_combine_test;
 #endif
 #ifdef RS_GLIDE3
 static BOOL history_test;
@@ -134,7 +134,7 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
             float s = (i & 1) ? 128.f : -61440.f * 256.f;
             p[i].uv[0] = (Projected){s * p[i].oow, v * p[i].oow, 0};
         }
-        if ((lod_test || detail_test || multibase_test) && at >= 40) {
+        if ((lod_test || detail_test || multibase_test || combine_test) && at >= 40) {
             p[i].uv[0].s = (i & 1) ? u : 0;
             p[i].uv[1] = (Projected){p[i].uv[0].s, 0, 1};
         }
@@ -420,6 +420,7 @@ static void mirror(void)
 #include "check-texchroma.inc"
 #include "check-fxt1.inc"
 #include "check-uma.inc"
+#include "check-h5.inc"
 #else
 #include "check-legacy.inc"
 #include "check-handles.inc"
@@ -679,6 +680,10 @@ static BOOL scene(void)
         step = "Per-TMU tables";
         if (!pointcast_tiles()) return FALSE;
     }
+    if (combine_test) {
+        if (!combine_tiles()) return FALSE;
+        height = 8 * SIDE;
+    }
     if (uma_test) {
         step = "Shared texture memory";
         if (!uma_tiles()) return FALSE;
@@ -742,7 +747,14 @@ static BOOL scene(void)
             unsigned slot = x / SIDE + 8 * (y / SIDE);
             wanted = reference[slot];
 #ifdef RS_GLIDE3
-            if (uma_test && slot >= 40) {
+            if (combine_test && slot >= 40) {
+                static const WORD colors[] = {
+                    0x2210, 0x07e0, 0x801f, 0x038f, 0x7be0, 0x07ff, 0x39e7, 0x8410,
+                    0xf800, 0x07e0, 0x7be0, 0x2210, 0x461f, 0xf800, 0x0000, 0x7bef,
+                    0x8204, 0x8204, 0x07e0, 0xf800, 0x0000, 0xf800, 0x7c00, 0xba00
+                };
+                wanted = colors[slot - 40];
+            } else if (uma_test && slot >= 40) {
                 static const WORD colors[] = {
                     0xf800, 31, 0xf800, 0x07e0, 31, 0xffe0, 0xffe0, 0xf81f,
                     31, 0xf800, 0xf800, 0x07e0, 0x07e0, 0xf800, 0x07e0, 31
@@ -787,7 +799,7 @@ static BOOL scene(void)
                 wanted = colors[slot - 40];
                 if ((slot == 43 && x % SIDE < 14) || (slot == 45 && x % SIDE < 16)) wanted = 0xf800;
             } else if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
-            if (!detail_test && !multibase_test && !fog_test && !texchroma_test && !uma_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
+            if (!detail_test && !multibase_test && !fog_test && !texchroma_test && !uma_test && !combine_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
 #ifndef RS_GLIDE3
             if (legacy_test && slot >= 40) wanted = legacy_reference(slot, x);
 #endif
@@ -1013,6 +1025,8 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/fxt1")) fxt1_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/uma")) uma_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/combine")) combine_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nocombine")) no_combine_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/stipple")) stipple_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/history")) history_test = scanout_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/smooth")) smooth_test = TRUE;

@@ -170,6 +170,9 @@ static void set_combine(Combine *slot, unsigned op, unsigned f, unsigned a, unsi
 void WINAPI grColorCombine(unsigned op, unsigned f, unsigned a, unsigned b, BOOL inv)
 {
     GLIDE_EVENT("rgb %u %u %u %u %d", op, f, a, b, inv);
+#ifdef RS_GLIDE3
+    set_state(&g.state.h5.channel[2][0], 0);
+#endif
     set_combine(&g.state.rgb, op, f, a, b, inv);
 }
 
@@ -181,6 +184,9 @@ void WINAPI grAlphaControlsITRGBLighting(BOOL enable)
 void WINAPI grAlphaCombine(unsigned op, unsigned f, unsigned a, unsigned b, BOOL inv)
 {
     GLIDE_EVENT("alpha %u %u %u %u %d", op, f, a, b, inv);
+#ifdef RS_GLIDE3
+    set_state(&g.state.h5.channel[2][1], 0);
+#endif
     set_combine(&g.state.alpha, op, f, a, b, inv);
 }
 
@@ -189,6 +195,10 @@ void WINAPI grTexCombine(unsigned unit, unsigned rgb, unsigned rf, unsigned alph
 {
     GLIDE_EVENT("tmu %u %u %u %u %u %d %d", unit, rgb, rf, alpha, af, invert_rgb, invert_alpha);
     if (!valid_unit(unit) || rgb > 16 || alpha > 16 || rf > 13 || af > 13) return;
+#ifdef RS_GLIDE3
+    set_state(&g.state.h5.channel[1-unit][0], 0);
+    set_state(&g.state.h5.channel[1-unit][1], 0);
+#endif
     TexOp *op = &g.state.op[unit];
     if (op->rgb == rgb && op->rf == rf && op->alpha == alpha && op->af == af &&
         op->inverse_rgb == !!invert_rgb && op->inverse_alpha == !!invert_alpha) return;

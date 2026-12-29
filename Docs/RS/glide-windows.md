@@ -1739,6 +1739,45 @@ DDI 9 と署名済み通常版の組み合わせでは、Glide 2 と 3 で最終
 奥行きの異なる 2 枚のテクスチャ、合成、再実行が含まれます。
 実機の Voodoo2 と画素単位で比較した値ではありません。
 
+### Glide 3 の色とアルファの合成
+
+対応する Mac 版、RS-GPU 0.7.50（DDI 8）または 0.8.89（DDI 9）以降、
+今回の `GLIDE3X.DLL` を組み合わせると、`grGetString` に `COMBINE` が現れます。
+ウインドウを開く前と開いた後の両方で照会できます。以前の本体や表示ドライバでは
+拡張の名前を返さず、`grGetProcAddress` も該当する 5 関数に対して NULL を返します。
+
+| 関数 | 設定するもの |
+| --- | --- |
+| `grConstantColorValueExt` | TMU ごとの定数色 |
+| `grTexColorCombineExt`、`grTexAlphaCombineExt` | TMU 1 と、それを参照できる TMU 0 の合成式 |
+| `grColorCombineExt`、`grAlphaCombineExt` | フレームバッファへ渡す RGB とアルファ |
+
+[Glide 3 の定義](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/g3ext.h)
+に従って、[DLL](../../Guest/Windows2000/Glide/h5combine.h) が各段で使う入力を選びます。
+例えば TMU 0 が TMU 1 の結果をそのまま渡すときには、未設定の TMU 0 の画像を
+参照しません。`B`、`ALOCAL`、`AOTHER` は入力への演算を適用する前の値を使います。
+従来の関数で指定し直した場合は、対象の段と成分だけを切り替えます。
+
+[Napalm の仕様書](https://ftpmirror.your.org/pub/misc/bitsavers/components/3dfx/Voodoo45_Napalm_Spec_r1.13_199910.pdf)
+の 100〜101、147〜148 ページを参考に、[共通の整数演算](../../Sources/NP2Core/rs/voodoo2/glide_h5_math.h)
+を CPU と Metal で使います。A と B は負の値を含むまま加算し、C を使った乗算後に
+小数部分を負の無限大に向けて切り捨て、D を加えます。1、2、4 倍のいずれかを適用し、
+0〜255 に収めてから必要に応じて反転します。実機全体との比較は未実施です。
+
+| ゲストで実行 | 通常版の試験オプション | 検査内容 |
+| --- | --- | --- |
+| `A:\RSGL3TST.EXE /combine` | `--glide-api 3 --glide-combine` | 24 種類の追加パターン、状態の保存と復元、色抜き、細部強調と縮小画像の混合 |
+| `A:\RSGL3TST.EXE /nocombine` | `--glide-api 3 --glide-nocombine` | 本体か表示ドライバの一方が以前の版でも、従来の 6 画面が一致すること |
+
+署名済みの通常版 `298176bc` で Windows 2000 の複製を使い、0.7.50 と 0.8.89 の
+それぞれで Metal と CPU を試しました。`/combine` の各実行で 6 画面の計 393,216 画素と
+Mac 側の最終画面 65,536 画素が一致しました。描画命令は 276 回、三角形は 798 個で、
+拒否と再実行はいずれも 0 でした。
+
+同じ DLL の `/nocombine` を、通常版 `298176bc` と 0.8.88（Metal）・0.8.86（CPU）、
+通常版 `805b0d20` と 0.8.89（Metal）でも確認しました。各 6 画面の計 245,760 画素と
+Mac 側の 40,960 画素が一致し、144 回の描画命令、510 個の三角形を記録しました。
+
 ### Glide 3 の鏡面反復
 
 対応する Mac 版と RS-GPU 0.8.13 以降の組み合わせでは、`grGetString(GR_EXTENSION)` が

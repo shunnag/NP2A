@@ -21,6 +21,11 @@ EXPORTS
     _grColorCombine@20
     _grColorMask@8
     _grConstantColorValue@4
+    _grConstantColorValueExt@8
+    _grColorCombineExt@40
+    _grAlphaCombineExt@40
+    _grTexColorCombineExt@44
+    _grTexAlphaCombineExt@44
     _grCoordinateSpace@4
     _grCullMode@4
     _grDepthBiasLevel@4

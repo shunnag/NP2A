@@ -413,7 +413,7 @@ with TemporaryDirectory() as folder:
         (path / "log").write_text(f"RS8 Glide counters starts=3 reads=0\nRS8 ends=12 draws=312 batches=6 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
         app["check_raster"](path, 0, "metal", glide=True, **{mode: True})
-    for mode, expected in (("glide_range", 606), ("glide_fxt1", 606), ("glide_uma", 702)):
+    for mode, expected in (("glide_range", 606), ("glide_fxt1", 606), ("glide_uma", 702), ("glide_combine", 798)):
         for faces in (510, expected-1, expected, expected+1):
             (path / "log").write_text(f"RS8 ends=18 draws=192 batches=12 metal={faces} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
@@ -1247,6 +1247,13 @@ with TemporaryDirectory() as folder:
     shared = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-uma"])
     assert shared.glide_mode == "uma" and not shared.glide_fxt1
+    for ext in ("combine", "nocombine"):
+        h5 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                             "--glide-api", "3", "--glide-" + ext])
+        assert h5.glide_mode == ext and h5.glide_combine != h5.glide_nocombine
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "3",
+                          "--glide-combine", "--glide-nocombine"], capture_output=True)
+    assert bad.returncode == 2 and b"--glide-nocombine requires" in bad.stderr, bad.stderr
     chroma = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-range"])
     assert chroma.glide_mode == "range" and not chroma.glide_palette
@@ -1483,6 +1490,8 @@ with TemporaryDirectory() as folder:
         (["--glide-pointcast"], b"--glide-pointcast requires"),
         (["--glide-fxt1"], b"--glide-fxt1 requires"),
         (["--glide-uma"], b"--glide-uma requires"),
+        (["--glide-combine"], b"--glide-combine and --glide-nocombine require"),
+        (["--glide-nocombine"], b"--glide-combine and --glide-nocombine require"),
         (["--glide-range"], b"--glide-range requires"),
         (["--glide-texchroma"], b"--glide-texchroma requires"),
         (["--glide-legacy"], b"--glide-legacy requires"),

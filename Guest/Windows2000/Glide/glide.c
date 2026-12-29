@@ -17,6 +17,7 @@
 #include "lod.h"
 #ifdef RS_GLIDE3
 #include "vertex3.h"
+#include "h5combine.h"
 #include "texchroma.h"
 #include "fxt1.h"
 #include "../../../Sources/NP2Core/rs/stipple.h"
@@ -84,6 +85,7 @@ typedef struct {
 #ifdef RS_GLIDE3
     TexChroma tex_chroma[2];
     BOOL unified;
+    GlideH5 h5;
 #else
     unsigned delta_rgb;
 #endif
@@ -102,7 +104,9 @@ static struct {
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
-    BOOL glide_range, tex_chroma, stipple_supported;
+    BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
+    BOOL h5_active;
+    RS8H5State h5;
     ND2Stipple stipple;
 #endif
     BOOL timing, pages, pixel_stats, stats_incomplete;
@@ -447,6 +451,9 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.lod_supported = got_caps && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS);
     g.glide_mips = has_glide_mips(rs, g.lod_supported);
     g.glide_tmu = g.glide_mips && g.ps14 && display_query(RS8_GLIDE_TMU_QUERY) == RS8_GLIDE_TMU_REPLY;
+#ifdef RS_GLIDE3
+    g.glide_combine = g.glide_tmu && display_query(RS8_GLIDE_COMBINE_QUERY) == RS8_GLIDE_COMBINE_REPLY;
+#endif
     g.glide_fog = has_glide_fog(g.glide_mips, &caps);
     g.glide_dither = g.glide_mips && display_query(RS8_GLIDE_DITHER_QUERY) == RS8_GLIDE_DITHER_REPLY;
     g.glide_alpha = aux && colors != 3 && g.glide_dither &&

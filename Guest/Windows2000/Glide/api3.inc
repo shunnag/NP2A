@@ -136,6 +136,55 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     return bytes;
 }
 
+// The capability belongs to both the Windows driver and the machine
+// it runs on. Resolve it before window creation for MesaFX as well.
+static BOOL combine_available(void)
+{
+    if (g.dev) return g.glide_combine;
+    D3DCAPS8 caps;
+    return board_caps(&caps, NULL) && caps.PixelShaderVersion >= D3DPS_VERSION(1,4) &&
+           (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS) && virtual_screen() &&
+           display_query(RS8_GLIDE_COMBINE_QUERY) == RS8_GLIDE_COMBINE_REPLY;
+}
+
+void WINAPI grConstantColorValueExt(unsigned unit, DWORD value)
+{
+    if (g.glide_combine && valid_unit(unit))
+        set_state(&g.state.h5.constant[unit], pack_color(g.state.order, value));
+}
+
+void WINAPI grColorCombineExt(unsigned a, unsigned ma, unsigned b, unsigned mb,
+                              unsigned c, BOOL ci, unsigned d, BOOL di, unsigned shift, BOOL invert)
+{
+    if (!g.glide_combine) return;
+    unsigned v = h5_pack(a, ma, b, mb, c, ci, d, di, shift, invert);
+    if (v) set_state(&g.state.h5.channel[2][0], v);
+}
+
+void WINAPI grAlphaCombineExt(unsigned a, unsigned ma, unsigned b, unsigned mb,
+                              unsigned c, BOOL ci, unsigned d, BOOL di, unsigned shift, BOOL invert)
+{
+    if (!g.glide_combine) return;
+    unsigned v = h5_pack(a, ma, b, mb, c, ci, d, di, shift, invert);
+    if (v) set_state(&g.state.h5.channel[2][1], v);
+}
+
+void WINAPI grTexColorCombineExt(unsigned unit, unsigned a, unsigned ma, unsigned b, unsigned mb,
+                                 unsigned c, BOOL ci, unsigned d, BOOL di, unsigned shift, BOOL invert)
+{
+    if (!g.glide_combine || !valid_unit(unit)) return;
+    unsigned v = h5_pack(a, ma, b, mb, c, ci, d, di, shift, invert);
+    if (v) set_state(&g.state.h5.channel[1-unit][0], v);
+}
+
+void WINAPI grTexAlphaCombineExt(unsigned unit, unsigned a, unsigned ma, unsigned b, unsigned mb,
+                                 unsigned c, BOOL ci, unsigned d, BOOL di, unsigned shift, BOOL invert)
+{
+    if (!g.glide_combine || !valid_unit(unit)) return;
+    unsigned v = h5_pack(a, ma, b, mb, c, ci, d, di, shift, invert);
+    if (v) set_state(&g.state.h5.channel[1-unit][1], v);
+}
+
 const char *WINAPI grGetString(unsigned id)
 {
     switch (id) {
@@ -143,7 +192,7 @@ const char *WINAPI grGetString(unsigned id)
         // Applications can enumerate extensions before opening a window.
         D3DCAPS8 caps;
         BOOL mirror = g.mirror, range = g.glide_range, fog = g.glide_fog, tex = g.tex_chroma;
-        BOOL gamma = g.gamma_supported, dual = g.ps14;
+        BOOL gamma = g.gamma_supported, dual = g.ps14, combine = g.glide_combine;
         if (!g.dev) {
             BOOL query = board_caps(&caps, &tex);
             BOOL rs = query && virtual_screen();
@@ -151,6 +200,8 @@ const char *WINAPI grGetString(unsigned id)
             mirror = query && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
             dual = query && caps.PixelShaderVersion >= D3DPS_VERSION(1,4);
             range = has_glide_range(rs, dual);
+            combine = rs && dual && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS) &&
+                      display_query(RS8_GLIDE_COMBINE_QUERY) == RS8_GLIDE_COMBINE_REPLY;
             fog = has_glide_fog(has_glide_mips(rs, query && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS)),
                                 &caps);
         }
@@ -164,12 +215,14 @@ const char *WINAPI grGetString(unsigned id)
                              GLIDE_EXTENSIONS(" FOGCOORD TEXCHROMA TEXFMT" extra)
         static const char *const names[] = {
             GLIDE_DISPLAY(""), GLIDE_DISPLAY(" GETGAMMA"),
-            GLIDE_DISPLAY(" TEXUMA"), GLIDE_DISPLAY(" GETGAMMA TEXUMA")
+            GLIDE_DISPLAY(" TEXUMA"), GLIDE_DISPLAY(" GETGAMMA TEXUMA"),
+            GLIDE_DISPLAY(" COMBINE"), GLIDE_DISPLAY(" GETGAMMA COMBINE"),
+            GLIDE_DISPLAY(" TEXUMA COMBINE"), GLIDE_DISPLAY(" GETGAMMA TEXUMA COMBINE")
         };
 #undef GLIDE_DISPLAY
 #undef GLIDE_EXTENSIONS
         return names[(mirror ? 1 : 0) | (range ? 2 : 0) | (fog ? 4 : 0) |
-                     (tex ? 8 : 0) | (gamma ? 16 : 0) | (dual ? 32 : 0)];
+                     (tex ? 8 : 0) | (gamma ? 16 : 0) | (dual ? 32 : 0) | (combine ? 64 : 0)];
     }
     case 0xa1: return "RS-GPU";
     case 0xa2: return "NP2A-RS Glide (Direct3D 8)";
@@ -219,6 +272,9 @@ FARPROC WINAPI grGetProcAddress(const char *name)
     if (!name || *name != 'g') return NULL;
     if (!g.stipple_supported &&
         (!lstrcmpA(name, "grStippleMode") || !lstrcmpA(name, "grStipplePattern"))) return NULL;
+    if ((!lstrcmpA(name, "grColorCombineExt") || !lstrcmpA(name, "grAlphaCombineExt") ||
+         !lstrcmpA(name, "grTexColorCombineExt") || !lstrcmpA(name, "grTexAlphaCombineExt") ||
+         !lstrcmpA(name, "grConstantColorValueExt")) && !combine_available()) return NULL;
     // The public lookup takes bare names. The Windows imports use
     // stdcall decoration. Generate this table from the same .def file.
     static const struct { const char *name, *symbol; } table[] = {

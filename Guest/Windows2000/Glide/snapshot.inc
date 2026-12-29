@@ -18,6 +18,7 @@ typedef struct {
 #ifdef RS_GLIDE3
     TexChroma tex_chroma[2];
     ND2Stipple stipple;
+    GlideH5 h5;
 #endif
 } SavedState;
 
@@ -29,7 +30,7 @@ enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
        SAVED_ALPHA_SHIFT = 14, SAVED_ALPHA = 7u << SAVED_ALPHA_SHIFT };
 
 #ifdef RS_GLIDE3
-enum { STATE_MAGIC = 0x33544752, SAVED_UMA = 1u << 11, SAVED_STIPPLE = 1u << 12, SAVED_TEXCHROMA = 1u << 13,
+enum { STATE_MAGIC = 0x33544752, SAVED_COMBINE = 1u << 10, SAVED_UMA = 1u << 11, SAVED_STIPPLE = 1u << 12, SAVED_TEXCHROMA = 1u << 13,
        SAVED_FILTER = 1u << 21, SAVED_MIP_DITHER = 1u << 20,
        SAVED_AA_SHIFT = 17, SAVED_ORDERED = AA_ALL << SAVED_AA_SHIFT };
 #else
@@ -112,6 +113,11 @@ void WINAPI grGlideGetState(void *out)
     if (g.stipple.mode) {
         saved.magic ^= SAVED_STIPPLE;
         saved.stipple = g.stipple;
+        bytes = offsetof(SavedState, h5);
+    }
+    if (h5_active(&s->h5) || s->h5.constant[0] || s->h5.constant[1]) {
+        saved.magic ^= SAVED_COMBINE;
+        saved.h5 = s->h5;
         bytes = sizeof saved;
     }
 #endif
@@ -153,6 +159,12 @@ void WINAPI grGlideSetState(const void *in)
             if (!tex_chroma_valid(s.tex_chroma[i]) ||
                 (s.tex_chroma[i].enabled && (!g.tex_chroma || !valid_unit(i)))) return;
         flags ^= SAVED_TEXCHROMA;
+    }
+    if (flags & SAVED_COMBINE) {
+        if (!g.glide_combine) return;
+        memcpy(&s.h5, (const BYTE *)in + offsetof(SavedState, h5), sizeof s.h5);
+        if (!h5_valid(&s.h5)) return;
+        flags ^= SAVED_COMBINE;
     }
     ND2Stipple stipple = {0};
     if (flags & SAVED_STIPPLE) {
