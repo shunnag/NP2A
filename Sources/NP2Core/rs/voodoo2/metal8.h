@@ -155,16 +155,22 @@ unsigned rs8_metal_pipeline_count(void)
 static bool rs8_tried;
 static dispatch_group_t rs8_building;
 
+#ifdef RS8_VERIFY
+// The owner borrows this group until the first successful map or close.
+dispatch_group_t rs8_metal_test_group(void) { return rs8_building; }
+#endif
+
 // The serial owner creates and joins the group. Its worker captures only
 // the device, builds immutable pipelines and never reads guest state.
-static void rs8_join(void)
+static bool rs8_join(dispatch_time_t timeout)
 {
-    if (!rs8_building) return;
-    dispatch_group_wait(rs8_building, DISPATCH_TIME_FOREVER);
+    if (!rs8_building) return true;
+    if (dispatch_group_wait(rs8_building, timeout)) return false;
 #if !__has_feature(objc_arc)
     dispatch_release(rs8_building);
 #endif
     rs8_building = NULL;
+    return true;
 }
 
 void rs8_metal_close(void)
@@ -174,7 +180,7 @@ void rs8_metal_close(void)
     // in-flight Metal calls return, then drop all partially built slots.
     if (rs8_building) {
         atomic_store_explicit(&rs8_cancel_build, true, memory_order_relaxed);
-        rs8_join();
+        rs8_join(DISPATCH_TIME_FOREVER);
         atomic_store_explicit(&rs8_cancel_build, false, memory_order_relaxed);
     }
     rs8_special_close();
@@ -305,7 +311,12 @@ static void rs8_prepare(void)
     if (!rs8_tried) {
         rs8_tried = true;
         if (prepare()) rs8_compile(queue.device);
-    } else rs8_join();
+    } else if (!rs8_join(DISPATCH_TIME_NOW)) {
+        // A cold pipeline cache can take many frames to populate.
+        // The caller draws on the CPU this time and tries again next
+        // draw. No pipeline slot may be read until the group completes.
+        return;
+    }
     if (!rs8_pipelines[RS8_GENERAL]) return;
     for (unsigned i = 0; i < RS8Buffers; ++i) {
         rs8_buffers[i] = [queue.device newBufferWithLength:rs8_sizes[i] options:MTLResourceStorageModeShared];

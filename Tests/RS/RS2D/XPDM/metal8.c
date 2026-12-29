@@ -2,6 +2,7 @@
 // counter, including mixed draw order and a simulated failed submission.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include <assert.h>
+#include <dispatch/dispatch.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1258,6 +1259,85 @@ static bool checked_complete(void)
 #include "test-metal-frame8.inc"
 #include "test-metal-stats.inc"
 
+extern dispatch_group_t rs8_metal_test_group(void);
+
+typedef struct {
+    dispatch_semaphore_t finish;
+    long expired;
+} WarmGate;
+
+static void hold_build(void *context)
+{
+    WarmGate *gate = context;
+    // Bound the test even if a regression blocks the first map.
+    gate->expired = dispatch_semaphore_wait(gate->finish, dispatch_time(DISPATCH_TIME_NOW, 3*NSEC_PER_SEC));
+}
+
+static void warm_draw(RS8Workspace *w)
+{
+    enum { W = 128, H = 128, N = 16*16 };
+    typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = malloc(ND2_GPU_BYTES), .gpu_capacity = 1};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    memset(d.gpu, 0xff, ND2_GPU_BYTES);
+    d.state.address = 0x100001;
+    d.state.active = ND2_XRGB;
+    RS8PointDraw call = {.state = {.size = 0x40400000, .maximum = 0x43800000, .sprite = 1}};
+    RS8Model *model = &call.shader.vertex.triple.env.dual.model;
+    RS8Packet *q = &model->packet;
+    *q = (RS8Packet){.op = RS8_DRAW, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof *q, .width = W, .height = H, .primitive = RS8_POINTS,
+        .vertices = 0x101000, .count = N, .stride = sizeof(Vertex), .fvf = 0x44, .bytes = N*sizeof(Vertex),
+        .style = {.cull = 1, .shade = 2, .z = 1, .write_z = 1, .compare_z = 2,
+                  .stage = {.color = 1, .alpha = 1}}};
+    model->tl = (RS8Transform){.width=W, .height=H, .far_z=0x3f800000};
+    memcpy(input + 1, &call, sizeof call);
+    Vertex *v = (Vertex *)(input + 4096);
+    for (unsigned i = 0; i < N; ++i)
+        v[i] = (Vertex){(i%16)*8 + 4, (i/16)*8 + 4, .5f, 1.f, 0xffcc3333};
+    RS8Target r;
+    assert(rs8_target(&r, NULL, 1, &d, q));
+    RS8Stats before = rs8_stats;
+    // Keep the group busy even with a hot shader cache. Retain it
+    // separately in case a blocking map releases the owner reference.
+    dispatch_group_t group = rs8_metal_test_group();
+    assert(group);
+    dispatch_retain(group);
+    WarmGate gate = {.finish = dispatch_semaphore_create(0)};
+    dispatch_group_async_f(group, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), &gate, hold_build);
+    uint64_t t = now();
+    assert(rs8_issue(&d, NULL, 1) == ND2_OK);
+    bool pending = rs8_pending();
+    uint64_t dt = now() - t;
+    dispatch_semaphore_signal(gate.finish);
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+    dispatch_release(group);
+    dispatch_release(gate.finish);
+    printf("RS-GPU first draw: queued=%u timeout=%u %.3f ms\n", pending, !!gate.expired, dt*1.e-6);
+    assert(!pending && !gate.expired && rs8_metal_map(w));
+    assert(rs8_stats.direct == before.direct + 2*N);
+    // Keep the same surface. Every other point must now fail depth
+    // against the CPU result. The others must be overwritten by Metal.
+    for (unsigned i = 0; i < N; ++i) {
+        v[i].z = i & 1 ? .75f : .25f;
+        v[i].color = 0xff3377dd;
+    }
+    assert(rs8_issue(&d, NULL, 1) == ND2_OK && rs8_pending());
+    rs8_flush();
+    assert(rs8_stats.points == before.points + N && rs8_stats.replays == before.replays &&
+           rs8_stats.refused == before.refused);
+    for (unsigned i = 0; i < N; ++i) {
+        unsigned at = (unsigned)v[i].y*r.view[0].stride + (unsigned)v[i].x;
+        assert((r.view[0].xrgb[at] & 0xffffff) == (i & 1 ? 0xcc3333 : 0x3377dd));
+        assert(r.view[0].depth[at] == rs8_z(i & 1 ? .5f : .25f));
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 int main(void)
 {
     RS8Workspace w;
@@ -1278,7 +1358,7 @@ int main(void)
         rs8_metal_warm();
         rs8_metal_warm();
         if (reset & 1) {
-            assert(rs8_metal_map(&w));
+            warm_draw(&w);
             assert(rs8_metal_pipeline_count() == pipelines);
         }
         rs8_metal_close();
@@ -1288,6 +1368,7 @@ int main(void)
     for (unsigned cards = 1; cards <= 2; ++cards) {
         rs8_metal_warm();
         rs8_metal_warm();
+        dispatch_group_wait(rs8_metal_test_group(), DISPATCH_TIME_FOREVER);
         failed = false;
         exercise(cards, false);
         rs8_metal_close();
