@@ -14,7 +14,8 @@ enum {
     // The cascade and ps_1_1..1_3 have at most six samplers. Reserve
     // a bit outside their cube and volume masks for a per-stage divide.
     // In a ps_2_0 packet this bit still denotes volume sampler 15.
-    RS8_PS_PROJECTED = 1u << 31
+    RS8_PS_PROJECTED = 1u << 31,
+    RS8_PS_H5 = 1u << 30 // only ps_1_4, also volume sampler 14 on ps_2_0
 };
 typedef struct { unsigned size, code[RS8_PS_WORDS]; } RS8PSCode;
 typedef struct { RS8Image face[6]; } RS8Cube;

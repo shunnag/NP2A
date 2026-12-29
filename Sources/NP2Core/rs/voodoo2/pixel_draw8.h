@@ -109,6 +109,26 @@ static bool rs8_ps20_open(ND2 *d, const RS8PSBinding *p, RS8PS20State *state)
     return rs8_ps_images(d, ps, code.maps, RS8_PS20_SAMPLERS, false);
 }
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// The private operation is generated here, never accepted as a D3D
+// opcode. It replaces the terminal MOV, leaving address instructions,
+// sampler selection and derivatives on the ordinary ps_1_4 path.
+static inline int rs8_h5_open(RS8PSProgram *program, const RS8PS14Code *code,
+                              unsigned factor, const RS8PSBinding *binding)
+{
+    RS8H5State state;
+    if (binding->cubes != RS8_PS_H5 || program->phase14 != 1 ||
+        program->address14 > 2 || program->count != program->address14 + 1 ||
+        !rs8_h5_matches(code->code, code->size, program->samples) ||
+        !rs8_h5_decode(&state, factor, binding->constants)) return 0;
+    for (unsigned j = 0; j < 3; ++j) {
+        RS8PSInstruction *inst = program->inst + program->address14 + j;
+        *inst = (RS8PSInstruction){RS8_H5_OP, state.key[j],
+                                   {state.stage[j][0], state.stage[j][1], state.stage[j][2]}};
+    }
+    program->count = program->address14 + 3;
+    return 1;
+}
+
 static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PSState *ps, unsigned op)
 {
     bool cascade = op == RS8_PS_CASCADE || op == RS8_CASCADE6;
@@ -123,14 +143,16 @@ static bool rs8_ps_open(ND2 *d, const RS8PSDraw *call, RS8PSState *ps, unsigned 
     unsigned units = extended ? RS8_PS14_SAMPLERS : RS8_PS_SAMPLERS;
     ND2 request = *d;
     bool project = (p->cubes & RS8_PS_PROJECTED) != 0;
+    bool h5 = op == RS8_PS14_DRAW && p->cubes == RS8_PS_H5;
     if ((project && op == RS8_PS14_DRAW) ||
-        (p->cubes & ~(RS8_PS_PROJECTED | rs8_sampler_mask((1u << units) - 1)))) return false;
+        (!h5 && (p->cubes & ~(RS8_PS_PROJECTED | rs8_sampler_mask((1u << units) - 1))))) return false;
     request.state.address = p->program;
     if (extended) {
         if (cascade) {
             if (!nd2_request(&request, &full.upper, sizeof full.upper)) return false;
             ps->program.phase14 = 1;
-        } else if (!nd2_request(&request, &full, sizeof full) || !rs8_ps14_decode(&ps->program, &full))
+        } else if (!nd2_request(&request, &full, sizeof full) || !rs8_ps14_decode(&ps->program, &full) ||
+                   (h5 && !rs8_h5_open(&ps->program, &full, dual->model.packet.style.factor, p)))
             return false;
         for (unsigned i = 0; i < 2; ++i) {
             maps[i+4] = full.upper.maps[i];

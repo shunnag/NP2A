@@ -563,3 +563,4 @@ static inline int rs8_ps_fragment(PS_SHARED const unsigned char *ram, PS_SHARED 
 #undef PS_ABS
 #undef PS_FILTER
 #undef PS_FILTER_MIP
+#undef PS_RGBA

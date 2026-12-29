@@ -86,5 +86,4 @@ static inline RS8Color rs8_ps_filter(PS_SHARED const unsigned char *ram, PS_SHAR
 }
 )
 #undef PS_SLICE
-#undef PS_RGBA
 #undef PS_FLOOR

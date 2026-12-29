@@ -2,6 +2,7 @@
 // the destination number, independent of the source coordinates.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #pragma once
+#include "glide_h5.h"
 
 enum {
     RS8_PS14 = 0xffff0104u, RS8_PHASE = 0xfffd, RS8_PS14_T = 16,

@@ -114,6 +114,45 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
     return 1;
 }
 
+static inline unsigned rs8_h5_argb(RS8Color v)
+{
+    PS_MATH
+    v = PS_LIMIT(v, 0.f, 1.f) * 255.f + .5f;
+    return ((unsigned)v.w << 24) | ((unsigned)v.x << 16) | ((unsigned)v.y << 8) | (unsigned)v.z;
+}
+
+static inline int rs8_h5_fragment(PS_SHARED const RS8PSInstruction *p, PS_LOCAL RS8Color *r,
+                                   PS_LOCAL RS8Color *src)
+{
+    // r0/r1 are filtered texels. If requested by the TMU, r4/r5
+    // contain detail and fractional LOD from the same sample.
+    PS_MATH
+    RS8H5Inputs s = {rs8_h5_argb(r[6]),0,0,0,(unsigned)(r[7].x * 255.f + .5f),0,0};
+    for (unsigned j = 0; j < 2; ++j) {
+        unsigned unit = 1 - j;
+        s.texel = rs8_h5_argb(r[unit]);
+        s.color = p[j].src[2];
+        unsigned factors = rs8_h5_argb(r[4+unit]);
+        s.detail = (factors >> 16) & 255;
+        s.fraction = (factors >> 8) & 255;
+        s.previous = rs8_h5_stage(p[j].src[0], p[j].src[1], s);
+    }
+    s.texel = s.previous;
+    s.previous = s.detail = s.fraction = 0;
+    s.color = p[2].src[2];
+    if (p[0].dst) {
+        unsigned rgb = rs8_h5_source(p[0].dst, s);
+        int match = 1;
+        for (unsigned i = 0; i < 24; i += 8) {
+            unsigned v = (rgb >> i) & 255;
+            if (v < ((p[1].dst >> i) & 255) || v > ((p[2].dst >> i) & 255)) match = 0;
+        }
+        if (match) return 0;
+    }
+    *src = PS_RGBA(rs8_h5_stage(p[2].src[0], p[2].src[1], s));
+    return 1;
+}
+
 PS_COORD_TEMPLATE
 static inline int rs8_ps14_fragment(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
                                      PS_COORD_SOURCE f, RS8Color weights,
@@ -147,6 +186,8 @@ static inline int rs8_ps14_fragment(PS_SHARED const unsigned char *ram, PS_SHARE
     for (unsigned j = 0; j < 6; ++j) r[j] = saved[0].r[j];
     if (!rs8_ps14_address(ram, m, f, weights, perspective, step, saved, r, depth,
                           0, split, m->program.address14, phase)) return 0;
+    if (m->program.count == end + 3 && m->program.inst[end].op == RS8_H5_OP)
+        return rs8_h5_fragment(m->program.inst + end, r, src);
     rs8_ps_arithmetic(r, m, end, m->program.count);
     *src = PS_LIMIT(r[0], 0.f, 1.f);
     return 1;
