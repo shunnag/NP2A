@@ -416,7 +416,12 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
             unsigned lod = c->lod[unit], low = lod & 63, high = (lod >> 6) & 63;
             unsigned fmt = c->mode[unit] & 0xf00;
             if (low || !v2_square_base(lod) || (fmt != V2_565 && fmt != V2_1555 && fmt != V2_4444)) {
-                if ((low & 3) || low > high || !v2_mip_level(c, unit, low >> 2, &level)) return false;
+                unsigned index = low >> 2;
+                if ((low & 3) || low > high || index > 8) return false;
+                // For a split chain the two chips sample adjacent levels.
+                // LOD 7 is the final resident level of an odd chain.
+                if (!v2_resident(lod, index)) index = index < 8 ? index + 1 : 7;
+                if (!v2_mip_level(c, unit, index, &level)) return false;
                 map = &level;
             }
         } else if (path != 0 && path != 2) return false;

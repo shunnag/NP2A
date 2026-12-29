@@ -101,7 +101,7 @@ static void byte_maps(V2Card *cards)
             REQUIRE(v2_put(c, last - (1u << 17), 0xffffffff) && c->texture[unit][43688] == 0xffff);
             REQUIRE(v2_put(c, last - (1u << 17) + 512, 0x1234) && c->texture[unit][43689] == 0x1234);
             REQUIRE(c->texture[unit][43690] == 0x43ba);
-            REQUIRE(v2_put(c, chip + V2_TLOD, 0x80000) && !v2_put(c, last, ~0u));
+            REQUIRE(v2_put(c, chip + V2_TLOD, 1u << 24) && !v2_put(c, last, ~0u));
             REQUIRE(!v2_put(c, V2_TRI, 0) && c->texture[unit][43690] == 0x43ba);
         }
     }
@@ -295,6 +295,89 @@ static void palette_maps(V2Card *cards, V2Stream *s)
     puts("TMU: palette aliases, P8, A6R6G6B6, AP88, filtering, live updates and FIFO OK");
 }
 
+static void split_maps(V2Card *cards)
+{
+    // Texel offsets for square maps in the two independent chains.
+    static const unsigned offsets[] = {0,0,65536,16384,69632,17408,69888,17472,69904};
+    static const uint32_t lanes[] = {0x12345678,0x78563412,0x56781234,0x34127856};
+    for (unsigned unit = 0; unit < 2; ++unit) {
+        unsigned chip = 0x800u << unit, start = V2_TEX + V2_TMU_APERTURE*unit;
+        configure(cards, 32, 16, true);
+        for (unsigned phase = 0; phase < 2; ++phase) {
+            V2Card *c = cards + phase;
+            V2Surface surface;
+            REQUIRE(v2_surface(c, &surface));
+            REQUIRE(v2_put(c, V2_COLOR_PATH, V2_TEX_COLOR) && v2_put(c, V2_FBZ, V2_RGB));
+            REQUIRE(v2_put(c, V2_AX + 8, 16*16) && v2_put(c, V2_AX + 20, 16*16));
+            REQUIRE(v2_put(c, chip + V2_TEX_BASE, 0x7ffff));
+            for (unsigned bytes = 1; bytes <= 2; ++bytes) {
+                REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_REPLACE | (bytes == 2 ? V2_565 : V2_I8)));
+                for (unsigned swap = 0; swap < 4; ++swap)
+                for (unsigned i = 0; i < 9; ++i) {
+                    unsigned port = start + (i << 17);
+                    unsigned lod = (swap << 25) | (1u << 19) | ((i & 1) << 18) | (32 << 6);
+                    unsigned addr = (4194304 - 8 + offsets[i]*bytes) & 4194303;
+                    unsigned n = (256 >> i)*bytes;
+                    if (n > 4) n = 4;
+                    V2Mip m;
+                    REQUIRE(v2_put(c, chip + V2_TLOD, lod));
+                    REQUIRE(v2_mip_level(c, unit, i, &m) && m.base == addr && m.width == (256u >> i));
+                    REQUIRE(!v2_tex_target(c, port));
+                    uint64_t old = c->downloads;
+                    REQUIRE(!v2_put(c, i == 8 ? port - 0x20000 : port + 0x20000, ~0u));
+                    REQUIRE(c->downloads == old);
+                    unsigned char *mem = (unsigned char *)c->texture[unit] + addr;
+                    unsigned guard = mem[n];
+                    REQUIRE(v2_put(c, port, lanes[0]));
+                    REQUIRE(mem[n] == guard && c->downloads == old + n/bytes);
+                    for (unsigned j = 0; j < n; ++j) REQUIRE(mem[j] == ((lanes[swap] >> (8*j)) & 255));
+                    for (unsigned lane = 0; lane < 4; ++lane) {
+                        REQUIRE(v2_host_write(c, port, ~lanes[0], 255u << (8*lane)));
+                        for (unsigned j = 0; j < n; ++j) {
+                            unsigned from = j ^ ((swap & 1) ? 3 : 0) ^ (swap & 2);
+                            uint32_t value = from <= lane ? ~lanes[swap] : lanes[swap];
+                            REQUIRE(mem[j] == ((value >> (8*j)) & 255));
+                        }
+                        REQUIRE(mem[n] == guard);
+                    }
+                }
+            }
+            REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_REPLACE | V2_565));
+            for (unsigned parity = 0; parity < 2; ++parity) {
+                unsigned lod = (1u << 19) | (parity << 18) | (32 << 6);
+                REQUIRE(v2_put(c, chip + V2_TLOD, lod));
+                for (unsigned i = parity; i <= 8; i += 2)
+                    REQUIRE(v2_put(c, start + (i << 17), 0xf800u | i));
+                for (unsigned low = 0; low <= 8; ++low) {
+                    unsigned pick = (low & 1) == parity ? low : low < 8 ? low + 1 : 7;
+                    REQUIRE(v2_put(c, chip + V2_TLOD, lod | (low << 2)));
+                    REQUIRE(v2_put(c, V2_TRI, 0));
+                    REQUIRE(c->frame[v2_index(&surface, 0, 0, phase)] == (0xf800u | pick));
+                }
+            }
+            // CVG manual, texture addressing example 3. The split
+            // 8:1 byte chain starts LOD 4 at register address 0x10000.
+            REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_REPLACE | V2_I8));
+            REQUIRE(v2_put(c, chip + V2_TEX_BASE, 0xfbc0));
+            REQUIRE(v2_put(c, chip + V2_TLOD, 0x780810));
+            V2Mip rect;
+            REQUIRE(v2_mip_level(c, unit, 4, &rect) && rect.base == 0x80000 &&
+                    rect.width == 16 && rect.height == 2);
+            REQUIRE(v2_mip_level(c, unit, 6, &rect) && rect.base == 0x80020 &&
+                    rect.width == 4 && rect.height == 1);
+            REQUIRE(v2_mip_level(c, unit, 8, &rect) && rect.base == 0x80028);
+            REQUIRE(v2_put(c, chip + V2_TEX_BASE, 0x7ffff));
+            REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_REPLACE | V2_565));
+            // An unsplit 16-bit upload may still require the slow path.
+            REQUIRE(v2_put(c, chip + V2_TLOD, 1u << 25) && !v2_tex_target(c, start));
+            REQUIRE(v2_put(c, start, lanes[0]));
+            REQUIRE(c->texture[unit][V2_WORDS-4] == 0x3412 && c->texture[unit][V2_WORDS-3] == 0x7856);
+            REQUIRE(v2_put(c, chip + V2_TLOD, 1u << 27) && !v2_put(c, start, 0));
+        }
+    }
+    puts("TMU: split chains, adjacent sampling, swizzle and masked subword downloads OK");
+}
+
 static void texture_test(void)
 {
     V2Card *cards = calloc(2, sizeof *cards);
@@ -302,6 +385,7 @@ static void texture_test(void)
     REQUIRE(cards && s);
     byte_maps(cards);
     packed_maps(cards);
+    split_maps(cards);
     palette_maps(cards, s);
     unsigned tested = 0;
     const unsigned paths[] = {0x08000001, 0x08002401, 0x08003400};

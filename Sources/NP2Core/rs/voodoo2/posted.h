@@ -42,6 +42,7 @@ static bool v2_execute(V2Card *c, unsigned off, uint32_t data, uint32_t mask)
             old = 0;
             for (unsigned i = 0; i < n; ++i)
                 old |= (uint32_t)v2_tex_byte(c, unit, pos+i) << (8*i);
+            old = v2_download_lanes(c->lod[unit], old);
         } else if (off >= V2_LFB) {
             uint16_t *p;
             if (!v2_lfb_target(c, off, true, &p) || !p) return false;

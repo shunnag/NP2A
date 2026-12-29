@@ -12,6 +12,8 @@ enum {
     V2_RGB332 = 0, V2_YIQ = 1 << 8, V2_A8 = 2 << 8, V2_I8 = 3 << 8, V2_AI44 = 4 << 8,
     V2_P8 = 5 << 8, V2_P6666 = 6 << 8, V2_AP88 = 14 << 8,
     V2_ARGB8332 = 8 << 8, V2_AYIQ = 9 << 8, V2_AI88 = 13 << 8,
+    V2_LOD_ODD = 1 << 18, V2_LOD_SPLIT = 1 << 19,
+    V2_TDATA_SWIZZLE = 1 << 25, V2_TDATA_SWAP = 1 << 26,
     V2_NCC_SELECT = 1 << 5, V2_TLOD = 0x304, V2_NCC0 = 0x324, V2_NCC1 = 0x354
 };
 
@@ -25,13 +27,29 @@ static inline unsigned v2_texel_bytes(unsigned mode)
 // Only an unsplit square base level can use a linear 256-texel row.
 static inline bool v2_square_base(unsigned lod)
 {
-    return !(lod & ~0x0093ffffu);
+    return !(lod & ~0x0097ffffu);
+}
+
+static inline bool v2_resident(unsigned lod, unsigned level)
+{
+    return !(lod & V2_LOD_SPLIT) || (level & 1) == !!(lod & V2_LOD_ODD);
+}
+
+// tLOD affects the order of incoming bytes only. Both swaps commute
+// and are their own inverse, including when reconstructing a PCI write.
+static inline uint32_t v2_download_lanes(unsigned lod, uint32_t value)
+{
+    if (lod & V2_TDATA_SWIZZLE)
+        value = (value >> 24) | ((value >> 8) & 0xff00u) |
+                ((value & 0xff00u) << 8) | (value << 24);
+    if (lod & V2_TDATA_SWAP) value = (value >> 16) | (value << 16);
+    return value;
 }
 
 static inline bool v2_mip_level(const V2Card *c, unsigned unit, unsigned level, V2Mip *m)
 {
     unsigned lod = c->lod[unit], bytes = v2_texel_bytes(c->mode[unit]);
-    if (!bytes || level > 8 || (lod & ~0x00f3ffffu)) return false;
+    if (!bytes || level > 8 || (lod & ~0x06ffffffu) || !v2_resident(lod, level)) return false;
     unsigned aspect = (lod >> 21) & 3;
     unsigned w = 256, h = 256;
     if (lod & (1 << 20)) h >>= aspect;
@@ -40,7 +58,7 @@ static inline bool v2_mip_level(const V2Card *c, unsigned unit, unsigned level, 
     for (unsigned i = 0; i < level; ++i) {
         // Glide CVG ditex.c: each dimension occupies at least two
         // texels, even when the visible map is e.g. 8x1 or 1x4.
-        offset += (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * bytes;
+        if (v2_resident(lod, i)) offset += (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * bytes;
         if (w > 1) w >>= 1;
         if (h > 1) h >>= 1;
     }
@@ -76,6 +94,7 @@ static inline bool v2_store_mip(V2Card *c, unsigned off, uint32_t value)
     unsigned pos, n = v2_tex_destination(c, off, &pos);
     if (!n) return false;
     unsigned unit = (off - V2_TEX) / V2_TMU_APERTURE;
+    value = v2_download_lanes(c->lod[unit], value);
     for (unsigned i = 0; i < n; ++i) {
         unsigned addr = (pos + i) & (2*V2_WORDS-1), shift = (addr & 1) * 8;
         uint16_t *pixel = &c->texture[unit][addr >> 1];
