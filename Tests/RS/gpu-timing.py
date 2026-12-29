@@ -374,8 +374,22 @@ assert skipped["shown"] == 2 and skipped["skipped"] == skipped["failed"] == skip
 assert skipped["display_late_60"] == 1 and not skipped["all_shown_at_60"]
 assert (skipped["display_worst_from"], skipped["display_worst_at"]) == (1, 3)
 assert skipped["display_pending"] == 0 and skipped["display_worst_ms"] == 20
-for bad in ([a, q2], [a, q1, q1], [a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1],
-            [a, q1, b, q2[:-1]+"0"], [a, q1, b, q2, s2, "RS-Metal presented=1 ns=20000003"],
+# A delayed panel must start before the first measured flip. A mixed
+# trace cannot report one display rate, even with a later --core-range.
+for lines, reason in (
+        ([a, q1[:-1]+"0", b, q2], "--presentation-start before the first RS-GPU flip"),
+        ([a, q1, b, q2[:-1]+"0"], "surface changed at submission 2"),
+        ([a, q2], "submission 2 has no earlier flip"),
+        ([a, q1, q1], "duplicate or unordered Metal submission 1"),
+        ([a, q1.split(" window=")[0]], "missing Metal surface at submission 1")):
+    try:
+        deliveries(lines)
+    except ValueError as error:
+        assert reason in str(error)
+    else:
+        raise AssertionError(reason)
+for bad in ([a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1],
+            [a, q1, b, q2, s2, "RS-Metal presented=1 ns=20000003"],
             [a, q1, "RS-Metal complete=1 ns=1"], [a, q1+" path=private"], [record(2, 1), q2]):
     try:
         deliveries(bad)

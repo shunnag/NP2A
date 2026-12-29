@@ -400,9 +400,15 @@ def observe_delivery(lines, journal):
         kind, number, time, surface = match.groups()
         i, ns = int(number), int(time)
         if kind == "queue":
-            if (i not in available or i <= last_id or ns <= last_ns or surface is None
-                    or (window is not None and surface != window)):
-                raise ValueError("missing flip, duplicate submission or changed Metal surface")
+            if i not in available:
+                raise ValueError(f"Metal submission {i} has no earlier flip")
+            if i <= last_id or ns <= last_ns:
+                raise ValueError(f"duplicate or unordered Metal submission {i} after {last_id}")
+            if surface is None:
+                raise ValueError(f"missing Metal surface at submission {i}")
+            if window is not None and surface != window:
+                hint = " (set --presentation-start before the first RS-GPU flip)" if surface == "1" else ""
+                raise ValueError(f"Metal surface changed at submission {i} (window={window} to {surface}){hint}")
             last_id, last_ns, window = i, ns, surface
             journal[i] = {"queue": ns, "window": window == "1"}
         else:
