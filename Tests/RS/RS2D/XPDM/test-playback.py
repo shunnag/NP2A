@@ -132,7 +132,8 @@ for sw in (False, True):
             rows[i + 96] = tri + bg * (i + 16) + center * 32 + bg * 880
         check(rows, dx9, sw)
         cuts = rows.copy()
-        for start, first, last in ((96, 112, 145), (144, 112, 128), (144, 139, 160)):
+        for start, first, last in ((96, 112, 145), (144, 112, 128), (144, 139, 160),
+                                   (112, 96, 105), (112, 153, 160), (128, 96, 105), (128, 153, 160)):
             for y in range(start, start+16):
                 cuts[y] = cuts[y][:3*first] + b"\xff" * (3*(last-first)) + cuts[y][3*last:]
         check(cuts, dx9, sw, cutouts=True)
@@ -154,6 +155,14 @@ for sw in (False, True):
             assert "line 112" in str(error)
         else:
             raise AssertionError("mismatched multisample depth incorrectly accepted")
+        bad = cuts.copy()
+        bad[128] = bad[128][:312] + bytes.fromhex("ff8080") + bad[128][315:]
+        try:
+            check(bad, dx9, sw, cutouts=True)
+        except SystemExit as error:
+            assert "line 128" in str(error)
+        else:
+            raise AssertionError("per-sample vertex alpha incorrectly accepted")
         # The last window is 512x384 at (265,197). Keep a different
         # desktop colour on all sides and include the final client row.
         desk = bytes.fromhex("363636")
@@ -199,7 +208,7 @@ with TemporaryDirectory() as folder:
     for dx9, frames, draws, metal, direct in ((False, 24, 120, 648, 288), (True, 28, 136, 768, 328),
                                               (True, 32, 148, 836, 356), (True, 34, 154, 870, 370),
                                               (True, 34, 162, 886, 378),
-                                              (False, 24, 336, 74952, 25056), (True, 28, 388, 87456, 29224),
+                                              (False, 24, 432, 75528, 25248), (True, 28, 500, 88128, 29448),
                                               (False, 72, 180, 768, 408), (True, 76, 196, 888, 448),
                                               (False, 4, 20, 108, 48), (True, 8, 36, 228, 88),
                                               (True, 0, 36, 228, 88)):
@@ -214,7 +223,7 @@ with TemporaryDirectory() as folder:
                 try:
                     app["check_raster"](path, 0, renderer, d3d9=dx9, aa=True, chain=frames > 48,
                                          resolve=draws in (148, 154, 162), centroid=draws == 162,
-                                         aatex=draws in (336, 388),
+                                         aatex=draws in (432, 500),
                                          resolve_alpha=draws in (154, 162), aawin=frames < 10, aargb=frames == 0)
                 except SystemExit:
                     assert (n, calls, delta, refused) != (frames, draws, 0, 0)

@@ -732,10 +732,10 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         minimum_draws = 20 * modes + 16 * d3d9
         faces = (48 * modes + 40 * d3d9) if direct else (108 * modes + 120 * d3d9)
         if aatex:
-            # Four strips and a 512-triangle grid, once in one call
+            # Eight strips and a 512-triangle grid, once in one call
             # and once in four. Equal numbers of 2x and 4x passes.
-            minimum_draws += (4 + 1 + 4) * frames
-            faces += (8 + 2 * 512) * (1 if direct else 3) * frames
+            minimum_draws += (8 + 1 + 4) * frames
+            faces += (16 + 2 * 512) * (1 if direct else 3) * frames
         if resolve:
             # Two passes per format, each with five faces on all samples
             # and two on the first. Reading the occlusion results adds
@@ -1060,6 +1060,8 @@ def check_aa_rows(rows, d3d9, software, windowed=False, cutouts=False):
                     # the guest arithmetic for the bilinear midpoint.
                     visible = (80 <= x <= 112) if local < 80 else (80 <= x < 96 or x >= 107)
                     pixel = white if visible else blue
+                elif cutouts and (x < 80 or x >= 112):
+                    pixel = white if x < 73 or x >= 121 else blue
                 elif 80 <= local < 112 and 80 <= x < 112:
                     pixel = fill
                 else:
@@ -1951,7 +1953,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-chain", action="store_true", help="check 2-4 full-screen pages with FLIP and multisample DISCARD")
     p.add_argument("--rsdx9-modes", action="store_true", help="enumerate and flip 14 sizes at 16 and 32 bpp")
     p.add_argument("--rsdx9-aax8", action="store_true", help="check D24X8 multisample depth (RS-GPU 0.8.66)")
-    p.add_argument("--rsdx9-aatex", action="store_true", help="check texture alpha cuts and multipass depth at 2x and 4x MSAA")
+    p.add_argument("--rsdx9-aatex", action="store_true", help="check texture and vertex alpha cuts and multipass depth at 2x and 4x MSAA")
     p.add_argument("--rsdx9-aa", action="store_true", help="check 2x/4x and NONMASKABLE full-screen resolve")
     p.add_argument("--rsdx9-aawin", action="store_true", help="check windowed 2x/4x and NONMASKABLE after moving and resizing")
     p.add_argument("--rsdx9-aargb", action="store_true", help="check a windowed ARGB back buffer before and after Present (DDI 9)")
@@ -2032,7 +2034,7 @@ def options(argv=None, *, training=False):
         ("chain", "test 2-4 full-screen pages with FLIP and multisample DISCARD"),
         ("modes", "enumerate and flip 14 sizes at 16 and 32 bpp"),
         ("aax8", "test D24X8 multisample depth (RS-GPU 0.8.66)"),
-        ("aatex", "test texture alpha cuts and multipass depth at 2x and 4x MSAA"),
+        ("aatex", "test texture and vertex alpha cuts and multipass depth at 2x and 4x MSAA"),
         ("aa", "test 2x and 4x full-screen resolve (RS-GPU 0.7.22 or 0.8.33)"),
         ("aawin", "test 2x and 4x after moving and resizing a window (RS-GPU 0.7.23 or 0.8.34)"),
         ("dynamic", "test discard and partial texture updates (RS-GPU 0.7.21 or 0.8.32)"),

@@ -75,6 +75,11 @@ static unsigned aa_rgb(unsigned x, unsigned y, BOOL fixed, unsigned pass)
             red=max;
             g=green;
         }
+    } else if (aa_textures && (x < 80 || x >= 112)) {
+        if (x < 73 || x >= 121) {
+            red=max;
+            g=green;
+        }
     } else if (x >= 80 && x < 112 && y >= 80 && y < 112) {
         red = software ? 0 : max;
         g = green;
