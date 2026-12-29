@@ -242,6 +242,10 @@ static void rs8_compile(id<MTLDevice> device)
     if (!library && options.preprocessorMacros.count && !rs8_cancelled()) {
         // Older compilers can reject a fragment input on an otherwise
         // capable GPU. Keep the original shader available in that case.
+#ifdef RS8_VERIFY
+        fprintf(stderr, "RS3D Metal barycentric shader: %.1024s\n",
+                error.localizedDescription.UTF8String ?: "compilation failed");
+#endif
         options.preprocessorMacros = @{};
         library = [device newLibraryWithSource:rs8_program options:options error:&error];
     }

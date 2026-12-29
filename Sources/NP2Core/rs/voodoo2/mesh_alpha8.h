@@ -133,35 +133,26 @@
         long value = alphaEdge(d, p - a);
         return value > 0 || (!value && (d.y < 0 || (!d.y && d.x > 0)));
     }
-    // Match rs8_coverage_product and rs8_cut_coverage. Keep this
-    // raster position separate from perspective and depth values.
-    template<class T, class U> inline T mipProduct(T a, T b) {
-        T p = a * b;
-        U h = as_type<U>(p);
-        U e = (h >> 23) & 255u;
-        U ea = (as_type<U>(a) >> 23) & 255u, eb = (as_type<U>(b) >> 23) & 255u;
-        T quarter = as_type<T>((e - 25u) << 23);
-        T residual = fma(abs(a), abs(b), -abs(p));
-        return select(p, as_type<T>(h - 1u), (e >= 26u) & (e < 255u) & (e + 127u > ea + eb) & (residual < -quarter));
-    }
-    inline int2 mipCutGrid(float4 from, float4 to, uint plane,
-                           float2 distances, float4 viewport, float4 position) {
-        if (from.w < 0.f || to.w < 0.f) return int2(invalidGrid);
-        if (plane < 4) {
-            float2 w = float2(to.w, from.w), coord = float2(to[plane/2], from[plane/2]);
-            distances = abs(mipProduct<float2, uint2>(float2(1.5f), w) + ((plane & 1) ? -coord : coord));
-        }
-        float sum = distances.x + distances.y;
-        if (!(sum > 1.e-18f && isfinite(sum))) return int2(invalidGrid);
-        float2 k = mipProduct<float2, uint2>(distances, float2(gradientReciprocal(sum)));
-        float4 p = mipProduct<float4, uint4>(from, float4(k.x)) + mipProduct<float4, uint4>(to, float4(k.y));
-        if (!(p.w >= 1.e-12f && p.w < 1.e18f && all(abs(p.xy) <= 1.51f*p.w))) return int2(invalidGrid);
-        float2 q = mipProduct<float2, uint2>(p.xy, float2(gradientReciprocal(p.w)));
-        float2 xy = (mipProduct<float2, uint2>(q, viewport.zw) + (viewport.xy + .5f)) - .5f;
-        if (!(position.w >= 1.e-18f && position.w < 1.e18f)) return int2(invalidGrid);
+    )
+#define RS8_COVERAGE_CODE(...) MSL8(__VA_ARGS__)
+#include "coverage8.h"
+#define RS8_CUT_LAYOUT(...) MSL8(__VA_ARGS__)
+#include "mesh_cut_layout8.h"
+    MSL8(
+    // Match rs8_end_cut and rs8_project. Accumulate weights in each
+    // corner, but project only the intersections that survive all cuts.
+    inline int2 mipCutGrid(RS8CutSource source, float4 weights, float4 viewport, float4 position) {
         float2 base = fma(position.xy * gradientReciprocal(position.w), viewport.zw, viewport.xy);
-        if (!all(abs(xy - base) <= 1.f/256.f)) return int2(invalidGrid);
-        return int2(round(xy * 256.f));
+        if (weights.w == 3.f) {
+            float4 p = rs8_cut_position(source, weights);
+            if (p.w >= 1.e-12f && p.w < 1.e18f && all(abs(p.xy) <= 1.51f*p.w)) {
+                float2 q = mipProduct<float2, uint2>(p.xy, float2(rs8_coverage_reciprocal(p.w)));
+                float2 xy = mipProduct<float2, uint2>(q, viewport.zw) + (viewport.xy + .5f);
+                if (all(abs(xy - .5f - base) <= 1.f/256.f))
+                    return int2(round(xy * 256.f)) - 128;
+            }
+        }
+        return int2(round(base * 256.f));
     }
     inline void mipRestore(thread AlphaVertex &a, MipCorner v, float2 range) {
         a.position = v.position;
@@ -171,18 +162,14 @@
         a.grid = v.grid;
         a.depth = alphaDepth(v.position, range);
     }
-    // Keep polygon scratch storage off the hot path for uncut triangles.
-    __attribute__((noinline)) bool mipPolygon(thread AlphaVertex &a, thread AlphaVertex &b,
-                                              thread AlphaVertex &c, float4 viewport, float2 range,
-                                              int2 point, thread MipColor *colors) {
+    enum { maxCorners = 3 + 7 };
+    inline uint mipClip(AlphaVertex a, AlphaVertex b, AlphaVertex c, float4 viewport, thread MipCorner *v) {
         uint mask = mipMask(a) | mipMask(b) | mipMask(c);
-        if (!mask) return false;
+        if (!mask) return 0;
         bool xy = mask < 16;
-        constexpr uint limit = 3 + 7;
         // A convex polygon can gain at most one vertex at each plane.
         // One lookahead preserves the next input when an edge emits
         // both the intersection and its inside endpoint.
-        MipCorner v[limit];
         MipCorner first = mipCorner(a), second = mipCorner(b), third = mipCorner(c);
         if (xy) {
             // Keep cyclic order on ties. The edge tests below normalize
@@ -200,61 +187,116 @@
                 third = t;
             }
         }
+        RS8CutSource source = {first.position, second.position, third.position};
+        // Drop the temporary weights before storing the completed polygon.
+        float4 weights[maxCorners] = {rs8_cut_basis(0), rs8_cut_basis(1), rs8_cut_basis(2)};
         v[0] = first;
         v[1] = second;
         v[2] = third;
         uint n = 3;
         while (mask) {
-            uint plane = ctz((mask & 12u) ? mask & 12u : mask);
+            uint plane = mask & 15u ? 31u - clz(mask & 15u) : ctz(mask);
             mask &= ~(1u << plane);
+            float4 distances = rs8_cut_distances(source, plane);
             uint out = 0;
             MipCorner prev = v[n-1], next = v[0];
+            float4 before = weights[n-1], after = weights[0];
             float da = mipDistance(prev.position, plane);
             for (uint i = 0; i < n; ++i) {
                 MipCorner curr = next;
-                if (i+1 < n) next = v[i+1];
+                float4 current = after;
+                if (i+1 < n) {
+                    next = v[i+1];
+                    after = weights[i+1];
+                }
                 float db = mipDistance(curr.position, plane);
                 if ((da < 0.f && db > 0.f) || (da > 0.f && db < 0.f)) {
-                    if (out == limit) return false;
+                    if (out == maxCorners) return 0;
                     // Match the endpoint and rounding in rs8_clip_attributes.
                     float inW = da > 0.f ? prev.position.w : curr.position.w;
                     float outW = da > 0.f ? curr.position.w : prev.position.w;
-                    bool reverse = max(da, db) > -min(da, db) && outW >= 0.f && outW < inW;
+                    bool reverse = max(da, db) > -min(da, db) && abs(outW) < inW;
                     bool swap = (da < 0.f) != reverse;
                     MipCorner from = swap ? curr : prev, to = swap ? prev : curr;
                     float t = projectedDivide(reverse ? -min(da, db) : max(da, db), abs(da - db));
                     float4 pos = fma(to.position - from.position, t, from.position);
-                    float2 distances = float2(max(da, db), -min(da, db));
-                    int2 grid = mipCutGrid(from.position, to.position, plane,
-                                           reverse ? distances : distances.yx, viewport, pos);
+                    weights[out] = rs8_cut_weights(before, current, distances);
                     v[out++] = {pos,
                                 fma(to.uv - from.uv, t, from.uv),
                                 fma(to.uv1 - from.uv1, t, from.uv1),
-                                fma(to.uv2 - from.uv2, t, from.uv2), grid,
+                                fma(to.uv2 - from.uv2, t, from.uv2), int2(invalidGrid),
                                 {fma(to.color.diffuse - from.color.diffuse, t, from.color.diffuse),
                                  fma(to.color.secondary - from.color.secondary, t, from.color.secondary)}};
                 }
                 if (db >= 0.f) {
-                    if (out == limit || out > i+1) return false;
+                    if (out == maxCorners || out > i+1) return 0;
+                    weights[out] = current;
                     v[out++] = curr;
                 }
                 prev = curr;
+                before = current;
                 da = db;
             }
-            if (out < 3) return false;
+            if (out < 3) return 0;
             n = out;
         }
         for (uint i = 0; i < n; ++i) {
             float4 p = v[i].position;
             if (!(p.w >= 1.e-18f && p.w < 1.e18f && all(isfinite(p)) &&
-                  all(abs(p.xy) <= 1.51f * p.w))) return false;
+                  all(abs(p.xy) <= 1.51f * p.w))) return 0;
             if (v[i].grid.x != invalidGrid) continue;
-            float2 xy = fma(p.xy * gradientReciprocal(p.w), viewport.zw, viewport.xy);
-            v[i].grid = int2(round(xy * 256.f));
+            v[i].grid = mipCutGrid(source, weights[i], viewport, p);
         }
         // Match rs8_polygon_triangle, including the second fan when
         // the guard planes produce a hexagon or heptagon.
         uint split = xy && n >= 6 ? n - 3 : 0;
+        return (split << 4) | n;
+    }
+
+    inline void mipBasis(thread AlphaVertex &a, thread AlphaVertex &b, thread AlphaVertex &c) {
+        a.uv = float2(1, 0); a.uv1.x = 0;
+        b.uv = float2(0, 1); b.uv1.x = 0;
+        c.uv = float2(0, 0); c.uv1.x = 1;
+    }
+
+    // An optional second compute pass clips each indexed triangle once.
+    // A zero entry requests the identical interpolation in the fragment
+    // shader if we run out of space. All inputs belong to this pass.
+    static_assert(sizeof(MipCorner) == RS8_CUT_STRIDE, "cached clipped vertex");
+    kernel void rs8PrepareCuts(uint id [[thread_position_in_grid]],
+                               device const AlphaVertex *src [[buffer(0)]],
+                               device const RS8MeshState *state [[buffer(1)]],
+                               device const uint *indices [[buffer(2)]],
+                               device uint *cuts [[buffer(3)]],
+                               device const RS8CutGroup *groups [[buffer(4)]]) {
+        RS8CutGroup g = groups[id / RS8_CUT_GROUP];
+        uint i = g.first + id % RS8_CUT_GROUP;
+        if (i >= g.count) return;
+        indices += g.indices + 3u*i;
+        src += g.vertices;
+        AlphaVertex a = src[indices[0]*g.step];
+        AlphaVertex b = src[indices[1]*g.step];
+        AlphaVertex c = src[indices[2]*g.step];
+        if (!any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid)) return;
+        device uint &entry = cuts[cuts[RS8_CUT_DRAWS + g.material] + i];
+        entry = 0;
+        if (mipMask(a) & mipMask(b) & mipMask(c)) return;
+        if (g.step == 3) mipBasis(a, b, c);
+        MipCorner v[maxCorners];
+        uint fan = mipClip(a, b, c, state[g.material].viewport, v);
+        if (!fan) return;
+        uint n = fan & 15;
+        device atomic_uint *cursor = reinterpret_cast<device atomic_uint *>(cuts + RS8_CUT_USED);
+        uint offset = atomic_fetch_add_explicit(cursor, n, memory_order_relaxed);
+        if (offset + n > cuts[RS8_CUT_CAPACITY]) return;
+        device MipCorner *dst = reinterpret_cast<device MipCorner *>(cuts + cuts[RS8_CUT_BASE]);
+        for (uint j = 0; j < n; ++j) dst[offset+j] = v[j];
+        entry = (offset << 8) | fan;
+    }
+    template<class Corners>
+    inline bool mipFind(thread AlphaVertex &a, thread AlphaVertex &b, thread AlphaVertex &c,
+                        float2 range, int2 point, thread MipColor *colors, Corners v, uint fan) {
+        uint n = fan & 15, split = (fan >> 4) & 15;
         for (uint i = 2; i < n; ++i) {
             uint j = i < split, k = i == split ? 1 : i-1+j, l = i+j;
             if (alphaEdge(v[k].grid - v[j].grid, v[l].grid - v[j].grid) < 0) {
@@ -276,14 +318,31 @@
         }
         return false;
     }
+    // Keep polygon scratch storage off the hot path for uncut triangles.
+    __attribute__((noinline)) bool mipPolygon(thread AlphaVertex &a, thread AlphaVertex &b,
+                                              thread AlphaVertex &c, float4 viewport, float2 range,
+                                              int2 point, thread MipColor *colors,
+                                              device const uint *cuts, uint material, uint face) {
+        if (cuts[RS8_CUT_BASE]) {
+            uint fan = cuts[cuts[RS8_CUT_DRAWS + material] + face];
+            if (fan) {
+                device const MipCorner *v = reinterpret_cast<device const MipCorner *>(cuts + cuts[RS8_CUT_BASE]);
+                return mipFind(a, b, c, range, point, colors, v + (fan >> 8), fan);
+            }
+        }
+        MipCorner v[maxCorners];
+        uint fan = mipClip(a, b, c, viewport, v);
+        return mipFind(a, b, c, range, point, colors, v, fan);
+    }
     // Return the clipped triangle in positive edge order and share its
     // integer edge tests between depth, fixed stages and ps_1_4.
     inline bool alphaWeights(thread AlphaVertex &a, thread AlphaVertex &b, thread AlphaVertex &c,
                              float4 viewport, float2 range, int2 point, constant Material &m,
                              thread uint &depth, bool snappedZ, thread long3 &e,
-                             thread float3 &w, thread float &inverse, thread MipColor *colors) {
+                             thread float3 &w, thread float &inverse, thread MipColor *colors,
+                             device const uint *cuts, uint material, uint face) {
         if (any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid) &&
-            !mipPolygon(a, b, c, viewport, range, point, colors)) return false;
+            !mipPolygon(a, b, c, viewport, range, point, colors, cuts, material, face)) return false;
         int2 x = a.grid - point, y = b.grid - point, z = c.grid - point;
         e = long3(alphaEdge(y,z), alphaEdge(z,x), alphaEdge(x,y));
         long area = e.x + e.y + e.z;
@@ -307,7 +366,8 @@
     }
     inline void alphaInterpolate(thread MeshOutput &v, thread Gradients &g, int2 point, constant Material &m,
                                   device const AlphaVertex *src, device const uint *indices,
-                                  device const RS8MeshState *state, thread uint &depth, bool snappedZ) {
+                                  device const RS8MeshState *state, thread uint &depth, bool snappedZ,
+                                  device const uint *cuts, uint face) {
         AlphaVertex a = src[indices[0]], first = src[indices[1]], last = src[indices[2]];
         long3 e;
         float3 w;
@@ -315,7 +375,7 @@
         bool clipped = any(int3(a.grid.x, first.grid.x, last.grid.x) == invalidGrid);
         MipColor colors[3];
         if (!alphaWeights(a, first, last, state[v.material].viewport, v.depthRange, point, m,
-                          depth, snappedZ, e, w, inverse, colors)) return;
+                          depth, snappedZ, e, w, inverse, colors, cuts, v.material, face)) return;
         // Subtracting rounded UVs from adjacent fragments loses the
         // small slope of a repeated texture. Differentiate the two
         // independent weights using this face for both lanes.
@@ -381,7 +441,8 @@
                                            device const AlphaVertex *src [[buffer(4)]],
                                            device const uint *indices [[buffer(5)]],
                                            constant float2 &shift [[buffer(7)]],
-                                           device const RS8MeshState *state [[buffer(8)]]) {
+                                           device const RS8MeshState *state [[buffer(8)]],
+                                           device const uint *cuts [[buffer(9)]]) {
         if (!MESH_VALID) return pixel;
         MeshOutput v = meshFragment(srcIn,shift);
         // Keep native derivatives for continuous filters and for samples
@@ -390,7 +451,7 @@
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
         bool snappedZ = m.s.z == 1 && !m.output.slope && all(shift == 0.f);
         int2 point = int2(uint2(v.position.xy))*256;
-        alphaInterpolate(v, g, point, m, src, indices + 3u*face, state, z, snappedZ);
+        alphaInterpolate(v, g, point, m, src, indices + 3u*face, state, z, snappedZ, cuts, face);
         // Alpha rejection must precede stencil FAIL and ZFAIL updates.
         // With stencil disabled the fragment can only lose a depth test.
         if (m.s.z && (!m.depth.d24s8 || (m.depth.d24s8 == 1 && !m.depth.func)) &&
@@ -446,20 +507,18 @@
     inline void sampleProgram(thread RS8PSUV *q, thread uint &depth, thread VSOutput &v,
                          constant Material &m, thread Gradients &g,
                          device const ProgramVertex *src, device const uint *indices,
-                         device const RS8MeshState *state) {
+                         device const RS8MeshState *state, device const uint *cuts, uint face) {
         AlphaVertex a = src[indices[0]].base, b = src[indices[1]].base, c = src[indices[2]].base;
         // Reuse the UV fields for barycentric coordinates in the
         // unclipped triangle. mipPolygon interpolates them at every cut.
         bool clipped = any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid);
-        a.uv = float2(1, 0); a.uv1.x = 0;
-        b.uv = float2(0, 1); b.uv1.x = 0;
-        c.uv = float2(0, 0); c.uv1.x = 1;
+        mipBasis(a, b, c);
         int2 point = int2(uint2(v.position.xy)) * 256;
         long3 e;
         float3 w;
         float inverse;
         if (!alphaWeights(a, b, c, state[v.material].viewport, v.depthRange, point, m,
-                          depth, true, e, w, inverse, nullptr) || indexedPS20 || any(e < 0)) return;
+                          depth, true, e, w, inverse, nullptr, cuts, v.material, face) || indexedPS20 || any(e < 0)) return;
         uint coords = state[v.material].sampled;
         if (!coords) return;
         float4 r = float4(gradientReciprocal(a.position.w), gradientReciprocal(b.position.w),
@@ -512,6 +571,7 @@
     @"\n#define PROGRAM_COORDS uint face [[primitive_id, function_constant(cachedProgram)]], "
     @"device const ProgramVertex *vertices [[buffer(4), function_constant(cachedProgram)]], "
     @"device const uint *indices [[buffer(5), function_constant(cachedProgram)]], "
-    @"device const RS8MeshState *state [[buffer(8), function_constant(cachedProgram)]],\n"
-    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, z, v, m, g, vertices, indices + 3u*face, state);\n"
+    @"device const RS8MeshState *state [[buffer(8), function_constant(cachedProgram)]], "
+    @"device const uint *cuts [[buffer(9), function_constant(cachedProgram)]],\n"
+    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, z, v, m, g, vertices, indices + 3u*face, state, cuts, face);\n"
     @"#else\n#define PROGRAM_COORDS\n#define PROGRAM_SAMPLE\n#endif\n"

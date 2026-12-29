@@ -25,10 +25,17 @@ static unsigned rs8_clip_line(const RS8Context *ctx, RS8Clip *p, RS8PSUV *uv)
     unsigned mask = p[0].outside | p[1].outside;
     if (mask & RS8_CLIP_NONFINITE) return 0;
     if (!mask) return 2;
+    RS8CutSource ends;
+    const RS8CutSource *source = NULL;
+    if (!ctx->planes) {
+        ends = rs8_begin_cut(p, 2);
+        source = &ends;
+    }
     rs8_vertex_colors(p, 2);
     for (unsigned i = 0; i < 2; ++i) rs8_clip_weight(p+i, p[i].p.w, ctx->q);
-    for (unsigned bits = mask & (127 | RS8_USER_BITS); bits; bits &= bits-1) {
-        unsigned plane = __builtin_ctz(bits);
+    for (unsigned bits = mask & (127 | RS8_USER_BITS); bits;) {
+        unsigned plane = rs8_clip_plane(bits);
+        bits &= ~(1u << plane);
         double d[2];
         if (plane < RS8_USER_BIT) {
             for (unsigned i = 0; i < 2; ++i) d[i] = rs8_clip_distance(p[i].p, plane);
@@ -43,12 +50,13 @@ static unsigned rs8_clip_line(const RS8Context *ctx, RS8Clip *p, RS8PSUV *uv)
         // intersection, or the sole vertex exactly on the plane.
         RS8Clip cut[3];
         RS8PSUV attrib[3];
-        if (!rs8_clip_attributes(p, 2, cut, plane, uv, attrib, ctx->planes)) return 0;
+        if (!rs8_clip_attributes(p, 2, cut, plane, uv, attrib, ctx->planes, source)) return 0;
         p[out] = cut[0];
         uv[out] = attrib[0];
     }
     for (unsigned i = 0; i < 2; ++i) {
         if (!(p[i].p.w > 0)) return 0;
+        rs8_end_cut(p+i, source);
         rs8_clip_weight(p+i, 1.f / p[i].p.w, ctx->q);
     }
     return 2;

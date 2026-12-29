@@ -7,11 +7,21 @@ static id<MTLRenderPipelineState> rs8_alpha_program[RS8_OBJECT_KINDS];
 static id<MTLRenderPipelineState> rs8_alpha_render, rs8_alpha_tint, rs8_alpha_dxt5;
 enum { RS8_CACHED_FORMATS = RS8_DXT1_ARGB - RS8_ONLY_DXT1 + 1 };
 static id<MTLRenderPipelineState> rs8_alpha_format[RS8_CACHED_FORMATS];
-static id<MTLBuffer> rs8_alpha_vertices;
+#define RS8_CUT_LAYOUT(...) __VA_ARGS__
+#include "mesh_cut_layout8.h"
+static id<MTLComputePipelineState> rs8_alpha_cut;
+static id<MTLBuffer> rs8_alpha_vertices, rs8_cut_buffer;
 enum { RS8_ALPHA_STRIDE = 64, RS8_ALPHA_LIMIT = 4 * RS8_MAX_VERTICES };
 #ifdef RS8_VERIFY
 static unsigned rs8_alpha_hits[2];
 static bool rs8_alpha_disabled;
+static unsigned rs8_cut_budget = ~0u;
+static bool rs8_cuts_prepared;
+void rs8_metal_cut_limit(unsigned corners) { rs8_cut_budget = corners; }
+unsigned rs8_metal_cut_count(void)
+{
+    return rs8_cuts_prepared ? ((unsigned *)rs8_cut_buffer.contents)[RS8_CUT_USED] : 0;
+}
 bool rs8_metal_alpha_supported(void) { return queue.device.supportsShaderBarycentricCoordinates; }
 unsigned rs8_metal_alpha_hits(bool vs) { return rs8_alpha_hits[vs]; }
 void rs8_metal_alpha_disable(bool disabled) { rs8_alpha_disabled = disabled; }
@@ -23,6 +33,14 @@ static void rs8_alpha_open(id<MTLLibrary> lib)
         ![lib.functionNames containsObject:@"rs8AlphaVertex"]) return;
     rs8_alpha_render = rs8_object_pipeline(lib, @"rs8AlphaVertex", @"rs8AlphaFragment", RS8_FIXED_VS);
     if (!rs8_alpha_render) return;
+    id<MTLFunction> clip = [lib newFunctionWithName:@"rs8PrepareCuts"];
+    NSError *clipError = nil;
+    if (clip) rs8_alpha_cut = [lib.device newComputePipelineStateWithFunction:clip error:&clipError];
+#ifdef RS8_VERIFY
+    if (!rs8_alpha_cut) fprintf(stderr, "RS-GPU clipped mesh: %s\n",
+                                clipError.localizedDescription.UTF8String ?: "missing shader");
+#endif
+    DROP(clip);
     const unsigned variants[] = {RS8_EXTENDED, RS8_INDEXED_PS14, RS8_INDEXED_PS20};
     for (unsigned i = 0; i < sizeof variants / sizeof variants[0]; ++i) {
         unsigned kind = variants[i];
@@ -59,7 +77,12 @@ static void rs8_alpha_close(void)
     DROP(rs8_alpha_render);
     DROP(rs8_alpha_tint);
     DROP(rs8_alpha_dxt5);
+    DROP(rs8_alpha_cut);
+    DROP(rs8_cut_buffer);
     DROP(rs8_alpha_vertices);
+#ifdef RS8_VERIFY
+    rs8_cuts_prepared = false;
+#endif
 }
 
 static unsigned rs8_cached_program(const RS8MeshDraw *d, const RS8Material *m)
@@ -85,6 +108,82 @@ static bool rs8_cached_coordinates(const RS8Material *m)
     return (m->style.test && m->style.compare > 1 && m->style.compare < 8) ||
            rs8_point_mips(&m->image, &m->style.stage) || rs8_point_mips(&m->next.image, &m->next.stage) ||
            rs8_point_mips(&m->third.image, &m->third.stage);
+}
+
+// The transformed vertices are immutable until rs8_execute completes.
+// Batch adjacent faces from all draws in one dispatch. Only the cut
+// polygons consume corner slots, bounded independently of index count.
+static bool rs8_prepare_cuts(id<MTLCommandBuffer> command, const RS8MeshDraw *draw,
+                             unsigned count, const RS8Material *materials, const unsigned *offset)
+{
+#ifdef RS8_VERIFY
+    rs8_cuts_prepared = false;
+    if (!rs8_cut_budget) return false;
+#endif
+    if (!rs8_alpha_cut) return false;
+    unsigned faces = 0, groups = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        if (!offset[i]) continue;
+        unsigned n = draw[i].count / 3;
+        if (n > RS8_MAX_PRIMITIVES || n > RS8_MESH_BYTES/12 - faces) return false;
+        faces += n;
+        groups += (n + RS8_CUT_GROUP - 1) / RS8_CUT_GROUP;
+    }
+    if (!faces) return false;
+    // Word offsets for per-draw face tables. Each table entry holds an
+    // index in the corner array plus a byte for the two triangle fans.
+    unsigned jobs = RS8_CUT_DRAWS + count;
+    unsigned entries = jobs + groups * (sizeof(RS8CutGroup) / sizeof(unsigned));
+    unsigned corners = (entries + faces + 3u) & ~3u;
+    // The clipping cache, including all tables, never exceeds 8 MiB.
+    // A convex triangle gains at most one vertex per clip plane.
+    enum { CutBytes = 8u * 1024u * 1024u };
+    if (corners >= CutBytes / sizeof(unsigned)) return false;
+    unsigned bytes = corners * sizeof(unsigned);
+    unsigned limit = (CutBytes - bytes) / RS8_CUT_STRIDE;
+    if (limit > faces * 10u) limit = faces * 10u;
+    bytes += limit * RS8_CUT_STRIDE;
+    if (rs8_cut_buffer.length < bytes) {
+        unsigned size = 65536;
+        while (size < bytes) size *= 2;
+        id<MTLBuffer> buf = [queue.device newBufferWithLength:size options:MTLResourceStorageModeShared];
+        if (!buf) return false;
+        DROP(rs8_cut_buffer);
+        rs8_cut_buffer = buf;
+    }
+    unsigned *table = rs8_cut_buffer.contents;
+    table[RS8_CUT_BASE] = corners;
+#ifdef RS8_VERIFY
+    if (limit > rs8_cut_budget) limit = rs8_cut_budget;
+#endif
+    table[RS8_CUT_CAPACITY] = limit;
+    table[RS8_CUT_USED] = 0;
+    RS8CutGroup *next = (RS8CutGroup *)(table + jobs);
+    for (unsigned i = 0; i < count; ++i) {
+        if (!offset[i]) continue;
+        const RS8MeshDraw *d = draw + i;
+        unsigned n = d->count / 3;
+        unsigned step = rs8_cached_program(d, materials + i) ? 3 : 1;
+        table[RS8_CUT_DRAWS+i] = entries;
+        entries += n;
+        for (unsigned j = 0; j < n; j += RS8_CUT_GROUP)
+            *next++ = (RS8CutGroup){d->indices/4, (offset[i]-1)/RS8_ALPHA_STRIDE, step, i, j, n};
+    }
+    id<MTLComputeCommandEncoder> e = [command computeCommandEncoder];
+    if (!e) return false;
+    [e setComputePipelineState:rs8_alpha_cut];
+    [e setBuffer:rs8_alpha_vertices offset:0 atIndex:0];
+    [e setBuffer:rs8_mesh_uniforms offset:0 atIndex:1];
+    [e setBuffer:rs8_mesh_data offset:0 atIndex:2];
+    [e setBuffer:rs8_cut_buffer offset:0 atIndex:3];
+    [e setBuffer:rs8_cut_buffer offset:jobs * sizeof(unsigned) atIndex:4];
+    [e dispatchThreads:MTLSizeMake(groups * RS8_CUT_GROUP, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(rs8_alpha_cut.threadExecutionWidth, 1, 1)];
+    [e endEncoding];
+#ifdef RS8_VERIFY
+    rs8_cuts_prepared = true;
+#endif
+    return true;
 }
 
 // Offsets are in bytes plus one. Uncached draws keep the normal indexed

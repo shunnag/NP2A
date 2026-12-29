@@ -1489,9 +1489,11 @@ int main(void)
     metal_eye_depth(true);
     mesh_coverage_grid(false);
     mesh_coverage_grid(true);
-    mesh_cut_edge(false);
-    mesh_cut_edge(true);
-    puts("RS-GPU: 48 guard and near plane edge ties on Metal and replay");
+    mesh_cut_edge(false, ~0u);
+    mesh_cut_edge(false, 1);  // Force a full cache at the first polygon.
+    mesh_cut_edge(false, 0);  // No cache available.
+    mesh_cut_edge(true, ~0u);
+    puts("RS-GPU: 256 guard, eye and near plane edge ties on Metal, overflow, uncached and replay");
     affine_alpha();
     compute_only = true;
     affine_alpha();

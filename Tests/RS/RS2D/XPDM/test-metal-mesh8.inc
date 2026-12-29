@@ -947,8 +947,12 @@ static void mesh_coverage_grid(bool replay)
 // In screen pixels each AB edge goes through the indicated sample.
 // Decide inclusion from its direction, without using the clipper or
 // the rasterizer. Cut at the guard band, the near plane, or both.
-static void mesh_cut_edge(bool replay)
+static void mesh_cut_edge(bool replay, unsigned limit)
 {
+    extern bool rs8_metal_alpha_supported(void);
+    extern void rs8_metal_cut_limit(unsigned);
+    extern unsigned rs8_metal_cut_count(void);
+    rs8_metal_cut_limit(limit);
     typedef struct { int x, y; float w; } Corner;
     static const struct { int x, y; bool near_z; Corner a, b, c; } cases[] = {
         {732, 260, false, {1789,1023,7.125f}, {581,151,7.75f}, {623,411,3.875f}},
@@ -963,6 +967,31 @@ static void mesh_cut_edge(bool replay)
         {448, 118, true, {786,239,11.125f}, {110,-3,1.4375f}, {327,456,9.75f}},
         {703, 190, true, {957,206,16.625f}, {-1075,78,1.25f}, {687,444,12.5f}},
         {703, 190, true, {789,228,17.375f}, {273,0,1.1875f}, {741,104,15.875f}},
+        // Each pair shares A and B and exchanges the side of C.
+        // Exercise repeated X/Y/Z cuts, constant W, and equal W on
+        // the edge alone. Every input position is exactly representable.
+        {705, 252, true, {-1095,1674,1.875f}, {1605,-459,13.6875f}, {468,-48,12.0625f}},
+        {705, 252, true, {-1095,1674,1.875f}, {1605,-459,13.6875f}, {942,552,12.0625f}},
+        {721, 273, false, {343,-111,17.125f}, {1477,1041,17.125f}, {913,84,17.125f}},
+        {721, 273, false, {343,-111,17.125f}, {1477,1041,17.125f}, {529,462,17.125f}},
+        {214, 534, true, {-422,270,1.0625f}, {373,600,4.0625f}, {280,375,6.4375f}},
+        {214, 534, true, {-422,270,1.0625f}, {373,600,4.0625f}, {148,693,6.4375f}},
+        {410, 186, false, {-1795,-1683,11.3125f}, {1670,1254,11.3125f}, {677,-129,4.625f}},
+        {410, 186, false, {-1795,-1683,11.3125f}, {1670,1254,11.3125f}, {143,501,4.625f}},
+        {297, 510, true, {1062,390,1.125f}, {-9,558,8}, {321,663,10.625f}},
+        {297, 510, true, {1062,390,1.125f}, {-9,558,8}, {273,357,10.625f}},
+        {805, 201, false, {976,-294,8.875f}, {634,696,4.25f}, {970,258,8.4375f}},
+        {805, 201, false, {976,-294,8.875f}, {634,696,4.25f}, {640,144,8.4375f}},
+        // Opposite guards can cut the same edge. A negative W
+        // puts the projected A on the other side of the eye.
+        {236, 291, false, {212,3423,7.25f}, {248,-1275,7.25f}, {-547,285,8.0625f}},
+        {236, 291, false, {212,3423,7.25f}, {248,-1275,7.25f}, {1019,297,8.0625f}},
+        {649, 195, false, {355,735,-1.375f}, {502,465,46}, {379,48,10.1875f}},
+        {649, 195, false, {355,735,-1.375f}, {502,465,46}, {919,342,10.1875f}},
+        {201, 552, false, {-141,702,-1.125f}, {30,627,45.5f}, {126,381,6}},
+        {201, 552, false, {-141,702,-1.125f}, {30,627,45.5f}, {276,723,6}},
+        {212, 552, false, {6152,534,6.9375f}, {-778,555,6.9375f}, {215,1542,6.9375f}},
+        {212, 552, false, {6152,534,6.9375f}, {-778,555,6.9375f}, {209,-438,6.9375f}},
     };
     typedef struct { float x, y, w; uint32_t color; } Vertex;
     uint8_t *input = calloc(1, MESH8_DATA);
@@ -996,9 +1025,11 @@ static void mesh_cut_edge(bool replay)
         target.scissor = (RS8Rect){x-1, y-1, x+2, y+2};
         unsigned at = y*target.view[0].stride + x;
         for (unsigned reverse = 0; reverse < 2; ++reverse) {
-            index[0] = reverse;
-            index[1] = 1-reverse;
-            index[2] = 2;
+            // Exercise both the first and the last group of faces.
+            uint16_t *face = index + (i & 1 ? 3 * (q.count - 1) : 0);
+            face[0] = reverse;
+            face[1] = 1-reverse;
+            face[2] = 2;
             target.view[0].xrgb[at] = 0;
             target.view[0].d24s8[at] = 0xffffff5a;
             RS8Stats before = rs8_stats;
@@ -1007,6 +1038,12 @@ static void mesh_cut_edge(bool replay)
             rs8_flush();
             mesh_error = false;
             assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+            if (rs8_metal_alpha_supported()) {
+                unsigned corners = rs8_metal_cut_count();
+                if (limit) assert(corners >= 3 && corners <= 10);
+                else assert(!corners);
+            }
+            face[0] = face[1] = face[2] = 0;
             unsigned rgb = target.view[0].xrgb[at] & 0xffffff;
             if (rgb != (left ? 0xffffffu : 0u))
                 fprintf(stderr, "Cut edge %u winding %u replay %u at %d,%d RGB %06x left %u\n",
@@ -1015,6 +1052,7 @@ static void mesh_cut_edge(bool replay)
             assert((target.view[0].d24s8[at] != 0xffffff5a) == left);
         }
     }
+    rs8_metal_cut_limit(~0u);
     free(d.gpu);
     free(d.pixels);
     free(input);

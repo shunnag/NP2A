@@ -246,6 +246,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         unsigned offsets[RS8_MATERIALS] = {0};
         bool cached = rs8_prepare_alpha(command, draw, count, materials, offsets,
                                         !(r->features & RS8_POSITION_MASK));
+        bool cuts = cached && rs8_prepare_cuts(command, draw, count, materials, offsets);
         id<MTLRenderCommandEncoder> e = [command renderCommandEncoderWithDescriptor:pass];
         if (!e) return false;
         bool object = false;
@@ -259,6 +260,11 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
             [e setFragmentBuffer:rs8_alpha_vertices offset:0 atIndex:4];
             [e setFragmentBuffer:rs8_mesh_data offset:0 atIndex:5];
             [e setFragmentBuffer:rs8_mesh_uniforms offset:0 atIndex:8];
+            if (cuts) [e setFragmentBuffer:rs8_cut_buffer offset:0 atIndex:9];
+            else {
+                unsigned empty = 0;
+                [e setFragmentBytes:&empty length:sizeof empty atIndex:9];
+            }
         }
         [e setFragmentBuffer:rs8_buffers[0] offset:0 atIndex:0];
         [e setFragmentBytes:r length:sizeof *r atIndex:6];

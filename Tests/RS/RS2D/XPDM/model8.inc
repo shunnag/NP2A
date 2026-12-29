@@ -42,7 +42,8 @@ static void model_line_colors(void)
 // Verify both orders and the screen-linear and perspective weights.
 static void model_clip_w_range(void)
 {
-    for (unsigned plane = 0; plane < 7; ++plane)
+    // The last case crosses W = 0 on the Y planes before +X.
+    for (unsigned test = 0; test < 8; ++test)
     for (unsigned side = 0; side < 2; ++side)
     for (unsigned power = 4; power <= 36; power += 8) {
         float w = (float)(1ull << power);
@@ -55,14 +56,16 @@ static void model_clip_w_range(void)
         v[other].diffuse = (RS8Color)1.f;
         v[other].fog = 1.f;
         uv[other].t[0] = (RS8Vec)1.f;
+        unsigned plane = test == 7 ? 1 : test;
         RS8Vec p = {0, 0, .25f, 1};
-        if (plane < 4) p[plane/2] = plane & 1 ? 2.f : -2.f;
+        if (test == 7) p = (RS8Vec){2, 0, -.5f, -1};
+        else if (plane < 4) p[plane/2] = plane & 1 ? 2.f : -2.f;
         else if (plane == 4) p.z = -.25f;
         else if (plane == 5) p.z = 1.25f;
         else p = (RS8Vec)0.f;
         v[side].p = p;
         v[side].outside = rs8_outside(p);
-        double delta = plane < 4 ? .5 : plane < 6 ? .25 : 1.e-12f;
+        double delta = test == 7 ? 3.5 : plane < 4 ? .5 : plane < 6 ? .25 : 1.e-12f;
         double distance = plane < 4 ? 1.5*w : plane < 6 ? .5*w : (double)w - delta;
         double t = delta / (delta + distance);
         double cw = t*w + (1.-t)*p.w;
@@ -150,33 +153,64 @@ static void model_clip_attributes(void)
     assert(touched == 63);
 }
 
-// Check the quarter-ULP cutoff after a carry into the next exponent.
-// Form the exact 48-bit product of two significands. Its low 24 bits
-// are the remainder once the product is in [2, 4).
+// Independent diagonal sum for the product on the coverage grid. Drop
+// low partial products before accumulating any carries, including on
+// exact half steps in the guard-band multiplier.
 static void model_coverage_products(void)
 {
     unsigned seed = 1297, raised = 0, lowered = 0;
-    for (unsigned i = 0; i < 65536; ++i) {
+    for (unsigned i = 0; i < 131072; ++i) {
         seed = seed * 1664525u + 1013904223u;
-        unsigned x = 0x800000u | (seed & 0x7fffffu);
+        unsigned x = 0x800000u | (seed >> 9);
         seed = seed * 1664525u + 1013904223u;
-        unsigned y = 0x800000u | (seed & 0x7fffffu);
-        uint64_t product = (uint64_t)x * y;
+        unsigned y = i & 1 ? 0xc00000u : 0x800000u | (seed >> 9);
+        uint64_t sum = 17u << 18;
+        for (unsigned j = 0; j < 24; ++j)
+            if ((x >> j) & 1u) sum += ((uint64_t)y << j) & ~0x3ffffull;
+        unsigned shift = sum >= (1ull << 47) ? 24 : 23;
+        float expected = (sum >> shift) * (shift == 24 ? 0x1p-22f : 0x1p-23f);
         float a = x * 0x1p-23f, b = y * 0x1p-23f;
-        float expected = a * b;
-        if (product >= (1ull << 47)) {
-            unsigned whole = (unsigned)(product >> 24);
-            bool up = (product & 0xffffffu) >= 0xc00000u;
-            expected = (whole + up) * 0x1p-22f;
-            raised += up;
-            lowered += expected != a * b;
-        }
+        raised += expected > a*b;
+        lowered += expected < a*b;
         assert(rs8_coverage_product(a, b) == expected);
         assert(rs8_coverage_product(-b, a) == -expected);
+        assert(rs8_coverage_product(a * 0x1p-18f, b * 0x1p+21f) == expected * 8.f);
     }
     assert(raised && lowered);
     assert(rs8_coverage_product(0.f, 1.f) == 0.f);
     assert(rs8_coverage_product(0x1p-60f, 0x1p-60f) == 0x1p-120f);
+    assert(rs8_coverage_product(0x1p-149f, 0x1p+127f) == 0x1p-22f);
+    assert(isinf(rs8_coverage_product(0x1p+127f, 2.f)));
+
+    for (uint64_t x = 127; x <= 256; ++x) {
+        uint64_t t = x * (x+1), d = t * (2*x+1);
+        assert(rs8_cut_control[x-127] == (((4*t-1) << 31) + d/2) / d);
+    }
+    // M4 Max fragment position.w on the left edge created at Z=0.
+    // Include both signs of the difference from CPU division.
+    static const unsigned sample[][2] = {
+        {0x3f800000,0x3f800000}, {0x3f801e44,0x3f7fc387}, {0x3f80b51b,0x3f7e97c7},
+        {0x3f80ffff,0x3f7e03fa}, {0x3f810000,0x3f7e03f8}, {0x3f82b5f6,0x3f7ab0dc},
+        {0x3fc00000,0x3f2aaaab}, {0x3fffffff,0x3f000001}
+    };
+    for (unsigned i = 0; i < sizeof sample / sizeof *sample; ++i) {
+        float d = rs8_float(sample[i][0]), r = rs8_float(sample[i][1]);
+        assert(rs8_coverage_reciprocal(d) == r);
+        assert(rs8_coverage_reciprocal(d * 128.f) == r / 128.f);
+        assert(rs8_coverage_reciprocal(d / 512.f) == r * 512.f);
+    }
+
+    // At 1:6 the independently rounded weights sum to 1 + one ULP.
+    // Preserve W only when all three inputs have the same W.
+    RS8Color a = rs8_cut_basis(0), b = rs8_cut_basis(1);
+    RS8Color k = rs8_cut_weights(a, b, (RS8Color){1,-6,0,0});
+    assert(k.x + k.y == 0x1.000002p0f && k.z == 0.f);
+    RS8CutSource s = {{0,0,0,1}, {0,0,0,1}, {0,0,0,2}};
+    assert(rs8_cut_position(s, k).w == k.x + k.y);
+    s.c.w = 1.f;
+    assert(rs8_cut_position(s, k).w == 1.f);
+    assert(rs8_cut_weights(a, b, (RS8Color)0.f).w < 0.f);
+    assert(rs8_cut_weights(a, b, (RS8Color)INFINITY).w < 0.f);
 }
 
 // Two faces traverse the same edge in opposite directions. Require
@@ -196,10 +230,14 @@ static void model_shared_edge(void)
         v[i].fog = v[i].p.z;
         for (unsigned k = 0; k < RS8_PS20_COORDS; ++k) uv[i].t[k] = v[i].p * (float)(k+1);
     }
-    assert(rs8_clip_attributes(v, 3, out[0], 0, uv, after[0], NULL) == 4);
+    RS8CutSource s = rs8_begin_cut(v, 3);
+    assert(rs8_clip_attributes(v, 3, out[0], 0, uv, after[0], NULL, &s) == 4);
+    rs8_end_cut(&out[0][1], &s);
     RS8Clip other[] = {v[1], v[0], v[2]};
     RS8PSUV reversed[] = {uv[1], uv[0], uv[2]};
-    assert(rs8_clip_attributes(other, 3, out[1], 0, reversed, after[1], NULL) == 4);
+    s = rs8_begin_cut(other, 3);
+    assert(rs8_clip_attributes(other, 3, out[1], 0, reversed, after[1], NULL, &s) == 4);
+    rs8_end_cut(&out[1][1], &s);
     const RS8Clip *a = &out[0][1], *b = &out[1][1];
     assert(!memcmp(&a->p, &b->p, sizeof a->p) && !memcmp(&a->diffuse, &b->diffuse, sizeof a->diffuse));
     assert(!memcmp(&a->secondary, &b->secondary, sizeof a->secondary) && a->fog == b->fog);
@@ -211,7 +249,7 @@ static void model_shared_edge(void)
     // coordinates even while cutting against a standard guard plane.
     RS8Planes9 planes = {0};
     for (unsigned i = 0; i < 3; ++i) v[i].against = (RS8Vec){2, 3, 5, 7};
-    assert(rs8_clip_attributes(v, 3, out[0], 0, NULL, NULL, &planes) == 4);
+    assert(rs8_clip_attributes(v, 3, out[0], 0, NULL, NULL, &planes, NULL) == 4);
     assert(!(a->outside & RS8_CUT_COVERAGE));
     assert(!memcmp(&a->against, &v[0].against, sizeof a->against));
 }
