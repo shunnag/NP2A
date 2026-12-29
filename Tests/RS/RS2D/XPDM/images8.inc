@@ -57,6 +57,9 @@ static const struct {
     {35, DDPF_RGB | DDPF_ALPHAPIXELS, 0x3ff00000, 0xffc00, 0x3ff, 0xc0000000},
     {36, DDPF_FOURCC, 0, 0, 0, 0}
 };
+static const DWORD signed9[] = {67, 110}; // A2W10V10U10 and Q16W16V16U16
+enum { SIGNED9 = sizeof signed9 / sizeof signed9[0] };
+_Static_assert(SIGNED9 == RS8_SNORM_END - RS8_A2W10V10U10, "signed format order");
 enum { CHANNELS8 = RS8_A2B10G10R10 - RS8_L8, WIDE_UNORM9 = RS8_CHANNEL_END - RS8_A2B10G10R10,
        FIRST_FLOAT9 = 111, FLOATS9 = RS8_FLOAT_END - RS8_R16F };
 _Static_assert(CHANNELS8 + WIDE_UNORM9 == sizeof channels8 / sizeof channels8[0], "channel format order");
@@ -67,6 +70,12 @@ static BOOL wide_unorm9(void)
 {
     return primary && primary->wide_unorm && primary->registers &&
            nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_WIDE_UNORM);
+}
+
+static BOOL wide_snorm9(void)
+{
+    return primary && primary->wide_snorm && primary->registers &&
+           nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_WIDE_SNORM);
 }
 #endif
 
@@ -79,6 +88,15 @@ static DWORD format8(const DDPIXELFORMAT *p)
         p->dwFourCC - FIRST_FLOAT9 < FLOATS9)
         return RS8_R16F + p->dwFourCC - FIRST_FLOAT9;
     if (primary && primary->channel_textures) {
+        // RGB masks with the same layout describe unsigned channels.
+        // Require a bump surface for the signed U, V and W fields.
+        if (p->dwFlags == DDPF_FOURCC) {
+            for (unsigned i = 0; i < SIGNED9; ++i)
+                if (p->dwFourCC == signed9[i]) return wide_snorm9() ? RS8_A2W10V10U10 + i : 0;
+        } else if ((p->dwFlags & ~DDPF_ALPHAPIXELS) == DDPF_BUMPDUDV && p->dwRGBBitCount == 32 &&
+                   p->dwRBitMask == 0x3ff && p->dwGBitMask == 0xffc00 &&
+                   p->dwBBitMask == 0x3ff00000 && p->dwRGBAlphaBitMask == 0xc0000000)
+            return wide_snorm9() ? RS8_A2W10V10U10 : 0;
         // With DDPF_ALPHA alone the depth is sufficient. The NT5
         // runtime can leave the alpha mask zero on an A8 surface.
         if (p->dwFlags == DDPF_ALPHA && p->dwAlphaBitDepth == 8 && !p->dwRGBAlphaBitMask)

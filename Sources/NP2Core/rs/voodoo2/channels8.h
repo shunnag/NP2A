@@ -40,6 +40,14 @@ static inline int rs8_float_alpha(unsigned f)
     return f == RS8_ABGR16F || f == RS8_ABGR32F;
 }
 
+// High-precision signed vectors. Keep all earlier wire numbers and
+// never classify these formats as writable floating-point surfaces.
+enum { RS8_A2W10V10U10 = 38, RS8_Q16W16V16U16, RS8_SNORM_END };
+static inline unsigned rs8_snorm_bytes(unsigned f)
+{
+    return f == RS8_A2W10V10U10 ? 4u : f == RS8_Q16W16V16U16 ? 8u : 0u;
+}
+
 // Convert an IEEE binary32 word to binary16 with round-to-nearest-even.
 // Integer rounding preserves signed zero and subnormal texels on GPUs
 // that flush half arithmetic. Keep the sign and payload of quiet NaNs.
@@ -63,7 +71,8 @@ static inline unsigned rs8_pack_half(unsigned v)
 // and every value for existing formats, including block compression.
 static inline unsigned rs8_pitch_shift(unsigned f)
 {
-    return f == RS8_ABGR32F ? 2u : f == RS8_G32R32F || f == RS8_ABGR16F || f == RS8_ABGR16 ? 1u : 0u;
+    return f == RS8_ABGR32F ? 2u :
+           f == RS8_G32R32F || f == RS8_ABGR16F || f == RS8_ABGR16 || f == RS8_Q16W16V16U16 ? 1u : 0u;
 }
 
 // A8 has zero RGB. Luminance is broadcast to RGB. Undefined alpha

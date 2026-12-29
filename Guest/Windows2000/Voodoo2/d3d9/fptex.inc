@@ -54,13 +54,14 @@ static void fp_release(void)
     fp_image = NULL;
 }
 
-static BOOL fp_rows(D3DFORMAT format, BYTE *base, int pitch, unsigned columns, unsigned rows, BOOL active)
+static BOOL fp_rows(D3DFORMAT format, BYTE *base, int pitch, unsigned columns, unsigned rows, BOOL active, BOOL limits)
 {
     static const WORD fp16[2][4] = {{0xb800, 0x3e00, 0x3400, 0x3a00}, {0x3e00, 0xb800, 0x3a00, 0xb400}};
     static const float fp32[2][4] = {{-.5f, 1.5f, .25f, .75f}, {1.5f, -.5f, .75f, -.25f}};
     static const WORD uv8[] = {0x7f80, 0x817f};
     static const DWORD uv16[] = {0x7fff8000, 0x80017fff};
-    unsigned n = unorm ? (format == D3DFMT_A16B16G16R16 ? 8 : 4) :
+    unsigned n = snorm ? (format == D3DFMT_Q16W16V16U16 ? 8 : 4) :
+                 unorm ? (format == D3DFMT_A16B16G16R16 ? 8 : 4) :
                  format == D3DFMT_V8U8 ? 2 : format == D3DFMT_V16U16 ? 4 :
                  format >= D3DFMT_R32F ? 4u << (format - D3DFMT_R32F) : 2u << (format - D3DFMT_R16F);
     if (!base || pitch < (int)(columns*n) || pitch > 0x1fffffff) return FALSE;
@@ -68,8 +69,8 @@ static BOOL fp_rows(D3DFORMAT format, BYTE *base, int pitch, unsigned columns, u
     for (unsigned y = 0; y < rows; ++y)
         for (unsigned j = 0; j < columns*n; ++j) base[y*pitch+j] = 0;
     if (active) for (unsigned x = 0; x < 2; ++x) {
-        unsigned long long pair = unorm ? unorm_pair(format, x) : 0;
-        const BYTE *src = unorm ? (const BYTE *)&pair :
+        unsigned long long pair = snorm ? snorm_pair(format, x, limits) : unorm ? unorm_pair(format, x) : 0;
+        const BYTE *src = unorm || snorm ? (const BYTE *)&pair :
                           format == D3DFMT_V8U8 ? (const BYTE *)&uv8[x] :
                           format == D3DFMT_V16U16 ? (const BYTE *)&uv16[x] :
                           format >= D3DFMT_R32F ? (const BYTE *)fp32[x] : (const BYTE *)fp16[x];
@@ -81,7 +82,7 @@ static BOOL fp_rows(D3DFORMAT format, BYTE *base, int pitch, unsigned columns, u
 
 static BOOL fp_fill(D3DFORMAT format, BYTE *base, int pitch, unsigned columns, BOOL active)
 {
-    return fp_rows(format, base, pitch, columns, 2, active);
+    return fp_rows(format, base, pitch, columns, 2, active, FALSE);
 }
 
 static BOOL fp_upload(D3DFORMAT format, unsigned pass, unsigned face)
@@ -132,14 +133,14 @@ static BOOL fp_upload(D3DFORMAT format, unsigned pass, unsigned face)
         if (IDirect3DTexture9_GetLevelCount(tex) != 13) return fail("FP mip count");
         for (unsigned k = 0; k < 13; ++k) {
             TRY("Lock FP mip", IDirect3DTexture9_LockRect(tex, k, &rect, NULL, 0));
-            BOOL ok = fp_rows(format, rect.pBits, rect.Pitch, columns >> k, k ? 1 : 2, k == 11);
+            BOOL ok = fp_rows(format, rect.pBits, rect.Pitch, columns >> k, k ? 1 : 2, k == 11, FALSE);
             TRY("Unlock FP mip", IDirect3DTexture9_UnlockRect(tex, k));
             if (!ok) return fail("FP mip pitch");
         }
         return TRUE;
     }
     TRY("Lock FP texture", IDirect3DTexture9_LockRect(tex, 0, &rect, NULL, discard ? D3DLOCK_DISCARD : 0));
-    BOOL ok = fp_fill(format, rect.pBits, rect.Pitch, columns, TRUE);
+    BOOL ok = fp_rows(format, rect.pBits, rect.Pitch, columns, 2, TRUE, pass == FP_SIGNED);
     TRY("Unlock FP texture", IDirect3DTexture9_UnlockRect(tex, 0));
     return ok || fail("FP texture pitch");
 }
@@ -196,7 +197,7 @@ static BOOL draw_fp(unsigned pass)
     if (pass == FP_VERTEX) return fp_vertex();
     BOOL linear = pass == FP_LINEAR;
     unsigned filter = linear ? D3DTEXF_LINEAR : D3DTEXF_POINT;
-    unsigned rows = unorm ? channel_count() : pass == FP_SIGNED ? 2 : 6;
+    unsigned rows = unorm || snorm ? channel_count() : pass == FP_SIGNED ? 2 : 6;
     unsigned kind = pass == FP_CUBE ? 1 : pass == FP_VOLUME ? 2 : 0;
     typedef struct { float x, y, z, rhw, uvw[3]; } Vertex;
     TRY("FP layout", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE3(0)));
@@ -207,20 +208,25 @@ static BOOL draw_fp(unsigned pass)
     TRY("FP mag", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, filter));
     TRY("FP min", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, filter));
     for (unsigned i = 0; i < rows; ++i) {
-        D3DFORMAT format = unorm ? wide_cases[i].format :
+        D3DFORMAT format = unorm || snorm ? selected_channels()[i].format :
                            pass == FP_SIGNED ? (i ? D3DFMT_V16U16 : D3DFMT_V8U8) : D3DFMT_R16F + i;
         if (!fp_upload(format, pass, i)) return FALSE;
         TRY("FP sampler", IDirect3DDevice9_SetTexture(dev, 0, fp_image));
         for (unsigned alpha = 0; alpha < 2; ++alpha) {
-            if (unorm) {
+            if (snorm) {
+                BOOL ten = format == D3DFMT_A2W10V10U10;
+                float gain[] = {ten ? (alpha ? 1.f : 128.f) : 8192.f, ten && alpha ? 0.f : .5f, 0, 0};
+                if (pass == FP_SIGNED) { gain[0] = .25f; gain[1] = .375f; }
+                TRY("SNORM gain", IDirect3DDevice9_SetPixelShaderConstantF(dev, 1, gain, 1));
+            } else if (unorm) {
                 BOOL ten = format == D3DFMT_A2B10G10R10 || format == D3DFMT_A2R10G10B10;
                 float gain[] = {ten ? (alpha ? 1.f : 256.f) : 16384.f, 0, 0, 0};
                 TRY("UNORM gain", IDirect3DDevice9_SetPixelShaderConstantF(dev, 1, gain, 1));
             }
             if (!fp_reader[2*kind+alpha]) {
                 // c0 maps signed/float samples to the display range.
-                // c1 magnifies the low bits of the selected UNORM row.
-                const DWORD scale = unorm ? 1u : 0u;
+                // c1 magnifies the low bits. The 2-bit alpha bypasses this gain.
+                const DWORD scale = unorm || snorm ? 1u : 0u;
                 const DWORD code[] = {
                     D3DPS_VERSION(2, 0),
                     0x0200001f, 0x80000000, 0xb00f0000, // dcl t0

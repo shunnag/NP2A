@@ -28,14 +28,53 @@ static const TextureCase wide_cases[] = {
     {D3DFMT_A16B16G16R16, 8, 0x75ad891138f0cd6aull, 0x75cd3989, 0, ~0u, "A16B16G16R16"}
 };
 
+static const TextureCase snorm_cases[] = {
+    {D3DFMT_A2W10V10U10, 4, 0x9ff80080, 0xaa4000ff, 0, 0xff000000, "A2W10V10U10"},
+    {D3DFMT_Q16W16V16U16, 8, 0x400080007fff2000ull, 0x8040ff00, 0, 0, "Q16W16V16U16"}
+};
+
+// The two smallest codes must both read as -1. For the low-bit pass,
+// filter first, then magnify one signed step to a quarter of full scale.
+static unsigned long long snorm_pair(D3DFORMAT f, unsigned col, BOOL limits)
+{
+    BOOL ten = f == D3DFMT_A2W10V10U10;
+    unsigned sign = ten ? 512 : 32768, mask = 2*sign-1;
+    unsigned u = limits ? (col ? sign-1 : sign)   : (col ? 1 : mask);
+    unsigned v = limits ? (col ? sign+1 : sign-1) : (col ? mask : 1);
+    unsigned w = limits ? (col ? sign-1 : sign+1) : (col ? 1 : mask-1);
+    if (ten) return u | (v << 10) | (w << 20) | ((col+1) << 30);
+    unsigned q = limits ? (col ? sign : sign-1) : (col ? 0 : mask);
+    return u | (v << 16) | ((unsigned long long)w << 32) | ((unsigned long long)q << 48);
+}
+
+static unsigned snorm_color(unsigned pass, unsigned x, unsigned y)
+{
+    BOOL ten = y < SIDE/2, middle = pass == FP_LINEAR, right = (x & 32) != 0;
+    if (pass == FP_SIGNED) {
+        unsigned a = ten ? (right ? 138 : 117) : (right ? 32 : 159);
+        return x < 64 ? (right ? 0x9f209f : 0x209f20) : 0x010101 * a;
+    }
+    unsigned r = middle ? 128 : right ? 191 : 64;
+    unsigned g = middle ? 128 : right ? 64 : 191;
+    unsigned b = middle ? 96 : right ? 191 : 0;
+    unsigned a = ten ? (middle ? 128 : right ? 170 : 85) : (middle ? 96 : right ? 128 : 64);
+    return x < 64 ? (r << 16) | (g << 8) | b : 0x010101 * a;
+}
+
 static const TextureCase *selected_channels(void)
 {
-    return unorm ? wide_cases : channel_cases;
+    return snorm ? snorm_cases : unorm ? wide_cases : channel_cases;
 }
 
 static unsigned channel_count(void)
 {
-    return unorm ? sizeof wide_cases / sizeof *wide_cases : CHANNEL_CASES;
+    return snorm ? sizeof snorm_cases / sizeof *snorm_cases :
+           unorm ? sizeof wide_cases / sizeof *wide_cases : CHANNEL_CASES;
+}
+
+static unsigned channel_height(void)
+{
+    return (SIDE + channel_count()-1) / channel_count();
 }
 
 // Amplify the low bits before writing to the back buffer. An early
@@ -65,7 +104,7 @@ static unsigned unorm_color(unsigned pass, unsigned x, unsigned y)
 static unsigned channel_color(unsigned x, unsigned y)
 {
     const TextureCase *channels = selected_channels();
-    unsigned i = y / (unorm ? 32 : 13), column = ((x % 64) * 2 + 1) * 3 / 128;
+    unsigned i = y / channel_height(), column = ((x % 64) * 2 + 1) * 3 / 128;
     DWORD argb = column == 0 ? channels[i].zero : column == 1 ? channels[i].argb : channels[i].ones;
     return x < 64 ? argb & 0xffffff : (argb >> 24) * 0x010101;
 }
@@ -96,7 +135,7 @@ static BOOL draw_channels(void)
                  D3DTA_TEXTURE | (alpha ? D3DTA_ALPHAREPLICATE : 0)));
             Screen v[4];
             for (unsigned j = 0; j < 4; ++j) {
-                unsigned row = (unorm ? 32 : 13)*(i + (j >> 1));
+                unsigned row = channel_height()*(i + (j >> 1));
                 float x = (width-SIDE)/2.f + 64*(alpha + (j&1)) - .5f;
                 float y = (height-SIDE)/2.f + (row > SIDE ? SIDE : row) - .5f;
                 v[j] = (Screen){x, y, .5f, 1, 0xffffffff, (float)(j & 1), .75f};

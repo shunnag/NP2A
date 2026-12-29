@@ -900,6 +900,8 @@ static void integrated_gpu(void)
     assert(!nd2_features4(UINT32_MAX, ND2_PREMODULATE));
     assert(!nd2_features4(ND2_FEATURE_TAG4 | 63, ND2_WIDE_UNORM));
     assert(!nd2_features4(UINT32_MAX, ND2_WIDE_UNORM));
+    assert(!nd2_features4(ND2_FEATURE_TAG4 | 127, ND2_WIDE_SNORM));
+    assert(!nd2_features4(UINT32_MAX, ND2_WIDE_SNORM));
     assert(!nd2_features3(ND2_FEATURE_TAG3, ND2_PS2A));
     assert(!nd2_features3(ND2_FEATURE_TAG3 | ND2_PS2A, ND2_PS2_STATIC));
     assert(!nd2_features3(ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC, ND2_PS2_DYNAMIC));
@@ -927,7 +929,7 @@ static void integrated_gpu(void)
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES4, 4, 0);
     assert(nd2_features4(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES4, 4),
                          ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE | ND2_VERTEX_TWEEN |
-                         ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS | ND2_PREMODULATE | ND2_WIDE_UNORM));
+                         ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS | ND2_PREMODULATE | ND2_WIDE_UNORM | ND2_WIDE_SNORM));
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES3, 4, 0);
     assert(nd2_features3(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES3, 4), ND2_PS2A | ND2_PS2_STATIC | ND2_PS2_DYNAMIC));
     assert(nd2_features2(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4), ND2_VERTEX_FORMATS | ND2_MRT));

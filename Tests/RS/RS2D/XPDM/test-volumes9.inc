@@ -56,7 +56,7 @@ static void test_volume_formats9(Frame *f)
     const DWORD full[] = {0x1003f,11,10, 0,0,0, 0,0,8,8,0,16, 0};
     const DWORD box[] = {0x1003f,11,10, 4,4,12, 4,4,8,8,12,14, 0};
     unsigned formats = 0;
-    for (unsigned fmt = 0; fmt < RS8_CHANNEL_END; ++fmt) {
+    for (unsigned fmt = 0; fmt < RS8_SNORM_END; ++fmt) {
         int legacy = fmt == RS8_8888 || fmt == RS8_X8888;
         assert(rs8_volume_format(fmt, 0) == legacy);
         if (!rs8_volume_format(fmt, 1)) continue;
@@ -87,7 +87,8 @@ static void test_volume_formats9(Frame *f)
         assert(stage_image9(&local,10,&src));
         (*staged9(&local,10))->depth = 16;
         RS8Image *dest = replace8(f,11);
-        *dest = (RS8Image){.width=8,.height=8,.format=fmt,.levels=1,.offset={OUT},.pitch={64}};
+        unsigned pitch = !block && step > 8 ? 8*step : 64;
+        *dest = (RS8Image){.width=8,.height=8,.format=fmt,.levels=1,.offset={OUT},.pitch={pitch}};
         unsigned slot = dest - f->images;
         f->volume_depth[slot] = 16;
         f->volume_count = 1;
@@ -102,12 +103,12 @@ static void test_volume_formats9(Frame *f)
         f->volume_formats = TRUE;
         assert(block_send8(f,full,sizeof full,1) && transfers9 == 5 && dest->levels == 5);
         assert(copies9[0].rows == (block ? 2 : 8) && copies9[0].slices == 16);
-        assert(copies9[0].out_slice == 64 * (block ? 2 : 8));
+        assert(copies9[0].out_slice == pitch * (block ? 2 : 8));
         assert(copies9[4].bytes == step && copies9[4].destination == OUT + bytes - tail);
         assert(block_send8(f,box,sizeof box,3) && transfers9 == 5);
         unsigned start = block ? 1 : 4;
         assert(copies9[0].source == IN + 12*copies9[0].in_slice + start*(src.pitch[0]+step));
-        assert(copies9[0].destination == OUT + 12*copies9[0].out_slice + start*(64+step));
+        assert(copies9[0].destination == OUT + 12*copies9[0].out_slice + start*(pitch+step));
         assert(copies9[0].bytes == start*step && copies9[0].rows == start && copies9[0].slices == 2);
         assert(copies9[3].source == src.offset[3] + src.pitch[3] && copies9[3].slices == 1);
         if (block) {
@@ -135,8 +136,8 @@ static void test_volume_formats9(Frame *f)
         forget8(f,11,OUT);
         release_staging9(&local);
     }
-    assert(formats == 25 && !staged_count9);
-    puts("Direct3D 9 volume formats: 25 padded chains, partial uploads and legacy capability OK");
+    assert(formats == 33 && !staged_count9);
+    puts("Direct3D 9 volume formats: 33 padded chains, partial uploads and legacy capability OK");
 }
 
 static void test_volumes9(void)

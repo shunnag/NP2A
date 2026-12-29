@@ -87,16 +87,28 @@ static void check_float_textures(void)
             assert(!rs8_append_level(&im, 16, 65540));
         }
     }
-    assert(!rs8_pixel_bytes(RS8_FLOAT_END) && !rs8_float_bytes(RS8_L8));
+    assert(!rs8_float_bytes(RS8_FLOAT_END) && !rs8_pixel_bytes(RS8_SNORM_END) && !rs8_float_bytes(RS8_L8));
     puts("RS-GPU: binary16, FP16/32 channels, missing components and wide mip pitches OK");
 }
 
 // Construct the little-endian storage from independent R, G, B and A
 // codes. A lossy trip through 8-bit ARGB would still pass a pack test.
-static void check_wide_unorm(void)
+static double signed_reference(unsigned value, unsigned mask)
 {
-    for (unsigned f = RS8_A2B10G10R10; f < RS8_CHANNEL_END; ++f) {
-        unsigned n = f == RS8_ABGR16 ? 8 : 4;
+    int maximum = mask >> 1;
+    int v = value <= (unsigned)maximum ? (int)value : (int)value - (int)(mask+1);
+    return v < -maximum ? -1. : (double)v / maximum;
+}
+
+static void check_wide_normalized(void)
+{
+    assert(!rs8_snorm_bytes(RS8_ABGR32F) && !rs8_snorm_bytes(RS8_SNORM_END));
+    unsigned count = 0;
+    for (unsigned f = RS8_A2B10G10R10; f < RS8_SNORM_END; ++f) {
+        if (f >= RS8_R16F && f < RS8_FLOAT_END) continue;
+        bool snorm = f == RS8_A2W10V10U10 || f == RS8_Q16W16V16U16;
+        unsigned n = f == RS8_ABGR16 || f == RS8_Q16W16V16U16 ? 8 : 4;
+        assert(!rs8_float_bytes(f) && rs8_snorm_bytes(f) == (snorm ? n : 0));
         assert(rs8_pixel_bytes(f) == n && !rs8_block_bytes(f));
         assert(rs8_matches_image(2, f) && !rs8_matches_image(RS8_BUMP, f));
         assert(!rs8_srgb_format(f) && !rs8_auto_format(f));
@@ -123,7 +135,7 @@ static void check_wide_unorm(void)
         uint8_t *texel = malloc(n + 1);
         assert(texel);
         for (unsigned i = 0; i < 65536; ++i) {
-            bool ten = f == RS8_A2B10G10R10 || f == RS8_A2R10G10B10;
+            bool ten = f == RS8_A2B10G10R10 || f == RS8_A2R10G10B10 || f == RS8_A2W10V10U10;
             unsigned max = ten ? 1023 : 65535, alpha = ten ? 3 : 65535;
             // Let the high six input bits distinguish the packed
             // 10-bit triples too. Each format visits 65536 texels.
@@ -131,7 +143,7 @@ static void check_wide_unorm(void)
             unsigned b = (i*193 + 1) & max, a = (i*251 + 42) & alpha;
             uint64_t raw;
             if (ten) {
-                unsigned shift = f == RS8_A2B10G10R10 ? 0 : 20;
+                unsigned shift = f == RS8_A2R10G10B10 ? 20 : 0;
                 raw = (a << 30) | (b << (20 - shift)) | (g << 10) | (r << shift);
             } else {
                 raw = ((uint64_t)a << 48) | ((uint64_t)b << 32) | (g << 16) | r;
@@ -139,12 +151,16 @@ static void check_wide_unorm(void)
             }
             memcpy(texel + 1, &raw, n);
             RS8Color c = rs8_texel(texel + 1, f);
-            assert(fabs(c.x - (double)r / max) < 0x1p-24 && fabs(c.y - (double)g / max) < 0x1p-24);
-            assert(fabs(c.z - (double)b / max) < 0x1p-24 && fabs(c.w - (double)a / alpha) < 0x1p-24);
+            assert(fabs(c.x - (snorm ? signed_reference(r, max) : (double)r / max)) < 0x1p-24);
+            assert(fabs(c.y - (snorm ? signed_reference(g, max) : (double)g / max)) < 0x1p-24);
+            assert(fabs(c.z - (snorm ? signed_reference(b, max) : (double)b / max)) < 0x1p-24);
+            assert(fabs(c.w - (snorm && !ten ? signed_reference(a, alpha) : (double)a / alpha)) < 0x1p-24);
+            ++count;
         }
         free(texel);
     }
-    puts("RS-GPU: 262144 high-precision normalized texels and their byte ranges OK");
+    assert(count == 393216);
+    puts("RS-GPU: 393216 UNORM/SNORM texels and their byte ranges OK");
 }
 
 static void check_channel_textures(void)
@@ -172,6 +188,6 @@ static void check_channel_textures(void)
         checked += count;
     }
     assert(!rs8_channel_bytes(RS8_CHANNEL_END) && !rs8_matches_image(2, UINT32_MAX));
-    check_wide_unorm();
+    check_wide_normalized();
     printf("RS-GPU: %u alpha, luminance, packed RGB and ABGR decodes OK\n", checked);
 }

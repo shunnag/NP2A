@@ -15,12 +15,12 @@ static void metal_float_texel(uint8_t *p, unsigned f, unsigned index)
     }
 }
 
-// Standard channels, then three layouts each for FP and wide UNORM.
+// Standard channels, then three layouts each for FP, wide UNORM and SNORM.
 // Exercise a padded square, a wide base level and its final 1x1 mip.
 static void metal_channels(bool linear, bool compute, bool replay, unsigned layout)
 {
-    bool unorm = layout >= 4, floating = layout && !unorm;
-    bool wide = unorm ? layout > 4 : layout > 1;
+    bool snorm = layout >= 7, unorm = layout >= 4 && !snorm, floating = layout && layout < 4;
+    bool wide = layout && (layout - 1) % 3 != 0;
     enum { N = 256, W = 1024, H = 768 };
     unsigned saved = state, before = submissions, passes = rendered;
     ND2 a = {.pixels=calloc(1, XPDM_BYTES), .gpu=calloc(1, ND2_GPU_BYTES)};
@@ -35,12 +35,12 @@ static void metal_channels(bool linear, bool compute, bool replay, unsigned layo
     RS8Target ref, test;
     assert(rs8_target(&ref, NULL, 1, &a, &q) && rs8_target(&test, NULL, 1, &b, &q));
     compute_only = compute;
-    unsigned first = floating ? RS8_R16F : unorm ? RS8_A2B10G10R10 : RS8_L8;
-    unsigned end = floating ? RS8_FLOAT_END : unorm ? RS8_CHANNEL_END : RS8_A2B10G10R10;
+    unsigned first = snorm ? RS8_A2W10V10U10 : floating ? RS8_R16F : unorm ? RS8_A2B10G10R10 : RS8_L8;
+    unsigned end = snorm ? RS8_SNORM_END : floating ? RS8_FLOAT_END : unorm ? RS8_CHANNEL_END : RS8_A2B10G10R10;
     for (unsigned f = first; f < end; ++f) {
         unsigned i = f - first, x = (i%4)*N, y = (i/4)*N;
         static const unsigned widths[] = {512,1024,2048,4096,2048,4096};
-        unsigned n = rs8_pixel_bytes(f), w = wide ? widths[i] : N, h = wide ? 4 : N;
+        unsigned n = rs8_pixel_bytes(f), w = wide ? (snorm ? 4096 : widths[i]) : N, h = wide ? 4 : N;
         unsigned end_offset = XPDM_HEAP;
         q.image = (RS8Image){.width=w, .height=h, .format=f};
         for (;;) {
@@ -61,7 +61,7 @@ static void metal_channels(bool linear, bool compute, bool replay, unsigned layo
             w >>= 1;
             h = h > 1 ? h >> 1 : 1;
         }
-        if (layout == 3 || layout == 6) {
+        if (layout && layout % 3 == 0) {
             q.style.stage.u = 1 | RS8_MIP_EXT | ((q.image.levels-1) << 11);
             q.style.stage.mip = 2;
         }
@@ -76,7 +76,7 @@ static void metal_channels(bool linear, bool compute, bool replay, unsigned layo
         rs8_triangle(&ref, v);
         rs8_triangle(&ref, v+3);
         assert(rs8_enqueue(&test, v));
-        assert(!!(rs8_queue.region.features & RS8_NEEDS_EXTENDED) == (floating || f == RS8_ABGR16));
+        assert(!!(rs8_queue.region.features & RS8_NEEDS_EXTENDED) == (snorm || floating || f == RS8_ABGR16));
         memset((uint8_t *)a.pixels + XPDM_HEAP, 0x5a, end_offset-XPDM_HEAP);
     }
     fail = replay;

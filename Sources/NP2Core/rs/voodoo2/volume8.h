@@ -26,7 +26,7 @@ static inline unsigned rs8_sampler_mask(unsigned mask)
 static inline int rs8_volume_format(unsigned format, int extended)
 {
     if (format == RS8_X8888 || format == RS8_8888) return 1;
-    // Only ordinary colour samples, never signed bump data or depth.
+    // Sampled channels only. Legacy bump stages and depth stay excluded.
     return extended && rs8_matches_image(2, format);
 }
 

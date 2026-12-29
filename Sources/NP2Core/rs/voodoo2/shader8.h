@@ -24,6 +24,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     MSL8(typedef metal::float4 RS8Color;)
 #define RS8_UNORM_CODE(...) MSL8(__VA_ARGS__)
 #include "unorm8.h"
+#define RS8_SNORM_CODE(...) MSL8(__VA_ARGS__)
+#include "snorm8.h"
     MSL8(enum { RS8_GLIDE_ALPHA = 0x5805, RS8_SHADE_PERSPECTIVE = 6, RS8_GLIDE_2X2 = 0x47443232, RS8_GLIDE_4X4 = 0x47443434 };)
 #define V2_DITHER_CODE(...) MSL8(__VA_ARGS__)
 #define V2_TABLE constant unsigned char
@@ -103,6 +105,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     inline float4 texel(device const uchar *p, uint f) {
         if (extendedFormat && f >= RS8_R16F) {
+            if (f >= RS8_A2W10V10U10)
+                return rs8_wide_snorm(*(device const uint *)p,
+                                      f == RS8_Q16W16V16U16 ? *(device const uint *)(p + 4) : 0u, f);
             if (f == RS8_R16F) return float4(float(*(device const half *)p), 1, 1, 1);
             if (f == RS8_G16R16F) return float4(float2(*(device const packed_half2 *)p), 1, 1);
             if (f == RS8_ABGR16F) return float4(*(device const packed_half4 *)p);
@@ -144,7 +149,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (variant == 11) f = 10;
         if (rgb565) return expand(*(device const ushort *)(p + pitch * y + 2 * x), 1);
         if (!extendedFormat || !blockFormat(f)) {
-            uint bytes = extendedFormat && f >= RS8_R16F ? rs8_float_bytes(f) : f >= RS8_L8 ? rs8_channel_bytes(f) :
+            uint bytes = extendedFormat && f >= RS8_A2W10V10U10 ? rs8_snorm_bytes(f) :
+                         extendedFormat && f >= RS8_R16F ? rs8_float_bytes(f) : f >= RS8_L8 ? rs8_channel_bytes(f) :
                          f == 5 || f == 6 || f == 9 || f > 15 ? 4 : 2;
             return texel(p + pitch * y + bytes * x, f);
         }

@@ -464,6 +464,7 @@ _Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layou
 
 static inline unsigned rs8_pixel_bytes(unsigned format)
 {
+    if (format >= RS8_A2W10V10U10) return rs8_snorm_bytes(format);
     if (format >= RS8_R16F) return rs8_float_bytes(format);
     if (format >= RS8_L8) return rs8_channel_bytes(format);
     if (format == RS8_Q8W8V8U8 || format == RS8_V16U16) return 4;
@@ -494,7 +495,7 @@ static inline int rs8_matches_image(unsigned op, unsigned format)
     if (rs8_bump(op))
         return format >= (op == RS8_BUMP_LUMINANCE ? RS8_L6V5U5 : RS8_V8U8) && format <= RS8_X8L8V8U8;
     return (format >= RS8_565 && format <= RS8_8888) || rs8_block_bytes(format) ||
-           rs8_channel_bytes(format) || rs8_float_bytes(format);
+           rs8_channel_bytes(format) || rs8_float_bytes(format) || rs8_snorm_bytes(format);
 }
 
 static inline int rs8_extent(unsigned n)

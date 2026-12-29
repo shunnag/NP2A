@@ -79,12 +79,12 @@ enum { RS8_NEEDS_EXTENDED = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_N
        RS8_WIDE_TARGET = 32, RS8_RENDER = 64, RS8_PIXEL_PROGRAM20 = 128, RS8_WIDE_DEPTH = 256,
        RS8_POSITION_SHIFT = 9, RS8_POSITION_MASK = 127u << RS8_POSITION_SHIFT };
 
-// Use the existing DXT pipelines for floating-point textures too. This
-// keeps both decoders out of the common uncompressed integer paths.
+// Share the DXT pipelines with floating-point and high-precision vector
+// textures. Keep their decoders out of the common 8-bit colour paths.
 static inline bool rs8_extended_format(unsigned format)
 {
-    // Packed row pitches for 64-bit UNORM use the same scale as FP16x4.
-    return rs8_block_bytes(format) || rs8_float_bytes(format) || format == RS8_ABGR16;
+    // 64-bit UNORM and SNORM use the same packed pitch scale as FP16x4.
+    return rs8_block_bytes(format) || rs8_float_bytes(format) || rs8_snorm_bytes(format) || format == RS8_ABGR16;
 }
 
 #include "centroid8.h"
