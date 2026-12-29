@@ -81,7 +81,7 @@ static const char *missing_extension;
 static BOOL extensions3(void)
 {
     const char *name = texchroma_test ? "TEXCHROMA" : range_test ? "CHROMARANGE" : fog_test ? "FOGCOORD" :
-                       mirror_test ? "TEXMIRROR" : palette_test ? "PALETTE6666" :
+                       mirror_test ? "TEXMIRROR" : (palette_test || pointcast_test) ? "PALETTE6666" :
                        gamma_test ? "GETGAMMA" : NULL;
     if (!name || has_extension(name)) return TRUE;
     missing_extension = name;

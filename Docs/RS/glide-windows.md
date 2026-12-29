@@ -1550,7 +1550,7 @@ AYIQ はさらに上位 8 ビットをアルファに使います。
 
 [DLL の変換処理](../../Guest/Windows2000/Glide/ncc.h) は
 [GuNccTable](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/glide.h#L654-L660)
-の末尾 12 ワードから 256 色を求めます。Glide 2.1 と 2 は TMU ごとに、3 は両方に同じ表を指定します。
+の末尾 12 ワードから 256 色を求めます。Glide 2.1 と 2 は TMU ごとに、3 の標準関数は両方に同じ表を指定します。
 表の切り替えでは展開済みの画像を再利用できます。表を書き換えたときは、変更前の描画を先に確定し、
 その表に依存する画像を次に使うときに展開し直します。状態の保存・復元はどちらの表を使うかを記録します。
 表の内容はテクスチャと同じく TMU に残ります。
@@ -1573,6 +1573,30 @@ AYIQ はさらに上位 8 ビットをアルファに使います。
 `A:\RSGL3TST /palette` または `--glide-api 3 --glide-palette` で
 透明度と色の展開、部分更新、両方の TMU での切り替えを確認できます。
 3 解像度と 2 回の描画で 294,912 画素です。
+
+### Glide 3 の TMU 別パレットと NCC 変換表
+
+2 枚のテクスチャで同じ番号に別の色を割り当てるときは、
+[各 TMU を指定する拡張](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxg.h#L346-L349)
+を使えます。`grGetProcAddress` で次の 3 関数を取得します。
+
+| 関数 | 指定した TMU への操作 |
+| --- | --- |
+| `grTexDownloadTableExt` | RGB・RGBA6 パレット、または NCC 変換表の全体を更新 |
+| `grTexDownloadTablePartialExt` | 先頭と末尾を含む範囲を元の表から更新 |
+| `grTexNCCTableExt` | 2 個の NCC 変換表から 1 個を選択 |
+
+[通常の Glide 3 関数](../../Guest/Windows2000/Glide/textures.inc)は引き続き両方の TMU に適用されます。
+更新前に描画を確定し、次の描画で該当する TMU の画像を展開し直します。
+対応外の番号を指定したときは、どちらの TMU も変更しません。
+Glide 2.1 と 2.x の DLL に変更はありません。
+
+Windows 2000 では `A:\RSGL3TST /pointcast`、通常版の自動試験では
+`--glide-api 3 --glide-pointcast` を指定します。
+[同じ色番号の 2 枚を重ねる検査](../../Guest/Windows2000/Glide/check-palette.inc)では、
+赤と緑を足して黄色にした後、赤だけを青に変え、水色になることを確認します。
+部分更新、両方の表を同時に更新する操作、NCC の選択とデータの更新を含めて
+Metal と CPU で各 6 画面、294,912 画素が一致しました。
 
 ### ミップレベルの補正とディザ
 

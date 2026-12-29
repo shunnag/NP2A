@@ -101,6 +101,8 @@ Glide 3 の /mirror は両方のテクスチャの鏡面反復も検査します
 例  A:\RSGL3TST.EXE /mirror
 Glide 3 の /palette は PALETTE6666 と通常の RGB パレットの切り替えを検査します。
 例  A:\RSGL3TST.EXE /palette
+Glide 3 の /pointcast は TMU 別のパレットと NCC 変換表の更新、選択を検査します。
+例  A:\RSGL3TST.EXE /pointcast
 Glide 3 の /fog は FOGCOORD の通知と、Q とは独立した霧の座標も確認します。
 Glide 3 の /range は CHROMARANGE の両端、奥行き、直接書き込みと 2 個の TMU を検査します。
 RS-GPU 0.7.44 または 0.8.75 以降と対応する Mac 版が必要です。

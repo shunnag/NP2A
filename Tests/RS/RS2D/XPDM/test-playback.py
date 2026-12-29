@@ -1233,6 +1233,9 @@ with TemporaryDirectory() as folder:
     palette = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                               "--glide-api", "3", "--glide-palette"])
     assert palette.glide_mode == "palette" and not palette.glide_ncc
+    unit = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                           "--glide-api", "3", "--glide-pointcast"])
+    assert unit.glide_mode == "pointcast" and not unit.glide_palette and not unit.glide_ncc
     chroma = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-range"])
     assert chroma.glide_mode == "range" and not chroma.glide_palette
@@ -1456,6 +1459,7 @@ with TemporaryDirectory() as folder:
         (["--glide-ncc"], b"--glide-ncc requires"),
         (["--glide-3df"], b"--glide-3df requires"),
         (["--glide-palette"], b"--glide-palette requires"),
+        (["--glide-pointcast"], b"--glide-pointcast requires"),
         (["--glide-range"], b"--glide-range requires"),
         (["--glide-texchroma"], b"--glide-texchroma requires"),
         (["--glide-legacy"], b"--glide-legacy requires"),

@@ -77,7 +77,7 @@ API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, uns
 
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
 static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test;
-static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test;
+static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL detail_test, multibase_test, fog_test, range_test, texchroma_test;
 #ifdef RS_GLIDE3
 static BOOL history_test;
@@ -133,7 +133,7 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
             p[i].uv[0].s = (i & 1) ? u : 0;
             p[i].uv[1] = (Projected){p[i].uv[0].s, 0, 1};
         }
-        else if (at >= 48 || ((ncc_test || palette_test || range_test) && at == 47))
+        else if (at >= 48 || (pointcast_test && at >= 40) || ((ncc_test || palette_test || range_test) && at == 47))
             p[i].uv[1] = (Projected){48.f, 16.f, .25f};
         if (at == 71) p[i].uv[1] = (Projected){112.f, 80.f, .25f};
         if (at == 43 && rgba == 0xffff00ff) {
@@ -657,11 +657,15 @@ static BOOL scene(void)
     grAlphaCombine(1, 0, 0, 0, FALSE);
 
     unsigned height = SIDE * (pair_test ? 8 : key_test || depth_test || lod_test || lfb_test ||
-                              aux_test || pipe_test || ncc_test || palette_test || range_test || files_test ? 6 : 5);
+                              aux_test || pipe_test || ncc_test || palette_test || pointcast_test || range_test || files_test ? 6 : 5);
     step = "3df textures";
     if (files_test && !file_tiles()) return FALSE;
 #ifdef RS_GLIDE3
     if (palette_test) palette_tiles();
+    if (pointcast_test) {
+        step = "Per-TMU tables";
+        if (!pointcast_tiles()) return FALSE;
+    }
     if (texchroma_test) {
         step = "TMU chroma";
         if (!tex_chroma_tiles()) return FALSE;
@@ -726,6 +730,9 @@ static BOOL scene(void)
 #endif
             if (files_test && slot >= 40) {
                 static const WORD colors[] = {0xf800, 0x07e0, 31, 0xffe0, 0x07ff, 0, 0xf81f, 0x07e0};
+                wanted = colors[slot - 40];
+            } else if (pointcast_test && slot >= 40) {
+                static const WORD colors[] = {0xffe0, 0x07ff, 0xf81f, 0x07e0, 0xffe0, 0xf81f, 0x07ff, 0xf800};
                 wanted = colors[slot - 40];
             } else if (palette_test && slot >= 40) {
                 static const WORD colors[] = {0, 0xf800, 0x07e0, 0x001f, 0, 0x8204, 0xf821, 0x8204};
@@ -961,6 +968,7 @@ void start(void)
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/palette")) palette_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pointcast")) pointcast_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/range")) range_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/stipple")) stipple_test = TRUE;

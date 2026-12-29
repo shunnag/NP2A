@@ -306,6 +306,23 @@ static void upload_table(unsigned unit, unsigned table, const void *data, int fi
 }
 
 #ifdef RS_GLIDE3
+// The optional pointcast ABI used by MesaFX addresses one bank.
+// The core Glide 3 entry points below still broadcast to both TMUs.
+void WINAPI grTexNCCTableExt(unsigned unit, unsigned table)
+{
+    if (valid_unit(unit)) choose_ncc(unit, table);
+}
+
+void WINAPI grTexDownloadTablePartialExt(unsigned unit, unsigned table, const void *data, int first, int last)
+{
+    if (valid_unit(unit)) upload_table(unit, table, data, first, last);
+}
+
+void WINAPI grTexDownloadTableExt(unsigned unit, unsigned table, const void *data)
+{
+    grTexDownloadTablePartialExt(unit, table, data, 0, table < 2 ? 11 : 255);
+}
+
 void WINAPI grTexNCCTable(unsigned table)
 {
     for (unsigned i = 0; i < 2; ++i) choose_ncc(i, table);
