@@ -352,7 +352,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_stats_api=0, glide_stipple=False, glide_pointcast=False, glide_fxt1=False, glide_uma=False,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False,
                  d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
-                 aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, psmip=False, sprite=False, bumpmip=False, viewport=False, **probes):
+                 aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, psmip=False, sprite=False, bumpmip=False, viewport=False, **probes):
     fprt = fprt or fpmrt
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
     require(not (fptex or fprt) or (d3d9 and not aa and not any(probes.values()) and not lockz and not pixel_fog),
@@ -438,7 +438,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             minimum_draws += 3 * 5
         print(f"Glide {glide_stats_api}: {starts} counter starts and resets, {reads} snapshots")
     if yuv:
-        require(d3d9 and not (aa or fptex or fprt or unorm or snorm or cx or p8 or volnpot or cubenpot or cubeaniso or volaniso or volfallback or psmip or sprite or bumpmip or viewport or any(probes.values())
+        require(d3d9 and not (aa or fptex or fprt or unorm or snorm or cx or p8 or volnpot or cubenpot or cubeaniso or volaniso or volfallback or wrap or wrapfallback or psmip or sprite or bumpmip or viewport or any(probes.values())
                               or lockz or depth24 or palette or tween or texblend or texargs or premod
                               or pixel_fog or lines or polygon or lineaa or game_modes),
                 "YUV requires the base Direct3D 9 test")
@@ -446,8 +446,8 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # each 32-bit mode. No scene or triangle for these 12 frames.
         totals = re.findall(rb"^RS8 YUV yuy2=(\d+) uyvy=(\d+) linear=(\d+)$", (path / "log").read_bytes(), re.M)
         require(totals == [(b"27", b"27", b"24")], "Incomplete YUV conversion probe")
-    if unorm or snorm or cx or p8 or volnpot or cubenpot or cubeaniso or volaniso or volfallback or psmip or sprite or bumpmip or viewport:
-        require(d3d9 and sum((unorm, snorm, cx, p8, volnpot, cubenpot, cubeaniso, volaniso, volfallback, psmip, sprite, bumpmip, viewport)) == 1 and not (aa or fptex or fprt or any(probes.values()) or lockz or pixel_fog
+    if unorm or snorm or cx or p8 or volnpot or cubenpot or cubeaniso or volaniso or volfallback or wrap or wrapfallback or psmip or sprite or bumpmip or viewport:
+        require(d3d9 and sum((unorm, snorm, cx, p8, volnpot, cubenpot, cubeaniso, volaniso, volfallback, wrap, wrapfallback, psmip, sprite, bumpmip, viewport)) == 1 and not (aa or fptex or fprt or any(probes.values()) or lockz or pixel_fog
                 or depth24 or palette or tween or texblend or texargs or premod or lines or polygon or lineaa),
                 "Texture, sprite and viewport probes require the base Direct3D 9 test")
         if sprite:
@@ -462,6 +462,9 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         elif psmip:
             # Each pass uses 64 two-pixel pairs in each half.
             passes, strips = 3, 3 * 2 * 64
+        elif wrap or wrapfallback:
+            # Four U/V masks for screen, model, second stage and ps_2_0.
+            passes, strips = 4, 4 * 4
         elif volaniso or volfallback:
             # Two strips per pass, with positive X and negative Y steps.
             passes, strips = 6, 12
@@ -772,7 +775,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             faces += (48 + 12) * 2
         require(ends == frames and draws == minimum_draws and not (metal and direct or replays or replayed),
                 "Incomplete multisample pass or fallback")
-    require((not (unorm or snorm or cx or p8 or yuv or volnpot or cubenpot or cubeaniso or volaniso or volfallback or psmip or sprite or bumpmip or viewport or fpmrt or depth24 or palette or tween or texblend or texargs or premod) or (ends == frames and draws == minimum_draws)) and
+    require((not (unorm or snorm or cx or p8 or yuv or volnpot or cubenpot or cubeaniso or volaniso or volfallback or wrap or wrapfallback or psmip or sprite or bumpmip or viewport or fpmrt or depth24 or palette or tween or texblend or texargs or premod) or (ends == frames and draws == minimum_draws)) and
             ends >= frames and draws >= minimum_draws and metal + direct + replayed == faces and not refused,
             "Incomplete RS8 draw stream")
     if chain:
@@ -1139,17 +1142,20 @@ def check_d3d9_rows(rows, software):
     require(count == 768, "Expected 768 RSDX9 rows")
 
 
-def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, fptex=False, fprt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, psmip=False, sprite=False, bumpmip=False, viewport=False, **probes):
+def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, fptex=False, fprt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, psmip=False, sprite=False, bumpmip=False, viewport=False, **probes):
     check_d3d9_rows(screen_rows(image, 1024, 768), software)
     vp = "software" if software else "hardware"
     n = dx9_counts(probes)
-    frames = DX9_FRAMES + sum(n.values()) + 54 * (fptex or fprt or snorm or cx or cubenpot) + 48 * unorm + 6 * p8 + 12 * yuv + 90 * volnpot + 18 * (cubeaniso or psmip) + 36 * (volaniso or volfallback) + 12 * sprite + 24 * bumpmip
+    frames = DX9_FRAMES + sum(n.values()) + 54 * (fptex or fprt or snorm or cx or cubenpot) + 48 * unorm + 6 * p8 + 12 * yuv + 90 * volnpot + 18 * (cubeaniso or psmip) + 36 * (volaniso or volfallback) + 12 * sprite + 24 * (bumpmip or wrap or wrapfallback)
     if bumpmip:
         print("Bump mips: 2, 3, 4 and 6 stages, 393,216 guest samples match")
     if sprite:
         print("24,576 XYZRHW sprites: point size, texture coordinates and Z, 196,608 guest samples match")
     if psmip:
         print("ps_1_x dependent mips: 2D and cube, matrix and RGB, 294,912 guest samples match")
+    if wrap or wrapfallback:
+        name = "ordinary interpolation on an older host" if wrapfallback else "WRAP0, WRAP1 and WRAP7"
+        print(f"Texture coordinates: {name}, 393,216 guest samples match")
     if volaniso or volfallback:
         name = "linear fallback" if volfallback else "1x-16x anisotropy and oblique UVW"
         print(f"Volume maps: {name}, 589,824 guest samples match")
@@ -1280,6 +1286,10 @@ def check_d3d8(image, cards, mode, software):
         if mode == "channels":
             # Texture-only XYZRHW draw. Sample Level 2 on a 32-bit target.
             rgb = (0, 0x949494, 0xaaaaaa, 0xdcdcdc, 0x11ffaa, 0xb66daa)[i]
+        elif mode == "wrap":
+            # Wrapping both axes crosses the short arc, selecting mip 1.
+            # The last XYZ pass has the same blue-free directional light.
+            rgb = final_colors[(i + 5) % 6] & 0xffff00
         elif mode == "edge":
             rgb = final_colors[i]
         elif mode == "aniso":
@@ -1322,6 +1332,7 @@ def check_d3d8(image, cards, mode, software):
             require(rows[y][16*3:80*3] == stripe * 16 + b"\xff" * 48 + stripe * 32,
                     f"Back-buffer writes or the partial clear differ on row {y}")
     detail = {"vs": "vertex shader", "ps": "vertex and pixel shaders", "cube": "cube map",
+              "wrap": "U/V seams and mip selection on shared vertices",
               "cubeaniso": "4x, 8x and 16x cube map anisotropy",
               "vspec": "signed normal map, varying eye vector and six reflected faces",
               "keep": "locked background, depth-only and partial clears",
@@ -1858,6 +1869,7 @@ def playback(args, binary, path, profile=None):
                      yuv=args.rsdx9_yuv, volnpot=args.rsdx9_volnpot, cubenpot=args.rsdx9_cubenpot,
                      cubeaniso=args.rsdx9_cubeaniso, volaniso=args.rsdx9_volaniso,
                      volfallback=args.rsdx9_volfallback, psmip=args.rsdx9_psmip,
+                     wrap=args.rsdx9_wrap, wrapfallback=args.rsdx9_wrapfallback,
                      sprite=args.rsdx9_sprite, bumpmip=args.rsdx9_bumpmip, viewport=args.rsdx9_viewport,
                      fptex=args.rsdx9_fptex, fprt=fp_targets, **probes)
         if (args.rsdx9_fptex or fp_targets) and args.gpu_log:
@@ -1880,6 +1892,7 @@ def playback(args, binary, path, profile=None):
                      yuv=args.rsdx9_yuv, volnpot=args.rsdx9_volnpot, cubenpot=args.rsdx9_cubenpot,
                      cubeaniso=args.rsdx9_cubeaniso, volaniso=args.rsdx9_volaniso,
                      volfallback=args.rsdx9_volfallback, psmip=args.rsdx9_psmip,
+                     wrap=args.rsdx9_wrap, wrapfallback=args.rsdx9_wrapfallback,
                      sprite=args.rsdx9_sprite, bumpmip=args.rsdx9_bumpmip, viewport=args.rsdx9_viewport,
                      fptex=args.rsdx9_fptex, fprt=args.rsdx9_fprt,
                      fpmrt=args.rsdx9_fpmrt, chain=args.rsdx9_chain, resolve=args.rsdx9_resolve,
@@ -1985,6 +1998,8 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-bumpmip", action="store_true", help="test mip selection after bump mapping in 2, 3, 4 and 6 texture stages")
     p.add_argument("--rsdx9-sprite", action="store_true", help="test pre-transformed sprites with constant and per-vertex sizes")
     p.add_argument("--rsdx9-psmip", action="store_true", help="test ps_1_x dependent 2D and cube mip levels")
+    p.add_argument("--rsdx9-wrap", action="store_true", help="test coordinate wrapping across seams (0.8.87)")
+    p.add_argument("--rsdx9-wrapfallback", action="store_true", help="test ordinary interpolation on an older host (0.8.87)")
     p.add_argument("--rsdx9-volaniso", action="store_true", help="test anisotropic volume filtering (0.8.86)")
     p.add_argument("--rsdx9-volfallback", action="store_true", help="test linear volume fallback on an older host (0.8.86)")
     p.add_argument("--rsdx9-cubeaniso", action="store_true", help="test anisotropic cube filtering and autogeneration (0.8.85)")
@@ -2106,6 +2121,7 @@ def options(argv=None, *, training=False):
         ("lod", "check signed mip bias and maximum mip level (RS-GPU 0.7.15 or 0.8.18)"),
         ("skin", "check XYZB1..3 non-indexed vertex blending (RS-GPU 0.7.9)"),
         ("cube", "check cube map sampling"),
+        ("wrap", "check U and V wrapping and mip levels (0.7.49 or 0.8.87)"),
         ("cubeaniso", "check anisotropic cube filtering (0.7.48 or 0.8.85)"),
         ("vspec", "check signed normal maps and TEXM3x3VSPEC reflections into all six cube faces"),
     ):
@@ -2214,7 +2230,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "psmip", "sprite", "bumpmip", "viewport", "fptex", "fprt", "fpmrt"):
+    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "psmip", "sprite", "bumpmip", "viewport", "fptex", "fprt", "fpmrt"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")
@@ -2275,7 +2291,7 @@ def options(argv=None, *, training=False):
         args.rsdx8_mode = "tl" if args.rsdx8_tl else ""
     args.game_modes = args.glide_modes or args.rsdx9_modes or args.rsdx8_mode == "modes"
     if args.rsdx8_sw and args.rsdx8_mode not in ("project", "buffer", "bump", "triple", "wide", "color",
-                                                "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "cubeaniso", "vspec", "fog", "lines", "polygon", "lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod",
+                                                "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "cubeaniso", "wrap", "vspec", "fog", "lines", "polygon", "lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod",
                                                 "dynamic", "aa", "aax8", "aatex", "aawin", "chain", "modes"):
         p.error("--rsdx8-sw requires a scene with software vertex support")
     if args.presentation_start is not None and not (args.presentation_window and 0 < args.presentation_start < args.frames):
@@ -2305,7 +2321,7 @@ def options(argv=None, *, training=False):
     elif args.rshal_png or args.rshal_flip:
         p.error("--rshal-png, --rshal-flip, --rshal-modes and --rshal-light require --rshal-fd")
     if args.rsdx8_fd is not None:
-        if args.rsdx8_mode in ("skin", "state", "keep", "channels", "lod", "aniso", "cubeaniso", "edge", "project", "scanout", "vspec",
+        if args.rsdx8_mode in ("skin", "state", "keep", "channels", "lod", "aniso", "cubeaniso", "wrap", "edge", "project", "scanout", "vspec",
                                 "fog", "lines", "polygon", "lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "dynamic", "aa", "aax8", "aatex", "aawin", "chain", "modes") and args.display != "rs-gpu":
             p.error(f"--rsdx8-{args.rsdx8_mode} requires --display rs-gpu")
         size = dx8_layout(args.voodoo2)[:2]

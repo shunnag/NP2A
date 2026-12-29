@@ -28,6 +28,7 @@ typedef struct {
     BOOL glide_depth, channel_textures, srgb, display_ramp, sampler_lod, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, table_fog, raster;
     DWORD anisotropy; // 0, 8 or 16 taps
     BOOL cube_anisotropy;
+    BOOL coordinate_wrap;
 #ifdef RS_XPDM_DDI9
     BOOL volume_anisotropy;
 #endif

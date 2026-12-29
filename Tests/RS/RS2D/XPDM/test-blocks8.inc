@@ -23,6 +23,32 @@ static void test_blocks8(void)
         f.extra_world[0][0] = 0;
         DWORD key = UINT32_MAX, light = 0xff334400;
 #define PUSH_STATE8(...) block_send8(&f, (DWORD[]){__VA_ARGS__}, sizeof((DWORD[]){__VA_ARGS__}), a)
+        // A state block can change WRAPn without also recording the
+        // texture coordinate index. Exercise both fields independently.
+        assert(PUSH_STATE8(0x10008, 128, 1) && !f.has_wrap);
+        f.coordinate_wrap = TRUE;
+        f.ps20 = TRUE;
+        // Unused bits in a legacy WRAP0 must not poison the command
+        // buffer. The state following it must execute, too.
+        assert(PUSH_STATE8(0x20008, 128, 0xfffffffe, 129, 5));
+        assert(texture_ok(&f) && f.packet.style.stage.coord == 0xe0000000 && f.wrap[1] == 5);
+        assert(PUSH_STATE8(0x20008, 128, 0xfffffffc, 129, 0));
+        assert(texture_ok(&f) && f.packet.style.stage.coord == 0xc0000000);
+        assert(PUSH_STATE8(0x10008, 128, 16) && texture_ok(&f) && !f.packet.style.stage.coord);
+        assert(!PUSH_STATE8(0x10019, 11 << 16, 0x10000000));
+        assert(PUSH_STATE8(0x10027, 0, key, 1, 0x30008, 128, 1, 129, 2, 135, 12, 0x10027, 1, key, 1));
+        assert(texture_ok(&f) && !rs8_wrap_flags(&f.packet.style.stage));
+        assert(PUSH_STATE8(0x10019, 11 << 16, 3, 0x10027, 3, key, 0));
+        assert(texture_ok(&f) && f.packet.style.stage.coord == 0x10000003);
+        assert(f.second.layer.stage.coord == 0x20000001 && f.sampler20[1].coord == 0xc0000007);
+        assert(PUSH_STATE8(0x10008, 128, 0, 0x10027, 4, key, 0));
+        assert(PUSH_STATE8(0x10019, 11 << 16, 2u << 16, 0x10008, 128, 2));
+        assert(texture_ok(&f) && f.packet.style.stage.coord == 0x20020000);
+        assert(PUSH_STATE8(0x10027, 3, key, 0, 0x10027, 2, key, 0));
+        assert(texture_ok(&f) && f.packet.style.stage.coord == 2u << 16);
+        assert(PUSH_STATE8(0x20008, 129, 0, 135, 0, 0x10019, 11 << 16, 0));
+        assert(texture_ok(&f) && f.second.layer.stage.coord == 1 && f.sampler20[1].coord == 7);
+        f.ps20 = FALSE;
         DWORD begin[] = {0x10027, 0, key, 1};
         for (unsigned i = 0; i < sizeof begin; ++i)
             assert(!block_send8(&f, begin, i, a) && !f.recording);

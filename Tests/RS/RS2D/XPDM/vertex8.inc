@@ -94,6 +94,14 @@ static BOOL vertex_state8(Frame *f, DWORD id, DWORD value)
     RS8Transform *t = &f->tl;
     switch (id) {
 #ifdef RS_XPDM_GPU
+    case 128: case 129: case 130: case 131: // D3DRS_WRAP0..7
+    case 132: case 133: case 134: case 135:
+        if (!f->coordinate_wrap) return TRUE;
+        // Legacy runtimes can clear one axis starting from all ones
+        // (e.g. 0xfffffffe). Only the four D3DWRAPCOORD bits are state.
+        value &= 15u;
+        if (value) f->has_wrap = TRUE;
+        return scalar_state8(f, &f->wrap[id-128], value);
     case 35: return !f->table_fog || (value <= 3 && scalar_state8(f, &f->fog_mode, value));
 #endif
     case 36: return scalar_state8(f, &t->fog_start, value);

@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.86の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.48が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.87の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.48が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1428,6 +1428,50 @@ Metal と、送信失敗を模した CPU 再描画で検査しました。
 Metal の試験は失敗としました。同じアプリとディスクの複製で再度検査すると、
 240 枚すべてが Metal 経由で、拒否、CPU での代行、再実行は各 0 件でした。
 ゲスト内の 983,040 画素と Mac の最終表示 786,432 画素が一致しました。
+
+### テクスチャの継ぎ目をまたぐ補間
+
+0.8.87（DDI 9）と 0.7.49（DDI 8）は、Mac 版が `ND2_COORD_WRAP` を通知すると
+`D3DRS_WRAP0` から `D3DRS_WRAP7` の指定を渡します。
+[Direct3D の座標ラップ](https://learn.microsoft.com/en-us/windows/win32/direct3d9/texture-wrapping)は、
+頂点と頂点の間をどちら向きに補間するかを決めます。例えば 15/16 から 3/16 まで
+移動するとき、指定した軸では 1 を越えて 19/16 まで進みます。補間した座標から
+どこを読むかは、その後でサンプラーのアドレス指定に従って決まります。
+
+[Mac 側](../../Sources/NP2Core/rs/voodoo2/wrap8.h)は、変換後、クリップ前の線分や三角形ごとに
+座標の写しを補正します。隣の面と共有する頂点には書き戻しません。固定機能の 2D では
+U と V、ピクセルシェーダーの入力では各組の 4 成分を対象にします。
+元の座標が 0〜1 の範囲から外れる軸はそのままにします。
+以前の Mac 版では従来の補間を使います。
+
+| Windows 2000 の試験 | Hardware T&L | Software T&L | 通常版の試験オプション |
+| --- | --- | --- | --- |
+| [Direct3D 8](../../Guest/Windows2000/Voodoo2/d3d8/demo.c) | `A:\RSDX8 /wrap` | `A:\RSDX8 /swwrap` | `--rsdx8-wrap` |
+| [Direct3D 9](../../Guest/Windows2000/Voodoo2/d3d9/wrap.inc) | `A:\RSDX9 /wrap` | `A:\RSDX9 /wrapsw` | `--rsdx9-wrap` |
+| Direct3D 9 と旧 Mac 版 | `A:\RSDX9 /wrapfallback` | `A:\RSDX9 /wrapfallbacksw` | `--rsdx9-wrapfallback` |
+
+Direct3D 8 は、辺の長さが 16 画素の格子で 128 テクセルの画像の 7/8 と 1/8 を
+交互に指定します。片方の軸だけを補正するともう一方は 1 画素で 6 テクセル進むので
+縮小段 3、両軸なら 2 テクセル進むので縮小段 1 になります。
+Direct3D 9 は、スクリーン座標、モデル座標、2 段目の合成、`ps_2_0` で
+`t7.zw` を使って `s15` を読む場合を検査します。各回でラップなし、横、縦、両方を
+並べて比較し、設定を解除した後にも通常の描画を検査します。
+
+Windows 2000 SP4 で署名済み通常版 `fad56569` を使い、Hardware T&L と Metal、
+Software T&L と CPU の組み合わせを調べました。Direct3D 8 は 0.7.49 と 0.8.87 の
+どちらでも、各 18 画面でゲスト内の 442,368 画素と Mac の最終表示 24,576 画素が
+一致しました。各回で 216 回の描画、6,912 枚の三角形を処理しました。
+
+Direct3D 9 は 0.8.87 で 5 回のデバイス再設定を含む 48 画面、描画 144 回、
+三角形 288 枚を検査しました。ゲスト内の 786,432 画素（継ぎ目の試験が 393,216 画素）と
+Mac の最終表示 786,432 画素が一致しました。同じドライバと `8ce6c296` の
+Hardware T&L と Metal でも、通常の補間で 48 画面が一致しました。
+これらの試験で描画拒否と再実行は 0 件でした。
+
+GTA2 の Direct3D 経路では、`WRAP0` に `0xfffffffe` が届きました。
+[ゲスト側](../../Tests/RS/RS2D/XPDM/vertex8.inc)で下位 4 ビットだけを取り出します。
+予約ビットが立っていても後続の描画を止めません。
+[状態ブロックの試験](../../Tests/RS/RS2D/XPDM/test-blocks8.inc)でこの入力と解除を検査します。
 
 ### 0.8.54 のテクスチャ寸法と繰り返し
 

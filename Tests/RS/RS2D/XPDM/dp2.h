@@ -216,6 +216,8 @@ typedef struct {
     BOOL sampler_lod, has_lod, texture4k, projected;
     DWORD anisotropy; // negotiated limit for every sampler
     BOOL cube_anisotropy;
+    BOOL coordinate_wrap, has_wrap;
+    DWORD wrap[RS8_PS20_COORDS];
     DWORD max_aniso[SAMPLERS9];
     DWORD lod_bias[SAMPLERS9], max_level[SAMPLERS9];
     DWORD ccw_fail, ccw_zfail, ccw_pass, ccw_func;

@@ -479,7 +479,7 @@ static BOOL stage8(Frame *f, const BYTE *p)
     case 4: return scalar_state8(f, &s->alpha, v);
     case 5: return scalar_state8(f, &s->alpha1, v);
     case 6: return scalar_state8(f, &s->alpha2, v);
-    case 11: return scalar_state8(f, &s->coord, v);
+    case 11: return v == rs8_coord_index(v) && scalar_state8(f, &s->coord, v);
     case 12: return scalar_state8(f, &s->u, v) && scalar_state8(f, &s->v, v);
     case 13: return scalar_state8(f, &s->u, v);
     case 14: return scalar_state8(f, &s->v, v);
@@ -559,11 +559,12 @@ static BOOL texture_ok(Frame *f)
 #ifdef RS_XPDM_GPU
     // State blocks restore axes, border, sRGB and mip states independently.
     // Repack before copying any stage into the live draw descriptor.
-    if (f->has_border || f->has_srgb || f->has_lod || f->has_operands) {
+    if (f->has_border || f->has_srgb || f->has_lod || f->has_operands || f->has_wrap) {
         RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage,
                              &f->third.layer.stage, &f->pixel.fourth.layer.stage,
                              &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage};
         for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j) {
+            if (f->has_wrap) rs8_set_wrap(stage[j], f->wrap[j]);
             if (f->has_operands)
                 rs8_set_operands(stage[j], f->operand[j].color0, f->operand[j].alpha0,
                                   f->operand[j].result, f->operand[j].argb);
@@ -573,6 +574,9 @@ static BOOL texture_ok(Frame *f)
                 rs8_set_anisotropy(stage[j], f->max_aniso[j]);
             }
         }
+        if (f->has_wrap)
+            for (unsigned j = RS8_PS14_SAMPLERS; j < RS8_PS20_COORDS; ++j)
+                rs8_set_wrap(&f->sampler20[j-RS8_PS14_SAMPLERS], f->wrap[j]);
     }
 #endif
     if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1

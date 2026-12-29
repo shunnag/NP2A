@@ -18,6 +18,7 @@ static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
+static BOOL wrap_test, wrap_fallback;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
 static BOOL autogen, volume_formats, volnpot, cubenpot, cubeaniso, volaniso, volfallback, psmip, sprites, bumpmip, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
@@ -45,7 +46,8 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        PS30_GOURAUD, PS30_SPECULAR, PS30_CLIP, PS30_NOCLIP, PS30_POINT, PS30_CENTER, PS30_BARE, PS30_SPRITE, PS30_PLAIN,
        HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP,
        FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP,
-       SPRITE_FIXED, SPRITE_SIZE, MIP_PLANE, MIP_CUBE, MIP_RGB, BUMP_FIRST, BUMP_MIDDLE, BUMP_FOUR, BUMP_SIX };
+       SPRITE_FIXED, SPRITE_SIZE, MIP_PLANE, MIP_CUBE, MIP_RGB, BUMP_FIRST, BUMP_MIDDLE, BUMP_FOUR, BUMP_SIX,
+       WRAP_SCREEN, WRAP_MODEL, WRAP_DUAL, WRAP_HIGH };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -203,6 +205,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "multipass.inc"
 #include "stencil.inc"
 #include "address.inc"
+#include "wrap.inc"
 #include "channels.inc"
 #include "p8.inc"
 
@@ -245,7 +248,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass == SPRITE_FIXED || pass == SPRITE_SIZE) rgb = colors[0][(y & 2) + ((x >> 1) & 1)];
+            if (pass >= WRAP_SCREEN) rgb = wrap_color(x,y);
+            else if (pass == SPRITE_FIXED || pass == SPRITE_SIZE) rgb = colors[0][(y & 2) + ((x >> 1) & 1)];
             else if (pass == BUMP_MIDDLE || pass == BUMP_SIX) rgb = x < SIDE/2 ? 0x00ff00 : 0xff0000;
             else if (pass >= MIP_PLANE) rgb = x < SIDE/2 ? 0xff0000 : 0x00ff00;
             else if (pass >= FP_SIGNED) rgb = cxv8u8 ? cx_color(pass, x) :
@@ -493,6 +497,7 @@ static BOOL mode(IDirect3D9 *api)
     static const unsigned fp_tests[] = {FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned norm_tests[] = {CHANNELS, FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_CUBE,
                                           FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
+    static const unsigned wrap_tests[] = {WRAP_SCREEN, WRAP_MODEL, WRAP_DUAL, WRAP_HIGH, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned bump_tests[] = {BUMP_FIRST, BUMP_MIDDLE, BUMP_FOUR, BUMP_SIX, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned sprite_tests[] = {SPRITE_FIXED, SPRITE_SIZE, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned psmip_tests[] = {MIP_PLANE, MIP_CUBE, MIP_RGB, FLAT, SCREEN, INDEXED, PROGRAM};
@@ -514,8 +519,9 @@ static BOOL mode(IDirect3D9 *api)
         FLAT, SCREEN, INDEXED, PROGRAM
     };
     static const unsigned p8_tests[] = {CHANNELS, FLAT, SCREEN, INDEXED, PROGRAM};
-    const unsigned *tests = bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
-    unsigned count = bumpmip ? sizeof bump_tests / sizeof *bump_tests :
+    const unsigned *tests = wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
+    unsigned count = wrap_test ? sizeof wrap_tests / sizeof *wrap_tests :
+                     bumpmip ? sizeof bump_tests / sizeof *bump_tests :
                      sprites ? sizeof sprite_tests / sizeof *sprite_tests :
                      psmip ? sizeof psmip_tests / sizeof *psmip_tests :
                      volaniso ? sizeof volaniso_tests / sizeof *volaniso_tests :
@@ -525,7 +531,7 @@ static BOOL mode(IDirect3D9 *api)
                      p8_test ? sizeof p8_tests / sizeof *p8_tests :
                      unorm || snorm || cxv8u8 ? sizeof norm_tests / sizeof *norm_tests :
                      fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
-    unsigned first = bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -574,6 +580,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
         BOOL ok = pass == SPRITE_FIXED || pass == SPRITE_SIZE ? draw_sprites(pass == SPRITE_SIZE) :
+                  pass >= WRAP_SCREEN ? draw_wrap(pass) :
                   pass >= BUMP_FIRST ? draw_bump_mip(pass) :
                   pass >= MIP_PLANE ? draw_dependent(pass) :
                   pass >= FP_SIGNED ? draw_fp(pass) :
@@ -810,6 +817,12 @@ void start(void)
         if (!lstrcmpiA(p+1, "/psmip") || !lstrcmpiA(p+1, "/psmipsw")) {
             psmip = ps13 = TRUE;
             software = !lstrcmpiA(p+1, "/psmipsw");
+        }
+        if (!lstrcmpiA(p+1, "/wrap") || !lstrcmpiA(p+1, "/wrapsw") ||
+            !lstrcmpiA(p+1, "/wrapfallback") || !lstrcmpiA(p+1, "/wrapfallbacksw")) {
+            wrap_test = ps20 = TRUE;
+            wrap_fallback = !lstrcmpiA(p+1, "/wrapfallback") || !lstrcmpiA(p+1, "/wrapfallbacksw");
+            software = !lstrcmpiA(p+1, "/wrapsw") || !lstrcmpiA(p+1, "/wrapfallbacksw");
         }
         if (!lstrcmpiA(p+1, "/volaniso") || !lstrcmpiA(p+1, "/volanisosw") ||
             !lstrcmpiA(p+1, "/volfallback") || !lstrcmpiA(p+1, "/volfallbacksw")) {
@@ -1052,6 +1065,8 @@ void start(void)
                       bumpmip ? "\r\nBump mips in 2, 3, 4 and 6 stages, add and cancel" :
                       sprites ? "\r\n24,576 point sprites, fixed and per-vertex size, Z overlap" :
                       psmip ? "\r\nDependent mips, TEXM3x2, TEXM3x3 and TEXREG2RGB" :
+                      wrap_fallback ? "\r\nOrdinary interpolation on an older host" :
+                      wrap_test ? "\r\nWRAP0, WRAP1, WRAP7, 393216 samples" :
                       volfallback ? "\r\nVolume linear fallback on a pre-anisotropy host" :
                       volaniso ? "\r\nVolume anisotropy 1x-16x and oblique UVW" :
                       cubeaniso ? "\r\nCube anisotropy 1x-16x, mip bias and generation" :

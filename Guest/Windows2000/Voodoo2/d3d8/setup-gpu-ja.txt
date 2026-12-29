@@ -28,6 +28,7 @@ A:\RSDX8.EXE /tween    2 組の位置と法線の補間を検査（対応本体�
 A:\RSDX8.EXE /swtween  ソフトウェア頂点処理の位置補間と第 1 法線での照明を検査
 A:\RSDX8.EXE /ps       頂点とピクセルのシェーダー
 A:\RSDX8.EXE /state    描画状態の記録、再取得と復元
+A:\RSDX8.EXE /wrap     U と V の継ぎ目をまたぐ補間とミップ選択（ソフトウェア頂点処理は /swwrap）
 A:\RSDX8.EXE /project  3、4 成分目を使う投影とミップ選択（ソフトウェア頂点処理は /swproject）
 A:\RSDX8.EXE /edge     4096×4 と 4×4096 の 0、11、12 段目を検査（対応する Mac 版が必要）
 A:\RSDX8.EXE /lod      正負の LOD 補正とミップレベルの制限を検査

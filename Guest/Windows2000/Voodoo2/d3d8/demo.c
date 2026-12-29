@@ -39,7 +39,7 @@ static const struct {
     {D3DFMT_R3G3B2,   1, {0x4d, 0x18, 0xae},       {0x496d55, 0xffffff, 0xb66daa}},
     {D3DFMT_A8R3G3B2, 2, {0x664d, 0x5218, 0x73ae}, {0x496d55, 0x525252, 0xb66daa}}
 };
-static BOOL channel_test, lod_test, aniso_test, aniso16, cube_aniso, edge_test, project_test, dynamic_test;
+static BOOL channel_test, lod_test, aniso_test, aniso16, cube_aniso, wrap_test, edge_test, project_test, dynamic_test;
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
@@ -320,6 +320,12 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         if (lod_test && !level) scale = .125f; // 128 texels / 64 pixels at 1/8 scale, LOD -2
         p->u = (aniso_test ? (aniso16 ? 8.f : 4.f) : scale) * x / SIDE;
         p->v = (aniso_test ? .5f : scale) * y / SIDE;
+        if (wrap_test) {
+            // Six texels per pixel across the image, two across the
+            // seam. Alternate directions on the shared indexed grid.
+            p->u = (x & 1) ? .125f : .875f;
+            p->v = (y & 1) ? .125f : .875f;
+        }
         if (transform) model[j] = (Model){p->x, p->y, p->z, 0, 0, -1, p->u, p->v};
         if (dual) {
             float reverse = level == 0 ? 2.f : level == 1 ? 1.f : .5f;
@@ -461,6 +467,8 @@ static BOOL pixels(unsigned level)
     }
     for (unsigned n = 0; n < IMAGES; n++) {
         expected = colors[(n + level) % IMAGES];
+        // U or V alone leaves the other axis at LOD 3. Both at LOD 1.
+        if (wrap_test) expected = colors[(n + (level == 2 ? 1 : 3)) % IMAGES];
         if (aniso_test) expected = colors[(n + 2 - level) % IMAGES];
         if (cube_aniso) expected = colors[(n + level + 2*(2-level)) % IMAGES];
         if (lod_test) expected = colors[(n + (level == 0 ? 1 : level == 1 ? 0 : 4)) % IMAGES];
@@ -662,6 +670,8 @@ static BOOL mode(IDirect3D8 *api)
     }
     for (unsigned level = 0; level < 3; level++) {
         if (dynamic_test && !update_dynamic(level)) return FALSE;
+        if (wrap_test)
+            TRY("Wrap U/V", IDirect3DDevice8_SetRenderState(dev, D3DRS_WRAP0, level + 1));
         if (project_test) {
             // The texture matrix scales both coordinates and the homogeneous
             // component. Every post-divide footprint must remain unchanged.
@@ -800,7 +810,7 @@ void start(void)
     compressed = !lstrcmpiA(name, "dxt");
     software = !lstrcmpiA(name, "swbump") || !lstrcmpiA(name, "swtriple") ||
                !lstrcmpiA(name, "swwide") || !lstrcmpiA(name, "swcolor") || !lstrcmpiA(name, "swbuffer");
-    software = software || !lstrcmpiA(name, "swrtt") || !lstrcmpiA(name, "swproject");
+    software = software || !lstrcmpiA(name, "swrtt") || !lstrcmpiA(name, "swproject") || !lstrcmpiA(name, "swwrap");
     software = software || !lstrcmpiA(name, "swxrgb") || !lstrcmpiA(name, "swvs") || !lstrcmpiA(name, "swvsvb");
     software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
@@ -812,6 +822,7 @@ void start(void)
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
     aniso_test = !lstrcmpiA(mode, "aniso");
+    wrap_test = !lstrcmpiA(mode, "wrap");
     edge_test = !lstrcmpiA(mode, "edge");
     project_test = !lstrcmpiA(mode, "project");
     scanout = !lstrcmpiA(mode, "scanout");
@@ -848,7 +859,7 @@ void start(void)
     programmable = (pixel_program && !cube_test && !quad_test) || !lstrcmpiA(mode, "vs") || !lstrcmpiA(mode, "vsvb");
     texture_target = !lstrcmpiA(mode, "rtt");
     skin = !lstrcmpiA(mode, "skin");
-    transform = project_test || skin || texture_target || cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
+    transform = wrap_test || project_test || skin || texture_target || cube_test || quad_test || programmable || buffered || compressed || color_only || dual || !lstrcmpiA(mode, "tl");
     aa_windowed = !lstrcmpiA(name, "aawin") || !lstrcmpiA(name, "swaawin");
     chain_test = !lstrcmpiA(name, "chain") || !lstrcmpiA(name, "swchain");
     modes_test = !lstrcmpiA(name, "modes") || !lstrcmpiA(name, "swmodes");
@@ -887,6 +898,7 @@ void start(void)
                       scanout ? "Scan lines, vertical blank and flip intervals" :
                       cube_aniso ? "Cube 4x / 8x / 16x anisotropy" :
                       aniso_test ? (aniso16 ? "4x / 8x / 16x anisotropy" : "2x / 4x / 8x anisotropy") :
+                      wrap_test ? "U, V and UV wrap: mip selection at seams" :
                       project_test ? "Projected textures through Z and W" :
                       edge_test ? "4096 texture edges and levels 0, 11, 12" :
                       lod_test ? "Signed mip bias and maximum mip level" :
