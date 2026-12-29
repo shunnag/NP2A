@@ -201,7 +201,7 @@ static bool rs8_prepare_cuts(id<MTLCommandBuffer> command, const RS8MeshDraw *dr
 // pipeline. Sparse inputs were already packed by rs8_mesh_snapshot.
 // The compute and render encoders share a command buffer.
 static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *draw,
-                              unsigned count, const RS8Material *materials, unsigned *offset, bool center)
+                              unsigned count, const RS8Material *materials, unsigned *offset)
 {
     if (!rs8_alpha_render) return false;
     const RS8MeshState *state = rs8_mesh_uniforms.contents;
@@ -212,17 +212,17 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         if (!d->count || d->indices == UINT32_MAX || !d->vertices || d->vertices > d->count) continue;
         // D16 also compares against the integer-grid plane. A single
         // unit can expose the back of a blended object without changing Z.
-        bool depth = center && m->style.z == 1 && !m->output.slope;
+        bool depth = m->style.z == 1 && !m->output.slope;
         // The fog factor is a colour byte interpolated with screen
         // weights. Keep its rounding independent of the depth test.
-        bool fog = center && !d->program && !m->style.z &&
+        bool fog = !d->program && !m->style.z &&
                    m->style.shade == 2 && m->style.fog == 1;
         unsigned program = rs8_cached_program(d, m);
         unsigned slots = d->vertices;
         if (program) {
             // TEXKILL and point mip selection also need the sample
             // position when this pass leaves depth untouched.
-            if (!depth && !(center && !m->style.z && state[i].sampled)) continue;
+            if (!depth && (m->style.z || !state[i].sampled)) continue;
             if (!rs8_alpha_program[program] || slots > RS8_ALPHA_LIMIT / RS8_ALPHA_PROGRAM_SLOTS) {
                 if (depth) return false;
                 continue;

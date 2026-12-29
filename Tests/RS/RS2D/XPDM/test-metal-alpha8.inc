@@ -307,20 +307,36 @@ static void mesh_alpha_ramp(bool program, bool replay)
     free(d.gpu);
 }
 
+// Replay the same immutable draw into separate CPU planes. Comparing
+// after resolve would hide depth errors and opposite colour deltas.
+static void mesh_alpha_reference(RS8View view, unsigned samples)
+{
+    RS8Queue copy = rs8_queue;
+    for (unsigned i = 0; i < samples; ++i) {
+        copy.view[0] = rs8_sample_view(view, i);
+        if (samples > 1) {
+            unsigned position = rs8_position(copy.aa, i);
+            copy.region.features = rs8_queue.region.features | (position << RS8_POSITION_SHIFT);
+        }
+        assert(rs8_mesh_recover(&copy, 0));
+    }
+}
+
 enum MeshPS { MESH_PS_NONE, MESH_PS_SAMPLE, MESH_PS_KILL, MESH_PS_KILL_NO_Z };
 
 // At x=16 the screen weights of the left and right vertices are
 // equal. With twice the W on the right, U=1/4 and U=1 project to
 // U=1/2. Vary the texture coordinate around that boundary and vary
 // depth independently so two forms of rounding are observable.
-static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool test, enum MeshPS pixel)
+static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool test, enum MeshPS pixel,
+                                   unsigned samples)
 {
     if (!replay && !rs8_metal_alpha_supported()) return;
     enum { N = 32, C = 16, F = C*C, W = C*N };
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
-             .gpu = calloc(1, ND2_GPU_BYTES)};
-    ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
+             .gpu = calloc(samples, ND2_GPU_BYTES)};
+    ND2 ref = {.pixels = d.pixels, .gpu = calloc(samples, ND2_GPU_BYTES)};
     assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
     bool kill = pixel == MESH_PS_KILL || pixel == MESH_PS_KILL_NO_Z;
     unsigned stride = kill ? 40 : program ? 24 : 20;
@@ -408,6 +424,8 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
     }
     RS8Target gpu, cpu;
     assert(rs8_target(&gpu,NULL,1,&d,&q) && rs8_target(&cpu,NULL,1,&ref,&q));
+    if (samples > 1) gpu.aa = (samples == 2 ? RS8_AA2 : RS8_AA4) |
+                              (((1u << samples) - 1) << RS8_AA_SHIFT);
     unsigned cached = rs8_metal_alpha_hits(program);
     if (pixel) {
         assert(rs8_mesh_program(&d, &gpu, &t, &bind, &ps));
@@ -415,16 +433,15 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
         assert(rs8_queue.map.materials[0].direct_dxt5 == path);
     } else assert(rs8_mesh_triangles(&d,&gpu,&t,program ? &bind : NULL));
     assert(rs8_queue.materials == 1 && rs8_queue.mesh_bytes);
-    RS8Queue copy = rs8_queue;
-    copy.view[0] = cpu.view[0];
-    assert(rs8_mesh_recover(&copy,0));
+    mesh_alpha_reference(cpu.view[0], samples);
     RS8Stats before = rs8_stats;
     mesh_error = replay;
     rs8_flush();
     mesh_error = false;
-    assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
-    assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
-    if (pixel && rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(true) == cached + 1);
+    assert(rs8_stats.replays == before.replays + samples * replay && rs8_stats.refused == before.refused);
+    assert(!memcmp(d.gpu,ref.gpu,samples*ND2_GPU_BYTES));
+    if ((pixel || samples > 1) && rs8_metal_alpha_supported())
+        assert(rs8_metal_alpha_hits(program) == cached + samples);
     unsigned hits = 0, low = 0, high = 0;
     for (unsigned i = 0; i < F; ++i) for (unsigned y = 2; y <= 14; ++y) {
         unsigned at = (i/C*N+y)*cpu.view[0].stride + i%C*N + 16;
@@ -454,15 +471,16 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
 // The right-hand clipping plane crosses two edges of each thin strip.
 // Exercise the last coordinate in both ps_1_4 and ps_2_0.
 enum ClipProgram { CLIP_PS14, CLIP_PS20, CLIP_QUAD };
-static void mesh_clipped_program(enum ClipProgram shader, bool replay, bool disabled, unsigned draws, bool depth)
+static void mesh_clipped_program(enum ClipProgram shader, bool replay, bool disabled, unsigned draws, bool depth,
+                                 unsigned samples)
 {
     if (!rs8_metal_alpha_supported()) return;
     bool sm2 = shader != CLIP_PS14;
     enum { W = 256, F = 64, STRIDE = 24 };
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
-             .gpu = calloc(1, ND2_GPU_BYTES)};
-    ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
+             .gpu = calloc(samples, ND2_GPU_BYTES)};
+    ND2 ref = {.pixels = d.pixels, .gpu = calloc(samples, ND2_GPU_BYTES)};
     assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
     RS8Packet q = {.op = (sm2 ? RS8_PS20_DRAW : RS8_PS14_DRAW) | RS8_D24S8, .version = RS8_VERSION_XRGB,
         .cards = 1, .size = sizeof q, .width = W, .height = W,
@@ -530,40 +548,49 @@ static void mesh_clipped_program(enum ClipProgram shader, bool replay, bool disa
     }
     RS8Target gpu, cpu;
     assert(rs8_target(&gpu,NULL,1,&d,&q) && rs8_target(&cpu,NULL,1,&ref,&q));
+    if (samples > 1) gpu.aa = (samples == 2 ? RS8_AA2 : RS8_AA4) |
+                              (((1u << samples) - 1) << RS8_AA_SHIFT);
     unsigned cached = rs8_metal_alpha_hits(true);
     rs8_metal_alpha_disable(disabled);
     for (unsigned i = 0; i < draws; ++i) assert(rs8_mesh_program(&d, &gpu, &t, &bind, ps));
     assert(rs8_queue.materials == draws && rs8_queue.mesh_bytes);
     assert(rs8_queue.mesh_slots == 3u * F * RS8_ALPHA_PROGRAM_SLOTS * draws);
-    RS8Queue copy = rs8_queue;
-    copy.view[0] = cpu.view[0];
-    assert(rs8_mesh_recover(&copy,0));
+    mesh_alpha_reference(cpu.view[0], samples);
     RS8Stats before = rs8_stats;
     mesh_error = replay;
     rs8_flush();
     mesh_error = false;
     rs8_metal_alpha_disable(false);
-    assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+    assert(rs8_stats.replays == before.replays + samples * replay && rs8_stats.refused == before.refused);
     if (disabled) {
         assert(rs8_metal_alpha_hits(true) == cached);
     } else {
-        assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
-        assert(rs8_metal_alpha_hits(true) == cached + draws);
+        assert(!memcmp(d.gpu,ref.gpu,samples*ND2_GPU_BYTES));
+        assert(rs8_metal_alpha_hits(true) == cached + draws * samples);
     }
     // With caching disabled the device may interpolate across a
     // different diagonal. Still require coverage and successful output.
-    unsigned hits = 0, colors = 0;
-    for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
-        unsigned at = y * cpu.view[0].stride + x;
-        bool visible = (cpu.view[0].xrgb[at] & 0xffffff) != 0;
-        assert((cpu.view[0].d24s8[at] != 0) == (depth && visible));
-        if (visible) {
-            ++hits;
-            colors |= 1u << ((cpu.view[0].xrgb[at] >> 16) & 31u);
-            if (disabled) assert((!depth || gpu.view[0].d24s8[at]) && gpu.view[0].xrgb[at]);
+    // In 1/256 pixel units each strip starts at (8017,192) and
+    // meets the right guard plane x=81920 at y=110 and 1023.
+    // Count the covered pixels for the centre, diagonal and rotated grid.
+    static const unsigned covered[] = {21696, 17472, 25920, 20096, 23936, 19520, 15936};
+    unsigned colors = 0;
+    for (unsigned i = 0; i < samples; ++i) {
+        RS8View v = rs8_sample_view(cpu.view[0], i);
+        unsigned hits = 0;
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+            unsigned at = y * v.stride + x;
+            bool visible = (v.xrgb[at] & 0xffffff) != 0;
+            assert((v.d24s8[at] != 0) == (depth && visible));
+            if (visible) {
+                ++hits;
+                colors |= 1u << ((v.xrgb[at] >> 16) & 31u);
+                if (disabled) assert((!depth || gpu.view[0].d24s8[at]) && gpu.view[0].xrgb[at]);
+            }
         }
+        unsigned position = samples == 1 ? 0 : rs8_position(gpu.aa, i) & 7u;
+        assert(hits == covered[position]);
     }
-    assert(hits == 21696);
     if (shader == CLIP_QUAD) assert(__builtin_popcount(colors) >= 4);
     else assert(colors == UINT32_MAX);
     free(input);
@@ -954,7 +981,9 @@ static void mesh_alpha_batch(bool disabled, bool replay)
     mesh_error = false;
     assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + 4*replay);
     unsigned passes = !disabled && rs8_metal_alpha_supported() ? 4 : 0;
-    assert(rs8_metal_alpha_hits(false) == fixed + 3*passes);
+    // Fixed draws 0, 3, 4 and 5 all use the snapped depth plane.
+    // Draw 3 skips alpha testing but needs the same sample positions.
+    assert(rs8_metal_alpha_hits(false) == fixed + 4*passes);
     assert(rs8_metal_alpha_hits(true) == program + 2*passes);
     for (unsigned k = 0; k < 4; ++k) {
         RS8View view = rs8_sample_view(target.view[0], k);

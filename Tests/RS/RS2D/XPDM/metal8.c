@@ -1755,14 +1755,14 @@ int main(void)
     mesh_sparse_snapshot();
     for (unsigned shader = CLIP_PS14; shader <= CLIP_QUAD; ++shader) {
         for (unsigned depth = 0; depth <= 1; ++depth) {
-            mesh_clipped_program(shader, false, false, 1, depth);
-            mesh_clipped_program(shader, true, false, 1, depth);
+            mesh_clipped_program(shader, false, false, 1, depth, 1);
+            mesh_clipped_program(shader, true, false, 1, depth, 1);
         }
     }
-    mesh_clipped_program(CLIP_PS14, false, true, 1, true);
+    mesh_clipped_program(CLIP_PS14, false, true, 1, true, 1);
     // Just beyond the old 16 MiB limit. Every T5 draw must retain
     // the same depth plane, including the last 192 vertices.
-    mesh_clipped_program(CLIP_PS14, false, false, 456, true);
+    mesh_clipped_program(CLIP_PS14, false, false, 456, true, 1);
     puts("RS-GPU ps_1_4: clipped T5, D24, large batch and recovery OK");
     mesh_clipped_colour(false);
     mesh_clipped_colour(true);
@@ -1791,10 +1791,19 @@ int main(void)
     }
     // This case exercises specialized pipelines too. Keep it after
     // the cold-start and per-grid specialization checks above.
-    for (unsigned i = 0; i < 12; ++i) mesh_alpha_perspective(i & 1, i & 2, i >= 4, i < 8, MESH_PS_NONE);
-    for (unsigned i = 0; i < 8; ++i) mesh_alpha_perspective(true, i & 1, i & 2, i & 4, MESH_PS_SAMPLE);
-    for (unsigned i = 0; i < 4; ++i) mesh_alpha_perspective(true, i & 1, i & 2, false, MESH_PS_KILL);
-    for (unsigned i = 0; i < 4; ++i) mesh_alpha_perspective(true, i & 1, i & 2, false, MESH_PS_KILL_NO_Z);
+    for (unsigned i = 0; i < 12; ++i) mesh_alpha_perspective(i & 1, i & 2, i >= 4, i < 8, MESH_PS_NONE, 1);
+    for (unsigned i = 0; i < 8; ++i) mesh_alpha_perspective(true, i & 1, i & 2, i & 4, MESH_PS_SAMPLE, 1);
+    for (unsigned i = 0; i < 4; ++i) mesh_alpha_perspective(true, i & 1, i & 2, false, MESH_PS_KILL, 1);
+    for (unsigned i = 0; i < 4; ++i) mesh_alpha_perspective(true, i & 1, i & 2, false, MESH_PS_KILL_NO_Z, 1);
+    for (unsigned n = 2; n <= 4; n += 2) {
+        mesh_alpha_perspective(false, false, n == 4, true, MESH_PS_NONE, n);
+        mesh_alpha_perspective(true, false, n == 2, false, MESH_PS_SAMPLE, n);
+        mesh_alpha_perspective(true, false, true, false, MESH_PS_KILL, n);
+        mesh_alpha_perspective(true, false, false, false, MESH_PS_KILL_NO_Z, n);
+        for (enum ClipProgram s = CLIP_PS14; s <= CLIP_QUAD; ++s)
+            mesh_clipped_program(s, false, false, 1, true, n);
+    }
+    puts("RS-GPU 2x/4x indexed coverage, depth and centre texture coordinates agree with CPU replay");
     puts("RS-GPU perspective alpha, D16 and D24S8: fixed and programmable vertices agree with replay");
     for (unsigned mode = 0; mode < 36; ++mode)
         for (unsigned path = 0; path < 6; ++path)

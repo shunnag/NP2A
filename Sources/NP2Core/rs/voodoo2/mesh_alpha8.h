@@ -374,7 +374,20 @@
         }
         return true;
     }
-    inline void alphaInterpolate(thread MeshOutput &v, thread Gradients &g, int2 point, constant Material &m,
+    inline uint alphaPass(constant Region &region) {
+        return (region.features >> 9) & 127u;
+    }
+    // The fan and depth belong to the covered sample, even if the
+    // pixel centre falls across a clipped edge. Reuse that triangle
+    // for the centre texture coordinates, including extrapolation.
+    inline RS8SampleEdge alphaSampleEdge(long e, int2 d) {
+        return {int(e >> 16), int(e & 65535L), d.x, d.y};
+    }
+    inline RS8Interpolants alphaSamples(long3 e, int2 a, int2 b, int2 c, uint pass, float inverse, float4 r) {
+        return rs8_interpolants(alphaSampleEdge(e.x, c-b), alphaSampleEdge(e.y, a-c),
+                                alphaSampleEdge(e.z, b-a), pass, inverse, r);
+    }
+    inline void alphaInterpolate(thread MeshOutput &v, thread Gradients &g, int2 point, uint pass, constant Material &m,
                                   device const AlphaVertex *src, device const uint *indices,
                                   device const RS8MeshState *state, thread uint &depth, bool snappedZ, bool snapColors,
                                   device const uint *cuts, uint face) {
@@ -384,13 +397,24 @@
         float inverse;
         bool clipped = any(int3(a.grid.x, first.grid.x, last.grid.x) == invalidGrid);
         MipColor colors[3];
-        if (!alphaWeights(a, first, last, state[v.material].viewport, v.depthRange, point, m,
+        RS8Offset offset = rs8_offset(pass);
+        if (!alphaWeights(a, first, last, state[v.material].viewport, v.depthRange,
+                          point + int2(offset.x, offset.y), m,
                           depth, snappedZ, e, w, inverse, colors, cuts, v.material, face)) return;
         // Subtracting rounded UVs from adjacent fragments loses the
         // small slope of a repeated texture. Differentiate the two
         // independent weights using this face for both lanes.
         float4 rhw = float4(gradientReciprocal(a.position.w), gradientReciprocal(first.position.w),
                             gradientReciprocal(last.position.w), 0.f);
+        float3 shade = w;
+        float4 hi = float4(float3(e >> 16) * 65536.f, 0.f);
+        float4 lo = float4(float3(e & 65535L), 0.f);
+        if (pass) {
+            RS8Interpolants t = alphaSamples(e, a.grid, first.grid, last.grid, pass, inverse, rhw);
+            w = t.center.xyz;
+            hi = t.high;
+            lo = t.low;
+        }
         float2 u = float2(first.grid - a.grid) * (1.f / 256.f);
         float2 t = float2(last.grid - a.grid) * (1.f / 256.f);
         bool affine = rhw.x == rhw.y && rhw.x == rhw.z;
@@ -420,14 +444,14 @@
         bool plane = clipped && !(alphaSame(a.diffuse, first.diffuse, last.diffuse) &&
                                   alphaSame(a.secondary, first.secondary, last.secondary));
         if (!directDXT5 && snapColors && plane && m.s.shade == 2) {
-            v.diffuse = w.x*(colors[0].diffuse * rhw.x) + w.y*(colors[1].diffuse * rhw.y) +
-                        w.z*(colors[2].diffuse * rhw.z);
-            v.secondary = w.x*(colors[0].secondary * rhw.x) + w.y*(colors[1].secondary * rhw.y) +
-                          w.z*(colors[2].secondary * rhw.z);
+            v.diffuse = shade.x*(colors[0].diffuse * rhw.x) + shade.y*(colors[1].diffuse * rhw.y) +
+                        shade.z*(colors[2].diffuse * rhw.z);
+            v.secondary = shade.x*(colors[0].secondary * rhw.x) + shade.y*(colors[1].secondary * rhw.y) +
+                          shade.z*(colors[2].secondary * rhw.z);
         } else if (!directDXT5 && snapColors && m.s.shade == 2) {
             // Specular RGB and vertex fog need the same sample as diffuse.
-            v.diffuse = alphaColor(a.diffuse, first.diffuse, last.diffuse, w);
-            v.secondary = alphaColor(a.secondary, first.secondary, last.secondary, w);
+            v.diffuse = alphaColor(a.diffuse, first.diffuse, last.diffuse, shade);
+            v.secondary = alphaColor(a.secondary, first.secondary, last.secondary, shade);
         }
         // The fixed untextured variant still uses the snapped colour,
         // fog and depth above. No texture coordinate can contribute.
@@ -444,8 +468,6 @@
         }
         // Pixel programs use their ordinary affine coordinates.
         bool refine = !directDXT5 && m.s.test;
-        float4 hi = float4(float3(e >> 16) * 65536.f, 0.f);
-        float4 lo = float4(float3(e & 65535L), 0.f);
         v.uv = alphaUV(a.uv, first.uv, last.uv, w, hi, lo, inverse, refine);
         if (second) v.uv1 = alphaUV(a.uv1, first.uv1, last.uv1, w, hi, lo, inverse, refine);
         if (third) v.uv2 = alphaUV(a.uv2, first.uv2, last.uv2, w, hi, lo, inverse, refine);
@@ -457,6 +479,7 @@
                                            constant Material &m [[buffer(3)]],
                                            device const AlphaVertex *src [[buffer(4)]],
                                            device const uint *indices [[buffer(5)]],
+                                           constant Region &region [[buffer(6)]],
                                            constant float2 &shift [[buffer(7)]],
                                            device const RS8MeshState *state [[buffer(8)]],
                                            device const uint *cuts [[buffer(9)]]) {
@@ -466,11 +489,11 @@
         // outside the snapped fan. Compute before divergent depth tests.
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
-        bool center = all(shift == 0.f);
-        bool snappedZ = m.s.z == 1 && !m.output.slope && center;
-        bool snapColors = snappedZ || (!m.s.z && m.s.fog == 1 && center);
+        uint pass = alphaPass(region);
+        bool snappedZ = m.s.z == 1 && !m.output.slope;
+        bool snapColors = snappedZ || (!m.s.z && m.s.fog == 1);
         int2 point = int2(uint2(v.position.xy))*256;
-        alphaInterpolate(v, g, point, m, src, indices + 3u*face, state, z, snappedZ, snapColors, cuts, face);
+        alphaInterpolate(v, g, point, pass, m, src, indices + 3u*face, state, z, snappedZ, snapColors, cuts, face);
         // Alpha rejection must precede stencil FAIL and ZFAIL updates.
         // With stencil disabled the fragment can only lose a depth test.
         if (m.s.z && (!m.depth.d24s8 || (m.depth.d24s8 == 1 && !m.depth.func)) &&
@@ -527,13 +550,14 @@
                          constant Material &m, thread Gradients &g,
                          thread float4 &dzx, thread float4 &dzy, thread float4 &dwx, thread float4 &dwy,
                          device const ProgramVertex *src, device const uint *indices,
-                         device const RS8MeshState *state, device const uint *cuts, uint face) {
+                         device const RS8MeshState *state, device const uint *cuts, uint face, uint pass) {
         AlphaVertex a = src[indices[0]].base, b = src[indices[1]].base, c = src[indices[2]].base;
         // Reuse the UV fields for barycentric coordinates in the
         // unclipped triangle. mipPolygon interpolates them at every cut.
         bool clipped = any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid);
         mipBasis(a, b, c);
-        int2 point = int2(uint2(v.position.xy)) * 256;
+        RS8Offset offset = rs8_offset(pass);
+        int2 point = int2(uint2(v.position.xy)) * 256 + int2(offset.x, offset.y);
         long3 e;
         float3 w;
         float inverse;
@@ -543,6 +567,7 @@
         if (!coords) return;
         float4 r = float4(gradientReciprocal(a.position.w), gradientReciprocal(b.position.w),
                           gradientReciprocal(c.position.w), 0.f);
+        if (pass) w = alphaSamples(e, a.grid, b.grid, c.grid, pass, inverse, r).center.xyz;
         float2 u = float2(b.grid - a.grid) * (1.f / 256.f);
         float2 t = float2(c.grid - a.grid) * (1.f / 256.f);
         uint2 xy = uint2(v.position.xy);
@@ -609,7 +634,8 @@
     @"\n#define PROGRAM_COORDS uint face [[primitive_id, function_constant(cachedProgram)]], "
     @"device const ProgramVertex *vertices [[buffer(4), function_constant(cachedProgram)]], "
     @"device const uint *indices [[buffer(5), function_constant(cachedProgram)]], "
+    @"constant Region &region [[buffer(6), function_constant(cachedProgram)]], "
     @"device const RS8MeshState *state [[buffer(8), function_constant(cachedProgram)]], "
     @"device const uint *cuts [[buffer(9), function_constant(cachedProgram)]],\n"
-    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, ps, z, v, m, g, dzx, dzy, dwx, dwy, vertices, indices + 3u*face, state, cuts, face);\n"
+    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, ps, z, v, m, g, dzx, dzy, dwx, dwy, vertices, indices + 3u*face, state, cuts, face, alphaPass(region));\n"
     @"#else\n#define PROGRAM_COORDS\n#define PROGRAM_SAMPLE\n#endif\n"

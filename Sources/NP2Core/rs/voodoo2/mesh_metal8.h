@@ -252,8 +252,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
         id<MTLCommandBuffer> command = [queue commandBuffer];
         unsigned offsets[RS8_MATERIALS] = {0};
-        bool cached = rs8_prepare_alpha(command, draw, count, materials, offsets,
-                                        !(r->features & RS8_POSITION_MASK));
+        bool cached = rs8_prepare_alpha(command, draw, count, materials, offsets);
         bool cuts = cached && rs8_prepare_cuts(command, draw, count, materials, offsets);
         id<MTLRenderCommandEncoder> e = [command renderCommandEncoderWithDescriptor:pass];
         if (!e) return false;
