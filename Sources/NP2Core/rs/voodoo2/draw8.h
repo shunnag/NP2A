@@ -44,7 +44,7 @@ typedef struct {
     RS8Layer next, third;
     float bump[6];
     RS8Multiple9 *multiple;
-    bool counting, clip_tl;
+    bool counting, clip_tl, sprite;
     ND2PixelStats *perf; // optional Glide counters, independent of a D3D occlusion query
     const RS8ClipColors *colors;
     const uint8_t *skip_last; // line endpoint exclusion, one byte per face
@@ -102,7 +102,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, ND2 *d, const
     r->output = (RS8Output9){0};
     r->depth = (RS8Depth9){.d24s8 = !!r->view[0].d24s8};
     r->next = r->third = (RS8Layer){0};
-    r->counting = r->clip_tl = false;
+    r->counting = r->clip_tl = r->sprite = false;
     r->perf = !pair && d->counting_pixels ? &d->stats : NULL;
     r->multiple = NULL;
     r->colors = NULL;
@@ -595,11 +595,18 @@ static inline RS8Basis rs8_basis(const RS8Vertex *v, float inverse, bool smooth)
 }
 
 static inline RS8Color rs8_layer_filter(const uint8_t *ram, const RS8Image *im, const RS8Stage *s,
-                                        RS8UV uv, float lod, const RS8Vertex *v, RS8Color step, unsigned layer)
+                                        RS8UV uv, float lod, const RS8Vertex *v, RS8Color step, unsigned layer, bool sprite)
 {
     if (s->min <= 3) return rs8_filter(ram, im, s, uv, lod);
-    RS8Color g = rs8_quad_gradient(step, rs8_uv(v, layer), rs8_uv(v+1, layer), rs8_uv(v+2, layer));
+    RS8Color g = sprite ? rs8_sprite_gradient(v->u2) :
+                         rs8_quad_gradient(step, rs8_uv(v, layer), rs8_uv(v+1, layer), rs8_uv(v+2, layer));
     return rs8_filter_grad(ram, im, s, uv, lod, g, 0.f);
+}
+
+static inline float rs8_sprite_lod(const RS8Image *m, const RS8Vertex *v)
+{
+    float side = (m->width > m->height ? m->width : m->height) * v->u2;
+    return rs8_footprint_lod(side * side);
 }
 
 // Only an affine face has a single footprint valid for the whole triangle.
@@ -706,7 +713,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
     bool alpha_uv = affine && s->test && !ps && s->cull != RS8_SMOOTH_CULL &&
                     rs8_active(&q->image) && s->stage.color != 1;
     RS8Basis basis = rs8_basis(v, inverse * RS8_UNIT_AREA, s->cull == RS8_SMOOTH_CULL);
-    float lod = rs8_lod(&q->image, v, basis, 0);
+    float lod = r->sprite ? rs8_sprite_lod(&q->image, v) : rs8_lod(&q->image, v, basis, 0);
     const RS8Layer *next = &r->next;
     float lod1 = rs8_lod(&next->image, v, basis, 1);
     const RS8Layer *last = &r->third;
@@ -863,13 +870,14 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     if (rs8_active(&next->image))
                         location.zw = rs8_affine_uv(location.zw, uv[0].zw, uv[1].zw, uv[2].zw, hi, lo, inverse);
                 } else if (!affine) location /= pixel.x * v[0].rw + pixel.y * v[1].rw + pixel.z * v[2].rw;
-                location.xy = rs8_constant_uv(location.xy, rs8_uv(v, 0), rs8_uv(v+1, 0), rs8_uv(v+2, 0));
+                location.xy = r->sprite ? rs8_sprite_uv((RS8UV){x, y}, (RS8UV){v->u1, v->v1}, v->u2) :
+                              rs8_constant_uv(location.xy, rs8_uv(v, 0), rs8_uv(v+1, 0), rs8_uv(v+2, 0));
                 if (rs8_active(&next->image))
                     location.zw = rs8_constant_uv(location.zw, rs8_uv(v, 1), rs8_uv(v+1, 1), rs8_uv(v+2, 1));
                 RS8Color diffuse = src, factor = rs8_rgba(s->factor), temp = 0.f;
                 if (vary0) lod = rs8_layer_lod(&q->image, v, step, 0);
                 RS8Color t = rs8_layer_filter(r->ram, &q->image, &s->stage, location.xy,
-                                              rs8_mip_lod(s->stage.v, lod, rs8_phase(x, y)), v, step, 0);
+                                              rs8_mip_lod(s->stage.v, lod, rs8_phase(x, y)), v, step, 0, r->sprite);
                 float light = 1;
                 if (rs8_bump(s->stage.color))
                     location.zw = rs8_perturb(location.zw, t, r->bump, s->stage.color, &light);
@@ -877,7 +885,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 if (rs8_active(&next->image)) {
                     if (vary1) lod1 = rs8_layer_lod(&next->image, v, step, 1);
                     RS8Color other = rs8_layer_filter(r->ram, &next->image, &next->stage, location.zw,
-                                                      rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)), v, step, 1);
+                                                      rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)), v, step, 1, false);
                     other.xyz *= light;
                     bool bump = rs8_bump(next->stage.color);
                     if (!bump) src = rs8_cascade(next->stage, factor, diffuse, src, other, second, &temp,
@@ -890,7 +898,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                         light = 1.f;
                         if (bump) tc = rs8_perturb(tc, other, r->bump, next->stage.color, &light);
                         if (vary2) lod2 = rs8_layer_lod(&last->image, v, step, 2);
-                        RS8Color tex = rs8_layer_filter(r->ram, &last->image, &last->stage, tc, lod2, v, step, 2);
+                        RS8Color tex = rs8_layer_filter(r->ram, &last->image, &last->stage, tc, lod2, v, step, 2, false);
                         tex.xyz *= light;
                         src = rs8_cascade(last->stage, factor, diffuse, src, tex, second, &temp,
                                           last->image.levels ? rs8_premod(next->stage) : 0u);

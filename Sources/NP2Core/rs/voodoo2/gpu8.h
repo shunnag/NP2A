@@ -21,6 +21,8 @@ enum {
 typedef struct {
     float x, y, z, rw;
     uint32_t diffuse, secondary;
+    // For a single-stage sprite, (u1,v1) is its original centre and
+    // u2 the reciprocal size. UV0 still records the corner coordinates.
     float u, v, u1, v1, u2, v2;
     // Separate fog and projected D24 complements are mutually exclusive.
     // Screen-space inputs without separate fog initialise this to zero.
@@ -60,7 +62,8 @@ typedef struct {
     unsigned program, first;
     // Host-only sampler hint. Never populated from the wire packet.
     // RS8_DXT5_XY needs only T0.xy and can use the clipped vertex cache.
-    unsigned direct_dxt5;
+    // In fixed-function draws this word flags generated sprite UVs.
+    union { unsigned direct_dxt5; unsigned sprite; };
     RS8Output9 output;
     RS8Depth9 depth;
     // The two APIs never fog the same draw. Both snapshots fit in

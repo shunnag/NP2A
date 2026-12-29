@@ -9,6 +9,20 @@
 #define GRAD_RECIP(x) (1.f / (x))
 #endif
 RS8_GRADIENT(
+// Match native point rasterization. The two triangles used for coverage
+// must not move a sprite's centre across a texel or mip boundary.
+static inline RS8UV rs8_sprite_uv(RS8UV pixel, RS8UV center, float inverse_size)
+{
+    GRAD_MATH
+    return (pixel - center) * inverse_size + .5f;
+}
+
+static inline RS8Color rs8_sprite_gradient(float inverse_size)
+{
+    RS8Color g = {inverse_size, 0.f, 0.f, inverse_size};
+    return g;
+}
+
 // A colour, unlike depth or the vertex fog factor, can follow the
 // homogeneous texture weights. Interpolate differences from vertex 0
 // so a constant component stays exact even at an 8-bit rounding edge.

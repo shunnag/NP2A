@@ -1668,6 +1668,8 @@ int main(void)
     point_texture_grid(true, false, 1, false, 1, true);
     point_texture_grid(false, true, 1, false, 2, true);
     point_texture_grid(true, false, 1, false, 4, true);
+    for (unsigned path = 0; path < 6; ++path) point_uv_ties(path);
+    puts("RS-GPU: 3072 sprite centre and min/mag boundary samples exact");
     for (unsigned i = 0; i < 8; ++i) point_constant_color(i % 4, i >= 4);
     puts("RS-GPU: 36864 constant point samples, diffuse and secondary exact on Metal, compute, replay and CPU");
     point_grid(false, false, 1, false, 1);

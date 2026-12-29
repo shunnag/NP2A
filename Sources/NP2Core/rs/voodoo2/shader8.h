@@ -627,7 +627,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 float d = w.x * v[0].rw + w.y * v[1].rw + w.z * v[2].rw;
                 uv = projectedDivide(uv, d);
             }
-            uv.xy = rs8_constant_uv(uv.xy, float2(v[0].u, v[0].v), float2(v[1].u, v[1].v), float2(v[2].u, v[2].v));
+            if (!m.program && m.direct) {
+                uv.xy = rs8_sprite_uv(float2(xy), u0.zw, v[0].u2);
+                g0 = rs8_sprite_gradient(v[0].u2);
+            } else uv.xy = rs8_constant_uv(uv.xy, float2(v[0].u, v[0].v), float2(v[1].u, v[1].v), float2(v[2].u, v[2].v));
             if (!baseOnly && !tintARGB && activeStage(m.second))
                 uv.zw = rs8_constant_uv(uv.zw, float2(v[0].u1, v[0].v1), float2(v[1].u1, v[1].v1),
                                         float2(v[2].u1, v[2].v1));

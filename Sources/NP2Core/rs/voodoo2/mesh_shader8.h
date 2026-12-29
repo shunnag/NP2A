@@ -353,10 +353,12 @@
         return src;
     }
     inline RasterColor meshShade(MeshOutput v, RasterColor pixel,
-                                 constant Material &m, device const uchar *ram, bool back) {
+                                 constant Material &m, device const uchar *ram, bool back,
+                                 float inverse_size = 0.f) {
         constant Style &s = m.s;
         meshColors(v, s);
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
+        if (inverse_size > 0.f) g.a = rs8_sprite_gradient(inverse_size);
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
         if (!all(isfinite(v.uv)) || !all(isfinite(v.uv1)) || !all(isfinite(v.uv2))) return pixel;
         if (!m.depth.d24s8 && s.z && !compare(s.compareZ, z, pixel.value.y)) return pixel;
@@ -379,7 +381,7 @@
                                             device const uchar *ram [[buffer(2)]]) {
         // Native point_coord loses enough precision at exactly 0.5
         // to select the preceding texel on odd-sized sprites.
-        float2 uv = (point.position.xy - .5f - point.center.xy) * point.center.z + .5f;
+        float2 uv = rs8_sprite_uv(point.position.xy - .5f, point.center.xy, point.center.z);
         MeshOutput v = {point.position, point.diffuse, point.secondary,
                         point.diffuse, point.secondary,
                         point.sprite ? uv : point.uv, float2(0.f), float2(0.f), point.material, point.wide,
@@ -387,7 +389,7 @@
         // The hardware viewport can round D24 differently from Z/W.
         // A whole point has the depth computed at its original center.
         v.position.z = point.center.w;
-        return meshShade(v, pixel, m, ram, false);
+        return meshShade(v, pixel, m, ram, false, point.sprite ? point.center.z : 0.f);
     }
     )
 #include "mesh_vs8.h"

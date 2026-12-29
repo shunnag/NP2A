@@ -347,7 +347,7 @@ typedef struct {
     unsigned run_count, run_capacity;
     float slope, constant;
     uint8_t *skip_last;
-    bool vs20;
+    bool vs20, sprite;
     const RS8Planes9 *planes;
 } RS8PSBatch;
 
@@ -653,6 +653,7 @@ static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps
         if (rs8_ps_enqueue(r, ps, batch)) return;
     }
 #endif
+    r->sprite = batch->sprite;
     RS8Output9 output = r->output;
     unsigned first = 0, run = 0, next = 0;
     while (first < batch->visible) {

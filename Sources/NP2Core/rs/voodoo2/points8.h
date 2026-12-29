@@ -19,6 +19,7 @@ static bool rs8_point_quad(const RS8Packet *q, const RS8Transform *t, RS8PSBatch
     if (!(l < r && u < b)) return true;
     RS8PointXY polygon[RS8_POINT_CORNERS] = {{l,u}, {r,u}, {r,b}, {l,b}};
     unsigned count = 4;
+    float inverse_size = batch->sprite ? 1.f / size : 0.f;
     if (planes && !rs8_point_polygon(planes, center, polygon, &count)) return false;
     static const unsigned order[6] = {0,1,3, 3,1,2};
     for (unsigned j = 0; j + 2 < count; ++j) {
@@ -52,6 +53,11 @@ static bool rs8_point_quad(const RS8Packet *q, const RS8Transform *t, RS8PSBatch
             } else if (sprite) {
                 v[k].u = v[k].u1 = v[k].u2 = s;
                 v[k].v = v[k].v1 = v[k].v2 = h;
+                if (batch->sprite) {
+                    v[k].u1 = center->x;
+                    v[k].v1 = center->y;
+                    v[k].u2 = inverse_size;
+                }
             } else {
                 v[k].u = tex->t[0].x;  v[k].v = tex->t[0].y;
                 v[k].u1 = tex->t[1].x; v[k].v1 = tex->t[1].y;
@@ -145,6 +151,9 @@ static bool rs8_expand_points(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8
         ctx.sampled = mask;
         return !source && rs8_line_source(d, q, batch, ps, &ctx, program ? &vs : NULL, screen);
     }
+    // Only these packets have two spare texture sets and no program
+    // that could read them. Keep the centre even at a clipped edge.
+    batch->sprite = p->sprite && !ps && !dual && !triple && !program && q->image.levels;
     // Even a maximally sized DP2 range has bounded temporary storage.
     // No geometry becomes visible until the entire range has passed.
     unsigned per = 2 + (crop ? __builtin_popcount(ctx.planes->mask) : 0);

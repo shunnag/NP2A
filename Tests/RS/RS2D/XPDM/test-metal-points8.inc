@@ -1,3 +1,73 @@
+// Centre is exactly (0.5,0.5). Point sampling must read the lower
+// right texel even when the interpolated triangle weights lose a bit.
+// Across size 2 the filter changes although both edges snap identically.
+static void point_uv_ties(unsigned path)
+{
+    // One native draw, its retry, then four smaller draws through the
+    // projected render, compute, replay and CPU paths respectively.
+    enum { W = 512, H = 64, N = 64*8 };
+    typedef struct { float x, y, z, rw, size; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = malloc(ND2_GPU_BYTES), .gpu_capacity = 1};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    memset(d.gpu, 0x55, ND2_GPU_BYTES);
+    d.state.address = 0x100001;
+    d.state.active = ND2_XRGB;
+    RS8PointDraw call = {.state = {.minimum = 0x3f800000, .maximum = 0x43800000, .sprite = 1}};
+    RS8Model *m = &call.shader.vertex.triple.env.dual.model;
+    RS8Packet *q = &m->packet;
+    *q = (RS8Packet){.op = RS8_DRAW, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof *q, .width = W, .height = H, .primitive = RS8_POINTS,
+        .vertices = 0x101000, .count = path < 2 ? N : N/4, .stride = sizeof(Vertex),
+        .fvf = 0x24, .bytes = N*sizeof(Vertex),
+        .style = {.cull = 1, .shade = 2, .stage = {.color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2,
+                   .u = 3, .v = 3, .min = 2, .mag = 1, .mip = 1}},
+        .image = {.format = RS8_8888, .width = 2, .height = 2, .levels = 1,
+                  .offset = {XPDM_HEAP}, .pitch = {8}}};
+    m->tl = (RS8Transform){.width=W, .height=H, .far_z=0x3f800000};
+    const uint32_t argb[] = {0xfffc0000, 0xff00fc00, 0xff0000fc, 0xff000000};
+    memcpy((uint8_t *)d.pixels + XPDM_HEAP, argb, sizeof argb);
+    Vertex *v = (Vertex *)(input + 4096);
+    uint32_t expected[N];
+    for (unsigned i = 0; i < N; ++i) {
+        float size = i < 3 ? 2.f + ((int)i - 1) / 4096.f : 1.125f + i / 96.f;
+        v[i] = (Vertex){(i % 64)*8 + 4, (i / 64)*8 + 4, .25f, 1.f, size};
+        // Linear at the centre averages 252, 0, 0, 0 in each channel.
+        expected[i] = size < 2.f ? 0x3f3f3f : 0;
+    }
+    RS8Target r;
+    assert(rs8_target(&r, NULL, 1, &d, q));
+    RS8Stats before = rs8_stats;
+    v2_unavailable = path == 5;
+    compute_only = path == 3;
+    fail = path == 4;
+    failed = false;
+    mesh_error = path == 1;
+    for (q->start = 0; q->start < N; q->start += q->count) {
+        memcpy(input + 1, &call, sizeof call);
+        assert(rs8_issue(&d, NULL, 1) == ND2_OK && rs8_pending() == (path != 5));
+    }
+    memset(input, 0xcc, MESH8_DATA);
+    rs8_flush();
+    assert(failed == fail);
+    v2_unavailable = compute_only = fail = mesh_error = false;
+    assert(rs8_stats.points == before.points + (path == 0 ? N : 0));
+    assert(rs8_stats.replays == before.replays + (path == 1 || path == 4));
+    assert(rs8_stats.refused == before.refused);
+    unsigned errors = 0;
+    for (unsigned i = 0; i < N; ++i) {
+        unsigned x = (i % 64)*8 + 4, y = (i / 64)*8 + 4;
+        uint32_t rgb = r.view[0].xrgb[y*r.view[0].stride + x] & 0xffffff;
+        if (rgb != expected[i] && ++errors <= 3)
+            fprintf(stderr, "Point UV path %u index %u RGB %06x expected %06x\n", path, i, rgb, expected[i]);
+    }
+    assert(!errors);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // ADDSIGNED against black maps each byte n >= 128 to n - 127.5.
 // An expanded square must retain the original colour at every sample,
 // including when the three rounded barycentric weights sum to < 1.
@@ -156,6 +226,7 @@ static void point_texture_grid(bool wide, bool recovery, unsigned draws, bool ti
     ref.q = &copy;
     RS8PSBatch batch = {.budget=RS8_AREA_LIMIT};
     assert(rs8_points(&d, &copy, &batch, NULL, false, false, false) && batch.visible > q->count);
+    ref.sprite = batch.sprite;
     for (unsigned i=0; i<batch.visible; ++i) rs8_triangle(&ref, batch.position + 3*i);
     free(batch.position);
     RS8Stats before = rs8_stats;

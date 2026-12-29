@@ -344,6 +344,7 @@ static bool rs8_recover_points(RS8Target *r, const RS8MeshBackup *saved, const u
             free(batch.position);
             return false;
         }
+        r->sprite = batch.sprite;
         for (unsigned k = 0; k < batch.visible; ++k) rs8_triangle(r, batch.position + 3*k);
         free(batch.position);
     }
