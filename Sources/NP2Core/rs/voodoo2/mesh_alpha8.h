@@ -75,9 +75,12 @@
     inline long alphaEdge(int2 a, int2 b) {
         return long(a.x) * b.y - long(a.y) * b.x;
     }
+    inline bool alphaSame(uchar4 a, uchar4 b, uchar4 c) {
+        return all(a == b) && all(b == c);
+    }
     inline float4 alphaColor(uchar4 a, uchar4 b, uchar4 c, float3 w) {
         float4 x = float4(a) * (1.f/255.f);
-        if (all(a == b) && all(b == c)) return x;
+        if (alphaSame(a, b, c)) return x;
         float4 y = float4(b) * (1.f/255.f);
         float4 z = float4(c) * (1.f/255.f);
         return w.x*x + w.y*y + w.z*z;
@@ -411,7 +414,12 @@
         // threshold. Outside the fan, preserve native interpolation.
         if (any(e < 0)) return;
         // Gouraud colour uses the screen weights in this draw mode.
-        if (!directDXT5 && snappedZ && clipped && m.s.shade == 2) {
+        // mipRestore leaves the original colour bytes intact. Match
+        // rs8_vertex_colors: bypass the W divisions only if BOTH sets
+        // were constant before clipping, including the fog byte.
+        bool plane = clipped && !(alphaSame(a.diffuse, first.diffuse, last.diffuse) &&
+                                  alphaSame(a.secondary, first.secondary, last.secondary));
+        if (!directDXT5 && snappedZ && plane && m.s.shade == 2) {
             v.diffuse = w.x*(colors[0].diffuse * rhw.x) + w.y*(colors[1].diffuse * rhw.y) +
                         w.z*(colors[2].diffuse * rhw.z);
             v.secondary = w.x*(colors[0].secondary * rhw.x) + w.y*(colors[1].secondary * rhw.y) +

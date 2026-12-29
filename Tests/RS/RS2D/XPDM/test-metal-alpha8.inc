@@ -438,6 +438,40 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws)
     free(ref.gpu);
 }
 
+static RS8View mesh_check_clipped_colour(ND2 *d, ND2 *ref, RS8Packet *q, RS8Transform *t,
+                                         unsigned pass, bool replay)
+{
+    RS8Target gpu, cpu;
+    assert(rs8_target(&gpu,NULL,1,d,q) && rs8_target(&cpu,NULL,1,ref,q));
+    memset(d->gpu, 0xff, ND2_GPU_BYTES);
+    memset(ref->gpu, 0xff, ND2_GPU_BYTES);
+    unsigned cached = rs8_metal_alpha_hits(false);
+    assert(rs8_mesh_triangles(d, &gpu, t, NULL));
+    RS8Queue copy = rs8_queue;
+    copy.view[0] = cpu.view[0];
+    assert(rs8_mesh_recover(&copy, 0));
+    RS8Stats before = rs8_stats;
+    mesh_error = replay;
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
+    if (rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(false) == cached + 1);
+    unsigned center = q->height/2 * gpu.view[0].stride + q->width/2;
+    assert(gpu.view[0].d24s8[center] == 0x800000ff && gpu.view[0].xrgb[center] != UINT32_MAX);
+    if (memcmp(ref->gpu, d->gpu, ND2_GPU_BYTES)) {
+        unsigned rgb = 0, depth = 0;
+        for (unsigned y = 0; y < q->height; ++y) for (unsigned x = 0; x < q->width; ++x) {
+            unsigned i = y*gpu.view[0].stride+x;
+            rgb += gpu.view[0].xrgb[i] != cpu.view[0].xrgb[i];
+            depth += gpu.view[0].d24s8[i] != cpu.view[0].d24s8[i];
+        }
+        fprintf(stderr, "Clipped colours %u replay %u differences %u RGB, %u D24S8\n",
+                pass, replay, rgb, depth);
+        abort();
+    }
+    return cpu.view[0];
+}
+
 // Unequal W, screen-space Gouraud colours, specular RGB and vertex fog
 // across guard-plane cuts. Only the first triangle is non-degenerate.
 static void mesh_clipped_colour(bool replay)
@@ -479,34 +513,7 @@ static void mesh_clipped_colour(bool replay)
         }
         q.style.fog = pass & 1;
         q.style.specular = (pass >> 1) & 1;
-        RS8Target gpu, cpu;
-        assert(rs8_target(&gpu,NULL,1,&d,&q) && rs8_target(&cpu,NULL,1,&ref,&q));
-        memset(d.gpu, 0xff, ND2_GPU_BYTES);
-        memset(ref.gpu, 0xff, ND2_GPU_BYTES);
-        unsigned cached = rs8_metal_alpha_hits(false);
-        assert(rs8_mesh_triangles(&d, &gpu, &t, NULL));
-        RS8Queue copy = rs8_queue;
-        copy.view[0] = cpu.view[0];
-        assert(rs8_mesh_recover(&copy, 0));
-        RS8Stats before = rs8_stats;
-        mesh_error = replay;
-        rs8_flush();
-        mesh_error = false;
-        assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
-        if (rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(false) == cached + 1);
-        unsigned center = W/2 * gpu.view[0].stride + W/2;
-        assert(gpu.view[0].d24s8[center] == 0x800000ff && gpu.view[0].xrgb[center] != UINT32_MAX);
-        if (memcmp(ref.gpu, d.gpu, ND2_GPU_BYTES)) {
-            unsigned rgb = 0, depth = 0;
-            for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
-                unsigned i = y*gpu.view[0].stride+x;
-                rgb += gpu.view[0].xrgb[i] != cpu.view[0].xrgb[i];
-                depth += gpu.view[0].d24s8[i] != cpu.view[0].d24s8[i];
-            }
-            fprintf(stderr, "Clipped colours %u replay %u differences %u RGB, %u D24S8\n",
-                    pass, replay, rgb, depth);
-            abort();
-        }
+        mesh_check_clipped_colour(&d, &ref, &q, &t, pass, replay);
 
         // A short draw uses the projected path even on systems with
         // mesh support. Match the unclamped mesh corner colours on
@@ -527,7 +534,7 @@ static void mesh_clipped_colour(bool replay)
         assert(!rs8_pending() && !memcmp(ref.gpu, d.gpu, ND2_GPU_BYTES));
 
         memset(d.gpu, 0xff, ND2_GPU_BYTES);
-        before = rs8_stats;
+        RS8Stats before = rs8_stats;
         unsigned sent = submissions;
         compute_only = pass & 2;
         rs8_submit_expanded(&projected, &small, NULL, &batch);
@@ -603,6 +610,50 @@ static void mesh_clipped_colour(bool replay)
             }
         }
     }
+    // Uniform white and a full fog factor must stay exact through both
+    // W divisions. Sample halfway between 0 and 253 so a one-ULP loss
+    // moves 126.5 below the 8-bit rounding threshold. Keep a control
+    // where a single fog byte differs and the colour plane is required.
+    typedef struct { Vertex p; float u, v; } Textured;
+    Textured *v = (Textured *)input;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned j = 0; j < 3; ++j) {
+        v[j] = (Textured){triangles[0][j], .5f, .5f};
+        v[j].p.x *= v[j].p.w;
+        v[j].p.y *= v[j].p.w;
+        v[j].p.diffuse = ~0u;
+        v[j].p.secondary = 0xff000000;
+        ix[j] = j;
+    }
+    q.fvf = 0x1c2;
+    q.bytes = 3 * sizeof(Textured);
+    q.stride = sizeof(Textured);
+    q.image = (RS8Image){.width = 2, .height = 1, .levels = 1, .format = RS8_8888,
+                         .offset = {XPDM_HEAP}, .pitch = {8}};
+    q.style.stage = (RS8Stage){.color = 4, .color1 = 2, .color2 = 0, .alpha = 2, .alpha1 = 2,
+                               .u = 3, .v = 3, .min = 2, .mag = 2, .mip = 1};
+    q.style.specular = 0;
+    q.style.fog = 1;
+    q.style.fog_color = 0;
+    d.pixels[XPDM_HEAP/4] = 0xff000000;
+    d.pixels[XPDM_HEAP/4+1] = 0xfffdfdfd;
+    extern void rs8_metal_cut_limit(unsigned);
+    for (unsigned pass = 0; pass < 4; ++pass) {
+        v[0].p.secondary = pass & 1 ? 0xfe000000 : 0xff000000;
+        rs8_metal_cut_limit(pass & 2 ? 0 : ~0u);
+        RS8View view = mesh_check_clipped_colour(&d, &ref, &q, &t, 8+pass, replay);
+        unsigned dimmer = 0;
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+            unsigned i = y*view.stride+x;
+            assert(view.d24s8[i] == 0x800000ff);
+            unsigned rgb = view.xrgb[i] & 0xffffff;
+            assert(rgb == 0x7f7f7f || rgb == 0x7e7e7e);
+            dimmer += rgb == 0x7e7e7e;
+        }
+        assert((pass & 1) ? dimmer > 0 : dimmer == 0);
+    }
+    rs8_metal_cut_limit(~0u);
+    puts("RS-GPU clipped white, one-step fog ramp and 126.5 texel midpoint OK");
     free(input);
     free(d.pixels);
     free(d.gpu);
