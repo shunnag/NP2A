@@ -39,7 +39,7 @@ static const struct {
     {D3DFMT_R3G3B2,   1, {0x4d, 0x18, 0xae},       {0x496d55, 0xffffff, 0xb66daa}},
     {D3DFMT_A8R3G3B2, 2, {0x664d, 0x5218, 0x73ae}, {0x496d55, 0x525252, 0xb66daa}}
 };
-static BOOL channel_test, lod_test, aniso_test, aniso16, edge_test, project_test, dynamic_test;
+static BOOL channel_test, lod_test, aniso_test, aniso16, cube_aniso, edge_test, project_test, dynamic_test;
 enum { SIDE = 4, ROW = SIDE + 1, VERTICES = ROW * ROW, TRIANGLES = 2 * SIDE * SIDE };
 static const DWORD colors[] = {0xf800, 0x07e0, 0x001f, 0xffe0, 0xf81f, 0x07ff};
 static const char *operation;
@@ -462,6 +462,7 @@ static BOOL pixels(unsigned level)
     for (unsigned n = 0; n < IMAGES; n++) {
         expected = colors[(n + level) % IMAGES];
         if (aniso_test) expected = colors[(n + 2 - level) % IMAGES];
+        if (cube_aniso) expected = colors[(n + level + 2*(2-level)) % IMAGES];
         if (lod_test) expected = colors[(n + (level == 0 ? 1 : level == 1 ? 0 : 4)) % IMAGES];
         if (compressed && transparent(n, level)) expected = 0xffff;
         if (quad_test) {
@@ -645,11 +646,13 @@ static BOOL mode(IDirect3D8 *api)
             return FALSE;
         }
     }
-    if (aniso_test) {
+    if (aniso_test || cube_aniso) {
         D3DCAPS8 caps;
         TRY("Anisotropy caps", IDirect3DDevice8_GetDeviceCaps(dev, &caps));
         if (!(caps.RasterCaps & D3DPRASTERCAPS_ANISOTROPY) ||
-            !(caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) || caps.MaxAnisotropy < 8) {
+            !(caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) || caps.MaxAnisotropy < 8 ||
+            (cube_aniso && (!(caps.CubeTextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) ||
+                            !(caps.TextureCaps & D3DPTEXTURECAPS_MIPCUBEMAP) || caps.MaxAnisotropy < 16))) {
             hr = D3DERR_NOTAVAILABLE;
             return FALSE;
         }
@@ -671,7 +674,7 @@ static BOOL mode(IDirect3D8 *api)
         }
         // Eight or sixteen texels along U and one along V. The mip
         // should move from level two through one to zero.
-        if (aniso_test)
+        if (aniso_test || cube_aniso)
             TRY("Anisotropy", IDirect3DDevice8_SetTextureStageState(dev, 0, D3DTSS_MAXANISOTROPY, (aniso16 ? 4u : 2u) << level));
         if (lod_test) {
             union { float f; DWORD u; } b = {level == 0 ? 3.f : level == 1 ? -1.25f : 0.f};
@@ -801,7 +804,7 @@ void start(void)
     software = software || !lstrcmpiA(name, "swxrgb") || !lstrcmpiA(name, "swvs") || !lstrcmpiA(name, "swvsvb");
     software = software || !lstrcmpiA(name, "swps") || !lstrcmpiA(name, "swpsvb") ||
                !lstrcmpiA(name, "swps4") || !lstrcmpiA(name, "swquad") || !lstrcmpiA(name, "swcube") ||
-               !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat") || !lstrcmpiA(name, "swvspec");
+               !lstrcmpiA(name, "swcubeaniso") || !lstrcmpiA(name, "swcubef") || !lstrcmpiA(name, "swpsmat") || !lstrcmpiA(name, "swvspec");
     software = software || !lstrcmpiA(name, "swpolygon") || !lstrcmpiA(name, "swlines") || !lstrcmpiA(name, "swfog") || !lstrcmpiA(name, "swlockz") || !lstrcmpiA(name, "swdynamic");
     software = software || !lstrcmpiA(name, "swd24x8") || !lstrcmpiA(name, "swpalette") || !lstrcmpiA(name, "swtween");
     software = software || !lstrcmpiA(name, "swtexblend") || !lstrcmpiA(name, "swtexargs") || !lstrcmpiA(name, "swpremod");
@@ -836,7 +839,8 @@ void start(void)
     color_only = exact_color || !lstrcmpiA(mode, "color");
     view_reflection = !lstrcmpiA(mode, "vspec");
     dependent = view_reflection || !lstrcmpiA(mode, "psmat");
-    cube_test = dependent || !lstrcmpiA(mode, "cube") || !lstrcmpiA(mode, "cubef");
+    cube_aniso = !lstrcmpiA(mode, "cubeaniso");
+    cube_test = dependent || cube_aniso || !lstrcmpiA(mode, "cube") || !lstrcmpiA(mode, "cubef");
     quad_test = !lstrcmpiA(mode, "ps4") || !lstrcmpiA(mode, "quad");
     buffered = !lstrcmpiA(mode, "buffer") || !lstrcmpiA(mode, "vsvb") || !lstrcmpiA(mode, "psvb");
     pixel_program = dependent || !lstrcmpiA(mode, "cube") || !lstrcmpiA(mode, "ps4") ||
@@ -881,6 +885,7 @@ void start(void)
                       palette_test ? "Matrix palette, 24576 samples" :
                       dynamic_test ? "Dynamic textures, discard and partial writes" :
                       scanout ? "Scan lines, vertical blank and flip intervals" :
+                      cube_aniso ? "Cube 4x / 8x / 16x anisotropy" :
                       aniso_test ? (aniso16 ? "4x / 8x / 16x anisotropy" : "2x / 4x / 8x anisotropy") :
                       project_test ? "Projected textures through Z and W" :
                       edge_test ? "4096 texture edges and levels 0, 11, 12" :

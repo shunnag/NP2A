@@ -221,6 +221,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         }
         if (primary && primary->anisotropy) {
             c.TextureFilterCaps |= D3DPTFILTERCAPS_MINFANISOTROPIC;
+            if (primary->cube_anisotropy) c.CubeTextureFilterCaps |= D3DPTFILTERCAPS_MINFANISOTROPIC;
             c.RasterCaps |= D3DPRASTERCAPS_ANISOTROPY;
             c.MaxAnisotropy = primary->anisotropy;
         }
@@ -283,7 +284,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 else out.common.TextureCaps |= D3DPTEXTURECAPS_VOLUMEMAP_POW2;
                 out.common.MaxVolumeExtent = RS8_VOLUME_MAX;
                 out.common.VolumeTextureAddressCaps = c.TextureAddressCaps;
-                out.common.VolumeTextureFilterCaps = c.CubeTextureFilterCaps;
+                out.common.VolumeTextureFilterCaps = c.CubeTextureFilterCaps & ~D3DPTFILTERCAPS_MINFANISOTROPIC;
             }
             if (primary && primary->output9) {
                 // DDI 8 retains integer ZBIAS. Only DDI 9 accepts the

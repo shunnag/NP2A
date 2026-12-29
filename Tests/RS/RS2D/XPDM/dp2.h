@@ -211,6 +211,7 @@ typedef struct {
     DWORD linearize[SAMPLERS9], srgb_write;
     BOOL sampler_lod, has_lod, texture4k, projected;
     DWORD anisotropy; // negotiated limit for every sampler
+    BOOL cube_anisotropy;
     DWORD max_aniso[SAMPLERS9];
     DWORD lod_bias[SAMPLERS9], max_level[SAMPLERS9];
     DWORD ccw_fail, ccw_zfail, ccw_pass, ccw_func;

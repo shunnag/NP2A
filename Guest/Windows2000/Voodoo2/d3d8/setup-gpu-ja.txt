@@ -34,6 +34,7 @@ A:\RSDX8.EXE /lod      正負の LOD 補正とミップレベルの制限を検�
 A:\RSDX8.EXE /aniso    2、4、8 倍または 4、8、16 倍の異方性フィルタ（対応する Mac 版が必要）
 A:\RSDX8.EXE /scanout  走査線、垂直帰線と全画面の切り替え間隔を検査
 A:\RSDX8.EXE /cube     キューブマップ
+A:\RSDX8.EXE /cubeaniso キューブマップの 4、8、16 倍の異方性フィルタ（ソフトウェア頂点処理は /swcubeaniso）
 A:\RSDX8.EXE /vspec    符号付き法線と視線を使った6面への反射
 A:\RSDX8.EXE /swvspec  同じ試験をソフトウェア頂点処理で実行
 A:\RSDX8.EXE /rtt      描画先の切り替えと深度の復元

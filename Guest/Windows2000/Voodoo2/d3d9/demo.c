@@ -20,7 +20,7 @@ static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
-static BOOL autogen, volume_formats, volnpot, cubenpot, psmip, sprites, bumpmip, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
+static BOOL autogen, volume_formats, volnpot, cubenpot, cubeaniso, psmip, sprites, bumpmip, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -214,7 +214,6 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "fptex.inc"
 #include "ps30.inc"
 #include "hlsl.inc"
-#include "aniso.inc"
 #include "clip.inc"
 #include "formats.inc"
 #include "event.inc"
@@ -224,6 +223,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "volume-formats.inc"
 #include "blocks.inc"
 #include "autogen.inc"
+#include "aniso.inc"
 
 static BOOL check(unsigned pass)
 {
@@ -275,7 +275,7 @@ static BOOL check(unsigned pass)
             else if (pass == CHANNELS) rgb = p8_test ? p8_color(x, y) : channel_color(x, y);
             else if (pass == SRGB) rgb = srgb_color(x);
             else if (pass == SAMPLER_LOD) rgb = lod_color(x);
-            else if (pass == ANISOTROPIC) rgb = aniso_color(x);
+            else if (pass == ANISOTROPIC) rgb = cubeaniso ? cube_aniso_color(x,y) : aniso_color(x);
             else if (pass >= CLIP_WORLD && pass <= CLIP_OFF) rgb = clip_color(pass, x, y);
             else if (pass == FORMAT11 || pass == FORMAT20) rgb = format_color(x, y);
             else if (pass == BIASED) rgb = x < 32 ? 0xff0000 : x >= 64 && x < 96 ? 0xff : 0;
@@ -496,6 +496,9 @@ static BOOL mode(IDirect3D9 *api)
     static const unsigned bump_tests[] = {BUMP_FIRST, BUMP_MIDDLE, BUMP_FOUR, BUMP_SIX, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned sprite_tests[] = {SPRITE_FIXED, SPRITE_SIZE, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned psmip_tests[] = {MIP_PLANE, MIP_CUBE, MIP_RGB, FLAT, SCREEN, INDEXED, PROGRAM};
+    static const unsigned cubeaniso_tests[] = {
+        ANISOTROPIC, CUBE_MANAGED, CUBE_POINT, FLAT, SCREEN, INDEXED, PROGRAM
+    };
     static const unsigned cubenpot_tests[] = {
         BLOCK_FIRST+3, BLOCK_FIRST+4, BLOCK_LAST,
         CUBE_DYNAMIC, CUBE_WRITE, CUBE_MANAGED, CUBE_POINT, CUBE_FILL, CUBE_MIP,
@@ -508,16 +511,17 @@ static BOOL mode(IDirect3D9 *api)
         FLAT, SCREEN, INDEXED, PROGRAM
     };
     static const unsigned p8_tests[] = {CHANNELS, FLAT, SCREEN, INDEXED, PROGRAM};
-    const unsigned *tests = bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
+    const unsigned *tests = bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
     unsigned count = bumpmip ? sizeof bump_tests / sizeof *bump_tests :
                      sprites ? sizeof sprite_tests / sizeof *sprite_tests :
                      psmip ? sizeof psmip_tests / sizeof *psmip_tests :
+                     cubeaniso ? sizeof cubeaniso_tests / sizeof *cubeaniso_tests :
                      cubenpot ? sizeof cubenpot_tests / sizeof *cubenpot_tests :
                      volnpot ? sizeof volnpot_tests / sizeof *volnpot_tests :
                      p8_test ? sizeof p8_tests / sizeof *p8_tests :
                      unorm || snorm || cxv8u8 ? sizeof norm_tests / sizeof *norm_tests :
                      fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
-    unsigned first = bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : cubenpot ? BLOCK_FIRST+3 : p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -588,7 +592,7 @@ static BOOL mode(IDirect3D9 *api)
                   pass >= STENCIL_OPS ? draw_stencil(pass) : overlay ? draw_multipass(pass == EQUAL_Z) :
                   pass >= FORMAT11 ? draw_formats(pass == FORMAT20) :
                   pass >= CLIP_WORLD ? draw_clip(pass) :
-                  pass == ANISOTROPIC ? draw_aniso() : pass == SAMPLER_LOD ? draw_lod() :
+                  pass == ANISOTROPIC ? (cubeaniso ? draw_cube_aniso() : draw_aniso()) : pass == SAMPLER_LOD ? draw_lod() :
                   pass == SRGB ? draw_srgb() : pass == CHANNELS ? (p8_test ? draw_p8() : draw_channels()) :
                   pass == ADDRESSING ? draw_address() : output ? draw_output(pass) :
                   pixel ? draw_pixel20(pass) : odd ? draw_odd(pass) :
@@ -599,7 +603,7 @@ static BOOL mode(IDirect3D9 *api)
                   pass == FLAT ? draw_flat() : occlusion ? draw_visibility(pass) : draw(pass, FALSE) && draw(pass, TRUE);
         if (ok && event_queries && pass == FORMAT11) ok = wait_events(1);
         HRESULT end = IDirect3DDevice9_EndScene(dev);
-        if (generate && !keep_autogen(pass)) release_autogen();
+        if ((generate && !keep_autogen(pass)) || (cubeaniso && pass == ANISOTROPIC)) release_autogen();
         if (pass >= MIP_PLANE) release_dependent();
         release_dynamic();
         release_volumes();
@@ -689,6 +693,9 @@ static BOOL run(IDirect3D9 *api)
     if (aniso && (!(caps.RasterCaps & D3DPRASTERCAPS_ANISOTROPY) ||
         !(caps.TextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) || caps.MaxAnisotropy < 8))
         return fail("Anisotropy caps");
+    if (cubeaniso && (!(caps.CubeTextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) ||
+        (caps.VolumeTextureFilterCaps & D3DPTFILTERCAPS_MINFANISOTROPIC) || caps.MaxAnisotropy < 16))
+        return fail("Cube anisotropy caps");
     if (sampler_lod && !(caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS)) return fail("LOD bias caps");
     if (separate_alpha && !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_SEPARATEALPHABLEND))
         return fail("Separate alpha caps");
@@ -797,6 +804,10 @@ void start(void)
         if (!lstrcmpiA(p+1, "/psmip") || !lstrcmpiA(p+1, "/psmipsw")) {
             psmip = ps13 = TRUE;
             software = !lstrcmpiA(p+1, "/psmipsw");
+        }
+        if (!lstrcmpiA(p+1, "/cubeaniso") || !lstrcmpiA(p+1, "/cubeanisosw")) {
+            cubeaniso = aniso = sampler_lod = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/cubeanisosw");
         }
         if (!lstrcmpiA(p+1, "/cubenpot") || !lstrcmpiA(p+1, "/cubenpotsw")) {
             cubenpot = autogen = TRUE;
@@ -1029,6 +1040,7 @@ void start(void)
                       bumpmip ? "\r\nBump mips in 2, 3, 4 and 6 stages, add and cancel" :
                       sprites ? "\r\n24,576 point sprites, fixed and per-vertex size, Z overlap" :
                       psmip ? "\r\nDependent mips, TEXM3x2, TEXM3x3 and TEXREG2RGB" :
+                      cubeaniso ? "\r\nCube anisotropy 1x-16x, mip bias and generation" :
                       cubenpot ? "\r\n13x13 cubes, generated mips and 12x12 DXT1-5 updates" :
                       volnpot ? "\r\n11x7x19 and 12x20x9 volumes, odd edges and DXT blocks" :
                       yuv_test ? "\r\nYUY2/UYVY to RGB and ARGB, point and linear" :

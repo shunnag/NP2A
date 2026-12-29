@@ -734,6 +734,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     DWORD features4 = p == primary ? p->registers[ND2_GPU_FEATURES4 / 4] : 0;
     p->glide_alpha = p->glide_dither && p->glide_depth && p->sampler_lod &&
                      nd2_features4(features4, ND2_GLIDE_AUX_ALPHA);
+    p->cube_anisotropy = p == primary && p->anisotropy && p->sampler_lod &&
+                         nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_CUBE_ANISOTROPY);
     p->matrix_palette = nd2_features4(features4, ND2_MATRIX_PALETTE);
     p->vertex_tween = nd2_features4(features4, ND2_VERTEX_TWEEN);
     p->texture_blend = nd2_features4(features4, ND2_TEXTURE_BLEND);

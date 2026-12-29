@@ -11,7 +11,7 @@ static BOOL autogen9(Frame *f, const BYTE *data, unsigned n)
         DWORD key = wide(data + j*8), filter = wide(data + j*8 + 4);
         unsigned slot = image_face9(f, key, NULL);
         if (!slot || !f->mip_filter[slot-1] || !filter ||
-            filter > (f->anisotropy && !f->cube[slot-1] ? 3u : 2u)) return FALSE;
+            filter > ((f->cube[slot-1] ? f->cube_anisotropy : f->anisotropy) ? 3u : 2u)) return FALSE;
     }
     for (unsigned j = 0; j < n; ++j) {
         unsigned slot = image_face9(f, wide(data + j*8), NULL) - 1;

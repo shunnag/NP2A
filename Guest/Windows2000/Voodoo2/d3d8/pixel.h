@@ -7,26 +7,30 @@ static IDirect3DCubeTexture8 *cube;
 
 static BOOL create_cube(void)
 {
-    TRY("CreateCubeTexture", IDirect3DDevice8_CreateCubeTexture(dev, 16, 1, 0, D3DFMT_R5G6B5,
+    unsigned edge = cube_aniso ? 256 : 16, levels = cube_aniso ? 3 : 1;
+    TRY("CreateCubeTexture", IDirect3DDevice8_CreateCubeTexture(dev, edge, levels, 0, D3DFMT_R5G6B5,
                                                                D3DPOOL_MANAGED, &cube));
-    if (IDirect3DCubeTexture8_GetLevelCount(cube) != 1) {
+    if (IDirect3DCubeTexture8_GetLevelCount(cube) != levels) {
         operation = "Cube levels";
         hr = E_FAIL;
         return FALSE;
     }
     for (unsigned j = 0; j < IMAGES; ++j) {
         D3DLOCKED_RECT r;
-        TRY("Lock cube face", IDirect3DCubeTexture8_LockRect(cube, (D3DCUBEMAP_FACES)j, 0, &r, NULL, 0));
-        BOOL valid = r.pBits && r.Pitch >= 32 && r.Pitch <= 0x7ffffff && !(r.Pitch & 1);
-        if (valid) for (unsigned y = 0; y < 16; ++y) {
-            WORD *row = (WORD *)((BYTE *)r.pBits + r.Pitch * y);
-            for (unsigned x = 0; x < 16; ++x) row[x] = (WORD)colors[j];
-        }
-        TRY("Unlock cube face", IDirect3DCubeTexture8_UnlockRect(cube, (D3DCUBEMAP_FACES)j, 0));
-        if (!valid) {
-            operation = "Cube pitch";
-            hr = E_FAIL;
-            return FALSE;
+        for (unsigned k = 0; k < levels; ++k) {
+            unsigned size = edge >> k;
+            TRY("Lock cube face", IDirect3DCubeTexture8_LockRect(cube, (D3DCUBEMAP_FACES)j, k, &r, NULL, 0));
+            BOOL valid = r.pBits && r.Pitch >= (int)size*2 && r.Pitch <= 0x7fffff && !(r.Pitch & 1);
+            if (valid) for (unsigned y = 0; y < size; ++y) {
+                WORD *row = (WORD *)((BYTE *)r.pBits + r.Pitch * y);
+                for (unsigned x = 0; x < size; ++x) row[x] = (WORD)colors[(j + 2*k) % IMAGES];
+            }
+            TRY("Unlock cube face", IDirect3DCubeTexture8_UnlockRect(cube, (D3DCUBEMAP_FACES)j, k));
+            if (!valid) {
+                operation = "Cube pitch";
+                hr = E_FAIL;
+                return FALSE;
+            }
         }
         if (dependent) {
             D3DFORMAT format = view_reflection ? D3DFMT_Q8W8V8U8 : D3DFMT_A8R8G8B8;
@@ -149,6 +153,12 @@ static BOOL cube_tile(unsigned face, const Model *model, const WORD *indices)
         } else {
             for (unsigned j = 0; j < 3; ++j)
                 p[6+j] = face / 2 == j ? (face & 1 ? -1.f : 1.f) : 0;
+            // Each cell spans a whole 256-texel face in 16 pixels.
+            // Reverse at each grid line to keep the direction inside.
+            if (cube_aniso) {
+                unsigned axis = face & 1 ? i / ROW : i % ROW;
+                p[6 + (face/2 + 1)%3] = axis & 1 ? 1.f : -1.f;
+            }
         }
     }
     if (dependent)

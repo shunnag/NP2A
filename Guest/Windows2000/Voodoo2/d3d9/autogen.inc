@@ -75,6 +75,11 @@ static BOOL prepare_autogen(unsigned pass)
         if (IDirect3DBaseTexture9_GetLevelCount(t) != (explicit_mips ? 4u : 1u)) return fail("Autogen levels");
         if (!explicit_mips && IDirect3DBaseTexture9_GetAutoGenFilterType(t) != D3DTEXF_LINEAR)
             return fail("Autogen default filter");
+        if (cubeaniso && pass == CUBE_MANAGED) {
+            TRY("Cube autogen filter", IDirect3DBaseTexture9_SetAutoGenFilterType(t, D3DTEXF_ANISOTROPIC));
+            if (IDirect3DBaseTexture9_GetAutoGenFilterType(t) != D3DTEXF_ANISOTROPIC)
+                return fail("Cube autogen state");
+        }
     }
     for (unsigned i = 0; i < (cube ? 6u : 1u); ++i) {
         DWORD left = 0xff000000 | (i+1)*0x200000;

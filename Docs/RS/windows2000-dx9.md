@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.84の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.46が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.85の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.46が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -730,7 +730,7 @@ Direct3D 8・9 の [MIPMAPLODBIAS と MAXMIPLEVEL](https://learn.microsoft.com/e
 - [Direct3D 9 の設定](https://learn.microsoft.com/en-us/windows/win32/direct3d9/anisotropic-texture-filtering)では
   `D3DSAMP_MINFILTER` に `D3DTEXF_ANISOTROPIC`、`D3DSAMP_MAXANISOTROPY` に2〜8を指定します。
   初期値の1は通常の線形縮小です。拡大とミップ間の補間はそれぞれのフィルタ指定に従います。
-- 対応範囲は2Dテクスチャの縮小です。キューブ、ボリューム、拡大用にはこの機能を報告しません。
+- 0.8.20 での対応範囲は2Dテクスチャの縮小です。キューブマップは [0.8.85 から](#キューブマップの異方性フィルタ)です。
   Mac 側が `ND2_ANISOTROPY` を返すときだけ有効です。DDI 8 専用版の0.7.15でも
   テクスチャステージに同じ設定ができ、前節のミップレベル指定も使えます。
 - [Windows 側の試験](../../Guest/Windows2000/Voodoo2/d3d9/aniso.inc)では、各段の色を変えた
@@ -1350,6 +1350,44 @@ Metal が 9 件と 7 件、CPU が 67 件と 9 件でした。
 Direct3D 8 も署名済み通常版のハードウェア頂点処理で Metal と CPU の両方を試し、各 18 画面で
 Windows 側の 442,368 画素と最終画面の 24,576 画素が一致しました。描画拒否、再実行、
 フレーム落ちは 0 件で、消音時の音声バッファ不足は Metal が 5 件、CPU が 5 件でした。
+
+### キューブマップの異方性フィルタ
+
+0.8.85（DDI 9）と 0.7.48（DDI 8）では、反射の描画などに使うキューブマップで
+縮小時の異方性フィルタを選べます。Mac 版が `ND2_CUBE_ANISOTROPY` を
+5 番目の機能レジスタに返し、2D の異方性フィルタとミップレベルの指定にも対応する場合に、
+[CubeTextureFilterCaps](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dptfiltercaps)
+の `MINFANISOTROPIC` を有効にします。2D の上限に従い、最大 16 倍です。
+この変更で拡大やボリュームテクスチャの対応範囲は変わりません。
+
+キューブマップでは画素ごとに方向の変化を選択した面へ投影し、縦横の傾きから
+フィルタの向きと幅を計算します。アプリケーションが指定した上限と短軸の長さから
+読み取る点数を求め、1 点が受け持つ幅で縮小画像を選びます。
+[Direct3D 9 の自動生成](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3dbasetexture9-setautogenfiltertype)
+でも異方性フィルタを指定できます。各面を縦横に等しく縮小するため、ここでは
+線形フィルタと同じ処理になります。
+
+[Mac 側の試験](../../Tests/RS/RS2D/XPDM/test-cube-lod.inc)では
+32×32 の元画像で、16 点中 4 点が赤、残りが青のときに `#4000bf`、
+端でクランプして赤が 2 点のときに `#2000df` を期待します。
+固定機能、投影、ps_1_1、ps_1_4 の直接読み出しと PHASE、ps_2_0 について、
+6 面の各 2 方向で上限、補正、ミップなし、段の制限を調べます。
+Metal と失敗後の再描画で計 82,944 画素を照合しました。
+
+| Windows 2000 での試験 | ハードウェア頂点処理 | ソフトウェア頂点処理 | 通常版での試験 |
+| --- | --- | --- | --- |
+| [Direct3D 8](../../Guest/Windows2000/Voodoo2/d3d8/pixel.h) | `A:\RSDX8 /cubeaniso` | `A:\RSDX8 /swcubeaniso` | `--rsdx8-cubeaniso` |
+| [Direct3D 9](../../Guest/Windows2000/Voodoo2/d3d9/aniso.inc) | `A:\RSDX9 /cubeaniso` | `A:\RSDX9 /cubeanisosw` | `--rsdx9-cubeaniso` |
+
+Windows 2000 SP4 の検証用複製で、ハードウェア頂点処理と Metal、ソフトウェア頂点処理と
+CPU 描画をそれぞれ試しました。Direct3D 8 では 256×256 の各面を 16 画素幅で描いて、
+4、8、16 倍で各段の色を確認します。いずれも 18 画面、442,368 画素が一致しました。
+Direct3D 9 では、8 列で 1〜16 倍とミップ間の補間などを調べ、続いて自動生成の
+フィルタを切り替えます。いずれも 42 画面、688,128 画素が一致しました。
+三角形は Direct3D 8 で各 6,912 枚、Direct3D 9 で各 6,384 枚で、描画拒否や再実行はありません。
+
+Mac 版 `0390854d` と 0.8.85、対応する Mac 版と 0.8.84 の組み合わせでは、
+Direct3D 9 の検査はどちらも機能照会で止まり、描画を開始しませんでした。
 
 ### 0.8.54 のテクスチャ寸法と繰り返し
 

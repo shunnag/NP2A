@@ -293,6 +293,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
                                                zg ? zg->wHeight : 0};
         owner->sampler_lod = primary->sampler_lod;
         owner->anisotropy = primary->anisotropy;
+        owner->cube_anisotropy = primary->cube_anisotropy;
         owner->texture4k = primary->texture4k;
         owner->projected = primary->projected;
         owner->sm3 = primary->sm3;
