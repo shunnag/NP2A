@@ -113,7 +113,7 @@ static bool rs8_mesh_snapshot(ND2 *d, uint8_t *dst, const RS8Packet *q, unsigned
 }
 
 // For an indexed pixel program the cache already stores the clipped
-// vertices for D24. Choose the coordinates that need their exact weights
+// vertices for Z. Choose the coordinates that need their exact weights
 // once per draw. Projected textures take the separate projected path.
 static unsigned rs8_mesh_program_coords(const RS8PSState *ps)
 {
@@ -170,7 +170,15 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     unsigned padded = (words * 4 + 15u) & ~15u;
     _Static_assert(RS8_MAX_PRIMITIVES * 12u + RS8_MAX_VERTICES * RS8_MAX_STRIDE +
                    sizeof(RS8VS) + 30 <= RS8_MESH_BYTES, "one indexed draw");
+    // A full transform cache must not change the depth plane used
+    // for every draw already in the queue. Bound the packed input
+    // before staging, then charge only the span actually retained.
+    _Static_assert(RS8_MAX_VERTICES * RS8_ALPHA_PROGRAM_SLOTS <= RS8_ALPHA_LIMIT, "one transform");
+    unsigned slots = ps ? RS8_ALPHA_PROGRAM_SLOTS : 1;
+    unsigned bound = q->bytes / q->stride;
+    if (bound > words) bound = words;
     if (a->mesh_bytes > RS8_MESH_BYTES - padded - extra - ((q->bytes + 15u) & ~15u) ||
+        a->mesh_slots > RS8_ALPHA_LIMIT - slots * bound ||
         a->mesh_primitives >= 1024u * 1024) rs8_flush();
     unsigned offset = a->mesh_bytes;
     uint8_t *data = rs8_mesh_arena.bytes;
@@ -191,6 +199,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     if (!(ps ? rs8_ps_enqueue(&r, ps, NULL) : rs8_enqueue(&r, NULL))) return false;
     unsigned i = a->materials - 1;
     a->mesh_bytes = offset + padded + ((length + 15u) & ~15u);
+    a->mesh_slots += slots * (length / q->stride);
     RS8MeshState *u = rs8_mesh_arena.uniforms + i;
     rs8_mesh_draws[i] = (RS8MeshDraw){offset + padded, offset, words, q->style.cull,
         t->x, t->y, t->width, t->height, c.z0, c.z1, 0, ps14, ps20, length / q->stride, r.scissor};

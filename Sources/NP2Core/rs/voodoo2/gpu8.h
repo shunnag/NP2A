@@ -160,6 +160,10 @@ typedef struct {
     bool points, programs, ps14, ps20;
 } RS8MeshArena;
 enum { RS8_MESH_BYTES = 40 * 1024 * 1024 };
+// The transformed vertices live in a separate, lazily grown Metal
+// buffer. A pixel program can need all eight texture coordinates.
+enum { RS8_ALPHA_STRIDE = 64, RS8_ALPHA_PROGRAM_SLOTS = 3,
+       RS8_ALPHA_LIMIT = RS8_MESH_BYTES / RS8_ALPHA_STRIDE };
 bool rs8_metal_mesh_map(RS8MeshArena *);
 bool rs8_metal_mesh_run(const RS8MeshDraw *, unsigned, const RS8Region *);
 

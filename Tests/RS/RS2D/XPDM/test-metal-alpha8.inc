@@ -6,6 +6,74 @@ extern bool rs8_metal_alpha_supported(void);
 extern unsigned rs8_metal_alpha_hits(bool);
 extern void rs8_metal_alpha_disable(bool);
 
+// At the exact cache limit the whole first batch must still use the
+// snapped plane. Blend one more draw onto it, across the split.
+static void mesh_alpha_capacity(bool replay)
+{
+    typedef struct { float x, y, z; uint32_t color; } Vertex;
+    enum { N = 32768, DRAWS = RS8_ALPHA_LIMIT / N, W = 32 };
+    _Static_assert(DRAWS * N == RS8_ALPHA_LIMIT, "fill the last slot");
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i)
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = W, .height = W,
+        .vertices = 0x100000, .bytes = N*sizeof(Vertex), .indices = 0x180000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = (N+2)/3, .stride = sizeof(Vertex), .fvf = 0x42,
+        .style = {.cull = 1, .shade = 2, .stage = {.color = 1, .alpha = 1},
+                  .z = 1, .write_z = 1, .compare_z = 4, .source = 2, .destination = 2}};
+    // The first triangle spans the full vertex range. The remaining
+    // indices are zero, so padding cannot contribute to the blend.
+    Vertex *v = (Vertex *)input;
+    v[0] = (Vertex){-1, 1, .75f, 0};
+    v[1] = (Vertex){1, 1, .75f, 0};
+    v[N-1] = (Vertex){-1, -1, .75f, 0};
+    uint16_t *ix = (uint16_t *)(input + 0x80000);
+    ix[1] = 1;
+    ix[2] = N-1;
+    RS8Target r;
+    assert(rs8_target(&r, NULL, 1, &d, &q));
+    RS8View z = r.view[0];
+    memset(z.xrgb, 0, W*z.stride*4);
+    memset(z.depth, 0xff, W*z.stride*2);
+    RS8Stats before = rs8_stats;
+    unsigned hits = rs8_metal_alpha_hits(false);
+    mesh_error = replay;
+    for (unsigned i = 0; i <= DRAWS; ++i) {
+        if (i == DRAWS) {
+            q.style.blend = 1;
+            q.style.compare_z = 3; // EQUAL
+            q.style.write_z = 0;
+        }
+        v[0].color = v[1].color = v[N-1].color =
+            i == DRAWS ? 0xff081020 : i == DRAWS-1 ? 0xff112233 : 0xff556677;
+        assert(rs8_mesh_triangles(&d, &r, &t, NULL));
+        assert(rs8_queue.mesh_slots == (i == DRAWS ? 1 : i+1) * N);
+    }
+    memset(input, 0xcc, MESH8_DATA);
+    rs8_flush();
+    mesh_error = false;
+    assert(!rs8_queue.mesh_slots && !rs8_pending() && rs8_stats.refused == before.refused);
+    assert(rs8_stats.batches == before.batches + (replay ? 0 : 2));
+    assert(rs8_stats.replays == before.replays + (replay ? 2 : 0));
+    if (rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(false) == hits + DRAWS+1);
+    for (unsigned y = 1; y < W; ++y) for (unsigned x = 1; x < W; ++x) {
+        if (x+y == W) continue;
+        unsigned i = y*z.stride+x;
+        assert(z.depth[i] == (x+y < W ? rs8_z(.75f) : 65535));
+        assert((z.xrgb[i] & 0xffffff) == (x+y < W ? 0x193253u : 0));
+    }
+    printf("RS-GPU indexed capacity: %u slots, ordered EQUAL blend on %s OK\n",
+           RS8_ALPHA_LIMIT, replay ? "replay" : "Metal");
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 static void mesh_alpha_ramp(bool program, bool replay)
 {
     if (!replay && !rs8_metal_alpha_supported()) return;
@@ -252,6 +320,7 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws)
     rs8_metal_alpha_disable(disabled);
     for (unsigned i = 0; i < draws; ++i) assert(rs8_mesh_program(&d, &gpu, &t, &bind, &ps));
     assert(rs8_queue.materials == draws && rs8_queue.mesh_bytes);
+    assert(rs8_queue.mesh_slots == 3u * F * RS8_ALPHA_PROGRAM_SLOTS * draws);
     RS8Queue copy = rs8_queue;
     copy.view[0] = cpu.view[0];
     assert(rs8_mesh_recover(&copy,0));
@@ -261,11 +330,10 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws)
     mesh_error = false;
     rs8_metal_alpha_disable(false);
     assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
-    const bool expectFallback = disabled || draws > 1;
-    if (expectFallback) {
+    if (disabled) {
         assert(rs8_metal_alpha_hits(true) == cached);
     } else {
-        assert(rs8_metal_alpha_hits(true) == cached+1);
+        assert(rs8_metal_alpha_hits(true) == cached + draws);
         assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
     }
     // With caching disabled the device may interpolate across a
@@ -276,7 +344,7 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws)
         if (cpu.view[0].d24s8[at]) {
             ++hits;
             colors |= 1u << (cpu.view[0].xrgb[at] & 31u);
-            if (expectFallback) assert(gpu.view[0].d24s8[at] && gpu.view[0].xrgb[at]);
+            if (disabled) assert(gpu.view[0].d24s8[at] && gpu.view[0].xrgb[at]);
         }
     }
     assert(hits == 21696 && colors == UINT32_MAX);

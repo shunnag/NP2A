@@ -14,7 +14,7 @@ typedef struct {
     V2Card *chip;
     ND2PixelStats *perf;
     RS8View view[2];
-    unsigned materials, used, width, height, refs, mesh_bytes, mesh_primitives;
+    unsigned materials, used, width, height, refs, mesh_bytes, mesh_primitives, mesh_slots;
     unsigned aa;
     // One-based material/sampler indices. No guest pointers survive a draw.
     uint16_t recent[256];

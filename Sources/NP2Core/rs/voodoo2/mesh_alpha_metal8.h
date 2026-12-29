@@ -11,7 +11,6 @@ static id<MTLRenderPipelineState> rs8_alpha_format[RS8_CACHED_FORMATS];
 #include "mesh_cut_layout8.h"
 static id<MTLComputePipelineState> rs8_alpha_cut;
 static id<MTLBuffer> rs8_alpha_vertices, rs8_cut_buffer;
-enum { RS8_ALPHA_STRIDE = 64, RS8_ALPHA_LIMIT = 4 * RS8_MAX_VERTICES };
 #ifdef RS8_VERIFY
 static unsigned rs8_alpha_hits[2];
 static bool rs8_alpha_disabled;
@@ -213,8 +212,8 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         unsigned slots = d->vertices;
         if (program) {
             if (!depth) continue;
-            if (!rs8_alpha_program[program] || slots > RS8_ALPHA_LIMIT / 3) return false;
-            slots *= 3; // ProgramVertex stores all eight float4 coordinates.
+            if (!rs8_alpha_program[program] || slots > RS8_ALPHA_LIMIT / RS8_ALPHA_PROGRAM_SLOTS) return false;
+            slots *= RS8_ALPHA_PROGRAM_SLOTS; // ProgramVertex stores all eight float4 coordinates.
         } else if (m->program) {
             if (!d->program || m->direct_dxt5 != RS8_DXT5_XY || !rs8_alpha_dxt5) {
                 if (depth) return false;
@@ -238,6 +237,7 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
     if (rs8_alpha_vertices.length < total * RS8_ALPHA_STRIDE) {
         unsigned capacity = 4096;
         while (capacity < total) capacity *= 2;
+        if (capacity > RS8_ALPHA_LIMIT) capacity = RS8_ALPHA_LIMIT;
         id<MTLBuffer> data = [queue.device newBufferWithLength:capacity * RS8_ALPHA_STRIDE
                                                       options:MTLResourceStorageModePrivate];
         if (!data) return false;
