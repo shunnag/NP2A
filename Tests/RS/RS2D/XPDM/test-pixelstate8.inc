@@ -125,6 +125,15 @@ static void pixel_commands(void)
         assert(!f.cubes && !SEND(0x10034, 4, 0, 1));
         root = replace8(&f, 3);
     }
+    PDD_SURFACE_LOCAL found[6];
+    for (unsigned k = 0; k < 6; ++k) surface[k].wWidth = surface[k].wHeight = 13;
+    assert(!cube_faces8(face, found, FALSE) && cube_faces8(face, found, TRUE));
+    for (unsigned k = 0; k < 6; ++k) assert(found[k] == face+k);
+    surface[5].wWidth = 12;
+    assert(!cube_faces8(face, found, TRUE));
+    for (unsigned k = 0; k < 6; ++k) surface[k].wWidth = 12;
+    assert(!cube_faces8(face, found, TRUE));
+    for (unsigned k = 0; k < 6; ++k) surface[k].wWidth = surface[k].wHeight = 1;
     link[0].lpLink = &link[0];
     assert(!register_cube8(&f, NULL, face, root));
     link[0].lpLink = NULL;

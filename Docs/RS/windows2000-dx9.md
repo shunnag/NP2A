@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.81の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.46が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.82の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.46が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -385,6 +385,39 @@ Mac 側の対応も調べます。
 - 0.8.75 と新しい Mac 版、0.8.76 と対応前の Mac 版では、`/cx` は描画前の
   照会で `D3DERR_NOTAVAILABLE` を返しました。そのまま `/snorm` を実行し、
   どちらも 78 画面、1,277,952 画素が一致しました。
+
+### 2 の累乗に限らないキューブテクスチャ
+
+RS-GPU 0.8.82（DDI 9）以降は、Mac 版が対応を通知したときに
+`D3DPTEXTURECAPS_CUBEMAP_POW2` の制限を外します。
+[CreateCubeTexture](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3ddevice9-createcubetexture)
+で作る 6 面は、各段で辺の長さが等しい正方形です。
+[表示ドライバ](../../Tests/RS/RS2D/XPDM/cubes8.inc)は面の順番にかかわらず、
+同じ面の縮小画像と別の面の先頭を区別します。DDI 8 と、対応前の Mac 版では
+従来の寸法制限を維持します。
+
+- [縮小画像の試験](../../Guest/Windows2000/Voodoo2/d3d9/autogen.inc)では
+  13×13 から各辺を 6、3、1 と切り捨てながら縮小します。アプリが指定した段と
+  [自動生成](https://learn.microsoft.com/en-us/windows/win32/direct3d9/automatic-generation-of-mipmaps)
+  をそれぞれ検査します。自動生成では点と線形のフィルタ、先頭の一部の更新、
+  管理テクスチャ、描画先の塗りつぶしを含めています。
+- [ブロック圧縮の試験](../../Guest/Windows2000/Voodoo2/d3d9/blocks.inc)では
+  DXT1〜5 の 12×12 から 6×6、3×3、1×1 に縮小します。
+  元の面の右下 4×4 だけを更新し、境界の両側で色と透明度を調べます。
+- Mac 側の[生成処理の試験](../../Tests/RS/RS2D/XPDM/check-autogen9.inc)では、
+  6 面と各段の行末の余白を検査し、最後の段に重なりがあるときは書き込みを拒否します。
+
+Windows 2000 では `A:\RSDX9.EXE /cubenpot` と `/cubenpotsw`、
+通常版の自動試験では `--rsdx9-cubenpot` を使います。
+Windows 2000 の複製を起動する試験では、頂点処理 2 種類と描画先の CPU と Metal を
+組み合わせた 4 通りとも、各 78 画面、1,277,952 画素が一致しました。
+うち 54 画面、884,736 画素が追加分です。各回のデバイス再設定は 5 回で、
+描画の拒否や再実行はありませんでした。
+
+0.8.81 と対応する Mac 版、0.8.82 と対応前の Mac 版では、新しい試験が
+`NPOT cube caps` の確認で描画前に止まりました。そのまま従来の
+`/blockssw` または `/blocks` を実行すると、どちらも 429 画面、
+7,176,192 画素が一致しました。
 
 ### 2 の累乗に限らない立体テクスチャ
 

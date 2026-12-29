@@ -65,7 +65,7 @@ static bool rs8_auto_images(RS8Image *images, const RS8AutoMip *q, unsigned scan
 {
     if (q->version != RS8_AUTOGEN_VERSION || q->size != sizeof *q ||
         !rs8_auto_format(q->format) || q->filter < 1 || q->filter > 3 ||
-        (q->count != 1 && !(q->count == 6 && q->height == q->width && rs8_dimension(q->width))))
+        (q->count != 1 && !(q->count == 6 && q->height == q->width && rs8_extent(q->width))))
         return false;
     // Validate every face, including the last byte of every implicit
     // level, before any write. The destination can't alias scanout.

@@ -1162,7 +1162,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         return d->gpu ? ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE |
                         ND2_VERTEX_TWEEN | ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS |
                         ND2_PREMODULATE | ND2_WIDE_UNORM | ND2_WIDE_SNORM | ND2_GLIDE_RANGE | ND2_CXV8U8 |
-                        ND2_TEXTURE_PALETTE | ND2_VOLUME_NPOT | (d->accelerate ? ND2_YUV_BLIT : 0) |
+                        ND2_TEXTURE_PALETTE | ND2_VOLUME_NPOT | ND2_CUBE_NPOT |
+                        (d->accelerate ? ND2_YUV_BLIT : 0) |
                         (d->output ? ND2_GLIDE_STATS : 0) |
                         (d->output && d->display_clock ? ND2_GLIDE_HISTORY : 0) : 0;
     case ND2_GPU_FEATURES3: return d->gpu ? ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC |

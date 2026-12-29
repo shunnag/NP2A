@@ -26,7 +26,7 @@ static unsigned block_color(unsigned pass, unsigned x, unsigned y)
     };
     unsigned code = original[row%faces][level];
     // The modified block lies in the middle third of a 12x8 texture
-    // and in the right half of an 8x8 cube face.
+    // and in the right half of the sampled span on a cube face.
     unsigned u = x%16;
     if (!level && (faces == 1 ? u >= 5 && u <= 10 : u >= 8)) code = (code+2)%3;
     DWORD argb = code == 0 ? c->zero : code == 1 ? c->argb : c->ones;
@@ -38,7 +38,7 @@ static BOOL block_resource(BOOL cube, const TextureCase *c, D3DPOOL pool,
 {
     if (cube) {
         IDirect3DCubeTexture9 *m = NULL;
-        TRY(c->name, IDirect3DDevice9_CreateCubeTexture(dev, 8,0,use,c->format,pool,&m,NULL));
+        TRY(c->name, IDirect3DDevice9_CreateCubeTexture(dev, cubenpot ? 12 : 8,0,use,c->format,pool,&m,NULL));
         *out = (IDirect3DBaseTexture9 *)m;
     } else {
         IDirect3DTexture9 *m = NULL;
@@ -51,7 +51,9 @@ static BOOL block_resource(BOOL cube, const TextureCase *c, D3DPOOL pool,
 
 static BOOL block_fill(BOOL cube, const TextureCase *c, IDirect3DBaseTexture9 *t, BOOL partial)
 {
-    RECT box = {4,4,8,8};
+    BOOL odd = cube && cubenpot;
+    unsigned width0 = cube && !odd ? 8 : 12, height0 = odd ? 12 : 8;
+    RECT box = odd ? (RECT){8,8,12,12} : (RECT){4,4,8,8};
     const RECT *area = partial ? &box : NULL;
     for (unsigned f = 0; f < (cube ? 6u : 1u); ++f) {
         for (unsigned level = 0; level < (partial ? 1u : 4u); ++level) {
@@ -61,13 +63,13 @@ static BOOL block_fill(BOOL cube, const TextureCase *c, IDirect3DBaseTexture9 *t
             } else {
                 TRY(c->name, IDirect3DTexture9_LockRect((IDirect3DTexture9 *)t,level,&r,area,0));
             }
-            unsigned columns = (((cube ? 8 : 12) >> level)+3)/4;
-            unsigned rows = level ? 1 : 2;
+            unsigned columns = ((width0 >> level)+3)/4;
+            unsigned rows = ((height0 >> level)+3)/4;
             BOOL ok = r.pBits && r.Pitch >= (int)(columns*c->bytes) && r.Pitch <= 8192;
             if (partial) {
                 // This NT5 probe never discards or replaces the mapping.
                 // Check the pointer before touching an older driver's lock.
-                ok = ok && (DWORD)r.pBits - block_base[f] == (DWORD)r.Pitch + c->bytes;
+                ok = ok && (DWORD)r.pBits - block_base[f] == (odd ? 2u : 1u)*((DWORD)r.Pitch + c->bytes);
                 columns = rows = 1;
             } else if (!level) block_base[f] = (DWORD)r.pBits;
             unsigned value = partial ? f+2 : f + level + (f >= 3 && (level&1));
@@ -121,6 +123,9 @@ static BOOL draw_blocks(unsigned pass)
                     v[j].color = ~0u;
                     if (cube) {
                         float u = j&1 ? .5f : -.5f, sign = f&1 ? -1.f : 1.f;
+                        // For 12x12 sample columns 6..9, row 9.
+                        // The right half crosses into the last block.
+                        if (cubenpot) u = j&1 ? 2.f/3.f : 0.f;
                         v[j].t[0] = f < 2 ? sign : f < 4 ? u : sign*u;
                         v[j].t[1] = f/2 == 1 ? sign : -.5f;
                         v[j].t[2] = f < 2 ? -sign*u : f < 4 ? sign*.5f : sign;

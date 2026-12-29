@@ -64,14 +64,15 @@ static BOOL record_rows9(PDD_SURFACE_LOCAL s, StoredChain9 *out)
 }
 #endif
 
-static BOOL cube_faces8(PDD_SURFACE_LOCAL root, PDD_SURFACE_LOCAL faces[6])
+static BOOL cube_faces8(PDD_SURFACE_LOCAL root, PDD_SURFACE_LOCAL faces[6], BOOL npot)
 {
     PDD_SURFACE_LOCAL queue[6] = {root};
     unsigned n = 1, have = 0, size = root->lpGbl->wWidth;
     unsigned height = root->lpGbl->wHeight;
-    BOOL square = size == height && rs8_dimension(size);
+    if (!(npot ? rs8_extent(height) : rs8_dimension(height))) return FALSE;
+    BOOL square = size == height;
 #ifdef RS_XPDM_DDI9
-    if (byte_rows9(root) && rs8_dimension(height) && (size == 8*height || size == 16*height))
+    if (byte_rows9(root) && (size == 8*height || size == 16*height))
         square = TRUE;
 #endif
     if (!square) return FALSE;
@@ -107,7 +108,7 @@ static BOOL cube_faces8(PDD_SURFACE_LOCAL root, PDD_SURFACE_LOCAL faces[6])
 static BOOL stage_cube9(const Display *p, const void *local, PDD_SURFACE_LOCAL root)
 {
     PDD_SURFACE_LOCAL faces[6];
-    if (!cube_faces8(root, faces)) return FALSE;
+    if (!cube_faces8(root, faces, p->cube_npot)) return FALSE;
     unsigned n = 0;
     for (; n < 6; ++n) {
         DWORD key = faces[n]->lpSurfMore->dwSurfaceHandle;
@@ -132,7 +133,11 @@ fail:
 static BOOL register_cube8(Frame *f, const Display *p, PDD_SURFACE_LOCAL root, RS8Image *image)
 {
     PDD_SURFACE_LOCAL faces[6];
-    if (!cube_faces8(root, faces)) return FALSE;
+    BOOL npot = FALSE;
+#ifdef RS_XPDM_DDI9
+    npot = p->cube_npot;
+#endif
+    if (!cube_faces8(root, faces, npot)) return FALSE;
     Cube8 *cube = EngAllocMem(FL_ZERO_MEMORY, sizeof(*cube), 0x42435352);
     if (!cube) return FALSE;
     for (unsigned j = 0; j < 6; ++j) {

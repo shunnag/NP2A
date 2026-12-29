@@ -20,7 +20,7 @@ static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
-static BOOL autogen, volume_formats, volnpot, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
+static BOOL autogen, volume_formats, volnpot, cubenpot, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -455,6 +455,11 @@ static BOOL mode(IDirect3D9 *api)
     static const unsigned fp_tests[] = {FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned norm_tests[] = {CHANNELS, FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_CUBE,
                                           FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
+    static const unsigned cubenpot_tests[] = {
+        BLOCK_FIRST+3, BLOCK_FIRST+4, BLOCK_LAST,
+        CUBE_DYNAMIC, CUBE_WRITE, CUBE_MANAGED, CUBE_POINT, CUBE_FILL, CUBE_MIP,
+        FLAT, SCREEN, INDEXED, PROGRAM
+    };
     static const unsigned volnpot_tests[] = {
         VFMT_FIRST, VFMT_FIRST+1, VFMT_FIRST+2, VFMT_FIRST+3, VFMT_FIRST+4, VFMT_FIRST+5,
         VFMT_FIRST+6, VFMT_FIRST+7, VFMT_LAST,
@@ -462,12 +467,13 @@ static BOOL mode(IDirect3D9 *api)
         FLAT, SCREEN, INDEXED, PROGRAM
     };
     static const unsigned p8_tests[] = {CHANNELS, FLAT, SCREEN, INDEXED, PROGRAM};
-    const unsigned *tests = volnpot ? volnpot_tests : p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
-    unsigned count = volnpot ? sizeof volnpot_tests / sizeof *volnpot_tests :
+    const unsigned *tests = cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
+    unsigned count = cubenpot ? sizeof cubenpot_tests / sizeof *cubenpot_tests :
+                     volnpot ? sizeof volnpot_tests / sizeof *volnpot_tests :
                      p8_test ? sizeof p8_tests / sizeof *p8_tests :
                      unorm || snorm || cxv8u8 ? sizeof norm_tests / sizeof *norm_tests :
                      fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
-    unsigned first = p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = cubenpot ? BLOCK_FIRST+3 : p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -476,7 +482,8 @@ static BOOL mode(IDirect3D9 *api)
                      ps20 ? PIXEL20 : npot ? ODD : vs20 ? FOG20 :
                      ps14 ? SIX : ps13 ? SHADER13 : extended ? DYNAMIC : FLAT;
     unsigned start = 0;
-    while (tests[start] != first) ++start;
+    while (start < count && tests[start] != first) ++start;
+    if (start == count) return fail("Missing first test");
     for (unsigned step = start; step < count; ++step) {
         unsigned pass = tests[step];
         if (unorm && pass == FP_SIGNED) continue;
@@ -726,6 +733,10 @@ void start(void)
             fprt = fptex = TRUE;
             software = !lstrcmpiA(p+1, "/fprtsw");
         }
+        if (!lstrcmpiA(p+1, "/cubenpot") || !lstrcmpiA(p+1, "/cubenpotsw")) {
+            cubenpot = autogen = TRUE;
+            software = !lstrcmpiA(p+1, "/cubenpotsw");
+        }
         if (!lstrcmpiA(p+1, "/volnpot") || !lstrcmpiA(p+1, "/volnpotsw")) {
             volnpot = volumes = volume_formats = ps20 = TRUE;
             software = !lstrcmpiA(p+1, "/volnpotsw");
@@ -947,6 +958,7 @@ void start(void)
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
                       fpmrt ? "\r\nMixed FP16 and FP32 render targets and write masks" :
                       fprt ? "\r\nFP16 and FP32 render targets and texture sampling" :
+                      cubenpot ? "\r\n13x13 cubes, generated mips and 12x12 DXT1-5 updates" :
                       volnpot ? "\r\n11x7x19 and 12x20x9 volumes, odd edges and DXT blocks" :
                       yuv_test ? "\r\nYUY2/UYVY to RGB and ARGB, point and linear" :
                       p8_test ? "\r\nP8/A8P8, palette switches, updates, alpha, filtering, mips and PS2" :

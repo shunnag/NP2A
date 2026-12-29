@@ -114,6 +114,36 @@ static void automatic_levels9(void)
     assert(!rs8_auto_images(images, &q, FB_SIZE+5*512+336, 1024));
     assert(mip_request9(&d, &q) == ND2_OK);
     for (unsigned k = 0; k < 6; ++k) assert(base[k*128+84] == 0x13372200+k);
+    // 13 -> 6 -> 3 -> 1. The 13-wide level is padded. Check
+    // both the implicit levels and the boundary between the faces.
+    q.width = q.height = 13;
+    for (unsigned f = 1; f <= 3; ++f) {
+        q.filter = f;
+        for (unsigned k = 0; k < 6; ++k) {
+            q.face[k].base = FB_SIZE + 1024*k;
+            q.face[k].pitch = 64;
+            uint32_t *face = base + 256*k;
+            for (unsigned j = 0; j < 256; ++j) face[j] = (1000*k+j)*2654435769u;
+        }
+        RS8AutoMip overlap = q;
+        overlap.face[5].base -= 12; // overlap face 4 by just its final texel
+        assert(mip_request9(&d, &overlap) == ND2_INVALID);
+        for (unsigned k = 0; k < 6; ++k)
+            assert(base[256*k+208] == (1000*k+208)*2654435769u);
+        assert(mip_request9(&d, &q) == ND2_OK);
+        for (unsigned k = 0; k < 6; ++k) {
+            const uint32_t *face = base + 256*k, *src = face;
+            unsigned pitch = 16;
+            for (unsigned w = 13; w > 1; w >>= 1) {
+                const uint32_t *next = src + pitch*w;
+                for (unsigned y = 0; y < w/2; ++y) for (unsigned x = 0; x < w/2; ++x)
+                    assert(next[y*(w/2)+x] == mip_oracle9(src,pitch,w,w,x,y,f));
+                pitch = w/2;
+                src = next;
+            }
+            assert(src == face+253 && face[254] == (1000*k+254)*2654435769u);
+        }
+    }
     nd2_destroy(&d);
     printf("RS-GPU automatic mipmaps: %u texels, six cube faces, overlap and invalid packets OK\n", tested);
 }

@@ -1,4 +1,4 @@
-// The final texel of each private 8x8 chain must come from level 0.
+// The final texel of each implicit mip chain must come from level 0.
 // Refill a still-bound texture, switch filters and reuse a cube's
 // handles with both implicit and application-provided sublevels.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
@@ -18,6 +18,9 @@ static void release_autogen(void)
 
 static BOOL check_autogen(IDirect3D9 *api, D3DFORMAT desktop)
 {
+    DWORD cubes = D3DPTEXTURECAPS_CUBEMAP | D3DPTEXTURECAPS_MIPCUBEMAP;
+    if (cubenpot && ((caps.TextureCaps & cubes) != cubes ||
+                    (caps.TextureCaps & D3DPTEXTURECAPS_CUBEMAP_POW2))) return fail("NPOT cube caps");
     if (!(caps.Caps2 & D3DCAPS2_CANAUTOGENMIPMAP)) return fail("Autogen caps");
     for (unsigned i = 0; i < 2; ++i) for (unsigned j = 0; j < 2; ++j) {
         TRY("Autogen format", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, desktop,
@@ -45,6 +48,9 @@ static unsigned auto_color(unsigned pass, unsigned x)
 static BOOL prepare_autogen(unsigned pass)
 {
     BOOL cube = pass >= CUBE_DYNAMIC, explicit_mips = pass == CUBE_MIP;
+    // 13 -> 6 -> 3 -> 1. For linear filtering the middle of the
+    // 3-wide level is a 50/50 mix. Point samples the right half.
+    unsigned edge = cube && cubenpot ? 13 : 8;
     BOOL update = pass == AUTO_WRITE || pass == CUBE_WRITE;
     BOOL dynamic = update || pass == AUTO_DYNAMIC || pass == CUBE_DYNAMIC;
     BOOL fill = pass == AUTO_FILL || pass == CUBE_FILL;
@@ -61,7 +67,7 @@ static BOOL prepare_autogen(unsigned pass)
         D3DPOOL pool = dynamic || target ? D3DPOOL_DEFAULT : D3DPOOL_MANAGED;
         D3DFORMAT format = dynamic ? D3DFMT_X8R8G8B8 : D3DFMT_A8R8G8B8;
         if (cube) {
-            TRY("Autogen cube", IDirect3DDevice9_CreateCubeTexture(dev, 8, 0, usage, format, pool, &auto_cube, NULL));
+            TRY("Autogen cube", IDirect3DDevice9_CreateCubeTexture(dev, edge, 0, usage, format, pool, &auto_cube, NULL));
         } else {
             TRY("Autogen texture", IDirect3DDevice9_CreateTexture(dev, 8, 8, 0, usage, format, pool, &auto_texture, NULL));
         }
@@ -76,7 +82,7 @@ static BOOL prepare_autogen(unsigned pass)
         if (target) {
             TRY("Autogen surface", cube ? IDirect3DCubeTexture9_GetCubeMapSurface(auto_cube, i, 0, &auto_surface)
                                          : IDirect3DTexture9_GetSurfaceLevel(auto_texture, 0, &auto_surface));
-            RECT rect = {0,0,4,8};
+            RECT rect = {0,0,(LONG)(edge/2),(LONG)edge};
             TRY("Autogen fill", IDirect3DDevice9_ColorFill(dev, auto_surface, NULL, right));
             TRY("Autogen rectangle", IDirect3DDevice9_ColorFill(dev, auto_surface, &rect, left));
             IDirect3DSurface9_Release(auto_surface);
@@ -89,12 +95,12 @@ static BOOL prepare_autogen(unsigned pass)
             D3DLOCKED_RECT r;
             TRY("Autogen lock", cube ? IDirect3DCubeTexture9_LockRect(auto_cube, i, k, &r, NULL, flags)
                                      : IDirect3DTexture9_LockRect(auto_texture, k, &r, NULL, flags));
-            unsigned size = 8 >> k;
+            unsigned size = edge >> k;
             BOOL ok = r.pBits && r.Pitch >= (int)size*4 && r.Pitch <= 8192 && !(r.Pitch & 3);
             for (unsigned y = 0; ok && y < size; ++y) {
                 DWORD *row = (DWORD *)((BYTE *)r.pBits + y*r.Pitch);
                 for (unsigned x = 0; x < size; ++x)
-                    row[x] = k ? 0xff600020 + k*0x1000 + i*0x100000 : x < 4 ? left : right;
+                    row[x] = k ? 0xff600020 + k*0x1000 + i*0x100000 : x < edge/2 ? left : right;
             }
             TRY("Autogen unlock", cube ? IDirect3DCubeTexture9_UnlockRect(auto_cube, i, k)
                                        : IDirect3DTexture9_UnlockRect(auto_texture, k));

@@ -270,12 +270,13 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 if (primary->independent_bits)
                     out.common.PrimitiveMiscCaps |= 0x40000u; // MRTINDEPENDENTBITDEPTHS
             }
-            // Full 2D support, including wrap and mips. Cubes still
-            // require square, power-of-two faces.
             if (primary && primary->texture_inputs)
                 out.common.PrimitiveMiscCaps |= 0x8000; // D3DPMISCCAPS_PERSTAGECONSTANT
             if (indexed_textures9()) out.common.TextureCaps |= D3DPTEXTURECAPS_ALPHAPALETTE;
+            // The three size restrictions are independent. Cube faces
+            // must stay square even when their edges may be odd.
             if (primary && primary->npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_POW2;
+            if (primary && primary->cube_npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_CUBEMAP_POW2;
             if (primary && primary->volume) {
                 out.common.TextureCaps |= D3DPTEXTURECAPS_VOLUMEMAP | D3DPTEXTURECAPS_MIPVOLUMEMAP;
                 if (primary->volume_npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_VOLUMEMAP_POW2;

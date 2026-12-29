@@ -227,11 +227,11 @@ with TemporaryDirectory() as folder:
         else:
             assert stream == base_log + counts
     for mode, target in (("unorm", (72, 432, 864)), ("snorm", (78, 264, 528)), ("cx", (78, 156, 312)),
-                         ("p8", (30, 240, 480)), ("volnpot", (114, 2358, 4716)),
+                         ("p8", (30, 240, 480)), ("volnpot", (114, 2358, 4716)), ("cubenpot", (78, 4584, 9168)),
                          ("fptex", (78, 720, 1440)), ("fprt", (114, 792, 1584)), ("fpmrt", (90, 792, 1584))):
         n, c, t = target
         wrong = [(n-1,c,t), (n,c-1,t), (n,c,t-2)]
-        if mode in ("unorm", "snorm", "cx", "p8", "volnpot"):
+        if mode in ("unorm", "snorm", "cx", "p8", "volnpot", "cubenpot"):
             wrong.extend(((n+1,c,t), (n,c+1,t)))
         if mode == "fpmrt":
             wrong.append((114,c,t))  # /fprt with only individual surfaces
@@ -905,6 +905,8 @@ with TemporaryDirectory() as folder:
     assert yuv.rsdx9_mode == "yuv" and yuv.rsdx9_sw and not yuv.rsdx9_surfaces and not yuv.rsdx9_ddi9
     odd = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-volnpot", "--rsdx9-sw"])
     assert odd.rsdx9_mode == "volnpot" and odd.rsdx9_sw and not odd.rsdx9_volume and not odd.rsdx9_ddi9
+    cube = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-cubenpot"])
+    assert cube.rsdx9_mode == "cubenpot" and not cube.rsdx9_sw and not cube.rsdx9_autogen and not cube.rsdx9_ddi9
     assert p8.rsdx9_mode == "p8" and p8.rsdx9_sw and not p8.rsdx9_palette and not p8.rsdx9_ddi9
     assert snorm.rsdx9_mode == "snorm" and snorm.rsdx9_sw and not snorm.rsdx9_ddi9
     rt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-fprt"])
@@ -1176,6 +1178,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--rsdx9-unorm"], b"--rsdx9-unorm requires"),
         (["--rsdx9-yuv"], b"--rsdx9-yuv requires"),
+        (["--rsdx9-cubenpot"], b"--rsdx9-cubenpot requires"),
         (["--rsdx9-volnpot"], b"--rsdx9-volnpot requires"),
         (["--rsdx9-p8"], b"--rsdx9-p8 requires"),
         (["--rsdx9-cx"], b"--rsdx9-cx requires"),
@@ -1246,6 +1249,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-unorm", "--rsdx9-channels"], b"--rsdx9-unorm requires"),
         (["--rsdx9-yuv", "--rsdx9-p8"], b"--rsdx9-yuv requires"),
+        (["--rsdx9-cubenpot", "--rsdx9-volnpot"], b"--rsdx9-cubenpot requires"),
+        (["--rsdx9-cubenpot", "--rsdx9-autogen"], b"--rsdx9-cubenpot requires"),
         (["--rsdx9-volnpot", "--rsdx9-volume"], b"--rsdx9-volnpot requires"),
         (["--rsdx9-volnpot", "--rsdx9-yuv"], b"--rsdx9-volnpot requires"),
         (["--rsdx9-yuv", "--rsdx9-surfaces"], b"--rsdx9-yuv requires"),

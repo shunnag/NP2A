@@ -383,6 +383,29 @@ static void pixel_draw(ND2 *d, V2Card *pair, unsigned cards)
             }
         }
     }
+    // A 3x3 face has a distinct centre texel. Keep the last face
+    // selected and verify the whole descriptor before drawing anything.
+    RS8Cube odd;
+    for (unsigned i = 0; i < 6; ++i) {
+        unsigned base = XPDM_HEAP + 1024 + 32*i;
+        odd.face[i] = (RS8Image){3,3,RS8_565,1,.pitch={8},.offset={base}};
+        memset((BYTE *)d->pixels + base, 0, 24);
+        memcpy((BYTE *)d->pixels + base + 10, colors + 5-i, 2);
+    }
+    memcpy(ram + 0xf1b, &odd, sizeof odd);
+    assert(pixel_issue(d, &call) == ND2_OK);
+    V2Surface sampled;
+    assert(v2_surface(pair, &sampled));
+    assert(pair->frame[v2_index(&sampled, pair->front ^ 1, 3, 2)] == colors[0]);
+    for (unsigned i = 0; i < 2; ++i) {
+        odd.face[4].width = 2;
+        odd.face[4].height = i ? 2 : 3;
+        memcpy(ram + 0xf1b, &odd, sizeof odd);
+        uint64_t old = pair->fragments;
+        assert(pixel_issue(d, &call) == ND2_INVALID && old == pair->fragments);
+    }
+    memcpy(ram + 0xf1b, &cube, sizeof cube);
+    assert(pixel_issue(d, &call) == ND2_OK);
     // The first corner is unique to triangle 0. Drop that triangle
     // before expansion while keeping triangle 1 and its cube sample.
     float partial[4][7];
