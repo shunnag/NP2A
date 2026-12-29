@@ -229,7 +229,7 @@ with TemporaryDirectory() as folder:
     for mode, target in (("unorm", (72, 432, 864)), ("snorm", (78, 264, 528)), ("cx", (78, 156, 312)),
                          ("p8", (30, 240, 480)), ("volnpot", (114, 2358, 4716)), ("cubenpot", (78, 4584, 9168)),
                          ("psmip", (42, 2352, 4704)), ("sprite", (36, 60, 24672)),
-                         ("bumpmip", (36, 60, 120)),
+                         ("bumpmip", (48, 72, 144)),
                          ("fptex", (78, 720, 1440)), ("fprt", (114, 792, 1584)), ("fpmrt", (90, 792, 1584))):
         n, c, t = target
         wrong = [(n-1,c,t), (n,c-1,t), (n,c,t-2)]
@@ -622,7 +622,7 @@ with TemporaryDirectory() as folder:
     frames = event(1) + event(2)
     shader_log = log.with_suffix(".shader.log")
     for count in (11, 12, 24):
-        shader_log.write_bytes(event(1)[:-1].replace(b"draws=12", b"draws=60") +
+        shader_log.write_bytes(event(1)[:-1].replace(b"draws=12", b"draws=72") +
                                f" pixel_shaders={count} two_phase=0 shader_depth=0 six_samplers=0\n".encode())
         try:
             app["check_shader_draws"](shader_log, bumpmip=True)

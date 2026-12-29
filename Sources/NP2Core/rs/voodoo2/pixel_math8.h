@@ -214,27 +214,68 @@ static inline float rs8_direction_lod(PS_SHARED const RS8PSMap *m, RS8Color t, R
     return rs8_map_lod(m, *g);
 }
 
-// Indexed and projected draws use the same texture cascade. Five
-// or six stages use the upper pair of LOD values.
-static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
-                                 PS_LOCAL RS8Color *tc, RS8Color lod, PS_LOCAL const RS8Color *grad, RS8UV high,
-                                 PS_LOCAL RS8Color *src, RS8Color secondary)
+static inline RS8Color rs8_legacy_sample(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *s,
+                                         int cube, RS8Color t, float lod, RS8Color g, float light)
 {
     PS_MATH
-    RS8Color result = *src, temp = PS_SPLAT(0.f);
+    RS8UV uv = t.xy;
+    unsigned face = cube ? rs8_ps_cube(t, &uv) : 0;
+    return rs8_ps_filter(ram, s, face, uv, t.z, lod, g, 0.f) * light;
+}
+
+static inline float rs8_dependent_lod(PS_SHARED const RS8PSMap *s, int cube, RS8Color t,
+                                       RS8Color x, RS8Color y, PS_LOCAL RS8Color *g)
+{
+    PS_MATH
+    RS8Color dx = x - t, dy = y - t;
+    if (cube) return rs8_direction_lod(s, t, dx, dy, g);
+    g->xy = dx.xy;
+    g->zw = dy.xy;
+    return s->depth ? rs8_volume_lod(s, *g, dx.z, dy.z) : rs8_map_lod(s, *g);
+}
+
+static inline RS8Color rs8_bump_coord(PS_SHARED const RS8PSMap *s, RS8Color coordinate, RS8Color t)
+{
+    PS_MATH
+    coordinate.x += t.x * s->bump[0] + t.y * s->bump[2];
+    coordinate.y += t.x * s->bump[1] + t.y * s->bump[3];
+    return coordinate;
+}
+
+// Indexed and projected draws use the same texture cascade. Five
+// or six stages use the upper pair of LOD values. A bump changes only
+// the next address. Sample both helper lanes with the original filter
+// and measure their displaced coordinates before cube/volume filtering.
+static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
+                                 PS_LOCAL RS8Color *tc, RS8Color lod, PS_LOCAL const RS8Color *grad, RS8UV high,
+                                 PS_LOCAL RS8Color *src, RS8Color secondary,
+                                 PS_LOCAL const RS8Color *across, PS_LOCAL const RS8Color *down)
+{
+    PS_MATH
+    RS8Color result = *src, temp = PS_SPLAT(0.f), bump_grad = PS_SPLAT(0.f);
     unsigned pre = 0;
-    float light = 1.f;
+    float light = 1.f, bump_lod = 0.f;
+    int displaced = 0;
     for (unsigned j = 0; j < m->program.addressing; ++j) {
         PS_SHARED const RS8PSMap *s = m->map + j;
-        RS8UV uv = tc[j].xy;
-        unsigned face = (m->cubes & (1u << j)) ? rs8_ps_cube(tc[j], &uv) : 0;
-        RS8Color t = rs8_ps_filter(ram, s, face, uv, tc[j].z, j < 4 ? lod[j] : high[j-4], grad[j], 0.f);
+        int cube = m->cubes & (1u << j);
+        RS8Color g = displaced ? bump_grad : grad[j];
+        float level = displaced ? bump_lod : j < 4 ? lod[j] : high[j-4];
+        RS8Color t = rs8_legacy_sample(ram, s, cube, tc[j], level, g, 1.f);
         t.xyz *= light;
         light = 1.f;
+        displaced = 0;
         unsigned op = s->stage.color;
         if (op == 22 || op == 23) {
-            tc[j+1].x += t.x * s->bump[0] + t.y * s->bump[2];
-            tc[j+1].y += t.x * s->bump[1] + t.y * s->bump[3];
+            tc[j+1] = rs8_bump_coord(s, tc[j+1], t);
+            if (across && (m->legacy_steps & (1u << j))) {
+                RS8Color x = rs8_legacy_sample(ram, s, cube, across[j], level, g, 1.f);
+                RS8Color y = rs8_legacy_sample(ram, s, cube, down[j], level, g, 1.f);
+                x = rs8_bump_coord(s, across[j+1], x);
+                y = rs8_bump_coord(s, down[j+1], y);
+                bump_lod = rs8_dependent_lod(s + 1, m->cubes & (2u << j), tc[j+1], x, y, &bump_grad);
+                displaced = 1;
+            }
             if (op == 23) light = PS_LIMIT(t * s->bump[4] + s->bump[5], 0.f, 1.f).z;
         } else result = rs8_cascade(s->stage, m->constants[0], *src, result, t, secondary, &temp,
                                       s->face[0].levels ? pre : 0u);
@@ -295,26 +336,6 @@ static inline RS8Color rs8_legacy_coord(PS_SHARED const RS8PSInstruction *i, PS_
     return tex;
 }
 
-static inline RS8Color rs8_legacy_sample(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *s,
-                                         int cube, RS8Color t, float lod, RS8Color g, float light)
-{
-    PS_MATH
-    RS8UV uv = t.xy;
-    unsigned face = cube ? rs8_ps_cube(t, &uv) : 0;
-    return rs8_ps_filter(ram, s, face, uv, t.z, lod, g, 0.f) * light;
-}
-
-static inline float rs8_dependent_lod(PS_SHARED const RS8PSMap *s, int cube, RS8Color t,
-                                       RS8Color x, RS8Color y, PS_LOCAL RS8Color *g)
-{
-    PS_MATH
-    RS8Color dx = x - t, dy = y - t;
-    if (cube) return rs8_direction_lod(s, t, dx, dy, g);
-    g->xy = dx.xy;
-    g->zw = dy.xy;
-    return s->depth ? rs8_volume_lod(s, *g, dx.z, dy.z) : rs8_map_lod(s, *g);
-}
-
 // Both the software rasterizer and native perspective varyings feed
 // the same program. Texture instructions can modify later coordinates.
 static inline int rs8_ps_pixel_lanes(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
@@ -348,7 +369,8 @@ static inline int rs8_ps_pixel_lanes(PS_SHARED const unsigned char *ram, PS_SHAR
     }
     if (!m->program.count) {
         RS8UV high = {0.f, 0.f};
-        return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary);
+        return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary,
+                              adj ? adj[0].t : 0, adj ? adj[1].t : 0);
     }
     RS8Color normal = PS_SPLAT(0.f);
     RS8LegacyRegisters other[2];
@@ -495,7 +517,19 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
     }
     lod.x = rs8_mip_lod(m->map[0].stage.v, lod.x, phase);
     lod.y = rs8_mip_lod(m->map[1].stage.v, lod.y, phase);
-    if (wide) return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary);
+    if (wide) {
+        if (!m->legacy_steps) return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary, 0, 0);
+        RS8Color adjacent[2][6];
+        for (unsigned j = 0; j < m->program.addressing; ++j) {
+            if (!((m->legacy_steps | (m->legacy_steps << 1)) & (1u << j))) continue;
+            unsigned count = (m->projection >> (3*j)) & 7u;
+            for (unsigned l = 0; l < 2; ++l) {
+                RS8Color t = rs8_ps14_coord(f, j, weights, perspective, step, l+1);
+                adjacent[l][j] = count ? rs8_project_texture(t, count) : t;
+            }
+        }
+        return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary, adjacent[0], adjacent[1]);
+    }
     if (!PS_DIRECT && m->legacy_steps) {
         RS8LegacyCoords adj[2];
         for (unsigned j = 0; j < 4; ++j) {

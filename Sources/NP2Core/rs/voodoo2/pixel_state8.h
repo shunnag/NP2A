@@ -16,7 +16,7 @@ typedef struct {
     unsigned texture[2][16];
     RS8PSMap map[RS8_PS14_SAMPLERS];
     // Projection has three bits per stage. The dependent-read mask has
-    // one bit per address instruction. Both fit before the constants.
+    // one bit per address instruction or fixed stage. Both fit before the constants.
     unsigned projection, legacy_steps;
     RS8Color constants[8];
 } RS8PSState;
@@ -84,8 +84,17 @@ static inline RS8Color rs8_filter_grad(const uint8_t *ram, const RS8Image *im, c
 // neighbours for reads whose mip level or min/mag choice can vary.
 static inline unsigned rs8_legacy_steps(const RS8PSState *ps)
 {
-    if (ps->model20 || ps->program.phase14 || !ps->program.count) return 0;
+    if (ps->model20) return 0;
     unsigned mask = 0;
+    if (!ps->program.count) {
+        // Cascades have no program. Mark each bump source that can
+        // change the LOD or min/mag filter of the following sampler.
+        for (unsigned j = 0; j + 1 < ps->program.addressing; ++j)
+            if (rs8_bump(ps->map[j].stage.color) && rs8_ps14_vary(ps->map + j + 1))
+                mask |= 1u << j;
+        return mask;
+    }
+    if (ps->program.phase14) return 0;
     for (unsigned k = 0; k < ps->program.addressing; ++k) {
         const RS8PSInstruction *i = ps->program.inst + k;
         unsigned j = (i->dst & 255) - 2;

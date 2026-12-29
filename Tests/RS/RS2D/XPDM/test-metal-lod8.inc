@@ -347,6 +347,118 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
     free(d.gpu);
 }
 
+// Extended fixed-function cascades use the same coordinates as pixel
+// programs. The last two stages displace an environment lookup. Every
+// other strip adds or cancels two texels of vertical step, including
+// when the final sampler selects a cube face or a volume slice.
+static void mesh_bump_mips(unsigned mode, bool replay)
+{
+    enum { W = 32, H = 2 };
+    unsigned stages = (mode & 1) ? 6 : 4;
+    unsigned bump = stages - 2, env = bump + 1;
+    bool cancel = mode & 2, cube = (mode >> 2) == 1, volume = (mode >> 2) == 2;
+    typedef struct { float x,y,z,w; RS8Color a,b; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels=calloc(1, XPDM_BYTES), .page=mesh_page, .context=input, .gpu=calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op=RS8_VS_DRAW | RS8_D24S8, .version=RS8_VERSION_XRGB,
+        .cards=1, .size=sizeof q, .width=W, .height=H,
+        .vertices=0x100000, .bytes=4*W*sizeof(Vertex), .stride=sizeof(Vertex), .fvf=3,
+        .indices=0x110000, .index_stride=6, .primitive=RS8_SINGLE, .count=2*W,
+        .style={.z=1, .write_z=1, .compare_z=8, .shade=2, .cull=1}};
+    RS8VSBinding bind = {.program=0x1f0000, .constants=0x1f1000, .layers=stages};
+    RS8Transform t = {.width=W, .height=H, .far_z=0x3f800000};
+    RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+    *vs = (RS8VSCode){.input={4,0x1004,0x2004}, .size=9, .code={
+        1,0xc00f0000,0x90e40000, 1,0xe00f0000+bump,0x90e40001, 1,0xe00f0000+env,0x90e40002}};
+    RS8PSState s = {0};
+    s.program.addressing = stages;
+    s.program.phase14 = stages > 4;
+    s.program.samples = s.program.coords = (1u << stages) - 1;
+    uint32_t *pixels = (uint32_t *)((uint8_t *)d.pixels + XPDM_HEAP);
+    for (unsigned j=0; j<stages; ++j) {
+        s.map[j].stage = (RS8Stage){.color=2,.color1=2,.alpha=2,.alpha1=2,.min=1,.mag=1,.mip=1,.u=3,.v=3};
+        s.map[j].face[0] = (RS8Image){.width=1,.height=1,.levels=1,.format=RS8_8888,
+                                      .offset={XPDM_HEAP},.pitch={4}};
+    }
+    pixels[0] = 0xffffffff;
+    pixels[1] = 0;
+    pixels[2] = 127;
+    s.map[bump].stage.color = RS8_BUMP;
+    float step = cube ? .5f : .25f;
+    s.map[bump].bump[1] = cancel ? -step : step;
+    s.map[bump].face[0] = (RS8Image){.width=1,.height=2,.levels=1,.format=RS8_X8L8V8U8,
+                                      .offset={XPDM_HEAP+4},.pitch={4}};
+    if (cube) s.cubes = 1u << env;
+    if (volume) {
+        s.cubes = rs8_volume_bit(env);
+        s.map[env].depth = 2;
+        s.map[env].address_w = 3;
+    }
+    for (unsigned f=0; f<(cube ? 6u : 1u); ++f)
+        s.map[env].face[f] = (RS8Image){.width=8,.height=8,.levels=2,.format=RS8_8888,
+            .offset={XPDM_HEAP+16,XPDM_HEAP+528},.pitch={32,16}};
+    for (unsigned i=0; i<144; ++i) pixels[i+4] = i<128 ? 0xffff0000 : 0xff00ff00;
+    assert(rs8_legacy_steps(&s) == 0);
+    s.map[env].stage.min = 2;
+    assert(rs8_legacy_steps(&s) == (1u << bump));
+    s.map[env].stage.min = 1;
+    s.map[env].stage.mip = 2;
+    s.legacy_steps = rs8_legacy_steps(&s);
+    assert(s.legacy_steps == 1u << bump);
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned x=0; x<W; ++x) {
+        const uint16_t corners[] = {0,1,2,2,1,3};
+        for (unsigned i=0; i<6; ++i) ix[6*x+i] = 4*x + corners[i];
+        for (unsigned i=0; i<4; ++i) {
+            unsigned y = (i/2)*H;
+            Vertex *v = (Vertex *)input + 4*x+i;
+            *v = (Vertex){.x=(x+(i&1))*2.f/W-1.f, .y=1.f-y*2.f/H, .z=.5f, .w=1,
+                          .a={.5f, (x&1) ? (y+.5f)/H : .25f, 0, 1},
+                          .b={cube ? 1.f : .25f, cancel ? step*y : 0.f, volume ? .75f : 0.f, 1}};
+        }
+    }
+    // Projection is evaluated per lane. Give the neighbour a smaller
+    // divisor so that reading it before division selects the wrong row.
+    if (!replay) for (unsigned x=0; x<2; ++x) {
+        RS8PSFace f = {0};
+        s.projection = (4u << (3*bump)) | (4u << (3*env));
+        for (unsigned i=0; i<3; ++i) {
+            Vertex *v = (Vertex *)input + 4*x + (i == 2 ? 2 : 0);
+            float factor = (i == 2) ? .25f : 2.f;
+            f.v[i].t[bump] = (RS8Color){.5f, (i == 2 && x) ? .75f : .25f, 0, 1} * factor;
+            f.v[i].t[env] = v->b;
+            if (cancel && i == 2) f.v[i].t[env].y = step;
+            f.v[i].t[env] *= factor;
+        }
+        RS8Color color = {1,1,1,1}, weights = {1,0,0,0}, offsets = {1,0,0,1};
+        float depth = 0.f;
+        assert(rs8_ps_fragment_at((uint8_t *)d.pixels, &s, &f, weights, &color, (RS8Color){0},
+                                  false, offsets, &depth, 0));
+        assert(color.x == (x == cancel) && color.y == (x != cancel) && color.z == 0.f);
+        s.projection = 0;
+    }
+    RS8Target r;
+    assert(rs8_target(&r, NULL, 1, &d, &q));
+    assert(rs8_mesh_program(&d, &r, &t, &bind, &s) && rs8_queue.mesh_bytes);
+    memset(pixels, 0xee, 148*4);
+    RS8Stats before = rs8_stats;
+    mesh_error = replay;
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+    for (unsigned y=0; y<H; ++y) for (unsigned x=0; x<W; ++x) {
+        unsigned got = r.view[0].xrgb[y * r.view[0].stride + x] & 0xffffff;
+        unsigned want = ((x & 1) != cancel) ? 0x00ff00u : 0xff0000u;
+        if (got != want) fprintf(stderr,"Extended bump %u replay %u at %u,%u: %06x expected %06x\n",
+                                 mode,replay,x,y,got,want);
+        assert(got == want);
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // Adjacent strips use different derivatives. All triangles feed the
 // same program, but only every second strip should read the green mip.
 static void mesh_dependent_mips(unsigned mode, bool replay)

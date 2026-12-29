@@ -77,7 +77,7 @@ static void release_dependent(void)
 // Exercise the fixed-function path with no pixel shader. A signed
 // displacement in alternate lanes creates a two-texel step in U, or
 // cancels an existing one in Y. Only the right half is displaced.
-static BOOL prepare_bump_mip(BOOL middle)
+static BOOL prepare_bump_mip(BOOL cancel)
 {
     TRY("Bump map", IDirect3DDevice9_CreateTexture(dev, SIDE, SIDE, 1, 0, D3DFMT_V8U8,
                                                    D3DPOOL_MANAGED, &dependent_bump, NULL));
@@ -86,36 +86,38 @@ static BOOL prepare_bump_mip(BOOL middle)
     for (unsigned y = 0; y < SIDE; ++y) {
         WORD *row = (WORD *)((BYTE *)lock.pBits + y * lock.Pitch);
         for (unsigned x = 0; x < SIDE; ++x)
-            row[x] = x >= SIDE/2 && ((middle ? y : x) & 1) ? 0x007f : 0;
+            row[x] = x >= SIDE/2 && ((cancel ? y : x) & 1) ? 0x007f : 0;
     }
     TRY("Unlock bump", IDirect3DTexture9_UnlockRect(dependent_bump, 0));
     return TRUE;
 }
 
-static BOOL draw_bump_mip(BOOL middle)
+static BOOL draw_bump_mip(unsigned pass)
 {
-    typedef struct { float x, y, z, rw; DWORD color; float t[3][2]; } Vertex;
+    typedef struct { float x, y, z, rw; DWORD color; float t[6][2]; } Vertex;
     Vertex v[4];
-    unsigned b = middle ? 1 : 0;
+    BOOL cancel = pass == BUMP_MIDDLE || pass == BUMP_SIX;
+    unsigned b = pass == BUMP_SIX ? 4 : pass == BUMP_FOUR ? 2 : pass == BUMP_MIDDLE ? 1 : 0;
     for (unsigned i = 0; i < 4; ++i) {
         float u = (float)(i & 1), t = (float)(i >> 1);
         float x = (width - SIDE) / 2.f + u * SIDE - .5f;
         float y = (height - SIDE) / 2.f + t * SIDE - .5f;
-        v[i] = (Vertex){x, y, .5f, 1, 0xffffffff, {{.75f,.75f}, {0,0}, {0,0}}};
+        v[i] = (Vertex){x, y, .5f, 1, 0xffffffff, {{0}}};
+        for (unsigned j = 0; j < b; ++j) v[i].t[j][0] = v[i].t[j][1] = .75f;
         v[i].t[b][0] = u;
         v[i].t[b][1] = t;
-        v[i].t[b+1][0] = middle ? t*(SIDE/4) : .25f;
+        v[i].t[b+1][0] = cancel ? t*(SIDE/4) : .25f;
         v[i].t[b+1][1] = .25f;
     }
-    TRY("Bump FVF", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX3));
-    if (middle) {
-        TRY("Bump base", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)texture));
-        TRY("Base colour", IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
+    TRY("Bump FVF", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX6));
+    for (unsigned j = 0; j < b; ++j) {
+        TRY("Bump base", IDirect3DDevice9_SetTexture(dev, j, (IDirect3DBaseTexture9 *)texture));
+        TRY("Base colour", IDirect3DDevice9_SetTextureStageState(dev, j, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
     }
     TRY("Bump source", IDirect3DDevice9_SetTexture(dev, b, (IDirect3DBaseTexture9 *)dependent_bump));
     TRY("Displacement", IDirect3DDevice9_SetTextureStageState(dev, b, D3DTSS_COLOROP, D3DTOP_BUMPENVMAP));
     TRY("Bump U", IDirect3DDevice9_SetTextureStageState(dev, b, D3DTSS_BUMPENVMAT00,
-                                                       middle ? 0xbe800000 : 0x3e800000)); // -/+ .25
+                                                       cancel ? 0xbe800000 : 0x3e800000)); // -/+ .25
     TRY("Bump target", IDirect3DDevice9_SetTexture(dev, b+1, (IDirect3DBaseTexture9 *)dependent_map));
     TRY("Select mip", IDirect3DDevice9_SetTextureStageState(dev, b+1, D3DTSS_COLOROP, D3DTOP_SELECTARG1));
     TRY("Point mip", IDirect3DDevice9_SetSamplerState(dev, b+1, D3DSAMP_MIPFILTER, D3DTEXF_POINT));
@@ -147,8 +149,8 @@ static BOOL prepare_dependent(unsigned pass)
         D3DSIO_TEXREG2RGB,0xb00f0001,0xb0e40000, D3DSIO_MOV,0x800f0000,0xb0e40001, D3DPS_END()
     };
     const DWORD *code = pass == MIP_PLANE ? plane : pass == MIP_CUBE ? cube : rgb;
-    if (pass == BUMP_FIRST || pass == BUMP_MIDDLE) {
-        if (!prepare_bump_mip(pass == BUMP_MIDDLE)) return FALSE;
+    if (pass >= BUMP_FIRST) {
+        if (!prepare_bump_mip(pass == BUMP_MIDDLE || pass == BUMP_SIX)) return FALSE;
     } else TRY("Dependent ps_1_x", IDirect3DDevice9_CreatePixelShader(dev, code, &dependent_ps));
     if (pass != MIP_CUBE && pass != MIP_RGB)
         TRY("Dependent 2D", IDirect3DDevice9_CreateTexture(dev, 8, 8, 4, 0, D3DFMT_A8R8G8B8,

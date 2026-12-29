@@ -1730,6 +1730,11 @@ int main(void)
         for (unsigned path = 0; path < 6; ++path)
             bump_mips(mode, path);
     puts("RS-GPU: 55296 fixed-function bump mip samples exact including projected and indexed replay");
+    for (unsigned mode = 0; mode < 12; ++mode) {
+        mesh_bump_mips(mode, false);
+        mesh_bump_mips(mode, true);
+    }
+    puts("RS-GPU: four- and six-stage bump mips, 24 projected and 1536 indexed samples exact including replay");
     mesh_adjacent_mips();
     for (unsigned i = 0; i < 8; ++i) mesh_program_mips(i & 3, i & 4);
     for (unsigned mode = STEP_AR; mode < STEP_PROGRAMS; ++mode) {

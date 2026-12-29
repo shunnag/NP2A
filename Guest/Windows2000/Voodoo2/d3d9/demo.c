@@ -45,7 +45,7 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        PS30_GOURAUD, PS30_SPECULAR, PS30_CLIP, PS30_NOCLIP, PS30_POINT, PS30_CENTER, PS30_BARE, PS30_SPRITE, PS30_PLAIN,
        HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP,
        FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP,
-       SPRITE_FIXED, SPRITE_SIZE, MIP_PLANE, MIP_CUBE, MIP_RGB, BUMP_FIRST, BUMP_MIDDLE };
+       SPRITE_FIXED, SPRITE_SIZE, MIP_PLANE, MIP_CUBE, MIP_RGB, BUMP_FIRST, BUMP_MIDDLE, BUMP_FOUR, BUMP_SIX };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -246,7 +246,7 @@ static BOOL check(unsigned pass)
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
             if (pass == SPRITE_FIXED || pass == SPRITE_SIZE) rgb = colors[0][(y & 2) + ((x >> 1) & 1)];
-            else if (pass == BUMP_MIDDLE) rgb = x < SIDE/2 ? 0x00ff00 : 0xff0000;
+            else if (pass == BUMP_MIDDLE || pass == BUMP_SIX) rgb = x < SIDE/2 ? 0x00ff00 : 0xff0000;
             else if (pass >= MIP_PLANE) rgb = x < SIDE/2 ? 0xff0000 : 0x00ff00;
             else if (pass >= FP_SIGNED) rgb = cxv8u8 ? cx_color(pass, x) :
                                         snorm ? snorm_color(pass, x, y) :
@@ -491,7 +491,7 @@ static BOOL mode(IDirect3D9 *api)
     static const unsigned fp_tests[] = {FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned norm_tests[] = {CHANNELS, FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_CUBE,
                                           FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
-    static const unsigned bump_tests[] = {BUMP_FIRST, BUMP_MIDDLE, FLAT, SCREEN, INDEXED, PROGRAM};
+    static const unsigned bump_tests[] = {BUMP_FIRST, BUMP_MIDDLE, BUMP_FOUR, BUMP_SIX, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned sprite_tests[] = {SPRITE_FIXED, SPRITE_SIZE, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned psmip_tests[] = {MIP_PLANE, MIP_CUBE, MIP_RGB, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned cubenpot_tests[] = {
@@ -564,7 +564,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
         BOOL ok = pass == SPRITE_FIXED || pass == SPRITE_SIZE ? draw_sprites(pass == SPRITE_SIZE) :
-                  pass == BUMP_FIRST || pass == BUMP_MIDDLE ? draw_bump_mip(pass == BUMP_MIDDLE) :
+                  pass >= BUMP_FIRST ? draw_bump_mip(pass) :
                   pass >= MIP_PLANE ? draw_dependent(pass) :
                   pass >= FP_SIGNED ? draw_fp(pass) :
                   pass >= HLSL_LIGHT ? draw_hlsl(pass) :
@@ -1018,7 +1018,7 @@ void start(void)
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
                       fpmrt ? "\r\nMixed FP16 and FP32 render targets and write masks" :
                       fprt ? "\r\nFP16 and FP32 render targets and texture sampling" :
-                      bumpmip ? "\r\nBump mapped mips, first and middle stage, add and cancel" :
+                      bumpmip ? "\r\nBump mips in 2, 3, 4 and 6 stages, add and cancel" :
                       sprites ? "\r\n24,576 point sprites, fixed and per-vertex size, Z overlap" :
                       psmip ? "\r\nDependent mips, TEXM3x2, TEXM3x3 and TEXREG2RGB" :
                       cubenpot ? "\r\n13x13 cubes, generated mips and 12x12 DXT1-5 updates" :

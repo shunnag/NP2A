@@ -333,7 +333,7 @@
                         if (j < 4) levels[j] = lod;
                         else upper[j-4] = lod;
                     }
-                    rs8_ps_cascade(ram, ps, q[0].t, levels, grad, upper, &src, v.secondary);
+                    rs8_ps_cascade(ram, ps, q[0].t, levels, grad, upper, &src, v.secondary, q[1].t, q[2].t);
                 }
             } else {
                 float4 tc[4] = {v.t0, v.t1, v.t2, v.t3};
