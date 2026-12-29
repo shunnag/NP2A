@@ -1325,7 +1325,23 @@ static void warm_reset(unsigned expected, RS8MetalTiming *prior)
     assert(rs8_metal_pipeline_count() == 0);
 }
 
-static void warm_draw(RS8Workspace *w)
+extern void rs8_metal_test_gate(void (*hook)(void *, bool), void *context);
+
+typedef struct {
+    dispatch_semaphore_t arrived, resume;
+    long expired;
+    unsigned steps;
+} WarmStages;
+
+static void hold_stage(void *context, bool projected)
+{
+    WarmStages *s = context;
+    assert(projected == (bool)(s->steps++ & 1));
+    dispatch_semaphore_signal(s->arrived);
+    s->expired |= dispatch_semaphore_wait(s->resume, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC));
+}
+
+static void warm_draw(RS8Workspace *w, bool reset)
 {
     enum { W = 128, H = 128, N = 16*16 };
     typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
@@ -1352,39 +1368,90 @@ static void warm_draw(RS8Workspace *w)
     RS8Target r;
     assert(rs8_target(&r, NULL, 1, &d, q));
     RS8Stats before = rs8_stats;
-    // Keep the group busy even with a hot shader cache. Retain it
-    // separately in case a blocking map releases the owner reference.
+    // Stop either side of the release store, even with a hot driver cache.
+    WarmStages stages = {.arrived = dispatch_semaphore_create(0), .resume = dispatch_semaphore_create(0)};
+    rs8_metal_test_gate(hold_stage, &stages);
+    rs8_metal_warm();
+    rs8_metal_warm();
+    assert(!dispatch_semaphore_wait(stages.arrived, dispatch_time(DISPATCH_TIME_NOW, 60*NSEC_PER_SEC)));
+    if (reset) {
+        // Cancel between the generation check and publication. The late
+        // store must not make either the old workspace or the next one
+        // available while the replacement still needs its own join.
+        rs8_metal_close();
+        rs8_metal_warm();
+        dispatch_semaphore_signal(stages.resume);
+        assert(!dispatch_semaphore_wait(stages.arrived, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)));
+        assert(!rs8_metal_map(w));
+        dispatch_semaphore_signal(stages.resume);
+        assert(!dispatch_semaphore_wait(stages.arrived, dispatch_time(DISPATCH_TIME_NOW, 60*NSEC_PER_SEC)));
+    }
     dispatch_group_t group = rs8_metal_test_group();
     assert(group);
     dispatch_retain(group);
-    WarmGate gate = {.finish = dispatch_semaphore_create(0)};
-    dispatch_group_async_f(group, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), &gate, hold_build);
     uint64_t t = now();
     assert(rs8_issue(&d, NULL, 1) == ND2_OK);
-    bool pending = rs8_pending();
     uint64_t dt = now() - t;
-    dispatch_semaphore_signal(gate.finish);
-    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
-    dispatch_release(group);
-    dispatch_release(gate.finish);
-    printf("RS-GPU first draw: queued=%u timeout=%u %.3f ms\n", pending, !!gate.expired, dt*1.e-6);
-    assert(!pending && !gate.expired && rs8_metal_map(w));
-    assert(rs8_stats.direct == before.direct + 2*N);
-    // Keep the same surface. Every other point must now fail depth
-    // against the CPU result. The others must be overwritten by Metal.
+    assert(!rs8_pending() && rs8_stats.direct == before.direct + 2*N);
+    dispatch_semaphore_signal(stages.resume);
+    assert(!dispatch_semaphore_wait(stages.arrived, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)));
+    RS8MeshArena arena;
+    assert(rs8_metal_map(w) && !rs8_metal_mesh_map(&arena));
+    extern unsigned rs8_metal_pipeline_count(void);
+    assert(!rs8_metal_pipeline_count());
+    // The point path must still expand sprites on the CPU. Render them
+    // on Metal, keeping the depth written by the first CPU draw.
     for (unsigned i = 0; i < N; ++i) {
         v[i].z = i & 1 ? .75f : .25f;
         v[i].color = 0xff3377dd;
     }
     assert(rs8_issue(&d, NULL, 1) == ND2_OK && rs8_pending());
     rs8_flush();
-    assert(rs8_stats.points == before.points + N && rs8_stats.replays == before.replays &&
-           rs8_stats.refused == before.refused);
+    assert(rs8_stats.points == before.points && rs8_stats.metal == before.metal + 2*N &&
+           rs8_stats.replays == before.replays && rs8_stats.refused == before.refused);
     for (unsigned i = 0; i < N; ++i) {
         unsigned at = (unsigned)v[i].y*r.view[0].stride + (unsigned)v[i].x;
         assert((r.view[0].xrgb[at] & 0xffffff) == (i & 1 ? 0xcc3333 : 0x3377dd));
         assert(r.view[0].depth[at] == rs8_z(i & 1 ? .5f : .25f));
     }
+    // Both projected ps_2_0 paths must be usable without mesh shaders.
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        compute_only = pass != 0;
+        cube_span_metal8(CUBE_PS20, 0, false);
+        assert(rs8_stats.metal == before.metal + 2*N + 24*(pass + 1));
+    }
+    compute_only = false;
+    if (reset) rs8_metal_close();
+    dispatch_semaphore_signal(stages.resume);
+    dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+    dispatch_release(group);
+    if (reset) {
+        dispatch_group_t retiring = rs8_metal_test_group();
+        if (retiring) dispatch_group_wait(retiring, DISPATCH_TIME_FOREVER);
+        assert(!rs8_metal_pipeline_count());
+    } else {
+        // Native points must now use the same depth surface.
+        assert(rs8_metal_mesh_map(&arena));
+        for (unsigned i = 0; i < N; ++i) {
+            v[i].z = .375f;
+            v[i].color = 0xff44dd22;
+        }
+        assert(rs8_issue(&d, NULL, 1) == ND2_OK && rs8_pending());
+        rs8_flush();
+        assert(rs8_stats.points == before.points + N && rs8_stats.replays == before.replays &&
+               rs8_stats.refused == before.refused);
+        for (unsigned i = 0; i < N; ++i) {
+            unsigned at = (unsigned)v[i].y*r.view[0].stride + (unsigned)v[i].x;
+            assert((r.view[0].xrgb[at] & 0xffffff) == (i & 1 ? 0x44dd22 : 0x3377dd));
+            assert(r.view[0].depth[at] == rs8_z(i & 1 ? .375f : .25f));
+        }
+    }
+    rs8_metal_test_gate(NULL, NULL);
+    dispatch_release(stages.arrived);
+    dispatch_release(stages.resume);
+    printf("RS-GPU first draw: CPU to projected to %s, timeout=%u %.3f ms\n",
+           reset ? "reset" : "points", !!stages.expired, dt*1.e-6);
+    assert(!stages.expired && stages.steps == (reset ? 4u : 2u));
     free(input);
     free(d.pixels);
     free(d.gpu);
@@ -1413,11 +1480,12 @@ int main(void)
     rs8_metal_close();
     warm_reset(pipelines, &timing);
     for (unsigned reset = 0; reset < 8; ++reset) {
-        rs8_metal_warm();
-        rs8_metal_warm();
         if (reset & 1) {
-            warm_draw(&w);
-            assert(rs8_metal_pipeline_count() == pipelines);
+            warm_draw(&w, reset & 2);
+            assert(rs8_metal_pipeline_count() == (reset & 2 ? 0 : pipelines));
+        } else {
+            rs8_metal_warm();
+            rs8_metal_warm();
         }
         rs8_metal_close();
         dispatch_group_t retiring = rs8_metal_test_group();

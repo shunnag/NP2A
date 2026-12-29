@@ -218,7 +218,8 @@ bool rs8_metal_mesh_map(RS8MeshArena *a)
 {
     @autoreleasepool {
         RS8Workspace map;
-        if (!rs8_metal_map(&map) || !rs8_target_image || !rs8_mesh_pipeline) return false;
+        // A mapped workspace only guarantees the projected pipelines.
+        if (!rs8_metal_map(&map) || !rs8_target_image || !rs8_build_done() || !rs8_mesh_pipeline) return false;
         if (!rs8_mesh_data)
             rs8_mesh_data = [queue.device newBufferWithLength:RS8_MESH_BYTES options:MTLResourceStorageModeShared];
         if (!rs8_mesh_uniforms)
@@ -239,7 +240,7 @@ static unsigned rs8_material_pipeline(const RS8Material *, unsigned, const RS8Re
 static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Region *r, bool defer)
 {
     @autoreleasepool {
-        if (!count || count > RS8_MATERIALS || !rs8_mesh_pipeline ||
+        if (!count || count > RS8_MATERIALS || !rs8_build_done() || !rs8_mesh_pipeline ||
             !rs8_mesh_data || !rs8_mesh_uniforms || !rs8_target_image) return false;
         if (r->left || r->top || r->tiled || r->cards != 1 ||
             (r->faces && !rs8_metal_triangles(r))) return false;
