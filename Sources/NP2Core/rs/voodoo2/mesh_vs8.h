@@ -319,9 +319,15 @@
                     for (uint j = 0; j < ps->program.addressing; ++j) {
                         device const RS8PSMap &map = ps->map[j];
                         if (!rs8_ps14_vary(&map)) continue;
-                        if (map.stage.minFilter > 3)
-                            grad[j] = rs8_quad_gradient(float4(1,0,0,1), q[0].t[j].xy, q[1].t[j].xy, q[2].t[j].xy);
-                        float lod = rs8_ps_lod(&map, float4(1,0,0,1), q[0].t[j], q[1].t[j], q[2].t[j]);
+                        float lod;
+                        if (rs8_direct_cube(ps, j)) {
+                            float4 t = q[0].t[j];
+                            lod = rs8_direction_lod(&map, t, q[1].t[j] - t, q[2].t[j] - t, grad + j);
+                        } else {
+                            if (map.stage.minFilter > 3)
+                                grad[j] = rs8_quad_gradient(float4(1,0,0,1), q[0].t[j].xy, q[1].t[j].xy, q[2].t[j].xy);
+                            lod = rs8_ps_lod(&map, float4(1,0,0,1), q[0].t[j], q[1].t[j], q[2].t[j]);
+                        }
                         if (j < 4) levels[j] = lod;
                         else upper[j-4] = lod;
                     }
@@ -333,9 +339,14 @@
                 float4 lod = float4(0.f);
                 for (uint j = 0; j < 4; ++j) {
                     if (!all(abs(tc[j]) <= 0x1p27f)) return pixel;
-                    if (ps->program.samples & (1u << j))
-                        lod[j] = ps->map[j].depth ? rs8_volume_lod(ps->map+j, grad[j], dzx[j], dzy[j]) :
-                                 vsLod(grad[j], ps->map[j].face[0], ps->map[j].stage);
+                    if (!(ps->program.samples & (1u << j))) continue;
+                    device const RS8PSMap &map = ps->map[j];
+                    if (rs8_direct_cube(ps, j) && rs8_ps14_vary(&map)) {
+                        float4 dx = float4(grad[j].xy, dzx[j], 0.f);
+                        float4 dy = float4(grad[j].zw, dzy[j], 0.f);
+                        lod[j] = rs8_direction_lod(&map, tc[j], dx, dy, grad + j);
+                    } else lod[j] = map.depth ? rs8_volume_lod(&map, grad[j], dzx[j], dzy[j]) :
+                                               vsLod(grad[j], map.face[0], map.stage);
                 }
                 if (!rs8_ps_pixel(ram, ps, tc, lod, grad, &src, v.secondary, &shaderDepth)) return pixel;
             }

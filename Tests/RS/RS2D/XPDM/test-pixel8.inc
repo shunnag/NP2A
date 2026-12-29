@@ -2,6 +2,44 @@
 // an end-to-end cubemap lookup through the guest-address interface.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include "test-pixel14.inc"
+#include "test-cube-lod.inc"
+
+// Crossing a seam should still read red. A two-texel step should
+// read green. Scaling a direction alone must keep the original level.
+static void test_cube_lod8(void)
+{
+    uint16_t pixels[6*88];
+    cube_levels8(pixels);
+    const uint8_t *ram = (const uint8_t *)pixels;
+    for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode) {
+        RS8PS20State s = {0};
+        cube_program8(&s, mode, 0);
+        for (unsigned side = 0; side < 6; ++side) for (unsigned i = 0; i < 3; ++i) {
+            RS8Color a = {0,0,0,1};
+            a[side/2] = (side & 1) ? -1.f : 1.f;
+            unsigned minor = side < 4 ? 2 : 0;
+            if (!i) a[minor] = 63.f/64;
+            RS8Color b = a;
+            if (!i) b[minor] = 65.f/64;
+            if (i == 1) b[minor] = .5f;
+            if (i == 2) b *= 1.5f;
+            if (mode == CUBE_PROJECT) b *= 2.f;
+            for (unsigned axis = 0; axis < 2; ++axis) {
+                RS8PSFace face = {0};
+                RS8Color w = {1,0,0,0}, step = {1,0,0,1}, zero = {0}, got = {0};
+                float depth = -1.f;
+                face.v[0].t[0] = face.v[2-axis].t[0] = a;
+                face.v[1+axis].t[0] = b;
+                if (s.base.model20)
+                    assert(rs8_ps20_fragment(ram, &s, &face, w, &got, zero, 1, step, &depth, (RS8PS20Steps){0}));
+                else assert(rs8_ps_fragment_at(ram, &s.base, &face, w, &got, zero, 1, step, &depth, 0));
+                assert(got.x == (i != 1) && got.y == (i == 1) && !got.z && got.w == 1);
+            }
+        }
+    }
+    puts("RS-GPU cube LOD: six faces, projected axes, dependent reads and radial changes OK");
+}
+
 static void check_mip8(void)
 {
     // Compare to the double-precision definition across all mip
@@ -46,6 +84,7 @@ static void check_mip8(void)
 static void ps_math(void)
 {
     ps_math14();
+    test_cube_lod8();
     check_mip8();
     // Two encodings for -1, independent signs and RGBA order.
     RS8Color normal = rs8_delta(0x007f8180u, RS8_Q8W8V8U8);

@@ -583,7 +583,7 @@ def main():
                          "Sources/NP2Core/rs/voodoo2/centroid8.h", "Tests/RS/RS2D/XPDM/test-metal-centroid.inc",
                          "Tests/RS/RS2D/XPDM/pixels20.inc", "Tests/RS/RS2D/XPDM/test-pixel20.inc",
                          "Tests/RS/RS2D/XPDM/test-metal-ps20.inc", "Tests/RS/RS2D/XPDM/test-pixel2b.inc",
-                         "Tests/RS/RS2D/XPDM/test-pixel2a.inc",
+                         "Tests/RS/RS2D/XPDM/test-pixel2a.inc", "Tests/RS/RS2D/XPDM/test-cube-lod.inc",
                          "Tests/RS/RS2D/XPDM/test-pixel-flow20.inc",
                          "Tests/RS/RS2D/XPDM/test-pixel-dynamic20.inc",
                          "Sources/NP2Core/rs/voodoo2/volume8.h", "Sources/NP2Core/rs/voodoo2/volume_math8.h",

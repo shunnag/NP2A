@@ -157,6 +157,63 @@ static inline unsigned rs8_ps_cube(RS8Color t, PS_LOCAL RS8UV *st)
     return face;
 }
 
+// Project both direction gradients onto the face chosen by this lane.
+// Subtracting UVs on different faces would see a whole texture at a seam.
+// Differentiating (minor / abs(major) + 1) / 2 keeps a radial change
+// from spuriously selecting a smaller mip level.
+static inline RS8UV rs8_cube_step(unsigned side, RS8Color t, RS8UV uv, RS8Color d)
+{
+    PS_MATH
+    float major = PS_ABS(t[side >> 1]);
+    RS8UV step = {0.f, 0.f};
+    if (!(major > 1.e-25f)) return step;
+    float sign = side & 1 ? -1.f : 1.f;
+    step.x = side < 2 ? -sign * d.z : side < 4 ? d.x : sign * d.x;
+    step.y = side < 2 || side >= 4 ? -d.y : sign * d.z;
+    float dm = sign * d[side >> 1];
+    return (step * .5f - (uv - .5f) * dm) / major;
+}
+
+static inline RS8Color rs8_cube_gradient(unsigned side, RS8Color t, RS8UV uv, RS8Color dx, RS8Color dy)
+{
+    RS8Color g;
+    g.xy = rs8_cube_step(side, t, uv, dx);
+    g.zw = rs8_cube_step(side, t, uv, dy);
+    return g;
+}
+
+static inline float rs8_map_lod(PS_SHARED const RS8PSMap *m, RS8Color g)
+{
+    PS_MATH
+    RS8UV size = {(float)m->face[0].width, (float)m->face[0].height};
+    RS8UV dx = g.xy * size, dy = g.zw * size;
+    float x = dx.x*dx.x + dx.y*dx.y, y = dy.x*dy.x + dy.y*dy.y;
+    return rs8_footprint_lod(x > y ? x : y);
+}
+
+// A legacy tex instruction or an unmodified cascade stage samples the
+// interpolated direction. Dependent instructions may replace it entirely.
+static inline int rs8_direct_cube(PS_SHARED const RS8PSState *m, unsigned j)
+{
+    if (!(m->cubes & (1u << j))) return 0;
+    if (!m->program.count)
+        return !j || (m->map[j-1].stage.color != 22 && m->map[j-1].stage.color != 23);
+    for (unsigned k = 0; k < m->program.addressing; ++k) {
+        PS_SHARED const RS8PSInstruction *i = m->program.inst + k;
+        if (i->op == 66 && (i->dst & 255) == j + 2) return 1;
+    }
+    return 0;
+}
+
+static inline float rs8_direction_lod(PS_SHARED const RS8PSMap *m, RS8Color t, RS8Color dx, RS8Color dy,
+                                       PS_LOCAL RS8Color *g)
+{
+    RS8UV uv;
+    unsigned side = rs8_ps_cube(t, &uv);
+    *g = rs8_cube_gradient(side, t, uv, dx, dy);
+    return rs8_map_lod(m, *g);
+}
+
 // Indexed and projected draws use the same texture cascade. Five
 // or six stages use the upper pair of LOD values.
 static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
@@ -342,17 +399,27 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
         tc[j] = rs8_ps14_coord(f, j, weights, perspective, step, 0);
         grad[j] = PS_SPLAT(0.f);
         unsigned count = (m->projection >> (3*j)) & 7u;
-        if (!PS_DIRECT && count) {
+        int cube = !PS_DIRECT && rs8_direct_cube(m, j);
+        if (!PS_DIRECT && (count || cube)) {
             PS_SHARED const RS8PSMap *map = m->map + j;
-            tc[j] = rs8_project_texture(tc[j], count);
-            // Dividing a derivative by the local q would miss changes
-            // to q itself. Divide both neighbours of the aligned quad.
+            if (count) tc[j] = rs8_project_texture(tc[j], count);
+            // Divide the neighbours before measuring the footprint:
+            // q may vary even for a triangle with constant RHW.
             if ((m->program.samples & (1u << j)) && rs8_ps14_vary(map)) {
-                RS8Color dx = rs8_project_texture(rs8_ps14_coord(f, j, weights, perspective, step, 1), count);
-                RS8Color dy = rs8_project_texture(rs8_ps14_coord(f, j, weights, perspective, step, 2), count);
-                RS8Color axes = {1.f, 0.f, 0.f, 1.f};
-                grad[j] = rs8_quad_gradient(axes, tc[j].xy, dx.xy, dy.xy);
-                float level = rs8_ps_lod(map, axes, tc[j], dx, dy);
+                RS8Color dx = rs8_ps14_coord(f, j, weights, perspective, step, 1);
+                RS8Color dy = rs8_ps14_coord(f, j, weights, perspective, step, 2);
+                if (count) {
+                    dx = rs8_project_texture(dx, count);
+                    dy = rs8_project_texture(dy, count);
+                }
+                float level;
+                if (cube)
+                    level = rs8_direction_lod(map, tc[j], dx - tc[j], dy - tc[j], grad + j);
+                else {
+                    RS8Color axes = {1.f, 0.f, 0.f, 1.f};
+                    grad[j] = rs8_quad_gradient(axes, tc[j].xy, dx.xy, dy.xy);
+                    level = rs8_ps_lod(map, axes, tc[j], dx, dy);
+                }
                 if (j < 4) lod[j] = level;
                 else high[j-4] = level;
             }

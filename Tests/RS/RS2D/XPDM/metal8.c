@@ -1430,6 +1430,9 @@ int main(void)
         volume_program(i%4, 1 + (i/4)%5, (i/20)%2, i >= 40, 0, 0, false, true);
     puts("RS-GPU 11x7x19 volumes: 81920 pixels, five W modes, point, linear and replay exact");
     volume_formats();
+    for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode)
+        for (unsigned i = 0; i < 6; ++i) cube_lod_metal8(mode, i%3, i >= 3);
+    puts("RS-GPU cube LOD: 4608 seam, Z and radial samples exact on Metal and replay");
     puts("RS-GPU volumes: 122880 pixels, five W modes, depth-only LOD and replay exact");
     puts("RS-GPU: ps_2_0 MRT colour masks, blend, TEXKILL, counts and failed GPU recovery OK");
     puts("RS-GPU occlusion after TEXKILL, 6144 samples exact on CPU, Metal and failed submissions");

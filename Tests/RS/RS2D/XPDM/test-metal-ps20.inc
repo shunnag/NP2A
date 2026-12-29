@@ -2,6 +2,52 @@
 // use the old coordinates of every helper lane, even after the source
 // textures and program have been overwritten for a later frame.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#include "test-cube-lod.inc"
+
+// Keep each direction inside one implicit quad or cross a seam in the
+// middle of it. Also vary only Z (two texels) and only the vector length.
+static void cube_lod_metal8(unsigned mode, unsigned sample, bool replay)
+{
+    enum { W=32, H=4 };
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.version=RS8_VERSION_XRGB, .size=sizeof q, .cards=1,
+                   .width=W, .height=H, .count=2, .style={.cull=1, .shade=2}};
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    RS8PS20State s = {0};
+    cube_program8(&s, mode, XPDM_HEAP);
+    uint16_t *pixels = (uint16_t *)((uint8_t *)d.pixels + XPDM_HEAP);
+    cube_levels8(pixels);
+    RS8PSFace faces[2] = {0};
+    RS8Vertex v[6];
+    uint32_t seed = state;
+    quad(v, 0, 0, W, H, 1);
+    state = seed;
+    for (unsigned i = 0; i < 6; ++i) {
+        RS8Color t = {1, 0, 0, 1};
+        if (!sample) t.z = 1.f + (v[i].x - 14.5f)/64;
+        if (sample == 1) t.z = (v[i].y - 1.5f)*.5f;
+        if (sample == 2) t.x += v[i].x*.5f;
+        faces[i/3].v[i%3].t[0] = t;
+    }
+    for (unsigned i = 0; i < 2; ++i) assert(rs8_ps_coords(&s.base, v + 3*i, faces+i));
+    RS8PSBatch batch = {.position=v, .face=faces, .visible=2, .capacity=2};
+    assert(rs8_ps_enqueue(&target, &s.base, &batch));
+    memset(pixels, 0xee, 6*176);
+    fail = replay;
+    failed = false;
+    rs8_flush();
+    fail = false;
+    assert(failed == replay);
+    for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned got = target.view[0].xrgb[y * ND2_GPU_PITCH + x] & 0xffffff;
+        assert(got == (sample == 1 ? 0x00ff00u : 0xff0000u));
+    }
+    free(d.pixels);
+    free(d.gpu);
+}
+
 static void pixel_program20(bool replay, bool wide, bool two_sided, bool srgb, bool aniso, bool counted,
                             bool mrt, unsigned extended)
 {

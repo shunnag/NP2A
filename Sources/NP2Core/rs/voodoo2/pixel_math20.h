@@ -203,22 +203,6 @@ static inline RS8Color rs8_ps20_alu(unsigned op, RS8Color a, RS8Color b, RS8Colo
     }
 }
 
-// Project caller-provided cubemap gradients onto the face chosen by t.
-// Differentiating (minor / abs(major) + 1) / 2 keeps a radial change
-// from spuriously selecting a smaller mip level.
-static inline RS8UV rs8_ps20_cube_step(unsigned side, RS8Color t, RS8UV uv, RS8Color d)
-{
-    PS_MATH
-    float major = PS_ABS(t[side >> 1]);
-    RS8UV step = {0.f, 0.f};
-    if (!(major > 1.e-25f)) return step;
-    float sign = side & 1 ? -1.f : 1.f;
-    step.x = side < 2 ? -sign * d.z : side < 4 ? d.x : sign * d.x;
-    step.y = side < 2 || side >= 4 ? -d.y : sign * d.z;
-    float dm = sign * d[side >> 1];
-    return (step * .5f - (uv - .5f) * dm) / major;
-}
-
 // Resolve coordinates before any write. Both texld r0,r0,sN and
 // derivatives of a dependent lookup can otherwise see a newer lane.
 PS_COORD_TEMPLATE
@@ -250,28 +234,21 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
         float lod = level && PS_ABS(coord[j].w) <= 1.e30f ? coord[j].w : 0.f;
         RS8Color g = PS_SPLAT(0.f);
         if (vary) {
-            float zx, zy;
+            RS8Color dx, dy;
             if (gradients) {
-                RS8Color dx = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[1]);
-                RS8Color dy = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[2]);
-                g.xy = cube ? rs8_ps20_cube_step(side[j], coord[j], uv[j], dx) : dx.xy;
-                g.zw = cube ? rs8_ps20_cube_step(side[j], coord[j], uv[j], dy) : dy.xy;
-                zx = dx.z;
-                zy = dy.z;
+                dx = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[1]);
+                dy = rs8_ps20_arg(m, f, w, perspective, grid, r, j, i->src[2]);
             } else {
                 unsigned a = lanes == 4 ? j : 0;
-                g.xy = uv[a ^ 1] - uv[a];
-                g.zw = uv[a ^ 2] - uv[a];
-                zx = coord[a ^ 1].z - coord[a].z;
-                zy = coord[a ^ 2].z - coord[a].z;
+                dx = coord[a ^ 1] - coord[a];
+                dy = coord[a ^ 2] - coord[a];
             }
-            if (s->depth) lod = rs8_volume_lod(s, g, zx, zy);
+            if (cube) g = rs8_cube_gradient(side[j], coord[j], uv[j], dx, dy);
             else {
-                RS8UV size = {(float)s->face[0].width, (float)s->face[0].height};
-                RS8UV dx = g.xy * size, dy = g.zw * size;
-                float x = dx.x*dx.x + dx.y*dx.y, y = dy.x*dy.x + dy.y*dy.y;
-                lod = rs8_footprint_lod(x > y ? x : y);
+                g.xy = dx.xy;
+                g.zw = dy.xy;
             }
+            lod = s->depth ? rs8_volume_lod(s, g, dx.z, dy.z) : rs8_map_lod(s, g);
         }
         float bias = control == 2 ? coord[j].w : 0.f;
         RS8Color c = rs8_ps_filter(ram, s, side[j], uv[j], coord[j].z, lod, g, bias);

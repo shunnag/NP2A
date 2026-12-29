@@ -58,9 +58,7 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
         int vary = i->op == 66 && (tmu || rs8_ps14_vary(s));
         // Evaluate the two adjacent lanes only when filter choice
         // depends on the footprint. Project before measuring it.
-        RS8UV uv[3];
-        float z[3];
-        unsigned face = 0;
+        RS8Color coord[3];
         for (unsigned j = 0; j < (vary ? 3u : 1u); ++j) {
             unsigned which = vary ? j : lane;
             RS8Color t = reg < 6 ? saved[which].r[reg] :
@@ -79,18 +77,24 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
                 if (which == 0) return 0;
                 t = PS_SPLAT(0.f);
             }
-            uv[j] = t.xy;
-            z[j] = t.z;
-            if (m->cubes & (1u << dst)) {
-                unsigned side = rs8_ps_cube(t, uv + j);
-                if (which == lane) face = side;
-            }
+            coord[j] = t;
         }
         if (i->op == 66) {
-            RS8Color unit = {1.f, 0.f, 0.f, 1.f};
-            float lod = vary ? rs8_quad_lod(unit, uv[0], uv[1], uv[2], s->face[0].width, s->face[0].height) : 0.f;
-            if (vary && s->depth)
-                lod = rs8_volume_lod(s, rs8_quad_gradient(unit, uv[0], uv[1], uv[2]), z[1]-z[0], z[2]-z[0]);
+            unsigned at = vary ? lane : 0;
+            RS8UV uv = coord[at].xy;
+            int cube = (m->cubes >> dst) & 1;
+            unsigned face = cube ? rs8_ps_cube(coord[at], &uv) : 0;
+            RS8Color g = PS_SPLAT(0.f);
+            float lod = 0.f;
+            if (vary) {
+                RS8Color dx = coord[1] - coord[0], dy = coord[2] - coord[0];
+                if (cube) g = rs8_cube_gradient(face, coord[at], uv, dx, dy);
+                else {
+                    g.xy = dx.xy;
+                    g.zw = dy.xy;
+                }
+                lod = s->depth ? rs8_volume_lod(s, g, dx.z, dy.z) : rs8_map_lod(s, g);
+            }
             // Helper lanes lie one step across the aligned pair in X or Y.
             unsigned cell = phase ^ (lane == 2 ? 4u : lane);
             if (tmu) {
@@ -98,17 +102,13 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
                 // per-fragment factors. Recompute them after a phase.
                 RS8TmuSample sample = rs8_tmu_sample(s->stage.color, s->stage.u, s->stage.v,
                     s->stage.mip, PS_MIN_FILTER(s->stage), s->stage.mag, s->face[0].levels - 1, lod, cell);
-                r[dst] = rs8_complete_sample(s->face[0].format, PS_FILTER_MIP(ram, s, uv[lane], sample.mip));
+                r[dst] = rs8_complete_sample(s->face[0].format, PS_FILTER_MIP(ram, s, uv, sample.mip));
                 RS8Color factors = {sample.detail, sample.fraction, 0.f, 0.f};
                 r[4+dst] = factors;
                 continue;
             }
             lod = rs8_mip_lod(s->stage.v, lod, cell);
-            RS8Color g = PS_SPLAT(0.f);
-            if (vary && PS_MIN_FILTER(s->stage) > 3)
-                g = rs8_quad_gradient(unit, uv[0], uv[1], uv[2]);
-            unsigned at = vary ? lane : 0;
-            r[dst] = rs8_ps_filter(ram, s, face, uv[at], z[at], lod, g, 0.f);
+            r[dst] = rs8_ps_filter(ram, s, face, uv, coord[at].z, lod, g, 0.f);
         }
     }
     return 1;

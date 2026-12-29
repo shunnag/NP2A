@@ -111,11 +111,11 @@ static void ps_math2a(void)
         t[side / 2] = side & 1 ? -2.f : 2.f;
         RS8UV uv;
         assert(rs8_ps_cube(t, &uv) == side);
-        RS8UV radial = rs8_ps20_cube_step(side, t, uv, t * -.25f);
+        RS8UV radial = rs8_cube_step(side, t, uv, t * -.25f);
         assert(!radial.x && !radial.y);
         RS8Color step = zero;
         step[side < 2 ? 2 : 0] = 1;
-        RS8UV g = rs8_ps20_cube_step(side, t, uv, step);
+        RS8UV g = rs8_cube_step(side, t, uv, step);
         assert(g.x == (!side || side == 5 ? -.25f : .25f) && g.y == 0.f);
     }
     for (unsigned i = 0; i < 5; ++i) {
