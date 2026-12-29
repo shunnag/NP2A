@@ -101,7 +101,8 @@ static struct {
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma;
 #endif
-    BOOL timing, pages;
+    BOOL timing, pages, pixel_stats, stats_incomplete;
+    unsigned raw_writes;
     unsigned page, swap_phase, rotation;
 #ifdef RS_GLIDE21
     struct {
@@ -230,6 +231,7 @@ static void close_device(void)
     release_linear21();
 #endif
     if (end_scene() && g.rotation && !g.lost) select_page(FALSE);
+    if (g.pixel_stats && !g.lost) display_query(RS8_GLIDE_STATS_OFF);
     free_images();
 #ifndef RS_GLIDE3
     guTexMemReset();
@@ -408,6 +410,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
                     display_query(RS8_GLIDE_ALPHA_QUERY) == RS8_GLIDE_ALPHA_REPLY;
     g.color_mask = got_caps && (caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE);
     g.timing = rs && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
+    g.pixel_stats = g.timing && display_query(RS8_GLIDE_STATS_ON) == RS8_GLIDE_STATS_REPLY;
     g.pages = pages && g.timing && display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
     g.gamma_supported = rs && got_caps && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA);
     if (g.gamma_supported) {
@@ -466,7 +469,9 @@ static BOOL available(void)
         if (SUCCEEDED(hr)) {
             g.page = g.swap_phase = 0;
             g.timing = virtual_screen() && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
-            g.rotation = 0;
+            g.rotation = g.raw_writes = 0;
+            g.stats_incomplete = FALSE;
+            g.pixel_stats = g.timing && display_query(RS8_GLIDE_STATS_ON) == RS8_GLIDE_STATS_REPLY;
 #ifdef RS_GLIDE3
             g.swap_history = g.timing && display_query(RS8_GLIDE_HISTORY_ON) == RS8_GLIDE_HISTORY_REPLY;
 #endif

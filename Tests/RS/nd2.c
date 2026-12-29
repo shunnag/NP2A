@@ -1879,6 +1879,8 @@ static void linear_writes(void)
                          ND2_AUTOGEN | ND2_VOLUME_FORMATS | ND2_VS2X | ND2_GLIDE_FOG | ND2_TABLE_FOG | ND2_PS2B));
     put(24, 2);
     assert(bind_linear(p) == ND2_UNSUPPORTED);
+    put(ND2_STATS_CONTROL, ND2_STATS_START);
+    assert(!get(ND2_STATS_CONTROL));
     put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
     blocked = ND2_PAGE;
     assert(bind_linear(p) == ND2_INVALID && !device.lfb.window);
@@ -1928,7 +1930,9 @@ static void linear_writes(void)
     uint16_t *z = (uint16_t *)((uint8_t *)pixels + Z);
     // Reject an inclusive box before either the RGB or depth write.
     // Each neighbouring colour differs in a single byte and still passes.
-    assert(nd2_features4(get(ND2_GPU_FEATURES4), ND2_GLIDE_RANGE));
+    assert(nd2_features4(get(ND2_GPU_FEATURES4), ND2_GLIDE_RANGE | ND2_GLIDE_STATS));
+    put(ND2_STATS_CONTROL, ND2_STATS_START);
+    assert(get(ND2_STATS_CONTROL) == ND2_STATS_START);
     ND2Lfb range = p;
     range.mode = range.write_z = 1;
     range.depth = 0x2345;
@@ -1953,6 +1957,67 @@ static void linear_writes(void)
         rgb[i] = z[i] = 0;
     }
     assert(command(ND2_LFB_END) == ND2_OK);
+    assert(!get(ND2_PIXELS_IN) && get(ND2_CHROMA_FAIL) == 3 && get(ND2_PIXELS_OUT) == 6);
+    // A write that fails all three tests reports only its first failing
+    // stage. Linear writes never add to the triangle input counter.
+    range.test = 4;
+    range.reference = 128;
+    range.right = 3;
+    assert(bind_linear(range) == ND2_OK);
+    z[1] = z[2] = 0xffff;
+    nd2_write(&device, address, 4, 0x00204060);
+    nd2_write(&device, address + 4, 4, 0x00204060);
+    nd2_write(&device, address + 8, 4, 0x80000000);
+    nd2_write(&device, address + 12, 4, 0xff0000ff);
+    assert(get(ND2_Z_FAIL) == 1 && get(ND2_CHROMA_FAIL) == 4 && get(ND2_ALPHA_FAIL) == 1);
+    assert(!get(ND2_PIXELS_IN) && get(ND2_PIXELS_OUT) == 6);
+    z[1] = z[2] = 0;
+    assert(command(ND2_LFB_END) == ND2_OK);
+    put(ND2_STATS_CONTROL, ND2_STATS_STOP);
+    assert(!get(ND2_PIXELS_OUT));
+    // A raw lock must expose the colour and depth already on the page.
+    // Editing Z through a lower-left 555 pair cannot erase green bit 5.
+    ND2Lfb raw = p;
+    raw.version = ND2_LFB_RAW;
+    raw.format = 13;
+    raw.origin = raw.write_z = 1;
+    raw.src = 4;
+    raw.dst = 0;
+    raw.stride = W * 4 + 32;
+    uint32_t raw_row = address + (H - 1) * raw.stride;
+    rgb[0] = 0x0823;
+    z[0] = 0x6543;
+    put(ND2_STATS_CONTROL, ND2_STATS_START);
+    raw.dither = 1;
+    assert(bind_linear(raw) == ND2_INVALID && !device.lfb.window);
+    raw.dither = 0;
+    assert(bind_linear(raw) == ND2_OK);
+    assert(nd2_read(&device, raw_row, 4) == 0x65430403 && !get(ND2_PIXELS_OUT));
+    nd2_write(&device, raw_row, 4, 0xabcd0403);
+    nd2_write(&device, raw_row + 2, 2, 0xabcd);
+    assert(z[0] == 0xabcd && rgb[0] == 0x0823 && get(ND2_PIXELS_OUT) == 2);
+    nd2_write(&device, raw_row, 2, 0x7fe0);
+    assert(z[0] == 0xabcd && rgb[0] == 0xffe0 && get(ND2_PIXELS_OUT) == 3);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    raw.format = 5;
+    raw.layout = 6;
+    raw.write_z = raw.z = raw.z_pitch = 0;
+    rgb[0] = 0x07e0;
+    assert(bind_linear(raw) == ND2_OK && nd2_read(&device, raw_row, 4) == 0xff00ff00);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    raw.format = 15;
+    raw.layout = 7;
+    raw.z = p.z;
+    raw.z_pitch = p.z_pitch;
+    raw.color = raw.pitch = raw.write_rgb = 0;
+    raw.write_z = 1;
+    z[1] = 0x1234;
+    assert(bind_linear(raw) == ND2_OK && nd2_read(&device, raw_row, 4) == 0xcdab3412);
+    nd2_write(&device, raw_row, 2, 0x5678);
+    assert(z[1] == 0x7856 && z[0] == 0xabcd && get(ND2_PIXELS_OUT) == 4);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    z[1] = z[0] = rgb[0] = 0;
+    put(ND2_STATS_CONTROL, ND2_STATS_STOP);
     // Blend black with alpha 128 over RGB565(10,28,25). The 4x4
     // case adds the inverted matrix before multiplication.
     for (unsigned mode = 0; mode <= 2; ++mode) {

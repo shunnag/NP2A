@@ -1256,6 +1256,7 @@ static bool checked_complete(void)
 #include "test-metal-lines8.inc"
 #include "test-metal-polygon8.inc"
 #include "test-metal-frame8.inc"
+#include "test-metal-stats.inc"
 
 int main(void)
 {
@@ -1266,6 +1267,8 @@ int main(void)
     }
     RS8MetalTiming timing = {0};
     rs8_metal_measure(&timing);
+    for (enum StatsPath p = ST_CPU; p <= ST_LATE; ++p) glide_pixel_stats(p);
+    puts("RS-GPU Glide statistics: CPU, compute, both render paths, deferred and replay exact");
     // Exercise synchronous, cancelled-at-reset and asynchronous startup.
     extern unsigned rs8_metal_pipeline_count(void);
     unsigned pipelines = rs8_metal_pipeline_count();

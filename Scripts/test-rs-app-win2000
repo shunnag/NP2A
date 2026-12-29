@@ -321,6 +321,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False,
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False, glide_range=False, glide_texchroma=False,
                  glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
+                 glide_stats_api=0,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False,
                  d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, **probes):
@@ -342,6 +343,8 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         return  # Older apps still provide the on-screen test.
     require(len(rows) == 1, "Expected one RS8 diagnostic interval")
     ends, draws, batches, metal, direct, replays, replayed, refused = map(int, rows[0])
+    stats = re.findall(rb"^RS8 Glide counters starts=(\d+) reads=(\d+)$", (path / "log").read_bytes(), re.M) if glide else []
+    require(len(stats) <= 1, "Unexpected Glide counter intervals")
     n = dx9_counts(probes)
     if game_modes:
         require(not aa and not lockz and not pixel_fog and not any(probes.values()) and glide == glide_early,
@@ -380,6 +383,26 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         frames, per_frame, calls = dx8_layout(boards)[2], 6 * 2 * 32, 12
     faces = frames * per_frame
     minimum_draws = frames * calls
+    if stats:
+        # A constant chroma match used to skip the entire quad. During
+        # measurement it must reach the rasterizer for coverage and Z.
+        if glide_range:
+            faces += frames * 4
+        elif glide_key or glide_pair or glide_mirror:
+            faces += frames * 2
+    if glide_stats_api:
+        require(glide and not game_modes and glide_stats_api in (2, 3, 21) and
+                glide_early == (glide_stats_api == 21) and stats, "Missing Glide pixel counters")
+        starts, reads = map(int, stats[0])
+        contexts = 6 if glide_early else 3
+        # Two resets and initial activation in each context. Glide 3
+        # returns one field per grGet, the other APIs return all five.
+        expected = 12 if glide_early else 90 if glide_stats_api == 3 else 18
+        require(starts == contexts * 3 and reads == expected, "Incomplete Glide pixel counter probe")
+        if not glide_early:
+            faces += 3 * 12
+            minimum_draws += 3 * 5
+        print(f"Glide {glide_stats_api}: {starts} counter starts and resets, {reads} snapshots")
     if unorm or snorm or cx or p8:
         require(d3d9 and sum((unorm, snorm, cx, p8)) == 1 and not (aa or fptex or fprt or any(probes.values()) or lockz or pixel_fog
                 or depth24 or palette or tween or texblend or texargs or premod or lines or polygon or lineaa),
@@ -1708,7 +1731,7 @@ def playback(args, binary, path, profile=None):
                      glide_early=args.glide_api == 21, game_modes=args.game_modes,
                      glide_ncc=args.glide_ncc, glide_palette=args.glide_palette, glide_range=args.glide_range,
                      glide_texchroma=args.glide_texchroma,
-                     glide_legacy=args.glide_legacy,
+                     glide_legacy=args.glide_legacy, glide_stats_api=args.glide_api if args.glide_stats else 0,
                      glide_3df=args.glide_3df, glide_detail=args.glide_detail, glide_multibase=args.glide_multibase,
                      glide_fog=args.glide_fog, glide_dither=args.glide_dither, glide_clip=args.glide_clip,
                      glide_alpha=args.glide_alpha, glide_mp=args.glide_mp,
@@ -1837,6 +1860,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-texchroma", action="store_true", help="check Glide 3 TEXCHROMA before texture filtering")
     p.add_argument("--glide-range", action="store_true", help="check Glide 3 CHROMARANGE, depth and direct writes")
     p.add_argument("--glide-palette", action="store_true", help="check Glide 3 PALETTE6666 and RGB8 switching")
+    p.add_argument("--glide-stats", action="store_true", help="check Glide pixel counter reads and resets")
     p.add_argument("--glide-history", action="store_true", help="check Glide 3 vertical retraces between completed swaps")
     p.add_argument("--glide-scanout", action="store_true", help="check CRT position, pending swaps and intervals 0 to 4")
     p.add_argument("--glide-triple", action="store_true", help="check three-page rotation, visible and hidden contents")
@@ -1952,13 +1976,13 @@ def options(argv=None, *, training=False):
         p.error("--glide-mp requires --glide-api 2 or 21")
     if args.glide_clip and args.glide_api not in (2, 21):
         p.error("--glide-clip requires --glide-api 2 or 21")
-    for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "range", "texchroma", "legacy", "scanout", "history",
+    for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "range", "texchroma", "legacy", "scanout", "history", "stats",
                  "front", "triple", "lfb", "aux16", "pipe", "aa", "dither", "clip", "alpha", "mp"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:
                 p.error(f"--glide-{mode} requires --glide-fd without other Glide probes")
             args.glide_mode = mode
-    if args.glide_api == 21 and args.glide_mode not in ("", "3df", "fog", "aa", "dither", "clip", "alpha", "mp"):
+    if args.glide_api == 21 and args.glide_mode not in ("", "3df", "fog", "aa", "dither", "clip", "alpha", "mp", "stats"):
         p.error("--glide-api 21 uses a dedicated test without other Glide probes")
     if args.glide_smooth:
         if args.glide_fd is None or args.glide_api not in (3, 21) or args.glide_mode:

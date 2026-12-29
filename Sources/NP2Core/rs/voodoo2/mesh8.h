@@ -355,7 +355,7 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
     const RS8MeshBackup *saved = rs8_mesh_backup + i;
     // The original sample plane is already selected. Preserve both
     // the coverage offset and the interpolation location for replay.
-    unsigned pass = a->region.features >> RS8_POSITION_SHIFT;
+    unsigned pass = rs8_region_pass(&a->region);
     const RS8MeshDraw *draw = rs8_mesh_draws + i;
     RS8Target target = {.q = &saved->packet, .view = {a->view[0]}, .ram = a->map.textures,
                         .pass = pass, .offset = rs8_offset(pass),

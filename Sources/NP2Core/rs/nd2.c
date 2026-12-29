@@ -7,6 +7,7 @@
 #include "voodoo2/float9.h"
 #include "mixreg.h"
 _Static_assert((unsigned)ND2_DD_END <= ND2_SIZE, "DirectDraw heap exceeds NPDISP memory");
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -87,6 +88,8 @@ static void mark_vram(ND2 *d, unsigned start, unsigned end)
 void nd2_destroy(ND2 *d)
 {
     if (d->gpu_finish) d->gpu_finish();
+    if (d->stats_starts && getenv("NP2A_RS_STATS"))
+        fprintf(stderr, "RS8 Glide counters starts=%u reads=%u\n", d->stats_starts, d->stats_reads);
     free(d->gpu);
     free(d->scratch);
     free(d->pixels);
@@ -155,6 +158,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     d->state.active = kind;
     d->smooth = false;
     d->recording_swaps = false;
+    d->counting_pixels = false;
     d->lfb = (ND2Lfb){0};
     d->scan_base = 0;
     d->swap = (ND2Swap){0};
@@ -1110,11 +1114,18 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_SWAP_CONTROL: return d->recording_swaps ? ND2_HISTORY_START : 0;
     case ND2_SWAP_HISTORY: return d->recording_swaps ? d->history.packed : 0;
+    case ND2_STATS_CONTROL: return d->counting_pixels ? ND2_STATS_START : 0;
+    case ND2_PIXELS_IN: return d->counting_pixels ? d->stats.input : 0;
+    case ND2_CHROMA_FAIL: return d->counting_pixels ? d->stats.chroma : 0;
+    case ND2_Z_FAIL: return d->counting_pixels ? d->stats.depth : 0;
+    case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
+    case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES4:
         return d->gpu ? ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE |
                         ND2_VERTEX_TWEEN | ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS |
                         ND2_PREMODULATE | ND2_WIDE_UNORM | ND2_WIDE_SNORM | ND2_GLIDE_RANGE | ND2_CXV8U8 |
-                        ND2_TEXTURE_PALETTE | (d->output && d->display_clock ? ND2_GLIDE_HISTORY : 0) : 0;
+                        ND2_TEXTURE_PALETTE | (d->output ? ND2_GLIDE_STATS : 0) |
+                        (d->output && d->display_clock ? ND2_GLIDE_HISTORY : 0) : 0;
     case ND2_GPU_FEATURES3: return d->gpu ? ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC |
                                           ND2_PS2_DYNAMIC | ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 |
                                           ND2_FLOAT_TEXTURES | ND2_FLOAT_TARGETS | ND2_MIXED_TARGETS | ND2_GLIDE_DITHER | ND2_LINES | ND2_POLYGON_FILL | ND2_SMOOTH_LINES |
@@ -1156,6 +1167,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
 static void reg_write(ND2 *d, unsigned offset, uint32_t value)
 {
     ND2State *s = &d->state;
+    if (offset == 0x18 && d->counting_pixels && d->gpu_finish) d->gpu_finish();
     if (offset >= 0x08 && offset <= 0x18) nd2_sync(d);
     switch (offset) {
     case 0x08: s->width = value; break;
@@ -1173,6 +1185,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             s->active = 0;
             d->smooth = false;
             d->recording_swaps = false;
+            d->counting_pixels = false;
             if (s->mode >= DESKTOP_COUNT) s->mode = 0;
             d->lfb = (ND2Lfb){0};
             d->scan_base = 0;
@@ -1194,6 +1207,16 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
                 }
             }
         }
+        break;
+    case ND2_STATS_CONTROL:
+        if (value != ND2_STATS_START && value != ND2_STATS_STOP) break;
+        // Complete work from the previous interval, including staged
+        // draws without a display fence. Never present just to measure.
+        if (d->gpu_finish) d->gpu_finish();
+        d->counting_pixels = value == ND2_STATS_START && s->active == ND2_RGB565 &&
+                             d->gpu && d->output && !d->fence;
+        d->stats = (ND2PixelStats){0};
+        if (d->counting_pixels) ++d->stats_starts;
         break;
     case ND2_SWAP_CONTROL: {
         uint32_t now;
@@ -1255,6 +1278,10 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     if (off > ND2_PAGE - n) return UINT32_MAX;
     if (n == 4 && off == ND2_SWAP_HISTORY && d->recording_swaps && d->swap.request)
         nd2_check_swap(d);
+    if (n == 4 && !(off & 3) && off >= ND2_PIXELS_IN && off <= ND2_PIXELS_OUT && d->counting_pixels) {
+        if (d->gpu_finish) d->gpu_finish();
+        if (off == ND2_PIXELS_IN) ++d->stats_reads;
+    }
     if (n == 4 && off == ND2_GPU_WAIT && d->gpu && d->gpu_finish) {
         // A query can end inside a scene. Include staged draws without
         // an ND2 fence, and commit (or replay) an outstanding submission.
@@ -1368,7 +1395,7 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         unsigned index = (off + i) & ~3u;
         // A byte lane cannot launch a command or switch scanout.
         if (index == 0x18 || index == 0x38 || index == ND2_SCAN || index == ND2_QUEUE_FLIP ||
-            index == ND2_SWAP_CONTROL) continue;
+            index == ND2_SWAP_CONTROL || index == ND2_STATS_CONTROL) continue;
         unsigned shift = 8 * ((off + i) & 3);
         uint32_t next = (uint32_t)(uint8_t)(value >> (8 * i));
         reg_write(d, index, (reg_read(d, index) & ~(255u << shift)) | (next << shift));

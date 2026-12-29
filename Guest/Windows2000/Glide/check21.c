@@ -22,6 +22,8 @@ API(unsigned, grSstScreenWidth, void);
 API(unsigned, grSstScreenHeight, void);
 API(void, grSstClose, void);
 API(void, grSstIdle, void);
+API(void, grSstPerfStats, DWORD *);
+API(void, grSstResetPerfStats, void);
 API(void, grSstPassthruMode, unsigned);
 API(void, grBufferClear, DWORD, BYTE, unsigned);
 API(void, grBufferSwap, int);
@@ -66,7 +68,7 @@ enum { X = 16, Y = 24, N = 32, W = 8 * N, STRIDE = 1024 };
 static WORD block[N][N+3], image[N][W+1];
 static BYTE saved[512];
 static unsigned samples, stage, frames, px, py, actual;
-static BOOL live, fog_test, smooth_test;
+static BOOL live, fog_test, smooth_test, stats_test;
 
 #include "check-smooth.inc"
 #define CHECK_EARLY
@@ -197,8 +199,19 @@ static BOOL scene(unsigned width, unsigned height, BOOL triple)
     if (grSstScreenWidth() != width || grSstScreenHeight() != height ||
         grLfbGetReadPtr(6) || grLfbGetWritePtr(~0u)) return FALSE;
     grSstPassthruMode(1);
+    if (stats_test) grSstResetPerfStats();
     grBufferClear(0, 0, 65535);
     if (!square()) return FALSE;
+    if (stats_test) {
+        stage = 9;
+        DWORD counts[5] = {~0u};
+        grSstPerfStats(counts);
+        if (counts[0] != N*N || counts[1] || counts[2] || counts[3] ||
+            counts[4] != width*height + N*N) return FALSE;
+        grSstResetPerfStats();
+        grSstPerfStats(counts);
+        for (unsigned i = 0; i < 5; ++i) if (counts[i]) return FALSE;
+    }
     grSstIdle();
 
     // Obtain the write address before Begin and keep using it after
@@ -340,6 +353,7 @@ static BOOL test(void)
         if (*p == ' ' && !lstrcmpiA(p + 1, "/modes")) count = sizeof modes / sizeof modes[0];
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/3df")) files_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/read")) live = TRUE;
+        else if (*p == ' ' && !lstrcmpiA(p + 1, "/stats")) stats_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/fog")) fog_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/smooth")) smooth_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/aa")) ordered_test = TRUE;

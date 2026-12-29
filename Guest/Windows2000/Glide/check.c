@@ -815,6 +815,7 @@ static BOOL check_gamma(void)
 }
 
 #include "check-scanout.inc"
+#include "check-stats.inc"
 #include "check-front.inc"
 
 static BOOL test(HWND window)
@@ -867,7 +868,11 @@ static BOOL test(HWND window)
         // Other probes compare exact bit truncation, independent of the power-on matrix.
         grDitherMode(0);
         if (ordered_test && !check_ordered(width*3/4)) return FALSE;
-        if (front_test || triple_test) grGlideGetState(initial);
+        if (stats_test || front_test || triple_test) grGlideGetState(initial);
+        if (stats_test) {
+            if (!check_pixel_stats()) return FALSE;
+            grGlideSetState(initial);
+        }
         if (triple_test) {
             if (!check_triple()) return FALSE;
             grGlideSetState(initial);
@@ -910,6 +915,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/lfb")) lfb_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/aux16")) aux_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pipe")) pipe_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/stats")) stats_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/scanout")) scanout_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/front")) front_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/triple")) triple_test = TRUE;
@@ -953,6 +959,7 @@ void start(void)
 #else
     else if (*precision_error) lstrcpyA(message, precision_error);
 #endif
+    else if (*stats_error) lstrcpyA(message, stats_error);
     else if (!width) wsprintfA(message, "FAIL  %s before opening the display", step);
     else wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %04x, got %04x",
                    step, width, frames + 1, failed_x, failed_y, wanted, actual);

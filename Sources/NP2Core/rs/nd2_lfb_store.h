@@ -20,6 +20,45 @@ static inline void nd2_lfb_publish(ND2 *d, unsigned row, unsigned x, uint16_t va
     touched(d, at, at + 2);
 }
 
+// A raw write lock can still be read by the application. A discarded
+// texture has unspecified contents. Seed visible lanes from the actual
+// surfaces before monitoring writes, without counting the initial copy.
+static void nd2_lfb_seed(ND2 *d, const ND2Lfb *p)
+{
+    uint8_t *vram = (uint8_t *)d->pixels;
+    unsigned fmt = p->format, layout = p->layout;
+    unsigned swap = !!(layout & 4) ^ !!(layout & 8);
+    for (unsigned row = 0; row < p->height; ++row) {
+        unsigned y = p->origin ? p->height - 1 - row : row;
+        uint8_t *out = vram + p->window + row * p->stride;
+        const uint8_t *color = vram + p->color + y * p->pitch;
+        const uint8_t *z = vram + p->z + y * p->z_pitch;
+        if ((!fmt && !layout) || (fmt == 15 && !(layout & 12))) {
+            memcpy(out, fmt == 15 ? z : color, 2 * p->width);
+            continue;
+        }
+        for (unsigned x = 0; x < p->width; ++x) {
+            uint16_t c;
+            memcpy(&c, (fmt == 15 ? z : color) + 2*x, 2);
+            if (fmt <= 2 || fmt == 15) {
+                uint16_t v = fmt == 15 ? nd2_lfb_encode16(c, layout & 12, 0) :
+                                         nd2_lfb_encode16(c, layout, fmt);
+                memcpy(out + 2*(x ^ swap), &v, 2);
+            } else {
+                uint32_t v;
+                if (fmt >= 12) {
+                    uint16_t depth;
+                    memcpy(&depth, z + 2*x, 2);
+                    v = nd2_lfb_encode16(c, layout & 3, fmt - 12) | ((uint32_t)depth << 16);
+                    v = nd2_lfb_shuffle32(v, layout);
+                } else v = nd2_lfb_encode32(c, layout, fmt);
+                memcpy(out + 4*x, &v, 4);
+            }
+        }
+    }
+    touched(d, p->window, p->window + p->height * p->stride);
+}
+
 static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
 {
     const ND2Lfb *p = &d->lfb;
@@ -52,12 +91,21 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
             ND2LfbSample s = nd2_lfb_decode(p, value);
             uint16_t stored = 0;
             if (p->mode) memcpy(&stored, vram + z + x*2, 2);
-            if (!nd2_lfb_pass(p, s, stored)) continue;
+            unsigned result = nd2_lfb_test_pixel(p, s, stored);
+            if (d->counting_pixels)
+                nd2_count_pixels(&d->stats, 0, result == ND2_LFB_REJECT_KEY, result == ND2_LFB_REJECT_Z,
+                                 result == ND2_LFB_REJECT_ALPHA, result == ND2_LFB_PASS);
+            if (result != ND2_LFB_PASS) continue;
             if (p->write_rgb) {
                 unsigned at = color + x*2;
                 uint16_t dest;
                 memcpy(&dest, vram + at, 2);
-                dest = nd2_lfb_blended(p, s, dest, x, y, stored);
+                // A depth-only edit in a 555 pair cannot represent
+                // the sixth green bit. Retain it when colour is intact.
+                unsigned fmt = p->format >= 12 ? p->format - 12 : p->format;
+                if (p->version != ND2_LFB_RAW || (fmt != 1 && fmt != 2) ||
+                    (uint16_t)value != nd2_lfb_encode16(dest, p->layout & 3, fmt))
+                    dest = nd2_lfb_blended(p, s, dest, x, y, stored);
                 memcpy(vram + at, &dest, 2);
                 touched(d, at, at + 2);
                 if (p->version == ND2_LFB_READ_RGB) {
@@ -90,6 +138,7 @@ static unsigned nd2_lfb_command(ND2 *d, unsigned op)
         !nd2_request(d, &next, sizeof next) ||
         !nd2_lfb_valid(&next, w, h, d->scan_base)) return ND2_INVALID;
     nd2_sync(d);
+    if (next.version == ND2_LFB_RAW) nd2_lfb_seed(d, &next);
     d->lfb = next;
     return ND2_OK;
 }

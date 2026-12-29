@@ -82,6 +82,13 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
         break;
     case 0x15: data[0] = 2; break;
     case 0x17: data[0] = g.lines; break;
+    case 0x18: case 0x19: case 0x1a: case 0x1b: case 0x1c: {
+        static const unsigned field[] = {RS8_STAT_ALPHA, RS8_STAT_CHROMA, RS8_STAT_DEPTH, RS8_STAT_IN, RS8_STAT_OUT};
+        DWORD values[RS8_STAT_COUNT];
+        if (bytes != sizeof(int) || !read_pixel_stats(values)) return 0;
+        data[0] = values[field[id - 0x18]];
+        break;
+    }
     case 0x1e: data[0] = g.points; break;
     case 0x1f: data[0] = g.incoming; break;
     case 0x20: data[0] = g.submitted; break;
@@ -255,6 +262,7 @@ BOOL WINAPI grReset(unsigned what)
 {
     switch (what) {
     case 0x17: g.lines = 0; break;
+    case 0x1d: return reset_pixel_stats();
     case 0x1e: g.points = 0; break;
     case 0x21: g.incoming = g.submitted = 0; break;
     case 0x29:

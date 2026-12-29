@@ -9,6 +9,7 @@ enum {
     ND2_LFB_READ_QUERY = 0x52534c52,
     ND2_LFB_RANGE_QUERY = 0x52534c43, ND2_LFB_RANGE = 0x52000000,
     ND2_LFB_READ_RGB = 0x4c460101, ND2_LFB_READ_Z = 0x4c460201,
+    ND2_LFB_RAW = 0x4c460301,
     ND2_LFB_PITCH21 = 1024, ND2_LFB_AUX_ALPHA = 0x4100,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
     ND2_LFB_BEGIN = 0x52534c42, ND2_LFB_END = 0x52534c45,
@@ -36,6 +37,41 @@ typedef struct {
 } ND2Lfb;
 _Static_assert(sizeof(ND2Lfb) == 188, "NT5 LFB request layout");
 
+// The guest's staging lock and the monitored host window expose the
+// same initial bytes. Layout bits 0..1 select channels, 2 reverses
+// bytes and 3 exchanges halfwords. Combined colour/Z is shuffled once.
+static inline uint32_t nd2_lfb_shuffle32(uint32_t v, unsigned layout)
+{
+    if (layout & 4) v = __builtin_bswap32(v);
+    if (layout & 8) v = (v << 16) | (v >> 16);
+    return v;
+}
+
+static inline uint32_t nd2_lfb_encode32(uint16_t pixel, unsigned layout, unsigned format)
+{
+    unsigned r = pixel >> 11, g = (pixel >> 5) & 63, b = pixel & 31;
+    if (layout & 1) { unsigned tmp = b; b = r; r = tmp; }
+    unsigned rgb = ((r << 3 | r >> 2) << 16) | ((g << 2 | g >> 4) << 8) | (b << 3 | b >> 2);
+    unsigned a = format == 5 ? 255 : 0;
+    return nd2_lfb_shuffle32(layout & 2 ? (rgb << 8) | a : rgb | (a << 24), layout);
+}
+
+static inline uint16_t nd2_lfb_swap_rb(uint16_t pixel)
+{
+    return (uint16_t)((pixel & 0x07e0) | (pixel << 11) | (pixel >> 11));
+}
+
+static inline uint16_t nd2_lfb_encode16(uint16_t pixel, unsigned layout, unsigned format)
+{
+    uint16_t v = layout & 1 ? nd2_lfb_swap_rb(pixel) : pixel;
+    if (format) {
+        unsigned a = format == 2;
+        unsigned c = ((v >> 1) & 0x7fe0) | (v & 31);
+        v = (uint16_t)(layout & 2 ? (c << 1) | a : c | (a << 15));
+    }
+    return layout & 4 ? __builtin_bswap16(v) : v;
+}
+
 static inline unsigned nd2_lfb_size(unsigned format)
 {
     return format <= 2 || format == 15 ? 2 :
@@ -44,7 +80,8 @@ static inline unsigned nd2_lfb_size(unsigned format)
 
 static inline unsigned nd2_lfb_stride(const ND2Lfb *p)
 {
-    return p->version == ND2_LFB_REPLY ? p->stride : ND2_LFB_PITCH21 * nd2_lfb_size(p->format);
+    return p->version == ND2_LFB_READ_RGB || p->version == ND2_LFB_READ_Z ?
+           ND2_LFB_PITCH21 * nd2_lfb_size(p->format) : p->stride;
 }
 
 static inline int nd2_lfb_span(uint32_t base, uint32_t pitch, unsigned line, unsigned rows)
@@ -110,6 +147,10 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
     if ((p->z < end && z_end > p->window) || (p->z < visible && z_end > scan) ||
         (p->z < rgb && z_end > p->color)) return 0;
     if (p->version == ND2_LFB_REPLY) return 1;
+    if (p->version == ND2_LFB_RAW)
+        return !p->left && !p->top && p->right == width && p->bottom == height &&
+               !p->mode && !p->chroma && !p->fog && !p->dst && !p->dither && p->test == 7 && p->src == 4 &&
+               p->write_rgb == (p->format != 15) && p->write_z == (p->format >= 12);
     if (p->version == ND2_LFB_READ_RGB) {
         if (!p->pitch) return 0;
     } else if (p->version != ND2_LFB_READ_Z || !p->z) return 0;

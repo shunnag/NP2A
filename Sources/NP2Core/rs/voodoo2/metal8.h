@@ -5,7 +5,7 @@
 
 static const unsigned rs8_sizes[] = {
     RS8_GROUP * sizeof(RS8Face), RS8_MATERIALS * sizeof(RS8Material),
-    RS8_SNAPSHOT, 2 * RS8_PIXELS * sizeof(uint32_t), RS8_METRICS * sizeof(uint32_t),
+    RS8_SNAPSHOT, 2 * RS8_PIXELS * sizeof(uint32_t), 4 * RS8_STAT_BINS * sizeof(uint32_t),
     RS8_BINS * sizeof(uint32_t)
 };
 enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };
@@ -330,7 +330,7 @@ bool rs8_metal_map(RS8Workspace *map)
         if (!rs8_buffers[0]) return false;
         *map = (RS8Workspace){rs8_buffers[0].contents, rs8_buffers[1].contents,
                               rs8_buffers[2].contents, rs8_buffers[3].contents,
-                              rs8_buffers[5].contents};
+                              rs8_buffers[5].contents, rs8_buffers[4].contents};
         return true;
     }
 }
@@ -366,7 +366,7 @@ static unsigned rs8_variant(const RS8Region *r)
     // The wider ps_2_0 pipeline handles multisampling on its own.
     if (r->features & RS8_POSITION_MASK)
         return r->features & RS8_PIXEL_PROGRAM20 ? RS8_PIXEL20 : RS8_MSAA;
-    switch (r->features & ~(RS8_WIDE_TARGET | RS8_WIDE_DEPTH | RS8_RENDER)) {
+    switch (r->features & ~(RS8_WIDE_TARGET | RS8_WIDE_DEPTH | RS8_RENDER | RS8_PIXEL_STATS)) {
     case 0:
     case RS8_NON_565:                    kind = RS8_BASE; break;
     case RS8_NEEDS_LAYERS:               kind = RS8_LAYER_565; break;
@@ -380,8 +380,8 @@ static unsigned rs8_variant(const RS8Region *r)
     return kind;
 }
 
-// The PCI boards expose hardware event counters. Only the independent
-// GPU can skip reduction of the per-pixel Z, alpha and fragment counts.
+// PCI uses compute for the per-board counters. The integrated device
+// can collect its optional Glide counters in the render pass.
 bool rs8_metal_triangles(const RS8Region *r)
 {
     return rs8_target_image && rs8_render[rs8_variant(r)] && r->cards == 1;
@@ -475,6 +475,7 @@ static bool rs8_render_run(const RS8Region *r, unsigned kind, bool defer)
     }
     [encoder setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
     for (unsigned i = 0; i < 3; ++i) [encoder setFragmentBuffer:rs8_buffers[i] offset:0 atIndex:i];
+    [encoder setFragmentBuffer:rs8_buffers[4] offset:0 atIndex:10];
     [encoder setFragmentBytes:r length:sizeof *r atIndex:6];
     if (rs8_face_uniforms(r, kind)) {
 #ifdef RS8_VERIFY
@@ -520,10 +521,12 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
             r->width > 1024 || r->left > 1024 - r->width ||
             r->height > 768 || r->top > 768 - r->height || (r->cards != 1 && r->cards != 2))
             return false;
+        if ((r->features & RS8_PIXEL_STATS) && r->cards != 1) return false;
         unsigned kind = rs8_variant(r);
         if (r->mask && (r->cards != 1 || defer || !rs8_output_bytes(r) ||
                         rs8_output_buffer.length < rs8_output_bytes(r) || (r->features & RS8_RENDER))) return false;
         if (r->features & RS8_RENDER) {
+            if (r->features & RS8_PIXEL_STATS) memset(rs8_buffers[4].contents, 0, rs8_sizes[4]);
             memset(counters, 0, RS8_METRICS * sizeof *counters);
             return rs8_render_run(r, kind, defer);
         }
@@ -534,7 +537,7 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
 #endif
         if (!chosen) return false;
         if (kind == RS8_PIXEL20 && !rs8_output_storage(sizeof(uint32_t))) return false;
-        memset(rs8_buffers[4].contents, 0, rs8_sizes[4]);
+        memset(rs8_buffers[4].contents, 0, RS8_METRICS * sizeof *counters);
         uint64_t start = rs8_clock();
         id<MTLCommandBuffer> command = [queue commandBuffer];
         id<MTLComputeCommandEncoder> encoder = [command computeCommandEncoder];
@@ -548,7 +551,7 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
             threadsPerThreadgroup:MTLSizeMake(edge, edge, 1)];
         [encoder endEncoding];
         if (!rs8_execute(command, start, false)) return false;
-        memcpy(counters, rs8_buffers[4].contents, rs8_sizes[4]);
+        memcpy(counters, rs8_buffers[4].contents, RS8_METRICS * sizeof *counters);
         return true;
     }
 }

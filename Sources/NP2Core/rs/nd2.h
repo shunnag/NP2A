@@ -36,6 +36,9 @@ enum {
     ND2_GPU_FEATURES3 = 0x7c, ND2_GPU_FEATURES4 = 0x80,
     ND2_SWAP_CONTROL = 0x84, ND2_SWAP_HISTORY = 0x88,
     ND2_HISTORY_START = 0x48535431, ND2_HISTORY_STOP = 0x48535430,
+    ND2_STATS_CONTROL = 0x8c, ND2_PIXELS_IN = 0x90, ND2_CHROMA_FAIL = 0x94,
+    ND2_Z_FAIL = 0x98, ND2_ALPHA_FAIL = 0x9c, ND2_PIXELS_OUT = 0xa0,
+    ND2_STATS_START = 0x50585331, ND2_STATS_STOP = 0x50585330,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -81,7 +84,7 @@ enum { ND2_FEATURE_TAG4 = 0x52340000, ND2_GLIDE_AUX_ALPHA = 1,
        ND2_MATRIX_PALETTE = 2, ND2_VERTEX_TWEEN = 4, ND2_TEXTURE_BLEND = 8,
        ND2_TEXTURE_INPUTS = 16, ND2_PREMODULATE = 32, ND2_WIDE_UNORM = 64, ND2_WIDE_SNORM = 128,
        ND2_GLIDE_RANGE = 256, ND2_CXV8U8 = 512, ND2_GLIDE_HISTORY = 1024,
-       ND2_TEXTURE_PALETTE = 2048 };
+       ND2_TEXTURE_PALETTE = 2048, ND2_GLIDE_STATS = 4096 };
 
 static inline bool nd2_features4(uint32_t value, uint32_t bits)
 {
@@ -135,6 +138,26 @@ typedef struct {
 // A zero request means idle. Target page zero is a valid primary.
 typedef struct { uint32_t target, request; } ND2Swap;
 typedef struct { uint32_t packed, retrace; } ND2History;
+
+// Voodoo2 FBI statistics, sections 5.35 to 5.39. Only triangles
+// contribute to the first counter. A fast fill can increase the last.
+typedef struct { uint32_t input, chroma, depth, alpha, output; } ND2PixelStats;
+enum { ND2_PIXEL_MASK = 0x00ffffffu };
+
+static inline bool nd2_stats_valid(ND2PixelStats p)
+{
+    return (p.input | p.chroma | p.depth | p.alpha | p.output) <= ND2_PIXEL_MASK;
+}
+
+static inline void nd2_count_pixels(ND2PixelStats *p, unsigned input, unsigned chroma,
+                                    unsigned depth, unsigned alpha, unsigned output)
+{
+    p->input = (p->input + input) & ND2_PIXEL_MASK;
+    p->chroma = (p->chroma + chroma) & ND2_PIXEL_MASK;
+    p->depth = (p->depth + depth) & ND2_PIXEL_MASK;
+    p->alpha = (p->alpha + alpha) & ND2_PIXEL_MASK;
+    p->output = (p->output + output) & ND2_PIXEL_MASK;
+}
 
 typedef struct {
     uint16_t x, y;
@@ -204,6 +227,9 @@ typedef struct ND2 {
     uint8_t submit_status;
     bool recording_swaps;
     ND2History history;
+    bool counting_pixels;
+    ND2PixelStats stats;
+    uint32_t stats_starts, stats_reads; // diagnostic totals, independent of guest resets
 } ND2;
 
 static inline void nd2_sync(ND2 *d)

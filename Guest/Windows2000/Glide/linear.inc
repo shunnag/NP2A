@@ -98,7 +98,7 @@ static BOOL linear_end(void)
     return ok;
 }
 
-static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out)
+static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out, BOOL raw)
 {
     const State *s = &g.state;
     BOOL aux = format == LFB_ZA16;
@@ -115,7 +115,18 @@ static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out)
                 .test=s->test, .reference=s->reference, .src=s->src, .dst=s->dst,
                 .dither=s->dither, .fog=g.glide_fog ? s->fog : s->fog & 255,
                 .fog_color=s->fog & RS8_GLIDE_ADD2 ? 0 : s->fog_color};
-    if (have_z && use_aux_alpha(s)) {
+    if (raw) {
+        // Observe a write-only lock through the same aperture, retaining
+        // raw packing and origin. No test, blend, dither or clip applies.
+        p.version = ND2_LFB_RAW;
+        p.left = p.top = p.mode = p.chroma = p.fog = p.dst = p.dither = 0;
+        p.right = w;
+        p.bottom = h;
+        p.test = 7;
+        p.src = 4;
+        p.write_rgb = !aux;
+        p.write_z = aux || lfb_combined(format);
+    } else if (have_z && use_aux_alpha(s)) {
         p.mode = ND2_LFB_AUX_ALPHA | (s->aux_alpha & 3);
         p.compare = 7;
         p.write_z = !!(s->aux_alpha & 4);

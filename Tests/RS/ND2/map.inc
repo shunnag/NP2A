@@ -320,6 +320,37 @@ __attribute__((visibility("default"))) int nd2_draw_test(int phase)
         VERIFY(memp_read32(ND2_CONTROL + ND2_SWAP_CONTROL) == ND2_HISTORY_START);
         VERIFY(memp_read32(ND2_CONTROL + ND2_SWAP_HISTORY) == 0xf0123456);
         VERIFY(rs_nd2.history.retrace == 0x1234ffff);
+    } else if (phase == 9 || phase == 10) {
+        const unsigned port = ND2_CONTROL + ND2_STATS_CONTROL;
+        VERIFY(nd2_features4(memp_read32(ND2_CONTROL + ND2_GPU_FEATURES4), ND2_GLIDE_STATS));
+        if (phase == 9) {
+            memp_write16(port, ND2_STATS_START & 0xffff);
+            memp_write16(port+2, ND2_STATS_START >> 16);
+            memp_write32(port, ND2_STATS_START ^ 2);
+            VERIFY(!rs_nd2.counting_pixels && !memp_read32(port));
+            memp_write32(port, ND2_STATS_START);
+            VERIFY(rs_nd2.counting_pixels && !memp_read32(ND2_CONTROL + ND2_PIXELS_OUT));
+            nd2_count_pixels(&rs_nd2.stats, 0xfffffe, 0xffffff, 0xffffff, 0xffffff, 0xffffff);
+            nd2_count_pixels(&rs_nd2.stats, 17, 2, 3, 4, 10);
+            memp_write32(ND2_CONTROL + ND2_Z_FAIL, 0);
+            memp_write8(port, ND2_STATS_STOP & 0xff);
+            memp_write32(port + 1, ND2_STATS_STOP);
+        }
+        VERIFY(memp_read32(port) == ND2_STATS_START);
+        VERIFY(memp_read32(ND2_CONTROL + ND2_PIXELS_IN) == 15);
+        VERIFY(memp_read32(ND2_CONTROL + ND2_CHROMA_FAIL) == 1);
+        VERIFY(memp_read32(ND2_CONTROL + ND2_Z_FAIL) == 2);
+        VERIFY(memp_read32(ND2_CONTROL + ND2_ALPHA_FAIL) == 3);
+        VERIFY(memp_read32(ND2_CONTROL + ND2_PIXELS_OUT) == 9);
+        if (phase == 10) {
+            memp_write32(port, ND2_STATS_START);
+            VERIFY(rs_nd2.counting_pixels && !memp_read32(ND2_CONTROL + ND2_PIXELS_IN));
+            memp_write32(port, ND2_STATS_STOP);
+            VERIFY(!memp_read32(port) && !memp_read32(ND2_CONTROL + ND2_CHROMA_FAIL));
+            memp_write32(port, ND2_STATS_START);
+            memp_write32(ND2_CONTROL + 24, 2);
+            VERIFY(!rs_nd2.counting_pixels && !memp_read32(port));
+        }
     } else {
         VERIFY(memp_read32(ND2_BASE) == 0x12345678);
         VERIFY(memp_read16(ND2_BASE + 1) == 0x3456);

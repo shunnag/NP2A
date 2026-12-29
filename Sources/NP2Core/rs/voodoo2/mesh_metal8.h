@@ -252,7 +252,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         bool object = false;
         // The viewport shift locates coverage. Interpolate textures
         // at the original pixel centre, including sprite coordinates.
-        RS8Offset offset = rs8_offset(r->features >> RS8_POSITION_SHIFT);
+        RS8Offset offset = rs8_offset(rs8_region_pass(r));
         float shift[2] = {offset.x / 256.f, offset.y / 256.f};
         [e setFragmentBytes:shift length:sizeof shift atIndex:7];
         [e setVertexBytes:shift length:sizeof shift atIndex:7];
@@ -271,6 +271,9 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         [e setVertexBuffer:rs8_mesh_uniforms offset:0 atIndex:1];
         [e setFragmentBuffer:rs8_buffers[1] offset:0 atIndex:1];
         [e setFragmentBuffer:rs8_buffers[2] offset:0 atIndex:2];
+        // Mixed batches also call rs8Fragment for projected faces.
+        // Reserve a distinct slot from the cached vertices at index 4.
+        [e setFragmentBuffer:rs8_buffers[4] offset:0 atIndex:10];
         // Projected faces may index different materials in a single
         // draw. Indexed meshes and point draws share one fixed record
         // across all fragments. Keep the original base bound at slot 1.

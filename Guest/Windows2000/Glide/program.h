@@ -54,6 +54,14 @@ static inline uint32_t *emit_key_test(uint32_t *p, const Combiner *c, unsigned r
 {
     const uint32_t r0 = 0x80e40000u, r1 = r0+1, r2 = r0+2, r4 = r0+4, r5 = r0+5;
     const uint32_t rgb = 0x80070000u, one = 0xa0e40002u, match = 0xa0ff0005u;
+    if (c->key_source == SRC_CONSTANT) {
+        // Keep coverage and early Z even when every fragment reaching
+        // the chroma comparator matches. c5.a carries -1/4.
+        *p++ = 1; *p++ = rgb+4; *p++ = match;
+        *p++ = 0xfffd;
+        *p++ = 65; *p++ = 0x800f0004u;
+        return p;
+    }
     uint32_t high = one;
     if ((c->key_source & ~COMPLEMENT) == SRC_TEXTURE) {
         // Compare with the first representable input for each RGB8

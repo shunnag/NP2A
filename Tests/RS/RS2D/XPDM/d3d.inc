@@ -162,6 +162,8 @@ static void clear_context(void)
         end_lfb8();
         // Release scanout state even if a client exits without grSstClose.
         if (primary && owner->glide_filter) packet8(primary->registers, ND2_FILTER_OFF, NULL);
+        if (primary && primary->registers && owner->glide_stats)
+            primary->registers[ND2_STATS_CONTROL / 4] = ND2_STATS_STOP;
 #endif
         if (primary) request(primary->port, TEST_END, NULL, 0, NULL, 0);
 #ifdef RS_XPDM_VS

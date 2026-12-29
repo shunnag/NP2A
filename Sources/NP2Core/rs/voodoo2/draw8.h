@@ -45,6 +45,7 @@ typedef struct {
     float bump[6];
     RS8Multiple9 *multiple;
     bool counting, clip_tl;
+    ND2PixelStats *perf; // optional Glide counters, independent of a D3D occlusion query
     const RS8ClipColors *colors;
     const uint8_t *skip_last; // line endpoint exclusion, one byte per face
     unsigned samples;
@@ -67,7 +68,7 @@ static RS8View rs8_sample_view(RS8View v, unsigned i)
     return v;
 }
 
-static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d, const RS8Packet *q)
+static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, ND2 *d, const RS8Packet *q)
 {
     if (!d->pixels || !q->width || !q->height || q->width > 1024 || q->height > 768 ||
         (q->version != RS8_VERSION && (pair || q->version != RS8_VERSION_XRGB)) ||
@@ -102,6 +103,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, const ND2 *d,
     r->depth = (RS8Depth9){.d24s8 = !!r->view[0].d24s8};
     r->next = r->third = (RS8Layer){0};
     r->counting = r->clip_tl = false;
+    r->perf = !pair && d->counting_pixels ? &d->stats : NULL;
     r->multiple = NULL;
     r->colors = NULL;
     r->skip_last = NULL;
@@ -498,7 +500,8 @@ static void rs8_clear(RS8Target *r)
     unsigned fill = r->depth.d24s8 ? (rs8_z24(depth) << 8) | (q->clear_stencil & 255u) : 0;
     // The RS-GPU planes have a fixed pitch. A full-width clear
     // needs no row walks or per-pixel loads of packet fields. The
-    // counters and alternating scan lines belong to the V2 path.
+    // per-card counters and alternating scan lines belong to the V2 path.
+    if (r->perf) nd2_count_pixels(r->perf, 0, 0, 0, 0, (q->right - q->left) * (q->bottom - q->top));
     const RS8View *v = r->view;
     if (!r->chip && !q->left && q->right == v->stride) {
         unsigned at = q->top * v->stride, n = (q->bottom - q->top) * v->stride;
@@ -710,7 +713,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
         unsigned row = ((unsigned)y / q->cards) * view->stride;
         uint16_t *out = view->color + row;
         uint16_t *aux = view->depth + row;
-        unsigned fail = 0, alpha = 0;
+        unsigned fail = 0, alpha = 0, killed = 0, clipped = 0;
         for (unsigned x = left; x < right; ++x) {
             V2Point sample = {(int)x * RS8_GRID, y * RS8_GRID};
             int64_t e0 = v2_side(grid[1], grid[2], sample);
@@ -721,13 +724,13 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             if (s->cull == RS8_SMOOTH_CULL) {
                 RS8SmoothLine hit = rs8_smooth_line(grid[0].x, grid[0].y, grid[1].x, grid[1].y,
                                                    grid[2].x, grid[2].y, sample.x, sample.y);
-                if (hit.alpha == 0.f) { ++alpha; continue; }
+                if (hit.alpha == 0.f) { ++clipped; continue; }
                 coverage = hit.alpha;
                 w0 = 1.f - hit.u; w1 = hit.u; w2 = 0.f;
             }
             float plane = rs8_depth_plane(za, zb, zc, w0, w1, w2);
             if (far_plane) plane = 1.f - plane;
-            if (r->clip_tl && (plane < 0.f || plane > 1.f)) continue;
+            if (r->clip_tl && (plane < 0.f || plane > 1.f)) { ++clipped; continue; }
             bool aux_alpha = s->z == RS8_GLIDE_ALPHA;
             unsigned z = aux_alpha ? 0 : s->z > 1 ? rs8_glide_depth(plane, s->z, s->bias) :
                          packed ? rs8_z24(plane + dz) : rs8_z(plane + dz);
@@ -806,7 +809,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 } else keep = rs8_ps_fragment_at(r->ram, ps, face, w, &src, second, !affine, step, &depth,
                                                  rs8_phase(x, y));
                 if (!keep) {
-                    ++alpha;
+                    // Glide uses texkill for the FBI chroma test.
+                    ++killed;
                     continue;
                 }
                 if (s->z && ps->program.writes_depth) {
@@ -935,14 +939,15 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
         }
         // Count after discard, alpha, stencil and depth testing. A
         // zero colour write mask still contributes visible samples.
-        if (r->counting) r->samples += right - left - fail - alpha;
+        unsigned n = right - left - clipped, written = n - fail - killed - alpha;
+        if (r->counting) r->samples += written;
+        if (r->perf) nd2_count_pixels(r->perf, n, killed, fail, alpha, written);
         if (!r->chip) continue;
         V2Card *c = r->chip + i;
-        unsigned n = right - left, written = n - fail - alpha;
         c->fragments += written;
         c->rejected += fail;
         v2_count_pixels(c, n, fail, written);
-        v2_count(c, V2_ALPHA_FAIL, alpha);
+        v2_count(c, V2_ALPHA_FAIL, alpha + killed);
     }
 }
 

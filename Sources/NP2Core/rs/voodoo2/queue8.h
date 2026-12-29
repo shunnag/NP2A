@@ -12,6 +12,7 @@ typedef struct {
     RS8Workspace map;
     RS8Region region;
     V2Card *chip;
+    ND2PixelStats *perf;
     RS8View view[2];
     unsigned materials, used, width, height, refs, mesh_bytes, mesh_primitives;
     unsigned aa;
@@ -57,7 +58,8 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
 {
     RS8Packet q = {.cards = a->region.cards, .width = a->width, .height = a->height};
     RS8Target r = {.chip = a->chip, .ram = a->map.textures, .q = &q};
-    r.pass = a->region.features >> RS8_POSITION_SHIFT;
+    r.perf = a->perf;
+    r.pass = rs8_region_pass(&a->region);
     r.counting = immediate && immediate->counting;
     r.multiple = immediate ? immediate->multiple : NULL;
     for (unsigned i = 0; i < q.cards; ++i) r.view[i] = a->view[i];
@@ -204,6 +206,24 @@ static void rs8_triangle_result(RS8Queue *a, bool ok, const uint32_t *stats, RS8
         rs8_stats.batches++;
         rs8_stats.metal += r->faces;
         if (immediate && immediate->counting) immediate->samples = stats[0];
+        // Count exactly once, when the colour and depth planes commit.
+        // A failed pass takes the CPU path below using the same owner.
+        if (a->perf) {
+            unsigned out = 0, depth = 0, alpha = 0, key = 0;
+            if (r->features & RS8_RENDER) {
+                for (unsigned i = 0; i < RS8_STAT_BINS; ++i) {
+                    const uint32_t *bin = a->map.stats + i * 4;
+                    out += bin[0];
+                    depth += bin[1];
+                    alpha += bin[2];
+                    key += bin[3];
+                }
+            } else {
+                // In single-card compute mode word 1 is free.
+                out = stats[0]; key = stats[1]; depth = stats[2]; alpha = stats[4];
+            }
+            nd2_count_pixels(a->perf, out + depth + alpha + key, key, depth, alpha, out);
+        }
         for (unsigned i = 0; a->chip && i < a->region.cards; ++i) {
             V2Card *c = a->chip + i;
             unsigned pixels = stats[i], z = stats[i + 2], alpha = stats[i + 4];
@@ -233,7 +253,7 @@ static void rs8_pass(RS8Queue *a, RS8Target *immediate)
     // tests. Flat layers keep their direct shader walk.
     const RS8Region *r = &a->region;
     unsigned tiles = ((r->width + 15) / 16) * ((r->height + 15) / 16);
-    // Only compute returns the number passing every fragment test.
+    // D3D queries use the synchronous compute counters.
     // Counted and multi-target draws own the queue until completion.
     if (!immediate && !a->chip && rs8_metal_triangles(r)) {
         a->region.features |= RS8_RENDER;
@@ -399,6 +419,9 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
 {
     const RS8Packet *q = r->q;
     bool mesh = vertices == NULL;
+    // Glide submits projected vertices. If another client submits object
+    // space draws during measurement, use the projected path for those too.
+    if (mesh && r->perf) return false;
     if (v2_unavailable || !q->count || (!mesh && q->count > RS8_GROUP)) return false;
     int x0 = (int)q->width, y0 = (int)q->height, x1 = 0, y1 = 0;
     uint64_t covered = 0;
@@ -450,7 +473,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
                           a->view[0].xrgb != r->view[0].xrgb ||
                           a->view[0].d24s8 != r->view[0].d24s8 ||
                           (shared_scissor && memcmp(&b->scissor, &r->scissor, sizeof b->scissor)) ||
-                          a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
+                          a->chip != r->chip || a->perf != r->perf || b->cards != q->cards || a->width != q->width ||
         a->height != q->height || (!mesh && RS8_GROUP - b->faces < q->count) ||
         a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush();
     const RS8Image *reuse[3] = {NULL};
@@ -475,6 +498,8 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         if (r->view[0].xrgb) b->features |= RS8_WIDE_TARGET;
         if (r->view[0].d24s8) b->features |= RS8_WIDE_DEPTH;
         a->chip = r->chip;
+        a->perf = r->perf;
+        if (a->perf) b->features |= RS8_PIXEL_STATS;
         a->width = q->width;
         a->height = q->height;
         for (unsigned i = 0; i < q->cards; ++i) a->view[i] = r->view[i];

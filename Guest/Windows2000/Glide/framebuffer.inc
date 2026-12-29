@@ -139,10 +139,18 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
     if (mode == READ_BUFFER || format == 0xff) format = buffer == AUX_BUFFER ? LFB_ZA16 : 0;
     if (!begin_lfb(mode, buffer, format, pipeline)) return FALSE;
     if (pipeline) {
-        if (linear_begin(format, origin, out)) return TRUE;
+        if (linear_begin(format, origin, out, FALSE)) return TRUE;
         unlock_surface();
         return FALSE;
     }
+#ifndef RS_GLIDE21
+    if (mode == WRITE_BUFFER && g.pixel_stats && !g.stats_incomplete) {
+        if (linear_begin(format, origin, out, TRUE)) return TRUE;
+        // Low video memory must not break an otherwise valid lock.
+        // Until reset we cannot report an exact count for this interval.
+        g.stats_incomplete = TRUE;
+    }
+#endif
     unsigned layout = mode == WRITE_BUFFER ? g.state.lfb : 0;
     // ZA16 is a native 16-bit word. Ignore RGB channel order, but
     // honour both byte reversal and half-word swapping on writes.
@@ -222,7 +230,10 @@ static BOOL write_region(unsigned buffer, unsigned x, unsigned y, unsigned forma
             }
         }
     }
-    return grLfbUnlock(WRITE_BUFFER, buffer);
+    if (!grLfbUnlock(WRITE_BUFFER, buffer)) return FALSE;
+    // This direct rectangle never enters the mapped pixel pipeline.
+    if (g.pixel_stats) g.raw_writes += w*h;
+    return TRUE;
 }
 
 #if !defined(RS_GLIDE21) && !defined(RS_GLIDE3)

@@ -313,16 +313,42 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     BOOL filter = escape == ND2_FILTER_ON || escape == ND2_FILTER_OFF;
     BOOL read_history = escape == RS8_GLIDE_HISTORY_QUERY;
     BOOL history = read_history || escape == RS8_GLIDE_HISTORY_ON || escape == RS8_GLIDE_HISTORY_OFF;
-    if (!so || (!history && !linear && !filter && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
+    BOOL read_stats = escape == RS8_GLIDE_STATS_QUERY;
+    BOOL stats = read_stats || escape == RS8_GLIDE_STATS_ON || escape == RS8_GLIDE_STATS_OFF;
+    ULONG reply = read_stats ? RS8_STAT_COUNT * sizeof(DWORD) : read_history ? sizeof(DWORD) : 0;
+    if (!so || (!history && !stats && !linear && !filter && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
                 escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY &&
                 escape != RS8_GLIDE_ALPHA_QUERY) ||
         (escape == ND2_LFB_BEGIN ? !in || in_size != sizeof(ND2Lfb) : in_size != 0) ||
-        (read_history ? !out || out_size != sizeof(DWORD) : out_size != 0)) return 0;
+        out_size != reply || (reply && !out)) return 0;
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
                    primary->glide_depth;
+    if (stats) {
+        BOOL stop = escape == RS8_GLIDE_STATS_OFF;
+        BOOL ok = enabled && primary->registers && primary->bpp == 16 && owner &&
+                  owner->glide_timing && (!owner->failed || stop) && (!read_stats || owner->glide_stats) &&
+                  nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_GLIDE_STATS);
+        if (ok) {
+            volatile ULONG *r = primary->registers;
+            if (!read_stats) r[ND2_STATS_CONTROL / 4] = stop ? ND2_STATS_STOP : ND2_STATS_START;
+            ok = r[ND2_STATS_CONTROL / 4] == (stop ? 0 : ND2_STATS_START);
+            owner->glide_stats = ok && !stop;
+            if (ok && read_stats) {
+                DWORD values[RS8_STAT_COUNT];
+                values[RS8_STAT_IN] = r[ND2_PIXELS_IN / 4];
+                values[RS8_STAT_CHROMA] = r[ND2_CHROMA_FAIL / 4];
+                values[RS8_STAT_DEPTH] = r[ND2_Z_FAIL / 4];
+                values[RS8_STAT_ALPHA] = r[ND2_ALPHA_FAIL / 4];
+                values[RS8_STAT_OUT] = r[ND2_PIXELS_OUT / 4];
+                vertex_copy8(out, values, sizeof values);
+            }
+        }
+        EngReleaseSemaphore(lock);
+        return ok ? RS8_GLIDE_STATS_REPLY : 0;
+    }
     if (history) {
         BOOL ok = enabled && primary->registers && primary->bpp == 16 && owner &&
                   owner->glide_timing && (!owner->failed || escape == RS8_GLIDE_HISTORY_OFF) &&
@@ -358,7 +384,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
             ND2Lfb request;
             vertex_copy8(&request, in, sizeof request);
             ok = owner && !owner->failed && !primary->lfb_window && primary->bpp == 16 &&
-                 (request.version == ND2_LFB_REPLY || readback) &&
+                 (request.version == ND2_LFB_RAW ? owner->glide_stats :
+                  request.version == ND2_LFB_REPLY || readback) &&
                  (request.mode <= 4 || primary->glide_alpha) && (request.chroma <= 1 || range) &&
                  nd2_lfb_valid(&request, primary->width, primary->height, primary->registers[ND2_SCAN / 4]) &&
                  packet8(primary->registers, escape, &request);

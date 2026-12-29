@@ -281,6 +281,21 @@ with TemporaryDirectory() as folder:
             assert faces != 510 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 510
+    for api, starts, reads, total in ((2, 9, 18, 546), (3, 9, 90, 546), (21, 18, 12, 12)):
+        for count, faces in ((0, total), (reads-1, total), (reads, total-1), (reads, total)):
+            counters = f"RS8 Glide counters starts={starts} reads={count}\n" if count else ""
+            (path / "log").write_text(counters + f"RS8 ends=24 draws=159 batches=15 metal={faces} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", glide=True, glide_early=api == 21, glide_stats_api=api)
+            except SystemExit as error:
+                assert (count != reads or faces != total) and ("Glide pixel" in str(error) or "Incomplete RS8" in str(error))
+            else:
+                assert count == reads and faces == total
+    for mode, faces in (("glide_key", 714), ("glide_range", 630), ("glide_mirror", 1008)):
+        (path / "log").write_text(f"RS8 Glide counters starts=3 reads=0\nRS8 ends=12 draws=312 batches=6 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        app["check_raster"](path, 0, "metal", glide=True, **{mode: True})
     for faces in (510, 605, 606, 607):
         (path / "log").write_text(f"RS8 ends=18 draws=192 batches=12 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -1046,6 +1061,9 @@ with TemporaryDirectory() as folder:
         a = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", version, "--glide-aa"])
         assert a.glide_aa and a.glide_api == int(version) and a.glide_mode == "aa"
+        p = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                            "--glide-api", version, "--glide-stats"])
+        assert p.glide_stats and p.glide_mode == "stats" and p.glide_api == int(version)
         d = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", version, "--glide-dither"])
         assert d.glide_dither and d.glide_api == int(version) and d.glide_mode == "dither"
@@ -1128,6 +1146,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-aniso"], b"--rsdx9-aniso requires"),
         (["--rsdx9-scanout"], b"--rsdx9-scanout requires"),
         (["--glide-history"], b"--glide-history requires"),
+        (["--glide-stats"], b"--glide-stats requires"),
         (["--glide-front"], b"--glide-front requires"),
         (["--glide-triple"], b"--glide-triple requires"),
         (["--glide-lfb"], b"--glide-lfb requires"),

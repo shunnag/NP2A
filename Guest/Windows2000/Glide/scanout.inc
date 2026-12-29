@@ -66,13 +66,49 @@ void WINAPI grRenderBuffer(unsigned buffer)
     if (end_scene()) g.state.front = buffer == FRONT;
 }
 
-void WINAPI grSstIdle(void)
+static BOOL wait_pixels(void)
 {
     // A read lock also orders a clear or a scene with no triangles.
     Mapping2 view = {.size = sizeof view};
     unsigned page = g.state.front ? FRONT : BACK;
-    if (grLfbLock(READ_BUFFER, page, 0, 0, FALSE, &view)) grLfbUnlock(READ_BUFFER, page);
+    return grLfbLock(READ_BUFFER, page, 0, 0, FALSE, &view) && grLfbUnlock(READ_BUFFER, page);
 }
+
+void WINAPI grSstIdle(void) { wait_pixels(); }
+
+// Clear commands can still be queued in the D3D8 runtime even after
+// EndScene. Order them with a read lock without presenting a new page.
+static BOOL read_pixel_stats(DWORD *out)
+{
+    if (!g.pixel_stats || g.stats_incomplete || g.lost || g.locked || !wait_pixels()) return FALSE;
+    HDC dc = GetDC(NULL);
+    if (!dc) return FALSE;
+    int result = ExtEscape(dc, RS8_GLIDE_STATS_QUERY, 0, NULL,
+                           RS8_STAT_COUNT * sizeof(DWORD), (LPSTR)out);
+    ReleaseDC(NULL, dc);
+    if (result != RS8_GLIDE_STATS_REPLY) return FALSE;
+    out[RS8_STAT_OUT] = (out[RS8_STAT_OUT] + g.raw_writes) & 0xffffffu;
+    return TRUE;
+}
+
+static BOOL reset_pixel_stats(void)
+{
+    if (!g.pixel_stats || g.lost || g.locked || !wait_pixels() ||
+        display_query(RS8_GLIDE_STATS_ON) != RS8_GLIDE_STATS_REPLY) return FALSE;
+    g.raw_writes = 0;
+    g.stats_incomplete = FALSE;
+    return TRUE;
+}
+
+#ifndef RS_GLIDE3
+void WINAPI grSstPerfStats(void *out)
+{
+    DWORD values[RS8_STAT_COUNT];
+    if (out && read_pixel_stats(values)) memcpy(out, values, sizeof values);
+}
+
+void WINAPI grSstResetPerfStats(void) { reset_pixel_stats(); }
+#endif
 
 unsigned WINAPI grSstStatus(void)
 {

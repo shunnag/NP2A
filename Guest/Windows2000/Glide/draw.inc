@@ -330,7 +330,7 @@ static BOOL flush(void)
     if (!count) return TRUE;
     if (!available() || !select_page(g.state.front)) return FALSE;
     required_inputs();
-    if (g.combine.key_source == SRC_CONSTANT) return TRUE;
+    if (g.combine.key_source == SRC_CONSTANT && (!g.pixel_stats || !g.ps14)) return TRUE;
     if (g.dirty && !apply_state()) return FALSE;
     if (g.texture_dirty && !apply_texture()) return FALSE;
     if (!g.scene) {

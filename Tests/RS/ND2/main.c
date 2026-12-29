@@ -239,6 +239,7 @@ int main(int argc, char **argv)
         int ramp = strstr(argv[2], "-ramp") != NULL;
         int smooth = strstr(argv[2], "-smooth") != NULL;
         int history = strstr(argv[2], "-history") != NULL;
+        int stats = strstr(argv[2], "-stats") != NULL;
         int linear = strstr(argv[2], "-lfb") != NULL;
         int paired = strstr(argv[2], "-read") != NULL;
         unsigned planes = strstr(argv[2], "-gpu4") ? 4 : strstr(argv[2], "-gpu2") ? 2 :
@@ -252,6 +253,7 @@ int main(int argc, char **argv)
             if (ramp) REQUIRE(nd2_draw_test(5));
             if (smooth) REQUIRE(nd2_draw_test(6));
             if (history) REQUIRE(nd2_draw_test(7));
+            if (stats) REQUIRE(nd2_draw_test(9));
             if (linear) REQUIRE(nd2_lfb_test(0, paired));
             if (planes) REQUIRE(nd2_planes_test(planes, 0));
             if (overlay) REQUIRE(nd2_shape_test(2));
@@ -288,6 +290,7 @@ int main(int argc, char **argv)
                     REQUIRE(!memcmp(fb.pixels, color, 3));
                 }
                 if (history) REQUIRE(nd2_draw_test(8));
+                if (stats) REQUIRE(nd2_draw_test(10));
                 if (linear) REQUIRE(nd2_lfb_test(1, paired));
                 if (planes) REQUIRE(nd2_planes_test(planes, 1));
             } else {

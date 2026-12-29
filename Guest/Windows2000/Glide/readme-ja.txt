@@ -121,6 +121,12 @@ grCheckForRoom と送信待ちの頂点数に応じた FIFO の値を検査し�
 Glide 3 の /history は直近 8 回のバッファ交換の垂直同期間隔も検査します。
 RS-GPU 0.7.45 または 0.8.77 以降と対応する Mac 版が必要です。
 例  A:\RSGL3TST.EXE /history
+Glide 2.1、2.x、3 の /stats は入力、クロマキー・深度・アルファによる除外、
+出力の各画素数とリセットを検査します。
+RS-GPU 0.7.46 または 0.8.79 以降と対応する Mac 版が必要です。
+例  A:\RSGL21.EXE /stats
+    A:\RSGLTEST.EXE /stats
+    A:\RSGL3TST.EXE /stats
 Glide 2 と 3 の /front では表示中の画面と背面を別々に描き、読み書きします。
 対応する Mac 版と RS-GPU 0.7.19 または 0.8.26 以降が必要です。
 例  A:\RSGLTEST.EXE /front

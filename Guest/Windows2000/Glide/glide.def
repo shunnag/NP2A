@@ -59,6 +59,8 @@ EXPORTS
     _grSstClose@0
     _grSstControl@4
     _grSstIdle@0
+    _grSstPerfStats@4
+    _grSstResetPerfStats@0
     _grSstIsBusy@0
     _grSstOpen@24
     _grSstOrigin@4
