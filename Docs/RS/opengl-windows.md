@@ -11,7 +11,8 @@ Windows 2000 の `OPENGL32.DLL` とレジストリはそのままです。
 ## 手元で試す
 
 1. 画面は RS-GPU、Voodoo2 は「なし」で、Windows 2000 SP4 が終了している検証用 HDD の複製を用意します。
-   [表示ドライバ](rs-gpu.md#導入手順) は 0.7.37 または 0.8.65 を使います。
+   [表示ドライバ](rs-gpu.md#導入手順) は 0.7.37 または 0.8.65 以降を使います。
+   `/combine` には 0.7.50 または 0.8.89 以降と対応する Mac 版が必要です。
    古い版では、画面に出ているマウスポインターが読み戻した画像に入る場合があります。
 2. [llvm-mingw](windows2000-dx8.md#ドライバをビルドする) と `gcab` を用意します。
    [MesaFX のソース一式](https://codeload.github.com/sezero/MesaFX-6.2/tar.gz/f991518038ee6181ba1c9e1df2e7c6b909bbcf25)
@@ -132,17 +133,44 @@ Windows 2000 で MesaFX と試験用 EXE を固定し、Glide 3 DLL だけを切
 MesaFX は [Voodoo4 以降の場合に圧縮テクスチャの拡張を公開](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxdd.c#L1864-L1871)
 するため、今回の変更で OpenGL の FXT1 や S3TC を有効にすることはできません。
 
+## テクスチャと頂点の色を合成する
+
+`A:\RSGL.EXE /combine` では [Glide 3 の COMBINE](glide-windows.md#glide-3-の色とアルファの合成)
+を使います。MesaFX が [GL_ARB_texture_env_combine](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_texture_env_combine.txt)
+と [GL_EXT_texture_env_combine](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_env_combine.txt)
+の両方を知らせることを確認します。この試験では、通常の 27 画面に各解像度で
+20 画面を加えます。以前の組み合わせでは引数なしで起動します。
+
+[指定した版の MesaFX](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxsetup.h)
+のままでは、符号付き加算、減算、アルファの補間などで OpenGL のエラーが
+記録されないまま異なる色を返しました。最初の 640×480 で追加 16 画面のうち
+10 画面、3,072,000 画素に差がありました。
+
+[ビルドスクリプト](../../Scripts/build-rs-mesafx)が照合済みアーカイブを
+一時展開し、[変換処理](../../Guest/Windows2000/OpenGL/env_combine.h)を組み込みます。
+色とアルファで別々に入力と演算を選び、反転する入力、テクスチャの段、倍率を反映します。
+1 段では表現できない組み合わせは Mesa のソフトウェア描画に渡します。
+例えば 2 倍にする前に反転が必要な減算では、乗算後に反転すると結果が変わります。
+この切り替えと、その後の元の描画への復帰を 4 画面で追加検査します。
+
+署名済み通常版 `298176bc` の Metal（RS-GPU 0.8.89）と CPU（0.7.50）で、
+各 3 解像度、141 回の画面切り替え、ゲスト側 73,960,704 画素、
+Mac 側 786,432 画素を照合しました。引数なしの試験も Metal で 0.8.89 と
+0.8.88 を使い、いずれも 81 回、ゲスト側 42,488,064 画素、Mac 側 786,432 画素が
+一致しました。描画拒否と再実行は全構成で 0 件です。
+
 ## 通常版で再現する
 
 ```sh
 Scripts/test-rs-glide --sanitize --llvm-mingw "$llvm" --mesa "$mesa"
 
+# 合成の追加試験では --glide-mesafx "$mesa" の後ろに --glide-mesafx-combine を加えます。
 for renderer in metal cpu
 do
-    Scripts/test-rs-app-win2000 --app "$app" --disk "$disk" --display rs-gpu \
+    Scripts/test-rs-app-win2000 --clone-only --app "$app" --disk "$disk" --display rs-gpu \
         --pci --memory-mb 256 --cpu-multiplier 96 --issue --slice 4 \
-        --audio-buffer-ms 100 --frames 19200 --fast-until 13600 \
-        --glide-fd 13900 --llvm-mingw "$llvm" --glide-api 3 \
+        --audio-buffer-ms 100 --mode turbo --frames 27900 --fast-until 12900 \
+        --glide-fd 16100 --llvm-mingw "$llvm" --glide-api 3 \
         --glide-mesafx "$mesa" --rsdx8-renderer "$renderer" \
         --final-png "$work/gl-$renderer.png" --gpu-log "$work/gl-$renderer.log"
 done
@@ -151,8 +179,16 @@ done
 最初の試験でソースの取り違えを検出し、別のパスで 2 回ビルドしたディスクの
 全バイトと FAT12 から読み戻した内容を比べます。次の試験では起動ごとに
 一時 HDD と読み取り専用 FD を作り、最後の画面を保持した状態で
-Mac 側の 786,432 画素、84 回の描画終了、69 回の描画命令、153 個の三角形を
-照合します。描画の拒否や別の描画経路での再実行も失敗とします。
+Mac 側の 786,432 画素と、次の回数を照合します。描画の拒否や再実行も失敗とします。
+
+| 構成 | 画面切り替え | 描画終了 | 描画命令 | ピクセルシェーダーを使った命令 | 三角形 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 拡張なし | 81 | 84 | 69 | 9 | 153 |
+| COMBINE が利用可能 | 81 | 90 | 69 | 69 | 153 |
+| COMBINE が利用可能で `/combine` を指定 | 141 | 150 | 117 | 117 | 249 |
+
+拡張が有効な場合、通常の試験でも各解像度で 2 回ずつ描画終了が増えます。
+追加試験のうち各解像度の 4 画面は Mesa が直接書き込むため、描画命令数には含みません。
 ログインが遅い構成では FD を使う時点と終了フレームを調整してください。
 
 [ガンマ表の読み出し](glide-windows.md#表示のガンマ補正)を追加した Glide 3 DLL と

@@ -67,6 +67,49 @@ def extract(archive, dest):
             raise SystemExit("Unexpected MesaFX read/write span clipping")
         code = code.replace(pixel, b"(height - fxMesa->" + edge + b")")
     span.write_bytes(code)
+    # Integrate the local translator only in the temporary, hash-checked
+    # source tree. MesaFX otherwise leaves several GL_COMBINE input modes
+    # undefined. A nonrepresentable operation must use Mesa's span path.
+    fx = span.parent
+    shutil.copyfile(SOURCE / "env_combine.h", fx / "rs_env.h")
+    for name in ("fxsetup.c", "fxdd.c"):
+        file = fx / name
+        code = file.read_text()
+        include = '#include "fxdrv.h"'
+        if code.count(include) != 1:
+            raise SystemExit("Unexpected MesaFX driver includes")
+        code = code.replace(include, include + '\n#include "rs_env.h"')
+        if name == "fxdd.c":
+            edge = "   if (ctx->Texture.Unit[0]._ReallyEnabled & ~(TEXTURE_1D_BIT|TEXTURE_2D_BIT))"
+            if code.count(edge) != 1:
+                raise SystemExit("Unexpected MesaFX raster path selection")
+            code = code.replace(edge, """   if (fxMesa->HaveCmbExt &&
+       (!rs_env_supported(&ctx->Texture.Unit[0]) ||
+        (fxMesa->haveTwoTMUs && !rs_env_supported(&ctx->Texture.Unit[1]))))
+      return FX_FALLBACK_TEXTURE_ENV;
+""" + edge)
+        file.write_text(code)
+    file = fx / "fxsetup.h"
+    code = file.read_text()
+    label = "case GL_COMBINE_EXT:"
+    if code.count(label) != 1:
+        raise SystemExit("Unexpected MesaFX combiner switch")
+    start = code.index(label) + len(label)
+    end = code.index("fxMesa->Glide.grConstantColorValueExt(tmu,", start)
+    if "texUnit->Combine.ModeA" not in code[start:end]:
+        raise SystemExit("Unexpected MesaFX texture setup")
+    file.write_text(code[:start] + """
+      {
+         RSEnv rgb, alpha;
+         if (!rs_env_pair(&texUnit->Combine, iterated, &rgb, &alpha)) return;
+         colorComb = (struct tdfx_combine_color_ext) {
+            rgb.a, rgb.ma, rgb.b, rgb.mb, rgb.c, rgb.ci, rgb.d, rgb.di, rgb.shift, rgb.invert
+         };
+         alphaComb = (struct tdfx_combine_alpha_ext) {
+            alpha.a, alpha.ma, alpha.b, alpha.mb, alpha.c, alpha.ci, alpha.d, alpha.di, alpha.shift, alpha.invert
+         };
+      }
+      """ + code[end:])
 
 
 def source_lists(src):
@@ -180,6 +223,7 @@ def notices(root):
               "Source https://github.com/sezero/MesaFX-6.2/tree/" + REVISION,
               "The caller releases the WGL context instead of using _onexit.",
               "Read/write spans clip to flipped edges of half-open Y intervals.",
+              "Texture environment equations use the NP2A-RS Glide 3 translator.",
               (ROOT / "LICENSE").read_text()]
     unique = set()
     for p in sorted(root.rglob("*")):

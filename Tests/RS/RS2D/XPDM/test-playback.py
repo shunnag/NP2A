@@ -349,16 +349,34 @@ with TemporaryDirectory() as folder:
             assert valid
     # A run missing the mirrored texture scenes used to pass with
     # 42 swaps and 75 triangles. Check the actual submission counts.
-    for ends, draws, faces in ((84, 69, 153), (75, 60, 135), (66, 51, 117), (54, 42, 99), (42, 30, 75),
-                               (81, 69, 153), (83, 69, 153), (84, 68, 153), (84, 69, 152), (84, 69, 154)):
-        (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=3 metal={faces} "
+    for combine, expected in ((False, (84, 69, 153, 9)), (False, (90, 69, 153, 69)),
+                              (True, (150, 117, 249, 117))):
+        for i in range(4):
+            for change in (0, -1, 1):
+                values = list(expected)
+                values[i] += change
+                ends, draws, faces, shaders = values
+                (path / "log").write_text(f"RS-GPU frame={draws} ns=1 pixel_shaders={shaders}\n"
+                                          f"RS8 ends={ends} draws={draws} batches=3 metal={faces} "
+                                          "direct=0 replays=0 replayed=0 refused=0\n")
+                try:
+                    app["check_raster"](path, 0, "metal", glide=True, mesafx=True, mesafx_combine=combine)
+                except SystemExit:
+                    assert change
+                else:
+                    assert not change
+    for ends, draws, faces, shaders in ((75, 60, 135, 9), (66, 51, 117, 9), (54, 42, 99, 9),
+                                        (42, 30, 75, 9), (84, 69, 153, 69), (90, 69, 153, 9),
+                                        (144, 117, 249, 117), (150, 117, 249, 69)):
+        (path / "log").write_text(f"RS-GPU frame={draws} ns=1 pixel_shaders={shaders}\n"
+                                  f"RS8 ends={ends} draws={draws} batches=3 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
         try:
-            app["check_raster"](path, 0, "metal", glide=True, mesafx=True)
+            app["check_raster"](path, 0, "metal", glide=True, mesafx=True, mesafx_combine=draws == 117)
         except SystemExit:
-            assert (ends, draws, faces) != (84, 69, 153)
+            pass
         else:
-            assert (ends, draws, faces) == (84, 69, 153)
+            raise AssertionError("inconsistent MesaFX trace accepted")
 
     # The single-precision UV tile has three clipped triangles per
     # scene. Check both the old count and a one-face error as well.
@@ -1247,6 +1265,9 @@ with TemporaryDirectory() as folder:
     shared = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-uma"])
     assert shared.glide_mode == "uma" and not shared.glide_fxt1
+    env = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                          "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-combine"])
+    assert env.glide_mesafx_combine and not env.glide_mode and env.glide_mesafx.is_file()
     for ext in ("combine", "nocombine"):
         h5 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-" + ext])
@@ -1490,6 +1511,7 @@ with TemporaryDirectory() as folder:
         (["--glide-pointcast"], b"--glide-pointcast requires"),
         (["--glide-fxt1"], b"--glide-fxt1 requires"),
         (["--glide-uma"], b"--glide-uma requires"),
+        (["--glide-mesafx-combine"], b"--glide-mesafx-combine requires"),
         (["--glide-combine"], b"--glide-combine and --glide-nocombine require"),
         (["--glide-nocombine"], b"--glide-combine and --glide-nocombine require"),
         (["--glide-range"], b"--glide-range requires"),

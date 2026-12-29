@@ -9,7 +9,7 @@ static BYTE rgb[1024 * 768 * 4];
 static char info[160], step[64], msg[1024], src[MAX_PATH], tmp[MAX_PATH], path[MAX_PATH];
 static unsigned wrong, samples, glerror, W, H;
 static HMODULE glide;
-static BOOL created;
+static BOOL created, combine_test;
 
 static void stage(const char *what)
 {
@@ -48,7 +48,12 @@ static HMODULE load_mesa(void)
 }
 
 enum {
-    COUNT = 27,
+    COUNT = 27, ENV_CASES = 20,
+    ENV_COMBINE = 0x8570, ENV_RGB = 0x8571, ENV_ALPHA = 0x8572,
+    ENV_RGB_SCALE = 0x8573, ENV_ADD_SIGNED = 0x8574, ENV_INTERPOLATE = 0x8575,
+    ENV_CONSTANT = 0x8576, ENV_PRIMARY = 0x8577, ENV_PREVIOUS = 0x8578,
+    ENV_SOURCE_RGB = 0x8580, ENV_SOURCE_ALPHA = 0x8588,
+    ENV_OPERAND_RGB = 0x8590, ENV_OPERAND_ALPHA = 0x8598, ENV_SUBTRACT = 0x84e7,
     BGRA = 0x80e1,
     UINT_8888_REV = 0x8367,
     TEX0_ARB = 0x84c0,
@@ -65,6 +70,15 @@ enum {
 static char report[448];
 static unsigned refcolor(unsigned i, unsigned x, unsigned y)
 {
+    if (i >= COUNT) {
+        static const WORD env[ENV_CASES] = {
+            CYAN, RED, MAGENTA, 0x4017, 0x7be0, GREEN, YELLOW, RED,
+            RED, RED, RED, YELLOW, RED, 0x7fef, RED, MAGENTA,
+            MAGENTA, RED, WHITE, RED
+        };
+        if (i >= 43 && (x < 32 || x >= 96 || y < 32 || y >= 96)) return BLUE;
+        return env[i-COUNT];
+    }
     switch (i) {
     case 0:
         return (2 * x + 1) * H + (2 * y + 1) * W < 2 * W * H ? RED : BLUE;
@@ -165,6 +179,8 @@ static BOOL probe(HMODULE m)
     GL(glClearColor);
     GL(glClear);
     GL(glColor3f);
+    GL(glTexEnvi);
+    GL(glTexEnvfv);
     GL(glBegin);
     GL(glVertex3f);
     GL(glEnd);
@@ -245,6 +261,11 @@ static BOOL probe(HMODULE m)
     stage("GL_ARB_texture_mirrored_repeat");
     const GLubyte *ext = pglGetString(GL_EXTENSIONS);
     if (!has_extension(ext, "GL_ARB_texture_mirrored_repeat")) goto quit;
+    if (combine_test) {
+        stage("GL_ARB_texture_env_combine");
+        if (!has_extension(ext, "GL_ARB_texture_env_combine") ||
+            !has_extension(ext, "GL_EXT_texture_env_combine")) goto quit;
+    }
     stage("GL_ARB_multitexture");
     if (!has_extension(ext, "GL_ARB_multitexture")) goto quit;
     stage("GL_EXT_paletted_texture");
@@ -263,7 +284,11 @@ static BOOL probe(HMODULE m)
     pglDisable(GL_DITHER);
     pglReadBuffer(GL_BACK);
     int len = 0;
-    for (unsigned i = 0; i < COUNT; ++i) {
+    unsigned count = COUNT + (combine_test ? ENV_CASES : 0);
+    for (unsigned pass = 0; pass < count; ++pass) {
+        // Return to the original modulate and default texture for the
+        // final swap, so both routes check the same on-screen image.
+        unsigned i = pass < COUNT-1 ? pass : pass+1 == count ? COUNT-1 : pass+1;
         pglLoadIdentity();
         pglColor3f(1, 1, 1);
         pglClearColor(0, 0, i == 19 ? 0 : 1, 1);
@@ -451,6 +476,153 @@ static BOOL probe(HMODULE m)
             pglDisableClientState(GL_VERTEX_ARRAY);
             break;
         }
+        case 27: case 28: case 29: case 30:
+        case 31: case 32: case 33: case 34:
+        case 35: case 36: case 37: case 38:
+        case 39: case 40: case 41: case 42:
+        case 43: case 44: case 45: case 46: {
+            // Test OpenGL commands, independently of the Glide probe.
+            // A single texel avoids coupling combiner checks to filtering.
+            GLuint image[2];
+            unsigned units = i == 42 ? 2 : 1;
+            pglGenTextures(units, image);
+            for (unsigned u = 0; u < units; ++u) {
+                DWORD rgba = u ? 0xffff0000u : 0xff0000ffu;
+                pglActiveTextureARB(TEX0_ARB + u);
+                pglBindTexture(GL_TEXTURE_2D, image[u]);
+                pglEnable(GL_TEXTURE_2D);
+                pglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+                pglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                pglTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &rgba);
+                pglTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
+            }
+            GLenum color = GL_REPLACE, alpha = GL_REPLACE;
+            GLenum arg[] = {GL_TEXTURE, ENV_CONSTANT, ENV_PRIMARY};
+            GLenum rgb_op[] = {GL_SRC_COLOR, GL_SRC_COLOR, GL_SRC_ALPHA};
+            GLenum a_op[] = {GL_SRC_ALPHA, GL_SRC_ALPHA, GL_SRC_ALPHA};
+            GLfloat constant[] = {0,0,1,0};
+            int scale_rgb = 1, scale_a = 1;
+            pglColor4ub(255,255,255,64);
+            switch (i) {
+            case 27: rgb_op[0] = GL_ONE_MINUS_SRC_COLOR; break;
+            case 28:
+                pglColor4ub(128,128,128,255);
+                color = GL_MODULATE;
+                arg[1] = ENV_PRIMARY;
+                scale_rgb = 2;
+                break;
+            case 29: color = GL_ADD; break;
+            case 30: color = ENV_INTERPOLATE; break;
+            case 31:
+                color = ENV_ADD_SIGNED;
+                constant[1] = 1;
+                constant[2] = 0;
+                break;
+            case 32:
+                color = ENV_SUBTRACT;
+                constant[0] = constant[1] = 1;
+                constant[2] = 0;
+                arg[0] = ENV_CONSTANT;
+                arg[1] = GL_TEXTURE;
+                break;
+            case 33:
+                pglColor4ub(255,0,255,255);
+                color = ENV_INTERPOLATE;
+                constant[1] = 1;
+                rgb_op[2] = GL_SRC_COLOR;
+                break;
+            case 34:
+                pglColor4ub(255,255,255,0);
+                color = ENV_INTERPOLATE;
+                rgb_op[2] = GL_ONE_MINUS_SRC_ALPHA;
+                break;
+            case 35: alpha = ENV_INTERPOLATE; break;
+            case 36: alpha = ENV_ADD_SIGNED; break;
+            case 37:
+                alpha = ENV_SUBTRACT;
+                constant[3] = 192.f / 255.f;
+                scale_a = 2;
+                break;
+            case 38:
+                pglColor4ub(255,255,255,0);
+                color = ENV_INTERPOLATE;
+                rgb_op[1] = GL_ONE_MINUS_SRC_COLOR;
+                break;
+            case 39:
+                color = ENV_SUBTRACT;
+                arg[0] = ENV_PRIMARY;
+                arg[1] = GL_TEXTURE;
+                rgb_op[1] = GL_ONE_MINUS_SRC_COLOR;
+                break;
+            case 40:
+                color = ENV_ADD_SIGNED;
+                rgb_op[0] = GL_ONE_MINUS_SRC_COLOR;
+                constant[0] = constant[1] = 1;
+                constant[2] = 0;
+                break;
+            case 41: a_op[0] = GL_ONE_MINUS_SRC_ALPHA; break;
+            case 42:
+                color = GL_ADD;
+                arg[1] = ENV_PREVIOUS;
+                break;
+            case 43:
+                pglColor4ub(0,255,0,255);
+                constant[1] = 1;
+                constant[2] = 0;
+                arg[0] = ENV_PRIMARY;
+                rgb_op[0] = rgb_op[1] = GL_ONE_MINUS_SRC_COLOR;
+                color = ENV_ADD_SIGNED;
+                break;
+            case 44:
+                color = ENV_SUBTRACT;
+                arg[0] = ENV_PRIMARY;
+                arg[1] = GL_TEXTURE;
+                rgb_op[1] = GL_ONE_MINUS_SRC_COLOR;
+                scale_rgb = 2;
+                break;
+            case 45:
+                pglColor4ub(255,255,255,128);
+                constant[1] = 1;
+                constant[2] = 0;
+                color = ENV_INTERPOLATE;
+                rgb_op[0] = rgb_op[1] = GL_ONE_MINUS_SRC_COLOR;
+                scale_rgb = 2;
+                break;
+            case 46:
+                alpha = ENV_SUBTRACT;
+                a_op[1] = GL_ONE_MINUS_SRC_ALPHA;
+                scale_a = 2;
+                break;
+            }
+            pglTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, ENV_COMBINE);
+            pglTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, constant);
+            pglTexEnvi(GL_TEXTURE_ENV, ENV_RGB, color);
+            pglTexEnvi(GL_TEXTURE_ENV, ENV_ALPHA, alpha);
+            pglTexEnvi(GL_TEXTURE_ENV, ENV_RGB_SCALE, scale_rgb);
+            pglTexEnvi(GL_TEXTURE_ENV, GL_ALPHA_SCALE, scale_a);
+            for (unsigned a = 0; a < 3; ++a) {
+                pglTexEnvi(GL_TEXTURE_ENV, ENV_SOURCE_RGB+a, arg[a]);
+                pglTexEnvi(GL_TEXTURE_ENV, ENV_SOURCE_ALPHA+a, arg[a]);
+                pglTexEnvi(GL_TEXTURE_ENV, ENV_OPERAND_RGB+a, rgb_op[a]);
+                pglTexEnvi(GL_TEXTURE_ENV, ENV_OPERAND_ALPHA+a, a_op[a]);
+            }
+            if ((i >= 35 && i <= 37) || i == 41 || i == 46) {
+                pglEnable(GL_ALPHA_TEST);
+                pglAlphaFunc(GL_LESS, .75f);
+            }
+            if (i >= 43) QUAD(32, 32, 96, 96, 0, 1);
+            else QUAD(0, 0, W, H, 0, 1);
+            pglDisable(GL_ALPHA_TEST);
+            for (unsigned u = 0; u < units; ++u) {
+                pglActiveTextureARB(TEX0_ARB+u);
+                pglTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+                pglDisable(GL_TEXTURE_2D);
+                pglBindTexture(GL_TEXTURE_2D, 0);
+            }
+            pglActiveTextureARB(TEX0_ARB);
+            pglDeleteTextures(units, image);
+            break;
+        }
         case 6: {
             static const float coords[] = {-1, -1, 1, -1, -1, 1, 1, 1};
             pglTranslatef(W / 2, H / 4, 0);
@@ -512,6 +684,8 @@ quit:;
 
 void start(void)
 {
+    for (const char *arg = GetCommandLineA(); *arg; ++arg)
+        if (*arg == ' ' && !lstrcmpiA(arg+1, "/combine")) combine_test = TRUE;
     WNDCLASSA wc = {.style = CS_OWNDC,
                     .lpfnWndProc = DefWindowProcA,
                     .hInstance = GetModuleHandleA(NULL),
