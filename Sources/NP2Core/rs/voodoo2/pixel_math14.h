@@ -93,7 +93,7 @@ static inline int rs8_ps14_address(PS_SHARED const unsigned char *ram, PS_SHARED
                     g.xy = dx.xy;
                     g.zw = dy.xy;
                 }
-                lod = s->depth ? rs8_volume_lod(s, g, dx.z, dy.z) : rs8_map_lod(s, g);
+                lod = s->depth ? rs8_volume_lod(s, &g, dx.z, dy.z) : rs8_map_lod(s, g);
             }
             // Helper lanes lie one step across the aligned pair in X or Y.
             unsigned cell = phase ^ (lane == 2 ? 4u : lane);

@@ -323,10 +323,13 @@ static bool rs8_ps_coords_for(const RS8PSState *ps, const RS8Vertex *v, RS8PSFac
         }
         if (j < 4 && area && !ps->model20 && !ps->program.phase14 && (ps->program.samples & (1u << j))) {
             RS8Basis basis = rs8_basis(v, 1.f / area, smooth);
-            if (ps->map[j].depth && v[0].rw == v[1].rw && v[1].rw == v[2].rw)
-                face->lod[j] = rs8_ps_lod(ps->map+j, rs8_affine_step(basis),
-                                          face->v[0].t[j], face->v[1].t[j], face->v[2].t[j]);
-            else face->lod[j] = rs8_lod(ps->map[j].face, tri, basis, 0);
+            if (ps->map[j].depth && v[0].rw == v[1].rw && v[1].rw == v[2].rw) {
+                // Anisotropic volumes need both the LOD and the UVW stride at the fragment.
+                RS8Color gradient;
+                if (ps->map[j].stage.min <= 3)
+                    face->lod[j] = rs8_ps_lod(ps->map+j, rs8_affine_step(basis),
+                                              face->v[0].t[j], face->v[1].t[j], face->v[2].t[j], &gradient);
+            } else face->lod[j] = rs8_lod(ps->map[j].face, tri, basis, 0);
         }
     }
     return true;

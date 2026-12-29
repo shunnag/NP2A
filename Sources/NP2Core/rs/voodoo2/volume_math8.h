@@ -2,9 +2,16 @@
 // linear colour, interpolate in W, then blend between the two mips.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 RS8_PIXEL_CODE(
-static inline float rs8_volume_lod(PS_SHARED const RS8PSMap *m, RS8Color gradient, float zx, float zy)
+static inline float rs8_volume_lod(PS_SHARED const RS8PSMap *m, PS_LOCAL RS8Color *g, float zx, float zy)
 {
     PS_MATH
+    RS8Color gradient = *g;
+    if (PS_MIN_FILTER(m->stage) > 3) {
+        RS8VolumeSpan span = rs8_volume_span(gradient, zx, zy, m->face[0].width, m->face[0].height,
+                                              m->depth, PS_MIN_FILTER(m->stage) - 2);
+        *g = span.step;
+        if (span.step.w > 1.f) return span.lod;
+    }
     RS8UV size = {(float)m->face[0].width, (float)m->face[0].height};
     RS8UV dx = gradient.xy * size, dy = gradient.zw * size;
     zx *= (float)m->depth;
@@ -13,13 +20,14 @@ static inline float rs8_volume_lod(PS_SHARED const RS8PSMap *m, RS8Color gradien
     return rs8_footprint_lod(xx > yy ? xx : yy);
 }
 
-static inline float rs8_ps_lod(PS_SHARED const RS8PSMap *m, RS8Color step, RS8Color a, RS8Color b, RS8Color c)
+static inline float rs8_ps_lod(PS_SHARED const RS8PSMap *m, RS8Color step, RS8Color a, RS8Color b,
+                                RS8Color c, PS_LOCAL RS8Color *g)
 {
     PS_MATH
-    if (!m->depth) return rs8_quad_lod(step, a.xy, b.xy, c.xy, m->face[0].width, m->face[0].height);
+    *g = rs8_quad_gradient(step, a.xy, b.xy, c.xy);
+    if (!m->depth) return rs8_gradient_lod(*g, m->face[0].width, m->face[0].height);
     float z1 = b.z - a.z, z2 = c.z - a.z;
-    return rs8_volume_lod(m, rs8_quad_gradient(step, a.xy, b.xy, c.xy),
-                          z1 * step.x + z2 * step.y, z1 * step.z + z2 * step.w);
+    return rs8_volume_lod(m, g, z1 * step.x + z2 * step.y, z1 * step.z + z2 * step.w);
 }
 
 static inline RS8Color rs8_volume_level(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *m,
@@ -42,19 +50,39 @@ static inline RS8Color rs8_volume_level(PS_SHARED const unsigned char *ram, PS_S
     return a + (b - a) * (p - (float)index);
 }
 
+static inline RS8Color rs8_volume_mip(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *m,
+                                       RS8UV uv, float z, RS8Mip p)
+{
+    PS_MATH
+    if (PS_ABS(uv.x) >= 4096.f) uv.x = rs8_reduce(uv.x, m->stage.u);
+    if (PS_ABS(uv.y) >= 4096.f) uv.y = rs8_reduce(uv.y, m->stage.v);
+    if (PS_ABS(z) >= 4096.f) z = rs8_reduce(z, m->address_w);
+    RS8Color a = rs8_volume_level(ram, m, uv, z, p.level, p.linear);
+    if (p.fraction) a += (rs8_volume_level(ram, m, uv, z, p.level + 1, p.linear) - a) * p.fraction;
+    return a;
+}
+
 static inline RS8Color rs8_ps_filter(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSMap *m,
                                       unsigned face, RS8UV uv, float z, float lod, RS8Color gradient, float bias)
 {
     PS_MATH
     if (!m->depth) return PS_FILTER(ram, m, face, uv, lod, gradient, bias);
-    if (PS_ABS(uv.x) >= 4096.f) uv.x = rs8_reduce(uv.x, m->stage.u);
-    if (PS_ABS(uv.y) >= 4096.f) uv.y = rs8_reduce(uv.y, m->stage.v);
-    if (PS_ABS(z) >= 4096.f) z = rs8_reduce(z, m->address_w);
-    RS8Mip p = rs8_choose_mip(m->stage.u, m->stage.v, m->stage.mip, PS_MIN_FILTER(m->stage),
+    unsigned filter = PS_MIN_FILTER(m->stage);
+    if (filter > 3 && gradient.w >= 2.f && gradient.w <= (float)RS8_MAX_ANISOTROPY) {
+        RS8Mip p = rs8_choose_mip(m->stage.u, m->stage.v, m->stage.mip, 2, 2,
+                                  m->face[0].levels - 1, lod + bias);
+        unsigned taps = (unsigned)gradient.w;
+        float middle = .5f * (float)(taps - 1);
+        RS8Color sum = PS_SPLAT(0.f);
+        for (unsigned j = 0; j < taps; ++j) {
+            float t = (float)j - middle;
+            sum += rs8_volume_mip(ram, m, uv + t * gradient.xy, z + t * gradient.z, p);
+        }
+        return rs8_complete_sample(m->face[0].format, PS_DIVIDE(sum, (float)taps));
+    }
+    RS8Mip p = rs8_choose_mip(m->stage.u, m->stage.v, m->stage.mip, filter,
                               m->stage.mag, m->face[0].levels - 1, lod + bias);
-    RS8Color a = rs8_volume_level(ram, m, uv, z, p.level, p.linear);
-    if (p.fraction) a += (rs8_volume_level(ram, m, uv, z, p.level + 1, p.linear) - a) * p.fraction;
-    return rs8_complete_sample(m->face[0].format, a);
+    return rs8_complete_sample(m->face[0].format, rs8_volume_mip(ram, m, uv, z, p));
 }
 )
 #undef PS_SLICE

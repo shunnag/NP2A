@@ -248,7 +248,7 @@ static inline void rs8_ps20_tex(PS_SHARED const unsigned char *ram, PS_SHARED co
                 g.xy = dx.xy;
                 g.zw = dy.xy;
             }
-            lod = s->depth ? rs8_volume_lod(s, g, dx.z, dy.z) : rs8_map_lod(s, g);
+            lod = s->depth ? rs8_volume_lod(s, &g, dx.z, dy.z) : rs8_map_lod(s, g);
         }
         float bias = control == 2 ? coord[j].w : 0.f;
         RS8Color c = rs8_ps_filter(ram, s, side[j], uv[j], coord[j].z, lod, g, bias);

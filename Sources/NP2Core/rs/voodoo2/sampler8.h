@@ -10,7 +10,7 @@ static bool rs8_program_map(ND2 *request, RS8PSMap *m, unsigned faces, bool volu
         s->min < 1 || s->min > RS8_MIN_LIMIT || !rs8_mip_valid(s)) return false;
     if (volume) {
         RS8Volume v;
-        if (faces != 1 || s->min > 2 || !nd2_request(request, &v, sizeof v) ||
+        if (faces != 1 || !nd2_request(request, &v, sizeof v) ||
             !rs8_volume_valid(&v.image, v.depth, XPDM_HEAP, XPDM_BYTES) ||
             v.address_w < 1 || v.address_w > 5) return false;
         m->face[0] = v.image;

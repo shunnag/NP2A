@@ -98,9 +98,9 @@ static inline bool nd2_features4(uint32_t value, uint32_t bits)
     return (value & 0xffff0000u) == ND2_FEATURE_TAG4 && (value & bits) == bits;
 }
 
-// The fourth feature word is full. Hosts with 2D anisotropy may
-// predate the projected direction gradients needed by cube maps.
-enum { ND2_FEATURE_TAG5 = 0x52350000, ND2_CUBE_ANISOTROPY = 1 };
+// Negotiate each texture shape separately. Older hosts may support
+// 2D gradients alone, or both 2D and cube gradients without volumes.
+enum { ND2_FEATURE_TAG5 = 0x52350000, ND2_CUBE_ANISOTROPY = 1, ND2_VOLUME_ANISOTROPY = 2 };
 
 static inline bool nd2_features5(uint32_t value, uint32_t bits)
 {

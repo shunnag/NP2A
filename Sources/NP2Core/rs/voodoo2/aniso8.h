@@ -28,6 +28,20 @@ typedef struct {
     unsigned taps;
 } RS8AnisoSpan;
 
+static inline unsigned rs8_aniso_count(float major, float minor, unsigned cap)
+{
+    AF_MATH
+    float ratio = major * AF_RECIP(AF_MAX(1.f, minor));
+    if (!(ratio > 1.00001f)) return 1;
+    if (cap > RS8_MAX_ANISOTROPY) cap = RS8_MAX_ANISOTROPY;
+    unsigned count = cap;
+    if (ratio < (float)cap) {
+        count = (unsigned)ratio;
+        if (ratio - (float)count > .00001f) ++count;
+    }
+    return count;
+}
+
 // g = (du/dx, dv/dx, du/dy, dv/dy). Both columns can contribute to
 // the same axis on a rotated surface. Diagonalize J J^T in texels,
 // then convert the principal direction back to normalized coordinates.
@@ -53,14 +67,8 @@ static inline RS8AnisoSpan rs8_aniso_span(RS8Color g, unsigned width, unsigned h
     // det(J) = signed product of the two singular values. Subtracting
     // eigenvalues here would lose the short axis at grazing angles.
     float minor = scale * (AF_ABS(x.x*y.y - x.y*y.x) * AF_RECIP(root));
-    float ratio = major * AF_RECIP(AF_MAX(1.f, minor));
-    if (!(ratio > 1.00001f)) return span;
-    if (cap > RS8_MAX_ANISOTROPY) cap = RS8_MAX_ANISOTROPY;
-    unsigned count = cap;
-    if (ratio < (float)cap) {
-        count = (unsigned)ratio;
-        if (ratio - (float)count > .00001f) ++count;
-    }
+    unsigned count = rs8_aniso_count(major, minor, cap);
+    if (count < 2) return span;
     RS8UV axis = {uu >= vv ? major2 - vv : uv, uu >= vv ? uv : major2 - uu};
     float length2 = axis.x*axis.x + axis.y*axis.y;
     if (!(length2 > 0.f)) return span;
@@ -70,6 +78,55 @@ static inline RS8AnisoSpan rs8_aniso_span(RS8Color g, unsigned width, unsigned h
     float footprint = AF_MAX(minor, stride);
     span.lod = rs8_footprint_lod(footprint * footprint);
     span.taps = count;
+    return span;
+}
+
+// A volume has three texture coordinates but still just two screen axes.
+// Use the 2x2 Gram matrix J^T J in texels. Its longest unit direction
+// in screen space maps back through J to the full 3D sampling interval.
+// Store the normalized UVW stride and tap count in the gradient slot.
+// A zero count leaves ordinary sampling, including explicit LOD, alone.
+typedef struct {
+    RS8Color step;
+    float lod;
+} RS8VolumeSpan;
+
+static inline RS8VolumeSpan rs8_volume_span(RS8Color g, float zx, float zy, unsigned width,
+                                             unsigned height, unsigned depth, unsigned cap)
+{
+    AF_MATH
+    RS8VolumeSpan span = {{0.f, 0.f, 0.f, 0.f}, 0.f};
+    if (cap < 2 || !width || !height || !depth) return span;
+    RS8UV size = {(float)width, (float)height};
+    RS8UV x = g.xy * size, y = g.zw * size;
+    float a = zx * (float)depth, b = zy * (float)depth;
+    float scale = AF_MAX(AF_MAX(AF_ABS(x.x), AF_ABS(x.y)), AF_MAX(AF_ABS(y.x), AF_ABS(y.y)));
+    scale = AF_MAX(scale, AF_MAX(AF_ABS(a), AF_ABS(b)));
+    if (!(scale > .5f && scale < 0x1p30f)) return span;
+    float inv = AF_RECIP(scale);
+    x *= inv;
+    y *= inv;
+    a *= inv;
+    b *= inv;
+    float xx = x.x*x.x + x.y*x.y + a*a, yy = y.x*y.x + y.y*y.y + b*b;
+    float xy = x.x*y.x + x.y*y.y + a*b, diff = xx - yy;
+    float major2 = .5f * (xx + yy + AF_SQRT(diff*diff + 4.f*xy*xy));
+    float root = AF_SQRT(major2), major = scale * root;
+    // The length of the cross product is the product of singular values.
+    float u = x.y*b - a*y.y, v = a*y.x - x.x*b, w = x.x*y.y - x.y*y.x;
+    float minor = scale * (AF_SQRT(u*u + v*v + w*w) * AF_RECIP(root));
+    unsigned taps = rs8_aniso_count(major, minor, cap);
+    if (taps < 2) return span;
+    RS8UV axis = {xx >= yy ? major2 - yy : xy, xx >= yy ? xy : major2 - xx};
+    float length2 = axis.x*axis.x + axis.y*axis.y;
+    if (!(length2 > 0.f)) return span;
+    float step = AF_RECIP((float)taps);
+    axis *= step * AF_RECIP(AF_SQRT(length2));
+    span.step.xy = g.xy * axis.x + g.zw * axis.y;
+    span.step.z = zx * axis.x + zy * axis.y;
+    span.step.w = (float)taps;
+    float footprint = AF_MAX(minor, major * step);
+    span.lod = rs8_footprint_lod(footprint * footprint);
     return span;
 }
 

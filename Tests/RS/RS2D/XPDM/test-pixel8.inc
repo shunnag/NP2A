@@ -3,6 +3,45 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #include "test-pixel14.inc"
 #include "test-cube-lod.inc"
+#include "test-volume-span.inc"
+
+static void test_volume_span8(void)
+{
+    // Both screen derivatives contribute to the same axis. A single
+    // derivative would give four taps rather than five.
+    RS8VolumeSpan span = rs8_volume_span((RS8Color){0},3.f/16,4.f/16,16,16,16,16);
+    assert(span.step.w == 5 && fabsf(span.step.z - 1.f/16) < 1.e-6f && fabsf(span.lod) < 1.e-5f);
+    // A full-rank rotated footprint with orthogonal texel axes 10 and 2.
+    span = rs8_volume_span((RS8Color){.375f,0,0,.125f},.5f,0,16,16,16,16);
+    assert(span.step.w == 5 && fabsf(span.lod - 1.f) < 1.e-5f);
+    assert(fabsf(span.step.x - .075f) < 1.e-6f && fabsf(span.step.z - .1f) < 1.e-6f);
+    assert(!rs8_volume_span((RS8Color){0},0,0,16,16,16,16).step.w);
+    assert(!rs8_volume_span((RS8Color){0},0x1p30f,0,16,16,16,16).step.w);
+    assert(!rs8_volume_span((RS8Color){1,0,0,1},0,0,16,16,16,16).step.w);
+    uint32_t pixels[VOLUME_SPAN_WORDS];
+    const uint8_t *ram = (const uint8_t *)pixels;
+    for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode) for (unsigned test = 0; test < VOLUME_SPAN_CASES; ++test) {
+        RS8PS20State s = {0};
+        volume_span8(&s,mode,0,pixels,test);
+        for (unsigned axis = 0; axis < 2; ++axis) for (int sign = -1; sign <= 1; sign += 2)
+            for (unsigned y = 0; y < 2; ++y) {
+                RS8PSFace f = {0};
+                RS8Color w = {1,0,0,0}, step = {1,0,0,1}, zero = {0}, got = {0};
+                f.v[0].t[0] = f.v[2-axis].t[0] = volume_span_coord8(test,(float)y);
+                f.v[1+axis].t[0] = volume_span_coord8(test,(float)y + sign);
+                float depth = -1.f;
+                if (s.base.model20)
+                    assert(rs8_ps20_fragment(ram,&s,&f,w,&got,zero,1,step,&depth,(RS8PS20Steps){0}));
+                else assert(rs8_ps_fragment_at(ram,&s.base,&f,w,&got,zero,1,step,&depth,0));
+                unsigned want = 0xff000000u | volume_span_rgb8(test,y);
+                if (rs8_pack(got) != want)
+                    fprintf(stderr,"Volume CPU %u test %u axis %u sign %d row %u: %08x != %08x\n",
+                            mode,test,axis,sign,y,rs8_pack(got),want);
+                assert(rs8_pack(got) == want);
+            }
+    }
+    puts("RS-GPU anisotropic volume: both axes and signs, W addressing and oblique spans OK");
+}
 
 // Crossing a seam should still read red. A two-texel step should
 // read green. Scaling a direction alone must keep the original level.
@@ -126,6 +165,7 @@ static void ps_math(void)
 {
     ps_math14();
     test_cube_lod8();
+    test_volume_span8();
     check_mip8();
     // Two encodings for -1, independent signs and RGBA order.
     RS8Color normal = rs8_delta(0x007f8180u, RS8_Q8W8V8U8);
@@ -447,6 +487,24 @@ static void pixel_draw(ND2 *d, V2Card *pair, unsigned cards)
     }
     RS8PSCode code = {.size=5, .code = {66,0xb00f0000,1,0x800f0000,0xb0e40000}};
     memcpy(ram + 0x12ff, &code, sizeof code);
+    // A valid volume accepts all packed 1x-16x min filters. Keep
+    // malformed descriptors out of both the CPU and Metal samplers.
+    RS8Volume volume = {.image=cube.face[0], .depth=4, .address_w=3};
+    memcpy(ram + 0xf1b, &volume, sizeof volume);
+    ND2 request = *d;
+    request.state.address = call.pixel.maps[0];
+    RS8PSMap map = {.stage=q->style.stage};
+    for (unsigned i = 3; i <= RS8_MIN_LIMIT; ++i) {
+        map.stage.min = i;
+        assert(rs8_program_map(&request,&map,1,true) && map.depth == 4);
+    }
+    map.stage.min = RS8_MIN_LIMIT + 1;
+    assert(!rs8_program_map(&request,&map,1,true));
+    map.stage.min = RS8_MIN_LIMIT;
+    assert(!rs8_program_map(&request,&map,6,true));
+    volume.address_w = 6;
+    memcpy(ram + 0xf1b, &volume, sizeof volume);
+    assert(!rs8_program_map(&request,&map,1,true));
     memcpy(ram + 0xf1b, &cube, sizeof cube);
     for (unsigned face = 0; face < 6; ++face) {
         for (unsigned k = 0; k < 4; ++k) for (unsigned j = 0; j < 3; ++j)

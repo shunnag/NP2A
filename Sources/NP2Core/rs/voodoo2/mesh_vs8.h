@@ -326,9 +326,7 @@
                             float4 t = q[0].t[j];
                             lod = rs8_direction_lod(&map, t, q[1].t[j] - t, q[2].t[j] - t, grad + j);
                         } else {
-                            if (map.stage.minFilter > 3)
-                                grad[j] = rs8_quad_gradient(float4(1,0,0,1), q[0].t[j].xy, q[1].t[j].xy, q[2].t[j].xy);
-                            lod = rs8_ps_lod(&map, float4(1,0,0,1), q[0].t[j], q[1].t[j], q[2].t[j]);
+                            lod = rs8_ps_lod(&map, float4(1,0,0,1), q[0].t[j], q[1].t[j], q[2].t[j], grad + j);
                         }
                         if (j < 4) levels[j] = lod;
                         else upper[j-4] = lod;
@@ -347,7 +345,7 @@
                         float4 dx = float4(grad[j].xy, dzx[j], 0.f);
                         float4 dy = float4(grad[j].zw, dzy[j], 0.f);
                         lod[j] = rs8_direction_lod(&map, tc[j], dx, dy, grad + j);
-                    } else lod[j] = map.depth ? rs8_volume_lod(&map, grad[j], dzx[j], dzy[j]) :
+                    } else lod[j] = map.depth ? rs8_volume_lod(&map, grad + j, dzx[j], dzy[j]) :
                                                vsLod(grad[j], map.face[0], map.stage);
                 }
                 if (!directDXT5 && ps->legacy_steps) {

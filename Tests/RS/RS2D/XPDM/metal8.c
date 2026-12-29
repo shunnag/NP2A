@@ -1573,6 +1573,10 @@ int main(void)
     puts("RS-GPU 11x7x19 volumes: 81920 pixels, five W modes, point, linear and replay exact");
     volume_formats();
     for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode)
+        for (unsigned test = 0; test < VOLUME_SPAN_CASES; ++test) for (unsigned replay = 0; replay < 2; ++replay)
+            volume_span_metal8(mode,test,replay);
+    puts("RS-GPU anisotropic volume: 147456 samples on three axes, 1x-16x, W, bias, shaders and replay OK");
+    for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode)
         for (unsigned i = 0; i < 6; ++i) cube_lod_metal8(mode, i%3, i >= 3);
     puts("RS-GPU cube LOD: 4608 seam, Z and radial samples exact on Metal and replay");
     for (unsigned mode = 0; mode < CUBE_PROGRAMS; ++mode)

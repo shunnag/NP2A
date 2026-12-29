@@ -231,7 +231,7 @@ static inline float rs8_dependent_lod(PS_SHARED const RS8PSMap *s, int cube, RS8
     if (cube) return rs8_direction_lod(s, t, dx, dy, g);
     g->xy = dx.xy;
     g->zw = dy.xy;
-    return s->depth ? rs8_volume_lod(s, *g, dx.z, dy.z) : rs8_map_lod(s, *g);
+    return s->depth ? rs8_volume_lod(s, g, dx.z, dy.z) : rs8_map_lod(s, *g);
 }
 
 static inline RS8Color rs8_bump_coord(PS_SHARED const RS8PSMap *s, RS8Color coordinate, RS8Color t)
@@ -496,23 +496,22 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
                     level = rs8_direction_lod(map, tc[j], dx - tc[j], dy - tc[j], grad + j);
                 else {
                     RS8Color axes = {1.f, 0.f, 0.f, 1.f};
-                    grad[j] = rs8_quad_gradient(axes, tc[j].xy, dx.xy, dy.xy);
-                    level = rs8_ps_lod(map, axes, tc[j], dx, dy);
+                    level = rs8_ps_lod(map, axes, tc[j], dx, dy, grad + j);
                 }
                 if (j < 4) lod[j] = level;
                 else high[j-4] = level;
             }
             continue;
         }
-        if (!PS_DIRECT && (m->program.samples & (1u << j)) && PS_MIN_FILTER(m->map[j].stage) > 3)
-            grad[j] = rs8_quad_gradient(step, f->v[0].t[j].xy, f->v[1].t[j].xy, f->v[2].t[j].xy);
-        if ((wide || perspective) && (m->program.samples & (1u << j))) {
+        if (m->program.samples & (1u << j)) {
             PS_SHARED const RS8PSMap *map = m->map + j;
-            if (rs8_lod_varies(map->face[0].levels, map->stage.mip, PS_MIN_FILTER(map->stage), map->stage.mag)) {
-                float level = rs8_ps_lod(map, step, f->v[0].t[j], f->v[1].t[j], f->v[2].t[j]);
+            int aniso = !PS_DIRECT && PS_MIN_FILTER(map->stage) > 3;
+            if ((wide || perspective || (aniso && map->depth)) && rs8_ps14_vary(map)) {
+                float level = rs8_ps_lod(map, step, f->v[0].t[j], f->v[1].t[j], f->v[2].t[j], grad + j);
                 if (j < 4) lod[j] = level;
                 else high[j-4] = level;
-            }
+            } else if (aniso)
+                grad[j] = rs8_quad_gradient(step, f->v[0].t[j].xy, f->v[1].t[j].xy, f->v[2].t[j].xy);
         }
     }
     lod.x = rs8_mip_lod(m->map[0].stage.v, lod.x, phase);
