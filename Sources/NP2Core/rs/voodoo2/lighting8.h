@@ -66,6 +66,20 @@ static inline RS8Vec rs8_mul(RS8Vec v, const RS8Matrix *m)
     return v.x * m->row[0] + v.y * m->row[1] + v.z * m->row[2] + v.w * m->row[3];
 }
 
+// Compose world and view once, before sending the same camera matrix
+// to the CPU rasterizer and Metal. A large world translation can erase
+// a much smaller term before the camera offset cancels it. Each product
+// of two binary32 inputs fits in binary64. Keep the sum there as well.
+static inline RS8Vec rs8_view_row(RS8Vec v, const RS8Matrix *view)
+{
+    typedef double Wide __attribute__((ext_vector_type(4)));
+    Wide p = v.x * __builtin_convertvector(view->row[0], Wide)
+           + v.y * __builtin_convertvector(view->row[1], Wide)
+           + v.z * __builtin_convertvector(view->row[2], Wide)
+           + v.w * __builtin_convertvector(view->row[3], Wide);
+    return __builtin_convertvector(p, RS8Vec);
+}
+
 static inline float rs8_dot(RS8Vec a, RS8Vec b)
 {
     // Keep all three products rounded as in Metal vsDot. Contraction
@@ -188,7 +202,7 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
     for (unsigned i = 0; i < 4; ++i) {
         if (!rs8_finite(c->projection.row[i])) return false;
         if (!palette) {
-            c->camera.row[i] = rs8_mul(world.row[i], &view);
+            c->camera.row[i] = rs8_view_row(world.row[i], &view);
             if (!rs8_finite(c->camera.row[i])) return false;
         }
     }
@@ -248,7 +262,7 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
             RS8Matrix *matrix = palette->camera + m;
             bool ok = true;
             for (unsigned i = 0; i < 4; ++i) {
-                matrix->row[i] = rs8_mul(palette->world[m].row[i], &view);
+                matrix->row[i] = rs8_view_row(palette->world[m].row[i], &view);
                 if (!rs8_finite(matrix->row[i])) ok = false;
             }
             palette->valid[m] = ok && (!c->normal_needed || rs8_normal_matrix(palette->normal + m, matrix));
@@ -258,7 +272,7 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         for (unsigned m = 0; m < c->skin->count; ++m) {
             RS8Matrix *matrix = c->skin->camera + m;
             for (unsigned i = 0; i < 4; ++i) {
-                matrix->row[i] = rs8_mul(matrix->row[i], &view);
+                matrix->row[i] = rs8_view_row(matrix->row[i], &view);
                 if (!rs8_finite(matrix->row[i])) return false;
             }
             if (c->normal_needed && !rs8_normal_matrix(c->skin->normal+m, matrix)) return false;
@@ -289,10 +303,10 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
         s->ambient = rs8_vector(l->ambient, 16, 0);
         if (!rs8_finite(s->diffuse) || !rs8_finite(s->specular) || !rs8_finite(s->ambient)) return false;
         if (s->kind != 1) {
-            s->direction = -rs8_unit(rs8_mul(rs8_vector(l->direction, 12, 0), &view));
+            s->direction = -rs8_unit(rs8_view_row(rs8_vector(l->direction, 12, 0), &view));
         }
         if (s->kind == 3) continue;
-        s->position = rs8_mul(rs8_vector(l->position, 12, 1), &view);
+        s->position = rs8_view_row(rs8_vector(l->position, 12, 1), &view);
         s->range = rs8_float(l->range);
         s->a0 = rs8_float(l->attenuation[0]);
         s->a1 = rs8_float(l->attenuation[1]);

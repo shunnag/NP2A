@@ -329,6 +329,44 @@ static void model_flat_order(void)
 
 // Both products round to one in the Metal transform. Contracting either
 // multiplication with the add would leave a spurious residual of 2^-26.
+// The view subtracts a large translation only after combining X and Y.
+// The offset is exactly half a binary32 ULP at 4096. It moves both the
+// vertex and the point light and must also survive vertex blending.
+static void model_camera_precision(RS8Model m)
+{
+    RS8Packet *q = &m.packet;
+    RS8Transform *t = &m.tl;
+    const float shift = 0x1p-12f;
+    t->world[12] = 0x45800000; // 4096
+    t->world[13] = 0x39800000; // 2^-12
+    t->view[2] = t->view[4] = t->view[6] = 0x3f800000;
+    t->view[12] = t->view[14] = 0xc5800000;
+    t->view[13] = 0xb9800000;
+    RS8Light *light = t->lights;
+    light->kind = 1;
+    memcpy(light->position, t->world + 12, 3*sizeof(float));
+    light->range = light->attenuation[0] = 0x3f800000;
+    RS8Context c = {0};
+    assert(rs8_camera(&c, t, q, NULL, NULL));
+    RS8Vec p = c.camera.row[3];
+    assert(p.x == shift && p.y == 0 && p.z == shift && p.w == 1);
+    assert(!memcmp(&c.lights[0].position, &p, sizeof p));
+    const float vertex[] = {0,0,.5f,.5f,0,0,-1};
+    RS8Vec pos = rs8_vector(vertex, 12, 1);
+    assert(rs8_weighted(&c, (const BYTE *)vertex, pos, false).z == .5f + shift);
+
+    q->stride += 4;
+    q->fvf = 0x16;
+    q->weights = 1;
+    RS8Skin skin = {.fields = 1, .count = 1};
+    memcpy(&skin.camera[0], t->world, sizeof skin.camera[0]);
+    skin.camera[0].row[3].y = shift/2;
+    c = (RS8Context){.skin = &skin};
+    assert(rs8_camera(&c, t, q, NULL, NULL));
+    assert(skin.camera[0].row[3].x == shift/2);
+    assert(rs8_weighted(&c, (const BYTE *)vertex, pos, false).z == .5f + .75f*shift);
+}
+
 static void model_matrix_rounding(void)
 {
     volatile float step = 0x1p-13f;
@@ -521,6 +559,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_snapped_attributes();
     model_flat_order();
     model_matrix_rounding();
+    model_camera_precision(model);
     model_flat_attributes();
 #if defined(__APPLE__)
     model_spans(model);
