@@ -44,6 +44,7 @@ EXPORTS
     _grGlideGetVersion@4
     _grGlideInit@0
     _grGlideSetState@4
+    _grGlideShamelessPlug@4
     _grGlideShutdown@0
     _grHints@8
     _grLfbConstantAlpha@4
@@ -56,6 +57,7 @@ EXPORTS
     _grLfbWriteRegion@32
     _grRenderBuffer@4
     _grResetTriStats@0
+    _grSplash@20
     _grSstControl@4
     _grSstIdle@0
     _grSstPerfStats@4

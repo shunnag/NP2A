@@ -14,7 +14,9 @@ API(void, grSstSelect, int);
 API(unsigned, grSstWinOpen, HWND, unsigned, unsigned, unsigned, unsigned, int, int);
 API(void, grGlideGetState, void *);
 API(void, grGlideSetState, const void *);
+API(void, grSplash, float, float, float, float, DWORD);
 #ifndef RS_GLIDE3
+API(void, grGlideShamelessPlug, BOOL);
 API(void, grDrawPlanarPolygon, int, const int *, const Vertex2 *);
 API(void, grDrawPlanarPolygonVertexList, int, const Vertex2 *);
 API(void, guDrawPolygonVertexListWithClip, int, const Vertex2 *);
@@ -501,15 +503,18 @@ static BOOL scene(void)
     if (!grLfbUnlock(WRITE_BUFFER, BACK) || grLfbUnlock(WRITE_BUFFER, BACK)) return FALSE;
     grColorCombine(1, 0, 0, 0, FALSE);
     tile(2, 0xff0000ff);
-    // Glide 3 flushes between the initial strip and its continuation.
-#ifdef RS_GLIDE3
     if (scanout_test) {
-        grSplash(0.f, 0.f, (float)width, (float)(width*3/4), frames);
-        if (!check_fifo(3, FALSE)) return FALSE;
-    }
-#else
-    if (scanout_test && !check_fifo(6, FALSE)) return FALSE;
+#ifndef RS_GLIDE3
+        grGlideShamelessPlug((frames & 1) == 0);
 #endif
+        grSplash(0.f, 0.f, (float)width, (float)(width*3/4), frames);
+        // Only Glide 3 flushed the initial strip before its continuation.
+#ifdef RS_GLIDE3
+        if (!check_fifo(3, FALSE)) return FALSE;
+#else
+        if (!check_fifo(6, FALSE)) return FALSE;
+#endif
+    }
     // Submit enough consecutive faces to also test the Metal path.
     for (unsigned i = 0; i < 8; ++i) {
         DWORD color = (i & 1 ? 0xff0000 : 0) | (i & 2 ? 0xff00 : 0) | (i & 4 ? 0xff : 0);

@@ -966,10 +966,15 @@ Metal の結果が反映される前の行を読めることが分かりまし�
   250 ミリ秒または 64 回の待機で打ち切り、エラーを通知します。
   `/history` では間に描画や完了待ちを挟まず 2 回交換し、最新の 2 件と
   それ以前の 6 件が正しい順で残ることも検査します。
-- [Windows 版の `grSplash`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/gsplash.c#L187-L215)
-  は、オプションのプラグインがない構成として扱います。Glide 3 DLL から関数を
-  直接インポートする場合も `grGetProcAddress` を使う場合も呼び出せます。
-  画像は出さず、描画待ちの頂点と画面を維持します。
+- Windows 版の `grSplash` は [Glide 2.x](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/h3/glide/src/gsplash.c#L996-L1013)
+  と [Glide 3](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/gsplash.c#L187-L215)
+  で直接インポートでき、Glide 3 では `grGetProcAddress` からも呼び出せます。
+  Glide 2.x では、画面交換時のロゴを切り替える `grGlideShamelessPlug` も受け付けます。
+  [ロゴの画像を提供するプラグイン](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/h3/glide/src/gbanner.c#L81-L100)を使わない構成なので、
+  どちらも画像は出しません。`/scanout` で、描画待ちの頂点数と交換後の画素が変わらないことを検査します。
+  `GLIDE2X.DLL` について、同じ版の SST-1、CVG、H3 の公開ヘッダー
+  （`glide.h`、`glideutl.h`、`gump.h`）を Glide 2.x 向けに前処理し、
+  各 124 関数の名前と Win32 の引数バイト数を照合しました。描画結果は機能ごとに検査します。
 - `grSstIdle` と `grFinish` は描画を送り出し、選択中のページを読み出せるまで待ちます。
   古いドライバと組み合わせた場合、間隔の設定と水平位置の取得はできません。
   行番号と帰線の有無には Direct3D 8 が返す値を使います。

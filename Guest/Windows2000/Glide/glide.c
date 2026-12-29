@@ -568,6 +568,19 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 #ifdef RS_GLIDE21
 #include "api21.inc"
 #endif
+#if !defined(RS_GLIDE21)
+// Win32 H3 and H5 delegate this optional screen to a splash plug-in.
+// With none installed, leave the current frame and all state intact.
+void WINAPI grSplash(float x, float y, float width, float height, DWORD frame)
+{
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    (void)frame;
+}
+#endif
+
 #ifdef RS_GLIDE3
 #include "api3.inc"
 #else

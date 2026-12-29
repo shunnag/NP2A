@@ -1,5 +1,14 @@
 /* Fixed-vertex Glide 2.x entry points shared by GLIDE and GLIDE2X.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#ifndef RS_GLIDE21
+// Win32 Glide 2.x displays the optional swap-time logo only when
+// a plug-in supplies the pixels. There is no plug-in or public getter.
+void WINAPI grGlideShamelessPlug(BOOL enable)
+{
+    (void)enable;
+}
+#endif
+
 WORD WINAPI guEndianSwapBytes(WORD value)
 {
     return (WORD)((value >> 8) | (value << 8));

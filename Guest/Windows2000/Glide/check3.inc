@@ -24,7 +24,6 @@ API(void, grDepthRange, float, float);
 API(void, grFlush, void);
 API(void, grFinish, void);
 API(void, grSetNumPendingBuffers, int);
-API(void, grSplash, float, float, float, float, DWORD);
 
 static BYTE layout_bytes[128];
 static BOOL smooth_test;
