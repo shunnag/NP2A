@@ -1748,7 +1748,11 @@ Mac 側で読み戻した最後の 49,152 画素が一致しました。
 縮小段が片側だけのときや透明色の変換が必要なときはアルファを含む 32 ビット値を読み出します。
 `/texchroma` では RGB565 と交互に使い、同じアドレスでの部分更新を検査します。
 [MesaFX の試験](opengl-windows.md#32-ビットの-bgra-画像)では色の並びとアルファの境界も比較します。
-拡張 `TEXFMT` には未対応の形式も含まれるため、拡張一覧には載せません。
+Windows 側で ARGB8888 のテクスチャが使える場合は `grGetString(GR_EXTENSION)` に
+`TEXFMT` が含まれます。対応する形式は
+[H5 のビット数表](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/ditex.c#L253-L262)
+で 4 ビットと 32 ビットの指定がある FXT1 と ARGB8888 です。定数だけが定義されている
+0x13〜0x1a の YUV と DXT はこの DLL では扱いません。
 Glide 2.1 と 2.x で受け付けるテクスチャ形式は変わりません。
 
 ### Glide 3 で FXT1 を使う

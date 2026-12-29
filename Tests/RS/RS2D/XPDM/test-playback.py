@@ -347,16 +347,16 @@ with TemporaryDirectory() as folder:
             assert valid
     # A run missing the mirrored texture scenes used to pass with
     # 42 swaps and 75 triangles. Check the actual submission counts.
-    for ends, draws, faces in ((75, 60, 135), (66, 51, 117), (54, 42, 99), (42, 30, 75), (72, 60, 135),
-                               (74, 60, 135), (75, 59, 135), (75, 60, 134), (75, 60, 136)):
+    for ends, draws, faces in ((84, 69, 153), (75, 60, 135), (66, 51, 117), (54, 42, 99), (42, 30, 75),
+                               (81, 69, 153), (83, 69, 153), (84, 68, 153), (84, 69, 152), (84, 69, 154)):
         (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=3 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
         try:
             app["check_raster"](path, 0, "metal", glide=True, mesafx=True)
         except SystemExit:
-            assert (ends, draws, faces) != (75, 60, 135)
+            assert (ends, draws, faces) != (84, 69, 153)
         else:
-            assert (ends, draws, faces) == (75, 60, 135)
+            assert (ends, draws, faces) == (84, 69, 153)
 
     # The single-precision UV tile has three clipped triangles per
     # scene. Check both the old count and a one-face error as well.

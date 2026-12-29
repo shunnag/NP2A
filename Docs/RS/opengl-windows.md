@@ -27,7 +27,7 @@ Scripts/build-rs-mesafx --llvm-mingw "$llvm" --mesa "$mesa" --output "$work/rs-g
    640×480、800×600、1024×768 の順に全画面で描画します。
    最後に青い背景の上に、左上から時計回りに水色・黄色・緑・赤の四角形が並びます。
    Enter でデスクトップに戻ると結果が表示されます。
-   正常時の読み戻しは `0 / 37767168 differ` です。
+   正常時の読み戻しは `0 / 42488064 differ` です。
 
 `RSGL.EXE` は同じ FD の `GLIDE3X.DLL` を先に読み込み、
 [Windows の SetupAPI](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdecompressorcopyfilea)
@@ -39,7 +39,7 @@ WGL コンテキストを作り直し、最後に DLL を解放して一時フ�
 
 ## 照合するもの
 
-各解像度で 24 回、表示を切り替える前に
+各解像度で 27 回、表示を切り替える前に
 [`glReadPixels`](https://learn.microsoft.com/en-us/windows/win32/opengl/glreadpixels) で
 背面全体を読み、RGB565 に戻して座標から計算した値と一画素ずつ比べます。
 色の順序、三角形の辺、深度、繰り返しテクスチャと部分更新、アルファテストと
@@ -114,6 +114,24 @@ MesaFX は `GL_RGBA` のテクスチャを `GL_BGRA`、`GL_UNSIGNED_INT_8_8_8_8_
 640×480 の最初の 24 画面で 768,000 画素が一致しませんでした。
 DLL を更新した後は、3 解像度で 72 画面、37,767,168 画素が一致しました。
 
+## RGBA8 のアルファ値を保つ
+
+`GL_RGBA8` に `GL_RGBA`、`GL_UNSIGNED_BYTE` で渡す場合、[MesaFX は TEXFMT の有無で
+ARGB8888 と ARGB4444 を切り替えます](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxddtex.c#L1062-L1068)。
+例えばアルファ 128 は上位 4 ビットにすると 8 です。8 ビットに戻すと 136 になるので、
+`GL_GREATER` で 128 を超えるか調べると判定が変わります。
+
+Windows 2000 で MesaFX と試験用 EXE を固定し、Glide 3 DLL だけを切り替えました。
+拡張の公開前は最初の 640×480 で 76,800 画素が不一致でした。25 画面目の
+右下で、残るはずの青（`001f`）が黄（`ffe0`）に変わりました。
+`TEXFMT` を公開すると、3 解像度で 81 画面、42,488,064 画素が一致しました。
+署名済み通常版 `8ce6c296` でも RS-GPU 0.8.86 の Metal と 0.7.48 の CPU の両方で
+同じ結果になり、Mac 側で読み戻した 786,432 画素も一致しました。
+
+[FXT1 を Glide 3 で使う](glide-windows.md#glide-3-で-fxt1-を使う)場合も同じ拡張を調べます。
+MesaFX は [Voodoo4 以降の場合に圧縮テクスチャの拡張を公開](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxdd.c#L1864-L1871)
+するため、今回の変更で OpenGL の FXT1 や S3TC を有効にすることはできません。
+
 ## 通常版で再現する
 
 ```sh
@@ -133,7 +151,7 @@ done
 最初の試験でソースの取り違えを検出し、別のパスで 2 回ビルドしたディスクの
 全バイトと FAT12 から読み戻した内容を比べます。次の試験では起動ごとに
 一時 HDD と読み取り専用 FD を作り、最後の画面を保持した状態で
-Mac 側の 786,432 画素、75 回の描画終了、60 回の描画命令、135 個の三角形を
+Mac 側の 786,432 画素、84 回の描画終了、69 回の描画命令、153 個の三角形を
 照合します。描画の拒否や別の描画経路での再実行も失敗とします。
 ログインが遅い構成では FD を使う時点と終了フレームを調整してください。
 

@@ -153,7 +153,8 @@ const char *WINAPI grGetString(unsigned id)
 #define GLIDE_EXTENSIONS(extra) " PALETTE6666" extra " ", " TEXMIRROR PALETTE6666" extra " ", \
                                 " PALETTE6666 CHROMARANGE" extra " ", " TEXMIRROR PALETTE6666 CHROMARANGE" extra " "
 #define GLIDE_DISPLAY(extra) GLIDE_EXTENSIONS(extra), GLIDE_EXTENSIONS(" FOGCOORD" extra), \
-                             GLIDE_EXTENSIONS(" TEXCHROMA" extra), GLIDE_EXTENSIONS(" FOGCOORD TEXCHROMA" extra)
+                             GLIDE_EXTENSIONS(" TEXCHROMA TEXFMT" extra), \
+                             GLIDE_EXTENSIONS(" FOGCOORD TEXCHROMA TEXFMT" extra)
         static const char *const names[] = { GLIDE_DISPLAY(""), GLIDE_DISPLAY(" GETGAMMA") };
 #undef GLIDE_DISPLAY
 #undef GLIDE_EXTENSIONS

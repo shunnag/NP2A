@@ -48,7 +48,7 @@ static HMODULE load_mesa(void)
 }
 
 enum {
-    COUNT = 24,
+    COUNT = 27,
     BGRA = 0x80e1,
     UINT_8888_REV = 0x8367,
     TEX0_ARB = 0x84c0,
@@ -103,11 +103,13 @@ static unsigned refcolor(unsigned i, unsigned x, unsigned y)
     case 18: return GREEN;
     case 19: return BLUE;
     case 20: case 21: case 22:
+    case 23: case 24: case 25:
+        if (i >= 23) i -= 3;
         if (x < W / 2) return y < H / 2 ? MAGENTA : i == 21 ? BLUE : RED;
         if (i == 22) return y < H / 2 ? RED : GREEN;
         return y < H / 2 ? (i == 21 ? BLUE : YELLOW) : CYAN;
     case 7:
-    case 23:
+    case 26:
         return x >= W / 8 && x < 7 * W / 8 && y >= H / 4 && y < 3 * H / 4
                    ? x < W / 2 ? (y < H / 2 ? RED : CYAN) : (y < H / 2 ? GREEN : YELLOW)
                    : BLUE;
@@ -287,7 +289,7 @@ static BOOL probe(HMODULE m)
         case 2:
         case 3:
         case 7:
-        case 23:
+        case 26:
             pglEnable(GL_TEXTURE_2D);
             if (i == 2) {
                 pglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -299,7 +301,7 @@ static BOOL probe(HMODULE m)
                 pglEnable(GL_ALPHA_TEST);
                 pglAlphaFunc(GL_GREATER, .5f);
             }
-            if (i == 7 || i == 23)
+            if (i == 7 || i == 26)
                 QUAD(W / 8, H / 4, 7 * W / 8, 3 * H / 4, 0, 1);
             else
                 QUAD(0, 0, W, H, 0, 2);
@@ -325,27 +327,37 @@ static BOOL probe(HMODULE m)
             pglDisable(GL_TEXTURE_2D);
             break;
         }
-        case 20: case 21: case 22: {
-            // MesaFX chooses ARGB8888 for packed BGRA, even without
-            // the complete TEXFMT extension. Test both sides of 128.
+        case 20: case 21: case 22:
+        case 23: case 24: case 25: {
+            // Packed BGRA uses ARGB8888 unconditionally. The same
+            // values in GL_RGBA8 need TEXFMT to avoid ARGB4444.
+            unsigned phase = (i - 20) % 3;
+            static const BYTE rgba[] = {255,0,255,129, 255,255,0,128, 255,0,0,127, 0,255,255,255};
+            static const BYTE update[] = {255,0,0,255, 0,255,0,255};
             static const DWORD packed[] = {0x81ff00ff, 0x80ffff00, 0x7fff0000, 0xff00ffff};
             static const DWORD column[] = {0xffff0000, 0xff00ff00};
-            if (i == 20) {
+            if (!phase) {
                 pglGenTextures(1, objects);
                 pglBindTexture(GL_TEXTURE_2D, objects[0]);
                 pglEnable(GL_TEXTURE_2D);
                 pglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
                 pglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-                pglTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, BGRA, UINT_8888_REV, packed);
-            } else if (i == 21) {
+                if (i == 20)
+                    pglTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 2, 2, 0, BGRA, UINT_8888_REV, packed);
+                else
+                    pglTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+            } else if (phase == 1) {
                 pglEnable(GL_ALPHA_TEST);
                 pglAlphaFunc(GL_GREATER, 128.f / 255.f);
             } else {
                 pglDisable(GL_ALPHA_TEST);
-                pglTexSubImage2D(GL_TEXTURE_2D, 0, 1, 0, 1, 2, BGRA, UINT_8888_REV, column);
+                if (i == 22)
+                    pglTexSubImage2D(GL_TEXTURE_2D, 0, 1, 0, 1, 2, BGRA, UINT_8888_REV, column);
+                else
+                    pglTexSubImage2D(GL_TEXTURE_2D, 0, 1, 0, 1, 2, GL_RGBA, GL_UNSIGNED_BYTE, update);
             }
             QUAD(0, 0, W, H, 0, 1);
-            if (i == 22) {
+            if (phase == 2) {
                 pglDisable(GL_TEXTURE_2D);
                 pglBindTexture(GL_TEXTURE_2D, 0);
                 pglDeleteTextures(1, objects);
