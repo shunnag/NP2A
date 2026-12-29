@@ -71,7 +71,9 @@ static void byte_maps(V2Card *cards)
             REQUIRE(v2_put(c, chip + V2_NCC1 + 8, 127u << 24));
             REQUIRE(v2_put(c, chip + V2_NCC0 + 4*5, (100 << 18) | (477 << 9) | 257));
             REQUIRE(v2_put(c, chip + V2_NCC0 + 4*10, (500 << 18) | (9 << 9) | 492));
-            REQUIRE(!v2_put(c, chip + V2_NCC0 + 4*5, 0x80001234));
+            REQUIRE(v2_put(c, chip + V2_NCC0 + 4*5, 0x80001234));
+            REQUIRE(c->palette[unit][1] == 0x1234);
+            REQUIRE(!v2_put(c, chip + V2_NCC1 + 4*5, 0x80001234));
             REQUIRE(v2_put(c, V2_COLOR_PATH, V2_TEX_COLOR));
             REQUIRE(v2_put(c, V2_FBZ, V2_RGB));
             REQUIRE(v2_put(c, V2_AX + 8, 16*16) && v2_put(c, V2_AX + 20, 16*16));
@@ -221,6 +223,78 @@ static void packed_maps(V2Card *cards)
     puts("TMU: RGB332, ARGB8332, AI88, AYIQ, both widths, 7 shapes, 9 levels, 2 TMUs and SLI OK");
 }
 
+// A single RGB palette also carries four packed six-bit channels.
+// Write every index through each of the four I/Q register pairs.
+static void palette_maps(V2Card *cards, V2Stream *s)
+{
+    configure(cards, 32, 16, true);
+    for (unsigned phase = 0; phase < 2; ++phase) {
+        V2Card *c = cards+phase;
+        V2Surface surface;
+        REQUIRE(v2_surface(c, &surface));
+        REQUIRE(v2_put(c, V2_COLOR_PATH, V2_TEX_COLOR) && v2_put(c, V2_FBZ, V2_RGB));
+        REQUIRE(v2_put(c, V2_AX+8, 16*16) && v2_put(c, V2_AX+20, 16*16));
+        for (unsigned unit = 0; unit < 2; ++unit) {
+            unsigned chip = 0x800u << unit, base = chip + V2_NCC0 + 16;
+            REQUIRE(v2_put(c, V2_TEX_MODE, 0));
+            REQUIRE(v2_put(c, base, 0x07765544));
+            for (unsigned pair = 0; pair < 4; ++pair)
+                for (unsigned i = 0; i < 256; ++i) {
+                    unsigned rgb = (i*0x120943u + pair*0x2f5741u + unit*0xe0c7e5u) & 0xffffff;
+                    unsigned data = 0x80000000u | ((i/2) << 24) | rgb;
+                    unsigned other = c->palette[unit^1][i];
+                    REQUIRE(v2_put(c, base + 8*pair + 4*(i%2), data));
+                    REQUIRE(c->ncc[unit][0][4] == 0x07765544 && c->palette[unit^1][i] == other);
+                    REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_AP88 | V2_REPLACE));
+                    REQUIRE(v2_mip_color(c, unit, (i << 8) | i) == ((i << 24) | rgb));
+                    REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_P8 | V2_REPLACE));
+                    REQUIRE(v2_mip_color(c, unit, i) == (0xff000000u | rgb));
+                    unsigned argb = 0;
+                    for (unsigned j = 0; j < 4; ++j) {
+                        unsigned v = (rgb >> (6*j)) & 63;
+                        argb |= (v*4 + v/16) << (8*j);
+                    }
+                    REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_P6666 | V2_REPLACE));
+                    REQUIRE(v2_mip_color(c, unit, i) == argb);
+                }
+            // Palette lookup precedes filtering. Reprogram the palette
+            // without downloading the index map a second time.
+            unsigned tex = V2_TEX + unit*V2_TMU_APERTURE;
+            REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_P8 | V2_REPLACE | V2_LINEAR));
+            REQUIRE(v2_put(c, tex, 0x0100) && v2_put(c, tex+512, 0xfffe));
+            REQUIRE(v2_put(c, base, 0x80ff0000) && v2_put(c, base+4, 0x8000ff00));
+            REQUIRE(v2_put(c, base, 0xff0000ff) && v2_put(c, base+4, 0xff000000));
+            V2Mip m;
+            REQUIRE(v2_mip_level(c, unit, 0, &m));
+            REQUIRE(v2_mip_sample(c, unit, &m, 256, 256) == 0xff3f3f3f);
+            REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_P8 | V2_REPLACE));
+            REQUIRE(v2_put(c, V2_TRI, 0) && c->frame[v2_index(&surface, 0, 0, phase)] == 0xf800);
+            REQUIRE(v2_put(c, base+24, 0x800000ff));
+            REQUIRE(v2_put(c, V2_TRI, 0) && c->frame[v2_index(&surface, 0, 0, phase)] == 31);
+            REQUIRE(v2_put(c, chip + V2_TEX_MODE, V2_AP88 | V2_REPLACE));
+            REQUIRE(v2_put(c, tex, 0xfa010300) && v2_mip_level(c, unit, 0, &m));
+            REQUIRE(v2_mip_sample(c, unit, &m, 0, 0) == 0x030000ff);
+            REQUIRE(v2_mip_sample(c, unit, &m, 256, 0) == 0xfa00ff00);
+        }
+    }
+    // A type 1 burst may target all eight aliases. Do not publish any
+    // colour until the last dword of the packet has arrived.
+    configure(cards, 32, 16, false);
+    V2Card *c = cards;
+    c->pci |= V2_PCI_FIFO;
+    v2_fifo_setup(s, true);
+    feed(c, s);
+    REQUIRE(v2_put(c, V2_CMD, (8u << 16) | 0x8000 | ((V2_NCC0 + 16) << 1) | 1));
+    for (unsigned i = 0; i < 8; ++i)
+        REQUIRE(v2_put(c, V2_CMD+4*(i+1), 0xfc1234a0u + ((i/2) << 24) + i));
+    REQUIRE(v2_put(c, V2_CMD_BUMP, 8));
+    REQUIRE(!c->palette[0][248] && !c->palette[1][249]);
+    REQUIRE(v2_put(c, V2_CMD_BUMP, 1));
+    for (unsigned i = 0; i < 8; ++i)
+        REQUIRE(c->palette[0][248+i] == 0x1234a0+i && c->palette[1][248+i] == 0x1234a0+i);
+    puts("TMU: palette aliases, P8, A6R6G6B6, AP88, filtering, live updates and FIFO OK");
+}
+
 static void texture_test(void)
 {
     V2Card *cards = calloc(2, sizeof *cards);
@@ -228,6 +302,7 @@ static void texture_test(void)
     REQUIRE(cards && s);
     byte_maps(cards);
     packed_maps(cards);
+    palette_maps(cards, s);
     unsigned tested = 0;
     const unsigned paths[] = {0x08000001, 0x08002401, 0x08003400};
     for (unsigned combine = 0; combine < 3; ++combine)

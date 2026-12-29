@@ -10,6 +10,7 @@ typedef struct {
 
 enum {
     V2_RGB332 = 0, V2_YIQ = 1 << 8, V2_A8 = 2 << 8, V2_I8 = 3 << 8, V2_AI44 = 4 << 8,
+    V2_P8 = 5 << 8, V2_P6666 = 6 << 8, V2_AP88 = 14 << 8,
     V2_ARGB8332 = 8 << 8, V2_AYIQ = 9 << 8, V2_AI88 = 13 << 8,
     V2_NCC_SELECT = 1 << 5, V2_TLOD = 0x304, V2_NCC0 = 0x324, V2_NCC1 = 0x354
 };
@@ -17,8 +18,8 @@ enum {
 static inline unsigned v2_texel_bytes(unsigned mode)
 {
     unsigned fmt = mode & 0xf00;
-    if (fmt <= V2_AI44) return 1;
-    return fmt >= V2_ARGB8332 && fmt <= V2_AI88 ? 2 : 0;
+    if (fmt <= V2_P6666) return 1;
+    return fmt >= V2_ARGB8332 && fmt <= V2_AP88 ? 2 : 0;
 }
 
 // Only an unsplit square base level can use a linear 256-texel row.
@@ -90,6 +91,15 @@ static inline uint32_t v2_rgb332(unsigned p)
     return ((r*36 + r/2) << 16) | ((g*36 + g/2) << 8) | ((p & 3)*85);
 }
 
+// The same physical 24-bit word encodes RGB888 or A6R6G6B6.
+// Resolve indices before filtering, including the palette alpha.
+static inline uint32_t v2_palette6666(unsigned p)
+{
+    uint32_t channels = ((p & 0xfc0000u) << 8) | ((p & 0x3f000u) << 6) |
+                        ((p & 0xfc0u) << 4) | ((p & 0x3fu) << 2);
+    return channels | ((channels >> 6) & 0x03030303u);
+}
+
 static inline int v2_coeff(uint32_t value, unsigned shift)
 {
     return (int)(((value >> shift) & 511) ^ 256) - 256;
@@ -99,6 +109,9 @@ static inline uint32_t v2_mip_color(const V2Card *c, unsigned unit, unsigned pix
 {
     unsigned mode = c->mode[unit];
     switch (mode & 0xf00) {
+    case V2_P8: return 0xff000000u | c->palette[unit][pixel & 255];
+    case V2_P6666: return v2_palette6666(c->palette[unit][pixel & 255]);
+    case V2_AP88: return ((pixel >> 8) << 24) | c->palette[unit][pixel & 255];
     case V2_RGB332: return 0xff000000u | v2_rgb332(pixel);
     case V2_ARGB8332: return ((pixel >> 8) << 24) | v2_rgb332(pixel);
     case V2_AI88: return ((pixel >> 8) << 24) | ((pixel & 255) * 0x010101);

@@ -86,6 +86,8 @@ typedef struct {
     uint16_t frame[V2_WORDS];
     uint16_t texture[2][V2_WORDS];
     V2Host host;
+    // Keep the entire pre-palette save image as a prefix.
+    uint32_t palette[2][256];
 } V2Card;
 
 typedef struct {
@@ -678,11 +680,14 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
     if (reg == V2_TLOD || (reg >= V2_NCC0 && reg < V2_NCC1 + 48)) {
         if (chip && !(chip & 6)) return false;
         unsigned index = reg == V2_TLOD ? 0 : (reg - V2_NCC0) / 4;
-        // Top-bit writes to I/Q may target the palette port.
-        if (reg != V2_TLOD && index % 12 >= 4 && (val & 0xf8000000)) return false;
+        // Only table 0 I/Q aliases the palette. Bit 31 selects the
+        // port; the register address supplies the low index bit.
+        bool palette = index >= 4 && index < 12 && (val >> 31);
+        if (!palette && index % 12 >= 4 && (val & 0xf8000000)) return false;
         for (unsigned i = 0; i < 2; ++i) {
             if (chip && !(chip & (2u << i))) continue;
             if (reg == V2_TLOD) c->lod[i] = val;
+            else if (palette) c->palette[i][((val >> 23) & 254) | (index & 1)] = val & 0xffffff;
             else c->ncc[i][index/12][index%12] = val;
         }
         return true;
