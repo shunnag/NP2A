@@ -155,6 +155,45 @@ struct RendererTests {
         #expect(renderer.statistics.uploads > 1)
     }
 
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
+    func anUnavailableDrawableDoesNotConsumeTheFrame() throws {
+        let store = FrameStore()
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        let layer = CAMetalLayer()
+        let size = CGSize(width: 640, height: 400)
+        renderer.configure(layer, drawableSize: size)
+        Self.publish(store, value: 0x10)
+        renderer.draw(to: layer)
+        renderer.waitForDraws()
+
+        Self.publish(store, value: 0x20)
+        renderer.drawRefresh(drawableSize: size) { nil }
+        #expect(renderer.statistics.droppedNoDrawable == 1)
+        #expect(renderer.statistics.uploads == 1)
+        #expect(renderer.statistics.draws == 1)
+
+        // The next refresh should use the latest desktop and count the
+        // one that never reached a drawable as a skipped frame.
+        Self.publish(store, value: 0x30)
+        renderer.draw(to: layer)
+        renderer.waitForDraws()
+        #expect(renderer.statistics.uploads == 2)
+        #expect(renderer.statistics.draws == 2)
+        #expect(renderer.statistics.framesNotShown == 1)
+
+        // A static picture has no further publication to trigger a retry.
+        Self.publish(store, value: 0x40)
+        renderer.drawRefresh(drawableSize: size) { nil }
+        #expect(renderer.statistics.uploads == 2)
+        renderer.draw(to: layer)
+        renderer.waitForDraws()
+        #expect(renderer.statistics.uploads == 3)
+        #expect(renderer.statistics.draws == 3)
+        #expect(renderer.statistics.framesNotShown == 1)
+        renderer.draw(to: layer)
+        #expect(renderer.statistics.idleTicks == 1)
+    }
+
     /// Draws into a CAMetalLayer the way the window's view does: a refresh
     /// uploads a newer frame and draws, and draws nothing otherwise.
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))

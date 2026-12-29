@@ -387,15 +387,14 @@ extension MetalScreenRenderer {
 
     /// One display refresh. acquire returns the render pass and drawable to
     /// present, or nil when there is no drawable.
-    private func drawRefresh(drawableSize: CGSize,
-                             acquire: () -> (MTLRenderPassDescriptor, any MTLDrawable)?) {
+    func drawRefresh(drawableSize: CGSize,
+                     acquire: () -> (MTLRenderPassDescriptor, any MTLDrawable)?) {
         statistics.ticks += 1
-        uploadIfNeeded()
         if drawableSize != lastDrawableSize {
             lastDrawableSize = drawableSize
             needsRedraw = true
         }
-        guard needsRedraw else {
+        guard needsRedraw || frameStore.sequence != lastSequence else {
             statistics.idleTicks += 1
             return
         }
@@ -408,6 +407,9 @@ extension MetalScreenRenderer {
             statistics.droppedNoDrawable += 1
             return
         }
+        // A busy GPU or a missing drawable must not consume the next
+        // publication. Pick the frame only when this refresh can submit it.
+        uploadIfNeeded()
         let semaphore = inFlight
         commandBuffer.addCompletedHandler { [currentFrame] _ in
             withExtendedLifetime(currentFrame) { _ = semaphore.signal() }
