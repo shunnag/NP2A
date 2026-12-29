@@ -151,6 +151,10 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 // Tag the length of the trailing cursor only for the new combinations.
 // Older readers reject the tagged mode before writing any guest RAM.
 #define POINTER_MODE 0x04000000u
+// Only a context which requested the vertical retrace history needs
+// this record. Other guest disks keep the previous layout.
+#define HISTORY_MODE 0x02000000u
+_Static_assert(sizeof(ND2History) == 8, "review swap history record");
 
 static bool save_vram(STFLAGH file, uint32_t *sum)
 {
@@ -215,6 +219,10 @@ bool rs_nd2_save(STFLAGH file)
             !nd2_lfb_active_valid(&header.state, rs_nd2.scan_base, &rs_nd2.lfb)) return false;
         header.size |= LFB_IMAGE;
     }
+    if (rs_nd2.recording_swaps) {
+        if (!rs_nd2.gpu || !rs_nd2.display_clock || header.state.active != ND2_RGB565) return false;
+        header.state.mode |= HISTORY_MODE;
+    }
     if (rs_nd2.smooth) {
         if (!rs_nd2.gpu || header.state.active != ND2_RGB565) return false;
         header.state.mode |= FILTER_MODE;
@@ -245,7 +253,7 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE);
     if (rs_nd2.vram && !save_vram(file, &crc)) return false;
     if (nd2_paged(header.state.active)) {
         if (pointer_bytes) {
@@ -256,6 +264,10 @@ bool rs_nd2_save(STFLAGH file)
         if (!rs_nd2.output || !nd2_scan_valid(&header.state, base) ||
             statflag_write(file, &base, sizeof(base))) return false;
         crc = update_crc(crc, &base, sizeof(base));
+        if (rs_nd2.recording_swaps) {
+            if (statflag_write(file, &rs_nd2.history, sizeof(ND2History))) return false;
+            crc = update_crc(crc, &rs_nd2.history, sizeof(ND2History));
+        }
         // Keep the original paged record byte-for-byte for identity.
         if (rs_nd2.ramp) {
             if (statflag_write(file, rs_nd2.ramp, sizeof(ND2Ramp))) return false;
@@ -291,6 +303,8 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
     bool paged_pointer = !!(header.state.mode & POINTER_MODE);
     if (paged_pointer && (!nd2_paged(header.state.active) || !rs_nd2.gpu || !rs_nd2.pointer)) return false;
+    bool recording = !!(header.state.mode & HISTORY_MODE);
+    if (recording && (!rs_nd2.gpu || !rs_nd2.display_clock || header.state.active != ND2_RGB565)) return false;
     bool smooth = !!(header.state.mode & FILTER_MODE);
     if (smooth && (!rs_nd2.gpu || header.state.active != ND2_RGB565)) return false;
     bool expanded = !!(header.state.mode & VRAM_MODE);
@@ -298,7 +312,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
     unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
     if (result && !rs_nd2.submit) return false;
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
@@ -351,6 +365,11 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     uint8_t *shape = NULL;
     uint32_t base = 0;
     ND2Swap swap = {0};
+    ND2History history = {0};
+    if (recording) {
+        if (extra < sizeof history) return false;
+        extra -= sizeof history;
+    }
     ND2Lfb lfb = {0};
     if (linear) {
         if (header.state.active != ND2_RGB565 || !rs_nd2.gpu || extra < sizeof lfb) return false;
@@ -366,6 +385,10 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         if (!rs_nd2.output || (!has_ramp && extra != sizeof(base)) || statflag_read(file, &base, sizeof(base)) ||
             !nd2_scan_valid(&header.state, base)) return false;
         sum = update_crc(sum, &base, sizeof(base));
+        if (recording) {
+            if (statflag_read(file, &history, sizeof history)) return false;
+            sum = update_crc(sum, &history, sizeof history);
+        }
         if (has_ramp) {
             if (!rs_nd2.gpu || statflag_read(file, &ramp, sizeof(ramp))) return false;
             sum = update_crc(sum, &ramp, sizeof(ramp));
@@ -435,6 +458,8 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         playing = rs_mix_mask(&mixer);
         rs_nd2.scan_base = base;
         rs_nd2.swap = swap;
+        rs_nd2.history = history;
+        rs_nd2.recording_swaps = recording;
         rs_nd2.lfb = lfb;
         free(rs_nd2.shape);
         rs_nd2.cursor = cursor;

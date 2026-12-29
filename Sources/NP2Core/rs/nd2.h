@@ -34,6 +34,8 @@ enum {
     ND2_GPU_FEATURES2 = 0x70, ND2_GPU_WAIT = 0x74, ND2_GPU_IDLE = 0x454c4449,
     // Keep 0x78 clear so even a misaligned GPU_WAIT poll remains zero.
     ND2_GPU_FEATURES3 = 0x7c, ND2_GPU_FEATURES4 = 0x80,
+    ND2_SWAP_CONTROL = 0x84, ND2_SWAP_HISTORY = 0x88,
+    ND2_HISTORY_START = 0x48535431, ND2_HISTORY_STOP = 0x48535430,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -78,7 +80,7 @@ static inline bool nd2_features3(uint32_t value, uint32_t bits)
 enum { ND2_FEATURE_TAG4 = 0x52340000, ND2_GLIDE_AUX_ALPHA = 1,
        ND2_MATRIX_PALETTE = 2, ND2_VERTEX_TWEEN = 4, ND2_TEXTURE_BLEND = 8,
        ND2_TEXTURE_INPUTS = 16, ND2_PREMODULATE = 32, ND2_WIDE_UNORM = 64, ND2_WIDE_SNORM = 128,
-       ND2_GLIDE_RANGE = 256, ND2_CXV8U8 = 512 };
+       ND2_GLIDE_RANGE = 256, ND2_CXV8U8 = 512, ND2_GLIDE_HISTORY = 1024 };
 
 static inline bool nd2_features4(uint32_t value, uint32_t bits)
 {
@@ -131,6 +133,7 @@ typedef struct {
 // One scheduled page change. scan_base remains the actual visible page.
 // A zero request means idle. Target page zero is a valid primary.
 typedef struct { uint32_t target, request; } ND2Swap;
+typedef struct { uint32_t packed, retrace; } ND2History;
 
 typedef struct {
     uint16_t x, y;
@@ -198,6 +201,8 @@ typedef struct ND2 {
     bool pointer, composited, ddb, smooth;
     bool submit, shapes;
     uint8_t submit_status;
+    bool recording_swaps;
+    ND2History history;
 } ND2;
 
 static inline void nd2_sync(ND2 *d)
@@ -208,6 +213,7 @@ static inline void nd2_sync(ND2 *d)
 bool nd2_swap_valid(const ND2State *, uint32_t visible, ND2Swap);
 bool nd2_lfb_active_valid(const ND2State *, uint32_t visible, const ND2Lfb *);
 void nd2_check_swap(ND2 *);
+void nd2_record_flip(ND2 *);
 
 // Only a busy, polled flip can cross a core boundary. Retire it with
 // this call's sink at the first opportunity, even if polling stopped.
@@ -251,6 +257,7 @@ const uint32_t *nd2_scanout(ND2 *);
 // use the regular framebuffer path. Never wait here for another frame.
 static inline void nd2_present_flip(ND2 *d)
 {
+    if (d->recording_swaps) nd2_record_flip(d);
     if (!d->present || !d->gpu || d->fence || !d->dirty ||
         (d->state.active != ND2_XRGB && d->state.active != ND2_RGB565)) return;
     unsigned w, h;

@@ -310,6 +310,16 @@ __attribute__((visibility("default"))) int nd2_draw_test(int phase)
         memp_write16(ND2_BASE + 0x300000, 0x07e1);
         memp_write32(ND2_CONTROL + 0x38, ND2_FILTER_ON);
         VERIFY(memp_read32(ND2_CONTROL + 0x3c) == ND2_OK && rs_nd2.smooth);
+    } else if (phase == 7 || phase == 8) {
+        if (phase == 7) {
+            memp_write32(ND2_CONTROL + ND2_SWAP_CONTROL, ND2_HISTORY_START);
+            VERIFY(rs_nd2.recording_swaps && !rs_nd2.history.packed);
+            rs_nd2.history.packed = 0xf0123456;
+            rs_nd2.history.retrace = 0x1234ffff;
+        }
+        VERIFY(memp_read32(ND2_CONTROL + ND2_SWAP_CONTROL) == ND2_HISTORY_START);
+        VERIFY(memp_read32(ND2_CONTROL + ND2_SWAP_HISTORY) == 0xf0123456);
+        VERIFY(rs_nd2.history.retrace == 0x1234ffff);
     } else {
         VERIFY(memp_read32(ND2_BASE) == 0x12345678);
         VERIFY(memp_read16(ND2_BASE + 1) == 0x3456);

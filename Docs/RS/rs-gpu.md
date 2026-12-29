@@ -6,9 +6,9 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.44 | RS-GPU | なし |
-| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.44 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.76 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.45 | RS-GPU | なし |
+| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.45 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.77 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -925,6 +925,9 @@ Glide 3 DLL で [テクスチャごとの透過](glide-windows.md#glide-3-でテ
 
 0.8.76 からは [CxV8U8 の法線マップ](windows2000-dx9.md#cxv8u8-の法線マップ)を
 Direct3D 9 で使えます。符号付きの 2 成分を補間した後に 3 成分目を求めます。
+
+0.7.45 と 0.8.77 からは [Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)を
+取得できます。ゲストの垂直帰線を基準に、直近 8 回の表示間隔を返します。
 
 ### 同じシェーダーを使う描画
 

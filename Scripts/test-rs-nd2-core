@@ -279,6 +279,34 @@ with tempfile.TemporaryDirectory(prefix="np2a-nd2-") as tmp:
     run("restore-xrgb-plain", malformed=bad)
     print("RS-GPU Glide video filter: save/load with DAC, checksum and incompatible mode OK", flush=True)
 
+    # The history record precedes the optional gamma ramp. Check both
+    # halves of the record and reject a history tag on a 32-bit page.
+    for suffix in ("", "-smooth-ramp"):
+        mode = "565-history" + suffix
+        run(f"save-{mode}")
+        data = state.read_bytes()
+        start = data.index(b"NPDISP2K\0\0") + 16
+        size, = struct.unpack_from("<I", data, start - 4)
+        slot = start + 36 + 0x300002 + 4
+        if size != 36 + 0x300002 + 16 + (768 if suffix else 0) or not data[start + 7] & 2:
+            raise SystemExit("Unexpected Glide history flag or state size")
+        if struct.unpack_from("<II", data, slot) != (0xf0123456, 0x1234ffff):
+            raise SystemExit("Missing Glide swap history or retrace count")
+        bad = []
+        for name, offset in (("flag", start+7), ("packed", slot), ("clock", slot+4)):
+            invalid(mode + "-" + name, data[:offset] + bytes([data[offset] ^ 2]) + data[offset+1:])
+        run(f"restore-{mode}", malformed=bad)
+    run("save-xrgb-plain-2")
+    b = bytearray(state.read_bytes())
+    start = b.index(b"NPDISP2K\0\0") + 16
+    checksum = start + struct.unpack_from("<I", b, start - 4)[0] - 4
+    b[start + 7] |= 2
+    struct.pack_into("<I", b, checksum, crc32c(b[start:checksum]) ^ 0xffffffff)
+    bad = []
+    invalid("xrgb-history", b)
+    run("restore-xrgb-plain-2", malformed=bad)
+    print("RS-GPU Glide swap history: save/load, DAC, checksum and incompatible mode OK", flush=True)
+
     # Save the hardware pointer with a flipped page, a live lock and
     # a filtered mode. Corrupt the trailer independently of the CRC.
     for mode, written, extra in (("xrgb", 0x300004, 0), ("565-smooth-ramp", 0x300002, 768),

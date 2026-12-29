@@ -117,6 +117,9 @@ Glide 2 と 3 の /lod ではミップレベルの補正、切り替え、4×4 �
 Glide 2 と 3 の /scanout では走査位置と画面の切り替え間隔を検査します。
 対応する Mac 版と RS-GPU 0.8.24 以降が必要です。
 例  A:\RSGL3TST.EXE /scanout
+Glide 3 の /history は直近 8 回のバッファ交換の垂直同期間隔も検査します。
+RS-GPU 0.7.45 または 0.8.77 以降と対応する Mac 版が必要です。
+例  A:\RSGL3TST.EXE /history
 Glide 2 と 3 の /front では表示中の画面と背面を別々に描き、読み書きします。
 対応する Mac 版と RS-GPU 0.7.19 または 0.8.26 以降が必要です。
 例  A:\RSGLTEST.EXE /front

@@ -125,7 +125,7 @@ static struct {
     unsigned replace;
 #ifdef RS_GLIDE3
     unsigned context;
-    BOOL mirror, allow_mip_dither;
+    BOOL mirror, allow_mip_dither, swap_history;
     unsigned ordered;
     unsigned points, lines, incoming, submitted;
     struct { unsigned mode, count; Vertex3 a, b; } chain;
@@ -221,6 +221,9 @@ static void close_device(void)
     if (g.locked) unlock_surface();
 #if defined(RS_GLIDE21) || defined(RS_GLIDE3)
     if (g.video_filter && !g.lost) display_query(ND2_FILTER_OFF);
+#ifdef RS_GLIDE3
+    if (g.swap_history && !g.lost) display_query(RS8_GLIDE_HISTORY_OFF);
+#endif
 #endif
 #ifdef RS_GLIDE21
     HWND owned = g.lfb21.owned;
@@ -413,6 +416,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
             g.gamma_points[c][i] = (uint8_t)(i*8);
     }
 #ifdef RS_GLIDE3
+    g.swap_history = g.timing && display_query(RS8_GLIDE_HISTORY_ON) == RS8_GLIDE_HISTORY_REPLY;
     g.mirror = got_caps && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
 #endif
     g.state = (State){.width = w, .height = h, .right = w, .bottom = h, .order = order, .origin = origin,
@@ -463,6 +467,9 @@ static BOOL available(void)
             g.page = g.swap_phase = 0;
             g.timing = virtual_screen() && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
             g.rotation = 0;
+#ifdef RS_GLIDE3
+            g.swap_history = g.timing && display_query(RS8_GLIDE_HISTORY_ON) == RS8_GLIDE_HISTORY_REPLY;
+#endif
             g.pages = g.pp.SwapEffect == D3DSWAPEFFECT_FLIP && g.timing &&
                       display_query(RS8_GLIDE_PAGE_QUERY) == RS8_GLIDE_PAGE_REPLY;
             if (!g.pages) g.state.front = FALSE;

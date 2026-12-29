@@ -79,6 +79,9 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test;
 static BOOL detail_test, multibase_test, fog_test, range_test, texchroma_test;
 #ifdef RS_GLIDE3
+static BOOL history_test;
+#endif
+#ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
 static WORD pixels[H][W + 1], column[SIDE][SIDE + 1];
@@ -911,6 +914,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/palette")) palette_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/range")) range_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/history")) history_test = scanout_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/smooth")) smooth_test = TRUE;
 #else
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mp")) mp_test = TRUE;

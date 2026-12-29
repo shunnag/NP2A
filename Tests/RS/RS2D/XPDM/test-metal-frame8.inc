@@ -142,10 +142,23 @@ static void frame_test(bool wide, unsigned mode)
     memset(input, 0xaa, 4096);
     assert(nd2_scanout(&d) && d.fence && !frame_events && !d.pixels[XPDM_HEAP / 4]);
     if (mode >= 10) assert(nd2_read(&d, STATUS, 4) == (ND2_GPU_IMAGE | XPDM_HEAP));
+    if (mode <= 3) {
+        d.display_clock = swap_clock;
+        video_line = 479;
+        nd2_write(&d, ND2_CONTROL + ND2_SWAP_CONTROL, 4, ND2_HISTORY_START);
+        assert(d.recording_swaps == !wide);
+        video_line += 525;
+    }
     if (mode <= 3 || (mode >= 10 && mode != 14 && mode != 15 && mode != 30 && mode != 31)) {
         assert(!nd2_read(&d, POLL, 4) && !flip_polls && !d.fence->polled);
         nd2_write(&d, ND2_CONTROL + ND2_SCAN, 4, XPDM_HEAP);
         assert(nd2_read(&d, ND2_CONTROL + ND2_SCAN, 4) == XPDM_HEAP && d.fence && !frame_events);
+        if (mode <= 3) {
+            // The request alone must not count, drain the transfer or
+            // change the interval. The copy (including replay) ends later.
+            assert(!nd2_read(&d, ND2_CONTROL + ND2_SWAP_HISTORY, 4) && d.fence && !delivered);
+            video_line += 526;
+        }
     }
     switch (mode) {
     case 30: case 31:
@@ -274,6 +287,8 @@ static void frame_test(bool wide, unsigned mode)
     assert(!d.fence && !rs8_pending() && !rs8_metal_complete());
     assert(frame_events == (mode == 3 ? 311u : mode < 3 || mode >= 10 ? 31u : 3u));
     assert(delivered == (mode == 3 ? 2u : mode < 3 || mode >= 10 ? 1u : 0u));
+    if (mode <= 3)
+        assert(nd2_read(&d, ND2_CONTROL + ND2_SWAP_HISTORY, 4) == (wide ? 0u : mode == 3 ? 0x30u : 3u));
     if (delivered) {
         uint32_t c = ref.view[0].color[16 * ND2_GPU_PITCH];
         uint32_t expected = wide ? ref.view[0].xrgb[16 * ND2_GPU_PITCH] :

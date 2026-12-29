@@ -311,15 +311,33 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     BOOL linear = escape == ND2_LFB_QUERY || escape == ND2_LFB_READ_QUERY || escape == ND2_LFB_RANGE_QUERY ||
                   escape == ND2_LFB_BEGIN || escape == ND2_LFB_END;
     BOOL filter = escape == ND2_FILTER_ON || escape == ND2_FILTER_OFF;
-    if (!so || (!linear && !filter && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
+    BOOL read_history = escape == RS8_GLIDE_HISTORY_QUERY;
+    BOOL history = read_history || escape == RS8_GLIDE_HISTORY_ON || escape == RS8_GLIDE_HISTORY_OFF;
+    if (!so || (!history && !linear && !filter && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
                 escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY &&
                 escape != RS8_GLIDE_ALPHA_QUERY) ||
-        (escape == ND2_LFB_BEGIN ? !in || in_size != sizeof(ND2Lfb) : in_size != 0) || out_size) return 0;
+        (escape == ND2_LFB_BEGIN ? !in || in_size != sizeof(ND2Lfb) : in_size != 0) ||
+        (read_history ? !out || out_size != sizeof(DWORD) : out_size != 0)) return 0;
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
                    primary->glide_depth;
+    if (history) {
+        BOOL ok = enabled && primary->registers && primary->bpp == 16 && owner &&
+                  owner->glide_timing && (!owner->failed || escape == RS8_GLIDE_HISTORY_OFF) &&
+                  nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_GLIDE_HISTORY);
+        if (ok) {
+            volatile ULONG *r = primary->registers;
+            if (!read_history)
+                r[ND2_SWAP_CONTROL / 4] = escape == RS8_GLIDE_HISTORY_ON ? ND2_HISTORY_START : ND2_HISTORY_STOP;
+            DWORD packed = read_history ? r[ND2_SWAP_HISTORY / 4] : 0;
+            ok = r[ND2_SWAP_CONTROL / 4] == (escape == RS8_GLIDE_HISTORY_OFF ? 0 : ND2_HISTORY_START);
+            if (ok && read_history) vertex_copy8(out, &packed, sizeof packed);
+        }
+        EngReleaseSemaphore(lock);
+        return ok ? RS8_GLIDE_HISTORY_REPLY : 0;
+    }
     if (filter) {
         BOOL ok = enabled && primary->registers && primary->bpp == 16 && primary->front565 &&
                   owner && owner->target.rgb565 && (!owner->failed || escape == ND2_FILTER_OFF) &&

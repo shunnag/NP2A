@@ -984,6 +984,9 @@ with TemporaryDirectory() as folder:
     tex = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                           "--glide-api", "3", "--glide-texchroma"])
     assert tex.glide_mode == "texchroma" and not tex.glide_range
+    history = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                              "--glide-api", "3", "--glide-history"])
+    assert history.glide_mode == "history" and not history.glide_scanout
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "3",
                           "--glide-range", "--glide-texchroma"], capture_output=True)
     assert bad.returncode == 2 and b"--glide-texchroma requires" in bad.stderr, bad.stderr
@@ -1121,6 +1124,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lod"], b"--rsdx9-lod requires"),
         (["--rsdx9-aniso"], b"--rsdx9-aniso requires"),
         (["--rsdx9-scanout"], b"--rsdx9-scanout requires"),
+        (["--glide-history"], b"--glide-history requires"),
         (["--glide-front"], b"--glide-front requires"),
         (["--glide-triple"], b"--glide-triple requires"),
         (["--glide-lfb"], b"--glide-lfb requires"),

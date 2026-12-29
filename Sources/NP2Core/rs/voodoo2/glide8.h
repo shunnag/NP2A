@@ -24,6 +24,10 @@ enum {
     // Read-only display status. Bits 0..9 and 16..26 are the vertical
     // and horizontal counters. The tag includes the raster-valid bit.
     RS8_GLIDE_BEAM_QUERY = 0x52534742, RS8_GLIDE_BEAM_TAG = 0x48004000,
+    // Eight completed swap intervals. The query uses a separate DWORD
+    // output so all 32 bits survive the signed return from ExtEscape.
+    RS8_GLIDE_HISTORY_ON = 0x5253474f, RS8_GLIDE_HISTORY_OFF = 0x52534757,
+    RS8_GLIDE_HISTORY_QUERY = 0x52534759, RS8_GLIDE_HISTORY_REPLY = 0x47590001,
     RS8_GLIDE_BLANK = 0x8000, RS8_GLIDE_BUSY = 1 << 29, RS8_GLIDE_PENDING = 1 << 28,
     RS8_GLIDE_SWAP_TAG = 0x47574800,
     // Advancing the DirectDraw chain without a scanout switch

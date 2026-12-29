@@ -154,6 +154,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     d->state.mode = i;
     d->state.active = kind;
     d->smooth = false;
+    d->recording_swaps = false;
     d->lfb = (ND2Lfb){0};
     d->scan_base = 0;
     d->swap = (ND2Swap){0};
@@ -1014,7 +1015,7 @@ static unsigned command(ND2 *d, unsigned op)
     return OK;
 }
 
-static uint32_t raster(const ND2 *d, bool poll, unsigned *column)
+static uint32_t raster_clock(const ND2 *d, bool poll, unsigned *column, uint32_t *retrace)
 {
     const ND2State *s = &d->state;
     if (!d->gpu || !d->display_clock || !nd2_paged(s->active) || !paged_mode(s->mode)) return 0;
@@ -1034,8 +1035,30 @@ static uint32_t raster(const ND2 *d, bool poll, unsigned *column)
     uint64_t phase = scaled % hz * total.height;
     unsigned line = (unsigned)(phase / hz);
     if (column) *column = (unsigned)(phase % hz * total.width / hz);
+    // Count the start of blanking, not line zero. Keep all 32 bits so
+    // a pause across a 16-bit raster counter wrap cannot look immediate.
+    if (retrace) *retrace = frame + (line >= modes[s->mode].height);
     return (frame << 16) | ND2_RASTER_VALID | line |
            (line >= modes[s->mode].height ? ND2_VBLANK : 0);
+}
+
+static uint32_t raster(const ND2 *d, bool poll, unsigned *column)
+{
+    return raster_clock(d, poll, column, NULL);
+}
+
+// Voodoo2 fbiSwapHistory, section 5.40. Immediate, queued and deferred
+// image flips all arrive here when the new page is ready for display.
+void nd2_record_flip(ND2 *d)
+{
+    uint32_t now;
+    if (!raster_clock(d, false, NULL, &now)) {
+        d->recording_swaps = false;
+        return;
+    }
+    uint32_t elapsed = now - d->history.retrace;
+    d->history.retrace = now;
+    d->history.packed = (d->history.packed << 4) | (elapsed < 15 ? elapsed : 15u);
 }
 
 static void show_page(ND2 *d, uint32_t base)
@@ -1085,10 +1108,13 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         if (submitting(d)) return d->submit_status;
         return d->swap.request ? d->swap.target : d->scan_base;
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
+    case ND2_SWAP_CONTROL: return d->recording_swaps ? ND2_HISTORY_START : 0;
+    case ND2_SWAP_HISTORY: return d->recording_swaps ? d->history.packed : 0;
     case ND2_GPU_FEATURES4:
         return d->gpu ? ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE |
                         ND2_VERTEX_TWEEN | ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS |
-                        ND2_PREMODULATE | ND2_WIDE_UNORM | ND2_WIDE_SNORM | ND2_GLIDE_RANGE | ND2_CXV8U8 : 0;
+                        ND2_PREMODULATE | ND2_WIDE_UNORM | ND2_WIDE_SNORM | ND2_GLIDE_RANGE | ND2_CXV8U8 |
+                        (d->output && d->display_clock ? ND2_GLIDE_HISTORY : 0) : 0;
     case ND2_GPU_FEATURES3: return d->gpu ? ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC |
                                           ND2_PS2_DYNAMIC | ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 |
                                           ND2_FLOAT_TEXTURES | ND2_FLOAT_TARGETS | ND2_MIXED_TARGETS | ND2_GLIDE_DITHER | ND2_LINES | ND2_POLYGON_FILL | ND2_SMOOTH_LINES |
@@ -1146,6 +1172,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             }
             s->active = 0;
             d->smooth = false;
+            d->recording_swaps = false;
             if (s->mode >= DESKTOP_COUNT) s->mode = 0;
             d->lfb = (ND2Lfb){0};
             d->scan_base = 0;
@@ -1168,6 +1195,18 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             }
         }
         break;
+    case ND2_SWAP_CONTROL: {
+        uint32_t now;
+        if (value != ND2_HISTORY_START && value != ND2_HISTORY_STOP) break;
+        // A rejected restart must not acknowledge a previous context.
+        d->recording_swaps = false;
+        if (value == ND2_HISTORY_START && s->active == ND2_RGB565 && d->output &&
+            !d->swap.request && !(d->fence && d->fence->flipped) && raster_clock(d, false, NULL, &now)) {
+            d->history = (ND2History){.retrace=now};
+            d->recording_swaps = true;
+        }
+        break;
+    }
     case ND2_QUEUE_FLIP: {
         if (!d->gpu || !d->display_clock || !d->output || d->swap.request || d->lfb.window ||
             (d->fence && d->fence->flipped) || !distinct_pages(s, d->scan_base, value)) break;
@@ -1214,6 +1253,8 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     }
     off = addr - ND2_CONTROL;
     if (off > ND2_PAGE - n) return UINT32_MAX;
+    if (n == 4 && off == ND2_SWAP_HISTORY && d->recording_swaps && d->swap.request)
+        nd2_check_swap(d);
     if (n == 4 && off == ND2_GPU_WAIT && d->gpu && d->gpu_finish) {
         // A query can end inside a scene. Include staged draws without
         // an ND2 fence, and commit (or replay) an outstanding submission.
@@ -1326,7 +1367,8 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
     for (unsigned i = 0; i < n; ++i) {
         unsigned index = (off + i) & ~3u;
         // A byte lane cannot launch a command or switch scanout.
-        if (index == 0x18 || index == 0x38 || index == ND2_SCAN || index == ND2_QUEUE_FLIP) continue;
+        if (index == 0x18 || index == 0x38 || index == ND2_SCAN || index == ND2_QUEUE_FLIP ||
+            index == ND2_SWAP_CONTROL) continue;
         unsigned shift = 8 * ((off + i) & 3);
         uint32_t next = (uint32_t)(uint8_t)(value >> (8 * i));
         reg_write(d, index, (reg_read(d, index) & ~(255u << shift)) | (next << shift));

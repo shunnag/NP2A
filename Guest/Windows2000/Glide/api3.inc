@@ -32,7 +32,7 @@ void WINAPI grDisable(unsigned mode) { enable_mode3(mode, FALSE); }
 unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
 {
     const Transform3 *v = &g.state.transform;
-    int data[4] = {0};
+    int data[8] = {0};
     unsigned n = 1;
     if (!out) return 0;
     switch (id) {
@@ -65,6 +65,10 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
         break;
     }
     case 0x11: case 0x16: data[0] = 1; break;
+    case 0x12: // GR_NUM_SWAP_HISTORY_BUFFER
+        if (!g.swap_history || g.lost) return 0;
+        data[0] = 8;
+        break;
     case 0x13: data[0] = texture_units(); break;
     case 0x14:
         if (bytes != sizeof(int)) return 0;
@@ -75,6 +79,18 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     case 0x1e: data[0] = g.points; break;
     case 0x1f: data[0] = g.incoming; break;
     case 0x20: data[0] = g.submitted; break;
+    case 0x22: { // GR_SWAP_HISTORY, newest first
+        if (bytes != sizeof data || !g.swap_history || g.lost) return 0;
+        HDC dc = GetDC(NULL);
+        if (!dc) return 0;
+        DWORD packed = 0;
+        int result = ExtEscape(dc, RS8_GLIDE_HISTORY_QUERY, 0, NULL, sizeof packed, (LPSTR)&packed);
+        ReleaseDC(NULL, dc);
+        if (result != RS8_GLIDE_HISTORY_REPLY) return 0;
+        n = 8;
+        for (unsigned i = 0; i < n; ++i) data[i] = (packed >> (4*i)) & 15;
+        break;
+    }
     case 0x24: data[0] = 8; break;
     case 0x25: { // GR_VIDEO_POSITION, vertical then horizontal
         if (bytes != 2 * sizeof(int)) return 0;

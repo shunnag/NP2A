@@ -27,6 +27,22 @@ static BOOL wait_swap(unsigned page)
 #endif
 }
 
+#ifdef RS_GLIDE3
+// Check at completion. Merely reading the counters must not advance
+// the history, nor should a delay between two reads create a swap.
+static BOOL sample_history(int *previous, unsigned interval)
+{
+    if (!history_test) return TRUE;
+    int recent[9] = {0};
+    recent[8] = -1;
+    if (grGet(0x22, 32, recent) != 32 || recent[8] != -1) return FALSE;
+    if ((unsigned)recent[0] > 15 || (unsigned)recent[0] < interval) return FALSE;
+    for (unsigned j = 1; j < 8; ++j) if (recent[j] != previous[j-1]) return FALSE;
+    for (unsigned j = 0; j < 8; ++j) previous[j] = recent[j];
+    return TRUE;
+}
+#endif
+
 static BOOL check_scanout(unsigned mode)
 {
     static const unsigned lines[] = {525, 628, 806};
@@ -34,7 +50,16 @@ static BOOL check_scanout(unsigned mode)
     unsigned height = width * 3 / 4, seen = 0;
 #ifdef RS_GLIDE3
     static const unsigned clocks[] = {800, 1056, 1344};
-    int xy[2] = {-1, -1};
+    int xy[2] = {-1, -1}, past[8] = {0};
+    if (history_test) {
+        step = "Swap history";
+        int size = -1;
+        if (grGet(0x12, 8, past) || grGet(0x22, 28, past) ||
+            grGet(0x12, 4, &size) != 4 || size != 8 ||
+            grGet(0x22, 32, past) != 32) return FALSE;
+        for (unsigned j = 0; j < 8; ++j) if (past[j]) return FALSE;
+        step = "Video position";
+    }
     if (grGet(0x25, 4, xy) || grGet(0x14, 8, xy) || grGet(0x08, 8, xy) ||
         xy[0] != -1 || xy[1] != -1) return FALSE;
 #endif
@@ -73,12 +98,20 @@ static BOOL check_scanout(unsigned mode)
         grBufferClear(0, 0, 65535);
         grBufferSwap(1);
         if (!wait_swap(page ^= 1)) return FALSE;
+#ifdef RS_GLIDE3
+        step = "Swap history anchor";
+        if (!sample_history(past, 0)) return FALSE;
+#endif
         start = GetTickCount();
         unsigned n = intervals[k];
         for (unsigned i = 0; i < 12; ++i) {
             grBufferClear(i & 1 ? 0xff0000 : 0x00ff00, 0, 65535);
             grBufferSwap(n);
             if (!wait_swap(page ^= 1)) return FALSE;
+#ifdef RS_GLIDE3
+            step = "Swap history sequence";
+            if (!sample_history(past, n)) return FALSE;
+#endif
         }
         // 12 * 1000 / 60 ms per interval. Allow for coarse NT ticks,
         // scheduler latency and the cost of the immediate clears.

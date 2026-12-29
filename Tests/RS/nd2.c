@@ -1546,6 +1546,60 @@ static void show(void *context, const uint32_t *image, uint32_t width, uint32_t 
     ++page_count;
 }
 
+static void swap_history(unsigned bits, unsigned lines, unsigned total)
+{
+    assert(nd2_features4(get(ND2_GPU_FEATURES4), ND2_GLIDE_HISTORY));
+    assert(!get(ND2_SWAP_CONTROL) && !get(ND2_SWAP_HISTORY));
+    scan_hz = total * 60;
+    scan_tick = 65535ull * total + lines - 1;
+    put(ND2_SWAP_CONTROL, ND2_HISTORY_START);
+    if (bits != 16) {
+        assert(!get(ND2_SWAP_CONTROL));
+        return;
+    }
+    assert(get(ND2_SWAP_CONTROL) == ND2_HISTORY_START && !get(ND2_SWAP_HISTORY));
+    unsigned polls = scan_polls;
+    put(ND2_QUEUE_FLIP, ND2_DD_FIRST);
+    assert(!get(ND2_SWAP_HISTORY) && device.swap.request);
+    ++scan_tick;
+    assert(get(ND2_SWAP_HISTORY) == 1 && !device.swap.request);
+    put(ND2_SCAN, 0);
+    assert(get(ND2_SWAP_HISTORY) == 0x10);
+    scan_tick = 65536ull * total; // line zero must not count a second time
+    put(ND2_SCAN, ND2_DD_FIRST);
+    assert(get(ND2_SWAP_HISTORY) == 0x100);
+    put(ND2_QUEUE_FLIP, 0);
+    put(ND2_SCAN, ND2_DD_FIRST); // cancel the queued flip
+    assert(!device.swap.request && get(ND2_SWAP_HISTORY) == 0x100);
+    static const unsigned gaps[] = {0, 2, 15, 16, 1, 8, 12, 3, 4, 65536, 0, 10};
+    for (unsigned i = 0; i < sizeof gaps / sizeof *gaps; ++i) {
+        scan_tick += (uint64_t)total * gaps[i];
+        put(ND2_SCAN, i & 1 ? ND2_DD_FIRST : 0);
+    }
+    assert(get(ND2_SWAP_HISTORY) == 0x18c34f0a && scan_polls == polls);
+    put(ND2_SWAP_HISTORY, 0);
+    nd2_write(&device, ND2_CONTROL + ND2_SWAP_CONTROL, 1, ND2_HISTORY_STOP & 255);
+    assert(get(ND2_SWAP_CONTROL) == ND2_HISTORY_START && get(ND2_SWAP_HISTORY) == 0x18c34f0a);
+    put(ND2_SWAP_CONTROL, ND2_HISTORY_STOP);
+    assert(!get(ND2_SWAP_CONTROL) && !get(ND2_SWAP_HISTORY));
+    put(ND2_SWAP_CONTROL, ND2_HISTORY_START);
+    put(ND2_SCAN, 0);
+    assert(get(ND2_SWAP_CONTROL) == ND2_HISTORY_START && !get(ND2_SWAP_HISTORY));
+    put(ND2_QUEUE_FLIP, ND2_DD_FIRST);
+    assert(device.swap.request);
+    put(ND2_SWAP_CONTROL, ND2_HISTORY_START);
+    assert(!get(ND2_SWAP_CONTROL) && device.swap.request);
+    put(ND2_SCAN, 0);
+    scan_tick = (uint64_t)UINT32_MAX * total + lines - 1;
+    put(ND2_SWAP_CONTROL, ND2_HISTORY_START);
+    put(ND2_SWAP_CONTROL, 0);
+    ++scan_tick;
+    put(ND2_SCAN, ND2_DD_FIRST);
+    assert(get(ND2_SWAP_HISTORY) == 1 && device.history.retrace == 0);
+    put(24, ND2_RGB565);
+    assert(!get(ND2_SWAP_CONTROL));
+}
+
 static void scheduled_pages(unsigned bits, unsigned lines, unsigned total)
 {
     const unsigned queue = ND2_CONTROL + ND2_QUEUE_FLIP, back = ND2_DD_FIRST;
@@ -1643,6 +1697,7 @@ static void scan_timing(void)
     _Static_assert(sizeof w / sizeof *w == 3 + ND2_EXTRA_COUNT, "Keep independent mode expectations");
     assert(device.gpu && !(get(ND2_GPU_FEATURES) & (ND2_RASTER | ND2_WAIT_FLIP)));
     assert(!get(ND2_QUEUE_FLIP));
+    assert(!nd2_features4(get(ND2_GPU_FEATURES4), ND2_GLIDE_HISTORY));
     assert(!get(ND2_RASTER_POSITION));
     assert(!get(ND2_RASTER_STATUS) && !get(ND2_RASTER_POLL));
     assert(!nd2_features2(get(ND2_GPU_FEATURES2), ND2_GAME_MODES));
@@ -1702,6 +1757,7 @@ static void scan_timing(void)
             unsigned x = (time * n[i] * clocks[i] / scan_hz) % clocks[i];
             assert(get(ND2_RASTER_POSITION) == ((x << 16) | (sample & 65535)));
             scheduled_pages(bits, h[i], n[i]);
+            swap_history(bits, h[i], n[i]);
             put(24, 2);
             assert(nd2_valid(&device.state) && device.state.mode < 17);
             assert(!get(ND2_RASTER_STATUS));
@@ -1711,7 +1767,7 @@ static void scan_timing(void)
     assert(!get(ND2_RASTER_STATUS));
     put(24, 2);
     device.display_clock = NULL;
-    puts("NPDISP RS: 28 modes at 60 Hz, scheduled flips, raster edges, polling and counter wrap OK");
+    puts("NPDISP RS: 28 modes at 60 Hz, scheduled flips, swap history, raster edges, polling and counter wrap OK");
 }
 
 static unsigned warms;
