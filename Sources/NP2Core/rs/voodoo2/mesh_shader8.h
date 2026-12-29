@@ -4,6 +4,8 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #define RS8_LIGHT_POWER(...) MSL8(__VA_ARGS__)
 #include "light_power8.h"
+#define RS8_CAMERA_POSITION(...) MSL8(__VA_ARGS__)
+#include "position8.h"
     // Adjacent indexed triangles can share UVs on their common edge,
     // yet require very different derivatives. Request per-triangle
     // barycentrics on supporting devices and reject invalid planes.
@@ -75,7 +77,7 @@
                                      constant RS8MeshState &c, thread float4 &eyePosition) {
         device const uint *p = raw + id * c.stride;
         device const float *v = reinterpret_cast<device const float *>(p);
-        float4 pos = meshMap(float4(v[0], v[1], v[2], 1.f), c.camera);
+        float4 pos = rs8_camera_position(float4(v[0], v[1], v[2], 1.f), c.camera);
         eyePosition = pos;
         MeshOutput out;
         out.position = meshMap(pos, c.projection);

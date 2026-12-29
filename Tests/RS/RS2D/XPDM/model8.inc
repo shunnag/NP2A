@@ -374,6 +374,21 @@ static void model_matrix_rounding(void)
     RS8Matrix m = {.row = {{b,0,0,0}, {-b,0,0,0}, {0,0,1,0}, {0,0,0,1}}};
     RS8Vec p = rs8_mul((RS8Vec){a,a,.25f,1}, &m);
     assert(p.x == 0 && p.z == .25f && p.w == 1);
+
+    // A product rounding to one, and small offsets before, between
+    // and after cancelling large terms. All final values fit in float.
+    RS8Context c = {.camera.row = {{b,4096,step,0}, {-1,step,4096,0},
+                                   {0,-4096,-4096,0}, {0,-.5f,0,1}}};
+    p = rs8_weighted(&c, NULL, (RS8Vec){a,1,1,1}, false);
+    assert(p.x == -0x1p-26f && p.y == step && p.z == step*a && p.w == 1);
+
+    c.camera = (RS8Matrix){.row = {{4096,0,0,0}, {-4096,0,0,0},
+                                   {0,0,0,0}, {step,0,0,1}}};
+    p = rs8_weighted(&c, NULL, (RS8Vec){a,a,0,1}, false);
+    assert(p.x == step && p.w == 1);
+    c.normal = c.camera;
+    p = rs8_weighted(&c, NULL, (RS8Vec){a,a,0,0}, true);
+    assert(p.x == 0 && p.w == 0);
 }
 
 static void model_flat_attributes(void)

@@ -402,6 +402,14 @@ static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
     return rs8_camera_stages(c, t, q, next, third, NULL, 0, NULL);
 }
 
+#include "position8.h"
+
+static inline RS8Vec rs8_model_map(RS8Vec p, const RS8Matrix *m)
+{
+    // World positions have implicit W=1. Normals are directions.
+    return p.w == 1.f ? rs8_camera_position(p, m->row) : rs8_mul(p, m);
+}
+
 // A vertex provides n explicit weights for n+1 world matrices.
 // Only the last coefficient is implicit. Normals are blended with
 // their respective inverse transposes, then optionally normalized.
@@ -419,24 +427,24 @@ static inline RS8Vec rs8_weighted_matrices(const RS8Skin *skin, const uint8_t *s
             if (!skin->palette->valid[index[j]]) return (RS8Vec)NAN;
         base = more + index[0];
     }
-    RS8Vec out = rs8_mul(v, base);
+    RS8Vec out = rs8_model_map(v, base);
     if (!skin || !skin->count) return out;
     float weights[3];
     memcpy(weights, src + 12, sizeof(float) * skin->count);
     out *= weights[0];
     float remaining = 1.f - weights[0];
     for (unsigned i = 1; i < skin->count; ++i) {
-        out += rs8_mul(v, &more[index[i]]) * weights[i];
+        out += rs8_model_map(v, &more[index[i]]) * weights[i];
         remaining -= weights[i];
     }
-    return out + rs8_mul(v, &more[index[skin->count]]) * remaining;
+    return out + rs8_model_map(v, &more[index[skin->count]]) * remaining;
 }
 
 static inline RS8Vec rs8_weighted(const RS8Context *c, const uint8_t *src, RS8Vec v, bool normal)
 {
     const RS8Skin *s = c->skin;
     const RS8Matrix *base = normal ? &c->normal : &c->camera;
-    if (!s) return rs8_mul(v, base);
+    if (!s) return rs8_model_map(v, base);
     const RS8Matrix *more = s->palette ? (normal ? s->palette->normal : s->palette->camera) :
                                         (normal ? s->normal : s->camera);
     return rs8_weighted_matrices(s, src, v, base, more);

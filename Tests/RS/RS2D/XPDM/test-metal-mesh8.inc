@@ -865,6 +865,54 @@ static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool 
     return target.view[0];
 }
 
+// A 1/64 pixel shift decides which edge includes an integer centre.
+// Add the horizontal coordinate to -4096 before cancelling that offset.
+// The Z gradient is below one ULP of the intermediate translation.
+static void mesh_camera_edges(bool recovery)
+{
+    enum { N = 16, W = 16*N };
+    typedef struct { float x, y, z; uint32_t diffuse; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = W, .height = W, .vertices = 0x100000,
+        .bytes = 4*N*N*sizeof(Vertex), .indices = 0x110000, .index_stride = 6,
+        .primitive = RS8_SINGLE, .count = 2*N*N, .stride = sizeof(Vertex), .fvf = 0x42,
+        .style = {.cull = 1, .shade = 2, .stage = {.color = 1, .alpha = 1},
+                  .z = 1, .write_z = 1, .compare_z = 8}};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    for (unsigned j = 0; j < 4; ++j) t.view[5*j] = t.projection[5*j] = 0x3f800000;
+    const float world[] = {1,0,0x1p-13f,0, 1,0,1,0, 0,1,0,0, -4096,0,-4095.5f,1};
+    memcpy(t.world, world, sizeof world);
+    Vertex *v = (Vertex *)input;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < N*N; ++i) {
+        float shift = (i & 1) ? 0x1p-13f : -0x1p-13f;
+        for (unsigned k = 0; k < 4; ++k) {
+            float x = (16*(i%N) + 4 + 8*(k&1)) / 128.f - 1.f;
+            float y = 1.f - (16*(i/N) + 4 + 8*(k>>1)) / 128.f;
+            *v++ = (Vertex){x + shift, 4096, y, ~0u};
+        }
+        unsigned j = 4*i;
+        *ix++ = j; *ix++ = j+1; *ix++ = j+2;
+        *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
+    }
+    RS8View view = mesh_ramp_draw(&d, &q, &t, recovery);
+    for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned i = y*view.stride + x;
+        unsigned first = 4 + ((x/16) & 1);
+        bool inside = x%16 >= first && x%16 < first+8 && y%16 >= 4 && y%16 < 12;
+        double depth = .5 + (x/128. - 1.) / 8192.;
+        assert((view.xrgb[i] & 0xffffff) == (inside ? 0xffffff : 0));
+        assert(view.depth[i] == (inside ? (unsigned)(depth*65535 + .5) : 0));
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // The long edge crosses the sample at the midpoint of AB. B is on
 // the subpixel grid and A is close to a rounding boundary. A single
 // 1/256 px step can change coverage despite identical clip coordinates.
