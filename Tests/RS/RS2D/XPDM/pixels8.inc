@@ -41,9 +41,12 @@ static void volume_min9(const Frame *f, unsigned unit, RS8Stage *stage)
 static void volume_stages9(Frame *f, unsigned *saved, BOOL restore)
 {
     RS8PSUpper *upper = f->active_ps && f->active_ps->ps14 ? &f->active_ps->full.upper : &f->high;
+    BOOL eight = !f->active_ps && f->layers > RS8_PS14_SAMPLERS;
+    if (eight) upper = f->fixed.pair;
     RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage, &f->third.layer.stage,
-                         &f->pixel.fourth.layer.stage, &upper->extra[0].layer.stage, &upper->extra[1].layer.stage};
-    for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j) {
+                         &f->pixel.fourth.layer.stage, &upper->extra[0].layer.stage, &upper->extra[1].layer.stage,
+                         &f->fixed.pair[1].extra[0].layer.stage, &f->fixed.pair[1].extra[1].layer.stage};
+    for (unsigned j = 0; j < (eight ? RS8_PS20_COORDS : RS8_PS14_SAMPLERS); ++j) {
         if (restore) stage[j]->min = saved[j];
         else {
             saved[j] = stage[j]->min;
@@ -247,6 +250,10 @@ static BOOL pixel_state8(Frame *f, DWORD code, DWORD n, const BYTE *data, DWORD 
 #ifdef RS_XPDM_GPU
 static BOOL projection8(const Frame *f)
 {
+#ifdef RS_XPDM_FIXED8
+    if (f->projected && f->fixed8 && !f->active_ps && ((f->transform20[0] | f->transform20[1]) & 0x100))
+        return TRUE;
+#endif
     return f->projected && ((f->transform | f->second.transform | f->third.transform |
         f->pixel.fourth.transform | f->high.extra[0].transform | f->high.extra[1].transform) & 0x100);
 }
@@ -257,10 +264,18 @@ static BOOL projection8(const Frame *f)
 // the extended coordinate path; ordinary draws keep the small packet.
 static BOOL pixel_images8(Frame *f)
 {
-    const DWORD tex[] = {f->tex, f->tex1, f->tex2, f->tex3, f->tex_upper[0], f->tex_upper[1]};
+    const DWORD tex[] = {f->tex, f->tex1, f->tex2, f->tex3, f->tex_upper[0], f->tex_upper[1],
+#ifdef RS_XPDM_FIXED8
+                         f->tex20[0], f->tex20[1],
+#endif
+    };
     const RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage,
                                &f->third.layer.stage, &f->pixel.fourth.layer.stage,
-                               &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage};
+                               &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage,
+#ifdef RS_XPDM_FIXED8
+                               &f->sampler20[0], &f->sampler20[1],
+#endif
+    };
     RS8PSBinding *p = &f->pixel;
 #ifdef RS_XPDM_GPU
     if (f->active_ps && f->active_ps->ps20) return pixel_images20(f, tex, stage);
@@ -278,8 +293,16 @@ static BOOL pixel_images8(Frame *f)
 #ifdef RS_XPDM_GPU
     if (!f->active_ps && f->ps14) units = RS8_PS14_SAMPLERS;
 #endif
+#ifdef RS_XPDM_FIXED8
+    if (!f->active_ps && f->fixed8) units = RS8_PS20_COORDS;
+#endif
     for (unsigned j = 0; j < units; ++j) {
-        unsigned *map = j < 4 ? p->maps + j : f->high.maps + (j-4);
+        unsigned *map;
+#ifdef RS_XPDM_FIXED8
+        if (j >= 6) map = f->fixed.pair[1].maps + (j-6);
+        else
+#endif
+        map = j < 4 ? p->maps + j : f->high.maps + (j-4);
         *map = 0;
         if (f->active_ps) {
             if (!(f->active_ps->samples & (1u << j))) continue;
@@ -312,6 +335,20 @@ static BOOL pixel_images8(Frame *f)
 #endif
     p->program = full ? address8(full) : f->active_ps ? address8(&f->active_ps->code) :
                  layers > 4 ? address8(&f->high) : 0;
+#ifdef RS_XPDM_FIXED8
+    if (layers > RS8_PS14_SAMPLERS) {
+        // Leave shader resources and legacy packets in place. The
+        // second pair shares its input state with ps_2_0 samplers.
+        vertex_copy8(&f->fixed.pair[0], &f->high, sizeof f->high);
+        for (unsigned i = 0; i < 2; ++i) {
+            RS8Second *extra = &f->fixed.pair[1].extra[i];
+            extra->layer.stage = f->sampler20[i];
+            extra->transform = f->transform20[i];
+            vertex_copy8(extra->texture, f->texture20[i], sizeof extra->texture);
+        }
+        p->program = address8(&f->fixed);
+    }
+#endif
     f->extended = !!f->active_ps || p->cubes || layers >= 4;
     f->layers = f->active_ps ? 4 : layers;
     return TRUE;

@@ -27,6 +27,10 @@ typedef struct {
 #define RS_XPDM_PALETTE9 1
 #define RS_XPDM_VOLUME_ANISO9 1
 #define RS_XPDM_WRAP_SM3 1
+#define RS_XPDM_FIXED8 1
+#define RS_XPDM_FIXED_COUNT RS8_PS20_COORDS
+#else
+#define RS_XPDM_FIXED_COUNT RS8_PS14_SAMPLERS
 #endif
 #include "program20.h"
 enum { ELEMENTS9 = 64 };
@@ -204,7 +208,7 @@ typedef struct {
     unsigned fog_mode, w_fog;
     DWORD border[SAMPLERS9];
     BOOL texture_inputs, has_operands;
-    struct { DWORD color0, alpha0, result, argb; } operand[RS8_PS14_SAMPLERS];
+    struct { DWORD color0, alpha0, result, argb; } operand[RS_XPDM_FIXED_COUNT];
     BOOL volume, volume_formats;
 #ifdef RS_XPDM_VOLUME_ANISO9
     BOOL volume_anisotropy;
@@ -247,6 +251,10 @@ typedef struct {
     DWORD tex20[SAMPLERS9 - RS8_PS14_SAMPLERS];
     RS8Stage sampler20[SAMPLERS9 - RS8_PS14_SAMPLERS];
     unsigned transform20[2], texture20[2][16];
+#ifdef RS_XPDM_FIXED8
+    BOOL fixed8;
+    RS8Cascade8 fixed;
+#endif
     BOOL scissor;
     RS8Rect rect;
     BOOL yuv_blit;

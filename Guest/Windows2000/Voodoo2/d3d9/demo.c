@@ -47,7 +47,7 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP,
        FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP,
        SPRITE_FIXED, SPRITE_SIZE, MIP_PLANE, MIP_CUBE, MIP_RGB, BUMP_FIRST, BUMP_MIDDLE, BUMP_FOUR, BUMP_SIX,
-       WRAP_SCREEN, WRAP_MODEL, WRAP_DUAL, WRAP_HIGH };
+       WRAP_SCREEN, WRAP_MODEL, WRAP_DUAL, WRAP_HIGH, FIXED_SHORT, FIXED_FULL, FIXED_MODEL, FIXED_TEMP };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -206,6 +206,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "stencil.inc"
 #include "address.inc"
 #include "wrap.inc"
+#include "fixed8.inc"
 #include "channels.inc"
 #include "p8.inc"
 
@@ -248,7 +249,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass >= WRAP_SCREEN) rgb = wrap_color(x,y);
+            if (pass >= FIXED_SHORT) rgb = fixed_color(pass,x);
+            else if (pass >= WRAP_SCREEN) rgb = wrap_color(x,y);
             else if (pass == SPRITE_FIXED || pass == SPRITE_SIZE) rgb = colors[0][(y & 2) + ((x >> 1) & 1)];
             else if (pass == BUMP_MIDDLE || pass == BUMP_SIX) rgb = x < SIDE/2 ? 0x00ff00 : 0xff0000;
             else if (pass >= MIP_PLANE) rgb = x < SIDE/2 ? 0xff0000 : 0x00ff00;
@@ -410,7 +412,7 @@ static BOOL mode(IDirect3D9 *api)
     if (!dev) {
         TRY("CreateDevice", IDirect3D9_CreateDevice(api, 0, D3DDEVTYPE_HAL, window,
             software ? D3DCREATE_SOFTWARE_VERTEXPROCESSING : D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &dev));
-        if (!upload()) return FALSE;
+        if (!upload() || (fixed_units && !upload_fixed())) return FALSE;
     } else {
         TRY("Reset", IDirect3DDevice9_Reset(dev, &pp));
     }
@@ -497,6 +499,7 @@ static BOOL mode(IDirect3D9 *api)
     static const unsigned fp_tests[] = {FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned norm_tests[] = {CHANNELS, FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_CUBE,
                                           FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
+    static const unsigned fixed_tests[] = {FIXED_SHORT, FIXED_FULL, FIXED_MODEL, FIXED_TEMP, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned wrap_tests[] = {WRAP_SCREEN, WRAP_MODEL, WRAP_DUAL, WRAP_HIGH, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned bump_tests[] = {BUMP_FIRST, BUMP_MIDDLE, BUMP_FOUR, BUMP_SIX, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned sprite_tests[] = {SPRITE_FIXED, SPRITE_SIZE, FLAT, SCREEN, INDEXED, PROGRAM};
@@ -519,8 +522,9 @@ static BOOL mode(IDirect3D9 *api)
         FLAT, SCREEN, INDEXED, PROGRAM
     };
     static const unsigned p8_tests[] = {CHANNELS, FLAT, SCREEN, INDEXED, PROGRAM};
-    const unsigned *tests = wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
-    unsigned count = wrap_test ? sizeof wrap_tests / sizeof *wrap_tests :
+    const unsigned *tests = fixed_units ? fixed_tests : wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
+    unsigned count = fixed_units ? sizeof fixed_tests / sizeof *fixed_tests :
+                     wrap_test ? sizeof wrap_tests / sizeof *wrap_tests :
                      bumpmip ? sizeof bump_tests / sizeof *bump_tests :
                      sprites ? sizeof sprite_tests / sizeof *sprite_tests :
                      psmip ? sizeof psmip_tests / sizeof *psmip_tests :
@@ -531,7 +535,7 @@ static BOOL mode(IDirect3D9 *api)
                      p8_test ? sizeof p8_tests / sizeof *p8_tests :
                      unorm || snorm || cxv8u8 ? sizeof norm_tests / sizeof *norm_tests :
                      fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
-    unsigned first = wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = fixed_units ? FIXED_SHORT : wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -580,6 +584,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
         BOOL ok = pass == SPRITE_FIXED || pass == SPRITE_SIZE ? draw_sprites(pass == SPRITE_SIZE) :
+                  pass >= FIXED_SHORT ? draw_fixed(pass) :
                   pass >= WRAP_SCREEN ? draw_wrap(pass) :
                   pass >= BUMP_FIRST ? draw_bump_mip(pass) :
                   pass >= MIP_PLANE ? draw_dependent(pass) :
@@ -724,6 +729,8 @@ static BOOL run(IDirect3D9 *api)
     if (ps20 && (caps.PixelShaderVersion < D3DPS_VERSION(2, 0) || caps.PS20Caps.NumTemps < 12 ||
                  caps.PS20Caps.NumInstructionSlots < 96 || caps.MaxPShaderInstructionsExecuted < 96))
         return fail("Pixel shader 2.0 caps");
+    if (fixed_units && (caps.MaxTextureBlendStages != fixed_units || caps.MaxSimultaneousTextures != fixed_units))
+        return fail("Fixed stage and texture caps");
     if (ps14 && (caps.MaxSimultaneousTextures < 6 || caps.MaxTextureBlendStages < 6))
         return fail("Six fixed stages");
     if (ps13 && caps.PixelShaderVersion < D3DPS_VERSION(1, 3)) return fail("Pixel shader 1.3 caps");
@@ -819,6 +826,11 @@ void start(void)
         if (!lstrcmpiA(p+1, "/psmip") || !lstrcmpiA(p+1, "/psmipsw")) {
             psmip = ps13 = TRUE;
             software = !lstrcmpiA(p+1, "/psmipsw");
+        }
+        if (!lstrcmpiA(p+1, "/fixed8") || !lstrcmpiA(p+1, "/fixed8sw") ||
+            !lstrcmpiA(p+1, "/fixed6") || !lstrcmpiA(p+1, "/fixed6sw")) {
+            fixed_units = !lstrcmpiA(p+1, "/fixed6") || !lstrcmpiA(p+1, "/fixed6sw") ? 6 : 8;
+            software = !lstrcmpiA(p+1, "/fixed8sw") || !lstrcmpiA(p+1, "/fixed6sw");
         }
         if (!lstrcmpiA(p+1, "/wrap3") || !lstrcmpiA(p+1, "/wrap3sw") ||
             !lstrcmpiA(p+1, "/wrap3fallback") || !lstrcmpiA(p+1, "/wrap3fallbacksw")) {
@@ -1035,6 +1047,7 @@ void start(void)
     if (pair_ps) IDirect3DPixelShader9_Release(pair_ps);
     if (mesh_vs) IDirect3DVertexShader9_Release(mesh_vs);
     for (unsigned i = 0; i < 2; ++i) if (mesh_ps[i]) IDirect3DPixelShader9_Release(mesh_ps[i]);
+    for (unsigned i = 0; i < fixed_units; ++i) if (fixed_image[i]) IDirect3DTexture9_Release(fixed_image[i]);
     if (texture) IDirect3DTexture9_Release(texture);
     if (dev) IDirect3DDevice9_Release(dev);
     if (api) IDirect3D9_Release(api);

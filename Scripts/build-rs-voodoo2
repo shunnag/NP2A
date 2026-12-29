@@ -186,6 +186,8 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /anisosw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /wrap テクスチャ座標の継ぎ目をまたぐ補間（ソフトウェア頂点処理は /wrapsw）\n"
                          "A:\\RSDX9.EXE /wrapfallback 旧ホストでの通常の補間（同 /wrapfallbacksw）\n"
+                         "A:\\RSDX9.EXE /fixed8 固定機能で7段と8段のテクスチャ合成（同 /fixed8sw）\n"
+                         "A:\\RSDX9.EXE /fixed6 旧版との組み合わせで5段と6段の合成（同 /fixed6sw）\n"
                          "A:\\RSDX9.EXE /wrap3 シェーダーの座標8〜15の補間（ソフトウェア頂点処理は /wrap3sw）\n"
                          "A:\\RSDX9.EXE /wrap3fallback 旧ホストでの座標8〜15（同 /wrap3fallbacksw）\n"
                          "A:\\RSDX9.EXE /volaniso ボリュームの異方性フィルタ（ソフトウェア頂点処理は /volanisosw）\n"

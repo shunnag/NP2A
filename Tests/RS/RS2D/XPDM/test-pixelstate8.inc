@@ -106,6 +106,33 @@ static void pixel_commands(void)
     assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_CASCADE6 && f.binding.layers == 6);
     assert(f.tl.transform == 0x103 && f.pixel.cubes == RS8_PS_PROJECTED);
     assert(f.pixel.program == address8(&f.high) && f.high.maps[1] == address8(sample5));
+#ifdef RS_XPDM_FIXED8
+    f.ps20 = TRUE;
+    for (unsigned j = 6; j < 8; ++j) {
+        assert(SEND(0x10019, j, 3));
+        assert(SEND(0x10019, (1u << 16) | j, 4));
+    }
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_CASCADE6 && f.binding.layers == 6);
+    f.fixed8 = TRUE;
+    assert(SEND(0x10019, 6 | (7u << 16), 0x3e800000));
+    assert(SEND(0x10019, 7 | (24u << 16), 0x103));
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_CASCADE8 && f.binding.layers == 8);
+    assert(f.pixel.program == address8(&f.fixed) && f.fixed.pair[0].maps[1] == address8(sample5));
+    assert(f.fixed.pair[1].maps[0] == address8(sample5) && f.fixed.pair[1].maps[1] == address8(sample5));
+    assert(f.fixed.pair[1].extra[0].layer.stage.coord == 6 && f.fixed.pair[1].extra[1].transform == 0x103);
+    assert(f.fixed.pair[1].bump[0][0] == 0x3e800000 && f.fixed.pair[1].extra[1].texture[15] == 0x3f800000);
+    assert(SEND(0x10019, 7, 47) && !SEND(0x10034, 4, 0, 1));
+    assert(SEND(0x10019, 7 | (1u << 16), 1));
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_CASCADE8 && f.binding.layers == 7);
+    assert(!f.fixed.pair[1].maps[1]);
+    assert(SEND(0x10019, 6 | (1u << 16), 1));
+    assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_CASCADE6 && f.pixel.program == address8(&f.high));
+    for (unsigned j = 6; j < 8; ++j) {
+        assert(SEND(0x10019, j, 0));
+        assert(SEND(0x10019, j | (24u << 16), 0));
+    }
+    f.fixed8 = f.ps20 = FALSE;
+#endif
     assert(SEND(0x10019, 5 | (1u << 16), 1));
     assert(SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_CASCADE6 && f.binding.layers == 5);
     assert(SEND(0x10019, 4 | (1u << 16), 1));

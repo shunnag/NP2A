@@ -60,8 +60,8 @@ static BOOL send8(Frame *f, unsigned op)
 #ifdef RS_XPDM_VS
 #ifdef RS_XPDM_PS
     if (op == RS8_PS_DRAW || op == RS8_PS14_DRAW || op == RS8_PS20_DRAW ||
-        op == RS8_PS_CASCADE || op == RS8_CASCADE6) {
-        assert(op == RS8_PS_CASCADE || (op == RS8_CASCADE6 && f->pixel.program) ||
+        op == RS8_PS_CASCADE || op == RS8_CASCADE6 || op == RS8_CASCADE8) {
+        assert(op == RS8_PS_CASCADE || ((op == RS8_CASCADE6 || op == RS8_CASCADE8) && f->pixel.program) ||
                (f->active_ps && f->pixel.program));
         ++pushes;
         return TRUE;
@@ -347,7 +347,7 @@ static void test_texture_inputs(void)
         assert(block_send8(&f, args, sizeof args, a) && !f.has_operands);
         assert(texture_ok(&f) && !s->color1 && s->alpha1 == 1);
         f.texture_inputs = TRUE;
-        for (unsigned i = 0; i < RS8_PS14_SAMPLERS; ++i) {
+        for (unsigned i = 0; i < RS_XPDM_FIXED_COUNT; ++i) {
             assert(f.operand[i].color0 == 1 && f.operand[i].alpha0 == 1 &&
                    f.operand[i].result == 1 && f.operand[i].argb == 0xffffffff);
         }

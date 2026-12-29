@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.89の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.90の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1428,6 +1428,31 @@ Metal と、送信失敗を模した CPU 再描画で検査しました。
 Metal の試験は失敗としました。同じアプリとディスクの複製で再度検査すると、
 240 枚すべてが Metal 経由で、拒否、CPU での代行、再実行は各 0 件でした。
 ゲスト内の 983,040 画素と Mac の最終表示 786,432 画素が一致しました。
+
+### 固定機能で 8 枚のテクスチャを合成する
+
+0.8.90（DDI 9）と対応する Mac 版の組み合わせで、
+[`MaxTextureBlendStages` と `MaxSimultaneousTextures`](https://learn.microsoft.com/en-us/windows/win32/api/d3d9caps/ns-d3d9caps-d3dcaps9)
+がともに 8 になります。どちらか一方だけを更新したときは従来どおり 6 です。
+DDI 8 版の上限は変わりません。プログラム可能なシェーダーのサンプラー数は別に扱います。
+
+Windows 2000 で `A:\RSDX9.EXE /fixed8` を実行します。ソフトウェア頂点処理では
+`/fixed8sw` を指定します。7 段、8 段、最終段の投影、`TEMP` への保存と読み出しを順に試し、
+通常の描画に戻して状態の復元も確認します。各テクスチャが RGB の別々のビットを担うので、
+後半の段だけが欠けても検出できます。画面設定の切り替えをまたいで同じテクスチャを使います。
+
+通常版を検査する場合は `--rsdx9-fd 16100 --rsdx9-fixed8` に必要に応じて
+`--rsdx9-sw` を加えます。6 段の組み合わせではそれぞれ `/fixed6`、`/fixed6sw`、
+`--rsdx9-fixed6` を使います。
+
+署名済み通常版 `8b5fc8c0` と 0.8.90 では、Metal と CPU のそれぞれで
+ハードウェア頂点処理とソフトウェア頂点処理の両方を試しました。
+さらに、同じ Mac 版と 0.8.89（CPU、ソフトウェア頂点処理）、以前の `298176bc`
+と 0.8.90（Metal、ハードウェア頂点処理）の組み合わせで 6 段を確認しました。
+
+いずれもデバイスの再設定 5 回、48 画面、描画命令 144 回、三角形 288 個でした。
+各実行でゲスト側の 786,432 画素（うち合成試験 393,216 画素）と Mac 側の
+786,432 画素が一致し、描画拒否と再実行は 0 件です。
 
 ### Glide 3 の合成機能を照会する
 

@@ -248,6 +248,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         if (type == GET_CAPS9) {
             Caps9 out;
             zero_bytes(&out, sizeof out);
+            if (primary->fixed8)
+                c.MaxSimultaneousTextures = c.MaxTextureBlendStages = RS8_PS20_COORDS;
             c.Caps2 = 0x20000000u; // D3DCAPS2_DYNAMICTEXTURES
             if (primary->autogen) c.Caps2 |= 0x40000000u; // D3DCAPS2_CANAUTOGENMIPMAP
             if (primary && primary->raster && can_flip(primary))
@@ -324,8 +326,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 }
             }
             if (primary && primary->ps20) {
-                // The fixed-function stage limit and DDI 8 capabilities
-                // do not change. DDI 9 has sixteen independent samplers.
+                // Shader samplers are independent of the fixed-function
+                // limit. Even a six-stage device can expose sixteen.
                 out.common.PixelShaderVersion = RS8_PS20;
                 out.common.FVFCaps = (out.common.FVFCaps & ~0xffffu) | RS8_PS20_COORDS;
                 // ps_2_b adds 32 temporaries and a single slot budget.

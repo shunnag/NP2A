@@ -411,6 +411,10 @@ static BOOL stage8(Frame *f, const BYTE *p)
     if (vertex || (f->ps20 && stage >= RS8_PS14_SAMPLERS && stage < RS8_PS20_SAMPLERS)) {
         unsigned index = stage - RS8_PS14_SAMPLERS;
         if (!state) return scalar_state8(f, &f->tex20[index], v);
+#ifdef RS_XPDM_FIXED8
+        if (f->fixed8 && index < 2 && ((state >= 7 && state <= 10) || state == 22 || state == 23))
+            return scalar_state8(f, &f->fixed.pair[1].bump[index][state <= 10 ? state-7 : state-18], v);
+#endif
         if (state == 24) return index >= 2 || scalar_state8(f, &f->transform20[index], v);
         s = &f->sampler20[index];
     } else
@@ -449,7 +453,7 @@ static BOOL stage8(Frame *f, const BYTE *p)
     // Validate the entire incoming argument before using spare bits
     // in the snapshot. State blocks record ARG0 and RESULTARG separately.
     if ((state == 2 || state == 3 || state == 5 || state == 6) && !rs8_argument(v)) return FALSE;
-    if (f->texture_inputs && stage < RS8_PS14_SAMPLERS) {
+    if (f->texture_inputs && stage < RS_XPDM_FIXED_COUNT) {
         switch (state) {
         case 26: case 27: // COLORARG0, ALPHAARG0
             if (!rs8_argument(v)) return FALSE;
@@ -562,8 +566,12 @@ static BOOL texture_ok(Frame *f)
     if (f->has_border || f->has_srgb || f->has_lod || f->has_operands || f->has_wrap) {
         RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage,
                              &f->third.layer.stage, &f->pixel.fourth.layer.stage,
-                             &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage};
-        for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j) {
+                             &f->high.extra[0].layer.stage, &f->high.extra[1].layer.stage
+#ifdef RS_XPDM_FIXED8
+                             , &f->sampler20[0], &f->sampler20[1]
+#endif
+        };
+        for (unsigned j = 0; j < RS_XPDM_FIXED_COUNT; ++j) {
             if (f->has_wrap) rs8_set_wrap(stage[j], f->wrap[j]);
             if (f->has_operands)
                 rs8_set_operands(stage[j], f->operand[j].color0, f->operand[j].alpha0,
@@ -574,9 +582,11 @@ static BOOL texture_ok(Frame *f)
                 rs8_set_anisotropy(stage[j], f->max_aniso[j]);
             }
         }
+#ifndef RS_XPDM_FIXED8
         if (f->has_wrap)
             for (unsigned j = RS8_PS14_SAMPLERS; j < RS8_PS20_COORDS; ++j)
                 rs8_set_wrap(&f->sampler20[j-RS8_PS14_SAMPLERS], f->wrap[j]);
+#endif
     }
 #endif
     if (f->active_ps || f->cubes || f->pixel.fourth.layer.stage.color > 1
@@ -738,6 +748,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         if (op != RS8_VS_DRAW) f->binding = (RS8VSBinding){f->layers, 0, 0};
         if (f->active_ps) op = f->active_ps->ps20 ? RS8_PS20_DRAW :
                                f->active_ps->ps14 ? RS8_PS14_DRAW : RS8_PS_DRAW;
+#ifdef RS_XPDM_FIXED8
+        else if (f->layers > RS8_PS14_SAMPLERS) op = RS8_CASCADE8;
+#endif
         else op = f->layers > 4 ? RS8_CASCADE6 : RS8_PS_CASCADE;
     } else
 #endif
@@ -909,7 +922,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     // off. Only this submission references the extra fields.
     f->gather.count |= tween;
 #ifdef RS_XPDM_VOLUME_ANISO9
-    unsigned saved_min[RS8_PS14_SAMPLERS];
+    unsigned saved_min[RS_XPDM_FIXED_COUNT];
     BOOL linear_volume = f->extended && !f->volume_anisotropy && (f->pixel.cubes >> 16) &&
                          (!f->active_ps || !f->active_ps->ps20);
     if (linear_volume) volume_stages9(f,saved_min,FALSE);
