@@ -131,7 +131,30 @@ Windows 2000 で MesaFX と試験用 EXE を固定し、Glide 3 DLL だけを切
 
 [FXT1 を Glide 3 で使う](glide-windows.md#glide-3-で-fxt1-を使う)場合も同じ拡張を調べます。
 MesaFX は [Voodoo4 以降の場合に圧縮テクスチャの拡張を公開](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxdd.c#L1864-L1871)
-するため、今回の変更で OpenGL の FXT1 や S3TC を有効にすることはできません。
+するため、RS では機種名の判定に加えて転送できる形式を直接問い合わせます。
+
+## S3TC 圧縮テクスチャ
+
+`TEXFMT` があり、Glide 3 DLL が [DXT1、DXT3、DXT5](glide-windows.md#glide-3-で-dxt15-を使う)
+すべての 4×4 ブロックに TMU の 16 バイトを確保できるとき、
+`GL_ARB_texture_compression` と
+[`GL_EXT_texture_compression_s3tc`](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_texture_compression_s3tc.txt)
+を公開します。元の MesaFX の [S3TC 処理](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/main/texcompress_s3tc.c)
+では格納時の圧縮とソフトウェアでの読み取りが空でした。RS の [圧縮・展開処理](../../Guest/Windows2000/OpenGL/s3tc.h)
+を組み込み、入力した圧縮データもそのまま取り出せるようにしています。
+RGB や RGBA から圧縮するときは色やアルファが近似値になります。
+
+`A:\RSGL.EXE /s3tc` は 3 解像度で各 12 画面を追加し、RGB の DXT1、RGBA の DXT1、
+DXT3、DXT5 を調べます。行や列を飛ばした転送、部分更新、1×1 の画像、縮小段の自動生成、
+ブロック単位と画素単位の読み戻しを含みます。次の 2 画面は Mesa のソフトウェア描画を使います。
+
+- 幅と高さの比が 8 対 1 を超えるときは、圧縮されたバイトを引き延ばすと色が壊れます。
+- DXT1 の 3 色モードで 4 番目の値は、RGB では黒、RGBA では透明な黒です。
+  この値を含む RGB の画像で、黒がアルファテストから消えないことを調べます。
+
+署名済み通常版 `8b5fc8c0` で RS-GPU 0.8.90 と 0.8.88 は Metal、0.7.50 は CPU を使いました。
+いずれも 3 解像度で 117 画面、ゲストの 61,371,648 画素と Mac の最終画面
+786,432 画素が一致しました。描画命令は 99 回、三角形は 213 枚で、拒否と再実行は 0 回です。
 
 ## テクスチャと頂点の色を合成する
 
@@ -164,7 +187,8 @@ Mac 側 786,432 画素を照合しました。引数なしの試験も Metal で
 ```sh
 Scripts/test-rs-glide --sanitize --llvm-mingw "$llvm" --mesa "$mesa"
 
-# 合成の追加試験では --glide-mesafx "$mesa" の後ろに --glide-mesafx-combine を加えます。
+# --glide-mesafx "$mesa" の後ろに、合成は --glide-mesafx-combine、
+# 圧縮画像は --glide-mesafx-s3tc を加えます。どちらか一方を選びます。
 for renderer in metal cpu
 do
     Scripts/test-rs-app-win2000 --clone-only --app "$app" --disk "$disk" --display rs-gpu \
@@ -183,12 +207,14 @@ Mac 側の 786,432 画素と、次の回数を照合します。描画の拒否�
 
 | 構成 | 画面切り替え | 描画終了 | 描画命令 | ピクセルシェーダーを使った命令 | 三角形 |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| 拡張なし | 81 | 84 | 69 | 9 | 153 |
+| COMBINE なし | 81 | 84 | 69 | 9 | 153 |
 | COMBINE が利用可能 | 81 | 90 | 69 | 69 | 153 |
 | COMBINE が利用可能で `/combine` を指定 | 141 | 150 | 117 | 117 | 249 |
+| COMBINE なしで `/s3tc` を指定 | 117 | 120 | 99 | 9 | 213 |
+| COMBINE が利用可能で `/s3tc` を指定 | 117 | 126 | 99 | 99 | 213 |
 
-拡張が有効な場合、通常の試験でも各解像度で 2 回ずつ描画終了が増えます。
-追加試験のうち各解像度の 4 画面は Mesa が直接書き込むため、描画命令数には含みません。
+COMBINE が有効な場合、通常の試験でも各解像度で 2 回ずつ描画終了が増えます。
+各解像度で `/combine` の 4 画面と `/s3tc` の 2 画面は、Mesa が直接書き込むため描画命令数には含みません。
 ログインが遅い構成では FD を使う時点と終了フレームを調整してください。
 
 [ガンマ表の読み出し](glide-windows.md#表示のガンマ補正)を追加した Glide 3 DLL と

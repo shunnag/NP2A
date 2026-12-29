@@ -258,7 +258,7 @@ def screen_rows(image, w, h):
         yield bgr
 
 
-def check_mesafx(image, combine=False):
+def check_mesafx(image, combine=False, s3tc=False):
     """MesaFX holds the final swap only after the in-guest comparisons."""
     blue = b"\xff\0\0"
     for y, row in enumerate(screen_rows(image, 1024, 768)):
@@ -269,7 +269,7 @@ def check_mesafx(image, combine=False):
         else:
             expected = blue * 1024
         require(row == expected, f"Unexpected MesaFX display at row {y}")
-    frames = 47 if combine else 27
+    frames = 39 if s3tc else 47 if combine else 27
     pixels = frames * (640*480 + 800*600 + 1024*768)
     print(f"OpenGL: 3 contexts, {3*frames} swaps, {pixels:,} guest and 786,432 displayed pixels matched")
 
@@ -352,7 +352,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False, glide_range=False, glide_texchroma=False,
                  glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
                  glide_stats_api=0, glide_stipple=False, glide_pointcast=False, glide_fxt1=False, glide_dxt=False, glide_uma=False, glide_combine=False,
-                 glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False,
+                 glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False, mesafx_s3tc=False,
                  d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, psmip=False, sprite=False, bumpmip=False, viewport=False, **probes):
     fprt = fprt or fpmrt
@@ -390,7 +390,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # more END packets. Count those separately from GL swaps.
         shaders = re.findall(rb"^RS-GPU frame=\d+ .*?\bpixel_shaders=(\d+)\b", (path / "log").read_bytes(), re.M)
         count = int(shaders[-1]) if shaders else None
-        if mesafx_combine:
+        if mesafx_s3tc:
+            require(glide and (ends, draws, count) in ((120, 99, 9), (126, 99, 99)),
+                    "Incomplete OpenGL S3TC sequence")
+            frames, per_frame, calls = 3, 71, 33
+        elif mesafx_combine:
             require(glide and (ends, draws, count) == (150, 117, 117),
                     "Incomplete OpenGL texture environment sequence")
             frames, per_frame, calls = 3, 83, 39
@@ -1681,7 +1685,8 @@ def playback(args, binary, path, profile=None):
         option = " /" + mode if mode else ""
         cmd += ["--keys", launch(frame, "a", "rsdx9.exe" + option)]
     elif args.glide_mesafx:
-        cmd += ["--keys", launch(frame, "a", "rsgl.exe /combine" if args.glide_mesafx_combine else "rsgl.exe")]
+        probe = " /s3tc" if args.glide_mesafx_s3tc else " /combine" if args.glide_mesafx_combine else ""
+        cmd += ["--keys", launch(frame, "a", "rsgl.exe" + probe)]
     elif args.glide_fd:
         program = {2: "rsgltest.exe", 3: "rsgl3tst.exe", 21: "rsgl21.exe"}[args.glide_api]
         option = " /" + args.glide_mode if args.glide_mode else ""
@@ -1940,8 +1945,9 @@ def playback(args, binary, path, profile=None):
                      resolve_alpha=args.rsdx9_resolve_alpha, aawin=args.rsdx9_aawin, aargb=args.rsdx9_aargb,
                      **probes)
     elif args.glide_mesafx:
-        check_mesafx(result / f"frame-{args.frames:06d}.png", args.glide_mesafx_combine)
-        check_raster(path, 0, args.rsdx8_renderer, glide=True, mesafx=True, mesafx_combine=args.glide_mesafx_combine)
+        check_mesafx(result / f"frame-{args.frames:06d}.png", args.glide_mesafx_combine, args.glide_mesafx_s3tc)
+        check_raster(path, 0, args.rsdx8_renderer, glide=True, mesafx=True,
+                     mesafx_combine=args.glide_mesafx_combine, mesafx_s3tc=args.glide_mesafx_s3tc)
     elif args.glide_fd:
         check_glide(result / f"frame-{args.frames:06d}.png", args.glide_api, args.glide_key,
                     args.glide_pair, args.glide_mirror, args.glide_depth, args.glide_gamma, args.glide_lod,
@@ -2093,7 +2099,9 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-lod", action="store_true", help="check signed TMU bias, truncation and 4x4 mip dithering")
     p.add_argument("--glide-alpha", action="store_true", help="check RGB565 with auxiliary alpha on Glide 2.1, 2.x or 3")
     p.add_argument("--glide-dither", action="store_true", help="verify RGB565 dithering on Glide 2.1, 2.x or 3")
-    p.add_argument("--glide-mesafx-combine", action="store_true", help="exercise ARB/EXT_texture_env_combine with MesaFX")
+    mesa_check = p.add_mutually_exclusive_group()
+    mesa_check.add_argument("--glide-mesafx-s3tc", action="store_true", help="exercise S3TC textures with MesaFX")
+    mesa_check.add_argument("--glide-mesafx-combine", action="store_true", help="exercise ARB/EXT_texture_env_combine with MesaFX")
     p.add_argument("--glide-mesafx", type=Path, metavar="ARCHIVE",
                    help="build MesaFX from its pinned .tar.gz and check OpenGL on Glide 3")
     p.add_argument("--glide-clip", action="store_true", help="verify clipped utility primitives on Glide 2.1 or 2.x")
@@ -2263,6 +2271,8 @@ def options(argv=None, *, training=False):
             if args.glide_fd is None or args.glide_api != 21 or args.glide_mode:
                 p.error(f"--glide-{mode} requires --glide-fd and --glide-api 21 without another probe")
             args.glide_mode = mode
+    if args.glide_mesafx_s3tc and args.glide_mesafx is None:
+        p.error("--glide-mesafx-s3tc requires --glide-mesafx")
     if args.glide_mesafx_combine and args.glide_mesafx is None:
         p.error("--glide-mesafx-combine requires --glide-mesafx")
     if args.glide_mesafx is not None:

@@ -9,7 +9,7 @@ static BYTE rgb[1024 * 768 * 4];
 static char info[160], step[64], msg[1024], src[MAX_PATH], tmp[MAX_PATH], path[MAX_PATH];
 static unsigned wrong, samples, glerror, W, H;
 static HMODULE glide;
-static BOOL created, combine_test;
+static BOOL created, combine_test, s3tc_test;
 
 static void stage(const char *what)
 {
@@ -70,6 +70,17 @@ enum {
 static char report[448];
 static unsigned refcolor(unsigned i, unsigned x, unsigned y)
 {
+    if (s3tc_test && i >= COUNT) {
+        unsigned test = i - COUNT;
+        if (test == 9 || test == 10) {
+            if (x < 32 || x >= 96 || y < 32 || y >= 96) return BLUE;
+            return test == 10 ? 0 : x >= 64 ? GREEN : RED;
+        }
+        if (test == 8) return GREEN;
+        if (test == 11) return RED;
+        if (x >= W/2) return test == 2 ? BLUE : GREEN;
+        return test == 1 || test == 3 ? BLUE : RED;
+    }
     if (i >= COUNT) {
         static const WORD env[ENV_CASES] = {
             CYAN, RED, MAGENTA, 0x4017, 0x7be0, GREEN, YELLOW, RED,
@@ -174,6 +185,12 @@ static BOOL probe(HMODULE m)
     __typeof__(&fn) p##fn = (void *)GetProcAddress(m, #fn);                                            \
     if (!p##fn) return FALSE
     GL(glGetString);
+    GL(glGetTexImage);
+    GL(glGetTexLevelParameteriv);
+    GL(glPixelStorei);
+    BIND(void, glCompressedTexImage2DARB, GLenum, GLint, GLenum, GLsizei, GLsizei, GLint, GLsizei, const GLvoid *);
+    BIND(void, glCompressedTexSubImage2DARB, GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLsizei, const GLvoid *);
+    BIND(void, glGetCompressedTexImageARB, GLenum, GLint, GLvoid *);
     GL(glGetError);
     GL(glViewport);
     GL(glClearColor);
@@ -261,6 +278,12 @@ static BOOL probe(HMODULE m)
     stage("GL_ARB_texture_mirrored_repeat");
     const GLubyte *ext = pglGetString(GL_EXTENSIONS);
     if (!has_extension(ext, "GL_ARB_texture_mirrored_repeat")) goto quit;
+    if (s3tc_test) {
+        stage("GL_EXT_texture_compression_s3tc");
+        if (!has_extension(ext, "GL_ARB_texture_compression") ||
+            !has_extension(ext, "GL_EXT_texture_compression_s3tc") ||
+            !has_extension(ext, "GL_SGIS_generate_mipmap")) goto quit;
+    }
     if (combine_test) {
         stage("GL_ARB_texture_env_combine");
         if (!has_extension(ext, "GL_ARB_texture_env_combine") ||
@@ -284,7 +307,7 @@ static BOOL probe(HMODULE m)
     pglDisable(GL_DITHER);
     pglReadBuffer(GL_BACK);
     int len = 0;
-    unsigned count = COUNT + (combine_test ? ENV_CASES : 0);
+    unsigned count = COUNT + (s3tc_test ? 12 : combine_test ? ENV_CASES : 0);
     for (unsigned pass = 0; pass < count; ++pass) {
         // Return to the original modulate and default texture for the
         // final swap, so both routes check the same on-screen image.
@@ -293,7 +316,9 @@ static BOOL probe(HMODULE m)
         pglColor3f(1, 1, 1);
         pglClearColor(0, 0, i == 19 ? 0 : 1, 1);
         pglClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        switch (i) {
+        if (s3tc_test && i >= COUNT) switch (i) {
+#include "check-s3tc.inc"
+        } else switch (i) {
         case 0:
             pglColor3f(1, 0, 0);
             pglBegin(GL_TRIANGLES);
@@ -686,6 +711,7 @@ void start(void)
 {
     for (const char *arg = GetCommandLineA(); *arg; ++arg)
         if (*arg == ' ' && !lstrcmpiA(arg+1, "/combine")) combine_test = TRUE;
+        else if (*arg == ' ' && !lstrcmpiA(arg+1, "/s3tc")) s3tc_test = TRUE;
     WNDCLASSA wc = {.style = CS_OWNDC,
                     .lpfnWndProc = DefWindowProcA,
                     .hInstance = GetModuleHandleA(NULL),
