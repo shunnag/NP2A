@@ -200,7 +200,7 @@ typedef struct {
     BOOL d24s8;
     DWORD packed_depth; // 0 for no Z or D16, otherwise the 32-bit surface format.
     BOOL two_sided, two_sided_enabled;
-    BOOL address_modes, has_border, glide_depth, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, table_fog;
+    BOOL address_modes, has_border, glide_depth, glide_mips, glide_tmu, glide_combine, glide_fog, glide_dither, glide_alpha, table_fog;
     unsigned fog_mode, w_fog;
     DWORD border[SAMPLERS9];
     BOOL texture_inputs, has_operands;

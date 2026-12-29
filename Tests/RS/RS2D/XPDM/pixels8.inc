@@ -297,6 +297,11 @@ static BOOL pixel_images8(Frame *f)
     }
     if (full) vertex_copy8(&full->upper, &f->high, sizeof f->high);
 #ifdef RS_XPDM_GPU
+    // Verify all three markers before assigning a private interpretation
+    // to a legal ps_1_4. The host checks every field again at submission.
+    if (full && f->glide_combine && !p->cubes &&
+        rs8_h5_identify(f->packet.style.factor, p->constants[7]) &&
+        rs8_h5_matches(full->code, full->size, f->active_ps->samples)) p->cubes = RS8_PS_H5;
     // A software vertex pipeline can leave a projected coordinate in
     // XYZRHW. Carry the count even though its matrix is already applied.
     // ps_1_4 and ps_2_0 specify projection in their own instructions.

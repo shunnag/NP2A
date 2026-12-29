@@ -51,6 +51,34 @@ static void pixel_commands(void)
     assert(!SEND(0x10037, 18) && f.active_ps && f.active_ps->handle == key);
     assert(!SEND(0x10036, 18, 20, RS8_PS14, 1, 0x800f0000, 0x90e40000, 0xffff));
     assert(!SEND(0x10019, 5, 3));
+    // Match the whole transport, including an untextured MOV. Old
+    // hosts and ordinary shaders must not inherit a private endpoint.
+    {
+        PixelFunction8 shader = {.ps14=TRUE};
+        RS8H5State h5 = {0};
+        shader.full.size = rs8_h5_shader(shader.full.code,0);
+        static Frame h;
+        vertex_init8(&h);
+        h.active_ps = &shader;
+        h.ps14 = TRUE;
+        h.packet.style.factor = RS8_H5_FACTOR;
+        rs8_h5_encode(&h5, h.pixel.constants);
+        assert(pixel_images8(&h) && !h.pixel.cubes);
+        h.glide_combine = TRUE;
+        assert(pixel_images8(&h) && h.pixel.cubes == RS8_PS_H5);
+        shader.full.code[3] ^= 1;
+        assert(pixel_images8(&h) && !h.pixel.cubes);
+        shader.full.code[3] ^= 1;
+        h.packet.style.factor ^= 1;
+        assert(pixel_images8(&h) && !h.pixel.cubes);
+        h.packet.style.factor = RS8_H5_FACTOR;
+        h.split_constants = TRUE;
+        assert(pixel_images8(&h) && !h.pixel.cubes);
+        rs8_h5_encode(&h5, h.global_ps);
+        assert(pixel_images8(&h) && h.pixel.cubes == RS8_PS_H5);
+        h.active_ps = NULL;
+        assert(pixel_images8(&h) && !h.pixel.cubes);
+    }
     f.ps14 = TRUE;
     assert(f.high.extra[0].layer.stage.coord == 4 && f.high.extra[1].layer.stage.coord == 5);
     assert(SEND(0x10036, 18, 48, RS8_PS14, 64,0x80070004,0xb0e40000, RS8_PHASE,

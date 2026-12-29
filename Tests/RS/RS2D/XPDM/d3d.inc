@@ -304,6 +304,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->glide_pages = owner->glide_timing && primary->front565;
         owner->glide_mips = primary->glide_mips;
         owner->glide_tmu = primary->glide_tmu;
+        owner->glide_combine = primary->glide_combine;
         owner->glide_fog = primary->glide_fog;
         owner->glide_dither = primary->glide_dither;
         owner->glide_alpha = primary->glide_alpha;

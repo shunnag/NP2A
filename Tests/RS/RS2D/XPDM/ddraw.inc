@@ -722,6 +722,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->table_fog = nd2_features2(more, ND2_TABLE_FOG);
     p->front565 = nd2_features(features, ND2_FRONT_565);
     p->sampler_lod = nd2_features(features, ND2_SAMPLER_LOD);
+    p->glide_combine = p == primary && p->glide_tmu && p->sampler_lod &&
+                       nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_GLIDE_COMBINE);
     p->texture4k = p->sampler_lod && nd2_features3(features3, ND2_TEXTURE_4K);
     p->projected = p->ps14 && nd2_features3(features3, ND2_PROJECTED);
     p->anisotropy = !nd2_features(features, ND2_ANISOTROPY) ? 0 :
