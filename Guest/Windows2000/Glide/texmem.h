@@ -34,6 +34,22 @@ typedef struct {
     GuMipMap info[GU_HANDLES];
 } GuMemory;
 
+// Allocate one packed RGB565 mip chain, including a single 1x1 texel.
+// The public buffer never contains the alignment padding of TMU memory.
+enum { GU_COLOR_TEXELS = ((1u << (2 * LOD_COUNT)) - 1) / 3 };
+
+static inline uint16_t *gu_color_mips(uint16_t *base)
+{
+    if (!base) return NULL;
+    static const uint16_t colors[] = {0xf800, 0x07e0, 0x001f, 0xffff, 0};
+    uint16_t *dst = base;
+    for (unsigned lod = 0, n = 1u << (2 * (LOD_COUNT - 1)); n; ++lod, n >>= 2) {
+        uint16_t value = colors[lod % 5];
+        for (unsigned i = 0; i < n; ++i) *dst++ = value;
+    }
+    return base;
+}
+
 static inline int gu_layout(Layout *l, const GuMipMap *m)
 {
     if (!m->valid || m->width < 1 || m->width > 256 || m->height < 1 || m->height > 256 ||

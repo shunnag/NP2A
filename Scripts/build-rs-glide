@@ -74,13 +74,25 @@ def build(tmp, llvm, *, hold_last=False, api=2, samples=False):
             (tmp / "glide3-symbols.inc").write_text(
                 "".join('{"%s", "%s"},\n' % (sym[1:].split("@")[0], sym) for sym in exports))
         subprocess.run([*flags, *options, "-c", SOURCE / source, "-o", obj], check=True)
-        subprocess.run([*link, *mode, "/out:" + str(target), obj,
+        # The application owns the utility mip chain. Use one allocator
+        # from Windows 2000 in both Glide 2 and its independent caller.
+        allocator = None
+        if not glide3 and (definition or local):
+            allocator = "malloc" if definition else "free"
+        runtime = [sdk / "lib/libmsvcrt-os.a"] if allocator else []
+        subprocess.run([*link, *mode, "/out:" + str(target), obj, *runtime,
                         *(tmp / (lib + ".lib") for lib in local),
                         *(sdk / f"lib/lib{lib}.a" for lib in libraries)], check=True)
         read = [tools / "llvm-readobj", "--coff-imports", target]
         imports = subprocess.check_output(read, text=True)
         deps = {n.lower() for n in re.findall(r"^\s+Name: (\S+)", imports, re.M)}
         required = {lib.lower() + ".dll" for lib in local}
+        if allocator:
+            required.add("msvcrt.dll")
+            crt = next((block for block in imports.split("Import {")
+                        if "name: msvcrt.dll" in block.lower()), "")
+            if re.findall(r"Symbol: (\S+)", crt) != [allocator]:
+                raise SystemExit(f"{name}: unexpected CRT imports")
         if not deps or not required <= deps or deps - required - {lib + ".dll" for lib in libraries}:
             raise SystemExit(f"{name}: unexpected dependencies {sorted(deps)}")
         if name == "RSGTA2.EXE" and ("winmm.dll" not in deps or

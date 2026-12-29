@@ -1,6 +1,13 @@
 /* Texture utilities exported by GLIDE.DLL and GLIDE2X.DLL only.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "texmem.h"
+#include <stdlib.h>
+
+// The caller owns the allocation and releases it with MSVCRT free.
+uint16_t *WINAPI guTexCreateColorMipMap(void)
+{
+    return gu_color_mips(malloc(GU_COLOR_TEXELS * sizeof(uint16_t)));
+}
 
 static GuMemory gu;
 

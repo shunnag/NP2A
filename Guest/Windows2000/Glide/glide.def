@@ -110,6 +110,7 @@ EXPORTS
     _guTexAllocateMemory@60
     _guTexChangeAttributes@48
     _guTexCombineFunction@8
+    _guTexCreateColorMipMap@0
     _guTexDownloadMipMap@12
     _guTexDownloadMipMapLevel@12
     _guTexGetCurrentMipMap@4

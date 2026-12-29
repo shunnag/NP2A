@@ -1,6 +1,8 @@
 /* Win32 caller's view of texture handles. Check both the public
  * register fields and the packed cursor for split mipmaps.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include <stdlib.h>
+
 typedef struct {
     int board, valid, width, height, aspect;
     const void *pixels;
@@ -23,6 +25,38 @@ API(void, guTexMemReset, void);
 API(void, guTexDownloadMipMap, unsigned, const void *, const void *);
 API(void, guTexDownloadMipMapLevel, unsigned, int, const void **);
 API(void, guTexSource, unsigned);
+API(WORD *, guTexCreateColorMipMap, void);
+
+// Two successive calls must give the application independent, writable
+// allocations. Check each packed level before uploading the entire chain.
+static BOOL color_mip_map(void)
+{
+    static const WORD pixel[] = {0xf800, 0x07e0, 31, 65535, 0, 0xf800, 0x07e0, 31, 65535};
+    WORD *a = guTexCreateColorMipMap();
+    WORD *b = guTexCreateColorMipMap();
+    BOOL ok = a && b && a != b;
+    if (ok) {
+        a[0] = a[87380] = 0;
+        unsigned pos = 0;
+        for (unsigned lod = 0; lod < 9; ++lod) {
+            unsigned side = 256u >> lod;
+            for (unsigned i = 0; i < side * side; ++i)
+                if (b[pos++] != pixel[lod]) ok = FALSE;
+        }
+        guTexMemReset();
+        unsigned id = guTexAllocateMemory(0, 3, 256, 256, RGB565, 1, 8, 0, 3, 0, 0, 0, 0, 0.f, FALSE);
+        ok = ok && !id && guTexMemQueryAvail(0) == 4194304 - 174768;
+        if (ok) {
+            guTexDownloadMipMap(id, b, NULL);
+            const HandleInfo *info = guTexGetMipMapInfo(id);
+            ok = info && info->pixels == b;
+        }
+        guTexMemReset();
+    }
+    if (a != b) free(b);
+    free(a);
+    return ok;
+}
 
 static unsigned file_handle(const FileInfo *f, unsigned unit, unsigned mask)
 {
@@ -42,7 +76,7 @@ static BOOL file_texture(const FileInfo *f)
                ((f->format != YIQ422 && f->format != AYIQ8422) || p->ncc[18] == f->table[18]);
     }
 
-    guTexMemReset();
+    if (!color_mip_map()) return FALSE;
     unsigned available = guTexMemQueryAvail(0), other = guTexMemQueryAvail(1);
     if (available != 4194304 || guTexMemQueryAvail(2) || guTexGetCurrentMipMap(0) != ~0u ||
         guTexGetMipMapInfo(0) || file_handle(f, 0, 0) != ~0u || file_handle(f, 2, 3) != ~0u) return FALSE;

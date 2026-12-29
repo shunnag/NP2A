@@ -390,7 +390,6 @@ static void mirror(void)
 }
 #endif
 
-#include "check-lod.inc"
 #include "check-detail.inc"
 #include "check-fog.inc"
 #include "check-ordered.inc"
@@ -411,6 +410,8 @@ static void mirror(void)
 #include "check-legacy.inc"
 #include "check-handles.inc"
 #endif
+
+#include "check-lod.inc"
 
 static BOOL file_tiles(void)
 {

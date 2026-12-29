@@ -13,6 +13,27 @@ static GuMipMap square(int lod)
                       .format=RGB565, .small=lod, .large=lod, .mask=3};
 }
 
+static void color_mips(void)
+{
+    static const uint16_t color[] = {0xf800, 2016, 31, 65535, 0, 0xf800, 2016, 31, 65535};
+    static uint16_t dst[87383];
+    assert(!gu_color_mips(NULL) && GU_COLOR_TEXELS == 87381);
+    dst[0] = dst[87382] = 0x7ad9;
+    assert(gu_color_mips(dst + 1) == dst + 1);
+    assert(dst[0] == 0x7ad9 && dst[87382] == 0x7ad9);
+    Texture2 spec = {8, 0, 3, RGB565, dst + 1};
+    Layout l;
+    assert(mip_layout(&l, &spec, 3) == 174768 && l.count == 9);
+    unsigned pos = 0;
+    for (unsigned i = 0; i < 9; ++i) {
+        assert(l.level[i].input == pos * 2);
+        unsigned side = 256u >> i;
+        for (unsigned j = 0; j < side * side; ++j)
+            assert(dst[1 + pos++] == color[i]);
+    }
+    assert(pos == GU_COLOR_TEXELS);
+}
+
 static void layouts(void)
 {
     static const unsigned shape[] = {7, 5, 3, 0, 2, 4, 6};
@@ -105,8 +126,9 @@ static void limits(void)
 
 int main(void)
 {
+    color_mips();
     layouts();
     limits();
-    puts("Glide guTex: 11466 layouts, 819 empty masks, two TMUs, bank, handle and size bounds OK");
+    puts("Glide guTex: 87381 RGB565 texels, 11466 layouts, 819 empty masks, two TMUs, bank, handle and size bounds OK");
     return 0;
 }

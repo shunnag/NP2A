@@ -986,6 +986,24 @@ Mac 側は `--glide-3df` と `--glide-api` で指定します。
 [Mac 側の試験](../../Tests/RS/Voodoo2/Glide/texmem.c)は 11,466 通りの割り当てと、
 対象の段がない 819 通り、2 個の TMU、メモリと番号の上限を検査します。
 
+### 段ごとに違う色を置いた縮小画像
+
+初期版の `GLIDE.DLL` と `GLIDE2X.DLL` で `guTexCreateColorMipMap()` を使えます。
+[3dfx の実装](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gu.c#L315-L339)
+に合わせ、256×256 から 1×1 までの 9 段を RGB565 で作ります。
+赤、緑、青、白、黒の順で繰り返すので、描画で選ばれた段が色で分かります。
+各段の間に隙間はなく、末尾の白 1 画素を含めて 87,381 画素、174,762 バイトです。
+TMU 上では同じ画像に 174,768 バイトを予約します。
+
+呼び出しごとに Windows 2000 の `MSVCRT.DLL` の `malloc` で確保します。
+失敗時は NULL です。転送後は呼び出し側が同じ DLL の `free` で解放してください。
+[異なるランタイムの間での解放](https://learn.microsoft.com/ja-jp/cpp/c-runtime-library/potential-errors-passing-crt-objects-across-dll-boundaries?view=msvc-170)
+はできません。`guTexMemReset` でアプリ側の画像は解放されません。
+
+`RSGL21 /3df` と `RSGLTEST /3df` は 2 回確保し、片方を書き換えても他方の色が
+変わらないこと、全段の転送と解放を検査します。`RSGLTEST /lod` は段を指定して描画し、
+最後の 1 画素まで読み戻します。
+
 ### テクスチャを 4 か所に分けて置く
 
 初期版、Glide 2、Glide 3 で `grTexMultibase` と `grTexMultibaseAddress` を使えます。

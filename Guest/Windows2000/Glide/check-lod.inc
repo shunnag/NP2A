@@ -15,8 +15,17 @@ static BOOL lod_tiles(void)
 {
     step = "TMU mip filter";
     WORD texels[64+16+4+1];
+#ifndef RS_GLIDE3
+    // The last four levels of the utility map are red, green, blue,
+    // white. Exercise their packed offsets on both physical TMUs.
+    WORD *chain = guTexCreateColorMipMap();
+    if (!chain) return FALSE;
+    for (unsigned i = 0; i < 85; ++i) texels[i] = chain[87381 - 85 + i];
+    free(chain);
+#else
     for (unsigned i = 0; i < 85; ++i)
         texels[i] = i < 64 ? 0xf800 : i < 80 ? 0x07e0 : i < 84 ? 0x001f : 0xffff;
+#endif
     Texture2 map = {LOD_1, LOD_8, SQUARE, RGB565, texels};
     BYTE restore[sizeof saved];
     grGlideGetState(restore);
