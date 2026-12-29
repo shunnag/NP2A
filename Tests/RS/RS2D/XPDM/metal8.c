@@ -1662,9 +1662,12 @@ int main(void)
     mesh_target_alpha();
     puts("RS-GPU 1179648 ARGB pixels with common and separate blending, Metal indexed/projected, compute and replay exact");
     for (unsigned samples = 1; samples <= 4; samples *= 2)
-        for (unsigned mode = 0; mode < 4; ++mode)
-            point_depth_grid(samples, mode & 1, mode & 2);
-    puts("RS-GPU point edges and D24, 3670016 samples exact on Metal and replay");
+        for (unsigned mode = 0; mode < 8; ++mode)
+            point_depth_grid(samples, mode & 1, mode & 2, mode & 4);
+    puts("RS-GPU XYZ and XYZRHW point edges and D24, 7340032 samples exact on Metal and replay");
+    point_texture_grid(true, false, 1, false, 1, true);
+    point_texture_grid(false, true, 1, false, 2, true);
+    point_texture_grid(true, false, 1, false, 4, true);
     for (unsigned i = 0; i < 8; ++i) point_constant_color(i % 4, i >= 4);
     puts("RS-GPU: 36864 constant point samples, diffuse and secondary exact on Metal, compute, replay and CPU");
     point_grid(false, false, 1, false, 1);

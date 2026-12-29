@@ -1321,8 +1321,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         // The clipped triangles still enter the regular Metal queue.
         if (!fill && !line && !pair && !r.planes && !r.counting && !multi && ((program && q.primitive != RS8_POINTS &&
                        rs8_mesh_triangles(d, &r, &data->model.tl, &draw.binding)) ||
-                      (q.op == RS8_MODEL && (q.primitive == RS8_POINTS ? rs8_mesh_points(d, &r) :
-                                            rs8_mesh_triangles(d, &r, &data->model.tl, NULL))) ||
+                      (q.primitive == RS8_POINTS && (q.op == RS8_MODEL || q.op == RS8_DRAW) &&
+                       rs8_mesh_points(d, &r)) ||
+                      (q.primitive != RS8_POINTS && q.op == RS8_MODEL &&
+                       rs8_mesh_triangles(d, &r, &data->model.tl, NULL)) ||
                       (q.primitive != RS8_POINTS && (q.op == RS8_DUAL_MODEL ||
                        q.op == RS8_ENV_MODEL || q.op == RS8_TRIPLE_MODEL) &&
                        rs8_mesh_batch(d, &r, &data->model.tl, NULL, NULL,

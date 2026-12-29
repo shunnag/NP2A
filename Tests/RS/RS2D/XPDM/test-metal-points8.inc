@@ -81,7 +81,7 @@ static void point_constant_color(unsigned path, bool secondary)
 // The grid includes a centre on the viewport boundary, clipped Z and
 // four distinct texels. It checks both the native point path and a
 // forced retry after the application has already reused its buffer.
-static void point_grid(bool wide, bool recovery, unsigned draws, bool tint, unsigned samples)
+static void point_texture_grid(bool wide, bool recovery, unsigned draws, bool tint, unsigned samples, bool screen)
 {
     uint8_t *input = calloc(1, MESH8_DATA);
     uint8_t *ram = calloc(1, XPDM_BYTES);
@@ -103,6 +103,12 @@ static void point_grid(bool wide, bool recovery, unsigned draws, bool tint, unsi
                 .stage={.color=4, .color1=2, .color2=1, .alpha=2, .alpha1=2,
                         .u=3, .v=3, .min=1, .mag=1, .mip=1}},
         .image={.width=2, .height=2, .levels=1, .format=RS8_565, .offset={XPDM_HEAP}, .pitch={4}}};
+    if (screen) {
+        q->op = RS8_DRAW;
+        q->fvf = 0x44;
+        call.state.size = 0x40900000; // 4.5 pixels after software T&L
+        call.state.scale = 1; // Ignored on pre-transformed positions.
+    }
     const uint16_t colors[4] = {0xf800, 0x07e0, 0x001f, 0x0000};
     uint32_t argb[] = {0xffff0000u, 0xff00ff00u, 0xff0000ffu, 0xff000000u};
     if (wide) {
@@ -128,6 +134,11 @@ static void point_grid(bool wide, bool recovery, unsigned draws, bool tint, unsi
     for (unsigned i=0; i<q->count; ++i) {
         float v[] = {(float)(i % 256)/128 - 1, 1 - (float)(i / 256)/64,
                      i==9 ? -1.f : .25f, 1.f + (float)((i/7) % 4)};
+        if (screen) {
+            v[0] = (i % 256) * 4;
+            v[1] = (i / 256) * 4;
+            v[3] = .5f / (1 + i);
+        }
         memcpy(input + 4092 + i * 20, v, 16);
         memset(input + 4092 + i * 20 + 16, tint ? 0x80 : 0xff, 4);
     }
@@ -150,7 +161,15 @@ static void point_grid(bool wide, bool recovery, unsigned draws, bool tint, unsi
     RS8Stats before = rs8_stats;
     mesh_error = recovery;
     uint64_t start = now();
-    for (unsigned j=0; j<draws; ++j) assert(rs8_mesh_points(&d, &test));
+    if (screen) {
+        d.state.active = wide ? ND2_XRGB : ND2_RGB565;
+        d.gpu_samples = samples > 1 ? samples : 0;
+        q->op |= test.aa;
+        memcpy(input + 1, &call, sizeof call);
+        for (unsigned j=0; j<draws; ++j) assert(rs8_issue(&d, NULL, 1) == ND2_OK && rs8_pending());
+    } else {
+        for (unsigned j=0; j<draws; ++j) assert(rs8_mesh_points(&d, &test));
+    }
     memset(input, 0xcc, MESH8_DATA);
     memset(ram + XPDM_HEAP, 0xff, tint ? sizeof argb + 4 : wide ? sizeof argb : sizeof colors);
     uint64_t mid = now();
@@ -176,10 +195,15 @@ static void point_grid(bool wide, bool recovery, unsigned draws, bool tint, unsi
     free(d.gpu);
 }
 
+static void point_grid(bool wide, bool recovery, unsigned draws, bool tint, unsigned samples)
+{
+    point_texture_grid(wide, recovery, draws, tint, samples, false);
+}
+
 // Each point has a different W. Put its sides at or near a 1/512-pixel
 // rounding boundary. The top and left edges own ties. Compute the covered
 // samples directly, without the CPU triangle rasterizer or a texture.
-static void point_depth_grid(unsigned samples, bool replay, bool subrange)
+static void point_depth_grid(unsigned samples, bool replay, bool subrange, bool screen)
 {
 #pragma clang fp contract(off)
     enum { W = 1024, H = 128, N = 64*8 };
@@ -198,9 +222,16 @@ static void point_depth_grid(unsigned samples, bool replay, bool subrange)
         .vertices = 0x101000, .count = N, .stride = sizeof(Vertex), .fvf = 0x62, .bytes = N*sizeof(Vertex),
         .style = {.cull = 1, .shade = 2, .z = 1, .write_z = 1, .compare_z = 4,
                   .stage = {.color = 1, .alpha = 1}}};
+    if (screen) {
+        q->op = RS8_DRAW | RS8_D24S8;
+        q->fvf = 0x64;
+        q->stride = 24;
+        q->start = 1;
+        q->bytes = (N+1) * q->stride;
+    }
     RS8Target r;
     assert(rs8_target(&r, NULL, 1, &d, q));
-    q->op = RS8_MODEL;
+    q->op = screen ? RS8_DRAW : RS8_MODEL;
     if (samples > 1) {
         q->preserve_winding = 2;
         r.aa = (samples == 4 ? RS8_AA4 : RS8_AA2) | (((1u << samples) - 1) << RS8_AA_SHIFT);
@@ -216,7 +247,7 @@ static void point_depth_grid(unsigned samples, bool replay, bool subrange)
     memcpy(&t->far_z, &hi, 4);
     assert(sizeof call + 1 <= 4096);
     memcpy(input + 1, &call, sizeof call);
-    Vertex *p = (Vertex *)(input + 4096);
+    Vertex p[N];
     for (unsigned i = 0; i < N; ++i) {
         const float sizes[] = {3.f, 4.5f, 2.3f, 4.75f, 1.875f, 1.05f, 2.601f, 3.4f};
         float size = sizes[i % 8];
@@ -236,10 +267,38 @@ static void point_depth_grid(unsigned samples, bool replay, bool subrange)
         }
         p[i] = (Vertex){((x-t->x)*2/t->width - 1)*w, (1 - (y-t->y)*2/t->height)*w,
                         w, size, 0xff325400u + i};
+        if (screen) {
+            float sx = t->x + (1 + p[i].x/w) * (.5f*t->width);
+            float sy = t->y + (1 - p[i].y/w) * (.5f*t->height);
+            float v[] = {sx, sy, fmaf(hi-lo, .5f/w, lo), 1/w, size};
+            uint8_t *dst = input + 4096 + (i + 1)*q->stride;
+            memcpy(dst, v, sizeof v);
+            memcpy(dst + sizeof v, &p[i].color, 4);
+        }
+    }
+    if (!screen) memcpy(input + 4096, p, sizeof p);
+    if (screen && samples == 1 && !replay && !subrange) {
+        // Invalid input at the very end must not submit a prefix.
+        // An excessively large range needs the clipped CPU budget.
+        uint8_t *last = input + 4096 + N * q->stride;
+        uint8_t saved[24];
+        memcpy(saved, last, sizeof saved);
+        float invalid = NAN;
+        for (unsigned word = 0; word <= 4; ++word) {
+            if (word == 3) continue; // RHW cancels.
+            memcpy(last + word*4, &invalid, 4);
+            assert(!rs8_mesh_points(&d, &r) && !rs8_pending());
+            memcpy(last, saved, sizeof saved);
+        }
+        RS8Packet large = *q;
+        large.count = 2 * N;
+        assert(4096 + (large.count+1) * large.stride <= MESH8_DATA);
+        assert(!rs8_screen_points(&large, input + 4096 + q->stride, 1, 256, 256));
     }
     RS8Stats before = rs8_stats;
     mesh_error = replay;
     assert(rs8_mesh_points(&d, &r));
+    memset(input, 0xcc, MESH8_DATA);
     rs8_flush();
     mesh_error = false;
     assert(rs8_stats.replays == before.replays + replay*samples && rs8_stats.refused == before.refused);

@@ -228,10 +228,11 @@ with TemporaryDirectory() as folder:
             assert stream == base_log + counts
     for mode, target in (("unorm", (72, 432, 864)), ("snorm", (78, 264, 528)), ("cx", (78, 156, 312)),
                          ("p8", (30, 240, 480)), ("volnpot", (114, 2358, 4716)), ("cubenpot", (78, 4584, 9168)),
+                         ("psmip", (42, 2352, 4704)), ("sprite", (36, 60, 24672)),
                          ("fptex", (78, 720, 1440)), ("fprt", (114, 792, 1584)), ("fpmrt", (90, 792, 1584))):
         n, c, t = target
         wrong = [(n-1,c,t), (n,c-1,t), (n,c,t-2)]
-        if mode in ("unorm", "snorm", "cx", "p8", "volnpot", "cubenpot"):
+        if mode in ("unorm", "snorm", "cx", "p8", "volnpot", "cubenpot", "psmip", "sprite"):
             wrong.extend(((n+1,c,t), (n,c+1,t)))
         if mode == "fpmrt":
             wrong.append((114,c,t))  # /fprt with only individual surfaces
@@ -244,6 +245,15 @@ with TemporaryDirectory() as folder:
                 assert (frames, draws, faces) != target and "Incomplete RS8 draw stream" in str(error)
             else:
                 assert (frames, draws, faces) == target
+    for faces in (24672, 49247, 49248):
+        (path / "log").write_text(f"RS8 ends=36 draws=60 batches=0 metal=0 direct={faces} "
+                                  "replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "cpu", d3d9=True, sprite=True)
+        except SystemExit as error:
+            assert faces != 49248 and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert faces == 49248
     for n, ddi9, valid in ((18, False, False), (24, False, True), (25, False, False),
                            (24, True, False), (30, False, False), (30, True, True), (31, True, False)):
         (path / "log").write_text(f"RS8 ends={n} draws={2*n} batches={n} metal={4*n} direct=0 "
@@ -925,6 +935,9 @@ with TemporaryDirectory() as folder:
     assert yuv.rsdx9_mode == "yuv" and yuv.rsdx9_sw and not yuv.rsdx9_surfaces and not yuv.rsdx9_ddi9
     odd = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-volnpot", "--rsdx9-sw"])
     assert odd.rsdx9_mode == "volnpot" and odd.rsdx9_sw and not odd.rsdx9_volume and not odd.rsdx9_ddi9
+    for mode in ("sprite", "psmip"):
+        probe = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-" + mode])
+        assert probe.rsdx9_mode == mode and not probe.rsdx9_aa
     cube = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-cubenpot"])
     assert cube.rsdx9_mode == "cubenpot" and not cube.rsdx9_sw and not cube.rsdx9_autogen and not cube.rsdx9_ddi9
     assert p8.rsdx9_mode == "p8" and p8.rsdx9_sw and not p8.rsdx9_palette and not p8.rsdx9_ddi9
@@ -1198,6 +1211,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--rsdx9-unorm"], b"--rsdx9-unorm requires"),
         (["--rsdx9-yuv"], b"--rsdx9-yuv requires"),
+        (["--rsdx9-sprite"], b"--rsdx9-sprite requires"),
         (["--rsdx9-cubenpot"], b"--rsdx9-cubenpot requires"),
         (["--rsdx9-volnpot"], b"--rsdx9-volnpot requires"),
         (["--rsdx9-p8"], b"--rsdx9-p8 requires"),
@@ -1269,6 +1283,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-unorm", "--rsdx9-channels"], b"--rsdx9-unorm requires"),
         (["--rsdx9-yuv", "--rsdx9-p8"], b"--rsdx9-yuv requires"),
+        (["--rsdx9-sprite", "--rsdx9-psmip"], b"--rsdx9-sprite requires"),
         (["--rsdx9-cubenpot", "--rsdx9-volnpot"], b"--rsdx9-cubenpot requires"),
         (["--rsdx9-cubenpot", "--rsdx9-autogen"], b"--rsdx9-cubenpot requires"),
         (["--rsdx9-volnpot", "--rsdx9-volume"], b"--rsdx9-volnpot requires"),

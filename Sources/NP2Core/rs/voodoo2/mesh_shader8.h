@@ -197,21 +197,39 @@
     vertex PointOutput rs8PointVertex(uint id [[vertex_id]], device const uint *raw [[buffer(0)]],
                                       constant RS8MeshState &c [[buffer(1)]],
                                       constant float2 &shift [[buffer(7)]]) {
-        float4 eye;
-        MeshOutput v = meshAttributes(id, raw, c, eye);
-        float size = c.point.x;
-        if (c.fvf & 32) size = as_type<float>(raw[id * c.stride + ((c.fvf & 16) ? 6 : 3)]);
-        if (c.attenuation.w > 0) {
-            float d2 = dot(eye.xyz, eye.xyz);
-            float q = c.attenuation.x + c.attenuation.y * sqrt(d2) + c.attenuation.z * d2;
-            size = q > 0.f ? c.attenuation.w * size / sqrt(q) : c.point.z;
+        MeshOutput v;
+        float size = c.point.x, depth;
+        float2 xy;
+        if ((c.fvf & 14) == 4) {
+            device const uint *p = raw + id * c.stride;
+            xy = float2(as_type<float>(p[0]), as_type<float>(p[1]));
+            depth = as_type<float>(p[2]);
+            uint at = 4;
+            if (c.fvf & 32) size = as_type<float>(p[at++]);
+            size = clamp(size, c.point.y, c.point.z);
+            if (depth < c.guard.z || depth > c.guard.w) size = 0.f;
+            // The fragment uses the original Z. Keep rasterizer Z in
+            // the clip range and ignore RHW, constant across the sprite.
+            v.position = float4(0.f,0.f,.5f,1.f);
+            v.diffuse = c.fvf & 64 ? rgba(p[at++]) : float4(1.f);
+            v.secondary = c.fvf & 128 ? rgba(p[at]) : float4(0,0,0,1);
+            v.uv = float2(0.f);
+            v.material = c.material;
+            v.wide = c.wide;
+        } else {
+            float4 eye;
+            v = meshAttributes(id, raw, c, eye);
+            if (c.fvf & 32) size = as_type<float>(raw[id * c.stride + ((c.fvf & 16) ? 6 : 3)]);
+            if (c.attenuation.w > 0) {
+                float d2 = dot(eye.xyz, eye.xyz);
+                float q = c.attenuation.x + c.attenuation.y * sqrt(d2) + c.attenuation.z * d2;
+                size = q > 0.f ? c.attenuation.w * size / sqrt(q) : c.point.z;
+            }
+            size = clamp(size, c.point.y, c.point.z);
+            float3 ndc = v.position.xyz / v.position.w;
+            xy = (c.viewport.xy - .5f) + (float2(ndc.x,-ndc.y) + 1.f) * c.viewport.zw;
+            depth = fma(c.guard.w - c.guard.z, saturate(ndc.z), c.guard.z);
         }
-        size = clamp(size, c.point.y, c.point.z);
-        // The viewport includes a 128 px guard on each side. Clip
-        // only behind the eye or past near/far, then scissor the square.
-        float3 ndc = v.position.xyz / v.position.w;
-        float2 xy = (c.viewport.xy - .5f) + (float2(ndc.x,-ndc.y) + 1.f) * c.viewport.zw;
-        float depth = fma(c.guard.w - c.guard.z, saturate(ndc.z), c.guard.z);
         // Treat a sprite as a square on the D3D sample grid. Compute
         // the half-open range of covered pixels for this sample, then
         // put Metal's edges safely between adjacent pixel centres.

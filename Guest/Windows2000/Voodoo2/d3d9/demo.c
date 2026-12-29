@@ -20,7 +20,7 @@ static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
-static BOOL autogen, volume_formats, volnpot, cubenpot, psmip, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
+static BOOL autogen, volume_formats, volnpot, cubenpot, psmip, sprites, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
 static const char *operation;
 static HRESULT hr;
 static unsigned width, height, bits, frames, samples, expected, actual, bad_x, bad_y;
@@ -45,7 +45,7 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        PS30_GOURAUD, PS30_SPECULAR, PS30_CLIP, PS30_NOCLIP, PS30_POINT, PS30_CENTER, PS30_BARE, PS30_SPRITE, PS30_PLAIN,
        HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP,
        FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP,
-       MIP_PLANE, MIP_CUBE, MIP_RGB };
+       SPRITE_FIXED, SPRITE_SIZE, MIP_PLANE, MIP_CUBE, MIP_RGB };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
 
 static BOOL fail(const char *name)
@@ -74,6 +74,38 @@ static BOOL upload(void)
     }
     TRY("Unlock texture", IDirect3DTexture9_UnlockRect(texture, 0));
     return ok || fail("Texture pitch");
+}
+
+// Render 32 x 32 sprites and then a second, hidden layer. A 4.5 pixel
+// square centred on a half pixel covers four sample centres per axis.
+// With point filtering the 2x2 texture gives four 2x2 coloured tiles.
+static BOOL draw_sprites(BOOL vertex_size)
+{
+    enum { N = (SIDE/4)*(SIDE/4) };
+    typedef struct { float x, y, z, rw; DWORD color; } Fixed;
+    typedef struct { float x, y, z, rw, size; DWORD color; } Sized;
+    static union { Fixed fixed[2*N]; Sized sized[2*N]; } v;
+    for (unsigned i = 0; i < 2*N; ++i) {
+        unsigned col = i % (SIDE/4), row = (i % N) / (SIDE/4);
+        float x = (width-SIDE)*.5f + 4*col + 1.5f, y = (height-SIDE)*.5f + 4*row + 1.5f;
+        float z = i < N ? .25f : .75f;
+        DWORD color = i < N ? 0xffffffff : 0xff000000;
+        if (vertex_size)
+            v.sized[i] = (Sized){x,y,z,.25f,(col^row)&1 ? 3.5f : 4.5f,color};
+        else v.fixed[i] = (Fixed){x,y,z,.5f,color};
+    }
+    TRY("Sprite texture", IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)texture));
+    TRY("Sprite FVF", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE |
+                                            (vertex_size ? D3DFVF_PSIZE : 0)));
+    TRY("Sprite size", IDirect3DDevice9_SetRenderState(dev, D3DRS_POINTSIZE,
+                                                     vertex_size ? 0x3f800000 : 0x40900000));
+    TRY("Sprite mapping", IDirect3DDevice9_SetRenderState(dev, D3DRS_POINTSPRITEENABLE, TRUE));
+    TRY("Draw sprites", IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_POINTLIST, 2*N, &v,
+                                                       vertex_size ? sizeof(Sized) : sizeof(Fixed)));
+    TRY("Clear sprite mapping", IDirect3DDevice9_SetRenderState(dev, D3DRS_POINTSPRITEENABLE, FALSE));
+    TRY("Clear sprite size", IDirect3DDevice9_SetRenderState(dev, D3DRS_POINTSIZE, 0x3f800000));
+    TRY("Clear sprite texture", IDirect3DDevice9_SetTexture(dev, 0, NULL));
+    return TRUE;
 }
 
 static BOOL shaders(void)
@@ -213,7 +245,8 @@ static BOOL check(unsigned pass)
         for (unsigned x = 0; x < SIDE; ++x) {
             unsigned i = (width - SIDE) / 2 + x;
             unsigned rgb;
-            if (pass >= MIP_PLANE) rgb = x < SIDE/2 ? 0xff0000 : 0x00ff00;
+            if (pass == SPRITE_FIXED || pass == SPRITE_SIZE) rgb = colors[0][(y & 2) + ((x >> 1) & 1)];
+            else if (pass >= MIP_PLANE) rgb = x < SIDE/2 ? 0xff0000 : 0x00ff00;
             else if (pass >= FP_SIGNED) rgb = cxv8u8 ? cx_color(pass, x) :
                                         snorm ? snorm_color(pass, x, y) :
                                         unorm ? unorm_color(pass, x, y) : fp_color(pass, x, y);
@@ -457,6 +490,7 @@ static BOOL mode(IDirect3D9 *api)
     static const unsigned fp_tests[] = {FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned norm_tests[] = {CHANNELS, FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_CUBE,
                                           FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
+    static const unsigned sprite_tests[] = {SPRITE_FIXED, SPRITE_SIZE, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned psmip_tests[] = {MIP_PLANE, MIP_CUBE, MIP_RGB, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned cubenpot_tests[] = {
         BLOCK_FIRST+3, BLOCK_FIRST+4, BLOCK_LAST,
@@ -470,14 +504,15 @@ static BOOL mode(IDirect3D9 *api)
         FLAT, SCREEN, INDEXED, PROGRAM
     };
     static const unsigned p8_tests[] = {CHANNELS, FLAT, SCREEN, INDEXED, PROGRAM};
-    const unsigned *tests = psmip ? psmip_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
-    unsigned count = psmip ? sizeof psmip_tests / sizeof *psmip_tests :
+    const unsigned *tests = sprites ? sprite_tests : psmip ? psmip_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
+    unsigned count = sprites ? sizeof sprite_tests / sizeof *sprite_tests :
+                     psmip ? sizeof psmip_tests / sizeof *psmip_tests :
                      cubenpot ? sizeof cubenpot_tests / sizeof *cubenpot_tests :
                      volnpot ? sizeof volnpot_tests / sizeof *volnpot_tests :
                      p8_test ? sizeof p8_tests / sizeof *p8_tests :
                      unorm || snorm || cxv8u8 ? sizeof norm_tests / sizeof *norm_tests :
                      fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
-    unsigned first = psmip ? MIP_PLANE : cubenpot ? BLOCK_FIRST+3 : p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : cubenpot ? BLOCK_FIRST+3 : p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -525,7 +560,8 @@ static BOOL mode(IDirect3D9 *api)
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
-        BOOL ok = pass >= MIP_PLANE ? draw_dependent(pass) :
+        BOOL ok = pass == SPRITE_FIXED || pass == SPRITE_SIZE ? draw_sprites(pass == SPRITE_SIZE) :
+                  pass >= MIP_PLANE ? draw_dependent(pass) :
                   pass >= FP_SIGNED ? draw_fp(pass) :
                   pass >= HLSL_LIGHT ? draw_hlsl(pass) :
                   pass >= PS30_HIGH ? draw_ps30(pass,NULL) :
@@ -739,6 +775,10 @@ void start(void)
         if (!lstrcmpiA(p+1, "/fprt") || !lstrcmpiA(p+1, "/fprtsw")) {
             fprt = fptex = TRUE;
             software = !lstrcmpiA(p+1, "/fprtsw");
+        }
+        if (!lstrcmpiA(p+1, "/sprite") || !lstrcmpiA(p+1, "/spritesw")) {
+            sprites = TRUE;
+            software = !lstrcmpiA(p+1, "/spritesw");
         }
         if (!lstrcmpiA(p+1, "/psmip") || !lstrcmpiA(p+1, "/psmipsw")) {
             psmip = ps13 = TRUE;
@@ -970,6 +1010,7 @@ void start(void)
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
                       fpmrt ? "\r\nMixed FP16 and FP32 render targets and write masks" :
                       fprt ? "\r\nFP16 and FP32 render targets and texture sampling" :
+                      sprites ? "\r\n24,576 point sprites, fixed and per-vertex size, Z overlap" :
                       psmip ? "\r\nDependent mips, TEXM3x2, TEXM3x3 and TEXREG2RGB" :
                       cubenpot ? "\r\n13x13 cubes, generated mips and 12x12 DXT1-5 updates" :
                       volnpot ? "\r\n11x7x19 and 12x20x9 volumes, odd edges and DXT blocks" :

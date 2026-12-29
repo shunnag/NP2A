@@ -241,6 +241,26 @@ static bool rs8_mesh_triangles(ND2 *d, const RS8Target *target, const RS8Transfo
 }
 
 // The GPU receives raw XYZ point lists, never expanded triangles.
+// Validate the immutable screen-space stream before enqueueing anything.
+// Keep the ordinary decoder for discarded/invalid vertices and for large
+// ranges where the exact clipped area is needed to decide the CPU budget.
+static bool rs8_screen_points(const RS8Packet *q, const uint8_t *source, float size, float lo, float hi)
+{
+    unsigned budget = RS8_AREA_LIMIT;
+    for (unsigned i = 0; i < q->count; ++i, source += q->stride) {
+        RS8Vertex v;
+        bool discard = false;
+        if (!rs8_screen_position(&v, source, &discard) || discard) return false;
+        if (q->fvf & 32) memcpy(&size, source + 16, 4);
+        if (!isfinite(size)) return false;
+        unsigned span = (unsigned)fminf(hi, fmaxf(lo, size)) + 3;
+        unsigned cost = 2 * span * span;
+        if (cost > budget) return false;
+        budget -= cost;
+    }
+    return true;
+}
+
 // Copy only the referenced run. Input coordinates and colors are live
 // until this call returns and must not be read from a worker later.
 static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
@@ -253,15 +273,25 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
     const RS8Transform *t = &call.shader.vertex.triple.env.dual.model.tl;
     const RS8PointState *p = &call.state;
     RS8Packet copy = *q;
-    // Generated sprite coordinates need no FVF texture data.
-    if (p->sprite) copy.image = (RS8Image){0};
-    if (!rs8_camera(&c, t, &copy, NULL, NULL) || c.z0 > c.z1) return false;
-    copy.image = q->image;
+    bool screen = q->op == RS8_DRAW;
+    if (screen) {
+        // XYZRHW positions already include the viewport transform.
+        // Generated sprite UVs do not use the optional texture sets.
+        unsigned offset[9];
+        if (!p->sprite || q->style.fog ||
+            (q->fvf & (RS8_FVF_FOG | RS8_FVF_DIFFUSE4 | RS8_FVF_SPECULAR4)) ||
+            !rs8_screen_offsets(q, offset) || !rs8_viewport(&c, t, &copy) || c.z0 > c.z1) return false;
+        copy.style.cull = 1;
+    } else {
+        if (p->sprite) copy.image = (RS8Image){0};
+        if (!rs8_camera(&c, t, &copy, NULL, NULL) || c.z0 > c.z1) return false;
+        copy.image = q->image;
+    }
     if (!c.lit && !(q->fvf & 128)) copy.style.specular = 0;
     float size = rs8_float(p->size), lo = rs8_float(p->minimum), hi = rs8_float(p->maximum);
     float a = rs8_float(p->a), b = rs8_float(p->b), k = rs8_float(p->c);
     if (!isfinite(size) || !(lo >= 0 && hi >= 0) || !isfinite(lo + hi) ||
-        (p->scale && (!(a >= 0 && b >= 0 && k >= 0) || !isfinite(a+b+k)))) return false;
+        (!screen && p->scale && (!(a >= 0 && b >= 0 && k >= 0) || !isfinite(a+b+k)))) return false;
     hi = fminf(hi, RS8_MAX_POINT_SIZE);
     lo = fminf(hi, lo);
     RS8Queue *queue = &rs8_queue;
@@ -272,13 +302,17 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
     unsigned offset = queue->mesh_bytes;
     if (!rs8_copy_vertices(d, rs8_mesh_arena.bytes + offset, q, q->start * q->stride, length))
         return false;
+    if (screen && !rs8_screen_points(q, rs8_mesh_arena.bytes + offset, size, lo, hi)) return false;
     RS8Target r = *target;
     r.q = &copy;
     if (!rs8_enqueue(&r, NULL)) return false;
     unsigned i = queue->materials - 1;
     queue->mesh_bytes = offset + padded;
     RS8MeshState *u = rs8_mesh_arena.uniforms + i;
-    rs8_mesh_uniforms_from(u, i, &c);
+    if (screen) {
+        *u = (RS8MeshState){.stride = q->stride / 4, .fvf = q->fvf, .material = i,
+                           .wide = q->version == RS8_VERSION_XRGB};
+    } else rs8_mesh_uniforms_from(u, i, &c);
     u->point = (MeshVec){size, lo, hi, !!p->sprite};
     u->attenuation = (MeshVec){a, b, k, p->scale ? (float)t->height : 0.f};
     u->viewport = (MeshVec){t->x + .5f, t->y + .5f, t->width * .5f, t->height * .5f};
