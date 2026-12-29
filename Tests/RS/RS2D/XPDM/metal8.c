@@ -1726,10 +1726,11 @@ int main(void)
     puts("RS-GPU Glide fog + independent Z/W, 262144 pixels exact on Metal, compute and replay");
     for (unsigned mask = 0; mask < 8; ++mask) metal_pixel_fog(mask & 1, mask & 2, mask & 4);
     puts("RS-GPU Z/W linear, exp and exp2 fog, 262144 pixels exact on Metal, compute and replay");
-    for (unsigned layout = 0; layout < 13; ++layout) for (unsigned mask = 0; mask < 8; ++mask) {
+    for (unsigned layout = 0; layout < 16; ++layout) for (unsigned mask = 0; mask < 8; ++mask) {
         metal_channels(mask & 1, mask & 2, mask & 4, layout, false);
         if (layout >= 10) metal_channels(mask & 1, mask & 2, mask & 4, layout, true);
     }
+    puts("RS-GPU YUY2/UYVY: point, linear, PS 2.0 and final mip exact on Metal, compute and replay");
     puts("RS-GPU P8/A8P8: palette changes, point, linear and final mip exact on Metal, compute and replay");
     puts("RS-GPU CxV8U8: point and linear, 256-square, 4096-wide and final mip exact on Metal, compute and replay");
     puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");

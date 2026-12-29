@@ -762,19 +762,11 @@ static ScaleTap scale_tap(unsigned i, unsigned src, unsigned dest, bool linear)
 // Packed 4:2:2 shares Cb/Cr between an even and an odd source pixel.
 // Locate the pair in the original row before applying the crop. Use
 // studio-range BT.601 and round once before RGB filtering.
-static inline unsigned yuv_channel(int v)
-{
-    return v <= 0 ? 0 : v >= 255*256 ? 255 : (unsigned)(v+128) >> 8;
-}
-
 static inline unsigned yuv_pixel(const uint8_t *row, unsigned x, unsigned version)
 {
-    const uint8_t *pair = row + (x & ~1u) * 2;
-    unsigned lane = version == ND2_RECT_UYVY;
-    int c = 298 * ((int)pair[2*(x&1) + lane] - 16);
-    int u = (int)pair[1-lane] - 128, v = (int)pair[3-lane] - 128;
-    return 0xff000000u | (yuv_channel(c + 409*v) << 16) |
-           (yuv_channel(c - 100*u - 208*v) << 8) | yuv_channel(c + 516*u);
+    unsigned pair;
+    memcpy(&pair, row + (x & ~1u)*2, sizeof pair);
+    return rs8_422_color(pair, x, version == ND2_RECT_UYVY);
 }
 
 static inline unsigned scale_pixel(const uint8_t *row, unsigned x, unsigned bytes, const ND2Rect *q)
@@ -1162,7 +1154,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES5: return d->gpu ? ND2_FEATURE_TAG5 | ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY |
-                                          ND2_COORD_WRAP | ND2_COORD_WRAP_SM3 | ND2_GLIDE_COMBINE | ND2_FIXED8 : 0;
+                                          ND2_COORD_WRAP | ND2_COORD_WRAP_SM3 | ND2_GLIDE_COMBINE |
+                                          ND2_FIXED8 | ND2_TEXTURE_422 : 0;
     case ND2_GPU_FEATURES4:
         return d->gpu ? ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE |
                         ND2_VERTEX_TWEEN | ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS |

@@ -169,6 +169,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline float4 readTexel(device const uchar *p, device const uint *table, uint f, uint pitch,
                             uint x, uint y, uint border, bool srgb) {
         if (!tintARGB && !directDXT5 && (x == ~0u || y == ~0u)) return rgba(border);
+        if (extendedFormat && rs8_422(f)) {
+            uint pair = ((device const uint *)(p + y*pitch))[x/2];
+            return rgba(rs8_422_color(pair, x, f == RS8_UYVY));
+        }
         if (extendedFormat && rs8_index_bytes(f)) {
             device const uchar *row = p + y * pitch;
             uint v = f == RS8_P8 ? row[x] : ((device const ushort *)row)[x];

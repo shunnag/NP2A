@@ -201,6 +201,55 @@ static void check_wide_normalized(void)
 
 // One palette belongs to a whole chain. Its alpha is ignored only
 // when the index itself has an accompanying alpha byte.
+static void check_422_textures(void)
+{
+    RS8Stage stage = {.u=3, .v=3, .min=1, .mag=1, .mip=1};
+    static const struct { uint8_t y0, cb, y1, cr; uint32_t a, b; } pairs[] = {
+        {16,128,235,128,0xff000000,0xffffffff}, {16,16,235,240,0xffb30000,0xffffd01d},
+        {81,90,81,240,0xffff0000,0xffff0000}, {41,240,41,110,0xff0000ff,0xff0000ff},
+        {0,0,0,0,0xff008700,0xff008700}, {255,255,255,255,0xffff7dff,0xffff7dff}
+    };
+    for (unsigned f = RS8_YUY2; f <= RS8_UYVY; ++f) {
+        unsigned lane = f == RS8_UYVY;
+        uint8_t ram[24] = {0};
+        RS8Image image = {.width=3, .height=2, .format=f, .levels=1, .pitch={8}};
+        assert(rs8_pixel_bytes(f) == 2 && rs8_matches_image(2, f));
+        assert(!rs8_matches_image(RS8_BUMP, f) && !rs8_srgb_format(f));
+        assert(!rs8_volume_format(f, 1) && !rs8_auto_format(f));
+        assert(rs8_image_valid(&image, 0, 16) && !rs8_image_valid(&image, 0, 15));
+        image.pitch[0] = 6;
+        assert(!rs8_image_valid(&image, 0, 16));
+        image.pitch[0] = 8;
+        image.offset[0] = 2;
+        assert(!rs8_image_valid(&image, 0, sizeof ram));
+        image.offset[0] = 0;
+        assert(rs8_mip_storage(&image, sizeof ram) == 20);
+        assert(image.levels == 2 && rs8_pitch_at(&image, 1) == 4 && rs8_offset_at(&image, 1) == 16);
+        assert(rs8_image_valid(&image, 0, 20) && !rs8_image_valid(&image, 0, 19));
+        for (unsigned i = 0; i < sizeof pairs/sizeof *pairs; ++i) {
+            uint8_t *p = ram + 8;
+            p[lane] = pairs[i].y0;
+            p[1-lane] = pairs[i].cb;
+            p[2+lane] = pairs[i].y1;
+            p[3-lane] = pairs[i].cr;
+            memcpy(p+4, p, 4);
+            memcpy(p+8, p, 4);
+            for (unsigned x = 0; x < 3; ++x) {
+                RS8UV uv = {(x+.5f)/3.f,.75f};
+                assert(rs8_pack(rs8_sample(ram, &image, &stage, uv, 0, false)) == (x == 1 ? pairs[i].b : pairs[i].a));
+                assert(rs8_pack(rs8_sample(ram, &image, &stage, uv, 1, false)) == pairs[i].a);
+            }
+            if (i == 1) {
+                // Blending the clipped RGB endpoints differs from converting
+                // the midpoint luma and then clipping it.
+                RS8UV uv = {1.f/3.f,.75f};
+                assert(rs8_pack(rs8_sample(ram, &image, &stage, uv, 0, true)) == 0xffd9680fu);
+            }
+        }
+    }
+    puts("RS-GPU packed YUY2/UYVY: luma lanes, odd tail, row pitch and RGB filtering OK");
+}
+
 static void check_indexed_textures(void)
 {
     RS8Stage stage = {.u=3, .v=3, .min=1, .mag=1, .mip=1};
@@ -275,5 +324,6 @@ static void check_channel_textures(void)
     check_wide_normalized();
     check_cxv8u8();
     check_indexed_textures();
+    check_422_textures();
     printf("RS-GPU: %u alpha, luminance, packed RGB and ABGR decodes OK\n", checked);
 }

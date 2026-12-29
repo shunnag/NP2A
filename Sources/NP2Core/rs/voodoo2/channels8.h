@@ -60,6 +60,31 @@ static inline unsigned rs8_palette_color(unsigned f, unsigned pixel, unsigned en
     return f == RS8_A8P8 ? ((pixel & 0xff00u) << 16) | (entry & 0x00ffffffu) : entry;
 }
 
+// Packed 4:2:2 stores one chroma pair and two luma samples per word.
+// Match the NT5 StretchRect path: convert studio-range BT.601 to bytes,
+// then filter the RGB samples. The first column of a crop can be odd.
+enum { RS8_YUY2 = 44, RS8_UYVY };
+static inline int rs8_422(unsigned f)
+{
+    return f == RS8_YUY2 || f == RS8_UYVY;
+}
+static inline unsigned rs8_yuv_byte(int v)
+{
+    return v <= 0 ? 0 : v >= 255*256 ? 255 : (unsigned)(v + 128) >> 8;
+}
+static inline unsigned rs8_yuv_rgb(unsigned y, unsigned cb, unsigned cr)
+{
+    int c = 298 * ((int)y - 16), u = (int)cb - 128, v = (int)cr - 128;
+    return 0xff000000u | (rs8_yuv_byte(c + 409*v) << 16) |
+           (rs8_yuv_byte(c - 100*u - 208*v) << 8) | rs8_yuv_byte(c + 516*u);
+}
+static inline unsigned rs8_422_color(unsigned pair, unsigned x, int uyvy)
+{
+    unsigned shift = uyvy ? 0 : 8;
+    return rs8_yuv_rgb((pair >> ((shift ^ 8) + 16*(x & 1))) & 255u,
+                       (pair >> shift) & 255u, (pair >> (shift + 16)) & 255u);
+}
+
 // Convert an IEEE binary32 word to binary16 with round-to-nearest-even.
 // Integer rounding preserves signed zero and subnormal texels on GPUs
 // that flush half arithmetic. Keep the sign and payload of quiet NaNs.

@@ -135,6 +135,11 @@ static inline RS8Color rs8_tap(const uint8_t *p, const uint8_t *table, unsigned 
         memcpy(&entry, table + 4 * q[0], sizeof entry);
         return rs8_rgba(rs8_palette_color(format, value, entry));
     }
+    if (rs8_422(format)) {
+        unsigned pair;
+        memcpy(&pair, p + y*pitch + (x & ~1u)*2, sizeof pair);
+        return rs8_rgba(rs8_422_color(pair, x, format == RS8_UYVY));
+    }
     RS8Color c = step ? rs8_texel(p + x * step + y * pitch, format)
                       : rs8_compressed(p, format, pitch, x, y);
     return srgb ? rs8_linear_rgb(c) : c;
