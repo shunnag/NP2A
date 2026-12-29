@@ -128,6 +128,10 @@ RS-GPU 0.7.46 または 0.8.79 以降と対応する Mac 版が必要です。
 例  A:\RSGL21.EXE /stats
     A:\RSGLTEST.EXE /stats
     A:\RSGL3TST.EXE /stats
+Glide 3 の /stipple では画面に固定した模様と画素ごとに回転する
+ビット列を検査します。回転中の三角形は CPU で描きます。
+RS-GPU 0.7.47 または 0.8.84 以降と対応する Mac 版が必要です。
+例  A:\RSGL3TST.EXE /stipple
 Glide 2 と 3 の /front では表示中の画面と背面を別々に描き、読み書きします。
 対応する Mac 版と RS-GPU 0.7.19 または 0.8.26 以降が必要です。
 例  A:\RSGLTEST.EXE /front

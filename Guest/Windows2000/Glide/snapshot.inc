@@ -17,6 +17,7 @@ typedef struct {
     SavedBases bases[2];
 #ifdef RS_GLIDE3
     TexChroma tex_chroma[2];
+    ND2Stipple stipple;
 #endif
 } SavedState;
 
@@ -28,7 +29,7 @@ enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
        SAVED_ALPHA_SHIFT = 14, SAVED_ALPHA = 7u << SAVED_ALPHA_SHIFT };
 
 #ifdef RS_GLIDE3
-enum { STATE_MAGIC = 0x33544752, SAVED_TEXCHROMA = 1u << 13,
+enum { STATE_MAGIC = 0x33544752, SAVED_STIPPLE = 1u << 12, SAVED_TEXCHROMA = 1u << 13,
        SAVED_FILTER = 1u << 21, SAVED_MIP_DITHER = 1u << 20,
        SAVED_AA_SHIFT = 17, SAVED_ORDERED = AA_ALL << SAVED_AA_SHIFT };
 #else
@@ -101,9 +102,16 @@ void WINAPI grGlideGetState(void *out)
         if (key->enabled || key->rgb.low || key->rgb.high) {
             saved.magic ^= SAVED_TEXCHROMA;
             memcpy(saved.tex_chroma, s->tex_chroma, sizeof saved.tex_chroma);
-            bytes = sizeof saved;
+            bytes = offsetof(SavedState, stipple);
             break;
         }
+    }
+    // Glide saves the programmed word. Restoring the state reloads
+    // that word. A whole-machine save instead preserves the live phase.
+    if (g.stipple.mode) {
+        saved.magic ^= SAVED_STIPPLE;
+        saved.stipple = g.stipple;
+        bytes = sizeof saved;
     }
 #endif
     memcpy(out, &saved, bytes);
@@ -137,6 +145,12 @@ void WINAPI grGlideSetState(const void *in)
             if (!tex_chroma_valid(s.tex_chroma[i]) ||
                 (s.tex_chroma[i].enabled && (!g.tex_chroma || !valid_unit(i)))) return;
         flags ^= SAVED_TEXCHROMA;
+    }
+    ND2Stipple stipple = {0};
+    if (flags & SAVED_STIPPLE) {
+        memcpy(&stipple, (const BYTE *)in + offsetof(SavedState, stipple), sizeof stipple);
+        if (!g.stipple_supported || !nd2_stipple_valid(stipple.mode)) return;
+        flags ^= SAVED_STIPPLE;
     }
     BOOL smooth = !!(flags & SAVED_FILTER), dither = !!(flags & SAVED_MIP_DITHER);
     unsigned ordered = (flags & SAVED_ORDERED) >> SAVED_AA_SHIFT;
@@ -200,6 +214,9 @@ void WINAPI grGlideSetState(const void *in)
 #endif
     }
     if (s.front != g.state.front && !end_scene()) return;
+#ifdef RS_GLIDE3
+    if ((stipple.mode || g.stipple.mode) && !set_stipple(stipple, TRUE)) return;
+#endif
     invalidate();
     g.state = s;
     g.texture_dirty = TRUE;

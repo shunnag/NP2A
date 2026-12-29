@@ -311,21 +311,46 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     BOOL linear = escape == ND2_LFB_QUERY || escape == ND2_LFB_READ_QUERY || escape == ND2_LFB_RANGE_QUERY ||
                   escape == ND2_LFB_BEGIN || escape == ND2_LFB_END;
     BOOL filter = escape == ND2_FILTER_ON || escape == ND2_FILTER_OFF;
+    BOOL stipple = escape == RS8_GLIDE_STIPPLE;
     BOOL read_history = escape == RS8_GLIDE_HISTORY_QUERY;
     BOOL history = read_history || escape == RS8_GLIDE_HISTORY_ON || escape == RS8_GLIDE_HISTORY_OFF;
     BOOL read_stats = escape == RS8_GLIDE_STATS_QUERY;
     BOOL stats = read_stats || escape == RS8_GLIDE_STATS_ON || escape == RS8_GLIDE_STATS_OFF;
     ULONG reply = read_stats ? RS8_STAT_COUNT * sizeof(DWORD) : read_history ? sizeof(DWORD) : 0;
-    if (!so || (!history && !stats && !linear && !filter && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
+    if (!so || (!stipple && !history && !stats && !linear && !filter && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
                 escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY &&
                 escape != RS8_GLIDE_ALPHA_QUERY) ||
-        (escape == ND2_LFB_BEGIN ? !in || in_size != sizeof(ND2Lfb) : in_size != 0) ||
+        (escape == ND2_LFB_BEGIN ? !in || in_size != sizeof(ND2Lfb) :
+         stipple && in_size ? !in || (in_size != sizeof(DWORD) && in_size != sizeof(ND2Stipple)) :
+         in_size != 0) ||
         out_size != reply || (reply && !out)) return 0;
     EngAcquireSemaphore(lock);
     BOOL enabled = primary && so->dhpdev == (DHPDEV)primary && so->hsurf == primary->surface &&
                    primary->glide_depth;
+    if (stipple) {
+        BOOL ok = enabled && primary->registers && primary->bpp == 16 && !primary->lfb_window &&
+                  owner && !owner->failed && owner->glide_timing && owner->glide_stats;
+        volatile ULONG *r = ok ? primary->registers : NULL;
+        if (ok) ok = (r[ND2_STIPPLE_CONTROL / 4] & ~3u) == ND2_STIPPLE_TAG;
+        if (ok && in_size) {
+            ND2Stipple s = {0};
+            vertex_copy8(&s, in, in_size);
+            ok = nd2_stipple_valid(s.mode) || (!s.mode && in_size == sizeof(DWORD));
+            if (ok) {
+                DWORD control = ND2_STIPPLE_TAG | s.mode;
+                r[ND2_STIPPLE_CONTROL / 4] = control;
+                ok = r[ND2_STIPPLE_CONTROL / 4] == control;
+                if (ok && in_size == sizeof s) {
+                    r[ND2_STIPPLE_DATA / 4] = s.word;
+                    ok = r[ND2_STIPPLE_DATA / 4] == s.word;
+                }
+            }
+        }
+        EngReleaseSemaphore(lock);
+        return ok ? RS8_GLIDE_STIPPLE_REPLY : 0;
+    }
     if (stats) {
         BOOL stop = escape == RS8_GLIDE_STATS_OFF;
         BOOL ok = enabled && primary->registers && primary->bpp == 16 && owner &&

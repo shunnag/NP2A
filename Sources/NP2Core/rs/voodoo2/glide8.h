@@ -31,6 +31,9 @@ enum {
     // The five output words follow the Glide 2 GrSstPerfStats_t ABI.
     RS8_GLIDE_STATS_ON = 0x5253504f, RS8_GLIDE_STATS_OFF = 0x52535057,
     RS8_GLIDE_STATS_QUERY = 0x52535059, RS8_GLIDE_STATS_REPLY = 0x47530001,
+    // No input queries the mask, a DWORD changes mode, two DWORDs
+    // also reload the shift register even when the pattern is equal.
+    RS8_GLIDE_STIPPLE = 0x5253504d, RS8_GLIDE_STIPPLE_REPLY = 0x47500002,
     RS8_STAT_IN = 0, RS8_STAT_CHROMA, RS8_STAT_DEPTH, RS8_STAT_ALPHA, RS8_STAT_OUT, RS8_STAT_COUNT,
     RS8_GLIDE_BLANK = 0x8000, RS8_GLIDE_BUSY = 1 << 29, RS8_GLIDE_PENDING = 1 << 28,
     RS8_GLIDE_SWAP_TAG = 0x47574800,

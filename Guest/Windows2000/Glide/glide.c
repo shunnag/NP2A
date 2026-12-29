@@ -18,6 +18,7 @@
 #ifdef RS_GLIDE3
 #include "vertex3.h"
 #include "texchroma.h"
+#include "../../../Sources/NP2Core/rs/stipple.h"
 #endif
 
 int _fltused;
@@ -99,7 +100,8 @@ static struct {
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
-    BOOL glide_range, tex_chroma;
+    BOOL glide_range, tex_chroma, stipple_supported;
+    ND2Stipple stipple;
 #endif
     BOOL timing, pages, pixel_stats, stats_incomplete;
     unsigned raw_writes;
@@ -322,6 +324,30 @@ static unsigned display_query(unsigned query)
     return result > 0 ? (unsigned)result : 0;
 }
 
+#ifdef RS_GLIDE3
+// The mode and word belong to this fullscreen device. The driver
+// takes a copy before updating the registers. A mode change alone
+// must never restart the shift register.
+static BOOL write_stipple(ND2Stipple s, BOOL reload)
+{
+    HDC dc = GetDC(NULL);
+    if (!dc) return FALSE;
+    int size = reload && s.mode ? sizeof s : sizeof s.mode;
+    int result = ExtEscape(dc, RS8_GLIDE_STIPPLE, size, (const char *)&s, 0, NULL);
+    ReleaseDC(NULL, dc);
+    return result == RS8_GLIDE_STIPPLE_REPLY;
+}
+
+static void open_stipple(void)
+{
+    g.stipple_supported = g.pixel_stats && display_query(RS8_GLIDE_STIPPLE) == RS8_GLIDE_STIPPLE_REPLY;
+    if (g.stipple.mode && (!g.stipple_supported || !write_stipple(g.stipple, TRUE))) {
+        g.stipple_supported = FALSE;
+        g.stipple = (ND2Stipple){0};
+    }
+}
+#endif
+
 static BOOL virtual_screen(void)
 {
     return display_query(RS8_GLIDE_QUERY) == RS8_GLIDE_REPLY;
@@ -421,6 +447,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
             g.gamma_points[c][i] = (uint8_t)(i*8);
     }
 #ifdef RS_GLIDE3
+    open_stipple();
     g.swap_history = g.timing && display_query(RS8_GLIDE_HISTORY_ON) == RS8_GLIDE_HISTORY_REPLY;
     g.mirror = got_caps && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
 #endif
@@ -476,6 +503,7 @@ static BOOL available(void)
             g.stats_incomplete = FALSE;
             g.pixel_stats = g.timing && display_query(RS8_GLIDE_STATS_ON) == RS8_GLIDE_STATS_REPLY;
 #ifdef RS_GLIDE3
+            open_stipple();
             g.swap_history = g.timing && display_query(RS8_GLIDE_HISTORY_ON) == RS8_GLIDE_HISTORY_REPLY;
 #endif
             g.pages = g.pp.SwapEffect == D3DSWAPEFFECT_FLIP && g.timing &&

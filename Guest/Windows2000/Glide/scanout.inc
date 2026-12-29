@@ -76,6 +76,33 @@ static BOOL wait_pixels(void)
 
 void WINAPI grSstIdle(void) { wait_pixels(); }
 
+#ifdef RS_GLIDE3
+static BOOL set_stipple(ND2Stipple next, BOOL reload)
+{
+    if (!g.dev || !g.stipple_supported || g.locked || g.lost) return FALSE;
+    if (next.mode == g.stipple.mode && !reload) return TRUE;
+    // EndScene can leave primitives queued in the D3D8 runtime. A
+    // read lock orders the escape without changing the visible page.
+    if (!wait_pixels() || !write_stipple(next, reload)) return FALSE;
+    g.stipple = next;
+    return TRUE;
+}
+
+void WINAPI grStippleMode(unsigned mode)
+{
+    if (mode > ND2_STIPPLE_ROTATE || (!mode && !g.stipple.mode)) return;
+    ND2Stipple next = g.stipple;
+    next.mode = mode ? mode : ND2_STIPPLE_TRACK;
+    set_stipple(next, FALSE);
+}
+
+void WINAPI grStipplePattern(DWORD word)
+{
+    ND2Stipple next = {g.stipple.mode ? g.stipple.mode : ND2_STIPPLE_TRACK, word};
+    set_stipple(next, TRUE);
+}
+#endif
+
 // Clear commands can still be queued in the D3D8 runtime even after
 // EndScene. Order them with a read lock without presenting a new page.
 static BOOL read_pixel_stats(DWORD *out)

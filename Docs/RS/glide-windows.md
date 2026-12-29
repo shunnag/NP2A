@@ -1059,6 +1059,32 @@ Windows 2000 で 0.7.46 の CPU 描画と 0.8.79 の Metal 描画を比較しま
 旧ドライバ 0.8.78 では Glide 2 と 3 の `/stats` が未対応を検出しました。
 そのまま `/aux16`、`/lfb`、`/history`、`/range` を実行し、全項目が通りました。
 
+### Glide 3 のステップル
+
+RS-GPU 0.7.47（DDI 8）または 0.8.84（DDI 9）、対応する Mac 版と
+`GLIDE3X.DLL` を組み合わせると、[grStippleMode と grStipplePattern](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/glide.h#L747-L752)
+で選んだ画素にだけ描けます。デバイスを開いた後の `grGetProcAddress` は、
+ドライバか Mac 版が未対応なら両関数に対して `NULL` を返します。
+
+- `GR_STIPPLE_PATTERN` は画面の左上を基準に横 8、縦 4 画素の模様を繰り返します。
+  先頭行は下位 8 ビットで、左端がビット 7 です。クリップ範囲や原点の設定で模様は移動しません。
+- `GR_STIPPLE_ROTATE` はビット 31 を見てから 1 ビット左に循環します。
+  [Voodoo2 の fbzMode](https://ftpmirror.your.org/pub/misc/bitsavers/components/3dfx/3Dfx_VOODOO2_Revision_1.16_199912.pdf#page=47)
+  に従い、マスクで除いた画素も入力に数え、深度検査の失敗には数えません。
+  順序が必要な回転中は三角形を CPU で描きます。固定した模様は Metal でも描けます。
+- `GR_STIPPLE_DISABLE` は全画素を通します。設定済みのビット列は入力画素数だけ回転します。
+  同じモードの再指定では位置を保ち、`grStipplePattern` で同じ値を書き直すと先頭に戻ります。
+  画素処理を通る LFB 書き込みにも適用し、直接コピーと画面の消去には適用しません。
+- `grGlideSetState` は保存時にプログラムが指定していた値を再設定します。
+  Mac で仮想マシンを保存すると、処理途中の回転位置を含む 8 バイトも保存します。
+  ステップルを設定していない場合は従来の形式のままです。
+
+`A:\RSGL3TST /stipple` で 3 解像度の色、深度、入力と除外の画素数、原点の変更、
+LFB 書き込み、回転の継続と再設定を試します。
+`Scripts/test-rs-app-win2000` では `--glide-api 3 --glide-stipple` を使います。
+画面上の (317, 15) から 64×32 画素を独立に調べて、クリップ範囲に合わせて
+模様がずれていないことを確認します。
+
 ### 書き込みロックを繰り返す場合
 
 GTA2 の Glide 2 では 640×480 の背面を 1 画面におよそ 2 回開きます。

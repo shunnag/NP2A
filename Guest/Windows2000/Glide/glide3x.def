@@ -68,6 +68,8 @@ EXPORTS
     _grSstSelect@4
     _grSstWinClose@4
     _grSstWinOpen@28
+    _grStippleMode@4
+    _grStipplePattern@4
     _grTexCalcMemRequired@16
     _grTexClampMode@12
     _grTexCombine@28

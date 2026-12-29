@@ -460,6 +460,11 @@ static BOOL file_tiles(void)
     return TRUE;
 }
 
+#ifdef RS_GLIDE3
+static BOOL stipple_test;
+static void show_stipple(void);
+#endif
+
 static BOOL check_fifo(unsigned vertices, BOOL drain);
 
 static BOOL scene(void)
@@ -757,6 +762,7 @@ static BOOL scene(void)
         }
     }
 #ifdef RS_GLIDE3
+    if (stipple_test) show_stipple();
     if (smooth_test && (!smooth_tiles3() || !read_stripes3(BACK))) return FALSE;
 #endif
     grBufferSwap(1);
@@ -836,6 +842,9 @@ static BOOL check_gamma(void)
 
 #include "check-scanout.inc"
 #include "check-stats.inc"
+#ifdef RS_GLIDE3
+#include "check-stipple.inc"
+#endif
 #include "check-front.inc"
 
 static BOOL test(HWND window)
@@ -888,6 +897,9 @@ static BOOL test(HWND window)
         // Other probes compare exact bit truncation, independent of the power-on matrix.
         grDitherMode(0);
         if (ordered_test && !check_ordered(width*3/4)) return FALSE;
+#ifdef RS_GLIDE3
+        if (stipple_test && !check_stipple()) return FALSE;
+#endif
         if (stats_test || front_test || triple_test) grGlideGetState(initial);
         if (stats_test) {
             if (!check_pixel_stats()) return FALSE;
@@ -951,6 +963,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/palette")) palette_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/range")) range_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/stipple")) stipple_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/history")) history_test = scanout_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/smooth")) smooth_test = TRUE;
 #else

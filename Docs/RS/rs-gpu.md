@@ -6,9 +6,9 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.46 | RS-GPU | なし |
-| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.46 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.83 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.47 | RS-GPU | なし |
+| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.47 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.84 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -1289,6 +1289,7 @@ Direct3D 9 で使えます。符号付きの 2 成分を補間した後に 3 成
 Direct3D 9 の 2D テクスチャで使えます。色表の更新は次の描画から反映されます。
 
 0.7.46 と 0.8.79 からは [Glide の画素数](glide-windows.md#glide-の画素数)を取得できます。
+0.7.47 と 0.8.84 からは [Glide 3 のステップル](glide-windows.md#glide-3-のステップル)で描画する画素を選べます。
 Glide 2.1、2.x、3 で、入力、クロマキー・深度・アルファによる除外、出力を別々に数えます。
 
 ### 同じシェーダーを使う描画

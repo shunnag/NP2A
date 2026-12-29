@@ -349,7 +349,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False,
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False, glide_range=False, glide_texchroma=False,
                  glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
-                 glide_stats_api=0,
+                 glide_stats_api=0, glide_stipple=False,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False,
                  d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, psmip=False, sprite=False, bumpmip=False, viewport=False, **probes):
@@ -418,6 +418,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             faces += frames * 4
         elif glide_key or glide_pair or glide_mirror:
             faces += frames * 2
+    if glide_stipple:
+        require(glide and not glide_early and not glide_stats_api and stats == [(b"6", b"15")],
+                "Incomplete Glide stipple counters")
+        # Twelve test triangles per mode and a visible quad per swap.
+        faces += 3 * 12 + frames * 2
+        minimum_draws += 3 * 12 + frames * 2
     if glide_stats_api:
         require(glide and not game_modes and glide_stats_api in (2, 3, 21) and
                 glide_early == (glide_stats_api == 21) and stats, "Missing Glide pixel counters")
@@ -764,7 +770,10 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         print(f"Direct3D {9 if d3d9 else 8}: 48 flips, 2 to 4 pages, 176,128 front and back pixels match")
     if glide or d3d9 or depth24 or palette or tween or texblend or texargs or premod:
         require(not replays and not replayed, "Probe required software replay")
-    if renderer == "metal":
+    if renderer == "metal" and glide_stipple:
+        # Only the four order-dependent spans per mode run in software.
+        require(metal == faces - 12 and direct == 12 and batches, "Unexpected Glide stipple path")
+    elif renderer == "metal":
         require(metal == faces and batches and not replays, "Metal did not commit every test triangle")
     elif renderer == "cpu":
         require(direct == faces and not (batches or replays), "Unexpected Metal submission in CPU mode")
@@ -832,10 +841,22 @@ def glide_fog565(n, x):
     return (r >> 3) << 11 | (b >> 3)
 
 
+def check_stipple(rows):
+    # Pattern 0x00a7de18, with physical (0,0) at bit 7. A tile
+    # anchored to the clip window would be shifted on both axes.
+    for y in range(15, 47):
+        for x in range(317, 381):
+            on = (0x18, 0xde, 0xa7, 0)[y % 4] & (128 >> (x % 8))
+            expected = (255, 255, 255) if on else (0, 0, 0)
+            require(tuple(rows[y][x*3:x*3+3]) == expected, f"Glide stipple pixel ({x}, {y})")
+    return 64 * 32
+
+
 def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, gamma=False, lod=False,
                 front=False, lfb=False, aux16=False, pipe=False, triple=False, modes=False, ncc=False,
                 palette6=False, legacy=False, files=False, live_read=False, detail=False, multibase=False,
-                fog=False, smooth=False, ordered=False, dither=False, clip=False, alpha=False, mp=False, chroma_range=False, texchroma=False):
+                fog=False, smooth=False, ordered=False, dither=False, clip=False, alpha=False, mp=False, chroma_range=False,
+                texchroma=False, stipple=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -1001,6 +1022,9 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
                 require(actual == wanted, f"Glide {api} smooth pixel ({x}, {y}): {actual} != {wanted}")
         pixels += 256 * 32
         samples += 2 * frames * 256 * 32
+    if stipple:
+        pixels += check_stipple(rows)
+        samples += 3 * 6 * 64 * 32  # Pattern and origin, each with Z, LFB, rotation.
     if front:
         samples = 6 * 5 * 32 * 256 + 3 * 6 * 32 * 256
     if triple:
@@ -1847,14 +1871,15 @@ def playback(args, binary, path, profile=None):
                     args.glide_modes, args.glide_ncc, args.glide_palette, args.glide_legacy, args.glide_3df,
                     args.glide_read, args.glide_detail, args.glide_multibase, args.glide_fog, args.glide_smooth,
                     ordered=args.glide_aa, dither=args.glide_dither, clip=args.glide_clip, alpha=args.glide_alpha,
-                    mp=args.glide_mp, chroma_range=args.glide_range, texchroma=args.glide_texchroma)
+                    mp=args.glide_mp, chroma_range=args.glide_range, texchroma=args.glide_texchroma,
+                    stipple=args.glide_stipple)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
                      glide_lod=args.glide_lod, glide_scanout=args.glide_scanout or args.glide_history, glide_front=args.glide_front,
                      glide_triple=args.glide_triple, glide_aux16=args.glide_aux16,
                      glide_early=args.glide_api == 21, game_modes=args.game_modes,
                      glide_ncc=args.glide_ncc, glide_palette=args.glide_palette, glide_range=args.glide_range,
-                     glide_texchroma=args.glide_texchroma,
+                     glide_texchroma=args.glide_texchroma, glide_stipple=args.glide_stipple,
                      glide_legacy=args.glide_legacy, glide_stats_api=args.glide_api if args.glide_stats else 0,
                      glide_3df=args.glide_3df, glide_detail=args.glide_detail, glide_multibase=args.glide_multibase,
                      glide_fog=args.glide_fog, glide_dither=args.glide_dither, glide_clip=args.glide_clip,
@@ -1991,6 +2016,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-texchroma", action="store_true", help="check Glide 3 TEXCHROMA before texture filtering")
     p.add_argument("--glide-range", action="store_true", help="check Glide 3 CHROMARANGE, depth and direct writes")
     p.add_argument("--glide-palette", action="store_true", help="check Glide 3 PALETTE6666 and RGB8 switching")
+    p.add_argument("--glide-stipple", action="store_true", help="check Glide 3 stipple patterns and rotation")
     p.add_argument("--glide-stats", action="store_true", help="check Glide pixel counter reads and resets")
     p.add_argument("--glide-history", action="store_true", help="check Glide 3 vertical retraces between completed swaps")
     p.add_argument("--glide-scanout", action="store_true", help="check CRT position, pending swaps and intervals 0 to 4")
@@ -2094,6 +2120,8 @@ def options(argv=None, *, training=False):
     # Mirror includes pair, and pair includes key. Each of the other
     # switches selects a distinct guest command and expected image.
     args.glide_mode = "mirror" if args.glide_mirror else "pair" if args.glide_pair else "key" if args.glide_key else ""
+    if args.glide_stipple and args.glide_api != 3:
+        p.error("--glide-stipple requires --glide-api 3")
     if args.glide_history and args.glide_api != 3:
         p.error("--glide-history requires --glide-api 3")
     if args.glide_texchroma and args.glide_api != 3:
@@ -2108,7 +2136,7 @@ def options(argv=None, *, training=False):
         p.error("--glide-mp requires --glide-api 2 or 21")
     if args.glide_clip and args.glide_api not in (2, 21):
         p.error("--glide-clip requires --glide-api 2 or 21")
-    for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "range", "texchroma", "legacy", "scanout", "history", "stats",
+    for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "range", "texchroma", "legacy", "scanout", "history", "stats", "stipple",
                  "front", "triple", "lfb", "aux16", "pipe", "aa", "dither", "clip", "alpha", "mp"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:

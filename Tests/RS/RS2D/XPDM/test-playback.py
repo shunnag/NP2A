@@ -378,6 +378,33 @@ with TemporaryDirectory() as folder:
                 assert (count != reads or faces != total) and ("Glide pixel" in str(error) or "Incomplete RS8" in str(error))
             else:
                 assert count == reads and faces == total
+    for renderer, metal, direct, reads, ok in (
+        ("metal", 546, 12, 15, True), ("cpu", 0, 558, 15, True),
+        ("metal", 545, 13, 15, False), ("metal", 558, 0, 15, False),
+        ("metal", 546, 12, 14, False), ("cpu", 0, 557, 15, False),
+    ):
+        (path / "log").write_text(f"RS8 Glide counters starts=6 reads={reads}\n"
+                                  f"RS8 ends=51 draws=171 batches={21 if metal else 0} "
+                                  f"metal={metal} direct={direct} replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, renderer, glide=True, glide_stipple=True)
+        except SystemExit as error:
+            assert not ok and ("Glide stipple" in str(error) or "Incomplete RS8" in str(error))
+        else:
+            assert ok
+    tile = [bytearray(381 * 3) for _ in range(47)]
+    for y in range(15, 47):
+        for x in range(317, 381):
+            if 0x00a7de18 >> (8 * (y & 3) + 7 - (x & 7)) & 1:
+                tile[y][3*x:3*x+3] = b"\xff" * 3
+    assert app["check_stipple"](tile) == 2048
+    tile[15][317 * 3] = 1
+    try:
+        app["check_stipple"](tile)
+    except SystemExit as error:
+        assert "Glide stipple pixel (317, 15)" in str(error)
+    else:
+        raise AssertionError("Accepted wrong stipple pixel")
     for mode, faces in (("glide_key", 714), ("glide_range", 630), ("glide_mirror", 1008)):
         (path / "log").write_text(f"RS8 Glide counters starts=3 reads=0\nRS8 ends=12 draws=312 batches=6 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -1280,6 +1307,9 @@ with TemporaryDirectory() as folder:
         alpha = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                                 "--glide-api", version, "--glide-alpha"])
         assert alpha.glide_alpha and alpha.glide_api == int(version) and alpha.glide_mode == "alpha"
+    stipple = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                              "--glide-api", "3", "--glide-stipple"])
+    assert stipple.glide_stipple and stipple.glide_mode == "stipple"
     for mode in ("key", "lfb", "triple", "multibase"):
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "21",
                               "--glide-" + mode], capture_output=True)
@@ -1359,6 +1389,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-scanout"], b"--rsdx9-scanout requires"),
         (["--glide-history"], b"--glide-history requires"),
         (["--glide-stats"], b"--glide-stats requires"),
+        (["--glide-stipple"], b"--glide-stipple requires"),
         (["--glide-front"], b"--glide-front requires"),
         (["--glide-triple"], b"--glide-triple requires"),
         (["--glide-lfb"], b"--glide-lfb requires"),

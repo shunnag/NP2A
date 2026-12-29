@@ -206,6 +206,8 @@ void WINAPI grTexChromaRangeExt(unsigned unit, DWORD first, DWORD second, unsign
 FARPROC WINAPI grGetProcAddress(const char *name)
 {
     if (!name || *name != 'g') return NULL;
+    if (!g.stipple_supported &&
+        (!lstrcmpA(name, "grStippleMode") || !lstrcmpA(name, "grStipplePattern"))) return NULL;
     // The public lookup takes bare names. The Windows imports use
     // stdcall decoration. Generate this table from the same .def file.
     static const struct { const char *name, *symbol; } table[] = {
