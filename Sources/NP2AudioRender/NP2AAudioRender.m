@@ -20,8 +20,10 @@ static int16_t s_scratch[NP2A_SCRATCH_FRAMES * 2];
 static _Atomic(const np2a_core_api *) s_active_core;
 _Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "the active core must be a lock-free atomic");
 
-static _Atomic uint32_t s_max_queued;
-static _Atomic uint32_t s_target_queued;
+/* One snapshot per render call. Mixing an old maximum with a larger
+   new target could make available - target wrap in drop_excess(). */
+static _Atomic uint64_t s_queue_limits;
+_Static_assert(ATOMIC_LLONG_LOCK_FREE == 2, "audio queue limits must be lock-free");
 
 static _Atomic uint64_t s_rendered;
 static _Atomic uint64_t s_pulled;
@@ -67,10 +69,8 @@ static void measure(size_t frames) NP2A_NONBLOCKING
 	atomic_max_u32(&s_interval_peak, peak);
 }
 
-static void drop_excess(const np2a_core_api *api) NP2A_NONBLOCKING
+static void drop_excess(const np2a_core_api *api, uint32_t max_queued, uint32_t target) NP2A_NONBLOCKING
 {
-	uint32_t max_queued = atomic_load_explicit(&s_max_queued, memory_order_relaxed);
-	uint32_t target = atomic_load_explicit(&s_target_queued, memory_order_relaxed);
 	size_t available;
 	size_t excess;
 
@@ -112,6 +112,8 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames, Playback *pla
 {
 	/* One load per callback: the whole callback uses one core's table. */
 	const np2a_core_api *api = NP2AActiveCoreGet();
+	uint64_t limits = atomic_load_explicit(&s_queue_limits, memory_order_relaxed);
+	uint32_t target = (uint32_t)limits;
 	float *left;
 	float *right;
 	AVAudioFrameCount done = 0;
@@ -144,7 +146,6 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames, Playback *pla
 	   first burst of device callbacks cannot split the startup sound.
 	   Never wait on the producer or delay the tail once playback starts. */
 	if (api != NULL && playback->preroll != 0) {
-		uint32_t target = atomic_load_explicit(&s_target_queued, memory_order_relaxed);
 		size_t available = api->audio_available();
 		if (available >= target || available >= playback->preroll) {
 			playback->preroll = 0;
@@ -155,7 +156,7 @@ static void render(AudioBufferList *abl, AVAudioFrameCount frames, Playback *pla
 		}
 	}
 	if (api != NULL) {
-		drop_excess(api);
+		drop_excess(api, (uint32_t)(limits >> 32), target);
 	}
 	while (done < frames) {
 		AVAudioFrameCount n = frames - done;
@@ -221,8 +222,8 @@ void NP2AAudioRenderSetLatencyLimit(uint32_t maxQueuedFrames, uint32_t targetQue
 	if ((maxQueuedFrames != 0) && (targetQueuedFrames > maxQueuedFrames)) {
 		targetQueuedFrames = maxQueuedFrames;
 	}
-	atomic_store_explicit(&s_target_queued, targetQueuedFrames, memory_order_relaxed);
-	atomic_store_explicit(&s_max_queued, maxQueuedFrames, memory_order_relaxed);
+	atomic_store_explicit(&s_queue_limits, ((uint64_t)maxQueuedFrames << 32) | targetQueuedFrames,
+			      memory_order_relaxed);
 }
 
 NP2AAudioRenderStats NP2AAudioRenderGetStats(void)

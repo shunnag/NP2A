@@ -61,6 +61,34 @@ extension BootTests {
             #expect(EmulatorCore.audioAvailable == ready % 256)
             #expect(stats.pulledFrames == UInt64(ready / 256 * 256))
             #expect(stats.underruns == 0 && stats.droppedFrames == 0)
+
+            // Reconfigure the running callback. A disabled maximum leaves
+            // the queue intact even when the target exceeds its capacity.
+            defer { NP2AAudioRenderSetLatencyLimit(6615, 2205) }
+            core.run(frames: 4)
+            let queued = EmulatorCore.audioAvailable
+            try #require(queued > 1280)
+            NP2AAudioRenderSetLatencyLimit(0, .max)
+            try render()
+            #expect(EmulatorCore.audioAvailable == queued - 256)
+            #expect(NP2AAudioRenderGetStats().droppedFrames == 0)
+
+            // Clamp before publishing the pair. At exactly the maximum
+            // there is no trim. Going one frame over trims to the target.
+            NP2AAudioRenderSetLatencyLimit(1024, .max)
+            try render()
+            let skipped = UInt64(queued - 256 - 1024)
+            #expect(EmulatorCore.audioAvailable == 768)
+            #expect(NP2AAudioRenderGetStats().droppedFrames == skipped)
+            NP2AAudioRenderSetLatencyLimit(768, 256)
+            try render()
+            #expect(EmulatorCore.audioAvailable == 512)
+            #expect(NP2AAudioRenderGetStats().droppedFrames == skipped)
+            NP2AAudioRenderSetLatencyLimit(511, 384)
+            try render()
+            #expect(EmulatorCore.audioAvailable == 128)
+            #expect(NP2AAudioRenderGetStats().droppedFrames == skipped + 128)
+            #expect(NP2AAudioRenderGetStats().underruns == 0)
         }
 
         /// A test tone and the frequency it should have.
