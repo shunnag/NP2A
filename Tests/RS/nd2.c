@@ -1981,6 +1981,8 @@ static void linear_writes(void)
     // Reject an inclusive box before either the RGB or depth write.
     // Each neighbouring colour differs in a single byte and still passes.
     assert(nd2_features4(get(ND2_GPU_FEATURES4), ND2_GLIDE_RANGE | ND2_GLIDE_STATS));
+    assert(nd2_features4(get(ND2_GPU_FEATURES4), ND2_VOLUME_NPOT));
+    assert(!nd2_features4(ND2_FEATURE_TAG4 | ND2_YUV_BLIT, ND2_VOLUME_NPOT));
     put(ND2_STATS_CONTROL, ND2_STATS_START);
     assert(get(ND2_STATS_CONTROL) == ND2_STATS_START);
     ND2Lfb range = p;

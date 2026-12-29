@@ -38,7 +38,7 @@ static inline unsigned rs8_volume_row(unsigned format, unsigned width)
 
 static inline int rs8_volume_extent(unsigned size)
 {
-    return size <= RS8_VOLUME_MAX && rs8_dimension(size);
+    return size && size <= RS8_VOLUME_MAX;
 }
 
 static inline unsigned rs8_volume_dim(unsigned size, unsigned level)

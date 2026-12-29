@@ -140,6 +140,91 @@ static void test_volume_formats9(Frame *f)
     puts("Direct3D 9 volume formats: 34 padded chains, partial uploads and legacy capability OK");
 }
 
+// Dirty the last column, row and slice of an odd-sized 3D texture.
+// Every lower level has the same dirty corner even if a side is one.
+static void test_odd_volumes9(Frame *f)
+{
+    enum { IN = 0x360000, OUT = FB_SIZE + 4096 };
+    const DWORD full[] = {0x1003f,11,10, 0,0,0, 0,0,11,7,0,19, 0};
+    const DWORD edge[] = {0x1003f,11,10, 10,6,18, 10,6,11,7,18,19, 0};
+    const unsigned width[] = {11,5,2,1,1}, height[] = {7,3,1,1,1}, depth[] = {19,9,4,2,1};
+    DWORD local = 0;
+    memset(f,0,sizeof *f);
+    f->dd_local = &local;
+    f->ps20 = f->address_modes = f->volume = TRUE;
+    RS8Image src = {.width=11,.height=7,.levels=5,.format=RS8_8888};
+    unsigned end = IN;
+    for (unsigned i = 0; i < 5; ++i) {
+        src.offset[i] = end;
+        src.pitch[i] = width[i]*4 + 12;
+        end += src.pitch[i]*height[i]*depth[i];
+    }
+    assert(rs8_volume_valid(&src,19,IN,end) && !rs8_volume_valid(&src,19,IN,end-1));
+    assert(!rs8_volume_valid(&src,0,IN,end) && !rs8_volume_valid(&src,129,IN,VRAM));
+    assert(stage_image9(&local,10,&src));
+    (*staged9(&local,10))->depth = 19;
+    RS8Image *dst = replace8(f,11);
+    *dst = (RS8Image){11,7,RS8_8888,1,.offset={OUT},.pitch={48}};
+    unsigned slot = dst - f->images;
+    f->volume_depth[slot] = 19;
+    f->volume_count = 1;
+    RS8Image layout = *dst;
+    f->mip_bytes[slot] = volume_storage9(&layout,19);
+    assert(f->mip_bytes[slot] == 48*7*19 + 20*3*9 + 8*4 + 4*2 + 4);
+    transfers9 = 0;
+    assert(!block_send8(f,edge,sizeof edge,1) && !transfers9 && dst->levels == 1);
+    assert(block_send8(f,full,sizeof full,2) && transfers9 == 5 && dst->levels == 5);
+    for (unsigned i = 0; i < 5; ++i) {
+        assert(copies9[i].bytes == 4*width[i] && copies9[i].rows == height[i]);
+        assert(copies9[i].slices == depth[i] && copies9[i].out_slice == height[i]*dst->pitch[i]);
+    }
+    assert(block_send8(f,edge,sizeof edge,3) && transfers9 == 5);
+    for (unsigned i = 0; i < 5; ++i) {
+        unsigned last = height[i]*depth[i] - 1, x = (width[i]-1)*4;
+        assert(copies9[i].source == src.offset[i] + last*src.pitch[i] + x);
+        assert(copies9[i].destination == dst->offset[i] + last*dst->pitch[i] + x);
+        assert(copies9[i].bytes == 4 && copies9[i].rows == 1 && copies9[i].slices == 1);
+    }
+    // A smaller destination starts at a matching level. Do not let
+    // rounding down hide an invalid top-level destination.
+    forget8(f,11,OUT);
+    dst = replace8(f,11);
+    *dst = (RS8Image){5,3,RS8_8888,1,.offset={OUT},.pitch={32}};
+    f->volume_depth[dst - f->images] = 9;
+    f->volume_count = 1;
+    assert(block_send8(f,edge,sizeof edge,0) && transfers9 == 1);
+    assert(copies9[0].destination == OUT + 32*(3*9-1) + 16);
+    transfers9 = 0;
+    for (unsigned axis = 3; axis <= 5; ++axis) {
+        DWORD bad[sizeof full / sizeof *full];
+        memcpy(bad,full,sizeof full);
+        bad[axis] = 1;
+        assert(!block_send8(f,bad,sizeof bad,0) && !transfers9);
+    }
+    forget8(f,11,OUT);
+    release_staging9(&local);
+
+    // A 12x20x9 DXT volume reports 3x5 blocks then 2x3, 1x2,
+    // 1x1 and 1x1. Do not halve the byte pitch to infer the next row.
+    for (unsigned block = 8; block <= 16; block *= 2) {
+        Staging9 from = {.depth=9,.volume_layout=1|8|16};
+        RS8Image *raw = &from.image;
+        raw->width = block * 3;
+        raw->height = 5;
+        const unsigned cols[] = {3,2,1,1,1}, rows[] = {5,3,2,1,1};
+        for (unsigned i = 0; i < 5; ++i) {
+            unsigned bytes = cols[i]*block;
+            assert(rs8_append_level(raw,IN+4096*i,bytes));
+            from.volume_layout &= volume_layout9(raw,i,bytes,rows[i],bytes);
+        }
+        assert(from.volume_layout == block);
+        assert(!(volume_layout9(raw,1,block,2,block) & block));
+        RS8Image decoded;
+        assert(volume_source9(&decoded,&from,block == 8 ? RS8_DXT1 : RS8_DXT5));
+        assert(decoded.width == 12 && decoded.height == 20 && decoded.levels == 5);
+    }
+}
+
 static void test_volumes9(void)
 {
     static Frame f;
@@ -227,4 +312,5 @@ static void test_volumes9(void)
     }
     puts("Direct3D 9 volume uploads, 1x1xN tails, W state blocks and partial slices OK");
     test_volume_formats9(&f);
+    test_odd_volumes9(&f);
 }

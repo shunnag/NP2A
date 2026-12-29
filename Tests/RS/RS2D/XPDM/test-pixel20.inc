@@ -196,7 +196,7 @@ static void pixel_draw20(ND2 *d)
         RS8Volume bad = volume;
         switch (i) {
         case 0: bad.image.offset[0] += 4; break;
-        case 1: bad.depth = 3; break;
+        case 1: bad.depth = 9; break; // one slice beyond the heap
         case 2: bad.depth = 256; break;
         case 3: bad.image.pitch[0] = 4; break;
         case 4: bad.address_w = 6; break;
@@ -209,5 +209,8 @@ static void pixel_draw20(ND2 *d)
         memcpy(ram + image, &bad, sizeof bad);
         assert(pixel_issue(d, &call) == ND2_INVALID && d->gpu[3*ND2_GPU_PITCH+3] == 0x07e0);
     }
+    volume.depth = 3; // TEXLDP at the same W now selects slice 0.
+    memcpy(ram + image, &volume, sizeof volume);
+    assert(pixel_issue(d, &call) == ND2_OK && d->gpu[3*ND2_GPU_PITCH+3] == 0xf800);
     puts("RS-GPU ps_2_0: t7, s15, r11, c31, TEXKILL.W, TEXLDP, D16 and split code page OK");
 }

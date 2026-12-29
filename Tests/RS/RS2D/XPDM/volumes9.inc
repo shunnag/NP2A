@@ -39,12 +39,15 @@ static inline unsigned volume_layout9(const RS8Image *im, unsigned level,
                                      unsigned width, unsigned height, unsigned pitch)
 {
     unsigned w = rs8_volume_dim(im->width,level), h = rs8_volume_dim(im->height,level);
-    if (h != height) return 0;
-    unsigned kinds = w == width && rs8_volume_extent(im->width) ? 1 : 0;
+    unsigned kinds = w == width && h == height && rs8_volume_extent(im->width) ? 1 : 0;
     if (im->format || width != pitch || im->height > RS8_VOLUME_MAX/4) return kinds;
-    for (unsigned block = 8; block <= 16; block *= 2) {
-        if (!(im->width % block) && rs8_volume_extent(im->width / block * 4) &&
-            width == (w < block ? block : w)) kinds |= block;
+    // A 12x20 DXT texture occupies 3x5 blocks. Its next level is
+    // 6x10 texels or 2x3 blocks. Halve texels before rounding to blocks.
+    unsigned rows = (rs8_volume_dim(4*im->height, level) + 3) / 4;
+    if (rows == height) for (unsigned block = 8; block <= 16; block *= 2) {
+        unsigned top = im->width / block * 4;
+        if (!(im->width % block) && rs8_volume_extent(top) &&
+            width == ((rs8_volume_dim(top,level) + 3) / 4) * block) kinds |= block;
     }
     return kinds;
 }
@@ -82,12 +85,13 @@ static BOOL volumeblt9(Frame *f, const BYTE *p)
         !volume_source9(&src, from, local->format) ||
         !rs8_volume_valid(local, depth, FB_SIZE, VRAM)) return FALSE;
 
-    DWORD x = wide(p+8), y = wide(p+12), z = wide(p+16);
+    unsigned x = wide(p+8), y = wide(p+12), z = wide(p+16);
     RS8Rect box = {wide(p+20),wide(p+24),wide(p+28),wide(p+32)};
-    DWORD front = wide(p+36), back = wide(p+40);
+    unsigned front = wide(p+36), back = wide(p+40);
     if (box.left >= box.right || box.top >= box.bottom || front >= back ||
         box.right > src.width || box.bottom > src.height || back > from->depth ||
-        x >= src.width || y >= src.height || z >= from->depth) return FALSE;
+        !allow(x, box.right-box.left, src.width) || !allow(y, box.bottom-box.top, src.height) ||
+        !allow(z, back-front, from->depth)) return FALSE;
 
     // A smaller destination can begin at a matching sublevel. Carry the
     // half-open dirty box down to it, rounding the far edges outwards.
@@ -120,11 +124,9 @@ static BOOL volumeblt9(Frame *f, const BYTE *p)
             u->source += front * u->in_slice;
             u->destination += z * u->out_slice;
         }
-        x >>= 1; y >>= 1; z >>= 1;
-        box.left >>= 1; box.top >>= 1; front >>= 1;
-        box.right = (box.right + 1) >> 1;
-        box.bottom = (box.bottom + 1) >> 1;
-        back = (back + 1) >> 1;
+        mip_interval9(&box.left, &box.right, &x, rs8_volume_dim(src.width, i+1));
+        mip_interval9(&box.top, &box.bottom, &y, rs8_volume_dim(src.height, i+1));
+        mip_interval9(&front, &back, &z, rs8_volume_dim(from->depth, i+1));
     }
     if (!transfer9(copy, dst->levels)) return FALSE;
     if (dst != local) {

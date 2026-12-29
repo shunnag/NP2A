@@ -29,7 +29,7 @@ typedef struct {
     DWORD anisotropy; // 0, 8 or 16 taps
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
     BOOL multisample, texture4k, projected, sm3, lines, polygon_fill, smooth_lines, float_textures, fp_targets, independent_bits;
-    BOOL wide_unorm, wide_snorm, cxv8u8, indexed_textures, yuv_blit;
+    BOOL wide_unorm, wide_snorm, cxv8u8, indexed_textures, yuv_blit, volume_npot;
     ULONG last_blank;
     ULONG lfb_window;
 #endif

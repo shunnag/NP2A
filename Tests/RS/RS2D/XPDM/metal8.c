@@ -1425,7 +1425,10 @@ int main(void)
     }
     puts("RS-GPU ps_3_0: c223, indexed v8/v9, explicit LOD, both windings and pixel centres OK");
     for (unsigned i = 0; i < 120; ++i)
-        volume_program(i%4, 1 + (i/4)%5, (i/20)%3, i >= 60, 0, 0, false);
+        volume_program(i%4, 1 + (i/4)%5, (i/20)%3, i >= 60, 0, 0, false, false);
+    for (unsigned i = 0; i < 80; ++i)
+        volume_program(i%4, 1 + (i/4)%5, (i/20)%2, i >= 40, 0, 0, false, true);
+    puts("RS-GPU 11x7x19 volumes: 81920 pixels, five W modes, point, linear and replay exact");
     volume_formats();
     puts("RS-GPU volumes: 122880 pixels, five W modes, depth-only LOD and replay exact");
     puts("RS-GPU: ps_2_0 MRT colour masks, blend, TEXKILL, counts and failed GPU recovery OK");

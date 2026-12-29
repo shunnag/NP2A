@@ -747,6 +747,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->cxv8u8 = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_CXV8U8);
     p->indexed_textures = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_TEXTURE_PALETTE);
     p->yuv_blit = p->ddi9 && nd2_features4(features4, ND2_YUV_BLIT);
+    p->volume_npot = p->volume && nd2_features4(features4, ND2_VOLUME_NPOT);
     p->smooth_lines = nd2_features3(features3, ND2_LINES | ND2_SMOOTH_LINES);
 #endif
     p->raster = nd2_features(features, ND2_RASTER);

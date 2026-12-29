@@ -216,6 +216,20 @@ static BOOL upload_region9(Upload9 *u, const RS8Image *src, unsigned si, const R
     return TRUE;
 }
 
+// Dirty regions round outward, while level dimensions round down.
+// An odd final column, row or slice still covers the last texel.
+// The original source and destination ranges have already been checked.
+static inline void mip_interval9(unsigned *lo, unsigned *hi, unsigned *at, unsigned size)
+{
+    *lo >>= 1;
+    *hi = (*hi + 1) >> 1;
+    *at >>= 1;
+    if (*hi > size) *hi = size;
+    if (*lo >= size) *lo = size - 1;
+    if (*at >= size) *at = size - 1;
+    if (*hi - *lo > size - *at) *hi = *lo + (size - *at);
+}
+
 #include "volumes9.inc"
 
 static BOOL texblt9(Frame *f, const BYTE *p)
@@ -235,7 +249,7 @@ static BOOL texblt9(Frame *f, const BYTE *p)
     if (!texture_source9(&src, from, dst->format) ||
         !rs8_image_layout(&src, 0x10000, 0x7fff0000u, 0) ||
         !rs8_image_valid(dst, FB_SIZE, VRAM)) return FALSE;
-    DWORD x = wide(p + 8), y = wide(p + 12);
+    unsigned x = wide(p + 8), y = wide(p + 12);
     RS8Rect r = {wide(p + 16), wide(p + 20), wide(p + 24), wide(p + 28)};
     if (r.left >= r.right || r.top >= r.bottom || r.right > src.width || r.bottom > src.height ||
         x >= src.width || y >= src.height) return FALSE;
@@ -256,24 +270,10 @@ static BOOL texblt9(Frame *f, const BYTE *p)
             ++levels;
             if (f->mip_filter[to-1]) break; // The implicit tail belongs to the driver.
         }
-        x >>= 1;
-        y >>= 1;
-        r.left >>= 1;
-        r.top >>= 1;
-        r.right = (r.right + 1) >> 1;
-        r.bottom = (r.bottom + 1) >> 1;
         if (w > 1) w >>= 1;
         if (h > 1) h >>= 1;
-        // Mip dimensions round down. An odd final column or row
-        // still dirties the last texel of the smaller level.
-        if (r.right > w) r.right = w;
-        if (r.bottom > h) r.bottom = h;
-        if (r.left >= w) r.left = w - 1;
-        if (r.top >= h) r.top = h - 1;
-        if (x >= w) x = w - 1;
-        if (y >= h) y = h - 1;
-        if (r.right - r.left > w - x) r.right = r.left + (w - x);
-        if (r.bottom - r.top > h - y) r.bottom = r.top + (h - y);
+        mip_interval9(&r.left, &r.right, &x, w);
+        mip_interval9(&r.top, &r.bottom, &y, h);
     }
     if (!levels || (dst == &expanded && levels != dst->levels) || !transfer9(copy, levels)) return FALSE;
     dirty_mips9(f, to - 1);

@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.80の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.46が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.81の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.46が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -385,6 +385,35 @@ Mac 側の対応も調べます。
 - 0.8.75 と新しい Mac 版、0.8.76 と対応前の Mac 版では、`/cx` は描画前の
   照会で `D3DERR_NOTAVAILABLE` を返しました。そのまま `/snorm` を実行し、
   どちらも 78 画面、1,277,952 画素が一致しました。
+
+### 2 の累乗に限らない立体テクスチャ
+
+RS-GPU 0.8.81（DDI 9）と対応する Mac 版では、
+[CreateVolumeTexture](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3ddevice9-createvolumetexture)
+で指定する幅、高さ、奥行きをそれぞれ 1〜128 の範囲で選べます。
+Mac 版が対応を通知した場合だけ、表示ドライバが `D3DPTEXTURECAPS_VOLUMEMAP_POW2`
+の制限を外します。DXT では先頭の幅と高さを 4 の倍数にしてください。
+縮小画像はアプリが用意します。
+
+- 11×7×19 の下位レベルは 5×3×9、2×1×4、1×1×2、1×1×1 です。
+  [更新範囲](https://learn.microsoft.com/en-us/windows/win32/direct3d9/texture-dirty-regions)
+  を下位へ移すときは各軸で外側に丸め、最後の 1 列、1 行、1 枚の書き換えも
+  対応する端に反映します。[転送の試験](../../Tests/RS/RS2D/XPDM/test-volumes9.inc)
+  では範囲外への転送を拒否し、転送先を変更しないことも確認します。
+- 12×20×9 の DXT では 1 枚に 3×5 ブロックを使います。次の 6×10×4 は
+  1 枚に 2×3 ブロックです。[表示ドライバ](../../Tests/RS/RS2D/XPDM/volumes9.inc)
+  は縮小後の画素数から必要なブロック数を求め、Windows が先頭の幅を
+  バイト数で知らせた場合も各段の行数とピッチを調べます。
+- [Mac での試験](../../Tests/RS/RS2D/XPDM/test-metal-volume8.inc)では
+  奥行き 19 の画像に対して W の 5 種類のアドレス指定を試しました。
+  点と線形フィルタで、Metal と送信失敗後の CPU 再描画の計 81,920 画素が
+  期待値に一致しました。
+
+Windows 2000 では `A:\RSDX9.EXE /volnpot` と `/volnpotsw` を使います。
+通常版の自動試験は `--rsdx9-volnpot` です。
+[動的・管理テクスチャとシステムメモリからの転送](../../Guest/Windows2000/Voodoo2/d3d9/volume.inc)
+に加え、[21 形式の色と透明度](../../Guest/Windows2000/Voodoo2/d3d9/volume-formats.inc)
+を検査します。
 
 ### YUY2 と UYVY の色変換
 

@@ -1,5 +1,5 @@
 // Volume rows in RGB, luminance, alpha and block-compressed formats.
-// Seven formats per group. Each row shows RGB and alpha for 16 slices
+// Seven formats per group. Each row shows RGB and alpha for 16 or 9 slices
 // at level zero, then all slices of each of the four smaller levels.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static const TextureCase volume_cases[] = {
@@ -65,13 +65,21 @@ static BOOL fill_volume_format(IDirect3DVolumeTexture9 *tex, const TextureCase *
 {
     if (IDirect3DVolumeTexture9_GetLevelCount(tex) != 5) return fail("Volume format levels");
     for (unsigned i = 0; i < 5; ++i) {
-        unsigned n = i < 3 ? 8 >> i : 1, d = 16 >> i;
-        unsigned groups = c->bytes > 4 ? (n+3)/4 : n;
+        unsigned w = (volnpot ? 12u : 8u) >> i, h = (volnpot ? 20u : 8u) >> i;
+        unsigned d = (volnpot ? 9u : 16u) >> i;
+        if (!w) w = 1;
+        if (!h) h = 1;
+        if (!d) d = 1;
+        D3DVOLUME_DESC desc;
+        TRY(c->name, IDirect3DVolumeTexture9_GetLevelDesc(tex, i, &desc));
+        if (desc.Width != w || desc.Height != h || desc.Depth != d) return fail("Volume format dimensions");
+        unsigned groups = c->bytes > 4 ? (w+3)/4 : w;
+        unsigned rows = c->bytes > 4 ? (h+3)/4 : h;
         D3DLOCKED_BOX b;
         TRY(c->name, IDirect3DVolumeTexture9_LockBox(tex, i, &b, NULL, 0));
         BOOL ok = b.pBits && b.RowPitch >= (int)(groups*c->bytes) && b.RowPitch <= 8192 &&
-                  b.SlicePitch >= b.RowPitch*(int)groups && b.SlicePitch <= 65536;
-        for (unsigned z = 0; ok && z < d; ++z) for (unsigned y = 0; y < groups; ++y) {
+                  b.SlicePitch >= b.RowPitch*(int)rows && b.SlicePitch <= 65536;
+        for (unsigned z = 0; ok && z < d; ++z) for (unsigned y = 0; y < rows; ++y) {
             BYTE *row = (BYTE *)b.pBits + z*b.SlicePitch + y*b.RowPitch;
             for (unsigned x = 0; x < groups; ++x)
                 texture_unit(row + x*c->bytes, c, i == 4 ? 2 : volume_pattern[(z + 2*y + x + i) & 3]);
@@ -87,11 +95,12 @@ static BOOL fill_volume_format(IDirect3DVolumeTexture9 *tex, const TextureCase *
 static BOOL patch_volume_format(IDirect3DVolumeTexture9 *tex, const TextureCase *c)
 {
     D3DBOX box = {.Left=4,.Top=4,.Front=4,.Right=8,.Bottom=8,.Back=8};
+    if (volnpot) box = (D3DBOX){.Left=8,.Top=16,.Front=5,.Right=12,.Bottom=20,.Back=9};
     D3DLOCKED_BOX b;
     TRY(c->name, IDirect3DVolumeTexture9_LockBox(tex, 0, &b, &box, 0));
     unsigned n = c->bytes > 4 ? 1 : 4;
-    BOOL ok = b.pBits && b.RowPitch >= (int)(2*n*c->bytes) && b.RowPitch <= 8192 &&
-              b.SlicePitch >= b.RowPitch*(int)(2*n) && b.SlicePitch <= 65536;
+    BOOL ok = b.pBits && b.RowPitch >= (int)((box.Right/4)*n*c->bytes) && b.RowPitch <= 8192 &&
+              b.SlicePitch >= b.RowPitch*(int)((box.Bottom/4)*n) && b.SlicePitch <= 65536;
     for (unsigned z = 0; ok && z < 4; ++z) for (unsigned y = 0; y < n; ++y) {
         BYTE *row = (BYTE *)b.pBits + z*b.SlicePitch + y*b.RowPitch;
         for (unsigned x = 0; x < n; ++x) texture_unit(row + x*c->bytes,c,z&1 ? 0 : 2);
@@ -112,8 +121,17 @@ static unsigned volume_format_color(unsigned pass, unsigned x, unsigned y)
     if (!level) offset = c->bytes > 4 ? 3 : 18;
     if (col == 2 && c->bytes <= 4) offset = 9;
     if (col == 3 && c->bytes <= 4) offset = 3;
+    if (volnpot) {
+        // UV = 7/8. W runs from 0 to 1 across each of the six strips.
+        static const unsigned depth[] = {9,4,2,1,1};
+        static const unsigned raw[] = {44,21,10,2,0}, blocks[] = {10,5,2,0,0};
+        offset = c->bytes > 4 ? blocks[level] : raw[level];
+        unsigned span = col < 2 ? 32 : 16;
+        z = (2*(x%span)+1)*depth[level]/(2*span);
+    }
     unsigned k = col == 5 ? 2 : volume_pattern[(offset + z + level) % 4];
-    if (!level && z >= 4 && z < 8) k = z&1 ? 0 : 2;
+    unsigned front = volnpot ? 5 : 4;
+    if (!level && z >= front && z < front+4) k = (z-front)&1 ? 0 : 2;
     DWORD argb = k == 0 ? c->zero : k == 1 ? c->argb : c->ones;
     return col == 1 ? (argb >> 24)*0x010101 : argb & 0xffffff;
 }
@@ -121,17 +139,18 @@ static unsigned volume_format_color(unsigned pass, unsigned x, unsigned y)
 static BOOL draw_volume_formats(unsigned pass)
 {
     unsigned group = (pass-VFMT_FIRST)%3, pool = (pass-VFMT_FIRST)/3;
+    unsigned vw = volnpot ? 12 : 8, vh = volnpot ? 20 : 8, vd = volnpot ? 9 : 16;
     TRY("Volume format layout", IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE |
         D3DFVF_TEX1 | D3DFVF_TEXCOORDSIZE3(0)));
     TRY("Volume format sampler", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MIPFILTER, D3DTEXF_POINT));
     for (unsigned i = 0; i < VOLUME_STRIPS; ++i) {
         const TextureCase *c = volume_case(group*VOLUME_STRIPS+i);
         if (pool == 2) {
-            TRY(c->name, IDirect3DDevice9_CreateVolumeTexture(dev, 8,8,16,0, 0, c->format,
+            TRY(c->name, IDirect3DDevice9_CreateVolumeTexture(dev, vw,vh,vd,0, 0, c->format,
                 D3DPOOL_SYSTEMMEM, &source_volume, NULL));
             if (!fill_volume_format(source_volume, c)) return FALSE;
         }
-        TRY(c->name, IDirect3DDevice9_CreateVolumeTexture(dev, 8,8,16,0, pool ? 0 : D3DUSAGE_DYNAMIC,
+        TRY(c->name, IDirect3DDevice9_CreateVolumeTexture(dev, vw,vh,vd,0, pool ? 0 : D3DUSAGE_DYNAMIC,
             c->format, pool == 1 ? D3DPOOL_MANAGED : D3DPOOL_DEFAULT, &local_volume, NULL));
         if (pool == 2) {
             TRY(c->name, IDirect3DDevice9_UpdateTexture(dev, (IDirect3DBaseTexture9 *)source_volume,
@@ -157,7 +176,7 @@ static BOOL draw_volume_formats(unsigned pass)
                 v[k].z = .5f;
                 v[k].rhw = 1.f;
                 v[k].color = 0xffffffff;
-                v[k].u = v[k].v = .75f;
+                v[k].u = v[k].v = volnpot ? .875f : .75f;
                 v[k].w = (float)(k & 1);
             }
             TRY(c->name, IDirect3DDevice9_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, v, sizeof v[0]));

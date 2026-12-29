@@ -7,13 +7,17 @@ static unsigned volume_depth9(PDD_SURFACE_LOCAL s)
     return s->lpSurfMore->ddsCapsEx.dwVolumeDepth & 65535;
 }
 
+static BOOL volume_extent9(const Display *display, unsigned n)
+{
+    return rs8_volume_extent(n) && (display->volume_npot || rs8_dimension(n));
+}
 
 static BOOL reserve_volume9(Display *display, PDD_SURFACE_LOCAL s)
 {
     DD_SURFACE_GLOBAL *g = s->lpGbl;
     unsigned depth = volume_depth9(s), format = local_format(display,s);
-    if (!display->volume || !rs8_volume_extent(depth) || !rs8_volume_extent(g->wWidth) ||
-        !rs8_volume_extent(g->wHeight) || !rs8_volume_format(format, display->volume_formats) || sample_type8(s) ||
+    if (!display->volume || !volume_extent9(display,depth) || !volume_extent9(display,g->wWidth) ||
+        !volume_extent9(display,g->wHeight) || !rs8_volume_format(format, display->volume_formats) || sample_type8(s) ||
         (s->ddsCaps.dwCaps & (DDSCAPS_3DDEVICE | DDSCAPS_FLIP | DDSCAPS_NONLOCALVIDMEM))) return FALSE;
     unsigned row = rs8_volume_row(format, g->wWidth);
     g->lPitch = rs8_block_bytes(format) ? row : (row + 15) & ~15u;
@@ -41,7 +45,10 @@ static BOOL record_volume9(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *im, 
 {
     unsigned depth = volume_depth9(s);
     unsigned w = s->lpGbl->wWidth, h = s->lpGbl->wHeight, d = depth;
-    if (!p->volume || !rs8_volume_extent(h) || !rs8_volume_extent(d)) return FALSE;
+    // A system DXT source can report width in bytes and height in
+    // blocks. Its logical extents are checked in volume_layout9.
+    if (!p->volume || !volume_extent9(p,h) || !volume_extent9(p,d) || (!p->volume_npot && !rs8_dimension(w)))
+        return FALSE;
     unsigned layout = storage && p->volume_formats ? 1 | 8 | 16 : 1;
     im->width = w;
     im->height = h;
@@ -49,17 +56,17 @@ static BOOL record_volume9(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *im, 
     im->levels = 0;
     for (;;) {
         DD_SURFACE_GLOBAL *g = s->lpGbl;
-        if (im->levels >= RS8_LODS || !texture_level(p,s,im,g->wWidth,h,pool)) return FALSE;
-        layout &= volume_layout9(im, im->levels-1, g->wWidth, h, g->lPitch);
+        if (im->levels >= RS8_LODS || !texture_level(p,s,im,g->wWidth,g->wHeight,pool)) return FALSE;
+        layout &= volume_layout9(im, im->levels-1, g->wWidth, g->wHeight, g->lPitch);
         if (!layout) return FALSE;
         // NT5 may leave the system-memory slice pitch zero. DXT uses
         // one row per four texel rows, including a final partial block.
         if ((im->format && !rs8_volume_format(im->format, p->volume_formats)) ||
             (DWORD)g->lPitch > RS8_TEXTURE_PITCH) return FALSE;
         if ((g->lSlicePitch || pool == DDSCAPS_VIDEOMEMORY) &&
-            g->lSlicePitch != (LONG)rs8_rows(im->format, h)*g->lPitch)
+            g->lSlicePitch != (LONG)rs8_rows(im->format, g->wHeight)*g->lPitch)
             return FALSE;
-        if ((w == 1 && h == 1 && d == 1) || !s->lpAttachList) break;
+        if (!s->lpAttachList || (layout == 1 && w == 1 && h == 1 && d == 1)) break;
         w = rs8_volume_dim(w,1);
         h = rs8_volume_dim(h,1);
         d = rs8_volume_dim(d,1);

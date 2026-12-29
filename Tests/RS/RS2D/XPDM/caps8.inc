@@ -277,8 +277,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             if (indexed_textures9()) out.common.TextureCaps |= D3DPTEXTURECAPS_ALPHAPALETTE;
             if (primary && primary->npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_POW2;
             if (primary && primary->volume) {
-                out.common.TextureCaps |= D3DPTEXTURECAPS_VOLUMEMAP | D3DPTEXTURECAPS_MIPVOLUMEMAP |
-                                          D3DPTEXTURECAPS_VOLUMEMAP_POW2;
+                out.common.TextureCaps |= D3DPTEXTURECAPS_VOLUMEMAP | D3DPTEXTURECAPS_MIPVOLUMEMAP;
+                if (primary->volume_npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_VOLUMEMAP_POW2;
+                else out.common.TextureCaps |= D3DPTEXTURECAPS_VOLUMEMAP_POW2;
                 out.common.MaxVolumeExtent = RS8_VOLUME_MAX;
                 out.common.VolumeTextureAddressCaps = c.TextureAddressCaps;
                 out.common.VolumeTextureFilterCaps = c.CubeTextureFilterCaps;

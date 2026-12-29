@@ -2,8 +2,14 @@
 // entirely along Z. Compare the delayed Metal draw and CPU replay with
 // analytically chosen colours after overwriting the original allocation.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static unsigned slice_value(unsigned level, unsigned slice, bool odd)
+{
+    // A step of 32 keeps the 1/32 W interpolation exact with 19 slices.
+    return 32 + level*32 + (odd ? ((3*slice + slice/8) % 5)*32 : 8*slice);
+}
+
 static void volume_program(unsigned program, unsigned mode, unsigned filter, bool replay,
-                           unsigned format, unsigned finest, bool alpha)
+                           unsigned format, unsigned finest, bool alpha, bool odd)
 {
     enum { W = 64, H = 16 };
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
@@ -42,11 +48,11 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
                             .min=filter ? 2 : 1,.mag=filter ? 2 : 1,.mip=3};
     if (filter == 2) rs8_set_levels(&map->stage, 0x3f000000, 0); // +0.5
     if (format) rs8_set_levels(&map->stage, 0, finest);
-    map->depth = 16;
+    map->depth = odd ? 19 : 16;
     map->address_w = mode;
-    map->border = 0xff101010;
+    map->border = odd ? 0xff000000 : 0xff101010;
     RS8Image *image = map->face;
-    *image = (RS8Image){.width=4,.height=2,.format=RS8_8888};
+    *image = (RS8Image){.width=odd ? 11 : 4, .height=odd ? 7 : 2, .format=RS8_8888};
     if (format) *image = (RS8Image){.width=8,.height=8,.format=format};
     unsigned at = XPDM_HEAP;
     for (unsigned i = 0; i < 5; ++i) {
@@ -83,11 +89,11 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
             at += 16;
             continue;
         }
-        unsigned w = rs8_volume_dim(4,i), h = rs8_volume_dim(2,i), dcount = 16 >> i;
+        unsigned w = rs8_volume_dim(image->width,i), h = rs8_volume_dim(image->height,i), dcount = map->depth >> i;
         unsigned pitch = 4*w + 12;
         assert(rs8_append_level(image, at, pitch));
         for (unsigned z = 0; z < dcount; ++z) {
-            unsigned value = 32 + i*32 + 8*z;
+            unsigned value = slice_value(i,z,odd);
             for (unsigned y = 0; y < h; ++y) {
                 for (unsigned x = 0; x < w; ++x) d.pixels[at/4+x] = 0xff000000 | value*0x10101;
                 at += pitch;
@@ -95,8 +101,8 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
         }
         at += 16;
     }
-    assert(rs8_volume_valid(image, 16, XPDM_HEAP, at-16));
-    assert(!rs8_volume_valid(image, 16, XPDM_HEAP, at-17));
+    assert(rs8_volume_valid(image, map->depth, XPDM_HEAP, at-16));
+    assert(!rs8_volume_valid(image, map->depth, XPDM_HEAP, at-17));
     RS8Vertex v[6];
     RS8PSFace extra[2] = {0};
     uint32_t seed = state;
@@ -121,7 +127,7 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
         float z = x / (filter == 2 ? 4.f : 32.f) - .5f;
         unsigned expected = 0;
         for (unsigned i = filter == 2 ? 2 : 0; i <= (filter == 2 ? 3u : 0u); ++i) {
-            int n = 16 >> i;
+            int n = (odd ? 19 : 16) >> i;
             float coord = z*n - (filter ? .5f : 0.f);
             int first = (int)floorf(coord);
             float sum = 0;
@@ -134,7 +140,7 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
                 }
                 if (mode == 5 && k < 0) k = -1 - k;
                 if (mode == 3 || mode == 5) k = k < 0 ? 0 : k < n ? k : n-1;
-                float value = k < 0 || k >= n ? 16 : 32 + 32*i + 8*k;
+                float value = k < 0 || k >= n ? (odd ? 0 : 16) : slice_value(i,k,odd);
                 float t = coord - first;
                 sum += value * (!filter ? 1.f : j ? t : 1.f-t);
             }
@@ -171,7 +177,7 @@ static void volume_formats(void)
     for (unsigned f = RS8_565; f < RS8_SNORM_END; ++f) {
         if (!rs8_volume_format(f,1)) continue;
         for (unsigned i = 0; i < 20; ++i) {
-            volume_program(3, 3, 0, i >= 10, f, i%5, (i/5)&1);
+            volume_program(3, 3, 0, i >= 10, f, i%5, (i/5)&1, false);
             ++runs;
         }
     }
