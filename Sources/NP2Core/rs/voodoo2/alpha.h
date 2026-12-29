@@ -19,14 +19,40 @@ static inline bool v2_alpha_valid(uint32_t path, uint32_t mode, bool textured, b
     return v2_blend_factor((mode >> 8) & 15) && v2_blend_factor((mode >> 12) & 15);
 }
 
+// The alpha mask and colour key see the selected inputs before
+// lighting and inversion. The alpha function sees the combined alpha.
+static inline unsigned v2_iter_alpha(const V2Card *c, int dx, int dy)
+{
+    int64_t a = v2_plane(c, V2_A, dx, dy, 12);
+    return a < 0 ? 0 : a > 255 ? 255 : (unsigned)a;
+}
+
+static inline unsigned v2_other_alpha(const V2Card *c, unsigned texture, unsigned iterated)
+{
+    unsigned sel = (c->reg[V2_COLOR_PATH/4] >> 2) & 3;
+    return sel == 1 ? texture : sel == 2 ? c->reg[V2_COLOR1/4] >> 24 : iterated;
+}
+
+// CVG §§5.28-29. Both limit values are included before the optional
+// per-channel inversion. Bit 27 selects the union of prohibited values.
+static inline bool v2_chroma_match(const V2Card *c, uint32_t rgb)
+{
+    uint32_t lo = c->reg[V2_CHROMA_KEY/4], hi = c->reg[V2_CHROMA_RANGE/4];
+    if (!(hi & (1u << 28))) return ((rgb ^ lo) & 0xffffff) == 0;
+    unsigned reject = (hi >> 24) & 7;
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned k = 8*i, v = (rgb >> k) & 255;
+        if (v >= ((lo >> k) & 255) && v <= ((hi >> k) & 255)) reject ^= 1u << i;
+    }
+    return (hi & (1u << 27)) ? reject != 0 : reject == 7;
+}
+
 static inline unsigned v2_alpha_source(const V2Card *c, unsigned texture, int dx, int dy)
 {
     uint32_t path = c->reg[V2_COLOR_PATH / 4];
-    int64_t a = v2_plane(c, V2_A, dx, dy, 12);
-    unsigned iterated = a < 0 ? 0 : a > 255 ? 255 : (unsigned)a;
+    unsigned iterated = v2_iter_alpha(c, dx, dy);
     unsigned local = path & 32 ? c->reg[V2_COLOR0 / 4] >> 24 : iterated;
-    unsigned sel = (path >> 2) & 3;
-    unsigned other = sel == 1 ? texture : sel == 2 ? c->reg[V2_COLOR1 / 4] >> 24 : iterated;
+    unsigned other = v2_other_alpha(c, texture, iterated);
     unsigned m = (path >> 19) & 7;
     unsigned factor = m == 0 ? 0 : m == 2 ? other : m == 4 ? texture : local;
     if (!(path & (1u << 22))) factor ^= 255;

@@ -20,7 +20,7 @@ enum {
     V2_BLT_CMD = 0x2f8, V2_Z_BIAS = 1 << 16, V2_Y_FLIP = 1 << 17,
     V2_ALPHA_PLANES = 1 << 18, V2_DITHER_SUB = 1 << 19,
     V2_COMPARE_ZA = 1 << 20,
-    V2_FOG_TABLE = 0x160,
+    V2_CHROMA_KEY = 0x134, V2_CHROMA_RANGE = 0x138, V2_FOG_TABLE = 0x160,
     V2_CMD_BASE = 0x1e0, V2_CMD_BUMP = 0x1e4, V2_CMD_READ = 0x1e8,
     V2_CMD_MIN = 0x1ec, V2_CMD_MAX = 0x1f0, V2_CMD_DEPTH = 0x1f4, V2_CMD_HOLES = 0x1f8,
     V2_INIT0 = 0x210, V2_INIT1 = 0x214, V2_INIT2 = 0x218, V2_INIT6 = 0x248,
@@ -34,6 +34,7 @@ enum {
     V2_INIT7 = 0x24c, V2_EN = 1 << 8, V2_OFFSCREEN = 1 << 9, V2_MANUAL = 1 << 10,
     V2_CMD = 0x200000, V2_SWIZZLE = 1 << 18, V2_PCI_FIFO = 1 << 1,
     V2_LFB = 0x400000, V2_TEX = 0x800000, V2_TMU_APERTURE = 0x200000,
+    V2_CHROMA = 1 << 1, V2_ALPHA_MASK = 1 << 13,
     V2_STIPPLE_ENABLE = 1 << 2, V2_STIPPLE_PATTERN = 1 << 12,
     V2_RGB = 1 << 9, V2_BACK = 1 << 14, V2_SLI = 1 << 23, V2_SYNC = 3 << 9, V2_MASTER = 1 << 8,
     V2_USE_W = 1 << 3, V2_TEST_Z = 1 << 4, V2_LT = 1 << 5, V2_EQ = 1 << 6, V2_GT = 1 << 7, V2_WRITE_Z = 1 << 10,
@@ -345,7 +346,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     if (aux && (fbz & V2_TEST_Z)) return false;
     bool adjust = (fbz & V2_DITHER_SUB) != 0;
     fbz &= ~(V2_Z_BIAS | V2_ALPHA_PLANES | V2_DITHER_SUB);
-    if (fbz & ~(V2_STIPPLE_ENABLE | V2_STIPPLE_PATTERN | V2_RGB | V2_BACK | V2_Y_FLIP |
+    if (fbz & ~(V2_CHROMA | V2_ALPHA_MASK | V2_STIPPLE_ENABLE | V2_STIPPLE_PATTERN | V2_RGB | V2_BACK | V2_Y_FLIP |
                 1u | V2_DITHER | V2_SMALL | V2_USE_W |
                 V2_TEST_Z | V2_LT | V2_EQ | V2_GT | V2_WRITE_Z | V2_COMPARE_ZA))
         return false;
@@ -397,10 +398,19 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         flat = v2_tex_config(c);
         path = 2;
     }
+    bool chroma = triangle && (fbz & V2_CHROMA);
+    bool alpha_mask = triangle && (fbz & V2_ALPHA_MASK);
+    uint32_t raw = c->reg[V2_COLOR_PATH/4];
+    unsigned rgb_sel = chroma ? (raw & 3) : 0;
+    unsigned a_sel = alpha_mask ? ((raw >> 2) & 3) : 0;
+    bool test_texture = rgb_sel == 1 || a_sel == 1;
+    if (rgb_sel == 3 || a_sel == 3 ||
+        (test_texture && (!(raw & (1u << 27)) || (c->trex[0][1] & (1u << 18))))) return false;
+    bool sample = path == V2_TEX_COLOR || test_texture;
     unsigned alpha = c->reg[V2_ALPHA / 4];
     unsigned fog = triangle && (c->reg[V2_FOG/4] & V2_FOG_ENABLE) ? c->reg[V2_FOG/4] : 0;
     bool blend = triangle && (aux || (alpha & 17));
-    if (blend && !v2_alpha_valid(c->reg[V2_COLOR_PATH / 4], alpha, path == V2_TEX_COLOR, aux))
+    if (blend && !v2_alpha_valid(raw, alpha, sample, aux))
         return false;
     if (blend && !aux && path == 2 && v2_opaque_constant(c, alpha)) blend = false;
     uint16_t solid = v2_rgb(flat);
@@ -419,7 +429,8 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
             if (y < ymin) ymin = y;
             if (y > ymax) ymax = y;
         }
-        if (path == V2_TEX_COLOR) {
+        if (path != V2_TEX_COLOR && path != 0 && path != 2) return false;
+        if (sample) {
             unit = (c->mode[0] & 0x001ff000) == 0;
             if (!v2_tex_setup(c, unit, v)) return false;
             unsigned lod = c->lod[unit], low = lod & 63, high = (lod >> 6) & 63;
@@ -433,7 +444,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                 if (!v2_mip_level(c, unit, index, &level)) return false;
                 map = &level;
             }
-        } else if (path != 0 && path != 2) return false;
+        }
         int64_t area = v2_side(v[0], v[1], v[2]);
         if (!area || xmax <= 0 || ymax <= 0) return true;
         if ((cmd >> 31) != (area < 0)) return false;
@@ -452,10 +463,10 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
     bool rotate = triangle && !(fbz & V2_STIPPLE_PATTERN);
     uint32_t stipple = c->reg[V2_STIPPLE/4];
 #ifdef V2_BATCH
-    if (v2_collect) return !fog && !aux && !blend && !(mask && rotate) &&
+    if (v2_collect) return !chroma && !alpha_mask && !fog && !aux && !blend && !(mask && rotate) &&
                            v2_record(c, &s, triangle ? v : NULL);
 #endif
-    unsigned pixels = 0, alpha_fail = 0, masked = 0;
+    unsigned pixels = 0, chroma_fail = 0, alpha_fail = 0, masked = 0;
     uint64_t rejected = c->rejected;
     unsigned origin = c->reg[V2_INIT3/4] >> 22;
     unsigned phase = s.phase ^ ((fbz & V2_Y_FLIP) && s.step == 2 && (origin & 1));
@@ -468,7 +479,7 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         int y16 = (int)line * 16 + 8;
         if (triangle && !v2_span(v, y16, &first, &end)) continue;
         pixels += end - first;
-        if (blend || mask || fog) {
+        if (blend || mask || fog || chroma || alpha_mask) {
             uint16_t *z = depth ? c->frame + v2_index(&s, 2, 0, y) : NULL;
             for (unsigned x = first; x < end; ++x) {
                 if (mask) {
@@ -491,7 +502,18 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
                         continue;
                     }
                 }
-                uint32_t texel = path == V2_TEX_COLOR ? v2_sample(c, unit, dx, dy, map) : 0;
+                uint32_t texel = sample ? v2_sample(c, unit, dx, dy, map) : 0;
+                if (chroma) {
+                    uint32_t key = rgb_sel == 1 ? texel : rgb_sel == 2 ? c->reg[V2_COLOR1/4] : v2_shade(c, dx, dy);
+                    if (v2_chroma_match(c, key)) {
+                        ++chroma_fail;
+                        continue;
+                    }
+                }
+                if (alpha_mask && !(v2_other_alpha(c, texel >> 24, v2_iter_alpha(c, dx, dy)) & 1)) {
+                    ++alpha_fail;
+                    continue;
+                }
                 unsigned a = blend ? v2_alpha_source(c, texel >> 24, dx, dy) : 255;
                 if (blend && !v2_alpha_pass(alpha, a)) {
                     ++alpha_fail;
@@ -578,8 +600,9 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         c->reg[V2_STIPPLE/4] = mask ? stipple : v2_stipple_advance(stipple, pixels);
     }
     unsigned zfail = (unsigned)(c->rejected - rejected);
+    if (chroma_fail) v2_count(c, V2_CHROMA_FAIL, chroma_fail);
     if (alpha_fail) v2_count(c, V2_ALPHA_FAIL, alpha_fail);
-    v2_count_pixels(c, triangle ? pixels : 0, zfail, pixels - masked - zfail - alpha_fail);
+    v2_count_pixels(c, triangle ? pixels : 0, zfail, pixels - masked - zfail - chroma_fail - alpha_fail);
     if (c->fragments != before) ++c->generation[buf];
     return true;
 }
@@ -678,7 +701,7 @@ static bool v2_issue(V2Card *c, unsigned off, uint32_t val)
     case V2_BLT_CMD: return v2_sgram_fill(c, val);
     case V2_BLT_DST: case V2_BLT_SIZE: case V2_BLT_COLOR:
     case V2_FOG: case V2_ALPHA: case V2_FOG_COLOR: case V2_STIPPLE: case V2_COLOR0:
-    case 0x134: case 0x138: case V2_CLUT: break;
+    case V2_CHROMA_KEY: case V2_CHROMA_RANGE: case V2_CLUT: break;
     case V2_FILL: return v2_draw(c, false, val);
     case V2_TRI: return v2_draw(c, true, val);
     case V2_SWAP:

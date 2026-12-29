@@ -235,6 +235,7 @@ static void direct_test(void)
     posted_test(card);
     constant_probes(card);
     auxiliary_probes(card);
+    chroma_probes(card);
     lfb_probes(card);
     fog_probes(card);
     uint32_t x = 42;
