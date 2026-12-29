@@ -457,6 +457,51 @@ static void pixel_draw14(ND2 *d)
     memcpy(ram + 0xff1, &upper, sizeof upper);
     assert(pixel_issue(d, &call) == ND2_INVALID && d->gpu[center] == 0xf800);
     puts("RS-GPU ps_1_4: t5, sampler 4, replacement depth and cross-page program OK");
+    // Layer counts and coordinate sets are independent. Project the
+    // last pair through a two-component divide in an unaligned packet.
+    upper.maps[1] = 0x5f01;
+    RS8Cascade8 eight = {.pair={upper,upper}};
+    eight.pair[1].extra[0].layer.stage.coord = 6;
+    eight.pair[1].extra[1].layer.stage.coord = 7;
+    q->op = RS8_CASCADE8;
+    call.vertex.binding.layers = 8;
+    memcpy(ram + 0xff1, &eight, sizeof eight);
+    assert(pixel_issue(d, &call) == ND2_INVALID); // still FVF_TEX6
+    float extended[4][20] = {0};
+    q->stride = sizeof *extended;
+    q->bytes = sizeof extended;
+    q->fvf = 0x804;
+    for (unsigned i = 0; i < 4; ++i) {
+        memcpy(extended[i], vertices[i], sizeof vertices[i]);
+        extended[i][16] = .75f;
+        extended[i][17] = 1.f;
+        extended[i][18] = .25f;
+        extended[i][19] = .375f;
+    }
+    memcpy(ram + 0x1c01, extended, sizeof extended);
+    assert(pixel_issue(d, &call) == ND2_OK && d->gpu[center] == 0xf800);
+    call.vertex.binding.layers = 7;
+    assert(pixel_issue(d, &call) == ND2_OK && d->gpu[center] == 0x7e0);
+    call.vertex.binding.layers = 9;
+    assert(pixel_issue(d, &call) == ND2_INVALID);
+    call.vertex.binding.layers = 6;
+    assert(pixel_issue(d, &call) == ND2_INVALID);
+    call.vertex.binding.layers = 8;
+    call.pixel.cubes = RS8_PS_PROJECTED;
+    eight.pair[1].extra[1].transform = 0x102;
+    memcpy(ram + 0xff1, &eight, sizeof eight);
+    d->gpu[center] = 0;
+    assert(pixel_issue(d, &call) == ND2_OK && d->gpu[center] == 0x7e0);
+    eight.pair[1].extra[1].transform = 0x101;
+    memcpy(ram + 0xff1, &eight, sizeof eight);
+    assert(pixel_issue(d, &call) == ND2_INVALID);
+    eight.pair[1].extra[1].transform = 0;
+    eight.pair[1].maps[1] = 0x5ffe;
+    memcpy(ram + 0xff1, &eight, sizeof eight);
+    assert(pixel_issue(d, &call) == ND2_INVALID);
+    call.vertex.binding.layers = 7;
+    assert(pixel_issue(d, &call) == ND2_OK);
+    puts("RS-GPU: fixed stages 6 and 7, coordinate sets and projection OK");
 }
 
 static void pixel_draw(ND2 *d, V2Card *pair, unsigned cards)

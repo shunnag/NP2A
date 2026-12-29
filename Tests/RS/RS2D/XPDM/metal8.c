@@ -1241,6 +1241,7 @@ static bool checked_complete(void)
 #undef rs8_metal_complete
 #include "test-metal-ps8.inc"
 #include "test-metal-h5.inc"
+#include "test-metal-fixed8.inc"
 #include "test-metal-ps20.inc"
 #include "test-metal-ps30.inc"
 #include "test-metal-fprt.inc"
@@ -1598,6 +1599,8 @@ int main(void)
     puts("RS-GPU sparse clipped colors, fixed / PS 1.1 / 2.0 / 2.a derivatives, capacity and replay exact");
     puts("RS-GPU sparse colors: 136 cases, 3342336 pixels exact on Metal, compute and replay");
     for (unsigned mode = 0; mode < 4; ++mode) h5_combiner(mode & 1, mode & 2);
+    for (unsigned mode = 0; mode < 4; ++mode) fixed_eight(mode & 1, mode & 2);
+    puts("RS-GPU seven and eight fixed stages: Metal, compute and replay OK");
     pixel_programs(1, false, false, false, false);
     pixel_programs(2, false, false, false, false);
     pixel_programs(2, true, false, false, false);

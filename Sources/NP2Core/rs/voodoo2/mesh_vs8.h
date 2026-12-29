@@ -317,7 +317,7 @@
                                            float4(0.f), &shaderDepth, rs8_phase(uint(v.position.x), uint(v.position.y)))) return pixel;
                 } else {
                     float4 levels = 0.f, grad[6] = {};
-                    float2 upper = 0.f;
+                    float4 upper = 0.f;
                     for (uint j = 0; j < ps->program.addressing; ++j) {
                         device const RS8PSMap &map = ps->map[j];
                         if (!rs8_ps14_vary(&map)) continue;

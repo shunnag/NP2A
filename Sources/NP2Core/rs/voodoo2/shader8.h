@@ -262,6 +262,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint projection, legacy_steps;
         float4 constants[8];
     };
+    enum { RS8_FIXED_WIDE = 3 };
     struct RS8PS20State {
         RS8PSState base;
         float4 constants[32];
@@ -558,7 +559,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (s.fog == 1) second.w = ramp;
         }
         if (ps) {
-            bool wide = hasPS20 && ps->model20;
+            bool wide = hasPS20 && ps->model20 && ps->model20 != RS8_FIXED_WIDE;
             float4 weights = float4(pixel, 0.f);
             float4 step = float4(0.f);
             if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, pixel, xy, basis);
@@ -593,7 +594,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 if (!rs8_ps20_shade(ram, state, uv + (index - m.first), weights, &src, second,
                                         !affine, step, &shaderDepth, colors, extra, &written, fp)) return 4;
             } else {
-                auto uv = reinterpret_cast<device const RS8PSFace *>(ps + 1);
+                auto uv = ps->model20 == RS8_FIXED_WIDE ?
+                    reinterpret_cast<device const RS8PSFace *>(reinterpret_cast<device const RS8PS20State *>(ps)->inst) :
+                    reinterpret_cast<device const RS8PSFace *>(ps + 1);
                 if (!rs8_ps_fragment_at(ram, ps, uv + (index - m.first), weights, &src, second,
                                         !affine, step, &shaderDepth, rs8_phase(xy.x, xy.y))) return 4;
             }

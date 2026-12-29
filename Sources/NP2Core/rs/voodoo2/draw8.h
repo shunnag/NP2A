@@ -860,7 +860,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 if (!affine) w *= (RS8Color){v[0].rw, v[1].rw, v[2].rw, 0};
                 float depth = 0.f;
                 int keep;
-                if (ps->model20) {
+                if (ps->model20 && ps->model20 != RS8_FIXED_WIDE) {
                     const RS8PS20State *wide = (const RS8PS20State *)ps;
                     RS8PS20Steps colors = {0};
                     if (wide->helpers) colors = rs8_ps20_colors(color[1]-color[0], color[2]-color[0],
@@ -1122,7 +1122,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     bool dual = q.op == RS8_DUAL || q.op == RS8_DUAL_MODEL || env || triple;
     bool program = q.op == RS8_VS_DRAW;
     bool pixel = q.op == RS8_PS_DRAW || q.op == RS8_PS_CASCADE ||
-                 q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_PS20_DRAW;
+                 q.op == RS8_PS14_DRAW || q.op == RS8_CASCADE6 || q.op == RS8_CASCADE8 || q.op == RS8_PS20_DRAW;
     bool drawing = pixel || program || dual || q.op == RS8_DRAW || q.op == RS8_MODEL;
     bool smooth = drawing && (q.primitive & RS8_LINE_AA);
     if (smooth) q.primitive &= ~RS8_LINE_AA;
@@ -1260,6 +1260,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             rs8_flush();
     }
     switch (q.op) {
+    case RS8_CASCADE8:
     case RS8_CASCADE6:
     case RS8_PS20_DRAW:
     case RS8_PS14_DRAW:

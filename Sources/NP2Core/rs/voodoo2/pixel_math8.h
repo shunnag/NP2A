@@ -191,13 +191,20 @@ static inline float rs8_map_lod(PS_SHARED const RS8PSMap *m, RS8Color g)
     return rs8_footprint_lod(x > y ? x : y);
 }
 
+// Fixed stages 6 and 7 follow the same layout as the upper ps_2_0
+// samplers. A dependent read from stage 5 crosses that boundary.
+static inline PS_SHARED const RS8PSMap *rs8_fixed_map(PS_SHARED const RS8PSState *m, unsigned unit)
+{
+    return unit < 6 ? m->map + unit : ((PS_SHARED const RS8PS20State *)m)->extra + (unit - 6);
+}
+
 // A legacy tex instruction or an unmodified cascade stage samples the
 // interpolated direction. Dependent instructions may replace it entirely.
 static inline int rs8_direct_cube(PS_SHARED const RS8PSState *m, unsigned j)
 {
     if (!(m->cubes & (1u << j))) return 0;
     if (!m->program.count)
-        return !j || (m->map[j-1].stage.color != 22 && m->map[j-1].stage.color != 23);
+        return !j || (rs8_fixed_map(m, j-1)->stage.color != 22 && rs8_fixed_map(m, j-1)->stage.color != 23);
     for (unsigned k = 0; k < m->program.addressing; ++k) {
         PS_SHARED const RS8PSInstruction *i = m->program.inst + k;
         if (i->op == 66 && (i->dst & 255) == j + 2) return 1;
@@ -242,12 +249,12 @@ static inline RS8Color rs8_bump_coord(PS_SHARED const RS8PSMap *s, RS8Color coor
     return coordinate;
 }
 
-// Indexed and projected draws use the same texture cascade. Five
-// or six stages use the upper pair of LOD values. A bump changes only
+// Indexed and projected draws use the same texture cascade. Stages
+// 4..7 use the upper LOD vector. A bump changes only
 // the next address. Sample both helper lanes with the original filter
 // and measure their displaced coordinates before cube/volume filtering.
 static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED const RS8PSState *m,
-                                 PS_LOCAL RS8Color *tc, RS8Color lod, PS_LOCAL const RS8Color *grad, RS8UV high,
+                                 PS_LOCAL RS8Color *tc, RS8Color lod, PS_LOCAL const RS8Color *grad, RS8Color high,
                                  PS_LOCAL RS8Color *src, RS8Color secondary,
                                  PS_LOCAL const RS8Color *across, PS_LOCAL const RS8Color *down)
 {
@@ -257,7 +264,7 @@ static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED c
     float light = 1.f, bump_lod = 0.f;
     int displaced = 0;
     for (unsigned j = 0; j < m->program.addressing; ++j) {
-        PS_SHARED const RS8PSMap *s = m->map + j;
+        PS_SHARED const RS8PSMap *s = rs8_fixed_map(m, j);
         int cube = m->cubes & (1u << j);
         RS8Color g = displaced ? bump_grad : grad[j];
         float level = displaced ? bump_lod : j < 4 ? lod[j] : high[j-4];
@@ -273,7 +280,7 @@ static inline int rs8_ps_cascade(PS_SHARED const unsigned char *ram, PS_SHARED c
                 RS8Color y = rs8_legacy_sample(ram, s, cube, down[j], level, g, 1.f);
                 x = rs8_bump_coord(s, across[j+1], x);
                 y = rs8_bump_coord(s, down[j+1], y);
-                bump_lod = rs8_dependent_lod(s + 1, m->cubes & (2u << j), tc[j+1], x, y, &bump_grad);
+                bump_lod = rs8_dependent_lod(rs8_fixed_map(m, j+1), m->cubes & (2u << j), tc[j+1], x, y, &bump_grad);
                 displaced = 1;
             }
             if (op == 23) light = PS_LIMIT(t * s->bump[4] + s->bump[5], 0.f, 1.f).z;
@@ -368,7 +375,7 @@ static inline int rs8_ps_pixel_lanes(PS_SHARED const unsigned char *ram, PS_SHAR
         return true;
     }
     if (!m->program.count) {
-        RS8UV high = {0.f, 0.f};
+        RS8Color high = PS_SPLAT(0.f);
         return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary,
                               adj ? adj[0].t : 0, adj ? adj[1].t : 0);
     }
@@ -470,9 +477,9 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
     PS_MATH
     if (!PS_DIRECT && m->program.phase14 && m->program.count)
         return rs8_ps14_fragment(ram, m, f, weights, src, secondary, perspective, step, depth, phase);
-    RS8Color tc[6], grad[6];
+    RS8Color tc[8], grad[8];
     RS8Color lod = f->lod;
-    RS8UV high = {0.f, 0.f};
+    RS8Color high = PS_SPLAT(0.f);
     int wide = !PS_DIRECT && m->program.phase14;
     for (unsigned j = 0; j < (wide ? m->program.addressing : 4u); ++j) {
         tc[j] = rs8_ps14_coord(f, j, weights, perspective, step, 0);
@@ -480,7 +487,7 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
         unsigned count = (m->projection >> (3*j)) & 7u;
         int cube = !PS_DIRECT && rs8_direct_cube(m, j);
         if (!PS_DIRECT && (count || cube)) {
-            PS_SHARED const RS8PSMap *map = m->map + j;
+            PS_SHARED const RS8PSMap *map = rs8_fixed_map(m, j);
             if (count) tc[j] = rs8_project_texture(tc[j], count);
             // Divide the neighbours before measuring the footprint:
             // q may vary even for a triangle with constant RHW.
@@ -504,7 +511,7 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
             continue;
         }
         if (m->program.samples & (1u << j)) {
-            PS_SHARED const RS8PSMap *map = m->map + j;
+            PS_SHARED const RS8PSMap *map = rs8_fixed_map(m, j);
             int aniso = !PS_DIRECT && PS_MIN_FILTER(map->stage) > 3;
             if ((wide || perspective || (aniso && map->depth)) && rs8_ps14_vary(map)) {
                 float level = rs8_ps_lod(map, step, f->v[0].t[j], f->v[1].t[j], f->v[2].t[j], grad + j);
@@ -518,7 +525,7 @@ static inline int rs8_ps_fragment_at(PS_SHARED const unsigned char *ram, PS_SHAR
     lod.y = rs8_mip_lod(m->map[1].stage.v, lod.y, phase);
     if (wide) {
         if (!m->legacy_steps) return rs8_ps_cascade(ram, m, tc, lod, grad, high, src, secondary, 0, 0);
-        RS8Color adjacent[2][6];
+        RS8Color adjacent[2][8];
         for (unsigned j = 0; j < m->program.addressing; ++j) {
             if (!((m->legacy_steps | (m->legacy_steps << 1)) & (1u << j))) continue;
             unsigned count = (m->projection >> (3*j)) & 7u;

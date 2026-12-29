@@ -101,7 +101,7 @@ static inline bool nd2_features4(uint32_t value, uint32_t bits)
 // Negotiate each texture shape separately. Older hosts may support
 // 2D gradients alone, or both 2D and cube gradients without volumes.
 enum { ND2_FEATURE_TAG5 = 0x52350000, ND2_CUBE_ANISOTROPY = 1, ND2_VOLUME_ANISOTROPY = 2, ND2_COORD_WRAP = 4,
-       ND2_COORD_WRAP_SM3 = 8, ND2_GLIDE_COMBINE = 16 };
+       ND2_COORD_WRAP_SM3 = 8, ND2_GLIDE_COMBINE = 16, ND2_FIXED8 = 32 };
 
 static inline bool nd2_features5(uint32_t value, uint32_t bits)
 {

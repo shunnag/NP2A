@@ -20,8 +20,9 @@ typedef struct {
     unsigned projection, legacy_steps;
     RS8Color constants[8];
 } RS8PSState;
-// Only ps_2_0 and later pay for the larger register file, instructions and
-// independent samplers. Keep the old prefix for geometry and replay.
+// Seven and eight fixed stages reuse the wide coordinate and image
+// layout with no instructions. The legacy six-stage prefix is unchanged.
+enum { RS8_FIXED_WIDE = 3 };
 typedef struct {
     RS8PSState base;
     RS8Color constants[RS8_PS20_CONSTANTS];
@@ -84,13 +85,13 @@ static inline RS8Color rs8_filter_grad(const uint8_t *ram, const RS8Image *im, c
 // neighbours for reads whose mip level or min/mag choice can vary.
 static inline unsigned rs8_legacy_steps(const RS8PSState *ps)
 {
-    if (ps->model20) return 0;
+    if (ps->model20 && ps->model20 != RS8_FIXED_WIDE) return 0;
     unsigned mask = 0;
     if (!ps->program.count) {
         // Cascades have no program. Mark each bump source that can
         // change the LOD or min/mag filter of the following sampler.
         for (unsigned j = 0; j + 1 < ps->program.addressing; ++j)
-            if (rs8_bump(ps->map[j].stage.color) && rs8_ps14_vary(ps->map + j + 1))
+            if (rs8_bump(rs8_ps_map(ps, j)->stage.color) && rs8_ps14_vary(rs8_ps_map(ps, j+1)))
                 mask |= 1u << j;
         return mask;
     }

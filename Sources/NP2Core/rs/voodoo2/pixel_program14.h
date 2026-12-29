@@ -14,6 +14,11 @@ typedef struct {
     RS8Second extra[2];
 } RS8PSUpper;
 
+// Only RS8_CASCADE8 reads a second pair of fixed stages. Older packets
+// keep their original size even when sent to an eight-stage device.
+typedef struct { RS8PSUpper pair[2]; } RS8Cascade8;
+_Static_assert(sizeof(RS8Cascade8) <= 4096, "RS-GPU eight-stage transport");
+
 // Separate from the 96-word code array. The first four samplers and
 // all eight constants retain their locations in the old draw packet.
 typedef struct {
