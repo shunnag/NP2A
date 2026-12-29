@@ -148,8 +148,10 @@ const char *WINAPI grGetString(unsigned id)
                                 &caps);
         }
         // Keep each returned pointer valid even across resizes and re-queries.
-#define GLIDE_EXTENSIONS(extra) "PALETTE6666" extra, "TEXMIRROR PALETTE6666" extra, \
-                                "PALETTE6666 CHROMARANGE" extra, "TEXMIRROR PALETTE6666 CHROMARANGE" extra
+        // MesaFX searches for " NAME " including both spaces, even
+        // for the first and last token. Use the Glide 3 H5 convention.
+#define GLIDE_EXTENSIONS(extra) " PALETTE6666" extra " ", " TEXMIRROR PALETTE6666" extra " ", \
+                                " PALETTE6666 CHROMARANGE" extra " ", " TEXMIRROR PALETTE6666 CHROMARANGE" extra " "
 #define GLIDE_DISPLAY(extra) GLIDE_EXTENSIONS(extra), GLIDE_EXTENSIONS(" FOGCOORD" extra), \
                              GLIDE_EXTENSIONS(" TEXCHROMA" extra), GLIDE_EXTENSIONS(" FOGCOORD TEXCHROMA" extra)
         static const char *const names[] = { GLIDE_DISPLAY(""), GLIDE_DISPLAY(" GETGAMMA") };

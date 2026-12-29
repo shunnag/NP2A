@@ -48,7 +48,8 @@ static HMODULE load_mesa(void)
 }
 
 enum {
-    COUNT = 14,
+    COUNT = 18,
+    MIRRORED_REPEAT_ARB = 0x8370,
     RED = 0xf800,
     GREEN = 0x07e0,
     BLUE = 0x001f,
@@ -68,9 +69,14 @@ static unsigned refcolor(unsigned i, unsigned x, unsigned y)
         if (x >= 3 * W / 8 && x < 7 * W / 8 && y >= H / 8 && y < 5 * H / 8) return RED;
         return BLUE;
     case 2:
-    case 3: {
+    case 3:
+    case 13: case 14: case 15: case 16: {
         static const WORD colors[] = {RED, GREEN, CYAN, YELLOW};
-        unsigned index = ((x * 4 / W) & 1) + (((y * 4 / H) & 1) << 1);
+        unsigned u = x * 4 / W, v = y * 4 / H;
+        // Two texels per period. Only the odd periods reverse the pair.
+        if ((i == 13 && u >= 2) || (i == 15 && u < 2)) u ^= 1;
+        if ((i == 14 && v >= 2) || (i == 15 && v < 2)) v ^= 1;
+        unsigned index = (u & 1) + 2 * (v & 1);
         return i == 3 && (index == 1 || index == 2) ? BLUE : colors[index];
     }
     case 4:
@@ -90,7 +96,7 @@ static unsigned refcolor(unsigned i, unsigned x, unsigned y)
     case 12:
         return x >= 13 && x < W - 5 && y >= 9 && y < 51 ? MAGENTA : BLUE;
     case 7:
-    case 13:
+    case 17:
         return x >= W / 8 && x < 7 * W / 8 && y >= H / 4 && y < 3 * H / 4
                    ? x < W / 2 ? (y < H / 2 ? RED : CYAN) : (y < H / 2 ? GREEN : YELLOW)
                    : BLUE;
@@ -99,6 +105,19 @@ static unsigned refcolor(unsigned i, unsigned x, unsigned y)
     }
 }
 static const DWORD tex[] = {0xff0000ff, 0xff00ff00, 0xffffff00, 0xff00ffff};
+static BOOL has_mirrored_repeat(const GLubyte *list)
+{
+    static const char name[] = "GL_ARB_texture_mirrored_repeat";
+    while (list && *list) {
+        while (*list == ' ') ++list;
+        unsigned n = 0;
+        while (name[n] && name[n] == list[n]) ++n;
+        if (!name[n] && (!list[n] || list[n] == ' ')) return TRUE;
+        while (*list && *list != ' ') ++list;
+    }
+    return FALSE;
+}
+
 static BOOL probe(HMODULE m)
 {
 #define BIND(ret, name, ...)                                                                           \
@@ -193,6 +212,8 @@ static BOOL probe(HMODULE m)
     const GLubyte *s = pglGetString(GL_RENDERER);
     if (!s) goto quit;
     lstrcpynA(info, (const char *)s, sizeof info);
+    stage("GL_ARB_texture_mirrored_repeat");
+    if (!has_mirrored_repeat(pglGetString(GL_EXTENSIONS))) goto quit;
     // Keep the system pointer visible over alternating pages until
     // the final swap. It must never contaminate the GL back buffer.
     SetCursorPos(110, 220);
@@ -232,7 +253,7 @@ static BOOL probe(HMODULE m)
         case 2:
         case 3:
         case 7:
-        case 13:
+        case 17:
             pglEnable(GL_TEXTURE_2D);
             if (i == 2) {
                 pglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -244,13 +265,32 @@ static BOOL probe(HMODULE m)
                 pglEnable(GL_ALPHA_TEST);
                 pglAlphaFunc(GL_GREATER, .5f);
             }
-            if (i == 7 || i == 13)
+            if (i == 7 || i == 17)
                 QUAD(W / 8, H / 4, 7 * W / 8, 3 * H / 4, 0, 1);
             else
                 QUAD(0, 0, W, H, 0, 2);
             pglDisable(GL_ALPHA_TEST);
             pglDisable(GL_TEXTURE_2D);
             break;
+        case 13: case 14: case 15: case 16: {
+            // Test each wrap axis, both on negative coordinates, then
+            // restore ordinary repeat without reloading the texture.
+            unsigned axes = i-12;
+            pglEnable(GL_TEXTURE_2D);
+            pglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, (axes & 1) ? MIRRORED_REPEAT_ARB : GL_REPEAT);
+            pglTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, (axes & 2) ? MIRRORED_REPEAT_ARB : GL_REPEAT);
+            if (i == 15) {
+                pglMatrixMode(GL_TEXTURE);
+                pglTranslatef(-1, -1, 0);
+            }
+            QUAD(0, 0, W, H, 0, 2);
+            if (i == 15) {
+                pglLoadIdentity();
+                pglMatrixMode(GL_MODELVIEW);
+            }
+            pglDisable(GL_TEXTURE_2D);
+            break;
+        }
         case 4:
             pglEnable(GL_SCISSOR_TEST);
             pglScissor(19, 11, W - 72, H - 132);

@@ -27,7 +27,7 @@ Scripts/build-rs-mesafx --llvm-mingw "$llvm" --mesa "$mesa" --output "$work/rs-g
    640×480、800×600、1024×768 の順に全画面で描画します。
    最後に青い背景の上に、左上から時計回りに水色・黄色・緑・赤の四角形が並びます。
    Enter でデスクトップに戻ると結果が表示されます。
-   正常時の読み戻しは `0 / 22030848 differ` です。
+   正常時の読み戻しは `0 / 28325376 differ` です。
 
 `RSGL.EXE` は同じ FD の `GLIDE3X.DLL` を先に読み込み、
 [Windows の SetupAPI](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdecompressorcopyfilea)
@@ -39,7 +39,7 @@ WGL コンテキストを作り直し、最後に DLL を解放して一時フ�
 
 ## 照合するもの
 
-各解像度で 14 回、表示を切り替える前に
+各解像度で 18 回、表示を切り替える前に
 [`glReadPixels`](https://learn.microsoft.com/en-us/windows/win32/opengl/glreadpixels) で
 背面全体を読み、RGB565 に戻して座標から計算した値と一画素ずつ比べます。
 色の順序、三角形の辺、深度、繰り返しテクスチャと部分更新、アルファテストと
@@ -62,6 +62,25 @@ WGL コンテキストを作り直し、最後に DLL を解放して一時フ�
   修正前は 640×480 の左上 320×240 の赤成分だけを書き換えると、最下行の
   320 画素が青のままでした。下端 1 行だけの矩形と、画面の途中にある矩形も検査します。
 
+## テクスチャの鏡面反復
+
+従来の Glide 3 DLL では `TEXMIRROR` が拡張一覧の先頭にあり、
+[MesaFX の照会](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxglidew.c#L234-L240)が名前の前後の空白も含めて探すために見落としていました。
+[Glide 3 の H5 版](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/diget.c#L859-L871)にならい、一覧の先頭と末尾に空白を付けました。
+利用できる機能の判定は変わりません。システムの OpenGL の差し替えも不要です。
+
+試験は [MesaFX が公開する拡張](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxdd.c#L1911-L1913)の一覧から
+[`GL_ARB_texture_mirrored_repeat`](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_texture_mirrored_repeat.txt) を一語ずつ探します。
+同じテクスチャを使い、[横だけ、縦だけ、両方](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxddtex.c#L394-L416)の順に折り返した後、
+通常の繰り返しに戻します。両方を折り返す場面では座標を −1 から 1 まで動かし、
+負の範囲で反転することも確認します。
+
+RS-GPU 0.8.83 と署名済み通常版 `6af0fc3e` では、CPU と Metal の両方で
+各 54 画面、ゲスト内 28,325,376 画素と Mac の最終表示 786,432 画素が一致しました。
+同じ DLL で Glide 3 の `/mirror`、`/palette`、`/gamma` も各 6 画面ずつ検査しました。
+8 回の起動すべてで描画命令の拒否、再実行、音声のフレーム落ちは 0 件でした。
+消音中の音声バッファ不足は 1 回の起動につき 10〜44 件ありました。
+
 ## 通常版で再現する
 
 ```sh
@@ -81,7 +100,7 @@ done
 最初の試験でソースの取り違えを検出し、別のパスで 2 回ビルドしたディスクの
 全バイトと FAT12 から読み戻した内容を比べます。次の試験では起動ごとに
 一時 HDD と読み取り専用 FD を作り、最後の画面を保持した状態で
-Mac 側の 786,432 画素、42 回の描画終了、30 回の描画命令、75 個の三角形を
+Mac 側の 786,432 画素、54 回の描画終了、42 回の描画命令、99 個の三角形を
 照合します。描画の拒否や別の描画経路での再実行も失敗とします。
 ログインが遅い構成では FD を使う時点と終了フレームを調整してください。
 

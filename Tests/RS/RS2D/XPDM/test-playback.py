@@ -335,6 +335,18 @@ with TemporaryDirectory() as folder:
             assert not valid and "Incomplete RS8 draw stream" in str(error)
         else:
             assert valid
+    # A run missing the mirrored texture scenes used to pass with
+    # 42 swaps and 75 triangles. Check the actual submission counts.
+    for ends, draws, faces in ((54, 42, 99), (42, 30, 75), (53, 42, 99), (54, 41, 99), (54, 42, 98)):
+        (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=3 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", glide=True, mesafx=True)
+        except SystemExit:
+            assert (ends, draws, faces) != (54, 42, 99)
+        else:
+            assert (ends, draws, faces) == (54, 42, 99)
+
     # The single-precision UV tile has three clipped triangles per
     # scene. Check both the old count and a one-face error as well.
     for faces in (504, 509, 510, 511):

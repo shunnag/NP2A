@@ -1599,6 +1599,8 @@ DDI 9 と署名済み通常版の組み合わせでは、Glide 2 と 3 で最終
 `grTexClampMode` で [`GR_TEXTURECLAMP_MIRROR_EXT`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/cvg/glide3/src/gtex.c)
 を指定すると、テクスチャの端で画像を折り返します。横と縦、1 枚目と 2 枚目でそれぞれ指定できます。
 Direct3D 8 が反転に対応していない環境では拡張を公開しません。
+[Windows 版 MesaFX](opengl-windows.md#テクスチャの鏡面反復) からも先頭と末尾の
+拡張を認識できるよう、名前の前後に空白を入れています。
 
 ### クロマキー
 
