@@ -1697,6 +1697,11 @@ int main(void)
         color_samples8(4,15,mode,false,true);
     }
     for (unsigned mask = 0; mask < 8; ++mask) metal_samples8(mask & 1 ? 2 : 4, mask & 2, mask & 4);
+    for (unsigned k = 0; k < 16; ++k)
+        layer_samples8(k&1 ? 2 : 4, k&2, k&4, k&8, false);
+    layer_samples8(4, false, false, false, true);
+    layer_samples8(2, true, true, true, true);
+    puts("RS-GPU MSAA: ordered colour modulation and alpha, split draws and recovery OK");
     for (unsigned deferred = 0; deferred < 2; ++deferred) {
         mesh_samples8(false, deferred);
         mesh_samples8(true, deferred);

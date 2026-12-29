@@ -1,6 +1,77 @@
 // Coverage, depth, masks, ordered replay and query counts on every
 // private plane, before the display resolve can hide a discrepancy.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+// Two translucent passes on the same destination. Multiplication
+// and source-alpha blending do not commute. Check each sample before
+// resolve, including the strips where only one quad covers a sample.
+static void layer_samples8(unsigned n, bool reverse, bool split, bool compute, bool replay)
+{
+    enum { W = 96, H = 64 };
+    unsigned saved = state, before = submissions, draws = rendered;
+    ND2 a = {.pixels=calloc(1,XPDM_BYTES), .gpu=calloc(n,ND2_GPU_BYTES), .gpu_capacity=n};
+    ND2 b = {.pixels=a.pixels, .gpu=calloc(n,ND2_GPU_BYTES), .gpu_capacity=n};
+    RS8Packet q = {.op=RS8_DRAW | RS8_D24S8, .version=RS8_VERSION_XRGB, .size=sizeof q,
+        .cards=1, .width=W, .height=H, .count=2, .fvf=0x44,
+        .style={.shade=2, .cull=1, .z=1, .compare_z=8, .blend=1, .stage={.color=1,.alpha=1}}};
+    RS8Target cpu, gpu;
+    assert(a.pixels && a.gpu && b.gpu && !rs8_pending());
+    assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
+    cpu.aa = gpu.aa = (n == 2 ? RS8_AA2 : RS8_AA4) | (((1u << n) - 1) << RS8_AA_SHIFT);
+    for (unsigned i = 0; i < n; ++i) {
+        RS8View c = rs8_sample_view(cpu.view[0],i), g = rs8_sample_view(gpu.view[0],i);
+        assert(c.d24s8 && g.d24s8 && c.stride == g.stride);
+        for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+            unsigned j = y*c.stride+x;
+            c.xrgb[j] = g.xrgb[j] = 0x3f4f6b;
+            c.d24s8[j] = g.d24s8[j] = 0x12345678;
+        }
+    }
+    compute_only = compute;
+    failed = false;
+    fail = replay;
+    for (unsigned k = 0; k < 2; ++k) {
+        bool alpha = k != (unsigned)reverse;
+        RS8Vertex v[6];
+        quad(v,alpha ? 24.0625f : 8.0625f,0,48,32,1);
+        for (unsigned j = 0; j < 6; ++j) v[j].diffuse = alpha ? 0x80701f44 : 0xffbff5fa;
+        q.style.source = alpha ? 5 : 9;       // SRCALPHA or DESTCOLOR
+        q.style.destination = alpha ? 6 : 1;  // INVSRCALPHA or ZERO
+        rs8_triangle(&cpu,v);
+        rs8_triangle(&cpu,v+3);
+        assert(rs8_enqueue(&gpu,v));
+        if (split || k) rs8_drain(NULL);
+    }
+    fail = compute_only = false;
+    unsigned passes = (split ? 2 : 1)*n;
+    assert(!rs8_pending() && failed == replay && submissions == before+passes);
+    assert(rendered == draws + (compute ? 0 : passes));
+    // Round to 8 bits after each pass, including when both share
+    // one encoder. Red differs by 14 and blue by 1 in the overlap.
+    const int *dx = (int[]){4,-4,-2,6,-6,2} + (n == 2 ? 0 : 2);
+    const int *dy = (int[]){4,-4,-6,-2,2,6} + (n == 2 ? 0 : 2);
+    for (unsigned i = 0; i < n; ++i) {
+        RS8View c = rs8_sample_view(cpu.view[0],i), g = rs8_sample_view(gpu.view[0],i);
+        for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+            int px = 16*(int)x + dx[i], py = 16*(int)y + dy[i];
+            bool dark = py >= 0 && py < 32*16 && px >= 8*16+1 && px < 56*16+1;
+            bool alpha = py >= 0 && py < 32*16 && px >= 24*16+1 && px < 72*16+1;
+            unsigned want = dark && alpha ? (reverse ? 0x423555 : 0x503556) :
+                            dark ? 0x2f4c69 : alpha ? 0x583757 : 0x3f4f6b;
+            unsigned j = y*c.stride+x;
+            if (c.xrgb[j] != want || g.xrgb[j] != want)
+                fprintf(stderr,"layers n=%u reverse=%u split=%u tap=%u xy=%u,%u want=%06x CPU=%06x Metal=%06x\n",
+                        n,reverse,split,i,x,y,want,c.xrgb[j],g.xrgb[j]);
+            assert(c.xrgb[j] == want && g.xrgb[j] == want);
+            assert(c.d24s8[j] == 0x12345678 && g.d24s8[j] == 0x12345678);
+        }
+    }
+    assert(!memcmp(a.gpu,b.gpu,n*ND2_GPU_BYTES));
+    state = saved;
+    free(b.gpu);
+    free(a.gpu);
+    free(a.pixels);
+}
+
 static void metal_samples8(unsigned n, bool compute, bool replay)
 {
     enum { W = 128, H = 96, N = 192 };
