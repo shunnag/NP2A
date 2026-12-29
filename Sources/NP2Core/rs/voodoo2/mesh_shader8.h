@@ -132,13 +132,13 @@
             second.w = 1.f;
         }
         if (c.fog_mode) {
-            float dist = c.range_fog ? length(pos.xyz) : abs(pos.z);
+            float dist = c.range_fog ? precise::sqrt(meshDot(pos.xyz, pos.xyz)) : abs(pos.z);
             if (c.fog_mode == 3) {
                 float range = c.fog.y - c.fog.x;
                 second.w = range ? (c.fog.y-dist) / range : float(dist < c.fog.y);
             } else {
                 float t = c.fog.z * dist;
-                second.w = exp(c.fog_mode == 2 ? -t*t : -t);
+                second.w = rs8_fog_exp(c.fog_mode == 2 ? t*t : t);
             }
         }
         out.diffuse = floor(saturate(diffuse)*255.f + 0.5f) * (1.f/255);

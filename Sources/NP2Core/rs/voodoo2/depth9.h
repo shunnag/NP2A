@@ -14,6 +14,7 @@ static inline unsigned rs8_depth_bits(float value)
 #define DS_TABLE const unsigned char *table
 #define DS_TEMPLATE
 #define DS_KNOT(i) table[i]
+#define DS_FMA fmaf
 #define DS_EXP expf
 static inline float rs8_fog_float(unsigned bits)
 {
@@ -28,6 +29,7 @@ static inline float rs8_fog_float(unsigned bits)
 #define DS_TABLE T &table
 #define DS_TEMPLATE template<class T>
 #define DS_KNOT(i) ((table[(i) >> 2] >> (8 * ((i) & 3))) & 255)
+#define DS_FMA fma
 #define DS_EXP exp
 #define DS_FLOAT(x) as_type<float>(x)
 #endif
@@ -80,6 +82,38 @@ static inline float rs8_glide_fog_channel(unsigned fog, unsigned density, float 
     return (float)value * (1.f / 255.f);
 }
 
+// Native exponentials can disagree by a float step at an 8-bit
+// fog transition. Use the same arithmetic for vertex and pixel fog.
+static inline float rs8_fog_exp(float t)
+{
+    DS_PRECISE
+    if (!(t >= 0.f) || t > 87.f) return DS_EXP(-t);
+    // exp(-t) = 2^-n * exp(r), |r| <= ln(2)/2. Split ln(2)
+    // so that the high product is exact for all n through 126.
+    unsigned n = (unsigned)(t * 0x1.715476p0f + .5f);
+    float hi = (float)n * 0x1.62e4p-1f - t;
+    float r = DS_FMA((float)n, 0x1.7f7d1cp-20f, hi);
+    float rest = DS_FMA((float)n, 0x1.7f7d1cp-20f, hi - r);
+    // Ninth-degree Taylor expansion. Carry the rounding error of
+    // 1/6 and the last three steps to the final sum. The residual
+    // of r contributes rest * exp(r) to first order.
+    float p = DS_FMA(r, 1.f/362880.f, 1.f/40320.f);
+    p = DS_FMA(r, p, 1.f/5040.f);
+    p = DS_FMA(r, p, 1.f/720.f);
+    p = DS_FMA(r, p, 1.f/120.f);
+    p = DS_FMA(r, p, 1.f/24.f);
+    float x = DS_FMA(r, p, 1.f/6.f);
+    float tail = DS_FMA(r, p, 1.f/6.f - x) - 0x1.555556p-28f;
+    float y = DS_FMA(r, x, .5f);
+    float error = DS_FMA(r, tail, DS_FMA(r, x, .5f - y));
+    float z = DS_FMA(r, y, 1.f);
+    error = DS_FMA(r, error, DS_FMA(r, y, 1.f - z));
+    float value = DS_FMA(r, z, 1.f);
+    error = DS_FMA(r, error, DS_FMA(r, z, 1.f - value));
+    float result = value + DS_FMA(rest, value, error);
+    return result * DS_FLOAT((127u - n) << 23);
+}
+
 // Pixel fog takes the viewport Z before bias or shader depth writes,
 // or eye-space W reconstructed from interpolated RHW. It does not
 // depend on the depth test, the active samplers or the vertex colour.
@@ -96,7 +130,7 @@ static inline float rs8_pixel_fog(unsigned mode, unsigned first, unsigned last, 
     }
     float t = d * DS_FLOAT(density);
     if ((mode & 3) == 2) t *= t;
-    return !(t > 0.f) ? 1.f : DS_EXP(-t);
+    return !(t > 0.f) ? 1.f : rs8_fog_exp(t);
 }
 
 static inline unsigned rs8_glide_depth(float plane, unsigned mode, unsigned level)
@@ -206,6 +240,7 @@ static inline RS8DepthResult rs8_test_ds(RS8Depth9 s, unsigned old, unsigned z,
 #undef DS_TABLE
 #undef DS_KNOT
 #undef DS_EXP
+#undef DS_FMA
 #undef DS_FLOAT
 #undef DS_PRECISE
 #undef RS8_DEPTH_CODE

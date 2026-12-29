@@ -520,7 +520,7 @@ static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, 
             fog = range ? (c->fog_end - d) / range : d < c->fog_end;
         } else {
             float x = d * c->density;
-            fog = expf(t->fog_mode == 2 ? -(x * x) : -x);
+            fog = rs8_fog_exp(t->fog_mode == 2 ? x*x : x);
         }
         if (q->style.fog == RS8_FOG_FACTOR) {
             if (!isfinite(fog)) return false;

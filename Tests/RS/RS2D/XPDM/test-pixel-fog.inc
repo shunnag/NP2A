@@ -29,6 +29,19 @@ static void check_pixel_fog(ND2 *d)
             assert(d->gpu[(i/8)*ND2_GPU_PITCH + i%8] == ((red >> 3) << 11 | (blue >> 3)));
         }
     }
+    // Include every change of the range-reduction exponent. Keep a
+    // one-ULP bound before colour conversion and test the saturated tail.
+    float previous = 1.f;
+    for (unsigned i = 0; i <= 65536; ++i) {
+        float t = i * (87.f/65536);
+        float actual = rs8_pixel_fog(1, 0, 0, 0x3f800000, t, 1.f);
+        float ref = (float)exp(-(double)t);
+        assert(actual <= previous && actual > 0.f);
+        assert(actual >= nextafterf(ref, 0.f) && actual <= nextafterf(ref, 1.f));
+        previous = actual;
+    }
+    assert(rs8_pixel_fog(1, 0, 0, 0x3f800000, 0.f, 1.f) == 1.f);
+    assert(rs8_pixel_fog(2, 0, 0, 0x3f800000, 0x1p100f, 1.f) == 0.f);
     assert(rs8_pixel_fog(3,0,0,0,0,1) == 0.f);
     assert(rs8_pixel_fog(3,0x3f800000,0,0,.25f,1) == .25f);
     assert(rs8_pixel_fog(7,0,0x3f800000,0,0,0) == 0.f);

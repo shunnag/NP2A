@@ -933,6 +933,60 @@ static void mesh_camera_edges(bool recovery, bool projection)
     free(d.gpu);
 }
 
+// Approach every 8-bit fog transition from both sides. The camera
+// distance determines fog while projection fits all tiles in [0,1].
+static void mesh_exp_fog(bool pixel, bool recovery)
+{
+    enum { N = 32, STEP = 4, W = N*STEP };
+    typedef struct { float x, y, z; unsigned diffuse; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = W, .height = W, .vertices = 0x100000,
+        .bytes = 4*N*N*sizeof(Vertex), .indices = 0x110000, .index_stride = 6,
+        .primitive = RS8_SINGLE, .count = 2*N*N, .stride = sizeof(Vertex), .fvf = 0x42,
+        .style = {.cull = 1, .shade = 2, .stage = {.color = 1, .alpha = 1}, .fog = 1}};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000, .density = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    if (!pixel) t.projection[10] = 0x3e000000;
+    for (unsigned mode = 1; mode <= 2; ++mode) {
+        q.style.fog = pixel ? RS8_FOG_PIXEL | mode : 1;
+        t.fog_mode = pixel ? 0 : mode;
+        unsigned expected[N*N];
+        Vertex *v = (Vertex *)input;
+        uint16_t *ix = (uint16_t *)(input + 0x10000);
+        for (unsigned i = 0; i < N*N; ++i) {
+            double x = -log(((i % 255) + .5) / 255.);
+            float z = (float)(mode == 1 ? x : sqrt(x));
+            if (i / 255 == 1) z = nextafterf(z, 0.f);
+            if (i / 255 == 2) z = nextafterf(z, 8.f);
+            if (i / 255 >= 3) z = (i % 255) * (1.f/32);
+            if (pixel && z >= 1.f) z = (i % 255) / 255.f;
+            float arg = mode == 1 ? z : z*z;
+            float fog = (float)exp(-(double)arg);
+            expected[i] = (unsigned)(fog*255.f + .5f) * 0x010101u;
+            for (unsigned k = 0; k < 4; ++k) {
+                float px = (i%N + (k&1)) * (2.f/N) - 1.f;
+                float py = 1.f - (i/N + (k>>1)) * (2.f/N);
+                *v++ = (Vertex){px, py, z, ~0u};
+            }
+            unsigned j = 4*i;
+            *ix++ = j; *ix++ = j+1; *ix++ = j+2;
+            *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
+        }
+        RS8View view = mesh_ramp_draw(&d, &q, &t, recovery);
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+            unsigned p = y*view.stride + x;
+            assert((view.xrgb[p] & 0xffffff) == expected[y/STEP*N + x/STEP]);
+        }
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // The long edge crosses the sample at the midpoint of AB. B is on
 // the subpixel grid and A is close to a rounding boundary. A single
 // 1/256 px step can change coverage despite identical clip coordinates.
