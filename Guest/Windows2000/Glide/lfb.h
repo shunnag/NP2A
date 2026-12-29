@@ -7,6 +7,28 @@
 enum { LFB_ORDER = 3, LFB_BYTES = 4, LFB_WORDS = 8 };
 enum { LFB_Z565 = 12, LFB_Z555, LFB_Z1555, LFB_ZA16 };
 
+// DdMapMemory maps one 64 MiB aperture per process. VirtualQuery
+// guarantees the suffix beginning at the page it was asked about.
+enum { LFB_LIMIT = 64u * 1024 * 1024 };
+typedef struct { uint32_t base, first; } LfbMapping;
+
+static inline int lfb_contains(const LfbMapping *m, uint32_t address, uint32_t bytes)
+{
+    return m->base && address >= m->first && bytes && bytes <= LFB_LIMIT &&
+           address - m->base <= LFB_LIMIT - bytes;
+}
+
+static inline int lfb_mapping(LfbMapping *m, uint32_t base, uint32_t first, uint32_t size,
+                              uint32_t address, uint32_t bytes)
+{
+    LfbMapping next = {base, first};
+    if (!base || base > UINT32_MAX - (LFB_LIMIT - 1) || (m->base && base != m->base) ||
+        first < base || first - base >= LFB_LIMIT || size != LFB_LIMIT - (first - base) ||
+        !lfb_contains(&next, address, bytes)) return 0;
+    *m = next;
+    return 1;
+}
+
 static inline int lfb_combined(unsigned format)
 {
     return format >= LFB_Z565 && format <= LFB_Z1555;

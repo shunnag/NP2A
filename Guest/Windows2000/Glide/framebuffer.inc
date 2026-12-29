@@ -1,5 +1,5 @@
-/* Linear framebuffer access. A lock ends all queued draws. Never keep
- * a Direct3D surface beyond unlock, reset or device destruction.
+/* Linear framebuffer access. A lock ends all queued draws. Release
+ * the selected colour and depth surfaces at every unlock.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "lfb.h"
 #include "linear.inc"
@@ -75,6 +75,10 @@ static BOOL unlock_surface(void)
     if (!release_mapping(g.locked)) ok = FALSE;
     g.locked = g.locked_z = NULL;
     g.rect = g.rect_z = (D3DLOCKED_RECT){0};
+    if (!ok || g.lost) {
+        if (g.pixel_stats && g.lock_type == WRITE_BUFFER) g.stats_incomplete = TRUE;
+        invalidate_linear();
+    }
     return ok;
 }
 
@@ -146,6 +150,10 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
 #ifndef RS_GLIDE21
     if (mode == WRITE_BUFFER && g.pixel_stats && !g.stats_incomplete) {
         if (linear_begin(format, origin, out, TRUE)) return TRUE;
+        if (g.lost) {
+            unlock_surface();
+            return FALSE;
+        }
         // Low video memory must not break an otherwise valid lock.
         // Until reset we cannot report an exact count for this interval.
         g.stats_incomplete = TRUE;

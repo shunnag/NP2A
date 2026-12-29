@@ -95,7 +95,24 @@ static BOOL check_pixel_stats(void)
     BOOL intact = previous[7] == row[0] && previous[8] == row[1] && previous[9] == row[2];
     pixels[0] = pixels[1] = pixels[2] = 0x1234;
     pixels[1] = 0x1234;
-    if (!grLfbUnlock(WRITE_BUFFER, BACK) || !intact || !perf_is(5*N, 2*N, N, N, 3*N+7)) return FALSE;
+    if (!grLfbUnlock(WRITE_BUFFER, BACK) || !intact) return FALSE;
+    // Re-lock the back buffer twice in the same format, replace the
+    // scratch texture with a wider one, then return to RGB565.
+    step = "Pixel repeated locks";
+    for (unsigned i = 0; i < 4; ++i) {
+        if (!grLfbLock(WRITE_BUFFER, BACK, i == 2 ? 5 : 0, 0, FALSE, &m)) return FALSE;
+        if (i == 2) {
+            volatile DWORD *wide = m.pixels;
+            intact = wide[0] == 0xffff0000;
+            wide[0] = 0xff0000ff;
+        } else {
+            pixels = m.pixels;
+            intact = pixels[0] == (i == 0 ? 0x1234 : i == 1 ? 0xf800 : 0x001f);
+            pixels[0] = 0xf800;
+        }
+        if (!grLfbUnlock(WRITE_BUFFER, BACK) || !intact) return FALSE;
+    }
+    if (!perf_is(5*N, 2*N, N, N, 3*N+11)) return FALSE;
     step = "Pixel discard before reset";
     tile(1, 0xffffff00);
     return reset_perf() && perf_is(0, 0, 0, 0, 0);

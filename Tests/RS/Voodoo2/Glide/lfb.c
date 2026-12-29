@@ -6,6 +6,33 @@
 #include "lfb.h"
 #include "nd2_lfb_math.h"
 
+static void check_mapping(void)
+{
+    enum { BASE = 0x10000000, COLOR = BASE + 0x300000, WINDOW = BASE + 0x42f680, END = BASE + LFB_LIMIT };
+    LfbMapping m = {0};
+    assert(!lfb_contains(&m, COLOR, 2));
+    // The first query begins on the page containing a locked texture.
+    uint32_t page = WINDOW & ~4095u;
+    assert(lfb_mapping(&m, BASE, page, END - page, WINDOW, 2048*480));
+    assert(lfb_contains(&m, page, 2) && !lfb_contains(&m, COLOR, 1280*480));
+    assert(!lfb_mapping(&m, BASE, COLOR, END - COLOR - 4096, COLOR, 1280*480));
+    assert(!lfb_mapping(&m, END, END, LFB_LIMIT, END, 1280*480));
+    assert(m.base == BASE && m.first == page);
+    assert(lfb_mapping(&m, BASE, COLOR, END - COLOR, COLOR, 1280*480));
+    assert(lfb_contains(&m, WINDOW, 2048*480) && !lfb_contains(&m, BASE, 1280*480));
+    assert(lfb_mapping(&m, BASE, BASE, LFB_LIMIT, BASE, 1280*480));
+    assert(lfb_contains(&m, BASE, LFB_LIMIT) && lfb_contains(&m, END-2, 2));
+    assert(!lfb_contains(&m, BASE-1, 1) && !lfb_contains(&m, END-1, 2));
+    assert(!lfb_contains(&m, BASE, 0) && !lfb_contains(&m, BASE, UINT32_MAX));
+    m = (LfbMapping){0};
+    assert(!lfb_mapping(&m, 0, 0, LFB_LIMIT, 0, 2));
+    assert(!lfb_mapping(&m, BASE, BASE-1, LFB_LIMIT+1, BASE, 2));
+    assert(!lfb_mapping(&m, BASE, COLOR, END - COLOR, COLOR-1, 2));
+    assert(!lfb_mapping(&m, BASE, BASE, LFB_LIMIT, END-2, 4));
+    assert(!lfb_mapping(&m, 0xff000000, 0xff000000, LFB_LIMIT, 0xff000000, 4));
+    assert(!m.base && !m.first);
+}
+
 static void check_channels(void)
 {
     const uint32_t rgba[] = {0x11e5a062, 0x1162a0e5, 0xe5a06211, 0x62a0e511};
@@ -260,6 +287,7 @@ static void check_rle(void)
 int main(void)
 {
     check_rle();
+    check_mapping();
     check_channels();
     check_pipeline();
     check_alpha();

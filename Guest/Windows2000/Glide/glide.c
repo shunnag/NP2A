@@ -229,6 +229,8 @@ static void close_device(void)
 #ifdef RS_GLIDE21
     HWND owned = g.lfb21.owned;
     release_linear21();
+#else
+    release_aperture();
 #endif
     if (end_scene() && g.rotation && !g.lost) select_page(FALSE);
     if (g.pixel_stats && !g.lost) display_query(RS8_GLIDE_STATS_OFF);
@@ -457,6 +459,7 @@ static BOOL available(void)
 {
     if (!g.dev || g.locked) return FALSE;
     if (!g.lost) return TRUE;
+    invalidate_linear();
     HRESULT hr = IDirect3DDevice8_TestCooperativeLevel(g.dev);
     if (hr == D3DERR_DEVICENOTRESET) {
         g.scene = FALSE;

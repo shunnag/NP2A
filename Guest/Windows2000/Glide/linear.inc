@@ -18,22 +18,25 @@ static BOOL linear_supported(void)
            display_query(ND2_LFB_QUERY) == ND2_LFB_REPLY;
 }
 
-// DirectDraw maps the entire 64 MiB aperture into the client. Refuse
-// system-memory, foreign or short mappings. Never send a user pointer.
-static BOOL linear_offset(const D3DLOCKED_RECT *view, unsigned height, PVOID *mapping, uint32_t *offset)
+// A locked, unbound texture keeps the DirectDraw view mapped. NT5
+// VirtualQuery walks every page from the address to the end of the
+// region. Remember only that verified suffix, never a process pointer
+// across release or reset. Send the driver offsets, not pointers.
+static LfbMapping linear_mapping;
+
+static BOOL linear_offset(const D3DLOCKED_RECT *view, unsigned height, LfbMapping *mapping, uint32_t *offset)
 {
-    MEMORY_BASIC_INFORMATION info;
-    if (!view->pBits || view->Pitch <= 0 || view->Pitch > 4096 ||
-        VirtualQuery(view->pBits, &info, sizeof info) != sizeof info ||
-        info.Type != MEM_MAPPED || info.State != MEM_COMMIT || !info.AllocationBase ||
-        (*mapping && *mapping != info.AllocationBase)) return FALSE;
-    enum { LIMIT = 64 * 1024 * 1024 };
-    unsigned base = (uintptr_t)info.AllocationBase, address = (uintptr_t)view->pBits;
-    unsigned low = (uintptr_t)info.BaseAddress;
-    if (low < base || address < low || low - base > LIMIT || info.RegionSize != LIMIT - (low - base) ||
-        address - base > LIMIT - (unsigned)view->Pitch * height) return FALSE;
-    *offset = address - base;
-    *mapping = info.AllocationBase;
+    if (!view->pBits || view->Pitch <= 0 || view->Pitch > 4096 || !height || height > 1024)
+        return FALSE;
+    unsigned address = (uintptr_t)view->pBits, length = view->Pitch * height;
+    if (!lfb_contains(mapping, address, length)) {
+        MEMORY_BASIC_INFORMATION info;
+        if (VirtualQuery(view->pBits, &info, sizeof info) != sizeof info ||
+            info.Type != MEM_MAPPED || info.State != MEM_COMMIT || (info.Protect & (PAGE_NOACCESS | PAGE_GUARD)) ||
+            !lfb_mapping(mapping, (uintptr_t)info.AllocationBase, (uintptr_t)info.BaseAddress,
+                         info.RegionSize, address, length)) return FALSE;
+    }
+    *offset = address - mapping->base;
     return TRUE;
 }
 
@@ -44,6 +47,7 @@ static BOOL linear_offset(const D3DLOCKED_RECT *view, unsigned height, PVOID *ma
 // but a retained read pointer always sees 16-bit samples.
 static void release_linear21(void)
 {
+    linear_mapping = (LfbMapping){0};
     IDirect3DTexture8 *textures[] = {g.lfb21.window, g.lfb21.reader};
     g.lfb21.window = g.lfb21.reader = NULL;
     g.lfb21.mapping = g.lfb21.view = (D3DLOCKED_RECT){0};
@@ -66,9 +70,10 @@ static BOOL reserve_linear21(BOOL read)
             format, D3DPOOL_DEFAULT, &texture)) || !texture) return FALSE;
     D3DLOCKED_RECT view = {0};
     if (success(IDirect3DTexture8_LockRect(texture, 0, &view, NULL, D3DLOCK_DISCARD))) {
-        PVOID mapping = NULL;
+        LfbMapping mapping = linear_mapping;
         uint32_t offset;
         if (view.Pitch == ND2_LFB_PITCH21 * (read ? 2 : 4) && linear_offset(&view, rows, &mapping, &offset)) {
+            linear_mapping = mapping;
             if (read) {
                 g.lfb21.reader = texture;
                 g.lfb21.view = view;
@@ -83,22 +88,66 @@ static BOOL reserve_linear21(BOOL read)
     IDirect3DTexture8_Release(texture);
     return FALSE;
 }
+#else
+// Retain at most one unbound texture per context. The render and
+// depth surfaces themselves are acquired anew for every lock.
+static struct {
+    IDirect3DTexture8 *texture;
+    D3DLOCKED_RECT view;
+    unsigned bytes, rows;
+} aperture;
+
+static void release_aperture(void)
+{
+    linear_mapping = (LfbMapping){0};
+    if (!aperture.texture) return;
+    success(IDirect3DTexture8_UnlockRect(aperture.texture, 0));
+    IDirect3DTexture8_Release(aperture.texture);
+    aperture.texture = NULL;
+    aperture.view = (D3DLOCKED_RECT){0};
+    aperture.bytes = aperture.rows = 0;
+}
+
+static BOOL reserve_aperture(unsigned w, unsigned h, unsigned bytes)
+{
+    if (aperture.texture && aperture.bytes == bytes && aperture.rows >= h &&
+        aperture.view.Pitch >= (int)(w * bytes)) return TRUE;
+    release_aperture();
+    unsigned tw = 1, th = 1;
+    while (tw < w) tw *= 2;
+    while (th < h) th *= 2;
+    D3DFORMAT f = bytes == 4 ? D3DFMT_A8R8G8B8 : D3DFMT_R5G6B5;
+    IDirect3DTexture8 *texture = NULL;
+    if (!success(IDirect3DDevice8_CreateTexture(g.dev, tw, th, 1, D3DUSAGE_DYNAMIC, f,
+                                               D3DPOOL_DEFAULT, &texture)) || !texture) return FALSE;
+    if (!success(IDirect3DTexture8_LockRect(texture, 0, &aperture.view, NULL, D3DLOCK_DISCARD))) {
+        IDirect3DTexture8_Release(texture);
+        return FALSE;
+    }
+    aperture.texture = texture;
+    aperture.bytes = bytes;
+    aperture.rows = th;
+    return TRUE;
+}
 #endif
+
+static void invalidate_linear(void)
+{
+#ifdef RS_GLIDE21
+    // Early clients retain their pointers until reset or close.
+    linear_mapping = (LfbMapping){0};
+#else
+    release_aperture();
+#endif
+}
 
 static BOOL linear_end(void)
 {
-    IDirect3DTexture8 *texture = g.linear_texture;
     g.linear_texture = NULL;
-    BOOL ok = display_query(ND2_LFB_END) == ND2_LFB_REPLY;
-#ifdef RS_GLIDE21
-    if (texture == g.lfb21.window) return ok;
-#endif
-    if (!success(IDirect3DTexture8_UnlockRect(texture, 0))) ok = FALSE;
-    IDirect3DTexture8_Release(texture);
-    return ok;
+    return display_query(ND2_LFB_END) == ND2_LFB_REPLY;
 }
 
-static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out, BOOL raw)
+static BOOL bind_linear(unsigned format, unsigned origin, Mapping2 *out, BOOL raw)
 {
     const State *s = &g.state;
     BOOL aux = format == LFB_ZA16;
@@ -132,7 +181,10 @@ static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out, BOOL r
         p.write_z = !!(s->aux_alpha & 4);
     }
     memcpy(p.fog_table, s->fog_table, sizeof p.fog_table);
-    PVOID mapping = NULL;
+#ifndef RS_GLIDE21
+    if (!reserve_aperture(w, h, bytes)) return FALSE;
+#endif
+    LfbMapping mapping = linear_mapping;
     if (!aux) {
         if (!linear_offset(&g.rect, h, &mapping, &p.color)) return FALSE;
         p.pitch = g.rect.Pitch;
@@ -166,39 +218,28 @@ static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out, BOOL r
             if (!linear_offset(&g.lfb21.view, h, &mapping, &p.readback)) return FALSE;
         }
     }
+    IDirect3DTexture8 *texture = g.lfb21.window;
+    void *pixels = g.lfb21.mapping.pBits;
+#else
+    if (aperture.view.Pitch < (int)(w * bytes) ||
+        !linear_offset(&aperture.view, h, &mapping, &p.window)) return FALSE;
+    p.stride = aperture.view.Pitch;
+    IDirect3DTexture8 *texture = aperture.texture;
+    void *pixels = aperture.view.pBits;
+#endif
     HDC dc = GetDC(NULL);
     int code = dc ? ExtEscape(dc, ND2_LFB_BEGIN, sizeof p, (const char *)&p, 0, NULL) : 0;
     if (dc) ReleaseDC(NULL, dc);
     if (code != ND2_LFB_REPLY) return FALSE;
-    g.linear_texture = g.lfb21.window;
-    *out = (Mapping2){sizeof *out, g.lfb21.mapping.pBits, nd2_lfb_stride(&p), format, origin};
+    linear_mapping = mapping;
+    g.linear_texture = texture;
+    *out = (Mapping2){sizeof *out, pixels, nd2_lfb_stride(&p), format, origin};
     return TRUE;
-#else
-    // Power-of-two storage also works with DDI 8. Do not reserve
-    // video memory for clients that never request a pipelined write.
-    unsigned tw = 1, th = 1;
-    while (tw < w) tw *= 2;
-    while (th < h) th *= 2;
-    D3DFORMAT f = bytes == 4 ? D3DFMT_A8R8G8B8 : D3DFMT_R5G6B5;
-    IDirect3DTexture8 *texture = NULL;
-    if (!success(IDirect3DDevice8_CreateTexture(g.dev, tw, th, 1, D3DUSAGE_DYNAMIC, f,
-                                               D3DPOOL_DEFAULT, &texture)) || !texture) return FALSE;
-    D3DLOCKED_RECT view = {0};
-    if (success(IDirect3DTexture8_LockRect(texture, 0, &view, NULL, D3DLOCK_DISCARD))) {
-        if (linear_offset(&view, h, &mapping, &p.window) && view.Pitch >= (int)(w * bytes)) {
-            p.stride = view.Pitch;
-            HDC dc = GetDC(NULL);
-            int code = dc ? ExtEscape(dc, ND2_LFB_BEGIN, sizeof p, (const char *)&p, 0, NULL) : 0;
-            if (dc) ReleaseDC(NULL, dc);
-            if (code == ND2_LFB_REPLY) {
-                g.linear_texture = texture;
-                *out = (Mapping2){sizeof *out, view.pBits, p.stride, format, origin};
-                return TRUE;
-            }
-        }
-        success(IDirect3DTexture8_UnlockRect(texture, 0));
-    }
-    IDirect3DTexture8_Release(texture);
+}
+
+static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out, BOOL raw)
+{
+    if (bind_linear(format, origin, out, raw)) return TRUE;
+    invalidate_linear();
     return FALSE;
-#endif
 }
