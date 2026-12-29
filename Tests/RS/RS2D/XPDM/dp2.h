@@ -25,6 +25,7 @@ typedef struct {
 #ifdef RS_XPDM_GPU
 #if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
 #define RS_XPDM_PALETTE9 1
+#define RS_XPDM_VOLUME_ANISO9 1
 #endif
 #include "program20.h"
 enum { ELEMENTS9 = 64 };
@@ -204,6 +205,9 @@ typedef struct {
     BOOL texture_inputs, has_operands;
     struct { DWORD color0, alpha0, result, argb; } operand[RS8_PS14_SAMPLERS];
     BOOL volume, volume_formats;
+#ifdef RS_XPDM_VOLUME_ANISO9
+    BOOL volume_anisotropy;
+#endif
     DWORD address_w[SAMPLERS9], volume_count;
     BYTE volume_depth[RS8_HANDLES];
     RS8Volume volume_map[SAMPLERS9];

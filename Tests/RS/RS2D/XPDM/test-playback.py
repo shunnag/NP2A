@@ -279,12 +279,13 @@ with TemporaryDirectory() as folder:
             assert stream == base_log + counts
     for mode, target in (("unorm", (72, 432, 864)), ("snorm", (78, 264, 528)), ("cx", (78, 156, 312)),
                          ("p8", (30, 240, 480)), ("volnpot", (114, 2358, 4716)), ("cubenpot", (78, 4584, 9168)),
+                         ("volaniso", (60, 120, 240)), ("volfallback", (60, 120, 240)),
                          ("cubeaniso", (42, 168, 6384)), ("psmip", (42, 2352, 4704)), ("sprite", (36, 60, 24672)),
                          ("bumpmip", (48, 72, 144)), ("viewport", (48, 72, 144)),
                          ("fptex", (78, 720, 1440)), ("fprt", (114, 792, 1584)), ("fpmrt", (90, 792, 1584))):
         n, c, t = target
         wrong = [(n-1,c,t), (n,c-1,t), (n,c,t-2)]
-        if mode in ("unorm", "snorm", "cx", "p8", "volnpot", "cubenpot", "cubeaniso", "psmip", "sprite", "bumpmip", "viewport"):
+        if mode in ("unorm", "snorm", "cx", "p8", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "psmip", "sprite", "bumpmip", "viewport"):
             wrong.extend(((n+1,c,t), (n,c+1,t)))
         if mode == "fpmrt":
             wrong.append((114,c,t))  # /fprt with only individual surfaces
@@ -1122,7 +1123,7 @@ with TemporaryDirectory() as folder:
     assert yuv.rsdx9_mode == "yuv" and yuv.rsdx9_sw and not yuv.rsdx9_surfaces and not yuv.rsdx9_ddi9
     odd = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-volnpot", "--rsdx9-sw"])
     assert odd.rsdx9_mode == "volnpot" and odd.rsdx9_sw and not odd.rsdx9_volume and not odd.rsdx9_ddi9
-    for mode in ("sprite", "psmip", "bumpmip", "viewport", "cubeaniso"):
+    for mode in ("sprite", "psmip", "bumpmip", "viewport", "cubeaniso", "volaniso", "volfallback"):
         probe = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-" + mode])
         assert probe.rsdx9_mode == mode and not probe.rsdx9_aa
     cube = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-cubenpot"])
@@ -1417,6 +1418,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-viewport"], b"--rsdx9-viewport requires"),
         (["--rsdx9-bumpmip"], b"--rsdx9-bumpmip requires"),
         (["--rsdx9-sprite"], b"--rsdx9-sprite requires"),
+        (["--rsdx9-volaniso"], b"--rsdx9-volaniso requires"),
+        (["--rsdx9-volfallback"], b"--rsdx9-volfallback requires"),
         (["--rsdx9-cubeaniso"], b"--rsdx9-cubeaniso requires"),
         (["--rsdx9-cubenpot"], b"--rsdx9-cubenpot requires"),
         (["--rsdx9-volnpot"], b"--rsdx9-volnpot requires"),
@@ -1493,6 +1496,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-viewport", "--rsdx9-sprite"], b"--rsdx9-viewport requires"),
         (["--rsdx9-bumpmip", "--rsdx9-sprite"], b"--rsdx9-bumpmip requires"),
         (["--rsdx9-sprite", "--rsdx9-psmip"], b"--rsdx9-sprite requires"),
+        (["--rsdx9-volaniso", "--rsdx9-volfallback"], b"--rsdx9-volfallback requires"),
         (["--rsdx9-cubeaniso", "--rsdx9-cubenpot"], b"--rsdx9-cubeaniso requires"),
         (["--rsdx9-cubenpot", "--rsdx9-volnpot"], b"--rsdx9-cubenpot requires"),
         (["--rsdx9-cubenpot", "--rsdx9-autogen"], b"--rsdx9-cubenpot requires"),

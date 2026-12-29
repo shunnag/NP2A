@@ -285,6 +285,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                 out.common.MaxVolumeExtent = RS8_VOLUME_MAX;
                 out.common.VolumeTextureAddressCaps = c.TextureAddressCaps;
                 out.common.VolumeTextureFilterCaps = c.CubeTextureFilterCaps & ~D3DPTFILTERCAPS_MINFANISOTROPIC;
+                if (primary->volume_anisotropy)
+                    out.common.VolumeTextureFilterCaps |= D3DPTFILTERCAPS_MINFANISOTROPIC;
             }
             if (primary && primary->output9) {
                 // DDI 8 retains integer ZBIAS. Only DDI 9 accepts the

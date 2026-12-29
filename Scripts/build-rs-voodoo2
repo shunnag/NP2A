@@ -184,6 +184,8 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /lodsw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /aniso   縦、横、斜めの異方性フィルタと補間を検査\n"
                          "A:\\RSDX9.EXE /anisosw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /volaniso ボリュームの異方性フィルタ（ソフトウェア頂点処理は /volanisosw）\n"
+                         "A:\\RSDX9.EXE /volfallback 旧ホストでの線形補間への切り替え（同 /volfallbacksw）\n"
                          "A:\\RSDX9.EXE /cubeaniso 立方体の異方性フィルタと縮小画像の自動生成（ソフトウェア頂点処理は /cubeanisosw）\n"
                          "A:\\RSDX9.EXE /scanout   走査線、垂直帰線と画面切り替えの間隔も検査\n"
                          "A:\\RSDX9.EXE /scanoutsw 同じ試験をソフトウェア頂点処理で実行\n"

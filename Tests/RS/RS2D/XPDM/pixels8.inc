@@ -26,6 +26,32 @@ static unsigned pixel_map8(Frame *f, unsigned slot, unsigned sampler)
 }
 
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_VOLUME_ANISO9
+// Older hosts can filter ordinary textures anisotropically but reject
+// a volume with the same sampler state. Fall back only for this draw.
+// ps_2_0 and later have their own submission page, including s6-s15.
+static void volume_min9(const Frame *f, unsigned unit, RS8Stage *stage)
+{
+    if (!f->volume_anisotropy && (f->pixel.cubes & rs8_volume_bit(unit)) && stage->min > 2)
+        stage->min = 2;
+}
+
+// The fixed function and ps_1_x packets share live DP2 state. The two
+// upper stages of ps_1_4 have already been copied into the program.
+static void volume_stages9(Frame *f, unsigned *saved, BOOL restore)
+{
+    RS8PSUpper *upper = f->active_ps && f->active_ps->ps14 ? &f->active_ps->full.upper : &f->high;
+    RS8Stage *stage[] = {&f->packet.style.stage, &f->second.layer.stage, &f->third.layer.stage,
+                         &f->pixel.fourth.layer.stage, &upper->extra[0].layer.stage, &upper->extra[1].layer.stage};
+    for (unsigned j = 0; j < RS8_PS14_SAMPLERS; ++j) {
+        if (restore) stage[j]->min = saved[j];
+        else {
+            saved[j] = stage[j]->min;
+            volume_min9(f,j,stage[j]);
+        }
+    }
+}
+#endif
 #include "pixels20.inc"
 #endif
 

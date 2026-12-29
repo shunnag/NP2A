@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.85の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.46が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.86の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.48が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1018,7 +1018,7 @@ Direct3D 8 で 4 枚、65,536 画素、9 で 8 枚、131,072 画素が一致し�
 
 ### 0.8.38の立体テクスチャ
 
-DDI 9版で、奥行きのあるテクスチャに対応しました。Mac版から対応の通知を受けたときだけ、[対応形式](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dumddi/ns-d3dumddi-_formatop)に `D3DFORMAT_OP_VOLUMETEXTURE` を加えます。0.8.38ではX8R8G8B8とA8R8G8B8を扱い、幅、高さ、奥行きはそれぞれ1から128までの2の累乗です。アプリが用意したミップマップを使います。立体テクスチャの自動生成と異方性フィルターは対象外です。
+DDI 9版で、奥行きのあるテクスチャに対応しました。Mac版から対応の通知を受けたときだけ、[対応形式](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dumddi/ns-d3dumddi-_formatop)に `D3DFORMAT_OP_VOLUMETEXTURE` を加えます。0.8.38ではX8R8G8B8とA8R8G8B8を扱い、幅、高さ、奥行きはそれぞれ1から128までの2の累乗です。アプリが用意したミップマップを使います。立体テクスチャの縮小画像の自動生成は対象外です。異方性フィルターは [0.8.86 から](#ボリュームテクスチャの異方性フィルタ)使えます。
 
 - [表示ドライバ](../../Tests/RS/RS2D/XPDM/volume_surfaces9.inc)は[各面の間隔](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/ns-ddrawint-dd_surface_global)を確認します。幅と高さがともに1でも、奥行きが2以上なら縮小は続きます。縮小画像をひとまとめに確保する場合は、全段の転送に成功してから下位レベルを公開します。
 - [転送処理](../../Tests/RS/RS2D/XPDM/volumes9.inc)は [D3DHAL_DP2VOLUMEBLT](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2volumeblt) の指定範囲を各段へ写します。更新領域の終端は各軸で切り上げ、すべての転送元と転送先を確認してから書き込みます。
@@ -1358,7 +1358,7 @@ Windows 側の 442,368 画素と最終画面の 24,576 画素が一致しまし�
 5 番目の機能レジスタに返し、2D の異方性フィルタとミップレベルの指定にも対応する場合に、
 [CubeTextureFilterCaps](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dptfiltercaps)
 の `MINFANISOTROPIC` を有効にします。2D の上限に従い、最大 16 倍です。
-この変更で拡大やボリュームテクスチャの対応範囲は変わりません。
+この変更はキューブマップの縮小に限ります。
 
 キューブマップでは画素ごとに方向の変化を選択した面へ投影し、縦横の傾きから
 フィルタの向きと幅を計算します。アプリケーションが指定した上限と短軸の長さから
@@ -1388,6 +1388,46 @@ Direct3D 9 では、8 列で 1〜16 倍とミップ間の補間などを調べ�
 
 Mac 版 `0390854d` と 0.8.85、対応する Mac 版と 0.8.84 の組み合わせでは、
 Direct3D 9 の検査はどちらも機能照会で止まり、描画を開始しませんでした。
+
+### ボリュームテクスチャの異方性フィルタ
+
+0.8.86（DDI 9）は、Mac 版が `ND2_VOLUME_ANISOTROPY` を通知し、ボリュームと
+縮小段の指定に対応している場合に `VolumeTextureFilterCaps` の
+`D3DPTFILTERCAPS_MINFANISOTROPIC` を有効にします。2D やキューブマップの
+対応状況とは独立に判定します。拡大時のフィルタや縮小画像の自動生成は変わりません。
+
+[CPU と Metal の共通処理](../../Sources/NP2Core/rs/voodoo2/aniso8.h)では、
+画面の X、Y 方向への 1 画素の移動が、テクスチャの幅・高さ・奥行きの各方向に
+何テクセル進むかを求めます。最も長く進む方向に最大 16 点を配置します。
+[各点の読み出し](../../Sources/NP2Core/rs/voodoo2/volume_math8.h)で
+W 方向の折り返しや境界色も適用し、縮小段の間を補間してから平均します。
+明示的な LOD だけを使う命令には方向を補いません。
+
+[Windows 2000 の試験](../../Guest/Windows2000/Voodoo2/d3d9/volume.inc)には、
+赤で縮小段、緑で先頭のスライス、青で奥行きの最初の 1/4 を区別できる画像を使います。
+1、2、4、8、16 倍のほか、U 方向に 12、W 方向に 16 テクセル進む場合を
+10 倍、LOD バイアス +0.5 で検査します。上半分と下半分で軸と向きを変えます。
+
+| Mac 側 | Hardware T&L | Software T&L | 通常版の試験オプション |
+| --- | --- | --- | --- |
+| `633ab1ab` 以降 | `A:\RSDX9 /volaniso` | `A:\RSDX9 /volanisosw` | `--rsdx9-volaniso` |
+| ボリュームは扱えるが異方性に未対応の版 | `A:\RSDX9 /volfallback` | `A:\RSDX9 /volfallbacksw` | `--rsdx9-volfallback` |
+
+旧ホストでアプリが異方性を選んだ場合は、[Direct3D 9 のフィルタの説明](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dtexturefiltertype)
+に従い、該当するボリュームだけ線形補間で描きます。次の描画や状態ブロックに
+変更が残らないようにします。上の試験にはいずれも 0.8.86 のドライバを使います。
+
+Windows 2000 SP4 の検証用複製で、Mac 版 `633ab1ab` の両頂点処理と
+`6c7f6635` の Hardware T&L で各 60 画面、983,040 画素が一致しました。
+各回とも 5 回のデバイスリセットを含み、描画命令 120 回、三角形 240 枚でした。
+Mac 側でも、5 種類の W アドレス指定、縮小段の制限、バイアスを含む 147,456 画素を
+Metal と、送信失敗を模した CPU 再描画で検査しました。
+
+署名済み通常版 `633ab1ab` の Hardware T&L では、初回は Metal の準備が
+描画中に間に合わず、120 回すべてを CPU が処理しました。画素は一致しましたが、
+Metal の試験は失敗としました。同じアプリとディスクの複製で再度検査すると、
+240 枚すべてが Metal 経由で、拒否、CPU での代行、再実行は各 0 件でした。
+ゲスト内の 983,040 画素と Mac の最終表示 786,432 画素が一致しました。
 
 ### 0.8.54 のテクスチャ寸法と繰り返し
 

@@ -232,6 +232,9 @@ static BOOL pixel_images20(Frame *f, const DWORD *tex, const RS8Stage *const *st
         if (!slot || !f->images[slot-1].levels) return FALSE;
         if ((f->mip_filter[slot-1] & AUTO_DIRTY9) && !generate9(f, slot-1)) return FALSE;
         page->maps[j] = pixel_map8(f, slot - 1, j);
+#ifdef RS_XPDM_VOLUME_ANISO9
+        volume_min9(f,j,&page->stages[j]);
+#endif
     }
     f->pixel.program = address8(page);
     f->extended = TRUE;

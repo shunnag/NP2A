@@ -225,8 +225,41 @@ static void test_odd_volumes9(Frame *f)
     }
 }
 
+static void test_volume_filters9(void)
+{
+    static Frame f;
+    PixelFunction8 shader = {.ps14=TRUE};
+    for (unsigned flags = 0; flags < 4; ++flags) {
+        memset(&f,0,sizeof f);
+        f.volume_anisotropy = flags & 1;
+        f.active_ps = flags & 2 ? &shader : NULL;
+        f.pixel.cubes = rs8_volume_bit(0) | rs8_volume_bit(5) | rs8_volume_bit(15) | 2;
+        f.packet.style.stage.min = 18;
+        f.second.layer.stage.min = 10;
+        f.third.layer.stage.min = 6;
+        f.high.extra[1].layer.stage.min = 8;
+        shader.full.upper.extra[1].layer.stage.min = 12;
+        unsigned saved[RS8_PS14_SAMPLERS];
+        volume_stages9(&f,saved,FALSE);
+        assert(f.packet.style.stage.min == (f.volume_anisotropy ? 18u : 2u));
+        assert(f.second.layer.stage.min == 10 && f.third.layer.stage.min == 6);
+        assert(f.high.extra[1].layer.stage.min == (f.volume_anisotropy || f.active_ps ? 8u : 2u));
+        assert(shader.full.upper.extra[1].layer.stage.min == (f.volume_anisotropy || !f.active_ps ? 12u : 2u));
+        volume_stages9(&f,saved,TRUE);
+        assert(f.packet.style.stage.min == 18 && f.high.extra[1].layer.stage.min == 8 &&
+               shader.full.upper.extra[1].layer.stage.min == 12);
+        RS8Stage s = {.min=18};
+        volume_min9(&f,15,&s);
+        assert(s.min == (f.volume_anisotropy ? 18u : 2u));
+        s.min = 1;
+        volume_min9(&f,15,&s);
+        assert(s.min == 1);
+    }
+}
+
 static void test_volumes9(void)
 {
+    test_volume_filters9();
     static Frame f;
     enum { IN = 0x360000, OUT = FB_SIZE + 4096 };
     DWORD local = 0, other = 0;

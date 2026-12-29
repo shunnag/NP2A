@@ -331,6 +331,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->ps_dynamic = primary->ps_dynamic;
         owner->ps20 = primary->ps20;
         owner->volume = primary->volume;
+        owner->volume_anisotropy = primary->volume_anisotropy;
         owner->volume_formats = primary->volume_formats;
         owner->autogen = primary->autogen;
         owner->output_ops = primary->output_ops;

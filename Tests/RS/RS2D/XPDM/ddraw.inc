@@ -750,6 +750,8 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->indexed_textures = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_TEXTURE_PALETTE);
     p->yuv_blit = p->ddi9 && nd2_features4(features4, ND2_YUV_BLIT);
     p->volume_npot = p->volume && nd2_features4(features4, ND2_VOLUME_NPOT);
+    p->volume_anisotropy = p == primary && p->volume && p->anisotropy && p->sampler_lod &&
+                           nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_VOLUME_ANISOTROPY);
     p->cube_npot = p->npot && nd2_features4(features4, ND2_CUBE_NPOT);
     p->smooth_lines = nd2_features3(features3, ND2_LINES | ND2_SMOOTH_LINES);
 #endif

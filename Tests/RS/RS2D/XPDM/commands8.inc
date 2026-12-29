@@ -904,7 +904,16 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     // The base layout stays bound when a state block turns tweening
     // off. Only this submission references the extra fields.
     f->gather.count |= tween;
+#ifdef RS_XPDM_VOLUME_ANISO9
+    unsigned saved_min[RS8_PS14_SAMPLERS];
+    BOOL linear_volume = f->extended && !f->volume_anisotropy && (f->pixel.cubes >> 16) &&
+                         (!f->active_ps || !f->active_ps->ps20);
+    if (linear_volume) volume_stages9(f,saved_min,FALSE);
+#endif
     BOOL sent = send8(f, op);
+#ifdef RS_XPDM_VOLUME_ANISO9
+    if (linear_volume) volume_stages9(f,saved_min,TRUE);
+#endif
     f->gather.count &= ~tween;
     f->point.scale = scale;
     q->style.shade = shade;
