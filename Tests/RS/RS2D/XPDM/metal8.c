@@ -1649,6 +1649,8 @@ int main(void)
     mesh_exp_fog(false, true);
     mesh_exp_fog(true, false);
     mesh_exp_fog(true, true);
+    if (rs8_metal_alpha_supported()) mesh_fog_ramp(false);
+    mesh_fog_ramp(true);
     mesh_coverage_grid(false);
     mesh_coverage_grid(true);
     mesh_cut_edge(false, ~0u);

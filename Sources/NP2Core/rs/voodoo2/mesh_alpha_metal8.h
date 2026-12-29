@@ -212,6 +212,10 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         // D16 also compares against the integer-grid plane. A single
         // unit can expose the back of a blended object without changing Z.
         bool depth = center && m->style.z == 1 && !m->output.slope;
+        // The fog factor is a colour byte interpolated with screen
+        // weights. Keep its rounding independent of the depth test.
+        bool fog = center && !d->program && !m->style.z &&
+                   m->style.shade == 2 && m->style.fog == 1;
         unsigned program = rs8_cached_program(d, m);
         unsigned slots = d->vertices;
         if (program) {
@@ -223,7 +227,7 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
                 if (depth) return false;
                 continue;
             }
-        } else if (!depth && (!rs8_active(&m->image) || m->style.stage.color == 1 ||
+        } else if (!depth && !fog && (!rs8_active(&m->image) || m->style.stage.color == 1 ||
                               !rs8_cached_coordinates(m))) continue;
         // A native depth plane on one pass and a snapped plane on
         // another can leave holes even if the input vertices match.

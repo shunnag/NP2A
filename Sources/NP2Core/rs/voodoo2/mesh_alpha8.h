@@ -376,7 +376,7 @@
     }
     inline void alphaInterpolate(thread MeshOutput &v, thread Gradients &g, int2 point, constant Material &m,
                                   device const AlphaVertex *src, device const uint *indices,
-                                  device const RS8MeshState *state, thread uint &depth, bool snappedZ,
+                                  device const RS8MeshState *state, thread uint &depth, bool snappedZ, bool snapColors,
                                   device const uint *cuts, uint face) {
         AlphaVertex a = src[indices[0]], first = src[indices[1]], last = src[indices[2]];
         long3 e;
@@ -419,12 +419,12 @@
         // were constant before clipping, including the fog byte.
         bool plane = clipped && !(alphaSame(a.diffuse, first.diffuse, last.diffuse) &&
                                   alphaSame(a.secondary, first.secondary, last.secondary));
-        if (!directDXT5 && snappedZ && plane && m.s.shade == 2) {
+        if (!directDXT5 && snapColors && plane && m.s.shade == 2) {
             v.diffuse = w.x*(colors[0].diffuse * rhw.x) + w.y*(colors[1].diffuse * rhw.y) +
                         w.z*(colors[2].diffuse * rhw.z);
             v.secondary = w.x*(colors[0].secondary * rhw.x) + w.y*(colors[1].secondary * rhw.y) +
                           w.z*(colors[2].secondary * rhw.z);
-        } else if (!directDXT5 && snappedZ && m.s.shade == 2) {
+        } else if (!directDXT5 && snapColors && m.s.shade == 2) {
             // Specular RGB and vertex fog need the same sample as diffuse.
             v.diffuse = alphaColor(a.diffuse, first.diffuse, last.diffuse, w);
             v.secondary = alphaColor(a.secondary, first.secondary, last.secondary, w);
@@ -466,9 +466,11 @@
         // outside the snapped fan. Compute before divergent depth tests.
         Gradients g = {gradient(v.uv), gradient(v.uv1), gradient(v.uv2), float4(0.f)};
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
-        bool snappedZ = m.s.z == 1 && !m.output.slope && all(shift == 0.f);
+        bool center = all(shift == 0.f);
+        bool snappedZ = m.s.z == 1 && !m.output.slope && center;
+        bool snapColors = snappedZ || (!m.s.z && m.s.fog == 1 && center);
         int2 point = int2(uint2(v.position.xy))*256;
-        alphaInterpolate(v, g, point, m, src, indices + 3u*face, state, z, snappedZ, cuts, face);
+        alphaInterpolate(v, g, point, m, src, indices + 3u*face, state, z, snappedZ, snapColors, cuts, face);
         // Alpha rejection must precede stencil FAIL and ZFAIL updates.
         // With stencil disabled the fragment can only lose a depth test.
         if (m.s.z && (!m.depth.d24s8 || (m.depth.d24s8 == 1 && !m.depth.func)) &&

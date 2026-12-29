@@ -987,6 +987,49 @@ static void mesh_exp_fog(bool pixel, bool recovery)
     free(d.gpu);
 }
 
+// With Z disabled, a half-byte on the fog ramp still rounds up.
+static void mesh_fog_ramp(bool recovery)
+{
+    enum { N = 32, STEP = 4, W = N*STEP };
+    typedef struct { float x, y, z; unsigned diffuse, specular; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = W, .height = W, .vertices = 0x100000,
+        .bytes = 4*N*N*sizeof(Vertex), .indices = 0x120000, .index_stride = 6,
+        .primitive = RS8_SINGLE, .count = 2*N*N, .stride = sizeof(Vertex), .fvf = 0xc2,
+        .style = {.cull = 1, .shade = 2, .stage = {.color = 1, .alpha = 1}, .fog = 1}};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        Vertex *v = (Vertex *)input;
+        uint16_t *ix = (uint16_t *)(input + 0x20000);
+        for (unsigned i = 0; i < N*N; ++i) {
+            for (unsigned k = 0; k < 4; ++k) {
+                float px = (i%N + (k&1)) * (2.f/N) - 1.f;
+                float py = 1.f - (i/N + (k>>1)) * (2.f/N);
+                unsigned fog = (i % 255) + ((k >> axis) & 1);
+                *v++ = (Vertex){px, py, .5f, ~0u, fog << 24};
+            }
+            unsigned j = 4*i;
+            *ix++ = j; *ix++ = j+1; *ix++ = j+2;
+            *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
+        }
+        RS8View view = mesh_ramp_draw(&d, &q, &t, recovery);
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+            unsigned p = y*view.stride + x;
+            unsigned fog = (y/STEP*N + x/STEP) % 255 + ((axis ? y : x) % STEP >= STEP/2);
+            assert((view.xrgb[p] & 0xffffff) == fog * 0x010101u);
+        }
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
+
 // The long edge crosses the sample at the midpoint of AB. B is on
 // the subpixel grid and A is close to a rounding boundary. A single
 // 1/256 px step can change coverage despite identical clip coordinates.
