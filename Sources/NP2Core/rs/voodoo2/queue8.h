@@ -56,7 +56,7 @@ static bool rs8_pending(void) { return rs8_queue.materials != 0; }
 static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Target *immediate)
 {
     RS8Packet q = {.cards = a->region.cards, .width = a->width, .height = a->height};
-    RS8Target r = {.chip = a->chip, .ram = a->map.textures, .q = &q, .scissor = a->region.scissor};
+    RS8Target r = {.chip = a->chip, .ram = a->map.textures, .q = &q};
     r.pass = a->region.features >> RS8_POSITION_SHIFT;
     r.counting = immediate && immediate->counting;
     r.multiple = immediate ? immediate->multiple : NULL;
@@ -64,6 +64,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
     for (unsigned i = first; i < end; ++i) {
         const RS8Face *face = a->map.faces + i;
         const RS8Material *m = a->map.materials + face->material;
+        r.scissor = rs8_mesh_draws[face->material].scissor;
         r.colors = m->program && face->colors ?
             (const RS8ClipColors *)(a->map.textures + face->colors) : NULL;
         q.style = m->style;
@@ -443,10 +444,13 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     if (bytes[0] + bytes[1] + bytes[2] > RS8_SNAPSHOT) return false;
     RS8Queue *a = &rs8_queue;
     RS8Region *b = &a->region;
+    // The mesh encoder sets a rectangle per draw. Projected-only
+    // batches can use the tile kernel, which has one shared rectangle.
+    bool shared_scissor = !mesh && !a->mesh_bytes;
     if (rs8_pending() && (a->aa != r->aa || a->view[0].color != r->view[0].color ||
                           a->view[0].xrgb != r->view[0].xrgb ||
                           a->view[0].d24s8 != r->view[0].d24s8 ||
-                          memcmp(&b->scissor, &r->scissor, sizeof b->scissor) ||
+                          (shared_scissor && memcmp(&b->scissor, &r->scissor, sizeof b->scissor)) ||
                           a->chip != r->chip || b->cards != q->cards || a->width != q->width ||
         a->height != q->height || (!mesh && RS8_GROUP - b->faces < q->count) ||
         a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush();
@@ -492,6 +496,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
     m->direct_dxt5 = 0;
     m->first = b->faces;
     rs8_mesh_draws[index].count = 0;
+    rs8_mesh_draws[index].scissor = r->scissor;
     m->style = q->style;
     if (m->style.fog & RS8_FOG_PIXEL) m->pixel_fog = r->pixel_fog;
     if ((m->style.fog & (RS8_FOG_FBI | 3)) == (RS8_FOG_FBI | 2))

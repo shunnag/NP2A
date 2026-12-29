@@ -281,13 +281,14 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
                     object = false;
                     [e setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
                     [e setViewport:(MTLViewport){-512., -512., 2048, 2048, 0, 1}];
-                    rs8_set_scissor(e, r, 0, 0, r->width, r->height);
                     [e setCullMode:MTLCullModeNone];
                 }
                 unsigned first = materials[i].first;
                 unsigned pipeline = rs8_material_pipeline(materials+i, kind, r);
                 while (i+1 < count && !draw[i+1].count &&
+                       !memcmp(&d->scissor, &draw[i+1].scissor, sizeof d->scissor) &&
                        rs8_material_pipeline(materials+i+1, kind, r) == pipeline) ++i;
+                if (!rs8_set_scissor(e, r, d->scissor, 0, 0, r->width, r->height)) continue;
                 unsigned end = i+1 == count ? r->faces : materials[i+1].first;
                 [e setRenderPipelineState:rs8_render[pipeline]];
                 [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:first*3 vertexCount:(end-first)*3];
@@ -313,7 +314,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
             [e setViewport:(MTLViewport){d->x + .5 - pad - shift[0],
                                          d->y + .5 - pad - shift[1], d->width + pad*2,
                                          d->height + pad*2, d->near_z, d->far_z}];
-            if (!rs8_set_scissor(e, r, d->x, d->y, d->width, d->height)) continue;
+            if (!rs8_set_scissor(e, r, d->scissor, d->x, d->y, d->width, d->height)) continue;
             [e setCullMode:d->cull == 2 ? MTLCullModeFront : d->cull == 3 ? MTLCullModeBack : MTLCullModeNone];
             [e setFragmentBufferOffset:i * sizeof(RS8Material) atIndex:3];
             if (prepared) {

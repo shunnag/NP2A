@@ -1528,8 +1528,10 @@ int main(void)
     for (unsigned wide = 0; wide < 2; ++wide) {
         mesh_pass(wide, false, 2, 0, true);
         mesh_pass(wide, true, 2, 0, true);
+        mesh_rectangles(wide, false);
+        mesh_rectangles(wide, true);
     }
-    puts("RS-GPU scissor: indexed geometry, overlay and points, 16/32 bit, Metal and replay OK");
+    puts("RS-GPU scissor: per-draw rectangles, indexed geometry, overlays and points, 16/32 bit, Metal and replay OK");
     extern unsigned rs8_metal_special_hits(void);
     assert(!rs8_metal_special_hits());
     mesh_grid(false, false, 1, true);

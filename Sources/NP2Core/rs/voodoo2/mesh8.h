@@ -175,7 +175,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     a->mesh_bytes = offset + padded + ((length + 15u) & ~15u);
     RS8MeshState *u = rs8_mesh_arena.uniforms + i;
     rs8_mesh_draws[i] = (RS8MeshDraw){offset + padded, offset, words, q->style.cull,
-        t->x, t->y, t->width, t->height, c.z0, c.z1, 0, ps14, ps20, length / q->stride};
+        t->x, t->y, t->width, t->height, c.z0, c.z1, 0, ps14, ps20, length / q->stride, r.scissor};
     if (binding) {
         *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
                            .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog == 1};
@@ -266,7 +266,7 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
     // Map the chosen pixel range back through the padded viewport.
     u->guard = (MeshVec){2.f / (t->width + 256.f), -2.f / (t->height + 256.f), c.z0, c.z1};
     rs8_mesh_draws[i] = (RS8MeshDraw){offset, UINT32_MAX, q->count, 1,
-        t->x, t->y, t->width, t->height, c.z0, c.z1, 0, false, false, q->count};
+        t->x, t->y, t->width, t->height, c.z0, c.z1, 0, false, false, q->count, r.scissor};
     copy.image = queue->map.materials[i].image;
     copy.bytes = length;
     copy.start = 0;
@@ -341,7 +341,7 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
     const RS8MeshDraw *draw = rs8_mesh_draws + i;
     RS8Target target = {.q = &saved->packet, .view = {a->view[0]}, .ram = a->map.textures,
                         .pass = pass, .offset = rs8_offset(pass),
-                        .scissor = a->region.scissor, .output = a->map.materials[i].output,
+                        .scissor = draw->scissor, .output = a->map.materials[i].output,
                         .depth = a->map.materials[i].depth};
     if (target.q->style.fog & RS8_FOG_PIXEL) target.pixel_fog = a->map.materials[i].pixel_fog;
     RS8Context c = {0};

@@ -144,6 +144,80 @@ static void scissor_points(ND2 *d, const RS8Target *test, const RS8Target *refer
     free(batch.position);
 }
 
+// One reflection target contains two viewports, intervening screen
+// draws and points. Changing only the scissor must not reorder draws
+// or allow neighbouring projected materials to use the wrong rectangle.
+static void mesh_rectangles(bool wide, bool replay)
+{
+    enum { W = 512, H = 256 };
+    static const struct { RS8Rect clip; unsigned mesh, color; } draws[] = {
+        {{9, 8, 218, 241}, 0, 0xffb0c030},
+        {{0}, 1, 0xff531172},
+        {{101, 29, 252, 139}, 0, 0xff2f7138},
+        {{213, 95, 397, 155}, 0, 0xffdf1102},
+        {{441, 0, W, H}, 1, 0xffffffff}, // empty viewport intersection
+        {{284, 87, W, H}, 2, 0xff3092df},
+        {{10, 196, 205, 245}, 0, 0xff802020}
+    };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels=calloc(1, XPDM_BYTES), .page=mesh_page, .context=input, .gpu=malloc(ND2_GPU_BYTES)};
+    ND2 cpu = {.pixels=d.pixels, .gpu=malloc(ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && cpu.gpu && !rs8_pending());
+    unsigned saved = state;
+    memset(d.gpu, 0xff, ND2_GPU_BYTES);
+    memset(cpu.gpu, 0xff, ND2_GPU_BYTES);
+    typedef struct { float x, y, z; uint32_t color; } Vertex;
+    RS8Packet q = {.op=RS8_MODEL, .version=wide ? RS8_VERSION_XRGB : RS8_VERSION,
+        .size=sizeof q, .cards=1, .width=W, .height=H, .vertices=0x100000, .bytes=4*sizeof(Vertex),
+        .indices=0x110000, .index_stride=6, .primitive=RS8_SINGLE, .stride=sizeof(Vertex), .fvf=0x42,
+        .style={.cull=1, .shade=2, .z=1, .write_z=1, .compare_z=4, .stage={.color=1, .alpha=1}}};
+    const uint16_t indices[6] = {0,1,2,2,1,3};
+    memcpy(input+0x10000, indices, sizeof indices);
+    RS8Target test, ref;
+    assert(rs8_target(&test, NULL, 1, &d, &q) && rs8_target(&ref, NULL, 1, &cpu, &q));
+    RS8Stats before = rs8_stats;
+    for (unsigned i = 0; i < sizeof draws / sizeof *draws; ++i) {
+        test.scissor = ref.scissor = draws[i].clip;
+        RS8Vertex v[6];
+        quad(v, -.5f, -.5f, W, H, 1);
+        for (unsigned j = 0; j < 6; ++j) {
+            v[j].z = .25f;
+            v[j].rw = 1;
+            v[j].diffuse = draws[i].color;
+            v[j].secondary = 0;
+        }
+        if (draws[i].mesh) {
+            q.count = 192; // two triangles followed by degenerates
+            RS8Transform t = {.x=(draws[i].mesh-1)*W/2, .y=16, .width=W/2, .height=H-32, .far_z=0x3f800000};
+            for (unsigned k = 0; k < 4; ++k) {
+                t.world[k*5] = t.view[k*5] = t.projection[k*5] = 0x3f800000;
+                ((Vertex *)input)[k] = (Vertex){k&1 ? 1 : -1, k&2 ? -1 : 1, .25f, draws[i].color};
+            }
+            assert(rs8_mesh_triangles(&d, &test, &t, NULL));
+            if (!rs8_limit_viewport(&ref, &t)) continue;
+        } else {
+            q.count = 2;
+            assert(rs8_enqueue(&test, v));
+        }
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v+3);
+    }
+    test.scissor = ref.scissor = (RS8Rect){16, 23, 476, 191};
+    scissor_points(&d, &test, &ref);
+    assert(rs8_queue.materials == 8 && rs8_queue.region.faces == 8 && rs8_queue.mesh_primitives == 832);
+    memset(input, 0xdb, MESH8_DATA);
+    mesh_error = replay;
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.replays == before.replays + replay && rs8_stats.batches == before.batches + !replay);
+    assert(!memcmp(cpu.gpu, d.gpu, ND2_GPU_BYTES));
+    free(cpu.gpu);
+    free(d.gpu);
+    free(d.pixels);
+    free(input);
+    state = saved;
+}
+
 static void mesh_pass(bool wide, bool recovery, unsigned draws, unsigned program, bool clipped)
 {
     bool direct = program == 22;

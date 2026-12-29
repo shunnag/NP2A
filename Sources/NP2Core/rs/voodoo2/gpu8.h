@@ -141,6 +141,7 @@ typedef struct {
     unsigned program; // byte offset + 1 into the checked mesh arena
     bool ps14, ps20;
     unsigned vertices; // number of complete records in the rebased span
+    RS8Rect scissor; // guest rectangle for this draw, including projected runs
 } RS8MeshDraw;
 typedef struct {
     unsigned char *bytes;
