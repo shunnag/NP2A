@@ -70,6 +70,16 @@ public struct FrameView {
     public let pixels: UnsafeRawBufferPointer
 }
 
+/// Optional per-thread timestamps for the signed playback test. This
+/// object is never retained by the store or shared with the renderer.
+final class FrameWriteTrace {
+    struct Times {
+        var start, acquired, released, scanned, logged: UInt64?
+    }
+
+    var times = Times()
+}
+
 /// Used only on the emulation thread. Reading a core frame consumes its
 /// dirty flag, even when throttling prevents a copy. Retain that obligation
 /// until the next copy, never the borrowed pixels or an intermediate frame.
@@ -81,7 +91,7 @@ struct FramePublisher {
     init(_ store: FrameStore) { self.store = store }
 
     mutating func offer(_ frame: EmulatorCore.Framebuffer, mode: SpeedMode, at now: UInt64,
-                        sizeChanged: Bool, flipped: Bool = false) {
+                        sizeChanged: Bool, flipped: Bool = false, trace: FrameWriteTrace? = nil) {
         // A flip supersedes any throttled copy. A clean resize still
         // informs the session but needs no second upload of those pixels.
         if flipped {
@@ -94,11 +104,11 @@ struct FramePublisher {
             pending = true
             return
         }
-        publish(frame, at: now)
+        publish(frame, at: now, trace: trace)
     }
 
-    mutating func publish(_ frame: EmulatorCore.Framebuffer, at now: UInt64) {
-        store.publish(frame)
+    mutating func publish(_ frame: EmulatorCore.Framebuffer, at now: UInt64, trace: FrameWriteTrace? = nil) {
+        store.publish(frame, trace: trace)
         lastCopy = now
         pending = false
     }
@@ -232,18 +242,18 @@ public final class FrameStore: Sendable {
     }
 
     /// Both the normal and throttled paths must honour the borrowed plane format.
-    func publish(_ frame: EmulatorCore.Framebuffer) {
+    func publish(_ frame: EmulatorCore.Framebuffer, trace: FrameWriteTrace? = nil) {
         if let native = frame.native {
-            publish(width: frame.width, height: frame.height, native: native)
+            publish(width: frame.width, height: frame.height, native: native, trace: trace)
         } else {
             publish(width: frame.width, height: frame.height,
-                    bytesPerRow: frame.bytesPerRow, pixels: frame.pixels)
+                    bytesPerRow: frame.bytesPerRow, pixels: frame.pixels, trace: trace)
         }
     }
 
     /// Stores a copy of a frame. Called on the emulation thread.
     func publish(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer,
-                 flip: Bool = false, renderID: UInt64 = 0) {
+                 flip: Bool = false, renderID: UInt64 = 0, trace: FrameWriteTrace? = nil) {
         guard width > 0, height > 0, width <= Int.max / 4 else { return }
         let rowBytes = width * 4
         guard bytesPerRow >= rowBytes, pixels.count >= rowBytes,
@@ -259,7 +269,9 @@ public final class FrameStore: Sendable {
                 }
             }
         }
+        trace?.times.start = DispatchTime.now().uptimeNanoseconds
         let published = storage.withLock { s in
+            trace?.times.acquired = DispatchTime.now().uptimeNanoseconds
             s.beginPublication()
             s.shared = s.pool?.write(width: width, height: height, copy)
             if s.shared == nil {
@@ -279,20 +291,25 @@ public final class FrameStore: Sendable {
             s.sequence &+= 1
             return s.sequence
         }
+        trace?.times.released = DispatchTime.now().uptimeNanoseconds
         // The emulation thread still owns this source. Do not hold
         // the renderer lock during an optional scan or log write.
         if traceBlack {
             let time = DispatchTime.now().uptimeNanoseconds
             let black = FrameBlackness.isBlack(width: width, height: height, bytesPerRow: bytesPerRow, pixels: pixels)
+            trace?.times.scanned = DispatchTime.now().uptimeNanoseconds
             FrameBlackness.record(published, time: time, width: width, height: height,
                                   flip: flip, renderID: flip ? renderID : 0, black: black)
+            trace?.times.logged = DispatchTime.now().uptimeNanoseconds
         }
     }
 
-    func publish(width: Int, height: Int, native: RGB565Planes) {
+    func publish(width: Int, height: Int, native: RGB565Planes, trace: FrameWriteTrace? = nil) {
         guard (1...1024).contains(width), (1...768).contains(height),
               (width...1024).contains(native.pitch) else { return }
+        trace?.times.start = DispatchTime.now().uptimeNanoseconds
         let published = storage.withLock { s in
+            trace?.times.acquired = DispatchTime.now().uptimeNanoseconds
             s.beginPublication()
             s.packed = s.packedPool?.write(width: width, height: height) { dest in
                 native.copyPacked(width: width, height: height, to: dest)
@@ -309,11 +326,14 @@ public final class FrameStore: Sendable {
             s.sequence &+= 1
             return s.sequence
         }
+        trace?.times.released = DispatchTime.now().uptimeNanoseconds
         if traceBlack {
             let time = DispatchTime.now().uptimeNanoseconds
             let black = FrameBlackness.isBlack(width: width, height: height, native: native)
+            trace?.times.scanned = DispatchTime.now().uptimeNanoseconds
             FrameBlackness.record(published, time: time, width: width, height: height,
                                   flip: false, renderID: 0, black: black)
+            trace?.times.logged = DispatchTime.now().uptimeNanoseconds
         }
     }
 

@@ -239,6 +239,7 @@ final class EmulationThread: Sendable {
         let deliverFlips = ProcessInfo.processInfo.environment["NP2A_RS_FLIPS"] == "1"
         var pacer = FramePacer()
         var trace = PacingTrace()
+        let writeTrace = trace.enabled ? FrameWriteTrace() : nil
         var meter = SpeedMeter()
         var status = EmulationStatus()
         var lastDriveBits: UInt32 = .max
@@ -313,25 +314,39 @@ final class EmulationThread: Sendable {
             } else {
                 core.runFrame()
             }
-            let cpu = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpuStart : 0
+            let cpuDone = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
             let coreDone = timing ? Self.now() : 0
+            let write = timing ? writeTrace : nil
+            write?.times = .init()
+            var publication = PacingTrace.Publication()
             let duration = core.emulatedTimeNanoseconds &- before
 
             var sizeChanged = false
             try? core.withPresentationFramebuffer { fb in
+                if timing {
+                    publication.ready = Self.now()
+                    publication.dirty = fb.isDirty
+                }
                 sizeChanged = fb.sizeChanged || fb.width != status.screenWidth || fb.height != status.screenHeight
                 context.publisher.offer(fb, mode: mode, at: frameStart, sizeChanged: sizeChanged,
-                                        flipped: flipped)
+                                        flipped: flipped, trace: write)
             }
+            if timing { publication.offered = Self.now() }
             while let message = core.pollMessage() {
+                if timing { publication.messages += 1 }
                 onEvent(self, .message(message))
             }
 
             let finished = Self.now()
             if mode == .normal {
-                if trace.enabled {
+                if let write {
+                    publication.cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpuDone
+                    publication.flipped = flipped
+                    publication.resized = sizeChanged
+                    publication.write = write.times
                     trace.record(frame: core.frameCount, deadline: pacer.deadline, start: frameStart,
-                                 coreDone: coreDone, cpu: cpu, end: finished, before: queued, target: audioTarget)
+                                 coreDone: coreDone, cpu: cpuDone &- cpuStart, end: finished, before: queued,
+                                 target: audioTarget, publication: publication)
                 }
                 pacer.frameCompleted(frameStart: frameStart, now: finished, frameDuration: duration,
                                      audioFill: audioTarget > 0 ? EmulatorCore.audioAvailable : nil,
@@ -422,7 +437,19 @@ final class EmulationThread: Sendable {
 /// bounded sample of callbacks where the audio queue actually ran dry.
 private struct PacingTrace {
     let enabled = ProcessInfo.processInfo.environment["NP2A_TRACE_PACING"] == "1"
+    struct Publication {
+        var ready: UInt64 = 0
+        var offered: UInt64 = 0
+        var dirty = false
+        var messages = 0
+        var cpu: UInt64 = 0
+        var write = FrameWriteTrace.Times()
+        var flipped = false
+        var resized = false
+    }
     private struct Sample {
+        let start, coreDone, end: UInt64
+        let publication: Publication
         let frame: UInt64
         let late, run, cpu, publish: UInt64
         let before, queued, target: Int
@@ -435,12 +462,16 @@ private struct PacingTrace {
     private var worstCPU: Sample?
     private var worstWait: Sample?
     private var worstPublish: Sample?
+    private var worstAudio: Sample?
+    private var largestGap: UInt64 = 0
     private var audio: [Sample] = []
     private var lastUnderruns: UInt64 = 0
 
     mutating func record(frame: UInt64, deadline: UInt64?, start: UInt64,
-                         coreDone: UInt64, cpu: UInt64, end: UInt64, before: Int, target: Int) {
-        let sample = Sample(frame: frame, late: start - min(start, deadline ?? start),
+                         coreDone: UInt64, cpu: UInt64, end: UInt64, before: Int, target: Int,
+                         publication: Publication) {
+        let sample = Sample(start: start, coreDone: coreDone, end: end, publication: publication,
+                            frame: frame, late: start - min(start, deadline ?? start),
                             run: coreDone - start, cpu: cpu, publish: end - coreDone,
                             before: before, queued: EmulatorCore.audioAvailable, target: target,
                             underruns: NP2AAudioRenderGetStats().underruns)
@@ -449,15 +480,28 @@ private struct PacingTrace {
         if sample.cpu > (worstCPU?.cpu ?? 0) { worstCPU = sample }
         if sample.offThread > (worstWait?.offThread ?? 0) { worstWait = sample }
         if sample.publish > (worstPublish?.publish ?? 0) { worstPublish = sample }
-        if sample.underruns > lastUnderruns && audio.count < 12 { audio.append(sample) }
+        if sample.underruns > lastUnderruns {
+            if audio.count < 12 { audio.append(sample) }
+            // A long load can fill the first twelve slots with silence.
+            let gap = sample.underruns - lastUnderruns
+            if gap > largestGap {
+                worstAudio = sample
+                largestGap = gap
+            }
+        }
         lastUnderruns = sample.underruns
     }
 
     func finish() {
         guard enabled else { return }
-        for sample in [worstLate, worstRun, worstCPU, worstWait, worstPublish].compactMap({ $0 }) + audio {
+        for sample in [worstLate, worstRun, worstCPU, worstWait, worstPublish, worstAudio].compactMap({ $0 }) + audio {
             print("NP2A_PACING", sample.frame, sample.late, sample.run, sample.cpu, sample.publish,
                   sample.before, sample.queued, sample.target, sample.underruns)
+            let p = sample.publication
+            let w = p.write
+            print("NP2A_PUBLICATION", sample.frame, sample.start, sample.coreDone, sample.end, p.cpu,
+                  p.ready, p.offered, w.start ?? 0, w.acquired ?? 0, w.released ?? 0, w.scanned ?? 0,
+                  w.logged ?? 0, p.flipped ? 1 : 0, p.dirty ? 1 : 0, p.resized ? 1 : 0, p.messages)
         }
     }
 }

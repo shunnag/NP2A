@@ -57,16 +57,16 @@ struct FramePublisherTests {
 
     private static func offer(_ value: UInt8, to publisher: inout FramePublisher, at now: UInt64,
                               mode: SpeedMode, dirty: Bool, resized: Bool = false, force: Bool = false,
-                              flipped: Bool = false) {
+                              flipped: Bool = false, trace: FrameWriteTrace? = nil) {
         let width = resized ? 2 : 1
         let bytes = [UInt8](repeating: value, count: 4 * width)
         bytes.withUnsafeBytes {
             let frame = EmulatorCore.Framebuffer(width: width, height: 1, bytesPerRow: 4 * width,
                                                  pixels: $0, isDirty: dirty, sizeChanged: resized)
             if force {
-                publisher.publish(frame, at: now)
+                publisher.publish(frame, at: now, trace: trace)
             } else {
-                publisher.offer(frame, mode: mode, at: now, sizeChanged: resized, flipped: flipped)
+                publisher.offer(frame, mode: mode, at: now, sizeChanged: resized, flipped: flipped, trace: trace)
             }
         }
     }
@@ -142,6 +142,40 @@ struct FramePublisherTests {
         #expect(Self.pixel(store) == 15)
         #expect(store.flips == 3)
         #expect(store.sequence == 5)
+    }
+
+    @Test func frameTimingSeparatesASecondCopyFromACleanFlip() throws {
+        let store = FrameStore()
+        var publisher = FramePublisher(store)
+        let trace = FrameWriteTrace()
+        Self.offer(7, to: &publisher, at: 1, mode: .normal, dirty: true, trace: trace)
+        let first = trace.times
+        let start = try #require(first.start)
+        let acquired = try #require(first.acquired)
+        let released = try #require(first.released)
+        #expect(start <= acquired && acquired <= released)
+        #expect(Self.pixel(store) == 7)
+
+        // The core already sent the flip. No store lock or copy on return.
+        trace.times = .init()
+        Self.offer(8, to: &publisher, at: 2, mode: .normal, dirty: false, flipped: true, trace: trace)
+        #expect(trace.times.start == nil && trace.times.released == nil)
+        #expect(store.sequence == 1)
+
+        // A later native RGB565 write needs its own timestamps.
+        [UInt16(0x001f)].withUnsafeBufferPointer { pixels in
+            let native = RGB565Planes(primary: pixels.baseAddress!, odd: nil, pitch: 1)
+            let fb = EmulatorCore.Framebuffer(width: 1, height: 1, bytesPerRow: 0,
+                                             pixels: .init(start: nil, count: 0),
+                                             isDirty: true, sizeChanged: false, native: native)
+            publisher.offer(fb, mode: .normal, at: 3, sizeChanged: false, flipped: true, trace: trace)
+        }
+        let nextStart = try #require(trace.times.start)
+        let nextAcquired = try #require(trace.times.acquired)
+        let nextEnd = try #require(trace.times.released)
+        #expect(released <= nextStart && nextStart <= nextAcquired && nextAcquired <= nextEnd)
+        #expect(store.sequence == 2)
+        #expect(Self.pixel(store) == 255)
     }
 
     @Test func resizeSupersedesPendingAndNormalModeNeverThrottles() {

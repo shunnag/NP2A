@@ -39,6 +39,41 @@ def private_output(path):
     return open(path, "xb", opener=lambda name, flags: os.open(name, flags, 0o600))
 
 
+def publication_times(log, pacing):
+    """Partition post-core time without requiring a copy on a clean flip."""
+    samples = {}
+    for raw in re.findall(rb"^NP2A_PUBLICATION (.*)$", log, re.M):
+        require(re.fullmatch(rb"(?:[0-9]{1,20} ){15}[0-9]{1,20}", raw), "Invalid publication record")
+        row = tuple(map(int, raw.split()))
+        (index, start, core, end, cpu, ready, offered, write, acquired, released, scanned,
+         logged, flip, dirty, resize, messages) = row
+        require(max(row) < 1 << 64 and 0 < start <= core <= offered <= end and
+                pacing.get(index) == (core - start, end - core) and
+                max(flip, dirty, resize) <= 1, "Incorrect publication interval")
+        require(not ready or core <= ready <= offered, "Invalid framebuffer time")
+        require((write == acquired == released == 0) or (ready and ready <= write <= acquired <= released <= offered),
+                "Invalid frame store times")
+        require((scanned == logged == 0) or (released and released <= scanned <= logged <= offered),
+                "Invalid frame diagnostic times")
+        require(index not in samples or samples[index] == row, "Conflicting publication records")
+        samples[index] = row
+    # Older signed apps report just the combined publish interval.
+    require(not samples or samples.keys() == pacing.keys(), "Missing publication records")
+    for row in samples.values():
+        (index, start, core, end, cpu, ready, offered, write, acquired, released, scanned,
+         logged, flip, dirty, resize, messages) = row
+        lookup = (ready or offered) - core
+        wait = acquired - write
+        store = released - acquired
+        scan = scanned - released if scanned else 0
+        output = logged - scanned
+        other = offered - core - lookup - wait - store - scan - output
+        print(f"After core {index} at {core} ns: thread CPU {cpu/1e6:.3f} ms, lookup {lookup/1e6:.3f}, "
+              f"lock {wait/1e6:.3f}, store {store/1e6:.3f}, scan {scan/1e6:.3f}, "
+              f"log {output/1e6:.3f}, other {other/1e6:.3f}, poll {(end-offered)/1e6:.3f} ms, "
+              f"copy={int(bool(write))} flip={flip} dirty={dirty} resized={resize} messages={messages}")
+
+
 def save_black_intervals(log, target, required_flips, *, required_pages=0):
     """Time black pages published to the Mac frame store, including GDI draws."""
     # Reject gaps, truncated records and impossible links. Never export arbitrary
@@ -1724,13 +1759,17 @@ def playback(args, binary, path, profile=None):
         return r["processCPUSeconds"], 1000 * (end_cs - start_cs) / (end_ms - start_ms), resolution
     if args.trace_pacing:
         # Only expose numeric diagnostics from the private run.
-        samples = re.findall(rb"^NP2A_PACING ((?:[0-9]+ ){8}[0-9]+)$", (path / "log").read_bytes(), re.M)
+        log = (path / "log").read_bytes()
+        samples = re.findall(rb"^NP2A_PACING ((?:[0-9]+ ){8}[0-9]+)$", log, re.M)
+        pacing = {}
         require(bool(samples), "No frame timings found in app output")
         for line in dict.fromkeys(samples):
             index, late, run, cpu, publish, before, queued, target, count = map(int, line.split())
+            pacing[index] = (run, publish)
             print(f"Frame {index} late {late/1e6:.2f} ms, core {run/1e6:.2f} ms, "
                   f"thread CPU {cpu/1e6:.2f} ms, publish {publish/1e6:.2f} ms, "
                   f"audio {before}->{queued}/{target}, underruns {count}")
+        publication_times(log, pacing)
     for row in rows:
         if row["endFrame"] > args.fast_until and (row["audioUnderruns"] or row["audioDroppedFrames"]):
             print("Audio event at interval ending", row["endFrame"], "peak", round(row["audioPeak"], 5),
@@ -1876,7 +1915,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--gpu-log", type=Path, help="save only host timing events for Scripts/report-rs-gpu")
     p.add_argument("--issue", action="store_true", help="enable the experimental RS-CPU instruction costs")
     p.add_argument("--slice", type=int, choices=(1, 4, 16, 64), help="set the single-active-CPU slice experiment")
-    p.add_argument("--trace-pacing", action="store_true", help="report maximum frame costs and underrun timings")
+    p.add_argument("--trace-pacing", action="store_true", help="report maximum frame costs, publication phases and underrun timings")
     p.add_argument("--fast-until", type=int, default=0, metavar="FRAME",
                    help="end silent fast forward at this frame, then measure normal playback separately")
     p.add_argument("--timeout", type=int, help="overall runner timeout per app in seconds (default 720, or longer for explicit playback)")

@@ -54,6 +54,38 @@ def cpu_timing():
 cpu_timing()
 
 
+def check_publications():
+    check = app["publication_times"]
+    totals = {7: (100, 100_000_000), 8: (100, 900)}
+    first = b"NP2A_PUBLICATION 7 100 200 100000200 1500 1200 99000200 2000200 5000200 7000200 8000200 98000200 0 1 0 2\n"
+    second = b"NP2A_PUBLICATION 8 100000200 100000300 100001200 500 100000400 100000500 0 0 0 0 0 1 0 0 0\n"
+    with patch("builtins.print") as output:
+        check(b"", totals)
+        output.assert_not_called()
+        check(first + second + first, totals)
+        assert output.call_count == 2
+        row = output.call_args_list[0][0][0]
+        assert "lock 3.000, store 2.000, scan 1.000, log 90.000, other 2.999, poll 1.000" in row
+        assert "copy=1 flip=0 dirty=1 resized=0 messages=2" in row
+        assert "copy=0 flip=1 dirty=0" in output.call_args[0][0]
+    for bad in (first, second, first + second + first.replace(b"1500 ", b"500 "),
+                first.replace(b" 7 ", b" 9 ") + second, first.replace(b"1200 ", b"10 ") + second,
+                first.replace(b"5000200 ", b"9000200 ") + second,
+                first.replace(b"98000200 ", b"0 ") + second,
+                first + second.replace(b"1 0 0 0", b"2 0 0 0"),
+                first + second.replace(b" 500 ", b" 18446744073709551616 "),
+                first + b"NP2A_PUBLICATION bad\n" + second):
+        try:
+            check(bad, totals)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("Invalid or unrelated frame timings accepted")
+
+
+check_publications()
+
+
 def d3d9_pixels(software):
     """Build expected BGR rows, and exercise the boundaries on both sides of the quad."""
     rows = [bytearray.fromhex("403020") * 1024 for _ in range(768)]
