@@ -88,7 +88,9 @@ AVAudioSourceNode *NP2AMakeAudioSourceNode(AVAudioFormat *format);
 /**
  * Latency bound: when more than maxQueuedFrames frames wait in the queue at
  * the start of a render call, the callback skips ahead so that
- * targetQueuedFrames remain. maxQueuedFrames 0 disables the bound. Any thread.
+ * targetQueuedFrames remain. A nonzero maximum also caps the target.
+ * A zero maximum disables trimming and keeps the startup target.
+ * Any thread. Each render call sees one complete pair of limits.
  */
 void NP2AAudioRenderSetLatencyLimit(uint32_t maxQueuedFrames, uint32_t targetQueuedFrames);
 
