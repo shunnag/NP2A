@@ -528,10 +528,18 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
     if ((batch && (faces != r->q->count || !faces || faces > RS8_GROUP)) ||
         rs8_active(&r->q->image) ||
         rs8_active(&r->next.image) || rs8_active(&r->third.image)) return false;
-    _Static_assert(sizeof(RS8PS20State) + sizeof(RS8PSFace)*RS8_GROUP <= RS8_SNAPSHOT,
+    unsigned planes = batch ? batch->colors.used : 0;
+    if (planes > faces || (planes && !batch->colors.data)) return false;
+    for (unsigned i = 0; i < planes; ++i) {
+        unsigned face = batch->colors.data[i].face;
+        if (face >= faces || (i && face <= batch->colors.data[i-1].face)) return false;
+    }
+    _Static_assert(sizeof(RS8PS20State) + (sizeof(RS8PSFace)+sizeof(RS8ClipColors))*RS8_GROUP <= RS8_SNAPSHOT,
                    "a batch of untextured faces must fit");
+    _Static_assert(__builtin_offsetof(RS8ClipColors, secondary) == 48 && sizeof(RS8ClipColors) % 16 == 0,
+                   "Metal reads six aligned float4s");
     unsigned size = rs8_ps_bytes(ps);
-    unsigned used = size + sizeof(RS8PSFace) * faces;
+    unsigned used = size + sizeof(RS8PSFace)*faces + sizeof(RS8ClipColors)*planes;
     unsigned sizes[RS8_PS20_SAMPLERS][6][RS8_WIDE_LODS];
     unsigned units = ps->model20 ? RS8_PS20_SAMPLERS : ps->program.phase14 ? RS8_PS14_SAMPLERS : RS8_PS_SAMPLERS;
     for (unsigned i = 0; i < units; ++i) for (unsigned k = 0; k < 6; ++k) {
@@ -569,6 +577,22 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
             if (rs8_batch[i].edges.remainder & RS8_BACK_FACE) rs8_reverse(NULL, dest[i].v);
     }
     a->used += size + uv;
+    // Only projected faces with extrapolated colors need a plane.
+    // Copy before returning, as with the per-face sampler coordinates.
+    for (unsigned i = 0; i < planes; ++i) {
+        const RS8ClipColors *src = batch->colors.data + i;
+        RS8ClipColors *dst = (RS8ClipColors *)(a->map.textures + a->used);
+        RS8Face *f = a->map.faces + m->first + src->face;
+        f->colors = a->used;
+        *dst = *src;
+        if (f->edges.remainder & RS8_BACK_FACE) {
+            dst->diffuse[1] = src->diffuse[2];
+            dst->diffuse[2] = src->diffuse[1];
+            dst->secondary[1] = src->secondary[2];
+            dst->secondary[2] = src->secondary[1];
+        }
+        a->used += sizeof *dst;
+    }
     for (unsigned i = 0; i < units; ++i) for (unsigned k = 0; k < 6; ++k) {
         RS8PSMap *map = rs8_ps_mutable(copy, i);
         RS8Image *im = map->face + k;
@@ -618,6 +642,15 @@ static void rs8_ps_count(const RS8PSProgram *p)
 // use the post-clip triangle plane for the entire run of line faces.
 static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps, RS8PSBatch *batch)
 {
+#ifdef RS8_METAL
+    // Try the complete ordered draw first. Keep the original split
+    // fallback if it cannot fit or any face needs the CPU.
+    if (ps && batch->visible && batch->colors.used && !batch->runs &&
+        !batch->skip_last && !r->counting && !r->multiple && !r->chip && !r->aa) {
+        q->count = batch->visible;
+        if (rs8_ps_enqueue(r, ps, batch)) return;
+    }
+#endif
     RS8Output9 output = r->output;
     unsigned first = 0, run = 0, next = 0;
     while (first < batch->visible) {
@@ -628,9 +661,9 @@ static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps
             r->output.slope = 0;
             r->output.bias = batch->runs[run++].bias;
         }
-        // Only the faces with extrapolated corner colors need a
-        // wider representation than the projected Metal queue accepts.
-        // Keep the surrounding draws in their original order.
+        // These subranges carry no color planes. Replay the exceptional
+        // faces from the original batch in their original order.
+        part.colors.used = 0;
         const RS8ClipBatch *colors = &batch->colors;
         // Occlusion queries and extra render targets must be drained
         // as a unit. Do not split them across immediate and queued work.

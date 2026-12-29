@@ -1363,6 +1363,26 @@ int main(void)
     color_stages(2, true);
     alternating(false);
     alternating(true);
+    for (unsigned mask = 0; mask < 34; ++mask) {
+        unsigned second = (mask >> 1) & 1;
+        RS8PS20State storage = {0};
+        RS8PSCode mov = {.size = 3, .code = {1, 0x800f0000, 0x90e40000 + second}};
+        assert(rs8_ps_decode(&storage.base.program, &mov));
+        sparse_pixel_colors(mask, &storage.base);
+        RS8PS20Code mov20 = {.size = 6, .code = {
+            0x0200001f, 0x80000000, 0x900f0000 + second,
+            0x02000001, 0x800f0800, 0x90e40000 + second}};
+        RS8PS20Info info;
+        assert(rs8_ps20_decode(&info, storage.inst, &mov20));
+        storage.outputs = info.outputs;
+        storage.base.model20 = 1;
+        storage.base.program.count = info.count;
+        sparse_pixel_colors(mask, &storage.base);
+        mesh_pole_program(&storage, second ? POLE_SECONDARY : POLE_DIFFUSE);
+        sparse_pixel_colors(mask, &storage.base);
+    }
+    puts("RS-GPU sparse clipped colors, PS 1.1 / 2.0 / 2.a derivatives, capacity and replay exact");
+    puts("RS-GPU sparse colors: 786432 pixels exact on Metal, compute and replay");
     pixel_programs(1, false, false, false, false);
     pixel_programs(2, false, false, false, false);
     pixel_programs(2, true, false, false, false);
@@ -1424,9 +1444,9 @@ int main(void)
     }
     for (unsigned mode = 0; mode < 8; ++mode)
         for (unsigned side = 0; side < 4; ++side)
-            for (unsigned path = 0; path < 3; ++path)
+            for (unsigned path = 0; path < 5; ++path)
                 mesh_eye_plane(mode, side, path);
-    puts("RS-GPU colors across W=0, 196608 pixels exact on Metal, replay and CPU");
+    puts("RS-GPU colors across W=0, 327680 pixels exact on Metal, replay and CPU");
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_clipped_ramp(mask & 1, mask & 2, !!(mask & 4), mask & 8, mask & 16);
     puts("RS-GPU clipped flat and smooth colours with fog, 262144 pixels exact on Metal and replay");

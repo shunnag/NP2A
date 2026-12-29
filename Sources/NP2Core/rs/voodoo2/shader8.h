@@ -47,7 +47,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant bool rgb565 = variant == 3;
     constant bool levelZero = baseOnly || rgb565 || variant == 4;
     struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2, fogOrFar; };
-    struct Face { V v[3]; uint material; float inverse, lod, lod1, lod2; int offset[3]; uint remainder; };
+    struct Face { V v[3]; uint material; float inverse, lod, lod1; uint lod2OrColors; int offset[3]; uint remainder; };
     static_assert(sizeof(V) == 52 && sizeof(Face) == 192, "projected face layout");
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
     template<class I> inline bool activeStage(I &im) { return im.levels || im.format == 15; }
@@ -475,23 +475,36 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             hi = sample.high;
             lo = sample.low;
         }
-        uint j = s.shade == 1 ? 0 : 1, k = j * 2;
+        // Clipping across the eye may extrapolate colors outside 0..1.
+        // The optional plane is in normalized face order and already
+        // incorporates flat shading and the independent fog ramp.
+        bool plane = ps && f.lod2OrColors;
+        float4 d0, d1, d2, s0, s1, s2;
+        if (plane) {
+            auto c = reinterpret_cast<device const float4 *>(ram + f.lod2OrColors);
+            d0 = c[0]; d1 = c[1]; d2 = c[2];
+            s0 = c[3]; s1 = c[4]; s2 = c[5];
+        } else {
+            uint j = s.shade == 1 ? 0 : 1, k = j * 2;
+            d0 = rgba(v[0].diffuse); d1 = rgba(v[j].diffuse); d2 = rgba(v[k].diffuse);
+            s0 = rgba(v[0].secondary); s1 = rgba(v[j].secondary); s2 = rgba(v[k].secondary);
+            if (s.shade == 1 && s.fog == 1) {
+                s1.w = rgba(v[1].secondary).w;
+                s2.w = rgba(v[2].secondary).w;
+            }
+        }
         // Match CPU replay when interpolation would perturb a constant.
-        bool single = v[0].diffuse == v[1].diffuse && v[1].diffuse == v[2].diffuse;
-        bool same = v[0].secondary == v[1].secondary && v[1].secondary == v[2].secondary;
-        float4 src = single ? rgba(v[0].diffuse) :
-                     w.x * rgba(v[0].diffuse) + w.y * rgba(v[j].diffuse) + w.z * rgba(v[k].diffuse);
-        float4 second = same ? rgba(v[0].secondary) :
-                        w.x * rgba(v[0].secondary) + w.y * rgba(v[j].secondary) + w.z * rgba(v[k].secondary);
-        if (!same && s.shade == 1 && s.fog == 1)
-            second.w = w.x * rgba(v[0].secondary).w + w.y * rgba(v[1].secondary).w + w.z * rgba(v[2].secondary).w;
+        bool single = !plane && v[0].diffuse == v[1].diffuse && v[1].diffuse == v[2].diffuse;
+        bool same = !plane && v[0].secondary == v[1].secondary && v[1].secondary == v[2].secondary;
+        float4 src = single ? d0 : w.x*d0 + w.y*d1 + w.z*d2;
+        float4 second = same ? s0 : w.x*s0 + w.y*s1 + w.z*s2;
         bool affine = v[0].rw == v[1].rw && v[1].rw == v[2].rw;
         bool perspectiveColor = !affine && s.shade == RS8_SHADE_PERSPECTIVE;
         if (perspectiveColor) {
             float2 t = rs8_color_weights(float4(w,0.f), float4(v[0].rw,v[1].rw,v[2].rw,0.f));
-            src = rs8_color_at(t, rgba(v[0].diffuse), rgba(v[1].diffuse), rgba(v[2].diffuse));
+            src = rs8_color_at(t, d0, d1, d2);
             float ramp = second.w;
-            second = rs8_color_at(t, rgba(v[0].secondary), rgba(v[1].secondary), rgba(v[2].secondary));
+            second = rs8_color_at(t, s0, s1, s2);
             if (s.fog == 1) second.w = ramp;
         }
         if (ps) {
@@ -513,24 +526,15 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                              reinterpret_cast<device const RS8PSFace *>(state->inst + slots);
                 RS8PS20Steps colors = {};
                 if (state->helpers) {
-                    float4 x = rgba(v[j].secondary) - rgba(v[0].secondary);
-                    float4 y = rgba(v[k].secondary) - rgba(v[0].secondary);
-                    if (s.shade == 1 && s.fog == 1) {
-                        x.w = rgba(v[1].secondary).w - rgba(v[0].secondary).w;
-                        y.w = rgba(v[2].secondary).w - rgba(v[0].secondary).w;
-                    }
-                    colors = rs8_ps20_colors(rgba(v[j].diffuse)-rgba(v[0].diffuse),
-                        rgba(v[k].diffuse)-rgba(v[0].diffuse), x, y, basis.x1, basis.y1,
-                        basis.x2, basis.y2, basis.inverse, xy.x, xy.y);
+                    colors = rs8_ps20_colors(d1-d0, d2-d0, s1-s0, s2-s0,
+                        basis.x1, basis.y1, basis.x2, basis.y2, basis.inverse, xy.x, xy.y);
                 }
                 if (state->helpers & RS8_PS2A_QUAD)
                     colors.corner = affine ? step.xy + step.zw :
                         rs8_quad_corner(xy.x, xy.y, weights, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
                                         basis.x1, basis.y1, basis.x2, basis.y2, basis.inverse);
                 if (perspectiveColor && state->helpers && ps->model20 != 2)
-                    rs8_ps20_perspective(&colors, step, s.fog == 1,
-                        rgba(v[1].diffuse)-rgba(v[0].diffuse), rgba(v[2].diffuse)-rgba(v[0].diffuse),
-                        rgba(v[1].secondary)-rgba(v[0].secondary), rgba(v[2].secondary)-rgba(v[0].secondary));
+                    rs8_ps20_perspective(&colors, step, s.fog == 1, d1-d0, d2-d0, s1-s0, s2-s0);
                 if (ps->model20 == 2) {
                     colors.origin = float4(float2(xy), uv[index - m.first].lod.w, 0.f);
                     colors.phase = (xy.x & 1) | ((xy.y & 1) << 1);
@@ -553,7 +557,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float4 u0 = float4(v[0].u, v[0].v, v[0].u1, v[0].v1);
             float4 u1 = float4(v[1].u, v[1].v, v[1].u1, v[1].v1);
             float4 u2 = float4(v[2].u, v[2].v, v[2].u1, v[2].v1);
-            float lod = f.lod, lod1 = f.lod1, lod2 = f.lod2;
+            float lod = f.lod, lod1 = f.lod1, lod2 = as_type<float>(f.lod2OrColors);
             float4 step = rs8_affine_step(basis);
             if (!affine) {
                 bool vary0 = varyingLod(m.image, s.t);

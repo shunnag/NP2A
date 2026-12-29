@@ -64,6 +64,8 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
     for (unsigned i = first; i < end; ++i) {
         const RS8Face *face = a->map.faces + i;
         const RS8Material *m = a->map.materials + face->material;
+        r.colors = m->program && face->colors ?
+            (const RS8ClipColors *)(a->map.textures + face->colors) : NULL;
         q.style = m->style;
         q.primitive = face->edges.remainder >= RS8_LINE_TIES ? RS8_LINES : RS8_SINGLE;
         uint8_t trim = face->edges.remainder >> RS8_LINE_SHIFT;
@@ -549,7 +551,8 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
         RS8Basis basis = rs8_basis(face->v, RS8_UNIT_AREA * face->inverse, m->style.cull == RS8_SMOOTH_CULL);
         face->lod = rs8_lod(image[0], face->v, basis, 0);
         face->lod1 = rs8_lod(image[1], face->v, basis, 1);
-        face->lod2 = rs8_lod(image[2], face->v, basis, 2);
+        if (image[2]->levels) face->lod2 = rs8_lod(image[2], face->v, basis, 2);
+        else face->colors = 0;
     }
     return true;
 }

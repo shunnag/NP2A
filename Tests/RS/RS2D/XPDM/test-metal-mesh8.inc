@@ -990,7 +990,7 @@ static void mesh_eye_plane(unsigned mode, unsigned side, unsigned path)
     RS8View v;
     if (path < 2) {
         v = mesh_ramp_draw(&d, &q, &t, path == 1);
-    } else {
+    } else if (path == 2) {
         RS8Target target;
         assert(rs8_target(&target, NULL, 1, &d, &q));
         RS8PSBatch batch = {0};
@@ -1003,6 +1003,34 @@ static void mesh_eye_plane(unsigned mode, unsigned side, unsigned path)
         if (target.counting) assert(target.samples == W*H);
         free(batch.colors.data);
         free(batch.position);
+        v = target.view[0];
+    } else {
+        // MOV r0, v0 or v1. Keep clipped, extrapolated colors through
+        // reversed winding and a failed submission after the draw dies.
+        q.op = RS8_PS_DRAW;
+        q.style.specular = 0;
+        RS8PSCode mov = {.size = 3, .code = {1, 0x800f0000, 0x90e40000u + specular}};
+        RS8PSState ps = {0};
+        assert(rs8_ps_decode(&ps.program, &mov));
+        RS8PSDraw call = {0};
+        call.vertex.triple.env.dual.model.tl = t;
+        RS8Target target;
+        assert(rs8_target(&target, NULL, 1, &d, &q));
+        RS8PSBatch batch = {.budget = RS8_AREA_LIMIT};
+        assert(rs8_ps_geometry(&d, &q, &call, &ps, &batch, NULL));
+        assert(batch.visible && batch.colors.used == batch.visible);
+        unsigned before = submissions;
+        rs8_submit_expanded(&target, &q, &ps, &batch);
+        assert(rs8_pending() && submissions == before && rs8_queue.region.faces == batch.visible);
+        memset(batch.colors.data, 0x5a, batch.colors.used * sizeof *batch.colors.data);
+        free(batch.colors.data);
+        free(batch.face);
+        free(batch.position);
+        fail = path == 4;
+        failed = false;
+        rs8_flush();
+        assert(submissions == before + 1 && failed == fail);
+        fail = false;
         v = target.view[0];
     }
     unsigned errors = 0;

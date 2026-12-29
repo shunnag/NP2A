@@ -254,3 +254,94 @@ static void pixel_programs(unsigned cards, bool replay, bool integrated, bool wi
     free(cpu);
     free(ram);
 }
+
+// One draw mixes RGBA8 and clipped colors, including consecutive planes.
+// Surround it with ordinary materials, overwrite every caller allocation,
+// then compare normal submission and a forced replay with immediate CPU.
+static void sparse_pixel_colors(unsigned mode, RS8PSState *ps)
+{
+    enum { W = 256, H = 96, F = 8 };
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
+    ND2 cpu = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(d.pixels && d.gpu && cpu.gpu && !rs8_pending());
+    unsigned saved = state;
+    unsigned shade = (mode & 4) ? RS8_SHADE_PERSPECTIVE : (mode & 2) ? 1 : 2;
+    RS8Packet q = {.op = RS8_PS_DRAW, .version = RS8_VERSION_XRGB, .size = sizeof q,
+        .width = W, .height = H, .cards = 1, .count = F, .preserve_winding = 1,
+        .style = {.cull=1, .shade=shade, .fog=(mode>>3)&1, .fog_color=0x80aa22}};
+    RS8Target ref, test;
+    assert(rs8_target(&ref,NULL,1,&cpu,&q) && rs8_target(&test,NULL,1,&d,&q));
+    if (ps->model20) q.op = RS8_PS20_DRAW;
+    RS8Vertex v[3*F];
+    RS8PSFace extra[F] = {0};
+    RS8ClipColors planes[3] = {{.face=1}, {.face=2}, {.face=6}};
+    RS8PSBatch batch = {.position=v, .face=extra, .visible=F, .capacity=F};
+    unsigned before = submissions;
+    compute_only = (mode & 16) != 0;
+    bool boundary = (mode & 32) != 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        for (unsigned j = 0; j < F/2; ++j) quad(v+6*j, 64*j-.5f, 32*i-.5f, 64, 32, 1);
+        if (i == 1) {
+            batch.colors = (RS8ClipBatch){.data=planes, .used=3, .capacity=3};
+            // None of these invalid lists may flush the ordinary draw
+            // or consume space in its texture snapshot.
+            unsigned used = rs8_queue.used;
+            RS8PSBatch bad = batch;
+            bad.colors.used = F + 1;
+            assert(!rs8_ps_enqueue(&test, ps, &bad));
+            bad.colors.used = 3;
+            bad.colors.data = NULL;
+            assert(!rs8_ps_enqueue(&test, ps, &bad));
+            planes[2].face = F;
+            assert(!rs8_ps_enqueue(&test, ps, &batch));
+            planes[2].face = 2;
+            assert(!rs8_ps_enqueue(&test, ps, &batch));
+            planes[2].face = 6;
+            assert(rs8_queue.materials == 1 && submissions == before && rs8_queue.used == used);
+            if (boundary) {
+                // Space for the whole draw except its last plane.
+                rs8_queue.used = RS8_SNAPSHOT - rs8_ps_bytes(ps) - F*sizeof(RS8PSFace) - 2*sizeof(RS8ClipColors);
+                assert(!(rs8_queue.used & 15) && rs8_queue.used > used);
+            }
+            for (unsigned j = 0; j < 3; ++j) {
+                RS8ClipColors *p = planes+j;
+                RS8Vertex *t = v+3*p->face;
+                if (j != 1) rs8_reverse(t,NULL);
+                for (unsigned k = 0; k < 3; ++k) {
+                    float f = shade == 1 ? .625f : .75f*k-.25f;
+                    t[k].rw = (k+1)*.5f;
+                    t[k].diffuse = t[k].secondary = 0;
+                    p->diffuse[k] = (RS8Color){f,1.f-f,.5f,1.f};
+                    p->secondary[k] = (RS8Color){1.f-f,.25f,f,q.style.fog ? .5f*k : 1.f};
+                }
+            }
+        } else batch.colors = (RS8ClipBatch){0};
+        unsigned next = 0;
+        for (unsigned j = 0; j < F; ++j) {
+            ref.colors = rs8_face_colors(&batch.colors,&next,j);
+            rs8_raster(&ref, v+3*j, ps, extra+j);
+        }
+        rs8_submit_expanded(&test, &q, ps, &batch);
+        unsigned flushed = boundary && i != 0;
+        assert(rs8_pending() && submissions == before+flushed && rs8_queue.materials == i+1-flushed);
+        for (unsigned j = 0; j < F; ++j) {
+            unsigned offset = rs8_queue.map.faces[(i-flushed)*F+j].colors;
+            assert(!!offset == (i == 1 && (j == 1 || j == 2 || j == 6)));
+            if (offset) assert(!(offset&15) && offset <= rs8_queue.used-sizeof(RS8ClipColors));
+        }
+    }
+    memset(v, 0, sizeof v);
+    memset(planes, 0, sizeof planes);
+    memset(extra, 0, sizeof extra);
+    memset(ps, 0, rs8_ps_bytes(ps));
+    failed = false;
+    fail = mode & 1;
+    rs8_flush();
+    assert(failed == fail && submissions == before+1+boundary);
+    fail = compute_only = false;
+    assert(!memcmp(d.gpu,cpu.gpu,ND2_GPU_BYTES));
+    free(cpu.gpu);
+    free(d.gpu);
+    free(d.pixels);
+    state = saved;
+}
