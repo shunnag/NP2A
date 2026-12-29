@@ -91,11 +91,67 @@ static void check_float_textures(void)
     puts("RS-GPU: binary16, FP16/32 channels, missing components and wide mip pitches OK");
 }
 
+// Construct the little-endian storage from independent R, G, B and A
+// codes. A lossy trip through 8-bit ARGB would still pass a pack test.
+static void check_wide_unorm(void)
+{
+    for (unsigned f = RS8_A2B10G10R10; f < RS8_CHANNEL_END; ++f) {
+        unsigned n = f == RS8_ABGR16 ? 8 : 4;
+        assert(rs8_pixel_bytes(f) == n && !rs8_block_bytes(f));
+        assert(rs8_matches_image(2, f) && !rs8_matches_image(RS8_BUMP, f));
+        assert(!rs8_srgb_format(f) && !rs8_auto_format(f));
+        RS8Image im = {.width=3,.height=1,.format=f,.levels=1,.pitch={3*n},.offset={n}};
+        assert(rs8_image_valid(&im, n, 4*n) && !rs8_image_valid(&im, n, 4*n-1));
+        --im.pitch[0];
+        assert(!rs8_image_valid(&im, n, 4*n));
+        // Exercise each descriptor encoding, through the final 1x1 mip.
+        for (unsigned w = 256; w <= 4096; w *= 2) {
+            RS8Image row = {.width=w, .height=1, .format=f};
+            unsigned end = 16;
+            for (unsigned size = w; size; size >>= 1) {
+                unsigned level = row.levels;
+                assert(rs8_append_level(&row, end, size*n));
+                assert(rs8_pitch_at(&row, level) == size*n && rs8_offset_at(&row, level) == end);
+                end += size*n;
+            }
+            assert(rs8_image_valid(&row, 16, end) && !rs8_image_valid(&row, 16, end-1));
+        }
+        RS8Image limit = {.width=4096, .height=1, .format=f};
+        assert(!rs8_append_level(&limit, 0, 4096*n + n));
+        // Keep the last byte at the allocation boundary, with an
+        // unaligned start just like a guest upload with row padding.
+        uint8_t *texel = malloc(n + 1);
+        assert(texel);
+        for (unsigned i = 0; i < 65536; ++i) {
+            bool ten = f == RS8_A2B10G10R10 || f == RS8_A2R10G10B10;
+            unsigned max = ten ? 1023 : 65535, alpha = ten ? 3 : 65535;
+            // Let the high six input bits distinguish the packed
+            // 10-bit triples too. Each format visits 65536 texels.
+            unsigned r = i & max, g = (i*113 + 7 + (ten ? i >> 10 : 0)) & max;
+            unsigned b = (i*193 + 1) & max, a = (i*251 + 42) & alpha;
+            uint64_t raw;
+            if (ten) {
+                unsigned shift = f == RS8_A2B10G10R10 ? 0 : 20;
+                raw = (a << 30) | (b << (20 - shift)) | (g << 10) | (r << shift);
+            } else {
+                raw = ((uint64_t)a << 48) | ((uint64_t)b << 32) | (g << 16) | r;
+                if (f == RS8_G16R16) b = a = 65535;
+            }
+            memcpy(texel + 1, &raw, n);
+            RS8Color c = rs8_texel(texel + 1, f);
+            assert(fabs(c.x - (double)r / max) < 0x1p-24 && fabs(c.y - (double)g / max) < 0x1p-24);
+            assert(fabs(c.z - (double)b / max) < 0x1p-24 && fabs(c.w - (double)a / alpha) < 0x1p-24);
+        }
+        free(texel);
+    }
+    puts("RS-GPU: 262144 high-precision normalized texels and their byte ranges OK");
+}
+
 static void check_channel_textures(void)
 {
     unsigned checked = 0;
     static const unsigned width[] = {1,1,1,1, 2,2,2,2, 4,4};
-    for (unsigned f = RS8_L8; f < RS8_CHANNEL_END; ++f) {
+    for (unsigned f = RS8_L8; f < RS8_A2B10G10R10; ++f) {
         unsigned n = width[f-RS8_L8], count = n == 1 ? 256 : 65536;
         assert(rs8_pixel_bytes(f) == n && !rs8_block_bytes(f));
         assert(rs8_matches_image(2, f) && !rs8_matches_image(RS8_BUMP, f));
@@ -115,6 +171,7 @@ static void check_channel_textures(void)
         free(value);
         checked += count;
     }
-    assert(!rs8_pixel_bytes(RS8_CHANNEL_END) && !rs8_matches_image(2, UINT32_MAX));
+    assert(!rs8_channel_bytes(RS8_CHANNEL_END) && !rs8_matches_image(2, UINT32_MAX));
+    check_wide_unorm();
     printf("RS-GPU: %u alpha, luminance, packed RGB and ABGR decodes OK\n", checked);
 }

@@ -51,11 +51,23 @@ static const struct {
     {30, DDPF_RGB, 0xf00, 0xf0, 15, 0},
     {81, DDPF_LUMINANCE, 65535, 0, 0, 0},
     {32, DDPF_RGB | DDPF_ALPHAPIXELS, 255, 0xff00, 0xff0000, 0xff000000},
-    {33, DDPF_RGB, 255, 0xff00, 0xff0000, 0}
+    {33, DDPF_RGB, 255, 0xff00, 0xff0000, 0},
+    {31, DDPF_RGB | DDPF_ALPHAPIXELS, 0x3ff, 0xffc00, 0x3ff00000, 0xc0000000},
+    {34, DDPF_RGB, 0xffff, 0xffff0000, 0, 0},
+    {35, DDPF_RGB | DDPF_ALPHAPIXELS, 0x3ff00000, 0xffc00, 0x3ff, 0xc0000000},
+    {36, DDPF_FOURCC, 0, 0, 0, 0}
 };
-enum { CHANNELS8 = sizeof channels8 / sizeof channels8[0],
+enum { CHANNELS8 = RS8_A2B10G10R10 - RS8_L8, WIDE_UNORM9 = RS8_CHANNEL_END - RS8_A2B10G10R10,
        FIRST_FLOAT9 = 111, FLOATS9 = RS8_FLOAT_END - RS8_R16F };
-_Static_assert(CHANNELS8 == RS8_CHANNEL_END - RS8_L8, "channel format order");
+_Static_assert(CHANNELS8 + WIDE_UNORM9 == sizeof channels8 / sizeof channels8[0], "channel format order");
+
+// Windows can resume a PDEV negotiated on a newer host. Recheck the
+// live feature word when offering or recognizing one of the new formats.
+static BOOL wide_unorm9(void)
+{
+    return primary && primary->wide_unorm && primary->registers &&
+           nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_WIDE_UNORM);
+}
 #endif
 
 static DWORD format8(const DDPIXELFORMAT *p)
@@ -71,13 +83,16 @@ static DWORD format8(const DDPIXELFORMAT *p)
         // runtime can leave the alpha mask zero on an A8 surface.
         if (p->dwFlags == DDPF_ALPHA && p->dwAlphaBitDepth == 8 && !p->dwRGBAlphaBitMask)
             return RS8_A8;
-        for (unsigned i = 0; i < CHANNELS8; ++i) {
+        for (unsigned i = 0; i < CHANNELS8 + WIDE_UNORM9; ++i) {
             unsigned f = RS8_L8 + i;
-            if (p->dwFlags == DDPF_FOURCC && p->dwFourCC == channels8[i].id) return f;
-            if (p->dwFlags == channels8[i].flags && p->dwRGBBitCount == 8*rs8_channel_bytes(f) &&
-                p->dwRBitMask == channels8[i].red && p->dwGBitMask == channels8[i].green &&
-                p->dwBBitMask == channels8[i].blue && p->dwRGBAlphaBitMask == channels8[i].alpha)
-                return f;
+            // A 64-bit pixel cannot be described by DWORD channel masks.
+            if (p->dwFlags == DDPF_FOURCC) {
+                if (p->dwFourCC != channels8[i].id) continue;
+            } else if (p->dwFlags != channels8[i].flags || p->dwRGBBitCount != 8*rs8_channel_bytes(f) ||
+                       p->dwRBitMask != channels8[i].red || p->dwGBitMask != channels8[i].green ||
+                       p->dwBBitMask != channels8[i].blue || p->dwRGBAlphaBitMask != channels8[i].alpha)
+                continue;
+            return i < CHANNELS8 || wide_unorm9() ? f : 0;
         }
     }
 #endif

@@ -83,7 +83,8 @@ enum { RS8_NEEDS_EXTENDED = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_N
 // keeps both decoders out of the common uncompressed integer paths.
 static inline bool rs8_extended_format(unsigned format)
 {
-    return rs8_block_bytes(format) || rs8_float_bytes(format);
+    // Packed row pitches for 64-bit UNORM use the same scale as FP16x4.
+    return rs8_block_bytes(format) || rs8_float_bytes(format) || format == RS8_ABGR16;
 }
 
 #include "centroid8.h"

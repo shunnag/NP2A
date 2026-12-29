@@ -136,13 +136,14 @@ static void volume_program(unsigned program, unsigned mode, unsigned filter, boo
             k = k < 0 ? 0 : k < n ? k : n-1;
             bool opaque = format == RS8_565 || format == RS8_X1555 || format == RS8_X8888 ||
                           format == RS8_L8 || format == RS8_R332 || format == RS8_X4444 ||
-                          format == RS8_L16 || format == RS8_XBGR8;
+                          format == RS8_L16 || format == RS8_XBGR8 || format == RS8_G16R16;
             bool white = (k+finest+1)&1;
             expected = (alpha ? (white || opaque) : (white && format != RS8_A8)) ? 255 : 0;
         }
         for (unsigned y = 0; y < H; ++y) {
             unsigned got = target.view[0].xrgb[y * ND2_GPU_PITCH + x] & 0xffffff;
-            assert(got == expected * 0x10101);
+            unsigned blue = format == RS8_G16R16 ? 255 : 0;
+            assert(got == ((expected * 0x10101) | blue));
         }
     }
     free(d.pixels);
@@ -159,6 +160,6 @@ static void volume_formats(void)
             ++runs;
         }
     }
-    assert(runs == 420);
-    puts("RS-GPU volume formats: 430080 pixels, 21 formats, five levels, RGB, alpha and replay exact");
+    assert(runs == 500);
+    puts("RS-GPU volume formats: 512000 pixels, 25 formats, five levels, RGB, alpha and replay exact");
 }

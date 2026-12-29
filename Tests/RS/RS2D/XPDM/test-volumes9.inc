@@ -56,7 +56,7 @@ static void test_volume_formats9(Frame *f)
     const DWORD full[] = {0x1003f,11,10, 0,0,0, 0,0,8,8,0,16, 0};
     const DWORD box[] = {0x1003f,11,10, 4,4,12, 4,4,8,8,12,14, 0};
     unsigned formats = 0;
-    for (unsigned fmt = 0; fmt <= RS8_CHANNEL_END; ++fmt) {
+    for (unsigned fmt = 0; fmt < RS8_CHANNEL_END; ++fmt) {
         int legacy = fmt == RS8_8888 || fmt == RS8_X8888;
         assert(rs8_volume_format(fmt, 0) == legacy);
         if (!rs8_volume_format(fmt, 1)) continue;
@@ -135,8 +135,8 @@ static void test_volume_formats9(Frame *f)
         forget8(f,11,OUT);
         release_staging9(&local);
     }
-    assert(formats == 21 && !staged_count9);
-    puts("Direct3D 9 volume formats: 21 padded chains, partial uploads and legacy capability OK");
+    assert(formats == 25 && !staged_count9);
+    puts("Direct3D 9 volume formats: 25 padded chains, partial uploads and legacy capability OK");
 }
 
 static void test_volumes9(void)

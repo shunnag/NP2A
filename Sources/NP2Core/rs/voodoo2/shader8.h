@@ -22,6 +22,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define RS8_CHANNEL_CODE(...) MSL8(__VA_ARGS__)
 #include "channels8.h"
     MSL8(typedef metal::float4 RS8Color;)
+#define RS8_UNORM_CODE(...) MSL8(__VA_ARGS__)
+#include "unorm8.h"
     MSL8(enum { RS8_GLIDE_ALPHA = 0x5805, RS8_SHADE_PERSPECTIVE = 6, RS8_GLIDE_2X2 = 0x47443232, RS8_GLIDE_4X4 = 0x47443434 };)
 #define V2_DITHER_CODE(...) MSL8(__VA_ARGS__)
 #define V2_TABLE constant unsigned char
@@ -111,6 +113,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (f >= RS8_L8) {
             uint n = rs8_channel_bytes(f);
             uint v = n == 1 ? *p : n == 2 ? *(device const ushort *)p : *(device const uint *)p;
+            if (f >= RS8_A2B10G10R10)
+                return rs8_wide_unorm(v, f == RS8_ABGR16 ? *(device const uint *)(p + 4) : 0u, f);
             if (f == RS8_L16) return float4(float3(float(v) * (1.0f / 65535)), 1);
             return rgba(rs8_channel_argb(v, f));
         }

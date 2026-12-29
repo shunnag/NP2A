@@ -16,12 +16,13 @@ static inline int rs8_srgb_format(unsigned format)
 enum {
     RS8_L8 = 18, RS8_A8, RS8_A4L4, RS8_R332,
     RS8_A8L8, RS8_A8332, RS8_X4444, RS8_L16,
-    RS8_ABGR8, RS8_XBGR8, RS8_CHANNEL_END
+    RS8_ABGR8, RS8_XBGR8,
+    RS8_A2B10G10R10, RS8_G16R16, RS8_A2R10G10B10, RS8_ABGR16, RS8_CHANNEL_END
 };
 static inline unsigned rs8_channel_bytes(unsigned f)
 {
     if (f < RS8_L8 || f >= RS8_CHANNEL_END) return 0;
-    return f <= RS8_R332 ? 1u : f <= RS8_L16 ? 2u : 4u;
+    return f <= RS8_R332 ? 1u : f <= RS8_L16 ? 2u : f == RS8_ABGR16 ? 8u : 4u;
 }
 
 // Floating-point textures carry unclamped shader inputs. The three
@@ -62,7 +63,7 @@ static inline unsigned rs8_pack_half(unsigned v)
 // and every value for existing formats, including block compression.
 static inline unsigned rs8_pitch_shift(unsigned f)
 {
-    return f == RS8_ABGR32F ? 2u : f == RS8_G32R32F || f == RS8_ABGR16F ? 1u : 0u;
+    return f == RS8_ABGR32F ? 2u : f == RS8_G32R32F || f == RS8_ABGR16F || f == RS8_ABGR16 ? 1u : 0u;
 }
 
 // A8 has zero RGB. Luminance is broadcast to RGB. Undefined alpha

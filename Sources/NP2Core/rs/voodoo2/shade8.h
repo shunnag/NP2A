@@ -8,6 +8,7 @@
 typedef unsigned RS8Lanes __attribute__((ext_vector_type(4)));
 typedef float RS8Color __attribute__((ext_vector_type(4)));
 typedef float RS8UV __attribute__((ext_vector_type(2)));
+#include "unorm8.h"
 
 static inline RS8Color rs8_normalize(RS8Color v)
 {
@@ -74,6 +75,12 @@ static inline RS8Color rs8_texel(const uint8_t *p, unsigned format)
     if (format >= RS8_R16F) return rs8_float_texel(p, format);
     uint32_t c = 0;
     if (format >= RS8_L8) {
+        if (format >= RS8_A2B10G10R10) {
+            uint32_t hi = 0;
+            memcpy(&c, p, 4);
+            if (format == RS8_ABGR16) memcpy(&hi, p + 4, 4);
+            return rs8_wide_unorm(c, hi, format);
+        }
         memcpy(&c, p, rs8_channel_bytes(format));
         if (format == RS8_L16) {
             float l = (float)c * (1.f / 65535);

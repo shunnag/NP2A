@@ -55,6 +55,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     if (primary && primary->float_textures) formats_offered += FLOATS9;
     // Keep the format indices of all older texture and depth entries.
     unsigned d24x8 = primary && primary->d24s8 ? ++formats_offered : 0;
+    unsigned previous = formats_offered;
+    if ((args[2] == FORMAT_COUNT || args[2] == GET_FORMAT) && wide_unorm9())
+        formats_offered += WIDE_UNORM9;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -359,7 +362,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
-        if (format == d24x8) {
+        if (format > previous) {
+            f.dwFourCC = channels8[CHANNELS8 + args[4] - previous].id;
+            f.dwOperations = D3DFORMAT_OP_TEXTURE | D3DFORMAT_OP_CUBETEXTURE;
+        } else if (format == d24x8) {
             f.dwFourCC = 77; // D3DFMT_D24X8
             f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
         } else if (format > packed) {
@@ -409,7 +415,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         if (primary && primary->ddi9 && args[5] >= 0x900 && format != d24x8) {
             // GET_FORMAT also enumerates D16 and optionally D24S8 before
             // the channel textures. Their indices are not RS8 formats.
-            unsigned image = format > packed ? RS8_R16F + args[4] - packed :
+            unsigned image = format > previous ? RS8_A2B10G10R10 + args[4] - previous :
+                             format > packed ? RS8_R16F + args[4] - packed :
                              format > traditional ? RS8_L8 + args[4] - traditional :
                              format < FORMATS ? format : 0;
             if (primary->volume && rs8_volume_format(image, primary->volume_formats))

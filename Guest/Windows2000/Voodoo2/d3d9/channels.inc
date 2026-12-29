@@ -4,7 +4,8 @@
 typedef struct {
     D3DFORMAT format;
     unsigned bytes;
-    DWORD texel, argb, zero, ones;
+    unsigned long long texel;
+    DWORD argb, zero, ones;
     const char *name;
 } TextureCase;
 static const TextureCase channel_cases[] = {
@@ -20,21 +21,62 @@ static const TextureCase channel_cases[] = {
     {D3DFMT_X8B8G8R8, 4, 0x18456ab7, 0xffb76a45, 0xff000000, ~0u, "X8B8G8R8"}
 };
 enum { CHANNEL_CASES = sizeof channel_cases / sizeof *channel_cases };
+static const TextureCase wide_cases[] = {
+    {D3DFMT_A2B10G10R10, 4, 0x8bf5873f, 0xaacf5830, 0, ~0u, "A2B10G10R10"},
+    {D3DFMT_G16R16, 4, 0xa5d11ba2, 0xff1ca5ff, 0xff0000ff, ~0u, "G16R16"},
+    {D3DFMT_A2R10G10B10, 4, 0x4d9a5386, 0x5536a5e1, 0, ~0u, "A2R10G10B10"},
+    {D3DFMT_A16B16G16R16, 8, 0x75ad891138f0cd6aull, 0x75cd3989, 0, ~0u, "A16B16G16R16"}
+};
+
+static const TextureCase *selected_channels(void)
+{
+    return unorm ? wide_cases : channel_cases;
+}
+
+static unsigned channel_count(void)
+{
+    return unorm ? sizeof wide_cases / sizeof *wide_cases : CHANNEL_CASES;
+}
+
+// Amplify the low bits before writing to the back buffer. An early
+// conversion to 8-bit channels would erase both texels entirely.
+static unsigned long long unorm_pair(D3DFORMAT f, unsigned col)
+{
+    unsigned r = col ? 3 : 1, g = col ? 1 : 3, b = col ? 2 : 0;
+    if (f == D3DFMT_A2B10G10R10 || f == D3DFMT_A2R10G10B10) {
+        unsigned shift = f == D3DFMT_A2B10G10R10 ? 0 : 20;
+        return (r << shift) | (g << 10) | (b << (20-shift)) | ((col+1) << 30);
+    }
+    return r | (g << 16) | ((unsigned long long)b << 32) | ((unsigned long long)g << 48);
+}
+
+static unsigned unorm_color(unsigned pass, unsigned x, unsigned y)
+{
+    D3DFORMAT f = wide_cases[y*channel_count()/SIDE].format;
+    BOOL middle = pass == FP_LINEAR, right = (x & 32) != 0;
+    unsigned r = middle ? 128 : right ? 191 : 64;
+    unsigned g = middle ? 128 : right ? 64 : 191;
+    unsigned b = f == D3DFMT_G16R16 ? 255 : middle ? 64 : right ? 128 : 0;
+    unsigned a = f == D3DFMT_G16R16 ? 255 : f == D3DFMT_A16B16G16R16 ? g :
+                 middle ? 128 : right ? 170 : 85;
+    return x < 64 ? (r << 16) | (g << 8) | b : 0x010101 * a;
+}
 
 static unsigned channel_color(unsigned x, unsigned y)
 {
-    unsigned i = y / 13, column = ((x % 64) * 2 + 1) * 3 / 128;
-    DWORD argb = column == 0 ? channel_cases[i].zero :
-                 column == 1 ? channel_cases[i].argb : channel_cases[i].ones;
+    const TextureCase *channels = selected_channels();
+    unsigned i = y / (unorm ? 32 : 13), column = ((x % 64) * 2 + 1) * 3 / 128;
+    DWORD argb = column == 0 ? channels[i].zero : column == 1 ? channels[i].argb : channels[i].ones;
     return x < 64 ? argb & 0xffffff : (argb >> 24) * 0x010101;
 }
 
 static BOOL draw_channels(void)
 {
-    for (unsigned i = 0; i < CHANNEL_CASES; ++i) {
-        const char *name = channel_cases[i].name;
-        unsigned n = channel_cases[i].bytes;
-        TRY(name, IDirect3DDevice9_CreateTexture(dev, 3, 2, 1, 0, channel_cases[i].format,
+    const TextureCase *channels = selected_channels();
+    for (unsigned i = 0; i < channel_count(); ++i) {
+        const char *name = channels[i].name;
+        unsigned n = channels[i].bytes;
+        TRY(name, IDirect3DDevice9_CreateTexture(dev, 3, 2, 1, 0, channels[i].format,
                                                  D3DPOOL_MANAGED, &dynamic, NULL));
         D3DLOCKED_RECT r;
         TRY("Lock channel texture", IDirect3DTexture9_LockRect(dynamic, 0, &r, NULL, 0));
@@ -43,7 +85,7 @@ static BOOL draw_channels(void)
             BYTE *p = (BYTE *)r.pBits + j;
             p[0] = p[n] = p[2*n] = 0x5a;
             p[r.Pitch] = 0;
-            p[r.Pitch+n] = (BYTE)(channel_cases[i].texel >> (8*j));
+            p[r.Pitch+n] = (BYTE)(channels[i].texel >> (8*j));
             p[r.Pitch+2*n] = 255;
         }
         TRY("Unlock channel texture", IDirect3DTexture9_UnlockRect(dynamic, 0));
@@ -54,7 +96,7 @@ static BOOL draw_channels(void)
                  D3DTA_TEXTURE | (alpha ? D3DTA_ALPHAREPLICATE : 0)));
             Screen v[4];
             for (unsigned j = 0; j < 4; ++j) {
-                unsigned row = 13*(i + (j >> 1));
+                unsigned row = (unorm ? 32 : 13)*(i + (j >> 1));
                 float x = (width-SIDE)/2.f + 64*(alpha + (j&1)) - .5f;
                 float y = (height-SIDE)/2.f + (row > SIDE ? SIDE : row) - .5f;
                 v[j] = (Screen){x, y, .5f, 1, 0xffffffff, (float)(j & 1), .75f};

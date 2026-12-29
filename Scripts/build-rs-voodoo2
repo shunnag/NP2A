@@ -164,6 +164,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /twosidesw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /address  テクスチャ反転、境界色と補間も検査\n"
                          "A:\\RSDX9.EXE /addresssw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /unorm   10、16ビットの正規化テクスチャ4形式の色とアルファを検査（ソフトウェア頂点処理は /unormsw）\n"
                          "A:\\RSDX9.EXE /channels  10形式の色とアルファを別々に検査\n"
                          "A:\\RSDX9.EXE /channelssw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /srgb  RGB の変換、補間、半透明合成とクリアを検査\n"
