@@ -154,7 +154,7 @@ static inline float key_transition(unsigned n)
     return (n - .5f) / 255.f;
 }
 
-static inline void combine_constants(float c[8][4], uint32_t color, uint32_t key)
+static inline void combine_constants(float c[8][4], uint32_t color, KeyRange range)
 {
     for (unsigned i = 0; i != 4; ++i) {
         unsigned shift = i == 3 ? 24 : 16 - i * 8;
@@ -163,11 +163,11 @@ static inline void combine_constants(float c[8][4], uint32_t color, uint32_t key
         c[2][i] = 1.f;
         c[3][i] = 0.f;
         c[4][i] = i == 0 ? 1.f : 0.f;
-        unsigned k = (key >> shift) & 255;
-        c[5][i] = i == 3 ? -.25f : key_transition(k);
-        // ps_1_4 constants are in [-1,1]. At key=255 the upper
-        // endpoint itself belongs to the matching interval.
-        c[6][i] = k == 255 ? 1.f : key_transition(k+1);
-        c[7][i] = k == 255 ? -.25f : 1.f;
+        unsigned low = (range.low >> shift) & 255, high = (range.high >> shift) & 255;
+        c[5][i] = i == 3 ? -.25f : key_transition(low);
+        // ps_1_4 constants are in [-1,1]. At 255 the upper endpoint
+        // itself belongs to the matching interval.
+        c[6][i] = high == 255 ? 1.f : key_transition(high+1);
+        c[7][i] = high == 255 ? -.25f : 1.f;
     }
 }

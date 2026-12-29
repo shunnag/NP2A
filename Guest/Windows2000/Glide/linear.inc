@@ -105,11 +105,13 @@ static BOOL linear_begin(unsigned format, unsigned origin, Mapping2 *out)
     unsigned bytes = nd2_lfb_size(format);
     unsigned w = s->width, h = s->height;
     BOOL have_z = aux || g.locked_z;
+    KeyRange range = key_interval(s->key, s->chroma);
     ND2Lfb p = {.version=ND2_LFB_REPLY, .width=w, .height=h, .origin=origin,
                 .format=format, .layout=s->lfb, .alpha=s->lfb_alpha, .depth=s->lfb_depth,
                 .left=s->left, .right=s->right, .top=s->top, .bottom=s->bottom,
                 .mode=have_z ? s->depth : 0, .compare=s->compare, .write_z=have_z && s->write_z,
-                .write_rgb=!aux && s->mask, .chroma=s->chroma, .key=s->key,
+                .write_rgb=!aux && s->mask, .key=range.low,
+                .chroma=s->chroma & RANGE_ON ? ND2_LFB_RANGE | range.high : s->chroma & KEY_ON,
                 .test=s->test, .reference=s->reference, .src=s->src, .dst=s->dst,
                 .dither=s->dither, .fog=g.glide_fog ? s->fog : s->fog & 255,
                 .fog_color=s->fog & RS8_GLIDE_ADD2 ? 0 : s->fog_color};

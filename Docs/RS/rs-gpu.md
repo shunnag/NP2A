@@ -6,9 +6,9 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 
 | 目的 | Windowsの表示ドライバ | NP2A-RSの画面 | Voodoo2 |
 | --- | --- | --- | --- |
-| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.43 | RS-GPU | なし |
-| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.43 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.74 | RS-GPU | なし |
+| RS-GPUでDirect3D 8を試す | RS-GPU 0.7.44 | RS-GPU | なし |
+| [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.44 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.75 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -917,6 +917,9 @@ Windowsでドライバを更新し再起動してから、[署名済みアプリ
 
 0.8.73 からは、[10 ビットと 16 ビットの正規化テクスチャ](windows2000-dx9.md#10-ビットと-16-ビットの正規化テクスチャ)を Direct3D 9 で使えます。
 0.8.74 では、[符号付きの 2 形式](windows2000-dx9.md#10-ビットと-16-ビットの符号付きテクスチャ)も加わり、ゼロをまたぐ補間でも方向と大きさを保ちます。
+
+0.7.44 と 0.8.75 から、[Glide 3 の色範囲による透過](glide-windows.md#glide-3-で範囲を指定して透明にする)が使えます。
+直接書き込みも通常の描画と同じく、元の色の各成分を 8 ビットで比較してから、RGB565 に変換します。
 
 ### 同じシェーダーを使う描画
 

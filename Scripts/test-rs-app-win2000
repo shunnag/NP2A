@@ -319,7 +319,7 @@ def dx9_counts(probes):
 
 def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False, glide_mirror=False,
                  glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False,
-                 glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False,
+                 glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False, glide_range=False,
                  glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False,
                  d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
@@ -361,7 +361,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # quads instead of two triangles, adding four faces per frame.
         per_frame = (165 if glide_mirror else 149 if glide_pair or glide_legacy else 136 if glide_fog
                      else 132 if glide_detail or glide_multibase else 116 if glide_key or glide_depth
-                     else 100 if glide_lod or glide_ncc or glide_palette or glide_3df else 84)
+                     else 100 if glide_lod or glide_ncc or glide_palette or glide_range or glide_3df else 84)
         # Clipping the single-precision texture tile through its
         # diagonal leaves a triangle and a quad in every scene.
         per_frame += 1
@@ -748,7 +748,7 @@ def glide_fog565(n, x):
 def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, gamma=False, lod=False,
                 front=False, lfb=False, aux16=False, pipe=False, triple=False, modes=False, ncc=False,
                 palette6=False, legacy=False, files=False, live_read=False, detail=False, multibase=False,
-                fog=False, smooth=False, ordered=False, dither=False, clip=False, alpha=False, mp=False):
+                fog=False, smooth=False, ordered=False, dither=False, clip=False, alpha=False, mp=False, chroma_range=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -802,6 +802,8 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
         pattern.append("RGBRBKRG" if api == 3 else "RGBRBKRY")
     if files:
         pattern.append("RGBYCKMG")
+    if chroma_range:
+        pattern.append("KGWKYKKG")
     if palette6:
         palette.update(U=0x8204, V=0xf821)
         pattern.append("KRGBKUVU")
@@ -829,6 +831,11 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
                     b, g, r = rows[y][x*3:x*3+3]
                     rgb = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)
                     expected = palette["B" if (key or pair or mirror) and j == 5 and 112 <= x < 120 else code]
+                    if chroma_range and j == 5:
+                        if i == 3 and (x-16) % 32 < 8:
+                            expected = palette["Y"]
+                        if i == 6 and (x-16) % 32 >= 16:
+                            expected = (248 >> 3) << 11 | (17 >> 2) << 5 | (127 >> 3)
                     if fog and api == 21 and i == 0:
                         # The handle-free test already has a red texture.
                         swapped = glide_fog565(20, x - 16)
@@ -1681,13 +1688,14 @@ def playback(args, binary, path, profile=None):
                     args.glide_modes, args.glide_ncc, args.glide_palette, args.glide_legacy, args.glide_3df,
                     args.glide_read, args.glide_detail, args.glide_multibase, args.glide_fog, args.glide_smooth,
                     ordered=args.glide_aa, dither=args.glide_dither, clip=args.glide_clip, alpha=args.glide_alpha,
-                    mp=args.glide_mp)
+                    mp=args.glide_mp, chroma_range=args.glide_range)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
                      glide_lod=args.glide_lod, glide_scanout=args.glide_scanout, glide_front=args.glide_front,
                      glide_triple=args.glide_triple, glide_aux16=args.glide_aux16,
                      glide_early=args.glide_api == 21, game_modes=args.game_modes,
-                     glide_ncc=args.glide_ncc, glide_palette=args.glide_palette, glide_legacy=args.glide_legacy,
+                     glide_ncc=args.glide_ncc, glide_palette=args.glide_palette, glide_range=args.glide_range,
+                     glide_legacy=args.glide_legacy,
                      glide_3df=args.glide_3df, glide_detail=args.glide_detail, glide_multibase=args.glide_multibase,
                      glide_fog=args.glide_fog, glide_dither=args.glide_dither, glide_clip=args.glide_clip,
                      glide_alpha=args.glide_alpha, glide_mp=args.glide_mp,
@@ -1810,6 +1818,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-3df", action="store_true", help="read 3df mipmaps and lookup tables from disk")
     p.add_argument("--glide-mp", action="store_true", help="check Glide 2 multipass texture operations and depth")
     p.add_argument("--glide-legacy", action="store_true", help="check Glide 2 short forms, DELTA0 and planar polygons")
+    p.add_argument("--glide-range", action="store_true", help="check Glide 3 CHROMARANGE, depth and direct writes")
     p.add_argument("--glide-palette", action="store_true", help="check Glide 3 PALETTE6666 and RGB8 switching")
     p.add_argument("--glide-scanout", action="store_true", help="check CRT position, pending swaps and intervals 0 to 4")
     p.add_argument("--glide-triple", action="store_true", help="check three-page rotation, visible and hidden contents")
@@ -1911,6 +1920,8 @@ def options(argv=None, *, training=False):
     # Mirror includes pair, and pair includes key. Each of the other
     # switches selects a distinct guest command and expected image.
     args.glide_mode = "mirror" if args.glide_mirror else "pair" if args.glide_pair else "key" if args.glide_key else ""
+    if args.glide_range and args.glide_api != 3:
+        p.error("--glide-range requires --glide-api 3")
     if args.glide_palette and args.glide_api != 3:
         p.error("--glide-palette requires --glide-api 3")
     if args.glide_legacy and args.glide_api != 2:
@@ -1919,7 +1930,7 @@ def options(argv=None, *, training=False):
         p.error("--glide-mp requires --glide-api 2 or 21")
     if args.glide_clip and args.glide_api not in (2, 21):
         p.error("--glide-clip requires --glide-api 2 or 21")
-    for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "legacy", "scanout",
+    for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "range", "legacy", "scanout",
                  "front", "triple", "lfb", "aux16", "pipe", "aa", "dither", "clip", "alpha", "mp"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:

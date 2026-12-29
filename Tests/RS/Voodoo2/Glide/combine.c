@@ -69,15 +69,19 @@ static void verify_keys(Combiner c, unsigned other, unsigned invert, uint32_t ve
     for (unsigned pass = 0; pass <= 1; ++pass) {
         uint32_t key = selected[other] ^ 0xff000000u ^ (pass << (8 * (vertex % 3)));
         Combiner keyed = c;
-        key_combine(&keyed, other, color, key, invert, 1);
+        // In range mode the two unrelated channels can be reversed.
+        // Keep the tested component exact to distinguish its neighbour.
+        uint32_t other_end = key ^ (0xffffffu & ~(255u << (8 * (vertex % 3))));
+        KeyRange range = key_interval(key, vertex & 1 ? (other_end << 8) | RANGE_ON : KEY_ON);
+        key_combine(&keyed, other, color, range, invert, 1);
         if (other == 2) {
             assert(keyed.key_source == (pass ? 0 : SRC_CONSTANT));
             continue;
         }
         float constants[8][4], lo[3], hi[3];
-        combine_constants(constants, color, key);
+        combine_constants(constants, color, range);
         memcpy(state->constants, constants, sizeof constants);
-        key_bounds(lo, hi, vertex, key, 1.f / 256.f);
+        key_bounds(lo, hi, vertex, range, 1.f / 256.f);
         RS8PSFace face = {0};
         face.v[0].t[1] = (RS8Color){lo[0],lo[1],lo[2],1};
         face.v[0].t[2] = (RS8Color){hi[0],hi[1],hi[2],1};
@@ -97,7 +101,7 @@ static void key_filter(void)
     for (unsigned invert = 0; invert < 2; ++invert) {
         Combine copy = {3,8,0,1,0};
         Combiner c = combiner(&copy, &copy, invert, 0, 0, 0);
-        key_combine(&c, 1, 0, 0, invert, 1);
+        key_combine(&c, 1, 0, (KeyRange){0}, invert, 1);
         GlideProgram p;
         compile_combine(&p, &c);
         RS8PS14Code fn = {.size = p.count - 1};
@@ -124,14 +128,20 @@ static void key_filter(void)
                 if (byte < 0 || byte > 255) continue;
                 uint32_t key = (rgb & ~(255u << shift)) | ((unsigned)byte << shift);
                 float constants[8][4], depth = 0;
-                combine_constants(constants, 0, key);
-                memcpy(state.constants, constants, sizeof constants);
-                RS8Color actual = (RS8Color)1.f;
-                int pass = rs8_ps14_fragment(ram, &state, &face, (RS8Color){1,0,0,0}, &actual,
-                                              (RS8Color)0.f, 0, (RS8Color)0.f, &depth, 0);
-                if (pass != !!delta) ++incorrect;
-                if (pass) assert((rs8_pack(actual) & 0xffffffu) == rgb);
-                ++cases;
+                for (unsigned i = 0; i < 3; ++i) {
+                    // Test the old single key, then this endpoint and
+                    // pure black or white. Include both ends of each box.
+                    KeyRange range = key_interval(key, !i ? KEY_ON : (i == 1 ? 0u : 0xffffff00u) | RANGE_ON);
+                    int keep = i == 1 ? delta < 0 : i == 2 ? delta > 0 : delta != 0;
+                    combine_constants(constants, 0, range);
+                    memcpy(state.constants, constants, sizeof constants);
+                    RS8Color actual = (RS8Color)1.f;
+                    int pass = rs8_ps14_fragment(ram, &state, &face, (RS8Color){1,0,0,0}, &actual,
+                                                  (RS8Color)0.f, 0, (RS8Color)0.f, &depth, 0);
+                    if (pass != keep) ++incorrect;
+                    if (pass) assert((rs8_pack(actual) & 0xffffffu) == rgb);
+                    ++cases;
+                }
             }
         }
     }
@@ -144,12 +154,12 @@ static void key_ramp(void)
 {
     Combine copy = {1,0,0,0,0};
     Combiner c = combiner(&copy, &copy, 0, 0, 0, 0);
-    key_combine(&c, 0, 0, 0, 0, 0);
+    key_combine(&c, 0, 0, (KeyRange){0}, 0, 0);
     assert(!c.key_source); // 1.1 guest
-    key_combine(&c, 0, 0, 0, 0, 1);
+    key_combine(&c, 0, 0, (KeyRange){0}, 0, 1);
     RS8PSState state = {0};
     float constants[8][4];
-    combine_constants(constants, 0, 0);
+    combine_constants(constants, 0, (KeyRange){0});
     memcpy(state.constants, constants, sizeof constants);
     // Change RHW by 4096x across a screen-linear two-byte ramp. The first
     // quarter must disappear for every channel, including the exact tie at .5.
@@ -157,7 +167,7 @@ static void key_ramp(void)
         RS8PSFace face = {0};
         for (unsigned j = 0; j < 2; ++j) {
             float lo[3], hi[3];
-            key_bounds(lo, hi, (2*j) << (8*channel), 0, j ? 1.f / 1048576.f : 1.f / 256.f);
+            key_bounds(lo, hi, (2*j) << (8*channel), (KeyRange){0}, j ? 1.f / 1048576.f : 1.f / 256.f);
             face.v[j].t[1] = (RS8Color){lo[0], lo[1], lo[2], 1};
             face.v[j].t[2] = (RS8Color){hi[0], hi[1], hi[2], 1};
         }
@@ -181,7 +191,7 @@ static unsigned check(Combine rgb, Combine alpha, unsigned invert, int use_alpha
     assert(rs8_ps_decode(&state.program, &fn));
     assert(state.program.samples == !!(c.inputs & USE_IMAGE));
     float constants[8][4];
-    combine_constants(constants, color, 0);
+    combine_constants(constants, color, (KeyRange){0});
     memcpy(state.constants, constants, sizeof constants);
     state.map[0].face[0] = (RS8Image){.format=RS8_8888, .width=1, .height=1};
     assert(rs8_append_level(&state.map[0].face[0], 0, 4));

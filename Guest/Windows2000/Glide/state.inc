@@ -145,7 +145,10 @@ void WINAPI grAlphaBlendFunction(unsigned src, unsigned dest, unsigned asrc, uns
 
 void WINAPI grConstantColorValue(DWORD value) { set_state(&g.state.constant, pack_color(g.state.order, value)); }
 void WINAPI grChromakeyValue(DWORD key) { set_state(&g.state.key, pack_color(g.state.order, key) & 0xffffff); }
-void WINAPI grChromakeyMode(unsigned mode) { set_state(&g.state.chroma, !!mode); }
+void WINAPI grChromakeyMode(unsigned mode)
+{
+    set_state(&g.state.chroma, (g.state.chroma & ~KEY_ON) | (mode ? KEY_ON : 0));
+}
 
 static void set_combine(Combine *slot, unsigned op, unsigned f, unsigned a, unsigned b, BOOL inv)
 {

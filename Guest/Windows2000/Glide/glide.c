@@ -95,6 +95,9 @@ static struct {
     unsigned lock_type, lock_target, lock_origin, lock_format, lock_layout;
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
+#ifdef RS_GLIDE3
+    BOOL glide_range;
+#endif
     BOOL timing, pages;
     unsigned page, swap_phase, rotation;
 #ifdef RS_GLIDE21
@@ -316,6 +319,24 @@ static void video_smoothing(BOOL enabled)
 }
 #endif
 
+static BOOL has_glide_mips(BOOL rs, BOOL lod)
+{
+    return rs && lod && display_query(RS8_GLIDE_MIP_QUERY) == RS8_GLIDE_MIP_REPLY;
+}
+
+static BOOL has_glide_fog(BOOL mips, const D3DCAPS8 *caps)
+{
+    return mips && caps->MaxVertexShaderConst >= RS8_GLIDE_FOG_REG + 8 &&
+           display_query(RS8_GLIDE_FOG_QUERY) == RS8_GLIDE_FOG_REPLY;
+}
+
+#ifdef RS_GLIDE3
+static BOOL has_glide_range(BOOL rs, BOOL ps14)
+{
+    return rs && ps14 && display_query(ND2_LFB_RANGE_QUERY) == ND2_LFB_REPLY;
+}
+#endif
+
 static BOOL triple_supported(void)
 {
     return display_query(RS8_GLIDE_TRIPLE_QUERY) == RS8_GLIDE_TRIPLE_REPLY;
@@ -361,11 +382,13 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.ps14 = got_caps && caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
     BOOL rs = virtual_screen();
     g.glide_depth = aux && rs;
+#ifdef RS_GLIDE3
+    g.glide_range = has_glide_range(rs, g.ps14);
+#endif
     g.lod_supported = got_caps && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS);
-    g.glide_mips = rs && g.lod_supported && display_query(RS8_GLIDE_MIP_QUERY) == RS8_GLIDE_MIP_REPLY;
+    g.glide_mips = has_glide_mips(rs, g.lod_supported);
     g.glide_tmu = g.glide_mips && g.ps14 && display_query(RS8_GLIDE_TMU_QUERY) == RS8_GLIDE_TMU_REPLY;
-    g.glide_fog = g.glide_mips && caps.MaxVertexShaderConst >= RS8_GLIDE_FOG_REG + 8 &&
-                  display_query(RS8_GLIDE_FOG_QUERY) == RS8_GLIDE_FOG_REPLY;
+    g.glide_fog = has_glide_fog(g.glide_mips, &caps);
     g.glide_dither = g.glide_mips && display_query(RS8_GLIDE_DITHER_QUERY) == RS8_GLIDE_DITHER_REPLY;
     g.glide_alpha = aux && colors != 3 && g.glide_dither &&
                     display_query(RS8_GLIDE_ALPHA_QUERY) == RS8_GLIDE_ALPHA_REPLY;

@@ -307,7 +307,7 @@ BOOL APIENTRY DrvIcmSetDeviceGammaRamp(DHPDEV dh, ULONG format, LPVOID ramp)
 // offsets in it reach the board. No pointer is retained at unlock.
 ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULONG out_size, PVOID out)
 {
-    BOOL linear = escape == ND2_LFB_QUERY || escape == ND2_LFB_READ_QUERY ||
+    BOOL linear = escape == ND2_LFB_QUERY || escape == ND2_LFB_READ_QUERY || escape == ND2_LFB_RANGE_QUERY ||
                   escape == ND2_LFB_BEGIN || escape == ND2_LFB_END;
     BOOL filter = escape == ND2_FILTER_ON || escape == ND2_FILTER_OFF;
     if (!so || (!linear && !filter && escape != RS8_GLIDE_QUERY && escape != RS8_GLIDE_MIP_QUERY &&
@@ -331,14 +331,16 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     if (linear) {
         DWORD features = enabled && primary->registers ? primary->registers[ND2_GPU_FEATURES2 / 4] : 0;
         BOOL readback = nd2_features2(features, ND2_LFB_READBACK);
+        BOOL range = enabled && primary->registers &&
+                     nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_GLIDE_RANGE);
         BOOL ok = nd2_features2(features, ND2_PIXEL_PIPE) &&
-                  (escape != ND2_LFB_READ_QUERY || readback);
+                  (escape != ND2_LFB_READ_QUERY || readback) && (escape != ND2_LFB_RANGE_QUERY || range);
         if (ok && escape == ND2_LFB_BEGIN) {
             ND2Lfb request;
             vertex_copy8(&request, in, sizeof request);
             ok = owner && !owner->failed && !primary->lfb_window && primary->bpp == 16 &&
                  (request.version == ND2_LFB_REPLY || readback) &&
-                 (request.mode <= 4 || primary->glide_alpha) &&
+                 (request.mode <= 4 || primary->glide_alpha) && (request.chroma <= 1 || range) &&
                  nd2_lfb_valid(&request, primary->width, primary->height, primary->registers[ND2_SCAN / 4]) &&
                  packet8(primary->registers, escape, &request);
             if (ok) primary->lfb_window = request.window;

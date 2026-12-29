@@ -280,6 +280,15 @@ with TemporaryDirectory() as folder:
             assert faces != 510 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 510
+    for faces in (510, 605, 606, 607):
+        (path / "log").write_text(f"RS8 ends=18 draws=192 batches=12 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", glide=True, glide_range=True)
+        except SystemExit as error:
+            assert faces != 606 and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert faces == 606
     for faces in (900, 996):
         (path / "log").write_text(f"RS8 ends=12 draws=312 batches=6 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -957,6 +966,12 @@ with TemporaryDirectory() as folder:
     palette = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                               "--glide-api", "3", "--glide-palette"])
     assert palette.glide_mode == "palette" and not palette.glide_ncc
+    chroma = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                             "--glide-api", "3", "--glide-range"])
+    assert chroma.glide_mode == "range" and not chroma.glide_palette
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "3",
+                          "--glide-palette", "--glide-range"], capture_output=True)
+    assert bad.returncode == 2 and b"--glide-range requires" in bad.stderr, bad.stderr
     legacy = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-legacy"])
     assert legacy.glide_mode == "legacy" and legacy.glide_api == 2 and not legacy.glide_pair
     front = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder, "--glide-front"])
@@ -1138,6 +1153,7 @@ with TemporaryDirectory() as folder:
         (["--glide-ncc"], b"--glide-ncc requires"),
         (["--glide-3df"], b"--glide-3df requires"),
         (["--glide-palette"], b"--glide-palette requires"),
+        (["--glide-range"], b"--glide-range requires"),
         (["--glide-legacy"], b"--glide-legacy requires"),
         (["--glide-mirror"], b"--glide-mirror requires"),
     ]:

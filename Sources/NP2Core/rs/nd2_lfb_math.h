@@ -88,5 +88,7 @@ static inline uint16_t nd2_lfb_blended(const ND2Lfb *p, ND2LfbSample s, uint16_t
 static inline bool nd2_lfb_pass(const ND2Lfb *p, ND2LfbSample s, unsigned stored)
 {
     if (p->mode && !nd2_lfb_alpha(p) && !nd2_lfb_compare(p->compare, p->mode >= 3 ? p->depth : s.z, stored)) return false;
-    return (!p->chroma || s.rgb != p->key) && nd2_lfb_compare(p->test, s.alpha, p->reference);
+    if (p->chroma && (p->chroma == 1 ? s.rgb == p->key : nd2_rgb_in_range(s.rgb, p->key, p->chroma)))
+        return false;
+    return nd2_lfb_compare(p->test, s.alpha, p->reference);
 }

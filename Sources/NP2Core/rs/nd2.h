@@ -77,7 +77,8 @@ static inline bool nd2_features3(uint32_t value, uint32_t bits)
 // or mirror earlier offsets. None may enable an auxiliary write.
 enum { ND2_FEATURE_TAG4 = 0x52340000, ND2_GLIDE_AUX_ALPHA = 1,
        ND2_MATRIX_PALETTE = 2, ND2_VERTEX_TWEEN = 4, ND2_TEXTURE_BLEND = 8,
-       ND2_TEXTURE_INPUTS = 16, ND2_PREMODULATE = 32, ND2_WIDE_UNORM = 64, ND2_WIDE_SNORM = 128 };
+       ND2_TEXTURE_INPUTS = 16, ND2_PREMODULATE = 32, ND2_WIDE_UNORM = 64, ND2_WIDE_SNORM = 128,
+       ND2_GLIDE_RANGE = 256 };
 
 static inline bool nd2_features4(uint32_t value, uint32_t bits)
 {

@@ -10,6 +10,8 @@ EXPORTS
     _grBufferSwap@4
     _grChromakeyMode@4
     _grChromakeyValue@4
+    _grChromaRangeExt@12
+    _grChromaRangeModeExt@4
     _grClipWindow@16
     _grColorCombine@20
     _grColorMask@8

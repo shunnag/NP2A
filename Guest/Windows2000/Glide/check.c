@@ -77,7 +77,7 @@ API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, uns
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
 static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test;
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test;
-static BOOL detail_test, multibase_test, fog_test;
+static BOOL detail_test, multibase_test, fog_test, range_test;
 #ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
@@ -128,7 +128,8 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
         if ((lod_test || detail_test || multibase_test) && at >= 40) {
             p[i].uv[0].s = (i & 1) ? u : 0;
             p[i].uv[1] = (Projected){p[i].uv[0].s, 0, 1};
-        } else if (at >= 48 || ((ncc_test || palette_test) && at == 47))
+        }
+        else if (at >= 48 || ((ncc_test || palette_test || range_test) && at == 47))
             p[i].uv[1] = (Projected){48.f, 16.f, .25f};
         if (at == 71) p[i].uv[1] = (Projected){112.f, 80.f, .25f};
         if (at == 43 && rgba == 0xffff00ff) {
@@ -406,6 +407,7 @@ static void mirror(void)
 #include "check-files.inc"
 #ifdef RS_GLIDE3
 #include "check-palette.inc"
+#include "check-range.inc"
 #else
 #include "check-legacy.inc"
 #include "check-handles.inc"
@@ -635,11 +637,15 @@ static BOOL scene(void)
     grAlphaCombine(1, 0, 0, 0, FALSE);
 
     unsigned height = SIDE * (pair_test ? 8 : key_test || depth_test || lod_test || lfb_test ||
-                              aux_test || pipe_test || ncc_test || palette_test || files_test ? 6 : 5);
+                              aux_test || pipe_test || ncc_test || palette_test || range_test || files_test ? 6 : 5);
     step = "3df textures";
     if (files_test && !file_tiles()) return FALSE;
 #ifdef RS_GLIDE3
     if (palette_test) palette_tiles();
+    if (range_test) {
+        step = "Chroma range";
+        if (!range_tiles()) return FALSE;
+    }
 #else
     if (legacy_test) {
         step = "Glide 2 utilities";
@@ -683,6 +689,10 @@ static BOOL scene(void)
         for (unsigned x = 0; x < W; ++x) {
             unsigned slot = x / SIDE + 8 * (y / SIDE);
             wanted = reference[slot];
+#ifdef RS_GLIDE3
+            if (range_test && slot >= 40) wanted = range_pixel(slot, x);
+            else
+#endif
             if (files_test && slot >= 40) {
                 static const WORD colors[] = {0xf800, 0x07e0, 31, 0xffe0, 0x07ff, 0, 0xf81f, 0x07e0};
                 wanted = colors[slot - 40];
@@ -887,6 +897,7 @@ void start(void)
 #ifdef RS_GLIDE3
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/palette")) palette_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/range")) range_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/smooth")) smooth_test = TRUE;
 #else
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mp")) mp_test = TRUE;
@@ -908,9 +919,13 @@ void start(void)
     DestroyWindow(window);
     char message[256];
     if (ok) wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 RGB565", frames, samples);
-#ifndef RS_GLIDE3
+#ifdef RS_GLIDE3
+    else if (missing_extension)
+        wsprintfA(message, "%s unavailable\r\nCheck the Glide DLL, RS-GPU driver and Mac app.", missing_extension);
+#else
     else if (*precision_error) lstrcpyA(message, precision_error);
 #endif
+    else if (!width) wsprintfA(message, "FAIL  %s before opening the display", step);
     else wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %04x, got %04x",
                    step, width, frames + 1, failed_x, failed_y, wanted, actual);
     MessageBoxA(NULL, message, TITLE, MB_OK | (ok ? MB_ICONINFORMATION : MB_ICONERROR));

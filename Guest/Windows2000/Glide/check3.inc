@@ -76,10 +76,24 @@ static BOOL has_extension(const char *name)
     return FALSE;
 }
 
+static const char *missing_extension;
+
+static BOOL extensions3(void)
+{
+    const char *name = range_test ? "CHROMARANGE" : fog_test ? "FOGCOORD" :
+                       mirror_test ? "TEXMIRROR" : palette_test ? "PALETTE6666" : NULL;
+    if (!name || has_extension(name)) return TRUE;
+    missing_extension = name;
+    return FALSE;
+}
+
 static BOOL query3(void)
 {
-    if (mirror_test && !has_extension("TEXMIRROR")) return FALSE;
-    if (palette_test && !has_extension("PALETTE6666")) return FALSE;
+    if (!extensions3()) return FALSE;
+    if (range_test && (!grGetProcAddress("grChromaRangeExt") || !grGetProcAddress("grChromaRangeModeExt"))) {
+        step = "CHROMARANGE entry points";
+        return FALSE;
+    }
     int value = -1;
     if (grGet(0x0f, 3, &value) || value != -1 ||
         grGet(0x0f, 4, &value) != 4 || value != 1 ||
@@ -128,8 +142,7 @@ static BOOL query3(void)
 
 static BOOL setup3(unsigned context)
 {
-    if (mirror_test && !has_extension("TEXMIRROR")) return FALSE;
-    if (palette_test && !has_extension("PALETTE6666")) return FALSE;
+    if (!extensions3()) return FALSE;
     int v[4];
     if (!grSelectContext(context) || grSelectContext(0) || grSstWinClose(context+1) ||
         grGet(0x26, sizeof v, v) != sizeof v || v[0] || v[1] || (unsigned)v[2] != width ||

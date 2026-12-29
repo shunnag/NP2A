@@ -7,6 +7,7 @@
 enum {
     ND2_LFB_QUERY = 0x52534c51, ND2_LFB_REPLY = 0x4c460001,
     ND2_LFB_READ_QUERY = 0x52534c52,
+    ND2_LFB_RANGE_QUERY = 0x52534c43, ND2_LFB_RANGE = 0x52000000,
     ND2_LFB_READ_RGB = 0x4c460101, ND2_LFB_READ_Z = 0x4c460201,
     ND2_LFB_PITCH21 = 1024, ND2_LFB_AUX_ALPHA = 0x4100,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
@@ -27,6 +28,8 @@ typedef struct {
     uint32_t width, height, color, pitch, z, z_pitch;
     uint32_t left, top, right, bottom;
     uint32_t alpha, depth, mode, compare, write_z, write_rgb;
+    // 0 disables keying and 1 tests a single RGB key. A tagged upper
+    // bound makes key the inclusive lower bound, with no size change.
     uint32_t chroma, key, test, reference, src, dst, dither;
     uint32_t fog, fog_color;
     uint8_t fog_table[64];
@@ -60,6 +63,16 @@ static inline int nd2_lfb_alpha(const ND2Lfb *p)
     return (p->mode & ~3u) == ND2_LFB_AUX_ALPHA;
 }
 
+// The top bytes hold alpha or a wire tag and never affect the test.
+static inline int nd2_rgb_in_range(uint32_t rgb, uint32_t low, uint32_t high)
+{
+    for (unsigned i = 0; i < 24; i += 8) {
+        unsigned v = (rgb >> i) & 255;
+        if (v < ((low >> i) & 255) || v > ((high >> i) & 255)) return 0;
+    }
+    return 1;
+}
+
 // Use the same checks at bind and when restoring an in-progress lock.
 // All additions below are bounded by the span tests and the mode.
 static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height, unsigned scan)
@@ -72,7 +85,9 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
         p->top > height || p->bottom > height || p->alpha > 255 || p->depth > 65535 ||
         (p->mode > 4 && (!nd2_lfb_alpha(p) || p->compare != 7)) ||
         p->compare > 7 || p->write_z > 1 || p->write_rgb > 1 ||
-        p->chroma > 1 || p->key > 0xffffff || p->test > 7 || p->reference > 255 ||
+        (p->chroma > 1 && ((p->chroma & 0xff000000u) != ND2_LFB_RANGE ||
+                           !nd2_rgb_in_range(p->key, p->key, p->chroma))) ||
+        p->key > 0xffffff || p->test > 7 || p->reference > 255 ||
         !nd2_lfb_blend(p->src) || !nd2_lfb_blend(p->dst) || p->dither > 2 ||
         (p->fog & ~(ND2_LFB_MULT2 | ND2_LFB_ADD2)) > 4 ||
         (p->fog && !(p->fog & 255)) || p->fog_color > 0xffffff) return 0;

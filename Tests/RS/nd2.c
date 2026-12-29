@@ -1870,6 +1870,33 @@ static void linear_writes(void)
     put(ND2_SCAN, 0);
     uint16_t *rgb = (uint16_t *)((uint8_t *)pixels + RGB);
     uint16_t *z = (uint16_t *)((uint8_t *)pixels + Z);
+    // Reject an inclusive box before either the RGB or depth write.
+    // Each neighbouring colour differs in a single byte and still passes.
+    assert(nd2_features4(get(ND2_GPU_FEATURES4), ND2_GLIDE_RANGE));
+    ND2Lfb range = p;
+    range.mode = range.write_z = 1;
+    range.depth = 0x2345;
+    range.src = 4;
+    range.dst = 0;
+    range.key = 0x204060;
+    range.chroma = 2;
+    assert(bind_linear(range) == ND2_INVALID && !device.lfb.window);
+    range.chroma = ND2_LFB_RANGE | 0x803f90;
+    assert(bind_linear(range) == ND2_INVALID && !device.lfb.window);
+    range.chroma = ND2_LFB_RANGE | 0x8090a0;
+    assert(bind_linear(range) == ND2_OK);
+    uint32_t colors[] = {0x00204060,0x7f8090a0,0xff407080,0x001f4060,0x11203f60,0x2220405f,
+                         0x338190a0,0x448091a0,0x558090a1};
+    for (unsigned i = 0; i < sizeof colors / sizeof *colors; ++i) rgb[i] = z[i] = 0xffff;
+    assert(nd2_copy_forward(&device, address, (uint8_t *)colors, sizeof colors));
+    for (unsigned i = 0; i < sizeof colors / sizeof *colors; ++i) {
+        uint32_t v = colors[i];
+        uint16_t expected = ((v >> 8) & 0xf800) | ((v >> 5) & 0x7e0) | ((v >> 3) & 31);
+        assert(rgb[i] == (i < 3 ? 0xffff : expected));
+        assert(z[i] == (i < 3 ? 0xffff : 0x2345));
+        rgb[i] = z[i] = 0;
+    }
+    assert(command(ND2_LFB_END) == ND2_OK);
     // Blend black with alpha 128 over RGB565(10,28,25). The 4x4
     // case adds the inverted matrix before multiplication.
     for (unsigned mode = 0; mode <= 2; ++mode) {

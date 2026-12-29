@@ -3,6 +3,7 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
 #include <stdint.h>
+#include "../../../Sources/NP2Core/rs/nd2_lfb.h"
 
 typedef struct { unsigned op, factor, local, other, invert; } Combine;
 
@@ -96,13 +97,36 @@ static inline Combiner combiner(const Combine *rgb, const Combine *alpha, unsign
     return c;
 }
 
+// The first RGB value is shared with the single-key register. Keep
+// both enable bits and the second colour in the existing state word.
+// Old records (0 or 1) still name exactly one colour.
+enum { KEY_ON = 1, RANGE_ON = 2, CHROMA_ON = KEY_ON | RANGE_ON };
+typedef struct { uint32_t low, high; } KeyRange;
+
+static inline KeyRange key_interval(uint32_t key, uint32_t chroma)
+{
+    uint32_t low = key & 0xffffffu, high = low;
+    if (chroma & RANGE_ON) {
+        high = chroma >> 8;
+        for (unsigned shift = 0; shift < 24; shift += 8) {
+            uint32_t mask = 255u << shift;
+            if ((low & mask) > (high & mask)) {
+                uint32_t swap = (low ^ high) & mask;
+                low ^= swap;
+                high ^= swap;
+            }
+        }
+    }
+    return (KeyRange){low, high};
+}
+
 // The chroma test compares the selected "other" RGB BEFORE framebuffer
 // combination. A constant match discards the whole batch, including depth.
-static inline void key_combine(Combiner *c, unsigned other, uint32_t constant, uint32_t key,
+static inline void key_combine(Combiner *c, unsigned other, uint32_t constant, KeyRange range,
                                unsigned invert_rgb, int ps14)
 {
     if (other == 2) {
-        if (!((constant ^ key) & 0xffffffu)) c->key_source = SRC_CONSTANT;
+        if (nd2_rgb_in_range(constant, range.low, range.high)) c->key_source = SRC_CONSTANT;
     } else if (ps14) {
         c->key_source = other == 1 ? SRC_TEXTURE | (invert_rgb ? COMPLEMENT : 0) : SRC_RGB;
         c->inputs |= source_inputs(c->key_source);
@@ -112,13 +136,13 @@ static inline void key_combine(Combiner *c, unsigned other, uint32_t constant, u
 // Carry signed distances to the two rounding boundaries in separate
 // texture coordinate sets. Scale by the inverse RHW to keep the zero
 // crossings screen-linear even when a texture needs perspective.
-static inline void key_bounds(float lo[3], float hi[3], uint32_t vertex, uint32_t key, float scale)
+static inline void key_bounds(float lo[3], float hi[3], uint32_t vertex, KeyRange range, float scale)
 {
     for (unsigned i = 0; i < 3; ++i) {
         unsigned shift = 16 - 8*i;
-        int d = (int)((vertex >> shift) & 255) - (int)((key >> shift) & 255);
-        lo[i] = (d + .5f) * scale;
-        hi[i] = (d - .5f) * scale;
+        int value = (vertex >> shift) & 255;
+        lo[i] = (value - (int)((range.low >> shift) & 255) + .5f) * scale;
+        hi[i] = (value - (int)((range.high >> shift) & 255) - .5f) * scale;
     }
 }
 

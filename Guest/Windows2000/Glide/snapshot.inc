@@ -137,6 +137,9 @@ void WINAPI grGlideSetState(const void *in)
         s.bias < -32768 || s.bias > 32767 || (s.front && !g.pages)) return;
 #ifdef RS_GLIDE3
     if (s.transform.clip > 1 || !layout_fits3(&s.transform.layout, 65536)) return;
+    if ((s.chroma & 0xfc) || ((s.chroma & RANGE_ON) && !g.glide_range)) return;
+#else
+    if (s.chroma > KEY_ON) return;
 #endif
     for (unsigned i = 0; i < 2; ++i) {
         const SavedTexture *img = saved.image + i;

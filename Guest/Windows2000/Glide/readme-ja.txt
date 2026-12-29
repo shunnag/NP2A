@@ -99,6 +99,9 @@ Glide 3 の /mirror は両方のテクスチャの鏡面反復も検査します
 対応する Mac 版と RS-GPU 0.8.13 以降が必要です。
 例  A:\RSGL3TST.EXE /mirror
 Glide 3 の /palette は PALETTE6666 と通常の RGB パレットの切り替えを検査します。
+Glide 3 の /fog は FOGCOORD の通知と、Q とは独立した霧の座標も確認します。
+Glide 3 の /range は CHROMARANGE の両端、奥行き、直接書き込みと 2 個の TMU を検査します。
+RS-GPU 0.7.44 または 0.8.75 以降と対応する Mac 版が必要です。
 例  A:\RSGL3TST.EXE /palette
 Glide 2 と 3 の /depth では画素ごとの Z と W、固定値での深度比較を検査します。
 対応する Mac 版と RS-GPU 0.8.14 以降が必要です。

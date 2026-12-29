@@ -71,7 +71,9 @@ static unsigned required_inputs(void)
         const TexOp *op = s->op;
         g.combine = combiner(&s->rgb, &s->alpha, op->inverse_rgb, op->inverse_alpha, needs_alpha(s),
                              g.ps14 && s->texture_lighting);
-        if (s->chroma) key_combine(&g.combine, s->rgb.other, s->constant, s->key, op->inverse_rgb, g.ps14);
+        if (s->chroma & CHROMA_ON)
+            key_combine(&g.combine, s->rgb.other, s->constant, key_interval(s->key, s->chroma),
+                        op->inverse_rgb, g.ps14);
         texture_pipe(&g.pipe, op, &g.combine, g.ps14, g.glide_tmu);
         if ((s->fog & 255) == 1) g.combine.inputs |= USE_ALPHA;
     }
@@ -122,7 +124,7 @@ static BOOL apply_program(const Combiner *c)
         entry->handle = handle;
     }
     float constants[8][4];
-    combine_constants(constants, g.state.constant, g.state.key);
+    combine_constants(constants, g.state.constant, key_interval(g.state.key, g.state.chroma));
     return select_program(handle) &&
            success(IDirect3DDevice8_SetPixelShaderConstant(g.dev, 0, constants, c->key_source ? 8 : 5));
 }
@@ -287,6 +289,7 @@ static BOOL draw_keyed_vertices(unsigned count)
 {
     typedef struct { TL v; float lo[3], hi[3]; } KeyVertex;
     static KeyVertex list[MAX_BATCH];
+    KeyRange range = key_interval(g.state.key, g.state.chroma);
     for (unsigned i = 0; i < count; i += 3) {
         // One common positive scale per triangle keeps each signed
         // distance inside [-1,1] even for very different reciprocal W.
@@ -295,7 +298,7 @@ static BOOL draw_keyed_vertices(unsigned count)
             if (g.list[j].rhw < q) q = g.list[j].rhw;
         for (unsigned j = i; j < i+3; ++j) {
             list[j].v = g.list[j];
-            key_bounds(list[j].lo, list[j].hi, list[j].v.color, g.state.key,
+            key_bounds(list[j].lo, list[j].hi, list[j].v.color, range,
                        (q / list[j].v.rhw) * (1.f / 256.f));
         }
     }
@@ -307,6 +310,7 @@ static BOOL draw_pair(unsigned count)
     typedef struct { float x,y,z,w; DWORD color, specular; float st[2][4]; } Pair;
     typedef struct { Pair v; float lo[3], hi[3]; } KeyPair;
     static union { Pair plain[MAX_BATCH]; KeyPair keyed[MAX_BATCH]; } data;
+    KeyRange range = key_interval(g.state.key, g.state.chroma);
     BOOL keyed = g.combine.key_source == SRC_RGB;
     for (unsigned i = 0; i < count; ++i) {
         Pair *out = keyed ? &data.keyed[i].v : &data.plain[i];
@@ -314,7 +318,7 @@ static BOOL draw_pair(unsigned count)
         Projected uv = g.second[i];
         *out = (Pair){v->x,v->y,v->z,1.f, v->color,v->specular,
                       {{v->u * v->rhw, v->v * v->rhw, 0.f, v->rhw}, {uv.s, uv.t, 0.f, uv.q}}};
-        if (keyed) key_bounds(data.keyed[i].lo, data.keyed[i].hi, v->color, g.state.key, 1.f / 256.f);
+        if (keyed) key_bounds(data.keyed[i].lo, data.keyed[i].hi, v->color, range, 1.f / 256.f);
     }
     return draw_list(count, &data, keyed ? sizeof(KeyPair) : sizeof(Pair));
 }

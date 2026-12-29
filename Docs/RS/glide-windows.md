@@ -995,6 +995,13 @@ Glide 2 と 3 の両方で `guFogGenerateLinear`、`guFogGenerateExp`、`guFogGe
 重み 161 と 109 の 2 色を確認します。Glide 3 では同じ距離になるようクリップ座標の W を変え、
 頂点色の形式も切り替えます。試験用の EXE と DLL は同じビルドのものを使ってください。
 
+Glide 3 では、アプリが画面を開く前と後に `grGetString(GR_EXTENSION)` で
+[FOGCOORD](https://www.3dfxglide.com/download/GL3REF.PDF#page=93) を照会できます。
+画素ごとの霧を扱える場合に限り、この機能を通知します。`grVertexLayout` で
+`GR_PARAM_FOG_EXT` の位置を指定し、[`grFogMode`](https://www.3dfxglide.com/download/GL3REF.PDF#page=83)
+に `GR_FOG_WITH_TABLE_ON_FOGCOORD_EXT` を指定します。`/fog` は Q を 1 に固定して
+霧の座標だけを変える 4 区画と、画面を開く前後の機能一覧を検査します。
+
 Windows 2000 では `A:\RSGLTEST.EXE /fog`、`A:\RSGL3TST.EXE /fog`、
 `A:\RSGL21.EXE /fog` で検査します。通常版の試験は `--glide-api` に 2、3、21 の
 いずれかを指定し `--glide-fog` を付けます。2 と 3 は各 6 画面、393,216 画素です。
@@ -1390,6 +1397,41 @@ RS-GPU 0.8.3 以降でピクセルシェーダー 1.4 を使える場合は、�
 下限を含み上限を含まない範囲で比較します。255 は 1.0 を含みます。
 255 個の境界とそれぞれの直前の値を RS-GPU の実際の丸め処理と照合します。隣の色、反転、境界の前後を含む
 [13,749 件の試験](../../Tests/RS/Voodoo2/Glide/combine.c)で不一致が 1,338 件から 0 件になりました。
+
+### Glide 3 で範囲を指定して透明にする
+
+RS-GPU 0.7.44 または 0.8.75 以降と対応する Mac 版、Glide 3 DLL を使います。
+`grGetString(GR_EXTENSION)` に [CHROMARANGE](https://www.3dfxglide.com/download/GL3REF.PDF#page=31)
+があれば、`grGetProcAddress` で `grChromaRangeExt` と
+[`grChromaRangeModeExt`](https://www.3dfxglide.com/download/GL3REF.PDF#page=33) を取得できます。
+画面を開く前と後の両方で、ピクセルシェーダー 1.4 と表示ドライバの対応を調べます。
+
+`grChromaRangeExt` には 2 色と `GR_CHROMARANGE_RGB_ALL_EXT` を渡し、
+`grChromaRangeModeExt` で範囲の判定を有効にします。赤、緑、青のそれぞれについて、
+指定した 2 値の小さい方から大きい方までを両端を含めて調べます。例えば
+`(96, 128, 32)` と `(32, 32, 128)` を渡したとき、`(32, 128, 128)` は
+範囲内で、赤だけを 31 に変えると範囲外です。アルファは比較に使いません。
+
+- [最初の色](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/cvg/glide3/src/distate.c#L395-L419)は
+  単色のクロマキーと共通です。単色と範囲の有効・無効は個別に保存します。
+  両方が有効なら範囲で比較し、範囲だけを無効にすると最初の色だけで判定します。
+- 固定色、頂点色、テクスチャユニット（TMU）を 2 個使った結果も、色合成の前に比較します。
+  範囲内の画素は色と奥行きの両方を保ちます。ピクセルパイプラインを通す
+  [直接書き込み](../../Sources/NP2Core/rs/nd2_lfb_math.h)でも、RGB565 に丸める前に比較します。
+  透明にする色を変えると、変更前の三角形の描画を先に確定します。
+- Windows では `A:\RSGL3TST.EXE /range` を使います。通常版の試験では
+  `--glide-api 3 --glide-range` を指定します。[追加の 8 区画](../../Guest/Windows2000/Glide/check-range.inc)で
+  境界の内外、保存と復元、奥行きの書き込み、直接書き込み、2 個の TMU の合成結果を調べます。
+
+Windows 2000 で RS-GPU 0.8.75 を使用し、CPU と Metal でそれぞれ 3 解像度、
+6 画面の 294,912 画素が期待値と一致しました。Metal は 192 回の描画で
+606 三角形を処理し、拒否と再実行は 0 件でした。CPU で続けて `/fog` を実行し、
+393,216 画素を照合しました。両試験で再起動は挟んでいません。
+
+0.8.74 と新しい Mac 版の組み合わせ、0.8.75 と対応前の Mac 版の組み合わせでは、
+`/range` は画面を開く前に終了し、続けて実行した `/fog` はいずれも成功しました。
+`CHROMARANGE unavailable` と出た場合は DLL、RS-GPU のドライバ、Mac 版の
+組み合わせを確認してください。
 
 ### Windows 2000 上の描画試験
 

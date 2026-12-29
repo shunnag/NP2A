@@ -107,8 +107,23 @@ const char *WINAPI grGetString(unsigned id)
     case 0xa0: {
         // Applications can enumerate extensions before opening a window.
         D3DCAPS8 caps;
-        BOOL mirror = g.dev ? g.mirror : board_caps(&caps) && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
-        return mirror ? "TEXMIRROR PALETTE6666" : "PALETTE6666";
+        BOOL mirror = g.mirror, range = g.glide_range, fog = g.glide_fog;
+        if (!g.dev) {
+            BOOL query = board_caps(&caps);
+            BOOL rs = query && virtual_screen();
+            mirror = query && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
+            range = has_glide_range(rs, query && caps.PixelShaderVersion >= D3DPS_VERSION(1,4));
+            fog = has_glide_fog(has_glide_mips(rs, query && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS)),
+                                &caps);
+        }
+        // Keep each returned pointer valid even across resizes and re-queries.
+        static const char *const names[] = {
+            "PALETTE6666", "TEXMIRROR PALETTE6666",
+            "PALETTE6666 CHROMARANGE", "TEXMIRROR PALETTE6666 CHROMARANGE",
+            "PALETTE6666 FOGCOORD", "TEXMIRROR PALETTE6666 FOGCOORD",
+            "PALETTE6666 CHROMARANGE FOGCOORD", "TEXMIRROR PALETTE6666 CHROMARANGE FOGCOORD"
+        };
+        return names[(mirror ? 1 : 0) | (range ? 2 : 0) | (fog ? 4 : 0)];
     }
     case 0xa1: return "RS-GPU";
     case 0xa2: return "NP2A-RS Glide (Direct3D 8)";
@@ -116,6 +131,20 @@ const char *WINAPI grGetString(unsigned id)
     case 0xa4: return "3.10 (NP2A-RS compatibility)";
     default: return NULL;
     }
+}
+
+void WINAPI grChromaRangeExt(DWORD first, DWORD second, unsigned mode)
+{
+    // GR_CHROMARANGE_RGB_ALL_EXT is the only defined comparison.
+    if (!g.dev || !g.glide_range || mode != 0) return;
+    grChromakeyValue(first);
+    set_state(&g.state.chroma, (g.state.chroma & CHROMA_ON) | (pack_color(g.state.order, second) << 8));
+}
+
+void WINAPI grChromaRangeModeExt(unsigned mode)
+{
+    if (!g.dev || !g.glide_range || mode > 1) return;
+    set_state(&g.state.chroma, (g.state.chroma & ~RANGE_ON) | (mode ? RANGE_ON : 0));
 }
 
 FARPROC WINAPI grGetProcAddress(const char *name)

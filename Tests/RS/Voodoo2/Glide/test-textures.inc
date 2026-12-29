@@ -48,7 +48,10 @@ static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, i
     }
     Combiner c = combiner(&rgb, &alpha, op[0].inverse_rgb, op[0].inverse_alpha, !light || full, light);
     if (light) assert((c.inputs & USE_LIGHT) && !fixed_combine(c.rgb).op);
-    if (key_test) key_combine(&c, rgb.other, 0, key, op[0].inverse_rgb, 1);
+    // Keep blue exact. Expand red and green on alternating seeds so
+    // that a one-bit blue change remains outside the selected box.
+    KeyRange range = key_interval(key, seed & 1 ? ((key ^ 0xffff00u) << 8) | RANGE_ON : KEY_ON);
+    if (key_test) key_combine(&c, rgb.other, 0, range, op[0].inverse_rgb, 1);
     TexturePipe pipe;
     texture_pipe(&pipe, op, &c, 1, tmu);
     if (light && !full) assert(pipe.needs_low == NEED_OPACITY);
@@ -62,7 +65,7 @@ static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, i
     assert(rs8_ps14_decode(&state.program, &fn));
     assert(state.program.samples == (!!(c.inputs & USE_IMAGE) | (c.inputs & USE_SECOND ? 2u : 0u)));
     float constants[8][4];
-    combine_constants(constants, 0, key);
+    combine_constants(constants, 0, range);
     memcpy(state.constants, constants, sizeof constants);
     for (unsigned j = 0; j < 2; ++j) {
         RS8Image *image = state.map[j].face;
@@ -92,7 +95,7 @@ static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, i
     if (key_test > 2) {
         unsigned offset = c.inputs & USE_SECOND ? 2 : 1;
         float lo[3], hi[3];
-        key_bounds(lo, hi, vertex, key, 1.f / 256.f);
+        key_bounds(lo, hi, vertex, range, 1.f / 256.f);
         memcpy(&face.v[0].t[offset], lo, sizeof lo);
         memcpy(&face.v[0].t[offset+1], hi, sizeof hi);
     }
