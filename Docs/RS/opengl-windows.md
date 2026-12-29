@@ -156,6 +156,27 @@ DXT3、DXT5 を調べます。行や列を飛ばした転送、部分更新、1�
 いずれも 3 解像度で 117 画面、ゲストの 61,371,648 画素と Mac の最終画面
 786,432 画素が一致しました。描画命令は 99 回、三角形は 213 枚で、拒否と再実行は 0 回です。
 
+## FXT1 圧縮テクスチャ
+
+`TEXFMT` に対応し、Glide 3 DLL が FXT1 の 4×4 画像に 16 バイトを割り当てるときは、
+`GL_ARB_texture_compression` と
+[`GL_3DFX_texture_compression_FXT1`](https://registry.khronos.org/OpenGL/extensions/3DFX/3DFX_texture_compression_FXT1.txt)
+を公開します。横 8、縦 4 画素が 1 ブロックです。幅が 4、高さが 8 の画像は
+上下 2 ブロックに分かれるため、32 バイトを使います。
+[圧縮](../../Guest/Windows2000/OpenGL/mesa_fxt1.h)には MesaFX の量子化処理を使い、
+右端と下端で足りない分は端の画素を繰り返します。
+[展開](../../Guest/Windows2000/Glide/fxt1block.h)は Glide 3 と同じ処理です。
+`glCompressedTexSubImage2DARB` で FXT1 を更新するときは、縮小段全体を指定してください。
+
+`A:\RSGL.EXE /fxt1` では 3 解像度で各 10 画面を追加します。CHROMA、HI、
+ALPHA、MIXED の圧縮データと、RGB や RGBA から圧縮する場合を検査します。
+4×8、4×1、1×1、16×1 の画像、転送元の行と列の指定、圧縮したままの読み戻し、
+展開後の画素の読み戻しを含みます。
+
+署名済み通常版 `8b5fc8c0` で RS-GPU 0.8.90 と 0.8.88 は Metal、0.7.50 は CPU を使いました。
+いずれも 111 画面、ゲストの 58,224,384 画素と Mac の最終画面 786,432 画素が一致しました。
+描画命令は 96 回、三角形は 207 枚で、拒否と再実行は 0 回です。
+
 ## テクスチャと頂点の色を合成する
 
 `A:\RSGL.EXE /combine` では [Glide 3 の COMBINE](glide-windows.md#glide-3-の色とアルファの合成)
@@ -188,7 +209,8 @@ Mac 側 786,432 画素を照合しました。引数なしの試験も Metal で
 Scripts/test-rs-glide --sanitize --llvm-mingw "$llvm" --mesa "$mesa"
 
 # --glide-mesafx "$mesa" の後ろに、合成は --glide-mesafx-combine、
-# 圧縮画像は --glide-mesafx-s3tc を加えます。どちらか一方を選びます。
+# 圧縮画像は --glide-mesafx-s3tc または --glide-mesafx-fxt1 を加えます。
+# 追加試験は一度に一つだけ選びます。
 for renderer in metal cpu
 do
     Scripts/test-rs-app-win2000 --clone-only --app "$app" --disk "$disk" --display rs-gpu \
@@ -212,9 +234,12 @@ Mac 側の 786,432 画素と、次の回数を照合します。描画の拒否�
 | COMBINE が利用可能で `/combine` を指定 | 141 | 150 | 117 | 117 | 249 |
 | COMBINE なしで `/s3tc` を指定 | 117 | 120 | 99 | 9 | 213 |
 | COMBINE が利用可能で `/s3tc` を指定 | 117 | 126 | 99 | 99 | 213 |
+| COMBINE なしで `/fxt1` を指定 | 111 | 114 | 96 | 9 | 207 |
+| COMBINE が利用可能で `/fxt1` を指定 | 111 | 120 | 96 | 96 | 207 |
 
 COMBINE が有効な場合、通常の試験でも各解像度で 2 回ずつ描画終了が増えます。
-各解像度で `/combine` の 4 画面と `/s3tc` の 2 画面は、Mesa が直接書き込むため描画命令数には含みません。
+各解像度で `/combine` の 4 画面、`/s3tc` の 2 画面、`/fxt1` の 1 画面は、
+Mesa が直接書き込むため描画命令数には含みません。
 ログインが遅い構成では FD を使う時点と終了フレームを調整してください。
 
 [ガンマ表の読み出し](glide-windows.md#表示のガンマ補正)を追加した Glide 3 DLL と

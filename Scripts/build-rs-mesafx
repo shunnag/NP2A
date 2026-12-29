@@ -181,7 +181,9 @@ def enable_compression(fx):
       _mesa_error(ctx, GL_INVALID_VALUE, "glCompressedTexSubImage2D(bounds)");
       return;
    }
-   if ((xoffset & 3) || (yoffset & 3) ||
+   if (((format == GL_COMPRESSED_RGB_FXT1_3DFX || format == GL_COMPRESSED_RGBA_FXT1_3DFX) &&
+        (xoffset || yoffset || width != (GLint)texImage->Width || height != (GLint)texImage->Height)) ||
+       (xoffset & 3) || (yoffset & 3) ||
        ((width & 3) && xoffset + width != (GLint)texImage->Width) ||
        ((height & 3) && yoffset + height != (GLint)texImage->Height)) {
       _mesa_error(ctx, GL_INVALID_OPERATION, "glCompressedTexSubImage2D(block)");
@@ -189,6 +191,17 @@ def enable_compression(fx):
    }
 
 """ + code[end:]
+    # The FXT1 extension only guarantees replacement of a full image.
+    for name, obj in (("glTexSubImage", "texImage"), ("glCopyTexSubImage", "teximage")):
+        needle = '/* offset must be multiple of 4 */'
+        start = code.index(needle, code.index('"' + name + ('%D' if obj == 'texImage' else '%d') + '(target)"'))
+        code = code[:start] + f"""if (({obj}->IntFormat == GL_COMPRESSED_RGB_FXT1_3DFX ||
+           {obj}->IntFormat == GL_COMPRESSED_RGBA_FXT1_3DFX) &&
+          (xoffset || yoffset || width != (GLint){obj}->Width || height != (GLint){obj}->Height)) {{
+         _mesa_error(ctx, GL_INVALID_OPERATION, "{name}(FXT1)");
+         return GL_TRUE;
+      }}
+      """ + code[start:]
     image.write_text(code)
 
     stores = main / "texstore.c"
@@ -229,6 +242,16 @@ rs_finish:
    (void) k;
    rs_s3_fetch({kind}, {channels}, texImage->Data, texImage->Width, i, j, texel);""" + code[end:]
     s3.write_text(code)
+
+    fxt = main / "texcompress_fxt1.c"
+    patch(fxt, "pixels = (const GLchan *) srcAddr;",
+          "pixels = _mesa_image_address(srcPacking, srcAddr, srcWidth, srcHeight,\n"
+          "                                    srcFormat, srcType, 0, 0, 0);", 2)
+    code = fxt.read_text()
+    start = code.index("\nint\nfxt1_encode (", code.index("\nfxt1_quantize ("))
+    if "fxt1_decode_1 (" not in code[start:] or "width / 8" not in code[start:]:
+        raise SystemExit("Unexpected MesaFX FXT1 layout")
+    fxt.write_text(code[:start] + '\n#include "mesa_fxt1.h"\n')
 
 
 def source_lists(src):
@@ -294,7 +317,8 @@ def build_dll(work, llvm, root):
 
     def compile_one(f):
         obj = work / (f.replace("/", "_") + ".o")
-        opts = ["-std=gnu99", "-iquote", SOURCE] if f == "main/texcompress_s3tc.c" else []
+        opts = ["-std=gnu99", "-iquote", SOURCE] if f in (
+            "main/texcompress_s3tc.c", "main/texcompress_fxt1.c") else []
         subprocess.run([*flags, *opts, "-c", f, "-o", obj], cwd=src, check=True)
         return obj
 
@@ -345,6 +369,7 @@ def notices(root):
               "Read/write spans clip to flipped edges of half-open Y intervals.",
               "Texture environment equations use the NP2A-RS Glide 3 translator.",
               "S3TC image compression and software sampling use the NP2A-RS codec.",
+              "FXT1 uses Mesa quantization, partial tiles and the NP2A-RS decoder.",
               (ROOT / "LICENSE").read_text()]
     unique = set()
     for p in sorted(root.rglob("*")):

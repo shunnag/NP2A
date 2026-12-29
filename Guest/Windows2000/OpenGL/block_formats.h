@@ -16,6 +16,10 @@ static void rs_block_formats(GLcontext *ctx)
 {
     fxMesaContext fxMesa = FX_CONTEXT(ctx);
     if (!fxMesa->HaveTexFmt) return;
+    if (rs_block_format(GR_TEXFMT_ARGB_CMP_FXT1)) {
+        _mesa_enable_extension(ctx, "GL_ARB_texture_compression");
+        _mesa_enable_extension(ctx, "GL_3DFX_texture_compression_FXT1");
+    }
     if (rs_block_format(GR_TEXFMT_ARGB_CMP_DXT1) &&
         rs_block_format(GR_TEXFMT_ARGB_CMP_DXT3) &&
         rs_block_format(GR_TEXFMT_ARGB_CMP_DXT5)) {
