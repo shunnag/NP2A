@@ -1286,6 +1286,39 @@ static void mesh_cut_edge(bool replay, unsigned limit)
             assert((target.view[0].d24s8[at] != 0xffffff5a) == left);
         }
     }
+    // All three clip X values are equal, or only the two on AB.
+    // B projects to (50,256). At y=-128, preserving X puts the
+    // intersection at 88 + 0.49609375/256. Weighting X puts it at
+    // 88 + 0.50390625/256. The midpoint (69,64) belongs to the
+    // left edge only in the first case. Repeat with X/Y transposed.
+    t.width = t.height = 512;
+    t.projection[14] = 0;
+    index[0] = 0;
+    index[1] = 1;
+    index[2] = 2;
+    for (unsigned axis = 0; axis < 2; ++axis) {
+        unsigned x = axis ? 64 : 69, y = axis ? 69 : 64;
+        target.scissor = (RS8Rect){x-1, y-1, x+2, y+2};
+        unsigned at = y*target.view[0].stride + x;
+        for (unsigned vary = 0; vary < 2; ++vary) {
+            float a = -206.f/256.f, b = 0x1.04327ep+3f;
+            v[0] = (Vertex){a,b,2,~0u};
+            v[1] = (Vertex){a,0,1,~0u};
+            v[2] = (Vertex){a + .5f*vary,0,4,~0u};
+            if (axis) for (unsigned j = 0; j < 3; ++j)
+                v[j] = (Vertex){-v[j].y,-v[j].x,v[j].w,~0u};
+            target.view[0].xrgb[at] = 0;
+            target.view[0].d24s8[at] = 0xffffff5a;
+            RS8Stats before = rs8_stats;
+            mesh_error = replay;
+            assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+            rs8_flush();
+            mesh_error = false;
+            assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+            assert((target.view[0].xrgb[at] & 0xffffff) == (vary ? 0u : 0xffffffu));
+            assert(target.view[0].d24s8[at] == (vary ? 0xffffff5au : 0x8000005au));
+        }
+    }
     rs8_metal_cut_limit(~0u);
     free(d.gpu);
     free(d.pixels);

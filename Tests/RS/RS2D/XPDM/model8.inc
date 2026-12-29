@@ -201,14 +201,16 @@ static void model_coverage_products(void)
     }
 
     // At 1:6 the independently rounded weights sum to 1 + one ULP.
-    // Preserve W only when all three inputs have the same W.
+    // Preserve each of X, Y and W independently over the whole face.
     RS8Color a = rs8_cut_basis(0), b = rs8_cut_basis(1);
     RS8Color k = rs8_cut_weights(a, b, (RS8Color){1,-6,0,0});
     assert(k.x + k.y == 0x1.000002p0f && k.z == 0.f);
-    RS8CutSource s = {{0,0,0,1}, {0,0,0,1}, {0,0,0,2}};
-    assert(rs8_cut_position(s, k).w == k.x + k.y);
-    s.c.w = 1.f;
-    assert(rs8_cut_position(s, k).w == 1.f);
+    RS8CutSource s = {{1,-1,0,1}, {1,-1,0,1}, {2,-1,0,2}};
+    RS8Color p = rs8_cut_position(s, k);
+    assert(p.x == k.x + k.y && p.y == -1.f && p.w == k.x + k.y);
+    s.c = (RS8Color){1,-2,0,1};
+    p = rs8_cut_position(s, k);
+    assert(p.x == 1.f && p.y == -(k.x + k.y) && p.w == 1.f);
     assert(rs8_cut_weights(a, b, (RS8Color)0.f).w < 0.f);
     assert(rs8_cut_weights(a, b, (RS8Color)INFINITY).w < 0.f);
 }

@@ -190,7 +190,10 @@ static inline RS8Color rs8_cut_weights(RS8Color from, RS8Color to, RS8Color d)
 static inline RS8Color rs8_cut_position(RS8CutSource s, RS8Color k)
 {
     RS8Color p = rs8_cut_scale(s.a, k.x) + rs8_cut_scale(s.b, k.y) + rs8_cut_scale(s.c, k.z);
-    // Preserving W requires a constant across the whole input triangle.
+    // The clipper keeps each constant viewport component. The third
+    // vertex matters even on an edge where its weight is zero.
+    if (s.a.x == s.b.x && s.a.x == s.c.x) p.x = s.a.x;
+    if (s.a.y == s.b.y && s.a.y == s.c.y) p.y = s.a.y;
     if (s.a.w == s.b.w && s.a.w == s.c.w) p.w = s.a.w;
     return p;
 }
