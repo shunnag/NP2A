@@ -24,7 +24,7 @@ typedef struct {
     // For a single-stage sprite, (u1,v1) is its original centre and
     // u2 the reciprocal size. UV0 still records the corner coordinates.
     float u, v, u1, v1, u2, v2;
-    // Separate fog and projected D24 complements are mutually exclusive.
+    // Separate fog and projected depth complements are mutually exclusive.
     // Screen-space inputs without separate fog initialise this to zero.
     union { float fog; float far_z; };
 } RS8Vertex;

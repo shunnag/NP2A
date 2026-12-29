@@ -356,11 +356,11 @@
         w = float3(e) * inverse;
         if (snappedZ && all(e >= 0)) {
             float3 d = float3(a.depth.x, b.depth.x, c.depth.x);
-            bool farZ = m.depth.d24s8 && m.s.fog != 2 && range.x == 0.f && range.y == 1.f &&
+            bool farZ = m.s.z == 1 && m.s.fog != 2 && range.x == 0.f && range.y == 1.f &&
                         all(d >= .5f) && (d.x != d.y || d.y != d.z);
             if (farZ) d = float3(a.depth.y, b.depth.y, c.depth.y);
             float plane = rs8_depth_plane(d.x, d.y, d.z, w.x, w.y, w.z);
-            depth = encodeDepth(m, (farZ ? 1.f - plane : plane) + depthOffset(m));
+            depth = rs8_plane_depth(plane, depthOffset(m), farZ, m.depth.d24s8);
         }
         return true;
     }

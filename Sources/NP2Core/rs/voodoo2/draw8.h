@@ -504,12 +504,6 @@ bad:
     return NULL;
 }
 
-static inline unsigned rs8_z(float z)
-{
-#pragma clang fp contract(off)
-    return (unsigned)(fminf(1.f, fmaxf(0.f, z)) * 65535.f + .5f);
-}
-
 static inline void rs8_clear_ds(uint32_t *dst, unsigned count, unsigned mask, unsigned fill)
 {
     if (mask == 0xffffffffu) {
@@ -620,7 +614,7 @@ static float rs8_lod(const RS8Image *m, const RS8Vertex *v, RS8Basis basis, unsi
 // Preserve the original Z for slope bias, constant depth and XYZRHW.
 static inline bool rs8_far_plane(const RS8Target *r, const RS8Vertex *v)
 {
-    return r->depth.d24s8 && r->q->style.z == 1 && r->q->style.fog != RS8_FOG_FACTOR &&
+    return r->q->style.z == 1 && r->q->style.fog != RS8_FOG_FACTOR &&
            v[0].z >= .5f && v[1].z >= .5f && v[2].z >= .5f &&
            (v[0].z != v[1].z || v[0].z != v[2].z) &&
            (v[0].far_z > 0.f || v[1].far_z > 0.f || v[2].far_z > 0.f);
@@ -791,12 +785,12 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 coverage = hit.alpha;
                 w0 = 1.f - hit.u; w1 = hit.u; w2 = 0.f;
             }
-            float plane = rs8_depth_plane(za, zb, zc, w0, w1, w2);
-            if (far_plane) plane = 1.f - plane;
+            float value = rs8_depth_plane(za, zb, zc, w0, w1, w2);
+            float plane = far_plane ? 1.f - value : value;
             if (r->clip_tl && (plane < 0.f || plane > 1.f)) { ++clipped; continue; }
             bool aux_alpha = s->z == RS8_GLIDE_ALPHA;
             unsigned z = aux_alpha ? 0 : s->z > 1 ? rs8_glide_depth(plane, s->z, s->bias) :
-                         packed ? rs8_z24(plane + dz) : rs8_z(plane + dz);
+                         rs8_plane_depth(value, dz, far_plane, packed);
             if (!packed && s->z && !aux_alpha && !(ps && ps->program.writes_depth) &&
                 !rs8_compare(s->compare_z, rs8_depth_ref(z, s->z, s->bias), aux[x])) {
                 ++fail;

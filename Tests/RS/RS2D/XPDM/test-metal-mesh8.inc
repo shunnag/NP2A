@@ -1477,11 +1477,19 @@ static void mesh_constant_depth(bool packed, bool projected, bool recovery)
 
 // Exact endpoints in [0.5, 1) keep the last rounding visible. The
 // slope varies across tiles, with samples on either side of a D16 tie.
-static float grid_depth(unsigned tile, unsigned x)
+static unsigned grid_depth(unsigned tile, unsigned x)
 {
     unsigned start = 0xf00000 + (tile * 7201) % 0xc1000;
     unsigned rise = 0x18001 + tile * 97;
-    return (start + (rise * x) / 16.f) * (1.f/16777216.f);
+    return 16*start + rise*x;
+}
+
+// The endpoints fit exactly in float. Keep the interior samples in
+// units of 2^-28 until the single rounding to a D16 code.
+static unsigned grid_d16(unsigned tile, unsigned x)
+{
+    uint64_t value = grid_depth(tile, x);
+    return (unsigned)((value * 65535 + (1u << 27)) >> 28);
 }
 
 static void mesh_depth_grid(bool overlay, bool recovery)
@@ -1509,7 +1517,7 @@ static void mesh_depth_grid(bool overlay, bool recovery)
         for (unsigned k = 0; k < 4; ++k) {
             float x = ((col + (k & 1))*W + dx) * (2.f/t.width) - 1.f;
             float y = 1.f - (row + (k >> 1)) * (2.f/ROWS);
-            *v++ = (Vertex){x, y, grid_depth(i, (k & 1)*W), 0xff101020};
+            *v++ = (Vertex){x, y, grid_depth(i, (k & 1)*W) * 0x1p-28f, 0xff101020};
         }
         unsigned j = 4*i;
         *ix++ = j; *ix++ = j+1; *ix++ = j+2;
@@ -1519,14 +1527,14 @@ static void mesh_depth_grid(bool overlay, bool recovery)
     assert(rs8_target(&target, NULL, 1, &d, &q));
     RS8View view = target.view[0];
     for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
-        unsigned i = y*view.stride + x, z = (unsigned)(grid_depth((y/H)*COLS+x/W, x%W)*65535.f + .5f);
+        unsigned i = y*view.stride + x, z = grid_d16((y/H)*COLS+x/W, x%W);
         view.xrgb[i] = 0x102030;
         view.depth[i] = overlay ? z - (y & 1) : 65535;
     }
     view = mesh_ramp_draw(&d, &q, &t, recovery);
     unsigned color = 0, depth = 0;
     for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
-        unsigned i = y*view.stride + x, z = (unsigned)(grid_depth((y/H)*COLS+x/W, x%W)*65535.f + .5f);
+        unsigned i = y*view.stride + x, z = grid_d16((y/H)*COLS+x/W, x%W);
         color += view.xrgb[i] != (overlay ? (y & 1 ? 0x102030 : 0x203050) : 0x101020);
         depth += view.depth[i] != (overlay ? z - (y & 1) : z);
     }
@@ -1548,7 +1556,8 @@ static RS8View mesh_clip_pass(ND2 *d, RS8Target *r, RS8Packet *q, RS8Transform *
     assert(rs8_target(r, NULL, 1, d, q));
     RS8View z = r->view[0];
     memset(z.xrgb, 0, q->height*z.stride*4);
-    memset(z.d24s8, 0, q->height*z.stride*4);
+    if (z.d24s8) memset(z.d24s8, 0, q->height*z.stride*4);
+    else memset(z.depth, 0, q->height*z.stride*2);
     if (inset) r->scissor = (RS8Rect){t->x+5, t->y+5, q->width, q->height};
     RS8Stats before = rs8_stats;
     mesh_error = replay;
@@ -1562,15 +1571,20 @@ static RS8View mesh_clip_pass(ND2 *d, RS8Target *r, RS8Packet *q, RS8Transform *
 }
 
 // The sample at (8,8) has weights 1/2, 1/4, 1/4. For W=3, rounding
-// Z/W per vertex moves the samples across opposite D24 boundaries.
+// Z/W per vertex moves the samples across opposite D16 and D24 boundaries.
 // For W=12.125 a two-ulp tilt can disappear in the rasterizer plane.
 static void mesh_far_depth(void)
 {
     typedef struct { float x, y, z; uint32_t diffuse; } Vertex;
-    static const struct { float w, a, b; unsigned depth; } cases[] = {
-        {3, 2.96875f, 2.984375f, 16624298}, {3, 2.75f, 2.875f, 15553876},
-        {12.125f, 12.10546875f, 12.10546875f + 0x1p-19f, 16750191},
-        {12.125f, 12.09765625f, 12.09765625f - 0x1p-19f, 16739379}
+    static const struct { float w, a, b; unsigned depth; bool packed; } cases[] = {
+        {3, 2.980445385f, 2.964820385f, 65022, false},
+        {3, 2.980460882f, 2.996085882f, 65194, false},
+        // Even rounding the final 1 - distance before D16 loses a code.
+        {3, 2.992164373f, 2.976539373f, 65278, false},
+        {3, 2.972571850f, 2.956946850f, 64851, false},
+        {3, 2.96875f, 2.984375f, 16624298, true}, {3, 2.75f, 2.875f, 15553876, true},
+        {12.125f, 12.10546875f, 12.10546875f + 0x1p-19f, 16750191, true},
+        {12.125f, 12.09765625f, 12.09765625f - 0x1p-19f, 16739379, true}
     };
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
@@ -1585,7 +1599,9 @@ static void mesh_far_depth(void)
     for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
         float w = cases[i].w, a = cases[i].a, b = cases[i].b;
         memcpy(&t.projection[15], &w, sizeof w);
-        unsigned want = (unsigned)round((3.0*a+b)*16777215.0/(4.0*w));
+        bool packed = cases[i].packed;
+        q.op = RS8_MODEL | (packed ? RS8_D24S8 : 0);
+        unsigned want = (unsigned)round((3.0*a+b)*(packed ? 16777215. : 65535.)/(4.0*w));
         assert(want == cases[i].depth);
         const Vertex src[] = {{-w,w,a,~0u}, {w,w,b,~0u}, {-w,-w,a,~0u}};
         RS8Target r;
@@ -1593,7 +1609,8 @@ static void mesh_far_depth(void)
             memcpy(input, src, sizeof src);
             q.count = 192;
             RS8View v = mesh_clip_pass(&d, &r, &q, &t, pass/2, pass%2, false);
-            assert(v.d24s8[8*v.stride+8] == want << 8);
+            unsigned at = 8*v.stride+8;
+            assert(packed ? v.d24s8[at] == want << 8 : v.depth[at] == want);
         }
         q.count = 1;
         assert(rs8_target(&r, NULL, 1, &d, &q));
@@ -1605,9 +1622,11 @@ static void mesh_far_depth(void)
             assert(rs8_project(&c, &clip, &clip, p+k));
         }
         assert(rs8_far_plane(&r, p));
-        uint32_t *sample = r.view[0].d24s8 + 8*r.view[0].stride + 8;
+        RS8View view = r.view[0];
+        unsigned at = 8*view.stride+8;
         for (unsigned pass = 0; pass < 4; ++pass) {
-            *sample = 0;
+            if (packed) view.d24s8[at] = 0;
+            else view.depth[at] = 0;
             if (!pass) rs8_triangle(&r, p);
             else {
                 compute_only = pass == 2;
@@ -1616,7 +1635,7 @@ static void mesh_far_depth(void)
                 rs8_flush();
                 compute_only = fail = false;
             }
-            assert(*sample == want << 8);
+            assert(packed ? view.d24s8[at] == want << 8 : view.depth[at] == want);
         }
         q.style.fog = RS8_FOG_FACTOR;
         assert(!rs8_far_plane(&r, p));
@@ -1648,7 +1667,7 @@ static void mesh_far_depth(void)
     free(input);
     free(d.gpu);
     free(d.pixels);
-    puts("RS-GPU distant D24: indexed, projected, compute and CPU recovery agree on both rounding directions");
+    puts("RS-GPU distant D16 and D24: indexed, projected, compute and CPU recovery agree on both rounding directions");
 }
 
 // The four corners after clipping at x = -32 are (-32,8467/256),

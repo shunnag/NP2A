@@ -1623,6 +1623,8 @@ int main(void)
     mesh_far_depth();
     mesh_clipped_depth();
     puts("RS-GPU replay at four viewport edges, 186 D24 samples within 2 steps, no scissor leaks");
+    for (unsigned mask = 0; mask < 4; ++mask) metal_d16_equal(mask & 1, mask & 2);
+    puts("RS-GPU D16 half steps, 65536 EQUAL colour and depth pairs on Metal, compute and replay");
     for (unsigned mask = 0; mask < 8; ++mask) metal_depth9(mask & 1, mask & 2, mask & 4);
     for (unsigned mask = 0; mask < 16; ++mask)
         metal_glide_depth(mask & 1, mask & 2, mask & 4, mask & 8);

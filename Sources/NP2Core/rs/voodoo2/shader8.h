@@ -361,7 +361,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                (m.depth.d24s8 ? 1.f/16777215 : 1.f/65535);
     }
     template<class M> inline uint encodeDepth(M &m, float z) {
-        return m.depth.d24s8 ? rs8_z24(z) : uint(saturate(z) * 65535.f + .5f);
+        return m.depth.d24s8 ? rs8_z24(z) : rs8_z(z);
     }
     template<class M> inline bool finishDepth(M &m, uint z, thread uint &depth, bool back) {
         if (m.depth.d24s8) {
@@ -489,10 +489,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (m.output.slope)
                 dz += as_type<float>(m.output.slope) * rs8_depth_slope(v[1].x - v[0].x, v[1].y - v[0].y,
                     v[2].x - v[0].x, v[2].y - v[0].y, v[1].z - v[0].z, v[2].z - v[0].z, f.inverse * 65536.f);
-            float plane = (f.remainder & (1u << 28))
-                ? 1.f - rs8_depth_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z)
+            bool farZ = (f.remainder & (1u << 28)) != 0;
+            float plane = farZ
+                ? rs8_depth_plane(v[0].fogOrFar, v[1].fogOrFar, v[2].fogOrFar, w.x, w.y, w.z)
                 : rs8_depth_plane(v[0].z, v[1].z, v[2].z, w.x, w.y, w.z);
-            z = s.z > 1 ? rs8_glide_depth(plane, s.z, s.bias) : encodeDepth(m, plane + dz);
+            z = s.z > 1 ? rs8_glide_depth(plane, s.z, s.bias) :
+                rs8_plane_depth(plane, dz, farZ, m.depth.d24s8);
             if (!m.depth.d24s8 && !compare(s.compareZ, rs8_depth_ref(z, s.z, s.bias), depth)) {
                 return 2;
             }

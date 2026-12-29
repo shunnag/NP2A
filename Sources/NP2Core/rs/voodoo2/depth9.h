@@ -114,6 +114,20 @@ static inline unsigned rs8_depth_ref(unsigned depth, unsigned mode, unsigned lev
     return (mode & 7) >= 3 ? level : depth;
 }
 
+static inline unsigned rs8_z(float z)
+{
+    if (!(z > 0.f)) return 0;
+    if (z >= 1.f) return 65535;
+    // Round z*65535 once. Multiplication by 65535 can move a value
+    // just below a half code onto the tie. Split z*65536 instead.
+    float scaled = z * 65536.f;
+    unsigned whole = (unsigned)scaled;
+    float fraction = scaled - (float)whole;
+    // Compare fraction - z with +/-0.5 without rounding a small z
+    // away. The lower threshold matters only when z is above 0.5.
+    return whole + (fraction - .5f >= z) - (fraction + .5f < z);
+}
+
 static inline unsigned rs8_z24(float z)
 {
     if (!(z > 0.f)) return 0;
@@ -124,6 +138,19 @@ static inline unsigned rs8_z24(float z)
     unsigned whole = (unsigned)scaled;
     float delta = (scaled - (float)whole) - z;
     return whole + (delta >= .5f) - (delta < -.5f);
+}
+
+// A distant surface can straddle a D16 boundary even when rounding
+// 1 - distance to float puts both samples on the same side. Below
+// 0.5 no binary float is an exact half code for the odd scale 65535.
+// At and above 0.5 the subtraction is exact in the unit interval.
+static inline unsigned rs8_plane_depth(float value, float bias, unsigned far_plane, unsigned packed)
+{
+    DS_PRECISE
+    if (packed) return rs8_z24((far_plane ? 1.f - value : value) + bias);
+    if (!far_plane) return rs8_z(value + bias);
+    float distance = value - bias;
+    return distance < .5f ? 65535u - rs8_z(distance) : rs8_z(1.f - distance);
 }
 
 static inline unsigned rs8_stencil_op(unsigned op, unsigned old, unsigned ref)

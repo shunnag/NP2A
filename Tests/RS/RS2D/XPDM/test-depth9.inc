@@ -7,6 +7,20 @@ static void check_stencil_math(void)
         assert(rs8_z24(z) == (unsigned)((double)z * 16777215 + .5));
     }
     assert(!rs8_z24(-1.f) && rs8_z24(2.f) == 0xffffff);
+    // Each D16 midpoint and its two adjacent floats. A rounded float
+    // product can make the lower neighbour pass EQUAL on the next code.
+    assert(!rs8_z(NAN) && !rs8_z(-INFINITY) && rs8_z(INFINITY) == 65535);
+    for (unsigned i = 0; i < 65535; ++i) {
+        float mid = (float)((i + .5) / 65535.);
+        float values[] = {nextafterf(mid, 0.f), mid, nextafterf(mid, 1.f)};
+        for (unsigned j = 0; j < 3; ++j) {
+            float z = values[j];
+            assert(rs8_z(z) == (unsigned)((double)z * 65535 + .5));
+            assert(rs8_plane_depth(z, 0.f, true, false) == (unsigned)((1. - z) * 65535 + .5));
+        }
+        assert(rs8_z((float)i / 65535.f) == i);
+    }
+    assert(rs8_z(1.f) == 65535);
     for (unsigned i = 0; i < 256; ++i) {
         const unsigned want[] = {i, 0, 91, i == 255 ? 255 : i+1, i ? i-1 : 0, 255-i,
                                  (i+1)%256, (i+255)%256};

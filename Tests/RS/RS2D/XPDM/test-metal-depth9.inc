@@ -136,6 +136,51 @@ static void metal_pixel_fog(bool wide, bool compute, bool replay)
     state = saved;
 }
 
+// The first column of each pair has the exact nearest D16 value.
+// The second holds the adjacent value. Only the first passes EQUAL.
+static void metal_d16_equal(bool compute, bool replay)
+{
+    enum { W = 128, H = 128, ROWS = 64 };
+    unsigned saved = state, before = submissions, draws = rendered;
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .gpu = calloc(1, ND2_GPU_BYTES)};
+    RS8Packet q = {.op = RS8_DRAW, .version = RS8_VERSION_XRGB, .size = sizeof q, .cards = 1,
+                   .width = W, .height = H, .count = 2, .fvf = 0x44,
+                   .style = {.shade = 2, .cull = 1, .z = 1, .write_z = 1, .compare_z = 3,
+                             .stage = {.color = 1, .alpha = 1}}};
+    RS8Target target;
+    assert(d.pixels && d.gpu && !rs8_pending() && rs8_target(&target, NULL, 1, &d, &q));
+    RS8View view = target.view[0];
+    compute_only = compute;
+    unsigned expected[ROWS];
+    for (unsigned i = 0; i < ROWS; ++i) {
+        unsigned k = (i * 1031u) % 65535;
+        float z = (float)((k + .5) / 65535.);
+        expected[i] = (unsigned)((double)z * 65535 + .5);
+        for (unsigned y = i*2; y < i*2+2; ++y) for (unsigned x = 0; x < W; ++x)
+            view.depth[y*view.stride+x] = expected[i] ^ (x & 1);
+        RS8Vertex v[6];
+        quad(v, -.5f, (float)(2*i)-.5f, W, 2, 1);
+        for (unsigned j = 0; j < 6; ++j) {
+            v[j].z = z;
+            v[j].diffuse = 0xff123456;
+        }
+        assert(rs8_enqueue(&target, v));
+    }
+    failed = false;
+    fail = replay;
+    rs8_flush();
+    fail = compute_only = false;
+    assert(failed == replay && submissions == before+1 && rendered == draws + !compute);
+    for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned i = y*view.stride+x;
+        assert(view.depth[i] == (expected[y/2] ^ (x & 1)));
+        assert(view.xrgb[i] == (x & 1 ? 0 : 0x123456));
+    }
+    state = saved;
+    free(d.gpu);
+    free(d.pixels);
+}
+
 static void metal_depth9(bool wide, bool compute, bool replay)
 {
     unsigned saved = state, before = submissions, draws = rendered;

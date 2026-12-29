@@ -261,13 +261,15 @@
     // differ by two D24 codes. Use the CPU's division and viewport FMA.
     inline uint meshDepth(constant Material &m, float z, float2 clipZ, float2 depthRange) {
         float dz = depthOffset(m);
-        if (m.output.slope || m.depth.d24s8) {
+        // A single float step can also cross a D16 rounding threshold.
+        bool projected = m.s.z == 1 || m.depth.d24s8;
+        if (m.output.slope || projected) {
             float slope = max(abs(dfdx(z)), abs(dfdy(z)));
             if (m.output.slope) dz += as_type<float>(m.output.slope) * slope;
             float w = clipZ.x + clipZ.y;
             float dw = max(abs(dfdx(w)), abs(dfdy(w)));
             float dtail = max(abs(dfdx(clipZ.y)), abs(dfdy(clipZ.y)));
-            if (m.depth.d24s8 && w > 0.f && isfinite(w)) {
+            if (projected && w > 0.f && isfinite(w)) {
                 float range = depthRange.y - depthRange.x;
                 // A distant ramp can be shallower than one step of the
                 // hardware depth plane. Adding Z and W-Z to recover W
@@ -275,6 +277,9 @@
                 bool shallow = clipZ.y < clipZ.x && (dtail > 0.f || dw > 0.f) &&
                                dw <= w * 0x1p-23f;
                 if (slope > 0.f || shallow) {
+                    if (!m.depth.d24s8 && clipZ.x >= clipZ.y && depthRange.x == 0.f &&
+                        depthRange.y == 1.f && m.s.fog != 2)
+                        return rs8_plane_depth(saturate(projectedDivide(clipZ.y, w)), dz, true, false);
                     z = clipZ.x < clipZ.y ? depthRange.x + range * saturate(clipZ.x / w)
                                           : depthRange.y - range * saturate(clipZ.y / w);
                 } else if (dw == 0.f) {
