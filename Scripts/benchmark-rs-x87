@@ -79,7 +79,7 @@ def previous_project(tmp, revision=PREVIOUS):
     # interfaces on both sides. Keep their board code together even for
     # scheduler baselines that predate the Voodoo2 and NPDisp transport.
     for name in ("display.c", "nd2.c", "nd2.h", "nd2_modes.h", "nd2_cursor.h", "nd2_effects.h", "nd2_output.h", "nd2_rect.h",
-                 "nd2_lfb.h", "nd2_lfb_math.h", "nd2_lfb_store.h", "dither565.h", "rs_display.h",
+                 "nd2_lfb.h", "nd2_lfb_math.h", "nd2_lfb_store.h", "dither565.h", "stipple.h", "rs_display.h",
                  "mix.h", "mixreg.h", "rs_voodoo2.h", "voodoo2.c", "voodoo2"):
         (tmp / "unused" / name).replace(tree / cpu / name)
     if revision in SCHEDULER_REVISIONS:

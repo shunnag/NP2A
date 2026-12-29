@@ -320,6 +320,20 @@ __attribute__((visibility("default"))) int nd2_draw_test(int phase)
         VERIFY(memp_read32(ND2_CONTROL + ND2_SWAP_CONTROL) == ND2_HISTORY_START);
         VERIFY(memp_read32(ND2_CONTROL + ND2_SWAP_HISTORY) == 0xf0123456);
         VERIFY(rs_nd2.history.retrace == 0x1234ffff);
+    } else if (phase == 11 || phase == 12) {
+        const unsigned control = ND2_CONTROL + ND2_STIPPLE_CONTROL;
+        const unsigned data = ND2_CONTROL + ND2_STIPPLE_DATA;
+        if (phase == 11) {
+            VERIFY(memp_read32(control) == ND2_STIPPLE_TAG);
+            memp_write32(control, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
+            memp_write32(data, 0x52f80069);
+            memp_write32(control, ND2_STIPPLE_TAG | 4);
+            memp_write32(control + 2, 0xdeadbeef);
+            memp_write16(data + 2, 0);
+            memp_write8(data, 0xff);
+        }
+        VERIFY(memp_read32(control) == (ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE));
+        VERIFY(memp_read32(data) == 0x52f80069);
     } else if (phase == 9 || phase == 10) {
         const unsigned port = ND2_CONTROL + ND2_STATS_CONTROL;
         VERIFY(nd2_features4(memp_read32(ND2_CONTROL + ND2_GPU_FEATURES4), ND2_GLIDE_STATS));
@@ -347,6 +361,7 @@ __attribute__((visibility("default"))) int nd2_draw_test(int phase)
             VERIFY(rs_nd2.counting_pixels && !memp_read32(ND2_CONTROL + ND2_PIXELS_IN));
             memp_write32(port, ND2_STATS_STOP);
             VERIFY(!memp_read32(port) && !memp_read32(ND2_CONTROL + ND2_CHROMA_FAIL));
+            VERIFY(!memp_read32(ND2_CONTROL + ND2_STIPPLE_CONTROL) && !memp_read32(ND2_CONTROL + ND2_STIPPLE_DATA));
             memp_write32(port, ND2_STATS_START);
             memp_write32(ND2_CONTROL + 24, 2);
             VERIFY(!rs_nd2.counting_pixels && !memp_read32(port));

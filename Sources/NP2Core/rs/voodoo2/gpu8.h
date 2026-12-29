@@ -14,7 +14,7 @@ enum {
     RS8_REFS = 1 << 20, RS8_BINS = 4 * RS8_TILES + 1 + RS8_REFS,
     RS8_PIXELS = 1024 * 768,
     RS8_SNAPSHOT = 64 * 1024 * 1024,
-    RS8_METRICS = 6, RS8_STAT_BINS = 256
+    RS8_METRICS = 6, RS8_STAT_BINS = 256, RS8_STAT_EVENTS = 5
 };
 
 // Coordinates follow the Direct3D convention (pixel centres at integers).
@@ -77,6 +77,7 @@ typedef struct {
     RS8Rect scissor; // Absolute coordinates. Zero right edge disables the test.
     unsigned blend[3], mask; // Secondary blends, then the four compute outputs.
     unsigned formats[4]; // Zero for integer colour. RT0 is here only for FP.
+    unsigned stippled, stipple, reserved[2]; // Padded to the Metal uint4 alignment.
 } RS8Region;
 enum { RS8_NEEDS_EXTENDED = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_NON_565 = 8, RS8_PIXEL_PROGRAM = 16,
        RS8_WIDE_TARGET = 32, RS8_RENDER = 64, RS8_PIXEL_PROGRAM20 = 128, RS8_WIDE_DEPTH = 256,
@@ -114,7 +115,7 @@ typedef struct {
 } RS8Workspace;
 
 _Static_assert(sizeof(RS8Vertex) == 52 && sizeof(RS8Face) == 192 &&
-               sizeof(RS8Material) == 624 && sizeof(RS8Region) == 80, "Metal draw layout");
+               sizeof(RS8Material) == 624 && sizeof(RS8Region) == 96, "Metal draw layout");
 
 // Synchronous compute outputs are packed one active surface at a time.
 // Use one uint for 16/32-bit texels and two or four for wider formats.

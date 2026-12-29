@@ -6,7 +6,7 @@
 _Static_assert(RS8_GLIDE_ALPHA == 0x5805, "Metal auxiliary alpha mode");
 _Static_assert(RS8_GLIDE_2X2 == 0x47443232 && RS8_GLIDE_4X4 == 0x47443434, "Metal Glide dither modes");
 _Static_assert(RS8_GRID == 256, "Metal edge precision");
-_Static_assert(RS8_STAT_BINS == 256 && RS8_PIXEL_STATS == 65536 && RS8_POSITION_MASK == (127u << 9),
+_Static_assert(RS8_STAT_BINS == 256 && RS8_STAT_EVENTS == 5 && RS8_PIXEL_STATS == 65536 && RS8_POSITION_MASK == (127u << 9),
                "Metal Glide statistics and sample position");
 _Static_assert(RS8_SHADE_PERSPECTIVE == 6, "Metal colour interpolation");
 _Static_assert(RS8_CLIP_Z == 1u << 29, "Metal XYZRHW depth clip");
@@ -32,6 +32,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define V2_DITHER_CODE(...) MSL8(__VA_ARGS__)
 #define V2_TABLE constant unsigned char
 #include "../dither565.h"
+#define V2_STIPPLE_CODE(...) MSL8(__VA_ARGS__)
+#include "../stipple.h"
 #define RS8_SRGB_CODE(...) MSL8(__VA_ARGS__)
 #include "srgb8.h"
     MSL8(using namespace metal;)
@@ -75,8 +77,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint fogTable[16];
     };
     static_assert(sizeof(Material) == 624, "material layout");
-    struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor, targets, formats; };
-    static_assert(sizeof(Region) == 80, "region layout");
+    struct Region { uint left, top, width, height, cards, faces, tiled, features; uint4 scissor, targets, formats; uint stippled, stipple; };
+    static_assert(sizeof(Region) == 96, "region layout");
 
 
     inline bool compare(uint op, uint a, uint b) {
@@ -447,8 +449,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     // runs exactly this depth, pixel-program and blend math in tile memory.
     template<class F, class M>
     inline uint shadeFragment(F &f, M &m,
-                              device const uchar *ram, uint index, uint2 xy, uint features,
+                              device const uchar *ram, uint index, uint2 xy, constant Region &region,
                               thread uint &rgb, thread uint &depth, thread float4 *extra, thread uint &written, uint fp) {
+        uint features = region.features;
         bool wide = (features & 32u) != 0;
         int2 p = int2(xy);
         auto &v = f.v;
@@ -484,6 +487,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float p = rs8_depth_plane(v[0].z, v[1].z, v[2].z, w.x, w.y, w.z);
             if (p < 0.f || p > 1.f) return 0;
         }
+        if (region.stippled && !((region.stipple >> v2_stipple_bit(xy.x, xy.y)) & 1u)) return 5;
         bool auxAlpha = s.z == RS8_GLIDE_ALPHA;
         if (s.z && !auxAlpha && !(ps && ps->program.writes_depth)) {
             float dz = depthOffset(m);
@@ -788,7 +792,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline void countFragment(device atomic_uint *stats, uint features, uint2 xy, uint event) {
         if ((features & 65536u) && event) {
             uint bin = (xy.x + 17u * xy.y) & 255u;
-            atomic_fetch_add_explicit(stats + 4u * bin + event - 1u, 1u, memory_order_relaxed);
+            atomic_fetch_add_explicit(stats + 5u * bin + event - 1u, 1u, memory_order_relaxed);
         }
     }
     fragment RasterColor rs8Fragment(RasterVertex v [[stage_in]], RasterColor pixel,
@@ -800,7 +804,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
         uint rgb = pixel.value.x, z = pixel.value.y, written = 15;
         uint event = shadeFragment(faces[v.face], materials[faces[v.face].material], ram, v.face, xy,
-                                   r.features, rgb, z, nullptr, written, 0);
+                                   r, rgb, z, nullptr, written, 0);
         countFragment(stats, r.features, xy, event);
         return {uint2(rgb, z)};
     }
@@ -814,7 +818,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                                         constant Region &r [[buffer(6)]]) {
         uint2 xy = uint2(v.position.xy) + uint2(r.left, r.top);
         uint rgb = pixel.value.x, z = pixel.value.y, written = 15;
-        uint event = shadeFragment(f, m, ram, v.face, xy, r.features, rgb, z, nullptr, written, 0);
+        uint event = shadeFragment(f, m, ram, v.face, xy, r, rgb, z, nullptr, written, 0);
         countFragment(stats, r.features, xy, event);
         return {uint2(rgb, z)};
     }
@@ -837,7 +841,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         uint value = plane[offset], rgb = wide ? value : value & 65535;
         bool separateDepth = wide || (r.features & 256u);
         uint depth = separateDepth ? plane[offset + 786432] : value >> 16;
-        uint pixels = 0, rejected = 0, alpha = 0, killed = 0;
+        uint pixels = 0, rejected = 0, alpha = 0, killed = 0, masked = 0;
         // The list for an 8x8 or 16x16 tile preserves draw order. The flat
         // path avoids a second indirection on full-screen layers.
         uint first = 0, end = r.faces;
@@ -854,7 +858,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             auto &m = materials[faces[index].material];
             float4 extra[4];
             uint written = 1;
-            uint event = shadeFragment(faces[index], m, ram, index, xy, r.features, rgb, depth,
+            uint event = shadeFragment(faces[index], m, ram, index, xy, r, rgb, depth,
                                        hasPS20 && r.targets.w ? extra : nullptr, written, fp);
             if (hasPS20 && event == 1 && r.targets.w) {
                 uint base = 0;
@@ -875,9 +879,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             rejected += event == 2;
             alpha += event == 3;
             killed += event == 4;
+            masked += event == 5;
         }
-        if (r.features & 65536u) count(stats + 1, killed);
-        else alpha += killed;
+        if (r.features & 65536u) {
+            count(stats + 1, killed);
+            count(stats + 3, masked);
+        } else alpha += killed;
         if (separateDepth) {
             plane[offset] = rgb;
             plane[offset + 786432] = depth;

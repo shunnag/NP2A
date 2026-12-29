@@ -88,6 +88,11 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
                 if (p->layout & 4) value = __builtin_bswap32(value);
                 if (p->layout & 8) value = (value >> 16) | (value << 16);
             }
+            if (p->version != ND2_LFB_RAW && d->stipple.mode) {
+                ND2Stipple *mask = &d->stipple;
+                if (mask->mode == ND2_STIPPLE_TRACK) nd2_stipple_track(mask, 1);
+                else if (!v2_stipple_pass(&mask->word, mask->mode == ND2_STIPPLE_ROTATE, x, y)) continue;
+            }
             ND2LfbSample s = nd2_lfb_decode(p, value);
             uint16_t stored = 0;
             if (p->mode) memcpy(&stored, vram + z + x*2, 2);

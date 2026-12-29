@@ -13,6 +13,7 @@ typedef struct {
     RS8Region region;
     V2Card *chip;
     ND2PixelStats *perf;
+    ND2Stipple *stipple;
     RS8View view[2];
     unsigned materials, used, width, height, refs, mesh_bytes, mesh_primitives, mesh_slots;
     unsigned aa;
@@ -59,6 +60,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
     RS8Packet q = {.cards = a->region.cards, .width = a->width, .height = a->height};
     RS8Target r = {.chip = a->chip, .ram = a->map.textures, .q = &q};
     r.perf = a->perf;
+    r.stipple = a->stipple;
     r.pass = rs8_region_pass(&a->region);
     r.counting = immediate && immediate->counting;
     r.multiple = immediate ? immediate->multiple : NULL;
@@ -210,20 +212,23 @@ static void rs8_triangle_result(RS8Queue *a, bool ok, const uint32_t *stats, RS8
         // Count exactly once, when the colour and depth planes commit.
         // A failed pass takes the CPU path below using the same owner.
         if (a->perf) {
-            unsigned out = 0, depth = 0, alpha = 0, key = 0;
+            unsigned out = 0, depth = 0, alpha = 0, key = 0, masked = 0;
             if (r->features & RS8_RENDER) {
                 for (unsigned i = 0; i < RS8_STAT_BINS; ++i) {
-                    const uint32_t *bin = a->map.stats + i * 4;
+                    const uint32_t *bin = a->map.stats + i * RS8_STAT_EVENTS;
                     out += bin[0];
                     depth += bin[1];
                     alpha += bin[2];
                     key += bin[3];
+                    masked += bin[4];
                 }
             } else {
-                // In single-card compute mode word 1 is free.
-                out = stats[0]; key = stats[1]; depth = stats[2]; alpha = stats[4];
+                // Single-card compute leaves the second card's slots free.
+                out = stats[0]; key = stats[1]; depth = stats[2]; masked = stats[3]; alpha = stats[4];
             }
-            nd2_count_pixels(a->perf, out + depth + alpha + key, key, depth, alpha, out);
+            unsigned n = out + depth + alpha + key + masked;
+            nd2_stipple_track(a->stipple, n);
+            nd2_count_pixels(a->perf, n, key, depth, alpha, out);
         }
         for (unsigned i = 0; a->chip && i < a->region.cards; ++i) {
             V2Card *c = a->chip + i;
@@ -423,6 +428,9 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
     // Glide submits projected vertices. If another client submits object
     // space draws during measurement, use the projected path for those too.
     if (mesh && r->perf) return false;
+    // The rotating mask has a serial dependency between covered pixels
+    // and even between primitives. Keep that mode in raster order.
+    if (r->stipple && r->stipple->mode == ND2_STIPPLE_ROTATE) return false;
     if (v2_unavailable || !q->count || (!mesh && q->count > RS8_GROUP)) return false;
     int x0 = (int)q->width, y0 = (int)q->height, x1 = 0, y1 = 0;
     uint64_t covered = 0;
@@ -474,7 +482,8 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
                           a->view[0].xrgb != r->view[0].xrgb ||
                           a->view[0].d24s8 != r->view[0].d24s8 ||
                           (shared_scissor && memcmp(&b->scissor, &r->scissor, sizeof b->scissor)) ||
-                          a->chip != r->chip || a->perf != r->perf || b->cards != q->cards || a->width != q->width ||
+                          a->chip != r->chip || a->perf != r->perf || a->stipple != r->stipple ||
+                          b->cards != q->cards || a->width != q->width ||
         a->height != q->height || (!mesh && RS8_GROUP - b->faces < q->count) ||
         a->materials == RS8_MATERIALS || RS8_REFS - a->refs < refs)) rs8_flush();
     const RS8Image *reuse[3] = {NULL};
@@ -500,6 +509,11 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
         if (r->view[0].d24s8) b->features |= RS8_WIDE_DEPTH;
         a->chip = r->chip;
         a->perf = r->perf;
+        a->stipple = r->stipple;
+        if (a->stipple && a->stipple->mode == ND2_STIPPLE_PATTERN) {
+            b->stippled = 1;
+            b->stipple = a->stipple->word;
+        }
         if (a->perf) b->features |= RS8_PIXEL_STATS;
         a->width = q->width;
         a->height = q->height;

@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include "nd2_lfb.h"
 #include "nd2_modes.h"
+#include "stipple.h"
 
 #define ND2_BASE 0xc0000000u
 #define ND2_CONTROL 0xefff0000u
@@ -39,6 +40,10 @@ enum {
     ND2_STATS_CONTROL = 0x8c, ND2_PIXELS_IN = 0x90, ND2_CHROMA_FAIL = 0x94,
     ND2_Z_FAIL = 0x98, ND2_ALPHA_FAIL = 0x9c, ND2_PIXELS_OUT = 0xa0,
     ND2_STATS_START = 0x50585331, ND2_STATS_STOP = 0x50585330,
+    // A tagged control read also negotiates support. Available only
+    // while the fullscreen Glide pixel counters own an RGB565 target.
+    ND2_STIPPLE_CONTROL = 0xa4, ND2_STIPPLE_DATA = 0xa8,
+    ND2_STIPPLE_TAG = 0x53335400,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
 };
@@ -230,6 +235,7 @@ typedef struct ND2 {
     ND2History history;
     bool counting_pixels;
     ND2PixelStats stats;
+    ND2Stipple stipple;
     uint32_t stats_starts, stats_reads; // diagnostic totals, independent of guest resets
     uint32_t yuy2_blits, uyvy_blits, yuv_linear;
 } ND2;

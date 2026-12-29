@@ -1399,7 +1399,12 @@ int main(void)
     }
     RS8MetalTiming timing = {0};
     rs8_metal_measure(&timing);
-    for (enum StatsPath p = ST_CPU; p <= ST_LATE; ++p) glide_pixel_stats(p);
+    for (enum StatsPath p = ST_CPU; p <= ST_LATE; ++p) {
+        glide_pixel_stats(p, false);
+        glide_pixel_stats(p, true);
+    }
+    glide_stipple_sequence();
+    puts("Glide stipple: pattern, clipped rows, rotate, disabled phase and replay OK");
     puts("RS-GPU Glide statistics: CPU, compute, both render paths, deferred and replay exact");
     // Exercise synchronous, cancelled-at-reset and asynchronous startup.
     extern unsigned rs8_metal_pipeline_count(void);

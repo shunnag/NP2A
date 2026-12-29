@@ -315,6 +315,7 @@ void rs_v2_destroy(void)
     rs_nd2.gpu_finish = NULL;
     rs_nd2.gpu_used = false;
     rs_nd2.counting_pixels = false;
+    rs_nd2.stipple = (ND2Stipple){0};
     rs_nd2.display_event = NULL;
     free(v2_work);
     v2_work = NULL;

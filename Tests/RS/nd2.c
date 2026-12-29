@@ -1987,6 +1987,46 @@ static void linear_writes(void)
     assert(!nd2_features4(ND2_FEATURE_TAG4 | ND2_VOLUME_NPOT, ND2_CUBE_NPOT));
     put(ND2_STATS_CONTROL, ND2_STATS_START);
     assert(get(ND2_STATS_CONTROL) == ND2_STATS_START);
+    assert(get(ND2_STIPPLE_CONTROL) == ND2_STIPPLE_TAG);
+    put(ND2_STIPPLE_DATA, 0xffffffff);
+    assert(!get(ND2_STIPPLE_DATA));
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG | ND2_STIPPLE_PATTERN);
+    put(ND2_STIPPLE_DATA, 0x10004080);
+    ND2Lfb masked = p;
+    masked.mode = masked.write_z = 1;
+    masked.depth = 0x11ac;
+    masked.src = 4;
+    masked.dst = 0;
+    masked.right = 9;
+    for (unsigned y = 0; y < 4; ++y) for (unsigned x = 0; x < 10; ++x)
+        rgb[y*W+x] = z[y*648+x] = 0xffff;
+    assert(bind_linear(masked) == ND2_OK);
+    // Reprogramming a mask during the active mapping must not take effect.
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
+    put(ND2_STIPPLE_DATA, 0);
+    for (unsigned y = 0; y < 4; ++y) for (unsigned x = 0; x < 10; ++x) {
+        nd2_write(&device, address + y*masked.stride + x*4, 4, 0xff00ff00);
+        bool pass = y != 2 && x < 9 && x%8 == y;
+        assert(rgb[y*W+x] == (pass ? 0x07e0 : 0xffff));
+        assert(z[y*648+x] == (pass ? 0x11ac : 0xffff));
+        rgb[y*W+x] = z[y*648+x] = 0;
+    }
+    assert(command(ND2_LFB_END) == ND2_OK);
+    assert(!get(ND2_PIXELS_IN) && get(ND2_PIXELS_OUT) == 4 && !get(ND2_Z_FAIL));
+    assert(get(ND2_STIPPLE_DATA) == 0x10004080);
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
+    put(ND2_STIPPLE_DATA, 0x80000003);
+    masked.mode = masked.write_z = 0;
+    masked.right = 2;
+    assert(bind_linear(masked) == ND2_OK);
+    nd2_write(&device, address + 8, 4, 0xff0000ff);
+    nd2_write(&device, address + 4, 4, 0xffff0000);
+    nd2_write(&device, address, 4, 0xff00ff00);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    assert(!rgb[0] && rgb[1] == 0xf800 && !rgb[2] && get(ND2_STIPPLE_DATA) == 14);
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG);
+    assert(!get(ND2_STIPPLE_DATA));
+    put(ND2_STATS_CONTROL, ND2_STATS_START);
     ND2Lfb range = p;
     range.mode = range.write_z = 1;
     range.depth = 0x2345;
@@ -2042,6 +2082,8 @@ static void linear_writes(void)
     rgb[0] = 0x0823;
     z[0] = 0x6543;
     put(ND2_STATS_CONTROL, ND2_STATS_START);
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
+    put(ND2_STIPPLE_DATA, 1);
     raw.dither = 1;
     assert(bind_linear(raw) == ND2_INVALID && !device.lfb.window);
     raw.dither = 0;
@@ -2053,6 +2095,8 @@ static void linear_writes(void)
     nd2_write(&device, raw_row, 2, 0x7fe0);
     assert(z[0] == 0xabcd && rgb[0] == 0xffe0 && get(ND2_PIXELS_OUT) == 3);
     assert(command(ND2_LFB_END) == ND2_OK);
+    assert(get(ND2_STIPPLE_DATA) == 1);
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG);
     raw.format = 5;
     raw.layout = 6;
     raw.write_z = raw.z = raw.z_pitch = 0;

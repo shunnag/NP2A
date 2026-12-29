@@ -3,7 +3,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 enum StatsPath { ST_CPU, ST_COMPUTE, ST_RENDER, ST_UNIFORM, ST_DEFER, ST_FAIL, ST_LATE };
 
-static void glide_pixel_stats(enum StatsPath path)
+static void glide_pixel_stats(enum StatsPath path, bool pattern)
 {
     extern unsigned rs8_metal_face_entries(bool);
     enum { W = 288, H = 256, AREA = 280*248, PORT = ND2_CONTROL + ND2_STATS_CONTROL };
@@ -14,6 +14,10 @@ static void glide_pixel_stats(enum StatsPath path)
     d.gpu_finish = rs8_flush;
     nd2_write(&d, PORT, 4, ND2_STATS_START);
     assert(d.gpu && d.counting_pixels);
+    if (pattern) {
+        nd2_write(&d, ND2_CONTROL + ND2_STIPPLE_CONTROL, 4, ND2_STIPPLE_TAG | ND2_STIPPLE_PATTERN);
+        nd2_write(&d, ND2_CONTROL + ND2_STIPPLE_DATA, 4, 0x00a7de18);
+    }
     RS8Packet q = {.op = RS8_DRAW, .version = RS8_VERSION, .cards = 1, .size = sizeof q,
         .width = W, .height = H, .right = W, .bottom = H, .count = 2, .fvf = 0x44,
         .clear = 2, .clear_z = 0x3f800000,
@@ -65,12 +69,23 @@ static void glide_pixel_stats(enum StatsPath path)
     assert(nd2_read(&d, ND2_CONTROL + ND2_PIXELS_IN, 4) == 4*AREA);
     assert(!d.fence && !rs8_pending());
     unsigned killed = path == ST_UNIFORM ? 0 : AREA;
-    assert(d.stats.chroma == killed && d.stats.alpha == 2*AREA-killed && d.stats.depth == AREA);
-    assert(d.stats.output == AREA + W*H);
+    unsigned passed = 0;
+    const unsigned rows[4] = {24, 222, 167, 0};
+    for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+        bool active = x >= 3 && x < 283 && y >= 7 && y < 255;
+        if (pattern && !(rows[y%4] & (128u >> (x%8)))) active = false;
+        unsigned at = y*ND2_GPU_PITCH + x;
+        assert((d.gpu[at] != 0) == active);
+        assert((d.gpu[at + ND2_GPU_WORDS] != 0xffff) == active);
+        passed += active;
+    }
+    assert(passed == (pattern ? 13 * (AREA/32) : AREA));
+    assert(d.stats.chroma == (killed ? passed : 0) && d.stats.alpha == (killed ? passed : 2*passed));
+    assert(d.stats.depth == passed && d.stats.output == passed + W*H);
     assert(rs8_stats.replays == replay + (fail || late_error));
     assert(rs8_stats.batches == batches + (path != ST_CPU && !fail && !late_error));
     assert(rs8_metal_face_entries(false) == uniform + (path == ST_UNIFORM));
-    if (path == ST_CPU) assert(target.samples == AREA);
+    if (path == ST_CPU) assert(target.samples == passed);
     fail = late_error = compute_only = false;
 
     // Reset inside a scene. Old staged work must finish before zeroing.
@@ -78,5 +93,71 @@ static void glide_pixel_stats(enum StatsPath path)
     nd2_write(&d, PORT, 4, ND2_STATS_START);
     assert(!rs8_pending() && d.counting_pixels && !d.stats.input && !d.stats.output);
     nd2_write(&d, PORT, 4, ND2_STATS_STOP);
+    nd2_destroy(&d);
+}
+
+static void glide_stipple_sequence(void)
+{
+    enum { PORT = ND2_CONTROL + ND2_STIPPLE_CONTROL, DATA = ND2_CONTROL + ND2_STIPPLE_DATA };
+    ND2 d;
+    assert(!rs8_pending() && nd2_create(&d, mesh_page, NULL) && d.output);
+    d.state.active = ND2_RGB565;
+    d.gpu = calloc(1, ND2_GPU_BYTES);
+    d.gpu_finish = rs8_flush;
+    assert(d.gpu && !nd2_read(&d, PORT, 4));
+    nd2_write(&d, ND2_CONTROL + ND2_STATS_CONTROL, 4, ND2_STATS_START);
+    assert(nd2_read(&d, PORT, 4) == ND2_STIPPLE_TAG);
+    nd2_write(&d, PORT, 4, ND2_STIPPLE_TAG | ND2_STIPPLE_TRACK);
+    nd2_write(&d, DATA, 4, 0x4a97c003);
+    RS8Packet q = {.op = RS8_DRAW, .version = RS8_VERSION, .cards = 1, .size = sizeof q,
+        .width = 64, .height = 16, .right = 64, .bottom = 16, .count = 2, .fvf = 0x44,
+        .style = {.cull = 1, .shade = 2, .stage = {.color = 1, .alpha = 1}}};
+    RS8Vertex v[6];
+    unsigned saved = state;
+    quad(v, 0, 0, 64, 16, 1);
+    state = saved;
+    for (unsigned i = 0; i < 6; ++i) {
+        v[i].rw = 1;
+        v[i].z = .5f;
+        v[i].diffuse = 0xffffffff;
+    }
+    RS8Target r;
+    assert(rs8_target(&r, NULL, 1, &d, &q));
+    // Five unmasked inputs. Switching mode drains the preceding draw
+    // exactly once, even if a late completion must replay it on the CPU.
+    for (unsigned retry = 0; retry < 2; ++retry) {
+        nd2_write(&d, PORT, 4, ND2_STIPPLE_TAG | ND2_STIPPLE_TRACK);
+        nd2_write(&d, DATA, 4, 0x4a97c003);
+        r.scissor = (RS8Rect){2,1,7,2};
+        late_error = retry;
+        assert(rs8_enqueue(&r, v));
+        if (retry) assert(rs8_submit_end(&d) && d.fence);
+        nd2_write(&d, PORT, 4, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
+        assert(!rs8_pending() && !d.fence && nd2_read(&d, DATA, 4) == 0x52f80069);
+        late_error = false;
+        nd2_write(&d, ND2_CONTROL + ND2_STATS_CONTROL, 4, ND2_STATS_START);
+        uint32_t word = 0x52f80069;
+        unsigned on = 0;
+        for (unsigned y = 2; y < 6; ++y) {
+            // This span is wholly inside the first triangle. Depth
+            // failures and the transition to another draw still rotate.
+            r.scissor = (RS8Rect){2,y,19,y+1};
+            assert(!rs8_enqueue(&r, v));
+            q.style.z = y == 3;
+            q.style.compare_z = 1;
+            for (unsigned i = 0; i < 2; ++i) rs8_triangle(&r, v + 3*i);
+            for (unsigned x = 2; x < 19; ++x) {
+                unsigned pass = (word >> 31) && y != 3;
+                assert(d.gpu[y*ND2_GPU_PITCH + x] == (pass ? 0xffff : 0));
+                d.gpu[y*ND2_GPU_PITCH + x] = 0;
+                on += pass;
+                word = word * 2 + (word >> 31);
+            }
+            assert(nd2_read(&d, DATA, 4) == word);
+        }
+        assert(d.stats.input == 68 && d.stats.output == on && d.stats.depth > 0);
+    }
+    nd2_write(&d, ND2_CONTROL + ND2_STATS_CONTROL, 4, ND2_STATS_STOP);
+    assert(!nd2_read(&d, PORT, 4) && !nd2_read(&d, DATA, 4));
     nd2_destroy(&d);
 }

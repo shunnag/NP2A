@@ -45,6 +45,7 @@ typedef struct {
     float bump[6];
     RS8Multiple9 *multiple;
     bool counting, clip_tl, sprite;
+    ND2Stipple *stipple;
     ND2PixelStats *perf; // optional Glide counters, independent of a D3D occlusion query
     const RS8ClipColors *colors;
     const uint8_t *skip_last; // line endpoint exclusion, one byte per face
@@ -104,6 +105,7 @@ static bool rs8_target(RS8Target *r, V2Card *pair, unsigned count, ND2 *d, const
     r->next = r->third = (RS8Layer){0};
     r->counting = r->clip_tl = r->sprite = false;
     r->perf = !pair && d->counting_pixels ? &d->stats : NULL;
+    r->stipple = r->perf && !r->view[0].xrgb && d->stipple.mode ? &d->stipple : NULL;
     r->multiple = NULL;
     r->colors = NULL;
     r->skip_last = NULL;
@@ -755,6 +757,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
     unsigned trim = r->skip_last ? *r->skip_last : 0;
     int last_x = (grid[0].x + RS8_GRID/2 - 1) >> 8;
     int last_y = (grid[0].y + RS8_GRID/2 - 1) >> 8;
+    ND2Stipple *mask = r->stipple;
+    bool stipple = mask && mask->mode != ND2_STIPPLE_TRACK;
     for (int y = first_y; y < end_y; ++y) {
         unsigned left = clip.left, right = clip.right;
         if (!v2_span_rule(grid, (V2Point){0, y * RS8_GRID}, RS8_GRID, &left, &right,
@@ -770,7 +774,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
         unsigned row = ((unsigned)y / q->cards) * view->stride;
         uint16_t *out = view->color + row;
         uint16_t *aux = view->depth + row;
-        unsigned fail = 0, alpha = 0, killed = 0, clipped = 0;
+        unsigned fail = 0, alpha = 0, killed = 0, clipped = 0, masked = 0;
         for (unsigned x = left; x < right; ++x) {
             V2Point sample = {(int)x * RS8_GRID, y * RS8_GRID};
             int64_t e0 = v2_side(grid[1], grid[2], sample);
@@ -788,6 +792,12 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
             float value = rs8_depth_plane(za, zb, zc, w0, w1, w2);
             float plane = far_plane ? 1.f - value : value;
             if (r->clip_tl && (plane < 0.f || plane > 1.f)) { ++clipped; continue; }
+            // Coverage, including Z clipping, precedes the mask. A
+            // rejected sample is an input but not a depth or alpha fail.
+            if (stipple && !v2_stipple_pass(&mask->word, mask->mode == ND2_STIPPLE_ROTATE, x, y)) {
+                ++masked;
+                continue;
+            }
             bool aux_alpha = s->z == RS8_GLIDE_ALPHA;
             unsigned z = aux_alpha ? 0 : s->z > 1 ? rs8_glide_depth(plane, s->z, s->bias) :
                          rs8_plane_depth(value, dz, far_plane, packed);
@@ -1004,7 +1014,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
         }
         // Count after discard, alpha, stencil and depth testing. A
         // zero colour write mask still contributes visible samples.
-        unsigned n = right - left - clipped, written = n - fail - killed - alpha;
+        unsigned n = right - left - clipped, written = n - fail - killed - alpha - masked;
+        nd2_stipple_track(mask, n);
         if (r->counting) r->samples += written;
         if (r->perf) nd2_count_pixels(r->perf, n, killed, fail, alpha, written);
         if (!r->chip) continue;

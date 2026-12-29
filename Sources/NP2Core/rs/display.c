@@ -155,6 +155,8 @@ static uint32_t update_crc(uint32_t value, const void *data, unsigned size)
 // this record. Other guest disks keep the previous layout.
 #define HISTORY_MODE 0x02000000u
 _Static_assert(sizeof(ND2History) == 8, "review swap history record");
+#define STIPPLE_MODE 0x00800000u
+_Static_assert(sizeof(ND2Stipple) == 8, "review Glide stipple record");
 #define STATS_MODE 0x01000000u
 _Static_assert(sizeof(ND2PixelStats) == 20, "review pixel statistics record");
 
@@ -229,6 +231,10 @@ bool rs_nd2_save(STFLAGH file)
         if (!rs_nd2.gpu || header.state.active != ND2_RGB565 || !nd2_stats_valid(rs_nd2.stats)) return false;
         header.state.mode |= STATS_MODE;
     }
+    if (rs_nd2.stipple.mode) {
+        if (!rs_nd2.counting_pixels || !nd2_stipple_valid(rs_nd2.stipple.mode)) return false;
+        header.state.mode |= STIPPLE_MODE;
+    }
     if (rs_nd2.smooth) {
         if (!rs_nd2.gpu || header.state.active != ND2_RGB565) return false;
         header.state.mode |= FILTER_MODE;
@@ -259,7 +265,7 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE);
     if (rs_nd2.vram && !save_vram(file, &crc)) return false;
     if (nd2_paged(header.state.active)) {
         if (pointer_bytes) {
@@ -277,6 +283,10 @@ bool rs_nd2_save(STFLAGH file)
         if (rs_nd2.counting_pixels) {
             if (statflag_write(file, &rs_nd2.stats, sizeof(ND2PixelStats))) return false;
             crc = update_crc(crc, &rs_nd2.stats, sizeof(ND2PixelStats));
+        }
+        if (rs_nd2.stipple.mode) {
+            if (statflag_write(file, &rs_nd2.stipple, sizeof(ND2Stipple))) return false;
+            crc = update_crc(crc, &rs_nd2.stipple, sizeof(ND2Stipple));
         }
         // Keep the original paged record byte-for-byte for identity.
         if (rs_nd2.ramp) {
@@ -317,6 +327,8 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (recording && (!rs_nd2.gpu || !rs_nd2.display_clock || header.state.active != ND2_RGB565)) return false;
     bool counting = !!(header.state.mode & STATS_MODE);
     if (counting && (!rs_nd2.gpu || header.state.active != ND2_RGB565)) return false;
+    bool stippled = !!(header.state.mode & STIPPLE_MODE);
+    if (stippled && !counting) return false;
     bool smooth = !!(header.state.mode & FILTER_MODE);
     if (smooth && (!rs_nd2.gpu || header.state.active != ND2_RGB565)) return false;
     bool expanded = !!(header.state.mode & VRAM_MODE);
@@ -324,7 +336,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
     unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
     if (result && !rs_nd2.submit) return false;
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
@@ -377,6 +389,11 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     uint8_t *shape = NULL;
     uint32_t base = 0;
     ND2Swap swap = {0};
+    ND2Stipple stipple = {0};
+    if (stippled) {
+        if (extra < sizeof stipple) return false;
+        extra -= sizeof stipple;
+    }
     ND2PixelStats stats = {0};
     if (counting) {
         if (extra < sizeof stats) return false;
@@ -409,6 +426,10 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         if (counting) {
             if (statflag_read(file, &stats, sizeof stats) || !nd2_stats_valid(stats)) return false;
             sum = update_crc(sum, &stats, sizeof stats);
+        }
+        if (stippled) {
+            if (statflag_read(file, &stipple, sizeof stipple) || !nd2_stipple_valid(stipple.mode)) return false;
+            sum = update_crc(sum, &stipple, sizeof stipple);
         }
         if (has_ramp) {
             if (!rs_nd2.gpu || statflag_read(file, &ramp, sizeof(ramp))) return false;
@@ -482,6 +503,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         rs_nd2.history = history;
         rs_nd2.recording_swaps = recording;
         rs_nd2.stats = stats;
+        rs_nd2.stipple = stipple;
         rs_nd2.counting_pixels = counting;
         rs_nd2.lfb = lfb;
         free(rs_nd2.shape);

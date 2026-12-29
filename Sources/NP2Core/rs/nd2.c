@@ -161,6 +161,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     d->smooth = false;
     d->recording_swaps = false;
     d->counting_pixels = false;
+    d->stipple = (ND2Stipple){0};
     d->lfb = (ND2Lfb){0};
     d->scan_base = 0;
     d->swap = (ND2Swap){0};
@@ -1152,6 +1153,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_HAS_GPU: return d->gpu ? ND2_GPU_V1 : 0;
     case ND2_SWAP_CONTROL: return d->recording_swaps ? ND2_HISTORY_START : 0;
     case ND2_SWAP_HISTORY: return d->recording_swaps ? d->history.packed : 0;
+    case ND2_STIPPLE_CONTROL: return d->counting_pixels ? ND2_STIPPLE_TAG | d->stipple.mode : 0;
+    case ND2_STIPPLE_DATA: return d->counting_pixels ? d->stipple.word : 0;
     case ND2_STATS_CONTROL: return d->counting_pixels ? ND2_STATS_START : 0;
     case ND2_PIXELS_IN: return d->counting_pixels ? d->stats.input : 0;
     case ND2_CHROMA_FAIL: return d->counting_pixels ? d->stats.chroma : 0;
@@ -1226,6 +1229,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             d->smooth = false;
             d->recording_swaps = false;
             d->counting_pixels = false;
+            d->stipple = (ND2Stipple){0};
             if (s->mode >= DESKTOP_COUNT) s->mode = 0;
             d->lfb = (ND2Lfb){0};
             d->scan_base = 0;
@@ -1248,6 +1252,21 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
             }
         }
         break;
+    case ND2_STIPPLE_CONTROL:
+    case ND2_STIPPLE_DATA:
+        if (!d->counting_pixels || d->lfb.window) break;
+        if (offset == ND2_STIPPLE_CONTROL) {
+            unsigned mode = value ^ ND2_STIPPLE_TAG;
+            if (mode && !nd2_stipple_valid(mode)) break;
+            if (d->gpu_finish) d->gpu_finish();
+            d->stipple.mode = mode;
+            if (!mode) d->stipple.word = 0;
+        } else if (d->stipple.mode) {
+            // The same word may deliberately restart the sequence.
+            if (d->gpu_finish) d->gpu_finish();
+            d->stipple.word = value;
+        }
+        break;
     case ND2_STATS_CONTROL:
         if (value != ND2_STATS_START && value != ND2_STATS_STOP) break;
         // Complete work from the previous interval, including staged
@@ -1257,6 +1276,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
                              d->gpu && d->output && !d->fence;
         d->stats = (ND2PixelStats){0};
         if (d->counting_pixels) ++d->stats_starts;
+        else d->stipple = (ND2Stipple){0};
         break;
     case ND2_SWAP_CONTROL: {
         uint32_t now;
@@ -1318,7 +1338,8 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
     if (off > ND2_PAGE - n) return UINT32_MAX;
     if (n == 4 && off == ND2_SWAP_HISTORY && d->recording_swaps && d->swap.request)
         nd2_check_swap(d);
-    if (n == 4 && !(off & 3) && off >= ND2_PIXELS_IN && off <= ND2_PIXELS_OUT && d->counting_pixels) {
+    if (n == 4 && !(off & 3) && d->counting_pixels &&
+        ((off >= ND2_PIXELS_IN && off <= ND2_PIXELS_OUT) || off == ND2_STIPPLE_DATA)) {
         if (d->gpu_finish) d->gpu_finish();
         if (off == ND2_PIXELS_IN) ++d->stats_reads;
     }
@@ -1435,7 +1456,8 @@ void nd2_write(ND2 *d, uint32_t addr, unsigned n, uint32_t value)
         unsigned index = (off + i) & ~3u;
         // A byte lane cannot launch a command or switch scanout.
         if (index == 0x18 || index == 0x38 || index == ND2_SCAN || index == ND2_QUEUE_FLIP ||
-            index == ND2_SWAP_CONTROL || index == ND2_STATS_CONTROL) continue;
+            index == ND2_SWAP_CONTROL || index == ND2_STATS_CONTROL ||
+            index == ND2_STIPPLE_CONTROL || index == ND2_STIPPLE_DATA) continue;
         unsigned shift = 8 * ((off + i) & 3);
         uint32_t next = (uint32_t)(uint8_t)(value >> (8 * i));
         reg_write(d, index, (reg_read(d, index) & ~(255u << shift)) | (next << shift));

@@ -5,7 +5,7 @@
 
 static const unsigned rs8_sizes[] = {
     RS8_GROUP * sizeof(RS8Face), RS8_MATERIALS * sizeof(RS8Material),
-    RS8_SNAPSHOT, 2 * RS8_PIXELS * sizeof(uint32_t), 4 * RS8_STAT_BINS * sizeof(uint32_t),
+    RS8_SNAPSHOT, 2 * RS8_PIXELS * sizeof(uint32_t), RS8_STAT_EVENTS * RS8_STAT_BINS * sizeof(uint32_t),
     RS8_BINS * sizeof(uint32_t)
 };
 enum { RS8Buffers = sizeof(rs8_sizes) / sizeof(*rs8_sizes) };

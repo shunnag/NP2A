@@ -677,6 +677,7 @@ def main():
                          "Sources/NP2Core/rs/nd2_modes.h",
                          "Sources/NP2Core/rs/nd2_lfb.h", "Sources/NP2Core/rs/nd2_lfb_math.h",
                          "Sources/NP2Core/rs/nd2_lfb_store.h", "Sources/NP2Core/rs/dither565.h",
+                         "Sources/NP2Core/rs/stipple.h",
                          "Sources/NP2Core/rs/voodoo2/fifo.h", "Sources/NP2Core/rs/voodoo2/metal.m"} <= paths,
                         label + " lost the Voodoo2 decoder or accelerator")
                 thread = files["Sources/NP2Kit/Session/EmulationThread.swift"]

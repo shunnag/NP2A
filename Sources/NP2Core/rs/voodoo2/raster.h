@@ -7,6 +7,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "../stipple.h"
 
 enum {
     V2_STATUS = 0, V2_AX = 8, V2_RED = 0x20, V2_Z = 0x2c, V2_A = 0x30, V2_S = 0x34, V2_T = 0x38, V2_W = 0x3c,
@@ -327,22 +328,6 @@ static inline void v2_count_pixels(V2Card *c, unsigned in, unsigned zfail, unsig
     v2_count(c, V2_PIX_IN, in);
     v2_count(c, V2_Z_FAIL, zfail);
     v2_count(c, V2_PIX_OUT, out);
-}
-
-static inline uint32_t v2_stipple_advance(uint32_t word, unsigned pixels)
-{
-    unsigned bits = pixels & 31;
-    return bits ? (word << bits) | (word >> (32 - bits)) : word;
-}
-
-// Pixel X=0 selects the high bit of the low byte on row 0.
-// Rotate reads bit 31 before advancing one bit.
-static inline bool v2_stipple_pass(uint32_t *word, bool rotate, unsigned x, unsigned y)
-{
-    unsigned bit = rotate ? 31 : ((y & 3) << 3) | (7 - (x & 7));
-    bool pass = (*word >> bit) & 1u;
-    if (rotate) *word = v2_stipple_advance(*word, 1);
-    return pass;
 }
 
 static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
