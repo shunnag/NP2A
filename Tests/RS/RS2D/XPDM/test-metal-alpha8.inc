@@ -481,13 +481,15 @@ static void mesh_clipped_program(enum ClipProgram shader, bool replay, bool disa
         RS8PS20Info info;
         if (shader == CLIP_QUAD) {
             // Scale |DSY(DSX(U))| to expose the fourth lane. Add a
-            // nonzero floor to distinguish an uncovered sample.
+            // nonzero floor to distinguish an uncovered sample. As in
+            // the D3D9 runtime, only MOV writes the SM2 output register.
             const unsigned code[] = {
                 0x0200001f, 0x80000000, 0xb00f0007,
                 0x0200005b, 0x800f0000, 0xb0e40007,
                 0x0200005c, 0x800f0001, 0x80e40000,
                 0x02000023, 0x800f0001, 0x80e40001,
-                0x04000004, 0x800f0800, 0x80e40001, 0xa0000000, 0xa0550000};
+                0x04000004, 0x800f0002, 0x80e40001, 0xa0000000, 0xa0550000,
+                0x02000001, 0x800f0800, 0x80e40002};
             assert(rs8_ps20_stream(&info, wide.inst, code, sizeof code / 4, 2));
             assert(info.dependent == RS8_PS2A_QUAD);
             wide.constants[0] = (RS8Color){24.f, .125f, 0.f, 0.f};
