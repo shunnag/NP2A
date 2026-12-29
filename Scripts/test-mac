@@ -4,8 +4,17 @@
 # Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 set -euo pipefail
 bundle_only=0
-if [[ "${1:-}" == --bundle-only ]]; then bundle_only=1; shift; fi
-if (( $# > 1 )); then echo "usage: Scripts/test-mac [--bundle-only] [NP2A.app]" >&2; exit 2; fi
+selftest=(--selftest -)
+report_stdout=1
+if [[ "${1:-}" == --bundle-only ]]; then
+    bundle_only=1
+    shift
+elif [[ "${1:-}" == --report-only ]]; then
+    selftest+=(--report-only)
+    report_stdout=0 # Verify that the option alone returns JSON.
+    shift
+fi
+if (( $# > 1 )); then echo "usage: Scripts/test-mac [--bundle-only | --report-only] [NP2A.app]" >&2; exit 2; fi
 app="${1:-$(dirname "$0")/../out/NP2A.app}"
 binary="$app/Contents/MacOS/NP2A"
 codesign --verify --strict --deep "$app"
@@ -45,19 +54,40 @@ if not chip.is_file() or b"Aaron Giles" not in chip.read_bytes():
     sys.exit("Missing ymfm-fix notice")
 PY
 if (( bundle_only )); then exit 0; fi
+if (( !report_stdout )); then
+    # A named output directory must never be adopted for cleanup.
+    /usr/bin/python3 - "$binary" <<'PY'
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+with tempfile.TemporaryDirectory() as work:
+    target = Path(work) / "report"
+    run = subprocess.run([sys.argv[1], "--selftest", str(target), "--report-only"],
+                         capture_output=True, text=True, timeout=20)
+    if run.returncode != 2 or "requires temporary output" not in run.stderr or target.exists():
+        sys.exit("Expected --report-only to reject a named directory before creating it")
+PY
+fi
 
 run_machine() {
     local kind="$1" log path result=0
     shift
     echo "Testing $kind"
-    log=$(NP2A_SELFTEST_REPORT_STDOUT=1 "$binary" --selftest - --core "$kind" --test-floppy --frames 660 \
+    log=$(NP2A_SELFTEST_REPORT_STDOUT="$report_stdout" "$binary" "${selftest[@]}" --core "$kind" --test-floppy --frames 660 \
         --keys '300:n,312:p,324:2,336:a,450:o,462:k' --save-state 410 "$@") || result=$?
     path=$(printf '%s\n' "$log" | sed -n 's/^NP2A_SELFTEST_OUTPUT=//p' | tail -1)
-    if [[ -z "$path" || "$log" != *NP2A_SELFTEST_REPORT=* ]]; then
+    if [[ "$log" != *NP2A_SELFTEST_REPORT=* || ("$report_stdout" == 1 && -z "$path") ]]; then
         echo "No report from $kind (status $result, output ${path:-unknown})" >&2
         exit 1
     fi
-    echo "$path/report.json"
+    if (( report_stdout )); then
+        echo "$path/report.json"
+    elif [[ -n "$path" ]]; then
+        echo "Unexpected output directory from --report-only" >&2
+        exit 1
+    fi
     /usr/bin/python3 - "$kind" "$app/Contents/Resources/THIRD-PARTY-NOTICES.md" 3<<<"$log" <<'PY'
 import json
 from pathlib import Path
@@ -121,7 +151,7 @@ run_machine pc9801
 
 # Explicit screenshot requests must be reported even without --shot-every.
 # Finish with the right button down. Events at the frame limit are skipped.
-playback=$(NP2A_SELFTEST_REPORT_STDOUT=1 "$binary" --selftest - --core pc9821 \
+playback=$(NP2A_SELFTEST_REPORT_STDOUT="$report_stdout" "$binary" "${selftest[@]}" --core pc9821 \
     --playback-only --test-floppy --frames 90 --shot-at 45 --shot-at 90 \
     --mouse '12:@0/65535,15:L+2,33:4/-5,89:R+1,90:1/1')
 /usr/bin/python3 - 3<<<"$playback" <<'PY'

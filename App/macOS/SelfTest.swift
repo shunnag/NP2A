@@ -43,6 +43,8 @@ enum SelfTest {
         usage: NP2A --selftest <output-dir> [options]
           Use - as output-dir to create a fresh directory inside the sandbox
           and print its path.
+          --report-only     with output-dir -, print the JSON report on stdout
+                            and remove this run's generated output on exit
           --frames N        frames to run in real time (default 400)
           --playback-only   finish after the playback report and screenshot,
                             skipping the subsequent UI and device checks
@@ -102,6 +104,7 @@ enum SelfTest {
         var floppy: URL?
         var testFloppy = false
         var coreBench = false
+        var reportOnly = false
         var hardDisks: [URL] = []
         var blankHardDisk = false
         var baseDirectory: URL?
@@ -150,6 +153,11 @@ enum SelfTest {
                 options.floppy = URL(fileURLWithPath: try value(arg))
             case "--test-floppy":
                 options.testFloppy = true
+            case "--report-only":
+                guard output == "-" else {
+                    throw ParseError.message("--report-only requires temporary output (-)")
+                }
+                options.reportOnly = true
             case "--core-bench":
                 options.coreBench = true
                 options.playbackOnly = true
@@ -388,8 +396,11 @@ enum SelfTest {
         }
         let library = EmulatorLibrary(baseDirectory: base)
         do {
-            try fileManager.createDirectory(at: options.output, withIntermediateDirectories: !options.coreBench)
-            if options.coreBench { temporaryOutput = options.output }
+            // Only take ownership after exclusive creation of this run's
+            // UUID directory. Never clean up a caller-supplied directory.
+            let temporary = options.coreBench || options.reportOnly
+            try fileManager.createDirectory(at: options.output, withIntermediateDirectories: !temporary)
+            if temporary { temporaryOutput = options.output }
             // The report must be written (the App Sandbox lets a Release build
             // write only inside its container and where the user chose).
             let probe = options.output.appending(path: ".selftest-\(UUID().uuidString)")
@@ -415,7 +426,7 @@ enum SelfTest {
                 disk.count = TestDisks.raw2HDSize
                 try disk.write(to: image, options: .withoutOverwriting)
                 benchmarkDisk = disk
-            } else {
+            } else if !options.reportOnly {
                 FileHandle.standardOutput.write(Data("NP2A_SELFTEST_OUTPUT=\(options.output.path)\n".utf8))
             }
             if options.testFloppy, let image = options.floppy {
@@ -461,7 +472,7 @@ enum SelfTest {
                                     paused: true)
         } catch {
             failures.append("start: \(error)")
-            return finish(report: report, failures: failures, output: options.output)
+            return finish(report: report, failures: failures, options: options)
         }
         report["machineType"] = kind.rawValue
         report["appVersion"] = NP2AApp.version
@@ -867,7 +878,7 @@ enum SelfTest {
             await session.stop()
             DriveNames.machineType = .pc9821
             report["totalSeconds"] = seconds(playbackClock.now - started)
-            return finish(report: report, failures: failures, output: options.output)
+            return finish(report: report, failures: failures, options: options)
         }
 
         // Key mapping self-check.
@@ -930,7 +941,7 @@ enum SelfTest {
         report["recentImages"] = recentImagesCheck(output: options.output, failures: &failures)
         report["machineControls"] = await machineControlsCheck(failures: &failures)
         report["totalSeconds"] = seconds(playbackClock.now - started)
-        return finish(report: report, failures: failures, output: options.output)
+        return finish(report: report, failures: failures, options: options)
     }
 
     /// The app's machine type switch (AppModel.switchMachineType(to:)), on a
@@ -3329,16 +3340,17 @@ enum SelfTest {
         }
     }
 
-    private static func finish(report: [String: Any], failures: [String], output: URL) -> Int32 {
+    private static func finish(report: [String: Any], failures: [String], options: Options) -> Int32 {
         var report = report
         report["result"] = failures.isEmpty ? "pass" : "fail"
         report["failures"] = failures
         do {
             let data = try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
-            try data.write(to: output.appending(path: "report.json"))
+            try data.write(to: options.output.appending(path: "report.json"))
             // The shell running a Developer ID build may not be allowed to
             // read its container. Return this run's report to the parent.
-            if report["coreBenchProgress"] != nil || ProcessInfo.processInfo.environment["NP2A_SELFTEST_REPORT_STDOUT"] == "1" {
+            if options.reportOnly || report["coreBenchProgress"] != nil ||
+                ProcessInfo.processInfo.environment["NP2A_SELFTEST_REPORT_STDOUT"] == "1" {
                 let json = try JSONSerialization.data(withJSONObject: report)
                 FileHandle.standardOutput.write(Data("NP2A_SELFTEST_REPORT=".utf8) + json + Data([10]))
             }
