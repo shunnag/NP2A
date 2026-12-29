@@ -172,6 +172,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /cubenpot 1辺13画素の立方体の縮小と12画素のDXT1～5の部分更新を検査（ソフトウェア頂点処理は /cubenpotsw）\n"
                          "A:\\RSDX9.EXE /volnpot 11×7×19の立体画像の端と12×20×9の21形式を検査（ソフトウェア頂点処理は /volnpotsw）\n"
                          "A:\\RSDX9.EXE /yuv     YUY2とUYVYからRGB、ARGBへの変換、拡大と縮小を検査（ソフトウェア頂点処理は /yuvsw）\n"
+                         "A:\\RSDX9.EXE /yuvtex  YUY2・UYVYのテクスチャ、補間、縮小段と部分更新（ソフトウェア頂点処理は /yuvtexsw）\n"
                          "A:\\RSDX9.EXE /p8      P8とA8P8で色表の切り替え、透明度、補間、ミップ、PS2を検査（ソフトウェア頂点処理は /p8sw）\n"
                          "A:\\RSDX9.EXE /cx      CxV8U8の符号と補間後の法線、キューブ、ボリューム、ミップを検査（ソフトウェア頂点処理は /cxsw）\n"
                          "A:\\RSDX9.EXE /snorm   10、16ビットの符号付きテクスチャの符号、下位ビット、アルファを検査（ソフトウェア頂点処理は /snormsw）\n"

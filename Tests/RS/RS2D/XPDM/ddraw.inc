@@ -44,12 +44,6 @@ static BOOL depth_format(const DDPIXELFORMAT *p)
 #ifdef RS_XPDM_DX8
 #include "images8.inc"
 #ifdef RS_XPDM_DDI9
-static BOOL yuv_available9(void)
-{
-    return primary && primary->yuv_blit && primary->registers &&
-           nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_YUV_BLIT);
-}
-
 static BOOL packed_yuv9(const DDPIXELFORMAT *format)
 {
     return format->dwSize == sizeof *format && (format->dwFlags & ~DDPF_YUV) == DDPF_FOURCC &&
@@ -175,7 +169,7 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         }
         unsigned bytes = z ? g->ddpfSurface.dwZBufferBitDepth / 8 : (tex || display->bpp == 16 ? 2 : 4);
 #ifdef RS_XPDM_DDI9
-        if (local_yuv9(p)) {
+        if (!tex && local_yuv9(p)) {
             if (!plain_yuv9(p->ddsCaps.dwCaps, g->wWidth, g->wHeight) || sample_type8(p)) {
                 d->ddRVal = DDERR_INVALIDPIXELFORMAT;
                 return DDHAL_DRIVER_HANDLED;
@@ -193,8 +187,9 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         if (tex) {
             DWORD format = local_format(display, p);
 #ifdef RS_XPDM_DDI9
-            if (rs8_index_bytes(format) &&
-                (automatic9(p) || (cube_flags8(p) & (DDSCAPS2_VOLUME | DDSCAPS2_CUBEMAP)) ||
+            if ((rs8_index_bytes(format) || rs8_422(format)) &&
+                ((rs8_422(format) && sample_type8(p)) || automatic9(p) ||
+                 (cube_flags8(p) & (DDSCAPS2_VOLUME | DDSCAPS2_CUBEMAP)) ||
                  (p->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))) {
                 d->ddRVal = DDERR_INVALIDPIXELFORMAT;
                 return DDHAL_DRIVER_HANDLED;
@@ -342,7 +337,8 @@ static DWORD APIENTRY rs_lock(PDD_LOCKDATA d)
 {
 #ifdef RS_XPDM_DDI9
     PDD_SURFACE_LOCAL s = d->lpDDSurface;
-    if (d->bHasRect && s && s->lpGbl && (s->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) && local_yuv9(s)) {
+    if (d->bHasRect && s && s->lpGbl && (s->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) &&
+        !(s->ddsCaps.dwCaps & DDSCAPS_TEXTURE) && local_yuv9(s)) {
         // DirectDraw does not know the left offset of a FOURCC subrect.
         PDD_SURFACE_GLOBAL g = s->lpGbl;
         RECTL r = d->rArea;

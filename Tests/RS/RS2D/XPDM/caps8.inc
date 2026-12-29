@@ -382,6 +382,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         if (format > indexed) {
             f.dwFourCC = args[4] == indexed ? ND2_RECT_YUY2 : ND2_RECT_UYVY;
             f.dwOperations = D3DFORMAT_OP_OFFSCREENPLAIN | D3DFORMAT_OP_CONVERT_TO_ARGB;
+            if (texture_422_9() && args[5] >= 0x900) f.dwOperations |= D3DFORMAT_OP_TEXTURE;
         } else if (format > normals) {
             f.dwFourCC = args[4] == normals ? P8_9 : A8P8_9;
             f.dwOperations = D3DFORMAT_OP_TEXTURE;

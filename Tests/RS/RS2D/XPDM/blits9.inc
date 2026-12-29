@@ -204,6 +204,20 @@ static BOOL upload_region9(Upload9 *u, const RS8Image *src, unsigned si, const R
         rect.top >>= 2;
         rect.right = (rect.right + 3) >> 2;
         rect.bottom = (rect.bottom + 3) >> 2;
+#ifdef RS8_TEXTURE_422
+    } else if (rs8_422(dst->format)) {
+        // Dirty managed mips refresh the full chroma pair. At a
+        // different destination never replace a neighbouring pixel.
+        if (x != rect.left || y != rect.top) {
+            if ((x | rect.left) & 1) return FALSE;
+            if ((rect.right & 1) && (rect.right != sw || x + (rect.right - rect.left) != dw))
+                return FALSE;
+        }
+        x >>= 1;
+        rect.left >>= 1;
+        rect.right = (rect.right + 1) >> 1;
+        step = 4;
+#endif
     } else step = rs8_pixel_bytes(dst->format);
     u->in_pitch = rs8_pitch_at(src, si);
     u->out_pitch = rs8_pitch_at(dst, di);

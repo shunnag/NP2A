@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.90の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.91の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -602,7 +602,7 @@ A8R8G8B8 を検査します。変換した画素のアルファは 255 です。
   [BT.601 の映像用の値域](https://learn.microsoft.com/en-us/windows/win32/medfound/recommended-8-bit-yuv-formats-for-video-rendering#converting-8-bit-yuv-to-rgb888)
   を使います。輝度 16 が黒、235 が白です。各色を 8 ビットに収めてから
   RGB で補間し、最後に描画先のビット数に合わせます。等倍、点と線形フィルターを使えます。
-- 入力専用です。YUV のテクスチャ、描画先、オーバーレイ、マルチサンプル、
+- 入力専用です。YUV の描画先、オーバーレイ、マルチサンプル、
   BT.709 や値域の切り替えは提供しません。Mac 版が変換を提供しないときは
   [ドライバー](../../Tests/RS/RS2D/XPDM/caps8.inc)もこの 2 形式を列挙しません。
 
@@ -631,6 +631,38 @@ YUY2、UYVY が各 27 回で、このうち計 24 回が線形フィルターで
 `/yuv` または `/yuvsw` は最初の形式照会で `D3DERR_NOTAVAILABLE` を受けて
 描画前に終了しました。続けて同じ Windows で色表の 30 画面、491,520 画素と、
 画面外転送の 36 画面、614,400 画素が一致しました。
+
+### YUY2 と UYVY のテクスチャ
+
+RS-GPU 0.8.91（DDI 9）と対応する Mac 版では、
+[`CheckDeviceFormat`](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3d9-checkdeviceformat)
+で `D3DRTYPE_TEXTURE` を指定したときにも、上記の 2 形式を利用できます。
+2D テクスチャの入力専用です。キューブ、ボリューム、自動ミップ生成には使えません。
+[画面外サーフェスの変換](#yuy2-と-uyvy-の色変換)と
+[同じ BT.601 の計算](../../Sources/NP2Core/rs/voodoo2/channels8.h)で RGB に変換してから補間します。
+幅 1 の縮小段にも色差成分が 2 個必要なので、1 行につき 4 バイトです。
+
+Windows で `A:\RSDX9.EXE /yuvtex` または `/yuvtexsw` を実行します。
+通常版の試験では `--rsdx9-fd 16100 --rsdx9-yuvtex` を指定し、
+ソフトウェア頂点処理では `--rsdx9-sw` を追加します。
+[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/video_texture.inc)では、
+8×2、4×1、2×1、1×1 の管理テクスチャと、8×2 の動的テクスチャを使います。
+2 行目の中央 4 画素だけを更新し、両隣の画素が残るかも比較します。
+各形式を固定機能と `ps_2_0` で描き、点サンプリングと線形補間を調べます。
+
+署名済み通常版 `8c44dee5` で Mac の Metal と CPU、それぞれでハードウェアと
+ソフトウェアの頂点処理を試しました。4 通りとも、リセット 5 回を含む 30 画面で
+Windows 側の 491,520 画素（うちこの試験で 98,304 画素）と Mac 側の最終画面
+786,432 画素が期待値と一致しました。各 240 回の描画で 480 三角形を処理し、
+描画の拒否と再実行は 0 回でした。`/yuv` も Metal のハードウェア頂点処理と
+CPU のソフトウェア頂点処理で再確認し、54 回の変換（うち線形補間 24 回）を
+含む 36 画面、614,400 画素が両方で一致しました。
+
+0.8.90 と新しい Mac 版、0.8.91 と対応前の Mac 版の組み合わせでは、
+最初の YUY2 テクスチャの照会で `D3DERR_NOTAVAILABLE` を受けて終了しました。
+続けてそれぞれ同じ Windows で `/yuv` を実行し、36 画面、614,400 画素の一致と、
+従来の 54 回の変換を確認しました。DDI 8 版は 0.7.50 のままで、
+同じツールを使って生成した FD 全体が変更前と一致します。
 
 ### P8 と A8P8 の色表
 

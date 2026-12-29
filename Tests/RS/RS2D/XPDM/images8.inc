@@ -80,6 +80,18 @@ static BOOL wide_snorm9(void)
 
 enum { CXV8U8_9 = 117, A8P8_9 = 40, P8_9 = 41 };
 
+static BOOL yuv_available9(void)
+{
+    return primary && primary->yuv_blit && primary->registers &&
+           nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_YUV_BLIT);
+}
+
+static BOOL texture_422_9(void)
+{
+    return yuv_available9() &&
+           nd2_features5(primary->registers[ND2_GPU_FEATURES5 / 4], ND2_TEXTURE_422);
+}
+
 static BOOL indexed_textures9(void)
 {
     return primary && primary->indexed_textures && primary->registers &&
@@ -97,6 +109,8 @@ static DWORD format8(const DDPIXELFORMAT *p)
 {
     if (p->dwSize != sizeof(*p)) return 0;
 #ifdef RS_XPDM_DDI9
+    if ((p->dwFlags & ~DDPF_YUV) == DDPF_FOURCC && nd2_rect_yuv(p->dwFourCC) && texture_422_9())
+        return p->dwFourCC == ND2_RECT_YUY2 ? RS8_YUY2 : RS8_UYVY;
     // D3DFMT_R16F through A32B32G32R32F have numeric FOURCCs only.
     if (primary && primary->float_textures && p->dwFlags == DDPF_FOURCC &&
         p->dwFourCC - FIRST_FLOAT9 < FLOATS9)
