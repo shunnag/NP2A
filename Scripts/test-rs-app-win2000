@@ -86,7 +86,7 @@ def save_black_intervals(log, target, required_flips):
     return result
 
 
-def save_timing(log, target):
+def save_timing(log, target, *, cpu_only=False):
     # Never copy the app log, which can include private paths. Keep both
     # frame and mode records. A broken record must invalidate the result.
     timing = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))
@@ -113,7 +113,8 @@ def save_timing(log, target):
     with log.open("rb") as stream, tempfile.TemporaryFile() as out:
         try:
             rendered = timing["observe_delivery"](events(stream, out), {})
-            data = timing["observe_modes"](rendered, {})
+            modes = {}
+            data = timing["observe_modes"](rendered, modes)
             count = 0
             for count, frame in enumerate(timing["load_trace"](data), 1):
                 require(frame["frame"] == count and frame.keys() <= allowed,
@@ -124,6 +125,12 @@ def save_timing(log, target):
         out.seek(0)
         with private_output(target) as dest:
             shutil.copyfileobj(out, dest)
+    if cpu_only:
+        # Totals are cumulative. Keep the validated trace on a mismatch so
+        # the caller can locate the first failure. Presentation may use Metal.
+        require(frame["direct"] and not frame["metal"] and not frame.get("commands") and
+                not frame["replays"] and not frame["refused"] and not any(modes.values()),
+                "Expected direct CPU draws with no Metal rasterization, replays or refused draws")
     return count
 
 
@@ -1641,7 +1648,8 @@ def playback(args, binary, path, profile=None):
         print(f"Frame store: {stats['black_pages']} black of {stats['pages']} publications, "
               f"{len(stats['intervals'])} black intervals")
     if args.gpu_log:
-        count = save_timing(path / "log", args.gpu_log)
+        count = save_timing(path / "log", args.gpu_log,
+                            cpu_only=args.probe_frame is None and args.rsdx8_renderer == "cpu")
         print(f"RS-GPU presentations: {count}")
     if args.defaults:
         defaults = r["settingsDefaults"]
@@ -2006,7 +2014,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx8-sw", action="store_true",
                    help="use software vertex processing for a supported Direct3D 8 scene")
     p.add_argument("--rsdx8-renderer", "--renderer", choices=("auto", "metal", "cpu"), default="auto",
-                   help="verify actual GPU completion or run the same grid entirely on CPU")
+                   help="verify a probe renderer, or use cpu with --flips and --gpu-log for RS-GPU playback")
     p.add_argument("--rsdx8-png", type=Path, help="save the verified final full-screen Direct3D 8 image")
     p.add_argument("--rshal-flip", action="store_true", help="check two palettes in both window and fullscreen")
     p.add_argument("--rshal-modes", action="store_true",
@@ -2207,8 +2215,10 @@ def options(argv=None, *, training=False):
                 args.rsdx8_png or args.expect_size not in (None, (1024, 768))):
             p.error(f"{option} requires --display rs-gpu, --llvm-mingw PATH and no Direct3D 8 scene")
         args.expect_size = (1024, 768)
-    elif args.rsdx8_renderer != "auto":
-        p.error("--renderer requires --rsdx8-fd, --rsdx9-fd or --glide-fd")
+    elif args.rsdx8_renderer != "auto" and not (
+            args.rsdx8_renderer == "cpu" and frame is None and args.flips and args.gpu_log):
+        p.error("--renderer requires --rsdx8-fd, --rsdx9-fd or --glide-fd, "
+                "or use --renderer cpu with --flips and --gpu-log for playback")
     elif args.rsdx8_mode or args.rsdx8_png:
         p.error("Direct3D 8 modes and --rsdx8-png require --rsdx8-fd")
     elif args.desktop_16_fd is not None:

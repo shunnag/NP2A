@@ -393,6 +393,12 @@ def quality_2001(data, modes):
                        "draws": image["draws"] - previous["draws"],
                        "metal": image["metal"] - previous["metal"],
                        "direct": image["direct"] - previous["direct"]})
+        if "core_frames" in image:
+            # A capture uses the host core clock. The next 3D flip is an
+            # upper bound only: Windows can switch to the desktop earlier.
+            images[-1]["core_frame"] = image["core_frames"]
+            if stop < len(data):
+                images[-1]["next_flip_core_frame"] = data[stop]["core_frames"]
         first = stop
     return {"images": images, "replays": data[-1]["replays"],
             "refused": max([data[-1]["refused"], *modes.values()]), "check_pixels": True,

@@ -772,6 +772,24 @@ with TemporaryDirectory() as folder:
             assert not target.exists()
         else:
             raise AssertionError("incomplete or invalid export")
+    cpu_log = log.with_suffix(".cpu.log")
+    cpu = frames.replace(b"metal=384 direct=0", b"metal=0 direct=384").replace(
+        b"metal=768 direct=0", b"metal=0 direct=768")
+    log.write_bytes(cpu + mode)
+    assert save(log, cpu_log, cpu_only=True) == 2 and cpu_log.read_bytes() == cpu + mode
+    mixed = cpu.replace(b" core_frames=", b" commands=1 measured=0 encoding_ns=0 waiting_ns=0 gpu_ns=0 core_frames=")
+    for i, bad in enumerate((frames, mixed, cpu.replace(b"metal=0", b"metal=1"),
+                             frames.replace(b"metal=384", b"metal=0").replace(b"metal=768", b"metal=0"),
+                             cpu.replace(b"replays=0", b"replays=1"), cpu.replace(b"refused=0", b"refused=1"),
+                             cpu + mode.replace(b"refused=0", b"refused=1"))):
+        saved = log.with_suffix(f".bad-cpu-{i}.log")
+        log.write_bytes(bad)
+        try:
+            save(log, saved, cpu_only=True)
+        except SystemExit as error:
+            assert "direct CPU draws" in str(error) and saved.read_bytes() == bad
+        else:
+            raise AssertionError("accepted incomplete CPU playback")
     with_board = log.with_suffix(".board.log")
     log.write_bytes(timed + mode)
     assert save(log, with_board) == 2
@@ -805,6 +823,14 @@ with TemporaryDirectory() as folder:
     base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
     valid_black = log.with_suffix(".black.json")
     assert app["options"]([*base_args, "--black-log", str(valid_black)]).black_log == valid_black
+    assert app["options"]([*base_args, "--renderer", "cpu"]).rsdx8_renderer == "cpu"
+    for invalid in ([*base_args, "--renderer", "metal"], [*window_args, "--renderer", "cpu", "--flips"],
+                    [*window_args, "--renderer", "cpu", "--gpu-log", str(log.with_suffix(".capture.log"))],
+                    [*base_args, "--renderer", "cpu", "--rsdx8-keep"]):
+        bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *invalid],
+                             capture_output=True, env={**os.environ, "LC_ALL": "C"})
+        assert bad.returncode == 2 and (b"--renderer requires" in bad.stderr or
+                                        b"require --rsdx8-fd" in bad.stderr), bad.stderr
     default = app["options"](base_args)
     assert not default.clone_only and app["options"]([*base_args, "--clone-only"]).clone_only
     assert default.playback_timeout is None and default.timeout == 720

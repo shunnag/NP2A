@@ -343,6 +343,14 @@ assert [x["draws"] for x in images["images"]] == [90] * 4
 assert images["check_pixels"] and "late_60" not in images and "average_fps" not in images
 assert images["boundaries"] == "display_modes"
 assert quality(stills, {}) == dict(images, boundaries="scene_ends")
+plain = [{key: val for key, val in row.items() if key not in ("core_frames", "outside_ns")} for row in stills]
+assert all("core_frame" not in image and "next_flip_core_frame" not in image
+           for image in quality(plain, {})["images"])
+clocked = [dict(row, core_frames=100 + i // 3, outside_ns=0) for i, row in enumerate(stills)]
+for history in (changes, {}):
+    slots = quality(clocked, history)["images"]
+    assert [image["core_frame"] for image in slots] == [101, 102, 103, 105]
+    assert [image.get("next_flip_core_frame") for image in slots] == [101, 102, 104, None]
 assert quality(stills, {**changes, 12: 2})["refused"] == 2
 assert quality(stills[:-1] + [dict(stills[-1], replays=1)], changes)["replays"] == 1
 for rows, boundaries in [(stills[:-1], changes), (stills[1:], changes),
