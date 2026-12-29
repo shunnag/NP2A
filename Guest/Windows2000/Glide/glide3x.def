@@ -8,6 +8,7 @@ EXPORTS
     _grAlphaTestReferenceValue@4
     _grBufferClear@12
     _grBufferSwap@4
+    _grCheckForRoom@4
     _grChromakeyMode@4
     _grChromakeyValue@4
     _grChromaRangeExt@12

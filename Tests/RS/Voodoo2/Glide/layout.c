@@ -10,6 +10,28 @@
 #include "fog.h"
 #include "gamma.h"
 #include "lod.h"
+#include "fifo.h"
+#include <limits.h>
+
+static void test_fifo(void)
+{
+    for (unsigned i = 0; i <= 65535; ++i) {
+        uint32_t status = glide_fifo_status(i);
+        assert((status & 63) == 63 && !(status & ~0x0ffff23fu));
+        assert(!!(status & 512) == (i != 0));
+        assert(((status >> 12) & 65535) == 65535 - i);
+        assert(glide_fifo_used(status | 0xf0000dc0u) == i);
+        assert(glide_fifo_expanded(i) == i * 256 + i / 256);
+        assert(!glide_fifo_needs_room(i, -1) && !glide_fifo_needs_room(i, INT_MIN));
+        assert(glide_fifo_needs_room(i, INT_MAX));
+        assert(glide_fifo_needs_room(i, 0) == (i < 4));
+        if (i >= 4) {
+            assert(!glide_fifo_needs_room(i, (int)i - 4));
+            assert(glide_fifo_needs_room(i, (int)i - 3));
+        }
+    }
+    puts("Glide: 65536 FIFO levels, packet headers and signed reservations OK");
+}
 
 static void test_palette6(void)
 {
@@ -199,6 +221,7 @@ static void chain(int a, int begin, int end, int format, unsigned stride, unsign
 
 int main(void)
 {
+    test_fifo();
     test_resolutions();
     test_ncc_tables();
     test_palette6();

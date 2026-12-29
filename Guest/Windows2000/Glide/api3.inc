@@ -38,6 +38,12 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     switch (id) {
     case 0x01: data[0] = g.dev && !g.pp.EnableAutoDepthStencil ? 0 : 16; break;
     case 0x02: n = 4; data[0] = data[2] = 5; data[1] = 6; break;
+    case 0x03: // GR_FIFO_FULLNESS
+        if (bytes != 2 * sizeof(int) || !g.dev || g.lost) return 0;
+        n = 2;
+        data[1] = glide_fifo_used(grSstStatus());
+        data[0] = glide_fifo_expanded(data[1]);
+        break;
     case 0x04: data[0] = 64; break;
     case 0x05: case 0x2a: { // GR_GAMMA_TABLE_ENTRIES, GR_BITS_GAMMA
         D3DCAPS8 caps;

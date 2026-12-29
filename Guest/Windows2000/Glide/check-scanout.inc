@@ -9,6 +9,30 @@ API(unsigned, grBufferNumPending, void);
 API(void, grSstIdle, void);
 #endif
 
+static BOOL check_fifo(unsigned vertices, BOOL drain)
+{
+    step = "Memory FIFO";
+    unsigned words = vertices * 8;
+    grCheckForRoom(-1);
+    grCheckForRoom(drain ? 0x7fffffff : 32);
+#ifdef RS_GLIDE3
+    int size[3] = {-1, -1, -1};
+    if (!grGetProcAddress("grCheckForRoom") || grGet(3, 4, size) || grGet(3, 12, size) ||
+        size[0] != -1 || size[1] != -1 || size[2] != -1 || grGet(3, 8, size) != 8) return FALSE;
+    actual = size[1];
+    wanted = words;
+    if (actual != wanted || (unsigned)size[0] != 256 * words + words / 256 || size[2] != -1)
+        return FALSE;
+    return grGet(3, 8, size) == 8 && !size[0] && !size[1] && size[2] == -1;
+#else
+    unsigned status = grSstStatus();
+    actual = (status >> 12) & 65535;
+    wanted = 65535 - words;
+    if (actual != wanted || (status & 63) != 63 || (words && !(status & 512))) return FALSE;
+    return ((grSstStatus() >> 12) & 65535) == 65535;
+#endif
+}
+
 static BOOL wait_swap(unsigned page)
 {
 #ifdef RS_GLIDE3

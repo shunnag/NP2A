@@ -13,6 +13,7 @@ EXPORTS
     _grBufferClear@12
     _grBufferNumPending@0
     _grBufferSwap@4
+    _grCheckForRoom@4
     _grChromakeyMode@4
     _grChromakeyValue@4
     _grClipWindow@16

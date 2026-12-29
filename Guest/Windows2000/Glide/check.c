@@ -31,6 +31,7 @@ API(int, guEncodeRLE16, void *, const void *, unsigned, unsigned);
 API(void, grSstOrigin, unsigned);
 API(void, grClipWindow, unsigned, unsigned, unsigned, unsigned);
 API(void, grBufferSwap, int);
+API(void, grCheckForRoom, int);
 API(void, grRenderBuffer, unsigned);
 API(void, grBufferClear, DWORD, BYTE, unsigned);
 API(void, grDepthBufferMode, unsigned);
@@ -459,6 +460,8 @@ static BOOL file_tiles(void)
     return TRUE;
 }
 
+static BOOL check_fifo(unsigned vertices, BOOL drain);
+
 static BOOL scene(void)
 {
     static const WORD reference[] = {
@@ -493,11 +496,19 @@ static BOOL scene(void)
     if (!grLfbUnlock(WRITE_BUFFER, BACK) || grLfbUnlock(WRITE_BUFFER, BACK)) return FALSE;
     grColorCombine(1, 0, 0, 0, FALSE);
     tile(2, 0xff0000ff);
+    // Glide 3 flushes between the initial strip and its continuation.
+#ifdef RS_GLIDE3
+    if (scanout_test && !check_fifo(3, FALSE)) return FALSE;
+#else
+    if (scanout_test && !check_fifo(6, FALSE)) return FALSE;
+#endif
     // Submit enough consecutive faces to also test the Metal path.
     for (unsigned i = 0; i < 8; ++i) {
         DWORD color = (i & 1 ? 0xff0000 : 0) | (i & 2 ? 0xff00 : 0) | (i & 4 ? 0xff : 0);
         tile(24 + i, color | 0xff000000);
+        if (scanout_test && i == 5 && !check_fifo(36, FALSE)) return FALSE;
     }
+    if (scanout_test && !check_fifo(0, TRUE)) return FALSE;
     grSstOrigin(1);
     draw(3, 0xffffffff, 0, 1, 0, 0, TRUE);
     grSstOrigin(0);

@@ -908,7 +908,7 @@ Metal の結果が反映される前の行を読めることが分かりまし�
 
 - Glide 2 の `grSstVideoLine`、`grSstVRetraceOn` は仮想画面の行番号と帰線の有無を返します。
   `grSstStatus` の第 6 ビットは帰線中に 0 になり、ほかに表示中のページ、
-  処理中のフラグと切り替え待ちの枚数を返します。FIFO の空きは固定値です。
+  処理中のフラグと切り替え待ちの枚数を返します。
   `grBufferNumPending` は背面バッファが 1 枚なので 0 または 1 です。
 - Glide 3 の `grGet` で処理中のフラグと切り替え待ちの枚数を取得できます。
   [GR_VIDEO_POSITION](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/cvg/glide3/src/diget.c#L680-L691)
@@ -926,6 +926,29 @@ Metal の結果が反映される前の行を読めることが分かりまし�
 640×480 では同期の基準となる表示 1 回と、同じ間隔の表示 12 回を 1 組にして、
 間隔を 1、2、3、4、0、1 と変えます。Mac 側の通常版の試験では
 `--glide-scanout` を指定します。走査の検査後に従来の三角形と画素の照合も行います。
+
+### 送信待ちの描画データを調べる
+
+Glide 2 と 3 の [`grCheckForRoom`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide2x/cvg/glide/src/gglide.c#L1897-L1905)
+は要求バイト数にヘッダー 4 バイトを足して、DLL の頂点配列に入るかを確かめます。
+入らない場合は、それまでの頂点を一度送り出します。以後の描画も 512 三角形ごとに分割できます。
+負数は無視します。この呼び出しでページを交換することはありません。
+
+- RS では、[頂点配列](../../Guest/Windows2000/Glide/draw.inc)の送信待ちの
+  頂点 1 個を 32 ビット 8 個分として Memory FIFO の使用量に換算します。
+  追加のテクスチャ座標と霧の別配列は含みません。PCI FIFO は常に空き 63 とします。
+  実機のバス転送時間や Metal の実行時間は表しません。
+- Glide 2 の `grSstStatus` は [Voodoo2 の status レジスタ](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=29)
+  に合わせてビット 12〜27 に 65,535 から使用量を引いた値を入れます。未送信の頂点があれば
+  処理中のビットも立ちます。読み取った分を送り出すので、続けて状態を調べると空きが戻ります。
+- Glide 3 の [`grGet(GR_FIFO_FULLNESS, 8, values)`](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/cvg/glide3/src/diget.c#L400-L409)
+  は 32 ビット整数 2 個を返します。後の値は使用量、先の値は使用量の 256 倍に
+  使用量を 256 で割った整数部分を足したものです。長さが違う要求では頂点を送り出しません。
+
+Windows 2000 の RS-GPU 0.7.45 で CPU 描画、0.8.77 で Metal を使い、
+各環境で Glide 3 の `/history` と Glide 2 の `/scanout` を続けて実行しました。
+小さな要求と大きな要求、送信前後の値を調べ、両環境とも 12 画面、491,520 画素が一致しました。
+各 1,020 三角形で描画拒否と再実行は 0 件でした。
 
 ### Glide 3 で画面の切り替え履歴を読む
 

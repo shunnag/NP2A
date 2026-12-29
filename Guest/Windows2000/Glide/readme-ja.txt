@@ -114,7 +114,8 @@ Glide 2 と 3 の /gamma ではガンマ補正と元の描画色を検査しま�
 Glide 2 と 3 の /lod ではミップレベルの補正、切り替え、4×4 ディザを検査します。
 対応する Mac 版と RS-GPU 0.8.19 以降が必要です。
 例  A:\RSGLTEST.EXE /lod
-Glide 2 と 3 の /scanout では走査位置と画面の切り替え間隔を検査します。
+Glide 2 と 3 の /scanout では走査位置と画面の切り替え間隔に加えて、
+grCheckForRoom と送信待ちの頂点数に応じた FIFO の値を検査します。
 対応する Mac 版と RS-GPU 0.8.24 以降が必要です。
 例  A:\RSGL3TST.EXE /scanout
 Glide 3 の /history は直近 8 回のバッファ交換の垂直同期間隔も検査します。

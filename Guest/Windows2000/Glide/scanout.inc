@@ -1,6 +1,21 @@
 /* Full-screen timing for the application-local Glide adapter.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 
+#include "fifo.h"
+
+_Static_assert(sizeof g.list <= 65535 * sizeof(DWORD), "Glide memory FIFO capacity");
+
+#ifndef RS_GLIDE21
+void WINAPI grCheckForRoom(int bytes)
+{
+    if (!g.dev || !g.used || g.lost || g.locked) return;
+    unsigned space = sizeof g.list - g.used * sizeof g.list[0];
+    // A large request drains pending vertices once. Future primitives
+    // are already split at the batch boundary by emit().
+    if (glide_fifo_needs_room(space, bytes)) flush();
+}
+#endif
+
 static unsigned display_sample(void)
 {
     if (!g.dev || g.lost) return 0;
@@ -61,14 +76,15 @@ void WINAPI grSstIdle(void)
 
 unsigned WINAPI grSstStatus(void)
 {
-    // Submit software batches on the first query, so a polling caller
-    // can make progress without issuing any further draws.
+    // Sample before draining the queue. A polling caller can then
+    // observe a pending batch and make progress without another draw.
+    unsigned fifo = glide_fifo_status(g.used * (sizeof g.list[0] / sizeof(DWORD)));
     if (g.used || g.scene) end_scene();
     unsigned sample = display_sample();
     unsigned pending = !!(sample & RS8_GLIDE_PENDING);
     unsigned visible = !pending ? g.page : g.page ? g.page - 1 : g.pp.BackBufferCount;
-    // Command FIFOs have room. VRETRACE is active low on the SST.
-    return 0x0ffff03fu | ((sample & RS8_GLIDE_BLANK) ? 0 : 1u << 6) |
+    // VRETRACE is active low on the SST.
+    return fifo | ((sample & RS8_GLIDE_BLANK) ? 0 : 1u << 6) |
            ((sample & RS8_GLIDE_BUSY) ? (1u << 9) | (1u << 7) : 0) |
            (visible << 10) | (pending << 28);
 }
