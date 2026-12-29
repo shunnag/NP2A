@@ -1607,6 +1607,7 @@ int main(void)
     for (unsigned i = 0; i < 8; ++i) mesh_alpha_perspective(true, i & 1, i & 2, i & 4, true);
     puts("RS-GPU perspective alpha, D16 and D24S8: fixed and programmable vertices agree with replay");
     mesh_adjacent_mips();
+    for (unsigned i = 0; i < 8; ++i) mesh_program_mips(i & 3, i & 4);
     for (unsigned n = 1; n <= 4; n *= 2)
         for (unsigned i = 0; i < POLE_PROGRAMS; ++i) {
             mesh_helper_poles(i, false, n);

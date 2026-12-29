@@ -228,6 +228,83 @@ static void perspective_mips(unsigned sampler, unsigned mip, bool replay, bool c
     free(d.gpu);
 }
 
+// A short texture span riding on a large wrap offset straddles the
+// nearest-mip boundary. Exercise the indexed ps_1_1 cache with either
+// winding, equal W and varying W, and striped levels. Red labels the
+// level and the other channels record the filtered position.
+static void mesh_program_mips(unsigned unit, bool replay)
+{
+    if (!replay && !rs8_metal_alpha_supported()) return;
+    enum { N = 32, C = 8, F = C*C, W = C*N };
+    typedef struct { float x, y, z, w, u, v; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
+    RS8Packet q = {.op = RS8_VS_DRAW | RS8_D24S8, .version = RS8_VERSION_XRGB,
+        .cards = 1, .size = sizeof q, .width = W, .height = W,
+        .vertices = 0x100000, .bytes = 3*F*sizeof(Vertex), .stride = sizeof(Vertex), .fvf = 3,
+        .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = F,
+        .style = {.z = 1, .write_z = 1, .compare_z = 8, .shade = 2, .cull = 1}};
+    RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+    *vs = (RS8VSCode){.input = {4, (16<<8)+2}, .size = 6,
+        .code = {1, 0xc00f0000, 0x90e40000, 1, 0xe00f0000 + unit, 0x90e40001}};
+    RS8PSCode fn = {.size = 5, .code = {66, 0xb00f0000 + unit, 1, 0x800f0000, 0xb0e40000 + unit}};
+    RS8PSState ps = {0};
+    assert(rs8_ps_decode(&ps.program, &fn));
+    RS8Image image = {.width = 64, .height = 64, .format = RS8_8888};
+    unsigned at = XPDM_HEAP;
+    for (unsigned n = 64; n; n >>= 1) {
+        assert(rs8_append_level(&image, at, n*4));
+        unsigned color = 0xff000000u | (image.levels << 16);
+        for (unsigned j = 0; j < n*n; ++j)
+            d.pixels[at/4+j] = color | ((j & 1) ? 0xffff : 0);
+        at += n*n*4;
+    }
+    ps.map[unit].face[0] = image;
+    ps.map[unit].stage = (RS8Stage){.u = 1, .v = 1, .min = 2, .mag = 2, .mip = 2};
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < F; ++i) for (unsigned j = 0; j < 3; ++j) {
+        float w = j == 1 && (i & 2) ? 2.f : 1.f;
+        float x = (i%C)*N + (j == 1 ? 31 : 1);
+        float y = (i/C)*N + (j == 2 ? 31 : 1);
+        // The two affine slopes are 42/30 and 43/30 texels per pixel.
+        // A neighbouring pair of rounded coordinates can lose this distinction.
+        float u = (i & 4 ? 4096.f : -4096.f) + (j == 1 ? (i & 8 ? 43.f : 42.f)/64 : 0.f);
+        // Clip half the triangles at near or far Z, retaining the test pixel.
+        float z = j == 2 && (i & 16) ? (i & 32 ? -.875f : 2.25f) : .5f;
+        ((Vertex *)input)[3*i+j] = (Vertex){(x*2/W-1)*w, (1-y*2/W)*w, z*w, w, u, .5f};
+        ix[3*i+j] = 3*i + (j && (i&1) ? 3-j : j);
+    }
+    RS8Target gpu, cpu;
+    assert(rs8_target(&gpu,NULL,1,&d,&q) && rs8_target(&cpu,NULL,1,&ref,&q));
+    unsigned cached = rs8_metal_alpha_hits(true);
+    assert(rs8_mesh_program(&d, &gpu, &t, &bind, &ps));
+    assert(rs8_queue.materials == 1 && rs8_queue.mesh_bytes);
+    RS8Queue copy = rs8_queue;
+    copy.view[0] = cpu.view[0];
+    assert(rs8_mesh_recover(&copy, 0));
+    RS8Stats before = rs8_stats;
+    mesh_error = replay;
+    rs8_flush();
+    mesh_error = false;
+    assert(rs8_stats.replays == before.replays + replay && rs8_stats.refused == before.refused);
+    if (rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(true) == cached + 1);
+    for (unsigned i = 0; i < F; ++i) {
+        if (i & 2) continue;
+        unsigned k = (i/C*N+5)*cpu.view[0].stride + i%C*N + 5;
+        assert(((cpu.view[0].xrgb[k] >> 16) & 255) == (i & 8 ? 2u : 1u));
+    }
+    assert(!memcmp(d.gpu, ref.gpu, ND2_GPU_BYTES));
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+    free(ref.gpu);
+}
+
 // Two indexed triangles agree on UV along the diagonal, but their
 // slopes differ. Each 2x2 quad straddling the edge must extend the
 // current face to the helper lanes instead of using its neighbour's UV.

@@ -112,6 +112,23 @@ static bool rs8_mesh_snapshot(ND2 *d, uint8_t *dst, const RS8Packet *q, unsigned
     return true;
 }
 
+// For an indexed pixel program the cache already stores the clipped
+// vertices for D24. Choose the coordinates that need their exact weights
+// once per draw. Projected textures take the separate projected path.
+static unsigned rs8_mesh_program_coords(const RS8PSState *ps)
+{
+    if (!ps || ps->model20) return 0;
+    if (ps->program.phase14) return ps->program.coords & 63u;
+    unsigned coords = 0;
+    for (unsigned j = 0; j < 4; ++j) {
+        if (!(ps->program.samples & (1u << j))) continue;
+        const RS8PSMap *map = ps->map + j;
+        if (!map->depth && map->face[0].levels > 1 && (map->stage.mip & 3u) == 2)
+            coords |= 1u << j;
+    }
+    return coords;
+}
+
 // Both vertex paths use the same checked index range and immutable
 // snapshot. The programmable path fetches only declared DWORD fields.
 static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *t,
@@ -179,6 +196,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     if (binding) {
         *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
                            .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog == 1};
+        u->sampled = rs8_mesh_program_coords(ps);
         rs8_mesh_draws[i].program = a->mesh_bytes + 1;
         memcpy(data + a->mesh_bytes, &vs, sizeof vs);
         a->mesh_bytes += extra;

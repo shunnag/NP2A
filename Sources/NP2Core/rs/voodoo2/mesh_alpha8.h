@@ -443,8 +443,9 @@
         if (k.y >= k.z) return fma(c-b, k.z, fma(a-b, k.x, b));
         return fma(b-c, k.y, fma(a-c, k.x, c));
     }
-    inline void sampleProgram(thread RS8PSUV *q, thread uint &depth, thread const VSOutput &v,
-                         constant Material &m, uint coords, device const ProgramVertex *src, device const uint *indices,
+    inline void sampleProgram(thread RS8PSUV *q, thread uint &depth, thread VSOutput &v,
+                         constant Material &m, thread Gradients &g,
+                         device const ProgramVertex *src, device const uint *indices,
                          device const RS8MeshState *state) {
         AlphaVertex a = src[indices[0]].base, b = src[indices[1]].base, c = src[indices[2]].base;
         // Reuse the UV fields for barycentric coordinates in the
@@ -458,20 +459,23 @@
         float3 w;
         float inverse;
         if (!alphaWeights(a, b, c, state[v.material].viewport, v.depthRange, point, m,
-                          depth, true, e, w, inverse, nullptr) || !indexedPS14 || any(e < 0)) return;
+                          depth, true, e, w, inverse, nullptr) || indexedPS20 || any(e < 0)) return;
+        uint coords = state[v.material].sampled;
+        if (!coords) return;
         float4 r = float4(gradientReciprocal(a.position.w), gradientReciprocal(b.position.w),
                           gradientReciprocal(c.position.w), 0.f);
         float2 u = float2(b.grid - a.grid) * (1.f / 256.f);
         float2 t = float2(c.grid - a.grid) * (1.f / 256.f);
         uint2 xy = uint2(v.position.xy);
-        float4 step = rs8_quad_steps(xy.x, xy.y, float4(w, 0.f), r, u.x, u.y, t.x, t.y, 65536.f * inverse);
-        if (xy.x & 1u) step.xy = -step.xy;
-        if (xy.y & 1u) step.zw = -step.zw;
         bool affine = r.x == r.y && r.y == r.z;
+        float4 step = !indexedPS14 && affine ? float4(t.y, -u.y, -t.x, u.x) * (65536.f * inverse) :
+            rs8_quad_steps(xy.x, xy.y, float4(w, 0.f), r, u.x, u.y, t.x, t.y, 65536.f * inverse);
+        if (indexedPS14 && (xy.x & 1u)) step.xy = -step.xy;
+        if (indexedPS14 && (xy.y & 1u)) step.zw = -step.zw;
         if (!affine) w *= r.xyz;
         float d = w.x + w.y + w.z;
         if (!(d > 0.f)) return;
-        for (uint j = 0; j < 6; ++j) {
+        for (uint j = 0; j < (indexedPS14 ? 6u : 4u); ++j) {
             if (!(coords & (1u << j))) continue;
             float4 v0 = src[indices[0]].t[j], v1 = src[indices[1]].t[j], v2 = src[indices[2]].t[j];
             float4 x = v0, y = v1, z = v2;
@@ -487,6 +491,16 @@
             float4 p = w.x * x + w.y * y + w.z * z;
             if (!affine) p = projectedDivide(p, d);
             p = select(p, x, (x == y) & (x == z));
+            if (!indexedPS14) {
+                // Subtracting rounded samples can change the nearest
+                // mip. Derive both axes directly from this triangle.
+                float4 grad = rs8_quad_gradient(step, x.xy, y.xy, z.xy);
+                if (j == 0) { g.a = grad; v.t0 = p; }
+                else if (j == 1) { g.b = grad; v.t1 = p; }
+                else if (j == 2) { g.c = grad; v.t2 = p; }
+                else { g.d = grad; v.t3 = p; }
+                continue;
+            }
             // As in rs8_ps14_coord, preserve constant components and
             // derive both helpers from this triangle, even at an edge.
             q[0].t[j] = p;
@@ -499,5 +513,5 @@
     @"device const ProgramVertex *vertices [[buffer(4), function_constant(cachedProgram)]], "
     @"device const uint *indices [[buffer(5), function_constant(cachedProgram)]], "
     @"device const RS8MeshState *state [[buffer(8), function_constant(cachedProgram)]],\n"
-    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, z, v, m, ps->program.coords, vertices, indices + 3u*face, state);\n"
+    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, z, v, m, g, vertices, indices + 3u*face, state);\n"
     @"#else\n#define PROGRAM_COORDS\n#define PROGRAM_SAMPLE\n#endif\n"
