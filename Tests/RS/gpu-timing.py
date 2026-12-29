@@ -341,9 +341,16 @@ images = quality(stills, changes)
 assert [x["frame"] for x in images["images"]] == list(changes)
 assert [x["draws"] for x in images["images"]] == [90] * 4
 assert images["check_pixels"] and "late_60" not in images and "average_fps" not in images
+assert images["boundaries"] == "display_modes"
+assert quality(stills, {}) == dict(images, boundaries="scene_ends")
 assert quality(stills, {**changes, 12: 2})["refused"] == 2
 assert quality(stills[:-1] + [dict(stills[-1], replays=1)], changes)["replays"] == 1
 for rows, boundaries in [(stills[:-1], changes), (stills[1:], changes),
+                         (stills[:-1], {}), (stills[1:], {}), (stills[1:]+stills[:1], {}),
+                         (stills[:8], {}), (stills + [dict(stills[-1], frame=17, ends=25)], {}),
+                         (stills[:7] + [dict(stills[7], frame=9)] + stills[8:], {}),
+                         (stills[:5] + [dict(stills[5], ends=10)] + stills[6:], {}),
+                         (stills[:3] + [dict(stills[3], width=800)] + stills[4:], {}),
                          (stills, {**changes, 13: 0}), (stills, {4: 0, 8: 0, 12: 0}),
                          (stills, {4: 0, 9: 0, 12: 0, 16: 0}), (data, modes),
                          ([dict(row, bpp=16) for row in stills], changes),

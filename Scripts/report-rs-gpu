@@ -364,19 +364,27 @@ def suite_2001(data, modes, selected=None):
 def quality_2001(data, modes):
     """Identify the four isolated SE image tests. Stills have no FPS."""
     names = ("Car Chase", "Dragothic", "Lobby", "Nature")
-    if len(modes) != len(names) or not data or data[0]["frame"] != 1 or len(data) not in modes:
+    # If the Windows desktop already matches the benchmark mode, there
+    # may be no mode change. Each loading sequence and its single still
+    # start with a double EndScene. Check the entire pattern below.
+    stops = sorted(modes)
+    if not modes:
+        markers = [i + 1 for i, f in enumerate(data)
+                   if f["ends"] - (data[i-1]["ends"] if i else 0) == 2]
+        stops = markers[1::2]
+    if not data or data[0]["frame"] != 1 or len(stops) != len(names) or stops[-1] != len(data):
         raise ValueError("expected four complete image tests from a fresh SE run")
     first = 0
     images = []
-    for name, stop in zip(names, sorted(modes)):
-        # One loading sequence and one double-End image per display mode.
+    for name, stop in zip(names, stops):
+        # Reject any extra scene, missing load, gap or partial mode journal.
         if not first + 3 <= stop <= len(data):
             raise ValueError(f"incomplete image test for {name}")
         ends = data[first - 1]["ends"] if first else 0
         for i in range(first, stop):
             f = data[i]
             expected = 2 if i in (first, stop - 1) else 1
-            if (f["ends"] - ends != expected or
+            if (f["frame"] != i + 1 or f["ends"] - ends != expected or
                     (f["width"], f["height"], f["bpp"], f["flip"]) != (1024, 768, 32, 1)):
                 raise ValueError(f"ambiguous image boundary or unexpected mode for {name}")
             ends = f["ends"]
@@ -387,7 +395,8 @@ def quality_2001(data, modes):
                        "direct": image["direct"] - previous["direct"]})
         first = stop
     return {"images": images, "replays": data[-1]["replays"],
-            "refused": max(data[-1]["refused"], *modes.values()), "check_pixels": True}
+            "refused": max([data[-1]["refused"], *modes.values()]), "check_pixels": True,
+            "boundaries": "display_modes" if modes else "scene_ends"}
 
 
 def observe_delivery(lines, journal):
