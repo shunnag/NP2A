@@ -738,6 +738,7 @@ with TemporaryDirectory() as folder:
     valid_black = log.with_suffix(".black.json")
     assert app["options"]([*base_args, "--black-log", str(valid_black)]).black_log == valid_black
     default = app["options"](base_args)
+    assert not default.clone_only and app["options"]([*base_args, "--clone-only"]).clone_only
     assert default.playback_timeout is None and default.timeout == 720
     slow = app["options"]([*base_args, "--playback-timeout", "2400"])
     assert slow.playback_timeout == 2400 and slow.timeout == 2460

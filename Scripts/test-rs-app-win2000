@@ -1384,7 +1384,10 @@ def playback(args, binary, path, profile=None):
     base.mkdir()
     result.mkdir()
     disk = base / ("system" + args.disk.suffix.lower())
-    SETUP["duplicate_hdi"](args.disk, disk)
+    try:
+        SETUP["duplicate_hdi"](args.disk, disk, clone_only=args.clone_only)
+    except OSError as exc:
+        raise SystemExit(f"Could not prepare the temporary disk: {exc}") from exc
     legacy = args.compare_app is not None and args.display == "native"
     cmd = [binary, "--selftest", result, "--playback-only", "--core", "pc9821",
            "--hdd", disk, "--frames", str(args.frames)]
@@ -1729,6 +1732,7 @@ def options(argv=None, *, training=False):
                    help="four normal-speed boots with 86 audio in candidate/reference/reference/candidate order")
     p.add_argument("--expect-size", type=screen_size, metavar="WIDTHxHEIGHT",
                    help="require this framebuffer size at the last capture (every 3000 frames for --compare-app)")
+    p.add_argument("--clone-only", action="store_true", help="require a macOS filesystem clone for each test disk")
     p.add_argument("--disk", "--hdi", type=Path, required=True, help="powered-off test HDI or NHD")
     p.add_argument("--mode", choices=("auto", "portable", "hvf", "tso", "turbo"), default="auto",
                    help="require the selected engine to run, without a fallback")

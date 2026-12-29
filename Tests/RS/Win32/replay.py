@@ -2,11 +2,14 @@
 """Exercise the Windows replay verifier without a guest disk or an installed OS.
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
+import errno
 from pathlib import Path
 import re
 import runpy
 import struct
+import sys
 import tempfile
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -48,6 +51,38 @@ def storage_inputs():
         duplicate = driver["SETUP"]["duplicate_hdi"]
         copy = Path(folder, "複製 1.hdi")
         path.chmod(0o400)
+        # Strict mode stops before a full copy, including when the
+        # source and the temporary directory are on different volumes.
+        def cross_device(*_):
+            raise OSError(errno.EXDEV, "simulated cross-device clone")
+        strict = Path(folder, "厳密な複製.hdi")
+        with patch.dict(duplicate.__globals__, {"clone_hdi": cross_device}):
+            try:
+                duplicate(path, strict, clone_only=True)
+            except OSError as exc:
+                assert exc.errno == errno.EXDEV
+            else:
+                raise SystemExit("Fell back to a full disk copy")
+        assert not strict.exists()
+        if sys.platform == "darwin":
+            try:
+                duplicate(path, strict, clone_only=True)
+            except OSError as exc:
+                if exc.errno != errno.ENOTSUP:
+                    raise
+            else:
+                assert strict.stat().st_mode & 0o777 == 0o600 and not strict.samefile(path)
+                assert strict.read_bytes() == path.read_bytes()
+                with strict.open("r+b") as f:
+                    f.write(b"copy")
+                assert path.read_bytes()[:4] == bytes(4)
+                assert path.stat().st_mode & 0o777 == 0o400
+                try:
+                    duplicate(path, strict, clone_only=True)
+                except FileExistsError:
+                    assert strict.read_bytes()[:4] == b"copy"
+                else:
+                    raise SystemExit("Overwrote a disk clone")
         duplicate(path, copy)
         assert copy.stat().st_mode & 0o777 == 0o600 and not path.samefile(copy)
         assert copy.read_bytes() == path.read_bytes()

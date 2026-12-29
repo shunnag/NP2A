@@ -32,14 +32,42 @@ USE_CLGD=false
 """
 
 
-def duplicate_hdi(source, target):
+def clone_hdi(source, target):
+    """Clone a regular disk on the same volume. Never fall back to copying data."""
+    if sys.platform != "darwin":
+        raise OSError("Disk cloning requires macOS and a volume supporting clones")
+    import ctypes
+    flags = stat.UF_IMMUTABLE | stat.SF_IMMUTABLE | stat.UF_APPEND | stat.SF_APPEND
+    clone = ctypes.CDLL(None, use_errno=True).fclonefileat
+    clone.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32]
+    clone.restype = ctypes.c_int
+    src = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(src)
+        if not stat.S_ISREG(info.st_mode) or info.st_flags & flags:
+            raise OSError("Cannot make a writable clone of this disk")
+        folder = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            # CLONE_NOOWNERCOPY keeps the test disk owned by the caller.
+            if clone(src, folder, os.fsencode(target.name), 2) != 0:
+                err = ctypes.get_errno()
+                raise OSError(err, os.strerror(err), str(target))
+        finally:
+            os.close(folder)
+    finally:
+        os.close(src)
+
+
+def duplicate_hdi(source, target, *, clone_only=False):
     """Give a test boot a private, writable disk in its new temporary directory."""
     if os.path.lexists(target):
         raise FileExistsError(target)
     # macOS cp -c uses copy-on-write when possible and falls back to a
     # normal copy across volumes. Do not propagate flags that constrain a
     # writable test disk or prevent the temporary directory being removed.
-    if sys.platform == "darwin" and not source.stat().st_flags & (
+    if clone_only:
+        clone_hdi(source, target)
+    elif sys.platform == "darwin" and not source.stat().st_flags & (
             stat.UF_IMMUTABLE | stat.SF_IMMUTABLE | stat.UF_APPEND | stat.SF_APPEND):
         subprocess.run(["/bin/cp", "-c", source.absolute(), target.absolute()], check=True)
     else:

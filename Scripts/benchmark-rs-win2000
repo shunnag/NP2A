@@ -275,13 +275,13 @@ def run_guest(tmp, binary, fd, args, *, lab_window=0):
         if lab_window:
             boot, repeat, expected, idle = 1100, "lab", args.cpus, lab_window
         else:
-            SETUP["duplicate_hdi"](args.hdi, vm / "system.hdi")
+            SETUP["duplicate_hdi"](args.hdi, vm / "system.hdi", clone_only=args.clone_only)
             boot, repeat, expected, idle = args.boot_frames, args.repeat, args.expected, args.idle_frames
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("NP2A_TEST_", "NP2A_RS_"))}
         env.update(NP2A_RS_ENGINE="portable" if args.portable else "auto", NP2A_RS_STATS="1")
         if bus:
-            SETUP["duplicate_hdi"](args.data_hdi, vm / "data.hdi")
+            SETUP["duplicate_hdi"](args.data_hdi, vm / "data.hdi", clone_only=args.clone_only)
             env["NP2A_TEST_DATA"] = bus
         if args.serial:
             env["NP2A_RS_SMP"] = "serial"
@@ -453,6 +453,7 @@ def balanced_order(rounds):
 
 def main(argv=None, *, instrument=None):
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--clone-only", action="store_true", help="require a macOS filesystem clone for each test disk")
     p.add_argument("--hdi", type=Path, required=True, help="powered-off test HDI, copied before each boot")
     p.add_argument("--cpus", type=int, choices=(1, 2, 4, 8), required=True,
                    help="check your edition first (Professional supports up to two)")

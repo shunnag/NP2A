@@ -2014,6 +2014,13 @@ Scripts/build-rs-voodoo2 --d3d9 --llvm-mingw "$LLVM_MINGW" --output "$WORK/rsdx9
 
 ## Mac側でも表示を確認する
 
+空き容量が少ないときは、次の例に `--clone-only` を追加できます。
+`Scripts/test-rs-app-win2000` と `Scripts/benchmark-rs-win2000` で使えます。
+macOS がシステムディスクや追加ディスクをクローンできなければ、その試験の起動前に停止します。
+別のボリュームから全体をコピーすることはありません。元のディスクと試験用の一時領域は
+同じ APFS ボリュームに置いてください。クローン作成後に Windows が書き換える部分や、
+ログ、画面の記録には空き容量が必要です。
+
 ```sh
 Scripts/test-rs-app-win2000 --app out/NP2A-RS.app --disk "$DISK" \
     --display rs-gpu --pci --memory-mb 256 --cpu-multiplier 96 \
