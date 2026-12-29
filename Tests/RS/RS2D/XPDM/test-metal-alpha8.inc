@@ -452,17 +452,19 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
 }
 
 // The right-hand clipping plane crosses two edges of each thin strip.
-// MOV oT5, v1 and TEXLD r0, t5 exercise the last ps_1_4 coordinate.
-static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws, bool depth)
+// Exercise the last coordinate in both ps_1_4 and ps_2_0.
+enum ClipProgram { CLIP_PS14, CLIP_PS20, CLIP_QUAD };
+static void mesh_clipped_program(enum ClipProgram shader, bool replay, bool disabled, unsigned draws, bool depth)
 {
     if (!rs8_metal_alpha_supported()) return;
+    bool sm2 = shader != CLIP_PS14;
     enum { W = 256, F = 64, STRIDE = 24 };
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
              .gpu = calloc(1, ND2_GPU_BYTES)};
     ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
     assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
-    RS8Packet q = {.op = RS8_PS14_DRAW | RS8_D24S8, .version = RS8_VERSION_XRGB,
+    RS8Packet q = {.op = (sm2 ? RS8_PS20_DRAW : RS8_PS14_DRAW) | RS8_D24S8, .version = RS8_VERSION_XRGB,
         .cards = 1, .size = sizeof q, .width = W, .height = W,
         .vertices = 0x100000, .bytes = 3*F*STRIDE, .stride = STRIDE,
         .indices = 0x110000, .index_stride = 6, .primitive = RS8_SINGLE, .count = F, .fvf = 3,
@@ -472,12 +474,43 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws, bool d
     RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
     *vs = (RS8VSCode){.input = {4,(16<<8)+2}, .size = 6, .code = {
         1,0xc00f0000,0x90e40000, 1,0xe00f0005,0x90e40001}};
-    RS8PS14Code fn = {.size = 4, .code = {RS8_PS14, 66, 0x800f0000, 0xb0e40005}};
-    RS8PSState ps = {0};
-    assert(rs8_ps14_decode(&ps.program, &fn));
-    ps.map[0].face[0] = (RS8Image){.width = 64, .height = 1, .levels = 1, .format = RS8_8888,
+    RS8PS20State wide = {0};
+    RS8PSState *ps = &wide.base;
+    if (sm2) {
+        vs->code[4] = 0xe00f0007;
+        RS8PS20Info info;
+        if (shader == CLIP_QUAD) {
+            // Scale |DSY(DSX(U))| to expose the fourth lane. Add a
+            // nonzero floor to distinguish an uncovered sample.
+            const unsigned code[] = {
+                0x0200001f, 0x80000000, 0xb00f0007,
+                0x0200005b, 0x800f0000, 0xb0e40007,
+                0x0200005c, 0x800f0001, 0x80e40000,
+                0x02000023, 0x800f0001, 0x80e40001,
+                0x04000004, 0x800f0800, 0x80e40001, 0xa0000000, 0xa0550000};
+            assert(rs8_ps20_stream(&info, wide.inst, code, sizeof code / 4, 2));
+            assert(info.dependent == RS8_PS2A_QUAD);
+            wide.constants[0] = (RS8Color){24.f, .125f, 0.f, 0.f};
+        } else {
+            RS8PS20Code fn = {.size = 13, .code = {
+                0x0200001f, 0x80000000, 0xb00f0007, 0x0200001f, 0x90000000, 0xa00f0800,
+                0x03000042, 0x800f0000, 0xb0e40007, 0xa0e40800, 0x02000001, 0x800f0800, 0x80e40000}};
+            assert(rs8_ps20_decode(&info, wide.inst, &fn));
+        }
+        assert(info.coords == (1u << 7));
+        wide.helpers = info.dependent;
+        wide.outputs = info.outputs;
+        ps->model20 = 1;
+        ps->program.count = info.count;
+        ps->program.coords = info.coords;
+        ps->program.samples = info.samples;
+    } else {
+        RS8PS14Code fn = {.size = 4, .code = {RS8_PS14, 66, 0x800f0000, 0xb0e40005}};
+        assert(rs8_ps14_decode(&ps->program, &fn));
+    }
+    ps->map[0].face[0] = (RS8Image){.width = 64, .height = 1, .levels = 1, .format = RS8_8888,
                                   .offset = {XPDM_HEAP}, .pitch = {256}};
-    ps.map[0].stage = (RS8Stage){.u = 1, .v = 1, .min = 1, .mag = 1, .mip = 1};
+    ps->map[0].stage = (RS8Stage){.u = 1, .v = 1, .min = 1, .mag = 1, .mip = 1};
     for (unsigned i = 0; i < 64; ++i) d.pixels[XPDM_HEAP/4+i] = 0xff000000u | (i+1) * 0x030203u;
     uint16_t *ix = (uint16_t *)(input + 0x10000);
     for (unsigned i = 0; i < F; ++i) for (unsigned j = 0; j < 3; ++j) {
@@ -497,7 +530,7 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws, bool d
     assert(rs8_target(&gpu,NULL,1,&d,&q) && rs8_target(&cpu,NULL,1,&ref,&q));
     unsigned cached = rs8_metal_alpha_hits(true);
     rs8_metal_alpha_disable(disabled);
-    for (unsigned i = 0; i < draws; ++i) assert(rs8_mesh_program(&d, &gpu, &t, &bind, &ps));
+    for (unsigned i = 0; i < draws; ++i) assert(rs8_mesh_program(&d, &gpu, &t, &bind, ps));
     assert(rs8_queue.materials == draws && rs8_queue.mesh_bytes);
     assert(rs8_queue.mesh_slots == 3u * F * RS8_ALPHA_PROGRAM_SLOTS * draws);
     RS8Queue copy = rs8_queue;
@@ -512,8 +545,8 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws, bool d
     if (disabled) {
         assert(rs8_metal_alpha_hits(true) == cached);
     } else {
-        assert(rs8_metal_alpha_hits(true) == cached + draws);
         assert(!memcmp(d.gpu,ref.gpu,ND2_GPU_BYTES));
+        assert(rs8_metal_alpha_hits(true) == cached + draws);
     }
     // With caching disabled the device may interpolate across a
     // different diagonal. Still require coverage and successful output.
@@ -524,11 +557,13 @@ static void mesh_clipped_ps14(bool replay, bool disabled, unsigned draws, bool d
         assert((cpu.view[0].d24s8[at] != 0) == (depth && visible));
         if (visible) {
             ++hits;
-            colors |= 1u << (cpu.view[0].xrgb[at] & 31u);
+            colors |= 1u << ((cpu.view[0].xrgb[at] >> 16) & 31u);
             if (disabled) assert((!depth || gpu.view[0].d24s8[at]) && gpu.view[0].xrgb[at]);
         }
     }
-    assert(hits == 21696 && colors == UINT32_MAX);
+    assert(hits == 21696);
+    if (shader == CLIP_QUAD) assert(__builtin_popcount(colors) >= 4);
+    else assert(colors == UINT32_MAX);
     free(input);
     free(d.pixels);
     free(d.gpu);

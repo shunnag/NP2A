@@ -117,7 +117,9 @@ static bool rs8_mesh_snapshot(ND2 *d, uint8_t *dst, const RS8Packet *q, unsigned
 // once per draw. Projected textures take the separate projected path.
 static unsigned rs8_mesh_program_coords(const RS8PSState *ps)
 {
-    if (!ps || ps->model20) return 0;
+    if (!ps) return 0;
+    // Shader model 3 uses the projected path with a separate signature.
+    if (ps->model20) return ps->model20 == 1 ? ps->program.coords & ((1u << RS8_PS20_COORDS) - 1) : 0;
     if (ps->program.phase14) return ps->program.coords & 63u;
     // A dependent read can use a source register with no texture bound.
     unsigned coords = ps->legacy_steps ? ps->program.coords & 15u : 0;

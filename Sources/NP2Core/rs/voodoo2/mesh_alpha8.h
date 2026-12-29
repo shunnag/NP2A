@@ -523,7 +523,7 @@
         if (k.y >= k.z) return fma(c-b, k.z, fma(a-b, k.x, b));
         return fma(b-c, k.y, fma(a-c, k.x, c));
     }
-    inline void sampleProgram(thread RS8PSUV *q, thread uint &depth, thread VSOutput &v,
+    inline void sampleProgram(thread RS8PSUV *q, device const RS8PSState *ps, thread uint &depth, thread VSOutput &v,
                          constant Material &m, thread Gradients &g,
                          thread float4 &dzx, thread float4 &dzy, thread float4 &dwx, thread float4 &dwy,
                          device const ProgramVertex *src, device const uint *indices,
@@ -538,7 +538,7 @@
         float3 w;
         float inverse;
         if (!alphaWeights(a, b, c, state[v.material].viewport, v.depthRange, point, m,
-                          depth, m.s.z == 1, e, w, inverse, nullptr, cuts, v.material, face) || indexedPS20 || any(e < 0)) return;
+                          depth, m.s.z == 1, e, w, inverse, nullptr, cuts, v.material, face) || any(e < 0)) return;
         uint coords = state[v.material].sampled;
         if (!coords) return;
         float4 r = float4(gradientReciprocal(a.position.w), gradientReciprocal(b.position.w),
@@ -547,14 +547,24 @@
         float2 t = float2(c.grid - a.grid) * (1.f / 256.f);
         uint2 xy = uint2(v.position.xy);
         bool affine = r.x == r.y && r.y == r.z;
-        float4 step = !indexedPS14 && affine ? float4(t.y, -u.y, -t.x, u.x) * (65536.f * inverse) :
+        bool lanes = indexedPS14 || indexedPS20;
+        float4 step = !lanes && affine ? float4(t.y, -u.y, -t.x, u.x) * (65536.f * inverse) :
             rs8_quad_steps(xy.x, xy.y, float4(w, 0.f), r, u.x, u.y, t.x, t.y, 65536.f * inverse);
-        if (indexedPS14 && (xy.x & 1u)) step.xy = -step.xy;
-        if (indexedPS14 && (xy.y & 1u)) step.zw = -step.zw;
+        if (lanes && (xy.x & 1u)) step.xy = -step.xy;
+        if (lanes && (xy.y & 1u)) step.zw = -step.zw;
         if (!affine) w *= r.xyz;
         float d = w.x + w.y + w.z;
         if (!(d > 0.f)) return;
-        for (uint j = 0; j < (indexedPS14 ? 6u : 4u); ++j) {
+        // Nested derivatives need the opposite corner of the same
+        // quad. With perspective its denominator differs from both
+        // axial neighbours, including at the projection pole.
+        bool diagonal = indexedPS20 &&
+            (reinterpret_cast<device const RS8PS20State *>(ps)->helpers & RS8_PS2A_QUAD);
+        float2 corner = 0.f;
+        if (diagonal)
+            corner = affine ? step.xy + step.zw :
+                rs8_quad_corner(xy.x, xy.y, float4(w, 0.f), r, u.x, u.y, t.x, t.y, 65536.f * inverse);
+        for (uint j = 0; j < (indexedPS20 ? 8u : indexedPS14 ? 6u : 4u); ++j) {
             if (!(coords & (1u << j))) continue;
             float4 v0 = src[indices[0]].t[j], v1 = src[indices[1]].t[j], v2 = src[indices[2]].t[j];
             float4 x = v0, y = v1, z = v2;
@@ -570,7 +580,7 @@
             float4 p = w.x * x + w.y * y + w.z * z;
             if (!affine) p = projectedDivide(p, d);
             p = select(p, x, (x == y) & (x == z));
-            if (!indexedPS14) {
+            if (!lanes) {
                 // Subtracting rounded samples can change the nearest
                 // mip. Derive both axes directly from this triangle.
                 float4 grad = rs8_quad_gradient(step, x.xy, y.xy, z.xy);
@@ -588,10 +598,11 @@
                 continue;
             }
             // As in rs8_ps14_coord, preserve constant components and
-            // derive both helpers from this triangle, even at an edge.
+            // derive all helpers from this triangle, even at an edge.
             q[0].t[j] = p;
             q[1].t[j] = p + (step.x * (y-x) + step.y * (z-x));
             q[2].t[j] = p + (step.z * (y-x) + step.w * (z-x));
+            if (diagonal) q[3].t[j] = p + (corner.x * (y-x) + corner.y * (z-x));
         }
     }
     )
@@ -600,5 +611,5 @@
     @"device const uint *indices [[buffer(5), function_constant(cachedProgram)]], "
     @"device const RS8MeshState *state [[buffer(8), function_constant(cachedProgram)]], "
     @"device const uint *cuts [[buffer(9), function_constant(cachedProgram)]],\n"
-    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, z, v, m, g, dzx, dzy, dwx, dwy, vertices, indices + 3u*face, state, cuts, face);\n"
+    @"#define PROGRAM_SAMPLE if (cachedProgram) sampleProgram(q, ps, z, v, m, g, dzx, dzy, dwx, dwy, vertices, indices + 3u*face, state, cuts, face);\n"
     @"#else\n#define PROGRAM_COORDS\n#define PROGRAM_SAMPLE\n#endif\n"

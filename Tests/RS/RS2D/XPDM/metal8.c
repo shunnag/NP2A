@@ -1753,14 +1753,16 @@ int main(void)
     mesh_alpha_capacity(true);
     if (rs8_metal_alpha_supported()) assert(rs8_metal_special_hits() > alpha_start);
     mesh_sparse_snapshot();
-    mesh_clipped_ps14(false, false, 1, true);
-    mesh_clipped_ps14(false, false, 1, false);
-    mesh_clipped_ps14(false, true, 1, true);
-    mesh_clipped_ps14(true, false, 1, true);
-    mesh_clipped_ps14(true, false, 1, false);
+    for (unsigned shader = CLIP_PS14; shader <= CLIP_QUAD; ++shader) {
+        for (unsigned depth = 0; depth <= 1; ++depth) {
+            mesh_clipped_program(shader, false, false, 1, depth);
+            mesh_clipped_program(shader, true, false, 1, depth);
+        }
+    }
+    mesh_clipped_program(CLIP_PS14, false, true, 1, true);
     // Just beyond the old 16 MiB limit. Every T5 draw must retain
     // the same depth plane, including the last 192 vertices.
-    mesh_clipped_ps14(false, false, 456, true);
+    mesh_clipped_program(CLIP_PS14, false, false, 456, true);
     puts("RS-GPU ps_1_4: clipped T5, D24, large batch and recovery OK");
     mesh_clipped_colour(false);
     mesh_clipped_colour(true);
