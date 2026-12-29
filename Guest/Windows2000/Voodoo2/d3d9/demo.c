@@ -17,7 +17,7 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
+static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
 static BOOL autogen, volume_formats, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
@@ -151,6 +151,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 
 #include "dynamic.inc"
 #include "surface.inc"
+#include "yuv.inc"
 #include "render.inc"
 #include "ps13.inc"
 #include "ps14.inc"
@@ -252,7 +253,7 @@ static BOOL check(unsigned pass)
             else if (pass == SIX) rgb = six_color(x, y);
             else if (pass == SHADER14) rgb = shader14_color(x, y);
             else if (pass == SHADER13) rgb = shader13_color(x, y);
-            else if (pass == SURFACE) rgb = stretched_color(x, y);
+            else if (pass == SURFACE) rgb = yuv_test ? yuv_color(x, y) : stretched_color(x, y);
             else if (pass == RT_TEXTURE) rgb = rt_color(x, y);
             else if (pass == RT_ALPHA) rgb = alpha_color(x);
             else if (pass == DYNAMIC) rgb = dynamic_color(x, y);
@@ -320,6 +321,15 @@ static BOOL mode(IDirect3D9 *api)
         if (bits == 32) TRY("Check ARGB blend", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
             pp.BackBufferFormat, usage, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8));
     }
+    if (yuv_test) for (unsigned i = 0; i < 2; ++i) {
+        D3DFORMAT format = i ? D3DFMT_UYVY : D3DFMT_YUY2;
+        TRY(i ? "Check UYVY" : "Check YUY2", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
+            pp.BackBufferFormat, 0, D3DRTYPE_SURFACE, format));
+        TRY(i ? "Convert UYVY" : "Convert YUY2", IDirect3D9_CheckDeviceFormatConversion(api, 0,
+            D3DDEVTYPE_HAL, format, pp.BackBufferFormat));
+        if (bits == 32) TRY("Convert YUV to ARGB", IDirect3D9_CheckDeviceFormatConversion(api, 0,
+            D3DDEVTYPE_HAL, format, D3DFMT_A8R8G8B8));
+    }
     if (p8_test) for (unsigned i = 0; i < 2; ++i) {
         D3DFORMAT format = i ? D3DFMT_A8P8 : D3DFMT_P8;
         TRY(i ? "A8P8" : "P8", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
@@ -386,6 +396,14 @@ static BOOL mode(IDirect3D9 *api)
         if (!mrt_pass(pp.BackBufferFormat)) return FALSE;
         release_mrt();
         release_surfaces();
+    }
+    if (yuv_test) for (unsigned i = 0; i < 2; ++i) {
+        if (!pump(FALSE)) return fail("Cancelled");
+        if (!yuv_pass(i != 0) || !check(SURFACE)) return FALSE;
+        release_surfaces();
+        TRY("Present YUV", IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL));
+        ++frames;
+        Sleep(160);
     }
     if (surfaces) {
         if (!pump(FALSE)) return fail("Cancelled");
@@ -535,9 +553,9 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Present", IDirect3DDevice9_Present(dev, NULL, NULL, NULL, NULL));
         ++frames;
 #ifdef RS9_HOLD_LAST
-        unsigned total = MODES * (count - start + surfaces + rtt);
+        unsigned total = MODES * (count - start + surfaces + 2*yuv_test + rtt);
         total += separate_alpha * (MODES / 2);
-        unsigned reads = surfaces * MODES + (rtt + separate_alpha) * (MODES / 2);
+        unsigned reads = (surfaces + yuv_test) * MODES + (rtt + separate_alpha) * (MODES / 2);
         if (mrt) reads += 4 * MODES;
         if (fprt) reads += 6 * MODES;
         if (frames == total && samples == total * SIDE * SIDE + reads * 64 * 64) pump(TRUE);
@@ -700,6 +718,10 @@ void start(void)
         if (!lstrcmpiA(p+1, "/fprt") || !lstrcmpiA(p+1, "/fprtsw")) {
             fprt = fptex = TRUE;
             software = !lstrcmpiA(p+1, "/fprtsw");
+        }
+        if (!lstrcmpiA(p+1, "/yuv") || !lstrcmpiA(p+1, "/yuvsw")) {
+            yuv_test = TRUE;
+            software = !lstrcmpiA(p+1, "/yuvsw");
         }
         if (!lstrcmpiA(p+1, "/p8") || !lstrcmpiA(p+1, "/p8sw")) {
             p8_test = ps20 = TRUE;
@@ -914,6 +936,7 @@ void start(void)
                       pixel_fog_test ? "\r\nZ/W pixel fog, 49152 samples" :
                       fpmrt ? "\r\nMixed FP16 and FP32 render targets and write masks" :
                       fprt ? "\r\nFP16 and FP32 render targets and texture sampling" :
+                      yuv_test ? "\r\nYUY2/UYVY to RGB and ARGB, point and linear" :
                       p8_test ? "\r\nP8/A8P8, palette switches, updates, alpha, filtering, mips and PS2" :
                       cxv8u8 ? "\r\nCxV8U8, signed UV, filtered normals, cube, volume and mips" :
                       snorm ? "\r\n10- and 16-bit SNORM, signs, alpha, cube, volume and mips" :

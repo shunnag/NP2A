@@ -214,6 +214,18 @@ with TemporaryDirectory() as folder:
                     assert calls != count and "Incomplete RS8 draw stream" in str(error)
                 else:
                     assert calls == count
+    base_log = "RS8 ends=24 draws=48 batches=24 metal=96 direct=0 replays=0 replayed=0 refused=0\n"
+    counts = "RS8 YUV yuy2=27 uyvy=27 linear=24\n"
+    for stream in (base_log, base_log + counts * 2, base_log + counts.replace("27", "26", 1),
+                   base_log + counts.replace("uyvy=27", "uyvy=28"), base_log + counts.replace("24", "23"),
+                   base_log.replace("ends=24", "ends=25") + counts, base_log + counts):
+        (path / "log").write_text(stream)
+        try:
+            app["check_raster"](path, 0, "metal", d3d9=True, yuv=True)
+        except SystemExit as error:
+            assert stream != base_log + counts and "Incomplete" in str(error)
+        else:
+            assert stream == base_log + counts
     for mode, target in (("unorm", (72, 432, 864)), ("snorm", (78, 264, 528)), ("cx", (78, 156, 312)),
                          ("p8", (30, 240, 480)),
                          ("fptex", (78, 720, 1440)), ("fprt", (114, 792, 1584)), ("fpmrt", (90, 792, 1584))):
@@ -889,6 +901,8 @@ with TemporaryDirectory() as folder:
     cx = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-cx"])
     assert cx.rsdx9_mode == "cx" and not cx.rsdx9_sw and not cx.rsdx9_ddi9
     p8 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-p8", "--rsdx9-sw"])
+    yuv = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-yuv", "--rsdx9-sw"])
+    assert yuv.rsdx9_mode == "yuv" and yuv.rsdx9_sw and not yuv.rsdx9_surfaces and not yuv.rsdx9_ddi9
     assert p8.rsdx9_mode == "p8" and p8.rsdx9_sw and not p8.rsdx9_palette and not p8.rsdx9_ddi9
     assert snorm.rsdx9_mode == "snorm" and snorm.rsdx9_sw and not snorm.rsdx9_ddi9
     rt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-fprt"])
@@ -1159,6 +1173,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-mrt"], b"--rsdx9-mrt requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--rsdx9-unorm"], b"--rsdx9-unorm requires"),
+        (["--rsdx9-yuv"], b"--rsdx9-yuv requires"),
         (["--rsdx9-p8"], b"--rsdx9-p8 requires"),
         (["--rsdx9-cx"], b"--rsdx9-cx requires"),
         (["--rsdx9-snorm"], b"--rsdx9-snorm requires"),
@@ -1227,6 +1242,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-unorm", "--rsdx9-channels"], b"--rsdx9-unorm requires"),
+        (["--rsdx9-yuv", "--rsdx9-p8"], b"--rsdx9-yuv requires"),
+        (["--rsdx9-yuv", "--rsdx9-surfaces"], b"--rsdx9-yuv requires"),
         (["--rsdx9-p8", "--rsdx9-palette"], b"--rsdx9-p8 requires"),
         (["--rsdx9-p8", "--rsdx9-cx"], b"--rsdx9-p8 requires"),
         (["--rsdx9-cx", "--rsdx9-snorm"], b"--rsdx9-cx requires"),

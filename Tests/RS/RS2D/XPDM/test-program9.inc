@@ -89,7 +89,7 @@ static ND2Rect last_rect9;
 static unsigned rect_count9;
 static BOOL rectangle9(const ND2Rect *q)
 {
-    assert(q->size == sizeof *q && q->version == ND2_RECT_VERSION);
+    assert(q->size == sizeof *q && (q->version == ND2_RECT_VERSION || nd2_rect_yuv(q->version)));
     last_rect9 = *q;
     ++rect_count9;
     return TRUE;
@@ -211,8 +211,8 @@ static void test_blits9(void)
         assert(SEND9(upload) && copies9[0].in_pitch == 640*step);
         transfers9 = 0;
         if (step == 4) {
-            // Equal pitches do not imply equal formats. No format
-            // conversion is advertised for either blit operation.
+            // Equal pitches do not imply equal formats. RGB blits
+            // do not convert between XRGB and ARGB.
             f.argb = TRUE;
             assert(keep_color9(&f, 12, VID, 64*step, 64, 64, RS8_8888, FALSE));
             assert(!SEND9(upload) && !transfers9 && !SEND9(blit));
@@ -224,6 +224,43 @@ static void test_blits9(void)
             assert(keep_color9(&f, 12, VID, 64*step, 64, 64, RS8_X8888, FALSE));
             assert(!SEND9(upload) && !transfers9 && !SEND9(blit));
         }
+        // A packed 4:2:2 source stays at two bytes per pixel when
+        // drawing to XRGB or ARGB. Preserve odd crop coordinates.
+        DWORD video[] = {0x10051, 17, 1,3,61,61,0, 12, 1,1,63,63,0, 2};
+        DWORD base = VID + 0x20000;
+        assert(!keep_color9(&f, 17, base, 136, 64, 64, ND2_RECT_YUY2, TRUE));
+        f.yuv_blit = TRUE;
+        assert(!keep_color9(&f, 17, base, 136, 64, 64, ND2_RECT_YUY2, FALSE));
+        assert(!keep_color9(&f, 17, base, 136, 63, 64, ND2_RECT_YUY2, TRUE));
+        assert(!keep_color9(&f, 17, base, 124, 64, 64, ND2_RECT_YUY2, TRUE));
+        assert(!keep_color9(&f, 17, 0, 136, 64, 64, ND2_RECT_YUY2, TRUE));
+        assert(!SEND9(video));
+        for (unsigned i = 0; i < 2; ++i) {
+            DWORD format = i ? ND2_RECT_UYVY : ND2_RECT_YUY2;
+            assert(keep_color9(&f, 17, base, 136, 64, 64, format, TRUE));
+            assert(!target9(&f, SET_TARGET9, 0, 17) && !select_target8(&f, 17, 0));
+            assert(SEND9(video) && last_rect9.version == format && last_rect9.bits == step*8 &&
+                   last_rect9.operation == ND2_RECT_LINEAR && last_rect9.source.x == 1 &&
+                   last_rect9.source.y == 3 && last_rect9.source.pitch == 136 &&
+                   last_rect9.source.base == base && last_rect9.color == (60 | 58<<16));
+            video[7] = 15;
+            video[13] = 0;
+            assert(SEND9(video) && last_rect9.version == format && last_rect9.operation == ND2_RECT_POINT);
+            video[7] = 17;
+            assert(!SEND9(video));
+            video[7] = 12;
+            video[13] = 2;
+        }
+        f.yuv_blit = FALSE;
+        assert(!SEND9(video));
+        f.yuv_blit = TRUE;
+        surface8(&f, 12)->sample_type = 2;
+        assert(!SEND9(video));
+        surface8(&f, 12)->sample_type = 0;
+        assert(keep_color9(&f, 17, VID, 136, 64, 64, ND2_RECT_YUY2, TRUE) && !SEND9(video));
+        assert(!keep_color9(&f, 17, base, 136, 65, 64, ND2_RECT_UYVY, TRUE) && !surface8(&f,17));
+        assert(keep_color9(&f, 17, base, 136, 64, 64, ND2_RECT_UYVY, TRUE));
+        assert(keep_surface8(&f, 17, base, 64*step, 64, 64, FALSE) && !surface8(&f,17)->yuv);
         release_staging9(&local);
         assert(!staged_count9 && !SEND9(upload));
 #undef SEND9

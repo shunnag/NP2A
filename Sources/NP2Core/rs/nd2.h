@@ -84,7 +84,7 @@ enum { ND2_FEATURE_TAG4 = 0x52340000, ND2_GLIDE_AUX_ALPHA = 1,
        ND2_MATRIX_PALETTE = 2, ND2_VERTEX_TWEEN = 4, ND2_TEXTURE_BLEND = 8,
        ND2_TEXTURE_INPUTS = 16, ND2_PREMODULATE = 32, ND2_WIDE_UNORM = 64, ND2_WIDE_SNORM = 128,
        ND2_GLIDE_RANGE = 256, ND2_CXV8U8 = 512, ND2_GLIDE_HISTORY = 1024,
-       ND2_TEXTURE_PALETTE = 2048, ND2_GLIDE_STATS = 4096 };
+       ND2_TEXTURE_PALETTE = 2048, ND2_GLIDE_STATS = 4096, ND2_YUV_BLIT = 8192 };
 
 static inline bool nd2_features4(uint32_t value, uint32_t bits)
 {
@@ -230,6 +230,7 @@ typedef struct ND2 {
     bool counting_pixels;
     ND2PixelStats stats;
     uint32_t stats_starts, stats_reads; // diagnostic totals, independent of guest resets
+    uint32_t yuy2_blits, uyvy_blits, yuv_linear;
 } ND2;
 
 static inline void nd2_sync(ND2 *d)

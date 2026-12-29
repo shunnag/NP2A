@@ -310,6 +310,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->texture_inputs = primary->texture_inputs;
 #ifdef RS_XPDM_DDI9
         owner->indexed_textures = primary->indexed_textures;
+        owner->yuv_blit = primary->yuv_blit;
 #endif
         owner->lines = primary->lines;
         owner->polygon_fill = primary->polygon_fill;
@@ -506,8 +507,11 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                     !(flags & (DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE)))
                     keep_color9(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, format, FALSE);
             } else if (primary && primary->ddi9 && (flags & DDSCAPS_OFFSCREENPLAIN) && !(flags & DDSCAPS_TEXTURE)) {
-                keep_color9(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight,
-                            local_format(primary, s), TRUE);
+                DWORD format = local_format(primary, s);
+#ifdef RS_XPDM_DDI9
+                if (local_yuv9(s)) format = g->ddpfSurface.dwFourCC;
+#endif
+                keep_color9(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, format, TRUE);
             }
             Surface8 *p = surface8(owner, handle);
             if (p && sample_type8(s) && !(flags & DDSCAPS_FRONTBUFFER)) {

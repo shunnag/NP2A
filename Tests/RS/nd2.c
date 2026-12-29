@@ -1120,18 +1120,51 @@ static unsigned reference_texel(const uint8_t *p, unsigned bytes)
     return color;
 }
 
-static void dd_stretch(unsigned bits)
+static void dd_stretch(unsigned bits, unsigned yuv)
 {
     enum { IN = 84, OUT = 88, SIZE = 16 * OUT };
     unsigned bytes = bits / 8;
     uint8_t *heap = (uint8_t *)pixels + ND2_DD_FIRST;
     uint8_t src[IN*16], expected[SIZE];
     for (unsigned i = 0; i < sizeof src; ++i) src[i] = (uint8_t)(i * 37 + i/3);
+    // BT.601 golden pairs in Y0, U, Y1, V order, then opaque ARGB.
+    // Include studio black and white, primaries, headroom and clipping.
+    static const uint32_t pairs[][6] = {
+        {16, 128, 235, 128, 0xff000000u, 0xffffffffu},
+        {81, 90, 145, 240, 0xffff0000u, 0xffff4a4au},
+        {145, 54, 41, 34, 0xff00ff01u, 0xff008600u},
+        {41, 240, 210, 110, 0xff0000ffu, 0xffc5c5ffu},
+        {0, 128, 255, 128, 0xff000000u, 0xffffffffu},
+        {32, 65, 200, 169, 0xff540a00u, 0xffffcd57u},
+        {233, 66, 117, 219, 0xffffcb80u, 0xffff4400u},
+        {127, 201, 101, 32, 0xff00b3ffu, 0xff0094f6u},
+        {112, 0, 163, 255, 0xffff3b00u, 0xffff7600u},
+        {7, 255, 251, 0, 0xff002cf6u, 0xff45ffffu}
+    };
+    uint8_t decoded[IN*16] = {0};
+    if (yuv) {
+        assert(!device.gpu);
+        device.gpu = calloc(1, ND2_GPU_BYTES);
+        assert(device.gpu && nd2_features4(get(ND2_GPU_FEATURES4), ND2_YUV_BLIT));
+        for (unsigned y = 0; y < 16; ++y) for (unsigned x = 0; x < 10; ++x) {
+            const uint32_t *pair = pairs[(x + 3*y) % 10];
+            for (unsigned i = 0; i < 4; ++i)
+                src[IN*y + x*4 + i] = (uint8_t)pair[i ^ (yuv == ND2_RECT_UYVY)];
+            memcpy(decoded + IN*y + x*8, pair+4, 8);
+        }
+    }
     memcpy(heap, src, sizeof src);
     ND2Rect q = {ND2_RECT_VERSION, sizeof q, ND2_RECT_PROBE, bits, 0, 0, 0,
                  {ND2_DD_FIRST+sizeof src, OUT, 20, 16, 3, 1}, {ND2_DD_FIRST, IN, 19, 16, 2, 3}};
     device.texture_epoch = 123;
     assert(rectangle(q) == ND2_OK && device.texture_epoch == 123 && !device.dirty);
+    if (yuv) {
+        device.yuy2_blits = device.uyvy_blits = device.yuv_linear = 0;
+        q.version = yuv;
+        q.source.width = 20;
+        q.source.x = 3; // The first sampled pixel shares chroma with the pixel outside the crop.
+    }
+    unsigned refbits = yuv ? 32 : bits, step = refbits/8;
     const unsigned sizes[] = {1,2,3,5,8,12};
     for (unsigned i = 0; i < 6; ++i) for (unsigned j = 0; j < 6; ++j)
     for (unsigned a = 0; a < 6; ++a) for (unsigned b = 0; b < 6; ++b)
@@ -1145,28 +1178,30 @@ static void dd_stretch(unsigned bits)
         memset(heap + sizeof src, 0x5a, SIZE);
         for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x) {
             double u = (x+.5)*w/q.width, v = (y+.5)*h/q.height;
-            const uint8_t *origin = src + 3*IN + 2*bytes;
+            const uint8_t *origin = (yuv ? decoded : src) + 3*IN + q.source.x*step;
             unsigned value = 0;
-            if (!linear) value = reference_texel(origin + (unsigned)v*IN + (unsigned)u*bytes, bytes);
+            if (!linear) value = reference_texel(origin + (unsigned)v*IN + (unsigned)u*step, step);
             else {
                 u = u < .5 ? 0 : u > w-.5 ? w-1 : u-.5;
                 v = v < .5 ? 0 : v > h-.5 ? h-1 : v-.5;
                 unsigned left = (unsigned)u, top = (unsigned)v;
                 u -= left;
                 v -= top;
-                for (unsigned shift = 0; shift < bits;) {
-                    unsigned n = bits == 32 ? 8 : shift == 5 ? 6 : 5;
+                for (unsigned shift = 0; shift < refbits;) {
+                    unsigned n = refbits == 32 ? 8 : shift == 5 ? 6 : 5;
                     double result = 0;
                     for (unsigned k = 0; k < 4; ++k) {
                         unsigned dx = k&1, dy = k>>1;
-                        const uint8_t *p = origin + (top+dy)*IN + (left+dx)*bytes;
-                        unsigned channel = (reference_texel(p,bytes) >> shift) & ((1u << n)-1);
+                        const uint8_t *p = origin + (top+dy)*IN + (left+dx)*step;
+                        unsigned channel = (reference_texel(p,step) >> shift) & ((1u << n)-1);
                         result += channel * (dx ? u : 1-u) * (dy ? v : 1-v);
                     }
                     value |= (unsigned)(result+.50000001) << shift;
                     shift += n;
                 }
             }
+            if (yuv && bits == 16)
+                value = ((value >> 19) & 31)*2048 + ((value >> 10) & 63)*32 + ((value >> 3) & 31);
             memcpy(expected+(y+1)*OUT+(x+3)*bytes, &value, bytes);
         }
         assert(rectangle(q) == ND2_OK && !device.dirty && !device.texture_epoch);
@@ -1179,6 +1214,19 @@ static void dd_stretch(unsigned bits)
     BAD_SCALE(color, (14u << 16) | 1); BAD_SCALE(source.base, ND2_DD_END-4);
     BAD_SCALE(target.base, ND2_DD_FIRST); BAD_SCALE(target.base, ND2_DD_FIRST+4);
     BAD_SCALE(target.x, UINT32_MAX); BAD_SCALE(source.pitch, 1); BAD_SCALE(width, UINT32_MAX);
+    if (yuv) {
+        BAD_SCALE(version, yuv ^ 1); BAD_SCALE(operation, ND2_RECT_FILL); BAD_SCALE(operation, ND2_RECT_COPY);
+        BAD_SCALE(source.base, 0); BAD_SCALE(source.width, 19); BAD_SCALE(source.pitch, 36);
+        device.scan_base = q.source.base;
+        assert(rectangle(q) == ND2_INVALID);
+        device.scan_base = 0;
+        free(device.gpu);
+        device.gpu = NULL;
+        assert(rectangle(q) == ND2_INVALID);
+        assert(device.yuy2_blits == (yuv == ND2_RECT_YUY2 ? 2592u : 0u));
+        assert(device.uyvy_blits == (yuv == ND2_RECT_UYVY ? 2592u : 0u) && device.yuv_linear == 1296);
+        printf("YUV %.4s: 2592 scaled crops, padding and %u-bit conversion OK\n", (char *)&yuv, bits);
+    }
 #undef BAD_SCALE
     assert(device.texture_epoch == 7 && !memcmp(heap, src, sizeof src) &&
            !memcmp(heap+sizeof src, expected, SIZE));
@@ -1258,7 +1306,9 @@ static void dd_rectangles(unsigned bits)
     put(24, bits == 16 ? ND2_RGB565 : 1);
     assert(get(16) == bits);
     device.dirty = device.resized = false;
-    dd_stretch(bits);
+    dd_stretch(bits, 0);
+    dd_stretch(bits, ND2_RECT_YUY2);
+    dd_stretch(bits, ND2_RECT_UYVY);
     fp_rectangles();
     device.written = 0;
     enum { ROW = 96, ROWS = 16, N = ROW * ROWS };

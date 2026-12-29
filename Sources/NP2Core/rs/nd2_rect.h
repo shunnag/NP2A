@@ -9,10 +9,18 @@ enum {
     // Local floating-point surfaces only. bits is an RS8 format ID,
     // and FILL carries the original D3DCOLOR independent of scanout.
     ND2_RECT_FLOAT = 0x10001,
+    // Input FOURCC identifies a packed 4:2:2 source. The destination
+    // remains RGB and bits always describes the output pixel.
+    ND2_RECT_YUY2 = 0x32595559, ND2_RECT_UYVY = 0x59565955,
     ND2_RECT_COPY = 1, ND2_RECT_FILL = 2,
     ND2_RECT_POINT = 3, ND2_RECT_LINEAR = 4, ND2_RECT_PROBE = 5,
     ND2_DD_FIRST = 3 * 1024 * 1024, ND2_DD_END = 64 * 1024 * 1024
 };
+
+static inline int nd2_rect_yuv(unsigned version)
+{
+    return version == ND2_RECT_YUY2 || version == ND2_RECT_UYVY;
+}
 
 typedef struct {
     unsigned base, pitch, width, height, x, y;

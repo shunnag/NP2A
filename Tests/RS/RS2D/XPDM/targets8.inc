@@ -58,7 +58,7 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
         if (f->surfaces == RS8_TARGETS) return FALSE;
         p = f->surface + f->surfaces++;
     }
-    *p = (Surface8){key, base, pitch, width, height, depth, FALSE, rs8_float_alpha(fp), 0, 0, fp};
+    *p = (Surface8){key, base, pitch, width, height, depth, FALSE, rs8_float_alpha(fp), 0, 0, fp, 0};
     return TRUE;
 }
 
@@ -90,6 +90,17 @@ static DWORD target_format9(const Frame *f, DWORD fp)
 static BOOL keep_color9(Frame *f, DWORD key, DWORD base, DWORD pitch, DWORD width, DWORD height,
                         DWORD format, BOOL plain)
 {
+    if (nd2_rect_yuv(format)) {
+        if (!key) return FALSE;
+        // These are input-only 16 bpp surfaces, independent of the
+        // display depth. Do not let a reused handle retain its old role.
+        release_surface8(f, key, 0);
+        if (!plain || !f->yuv_blit || (width & 1) || f->surfaces == RS8_TARGETS ||
+            !heap_valid(base, width, height, pitch, 2)) return FALSE;
+        f->surface[f->surfaces++] = (Surface8){.key=key, .base=base, .pitch=pitch, .width=width,
+                                               .height=height, .plain=TRUE, .yuv=format};
+        return TRUE;
+    }
     if (rs8_float_bytes(format)) {
         if (!keep_format9(f, key, base, pitch, width, height, FALSE, format)) return FALSE;
         surface8(f, key)->plain = plain;

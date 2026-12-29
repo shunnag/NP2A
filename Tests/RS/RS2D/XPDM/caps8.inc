@@ -64,6 +64,9 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     if (enumerate && cxv8u8_9()) ++formats_offered;
     unsigned normals = formats_offered;
     if (enumerate && indexed_textures9()) formats_offered += 2;
+    unsigned indexed = formats_offered;
+    BOOL yuv = enumerate && yuv_available9();
+    if (yuv) formats_offered += 2;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -369,7 +372,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
-        if (format > normals) {
+        if (format > indexed) {
+            f.dwFourCC = args[4] == indexed ? ND2_RECT_YUY2 : ND2_RECT_UYVY;
+            f.dwOperations = D3DFORMAT_OP_OFFSCREENPLAIN | D3DFORMAT_OP_CONVERT_TO_ARGB;
+        } else if (format > normals) {
             f.dwFourCC = args[4] == normals ? P8_9 : A8P8_9;
             f.dwOperations = D3DFORMAT_OP_TEXTURE;
         } else if (format > previous) {
@@ -424,7 +430,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
 #ifdef RS_XPDM_DDI9
         // On entry the first DWORD of the union contains dwDXVersion.
         // Older runtimes request the same formats through GetDriverInfo2.
-        if (primary && primary->ddi9 && args[5] >= 0x900 && format != d24x8) {
+        if (primary && primary->ddi9 && args[5] >= 0x900 && format != d24x8 && format <= indexed) {
             // GET_FORMAT also enumerates D16 and optionally D24S8 before
             // the channel textures. Their indices are not RS8 formats.
             unsigned image = format > normals ? RS8_P8 + args[4] - normals :
@@ -443,6 +449,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                     f.dwOperations |= D3DFORMAT_OP_SRGBWRITE;
             }
             if (format == RS8_565 || format == RS8_X8888) f.dwOperations |= D3DFORMAT_OP_OFFSCREENPLAIN;
+            if (yuv && (format == RS8_565 || format == RS8_X8888 || (format == RS8_8888 && primary->argb)))
+                f.dwOperations |= D3DFORMAT_MEMBEROFGROUP_ARGB;
             if (format == RS8_8888 && primary->argb)
                 f.dwOperations |= D3DFORMAT_OP_SAME_FORMAT_UP_TO_ALPHA_RENDERTARGET | D3DFORMAT_OP_OFFSCREENPLAIN;
             if (format >= RS8_V8U8 && format <= RS8_X8L8V8U8) f.dwOperations |= D3DFORMAT_OP_BUMPMAP;

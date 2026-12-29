@@ -1,6 +1,7 @@
 /* NT5 HAL. Expose off-screen heap memory and report acceleration only
  * after a round trip through all started WDM devices.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include "nd2_rect.h"
 static void zero_bytes(void *p, unsigned n)
 {
     unsigned char *v = p;
@@ -43,6 +44,31 @@ static BOOL depth_format(const DDPIXELFORMAT *p)
 #ifdef RS_XPDM_DX8
 #include "images8.inc"
 #ifdef RS_XPDM_DDI9
+static BOOL yuv_available9(void)
+{
+    return primary && primary->yuv_blit && primary->registers &&
+           nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_YUV_BLIT);
+}
+
+static BOOL packed_yuv9(const DDPIXELFORMAT *format)
+{
+    return format->dwSize == sizeof *format && (format->dwFlags & ~DDPF_YUV) == DDPF_FOURCC &&
+           nd2_rect_yuv(format->dwFourCC);
+}
+
+static BOOL local_yuv9(PDD_SURFACE_LOCAL s)
+{
+    return (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) && packed_yuv9(&s->lpGbl->ddpfSurface);
+}
+
+static BOOL plain_yuv9(DWORD caps, DWORD width, DWORD height)
+{
+    return yuv_available9() && (caps & DDSCAPS_OFFSCREENPLAIN) &&
+           !(caps & (DDSCAPS_3DDEVICE | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER | DDSCAPS_FLIP |
+                     DDSCAPS_PRIMARYSURFACE | DDSCAPS_OVERLAY | DDSCAPS_NONLOCALVIDMEM)) &&
+           width && !(width & 1) && width <= XRES && height && height <= YRES;
+}
+
 static BOOL automatic9(PDD_SURFACE_LOCAL s);
 static DWORD cube_flags8(PDD_SURFACE_LOCAL s);
 static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format);
@@ -77,6 +103,8 @@ static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
     else if (s && (s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER))
         d->ddRVal = depth_format(&s->ddpfPixelFormat) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
 #ifdef RS_XPDM_DDI9
+    else if (s && packed_yuv9(&s->ddpfPixelFormat))
+        d->ddRVal = plain_yuv9(s->ddsCaps.dwCaps, s->dwWidth, s->dwHeight) ? DD_OK : DDERR_INVALIDPIXELFORMAT;
     else if (s && primary && primary->fp_targets &&
              (s->ddsCaps.dwCaps & (DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN)) &&
              !(s->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP)) &&
@@ -147,7 +175,13 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         }
         unsigned bytes = z ? g->ddpfSurface.dwZBufferBitDepth / 8 : (tex || display->bpp == 16 ? 2 : 4);
 #ifdef RS_XPDM_DDI9
-        if (!tex && !z && display->fp_targets && rs8_float_bytes(local_format(display, p))) {
+        if (local_yuv9(p)) {
+            if (!plain_yuv9(p->ddsCaps.dwCaps, g->wWidth, g->wHeight) || sample_type8(p)) {
+                d->ddRVal = DDERR_INVALIDPIXELFORMAT;
+                return DDHAL_DRIVER_HANDLED;
+            }
+            bytes = 2;
+        } else if (!tex && !z && display->fp_targets && rs8_float_bytes(local_format(display, p))) {
             if (sample_type8(p) || (p->ddsCaps.dwCaps & DDSCAPS_FLIP)) {
                 d->ddRVal = DDERR_INVALIDPIXELFORMAT;
                 return DDHAL_DRIVER_HANDLED;
@@ -308,6 +342,21 @@ static DWORD APIENTRY rs_lock(PDD_LOCKDATA d)
 {
 #ifdef RS_XPDM_DDI9
     PDD_SURFACE_LOCAL s = d->lpDDSurface;
+    if (d->bHasRect && s && s->lpGbl && (s->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) && local_yuv9(s)) {
+        // DirectDraw does not know the left offset of a FOURCC subrect.
+        PDD_SURFACE_GLOBAL g = s->lpGbl;
+        RECTL r = d->rArea;
+        d->ddRVal = DDERR_INVALIDPARAMS;
+        if (plain_yuv9(s->ddsCaps.dwCaps, g->wWidth, g->wHeight) &&
+            heap_valid(g->fpVidMem, g->wWidth, g->wHeight, g->lPitch, 2) &&
+            r.left >= 0 && r.right > r.left && (DWORD)r.right <= g->wWidth &&
+            r.top >= 0 && r.bottom > r.top && (DWORD)r.bottom <= g->wHeight &&
+            d->fpProcess >= 0x10000 && d->fpProcess <= 0x7fff0000u - VRAM) {
+            d->lpSurfData = (LPVOID)(d->fpProcess + g->fpVidMem + r.top*g->lPitch + 2*r.left);
+            d->ddRVal = DD_OK;
+        }
+        return DDHAL_DRIVER_HANDLED;
+    }
     if (d->bHasRect && s && s->lpGbl && (s->dwFlags & DDRAWISURF_HASPIXELFORMAT) &&
         (s->lpGbl->ddpfSurface.dwFlags & DDPF_FOURCC) &&
         (s->ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY |
@@ -498,8 +547,6 @@ static DWORD APIENTRY rs_flip_gdi(PDD_FLIPTOGDISURFACEDATA d)
     EngReleaseSemaphore(lock);
     return DDHAL_DRIVER_HANDLED;
 }
-#include "nd2_rect.h"
-
 static ND2Plane plane(PDD_SURFACE_GLOBAL g, RECTL crop)
 {
     return (ND2Plane){g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, crop.left, crop.top};
@@ -699,6 +746,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->wide_snorm = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_WIDE_SNORM);
     p->cxv8u8 = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_CXV8U8);
     p->indexed_textures = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_TEXTURE_PALETTE);
+    p->yuv_blit = p->ddi9 && nd2_features4(features4, ND2_YUV_BLIT);
     p->smooth_lines = nd2_features3(features3, ND2_LINES | ND2_SMOOTH_LINES);
 #endif
     p->raster = nd2_features(features, ND2_RASTER);

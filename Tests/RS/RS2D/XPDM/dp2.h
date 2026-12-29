@@ -100,12 +100,14 @@ typedef struct {
 #endif
 #endif
 #ifdef RS_XPDM_GPU
+#include "nd2_rect.h"
 enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
 enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2, SURFACE_D24X8 = 3 };
 typedef struct {
     DWORD key, base, pitch, width, height, depth;
     BOOL plain, alpha;
     DWORD sample_type, sample_base, fp;
+    DWORD yuv; // source FOURCC for a plain packed 4:2:2 surface
 } Surface8;
 typedef struct { DWORD type, color, z_rows; } Samples8;
 #endif
@@ -235,6 +237,7 @@ typedef struct {
     unsigned transform20[2], texture20[2][16];
     BOOL scissor;
     RS8Rect rect;
+    BOOL yuv_blit;
     DWORD surfaces;
     Surface8 surface[RS8_TARGETS];
 #ifdef RS_XPDM_PALETTE9

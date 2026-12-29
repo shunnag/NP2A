@@ -90,6 +90,8 @@ void nd2_destroy(ND2 *d)
     if (d->gpu_finish) d->gpu_finish();
     if (d->stats_starts && getenv("NP2A_RS_STATS"))
         fprintf(stderr, "RS8 Glide counters starts=%u reads=%u\n", d->stats_starts, d->stats_reads);
+    if ((d->yuy2_blits || d->uyvy_blits) && getenv("NP2A_RS_STATS"))
+        fprintf(stderr, "RS8 YUV yuy2=%u uyvy=%u linear=%u\n", d->yuy2_blits, d->uyvy_blits, d->yuv_linear);
     free(d->gpu);
     free(d->scratch);
     free(d->pixels);
@@ -756,8 +758,27 @@ static ScaleTap scale_tap(unsigned i, unsigned src, unsigned dest, bool linear)
     return (ScaleTap){x, x+1, n%d};
 }
 
-static unsigned scale_pixel(const uint8_t *row, unsigned x, unsigned bytes)
+// Packed 4:2:2 shares Cb/Cr between an even and an odd source pixel.
+// Locate the pair in the original row before applying the crop. Use
+// studio-range BT.601 and round once before RGB filtering.
+static inline unsigned yuv_channel(int v)
 {
+    return v <= 0 ? 0 : v >= 255*256 ? 255 : (unsigned)(v+128) >> 8;
+}
+
+static inline unsigned yuv_pixel(const uint8_t *row, unsigned x, unsigned version)
+{
+    const uint8_t *pair = row + (x & ~1u) * 2;
+    unsigned lane = version == ND2_RECT_UYVY;
+    int c = 298 * ((int)pair[2*(x&1) + lane] - 16);
+    int u = (int)pair[1-lane] - 128, v = (int)pair[3-lane] - 128;
+    return 0xff000000u | (yuv_channel(c + 409*v) << 16) |
+           (yuv_channel(c - 100*u - 208*v) << 8) | yuv_channel(c + 516*u);
+}
+
+static inline unsigned scale_pixel(const uint8_t *row, unsigned x, unsigned bytes, const ND2Rect *q)
+{
+    if (nd2_rect_yuv(q->version)) return yuv_pixel(row, q->source.x + x, q->version);
     unsigned v = 0;
     memcpy(&v, row + x*bytes, bytes);
     return v;
@@ -796,6 +817,8 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q, unsig
     bool linear = q->operation == ND2_RECT_LINEAR;
     bool fp = q->version == ND2_RECT_FLOAT;
     unsigned bytes = fp ? rs8_float_bytes(q->bits) : q->bits / 8, dx = 2*q->width, dy = 2*q->height;
+    bool yuv = nd2_rect_yuv(q->version);
+    unsigned bits = yuv ? 32 : q->bits;
     ScaleTap column[1024];
     for (unsigned x = 0; x < q->width; ++x) column[x] = scale_tap(x, sw, q->width, linear);
     for (unsigned y = 0; y < q->height; ++y) {
@@ -809,21 +832,22 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q, unsig
                 fp_scale(out + x*bytes, a, b, q, s, t, bytes);
                 continue;
             }
-            unsigned v = scale_pixel(a, s.first, bytes);
+            unsigned v = scale_pixel(a, s.first, bytes, q);
             if (s.weight || t.weight) {
-                unsigned p = v, r = scale_pixel(a, s.second, bytes);
-                unsigned u = scale_pixel(b, s.first, bytes), z = scale_pixel(b, s.second, bytes);
+                unsigned p = v, r = scale_pixel(a, s.second, bytes, q);
+                unsigned u = scale_pixel(b, s.first, bytes, q), z = scale_pixel(b, s.second, bytes, q);
                 v = 0;
                 // 255 * (2*1024) * (2*768) fits in a DWORD. Round once
                 // per channel, in the source's native 565 or XRGB range.
-                for (unsigned k = 0; k < q->bits;) {
-                    unsigned bits = bytes == 4 ? 8 : k == 5 ? 6 : 5, mask = (1u << bits) - 1;
+                for (unsigned k = 0; k < bits;) {
+                    unsigned width = bits == 32 ? 8 : k == 5 ? 6 : 5, mask = (1u << width) - 1;
                     unsigned top = ((p>>k)&mask)*(dx-s.weight) + ((r>>k)&mask)*s.weight;
                     unsigned bot = ((u>>k)&mask)*(dx-s.weight) + ((z>>k)&mask)*s.weight;
                     v |= ((top*(dy-t.weight) + bot*t.weight + dx*dy/2) / (dx*dy)) << k;
-                    k += bits;
+                    k += width;
                 }
             }
+            if (yuv && bytes == 2) v = ((v >> 8) & 0xf800) | ((v >> 5) & 0x7e0) | ((v >> 3) & 31);
             memcpy(out + x*bytes, &v, bytes);
         }
     }
@@ -841,7 +865,10 @@ static unsigned dd_rectangle(ND2 *d)
     ND2Rect q;
     if (!nd2_request(d, &q, sizeof q) || q.size != sizeof q) return INVALID;
     bool fp = q.version == ND2_RECT_FLOAT;
-    if (fp ? !d->gpu || !rs8_float_bytes(q.bits) : q.version != ND2_RECT_VERSION) return INVALID;
+    bool yuv = nd2_rect_yuv(q.version);
+    if (yuv) {
+        if (!d->gpu || (q.operation != ND2_RECT_POINT && q.operation != ND2_RECT_LINEAR)) return INVALID;
+    } else if (fp ? !d->gpu || !rs8_float_bytes(q.bits) : q.version != ND2_RECT_VERSION) return INVALID;
     if (q.operation == ND2_RECT_PROBE) return OK;
     if ((!fp && q.bits != (packed ? 16u : 32u)) || !q.width || !q.height ||
         !plane_bounds(d, &q.target, &q, w, h)) return INVALID;
@@ -867,11 +894,22 @@ static unsigned dd_rectangle(ND2 *d)
         ND2Rect crop = q;
         crop.width = q.color & 65535;
         crop.height = q.color >> 16;
+        if (yuv) {
+            if (src.base < ND2_DD_FIRST || (src.width & 1)) return INVALID;
+            crop.bits = 16;
+        }
         if (!crop.width || !crop.height || !plane_bounds(d, &src, &crop, w, h) ||
             (src.base < dst.base + dst.pitch * dst.height && dst.base < src.base + src.pitch * src.height))
             return INVALID;
-        unsigned from = src.base + src.y * src.pitch + src.x * step;
+        if (yuv && src.base < d->scan_base + w*h*step && d->scan_base < src.base + src.pitch*src.height)
+            return INVALID;
+        unsigned from = src.base + src.y * src.pitch + (yuv ? 0 : src.x * step);
         scale_rect(ram + top, ram + from, &q, crop.width, crop.height);
+        if (yuv) {
+            if (q.version == ND2_RECT_YUY2) ++d->yuy2_blits;
+            else ++d->uyvy_blits;
+            if (q.operation == ND2_RECT_LINEAR) ++d->yuv_linear;
+        }
     } else if (q.operation == ND2_RECT_FILL && fp) {
         uint8_t pixel[16];
         unsigned size = q.bits >= RS8_R32F ? 4 : 2;
@@ -1124,7 +1162,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         return d->gpu ? ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE |
                         ND2_VERTEX_TWEEN | ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS |
                         ND2_PREMODULATE | ND2_WIDE_UNORM | ND2_WIDE_SNORM | ND2_GLIDE_RANGE | ND2_CXV8U8 |
-                        ND2_TEXTURE_PALETTE | (d->output ? ND2_GLIDE_STATS : 0) |
+                        ND2_TEXTURE_PALETTE | (d->accelerate ? ND2_YUV_BLIT : 0) | (d->output ? ND2_GLIDE_STATS : 0) |
                         (d->output && d->display_clock ? ND2_GLIDE_HISTORY : 0) : 0;
     case ND2_GPU_FEATURES3: return d->gpu ? ND2_FEATURE_TAG3 | ND2_PS2A | ND2_PS2_STATIC |
                                           ND2_PS2_DYNAMIC | ND2_ANISOTROPY16 | ND2_TEXTURE_4K | ND2_PROJECTED | ND2_SM30 |

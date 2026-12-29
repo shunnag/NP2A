@@ -362,7 +362,7 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
     const BYTE *out = op == FILL9 ? p : p+24;
     Surface8 *dst = surface8(f, wide(out));
     RS8Rect a, b;
-    if (!dst || dst->depth || !crop9(&b, out+4, dst->width, dst->height)) return FALSE;
+    if (!dst || dst->depth || dst->yuv || !crop9(&b, out+4, dst->width, dst->height)) return FALSE;
     unsigned w = b.right-b.left, h = b.bottom-b.top;
     ND2Rect q = {ND2_RECT_VERSION, sizeof q, ND2_RECT_FILL, f->target.rgb565 ? 16u : 32u,
                  w, h, 0, plane9(dst,b), {0}};
@@ -397,6 +397,16 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         return TRUE;
     }
     const Surface8 *src = surface8(f, key);
+    if (src && src->yuv) {
+        if (!f->yuv_blit || !nd2_rect_yuv(src->yuv) || !src->plain || src->depth || src->sample_type ||
+            src->fp || dst->fp || dst->sample_type || dst->base == src->base ||
+            !crop9(&a, p+4, src->width, src->height)) return FALSE;
+        q.version = src->yuv;
+        q.source = plane9(src, a);
+        q.operation = flags == 2 ? ND2_RECT_LINEAR : ND2_RECT_POINT;
+        q.color = (a.right-a.left) | ((a.bottom-a.top) << 16);
+        return render_rect9(f, dst, src, &q);
+    }
     if (!src || src->depth || src->alpha != dst->alpha || src->fp != dst->fp || (src->fp && src->sample_type) ||
         !crop9(&a, p+4, src->width, src->height)) return FALSE;
     unsigned sw = a.right-a.left, sh = a.bottom-a.top;
