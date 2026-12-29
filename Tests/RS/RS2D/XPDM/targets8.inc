@@ -270,8 +270,13 @@ static BOOL target9(Frame *f, DWORD op, DWORD index, DWORD key)
     }
     if (op == SET_DEPTH9) f->pending_depth = key;
     else {
+        // NT5 repeats SETRENDERTARGET2 after a flip. flip_target has
+        // already advanced the logical back buffer. An explicit API
+        // SetRenderTarget also sends VIEWPORTINFO, ZRANGE and SCISSOR,
+        // even if the application reselects that same surface.
+        BOOL changed = key != f->pending_color;
         f->pending_color = key;
-        if (p) {
+        if (p && (changed || p->width != f->packet.width || p->height != f->packet.height)) {
             f->tl.x = f->tl.y = 0;
             f->tl.width = f->packet.width = p->width;
             f->tl.height = f->packet.height = p->height;

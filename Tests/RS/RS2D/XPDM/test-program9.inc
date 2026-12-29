@@ -1538,6 +1538,34 @@ static void test_targets9(void)
     assert(!RT9(0x10055, 1, 31) && !RT9(0x10055, 4, 0) && RT9(0x10055, 1, 0));
     assert(!RT9(0x10055, 0, 12) && !RT9(0x10056, 31));
     assert(!f.pending_target && !RT9(0x10056, 25));
+    // NT5 can reissue the current back buffer after a Present without
+    // resending its viewport or scissor. Only an explicit SetRenderTarget
+    // follows the rebind with full-size viewport, Z range and scissor.
+    assert(RT9(0x1001c, 16, 24, 256, 192) &&
+           RT9(0x10020, 0x3e800000, 0x3f400000) &&
+           RT9(0x1004f, 50, 71, 192, 168));
+    assert(RT9(0x10055, 0, 11) && RT9(0x10056, 12) && resolve_target9(&f));
+    assert(f.tl.x == 16 && f.tl.y == 24 && f.tl.width == 256 && f.tl.height == 192);
+    assert(f.tl.near_z == 0x3e800000 && f.tl.far_z == 0x3f400000);
+    assert(f.rect.left == 50 && f.rect.top == 71 && f.rect.right == 192 && f.rect.bottom == 168);
+    assert(f.packet.width == 1024 && f.packet.height == 768 && f.reload_target);
+    assert(RT9(0x10055, 0, 11) && RT9(0x1001c, 0, 0, 1024, 768) &&
+           RT9(0x10020, 0, 0x3f800000) &&
+           RT9(0x1004f, 0, 0, 1024, 768) && resolve_target9(&f));
+    assert(!f.tl.x && !f.tl.y && f.tl.width == 1024 && f.tl.height == 768 &&
+           !f.tl.near_z && f.tl.far_z == 0x3f800000 && !f.rect.left && !f.rect.top &&
+           f.rect.right == 1024 && f.rect.bottom == 768);
+    // A different surface can have exactly the same dimensions. Compare
+    // against the pending handle even before the first draw resolves it.
+    assert(keep_surface8(&f, 29, 5*FB_SIZE, 4096, 1024, 768, FALSE));
+    assert(RT9(0x1001c, 7, 8, 110, 112) &&
+           RT9(0x1004f, 2, 3, 120, 126) && RT9(0x10055, 0, 29));
+    assert(!f.tl.x && f.tl.width == 1024 && !f.rect.top && f.rect.right == 1024);
+    assert(RT9(0x1001c, 7, 8, 110, 112) &&
+           RT9(0x1004f, 2, 3, 120, 126) && RT9(0x10055, 0, 29));
+    assert(f.tl.x == 7 && f.tl.width == 110 && f.rect.top == 3 && f.rect.right == 120);
+    assert(RT9(0x10055, 0, 11) && resolve_target9(&f) && !binds && !stores && f.dirty);
+    assert(!f.tl.y && f.tl.height == 768 && !f.rect.left && f.rect.bottom == 768);
     assert(RT9(0x10056, 32) && !resolve_target9(&f)); // new depth is smaller
     assert(!binds && !stores && f.dirty);
     assert(RT9(0x10055, 0, 31) && f.rect.right == 128 && f.rect.bottom == 128);

@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.82の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.46が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.83の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.46が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -49,6 +49,22 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
 - [頂点の並び](../../Tests/RS/RS2D/XPDM/declarations9.inc)と[頂点シェーダー](../../Tests/RS/RS2D/XPDM/functions9.inc)を別々に登録し、用途と番号で対応付けます。入力は0.8.3までの1ストリームから、0.8.4で最大8ストリームに増えました。頂点・ピクセルシェーダーの `def` と[アプリが設定した定数](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-registers-constant-float)を分け、シェーダーを変えた後や描画状態を復元した後の値を検査します。
 - [カラーと深度の指定](../../Tests/RS/RS2D/XPDM/targets8.inc)は異なる命令で届きます。両方がそろう前に片側を切り替えると途中でサイズが合わなくなるので、次の描画や消去で組み合わせを検査します。
 - 解像度や色深度の変更で描画用のコンテキストが作り直されても、管理テクスチャの元画像は生きています。[システムメモリ上の画像](../../Tests/RS/RS2D/XPDM/blits9.inc)はDirectDrawのローカルオブジェクトごとに区別し、[解放通知](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/nc-ddrawint-pdd_destroyddlocal)で破棄します。転送時に全ミップレベルの範囲を検査し、必要な行をコピーする間だけゲストOSにメモリの保護を依頼します。Mac側の非同期描画からアプリの仮想アドレスにはアクセスしません。
+
+### 画面を切り替えた後の描画範囲
+
+RS-GPU 0.8.83 では、全画面の `Present` 後にビューポートとシザー矩形が
+画面全体に広がる不具合を修正しました。Windows 2000 の Direct3D 9 は、
+切り替え済みのバックバッファをドライバにもう一度通知します。この通知だけなら
+[前の矩形を維持します](../../Tests/RS/RS2D/XPDM/targets8.inc)。
+アプリが `SetRenderTarget(0, ...)` を呼ぶと、同じ面でもビューポート、深度範囲、
+[シザー矩形](https://learn.microsoft.com/en-us/windows/win32/direct3d9/scissor-test)
+を再設定する命令が続きます。
+
+640×480 の画面に 256×192 のビューポートを置き、左上 (50, 71) から
+右下 (192, 168) の手前までをシザー矩形に指定しました。切り替え後の四角形は
+シザー有効で 13,774 画素、無効で 49,152 画素です。以前は両方とも
+307,200 画素でした。[命令列の試験](../../Tests/RS/RS2D/XPDM/test-program9.inc)
+には同じ大きさの別の面に切り替える場合も含めています。
 
 ### 動的な更新を含む30画面の試験
 
