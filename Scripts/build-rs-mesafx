@@ -252,6 +252,62 @@ rs_finish:
     if "fxt1_decode_1 (" not in code[start:] or "width / 8" not in code[start:]:
         raise SystemExit("Unexpected MesaFX FXT1 layout")
     fxt.write_text(code[:start] + '\n#include "mesa_fxt1.h"\n')
+    enable_ycbcr(fx, main, patch)
+
+
+def enable_ycbcr(fx, main, patch):
+    """Keep input in UYVY order and bypass MesaFX's ordinary RGB rescaling."""
+    tex = fx / "fxddtex.c"
+    patch(tex, "   switch (internalFormat) {\n   case GL_COMPRESSED_RGB:",
+          "   switch (internalFormat) {\n   case GL_YCBCR_MESA:\n"
+          "      return &_mesa_texformat_ycbcr;\n   case GL_COMPRESSED_RGB:")
+    patch(tex, "   case MESA_FORMAT_I8:\n      return GR_TEXFMT_ALPHA_8;",
+          "   case MESA_FORMAT_YCBCR:\n      return GR_TEXFMT_UYVY_422;\n   case MESA_FORMAT_I8:\n      return GR_TEXFMT_ALPHA_8;")
+    patch(tex, '   if (texImage->IsCompressed) {\n      _mesa_store_tex',
+          '   if (texImage->IsCompressed || texImage->Format == GL_YCBCR_MESA) {\n      _mesa_store_tex', 2)
+    anchor = "   ti->baseLevelInternalFormat = tObj->Image[0][minl]->Format;"
+    patch(fx / "fxsetup.c", anchor, anchor + """
+   if (ti->baseLevelInternalFormat == GL_YCBCR_MESA) ti->baseLevelInternalFormat = GL_RGB;""")
+
+    image = main / "teximage.c"
+    anchor = "   /* Check incoming image format and type */"
+    patch(image, anchor, """   if (is_ycbcr_format(internalFormat) != is_ycbcr_format(format)) {
+      if (!isProxy) _mesa_error(ctx, GL_INVALID_ENUM, "glTexImage(YCbCr)");
+      return GL_TRUE;
+   }
+""" + anchor)
+    anchor = "   if (destTex->IsCompressed) {"
+    patch(image, anchor, """   if (is_ycbcr_format(destTex->IntFormat) != is_ycbcr_format(format)) {
+      _mesa_error(ctx, GL_INVALID_OPERATION, "glTexSubImage(YCbCr)");
+      return GL_TRUE;
+   }
+""" + anchor)
+    anchor = "   format = _mesa_base_tex_format(ctx, internalFormat);"
+    patch(image, anchor, anchor + """
+   if (format == GL_YCBCR_MESA) {
+      _mesa_error(ctx, GL_INVALID_ENUM, "glCopyTexImage(YCbCr)");
+      return GL_TRUE;
+   }""")
+    patch(image, """   if (!ctx->Extensions.MESA_ycbcr_texture && is_ycbcr_format(format)) {
+      _mesa_error(ctx, GL_INVALID_ENUM, "glGetTexImage(format)");
+   }""",
+          """   if (is_ycbcr_format(format) && (!ctx->Extensions.MESA_ycbcr_texture ||
+       (type != GL_UNSIGNED_SHORT_8_8_MESA && type != GL_UNSIGNED_SHORT_8_8_REV_MESA))) {
+      _mesa_error(ctx, GL_INVALID_ENUM, "glGetTexImage(YCbCr)");
+      return;
+   }""")
+    stores = main / "texstore.c"
+    # The swapping loop increments GLushort pointers by byte strides.
+    patch(stores, "pRow += dstRowStride;", "pRow += dstRowStride / sizeof(*pRow);")
+    patch(stores, "pImage += dstImageStride;", "pImage += dstImageStride / sizeof(*pImage);")
+    anchor = "GLboolean\n_mesa_texstore_ycbcr("
+    patch(stores, anchor, '#include "ycbcr.h"\n\n' + anchor)
+    anchor = "            make_2d_mipmap(convertFormat, border,"
+    patch(stores, anchor, """            if (convertFormat->MesaFormat == MESA_FORMAT_YCBCR) {
+               rs_ycbcr_mip(srcWidth, srcHeight, srcData, dstWidth, dstHeight, dstData);
+               break;
+            }
+""" + anchor)
 
 
 def source_lists(src):
@@ -319,6 +375,8 @@ def build_dll(work, llvm, root):
         obj = work / (f.replace("/", "_") + ".o")
         opts = ["-std=gnu99", "-iquote", SOURCE] if f in (
             "main/texcompress_s3tc.c", "main/texcompress_fxt1.c") else []
+        if f in ("main/texstore.c", "drivers/glide/fxddtex.c"):
+            opts = ["-iquote", SOURCE]  # Keep the NT5 CRT bindings from gnu89.
         subprocess.run([*flags, *opts, "-c", f, "-o", obj], cwd=src, check=True)
         return obj
 
@@ -370,6 +428,7 @@ def notices(root):
               "Texture environment equations use the NP2A-RS Glide 3 translator.",
               "S3TC image compression and software sampling use the NP2A-RS codec.",
               "FXT1 uses Mesa quantization, partial tiles and the NP2A-RS decoder.",
+              "YCbCr uses paired uploads, mipmap reduction and software edge sampling.",
               (ROOT / "LICENSE").read_text()]
     unique = set()
     for p in sorted(root.rglob("*")):

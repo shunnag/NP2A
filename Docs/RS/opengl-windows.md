@@ -177,6 +177,28 @@ ALPHA、MIXED の圧縮データと、RGB や RGBA から圧縮する場合を�
 いずれも 111 画面、ゲストの 58,224,384 画素と Mac の最終画面 786,432 画素が一致しました。
 描画命令は 96 回、三角形は 207 枚で、拒否と再実行は 0 回です。
 
+## YCbCr テクスチャ
+
+Glide 3 が `TEXFMT` を持ち、UYVY の 4×4 に 32 バイトを割り当てる場合に
+[`GL_MESA_ycbcr_texture`](https://registry.khronos.org/OpenGL/extensions/MESA/MESA_ycbcr_texture.txt)
+を公開します。`GL_UNSIGNED_SHORT_8_8_MESA` と同じ順序で保持し、
+`GL_UNSIGNED_SHORT_8_8_REV_MESA` やバイト交換の指定に合わせて入出力します。
+[MesaFX の転送処理](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/main/texstore.c)
+で、バイト交換時に行や画像のバイト数だけ 16 ビットのポインタを進めていた箇所も直しました。
+
+[縮小処理](../../Guest/Windows2000/OpenGL/ycbcr.h)では輝度、Cb、Cr を別々に平均します。
+幅 1 では次の画素にあるはずの Cr を読み出せないため、RS では 128 として描きます。
+幅 1 の画像や、その幅まで縮小する画像は Mesa のソフトウェア描画で扱います。
+
+`A:\RSGL.EXE /ycbcr` では各解像度で 8 画面を追加します。行の長さと開始位置を変えた転送、
+部分更新、点サンプリング、線形補間、自動縮小、異なる形式での更新が拒否されることを調べます。
+[試験プログラム](../../Guest/Windows2000/OpenGL/check-ycbcr.inc)は描画結果とは別に、
+`glGetTexImage` で読み戻した 16 ビット値と、出力先の直後の値も調べます。
+
+署名済み通常版 `8c44dee5` で RS-GPU 0.8.91 と 0.8.88 は Metal、0.7.50 は CPU を使いました。
+3 通りとも 105 画面、ゲストの 55,077,120 画素と Mac の最終画面 786,432 画素が
+期待値と一致しました。描画命令は 87 回、三角形は 189 枚で、拒否と再実行は 0 回です。
+
 ## テクスチャと頂点の色を合成する
 
 `A:\RSGL.EXE /combine` では [Glide 3 の COMBINE](glide-windows.md#glide-3-の色とアルファの合成)
@@ -210,6 +232,7 @@ Scripts/test-rs-glide --sanitize --llvm-mingw "$llvm" --mesa "$mesa"
 
 # --glide-mesafx "$mesa" の後ろに、合成は --glide-mesafx-combine、
 # 圧縮画像は --glide-mesafx-s3tc または --glide-mesafx-fxt1 を加えます。
+# YCbCr の読み書きと描画は --glide-mesafx-ycbcr を加えます。
 # 追加試験は一度に一つだけ選びます。
 for renderer in metal cpu
 do
@@ -236,9 +259,11 @@ Mac 側の 786,432 画素と、次の回数を照合します。描画の拒否�
 | COMBINE が利用可能で `/s3tc` を指定 | 117 | 126 | 99 | 99 | 213 |
 | COMBINE なしで `/fxt1` を指定 | 111 | 114 | 96 | 9 | 207 |
 | COMBINE が利用可能で `/fxt1` を指定 | 111 | 120 | 96 | 96 | 207 |
+| COMBINE なしで `/ycbcr` を指定 | 105 | 108 | 87 | 9 | 189 |
+| COMBINE が利用可能で `/ycbcr` を指定 | 105 | 114 | 87 | 87 | 189 |
 
 COMBINE が有効な場合、通常の試験でも各解像度で 2 回ずつ描画終了が増えます。
-各解像度で `/combine` の 4 画面、`/s3tc` の 2 画面、`/fxt1` の 1 画面は、
+各解像度で `/combine` の 4 画面、`/s3tc` と `/ycbcr` の各 2 画面、`/fxt1` の 1 画面は、
 Mesa が直接書き込むため描画命令数には含みません。
 ログインが遅い構成では FD を使う時点と終了フレームを調整してください。
 
