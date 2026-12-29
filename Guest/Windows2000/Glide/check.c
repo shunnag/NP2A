@@ -783,9 +783,23 @@ static BOOL check_gamma(void)
     if (grGet(5, 4, &entries) != 4 || entries != 32 ||
         grGet(0x2a, 4, &bits) != 4 || bits != 8 ||
         !grGetProcAddress("guGammaCorrectionRGB") || !grGetProcAddress("grLoadGammaTable")) return FALSE;
+    typedef void (WINAPI *GetTable)(unsigned, unsigned *, unsigned *, unsigned *);
+    GetTable readback = (GetTable)grGetProcAddress("grGetGammaTableExt");
+    if (!readback || !has_extension("GETGAMMA")) return FALSE;
     unsigned red[32], green[32], blue[32];
     for (unsigned i = 0; i < 32; ++i) red[i] = green[i] = blue[i] = i * 8;
     grLoadGammaTable(40, red, green, blue);
+    unsigned output[3][33];
+    for (unsigned c = 0; c < 3; ++c)
+        for (unsigned i = 0; i < 33; ++i) output[c][i] = 0x12340000u + i;
+    readback(0, output[0], output[1], output[2]);
+    readback(32, output[0], output[1], NULL);
+    for (unsigned c = 0; c < 3; ++c)
+        for (unsigned i = 0; i < 33; ++i) if (output[c][i] != 0x12340000u + i) return FALSE;
+    readback(9, output[0], output[1], output[2]);
+    for (unsigned c = 0; c < 3; ++c)
+        for (unsigned i = 0; i < 33; ++i)
+            if (output[c][i] != (i < 9 ? i*8 : 0x12340000u + i)) return FALSE;
     guGammaCorrectionRGB(2.f, 1.f, .5f);
     for (unsigned i = 0; i <= 8; ++i) {
         red[i] = i*12;
@@ -805,6 +819,12 @@ static BOOL check_gamma(void)
     ReleaseDC(NULL, dc);
     if (!ok) return FALSE;
 #ifdef RS_GLIDE3
+    readback(40, output[0], output[1], output[2]);
+    for (unsigned c = 0; c < 3; ++c) {
+        if (output[c][32] != 0x12340020u) return FALSE;
+        for (unsigned i = 0; i < 32; ++i)
+            if (output[c][i] > 255 || output[c][i]*257 != ramp[c][8*i]) return FALSE;
+    }
     return ramp[0][64] == 96*257 && ramp[1][64] == 40*257 && ramp[2][64] == 8*257 &&
            ramp[0][128] == 181*257 && ramp[1][128] == 128*257 && ramp[2][128] == 64*257;
 #else

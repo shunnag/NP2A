@@ -249,10 +249,36 @@ void WINAPI guGammaCorrectionRGB(float red, float green, float blue)
     apply_gamma();
 }
 
+// Read the current DAC control points, including the ramp inherited
+// when the context opened. A caller may also have changed it via GDI.
+static void read_gamma_points(void)
+{
+    D3DGAMMARAMP table = g.gamma_changed ? g.current_gamma : g.original_gamma;
+    IDirect3DDevice8_GetGammaRamp(g.dev, &table);
+    for (unsigned i = 0; i < GAMMA_ENTRIES; ++i) {
+        g.gamma_points[0][i] = table.red[8*i] >> 8;
+        g.gamma_points[1][i] = table.green[8*i] >> 8;
+        g.gamma_points[2][i] = table.blue[8*i] >> 8;
+    }
+}
+
+void WINAPI grGetGammaTableExt(unsigned count, unsigned *red, unsigned *green, unsigned *blue)
+{
+    if (!g.gamma_supported || g.lost || !count || !red || !green || !blue) return;
+    if (count > GAMMA_ENTRIES) count = GAMMA_ENTRIES;
+    read_gamma_points();
+    for (unsigned i = 0; i < count; ++i) {
+        red[i] = g.gamma_points[0][i];
+        green[i] = g.gamma_points[1][i];
+        blue[i] = g.gamma_points[2][i];
+    }
+}
+
 void WINAPI grLoadGammaTable(unsigned count, const unsigned *red, const unsigned *green, const unsigned *blue)
 {
     if (!g.gamma_supported || !count || !red || !green || !blue) return;
     if (count > GAMMA_ENTRIES) count = GAMMA_ENTRIES;
+    if (count < GAMMA_ENTRIES && !g.lost) read_gamma_points();
     for (unsigned i = 0; i < count; ++i) {
         g.gamma_points[0][i] = (uint8_t)red[i];
         g.gamma_points[1][i] = (uint8_t)green[i];

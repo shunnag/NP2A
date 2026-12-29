@@ -137,9 +137,11 @@ const char *WINAPI grGetString(unsigned id)
         // Applications can enumerate extensions before opening a window.
         D3DCAPS8 caps;
         BOOL mirror = g.mirror, range = g.glide_range, fog = g.glide_fog, tex = g.tex_chroma;
+        BOOL gamma = g.gamma_supported;
         if (!g.dev) {
             BOOL query = board_caps(&caps, &tex);
             BOOL rs = query && virtual_screen();
+            gamma = rs && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA);
             mirror = query && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
             range = has_glide_range(rs, query && caps.PixelShaderVersion >= D3DPS_VERSION(1,4));
             fog = has_glide_fog(has_glide_mips(rs, query && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS)),
@@ -148,12 +150,13 @@ const char *WINAPI grGetString(unsigned id)
         // Keep each returned pointer valid even across resizes and re-queries.
 #define GLIDE_EXTENSIONS(extra) "PALETTE6666" extra, "TEXMIRROR PALETTE6666" extra, \
                                 "PALETTE6666 CHROMARANGE" extra, "TEXMIRROR PALETTE6666 CHROMARANGE" extra
-        static const char *const names[] = {
-            GLIDE_EXTENSIONS(""), GLIDE_EXTENSIONS(" FOGCOORD"),
-            GLIDE_EXTENSIONS(" TEXCHROMA"), GLIDE_EXTENSIONS(" FOGCOORD TEXCHROMA")
-        };
+#define GLIDE_DISPLAY(extra) GLIDE_EXTENSIONS(extra), GLIDE_EXTENSIONS(" FOGCOORD" extra), \
+                             GLIDE_EXTENSIONS(" TEXCHROMA" extra), GLIDE_EXTENSIONS(" FOGCOORD TEXCHROMA" extra)
+        static const char *const names[] = { GLIDE_DISPLAY(""), GLIDE_DISPLAY(" GETGAMMA") };
+#undef GLIDE_DISPLAY
 #undef GLIDE_EXTENSIONS
-        return names[(mirror ? 1 : 0) | (range ? 2 : 0) | (fog ? 4 : 0) | (tex ? 8 : 0)];
+        return names[(mirror ? 1 : 0) | (range ? 2 : 0) | (fog ? 4 : 0) |
+                     (tex ? 8 : 0) | (gamma ? 16 : 0)];
     }
     case 0xa1: return "RS-GPU";
     case 0xa2: return "NP2A-RS Glide (Direct3D 8)";

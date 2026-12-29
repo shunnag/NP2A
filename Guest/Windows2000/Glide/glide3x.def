@@ -42,6 +42,7 @@ EXPORTS
     _grFogMode@4
     _grFogTable@4
     _grGet@12
+    _grGetGammaTableExt@16
     _grGetProcAddress@4
     _grGetString@4
     _grGlideGetState@4
