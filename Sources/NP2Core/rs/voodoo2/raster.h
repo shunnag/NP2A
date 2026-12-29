@@ -335,6 +335,16 @@ static inline uint32_t v2_stipple_advance(uint32_t word, unsigned pixels)
     return bits ? (word << bits) | (word >> (32 - bits)) : word;
 }
 
+// Pixel X=0 selects the high bit of the low byte on row 0.
+// Rotate reads bit 31 before advancing one bit.
+static inline bool v2_stipple_pass(uint32_t *word, bool rotate, unsigned x, unsigned y)
+{
+    unsigned bit = rotate ? 31 : ((y & 3) << 3) | (7 - (x & 7));
+    bool pass = (*word >> bit) & 1u;
+    if (rotate) *word = v2_stipple_advance(*word, 1);
+    return pass;
+}
+
 static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
 {
     V2Surface s;
@@ -482,16 +492,9 @@ static bool v2_draw(V2Card *c, bool triangle, uint32_t cmd)
         if (blend || mask || fog || chroma || alpha_mask) {
             uint16_t *z = depth ? c->frame + v2_index(&s, 2, 0, y) : NULL;
             for (unsigned x = first; x < end; ++x) {
-                if (mask) {
-                    // Pixel X=0 selects the high bit of the low byte on
-                    // row 0. Rotate reads bit 31 before advancing one bit.
-                    unsigned bit = rotate ? 31 : ((y & 3) << 3) | (7 - (x & 7));
-                    bool pass = (stipple >> bit) & 1u;
-                    if (rotate) stipple = v2_stipple_advance(stipple, 1);
-                    if (!pass) {
-                        ++masked;
-                        continue;
-                    }
+                if (mask && !v2_stipple_pass(&stipple, rotate, x, y)) {
+                    ++masked;
+                    continue;
                 }
                 int dx = (int)x * 16 + 8 - v[0].x, dy = y16 - v[0].y;
                 uint16_t src = 0;

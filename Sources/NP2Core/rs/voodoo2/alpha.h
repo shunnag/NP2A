@@ -8,15 +8,20 @@ static inline bool v2_blend_factor(unsigned n)
     return n <= 7 || n == 15;
 }
 
+static inline bool v2_blend_valid(uint32_t mode, bool aux)
+{
+    if (!(mode & 16)) return true;
+    // Each alpha multiplier supports only ZERO (0) and ONE (4).
+    if (aux && (mode & 0xbb0000u)) return false;
+    return v2_blend_factor((mode >> 8) & 15) && v2_blend_factor((mode >> 12) & 15);
+}
+
 static inline bool v2_alpha_valid(uint32_t path, uint32_t mode, bool textured, bool aux)
 {
     unsigned other = (path >> 2) & 3, local = (path >> 5) & 3, scale = (path >> 19) & 7;
     if (other == 3 || local > 1 || scale > 4 || ((other == 1 || scale == 4) && !textured))
         return false;
-    if (!(mode & 16)) return true;
-    // Each alpha multiplier supports only ZERO (0) and ONE (4).
-    if (aux && (mode & 0xbb0000u)) return false;
-    return v2_blend_factor((mode >> 8) & 15) && v2_blend_factor((mode >> 12) & 15);
+    return v2_blend_valid(mode, aux);
 }
 
 // The alpha mask and colour key see the selected inputs before

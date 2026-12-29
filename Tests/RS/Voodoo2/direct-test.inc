@@ -237,6 +237,7 @@ static void direct_test(void)
     auxiliary_probes(card);
     chroma_probes(card);
     lfb_probes(card);
+    lfb_pipeline_probes(card);
     fog_probes(card);
     uint32_t x = 42;
     REQUIRE(!v2_fixed(0x7fc12345, 12, &x) && !v2_fixed(0xff800000, 12, &x) && x == 42);

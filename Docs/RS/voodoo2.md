@@ -166,6 +166,29 @@ Scripts/test-rs-voodoo2 --benchmark-upload --textures --verify-metal
 色形式を変換する場合は画素単位で書き込んでください。1 バイトだけの更新は
 RGB565 と深度の直接書き込みに限り、ディザを再適用せずに指定したビットを置き換えます。
 
+### 画面メモリへの書き込みに描画処理を適用する
+
+`lfbMode` のビット 8 を 1 にすると、上の 9 形式の入力を
+[画素ごとの処理](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=52)
+に通せます。RGB を渡さない場合は `color1`、深度やアルファを渡さない場合は
+`zaColor` の対応する値を使います。
+
+1. 書き込み先の表裏は `lfbMode` で選びます。行の上下は書き込み時に `fbzMode` のビット 17、
+   読み出し時に `lfbMode` のビット 13 で決めます。
+2. 画面上の座標で切り抜き、点模様、深度比較、透明色、アルファマスクと比較を処理します。
+   深度入力は W バッファでも変換済みの 16 ビット値です。比較と書き込みで再変換したり
+   バイアスを加えたりしません。ビット 20 で一定の深度に対して比較する場合も、
+   合格した画素には入力値を書き込みます。
+3. 霧、半透明の合成、ディザを適用します。アルファ面を使うときは更新前の値で合成します。
+   霧の表に使う W の小数上位 16 ビットは、`lfbMode` のビット 14 で深度入力か
+   `zaColor` の下位 16 ビットを選びます。補間アルファを霧の係数に指定した場合は
+   [MAME の LFB 処理](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_render.cpp#L2149-L2211)
+   と同様に 0 を仮定しています。実機での比較は未実施です。
+
+この経路の部分書き込みは、16 ビット形式の片側 1 画素を扱えます。
+[試験](../../Tests/RS/Voodoo2/lfb-test.inc)では表示切り替え後に裏面へ到達する直接書き込み、
+コマンド FIFO 経由の 2 画素と、後半が範囲外のときに点模様の位置も変わらないことを確認します。
+
 ### 16ビット表示での色の丸め
 
 [fbzMode のビット8と11](https://people.freedesktop.org/~anholt/specs/3dfx/voodoo2.pdf#page=49)はRGBを合成した後の処理を選びます。無効なら下位ビットを切り捨てます。有効なら4×4または2×2の位置ごとのしきい値でRGB565に変換します。2×2には[他機種でのビデオメモリ試験を通したMAMEの値](https://github.com/mamedev/mame/blob/master/src/devices/video/voodoo_render.cpp)を使いました。PC-98の実機での照合は残っています。
@@ -543,7 +566,7 @@ cmp /tmp/rs-v2-textures.png /tmp/rs-v2-textures-win.png
 SLI ではカードごとに担当する行を数えます。マスクを切って回転させる場合は Metal でも
 描画でき、レジスタを読み出す前に位置を確定します。[単体試験](../../Tests/RS/Voodoo2/check.c)
 では48条件と連続する8回の描画を検査します。実機での走査順は未確認です。
-LFB 書き込みを描画パイプラインに通すモードは未対応です。
+[LFB 書き込みに描画処理を適用する場合](#画面メモリへの書き込みに描画処理を適用する)も同じ点模様を使います。
 この機能の対象は PCI 経由の仮想 Voodoo2 です。Windows 用の Glide 互換 DLL とは経路が異なります。
 
 [仕様書の切り抜きレジスタ](https://www.bitsavers.org/components/3dfx/Voodoo2_Spec_r1.16_199912.pdf#page=57)
