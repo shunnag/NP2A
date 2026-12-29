@@ -1741,6 +1741,16 @@ Windows 2000 で RS-GPU 0.8.75 を使用し、CPU と Metal でそれぞれ 3 �
 署名済みの通常版でも `/range` の 6 画面を再実行し、Windows 内の 294,912 画素と
 Mac 側で読み戻した最後の 49,152 画素が一致しました。
 
+### Glide 3 で 32 ビットのテクスチャを使う
+
+[`GR_TEXFMT_ARGB_8888`（0x12）](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/g3ext.h#L155-L164)
+では 1 画素につき 4 バイトを転送します。通常の転送では各行をそのままコピーし、
+縮小段が片側だけのときや透明色の変換が必要なときはアルファを含む 32 ビット値を読み出します。
+`/texchroma` では RGB565 と交互に使い、同じアドレスでの部分更新を検査します。
+[MesaFX の試験](opengl-windows.md#32-ビットの-bgra-画像)では色の並びとアルファの境界も比較します。
+拡張 `TEXFMT` には未対応の形式も含まれるため、拡張一覧には載せません。
+Glide 2.1 と 2.x で受け付けるテクスチャ形式は変わりません。
+
 ### Glide 3 でテクスチャごとに透明な色を指定する
 
 `grGetString(GR_EXTENSION)` に `TEXCHROMA` があれば、`grGetProcAddress` から

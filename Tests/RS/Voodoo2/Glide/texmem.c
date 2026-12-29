@@ -126,6 +126,7 @@ static void limits(void)
 
 int main(void)
 {
+    assert(!color_bytes(ARGB8888)); // Glide 2.x does not accept the H5 format.
     color_mips();
     layouts();
     limits();

@@ -107,6 +107,8 @@ Glide 3 の /fog は FOGCOORD の通知と、Q とは独立した霧の座標も
 Glide 3 の /range は CHROMARANGE の両端、奥行き、直接書き込みと 2 個の TMU を検査します。
 RS-GPU 0.7.44 または 0.8.75 以降と対応する Mac 版が必要です。
 Glide 3 の /texchroma は TMU ごとの RGBA 置換、補間、部分更新と状態復元を調べます。
+RGB565 と ARGB8888 を交互に使います。拡張 TEXFMT のうち、32 ビット ARGB
+（形式 0x12）を受け付けます。拡張全体は公開しません。
 例  A:\RSGL3TST.EXE /texchroma
 Glide 2 と 3 の /depth では画素ごとの Z と W、固定値での深度比較を検査します。
 対応する Mac 版と RS-GPU 0.8.14 以降が必要です。

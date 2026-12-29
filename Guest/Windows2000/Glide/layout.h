@@ -33,6 +33,7 @@ typedef struct {
 enum {
     FRONT = 0, BACK = 1, AUX_BUFFER = 2, READ_BUFFER = 0, WRITE_BUFFER = 1,
     RGB332 = 0, YIQ422, A8, I8, AI44, PAL8, ARGB8332 = 8, AYIQ8422, RGB565, ARGB1555, ARGB4444, AI88, AP88,
+    ARGB8888 = 0x12,
     MEM_BYTES = 4 * 1024 * 1024, LOD_COUNT = 9
 };
 
@@ -52,6 +53,9 @@ static inline unsigned color_bytes(unsigned format)
         return 1;
     case ARGB8332: case AYIQ8422: case RGB565: case ARGB1555: case ARGB4444: case AI88: case AP88:
         return 2;
+#ifdef RS_GLIDE3
+    case ARGB8888: return 4;
+#endif
     default: return 0;
     }
 }

@@ -269,7 +269,7 @@ def check_mesafx(image):
         else:
             expected = blue * 1024
         require(row == expected, f"Unexpected MesaFX display at row {y}")
-    print("OpenGL: 3 contexts, 63 swaps, 33,046,272 guest and 786,432 displayed pixels matched")
+    print("OpenGL: 3 contexts, 72 swaps, 37,767,168 guest and 786,432 displayed pixels matched")
 
 
 def tile_pixels(image, fullscreen_width=0):
@@ -379,10 +379,10 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                 "Invalid full-screen mode probe")
         frames, per_frame, calls = 28, 2, 1
     elif mesafx:
-        # Each context has 21 GL swaps. The 17 draw packets include
-        # three dual-palette quads. Count RS8_END separately from swaps.
-        require(glide and ends == 66 and draws == 51, "Incomplete OpenGL context sequence")
-        frames, per_frame, calls = 3, 39, 17
+        # Each context has 24 GL swaps. The 20 draw packets include
+        # three dual-palette and three packed BGRA quads. Count END separately.
+        require(glide and ends == 75 and draws == 60, "Incomplete OpenGL context sequence")
+        frames, per_frame, calls = 3, 45, 20
     elif glide_early:
         # One pair of triangles and a series of LFB writes per context.
         require(glide, "Early Glide probe requires Glide")

@@ -61,6 +61,7 @@ static DWORD expanded(const TextureBank *tm, unsigned f, unsigned x, unsigned nc
     unsigned i = x & 255;
     switch (f) {
 #ifdef RS_GLIDE3
+    case ARGB8888: return x;
     case RGB565: case ARGB1555: case ARGB4444: return tex_chroma_argb16(f, (uint16_t)x);
 #endif
     case YIQ422: case AYIQ8422: return ncc_texel(tm->ncc + ncc, x, f == AYIQ8422);
@@ -107,14 +108,25 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
         unsigned stride = fmt == D3DFMT_A8R8G8B8 ? 4 : 2;
         BOOL ok = lock.pBits && lock.Pitch >= (int)(m->width * stride) &&
                   (unsigned)lock.Pitch <= 0x7fffffffu / m->height && !(lock.Pitch & (stride - 1));
+        BOOL direct = stride == 2;
+#ifdef RS_GLIDE3
+        if (unit == 4 && !image->chroma.enabled) direct = TRUE;
+#endif
         if (ok) for (unsigned y = 0; y < m->height; ++y) {
             const BYTE *row = tm->ram + address +
                               mip_coordinate(y, src->height, m->height) * src->row;
             BYTE *dest = (BYTE *)lock.pBits + y * lock.Pitch;
-            if (stride == 2 && src == m) memcpy(dest, row, m->row);
+            if (direct && src == m) memcpy(dest, row, m->row);
             else for (unsigned x = 0; x < m->width; ++x) {
                 unsigned j = mip_coordinate(x, src->width, m->width);
-                unsigned n = unit == 1 ? row[j] : row[2*j] | ((unsigned)row[2*j+1] << 8);
+                unsigned n;
+#ifdef RS_GLIDE3
+                // Split mip chains and chroma keys also need all four
+                // bytes. The TMU source address can be unaligned.
+                if (unit == 4) memcpy(&n, row + 4*j, 4);
+                else
+#endif
+                    n = unit == 1 ? row[j] : row[2*j] | ((unsigned)row[2*j+1] << 8);
                 if (stride == 2) ((WORD *)dest)[x] = (WORD)n;
                 else {
                     DWORD color = expanded(tm, l->format, n, image->ncc);

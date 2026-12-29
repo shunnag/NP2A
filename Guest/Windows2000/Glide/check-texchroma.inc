@@ -12,7 +12,13 @@ static BOOL tex_chroma_tiles(void)
     grGlideGetState(original);
 
     WORD a[] = {0xf800, 0x07e0, 0xffff, 0xffff};
+    DWORD argb[] = {0xffff0000, 0xff00ff00, 0xffffffff, 0xffffffff};
     Texture2 map = {LOD_2, LOD_2, SQUARE, RGB565, a};
+    if (frames & 1) {
+        map.format = ARGB8888;
+        map.pixels = argb;
+        if (grTexTextureMemRequired(3, &map) != sizeof argb) return FALSE;
+    }
     grTexFilterMode(0, 0, 0);
     grTexDownloadMipMap(0, 4096, 3, &map);
     grTexSource(0, 4096, 3, &map);
@@ -41,7 +47,8 @@ static BOOL tex_chroma_tiles(void)
     grGlideSetState(saved);
     tile(45, 0); // Previous range and enable, without another download.
     a[0] = 31;
-    grTexDownloadMipMapLevelPartial(0, 4096, LOD_2, LOD_2, SQUARE, RGB565, 3, a, 0, 0);
+    argb[0] = 0xff0000ff;
+    grTexDownloadMipMapLevelPartial(0, 4096, LOD_2, LOD_2, SQUARE, map.format, 3, map.pixels, 0, 0);
     tile(46, 0);
     enable(0, 0);
     tile(47, 0); // Both keyed and native copies were invalidated.
@@ -51,6 +58,7 @@ static BOOL tex_chroma_tiles(void)
     WORD b[] = {0xffff, 0x83ff, 0xffff, 0xffff};
     a[0] = 0xffe0;
     map.format = ARGB1555;
+    map.pixels = a;
     grTexDownloadMipMap(0, 4096, 3, &map);
     grTexSource(0, 4096, 3, &map);
     map.pixels = b;

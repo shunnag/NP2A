@@ -27,7 +27,7 @@ Scripts/build-rs-mesafx --llvm-mingw "$llvm" --mesa "$mesa" --output "$work/rs-g
    640×480、800×600、1024×768 の順に全画面で描画します。
    最後に青い背景の上に、左上から時計回りに水色・黄色・緑・赤の四角形が並びます。
    Enter でデスクトップに戻ると結果が表示されます。
-   正常時の読み戻しは `0 / 33046272 differ` です。
+   正常時の読み戻しは `0 / 37767168 differ` です。
 
 `RSGL.EXE` は同じ FD の `GLIDE3X.DLL` を先に読み込み、
 [Windows の SetupAPI](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdecompressorcopyfilea)
@@ -39,7 +39,7 @@ WGL コンテキストを作り直し、最後に DLL を解放して一時フ�
 
 ## 照合するもの
 
-各解像度で 21 回、表示を切り替える前に
+各解像度で 24 回、表示を切り替える前に
 [`glReadPixels`](https://learn.microsoft.com/en-us/windows/win32/opengl/glreadpixels) で
 背面全体を読み、RGB565 に戻して座標から計算した値と一画素ずつ比べます。
 色の順序、三角形の辺、深度、繰り返しテクスチャと部分更新、アルファテストと
@@ -101,6 +101,19 @@ Windows 2000 の MSVCRT は環境のコピーを持つため、`SetEnvironmentVa
 DLL（`8092dcfe`）では、RS-GPU 0.8.85 の CPU と Metal で、各 63 画面の
 33,046,272 画素と最後の表示 786,432 画素が一致しました。
 
+## 32 ビットの BGRA 画像
+
+MesaFX は `GL_RGBA` のテクスチャを `GL_BGRA`、`GL_UNSIGNED_INT_8_8_8_8_REV` で
+渡されると、[拡張一覧の TEXFMT にかかわらず ARGB8888 を選びます](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxddtex.c#L1049-L1054)。
+[Glide に渡す形式](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxddtex.c#L1161-L1162)
+を受け付けない場合、OpenGL のエラーが 0 のまま、画像が出ず背景だけが残ることがありました。
+
+各解像度で 2×2 の画像を全画面に描き、アルファ値 127、128、129、255 のうち
+128 を超えた画素だけを描く場合と、右列だけを更新する場合も照合します。
+同じ試験プログラムと MesaFX で `4579cde2` の Glide 3 DLL を使うと、
+640×480 の最初の 24 画面で 768,000 画素が一致しませんでした。
+DLL を更新した後は、3 解像度で 72 画面、37,767,168 画素が一致しました。
+
 ## 通常版で再現する
 
 ```sh
@@ -120,7 +133,7 @@ done
 最初の試験でソースの取り違えを検出し、別のパスで 2 回ビルドしたディスクの
 全バイトと FAT12 から読み戻した内容を比べます。次の試験では起動ごとに
 一時 HDD と読み取り専用 FD を作り、最後の画面を保持した状態で
-Mac 側の 786,432 画素、66 回の描画終了、51 回の描画命令、117 個の三角形を
+Mac 側の 786,432 画素、75 回の描画終了、60 回の描画命令、135 個の三角形を
 照合します。描画の拒否や別の描画経路での再実行も失敗とします。
 ログインが遅い構成では FD を使う時点と終了フレームを調整してください。
 

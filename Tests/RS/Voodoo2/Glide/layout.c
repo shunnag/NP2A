@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#define RS_GLIDE3 1
 #include "layout.h"
 #include "ncc.h"
 #include "palette.h"
@@ -229,14 +230,15 @@ int main(void)
     test_gamma_tables();
     test_lod_state();
     static const int formats[] = {RGB332, YIQ422, A8, I8, AI44, PAL8, ARGB8332, AYIQ8422, RGB565,
-                                  ARGB1555, ARGB4444, AI88, AP88};
+                                  ARGB1555, ARGB4444, AI88, AP88, ARGB8888};
     unsigned cases = 0;
     for (unsigned f = 0; f < sizeof formats / sizeof *formats; ++f)
         for (int a = 0; a <= 6; ++a)
             for (int first = 0; first < 9; ++first)
                 for (int last = first; last < 9; ++last)
                     for (unsigned mask = 1; mask <= 3; ++mask) {
-                        chain(a, first, last, formats[f], formats[f] < 8 ? 1 : 2, mask);
+                        unsigned bytes = formats[f] == ARGB8888 ? 4 : formats[f] < 8 ? 1 : 2;
+                        chain(a, first, last, formats[f], bytes, mask);
                         ++cases;
                     }
     Layout l;
@@ -244,6 +246,9 @@ int main(void)
     assert(mip_layout(&l, &t, 3) == 174768);
     assert(!mip_layout(NULL, &t, 3) && !mip_layout(&l, NULL, 3));
     assert(!mip_layout(&l, &t, 0) && !mip_layout(&l, &t, 4));
+    t.format = ARGB8888;
+    assert(mip_layout(&l, &t, 3) == 349536);
+    assert(!color_bytes(0x11) && !color_bytes(0x13));
     t.format = 15;
     assert(!mip_layout(&l, &t, 3));
     t.format = RGB565;
