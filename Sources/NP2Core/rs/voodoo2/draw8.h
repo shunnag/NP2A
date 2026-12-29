@@ -266,14 +266,21 @@ static bool rs8_fog_plane(RS8Vertex *v, const uint8_t *src)
 }
 
 static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *next,
-                              const RS8Layer *third, RS8Reader *r, unsigned index, const unsigned offset[9])
+                              const RS8Layer *third, RS8Reader *r, unsigned index, const unsigned offset[9],
+                              bool *discard)
 {
     uint8_t split[RS8_MAX_STRIDE];
     const uint8_t *src;
     if (!rs8_source(q, r, index, &src, split)) return false;
     memcpy(v, src, 16);
-    if (!isfinite(v->x) || !isfinite(v->y) || !isfinite(v->z) ||
-        fabsf(v->x) > 8192.f || fabsf(v->y) > 8192.f || fabsf(v->z) > 65536.f) return false;
+    if (fabsf(v->x) > 8192.f || fabsf(v->y) > 8192.f || fabsf(v->z) > 65536.f) return false;
+    // NT5 software vertex processing can emit NaN after projection.
+    // Drop this primitive before snapping its coordinates. The caller
+    // must still validate the remaining indices and vertex spans.
+    if (isnan(v->x) || isnan(v->y) || isnan(v->z)) {
+        *discard = true;
+        return true;
+    }
     const uint8_t *attributes = src + 16 + 4 * !!(q->fvf & 32);
     v->diffuse = 0xffffffffu;
     v->secondary = 0xffffffffu;
@@ -287,12 +294,13 @@ static bool rs8_decode_vertex(RS8Vertex *v, const RS8Packet *q, const RS8Layer *
         if (q->style.fog != RS8_FOG_FACTOR) v->far_z = 0.f;
     }
     v->u = v->v = v->u1 = v->v1 = v->u2 = v->v2 = 0;
-    if (third && third->image.levels) rs8_screen_uv(&v->u2, src, offset, third->stage.coord);
-    if (next->image.levels) rs8_screen_uv(&v->u1, src, offset, next->stage.coord);
-    if (q->image.levels) {
-        rs8_screen_uv(&v->u, src, offset, q->style.stage.coord);
-    } else if (!next->image.levels && !(third && third->image.levels) && !rs8_eye_fog(q->style.fog) &&
-               q->style.shade != RS8_SHADE_PERSPECTIVE) v->rw = 1.f;
+    if (q->fvf & 0xf00) {
+        if (third && third->image.levels) rs8_screen_uv(&v->u2, src, offset, third->stage.coord);
+        if (next->image.levels) rs8_screen_uv(&v->u1, src, offset, next->stage.coord);
+        if (q->image.levels) rs8_screen_uv(&v->u, src, offset, q->style.stage.coord);
+    }
+    if (!q->image.levels && !next->image.levels && !(third && third->image.levels) &&
+        !rs8_eye_fog(q->style.fog) && q->style.shade != RS8_SHADE_PERSPECTIVE) v->rw = 1.f;
     return true;
 }
 
@@ -436,6 +444,15 @@ static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigne
     return *size <= RS8_MAX_INDICES;
 }
 
+static inline bool rs8_screen_coords(const RS8Image *image, const RS8Stage *stage, unsigned sets)
+{
+    if (!image->levels || stage->coord < sets) return true;
+    // Software T&L can omit TEXCOORD entirely for a constant texture.
+    // With one texel and no border every sample returns that texel.
+    return !sets && stage->coord < 8 && image->levels == 1 && image->width == 1 && image->height == 1 &&
+           (stage->u & 255u) != 4 && (stage->v & 255u) != 4;
+}
+
 // Validate an entire draw before touching either frame buffer. No pointer
 // into a CPU page survives this function, even if the draw is deferred.
 static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const RS8Layer *third)
@@ -445,8 +462,9 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
     // not add a white highlight after the texture cascade.
     if (!(q->fvf & 128)) q->style.specular = 0;
     unsigned size, offset[9];
-    if (!rs8_screen_offsets(q, offset) || (q->image.levels && q->style.stage.coord >= coords) ||
-        (next->image.levels && next->stage.coord >= coords) || (third && third->image.levels && third->stage.coord >= coords) ||
+    if (!rs8_screen_offsets(q, offset) || !rs8_screen_coords(&q->image, &q->style.stage, coords) ||
+        !rs8_screen_coords(&next->image, &next->stage, coords) ||
+        (third && !rs8_screen_coords(&third->image, &third->stage, coords)) ||
         !rs8_input(d, q, offset[coords], &size)) return NULL;
     unsigned out = 3 * q->count * sizeof(RS8Vertex);
     RS8Vertex *verts = malloc(out + size);
@@ -458,10 +476,12 @@ static RS8Vertex *rs8_vertices(ND2 *d, RS8Packet *q, const RS8Layer *next, const
     unsigned budget = 128 * 1024 * 1024, visible = 0;
     for (unsigned j = 0; j < q->count; ++j) {
         RS8Vertex *v = verts + 3 * visible;
+        bool discard = false;
         for (unsigned i = 0; i < 3; ++i) {
             unsigned n = rs8_vertex_index(q, size ? ix : NULL, j, i);
-            if (!rs8_decode_vertex(v + i, q, next, third, &reader, n, offset)) goto bad;
+            if (!rs8_decode_vertex(v + i, q, next, third, &reader, n, offset, &discard)) goto bad;
         }
+        if (discard) continue;
         bool keep;
         if (!rs8_face(q, v, &budget, &keep)) goto bad;
         visible += keep;

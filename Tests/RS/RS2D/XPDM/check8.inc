@@ -661,7 +661,8 @@ static void screen_sets8(void)
         q.fvf = (code << 16) | RS8_FVF_FOG | 0x8e4;
         memcpy(m->index + 0xfed, raw, q.stride);
         assert(rs8_screen_offsets(&q, offset) && !memcmp(offset, expected, sizeof offset));
-        assert(rs8_decode_vertex(&v, &q, &next, &third, &r, 0, offset));
+        bool discard = false;
+        assert(rs8_decode_vertex(&v, &q, &next, &third, &r, 0, offset, &discard) && !discard);
         assert(v.diffuse == colors[0] && v.secondary == colors[1] && v.fog == .375f);
         assert(v.u == 71 && v.v == ((code >> 14) == 3 ? 0 : 72));
         assert(v.u1 == 31 && v.v1 == ((code & 192) == 192 ? 0 : 32));
@@ -1037,6 +1038,76 @@ static void integrated_gpu(void)
     puts("RS-GPU: no PCI, 1024x768 colour, depth and readback OK");
 }
 
+// NT5 software T&L can leave a projected triangle undefined and can
+// omit all UVs for a one-texel texture. Exercise the whole command with
+// valid triangles on both sides and no mapping after the last vertex.
+static void projected_draw(ND2 *d, V2Card *pair, unsigned cards)
+{
+    Machine *m = d->context;
+    float xyzw[][4] = {{0,0,0,1}, {8,0,0,1}, {8,8,0,1}, {0,8,0,1}, {2,6,0,1}};
+    uint16_t ix[] = {0,1,2, 4,1,2, 0,2,3};
+    RS8Packet q = {
+        .size = sizeof(q), .version = RS8_VERSION, .cards = cards,
+        .width = 8, .height = 8, .clear = 1, .right = 8, .bottom = 8,
+        .vertices = 0x5000 - sizeof xyzw, .bytes = sizeof xyzw, .stride = 16, .fvf = 4,
+        .primitive = RS8_SINGLE, .count = 3, .indices = 0x4e00, .index_stride = 6,
+        .image = {1,1, RS8_8888, 1, .offset = {XPDM_HEAP}, .pitch = {4}},
+        .style = {.cull = 1, .shade = 2,
+                  .stage = {.u = 1, .v = 1, .mag = 2, .min = 2, .mip = 1,
+                            .color = 2, .color1 = 2, .alpha = 2, .alpha1 = 2}},
+    };
+    m->deny = 1;
+    d->pixels[XPDM_HEAP / 4] = 0xff00ff00;
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        float saved = xyzw[4][axis];
+        xyzw[4][axis] = NAN;
+        ix[3] = 0; ix[4] = 1; ix[5] = 2;
+        ix[3 + axis] = 4;
+        memcpy(m->pages[0] + 0xe00, ix, sizeof ix);
+        memcpy(m->pages[0] + ND2_PAGE - sizeof xyzw, xyzw, sizeof xyzw);
+        xyzw[4][axis] = saved;
+        assert(issue8(d, &q, RS8_CLEAR) == ND2_OK);
+        unsigned before = pair->triangles;
+        assert(issue8(d, &q, RS8_DRAW) == ND2_OK && pair->triangles == before + 2);
+        for (unsigned n = 0; n < cards; ++n) {
+            V2Surface s;
+            assert(v2_surface(pair + n, &s));
+            for (unsigned y = n; y < 8; y += cards) for (unsigned x = 0; x < 8; ++x)
+                assert(pair[n].frame[v2_index(&s, pair[n].front ^ 1, x, y)] == 0x07e0);
+        }
+    }
+    q.count = 1;
+    ix[0] = 4;
+    memcpy(m->pages[0] + 0xe00, ix, sizeof ix);
+    unsigned before = pair->triangles;
+    assert(issue8(d, &q, RS8_DRAW) == ND2_OK && pair->triangles == before);
+    ix[2] = 5;
+    memcpy(m->pages[0] + 0xe00, ix, sizeof ix);
+    assert(issue8(d, &q, RS8_DRAW) == ND2_INVALID); // index beyond the stream
+    q.bytes += 16;
+    assert(issue8(d, &q, RS8_DRAW) == ND2_INVALID); // unmapped after NaN
+    assert(issue8(d, &q, RS8_END) == ND2_OK);
+    m->deny = 0;
+
+    RS8Stage t = q.style.stage;
+    t.coord = 7;
+    assert(rs8_screen_coords(&q.image, &t, 0) && !rs8_screen_coords(&q.image, &t, 1));
+    t.coord = 8;
+    assert(!rs8_screen_coords(&q.image, &t, 0));
+    t.coord = 0;
+    t.u = 4;
+    assert(!rs8_screen_coords(&q.image, &t, 0));
+    t.u = 1;
+    t.v = 4;
+    assert(!rs8_screen_coords(&q.image, &t, 0));
+    t.v = 1;
+    q.image.width = 2;
+    assert(!rs8_screen_coords(&q.image, &t, 0));
+    q.image.width = 1;
+    q.image.height = 2;
+    assert(!rs8_screen_coords(&q.image, &t, 0));
+}
+
 static void stream_test(V2Card *pair, unsigned cards)
 {
     wide_dimensions();
@@ -1171,6 +1242,7 @@ static void stream_test(V2Card *pair, unsigned cards)
         static const uint32_t red[] = {0xf800, 0x7c00, 0xfc00, 0xff00, 0x00ff0000, 0xffff0000};
         assert(rs8_pack(rs8_texel((const uint8_t *)&red[i], i + 1)) == 0xffff0000);
     }
+    projected_draw(&d, pair, cards);
     pixel_draw(&d, pair, cards);
     vs_draw(&d, pair, cards);
     model_test(&d, pair, cards);
