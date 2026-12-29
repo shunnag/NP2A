@@ -409,6 +409,7 @@ static void mirror(void)
 #else
 #include "check-legacy.inc"
 #include "check-handles.inc"
+#include "check-mp.inc"
 #endif
 
 #include "check-lod.inc"
@@ -824,6 +825,7 @@ static BOOL test(HWND window)
         if (dither_test && !check_dither()) return FALSE;
         if (alpha_test && !check_alpha()) return FALSE;
 #ifndef RS_GLIDE3
+        if (mp_test && !check_mp()) return FALSE;
         if (clip_test && !check_clip(width,width*3/4)) return FALSE;
 #endif
         // Other probes compare exact bit truncation, independent of the power-on matrix.
@@ -887,6 +889,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/palette")) palette_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/smooth")) smooth_test = TRUE;
 #else
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mp")) mp_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/legacy")) legacy_test = TRUE;
 #endif
     }

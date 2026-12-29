@@ -295,6 +295,16 @@ with TemporaryDirectory() as folder:
             assert faces < 540 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 540
+    for early, total, minimum in ((False, 660, 270), (True, 162, 156)):
+        for faces, draws in ((total-1, minimum), (total, minimum), (total+1, minimum), (total, minimum-1)):
+            (path / "log").write_text(f"RS8 ends=12 draws={draws} batches=6 metal={faces} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", glide=True, glide_early=early, glide_mp=True)
+            except SystemExit as error:
+                assert (faces != total or draws < minimum) and "Incomplete RS8 draw stream" in str(error)
+            else:
+                assert (faces, draws) == (total, minimum)
     for early, total, minimum in ((False, 564, 144), (True, 66, 30)):
         for faces, draws in ((total-1, minimum), (total, minimum), (total+1, minimum), (total, minimum-1)):
             (path / "log").write_text(f"RS8 ends=12 draws={draws} batches=6 metal={faces} "
@@ -976,6 +986,13 @@ with TemporaryDirectory() as folder:
         bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", version,
                               "--glide-legacy"], capture_output=True)
         assert bad.returncode == 2 and b"--glide-legacy requires --glide-api 2" in bad.stderr, bad.stderr
+    for version in ("2", "21"):
+        mp = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                             "--glide-api", version, "--glide-mp"])
+        assert mp.glide_mp and mp.glide_api == int(version) and mp.glide_mode == "mp"
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "3",
+                          "--glide-mp"], capture_output=True)
+    assert bad.returncode == 2 and b"--glide-mp requires --glide-api 2 or 21" in bad.stderr
     fog21 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "21", "--glide-fog"])
     assert fog21.glide_api == 21 and fog21.glide_mode == "fog"
@@ -1106,6 +1123,7 @@ with TemporaryDirectory() as folder:
         (["--glide-fog"], b"--glide-fog requires"),
         (["--glide-aa"], b"--glide-aa requires"),
         (["--glide-dither"], b"--glide-dither requires"),
+        (["--glide-mp"], b"--glide-mp requires"),
         (["--glide-alpha"], b"--glide-alpha requires"),
         (["--glide-multibase"], b"--glide-multibase requires"),
         (["--glide-ncc"], b"--glide-ncc requires"),

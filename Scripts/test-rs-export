@@ -510,6 +510,7 @@ def main():
                          "Guest/Windows2000/Glide/check-detail.inc", "Guest/Windows2000/Glide/check-multibase.inc",
                          "Guest/Windows2000/Glide/multibase.h", "Tests/RS/Voodoo2/Glide/multibase.c",
                          "Guest/Windows2000/Glide/texmem.h", "Guest/Windows2000/Glide/texmem.inc",
+                         "Guest/Windows2000/Glide/multipass.inc", "Guest/Windows2000/Glide/check-mp.inc",
                          "Guest/Windows2000/Glide/check-handles.inc", "Tests/RS/Voodoo2/Glide/texmem.c",
                          "Guest/Windows2000/Glide/check.c", "Guest/Windows2000/Glide/rsgta2.c",
                          "Docs/RS/glide-windows.md",

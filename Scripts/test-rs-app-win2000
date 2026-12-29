@@ -321,7 +321,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False,
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False,
                  glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
-                 glide_dither=False, glide_clip=False, glide_alpha=False, mesafx=False,
+                 glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False,
                  d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, **probes):
     fprt = fprt or fpmrt
@@ -436,6 +436,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # front batch, then a final front draw with no presentation.
         faces += 3 * 10
         minimum_draws += 3 * 3
+    if glide_mp:
+        require(glide and not game_modes, "Multipass requires the Glide 2 sample")
+        # Twelve quads of two passes plus the third fog pass on one.
+        # Each pass uses a distinct operation and is flushed separately.
+        faces += 3 * 50
+        minimum_draws += 3 * 50
     if glide_clip:
         require(glide and not game_modes, "Clipping requires the Glide sample")
         # Seven quads at full resolution (including the clipped triangle),
@@ -733,7 +739,7 @@ def glide_fog565(n, x):
 def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, gamma=False, lod=False,
                 front=False, lfb=False, aux16=False, pipe=False, triple=False, modes=False, ncc=False,
                 palette6=False, legacy=False, files=False, live_read=False, detail=False, multibase=False,
-                fog=False, smooth=False, ordered=False, dither=False, clip=False, alpha=False):
+                fog=False, smooth=False, ordered=False, dither=False, clip=False, alpha=False, mp=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -897,6 +903,9 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
         samples += 3 * (6 * 3 + 4) * 32 * 256
     if aux16 or pipe:
         print(f"Glide {api}: 49,152 guest depth samples match")
+    if mp:
+        samples += 3 * 2 * 2 * 64 * 32
+        print(f"Glide {api}: virtual TMUs, 12,288 RGB565 pixels and 12,288 depths match")
     if clip:
         samples += 3 * 3 * 2 * 64 * 32
         print(f"Glide {api}: clipped primitives, 18,432 RGB565 pixels and 18,432 depths match")
@@ -1657,7 +1666,8 @@ def playback(args, binary, path, profile=None):
                     args.glide_front, args.glide_lfb, args.glide_aux16, args.glide_pipe, args.glide_triple,
                     args.glide_modes, args.glide_ncc, args.glide_palette, args.glide_legacy, args.glide_3df,
                     args.glide_read, args.glide_detail, args.glide_multibase, args.glide_fog, args.glide_smooth,
-                    ordered=args.glide_aa, dither=args.glide_dither, clip=args.glide_clip, alpha=args.glide_alpha)
+                    ordered=args.glide_aa, dither=args.glide_dither, clip=args.glide_clip, alpha=args.glide_alpha,
+                    mp=args.glide_mp)
         check_raster(path, 0, args.rsdx8_renderer, glide=True, glide_key=args.glide_key,
                      glide_pair=args.glide_pair, glide_mirror=args.glide_mirror, glide_depth=args.glide_depth,
                      glide_lod=args.glide_lod, glide_scanout=args.glide_scanout, glide_front=args.glide_front,
@@ -1666,7 +1676,7 @@ def playback(args, binary, path, profile=None):
                      glide_ncc=args.glide_ncc, glide_palette=args.glide_palette, glide_legacy=args.glide_legacy,
                      glide_3df=args.glide_3df, glide_detail=args.glide_detail, glide_multibase=args.glide_multibase,
                      glide_fog=args.glide_fog, glide_dither=args.glide_dither, glide_clip=args.glide_clip,
-                     glide_alpha=args.glide_alpha,
+                     glide_alpha=args.glide_alpha, glide_mp=args.glide_mp,
                      glide_aa_api=args.glide_api if args.glide_aa else 0)
     elif frame and not args.desktop_16_fd:
         peak = max((row["audioPeak"] for row in rows if frame + 600 <= row["endFrame"]
@@ -1782,6 +1792,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-detail", action="store_true", help="check detail factors and split trilinear mipmaps")
     p.add_argument("--glide-ncc", action="store_true", help="check YIQ and AYIQ lookup tables on two TMUs")
     p.add_argument("--glide-3df", action="store_true", help="read 3df mipmaps and lookup tables from disk")
+    p.add_argument("--glide-mp", action="store_true", help="check Glide 2 multipass texture operations and depth")
     p.add_argument("--glide-legacy", action="store_true", help="check Glide 2 short forms, DELTA0 and planar polygons")
     p.add_argument("--glide-palette", action="store_true", help="check Glide 3 PALETTE6666 and RGB8 switching")
     p.add_argument("--glide-scanout", action="store_true", help="check CRT position, pending swaps and intervals 0 to 4")
@@ -1888,15 +1899,17 @@ def options(argv=None, *, training=False):
         p.error("--glide-palette requires --glide-api 3")
     if args.glide_legacy and args.glide_api != 2:
         p.error("--glide-legacy requires --glide-api 2")
+    if args.glide_mp and args.glide_api not in (2, 21):
+        p.error("--glide-mp requires --glide-api 2 or 21")
     if args.glide_clip and args.glide_api not in (2, 21):
         p.error("--glide-clip requires --glide-api 2 or 21")
     for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "legacy", "scanout",
-                 "front", "triple", "lfb", "aux16", "pipe", "aa", "dither", "clip", "alpha"):
+                 "front", "triple", "lfb", "aux16", "pipe", "aa", "dither", "clip", "alpha", "mp"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:
                 p.error(f"--glide-{mode} requires --glide-fd without other Glide probes")
             args.glide_mode = mode
-    if args.glide_api == 21 and args.glide_mode not in ("", "3df", "fog", "aa", "dither", "clip", "alpha"):
+    if args.glide_api == 21 and args.glide_mode not in ("", "3df", "fog", "aa", "dither", "clip", "alpha", "mp"):
         p.error("--glide-api 21 uses a dedicated test without other Glide probes")
     if args.glide_smooth:
         if args.glide_fd is None or args.glide_api not in (3, 21) or args.glide_mode:

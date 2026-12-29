@@ -74,6 +74,7 @@ static BOOL live, fog_test, smooth_test;
 #include "check-dither.inc"
 #include "check-alpha.inc"
 #include "check-clip.inc"
+#include "check-mp.inc"
 
 static BOOL read_stripes(unsigned page)
 {
@@ -345,6 +346,7 @@ static BOOL test(void)
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/dither")) dither_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/alpha")) alpha_test = TRUE;
         else if (*p == ' ' && !lstrcmpiA(p + 1, "/clip")) clip_test = TRUE;
+        else if (*p == ' ' && !lstrcmpiA(p + 1, "/mp")) mp_test = TRUE;
     if (files_test && !load_samples()) return FALSE;
     char version[80];
     grGlideGetVersion(version);
@@ -369,8 +371,9 @@ static BOOL test(void)
         // Finish at 1024x768 in both tests.
         unsigned index = (i + 3) % count;
         stage = 1;
-        if (!grSstOpen(modes[index][0], 0, 0, 0, (fog_test || dither_test || alpha_test || clip_test) ? 0 : i & 1, window ? 3 : 2)) return FALSE;
+        if (!grSstOpen(modes[index][0], 0, 0, 0, (fog_test || dither_test || alpha_test || clip_test || mp_test) ? 0 : i & 1, window ? 3 : 2)) return FALSE;
         if (!check_precision()) return FALSE;
+        if (mp_test && !window && !check_mp()) return FALSE;
         if (dither_test && !window && !check_dither()) return FALSE;
         if (alpha_test && !window && !check_alpha()) return FALSE;
         if (clip_test && !window && !check_clip(modes[index][1],modes[index][2])) return FALSE;

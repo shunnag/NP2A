@@ -10,9 +10,18 @@ uint16_t *WINAPI guTexCreateColorMipMap(void)
 }
 
 static GuMemory gu;
+static unsigned mp_image[2] = {GU_NONE, GU_NONE}, mp_function;
+
+void WINAPI guMPInit(void)
+{
+    mp_image[0] = mp_image[1] = GU_NONE;
+    mp_function = 0;
+}
 
 void WINAPI guTexMemReset(void)
 {
+    // Newly allocated textures may reuse the same numerical handles.
+    guMPInit();
     for (unsigned i = 0; i < 2; ++i) {
         g.state.image[i].handle = 0;
         gu.used[i] = gu.next_ncc[i] = 0;

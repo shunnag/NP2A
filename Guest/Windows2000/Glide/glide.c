@@ -142,6 +142,16 @@ void WINAPI grErrorSetCallback(ErrorCallback callback)
     error_callback = callback;
 }
 
+// Callers may select a board or unregister themselves in the callback.
+static void glide_error(const char *message, BOOL fatal)
+{
+    if (error_callback && !reporting_error) {
+        reporting_error = TRUE;
+        error_callback(message, fatal);
+        reporting_error = FALSE;
+    }
+}
+
 #ifndef RS_GLIDE3
 static unsigned tris_processed, tris_drawn;
 
@@ -278,12 +288,7 @@ BOOL WINAPI grSstQueryHardware(Board2 *boards) { return grSstQueryBoards(boards)
 void WINAPI grSstSelect(int index)
 {
     g.state.selected = index;
-    if (index != 0 && error_callback && !reporting_error) {
-        // A returning handler can select the available board or unregister.
-        reporting_error = TRUE;
-        error_callback("grSstSelect: only board 0 is available", TRUE);
-        reporting_error = FALSE;
-    }
+    if (index != 0) glide_error("grSstSelect: only board 0 is available", TRUE);
 }
 
 // Keep display gamma local to an RS-GPU context even if these DLLs
@@ -469,6 +474,7 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 #include "state.inc"
 #ifndef RS_GLIDE3
 #include "texmem.inc"
+#include "multipass.inc"
 #endif
 #include "snapshot.inc"
 #include "file3df.inc"

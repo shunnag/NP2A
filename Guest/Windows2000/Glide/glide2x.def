@@ -104,6 +104,10 @@ EXPORTS
     _guFogGenerateExp2@8
     _guFogGenerateLinear@12
     _guFogTableIndexToW@4
+    _guMPDrawTriangle@12
+    _guMPInit@0
+    _guMPTexCombineFunction@4
+    _guMPTexSource@8
     _guTexAllocateMemory@60
     _guTexChangeAttributes@48
     _guTexCombineFunction@8
