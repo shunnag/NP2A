@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.77の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.45が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)に対応します。
+このFDには0.8.78の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.45が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -385,6 +385,50 @@ Mac 側の対応も調べます。
 - 0.8.75 と新しい Mac 版、0.8.76 と対応前の Mac 版では、`/cx` は描画前の
   照会で `D3DERR_NOTAVAILABLE` を返しました。そのまま `/snorm` を実行し、
   どちらも 78 画面、1,277,952 画素が一致しました。
+
+### P8 と A8P8 の色表
+
+RS-GPU 0.8.78（DDI 9）と対応する Mac 版で、
+[Direct3D 9 のパレット](https://learn.microsoft.com/en-us/windows/win32/direct3d9/texture-palettes)を
+2D テクスチャに使えます。P8 の各画素は 8 ビットの番号で、色とアルファを
+256 項目の色表から引きます。A8P8 は下位バイトの番号から色を引き、
+上位バイトをアルファとして使います。同じ色表がすべての縮小段に適用されます。
+番号を色に変換してから補間します。描画先、キューブ、立体テクスチャ、
+頂点からの読み出し、sRGB 変換、自動ミップ生成には使えません。
+
+- [表示ドライバ](../../Tests/RS/RS2D/XPDM/palette9.inc)は
+  [色表と画像の関連付け](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2setpalette)と
+  [部分更新](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2updatepalette)
+  を別々に扱います。Windows 2000 SP4 と Direct3D 9.0c では、
+  [PALETTEENTRY](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-paletteentry)
+  の赤、緑、青、フラグがこの順で届くことを確認しました。P8 の
+  `DDRAWIPAL_ALPHA` が有効ならフラグの 8 ビットがアルファになります。
+- 未設定の項目は白です。色表を使った時だけ領域を確保し、ドライバが同時に
+  保持できる色表のハンドルは 1 コンテキスト当たり 4,096 個までです。
+  アプリが選ぶ論理パレット番号と、ドライバに届くハンドルは別です。
+- 画像の 0 段目の末尾に色表を置き、システムメモリからの転送は画素だけに限ります。
+  [固定機能](../../Sources/NP2Core/rs/voodoo2/queue8.h)と
+  [ピクセルシェーダー](../../Sources/NP2Core/rs/voodoo2/pixel_draw8.h)の
+  どちらも、Metal に送る描画ごとに色表を含めて画像の一致を確認します。
+  転送前に色表だけを更新しても、先に指示した描画には元の色表が残ります。
+
+Windows では `A:\RSDX9.EXE /p8` または `/p8sw` を実行します。
+通常版の試験では `--rsdx9-fd 13900 --rsdx9-p8` を指定し、
+ソフトウェア頂点処理では `--rsdx9-sw` を追加します。
+[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/p8.inc)は
+管理テクスチャと動的テクスチャで、色表の切り替え、選んだ色表の更新、
+アルファの出所、点と線形フィルタ、縮小段の選択を確認します。
+
+- Windows 2000 SP4 の CPU 描画、Metal 描画と 2 種類の頂点処理を組み合わせた
+  4 通りで、3 解像度の 16 ビットと 32 ビットを切り替えました。それぞれ 5 回の
+  デバイス再設定を含む 30 画面、491,520 画素が一致しました。うち 98,304 画素が
+  P8 と A8P8 の確認です。描画 240 回、三角形 480 枚で、拒否と再実行は 0 件でした。
+- Mac では 65,792 通りの番号とアルファを検査しました。同じ画像の色表だけを
+  更新する試験では、固定機能とピクセルシェーダー 2.0 の両方で Metal の描画、
+  計算シェーダー、失敗時の再実行が CPU の結果と一致しました。
+- 0.8.77 と新しい Mac 版、0.8.78 と対応前の Mac 版では、`/p8` は色表の
+  アルファが使えないことを検出して描画を始めません。直後の `/cx` はどちらも
+  78 画面、1,277,952 画素が一致しました。
 
 ### 0.8.16のsRGB変換
 

@@ -199,6 +199,54 @@ static void check_wide_normalized(void)
     puts("RS-GPU: 393216 UNORM/SNORM texels and their byte ranges OK");
 }
 
+// One palette belongs to a whole chain. Its alpha is ignored only
+// when the index itself has an accompanying alpha byte.
+static void check_indexed_textures(void)
+{
+    RS8Stage stage = {.u=3, .v=3, .min=1, .mag=1, .mip=1};
+    unsigned checked = 0;
+    for (unsigned format = RS8_P8; format <= RS8_A8P8; ++format) {
+        unsigned n = format == RS8_P8 ? 1 : 2;
+        uint8_t ram[8 + 1024 + 4] = {0};
+        RS8Image im = {.width=2, .height=2, .format=format, .levels=1, .pitch={4}};
+        assert(rs8_pixel_bytes(format) == n && rs8_index_bytes(format) == n);
+        assert(rs8_matches_image(2, format) && !rs8_matches_image(RS8_BUMP, format));
+        assert(!rs8_auto_format(format) && !rs8_srgb_format(format) && !rs8_volume_format(format, 1));
+        assert(rs8_image_layout(&im, 0, 8, 0) && !rs8_image_layout(&im, 0, 7, 0));
+        assert(rs8_image_valid(&im, 0, 1032) && !rs8_image_valid(&im, 0, 1031));
+        im.offset[0] = 2;
+        assert(!rs8_image_valid(&im, 0, sizeof ram));
+        im.offset[0] = 0;
+        assert(rs8_mip_storage(&im, sizeof ram) == sizeof ram);
+        assert(im.levels == 2 && rs8_offset_at(&im, 1) == 1032 && rs8_pitch_at(&im, 1) == 4);
+        assert(!rs8_image_valid(&im, 0, sizeof ram - 1));
+        unsigned colors[256];
+        for (unsigned i = 0; i < 256; ++i) colors[i] = 0x91bc20efu ^ (0x27319465u * i);
+        memcpy(ram + 8, colors, sizeof colors);
+        for (unsigned v = 0; v < (1u << (8*n)); ++v) {
+            unsigned rgb = colors[v & 255];
+            if (n == 2) rgb = (rgb & 0xffffffu) | ((v >> 8) << 24);
+            memcpy(ram, &v, n);
+            assert(rs8_pack(rs8_sample(ram, &im, &stage, (RS8UV){0,0}, 0, false)) == rgb);
+            ++checked;
+        }
+        // The midpoint of indices 0 and 254 is green. The filtered
+        // colour must be the midpoint of their red and blue entries.
+        colors[0] = 0x10e00020u;
+        colors[254] = 0xf02000e0u;
+        colors[127] = 0xff00ff00u;
+        memcpy(ram + 8, colors, sizeof colors);
+        ram[0] = 0;
+        ram[n] = ram[1032] = 254;
+        if (n == 2) ram[1] = ram[3] = ram[1033] = 0x40;
+        unsigned expected = n == 2 ? 0x40800080u : 0x80800080u;
+        assert(rs8_pack(rs8_sample(ram, &im, &stage, (RS8UV){.5f,.25f}, 0, true)) == expected);
+        assert(rs8_pack(rs8_filter_mip(ram, &im, &stage, (RS8UV){0,0}, (RS8Mip){0,0,.5f})) == expected);
+    }
+    assert(checked == 65792);
+    puts("RS-GPU: 65792 P8/A8P8 texels, independent alpha and palette lookup before filtering OK");
+}
+
 static void check_channel_textures(void)
 {
     unsigned checked = 0;
@@ -226,5 +274,6 @@ static void check_channel_textures(void)
     assert(!rs8_channel_bytes(RS8_CHANNEL_END) && !rs8_matches_image(2, UINT32_MAX));
     check_wide_normalized();
     check_cxv8u8();
+    check_indexed_textures();
     printf("RS-GPU: %u alpha, luminance, packed RGB and ABGR decodes OK\n", checked);
 }

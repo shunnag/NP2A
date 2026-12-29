@@ -23,6 +23,9 @@ typedef struct {
     DWORD defined[(RS8_VS_CONSTANTS + 31) / 32];
 } VertexFunction8;
 #ifdef RS_XPDM_GPU
+#if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
+#define RS_XPDM_PALETTE9 1
+#endif
 #include "program20.h"
 enum { ELEMENTS9 = 64 };
 enum { QUERY_EVENT9 = 8, QUERY_OCCLUSION9 = 9, QUERY_LIMIT9 = 256 };
@@ -234,6 +237,10 @@ typedef struct {
     RS8Rect rect;
     DWORD surfaces;
     Surface8 surface[RS8_TARGETS];
+#ifdef RS_XPDM_PALETTE9
+    BOOL indexed_textures;
+    struct PaletteStore9 *palettes;
+#endif
     DWORD mip_bytes[RS8_HANDLES];
     BOOL autogen;
     unsigned automatic;

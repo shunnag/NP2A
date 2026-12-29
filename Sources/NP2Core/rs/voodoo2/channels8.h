@@ -48,6 +48,18 @@ static inline unsigned rs8_snorm_bytes(unsigned f)
     return f == RS8_A2W10V10U10 ? 4u : f == RS8_Q16W16V16U16 ? 8u : f == RS8_CXV8U8 ? 2u : 0u;
 }
 
+// A single ARGB palette follows the padded rows of level zero. Decode
+// every index before filtering. A8P8 replaces the palette alpha.
+enum { RS8_P8 = 42, RS8_A8P8, RS8_PALETTE_BYTES = 256 * 4 };
+static inline unsigned rs8_index_bytes(unsigned f)
+{
+    return f == RS8_P8 ? 1u : f == RS8_A8P8 ? 2u : 0u;
+}
+static inline unsigned rs8_palette_color(unsigned f, unsigned pixel, unsigned entry)
+{
+    return f == RS8_A8P8 ? ((pixel & 0xff00u) << 16) | (entry & 0x00ffffffu) : entry;
+}
+
 // Convert an IEEE binary32 word to binary16 with round-to-nearest-even.
 // Integer rounding preserves signed zero and subnormal texels on GPUs
 // that flush half arithmetic. Keep the sign and payload of quiet NaNs.

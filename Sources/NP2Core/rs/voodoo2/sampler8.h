@@ -25,7 +25,7 @@ static bool rs8_program_map(ND2 *request, RS8PSMap *m, unsigned faces, bool volu
     for (unsigned k = 0; k < faces; ++k) {
         const RS8Image *im = m->face + k;
         if (!rs8_image_valid(im, XPDM_HEAP, XPDM_BYTES)) return false;
-        if (faces == 6 && (!rs8_dimension(im->width) || im->width != im->height ||
+        if (faces == 6 && (rs8_index_bytes(im->format) || !rs8_dimension(im->width) || im->width != im->height ||
             im->width != m->face->width || im->levels != m->face->levels ||
             im->format != m->face->format)) return false;
     }

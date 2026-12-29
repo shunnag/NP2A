@@ -84,7 +84,8 @@ enum { RS8_NEEDS_EXTENDED = 1, RS8_NEEDS_LEVELS = 2, RS8_NEEDS_LAYERS = 4, RS8_N
 static inline bool rs8_extended_format(unsigned format)
 {
     // 64-bit UNORM and SNORM use the same packed pitch scale as FP16x4.
-    return rs8_block_bytes(format) || rs8_float_bytes(format) || rs8_snorm_bytes(format) || format == RS8_ABGR16;
+    return rs8_block_bytes(format) || rs8_float_bytes(format) || rs8_snorm_bytes(format) ||
+           rs8_index_bytes(format) || format == RS8_ABGR16;
 }
 
 #include "centroid8.h"

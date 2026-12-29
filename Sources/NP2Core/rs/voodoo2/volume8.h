@@ -27,7 +27,7 @@ static inline int rs8_volume_format(unsigned format, int extended)
 {
     if (format == RS8_X8888 || format == RS8_8888) return 1;
     // Sampled channels only. Legacy bump stages and depth stay excluded.
-    return extended && rs8_matches_image(2, format);
+    return extended && !rs8_index_bytes(format) && rs8_matches_image(2, format);
 }
 
 static inline unsigned rs8_volume_row(unsigned format, unsigned width)

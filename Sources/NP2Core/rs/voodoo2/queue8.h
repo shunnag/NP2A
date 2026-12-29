@@ -436,8 +436,7 @@ static bool rs8_enqueue(const RS8Target *r, const RS8Vertex *vertices)
             if (source[i] != i) continue;
         }
         for (unsigned j = 0; j < image[i]->levels; ++j) {
-            unsigned h = image[i]->height >> j;
-            sizes[i][j] = rs8_pitch_at(image[i], j) * rs8_rows(image[i]->format, h ? h : 1);
+            sizes[i][j] = rs8_level_bytes(image[i], j);
             bytes[i] += (sizes[i][j] + 3) & ~3u;
         }
     }

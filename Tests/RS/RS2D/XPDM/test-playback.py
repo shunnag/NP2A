@@ -215,10 +215,11 @@ with TemporaryDirectory() as folder:
                 else:
                     assert calls == count
     for mode, target in (("unorm", (72, 432, 864)), ("snorm", (78, 264, 528)), ("cx", (78, 156, 312)),
+                         ("p8", (30, 240, 480)),
                          ("fptex", (78, 720, 1440)), ("fprt", (114, 792, 1584)), ("fpmrt", (90, 792, 1584))):
         n, c, t = target
         wrong = [(n-1,c,t), (n,c-1,t), (n,c,t-2)]
-        if mode in ("unorm", "snorm", "cx"):
+        if mode in ("unorm", "snorm", "cx", "p8"):
             wrong.extend(((n+1,c,t), (n,c+1,t)))
         if mode == "fpmrt":
             wrong.append((114,c,t))  # /fprt with only individual surfaces
@@ -872,6 +873,8 @@ with TemporaryDirectory() as folder:
     snorm = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-snorm", "--rsdx9-sw"])
     cx = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-cx"])
     assert cx.rsdx9_mode == "cx" and not cx.rsdx9_sw and not cx.rsdx9_ddi9
+    p8 = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-p8", "--rsdx9-sw"])
+    assert p8.rsdx9_mode == "p8" and p8.rsdx9_sw and not p8.rsdx9_palette and not p8.rsdx9_ddi9
     assert snorm.rsdx9_mode == "snorm" and snorm.rsdx9_sw and not snorm.rsdx9_ddi9
     rt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-fprt"])
     assert rt.rsdx9_mode == "fprt" and not rt.rsdx9_sw and not rt.rsdx9_ddi9
@@ -1137,6 +1140,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-mrt"], b"--rsdx9-mrt requires"),
         (["--rsdx9-raster"], b"--rsdx9-raster requires"),
         (["--rsdx9-unorm"], b"--rsdx9-unorm requires"),
+        (["--rsdx9-p8"], b"--rsdx9-p8 requires"),
         (["--rsdx9-cx"], b"--rsdx9-cx requires"),
         (["--rsdx9-snorm"], b"--rsdx9-snorm requires"),
         (["--rsdx9-fptex"], b"--rsdx9-fptex requires"),
@@ -1204,6 +1208,8 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-unorm", "--rsdx9-channels"], b"--rsdx9-unorm requires"),
+        (["--rsdx9-p8", "--rsdx9-palette"], b"--rsdx9-p8 requires"),
+        (["--rsdx9-p8", "--rsdx9-cx"], b"--rsdx9-p8 requires"),
         (["--rsdx9-cx", "--rsdx9-snorm"], b"--rsdx9-cx requires"),
         (["--rsdx9-snorm", "--rsdx9-unorm"], b"--rsdx9-snorm requires"),
         (["--rsdx9-fptex", "--rsdx9-ps20"], b"--rsdx9-fptex requires"),

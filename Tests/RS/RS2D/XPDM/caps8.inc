@@ -62,6 +62,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     if (enumerate && wide_snorm9()) formats_offered += SIGNED9;
     unsigned wide = formats_offered;
     if (enumerate && cxv8u8_9()) ++formats_offered;
+    unsigned normals = formats_offered;
+    if (enumerate && indexed_textures9()) formats_offered += 2;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -269,6 +271,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             // require square, power-of-two faces.
             if (primary && primary->texture_inputs)
                 out.common.PrimitiveMiscCaps |= 0x8000; // D3DPMISCCAPS_PERSTAGECONSTANT
+            if (indexed_textures9()) out.common.TextureCaps |= D3DPTEXTURECAPS_ALPHAPALETTE;
             if (primary && primary->npot) out.common.TextureCaps &= ~D3DPTEXTURECAPS_POW2;
             if (primary && primary->volume) {
                 out.common.TextureCaps |= D3DPTEXTURECAPS_VOLUMEMAP | D3DPTEXTURECAPS_MIPVOLUMEMAP |
@@ -366,7 +369,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
-        if (format > previous) {
+        if (format > normals) {
+            f.dwFourCC = args[4] == normals ? P8_9 : A8P8_9;
+            f.dwOperations = D3DFORMAT_OP_TEXTURE;
+        } else if (format > previous) {
             f.dwFourCC = format > wide ? CXV8U8_9 :
                          format > normalized ? signed9[args[4] - normalized] :
                          channels8[CHANNELS8 + args[4] - previous].id;
@@ -421,7 +427,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         if (primary && primary->ddi9 && args[5] >= 0x900 && format != d24x8) {
             // GET_FORMAT also enumerates D16 and optionally D24S8 before
             // the channel textures. Their indices are not RS8 formats.
-            unsigned image = format > wide ? RS8_CXV8U8 :
+            unsigned image = format > normals ? RS8_P8 + args[4] - normals :
+                             format > wide ? RS8_CXV8U8 :
                              format > normalized ? RS8_A2W10V10U10 + args[4] - normalized :
                              format > previous ? RS8_A2B10G10R10 + args[4] - previous :
                              format > packed ? RS8_R16F + args[4] - packed :

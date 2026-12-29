@@ -22,6 +22,16 @@ static BOOL generate_packet9(const RS8AutoMip *q)
     return packet8(primary->registers, RS8_AUTOGEN, q);
 }
 
+#ifdef RS_XPDM_DDI9
+static DWORD *map_table9(DWORD address)
+{
+    if (!indexed_textures9() || !primary->bits ||
+        address < FB_SIZE || !allow(address, RS8_PALETTE_BYTES, VRAM)) return NULL;
+    return (DWORD *)((BYTE *)primary->bits + address);
+}
+
+#endif
+
 // Secure only the rows consumed by this DP2 operation. User addresses
 // cannot be sampled by the GPU or reused by an asynchronous worker.
 static BOOL transfer9(const Upload9 *copy, unsigned levels)
@@ -110,6 +120,10 @@ static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format)
 {
     DD_SURFACE_GLOBAL *g = s->lpGbl;
     g->dwReserved1 = 0;
+    // Keep the pitch exposed to DirectDraw unchanged. Complete chains
+    // place their smaller mips after this table (rs8_mip_storage).
+    if (rs8_index_bytes(format))
+        g->dwBlockSizeY += (RS8_PALETTE_BYTES + g->dwBlockSizeX - 1) / g->dwBlockSizeX;
     if (automatic9(s)) {
         if (display->autogen && rs8_auto_format(format)) reserve_tail9(g, format);
         return;
@@ -156,6 +170,9 @@ static void clear_context(void)
         free_pixels8(owner);
 #ifdef RS_XPDM_GPU
         free_blocks8(owner);
+#ifdef RS_XPDM_DDI9
+        free_palettes9(owner);
+#endif
 #endif
 #endif
 #endif
@@ -289,6 +306,9 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->matrix_palette = primary->matrix_palette;
         owner->vertex_tween = primary->vertex_tween;
         owner->texture_inputs = primary->texture_inputs;
+#ifdef RS_XPDM_DDI9
+        owner->indexed_textures = primary->indexed_textures;
+#endif
         owner->lines = primary->lines;
         owner->polygon_fill = primary->polygon_fill;
         owner->smooth_lines = primary->smooth_lines;

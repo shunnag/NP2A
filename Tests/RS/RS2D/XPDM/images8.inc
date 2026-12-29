@@ -78,7 +78,13 @@ static BOOL wide_snorm9(void)
            nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_WIDE_SNORM);
 }
 
-enum { CXV8U8_9 = 117 };
+enum { CXV8U8_9 = 117, A8P8_9 = 40, P8_9 = 41 };
+
+static BOOL indexed_textures9(void)
+{
+    return primary && primary->indexed_textures && primary->registers &&
+           nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_TEXTURE_PALETTE);
+}
 
 static BOOL cxv8u8_9(void)
 {
@@ -96,6 +102,15 @@ static DWORD format8(const DDPIXELFORMAT *p)
         p->dwFourCC - FIRST_FLOAT9 < FLOATS9)
         return RS8_R16F + p->dwFourCC - FIRST_FLOAT9;
     if (primary && primary->channel_textures) {
+        if (p->dwFlags == DDPF_FOURCC && (p->dwFourCC == P8_9 || p->dwFourCC == A8P8_9))
+            return indexed_textures9() ? (p->dwFourCC == P8_9 ? RS8_P8 : RS8_A8P8) : 0;
+        if ((p->dwFlags & DDPF_PALETTEINDEXED8) && indexed_textures9()) {
+            DWORD flags = p->dwFlags & ~DDPF_RGB;
+            if (flags == DDPF_PALETTEINDEXED8 && p->dwRGBBitCount == 8) return RS8_P8;
+            if (flags == (DDPF_PALETTEINDEXED8 | DDPF_ALPHAPIXELS) && p->dwRGBBitCount == 16 &&
+                p->dwRGBAlphaBitMask == 0xff00) return RS8_A8P8;
+            return 0;
+        }
         // RGB masks with the same layout describe unsigned channels.
         // Require a bump surface for the signed U, V and W fields.
         if (p->dwFlags == DDPF_FOURCC) {
@@ -254,5 +269,18 @@ static BOOL record_chain(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image,
 
 static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image)
 {
-    return record_chain(p, s, image, DDSCAPS_VIDEOMEMORY);
+    if (!record_chain(p, s, image, DDSCAPS_VIDEOMEMORY)) return FALSE;
+#ifdef RS_XPDM_DDI9
+    if (rs8_index_bytes(image->format)) {
+        const DD_SURFACE_GLOBAL *g = s->lpGbl;
+        // DirectDraw replaces dwBlockSizeX with lpVidMemHeap when it
+        // allocates the block. Use the saved row count and actual pitch.
+        if (!p->bits || g->lPitch <= 0 ||
+            g->dwBlockSizeY > (VRAM - g->fpVidMem) / (DWORD)g->lPitch ||
+            g->dwBlockSizeY * (DWORD)g->lPitch < rs8_level_bytes(image, 0)) return FALSE;
+        DWORD *table = (DWORD *)((BYTE *)p->bits + g->fpVidMem + g->lPitch * g->wHeight);
+        for (unsigned i = 0; i < 256; ++i) table[i] = 0xffffffff;
+    }
+#endif
+    return TRUE;
 }

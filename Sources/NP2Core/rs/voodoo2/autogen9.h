@@ -29,7 +29,7 @@ static inline unsigned rs8_mip_storage(RS8Image *image, unsigned limit)
     if (!step || !rs8_extent(w) || !rs8_extent(h) || image->levels != 1) return 0;
     unsigned pitch = rs8_pitch_at(image, 0), base = rs8_offset_at(image, 0);
     if (!pitch || pitch > ((unsigned)RS8_TEXTURE_PITCH << rs8_pitch_shift(image->format)) || base >= limit) return 0;
-    unsigned bytes = pitch * rs8_rows(image->format, h);
+    unsigned bytes = rs8_level_bytes(image, 0);
     while (w > 1 || h > 1) {
         if (w > 1) w >>= 1;
         if (h > 1) h >>= 1;

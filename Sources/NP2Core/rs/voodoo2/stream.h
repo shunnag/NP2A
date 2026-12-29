@@ -464,6 +464,7 @@ _Static_assert(sizeof(RS8Packet) == (22 + 22 + 29) * 4, "RS3D fixed packet layou
 
 static inline unsigned rs8_pixel_bytes(unsigned format)
 {
+    if (format >= RS8_P8) return rs8_index_bytes(format);
     if (format >= RS8_A2W10V10U10) return rs8_snorm_bytes(format);
     if (format >= RS8_R16F) return rs8_float_bytes(format);
     if (format >= RS8_L8) return rs8_channel_bytes(format);
@@ -495,7 +496,8 @@ static inline int rs8_matches_image(unsigned op, unsigned format)
     if (rs8_bump(op))
         return format >= (op == RS8_BUMP_LUMINANCE ? RS8_L6V5U5 : RS8_V8U8) && format <= RS8_X8L8V8U8;
     return (format >= RS8_565 && format <= RS8_8888) || rs8_block_bytes(format) ||
-           rs8_channel_bytes(format) || rs8_float_bytes(format) || rs8_snorm_bytes(format);
+           rs8_channel_bytes(format) || rs8_float_bytes(format) || rs8_snorm_bytes(format) ||
+           rs8_index_bytes(format);
 }
 
 static inline int rs8_extent(unsigned n)
@@ -508,7 +510,18 @@ static inline int rs8_dimension(unsigned n)
     return rs8_extent(n) && !(n & (n - 1));
 }
 
-static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned end)
+// Both Metal queues copy the same bytes that the CPU sampler can
+// read. A palette update invalidates a cached snapshot like a texel edit.
+static inline unsigned rs8_level_bytes(const RS8Image *s, unsigned level)
+{
+    unsigned h = s->height >> level;
+    return rs8_pitch_at(s, level) * rs8_rows(s->format, h ? h : 1) +
+           (!level && rs8_index_bytes(s->format) ? RS8_PALETTE_BYTES : 0);
+}
+
+// A system-memory upload carries just the indices. Only the device
+// allocation holds a palette and can be used as a sampler descriptor.
+static inline int rs8_image_layout(const RS8Image *s, unsigned first, unsigned end, int device)
 {
     unsigned step = rs8_pixel_bytes(s->format), w = s->width, h = s->height;
     const unsigned block = rs8_block_bytes(s->format);
@@ -521,9 +534,16 @@ static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned en
         if (base < first || base > end || (base & ((block ? 4 : step) - 1)) || (pitch & (step - 1)) ||
             pitch < columns * step || pitch > ((unsigned)RS8_TEXTURE_PITCH << rs8_pitch_shift(s->format)) ||
             pitch * rs8_rows(s->format, h) > end - base) return 0;
+        if (device && !i && rs8_index_bytes(s->format) &&
+            (((base | pitch) & 3u) || RS8_PALETTE_BYTES > end - base - pitch * h)) return 0;
         if (w == 1 && h == 1 && i + 1 < s->levels) return 0;
         if (w > 1) w >>= 1;
         if (h > 1) h >>= 1;
     }
     return 1;
+}
+
+static inline int rs8_image_valid(const RS8Image *s, unsigned first, unsigned end)
+{
+    return rs8_image_layout(s, first, end, 1);
 }

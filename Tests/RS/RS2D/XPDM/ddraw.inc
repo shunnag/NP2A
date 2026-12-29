@@ -43,6 +43,8 @@ static BOOL depth_format(const DDPIXELFORMAT *p)
 #ifdef RS_XPDM_DX8
 #include "images8.inc"
 #ifdef RS_XPDM_DDI9
+static BOOL automatic9(PDD_SURFACE_LOCAL s);
+static DWORD cube_flags8(PDD_SURFACE_LOCAL s);
 static void reserve_mips9(Display *display, PDD_SURFACE_LOCAL s, DWORD format);
 static BOOL reserve_volume9(Display *display, PDD_SURFACE_LOCAL s);
 #endif
@@ -156,6 +158,14 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
 #ifdef RS_XPDM_DX8
         if (tex) {
             DWORD format = local_format(display, p);
+#ifdef RS_XPDM_DDI9
+            if (rs8_index_bytes(format) &&
+                (automatic9(p) || (cube_flags8(p) & (DDSCAPS2_VOLUME | DDSCAPS2_CUBEMAP)) ||
+                 (p->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))) {
+                d->ddRVal = DDERR_INVALIDPIXELFORMAT;
+                return DDHAL_DRIVER_HANDLED;
+            }
+#endif
 #ifdef RS_XPDM_TL
             unsigned block = rs8_block_bytes(format);
             if (block) {
@@ -688,6 +698,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->wide_unorm = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_WIDE_UNORM);
     p->wide_snorm = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_WIDE_SNORM);
     p->cxv8u8 = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_CXV8U8);
+    p->indexed_textures = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_TEXTURE_PALETTE);
     p->smooth_lines = nd2_features3(features3, ND2_LINES | ND2_SMOOTH_LINES);
 #endif
     p->raster = nd2_features(features, ND2_RASTER);

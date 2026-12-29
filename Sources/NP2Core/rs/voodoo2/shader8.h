@@ -161,17 +161,18 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (f == 10) return rgba(rs8_decode_block(1, 0, 0, d[0], d[1], i));
         return rgba(rs8_decode_block(f - 9, d[0], d[1], d[2], d[3], i));
     }
-    inline float4 readTexel(device const uchar *p, uint f, uint pitch, uint x, uint y, uint border, bool srgb) {
+    inline float4 readTexel(device const uchar *p, device const uint *table, uint f, uint pitch,
+                            uint x, uint y, uint border, bool srgb) {
         if (!tintARGB && !directDXT5 && (x == ~0u || y == ~0u)) return rgba(border);
+        if (extendedFormat && rs8_index_bytes(f)) {
+            device const uchar *row = p + y * pitch;
+            uint v = f == RS8_P8 ? row[x] : ((device const ushort *)row)[x];
+            return rgba(rs8_palette_color(f, v, table[v & 255u]));
+        }
         float4 c = unpackTexel(p, f, pitch, x, y);
         return srgb ? rs8_linear_rgb(c) : c;
     }
-    template<class I, class S>
-    inline float4 fetchMip(device const uchar *ram, I &im, S &state,
-                           float2 uv, uint level, bool linear) {
-        int2 dim = max(int2(im.width, im.height) >> level, int2(1));
-        float2 pos = uv * float2(dim) - (linear ? 0.5f : 0.0f);
-        int2 p = int2(floor(pos));
+    template<class I> inline uint imagePitch(I &im, uint level) {
         uint extent = im.width | im.height;
         bool full = extent >= 4096;
         uint pitch;
@@ -184,19 +185,32 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             pitch = extent >= 512 ? (im.pitch[2 + (level >> 1)] >> ((level & 1) * 16)) & 65535u : im.pitch[level];
         }
         if (extendedFormat && extent >= 512) pitch <<= rs8_pitch_shift(im.format);
+        return pitch;
+    }
+    template<class I, class S>
+    inline float4 fetchMip(device const uchar *ram, I &im, S &state,
+                           float2 uv, uint level, bool linear) {
+        int2 dim = max(int2(im.width, im.height) >> level, int2(1));
+        float2 pos = uv * float2(dim) - (linear ? 0.5f : 0.0f);
+        int2 p = int2(floor(pos));
+        bool full = (im.width | im.height) >= 4096;
+        uint pitch = imagePitch(im, level);
         uint x = addressTexel(p.x, dim.x, state.u);
         uint y = addressTexel(p.y, dim.y, state.v);
         device const uchar *base = ram + (level < 9 ? im.offset[level] : im.pitch[!full && level == 11 ? 8 : level - 9]);
+        device const uint *table = nullptr;
+        if (extendedFormat && rs8_index_bytes(im.format))
+            table = (device const uint *)(ram + im.offset[0] + imagePitch(im, 0) * im.height);
         uint border = rs8_border(state.u, state.v);
         bool srgb = !tintARGB && !directDXT5 && (state.u & RS8_SRGB_READ) && rs8_srgb_format(im.format);
-        float4 a = readTexel(base, im.format, pitch, x, y, border, srgb);
+        float4 a = readTexel(base, table, im.format, pitch, x, y, border, srgb);
         if (!linear) return a;
         uint right = addressTexel(p.x + 1, dim.x, state.u);
         uint below = addressTexel(p.y + 1, dim.y, state.v);
         float2 t = pos - float2(p);
-        a += (readTexel(base, im.format, pitch, right, y, border, srgb) - a) * t.x;
-        float4 b = readTexel(base, im.format, pitch, x, below, border, srgb);
-        b += (readTexel(base, im.format, pitch, right, below, border, srgb) - b) * t.x;
+        a += (readTexel(base, table, im.format, pitch, right, y, border, srgb) - a) * t.x;
+        float4 b = readTexel(base, table, im.format, pitch, x, below, border, srgb);
+        b += (readTexel(base, table, im.format, pitch, right, below, border, srgb) - b) * t.x;
         return a + (b - a) * t.y;
     }
     template<class I, class S>

@@ -70,6 +70,10 @@ static unsigned short *image_link8(Frame *f, DWORD key)
 }
 
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_PALETTE9
+#include "palette9.inc"
+#endif
+
 // NT 5 registers a complete cube at its root but TEXBLT, ColorFill and
 // GENERATEMIPSUBLEVELS use each top surface's own handle. Aliases live
 // only as long as the validated cube. The ordinary 2D lookup stays O(1).
@@ -149,6 +153,9 @@ static RS8Image *replace8(Frame *f, DWORD key)
 #endif
     f->checked[*link - 1] = 0;
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_PALETTE9
+    if (f->palettes) f->palettes->bound[*link - 1] = NULL;
+#endif
     f->mip_bytes[*link - 1] = 0;
 #endif
     RS8Image *s = &f->images[*link - 1];
@@ -203,6 +210,9 @@ static void forget8(Frame *f, DWORD key, DWORD base)
         if (key == f->stream.ib) f->stream.ib = 0;
         f->buffers[i] = (Buffer8){0};
     }
+#endif
+#ifdef RS_XPDM_PALETTE9
+    if (f->palettes) f->palettes->bound[i] = NULL;
 #endif
     invalidate8(f, key);
     *link = f->next[i];
@@ -1000,6 +1010,19 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
         switch (code) {
 #ifdef RS_XPDM_DDI8
 #ifdef RS_XPDM_GPU
+#ifdef RS_XPDM_PALETTE9
+        case 30: // D3DDP2OP_SETPALETTE
+            if (!f->indexed_textures || !n || !allow(off, n * 12, length)) return FALSE;
+            for (unsigned i = 0; i < n; ++i, off += 12)
+                if (!set_palette9(f, data + off)) return FALSE;
+            break;
+        case 31: { // D3DDP2OP_UPDATEPALETTE
+            DWORD bytes;
+            if (!f->indexed_textures || !update_palette9(f, p, length - off, &bytes)) return FALSE;
+            off += bytes;
+            break;
+        }
+#endif
         case 89: // D3DNTHAL_DP2GENERATEMIPSUBLEVELS
             if (!n || !allow(off, n * 8, length) || !autogen9(f, data + off, n)) return FALSE;
             off += n * 8;

@@ -233,7 +233,7 @@ static BOOL texblt9(Frame *f, const BYTE *p)
     // DDI 9 may omit the pixel format on a system-memory source even
     // when it differs from the desktop. TEXBLT guarantees equal formats.
     if (!texture_source9(&src, from, dst->format) ||
-        !rs8_image_valid(&src, 0x10000, 0x7fff0000u) ||
+        !rs8_image_layout(&src, 0x10000, 0x7fff0000u, 0) ||
         !rs8_image_valid(dst, FB_SIZE, VRAM)) return FALSE;
     DWORD x = wide(p + 8), y = wide(p + 12);
     RS8Rect r = {wide(p + 16), wide(p + 20), wide(p + 24), wide(p + 28)};

@@ -546,8 +546,7 @@ static bool rs8_ps_enqueue(const RS8Target *r, const RS8PSState *ps, const RS8PS
         const RS8PSMap *map = rs8_ps_map(ps, i);
         const RS8Image *im = map->face + k;
         for (unsigned j = 0; j < im->levels; ++j) {
-            unsigned height = im->height >> j;
-            unsigned bytes = rs8_pitch_at(im, j) * rs8_rows(im->format, height ? height : 1);
+            unsigned bytes = rs8_level_bytes(im, j);
             if (map->depth) bytes *= rs8_volume_dim(map->depth, j);
             if (bytes > RS8_SNAPSHOT - used) return false;
             sizes[i][k][j] = bytes;
