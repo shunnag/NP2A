@@ -178,7 +178,8 @@ static bool rs8_prepare_cuts(id<MTLCommandBuffer> command, const RS8MeshDraw *dr
         table[RS8_CUT_DRAWS+i] = entries;
         entries += n;
         for (unsigned j = 0; j < n; j += RS8_CUT_GROUP)
-            *next++ = (RS8CutGroup){d->indices/4, (offset[i]-1)/RS8_ALPHA_STRIDE, step, i, j, n};
+            *next++ = (RS8CutGroup){d->indices/4, (offset[i]-1)/RS8_ALPHA_STRIDE, step, i, j, n,
+                                   materials[i].style.shade, materials[i].style.fog};
     }
     id<MTLComputeCommandEncoder> e = [command computeCommandEncoder];
     if (!e) return false;
@@ -222,7 +223,7 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         if (program) {
             // TEXKILL and point mip selection also need the sample
             // position when this pass leaves depth untouched.
-            if (!depth && (m->style.z || !state[i].sampled)) continue;
+            if (!d->sample_colors && !depth && (m->style.z || !state[i].sampled)) continue;
             if (!rs8_alpha_program[program] || slots > RS8_ALPHA_LIMIT / RS8_ALPHA_PROGRAM_SLOTS) {
                 if (depth) return false;
                 continue;
@@ -233,7 +234,7 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
                 if (depth) return false;
                 continue;
             }
-        } else if (!depth && !fog && (!rs8_active(&m->image) || m->style.stage.color == 1 ||
+        } else if (!d->sample_colors && !depth && !fog && (!rs8_active(&m->image) || m->style.stage.color == 1 ||
                               !rs8_cached_coordinates(m))) continue;
         // A native depth plane on one pass and a snapped plane on
         // another can leave holes even if the input vertices match.

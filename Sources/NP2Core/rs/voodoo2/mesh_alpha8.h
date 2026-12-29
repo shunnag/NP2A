@@ -115,7 +115,15 @@
     inline MipCorner mipCorner(AlphaVertex a) {
         float4 d = float4(a.diffuse) * (1.f/255.f);
         float4 s = float4(a.secondary) * (1.f/255.f);
-        return {a.position, a.uv, a.uv1, a.uv2, a.grid, {d*a.position.w, s*a.position.w}};
+        return {a.position, a.uv, a.uv1, a.uv2, a.grid, {d, s}};
+    }
+    // Carry screen colours multiplied by W through homogeneous cuts.
+    // With COLORPERSPECTIVE only the fog factor is screen-linear.
+    inline void mipWeight(thread MipCorner &v, uint shade, uint fog) {
+        if (shade != RS8_SHADE_PERSPECTIVE) {
+            v.color.diffuse *= v.position.w;
+            v.color.secondary *= v.position.w;
+        } else if (fog == 1) v.color.secondary.w *= v.position.w;
     }
     inline uint mipMask(AlphaVertex v) {
         if (v.grid.x != invalidGrid) return 0;
@@ -173,7 +181,8 @@
         a.depth = alphaDepth(v.position, range);
     }
     enum { maxCorners = 3 + 7 };
-    inline uint mipClip(AlphaVertex a, AlphaVertex b, AlphaVertex c, float4 viewport, thread MipCorner *v) {
+    inline uint mipClip(AlphaVertex a, AlphaVertex b, AlphaVertex c, float4 viewport,
+                        thread MipCorner *v, uint shade, uint fog) {
         uint mask = mipMask(a) | mipMask(b) | mipMask(c);
         if (!mask) return 0;
         bool xy = mask < 16;
@@ -197,6 +206,9 @@
                 third = t;
             }
         }
+        mipWeight(first, shade, fog);
+        mipWeight(second, shade, fog);
+        mipWeight(third, shade, fog);
         RS8CutSource source = {first.position, second.position, third.position};
         // Drop the temporary weights before storing the completed polygon.
         float4 weights[maxCorners] = {rs8_cut_basis(0), rs8_cut_basis(1), rs8_cut_basis(2)};
@@ -293,7 +305,7 @@
         if (mipMask(a) & mipMask(b) & mipMask(c)) return;
         if (g.step == 3) mipBasis(a, b, c);
         MipCorner v[maxCorners];
-        uint fan = mipClip(a, b, c, state[g.material].viewport, v);
+        uint fan = mipClip(a, b, c, state[g.material].viewport, v, g.shade, g.fog);
         if (!fan) return;
         uint n = fan & 15;
         device atomic_uint *cursor = reinterpret_cast<device atomic_uint *>(cuts + RS8_CUT_USED);
@@ -331,7 +343,7 @@
     // Keep polygon scratch storage off the hot path for uncut triangles.
     __attribute__((noinline)) bool mipPolygon(thread AlphaVertex &a, thread AlphaVertex &b,
                                               thread AlphaVertex &c, float4 viewport, float2 range,
-                                              int2 point, thread MipColor *colors,
+                                              int2 point, thread MipColor *colors, constant Style &s,
                                               device const uint *cuts, uint material, uint face) {
         if (cuts[RS8_CUT_BASE]) {
             uint fan = cuts[cuts[RS8_CUT_DRAWS + material] + face];
@@ -341,7 +353,7 @@
             }
         }
         MipCorner v[maxCorners];
-        uint fan = mipClip(a, b, c, viewport, v);
+        uint fan = mipClip(a, b, c, viewport, v, s.shade, s.fog);
         return mipFind(a, b, c, range, point, colors, v, fan);
     }
     // Return the clipped triangle in positive edge order and share its
@@ -352,7 +364,7 @@
                              thread float3 &w, thread float &inverse, thread MipColor *colors,
                              device const uint *cuts, uint material, uint face) {
         if (any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid) &&
-            !mipPolygon(a, b, c, viewport, range, point, colors, cuts, material, face)) return false;
+            !mipPolygon(a, b, c, viewport, range, point, colors, m.s, cuts, material, face)) return false;
         int2 x = a.grid - point, y = b.grid - point, z = c.grid - point;
         e = long3(alphaEdge(y,z), alphaEdge(z,x), alphaEdge(x,y));
         long area = e.x + e.y + e.z;
@@ -387,6 +399,39 @@
         return rs8_interpolants(alphaSampleEdge(e.x, c-b), alphaSampleEdge(e.y, a-c),
                                 alphaSampleEdge(e.z, b-a), pass, inverse, r);
     }
+    // Use the same corner values and summation order as projected
+    // triangles. mipRestore leaves the original bytes in place.
+    inline MipColor alphaColors(AlphaVertex a, AlphaVertex b, AlphaVertex c,
+                                 thread MipColor *colors, bool clipped, float3 w,
+                                 float4 rhw, constant Style &s) {
+        bool plane = clipped && !(alphaSame(a.diffuse,b.diffuse,c.diffuse) &&
+                                  alphaSame(a.secondary,b.secondary,c.secondary));
+        bool perspective = s.shade == RS8_SHADE_PERSPECTIVE;
+        if (!plane) {
+            if (!perspective || (rhw.x == rhw.y && rhw.x == rhw.z))
+                return {alphaColor(a.diffuse,b.diffuse,c.diffuse,w),
+                        alphaColor(a.secondary,b.secondary,c.secondary,w)};
+            colors[0] = mipCorner(a).color;
+            colors[1] = mipCorner(b).color;
+            colors[2] = mipCorner(c).color;
+        } else for (uint i=0; i<3; ++i) {
+            if (!perspective) {
+                colors[i].diffuse *= rhw[i];
+                colors[i].secondary *= rhw[i];
+            } else if (s.fog == 1) colors[i].secondary.w *= rhw[i];
+        }
+        MipColor x = colors[0], y = colors[1], z = colors[2];
+        float4 d = w.x*x.diffuse + w.y*y.diffuse + w.z*z.diffuse;
+        float4 v = w.x*x.secondary + w.y*y.secondary + w.z*z.secondary;
+        if (perspective && (rhw.x != rhw.y || rhw.x != rhw.z)) {
+            float2 t = rs8_color_weights(float4(w,0.f),rhw);
+            d = rs8_color_at(t,x.diffuse,y.diffuse,z.diffuse);
+            float ramp = v.w;
+            v = rs8_color_at(t,x.secondary,y.secondary,z.secondary);
+            if (s.fog == 1) v.w = ramp;
+        }
+        return {d,v};
+    }
     inline void alphaInterpolate(thread MeshOutput &v, thread Gradients &g, int2 point, uint pass, constant Material &m,
                                   device const AlphaVertex *src, device const uint *indices,
                                   device const RS8MeshState *state, thread uint &depth, bool snappedZ, bool snapColors,
@@ -412,6 +457,7 @@
         if (pass) {
             RS8Interpolants t = alphaSamples(e, a.grid, first.grid, last.grid, pass, inverse, rhw);
             w = t.center.xyz;
+            shade = t.interior.xyz;
             hi = t.high;
             lo = t.low;
         }
@@ -437,21 +483,10 @@
         // one-ULP change in the sample position can cross a rounding
         // threshold. Outside the fan, preserve native interpolation.
         if (any(e < 0)) return;
-        // Gouraud colour uses the screen weights in this draw mode.
-        // mipRestore leaves the original colour bytes intact. Match
-        // rs8_vertex_colors: bypass the W divisions only if BOTH sets
-        // were constant before clipping, including the fog byte.
-        bool plane = clipped && !(alphaSame(a.diffuse, first.diffuse, last.diffuse) &&
-                                  alphaSame(a.secondary, first.secondary, last.secondary));
-        if (!directDXT5 && snapColors && plane && m.s.shade == 2) {
-            v.diffuse = shade.x*(colors[0].diffuse * rhw.x) + shade.y*(colors[1].diffuse * rhw.y) +
-                        shade.z*(colors[2].diffuse * rhw.z);
-            v.secondary = shade.x*(colors[0].secondary * rhw.x) + shade.y*(colors[1].secondary * rhw.y) +
-                          shade.z*(colors[2].secondary * rhw.z);
-        } else if (!directDXT5 && snapColors && m.s.shade == 2) {
-            // Specular RGB and vertex fog need the same sample as diffuse.
-            v.diffuse = alphaColor(a.diffuse, first.diffuse, last.diffuse, shade);
-            v.secondary = alphaColor(a.secondary, first.secondary, last.secondary, shade);
+        if (pass || (!directDXT5 && snapColors && m.s.shade == 2)) {
+            MipColor value = alphaColors(a, first, last, colors, clipped, shade, rhw, m.s);
+            v.diffuse = v.diffuseP = value.diffuse;
+            v.secondary = v.secondaryP = value.secondary;
         }
         // The fixed untextured variant still uses the snapped colour,
         // fog and depth above. No texture coordinate can contribute.
@@ -561,13 +596,22 @@
         long3 e;
         float3 w;
         float inverse;
+        MipColor colors[3];
         if (!alphaWeights(a, b, c, state[v.material].viewport, v.depthRange, point, m,
-                          depth, m.s.z == 1, e, w, inverse, nullptr, cuts, v.material, face) || any(e < 0)) return;
+                          depth, m.s.z == 1, e, w, inverse, colors, cuts, v.material, face) || any(e < 0)) return;
         uint coords = state[v.material].sampled;
-        if (!coords) return;
         float4 r = float4(gradientReciprocal(a.position.w), gradientReciprocal(b.position.w),
                           gradientReciprocal(c.position.w), 0.f);
-        if (pass) w = alphaSamples(e, a.grid, b.grid, c.grid, pass, inverse, r).center.xyz;
+        if (pass) {
+            RS8Interpolants t = alphaSamples(e, a.grid, b.grid, c.grid, pass, inverse, r);
+            w = t.center.xyz;
+            if (!indexedPS20) {
+                MipColor value = alphaColors(a, b, c, colors, clipped, t.interior.xyz, r, m.s);
+                v.diffuse = value.diffuse;
+                v.secondary = value.secondary;
+            }
+        }
+        if (!coords) return;
         float2 u = float2(b.grid - a.grid) * (1.f / 256.f);
         float2 t = float2(c.grid - a.grid) * (1.f / 256.f);
         uint2 xy = uint2(v.position.xy);

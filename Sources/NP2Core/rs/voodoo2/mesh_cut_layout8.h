@@ -8,6 +8,7 @@ RS8_CUT_LAYOUT(
     enum { RS8_CUT_BASE, RS8_CUT_CAPACITY, RS8_CUT_USED, RS8_CUT_DRAWS };
     typedef struct {
         unsigned indices, vertices, step, material, first, count;
+        unsigned shade, fog;
     } RS8CutGroup;
 )
 #undef RS8_CUT_LAYOUT

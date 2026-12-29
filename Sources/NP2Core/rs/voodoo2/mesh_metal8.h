@@ -228,7 +228,7 @@ bool rs8_metal_mesh_map(RS8MeshArena *a)
         *a = (RS8MeshArena){rs8_mesh_data.contents, rs8_mesh_uniforms.contents,
                             rs8_point_pipeline != nil, rs8_vs_pipeline != nil,
                             rs8_object_alt[1][RS8_INDEXED_PS14] != nil,
-                            rs8_object_alt[1][RS8_INDEXED_PS20] != nil};
+                            rs8_object_alt[1][RS8_INDEXED_PS20] != nil, rs8_alpha_render != nil};
         return true;
     }
 }
@@ -253,6 +253,12 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         id<MTLCommandBuffer> command = [queue commandBuffer];
         unsigned offsets[RS8_MATERIALS] = {0};
         bool cached = rs8_prepare_alpha(command, draw, count, materials, offsets);
+        // Replay if a required cached transform could not be allocated.
+        // A native draw here would change colour and alpha at edges.
+        if (rs8_region_pass(r)) {
+            for (unsigned i = 0; i < count; ++i)
+                if (draw[i].count && draw[i].sample_colors && !(cached && offsets[i])) return false;
+        }
         bool cuts = cached && rs8_prepare_cuts(command, draw, count, materials, offsets);
         id<MTLRenderCommandEncoder> e = [command renderCommandEncoderWithDescriptor:pass];
         if (!e) return false;

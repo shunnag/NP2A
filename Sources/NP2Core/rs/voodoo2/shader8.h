@@ -511,8 +511,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float4 rhw = float4(v[0].rw,v[1].rw,v[2].rw,1.f);
             RS8Interpolants sample = rs8_interpolants(u,t,l,pass,f.inverse,rhw);
             pixel = sample.center.xyz;
+            w = sample.interior.xyz;
             if (hasPS20 && ps && ps->model20) {
-                w = sample.interior.xyz;
                 interior = sample.interior;
                 if (v[0].rw != v[1].rw || v[1].rw != v[2].rw) interior *= rhw;
             }

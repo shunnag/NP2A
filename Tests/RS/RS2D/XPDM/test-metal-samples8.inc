@@ -133,6 +133,86 @@ static void texture_samples8(unsigned n, unsigned mode, bool perspective, bool c
     free(b.gpu);
 }
 
+// A colour used for alpha test must be shared by all covered samples.
+// The first column only covers the positive X taps. At x=48 the
+// centre passes by half a code, but the right taps would fail.
+static void color_samples8(unsigned n, unsigned mask, unsigned mode, bool compute, bool replay)
+{
+    unsigned saved=state, before=submissions;
+    ND2 a = {.pixels=calloc(1,XPDM_BYTES),.gpu=calloc(n,ND2_GPU_BYTES),.gpu_capacity=n};
+    ND2 b = {.pixels=a.pixels,.gpu=calloc(n,ND2_GPU_BYTES),.gpu_capacity=n};
+    RS8Packet q = {.op=RS8_DRAW,.version=RS8_VERSION_XRGB,.size=sizeof q,.cards=1,
+        .width=96,.height=96,.count=1,.fvf=0x44,
+        .style={.shade=2,.cull=1,.z=1,.write_z=1,.compare_z=8,
+            .test=1,.compare=5,.reference=127,.stage={.color=1,.alpha=1}}};
+    RS8Target cpu,gpu;
+    assert(a.pixels && a.gpu && b.gpu && !rs8_pending());
+    assert(rs8_target(&cpu,NULL,1,&a,&q) && rs8_target(&gpu,NULL,1,&b,&q));
+    cpu.aa = gpu.aa = (n==2 ? RS8_AA2 : RS8_AA4) | (mask<<RS8_AA_SHIFT);
+    RS8Vertex v[6];
+    quad(v,32.0625f,0,32,64,1);
+    for (unsigned i=0; i<3; ++i) {
+        v[i].diffuse = i==1 ? 0x00ff0040 : 0xff00ff40;
+        v[i].z = i==1 ? .75f : .25f;
+        v[i].rw = 1.f;
+    }
+    RS8PSState p = {0};
+    RS8PSFace face = {0};
+    if (!mode) {
+        rs8_triangle(&cpu,v);
+        assert(rs8_enqueue(&gpu,v));
+    } else {
+        if (mode==1) {
+            RS8PSCode mov={.size=3,.code={1,0x800f0000,0x90e40000}};
+            assert(rs8_ps_decode(&p.program,&mov));
+        } else {
+            RS8PS14Code mov={.size=4,.code={RS8_PS14,1,0x800f0000,0x90e40000}};
+            assert(rs8_ps14_decode(&p.program,&mov));
+        }
+        assert(rs8_ps_coords(&p,v,&face));
+        rs8_raster(&cpu,v,&p,&face);
+        RS8PSBatch batch={.position=v,.face=&face,.visible=1,.capacity=1};
+        assert(rs8_ps_enqueue(&gpu,&p,&batch));
+    }
+    compute_only=compute;
+    failed=false;
+    fail=replay;
+    rs8_drain(NULL);
+    fail=compute_only=false;
+    assert(failed==replay && submissions==before+(unsigned)__builtin_popcount(mask) && !rs8_pending());
+    const int *offset=(int[]){4,-4,-2,6,-6,2}+(n==2 ? 0 : 2);
+    for (unsigned i=0; i<n; ++i) {
+        RS8View c=rs8_sample_view(cpu.view[0],i), g=rs8_sample_view(gpu.view[0],i);
+        for (unsigned x=32; x<=49; ++x) {
+            unsigned at=8*c.stride+x, rgb=0, z=0;
+            if ((mask & (1u<<i)) && (x>32 || offset[i]>0)) {
+                int dx=0;
+                if (x==32 || mask!=(1u<<n)-1) {
+                    for (unsigned j=0; j<n; ++j) if ((mask & (1u<<j)) && (x>32 || offset[j]>0)) {
+                        dx=offset[j];
+                        break;
+                    }
+                }
+                float t=((int)x-32)*16-1;
+                unsigned red=(unsigned)((t+dx)*255/512+.5f);
+                if (255-red>127) {
+                    rgb=(red<<16)|((255-red)<<8)|64;
+                    z=rs8_z(.25f+(t+offset[i])/1024);
+                }
+            }
+            if (c.xrgb[at]!=rgb || g.xrgb[at]!=rgb || c.depth[at]!=z || g.depth[at]!=z)
+                fprintf(stderr,"colour %ux mask=%x shader=%u tap=%u x=%u want=%06x/%u CPU=%06x/%u Metal=%06x/%u\n",
+                        n,mask,mode,i,x,rgb,z,c.xrgb[at],c.depth[at],g.xrgb[at],g.depth[at]);
+            assert(c.xrgb[at]==rgb && g.xrgb[at]==rgb && c.depth[at]==z && g.depth[at]==z);
+        }
+    }
+    assert(!memcmp(a.gpu,b.gpu,n*ND2_GPU_BYTES));
+    state=saved;
+    free(a.pixels);
+    free(a.gpu);
+    free(b.gpu);
+}
+
 static void mesh_samples8(bool recovery, bool deferred)
 {
     enum { W = 128, H = 128, N = 192 };
@@ -154,6 +234,13 @@ static void mesh_samples8(bool recovery, bool deferred)
     Vertex v[] = {{-.875f,.875f,.25f,~0u},{.875f,.875f,.25f,~0u},{-.875f,-.875f,.25f,~0u}};
     memcpy(input, v, sizeof v);
     for (unsigned j = 0; j < N*3; ++j) ((uint16_t *)(input+0x10000))[j] = j%3;
+    if (!rs8_metal_alpha_supported()) {
+        assert(!rs8_mesh_triangles(&d, &target, &t, NULL) && !rs8_pending());
+        free(input);
+        free(d.gpu);
+        free(d.pixels);
+        return;
+    }
     assert(rs8_mesh_triangles(&d, &target, &t, NULL));
     mesh_error = recovery;
     RS8Stats before = rs8_stats;

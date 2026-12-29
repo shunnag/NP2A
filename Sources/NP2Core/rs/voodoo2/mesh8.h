@@ -174,6 +174,21 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     RS8Queue *a = &rs8_queue;
     if (!a->mesh_bytes && !rs8_metal_mesh_map(&rs8_mesh_arena)) return false;
     if (binding && !rs8_mesh_arena.programs) return false;
+    // The shifted viewport alone would evaluate colours at each tap.
+    // Devices without the cache can still project these faces first.
+    bool sample_colors = false;
+    if (!ps20 && target->aa && !(target->aa & RS8_AA_CENTER)) {
+        if (binding) {
+            for (unsigned i = 0; i < vs.count; ++i) {
+                unsigned out = vs.instruction[i].result;
+                if (out == RS8_VS_COLOR || out == RS8_VS_COLOR + 1 || (out == RS8_VS_FOG && q->style.fog == 1)) {
+                    sample_colors = true;
+                    break;
+                }
+            }
+        } else sample_colors = c.lit || (q->fvf & (64 | 128)) || q->style.fog == 1;
+        if (sample_colors && !rs8_mesh_arena.sample_colors) return false;
+    }
     if ((ps14 && !rs8_mesh_arena.ps14) || (ps20 && !rs8_mesh_arena.ps20)) return false;
     unsigned words = q->count * 3;
     unsigned padded = (words * 4 + 15u) & ~15u;
@@ -211,7 +226,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     a->mesh_slots += slots * (length / q->stride);
     RS8MeshState *u = rs8_mesh_arena.uniforms + i;
     rs8_mesh_draws[i] = (RS8MeshDraw){offset + padded, offset, words, q->style.cull,
-        t->x, t->y, t->width, t->height, c.z0, c.z1, 0, ps14, ps20, length / q->stride, r.scissor};
+        t->x, t->y, t->width, t->height, c.z0, c.z1, 0, ps14, ps20, sample_colors, length / q->stride, r.scissor};
     if (binding) {
         *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
                            .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog == 1};
@@ -337,7 +352,7 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
     // Map the chosen pixel range back through the padded viewport.
     u->guard = (MeshVec){2.f / (t->width + 256.f), -2.f / (t->height + 256.f), c.z0, c.z1};
     rs8_mesh_draws[i] = (RS8MeshDraw){offset, UINT32_MAX, q->count, 1,
-        t->x, t->y, t->width, t->height, c.z0, c.z1, 0, false, false, q->count, r.scissor};
+        t->x, t->y, t->width, t->height, c.z0, c.z1, 0, false, false, false, q->count, r.scissor};
     copy.image = queue->map.materials[i].image;
     copy.bytes = length;
     copy.start = 0;

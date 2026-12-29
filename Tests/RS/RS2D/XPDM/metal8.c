@@ -1672,6 +1672,12 @@ int main(void)
         }
     puts("RS-GPU MSAA texture cuts: fixed, ps_1_1 and ps_1_4 at pixel centres, Z per sample OK");
 
+    for (unsigned mode=0; mode<3; ++mode) {
+        color_samples8(2,3,mode,false,false);
+        color_samples8(4,15,mode,true,false);
+        color_samples8(4,10,mode,false,false);
+        color_samples8(4,15,mode,false,true);
+    }
     for (unsigned mask = 0; mask < 8; ++mask) metal_samples8(mask & 1 ? 2 : 4, mask & 2, mask & 4);
     for (unsigned deferred = 0; deferred < 2; ++deferred) {
         mesh_samples8(false, deferred);
@@ -1802,6 +1808,8 @@ int main(void)
         mesh_alpha_perspective(true, false, false, false, MESH_PS_KILL_NO_Z, n);
         for (enum ClipProgram s = CLIP_PS14; s <= CLIP_QUAD; ++s)
             mesh_clipped_program(s, false, false, 1, true, n);
+        mesh_clipped_program(CLIP_COLOR, false, false, 1, true, n);
+        mesh_clipped_program(CLIP_COLOR, false, false, 1, false, n);
     }
     puts("RS-GPU 2x/4x indexed coverage, depth and centre texture coordinates agree with CPU replay");
     puts("RS-GPU perspective alpha, D16 and D24S8: fixed and programmable vertices agree with replay");

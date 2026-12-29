@@ -5,6 +5,7 @@
 extern bool rs8_metal_alpha_supported(void);
 extern unsigned rs8_metal_alpha_hits(bool);
 extern void rs8_metal_alpha_disable(bool);
+extern void rs8_metal_cut_limit(unsigned);
 
 // At the exact cache limit the whole first batch must still use the
 // snapped plane. Blend one more draw onto it, across the split.
@@ -470,12 +471,12 @@ static void mesh_alpha_perspective(bool program, bool replay, bool packed, bool 
 
 // The right-hand clipping plane crosses two edges of each thin strip.
 // Exercise the last coordinate in both ps_1_4 and ps_2_0.
-enum ClipProgram { CLIP_PS14, CLIP_PS20, CLIP_QUAD };
+enum ClipProgram { CLIP_PS14, CLIP_PS20, CLIP_QUAD, CLIP_COLOR };
 static void mesh_clipped_program(enum ClipProgram shader, bool replay, bool disabled, unsigned draws, bool depth,
                                  unsigned samples)
 {
     if (!rs8_metal_alpha_supported()) return;
-    bool sm2 = shader != CLIP_PS14;
+    bool sm2 = shader == CLIP_PS20 || shader == CLIP_QUAD;
     enum { W = 256, F = 64, STRIDE = 24 };
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
@@ -524,6 +525,13 @@ static void mesh_clipped_program(enum ClipProgram shader, bool replay, bool disa
         ps->program.count = info.count;
         ps->program.coords = info.coords;
         ps->program.samples = info.samples;
+    } else if (shader == CLIP_COLOR) {
+        // No addresses or textures. Even when Z is disabled, all taps
+        // of each thin triangle use a single interpolated colour.
+        vs->code[4] = 0xd00f0000;
+        if (!depth) q.style.shade = RS8_SHADE_PERSPECTIVE;
+        RS8PS14Code fn = {.size=4, .code={RS8_PS14,1,0x800f0000,0x90e40000}};
+        assert(rs8_ps14_decode(&ps->program, &fn));
     } else {
         RS8PS14Code fn = {.size = 4, .code = {RS8_PS14, 66, 0x800f0000, 0xb0e40005}};
         assert(rs8_ps14_decode(&ps->program, &fn));
@@ -542,7 +550,8 @@ static void mesh_clipped_program(enum ClipProgram shader, bool replay, bool disa
         v[1] = (1-y*2/W) * w;
         v[2] = w - .45f;
         v[3] = w;
-        v[4] = 8.f * ((j == 0 ? .07f : j == 1 ? 1.82f : 1.43f) + i/512.f);
+        v[4] = shader == CLIP_COLOR ? (j == 0 ? .05f : j == 1 ? .95f : .4f) :
+               8.f * ((j == 0 ? .07f : j == 1 ? 1.82f : 1.43f) + i/512.f);
         v[5] = .5f;
         ix[3*i+j] = 3*i + (j && (i&1) ? 3-j : j);
     }
@@ -600,34 +609,37 @@ static void mesh_clipped_program(enum ClipProgram shader, bool replay, bool disa
 }
 
 static RS8View mesh_check_clipped_colour(ND2 *d, ND2 *ref, RS8Packet *q, RS8Transform *t,
-                                         unsigned pass, bool replay)
+                                         unsigned pass, bool replay, unsigned samples)
 {
     RS8Target gpu, cpu;
     assert(rs8_target(&gpu,NULL,1,d,q) && rs8_target(&cpu,NULL,1,ref,q));
-    memset(d->gpu, 0xff, ND2_GPU_BYTES);
-    memset(ref->gpu, 0xff, ND2_GPU_BYTES);
+    if (samples > 1)
+        gpu.aa = (samples == 2 ? RS8_AA2 : RS8_AA4) | (((1u << samples)-1) << RS8_AA_SHIFT);
+    memset(d->gpu, 0xff, samples*ND2_GPU_BYTES);
+    memset(ref->gpu, 0xff, samples*ND2_GPU_BYTES);
     unsigned cached = rs8_metal_alpha_hits(false);
     assert(rs8_mesh_triangles(d, &gpu, t, NULL));
-    RS8Queue copy = rs8_queue;
-    copy.view[0] = cpu.view[0];
-    assert(rs8_mesh_recover(&copy, 0));
+    mesh_alpha_reference(cpu.view[0], samples);
     RS8Stats before = rs8_stats;
     mesh_error = replay;
     rs8_flush();
     mesh_error = false;
-    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
-    if (rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(false) == cached + 1);
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + samples*replay);
+    if (rs8_metal_alpha_supported()) assert(rs8_metal_alpha_hits(false) == cached + samples);
     unsigned center = q->height/2 * gpu.view[0].stride + q->width/2;
     assert(gpu.view[0].d24s8[center] == 0x800000ff && gpu.view[0].xrgb[center] != UINT32_MAX);
-    if (memcmp(ref->gpu, d->gpu, ND2_GPU_BYTES)) {
+    if (memcmp(ref->gpu, d->gpu, samples*ND2_GPU_BYTES)) {
         unsigned rgb = 0, depth = 0;
-        for (unsigned y = 0; y < q->height; ++y) for (unsigned x = 0; x < q->width; ++x) {
-            unsigned i = y*gpu.view[0].stride+x;
-            rgb += gpu.view[0].xrgb[i] != cpu.view[0].xrgb[i];
-            depth += gpu.view[0].d24s8[i] != cpu.view[0].d24s8[i];
+        for (unsigned k = 0; k < samples; ++k) {
+            RS8View g = rs8_sample_view(gpu.view[0],k), c = rs8_sample_view(cpu.view[0],k);
+            for (unsigned y = 0; y < q->height; ++y) for (unsigned x = 0; x < q->width; ++x) {
+                unsigned i = y*g.stride+x;
+                rgb += g.xrgb[i] != c.xrgb[i];
+                depth += g.d24s8[i] != c.d24s8[i];
+            }
         }
-        fprintf(stderr, "Clipped colours %u replay %u differences %u RGB, %u D24S8\n",
-                pass, replay, rgb, depth);
+        fprintf(stderr, "Clipped colours %u %ux replay %u differences %u RGB, %u D24S8\n",
+                pass, samples, replay, rgb, depth);
         abort();
     }
     return cpu.view[0];
@@ -642,8 +654,8 @@ static void mesh_clipped_colour(bool replay)
     typedef struct { float x, y, w; uint32_t diffuse, secondary; } Vertex;
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
-             .gpu = calloc(1, ND2_GPU_BYTES)};
-    ND2 ref = {.pixels = d.pixels, .gpu = calloc(1, ND2_GPU_BYTES)};
+             .gpu = calloc(4, ND2_GPU_BYTES), .gpu_capacity=4};
+    ND2 ref = {.pixels = d.pixels, .gpu = calloc(4, ND2_GPU_BYTES), .gpu_capacity=4};
     assert(input && d.pixels && d.gpu && ref.gpu && !rs8_pending());
     RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB,
         .cards = 1, .size = sizeof q, .width = W, .height = W, .vertices = 0x100000,
@@ -674,7 +686,14 @@ static void mesh_clipped_colour(bool replay)
         }
         q.style.fog = pass & 1;
         q.style.specular = (pass >> 1) & 1;
-        mesh_check_clipped_colour(&d, &ref, &q, &t, pass, replay);
+        if (rs8_metal_alpha_supported()) {
+            RS8Packet ms = q;
+            if (pass & 2) ms.style.shade = RS8_SHADE_PERSPECTIVE;
+            rs8_metal_cut_limit(pass & 4 ? 0 : ~0u);
+            mesh_check_clipped_colour(&d, &ref, &ms, &t, pass, replay, pass & 1 ? 4 : 2);
+            rs8_metal_cut_limit(~0u);
+        }
+        mesh_check_clipped_colour(&d, &ref, &q, &t, pass, replay, 1);
 
         // A short draw uses the projected path even on systems with
         // mesh support. Match the unclamped mesh corner colours on
@@ -798,11 +817,10 @@ static void mesh_clipped_colour(bool replay)
     q.style.fog_color = 0;
     d.pixels[XPDM_HEAP/4] = 0xff000000;
     d.pixels[XPDM_HEAP/4+1] = 0xfffdfdfd;
-    extern void rs8_metal_cut_limit(unsigned);
     for (unsigned pass = 0; pass < 4; ++pass) {
         v[0].p.secondary = pass & 1 ? 0xfe000000 : 0xff000000;
         rs8_metal_cut_limit(pass & 2 ? 0 : ~0u);
-        RS8View view = mesh_check_clipped_colour(&d, &ref, &q, &t, 8+pass, replay);
+        RS8View view = mesh_check_clipped_colour(&d, &ref, &q, &t, 8+pass, replay, 1);
         unsigned dimmer = 0;
         for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
             unsigned i = y*view.stride+x;

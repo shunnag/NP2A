@@ -806,8 +806,11 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 RS8Color rhw = {v[0].rw,v[1].rw,v[2].rw,1};
                 RS8Interpolants t = rs8_interpolants(a,b,c,r->pass,inverse,rhw);
                 pixel = t.center;
+                // Diffuse and specular are shared by covered samples, even
+                // before ps_2_0. Depth and edge coverage stay per sample.
+                shade = t.interior;
                 if (ps && ps->model20) {
-                    shade = interior = t.interior;
+                    interior = t.interior;
                     if (!affine) interior *= rhw;
                 }
                 hi = t.high;
