@@ -136,6 +136,13 @@ def save_timing(log, target, *, cpu_only=False, include_pages=False):
         except ValueError as error:
             raise SystemExit(f"Invalid timing trace: {error}") from error
         require(count, "No RS-GPU presentations. Check the guest, input and frame budget.")
+        if frame.get("pending_maps"):
+            since, ready = frame["first_pending_ns"], frame["first_map_ns"]
+            print(f"Metal pipeline setup pending on {frame['pending_maps']} workspace requests")
+            if not ready:
+                print("No successful workspace mapping by the last recorded frame")
+            elif ready >= since:
+                print(f"First pending request to first successful map: {(ready - since) / 1e6:.3f} ms")
         out.seek(0)
         with private_output(target) as dest:
             shutil.copyfileobj(out, dest)

@@ -393,7 +393,16 @@ bool rs8_metal_map(RS8Workspace *map)
     @autoreleasepool {
         if (rs8_submitted) return false;
         if (!rs8_buffers[0]) rs8_prepare();
-        if (!rs8_buffers[0]) return false;
+        if (!rs8_buffers[0]) {
+            // An unfinished group may still own pipeline slots. Look only
+            // at the owner's handle, without a second poll or a wait.
+            if (rs8_measure && rs8_building) {
+                ++rs8_measure->pending_maps;
+                if (!rs8_measure->first_pending) rs8_measure->first_pending = rs8_clock();
+            }
+            return false;
+        }
+        if (rs8_measure && !rs8_measure->first_map) rs8_measure->first_map = rs8_clock();
         *map = (RS8Workspace){rs8_buffers[0].contents, rs8_buffers[1].contents,
                               rs8_buffers[2].contents, rs8_buffers[3].contents,
                               rs8_buffers[5].contents, rs8_buffers[4].contents};

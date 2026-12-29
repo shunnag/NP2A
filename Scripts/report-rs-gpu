@@ -22,8 +22,9 @@ BOARD_TOTALS = ("guest_ns", "between_guest_ns")
 CPU_TOTALS = ("scalar", "runs", "assists", "decoded", "links")
 METAL_TOTALS = ("commands", "measured", "encoding_ns", "waiting_ns", "gpu_ns")
 OPTIONAL_TOTALS = (PRIMITIVE_TOTALS + SHADER_TOTALS + CPU_TOTALS + METAL_TOTALS +
-                   TRANSFER_TOTALS + HOST_TOTALS + BOARD_TOTALS + IO_TOTALS + ("thread_ns",))
-FRAME_FIELDS = REQUIRED.union(OPTIONAL_TOTALS)
+                   TRANSFER_TOTALS + HOST_TOTALS + BOARD_TOTALS + IO_TOTALS + ("thread_ns", "pending_maps"))
+MAP_TIMES = ("first_pending_ns", "first_map_ns")
+FRAME_FIELDS = REQUIRED.union(OPTIONAL_TOTALS, MAP_TIMES)
 TESTS_2001 = (
     "Car Chase Low", "Car Chase High", "Dragothic Low", "Dragothic High",
     "Lobby Low", "Lobby High", "Nature", "Fill Rate Single", "Fill Rate Multi",
@@ -47,6 +48,17 @@ def load_trace(lines):
             raise ValueError("incomplete or invalid RS-GPU event")
         if not all(fields[k] for k in ("frame", "width", "height", "ends", "draws")):
             raise ValueError("no rendered frame")
+        if any(k in fields for k in MAP_TIMES + ("pending_maps",)):
+            if not all(k in fields for k in MAP_TIMES + ("pending_maps",)):
+                raise ValueError("incomplete Metal startup observations")
+            if bool(fields["pending_maps"]) != bool(fields["first_pending_ns"]):
+                raise ValueError("pending Metal maps disagree with the first observation")
+            for key in MAP_TIMES:
+                stamp = fields[key]
+                old = (previous or {}).get(key, 0)
+                if (stamp > fields["ns"] or (old and stamp != old) or
+                        (stamp and not old and previous and stamp < previous["ns"])):
+                    raise ValueError("invalid Metal map timestamp")
         if any(k in fields for k in METAL_TOTALS):
             if not all(k in fields for k in METAL_TOTALS) or fields["measured"] > fields["commands"]:
                 raise ValueError("invalid Metal timing counters")
@@ -240,6 +252,13 @@ def summary(samples):
     for key in CPU_TOTALS:
         if key in a and key in b:
             result[key + "_per_frame"] = (b[key] - a[key]) / n
+    if "pending_maps" in a:
+        # The delta covers these intervals. The first observations may
+        # predate the selection and are not per-scene compilation times.
+        result["pending_maps"] = b["pending_maps"] - a["pending_maps"]
+        first, ready = b["first_pending_ns"], b["first_map_ns"]
+        result["metal_startup"] = dict(first_pending_ns=first or None, first_map_ns=ready or None,
+                                       span_ms=(ready - first) / 1e6 if 0 < first <= ready else None)
     if "commands" in a:
         for key in ("commands", "measured"):
             result[key] = b[key] - a[key]

@@ -868,6 +868,21 @@ with TemporaryDirectory() as folder:
             assert not target.exists()
         else:
             raise AssertionError("incomplete or invalid export")
+    # Startup counters identify CPU draws while the Metal setup group
+    # still owns the pipelines, without exposing other application output.
+    busy = event(1)[:-1] + b" pending_maps=4 first_pending_ns=15000000 first_map_ns=0\n"
+    busy = busy.replace(b"metal=384 direct=0", b"metal=0 direct=384")
+    ready = event(2)[:-1] + b" pending_maps=5 first_pending_ns=15000000 first_map_ns=29000000\n"
+    ready = ready.replace(b"metal=768 direct=0", b"metal=384 direct=384")
+    for i, (payload, message) in enumerate(((busy, "No successful workspace mapping by the last recorded frame"),
+                                            (busy + ready, "First pending request to first successful map: 14.000 ms"))):
+        output = log.with_suffix(f".setup{i}.log")
+        log.write_bytes(b"unrelated /private/local/path\n" + payload)
+        with patch("builtins.print") as status:
+            assert save(log, output) == i + 1
+            status.assert_any_call(message)
+            assert "/private/" not in str(status.call_args_list)
+        assert output.read_bytes() == payload
     cpu_log = log.with_suffix(".cpu.log")
     cpu = frames.replace(b"metal=384 direct=0", b"metal=0 direct=384").replace(
         b"metal=768 direct=0", b"metal=0 direct=768")

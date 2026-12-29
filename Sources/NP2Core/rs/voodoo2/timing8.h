@@ -111,7 +111,8 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
             " waiting_ns=%" PRIu64 " gpu_ns=%" PRIu64
             " core_frames=%" PRIu64 " outside_ns=%" PRIu64
             " guest_ns=%" PRIu64 " between_guest_ns=%" PRIu64 " thread_ns=%" PRIu64
-            " seek_ns=%" PRIu64 " read_ns=%" PRIu64 " write_ns=%" PRIu64 " trace_ns=%" PRIu64 "\n",
+            " seek_ns=%" PRIu64 " read_ns=%" PRIu64 " write_ns=%" PRIu64 " trace_ns=%" PRIu64
+            " pending_maps=%" PRIu64 " first_pending_ns=%" PRIu64 " first_map_ns=%" PRIu64 "\n",
             ++t->frame, now, w, h, d->state.active == ND2_RGB565 ? 16u : 32u,
             event == ND2_DISPLAY_FLIP ? 1u : 0u, s->ends, s->draws, s->batches, s->metal,
             s->direct, s->refused, s->replays, t->submit, t->copy, t->flush, rs_runtime.scalar,
@@ -120,7 +121,8 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
             s->pixel_shaders, s->two_phase, s->shader_depth, s->six_samplers, s->vs20_draws, s->ps20_draws,
             t->metal.commands, t->metal.measured,
             t->metal.encoding, t->metal.waiting, t->metal.gpu, t->calls, outside, t->guest, t->between,
-            rs8_thread_total(t), t->files.seek, t->files.read, t->files.write, t->trace);
+            rs8_thread_total(t), t->files.seek, t->files.read, t->files.write, t->trace,
+            t->metal.pending_maps, t->metal.first_pending, t->metal.first_map);
     // Synchronous timing output belongs to the interval starting here.
     t->trace += rs_boost_time() - now;
     if (event == ND2_DISPLAY_FLIP) d->render_id = t->frame;

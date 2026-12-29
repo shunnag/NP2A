@@ -90,6 +90,25 @@ assert "gpu_ms_per_frame" not in parse([start, stop.replace("measured=3", "measu
 assert "gpu_ms_per_frame" not in parse([start, start.replace("frame=1 ns=1", "frame=2 ns=2")
                                        .replace("ends=2 draws=90", "ends=3 draws=91")])
 assert "flush_ms_per_frame" not in parse(events)
+# Preparation is observed on the owner thread. Multiple lookups can
+# fail before a single CPU draw. A span can straddle a selected range.
+def mapping(i, pending, since, ready):
+    return (record(i, i*1_000_000) + f" pending_maps={pending} first_pending_ns={since} first_map_ns={ready}")
+
+
+cold = [mapping(1, 2, 400_000, 0), mapping(2, 6, 400_000, 1_700_000),
+        mapping(3, 6, 400_000, 1_700_000)]
+s = parse(cold)
+assert s["pending_maps"] == 4 and s["worst_delta"]["pending_maps"] == 4
+assert s["metal_startup"] == dict(first_pending_ns=400_000, first_map_ns=1_700_000, span_ms=1.3)
+assert parse(cold[1:])["pending_maps"] == 0
+assert parse(cold[1:])["metal_startup"] == s["metal_startup"]
+for ready in (0, 700_000):
+    s = parse([mapping(j, 0, 0, ready) for j in (1, 2)])
+    assert s["pending_maps"] == 0 and s["metal_startup"]["span_ms"] is None
+assert parse([cold[0], mapping(2, 3, 400_000, 0)])["metal_startup"]["first_map_ns"] is None
+assert "metal_startup" not in parse(events)
+
 calls = [line + f" core_frames={j} outside_ns={ns}" for line, j, ns in
          zip(events[1:], (1, 1, 3), (0, 0, 15_000_000))]
 s = parse(calls)
@@ -197,6 +216,12 @@ for bad in ([paced[0], calls[1]], [calls[0], paced[1]],
             [xfer[0], events[2] + " flush_ns=0"],
             [xfer[0], events[2] + " flush_ns=1100001"],
             [events[1] + " flush_ns=1000001", xfer[1]],
+            [cold[0], events[2]], [events[1], cold[1]],
+            [cold[0], cold[1].replace(" first_map_ns=1700000", "")],
+            [cold[0], mapping(2, 1, 400_000, 0)], [cold[0], mapping(2, 2, 420_000, 0)],
+            [cold[0], mapping(2, 2, 400_000, 2_000_001)], [cold[1], mapping(3, 6, 400_000, 0)],
+            [mapping(1, 0, 0, 0), mapping(2, 0, 500_000, 0)], [mapping(1, 1, 0, 0), cold[1]],
+            [cold[1], mapping(3, 6, 400_000, 2_300_000)], [cold[0], mapping(2, 3, 400_000, 90_000)],
             [start, stop.replace("measured=3", "measured=4")],
             [start, stop.replace("measured=3", "measured=1")],
             [start, events[2]], [events[1], events[2] + " commands=2"],

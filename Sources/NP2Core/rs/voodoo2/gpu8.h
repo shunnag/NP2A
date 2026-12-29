@@ -176,6 +176,8 @@ bool rs8_metal_complete(void);
 // Optional observer, owned by the serial bus thread through reset.
 typedef struct {
     uint64_t commands, measured, encoding, waiting, gpu;
+    // Observations on the serial map path, never written by a compiler worker.
+    uint64_t pending_maps, first_pending, first_map;
 } RS8MetalTiming;
 void rs8_metal_measure(RS8MetalTiming *);
 void rs8_metal_warm(void);

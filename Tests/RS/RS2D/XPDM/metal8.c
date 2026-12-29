@@ -1276,8 +1276,10 @@ static void hold_build(void *context)
 // Hold a real warm-up group open even on a hot driver cache. Closing
 // or opening a replacement must neither wait for that group nor publish
 // its pipeline slots. Repeated cancellation must leave only the last set.
-static void warm_reset(unsigned expected)
+static void warm_reset(unsigned expected, RS8MetalTiming *prior)
 {
+    RS8MetalTiming observed = {0};
+    rs8_metal_measure(&observed);
     extern unsigned rs8_metal_pipeline_count(void);
     RS8Workspace w;
     rs8_metal_warm();
@@ -1309,10 +1311,16 @@ static void warm_reset(unsigned expected)
     dispatch_release(gate.finish);
     printf("RS-GPU warm reset: mapped=%u timeout=%u %.3f ms\n", mapped, !!gate.expired, dt*1.e-6);
     assert(!mapped && !gate.expired);
+    assert(observed.pending_maps == 8 && observed.first_pending && !observed.first_map);
+    uint64_t pending = observed.first_pending;
     dispatch_group_t replacement = rs8_metal_test_group();
     assert(replacement);
     dispatch_group_wait(replacement, DISPATCH_TIME_FOREVER);
     assert(rs8_metal_map(&w) && rs8_metal_pipeline_count() == expected);
+    assert(observed.first_map >= pending && observed.first_pending == pending);
+    uint64_t first = observed.first_map;
+    assert(rs8_metal_map(&w) && observed.first_map == first && observed.pending_maps == 8);
+    rs8_metal_measure(prior);
     rs8_metal_close();
     assert(rs8_metal_pipeline_count() == 0);
 }
@@ -1398,7 +1406,7 @@ int main(void)
     unsigned pipelines = rs8_metal_pipeline_count();
     assert(pipelines);
     rs8_metal_close();
-    warm_reset(pipelines);
+    warm_reset(pipelines, &timing);
     for (unsigned reset = 0; reset < 8; ++reset) {
         rs8_metal_warm();
         rs8_metal_warm();
