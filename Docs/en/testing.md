@@ -32,6 +32,7 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--core pc9821` / `--core pc9801` | Select the core. The default is `pc9821`. |
 | `--frames N` | Run N frames in real time. The default is 400. |
 | `--playback-only` | Stop after the screenshot and playback report, skipping subsequent UI and device checks. Incompatible with `--switch`. |
+| `--report-only` | With `--selftest -`, print the JSON report on stdout after `NP2A_SELFTEST_REPORT=`. On exit, remove this run's temporary folder, including its screenshots, saved state and report. An explicit output path is rejected before the test starts. For repeated tests, run `Scripts/test-mac --report-only`. |
 | `--core-bench` | Used by `Scripts/benchmark-app` with `--selftest -`. Reads a 1,024-byte boot sector from stdin. Cannot use other disks or an existing base directory. |
 | `--test-floppy` / `--floppy PATH` | Generate a keyboard echo disk with a 440 Hz FM tone or insert a read-only floppy in FDD1. Choose one. |
 | `--hdd PATH` | Repeat to attach compatible disks to IDE or SASI, then SCSI. The machine resets before execution. |
