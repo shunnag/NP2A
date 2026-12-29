@@ -198,7 +198,9 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         const RS8MeshDraw *d = draw + i;
         const RS8Material *m = materials + i;
         if (!d->count || d->indices == UINT32_MAX || !d->vertices || d->vertices > d->count) continue;
-        bool depth = center && m->depth.d24s8 && m->style.z == 1 && !m->output.slope;
+        // D16 also compares against the integer-grid plane. A single
+        // unit can expose the back of a blended object without changing Z.
+        bool depth = center && m->style.z == 1 && !m->output.slope;
         unsigned program = rs8_cached_program(d, m);
         unsigned slots = d->vertices;
         if (program) {

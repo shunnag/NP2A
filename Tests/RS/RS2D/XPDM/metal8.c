@@ -1477,6 +1477,12 @@ int main(void)
         mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8);
     puts("RS-GPU 1/256 edge ownership, 1015808 indexed and projected samples exact on Metal and replay");
     for (unsigned mask = 0; mask < 8; ++mask) mesh_constant_depth(mask & 1, mask & 2, mask & 4);
+    for (unsigned overlay = 0; overlay < 2; ++overlay) {
+        mesh_depth_grid(overlay, true);
+        if (rs8_metal_alpha_supported()) mesh_depth_grid(overlay, false);
+    }
+    printf("RS-GPU indexed D16 plane and additive overlay, %u color and depth pairs exact\n",
+           rs8_metal_alpha_supported() ? 131072u : 65536u);
     compute_only = true;
     for (unsigned packed = 0; packed < 2; ++packed) mesh_constant_depth(packed, true, false);
     compute_only = false;
@@ -1553,6 +1559,9 @@ int main(void)
     puts("RS-GPU scissor: per-draw rectangles, indexed geometry, overlays and points, 16/32 bit, Metal and replay OK");
     extern unsigned rs8_metal_special_hits(void);
     assert(!rs8_metal_special_hits());
+    // Exercise the uncached vertex specializations even when the D16
+    // pass would otherwise use prepared vertices on this GPU.
+    rs8_metal_alpha_disable(true);
     mesh_grid(false, false, 1, true);
     mesh_grid(true, false, 2, true);
     mesh_grid(true, true, 2, true);
@@ -1569,16 +1578,27 @@ int main(void)
         mesh_grid(false, true, 1, mode);
     }
     assert(rs8_metal_special_hits() >= 6);
+    rs8_metal_alpha_disable(false);
+    if (rs8_metal_alpha_supported()) {
+        unsigned hits = rs8_metal_alpha_hits(true);
+        mesh_grid(true, false, 2, 1);
+        mesh_grid(false, false, 1, 2);
+        mesh_grid(true, false, 1, 23);
+        for (unsigned mode = 24; mode <= 29; ++mode) mesh_grid(true, false, 1, mode);
+        assert(rs8_metal_alpha_hits(true) > hits);
+    }
     mesh_multipass(true, false, false, true);
     mesh_multipass(false, true, false, true);
     mesh_multipass(true, true, true, true);
     mesh_multipass(false, false, true, true);
+    rs8_metal_alpha_disable(true);
     for (unsigned variant = 7; variant <= 11; ++variant) {
         unsigned hits = rs8_metal_special_hits();
         mesh_grid(true, false, 2, variant);
         unsigned expected = variant == 7 ? 2 : variant == 11 ? 0 : 1;
         assert(rs8_metal_special_hits() == hits + expected);
     }
+    rs8_metal_alpha_disable(false);
     // A repeated declaration may specialize. Keep these draws after
     // the cold-cache checks and exercise both paths before replay.
     mesh_packed_inputs(false);

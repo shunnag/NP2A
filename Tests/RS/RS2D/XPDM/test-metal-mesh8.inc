@@ -1475,6 +1475,69 @@ static void mesh_constant_depth(bool packed, bool projected, bool recovery)
     free(d.pixels);
 }
 
+// Exact endpoints in [0.5, 1) keep the last rounding visible. The
+// slope varies across tiles, with samples on either side of a D16 tie.
+static float grid_depth(unsigned tile, unsigned x)
+{
+    unsigned start = 0xf00000 + (tile * 7201) % 0xc1000;
+    unsigned rise = 0x18001 + tile * 97;
+    return (start + (rise * x) / 16.f) * (1.f/16777216.f);
+}
+
+static void mesh_depth_grid(bool overlay, bool recovery)
+{
+    typedef struct { float x, y, z; uint32_t color; } Vertex;
+    enum { COLS = 16, ROWS = 8, N = COLS * ROWS, W = 16, H = 16 };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width = COLS*W, .height = ROWS*H, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i)
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = t.width, .height = t.height,
+        .vertices = 0x100000, .bytes = 4*N*sizeof(Vertex), .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*N, .stride = sizeof(Vertex), .fvf = 0x42,
+        .style = {.cull = 1, .shade = 2, .stage = {.color = 1, .alpha = 1},
+                  .z = 1, .write_z = !overlay, .compare_z = 4, .blend = overlay, .source = 2, .destination = 2}};
+    Vertex *v = (Vertex *)input;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < N; ++i) {
+        unsigned col = i % COLS, row = i / COLS;
+        float dx = (col & 1 ? 1.f : -1.f) / 1024.f;
+        for (unsigned k = 0; k < 4; ++k) {
+            float x = ((col + (k & 1))*W + dx) * (2.f/t.width) - 1.f;
+            float y = 1.f - (row + (k >> 1)) * (2.f/ROWS);
+            *v++ = (Vertex){x, y, grid_depth(i, (k & 1)*W), 0xff101020};
+        }
+        unsigned j = 4*i;
+        *ix++ = j; *ix++ = j+1; *ix++ = j+2;
+        *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
+    }
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    RS8View view = target.view[0];
+    for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
+        unsigned i = y*view.stride + x, z = (unsigned)(grid_depth((y/H)*COLS+x/W, x%W)*65535.f + .5f);
+        view.xrgb[i] = 0x102030;
+        view.depth[i] = overlay ? z - (y & 1) : 65535;
+    }
+    view = mesh_ramp_draw(&d, &q, &t, recovery);
+    unsigned color = 0, depth = 0;
+    for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
+        unsigned i = y*view.stride + x, z = (unsigned)(grid_depth((y/H)*COLS+x/W, x%W)*65535.f + .5f);
+        color += view.xrgb[i] != (overlay ? (y & 1 ? 0x102030 : 0x203050) : 0x101020);
+        depth += view.depth[i] != (overlay ? z - (y & 1) : z);
+    }
+    if (color || depth) fprintf(stderr, "D16 grid: %u color, %u depth, overlay=%u replay=%u\n",
+                                color, depth, overlay, recovery);
+    assert(!color && !depth);
+    free(input);
+    free(d.gpu);
+    free(d.pixels);
+}
+
 static RS8View mesh_clip_pass(ND2 *d, RS8Target *r, RS8Packet *q, RS8Transform *t,
                               unsigned order, bool replay, bool inset)
 {
