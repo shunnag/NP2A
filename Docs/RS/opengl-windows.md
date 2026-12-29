@@ -27,7 +27,7 @@ Scripts/build-rs-mesafx --llvm-mingw "$llvm" --mesa "$mesa" --output "$work/rs-g
    640×480、800×600、1024×768 の順に全画面で描画します。
    最後に青い背景の上に、左上から時計回りに水色・黄色・緑・赤の四角形が並びます。
    Enter でデスクトップに戻ると結果が表示されます。
-   正常時の読み戻しは `0 / 28325376 differ` です。
+   正常時の読み戻しは `0 / 33046272 differ` です。
 
 `RSGL.EXE` は同じ FD の `GLIDE3X.DLL` を先に読み込み、
 [Windows の SetupAPI](https://learn.microsoft.com/en-us/windows/win32/api/setupapi/nf-setupapi-setupdecompressorcopyfilea)
@@ -39,7 +39,7 @@ WGL コンテキストを作り直し、最後に DLL を解放して一時フ�
 
 ## 照合するもの
 
-各解像度で 18 回、表示を切り替える前に
+各解像度で 21 回、表示を切り替える前に
 [`glReadPixels`](https://learn.microsoft.com/en-us/windows/win32/opengl/glreadpixels) で
 背面全体を読み、RGB565 に戻して座標から計算した値と一画素ずつ比べます。
 色の順序、三角形の辺、深度、繰り返しテクスチャと部分更新、アルファテストと
@@ -81,6 +81,26 @@ RS-GPU 0.8.83 と署名済み通常版 `6af0fc3e` では、CPU と Metal の両�
 8 回の起動すべてで描画命令の拒否、再実行、音声のフレーム落ちは 0 件でした。
 消音中の音声バッファ不足は 1 回の起動につき 10〜44 件ありました。
 
+## 2 枚のテクスチャで別々のパレットを使う
+
+`GL_ARB_multitexture` と `GL_EXT_paletted_texture` を確認してから、
+2 枚の 8 ビットテクスチャに同じ色番号 37 を書きます。最初は黄色とマゼンタを
+乗算して赤を出し、2 枚目のパレットだけをシアンに変えると緑、次に 1 枚目だけを
+マゼンタに変えると青になります。両方を解除した後、元のテクスチャに戻します。
+
+[MesaFX の設定](https://github.com/sezero/MesaFX-6.2/blob/f991518038ee6181ba1c9e1df2e7c6b909bbcf25/src/mesa/drivers/glide/fxglidew.c#L248)
+に従い、試験プロセス内で `MESA_FX_POINTCAST=1` を指定します。
+Windows 2000 の MSVCRT は環境のコピーを持つため、`SetEnvironmentVariableA` だけでは
+[MesaFX の読み出し](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/getenv-wgetenv?view=msvc-170)
+に反映されませんでした。最初のコンテキストを作る前に同じランタイムで
+[`_putenv`](https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/putenv-wputenv?view=msvc-170)
+を呼び、値も読み返します。Windows の永続設定は変えません。
+
+同じ試験プログラムと MesaFX で、テクスチャユニットを個別に指定できない旧 Glide 3 DLL では
+最初の解像度で 3 画面分（921,600 画素）が不一致でした。パレットの個別転送に対応した
+DLL（`8092dcfe`）では、RS-GPU 0.8.85 の CPU と Metal で、各 63 画面の
+33,046,272 画素と最後の表示 786,432 画素が一致しました。
+
 ## 通常版で再現する
 
 ```sh
@@ -100,7 +120,7 @@ done
 最初の試験でソースの取り違えを検出し、別のパスで 2 回ビルドしたディスクの
 全バイトと FAT12 から読み戻した内容を比べます。次の試験では起動ごとに
 一時 HDD と読み取り専用 FD を作り、最後の画面を保持した状態で
-Mac 側の 786,432 画素、54 回の描画終了、42 回の描画命令、99 個の三角形を
+Mac 側の 786,432 画素、66 回の描画終了、51 回の描画命令、117 個の三角形を
 照合します。描画の拒否や別の描画経路での再実行も失敗とします。
 ログインが遅い構成では FD を使う時点と終了フレームを調整してください。
 
