@@ -289,6 +289,15 @@ with TemporaryDirectory() as folder:
             assert faces != 606 and "Incomplete RS8 draw stream" in str(error)
         else:
             assert faces == 606
+    for faces in (510, 606, 737, 738, 739):
+        (path / "log").write_text(f"RS8 ends=12 draws=240 batches=6 metal={faces} "
+                                  "direct=0 replays=0 replayed=0 refused=0\n")
+        try:
+            app["check_raster"](path, 0, "metal", glide=True, glide_texchroma=True)
+        except SystemExit as error:
+            assert faces != 738 and "Incomplete RS8 draw stream" in str(error)
+        else:
+            assert faces == 738
     for faces in (900, 996):
         (path / "log").write_text(f"RS8 ends=12 draws=312 batches=6 metal={faces} "
                                   "direct=0 replays=0 replayed=0 refused=0\n")
@@ -969,6 +978,12 @@ with TemporaryDirectory() as folder:
     chroma = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-range"])
     assert chroma.glide_mode == "range" and not chroma.glide_palette
+    tex = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                          "--glide-api", "3", "--glide-texchroma"])
+    assert tex.glide_mode == "texchroma" and not tex.glide_range
+    bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "3",
+                          "--glide-range", "--glide-texchroma"], capture_output=True)
+    assert bad.returncode == 2 and b"--glide-texchroma requires" in bad.stderr, bad.stderr
     bad = subprocess.run([*cmd[:2], *base_args, "--glide-fd", "13900", "--glide-api", "3",
                           "--glide-palette", "--glide-range"], capture_output=True)
     assert bad.returncode == 2 and b"--glide-range requires" in bad.stderr, bad.stderr
@@ -1154,6 +1169,7 @@ with TemporaryDirectory() as folder:
         (["--glide-3df"], b"--glide-3df requires"),
         (["--glide-palette"], b"--glide-palette requires"),
         (["--glide-range"], b"--glide-range requires"),
+        (["--glide-texchroma"], b"--glide-texchroma requires"),
         (["--glide-legacy"], b"--glide-legacy requires"),
         (["--glide-mirror"], b"--glide-mirror requires"),
     ]:

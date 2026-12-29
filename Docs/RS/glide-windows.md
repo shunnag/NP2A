@@ -1433,6 +1433,37 @@ Windows 2000 で RS-GPU 0.8.75 を使用し、CPU と Metal でそれぞれ 3 �
 `CHROMARANGE unavailable` と出た場合は DLL、RS-GPU のドライバ、Mac 版の
 組み合わせを確認してください。
 
+署名済みの通常版でも `/range` の 6 画面を再実行し、Windows 内の 294,912 画素と
+Mac 側で読み戻した最後の 49,152 画素が一致しました。
+
+### Glide 3 でテクスチャごとに透明な色を指定する
+
+`grGetString(GR_EXTENSION)` に `TEXCHROMA` があれば、`grGetProcAddress` から
+[`grTexChromaRangeExt`](https://www.3dfxglide.com/download/GL3REF.PDF#page=143) と
+[`grTexChromaModeExt`](https://www.3dfxglide.com/download/GL3REF.PDF#page=141)
+を取得できます。Windows 側で 32 ビット ARGB テクスチャを使えるときに公開します。
+[Glide 3 の実装](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/cvg/glide3/src/gtex.c#L1239-L1312)
+と同様に、範囲と有効・無効をテクスチャユニットごとに指定できます。
+
+- RGB の各成分が範囲内なら、補間の前にそのテクセルの RGBA をすべて 0 にします。
+  例えば赤を透明にして赤と緑の中点を読むと、緑とアルファは半分になります。
+  試験画面での緑の値は RGB565 で `0x0400` です。その後もアルファテスト、
+  フレームバッファのクロマキー、奥行きの処理はそれぞれの設定に従います。
+- [変換用のコピー](../../Guest/Windows2000/Glide/textures.inc)を使うので、
+  無効にするとダウンロード済みの色に戻せます。部分更新やパレット変更は両方の
+  コピーに反映します。保存する状態の大きさは `grGet(GR_GLIDE_STATE_SIZE, ...)`
+  で取得します。旧版で保存した状態を読み込むと両ユニットとも無効になります。
+- Windows では `A:\RSGL3TST.EXE /texchroma`、通常版の試験では
+  `--glide-api 3 --glide-texchroma` を使います。
+  [追加の 16 区画](../../Guest/Windows2000/Glide/check-texchroma.inc)で、
+  RGB565、ARGB1555、ARGB4444、パレット、2 ユニットの合成、保存と復元を検査します。
+
+Windows 2000 と RS-GPU 0.8.75 で 6 画面を試しました。CPU と Metal でそれぞれ
+344,064 画素が一致し、署名済み通常版の Metal 表示では最後の 57,344 画素も
+一致しました。いずれも 240 回の描画で 738 三角形を処理し、拒否と再実行は
+0 件でした。通常版では消音中に音声の不足を 33 回記録し、該当する 4 区間の
+音声のピークはすべて 0 でした。
+
 ### Windows 2000 上の描画試験
 
 Mac から起動試験を行う場合は、上記のドライバを導入して正常に終了した HDD を指定します。

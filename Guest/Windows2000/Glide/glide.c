@@ -17,6 +17,7 @@
 #include "lod.h"
 #ifdef RS_GLIDE3
 #include "vertex3.h"
+#include "texchroma.h"
 #endif
 
 int _fltused;
@@ -78,7 +79,9 @@ typedef struct {
     unsigned aux_alpha; // low two bits select ZERO/ONE factors, bit 2 enables writes
     unsigned texture_lighting;
     unsigned ncc[2];
-#ifndef RS_GLIDE3
+#ifdef RS_GLIDE3
+    TexChroma tex_chroma[2];
+#else
     unsigned delta_rgb;
 #endif
 } State;
@@ -96,7 +99,7 @@ static struct {
     BOOL scene, dirty, texture_dirty, lost, ps14, second_bound;
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
-    BOOL glide_range;
+    BOOL glide_range, tex_chroma;
 #endif
     BOOL timing, pages;
     unsigned page, swap_phase, rotation;
@@ -255,12 +258,19 @@ void WINAPI grGlideShutdown(void)
     close_device();
 }
 
-static BOOL board_caps(D3DCAPS8 *caps)
+static BOOL supports_argb(IDirect3D8 *api)
+{
+    return SUCCEEDED(IDirect3D8_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5,
+                                                 0, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8));
+}
+
+static BOOL board_caps(D3DCAPS8 *caps, BOOL *argb)
 {
     IDirect3D8 *api = g.api ? g.api : Direct3DCreate8(D3D_SDK_VERSION);
     BOOL ok = api && SUCCEEDED(IDirect3D8_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, caps)) &&
               (caps->DevCaps & D3DDEVCAPS_HWRASTERIZATION) &&
               SUCCEEDED(IDirect3D8_CheckDeviceType(api, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_R5G6B5, FALSE));
+    if (argb) *argb = ok && supports_argb(api);
     if (api && api != g.api) IDirect3D8_Release(api);
     return ok;
 }
@@ -271,7 +281,7 @@ BOOL WINAPI grSstQueryBoards(Board2 *boards)
     if (!boards) return FALSE;
     boards->count = 0;
     D3DCAPS8 caps;
-    BOOL ok = board_caps(&caps);
+    BOOL ok = board_caps(&caps, NULL);
     if (ok) {
         BOOL dual = caps.PixelShaderVersion >= D3DPS_VERSION(1, 4);
         *boards = (Board2){1, 0, 4, 2, dual ? 2 : 1, 0,
@@ -384,6 +394,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.glide_depth = aux && rs;
 #ifdef RS_GLIDE3
     g.glide_range = has_glide_range(rs, g.ps14);
+    g.tex_chroma = supports_argb(g.api);
 #endif
     g.lod_supported = got_caps && (caps.RasterCaps & D3DPRASTERCAPS_MIPMAPLODBIAS);
     g.glide_mips = has_glide_mips(rs, g.lod_supported);

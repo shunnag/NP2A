@@ -80,7 +80,7 @@ static const char *missing_extension;
 
 static BOOL extensions3(void)
 {
-    const char *name = range_test ? "CHROMARANGE" : fog_test ? "FOGCOORD" :
+    const char *name = texchroma_test ? "TEXCHROMA" : range_test ? "CHROMARANGE" : fog_test ? "FOGCOORD" :
                        mirror_test ? "TEXMIRROR" : palette_test ? "PALETTE6666" : NULL;
     if (!name || has_extension(name)) return TRUE;
     missing_extension = name;
@@ -90,6 +90,10 @@ static BOOL extensions3(void)
 static BOOL query3(void)
 {
     if (!extensions3()) return FALSE;
+    if (texchroma_test && (!grGetProcAddress("grTexChromaRangeExt") || !grGetProcAddress("grTexChromaModeExt"))) {
+        step = "TEXCHROMA entry points";
+        return FALSE;
+    }
     if (range_test && (!grGetProcAddress("grChromaRangeExt") || !grGetProcAddress("grChromaRangeModeExt"))) {
         step = "CHROMARANGE entry points";
         return FALSE;

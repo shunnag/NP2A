@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "program.h"
+#include "texchroma.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #include "voodoo2/raster.h"
@@ -232,8 +233,41 @@ static uint32_t next(void)
 
 #include "test-textures.inc"
 
+static void texture_keys(void)
+{
+    // Reverse red and green independently of blue and ignore both alphas.
+    const uint32_t first[] = {0x11608020, 0x11208060, 0x60802011, 0x20806011};
+    const uint32_t second[] = {0x99202080, 0x99802020, 0x20208099, 0x80202099};
+    for (unsigned order = 0; order < 4; ++order) {
+        KeyRange range = tex_chroma_range(order, first[order], second[order]);
+        assert(range.low == 0x202020 && range.high == 0x608080);
+        assert(tex_chroma_valid((TexChroma){range, 1}));
+        assert(!tex_chroma_valid((TexChroma){range, 2}));
+        assert(!tex_chroma_valid((TexChroma){{range.high, range.low}, 0}));
+        assert(!tex_chroma_valid((TexChroma){{range.low, range.high | 0x1000000u}, 1}));
+        for (unsigned channel = 0; channel < 4; ++channel) {
+            for (unsigned n = 0; n < 256; ++n) {
+                uint32_t color = (0x44444444u & ~(255u << (8*channel))) | (n << (8*channel));
+                int match = channel == 3 || (n >= 32 && n <= (channel == 2 ? 96 : 128));
+                assert(tex_chroma_sample(range, color) == (match ? 0 : color));
+            }
+        }
+    }
+    unsigned formats[] = {RGB565, ARGB1555, ARGB4444};
+    unsigned modes[] = {V2_565, V2_1555, V2_4444};
+    for (unsigned f = 0; f < 3; ++f) for (unsigned n = 0; n < 65536; ++n) {
+        uint32_t color = tex_chroma_argb16(formats[f], (uint16_t)n);
+        assert(color == v2_argb(modes[f], n));
+        KeyRange exact = tex_chroma_range(0, color ^ 0xff000000u, color);
+        assert(tex_chroma_sample(exact, color) == 0);
+        assert(tex_chroma_sample(exact, color ^ 1) == (color ^ 1));
+    }
+    puts("Glide TEXCHROMA: 196608 packed texels, 4096 channel and byte-order checks OK");
+}
+
 int main(void)
 {
+    texture_keys();
     test_textures();
     key_ramp();
     key_filter();

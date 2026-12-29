@@ -42,7 +42,7 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     case 0x05: case 0x2a: { // GR_GAMMA_TABLE_ENTRIES, GR_BITS_GAMMA
         D3DCAPS8 caps;
         BOOL ok = g.dev ? g.gamma_supported :
-                  board_caps(&caps) && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA) && virtual_screen();
+                  board_caps(&caps, NULL) && (caps.Caps2 & D3DCAPS2_FULLSCREENGAMMA) && virtual_screen();
         if (!ok) return 0;
         data[0] = id == 0x05 ? GAMMA_ENTRIES : 8;
         break;
@@ -107,9 +107,9 @@ const char *WINAPI grGetString(unsigned id)
     case 0xa0: {
         // Applications can enumerate extensions before opening a window.
         D3DCAPS8 caps;
-        BOOL mirror = g.mirror, range = g.glide_range, fog = g.glide_fog;
+        BOOL mirror = g.mirror, range = g.glide_range, fog = g.glide_fog, tex = g.tex_chroma;
         if (!g.dev) {
-            BOOL query = board_caps(&caps);
+            BOOL query = board_caps(&caps, &tex);
             BOOL rs = query && virtual_screen();
             mirror = query && (caps.TextureAddressCaps & D3DPTADDRESSCAPS_MIRROR);
             range = has_glide_range(rs, query && caps.PixelShaderVersion >= D3DPS_VERSION(1,4));
@@ -117,13 +117,14 @@ const char *WINAPI grGetString(unsigned id)
                                 &caps);
         }
         // Keep each returned pointer valid even across resizes and re-queries.
+#define GLIDE_EXTENSIONS(extra) "PALETTE6666" extra, "TEXMIRROR PALETTE6666" extra, \
+                                "PALETTE6666 CHROMARANGE" extra, "TEXMIRROR PALETTE6666 CHROMARANGE" extra
         static const char *const names[] = {
-            "PALETTE6666", "TEXMIRROR PALETTE6666",
-            "PALETTE6666 CHROMARANGE", "TEXMIRROR PALETTE6666 CHROMARANGE",
-            "PALETTE6666 FOGCOORD", "TEXMIRROR PALETTE6666 FOGCOORD",
-            "PALETTE6666 CHROMARANGE FOGCOORD", "TEXMIRROR PALETTE6666 CHROMARANGE FOGCOORD"
+            GLIDE_EXTENSIONS(""), GLIDE_EXTENSIONS(" FOGCOORD"),
+            GLIDE_EXTENSIONS(" TEXCHROMA"), GLIDE_EXTENSIONS(" FOGCOORD TEXCHROMA")
         };
-        return names[(mirror ? 1 : 0) | (range ? 2 : 0) | (fog ? 4 : 0)];
+#undef GLIDE_EXTENSIONS
+        return names[(mirror ? 1 : 0) | (range ? 2 : 0) | (fog ? 4 : 0) | (tex ? 8 : 0)];
     }
     case 0xa1: return "RS-GPU";
     case 0xa2: return "NP2A-RS Glide (Direct3D 8)";
@@ -145,6 +146,27 @@ void WINAPI grChromaRangeModeExt(unsigned mode)
 {
     if (!g.dev || !g.glide_range || mode > 1) return;
     set_state(&g.state.chroma, (g.state.chroma & ~RANGE_ON) | (mode ? RANGE_ON : 0));
+}
+
+void WINAPI grTexChromaModeExt(unsigned unit, unsigned mode)
+{
+    if (!g.dev || !g.tex_chroma || !valid_unit(unit) || mode > 1) return;
+    TexChroma *key = g.state.tex_chroma + unit;
+    if (mode != key->enabled) {
+        invalidate_image();
+        key->enabled = mode;
+    }
+}
+
+void WINAPI grTexChromaRangeExt(unsigned unit, DWORD first, DWORD second, unsigned mode)
+{
+    if (!g.dev || !g.tex_chroma || !valid_unit(unit) || mode != 0) return;
+    TexChroma *key = g.state.tex_chroma + unit;
+    KeyRange range = tex_chroma_range(g.state.order, first, second);
+    if (range.low != key->rgb.low || range.high != key->rgb.high) {
+        if (key->enabled) invalidate_image();
+        key->rgb = range;
+    }
 }
 
 FARPROC WINAPI grGetProcAddress(const char *name)

@@ -12,6 +12,8 @@ EXPORTS
     _grChromakeyValue@4
     _grChromaRangeExt@12
     _grChromaRangeModeExt@4
+    _grTexChromaModeExt@8
+    _grTexChromaRangeExt@16
     _grClipWindow@16
     _grColorCombine@20
     _grColorMask@8

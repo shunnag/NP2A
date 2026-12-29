@@ -13,6 +13,9 @@ typedef struct {
     unsigned large, small, aspect, format, mask, ncc;
     IDirect3DTexture8 *tex;
     BOOL dirty;
+#ifdef RS_GLIDE3
+    TexChroma chroma;
+#endif
 } Image;
 typedef struct {
     BYTE ram[MEM_BYTES];
@@ -57,6 +60,9 @@ static DWORD expanded(const TextureBank *tm, unsigned f, unsigned x, unsigned nc
 {
     unsigned i = x & 255;
     switch (f) {
+#ifdef RS_GLIDE3
+    case RGB565: case ARGB1555: case ARGB4444: return tex_chroma_argb16(f, (uint16_t)x);
+#endif
     case YIQ422: case AYIQ8422: return ncc_texel(tm->ncc + ncc, x, f == AYIQ8422);
     case PAL8:
 #ifdef RS_GLIDE3
@@ -78,6 +84,9 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
     D3DFORMAT fmt = l->format == RGB565 ? D3DFMT_R5G6B5 :
                     l->format == ARGB1555 ? D3DFMT_A1R5G5B5 :
                     l->format == ARGB4444 ? D3DFMT_A4R4G4B4 : D3DFMT_A8R8G8B8;
+#ifdef RS_GLIDE3
+    if (image->chroma.enabled) fmt = D3DFMT_A8R8G8B8;
+#endif
     if (!image->tex) {
         if (!success(IDirect3DDevice8_CreateTexture(g.dev, l->level[0].width, l->level[0].height,
                        l->count, 0, fmt, D3DPOOL_MANAGED, &image->tex))) return FALSE;
@@ -107,7 +116,13 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
                 unsigned j = mip_coordinate(x, src->width, m->width);
                 unsigned n = unit == 1 ? row[j] : row[2*j] | ((unsigned)row[2*j+1] << 8);
                 if (stride == 2) ((WORD *)dest)[x] = (WORD)n;
-                else ((DWORD *)dest)[x] = expanded(tm, l->format, n, image->ncc);
+                else {
+                    DWORD color = expanded(tm, l->format, n, image->ncc);
+#ifdef RS_GLIDE3
+                    if (image->chroma.enabled) color = tex_chroma_sample(image->chroma.rgb, color);
+#endif
+                    ((DWORD *)dest)[x] = color;
+                }
             }
         }
         if (!success(IDirect3DTexture8_UnlockRect(image->tex, i)) || !ok) return FALSE;
@@ -130,10 +145,22 @@ static IDirect3DTexture8 *get_image(unsigned unit)
     if (!s->map.count) return NULL;
     unsigned ncc = is_ncc(l->format) ? g.state.ncc[unit] : 0;
     Image *image = NULL;
+#ifdef RS_GLIDE3
+    const TexChroma *key = g.state.tex_chroma + unit;
+#endif
     for (unsigned i = 0; i < tm->count; ++i) {
         Image *p = tm->slot + i;
         if (texture_same_map(&p->map, &s->map) && p->large == l->large && p->small == l->small &&
             p->aspect == l->aspect && p->format == l->format && p->mask == l->mask && p->ncc == ncc) {
+#ifdef RS_GLIDE3
+            // Retain one native and one keyed conversion per layout.
+            // A new range reuses the 32-bit allocation after re-upload.
+            if (p->chroma.enabled != key->enabled) continue;
+            if (key->enabled && (p->chroma.rgb.low != key->rgb.low || p->chroma.rgb.high != key->rgb.high)) {
+                p->chroma = *key;
+                p->dirty = TRUE;
+            }
+#endif
             image = p;
             break;
         }
@@ -144,8 +171,11 @@ static IDirect3DTexture8 *get_image(unsigned unit)
             image = tm->slot + (tm->victim++ % IMAGE_SLOTS);
             if (image->tex) IDirect3DTexture8_Release(image->tex);
         }
-        *image = (Image){s->map, l->large, l->small, l->aspect, l->format,
-                         l->mask, ncc, NULL, TRUE};
+        *image = (Image){.map=s->map, .large=l->large, .small=l->small, .aspect=l->aspect,
+                         .format=l->format, .mask=l->mask, .ncc=ncc, .dirty=TRUE};
+#ifdef RS_GLIDE3
+        image->chroma = *key;
+#endif
     }
     if (image->dirty && !upload(tm, image, l)) return NULL;
     return image->tex;

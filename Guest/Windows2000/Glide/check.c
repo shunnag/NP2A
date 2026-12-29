@@ -77,7 +77,7 @@ API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, uns
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
 static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test;
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test;
-static BOOL detail_test, multibase_test, fog_test, range_test;
+static BOOL detail_test, multibase_test, fog_test, range_test, texchroma_test;
 #ifdef RS_GLIDE3
 static BOOL mirror_test;
 #endif
@@ -408,6 +408,7 @@ static void mirror(void)
 #ifdef RS_GLIDE3
 #include "check-palette.inc"
 #include "check-range.inc"
+#include "check-texchroma.inc"
 #else
 #include "check-legacy.inc"
 #include "check-handles.inc"
@@ -642,6 +643,11 @@ static BOOL scene(void)
     if (files_test && !file_tiles()) return FALSE;
 #ifdef RS_GLIDE3
     if (palette_test) palette_tiles();
+    if (texchroma_test) {
+        step = "TMU chroma";
+        if (!tex_chroma_tiles()) return FALSE;
+        height = 7 * SIDE;
+    }
     if (range_test) {
         step = "Chroma range";
         if (!range_tiles()) return FALSE;
@@ -690,7 +696,13 @@ static BOOL scene(void)
             unsigned slot = x / SIDE + 8 * (y / SIDE);
             wanted = reference[slot];
 #ifdef RS_GLIDE3
-            if (range_test && slot >= 40) wanted = range_pixel(slot, x);
+            if (texchroma_test && slot >= 40) {
+                static const WORD colors[] = {
+                    0xf800, 0, 0x07e0, 0x0400, 0xf800, 0, 31, 31,
+                    0, 0x07e0, 0, 0x07ff, 0, 0, 0x07e0, 0x07e0
+                };
+                wanted = colors[slot - 40];
+            } else if (range_test && slot >= 40) wanted = range_pixel(slot, x);
             else
 #endif
             if (files_test && slot >= 40) {
@@ -717,7 +729,7 @@ static BOOL scene(void)
                 wanted = colors[slot - 40];
                 if ((slot == 43 && x % SIDE < 14) || (slot == 45 && x % SIDE < 16)) wanted = 0xf800;
             } else if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
-            if (!detail_test && !multibase_test && !fog_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
+            if (!detail_test && !multibase_test && !fog_test && !texchroma_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
 #ifndef RS_GLIDE3
             if (legacy_test && slot >= 40) wanted = legacy_reference(slot, x);
 #endif
@@ -898,6 +910,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mirror")) mirror_test = pair_test = key_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/palette")) palette_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/range")) range_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/smooth")) smooth_test = TRUE;
 #else
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/mp")) mp_test = TRUE;
