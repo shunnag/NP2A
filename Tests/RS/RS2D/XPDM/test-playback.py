@@ -626,6 +626,36 @@ with TemporaryDirectory() as folder:
         pass
     else:
         raise AssertionError("overwrote an existing screen history")
+    # Only the opt-in timing export contains the validated page stream.
+    joint = log.with_suffix(".joint.log")
+    flip = page(2, 22_000_000, 1, 1, 1).replace(b"640 height=480", b"1024 height=768")
+    entries = page(1, 15_000_000, 0) + event(1) + flip
+    entries += page(3, 27_000_000, 0) + event(2)
+    for suffix in (b"RS-Frame private/path\n", b"RS-Frame \xff\n", page(5, 45_000_000, 0)):
+        log.write_bytes(entries + suffix)
+        try:
+            save(log, joint, include_pages=True)
+        except SystemExit:
+            assert not joint.exists()
+        else:
+            raise AssertionError("bad page in combined log")
+    for invalid in (entries.replace(b"render=1", b"render=2"),
+                    entries.replace(b"ns=22000000", b"ns=18000000"),
+                    entries.replace(flip, page(2, 22_000_000, 1, 1, 1)),
+                    entries.replace(event(1), event(1).replace(b"flip=1", b"flip=0")),
+                    entries + flip.replace(b"seq=2 ns=22", b"seq=4 ns=42")):
+        log.write_bytes(invalid)
+        try:
+            save(log, joint, include_pages=True)
+        except SystemExit:
+            assert not joint.exists()
+        else:
+            raise AssertionError("unrelated flip in combined log")
+    log.write_bytes(b"private/path\n" + entries)
+    assert save(log, joint, include_pages=True) == 2 and joint.read_bytes() == entries
+    separate = log.with_suffix(".flips.log")
+    assert save(log, separate) == 2 and separate.read_bytes() == event(1) + event(2)
+
     ordinary = log.with_suffix(".ordinary.json")
     log.write_bytes(page(1, 3000, 1) + page(2, 1003000, 0))
     try:

@@ -76,54 +76,24 @@ def publication_times(log, pacing):
 
 def save_black_intervals(log, target, required_flips, *, required_pages=0):
     """Time black pages published to the Mac frame store, including GDI draws."""
-    # Reject gaps, truncated records and impossible links. Never export arbitrary
-    # log strings. A run can start or finish on black, outside a D3D scene.
-    pattern = re.compile(rb"RS-Frame seq=(\d{1,20}) ns=(\d{1,20}) width=(\d{1,5}) height=(\d{1,5}) "
-                         rb"flip=([01]) render=(\d{1,20}) black=([01])\n")
-    intervals = []
-    active = None
-    first = last = count = flips = pages = last_render = 0
+    timing = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))
+    result = {}
     with log.open("rb") as stream:
-        for raw in stream:
-            if not raw.startswith(b"RS-Frame "):
-                continue
-            match = pattern.fullmatch(raw)
-            require(match, "Invalid frame publication record")
-            seq, now, w, h, flip, render, black = map(int, match.groups())
-            require(seq == count + 1 and 0 < now < 1 << 64 and now >= last and
-                    0 < w <= 32768 and 0 < h <= 32768 and render < 1 << 64 and (flip or not render),
-                    "Invalid frame publication sequence")
-            first = first or now
-            last, count = now, seq
-            flips += flip
-            if black:
-                if active is None:
-                    active = dict(first=seq, start_ns=now, start_size=[w, h], previous_render=last_render,
-                                  first_render=0, last_render=0, pages=0, flips=0, end_ns=None,
-                                  duration_ms=None, next_render=None)
-                    intervals.append(active)
-                pages += 1
-                active["pages"] += 1
-                active["flips"] += flip
-                if render:
-                    active["first_render"] = active["first_render"] or render
-                    active["last_render"] = render
-            elif active is not None:
-                active.update(end_ns=now, next_render=render,
-                              duration_ms=(now - active["start_ns"]) / 1e6)
-                active = None
-            last_render = render or last_render
-    # Playback counts exclude any startup publications. Check this lower
-    # bound even on the normal display path, which publishes no flip IDs.
-    require(count and count >= required_pages and flips >= required_flips, "Missing frame publication records")
-    result = dict(first_ns=first, last_ns=last, pages=count, flips=flips,
-                  black_pages=pages, intervals=intervals)
+        lines = (raw.decode("ascii") for raw in stream if raw.startswith(b"RS-Frame "))
+        try:
+            for _ in timing["observe_pages"](lines, result, timed=False):
+                pass
+        except ValueError as error:
+            raise SystemExit(f"Invalid frame history: {error}") from error
+    # Playback counts exclude any startup publications.
+    require(result["pages"] >= required_pages and result["flips"] >= required_flips,
+            "Missing frame publication records")
     with private_output(target) as out:
         out.write((json.dumps(result, indent=2) + "\n").encode("ascii"))
     return result
 
 
-def save_timing(log, target, *, cpu_only=False):
+def save_timing(log, target, *, cpu_only=False, include_pages=False):
     # Never copy the app log, which can include private paths. Keep both
     # frame and mode records. A broken record must invalidate the result.
     timing = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))
@@ -131,6 +101,11 @@ def save_timing(log, target, *, cpu_only=False):
 
     def events(stream, output):
         for line in stream:
+            if include_pages and line.startswith(b"RS-Frame "):
+                # observe_pages validates this numeric record before export.
+                output.write(line)
+                yield line.decode("ascii")
+                continue
             if line.startswith(b"RS-Metal "):
                 require(line.isascii() and line.endswith(b"\n"), "Malformed renderer timing record")
                 # Validate the exact numeric format and corresponding flip
@@ -150,6 +125,8 @@ def save_timing(log, target, *, cpu_only=False):
     with log.open("rb") as stream, tempfile.TemporaryFile() as out:
         try:
             rendered = timing["observe_delivery"](events(stream, out), {})
+            if include_pages:
+                rendered = timing["observe_pages"](rendered, {})
             modes = {}
             data = timing["observe_modes"](rendered, modes)
             count = 0
@@ -1696,7 +1673,7 @@ def playback(args, binary, path, profile=None):
         print(f"Frame store: {stats['black_pages']} black of {stats['pages']} publications, "
               f"{len(stats['intervals'])} black intervals")
     if args.gpu_log:
-        count = save_timing(path / "log", args.gpu_log,
+        count = save_timing(path / "log", args.gpu_log, include_pages=bool(args.black_log),
                             cpu_only=args.probe_frame is None and args.rsdx8_renderer == "cpu")
         print(f"RS-GPU presentations: {count}")
     if args.defaults:

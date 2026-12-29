@@ -432,6 +432,32 @@ for bad in ([a, s1], [a, q1, d1, d1], [a, q1[:-1]+"0", s1],
 with TemporaryDirectory() as tmp:
     plain = Path(tmp) / "events.log"
     packed = Path(tmp) / "events.log.gz"
+    def page(i, ns, black):
+        return f"RS-Frame seq={i} ns={ns} width=640 height=400 flip=0 render=0 black={black}"
+
+    # Black starts before the first flip, spans part of the first test,
+    # recurs between two flips and returns just before recording stops.
+    lines = [page(1, 1000, 1), *fixture[:3], page(2, 1_022_000_000, 0),
+             page(3, 1_023_000_000, 1), page(4, 1_026_000_000, 0), *fixture[3:-1],
+             page(5, data[-1]["ns"]-500, 1), fixture[-1], "RS-GPU mode_after=85 refused=0"]
+    plain.write_text("\n".join(lines)+"\n", encoding="utf-8")
+    cmd = [sys.executable, str(script), "--black-pages", str(plain)]
+    combined = json.loads(subprocess.check_output([*cmd, "--suite-2001"]))
+    assert combined["black_pages"] == dict(intervals=3, total_ms=1015.0005, longest_ms=1012,
+                                           longest_start_ns=10_000_000, longest_end_ns=1_022_000_000)
+    dark = [test["black_pages"] for test in combined["tests"]]
+    assert dark[0] == dict(intervals=2, total_ms=5, longest_ms=3,
+                           longest_start_ns=1_023_000_000, longest_end_ns=1_026_000_000)
+    assert dark[1] == dict(intervals=0, total_ms=0, longest_ms=0, longest_start_ns=None, longest_end_ns=None)
+    assert dark[-1]["longest_ms"] == 0.0005
+    part = json.loads(subprocess.check_output([*cmd, "--first", "3", "--last", "4"]))
+    assert part["black_pages"] == dark[0]
+    for invalid in (fixture, lines[1:], [page(1, 10_000_001, 1), *fixture],
+                    [*lines, page(7, data[-1]["ns"], 0)], [*lines, "RS-Frame invalid"]):
+        plain.write_text("\n".join(invalid)+"\n", encoding="utf-8")
+        problem = subprocess.run(cmd, capture_output=True)
+        assert problem.returncode == 2 and not problem.stdout
+
     cli = [sys.executable, str(script), "--require-display-60"]
     timing = [sys.executable, str(script), "--late-breakdown", "--require-60"]
     plain.write_text("\n".join(record(i, i*1_000_000) + f" core_frames={core} outside_ns=0"
