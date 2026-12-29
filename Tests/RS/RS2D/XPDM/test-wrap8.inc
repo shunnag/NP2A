@@ -67,18 +67,40 @@ static void check_wrap(void)
     rs8_wrap_screen(0x321, s);
     assert(s[0].u == 1.25f && s[0].v == .25f && s[0].u1 == .25f && s[0].v1 == 1.25f);
     assert(s[0].u2 == 1.25f && s[0].v2 == 1.25f);
+    RS8Packet q = {0};
+    RS8Layer b = {0}, c = {0};
+    rs8_set_wrap(&q.style.stage, 12);
+    rs8_set_wrap(&b.stage, 12);
+    rs8_set_wrap(&c.stage, 12);
+    assert(!rs8_wrap_layers(&q, &b, &c));
+    rs8_set_wrap(&q.style.stage, 13);
+    rs8_set_wrap(&b.stage, 14);
+    rs8_set_wrap(&c.stage, 15);
+    assert(rs8_wrap_layers(&q, &b, &c) == 0x321);
+    assert(rs8_wrap_layers(&q, NULL, NULL) == 1);
     RS8PS20State ps = {0};
     ps.base.model20 = 1;
     rs8_set_wrap(&rs8_ps_mutable(&ps.base, 7)->stage, 12);
+    assert(rs8_wrap_inputs(&ps.base) == 0xc0000000u);
+    // SM2 still reads only t0..t7. For SM3, exercise bit 63 and
+    // disjoint semantics in one register, with unrelated samplers.
+    rs8_set_wrap(&rs8_ps_mutable(&ps.base, 8)->stage, 1);
+    rs8_set_wrap(&rs8_ps_mutable(&ps.base, 15)->stage, 12);
     assert(rs8_wrap_inputs(&ps.base) == 0xc0000000u);
     ps.base.model20 = 2;
     ps.input.semantic[9][3] = RS8_SEM_TEX + 7*16;
     ps.input.semantic[9][2] = RS8_SEM_COLOR;
     uint64_t mask = rs8_wrap_inputs(&ps.base);
     assert(mask == UINT64_C(1) << 39);
+    ps.input.semantic[9][3] = RS8_SEM_TEX + 15*16;
+    ps.input.semantic[9][0] = RS8_SEM_TEX + 8*16;
+    ps.input.semantic[9][2] = RS8_SEM_COLOR + 15*16;
+    mask = rs8_wrap_inputs(&ps.base);
+    assert(mask == UINT64_C(9) << 36);
     RS8PSUV line[2] = {0};
     line[0].t[9] = (RS8Color).125f;
     line[1].t[9] = (RS8Color).875f;
     rs8_wrap_attributes(mask, line, 2);
+    assert(line[0].t[9].x == 1.125f && line[0].t[9].y == .125f);
     assert(line[0].t[9].w == 1.125f && line[0].t[9].z == .125f && line[1].t[9].w == .875f);
 }

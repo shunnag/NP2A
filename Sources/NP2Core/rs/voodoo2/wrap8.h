@@ -4,21 +4,28 @@
 // Addressing and filtering still operate on the interpolated result.
 #pragma once
 
-_Static_assert(RS8_PS20_COORDS == 8 && RS8_PS30_INPUTS <= 16, "One wrap bit per input lane");
+_Static_assert(RS8_PS20_SAMPLERS == 16 && RS8_PS30_INPUTS <= 16,
+               "One wrap bit per semantic or input lane");
 
 static inline unsigned rs8_wrap_layers(const RS8Packet *q, const RS8Layer *second, const RS8Layer *third)
 {
-    return rs8_wrap_flags(&q->style.stage) | (second ? rs8_wrap_flags(&second->stage) << 4 : 0) |
-           (third ? rs8_wrap_flags(&third->stage) << 8 : 0);
+    // Only U and V reach the fixed 2D interpolator. In particular, an
+    // old runtime may clear these bits while leaving Z and W set. Let
+    // those draws keep their indexed mesh path.
+    unsigned flags = rs8_wrap_flags(&q->style.stage) | (second ? rs8_wrap_flags(&second->stage) << 4 : 0) |
+                     (third ? rs8_wrap_flags(&third->stage) << 8 : 0);
+    return flags & 0x333u;
 }
 
 static inline uint64_t rs8_wrap_inputs(const RS8PSState *ps)
 {
-    unsigned mask = 0;
-    unsigned count = ps->model20 ? RS8_PS20_COORDS :
+    // A shader model 3 signature can reference TEXCOORD0..15, in any
+    // of the ten input registers, even with no bound texture sampler.
+    uint64_t mask = 0;
+    unsigned count = ps->model20 == 2 ? RS8_PS20_SAMPLERS : ps->model20 ? RS8_PS20_COORDS :
                      ps->program.phase14 ? RS8_PS14_SAMPLERS : RS8_PS_SAMPLERS;
     for (unsigned i = 0; i < count; ++i)
-        mask |= rs8_wrap_flags(&rs8_ps_map(ps, i)->stage) << (4*i);
+        mask |= (uint64_t)rs8_wrap_flags(&rs8_ps_map(ps, i)->stage) << (4*i);
     if (!mask || ps->model20 != 2) return mask;
     // SM3 packs different semantics into individual input lanes.
     const RS8PS30Signature *s = &((const RS8PS20State *)ps)->input;
@@ -26,7 +33,7 @@ static inline uint64_t rs8_wrap_inputs(const RS8PSState *ps)
     for (unsigned i = 0; i < RS8_PS30_INPUTS; ++i)
         for (unsigned j = 0; j < 4; ++j) {
             unsigned id = s->semantic[i][j], set = id >> 4;
-            if (set < RS8_PS20_COORDS && (id & 15) == RS8_SEM_TEX && (mask & (1u << (4*set+j))))
+            if ((id & 15) == RS8_SEM_TEX && (mask & (UINT64_C(1) << (4*set+j))))
                 lanes |= UINT64_C(1) << (4*i+j);
         }
     return lanes;

@@ -889,6 +889,7 @@ static void integrated_gpu(void)
     assert(!nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES4, 4));
     assert(!nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4));
     assert(!nd2_features5(0, ND2_CUBE_ANISOTROPY));
+    assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_COORD_WRAP, ND2_COORD_WRAP_SM3));
     assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY, ND2_COORD_WRAP));
     assert(!nd2_features5(UINT32_MAX, ND2_CUBE_ANISOTROPY));
     assert(!nd2_features5(ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA, ND2_CUBE_ANISOTROPY));
@@ -948,7 +949,7 @@ static void integrated_gpu(void)
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES2, 4, 0);
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES4, 4, 0);
     nd2_write(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4, 0);
-    assert(nd2_features5(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4), ND2_COORD_WRAP));
+    assert(nd2_features5(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4), ND2_COORD_WRAP | ND2_COORD_WRAP_SM3));
     assert(nd2_features5(nd2_read(&d, ND2_CONTROL + ND2_GPU_FEATURES5, 4), ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY));
     nd2_write(&d, ND2_CONTROL + ND2_STATS_CONTROL, 4, ND2_STATS_START);
     assert(!d.counting_pixels);
