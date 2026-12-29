@@ -80,7 +80,7 @@ API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, uns
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
 static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test;
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
-static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, texchroma_test, uma_test, dxt_test;
+static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, texchroma_test, uma_test, dxt_test, video_test;
 #ifdef RS_GLIDE3
 static BOOL fxt1_test, no_combine_test;
 #endif
@@ -420,6 +420,7 @@ static void mirror(void)
 #include "check-texchroma.inc"
 #include "check-fxt1.inc"
 #include "check-dxt.inc"
+#include "check-video.inc"
 #include "check-uma.inc"
 #include "check-h5.inc"
 #else
@@ -690,6 +691,11 @@ static BOOL scene(void)
         if (!uma_tiles()) return FALSE;
         height = 7 * SIDE;
     }
+    if (video_test) {
+        step = "YUYV, UYVY and AYUV";
+        if (!video_tiles()) return FALSE;
+        height = 7 * SIDE;
+    }
     if (dxt_test) {
         step = "DXT1 to DXT5";
         if (!dxt_tiles()) return FALSE;
@@ -766,6 +772,13 @@ static BOOL scene(void)
                     31, 0xf800, 0xf800, 0x07e0, 0x07e0, 0xf800, 0x07e0, 31
                 };
                 wanted = colors[slot - 40];
+            } else if (video_test && slot >= 40) {
+                static const WORD colors[] = {
+                    0, 0xffff, 0xf800, 31, 0xffff, 0x07e0,
+                    0, 0xffff, 0xf800, 31, 0xffff, 0x07e0,
+                    0, 0x07e0, 31, 0
+                };
+                wanted = colors[slot - 40];
             } else if (dxt_test && slot >= 40) {
                 static const WORD colors[] = {
                     0xf800, 0x07e0, 31, 0x07ff, 0xffe0, 0xffff, 0xf800, 0x07e0,
@@ -811,7 +824,7 @@ static BOOL scene(void)
                 wanted = colors[slot - 40];
                 if ((slot == 43 && x % SIDE < 14) || (slot == 45 && x % SIDE < 16)) wanted = 0xf800;
             } else if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
-            if (!detail_test && !multibase_test && !fog_test && !texchroma_test && !uma_test && !dxt_test && !combine_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
+            if (!detail_test && !multibase_test && !fog_test && !texchroma_test && !uma_test && !dxt_test && !video_test && !combine_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
 #ifndef RS_GLIDE3
             if (legacy_test && slot >= 40) wanted = legacy_reference(slot, x);
 #endif
@@ -1035,6 +1048,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pointcast")) pointcast_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/range")) range_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/video")) video_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/dxt")) dxt_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/fxt1")) fxt1_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/uma")) uma_test = TRUE;

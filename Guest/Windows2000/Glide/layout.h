@@ -33,7 +33,7 @@ typedef struct {
 enum {
     FRONT = 0, BACK = 1, AUX_BUFFER = 2, READ_BUFFER = 0, WRITE_BUFFER = 1,
     RGB332 = 0, YIQ422, A8, I8, AI44, PAL8, ARGB8332 = 8, AYIQ8422, RGB565, ARGB1555, ARGB4444, AI88, AP88,
-    ARGB_CMP_FXT1 = 0x11, ARGB8888 = 0x12,
+    ARGB_CMP_FXT1 = 0x11, ARGB8888 = 0x12, YUYV_422, UYVY_422, AYUV_444,
     ARGB_CMP_DXT1 = 0x16, ARGB_CMP_DXT2, ARGB_CMP_DXT3, ARGB_CMP_DXT4, ARGB_CMP_DXT5,
     MEM_BYTES = 4 * 1024 * 1024, LOD_COUNT = 9
 };
@@ -57,13 +57,19 @@ static inline unsigned color_bytes(unsigned format)
     case ARGB8332: case AYIQ8422: case RGB565: case ARGB1555: case ARGB4444: case AI88: case AP88:
         return 2;
 #ifdef RS_GLIDE3
-    case ARGB8888: return 4;
+    case YUYV_422: case UYVY_422: return 2;
+    case ARGB8888: case AYUV_444: return 4;
 #endif
     default: return 0;
     }
 }
 
 #ifdef RS_GLIDE3
+static inline int packed_video(unsigned format)
+{
+    return format == YUYV_422 || format == UYVY_422 || format == AYUV_444;
+}
+
 static inline unsigned dxt_kind(unsigned format)
 {
     return format >= ARGB_CMP_DXT1 && format <= ARGB_CMP_DXT5 ? format - ARGB_CMP_DXT1 + 1 : 0;
@@ -96,6 +102,9 @@ static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned
         unsigned row = w * unit, rows = h;
         unsigned footprint = (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * unit;
 #ifdef RS_GLIDE3
+        // The last luma sample still needs the chroma byte in the
+        // second lane. The 2x2 TMU minimum already covers this.
+        if ((spec->format == YUYV_422 || spec->format == UYVY_422) && w == 1) row = 4;
         if (spec->format == ARGB_CMP_FXT1) {
             row = (w < 8 ? 8 : w) / 2;
             rows = h < 4 ? 4 : h;

@@ -140,8 +140,11 @@ static BOOL upload(const TextureBank *tm, Image *image, const Layout *l)
                   (unsigned)lock.Pitch <= 0x7fffffffu / m->height && !(lock.Pitch & (stride - 1));
         BOOL direct = stride == 2;
 #ifdef RS_GLIDE3
-        if (unit == 4 && !image->chroma.enabled) direct = TRUE;
-        if (ok && dxt_kind(l->format)) {
+        if (l->format == ARGB8888 && !image->chroma.enabled) direct = TRUE;
+        if (ok && packed_video(l->format)) {
+            video_upload(l->format, texture_ram + address, src, m, lock.pBits,
+                         (unsigned)lock.Pitch / 4, image->chroma);
+        } else if (ok && dxt_kind(l->format)) {
             dxt_upload(dxt_kind(l->format), texture_ram + address, src, m, lock.pBits,
                        (unsigned)lock.Pitch / 4, image->chroma);
         } else if (ok && l->format == ARGB_CMP_FXT1) {

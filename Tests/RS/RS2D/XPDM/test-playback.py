@@ -388,15 +388,18 @@ with TemporaryDirectory() as folder:
         else:
             raise AssertionError("inconsistent MesaFX trace accepted")
 
-    for ends, draws, faces in ((12,192,702), (12,191,702), (11,192,702), (12,192,701), (12,192,703)):
-        (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=6 metal={faces} "
-                                  "direct=0 replays=0 replayed=0 refused=0\n")
-        try:
-            app["check_raster"](path, 0, "metal", glide=True, glide_dxt=True)
-        except SystemExit:
-            assert (ends, draws, faces) != (12,192,702)
-        else:
-            assert (ends, draws, faces) == (12,192,702)
+    for flag, count in (("glide_dxt", 192), ("glide_video", 186)):
+        valid = (12, count, 702)
+        for ends, draws, faces in (valid, (12, count-1, 702), (11, count, 702),
+                                   (12, count, 701), (12, count, 703)):
+            (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=6 metal={faces} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", glide=True, **{flag: True})
+            except SystemExit:
+                assert (ends, draws, faces) != valid
+            else:
+                assert (ends, draws, faces) == valid
 
     # The single-precision UV tile has three clipped triangles per
     # scene. Check both the old count and a one-face error as well.
@@ -1285,6 +1288,9 @@ with TemporaryDirectory() as folder:
     dxt = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                           "--glide-api", "3", "--glide-dxt"])
     assert dxt.glide_mode == "dxt" and not dxt.glide_fxt1
+    video = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                            "--glide-api", "3", "--glide-video"])
+    assert video.glide_mode == "video" and not video.glide_dxt
     shared = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-uma"])
     assert shared.glide_mode == "uma" and not shared.glide_fxt1
@@ -1543,6 +1549,7 @@ with TemporaryDirectory() as folder:
         (["--glide-pointcast"], b"--glide-pointcast requires"),
         (["--glide-fxt1"], b"--glide-fxt1 requires"),
         (["--glide-dxt"], b"--glide-dxt requires"),
+        (["--glide-video"], b"--glide-video requires"),
         (["--glide-uma"], b"--glide-uma requires"),
         (["--glide-mesafx-fxt1"], b"--glide-mesafx-fxt1 requires"),
         (["--glide-mesafx-fxt1", "--glide-mesafx-s3tc"], b"not allowed"),

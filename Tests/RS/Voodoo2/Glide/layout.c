@@ -249,8 +249,8 @@ int main(void)
     assert(!mip_layout(&l, &t, 0) && !mip_layout(&l, &t, 4));
     t.format = ARGB8888;
     assert(mip_layout(&l, &t, 3) == 349536);
-    assert(!color_bytes(ARGB_CMP_FXT1) && !color_bytes(0x13));
-    t.format = 0x13;
+    assert(!color_bytes(ARGB_CMP_FXT1) && !color_bytes(0x1b));
+    t.format = 0x1b;
     assert(!mip_layout(&l, &t, 3));
     t.format = 15;
     assert(!mip_layout(&l, &t, 3));

@@ -1856,8 +1856,8 @@ Mac 側で読み戻した最後の 49,152 画素が一致しました。
 Windows 側で ARGB8888 のテクスチャが使える場合は `grGetString(GR_EXTENSION)` に
 `TEXFMT` が含まれます。対応する形式は
 [H5 のビット数表](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/ditex.c#L253-L262)
-で 4 ビットと 32 ビットの指定がある FXT1 と ARGB8888、および下記の DXT1〜5 です。
-0x13〜0x15 の YUV はこの DLL では扱いません。
+で 4 ビットと 32 ビットの指定がある FXT1 と ARGB8888 に加え、
+RS では下記の YUV 3 形式と DXT1〜5 を受け付けます。
 Glide 2.1 と 2.x で受け付けるテクスチャ形式は変わりません。
 
 ### Glide 3 で FXT1 を使う
@@ -1882,6 +1882,34 @@ Windows 2000 では `A:\RSGL3TST.EXE /fxt1` を使います。
 署名済み通常版 `8ce6c296` では Metal（RS-GPU 0.8.86）と CPU（0.7.48）の両方で、
 6 画面の 294,912 画素と Mac 側の最後の 49,152 画素を照合しました。
 どちらも描画拒否、失敗後の再実行は 0 件です。
+
+### Glide 3 で動画用のテクスチャを使う
+
+H5 のヘッダーには 3 形式の番号がありますが、上記のビット数表ではいずれも 0 です。
+RS の Glide 3 DLL は[Texus 2 の入力順](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/swlibs/texus2/lib/dequant.c#L387-L450)
+と[変換時の画素の組み方](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/swlibs/texus2/lib/quantize.c#L587-L662)に合わせます。
+
+| 形式 | 番号 | メモリの先頭からの順序 |
+| --- | ---: | --- |
+| `GR_TEXFMT_YUYV_422` | 0x13 | Y0、U、Y1、V |
+| `GR_TEXFMT_UYVY_422` | 0x14 | U、Y0、V、Y1 |
+| `GR_TEXFMT_AYUV_444` | 0x15 | V、U、Y、A（32 ビット値は `0xAAYYUUVV`） |
+
+最初の 2 形式は 2 画素で色差を共有します。幅が 1 のときも行ごとに 4 バイトを渡します。
+アルファは 255 です。AYUV は各画素に独立した色差とアルファを持ちます。
+[Glide 3 DLL](../../Guest/Windows2000/Glide/video.h) が [Direct3D 9 と同じ計算](windows2000-dx9.md#yuy2-と-uyvy-の色変換)
+で ARGB8888 に変換した後、透明色の判定とフィルター処理を行います。
+DDI 8 でも利用できます。
+
+Windows 2000 では `A:\RSGL3TST.EXE /video`、`Scripts/test-rs-app-win2000` では
+`--glide-fd 16100 --glide-api 3 --glide-video` を指定します。
+[追加の 16 区画](../../Guest/Windows2000/Glide/check-video.inc)で輝度の順序、1 行だけの更新、
+隣の行の保持、1×1 の縮小段と、アルファが 127 と 128 の場合の描き分けを調べます。
+
+署名済み通常版 `8b5fc8c0` で RS-GPU 0.8.91 の Metal と 0.7.50 の CPU を試しました。
+どちらも 3 解像度で 6 画面、ゲストの 344,064 画素と Mac の表示領域の
+57,344 画素が一致しました。描画命令は 186 回、三角形は 702 枚で、拒否と再実行は 0 回です。
+単体試験でも 3 形式で計 2,835 通りの配置と、片側だけ転送された縮小段の参照を検査します。
 
 ### Glide 3 で DXT1〜5 を使う
 

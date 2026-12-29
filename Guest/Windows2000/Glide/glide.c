@@ -21,6 +21,7 @@
 #include "texchroma.h"
 #include "fxt1.h"
 #include "dxt.h"
+#include "video.h"
 #include "../../../Sources/NP2Core/rs/stipple.h"
 #endif
 
