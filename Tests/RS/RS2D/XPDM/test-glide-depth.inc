@@ -268,6 +268,42 @@ static void check_glide_depth(ND2 *d)
             assert(d->gpu[ND2_GPU_WORDS+p] == (pass ? 0xab00 + a : alpha > 255 ? 255 : alpha));
         }
     }
+    // A1 shares the RGB mask, leaving the entire D16 plane for Z.
+    // The alpha test still sees eight bits before storage.
+    q.style.z = RS8_GLIDE_Z + 1;
+    q.style.bias = 0;
+    q.style.write_z = 1;
+    q.style.compare_z = 8;
+    for (unsigned flags = 0; flags < 4; ++flags)
+    for (unsigned pass = 0; pass < 4; ++pass) {
+        unsigned a = pass == 1 ? 128 : 127;
+        for (unsigned i = 0; i < 4; ++i) {
+            v[i].color = (a << 24) | 0xff0000;
+            v[i].z = 0.f;
+        }
+        memcpy(m->pages[1] + 0x201, v, sizeof v);
+        q.style.test = pass == 2;
+        q.style.reference = 127;
+        q.style.dither = RS8_GLIDE_1555 | (3u << 2) | (7u << 6) | flags;
+        q.style.source = 7; q.style.destination = 8;
+        q.style.blend = 1;
+        for (unsigned i = 0; i < 64; ++i) {
+            unsigned p = i / 8 * ND2_GPU_PITCH + i % 8;
+            d->gpu[p] = i & 1 ? 0x83e0 : 0x03e0;
+            d->gpu[ND2_GPU_WORDS+p] = 0x7654;
+        }
+        q.output = pass == 3 ? 16 : 0;
+        assert(issue8(d, &q, RS8_DRAW | (pass == 3 ? RS8_OUTPUT : 0)) == ND2_OK);
+        for (unsigned i = 0; i < 64; ++i) {
+            unsigned p = i / 8 * ND2_GPU_PITCH + i % 8;
+            bool bit = (a == 128 && !(flags & 1)) || ((i & 1) && (flags & 2));
+            unsigned word = pass >= 2 ? (i & 1 ? 0x83e0 : 0x03e0) :
+                            (i & 1 ? 0x7c00 : 0x03e0) | (bit ? 0x8000 : 0);
+            assert(d->gpu[p] == word);
+            assert(d->gpu[ND2_GPU_WORDS+p] == (pass == 2 ? 0x7654 : 0));
+        }
+    }
+    puts("RS-GPU: joint A1R5G5B5 mask, alpha threshold, destination alpha and D16 OK");
     puts("RS-GPU: auxiliary destination alpha, independent write masks and discard OK");
     puts("RS-GPU: 65536 W intervals, Z/W signed bias, constant comparison and D16 writeback OK");
 }

@@ -69,6 +69,7 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     case 0x02:
         n = 4;
         if (g.rgba) data[0] = data[1] = data[2] = data[3] = 8;
+        else if (g.argb1555) { data[0] = data[1] = data[2] = 5; data[3] = 1; }
         else { data[0] = data[2] = 5; data[1] = 6; }
         break;
     case 0x03: // GR_FIFO_FULLNESS

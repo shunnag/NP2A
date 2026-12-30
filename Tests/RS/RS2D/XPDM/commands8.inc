@@ -328,6 +328,7 @@ static BOOL glide_lfb9(Frame *f, ND2Lfb *request, DWORD width, DWORD height, DWO
 }
 
 static BYTE *glide_heap9(void);
+static BOOL activate_1555(void);
 
 static BOOL glide_aux_action(DWORD action)
 {
@@ -409,6 +410,17 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
             }
             if (!f->recording) f->glide_aux = 0;
         }
+        // The context must own a 16-bit display chain. A state block
+        // or a texture render target cannot change the scanout layout.
+        if (value == RS8_GLIDE_1555_TAG && f->glide_chain15 && f->target.rgb565 &&
+            !f->sampling.type && !f->fp_target && !f->packed_depth) {
+            if (!f->recording && !f->glide_1555 && activate_1555()) {
+                f->glide_1555 = TRUE;
+                f->glide_alpha = FALSE;
+                f->glide_control = RS8_GLIDE_1555 | (4 << 2);
+            }
+            return TRUE;
+        }
         if (value == RS8_GLIDE_8888_TAG && f->glide_chain32 && !f->target.rgb565 &&
             !f->sampling.type && !f->fp_target && f->argb) {
             if (!f->recording) f->glide_rgba = f->glide_timing = f->glide_pages = TRUE;
@@ -433,6 +445,9 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     }
     case 57: case 58: case 59: {
 #ifdef RS_XPDM_GLIDE_8888
+        if (id == 57 && f->glide_1555 && (value & ~1023u) == RS8_GLIDE_1555 &&
+            rs8_glide_alpha_valid(value & 1023u))
+            return scalar_state8(f, &f->glide_control, value);
         if (id == 57 && f->glide_rgba && f->glide_z24) {
             DWORD base = f->glide_prefog ? value & ~RS8_GLIDE_PREFOG_BIT : value;
             if (!scalar_state8(f, &f->glide_control, rs8_glide_control_valid(base) ? value : 0)) return FALSE;
@@ -986,6 +1001,12 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     if (matrix) token &= ~(RS8_GLIDE_DITHER_TAG | RS8_GLIDE_SMALL);
     // Keep arbitrary nonzero application BOOLs out of the private range.
     q->style.dither = matrix ? matrix : !!dither;
+#ifdef RS_XPDM_GLIDE_8888
+    if (glide && f->glide_1555 && f->target.rgb565 && !f->packed_depth) {
+        unsigned pattern = matrix == RS8_GLIDE_2X2 ? 1 : matrix ? 2 : 0;
+        q->style.dither = f->glide_control | (pattern << 10);
+    }
+#endif
     unsigned fog = glide && !pixel_fog && f->glide_fog && q->style.fog && (q->fvf & 255) == 0xe4 &&
                    !(op & RS8_SEPARATE_FOG) ? rs8_glide_fog_mode(token) : 0;
     BOOL tmu = glide && f->glide_tmu && f->active_ps && f->active_ps->ps14 &&

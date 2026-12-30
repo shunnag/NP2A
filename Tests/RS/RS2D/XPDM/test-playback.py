@@ -625,6 +625,7 @@ with TemporaryDirectory() as folder:
             raise AssertionError("inconsistent MesaFX trace accepted")
 
     for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
+                        ("glide_argb1555", (18, 48, 99)),
                         ("glide_rgba", (18, 48, 144)), ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
                         ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894)),
@@ -717,6 +718,20 @@ with TemporaryDirectory() as folder:
             pass
         else:
             raise AssertionError("single-channel stencil chart error went undetected")
+
+    fifteen = [b"".join(bytes.fromhex(c) * 256 for c in ("214aff", "94d639", "ff8439", "42bdff"))] * 768
+    app["check_glide_argb1555"](fifteen)
+    for y, offset in ((0, 2), (383, 771), (384, 1537), (767, 3071)):
+        damaged = list(fifteen)
+        row = bytearray(fifteen[y])
+        row[offset] ^= 1
+        damaged[y] = row
+        try:
+            app["check_glide_argb1555"](damaged)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("single-channel A1R5G5B5 error went undetected")
 
     # The last Glide 3 page displays RGB and the complement in BGR order.
     colours = ("4e3317 4e33f7 4eb917 4eb9f7 6a3317 6a33f7 6ab917 6ab9f7 "
@@ -1901,6 +1916,9 @@ with TemporaryDirectory() as folder:
     rgba = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                            "--glide-api", "3", "--glide-rgba"])
     assert rgba.glide_mode == "rgba" and not rgba.glide_video
+    fifteen = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                              "--glide-api", "3", "--glide-argb1555"])
+    assert fifteen.glide_mode == "argb1555" and not fifteen.glide_rgba
     pixel = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "3", "--glide-pixel"])
     assert pixel.glide_mode == "pixel" and not pixel.glide_rgba
@@ -2211,6 +2229,7 @@ with TemporaryDirectory() as folder:
         (["--glide-fxt1"], b"--glide-fxt1 requires"),
         (["--glide-dxt"], b"--glide-dxt requires"),
         (["--glide-video"], b"--glide-video requires"),
+        (["--glide-argb1555"], b"--glide-argb1555 requires"),
         (["--glide-rgba"], b"--glide-rgba requires"),
         (["--glide-pixel"], b"--glide-pixel requires"),
         (["--glide-prefog"], b"--glide-prefog requires"),

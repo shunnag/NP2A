@@ -1605,6 +1605,63 @@ static void dd_rectangles(unsigned bits)
     device.display_event = NULL;
 }
 
+static void video_1555(void)
+{
+    const unsigned w = 640, count = w*480;
+    put(24, 2);
+    put(8, w); put(12, 480); put(16, 16); put(20, 2*w); put(24, ND2_RGB565);
+    assert(!device.gpu && !device.argb1555 && command(ND2_1555_ON) == ND2_UNSUPPORTED);
+    assert(!nd2_features6(get(ND2_GPU_FEATURES6), ND2_GLIDE_1555));
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu && nd2_features6(get(ND2_GPU_FEATURES6), ND2_GLIDE_1555));
+    memset(pixels, 0, count*2);
+    for (unsigned i = 0; i <= 0xffff; ++i) nd2_write(&device, ND2_BASE+2*i, 2, i);
+    const uint32_t *out = nd2_scanout(&device);
+    assert(out[0x8000] == 0x840000);
+    device.dirty = device.resized = false;
+    assert(command(ND2_1555_ON) == ND2_OK && device.argb1555 && device.dirty);
+    assert(nd2_scanout(&device) == out);
+    for (unsigned i = 0; i <= 0xffff; ++i) {
+        unsigned rgb = 0;
+        for (unsigned k = 0; k < 3; ++k) {
+            unsigned v = (i >> (k*5)) & 31;
+            rgb |= ((v << 3) | (v >> 2)) << (k*8);
+        }
+        assert(out[i] == rgb && nd2_read(&device, ND2_BASE+2*i, 2) == i);
+    }
+    device.dirty = false;
+    assert(command(ND2_1555_ON) == ND2_OK && !device.dirty);
+    nd2_write(&device, ND2_BASE + 0x10001, 1, 0x7c);
+    assert(device.dirty && nd2_scanout(&device)[0x8000] == 0xff0000);
+    device.dirty = false;
+    assert(command(ND2_1555_OFF) == ND2_OK && device.dirty && !device.argb1555);
+    assert(nd2_scanout(&device)[0x8000] == 0x7b8200);
+    assert(command(ND2_1555_ON) == ND2_OK);
+    memset((uint8_t *)pixels + ND2_DD_FIRST, 0, count*2);
+    for (unsigned i = 1; i < 32; i += 2)
+        nd2_write(&device, ND2_BASE + ND2_DD_FIRST + 2*i, 2, 0x8421);
+    put(ND2_SCAN, ND2_DD_FIRST);
+    assert(nd2_scanout(&device)[3] == 0x080808);
+    assert(command(ND2_FILTER_ON) == ND2_OK && nd2_scanout(&device)[3] == 0x040404);
+    uint16_t ramp[3][256] = {0};
+    ramp[0][4] = 0x5500; ramp[1][4] = 0xaa00; ramp[2][4] = 0x3300;
+    ramp[0][8] = 0xaa00; ramp[1][8] = 0x3300; ramp[2][8] = 0x5500;
+    memcpy(ram + PACKET, ramp, sizeof ramp);
+    assert(command(ND2_SET_RAMP) == ND2_OK && nd2_scanout(&device)[3] == 0x55aa33);
+    assert(command(ND2_FILTER_OFF) == ND2_OK && nd2_scanout(&device)[3] == 0xaa3355);
+    put(24, ND2_RGB565);
+    assert(!device.argb1555 && !device.smooth && !device.ramp);
+    assert(command(ND2_1555_ON) == ND2_OK);
+    put(24, 2);
+    assert(!device.argb1555 && command(ND2_1555_ON) == ND2_UNSUPPORTED);
+    put(16, 32); put(20, 4*w); put(24, ND2_XRGB);
+    assert(device.state.active == ND2_XRGB && command(ND2_1555_ON) == ND2_UNSUPPORTED);
+    put(24, 2);
+    free(device.gpu);
+    device.gpu = NULL;
+    puts("ND2: ARGB1555 scanout, 65536 words, byte stores, flips, filter and ramp OK");
+}
+
 static void video_filter(void)
 {
     unsigned w = 640, count = 640 * 480;
@@ -2143,6 +2200,94 @@ static unsigned bind_linear(ND2Lfb p)
     return command(ND2_LFB_BEGIN);
 }
 
+static void linear_1555(void)
+{
+    enum { W = 640, H = 480, WIN = 16 << 20, RGB = 4 << 20, Z = 8 << 20 };
+    const unsigned address = ND2_BASE + WIN;
+    uint16_t *rgb = (uint16_t *)((uint8_t *)pixels + RGB);
+    uint16_t *z = (uint16_t *)((uint8_t *)pixels + Z);
+    ND2Lfb p = {.version=ND2_LFB_1555, .window=WIN, .stride=4096, .format=5,
+                .width=W, .height=H, .color=RGB, .pitch=1280, .z=Z, .z_pitch=1296,
+                .right=W, .bottom=H, .alpha=255, .compare=1, .test=7, .src=4,
+                .write_rgb=1, .write_z=1, .depth=0x1234, .mode=1};
+    put(24, 2);
+    put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
+    assert(bind_linear(p) == ND2_INVALID);
+    assert(!nd2_lfb_active_valid(&device.state, 0, false, &p));
+    assert(command(ND2_1555_ON) == ND2_OK);
+    assert(nd2_lfb_active_valid(&device.state, 0, true, &p));
+    for (unsigned i = 0; i < 6; ++i) {
+        ND2Lfb q = p;
+        if (!i) q.version = ND2_LFB_REPLY;
+        if (i == 1) q.dither = 7;
+        if (i == 2) q.dither = 16;
+        if (i == 3) { q.mode = ND2_LFB_AUX_ALPHA; q.compare = 7; }
+        if (i == 4 || i == 5) {
+            q.version = i == 4 ? ND2_LFB_READ_RGB : ND2_LFB_READ_Z;
+            q.readback = WIN + 4096 * H;
+            assert(nd2_lfb_active_valid(&device.state, 0, false, &q));
+        }
+        assert(!nd2_lfb_active_valid(&device.state, 0, true, &q));
+        assert(bind_linear(q) == ND2_INVALID);
+    }
+    assert(bind_linear(p) == ND2_OK);
+    assert(command(ND2_1555_OFF) == ND2_INVALID && device.argb1555);
+    z[0] = z[1] = 0x3210;
+    nd2_write(&device, address, 4, 0x7f00ff00);
+    nd2_write(&device, address + 4, 4, 0x80ff0000);
+    assert(rgb[0] == 0x03e0 && rgb[1] == 0xfc00 && z[0] == 0x1234 && z[1] == 0x1234);
+    nd2_write(&device, address, 4, 0xffff00ff);
+    assert(rgb[0] == 0x03e0 && command(ND2_LFB_END) == ND2_OK);
+    p.mode = p.write_z = 0;
+    p.src = 3; p.dst = 7; // DST_ALPHA, ONE_MINUS_DST_ALPHA
+    for (unsigned i = 0; i < 4; ++i) {
+        p.dither = i << 2;
+        assert(bind_linear(p) == ND2_OK);
+        rgb[0] = 0x03e0; rgb[1] = 0x83e0;
+        nd2_write(&device, address, 4, 0xffff0000);
+        nd2_write(&device, address + 4, 4, 0x00ff0000);
+        assert(rgb[0] == (i & 1 ? 0x03e0 : 0x83e0));
+        assert(rgb[1] == (i & 2 ? 0xfc00 : 0x7c00));
+        assert(z[0] == 0x1234 && z[1] == 0x1234);
+        assert(command(ND2_LFB_END) == ND2_OK);
+    }
+    p.version = ND2_LFB_RAW1555;
+    p.dither = p.dst = 0; p.src = 4;
+    p.format = 2;
+    put(ND2_STATS_CONTROL, ND2_STATS_START);
+    put(ND2_STIPPLE_CONTROL, ND2_STIPPLE_TAG | ND2_STIPPLE_ROTATE);
+    put(ND2_STIPPLE_DATA, 1);
+    for (unsigned i = 0; i < 16; ++i) {
+        p.layout = i;
+        rgb[0] = 0x801f;
+        assert(bind_linear(p) == ND2_OK);
+        unsigned at = address + ((!!(i & 4) ^ !!(i & 8)) * 2);
+        uint16_t c = i & 1 ? 0x7c00 : 31;
+        c = i & 2 ? (c << 1) | 1 : c | 0x8000;
+        if (i & 4) c = __builtin_bswap16(c);
+        assert(nd2_read(&device, at, 2) == c);
+        nd2_write(&device, at, 2, (uint16_t)~c);
+        assert(rgb[0] == 0x7fe0 && get(ND2_STIPPLE_DATA) == 1);
+        assert(command(ND2_LFB_END) == ND2_OK);
+    }
+    assert(get(ND2_PIXELS_OUT) == 16);
+    put(ND2_STATS_CONTROL, ND2_STATS_STOP);
+    p.write_z = 1; p.layout = 0;
+    p.alpha = 0;
+    for (unsigned i = 12; i <= 14; ++i) {
+        p.format = i;
+        rgb[0] = 0x83e0;
+        z[0] = 0x1234;
+        assert(bind_linear(p) == ND2_OK);
+        unsigned c = i == 12 ? 0x07e0 : i == 13 ? 0x03e0 : 0x83e0;
+        assert(nd2_read(&device, address, 4) == (0x12340000 | c));
+        nd2_write(&device, address + 2, 2, 0x4567);
+        assert(rgb[0] == 0x83e0 && z[0] == 0x4567);
+        assert(command(ND2_LFB_END) == ND2_OK);
+    }
+    assert(command(ND2_1555_OFF) == ND2_OK);
+}
+
 static void linear_argb(void)
 {
     enum { W = 640, H = 480, WIN = 16 << 20, RGB = 4 << 20, Z = 8 << 20 };
@@ -2166,12 +2311,12 @@ static void linear_argb(void)
     assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_LFB32, ND2_D24X4S4));
     assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_Z24, ND2_GLIDE_LFB32));
     put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
-    assert(bind_linear(p) == ND2_INVALID && !nd2_lfb_active_valid(&device.state, 0, &p));
+    assert(bind_linear(p) == ND2_INVALID && !nd2_lfb_active_valid(&device.state, 0, false, &p));
     put(16, 32); put(20, W*4); put(24, ND2_XRGB);
-    assert(nd2_lfb_active_valid(&device.state, RGB, &p));
-    assert(!nd2_lfb_active_valid(&device.state, RGB + 4, &p));
-    assert(!nd2_lfb_active_valid(&device.state, Z, &p));
-    assert(!nd2_lfb_active_valid(&device.state, WIN, &p));
+    assert(nd2_lfb_active_valid(&device.state, RGB, false, &p));
+    assert(!nd2_lfb_active_valid(&device.state, RGB + 4, false, &p));
+    assert(!nd2_lfb_active_valid(&device.state, Z, false, &p));
+    assert(!nd2_lfb_active_valid(&device.state, WIN, false, &p));
     for (unsigned i = 0; i < 32; ++i) {
         ND2Lfb q = p;
         switch (i) {
@@ -2208,7 +2353,7 @@ static void linear_argb(void)
         case 30: q.wide.stencil = 2; break;
         case 31: q.width = 0; break;
         }
-        assert(!nd2_lfb_active_valid(&device.state, 0, &q));
+        assert(!nd2_lfb_active_valid(&device.state, 0, false, &q));
         assert(bind_linear(q) == ND2_INVALID && !device.lfb.window);
     }
 
@@ -2881,6 +3026,7 @@ int main(void)
     rgb565();
     dd_rectangles(32);
     dd_rectangles(16);
+    video_1555();
     video_filter();
     display_ramps();
     paged_pointer();
@@ -2888,6 +3034,7 @@ int main(void)
     first_frame();
     event_wait();
     linear_writes();
+    linear_1555();
     linear_argb();
     puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, 5184 scaled rectangles, fills and invalid spans OK");
     nd2_destroy(&device);

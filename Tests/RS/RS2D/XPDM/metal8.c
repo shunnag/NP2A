@@ -1868,8 +1868,9 @@ int main(void)
         metal_depth9(mask & 1, mask & 2, mask & 4, false, true);
         if (mask & 1) metal_depth9(true, mask & 2, mask & 4, true, false);
     }
-    for (unsigned mask = 0; mask < 16; ++mask)
-        metal_glide_depth(mask & 1, mask & 2, mask & 4, mask & 8);
+    for (unsigned mask = 0; mask < 24; ++mask)
+        metal_glide_depth(mask & 1, mask & 2, mask & 4, mask / 8);
+    puts("RS-GPU Glide A1R5G5B5: 524288 pixels exact on Metal, compute and replay");
     puts("RS-GPU Glide auxiliary alpha: 524288 pixels exact on Metal, compute and replay");
     puts("RS-GPU Glide fog + independent Z/W, 262144 pixels exact on Metal, compute and replay");
     for (unsigned mask = 0; mask < 8; ++mask) metal_pixel_fog(mask & 1, mask & 2, mask & 4);

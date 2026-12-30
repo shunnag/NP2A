@@ -32,6 +32,21 @@ static inline unsigned v2_dither(unsigned rgb, unsigned x, unsigned y, int small
     return (r << 11) | (g << 5) | b;
 }
 
+// H5 15bpp uses the five-bit thresholds on green as well. Select
+// renderMode alpha source 2 (bit 7 of the blended alpha).
+static inline unsigned v2_pack_1555(unsigned rgb, unsigned alpha, unsigned x,
+                                    unsigned y, unsigned dither)
+{
+    unsigned word = (alpha & 128) << 8;
+    unsigned n = dither ? v2_matrix(x, y, dither == 1) : 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned c = (rgb >> (8 * i)) & 255;
+        unsigned q = dither ? (c * 2 - c / 16 + c / 128 + n) / 16 : c >> 3;
+        word |= q << (5 * i);
+    }
+    return word;
+}
+
 // fbzMode bit 19 on CVG. Glide turns it on only for 4x4. Keep
 // the extra destination precision until the sum is clamped.
 static inline unsigned v2_dither_sub(unsigned x, unsigned y)

@@ -167,3 +167,137 @@ static BOOL rgba_screens(HWND window)
     }
     return TRUE;
 }
+
+// A1R5G5B5 lives in the color page. The alpha test and blend still
+// see all eight source bits, while Z has its own 16-bit surface.
+static BOOL word15(unsigned page, unsigned x, unsigned y, WORD expected)
+{
+    WORD value = 0;
+    if (!grLfbReadRegion(page, x, y, 1, 1, sizeof value, &value)) return FALSE;
+    if (value != expected) {
+        failed_x = x; failed_y = y; wanted = expected; actual = value;
+        return FALSE;
+    }
+    ++samples;
+    return TRUE;
+}
+
+static BOOL scene15(void)
+{
+    unsigned height = width * 3/4;
+    int bits[4];
+    step = "1555 channels";
+    if (grGet(2, 16, bits) != 16 || bits[0] != 5 || bits[1] != 5 || bits[2] != 5 || bits[3] != 1 ||
+        grGet(1, 4, bits) != 4 || bits[0] != 16) return FALSE;
+    grDepthBufferMode(1);
+    grDepthBufferFunction(1);
+    grDepthMask(TRUE);
+    grDitherMode(0);
+    grColorMask(TRUE, FALSE);
+    grBufferClear(0xff00ff00, 127, 0x4321);
+    step = "1555 clear";
+    if (!word15(BACK, 1, 1, 0x03e0) || !word15(AUX_BUFFER, 1, 1, 0x4321)) return FALSE;
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    for (unsigned i = 0; i < 16; ++i) {
+        unsigned x = LEFT + (i%8)*SIDE, y = TOP + (i/8)*SIDE;
+        grClipWindow(x, y, x + SIDE, y + SIDE);
+        grBufferClear(0x00ff00, i & 1 ? 128 : 127, 0x4321);
+        grAlphaBlendFunction(3, 7, i & 4 ? 0 : 4, i & 8 ? 4 : 0);
+        if (i == 13) {
+            grGlideGetState(saved);
+            grAlphaBlendFunction(4, 0, 4, 0);
+            grGlideSetState(saved);
+        }
+        tile(i, i & 2 ? 0x80ff0000 : 0x7fff0000);
+    }
+    grClipWindow(0, 0, width, height);
+    step = "1555 blend";
+    if (!grLfbReadRegion(BACK, LEFT, TOP, W, 2*SIDE, sizeof pixels[0], pixels)) return FALSE;
+    for (unsigned y = 0; y < 2*SIDE; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned i = x/SIDE + 8*(y/SIDE);
+        unsigned bit = ((i & 2) && !(i & 4)) || ((i & 1) && (i & 8));
+        unsigned expected = (i & 1 ? 0x7c00 : 0x03e0) | (bit << 15);
+        if (pixels[y][x] != expected) {
+            failed_x = x; failed_y = y; wanted = expected; actual = pixels[y][x];
+            return FALSE;
+        }
+        ++samples;
+    }
+    step = "1555 mask";
+    grColorMask(FALSE, TRUE);
+    grBufferClear(0x00ff00ff, 255, 0x3456);
+    if (!word15(BACK, LEFT+SIDE, TOP, 0x7c00) || !word15(AUX_BUFFER, LEFT, TOP, 0x3456)) return FALSE;
+    grColorMask(TRUE, TRUE);
+    grAlphaBlendFunction(4, 0, 4, 0);
+    grDepthMask(FALSE);
+    grDepthBufferMode(0);
+    grBufferSwap(0);
+    ++frames;
+    step = "1555 front";
+    grBufferClear(0x000000ff, 255, 0);
+    if (!word15(FRONT, LEFT+SIDE, TOP, 0x7c00) || !word15(BACK, 2, 2, 0x801f)) return FALSE;
+    step = "1555 regions";
+    WORD white = 0xffff;
+    grLfbConstantAlpha(127);
+    if (!grLfbWriteRegion(BACK, 3, 5, 0, 1, 1, FALSE, 2, &white) ||
+        !word15(BACK, 3, 5, 0x7fff)) return FALSE;
+    DWORD pair = 0x2a3b83e0;
+    if (!grLfbWriteRegion(BACK, 4, 5, 14, 1, 1, FALSE, 4, &pair) ||
+        !word15(BACK, 4, 5, 0x83e0) || !word15(AUX_BUFFER, 4, 5, 0x2a3b)) return FALSE;
+    step = "1555 locks";
+    Mapping2 view = {.size = sizeof view};
+    if (!grLfbLock(READ_BUFFER, BACK, 0xff, 1, FALSE, &view) ||
+        view.format != 2 || view.stride < 2*width ||
+        ((WORD *)((BYTE *)view.pixels + (height-6)*view.stride))[4] != 0x83e0 ||
+        !grLfbUnlock(READ_BUFFER, BACK)) return FALSE;
+    ++samples;
+    if (!grLfbLock(WRITE_BUFFER, BACK, 0xff, 0, FALSE, &view) ||
+        view.format != 2 || view.stride < 2*width) return FALSE;
+    ((WORD *)view.pixels)[3] = 0x1234;
+    if (!grLfbUnlock(WRITE_BUFFER, BACK) || !word15(BACK, 3, 0, 0x1234)) return FALSE;
+    step = "1555 pipeline";
+    DWORD colors[2] = {0x80ff0000, 0x7fff0000};
+    grAlphaBlendFunction(3, 7, 4, 0);
+    if (!grLfbWriteRegion(BACK, 3, 5, 5, 2, 1, TRUE, 8, colors) ||
+        !word15(BACK, 3, 5, 0xffff) || !word15(BACK, 4, 5, 0x7c00) ||
+        !word15(AUX_BUFFER, 4, 5, 0x2a3b)) return FALSE;
+    grAlphaBlendFunction(4, 0, 4, 0);
+    grBufferSwap(0);
+    ++frames;
+    step = "1555 display";
+    static const DWORD rgb[] = {0xf84c20, 0x38d090, 0x3880f8, 0xf8b840};
+    static const WORD words[] = {0x7d24, 0x1f52, 0x1e1f, 0x7ee8};
+    for (unsigned i = 0; i < 8; ++i) {
+        unsigned x = width/4 * (i%4), y = height/2 * (i/4);
+        grClipWindow(x, y, x + width/4, y + height/2);
+        grBufferClear(rgb[i%4], i < 4 ? 0 : 255, 0);
+    }
+    grClipWindow(0, 0, width, height);
+#ifdef RS_GLIDE_HOLD
+    if (width == 1024) SetCursor(NULL);
+#endif
+    grBufferSwap(0);
+    ++frames;
+    for (unsigned i = 0; i < 8; ++i) {
+        unsigned x = width/4 * (i%4) + width/8, y = height/2 * (i/4) + height/4;
+        if (!word15(FRONT, x, y, words[i%4] | (i < 4 ? 0 : 0x8000))) return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL screens15(HWND window)
+{
+    static const unsigned modes[] = {7, 8, 12}, widths[] = {640, 800, 1024};
+    OpenExt3 open = (OpenExt3)grGetProcAddress("grSstWinOpenExt");
+    if (!open) { missing_extension = "ARGB1555"; return FALSE; }
+    for (unsigned i = 0; i < 3; ++i) {
+        width = widths[i];
+        step = "1555 open";
+        unsigned context = open(window, modes[i], 0, 0, 0, 4, i == 1 ? 3 : 2, 1);
+        if (!context || !setup3(context) || !scene15()) return FALSE;
+        if (i == 2) hold_screen();
+        if (!grSstWinClose(context)) return FALSE;
+    }
+    return TRUE;
+}

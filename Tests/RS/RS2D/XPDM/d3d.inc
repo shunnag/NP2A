@@ -68,6 +68,11 @@ static BOOL generate_packet9(const RS8AutoMip *q)
 }
 
 #ifdef RS_XPDM_DDI9
+static BOOL activate_1555(void)
+{
+    return primary && !primary->lfb_window && packet8(primary->registers, ND2_1555_ON, NULL);
+}
+
 static BYTE *glide_heap9(void)
 {
     return primary ? (BYTE *)primary->bits : NULL;
@@ -211,6 +216,9 @@ static void clear_context(void)
 #ifdef RS_XPDM_GPU
         end_lfb8();
         // Release scanout state even if a client exits without grSstClose.
+#ifdef RS_XPDM_DDI9
+        if (primary && owner->glide_1555) packet8(primary->registers, ND2_1555_OFF, NULL);
+#endif
         if (primary && owner->glide_filter) packet8(primary->registers, ND2_FILTER_OFF, NULL);
         if (primary && primary->registers && owner->glide_stats)
             primary->registers[ND2_STATS_CONTROL / 4] = ND2_STATS_STOP;
@@ -361,6 +369,9 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
                               rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         owner->glide_pages = owner->glide_timing && primary->front565;
 #ifdef RS_XPDM_DDI9
+        owner->glide_chain15 = owner->glide_pages && (caps & DDSCAPS_FLIP) && !type &&
+                               primary->bpp == 16 && primary->glide_dither && primary->output_ops &&
+                               nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_1555);
         owner->glide_chain32 = !rgb565 && (caps & DDSCAPS_FLIP) && !type && primary->front8888 &&
                                primary->bpp == 32 && primary->glide_depth && queue_supported(primary) &&
                                rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);

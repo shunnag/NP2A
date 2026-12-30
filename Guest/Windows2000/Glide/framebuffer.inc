@@ -221,6 +221,7 @@ static BOOL lock_surface(unsigned type, unsigned buffer, unsigned format, unsign
     if (mode == READ_BUFFER || format == 0xff) {
         format = buffer == AUX_BUFFER ? LFB_ZA16 : 0;
 #ifdef RS_GLIDE3
+        if (g.argb1555 && buffer != AUX_BUFFER) format = 2;
         if (g.rgba) format = buffer == AUX_BUFFER ? LFB_Z32 : 5;
 #endif
     }
@@ -232,6 +233,16 @@ static BOOL lock_surface(unsigned type, unsigned buffer, unsigned format, unsign
     }
 #ifndef RS_GLIDE21
 #ifdef RS_GLIDE3
+    if (g.argb1555 && mode == WRITE_BUFFER) {
+        // The host exposes initialized bytes in the requested packing,
+        // including constant alpha, combined Z and lane swaps.
+        if (linear_begin(format, origin, out, TRUE)) return TRUE;
+        if (g.lost || (buffer != AUX_BUFFER && (format != 2 || g.state.lfb))) {
+            unlock_surface();
+            return FALSE;
+        }
+        g.stats_incomplete = g.pixel_stats;
+    }
     if (g.rgba) {
         unsigned layout = mode == WRITE_BUFFER ? g.state.lfb : 0;
         *out = (Mapping2){sizeof *out, g.rect.pBits, g.rect.Pitch, format, origin};
@@ -269,6 +280,10 @@ static BOOL lock_surface(unsigned type, unsigned buffer, unsigned format, unsign
     // honour both byte reversal and half-word swapping on writes.
     g.lock_origin = origin;
     g.lock_format = buffer == AUX_BUFFER ? 0 : format;
+#ifdef RS_GLIDE3
+    // A native read is just a row copy, also for a lower-left origin.
+    if (g.argb1555) g.lock_format = 0;
+#endif
     g.lock_layout = buffer == AUX_BUFFER ? layout & ~LFB_ORDER : layout;
     *out = (Mapping2){sizeof *out, g.rect.pBits, g.rect.Pitch, format, origin};
     if (origin || g.lock_format || g.lock_layout) {
@@ -348,6 +363,22 @@ static BOOL write_region(unsigned buffer, unsigned x, unsigned y, unsigned forma
         WORD *out = (WORD *)((BYTE *)g.rect.pBits + (y + j) * g.rect.Pitch);
         const BYTE *row = (const BYTE *)data + (int)j * pitch;
 #ifdef RS_GLIDE3
+        if (g.argb1555 && buffer != AUX_BUFFER) {
+            ND2Lfb p = {.layout=layout, .format=format, .alpha=g.state.lfb_alpha};
+            WORD *z = g.locked_z ? (WORD *)((BYTE *)g.rect_z.pBits + (y + j) * g.rect_z.Pitch) : NULL;
+            if (format == 2 && !layout) lfb_copy(out + x, row, w);
+            else for (unsigned i = 0; i < w; ++i) {
+                uint32_t pixel = 0;
+                __builtin_memcpy(&pixel, row + bytes*i, bytes);
+                if (bytes == 4) pixel = lfb_shuffle32(pixel, layout);
+                else if (layout & LFB_BYTES) pixel = __builtin_bswap16((uint16_t)pixel);
+                ND2LfbSample s = nd2_lfb_decode(&p, pixel);
+                unsigned target = bytes == 2 ? (x + i) ^ swap : x + i;
+                out[target] = (WORD)v2_pack_1555(s.rgb, s.alpha, 0, 0, 0);
+                if (z) z[target] = (WORD)s.z;
+            }
+            continue;
+        }
         if (g.rgba) {
             DWORD *dest = (DWORD *)out;
             if (g.locked_z) {

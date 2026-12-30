@@ -70,6 +70,7 @@ static BOOL use_aux_alpha(const State *s)
 static BOOL needs_alpha(const State *s)
 {
 #ifdef RS_GLIDE3
+    if (g.argb1555 && s->mask) return TRUE;
     if (g.rgba && ((s->mask & 8) || s->src == 15)) return TRUE;
 #endif
     if (use_aux_alpha(s) && ((s->aux_alpha & 4) || s->src == 15)) return TRUE;
@@ -303,6 +304,11 @@ static BOOL apply_state(void)
     R(ALPHAREF, s->reference);
     BOOL blend = !s->mask || s->src != 4 || s->dst != 0;
 #ifdef RS_GLIDE3
+    if (g.argb1555) {
+        if (!nd2_lfb_blend(s->src) || !nd2_lfb_blend(s->dst)) return FALSE;
+        blend |= (s->aux_alpha & 3) != 0;
+        R(STENCILREF, RS8_GLIDE_1555 | (s->src << 2) | (s->dst << 6) | (s->aux_alpha & 3));
+    }
     if (g.wide_pixel) {
         const Pixel3 *p = &s->pixel;
         blend |= p->rgb_op || ((s->mask & 8) && (p->src != 4 || p->dst != 0 || p->alpha_op));

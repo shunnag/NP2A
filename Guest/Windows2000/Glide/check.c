@@ -86,6 +86,7 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, uma_test;
 #ifdef RS_GLIDE3
+static BOOL argb1555_test;
 static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 static BOOL texchroma_test, dxt_test, video_test, history_test, mirror_test;
 static BOOL buffer_test, no_buffer_test, tall_test, no_tall_test;
@@ -992,6 +993,7 @@ static BOOL test(HWND window)
     }
     if (pixel_test || prefog_test || aux32_test || pipe32_test) return pixel_screens(window);
     if (buffer_test) return buffer_screens3(window);
+    if (argb1555_test) return screens15(window);
     if (rgba_test) return rgba_screens(window);
 #endif
     step = "3df files";
@@ -1099,7 +1101,8 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/range")) range_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/video")) video_test = TRUE;
-        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/rgba")) rgba_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/argb1555")) argb1555_test = TRUE;
+    if (*arg == ' ' && !lstrcmpiA(arg + 1, "/rgba")) rgba_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pixel")) pixel_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/prefog")) prefog_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/aux32")) aux32_test = TRUE;
@@ -1151,9 +1154,11 @@ void start(void)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 pre-fog RGB", frames, samples);
     else if (ok && pixel_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 D24S8 + blend", frames, samples);
+    else if (ok && argb1555_test)
+        wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB1555", frames, samples);
     else if (ok && rgba_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB8888", frames, samples);
-    else if (!ok && (buffer_test || rgba_test || pixel_test || prefog_test || aux32_test || pipe32_test) && width && !missing_extension)
+    else if (!ok && (buffer_test || argb1555_test || rgba_test || pixel_test || prefog_test || aux32_test || pipe32_test) && width && !missing_extension)
         wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %08x, got %08x",
                   step, width, frames + 1, failed_x, failed_y, wanted, actual);
     else

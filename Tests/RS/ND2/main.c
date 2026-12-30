@@ -238,6 +238,7 @@ int main(int argc, char **argv)
         int paged = strstr(argv[2], "-565") || strstr(argv[2], "-xrgb");
         int ramp = strstr(argv[2], "-ramp") != NULL;
         int smooth = strstr(argv[2], "-smooth") != NULL;
+        int argb1555 = strstr(argv[2], "-1555") != NULL;
         int history = strstr(argv[2], "-history") != NULL;
         int stats = strstr(argv[2], "-stats") != NULL;
         int stipple = strstr(argv[2], "-stipple") != NULL;
@@ -254,6 +255,7 @@ int main(int argc, char **argv)
             REQUIRE(nd2_draw_test(strstr(argv[2], "-565") ? 3 : 4));
             if (ramp) REQUIRE(nd2_draw_test(5));
             if (smooth) REQUIRE(nd2_draw_test(6));
+            if (argb1555) REQUIRE(nd2_draw_test(13));
             if (history) REQUIRE(nd2_draw_test(7));
             if (stats) REQUIRE(nd2_draw_test(9));
             if (stipple) REQUIRE(nd2_draw_test(11));
@@ -292,6 +294,7 @@ int main(int argc, char **argv)
                     REQUIRE(api->get_framebuffer(&fb) == NP2A_OK && fb.dirty);
                     REQUIRE(!memcmp(fb.pixels, color, 3));
                 }
+                if (argb1555) REQUIRE(nd2_draw_test(14));
                 if (history) REQUIRE(nd2_draw_test(8));
                 if (stipple) REQUIRE(nd2_draw_test(12));
                 if (stats) REQUIRE(nd2_draw_test(10));

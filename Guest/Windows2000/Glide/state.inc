@@ -211,7 +211,11 @@ void WINAPI grAlphaBlendFunction(unsigned src, unsigned dest, unsigned asrc, uns
 #endif
     // CVG accepts only ZERO and ONE on the two alpha multipliers.
     // Its defaults for unsupported selectors are ONE and ZERO.
-    if (g.glide_alpha)
+    BOOL alpha = g.glide_alpha;
+#ifdef RS_GLIDE3
+    alpha |= g.argb1555;
+#endif
+    if (alpha)
         set_state(&g.state.aux_alpha, (g.state.aux_alpha & 4) | (asrc == 0) | ((adest == 4) << 1));
     set_state(&g.state.src, src);
     set_state(&g.state.dst, dest);

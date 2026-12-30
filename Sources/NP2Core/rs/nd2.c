@@ -135,12 +135,12 @@ bool nd2_swap_valid(const ND2State *s, uint32_t visible, ND2Swap swap)
            (swap.request & ND2_LINE) < modes[s->mode].height;
 }
 
-bool nd2_lfb_active_valid(const ND2State *s, uint32_t visible, const ND2Lfb *p)
+bool nd2_lfb_active_valid(const ND2State *s, uint32_t visible, bool argb1555, const ND2Lfb *p)
 {
     if (!nd2_scan_valid(s, visible)) return false;
     Size m = modes[s->mode];
-    return s->active == ND2_XRGB ? nd2_lfb_valid32(p, m.width, m.height, visible) :
-                                  nd2_lfb_valid(p, m.width, m.height, visible);
+    if (s->active == ND2_XRGB) return !argb1555 && nd2_lfb_valid32(p, m.width, m.height, visible);
+    return nd2_lfb_valid(p, m.width, m.height, visible, argb1555);
 }
 
 bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
@@ -160,7 +160,7 @@ static void select_mode(ND2 *d, unsigned i, unsigned kind)
     bool reset_pointer = nd2_paged(kind) || nd2_paged(d->state.active);
     d->state.mode = i;
     d->state.active = kind;
-    d->smooth = false;
+    d->smooth = d->argb1555 = false;
     d->recording_swaps = false;
     d->counting_pixels = false;
     d->stipple = (ND2Stipple){0};
@@ -1086,12 +1086,14 @@ static unsigned command(ND2 *d, unsigned op)
         return pointer_command(d, op);
     }
     if (op == ND2_SET_RAMP) return set_ramp(d);
-    if (op == ND2_FILTER_ON || op == ND2_FILTER_OFF) {
+    if (op == ND2_FILTER_ON || op == ND2_FILTER_OFF || op == ND2_1555_ON || op == ND2_1555_OFF) {
         if (!d->gpu || !d->output || d->state.active != ND2_RGB565) return UNSUPPORTED;
-        bool enabled = op == ND2_FILTER_ON;
-        if (enabled != d->smooth) {
+        bool enabled = op == ND2_FILTER_ON || op == ND2_1555_ON;
+        bool *flag = op == ND2_FILTER_ON || op == ND2_FILTER_OFF ? &d->smooth : &d->argb1555;
+        if (enabled != *flag) {
+            if (flag == &d->argb1555 && (d->lfb.window || (enabled && d->swap.request))) return INVALID;
             nd2_sync(d);
-            d->smooth = enabled;
+            *flag = enabled;
             d->composited = false;
             d->dirty = true;
         }
@@ -1260,6 +1262,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
         unsigned bits = (nd2_tall_targets(d) ? ND2_TALL_TARGETS : 0) |
                         (nd2_gpu_time(d) ? ND2_QUERY_TIME : 0) |
                         (d->gpu ? ND2_INDEX32 | ND2_UNORM_TARGETS | ND2_VERTEX_CXV8U8 : 0) |
+                        (d->gpu && d->output ? ND2_GLIDE_1555 : 0) |
                         (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0);
         return bits ? ND2_FEATURE_TAG6 | bits : 0;
     }
@@ -1334,7 +1337,7 @@ static void reg_write(ND2 *d, unsigned offset, uint32_t value)
                 d->cursor = (ND2Pointer){0};
             }
             s->active = 0;
-            d->smooth = false;
+            d->smooth = d->argb1555 = false;
             d->recording_swaps = false;
             d->counting_pixels = false;
             d->stipple = (ND2Stipple){0};

@@ -26,14 +26,14 @@ static inline void nd2_lfb_publish(ND2 *d, unsigned row, unsigned x, uint16_t va
 static void nd2_lfb_seed(ND2 *d, const ND2Lfb *p)
 {
     uint8_t *vram = (uint8_t *)d->pixels;
-    unsigned fmt = p->format, layout = p->layout;
+    unsigned fmt = p->format, layout = p->layout, five = nd2_lfb_1555(p);
     unsigned swap = !!(layout & 4) ^ !!(layout & 8);
     for (unsigned row = 0; row < p->height; ++row) {
         unsigned y = p->origin ? p->height - 1 - row : row;
         uint8_t *out = vram + p->window + row * p->stride;
         const uint8_t *color = vram + p->color + y * p->pitch;
         const uint8_t *z = vram + p->z + y * p->z_pitch;
-        if ((!fmt && !layout) || (fmt == 15 && !(layout & 12))) {
+        if ((fmt == (five ? 2 : 0) && !layout) || (fmt == 15 && !(layout & 12))) {
             memcpy(out, fmt == 15 ? z : color, 2 * p->width);
             continue;
         }
@@ -42,16 +42,18 @@ static void nd2_lfb_seed(ND2 *d, const ND2Lfb *p)
             memcpy(&c, (fmt == 15 ? z : color) + 2*x, 2);
             if (fmt <= 2 || fmt == 15) {
                 uint16_t v = fmt == 15 ? nd2_lfb_encode16(c, layout & 12, 0) :
-                                         nd2_lfb_encode16(c, layout, fmt);
+                             five ? nd2_lfb_encode1555(c, layout, fmt) : nd2_lfb_encode16(c, layout, fmt);
                 memcpy(out + 2*(x ^ swap), &v, 2);
             } else {
                 uint32_t v;
                 if (fmt >= 12) {
                     uint16_t depth;
                     memcpy(&depth, z + 2*x, 2);
-                    v = nd2_lfb_encode16(c, layout & 3, fmt - 12) | ((uint32_t)depth << 16);
+                    v = five ? nd2_lfb_encode1555(c, layout & 3, fmt - 12) :
+                               nd2_lfb_encode16(c, layout & 3, fmt - 12);
+                    v |= (uint32_t)depth << 16;
                     v = nd2_lfb_shuffle32(v, layout);
-                } else v = nd2_lfb_encode32(c, layout, fmt);
+                } else v = five ? nd2_lfb_encode1555(c, layout, fmt) : nd2_lfb_encode32(c, layout, fmt);
                 memcpy(out + 4*x, &v, 4);
             }
         }
@@ -130,7 +132,7 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
                 if (p->layout & 4) value = __builtin_bswap32(value);
                 if (p->layout & 8) value = (value >> 16) | (value << 16);
             }
-            if (p->version != ND2_LFB_RAW && d->stipple.mode) {
+            if (d->stipple.mode && p->version != ND2_LFB_RAW && p->version != ND2_LFB_RAW1555) {
                 ND2Stipple *mask = &d->stipple;
                 if (mask->mode == ND2_STIPPLE_TRACK) nd2_stipple_track(mask, 1);
                 else if (!v2_stipple_pass(&mask->word, mask->mode == ND2_STIPPLE_ROTATE, x, y)) continue;
@@ -154,8 +156,12 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
                 // A depth-only edit in a 555 pair cannot represent
                 // the sixth green bit. Retain it when colour is intact.
                 unsigned fmt = p->format >= 12 ? p->format - 12 : p->format;
-                if (p->version != ND2_LFB_RAW || (fmt != 1 && fmt != 2) ||
-                    (uint16_t)value != nd2_lfb_encode16(dest, p->layout & 3, fmt))
+                // Likewise preserve A1 on a Z-only edit through 565/555.
+                bool keep = p->version == ND2_LFB_RAW && (fmt == 1 || fmt == 2) &&
+                            (uint16_t)value == nd2_lfb_encode16(dest, p->layout & 3, fmt);
+                if (p->version == ND2_LFB_RAW1555 && p->format >= 12 && fmt < 2)
+                    keep = (uint16_t)value == nd2_lfb_encode1555(dest, p->layout & 3, fmt);
+                if (!keep)
                     dest = nd2_lfb_blended(p, s, dest, x, y, stored);
                 memcpy(vram + at, &dest, 2);
                 touched(d, at, at + 2);
@@ -187,9 +193,9 @@ static unsigned nd2_lfb_command(ND2 *d, unsigned op)
     unsigned w, h;
     if (d->lfb.window || d->swap.request || !nd2_geometry(d, &w, &h) ||
         !nd2_request(d, &next, sizeof next) ||
-        !nd2_lfb_active_valid(&d->state, d->scan_base, &next)) return ND2_INVALID;
+        !nd2_lfb_active_valid(&d->state, d->scan_base, d->argb1555, &next)) return ND2_INVALID;
     nd2_sync(d);
-    if (next.version == ND2_LFB_RAW) nd2_lfb_seed(d, &next);
+    if (next.version == ND2_LFB_RAW || next.version == ND2_LFB_RAW1555) nd2_lfb_seed(d, &next);
     d->lfb = next;
     return ND2_OK;
 }

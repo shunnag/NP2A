@@ -138,6 +138,10 @@ Glide 3 の /video は YUYV・UYVY・AYUV の並び、部分更新、1×1 の縮
 幅 1 の YUYV と UYVY は行ごとに 4 バイトを指定します。色は BT.601 の映像用の値域です。
 例  A:\RSGL3TST.EXE /video
 
+Glide 3 の /argb1555 は 15 ビットカラーと 1 ビットのアルファ、16 ビットの深度、
+色合成、直接転送を検査します。RS-GPU の DDI 9 版 0.8.114 以降と対応する Mac 版が必要です。
+例  A:\RSGL3TST.EXE /argb1555
+
 Glide 3 の /rgba は 32 ビット表示、色とアルファの個別マスク、直接転送を検査します。
 対応する Mac 版と RS-GPU 0.8.94 以降（DDI 9）が必要です。
 例  A:\RSGL3TST.EXE /rgba

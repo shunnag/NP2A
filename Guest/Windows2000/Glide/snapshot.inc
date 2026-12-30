@@ -34,7 +34,7 @@ enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
 _Static_assert(sizeof(SavedState) < 512, "Glide 3 state probe size");
 enum { STATE_MAGIC = 0x33544752, SAVED_PIXEL = 1u << 8, SAVED_RGBA = 1u << 9,
        SAVED_COMBINE = 1u << 10, SAVED_UMA = 1u << 11, SAVED_STIPPLE = 1u << 12, SAVED_TEXCHROMA = 1u << 13,
-       SAVED_FILTER = 1u << 21, SAVED_MIP_DITHER = 1u << 20,
+       SAVED_1555 = 1u << 24, SAVED_FILTER = 1u << 21, SAVED_MIP_DITHER = 1u << 20,
        SAVED_AA_SHIFT = 17, SAVED_ORDERED = AA_ALL << SAVED_AA_SHIFT };
 #else
 enum { STATE_MAGIC = 0x32544752 };
@@ -50,6 +50,7 @@ void WINAPI grGlideGetState(void *out)
     flags |= s->aux_alpha << SAVED_ALPHA_SHIFT;
 #ifdef RS_GLIDE3
     if (g.rgba) flags |= SAVED_RGBA;
+    if (g.argb1555) flags |= SAVED_1555;
     if (s->unified) flags |= SAVED_UMA;
     if (g.video_filter) flags |= SAVED_FILTER;
     if (g.allow_mip_dither) flags |= SAVED_MIP_DITHER;
@@ -148,7 +149,9 @@ void WINAPI grGlideSetState(const void *in)
     State s = {0};
 #ifdef RS_GLIDE3
     if (!!(flags & SAVED_RGBA) != !!g.rgba) return;
-    flags &= ~SAVED_RGBA;
+    if (!!(flags & SAVED_1555) != !!g.argb1555) return;
+    if (g.argb1555) s.aux_alpha = (flags >> SAVED_ALPHA_SHIFT) & 3;
+    flags &= ~(SAVED_RGBA | SAVED_1555);
     if (flags & SAVED_PIXEL) {
         if (!g.wide_pixel) return;
         if (g.pp.EnableAutoDepthStencil) s.lfb_stencil = saved.image[1].lfb[1];

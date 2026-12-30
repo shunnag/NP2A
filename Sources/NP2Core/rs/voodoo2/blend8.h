@@ -4,6 +4,7 @@
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #ifndef RS8_BLEND_CODE
 #include "../dither565.h"
+#include "glide8.h"
 #define RS8_BLEND_CODE(...) __VA_ARGS__
 #define BLEND_SPLAT(v) ((RS8Color)(v))
 #define BLEND_MIN __builtin_elementwise_min
@@ -112,6 +113,30 @@ static inline unsigned rs8_glide_aux_color(unsigned src, unsigned old, unsigned 
     unsigned rgb = v2_blend_rgb(src, old, a, b, adjust, stored & 255, prefog);
     if (dither) return v2_dither(rgb, x, y, dither == 1);
     return ((rgb >> 8) & 0xf800) | ((rgb >> 5) & 0x7e0) | ((rgb >> 3) & 31);
+}
+
+// Glide 3 single-sample A1R5G5B5. Bits 0..9 use the same selectors
+// as the auxiliary alpha path, bits 10..11 carry the dither mode.
+// Read A from the original color before writing any of its four lanes.
+static inline int rs8_is_1555(unsigned control)
+{
+    return (control & 0xfffff000u) == RS8_GLIDE_1555;
+}
+
+static inline unsigned rs8_glide_1555(unsigned src, unsigned old, unsigned prefog, unsigned bits,
+                                      unsigned blend, unsigned x, unsigned y)
+{
+    if (blend & 0x38) return old;
+    unsigned a = (bits >> 2) & 15, b = (bits >> 6) & 15;
+    unsigned dither = (bits >> 10) & 3, da = (old >> 15) * 255u;
+    unsigned adjust = dither == 2 ? v2_dither_sub(x, y) : 0;
+    unsigned rgb = 0;
+    for (unsigned i = 0; i < 3; ++i) {
+        unsigned shift = 8 * i, c = (old >> (5 * i)) & 31;
+        unsigned s = (src >> shift) & 255, d = ((c << 3) | (c >> 2)) + adjust;
+        rgb |= v2_blend_channel(a, b, src >> 24, da, s, d, (prefog >> shift) & 255) << shift;
+    }
+    return v2_pack_1555(rgb, v2_aux_alpha(bits, src >> 24, da), x, y, dither);
 }
 
 // RGB565 and XRGB do not store alpha. For those targets an alpha-only

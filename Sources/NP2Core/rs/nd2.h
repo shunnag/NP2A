@@ -116,7 +116,8 @@ static inline bool nd2_features5(uint32_t value, uint32_t bits)
 }
 
 enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1, ND2_QUERY_TIME = 2,
-       ND2_INDEX32 = 4, ND2_OPAQUE_BLIT = 8, ND2_UNORM_TARGETS = 16, ND2_VERTEX_CXV8U8 = 32 };
+       ND2_INDEX32 = 4, ND2_OPAQUE_BLIT = 8, ND2_UNORM_TARGETS = 16, ND2_VERTEX_CXV8U8 = 32,
+       ND2_GLIDE_1555 = 64 };
 
 static inline bool nd2_features6(uint32_t value, uint32_t bits)
 {
@@ -258,7 +259,7 @@ typedef struct ND2 {
     ND2Ramp *ramp; // NULL is identity. Scanout only, never alters VRAM.
     unsigned left, top, right, bottom;
     unsigned changed_start, changed_end;
-    bool pointer, composited, ddb, smooth;
+    bool pointer, composited, ddb, smooth, argb1555;
     bool submit, shapes;
     uint8_t submit_status;
     bool recording_swaps;
@@ -286,7 +287,7 @@ static inline void nd2_sync(ND2 *d)
 }
 
 bool nd2_swap_valid(const ND2State *, uint32_t visible, ND2Swap);
-bool nd2_lfb_active_valid(const ND2State *, uint32_t visible, const ND2Lfb *);
+bool nd2_lfb_active_valid(const ND2State *, uint32_t visible, bool argb1555, const ND2Lfb *);
 void nd2_check_swap(ND2 *);
 void nd2_record_flip(ND2 *);
 

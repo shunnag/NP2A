@@ -330,6 +330,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_BEAM_QUERY && escape != RS8_GLIDE_PAGE_QUERY &&
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
 #ifdef RS_XPDM_DDI9
+                escape != ND2_1555_QUERY && escape != RS8_GLIDE_1555_ACTIVE &&
                 escape != RS8_GLIDE_8888_QUERY && escape != RS8_GLIDE_8888_ACTIVE &&
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
                 escape != RS8_GLIDE_AUX_QUERY && escape != ND2_LFB_ARGB_QUERY &&
@@ -349,6 +350,15 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
     // Read-only discovery. Activation must arrive in the owner's
     // command stream, never through the shared desktop DC.
+    if (escape == ND2_1555_QUERY || escape == RS8_GLIDE_1555_ACTIVE) {
+        BOOL ok = enabled && primary->front565 && primary->glide_dither && primary->output_ops &&
+                  queue_supported(primary) && rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]) &&
+                  nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_GLIDE_1555);
+        if (escape == RS8_GLIDE_1555_ACTIVE)
+            ok = ok && owner && !owner->failed && owner->glide_1555;
+        EngReleaseSemaphore(lock);
+        return ok ? ND2_LFB_1555 : 0;
+    }
     if (escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
         escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY ||
         escape == RS8_GLIDE_AUX_QUERY || escape == ND2_LFB_ARGB_QUERY ||
@@ -478,11 +488,17 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
             } else
 #endif
             {
+#ifdef RS_XPDM_DDI9
+                const BOOL argb1555 = owner && owner->glide_1555;
+#else
+                const BOOL argb1555 = FALSE;
+#endif
                 ok = owner && !owner->failed && !primary->lfb_window && primary->bpp == 16 &&
-                     (request.version == ND2_LFB_RAW ? owner->glide_stats :
-                      request.version == ND2_LFB_REPLY || readback) &&
+                     (argb1555 || (request.version == ND2_LFB_RAW ? owner->glide_stats :
+                      request.version == ND2_LFB_REPLY || readback)) &&
                      (request.mode <= 4 || primary->glide_alpha) && (request.chroma <= 1 || range) &&
-                     nd2_lfb_valid(&request, primary->width, primary->height, primary->registers[ND2_SCAN / 4]) &&
+                     nd2_lfb_valid(&request, primary->width, primary->height,
+                                   primary->registers[ND2_SCAN / 4], argb1555) &&
                      packet8(primary->registers, escape, &request);
             }
             if (ok) primary->lfb_window = request.window;

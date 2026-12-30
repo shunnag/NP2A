@@ -155,17 +155,18 @@ static inline unsigned video_word(const uint8_t *p)
     return v;
 }
 
-static inline uint32_t filter_pixel(unsigned a, unsigned b, unsigned c, unsigned e)
+static inline uint32_t filter_pixel(unsigned a, unsigned b, unsigned c, unsigned e, bool argb1555)
 {
-    unsigned red = filter_channel(a >> 11, b >> 11, c >> 11, e >> 11, 2);
-    unsigned green = filter_channel((a >> 5) & 63, (b >> 5) & 63,
-                                    (c >> 5) & 63, (e >> 5) & 63, 4);
+    unsigned r = argb1555 ? 10 : 11, mask = argb1555 ? 31 : 63;
+    unsigned red = filter_channel((a >> r) & 31, (b >> r) & 31, (c >> r) & 31, (e >> r) & 31, 2);
+    unsigned green = filter_channel((a >> 5) & mask, (b >> 5) & mask,
+                                    (c >> 5) & mask, (e >> 5) & mask, argb1555 ? 2 : 4);
     unsigned blue = filter_channel(a & 31, b & 31, c & 31, e & 31, 2);
     return (red << 16) | (green << 8) | blue;
 }
 
-static void smooth565(uint32_t *restrict out, const uint8_t *restrict src, const ND2Ramp *ramp,
-                      unsigned first, unsigned last, unsigned width, unsigned count)
+static void smooth16(uint32_t *restrict out, const uint8_t *restrict src, const ND2Ramp *ramp,
+                     unsigned first, unsigned last, unsigned width, unsigned count, bool argb1555)
 {
     // A byte store can also affect the two pixels before it and one
     // after it. Clamp the taps at the ends of each physical scanline.
@@ -178,18 +179,18 @@ static void smooth565(uint32_t *restrict out, const uint8_t *restrict src, const
         unsigned stop = last < end ? last : end;
         if (i == row) {
             const uint8_t *p = src + 2 * i;
-            out[i++] = filter_pixel(video_word(p), video_word(p), video_word(p + 2), video_word(p + 4));
+            out[i++] = filter_pixel(video_word(p), video_word(p), video_word(p + 2), video_word(p + 4), argb1555);
         }
         // Keep contiguous taps independent of the optional DAC lookup.
         unsigned limit = stop < end - 2 ? stop : end - 2;
         for (; i < limit; ++i) {
             const uint8_t *p = src + 2 * i;
-            out[i] = filter_pixel(video_word(p - 2), video_word(p), video_word(p + 2), video_word(p + 4));
+            out[i] = filter_pixel(video_word(p - 2), video_word(p), video_word(p + 2), video_word(p + 4), argb1555);
         }
         for (; i < stop; ++i) {
             const uint8_t *p = src + 2 * i;
             unsigned edge = video_word(src + 2 * (end - 1));
-            out[i] = filter_pixel(video_word(p - 2), video_word(p), edge, edge);
+            out[i] = filter_pixel(video_word(p - 2), video_word(p), edge, edge, argb1555);
         }
     }
     if (ramp) for (unsigned j = first; j < last; ++j) {
@@ -240,7 +241,18 @@ static const uint32_t *rgb565_scanout(ND2 *d, unsigned base, unsigned width, uns
     }
     const uint8_t *src = (const uint8_t *)d->pixels + base;
     if (d->smooth) {
-        smooth565(d->output, src, d->ramp, first, last, width, count);
+        smooth16(d->output, src, d->ramp, first, last, width, count, d->argb1555);
+    } else if (d->argb1555) {
+        // Preserve bit 15 in video memory. The DAC sees only RGB.
+        const ND2Ramp *ramp = d->ramp;
+        for (unsigned i = first; i < last; ++i) {
+            unsigned p = video_word(src + i*2);
+            unsigned r = ((p >> 10) & 31) * 33 >> 2;
+            unsigned g = ((p >> 5) & 31) * 33 >> 2;
+            unsigned b = (p & 31) * 33 >> 2;
+            d->output[i] = ramp ? (ramp->red[r] << 16) | (ramp->green[g] << 8) | ramp->blue[b] :
+                                  (r << 16) | (g << 8) | b;
+        }
     } else if (d->ramp) {
         uint32_t r[32], g[64], b[32];
         for (unsigned i = 0; i < 32; ++i) {

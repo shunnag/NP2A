@@ -173,6 +173,9 @@ _Static_assert(sizeof(ND2Stipple) == 8, "review Glide stipple record");
 // Only a bound single-sample image taller than 768 changes the plane
 // offsets. Other states, including AA, keep the original image lengths.
 #define GPU_TALL_MODE 0x00400000u
+// The page width, pitches and depth plane stay 16-bit. Only the color
+// word layout changes. Old readers reject the unknown mode bit.
+#define ARGB1555_MODE 0x00200000u
 _Static_assert(sizeof(ND2PixelStats) == 20, "review pixel statistics record");
 
 static bool save_vram(STFLAGH file, uint32_t *sum)
@@ -237,7 +240,7 @@ bool rs_nd2_save(STFLAGH file)
     }
     if (rs_nd2.lfb.window) {
         if (!rs_nd2.gpu || rs_nd2.swap.request ||
-            !nd2_lfb_active_valid(&header.state, rs_nd2.scan_base, &rs_nd2.lfb)) return false;
+            !nd2_lfb_active_valid(&header.state, rs_nd2.scan_base, rs_nd2.argb1555, &rs_nd2.lfb)) return false;
         header.size |= LFB_IMAGE;
     }
     if (tall) header.state.mode |= GPU_TALL_MODE;
@@ -253,9 +256,10 @@ bool rs_nd2_save(STFLAGH file)
         if (!rs_nd2.counting_pixels || !nd2_stipple_valid(rs_nd2.stipple.mode)) return false;
         header.state.mode |= STIPPLE_MODE;
     }
-    if (rs_nd2.smooth) {
+    if (rs_nd2.smooth || rs_nd2.argb1555) {
         if (!rs_nd2.gpu || header.state.active != ND2_RGB565) return false;
-        header.state.mode |= FILTER_MODE;
+        if (rs_nd2.smooth) header.state.mode |= FILTER_MODE;
+        if (rs_nd2.argb1555) header.state.mode |= ARGB1555_MODE;
     }
     uint32_t pointer_bytes = 0;
     if (rs_nd2.shape && nd2_paged(header.state.active)) {
@@ -283,7 +287,7 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE);
     if (rs_nd2.vram && !save_vram(file, &crc)) return false;
     if (nd2_paged(header.state.active)) {
         if (pointer_bytes) {
@@ -349,13 +353,14 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     bool stippled = !!(header.state.mode & STIPPLE_MODE);
     if (stippled && !counting) return false;
     bool smooth = !!(header.state.mode & FILTER_MODE);
-    if (smooth && (!rs_nd2.gpu || header.state.active != ND2_RGB565)) return false;
+    bool argb1555 = !!(header.state.mode & ARGB1555_MODE);
+    if ((smooth || argb1555) && (!rs_nd2.gpu || header.state.active != ND2_RGB565)) return false;
     bool expanded = !!(header.state.mode & VRAM_MODE);
     if (expanded != !!rs_nd2.vram) return false;
     if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
     unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
     if (result && !rs_nd2.submit) return false;
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE | ARGB1555_MODE);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
@@ -462,7 +467,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         }
         if (linear) {
             if (queued || statflag_read(file, &lfb, sizeof lfb) ||
-                !nd2_lfb_active_valid(&header.state, base, &lfb)) return false;
+                !nd2_lfb_active_valid(&header.state, base, argb1555, &lfb)) return false;
             sum = update_crc(sum, &lfb, sizeof lfb);
         }
         extra = pointer_bytes;
@@ -515,6 +520,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
         rs_nd2.gpu_used = gpu;
         rs_nd2.state = header.state;
         rs_nd2.smooth = smooth;
+        rs_nd2.argb1555 = argb1555;
         rs_nd2.submit_status = result;
         rs_nd2.written = header.size;
         if (audio) mixer = saved;

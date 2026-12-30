@@ -1067,6 +1067,23 @@ static void test_ps9(void)
     assert(!rs8_glide_dither_mode(rs8_glide_dither_tag(0, 3)));
     assert(PS9(0x10008, 26, 1, 0x10008, 7, 0, 0x10008, 47, rs8_glide_dither_tag(0, 2), 0x10034, 4, 0, 1));
     assert(sent_style.dither == RS8_GLIDE_4X4 && !sent_style.z && !sent_style.bias);
+    // A random BOOL, a 32-bit surface or an old host cannot opt in.
+    unsigned tag15 = RS8_GLIDE_1555 | factors;
+    assert(PS9(0x10008, 26, tag15, 0x10008, 47, RS8_GLIDE_1555_TAG, 0x10034, 4, 0, 1));
+    assert(!f.glide_1555 && sent_style.dither == 1 && sent_style.bias == RS8_GLIDE_1555_TAG);
+    f.glide_chain15 = TRUE;
+    assert(PS9(0x10008, 47, RS8_GLIDE_1555_TAG) && !f.glide_1555);
+    allow_1555 = TRUE;
+    f.target.rgb565 = FALSE;
+    assert(PS9(0x10008, 47, RS8_GLIDE_1555_TAG) && !f.glide_1555);
+    f.target.rgb565 = TRUE;
+    assert(PS9(0x10008, 47, RS8_GLIDE_1555_TAG) && f.glide_1555);
+    assert(PS9(0x10008, 26, 1, 0x10008, 57, tag15, 0x10008, 47, matrix, 0x10034, 4, 0, 1));
+    assert(sent_style.dither == (tag15 | 1024) && f.packet.style.dither == 1);
+    assert(PS9(0x10008, 57, RS8_GLIDE_1555 | (9 << 2), 0x10008, 26, 0, 0x10034, 4, 0, 1));
+    assert(sent_style.dither == tag15);
+    f.glide_1555 = f.glide_chain15 = allow_1555 = FALSE;
+    f.glide_control = 0;
     f.target.rgb565 = rgb565;
     assert(PS9(0x10008, 26, 0, 0x10008, 47, rs8_glide_mip_tag(0, 0, 1), 0x10034, 4, 0, 1));
     assert(!sent_style.z && !sent_style.bias && sent_style.stage.v == (1 | RS8_MIP_FLOOR));

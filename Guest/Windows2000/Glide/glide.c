@@ -16,6 +16,7 @@
 #include "gamma.h"
 #include "lod.h"
 #ifdef RS_GLIDE3
+#include "../../../Sources/NP2Core/rs/nd2_lfb_math.h"
 #include "vertex3.h"
 #include "buffer3.h"
 #include "h5combine.h"
@@ -117,7 +118,7 @@ static struct {
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
-    BOOL h5_active, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged, big_textures;
+    BOOL h5_active, argb1555, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged, big_textures;
     struct {
         BOOL supported, color_on, depth_on;
         TextureBuffer3 image, aux;
@@ -460,12 +461,13 @@ static BOOL triple_supported(void)
 }
 
 #ifdef RS_GLIDE3
-// D3D8 only creates an XRGB flip chain. Activate destination alpha
-// on this device, flush the marker, then check the driver's reply.
+// D3D8 creates either an XRGB or a 565 flip chain. Activate the
+// native color layout on the owning device and flush the marker.
 // Reset creates a new DDI context and needs its own opt-in.
-static BOOL enable_rgba(void)
+static BOOL enable_alpha_page(void)
 {
-    if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, RS8_GLIDE_8888_TAG)) ||
+    DWORD tag = g.argb1555 ? RS8_GLIDE_1555_TAG : RS8_GLIDE_8888_TAG;
+    if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_ZBIAS, tag)) ||
         !success(IDirect3DDevice8_Clear(g.dev, 0, NULL, D3DCLEAR_TARGET, 0, 1.f, 0))) return FALSE;
     IDirect3DSurface8 *back = NULL;
     if (!success(IDirect3DDevice8_GetBackBuffer(g.dev, 0, D3DBACKBUFFER_TYPE_MONO, &back))) return FALSE;
@@ -473,6 +475,7 @@ static BOOL enable_rgba(void)
     BOOL ok = success(IDirect3DSurface8_LockRect(back, &view, NULL, D3DLOCK_READONLY));
     if (ok) ok = success(IDirect3DSurface8_UnlockRect(back));
     IDirect3DSurface8_Release(back);
+    if (g.argb1555) return ok && display_query(RS8_GLIDE_1555_ACTIVE) == ND2_LFB_1555;
     return ok && display_query(RS8_GLIDE_8888_ACTIVE) == RS8_GLIDE_8888_REPLY;
 }
 
@@ -490,7 +493,9 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         aux < 0 || aux > 1 || !resolution(mode, &w, &h)) return FALSE;
 #ifdef RS_GLIDE3
     BOOL rgba = format == 5; // GR_PIXFMT_ARGB_8888
-    if (format != 3 && !rgba) return FALSE;
+    BOOL five = format == 4; // GR_PIXFMT_ARGB_1555
+    if (format != 3 && !five && !rgba) return FALSE;
+    if (five && display_query(ND2_1555_QUERY) != ND2_LFB_1555) return FALSE;
     BOOL wide = rgba && display_query(RS8_GLIDE_Z24_QUERY) == RS8_GLIDE_Z24_REPLY;
     if (rgba && ((aux && !wide) || display_query(RS8_GLIDE_8888_QUERY) != RS8_GLIDE_8888_REPLY)) return FALSE;
 #endif
@@ -520,8 +525,11 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
         .Flags = D3DPRESENTFLAG_LOCKABLE_BACKBUFFER
     };
 #ifdef RS_GLIDE3
+    if ((rgba || five) && (!pages || (colors == 3 && !triple) || (five && aux && !lockable))) {
+        close_device();
+        return FALSE;
+    }
     if (rgba) {
-        if (!pages || (colors == 3 && !triple)) { close_device(); return FALSE; }
         g.pp.BackBufferFormat = D3DFMT_X8R8G8B8;
         if (aux) g.pp.AutoDepthStencilFormat = D3DFMT_D24S8;
     }
@@ -538,11 +546,12 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.glide_depth = aux && rs;
 #ifdef RS_GLIDE3
     g.rgba = rgba;
-    g.tb.supported = rs && has_texture_buffers3();
+    g.argb1555 = five;
+    g.tb.supported = !five && rs && has_texture_buffers3();
     g.wide_pixel = wide;
     g.prefog = wide && display_query(RS8_GLIDE_PREFOG_QUERY) == RS8_GLIDE_PREFOG_REPLY;
-    if (rgba && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
-                 !enable_rgba())) {
+    if ((rgba || five) && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
+                           !enable_alpha_page())) {
         close_device();
         return FALSE;
     }
@@ -581,9 +590,11 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.dirty = TRUE;
     GLIDE_EVENT("opened %u x %u, per-pixel depth %d", w, h, g.glide_depth);
 #ifdef RS_GLIDE3
-    if (rgba) {
-        if (!g.pages) { close_device(); return FALSE; }
+    if (rgba || five) {
+        if (!g.pages || (five && (!g.glide_dither || !linear_supported()))) { close_device(); return FALSE; }
         g.glide_alpha = FALSE;
+    }
+    if (rgba) {
         g.state.pixel = (Pixel3){.src=4, .func=7, .read=255};
         g.state.mask = 15;
         g.state.dither = 0;
@@ -643,7 +654,7 @@ static BOOL available(void)
         if (SUCCEEDED(hr)) {
 #ifdef RS_GLIDE3
             g.aux_detached = FALSE;
-            if (g.rgba && !enable_rgba()) { g.lost = TRUE; return FALSE; }
+            if ((g.rgba || g.argb1555) && !enable_alpha_page()) { g.lost = TRUE; return FALSE; }
 #endif
             g.page = g.swap_phase = 0;
             g.timing = virtual_screen() && rs8_glide_beam_valid(display_query(RS8_GLIDE_BEAM_QUERY));
@@ -720,7 +731,16 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
     } else if (s->write_z && g.pp.EnableAutoDepthStencil) flags |= D3DCLEAR_ZBUFFER;
     if (!flags || s->left >= s->right || s->top >= s->bottom) return;
     D3DRECT r = {s->left, s->top, s->right, s->bottom};
-    success(IDirect3DDevice8_Clear(g.dev, 1, &r, flags, pack_color(s->order, color),
+    DWORD value = pack_color(s->order, color);
+#ifdef RS_GLIDE3
+    if (g.argb1555) {
+        // Clear uses the ordinary 565 D3D surface. Align the 16
+        // physical bits before its final truncation, without dither.
+        unsigned c = v2_pack_1555(value, alpha, 0, 0, 0);
+        value = ((c & 0xf800) << 8) | ((c & 0x7e0) << 5) | ((c & 31) << 3);
+    }
+#endif
+    success(IDirect3DDevice8_Clear(g.dev, 1, &r, flags, value,
                                   (depth & 65535) * (1.f / 65535.f), 0));
 }
 

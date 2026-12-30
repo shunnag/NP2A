@@ -11,10 +11,12 @@ enum {
     ND2_LFB_READ_RGB = 0x4c460101, ND2_LFB_READ_Z = 0x4c460201,
     ND2_LFB_RAW = 0x4c460301,
     ND2_LFB_ARGB_QUERY = 0x52534c41, ND2_LFB_ARGB = 0x4c460401,
+    ND2_LFB_1555 = 0x4c460501, ND2_LFB_RAW1555 = 0x4c460601,
     ND2_LFB_PITCH21 = 1024, ND2_LFB_AUX_ALPHA = 0x4100,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
     ND2_LFB_BEGIN = 0x52534c42, ND2_LFB_END = 0x52534c45,
-    ND2_FILTER_ON = 0x52534631, ND2_FILTER_OFF = 0x52534630
+    ND2_FILTER_ON = 0x52534631, ND2_FILTER_OFF = 0x52534630,
+    ND2_1555_QUERY = 0x52533551, ND2_1555_ON = 0x52533531, ND2_1555_OFF = 0x52533530
 };
 
 // 32-bit colour pages have independent RGB/alpha equations and a
@@ -88,6 +90,32 @@ static inline uint16_t nd2_lfb_encode16(uint16_t pixel, unsigned layout, unsigne
     return layout & 4 ? __builtin_bswap16(v) : v;
 }
 
+static inline int nd2_lfb_1555(const ND2Lfb *p)
+{
+    return p->version == ND2_LFB_1555 || p->version == ND2_LFB_RAW1555;
+}
+
+// Convert one native A1R5G5B5 word to an application LFB word.
+// Formats 1 and 4 omit alpha. The packed depth formats use the same
+// conversion for the low word before byte/word shuffling.
+static inline uint32_t nd2_lfb_encode1555(uint16_t pixel, unsigned layout, unsigned format)
+{
+    unsigned r = (pixel >> 10) & 31, g = (pixel >> 5) & 31, b = pixel & 31;
+    if (layout & 1) { unsigned tmp = b; b = r; r = tmp; }
+    if (format >= 4) {
+        unsigned rgb = ((r << 3 | r >> 2) << 16) | ((g << 3 | g >> 2) << 8) | (b << 3 | b >> 2);
+        unsigned a = format == 5 && (pixel & 0x8000) ? 255 : 0;
+        return nd2_lfb_shuffle32(layout & 2 ? (rgb << 8) | a : rgb | (a << 24), layout);
+    }
+    unsigned v = (r << 11) | ((g << 1 | g >> 4) << 5) | b;
+    if (format) {
+        unsigned rgb = (r << 10) | (g << 5) | b;
+        unsigned a = format == 2 ? pixel >> 15 : 0;
+        v = layout & 2 ? (rgb << 1) | a : rgb | (a << 15);
+    }
+    return layout & 4 ? __builtin_bswap16((uint16_t)v) : v;
+}
+
 static inline unsigned nd2_lfb_size(unsigned format)
 {
     return format <= 2 || format == 15 ? 2 :
@@ -128,10 +156,14 @@ static inline int nd2_rgb_in_range(uint32_t rgb, uint32_t low, uint32_t high)
 
 // Use the same checks at bind and when restoring an in-progress lock.
 // All additions below are bounded by the span tests and the mode.
-static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height, unsigned scan)
+static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height, unsigned scan,
+                                int argb1555)
 {
     enum { HEAP = 3 * 1024 * 1024 };
     unsigned bytes = nd2_lfb_size(p->format);
+    // Version 1555 keeps depth in the auxiliary plane. The two
+    // independent alpha blend selectors occupy dither bits 2..3.
+    if (argb1555 && (p->mode > 4 || p->dither > 15)) return 0;
     if (!bytes || p->layout > 15 || p->origin > 1 ||
         !width || width > 1024 || (width & 1) || !height || height > 768 ||
         p->width != width || p->height != height || p->left > width || p->right > width ||
@@ -141,7 +173,8 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
         (p->chroma > 1 && ((p->chroma & 0xff000000u) != ND2_LFB_RANGE ||
                            !nd2_rgb_in_range(p->key, p->key, p->chroma))) ||
         p->key > 0xffffff || p->test > 7 || p->reference > 255 ||
-        !nd2_lfb_blend(p->src) || !nd2_lfb_blend(p->dst) || p->dither > 2 ||
+        !nd2_lfb_blend(p->src) || !nd2_lfb_blend(p->dst) ||
+        (argb1555 ? (p->dither & 3) : p->dither) > 2 ||
         (p->fog & ~(ND2_LFB_MULT2 | ND2_LFB_ADD2)) > 4 ||
         (p->fog && !(p->fog & 255)) || p->fog_color > 0xffffff) return 0;
     unsigned stride = nd2_lfb_stride(p);
@@ -162,11 +195,12 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
     unsigned z_end = p->z + p->z_pitch * height;
     if ((p->z < end && z_end > p->window) || (p->z < visible && z_end > scan) ||
         (p->z < rgb && z_end > p->color)) return 0;
-    if (p->version == ND2_LFB_REPLY) return 1;
-    if (p->version == ND2_LFB_RAW)
+    if (p->version == (argb1555 ? ND2_LFB_1555 : ND2_LFB_REPLY)) return 1;
+    if (p->version == (argb1555 ? ND2_LFB_RAW1555 : ND2_LFB_RAW))
         return !p->left && !p->top && p->right == width && p->bottom == height &&
                !p->mode && !p->chroma && !p->fog && !p->dst && !p->dither && p->test == 7 && p->src == 4 &&
                p->write_rgb == (p->format != 15) && p->write_z == (p->format >= 12);
+    if (argb1555) return 0; // Paired readback is a Glide 2.1 RGB565 operation.
     if (p->version == ND2_LFB_READ_RGB) {
         if (!p->pitch) return 0;
     } else if (p->version != ND2_LFB_READ_Z || !p->z) return 0;

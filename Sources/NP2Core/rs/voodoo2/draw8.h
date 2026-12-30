@@ -1118,6 +1118,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 continue;
             }
             unsigned old_alpha = 0, prefog = 0;
+            bool five = !view->xrgb && rs8_is_1555(s->dither);
+            if (five && ((s->dither >> 6) & 15) == 15) prefog = rs8_pack(src);
             if (aux_alpha) {
                 old_alpha = aux[x];
                 if ((s->bias >> 6) == 15) prefog = rs8_pack(src);
@@ -1161,6 +1163,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 out[x] = (uint16_t)rs8_color_write(s->blend, out[x], rgb, false);
             } else if ((written & 1u) && r->multiple && r->multiple->first.format) {
                 rs8_extended_fragment(&r->multiple->first, s, r->output.factor, src, x, y);
+            } else if ((written & 1u) && five) {
+                out[x] = (uint16_t)rs8_glide_1555(rs8_pack(src), out[x], prefog, s->dither, s->blend, x, y);
             } else if (written & 1u) {
                 unsigned old = s->blend ? (wide ? view->xrgb[row + x] : out[x]) : 0;
                 unsigned factor = s->fog & RS8_FOG_PREFOG ? prefog : r->output.factor;

@@ -412,7 +412,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False, glide_range=False, glide_texchroma=False,
                  glide_legacy=False, glide_3df_api=0, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
                  glide_stats_api=0, glide_stipple=False, glide_pointcast=False, glide_fxt1=False, glide_dxt=False,
-                 glide_video=False, glide_rgba=False, glide_pixel=False, glide_prefog=False, glide_aux32=False, glide_pipe32=False,
+                 glide_video=False, glide_argb1555=False, glide_rgba=False, glide_pixel=False, glide_prefog=False, glide_aux32=False, glide_pipe32=False,
                  glide_uma=False, glide_big=False, glide_combine=False, glide_buffer=False, glide_tall=False,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False, mesafx_s3tc=False, mesafx_fxt1=False, mesafx_ycbcr=False, mesafx_rgba=False, mesafx_large=False,
                  d3d9=False, software=False, zcopy=False, texcopy=False, rtmip=False, square=False, timestamp=False, index32=False, xrgb=False, unormrt=False, normvs=False, chanvs=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
@@ -513,6 +513,9 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # 72 quads to update and read the stencil chart.
         require(glide and (ends, draws) == (45, 159), "Incomplete Glide 3 D24S8 sequence")
         frames, per_frame, calls = 3, 178, 53
+    elif glide_argb1555:
+        require(glide and (ends, draws) == (18, 48), "Incomplete Glide 3 ARGB1555 sequence")
+        frames, per_frame, calls = 3, 33, 16
     elif glide_rgba:
         # Count three contexts. Each of the sixteen clipped quads
         # in a context produces three triangles.
@@ -1107,6 +1110,16 @@ def check_glide_pixel(rows, aux32=False, pipe32=False):
     print(f"Glide 3 {kind}, all 786,432 display pixels match")
 
 
+def check_glide_argb1555(rows):
+    # Each column has the same RGB in both halves, differing only in A1.
+    require(len(rows) == 768, "Expected 768 Glide 3 ARGB1555 rows")
+    rgb = ((31, 9, 4), (7, 26, 18), (7, 16, 31), (31, 23, 8))
+    expected = b"".join(bytes((v << 3) | (v >> 2) for v in reversed(c)) * 256 for c in rgb)
+    for y, row in enumerate(rows):
+        require(row == expected, f"Glide 3 ARGB1555 row {y} differs")
+    print("Glide 3 ARGB1555, all 786,432 display pixels match")
+
+
 def check_glide_rgba(rows):
     require(len(rows) == 768, "Expected 768 Glide 3 RGBA rows")
     for y, bgr in enumerate(rows):
@@ -1125,7 +1138,7 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
                 palette6=False, legacy=False, files=False, live_read=False, detail=False, multibase=False,
                 fog=False, smooth=False, ordered=False, dither=False, clip=False, alpha=False, mp=False, chroma_range=False,
                 texchroma=False, stipple=False, pointcast=False, fxt1=False, dxt=False, video=False, uma=False, big=False, combine=False,
-                rgba=False, pixel=False, prefog=False, aux32=False, pipe32=False, buffer=False):
+                rgba=False, pixel=False, prefog=False, aux32=False, pipe32=False, buffer=False, argb1555=False):
     # Independent colour oracle. The guest also reads the lockable
     # back buffer *before* each presentation, including padded rows.
     rows = list(screen_rows(image, 1024, 768))
@@ -1135,6 +1148,8 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
         return check_glide_prefog(rows)
     if pixel or aux32 or pipe32:
         return check_glide_pixel(rows, aux32, pipe32)
+    if argb1555:
+        return check_glide_argb1555(rows)
     if rgba:
         return check_glide_rgba(rows)
     palette = {"R": 0xf800, "G": 0x07e0, "B": 0x001f, "W": 0xffff, "K": 0,
@@ -2479,6 +2494,7 @@ def playback(args, binary, path, cpu_profile=None):
                     mp=args.glide_mp, chroma_range=args.glide_range, texchroma=args.glide_texchroma,
                     stipple=args.glide_stipple, pointcast=args.glide_pointcast, fxt1=args.glide_fxt1,
                     dxt=args.glide_dxt, video=args.glide_video, rgba=args.glide_rgba, pixel=args.glide_pixel,
+                    argb1555=args.glide_argb1555,
                     prefog=args.glide_prefog, aux32=args.glide_aux32, pipe32=args.glide_pipe32,
                     buffer=args.glide_buffer or args.glide_tall or args.glide_notall,
                     uma=args.glide_uma, big=args.glide_big, combine=args.glide_combine)
@@ -2491,6 +2507,7 @@ def playback(args, binary, path, cpu_profile=None):
                      glide_texchroma=args.glide_texchroma, glide_stipple=args.glide_stipple,
                      glide_pointcast=args.glide_pointcast, glide_fxt1=args.glide_fxt1, glide_dxt=args.glide_dxt,
                      glide_video=args.glide_video, glide_rgba=args.glide_rgba, glide_pixel=args.glide_pixel,
+                     glide_argb1555=args.glide_argb1555,
                      glide_prefog=args.glide_prefog, glide_aux32=args.glide_aux32, glide_pipe32=args.glide_pipe32,
                      glide_buffer=args.glide_buffer or args.glide_notall, glide_tall=args.glide_tall,
                      glide_uma=args.glide_uma, glide_big=args.glide_big,
@@ -2676,6 +2693,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--glide-aux32", action="store_true", help="check Glide 3 32-bit LFB depth transfers")
     p.add_argument("--glide-prefog", action="store_true", help="check Glide 3 pre-fog and same-colour factors")
     p.add_argument("--glide-pixel", action="store_true", help="check Glide 3 D24S8, fog and separate alpha")
+    p.add_argument("--glide-argb1555", action="store_true", help="check Glide 3 A1R5G5B5 scanout, blending and D16")
     p.add_argument("--glide-rgba", action="store_true", help="check Glide 3 ARGB8888 pages and channel masks")
     p.add_argument("--glide-video", action="store_true", help="check Glide 3 YUYV, UYVY and AYUV texture transfers")
     p.add_argument("--glide-dxt", action="store_true", help="check Glide 3 DXT1-5 texture and alpha decoding")
@@ -2814,6 +2832,8 @@ def options(argv=None, *, training=False):
         p.error("--glide-big requires --glide-api 3")
     if args.glide_uma and args.glide_api != 3:
         p.error("--glide-uma requires --glide-api 3")
+    if args.glide_argb1555 and args.glide_api != 3:
+        p.error("--glide-argb1555 requires --glide-api 3")
     if args.glide_rgba and args.glide_api != 3:
         p.error("--glide-rgba requires --glide-api 3")
     if args.glide_tall and args.glide_api != 3:
@@ -2848,7 +2868,7 @@ def options(argv=None, *, training=False):
         p.error("--glide-mp requires --glide-api 2 or 21")
     if args.glide_clip and args.glide_api not in (2, 21):
         p.error("--glide-clip requires --glide-api 2 or 21")
-    for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "pointcast", "fxt1", "dxt", "video", "rgba", "pixel", "prefog", "aux32", "pipe32", "buffer", "nobuffer", "tall", "notall", "uma", "big", "combine", "nocombine", "range", "texchroma", "legacy", "scanout", "history", "stats", "stipple",
+    for mode in ("depth", "gamma", "lod", "detail", "multibase", "fog", "ncc", "3df", "palette", "pointcast", "fxt1", "dxt", "video", "argb1555", "rgba", "pixel", "prefog", "aux32", "pipe32", "buffer", "nobuffer", "tall", "notall", "uma", "big", "combine", "nocombine", "range", "texchroma", "legacy", "scanout", "history", "stats", "stipple",
                  "front", "triple", "lfb", "aux16", "pipe", "aa", "dither", "clip", "alpha", "mp"):
         if getattr(args, "glide_" + mode):
             if args.glide_fd is None or args.glide_mode:

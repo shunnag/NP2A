@@ -33,6 +33,8 @@ static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
 
 #ifdef RS_XPDM_GLIDE_8888
 static BYTE *aux_heap;
+static BOOL allow_1555;
+static BOOL activate_1555(void) { return allow_1555; }
 static BYTE *glide_heap9(void) { return aux_heap; }
 
 // ExtEscape supplies offsets. Reject stale registrations, aliases,

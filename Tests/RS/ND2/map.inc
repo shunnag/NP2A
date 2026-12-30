@@ -188,6 +188,9 @@ __attribute__((visibility("default"))) int nd2_lfb_test(int resume, int paired)
         .alpha = 128, .depth = 0x2345, .write_z = 1, .write_rgb = 1,
         .mode = 1, .compare = 3, .test = 7, .src = 1, .dst = 5
     };
+    if (rs_nd2.argb1555) lfb.version = ND2_LFB_1555;
+    uint16_t first = rs_nd2.argb1555 ? 0xc00f : 0x800f;
+    uint16_t second = rs_nd2.argb1555 ? 0xe007 : 0xc007;
     if (paired) {
         lfb.version = ND2_LFB_READ_RGB;
         lfb.readback = 0x600000;
@@ -199,20 +202,20 @@ __attribute__((visibility("default"))) int nd2_lfb_test(int resume, int paired)
         rs_nd2.lfb = lfb;
     } else {
         VERIFY(!memcmp(&rs_nd2.lfb, &lfb, sizeof lfb));
-        VERIFY(memp_read16(ND2_BASE + lfb.color + 2) == 0x800f);
+        VERIFY(memp_read16(ND2_BASE + lfb.color + 2) == first);
         VERIFY(memp_read16(ND2_BASE + lfb.z + 2) == lfb.depth);
         VERIFY(memp_read16(ND2_BASE + lfb.window + 2) == 0xf800);
         if (paired) VERIFY(memp_read16(ND2_BASE + lfb.readback + 2) == 0x800f);
     }
     memp_write16(ND2_BASE + lfb.window + 2, 0xf800);
-    VERIFY(memp_read16(ND2_BASE + lfb.color + 2) == (resume ? 0xc007 : 0x800f));
+    VERIFY(memp_read16(ND2_BASE + lfb.color + 2) == (resume ? second : first));
     if (paired) VERIFY(memp_read16(ND2_BASE + lfb.readback + 2) == (resume ? 0xc007 : 0x800f));
     VERIFY(memp_read16(ND2_BASE + lfb.z + 2) == lfb.depth);
     if (resume) {
         memp_write32(ND2_CONTROL + 0x38, ND2_LFB_END);
         VERIFY(!rs_nd2.lfb.window && memp_read32(ND2_CONTROL + 0x3c) == ND2_OK);
         memp_write16(ND2_BASE + lfb.window + 2, 0);
-        VERIFY(memp_read16(ND2_BASE + lfb.color + 2) == 0xc007);
+        VERIFY(memp_read16(ND2_BASE + lfb.color + 2) == second);
     }
     CPU_ADRSMASK = mask;
     return 1;
@@ -373,6 +376,13 @@ __attribute__((visibility("default"))) int nd2_draw_test(int phase)
         memp_write16(ND2_BASE + 0x300000, 0x07e1);
         memp_write32(ND2_CONTROL + 0x38, ND2_FILTER_ON);
         VERIFY(memp_read32(ND2_CONTROL + 0x3c) == ND2_OK && rs_nd2.smooth);
+    } else if (phase == 13 || phase == 14) {
+        if (phase == 13) {
+            memp_write16(ND2_BASE + 0x300000, 0x83e0);
+            memp_write32(ND2_CONTROL + 0x38, ND2_1555_ON);
+            VERIFY(memp_read32(ND2_CONTROL + 0x3c) == ND2_OK);
+        }
+        VERIFY(rs_nd2.argb1555 && memp_read16(ND2_BASE + 0x300000) == 0x83e0);
     } else if (phase == 7 || phase == 8) {
         if (phase == 7) {
             memp_write32(ND2_CONTROL + ND2_SWAP_CONTROL, ND2_HISTORY_START);
