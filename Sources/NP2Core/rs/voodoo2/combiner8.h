@@ -19,6 +19,20 @@
 #define TEX_NO_FMA
 #endif
 RS8_COMBINE_CODE(
+// At five-bit texture precision compare the filtered alpha directly
+// with the normalized reference. Use the same scale as unpacked ARGB,
+// so that all 256 byte values still pass EQUAL against themselves.
+static inline unsigned rs8_alpha_test(unsigned op, float alpha, unsigned ref, unsigned five_bits)
+{
+    TEX_NO_FMA
+    if (five_bits) {
+        float limit = (float)ref * (1.f / 255.f);
+        return (op - 1u) & (alpha < limit ? 1u : alpha == limit ? 2u : 4u);
+    }
+    unsigned a = (unsigned)(alpha * 255.f + .5f);
+    return (op - 1u) & (a < ref ? 1u : a == ref ? 2u : 4u);
+}
+
 static inline RS8Color rs8_arg(unsigned arg, RS8Color diffuse, RS8Color current, RS8Color texel,
                                RS8Color factor, RS8Color second, RS8Color temp, RS8Color stageColor)
 {

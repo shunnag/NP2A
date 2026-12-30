@@ -339,32 +339,34 @@ static inline void rs8_reverse(RS8Vertex *v, RS8PSUV *attr)
 // Chosen by the owner at reset, before any workers can receive draws.
 // The optional grid is only used for filled RS-GPU triangles.
 static bool rs8_four_bit_grid;
-static bool rs8_legacy_mips;
+static bool rs8_legacy_mips, rs8_legacy_filter;
 
-// Select the legacy footprint only for ordinary fixed-function textures
-// with discrete mip levels. Mixed min/mag modes, bump mapping, Glide LOD
-// rules and explicit shader derivatives retain their usual gradients.
-static inline unsigned rs8_legacy_extent(const RS8Target *r)
+// Only ordinary fixed-function textures with no mip blending are
+// eligible. Select the mip footprint and bilinear weights independently.
+static inline unsigned rs8_fixed_sampling(const RS8Target *r)
 {
-    if (!rs8_legacy_mips || r->chip || r->sprite) return 0;
+    if ((!rs8_legacy_mips && !rs8_legacy_filter) || r->chip || r->sprite) return 0;
     const RS8Packet *q = r->q;
     if (q->primitive == RS8_POINTS || rs8_is_line(q->primitive) || q->style.cull == RS8_SMOOTH_CULL) return 0;
-    bool mip = false;
+    bool mip = false, linear = false;
     for (unsigned i = 0; i < 3; ++i) {
         const RS8Layer *layer = i == 1 ? &r->next : &r->third;
         const RS8Image *image = i ? &layer->image : &q->image;
         const RS8Stage *s = i ? &layer->stage : &q->style.stage;
         if (!image->levels) continue;
         if (rs8_bump(s->color) || s->min != s->mag || s->min > 2 || (s->v & RS8_GLIDE_MIP_BITS)) return 0;
+        if (s->min == 2) linear = true;
         if (image->levels > 1 && (s->mip & 3) > 1) {
             if ((s->mip & 3) != 2) return 0;
             mip = true;
         }
     }
-    return mip ? q->width | (q->height << 16) : 0;
+    _Static_assert(RS8_ROWS < 32768, "packed sampling flags");
+    unsigned extent = mip && rs8_legacy_mips ? q->width | (q->height << 16) : 0;
+    return linear && rs8_legacy_filter ? extent | RS8_FILTER_5 : extent;
 }
 
-static inline bool rs8_use_legacy_mips(const char *option)
+static inline bool rs8_legacy_option(const char *option)
 {
     return option && !strcmp(option, "legacy");
 }
@@ -652,9 +654,10 @@ static inline RS8Basis rs8_basis(const RS8Vertex *v, float inverse, bool smooth)
 }
 
 static inline RS8Color rs8_layer_filter(const uint8_t *ram, const RS8Image *im, const RS8Stage *s,
-                                        RS8UV uv, float lod, const RS8Vertex *v, RS8Color step, unsigned layer, bool sprite)
+                                        RS8UV uv, float lod, const RS8Vertex *v, RS8Color step, unsigned layer,
+                                        bool sprite, bool five_bits)
 {
-    if (s->min <= 3) return rs8_filter(ram, im, s, uv, lod);
+    if (s->min <= 3) return rs8_filter_texture(ram, im, s, uv, lod, five_bits);
     RS8Color g = sprite ? rs8_sprite_gradient(v->u2) :
                          rs8_quad_gradient(step, rs8_uv(v, layer), rs8_uv(v+1, layer), rs8_uv(v+2, layer));
     return rs8_filter_grad(ram, im, s, uv, lod, g, 0.f);
@@ -791,7 +794,9 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
     bool alpha_uv = affine && s->test && !ps && s->cull != RS8_SMOOTH_CULL &&
                     rs8_active(&q->image) && s->stage.color != 1;
     RS8Basis basis = rs8_basis(v, inverse * RS8_UNIT_AREA, s->cull == RS8_SMOOTH_CULL);
-    unsigned extent = ps ? 0 : rs8_legacy_extent(r);
+    unsigned sampling = ps ? 0 : rs8_fixed_sampling(r);
+    unsigned extent = rs8_mip_extent(sampling);
+    bool five_bits = (sampling & RS8_FILTER_5) != 0;
     RS8UV anchor = {v[0].x, v[0].y};
     unsigned origin = extent && !affine ? rs8_legacy_origin(anchor, (RS8UV){v[1].x, v[1].y},
                                                             (RS8UV){v[2].x, v[2].y}, extent) : 0;
@@ -977,7 +982,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 RS8Color diffuse = src, factor = rs8_rgba(s->factor), temp = 0.f;
                 if (vary0) lod = rs8_layer_lod(&q->image, v, step, 0, extent);
                 RS8Color t = rs8_layer_filter(r->ram, &q->image, &s->stage, location.xy,
-                                              rs8_mip_lod(s->stage.v, lod, rs8_phase(x, y)), v, step, 0, r->sprite);
+                                              rs8_mip_lod(s->stage.v, lod, rs8_phase(x, y)), v, step, 0, r->sprite, five_bits);
                 float light = 1;
                 if (rs8_bump(s->stage.color))
                     location.zw = rs8_perturb(location.zw, t, r->bump, s->stage.color, &light);
@@ -987,7 +992,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     RS8Color other = bump1 ?
                         rs8_bump_filter(r, v, step, 0, x, y, location.xy, t, lod, location.zw) :
                         rs8_layer_filter(r->ram, &next->image, &next->stage, location.zw,
-                                         rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)), v, step, 1, false);
+                                         rs8_mip_lod(next->stage.v, lod1, rs8_phase(x, y)), v, step, 1, false, five_bits);
                     other.xyz *= light;
                     bool bump = rs8_bump(next->stage.color);
                     if (!bump) src = rs8_cascade(next->stage, factor, diffuse, src, other, second, &temp,
@@ -1002,7 +1007,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                         if (vary2) lod2 = rs8_layer_lod(&last->image, v, step, 2, extent);
                         RS8Color tex = bump2 ?
                             rs8_bump_filter(r, v, step, 1, x, y, location.zw, other, lod1, tc) :
-                            rs8_layer_filter(r->ram, &last->image, &last->stage, tc, lod2, v, step, 2, false);
+                            rs8_layer_filter(r->ram, &last->image, &last->stage, tc, lod2, v, step, 2, false, five_bits);
                         tex.xyz *= light;
                         src = rs8_cascade(last->stage, factor, diffuse, src, tex, second, &temp,
                                           last->image.levels ? rs8_premod(next->stage) : 0u);
@@ -1014,7 +1019,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 if (r->multiple) for (unsigned k = 0; k < RS8_TARGET_COUNT-1; ++k)
                     if (written & (2u << k)) targets[k].w *= coverage;
             }
-            if (s->test && !rs8_compare(s->compare, (unsigned)(rs8_normalize(src).w * 255.f + .5f), s->reference)) {
+            if (s->test && !rs8_alpha_test(s->compare, rs8_normalize(src).w, s->reference, five_bits)) {
                 ++alpha;
                 continue;
             }

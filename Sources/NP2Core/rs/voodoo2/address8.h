@@ -4,10 +4,30 @@
 #ifndef RS8_ADDRESS_CODE
 #define RS8_ADDRESS_CODE(...) __VA_ARGS__
 #define RS8_FLOOR floorf
+#define RS8_NEAREST_EVEN __builtin_roundevenf
 #else
 #define RS8_FLOOR metal::floor
+#define RS8_NEAREST_EVEN metal::rint
 #endif
 RS8_ADDRESS_CODE(
+// The fixed-function material packs a target extent for discrete
+// mip selection. Its high bit independently selects five-bit weights.
+// Generated sprite coordinates use the sentinel 1 and no extent.
+enum { RS8_FILTER_5 = 0x80000000u };
+static inline unsigned rs8_mip_extent(unsigned sampling)
+{
+    unsigned size = sampling & ~RS8_FILTER_5;
+    return size > 1 ? size : 0;
+}
+
+// Round in texel units at the chosen level, after the half-texel
+// shift. At a carry, address the next tap using the original wrap
+// mode. Negative repeats and half steps use the same rule as positives.
+static inline float rs8_five_bit_position(float pos)
+{
+    return RS8_NEAREST_EVEN(pos * 32.f) * (1.f / 32.f);
+}
+
 static inline unsigned rs8_border(unsigned u, unsigned v)
 {
     return (u >> 16) | (v & 0xffff0000u);
@@ -42,5 +62,6 @@ static inline int rs8_wrap(int i, int n, unsigned mode)
     return i < n ? i : period - i - 1;
 }
 )
+#undef RS8_NEAREST_EVEN
 #undef RS8_FLOOR
 #undef RS8_ADDRESS_CODE

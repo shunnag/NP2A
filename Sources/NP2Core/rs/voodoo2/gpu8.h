@@ -63,7 +63,8 @@ typedef struct {
     // Host-only sampler hint. Never populated from the wire packet.
     // RS8_DXT5_XY needs only T0.xy and can use the clipped vertex cache.
     // Fixed sampling is zero normally, one for generated sprite UVs,
-    // or the packed target width and height for legacy mip selection.
+    // or the target extent for legacy mip selection with a separate
+    // high bit for five-bit bilinear weights.
     union { unsigned direct_dxt5; unsigned fixed_sampling; };
     RS8Output9 output;
     RS8Depth9 depth;

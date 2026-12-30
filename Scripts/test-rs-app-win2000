@@ -2011,6 +2011,11 @@ def check_subpixel_grid(log, bits):
     print(f"RS-GPU triangle vertices: 1/{1 << bits} pixel")
 
 
+def check_texture_filter(log, mode):
+    check_gpu_option(log, "texture_filter", mode, "texture filter")
+    print(f"RS-GPU texture filter: {mode}")
+
+
 def check_mip_lod(log, mode):
     check_gpu_option(log, "mip_lod", mode, "mip selection")
     print(f"RS-GPU mip selection: {mode}")
@@ -2123,6 +2128,8 @@ def playback(args, binary, path, profile=None):
         env["NP2A_RS_GPU_SUBPIXEL"] = str(args.subpixel_bits)
     if args.mip_lod is not None:
         env["NP2A_RS_GPU_LOD"] = args.mip_lod
+    if args.texture_filter is not None:
+        env["NP2A_RS_GPU_FILTER"] = args.texture_filter
     if not args.defaults:
         env.update(NP2A_RS_ENGINE=args.mode, NP2A_RS_SMP="auto")
     if args.trace_pacing:
@@ -2157,6 +2164,8 @@ def playback(args, binary, path, profile=None):
         check_subpixel_grid(path / "log", args.subpixel_bits)
     if args.mip_lod is not None:
         check_mip_lod(path / "log", args.mip_lod)
+    if args.texture_filter is not None:
+        check_texture_filter(path / "log", args.texture_filter)
     if args.playback_timeout is not None:
         require(r.get("playbackLimitSeconds") == args.playback_timeout, "Unexpected app playback deadline")
     require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
@@ -2659,6 +2668,8 @@ def options(argv=None, *, training=False):
                            const=mode, help=description)
     p.add_argument("--rsdx8-sw", action="store_true",
                    help="use software vertex processing for a supported Direct3D 8 scene")
+    p.add_argument("--texture-filter", choices=("standard", "legacy"),
+                   help="set and verify RS-GPU fixed-function bilinear weights and alpha testing")
     p.add_argument("--mip-lod", choices=("standard", "legacy"),
                    help="set and verify RS-GPU fixed-function mip selection")
     p.add_argument("--subpixel-bits", type=int, choices=(4, 8),
@@ -2883,6 +2894,8 @@ def options(argv=None, *, training=False):
         p.error("--flips requires --display rs-gpu on a single build")
     if (args.rsdx8_mode == "aawin" or args.rsdx9_aawin) and (args.flips or args.gpu_log):
         p.error("Windowed AA uses blits. Omit --flips and --gpu-log for windowed AA tests")
+    if args.texture_filter is not None and args.display != "rs-gpu":
+        p.error("--texture-filter requires --display rs-gpu")
     if args.mip_lod is not None and args.display != "rs-gpu":
         p.error("--mip-lod requires --display rs-gpu")
     if args.subpixel_bits is not None and args.display != "rs-gpu":

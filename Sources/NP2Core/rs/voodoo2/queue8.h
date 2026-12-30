@@ -532,8 +532,8 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
     unsigned index = a->materials++;
     RS8Material *m = a->map.materials + index;
     m->program = 0;
-    unsigned extent = rs8_legacy_extent(r);
-    m->fixed_sampling = r->sprite ? 1 : extent;
+    m->fixed_sampling = r->sprite ? 1 : rs8_fixed_sampling(r);
+    unsigned extent = rs8_mip_extent(m->fixed_sampling);
     m->first = b->faces;
     rs8_mesh_draws[index].count = 0;
     rs8_mesh_draws[index].scissor = r->scissor;

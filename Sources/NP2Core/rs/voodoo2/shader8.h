@@ -201,9 +201,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
     template<class I, class S>
     inline float4 fetchMip(device const uchar *ram, I &im, S &state,
-                           float2 uv, uint level, bool linear) {
+                           float2 uv, uint level, bool linear, bool fiveBits = false) {
         int2 dim = max(int2(im.width, im.height) >> level, int2(1));
         float2 pos = uv * float2(dim) - (linear ? 0.5f : 0.0f);
+        if (linear && fiveBits)
+            pos = float2(rs8_five_bit_position(pos.x), rs8_five_bit_position(pos.y));
         int2 p = int2(floor(pos));
         bool full = (im.width | im.height) >= 4096;
         uint pitch = imagePitch(im, level);
@@ -226,26 +228,27 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         return a + (b - a) * t.y;
     }
     template<class I, class S>
-    inline float4 filterMip(device const uchar *ram, I &im, S &state, float2 uv, RS8Mip p) {
+    inline float4 filterMip(device const uchar *ram, I &im, S &state, float2 uv, RS8Mip p,
+                            bool fiveBits = false) {
         if (abs(uv.x) >= 2048.0f) uv.x = rs8_reduce(uv.x, state.u);
         if (abs(uv.y) >= 2048.0f) uv.y = rs8_reduce(uv.y, state.v);
-        float4 a = fetchMip(ram, im, state, uv, p.level, p.linear != 0);
+        float4 a = fetchMip(ram, im, state, uv, p.level, p.linear != 0, fiveBits);
         if (p.fraction == 0.f) return a;
-        return a + (fetchMip(ram, im, state, uv, p.level + 1, p.linear != 0) - a) * p.fraction;
+        return a + (fetchMip(ram, im, state, uv, p.level + 1, p.linear != 0, fiveBits) - a) * p.fraction;
     }
     template<class I, class S>
     inline float4 filtered(device const uchar *ram, I &im, S &state,
-                           float2 uv, float lod) {
+                           float2 uv, float lod, bool fiveBits = false) {
         if (!im.levels) return float4(0);
         if (tintARGB || directDXT5) {
             if (abs(uv.x) >= 2048.f) uv.x -= floor(uv.x);
             if (abs(uv.y) >= 2048.f) uv.y -= floor(uv.y);
             uint level = lod > 0.f ? uint(min(lod, float(im.levels - 1)) + 0.5f) : 0u;
-            return fetchMip(ram, im, state, uv, level, true);
+            return fetchMip(ram, im, state, uv, level, true, fiveBits);
         }
         RS8Mip p = rs8_choose_mip(state.u, state.v, state.mip, state.minFilter, state.mag,
                                   levelZero ? 0u : im.levels - 1, lod);
-        float4 value = filterMip(ram, im, state, uv, p);
+        float4 value = filterMip(ram, im, state, uv, p, fiveBits);
         return extendedFormat ? rs8_complete_sample(im.format, value) : value;
     }
 
@@ -322,7 +325,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     MSL8(
     template<class I, class S>
     inline float4 filteredGrad(device const uchar *ram, I &im, S &s, float2 uv, float lod,
-                               float4 gradient, float bias = 0.f) {
+                               float4 gradient, float bias = 0.f, bool fiveBits = false) {
         if (!tintARGB && !directDXT5 && s.minFilter > 3 && im.levels) {
             RS8AnisoSpan span = rs8_aniso_span(gradient, im.width, im.height, s.minFilter - 2);
             if (span.taps > 1) {
@@ -331,7 +334,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 return extendedFormat ? rs8_complete_sample(im.format, value) : value;
             }
         }
-        return filtered(ram, im, s, uv, lod + bias);
+        return filtered(ram, im, s, uv, lod + bias, fiveBits);
     }
     )
 #define RS8_PIXEL_CODE(...) MSL8(__VA_ARGS__)
@@ -626,10 +629,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 bool vary1 = !baseOnly && !tintARGB && varyingLod(m.second, m.t1);
                 bool vary2 = !baseOnly && !tintARGB && varyingLod(m.third, m.t2);
                 if (vary0 || vary1 || vary2) {
-                    bool legacy = !m.program && m.direct > 1;
+                    bool legacy = !m.program && rs8_mip_extent(m.direct);
                     if (legacy) {
                         float2 a(v[0].x, v[0].y), b(v[1].x, v[1].y), c(v[2].x, v[2].y);
-                        uint origin = rs8_legacy_origin(a, b, c, m.direct);
+                        uint origin = rs8_legacy_origin(a, b, c, rs8_mip_extent(m.direct));
                         step = rs8_coarse_steps(origin, xy.x, xy.y, a, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
                                                 basis.x1, basis.y1, basis.x2, basis.y2, basis.inverse);
                     } else step = projectedSteps(f, w, xy, basis);
@@ -678,7 +681,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 uv.zw = rs8_constant_uv(uv.zw, float2(v[0].u1, v[0].v1), float2(v[1].u1, v[1].v1),
                                         float2(v[2].u1, v[2].v1));
             float4 diffuse = src, factor = rgba(s.factor), temp = 0.f;
-            float4 t = filteredGrad(ram, m.image, s.t, uv.xy, rs8_mip_lod(s.t.v, lod, rs8_phase(xy.x, xy.y)), g0);
+            bool fiveBits = !m.program && (m.direct & RS8_FILTER_5);
+            float4 t = filteredGrad(ram, m.image, s.t, uv.xy,
+                                    rs8_mip_lod(s.t.v, lod, rs8_phase(xy.x, xy.y)), g0, 0.f, fiveBits);
             float light = 1.0f;
             if (tintARGB) {
                 src = t * diffuse;
@@ -695,7 +700,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             } else src = rs8_cascade(s.t, factor, diffuse, src, t, second, &temp, 0);
             if (!baseOnly && !tintARGB && activeStage(m.second)) {
                 float4 other = filteredGrad(ram, m.second, m.t1, uv.zw,
-                                            rs8_mip_lod(m.t1.v, lod1, rs8_phase(xy.x, xy.y)), g1);
+                                            rs8_mip_lod(m.t1.v, lod1, rs8_phase(xy.x, xy.y)), g1, 0.f, fiveBits);
                 other.rgb *= light;
                 bool bump = m.t1.color == 22 || m.t1.color == 23;
                 if (!bump) src = rs8_cascade(m.t1, factor, diffuse, src, other, second, &temp,
@@ -727,7 +732,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                         tc.y += other.x * m.bump[1] + other.y * m.bump[3];
                         if (m.t1.color == 23) light = saturate(other.z * m.bump[4] + m.bump[5]);
                     }
-                    float4 tex = filteredGrad(ram, m.third, m.t2, tc, lod2, g2);
+                    float4 tex = filteredGrad(ram, m.third, m.t2, tc, lod2, g2, 0.f, fiveBits);
                     tex.rgb *= light;
                     src = rs8_cascade(m.t2, factor, diffuse, src, tex, second, &temp,
                                       m.third.levels ? rs8_premod(m.t1) : 0u);
@@ -740,7 +745,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             if (extra) for (uint k = 0; k < 3; ++k)
                 if (written & (2u << k)) extra[k].w *= coverage;
         }
-        if (s.test && !compare(s.cmp, uint(saturate(src.w) * 255.0f + 0.5f), s.reference)) {
+        if (s.test && !rs8_alpha_test(s.cmp, saturate(src.w), s.reference,
+                                      !m.program && (m.direct & RS8_FILTER_5))) {
             return 3;
         }
         uint oldAlpha = 0u, prefog = 0u;

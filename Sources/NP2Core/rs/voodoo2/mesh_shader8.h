@@ -303,7 +303,8 @@
     inline RasterColor meshFinish(constant Material &m, RasterColor pixel, float4 src, float4 second,
                                   float4 position, uint z, uint wide, bool back) {
         constant Style &s = m.s;
-        if (s.test && !compare(s.cmp, uint(src.w * 255.f + .5f), s.reference)) return pixel;
+        if (s.test && !rs8_alpha_test(s.cmp, src.w, s.reference,
+                                      !m.program && (m.direct & RS8_FILTER_5))) return pixel;
         uint depth = pixel.value.y;
         bool visible = finishDepth(m, z, depth, back);
         pixel.value.y = depth;
@@ -335,10 +336,11 @@
         if (diffuseOnly || !activeStage(m.image) || s.t.color == 1) return src;
         float4 factor = rgba(s.factor);
         float4 temp = 0.f;
-        bool legacy = !m.program && m.direct > 1;
+        bool legacy = !m.program && rs8_mip_extent(m.direct);
+        bool fiveBits = !m.program && (m.direct & RS8_FILTER_5);
         float lod1 = vsLod(g.b, m.second, m.t1, legacy), lod2 = vsLod(g.c, m.third, m.t2, legacy);
         float lod = vsLod(g.a, m.image, s.t, legacy);
-        float4 t = filteredGrad(ram, m.image, s.t, uv, lod, g.a);
+        float4 t = filteredGrad(ram, m.image, s.t, uv, lod, g.a, 0.f, fiveBits);
         if (tintARGB) {
             float4 c = t * diffuse;
             if (s.t.alpha == 2) c.w = t.w;
@@ -355,7 +357,7 @@
             if (s.t.color == 23) light = saturate(t.z*m.bump[4] + m.bump[5]);
         } else src = rs8_cascade(s.t, factor, diffuse, src, t, second, &temp, 0);
         if (baseOnly || variant == 6 || !activeStage(m.second)) return src;
-        float4 other = filteredGrad(ram, m.second, m.t1, uv1, lod1, g.b);
+        float4 other = filteredGrad(ram, m.second, m.t1, uv1, lod1, g.b, 0.f, fiveBits);
         other.rgb *= light;
         light = 1.f;
         if (m.t1.color == 22 || m.t1.color == 23) {
@@ -369,7 +371,7 @@
         } else src = rs8_cascade(m.t1, factor, diffuse, src, other, second, &temp,
                                   m.second.levels ? rs8_premod(s.t) : 0u);
         if (activeStage(m.third)) {
-            float4 last = filteredGrad(ram, m.third, m.t2, uv2, lod2, g.c);
+            float4 last = filteredGrad(ram, m.third, m.t2, uv2, lod2, g.c, 0.f, fiveBits);
             last.rgb *= light;
             src = rs8_cascade(m.t2, factor, diffuse, src, last, second, &temp,
                               m.third.levels ? rs8_premod(m.t1) : 0u);

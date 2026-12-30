@@ -343,9 +343,9 @@ static void model_grid_precision(void)
 
 static void model_legacy_mips(void)
 {
-    assert(!rs8_legacy_mips && rs8_use_legacy_mips("legacy"));
-    assert(!rs8_use_legacy_mips(NULL) && !rs8_use_legacy_mips("") &&
-           !rs8_use_legacy_mips("standard") && !rs8_use_legacy_mips("legacy1"));
+    assert(!rs8_legacy_mips && rs8_legacy_option("legacy"));
+    assert(!rs8_legacy_option(NULL) && !rs8_legacy_option("") &&
+           !rs8_legacy_option("standard") && !rs8_legacy_option("legacy1"));
     assert(rs8_legacy_length((RS8UV){-32, 16}) == 37.5f);
     assert(rs8_legacy_length((RS8UV){16, -32}) == 37.5f);
     assert(rs8_legacy_lod((RS8Color){0,0,0,0}, 4, 8) < -100);
@@ -387,36 +387,65 @@ static void model_legacy_mips(void)
     RS8Packet q = {.width=1024, .height=768, .primitive=RS8_SINGLE, .style={.stage=stage},
                    .image={.levels=4}};
     RS8Target r = {.q=&q};
-    assert(!rs8_legacy_extent(&r));
+    assert(!rs8_fixed_sampling(&r));
     rs8_legacy_mips = true;
     unsigned extent = 1024 | 768u<<16;
-    assert(rs8_legacy_extent(&r)==extent);
+    assert(rs8_fixed_sampling(&r)==extent);
     q.image.levels=1;
-    assert(!rs8_legacy_extent(&r));
+    assert(!rs8_fixed_sampling(&r));
     r.next=(RS8Layer){.stage=stage, .image={.levels=2}};
-    assert(rs8_legacy_extent(&r)==extent);
+    assert(rs8_fixed_sampling(&r)==extent);
     r.third=r.next;
     r.third.stage.mip=3;
-    assert(!rs8_legacy_extent(&r));
+    assert(!rs8_fixed_sampling(&r));
     r.third=r.next;
     q.style.stage.color=RS8_BUMP;
-    assert(!rs8_legacy_extent(&r));
+    assert(!rs8_fixed_sampling(&r));
     q.style.stage=stage;
     q.style.stage.min=1;
-    assert(!rs8_legacy_extent(&r));
+    assert(!rs8_fixed_sampling(&r));
     q.style.stage=stage;
     r.next.stage.v=RS8_MIP_DITHER;
-    assert(!rs8_legacy_extent(&r));
+    assert(!rs8_fixed_sampling(&r));
     r.next.stage.v=RS8_MIP_FLOOR;
-    assert(!rs8_legacy_extent(&r));
+    assert(!rs8_fixed_sampling(&r));
     r.next.stage=stage;
     q.primitive=RS8_POINTS;
-    assert(!rs8_legacy_extent(&r));
+    assert(!rs8_fixed_sampling(&r));
     q.primitive=RS8_LINES;
-    assert(!rs8_legacy_extent(&r));
+    assert(!rs8_fixed_sampling(&r));
     q.primitive=RS8_SINGLE;
-    assert(rs8_legacy_extent(&r)==extent);
+    assert(rs8_fixed_sampling(&r)==extent);
+    assert(!rs8_legacy_filter);
+    rs8_legacy_filter = true;
+    unsigned both = rs8_fixed_sampling(&r);
+    assert(both == (extent | RS8_FILTER_5) && rs8_mip_extent(both) == extent);
     rs8_legacy_mips = false;
+    assert(rs8_fixed_sampling(&r) == RS8_FILTER_5);
+    assert(!rs8_mip_extent(0) && !rs8_mip_extent(1) && !rs8_mip_extent(RS8_FILTER_5));
+    r.next.stage.v = RS8_MIP_FLOOR;
+    assert(!rs8_fixed_sampling(&r));
+    r.next.stage = stage;
+    r.third.stage.mip = 3;
+    assert(!rs8_fixed_sampling(&r));
+    r.third.stage = stage;
+    r.sprite = true;
+    assert(!rs8_fixed_sampling(&r));
+    rs8_legacy_filter = false;
+    for (int i = -64; i <= 64; ++i) {
+        float tie = (2*i+1) / 64.f;
+        assert(rs8_five_bit_position(tie) == (i + (i&1)) / 32.f);
+        assert(rs8_five_bit_position(nextafterf(tie, -INFINITY)) == i / 32.f);
+        assert(rs8_five_bit_position(nextafterf(tie, INFINITY)) == (i+1) / 32.f);
+    }
+    for (unsigned a = 0; a < 256; ++a) for (unsigned op = 1; op <= 8; ++op) {
+        float value = rs8_rgba(a << 24).w;
+        for (unsigned ref = 0; ref < 256; ++ref) {
+            bool ok = rs8_compare(op, a, ref);
+            assert(!!rs8_alpha_test(op, value, ref, false) == ok);
+            assert(!!rs8_alpha_test(op, value, ref, true) == ok);
+        }
+    }
 }
 
 // D3D lists the outer vertex first on fans, and keeps the leading

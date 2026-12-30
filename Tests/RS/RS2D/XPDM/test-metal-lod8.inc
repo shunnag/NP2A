@@ -196,7 +196,7 @@ static void discrete_mips(unsigned path, bool legacy, bool affine)
     RS8Target target;
     assert(rs8_target(&target, NULL, 1, &d, &q));
     rs8_legacy_mips = legacy;
-    assert(!!rs8_legacy_extent(&target) == legacy);
+    assert(!!rs8_fixed_sampling(&target) == legacy);
     RS8Transform t = {.x=X, .y=Y, .width=W, .height=H, .far_z=0x3f800000};
     for (unsigned i=0; i<4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
     t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
@@ -321,7 +321,8 @@ static void mesh_hidden_texels(bool packed, bool legacy, bool replay)
     RS8Stats before = rs8_stats;
     rs8_four_bit_grid = rs8_legacy_mips = legacy;
     mesh_error = replay;
-    assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+    RS8Second next = {.layer=target.next}, third = {.layer=target.third};
+    assert(rs8_mesh_batch(&d, &target, &t, NULL, NULL, &next, &third));
     assert(rs8_queue.mesh_bytes && rs8_pending());
     rs8_flush();
     mesh_error = rs8_four_bit_grid = rs8_legacy_mips = false;
@@ -348,8 +349,102 @@ static void mesh_hidden_texels(bool packed, bool legacy, bool replay)
     free(d.gpu);
 }
 
+// Sweep -1 .. 1 texels through a two-by-two repeating ramp at exact
+// binary fractions. Red follows U, green follows V, and alpha moves from
+// 126 to 127. Rounding the filtered alpha to a byte would accept a whole
+// half of the ramp at 127. A direct comparison accepts only its endpoint.
+static void filter_ramp(unsigned path, bool legacy, bool alpha, unsigned stages)
+{
+    enum { W = 256, H = 128, Faces = 192 };
+    bool model = path >= 4;
+    if (model && !rs8_metal_alpha_supported()) return;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels=calloc(1, XPDM_BYTES), .page=mesh_page, .context=input,
+             .gpu=calloc(1, ND2_GPU_BYTES)};
+    assert(d.pixels && d.gpu && input && !rs8_pending());
+    RS8Packet q = {.op=RS8_MODEL | RS8_D24S8, .version=RS8_VERSION_XRGB, .size=sizeof q, .cards=1,
+        .width=W, .height=H, .vertices=0x101000, .indices=0x102000, .index_stride=6,
+        .count=model ? Faces : 2, .primitive=RS8_SINGLE, .bytes=80, .stride=20, .fvf=0x102,
+        .style={.z=1, .write_z=1, .compare_z=4, .test=alpha, .compare=7, .reference=127,
+                .cull=1, .shade=2, .stage={.color=2, .color1=2, .alpha=2, .alpha1=2,
+                                          .u=1, .v=1, .min=2, .mag=2, .mip=2}},
+        .image={.width=2, .height=2, .format=RS8_8888}};
+    assert(rs8_append_level(&q.image, XPDM_HEAP, 8));
+    unsigned colors[] = {0x7e000040, 0x7fff0040, 0x7e00ff40, 0x7fffff40};
+    memcpy(d.pixels + XPDM_HEAP/4, colors, sizeof colors);
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    if (stages > 1) target.next = (RS8Layer){.image=q.image, .stage=q.style.stage};
+    if (stages > 2) target.third = target.next;
+    rs8_legacy_filter = legacy;
+    assert(rs8_fixed_sampling(&target) == (legacy ? RS8_FILTER_5 : 0));
+    RS8View view = target.view[0];
+    for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x) {
+        view.xrgb[y*view.stride+x] = 0x143257;
+        view.d24s8[y*view.stride+x] = 0xffffff35;
+    }
+    RS8Transform t = {.width=W, .height=H, .far_z=0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    uint16_t indices[] = {0,1,2, 2,1,3};
+    RS8Vertex v[6];
+    for (unsigned i = 0; i < 6; ++i) {
+        unsigned j = indices[i];
+        float u = (j&1) ? .75f : -.25f, w = (j&2) ? .75f : -.25f;
+        float corner[] = {(j&1) ? 1.f : -1.f, (j&2) ? -1.f : 1.f, .5f, u, w};
+        memcpy(input + 4096 + 20*j, corner, sizeof corner);
+        v[i] = (RS8Vertex){.x=(j&1) ? W : 0, .y=(j&2) ? H : 0, .rw=1, .z=.5f,
+                           .u=u, .v=w, .u1=u, .v1=w, .u2=u, .v2=w};
+    }
+    for (unsigned i = 0; i < Faces/2; ++i)
+        memcpy(input + 8192 + i*sizeof indices, indices, sizeof indices);
+    RS8Stats before = rs8_stats;
+    compute_only = path == 2;
+    fail = path == 3;
+    mesh_error = path == 5;
+    failed = false;
+    if (model) {
+        RS8Second next = {.layer=target.next}, third = {.layer=target.third};
+        assert(rs8_mesh_batch(&d, &target, &t, NULL, NULL, stages > 1 ? &next : NULL,
+                              stages > 2 ? &third : NULL));
+    } else if (path) assert(rs8_enqueue(&target, v));
+    else for (unsigned i = 0; i < 6; i += 3) rs8_triangle(&target, v+i);
+    assert(!!rs8_queue.mesh_bytes == model && rs8_pending() == (path != 0));
+    memset(input, 0xcc, MESH8_DATA);
+    memset(d.pixels + XPDM_HEAP/4, 0xcc, sizeof colors);
+    rs8_flush();
+    assert(failed == fail && rs8_stats.replays == before.replays + (fail || mesh_error));
+    assert(rs8_stats.refused == before.refused && rs8_stats.object_draws == before.object_draws + (path == 4));
+    compute_only = fail = mesh_error = rs8_legacy_filter = false;
+    unsigned errors = 0;
+    for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+        unsigned at = y*view.stride+x;
+        // Independently snap in units of 1/128, with even midpoint ties.
+        unsigned a = abs(x-W/2), b = 2*abs(y-H/2);
+        if (legacy) {
+            a = (a + 1 + ((a >> 2) & 1)) & ~3u;
+            b = (b + 1 + ((b >> 2) & 1)) & ~3u;
+        }
+        bool pass = !alpha || a >= (legacy ? 128u : 64u);
+        unsigned red = (a*255 + 64) >> 7, green = (b*255 + 64) >> 7;
+        unsigned pixel = pass ? (red << 16) | (green << 8) | 0x40 : 0x143257;
+        unsigned depth = pass ? 0x80000035 : 0xffffff35;
+        unsigned got = view.xrgb[at] & 0xffffff;
+        if (got == pixel && view.d24s8[at] == depth) continue;
+        if (!errors++) fprintf(stderr, "ramp %u legacy %d alpha %d layers %u (%d,%d) %06x/%08x expected %06x/%08x\n",
+                              path, legacy, alpha, stages, x, y, got, view.d24s8[at], pixel, depth);
+    }
+    assert(!errors);
+    free(d.gpu); free(d.pixels); free(input);
+}
+
 static void check_discrete_mips(void)
 {
+    for (unsigned path = 0; path < 6; ++path) {
+        for (unsigned mode = 0; mode < 4; ++mode) filter_ramp(path, mode & 1, mode & 2, 1);
+        filter_ramp(path, true, false, 2);
+        filter_ramp(path, true, true, 3);
+    }
+    puts("RS-GPU texture weights: wrap, ties, 1-3 layers, filtered alpha and D24S8 exact");
     for (unsigned path=0; path<6; ++path)
         for (unsigned mode=0; mode<4; ++mode) discrete_mips(path, mode&1, mode&2);
     discrete_mips(6, true, false);

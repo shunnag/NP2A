@@ -165,15 +165,16 @@ static __attribute__((noinline)) RS8Color rs8_blocks(const uint8_t *p, unsigned 
     return a + (b - a) * sy;
 }
 
-static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const RS8Stage *stage,
-                                  RS8UV uv, unsigned level,
-                                  bool linear)
+static inline RS8Color rs8_sample_at(const uint8_t *ram, const RS8Image *m, const RS8Stage *stage,
+                                     RS8UV uv, unsigned level, bool linear, bool five_bits)
 {
 #pragma clang fp contract(off)
     int w = (int)(m->width >> level), h = (int)(m->height >> level);
     if (!w) w = 1;
     if (!h) h = 1;
     RS8UV pos = uv * (RS8UV){(float)w, (float)h} - (linear ? 0.5f : 0.f);
+    if (linear && five_bits)
+        pos = (RS8UV){rs8_five_bit_position(pos.x), rs8_five_bit_position(pos.y)};
     int x = (int)floorf(pos.x), y = (int)floorf(pos.y);
     unsigned step = rs8_pixel_bytes(m->format), pitch = rs8_pitch_at(m, level);
     const uint8_t *p = ram + rs8_offset_at(m, level);
@@ -193,8 +194,14 @@ static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const R
     return top + (bottom - top) * sy;
 }
 
-static inline RS8Color rs8_filter_mip(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
-                                      RS8UV uv, RS8Mip p)
+static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
+                                  RS8UV uv, unsigned level, bool linear)
+{
+    return rs8_sample_at(ram, m, s, uv, level, linear, false);
+}
+
+static inline RS8Color rs8_filter_levels(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
+                                         RS8UV uv, RS8Mip p, bool five_bits)
 {
 #pragma clang fp contract(off)
     // At 2048 repeats of a 4096-wide texture the float texel offset
@@ -203,17 +210,29 @@ static inline RS8Color rs8_filter_mip(const uint8_t *ram, const RS8Image *m, con
     // keeps the integer conversion in range for far larger coordinates.
     if (fabsf(uv.x) >= 2048.f) uv.x = rs8_reduce(uv.x, s->u);
     if (fabsf(uv.y) >= 2048.f) uv.y = rs8_reduce(uv.y, s->v);
-    RS8Color a = rs8_sample(ram, m, s, uv, p.level, p.linear);
+    RS8Color a = rs8_sample_at(ram, m, s, uv, p.level, p.linear, five_bits);
     if (!p.fraction) return a;
-    return a + (rs8_sample(ram, m, s, uv, p.level + 1, p.linear) - a) * p.fraction;
+    return a + (rs8_sample_at(ram, m, s, uv, p.level + 1, p.linear, five_bits) - a) * p.fraction;
+}
+
+static inline RS8Color rs8_filter_mip(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
+                                      RS8UV uv, RS8Mip p)
+{
+    return rs8_filter_levels(ram, m, s, uv, p, false);
+}
+
+static inline RS8Color rs8_filter_texture(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
+                                          RS8UV uv, float lod, bool five_bits)
+{
+    if (!m->levels) return (RS8Color)0.f;
+    RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, m->levels - 1, lod);
+    return rs8_complete_sample(m->format, rs8_filter_levels(ram, m, s, uv, p, five_bits));
 }
 
 static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
                                   RS8UV uv, float lod)
 {
-    if (!m->levels) return (RS8Color)0.f;
-    RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, m->levels - 1, lod);
-    return rs8_complete_sample(m->format, rs8_filter_mip(ram, m, s, uv, p));
+    return rs8_filter_texture(ram, m, s, uv, lod, false);
 }
 
 #include "combiner8.h"

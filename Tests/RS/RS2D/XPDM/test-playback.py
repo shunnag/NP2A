@@ -1473,26 +1473,30 @@ with TemporaryDirectory() as folder:
                                         b"require --rsdx8-fd" in bad.stderr), bad.stderr
     default = app["options"](base_args)
     assert default.subpixel_bits is None
-    assert default.mip_lod is None
-    mip_log = log.with_suffix(".mip.log")
-    for mode, other in (("standard", "legacy"), ("legacy", "standard")):
-        args = app["options"]([*base_args, "--mip-lod", mode, "--subpixel-bits", "4"])
-        assert args.mip_lod == mode and args.subpixel_bits == 4
-        line = f"RS-GPU mip_lod={mode}\n".encode("ascii")
-        mip_log.write_bytes(b"other output\n" + line * 2)
-        app["check_mip_lod"](mip_log, mode)
-        for payload in (b"", line + f"RS-GPU mip_lod={other}\n".encode("ascii")):
-            mip_log.write_bytes(payload)
-            try:
-                app["check_mip_lod"](mip_log, mode)
-            except SystemExit as error:
-                assert "mip selection" in str(error)
-            else:
-                raise AssertionError("unconfirmed mip selection")
-    for invalid in ([*window_args, "--mip-lod", "unknown"],
-                    ["--disk", str(dummy), "--display", "native", "--mip-lod", "legacy"]):
-        bad = subprocess.run([*cmd[:2], *invalid], capture_output=True)
-        assert bad.returncode == 2 and b"--mip-lod" in bad.stderr
+    assert default.mip_lod is None and default.texture_filter is None
+    sample_log = log.with_suffix(".sample.log")
+    for key, label in (("mip_lod", "mip selection"), ("texture_filter", "texture filter")):
+        flag = "--" + key.replace("_", "-")
+        for mode, other in (("standard", "legacy"), ("legacy", "standard")):
+            args = app["options"]([*base_args, flag, mode, "--subpixel-bits", "4"])
+            assert getattr(args, key) == mode and args.subpixel_bits == 4
+            line = f"RS-GPU {key}={mode}\n".encode("ascii")
+            sample_log.write_bytes(b"other output\n" + line * 2)
+            app["check_" + key](sample_log, mode)
+            for payload in (b"", line + f"RS-GPU {key}={other}\n".encode("ascii")):
+                sample_log.write_bytes(payload)
+                try:
+                    app["check_" + key](sample_log, mode)
+                except SystemExit as error:
+                    assert label in str(error)
+                else:
+                    raise AssertionError(f"unconfirmed {label}")
+        for invalid in ([*window_args, flag, "unknown"],
+                        ["--disk", str(dummy), "--display", "native", flag, "legacy"]):
+            bad = subprocess.run([*cmd[:2], *invalid], capture_output=True)
+            assert bad.returncode == 2 and flag.encode("ascii") in bad.stderr
+    args = app["options"]([*base_args, "--texture-filter", "legacy", "--mip-lod", "standard"])
+    assert args.texture_filter == "legacy" and args.mip_lod == "standard"
     grid_log = log.with_suffix(".grid.log")
     for bits in (4, 8):
         args = app["options"]([*base_args, "--subpixel-bits", str(bits)])

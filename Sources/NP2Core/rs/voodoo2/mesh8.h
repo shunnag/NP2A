@@ -178,10 +178,10 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     RS8Queue *a = &rs8_queue;
     if (!a->mesh_bytes && !rs8_metal_mesh_map(&rs8_mesh_arena)) return false;
     if (binding && !rs8_mesh_arena.programs) return false;
-    // Both triangle-relative mip selection and colour at the pixel centre
-    // on shifted passes need the projected corners. Without the cache,
-    // project these faces first and use the ordinary triangle queue.
-    bool needs_cache = !ps && rs8_legacy_extent(target);
+    // Legacy sampling and colour at the pixel centre on shifted passes
+    // need projected corners. Without the cache, project these faces
+    // first and use the ordinary triangle queue.
+    bool needs_cache = !ps && rs8_fixed_sampling(target);
     if (!needs_cache && !ps20 && target->aa && !(target->aa & RS8_AA_CENTER)) {
         if (binding) {
             for (unsigned i = 0; i < vs.count; ++i) {

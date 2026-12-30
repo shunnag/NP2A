@@ -481,10 +481,10 @@
         float4 step = affine ? float4(t.y, -u.y, -t.x, u.x) * (65536.f * inverse) :
             rs8_quad_steps(uint(point.x) >> 8, uint(point.y) >> 8, float4(w, 0.f), rhw, u.x, u.y, t.x, t.y,
                            65536.f * inverse);
-        if (!affine && !m.program && m.direct > 1) {
+        if (!affine && !m.program && rs8_mip_extent(m.direct)) {
             float2 base = float2(a.grid) * (1.f / 256.f);
             uint origin = rs8_legacy_origin(base, float2(first.grid) * (1.f / 256.f),
-                                            float2(last.grid) * (1.f / 256.f), m.direct);
+                                            float2(last.grid) * (1.f / 256.f), rs8_mip_extent(m.direct));
             step = rs8_coarse_steps(origin, uint(point.x) >> 8, uint(point.y) >> 8, base, rhw,
                                     u.x, u.y, t.x, t.y, 65536.f * inverse);
         }
