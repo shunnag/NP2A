@@ -196,10 +196,12 @@ def d3d9_pixels(software):
     rows = list(app["square_rows"](software))
     bottom = bytes.fromhex("00ff00" if software else "ff00ff")
     assert len(rows) == 768 and all(len(row) == 3072 for row in rows)
-    assert rows[18][3*256:] == bytes.fromhex("ffff00") * 768
-    assert rows[19][:6] == bytes.fromhex("0000ff00ffff") and rows[19][3*256:] == bottom*768
-    assert rows[271][3*384:3*400] == bytes.fromhex("0000ff") * 16
-    assert rows[447][3*448:3*640] == bytes.fromhex("ffff00") * 192
+    def bgr(color):
+        return color.to_bytes(3, "little")
+    assert rows[18][3*256:] == bgr(0xffff00) * 768
+    assert rows[19][:6] == bgr(0x0000ff) + bgr(0x00ffff) and rows[19][3*256:] == bottom*768
+    assert rows[271][3*384:3*400] == bgr(0x0000ff) * 16
+    assert rows[447][3*448:3*640] == bgr(0xffff00) * 192
     assert rows[448][3*448:3*640] == bottom*192
     check(rows, software)
     for x, y in ((0,16), (1,18), (255,19), (256,19), (1023,23), (384,256),
@@ -1001,10 +1003,29 @@ def quality_distances():
 quality_distances()
 
 
-def quality_images():
-    def chunk(kind, data):
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+def chunk(kind, data):
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
+
+def square_capture():
+    # Encode the first row of the guest's StretchRect in RGB, independently
+    # of the BGR oracle. Exercise the same PNG decoder as a signed run.
+    rgb = bytes.fromhex("0000ff") + bytes.fromhex("00ffff") * 255 + bytes.fromhex("ffff00") * 768
+    hdr = struct.pack(">IIBBBBB", 1024, 1, 8, 2, 0, 0, 0)
+    with TemporaryDirectory() as folder:
+        path = Path(folder) / "row.png"
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", hdr) +
+                         chunk(b"IDAT", zlib.compress(b"\0" + rgb)) + chunk(b"IEND", b""))
+        row, = app["screen_rows"](path, 1024, 1)
+        for sw in (False, True):
+            assert row == list(app["square_rows"](sw))[16]
+
+
+if sys.platform == "darwin":
+    square_capture()
+
+
+def quality_images():
     def sample(index):
         hdr = struct.pack(">IIBBBBB", 1024, 768, 8, 2, 0, 0, 0)
         pixels = (b"\0" + bytes([index]) * 3072) * 768

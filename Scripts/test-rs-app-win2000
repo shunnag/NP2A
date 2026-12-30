@@ -1432,8 +1432,9 @@ def texcopy_rows(software):
 def square_rows(software):
     # Full-width copy of source rows 764..771 and point-filtered
     # 4:1 sample of the entire target on the final 1024x768 frame.
+    # screen_rows returns BGR bytes from the saved bitmap.
     blue, cyan, yellow, bottom = (bytes.fromhex(s) for s in (
-        "0000ff", "00ffff", "ffff00", "00ff00" if software else "ff00ff"))
+        "ff0000", "ffff00", "00ffff", "00ff00" if software else "ff00ff"))
     for y in range(768):
         row = bytearray(3072)
         if 16 <= y < 24:
