@@ -127,7 +127,7 @@
         if (c.fog_mode) secondary.a = saturate(r[29].x);
         // A NaN position discards its whole primitive in the rasterizer.
         float4 p = all(isfinite(r[28])) ? r[28] : float4(as_type<float>(0x7fc00000u));
-        float rounding = c.truncate_colors ? 0.f : .5f;
+        float rounding = c.legacy_profile ? 0.f : .5f;
         float4 a = floor(saturate(r[31])*255.f + rounding)*(1.f/255.f);
         float4 b = floor(secondary*255.f + rounding)*(1.f/255.f);
         return {p, a, b, a, b,

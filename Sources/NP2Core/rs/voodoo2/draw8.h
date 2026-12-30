@@ -437,6 +437,14 @@ static inline RS8MeshGrid rs8_raster_grid(bool four_bits)
     return (RS8MeshGrid){RS8_GRID, 1.f / RS8_GRID, 1, 3.f / 2048.f};
 }
 
+// A midpoint on the legacy 1/16-pixel grid belongs to the even
+// coordinate. Keep the other grids independent of the guest FP mode.
+static inline float rs8_snap_xy(float x, RS8MeshGrid grid)
+{
+    float scaled = x * grid.scale;
+    return rs8_legacy_profile && grid.step > 1 ? __builtin_roundevenf(scaled) : roundf(scaled);
+}
+
 // Set up interpolation on the same snapped positions as coverage.
 // The attributes belong to the vertices. Moving Z, reciprocal W or UV
 // to compensate for this last fractional step would move the plane a
@@ -454,10 +462,8 @@ static bool rs8_order_corners(const RS8Packet *q, RS8Vertex *v, unsigned *budget
     // its samples, including at the top and left viewport edges.
     int radius = q->preserve_winding & 2 ? 96 : 0;
     for (unsigned i = 0; i < 3; ++i) {
-        // Match the indexed Metal path at half steps, including ties
-        // where the integral part is even.
-        int x = (int)roundf(v[i].x * grid.scale) * grid.step;
-        int y = (int)roundf(v[i].y * grid.scale) * grid.step;
+        int x = (int)rs8_snap_xy(v[i].x, grid) * grid.step;
+        int y = (int)rs8_snap_xy(v[i].y, grid) * grid.step;
         p[i] = (V2Point){x, y};
         if (x / RS8_GRID < left) left = x / RS8_GRID;
         if (y / RS8_GRID < top) top = y / RS8_GRID;

@@ -356,6 +356,39 @@ static void model_grid_precision(void)
     assert(v[0].z == .125f && v[1].z == .25f && v[2].z == .75f);
     assert(rs8_order_face(&q, fine, &budget, &keep, NULL) && keep);
     assert(fine[0].x == -1.f/32 && fine[1].x == 2.f + 1.f/32 && fine[2].y == 3.f - 1.f/32);
+    rs8_configure_raster("legacy", NULL, NULL, NULL);
+    memcpy(v, fine, sizeof v);
+    assert(rs8_face(&q, v, &budget, &keep) && keep);
+    assert(v[0].x == 0 && v[1].x == 2 && v[2].y == 3);
+    for (int i = -32768; i < 32768; ++i) {
+        float tie = (2*i+1) / 32.f;
+        RS8MeshGrid grid = rs8_raster_grid(true);
+        assert(rs8_snap_xy(nextafterf(tie, -INFINITY), grid) == i);
+        assert(rs8_snap_xy(tie, grid) == i + (i & 1));
+        assert(rs8_snap_xy(nextafterf(tie, INFINITY), grid) == i+1);
+    }
+    // A 480-pixel viewport can round to an apparent tie from
+    // either side. Check all possible midpoints against a double sum.
+    unsigned under = 0, over = 0, equal = 0;
+    for (int i = 0; i < 480*16; ++i) {
+        float midpoint = (2*i + 1) / 32.f;
+        float ndc = (midpoint - 240.f) / 240.f;
+        float xy = fmaf(ndc, 240.f, 240.f);
+        double exact = ndc * 240. + 240.;
+        float sample = rs8_viewport_tie(xy, ndc, 1.f, 240.f, 240.f);
+        float want = exact == midpoint ? i + (i & 1) : i + (exact > midpoint);
+        assert(rs8_snap_xy(sample, rs8_raster_grid(true)) == want);
+        if (xy == midpoint) {
+            under += exact < midpoint;
+            over += exact > midpoint;
+            equal += exact == midpoint;
+        }
+    }
+    assert(under && over && equal);
+    rs8_configure_raster("legacy", "8", NULL, NULL);
+    assert(rs8_snap_xy(1.f/512, rs8_raster_grid(false)) == 1);
+    assert(rs8_snap_xy(-1.f/512, rs8_raster_grid(false)) == -1);
+    rs8_configure_raster(NULL, "4", NULL, NULL);
     RS8Vertex thin[3] = {{0}, {.x = 1}, {.y = 1.f/256}};
     unsigned before = budget;
     assert(rs8_face(&q, thin, &budget, &keep) && !keep && budget == before);

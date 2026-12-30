@@ -27,7 +27,7 @@ RS8_MESH_TYPES(
         unsigned lighting, count, local_viewer, normalize_normal;
         unsigned kd, ks, ka, ke;
         unsigned specular_on, fog_mode;
-        unsigned short range_fog, truncate_colors;
+        unsigned short range_fog, legacy_profile;
         unsigned sampled;
     } RS8MeshState;
 )

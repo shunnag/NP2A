@@ -27,7 +27,7 @@ static void rs8_mesh_uniforms_from(RS8MeshState *u, unsigned material, const RS8
         .count = c->lit ? t->count : 0, .local_viewer = t->local_viewer,
         .normalize_normal = t->normalize,
         .specular_on = q->style.specular, .fog_mode = rs8_vertex_fog(q->style.fog) ? t->fog_mode : 0,
-        .range_fog = !!t->range_fog, .truncate_colors = rs8_legacy_profile, .sampled = c->sampled
+        .range_fog = !!t->range_fog, .legacy_profile = rs8_legacy_profile, .sampled = c->sampled
     };
     if (t->color_vertex) {
         unsigned source[] = {0, q->fvf & 64 ? 1u : 0u, q->fvf & 128 ? 2u : 0u};
@@ -242,7 +242,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     if (binding) {
         *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
                            .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog == 1};
-        u->truncate_colors = rs8_legacy_profile;
+        u->legacy_profile = rs8_legacy_profile;
         u->sampled = rs8_mesh_program_coords(ps);
         rs8_mesh_draws[i].program = a->mesh_bytes + 1;
         memcpy(data + a->mesh_bytes, &vs, sizeof vs);

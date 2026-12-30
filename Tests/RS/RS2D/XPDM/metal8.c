@@ -1781,6 +1781,14 @@ int main(void)
     for (unsigned mask = 0; mask < 16; ++mask)
         mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8);
     puts("RS-GPU 1/16 edge ownership, D16 and texture coordinates, 1277952 samples exact");
+    rs8_configure_raster("legacy", NULL, NULL, NULL);
+    for (unsigned mask = 0; mask < 16; ++mask)
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8);
+    rs8_configure_raster("legacy", "8", NULL, NULL);
+    for (unsigned mask = 0; mask < 16; ++mask)
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8);
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
+    puts("RS-GPU legacy 1/16 midpoint ties and 1/256 override, 2031616 samples exact");
     rs8_four_bit_grid = false;
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);

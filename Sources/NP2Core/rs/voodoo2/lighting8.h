@@ -582,6 +582,31 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
 // side, including off-centre viewports. Z and the eye plane never expand.
 static const float rs8_guard = 1.5f;
 
+// The viewport sum can round onto a 1/16-pixel midpoint from
+// either side. At a midpoint, center - xy is exact. Recover the
+// low part of the sum before rounding again. Match meshSnapXY.
+static inline float rs8_viewport_tie(float xy, float p, float w, float scale, float center)
+{
+    float k = xy * 16.f;
+    if (fabsf(k - __builtin_roundevenf(k)) != .5f) return xy;
+    float tail = fmaf(p * (1.f / w), scale, center - xy);
+    return tail == 0.f ? xy : xy + copysignf(1.f / 32.f, tail);
+}
+
+// Only for uncut triangles, after choosing the mip group's origin
+// from unmodified window coordinates. Keep shared vertex caches intact.
+static inline void rs8_viewport_ties(const RS8Context *c, const RS8Clip *clip, RS8Vertex *v)
+{
+    if (!rs8_legacy_profile || !rs8_four_bit_grid) return;
+    const RS8Transform *t = c->t;
+    float sx = .5f * t->width, sy = -.5f * t->height;
+    for (unsigned i = 0; i < 3; ++i) {
+        RS8Vec p = clip[i].p;
+        v[i].x = rs8_viewport_tie(v[i].x, p.x, p.w, sx, t->x + sx);
+        v[i].y = rs8_viewport_tie(v[i].y, p.y, p.w, sy, t->y - sy);
+    }
+}
+
 // Match meshCoverage before generating intersections. Uncut triangles
 // already round to the selected grid in the CPU rasterizer. User planes
 // have no indexed Metal path and must see the original clip position.
@@ -596,7 +621,9 @@ static void rs8_coverage_vertex(RS8Clip *v, const RS8Transform *t, bool four_bit
         float center = i ? t->y - scale : t->x + scale;
         float xy = fmaf(p[i] * rw, scale, center);
         RS8MeshGrid grid = rs8_raster_grid(four_bits);
-        float d = roundf(xy * grid.scale) * grid.inverse - xy;
+        float sample = rs8_legacy_profile && four_bits ?
+                       rs8_viewport_tie(xy, p[i], p.w, scale, center) : xy;
+        float d = rs8_snap_xy(sample, grid) * grid.inverse - xy;
         float shift = d - fminf(grid.tolerance, fmaxf(-grid.tolerance, d));
         v->p[i] = fmaf(shift * (1.f / scale), p.w, p[i]);
     }
@@ -1032,6 +1059,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             }
             bool keep;
             if (span->origins) span->origins[visible] = rs8_projected_origin(q, v);
+            rs8_viewport_ties(ctx, temp[0], v);
             if (!rs8_face(q, v, &budget, &keep)) goto bad;
             visible += keep;
             continue;
@@ -1061,6 +1089,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             for (unsigned k = 0; k < 3; ++k) v[k] = poly[index[k]];
             bool keep;
             if (span->origins) span->origins[visible] = mask ? 0 : rs8_projected_origin(q, v);
+            if (!mask) rs8_viewport_ties(ctx, temp[0], v);
             if (!rs8_order_corners(q, v, &budget, &keep, NULL, index, rs8_four_bit_grid && !mask)) goto bad;
             if (keep && precise && !shape.uniform) {
                 // Parallel spans have no private storage. Retry serially

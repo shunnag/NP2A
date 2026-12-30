@@ -1717,6 +1717,7 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
 {
     typedef struct { float x, y, z; uint32_t color; } Vertex;
     const unsigned N = centred ? 120 : 128, W = 4*N, H = 128;
+    bool previous[128];
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
              .gpu = calloc(1, ND2_GPU_BYTES)};
@@ -1739,6 +1740,15 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
             float u = (4*j + shift*half_step)*(2.f/W) - 1, a = (k & 2) ? 1 : -1;
             if (centred)
                 u = (4*j - W*.5f + (j >= 30 && j < N)*half_step) / (W*.5f);
+            if (!k) {
+                // The draw helper poisons the source buffer. Evaluate
+                // the boundary from the original float before submission.
+                previous[i] = centred ? i >= 30 : i % 7 >= 4;
+                if (rs8_legacy_profile && rs8_four_bit_grid) {
+                    // Integer centres are even on the 1/16-pixel grid.
+                    previous[i] = (1. + (double)u) * (.5 * W) > 4*i + 1./32.;
+                }
+            }
             *v++ = (Vertex){vertical ? a : u, vertical ? -u : -a, .25f, 0xff000000 | (i+1)*0x010101};
         }
         unsigned j = 4*i;
@@ -1749,7 +1759,7 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
     unsigned errors = 0;
     for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
         unsigned k = vertical ? y : x, band = k / 4;
-        if (k % 4 == 0 && (centred ? band >= 30 : band % 7 >= 4)) --band;
+        if (k % 4 == 0 && previous[band]) --band;
         unsigned got = view.xrgb[y*view.stride+x] & 0xffffff;
         if (got == (band+1)*0x010101) continue;
         if (!errors) fprintf(stderr, "band %u at (%u,%u) projected=%d recovery=%d: got %06x\n",

@@ -141,7 +141,7 @@
                 second.w = rs8_fog_exp(c.fog_mode == 2 ? t*t : t);
             }
         }
-        float rounding = c.truncate_colors ? 0.f : .5f;
+        float rounding = c.legacy_profile ? 0.f : .5f;
         out.diffuse = floor(saturate(diffuse)*255.f + rounding) * (1.f/255);
         out.secondary = floor(saturate(second)*255.f + rounding) * (1.f/255);
         out.diffuseP = out.diffuse;
@@ -170,6 +170,20 @@
         return out;
     }
 
+    // Reconstruct interpolation and coverage on the same side of a
+    // rounded viewport midpoint. See rs8_viewport_tie.
+    inline float2 meshSnapXY(float2 xy, float2 ndc, float4 viewport, RS8MeshGrid grid, bool legacy) {
+        float2 scaled = xy * grid.scale;
+        if (!legacy || grid.step == 1) return round(scaled);
+        float2 snapped = rint(scaled);
+        bool2 tie = abs(scaled - snapped) == .5f;
+        if (any(tie)) {
+            float2 tail = fma(ndc, viewport.zw, viewport.xy - xy);
+            snapped = select(snapped, scaled + copysign(float2(.5f), tail), tie & (tail != 0.f));
+        }
+        return snapped;
+    }
+
     // The hardware perspective divide can land on the other side of a
     // 1/256 px rounding boundary from rs8_project. Only move coordinates
     // within 1/8 subpixel of a midpoint, by at most 1/2048 px. Snapping
@@ -179,9 +193,10 @@
     template<class State> inline float4 meshCoverage(float4 p, State &c) {
         if (p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0.f && p.z <= p.w &&
             all(abs(p.xy) <= 1.5f * p.w)) {
-            float2 xy = fma(p.xy * (1.f / p.w), c.viewport.zw, c.viewport.xy);
+            float2 ndc = p.xy * (1.f / p.w);
+            float2 xy = fma(ndc, c.viewport.zw, c.viewport.xy);
             RS8MeshGrid grid = c.raster.grid;
-            float2 d = round(xy * grid.scale) * grid.inverse - xy;
+            float2 d = meshSnapXY(xy, ndc, c.viewport, grid, c.legacy_profile) * grid.inverse - xy;
             float2 shift = d - clamp(d, -grid.tolerance, grid.tolerance);
             p.xy = fma(shift * c.guard.xy, float2(p.w), p.xy);
         }
