@@ -448,6 +448,18 @@ def main():
             if label in X["PARTS"] or label == "modules":
                 require(all(p.startswith(("Sources/NP2Core/rs/", "Tests/RS/", "Scripts/test-rs-"))
                             for p in paths), label + " is not isolated")
+            # Check local includes without a compiler or a full checkout.
+            # Inspect the headers too, e.g. float9.h -> stream.h -> mip8.h.
+            if label == "nd2":
+                root = Path("Sources/NP2Core/rs")
+                for source, diff in files.items():
+                    if not source.endswith((".c", ".h")):
+                        continue
+                    for header in re.findall(rb'^\+\s*#\s*include\s*"([^"\n]+)"', diff, re.M):
+                        local = Path(source).parent / header.decode()
+                        shared_header = root / header.decode()
+                        require(str(local) in paths or str(shared_header) in paths,
+                                f"{label} missing {header.decode()} used by {source}")
             # Include files used by standalone SIMD tests can be missed
             # when only building a full checkout. Check the actual patch.
             for fixture in ("Tests/RS/packed.c", "Tests/RS/floating.c"):
