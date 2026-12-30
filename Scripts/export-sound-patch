@@ -43,8 +43,9 @@ fi
 tree="$tmp/source"
 git init -q "$tree"
 printf '* -text\n' > "$tree/.git/info/attributes"
-git -C "$NP2A_UPSTREAM" archive "$np2" -- CMakeLists.txt cbus sdl/Makefile.common sdl/libretro/libretro{.c,_core_options.h} sound pccore.c statsave.c |
-    tar -xf - -C "$tree"
+# bsdtar can stop at the end marker before Git finishes writing padding.
+git -C "$NP2A_UPSTREAM" archive "$np2" -- CMakeLists.txt cbus sdl/Makefile.common sdl/libretro/libretro{.c,_core_options.h} sound pccore.c statsave.c > "$tmp/source.tar"
+tar -xf "$tmp/source.tar" -C "$tree"
 git -C "$tree" add -f -- .
 for file in "${patches[@]}"; do
     git -C "$tree" -c core.whitespace=cr-at-eol apply --whitespace=error-all "$file"

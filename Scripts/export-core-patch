@@ -24,7 +24,9 @@ printf '* -text\n' > "$tree/.git/info/attributes"
 files=()
 while read -r file; do files+=("$file"); done < <(np2a_patched_sources)
 (( ${#files[@]} )) || np2a_die "empty patched source list"
-git -C "$NP2A_UPSTREAM" archive "$revision" -- "${files[@]}" | tar -xf - -C "$tree"
+# bsdtar can stop at the end marker before Git finishes writing padding.
+git -C "$NP2A_UPSTREAM" archive "$revision" -- "${files[@]}" > "$tmp/source.tar"
+tar -xf "$tmp/source.tar" -C "$tree"
 git -C "$tree" add -f -- "${files[@]}"
 patches=("$NP2A_ROOT"/Patches/NP2kai/*-perf-*.patch)
 for patch in "${patches[@]}"; do

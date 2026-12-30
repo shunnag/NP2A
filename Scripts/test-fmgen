@@ -20,7 +20,9 @@ fi
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/np2a-fmgen.XXXXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 # HEAD is the base of a standalone git apply, even with a modified worktree.
-git -C "$tree" archive HEAD sound/fmgen | tar -xf - -C "$tmp"
+# bsdtar can stop at the end marker before Git finishes writing padding.
+git -C "$tree" archive HEAD sound/fmgen > "$tmp/source.tar"
+tar -xf "$tmp/source.tar" -C "$tmp"
 printf '#include <cstring>\n#include <cmath>\n#include <cstdint>\n' > "$tmp/compiler.h"
 flags=(-std=c++17 -Os -DSUPPORT_FMGEN -Wno-unknown-warning-option -Wno-bitwise-conditional-parentheses -I "$tmp" -I "$tmp/sound/fmgen")
 for which in before after; do

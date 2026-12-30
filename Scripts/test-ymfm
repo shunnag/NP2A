@@ -62,7 +62,9 @@ if [[ -n "$candidate" ]]; then
     revision=$(git -C "$dependency" rev-parse --verify --end-of-options "$candidate^{commit}")
     echo "Testing ymfm-fix $revision in a temporary tree" >&2
     mkdir "$tmp/chip" "$tmp/adapter"
-    git -C "$dependency" archive "$revision" -- src | tar -xf - -C "$tmp/chip"
+    # bsdtar can stop at the end marker before Git finishes writing padding.
+    git -C "$dependency" archive "$revision" -- src > "$tmp/source.tar"
+    tar -xf "$tmp/source.tar" -C "$tmp/chip"
     cp "$adapter"/*.{cpp,h} "$tmp/adapter/"
     dependency="$tmp/chip"
     adapter="$tmp/adapter"
