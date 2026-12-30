@@ -491,7 +491,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
         if (wrap) rs8_wrap_attributes(wrap, uv[0], 3);
         if (!screen) {
             if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
-            mask = rs8_prepare_clip(&ctx, clip[0], mask);
+            mask = rs8_prepare_clip(&ctx, clip[0], mask, rs8_four_bit_grid);
             first = clip[0][0];
             if (mask && q->style.shade == 1) rs8_vertex_colors(&first, 1);
             if (mask) count = rs8_clip_polygon(clip, uv, mask, &shape, &ctx);
@@ -513,7 +513,8 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                 face->v[k] = uv[shape.side][p];
             }
             bool keep;
-            if (!rs8_order_corners(q, v, &batch->budget, &keep, face->v, index)) goto fail;
+            if (!rs8_order_corners(q, v, &batch->budget, &keep, face->v, index,
+                                   rs8_four_bit_grid && !mask)) goto fail;
             if (!keep) continue;
             if (!rs8_ps_coords(ps, v, face)) goto fail;
             if (mask && !shape.uniform &&

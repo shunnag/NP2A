@@ -311,6 +311,36 @@ static void model_snapped_attributes(void)
         assert(v[0].z == 0 && v[1].z == 1 && v[2].z == 0 && v[2].y == 1.f/256);
     }
 }
+
+// Software vertex processing reaches the same triangle setup as a
+// projected mesh. Expanded line or point edges already use the fine grid.
+static void model_grid_precision(void)
+{
+    assert(!rs8_four_bit_grid);
+    assert(!rs8_use_four_bits(NULL) && !rs8_use_four_bits("") &&
+           !rs8_use_four_bits("8") && !rs8_use_four_bits("40"));
+    rs8_four_bit_grid = rs8_use_four_bits("4");
+    assert(rs8_four_bit_grid);
+    RS8Packet q = {.width = 16, .height = 16, .preserve_winding = 1, .style = {.cull = 1}};
+    unsigned budget = 1024;
+    bool keep;
+    RS8Vertex v[3] = {{.x = -1.f/32, .z = .125f},
+                      {.x = 2.f + 1.f/32, .z = .25f},
+                      {.y = 3.f - 1.f/32, .z = .75f}};
+    RS8Vertex fine[3];
+    memcpy(fine, v, sizeof v);
+    assert(rs8_face(&q, v, &budget, &keep) && keep);
+    assert(v[0].x == -1.f/16 && v[1].x == 2.f + 1.f/16 && v[2].y == 3.f);
+    assert(v[0].z == .125f && v[1].z == .25f && v[2].z == .75f);
+    assert(rs8_order_face(&q, fine, &budget, &keep, NULL) && keep);
+    assert(fine[0].x == -1.f/32 && fine[1].x == 2.f + 1.f/32 && fine[2].y == 3.f - 1.f/32);
+    RS8Vertex thin[3] = {{0}, {.x = 1}, {.y = 1.f/256}};
+    unsigned before = budget;
+    assert(rs8_face(&q, thin, &budget, &keep) && !keep && budget == before);
+    rs8_four_bit_grid = false;
+    assert(rs8_face(&q, thin, &budget, &keep) && keep);
+}
+
 // D3D lists the outer vertex first on fans, and keeps the leading
 // strip vertex in place when reversing the odd triangles.
 static void model_flat_order(void)
@@ -595,6 +625,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_shared_edge();
     model_wide_span();
     model_snapped_attributes();
+    model_grid_precision();
     model_flat_order();
     model_matrix_rounding();
     model_projection_precision();

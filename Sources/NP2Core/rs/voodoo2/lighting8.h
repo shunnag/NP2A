@@ -569,9 +569,9 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
 static const float rs8_guard = 1.5f;
 
 // Match meshCoverage before generating intersections. Uncut triangles
-// already round to this 1/256 grid in the CPU rasterizer. User planes
+// already round to the selected grid in the CPU rasterizer. User planes
 // have no indexed Metal path and must see the original clip position.
-static void rs8_coverage_vertex(RS8Clip *v, const RS8Transform *t)
+static void rs8_coverage_vertex(RS8Clip *v, const RS8Transform *t, bool four_bits)
 {
     RS8Vec p = v->p;
     if (!(p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0 && p.z <= p.w) ||
@@ -581,13 +581,14 @@ static void rs8_coverage_vertex(RS8Clip *v, const RS8Transform *t)
         float scale = i ? -.5f * t->height : .5f * t->width;
         float center = i ? t->y - scale : t->x + scale;
         float xy = fmaf(p[i] * rw, scale, center);
-        float d = roundf(xy * 256.f) * (1.f / 256.f) - xy;
-        float shift = d - fminf(3.f / 2048.f, fmaxf(-3.f / 2048.f, d));
+        RS8MeshGrid grid = rs8_raster_grid(four_bits);
+        float d = roundf(xy * grid.scale) * grid.inverse - xy;
+        float shift = d - fminf(grid.tolerance, fmaxf(-grid.tolerance, d));
         v->p[i] = fmaf(shift * (1.f / scale), p.w, p[i]);
     }
 }
 
-static unsigned rs8_prepare_clip(const RS8Context *c, RS8Clip *v, unsigned mask)
+static unsigned rs8_prepare_clip(const RS8Context *c, RS8Clip *v, unsigned mask, bool four_bits)
 {
     if (mask & 15u) {
         mask &= ~15u;
@@ -595,7 +596,7 @@ static unsigned rs8_prepare_clip(const RS8Context *c, RS8Clip *v, unsigned mask)
             mask |= rs8_outside_xy(v[i].p, rs8_guard * v[i].p.w);
     }
     if (mask && !c->planes)
-        for (unsigned i = 0; i < 3; ++i) rs8_coverage_vertex(v + i, c->t);
+        for (unsigned i = 0; i < 3; ++i) rs8_coverage_vertex(v + i, c->t, four_bits);
     return mask;
 }
 
@@ -1002,7 +1003,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
         }
         if (reject || (mask & RS8_CLIP_NONFINITE)) continue;
         if (ctx->wrap) rs8_wrap_clip((unsigned)ctx->wrap, temp[0]);
-        mask = rs8_prepare_clip(ctx, temp[0], mask);
+        mask = rs8_prepare_clip(ctx, temp[0], mask, rs8_four_bit_grid);
         if (reuse && !mask && visible < capacity) {
             RS8Vertex *v = vertices + 3 * visible;
             for (unsigned i = 0; i < 3; ++i) {
@@ -1041,7 +1042,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             rs8_polygon_triangle(&shape, i, index);
             for (unsigned k = 0; k < 3; ++k) v[k] = poly[index[k]];
             bool keep;
-            if (!rs8_order_corners(q, v, &budget, &keep, NULL, index)) goto bad;
+            if (!rs8_order_corners(q, v, &budget, &keep, NULL, index, rs8_four_bit_grid && !mask)) goto bad;
             if (keep && precise && !shape.uniform) {
                 // Parallel spans have no private storage. Retry serially
                 // just as for a span which grew beyond its output slice.

@@ -173,13 +173,15 @@
     // 1/256 px rounding boundary from rs8_project. Only move coordinates
     // within 1/8 subpixel of a midpoint, by at most 1/2048 px. Snapping
     // all the way to the grid would move intersections during clipping.
-    // Keep in sync with rs8_coverage_vertex. Point centres are separate.
+    // In four-bit mode move all the way to the coarser grid, including
+    // before clipping. Match rs8_coverage_vertex. Points are separate.
     inline float4 meshCoverage(float4 p, constant RS8MeshState &c) {
         if (p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0.f && p.z <= p.w &&
             all(abs(p.xy) <= 1.5f * p.w)) {
             float2 xy = fma(p.xy * (1.f / p.w), c.viewport.zw, c.viewport.xy);
-            float2 d = round(xy * 256.f) * (1.f / 256.f) - xy;
-            float2 shift = d - clamp(d, -3.f / 2048.f, 3.f / 2048.f);
+            RS8MeshGrid grid = c.raster.grid;
+            float2 d = round(xy * grid.scale) * grid.inverse - xy;
+            float2 shift = d - clamp(d, -grid.tolerance, grid.tolerance);
             p.xy = fma(shift * c.guard.xy, float2(p.w), p.xy);
         }
         return p;
@@ -207,7 +209,7 @@
                                       constant RS8MeshState &c [[buffer(1)]],
                                       constant float2 &shift [[buffer(7)]]) {
         MeshOutput v;
-        float size = c.point.x, depth;
+        float size = c.raster.point.x, depth;
         float2 xy;
         if ((c.fvf & 14) == 4) {
             device const uint *p = raw + id * c.stride;
@@ -215,7 +217,7 @@
             depth = as_type<float>(p[2]);
             uint at = 4;
             if (c.fvf & 32) size = as_type<float>(p[at++]);
-            size = clamp(size, c.point.y, c.point.z);
+            size = clamp(size, c.raster.point.y, c.raster.point.z);
             if (depth < c.guard.z || depth > c.guard.w) size = 0.f;
             // The fragment uses the original Z. Keep rasterizer Z in
             // the clip range and ignore RHW, constant across the sprite.
@@ -232,9 +234,9 @@
             if (c.attenuation.w > 0) {
                 float d2 = dot(eye.xyz, eye.xyz);
                 float q = c.attenuation.x + c.attenuation.y * sqrt(d2) + c.attenuation.z * d2;
-                size = q > 0.f ? c.attenuation.w * size / sqrt(q) : c.point.z;
+                size = q > 0.f ? c.attenuation.w * size / sqrt(q) : c.raster.point.z;
             }
-            size = clamp(size, c.point.y, c.point.z);
+            size = clamp(size, c.raster.point.y, c.raster.point.z);
             float3 ndc = v.position.xyz / v.position.w;
             xy = (c.viewport.xy - .5f) + (float2(ndc.x,-ndc.y) + 1.f) * c.viewport.zw;
             depth = fma(c.guard.w - c.guard.z, saturate(ndc.z), c.guard.z);
@@ -259,7 +261,7 @@
         if (!(size > 0) || any(span <= 0.f) || !all(isfinite(v.position)) || v.position.w <= 0.f)
             v.position = float4(0,0,-1,1);
         return {v.position, max(1.f, (span.x + span.y) * .5f), v.diffuse, v.secondary, v.uv,
-                v.material, v.wide, uint(c.point.w), float4(xy, size > 0.f ? 1.f/size : 0.f, depth)};
+                v.material, v.wide, uint(c.raster.point.w), float4(xy, size > 0.f ? 1.f/size : 0.f, depth)};
     }
     // Interpolate Z and W-Z in homogeneous space. The common perspective
     // divisor cancels, even on a triangle with a vertex on the eye plane.

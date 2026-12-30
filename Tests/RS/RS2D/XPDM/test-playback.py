@@ -1472,6 +1472,26 @@ with TemporaryDirectory() as folder:
         assert bad.returncode == 2 and (b"--renderer requires" in bad.stderr or
                                         b"require --rsdx8-fd" in bad.stderr), bad.stderr
     default = app["options"](base_args)
+    assert default.subpixel_bits is None
+    grid_log = log.with_suffix(".grid.log")
+    for bits in (4, 8):
+        args = app["options"]([*base_args, "--subpixel-bits", str(bits)])
+        assert args.subpixel_bits == bits
+        line = f"RS-GPU subpixel_bits={bits}\n".encode("ascii")
+        grid_log.write_bytes(b"other output\n" + line * 2)
+        app["check_subpixel_grid"](grid_log, bits)
+        for payload in (b"", line + f"RS-GPU subpixel_bits={12-bits}\n".encode("ascii")):
+            grid_log.write_bytes(payload)
+            try:
+                app["check_subpixel_grid"](grid_log, bits)
+            except SystemExit as error:
+                assert "subpixel grid" in str(error)
+            else:
+                raise AssertionError("unconfirmed subpixel grid")
+    for invalid in ([*window_args, "--subpixel-bits", "0"],
+                    ["--disk", str(dummy), "--display", "native", "--subpixel-bits", "4"]):
+        bad = subprocess.run([*cmd[:2], *invalid], capture_output=True)
+        assert bad.returncode == 2 and b"--subpixel-bits" in bad.stderr
     assert not default.clone_only and app["options"]([*base_args, "--clone-only"]).clone_only
     assert default.playback_timeout is None and default.timeout == 720
     slow = app["options"]([*base_args, "--playback-timeout", "2400"])

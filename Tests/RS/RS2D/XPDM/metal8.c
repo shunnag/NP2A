@@ -1748,6 +1748,14 @@ int main(void)
         mesh_clipped_ramp(mask & 1, mask & 2, mode, mask & 4, mask & 8);
     }
     puts("RS-GPU clipped meshes, untextured Z/W fog, 262144 pixels exact on Metal and replay");
+    rs8_four_bit_grid = rs8_use_four_bits("4");
+    assert(rs8_four_bit_grid);
+    for (unsigned mask = 0; mask < 32; ++mask)
+        mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
+    for (unsigned mask = 0; mask < 16; ++mask)
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8);
+    puts("RS-GPU 1/16 edge ownership, D16 and texture coordinates, 1277952 samples exact");
+    rs8_four_bit_grid = false;
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
     puts("RS-GPU subpixel ramps, 131072 D16 values + 131072 texture samples exact on Metal and replay");

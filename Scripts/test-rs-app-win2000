@@ -1997,6 +1997,15 @@ def playback_log(log, timed, capacity=32 * 1024 * 1024):
                     drain.result()
 
 
+def check_subpixel_grid(log, bits):
+    # A build without this option could otherwise appear to have passed.
+    with log.open("rb") as stream:
+        grids = {line.strip() for line in stream if line.startswith(b"RS-GPU subpixel_bits=")}
+    require(grids == {f"RS-GPU subpixel_bits={bits}".encode("ascii")},
+            "App did not confirm the requested RS-GPU subpixel grid")
+    print(f"RS-GPU triangle vertices: 1/{1 << bits} pixel")
+
+
 def playback(args, binary, path, profile=None):
     base, result = path / "base", path / "result"
     base.mkdir()
@@ -2100,6 +2109,8 @@ def playback(args, binary, path, profile=None):
         env["NP2A_RS_SLICE"] = str(args.slice)
     if args.rsdx8_renderer == "cpu":
         env["NP2A_RS_VOODOO2_METAL"] = "0"
+    if args.subpixel_bits is not None:
+        env["NP2A_RS_GPU_SUBPIXEL"] = str(args.subpixel_bits)
     if not args.defaults:
         env.update(NP2A_RS_ENGINE=args.mode, NP2A_RS_SMP="auto")
     if args.trace_pacing:
@@ -2130,6 +2141,8 @@ def playback(args, binary, path, profile=None):
     if proc.returncode or not report.is_file():
         raise SystemExit(playback_failure(path / "log", proc.returncode, time_at_exit))
     r = json.loads(report.read_bytes())
+    if args.subpixel_bits is not None:
+        check_subpixel_grid(path / "log", args.subpixel_bits)
     if args.playback_timeout is not None:
         require(r.get("playbackLimitSeconds") == args.playback_timeout, "Unexpected app playback deadline")
     require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
@@ -2632,6 +2645,8 @@ def options(argv=None, *, training=False):
                            const=mode, help=description)
     p.add_argument("--rsdx8-sw", action="store_true",
                    help="use software vertex processing for a supported Direct3D 8 scene")
+    p.add_argument("--subpixel-bits", type=int, choices=(4, 8),
+                   help="set and verify the RS-GPU triangle vertex grid (4 for 1/16, 8 for 1/256 pixel)")
     p.add_argument("--rsdx8-renderer", "--renderer", choices=("auto", "metal", "cpu"), default="auto",
                    help="verify a probe renderer, or use cpu with --flips and --gpu-log for RS-GPU playback")
     p.add_argument("--rsdx8-png", type=Path, help="save the verified final full-screen Direct3D 8 image")
@@ -2852,6 +2867,8 @@ def options(argv=None, *, training=False):
         p.error("--flips requires --display rs-gpu on a single build")
     if (args.rsdx8_mode == "aawin" or args.rsdx9_aawin) and (args.flips or args.gpu_log):
         p.error("Windowed AA uses blits. Omit --flips and --gpu-log for windowed AA tests")
+    if args.subpixel_bits is not None and args.display != "rs-gpu":
+        p.error("--subpixel-bits requires --display rs-gpu")
     if args.display == "rs-gpu" and args.voodoo2:
         p.error("--display rs-gpu uses the integrated GPU and requires --voodoo2 0")
     if args.rshal_light:

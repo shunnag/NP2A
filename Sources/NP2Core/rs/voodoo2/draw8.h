@@ -336,6 +336,23 @@ static inline void rs8_reverse(RS8Vertex *v, RS8PSUV *attr)
     }
 }
 
+// Chosen by the owner at reset, before any workers can receive draws.
+// The optional grid is only used for filled RS-GPU triangles.
+static bool rs8_four_bit_grid;
+
+static inline bool rs8_use_four_bits(const char *option)
+{
+    return option && option[0] == '4' && !option[1];
+}
+
+// Step converts back to the units used for edge equations and tile bins.
+// The indexed rasterizer still creates clip intersections at 1/256.
+static inline RS8MeshGrid rs8_raster_grid(bool four_bits)
+{
+    if (four_bits) return (RS8MeshGrid){16.f, 1.f / 16.f, RS8_GRID / 16, 0.f};
+    return (RS8MeshGrid){RS8_GRID, 1.f / RS8_GRID, 1, 3.f / 2048.f};
+}
+
 // Set up interpolation on the same snapped positions as coverage.
 // The attributes belong to the vertices. Moving Z, reciprocal W or UV
 // to compensate for this last fractional step would move the plane a
@@ -344,17 +361,19 @@ static inline void rs8_reverse(RS8Vertex *v, RS8PSUV *attr)
 // unused texture coordinates undefined on a back face. Never interpolate
 // an invalid coordinate on a visible face, even in a deferred draw.
 static bool rs8_order_corners(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
-                              RS8PSUV *attr, unsigned *index)
+                              RS8PSUV *attr, unsigned *index, bool four_bits)
 {
     V2Point p[3];
     int left = (int)q->width, top = (int)q->height, right = 0, bottom = 0;
+    RS8MeshGrid grid = rs8_raster_grid(four_bits);
     // A triangle just left of a pixel centre can still cover one of
     // its samples, including at the top and left viewport edges.
     int radius = q->preserve_winding & 2 ? 96 : 0;
     for (unsigned i = 0; i < 3; ++i) {
-        // On an indexed Metal draw a visible boundary at N + 1/512
-        // moves past sample N, even when N is even.
-        int x = (int)roundf(v[i].x * RS8_GRID), y = (int)roundf(v[i].y * RS8_GRID);
+        // Match the indexed Metal path at half steps, including ties
+        // where the integral part is even.
+        int x = (int)roundf(v[i].x * grid.scale) * grid.step;
+        int y = (int)roundf(v[i].y * grid.scale) * grid.step;
         p[i] = (V2Point){x, y};
         if (x / RS8_GRID < left) left = x / RS8_GRID;
         if (y / RS8_GRID < top) top = y / RS8_GRID;
@@ -413,12 +432,12 @@ static bool rs8_order_corners(const RS8Packet *q, RS8Vertex *v, unsigned *budget
 static bool rs8_order_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep,
                            RS8PSUV *attr)
 {
-    return rs8_order_corners(q, v, budget, keep, attr, NULL);
+    return rs8_order_corners(q, v, budget, keep, attr, NULL, false);
 }
 
 static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *keep)
 {
-    return rs8_order_face(q, v, budget, keep, NULL);
+    return rs8_order_corners(q, v, budget, keep, NULL, NULL, rs8_four_bit_grid);
 }
 
 // Both transformed and object-space draws use the same DP2 order.

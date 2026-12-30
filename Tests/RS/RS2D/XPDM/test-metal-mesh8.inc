@@ -1594,9 +1594,10 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
         for (unsigned k = 0; k < 4; ++k) {
             unsigned j = i + (k & 1);
             int shift = j && j < N ? (int)(j % 7) - 3 : 0;
-            float u = (4*j + shift/512.f)*(2.f/W) - 1, a = (k & 2) ? 1 : -1;
+            float half_step = rs8_four_bit_grid ? 1.f / 32.f : 1.f / 512.f;
+            float u = (4*j + shift*half_step)*(2.f/W) - 1, a = (k & 2) ? 1 : -1;
             if (centred)
-                u = (4*j - W*.5f + (j >= 30 && j < N)/512.f) / (W*.5f);
+                u = (4*j - W*.5f + (j >= 30 && j < N)*half_step) / (W*.5f);
             *v++ = (Vertex){vertical ? a : u, vertical ? -u : -a, .25f, 0xff000000 | (i+1)*0x010101};
         }
         unsigned j = 4*i;
@@ -1620,8 +1621,8 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
     free(d.gpu);
 }
 
-// In the coarse case the input corners already land on the grid.
-// In the fine case the offsets snap away: interpolate the original
+// At 1/256 the larger offsets land on the grid. At 1/16 even those
+// snap away. For all offsets which snap away interpolate the original
 // depth and texture attributes between the integer band edges.
 // Compute reference values independently in double precision.
 static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture, bool fine, bool projected)
@@ -1671,11 +1672,11 @@ static void mesh_subpixel_ramp(bool vertical, bool recovery, bool texture, bool 
     for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
         unsigned u = vertical ? y : x;
         double coord = u;
-        if (fine) {
+        if (fine || rs8_four_bit_grid) {
             unsigned i = u / 8;
             int lo = !i ? 0 : (i & 1) ? 3 : -3;
             int hi = i+1 == NX ? 0 : (i & 1) ? -3 : 3;
-            coord += (lo*(8 - (int)(u%8)) + hi*(int)(u%8)) / 16384.;
+            coord += (lo*(8 - (int)(u%8)) + hi*(int)(u%8)) / (fine ? 16384. : 1024.);
         }
         unsigned texel = (unsigned)((2048*coord + (fine ? 1 : 2))/(W + coord)) % 256;
         unsigned want = texture ? 0x010101*texel : (unsigned)((.125 + coord/512.) * 65535 + .5);

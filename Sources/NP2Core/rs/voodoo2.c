@@ -134,6 +134,7 @@ void rs_v2_rebind(void)
 void rs_v2_reset(void)
 {
     rs_v2_destroy();
+    rs8_four_bit_grid = false;
     // The integrated RS-GPU uses the NPDISP transport directly. No
     // emulated PCI function, 3dfx registers, WDM board driver or SLI.
     if ((!pcidev.enable || !rs_v2_requested) && rs_nd2.pixels) {
@@ -145,6 +146,10 @@ void rs_v2_reset(void)
         else rs_nd2.gpu = calloc(1, ND2_GPU_BYTES);
         if (rs_nd2.gpu) {
             rs_gpu_active = true;
+            const char *bits = getenv("NP2A_RS_GPU_SUBPIXEL");
+            rs8_four_bit_grid = rs8_use_four_bits(bits);
+            if (bits && *bits)
+                fprintf(stderr, "RS-GPU subpixel_bits=%u\n", rs8_four_bit_grid ? 4u : 8u);
             rs_nd2.gpu_finish = rs8_flush;
             rs8_begin_timing(&rs_nd2);
             // The integrated path also needs the host command queue

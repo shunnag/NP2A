@@ -20,7 +20,7 @@
         if (!(p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0.f && p.z <= p.w &&
               all(abs(p.xy) <= 1.5f * p.w))) return int2(invalidGrid);
         float2 xy = fma(p.xy * (1.f / p.w), c.viewport.zw, c.viewport.xy);
-        return int2(round(xy * 256.f));
+        return int2(round(xy * c.raster.grid.scale)) * c.raster.grid.step;
     }
     inline float2 alphaDepth(float4 p, float2 range) {
         float2 z = projectedDivide(float2(p.z, p.w - p.z), p.w);

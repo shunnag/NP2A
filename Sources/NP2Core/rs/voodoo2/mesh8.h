@@ -244,6 +244,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     float sx = .5f * t->width, sy = -.5f * t->height;
     u->viewport = (MeshVec){t->x + sx, t->y - sy, sx, sy};
     u->guard = (MeshVec){1.f / sx, 1.f / sy, c.z0, c.z1};
+    u->raster.grid = rs8_raster_grid(rs8_four_bit_grid);
     copy.image = a->map.materials[i].image;
     copy.bytes = length;
     copy.primitive = RS8_SINGLE;
@@ -350,7 +351,7 @@ static bool rs8_mesh_points(ND2 *d, const RS8Target *target)
         *u = (RS8MeshState){.stride = q->stride / 4, .fvf = q->fvf, .material = i,
                            .wide = q->version == RS8_VERSION_XRGB};
     } else rs8_mesh_uniforms_from(u, i, &c);
-    u->point = (MeshVec){size, lo, hi, !!p->sprite};
+    u->raster.point = (MeshVec){size, lo, hi, !!p->sprite};
     u->attenuation = (MeshVec){a, b, k, p->scale ? (float)t->height : 0.f};
     u->viewport = (MeshVec){t->x + .5f, t->y + .5f, t->width * .5f, t->height * .5f};
     // Map the chosen pixel range back through the padded viewport.

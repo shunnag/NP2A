@@ -11,11 +11,17 @@ RS8_MESH_TYPES(
         unsigned coord, generate, transform, components;
     } RS8MeshCoord;
     typedef struct {
+        float scale, inverse;
+        int step;
+        float tolerance;
+    } RS8MeshGrid;
+    typedef struct {
         MeshVec camera[4], projection[4], normal[4];
         RS8MeshCoord slot[3];
         MeshVec diffuse, specular, ambient, emissive, global;
         MeshVec fog;
-        MeshVec point, attenuation, guard, viewport;
+        union { MeshVec point; RS8MeshGrid grid; } raster;
+        MeshVec attenuation, guard, viewport;
         RS8MeshLight lamps[8];
         unsigned stride, fvf, material, wide;
         unsigned lighting, count, local_viewer, normalize_normal;
