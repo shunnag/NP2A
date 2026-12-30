@@ -305,8 +305,8 @@ static BOOL paired_aux(unsigned height)
     step = "AUX paired values";
     const DWORD rgb[7] = {0x65ff0000, 0x6500ff00, 0xff0000ff, 0x00ff0000,
                           0x41183549, 0x6500ff00, 0x41183549};
-    const DWORD z[7] = {0x813481a5, 0x012301a5, 0x9bc29ba5, 0xfedcfea5,
-                        0x345634a5, 0x123456a5, 0x123456a5};
+    const DWORD z[7] = {0xa5813481, 0xa5012301, 0xa59bc29b, 0xa5fedcfe,
+                        0xa5345634, 0xa5123456, 0xa5123456};
     DWORD data[2][8];
     if (!grLfbReadRegion(AUX_BUFFER, 11, 8, 7, 2, sizeof data[0], data)) return FALSE;
     for (unsigned x = 0; x < 7; ++x) {
@@ -315,7 +315,7 @@ static BOOL paired_aux(unsigned height)
         if (actual != wanted) return FALSE;
         ++samples;
     }
-    actual = data[1][0]; wanted = 0x010201a5;
+    actual = data[1][0]; wanted = 0xa5010201;
     if (actual != wanted) return FALSE;
     ++samples;
     grLfbConstantAlpha(255);
@@ -338,7 +338,7 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
     Mapping2 m = {.size = sizeof m};
     DWORD data[2][3] = {{0, 0, 0x10101010}, {0, 0, 0x10101010}};
     step = "AUX Z32 read";
-    wanted = 0x123456a5; actual = 0;
+    wanted = 0xa5123456; actual = 0;
     if (!grLfbReadRegion(AUX_BUFFER, 1, 2, 2, 2, sizeof data[0], data)) return FALSE;
     step = "AUX Z32 clear";
     for (unsigned i = 0; i < 2; ++i) {
@@ -349,6 +349,18 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
             ++samples;
         }
     }
+    // A read lock exposes the H5 memory layout, even with the
+    // top-left origin and no swizzles. A Z32 write has another layout.
+    step = "AUX S8Z24 lock";
+    if (!grLfbLock(READ_BUFFER, AUX_BUFFER, 255, 0, FALSE, &m) ||
+        m.format != 8 || m.origin || m.stride < width * 4) return FALSE;
+    actual = *(DWORD *)m.pixels;
+    if (!grLfbUnlock(READ_BUFFER, AUX_BUFFER) || actual != wanted) return FALSE;
+    ++samples;
+    step = "AUX S8Z24 span";
+    actual = 0;
+    if (!grLfbReadRegion(AUX_BUFFER, 0, 0, 1, 1, 0, &actual) || actual != wanted) return FALSE;
+    ++samples;
     step = "AUX invalid format";
     int pipe = 0;
     if (grGet(0x09, 4, &pipe) != 4 ||
@@ -369,7 +381,7 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
     for (unsigned y = 0; y < 2; ++y) {
         DWORD *p = (DWORD *)((BYTE *)m.pixels + (height - 3 - y) * m.stride);
         for (unsigned x = 0; x < 4; ++x) {
-            wanted = x == 0 || x == 3 ? 0x123456a5 : (src[1-y][x-1] & ~255u) | 0xa5;
+            wanted = x == 0 || x == 3 ? 0xa5123456 : (src[1-y][x-1] >> 8) | 0xa5000000u;
             actual = p[x];
             if (actual != wanted) return FALSE;
             ++samples;
@@ -393,7 +405,7 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
     grLfbWriteColorSwizzle(FALSE, FALSE);
     grLfbWriteColorFormat(0);
     DWORD row[6];
-    const DWORD expect[5] = {0x9a129aa5, 0x813481a5, 0x0b1123a5, 0x4dd04da5, 0x123456a5};
+    const DWORD expect[5] = {0xa59a129a, 0xa5813481, 0xa50b1123, 0xa54dd04d, 0xa5123456};
     if (!grLfbReadRegion(AUX_BUFFER, 0, 0, 5, 1, sizeof row, row)) return FALSE;
     for (unsigned x = 0; x < 5; ++x) {
         actual = row[x]; wanted = expect[x];
@@ -419,7 +431,7 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
         rectangle_z3(i%8, i/8, pixel_color(i%8, i/8), (float)(0x2849c0+i));
     if (!check_chart(pixel_color)) return FALSE;
     step = "AUX after swap";
-    actual = 0; wanted = 0x2849d7a5;
+    actual = 0; wanted = 0xa52849d7;
     if (!grLfbReadRegion(AUX_BUFFER, width - 1, height - 1, 1, 1, sizeof row, row)) return FALSE;
     actual = row[0];
     if (actual != wanted) return FALSE;
@@ -430,7 +442,7 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
     if (!grLfbWriteRegion(AUX_BUFFER, 7, 7, 8, 1, 1, FALSE, 4, &replace)) return FALSE;
     grLfbWriteColorSwizzle(FALSE, FALSE);
     if (!grLfbReadRegion(AUX_BUFFER, 7, 7, 1, 1, 4, row)) return FALSE;
-    wanted = 0xa96577a5; actual = row[0];
+    wanted = 0xa5a96577; actual = row[0];
     if (actual != wanted) return FALSE;
     ++samples;
     step = "AUX paired front";
@@ -439,7 +451,7 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
     front[7] = (front[7] & 65535) | 0xdb340000;
     if (!grLfbUnlock(WRITE_BUFFER, FRONT) ||
         !grLfbReadRegion(AUX_BUFFER, 7, 7, 1, 1, 4, row)) return FALSE;
-    wanted = 0xdb34dba5; actual = row[0];
+    wanted = 0xa5db34db; actual = row[0];
     if (actual != wanted) return FALSE;
     ++samples;
     return rgba_pixel(FRONT, 7, 7, pixel_color(0, 0));
@@ -548,7 +560,7 @@ static BOOL pipe_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op
     dst[4] = 0x33ff0000;
     if (grLfbUnlock(WRITE_BUFFER, FRONT) || !grLfbUnlock(WRITE_BUFFER, BACK) ||
         !rgba_pixel(BACK, 1, 3, 0xff0000ff) || !rgba_pixel(BACK, 4, 3, 0x80c0003f)) return FALSE;
-    if (depth && !rgba_pixel(AUX_BUFFER, 4, 3, 0x12345600)) return FALSE;
+    if (depth && !rgba_pixel(AUX_BUFFER, 4, 3, 0x00123456)) return FALSE;
     grClipWindow(0, 0, width, height);
     blend(4, 0, 0, 4, 0, 0);
 
@@ -565,9 +577,9 @@ static BOOL pipe_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op
     grAlphaTestFunction(7);
     if (!pipe_blend(blend)) return FALSE;
     if (depth) {
-        if (!rgba_pixel(AUX_BUFFER, 8, 1, 0xfffffffe) ||
-            !rgba_pixel(AUX_BUFFER, 9, 1, 0xfffffffe) ||
-            !rgba_pixel(AUX_BUFFER, 10, 1, 0x123456ff)) return FALSE;
+        if (!rgba_pixel(AUX_BUFFER, 8, 1, 0xfeffffff) ||
+            !rgba_pixel(AUX_BUFFER, 9, 1, 0xfeffffff) ||
+            !rgba_pixel(AUX_BUFFER, 10, 1, 0xff123456)) return FALSE;
         step = "ARGB Z sources";
         grDepthBufferFunction(7);
         grConstantColorValue(0x5a5e33ac);
@@ -577,14 +589,14 @@ static BOOL pipe_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op
         if (!grLfbWriteRegion(AUX_BUFFER, 13, 4, 8, 1, 1, TRUE, 4, &word) ||
             !grLfbWriteRegion(AUX_BUFFER, 14, 4, 15, 1, 1, TRUE, 2, &half) ||
             !grLfbWriteRegion(BACK, 15, 4, 12, 1, 1, TRUE, 4, &pair) ||
-            !rgba_pixel(BACK, 13, 4, 0x715e33ac) || !rgba_pixel(AUX_BUFFER, 13, 4, 0x234567ff) ||
-            !rgba_pixel(BACK, 14, 4, 0x715e33ac) || !rgba_pixel(AUX_BUFFER, 14, 4, 0xbcdebcff) ||
-            !rgba_pixel(BACK, 15, 4, 0x7100ff00) || !rgba_pixel(AUX_BUFFER, 15, 4, 0x345634ff)) return FALSE;
+            !rgba_pixel(BACK, 13, 4, 0x715e33ac) || !rgba_pixel(AUX_BUFFER, 13, 4, 0xff234567) ||
+            !rgba_pixel(BACK, 14, 4, 0x715e33ac) || !rgba_pixel(AUX_BUFFER, 14, 4, 0xffbcdebc) ||
+            !rgba_pixel(BACK, 15, 4, 0x7100ff00) || !rgba_pixel(AUX_BUFFER, 15, 4, 0xff345634)) return FALSE;
         for (unsigned i = 13; i <= 14; ++i) {
             const DWORD value = 0x4567fc00;
             if (!grLfbWriteRegion(BACK, 24+i, 4, i, 1, 1, TRUE, 4, &value) ||
                 !rgba_pixel(BACK, 24+i, 4, i == 13 ? 0x71ff0000 : 0xffff0000) ||
-                !rgba_pixel(AUX_BUFFER, 24+i, 4, 0x456745ff)) return FALSE;
+                !rgba_pixel(AUX_BUFFER, 24+i, 4, 0xff456745)) return FALSE;
         }
         step = "ARGB fail masks";
         func(2, 0xf2, 255);
@@ -595,7 +607,7 @@ static BOOL pipe_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op
         for (unsigned i = 0; i < 2; ++i)
             if (!grLfbWriteRegion(BACK, 16, 4, 5, 1, 1, TRUE, 4, &word) ||
                 !rgba_pixel(BACK, 16, 4, 0xff0000ff) ||
-                !rgba_pixel(AUX_BUFFER, 16, 4, i ? 0xfffffffd : 0xfffffff2)) return FALSE;
+                !rgba_pixel(AUX_BUFFER, 16, 4, i ? 0xfdffffff : 0xf2ffffff)) return FALSE;
         write(255);
         func(2, 0xa5, 255);
         op(0, 0, 0);

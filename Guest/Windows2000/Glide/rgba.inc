@@ -93,6 +93,10 @@ static void map_aux(BOOL commit)
     for (unsigned y = 0; y < g.state.height; ++y) {
         DWORD *video = (DWORD *)((BYTE *)g.rect.pBits + y * g.rect.Pitch);
         unsigned offset = mapped_offset(y);
+        if (g.lock_type == READ_BUFFER) {
+            lfb_aux32_read(linear.wide + offset, video, g.state.width);
+            continue;
+        }
         for (unsigned x = 0; x < g.state.width; ++x) {
             if (g.lock_format == LFB_ZA16) {
                 WORD *out = linear.narrow + offset + (x ^ flip);

@@ -229,7 +229,7 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
         if (mode == WRITE_BUFFER) g.stats_incomplete = g.pixel_stats;
         BOOL aux = buffer == AUX_BUFFER;
         if (aux) layout &= ~LFB_ORDER;
-        if (origin || format != (aux ? LFB_Z32 : 5) || layout) {
+        if (origin || format != (aux ? LFB_Z32 : 5) || layout || (aux && mode == READ_BUFFER)) {
             g.lock_origin = origin;
             g.lock_format = format;
             g.lock_layout = layout;
@@ -412,8 +412,18 @@ BOOL WINAPI grLfbReadRegion(unsigned buffer, unsigned x, unsigned y, unsigned w,
 #ifdef RS_GLIDE3
     if (g.rgba) bytes = 4;
 #endif
-    if (!data || pitch > 0x7fffffffu || !rectangle_ok(x, y, w, h, pitch, bytes) ||
-        !grLfbLock(READ_BUFFER, buffer, 0, 0, FALSE, &view)) return FALSE;
+    if (!data || pitch > 0x7fffffffu || !rectangle_ok(x, y, w, h, pitch, bytes)) return FALSE;
+#ifdef RS_GLIDE3
+    if (g.rgba && buffer == AUX_BUFFER) {
+        // Mesa reads individual rows. Convert only the requested span.
+        if (!begin_lfb(READ_BUFFER, buffer, LFB_Z32, FALSE)) return FALSE;
+        for (unsigned j = 0; j < h; ++j)
+            lfb_aux32_read((BYTE *)data + j * pitch,
+                           (const BYTE *)g.rect.pBits + (y + j) * g.rect.Pitch + x * 4, w);
+        return unlock_surface();
+    }
+#endif
+    if (!grLfbLock(READ_BUFFER, buffer, 0, 0, FALSE, &view)) return FALSE;
     for (unsigned j = 0; j < h; ++j)
         lfb_copy((BYTE *)data + j * pitch, (BYTE *)view.pixels + (y + j) * view.stride + x * bytes, w * (bytes / 2));
     return grLfbUnlock(READ_BUFFER, buffer);

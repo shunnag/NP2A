@@ -133,6 +133,24 @@ static void check_rgba(void)
     puts("Glide 3: all 16 LFB layouts with 565, 555, 1555, 888 and 8888 on ARGB pages OK");
 }
 
+static void check_aux32_read(void)
+{
+    uint32_t src[256], v;
+    unsigned char buf[4 * 256 + 2] = { 0xb5 };
+    buf[sizeof buf - 1] = 0x9e;
+    for (uint32_t i = 0; i < 65536; ++i) {
+        for (unsigned s = 0; s < 256; ++s)
+            src[s] = (i << 16) | ((255 - s) << 8) | s;
+        lfb_aux32_read(buf + 1, src, 256);
+        for (unsigned s = 0; s < 256; ++s) {
+            memcpy(&v, buf + 1 + s * 4, 4);
+            assert((v & 0xffffff) == (i * 256 + 255 - s) && (v >> 24) == s);
+        }
+        assert(buf[0] == 0xb5 && buf[sizeof buf - 1] == 0x9e);
+    }
+    puts("Glide 3: all 24-bit depths and 256 stencil values on unaligned AUX reads OK");
+}
+
 static void check_pipeline(void)
 {
     ND2Lfb p = {.alpha=73, .depth=3210, .src=4, .test=7};
@@ -368,6 +386,7 @@ int main(void)
     check_channels();
     check_rgba();
     check_pair32();
+    check_aux32_read();
     check_pipeline();
     check_alpha();
     check_rows();

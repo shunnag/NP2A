@@ -39,6 +39,19 @@ static inline uint32_t lfb_rgba_encode(uint32_t pixel, unsigned layout, unsigned
     return lfb_encode16(pixel565(pixel), layout, format);
 }
 
+// H5 reads expose stencil in the most significant byte. Z32 writes
+// instead take bits 31:8 as depth. Keep the D3D staging image in D24S8
+// order and convert once at the Glide read boundary.
+static inline void lfb_aux32_read(void *dst, const void *src, unsigned count)
+{
+    for (unsigned x = 0; x < count; ++x) {
+        uint32_t cell;
+        __builtin_memcpy(&cell, (const uint8_t *)src + 4*x, 4);
+        cell = (cell >> 8) | (cell << 24);
+        __builtin_memcpy((uint8_t *)dst + 4*x, &cell, 4);
+    }
+}
+
 // A depth word is expanded by appending its most significant byte.
 // The low byte of a D24S8 cell belongs to stencil, not to this write.
 static inline uint32_t lfb_depth24(uint16_t z)
