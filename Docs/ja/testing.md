@@ -32,6 +32,7 @@ out/NP2A.app/Contents/MacOS/NP2A --selftest - --core pc9821 --test-floppy --fram
 | `--core pc9821` / `--core pc9801` | 使用するコア。初期値は`pc9821` |
 | `--frames N` | 実時間で実行するフレーム数。初期値は400 |
 | `--playback-only` | 画面と再生結果の記録後に終了。操作画面や周辺機器の追加検査を省きます。`--switch`とは併用不可 |
+| `--playback-timeout N` | `--playback-only` の再生期限を正の整数で秒指定。省略時は `10 + 1.5 × フレーム数 ÷ 56.4` 秒。Macのスリープ中は計測を止めます。実際の上限は `playbackLimitSeconds` に記録されます。 |
 | `--report-only` | `--selftest -` で、JSON を標準出力の `NP2A_SELFTEST_REPORT=` に返します。終了時に今回生成した画像、保存状態、レポートを一時フォルダごと片付けます。出力先を指定した場合は開始前にエラーになります。反復試験では `Scripts/test-mac --report-only` でも使えます。 |
 | `--core-bench` | `Scripts/benchmark-app` 用。`--selftest -` で標準入力から1,024バイトの起動セクタを受け取ります。ほかのディスクや設定フォルダとは併用できません。 |
 | `--test-floppy` / `--floppy PATH` | 入力を表示し440 HzのFM音を鳴らすディスクを生成、または指定したフロッピーをFDD1に読み取り専用で挿入。併用不可 |

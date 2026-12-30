@@ -108,6 +108,7 @@ suffix = "f" if r["includesFMGen"] else ""
 app_version = r["appVersion"]
 screen, save = r.get("screen", {}), r.get("stateSave", {})
 checks = {
+    "unexpected playback deadline": abs(r.get("playbackLimitSeconds", 0) - (10 + 660 / 56.4 * 1.5)) < 1e-6,
     "invalid bundle version": re.fullmatch(r"\d+\.\d+\.\d+", short) and build.isdigit(),
     "skipped post-playback tests": r["playbackOnly"] is False,
     "incorrect NP2A version or fmgen suffix": app_version == info["NP2AVersion"] and
@@ -152,7 +153,7 @@ run_machine pc9801
 # Explicit screenshot requests must be reported even without --shot-every.
 # Finish with the right button down. Events at the frame limit are skipped.
 playback=$(NP2A_SELFTEST_REPORT_STDOUT="$report_stdout" "$binary" "${selftest[@]}" --core pc9821 \
-    --playback-only --test-floppy --frames 90 --shot-at 45 --shot-at 90 \
+    --playback-only --playback-timeout 75 --test-floppy --frames 90 --shot-at 45 --shot-at 90 \
     --mouse '12:@0/65535,15:L+2,33:4/-5,89:R+1,90:1/1')
 /usr/bin/python3 - 3<<<"$playback" <<'PY'
 import json
@@ -163,8 +164,37 @@ with os.fdopen(3, encoding="utf-8") as lines:
     r = json.loads(next(line.split("=", 1)[1] for line in lines if line.startswith("NP2A_SELFTEST_REPORT=")))
 shots = [Path(path).name for path in r.get("screenshots", [])]
 if (r.get("result") != "pass" or r.get("framesRun") != 90 or
+        r.get("playbackLimitSeconds") != 75 or
         r.get("mouse") != {"sent": 5, "skippedAfterLastFrame": 2} or
         shots != ["frame-000045.png", "frame-000090.png"]):
     raise SystemExit(f"Playback failed: {r.get('failures')}, {r.get('mouse')}, {shots}")
 print("Scripted mouse and requested frames OK")
+PY
+
+# The inner playback timer should return a failure report before the watchdog.
+/usr/bin/python3 - "$binary" "${selftest[@]}" <<'PY'
+import json
+import os
+import subprocess
+import sys
+
+for args, status, message in (
+    (["0", "--playback-only"], 2, "needs a positive number"),
+    (["4294967296", "--playback-only"], 2, "needs a positive number"),
+    (["75"], 2, "requires --playback-only"),
+    (["75", "--playback-only", "--core-bench"], 2, "requires --playback-only"),
+    (["1", "--playback-only", "--frames", "400"], 1, "timed out before frame"),
+):
+    run = subprocess.run([*sys.argv[1:], "--test-floppy", "--playback-timeout", *args],
+                         capture_output=True, text=True, timeout=30,
+                         env=dict(os.environ, NP2A_SELFTEST_REPORT_STDOUT="1"))
+    if run.returncode != status or message not in run.stderr:
+        sys.exit(f"Unexpected playback timeout result for {args} ({run.returncode}): {run.stderr}")
+    if status == 1:
+        report = json.loads(next(line.split("=", 1)[1] for line in run.stdout.splitlines()
+                                 if line.startswith("NP2A_SELFTEST_REPORT=")))
+        if report["playbackLimitSeconds"] != 1 or report["framesRun"] >= 400 or not any(
+                message in failure for failure in report["failures"]):
+            sys.exit("Expected the playback limit to interrupt the run before frame 400")
+print("Playback limits OK")
 PY
