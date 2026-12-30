@@ -166,6 +166,8 @@ public final class FrameStore: Sendable {
         let sequence: UInt64
         let after: UInt64
         let deadline: ContinuousClock.Instant
+        var desktopGrace: Duration
+        var expiration: ContinuousClock.Instant { deadline + desktopGrace }
     }
 
     private struct Storage {
@@ -178,6 +180,10 @@ public final class FrameStore: Sendable {
         // One nominal 60 Hz interval from publication. A renderer
         // waking from a long pause must not flash an old page.
         var hold: Duration = .nanoseconds(16_666_667)
+        // A GDI copy can arrive on either side of the game frame.
+        // Allow one more interval for a delayed display link only
+        // until another flip arrives. No copy renews either limit.
+        var desktopGrace: Duration = .nanoseconds(16_666_667)
         var deadline: ContinuousClock.Instant?
         var supplied: UInt64 = 0
         var previous: PreviousPage?
@@ -192,16 +198,18 @@ public final class FrameStore: Sendable {
         // A screen mode change can switch straight from an XRGB flip
         // to a packed RGB565 desktop. Keep the previous texture under
         // the same rule whichever format the next publisher uses.
-        mutating func beginPublication() {
+        mutating func beginPublication(flip: Bool = false) {
             // A desktop copy can occur on either side of a flip between
             // refreshes. Remember which refresh missed the page instead of
             // assuming that the flip was the very next publication.
-            if let page = previous, page.after != supplied || .now >= page.deadline {
+            if flip { previous?.desktopGrace = .zero }
+            if let page = previous, page.after != supplied || .now >= page.expiration {
                 previous = nil
             }
-            if previous == nil, let deadline, sequence != supplied, let shared, .now < deadline {
+            let grace: Duration = flip ? .zero : desktopGrace
+            if previous == nil, let deadline, sequence != supplied, let shared, .now < deadline + grace {
                 previous = PreviousPage(frame: shared, width: width, height: height, renderID: renderID,
-                                        sequence: sequence, after: supplied, deadline: deadline)
+                                        sequence: sequence, after: supplied, deadline: deadline, desktopGrace: grace)
             }
             deadline = nil
             shared = nil
@@ -210,7 +218,7 @@ public final class FrameStore: Sendable {
 
         func briefFlip(after last: UInt64, presenting: Bool) -> PreviousPage? {
             guard presenting, let previous, previous.after == last,
-                  .now < previous.deadline else { return nil }
+                  .now < previous.expiration else { return nil }
             return previous
         }
     }
@@ -220,7 +228,9 @@ public final class FrameStore: Sendable {
 
     public init() { storage = Mutex(Storage()) }
 
-    init(flipHold: Duration) { storage = Mutex(Storage(hold: flipHold)) }
+    init(flipHold: Duration, desktopGrace: Duration = .zero) {
+        storage = Mutex(Storage(hold: flipHold, desktopGrace: desktopGrace))
+    }
 
     func enableSharing(_ pool: MetalFramePool) {
         storage.withLock { s in
@@ -274,7 +284,7 @@ public final class FrameStore: Sendable {
         trace?.times.start = DispatchTime.now().uptimeNanoseconds
         let published = storage.withLock { s in
             trace?.times.acquired = DispatchTime.now().uptimeNanoseconds
-            s.beginPublication()
+            s.beginPublication(flip: flip)
             s.shared = s.pool?.write(width: width, height: height, copy)
             if s.shared == nil {
                 if s.pixels.count < needed {

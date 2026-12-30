@@ -157,6 +157,40 @@ struct RendererTests {
     }
 
     @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
+    func lateRefreshPrefersAnUnseenFlipOnlyOverDesktopCopies() throws {
+        // Simulate a late refresh without sleeping or relying on a
+        // particular display. The regular flip deadline has expired.
+        let store = FrameStore(flipHold: .zero, desktopGrace: .seconds(60))
+        let renderer = try MetalScreenRenderer(frameStore: store)
+        func publish(_ value: UInt8, flip: Bool) {
+            [UInt8](repeating: value, count: 640 * 4).withUnsafeBytes {
+                store.publish(width: 640, height: 1, bytesPerRow: 2560, pixels: $0, flip: flip)
+            }
+        }
+        func read(_ last: UInt64, presenting: Bool = true) -> UInt8? {
+            store.withStoredFrame(newerThan: last, presenting: presenting) { view, _ in view.pixels[0] }
+        }
+
+        publish(1, flip: false)
+        #expect(renderer.uploadIfNeeded(presenting: true))
+        publish(2, flip: true)
+        publish(3, flip: false)
+        publish(4, flip: false)
+        #expect(read(1, presenting: false) == 4)
+        #expect(read(1) == 2)
+        #expect(read(2) == 4)
+        publish(5, flip: true)
+        publish(6, flip: false)
+        publish(7, flip: true)
+        #expect(read(4) == 7)
+        publish(8, flip: true)
+        publish(9, flip: true)
+        publish(10, flip: false)
+        #expect(read(7) == 9)
+        #expect(read(9) == 10)
+    }
+
+    @Test(.enabled(if: MTLCreateSystemDefaultDevice()?.hasUnifiedMemory == true, "needs shared memory"))
     func rendererCatchesUpAfterFlipExpires() throws {
         let store = FrameStore(flipHold: .zero)
         let renderer = try MetalScreenRenderer(frameStore: store)
