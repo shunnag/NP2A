@@ -341,6 +341,7 @@ static BOOL check(unsigned pass)
 #include "zcopy.inc"
 #include "texcopy.inc"
 #include "rtmip.inc"
+#include "square.inc"
 
 static BOOL mode(IDirect3D9 *api)
 {
@@ -437,6 +438,7 @@ static BOOL mode(IDirect3D9 *api)
     if (zcopy_test) return zcopy_mode();
     if (texcopy_test) return texcopy_mode();
     if (rtmip_test) return rtmip_mode();
+    if (square_test) return square_mode();
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
     if (depth24 && !check_depth24()) return FALSE;
@@ -794,6 +796,12 @@ static BOOL run(IDirect3D9 *api)
         bits = i & 1 ? 32 : 16;
         if (!mode(api)) return FALSE;
     }
+    if (square_test) {
+        if (frames != 6 || samples != 9438720) return fail("Incomplete square targets");
+#ifdef RS9_HOLD_LAST
+        pump(TRUE);
+#endif
+    }
     if (rtmip_test) {
         if (frames != 6 || samples != 4050432) return fail("Incomplete mip targets");
 #ifdef RS9_HOLD_LAST
@@ -1008,6 +1016,10 @@ void start(void)
             texcopy_test = TRUE;
             software = !lstrcmpiA(p+1, "/texcopysw");
         }
+        if (!lstrcmpiA(p+1, "/square") || !lstrcmpiA(p+1, "/squaresw")) {
+            square_test = TRUE;
+            software = !lstrcmpiA(p+1, "/squaresw");
+        }
         if (!lstrcmpiA(p+1, "/rtmip") || !lstrcmpiA(p+1, "/rtmipsw")) {
             rtmip_test = TRUE;
             software = !lstrcmpiA(p+1, "/rtmipsw");
@@ -1131,7 +1143,10 @@ void start(void)
     if (window && GetForegroundWindow() == window) SetCursor(LoadCursorA(NULL, IDC_ARROW));
     if (window) DestroyWindow(window);
     if (mod) FreeLibrary(mod);
-    if (rtmip_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 126 mip targets, %u matching pixels\r\n"
+    if (square_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
+        "1024 x 1024, D16 and D24S8, %s T&L, 5 resets", frames, samples,
+        software ? "software" : "hardware");
+    else if (rtmip_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 126 mip targets, %u matching pixels\r\n"
         "Texture and cube targets, %s T&L, 5 resets", frames, samples,
         software ? "software" : "hardware");
     else if (texcopy_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 468 texture copies, %u matching pixels\r\n"

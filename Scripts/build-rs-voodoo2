@@ -119,6 +119,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /lockzsw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /zcopy  深度とステンシルの一括転送、2倍・4倍の各サンプル（DDI 9 版 0.8.102、ソフトウェア頂点処理は /zcopysw）\n"
                          "A:\\RSDX9.EXE /texcopy  通常・動的テクスチャとキューブ6面の各ミップから転送（DDI 9 版 0.8.103、対応Mac版、ソフトウェア頂点処理は /texcopysw）\n"
+                         "A:\\RSDX9.EXE /square  1024×1024の画面外描画と深度・ステンシル（DDI 9 版 0.8.106、ソフトウェア頂点処理は /squaresw）\n"
                          "A:\\RSDX9.EXE /rtmip  通常テクスチャとキューブ6面の各ミップを描画先に指定（DDI 9 版 0.8.104、ソフトウェア頂点処理は /rtmipsw）\n"
                          "A:\\RSDX9.EXE /palette   頂点ごとに行列番号を選ぶ変形を検査（DDI 8 も可）\n"
                          "A:\\RSDX9.EXE /palettesw 同じ試験をソフトウェア頂点処理で実行\n"

@@ -165,6 +165,28 @@ def d3d9_pixels(software):
         else:
             raise AssertionError("incorrect texture copy display accepted")
 
+    check = app["check_square_rows"]
+    rows = list(app["square_rows"](software))
+    bottom = bytes.fromhex("00ff00" if software else "ff00ff")
+    assert len(rows) == 768 and all(len(row) == 3072 for row in rows)
+    assert rows[18][3*256:] == bytes.fromhex("ffff00") * 768
+    assert rows[19][:6] == bytes.fromhex("0000ff00ffff") and rows[19][3*256:] == bottom*768
+    assert rows[271][3*384:3*400] == bytes.fromhex("0000ff") * 16
+    assert rows[447][3*448:3*640] == bytes.fromhex("ffff00") * 192
+    assert rows[448][3*448:3*640] == bottom*192
+    check(rows, software)
+    for x, y in ((0,16), (1,18), (255,19), (256,19), (1023,23), (384,256),
+                 (400,271), (447,320), (448,447), (448,448), (639,511), (640,512)):
+        bad = rows.copy()
+        bad[y] = bytearray(bad[y])
+        bad[y][3*x] ^= 1
+        try:
+            check(bad, software)
+        except SystemExit as error:
+            assert f"line {y} " in str(error)
+        else:
+            raise AssertionError((x, y))
+
     check = app["check_rtmip_rows"]
     rows = list(app["rtmip_rows"](software))
     assert len(rows) == 768 and all(len(row) == 3072 for row in rows)
@@ -317,6 +339,19 @@ with TemporaryDirectory() as folder:
                                       "replays=0 replayed=0 refused=0\n")
             try:
                 app["check_raster"](path, 0, renderer, d3d9=True, rtmip=True)
+            except SystemExit as error:
+                assert (de or dd or df) and "Incomplete" in str(error)
+            else:
+                assert not (de or dd or df)
+    for renderer in ("metal", "cpu"):
+        for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
+            gpu = renderer == "metal"
+            faces = 60 + df
+            (path / "log").write_text(f"RS8 ends={12+de} draws={30+dd} batches={30 if gpu else 0} "
+                                      f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
+                                      "replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, renderer, d3d9=True, square=True)
             except SystemExit as error:
                 assert (de or dd or df) and "Incomplete" in str(error)
             else:
@@ -1322,6 +1357,9 @@ with TemporaryDirectory() as folder:
     texcopy = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                               "--rsdx9-texcopy", "--rsdx9-sw"])
     assert texcopy.rsdx9_mode == "texcopy" and texcopy.rsdx9_sw and not texcopy.rsdx9_aa
+    square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                            "--rsdx9-square", "--rsdx9-sw"])
+    assert square.rsdx9_mode == "square" and square.rsdx9_sw and not square.rsdx9_aa
     rtmip = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                               "--rsdx9-rtmip", "--rsdx9-sw"])
     assert rtmip.rsdx9_mode == "rtmip" and rtmip.rsdx9_sw and not rtmip.rsdx9_aa
@@ -1772,6 +1810,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-viewport"], b"--rsdx9-viewport requires"),
         (["--rsdx9-zcopy"], b"--rsdx9-zcopy requires"),
         (["--rsdx9-texcopy"], b"--rsdx9-texcopy requires"),
+        (["--rsdx9-square"], b"--rsdx9-square requires"),
         (["--rsdx9-rtmip"], b"--rsdx9-rtmip requires"),
         (["--rsdx9-bumpmip"], b"--rsdx9-bumpmip requires"),
         (["--rsdx9-sprite"], b"--rsdx9-sprite requires"),
@@ -1873,6 +1912,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx8-chain"], b"no Direct3D 8 scene"),
         (["--rsdx8-modes"], b"no Direct3D 8 scene"),
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
+        (["--rsdx9-square", "--rsdx9-rtmip"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),
         (["--rsdx9-polygon", "--rsdx9-lines"], b"--rsdx9-polygon requires"),
