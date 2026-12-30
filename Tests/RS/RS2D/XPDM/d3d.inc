@@ -9,6 +9,9 @@
 static DWORD depth_surface8(const DDPIXELFORMAT *format)
 {
     if (format->dwZBufferBitDepth == 16) return SURFACE_D16;
+#ifdef RS_XPDM_DDI9
+    if (format->dwStencilBitDepth == 4) return SURFACE_D24X4S4;
+#endif
     return format->dwFlags & DDPF_STENCILBUFFER ? SURFACE_D24S8 : SURFACE_D24X8;
 }
 
@@ -370,6 +373,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->fp_targets = primary->fp_targets;
         owner->independent_bits = primary->independent_bits;
         owner->d24s8 = primary->d24s8;
+        owner->d24x4s4 = primary->d24x4s4;
         owner->two_sided = primary->two_sided;
         owner->srgb = primary->srgb;
         owner->argb = primary->argb;

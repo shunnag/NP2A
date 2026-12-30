@@ -47,8 +47,12 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
 {
     if (!key) return FALSE;
     Surface8 *p = surface8(f, key);
+    DWORD last_depth = SURFACE_D24X8;
+#ifdef RS_XPDM_STENCIL4
+    if (f->d24x4s4) last_depth = SURFACE_D24X4S4;
+#endif
     if (fp ? !f->fp_targets || depth || !xpdm_float_surface(base, pitch, width, height, rs8_float_bytes(fp)) :
-        depth ? (depth > SURFACE_D24X8 || (depth != SURFACE_D16 && !f->d24s8) ||
+        depth ? (depth > last_depth || (depth != SURFACE_D16 && !f->d24s8) ||
                  !heap_valid(base, width, height, pitch, depth == SURFACE_D16 ? 2 : 4)) :
                 !targets_valid(base, width, height, pitch, 0, 0, f->target.rgb565)) {
         release_surface8(f, key, 0);

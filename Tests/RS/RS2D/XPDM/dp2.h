@@ -31,6 +31,7 @@ typedef struct {
 #define RS_XPDM_PACKED_RGB 1
 #define RS_XPDM_GLIDE_8888 1
 #define RS_XPDM_SRGB_CHANNELS 1
+#define RS_XPDM_STENCIL4 1
 #define RS_XPDM_FIXED_COUNT RS8_PS20_COORDS
 #else
 #define RS_XPDM_FIXED_COUNT RS8_PS14_SAMPLERS
@@ -111,7 +112,14 @@ typedef struct {
 #ifdef RS_XPDM_GPU
 #include "nd2_rect.h"
 enum { RS8_TARGETS = 256, BLOCK_HANDLES = 128 };
-enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2, SURFACE_D24X8 = 3 };
+enum { SURFACE_D16 = 1, SURFACE_D24S8 = 2, SURFACE_D24X8 = 3, SURFACE_D24X4S4 = 4 };
+static inline DWORD stencil_bits8(DWORD depth)
+{
+#ifdef RS_XPDM_STENCIL4
+    if (depth == SURFACE_D24X4S4) return 15;
+#endif
+    return depth == SURFACE_D24S8 ? 255 : 0;
+}
 typedef struct {
     DWORD key, base, pitch, width, height, depth;
     BOOL plain, alpha;
@@ -208,6 +216,9 @@ typedef struct {
     DWORD alpha_op, alpha_source, alpha_dest;
     RS8Output9 output_state;
     BOOL d24s8;
+#ifdef RS_XPDM_STENCIL4
+    BOOL d24x4s4;
+#endif
     DWORD packed_depth; // 0 for no Z or D16, otherwise the 32-bit surface format.
     BOOL two_sided, two_sided_enabled;
     BOOL address_modes, has_border, glide_depth, glide_mips, glide_tmu, glide_combine, glide_fog, glide_dither, glide_alpha, table_fog;

@@ -15,6 +15,7 @@ static BOOL sample_format8(DWORD format)
     if (!primary || !primary->multisample) return FALSE;
 #ifdef RS_XPDM_DDI9
     if (format == 21) return primary->ddi9 && primary->argb;
+    if (format == 79) return primary->d24x4s4;
 #endif
     return format == 22 || format == 23 || format == 70 ||
            ((format == 75 || format == 77) && primary->d24s8);
@@ -69,6 +70,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     if (yuv) formats_offered += 2;
     unsigned video = formats_offered;
     if (enumerate && packed_rgb9()) formats_offered += 2;
+    unsigned d24x4s4 = primary && primary->d24x4s4 ? ++formats_offered : 0;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -382,7 +384,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
-        if (format > video) {
+        if (format == d24x4s4) {
+            f.dwFourCC = 79; // D3DFMT_D24X4S4
+            f.dwOperations = D3DFORMAT_OP_ZSTENCIL | D3DFORMAT_OP_ZSTENCIL_WITH_ARBITRARY_COLOR_DEPTH;
+        } else if (format > video) {
             f.dwFourCC = args[4] == video ? RGBG_9 : GRGB_9;
             if (args[5] >= 0x900) f.dwOperations = D3DFORMAT_OP_TEXTURE;
         } else if (format > indexed) {

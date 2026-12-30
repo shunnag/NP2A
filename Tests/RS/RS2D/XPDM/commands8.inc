@@ -749,7 +749,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
             (f->fill != 1 && f->fill != 2)) return FALSE;
         kind |= f->fill == 1 ? RS8_FILL_POINT : RS8_FILL_WIRE;
     }
-    if (!resolve_target9(f) || (f->stencil && f->packed_depth != SURFACE_D24S8)) return FALSE;
+    if (!resolve_target9(f) || (f->stencil && !stencil_bits8(f->packed_depth))) return FALSE;
 #else
     if (f->fill != 3 || f->stencil) return FALSE;
 #endif
@@ -928,6 +928,11 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
                                  (RS8Depth9){.d24s8 = !!f->packed_depth};
         if (f->packed_depth && f->stencil && f->two_sided_enabled && q->primitive != RS8_POINTS && !rs8_is_line(kind))
             f->packed_output.depth.d24s8 = rs8_two_sided(f->ccw_func, f->ccw_fail, f->ccw_zfail, f->ccw_pass);
+#ifdef RS_XPDM_STENCIL4
+        // Mask a copy. Switching targets must recover the full S8 state.
+        if (f->stencil && f->packed_depth == SURFACE_D24X4S4)
+            f->packed_output.depth = rs8_stencil4(f->packed_output.depth);
+#endif
         q->output = address8(&f->packed_output);
         op |= RS8_OUTPUT9;
         if (f->packed_depth) op |= RS8_D24S8;
@@ -1346,13 +1351,14 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
                 q->clear_targets = address8(&f->targets);
             }
             if (f->srgb_write && !f->target.rgb565 && !f->fp_target && (q->clear & 1)) clear_op |= RS8_SRGB_WRITE;
-            if ((q->clear & 4) && f->packed_depth != SURFACE_D24S8) return FALSE;
+            if ((q->clear & 4) && !stencil_bits8(f->packed_depth)) return FALSE;
             if (f->packed_depth) {
                 clear_op |= RS8_D24S8;
                 // Initialise the padding with Z. A new MSAA layout requires
                 // every stored bit of the packed plane to be defined.
                 if (f->packed_depth == SURFACE_D24X8 && (q->clear & 2)) q->clear |= 4;
-                q->clear_stencil = f->packed_depth == SURFACE_D24S8 ? wide(p + 12) & 255 : 0;
+                DWORD mask = stencil_bits8(f->packed_depth);
+                q->clear_stencil = mask ? wide(p + 12) & mask : 0;
             }
 #ifdef RS_XPDM_GLIDE_8888
             if (f->glide_rgba) {

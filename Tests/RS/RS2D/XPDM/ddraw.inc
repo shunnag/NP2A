@@ -31,11 +31,12 @@ static BOOL depth_format(const DDPIXELFORMAT *p)
 #ifdef RS_XPDM_DDI9
     if (primary && primary->d24s8 && p->dwSize == sizeof(*p) &&
         p->dwZBufferBitDepth == 32 && p->dwZBitMask == 0xffffff00u) {
-        // NT5 puts both formats in the high 24 bits. D24X8 has no
+        // NT5 puts depth in the high 24 bits. D24X8 has no
         // stencil plane, even though each sample still spans a DWORD.
         if (p->dwFlags == DDPF_ZBUFFER) return !p->dwStencilBitDepth && !p->dwStencilBitMask;
-        return p->dwFlags == (DDPF_ZBUFFER | DDPF_STENCILBUFFER) &&
-               p->dwStencilBitDepth == 8 && p->dwStencilBitMask == 255;
+        if (p->dwFlags != (DDPF_ZBUFFER | DDPF_STENCILBUFFER)) return FALSE;
+        return (p->dwStencilBitDepth == 8 && p->dwStencilBitMask == 255) ||
+               (primary->d24x4s4 && p->dwStencilBitDepth == 4 && p->dwStencilBitMask == 15);
     }
 #endif
     return p->dwSize == sizeof(*p) && p->dwFlags == DDPF_ZBUFFER && p->dwZBufferBitDepth == 16 &&
@@ -682,6 +683,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->output9 = p->output_ops && packet8(p->registers, RS8_COMMAND, &probe);
     DWORD features = p->output9 ? p->registers[ND2_GPU_FEATURES / 4] : 0;
     p->d24s8 = nd2_features(features, ND2_D24S8);
+    p->d24x4s4 = p->d24s8 && nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_D24X4S4);
     p->user_clip = nd2_features(features, ND2_USER_CLIP);
     DWORD more = p->ddi9 ? p->registers[ND2_GPU_FEATURES2 / 4] : 0;
     p->vs2x = p->vs20 && nd2_features2(more, ND2_VS2X);

@@ -1003,6 +1003,16 @@ static void test_ps9(void)
     assert(PS9(0x10027, 3, 12, 0, 0x10034, 4, 0, 1));
     ds.d24s8 = 0x76421;
     assert(!memcmp(&ds, &f.packed_output.depth, sizeof ds));
+#ifdef RS_XPDM_STENCIL4
+    f.d24x4s4 = TRUE;
+    f.packed_depth = SURFACE_D24X4S4;
+    assert(PS9(0x2a, 4, 0, 0, 0x123) && f.packet.clear == 4 && f.packet.clear_stencil == 3);
+    assert(PS9(0x10034, 4, 0, 1));
+    RS8Depth9 four = {0x76421, 5, 2, 3, 4, 7, 15, RS8_STENCIL4};
+    assert(!memcmp(&four, &f.packed_output.depth, sizeof four));
+    f.packed_depth = SURFACE_D24S8;
+    assert(PS9(0x10034, 4, 0, 1) && !memcmp(&ds, &f.packed_output.depth, sizeof ds));
+#endif
     assert(PS9(0x10008, 52, 0, 0x10034, 4, 0, 1));
     assert(f.packed_output.depth.d24s8 == 1 && !f.packed_output.depth.func);
     assert(PS9(0x10008, 52, 1, 0x10008, 185, 0, 0x10034, 4, 0, 1));
@@ -1747,6 +1757,23 @@ static void test_targets9(void)
         assert(RT9(0x2a, mask, 0, 0, 0xab) && f.dirty && !f.reload_target);
         assert(binds == old + (mask != 7) && last_bind_version == XPDM_VERSION_D24S8);
     }
+#ifdef RS_XPDM_STENCIL4
+    assert(!keep_surface8(&f, 35, 3*FB_SIZE, 4096, 1024, 768, SURFACE_D24X4S4));
+    f.d24x4s4 = TRUE;
+    assert(!keep_surface8(&f, 35, 3*FB_SIZE, 4096, 1024, 768, SURFACE_D24X4S4 + 1));
+    assert(!keep_surface8(&f, 35, 3*FB_SIZE, 2048, 1024, 768, SURFACE_D24X4S4));
+    assert(keep_surface8(&f, 35, 3*FB_SIZE, 4096, 1024, 768, SURFACE_D24X4S4));
+    assert(RT9(0x10056, 35) && resolve_target9(&f) && f.packed_depth == SURFACE_D24X4S4);
+    for (DWORD mask = 1; mask <= 7; ++mask) {
+        f.dirty = FALSE;
+        f.reload_target = TRUE;
+        DWORD old = binds;
+        assert(RT9(0x2a, mask, 0, 0, 0xab) && f.dirty && !f.reload_target);
+        assert(binds == old + (mask != 7) && last_bind_version == XPDM_VERSION_D24S8);
+        assert(f.packet.clear == mask && (!(mask & 4) || f.packet.clear_stencil == 11));
+    }
+    assert(RT9(0x10056, 33) && resolve_target9(&f) && f.packed_depth == SURFACE_D24S8);
+#endif
     // Two handles with identical storage must retain distinct stencil rules.
     assert(keep_surface8(&f, 35, 3*FB_SIZE, 4096, 1024, 768, SURFACE_D24X8));
     assert(RT9(0x10056, 35) && resolve_target9(&f) && f.packed_depth == SURFACE_D24X8);
