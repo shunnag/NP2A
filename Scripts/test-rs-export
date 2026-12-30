@@ -515,6 +515,7 @@ def main():
                          "Guest/Windows2000/Glide/palette.h", "Guest/Windows2000/Glide/check-palette.inc",
                          "Guest/Windows2000/Glide/file3df.h", "Guest/Windows2000/Glide/file3df.inc",
                          "Guest/Windows2000/Glide/check-files.inc", "Tests/RS/Voodoo2/Glide/file3df.c",
+                         "Tests/RS/Voodoo2/Glide/file3df3.c",
                          "Guest/Windows2000/Glide/check-fog.inc", "Guest/Windows2000/Glide/check-smooth.inc",
                          "Guest/Windows2000/Glide/ordered.inc", "Guest/Windows2000/Glide/check-ordered.inc",
                          "Guest/Windows2000/Glide/check-dither.inc",

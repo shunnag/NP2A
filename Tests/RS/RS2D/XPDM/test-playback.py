@@ -408,6 +408,21 @@ with TemporaryDirectory() as folder:
             else:
                 assert (ends, draws, faces) == valid
 
+    # Only the H5 test reads RS8888.3DF. A truncated H5 run may
+    # otherwise resemble a successful run of the Glide 2 test.
+    for api, expected in ((2, (12, 180, 606)), (3, (12, 192, 702))):
+        e, d, f = expected
+        for ends, draws, faces in (expected, (e-1, d, f), (e, d-1, f), (e, d, f-1),
+                                   (12, 180, 606), (12, 192, 702)):
+            (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=6 metal={faces} "
+                                      "direct=0 replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, "metal", glide=True, glide_3df_api=api)
+            except SystemExit:
+                assert (ends, draws, faces) != expected
+            else:
+                assert (ends, draws, faces) == expected
+
     # An independently calculated chart must distinguish PREFOG_COLOR
     # from SRCCOLOR under fog with the alpha channel masked.
     def blend_band(row):

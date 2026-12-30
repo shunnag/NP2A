@@ -84,15 +84,10 @@ API(BOOL, grLfbReadRegion, unsigned, unsigned, unsigned, unsigned, unsigned, uns
 enum { SIDE = 32, W = SIDE * 8, H = SIDE * 9, LEFT = 16, TOP = 24 };
 static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test, front_test;
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
-static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, texchroma_test, uma_test, dxt_test, video_test;
+static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, uma_test;
 #ifdef RS_GLIDE3
 static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
-#endif
-#ifdef RS_GLIDE3
-static BOOL history_test;
-#endif
-#ifdef RS_GLIDE3
-static BOOL mirror_test;
+static BOOL texchroma_test, dxt_test, video_test, history_test, mirror_test;
 #endif
 static WORD pixels[H][W + 1], column[SIDE][SIDE + 1];
 static DWORD palette[256];
@@ -487,6 +482,23 @@ static BOOL file_tiles(void)
         }
         tile(43+i, 0);
     }
+#ifdef RS_GLIDE3
+    // File decoding is independent of the display. On earlier drivers
+    // upload the 256 level only. Exercise both levels on H5.
+    int limit;
+    if (grGet(0x0a, 4, &limit) != 4 || (limit != 256 && limit != 2048)) return FALSE;
+    Texture2 tail = {8, 8, 3, ARGB8888, rgba_file + 1 + FILE_TOP_BYTES};
+    Texture2 chain = {8, 9, 3, ARGB8888, rgba_file + 1};
+    for (unsigned i = 0; i < 2; ++i) {
+        const Texture2 *t = i || limit == 256 ? &tail : &chain;
+        grTexDownloadMipMap(0, 4096, 3, t);
+        grTexSource(0, 4096, 3, t);
+        for (unsigned j = 0; j < 4; ++j) {
+            unsigned k = 4*i + j;
+            draw(48+k, 0, 0, 1, 32*k + 16, 16, FALSE);
+        }
+    }
+#endif
     grGlideSetState(initial);
     return TRUE;
 }
@@ -698,6 +710,7 @@ static BOOL scene(void)
     step = "3df textures";
     if (files_test && !file_tiles()) return FALSE;
 #ifdef RS_GLIDE3
+    if (files_test) height = 7 * SIDE;
     if (palette_test) palette_tiles();
     if (pointcast_test) {
         step = "Per-TMU tables";
@@ -824,7 +837,12 @@ static BOOL scene(void)
             else
 #endif
             if (files_test && slot >= 40) {
-                static const WORD colors[] = {0xf800, 0x07e0, 31, 0xffe0, 0x07ff, 0, 0xf81f, 0x07e0};
+                static const WORD colors[] = {
+                    0xf800, 0x07e0, 31, 0xffe0, 0x07ff, 0, 0xf81f, 0x07e0,
+#ifdef RS_GLIDE3
+                    0xf800, 0x07e0, 31, 0, 0x07ff, 0xf81f, 0xffe0, 0xffff,
+#endif
+                };
                 wanted = colors[slot - 40];
             } else if (pointcast_test && slot >= 40) {
                 static const WORD colors[] = {0xffe0, 0x07ff, 0xf81f, 0x07e0, 0xffe0, 0xf81f, 0x07ff, 0xf800};
@@ -850,7 +868,7 @@ static BOOL scene(void)
                 wanted = colors[slot - 40];
                 if ((slot == 43 && x % SIDE < 14) || (slot == 45 && x % SIDE < 16)) wanted = 0xf800;
             } else if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
-            if (!detail_test && !multibase_test && !fog_test && !texchroma_test && !uma_test && !dxt_test && !video_test && !combine_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
+            if (pair_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
 #ifdef RS_GLIDE3
             if (big_test && slot >= 40) wanted = big_pixel(slot);
 #else

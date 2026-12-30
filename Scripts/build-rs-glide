@@ -16,7 +16,7 @@ SOURCE = ROOT / "Guest/Windows2000/Glide"
 MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
 
 
-def samples_3df():
+def samples_3df(glide3=True):
     """Original solid-colour strips, independent of the guest reader."""
     palette = bytearray(1024)
     struct.pack_into(">I", palette, 13 * 4, 0x1200ffff)
@@ -30,7 +30,7 @@ def samples_3df():
     vectors[19:22] = (-32, 191, -32)
     vectors[34:37] = (-32, 0, -32)
     green = struct.pack(">40h", *vectors)
-    return {
+    samples = {
         "RSRGB.3DF": (b"3df v1.4\r\nrgb565\r\nlod range: 1 4\r\naspect ratio: 2 1\r\n" +
                       struct.pack(">11H", 0xf800, 0xf800, 0x7e0, 0x7e0, 31, 31, 0xffff, 0xffff,
                                   0x7ff, 0xf81f, 0xffe0)),
@@ -40,6 +40,16 @@ def samples_3df():
         "RSYIQ.3DF": b"3df v1.0\nyiq\nlod range: 1 1\naspect ratio: 1 1\n" + ncc + b"\xa6",
         "RSAYIQ.3DF": b"3df v1.1\nayiq8422\nlod range: 1 1\naspect ratio: 1 1\n" + green + b"\x80\xa6",
     }
+    if glide3:
+        # Two tightly packed levels. A low alpha on magenta is checked by the GPU.
+        stripes = (0xffff0000, 0xff00ff00, 0xff0000ff, 0x7fff00ff,
+                   0xff00ffff, 0xffff00ff, 0xffffff00, 0xffffffff)
+        top = stripes[:4] + (0, 0, 0, 0x000d0a1a)
+        samples["RS8888.3DF"] = (
+            b"3df v1.1\nARGB8888\nlod range: 256 512\naspect ratio: 8 1\n" +
+            b"".join(b"".join(struct.pack(">I", pixel) * n for pixel in row) * n
+                     for row, n in ((top, 64), (stripes, 32))))
+    return samples
 
 
 def build(tmp, llvm, *, hold_last=False, api=2, samples=False):
@@ -121,7 +131,7 @@ def build(tmp, llvm, *, hold_last=False, api=2, samples=False):
         program("GLIDE.DLL", "glide.c", ("kernel32", "user32", "gdi32", "d3d8"), "glide.def", glide21=True)
         program("RSGL21.EXE", "check21.c", ("kernel32", "user32"), local=("GLIDE",))
     if samples or not hold_last:
-        files.update(samples_3df())
+        files.update(samples_3df(not hold_last or api == 3))
     if hold_last:
         return files
     program("RSGTA2.EXE", "rsgta2.c", ("kernel32", "user32", "advapi32", "winmm"))

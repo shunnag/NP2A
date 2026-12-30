@@ -216,6 +216,8 @@ def tiles_floppy(path, llvm, d3d8=False, desktop16=False, glide=0, d3d9=False, g
                     21: {"GLIDE.DLL", "RSGL21.EXE"}}[glide]
         if glide_3df:
             expected.update({"RSRGB.3DF", "RSPAL.3DF", "RSAP.3DF", "RSYIQ.3DF", "RSAYIQ.3DF"})
+            if glide == 3:
+                expected.add("RS8888.3DF")
     elif desktop16:
         files = build["build"](work, llvm.resolve(), desktop16=True)
         expected = {"MODE16.EXE"}
@@ -361,7 +363,7 @@ def dx9_counts(probes):
 def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_pair=False, glide_mirror=False,
                  glide_depth=False, glide_lod=False, glide_scanout=False, glide_front=False, glide_triple=False,
                  glide_aux16=False, glide_early=False, game_modes=False, glide_ncc=False, glide_palette=False, glide_range=False, glide_texchroma=False,
-                 glide_legacy=False, glide_3df=False, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
+                 glide_legacy=False, glide_3df_api=0, glide_detail=False, glide_multibase=False, glide_fog=False, glide_aa_api=0,
                  glide_stats_api=0, glide_stipple=False, glide_pointcast=False, glide_fxt1=False, glide_dxt=False,
                  glide_video=False, glide_rgba=False, glide_pixel=False, glide_prefog=False, glide_aux32=False, glide_pipe32=False,
                  glide_uma=False, glide_big=False, glide_combine=False,
@@ -461,10 +463,15 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         per_frame = (165 if glide_mirror else 149 if glide_pair or glide_legacy else 136 if glide_fog
                      else 148 if glide_detail or glide_big else 132 if glide_multibase or glide_combine else 122 if glide_texchroma
                      else 116 if glide_key or glide_depth or glide_uma or glide_dxt or glide_video
-                     else 100 if glide_lod or glide_ncc or glide_palette or glide_pointcast or glide_fxt1 or glide_range or glide_3df else 84)
+                     else 100 if glide_lod or glide_ncc or glide_palette or glide_pointcast or glide_fxt1 or glide_range or glide_3df_api else 84)
         # Clipping the single-precision texture tile through its
         # diagonal leaves a triangle and a quad in every scene.
         per_frame += 1
+        if glide_3df_api in (2, 3):
+            require((ends, draws) == (12, 192 if glide_3df_api == 3 else 180),
+                    "Incomplete Glide 3df file sequence")
+        if glide_3df_api == 3:
+            per_frame += 16  # Extra row of eight ARGB8888 tiles.
         frames, calls = 6, 20
         if glide_dxt:
             require((ends, draws) == (12, 192), "Incomplete DXT transfer sequence")
@@ -1054,6 +1061,8 @@ def check_glide(image, api=2, key=False, pair=False, mirror=False, depth=False, 
         pattern.append("RGBRBKRG" if api == 3 else "RGBRBKRY")
     if files:
         pattern.append("RGBYCKMG")
+        if api == 3:
+            pattern.append("RGBKCMYW")
     if chroma_range:
         pattern.append("KGWKYKKG")
     if texchroma:
@@ -2106,7 +2115,7 @@ def playback(args, binary, path, profile=None):
                      glide_prefog=args.glide_prefog, glide_aux32=args.glide_aux32, glide_pipe32=args.glide_pipe32, glide_uma=args.glide_uma, glide_big=args.glide_big,
                      glide_combine=args.glide_combine,
                      glide_legacy=args.glide_legacy, glide_stats_api=args.glide_api if args.glide_stats else 0,
-                     glide_3df=args.glide_3df, glide_detail=args.glide_detail, glide_multibase=args.glide_multibase,
+                     glide_3df_api=args.glide_api if args.glide_3df else 0, glide_detail=args.glide_detail, glide_multibase=args.glide_multibase,
                      glide_fog=args.glide_fog, glide_dither=args.glide_dither, glide_clip=args.glide_clip,
                      glide_alpha=args.glide_alpha, glide_mp=args.glide_mp,
                      glide_aa_api=args.glide_api if args.glide_aa else 0)
