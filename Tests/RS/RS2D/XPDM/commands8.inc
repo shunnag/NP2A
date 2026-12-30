@@ -284,6 +284,49 @@ static DWORD address8(const void *p)
 }
 
 #ifdef RS_XPDM_GLIDE_8888
+#include "nd2_lfb.h"
+
+// A lock binds only the current flip-chain page. The depth allocation
+// is not lockable and its address never comes from the desktop escape.
+// Match the discard mapping against this device's registered textures.
+static BOOL glide_lfb9(Frame *f, ND2Lfb *request, DWORD width, DWORD height, DWORD scan)
+{
+    const Render *r = &f->target;
+    Surface8 *c = surface8(f, f->handle);
+    if (!f->glide_rgba || !f->glide_z24 || !f->glide_prefog || !f->glide_chain32 || f->glide_aux ||
+        f->failed || f->inside || f->dirty || f->recording || f->pending_target ||
+        f->sampling.type || f->extra_bound || f->fp_bound || f->fp_target || f->alpha_target || r->rgb565 ||
+        r->draw.width != width || r->draw.height != height ||
+        !c || c->depth || c->alpha || c->offscreen || c->plain || c->sample_type || c->fp ||
+        c->base != r->base || c->pitch != r->pitch || c->width != width || c->height != height ||
+        request->color != r->base || request->pitch != r->pitch || request->z || request->z_pitch)
+        return FALSE;
+    ND2Lfb p;
+    vertex_copy8(&p, request, sizeof p);
+    if (r->depth) {
+        Surface8 *z = surface8(f, f->zHandle);
+        if (!z || z->depth != SURFACE_D24S8 || f->packed_depth != SURFACE_D24S8 ||
+            z->sample_type || z->base != r->depth || z->pitch != r->zPitch ||
+            z->width != width || z->height != height) return FALSE;
+        p.z = r->depth;
+        p.z_pitch = r->zPitch;
+    } else if (f->packed_depth || f->zHandle || r->zPitch) return FALSE;
+    if (!nd2_lfb_valid32(&p, width, height, scan)) return FALSE;
+    DWORD format = nd2_lfb_size32(p.format) == 4 ? RS8_8888 : RS8_565;
+    for (unsigned i = 0; i < f->used; ++i) {
+        const RS8Image *image = f->images + i;
+        if (f->keys[i] && !f->cube[i] && !f->volume_depth[i] && image->levels == 1 &&
+            image->format == format && image->width >= width && image->height >= height &&
+            image->offset[0] == p.window && rs8_pitch_at(image, 0) == p.stride &&
+            *image_link8(f, f->keys[i]) == i + 1) {
+            request->z = p.z;
+            request->z_pitch = p.z_pitch;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static BYTE *glide_heap9(void);
 
 // D24S8 itself is not lockable. The active device pairs its depth

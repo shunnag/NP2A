@@ -490,6 +490,7 @@ int main(void)
     test_blits9();
 #ifdef RS_XPDM_GLIDE_8888
     test_aux9();
+    test_lfb9();
 #endif
 #endif
 #ifdef RS_XPDM_DDI8

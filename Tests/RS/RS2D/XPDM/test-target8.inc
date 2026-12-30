@@ -34,6 +34,81 @@ static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
 static BYTE *aux_heap;
 static BYTE *glide_heap9(void) { return aux_heap; }
 
+// ExtEscape supplies offsets. Reject stale registrations, aliases,
+// active scenes and caller-supplied depth, including a correct guess.
+static void test_lfb9(void)
+{
+    static Frame f;
+    enum { back = 0x80013, z = 0x80134, key = 0x70707, depth = 2*FB_SIZE, source = 3*FB_SIZE };
+    f.glide_chain32 = f.glide_rgba = f.glide_z24 = f.glide_prefog = f.d24s8 = TRUE;
+    f.handle = back;
+    f.zHandle = z;
+    f.target.base = FB_SIZE;
+    f.target.pitch = 2560;
+    f.target.draw.width = 640;
+    f.target.draw.height = 480;
+    f.target.depth = depth;
+    f.target.zPitch = 2592;
+    f.packed_depth = SURFACE_D24S8;
+    attach_initial8(&f);
+    ND2Lfb base = {.version=ND2_LFB_ARGB, .window=source, .stride=4096, .format=8,
+                   .width=640, .height=480, .right=640, .bottom=480,
+                   .color=FB_SIZE, .pitch=2560, .mode=1, .compare=7, .write_z=1,
+                   .wide={.alpha_func=7, .stencil=1, .st_func=7}};
+    ND2Lfb p = base;
+#define BEGIN9() glide_lfb9(&f, &p, 640, 480, 0)
+    assert(!BEGIN9() && !p.z && !p.z_pitch);
+    RS8Image *image = replace8(&f, key);
+    assert(image);
+    *image = (RS8Image){.width=1024, .height=512, .format=RS8_8888};
+    assert(rs8_append_level(image, source, 4096));
+    assert(BEGIN9() && p.z == depth && p.z_pitch == 2592);
+    assert(!BEGIN9());
+    p = base;
+    p.color = 0;
+    assert(!BEGIN9());
+    p = base;
+    p.stride = 2560;
+    assert(!BEGIN9());
+    p = base;
+    p.window += 4;
+    assert(!BEGIN9());
+    p = base;
+    p.format = 0;
+    assert(!BEGIN9());
+    p = base;
+    assert(!glide_lfb9(&f, &p, 640, 480, source));
+    f.inside = TRUE;
+    assert(!BEGIN9());
+    f.inside = FALSE;
+    f.dirty = TRUE;
+    assert(!BEGIN9());
+    f.dirty = FALSE;
+    f.glide_rgba = FALSE;
+    assert(!BEGIN9());
+    f.glide_rgba = TRUE;
+    surface8(&f, back)->offscreen = TRUE;
+    assert(!BEGIN9());
+    surface8(&f, back)->offscreen = FALSE;
+    surface8(&f, z)->depth = SURFACE_D24X8;
+    assert(!BEGIN9());
+    surface8(&f, z)->depth = SURFACE_D24S8;
+    assert(!p.z && !p.z_pitch);
+    forget8(&f, key, source);
+    assert(!BEGIN9());
+    f.zHandle = f.target.depth = f.target.zPitch = f.packed_depth = 0;
+    image = replace8(&f, key);
+    *image = (RS8Image){.width=1024, .height=512, .format=RS8_565};
+    assert(rs8_append_level(image, source, 2048));
+    p.format = 0;
+    p.stride = 2048;
+    assert(!BEGIN9());
+    p.mode = p.write_z = p.wide.stencil = 0;
+    assert(BEGIN9() && !p.z && !p.z_pitch);
+#undef BEGIN9
+    puts("Glide 3: registered ARGB lock windows, device-owned D24S8 and stale handles OK");
+}
+
 // Model the device stream with different colour/depth strides and
 // a deliberately unaligned command page. Padding and the stencil byte are live.
 static void test_aux9(void)
