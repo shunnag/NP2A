@@ -289,6 +289,12 @@ static inline int rs8_mip_valid(const RS8Stage *s)
 static inline int rs8_address_valid(const RS8Stage *s)
 {
     unsigned u = s->u & 255u, v = s->v & (65535u ^ RS8_GLIDE_MIP_BITS);
+#if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
+    if (v & RS8_SRGB_CHANNELS_V) {
+        if (!(s->u & RS8_SRGB_READ) || (s->v & RS8_GLIDE_MIP_BITS)) return 0;
+        v &= ~RS8_SRGB_CHANNELS_V;
+    }
+#endif
     unsigned glide = s->v & RS8_GLIDE_MIP_BITS;
     return u >= 1 && u <= 5 && v >= 1 && v <= 5 &&
            (!glide || (glide != RS8_GLIDE_MIP_BITS && (s->mip & 3) == 2)) &&

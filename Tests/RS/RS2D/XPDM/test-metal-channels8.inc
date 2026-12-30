@@ -20,9 +20,11 @@ static void metal_float_texel(uint8_t *p, unsigned f, unsigned index)
 // Exercise a padded square, a wide base level and its final 1x1 mip.
 static void metal_channels(bool linear, bool compute, bool replay, unsigned layout, bool shader)
 {
+    unsigned gamma = layout >= 16 ? layout - 15 : 0;
+    if (gamma) layout = gamma == 2 ? 4 : 0;
     bool packed = layout >= 13, indexed = layout >= 10 && !packed;
     bool snorm = layout >= 7 && layout < 10;
-    assert(!shader || indexed || packed);
+    assert(!shader || indexed || packed || gamma);
     bool unorm = layout >= 4 && layout < 7, floating = layout && layout < 4;
     bool wide = layout && (layout - 1) % 3 != 0;
     enum { N = 256, W = 1024, H = 768 };
@@ -43,6 +45,11 @@ static void metal_channels(bool linear, bool compute, bool replay, unsigned layo
     unsigned end = snorm ? RS8_SNORM_END : floating ? RS8_FLOAT_END : unorm ? RS8_CHANNEL_END : RS8_A2B10G10R10;
     if (packed) { first = RS8_YUY2; end = RS8_GRGB + 1; }
     if (indexed) { first = RS8_P8; end = first + 4; }
+    if (gamma == 3) { first = RS8_565; end = RS8_X8888; }
+    if (gamma) {
+        q.style.stage.u |= RS8_SRGB_READ;
+        q.style.stage.v |= RS8_SRGB_CHANNELS_V;
+    }
     for (unsigned i = 0; i < end - first; ++i) {
         // Issue two draws at the same address with identical indices
         // and different tables. Neither snapshot may replace the other.

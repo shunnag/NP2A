@@ -143,7 +143,7 @@ static inline RS8Color rs8_tap(const uint8_t *p, const uint8_t *table, unsigned 
     }
     RS8Color c = step ? rs8_texel(p + x * step + y * pitch, format)
                       : rs8_compressed(p, format, pitch, x, y);
-    return srgb ? rs8_linear_rgb(c) : c;
+    return srgb ? rs8_linear_texel(c, format) : c;
 }
 
 // Keep the four palette lookups off the ordinary RGB sampling path.
@@ -179,7 +179,7 @@ static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const R
     const uint8_t *p = ram + rs8_offset_at(m, level);
     if (rs8_block_bytes(m->format)) return rs8_blocks(p, m->format, pitch, stage, w, h, pos, linear);
     unsigned border = rs8_border(stage->u, stage->v);
-    bool srgb = (stage->u & RS8_SRGB_READ) && rs8_srgb_format(m->format);
+    bool srgb = rs8_srgb_sampler(m->format, stage->u, stage->v);
     const uint8_t *table = rs8_index_bytes(m->format)
         ? ram + m->offset[0] + rs8_pitch_at(m, 0) * m->height : NULL;
     int x0 = rs8_wrap(x, w, stage->u), y0 = rs8_wrap(y, h, stage->v);

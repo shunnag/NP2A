@@ -7,7 +7,7 @@
 RS8_CHANNEL_CODE(
 // Sampler bit in Stage.u. Keep the border in the high halves and
 // ignore the bit on signed and mixed formats. See stream.h codes.
-enum { RS8_SRGB_READ = 0x100 };
+enum { RS8_SRGB_READ = 0x100, RS8_SRGB_CHANNELS_V = 0x800 };
 static inline int rs8_srgb_format(unsigned format)
 {
     return format == 5 || format == 6 || (format >= 10 && format <= 14);
@@ -19,6 +19,18 @@ enum {
     RS8_ABGR8, RS8_XBGR8,
     RS8_A2B10G10R10, RS8_G16R16, RS8_A2R10G10B10, RS8_ABGR16, RS8_CHANNEL_END
 };
+// Only negotiated D3D9 draws set Stage.v bit 11. Older drivers can
+// request sRGB for an unsupported format and expect it to be ignored.
+static inline int rs8_srgb_channels(unsigned f)
+{
+    return (f >= 1 && f <= 4) || (f >= RS8_L8 && f < RS8_CHANNEL_END && f != RS8_A8);
+}
+static inline int rs8_srgb_sampler(unsigned f, unsigned u, unsigned v)
+{
+    return (u & RS8_SRGB_READ) && (rs8_srgb_format(f) ||
+           ((v & RS8_SRGB_CHANNELS_V) && rs8_srgb_channels(f)));
+}
+
 static inline unsigned rs8_channel_bytes(unsigned f)
 {
     if (f < RS8_L8 || f >= RS8_CHANNEL_END) return 0;

@@ -181,7 +181,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             return rgba(rs8_palette_color(f, v, table[v & 255u]));
         }
         float4 c = unpackTexel(p, f, pitch, x, y);
-        return srgb ? rs8_linear_rgb(c) : c;
+        return srgb ? rs8_linear_texel(c, f) : c;
     }
     template<class I> inline uint imagePitch(I &im, uint level) {
         uint extent = im.width | im.height;
@@ -213,7 +213,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         if (extendedFormat && rs8_index_bytes(im.format))
             table = (device const uint *)(ram + im.offset[0] + imagePitch(im, 0) * im.height);
         uint border = rs8_border(state.u, state.v);
-        bool srgb = !tintARGB && !directDXT5 && (state.u & RS8_SRGB_READ) && rs8_srgb_format(im.format);
+        bool srgb = !tintARGB && !directDXT5 && rs8_srgb_sampler(im.format, state.u, state.v);
         float4 a = readTexel(base, table, im.format, pitch, x, y, border, srgb);
         if (!linear) return a;
         uint right = addressTexel(p.x + 1, dim.x, state.u);

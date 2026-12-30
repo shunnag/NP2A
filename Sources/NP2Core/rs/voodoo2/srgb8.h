@@ -1,10 +1,12 @@
-// sRGB transfer for RGB8 texels and the 32-bit render targets.
+// sRGB transfer for unsigned texels and the 32-bit render targets.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 #ifndef RS8_SRGB_CODE
 #define RS8_SRGB_CODE(...) __VA_ARGS__
 #define RS8_SRGB_TABLE static const
+#define RS8_SRGB_MATH _Pragma("clang fp contract(off)")
 #else
 #define RS8_SRGB_TABLE constant
+#define RS8_SRGB_MATH
 #endif
 RS8_SRGB_CODE(
 // IEC 61966-2-1. For t=i/510 store t/12.92 up to .04045 and
@@ -118,6 +120,39 @@ static inline RS8Color rs8_linear_rgb(RS8Color c)
     return c;
 }
 
+// Interpolate at half-byte steps so a 10- or 16-bit component is
+// never quantized to eight bits. Boundaries at 0 and 1 need no lookup.
+static inline float rs8_linear_component(float c)
+{
+    RS8_SRGB_MATH
+    if (!(c > 0.f)) return 0.f;
+    if (c >= 1.f) return 1.f;
+    float t = c * 510.f;
+    unsigned i = (unsigned)t;
+    float a = rs8_linear[i], b = rs8_linear[i+1];
+    return a + (b-a) * (t - (float)i);
+}
+
+static inline RS8Color rs8_linear_texel(RS8Color c, unsigned f)
+{
+    // Recover native code values after the ordinary 3/5/6-bit
+    // expansion to RGB8. A byte is exact for 2, 4 or 8 input bits.
+    if ((f >= 1 && f <= 3) || f == RS8_R332 || f == RS8_A8332) {
+        float r = f <= 3 ? 31.f : 7.f;
+        float g = f == 1 ? 63.f : r;
+        float b = f <= 3 ? 31.f : 3.f;
+        c.x = (float)(unsigned)(c.x * r + .5f) * (1.f / r);
+        c.y = (float)(unsigned)(c.y * g + .5f) * (1.f / g);
+        c.z = (float)(unsigned)(c.z * b + .5f) * (1.f / b);
+    } else if (f != RS8_L16 && (f < RS8_A2B10G10R10 || f > RS8_ABGR16)) {
+        return rs8_linear_rgb(c);
+    }
+    c.x = rs8_linear_component(c.x);
+    c.y = rs8_linear_component(c.y);
+    c.z = rs8_linear_component(c.z);
+    return c;
+}
+
 static inline RS8Color rs8_srgb_output(RS8Color c)
 {
     c.x = rs8_srgb_byte(c.x) * (1.f / 255);
@@ -128,3 +163,4 @@ static inline RS8Color rs8_srgb_output(RS8Color c)
 )
 #undef RS8_SRGB_CODE
 #undef RS8_SRGB_TABLE
+#undef RS8_SRGB_MATH
