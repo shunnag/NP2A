@@ -79,9 +79,71 @@ static void alpha_target_test(ND2 *d)
     puts("RS-GPU A8R8G8B8 clears, destination alpha, 1024 masked samples and XRGB switch OK");
 }
 
+// (2,2) has screen weights 1/2, 1/4, 1/4. RHW 1,3,3 changes
+// the last two weights to 3/8 each, except for vertex fog and Z.
+static void legacy_color_test(ND2 *d)
+{
+    Machine *m = d->context;
+    uint32_t *p = (uint32_t *)d->gpu + ND2_GPU_WORDS;
+    unsigned active = d->state.active, at = 2*ND2_GPU_PITCH + 2;
+    typedef struct { float x, y, z, rw; uint32_t color, extra; float u, v; } V;
+    V v[] = {{0,0,0,1,0,0,0,0}, {8,0,1,3,0xe0e08040,0xe0000000,0,0},
+             {0,8,1,3,0xe0e08040,0xe0000000,0,0}};
+    RS8Packet q = {.size=sizeof q, .version=RS8_VERSION_XRGB, .cards=1, .width=8, .height=8,
+                   .fvf=0x1c4, .vertices=0x5201, .bytes=sizeof v, .stride=sizeof *v,
+                   .primitive=RS8_SINGLE, .count=1,
+                   .image={1,1,RS8_8888,1,.offset={XPDM_HEAP},.pitch={4}},
+                   .style={.z=1,.write_z=1,.compare_z=8,.cull=1,.shade=2,
+                           .stage={.u=1,.v=1,.mag=1,.min=1,.color=4,.color1=2,.alpha=4,.alpha1=2}}};
+    memset((uint8_t *)d->pixels + XPDM_HEAP, 255, 4);
+    unsigned first = 0;
+    for (unsigned legacy = 0; legacy < 2; ++legacy) {
+        rs8_configure_raster(legacy ? "legacy" : "standard", NULL, NULL, NULL);
+        d->state.active = ND2_XRGB;
+        memcpy(m->pages[1] + 0x201, v, sizeof v);
+        unsigned rgb = legacy ? 0xa86030 : 0x704020;
+        assert(issue8(d, &q, RS8_DRAW) == ND2_OK && (p[at] & 0xffffff) == rgb);
+        assert(d->gpu[ND2_GPU_WORDS + at] == 32768);
+        RS8Packet r = q;
+        r.style.test = 1;
+        r.style.compare = 5;
+        r.style.reference = 128;
+        p[at] = 0;
+        assert(issue8(d, &r, RS8_DRAW) == ND2_OK && (p[at] & 0xffffff) == (legacy ? rgb : 0));
+        r = q;
+        r.style.shade = RS8_SHADE_PERSPECTIVE;
+        assert(issue8(d, &r, RS8_DRAW) == ND2_OK && (p[at] & 0xffffff) == 0xa86030);
+        r.style.shade = 1;
+        assert(issue8(d, &r, RS8_DRAW) == ND2_OK && !(p[at] & 0xffffff));
+        assert(issue8(d, &q, RS8_DRAW | RS8_ARGB) == ND2_OK && p[at] == 0x70704020);
+        d->state.active = ND2_RGB565;
+        r = q;
+        r.version = RS8_VERSION;
+        assert(issue8(d, &r, RS8_DRAW) == ND2_OK);
+        if (!legacy) first = d->gpu[at];
+        assert(first && first == d->gpu[at]);
+        d->state.active = ND2_XRGB;
+        r = q;
+        V white[3];
+        memcpy(white, v, sizeof v);
+        for (unsigned i = 0; i < 3; ++i) white[i].color = 0xffffffff;
+        memcpy(m->pages[1] + 0x201, white, sizeof white);
+        r.style.fog = 1;
+        assert(issue8(d, &r, RS8_DRAW) == ND2_OK && (p[at] & 0xffffff) == 0x707070);
+        for (unsigned i = 0; i < 3; ++i) white[i].rw = 0;
+        memcpy(m->pages[1] + 0x201, white, sizeof white);
+        r = q;
+        r.image = (RS8Image){0};
+        assert(issue8(d, &r, RS8_DRAW) == ND2_OK && (p[at] & 0xffffff) == 0xffffff);
+    }
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
+    d->state.active = active;
+}
+
 static void output_test(ND2 *d)
 {
     alpha_target_test(d);
+    legacy_color_test(d);
     Machine *m = d->context;
     typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
     Vertex v[4] = {{0,0,.25f,1,0}, {8,0,.25f,1,0}, {0,8,.25f,1,0}, {8,8,.25f,1,0}};

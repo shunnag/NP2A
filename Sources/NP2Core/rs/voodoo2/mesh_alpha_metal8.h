@@ -222,7 +222,7 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         // The fog factor is a colour byte interpolated with screen
         // weights. Keep its rounding independent of the depth test.
         bool fog = !d->program && !m->style.z &&
-                   m->style.shade == 2 && m->style.fog == 1;
+                   m->style.shade != 1 && m->style.fog == 1;
         unsigned program = rs8_cached_program(d, m);
         unsigned slots = d->vertices;
         if (program) {

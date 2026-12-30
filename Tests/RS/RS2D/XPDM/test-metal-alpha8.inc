@@ -691,6 +691,10 @@ static void mesh_clipped_colour(bool replay)
             if (pass & 2) ms.style.shade = RS8_SHADE_PERSPECTIVE;
             rs8_metal_cut_limit(pass & 4 ? 0 : ~0u);
             mesh_check_clipped_colour(&d, &ref, &ms, &t, pass, replay, pass & 1 ? 4 : 2);
+            // The single-sample perspective path must use the snapped
+            // colour plane too, even where the fog factor stays linear.
+            ms.style.shade = RS8_SHADE_PERSPECTIVE;
+            mesh_check_clipped_colour(&d, &ref, &ms, &t, pass, replay, 1);
             rs8_metal_cut_limit(~0u);
         }
         mesh_check_clipped_colour(&d, &ref, &q, &t, pass, replay, 1);

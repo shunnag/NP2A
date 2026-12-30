@@ -440,7 +440,7 @@
         if (perspective && (rhw.x != rhw.y || rhw.x != rhw.z)) {
             float2 t = rs8_color_weights(float4(w,0.f),rhw);
             d = rs8_color_at(t,x.diffuse,y.diffuse,z.diffuse);
-            float ramp = v.w;
+            float ramp = !plane && alphaSame(a.secondary,b.secondary,c.secondary) ? x.secondary.w : v.w;
             v = rs8_color_at(t,x.secondary,y.secondary,z.secondary);
             if (s.fog == 1) v.w = ramp;
         }
@@ -504,7 +504,7 @@
         // one-ULP change in the sample position can cross a rounding
         // threshold. Outside the fan, preserve native interpolation.
         if (any(e < 0)) return;
-        if (pass || (!directDXT5 && snapColors && m.s.shade == 2)) {
+        if (pass || (!directDXT5 && snapColors && m.s.shade != 1)) {
             MipColor value = alphaColors(a, first, last, colors, clipped, shade, rhw, m.s);
             v.diffuse = v.diffuseP = value.diffuse;
             v.secondary = v.secondaryP = value.secondary;

@@ -676,7 +676,7 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
 // Depth varies linearly across each strip, u varies as a ratio. Choose
 // coordinates away from texel boundaries to distinguish the
 // right perspective divide from either affine or double correction.
-static void mesh_perspective(unsigned cell, bool recovery, unsigned shade)
+static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool legacy)
 {
     enum { W = 256, H = 128, LEFT = 9, TOP = 13 };
     assert(cell == 4 || cell == 16);
@@ -733,10 +733,22 @@ static void mesh_perspective(unsigned cell, bool recovery, unsigned shade)
     assert(n == 3*q.count && rs8_target(&target, NULL, 1, &d, &q));
     RS8Stats before = rs8_stats;
     mesh_error = recovery;
-    assert(rs8_mesh_triangles(&d, &target, &t, NULL));
+    if (legacy) {
+        // A DDI 8 packet still says Gouraud. Both the indexed draw and
+        // a replay after buffer reuse must honour the host profile.
+        assert(shade == RS8_SHADE_PERSPECTIVE && sizeof(RS8Model) < 4092);
+        RS8Model draw = {.packet = q, .tl = t};
+        draw.packet.style.shade = 2;
+        memcpy(input + 1, &draw, sizeof draw);
+        d.state.address = 0x100001;
+        d.state.active = ND2_XRGB;
+        rs8_configure_raster("legacy", NULL, NULL, NULL);
+        assert(rs8_issue(&d, NULL, 1) == ND2_OK && rs8_pending());
+    } else assert(rs8_mesh_triangles(&d, &target, &t, NULL));
     memset(input, 0xcc, MESH8_DATA);
     memset(ram + XPDM_HEAP, 0, sizeof colors);
     rs8_flush();
+    if (legacy) rs8_configure_raster(NULL, NULL, NULL, NULL);
     mesh_error = false;
     assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + recovery);
     assert(rs8_stats.metal == before.metal + (recovery ? 0 : q.count));
@@ -768,7 +780,7 @@ static void mesh_perspective(unsigned cell, bool recovery, unsigned shade)
     }
     printf("RS-GPU perspective: %u triangles, %s, viewport, %s and depth OK\n",
            q.count, recovery ? "recovery" : "Metal",
-           !shade ? "texture" : shade == 2 ? "affine colours" : "perspective colours");
+           legacy ? "legacy Gouraud" : !shade ? "texture" : shade == 2 ? "affine colours" : "perspective colours");
     free(input);
     free(ram);
     free(d.gpu);

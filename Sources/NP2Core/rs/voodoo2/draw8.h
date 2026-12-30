@@ -1355,6 +1355,15 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
         } else if (q.fog_table) return ND2_INVALID;
         q.style.fog |= RS8_FOG_FBI;
     } else if (q.style.fog) q.style.fog = separate ? RS8_FOG_FACTOR : 1;
+    // For filled XRGB triangles, use the same perspective colours as
+    // DDI 9 before clipping. A plain screen-space overlay may leave
+    // RHW unset when it has no texture. Preserve that path, as well
+    // as the 565 and H5 planes and any explicit shade selection.
+    if (rs8_legacy_profile && drawing && q.version == RS8_VERSION_XRGB &&
+        !alpha && !srgb && !multi && !glide_fog && q.style.z <= 1 && q.style.shade == 2 &&
+        !line && !fill && q.primitive != RS8_POINTS &&
+        (pixel || program || (q.fvf & 14) != 4 || q.image.levels))
+        q.style.shade = RS8_SHADE_PERSPECTIVE;
     if (drawing && (q.vertices >> 31) != gather) return ND2_INVALID;
     if (clipped) {
         if (pair || (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) ||
