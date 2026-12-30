@@ -1,5 +1,14 @@
 // Exercise the DDI 9 stream with unaligned command-buffer snapshots.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static unsigned long long test_time9, epoch_time9;
+static BOOL fail_time9;
+static BOOL device_time9(DWORD type, unsigned long long *out)
+{
+    if (fail_time9) return FALSE;
+    *out = type == QUERY_FREQUENCY9 ? 1000000000 : type == QUERY_DISJOINT9 ? epoch_time9 : test_time9;
+    return TRUE;
+}
+
 static void test_events9(void)
 {
     static Frame f;
@@ -27,16 +36,16 @@ static void test_events9(void)
         assert(respond9(&f, out, 36) == 28 && f.issued == 3);
         DWORD part[] = {0x10058,20, 0,4,1, 87,8};
         assert(!memcmp(out, part, 28) && out[28] == 0xa5);
-        assert(!response_space9(3, UINT32_MAX, 0x4000));
-        assert(!response_space9(3, 49, 76) && response_space9(3, 48, 76) == 28);
-        assert(response_space9(3, 0, 0x4000) == 44);
+        assert(!response_space9(&f, UINT32_MAX, 0x4000));
+        assert(!response_space9(&f, 49, 76) && response_space9(&f, 48, 76) == 28);
+        assert(response_space9(&f, 0, 0x4000) == 44);
         DWORD rest[] = {0x30058,44, 7,4,1, 12,4,1, UINT32_MAX,4,1};
         assert(respond9(&f, out, 44) == 44 && !memcmp(out, rest, 44) && out[44] == 0xa5);
-        assert(!f.issued && !respond9(&f, out, 44) && !response_space9(0, 0, 44));
+        assert(!f.issued && !respond9(&f, out, 44) && !response_space9(&f, 0, 44));
         assert(EVENT9(0x1005b,7,1) && respond9(&f, out, 12) == 8 && f.issued == 1);
         assert(wide(out) == 87 && wide(out + 4) == 8);
-        assert(response_space9(1, UINT32_MAX-20, UINT32_MAX) == 20);
-        assert(!response_space9(1, UINT32_MAX-19, UINT32_MAX));
+        assert(response_space9(&f, UINT32_MAX-20, UINT32_MAX) == 20);
+        assert(!response_space9(&f, UINT32_MAX-19, UINT32_MAX));
         assert(EVENT9(0x1005a,7) && !f.issued && f.queries == 3);
         assert(EVENT9(0x10054,7,8) && !f.issued);
         assert(EVENT9(0x4005a, 0, 7, 12, UINT32_MAX) && !f.queries);
@@ -44,7 +53,7 @@ static void test_events9(void)
             assert(EVENT9(0x10054,id,8,0x1005b,id,1));
         assert(!EVENT9(0x10054,QUERY_LIMIT9,8) && f.issued == QUERY_LIMIT9);
         for (DWORD id = 0; id < QUERY_LIMIT9; ++id) {
-            DWORD n = response_space9(f.issued, 0, 28);
+            DWORD n = response_space9(&f, 0, 28);
             assert(n && respond9(&f, out, n) == n && wide(out + 8) == id);
         }
         assert(!f.issued);
@@ -72,6 +81,50 @@ static void test_events9(void)
         f.samples += 0x100000001ull;
         assert(EVENT9(0x1005b,UINT32_MAX,1) && !f.counting);
         assert(respond9(&f, out, 20) == 20 && wide(out+16) == UINT32_MAX);
+        // A UINT64 result, a BOOL and a second UINT64 must not be
+        // truncated or assigned the size of the previous response.
+        memset(&f, 0, sizeof f);
+        f.event_query = f.occlusion_query = TRUE;
+        assert(!EVENT9(0x10054, 3,10));
+        f.time_query = TRUE;
+        assert(!EVENT9(0x10054, 3,13));
+        assert(EVENT9(0x40054, 3,10, 5,11, 7,12, 9,9));
+        assert(!EVENT9(0x1005b, 3,2) && !EVENT9(0x1005b, 7,2));
+        test_time9 = 0xabcdef0123456789ull;
+        epoch_time9 = 0x100000004ull;
+        assert(EVENT9(0x2005b,5,2, 9,2) && f.counting == 1);
+        assert(EVENT9(0x2005b,5,2, 3,1) && f.counting == 1 && f.issued == 1);
+        assert(EVENT9(0x2005b,5,1, 7,1) && f.counting == 1 && f.issued == 3);
+        DWORD all[] = {0x30058,52, 3,8,0x23456789,0xabcdef01, 5,4,0, 7,8,1000000000,0};
+        for (unsigned size = 0; size <= 56; ++size) {
+            DWORD need = size >= 52 ? 52 : size >= 44 ? 44 : size >= 32 ? 32 : 0;
+            assert(response_space9(&f, 4, size + 4) == need);
+            memset(buf, 0xa5, sizeof buf);
+            DWORD n = respond9(&f, out, size);
+            assert(n == (need ? need : size >= 8 ? 8 : 0) && out[n] == 0xa5);
+            if (n == 52) assert(!memcmp(out, all, 52) && !f.issued);
+            else if (n) {
+                assert(wide(out+n-8) == 87 && wide(out+n-4) == 8);
+                if (need) {
+                    assert(wide(out+4) == n-8 && !memcmp(out+8, all+2, n-16));
+                    assert(wide(out) == (n == 44 ? 0x20058 : 0x10058));
+                }
+            }
+            assert(EVENT9(0x1005b,5,2, 0x3005b,3,1, 5,1, 7,1) && f.issued == 3);
+        }
+        assert(respond9(&f, out, 32) == 32 && f.issued == 2);
+        assert(respond9(&f, out, 28) == 28 && f.issued == 1);
+        assert(!response_space9(&f, 4, 27) && response_space9(&f, 4, 28) == 24);
+        assert(respond9(&f, out, 24) == 24 && !f.issued && wide(out+16) == 1000000000);
+        assert(EVENT9(0x1005b,5,2));
+        epoch_time9 += 1ull << 32;
+        assert(EVENT9(0x1005b,5,1) && respond9(&f, out, 20) == 20 && wide(out+16) == 1);
+        assert(EVENT9(0x1005b,5,2, 0x1005a,5) && f.counting == 1);
+        assert(EVENT9(0x1005b,9,1) && !f.counting);
+        fail_time9 = TRUE;
+        assert(!EVENT9(0x1005b,3,1) && f.issued == 1);
+        fail_time9 = FALSE;
+        assert(respond9(&f, out, 20) == 20 && wide(out+8) == 9);
 #undef EVENT9
     }
     puts("Direct3D 9: unaligned event IDs, reuse, split replies and bounded continuations OK");

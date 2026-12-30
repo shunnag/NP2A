@@ -2,6 +2,30 @@
  * and one opaque command stream. No user-selected address reaches RS3D.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #include "dp2.h"
+#ifdef RS_XPDM_DDI9
+// Read at the command boundary. Only a timestamp or one end of an
+// interval needs to wait for draws, including those still in a scene.
+static BOOL device_time9(DWORD type, unsigned long long *out)
+{
+    volatile ULONG *p = primary ? primary->registers : NULL;
+    if (!p || !nd2_features6(p[ND2_GPU_FEATURES6 / 4], ND2_QUERY_TIME)) return FALSE;
+    if (type == QUERY_FREQUENCY9) {
+        *out = ND2_STAMP_HZ;
+        return TRUE;
+    }
+    if (p[ND2_GPU_WAIT / 4] != ND2_GPU_IDLE) return FALSE;
+    unsigned i = (type == QUERY_DISJOINT9 ? ND2_EPOCH_LO : ND2_STAMP_LO) / 4;
+    for (unsigned attempt = 0; attempt < 4; ++attempt) {
+        DWORD hi = p[i+1];
+        DWORD lo = p[i];
+        if (hi == p[i+1]) {
+            *out = ((unsigned long long)hi << 32) | lo;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+#endif
 #ifdef RS_XPDM_DX8
 #include "transport8.inc"
 #ifdef RS_XPDM_GPU
@@ -387,6 +411,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->vertex_formats = primary->vertex_formats;
         owner->event_query = primary->event_query;
         owner->occlusion_query = primary->occlusion_query;
+        owner->time_query = primary->time_query;
         owner->mrt = primary->mrt;
         owner->fp_targets = primary->fp_targets;
         owner->tall_targets = primary->tall_targets;
@@ -836,7 +861,7 @@ static DWORD APIENTRY rs_dp2(D3DNTHAL_DRAWPRIMITIVES2DATA *d)
         EngAcquireSemaphore(lock);
         Frame *f = owner;
         if (primary && f && f->id == d->dwhContext && !f->failed && f->event_query) {
-            DWORD n = response_space9(f->issued, d->dwCommandOffset, s->lpGbl->dwLinearSize);
+            DWORD n = response_space9(f, d->dwCommandOffset, s->lpGbl->dwLinearSize);
             BYTE *dst = n ? (BYTE *)surface_block(s, d->dwCommandOffset, n) : NULL;
             HANDLE pin = dst ? EngSecureMem(dst, n) : NULL;
             if (pin) {

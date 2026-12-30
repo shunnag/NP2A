@@ -36,16 +36,21 @@ typedef struct {
 #define RS_XPDM_TEXTURE_BLIT 1
 #define RS_XPDM_RT_LEVELS 1
 #define RS_XPDM_TALL_TARGETS 1
+#define RS_XPDM_TIME9 1
 #define RS_XPDM_FIXED_COUNT RS8_PS20_COORDS
 #else
 #define RS_XPDM_FIXED_COUNT RS8_PS14_SAMPLERS
 #endif
 #include "program20.h"
 enum { ELEMENTS9 = 64 };
-enum { QUERY_EVENT9 = 8, QUERY_OCCLUSION9 = 9, QUERY_LIMIT9 = 256 };
+enum { QUERY_EVENT9 = 8, QUERY_OCCLUSION9 = 9, QUERY_TIMESTAMP9 = 10,
+       QUERY_DISJOINT9 = 11, QUERY_FREQUENCY9 = 12, QUERY_LIMIT9 = 256 };
 typedef struct {
     DWORD id, type, value;
     BOOL active, issued;
+#ifdef RS_XPDM_TIME9
+    DWORD high;
+#endif
     unsigned long long start;
 } Query9;
 typedef struct { DWORD vb, offset, stride; } Stream9;
@@ -269,6 +274,9 @@ typedef struct {
     DWORD extra_handle[RS8_TARGET_COUNT - 1], extra_write[RS8_TARGET_COUNT - 1];
     BOOL user_clip, vertex_formats;
     BOOL event_query, occlusion_query;
+#ifdef RS_XPDM_TIME9
+    BOOL time_query;
+#endif
     DWORD queries, issued, counting;
     unsigned long long samples;
     Query9 query[QUERY_LIMIT9];

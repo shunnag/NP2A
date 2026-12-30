@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.106の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.107の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1098,6 +1098,24 @@ Windows 2000のDirectX 9.0cでは、4件を続けて発行した際にコマン�
 [ゲスト試験](../../Guest/Windows2000/Voodoo2/d3d9/event.inc) は `A:\RSDX9.EXE /event` と `/eventsw`、通常版では `--rsdx9-event` を指定します。1モードあたりシーン内で1回、終了後に4回、4回、1回の計10回、6モードで計60回です。状態だけを問い合わせる呼び出し、送信を促す `D3DGETDATA_FLUSH`、完了値の読み出し、同一オブジェクトの再使用とデバイス再設定時の再作成を含みます。可視画素数の照会は次の0.8.29で追加しました。
 
 0.8.28と通常版の組み合わせでは、ハードウェア・ソフトウェア頂点処理とMetal・CPU描画を組み合わせた4通りで、各237画面、ゲスト3,932,160画素、Macの最終画面786,432画素が一致しました。各回でデバイスの再設定は5回、描画要求の拒否と再実行は0回でした。旧Mac版 `d31a4d1` との組み合わせでは `/formats` が通り、イベントの対応照会は `D3DERR_NOTAVAILABLE`（`8876086a`）を返しました。
+
+### 描画区間の計測
+
+DDI 9 版 0.8.107 と[計測機能のある Mac 版](rs-gpu.md#描画時刻の計測)を
+組み合わせると、Direct3D 9 の[時刻に関する照会](https://learn.microsoft.com/en-us/windows/win32/direct3d9/queries)
+を使えます。古い Mac 版や決定的実行ではこの 3 種類を公開しません。
+
+| 種類 | 使い方と結果 |
+| --- | --- |
+| `D3DQUERYTYPE_TIMESTAMP` | `END` で直前までの描画が終わった時刻を 64 ビットで記録します。 |
+| `D3DQUERYTYPE_TIMESTAMPFREQ` | `END` で 1 秒の単位数を 64 ビットで返します。RS-GPU では 10 億です。 |
+| `D3DQUERYTYPE_TIMESTAMPDISJOINT` | `BEGIN` と `END` で区間を囲みます。保存状態の復元などで起点が変わると `TRUE` になります。 |
+
+同じ区間で 2 件の時刻を記録し、区間が連続していた場合に差を周波数で割ると
+秒数になります。CPU で描いた時間も含むため、Metal の実行時間だけを示す値ではありません。
+[ドライバ](../../Tests/RS/RS2D/XPDM/queries9.inc)は 32 ビットの完了通知や
+可視画素数と 64 ビットの時刻を一緒に返す場合も、結果を 1 件ずつ区切ります。
+一度に収まらない場合は次の応答に残りを送ります。
 
 ### 0.8.29の可視画素数の照会
 

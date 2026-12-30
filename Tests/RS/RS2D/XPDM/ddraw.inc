@@ -717,6 +717,9 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->vertex_formats = p->vs20 && nd2_features2(more, ND2_VERTEX_FORMATS);
     p->event_query = nd2_features2(more, ND2_QUERY_EVENT);
     p->occlusion_query = nd2_features2(more, ND2_QUERY_EVENT | ND2_QUERY_OCCLUSION);
+#ifdef RS_XPDM_DDI9
+    p->time_query = p->occlusion_query && nd2_features6(p->registers[ND2_GPU_FEATURES6 / 4], ND2_QUERY_TIME);
+#endif
     p->mrt = p->ps20 && p->output9 && nd2_features2(more, ND2_MRT);
     p->volume = p->ps20 && nd2_features2(more, ND2_VOLUME);
     p->volume_formats = p->volume && nd2_features2(more, ND2_VOLUME_FORMATS);

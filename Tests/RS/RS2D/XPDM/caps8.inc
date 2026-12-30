@@ -98,15 +98,17 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         d->dwActualSize = 24;
         break;
     case QUERY_COUNT9:
-    case GET_QUERY9:
+    case GET_QUERY9: {
         if (!primary || !primary->ddi9 || expected < 20) return FALSE;
-        if (type == QUERY_COUNT9) args[4] = !primary->event_query ? 0 : primary->occlusion_query ? 2 : 1;
+        DWORD count = !primary->event_query ? 0 : primary->time_query ? 5 : primary->occlusion_query ? 2 : 1;
+        if (type == QUERY_COUNT9) args[4] = count;
         else {
-            if (!primary->event_query || args[4] > (DWORD)!!primary->occlusion_query) return FALSE;
-            args[4] = args[4] ? QUERY_OCCLUSION9 : QUERY_EVENT9;
+            if (args[4] >= count) return FALSE;
+            args[4] += QUERY_EVENT9; // consecutive types 8 to 12
         }
         d->dwActualSize = 20;
         break;
+    }
     case GET_CAPS9:
         if (!primary || !primary->ddi9) return FALSE;
         // fall through
