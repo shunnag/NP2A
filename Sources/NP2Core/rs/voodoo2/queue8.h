@@ -69,6 +69,7 @@ static void rs8_replay(const RS8Queue *a, unsigned first, unsigned end, RS8Targe
         const RS8Face *face = a->map.faces + i;
         const RS8Material *m = a->map.materials + face->material;
         r.scissor = rs8_mesh_draws[face->material].scissor;
+        r.origins = &face->origin;
         r.colors = !m->third.image.levels && face->colors ?
             (const RS8ClipColors *)(a->map.textures + face->colors) : NULL;
         q.style = m->style;
@@ -585,7 +586,8 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
         rs8_tiles[b->faces] = rs8_batch[i].tiles;
         RS8Face *face = a->map.faces + b->faces++;
         memcpy(face->v, vertices + 3*i, sizeof(face->v));
-        face->material = index;
+        face->material = (uint16_t)index;
+        face->origin = r->origins ? r->origins[i] : 0;
         face->edges = rs8_batch[i].edges;
         if (r->clip_tl) face->edges.remainder |= RS8_CLIP_Z;
         if (r->skip_last && r->skip_last[i])

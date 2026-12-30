@@ -28,13 +28,14 @@
     }
     // Both vertex paths quantize colours to 8 bits before interpolation.
     // Cache the integer values and use the space to carry both ends of
-    // the depth range, as in rs8_project. Apply the same subpixel nudge
-    // before rasterization and clipping as rs8_prepare_clip.
+    // the depth range, as in rs8_project. Keep the original position
+    // for mip group bounds. Apply meshCoverage before clipping and
+    // rasterization, matching rs8_prepare_clip.
     inline AlphaVertex alphaVertex(float4 p, float4 diffuse, float4 secondary, float2 u, float2 v,
                                     float2 t, constant RS8MeshState &c) {
         int2 grid = alphaGrid(p, c);
         float2 z = grid.x == invalidGrid ? float2(0) : alphaDepth(p, c.guard.zw);
-        return {meshCoverage(p, c), u, v, t, grid, uchar4(diffuse * 255.f + .5f),
+        return {p, u, v, t, grid, uchar4(diffuse * 255.f + .5f),
                 uchar4(secondary * 255.f + .5f), z};
     }
     inline AlphaVertex alphaOutput(VSOutput v, constant RS8MeshState &c) {
@@ -65,7 +66,7 @@
     vertex MeshOutput rs8AlphaVertex(uint id [[vertex_id]], device const AlphaVertex *src [[buffer(0)]],
                                      constant RS8MeshState &c [[buffer(1)]]) {
         AlphaVertex a = src[id];
-        float4 p = a.position;
+        float4 p = meshCoverage(a.position, c);
         float4 diffuse = float4(a.diffuse) * (1.f/255.f);
         float4 secondary = float4(a.secondary) * (1.f/255.f);
         return {p, diffuse, secondary, diffuse, secondary, a.uv, a.uv1, a.uv2, c.material, c.wide,
@@ -181,8 +182,11 @@
         a.depth = alphaDepth(v.position, range);
     }
     enum { maxCorners = 3 + 7 };
-    inline uint mipClip(AlphaVertex a, AlphaVertex b, AlphaVertex c, float4 viewport,
+    inline uint mipClip(AlphaVertex a, AlphaVertex b, AlphaVertex c, device const RS8MeshState &state,
                         thread MipCorner *v, uint shade, uint fog) {
+        a.position = meshCoverage(a.position, state);
+        b.position = meshCoverage(b.position, state);
+        c.position = meshCoverage(c.position, state);
         uint mask = mipMask(a) | mipMask(b) | mipMask(c);
         if (!mask) return 0;
         bool xy = mask < 16;
@@ -267,7 +271,7 @@
             if (!(p.w >= 1.e-18f && p.w < 1.e18f && all(isfinite(p)) &&
                   all(abs(p.xy) <= 1.51f * p.w))) return 0;
             if (v[i].grid.x != invalidGrid) continue;
-            v[i].grid = mipCutGrid(source, weights[i], viewport, p);
+            v[i].grid = mipCutGrid(source, weights[i], state.viewport, p);
         }
         // Match rs8_polygon_triangle, including the second fan when
         // the guard planes produce a hexagon or heptagon.
@@ -319,7 +323,7 @@
         if (mipMask(a) & mipMask(b) & mipMask(c)) return;
         if (g.step == 3) mipBasis(a, b, c);
         MipCorner v[maxCorners];
-        uint fan = mipClip(a, b, c, state[g.material].viewport, v, g.shade, g.fog);
+        uint fan = mipClip(a, b, c, state[g.material], v, g.shade, g.fog);
         if (!fan) return;
         uint n = fan & 15;
         device atomic_uint *cursor = reinterpret_cast<device atomic_uint *>(cuts + RS8_CUT_USED);
@@ -356,8 +360,8 @@
     }
     // Keep polygon scratch storage off the hot path for uncut triangles.
     __attribute__((noinline)) bool mipPolygon(thread AlphaVertex &a, thread AlphaVertex &b,
-                                              thread AlphaVertex &c, float4 viewport, float2 range,
-                                              int2 point, thread MipColor *colors, constant Style &s,
+                                              thread AlphaVertex &c, device const RS8MeshState &state,
+                                              float2 range, int2 point, thread MipColor *colors, constant Style &s,
                                               device const uint *cuts, uint material, uint face) {
         if (cuts[RS8_CUT_BASE]) {
             uint fan = cuts[cuts[RS8_CUT_DRAWS + material] + face];
@@ -367,18 +371,18 @@
             }
         }
         MipCorner v[maxCorners];
-        uint fan = mipClip(a, b, c, viewport, v, s.shade, s.fog);
+        uint fan = mipClip(a, b, c, state, v, s.shade, s.fog);
         return mipFind(a, b, c, range, point, colors, v, fan);
     }
     // Return the clipped triangle in positive edge order and share its
     // integer edge tests between depth, fixed stages and ps_1_4.
     inline bool alphaWeights(thread AlphaVertex &a, thread AlphaVertex &b, thread AlphaVertex &c,
-                             float4 viewport, float2 range, int2 point, constant Material &m,
+                             device const RS8MeshState &state, float2 range, int2 point, constant Material &m,
                              thread uint &depth, bool snappedZ, thread long3 &e,
                              thread float3 &w, thread float &inverse, thread MipColor *colors,
                              device const uint *cuts, uint material, uint face) {
         if (any(int3(a.grid.x, b.grid.x, c.grid.x) == invalidGrid) &&
-            !mipPolygon(a, b, c, viewport, range, point, colors, m.s, cuts, material, face)) return false;
+            !mipPolygon(a, b, c, state, range, point, colors, m.s, cuts, material, face)) return false;
         int2 x = a.grid - point, y = b.grid - point, z = c.grid - point;
         e = long3(alphaEdge(y,z), alphaEdge(z,x), alphaEdge(x,y));
         long area = e.x + e.y + e.z;
@@ -457,7 +461,7 @@
         bool clipped = any(int3(a.grid.x, first.grid.x, last.grid.x) == invalidGrid);
         MipColor colors[3];
         RS8Offset offset = rs8_offset(pass);
-        if (!alphaWeights(a, first, last, state[v.material].viewport, v.depthRange,
+        if (!alphaWeights(a, first, last, state[v.material], v.depthRange,
                           point + int2(offset.x, offset.y), m,
                           depth, snappedZ, e, w, inverse, colors, cuts, v.material, face)) return;
         // Subtracting rounded UVs from adjacent fragments loses the
@@ -483,8 +487,14 @@
                            65536.f * inverse);
         if (!affine && !m.program && rs8_mip_extent(m.direct)) {
             float2 base = float2(a.grid) * (1.f / 256.f);
-            uint origin = rs8_legacy_origin(base, float2(first.grid) * (1.f / 256.f),
-                                            float2(last.grid) * (1.f / 256.f), rs8_mip_extent(m.direct));
+            float2 x = base, y = float2(first.grid) * (1.f / 256.f), z = float2(last.grid) * (1.f / 256.f);
+            if (!clipped && state[v.material].raster.grid.step > 1) {
+                float4 vp = state[v.material].viewport;
+                x = fma(a.position.xy * rhw.x, vp.zw, vp.xy);
+                y = fma(first.position.xy * rhw.y, vp.zw, vp.xy);
+                z = fma(last.position.xy * rhw.z, vp.zw, vp.xy);
+            }
+            uint origin = rs8_legacy_origin(x, y, z, rs8_mip_extent(m.direct));
             step = rs8_coarse_steps(origin, uint(point.x) >> 8, uint(point.y) >> 8, base, rhw,
                                     u.x, u.y, t.x, t.y, 65536.f * inverse);
         }
@@ -594,7 +604,7 @@
     vertex VSOutput rs8ProgramVertex(uint id [[vertex_id]], device const ProgramVertex *src [[buffer(0)]],
                                       constant RS8MeshState &c [[buffer(1)]]) {
         device const ProgramVertex &v = src[id];
-        float4 p = v.base.position;
+        float4 p = meshCoverage(v.base.position, c);
         float4 d = float4(v.base.diffuse) * (1.f/255.f);
         float4 s = float4(v.base.secondary) * (1.f/255.f);
         return {p, d, s, d, s, v.t[0], v.t[1], v.t[2], v.t[3], v.t[4], v.t[5], v.t[6], v.t[7],
@@ -623,7 +633,7 @@
         float3 w;
         float inverse;
         MipColor colors[3];
-        if (!alphaWeights(a, b, c, state[v.material].viewport, v.depthRange, point, m,
+        if (!alphaWeights(a, b, c, state[v.material], v.depthRange, point, m,
                           depth, m.s.z == 1, e, w, inverse, colors, cuts, v.material, face) || any(e < 0)) return;
         uint coords = state[v.material].sampled;
         float4 r = float4(gradientReciprocal(a.position.w), gradientReciprocal(b.position.w),

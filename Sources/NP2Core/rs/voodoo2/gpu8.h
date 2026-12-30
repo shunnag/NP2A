@@ -41,9 +41,10 @@ typedef struct {
     uint32_t remainder;
 } RS8Edges;
 
+_Static_assert(RS8_MATERIALS <= UINT16_MAX, "face material index");
 typedef struct {
     RS8Vertex v[3];
-    unsigned material;
+    uint16_t material, origin;
     float inverse, lod, lod1;
     // Programs and fixed draws without a third texture use this
     // slot for a byte offset into the snapshot, zero for RGBA8.

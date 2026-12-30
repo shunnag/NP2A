@@ -176,7 +176,7 @@
     // all the way to the grid would move intersections during clipping.
     // In four-bit mode move all the way to the coarser grid, including
     // before clipping. Match rs8_coverage_vertex. Points are separate.
-    inline float4 meshCoverage(float4 p, constant RS8MeshState &c) {
+    template<class State> inline float4 meshCoverage(float4 p, State &c) {
         if (p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0.f && p.z <= p.w &&
             all(abs(p.xy) <= 1.5f * p.w)) {
             float2 xy = fma(p.xy * (1.f / p.w), c.viewport.zw, c.viewport.xy);

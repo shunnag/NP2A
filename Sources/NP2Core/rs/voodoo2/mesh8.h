@@ -472,7 +472,10 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
     RS8ClipColors colors[CAPACITY];
     RS8ClipBatch clipped = {.data = colors, .capacity = CAPACITY, .fixed = true};
     RS8Vertex vertices[3 * CAPACITY];
+    uint16_t origins[CAPACITY];
+    bool pregrid = rs8_four_bit_grid && rs8_mip_extent(a->map.materials[i].fixed_sampling);
     RS8Span span = {.ctx = &c, .ix = (const uint8_t *)ix, .out = vertices,
+                    .origins = pregrid ? origins : NULL,
                     .source = rs8_mesh_arena.bytes + draw->data, .capacity = CAPACITY};
     for (unsigned n = 0; n < target.q->count; n += STEP) {
         unsigned count = target.q->count - n;
@@ -483,6 +486,7 @@ static bool rs8_mesh_recover(const RS8Queue *a, unsigned i)
         if (!rs8_project_span(&span, NULL)) return false;
         for (unsigned k = 0, j = 0; k < span.written; ++k) {
             target.colors = rs8_face_colors(&clipped, &j, k);
+            target.origins = pregrid ? origins + k : NULL;
             rs8_triangle(&target, vertices + 3*k);
         }
     }

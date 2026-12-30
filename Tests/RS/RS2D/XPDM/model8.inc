@@ -386,6 +386,15 @@ static void model_legacy_mips(void)
     c = (RS8UV){9,-2.5f};
     assert(rs8_legacy_origin(a,b,c,8u | 8u<<16) == 0); // left edge enters at x=2
     assert(rs8_legacy_origin(b,c,a,8u | 8u<<16) == 0);
+    // Coverage is identical on both sides of a half-pixel tie.
+    RS8Packet bounds = {.width=8, .height=8};
+    RS8Vertex v[3] = {{.rw=1}, {.x=6, .y=3, .rw=.5f}, {.x=4, .y=6, .rw=1}};
+    for (int x=-1; x<=1; ++x) for (int y=-1; y<=1; ++y) {
+        v[0].x = 2.5f + x/128.f;
+        v[0].y = 1.5f + y/128.f;
+        unsigned group = 4u | (x > 0) | ((y < 0) << 1);
+        assert(rs8_projected_origin(&bounds, v) == group);
+    }
     RS8Color rhw = {1, 2, 1, 0};
     RS8Color pole = rs8_coarse_steps(1, 0, 0, (RS8UV){0,0}, rhw, 1,0,0,1,1);
     assert(!pole.x && !pole.y && !pole.z && !pole.w);
@@ -590,6 +599,36 @@ static void model_flat_attributes(void)
     }
 }
 
+// A clipped triangle expands a full vertex allocation. Preserve the
+// origins on both sides of the new pair, including the earlier face.
+static void model_origin_growth(RS8Model model)
+{
+    Machine m = {0};
+    ND2 d = {.page=fetch_page, .context=&m};
+    RS8Packet *q = &model.packet;
+    q->primitive = RS8_SINGLE;
+    q->count = 3;
+    q->bytes = 9*q->stride;
+    q->style.cull = 1;
+    q->style.shade = RS8_SHADE_PERSPECTIVE; // retain RHW even without texture coordinates
+    model.tl.projection[11] = 0x3e800000;
+    float p[3][6] = {{-.95f,.8f,.3f,0,0,-1}, {.8f,.8f,.2f,0,0,-1}, {-.8f,-.8f,.4f,0,0,-1}};
+    for (unsigned i=0; i<3; ++i) {
+        p[0][2] = i == 1 ? -.1f : .3f;
+        if (i == 2) p[0][0] = -.8f;
+        memcpy(m.pages[0] + 1 + i*sizeof p, p, sizeof p);
+    }
+    RS8ClipBatch clipped = {.pregrid=true};
+    rs8_four_bit_grid = true;
+    RS8Vertex *out = rs8_model_vertices(&d, q, &model.tl, NULL, NULL, &clipped);
+    rs8_four_bit_grid = false;
+    assert(out && q->count == 4 && clipped.origins);
+    assert(clipped.origins[0] == 5 && clipped.origins[3] == 4);
+    assert(!clipped.origins[1] && !clipped.origins[2]);
+    free(clipped.data);
+    free(out);
+}
+
 // Compare an indexed stream against the same primitives expanded as
 // an unindexed list. Corners 0 and 256 alias in both transform caches.
 // Move a corner outside the viewport to mix clipped and shared vertices.
@@ -691,6 +730,36 @@ static void model_spans(RS8Model model)
         assert(a.written && a.written < q->count && a.written == b.written);
         assert(!memcmp(a.out, b.out, 3 * a.written * sizeof(*a.out)));
     }
+    // Vary W and the left edge. Compaction after culling must keep
+    // each surviving origin beside the corresponding triangle.
+    q->style.shade = RS8_SHADE_PERSPECTIVE; // retain RHW even without texture coordinates
+    model.tl.projection[11] = 0x3e800000;
+    float left = -.95f;
+    memcpy(m.pages[0] + 1 + 2 * q->stride, &left, sizeof left);
+    assert(rs8_camera(&ctx, &model.tl, q, NULL, NULL));
+    q->primitive = RS8_SINGLE;
+    q->index_stride = 6;
+    free(a.out);
+    free(b.out);
+    a.out = rs8_vertex_storage(NULL, 0, q->count, &a.origins, 0);
+    b.out = rs8_vertex_storage(NULL, 0, q->count, &b.origins, 0);
+    assert(a.out && b.out);
+    rs8_four_bit_grid = true;
+    assert(rs8_project_span(&a, &d) && rs8_distribute(&b, &d));
+    rs8_four_bit_grid = false;
+    assert(a.written && a.written < q->count && a.written == b.written);
+    assert(!memcmp(a.out, b.out, 3 * a.written * sizeof(*a.out)));
+    assert(!memcmp(a.origins, b.origins, a.written * sizeof(*a.origins)));
+    unsigned seen = 0;
+    for (unsigned i=0; i<a.written; ++i) {
+        assert(a.origins[i] >= 4 && a.origins[i] < 8);
+        seen |= 1u << (a.origins[i] & 1);
+    }
+    assert(seen == 3);
+    q->style.shade = 2;
+    model.tl.projection[11] = 0;
+    memcpy(m.pages[0] + 1, p, sizeof p);
+    assert(rs8_camera(&ctx, &model.tl, q, NULL, NULL));
     // An unreferenced hole prevents bulk staging but not ordinary drawing.
     q->bytes = ND2_PAGE;
     m.deny = 1;
@@ -746,6 +815,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     assert(object8(d, &model) == ND2_OK);
     q->op = RS8_MODEL;
     model_reuse(model);
+    model_origin_growth(model);
     model_wrap(model);
     model_clip_attributes();
     model_line_colors();

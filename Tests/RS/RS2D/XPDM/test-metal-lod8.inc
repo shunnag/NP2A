@@ -173,14 +173,16 @@ static void repeat_boundary(unsigned sampler, bool replay)
 // Screen-space u in texels is 32*x/(64-7*x/8). With a -1/4 bias the
 // ordinary switch is at 2^(3/4), on screen-aligned pairs. The legacy
 // switch is at 1+47/64, on pairs relative to this odd viewport origin.
-static void discrete_mips(unsigned path, bool legacy, bool affine)
+static void discrete_mips(unsigned path, bool legacy, bool affine, float shift)
 {
     enum { X=5, Y=3, W=64, H=16, Faces=192 };
     bool model = path >= 4;
     if (model && legacy && !rs8_metal_alpha_supported()) return;
     uint8_t *input = calloc(1, MESH8_DATA), *ram = calloc(1, XPDM_BYTES);
     ND2 d = {.pixels=(uint32_t *)ram, .page=mesh_page, .context=input,
-             .gpu=calloc(1, ND2_GPU_BYTES)};
+             .gpu=calloc(1, ND2_GPU_BYTES), .gpu_capacity=1};
+    d.state.address = 0x100001;
+    d.state.active = ND2_XRGB;
     assert(input && ram && d.gpu && !rs8_pending());
     RS8Packet q = {.op=RS8_MODEL, .version=RS8_VERSION_XRGB, .size=sizeof q, .cards=1,
         .width=80, .height=24, .count=model ? Faces : 2, .primitive=RS8_SINGLE,
@@ -195,6 +197,7 @@ static void discrete_mips(unsigned path, bool legacy, bool affine)
         d.pixels[XPDM_HEAP/4+i] = i<W ? 0xffff0000 : 0xff00ff00;
     RS8Target target;
     assert(rs8_target(&target, NULL, 1, &d, &q));
+    rs8_four_bit_grid = shift != 0;
     rs8_legacy_mips = legacy;
     assert(!!rs8_fixed_sampling(&target) == legacy);
     RS8Transform t = {.x=X, .y=Y, .width=W, .height=H, .far_z=0x3f800000};
@@ -202,15 +205,19 @@ static void discrete_mips(unsigned path, bool legacy, bool affine)
     t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
     t.projection[14] = 0x3f000000;
     uint16_t indices[] = {0,1,2, 2,1,3};
-    RS8Vertex v[6];
-    for (unsigned i=0; i<6; ++i) {
-        unsigned j = indices[i];
+    if (!model) {
+        q.op = RS8_DRAW;
+        q.stride = 24; q.bytes = 4*q.stride; q.fvf = 0x104;
+    }
+    RS8Model call = {.packet=q, .tl=t};
+    memcpy(input+1, &call, sizeof call);
+    for (unsigned j=0; j<4; ++j) {
         float w = !affine && (j&1) ? 8.f : 1.f;
         float u = (j&1) ? (affine ? 1.7f : 4.f) : 0.f;
-        float a[] = {(j&1) ? w : -w, (j&2) ? -w : w, w, u, .5f};
-        memcpy(input+4096+20*j, a, sizeof a);
-        v[i] = (RS8Vertex){.x=X+((j&1) ? W : 0), .y=Y+((j&2) ? H : 0),
-                           .rw=1.f/w, .z=.5f/w, .u=u, .v=.5f};
+        float x = ((j&1) ? W : 0) + shift, y = (j&2) ? H : 0;
+        float a[] = {(x*(2.f/W)-1)*w, (1-y*(2.f/H))*w, w, u, .5f};
+        float b[] = {x+X, y+Y, .5f/w, 1.f/w, u, .5f};
+        memcpy(input+4096+q.stride*j, model ? a : b, q.stride);
     }
     for (unsigned j=0; j<Faces/2; ++j) memcpy(input+8192+j*sizeof indices, indices, sizeof indices);
     RS8Stats before = rs8_stats;
@@ -218,9 +225,8 @@ static void discrete_mips(unsigned path, bool legacy, bool affine)
     mesh_error = path == 5;
     fail = path == 3;
     failed = false;
-    if (model) assert(rs8_mesh_triangles(&d, &target, &t, NULL));
-    else if (path) assert(rs8_enqueue(&target, v));
-    else for (unsigned i=0; i<6; i+=3) rs8_triangle(&target, v+i);
+    v2_unavailable = path == 0;
+    assert(rs8_issue(&d, NULL, 1) == ND2_OK);
     assert(!!rs8_queue.mesh_bytes == model && rs8_pending() == (path != 0));
     memset(input, 0xcc, MESH8_DATA);
     memset(ram+XPDM_HEAP, 0xcc, W*6);
@@ -233,12 +239,16 @@ static void discrete_mips(unsigned path, bool legacy, bool affine)
     lose_mesh_cache = false;
     assert(failed == fail && rs8_stats.replays == before.replays + (fail || mesh_error || path == 6));
     assert(rs8_stats.refused == before.refused && rs8_stats.object_draws == before.object_draws + (path == 4));
-    compute_only = fail = mesh_error = rs8_legacy_mips = false;
+    v2_unavailable = compute_only = fail = mesh_error = false;
+    rs8_legacy_mips = rs8_four_bit_grid = false;
     unsigned errors = 0;
     for (unsigned y=0; y<q.height; ++y) for (unsigned x=0; x<q.width; ++x) {
         unsigned expected = 0;
         if (x-X<W && y-Y<H) {
-            int k = legacy ? (int)((x-X)&~1u) : (int)(x&~1u)-X;
+            // 4.5 and its two neighbours snap to 4.5. The edge and UV
+            // plane stay fixed. Only the upper neighbour starts at 5.
+            bool odd = legacy && shift > -.5f;
+            double k = (odd ? (int)((x-X)&~1u) : (int)(x&~1u)-X) + (shift ? .5 : 0);
             double span = affine ? 1.7 : 2048. / ((64.-.875*k) * (64.-.875*(k+1)));
             bool coarse = legacy ? span >= 111./64 : span >= exp2(.75);
             expected = coarse ? 0x00ff00 : 0xff0000;
@@ -246,8 +256,8 @@ static void discrete_mips(unsigned path, bool legacy, bool affine)
         unsigned got = target.view[0].xrgb[y*ND2_GPU_PITCH+x] & 0xffffff;
         if (got == expected) continue;
         if (!errors++)
-            fprintf(stderr, "mips path %u legacy %d affine %d (%u,%u) expected %06x got %06x\n",
-                    path, legacy, affine, x, y, expected, got);
+            fprintf(stderr, "mips path %u legacy %d affine %d shift %f (%u,%u) expected %06x got %06x\n",
+                    path, legacy, affine, shift, x, y, expected, got);
     }
     assert(!errors);
     free(d.gpu); free(ram); free(input);
@@ -540,9 +550,11 @@ static void check_discrete_mips(void)
     }
     puts("RS-GPU texture weights: wrap, ties, 1-3 layers, filtered alpha and D24S8 exact");
     for (unsigned path=0; path<6; ++path)
-        for (unsigned mode=0; mode<4; ++mode) discrete_mips(path, mode&1, mode&2);
-    discrete_mips(6, true, false);
-    discrete_mips(6, true, true);
+        for (unsigned mode=0; mode<4; ++mode) discrete_mips(path, mode&1, mode&2, 0);
+    discrete_mips(6, true, false, 0);
+    discrete_mips(6, true, true, 0);
+    for (unsigned path=0; path<7; ++path)
+        for (int d=-1; d<=1; ++d) discrete_mips(path, true, false, -.5f+d/128.f);
     for (unsigned mask=0; mask<8; ++mask)
         mesh_hidden_texels(mask&1, mask&2, mask&4);
     puts("RS-GPU discrete mips: affine and perspective, both origins, CPU, projected, indexed and replay OK");

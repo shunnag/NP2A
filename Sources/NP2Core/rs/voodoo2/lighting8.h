@@ -908,7 +908,8 @@ typedef struct {
     const RS8Planes9 *planes;
     RS8ClipColors *data;
     unsigned used, capacity;
-    bool fixed;
+    bool fixed, pregrid;
+    uint16_t *origins; // part of the vertex allocation
 } RS8ClipBatch;
 
 static bool rs8_save_colors(RS8ClipBatch *b, unsigned face, const RS8Style *s,
@@ -949,6 +950,7 @@ typedef struct {
     const RS8Context *ctx;
     const uint8_t *ix, *source;
     RS8Vertex *out;
+    uint16_t *origins;
     RS8ClipBatch *clipped;
     unsigned start, end, written, cost, capacity;
 } RS8Span;
@@ -1029,6 +1031,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
                 v[i] = screen[slot];
             }
             bool keep;
+            if (span->origins) span->origins[visible] = rs8_projected_origin(q, v);
             if (!rs8_face(q, v, &budget, &keep)) goto bad;
             visible += keep;
             continue;
@@ -1047,7 +1050,8 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             if (visible == capacity) {
                 if (span->source || capacity >= 65536) goto bad;
                 capacity = capacity > 32768 ? 65536 : capacity * 2;
-                RS8Vertex *more = realloc(vertices, 3 * capacity * sizeof(*vertices));
+                RS8Vertex *more = rs8_vertex_storage(vertices, visible, capacity,
+                                                     span->origins ? &span->origins : NULL, 0);
                 if (!more) goto bad;
                 span->out = vertices = more;
             }
@@ -1056,6 +1060,7 @@ static bool rs8_project_span(RS8Span *span, ND2 *d)
             rs8_polygon_triangle(&shape, i, index);
             for (unsigned k = 0; k < 3; ++k) v[k] = poly[index[k]];
             bool keep;
+            if (span->origins) span->origins[visible] = mask ? 0 : rs8_projected_origin(q, v);
             if (!rs8_order_corners(q, v, &budget, &keep, NULL, index, rs8_four_bit_grid && !mask)) goto bad;
             if (keep && precise && !shape.uniform) {
                 // Parallel spans have no private storage. Retry serially
@@ -1119,6 +1124,7 @@ static bool rs8_distribute(RS8Span *all, ND2 *d)
         s->end = (i + 1) * q->count / n;
         s->source = snapshot;
         s->out += s->start * 3;
+        if (s->origins) s->origins += s->start;
     }
     dispatch_apply_f(n, DISPATCH_APPLY_AUTO, &team, rs8_span_worker);
     free(snapshot);
@@ -1127,8 +1133,10 @@ static bool rs8_distribute(RS8Span *all, ND2 *d)
         const RS8Span *s = &team.span[i];
         if (!s->out || s->cost > budget) return false;
         budget -= s->cost;
-        if (count != s->start)
+        if (count != s->start) {
             memmove(all->out + count * 3, s->out, s->written * 3 * sizeof(*s->out));
+            if (s->origins) memmove(all->origins + count, s->origins, s->written * sizeof(*s->origins));
+        }
         count += s->written;
     }
     all->written = count;
@@ -1166,7 +1174,7 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
         return NULL;
     }
     RS8Span all = {.ctx = &ctx, .ix = ix, .end = q->count, .clipped = clipped};
-    all.out = malloc(3 * q->count * sizeof(*all.out));
+    all.out = rs8_vertex_storage(NULL, 0, q->count, clipped && clipped->pregrid ? &all.origins : NULL, 0);
     if (all.out) {
         bool projected = false;
 #if defined(__APPLE__)
@@ -1179,7 +1187,10 @@ static RS8Vertex *rs8_transform_batch(ND2 *d, RS8Packet *q, const RS8Transform *
     }
     free(ix);
     if (skin.palette) free(skin.palette);
-    if (all.out) q->count = all.written;
+    if (all.out) {
+        q->count = all.written;
+        if (clipped) clipped->origins = all.origins;
+    }
     return all.out;
 }
 

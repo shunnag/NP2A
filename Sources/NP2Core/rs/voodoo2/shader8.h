@@ -57,7 +57,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     constant bool rgb565 = variant == 3;
     constant bool levelZero = baseOnly || rgb565 || variant == 4;
     struct V { float x, y, z, rw; uint diffuse, secondary; float u, v, u1, v1, u2, v2, fogOrFar; };
-    struct Face { V v[3]; uint material; float inverse, lod, lod1; uint lod2OrColors; int offset[3]; uint remainder; };
+    struct Face { V v[3]; ushort material, origin; float inverse, lod, lod1; uint lod2OrColors; int offset[3]; uint remainder; };
     static_assert(sizeof(V) == 52 && sizeof(Face) == 192, "projected face layout");
     struct Image { uint width, height, format, levels, offset[9], pitch[9]; };
     template<class I> inline bool activeStage(I &im) { return im.levels || im.format == 15; }
@@ -447,7 +447,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline RS8Footprint coarseGroup(F &f, uint2 xy, RS8Basis b, uint extent, bool affine) {
         auto &v = f.v;
         float2 a(v[0].x, v[0].y), p(v[1].x, v[1].y), q(v[2].x, v[2].y);
-        uint origin = rs8_legacy_origin(a, p, q, extent);
+        uint origin = f.origin ? f.origin & 3u : rs8_legacy_origin(a, p, q, extent);
         return rs8_coarse_group(origin, xy.x, xy.y, a, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
                                 b.x1, b.y1, b.x2, b.y2, b.inverse, affine);
     }

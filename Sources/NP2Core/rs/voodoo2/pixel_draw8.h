@@ -762,6 +762,7 @@ static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps
     }
 #endif
     r->sprite = batch->sprite;
+    const uint16_t *origins = r->origins;
     RS8Output9 output = r->output;
     unsigned first = 0, run = 0, next = 0;
     while (first < batch->visible) {
@@ -788,6 +789,7 @@ static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps
             } else end = colors->data[next].face;
         }
         part.position += 3*first;
+        if (origins) r->origins = origins + first;
         if (ps) part.face += first;
         if (part.skip_last) part.skip_last += first;
         r->skip_last = part.skip_last;
@@ -803,12 +805,14 @@ static void rs8_submit_expanded(RS8Target *r, RS8Packet *q, const RS8PSState *ps
         for (unsigned j = 0; j < part.visible; ++j) {
             r->colors = rs8_face_colors(colors, &next, first + j);
             if (part.skip_last) r->skip_last = part.skip_last + j;
+            if (origins) r->origins = origins + first + j;
             rs8_raster(r, part.position + 3*j, ps, ps ? part.face + j : NULL);
         }
         r->colors = NULL;
         first = end;
     }
     r->skip_last = NULL;
+    r->origins = origins;
     r->output = output;
     q->count = batch->visible;
 }
