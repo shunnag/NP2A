@@ -1502,6 +1502,22 @@ with TemporaryDirectory() as folder:
                            "--raster-profile", "legacy"])
     assert args.raster_profile == "legacy" and args.subpixel_bits == 8
     assert args.texture_filter == "standard" and args.mip_lod is None
+    # Confirm overrides and inherited defaults together on an ordinary, untrained run.
+    sample_log.write_bytes(b"RS-GPU raster_profile=legacy\nRS-GPU subpixel_bits=8\n"
+                           b"RS-GPU mip_lod=legacy\nRS-GPU texture_filter=standard\n")
+    app["check_raster_options"](sample_log, args)
+    app["check_raster_options"](sample_log, default)
+    for mode, bits in (("legacy", 4), ("standard", 8)):
+        preset = app["options"]([*base_args, "--raster-profile", mode])
+        sample_log.write_bytes((f"RS-GPU raster_profile={mode}\nRS-GPU subpixel_bits={bits}\n"
+                                f"RS-GPU mip_lod={mode}\nRS-GPU texture_filter={mode}\n").encode())
+        app["check_raster_options"](sample_log, preset)
+        try:
+            app["check_raster_options"](sample_log, args)
+        except SystemExit as error:
+            assert ("subpixel grid" if mode == "legacy" else "raster profile") in str(error)
+        else:
+            raise AssertionError("accepted an incompatible preset or ignored an override")
     grid_log = log.with_suffix(".grid.log")
     for bits in (4, 8):
         args = app["options"]([*base_args, "--subpixel-bits", str(bits)])

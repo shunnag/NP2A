@@ -2026,7 +2026,19 @@ def check_mip_lod(log, mode):
     print(f"RS-GPU mip selection: {mode}")
 
 
-def playback(args, binary, path, profile=None):
+def check_raster_options(log, args):
+    preset = args.raster_profile
+    if preset is not None:
+        check_raster_profile(log, preset)
+    if args.subpixel_bits is not None or preset is not None:
+        check_subpixel_grid(log, args.subpixel_bits or (4 if preset == "legacy" else 8))
+    if args.mip_lod is not None or preset is not None:
+        check_mip_lod(log, args.mip_lod or preset)
+    if args.texture_filter is not None or preset is not None:
+        check_texture_filter(log, args.texture_filter or preset)
+
+
+def playback(args, binary, path, cpu_profile=None):
     base, result = path / "base", path / "result"
     base.mkdir()
     result.mkdir()
@@ -2115,7 +2127,7 @@ def playback(args, binary, path, profile=None):
         cmd += ["--keys", launch(frame, "a" if args.rsinfo_fd else "c")]
     env = {k: v for k, v in os.environ.items() if not k.startswith("NP2A_")}
     env["NP2A_RS_STATS"] = "1"
-    if profile is not None:
+    if cpu_profile is not None:
         env["LLVM_PROFILE_FILE"] = str(path / "cpu.profraw")
     if args.black_log:
         env["NP2A_RS_FRAME_BLACK"] = "1"
@@ -2167,15 +2179,7 @@ def playback(args, binary, path, profile=None):
     if proc.returncode or not report.is_file():
         raise SystemExit(playback_failure(path / "log", proc.returncode, time_at_exit))
     r = json.loads(report.read_bytes())
-    profile = args.raster_profile
-    if profile is not None:
-        check_raster_profile(path / "log", profile)
-    if args.subpixel_bits is not None or profile is not None:
-        check_subpixel_grid(path / "log", args.subpixel_bits or (4 if profile == "legacy" else 8))
-    if args.mip_lod is not None or profile is not None:
-        check_mip_lod(path / "log", args.mip_lod or profile)
-    if args.texture_filter is not None or profile is not None:
-        check_texture_filter(path / "log", args.texture_filter or profile)
+    check_raster_options(path / "log", args)
     if args.playback_timeout is not None:
         require(r.get("playbackLimitSeconds") == args.playback_timeout, "Unexpected app playback deadline")
     require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
@@ -2443,12 +2447,12 @@ def playback(args, binary, path, profile=None):
         require(peak > 0, "No signal during the probe interval. Check login, audio driver and RSINFO path.")
         print(f"Peak during probe window: {peak:.5f} before mute")
 
-    if profile is not None:
+    if cpu_profile is not None:
         # Clang writes on process exit. Keep profiles local to the
         # disposable build, outside both the guest and the application.
         raw = path / "cpu.profraw"
         require(raw.is_file() and raw.stat().st_size, "Training app produced no CPU profile")
-        with raw.open("rb") as src, private_output(profile) as dest:
+        with raw.open("rb") as src, private_output(cpu_profile) as dest:
             shutil.copyfileobj(src, dest)
 
 
