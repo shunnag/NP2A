@@ -59,11 +59,53 @@ static void nd2_lfb_seed(ND2 *d, const ND2Lfb *p)
     touched(d, p->window, p->window + p->height * p->stride);
 }
 
+// Share the triangle stencil tests, including write masks and the
+// distinction between a comparison reference and the Z to store.
+#define RS8_DEPTH_CODE(...) __VA_ARGS__
+#define DS_COMPARE(f, a, b) nd2_lfb_compare((f) - 1, (a), (b))
+#include "voodoo2/stencil9.h"
+#undef DS_COMPARE
+#undef RS8_DEPTH_CODE
+
+static void nd2_lfb_pixel32(ND2 *d, unsigned color, unsigned z, uint32_t value)
+{
+    const ND2Lfb *p = &d->lfb;
+    const ND2Lfb32 *a = &p->wide;
+    ND2LfbSample s = nd2_lfb_decode32(p, value);
+    if (p->chroma && (p->chroma == 1 ? s.rgb == p->key : nd2_rgb_in_range(s.rgb, p->key, p->chroma)))
+        return;
+    if (!nd2_lfb_compare(a->alpha_func, s.alpha, a->alpha_ref)) return;
+    uint8_t *vram = (uint8_t *)d->pixels;
+    if (p->mode || a->stencil || p->write_z) {
+        uint32_t old;
+        memcpy(&old, vram + z, 4);
+        RS8Depth9 ds = {1, a->stencil ? a->st_func + 1u : 0, a->st_fail + 1u, a->st_zfail + 1u,
+                        a->st_pass + 1u, a->st_ref, a->st_read, a->st_write};
+        unsigned ref = p->mode >= 3 ? p->depth : s.z;
+        // With Z testing disabled, stencil still has a pass operation
+        // and the LFB depth write mask is independent of the comparison.
+        RS8DepthResult result = rs8_test_ds_ref(ds, old, s.z, ref, p->mode ? p->compare + 1 : 8, p->write_z);
+        if (result.value != old) {
+            memcpy(vram + z, &result.value, 4);
+            touched(d, z, z + 4);
+        }
+        if (!result.passed) return;
+    }
+    if (p->write_rgb) {
+        uint32_t dest;
+        memcpy(&dest, vram + color, 4);
+        dest = nd2_lfb_blended32(p, s, dest);
+        memcpy(vram + color, &dest, 4);
+        touched(d, color, color + 4);
+    }
+}
+
 static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
 {
     const ND2Lfb *p = &d->lfb;
     if (!nd2_lfb_overlap(p, off, end)) return;
-    const unsigned size = nd2_lfb_size(p->format);
+    const bool wide = p->version == ND2_LFB_ARGB;
+    const unsigned size = wide ? nd2_lfb_size32(p->format) : nd2_lfb_size(p->format);
     const unsigned exchange = size == 2 && (!!(p->layout & 4) != !!(p->layout & 8));
     unsigned stride = nd2_lfb_stride(p);
     unsigned row = off <= p->window ? 0 : (off - p->window) / stride;
@@ -92,6 +134,10 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
                 ND2Stipple *mask = &d->stipple;
                 if (mask->mode == ND2_STIPPLE_TRACK) nd2_stipple_track(mask, 1);
                 else if (!v2_stipple_pass(&mask->word, mask->mode == ND2_STIPPLE_ROTATE, x, y)) continue;
+            }
+            if (wide) {
+                nd2_lfb_pixel32(d, color + x*4, z + x*4, value);
+                continue;
             }
             ND2LfbSample s = nd2_lfb_decode(p, value);
             uint16_t stored = 0;
@@ -132,7 +178,7 @@ static void nd2_lfb_store(ND2 *d, unsigned off, unsigned end)
 
 static unsigned nd2_lfb_command(ND2 *d, unsigned op)
 {
-    if (!d->gpu || d->state.active != ND2_RGB565) return ND2_UNSUPPORTED;
+    if (!d->gpu || !nd2_paged(d->state.active)) return ND2_UNSUPPORTED;
     if (op == ND2_LFB_END) {
         d->lfb = (ND2Lfb){0};
         return ND2_OK;
@@ -141,7 +187,7 @@ static unsigned nd2_lfb_command(ND2 *d, unsigned op)
     unsigned w, h;
     if (d->lfb.window || d->swap.request || !nd2_geometry(d, &w, &h) ||
         !nd2_request(d, &next, sizeof next) ||
-        !nd2_lfb_valid(&next, w, h, d->scan_base)) return ND2_INVALID;
+        !nd2_lfb_active_valid(&d->state, d->scan_base, &next)) return ND2_INVALID;
     nd2_sync(d);
     if (next.version == ND2_LFB_RAW) nd2_lfb_seed(d, &next);
     d->lfb = next;

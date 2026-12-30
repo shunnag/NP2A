@@ -94,3 +94,67 @@ static inline unsigned nd2_lfb_test_pixel(const ND2Lfb *p, ND2LfbSample s, unsig
         return ND2_LFB_REJECT_KEY;
     return nd2_lfb_compare(p->test, s.alpha, p->reference) ? ND2_LFB_PASS : ND2_LFB_REJECT_ALPHA;
 }
+
+// H5 writes supply Z24. A 16-bit source repeats its high byte.
+// In Z32 the low byte is fractional Z, never stencil or alpha.
+static inline ND2LfbSample nd2_lfb_decode32(const ND2Lfb *p, uint32_t v)
+{
+    if (p->format == 8 || p->format == 15) {
+        unsigned z = p->format == 8 ? v >> 8 : (v << 8) | (v >> 8);
+        return (ND2LfbSample){p->wide.constant & 0xffffff, p->alpha, z};
+    }
+    ND2LfbSample s = nd2_lfb_decode(p, v);
+    if (p->format >= 12) s.z = (s.z << 8) | (s.z >> 8);
+    return s;
+}
+
+// On 32-bit pages, use normalized byte factors as for the RGBA
+// triangle path. Both equations read the original destination.
+static inline int nd2_lfb_scale32(unsigned factor, unsigned sa, unsigned da,
+                                  unsigned same, unsigned other, unsigned special)
+{
+    switch (factor) {
+    case 1: return sa;
+    case 2: return other;
+    case 3: return da;
+    case 4: return 255;
+    case 5: return 255 - sa;
+    case 6: return 255 - other;
+    case 7: return 255 - da;
+    case 8: return same;
+    case 9: return 255 - same;
+    case 15: return special;
+    default: return 0;
+    }
+}
+
+static inline uint32_t nd2_lfb_blended32(const ND2Lfb *p, ND2LfbSample s, uint32_t old)
+{
+    const ND2Lfb32 *a = &p->wide;
+    unsigned sa = s.alpha, da = old >> 24, sat = sa < 255 - da ? sa : 255 - da;
+    uint32_t color = old;
+    // The fog unit addresses its table with the upper 16 bits.
+    s.z >>= 8;
+    unsigned fog = p->fog ? nd2_lfb_fog(p, s) + 1 : 0;
+    for (unsigned shift = 0; shift < 32; shift += 8) {
+        unsigned bit = shift == 24 ? 8 : 4u >> (shift / 8);
+        if (!(p->write_rgb & bit)) continue;
+        unsigned src = sa, dst = (old >> shift) & 255;
+        unsigned before = sa, left = a->alpha_src, right = a->alpha_dst, op = a->alpha_op;
+        if (shift != 24) {
+            before = (s.rgb >> shift) & 255;
+            unsigned input = p->fog & ND2_LFB_MULT2 ? 0 : before;
+            unsigned tint = p->fog & ND2_LFB_ADD2 ? 0 : (p->fog_color >> shift) & 255;
+            src = (input * (256 - fog) + tint * fog) >> 8;
+            left = a->rgb_src;
+            right = a->rgb_dst;
+            op = a->rgb_op;
+        }
+        int x = (int)src * nd2_lfb_scale32(left, sa, da, src, dst, sat);
+        int y = (int)dst * nd2_lfb_scale32(right, sa, da, dst, src, before);
+        int sum = op == 1 ? x - y : op == 2 ? y - x : x + y;
+        unsigned value = sum <= 0 ? 0 : sum >= 255*255 ? 255 : (sum + 127) / 255;
+        color = (color & ~(255u << shift)) | (value << shift);
+    }
+    return color;
+}

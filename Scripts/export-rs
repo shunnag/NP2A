@@ -23,7 +23,8 @@ PARTS = {
     "isa": ("isa.h decode.c integer.h arith386.h bits.h packed.h floating.h scan.h", "isa", "scan.c arithmetic.c"),
     "nd2": ("nd2.c nd2.h nd2_modes.h mixreg.h nd2_cursor.h nd2_effects.h nd2_output.h nd2_rect.h "
             "nd2_lfb.h nd2_lfb_math.h nd2_lfb_store.h dither565.h stipple.h "
-            "voodoo2/float9.h voodoo2/stream.h voodoo2/channels8.h voodoo2/mip8.h", "nd2", "ND2/blend.c"),
+            "voodoo2/float9.h voodoo2/stream.h voodoo2/channels8.h voodoo2/mip8.h "
+            "voodoo2/stencil9.h", "nd2", "ND2/blend.c"),
     "clip": ("clip.c clip.h", "clip", ""),
     "apic": ("apic.c apic.h model.h mptable.c smbios.c workers.c workers.h", "apic workers", ""),
     "jit": ("arm64.c arm64_chain.h arm64_packed.h arm64_region.h arm64_x87.h arm64_extended.h "

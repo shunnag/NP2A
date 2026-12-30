@@ -208,61 +208,8 @@ static inline unsigned rs8_plane_depth(float value, float bias, unsigned far_pla
     float distance = value - bias;
     return distance < .5f ? 65535u - rs8_z(distance) : rs8_z(1.f - distance);
 }
-
-static inline unsigned rs8_stencil_op(unsigned op, unsigned old, unsigned ref)
-{
-    switch (op) {
-    case 2: return 0;
-    case 3: return ref;
-    case 4: return old < 255 ? old + 1 : 255;
-    case 5: return old ? old - 1 : 0;
-    case 6: return old ^ 255u;
-    case 7: return (old + 1) & 255u;
-    case 8: return (old - 1) & 255u;
-    default: return old;
-    }
-}
-
-typedef struct { unsigned value, passed; } RS8DepthResult;
-
-static inline RS8Depth9 rs8_stencil_side(RS8Depth9 s, unsigned back)
-{
-    if (back && s.d24s8 > 1) {
-        s.func = (s.d24s8 >> 4) & 15;
-        s.fail = (s.d24s8 >> 8) & 15;
-        s.zfail = (s.d24s8 >> 12) & 15;
-        s.pass = s.d24s8 >> 16;
-    }
-    if (s.d24s8) s.d24s8 = 1;
-    return s;
-}
-
-// Alpha test and shader discard precede every stencil update, including
-// the FAIL and ZFAIL operations. The reference is the left operand.
-// A zero Z comparison denotes a disabled depth buffer.
-// Compare-to-bias uses a constant reference and writes the interpolant.
-static inline RS8DepthResult rs8_test_ds_ref(RS8Depth9 s, unsigned old, unsigned z, unsigned ref_z,
-                                             unsigned compare_z, unsigned write_z)
-{
-    unsigned mask = old & 255u;
-    unsigned st = !s.func || DS_COMPARE(s.func, s.reference & s.read_mask, mask & s.read_mask);
-    unsigned pass = st && (!compare_z || DS_COMPARE(compare_z, ref_z, old >> 8));
-    if (s.func) {
-        unsigned op = !st ? s.fail : !pass ? s.zfail : s.pass;
-        unsigned next = rs8_stencil_op(op, mask, s.reference);
-        mask ^= (mask ^ next) & s.write_mask;
-    }
-    unsigned depth = pass && compare_z && write_z ? z : old >> 8;
-    RS8DepthResult result = {(depth << 8) | mask, pass};
-    return result;
-}
-
-static inline RS8DepthResult rs8_test_ds(RS8Depth9 s, unsigned old, unsigned z,
-                                         unsigned compare_z, unsigned write_z)
-{
-    return rs8_test_ds_ref(s, old, z, z, compare_z, write_z);
-}
 )
+#include "stencil9.h"
 #undef DS_COMPARE
 #undef DS_BITS
 #undef DS_TEMPLATE

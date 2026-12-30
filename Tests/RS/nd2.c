@@ -1917,6 +1917,166 @@ static unsigned bind_linear(ND2Lfb p)
     return command(ND2_LFB_BEGIN);
 }
 
+static void linear_argb(void)
+{
+    enum { W = 640, H = 480, WIN = 16 << 20, RGB = 4 << 20, Z = 8 << 20 };
+    const unsigned address = ND2_BASE + WIN;
+    uint32_t *rgb = (uint32_t *)((uint8_t *)pixels + RGB);
+    uint32_t *z = (uint32_t *)((uint8_t *)pixels + Z);
+    ND2Lfb p = {.version=ND2_LFB_ARGB, .window=WIN, .stride=4096, .format=5,
+                .width=W, .height=H, .color=RGB, .pitch=2560, .z=Z, .z_pitch=2592,
+                .right=W, .bottom=H, .alpha=128, .depth=0x123456,
+                .mode=1, .compare=3, .write_z=1, .write_rgb=15,
+                .wide={.alpha_func=7, .stencil=1, .st_func=7, .st_pass=6, .st_write=255,
+                       .rgb_src=1, .rgb_dst=5, .alpha_src=4, .constant=0xff112233}};
+    assert(nd2_features5(get(ND2_GPU_FEATURES5), ND2_GLIDE_LFB32));
+    assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_Z24, ND2_GLIDE_LFB32));
+    put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);
+    assert(bind_linear(p) == ND2_INVALID && !nd2_lfb_active_valid(&device.state, 0, &p));
+    put(16, 32); put(20, W*4); put(24, ND2_XRGB);
+    assert(nd2_lfb_active_valid(&device.state, RGB, &p));
+    assert(!nd2_lfb_active_valid(&device.state, RGB + 4, &p));
+    assert(!nd2_lfb_active_valid(&device.state, Z, &p));
+    assert(!nd2_lfb_active_valid(&device.state, WIN, &p));
+    for (unsigned i = 0; i < 32; ++i) {
+        ND2Lfb q = p;
+        switch (i) {
+        case 0: q.version = ND2_LFB_REPLY; break;
+        case 1: q.version = ND2_LFB_RAW; break;
+        case 2: q.window = 4; break;
+        case 3: q.window = UINT32_MAX - 3; break;
+        case 4: q.stride = 2048; break;
+        case 5: q.pitch -= 4; break;
+        case 6: q.color = WIN - 4; break;
+        case 7: q.z = RGB + 4; break;
+        case 8: q.z_pitch = 1280; break;
+        case 9: q.z = WIN + (H-1)*p.stride; break;
+        case 10: q.z = q.z_pitch = 0; break;
+        case 11: q.format = 7; break;
+        case 12: q.depth = 0x1000000; break;
+        case 13: q.mode = ND2_LFB_AUX_ALPHA; break;
+        case 14: q.write_rgb = 16; break;
+        case 15: q.chroma = ND2_LFB_RANGE; q.key = 1; break;
+        case 16: q.fog = ND2_LFB_MULT2; break;
+        case 17: q.layout = 16; break;
+        case 18: q.origin = 2; break;
+        case 19: q.wide.alpha_func = 8; break;
+        case 20: q.wide.st_func = 8; break;
+        case 21: q.wide.st_fail = 8; break;
+        case 22: q.wide.st_zfail = 8; break;
+        case 23: q.wide.st_pass = 8; break;
+        case 24: q.wide.rgb_src = 10; break;
+        case 25: q.wide.rgb_dst = 16; break;
+        case 26: q.wide.alpha_src = 6; break;
+        case 27: q.wide.alpha_dst = 15; break;
+        case 28: q.wide.rgb_op = 3; break;
+        case 29: q.wide.alpha_op = 3; break;
+        case 30: q.wide.stencil = 2; break;
+        case 31: q.width = 0; break;
+        }
+        assert(!nd2_lfb_active_valid(&device.state, 0, &q));
+        assert(bind_linear(q) == ND2_INVALID && !device.lfb.window);
+    }
+
+    // Repeat identical stores with different strides. A second blend
+    // must see the first result, including the wrapped stencil byte.
+    uint32_t *row = rgb + W, *aux = z + 648;
+    row[1] = 0xff0000ff;
+    aux[1] = 0xfffffffe;
+    assert(bind_linear(p) == ND2_OK && bind_linear(p) == ND2_INVALID);
+    put(ND2_SCAN, WIN);
+    assert(!get(ND2_SCAN));
+    nd2_write(&device, address + 4100, 4, 0x80ff0000);
+    assert(row[1] == 0x8080007f && aux[1] == 0x123456ff);
+    nd2_write(&device, address + 4100, 4, 0x80ff0000);
+    assert(row[1] == 0x80c0003f && aux[1] == 0x12345600);
+    assert(command(ND2_LFB_END) == ND2_OK);
+
+    // A clipped, keyed or alpha-rejected fragment cannot alter stencil.
+    // Stencil-fail, Z-fail and pass each have distinct masked operations.
+    ND2Lfb q = p;
+    q.left = 1;
+    q.right = 6;
+    q.chroma = ND2_LFB_RANGE | 0xeeeeee;
+    q.key = 0xaaaaaa;
+    q.wide.alpha_func = 4;
+    q.wide.alpha_ref = 4;
+    q.wide.st_func = 2;
+    q.wide.st_ref = 0x57;
+    q.wide.st_read = 0xf0;
+    q.wide.st_write = 15;
+    q.wide.st_fail = 2;
+    q.wide.st_zfail = 5;
+    q.write_rgb = 5;
+    uint32_t line[] = {0xff112233,0xffeeeeee,0x04112233,0xff112233,0xff112233,0xff112233,0xff112233};
+    for (unsigned i = 0; i < 7; ++i) {
+        rgb[i] = 0x76543210;
+        z[i] = i == 3 ? 0x44444420 : i == 4 ? 0x12345552 : 0x1234575f;
+    }
+    assert(bind_linear(q) == ND2_OK);
+    assert(nd2_copy_forward(&device, address, (const uint8_t *)line, sizeof line));
+    for (unsigned i = 0; i < 7; ++i) {
+        assert(rgb[i] == (i == 5 ? 0x76113233 : 0x76543210));
+        assert(z[i] == (i == 3 ? 0x44444427 : i == 4 ? 0x1234555d : i == 5 ? 0x12345650 : 0x1234575f));
+    }
+    assert(command(ND2_LFB_END) == ND2_OK);
+
+    // Compare against the constant but store the Z from the pixel.
+    // The fractional byte of Z32 cannot leak into the stencil plane.
+    q = p;
+    q.mode = 3;
+    q.origin = 1;
+    q.wide.rgb_src = 4;
+    q.wide.rgb_dst = q.wide.stencil = 0;
+    unsigned at = address + (H - 1)*p.stride;
+    const unsigned formats[] = {0,1,2,4,5,8,12,13,14,15};
+    const uint32_t input[] = {0xf800,0x7c00,0xfc00,0x80ff0000,0xffff0000,0xaf239406,
+                              0xcdeff800,0xcdef7c00,0xcdeffc00,0xfedc};
+    for (unsigned i = 0; i < 10; ++i) {
+        q.format = formats[i];
+        rgb[0] = 0;
+        z[0] = 0x123456bd;
+        assert(bind_linear(q) == ND2_OK);
+        nd2_write(&device, at, i < 3 || i == 9 ? 2 : 4, input[i]);
+        assert(rgb[0] == (i == 5 || i == 9 ? 0x80112233 :
+                          i == 2 || i == 4 || i == 8 ? 0xffff0000 : 0x80ff0000));
+        assert(z[0] == (i < 5 ? 0x123456bd : i == 5 ? 0xaf2394bd : i == 9 ? 0xfedcfebd : 0xcdefcdbd));
+        assert(command(ND2_LFB_END) == ND2_OK);
+    }
+
+    // No auxiliary attachment. Pre-fog destination weight, independent
+    // reverse alpha subtraction, byte reversal and RGB lane order.
+    q = p;
+    q.z = q.z_pitch = q.mode = q.write_z = q.wide.stencil = 0;
+    q.layout = 5;
+    q.fog = 1;
+    q.fog_color = 0xffffff;
+    q.wide.rgb_src = 0;
+    q.wide.rgb_dst = 15;
+    q.wide.alpha_dst = 4;
+    q.wide.alpha_op = 2;
+    rgb[0] = 0xff80ff00;
+    assert(bind_linear(q) == ND2_OK);
+    nd2_write(&device, address, 4, 0x8040ff7f);
+    assert(rgb[0] == 0x80404000);
+    assert(command(ND2_LFB_END) == ND2_OK);
+    q.format = 8;
+    assert(bind_linear(q) == ND2_INVALID);
+    q.format = 5;
+    q.layout = 0;
+    q.fog = 0;
+    q.wide.rgb_src = 8;
+    q.wide.rgb_dst = 9;
+    q.wide.rgb_op = 1;
+    rgb[0] = 0xff0000ff;
+    assert(bind_linear(q) == ND2_OK);
+    nd2_write(&device, address, 4, 0xff8040ff);
+    assert(rgb[0] == 0x004010ff);
+    put(24, 2);
+    assert(!device.lfb.window);
+    puts("RS-GPU ARGB LFB: all 10 input formats, D24S8, separate blending, channel masks and resume checks OK");
+}
+
 static void linear_writes(void)
 {
     enum { W = 640, H = 480, WIN = 16 << 20, RGB = 4 << 20, Z = 8 << 20 };
@@ -2494,6 +2654,7 @@ int main(void)
     first_frame();
     event_wait();
     linear_writes();
+    linear_argb();
     puts("NPDISP RS: 16/32-bit DirectDraw, 242 overlapping copies, 5184 scaled rectangles, fills and invalid spans OK");
     nd2_destroy(&device);
     assert(!device.pixels && !device.scratch);

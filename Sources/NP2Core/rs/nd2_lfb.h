@@ -10,11 +10,23 @@ enum {
     ND2_LFB_RANGE_QUERY = 0x52534c43, ND2_LFB_RANGE = 0x52000000,
     ND2_LFB_READ_RGB = 0x4c460101, ND2_LFB_READ_Z = 0x4c460201,
     ND2_LFB_RAW = 0x4c460301,
+    ND2_LFB_ARGB_QUERY = 0x52534c41, ND2_LFB_ARGB = 0x4c460401,
     ND2_LFB_PITCH21 = 1024, ND2_LFB_AUX_ALPHA = 0x4100,
     ND2_LFB_MULT2 = 0x100, ND2_LFB_ADD2 = 0x200,
     ND2_LFB_BEGIN = 0x52534c42, ND2_LFB_END = 0x52534c45,
     ND2_FILTER_ON = 0x52534631, ND2_FILTER_OFF = 0x52534630
 };
+
+// 32-bit colour pages have independent RGB/alpha equations and a
+// packed D24S8 plane. Use byte-sized selectors in the old five-word
+// test/blend slot. The version distinguishes the two interpretations.
+typedef struct {
+    uint8_t alpha_func, alpha_ref, st_func, st_ref, st_read, st_write;
+    uint8_t st_fail, st_zfail, st_pass, rgb_src, rgb_dst, rgb_op;
+    uint8_t alpha_src, alpha_dst, alpha_op, stencil;
+    uint32_t constant;
+} ND2Lfb32;
+_Static_assert(sizeof(ND2Lfb32) == 20, "ARGB LFB selectors");
 
 // Fields are values or byte offsets, never addresses in the caller.
 // Zero window means the normal memory mapping. Front colour can be at
@@ -31,7 +43,11 @@ typedef struct {
     uint32_t alpha, depth, mode, compare, write_z, write_rgb;
     // 0 disables keying and 1 tests a single RGB key. A tagged upper
     // bound makes key the inclusive lower bound, with no size change.
-    uint32_t chroma, key, test, reference, src, dst, dither;
+    uint32_t chroma, key;
+    union {
+        struct { uint32_t test, reference, src, dst, dither; };
+        ND2Lfb32 wide;
+    };
     uint32_t fog, fog_color;
     uint8_t fog_table[64];
 } ND2Lfb;
@@ -159,4 +175,59 @@ static inline int nd2_lfb_valid(const ND2Lfb *p, unsigned width, unsigned height
     unsigned limit = r + pitch * height;
     return (r >= end || limit <= p->window) && (r >= visible || limit <= scan) &&
            (r >= rgb || limit <= p->color) && (r >= z_end || limit <= p->z);
+}
+
+static inline unsigned nd2_lfb_size32(unsigned format)
+{
+    return format == 8 ? 4 : nd2_lfb_size(format);
+}
+
+static inline int nd2_lfb_rgb_factor(unsigned f)
+{
+    return f <= 9 || f == 15;
+}
+
+static inline int nd2_lfb_alpha_factor(unsigned f)
+{
+    return f <= 7 && f != 2 && f != 6;
+}
+
+// The source window is always private. AUX formats use color1 and
+// zaColor and can still paint on the selected colour page. The
+// colour surface may coincide with scanout but may not straddle it.
+static inline int nd2_lfb_valid32(const ND2Lfb *p, unsigned width, unsigned height, unsigned scan)
+{
+    enum { HEAP = 3 * 1024 * 1024 };
+    const ND2Lfb32 *a = &p->wide;
+    unsigned bytes = nd2_lfb_size32(p->format);
+    if (p->version != ND2_LFB_ARGB || !bytes || p->layout > 15 || p->origin > 1 ||
+        !width || width > 1024 || (width & 1) || !height || height > 768 ||
+        p->width != width || p->height != height || p->left > width || p->right > width ||
+        p->top > height || p->bottom > height || p->alpha > 255 || p->depth > 0xffffff ||
+        p->mode > 4 || p->compare > 7 || p->write_z > 1 || p->write_rgb > 15 ||
+        (p->chroma > 1 && ((p->chroma & 0xff000000u) != ND2_LFB_RANGE ||
+                           !nd2_rgb_in_range(p->key, p->key, p->chroma))) ||
+        p->key > 0xffffff || a->alpha_func > 7 || a->stencil > 1 ||
+        (a->st_func | a->st_fail | a->st_zfail | a->st_pass) > 7 ||
+        !nd2_lfb_rgb_factor(a->rgb_src) || !nd2_lfb_rgb_factor(a->rgb_dst) ||
+        !nd2_lfb_alpha_factor(a->alpha_src) || !nd2_lfb_alpha_factor(a->alpha_dst) ||
+        a->rgb_op > 2 || a->alpha_op > 2 ||
+        (p->fog & ~(ND2_LFB_MULT2 | ND2_LFB_ADD2)) > 4 ||
+        (p->fog && !(p->fog & 255)) || p->fog_color > 0xffffff) return 0;
+    unsigned row = width * 4;
+    if (p->window < HEAP || !nd2_lfb_span(p->window, p->stride, width * bytes, height) ||
+        !nd2_lfb_span(scan, row, row, height) || (scan && scan < HEAP) ||
+        !nd2_lfb_span(p->color, p->pitch, row, height) ||
+        (p->color < HEAP && (p->color || p->pitch != row))) return 0;
+    unsigned end = p->window + p->stride * height, visible = scan + row * height;
+    unsigned rgb = p->color + p->pitch * height;
+    if ((p->window < visible && end > scan) || (p->window < rgb && end > p->color) ||
+        (p->color < visible && rgb > scan && (p->color != scan || rgb != visible))) return 0;
+    if (!p->z)
+        return !p->z_pitch && !p->mode && !p->write_z && !a->stencil &&
+               p->format != 8 && p->format < 12;
+    if (p->z < HEAP || !nd2_lfb_span(p->z, p->z_pitch, row, height)) return 0;
+    unsigned z_end = p->z + p->z_pitch * height;
+    return (p->z >= end || z_end <= p->window) && (p->z >= visible || z_end <= scan) &&
+           (p->z >= rgb || z_end <= p->color);
 }

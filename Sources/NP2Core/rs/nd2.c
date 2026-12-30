@@ -137,8 +137,10 @@ bool nd2_swap_valid(const ND2State *s, uint32_t visible, ND2Swap swap)
 
 bool nd2_lfb_active_valid(const ND2State *s, uint32_t visible, const ND2Lfb *p)
 {
-    return s->active == ND2_RGB565 && nd2_scan_valid(s, visible) &&
-           nd2_lfb_valid(p, modes[s->mode].width, modes[s->mode].height, visible);
+    if (!nd2_scan_valid(s, visible)) return false;
+    Size m = modes[s->mode];
+    return s->active == ND2_XRGB ? nd2_lfb_valid32(p, m.width, m.height, visible) :
+                                  nd2_lfb_valid(p, m.width, m.height, visible);
 }
 
 bool nd2_geometry(const ND2 *d, unsigned *width, unsigned *height)
@@ -1156,7 +1158,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_GPU_FEATURES5: return d->gpu ? ND2_FEATURE_TAG5 | ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY |
                                           ND2_COORD_WRAP | ND2_COORD_WRAP_SM3 | ND2_GLIDE_COMBINE |
                                           ND2_FIXED8 | ND2_TEXTURE_422 | ND2_PACKED_RGB | ND2_SRGB_CHANNELS |
-                                          ND2_FRONT_8888 | ND2_GLIDE_Z24 | ND2_GLIDE_PREFOG : 0;
+                                          ND2_FRONT_8888 | ND2_GLIDE_Z24 | ND2_GLIDE_PREFOG |
+                                          ND2_GLIDE_LFB32 : 0;
     case ND2_GPU_FEATURES4:
         return d->gpu ? ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE |
                         ND2_VERTEX_TWEEN | ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS |

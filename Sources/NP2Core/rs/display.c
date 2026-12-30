@@ -406,7 +406,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     }
     ND2Lfb lfb = {0};
     if (linear) {
-        if (header.state.active != ND2_RGB565 || !rs_nd2.gpu || extra < sizeof lfb) return false;
+        if (!nd2_paged(header.state.active) || !rs_nd2.gpu || extra < sizeof lfb) return false;
         extra -= sizeof lfb;
     }
     ND2Ramp ramp;

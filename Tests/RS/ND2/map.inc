@@ -136,10 +136,51 @@ __attribute__((visibility("default"))) int nd2_shape_test(int flags)
 
 // Save between two stores of the same pixel into the temporary
 // texture. The restored write must use the previous blend result.
+// Resume between two identical MMIO stores. The second blend must
+// see both the first colour and the updated stencil byte.
+static int nd2_lfb_argb_test(int resume)
+{
+    ND2Lfb lfb = {
+        .version = ND2_LFB_ARGB, .window = 0x700000, .stride = 4096, .format = 5,
+        .width = 640, .height = 480, .right = 640, .bottom = 480,
+        .color = 0x300000, .pitch = 2560, .z = 0x500000, .z_pitch = 2560,
+        .depth = 0x234567, .write_z = 1, .write_rgb = 15, .mode = 1, .compare = 3,
+        .wide = {.alpha_func = 7, .stencil = 1, .st_func = 7, .st_pass = 6,
+                 .st_write = 255, .rgb_src = 1, .rgb_dst = 5, .alpha_src = 4}
+    };
+    uint32_t rgb = ND2_BASE + lfb.color + 4, z = ND2_BASE + lfb.z + 4;
+    uint32_t src = ND2_BASE + lfb.window + 4;
+    if (!resume) {
+        memp_write32(rgb, 0xff0000ff);
+        memp_write32(z, 0xffffff7e);
+        VERIFY(!rs_nd2.lfb.window);
+        rs_nd2.lfb = lfb;
+    } else {
+        VERIFY(!memcmp(&rs_nd2.lfb, &lfb, sizeof lfb));
+        VERIFY(memp_read32(rgb) == 0x8080007f && memp_read32(z) == 0x2345677f);
+        VERIFY(memp_read32(src) == 0x80ff0000);
+    }
+    memp_write32(src, 0x80ff0000);
+    VERIFY(memp_read32(rgb) == (resume ? 0x80c0003f : 0x8080007f));
+    VERIFY(memp_read32(z) == (resume ? 0x23456780 : 0x2345677f));
+    if (resume) {
+        memp_write32(ND2_CONTROL + 0x38, ND2_LFB_END);
+        VERIFY(!rs_nd2.lfb.window && memp_read32(ND2_CONTROL + 0x3c) == ND2_OK);
+        memp_write32(src, 0xff00ff00);
+        VERIFY(memp_read32(rgb) == 0x80c0003f && memp_read32(z) == 0x23456780);
+    }
+    return 1;
+}
+
 __attribute__((visibility("default"))) int nd2_lfb_test(int resume, int paired)
 {
     const uint32_t mask = CPU_ADRSMASK;
     CPU_ADRSMASK = UINT32_MAX;
+    if (rs_nd2.state.active == ND2_XRGB) {
+        int ok = nd2_lfb_argb_test(resume);
+        CPU_ADRSMASK = mask;
+        return ok;
+    }
     ND2Lfb lfb = {
         .version = ND2_LFB_REPLY, .window = 0x500000, .stride = 2048,
         .width = 640, .height = 480, .right = 640, .bottom = 480,
