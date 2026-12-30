@@ -8,6 +8,8 @@ Explorer. Use --rsinfo-fd for a fresh read-only test disk at A: or
 Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -1923,6 +1925,33 @@ def playback_failure(log, code, seconds):
     return f"Playback failed after {seconds:.1f} s ({cause})"
 
 
+def drain_trace(reader, log, capacity):
+    with reader, log.open("wb", buffering=capacity) as out:
+        shutil.copyfileobj(reader, out, length=128 * 1024)
+
+
+@contextmanager
+def playback_log(log, timed, capacity=32 * 1024 * 1024):
+    # A synchronous stderr write to the HDI's volume can stall the
+    # emulator (611 ms in a Glide run). Drain while sampling its CPU.
+    # Keep memory bounded for long traces. Close the writer before
+    # joining, and surface any write failure before parsing the log.
+    if not timed:
+        with log.open("wb") as out:
+            yield out
+        return
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        r, w = os.pipe()
+        with os.fdopen(r, "rb", buffering=0) as reader:
+            with os.fdopen(w, "wb", buffering=0) as writer:
+                drain = pool.submit(drain_trace, reader, log, capacity)
+                try:
+                    yield writer
+                finally:
+                    writer.close()
+                    drain.result()
+
+
 def playback(args, binary, path, profile=None):
     base, result = path / "base", path / "result"
     base.mkdir()
@@ -2029,7 +2058,7 @@ def playback(args, binary, path, profile=None):
     if args.trace_pacing:
         env["NP2A_TRACE_PACING"] = "1"
     samples = []
-    with (path / "log").open("wb") as log:
+    with playback_log(path / "log", "NP2A_RS_GPU_TIMING" in env) as log:
         with subprocess.Popen(cmd, cwd=path, env=env, stdout=log, stderr=log) as proc:
             start = time.monotonic()
             try:

@@ -13,6 +13,31 @@ from unittest.mock import Mock, patch
 root = Path(__file__).resolve().parents[4]
 app = runpy.run_path(str(root / "Scripts/test-rs-app-win2000"))
 save = app["save_timing"]
+
+# A child must be able to write well over the pipe and file buffer
+# capacities. stdout/stderr retain byte order and the tail survives
+# both a nonzero exit and a failure in the parent.
+with TemporaryDirectory() as folder:
+    target = Path(folder) / "app.log"
+    for timed in (False, True):
+        try:
+            with app["playback_log"](target, timed, capacity=65536) as out:
+                writer = "import os; os.write(2, b'a' * 524288); os.write(1, b'b' * 524288); os.write(2, b'end')"
+                status = subprocess.run([sys.executable, "-c", writer + "; raise SystemExit(4)"],
+                                        stdout=out, stderr=out, timeout=10)
+                assert status.returncode == 4
+                raise RuntimeError("timeout")
+        except RuntimeError as error:
+            assert str(error) == "timeout"
+        assert target.read_bytes() == b"a" * 524288 + b"b" * 524288 + b"end"
+    try:
+        with app["playback_log"](Path(folder), True):
+            pass
+    except IsADirectoryError:
+        pass
+    else:
+        raise AssertionError("trace write failure was ignored")
+
 # Catch schema drift before spending a full guest run. No application
 # log is exported unless each field is known to the report reader.
 timing = (root / "Sources/NP2Core/rs/voodoo2/timing8.h").read_text()
