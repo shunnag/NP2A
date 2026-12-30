@@ -86,7 +86,7 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, texchroma_test, uma_test, dxt_test, video_test;
 #ifdef RS_GLIDE3
-static BOOL fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test;
+static BOOL fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 #endif
 #ifdef RS_GLIDE3
 static BOOL history_test;
@@ -955,7 +955,7 @@ static BOOL test(HWND window)
     }
     grSstSelect(0);
 #ifdef RS_GLIDE3
-    if (pixel_test || prefog_test || aux32_test) return pixel_screens(window);
+    if (pixel_test || prefog_test || aux32_test || pipe32_test) return pixel_screens(window);
     if (rgba_test) return rgba_screens(window);
 #endif
     step = "3df files";
@@ -1067,6 +1067,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pixel")) pixel_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/prefog")) prefog_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/aux32")) aux32_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pipe32")) pipe32_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/dxt")) dxt_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/fxt1")) fxt1_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/uma")) uma_test = TRUE;
@@ -1095,7 +1096,9 @@ void start(void)
     DestroyWindow(window);
     char message[256];
 #ifdef RS_GLIDE3
-    if (ok && aux32_test)
+    if (ok && pipe32_test)
+        wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB pipeline", frames, samples);
+    else if (ok && aux32_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 AUX Z32", frames, samples);
     else if (ok && prefog_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 pre-fog RGB", frames, samples);
@@ -1103,7 +1106,7 @@ void start(void)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 D24S8 + blend", frames, samples);
     else if (ok && rgba_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB8888", frames, samples);
-    else if (!ok && (rgba_test || pixel_test || prefog_test || aux32_test) && width && !missing_extension)
+    else if (!ok && (rgba_test || pixel_test || prefog_test || aux32_test || pipe32_test) && width && !missing_extension)
         wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %08x, got %08x",
                   step, width, frames + 1, failed_x, failed_y, wanted, actual);
     else

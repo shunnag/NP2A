@@ -115,7 +115,7 @@ static struct {
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
-    BOOL h5_active, rgba, rgba_mapped, wide_pixel, prefog, aux_detached;
+    BOOL h5_active, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged;
     RS8H5State h5;
     ND2Stipple stipple;
 #endif

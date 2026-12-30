@@ -9,13 +9,18 @@ void WINAPI grLfbConstantAlpha(BYTE alpha)
 
 void WINAPI grLfbConstantDepth(unsigned depth)
 {
-    if (!g.locked) g.state.lfb_depth = depth & 65535;
+    unsigned mask = 65535;
+#ifdef RS_GLIDE3
+    if (g.rgba) mask = 0xffffff;
+#endif
+    if (!g.locked) g.state.lfb_depth = depth & mask;
 }
 
 static BOOL linear_supported(void)
 {
 #ifdef RS_GLIDE3
-    if (g.rgba) return FALSE;
+    if (g.rgba) return g.wide_pixel && g.prefog &&
+                       display_query(ND2_LFB_ARGB_QUERY) == ND2_LFB_ARGB;
 #endif
     return display_query(RS8_GLIDE_QUERY) == RS8_GLIDE_REPLY &&
            display_query(ND2_LFB_QUERY) == ND2_LFB_REPLY;
@@ -183,6 +188,30 @@ static BOOL bind_linear(unsigned format, unsigned origin, Mapping2 *out, BOOL ra
         p.compare = 7;
         p.write_z = !!(s->aux_alpha & 4);
     }
+#ifdef RS_GLIDE3
+    if (g.rgba) {
+        if (raw || !g.wide_pixel || !nd2_lfb_rgb_factor(s->src) || !nd2_lfb_rgb_factor(s->dst))
+            return FALSE;
+        const Pixel3 *t = &s->pixel;
+        bytes = nd2_lfb_size32(format);
+        // Even a Z-only source can generate colour. We hold the
+        // selected page, the driver supplies the attached D24S8.
+        aux = have_z = FALSE;
+        p.version = ND2_LFB_ARGB;
+        p.mode = g.pp.EnableAutoDepthStencil ? s->depth : 0;
+        p.write_z = g.pp.EnableAutoDepthStencil && s->write_z;
+        p.write_rgb = s->mask;
+        p.wide = (ND2Lfb32){
+            .alpha_func=s->test, .alpha_ref=s->reference,
+            .stencil=t->stencil, .st_func=t->func, .st_ref=t->ref,
+            .st_read=t->read, .st_write=t->write, .st_fail=t->fail,
+            .st_zfail=t->zfail, .st_pass=t->pass,
+            .rgb_src=s->src, .rgb_dst=s->dst, .rgb_op=t->rgb_op,
+            .alpha_src=t->src, .alpha_dst=t->dst, .alpha_op=t->alpha_op,
+            .constant=s->constant
+        };
+    }
+#endif
     memcpy(p.fog_table, s->fog_table, sizeof p.fog_table);
 #ifndef RS_GLIDE21
     if (!reserve_aperture(w, h, bytes)) return FALSE;

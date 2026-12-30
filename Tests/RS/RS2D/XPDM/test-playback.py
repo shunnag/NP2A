@@ -393,7 +393,8 @@ with TemporaryDirectory() as folder:
 
     for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
                         ("glide_rgba", (18, 48, 144)), ("glide_pixel", (45, 159, 534)),
-                        ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144))):
+                        ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
+                        ("glide_pipe32", (10, 2, 96))):
         e, d, f = valid
         for ends, draws, faces in (valid, (e, d-1, f), (e-1, d, f), (e, d, f-1), (e, d, f+1)):
             (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=6 metal={faces} "
@@ -437,6 +438,7 @@ with TemporaryDirectory() as folder:
              for i in range(0, 24, 8) for _ in range(256)]
     app["check_glide_pixel"](chart)
     app["check_glide_pixel"](chart, aux32=True)
+    app["check_glide_pixel"](chart, pipe32=True)
     for y, x in ((0, 0), (255, 383), (256, 384), (511, 767), (512, 768), (767, 1023)):
         damaged = list(chart)
         row = bytearray(chart[y])
@@ -1369,6 +1371,9 @@ with TemporaryDirectory() as folder:
     aux32 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "3", "--glide-aux32"])
     assert aux32.glide_mode == "aux32" and not aux32.glide_prefog
+    pipeline = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                               "--glide-api", "3", "--glide-pipe32"])
+    assert pipeline.glide_mode == "pipe32" and not pipeline.glide_aux32
     shared = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-uma"])
     assert shared.glide_mode == "uma" and not shared.glide_fxt1
@@ -1637,6 +1642,7 @@ with TemporaryDirectory() as folder:
         (["--glide-pixel"], b"--glide-pixel requires"),
         (["--glide-prefog"], b"--glide-prefog requires"),
         (["--glide-aux32"], b"--glide-aux32 requires"),
+        (["--glide-pipe32"], b"--glide-pipe32 requires"),
         (["--glide-uma"], b"--glide-uma requires"),
         (["--glide-mesafx-ycbcr"], b"--glide-mesafx-ycbcr requires"),
         (["--glide-mesafx-ycbcr", "--glide-mesafx-fxt1"], b"not allowed"),

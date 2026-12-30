@@ -85,7 +85,7 @@ static BOOL unlock_surface(void)
     else if (g.lock_type == WRITE_BUFFER && (g.lock_origin || g.lock_format || g.lock_layout))
         map_linear(TRUE);
 #ifdef RS_GLIDE3
-    if (g.rgba && g.lock_type == WRITE_BUFFER && (g.lock_target == AUX_BUFFER || g.locked_z)) {
+    if (g.aux_staged && g.lock_type == WRITE_BUFFER) {
         // No colour surface may remain locked when changing render targets.
         IDirect3DSurface8 *stage = g.locked_z ? g.locked_z : g.locked;
         if (g.locked_z && !release_mapping(g.locked)) ok = FALSE;
@@ -148,7 +148,6 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
 #else
     D3DFORMAT depth_format = g.rgba ? D3DFMT_D24S8 : D3DFMT_D16_LOCKABLE;
     if (format == LFB_Z32 && !g.rgba) return FALSE;
-    if (g.rgba && pipeline) return FALSE;
 #endif
     BOOL pair = lfb_combined(format) || (pipeline && buffer != AUX_BUFFER &&
                                         g.pp.EnableAutoDepthStencil &&
@@ -162,7 +161,14 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
     D3DLOCKED_RECT color = {0}, depth = {0};
     IDirect3DSurface8 *surface, *second;
 #ifdef RS_GLIDE3
-    if (g.rgba && pair) {
+    if (g.rgba && pipeline) {
+        // The monitored write window never stages depth. Keep the
+        // selected page mapped even when the input only carries Z.
+        if (buffer == AUX_BUFFER && !select_page(g.state.front)) return FALSE;
+        surface = acquire_mapping(FALSE, mode, &color);
+        if (!surface) return FALSE;
+        second = NULL;
+    } else if (g.rgba && pair) {
         // Snapshot Z before locking colour. Taking the snapshot
         // temporarily switches the device's active target.
         second = acquire_mapping(TRUE, mode, &depth);
@@ -183,6 +189,9 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
             return FALSE;
         }
     }
+#ifdef RS_GLIDE3
+    g.aux_staged = g.rgba && !pipeline && (buffer == AUX_BUFFER || pair);
+#endif
     g.locked = surface;
     g.locked_z = second;
     g.rect = color;

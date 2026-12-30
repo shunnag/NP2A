@@ -350,9 +350,11 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
         }
     }
     step = "AUX invalid format";
-    if (grLfbLock(WRITE_BUFFER, BACK, 8, 0, FALSE, &m) ||
+    int pipe = 0;
+    if (grGet(0x09, 4, &pipe) != 4 ||
+        grLfbLock(WRITE_BUFFER, BACK, 8, 0, FALSE, &m) ||
         grLfbLock(WRITE_BUFFER, AUX_BUFFER, 5, 0, FALSE, &m) ||
-        grLfbLock(WRITE_BUFFER, AUX_BUFFER, 8, 0, TRUE, &m) ||
+        (!pipe && grLfbLock(WRITE_BUFFER, AUX_BUFFER, 8, 0, TRUE, &m)) ||
         grLfbWriteRegion(AUX_BUFFER, 0, 0, 8, 2, 2, FALSE, 7, data) ||
         grLfbWriteRegion(AUX_BUFFER, 0, 0, 255, 1, 1, FALSE, 4, data)) return FALSE;
     unsigned height = width * 3 / 4;
@@ -443,6 +445,198 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
     return rgba_pixel(FRONT, 7, 7, pixel_color(0, 0));
 }
 
+// Exercise the triangle test's independent reference with LFB inputs.
+// There is no draw between the upload and the readback.
+static BOOL pipe_blend(BlendExt3 blend)
+{
+    static const BYTE left[8] = {0, 0, 8, 9, 0, 0, 4, 15};
+    static const BYTE right[8] = {15, 2, 0, 0, 8, 9, 15, 15};
+    const DWORD input = 0x92db6b8f;
+    DWORD old[3][8];
+    BYTE state[512];
+    grGlideGetState(state);
+    grDepthMask(FALSE);
+    grDepthBufferFunction(7);
+    grDisable(7);
+    step = "ARGB pre-fog";
+    for (unsigned y = 0; y < 3; ++y)
+        for (unsigned x = 0; x < 8; ++x) old[y][x] = 0x71dc9d68;
+    if (!grLfbWriteRegion(BACK, 24, 8, 5, 8, 3, FALSE, sizeof old[0], old)) return FALSE;
+    grFogColorValue(0xff37affc);
+    for (unsigned y = 0; y < 3; ++y) {
+        grLfbConstantDepth(y == 1 ? 0x7f0000 : 0xff0000);
+        grColorMask(TRUE, y != 1);
+        grFogMode(y ? 3 : 0);
+        for (unsigned x = 0; x < 8; ++x) {
+            blend(left[x], right[x], x == 6, 4, 0, 0);
+            if (!grLfbWriteRegion(BACK, 24+x, 8+y, 5, 1, 1, TRUE, 4, &input) ||
+                !rgba_pixel(BACK, 24+x, 8+y, fog_product(x, y))) return FALSE;
+        }
+    }
+    step = "ARGB channel mask";
+    MaskExt3 mask = (MaskExt3)grGetProcAddress("grColorMaskExt");
+    if (!mask) return FALSE;
+    mask(TRUE, FALSE, TRUE, TRUE);
+    grFogMode(0);
+    blend(4, 0, 0, 4, 4, 2);
+    if (!grLfbWriteRegion(BACK, 24, 12, 5, 1, 1, TRUE, 4, &input) ||
+        !rgba_pixel(BACK, 24, 12, 0x6ddb008f)) return FALSE;
+    step = "ARGB narrow source";
+    grColorMask(TRUE, TRUE);
+    blend(4, 0, 0, 4, 0, 0);
+    grLfbConstantAlpha(0x33);
+    grLfbWriteColorSwizzle(FALSE, TRUE);
+    const WORD narrow[2][2] = {{0xf800, 0x07e0}, {0x001f, 0xffff}};
+    if (!grLfbWriteRegion(BACK, 24, 14, 0, 2, 2, TRUE, -4, narrow[1]) ||
+        !rgba_pixel(BACK, 24, 14, 0x33ffffff) || !rgba_pixel(BACK, 25, 14, 0x330000ff) ||
+        !rgba_pixel(BACK, 24, 15, 0x3300ff00) || !rgba_pixel(BACK, 25, 15, 0x33ff0000)) return FALSE;
+    grLfbWriteColorSwizzle(FALSE, FALSE);
+    for (unsigned i = 1; i <= 2; ++i) {
+        WORD word = 0xfc00;
+        if (!grLfbWriteRegion(BACK, 24+i, 16, i, 1, 1, TRUE, 2, &word) ||
+            !rgba_pixel(BACK, 24+i, 16, i == 1 ? 0x33ff0000 : 0xffff0000)) return FALSE;
+    }
+    grGlideSetState(state);
+    return TRUE;
+}
+
+static BOOL pipe_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op, BlendExt3 blend,
+                       BOOL depth)
+{
+    int pipe = 0;
+    if (grGet(0x09, 4, &pipe) != 4 || !pipe) {
+        missing_extension = "Glide 3 ARGB pixel pipeline";
+        return FALSE;
+    }
+    unsigned height = width * 3 / 4;
+    Mapping2 m = {.size=sizeof m};
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    grColorMask(TRUE, TRUE);
+    if (depth) {
+        grDepthBufferMode(1);
+        grDepthBufferFunction(3);
+        grDepthMask(TRUE);
+        grEnable(7);
+        write(255);
+        func(7, 0, 255);
+        op(0, 0, 6);
+        clear(0xff, 255, 0xffffff, 0xfe);
+    } else {
+        step = "No attached depth";
+        if (grLfbLock(WRITE_BUFFER, AUX_BUFFER, 8, 0, TRUE, &m) ||
+            grLfbLock(WRITE_BUFFER, BACK, 12, 0, TRUE, &m)) return FALSE;
+        grBufferClear(0xff, 255, 0);
+    }
+
+    // The second identical store reads the first blend and wraps the
+    // stencil. Exercise all 24 bits of the saved constant depth.
+    step = "ARGB repeated writes";
+    grClipWindow(2, 3, 5, 4);
+    grLfbConstantDepth(0x123456);
+    grLfbConstantAlpha(128);
+    blend(1, 5, 0, 4, 0, 0);
+    BYTE state[512];
+    grGlideGetState(state);
+    grLfbConstantDepth(0x654321);
+    grLfbConstantAlpha(255);
+    grGlideSetState(state);
+    if (!grLfbLock(WRITE_BUFFER, BACK, 4, 1, TRUE, &m) ||
+        m.origin != 1 || m.format != 4 || m.stride < width*4) return FALSE;
+    volatile DWORD *dst = (DWORD *)((BYTE *)m.pixels + (height - 4)*m.stride);
+    dst[1] = dst[4] = 0x33ff0000;
+    dst[4] = 0x33ff0000;
+    if (grLfbUnlock(WRITE_BUFFER, FRONT) || !grLfbUnlock(WRITE_BUFFER, BACK) ||
+        !rgba_pixel(BACK, 1, 3, 0xff0000ff) || !rgba_pixel(BACK, 4, 3, 0x80c0003f)) return FALSE;
+    if (depth && !rgba_pixel(AUX_BUFFER, 4, 3, 0x12345600)) return FALSE;
+    grClipWindow(0, 0, width, height);
+    blend(4, 0, 0, 4, 0, 0);
+
+    step = "ARGB keyed row";
+    grChromakeyMode(1);
+    grChromakeyValue(0x112233);
+    grAlphaTestFunction(4);
+    grAlphaTestReferenceValue(4);
+    DWORD line[3] = {0xff112233, 0x04112234, 0x55802233};
+    if (!grLfbWriteRegion(BACK, 8, 1, 5, 3, 1, TRUE, sizeof line, line) ||
+        !rgba_pixel(BACK, 8, 1, 0xff0000ff) || !rgba_pixel(BACK, 9, 1, 0xff0000ff) ||
+        !rgba_pixel(BACK, 10, 1, line[2])) return FALSE;
+    grChromakeyMode(0);
+    grAlphaTestFunction(7);
+    if (!pipe_blend(blend)) return FALSE;
+    if (depth) {
+        if (!rgba_pixel(AUX_BUFFER, 8, 1, 0xfffffffe) ||
+            !rgba_pixel(AUX_BUFFER, 9, 1, 0xfffffffe) ||
+            !rgba_pixel(AUX_BUFFER, 10, 1, 0x123456ff)) return FALSE;
+        step = "ARGB Z sources";
+        grDepthBufferFunction(7);
+        grConstantColorValue(0x5a5e33ac);
+        grLfbConstantAlpha(0x71);
+        const DWORD word = 0x234567dd, pair = 0x345607e0;
+        const WORD half = 0xbcde;
+        if (!grLfbWriteRegion(AUX_BUFFER, 13, 4, 8, 1, 1, TRUE, 4, &word) ||
+            !grLfbWriteRegion(AUX_BUFFER, 14, 4, 15, 1, 1, TRUE, 2, &half) ||
+            !grLfbWriteRegion(BACK, 15, 4, 12, 1, 1, TRUE, 4, &pair) ||
+            !rgba_pixel(BACK, 13, 4, 0x715e33ac) || !rgba_pixel(AUX_BUFFER, 13, 4, 0x234567ff) ||
+            !rgba_pixel(BACK, 14, 4, 0x715e33ac) || !rgba_pixel(AUX_BUFFER, 14, 4, 0xbcdebcff) ||
+            !rgba_pixel(BACK, 15, 4, 0x7100ff00) || !rgba_pixel(AUX_BUFFER, 15, 4, 0x345634ff)) return FALSE;
+        for (unsigned i = 13; i <= 14; ++i) {
+            const DWORD value = 0x4567fc00;
+            if (!grLfbWriteRegion(BACK, 24+i, 4, i, 1, 1, TRUE, 4, &value) ||
+                !rgba_pixel(BACK, 24+i, 4, i == 13 ? 0x71ff0000 : 0xffff0000) ||
+                !rgba_pixel(AUX_BUFFER, 24+i, 4, 0x456745ff)) return FALSE;
+        }
+        step = "ARGB fail masks";
+        func(2, 0xf2, 255);
+        write(15);
+        op(2, 5, 0);
+        grDepthBufferFunction(1);
+        grLfbConstantDepth(0xffffff);
+        for (unsigned i = 0; i < 2; ++i)
+            if (!grLfbWriteRegion(BACK, 16, 4, 5, 1, 1, TRUE, 4, &word) ||
+                !rgba_pixel(BACK, 16, 4, 0xff0000ff) ||
+                !rgba_pixel(AUX_BUFFER, 16, 4, i ? 0xfffffffd : 0xfffffff2)) return FALSE;
+        write(255);
+        func(2, 0xa5, 255);
+        op(0, 0, 0);
+        grDepthBufferFunction(7);
+        clear(0, 0, 0xffffff, 0xa5);
+        grColorMask(FALSE, FALSE);
+    }
+
+    // A following triangle must reload the host's linear Z writes.
+    // Without an auxiliary attachment paint the same chart directly.
+    step = "ARGB chart";
+    unsigned page = depth ? AUX_BUFFER : BACK;
+    if (!grLfbLock(WRITE_BUFFER, page, depth ? 8 : 5, 0, TRUE, &m)) return FALSE;
+    for (unsigned y = 0; y < height; ++y) {
+        DWORD *row = (DWORD *)((BYTE *)m.pixels + y*m.stride);
+        unsigned j = y / (width/4);
+        for (unsigned i = 0; i < 8; ++i) {
+            DWORD v = depth ? 0x2849c033 + ((j*8+i) << 8) : pixel_color(i, j);
+            for (unsigned x = i*(width/8); x < (i+1)*(width/8); ++x) row[x] = v;
+        }
+    }
+    if (!grLfbUnlock(WRITE_BUFFER, page)) return FALSE;
+    if (depth) {
+        grColorMask(TRUE, TRUE);
+        grDepthBufferFunction(2);
+        for (unsigned i = 0; i < 24; ++i)
+            rectangle_z3(i%8, i/8, pixel_color(i%8, i/8), (float)(0x2849c0+i));
+    }
+    if (!check_chart(pixel_color)) return FALSE;
+    step = "ARGB front write";
+    if (depth) {
+        grDepthBufferFunction(7);
+        grDepthMask(FALSE);
+    }
+    DWORD old = pixel_color(0, 0);
+    return grLfbWriteRegion(FRONT, 5, 5, 5, 1, 1, TRUE, 4, line+2) &&
+           rgba_pixel(FRONT, 5, 5, line[2]) &&
+           grLfbWriteRegion(FRONT, 5, 5, 5, 1, 1, TRUE, 4, &old) &&
+           rgba_pixel(FRONT, 5, 5, old);
+}
+
 static BOOL pixel_screens(HWND window)
 {
     static const unsigned modes[] = {7, 8, 12};
@@ -469,7 +663,7 @@ static BOOL pixel_screens(HWND window)
     for (unsigned i = 0; i < 3; ++i) {
         width = widths[i];
         step = "RGBA with D24S8";
-        unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, !prefog_test || i != 0);
+        unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, !(prefog_test || pipe32_test) || i != 0);
         if (!context || !setup3(context)) return FALSE;
         if (aux32_test) {
             HDC dc = GetDC(NULL);
@@ -486,7 +680,8 @@ static BOOL pixel_screens(HWND window)
             if (grLfbLock(READ_BUFFER, AUX_BUFFER, 255, 0, FALSE, &m) ||
                 grLfbLock(WRITE_BUFFER, AUX_BUFFER, 8, 0, FALSE, &m)) return FALSE;
         }
-        if (aux32_test ? !aux_chart(clear, func, write, op) :
+        if (pipe32_test ? !pipe_chart(clear, func, write, op, blend, i != 0) :
+            aux32_test ? !aux_chart(clear, func, write, op) :
             prefog_test ? !prefog_chart(blend) : !pixel_scene(clear, func, write, op, blend)) return FALSE;
         if (i == 2) hold_screen();
         if (!grSstWinClose(context)) return FALSE;

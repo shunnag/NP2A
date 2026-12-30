@@ -1,7 +1,7 @@
 /* A Glide state contains no D3D object, vertex pointer or texture pointer.
  * Keep the Glide 2 representation inside the application's opaque storage.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
-// Use the old alignment padding on unit 0 for the LFB constants.
+// Use the old alignment padding for the LFB constants.
 typedef struct { uint32_t address; uint8_t large, small, aspect, format, mask, lfb[3]; } SavedTexture;
 _Static_assert(sizeof(SavedTexture) == 12, "Glide saved texture ABI");
 // Only selector state is saved. Table contents live in the TMU just
@@ -92,6 +92,11 @@ void WINAPI grGlideGetState(void *out)
         saved.image[0].lfb[0] = (BYTE)s->lfb_alpha;
         saved.image[0].lfb[1] = (BYTE)s->lfb_depth;
         saved.image[0].lfb[2] = (BYTE)(s->lfb_depth >> 8);
+#ifdef RS_GLIDE3
+        // Unit 1 is used by the 2.1 ABI only. Earlier Glide 3 saves
+        // initialized these bytes to zero.
+        if (g.rgba) saved.image[1].lfb[0] = (BYTE)(s->lfb_depth >> 16);
+#endif
     }
 #ifdef RS_GLIDE21
     saved.image[1].lfb[0] = (BYTE)g.lfb21.format;
@@ -207,8 +212,12 @@ void WINAPI grGlideSetState(const void *in)
     s.texture_lighting = !!(flags & SAVED_LIGHT);
     s.lfb = (flags >> SAVED_LFB_SHIFT) & 15;
     s.lfb_alpha = flags & SAVED_LINEAR ? saved.image[0].lfb[0] : 255;
-    if (flags & SAVED_LINEAR)
+    if (flags & SAVED_LINEAR) {
         s.lfb_depth = saved.image[0].lfb[1] | (saved.image[0].lfb[2] << 8);
+#ifdef RS_GLIDE3
+        if (g.rgba) s.lfb_depth |= (unsigned)saved.image[1].lfb[0] << 16;
+#endif
+    }
     memcpy(&s, saved.fields, sizeof saved.fields);
     int range = 32768;
 #ifdef RS_GLIDE3
