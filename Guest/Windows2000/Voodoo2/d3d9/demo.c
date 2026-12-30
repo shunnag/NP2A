@@ -339,6 +339,7 @@ static BOOL check(unsigned pass)
 #include "resolve.inc"
 #include "viewport.inc"
 #include "zcopy.inc"
+#include "texcopy.inc"
 
 static BOOL mode(IDirect3D9 *api)
 {
@@ -433,6 +434,7 @@ static BOOL mode(IDirect3D9 *api)
         TRY("Reset", IDirect3DDevice9_Reset(dev, &pp));
     }
     if (zcopy_test) return zcopy_mode();
+    if (texcopy_test) return texcopy_mode();
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
     if (depth24 && !check_depth24()) return FALSE;
@@ -790,6 +792,12 @@ static BOOL run(IDirect3D9 *api)
         bits = i & 1 ? 32 : 16;
         if (!mode(api)) return FALSE;
     }
+    if (texcopy_test) {
+        if (frames != 18 || samples != 9441792) return fail("Incomplete texture copies");
+#ifdef RS9_HOLD_LAST
+        pump(TRUE);
+#endif
+    }
     if (zcopy_test) {
         if (frames != 60 || samples != 37963776) return fail("Incomplete depth copies");
 #ifdef RS9_HOLD_LAST
@@ -988,6 +996,10 @@ void start(void)
             zcopy_test = TRUE;
             software = !lstrcmpiA(p+1, "/zcopysw");
         }
+        if (!lstrcmpiA(p+1, "/texcopy") || !lstrcmpiA(p+1, "/texcopysw")) {
+            texcopy_test = TRUE;
+            software = !lstrcmpiA(p+1, "/texcopysw");
+        }
         if (!lstrcmpiA(p+1, "/lockz") || !lstrcmpiA(p+1, "/lockzsw")) {
             lockz = TRUE;
             software = !lstrcmpiA(p+1, "/lockzsw");
@@ -1106,7 +1118,10 @@ void start(void)
     if (window && GetForegroundWindow() == window) SetCursor(LoadCursorA(NULL, IDC_ARROW));
     if (window) DestroyWindow(window);
     if (mod) FreeLibrary(mod);
-    if (zcopy_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 48 MS copies, %u matching pixels\r\n"
+    if (texcopy_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 468 texture copies, %u matching pixels\r\n"
+        "Texture, dynamic and cube mips, %s T&L, 5 resets", frames, samples,
+        software ? "software" : "hardware");
+    else if (zcopy_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 48 MS copies, %u matching pixels\r\n"
         "D16 lock, D16, D24X8, D24S8, D24X4S4, %s T&L, 5 resets", frames, samples,
         software ? "software" : "hardware");
     else if (resolve_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u offscreen resolves, %u matching pixels\r\n"
