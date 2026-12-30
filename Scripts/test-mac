@@ -152,7 +152,7 @@ run_machine pc9801
 
 # Explicit screenshot requests must be reported even without --shot-every.
 # Finish with the right button down. Events at the frame limit are skipped.
-playback=$(NP2A_SELFTEST_REPORT_STDOUT="$report_stdout" "$binary" "${selftest[@]}" --core pc9821 \
+playback=$(NP2A_TRACE_PACING=1 NP2A_SELFTEST_REPORT_STDOUT="$report_stdout" "$binary" "${selftest[@]}" --core pc9821 \
     --playback-only --playback-timeout 75 --test-floppy --frames 90 --shot-at 45 --shot-at 90 \
     --mouse '12:@0/65535,15:L+2,33:4/-5,89:R+1,90:1/1')
 /usr/bin/python3 - 3<<<"$playback" <<'PY'
@@ -160,8 +160,24 @@ import json
 import os
 from pathlib import Path
 
-with os.fdopen(3, encoding="utf-8") as lines:
-    r = json.loads(next(line.split("=", 1)[1] for line in lines if line.startswith("NP2A_SELFTEST_REPORT=")))
+with os.fdopen(3, encoding="utf-8") as source:
+    lines = source.read().splitlines()
+r = json.loads(next(line.split("=", 1)[1] for line in lines if line.startswith("NP2A_SELFTEST_REPORT=")))
+def samples(label):
+    return [list(map(int, line.split()[1:])) for line in lines if line.startswith(label + " ")]
+pacing, publication = samples("NP2A_PACING"), samples("NP2A_PUBLICATION")
+if not 1 <= len(pacing) <= 18 or len(pacing) != len(publication):
+    raise SystemExit("Missing or unbounded pacing trace")
+for summary, detail in zip(pacing, publication):
+    frame, late, run, publish, queued, target, underruns = summary
+    (number, start, done, end, cpu, copy_cpu, ready, offered, wait, acquired, released,
+     dirty, resized, messages, before, gap) = detail
+    if (number != frame or min(summary + detail) < 0 or dirty > 1 or resized > 1 or gap > underruns or
+            not start <= done <= offered <= end or done - start != run or end - done != publish or
+            (ready and not done <= ready <= offered) or
+            (any((wait, acquired, released)) and not done <= ready <= wait <= acquired <= released <= offered)):
+        raise SystemExit(f"Inconsistent pacing sample {summary} {detail}")
+print("Pacing and frame transfer trace OK")
 shots = [Path(path).name for path in r.get("screenshots", [])]
 if (r.get("result") != "pass" or r.get("framesRun") != 90 or
         r.get("playbackLimitSeconds") != 75 or

@@ -5,18 +5,42 @@ import Testing
 
 struct FramePublisherTests {
     private static func offer(_ value: UInt8, to publisher: inout FramePublisher, at now: UInt64,
-                              mode: SpeedMode, dirty: Bool, resized: Bool = false, force: Bool = false) {
+                              mode: SpeedMode, dirty: Bool, resized: Bool = false, force: Bool = false,
+                              trace: FrameWriteTrace? = nil) {
         let width = resized ? 2 : 1
         let bytes = [UInt8](repeating: value, count: 4 * width)
         bytes.withUnsafeBytes {
             let frame = EmulatorCore.Framebuffer(width: width, height: 1, bytesPerRow: 4 * width,
                                                  pixels: $0, isDirty: dirty, sizeChanged: resized)
             if force {
-                publisher.publish(frame, at: now)
+                publisher.publish(frame, at: now, trace: trace)
             } else {
-                publisher.offer(frame, mode: mode, at: now, sizeChanged: resized)
+                publisher.offer(frame, mode: mode, at: now, sizeChanged: resized, trace: trace)
             }
         }
+    }
+
+    @Test func timingIsRecordedOnlyWhenAFrameIsCopied() throws {
+        let store = FrameStore()
+        var publisher = FramePublisher(store)
+        let trace = FrameWriteTrace()
+        Self.offer(7, to: &publisher, at: 0, mode: .normal, dirty: true, trace: trace)
+        let start = try #require(trace.times.start)
+        let acquired = try #require(trace.times.acquired)
+        let released = try #require(trace.times.released)
+        #expect(start <= acquired && acquired <= released)
+        #expect(Self.pixel(store) == 7)
+
+        trace.times = .init()
+        Self.offer(8, to: &publisher, at: 1, mode: .normal, dirty: false, trace: trace)
+        Self.offer(9, to: &publisher, at: 2, mode: .noWait, dirty: true, trace: trace)
+        #expect(trace.times.start == nil && trace.times.acquired == nil && trace.times.released == nil)
+        #expect(store.sequence == 1)
+        Self.offer(10, to: &publisher, at: 9_000_000, mode: .noWait, dirty: false, trace: trace)
+        let nextStart = try #require(trace.times.start)
+        let nextEnd = try #require(trace.times.released)
+        #expect(nextStart >= released && nextEnd >= nextStart)
+        #expect(Self.pixel(store) == 10)
     }
 
     private static func pixel(_ store: FrameStore) -> UInt8? {

@@ -152,6 +152,15 @@ An offscreen `CAMetalLayer` follows display refreshes up to 120 Hz. A 120 Hz tim
 | 2 | Argument or setup error |
 | 3 | Overall timeout. Add 40 seconds to the run limit and a further 60 seconds for `--switch`. |
 
+### Separating frame transfer delays from audio underruns
+
+Launch the app with `NP2A_TRACE_PACING=1` to sample normal-speed frames. It keeps the worst examples of late starts, time in the core, CPU time on the emulation thread, the difference between elapsed and CPU time, publication time and increases in the underrun counter. It also keeps the first twelve frames with underruns. One frame can qualify more than once. Each sample prints two lines to stdout at shutdown. Times are in nanoseconds.
+
+- `NP2A_PACING` gives the frame number, lateness, elapsed core time, post-core time, queued and target audio frames, and cumulative underruns.
+- `NP2A_PUBLICATION` gives the frame number, start, end of core work, end of publication, thread CPU durations for core and publication, framebuffer ready, end of the copy decision, start of lock wait, lock acquired, lock released, dirty and resized flags, message count, queued audio frames at start and new underruns. The three lock timestamps are zero when no copy took place.
+
+Elapsed time beyond thread CPU time includes waits and scheduling delays. No pixel data or message text is logged.
+
 ## Check memory after repeated machine changes
 
 The command-line test alternates PC-9821 and PC-9801, checks the boot message and shutdown on each start, and drains temporary objects before sampling the process footprint after each pair.

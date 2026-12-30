@@ -237,6 +237,7 @@ final class EmulationThread: Sendable {
         let core = context.core
         var pacer = FramePacer()
         var trace = PacingTrace()
+        let writeTrace = trace.enabled ? FrameWriteTrace() : nil
         var meter = SpeedMeter()
         var status = EmulationStatus()
         var lastDriveBits: UInt32 = .max
@@ -298,25 +299,42 @@ final class EmulationThread: Sendable {
             }
 
             let frameStart = Self.now()
+            let timing = trace.enabled && mode == .normal
+            let queued = timing ? EmulatorCore.audioAvailable : 0
+            let cpuStart = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
             let before = core.emulatedTimeNanoseconds
             core.runFrame()
-            let coreDone = trace.enabled ? Self.now() : 0
+            let cpuDone = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
+            let coreDone = timing ? Self.now() : 0
+            let write = timing ? writeTrace : nil
+            write?.times = .init()
+            var publication = PacingTrace.Publication()
             let duration = core.emulatedTimeNanoseconds &- before
 
             var sizeChanged = false
             try? core.withFramebuffer { fb in
+                if timing {
+                    publication.ready = Self.now()
+                    publication.dirty = fb.isDirty
+                }
                 sizeChanged = fb.sizeChanged || fb.width != status.screenWidth || fb.height != status.screenHeight
-                context.publisher.offer(fb, mode: mode, at: frameStart, sizeChanged: sizeChanged)
+                context.publisher.offer(fb, mode: mode, at: frameStart, sizeChanged: sizeChanged, trace: write)
             }
+            if timing { publication.offered = Self.now() }
             while let message = core.pollMessage() {
+                if timing { publication.messages += 1 }
                 onEvent(self, .message(message))
             }
 
             let finished = Self.now()
             if mode == .normal {
-                if trace.enabled {
+                if let write {
+                    publication.cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpuDone
+                    publication.resized = sizeChanged
+                    publication.write = write.times
                     trace.record(frame: core.frameCount, deadline: pacer.deadline, start: frameStart,
-                                 coreDone: coreDone, end: finished, target: audioTarget)
+                                 coreDone: coreDone, cpu: cpuDone &- cpuStart, end: finished, before: queued,
+                                 target: audioTarget, publication: publication)
                 }
                 pacer.frameCompleted(frameStart: frameStart, now: finished, frameDuration: duration,
                                      audioFill: audioTarget > 0 ? EmulatorCore.audioAvailable : nil,
@@ -406,36 +424,71 @@ final class EmulationThread: Sendable {
 /// bounded sample of callbacks where the audio queue actually ran dry.
 private struct PacingTrace {
     let enabled = ProcessInfo.processInfo.environment["NP2A_TRACE_PACING"] == "1"
+    struct Publication {
+        var ready: UInt64 = 0
+        var offered: UInt64 = 0
+        var dirty = false
+        var messages = 0
+        var cpu: UInt64 = 0
+        var write = FrameWriteTrace.Times()
+        var resized = false
+    }
     private struct Sample {
+        let start, coreDone, end: UInt64
+        let publication: Publication
         let frame: UInt64
-        let late, run, publish: UInt64
-        let queued, target: Int
-        let underruns: UInt64
+        let late, run, cpu, publish: UInt64
+        let before, queued, target: Int
+        let underruns, gap: UInt64
+        // Includes worker synchronization and I/O as well as preemption.
+        var offThread: UInt64 { run - min(run, cpu) }
     }
     private var worstLate: Sample?
     private var worstRun: Sample?
+    private var worstCPU: Sample?
+    private var worstWait: Sample?
     private var worstPublish: Sample?
+    private var worstAudio: Sample?
+    private var largestGap: UInt64 = 0
     private var audio: [Sample] = []
     private var lastUnderruns: UInt64 = 0
 
     mutating func record(frame: UInt64, deadline: UInt64?, start: UInt64,
-                         coreDone: UInt64, end: UInt64, target: Int) {
-        let sample = Sample(frame: frame, late: start - min(start, deadline ?? start),
-                            run: coreDone - start, publish: end - coreDone,
-                            queued: EmulatorCore.audioAvailable, target: target,
-                            underruns: NP2AAudioRenderGetStats().underruns)
+                         coreDone: UInt64, cpu: UInt64, end: UInt64, before: Int, target: Int,
+                         publication: Publication) {
+        let underruns = NP2AAudioRenderGetStats().underruns
+        let sample = Sample(start: start, coreDone: coreDone, end: end, publication: publication,
+                            frame: frame, late: start - min(start, deadline ?? start),
+                            run: coreDone - start, cpu: cpu, publish: end - coreDone,
+                            before: before, queued: EmulatorCore.audioAvailable, target: target,
+                            underruns: underruns, gap: underruns - min(underruns, lastUnderruns))
         if worstLate == nil || sample.late > (worstLate?.late ?? 0) { worstLate = sample }
         if sample.run > (worstRun?.run ?? 0) { worstRun = sample }
+        if sample.cpu > (worstCPU?.cpu ?? 0) { worstCPU = sample }
+        if sample.offThread > (worstWait?.offThread ?? 0) { worstWait = sample }
         if sample.publish > (worstPublish?.publish ?? 0) { worstPublish = sample }
-        if sample.underruns > lastUnderruns && audio.count < 12 { audio.append(sample) }
+        if sample.gap > 0 {
+            if audio.count < 12 { audio.append(sample) }
+            // A long load can fill the first twelve slots with silence.
+            if sample.gap > largestGap {
+                worstAudio = sample
+                largestGap = sample.gap
+            }
+        }
         lastUnderruns = sample.underruns
     }
 
     func finish() {
         guard enabled else { return }
-        for sample in [worstLate, worstRun, worstPublish].compactMap({ $0 }) + audio {
+        for sample in [worstLate, worstRun, worstCPU, worstWait, worstPublish, worstAudio].compactMap({ $0 }) + audio {
+            // Keep the existing seven fields for trace readers.
             print("NP2A_PACING", sample.frame, sample.late, sample.run, sample.publish,
                   sample.queued, sample.target, sample.underruns)
+            let p = sample.publication
+            let w = p.write
+            print("NP2A_PUBLICATION", sample.frame, sample.start, sample.coreDone, sample.end,
+                  sample.cpu, p.cpu, p.ready, p.offered, w.start ?? 0, w.acquired ?? 0, w.released ?? 0,
+                  p.dirty ? 1 : 0, p.resized ? 1 : 0, p.messages, sample.before, sample.gap)
         }
     }
 }

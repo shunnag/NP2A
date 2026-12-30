@@ -21,6 +21,16 @@ public struct FrameView {
     public let pixels: UnsafeRawBufferPointer
 }
 
+/// Optional per-thread timestamps for the signed playback test. This
+/// object is never retained by the store or shared with the renderer.
+final class FrameWriteTrace {
+    struct Times {
+        var start, acquired, released: UInt64?
+    }
+
+    var times = Times()
+}
+
 /// Used only on the emulation thread. Reading a core frame consumes its
 /// dirty flag, even when throttling prevents a copy. Retain that obligation
 /// until the next copy, never the borrowed pixels or an intermediate frame.
@@ -32,18 +42,18 @@ struct FramePublisher {
     init(_ store: FrameStore) { self.store = store }
 
     mutating func offer(_ frame: EmulatorCore.Framebuffer, mode: SpeedMode, at now: UInt64,
-                        sizeChanged: Bool) {
+                        sizeChanged: Bool, trace: FrameWriteTrace? = nil) {
         guard pending || frame.isDirty || sizeChanged || lastCopy == nil else { return }
         if mode != .normal, !sizeChanged, let lastCopy, now &- lastCopy < 8_000_000 {
             pending = true
             return
         }
-        publish(frame, at: now)
+        publish(frame, at: now, trace: trace)
     }
 
-    mutating func publish(_ frame: EmulatorCore.Framebuffer, at now: UInt64) {
+    mutating func publish(_ frame: EmulatorCore.Framebuffer, at now: UInt64, trace: FrameWriteTrace? = nil) {
         store.publish(width: frame.width, height: frame.height,
-                      bytesPerRow: frame.bytesPerRow, pixels: frame.pixels)
+                      bytesPerRow: frame.bytesPerRow, pixels: frame.pixels, trace: trace)
         lastCopy = now
         pending = false
     }
@@ -85,7 +95,8 @@ public final class FrameStore: Sendable {
     }
 
     /// Stores a copy of a frame. Called on the emulation thread.
-    func publish(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer) {
+    func publish(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer,
+                 trace: FrameWriteTrace? = nil) {
         guard width > 0, height > 0, width <= Int.max / 4 else { return }
         let rowBytes = width * 4
         guard bytesPerRow >= rowBytes, pixels.count >= rowBytes,
@@ -101,7 +112,9 @@ public final class FrameStore: Sendable {
                 }
             }
         }
+        trace?.times.start = DispatchTime.now().uptimeNanoseconds
         storage.withLock { s in
+            trace?.times.acquired = DispatchTime.now().uptimeNanoseconds
             // Unobserved frames can be reused immediately. A reader or
             // command buffer still holding the old frame keeps it busy.
             s.shared = nil
@@ -117,6 +130,7 @@ public final class FrameStore: Sendable {
             s.bytesPerRow = rowBytes
             s.sequence &+= 1
         }
+        trace?.times.released = DispatchTime.now().uptimeNanoseconds
     }
 
     /// Calls body with the latest frame if its sequence number differs from
