@@ -732,7 +732,7 @@ static bool plane_bounds(const ND2 *d, const ND2Plane *p, const ND2Rect *r,
                          unsigned w, unsigned h, bool texture)
 {
     bool fp = r->version == ND2_RECT_FLOAT;
-    unsigned step = fp ? rs8_float_bytes(r->bits) : r->bits / 8;
+    unsigned step = fp ? rs8_target_bytes(r->bits) : r->bits / 8;
     if (!step || ((fp || texture) && p->base < ND2_DD_FIRST)) return false;
     unsigned pitch = texture ? RS8_TEXTURE_MAX * (step > 4 ? step : 4) : fp ? 1024 * step : 4096;
     unsigned align = texture ? step - 1 : 3;
@@ -794,12 +794,58 @@ static float fp_lerp(float a, const uint8_t *next, unsigned size, unsigned n, un
     return (float)(((double)a * (d - n) + (double)rs8_read_channel(next, size) * n) / d);
 }
 
-static void fp_scale(uint8_t *dst, const uint8_t *a, const uint8_t *b, const ND2Rect *q,
+// Round once per native lane. Two 16-bit lanes or 10:10:10:2 fit a
+// word. A 16-bit lane times the area of the filter needs 64 bits.
+static void unorm_scale(uint8_t *dst, const uint8_t *a, const uint8_t *b, const ND2Rect *q,
+                        ScaleTap s, ScaleTap t, unsigned step)
+{
+    unsigned dx = 2*q->width, dy = 2*q->height;
+    for (unsigned k = 0; k < step; k += 4) {
+        uint32_t p, r, u, z, packed = 0;
+        memcpy(&p, a + s.first*step + k, 4);
+        memcpy(&r, a + s.second*step + k, 4);
+        memcpy(&u, b + s.first*step + k, 4);
+        memcpy(&z, b + s.second*step + k, 4);
+        unsigned n = rs8_unorm_word_channels(q->bits);
+        for (unsigned i = 0; i < n; ++i) {
+            unsigned mask = rs8_unorm_limit(q->bits, i), shift = rs8_unorm_shift(q->bits, i);
+            uint64_t top = ((p>>shift)&mask)*(dx-s.weight) + ((r>>shift)&mask)*s.weight;
+            uint64_t bot = ((u>>shift)&mask)*(dx-s.weight) + ((z>>shift)&mask)*s.weight;
+            packed |= (uint32_t)((top*(dy-t.weight) + bot*t.weight + dx*dy/2) / (dx*dy)) << shift;
+        }
+        memcpy(dst + k, &packed, 4);
+    }
+}
+
+static void extended_fill(uint8_t *pixel, unsigned step, unsigned f, unsigned color)
+{
+    if (rs8_unorm_target(f)) {
+        uint32_t words[2] = {0};
+        for (unsigned i = 0; i < (f == RS8_G16R16 ? 2u : 4u); ++i) {
+            unsigned s = i == 3 ? 24 : 16 - 8*i, shift = rs8_unorm_shift(f, i);
+            unsigned v = (((color >> s) & 255) * rs8_unorm_limit(f, i) + 127) / 255;
+            words[shift / 32] |= v << (shift & 31);
+        }
+        memcpy(pixel, words, step);
+        return;
+    }
+    unsigned size = f >= RS8_R32F ? 4 : 2;
+    for (unsigned i = 0; i < step / size; ++i) {
+        unsigned shift = i == 3 ? 24 : 16 - 8*i;
+        rs8_write_channel(pixel + i*size, size, ((color >> shift) & 255) * (1.f / 255.f));
+    }
+}
+
+static void extended_scale(uint8_t *dst, const uint8_t *a, const uint8_t *b, const ND2Rect *q,
                      ScaleTap s, ScaleTap t, unsigned step)
 {
     const uint8_t *first = a + s.first * step;
     if (!s.weight && !t.weight) {
         memcpy(dst, first, step);
+        return;
+    }
+    if (rs8_unorm_target(q->bits)) {
+        unorm_scale(dst, a, b, q, s, t, step);
         return;
     }
     unsigned size = q->bits >= RS8_R32F ? 4 : 2;
@@ -818,7 +864,7 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
 {
     bool linear = q->operation == ND2_RECT_LINEAR;
     bool fp = q->version == ND2_RECT_FLOAT;
-    unsigned bytes = fp ? rs8_float_bytes(q->bits) : q->bits / 8, dx = 2*q->width, dy = 2*q->height;
+    unsigned bytes = fp ? rs8_target_bytes(q->bits) : q->bits / 8, dx = 2*q->width, dy = 2*q->height;
     bool yuv = nd2_rect_yuv(q->version);
     unsigned bits = yuv ? 32 : q->bits;
     ScaleTap column[1024];
@@ -831,7 +877,7 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
         for (unsigned x = 0; x < q->width; ++x) {
             ScaleTap s = column[x];
             if (fp) {
-                fp_scale(out + x*bytes, a, b, q, s, t, bytes);
+                extended_scale(out + x*bytes, a, b, q, s, t, bytes);
                 continue;
             }
             unsigned v = scale_pixel(a, s.first, bytes, q);
@@ -917,12 +963,12 @@ static unsigned dd_rectangle(ND2 *d)
     bool yuv = nd2_rect_yuv(q.version);
     if (yuv) {
         if (!d->gpu || (q.operation != ND2_RECT_POINT && q.operation != ND2_RECT_LINEAR)) return INVALID;
-    } else if (fp ? !d->gpu || !rs8_float_bytes(q.bits) : q.version != ND2_RECT_VERSION) return INVALID;
+    } else if (fp ? !d->gpu || !rs8_target_bytes(q.bits) : q.version != ND2_RECT_VERSION) return INVALID;
     if (q.operation == ND2_RECT_PROBE) return OK;
     if ((!fp && q.bits != (packed ? 16u : 32u)) || !q.width || !q.height ||
         !plane_bounds(d, &q.target, &q, w, h, false)) return INVALID;
     ND2Plane dst = q.target, src = q.source;
-    unsigned step = fp ? rs8_float_bytes(q.bits) : q.bits / 8, span = q.width * step;
+    unsigned step = fp ? rs8_target_bytes(q.bits) : q.bits / 8, span = q.width * step;
     unsigned top = dst.base + dst.y * dst.pitch + dst.x * step;
     unsigned end = top + (q.height - 1) * dst.pitch + span;
     uint8_t *ram = (uint8_t *)d->pixels;
@@ -966,11 +1012,7 @@ static unsigned dd_rectangle(ND2 *d)
         }
     } else if (q.operation == ND2_RECT_FILL && fp) {
         uint8_t pixel[16];
-        unsigned size = q.bits >= RS8_R32F ? 4 : 2;
-        for (unsigned i = 0; i < step / size; ++i) {
-            unsigned shift = i == 3 ? 24 : 16 - 8*i;
-            rs8_write_channel(pixel + i*size, size, ((q.color >> shift) & 255) * (1.f / 255.f));
-        }
+        extended_fill(pixel, step, q.bits, q.color);
         for (unsigned y = 0; y < q.height; ++y) for (unsigned x = 0; x < q.width; ++x)
             memcpy(ram + top + y*dst.pitch + x*step, pixel, step);
     } else if (q.operation == ND2_RECT_FILL) {
@@ -1217,7 +1259,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_GPU_FEATURES6: {
         unsigned bits = (nd2_tall_targets(d) ? ND2_TALL_TARGETS : 0) |
                         (nd2_gpu_time(d) ? ND2_QUERY_TIME : 0) |
-                        (d->gpu ? ND2_INDEX32 : 0) |
+                        (d->gpu ? ND2_INDEX32 | ND2_UNORM_TARGETS : 0) |
                         (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0);
         return bits ? ND2_FEATURE_TAG6 | bits : 0;
     }

@@ -414,6 +414,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->time_query = primary->time_query;
         owner->index32 = primary->index32;
         owner->opaque_blit = primary->opaque_blit;
+        owner->unorm_targets = unorm_targets9();
         owner->mrt = primary->mrt;
         owner->fp_targets = primary->fp_targets;
         owner->tall_targets = primary->tall_targets;
@@ -516,7 +517,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             image.height = g->wHeight;
             image.format = local_format(primary, s);
             staging = (image.format == RS8_565 || image.format == RS8_X8888 ||
-                       (primary && primary->fp_targets && rs8_float_bytes(image.format)) ||
+                       (primary && primary->fp_targets && local_target_bytes9(image.format)) ||
                        (primary && primary->argb && image.format == RS8_8888)) &&
                       rs8_append_level(&image, g->fpVidMem, g->lPitch);
         }
@@ -582,7 +583,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                                   depth_surface8(&g->ddpfSurface));
             } else if (flags & (DDSCAPS_3DDEVICE | DDSCAPS_FLIP)) {
                 DWORD format = local_format(primary, s);
-                if ((format != RS8_8888 && !rs8_float_bytes(format)) ||
+                if ((format != RS8_8888 && !target_bytes9(owner, format)) ||
                     !(flags & (DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE))) {
                     BOOL kept = keep_color9(owner, handle, g->fpVidMem, g->lPitch,
                                             g->wWidth, g->wHeight, format, FALSE);

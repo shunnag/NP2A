@@ -27,5 +27,21 @@ static inline RS8Color rs8_wide_unorm(unsigned lo, unsigned hi, unsigned f)
                   (float)((lo >> 30) * 341u)};
     return v * (1.f / 1023);
 }
+// Quantize only at the final write. The write mask is in RGBA order
+// even for A2R10G10B10. Leave masked lanes bit exact.
+static inline unsigned rs8_unorm_word(unsigned old, unsigned f, unsigned blend, RS8Color v, unsigned word)
+{
+    unsigned first = word * 2;
+    unsigned end = first + rs8_unorm_word_channels(f);
+    for (unsigned i = first; i < end; ++i) {
+        if (blend & (8u << i)) continue;
+        unsigned shift = rs8_unorm_shift(f, i) & 31u, limit = rs8_unorm_limit(f, i);
+        float x = v[i], scaled = x * limit;
+        unsigned bits = !(x > 0.f) ? 0u : x >= 1.f ? limit : (unsigned)(scaled + .5f);
+        old = (old & ~(limit << shift)) | (bits << shift);
+    }
+    return old;
+}
+
 )
 #undef RS8_UNORM_CODE

@@ -13,6 +13,19 @@ static unsigned target_rows9(const Frame *f)
 #define target_rows9(f) YRES
 #endif
 
+// Ordinary textures can be sampled on hosts predating the matching
+// render targets. A frame must have negotiated write access separately.
+#ifdef RS_XPDM_UNORM_TARGETS
+static unsigned target_bytes9(const Frame *f, unsigned format)
+{
+    return f->unorm_targets ? rs8_target_bytes(format) : rs8_float_bytes(format);
+}
+#define target_alpha9 rs8_target_alpha
+#else
+#define target_bytes9(f, format) rs8_float_bytes(format)
+#define target_alpha9 rs8_float_alpha
+#endif
+
 static unsigned sample_flags8(const Frame *f, BOOL clear)
 {
     DWORD type = f->sampling.type, n = xpdm_sample_count(type);
@@ -68,7 +81,7 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
 #ifdef RS_XPDM_TALL_TARGETS
     unsigned rows = target_rows9(f);
 #endif
-    if (fp ? !f->fp_targets || depth || !xpdm_float_rows(base, pitch, width, height, rs8_float_bytes(fp), rows) :
+    if (fp ? !f->fp_targets || depth || !xpdm_float_rows(base, pitch, width, height, target_bytes9(f, fp), rows) :
         depth ? (depth > last_depth || (depth != SURFACE_D16 && !f->d24s8) ||
                  !heap_rows_valid(base, width, height, pitch, depth == SURFACE_D16 ? 2 : 4, rows)) :
                 !targets_rows_valid(base, width, height, pitch, 0, 0, f->target.rgb565, rows)) {
@@ -86,7 +99,7 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
         p = f->surface + f->surfaces++;
     }
     *p = (Surface8){.key=key, .base=base, .pitch=pitch, .width=width, .height=height,
-                    .depth=depth, .alpha=rs8_float_alpha(fp), .fp=fp};
+                    .depth=depth, .alpha=target_alpha9(fp), .fp=fp};
     return TRUE;
 }
 
@@ -104,7 +117,7 @@ static BOOL valid_target9(const Frame *f, const Surface8 *p, DWORD depth, DWORD 
     if (!p->fp)
         return targets_rows_valid(p->base, p->width, p->height, p->pitch, depth, pitch, f->target.rgb565, rows);
     if (!f->fp_targets || p->sample_type ||
-        !xpdm_float_rows(p->base, p->pitch, p->width, p->height, rs8_float_bytes(p->fp), rows)) return FALSE;
+        !xpdm_float_rows(p->base, p->pitch, p->width, p->height, target_bytes9(f, p->fp), rows)) return FALSE;
     if (!depth) return !pitch;
     return heap_rows_valid(depth, p->width, p->height, pitch, 2, rows) &&
            (depth >= p->base + p->pitch*p->height || p->base >= depth + pitch*p->height);
@@ -132,7 +145,7 @@ static BOOL keep_color9(Frame *f, DWORD key, DWORD base, DWORD pitch, DWORD widt
                                                .height=height, .plain=TRUE, .yuv=format};
         return TRUE;
     }
-    if (rs8_float_bytes(format)) {
+    if (target_bytes9(f, format)) {
         if (!keep_format9(f, key, base, pitch, width, height, FALSE, format)) return FALSE;
         surface8(f, key)->plain = plain;
         return TRUE;
@@ -411,7 +424,10 @@ static BOOL extra_targets9(Frame *f, const Surface8 *color, DWORD zKey)
     f->formats[0] = color->fp;
     f->fp_bound = !!color->fp;
     unsigned bytes = f->target.rgb565 ? 2 : 4;
-    unsigned size = color->fp ? rs8_float_bytes(color->fp) : bytes;
+    unsigned size = color->fp ? target_bytes9(f, color->fp) : bytes;
+#ifdef RS_XPDM_UNORM_TARGETS
+    if (!size) return FALSE;
+#endif
     *set = (RS8Targets9){.base=color->base, .pitch=color->pitch,
                          .z=z ? z->base : 0, .z_pitch=z ? z->pitch : 0};
     for (unsigned i = 0; i < RS8_TARGET_COUNT - 1; ++i) {
@@ -419,7 +435,7 @@ static BOOL extra_targets9(Frame *f, const Surface8 *color, DWORD zKey)
         Surface8 *p = surface8(f, f->extra_handle[i]);
         if (!p || p->depth || p->plain || p->sample_type || p->width != color->width || p->height != color->height ||
             !valid_target9(f, p, set->z, set->z_pitch) ||
-            (!f->independent_bits && (p->fp ? rs8_float_bytes(p->fp) : bytes) != size))
+            (!f->independent_bits && (p->fp ? target_bytes9(f, p->fp) : bytes) != size))
             return FALSE;
         f->formats[i + 1] = p->fp;
         if (p->fp) f->fp_bound = TRUE;

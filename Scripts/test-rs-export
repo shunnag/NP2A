@@ -383,6 +383,7 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d9/projection.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/viewport.inc", "Guest/Windows2000/Voodoo2/d3d9/zcopy.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/texcopy.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/unormrt.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/xrgb.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/rtmip.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/square.inc",

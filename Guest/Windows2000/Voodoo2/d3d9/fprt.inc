@@ -99,7 +99,7 @@ static BOOL fp_group(const unsigned *order, unsigned count)
     for (unsigned k = 0; k < count; ++k) {
         unsigned i = order[k];
         TRY("FP result", IDirect3DTexture9_GetSurfaceLevel(fp_rendered[i],0,&target));
-        if (!check_fp_target(D3DFMT_R16F+i,i)) return FALSE;
+        if (unorm_rt ? !check_unorm_target(i) : !check_fp_target(D3DFMT_R16F+i,i)) return FALSE;
         release_surfaces();
     }
     return TRUE;
@@ -111,10 +111,15 @@ static BOOL fp_targets_pass(void)
     static const unsigned order[] = {0,1,2,5,4,3};
     TRY("FP back", IDirect3DDevice9_GetBackBuffer(dev,0,0,D3DBACKBUFFER_TYPE_MONO,&back));
     TRY("FP layout", IDirect3DDevice9_SetFVF(dev,D3DFVF_XYZRHW | D3DFVF_DIFFUSE));
-    for (unsigned i = 0; i < 6; ++i)
-        TRY("FP target", IDirect3DDevice9_CreateTexture(dev,64,64,1,D3DUSAGE_RENDERTARGET,
-                                                       D3DFMT_R16F+i,D3DPOOL_DEFAULT,fp_rendered+i,NULL));
-    if (fpmrt) {
+    for (unsigned i = 0; i < (unorm_rt ? 4u : 6u); ++i) {
+        D3DFORMAT f = unorm_rt ? unorm_formats[i] : D3DFMT_R16F+i;
+        TRY("RT texture", IDirect3DDevice9_CreateTexture(dev,64,64,1,D3DUSAGE_RENDERTARGET,
+                                                        f,D3DPOOL_DEFAULT,fp_rendered+i,NULL));
+    }
+    if (unorm_rt) {
+        static const unsigned targets[] = {0,1,2,3};
+        if (!fp_group(targets,4)) return FALSE;
+    } else if (fpmrt) {
         if (!fp_group(order,4) || !fp_group(order+4,2)) return FALSE;
     } else {
         for (unsigned i = 0; i < 6; ++i) if (!fp_group(&i,1)) return FALSE;

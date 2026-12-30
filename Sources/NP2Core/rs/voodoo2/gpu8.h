@@ -137,7 +137,7 @@ static inline unsigned rs8_output_bytes(const RS8Region *r)
         !!(r->mask & 1) != !!r->formats[0]) return 0;
     unsigned bytes = 0;
     for (unsigned k = 0; k < 4; ++k) if (r->mask & (1u << k)) {
-        unsigned step = rs8_float_bytes(r->formats[k]);
+        unsigned step = rs8_target_bytes(r->formats[k]);
         if (r->formats[k] && !step) return 0;
         bytes += step > 4 ? step : 4;
     }

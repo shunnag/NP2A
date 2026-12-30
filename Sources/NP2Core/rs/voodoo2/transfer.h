@@ -113,7 +113,7 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     if (front && tall) return ND2_INVALID;
     if (packed ? !t.depth : !front && t.version != XPDM_VERSION) return ND2_INVALID;
     unsigned bytes = d->state.active == ND2_RGB565 ? 2 : 4;
-    unsigned step = rs8_float_bytes(t.format);
+    unsigned step = rs8_target_bytes(t.format);
     if (step ? front : t.format != (bytes == 2 ? XPDM_565 : XPDM_XRGB)) return ND2_INVALID;
     if (!nd2_paged(d->state.active) && (w != 1024 || h != 768 || t.base < XPDM_HEAP)) return ND2_INVALID;
     CopyRequest surface = {XPDM_VERSION, sizeof surface, t.format, 1, t.base, t.pitch, t.width, t.height};

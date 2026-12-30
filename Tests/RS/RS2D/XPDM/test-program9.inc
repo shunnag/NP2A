@@ -413,10 +413,15 @@ static void test_texture_blits9(void)
         assert(!TCOPY9() && !rect_count9);
 #undef TCOPY9
     }
-    for (unsigned format = RS8_R16F; format <= RS8_ABGR32F; ++format) {
-        unsigned step = rs8_float_bytes(format);
+    for (unsigned format = RS8_A2B10G10R10; format <= RS8_ABGR32F; ++format) {
+        unsigned step = rs8_target_bytes(format);
         memset(&f, 0, sizeof f);
         f.fp_targets = TRUE;
+        if (format < RS8_R16F) {
+            assert(!keep_color9(&f, 25, RT, 128*step, 128, 16, format, FALSE));
+            f.unorm_targets = TRUE;
+            assert(!keep_color9(&f, 25, RT, 128*step-4, 128, 16, format, FALSE));
+        }
         assert(keep_color9(&f, 25, RT, 128*step, 128, 16, format, FALSE));
         RS8Image *tex = replace8(&f, 31);
         assert(tex);
@@ -428,6 +433,17 @@ static void test_texture_blits9(void)
         assert(block_send8(&f, p, sizeof p, 0) && rect_count9 == 1);
         assert(last_rect9.version == ND2_RECT_FLOAT_TEXTURE && last_rect9.bits == format &&
                last_rect9.source.base == A+4096*16*step && last_rect9.source.pitch == 2048*step);
+        if (format < RS8_R16F) {
+            Surface8 *t = surface8(&f, 25);
+            assert(t && t->fp == format && !!t->alpha == (format != RS8_G16R16));
+            t->sample_type = 2;
+            assert(!valid_target9(&f, t, 0, 0));
+            t->sample_type = 0;
+            f.unorm_targets = FALSE;
+            assert(!valid_target9(&f, t, 0, 0));
+            assert(!block_send8(&f, p, sizeof p, 0) && rect_count9 == 1);
+            f.unorm_targets = TRUE;
+        }
         f.fp_targets = FALSE;
         assert(!block_send8(&f, p, sizeof p, 0) && rect_count9 == 1);
     }

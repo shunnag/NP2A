@@ -179,7 +179,7 @@ static void rs8_extra_planes(const RS8Region *p, const RS8Multiple9 *m, uint32_t
 {
     for (unsigned k = 0; k < RS8_TARGET_COUNT; ++k) if (p->mask & (1u << k)) {
         const RS8Attachment9 *a = k ? m->extra + k - 1 : &m->first;
-        unsigned bytes = a->format ? rs8_float_bytes(a->format) : (p->features & RS8_WIDE_TARGET) ? 4 : 2;
+        unsigned bytes = a->format ? rs8_target_bytes(a->format) : (p->features & RS8_WIDE_TARGET) ? 4 : 2;
         unsigned stride = p->width * (bytes > 4 ? bytes / 4 : 1);
         for (unsigned row = 0; row < p->height; ++row, planes += stride) {
             uint8_t *src = a->pixels + (p->top + row) * a->pitch + p->left * bytes;

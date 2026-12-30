@@ -426,12 +426,12 @@ static BOOL texture_source_rect9(Frame *f, DWORD key, unsigned level, Surface8 *
     unsigned w = im->width >> level, h = im->height >> level;
     if (!w) w = 1;
     if (!h) h = 1;
-    unsigned fp = rs8_float_bytes(im->format);
+    unsigned fp = target_bytes9(f, im->format);
     BOOL alpha = im->format == RS8_8888;
     if (fp) {
         if (!f->fp_targets) return FALSE;
         if (!xpdm_float_surface(base, pitch, w, h, fp)) q->version = ND2_RECT_FLOAT_TEXTURE;
-        alpha = rs8_float_alpha(im->format);
+        alpha = target_alpha9(im->format);
     } else {
         if (alpha ? (!f->argb || f->target.rgb565) :
             im->format != (f->target.rgb565 ? RS8_565 : RS8_X8888)) return FALSE;
@@ -461,7 +461,7 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
     ND2Rect q = {ND2_RECT_VERSION, sizeof q, ND2_RECT_FILL, f->target.rgb565 ? 16u : 32u,
                  w, h, 0, plane9(dst,b), {0}};
     if (dst->fp) {
-        if (!f->fp_targets || dst->sample_type || !rs8_float_bytes(dst->fp)) return FALSE;
+        if (!f->fp_targets || dst->sample_type || !target_bytes9(f, dst->fp)) return FALSE;
         q.version = ND2_RECT_FLOAT;
         q.bits = dst->fp;
     }
@@ -480,7 +480,7 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         const Staging9 *entry = *staged9(f->dd_local, key);
         if (!entry || !entry->plain || flags || dst->sample_type) return FALSE;
         const RS8Image *s = &entry->image;
-        unsigned step = dst->fp ? rs8_float_bytes(dst->fp) : q.bits/8, pitch = rs8_pitch_at(s, 0);
+        unsigned step = dst->fp ? target_bytes9(f, dst->fp) : q.bits/8, pitch = rs8_pitch_at(s, 0);
         if (s->format != (dst->fp ? dst->fp : step == 2 ? RS8_565 : dst->alpha ? RS8_8888 : RS8_X8888) ||
             s->levels != 1 ||
             !s->width || s->width > XRES || !s->height || s->height > target_rows9(f) ||

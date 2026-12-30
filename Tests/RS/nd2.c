@@ -1267,6 +1267,7 @@ static void fp_rectangles(void)
     ND2Rect q = {ND2_RECT_FLOAT, sizeof q, ND2_RECT_LINEAR, 32, 1, 1, 2 | (2<<16),
                  {B, row, 4, 4, 1, 1}, {A, row, 4, 4, 0, 0}};
     assert(!device.gpu && rectangle(q) == ND2_INVALID);
+    assert(!nd2_features6(get(ND2_GPU_FEATURES6), ND2_UNORM_TARGETS));
     device.gpu = calloc(1, ND2_GPU_BYTES);
     assert(device.gpu);
     static const unsigned f16[] = {0xb800,0x3e00,0x3a00,0x3400};
@@ -1318,6 +1319,57 @@ static void fp_rectangles(void)
         bad.operation = ND2_RECT_COPY;
         assert(rectangle(bad) == ND2_INVALID);
         device.scan_base = 0;
+    }
+    // Wire codes 28..31 cover both 10:10:10:2 layouts, G16R16 and
+    // A16B16G16R16. Test the native words, including their low bits.
+    assert(nd2_features6(get(ND2_GPU_FEATURES6), ND2_UNORM_TARGETS));
+    for (unsigned f = 28; f <= 31; ++f) {
+        unsigned n = f == 31 ? 8 : 4;
+        const uint32_t mixed[4][2] = {
+            {0x80000000u | (513u << 20) | (257u << 10) | 127u},
+            {0x4090ff01u},
+            {0x80000000u | (127u << 20) | (257u << 10) | 513u},
+            {0x4090ff01u, 0x80017ffdu}
+        };
+        const uint32_t expected[4][2] = {
+            {0x40000000u | (257u << 20) | (129u << 10) | 64u},
+            {0x20487f81u},
+            {0x40000000u | (64u << 20) | (129u << 10) | 257u},
+            {0x20487f81u, 0x40013fffu}
+        };
+        q.bits = f;
+        q.width = q.height = 1;
+        q.color = 2 | (2<<16);
+        q.version = ND2_RECT_FLOAT;
+        memset(dst, 0x8a, 4*row);
+        memset(src, 0, 4*row);
+        memcpy(src, mixed[f-28], n);
+        memcpy(src+row+n, mixed[f-28], n);
+        q.operation = ND2_RECT_LINEAR;
+        assert(rectangle(q) == ND2_OK && !memcmp(dst+row+n, expected[f-28], n));
+        q.operation = ND2_RECT_POINT;
+        q.version = ND2_RECT_FLOAT_TEXTURE;
+        assert(rectangle(q) == ND2_OK && !memcmp(dst+row+n, mixed[f-28], n));
+        q.operation = ND2_RECT_COPY;
+        assert(rectangle(q) == ND2_OK && !memcmp(dst+row+n, mixed[f-28], n));
+        q.operation = ND2_RECT_FILL;
+        q.color = 0xa58b3d09;
+        assert(rectangle(q) == ND2_INVALID);
+        q.version = ND2_RECT_FLOAT;
+        const uint32_t fill[4][2] = {
+            {0x80000000u | (36u << 20) | (245u << 10) | 558u},
+            {0x3d3d8b8bu},
+            {0x80000000u | (558u << 20) | (245u << 10) | 36u},
+            {0x3d3d8b8bu, 0xa5a50909u}
+        };
+        assert(rectangle(q) == ND2_OK && !memcmp(dst+row+n, fill[f-28], n));
+        assert(dst[row+n-1] == 0x8a && dst[row+n*2] == 0x8a);
+        ND2Rect bad = q;
+        bad.target.pitch = 4*n - 4;
+        assert(rectangle(bad) == ND2_INVALID);
+        bad = q;
+        bad.bits = 27;
+        assert(rectangle(bad) == ND2_INVALID);
     }
     free(device.gpu);
     device.gpu = NULL;

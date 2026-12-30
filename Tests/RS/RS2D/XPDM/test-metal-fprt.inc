@@ -1,4 +1,4 @@
-// Floating outputs have a different width from the emulated desktop.
+// Extended outputs can have a different width from the emulated desktop.
 // Exercise narrow and wide, sparse, mixed and full four-output batches.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
@@ -8,7 +8,7 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
     ND2 a = {.pixels=(uint32_t *)ram, .gpu=calloc(1,ND2_GPU_BYTES)};
     ND2 b = {.pixels=(uint32_t *)ram, .gpu=calloc(1,ND2_GPU_BYTES)};
     assert(ram && a.gpu && b.gpu);
-    bool wide = rs8_float_bytes(f) == 4;
+    bool wide = rs8_target_bytes(f) == 4;
     RS8Packet q = {.version=wide ? RS8_VERSION_XRGB : RS8_VERSION, .size=sizeof q, .cards=1,
                    .width=width, .height=height, .count=2, .op=packed ? RS8_D24S8 : 0,
                    .style={.cull=1, .shade=2, .z=1, .write_z=1, .compare_z=8, .source=2, .destination=2}};
@@ -33,22 +33,23 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
         s.constants[k] = (RS8Color){-.5f-k,1.5f+k,.25f,.75f};
         if (k == 2 && mode == 1) continue;
         unsigned format = f;
-        if (k == 1 && rs8_float_bytes(f) <= 4 && mode == 2) format = 0;
+        if (k == 1 && rs8_target_bytes(f) <= 4 && mode == 2) format = 0;
         if (k == 2 && wide) format = f == RS8_R32F ? RS8_G16R16F : RS8_R32F;
         if (mode == 3 && k) {
             static const unsigned others[] = {0,RS8_R16F,RS8_ABGR32F,RS8_G32R32F};
             format = others[k];
         }
         if (mode == 4 && k) format = k == 1 ? 0 : k == 2 ? RS8_ABGR16F : RS8_R32F;
-        unsigned blend = rs8_float_alpha(format) ? RS8_DEST_ALPHA : 0;
+        unsigned blend = rs8_target_alpha(format) ? RS8_DEST_ALPHA : 0;
         if (mode) blend |= 1u | (k ? (8u << k) : 0u);
         unsigned stride = pitch - k*4;
         uint8_t *base = ram + XPDM_BYTES - (k+1)*2*span;
         memset(base,0x5a,span);
         if (format) {
-            left.floating |= 1u << k;
+            left.extended |= 1u << k;
+            if (rs8_float_bytes(format)) left.floating |= 1u << k;
             for (unsigned y=0; y<height; ++y) for (unsigned x=0; x<width; ++x)
-                rs8_float_write(base+y*stride+x*rs8_float_bytes(format),format,0,initial);
+                rs8_extended_write(base+y*stride+x*rs8_target_bytes(format),format,0,initial);
         }
         memcpy(base+span,base,span);
         RS8Attachment9 *l = k ? left.extra+k-1 : &left.first;
@@ -59,6 +60,7 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
         else q.style.blend = blend;
     }
     right.mask = left.mask;
+    right.extended = left.extended;
     right.floating = left.floating;
     RS8PS20Info info;
     assert(rs8_ps20_decode(&info,s.inst,&code));
@@ -85,14 +87,32 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
         RS8Attachment9 *l = k ? left.extra+k-1 : &left.first;
         RS8Attachment9 *r = k ? right.extra+k-1 : &right.first;
         if (l->format) {
-            unsigned step = rs8_float_bytes(l->format);
-            RS8Color p = rs8_float_texel(l->pixels + 19*l->pitch + 28*step,l->format);
-            assert(p.x == (mode ? initial.x : 0.f) + (k == 3 ? 0.f : -.5f-k));
-            assert(rs8_float_texel(l->pixels,l->format).x == initial.x);
+            unsigned step = rs8_target_bytes(l->format);
+            RS8Color p = rs8_texel(l->pixels + 19*l->pitch + 28*step,l->format);
+            if (l->format < RS8_R16F) {
+                // Negative red must be clamped before additive blending.
+                // Keep the masked component at its stored precision.
+                bool ten = l->format == RS8_A2B10G10R10 || l->format == RS8_A2R10G10B10;
+                unsigned r = mode ? (ten ? 128 : 8192) : 0;
+                unsigned g = k == 1 ? (ten ? 256 : 16384) : (ten ? 1023 : 65535);
+                unsigned b = k == 2 ? 0 : (ten ? 256 : 16384);
+                unsigned a = !mode ? (ten ? 2 : 49151) :
+                             k == 3 ? (ten ? 2 : 32768) : (ten ? 3 : 65535);
+                uint32_t want[2] = {r | (g << 16), b | (a << 16)};
+                if (ten) {
+                    unsigned lo = l->format == RS8_A2B10G10R10 ? r : b;
+                    unsigned hi = l->format == RS8_A2B10G10R10 ? b : r;
+                    want[0] = lo | (g << 10) | (hi << 20) | (a << 30);
+                }
+                assert(!memcmp(l->pixels + 19*l->pitch + 28*step, want, step));
+            } else {
+                assert(p.x == (mode ? initial.x : 0.f) + (k == 3 ? 0.f : -.5f-k));
+                assert(rs8_texel(l->pixels,l->format).x == initial.x);
+            }
         }
         assert(!memcmp(l->pixels,r->pixels,span));
     }
-    // A single FP attachment also accepts pre-SM2 shading. It must
+    // A single extended attachment also accepts pre-SM2 shading. It must
     // never take the path that writes packed colour to the desktop.
     if (!mode) for (unsigned ps=0; ps<2; ++ps) {
         const RS8PSCode mov = {.size=3, .code={1,0x800f0000,0x90e40000}};
@@ -113,7 +133,7 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
         assert(submissions == before+2+ps && rendered == passes && !rs8_pending());
         assert(!memcmp(a.gpu,b.gpu,ND2_GPU_BYTES));
         assert(!memcmp(left.first.pixels,right.first.pixels,span));
-        assert(rs8_float_texel(left.first.pixels + 19*pitch + 28*rs8_float_bytes(f),f).x == (ps ? 0.f : 1.f));
+        assert(rs8_texel(left.first.pixels + 19*pitch + 28*rs8_target_bytes(f),f).x == (ps ? 0.f : 1.f));
     }
     free(a.gpu);
     free(b.gpu);
@@ -122,8 +142,8 @@ static void float_outputs(bool replay, bool packed, unsigned f, unsigned mode)
 
 static void test_float_outputs(void)
 {
-    for (unsigned f=RS8_R16F; f<RS8_FLOAT_END; ++f)
+    for (unsigned f=RS8_A2B10G10R10; f<RS8_FLOAT_END; ++f)
         for (unsigned m=0; m<5; ++m)
             for (unsigned i=0; i<4; ++i) float_outputs(i & 1, i & 2, f, m);
-    puts("RS-GPU FP16/32 outputs: D16 and D24S8, sparse and mixed-width MRT, masks, saturation, blend and replay OK");
+    puts("RS-GPU UNORM10/16 and FP16/32 outputs: D16 and D24S8, sparse and mixed-width MRT, masks, saturation, blend and replay OK");
 }

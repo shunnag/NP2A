@@ -52,6 +52,41 @@ static inline int rs8_float_alpha(unsigned f)
     return f == RS8_ABGR16F || f == RS8_ABGR32F;
 }
 
+// Additional render targets in local memory. Reuse the format slots
+// and row layout of the DDI 9 floating point targets. Keep the mask
+// that bypasses colour clamping exclusive to actual floats.
+static inline int rs8_unorm_target(unsigned f)
+{
+    return f >= RS8_A2B10G10R10 && f <= RS8_ABGR16;
+}
+static inline unsigned rs8_target_bytes(unsigned f)
+{
+    return rs8_unorm_target(f) ? rs8_channel_bytes(f) : rs8_float_bytes(f);
+}
+static inline int rs8_target_alpha(unsigned f)
+{
+    return rs8_unorm_target(f) ? f != RS8_G16R16 : rs8_float_alpha(f);
+}
+
+// Component index is RGBA. The upper word of ABGR16 holds blue
+// and alpha. Only the low word exists for the other three formats.
+static inline unsigned rs8_unorm_word_channels(unsigned f)
+{
+    return f == RS8_G16R16 || f == RS8_ABGR16 ? 2u : 4u;
+}
+static inline unsigned rs8_unorm_limit(unsigned f, unsigned channel)
+{
+    if (f == RS8_G16R16 || f == RS8_ABGR16) return 65535u;
+    return channel == 3 ? 3u : 1023u;
+}
+static inline unsigned rs8_unorm_shift(unsigned f, unsigned channel)
+{
+    if (f == RS8_G16R16 || f == RS8_ABGR16) return channel * 16;
+    if (f == RS8_A2R10G10B10 && channel < 3) return (2 - channel) * 10;
+    return channel * 10;
+}
+
+
 // High-precision signed vectors. Keep all earlier wire numbers and
 // never classify these formats as writable floating-point surfaces.
 enum { RS8_A2W10V10U10 = 38, RS8_Q16W16V16U16, RS8_CXV8U8, RS8_SNORM_END };

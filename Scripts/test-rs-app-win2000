@@ -415,7 +415,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_video=False, glide_rgba=False, glide_pixel=False, glide_prefog=False, glide_aux32=False, glide_pipe32=False,
                  glide_uma=False, glide_big=False, glide_combine=False, glide_buffer=False, glide_tall=False,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False, mesafx_s3tc=False, mesafx_fxt1=False, mesafx_ycbcr=False, mesafx_rgba=False, mesafx_large=False,
-                 d3d9=False, software=False, zcopy=False, texcopy=False, rtmip=False, square=False, timestamp=False, index32=False, xrgb=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
+                 d3d9=False, software=False, zcopy=False, texcopy=False, rtmip=False, square=False, timestamp=False, index32=False, xrgb=False, unormrt=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, aas4=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, rgbpair=False, srgbtex=False, **probes):
     fprt = fprt or fpmrt
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
@@ -567,6 +567,12 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # twice per sample and perform an explicit resolve, without a flip.
         frames, per_frame, calls = 60, 2, 1
         require(ends == 66 and draws == 348 and not (metal and direct), "Incomplete depth copy sequence")
+    elif unormrt:
+        # Each mode adds one offscreen pass with four slots and eight
+        # strips. Four linear stretches follow without a presentation.
+        require(d3d9 and ends == 30 and draws == 96 and not (metal and direct or replays or replayed),
+                "Incomplete UNORM target sequence")
+        frames, per_frame, calls = 24, 4, 2
     elif timestamp or index32 or xrgb:
         require(d3d9 and ends == 24 and draws == 48 and not (metal and direct or replays or replayed),
                 "Incomplete XRGB sequence" if xrgb else
@@ -580,6 +586,10 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         frames, per_frame, calls = dx8_layout(boards)[2], 6 * 2 * 32, 12
     faces = frames * per_frame
     minimum_draws = frames * calls
+    if unormrt:
+        frames += 6
+        minimum_draws += 6 * 8
+        faces += 6 * 16
     if zcopy:
         extra = 6 * 4 * (2 + 4) * 2
         minimum_draws += extra
@@ -1516,14 +1526,14 @@ def check_zcopy_rows(rows, software):
     require(count == 768, "Expected 768 depth copy rows")
 
 
-def check_d3d9_rows(rows, software, *, timestamp=False, index32=False, index32up=False, xrgb=False):
+def check_d3d9_rows(rows, software, *, timestamp=False, index32=False, index32up=False, xrgb=False, unormrt=False):
     # The vertex shader reverses U and V. The pixel shader adds blue
     # or red so that both a missing and a spurious /sw are detected.
     # Check the entire XRGB front buffer, including the clear outside
     # the quad. A stray pixel there is invisible to LockRect's test.
     colors = (0xffffff, 0xff00ff, 0xffff00, 0xff0000) if software else (0xffffff, 0x0000ff, 0x00ffff, 0xff00ff)
-    clear = bytes.fromhex("503060" if xrgb else "605030" if index32up else "306050" if index32 else
-                          "705030" if timestamp else "403020")
+    clear = bytes.fromhex("304070" if unormrt else "503060" if xrgb else "605030" if index32up else
+                          "306050" if index32 else "705030" if timestamp else "403020")
     background = clear * 1024
     edge = clear * 448
     swatches = [rgb.to_bytes(3, "little") * 64 for rgb in colors]
@@ -1618,7 +1628,7 @@ def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween
 def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, clip=False, formats=False,
                        mrt=False, volume=False, vs2x=False, ps2b=False, ps2a=False, psflow=False, psdynamic=False,
                        shared=False, inst=False, project=False, vs30=False, ps30=False, hlsl=False, fptex=False, fprt=False,
-                       psmip=False, sprite=False, bumpmip=False):
+                       psmip=False, sprite=False, bumpmip=False, unormrt=False):
     # The device capabilities alone do not prove that the guest issued
     # the second phase, depth write or all six sampler bindings.
     loader = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))["load_trace"]
@@ -1626,6 +1636,10 @@ def check_shader_draws(log, vs20=False, software=False, ps20=False, mesh=False, 
     with log.open(encoding="ascii") as stream:
         for event in loader(stream):
             last = event
+    if unormrt:
+        require(last.get("ps20_draws") == 48 and last.get("pixel_shaders") == 60,
+                "Unexpected UNORM target pixel shader count")
+        return
     if bumpmip:
         # Only the twelve baseline draws may use a pixel shader.
         require(last.get("pixel_shaders") == 12 and not last.get("points"),
@@ -2349,6 +2363,11 @@ def playback(args, binary, path, cpu_profile=None):
                             index32=args.rsdx9_index32, index32up=args.rsdx9_index32up)
             print("Direct3D 9: 32-bit indices" + (" from user memory" if args.rsdx9_index32up else "") +
                   ", 393,216 guest and 786,432 displayed pixels match")
+        elif args.rsdx9_unormrt:
+            check_d3d9_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw, unormrt=True)
+            if args.gpu_log:
+                check_shader_draws(args.gpu_log, unormrt=True)
+            print("Direct3D 9 matched 589,824 guest and 786,432 displayed pixels with four UNORM targets")
         elif args.rsdx9_xrgb:
             check_d3d9_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw, xrgb=True)
             print("Direct3D 9: 54 XRGB and ARGB copies, 614,400 guest and 786,432 displayed pixels match")
@@ -2401,7 +2420,7 @@ def playback(args, binary, path, cpu_profile=None):
         check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw, zcopy=args.rsdx9_zcopy,
                      texcopy=args.rsdx9_texcopy, rtmip=args.rsdx9_rtmip, square=args.rsdx9_square,
                      timestamp=args.rsdx9_timestamp, index32=args.rsdx9_index32 or args.rsdx9_index32up,
-                     xrgb=args.rsdx9_xrgb,
+                     xrgb=args.rsdx9_xrgb, unormrt=args.rsdx9_unormrt,
                      lockz=args.rsdx9_lockz, depth24=args.rsdx9_d24x8, palette=args.rsdx9_palette,
                      tween=args.rsdx9_tween, texblend=args.rsdx9_texblend, texargs=args.rsdx9_texargs,
                      premod=args.rsdx9_premod,
@@ -2535,6 +2554,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-viewport", action="store_true", help="check D3D9 viewport, depth range and scissor after Present (0.8.83)")
     p.add_argument("--rsdx9-index32", action="store_true", help="check 32-bit vertex indices across 5 resets (0.8.108)")
     p.add_argument("--rsdx9-index32up", action="store_true", help="check 32-bit user-memory draws and cleared stream/index bindings (0.8.108)")
+    p.add_argument("--rsdx9-unormrt", action="store_true", help="check UNORM10/16 targets, masks and StretchRect (0.8.110)")
     p.add_argument("--rsdx9-xrgb", action="store_true", help="check XRGB and ARGB StretchRect conversions (0.8.109)")
     p.add_argument("--rsdx9-timestamp", action="store_true", help="check 64-bit GPU times across 5 resets (0.8.107)")
     p.add_argument("--rsdx9-square", action="store_true", help="check 1024x1024 texture and depth targets (0.8.106)")
@@ -2859,7 +2879,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "texcopy", "rtmip", "square", "timestamp", "index32", "index32up", "xrgb", "fptex", "fprt", "fpmrt"):
+    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "texcopy", "rtmip", "square", "timestamp", "index32", "index32up", "xrgb", "unormrt", "fptex", "fprt", "fpmrt"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")

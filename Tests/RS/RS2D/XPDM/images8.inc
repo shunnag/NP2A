@@ -72,6 +72,19 @@ static BOOL wide_unorm9(void)
            nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_WIDE_UNORM);
 }
 
+static BOOL unorm_targets9(void)
+{
+    return wide_unorm9() && primary->unorm_targets && primary->fp_targets &&
+           nd2_features3(primary->registers[ND2_GPU_FEATURES3 / 4], ND2_FLOAT_TARGETS) &&
+           nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_UNORM_TARGETS);
+}
+
+static unsigned local_target_bytes9(unsigned format)
+{
+    if (rs8_unorm_target(format) && !unorm_targets9()) return 0;
+    return rs8_target_bytes(format);
+}
+
 static BOOL wide_snorm9(void)
 {
     return primary && primary->wide_snorm && primary->registers &&
@@ -116,6 +129,8 @@ static BOOL cxv8u8_9(void)
     return primary && primary->cxv8u8 && primary->registers &&
            nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_CXV8U8);
 }
+#else
+#define local_target_bytes9 rs8_float_bytes
 #endif
 
 static DWORD format8(const DDPIXELFORMAT *p)

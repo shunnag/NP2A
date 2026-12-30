@@ -145,6 +145,7 @@ static void check_wide_normalized(void)
         bool snorm = f == RS8_A2W10V10U10 || f == RS8_Q16W16V16U16;
         unsigned n = f == RS8_ABGR16 || f == RS8_Q16W16V16U16 ? 8 : 4;
         assert(!rs8_float_bytes(f) && rs8_snorm_bytes(f) == (snorm ? n : 0));
+        assert(rs8_target_bytes(f) == (snorm ? 0 : n));
         assert(rs8_pixel_bytes(f) == n && !rs8_block_bytes(f));
         assert(rs8_matches_image(2, f) && !rs8_matches_image(RS8_BUMP, f));
         assert(!rs8_srgb_format(f) && !rs8_auto_format(f));
@@ -191,12 +192,32 @@ static void check_wide_normalized(void)
             assert(fabs(c.y - (snorm ? signed_reference(g, max) : (double)g / max)) < 0x1p-24);
             assert(fabs(c.z - (snorm ? signed_reference(b, max) : (double)b / max)) < 0x1p-24);
             assert(fabs(c.w - (snorm && !ten ? signed_reference(a, alpha) : (double)a / alpha)) < 0x1p-24);
+            if (!snorm) {
+                // Start from the complement, so every unchanged bit is
+                // observable. Test a different RGBA mask at each texel.
+                unsigned mask = i & 15;
+                unsigned shifts[] = {0, 16, 32, 48};
+                if (ten) {
+                    shifts[0] = f == RS8_A2R10G10B10 ? 20 : 0;
+                    shifts[1] = 10;
+                    shifts[2] = 20 - shifts[0];
+                    shifts[3] = 30;
+                }
+                uint64_t old = ~raw, expected = raw;
+                for (unsigned k = 0; k < 4; ++k)
+                    if (mask & (1u << k)) expected ^= (uint64_t)(k == 3 ? alpha : max) << shifts[k];
+                memcpy(texel+1, &old, n);
+                rs8_extended_write(texel+1, f, mask << 3, c);
+                assert(!memcmp(texel+1, &expected, n));
+                rs8_extended_write(texel+1, f, 0, c);
+                assert(!memcmp(texel+1, &raw, n));
+            }
             ++count;
         }
         free(texel);
     }
     assert(count == 393216);
-    puts("RS-GPU: 393216 UNORM/SNORM texels and their byte ranges OK");
+    puts("RS-GPU: 393216 UNORM/SNORM texels, 262144 masked UNORM round trips and byte ranges OK");
 }
 
 // One palette belongs to a whole chain. Its alpha is ignored only

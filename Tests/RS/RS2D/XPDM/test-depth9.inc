@@ -194,12 +194,12 @@ static void check_float_targets(ND2 *d)
     typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
     const Vertex v[] = {{0,0,.25f,1,0xffff0000}, {8,0,.25f,1,0xffff0000},
                         {0,8,.25f,1,0xffff0000}, {8,8,.25f,1,0xffff0000}};
-    for (unsigned wide = 0; wide < 2; ++wide) for (unsigned f = RS8_R16F; f < RS8_FLOAT_END; ++f) {
+    for (unsigned wide = 0; wide < 2; ++wide) for (unsigned f = RS8_A2B10G10R10; f < RS8_FLOAT_END; ++f) {
         d->state.active = wide ? ND2_XRGB : ND2_RGB565;
         d->state.mode = 2;
         d->scan_base = 0;
         d->texture_epoch = 1;
-        unsigned step = rs8_float_bytes(f), alpha = rs8_float_alpha(f) ? RS8_ARGB : 0;
+        unsigned step = rs8_target_bytes(f), alpha = rs8_target_alpha(f) ? RS8_ARGB : 0;
         unsigned flags = alpha | RS8_D24S8 | RS8_FLOAT_TARGETS;
         memset(ram, 0x8d, 4 * span);
         memset(d->gpu, 0x65, ND2_GPU_BYTES);
@@ -240,7 +240,7 @@ static void check_float_targets(ND2 *d)
         assert(!d->texture_epoch && z[0] == 0xffffffe5);
         assert(!memcmp(ram, ram + 2*span, span));
         assert(wide ? xrgb[0] == 0x65656565 : d->gpu[0] == 0x6565);
-        assert(ram[8*step] == 0x8d && !rs8_float_texel(ram, f).x);
+        assert(ram[8*step] == 0x8d && !rs8_texel(ram, f).x);
         XpdmTarget t = {XPDM_VERSION_D24S8, sizeof t, 0, f, start, pitch, start+span, 40, 8, 8};
         assert(target_request(d, XPDM_STORE, t) == ND2_OK);
         z[0] = 0;
@@ -262,7 +262,7 @@ static void check_float_targets(ND2 *d)
         memcpy(state, &s, sizeof s);
         assert(issue8(d, &q, RS8_DRAW | RS8_OUTPUT9 | flags) == ND2_OK);
         for (unsigned y = 0; y < 8; ++y) for (unsigned x = 0; x < 8; ++x) {
-            RS8Color c = rs8_float_texel(ram + y*pitch + x*step, f);
+            RS8Color c = rs8_texel(ram + y*pitch + x*step, f);
             assert(c.x == 1 && c.y == 1 && c.w == (alpha ? 0 : 1));
         }
         // Exercise both directions at the transport boundary, including
@@ -286,7 +286,7 @@ static void check_float_targets(ND2 *d)
                 uint8_t *other = ram + 2*span + y*(pitch-4);
                 uint8_t *fp = primary ? ram + y*pitch : other;
                 uint8_t *rgba = ram + 3*span + y*pitch;
-                assert(rs8_float_texel(fp+7*step,f).x == 1);
+                assert(rs8_texel(fp+7*step,f).x == 1);
                 if (step*8 < (primary ? pitch : pitch-4)) assert(fp[8*step] == 0x8d);
                 assert(rs8_float_texel(rgba+7*16,RS8_ABGR32F).x == 1 && rgba[128] == 0x8d);
                 if (primary) {

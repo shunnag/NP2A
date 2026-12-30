@@ -39,6 +39,7 @@ typedef struct {
 #define RS_XPDM_TIME9 1
 #define RS_XPDM_INDEX32 1
 #define RS_XPDM_OPAQUE_BLIT 1
+#define RS_XPDM_UNORM_TARGETS 1
 #define RS_XPDM_FIXED_COUNT RS8_PS20_COORDS
 #else
 #define RS_XPDM_FIXED_COUNT RS8_PS14_SAMPLERS
@@ -269,6 +270,9 @@ typedef struct {
     unsigned formats[RS8_TARGET_COUNT];
     DWORD fp_target;
     BOOL fp_targets, independent_bits, fp_bound;
+#ifdef RS_XPDM_UNORM_TARGETS
+    BOOL unorm_targets;
+#endif
 #ifdef RS_XPDM_TALL_TARGETS
     BOOL tall_targets;
 #endif

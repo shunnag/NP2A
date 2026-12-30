@@ -419,10 +419,15 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         } else rgb = encode(src, xy, s.dither);
         return rs8_color_write(blend, dst, rgb, wide);
     }
-    template<class M> inline void finishFloat(M &m, float4 src, device uint *dst, uint f, uint blend) {
+    template<class M> inline void finishExtended(M &m, float4 src, device uint *dst, uint f, uint blend) {
         if (blend & 7u)
             src = rs8_blend_result(blend, m.s.source, m.s.destination, src,
                                    texel((device const uchar *)dst, f), m.output.factor);
+        if (rs8_unorm_target(f)) {
+            for (uint i = 0; i < rs8_channel_bytes(f) / 4; ++i)
+                dst[i] = rs8_unorm_word(dst[i], f, blend, src, i);
+            return;
+        }
         uint size = f >= RS8_R32F ? 4u : 2u;
         for (uint i = 0; i < rs8_float_bytes(f) / size; ++i) {
             if (blend & (8u << i)) continue;
@@ -807,7 +812,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 uint pattern = s.dither == RS8_GLIDE_2X2 ? 1u : s.dither ? 2u : 0u;
                 uint c = rs8_glide_aux_color(glidePack(src), rgb, oldAlpha, prefog, s.bias, pattern, xy.x, xy.y);
                 rgb = rs8_color_write(s.blend, rgb, c, false);
-            } else if (fp & 1u) extra[3] = src;
+            } else if (extra && region.formats.x) extra[3] = src;
             else rgb = finishOutput(m, src, rgb, wide, xy, s.blend, s.fog & 0x800u ? prefog : m.output.factor);
         }
         return 1;
@@ -903,8 +908,10 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             end = bins[tile + 1];
         }
         if (r.scissor.z && (any(xy < r.scissor.xy) || any(xy >= r.scissor.zw))) end = first;
-        uint fp = hasPS20 ? uint(r.formats.x != 0) | (uint(r.formats.y != 0) << 1) |
-                             (uint(r.formats.z != 0) << 2) | (uint(r.formats.w != 0) << 3) : 0u;
+        uint fp = hasPS20 ? uint(rs8_float_bytes(r.formats.x) != 0) |
+                            (uint(rs8_float_bytes(r.formats.y) != 0) << 1) |
+                            (uint(rs8_float_bytes(r.formats.z) != 0) << 2) |
+                            (uint(rs8_float_bytes(r.formats.w) != 0) << 3) : 0u;
         for (uint i = first; i < end; ++i) {
             uint index = r.tiled ? bins[i] : i;
             auto &m = materials[faces[index].material];
@@ -916,12 +923,12 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 uint base = 0;
                 for (uint k = 0; k < 4; ++k) if (r.targets.w & (1u << k)) {
                     uint f = r.formats[k];
-                    uint words = max(1u, rs8_float_bytes(f) / 4u);
+                    uint words = max(1u, rs8_target_bytes(f) / 4u);
                     if (written & (1u << k)) {
                         uint at = base + offset * words;
                         float4 value = extra[(k + 3) & 3];
                         uint blend = k ? r.targets[k - 1] : m.s.blend;
-                        if (f) finishFloat(m, value, outputs + at, f, blend);
+                        if (f) finishExtended(m, value, outputs + at, f, blend);
                         else outputs[at] = finishOutput(m, value, outputs[at], wide, xy, blend, m.output.factor);
                     }
                     base += words * r.width * r.height;

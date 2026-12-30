@@ -1160,7 +1160,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 unsigned rgb = rs8_glide_aux_color(rs8_pack(src), out[x], old_alpha, prefog, s->bias, matrix, x, y);
                 out[x] = (uint16_t)rs8_color_write(s->blend, out[x], rgb, false);
             } else if ((written & 1u) && r->multiple && r->multiple->first.format) {
-                rs8_float_fragment(&r->multiple->first, s, r->output.factor, src, x, y);
+                rs8_extended_fragment(&r->multiple->first, s, r->output.factor, src, x, y);
             } else if (written & 1u) {
                 unsigned old = s->blend ? (wide ? view->xrgb[row + x] : out[x]) : 0;
                 unsigned factor = s->fog & RS8_FOG_PREFOG ? prefog : r->output.factor;
@@ -1172,7 +1172,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 if (!(r->multiple->mask & (written >> 1) & (1u << k))) continue;
                 const RS8Attachment9 *a = r->multiple->extra + k;
                 if (a->format) {
-                    rs8_float_fragment(a, s, r->output.factor, targets[k], x, y);
+                    rs8_extended_fragment(a, s, r->output.factor, targets[k], x, y);
                     continue;
                 }
                 uint8_t *dst = a->pixels + y * a->pitch;

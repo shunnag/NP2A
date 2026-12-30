@@ -223,6 +223,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "lod.inc"
 #include "projection.inc"
 #include "vs30.inc"
+#include "unormrt.inc"
 #include "fprt.inc"
 #include "fptex.inc"
 #include "ps30.inc"
@@ -414,6 +415,12 @@ static BOOL mode(IDirect3D9 *api)
         TRY("P8 dynamic", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
             pp.BackBufferFormat, D3DUSAGE_DYNAMIC, D3DRTYPE_TEXTURE, format));
     }
+    if (unorm_rt) for (unsigned i = 0; i < 4; ++i) {
+        TRY("UNORM RT texture", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
+            D3DUSAGE_RENDERTARGET, D3DRTYPE_TEXTURE, unorm_formats[i]));
+        TRY("UNORM RT surface", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
+            D3DUSAGE_RENDERTARGET, D3DRTYPE_SURFACE, unorm_formats[i]));
+    }
     if (channel_textures || unorm || snorm || cxv8u8) for (unsigned i = 0; i < channel_count(); ++i) {
         const TextureCase *c = selected_channels() + i;
         TRY(c->name, IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
@@ -469,7 +476,7 @@ static BOOL mode(IDirect3D9 *api)
     if (viewport_test && !check_viewport()) return FALSE;
     TRY("Mag filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MAGFILTER, D3DTEXF_POINT));
     TRY("Min filter", IDirect3DDevice9_SetSamplerState(dev, 0, D3DSAMP_MINFILTER, D3DTEXF_POINT));
-    if (fprt && !fp_targets_pass()) return FALSE;
+    if ((fprt || unorm_rt) && !fp_targets_pass()) return FALSE;
     if (mrt) {
         if (!mrt_pass(pp.BackBufferFormat)) return FALSE;
         release_mrt();
@@ -616,7 +623,7 @@ static BOOL mode(IDirect3D9 *api)
         // software VP path can discard whole XYZRHW triangles at Z=1.
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         // Detect an older demo that ignores a requested test switch.
-        DWORD clear_color = xrgb_test ? 0xff603050 : index32_up ? 0xff305060 : index32_test ? 0xff506030 :
+        DWORD clear_color = unorm_rt ? 0xff704030 : xrgb_test ? 0xff603050 : index32_up ? 0xff305060 : index32_test ? 0xff506030 :
                             timestamp_test ? 0xff305070 : 0xff203040;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, clear_color, clear_z, 0x3c));
         if (timestamp_test && !start_stamps()) return FALSE;
@@ -682,6 +689,7 @@ static BOOL mode(IDirect3D9 *api)
         if (xrgb_test) reads += XRGB_READS * (MODES / 2);
         if (mrt) reads += 4 * MODES;
         if (fprt) reads += 6 * MODES;
+        if (unorm_rt) reads += 8 * MODES;
         if (frames == total && samples == total * SIDE * SIDE + reads * 64 * 64) pump(TRUE);
 #endif
         Sleep(160);
@@ -700,9 +708,9 @@ static BOOL run(IDirect3D9 *api)
     if (index32_test && caps.MaxVertexIndex < 262143) TRY("Index32 caps", D3DERR_NOTAVAILABLE);
     if (rgb_pair && (caps.PixelShader1xMaxValue < 255.f ||
                      caps.PixelShaderVersion < D3DPS_VERSION(3,0))) TRY("Packed RGB caps", D3DERR_NOTAVAILABLE);
-    if (fpmrt && !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS))
+    if ((fpmrt || unorm_rt) && !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS))
         TRY("Mixed MRT caps", D3DERR_NOTAVAILABLE);
-    if ((mrt || fpmrt) && (caps.NumSimultaneousRTs < 4 ||
+    if ((mrt || fpmrt || unorm_rt) && (caps.NumSimultaneousRTs < 4 ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS) ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING))) TRY("MRT caps", D3DERR_NOTAVAILABLE);
     if (wrap_sm3 && (caps.VertexShaderVersion < D3DVS_VERSION(3,0) ||
@@ -872,6 +880,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/unormrt") || !lstrcmpiA(p+1, "/unormrtsw")) {
+            unorm_rt = TRUE;
+            software = !lstrcmpiA(p+1, "/unormrtsw");
+        }
         if (!lstrcmpiA(p+1, "/xrgb") || !lstrcmpiA(p+1, "/xrgbsw")) {
             xrgb_test = TRUE;
             software = !lstrcmpiA(p+1, "/xrgbsw");
@@ -1195,6 +1207,8 @@ void start(void)
                                         "2x and 4x, 16 and 32 bit, ColorFill and StretchRect%s",
                                         aa_frames, samples, centroid_test ? ", ARGB, centroid PS2/3" : resolve_argb ? ", ARGB" : "");
     else if (sample_test || resolve_test) aa_message(message, 9, ok);
+    else if (unorm_rt && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
+        "4 UNORM targets, 24 stretches, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (xrgb_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
         "54 XRGB and ARGB copies, %s T&L, 5 resets", frames, samples, software ? "software" : "hardware");
     else if (index32_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"

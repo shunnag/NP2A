@@ -115,7 +115,7 @@ static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
     else if (s && primary && primary->fp_targets &&
              (s->ddsCaps.dwCaps & (DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN)) &&
              !(s->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP)) &&
-             rs8_float_bytes(format8(&s->ddpfPixelFormat)))
+             local_target_bytes9(format8(&s->ddpfPixelFormat)))
         d->ddRVal = DD_OK;
     else if (s && primary && primary->argb && primary->bpp == 32 &&
              (s->ddsCaps.dwCaps & (DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN)) &&
@@ -196,12 +196,12 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
                 return DDHAL_DRIVER_HANDLED;
             }
             bytes = 2;
-        } else if (!tex && !z && display->fp_targets && rs8_float_bytes(local_format(display, p))) {
+        } else if (!tex && !z && display->fp_targets && local_target_bytes9(local_format(display, p))) {
             if (sample_type8(p) || (p->ddsCaps.dwCaps & DDSCAPS_FLIP)) {
                 d->ddRVal = DDERR_INVALIDPIXELFORMAT;
                 return DDHAL_DRIVER_HANDLED;
             }
-            bytes = rs8_float_bytes(local_format(display, p));
+            bytes = rs8_target_bytes(local_format(display, p));
         }
 #endif
 #ifdef RS_XPDM_DX8
@@ -788,6 +788,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->wrap_sm3 = p->sm3 && p->coordinate_wrap &&
                   nd2_features5(p->registers[ND2_GPU_FEATURES5 / 4], ND2_COORD_WRAP_SM3);
     p->wide_unorm = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_WIDE_UNORM);
+    p->unorm_targets = p->wide_unorm && p->fp_targets && nd2_features6(features6, ND2_UNORM_TARGETS);
     p->wide_snorm = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_WIDE_SNORM);
     p->cxv8u8 = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_CXV8U8);
     p->indexed_textures = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_TEXTURE_PALETTE);

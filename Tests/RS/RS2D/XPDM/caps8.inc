@@ -462,6 +462,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                              format > packed ? RS8_R16F + args[4] - packed :
                              format > traditional ? RS8_L8 + args[4] - traditional :
                              format < FORMATS ? format : 0;
+            if (rs8_unorm_target(image) && unorm_targets9())
+                f.dwOperations |= D3DFORMAT_OP_OFFSCREEN_RENDERTARGET | D3DFORMAT_OP_OFFSCREENPLAIN;
             if (primary->volume && rs8_volume_format(image, primary->volume_formats))
                 f.dwOperations |= D3DFORMAT_OP_VOLUMETEXTURE;
             if (primary->autogen && rs8_auto_format(format)) f.dwOperations |= D3DFORMAT_OP_AUTOGENMIPMAP;
