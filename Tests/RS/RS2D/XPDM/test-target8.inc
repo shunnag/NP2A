@@ -183,6 +183,20 @@ static void test_aux9(void)
         if (i%5 < 3) expected = (c[i-i/5] & ~255u) | (expected & 255);
         assert(z[i] == expected);
     }
+    // A texture-buffer bind uploads both components, with independent
+    // pitches. Changing just one of the command and clear tags is invalid.
+    memcpy(before, z, sizeof before);
+    put[2] = RS8_GLIDE_AUX_LOAD;
+    memcpy(unaligned + 1, put, sizeof put);
+    assert(!PUT_AUX() && !f.glide_aux && !f.glide_aux_count && !memcmp(z, before, sizeof before));
+    put[5] = RS8_GLIDE_AUX_LOAD;
+    memcpy(unaligned + 1, put, sizeof put);
+    f.inside = TRUE;
+    assert(!PUT_AUX() && !memcmp(z, before, sizeof before));
+    f.inside = FALSE;
+    assert(PUT_AUX() && !f.glide_aux && f.glide_aux_count == 1 && f.reload_target && !f.dirty);
+    for (unsigned i = 0; i < 10; ++i)
+        assert(z[i] == (i%5 < 3 ? c[i-i/5] : before[i]));
     f.glide_front = TRUE;
     f.glide_front_base = 0;
     assert(keep_surface8(&f, 73, 0, 12, 3, 2, FALSE));
@@ -195,7 +209,7 @@ static void test_aux9(void)
     aux_heap = NULL;
 #undef GET_AUX
 #undef PUT_AUX
-    puts("Glide 3: staged Z32 read/write, stencil retention and rejected transfers OK");
+    puts("Glide 3: staged Z32 read/write, texture Z24S8 restore and rejected transfers OK");
 }
 #endif
 

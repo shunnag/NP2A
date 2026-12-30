@@ -331,6 +331,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
                 escape != RS8_GLIDE_AUX_QUERY && escape != ND2_LFB_ARGB_QUERY &&
                 escape != RS8_GLIDE_S8Z24_QUERY && escape != RS8_GLIDE_BIG_QUERY &&
+                escape != RS8_GLIDE_BUFFER_QUERY &&
 #endif
                 escape != RS8_GLIDE_COMBINE_QUERY &&
                 escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY &&
@@ -348,13 +349,16 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     if (escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
         escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY ||
         escape == RS8_GLIDE_AUX_QUERY || escape == ND2_LFB_ARGB_QUERY ||
-        escape == RS8_GLIDE_S8Z24_QUERY) {
+        escape == RS8_GLIDE_S8Z24_QUERY || escape == RS8_GLIDE_BUFFER_QUERY) {
         BOOL ok = enabled && primary->front8888 && queue_supported(primary) &&
                   rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         if (escape == RS8_GLIDE_8888_ACTIVE)
             ok = ok && owner && !owner->failed && owner->glide_rgba;
         ULONG reply = RS8_GLIDE_8888_REPLY;
-        if (escape == RS8_GLIDE_Z24_QUERY) {
+        if (escape == RS8_GLIDE_BUFFER_QUERY) {
+            ok = ok && primary->front565 && primary->glide_z24 && primary->glide_tmu;
+            reply = RS8_GLIDE_BUFFER_REPLY;
+        } else if (escape == RS8_GLIDE_Z24_QUERY) {
             ok = ok && primary->glide_z24;
             reply = RS8_GLIDE_Z24_REPLY;
         } else if (escape == RS8_GLIDE_PREFOG_QUERY) {

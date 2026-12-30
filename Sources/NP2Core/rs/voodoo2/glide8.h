@@ -58,6 +58,10 @@ enum {
     // about ownership of the active target or any LFB mapping.
     RS8_GLIDE_S8Z24_QUERY = 0x52534773, RS8_GLIDE_S8Z24_REPLY = 0x47730001,
     RS8_GLIDE_AUX_READ = 0x475a5231, RS8_GLIDE_AUX_WRITE = 0x475a5731,
+    // Rebinding a texture auxiliary buffer restores both Z and
+    // stencil, unlike the depth-only Z32 linear write.
+    RS8_GLIDE_BUFFER_QUERY = 0x52534772, RS8_GLIDE_BUFFER_REPLY = 0x47720001,
+    RS8_GLIDE_AUX_LOAD = 0x475a5431,
     RS8_GLIDE_CONTROL_TAG = 0x47000000, RS8_GLIDE_PREFOG_BIT = 0x08000000
 };
 

@@ -329,6 +329,11 @@ static BOOL glide_lfb9(Frame *f, ND2Lfb *request, DWORD width, DWORD height, DWO
 
 static BYTE *glide_heap9(void);
 
+static BOOL glide_aux_action(DWORD action)
+{
+    return action == RS8_GLIDE_AUX_READ || action == RS8_GLIDE_AUX_WRITE || action == RS8_GLIDE_AUX_LOAD;
+}
+
 // D24S8 itself is not lockable. The active device pairs its depth
 // surface with a temporary lockable XRGB target, outside a scene.
 // Neither the desktop escape nor the command supplies an address.
@@ -348,7 +353,7 @@ static BOOL glide_aux9(Frame *f, const BYTE *p, DWORD n)
         z->sample_type || z->base != r->depth || z->pitch != r->zPitch ||
         z->width != w || z->height != h || !heap_valid(r->depth, w, h, r->zPitch, 4) ||
         !r->base || !targets_valid(r->base, w, h, r->pitch, r->depth, r->zPitch, 0) ||
-        (action != RS8_GLIDE_AUX_READ && action != RS8_GLIDE_AUX_WRITE) ||
+        !glide_aux_action(action) ||
         wide(p) != 1 || wide(p + 4) != action || n > 1 ||
         (n && (wide(p + 16) || wide(p + 20) || wide(p + 24) != w || wide(p + 28) != h)))
         return FALSE;
@@ -358,6 +363,7 @@ static BOOL glide_aux9(Frame *f, const BYTE *p, DWORD n)
         DWORD *row = (DWORD *)(heap + r->base + y * r->pitch);
         DWORD *depth = (DWORD *)(heap + r->depth + y * r->zPitch);
         if (action == RS8_GLIDE_AUX_READ) vertex_copy8(row, depth, w * 4);
+        else if (action == RS8_GLIDE_AUX_LOAD) vertex_copy8(depth, row, w * 4);
         // Raw LFB writes carry 24 depth bits, not a stencil mask.
         else for (DWORD x = 0; x < w; ++x)
             depth[x] = (row[x] & 0xffffff00u) | (depth[x] & 255);
@@ -397,7 +403,7 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
 #ifdef RS_XPDM_GLIDE_8888
         if (f->glide_rgba && f->glide_z24) {
             // Like a flip, an auxiliary transfer is never state-block data.
-            if (value == RS8_GLIDE_AUX_READ || value == RS8_GLIDE_AUX_WRITE) {
+            if (glide_aux_action(value)) {
                 if (!f->recording) f->glide_aux = value;
                 return TRUE;
             }
