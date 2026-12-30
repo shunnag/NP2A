@@ -406,10 +406,31 @@ static void model_grid_precision(void)
         }
     }
     assert(under && over && equal);
+    // At a 128-pixel viewport, x=64+1/64 snaps to 64 even if the
+    // opposite coordinate lies beyond the Y guard. Keep the original
+    // endpoint if snapping it would remove a cut or exceed screen bounds.
+    RS8Transform viewport = {.width = 128, .height = 128};
+    RS8Context context = {.t = &viewport};
+    RS8Clip outer = {.p = {0x1p-12f, 2, .5f, 1}}, endpoint = outer;
+    rs8_coverage_vertex(&endpoint, &context, true);
+    assert(endpoint.p.x == 0 && endpoint.p.y == 2 && endpoint.p.z == .5f && endpoint.p.w == 1);
+    RS8Vec unchanged[] = {{0x1p-12f, nextafterf(1.5f, 2), .5f, 1},
+                          {0x1p-12f, -128, .5f, 1}, {0x1p-12f, 2, -1, 1},
+                          {0x1p-12f, 2, 2, 1}, {0x1p-12f, 2, 0, 0}};
+    for (unsigned i = 0; i < sizeof unchanged / sizeof *unchanged; ++i) {
+        endpoint.p = unchanged[i];
+        rs8_coverage_vertex(&endpoint, &context, true);
+        assert(!memcmp(&endpoint.p, &unchanged[i], sizeof endpoint.p));
+    }
     rs8_configure_raster("legacy", "8", NULL, NULL);
+    endpoint = outer;
+    rs8_coverage_vertex(&endpoint, &context, false);
+    assert(!memcmp(&endpoint.p, &outer.p, sizeof outer.p));
     assert(rs8_snap_xy(1.f/512, rs8_raster_grid(false)) == 1);
     assert(rs8_snap_xy(-1.f/512, rs8_raster_grid(false)) == -1);
     rs8_configure_raster(NULL, "4", NULL, NULL);
+    rs8_coverage_vertex(&endpoint, &context, true);
+    assert(!memcmp(&endpoint.p, &outer.p, sizeof outer.p));
     RS8Vertex thin[3] = {{0}, {.x = 1}, {.y = 1.f/256}};
     unsigned before = budget;
     assert(rs8_face(&q, thin, &budget, &keep) && !keep && budget == before);

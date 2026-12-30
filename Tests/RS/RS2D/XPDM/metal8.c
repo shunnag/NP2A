@@ -1791,6 +1791,9 @@ int main(void)
         mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, false);
     for (unsigned mask = 0; mask < 8; ++mask)
         mesh_band_edges(mask & 1, mask & 2, mask & 4, true, true);
+    for (unsigned mask = 0; mask < 16; ++mask)
+        mesh_guard_grid(mask & 1, mask & 2, mask & 4, mask & 8);
+    puts("RS-GPU legacy guard band, 262144 pixels exact on Metal and replay");
     rs8_configure_raster("legacy", "8", NULL, NULL);
     for (unsigned mask = 0; mask < 16; ++mask)
         mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, false);

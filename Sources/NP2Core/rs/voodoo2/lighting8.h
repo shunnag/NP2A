@@ -619,20 +619,28 @@ static void rs8_coverage_vertex(RS8Clip *v, const RS8Context *c, bool four_bits)
 {
     const RS8Transform *t = c->t;
     RS8Vec p = v->p;
-    if (!(p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0 && p.z <= p.w) ||
-        rs8_outside_xy(p, rs8_guard * p.w)) return;
+    if (!(p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0 && p.z <= p.w)) return;
+    // The edge runs between two snapped endpoints, even when one is
+    // clipped by the guard band. Stay in rs8_screen_position's range
+    // and preserve the set of cuts selected before snapping.
+    unsigned outside = rs8_outside_xy(p, rs8_guard * p.w);
+    if (outside && !(rs8_legacy_profile && four_bits)) return;
+    RS8Vec adjusted = p;
     float rw = 1.f / p.w;
     for (unsigned i = 0; i < 2; ++i) {
         float scale = i ? -.5f * t->height : .5f * t->width;
         float center = i ? t->y - scale : t->x + scale;
         float xy = fmaf(p[i] * rw, scale, center);
+        if (outside && !(fabsf(xy) <= 8192.f)) return;
         RS8MeshGrid grid = rs8_raster_grid(four_bits);
         float sample = rs8_legacy_profile && four_bits ?
                        rs8_legacy_viewport(p[i], p.w, rw, scale, center - scale, c->program != NULL) : xy;
         float d = rs8_snap_xy(sample, grid) * grid.inverse - xy;
         float shift = d - fminf(grid.tolerance, fmaxf(-grid.tolerance, d));
-        v->p[i] = fmaf(shift * (1.f / scale), p.w, p[i]);
+        adjusted[i] = fmaf(shift * (1.f / scale), p.w, p[i]);
     }
+    if (!outside || rs8_outside_xy(adjusted, rs8_guard * p.w) == outside)
+        v->p = adjusted;
 }
 
 static unsigned rs8_prepare_clip(const RS8Context *c, RS8Clip *v, unsigned mask, bool four_bits)

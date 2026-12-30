@@ -189,15 +189,19 @@
     // In four-bit mode move all the way to the coarser grid, including
     // before clipping. Match rs8_coverage_vertex. Points are separate.
     template<class State> inline float4 meshCoverage(float4 p, State &c) {
+        bool2 inside = abs(p.xy) <= 1.5f * p.w;
+        bool outside = !all(inside);
+        RS8MeshGrid grid = c.raster.grid;
         if (p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0.f && p.z <= p.w &&
-            all(abs(p.xy) <= 1.5f * p.w)) {
+            (!outside || (c.legacy_profile && grid.step > 1))) {
             float invW = 1.f / p.w;
             float2 ndc = p.xy * invW;
             float2 xy = fma(ndc, c.viewport.zw, c.viewport.xy);
-            RS8MeshGrid grid = c.raster.grid;
+            if (outside && !all(abs(xy) <= 8192.f)) return p;
             float2 d = meshSnapXY(xy, p, invW, c.viewport, grid, c.legacy_profile, c.programmable) * grid.inverse - xy;
             float2 shift = d - clamp(d, -grid.tolerance, grid.tolerance);
-            p.xy = fma(shift * c.guard.xy, float2(p.w), p.xy);
+            float2 adjusted = fma(shift * c.guard.xy, float2(p.w), p.xy);
+            if (!outside || all((abs(adjusted) <= 1.5f * p.w) == inside)) p.xy = adjusted;
         }
         return p;
     }

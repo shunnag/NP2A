@@ -1783,6 +1783,55 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
     free(d.gpu);
 }
 
+// The shared edge runs from (63.5,-64) to (64.5,129) on the
+// legacy grid. It crosses column 64 at row 32.5. Move only the
+// outer endpoint within its subpixel. Clipping an unsnapped endpoint
+// at -32 would move the crossing by more than two rows.
+static void mesh_guard_grid(bool swap, bool reflect, bool projected, bool replay)
+{
+    enum { W = 128 };
+    typedef struct { float x, y, w; uint32_t color; } Vertex;
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = 0x3f800000;
+    t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
+    t.projection[10] = 0x3f000000;
+    RS8Packet q = {.op = RS8_MODEL, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = W, .height = W,
+        .vertices = 0x100000, .bytes = 8*sizeof(Vertex), .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 192, .stride = sizeof(Vertex), .fvf = 0x42,
+        .style = {.cull = 1, .shade = projected ? 1 : 2, .stage = {.color = 1, .alpha = 1}}};
+    Vertex *v = (Vertex *)input;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    for (unsigned half = 0; half < 2; ++half) {
+        for (unsigned i = 0; i < 4; ++i) {
+            float edge = i & 2 ? 64.5f : 63.5f + (reflect ? -3.f : 3.f) / 128.f;
+            float x = half + (i & 1) == 1 ? edge : half * W;
+            float y = i & 2 ? 129 : -64;
+            if (reflect) y = W - y;
+            float w = i & 2 ? 2 : 1;
+            v[4*half+i] = (Vertex){((swap ? y : x) - 64) * (w/64),
+                                   (64 - (swap ? x : y)) * (w/64), w,
+                                   half ? 0xff3366cc : 0xffff9900};
+        }
+        static const unsigned order[6] = {0, 1, 2, 2, 1, 3};
+        for (unsigned i = 0; i < 6; ++i) *ix++ = 4*half + order[i];
+    }
+    RS8View view = mesh_ramp_draw(&d, &q, &t, replay);
+    for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x) {
+        unsigned col = swap ? y : x, row = swap ? x : y;
+        if (reflect) row = W - row;
+        bool left = col < 64 || (col == 64 && row >= 33);
+        assert((view.xrgb[y*view.stride + x] & 0xffffff) == (left ? 0xff9900 : 0x3366cc));
+    }
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // At 1/256 the larger offsets land on the grid. At 1/16 even those
 // snap away. For all offsets which snap away interpolate the original
 // depth and texture attributes between the integer band edges.
