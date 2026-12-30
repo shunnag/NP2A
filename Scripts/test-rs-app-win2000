@@ -95,7 +95,7 @@ def save_black_intervals(log, target, required_flips, *, required_pages=0):
     return result
 
 
-def save_quality_images(result, captures, gpu_log, target):
+def save_quality_images(result, captures, gpu_log, target, *, require_metal=False):
     """Match the native multi-scene pages to a complete, fresh SE quality run."""
     timing = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))
     modes = {}
@@ -106,6 +106,11 @@ def save_quality_images(result, captures, gpu_log, target):
     except ValueError as error:
         raise SystemExit(f"Invalid image quality run: {error}") from error
     require(not run["refused"] and not run["replays"], "Rejected or replayed draw during image quality run")
+    if require_metal:
+        # The loading screens and window uploads can use Metal even
+        # when every triangle in the image was drawn by the CPU.
+        for image in run["images"]:
+            require(image["metal"] > 0, f"No Metal rasterization in {image['name']} at render {image['frame']}")
     ids = [i["frame"] for i in run["images"]]
     markers = [(r["frame"], r["ends"]) for i, r in enumerate(data)
                if r["ends"] - (data[i-1]["ends"] if i else 0) == 2]
@@ -2223,7 +2228,8 @@ def playback(args, binary, path, cpu_profile=None):
                             cpu_only=args.probe_frame is None and args.rsdx8_renderer == "cpu")
         print(f"RS-GPU presentations: {count}")
         if args.quality_images:
-            save_quality_images(result, r.get("sceneShots"), args.gpu_log, args.quality_images)
+            save_quality_images(result, r.get("sceneShots"), args.gpu_log, args.quality_images,
+                                require_metal=args.rsdx8_renderer == "metal")
     if args.defaults:
         defaults = r["settingsDefaults"]
         require("rsWindows2000" not in r and defaults["cpuType"] == "RS-CPU (IA-32)" and
@@ -2692,7 +2698,8 @@ def options(argv=None, *, training=False):
     p.add_argument("--subpixel-bits", type=int, choices=(4, 8),
                    help="set and verify the RS-GPU triangle vertex grid (4 for 1/16, 8 for 1/256 pixel)")
     p.add_argument("--rsdx8-renderer", "--renderer", choices=("auto", "metal", "cpu"), default="auto",
-                   help="verify a probe renderer, or use cpu with --flips and --gpu-log for RS-GPU playback")
+                   help="verify a probe renderer, select cpu for playback with --flips and --gpu-log, "
+                        "or require Metal draws in each --quality-images test with metal")
     p.add_argument("--rsdx8-png", type=Path, help="save the verified final full-screen Direct3D 8 image")
     p.add_argument("--rshal-flip", action="store_true", help="check two palettes in both window and fullscreen")
     p.add_argument("--rshal-modes", action="store_true",
@@ -2957,9 +2964,9 @@ def options(argv=None, *, training=False):
             p.error(f"{option} requires --display rs-gpu, --llvm-mingw PATH and no Direct3D 8 scene")
         args.expect_size = (1024, 768)
     elif args.rsdx8_renderer != "auto" and not (
-            args.rsdx8_renderer == "cpu" and frame is None and args.flips and args.gpu_log):
+            frame is None and args.flips and args.gpu_log and (args.rsdx8_renderer == "cpu" or args.quality_images)):
         p.error("--renderer requires --rsdx8-fd, --rsdx9-fd or --glide-fd, "
-                "or use --renderer cpu with --flips and --gpu-log for playback")
+                "or --flips and --gpu-log with cpu or with metal and --quality-images")
     elif args.rsdx8_mode or args.rsdx8_png:
         p.error("Direct3D 8 modes and --rsdx8-png require --rsdx8-fd")
     elif args.desktop_16_fd is not None:

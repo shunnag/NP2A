@@ -1104,7 +1104,24 @@ def quality_images():
         else:
             raise AssertionError("resized scene accepted")
         last.write_bytes(expected[-1])
-        save_images(result, shots, log, target)
+        # The second captured scene can fall back entirely while the
+        # other three scenes and the loading screens still use Metal.
+        def partial(first, count):
+            return b"".join(row if i < first else row.replace(
+                f"metal={i*384} direct=0".encode(), f"metal={i*384-count} direct={count}".encode())
+                for i, row in enumerate(events, 1))
+
+        log.write_bytes(partial(6, 384))
+        try:
+            save_images(result, shots, log, target, require_metal=True)
+        except SystemExit as error:
+            assert "No Metal rasterization" in str(error) and "render 6" in str(error)
+            assert not target.exists()
+        else:
+            raise AssertionError("Metal on loading pages masked a CPU-only scene")
+        save_images(result, shots, log, result / "automatic")
+        log.write_bytes(partial(6, 1))
+        save_images(result, shots, log, target, require_metal=True)
         assert sorted(p.name for p in target.iterdir()) == [f"IQ{i:02}.png" for i in range(1, 5)]
         assert [p.read_bytes() for p in sorted(target.iterdir())] == expected
 
@@ -1458,6 +1475,9 @@ with TemporaryDirectory() as folder:
     base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
     iq = log.parent / "iq"
     assert app["options"]([*base_args, "--quality-images", str(iq)]).quality_images == iq
+    for renderer in ("cpu", "metal"):
+        iq_args = [*base_args, "--quality-images", str(iq), "--renderer", renderer]
+        assert app["options"](iq_args).rsdx8_renderer == renderer
     valid_black = log.with_suffix(".black.json")
     assert app["options"]([*base_args, "--black-log", str(valid_black)]).black_log == valid_black
     for cfg in (window_args, ["--disk", str(dummy), "--defaults"]):
