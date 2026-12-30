@@ -13,6 +13,38 @@ import Testing
 
 @MainActor
 struct RendererTests {
+    @Test func sceneSnapshotsUseNativeFlipPixelsAndIgnoreLaterUpdates() throws {
+        let store = FrameStore()
+        func send(_ id: UInt64, _ ends: UInt64, _ byte: UInt8, flip: Bool = true) {
+            let row: [UInt8] = [byte, 2, 3, 0, 99, 99, 99, 99]
+            (row + row).withUnsafeBytes {
+                store.publish(width: 1, height: 2, bytesPerRow: 8, pixels: $0, flip: flip,
+                              renderID: id, sceneEnds: ends)
+            }
+        }
+        send(1, 2, 3)
+        #expect(store.endSceneSnapshots().isEmpty)
+        store.beginSceneSnapshots()
+        send(1, 2, 4)
+        send(0, 0, 5)
+        send(2, 3, 6)
+        send(99, 20, 7, flip: false)
+        send(3, 5, 8)
+        send(4, 6, 9)
+        let shots = store.endSceneSnapshots()
+        #expect(shots.map(\.renderID) == [1, 3])
+        #expect(shots.map(\.sceneEnds) == [2, 5])
+        let first = try #require(shots.first)
+        #expect(first.pixels == Data([4, 2, 3, 0, 4, 2, 3, 0]))
+        #expect(first.pngData() != nil)
+        #expect(shots.last?.pixels.first == 8)
+        send(5, 8, 10)
+        #expect(store.endSceneSnapshots().isEmpty)
+        store.beginSceneSnapshots()
+        for i: UInt64 in 1...12 { send(i, i*2, 11) }
+        #expect(store.endSceneSnapshots().map(\.renderID) == Array(1...8))
+    }
+
     @Test func aTimingIDBelongsToJustOneCompletedFlip() {
         let store = FrameStore()
         let pixels = [UInt8](repeating: 12, count: 4)

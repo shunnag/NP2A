@@ -1718,9 +1718,10 @@ static uint64_t scan_clock(uint32_t *hz, unsigned wait_ns)
 
 static unsigned page_count;
 static uint32_t page_color;
-static void show(void *context, const uint32_t *image, uint32_t width, uint32_t height, uint64_t id)
+static void show(void *context, const uint32_t *image, uint32_t width, uint32_t height,
+                 uint64_t id, uint64_t ends)
 {
-    assert(context == &device && !device.swap.request && !id);
+    assert(context == &device && !device.swap.request && !id && !ends);
     assert(image && width == device.state.width && height == device.state.height);
     assert((image[0] & 0xffffff) == page_color);
     ++page_count;

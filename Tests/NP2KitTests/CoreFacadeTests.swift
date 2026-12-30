@@ -20,7 +20,7 @@ extension BootTests {
     @Suite struct CoreFacadeTests {
         @Test func apiVersion() {
             let expected = Int(NP2A_API_VERSION)
-            #expect(expected == 9) // Per-flip delivery includes the rendered frame identifier.
+            #expect(expected == 10) // Timed flips also carry the cumulative scene count.
             for kind in CoreKind.allCases {
                 #expect(EmulatorCore.apiVersion(kind: kind) == expected)
                 #expect(CoreCatalog(kind).apiVersion == expected)

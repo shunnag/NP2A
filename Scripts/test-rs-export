@@ -580,6 +580,7 @@ def main():
                          "Docs/RS/windows2000-dx8.md", "Docs/RS/windows2000-dx9.md",
                          "Docs/RS/direct3d8-performance.md",
                          "Tests/RS/xmm-moves.inc", "Tests/RS/xmm-words.inc", "Scripts/test-rs-app-win2000",
+                         "Scripts/compare-rs-quality",
                          "Tests/RS/RS2D/XPDM/vertex8.inc", "Tests/RS/RS2D/XPDM/metal8.c",
                          "Sources/NP2Core/rs/voodoo2/combiner8.h",
                          "Sources/NP2Core/rs/voodoo2/lighting8.h", "Sources/NP2Core/rs/voodoo2/shader8.h",

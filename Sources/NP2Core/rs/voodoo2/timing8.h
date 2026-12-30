@@ -125,7 +125,10 @@ static void rs8_display_event(ND2 *d, unsigned event, uint32_t source)
             t->metal.pending_maps, t->metal.first_pending, t->metal.first_map);
     // Synchronous timing output belongs to the interval starting here.
     t->trace += rs_boost_time() - now;
-    if (event == ND2_DISPLAY_FLIP) d->render_id = t->frame;
+    if (event == ND2_DISPLAY_FLIP) {
+        d->render_id = t->frame;
+        d->render_ends = s->ends;
+    }
 }
 
 static void rs8_begin_timing(ND2 *d)

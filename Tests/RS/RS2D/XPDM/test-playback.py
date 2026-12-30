@@ -5,8 +5,10 @@ from pathlib import Path
 import re
 import runpy
 from stat import S_IMODE
+import struct
 import subprocess
 import sys
+import zlib
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
@@ -951,6 +953,120 @@ def event(i):
             f"core_frames={i} outside_ns={i*1000000}\n").encode()
 
 
+def quality_distances():
+    tools = runpy.run_path(str(root / "Scripts/compare-rs-quality"))
+    measure = tools["measure"]
+    row = bytes(65 * 3)
+    observed = bytearray(row)
+    observed[:3] = bytes((16, 1, 2))
+    observed[192:] = bytes((17, 255, 4))
+    y = measure([row, observed], [row, row], 65, 2)
+    assert y["pixels"] == 130 and y["max_channel_error"] == 255
+    assert y["mean_signed_rgb"] == [6/130, 256/130, 33/130]
+    assert y["rgb_mae"] == 295/390 and abs(y["rgb_rmse"]**2 - 65591/390) < 1e-10
+    assert y["pixels_above"] == {str(x): 2 if x < 16 else 1 for x in tools["LEVELS"]}
+    assert y["first_max_xy"] == [64, 1]
+    assert y["worst_64x64"] == {"origin_xy": [64, 0], "above_16": 1}
+    z = measure([row], [row], 65, 1)
+    assert z["max_channel_error"] == 0 and z["first_max_xy"] is None
+    assert z["worst_64x64"] is None and not any(z["pixels_above"].values())
+    for a, b in (([], []), ([row], []), ([row], [row, row]), ([row], [row[1:]])):
+        try:
+            measure(a, b, 65, 1)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("incomplete image accepted")
+    with TemporaryDirectory() as folder:
+        folder = Path(folder)
+        w = 1024
+        prefix = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"
+        for key, marker in (("none", "I_Reference"), ("9x", "A_Reference"), ("capture", "")):
+            h = 832 if marker else 768
+            path = folder / f"IQ02{marker}.png"
+            path.write_bytes(prefix + struct.pack(">IIBB", w, h, 8, 2))
+            def decode(p, width, height):
+                assert p == path and (width, height) == (w, h)
+                yield from range(h)
+            assert list(tools["rows"](folder, 2, key, decode)) == list(range(h-768, h))
+            path.write_bytes(prefix + struct.pack(">IIBB", w, h-1, 8, 2))
+            try:
+                list(tools["rows"](folder, 2, key, decode))
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("incorrect reference height accepted")
+
+
+quality_distances()
+
+
+def quality_images():
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    def sample(index):
+        hdr = struct.pack(">IIBBBBB", 1024, 768, 8, 2, 0, 0, 0)
+        pixels = (b"\0" + bytes([index]) * 3072) * 768
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", hdr) +
+                chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+
+    save_images = app["save_quality_images"]
+    with TemporaryDirectory() as folder:
+        result = Path(folder)
+        log = result / "gpu.log"
+        target = result / "captures"
+        expected = []
+        events, shots, ends = [], [], 0
+        for frame in range(1, 13):
+            multi = frame % 3 != 2
+            ends += 1 + multi
+            events.append(event(frame).replace(f" ends={frame} ".encode(), f" ends={ends} ".encode()))
+            if multi:
+                name = f"scene-{len(shots)+1}.png"
+                shots.append({"render": frame, "ends": ends, "file": name})
+                image = sample(frame)
+                (result / name).write_bytes(image)
+                if frame % 3 == 0:
+                    expected.append(image)
+        trace = b"".join(events)
+        log.write_bytes(trace)
+        for bad in (None, shots[1:], shots[::-1], shots+[shots[-1]],
+                    *([dict(shots[0], **fields)]+shots[1:] for fields in
+                      ({"render": True}, {"render": 2}, {"file": "../scene-1.png"}, {"ends": 1}))):
+            try:
+                save_images(result, bad, log, target)
+            except SystemExit:
+                assert not target.exists()
+            else:
+                raise AssertionError("incomplete or mismatched page list accepted")
+        for data in (trace[:-len(events[-1])], trace.replace(b"replays=0", b"replays=1"),
+                     trace.replace(b"refused=0", b"refused=1")):
+            log.write_bytes(data)
+            try:
+                save_images(result, shots, log, target)
+            except SystemExit:
+                assert not target.exists()
+            else:
+                raise AssertionError("bad quality trace accepted")
+        log.write_bytes(trace)
+        last = result / "scene-8.png"
+        last.write_bytes(expected[-1].replace(b"IHDR\0\0\x04\0", b"IHDR\0\0\x02\0", 1))
+        try:
+            save_images(result, shots, log, target)
+        except SystemExit:
+            assert not target.exists()
+        else:
+            raise AssertionError("resized scene accepted")
+        last.write_bytes(expected[-1])
+        save_images(result, shots, log, target)
+        assert sorted(p.name for p in target.iterdir()) == [f"IQ{i:02}.png" for i in range(1, 5)]
+        assert [p.read_bytes() for p in sorted(target.iterdir())] == expected
+
+
+quality_images()
+
+
 with TemporaryDirectory() as folder:
     log = Path(folder) / "app"
     final = log.with_suffix(".png")
@@ -1295,6 +1411,8 @@ with TemporaryDirectory() as folder:
     dummy.touch()
     window_args = ["--disk", str(dummy), "--display", "rs-gpu"]
     base_args = [*window_args, "--flips", "--gpu-log", str(log.with_suffix(".screen.log"))]
+    iq = log.parent / "iq"
+    assert app["options"]([*base_args, "--quality-images", str(iq)]).quality_images == iq
     valid_black = log.with_suffix(".black.json")
     assert app["options"]([*base_args, "--black-log", str(valid_black)]).black_log == valid_black
     for cfg in (window_args, ["--disk", str(dummy), "--defaults"]):
@@ -1788,6 +1906,7 @@ with TemporaryDirectory() as folder:
         (["--black-log", "a.log"], b"--black-log requires"),
         (["--black-log", str(ordinary)], b"--black-log requires"),
         (["--black-log", str(valid_black), "--compare-app", str(folder)], b"require a single app"),
+        (["--quality-images", folder], b"--quality-images requires"),
         (["--presentation-window"], b"requires --flips and --gpu-log"),
         (["--presentation-window", "--flips"], b"requires --flips and --gpu-log"),
         ([], b"requires --display rs-gpu"),

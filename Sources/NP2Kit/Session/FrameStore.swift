@@ -170,12 +170,29 @@ public final class FrameStore: Sendable {
         var expiration: ContinuousClock.Instant { deadline + desktopGrace }
     }
 
+    /// Native pixels at a timed flip, before a later desktop update
+    /// can replace them. Encode only once the emulation has stopped.
+    public struct SceneSnapshot: Sendable {
+        public let renderID: UInt64
+        public let sceneEnds: UInt64
+        let width: Int
+        let height: Int
+        let pixels: Data
+
+        public func pngData() -> Data? {
+            FrameImage.makeImage(width: width, height: height, bytesPerRow: width * 4,
+                                 data: pixels).flatMap(FrameImage.pngData)
+        }
+    }
+
     private struct Storage {
         var width = 0
         var height = 0
         var bytesPerRow = 0
         var sequence: UInt64 = 0
         var flips: UInt64 = 0
+        var captureAfter: UInt64?
+        var sceneShots: [SceneSnapshot] = []
         var renderID: UInt64 = 0
         // One nominal 60 Hz interval from publication. A renderer
         // waking from a long pause must not flash an old page.
@@ -248,6 +265,25 @@ public final class FrameStore: Sendable {
     /// less often. Do not count this as a renderer upload or a new 3D draw.
     public var flips: UInt64 { storage.withLock { $0.flips } }
 
+    /// Self-test only. Start before a fresh timing trace. Save the
+    /// first eight flips with multiple EndScene calls since the last
+    /// timed frame, up to 1024x768 each (24 MiB total).
+    public func beginSceneSnapshots() {
+        storage.withLock {
+            $0.sceneShots = []
+            $0.captureAfter = 0
+        }
+    }
+
+    public func endSceneSnapshots() -> [SceneSnapshot] {
+        storage.withLock { s in
+            let result = s.sceneShots
+            s.sceneShots = []
+            s.captureAfter = nil
+            return result
+        }
+    }
+
     /// Size of the latest frame in pixels (0 x 0: none yet).
     public var size: (width: Int, height: Int) {
         storage.withLock { ($0.width, $0.height) }
@@ -265,7 +301,8 @@ public final class FrameStore: Sendable {
 
     /// Stores a copy of a frame. Called on the emulation thread.
     func publish(width: Int, height: Int, bytesPerRow: Int, pixels: UnsafeRawBufferPointer,
-                 flip: Bool = false, renderID: UInt64 = 0, trace: FrameWriteTrace? = nil) {
+                 flip: Bool = false, renderID: UInt64 = 0, sceneEnds: UInt64 = 0,
+                 trace: FrameWriteTrace? = nil) {
         guard width > 0, height > 0, width <= Int.max / 4 else { return }
         let rowBytes = width * 4
         guard bytesPerRow >= rowBytes, pixels.count >= rowBytes,
@@ -297,6 +334,16 @@ public final class FrameStore: Sendable {
             s.bytesPerRow = rowBytes
             if flip {
                 s.flips &+= 1
+                if renderID != 0, let last = s.captureAfter {
+                    s.captureAfter = sceneEnds
+                    if sceneEnds > last, sceneEnds - last > 1, s.sceneShots.count < 8,
+                       width <= 1024, height <= 768 {
+                        var data = Data(count: needed)
+                        data.withUnsafeMutableBytes { copy(to: $0) }
+                        s.sceneShots.append(SceneSnapshot(renderID: renderID, sceneEnds: sceneEnds,
+                                                          width: width, height: height, pixels: data))
+                    }
+                }
                 if s.shared != nil { s.deadline = .now + s.hold }
             }
             s.renderID = flip ? renderID : 0

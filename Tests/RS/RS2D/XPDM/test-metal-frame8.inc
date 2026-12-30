@@ -3,7 +3,7 @@ static unsigned frame_events, delivered;
 static uint32_t first_color;
 
 static void present_frame(void *opaque, const uint32_t *pixels, uint32_t width, uint32_t height,
-                          uint64_t render_id)
+                          uint64_t render_id, uint64_t scene_ends)
 {
     ND2 *d = opaque;
     assert(d && d->dirty && !d->fence && !rs8_pending());
@@ -11,6 +11,7 @@ static void present_frame(void *opaque, const uint32_t *pixels, uint32_t width, 
     assert(pixels == (d->state.active == ND2_RGB565 ? d->output : d->pixels + d->scan_base / 4));
     assert(frame_events % 10 == ND2_DISPLAY_FLIP);
     assert(render_id == (delivered ? 0 : UINT64_C(0x100000001)));
+    assert(scene_ends == (delivered ? 0 : UINT64_C(0x200000003)));
     if (!delivered) first_color = pixels[16 * width];
     ++delivered;
 }
@@ -48,6 +49,7 @@ static void frame_event(ND2 *d, unsigned event, uint32_t base)
     if (event == ND2_DISPLAY_FLIP) assert(d->scan_base == base);
     frame_events = frame_events * 10 + event;
     d->render_id = frame_events == 31 ? UINT64_C(0x100000001) : 0;
+    d->render_ends = UINT64_C(0x200000003); // stale on subsequent, untimed pages
 }
 
 static void frame_test(bool wide, unsigned mode)

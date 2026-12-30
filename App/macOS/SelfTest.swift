@@ -83,6 +83,8 @@ enum SelfTest {
                             (seamless 0...65535), FRAME:L[+HOLD] or FRAME:R[+HOLD]
           --shot-every N    write frame-NNNNNN.png every N frames
           --shot-at N       also capture this frame during playback (repeatable)
+          --scene-shots     save up to eight native multi-scene flips after playback
+                            (requires timed RS-GPU flips and --playback-only)
           --sample-rate HZ  start the core at HZ (11025, 22050, 44100, 48000, 88200
                             or 96000; default 44100)
           --switch-rate HZ@FRAME
@@ -138,6 +140,7 @@ enum SelfTest {
         var mouse: MouseScript?
         var shotEvery = 0
         var shotFrames = Set<UInt64>()
+        var sceneShots = false
         var sampleRate: UInt32 = 44100
         var rateSwitch: (rate: UInt32, frame: UInt64)?
         var saveStateFrame: UInt64?
@@ -225,6 +228,8 @@ enum SelfTest {
                 } catch let error as ScriptError {
                     throw ParseError.message("--keys: \(error)")
                 }
+            case "--scene-shots":
+                options.sceneShots = true
             case "--shot-at":
                 guard let n = UInt64(try value(arg)), n > 0, options.shotFrames.insert(n).inserted else {
                     throw ParseError.message("--shot-at needs a distinct positive frame number")
@@ -318,6 +323,11 @@ enum SelfTest {
         }
         if options.playbackOnly && options.machineTypeSwitch {
             throw ParseError.message("--playback-only cannot run the --switch checks")
+        }
+        if options.sceneShots && (!options.playbackOnly || options.coreBench ||
+            ProcessInfo.processInfo.environment["NP2A_RS_FLIPS"] != "1" ||
+            ProcessInfo.processInfo.environment["NP2A_RS_GPU_TIMING"] != "1") {
+            throw ParseError.message("--scene-shots requires playback only and timed RS-GPU flips")
         }
         if !options.shotFrames.isEmpty && (!options.playbackOnly || options.coreBench ||
             options.shotFrames.contains(where: { $0 > UInt64(options.frames) })) {
@@ -764,6 +774,7 @@ enum SelfTest {
         let startFrames = (try? await session.perform { $0.frameCount }) ?? 0
         let startSequence = session.frameStore.sequence
         let startFlips = session.frameStore.flips
+        if options.sceneShots { session.frameStore.beginSceneSnapshots() }
         let samplerTask = Task { @MainActor in
             var lastFrames = startFrames
             var lastTime = playbackClock.now
@@ -942,6 +953,21 @@ enum SelfTest {
         mouse.finish()
         if let script = options.mouse {
             report["mouse"] = ["sent": mouse.sent, "skippedAfterLastFrame": script.steps.count - mouse.sent]
+        }
+        if options.sceneShots {
+            var images: [[String: Any]] = []
+            for (index, scene) in session.frameStore.endSceneSnapshots().enumerated() {
+                let name = "scene-\(index + 1).png"
+                do {
+                    guard let png = scene.pngData() else { throw CocoaError(.fileWriteUnknown) }
+                    try png.write(to: options.output.appending(path: name), options: .withoutOverwriting)
+                    images.append(["file": name, "render": scene.renderID, "ends": scene.sceneEnds])
+                } catch {
+                    failures.append("scene screenshot \(name): \(error.localizedDescription)")
+                }
+            }
+            report["sceneShots"] = images
+            if images.isEmpty { failures.append("no timed multi-scene flips") }
         }
         report["pageFlipsPublished"] = session.frameStore.flips &- startFlips
         report["framesRequested"] = options.frames

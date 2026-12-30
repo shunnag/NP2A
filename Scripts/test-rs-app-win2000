@@ -95,6 +95,46 @@ def save_black_intervals(log, target, required_flips, *, required_pages=0):
     return result
 
 
+def save_quality_images(result, captures, gpu_log, target):
+    """Match the native multi-scene pages to a complete, fresh SE quality run."""
+    timing = runpy.run_path(str(ROOT / "Scripts/report-rs-gpu"))
+    modes = {}
+    try:
+        with gpu_log.open(encoding="ascii") as stream:
+            data = list(timing["load_trace"](timing["observe_modes"](stream, modes)))
+        run = timing["quality_2001"](data, modes)
+    except ValueError as error:
+        raise SystemExit(f"Invalid image quality run: {error}") from error
+    require(not run["refused"] and not run["replays"], "Rejected or replayed draw during image quality run")
+    ids = [i["frame"] for i in run["images"]]
+    markers = [(r["frame"], r["ends"]) for i, r in enumerate(data)
+               if r["ends"] - (data[i-1]["ends"] if i else 0) == 2]
+    require(len(markers) == 8 and [i for i, _ in markers[1::2]] == ids and
+            isinstance(captures, list) and len(captures) == len(markers),
+            "Expected eight scene captures including four loading pages")
+    # Never trust a path supplied by a report. Keep just the four stills,
+    # after checking both numeric identifiers on every boundary.
+    images = []
+    for i, (record, (frame, ends)) in enumerate(zip(captures, markers), 1):
+        filename = f"scene-{i}.png"
+        require(isinstance(record, dict) and type(record.get("render")) is int and type(record.get("ends")) is int
+                and record == {"file": filename, "render": frame, "ends": ends},
+                f"Unexpected scene at boundary {i}")
+        p = result / filename
+        require(p.is_file() and not p.is_symlink() and 33 < p.stat().st_size <= 4 * 1024 * 1024,
+                f"Missing or invalid scene capture {i}")
+        with p.open("rb") as f:
+            require(f.read(25) == b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + struct.pack(">IIB", 1024, 768, 8),
+                    f"Unexpected PNG dimensions at boundary {i}")
+        if i % 2 == 0:
+            images.append(p)
+    target.mkdir(mode=0o700)
+    for index, source in enumerate(images, 1):
+        with (target / f"IQ{index:02}.png").open("xb") as out, source.open("rb") as f:
+            shutil.copyfileobj(f, out)
+    print("Saved four 3DMark2001 SE test images at renders", *ids)
+
+
 def save_timing(log, target, *, cpu_only=False, include_pages=False):
     # Never copy the app log, which can include private paths. Keep both
     # frame and mode records. A broken record must invalidate the result.
@@ -1984,6 +2024,8 @@ def playback(args, binary, path, profile=None):
         cmd += ["--mouse", args.mouse]
     if args.keys:
         cmd += ["--keys", args.keys]
+    if args.quality_images:
+        cmd.append("--scene-shots")
     period = 1000 if args.rshal_flip else 3000 if args.compare_app else args.frames
     if args.compare_app or args.expect_size or args.final_png:
         cmd += ["--shot-every", str(period)]
@@ -2124,6 +2166,8 @@ def playback(args, binary, path, profile=None):
         count = save_timing(path / "log", args.gpu_log, include_pages=bool(args.black_log),
                             cpu_only=args.probe_frame is None and args.rsdx8_renderer == "cpu")
         print(f"RS-GPU presentations: {count}")
+        if args.quality_images:
+            save_quality_images(result, r.get("sceneShots"), args.gpu_log, args.quality_images)
     if args.defaults:
         defaults = r["settingsDefaults"]
         require("rsWindows2000" not in r and defaults["cpuType"] == "RS-CPU (IA-32)" and
@@ -2375,6 +2419,8 @@ def options(argv=None, *, training=False):
     p.add_argument("--presentation-window", action="store_true",
                    help="show the Windows guest on this Mac in a nonactivating MTKView panel for display timing")
     p.add_argument("--black-log", type=Path, help="record black intervals in a new private JSON file with or without page flips")
+    p.add_argument("--quality-images", type=Path,
+                   help="save just the four native 3DMark2001 SE image tests in a new directory")
     p.add_argument("--gpu-log", type=Path, help="save only host timing events for Scripts/report-rs-gpu")
     p.add_argument("--issue", action="store_true", help="enable the experimental RS-CPU instruction costs")
     p.add_argument("--slice", type=int, choices=(1, 4, 16, 64), help="set the single-active-CPU slice experiment")
@@ -2784,6 +2830,9 @@ def options(argv=None, *, training=False):
                                                 "xrgb", "vs", "ps", "vsvb", "psvb", "cube", "cubeaniso", "wrap", "vspec", "fog", "lines", "polygon", "lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod",
                                                 "dynamic", "aa", "aax8", "aas4", "aatex", "aawin", "chain", "modes"):
         p.error("--rsdx8-sw requires a scene with software vertex support")
+    if args.quality_images and (not args.flips or not args.gpu_log or args.probe_frame is not None or
+                                os.path.lexists(args.quality_images) or not args.quality_images.parent.is_dir()):
+        p.error("--quality-images requires --flips, --gpu-log, a new directory and no probe")
     if args.presentation_start is not None and not (args.presentation_window and 0 < args.presentation_start < args.frames):
         p.error("--presentation-start requires --presentation-window and a positive frame before the end")
     if args.presentation_window and not (args.flips and args.gpu_log):
