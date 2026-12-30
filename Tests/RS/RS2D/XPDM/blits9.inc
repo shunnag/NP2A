@@ -330,6 +330,13 @@ static ND2Plane plane9(const Surface8 *s, RS8Rect r)
 static BOOL sync_surface9(Frame *f, DWORD src, DWORD dst)
 {
     const Render *r = &f->target;
+#ifdef RS_XPDM_DEPTH_COPY
+    // Store and reload act on the entire colour/depth binding.
+    // A zero depth address means no depth surface, while page zero
+    // can be a live colour surface after a flip.
+    if (r->depth && r->depth == src) src = r->base;
+    if (r->depth && r->depth == dst) dst = r->base;
+#endif
     if (r->base != src && r->base != dst) return TRUE;
     if (f->dirty) {
         XpdmTarget t = {target_version8(f), sizeof t, XPDM_STORE, target_format9(f, f->fp_target),
@@ -340,6 +347,38 @@ static BOOL sync_surface9(Frame *f, DWORD src, DWORD dst)
     if (r->base == dst) f->reload_target = TRUE;
     return TRUE;
 }
+
+#ifdef RS_XPDM_DEPTH_COPY
+// D3D9 StretchRect can copy entire, equally sampled depth surfaces
+// outside a scene. Every sample plane follows the previous one at
+// the surface pitch. There is no separate resolved depth page.
+static BOOL depth_span9(const Surface8 *s, unsigned n, unsigned step)
+{
+    return !s->plain && !s->alpha && !s->yuv && !s->fp && !s->sample_base &&
+           heap_valid(s->base, s->width, s->height, s->pitch, step) &&
+           n * s->pitch * s->height <= VRAM - s->base;
+}
+
+static BOOL depth_copy9(Frame *f, const Surface8 *dst, const BYTE *p)
+{
+    const Surface8 *src = surface8(f, wide(p));
+    RS8Rect a, b;
+    if (f->inside || f->recording || !src || src->depth != dst->depth ||
+        src->sample_type != dst->sample_type || wide(p+20) || wide(p+44) || wide(p+48) ||
+        src->width != dst->width || src->height != dst->height ||
+        !crop9(&a, p+4, src->width, src->height) || !crop9(&b, p+28, dst->width, dst->height) ||
+        a.left || a.top || a.right != src->width || a.bottom != src->height ||
+        b.left || b.top || b.right != dst->width || b.bottom != dst->height) return FALSE;
+    unsigned n = src->sample_type ? xpdm_sample_count(src->sample_type) : 1;
+    unsigned step = src->depth == SURFACE_D16 ? 2 : 4;
+    if (!n || !depth_span9(src, n, step) || !depth_span9(dst, n, step) ||
+        (src->base < dst->base + dst->pitch * dst->height * n &&
+         dst->base < src->base + src->pitch * src->height * n)) return FALSE;
+    ND2Rect q = {ND2_RECT_DEPTH, sizeof q, ND2_RECT_COPY, step * 8, dst->width, dst->height,
+                 n, plane9(dst,b), plane9(src,a)};
+    return sync_surface9(f, src->base, dst->base) && rectangle9(&q);
+}
+#endif
 
 // After a flip the resolved page and the sample allocation need not
 // be adjacent. Check all planes before the first write.
@@ -376,6 +415,9 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
     const BYTE *out = op == FILL9 ? p : p+24;
     Surface8 *dst = surface8(f, wide(out));
     RS8Rect a, b;
+#ifdef RS_XPDM_DEPTH_COPY
+    if (dst && dst->depth) return op == BLT9 && depth_copy9(f, dst, p);
+#endif
     if (!dst || dst->depth || dst->yuv || !crop9(&b, out+4, dst->width, dst->height)) return FALSE;
     unsigned w = b.right-b.left, h = b.bottom-b.top;
     ND2Rect q = {ND2_RECT_VERSION, sizeof q, ND2_RECT_FILL, f->target.rgb565 ? 16u : 32u,

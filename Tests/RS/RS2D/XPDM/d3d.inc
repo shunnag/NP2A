@@ -17,6 +17,24 @@ static DWORD depth_surface8(const DDPIXELFORMAT *format)
 
 static BOOL rectangle9(const ND2Rect *q)
 {
+#ifdef RS_XPDM_DDI9
+    if (q->version == ND2_RECT_DEPTH &&
+        !nd2_features5(primary->registers[ND2_GPU_FEATURES5 / 4], ND2_DEPTH_COPY)) {
+        // The runtime does not ask for a capability before sending a
+        // depth copy. Older hosts can use the same validated heap rows.
+        DWORD scan = primary->registers[ND2_SCAN / 4];
+        unsigned rows = q->height * q->color, size = primary->pitch * primary->height;
+        if (!primary->bits || size > VRAM || scan > VRAM - size ||
+            (q->source.base < scan + size && q->source.base + rows*q->source.pitch > scan) ||
+            (q->target.base < scan + size && q->target.base + rows*q->target.pitch > scan))
+            return FALSE;
+        BYTE *ram = (BYTE *)primary->bits;
+        for (unsigned y = 0; y < rows; ++y)
+            vertex_copy8(ram + q->target.base + y*q->target.pitch,
+                         ram + q->source.base + y*q->source.pitch, q->width*(q->bits/8));
+        return TRUE;
+    }
+#endif
     return packet8(primary->registers, ND2_RECT, q);
 }
 

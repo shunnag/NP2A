@@ -89,7 +89,7 @@ static ND2Rect last_rect9;
 static unsigned rect_count9;
 static BOOL rectangle9(const ND2Rect *q)
 {
-    assert(q->size == sizeof *q && (q->version == ND2_RECT_VERSION || nd2_rect_yuv(q->version)));
+    assert(q->size == sizeof *q && (q->version == ND2_RECT_VERSION || q->version == ND2_RECT_DEPTH || nd2_rect_yuv(q->version)));
     last_rect9 = *q;
     ++rect_count9;
     return TRUE;
@@ -105,10 +105,84 @@ static BOOL transfer9(const Upload9 *copy, unsigned levels)
     return !fail_upload9;
 }
 
+// The display format can differ from the depth element size. Exercise
+// both copy directions with a dirty target and padded sample planes.
+static void test_depth_blits9(void)
+{
+    static Frame f;
+    enum { C = FB_SIZE, A = 2*FB_SIZE, B = A + 65536, W = 32, H = 24 };
+    static const DWORD types[] = {0, 1, 2, 4, 0x21};
+    for (unsigned align = 0; align < 4; ++align)
+    for (unsigned fmt = SURFACE_D16; fmt <= SURFACE_D24X4S4; ++fmt)
+    for (unsigned i = 0; i < sizeof types / sizeof *types; ++i) {
+        unsigned step = fmt == SURFACE_D16 ? 2 : 4, n = i ? xpdm_sample_count(types[i]) : 1;
+        memset(&f, 0, sizeof f);
+        f.d24s8 = f.d24x4s4 = TRUE;
+        f.handle = 7;
+        f.zHandle = 8;
+        f.target.base = C;
+        f.target.rgb565 = align & 1;
+        f.target.pitch = W*(f.target.rgb565 ? 2 : 4);
+        f.target.depth = A;
+        f.target.zPitch = W*step + 4;
+        f.target.draw.width = W;
+        f.target.draw.height = H;
+        f.packed_depth = fmt == SURFACE_D16 ? 0 : fmt;
+        if (i) f.sampling = (Samples8){types[i], C+65536, H};
+        attach_initial8(&f);
+        assert(keep_surface8(&f, 9, B, W*step+8, W, H, fmt));
+        Surface8 *dst = surface8(&f, 9);
+        dst->sample_type = types[i];
+        DWORD blit[] = {0x10051, 8,0,0,W,H,0, 9,0,0,W,H,0, 0};
+#define DEPTH9() block_send8(&f, blit, sizeof blit, align)
+        f.dirty = TRUE;
+        f.reload_target = FALSE;
+        rect_count9 = stores = 0;
+        for (unsigned j = 0; j < sizeof blit; ++j)
+            assert(!block_send8(&f, blit, j, align));
+        for (unsigned j = 1; j < sizeof blit / sizeof *blit; ++j) {
+            blit[j] ^= 1;
+            assert(!DEPTH9());
+            blit[j] ^= 1;
+        }
+        f.inside = TRUE;
+        assert(!DEPTH9());
+        f.inside = FALSE;
+        dst->base = A + n*H*f.target.zPitch - 4;
+        assert(!DEPTH9());
+        dst->base = VRAM - n*H*dst->pitch + 4;
+        assert(!DEPTH9());
+        dst->base = B;
+        dst->depth = fmt == SURFACE_D24S8 ? SURFACE_D24X8 : SURFACE_D24S8;
+        assert(!DEPTH9());
+        dst->depth = fmt;
+        dst->sample_type = i ? 0 : 2;
+        assert(!DEPTH9());
+        dst->sample_type = types[i];
+        assert(!stores && !rect_count9 && f.dirty && !f.reload_target);
+        reject_exchange = XPDM_STORE;
+        assert(!DEPTH9() && f.dirty && !rect_count9 && !f.reload_target);
+        reject_exchange = 0;
+        assert(DEPTH9() && !f.dirty && !f.reload_target && stores == 2 && rect_count9 == 1);
+        assert(last_rect9.version == ND2_RECT_DEPTH && last_rect9.operation == ND2_RECT_COPY &&
+               last_rect9.bits == step*8 && last_rect9.color == n &&
+               last_rect9.source.base == A && last_rect9.source.pitch == f.target.zPitch &&
+               last_rect9.target.base == B && last_rect9.target.pitch == dst->pitch);
+        blit[1] = 9;
+        blit[7] = 8;
+        f.dirty = TRUE;
+        assert(DEPTH9() && !f.dirty && f.reload_target && stores == 3 && rect_count9 == 2);
+        assert(last_rect9.target.base == A && last_rect9.source.base == B);
+#undef DEPTH9
+    }
+    stores = rect_count9 = 0;
+}
+
 static void test_blits9(void)
 {
     static Frame f;
     enum { VID = 3*FB_SIZE, SYS = 0x00500000 };
+    test_depth_blits9();
     DWORD local, other;
     for (unsigned a = 0; a < 4; ++a) {
         memset(&f, 0, sizeof f);
