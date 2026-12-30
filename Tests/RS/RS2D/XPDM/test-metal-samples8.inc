@@ -2,8 +2,8 @@
 // private plane, before the display resolve can hide a discrepancy.
 // Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
 // Independent offsets in units of 1/256 pixel for the coverage oracle.
-static const int dx8[] = {64,-64, -32,96,-96,32, -85,0,85,-85,0,85,-85,0,85};
-static const int dy8[] = {64,-64, -96,-32,32,96, -85,-85,-85,0,0,0,85,85,85};
+static const int dx8[] = {64,-64, -32,96,-96,32, -80,0,80,-80,0,80,-80,0,80};
+static const int dy8[] = {64,-64, -96,-32,32,96, -80,-80,-80,0,0,0,80,80,80};
 static unsigned origin8(unsigned n) { return n == 2 ? 0 : n == 4 ? 2 : 6; }
 
 // Two translucent passes on the same destination. Multiplication

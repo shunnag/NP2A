@@ -445,7 +445,7 @@ static bool rs8_enqueue_reserved(const RS8Target *r, const RS8Vertex *vertices, 
         x1 = (int)q->width;
         y1 = (int)q->height;
     } else for (unsigned i = 0; i < q->count; ++i) {
-        int radius = r->aa && !(r->aa & RS8_AA_CENTER) ? (r->aa & RS8_AA2 ? 64 : r->aa & RS8_AA9 ? 85 : 96) : 0;
+        int radius = r->aa && !(r->aa & RS8_AA_CENTER) ? (r->aa & RS8_AA2 ? 64 : r->aa & RS8_AA9 ? 80 : 96) : 0;
         if (!rs8_bounds(q, vertices + 3*i, radius, rs8_batch + i, &refs, &x0, &y0, &x1, &y1)) return false;
         covered += rs8_batch[i].area;
     }

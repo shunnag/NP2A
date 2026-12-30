@@ -59,7 +59,7 @@ static void pixel_centroid(unsigned n, unsigned mask, bool replay, bool compute,
     assert(!rs8_pending());
     for (unsigned i=0; i<n; ++i) {
         RS8View c = rs8_sample_view(cpu.view[0],i), g = rs8_sample_view(gpu.view[0],i);
-        const int offsets[] = {64,-64,-32,96,-96,32,-85,0,85,-85,0,85,-85,0,85};
+        const int offsets[] = {64,-64,-32,96,-96,32,-80,0,80,-80,0,80,-80,0,80};
         unsigned start = n == 2 ? 0 : n == 4 ? 2 : 6;
         for (unsigned x=32; x<=34; ++x) {
             unsigned at = 16*c.stride+x, expected = 0, depth = 0;

@@ -8,16 +8,16 @@ typedef float RS8Weights __attribute__((ext_vector_type(4)));
 RS8_SAMPLE_CODE(
 // Offset from the D3D integer pixel centre in 1/256 pixel units.
 // A diagonal pair, a rotated grid and a regular 3 by 3 grid. Shared edges
-// keep the top-left rule. Thirds round to 85 on the 1/256 grid.
+// keep the top-left rule. Round thirds to the nearest 1/16 pixel (5/16).
 typedef struct { int x, y; } RS8Offset;
 static inline RS8Offset rs8_offset(unsigned position)
 {
     const RS8Offset pattern[16] = {
         {0, 0}, {64, 64}, {-64, -64},
         {-32, -96}, {96, -32}, {-96, 32}, {32, 96},
-        {-85, -85}, {0, -85}, {85, -85},
-        {-85,   0}, {0,   0}, {85,   0},
-        {-85,  85}, {0,  85}, {85,  85}
+        {-80, -80}, {0, -80}, {80, -80},
+        {-80,   0}, {0,   0}, {80,   0},
+        {-80,  80}, {0,  80}, {80,  80}
     };
     return pattern[position & 15];
 }

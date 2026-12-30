@@ -162,6 +162,19 @@ static void check_samples8(ND2 *d)
                 uint32_t *mem = i < 3 ? d->pixels : (uint32_t *)d->banks9->data[i/3 - 1];
                 assert(mem[(m.color + 320*(i%3))/4 + 44] == (i % 3 + i / 3 < 2 ? 0xffffffu : 0));
             }
+            // Both the top and the left edge are inclusive. Moving the corner
+            // between the two outer taps admits first nine samples, then one.
+            for (unsigned side = 0; side < 2; ++side) {
+                float edge = 2.f + (side ? 5.f : -5.f) / 16.f;
+                v[0].x = v[2].x = v[0].y = v[1].y = edge;
+                memcpy(vm->pages[1] + 0x201, v, sizeof v);
+                assert(issue8(d, &q, RS8_CLEAR | aa) == ND2_OK);
+                assert(sample_draw8(d, q, draw, all) == ND2_OK);
+                assert(samples_request(d, XPDM_STORE, m) == ND2_OK);
+                assert(d->pixels[m.target.base / 4 + 22] == (side ? 0x1c1c1cu : 0xffffffu));
+            }
+            v[0].x = v[2].x = v[0].y = v[1].y = -.5f;
+            memcpy(vm->pages[1] + 0x201, v, sizeof v);
         }
     }
     for (unsigned wide = 0; wide < 2; ++wide) for (unsigned pattern = 0; pattern < 3; ++pattern) {
