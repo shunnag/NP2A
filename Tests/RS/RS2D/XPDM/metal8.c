@@ -1784,19 +1784,19 @@ int main(void)
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
     for (unsigned mask = 0; mask < 16; ++mask)
-        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, false);
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, BAND_UNIT);
     puts("RS-GPU 1/16 edge ownership, D16 and texture coordinates, 1277952 samples exact");
     rs8_configure_raster("legacy", NULL, NULL, NULL);
     for (unsigned mask = 0; mask < 16; ++mask)
-        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, false);
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, BAND_UNIT);
     for (unsigned mask = 0; mask < 8; ++mask)
-        mesh_band_edges(mask & 1, mask & 2, mask & 4, true, true);
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, true, BAND_MATRIX);
     for (unsigned mask = 0; mask < 16; ++mask)
         mesh_guard_grid(mask & 1, mask & 2, mask & 4, mask & 8);
     puts("RS-GPU legacy guard band, 262144 pixels exact on Metal and replay");
     rs8_configure_raster("legacy", "8", NULL, NULL);
     for (unsigned mask = 0; mask < 16; ++mask)
-        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, false);
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, BAND_UNIT);
     rs8_configure_raster(NULL, NULL, NULL, NULL);
     puts("RS-GPU legacy 1/16 midpoint ties, perspective and 1/256 override, 2523136 samples exact");
     rs8_four_bit_grid = false;
@@ -1804,7 +1804,7 @@ int main(void)
         mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
     puts("RS-GPU subpixel ramps, 131072 D16 values + 131072 texture samples exact on Metal and replay");
     for (unsigned mask = 0; mask < 16; ++mask)
-        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, false);
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, BAND_UNIT);
     puts("RS-GPU 1/256 edge ownership, 1015808 indexed and projected samples exact on Metal and replay");
     for (unsigned mask = 0; mask < 8; ++mask) mesh_constant_depth(mask & 1, mask & 2, mask & 4);
     for (unsigned overlay = 0; overlay < 2; ++overlay) {
@@ -2134,6 +2134,13 @@ int main(void)
     geometry_test(0, 1, true, true, FORMATS);
     extern unsigned rs8_metal_projected_formats(void);
     assert(rs8_metal_projected_formats() == 15);
+    // This VS/PS combination also exercises a specialized pipeline.
+    // Run it after the cold-cache checks above.
+    rs8_configure_raster("legacy", NULL, NULL, NULL);
+    for (unsigned mask = 0; mask < 8; ++mask)
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, true, BAND_SHADER);
+    puts("RS-GPU legacy viewport with VS and PS, 491520 pixels exact on Metal and replay");
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
     line_long_strip();
     for (unsigned path=0; path<3; ++path) line_texture_grid(path);
     puts("RS-GPU smooth lines: 64 textured stripes, alpha test, affine and projected mip levels OK");

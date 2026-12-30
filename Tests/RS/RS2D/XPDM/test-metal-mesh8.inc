@@ -1713,12 +1713,56 @@ static void mesh_target_alpha(void)
 // an integer centre. Each band has a distinct constant colour. With a
 // 480 pixel viewport, compute offsets relative to the centre so adding
 // 1 to NDC before scaling would place five edges on the wrong side.
-static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool centred, bool perspective)
+// A vertex shader passes through XYZ and color, replacing W with the
+// measured clip distance. Keep the same PS on the indexed and expanded
+// paths so either one can be replayed after the source is overwritten.
+static RS8View mesh_band_shader(ND2 *d, RS8Packet *q, const RS8Transform *t, float w,
+                                 bool projected, bool recovery)
+{
+    uint8_t *input = d->context;
+    RS8VSCode *vs = (RS8VSCode *)(input + 0xf0000);
+    *vs = (RS8VSCode){.input = {3, (12 << 8) | 5}, .size = 9, .code = {
+        1, 0xc0070000, 0x90e40000, 1, 0xc0080000, 0xa0ff0000, 1, 0xd00f0000, 0x90e40001}};
+    *(RS8Vec *)(input + 0xf1000) = (RS8Vec)w;
+    RS8PSCode mov = {.size = 3, .code = {1, 0x800f0000, 0x90e40000}};
+    RS8PSState ps = {0};
+    assert(rs8_ps_decode(&ps.program, &mov));
+    RS8PSDraw call = {0};
+    call.vertex.triple.env.dual.model.tl = *t;
+    call.vertex.binding = (RS8VSBinding){.program=0x1f0000, .constants=0x1f1000, .layers=1};
+    q->op = RS8_PS_DRAW;
+    q->style.shade = 2;
+    RS8Target target;
+    RS8Stats before = rs8_stats;
+    assert(rs8_target(&target, NULL, 1, d, q));
+    if (projected) {
+        RS8PSBatch batch = {.budget=RS8_AREA_LIMIT};
+        assert(rs8_ps_geometry(d, q, &call, &ps, &batch, NULL));
+        assert(batch.visible == q->count && rs8_ps_enqueue(&target, &ps, &batch));
+        free(batch.position);
+        free(batch.face);
+        fail = recovery;
+    } else {
+        mesh_error = recovery;
+        assert(rs8_mesh_program(d, &target, t, &call.vertex.binding, &ps));
+    }
+    memset(input, 0xcc, MESH8_DATA);
+    rs8_flush();
+    fail = mesh_error = false;
+    assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + recovery);
+    assert(rs8_stats.metal == before.metal + (recovery ? 0 : q->count));
+    return target.view[0];
+}
+
+enum BandTransform { BAND_UNIT, BAND_MATRIX, BAND_SHADER };
+static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool centred,
+                            enum BandTransform transform)
 {
     typedef struct { float x, y, z; uint32_t color; } Vertex;
     const unsigned N = centred ? 120 : 128, W = 4*N, H = 128;
     // Measured clip.w and RHW. At W=480, scaling before the divide
     // changes the owner at 14 horizontal and 3 vertical boundaries.
+    bool perspective = transform != BAND_UNIT;
     float clip_w = perspective ? 0x1.620886p+3f : 1.f;
     double reciprocal = perspective ? 0x1.72399ep-4 : 1.;
     bool previous[128];
@@ -1754,8 +1798,9 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
                 if (rs8_legacy_profile && rs8_four_bit_grid) {
                     // Integer centres are even on the 1/16-pixel grid.
                     double span = (float)((double)clip_w + (vertical ? -(double)u : (double)u));
-                    double pixels = (float)(span * (.5 * W));
-                    double offset = (float)(pixels * reciprocal);
+                    bool shader = transform == BAND_SHADER;
+                    double first = (float)(span * (shader ? reciprocal : .5 * W));
+                    double offset = (float)(first * (shader ? .5 * W : reciprocal));
                     float edge = vertical ? (float)(W - offset) : (float)(offset + 1.e-6f);
                     previous[i] = edge > 4*i + 1./32.;
                 }
@@ -1766,7 +1811,8 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
         *ix++ = j; *ix++ = j+1; *ix++ = j+2;
         *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
     }
-    RS8View view = mesh_ramp_draw(&d, &q, &t, recovery);
+    RS8View view = transform == BAND_SHADER ? mesh_band_shader(&d, &q, &t, clip_w, projected, recovery)
+                                             : mesh_ramp_draw(&d, &q, &t, recovery);
     unsigned errors = 0;
     for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
         unsigned k = vertical ? y : x, band = k / 4;

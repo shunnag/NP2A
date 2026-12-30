@@ -467,6 +467,9 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
     if (program) {
         if (!rs8_viewport(&ctx, &dual->model.tl, q) ||
             (!saved && !rs8_vs_open(d, &state->binding, q->stride, &vs, &vs20))) return false;
+        // Projection and guard-band endpoints must use the same operation
+        // order as an indexed VS draw, including replay from saved data.
+        ctx.program = saved ? saved->program : &vs;
         batch->vs20 = !saved && vs.extended;
         if (ps->model20 == 2 && (!batch->vs20 ||
             !rs8_vs30_link(&vs20, &((const RS8PS20State *)ps)->input))) return false;
@@ -509,8 +512,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                 RS8Clip *p = cache + slot;
                 attrs[slot] = (RS8PSUV){0};
                 if (program) {
-                    if (!rs8_vs_attributes(saved ? saved->program : &vs, src, p,
-                                           q->style.fog, attrs + slot)) goto fail;
+                    if (!rs8_vs_attributes(ctx.program, src, p, q->style.fog, attrs + slot)) goto fail;
                 } else {
                     if (!rs8_attributes(&ctx, src, p, attrs + slot)) goto fail;
                     if (!ctx.lit && !(q->fvf & 128)) p->secondary.xyz = 0.f;
