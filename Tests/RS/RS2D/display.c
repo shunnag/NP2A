@@ -30,7 +30,7 @@ typedef struct {
     BOOL cube_anisotropy;
     BOOL coordinate_wrap;
 #ifdef RS_XPDM_DDI9
-    BOOL volume_anisotropy, wrap_sm3, fixed8, packed_rgb, srgb_channels, front8888, glide_z24;
+    BOOL volume_anisotropy, wrap_sm3, fixed8, packed_rgb, srgb_channels, front8888, glide_z24, glide_prefog;
 #endif
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
     BOOL multisample, texture4k, projected, sm3, lines, polygon_fill, smooth_lines, float_textures, fp_targets, independent_bits;
@@ -327,7 +327,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_TRIPLE_QUERY && escape != RS8_GLIDE_TMU_QUERY &&
 #ifdef RS_XPDM_DDI9
                 escape != RS8_GLIDE_8888_QUERY && escape != RS8_GLIDE_8888_ACTIVE &&
-                escape != RS8_GLIDE_Z24_QUERY &&
+                escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
 #endif
                 escape != RS8_GLIDE_COMBINE_QUERY &&
                 escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY &&
@@ -342,15 +342,22 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
     // Read-only discovery. Activation must arrive in the owner's
     // command stream, never through the shared desktop DC.
-    if (escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE || escape == RS8_GLIDE_Z24_QUERY) {
+    if (escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
+        escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY) {
         BOOL ok = enabled && primary->front8888 && queue_supported(primary) &&
                   rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         if (escape == RS8_GLIDE_8888_ACTIVE)
             ok = ok && owner && !owner->failed && owner->glide_rgba;
-        BOOL wide = escape == RS8_GLIDE_Z24_QUERY;
-        if (wide) ok = ok && primary->glide_z24;
+        ULONG reply = RS8_GLIDE_8888_REPLY;
+        if (escape == RS8_GLIDE_Z24_QUERY) {
+            ok = ok && primary->glide_z24;
+            reply = RS8_GLIDE_Z24_REPLY;
+        } else if (escape == RS8_GLIDE_PREFOG_QUERY) {
+            ok = ok && primary->glide_prefog;
+            reply = RS8_GLIDE_PREFOG_REPLY;
+        }
         EngReleaseSemaphore(lock);
-        return ok ? (wide ? RS8_GLIDE_Z24_REPLY : RS8_GLIDE_8888_REPLY) : 0;
+        return ok ? reply : 0;
     }
 #endif
     if (stipple) {

@@ -613,6 +613,13 @@ static void test_ps9(void)
         f.glide_z24 = TRUE;
         assert(PS9(0x10008, 57, ctl));
         assert(f.glide_control == ctl && f.stencil_state.reference == 0x53);
+        assert(PS9(0x10008, 57, ctl | RS8_GLIDE_PREFOG_BIT));
+        assert(!f.glide_control && f.stencil_state.reference == 0x53);
+        f.glide_prefog = TRUE;
+        assert(PS9(0x10008, 57, ctl | RS8_GLIDE_PREFOG_BIT));
+        assert(f.glide_control == (ctl | RS8_GLIDE_PREFOG_BIT) && f.stencil_state.reference == 0x53);
+        assert(PS9(0x10008, 57, ctl));
+        f.glide_prefog = FALSE;
         f.color_write = 15;
         f.packet.style.blend = 1;
         assert(PS9(0x10034, 4, 0, 1));
@@ -734,6 +741,26 @@ static void test_ps9(void)
     assert(f.packet.op == (RS8_PS14_DRAW | RS8_GLIDE_FOG));
     assert(sent_style.fog == (2 | RS8_GLIDE_ADD2) && sent_style.bias == 65531 &&
            sent_style.z == RS8_GLIDE_Z + 2 && sent_style.stage.color == descriptor);
+#ifdef RS_XPDM_GLIDE_8888
+    {
+        Frame previous = f;
+        f.glide_chain32 = f.glide_rgba = f.glide_z24 = f.glide_prefog = TRUE;
+        f.output9 = f.argb = TRUE;
+        f.target.rgb565 = FALSE;
+        f.color_write = 7;
+        DWORD c = rs8_glide_control(0x5a, 0x2a0000, 1, 2, 1);
+        assert(PS9(0x10008, 27, 1, 0x10008, 19, 2, 0x10008, 20, 3, 0x10008, 57, c | RS8_GLIDE_PREFOG_BIT));
+        assert(PS9(0x10034, 4, 0, 1));
+        assert(sent_style.fog == (2 | RS8_GLIDE_ADD2 | RS8_FOG_PREFOG));
+        assert(sent_style.destination == 3 && f.packet.style.fog == 1 &&
+               (f.packet.op & (RS8_OUTPUT9 | RS8_ARGB)) == (RS8_OUTPUT9 | RS8_ARGB));
+        assert(PS9(0x10008, 20, 2, 0x10034, 4, 0, 1));
+        assert(sent_style.fog == (2 | RS8_GLIDE_ADD2));
+        assert(PS9(0x10008, 20, 3, 0x10008, 57, c, 0x10034, 4, 0, 1));
+        assert(sent_style.fog == (2 | RS8_GLIDE_ADD2));
+        f = previous;
+    }
+#endif
     f.target.rgb565 = TRUE;
     for (unsigned i = 1; i <= 2; ++i) {
         DWORD packed = rs8_glide_dither_tag(ft, i);

@@ -333,8 +333,10 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     }
     case 57: case 58: case 59: {
 #ifdef RS_XPDM_GLIDE_8888
-        if (id == 57 && f->glide_rgba && f->glide_z24 &&
-            !scalar_state8(f, &f->glide_control, rs8_glide_control_valid(value) ? value : 0)) return FALSE;
+        if (id == 57 && f->glide_rgba && f->glide_z24) {
+            DWORD base = f->glide_prefog ? value & ~RS8_GLIDE_PREFOG_BIT : value;
+            if (!scalar_state8(f, &f->glide_control, rs8_glide_control_valid(base) ? value : 0)) return FALSE;
+        }
 #endif
         RS8Depth9 *ds = &f->stencil_state;
         unsigned *field = id == 57 ? &ds->reference : id == 58 ? &ds->read_mask : &ds->write_mask;
@@ -818,7 +820,10 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
 #ifdef RS_XPDM_GLIDE_8888
     DWORD control = f->glide_rgba && f->glide_z24 && !f->target.rgb565 && !user && !multi && !fp &&
                     !f->sampling.type && !f->srgb_write ? f->glide_control : 0;
-    if (control && q->style.blend && (f->color_write & 8))
+    // The pre-fog factor also needs OUTPUT9 when alpha writes are masked.
+    BOOL prefog = (control & RS8_GLIDE_PREFOG_BIT) && q->style.blend &&
+                  q->style.destination == 3 && q->style.source <= 11;
+    if (control && q->style.blend && ((f->color_write & 8) || prefog))
         channels = (channels & 255) | rs8_alpha_channels(1 + ((control >> 14) & 3),
                                                         1 + ((control >> 11) & 7), 1 + ((control >> 8) & 7));
 #endif
@@ -915,6 +920,9 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         // display escape nor application memory contains a driver pointer.
         op |= RS8_GLIDE_FOG;
         q->style.fog = fog;
+#ifdef RS_XPDM_GLIDE_8888
+        if (prefog && (op & RS8_OUTPUT9) && (op & RS8_ARGB)) q->style.fog |= RS8_FOG_PREFOG;
+#endif
         q->fog_table = 0;
         if ((fog & 3) == 2) {
             for (unsigned j = 0; j < 32; ++j)
