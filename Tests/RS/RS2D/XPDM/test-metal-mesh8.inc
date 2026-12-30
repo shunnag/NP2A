@@ -774,6 +774,65 @@ static void mesh_perspective(unsigned cell, bool recovery, unsigned shade)
     free(d.gpu);
 }
 
+// Half-byte colours from fixed lighting, a VS 1.1 constant or vertex fog.
+// The four original vertices are shared by both triangles. Recovery
+// must reproduce the same endpoints after the input has been reused.
+static void mesh_vertex_bytes(bool legacy, bool replay)
+{
+    enum { W = 64 };
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    rs8_configure_raster(legacy ? "legacy" : "standard", NULL, NULL, NULL);
+    RS8Packet q = {.version = RS8_VERSION_XRGB, .cards = 1, .size = sizeof q,
+        .width = W, .height = W, .vertices = 0x100000, .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 192, .stride = 24, .bytes = 96,
+        .style = {.cull = 1, .shade = 2, .stage = {.color = 1, .alpha = 1}}};
+    RS8VSBinding bind = {.program = 0x1f0000, .constants = 0x1f1000, .layers = 1};
+    RS8Transform t = {.width = W, .height = W, .far_z = 0x3f800000, .lighting = 1,
+                      .fog_mode = 3, .fog_end = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i) t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    for (unsigned mode = 0; mode < 4; ++mode) {
+        bool vs = mode & 1, fog = mode & 2;
+        q.op = vs ? RS8_VS_DRAW : RS8_MODEL;
+        q.fvf = vs ? 3 : 0x12;
+        q.style.fog = fog;
+        for (unsigned j = 0; j < 4; ++j) {
+            float pos[] = {j & 1 ? 1 : -1, j & 2 ? -1 : 1, .5f, 0, 0, -1};
+            memcpy(input + j*q.stride, pos, sizeof pos);
+        }
+        uint16_t ix[192*3] = {0,1,2,2,1,3};
+        memcpy(input + 0x10000, ix, sizeof ix);
+        RS8Vec color = fog ? (RS8Vec)1.f : (RS8Vec){.5f,.25f,.75f,1};
+        memcpy(t.surface.emissive, &color, sizeof color);
+        t.surface.diffuse[3] = 0x3f800000;
+        RS8VSCode *p = (RS8VSCode *)(input + 0xf0000);
+        *p = (RS8VSCode){.input = {3}, .size = 9, .code = {
+            1, 0xc00f0000, 0x90e40000, 1, 0xd00f0000, 0xa0e40000, 1, 0xc0010001, 0x90aa0000}};
+        memcpy(input + 0xf1000, &color, sizeof color);
+        RS8Target r;
+        assert(rs8_target(&r, NULL, 1, &d, &q));
+        RS8View v = r.view[0];
+        memset(v.xrgb, 0, W*v.stride*4);
+        RS8Stats before = rs8_stats;
+        mesh_error = replay;
+        assert(rs8_mesh_triangles(&d, &r, &t, vs ? &bind : NULL));
+        memset(input, 0xcc, MESH8_DATA);
+        rs8_flush();
+        mesh_error = false;
+        assert(rs8_stats.refused == before.refused && rs8_stats.replays == before.replays + replay);
+        assert(rs8_stats.metal == before.metal + (replay ? 0 : q.count));
+        unsigned expected = fog ? (legacy ? 0x7f7f7f : 0x808080) : (legacy ? 0x7f3fbf : 0x8040bf);
+        for (unsigned y = 0; y < W; ++y) for (unsigned x = 0; x < W; ++x)
+            assert(v.xrgb[y*v.stride + x] == expected);
+    }
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
+    free(input);
+    free(d.pixels);
+    free(d.gpu);
+}
+
 // Keep the last packed field flush with the end of the vertex. Force
 // the indexed Metal path and overwrite the guest bytes before recovery.
 static void mesh_packed_inputs(bool replay)

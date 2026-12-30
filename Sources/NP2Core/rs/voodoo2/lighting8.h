@@ -395,6 +395,15 @@ static unsigned rs8_outside(RS8Vec p)
 // A non-finite shader position invalidates any primitive that refers to it.
 enum { RS8_CLIP_NONFINITE = 1u << 7, RS8_CUT_COVERAGE = 1u << 23,
        RS8_EDGE_SHIFT = 24, RS8_EDGE_MASK = 7u << RS8_EDGE_SHIFT };
+// Quantize generated vertex colours once, before clipping, as on a
+// byte-colour vertex output. Subsequent intersections still interpolate
+// between the endpoints. All 256 input D3DCOLOR values are fixed points.
+static inline RS8Color rs8_vertex_bytes(RS8Color c)
+{
+    RS8Lanes bytes = __builtin_convertvector(rs8_normalize(c) * 255.f, RS8Lanes);
+    return __builtin_convertvector(bytes, RS8Color) * (1.f / 255.f);
+}
+
 #include "vertex_program8.h"
 
 static bool rs8_camera(RS8Context *c, const RS8Transform *t, const RS8Packet *q,
@@ -527,6 +536,11 @@ static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, 
             if (!isfinite(fog)) return false;
             o->fog = fog;
         } else o->secondary.w = fminf(1, fmaxf(0, fog));
+    }
+    if (rs8_legacy_vertex) {
+        if (c->lit) o->diffuse = rs8_vertex_bytes(o->diffuse);
+        if (c->lit || (q->style.fog == 1 && t->fog_mode))
+            o->secondary = rs8_vertex_bytes(o->secondary);
     }
     o->uv = (RS8Vec)0.f;
     o->uv2 = (RS8UV)0.f;

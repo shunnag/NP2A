@@ -134,9 +134,7 @@ void rs_v2_rebind(void)
 void rs_v2_reset(void)
 {
     rs_v2_destroy();
-    rs8_four_bit_grid = false;
-    rs8_legacy_mips = false;
-    rs8_legacy_filter = false;
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
     // The integrated RS-GPU uses the NPDISP transport directly. No
     // emulated PCI function, 3dfx registers, WDM board driver or SLI.
     if ((!pcidev.enable || !rs_v2_requested) && rs_nd2.pixels) {
@@ -148,17 +146,19 @@ void rs_v2_reset(void)
         else rs_nd2.gpu = calloc(1, ND2_GPU_BYTES);
         if (rs_nd2.gpu) {
             rs_gpu_active = true;
-            const char *lod = getenv("NP2A_RS_GPU_LOD");
-            rs8_legacy_mips = rs8_legacy_option(lod);
-            if (lod && *lod)
-                fprintf(stderr, "RS-GPU mip_lod=%s\n", rs8_legacy_mips ? "legacy" : "standard");
-            const char *filter = getenv("NP2A_RS_GPU_FILTER");
-            rs8_legacy_filter = rs8_legacy_option(filter);
-            if (filter && *filter)
-                fprintf(stderr, "RS-GPU texture_filter=%s\n", rs8_legacy_filter ? "legacy" : "standard");
+            const char *profile = getenv("NP2A_RS_GPU_RASTER");
             const char *bits = getenv("NP2A_RS_GPU_SUBPIXEL");
-            rs8_four_bit_grid = rs8_use_four_bits(bits);
-            if (bits && *bits)
+            const char *lod = getenv("NP2A_RS_GPU_LOD");
+            const char *filter = getenv("NP2A_RS_GPU_FILTER");
+            rs8_configure_raster(profile, bits, lod, filter);
+            bool report = profile && *profile;
+            if (report)
+                fprintf(stderr, "RS-GPU raster_profile=%s\n", rs8_legacy_vertex ? "legacy" : "standard");
+            if (report || (lod && *lod))
+                fprintf(stderr, "RS-GPU mip_lod=%s\n", rs8_legacy_mips ? "legacy" : "standard");
+            if (report || (filter && *filter))
+                fprintf(stderr, "RS-GPU texture_filter=%s\n", rs8_legacy_filter ? "legacy" : "standard");
+            if (report || (bits && *bits))
                 fprintf(stderr, "RS-GPU subpixel_bits=%u\n", rs8_four_bit_grid ? 4u : 8u);
             rs_nd2.gpu_finish = rs8_flush;
             rs8_begin_timing(&rs_nd2);

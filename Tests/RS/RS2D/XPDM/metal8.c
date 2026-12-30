@@ -1939,6 +1939,17 @@ int main(void)
     mesh_packed_inputs(false);
     mesh_packed_inputs(false);
     mesh_packed_inputs(true);
+    // The VS fog case can cache a specialized program. Run after the
+    // cold-start checks. Cover both cached and direct transformations.
+    for (unsigned legacy = 0; legacy < 2; ++legacy) {
+        mesh_vertex_bytes(legacy, false);
+        mesh_vertex_bytes(legacy, true);
+        if (rs8_metal_alpha_supported()) {
+            rs8_metal_alpha_disable(true);
+            mesh_vertex_bytes(legacy, false);
+            rs8_metal_alpha_disable(false);
+        }
+    }
     unsigned alpha_start = rs8_metal_special_hits();
     mesh_light_ramp(false);
     mesh_light_ramp(true);

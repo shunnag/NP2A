@@ -141,8 +141,9 @@
                 second.w = rs8_fog_exp(c.fog_mode == 2 ? t*t : t);
             }
         }
-        out.diffuse = floor(saturate(diffuse)*255.f + 0.5f) * (1.f/255);
-        out.secondary = floor(saturate(second)*255.f + 0.5f) * (1.f/255);
+        float rounding = c.truncate_colors ? 0.f : .5f;
+        out.diffuse = floor(saturate(diffuse)*255.f + rounding) * (1.f/255);
+        out.secondary = floor(saturate(second)*255.f + rounding) * (1.f/255);
         out.diffuseP = out.diffuse;
         out.secondaryP = out.secondary;
         float2 coords[3] = {};

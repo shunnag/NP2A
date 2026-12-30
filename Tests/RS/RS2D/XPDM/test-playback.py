@@ -1472,10 +1472,11 @@ with TemporaryDirectory() as folder:
         assert bad.returncode == 2 and (b"--renderer requires" in bad.stderr or
                                         b"require --rsdx8-fd" in bad.stderr), bad.stderr
     default = app["options"](base_args)
-    assert default.subpixel_bits is None
+    assert default.subpixel_bits is None and default.raster_profile is None
     assert default.mip_lod is None and default.texture_filter is None
     sample_log = log.with_suffix(".sample.log")
-    for key, label in (("mip_lod", "mip selection"), ("texture_filter", "texture filter")):
+    for key, label in (("mip_lod", "mip selection"), ("texture_filter", "texture filter"),
+                       ("raster_profile", "raster profile")):
         flag = "--" + key.replace("_", "-")
         for mode, other in (("standard", "legacy"), ("legacy", "standard")):
             args = app["options"]([*base_args, flag, mode, "--subpixel-bits", "4"])
@@ -1497,6 +1498,10 @@ with TemporaryDirectory() as folder:
             assert bad.returncode == 2 and flag.encode("ascii") in bad.stderr
     args = app["options"]([*base_args, "--texture-filter", "legacy", "--mip-lod", "standard"])
     assert args.texture_filter == "legacy" and args.mip_lod == "standard"
+    args = app["options"]([*base_args, "--texture-filter", "standard", "--subpixel-bits", "8",
+                           "--raster-profile", "legacy"])
+    assert args.raster_profile == "legacy" and args.subpixel_bits == 8
+    assert args.texture_filter == "standard" and args.mip_lod is None
     grid_log = log.with_suffix(".grid.log")
     for bits in (4, 8):
         args = app["options"]([*base_args, "--subpixel-bits", str(bits)])

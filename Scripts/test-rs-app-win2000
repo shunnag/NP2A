@@ -2011,6 +2011,11 @@ def check_subpixel_grid(log, bits):
     print(f"RS-GPU triangle vertices: 1/{1 << bits} pixel")
 
 
+def check_raster_profile(log, mode):
+    check_gpu_option(log, "raster_profile", mode, "raster profile")
+    print(f"RS-GPU raster profile: {mode}")
+
+
 def check_texture_filter(log, mode):
     check_gpu_option(log, "texture_filter", mode, "texture filter")
     print(f"RS-GPU texture filter: {mode}")
@@ -2124,6 +2129,8 @@ def playback(args, binary, path, profile=None):
         env["NP2A_RS_SLICE"] = str(args.slice)
     if args.rsdx8_renderer == "cpu":
         env["NP2A_RS_VOODOO2_METAL"] = "0"
+    if args.raster_profile is not None:
+        env["NP2A_RS_GPU_RASTER"] = args.raster_profile
     if args.subpixel_bits is not None:
         env["NP2A_RS_GPU_SUBPIXEL"] = str(args.subpixel_bits)
     if args.mip_lod is not None:
@@ -2160,12 +2167,15 @@ def playback(args, binary, path, profile=None):
     if proc.returncode or not report.is_file():
         raise SystemExit(playback_failure(path / "log", proc.returncode, time_at_exit))
     r = json.loads(report.read_bytes())
-    if args.subpixel_bits is not None:
-        check_subpixel_grid(path / "log", args.subpixel_bits)
-    if args.mip_lod is not None:
-        check_mip_lod(path / "log", args.mip_lod)
-    if args.texture_filter is not None:
-        check_texture_filter(path / "log", args.texture_filter)
+    profile = args.raster_profile
+    if profile is not None:
+        check_raster_profile(path / "log", profile)
+    if args.subpixel_bits is not None or profile is not None:
+        check_subpixel_grid(path / "log", args.subpixel_bits or (4 if profile == "legacy" else 8))
+    if args.mip_lod is not None or profile is not None:
+        check_mip_lod(path / "log", args.mip_lod or profile)
+    if args.texture_filter is not None or profile is not None:
+        check_texture_filter(path / "log", args.texture_filter or profile)
     if args.playback_timeout is not None:
         require(r.get("playbackLimitSeconds") == args.playback_timeout, "Unexpected app playback deadline")
     require(r["result"] == "pass" and not r["failures"] and r["framesRun"] == args.frames and
@@ -2668,6 +2678,9 @@ def options(argv=None, *, training=False):
                            const=mode, help=description)
     p.add_argument("--rsdx8-sw", action="store_true",
                    help="use software vertex processing for a supported Direct3D 8 scene")
+    p.add_argument("--raster-profile", choices=("standard", "legacy"),
+                   help="choose RS-GPU grid, mip selection, filtering and vertex colour rounding "
+                        "(individual options override the profile)")
     p.add_argument("--texture-filter", choices=("standard", "legacy"),
                    help="set and verify RS-GPU fixed-function bilinear weights and alpha testing")
     p.add_argument("--mip-lod", choices=("standard", "legacy"),
@@ -2894,6 +2907,8 @@ def options(argv=None, *, training=False):
         p.error("--flips requires --display rs-gpu on a single build")
     if (args.rsdx8_mode == "aawin" or args.rsdx9_aawin) and (args.flips or args.gpu_log):
         p.error("Windowed AA uses blits. Omit --flips and --gpu-log for windowed AA tests")
+    if args.raster_profile is not None and args.display != "rs-gpu":
+        p.error("--raster-profile requires --display rs-gpu")
     if args.texture_filter is not None and args.display != "rs-gpu":
         p.error("--texture-filter requires --display rs-gpu")
     if args.mip_lod is not None and args.display != "rs-gpu":

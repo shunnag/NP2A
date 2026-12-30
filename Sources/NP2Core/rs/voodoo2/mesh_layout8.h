@@ -26,7 +26,9 @@ RS8_MESH_TYPES(
         unsigned stride, fvf, material, wide;
         unsigned lighting, count, local_viewer, normalize_normal;
         unsigned kd, ks, ka, ke;
-        unsigned specular_on, fog_mode, range_fog, sampled;
+        unsigned specular_on, fog_mode;
+        unsigned short range_fog, truncate_colors;
+        unsigned sampled;
     } RS8MeshState;
 )
 #undef RS8_MESH_TYPES

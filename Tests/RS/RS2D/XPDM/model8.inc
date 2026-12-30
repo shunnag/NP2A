@@ -312,6 +312,28 @@ static void model_snapped_attributes(void)
     }
 }
 
+static void model_raster_profile(void)
+{
+    assert(!rs8_legacy_vertex && !rs8_four_bit_grid && !rs8_legacy_mips && !rs8_legacy_filter);
+    rs8_configure_raster("legacy", NULL, "", NULL);
+    assert(rs8_legacy_vertex && rs8_four_bit_grid && rs8_legacy_mips && rs8_legacy_filter);
+    rs8_configure_raster("legacy", "8", "standard", NULL);
+    assert(rs8_legacy_vertex && !rs8_four_bit_grid && !rs8_legacy_mips && rs8_legacy_filter);
+    rs8_configure_raster("standard", "4", "legacy", "standard");
+    assert(!rs8_legacy_vertex && rs8_four_bit_grid && rs8_legacy_mips && !rs8_legacy_filter);
+    rs8_configure_raster("legacy!", NULL, NULL, NULL);
+    assert(!rs8_legacy_vertex && !rs8_four_bit_grid && !rs8_legacy_mips && !rs8_legacy_filter);
+    rs8_configure_raster("legacy", NULL, NULL, NULL);
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
+    assert(!rs8_legacy_vertex && !rs8_four_bit_grid && !rs8_legacy_mips && !rs8_legacy_filter);
+    for (unsigned i = 0; i < 256; ++i) {
+        unsigned packed = i * 0x01010101u;
+        RS8Color c = rs8_rgba(packed);
+        assert(__builtin_reduce_and(rs8_vertex_bytes(c) == c));
+    }
+    assert(rs8_pack(rs8_vertex_bytes((RS8Color){.5f, .25f, -1, 2})) == 0xff7f3f00);
+}
+
 // Software vertex processing reaches the same triangle setup as a
 // projected mesh. Expanded line or point edges already use the fine grid.
 static void model_grid_precision(void)
@@ -732,6 +754,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_shared_edge();
     model_wide_span();
     model_snapped_attributes();
+    model_raster_profile();
     model_grid_precision();
     model_legacy_mips();
     model_flat_order();

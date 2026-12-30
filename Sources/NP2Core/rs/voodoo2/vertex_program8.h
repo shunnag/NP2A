@@ -212,6 +212,10 @@ static bool rs8_vs_evaluate(const RS8VS *vs, const uint8_t *src, RS8Clip *out, u
     out->fog = fog == RS8_FOG_FACTOR ? r[RS8_VS_FOG].x : 0.f;
     if (!isfinite(out->fog)) return false;
     if (fog == 1) out->secondary.w = fminf(1, fmaxf(0, r[RS8_VS_FOG].x));
+    if (rs8_legacy_vertex && !vs->extended) {
+        out->diffuse = rs8_vertex_bytes(out->diffuse);
+        out->secondary = rs8_vertex_bytes(out->secondary);
+    }
     out->uv = (RS8Vec){r[RS8_VS_UV].x, r[RS8_VS_UV].y, r[RS8_VS_UV + 1].x, r[RS8_VS_UV + 1].y};
     out->uv2 = r[RS8_VS_UV + 2].xy;
     if (uv && vs->extended && vs->extended->link.active) {
