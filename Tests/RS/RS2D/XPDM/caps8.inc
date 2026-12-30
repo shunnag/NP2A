@@ -462,9 +462,11 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
                              format > packed ? RS8_R16F + args[4] - packed :
                              format > traditional ? RS8_L8 + args[4] - traditional :
                              format < FORMATS ? format : 0;
-            // Restrict this to the normalized formats, before the palette
-            // entries. Older hosts decode CxV8U8 after interpolation.
-            if (primary->sm3 && format > previous && format <= normals &&
+            // Packed channels and normalized textures share the pixel
+            // sampler. Exclude depths and palette indices, even when
+            // optional entries move. Older hosts filter CxV8U8 first.
+            if (primary->sm3 && ((format > traditional && format <= packed) ||
+                                 (format > previous && format <= normals)) &&
                 (image != RS8_CXV8U8 || (primary->vertex_cxv8u8 &&
                  nd2_features6(primary->registers[ND2_GPU_FEATURES6 / 4], ND2_VERTEX_CXV8U8))))
                 f.dwOperations |= D3DFORMAT_OP_VERTEXTEXTURE;

@@ -391,12 +391,35 @@ static void check_channel_textures(void)
         assert(!rs8_image_valid(&im, n, 4*n));
         uint8_t *value = malloc(n);
         assert(value);
+        // Use a padded second row and a separate last mip. Complementary
+        // endpoints have a known midpoint even in 3:3:2 and L16.
+        RS8Image pair = {.width=2,.height=2,.format=f,.levels=2,.pitch={4*n,n},.offset={n,9*n}};
+        RS8PSMap map = {.stage={.u=3,.v=3,.mag=2,.min=2,.mip=3}};
+        map.face[3] = pair;
+        uint8_t ram[40] = {0};
+        assert(rs8_image_valid(&pair, n, 10*n));
         for (unsigned i = 0; i < count; ++i) {
             unsigned v = n == 4 ? i * 0x9e3779b1u : i;
             memcpy(value, &v, n);
             RS8Color c = rs8_texel(value, f);
             assert(rs8_pack(c) == channel_reference(f, v));
             if (f == RS8_L16) assert(fabs((double)c.x - v / 65535.) < 0x1p-24);
+            unsigned inv = ~v & (UINT32_MAX >> (32-8*n));
+            memcpy(ram + 5*n, &v, n);
+            memcpy(ram + 6*n, &inv, n);
+            memcpy(ram + 9*n, &inv, n);
+            RS8UV left = {.25f,.75f}, center = {.5f,.75f};
+            RS8Color result = rs8_vs_filter(ram, &map, 3, left, 0.f, 0.f);
+            assert(rs8_pack(result) == channel_reference(f, v));
+            if (f == RS8_L16) assert(fabs((double)result.x - v / 65535.) < 0x1p-24);
+            assert(rs8_pack(rs8_vs_filter(ram, &map, 3, left, 0.f, 1.f)) == channel_reference(f, inv));
+            RS8Color mid = rs8_vs_filter(ram, &map, 3, center, 0.f, 0.f);
+            RS8Color mip = rs8_vs_filter(ram, &map, 3, left, 0.f, .5f);
+            unsigned zero = channel_reference(f, 0);
+            for (unsigned k = 0; k < 4; ++k) {
+                float expect = k == 3 ? (zero ? 1.f : .5f) : f == RS8_A8 ? 0.f : .5f;
+                assert(fabsf(mid[k] - expect) < 0x1p-22f && fabsf(mip[k] - expect) < 0x1p-22f);
+            }
         }
         free(value);
         checked += count;
@@ -407,5 +430,5 @@ static void check_channel_textures(void)
     check_indexed_textures();
     check_422_textures();
     check_rgb_pairs();
-    printf("RS-GPU: %u alpha, luminance, packed RGB and ABGR decodes OK\n", checked);
+    printf("RS-GPU: %u alpha, luminance, packed RGB and ABGR decodes and vertex lookups OK\n", checked);
 }

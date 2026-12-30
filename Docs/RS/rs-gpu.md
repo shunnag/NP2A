@@ -8,7 +8,7 @@ RS-GPUは、PC-9821のWindows 2000向けに作った仮想のグラフィック�
 | --- | --- | --- | --- |
 | RS-GPUでDirect3D 8を試す | RS-GPU 0.7.51 | RS-GPU | なし |
 | [Direct3D 9をDDI 8経由で試す](windows2000-dx9.md) | RS-GPU 0.7.13〜0.7.51 | RS-GPU | なし |
-| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.112 | RS-GPU | なし |
+| [Direct3D 9 の追加機能を DDI 9 で試す](windows2000-dx9.md#ddi-9の実験版) | RS-GPU 0.8.113 | RS-GPU | なし |
 | 以前のT&LやSLIを検証する | [TL 0.5.11](windows2000-dx8.md) | NPDISP | 1枚か2枚 |
 | 以前のDirect3D 7を検証する | [RS2DとRS3D](windows2000-xpdm.md) | NPDISP | 1枚か2枚 |
 
@@ -1767,6 +1767,8 @@ Glide 3 DLL で [テクスチャごとの透過](glide-windows.md#glide-3-でテ
 Direct3D 9 で使えます。ピクセル処理では符号付きの 2 成分を補間した後に 3 成分目を求めます。
 0.8.111 では、上記の正規化形式 6 種類と CxV8U8 を
 [頂点シェーダー](windows2000-dx9.md#08111-の頂点テクスチャ)でも読み込めます。
+0.8.113 では、[輝度、アルファ、RGB の 10 形式](windows2000-dx9.md#08113-の頂点テクスチャ)も
+頂点シェーダーから参照できます。
 
 0.7.45 と 0.8.77 からは [Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)を
 取得できます。ゲストの垂直帰線を基準に、直近 8 回の表示間隔を返します。

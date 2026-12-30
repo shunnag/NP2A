@@ -41,8 +41,14 @@ enum { WIDE_CASES = sizeof wide_cases / sizeof *wide_cases,
        SIGNED_CASES = sizeof snorm_cases / sizeof *snorm_cases,
        NORM_CASES = WIDE_CASES + SIGNED_CASES + 1 };
 
+static unsigned vertex_channel_count(void)
+{
+    return channel_vs ? CHANNEL_CASES : NORM_CASES;
+}
+
 static const TextureCase *normalized_channel(unsigned i)
 {
+    if (channel_vs) return &channel_cases[i];
     if (i < WIDE_CASES) return &wide_cases[i];
     if (i < WIDE_CASES + SIGNED_CASES) return &snorm_cases[i-WIDE_CASES];
     return &cx_case;
@@ -126,9 +132,36 @@ static unsigned unorm_color(unsigned pass, unsigned x, unsigned y)
     return x < 64 ? (r << 16) | (g << 8) | b : 0x010101 * a;
 }
 
+// Two texels on the second row. The first row catches an ignored pitch.
+// Preserve the low two bits of L16 and magnify them in the vertex shader.
+static BOOL vertex_channel_rows(const TextureCase *c, const D3DLOCKED_RECT *r)
+{
+    unsigned n = c->bytes;
+    if (!r->pBits || r->Pitch < (int)(2*n) || r->Pitch >= 0x40000000) return FALSE;
+    BOOL l16 = c->format == D3DFMT_L16;
+    DWORD left = l16 ? 1 : (DWORD)c->texel, right = l16 ? 3 : ~left;
+    for (unsigned j = 0; j < n; ++j) {
+        BYTE *p = (BYTE *)r->pBits + j;
+        p[0] = p[n] = 0x5a;
+        p[r->Pitch] = (BYTE)(left >> (8*j));
+        p[r->Pitch+n] = (BYTE)(right >> (8*j));
+    }
+    return TRUE;
+}
+
 static unsigned norm_vertex_color(unsigned pass, unsigned x, unsigned y)
 {
-    unsigned i = y*NORM_CASES / SIDE;
+    unsigned i = y*vertex_channel_count() / SIDE;
+    if (channel_vs) {
+        const TextureCase *c = &channel_cases[i];
+        // Complement only stored components. Their midpoint rounds to
+        // 128, including the amplified L16 midpoint (2*16384/65535).
+        DWORD mask = c->ones ^ c->zero;
+        DWORD left = c->format == D3DFMT_L16 ? 0xff404040 : c->argb;
+        DWORD right = left ^ mask, mid = c->zero | (0x80808080u & mask);
+        DWORD value = pass == FP_VERTEX_LINEAR ? mid : x & 32 ? right : left;
+        return x < 64 ? value & 0xffffff : (value >> 24) * 0x010101;
+    }
     unsigned filter = pass == FP_VERTEX ? FP_POINT : FP_LINEAR;
     if (i < WIDE_CASES) return unorm_color(filter, x, i*(SIDE / WIDE_CASES));
     if (i < WIDE_CASES + SIGNED_CASES) return snorm_color(filter, x, (i-WIDE_CASES)*(SIDE / SIGNED_CASES));

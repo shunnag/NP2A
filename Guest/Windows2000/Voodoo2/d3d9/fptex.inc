@@ -145,7 +145,8 @@ static BOOL fp_upload(D3DFORMAT format, unsigned pass, unsigned face)
         return TRUE;
     }
     TRY("Lock FP texture", IDirect3DTexture9_LockRect(tex, 0, &rect, NULL, discard ? D3DLOCK_DISCARD : 0));
-    BOOL ok = fp_rows(format, rect.pBits, rect.Pitch, columns, 2, TRUE, pass == FP_SIGNED);
+    BOOL ok = channel_vs ? vertex_channel_rows(&channel_cases[face], &rect) :
+                          fp_rows(format, rect.pBits, rect.Pitch, columns, 2, TRUE, pass == FP_SIGNED);
     TRY("Unlock FP texture", IDirect3DTexture9_UnlockRect(tex, 0));
     return ok || fail("FP texture pitch");
 }
@@ -154,6 +155,11 @@ static BOOL fp_upload(D3DFORMAT format, unsigned pass, unsigned face)
 // full two-bit alpha and magnify the low bits of the other channels.
 static void fp_gain(D3DFORMAT format, unsigned pass, BOOL alpha, float *gain)
 {
+    if (channel_vs) {
+        gain[0] = format == D3DFMT_L16 && !alpha ? 16384.f : 1.f;
+        gain[1] = 0;
+        return;
+    }
     gain[0] = .25f;
     gain[1] = .375f;
     switch (format) {
@@ -185,7 +191,7 @@ static BOOL fp_vertex(unsigned pass)
     const DWORD sampler = D3DVERTEXTEXTURESAMPLER0;
     if (!vs30_bind_color()) return FALSE;
     BOOL linear = pass == FP_VERTEX_LINEAR;
-    unsigned rows = norm_vs ? NORM_CASES : 6;
+    unsigned rows = norm_vs ? vertex_channel_count() : 6;
     if (norm_vs) {
         DWORD mode = linear ? D3DTEXF_LINEAR : D3DTEXF_POINT;
         TRY("VS min filter", IDirect3DDevice9_SetSamplerState(dev, sampler, D3DSAMP_MINFILTER, mode));
