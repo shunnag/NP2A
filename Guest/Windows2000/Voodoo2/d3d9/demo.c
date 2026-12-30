@@ -340,6 +340,7 @@ static BOOL check(unsigned pass)
 #include "viewport.inc"
 #include "zcopy.inc"
 #include "texcopy.inc"
+#include "rtmip.inc"
 
 static BOOL mode(IDirect3D9 *api)
 {
@@ -435,6 +436,7 @@ static BOOL mode(IDirect3D9 *api)
     }
     if (zcopy_test) return zcopy_mode();
     if (texcopy_test) return texcopy_mode();
+    if (rtmip_test) return rtmip_mode();
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
     if (depth24 && !check_depth24()) return FALSE;
@@ -792,6 +794,12 @@ static BOOL run(IDirect3D9 *api)
         bits = i & 1 ? 32 : 16;
         if (!mode(api)) return FALSE;
     }
+    if (rtmip_test) {
+        if (frames != 6 || samples != 4050432) return fail("Incomplete mip targets");
+#ifdef RS9_HOLD_LAST
+        pump(TRUE);
+#endif
+    }
     if (texcopy_test) {
         if (frames != 18 || samples != 9441792) return fail("Incomplete texture copies");
 #ifdef RS9_HOLD_LAST
@@ -1000,6 +1008,10 @@ void start(void)
             texcopy_test = TRUE;
             software = !lstrcmpiA(p+1, "/texcopysw");
         }
+        if (!lstrcmpiA(p+1, "/rtmip") || !lstrcmpiA(p+1, "/rtmipsw")) {
+            rtmip_test = TRUE;
+            software = !lstrcmpiA(p+1, "/rtmipsw");
+        }
         if (!lstrcmpiA(p+1, "/lockz") || !lstrcmpiA(p+1, "/lockzsw")) {
             lockz = TRUE;
             software = !lstrcmpiA(p+1, "/lockzsw");
@@ -1081,6 +1093,7 @@ void start(void)
     release_visibility();
     release_events();
     release_surfaces();
+    if (rtmip_cube) IDirect3DCubeTexture9_Release(rtmip_cube);
     if (back) IDirect3DSurface9_Release(back);
     if (ps) IDirect3DPixelShader9_Release(ps);
     release_dependent();
@@ -1118,7 +1131,10 @@ void start(void)
     if (window && GetForegroundWindow() == window) SetCursor(LoadCursorA(NULL, IDC_ARROW));
     if (window) DestroyWindow(window);
     if (mod) FreeLibrary(mod);
-    if (texcopy_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 468 texture copies, %u matching pixels\r\n"
+    if (rtmip_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 126 mip targets, %u matching pixels\r\n"
+        "Texture and cube targets, %s T&L, 5 resets", frames, samples,
+        software ? "software" : "hardware");
+    else if (texcopy_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 468 texture copies, %u matching pixels\r\n"
         "Texture, dynamic and cube mips, %s T&L, 5 resets", frames, samples,
         software ? "software" : "hardware");
     else if (zcopy_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 48 MS copies, %u matching pixels\r\n"

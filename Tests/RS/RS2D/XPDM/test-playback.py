@@ -165,6 +165,33 @@ def d3d9_pixels(software):
         else:
             raise AssertionError("incorrect texture copy display accepted")
 
+    check = app["check_rtmip_rows"]
+    rows = list(app["rtmip_rows"](software))
+    assert len(rows) == 768 and all(len(row) == 3072 for row in rows)
+    assert rows[272][3*240:3*248] == bytes.fromhex("0000ff")*8
+    assert rows[280][3*248:3*288] == bytes.fromhex("ffffff")*40
+    assert rows[304][3*272:3*304] == bytes.fromhex("ff00ff" if software else "00ff00")*32
+    assert rows[480][3*752:3*784] == bytes.fromhex("00ffff" if software else "ff0000")*32
+    check(rows, software)
+    for x, y in ((0,0), (240,272), (248,280), (272,304), (312,351),
+                 (639,415), (736,479), (752,480), (783,495), (1023,767)):
+        bad = rows.copy()
+        bad[y] = bytearray(bad[y])
+        bad[y][3*x] ^= 1
+        try:
+            check(bad, software)
+        except SystemExit as error:
+            assert f"line {y} " in str(error)
+        else:
+            raise AssertionError((x, y))
+    for invalid, mode in ((rows, not software), (rows[1:], software), (rows+[rows[-1]], software)):
+        try:
+            check(invalid, mode)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("incorrect mip target display accepted")
+
 
 for sw in (False, True):
     # Construct the four tiles as runs rather than duplicating the
@@ -277,6 +304,19 @@ with TemporaryDirectory() as folder:
                                       "replays=0 replayed=0 refused=0\n")
             try:
                 app["check_raster"](path, 0, renderer, d3d9=True, texcopy=True)
+            except SystemExit as error:
+                assert (de or dd or df) and "Incomplete" in str(error)
+            else:
+                assert not (de or dd or df)
+    for renderer in ("metal", "cpu"):
+        for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
+            gpu = renderer == "metal"
+            faces = 276 + df
+            (path / "log").write_text(f"RS8 ends={12+de} draws={138+dd} batches={138 if gpu else 0} "
+                                      f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
+                                      "replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, renderer, d3d9=True, rtmip=True)
             except SystemExit as error:
                 assert (de or dd or df) and "Incomplete" in str(error)
             else:
@@ -1263,6 +1303,9 @@ with TemporaryDirectory() as folder:
     texcopy = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                               "--rsdx9-texcopy", "--rsdx9-sw"])
     assert texcopy.rsdx9_mode == "texcopy" and texcopy.rsdx9_sw and not texcopy.rsdx9_aa
+    rtmip = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                              "--rsdx9-rtmip", "--rsdx9-sw"])
+    assert rtmip.rsdx9_mode == "rtmip" and rtmip.rsdx9_sw and not rtmip.rsdx9_aa
     addr = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-address"])
     assert addr.rsdx9_mode == "address" and addr.rsdx9_twoside
     assert not addr.rsdx9_channels
@@ -1701,6 +1744,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-viewport"], b"--rsdx9-viewport requires"),
         (["--rsdx9-zcopy"], b"--rsdx9-zcopy requires"),
         (["--rsdx9-texcopy"], b"--rsdx9-texcopy requires"),
+        (["--rsdx9-rtmip"], b"--rsdx9-rtmip requires"),
         (["--rsdx9-bumpmip"], b"--rsdx9-bumpmip requires"),
         (["--rsdx9-sprite"], b"--rsdx9-sprite requires"),
         (["--rsdx9-wrap"], b"--rsdx9-wrap requires"),
@@ -1820,6 +1864,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-viewport", "--rsdx9-sprite"], b"--rsdx9-viewport requires"),
         (["--rsdx9-zcopy", "--rsdx9-lockz"], b"--rsdx9-zcopy requires"),
         (["--rsdx9-texcopy", "--rsdx9-zcopy"], b"--rsdx9-texcopy requires"),
+        (["--rsdx9-rtmip", "--rsdx9-texcopy"], b"--rsdx9-rtmip requires"),
         (["--rsdx9-bumpmip", "--rsdx9-sprite"], b"--rsdx9-bumpmip requires"),
         (["--rsdx9-sprite", "--rsdx9-psmip"], b"--rsdx9-sprite requires"),
         (["--rsdx9-wrap", "--rsdx9-wrapfallback"], b"--rsdx9-wrapfallback requires"),
