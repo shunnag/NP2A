@@ -5,6 +5,7 @@ static void check_stencil_math(void)
     for (unsigned i = 0; i <= 0x1000000; ++i) {
         float z = (float)i * 0x1p-24f;
         assert(rs8_z24(z) == (unsigned)((double)z * 16777215 + .5));
+        assert(rs8_glide_depth24(z, 1, 0) == (i < 0x1000000 ? i : 0xffffff));
     }
     assert(!rs8_z24(-1.f) && rs8_z24(2.f) == 0xffffff);
     // Each D16 midpoint and its two adjacent floats. A rounded float
@@ -255,9 +256,64 @@ static void check_float_targets(ND2 *d)
     }
 }
 
+static void check_glide_depth24(ND2 *d)
+{
+    Machine *m = d->context;
+    typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
+    Vertex v[] = {{0,0,0,1,0x809a7b31}, {8,0,0,1,0x809a7b31},
+                  {0,8,0,1,0x809a7b31}, {8,8,0,1,0x809a7b31}};
+    RS8Packet q = {.size=sizeof q, .version=RS8_VERSION_XRGB, .cards=1, .width=8, .height=8,
+                   .vertices=0x5201, .bytes=sizeof v, .stride=sizeof *v, .fvf=0x44, .output=0x5000,
+                   .primitive=RS8_STRIP, .count=2, .style={.shade=2,.cull=1,.write_z=1,.compare_z=3}};
+    RS8OutputDS9 ds = {.output={.channels=31}, .depth={1,8,1,6,3,0x77,255,0x0f}};
+    memcpy(m->pages[1], &ds, sizeof ds);
+    unsigned draw = RS8_DRAW | RS8_D24S8 | RS8_OUTPUT9 | RS8_ARGB;
+    d->state.active = ND2_XRGB;
+    d->state.mode = 2;
+    d->scan_base = 0;
+    uint32_t *depth = (uint32_t *)d->gpu, *color = depth + ND2_GPU_WORDS;
+    // Compare the constant independently of the interpolant. On
+    // failure INVERT the low stencil nibble, on success REPLACE it.
+    static const struct { unsigned mode, bias; float input; unsigned ref, written; } cases[] = {
+        {1, 0x10, 0x800000, 0x800010, 0x800010},
+        {1, 0xfffffc, 0x400006, 0x400002, 0x400002},
+        {1, 0x800000, 0x7fffff, 0, 0},
+        {1, 0x7fffff, 0x800001, 0xffffff, 0xffffff},
+        {2, 0, .5f, 0x100000, 0x100000},
+        {2, 0, .5f + 0x1p-15f, 0x0fffc0, 0x0fffc0},
+        {3, 0x123456, 0x654321, 0x123456, 0x654321},
+        {4, 0x807060, .25f, 0x807060, 0x200000},
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
+        q.style.z = RS8_GLIDE_Z + cases[i].mode;
+        q.style.bias = cases[i].bias;
+        for (unsigned j = 0; j < 4; ++j) v[j].z = cases[i].input * 0x1p-24f;
+        memcpy(m->pages[1] + 0x201, v, sizeof v);
+        for (unsigned fail = 0; fail < 2; ++fail) {
+            unsigned old = ((cases[i].ref ^ fail) << 8) | 0xa1;
+            for (unsigned k = 0; k < 64; ++k) {
+                unsigned p = (k / 8) * ND2_GPU_PITCH + k % 8;
+                depth[p] = old;
+                color[p] = 0;
+            }
+            assert(issue8(d, &q, draw) == ND2_OK);
+            for (unsigned k = 0; k < 64; ++k) {
+                unsigned p = (k / 8) * ND2_GPU_PITCH + k % 8;
+                assert(depth[p] == (fail ? old ^ 15 : (cases[i].written << 8) | 0xa7));
+                assert(color[p] == (fail ? 0 : v->color));
+            }
+        }
+    }
+    assert(issue8(d, &q, draw ^ RS8_ARGB) == ND2_UNSUPPORTED);
+    assert(issue8(d, &q, draw ^ RS8_D24S8) == ND2_UNSUPPORTED);
+    q.style.bias = 0x1000000;
+    assert(issue8(d, &q, draw) == ND2_UNSUPPORTED);
+}
+
 static void check_d24s8(ND2 *d)
 {
     check_stencil_math();
+    check_glide_depth24(d);
     Machine *m = d->context;
     typedef struct { float x, y, z, rw; uint32_t color; } Vertex;
     const Vertex v[] = {{0,0,.25f,1,0xffff0000}, {8,0,.25f,1,0xffff0000},

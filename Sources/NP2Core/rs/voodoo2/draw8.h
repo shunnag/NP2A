@@ -173,7 +173,7 @@ static bool rs8_style_ok(const RS8Packet *q)
     if (s->cull < 1 || s->cull > 3 || (s->shade != RS8_SHADE_PERSPECTIVE && (s->shade < 1 || s->shade > 2)) ||
         (s->z == RS8_GLIDE_ALPHA ? q->version != RS8_VERSION || s->compare_z != 8 ||
              !rs8_glide_alpha_valid(s->bias) || s->write_z > 1 :
-             s->z > 1 && (s->z <= RS8_GLIDE_Z || s->z > RS8_GLIDE_Z + 4 || s->bias > 65535)) ||
+             s->z > 1 && (s->z <= RS8_GLIDE_Z || s->z > RS8_GLIDE_Z + 4)) ||
         (s->z && (s->compare_z < 1 || s->compare_z > 8)) ||
         (s->test && (s->compare < 1 || s->compare > 8 || s->reference > 255)) ||
         ((s->blend & 7) && (!rs8_blend_factor(s->source) || !rs8_blend_factor(s->destination)))) return false;
@@ -806,8 +806,9 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 continue;
             }
             bool aux_alpha = s->z == RS8_GLIDE_ALPHA;
-            unsigned z = aux_alpha ? 0 : s->z > 1 ? rs8_glide_depth(plane, s->z, s->bias) :
-                         rs8_plane_depth(value, dz, far_plane, packed);
+            unsigned z = aux_alpha ? 0 : s->z <= 1 ? rs8_plane_depth(value, dz, far_plane, packed) :
+                         packed ? rs8_glide_depth24(plane, s->z, s->bias) :
+                                  rs8_glide_depth(plane, s->z, s->bias);
             if (!packed && s->z && !aux_alpha && !(ps && ps->program.writes_depth) &&
                 !rs8_compare(s->compare_z, rs8_depth_ref(z, s->z, s->bias), aux[x])) {
                 ++fail;
@@ -964,7 +965,8 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                 if (s->write_z) aux[x] = (uint16_t)v2_aux_alpha(s->bias, rs8_pack(src) >> 24, old_alpha);
             } else if (packed) {
                 uint32_t *dst = view->d24s8 + row + x;
-                RS8DepthResult result = rs8_test_ds(ds, *dst, z, s->z ? s->compare_z : 0, s->write_z);
+                unsigned ref_z = rs8_depth_ref(z, s->z, s->bias);
+                RS8DepthResult result = rs8_test_ds_ref(ds, *dst, z, ref_z, s->z ? s->compare_z : 0, s->write_z);
                 *dst = result.value;
                 if (!result.passed) {
                     ++fail;
@@ -1160,8 +1162,14 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
                 return ND2_INVALID;
         } else if (!drawing || !extended || (extra && q.op != RS8_PS20_DRAW)) return ND2_INVALID;
     }
+    // An H5 draw uses OUTPUT9 for stencil and independent alpha.
+    // Restrict the wider plane to a single, unsampled ARGB target.
+    bool glide_rgba = alpha && extended && !multi && !srgb && !planes && !r.aa &&
+                      q.version == RS8_VERSION_XRGB && (q.fvf & 14) == 4 &&
+                      (q.op == RS8_DRAW || q.op == RS8_PS_DRAW || q.op == RS8_PS14_DRAW);
     if (drawing && q.style.z > 1 &&
-        (pair || !d->gpu || extended || packed || q.primitive == RS8_POINTS || (q.fvf & 14) != 4 ||
+        (pair || !d->gpu || ((extended || packed) && !(glide_rgba && packed)) ||
+         q.style.bias > (packed ? 0xffffffu : 65535u) || q.primitive == RS8_POINTS || (q.fvf & 14) != 4 ||
          !(pixel || q.op == RS8_DRAW || q.op == RS8_DUAL || q.op == RS8_TRIPLE || q.op == RS8_ENV)))
         return ND2_UNSUPPORTED;
     if (((alpha && !fp) || srgb) && (pair || q.version != RS8_VERSION_XRGB || d->state.active == ND2_RGB565 ||
@@ -1235,7 +1243,7 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
             !isfinite(rs8_float(p->end)) || !isfinite(rs8_float(p->density))) return ND2_INVALID;
         q.style.fog = RS8_FOG_PIXEL | p->mode;
     } else if (glide_fog) {
-        if (pair || !d->gpu || separate || packed || extended || r.aa || q.primitive == RS8_POINTS ||
+        if (pair || !d->gpu || separate || ((packed || extended) && !glide_rgba) || r.aa || q.primitive == RS8_POINTS ||
             (q.fvf & 255) != 0xe4 || (q.fvf & RS8_FVF_FOG) || !(q.style.fog & 3) ||
             (q.style.fog & ~0x303u) || (q.op != RS8_DRAW && q.op != RS8_PS_DRAW && q.op != RS8_PS14_DRAW))
             return ND2_INVALID;

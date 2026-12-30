@@ -143,6 +143,28 @@ static inline unsigned rs8_glide_depth(float plane, unsigned mode, unsigned leve
     return biased < 0 ? 0u : biased > 65535 ? 65535u : (unsigned)biased;
 }
 
+// H5 full-colour Z is in 24-bit window units. For W, model a
+// four-bit exponent with twenty fraction bits. This precision is
+// provisional and never changes the D16 or fog-table path.
+static inline unsigned rs8_glide_w24(float q)
+{
+    if (q >= 1.f || q < 0.f) return 0;
+    if (!(q >= 1.f / 65536.f)) return 0xffffff;
+    unsigned bits = DS_BITS(q);
+    unsigned code = (127u - (bits >> 23)) * 0x100000u - ((bits >> 3) & 0xfffffu);
+    return code > 0xffffff ? 0xffffff : code;
+}
+
+static inline unsigned rs8_glide_depth24(float plane, unsigned mode, unsigned level)
+{
+    float value = plane * 16777216.f;
+    unsigned depth = !(mode & 1) ? rs8_glide_w24(value) :
+                     !(value > 0.f) ? 0 : value >= 16777215.f ? 0xffffff : (unsigned)value;
+    if ((mode & 7) >= 3) return depth;
+    int biased = (int)depth + (int)(level ^ 0x800000u) - 0x800000;
+    return biased < 0 ? 0u : biased > 0xffffff ? 0xffffffu : (unsigned)biased;
+}
+
 static inline unsigned rs8_depth_ref(unsigned depth, unsigned mode, unsigned level)
 {
     return (mode & 7) >= 3 ? level : depth;
@@ -218,12 +240,13 @@ static inline RS8Depth9 rs8_stencil_side(RS8Depth9 s, unsigned back)
 // Alpha test and shader discard precede every stencil update, including
 // the FAIL and ZFAIL operations. The reference is the left operand.
 // A zero Z comparison denotes a disabled depth buffer.
-static inline RS8DepthResult rs8_test_ds(RS8Depth9 s, unsigned old, unsigned z,
-                                         unsigned compare_z, unsigned write_z)
+// Compare-to-bias uses a constant reference and writes the interpolant.
+static inline RS8DepthResult rs8_test_ds_ref(RS8Depth9 s, unsigned old, unsigned z, unsigned ref_z,
+                                             unsigned compare_z, unsigned write_z)
 {
     unsigned mask = old & 255u;
     unsigned st = !s.func || DS_COMPARE(s.func, s.reference & s.read_mask, mask & s.read_mask);
-    unsigned pass = st && (!compare_z || DS_COMPARE(compare_z, z, old >> 8));
+    unsigned pass = st && (!compare_z || DS_COMPARE(compare_z, ref_z, old >> 8));
     if (s.func) {
         unsigned op = !st ? s.fail : !pass ? s.zfail : s.pass;
         unsigned next = rs8_stencil_op(op, mask, s.reference);
@@ -232,6 +255,12 @@ static inline RS8DepthResult rs8_test_ds(RS8Depth9 s, unsigned old, unsigned z,
     unsigned depth = pass && compare_z && write_z ? z : old >> 8;
     RS8DepthResult result = {(depth << 8) | mask, pass};
     return result;
+}
+
+static inline RS8DepthResult rs8_test_ds(RS8Depth9 s, unsigned old, unsigned z,
+                                         unsigned compare_z, unsigned write_z)
+{
+    return rs8_test_ds_ref(s, old, z, z, compare_z, write_z);
 }
 )
 #undef DS_COMPARE
