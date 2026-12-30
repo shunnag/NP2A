@@ -151,7 +151,7 @@ Both GitHub Actions workflows run manually via `workflow_dispatch` and need a ma
 
 1. Increase `CURRENT_PROJECT_VERSION` beyond every previous release. Sparkle compares this integer. Keep it increasing even when the upstream version or date changes. Run `Scripts/app-version --check` to get the version. Summarise the changes and any upgrade precautions in `Docs/ja/releases/<version>.md` and `Docs/en/releases/<version>.md`. Run `Scripts/check-dependencies` again before release. Review any new changes for compatibility, run the checks above and commit the release changes.
 2. Use a Developer ID Application certificate, a [notarytool Keychain profile](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) and the NP2A Sparkle key in the `io.github.shunnag.NP2A` Keychain account. If multiple Developer ID certificates exist, specify a SHA-1 fingerprint in `NP2A_SIGN_IDENTITY`. Keep a secure backup of the private key outside the repository. If it goes missing, restore the original key.
-3. Substitute your own Keychain profile below. Omit `--notarize` to stop after signing and testing.
+3. Run `git config --local --get np2a.notaryProfile` to look up the profile name recorded for this repository. Replace `your-notary-profile` below with that name or the name you used in Keychain. To remember the name locally, run `git config --local np2a.notaryProfile "your-notary-profile"`. Keep passwords and keys in Keychain. Omit `--notarize` to stop after signing and testing.
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer

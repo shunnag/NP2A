@@ -151,7 +151,7 @@ GitHub Actionsはどちらも手動実行（`workflow_dispatch`）で、対応�
 
 1. `CURRENT_PROJECT_VERSION` を過去のどの配布版よりも大きくします。Sparkleはこの整数で新旧を比較します。上流の版や日付が変わってもリセットしません。`Scripts/app-version --check` で版番号を確認し、`Docs/ja/releases/<version>.md` と `Docs/en/releases/<version>.md` に変更点と更新時の注意を短く書きます。`Scripts/check-dependencies` で公開前に上流を再確認します。更新があれば差分と互換性を確認し、上記の検査を実行してリリース対象の変更をコミットします。
 2. Developer ID Application証明書、[notarytoolのキーチェーンプロファイル](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)、NP2A用のSparkle署名鍵（キーチェーンのアカウント `io.github.shunnag.NP2A`）が必要です。証明書が複数ある場合は `NP2A_SIGN_IDENTITY` に対象のSHA-1を指定します。秘密鍵はリポジトリに保存せず、安全な場所にバックアップします。鍵が見つからない場合は元の鍵を復元し、勝手に作り直さないでください。
-3. 下のコマンドを実行します。プロファイル名は手元のものに置き換えてください。`--notarize` を省略すると署名とテストで終了します。
+3. `git config --local --get np2a.notaryProfile` でこのリポジトリに控えた公証用プロファイル名を確認し、下の `your-notary-profile` を置き換えます。未登録の場合はキーチェーンに作成済みの名前を使います。必要なら `git config --local np2a.notaryProfile "your-notary-profile"` で名前だけを記録できます。パスワードや鍵はキーチェーンで管理してください。`--notarize` を省略すると署名とテストで終了します。
 
 ```sh
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
