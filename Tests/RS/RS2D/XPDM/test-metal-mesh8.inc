@@ -676,7 +676,7 @@ static void mesh_grid(bool wide, bool recovery, unsigned draws, unsigned program
 // Depth varies linearly across each strip, u varies as a ratio. Choose
 // coordinates away from texel boundaries to distinguish the
 // right perspective divide from either affine or double correction.
-static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool legacy)
+static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool legacy, unsigned fog)
 {
     enum { W = 256, H = 128, LEFT = 9, TOP = 13 };
     assert(cell == 4 || cell == 16);
@@ -708,6 +708,16 @@ static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool 
     // (x,y,z,1) -> (x,y,0.5,z)
     t.projection[0] = t.projection[5] = t.projection[11] = 0x3f800000;
     t.projection[14] = 0x3f000000;
+    if (fog) {
+        q.style.fog = 1;
+        q.style.specular = 0;
+        if (fog == 3) q.style.z = q.style.write_z = 0;
+        if (fog >= 2) {
+            t.fog_mode = 3; // Z of 1 is clear, 2 is fully fogged
+            t.fog_start = 0x3f800000;
+            t.fog_end = 0x40000000;
+        }
+    }
     const uint32_t colors[] = {0xff1122ee,0xff44cc22,0xffcc3311,0xff8800ee,
                                0xff776633,0xff44aa77,0xff009922,0xff00bbdd};
     memcpy(ram + XPDM_HEAP, colors, sizeof colors);
@@ -721,6 +731,10 @@ static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool 
         if (shade) {
             uint32_t a[] = {x&1 ? 0xffff0000u : 0xff000000u,
                             x&1 ? 0xff000000u : 0xff00ff00u};
+            if (fog) {
+                a[0] = ~0u;
+                a[1] = fog == 1 && !(x & 1) ? 0xff000000u : 0;
+            }
             memcpy(v+3, a, sizeof a);
         }
         memcpy(input + 4092 + i*20, v, sizeof v);
@@ -767,8 +781,12 @@ static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool 
                 unsigned red = (255*i + den/2)/den;
                 unsigned green = (255*(den-i) + den/2)/den;
                 color = (red << 16) | (green << 8);
+                if (fog) {
+                    unsigned factor = legacy ? green : (255*(cell-i) + cell/2)/cell;
+                    color = 0x010101 * factor;
+                }
             }
-            z = ((2*cell-i)*65535u + 2*cell)/(4*cell);
+            if (q.style.z) z = ((2*cell-i)*65535u + 2*cell)/(4*cell);
         }
         unsigned at = y*ND2_GPU_PITCH + x;
         uint32_t got = target.view[0].xrgb[at] & 0xffffff;
@@ -780,6 +798,7 @@ static void mesh_perspective(unsigned cell, bool recovery, unsigned shade, bool 
     }
     printf("RS-GPU perspective: %u triangles, %s, viewport, %s and depth OK\n",
            q.count, recovery ? "recovery" : "Metal",
+           fog ? (legacy ? "perspective fog" : "screen fog") :
            legacy ? "legacy Gouraud" : !shade ? "texture" : shade == 2 ? "affine colours" : "perspective colours");
     free(input);
     free(ram);

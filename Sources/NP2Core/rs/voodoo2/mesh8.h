@@ -26,7 +26,7 @@ static void rs8_mesh_uniforms_from(RS8MeshState *u, unsigned material, const RS8
         .wide = q->version == RS8_VERSION_XRGB, .lighting = c->lit,
         .count = c->lit ? t->count : 0, .local_viewer = t->local_viewer,
         .normalize_normal = t->normalize,
-        .specular_on = q->style.specular, .fog_mode = q->style.fog == 1 ? t->fog_mode : 0,
+        .specular_on = q->style.specular, .fog_mode = rs8_vertex_fog(q->style.fog) ? t->fog_mode : 0,
         .range_fog = !!t->range_fog, .truncate_colors = rs8_legacy_profile, .sampled = c->sampled
     };
     if (t->color_vertex) {
@@ -192,7 +192,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
                     break;
                 }
             }
-        } else needs_cache = c.lit || (q->fvf & (64 | 128)) || q->style.fog == 1;
+        } else needs_cache = c.lit || (q->fvf & (64 | 128)) || rs8_vertex_fog(q->style.fog);
     }
     if (needs_cache && !rs8_mesh_arena.cache_available) return false;
     if ((ps14 && !rs8_mesh_arena.ps14) || (ps20 && !rs8_mesh_arena.ps20)) return false;

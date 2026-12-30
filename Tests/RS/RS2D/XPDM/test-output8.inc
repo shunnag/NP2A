@@ -80,7 +80,8 @@ static void alpha_target_test(ND2 *d)
 }
 
 // (2,2) has screen weights 1/2, 1/4, 1/4. RHW 1,3,3 changes
-// the last two weights to 3/8 each, except for vertex fog and Z.
+// the last two weights to 3/8 each. Only legacy fixed-function
+// Gouraud applies those weights to the fog byte. Z stays linear.
 static void legacy_color_test(ND2 *d)
 {
     Machine *m = d->context;
@@ -129,6 +130,11 @@ static void legacy_color_test(ND2 *d)
         for (unsigned i = 0; i < 3; ++i) white[i].color = 0xffffffff;
         memcpy(m->pages[1] + 0x201, white, sizeof white);
         r.style.fog = 1;
+        assert(issue8(d, &r, RS8_DRAW) == ND2_OK && (p[at] & 0xffffff) == (legacy ? 0xa8a8a8 : 0x707070));
+        assert(d->gpu[ND2_GPU_WORDS + at] == 32768);
+        r.style.shade = RS8_SHADE_PERSPECTIVE;
+        assert(issue8(d, &r, RS8_DRAW) == ND2_OK && (p[at] & 0xffffff) == 0x707070);
+        r.style.shade = 1;
         assert(issue8(d, &r, RS8_DRAW) == ND2_OK && (p[at] & 0xffffff) == 0x707070);
         for (unsigned i = 0; i < 3; ++i) white[i].rw = 0;
         memcpy(m->pages[1] + 0x201, white, sizeof white);

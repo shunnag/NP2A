@@ -539,7 +539,7 @@ static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, 
     }
     if (rs8_legacy_profile) {
         if (c->lit) o->diffuse = rs8_vertex_bytes(o->diffuse);
-        if (c->lit || (q->style.fog == 1 && t->fog_mode))
+        if (c->lit || (rs8_vertex_fog(q->style.fog) && t->fog_mode))
             o->secondary = rs8_vertex_bytes(o->secondary);
     }
     o->uv = (RS8Vec)0.f;

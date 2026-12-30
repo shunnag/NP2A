@@ -48,7 +48,7 @@
                 v.material, v.wide, v.clipZ, v.depthRange};
     }
     // Use native perspective interpolation through the clipper. The
-    // legacy stream and the vertex fog factor still use screen weights.
+    // standard vertex fog ramp still uses screen weights.
     template<class T> inline void meshColors(thread T &v, constant Style &s) {
         if (s.shade == RS8_SHADE_PERSPECTIVE) {
             v.diffuse = v.diffuseP;

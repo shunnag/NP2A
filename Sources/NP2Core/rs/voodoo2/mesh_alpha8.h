@@ -557,7 +557,7 @@
         uint z = meshDepth(m, v.position.z, v.clipZ, v.depthRange);
         uint pass = alphaPass(region);
         bool snappedZ = m.s.z == 1 && !m.output.slope;
-        bool snapColors = snappedZ || (!m.s.z && m.s.fog == 1);
+        bool snapColors = snappedZ || (!m.s.z && (m.s.fog == 1 || m.s.fog == RS8_FOG_COLOR));
         int2 point = int2(uint2(v.position.xy))*256;
         alphaInterpolate(v, g, point, pass, m, src, indices + 3u*face, state, z, snappedZ, snapColors, cuts, face);
         // With stencil off, a failed depth test cannot modify either

@@ -1392,8 +1392,10 @@ static unsigned rs8_issue(ND2 *d, V2Card *pair, unsigned count)
     if (rs8_legacy_profile && drawing && q.version == RS8_VERSION_XRGB &&
         !alpha && !srgb && !multi && !glide_fog && q.style.z <= 1 && q.style.shade == 2 &&
         !line && !fill && q.primitive != RS8_POINTS &&
-        (pixel || program || (q.fvf & 14) != 4 || q.image.levels))
+        (pixel || program || (q.fvf & 14) != 4 || q.image.levels)) {
         q.style.shade = RS8_SHADE_PERSPECTIVE;
+        if (!pixel && !program && q.style.fog == 1) q.style.fog = RS8_FOG_COLOR;
+    }
     if (drawing && (q.vertices >> 31) != gather) return ND2_INVALID;
     if (clipped) {
         if (pair || (!pixel && !program && !dual && q.op != RS8_DRAW && q.op != RS8_MODEL) ||

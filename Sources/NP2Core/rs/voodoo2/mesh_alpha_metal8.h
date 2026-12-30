@@ -219,10 +219,10 @@ static bool rs8_prepare_alpha(id<MTLCommandBuffer> command, const RS8MeshDraw *d
         // D16 also compares against the integer-grid plane. A single
         // unit can expose the back of a blended object without changing Z.
         bool depth = m->style.z == 1 && !m->output.slope;
-        // The fog factor is a colour byte interpolated with screen
-        // weights. Keep its rounding independent of the depth test.
+        // Interpolate the fog byte on the same grid whether or not
+        // the depth test is enabled.
         bool fog = !d->program && !m->style.z &&
-                   m->style.shade != 1 && m->style.fog == 1;
+                   m->style.shade != 1 && rs8_vertex_fog(m->style.fog);
         unsigned program = rs8_cached_program(d, m);
         unsigned slots = d->vertices;
         if (program) {

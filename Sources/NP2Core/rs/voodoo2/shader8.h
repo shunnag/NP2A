@@ -9,7 +9,7 @@ _Static_assert(RS8_FOG_FBI == 0x400 && RS8_FOG_PREFOG == 0x800, "Metal Glide fog
 _Static_assert(RS8_GRID == 256, "Metal edge precision");
 _Static_assert(RS8_STAT_BINS == 256 && RS8_STAT_EVENTS == 5 && RS8_PIXEL_STATS == 65536 && RS8_POSITION_MASK == (127u << 9),
                "Metal Glide statistics and sample position");
-_Static_assert(RS8_SHADE_PERSPECTIVE == 6, "Metal colour interpolation");
+_Static_assert(RS8_SHADE_PERSPECTIVE == 6 && RS8_FOG_COLOR == 16, "Metal colour interpolation");
 _Static_assert(RS8_CLIP_Z == 1u << 29, "Metal XYZRHW depth clip");
 _Static_assert(RS8_SKIP_LAST == 1u << 31, "Metal line endpoint");
 _Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15 && RS8_Q8W8V8U8 == 16 && RS8_V16U16 == 17, "Metal colour stage formats");
@@ -29,7 +29,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #include "unorm8.h"
 #define RS8_SNORM_CODE(...) MSL8(__VA_ARGS__)
 #include "snorm8.h"
-    MSL8(enum { RS8_GLIDE_ALPHA = 0x5805, RS8_SHADE_PERSPECTIVE = 6, RS8_GLIDE_2X2 = 0x47443232, RS8_GLIDE_4X4 = 0x47443434 };)
+    MSL8(enum { RS8_GLIDE_ALPHA = 0x5805, RS8_SHADE_PERSPECTIVE = 6, RS8_FOG_COLOR = 16, RS8_GLIDE_2X2 = 0x47443232, RS8_GLIDE_4X4 = 0x47443434 };)
 #define V2_DITHER_CODE(...) MSL8(__VA_ARGS__)
 #define V2_TABLE constant unsigned char
 #include "../dither565.h"

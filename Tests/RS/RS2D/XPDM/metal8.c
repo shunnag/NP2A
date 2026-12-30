@@ -1745,10 +1745,12 @@ int main(void)
     printf("RS-GPU 2x/4x: %d deferred pass tests, sample masks, polling, early reads and failed passes OK\n",
            AA_TESTS * 8);
     for (unsigned i = 0; i < 2; ++i) {
-        mesh_perspective(4, i, 0, false);
-        mesh_perspective(4, i, 2, false);
-        mesh_perspective(4, i, RS8_SHADE_PERSPECTIVE, false);
-        mesh_perspective(4, i, RS8_SHADE_PERSPECTIVE, true);
+        mesh_perspective(4, i, 0, false, 0);
+        mesh_perspective(4, i, 2, false, 0);
+        for (unsigned fog = 0; fog < 4; ++fog) {
+            mesh_perspective(4, i, RS8_SHADE_PERSPECTIVE, false, fog);
+            mesh_perspective(4, i, RS8_SHADE_PERSPECTIVE, true, fog);
+        }
     }
     for (unsigned mode = 0; mode < 8; ++mode)
         for (unsigned side = 0; side < 4; ++side)

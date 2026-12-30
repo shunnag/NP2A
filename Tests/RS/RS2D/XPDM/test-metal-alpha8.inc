@@ -695,6 +695,11 @@ static void mesh_clipped_colour(bool replay)
             // colour plane too, even where the fog factor stays linear.
             ms.style.shade = RS8_SHADE_PERSPECTIVE;
             mesh_check_clipped_colour(&d, &ref, &ms, &t, pass, replay, 1);
+            if (ms.style.fog) {
+                ms.style.fog = RS8_FOG_COLOR;
+                mesh_check_clipped_colour(&d, &ref, &ms, &t, pass, replay, 1);
+                mesh_check_clipped_colour(&d, &ref, &ms, &t, pass, replay, pass & 2 ? 4 : 2);
+            }
             rs8_metal_cut_limit(~0u);
         }
         mesh_check_clipped_colour(&d, &ref, &q, &t, pass, replay, 1);

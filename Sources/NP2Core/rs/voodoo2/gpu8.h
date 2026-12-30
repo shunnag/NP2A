@@ -9,6 +9,9 @@
 enum {
     RS8_GRID = 256, RS8_UNIT_AREA = RS8_GRID * RS8_GRID,
     RS8_GROUP = 32768,
+    // Host-only. In this legacy mode the vertex fog factor travels
+    // with the alpha of the perspective-corrected specular colour.
+    RS8_FOG_COLOR = 16,
     RS8_MATERIALS = 1024,
     RS8_ROWS = 1024, RS8_COLUMNS = 1024 / 16, RS8_TILES = RS8_COLUMNS * (RS8_ROWS / 16),
     RS8_REFS = 1 << 20, RS8_BINS = 4 * RS8_TILES + 1 + RS8_REFS,
@@ -16,6 +19,11 @@ enum {
     RS8_SNAPSHOT = 64 * 1024 * 1024,
     RS8_METRICS = 6, RS8_STAT_BINS = 256, RS8_STAT_EVENTS = 5
 };
+
+static inline bool rs8_vertex_fog(unsigned fog)
+{
+    return fog == 1 || fog == RS8_FOG_COLOR;
+}
 
 // Coordinates follow the Direct3D convention (pixel centres at integers).
 typedef struct {
