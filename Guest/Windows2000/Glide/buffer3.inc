@@ -200,7 +200,8 @@ static void configure_buffer3(BOOL aux, unsigned unit, unsigned address, int lod
     TextureBuffer3 b;
     if (!g.dev || g.locked || !valid_unit(unit) || !g.tb.supported ||
         (large > 8 && !g.big_textures) ||
-        !texture_buffer3(&b, tmu_window(&g.state, unit), address, &info, mask, g.rgba)) {
+        !texture_buffer3(&b, tmu_window(&g.state, unit), address, &info, mask, g.rgba) ||
+        (b.height > 768 && display_query(RS8_GLIDE_TALL_QUERY) != RS8_GLIDE_TALL_REPLY)) {
         glide_error("Invalid Glide texture buffer", FALSE);
         return;
     }

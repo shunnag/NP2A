@@ -106,6 +106,108 @@ static BOOL buffer_display3(BOOL wide)
     return TRUE;
 }
 
+// The fourth strip is visible on the display, while the third is
+// checked only through the LFB. Verify both orientations including
+// the row after the old 768-row limit and the last texel.
+static unsigned tall_index3(unsigned col, unsigned row)
+{
+    return col + 2 * (row < 2 ? row : 5 - row);
+}
+
+static BOOL tall_lock3(BOOL wide, BOOL depth)
+{
+    unsigned bytes = wide ? 4 : 2;
+    unsigned page = depth ? TEXTURE_AUX3 : TEXTURE_BUFFER3;
+    Mapping2 view = {.size = sizeof view};
+    if (!grLfbLock(READ_BUFFER, page, 0, !depth, FALSE, &view)) return FALSE;
+    BOOL ok = view.pixels && view.stride >= 1024*bytes && view.stride <= 0x7fffffffu/1024;
+    for (unsigned y = 0; ok && y < 1024; ++y) {
+        const BYTE *row = (const BYTE *)view.pixels + (depth ? y : 1023-y)*view.stride;
+        for (unsigned x = 0; x < 1024; ++x) {
+            wanted = depth ? (wide ? 0xa53210abu : 0x3210) :
+                     buffer_color3(tall_index3(x/128, y/256), wide);
+            actual = buffer_read3(row + bytes*x, wide);
+            if (wanted != actual) {
+                failed_x = x; failed_y = y;
+                ok = FALSE;
+                break;
+            }
+            ++samples;
+        }
+    }
+    return grLfbUnlock(READ_BUFFER, page) && ok;
+}
+
+static BOOL tall_texture3(BOOL wide, BOOL unified, TextureBufferExt3 image, TextureBufferExt3 aux,
+                          AuxBufferExt3 pick, FillExt3 clear, FuncExt3 func)
+{
+    unsigned format = wide ? ARGB8888 : RGB565, z = wide ? 0x3210ab : 0x3210;
+    unsigned start = MEM_BYTES - 1024*1024*(wide ? 4 : 2);
+    Texture2 tex = {10, 10, 0, (int)format, NULL};
+    image(0, start, 10, 10, 0, format, 3);
+    aux(1, (unified ? MEM_BYTES : 0) + start, 10, 10, 0, format, 3);
+    grRenderBuffer(TEXTURE_BUFFER3);
+    pick(TEXTURE_AUX3);
+    if (wide) clear(0, 0, 0x654321, 0xa5);
+    else grBufferClear(0, 0, 0x6543);
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    for (unsigned y = 0; y < 4; ++y) for (unsigned x = 0; x < 8; ++x)
+        buffer_rect3(x*128, y*256, 128, 256, buffer_color3(tall_index3(x,y) + (x == 7 && y == 3), TRUE), z, 0, 0);
+    // Force both copies to TMU memory. The last block can only
+    // reach its final colour if depth and stencil survive the bind.
+    grRenderBuffer(BACK);
+    pick(AUX_BUFFER);
+    step = "Tall display Z";
+    if (!buffer_expect3(AUX_BUFFER, 31, 19, wide, wide ? 0x7c123456 : 0x2468)) return FALSE;
+    grRenderBuffer(TEXTURE_BUFFER3);
+    pick(TEXTURE_AUX3);
+    grDepthMask(FALSE);
+    grDepthBufferFunction(2);
+    if (wide) func(2, 0xa5, 255);
+    buffer_rect3(896, 768, 128, 256, buffer_color3(tall_index3(7,3), TRUE), z, 0, 0);
+    step = "Tall texture LFB";
+    if (!tall_lock3(wide, FALSE)) return FALSE;
+    step = "Tall auxiliary LFB";
+    if (!tall_lock3(wide, TRUE)) return FALSE;
+    grRenderBuffer(BACK);
+    pick(AUX_BUFFER);
+    if (wide) grDisable(7);
+    grDepthBufferMode(0);
+    grTexCombine(0, 1, 0, 1, 0, FALSE, FALSE);
+    grTexFilterMode(0, 0, 0);
+    grTexMipMapMode(0, 0, FALSE);
+    grTexSource(0, start, 3, &tex);
+    grColorCombine(3, 8, 0, 1, FALSE);
+    // S and T span 256 even for 1024 texels. buffer_rect3 maps
+    // each input to four units plus two, as for the 64x64 case.
+    for (unsigned y = 0; y < 3; ++y) for (unsigned x = 0; x < 8; ++x)
+        buffer_rect3(x*(width/8), y*(width/4), width/8, width/4, ~0u, 0,
+                     x*8 + 4, y == 2 ? 56 : y*16 + 8);
+    return TRUE;
+}
+
+static BOOL buffer_finish3(unsigned mode, BOOL wide, unsigned context)
+{
+    step = "Texture on display";
+#ifdef RS_GLIDE_HOLD
+    if (mode == 2 && wide) SetCursor(NULL);
+#endif
+    grBufferSwap(0);
+    if (!buffer_display3(wide)) return FALSE;
+    ++frames;
+    if (mode == 2 && wide) hold_screen();
+    if (!grSstWinClose(context)) return FALSE;
+    return TRUE;
+}
+
+static unsigned tall_errors;
+static void __cdecl tall_error3(const char *message, BOOL fatal)
+{
+    if (!message || !*message || fatal) tall_errors += 100;
+    else ++tall_errors;
+}
+
 static BOOL buffer_screens3(HWND window)
 {
     static const unsigned modes[] = {7, 8, 12}, widths[] = {640, 800, 1024};
@@ -144,6 +246,11 @@ static BOOL buffer_screens3(HWND window)
             write(255);
             clear(0, 255, 0x123456, 0x7c);
         } else grBufferClear(0, 255, 0x2468);
+        if (tall_test) {
+            if (!tall_texture3(wide, mode != 0, image, aux, pick, clear, func) ||
+                !buffer_finish3(mode, wide, context)) return FALSE;
+            continue;
+        }
         // Materialize a cached white sample on TMU0 before the same
         // bytes are modified by the other unit in unified mode.
         static DWORD white[64*64];
@@ -164,6 +271,19 @@ static BOOL buffer_screens3(HWND window)
         // The smaller level follows the whole 128x128 top level.
         image(unit, base, 6, 7, 0, format, 3);
         aux(unit, zbase, 6, 6, 0, format, 3);
+        if (no_tall_test) {
+            // Either the display driver or the Mac lacks tall targets.
+            // Both calls must fail before replacing the valid 64x64 pair.
+            unsigned start = MEM_BYTES - bytes*1024*1024;
+            step = "Tall target fallback";
+            tall_errors = 0;
+            grErrorSetCallback(tall_error3);
+            image(0, start, 10, 10, 0, format, 3);
+            BOOL rejected = tall_errors == 1;
+            aux(1, (mode ? MEM_BYTES : 0) + start, 10, 10, 0, format, 3);
+            grErrorSetCallback(NULL);
+            if (!rejected || tall_errors != 2) return FALSE;
+        }
         grRenderBuffer(TEXTURE_BUFFER3);
         pick(TEXTURE_AUX3);
         if (wide) clear(0, 0, 0x654321, 0xa5);
@@ -247,15 +367,7 @@ static BOOL buffer_screens3(HWND window)
             for (unsigned y = 0; y < 3; ++y) for (unsigned x = 0; x < 4; ++x)
                 buffer_rect3((4*i+x)*(width/8), y*(width/4), width/8, width/4, ~0u, 0, 16*x+8, 16*y+8);
         }
-        step = "Texture on display";
-#ifdef RS_GLIDE_HOLD
-        if (mode == 2 && wide) SetCursor(NULL);
-#endif
-        grBufferSwap(0);
-        if (!buffer_display3(wide)) return FALSE;
-        ++frames;
-        if (mode == 2 && wide) hold_screen();
-        if (!grSstWinClose(context)) return FALSE;
+        if (!buffer_finish3(mode, wide, context)) return FALSE;
     }
     return TRUE;
 }

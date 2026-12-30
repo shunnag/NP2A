@@ -22,7 +22,7 @@ static inline int texture_buffer3(TextureBuffer3 *out, TexSpan window, unsigned 
     const Mip *m = &l.level[l.count - 1];
     // The RS display driver's renderable extent is smaller than the
     // maximum size of a sampled image. Never silently crop a target.
-    if (m->offset == ABSENT_MIP || m->width > 1024 || m->height > 768) return 0;
+    if (m->offset == ABSENT_MIP || m->width > 1024 || m->height > 1024) return 0;
     *out = (TextureBuffer3){window.start + start + m->offset, m->width, m->height, m->row};
     return 1;
 }

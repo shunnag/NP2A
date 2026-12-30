@@ -21,7 +21,7 @@ static void series(unsigned unit, unsigned uma, unsigned mask, int top, int aspe
         unsigned used = offset + (selected ? step : 0);
         Texture2 info = {lod, top, aspect, format, NULL};
         TextureBuffer3 view = {0};
-        int ok = selected && w <= 1024 && h <= 768 && used <= window.bytes;
+        int ok = selected && w <= 1024 && h <= 1024 && used <= window.bytes;
         assert(texture_buffer3(&view, window, 0, &info, mask, bytes == 4) == ok);
         assert(!texture_buffer3(&view, window, 0, &info, mask, bytes != 4));
         if (ok) {

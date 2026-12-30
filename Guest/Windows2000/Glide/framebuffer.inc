@@ -4,9 +4,15 @@
 #include "lfb.h"
 #include "linear.inc"
 
+#ifdef RS_GLIDE3
+enum { LFB_ROWS = 1024 }; // Texture buffers can exceed the desktop.
+#else
+enum { LFB_ROWS = 768 };
+#endif
+
 static union {
-    WORD narrow[1024 * 768];
-    uint32_t wide[1024 * 768];
+    WORD narrow[1024 * LFB_ROWS];
+    uint32_t wide[1024 * LFB_ROWS];
 } linear;
 
 void WINAPI grLfbWriteColorFormat(unsigned order)
@@ -157,7 +163,7 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
     if (mode > 1 || !lfb_write_format(buffer, format) || (buffer == FRONT && !g.pages) ||
         ((pair || buffer == AUX_BUFFER) && (!g.pp.EnableAutoDepthStencil ||
          g.pp.AutoDepthStencilFormat != depth_format)) ||
-        !w || !h || w > 1024 || (w & 1) || h > 768 || g.locked ||
+        !w || !h || w > 1024 || (w & 1) || h > LFB_ROWS || g.locked ||
         !end_scene() || !available() || (buffer != AUX_BUFFER && !select_page(buffer == FRONT)))
         return FALSE;
     D3DLOCKED_RECT color = {0}, depth = {0};

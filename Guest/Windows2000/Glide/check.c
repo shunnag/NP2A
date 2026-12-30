@@ -88,7 +88,7 @@ static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, uma
 #ifdef RS_GLIDE3
 static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 static BOOL texchroma_test, dxt_test, video_test, history_test, mirror_test;
-static BOOL buffer_test, no_buffer_test;
+static BOOL buffer_test, no_buffer_test, tall_test, no_tall_test;
 #endif
 static WORD pixels[H][W + 1], column[SIDE][SIDE + 1];
 static DWORD palette[256];
@@ -1109,6 +1109,8 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/uma")) uma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/big")) big_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/buffer")) buffer_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/tall")) buffer_test = tall_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/notall")) buffer_test = no_tall_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nobuffer")) no_buffer_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/combine")) combine_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nocombine")) no_combine_test = TRUE;
@@ -1135,7 +1137,11 @@ void start(void)
     DestroyWindow(window);
     char message[256];
 #ifdef RS_GLIDE3
-    if (ok && buffer_test)
+    if (ok && tall_test)
+        wsprintfA(message, "PASS  %u frames / %u pixels\r\n1024 x 1024 texture and depth", frames, samples);
+    else if (ok && no_tall_test)
+        wsprintfA(message, "PASS  %u frames / %u pixels\r\nTall targets rejected, small targets intact", frames, samples);
+    else if (ok && buffer_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 texture buffers", frames, samples);
     else if (ok && pipe32_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB pipeline", frames, samples);
