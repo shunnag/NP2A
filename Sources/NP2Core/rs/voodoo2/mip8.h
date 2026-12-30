@@ -96,6 +96,17 @@ static inline int rs8_tmu_valid(unsigned word)
     return rs8_tmu_active(word) && ((word >> 21) & 3u) && ((word >> 17) & 15u) <= 8;
 }
 
+// tbig is implicit in the longest edge. Only the three new top
+// levels select this layout. A 256 or smaller top retains its old
+// absolute LOD and its old limit on the number of levels.
+static inline int rs8_tmu_layout(unsigned word, unsigned edge, unsigned levels)
+{
+    unsigned top = (word >> 17) & 15u;
+    if (!levels || !rs8_tmu_valid(word)) return 0;
+    if (edge > 256) return top <= 2 && edge == (2048u >> top) && levels <= 12 - top;
+    return edge == (256u >> top) && levels <= 9 - top;
+}
+
 typedef struct {
     RS8Mip mip;
     float detail, fraction;
@@ -106,8 +117,8 @@ static inline RS8TmuSample rs8_tmu_sample(unsigned word, unsigned u, unsigned v,
                                            float raw, unsigned phase)
 {
     unsigned top = (word >> 17) & 15u, mask = (word >> 21) & 3u;
-    // Detail uses the unshifted footprint measured in 256-wide
-    // coordinates, before sampler bias, perturbation or LOD clamps.
+    // Detail uses the absolute hardware LOD (origin 256 or 2048)
+    // before sampler bias, perturbation or LOD clamps.
     int bias = (int)(((word >> 8) & 63u) ^ 32u) - 32;
     unsigned scale = 1u << ((word >> 14) & 7u), cap = word & 255u;
     float d = (float)(bias - (int)top) - raw;

@@ -1931,6 +1931,9 @@ static void linear_argb(void)
                        .rgb_src=1, .rgb_dst=5, .alpha_src=4, .constant=0xff112233}};
     assert(nd2_features5(get(ND2_GPU_FEATURES5), ND2_GLIDE_LFB32));
     assert(nd2_features5(get(ND2_GPU_FEATURES5), ND2_D24X4S4));
+    assert(nd2_features5(get(ND2_GPU_FEATURES5), ND2_GLIDE_BIG));
+    assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_D24X4S4, ND2_GLIDE_BIG));
+    assert(!nd2_features5(ND2_FEATURE_TAG4 | ND2_GLIDE_BIG, ND2_GLIDE_BIG));
     assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_LFB32, ND2_D24X4S4));
     assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_Z24, ND2_GLIDE_LFB32));
     put(8, W); put(12, H); put(16, 16); put(20, W*2); put(24, ND2_RGB565);

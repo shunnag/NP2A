@@ -9,6 +9,18 @@ static void check_glide_tmu(void)
         assert(!rs8_glide_mode(t) && !rs8_glide_selectors(t) &&
                !rs8_glide_swap_valid(t) && !rs8_glide_page_valid(t));
     }
+    assert(!rs8_tmu_layout(0, 256, 9));
+    assert(!rs8_tmu_layout(rs8_tmu_word(0, 0, 0, 0), 2048, 12));
+    for (unsigned power = 0; power <= 12; ++power)
+    for (unsigned top = 0; top < 16; ++top)
+    for (unsigned levels = 0; levels <= 13; ++levels) {
+        unsigned word = rs8_tmu_word(0, top, 3, 0);
+        unsigned edge = 1u << power;
+        bool ok = power <= 11 && power + top == (power <= 8 ? 8 : 11) &&
+                  levels && levels <= power + 1;
+        assert(!!rs8_tmu_layout(word, edge, levels) == ok);
+        if (power > 1) assert(!rs8_tmu_layout(word, edge-1, levels));
+    }
     assert(!rs8_tmu_valid(0) && !rs8_tmu_valid(rs8_tmu_word(0, 9, 3, 0)));
     assert(!rs8_tmu_valid(rs8_tmu_word(0, 4, 0, 0)));
     for (int bias = -32; bias < 32; ++bias)
@@ -28,14 +40,15 @@ static void check_glide_tmu(void)
             assert((unsigned)(255 * t.fraction + .5f) == x % 4 * 64);
         }
     }
-    for (unsigned top = 0; top < 8; ++top)
+    for (unsigned last = 8; last <= 11; last += 3)
+    for (unsigned top = 0; top < (last == 8 ? 8 : 3); ++top)
     for (unsigned mask = 1; mask <= 2; ++mask)
-    for (unsigned i = 0; i <= (8 - top) * 256; ++i) {
+    for (unsigned i = 0; i <= (last - top) * 256; ++i) {
         unsigned word = rs8_tmu_word(255, top, mask, 1);
-        RS8TmuSample t = rs8_tmu_sample(word, 1, 1, 3, 1, 2, 8-top, i / 256.f, 0);
+        RS8TmuSample t = rs8_tmu_sample(word, 1, 1, 3, 1, 2, last-top, i / 256.f, 0);
         unsigned level = top + i / 256;
         unsigned fraction = level & 1 ? 255 - i % 256 : i % 256;
-        unsigned pick = (level % 2 == mask-1) ? level : level == 8 ? 7 : level+1;
+        unsigned pick = (level % 2 == mask-1) ? level : level == last ? last-1 : level+1;
         assert(top + t.mip.level == pick && !t.mip.fraction && t.mip.linear == !i);
         assert((unsigned)(t.fraction * 255 + .5f) == fraction);
     }

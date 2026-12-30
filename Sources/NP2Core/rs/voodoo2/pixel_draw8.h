@@ -26,10 +26,9 @@ static bool rs8_ps_images(ND2 *d, RS8PSState *ps, const unsigned *maps, unsigned
             }
         }
         if (tmu) {
-            unsigned top = (s->color >> 17) & 15u;
             const RS8Image *im = m->face;
-            if ((im->width > im->height ? im->width : im->height) != (256u >> top) ||
-                im->levels > 9 - top) return false;
+            unsigned edge = im->width > im->height ? im->width : im->height;
+            if (!rs8_tmu_layout(s->color, edge, im->levels)) return false;
         }
         if (!cascade && !tmu)
             m->face[0].format = rs8_program_format(m->face[0].format);
