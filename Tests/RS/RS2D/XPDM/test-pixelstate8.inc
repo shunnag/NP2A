@@ -8,8 +8,9 @@ typedef struct Link { PDD_SURFACE_LOCAL lpAttached; struct Link *lpLink; } Link,
 typedef struct { DWORD wWidth, wHeight, base; } Global;
 typedef struct { struct { DWORD dwCaps2; } ddsCapsEx; } Extended;
 typedef struct Surface { Global *lpGbl; Extended *lpSurfMore; PDD_ATTACHLIST lpAttachList; } Surface;
-static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image)
+static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD *handles)
 {
+    assert(!handles);
     (void)p;
     *image = (RS8Image){1,1,RS8_565,1,.offset={s->lpGbl->base},.pitch={4}};
     return !!s->lpGbl->base;

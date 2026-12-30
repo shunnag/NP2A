@@ -34,6 +34,7 @@ typedef struct {
 #define RS_XPDM_STENCIL4 1
 #define RS_XPDM_DEPTH_COPY 1
 #define RS_XPDM_TEXTURE_BLIT 1
+#define RS_XPDM_RT_LEVELS 1
 #define RS_XPDM_FIXED_COUNT RS8_PS20_COORDS
 #else
 #define RS_XPDM_FIXED_COUNT RS8_PS14_SAMPLERS
@@ -129,6 +130,9 @@ typedef struct {
     DWORD yuv; // source FOURCC for a plain packed 4:2:2 surface
 #ifdef RS_XPDM_GLIDE_8888
     BOOL offscreen;
+#endif
+#ifdef RS_XPDM_RT_LEVELS
+    DWORD mip_root, mip_base, mip_level;
 #endif
 } Surface8;
 typedef struct { DWORD type, color, z_rows; } Samples8;

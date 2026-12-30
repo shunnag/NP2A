@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.103の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.104の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1225,6 +1225,24 @@ Windows 2000 SP4、DirectX 9.0c と 0.8.102 の組み合わせでは
 18 回の画面表示を記録しました。描画の拒否と再実行は 0 件で、同じ頂点処理なら
 CPU と Metal の最終 PNG もバイト単位で同一です。他の試験と並行した消音中の
 検査で、音声バッファの不足は 18～64 回、フレーム落ちは 0 件でした。
+
+### 縮小段を描画先にする
+
+DDI 9 版 0.8.104 では、`D3DUSAGE_RENDERTARGET` を付けて作った通常テクスチャと
+キューブマップの各縮小段で、`StretchRect` の受け取り、`ColorFill`、
+`SetRenderTarget` による描画ができます。通常の描画先と同じ形式・サイズの制限があり、
+自動生成される非公開の縮小段は対象外です。
+
+Windows 2000 SP4 と DirectX 9.0c では、最上段だけが `CreateSurfaceEx` で通知されます。
+[転送命令](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2blt)
+は最上段のハンドルと段番号を指定しますが、塗りつぶしと描画先の切り替えには
+個々の段のハンドルが渡ります。0.8.103 ではいずれも最初の読み戻しで
+`D3DERR_DEVICELOST` になりました。128×128 の最上段だけなら読み戻せました。
+
+[ドライバ](../../Tests/RS/RS2D/XPDM/targets8.inc)は同じ面の全段について、
+寸法、形式、行間隔、配置の重複、ハンドルの衝突を検査してから登録します。
+最上段を解放すると、その割り当てに属する縮小段の登録も消えます。
+途中で解放した段は、同じハンドルが別の用途に再利用されても元の画像から参照できません。
 
 ### 0.7.21と0.8.32の動的テクスチャ
 

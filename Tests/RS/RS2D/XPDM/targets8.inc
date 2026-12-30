@@ -37,6 +37,10 @@ static void release_surface8(Frame *f, DWORD key, DWORD base)
     for (DWORD i = 0; i < f->surfaces;) {
         Surface8 *p = f->surface + i;
         if ((key && p->key == key && (!base || p->base == base)) ||
+#ifdef RS_XPDM_RT_LEVELS
+            (p->mip_root && (key ? p->mip_root == key && (!base || p->mip_base == base) :
+                                 p->mip_base == base)) ||
+#endif
             (!key && p->base == base)) *p = f->surface[--f->surfaces];
         else ++i;
     }
@@ -58,6 +62,12 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
         release_surface8(f, key, 0);
         return FALSE;
     }
+#ifdef RS_XPDM_RT_LEVELS
+    if (p && p->mip_root == key) {
+        release_surface8(f, key, 0);
+        p = NULL;
+    }
+#endif
     if (!p) {
         if (f->surfaces == RS8_TARGETS) return FALSE;
         p = f->surface + f->surfaces++;
@@ -123,6 +133,54 @@ static BOOL keep_color9(Frame *f, DWORD key, DWORD base, DWORD pitch, DWORD widt
     p->alpha = alpha;
     return TRUE;
 }
+
+#ifdef RS_XPDM_RT_LEVELS
+// A renderable chain has two naming conventions. BLT supplies a root
+// and a mip number. ColorFill and SetRenderTarget use the sublevel's
+// own handle. Publish only complete groups of matching local surfaces.
+static BOOL keep_mip_targets9(Frame *f, DWORD key, const RS8Image *im, const DWORD *handles)
+{
+    Surface8 *root = surface8(f, key);
+    if (!root || root->mip_root || handles[0] != key || root->plain || root->depth || root->yuv || root->sample_type ||
+        im->levels < 2 || im->levels > RS8_WIDE_LODS || !rs8_image_valid(im, FB_SIZE, VRAM) ||
+        im->levels-1u > RS8_TARGETS-f->surfaces || root->base != rs8_offset_at(im,0) ||
+        root->pitch != rs8_pitch_at(im,0) || root->width != im->width || root->height != im->height ||
+        im->format != (root->fp ? root->fp : root->alpha ? RS8_8888 : f->target.rgb565 ? RS8_565 : RS8_X8888))
+        return FALSE;
+    unsigned mark = f->surfaces;
+    for (unsigned i = 1; i < im->levels; ++i) {
+        unsigned w = im->width >> i, h = im->height >> i;
+        DWORD base = rs8_offset_at(im,i), pitch = rs8_pitch_at(im,i);
+        if (!w) w = 1;
+        if (!h) h = 1;
+        if (!handles[i] || surface8(f, handles[i])) goto fail;
+        for (unsigned j = 0; j < i; ++j) {
+            DWORD prev = rs8_offset_at(im,j);
+            if (base < prev + rs8_level_bytes(im,j) && prev < base + pitch*h) goto fail;
+        }
+        if (!keep_color9(f,handles[i],base,pitch,w,h,im->format,FALSE)) goto fail;
+        Surface8 *sub = &f->surface[f->surfaces-1];
+        sub->mip_root = key;
+        sub->mip_base = root->base;
+        sub->mip_level = i;
+    }
+    // Mark the root as well, so an in-place replacement retires the children.
+    root->mip_root = key;
+    root->mip_base = root->base;
+    return TRUE;
+fail:
+    f->surfaces = mark;
+    return FALSE;
+}
+
+static Surface8 *mip_target9(Frame *f, DWORD root, DWORD level)
+{
+    if (!root || !level || level >= RS8_WIDE_LODS) return NULL;
+    for (unsigned i = 0; i < f->surfaces; ++i)
+        if (f->surface[i].mip_root == root && f->surface[i].mip_level == level) return &f->surface[i];
+    return NULL;
+}
+#endif
 
 static void attach_initial8(Frame *f)
 {

@@ -477,7 +477,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             staging = record_rows9(s,&rows);
         } else
 #endif
-        if (staging) staging = record_chain(primary, s, &image, DDSCAPS_SYSTEMMEMORY);
+        if (staging) staging = record_chain(primary, s, &image, DDSCAPS_SYSTEMMEMORY, NULL);
         const DWORD plain = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
         BOOL offscreen = g && g->fpVidMem && (s->ddsCaps.dwCaps & (plain | DDSCAPS_TEXTURE |
                          DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY | DDSCAPS_EXECUTEBUFFER)) == plain &&
@@ -593,6 +593,11 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
 #ifdef RS_XPDM_DX8
 #ifdef RS_XPDM_TL
             RS8Image *tex = replace8(owner, handle);
+            DWORD *handles = NULL;
+#ifdef RS_XPDM_RT_LEVELS
+            DWORD mip[RS8_WIDE_LODS];
+            if (flags & DDSCAPS_3DDEVICE) handles = mip;
+#endif
 #ifdef RS_XPDM_DDI9
             if (tex && (cube_flags8(s) & DDSCAPS2_VOLUME)) {
                 if (!register_volume9(owner, primary, s, tex)) forget8(owner, handle, 0);
@@ -603,12 +608,16 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
                 if (!register_cube8(owner, primary, s, tex)) forget8(owner, handle, 0);
             } else
 #endif
-            if (tex && !record_image(primary, s, tex)) forget8(owner, handle, 0);
+            if (tex && !record_image(primary, s, tex, handles)) forget8(owner, handle, 0);
 #ifdef RS_XPDM_DDI9
             else if (tex && automatic9(s)) {
                 if (!tail_chain9(s, tex)) forget8(owner, handle, 0);
                 else register_auto9(owner, s, tex);
             }
+#ifdef RS_XPDM_RT_LEVELS
+            else if (tex && handles && tex->levels > 1)
+                keep_mip_targets9(owner, handle, tex, handles);
+#endif
             else if (tex && tex->levels == 1 && g->dwReserved1 && g->lPitch > 0 &&
                      g->dwBlockSizeY <= (VRAM - g->fpVidMem) / (DWORD)g->lPitch &&
                      g->dwBlockSizeY * (DWORD)g->lPitch >= g->dwReserved1)
@@ -617,7 +626,7 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
 #else
             if (handle < RS8_HANDLES) {
                 RS8Image *tex = &owner->images[handle];
-                if (!record_image(primary, s, tex)) tex->levels = 0;
+                if (!record_image(primary, s, tex, NULL)) tex->levels = 0;
             }
 #endif
 #else

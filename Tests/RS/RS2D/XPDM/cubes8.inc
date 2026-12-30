@@ -117,7 +117,7 @@ static BOOL stage_cube9(const Display *p, const void *local, PDD_SURFACE_LOCAL r
         RS8Image image = {0};
         StoredChain9 rows = {0};
         BOOL valid = raw_rows9(p,faces[n]) ? record_rows9(faces[n],&rows) :
-                     record_chain(p,faces[n],&image,DDSCAPS_SYSTEMMEMORY);
+                     record_chain(p,faces[n],&image,DDSCAPS_SYSTEMMEMORY,NULL);
         if (!valid || !stage_image9(local,key,&image)) goto fail;
         Staging9 *entry = *staged9(local,key);
         staged_rows9(entry,&rows);
@@ -140,10 +140,17 @@ static BOOL register_cube8(Frame *f, const Display *p, PDD_SURFACE_LOCAL root, R
     if (!cube_faces8(root, faces, npot)) return FALSE;
     Cube8 *cube = EngAllocMem(FL_ZERO_MEMORY, sizeof(*cube), 0x42435352);
     if (!cube) return FALSE;
+#ifdef RS_XPDM_DDI9
+    DWORD mip[6][RS8_WIDE_LODS];
+#endif
     for (unsigned j = 0; j < 6; ++j) {
         PDD_SURFACE_LOCAL s = faces[j];
         RS8Image *face = cube->map.face + j;
-        if (!record_image(p, s, face)) goto fail;
+        DWORD *handles = NULL;
+#ifdef RS_XPDM_DDI9
+        if (root->ddsCaps.dwCaps & DDSCAPS_3DDEVICE) handles = mip[j];
+#endif
+        if (!record_image(p, s, face, handles)) goto fail;
 #ifdef RS_XPDM_DDI9
         cube->handle[j] = s->lpSurfMore->dwSurfaceHandle;
         if (cube->handle[j]) for (unsigned k = 0; k < j; ++k)
@@ -179,6 +186,9 @@ static BOOL register_cube8(Frame *f, const Display *p, PDD_SURFACE_LOCAL root, R
 #endif
     f->cube[image - f->images] = cube;
 #ifdef RS_XPDM_DDI9
+    if (image->levels > 1 && !automatic9(root) && (root->ddsCaps.dwCaps & DDSCAPS_3DDEVICE))
+        for (unsigned j = 0; j < 6; ++j)
+            keep_mip_targets9(f, cube->handle[j], cube->map.face+j, mip[j]);
     if (automatic9(root)) register_auto9(f, root, image);
     else if (lightweight_cube9(root)) f->mip_bytes[image - f->images] = root->lpGbl->dwReserved1;
 #endif

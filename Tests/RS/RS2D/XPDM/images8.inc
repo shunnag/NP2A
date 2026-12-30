@@ -273,7 +273,8 @@ static BOOL texture_level(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image
     return rs8_append_level(image, g->fpVidMem, (DWORD)g->lPitch);
 }
 
-static BOOL record_chain(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD pool)
+static BOOL record_chain(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD pool,
+                         DWORD *handles)
 {
     image->width = s->lpGbl->wWidth;
     image->height = s->lpGbl->wHeight;
@@ -281,6 +282,9 @@ static BOOL record_chain(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image,
     image->levels = 0;
     unsigned w = image->width, h = image->height;
     if (!image_extent(w) || !image_extent(h) || !texture_level(p, s, image, w, h, pool)) return FALSE;
+    // Copy handles from the exact links that passed texture_level.
+    // DirectDraw owns the list and can detach it before destruction.
+    if (handles) handles[0] = s->lpSurfMore ? s->lpSurfMore->dwSurfaceHandle : 0;
     while ((w > 1 || h > 1) && (s->ddsCaps.dwCaps & DDSCAPS_MIPMAP)) {
         if (w > 1) w >>= 1;
         if (h > 1) h >>= 1;
@@ -292,13 +296,14 @@ static BOOL record_chain(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image,
         }
         if (!a) break;
         s = a->lpAttached;
+        if (handles) handles[image->levels-1] = s->lpSurfMore ? s->lpSurfMore->dwSurfaceHandle : 0;
     }
     return pool == DDSCAPS_SYSTEMMEMORY || rs8_image_valid(image, FB_SIZE, VRAM);
 }
 
-static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image)
+static BOOL record_image(const Display *p, PDD_SURFACE_LOCAL s, RS8Image *image, DWORD *handles)
 {
-    if (!record_chain(p, s, image, DDSCAPS_VIDEOMEMORY)) return FALSE;
+    if (!record_chain(p, s, image, DDSCAPS_VIDEOMEMORY, handles)) return FALSE;
 #ifdef RS_XPDM_DDI9
     if (rs8_index_bytes(image->format)) {
         const DD_SURFACE_GLOBAL *g = s->lpGbl;

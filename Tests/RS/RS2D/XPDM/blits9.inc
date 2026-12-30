@@ -448,6 +448,9 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
 {
     const BYTE *out = op == FILL9 ? p : p+24;
     Surface8 *dst = surface8(f, wide(out));
+#ifdef RS_XPDM_RT_LEVELS
+    if (op == BLT9 && wide(p+44)) dst = mip_target9(f, wide(out), wide(p+44));
+#endif
     RS8Rect a, b;
 #ifdef RS_XPDM_DEPTH_COPY
     if (dst && dst->depth) return op == BLT9 && depth_copy9(f, dst, p);
@@ -468,7 +471,7 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
     }
     DWORD key = wide(p), flags = wide(p+48);
 #ifdef RS_XPDM_TEXTURE_BLIT
-    if (!key || (op != BLT9 && wide(p+20)) || wide(p+44) || flags > 2) return FALSE;
+    if (!key || (op != BLT9 && (wide(p+20) || wide(p+44))) || flags > 2) return FALSE;
 #else
     if (!key || wide(p+20) || wide(p+44) || flags > 2) return FALSE;
 #endif
@@ -493,6 +496,14 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
     const Surface8 *src = surface8(f, key);
 #ifdef RS_XPDM_TEXTURE_BLIT
     Surface8 mip;
+#ifdef RS_XPDM_RT_LEVELS
+    // A removed or reassigned child can still appear in the texture
+    // descriptor until the root is destroyed. It is no longer readable.
+    if (src && src->mip_root && wide(p+20)) {
+        src = mip_target9(f, key, wide(p+20));
+        if (!src) return FALSE;
+    } else
+#endif
     if (!src || wide(p+20)) {
         if (op != BLT9 || dst->plain || !texture_source_rect9(f, key, wide(p+20), &mip, &q)) return FALSE;
         src = &mip;

@@ -180,6 +180,87 @@ static void test_depth_blits9(void)
     stores = rect_count9 = 0;
 }
 
+// Windows 2000 sends the same mip as (11,1) on BLT and as
+// handle 12 on ColorFill and SetRenderTarget.
+static void test_mip_targets9(void)
+{
+    static Frame f;
+    enum { A = 2*FB_SIZE, B = A+0x20000, C = A+0x30000, D = A+0x40000 };
+    const DWORD handles[] = {11,12,13};
+    for (unsigned align = 0; align < 4; ++align)
+    for (unsigned kind = 0; kind < 4; ++kind) {
+        memset(&f, 0, sizeof f);
+        f.argb = f.fp_targets = TRUE;
+        f.target.rgb565 = !kind;
+        unsigned format = !kind ? RS8_565 : kind == 1 ? RS8_X8888 : kind == 2 ? RS8_8888 : RS8_ABGR16F;
+        unsigned step = !kind ? 2 : kind == 3 ? 8 : 4;
+        assert(keep_color9(&f, 2, D, 128*step, 128, 128, format, FALSE));
+        assert(keep_color9(&f, 11, A, 128*step, 128, 128, format, FALSE));
+        RS8Image im = {.width=128, .height=128, .format=format};
+        assert(rs8_append_level(&im,A,128*step));
+        assert(rs8_append_level(&im,B,64*step+8));
+        assert(rs8_append_level(&im,C,32*step));
+        assert(!keep_mip_targets9(&f, 2, &im, handles));
+        assert(!keep_mip_targets9(&f, 11, &im, (DWORD[]){2,12,13}));
+        assert(!keep_mip_targets9(&f, 11, &im, (DWORD[]){11,12,2}));
+        assert(!keep_mip_targets9(&f, 11, &im, (DWORD[]){11,12,12}));
+        assert(!keep_mip_targets9(&f, 11, &im, (DWORD[]){11,12,0}));
+        RS8Image alias = im;
+        alias.offset[2] = B + 16;
+        assert(!keep_mip_targets9(&f, 11, &alias, handles));
+        assert(f.surfaces == 2 && !surface8(&f,12) && !surface8(&f,13));
+        assert(keep_mip_targets9(&f, 11, &im, handles) && f.surfaces == 4);
+        assert(surface8(&f,12) == mip_target9(&f,11,1) && surface8(&f,13) == mip_target9(&f,11,2));
+        assert(!mip_target9(&f,0,1) && !mip_target9(&f,2,1) && !mip_target9(&f,11,0) &&
+               !mip_target9(&f,11,3) && !mip_target9(&f,11,~0u) && !mip_target9(&f,12,1));
+        DWORD blt[] = {0x10051, 2,0,0,128,128,0, 11,0,0,64,64,1, 1};
+        DWORD fill[] = {0x10052, 13,0,0,32,32,0xff00ff00};
+#define MIP9(data) block_send8(&f, data, sizeof data, align)
+        rect_count9 = 0;
+        assert(MIP9(blt) && last_rect9.target.base == B && last_rect9.target.pitch == 64*step+8 &&
+               last_rect9.target.width == 64 && last_rect9.target.height == 64);
+        assert(MIP9(fill) && last_rect9.target.base == C && last_rect9.target.width == 32);
+        assert(target9(&f, SET_TARGET9, 0, 12) && f.pending_color == 12);
+        blt[12] = 2;
+        assert(!MIP9(blt) && rect_count9 == 2);
+        blt[10] = blt[11] = 32;
+        assert(MIP9(blt) && last_rect9.target.base == C);
+        blt[12] = 3;
+        assert(!MIP9(blt) && rect_count9 == 3);
+        // A released sublevel cannot be read through the image table
+        // after its handle is reassigned to a different render target.
+        RS8Image *image = replace8(&f,11);
+        assert(image);
+        *image = im;
+        DWORD read[] = {0x10051, 11,0,0,64,64,1, 2,0,0,64,64,0,1};
+        assert(MIP9(read) && last_rect9.source.base == B);
+        rect_count9 = 0;
+        release_surface8(&f, 0, 0);
+        release_surface8(&f, 11, C);
+        assert(f.surfaces == 4);
+        release_surface8(&f, 12, B);
+        assert(f.surfaces == 3 && !mip_target9(&f,11,1) && !target9(&f, SET_TARGET9, 0, 12));
+        assert(keep_color9(&f,12,B,64*step,64,64,format,FALSE));
+        assert(!MIP9(read) && !rect_count9);
+        read[4] = read[5] = 32;
+        read[6] = 2;
+        assert(MIP9(read) && last_rect9.source.base == C);
+        if (align & 1) release_surface8(&f, 0, A);
+        else release_surface8(&f, 11, align & 2 ? A : 0);
+        assert(!surface8(&f,11) && !surface8(&f,13) && surface8(&f,12) && f.surfaces == 2);
+        assert(!MIP9(fill) && rect_count9 == 1);
+        release_surface8(&f, 0, B);
+        assert(keep_color9(&f,11,A,128*step,128,128,format,FALSE));
+        assert(keep_mip_targets9(&f,11,&im,handles) && f.surfaces == 4);
+        assert(keep_color9(&f,11,C,32*step,32,32,format,FALSE));
+        assert(f.surfaces == 2 && !surface8(&f,12) && !surface8(&f,13) && !mip_target9(&f,11,2));
+        release_surface8(&f, 11, A);
+        assert(surface8(&f,11)->base == C);
+#undef MIP9
+    }
+    rect_count9 = 0;
+}
+
 // StretchRect names a sublevel of the registered local texture.
 // A plain surface and a staging handle with the same dimensions
 // are not interchangeable with that texture.
@@ -288,6 +369,7 @@ static void test_blits9(void)
     enum { VID = 3*FB_SIZE, SYS = 0x00500000 };
     test_depth_blits9();
     test_texture_blits9();
+    test_mip_targets9();
     DWORD local, other;
     for (unsigned a = 0; a < 4; ++a) {
         memset(&f, 0, sizeof f);
