@@ -86,7 +86,8 @@ static void metal_samples8(unsigned n, bool compute, bool replay)
     assert(gpu && cpu && d.pixels && !rs8_pending() && rs8_target(&a, NULL, 1, &d, &q));
     d.gpu = cpu;
     assert(rs8_target(&b, NULL, 1, &d, &q));
-    RS8Vertex v[3*N];
+    RS8Vertex v[3*(N+2)];
+    q.count += 2;
     compute_only = compute;
     failed = false;
     fail = replay;
@@ -98,8 +99,17 @@ static void metal_samples8(unsigned n, bool compute, bool replay)
         passes += mode == 2 ? 1 : n;
         a.samples = b.samples = 0;
         a.counting = b.counting = compute;
+        // A diagonal crosses the sample pattern at x+y = 128.125.
+        // Leave a different colour on each side, including in replay.
+        quad(v, -1280, -1280, 2688.125f, 2688.125f, 1);
+        for (unsigned k = 0; k < 6; ++k) {
+            v[k].diffuse = k < 3 ? 0xff2d3241 : 0xffdfde77;
+            v[k].z = k < 3 ? .25f : .75f;
+        }
+        rs8_triangle(&b, v);
+        rs8_triangle(&b, v+3);
         for (unsigned j = 0; j < N/2; ++j) {
-            RS8Vertex *face = v + 6*j;
+            RS8Vertex *face = v + 6*(j+1);
             // Includes very thin primitives on both sides of tile boundaries.
             float x = (j%12)*10 + (mode & 1 && j%12 ? -.25f : .125f);
             float y = (j/12)*12 - .375f;

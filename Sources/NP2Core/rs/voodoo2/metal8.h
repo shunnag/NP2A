@@ -566,7 +566,7 @@ static bool rs8_render_run(const RS8Region *r, unsigned kind, bool defer)
     id<MTLCommandBuffer> command = [queue commandBuffer];
     id<MTLRenderCommandEncoder> encoder = [command renderCommandEncoderWithDescriptor:pass];
     if (!encoder) return false;
-    [encoder setViewport:(MTLViewport){-512.0 - r->left, -512.0 - r->top, 2048, 2048, 0, 1}];
+    [encoder setViewport:(MTLViewport){-1536.0 - r->left, -1536.0 - r->top, 4096, 4096, 0, 1}];
     if (!rs8_set_scissor(encoder, r, r->scissor, r->left, r->top, r->width, r->height)) {
         [encoder endEncoding];
         return rs8_execute(command, start, defer);

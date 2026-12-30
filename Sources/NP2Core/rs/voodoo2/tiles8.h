@@ -46,8 +46,8 @@ static inline RS8Edges rs8_edges(const V2Point *p, bool line)
 static RS8Bounds rs8_batch[RS8_GROUP];
 static RS8Tiles rs8_tiles[RS8_GROUP];
 
-// Less than 2048 * 2048 * 256^2 units of area in this guard band.
-// A nonzero barycentric weight is at least 2^-38. Allow 24 more
+// Less than 3584 * 3584 * 256^2 units of area in this guard band.
+// A nonzero barycentric weight is greater than 2^-40. Allow 24 more
 // exponent bits for cancellation between float terms, and room for
 // rounding. Avoid subnormal intermediate inputs even when the GPU
 // flushes them. A tightly grouped reciprocal W permits much smaller
@@ -74,23 +74,24 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, int radius, RS8Bo
     bool line = rs8_is_line(q->primitive) && !(q->preserve_winding & 6);
     bool small = false;
     for (unsigned j = 0; j < 3; ++j) {
-        // The viewport spans [-512.5,1535.5]. Leave half a pixel
-        // for the sample shift. With the origin in this square the
-        // reduced edge constant is bounded by 2048^2 * 256 (+1 for
-        // an open edge). The variable part at any visible sample
-        // is at most 2048 * (1023+1023) * 256. Even their sum fits
-        // a signed 32-bit int. Aliased lines keep the same padding
-        // on both axes for candidates beyond the vertices.
-        if (v[j].x < -512 || v[j].y < -512 || v[j].x > 1535 || v[j].y > 1535) return false;
+        // Projected triangles use a 4096-pixel Metal viewport centred
+        // at 511.5. With sample shifts included, both endpoints stay
+        // in [-1280.5,2303.5]. The determinant of an edge and a visible
+        // sample is largest at corners of the square (linear in each
+        // coordinate). Divide by the side. An axis-aligned edge leaves
+        // at most 2304, a diagonal at most |x-y| or |x+y-1023| <= 1023.
+        // Thus 3584*2304*256+1 fits int32, including an open edge.
+        // The variable part alone is bounded by 3584*(1023+1023)*256.
+        if (v[j].x < -1280 || v[j].y < -1280 || v[j].x > 2303 || v[j].y > 2303) return false;
         if (line && (v[j].x < -256 || v[j].y < -256 || v[j].x > 1280 || v[j].y > 1280)) return false;
         if (rs8_active(&q->image)) {
             if (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f) return false;
             // area * 2^-97 times the largest possible W ratio
-            // (2^40) can now approach 2^-19 on the widest faces.
+            // (2^40) stays below 2^-17 on the widest faces.
             small |=
-            (v[j].u && fabsf(v[j].u) < 0x1p-19f) || (v[j].v && fabsf(v[j].v) < 0x1p-19f) ||
-            (v[j].u2 && fabsf(v[j].u2) < 0x1p-19f) || (v[j].v2 && fabsf(v[j].v2) < 0x1p-19f) ||
-            (v[j].u1 && fabsf(v[j].u1) < 0x1p-19f) || (v[j].v1 && fabsf(v[j].v1) < 0x1p-19f);
+            (v[j].u && fabsf(v[j].u) < 0x1p-17f) || (v[j].v && fabsf(v[j].v) < 0x1p-17f) ||
+            (v[j].u2 && fabsf(v[j].u2) < 0x1p-17f) || (v[j].v2 && fabsf(v[j].v2) < 0x1p-17f) ||
+            (v[j].u1 && fabsf(v[j].u1) < 0x1p-17f) || (v[j].v1 && fabsf(v[j].v1) < 0x1p-17f);
         }
         p[j] = (V2Point){(int)(v[j].x * RS8_GRID), (int)(v[j].y * RS8_GRID)};
         if (p[j].x < min_x) min_x = p[j].x;

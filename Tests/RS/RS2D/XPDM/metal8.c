@@ -427,11 +427,12 @@ static void exercise(unsigned cards, bool fill)
     for (unsigned j = 0; j < (fill ? 64 : 32); ++j) {
         RS8Vertex v[6];
         if (fill) quad(v, 0, 0, w, h, 1);
-        else if (j == 4 || j == 20) {
-            // Span the old and new guard bands. Both doubled areas exceed
+        else if (j == 4 || j == 12 || j == 20 || j == 22) {
+            // Span the old and new guard bands. The doubled areas exceed
             // UINT32_MAX, and the slanted edge has a nonzero remainder.
             if (j == 4) quad(v, -256, -256, 1536, 1280, 1);
-            else quad(v, -512, -512, 2047, 2047, 1);
+            else if (j == 20) quad(v, -512, -512, 2047, 2047, 1);
+            else quad(v, -1280, -1280, 3583, 3583, 1);
             v[0].x += 1.f/256;
             v[0].y += 3.f/256;
             v[5].x -= 5.f/256;
@@ -543,8 +544,8 @@ static void tiny_uv(void)
 // the screen, including all 2x/4x sample shifts and exclusive edges.
 static void guard_edges(void)
 {
-    RS8Packet q = {.width=1024, .height=768};
-    const int edge[] = {-512, 1535};
+    RS8Packet q = {.width=1024, .height=1024};
+    const int edge[] = {-1280, 2303};
     for (unsigned i = 0; i < 4; ++i) {
         RS8Vertex v[3] = {0};
         for (unsigned j = 0; j < 3; ++j) {
@@ -554,17 +555,18 @@ static void guard_edges(void)
         }
         RS8Bounds bounds;
         unsigned refs = 0;
-        int l=1024, t=768, r=0, b=0;
+        int l=1024, t=1024, r=0, b=0;
         assert(rs8_bounds(&q,v,96,&bounds,&refs,&l,&t,&r,&b));
-        assert(bounds.area == 2047ull*2047*256*256);
+        assert(bounds.area == 3583ull*3583*256*256);
         q.primitive = RS8_LINES;
         assert(!rs8_bounds(&q,v,0,&bounds,&refs,&l,&t,&r,&b));
         q.primitive = RS8_SINGLE;
         q.image.levels = 1;
         v[0].rw = 0x1p-20f; v[1].rw = 0x1p20f; v[2].rw = 1.f;
-        v[0].u = 0x1p-20f;
-        assert(!rs8_bounds(&q,v,0,&bounds,&refs,&l,&t,&r,&b));
+        // Exactly the old fast-path cutoff. This face requires a tighter check.
         v[0].u = 0x1p-19f;
+        assert(!rs8_bounds(&q,v,0,&bounds,&refs,&l,&t,&r,&b));
+        v[0].u = 0x1p-17f;
         assert(rs8_bounds(&q,v,0,&bounds,&refs,&l,&t,&r,&b));
         q.image.levels = 0;
         for (unsigned a = 0; a < 7; ++a) {
@@ -575,7 +577,11 @@ static void guard_edges(void)
             RS8Edges e = rs8_edges(p,false);
             for (unsigned j = 0; j < 3; ++j) for (unsigned k = 0; k < 4; ++k) {
                 V2Point a=p[(j+1)%3], b=p[(j+2)%3];
-                int x=(k&1)?1023:0, y=(k&2)?767:0;
+                int x=(k&1)?1023:0, y=(k&2)?1023:0;
+                int64_t delta = (int64_t)(b.x-a.x)*y - (int64_t)(b.y-a.y)*x;
+                assert(INT32_MIN <= delta && delta <= INT32_MAX);
+                int64_t reduced = delta + e.offset[j];
+                assert(INT32_MIN <= reduced && reduced <= INT32_MAX);
                 int hi = (b.x-a.x)*y - (b.y-a.y)*x + e.offset[j];
                 unsigned tail = (e.remainder >> (9*j)) & 511u;
                 int64_t full = v2_side(a,b,(V2Point){256*x,256*y});

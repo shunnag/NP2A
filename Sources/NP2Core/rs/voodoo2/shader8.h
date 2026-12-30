@@ -804,7 +804,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     }
 
     // All vertices are snapped to the 1/256 grid before setup.
-    // Within a 2048-square viewport the full guard band fits, including
+    // Within a 4096-square viewport the full guard band fits, including
     // negative coordinates. Shift integer sample centres to half integers.
     struct RasterVertex { float4 position [[position]]; uint face [[flat]]; };
     vertex RasterVertex rs8Vertex(uint n [[vertex_id]], device const Face *faces [[buffer(0)]]) {
@@ -824,7 +824,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             float2 d = max(max(abs(a-b), abs(b-c)), abs(c-a));
             p += (3.0f*p - (a+b+c)) * ((d.x+d.y) * 1024.0f * faces[face].inverse);
         }
-        float2 pos = (p - 511.5f) * float2(1.0f / 1024, -1.0f / 1024);
+        float2 pos = (p - 511.5f) * float2(1.0f / 2048, -1.0f / 2048);
         return {float4(pos, 0.f, 1.f), face};
     }
     struct RasterColor { uint2 value [[color(0), raster_order_group(0)]]; };

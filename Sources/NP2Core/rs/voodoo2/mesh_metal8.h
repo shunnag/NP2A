@@ -306,7 +306,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
                 if (!i || object) {
                     object = false;
                     [e setVertexBuffer:rs8_buffers[0] offset:0 atIndex:0];
-                    [e setViewport:(MTLViewport){-512., -512., 2048, 2048, 0, 1}];
+                    [e setViewport:(MTLViewport){-1536., -1536., 4096, 4096, 0, 1}];
                 }
                 unsigned first = materials[i].first;
                 unsigned pipeline = rs8_material_pipeline(materials+i, kind, r);
