@@ -158,7 +158,11 @@ An offscreen `CAMetalLayer` follows display refreshes up to 120 Hz. A 120 Hz tim
 
 Set `NP2A_TRACE_BLACK_FRAMES=1` to count the images handed to the renderer during playback. The report contains the total in `publications.total` and the number with all visible RGB components zero in `publications.black`. Row padding and the unused byte of each pixel are ignored. Leave scanning off for speed measurements.
 
-The `--presentation-window` option uses the regular window's screen view. The report sets `renderer.windowPresented` when Metal supplies a nonzero presentation time for an image. An entirely black image can pass this check. This example starts offscreen and opens the panel at frame 300 to check that even a static picture appears.
+The `--presentation-window` option uses the regular window's screen view. The report sets `renderer.windowPresented` when Metal supplies a nonzero presentation time for an image. An entirely black image can pass this check.
+
+`renderer.windowRetries` counts repeat submissions of the same picture after Metal reports a presentation time of zero. A static picture gets up to seven retries at increasing intervals between display refreshes. A newer picture takes priority.
+
+This example starts offscreen and opens the panel at frame 300 to check that even a static picture appears.
 
 ```sh
 NP2A_TRACE_BLACK_FRAMES=1 out/NP2A.app/Contents/MacOS/NP2A --selftest - --report-only \

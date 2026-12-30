@@ -486,6 +486,71 @@ struct RendererTests {
     }
     #endif
 
+    @Test func aLateSkippedPictureIsRetriedEvenAfterTheFirstPresentation() {
+        var window = MetalScreenRenderer.WindowPresentation()
+        let first = window.submit(retry: false)
+        #expect(first.awaitingFirstTime)
+        window.presented(first, time: 3.75, at: 10)
+        #expect(window.firstTime == 3.75)
+        #expect(!window.retryDue(at: 11))
+
+        let last = window.submit(retry: false)
+        #expect(!last.awaitingFirstTime)
+        window.presented(last, time: 0, at: 20)
+        #expect(!window.retryDue(at: 20))
+        #expect(window.retryDue(at: 21))
+        // Missing drawables consume no retry. A new submission clears it.
+        #expect(window.retryDue(at: 26))
+        let retry = window.submit(retry: true)
+        #expect(!window.retryDue(at: 27))
+        window.presented(retry, time: 4, at: 27)
+        #expect(window.firstTime == 3.75)
+        #expect(!window.retryDue(at: 1_000))
+    }
+
+    @Test func skippedStaticPicturesBackOffAndStopUntilSomethingChanges() {
+        var window = MetalScreenRenderer.WindowPresentation()
+        var draw = window.submit(retry: false)
+        var tick = 0
+        for delay in [1, 2, 4, 8, 16, 32, 64] {
+            window.presented(draw, time: 0, at: tick)
+            tick += delay
+            #expect(!window.retryDue(at: tick - 1))
+            #expect(window.retryDue(at: tick))
+            draw = window.submit(retry: true)
+        }
+        window.presented(draw, time: 0, at: tick)
+        #expect(!window.retryDue(at: tick + 1_000))
+        #expect(window.firstTime == nil)
+        let next = window.submit(retry: false)
+        window.presented(next, time: 0, at: tick + 2_000)
+        #expect(window.retryDue(at: tick + 2_001))
+    }
+
+    @Test func presentationCallbacksCannotRedrawOldPicturesOrReplacementWindows() {
+        var window = MetalScreenRenderer.WindowPresentation()
+        let first = window.submit(retry: false)
+        let older = window.submit(retry: false)
+        let current = window.submit(retry: false)
+        window.presented(older, time: 0, at: 4)
+        #expect(!window.retryDue(at: 6))
+        window.presented(current, time: 0, at: 7)
+        window.presented(first, time: 2, at: 7)
+        #expect(window.firstTime == 2)
+        #expect(window.retryDue(at: 8))
+        let replacement = window.submit(retry: false)
+        #expect(!window.retryDue(at: 9))
+        let previous = window.submit(retry: false)
+        window.reset()
+        window.presented(replacement, time: 3, at: 10)
+        window.presented(previous, time: 0, at: 11)
+        #expect(window.firstTime == nil)
+        #expect(!window.retryDue(at: 12))
+        let visible = window.submit(retry: false)
+        window.presented(visible, time: 4, at: 13)
+        #expect(window.firstTime == 4)
+    }
+
     @Test(.enabled(if: MTLCreateSystemDefaultDevice() != nil, "needs a Metal device"))
     func anUnavailableDrawableDoesNotConsumeTheFrame() throws {
         let store = FrameStore()

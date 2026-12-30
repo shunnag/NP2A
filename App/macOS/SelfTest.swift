@@ -1101,6 +1101,7 @@ enum SelfTest {
                 if let start = driver.windowStart {
                     rendererReport["windowRefreshes"] = presentation.ticks - start.ticks
                     rendererReport["windowDraws"] = presentation.draws - start.draws
+                    rendererReport["windowRetries"] = presentation.windowRetries - start.windowRetries
                     rendererReport["windowPresented"] = presentation.firstWindowPresentationTime != nil
                     if presentation.ticks == start.ticks || presentation.draws == start.draws
                         || presentation.firstWindowPresentationTime == nil {

@@ -158,7 +158,11 @@ M4 Maxの120 Hz画面でPC-9801の `mixed` を各4回、順序を入れ替えて
 
 `NP2A_TRACE_BLACK_FRAMES=1` で起動すると、再生中に描画側へ渡した画像の総数と、表示範囲のRGBがすべて0だった数が、レポートの `publications.total` と `publications.black` に入ります。行末の余白と各画素の未使用の1バイトは無視します。全画面を調べるため、速度測定時には無効にしてください。
 
-`--presentation-window` は通常ウインドウと同じ画面部品を使います。`renderer.windowPresented` は、Metalが画像を実際に表示した時刻を返したときに真になります。黒い画像でも表示できれば真になります。次の例では、まず画面外で再生し、300フレーム目に小窓を開いて、静止中の画像も表示できることを調べます。
+`--presentation-window` は通常ウインドウと同じ画面部品を使います。`renderer.windowPresented` は、Metalが画像を実際に表示した時刻を返したときに真になります。黒い画像でも表示できれば真になります。
+
+`renderer.windowRetries` は、Metalが表示時刻に0を返した後、同じ画像を再送した回数です。静止画では次の更新を待って最大7回まで間隔を広げて試します。新しい画像が届いたら、そちらを優先します。
+
+次の例では、まず画面外で再生し、300フレーム目に小窓を開いて、静止中の画像も表示できることを調べます。
 
 ```sh
 NP2A_TRACE_BLACK_FRAMES=1 out/NP2A.app/Contents/MacOS/NP2A --selftest - --report-only \
