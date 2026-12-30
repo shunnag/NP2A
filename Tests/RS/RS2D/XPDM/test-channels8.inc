@@ -1,0 +1,372 @@
+// Expand each component independently with nearest rounding. Exercise
+// every 8/16-bit code and a changing subset of both 32-bit formats.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+static unsigned channel_component(unsigned v, unsigned shift, unsigned mask)
+{
+    return (((v >> shift) & mask) * 255 + mask / 2) / mask;
+}
+
+static unsigned channel_reference(unsigned f, unsigned v)
+{
+    unsigned a = 255, r = 0, g = 0, b = 0;
+    switch (f) {
+    case RS8_A8: a = v; break;
+    case RS8_A4L4: a = (v >> 4) * 17; r = g = b = (v & 15) * 17; break;
+    case RS8_A8L8: a = v >> 8; r = g = b = v & 255; break;
+    case RS8_L8: r = g = b = v; break;
+    case RS8_L16: r = g = b = channel_component(v, 0, 65535); break;
+    case RS8_X4444:
+        r = channel_component(v, 8, 15);
+        g = channel_component(v, 4, 15);
+        b = channel_component(v, 0, 15);
+        break;
+    case RS8_R332: case RS8_A8332:
+        if (f == RS8_A8332) a = v >> 8;
+        r = channel_component(v, 5, 7);
+        g = channel_component(v, 2, 7);
+        b = channel_component(v, 0, 3);
+        break;
+    case RS8_ABGR8: case RS8_XBGR8:
+        if (f == RS8_ABGR8) a = v >> 24;
+        r = v & 255;
+        g = (v >> 8) & 255;
+        b = (v >> 16) & 255;
+        break;
+    default: assert(0);
+    }
+    return (a << 24) | (r << 16) | (g << 8) | b;
+}
+
+// Decode every binary16 bit pattern from an unaligned byte array. The
+// reference uses ldexp instead of constructing a binary32 bit pattern.
+static void check_float_textures(void)
+{
+    for (unsigned code = 0; code <= 65535; ++code) {
+        uint8_t v[3] = {0, code & 255, code >> 8};
+        RS8Color c = rs8_texel(v+1, RS8_R16F);
+        unsigned e = (code >> 10) & 31, f = code & 1023;
+        assert(c.y == 1 && c.z == 1 && c.w == 1);
+        if (e == 31 && f) assert(isnan(c.x));
+        else {
+            float x = e == 31 ? INFINITY : ldexpf(e ? 1024+f : f, e ? (int)e-25 : -24);
+            assert(c.x == (code >> 15 ? -x : x));
+            assert(!!signbit(c.x) == (int)(code >> 15));
+        }
+    }
+
+    static const unsigned sizes[] = {2, 4, 8, 4, 8, 16};
+    static const unsigned widths[] = {3, 511, 512, 2048, 4095, 4096};
+    static const uint16_t words[] = {0xb800, 0x3e00, 0x3400, 0x3a00};
+    static const float values[] = {-.5f, 1.5f, .25f, .75f};
+    for (unsigned f = RS8_R16F; f < RS8_FLOAT_END; ++f) {
+        unsigned bytes = sizes[f-RS8_R16F];
+        assert(rs8_pixel_bytes(f) == bytes && !rs8_block_bytes(f));
+        assert(rs8_matches_image(2, f) && !rs8_matches_image(RS8_BUMP, f) && !rs8_srgb_format(f));
+        uint8_t *data = malloc(bytes+1);
+        assert(data);
+        if (f < RS8_R32F) memcpy(data+1, words, bytes);
+        else memcpy(data+1, values, bytes);
+        RS8Color v = rs8_texel(data+1, f);
+        for (unsigned i = 0; i < 4; ++i)
+            assert(v[i] == (i < bytes / (f < RS8_R32F ? 2 : 4) ? values[i] : 1));
+        free(data);
+
+        for (unsigned j = 0; j < sizeof widths / sizeof *widths; ++j) {
+            RS8Image im = {.width=widths[j], .height=2, .format=f};
+            unsigned base = 16;
+            for (unsigned w = im.width; w; w >>= 1) {
+                unsigned pitch = (bytes*w + 15) & ~15u;
+                unsigned level = im.levels;
+                assert(rs8_append_level(&im, base, pitch));
+                assert(rs8_pitch_at(&im, level) == pitch && rs8_offset_at(&im, level) == base);
+                base += pitch * (level ? 1 : 2);
+            }
+            assert(rs8_image_valid(&im, 16, base) && !rs8_image_valid(&im, 16, base - 1));
+            assert(rs8_pitch_at(&im, 0) == ((bytes*im.width + 15) & ~15u));
+            im.levels = 0;
+            assert(!rs8_append_level(&im, 16, 65540));
+        }
+    }
+    assert(!rs8_float_bytes(RS8_FLOAT_END) && !rs8_pixel_bytes(RS8_SNORM_END) && !rs8_float_bytes(RS8_L8));
+    puts("RS-GPU: binary16, FP16/32 channels, missing components and wide mip pitches OK");
+}
+
+// Construct the little-endian storage from independent R, G, B and A
+// codes. A lossy trip through 8-bit ARGB would still pass a pack test.
+static double signed_reference(unsigned value, unsigned mask)
+{
+    int maximum = mask >> 1;
+    int v = value <= (unsigned)maximum ? (int)value : (int)value - (int)(mask+1);
+    return v < -maximum ? -1. : (double)v / maximum;
+}
+
+// CxV8U8 stores the first two components only. Project after all
+// filtering, including the last pair of slices and anisotropic taps.
+static void check_cxv8u8(void)
+{
+    const unsigned fmt = RS8_CXV8U8;
+    assert(rs8_pixel_bytes(fmt) == 2 && !rs8_block_bytes(fmt));
+    assert(rs8_matches_image(2, fmt) && !rs8_matches_image(RS8_BUMP, fmt));
+    assert(!rs8_srgb_format(fmt) && !rs8_auto_format(fmt));
+    RS8Stage s = {.u=3, .v=3, .mag=2, .min=2, .mip=3};
+    RS8Image im = {.width=1, .height=1, .levels=1, .format=fmt, .pitch={2}, .offset={0}};
+    RS8UV center = {.5f, .5f};
+    for (unsigned code = 0; code < 65536; ++code) {
+        uint8_t v[3] = {0, code & 255, code >> 8};
+        RS8Color c = rs8_filter(v + 1, &im, &s, center, 0.f);
+        double u = signed_reference(v[1], 255), t = signed_reference(v[2], 255);
+        double z = sqrt(fmax(0., 1. - u*u - t*t));
+        assert(fabs(c.x-u) < 0x1p-24 && fabs(c.y-t) < 0x1p-24 && c.w == 1.f);
+        assert(fabs(c.z-z) < 0x1p-17);
+    }
+
+    // Either end alone has Z=0. At the midpoint Z must be 1.
+    const uint8_t p[] = {127,0, 128,0, 129,0};
+    im = (RS8Image){.width=2, .height=1, .levels=2, .format=fmt, .pitch={4,2}, .offset={0,4}};
+    assert(rs8_image_valid(&im, 0, 6) && !rs8_image_valid(&im, 0, 5));
+    assert(rs8_pack(rs8_filter(p, &im, &s, center, 0.f)) == 0xff0000ff);
+    assert(rs8_pack(rs8_filter(p, &im, &s, (RS8UV){.25f,.5f}, .5f)) == 0xff0000ff);
+    RS8PSMap volume = {.face={{.width=1, .height=1, .format=fmt, .levels=1, .pitch={2}}},
+                       .depth=2, .stage=s, .address_w=3};
+    RS8Color g = {1,0,0,0};
+    assert(rs8_pack(rs8_ps_filter(p, &volume, 0, center, .5f, 0.f, g, 0.f)) == 0xff0000ff);
+    s.min = 3;
+    rs8_set_anisotropy(&s, 2);
+    assert(rs8_pack(rs8_filter_grad(p, &im, &s, center, 1.f, g, 0.f)) == 0xff0000ff);
+    puts("RS-GPU: 65536 CxV8U8 normals, bilinear, mip, anisotropic and volume filtering OK");
+}
+
+static void check_wide_normalized(void)
+{
+    assert(!rs8_snorm_bytes(RS8_ABGR32F) && !rs8_snorm_bytes(RS8_SNORM_END));
+    unsigned count = 0;
+    for (unsigned f = RS8_A2B10G10R10; f < RS8_CXV8U8; ++f) {
+        if (f >= RS8_R16F && f < RS8_FLOAT_END) continue;
+        bool snorm = f == RS8_A2W10V10U10 || f == RS8_Q16W16V16U16;
+        unsigned n = f == RS8_ABGR16 || f == RS8_Q16W16V16U16 ? 8 : 4;
+        assert(!rs8_float_bytes(f) && rs8_snorm_bytes(f) == (snorm ? n : 0));
+        assert(rs8_pixel_bytes(f) == n && !rs8_block_bytes(f));
+        assert(rs8_matches_image(2, f) && !rs8_matches_image(RS8_BUMP, f));
+        assert(!rs8_srgb_format(f) && !rs8_auto_format(f));
+        RS8Image im = {.width=3,.height=1,.format=f,.levels=1,.pitch={3*n},.offset={n}};
+        assert(rs8_image_valid(&im, n, 4*n) && !rs8_image_valid(&im, n, 4*n-1));
+        --im.pitch[0];
+        assert(!rs8_image_valid(&im, n, 4*n));
+        // Exercise each descriptor encoding, through the final 1x1 mip.
+        for (unsigned w = 256; w <= 4096; w *= 2) {
+            RS8Image row = {.width=w, .height=1, .format=f};
+            unsigned end = 16;
+            for (unsigned size = w; size; size >>= 1) {
+                unsigned level = row.levels;
+                assert(rs8_append_level(&row, end, size*n));
+                assert(rs8_pitch_at(&row, level) == size*n && rs8_offset_at(&row, level) == end);
+                end += size*n;
+            }
+            assert(rs8_image_valid(&row, 16, end) && !rs8_image_valid(&row, 16, end-1));
+        }
+        RS8Image limit = {.width=4096, .height=1, .format=f};
+        assert(!rs8_append_level(&limit, 0, 4096*n + n));
+        // Keep the last byte at the allocation boundary, with an
+        // unaligned start just like a guest upload with row padding.
+        uint8_t *texel = malloc(n + 1);
+        assert(texel);
+        for (unsigned i = 0; i < 65536; ++i) {
+            bool ten = f == RS8_A2B10G10R10 || f == RS8_A2R10G10B10 || f == RS8_A2W10V10U10;
+            unsigned max = ten ? 1023 : 65535, alpha = ten ? 3 : 65535;
+            // Let the high six input bits distinguish the packed
+            // 10-bit triples too. Each format visits 65536 texels.
+            unsigned r = i & max, g = (i*113 + 7 + (ten ? i >> 10 : 0)) & max;
+            unsigned b = (i*193 + 1) & max, a = (i*251 + 42) & alpha;
+            uint64_t raw;
+            if (ten) {
+                unsigned shift = f == RS8_A2R10G10B10 ? 20 : 0;
+                raw = (a << 30) | (b << (20 - shift)) | (g << 10) | (r << shift);
+            } else {
+                raw = ((uint64_t)a << 48) | ((uint64_t)b << 32) | (g << 16) | r;
+                if (f == RS8_G16R16) b = a = 65535;
+            }
+            memcpy(texel + 1, &raw, n);
+            RS8Color c = rs8_texel(texel + 1, f);
+            assert(fabs(c.x - (snorm ? signed_reference(r, max) : (double)r / max)) < 0x1p-24);
+            assert(fabs(c.y - (snorm ? signed_reference(g, max) : (double)g / max)) < 0x1p-24);
+            assert(fabs(c.z - (snorm ? signed_reference(b, max) : (double)b / max)) < 0x1p-24);
+            assert(fabs(c.w - (snorm && !ten ? signed_reference(a, alpha) : (double)a / alpha)) < 0x1p-24);
+            ++count;
+        }
+        free(texel);
+    }
+    assert(count == 393216);
+    puts("RS-GPU: 393216 UNORM/SNORM texels and their byte ranges OK");
+}
+
+// One palette belongs to a whole chain. Its alpha is ignored only
+// when the index itself has an accompanying alpha byte.
+static void check_rgb_pairs(void)
+{
+    RS8Stage stage = {.u=3, .v=3, .min=1, .mag=1, .mip=1};
+    for (unsigned f = RS8_RGBG; f <= RS8_GRGB; ++f) {
+        // G0 = 30, R = 127, G1 = 215, B = 223. Reversing each
+        // little-endian word must preserve the two sampled colours.
+        const uint8_t rgbg[] = {30,127,215,223, 19,17,25,23};
+        const uint8_t grgb[] = {127,30,223,215, 17,19,23,25};
+        const uint8_t *ram = f == RS8_RGBG ? rgbg : grgb;
+        RS8Image im = {.width=2, .height=1, .format=f, .levels=2, .offset={0,4}, .pitch={4,4}};
+        assert(rs8_pixel_bytes(f) == 2 && rs8_matches_image(2, f));
+        assert(!rs8_matches_image(RS8_BUMP, f) && !rs8_srgb_format(f));
+        assert(!rs8_volume_format(f, 1) && !rs8_auto_format(f));
+        assert(rs8_image_valid(&im, 0, 8) && !rs8_image_valid(&im, 0, 7));
+        im.pitch[1] = 2;
+        assert(!rs8_image_valid(&im, 0, 8));
+        im.pitch[1] = 4;
+        RS8UV uv = {.25f,.5f};
+        assert(rs8_pack(rs8_sample(ram, &im, &stage, uv, 0, false)) == 0xff7f1edf);
+        uv.x = .75f;
+        assert(rs8_pack(rs8_sample(ram, &im, &stage, uv, 0, false)) == 0xff7fd7df);
+        im.format = rs8_program_format(f);
+        assert(!rs8_image_valid(&im, 0, 8)); // Internal codes must not work on the wire.
+        for (unsigned i = 0; i < 256; ++i) {
+            uint8_t solid[4] = {i,i,i,i};
+            RS8Color t = rs8_sample(solid, &im, &stage, uv, 0, false);
+            assert(t.x == i && t.y == i && t.z == i && t.w == 1.f);
+        }
+        uv.x = .5f;
+        RS8Color t = rs8_sample(ram, &im, &stage, uv, 0, true);
+        assert(t.x == 127.f && t.y == 122.5f && t.z == 223.f && t.w == 1.f);
+        t = rs8_sample(ram, &im, &stage, uv, 1, false);
+        assert(t.x == 17.f && t.y == 19.f && t.z == 23.f && t.w == 1.f);
+    }
+    RS8Color a = {-512.f, -64.f, 16.f, 512.f};
+    RS8Color b = rs8_ps1_limit(a, RS8_PS_RANGE_255);
+    assert(b.x == -255.f && b.y == -64.f && b.z == 16.f && b.w == 255.f);
+    b = rs8_ps1_limit(a, 0);
+    assert(b.x == -8.f && b.y == -8.f && b.z == 8.f && b.w == 8.f);
+    puts("RS-GPU RGBG/GRGB: byte order, normalized RGB, raw shader lanes, PS 1.x range and filtering OK");
+}
+
+static void check_422_textures(void)
+{
+    RS8Stage stage = {.u=3, .v=3, .min=1, .mag=1, .mip=1};
+    static const struct { uint8_t y0, cb, y1, cr; uint32_t a, b; } pairs[] = {
+        {16,128,235,128,0xff000000,0xffffffff}, {16,16,235,240,0xffb30000,0xffffd01d},
+        {81,90,81,240,0xffff0000,0xffff0000}, {41,240,41,110,0xff0000ff,0xff0000ff},
+        {0,0,0,0,0xff008700,0xff008700}, {255,255,255,255,0xffff7dff,0xffff7dff}
+    };
+    for (unsigned f = RS8_YUY2; f <= RS8_UYVY; ++f) {
+        unsigned lane = f == RS8_UYVY;
+        uint8_t ram[24] = {0};
+        RS8Image image = {.width=3, .height=2, .format=f, .levels=1, .pitch={8}};
+        assert(rs8_pixel_bytes(f) == 2 && rs8_matches_image(2, f));
+        assert(!rs8_matches_image(RS8_BUMP, f) && !rs8_srgb_format(f));
+        assert(!rs8_volume_format(f, 1) && !rs8_auto_format(f));
+        assert(rs8_image_valid(&image, 0, 16) && !rs8_image_valid(&image, 0, 15));
+        image.pitch[0] = 6;
+        assert(!rs8_image_valid(&image, 0, 16));
+        image.pitch[0] = 8;
+        image.offset[0] = 2;
+        assert(!rs8_image_valid(&image, 0, sizeof ram));
+        image.offset[0] = 0;
+        assert(rs8_mip_storage(&image, sizeof ram) == 20);
+        assert(image.levels == 2 && rs8_pitch_at(&image, 1) == 4 && rs8_offset_at(&image, 1) == 16);
+        assert(rs8_image_valid(&image, 0, 20) && !rs8_image_valid(&image, 0, 19));
+        for (unsigned i = 0; i < sizeof pairs/sizeof *pairs; ++i) {
+            uint8_t *p = ram + 8;
+            p[lane] = pairs[i].y0;
+            p[1-lane] = pairs[i].cb;
+            p[2+lane] = pairs[i].y1;
+            p[3-lane] = pairs[i].cr;
+            memcpy(p+4, p, 4);
+            memcpy(p+8, p, 4);
+            for (unsigned x = 0; x < 3; ++x) {
+                RS8UV uv = {(x+.5f)/3.f,.75f};
+                assert(rs8_pack(rs8_sample(ram, &image, &stage, uv, 0, false)) == (x == 1 ? pairs[i].b : pairs[i].a));
+                assert(rs8_pack(rs8_sample(ram, &image, &stage, uv, 1, false)) == pairs[i].a);
+            }
+            if (i == 1) {
+                // Blending the clipped RGB endpoints differs from converting
+                // the midpoint luma and then clipping it.
+                RS8UV uv = {1.f/3.f,.75f};
+                assert(rs8_pack(rs8_sample(ram, &image, &stage, uv, 0, true)) == 0xffd9680fu);
+            }
+        }
+    }
+    puts("RS-GPU packed YUY2/UYVY: luma lanes, odd tail, row pitch and RGB filtering OK");
+}
+
+static void check_indexed_textures(void)
+{
+    RS8Stage stage = {.u=3, .v=3, .min=1, .mag=1, .mip=1};
+    unsigned checked = 0;
+    for (unsigned format = RS8_P8; format <= RS8_A8P8; ++format) {
+        unsigned n = format == RS8_P8 ? 1 : 2;
+        uint8_t ram[8 + 1024 + 4] = {0};
+        RS8Image im = {.width=2, .height=2, .format=format, .levels=1, .pitch={4}};
+        assert(rs8_pixel_bytes(format) == n && rs8_index_bytes(format) == n);
+        assert(rs8_matches_image(2, format) && !rs8_matches_image(RS8_BUMP, format));
+        assert(!rs8_auto_format(format) && !rs8_srgb_format(format) && !rs8_volume_format(format, 1));
+        assert(rs8_image_layout(&im, 0, 8, 0) && !rs8_image_layout(&im, 0, 7, 0));
+        assert(rs8_image_valid(&im, 0, 1032) && !rs8_image_valid(&im, 0, 1031));
+        im.offset[0] = 2;
+        assert(!rs8_image_valid(&im, 0, sizeof ram));
+        im.offset[0] = 0;
+        assert(rs8_mip_storage(&im, sizeof ram) == sizeof ram);
+        assert(im.levels == 2 && rs8_offset_at(&im, 1) == 1032 && rs8_pitch_at(&im, 1) == 4);
+        assert(!rs8_image_valid(&im, 0, sizeof ram - 1));
+        unsigned colors[256];
+        for (unsigned i = 0; i < 256; ++i) colors[i] = 0x91bc20efu ^ (0x27319465u * i);
+        memcpy(ram + 8, colors, sizeof colors);
+        for (unsigned v = 0; v < (1u << (8*n)); ++v) {
+            unsigned rgb = colors[v & 255];
+            if (n == 2) rgb = (rgb & 0xffffffu) | ((v >> 8) << 24);
+            memcpy(ram, &v, n);
+            assert(rs8_pack(rs8_sample(ram, &im, &stage, (RS8UV){0,0}, 0, false)) == rgb);
+            ++checked;
+        }
+        // The midpoint of indices 0 and 254 is green. The filtered
+        // colour must be the midpoint of their red and blue entries.
+        colors[0] = 0x10e00020u;
+        colors[254] = 0xf02000e0u;
+        colors[127] = 0xff00ff00u;
+        memcpy(ram + 8, colors, sizeof colors);
+        ram[0] = 0;
+        ram[n] = ram[1032] = 254;
+        if (n == 2) ram[1] = ram[3] = ram[1033] = 0x40;
+        unsigned expected = n == 2 ? 0x40800080u : 0x80800080u;
+        assert(rs8_pack(rs8_sample(ram, &im, &stage, (RS8UV){.5f,.25f}, 0, true)) == expected);
+        assert(rs8_pack(rs8_filter_mip(ram, &im, &stage, (RS8UV){0,0}, (RS8Mip){0,0,.5f})) == expected);
+    }
+    assert(checked == 65792);
+    puts("RS-GPU: 65792 P8/A8P8 texels, independent alpha and palette lookup before filtering OK");
+}
+
+static void check_channel_textures(void)
+{
+    unsigned checked = 0;
+    static const unsigned width[] = {1,1,1,1, 2,2,2,2, 4,4};
+    for (unsigned f = RS8_L8; f < RS8_A2B10G10R10; ++f) {
+        unsigned n = width[f-RS8_L8], count = n == 1 ? 256 : 65536;
+        assert(rs8_pixel_bytes(f) == n && !rs8_block_bytes(f));
+        assert(rs8_matches_image(2, f) && !rs8_matches_image(RS8_BUMP, f));
+        RS8Image im = {.width=3,.height=1,.format=f,.levels=1,.pitch={3*n},.offset={n}};
+        assert(rs8_image_valid(&im, n, 4*n) && !rs8_image_valid(&im, n, 4*n-1));
+        im.pitch[0]--;
+        assert(!rs8_image_valid(&im, n, 4*n));
+        uint8_t *value = malloc(n);
+        assert(value);
+        for (unsigned i = 0; i < count; ++i) {
+            unsigned v = n == 4 ? i * 0x9e3779b1u : i;
+            memcpy(value, &v, n);
+            RS8Color c = rs8_texel(value, f);
+            assert(rs8_pack(c) == channel_reference(f, v));
+            if (f == RS8_L16) assert(fabs((double)c.x - v / 65535.) < 0x1p-24);
+        }
+        free(value);
+        checked += count;
+    }
+    assert(!rs8_channel_bytes(RS8_CHANNEL_END) && !rs8_matches_image(2, UINT32_MAX));
+    check_wide_normalized();
+    check_cxv8u8();
+    check_indexed_textures();
+    check_422_textures();
+    check_rgb_pairs();
+    printf("RS-GPU: %u alpha, luminance, packed RGB and ABGR decodes OK\n", checked);
+}

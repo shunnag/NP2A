@@ -72,7 +72,7 @@ struct AdvancedPane: View {
                 || search.matches(String(localized: "New Disk Image offers NHD hard disk images of up to 130,558 MB, the most 28-bit LBA addresses (NP2kai for Windows' MAKELHDD). Older PC-98 software cannot use disks that large."), "MAKELHDD", scope: .shared)
             if doNotSave || largeDisks {
                 // Rows of NP2A's own, filtered one by one as the others.
-                Section("NP2A", scope: .shared) {
+                Section("NP2A-RS", scope: .shared) {
                     if doNotSave {
                         AdvancedRowLayout(key: "READONLY", title: String(localized: "Do not save machine settings"),
                                           description: saveHelp,
@@ -216,7 +216,7 @@ struct AdvancedSettingRow: View {
     let lockedSection: Bool
 
     var body: some View {
-        let defaultValue = editor.catalog.defaults[value: entry.key] ?? ""
+        let defaultValue = editor.catalog.appDefaults[value: entry.key] ?? ""
         // A value kept by this core but not used is locked for both
         // editing and restoring, just like a key the core lacks.
         let isLocked = editor.catalog.availability(of: entry.key) != .live

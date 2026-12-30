@@ -56,6 +56,8 @@ public final class MetalScreenRenderer: NSObject {
         public var uploads = 0
         /// Frames acquired from the store's buffer without a texture copy.
         public var sharedFrames = 0
+        /// RGB565 frames expanded and, if needed, interleaved on Metal.
+        public var rgb565Frames = 0
         /// Published frames that the next one replaced before a refresh
         /// could upload them (never shown).
         public var framesNotShown = 0
@@ -88,9 +90,12 @@ public final class MetalScreenRenderer: NSObject {
     private let nearestSampler: any MTLSamplerState
     private let linearSampler: any MTLSamplerState
     private var copyPool: MetalFramePool
+    private var rgbPool: MetalFramePool
+    private let rgbPipeline: (any MTLComputePipelineState)?
     private var currentFrame: MetalFrame?
     private var currentTexture: (any MTLTexture)? { currentFrame?.texture }
     private var lastSequence: UInt64 = 0
+    private var timedRender: UInt64 = 0
     private var needsRedraw = true
     private var windowGeneration: UInt64 = 0
     private var retriedWindowFrame = false
@@ -108,12 +113,18 @@ public final class MetalScreenRenderer: NSObject {
         self.queue = queue
         self.frameStore = frameStore
         copyPool = MetalFramePool(device: device, linear: false)
+        rgbPool = MetalFramePool(device: device, linear: false, writableByGPU: true)
 
         let library: any MTLLibrary
         do {
             library = try device.makeLibrary(source: Self.shaderSource, options: nil)
         } catch {
             throw Failure.shaderCompilation(String(describing: error))
+        }
+        if let unpack = library.makeFunction(name: "np2a_expand_565") {
+            rgbPipeline = try? device.makeComputePipelineState(function: unpack)
+        } else {
+            rgbPipeline = nil
         }
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.label = "NP2A screen"
@@ -201,8 +212,14 @@ public final class MetalScreenRenderer: NSObject {
     /// Acquires the store's frame if it is newer than the last one. Returns
     /// true when there is a texture to draw.
     @discardableResult
-    func uploadIfNeeded() -> Bool {
-        _ = frameStore.withStoredFrame(newerThan: lastSequence) { frame, shared in
+    func uploadIfNeeded(presenting: Bool = false) -> Bool {
+        if let source = frameStore.packedFrame(newerThan: lastSequence, presenting: presenting),
+           expand(source.frame, interleaved: source.interleaved) {
+            statistics.rgb565Frames += 1
+            uploaded(source.sequence)
+            return true
+        }
+        _ = frameStore.withStoredFrame(newerThan: lastSequence, presenting: presenting) { frame, shared in
             if let shared, shared.texture.device === device {
                 currentFrame = shared
                 statistics.sharedFrames += 1
@@ -214,14 +231,49 @@ public final class MetalScreenRenderer: NSObject {
                                      withBytes: frame.pixels.baseAddress!, bytesPerRow: frame.bytesPerRow)
                 currentFrame = copy
             }
-            if lastSequence != 0, frame.sequence > lastSequence, frame.sequence - lastSequence > 1 {
-                statistics.framesNotShown += Int(frame.sequence - lastSequence - 1)
-            }
-            lastSequence = frame.sequence
-            statistics.uploads += 1
-            needsRedraw = true
+            uploaded(frame.sequence, renderID: frame.renderID)
         }
         return currentTexture != nil
+    }
+
+    private func uploaded(_ sequence: UInt64, renderID: UInt64 = 0) {
+        timedRender = renderID
+        if lastSequence != 0, sequence > lastSequence, sequence - lastSequence > 1 {
+            statistics.framesNotShown += Int(sequence - lastSequence - 1)
+        }
+        lastSequence = sequence
+        statistics.uploads += 1
+        needsRedraw = true
+    }
+
+    /// Expand once per changed source, on the render queue. The subsequent
+    /// render pass can use the same sampler and filters as a BGRX desktop.
+    private func expand(_ source: MetalFrame, interleaved: Bool) -> Bool {
+        let texture = source.texture
+        guard texture.device === device, let pipeline = rgbPipeline,
+              let output = rgbPool.writable(width: texture.width, height: texture.height),
+              let command = queue.makeCommandBuffer(),
+              let encoder = command.makeComputeCommandEncoder() else { return false }
+        command.label = "NP2A RGB565"
+        encoder.setComputePipelineState(pipeline)
+        encoder.setTexture(texture, index: 0)
+        encoder.setTexture(output.texture, index: 1)
+        var sli = UInt32(interleaved ? 1 : 0)
+        encoder.setBytes(&sli, length: MemoryLayout<UInt32>.size, index: 0)
+        let width = pipeline.threadExecutionWidth
+        let height = min(8, pipeline.maxTotalThreadsPerThreadgroup / width)
+        encoder.dispatchThreadgroups(MTLSize(width: (texture.width + width - 1) / width,
+                                             height: (texture.height + height - 1) / height, depth: 1),
+                                     threadsPerThreadgroup: MTLSize(width: width, height: height, depth: 1))
+        encoder.endEncoding()
+        // The pool checks Swift reference uniqueness, so keep both slots
+        // pinned until the queued compute pass has consumed them.
+        command.addCompletedHandler { [source, output] _ in
+            withExtendedLifetime((source, output)) {}
+        }
+        command.commit()
+        currentFrame = output
+        return true
     }
 
     // MARK: Encoding
@@ -245,7 +297,8 @@ public final class MetalScreenRenderer: NSObject {
     /// Encodes the picture into a render pass whose target is targetSize
     /// pixels.
     @discardableResult
-    private func encode(into pass: MTLRenderPassDescriptor, targetSize: CGSize, commandBuffer: any MTLCommandBuffer) -> Bool {
+    private func encode(into pass: MTLRenderPassDescriptor, targetSize: CGSize,
+                        commandBuffer: any MTLCommandBuffer) -> Bool {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         pass.colorAttachments[0].clearColor = clearColor
@@ -320,6 +373,19 @@ public final class MetalScreenRenderer: NSObject {
     #include <metal_stdlib>
     using namespace metal;
 
+    kernel void np2a_expand_565(texture2d<ushort, access::read> src [[texture(0)]],
+                                texture2d<float, access::write> dst [[texture(1)]],
+                                constant uint &sli [[buffer(0)]],
+                                uint2 pos [[thread_position_in_grid]]) {
+        if (pos.x >= src.get_width() || pos.y >= src.get_height()) return;
+        uint y = pos.y;
+        if (sli) y = (y >> 1) + (y & 1) * ((src.get_height() + 1) >> 1);
+        uint v = src.read(uint2(pos.x, y)).r;
+        uint3 rgb = uint3(v >> 11, (v >> 5) & 63, v & 31);
+        rgb = (rgb << uint3(3, 2, 3)) | (rgb >> uint3(2, 4, 2));
+        dst.write(float4(float3(rgb) / 255.0f, 1.0f), pos);
+    }
+
     struct VertexOut {
         float4 position [[position]];
         float2 uv;
@@ -391,7 +457,7 @@ extension MetalScreenRenderer {
     /// (upload a newer frame, draw only when something changed, at most
     /// three draws on the GPU, present). For self-tests without a window.
     public func draw(to layer: CAMetalLayer) {
-        drawRefresh(drawableSize: layer.drawableSize) {
+        drawRefresh(drawableSize: layer.drawableSize, window: false) {
             guard let drawable = layer.nextDrawable() else { return nil }
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = drawable.texture
@@ -403,6 +469,29 @@ extension MetalScreenRenderer {
     func waitForDraws() {
         for _ in 0..<3 { inFlight.wait() }
         for _ in 0..<3 { inFlight.signal() }
+    }
+
+    // Only enabled for timed RS-GPU flips. The self-test's detached
+    // layer has no screen. Its GPU completion can never prove display.
+    private static func observe(_ id: UInt64, window: Bool, command: any MTLCommandBuffer,
+                                drawable: any MTLDrawable) {
+        let queued = DispatchTime.now().uptimeNanoseconds
+        writeTiming("queue=\(id) ns=\(queued) window=\(window ? 1 : 0)")
+        command.addCompletedHandler { buffer in
+            let ended = buffer.status == .completed ? DispatchTime.now().uptimeNanoseconds : 0
+            writeTiming("complete=\(id) ns=\(ended)")
+        }
+        if window {
+            drawable.addPresentedHandler { shown in
+                let ns = shown.presentedTime * 1_000_000_000
+                let time = ns > 0 && ns < Double(UInt64.max) ? UInt64(ns) : 0
+                writeTiming("presented=\(id) ns=\(time)")
+            }
+        }
+    }
+
+    private nonisolated static func writeTiming(_ event: String) {
+        FileHandle.standardError.write(Data("RS-Metal \(event)\n".utf8))
     }
 
     // A new layer can skip its first drawable even in a visible window.
@@ -428,7 +517,7 @@ extension MetalScreenRenderer {
 
     /// One display refresh. acquire returns the render pass and drawable to
     /// present, or nil when there is no drawable.
-    func drawRefresh(drawableSize: CGSize, window: Bool = false,
+    func drawRefresh(drawableSize: CGSize, window: Bool,
                      acquire: () -> (MTLRenderPassDescriptor, any MTLDrawable)?) {
         statistics.ticks += 1
         if drawableSize != lastDrawableSize {
@@ -450,7 +539,7 @@ extension MetalScreenRenderer {
         }
         // A busy GPU or a missing drawable must not consume the next
         // publication. Pick the frame only when this refresh can submit it.
-        uploadIfNeeded()
+        uploadIfNeeded(presenting: true)
         let semaphore = inFlight
         commandBuffer.addCompletedHandler { [currentFrame] _ in
             withExtendedLifetime(currentFrame) { _ = semaphore.signal() }
@@ -458,6 +547,12 @@ extension MetalScreenRenderer {
         let drew = encode(into: pass, targetSize: drawableSize, commandBuffer: commandBuffer)
         if drew && window && statistics.firstWindowPresentationTime == nil {
             observeFirstPicture(drawable)
+        }
+        if drew && timedRender != 0 {
+            // A resize, idle tick or filter change can draw the same texture
+            // again. Observe only the first submission for this source.
+            Self.observe(timedRender, window: window, command: commandBuffer, drawable: drawable)
+            timedRender = 0
         }
         commandBuffer.present(drawable)
         commandBuffer.commit()

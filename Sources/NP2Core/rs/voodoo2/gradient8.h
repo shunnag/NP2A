@@ -1,0 +1,183 @@
+// Perspective derivatives for CPU rasterization and projected Metal
+// faces. Native meshes use the fragment quad directly in mesh_shader8.h.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef RS8_GRADIENT
+#define RS8_GRADIENT(...) __VA_ARGS__
+#define GRAD_MATH _Pragma("clang fp contract(off)")
+#define GRAD_MAX fmaxf
+#define GRAD_BITS(x) __builtin_bit_cast(unsigned, x)
+#define GRAD_RECIP(x) (1.f / (x))
+#endif
+RS8_GRADIENT(
+// Match native point rasterization. The two triangles used for coverage
+// must not move a sprite's centre across a texel or mip boundary.
+static inline RS8UV rs8_sprite_uv(RS8UV pixel, RS8UV center, float inverse_size)
+{
+    GRAD_MATH
+    return (pixel - center) * inverse_size + .5f;
+}
+
+static inline RS8Color rs8_sprite_gradient(float inverse_size)
+{
+    RS8Color g = {inverse_size, 0.f, 0.f, inverse_size};
+    return g;
+}
+
+// A colour, unlike depth or the vertex fog factor, can follow the
+// homogeneous texture weights. Interpolate differences from vertex 0
+// so a constant component stays exact even at an 8-bit rounding edge.
+static inline RS8UV rs8_color_weights(RS8Color w, RS8Color rhw)
+{
+    GRAD_MATH
+    RS8Color t = w * rhw;
+    return t.yz * GRAD_RECIP(t.x + t.y + t.z);
+}
+
+static inline RS8Color rs8_color_at(RS8UV t, RS8Color a, RS8Color b, RS8Color c)
+{
+    GRAD_MATH
+    return a + ((b-a) * t.x + (c-a) * t.y);
+}
+
+// A repeated constant can lie one float step below the wrap. Neither
+// the sum of the rounded screen weights nor a perspective divide by
+// their weighted RHW is guaranteed to preserve that step. Use the
+// original component independently of the varying one, before bump
+// offsets and addressing, as in rs8_ps14_coord.
+static inline RS8UV rs8_constant_uv(RS8UV p, RS8UV a, RS8UV b, RS8UV c)
+{
+    if (a.x == b.x && a.x == c.x) p.x = a.x;
+    if (a.y == b.y && a.y == c.y) p.y = a.y;
+    return p;
+}
+
+// An affine texture coordinate that drifts by one float step can
+// switch an alpha test and all subsequent depth comparisons. Correct
+// the first interpolation using its residual at each vertex. Split the
+// snapped edge values at bit 16 so both pieces are exact floats, as
+// in the projected Metal rasterizer. Constant inputs stay constant.
+static inline RS8UV rs8_affine_uv(RS8UV value, RS8UV a, RS8UV b, RS8UV c,
+                                   RS8Color hi, RS8Color lo, float inverse)
+{
+    GRAD_MATH
+    RS8UV x = a - value, y = b - value, z = c - value;
+    RS8UV coarse = x * hi.x + y * hi.y + z * hi.z;
+    RS8UV tail = x * lo.x + y * lo.y + z * lo.z;
+    // At a 0-to-1 midpoint, 1 - the float below 0.5 rounds to 0.5.
+    // Retain the lost part before applying the residual correction.
+    RS8Color e = hi + lo;
+    RS8UV lost = ((a - x) - value) * e.x + ((b - y) - value) * e.y + ((c - z) - value) * e.z;
+    return value + (coarse + tail + lost) * inverse;
+}
+
+// w is the screen-space barycentric vector. D = sum(w[i] * rhw[i]).
+// For perspective weight b[i] = w[i] * rhw[i] / D, its finite difference
+// across a pixel pair is (dw[i] * rhw[i] - b[i] * dD) / D_other.
+// The two independent weights give gradients for every texture stage.
+// Evaluate the neighbour on this face even if it fails coverage or depth.
+static inline RS8Color rs8_quad_steps(unsigned x, unsigned y, RS8Color w, RS8Color rhw,
+                                      float x1, float y1, float x2, float y2, float inverse)
+{
+    GRAD_MATH
+    float d = w.x * rhw.x + w.y * rhw.y + w.z * rhw.z;
+    float ax = y2 * inverse, bx = -y1 * inverse;
+    float ay = -x2 * inverse, by = x1 * inverse;
+    float dx = ax * (rhw.y - rhw.x) + bx * (rhw.z - rhw.x);
+    float dy = ay * (rhw.y - rhw.x) + by * (rhw.z - rhw.x);
+    float nx = d + ((x & 1) ? -dx : dx), ny = d + ((y & 1) ? -dy : dy);
+    // A helper lane can lie across the projection pole. Use the local
+    // derivative there instead of dividing by zero or a negative W.
+    float sx = GRAD_RECIP(nx > 0.f ? nx : d), sy = GRAD_RECIP(ny > 0.f ? ny : d);
+    float inv = GRAD_RECIP(d);
+    float a = w.y * rhw.y * inv, b = w.z * rhw.z * inv;
+    RS8Color step = {(ax * rhw.y - a * dx) * sx, (bx * rhw.z - b * dx) * sx,
+                     (ay * rhw.y - a * dy) * sy, (by * rhw.z - b * dy) * sy};
+    return step;
+}
+
+// Diagonally opposite helper lane for nested DSX/DSY. The two finite
+// differences cannot simply be added when the denominator varies.
+// w includes RHW, just as for the central texture coordinate.
+static inline RS8UV rs8_quad_corner(unsigned x, unsigned y, RS8Color w, RS8Color rhw,
+                                    float x1, float y1, float x2, float y2, float inverse)
+{
+    GRAD_MATH
+    float sx = (x & 1) ? -inverse : inverse, sy = (y & 1) ? -inverse : inverse;
+    float a = y2 * sx - x2 * sy, b = x1 * sy - y1 * sx;
+    float d = w.x + w.y + w.z;
+    float delta = a * (rhw.y - rhw.x) + b * (rhw.z - rhw.x);
+    float other = d + delta;
+    float q = GRAD_RECIP(other > 0.f ? other : d), inv = GRAD_RECIP(d);
+    RS8UV step = {(a * rhw.y - w.y * inv * delta) * q,
+                  (b * rhw.z - w.z * inv * delta) * q};
+    return step;
+}
+
+// Keep both tails of half log2 until shader and sampler biases are in.
+// Treat subnormal squared lengths as zero on both CPU and Metal.
+// CPU log2f and Metal log2 differ by one bit on some identical inputs.
+// Trilinear filtering of a bump map can amplify that in the next stage.
+static inline float rs8_footprint_lod(float square)
+{
+    GRAD_MATH
+    unsigned bits = GRAD_BITS(square);
+    if (bits < 0x00800000u || bits > 0x7f800000u) return -0x1.fffffep127f;
+    if (bits == 0x7f800000u) return 0x1.fffffep127f;
+    if (bits == 0x3f800000u) return 0.f;
+    int exponent = (int)(bits >> 23) - 127;
+    float m = 1.f + (float)(bits & 0x7fffffu) * (1.f / 8388608.f);
+    if (m > 1.41421356f) {
+        m *= .5f;
+        ++exponent;
+    }
+    // m is in [1/sqrt(2), sqrt(2)]. The odd series for half ln(m)
+    // has |t| <= 0.172, so terms after t^9 contribute < 1e-9 to LOD.
+    float t = (m - 1.f) * GRAD_RECIP(m + 1.f);
+    float z = t * t;
+    float p = 1.f/3.f + z * (1.f/5.f + z * (1.f/7.f + z * (1.f/9.f)));
+    return .5f * exponent + (1.44269504f * t) * (1.f + z * p);
+}
+
+static inline RS8Color rs8_quad_gradient(RS8Color step, RS8UV uv0, RS8UV uv1, RS8UV uv2)
+{
+    GRAD_MATH
+    RS8UV a = uv1 - uv0, b = uv2 - uv0;
+    RS8UV dx = a * step.x + b * step.y, dy = a * step.z + b * step.w;
+    RS8Color g = {dx.x, dx.y, dy.x, dy.y};
+    return g;
+}
+
+// The next fixed-function stage samples a texture at (uv + M*bump).
+// A displaced neighbour can create a slope or cancel the original one.
+// Input gradients run left to right and top to bottom even on odd lanes.
+static inline RS8Color rs8_bump_gradient(RS8Color surface, RS8Color matrix,
+                                        RS8Color center, RS8Color across, RS8Color down,
+                                        unsigned x, unsigned y)
+{
+    GRAD_MATH
+    RS8UV dx = (x & 1) ? center.xy - across.xy : across.xy - center.xy;
+    RS8UV dy = (y & 1) ? center.xy - down.xy : down.xy - center.xy;
+    surface.xy += dx.x * matrix.xy + dx.y * matrix.zw;
+    surface.zw += dy.x * matrix.xy + dy.y * matrix.zw;
+    return surface;
+}
+
+static inline float rs8_gradient_lod(RS8Color g, unsigned width, unsigned height)
+{
+    GRAD_MATH
+    RS8UV size = {(float)width, (float)height};
+    RS8UV dx = g.xy * size, dy = g.zw * size;
+    return rs8_footprint_lod(GRAD_MAX(dx.x*dx.x + dx.y*dx.y, dy.x*dy.x + dy.y*dy.y));
+}
+
+static inline float rs8_quad_lod(RS8Color step, RS8UV uv0, RS8UV uv1, RS8UV uv2,
+                                 unsigned width, unsigned height)
+{
+    return rs8_gradient_lod(rs8_quad_gradient(step, uv0, uv1, uv2), width, height);
+}
+)
+#undef RS8_GRADIENT
+#undef GRAD_MATH
+#undef GRAD_BITS
+#undef GRAD_RECIP
+#undef GRAD_MAX

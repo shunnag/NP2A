@@ -9,6 +9,8 @@ xcuserdata/
 *.a
 *.dylib
 *.dSYM/
+*.profdata
+*.profraw
 
 # macOS
 .DS_Store

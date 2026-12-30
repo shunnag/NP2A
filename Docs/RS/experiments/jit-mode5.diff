@@ -1,0 +1,100 @@
+diff --git a/Sources/NP2Core/rs/arm64_chain.h b/Sources/NP2Core/rs/arm64_chain.h
+--- a/Sources/NP2Core/rs/arm64_chain.h
++++ b/Sources/NP2Core/rs/arm64_chain.h
+@@ -543,7 +543,7 @@
+ 
+ bool rs_lower_chain(RSBlock *block, RSCode *out, RSPath path)
+ {
+-    if (!path || (block->mode & ~RS_386) != (path >= RS_FLAT ? RS_OP32 | RS_AS32 : 0)) return false;
++    if (!path || (block->mode & ~(RS_386 | RS_486)) != (path >= RS_FLAT ? RS_OP32 | RS_AS32 : 0)) return false;
+     Emit storage = { .words = out->words, .path = path };
+     Emit *e = &storage;
+     SideExit side[RS_MAX_OPS];
+diff --git a/Sources/NP2Core/rs/arm64_region.h b/Sources/NP2Core/rs/arm64_region.h
+--- a/Sources/NP2Core/rs/arm64_region.h
++++ b/Sources/NP2Core/rs/arm64_region.h
+@@ -33,7 +33,7 @@
+ bool rs_region_node(const RSBlock *b)
+ {
+     bool flat = b->plan.path >= RS_FLAT;
+-    if ((b->mode & ~RS_386) != (flat ? RS_OP32 | RS_AS32 : 0) ||
++    if ((b->mode & ~(RS_386 | RS_486)) != (flat ? RS_OP32 | RS_AS32 : 0) ||
+         b->plan.path < RS_REAL || b->plan.path > RS_SUPER_WP ||
+         !b->plan.count || b->count > RS_MAX_OPS || b->plan.count > b->count || !b->plan.size ||
+         b->tag > UINT32_MAX - b->plan.size) return false;
+diff --git a/Sources/NP2Core/rs/engine.c b/Sources/NP2Core/rs/engine.c
+--- a/Sources/NP2Core/rs/engine.c
++++ b/Sources/NP2Core/rs/engine.c
+@@ -455,7 +455,15 @@
+     return last->kind < RS_JMP || last->kind > RS_JCXZ || last->imm + b->size != 0;
+ }
+ 
+-static RSShadow execute_block(bool step)
++// A reset chooses the CPU identity outside the dispatch loop. A panic
++// exits through ia32()'s siglongjmp. Segment defaults can still change
++// at any block boundary and must be sampled in execute_block.
++static inline unsigned rs_model_bits(void)
++{
++    return rs_386() ? RS_386 : i386cpuid.cpu_family == 4 ? RS_486 : 0;
++}
++
++static RSShadow execute_block(bool step, unsigned model)
+ {
+     const uint32_t pc = CPU_EIP;
+     CPU_PREV_EIP = pc;
+@@ -483,7 +491,7 @@
+         return rs_boundary(step, code ? *code : -1);
+     }
+     const uint32_t key = CS_BASE + pc;
+-    unsigned mode = rs_defaults() | (rs_386() ? RS_386 : 0);
++    unsigned mode = rs_defaults() | model;
+     RSBlock *block = rs_slot(key);
+     if (!block->count || key != block->tag || mode != block->mode ||
+         block->size > available || !rs_same(block, code)) {
+@@ -593,7 +601,7 @@
+     bool enabled = false;
+     do {
+         enabled |= after == RS_AFTER_STI;
+-        after = execute_block(true);
++        after = execute_block(true, rs_model_bits());
+     } while (after != RS_NO_SHADOW && --left);
+     // A successor setting TF does not itself earn a debug trap.
+     if (enabled || after == RS_AFTER_STI) IRQCHECKTERM();
+@@ -604,12 +612,12 @@
+ void exec_1step(void)
+ {
+     bool armed = CPU_TRAP;
+-    RSShadow after = execute_block(true);
++    RSShadow after = execute_block(true, rs_model_bits());
+     if (after == RS_NO_SHADOW) return;
+     // STI only blocks external maskable interrupts. Loading SS defers
+     // a debug trap as well. The board reports it after the successor.
+     if (armed) {
+-        if (after == RS_AFTER_SS) (void)execute_block(true);
++        if (after == RS_AFTER_SS) (void)execute_block(true, rs_model_bits());
+         return;
+     }
+     follow_shadow(after);
+@@ -617,8 +625,9 @@
+ 
+ void exec_allstep(void)
+ {
++    const unsigned model = rs_model_bits();
+     do {
+-        RSShadow after = execute_block(false);
++        RSShadow after = execute_block(false, model);
+         if (after != RS_NO_SHADOW) follow_shadow(after);
+     } while (CPU_REMCLOCK > 0);
+ }
+diff --git a/Sources/NP2Core/rs/isa.h b/Sources/NP2Core/rs/isa.h
+--- a/Sources/NP2Core/rs/isa.h
++++ b/Sources/NP2Core/rs/isa.h
+@@ -26,7 +26,7 @@
+ enum { RS_ES, RS_CS, RS_SS, RS_DS, RS_FS, RS_GS, RS_NO_SEG };
+ // For a stack operand, extra is zero for GPRs, 1..6 for ES..GS or 7 for PUSHF.
+ enum { RS_STACK_FLAGS = 7 };
+-enum { RS_OP32 = 1, RS_AS32 = 2, RS_OVERRIDE = 4, RS_LOCK = 8, RS_386 = 16 };
++enum { RS_OP32 = 1, RS_AS32 = 2, RS_OVERRIDE = 4, RS_LOCK = 8, RS_386 = 16, RS_486 = 32 };
+ 
+ // The same filter runs on a cache miss and on a split bus fetch.
+ // Do not accept later extensions (including CPUID, CMOV, RDTSC,

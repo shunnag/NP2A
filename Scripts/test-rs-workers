@@ -1,0 +1,10 @@
+#!/bin/bash
+# NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+target=.build/rs-workers
+mkdir -p "$target"
+src=Sources/NP2Core/rs
+xcrun clang -std=c11 -O2 -g -Wall -Wextra -Werror -fsanitize=thread \
+    -I"$src" Tests/RS/workers.c "$src/workers.c" -o "$target/test"
+TSAN_OPTIONS=halt_on_error=1 "$target/test"

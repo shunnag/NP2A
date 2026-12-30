@@ -1,0 +1,16 @@
+#!/bin/bash
+# NP2A-RS | Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+# Standalone NPCLIP protocol tests. No ROM, OS or driver.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dir=.build/rs-clip
+mkdir -p "$dir"
+src=Sources/NP2Core/rs
+flags=(-std=c11 -O2 -g -Wall -Wextra -Werror)
+if [[ "${1:-}" == --sanitize ]]; then
+    flags+=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+    shift
+fi
+[[ $# -eq 0 ]] || { echo 'usage: Scripts/test-rs-clip [--sanitize]' >&2; exit 2; }
+"${CC:-cc}" "${flags[@]}" -I"$src" Tests/RS/clip.c "$src/clip.c" -o "$dir/test"
+"$dir/test"

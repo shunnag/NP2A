@@ -48,9 +48,11 @@ struct InputPane: View {
                 Picker("Scroll wheel", selection: $preferences.wheelAction) {
                     wheelChoices
                 }
+                .settingsHelp(wheelHelp)
                 Picker("Scroll wheel with Control or Shift", selection: $preferences.modifiedWheelAction) {
                     wheelChoices
                 }
+                .settingsHelp(wheelHelp)
             }
             Section("Game controller", scope: .shared) {
                 Picker("Controller", selection: $preferences.gamepadMode) {
@@ -66,6 +68,10 @@ struct InputPane: View {
                                     help: Text("Set “\(String(localized: "Controller"))” to something other than “\(String(localized: "Off"))” to change this."))
             }
             Section("PC-98 keyboard", scope: .machine(editor.kind)) {
+                if editor.catalog.has("rs_clip") {
+                    Toggle("Exchange text with Windows 2000 (NPCLIP)", isOn: editor.bool("rs_clip"))
+                        .settingsHelp(Text("Install and run NPCLIP in Windows. Use the Edit menu to send or receive text. NP2A never syncs the Mac clipboard automatically."))
+                }
                 Toggle("SHIFT locks when pressed", isOn: editor.bit("XSHIFT", 1))
                     .settingsHelp(Text("The right Shift key only, as on NP2kai for Windows."))
                 Toggle("CTRL locks when pressed", isOn: editor.bit("XSHIFT", 2))
@@ -84,6 +90,10 @@ struct InputPane: View {
             }
             .disabled(!editor.isLoaded)
             Section("Joystick", scope: .machine(editor.kind)) {
+                if editor.catalog.has("rs_joy") {
+                    Toggle("Virtual joystick for Windows 2000 (NPJOY)", isOn: editor.bool("rs_joy"))
+                        .settingsHelp(Text("Choose Joystick port above and run NPJINST.EXE in Windows. The left stick and A, B, X, Y work independently of sound board mappings."))
+                }
                 Toggle("Swap the joystick buttons", isOn: editor.bool("btn_MODE"))
                 Toggle("Rapid fire for the joystick buttons", isOn: editor.bool("btnRAPID"))
                 if editor.catalog.availability(of: "GAMEPORT") == .live {
@@ -121,10 +131,22 @@ struct InputPane: View {
     @ViewBuilder
     private var wheelChoices: some View {
         Text("Nothing").tag(WheelAction.none)
+        if editor.catalog.hasFeature(.rs) || model.preferences.wheelAction == .seamlessWheel ||
+            model.preferences.modifiedWheelAction == .seamlessWheel {
+            Text("Windows 2000 wheel (RSMOUSE)").tag(WheelAction.seamlessWheel)
+                .disabled(!editor.catalog.hasFeature(.rs))
+        }
         Text("Volume").tag(WheelAction.volume)
         Text("Mouse speed").tag(WheelAction.mouseSpeed)
         Text("Up and down arrow keys").tag(WheelAction.cursorKeys)
         Text("ROLL UP and ROLL DOWN").tag(WheelAction.rollKeys)
+    }
+
+    private var wheelHelp: Text {
+        if editor.catalog.hasFeature(.rs) {
+            return Text("Windows 2000 scrolling requires RSMOUSE and seamless mouse mode. Release capture to scroll.")
+        }
+        return Text("Choose what the wheel does over the guest screen.")
     }
 
     private func f12Name(_ key: F12Key) -> String {

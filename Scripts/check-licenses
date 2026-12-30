@@ -97,9 +97,9 @@ SUPPORT_NVL_IMAGES SUPPORT_NET SUPPORT_LGY98 SUPPORT_PNG"
 REQUIRED_DEFINES="USE_MAME_BSD SUPPORT_YMFM_FIX"
 REQUIRED_IA32_DEFINES="SUPPORT_FPU_SOFTFLOAT3"
 # The port sources and the headers the cores compile: the port layer (both
-# cores compile Sources/NP2Core/port), the facade and function table
+# cores compile Sources/NP2Core/port), the PC-9821 RS engine, the facade and function table
 # (NP2CoreAPI) and the cores' own include directories.
-SCAN_DIRS="Sources/NP2Core/ymfm Sources/NP2Core/port Sources/NP2CoreAPI/include Sources/NP2Core/include Sources/NP2Core98/include"
+SCAN_DIRS="Sources/NP2Core/ymfm Sources/NP2Core/rs Sources/NP2Core/port Sources/NP2CoreAPI/include Sources/NP2Core/include Sources/NP2Core98/include"
 scan=""
 for dir in $SCAN_DIRS; do
 	if [ -d "$NP2A_ROOT/$dir" ]; then

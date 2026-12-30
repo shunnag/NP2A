@@ -34,6 +34,7 @@ struct EmulationStatus: Sendable, Equatable {
     var speed: Double = 0
     var framesPerSecond: Double = 0
     var resyncCount = 0
+    var rsStatus: RSStatus?
     var midi = MIDISummary()
     var midiBytes: UInt64 = 0
 }
@@ -70,7 +71,7 @@ final class EmulationContext {
 
     /// Copies the current frame into the frame store.
     func publishFrame() {
-        try? core.withFramebuffer { fb in
+        try? core.withPresentationFramebuffer { fb in
             publisher.publish(fb, at: DispatchTime.now().uptimeNanoseconds)
         }
     }
@@ -235,6 +236,7 @@ final class EmulationThread: Sendable {
 
     private func loop(_ context: EmulationContext) {
         let core = context.core
+        let deliverFlips = ProcessInfo.processInfo.environment["NP2A_RS_FLIPS"] == "1"
         var pacer = FramePacer()
         var trace = PacingTrace()
         let writeTrace = trace.enabled ? FrameWriteTrace() : nil
@@ -303,7 +305,15 @@ final class EmulationThread: Sendable {
             let queued = timing ? EmulatorCore.audioAvailable : 0
             let cpuStart = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
             let before = core.emulatedTimeNanoseconds
-            core.runFrame()
+            var flipped = false
+            if deliverFlips && mode == .normal {
+                let store = context.frameStore
+                let beforeFlips = store.flips
+                core.runFrame(deliveringFlipsTo: store)
+                flipped = store.flips != beforeFlips
+            } else {
+                core.runFrame()
+            }
             let cpuDone = timing ? clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) : 0
             let coreDone = timing ? Self.now() : 0
             let write = timing ? writeTrace : nil
@@ -312,13 +322,14 @@ final class EmulationThread: Sendable {
             let duration = core.emulatedTimeNanoseconds &- before
 
             var sizeChanged = false
-            try? core.withFramebuffer { fb in
+            try? core.withPresentationFramebuffer { fb in
                 if timing {
                     publication.ready = Self.now()
                     publication.dirty = fb.isDirty
                 }
                 sizeChanged = fb.sizeChanged || fb.width != status.screenWidth || fb.height != status.screenHeight
-                context.publisher.offer(fb, mode: mode, at: frameStart, sizeChanged: sizeChanged, trace: write)
+                context.publisher.offer(fb, mode: mode, at: frameStart, sizeChanged: sizeChanged,
+                                        flipped: flipped, trace: write)
             }
             if timing { publication.offered = Self.now() }
             while let message = core.pollMessage() {
@@ -330,6 +341,7 @@ final class EmulationThread: Sendable {
             if mode == .normal {
                 if let write {
                     publication.cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) &- cpuDone
+                    publication.flipped = flipped
                     publication.resized = sizeChanged
                     publication.write = write.times
                     trace.record(frame: core.frameCount, deadline: pacer.deadline, start: frameStart,
@@ -391,6 +403,7 @@ final class EmulationThread: Sendable {
         status.speed = meter.speed
         status.framesPerSecond = meter.framesPerSecond
         status.resyncCount = pacer.resyncCount
+        status.rsStatus = core.rsStatus
         let midi = try? core.midiStatus()
         status.midi = midi.map(MIDISummary.init) ?? MIDISummary()
         status.midiBytes = midi?.bytes ?? 0
@@ -431,6 +444,7 @@ private struct PacingTrace {
         var messages = 0
         var cpu: UInt64 = 0
         var write = FrameWriteTrace.Times()
+        var flipped = false
         var resized = false
     }
     private struct Sample {
@@ -480,15 +494,24 @@ private struct PacingTrace {
 
     func finish() {
         guard enabled else { return }
+        // The Windows 2000 replay tool also needs scan and flip events.
+        let rs = ProcessInfo.processInfo.environment["NP2A_RS_TRACE_PACING"] == "1"
         for sample in [worstLate, worstRun, worstCPU, worstWait, worstPublish, worstAudio].compactMap({ $0 }) + audio {
-            // Keep the existing seven fields for trace readers.
-            print("NP2A_PACING", sample.frame, sample.late, sample.run, sample.publish,
-                  sample.queued, sample.target, sample.underruns)
             let p = sample.publication
             let w = p.write
-            print("NP2A_PUBLICATION", sample.frame, sample.start, sample.coreDone, sample.end,
-                  sample.cpu, p.cpu, p.ready, p.offered, w.start ?? 0, w.acquired ?? 0, w.released ?? 0,
-                  p.dirty ? 1 : 0, p.resized ? 1 : 0, p.messages, sample.before, sample.gap)
+            if rs {
+                print("NP2A_PACING", sample.frame, sample.late, sample.run, sample.cpu, sample.publish,
+                      sample.before, sample.queued, sample.target, sample.underruns)
+                print("NP2A_PUBLICATION", sample.frame, sample.start, sample.coreDone, sample.end, p.cpu,
+                      p.ready, p.offered, w.start ?? 0, w.acquired ?? 0, w.released ?? 0, w.scanned ?? 0,
+                      w.logged ?? 0, p.flipped ? 1 : 0, p.dirty ? 1 : 0, p.resized ? 1 : 0, p.messages)
+            } else {
+                print("NP2A_PACING", sample.frame, sample.late, sample.run, sample.publish,
+                      sample.queued, sample.target, sample.underruns)
+                print("NP2A_PUBLICATION", sample.frame, sample.start, sample.coreDone, sample.end,
+                      sample.cpu, p.cpu, p.ready, p.offered, w.start ?? 0, w.acquired ?? 0, w.released ?? 0,
+                      p.dirty ? 1 : 0, p.resized ? 1 : 0, p.messages, sample.before, sample.gap)
+            }
         }
     }
 }

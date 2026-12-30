@@ -1,0 +1,27 @@
+Subject: ia32: bind the NP21/W virtual joystick on request
+Upstream-Status: port-specific
+
+What: Attach two read-only ports on PC-9821 when the optional adapter is
+enabled. A fresh status read samples both axes and the four face buttons.
+
+Why: Let the Windows 2000 driver read the Mac gamepad without measuring a
+game port discharge time or changing the sound board button mapping.
+
+--- a/io/np2sysp.c
++++ b/io/np2sysp.c
+@@ -10,6 +10,7 @@
+ #include <io/iocore.h>
+ #if defined(NP2A_RS)
+ #include <clip.h>
++#include <npjoy.h>
+ #endif
+ #include <pccore.h>
+ 
+@@ -1042,6 +1043,7 @@
+ void np2sysp_bind(void) {
+ #if defined(NP2A_RS)
+   rs_clip_bind();
++  rs_joy_bind();
+ #endif
+ 
+   iocore_attachout(0x07ed, np2sysp_o7ed);

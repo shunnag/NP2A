@@ -1,0 +1,18 @@
+Subject: rs: check code breakpoints on secondary processors too
+Upstream-Status: port-specific
+
+What: Use the same single-instruction path as the boot processor
+while an instruction breakpoint is armed.
+
+Why: Each processor has its own debug register state. A secondary
+processor bypasses the dispatch loop which also handles DMA.
+
+--- a/i386c/ia32/interface.c
++++ b/i386c/ia32/interface.c
+@@ -246,5 +246,5 @@
+ #if defined(NP2A_RS)
+ 	if (rs_mp_id) {
+-		if (!CPU_TRAP) {
++		if (!CPU_TRAP && !CPU_STAT_BP) {
+ 			exec_allstep();
+ 		} else {

@@ -1,0 +1,43 @@
+// Private DirectDraw transport used by the RS display DLL.
+// Offsets within the NPDISP aperture, never process or host addresses.
+// Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+#ifndef NP2A_RS_ND2_RECT_H
+#define NP2A_RS_ND2_RECT_H
+
+enum {
+    ND2_RECT = 0x32425352, ND2_RECT_VERSION = 0x10000,
+    // Local floating-point surfaces only. bits is an RS8 format ID,
+    // and FILL carries the original D3DCOLOR independent of scanout.
+    ND2_RECT_FLOAT = 0x10001,
+    // Local depth copy only. bits is 16 or 32 regardless of scanout.
+    // color is the number of consecutive sample planes (1, 2 or 4).
+    ND2_RECT_DEPTH = 0x10002,
+    // Read from a local texture level. Only the source can exceed
+    // scanout dimensions. The bits field follows VERSION or FLOAT.
+    ND2_RECT_TEXTURE = 0x10003, ND2_RECT_FLOAT_TEXTURE = 0x10004,
+    // Input FOURCC identifies a packed 4:2:2 source. The destination
+    // remains RGB and bits always describes the output pixel.
+    ND2_RECT_YUY2 = 0x32595559, ND2_RECT_UYVY = 0x59565955,
+    ND2_RECT_COPY = 1, ND2_RECT_FILL = 2,
+    ND2_RECT_POINT = 3, ND2_RECT_LINEAR = 4, ND2_RECT_PROBE = 5,
+    ND2_DD_FIRST = 3 * 1024 * 1024, ND2_DD_END = 64 * 1024 * 1024
+};
+
+static inline int nd2_rect_yuv(unsigned version)
+{
+    return version == ND2_RECT_YUY2 || version == ND2_RECT_UYVY;
+}
+
+typedef struct {
+    unsigned base, pitch, width, height, x, y;
+} ND2Plane;
+
+typedef struct {
+    // For a stretch, color contains source width in the low word and
+    // source height in the high word. Plane sizes still bound each crop.
+    unsigned version, size, operation, bits, width, height, color;
+    ND2Plane target, source;
+} ND2Rect;
+_Static_assert(sizeof(ND2Rect) == 76, "NT5 rectangle request");
+
+#endif

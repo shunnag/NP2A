@@ -34,23 +34,23 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         let keys: [String] = switch self {
         case .general: ["fontfile"]
         case .machine:
-            ["pc_model", "clk_base", "clk_mult", "ExMemory", "FPU_TYPE", "SYSIOMSK",
-             "ITF_WORK", "memckspd", "calendar", "CAL_VOFS", "USE98PCI", "PCI_PCMC", "P_BIOS32"]
+            ["pc_model", "clk_base", "clk_mult", "rs_cpus", "rs_apic", "ExMemory", "FPU_TYPE", "SYSIOMSK",
+             "ITF_WORK", "memckspd", "calendar", "CAL_VOFS", "USE98PCI", "PCI_PCMC", "P_BIOS32", "rs_v2"]
                 + Self.cpuPresetKeys
         case .display:
             ["skipline", "skplight", "LCD_MODE", "DispSync", "Real_Pal", "uPD72020", "USEPEGCP", "GDCWOVRG",
-             "VRAMwait", "RPal_tim", "USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW"]
+             "VRAMwait", "RPal_tim", "USE_CLGD", "CLGDTYPE", "CLGDFCUR", "WAB_ANSW", "rs_nd2"]
         case .sound:
             ["SNDboard", "USEFMGEN", "volume_F", "volume_S", "volume_A", "volume_P", "volume_R", "volume_V",
              "DAVOLUME", "Seek_Snd", "Seek_Vol", "BEEP_vol", "NBEEPOFS", "SampleHz", "Latencys"]
                 + BoardSection.allCases.flatMap(\.keys)
-        case .drives: DiskSlot.ideTypeKeys + ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC", "USE144FD"]
-        case .input: ["KEY_MODE", "XSHIFT", "MS_RAPID", "SLOWMOUS", "btn_MODE", "btnRAPID", "GAMEPORT", "ANLG_JOY"]
+        case .drives: DiskSlot.ideTypeKeys + ["IDE_BIOS", "AIDEBIOS", "IDERWAIT", "IDEWWAIT", "USECDECC", "USE144FD", "USENP2ST"]
+        case .input: ["KEY_MODE", "XSHIFT", "MS_RAPID", "SLOWMOUS", "btn_MODE", "btnRAPID", "GAMEPORT", "ANLG_JOY", "rs_clip", "rs_joy"]
         case .devices:
             // mpu98mod before sf2_file: the self-test changes the first
             // setting of a pane that applies at once.
             Self.midiBoardKeys + ["mpu98mod", "smpuAmod", "smpuBmod", "sf2_file",
-                                  "pc9861_e", "pc9861_s", "use_hdrv", "hdrvroot", "hdrv_acc"]
+                                  "pc9861_e", "pc9861_s", "use_hdrv", "hdrvroot", "hdrv_acc", "usehdrvn"]
         case .advanced: Self.advancedKeys
         }
         return keys.filter { CoreCatalog.sharedInfo($0) != nil }
@@ -70,7 +70,10 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     /// their locks, including non-default ones from imported settings.
     public func restoredKeys(in kind: CoreKind) -> [String] {
         let catalog = CoreCatalog(kind)
-        return restoredKeys.filter { catalog.availability(of: $0) == .live }
+        // A ROM BIOS can silently leave a two-CPU PC-9821 running just
+        // one CPU. Machine restores the prerequisite shown in Advanced.
+        let bios = self == .machine && catalog.hasRSSettings ? ["USE_BIOS"] : []
+        return (restoredKeys + bios).filter { catalog.availability(of: $0) == .live }
     }
 
     /// The settings of the pane shown disabled, because NP2A lacks the
@@ -137,14 +140,32 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
         case shared, machine, all
     }
 
-    /// Whether every setting of the pane that Restore Defaults restores has
-    /// its default for this machine, including the V30 switch where the
-    /// pane shows it.
+    /// Only the affected bits of the guest's DIP switches belong to a
+    /// second pane. Keep the rest, even after SWITCH.COM has edited them.
+    private func restoringSwitches(in settings: MachineSettings, from defaults: MachineSettings) -> MachineSettings {
+        var result = settings
+        let rs = CoreCatalog(settings.kind).hasRSSettings
+        if self == .machine && (rs || showsV30Switch(in: settings.kind)), settings.selectsV30 != defaults.selectsV30 {
+            result.selectsV30 = defaults.selectsV30
+        }
+        if self == .drives && rs, settings.ideEnabled != defaults.ideEnabled {
+            result.ideEnabled = defaults.ideEnabled
+        }
+        return result
+    }
+
+    private func changedKeys(_ settings: MachineSettings) -> [String] {
+        let defaults = CoreCatalog(settings.kind).appDefaults
+        var keys = settings.keysDifferingFromDefaults(restoredKeys(in: settings.kind), using: defaults)
+        if restoringSwitches(in: settings, from: defaults) != settings { keys.append(Self.dipSwitchesKey) }
+        return keys
+    }
+
+    /// Whether the pane matches what the app gives a new machine.
     @MainActor
     public func isAtDefaults(_ settings: MachineSettings, _ preferences: AppPreferences,
                              scope: RestoreScope = .all) -> Bool {
-        (scope == .shared || (settings.keysDifferingFromDefaults(restoredKeys(in: settings.kind)).isEmpty
-                              && !v30SwitchDiffers(settings)))
+        (scope == .shared || changedKeys(settings).isEmpty)
             && (scope == .machine || preferences.isAtDefaults(preferenceKeys))
     }
 
@@ -152,8 +173,7 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     /// only at the next reset; the Settings window asks before it does that.
     public func restoreTakesEffectAtReset(_ settings: MachineSettings, scope: RestoreScope = .all) -> Bool {
         guard scope != .shared else { return false }
-        return settings.keysDifferingFromDefaults(restoredKeys(in: settings.kind)).contains(where: MachineSettings.takesEffectAtReset)
-            || (v30SwitchDiffers(settings) && MachineSettings.takesEffectAtReset(Self.dipSwitchesKey))
+        return changedKeys(settings).contains(where: MachineSettings.takesEffectAtReset)
     }
 
     /// Sets the pane's settings and preferences to their defaults. The
@@ -162,11 +182,9 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     public func restoreDefaults(_ settings: inout MachineSettings, _ preferences: AppPreferences,
                                 scope: RestoreScope = .all) {
         if scope != .shared {
-            let v30 = v30SwitchDiffers(settings)
-            settings = settings.restoringDefaults(of: restoredKeys(in: settings.kind))
-            if v30 {
-                settings.selectsV30 = MachineSettings.defaults(settings.kind).selectsV30
-            }
+            let defaults = CoreCatalog(settings.kind).appDefaults
+            settings = settings.restoringDefaults(of: restoredKeys(in: settings.kind), using: defaults)
+            settings = restoringSwitches(in: settings, from: defaults)
         }
         if scope != .machine {
             preferences.restoreDefaults(preferenceKeys)
@@ -186,12 +204,6 @@ public enum SettingsPane: String, CaseIterable, Hashable, Sendable {
     /// Defaults restores that bit, and no other.
     public func showsV30Switch(in kind: CoreKind) -> Bool {
         self == .machine && CoreCatalog(kind).cpuPresets.isEmpty && CoreCatalog(kind).has(Self.dipSwitchesKey)
-    }
-
-    /// Whether the pane shows the V30 switch and it differs from the
-    /// default.
-    func v30SwitchDiffers(_ settings: MachineSettings) -> Bool {
-        showsV30Switch(in: settings.kind) && settings.selectsV30 != MachineSettings.defaults(settings.kind).selectsV30
     }
 
     /// The pane that owns a core setting, or nil for one no pane shows

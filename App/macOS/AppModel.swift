@@ -103,6 +103,10 @@ struct NoticeAction: Identifiable, Sendable {
 @Observable
 final class AppModel {
     let session = EmulatorSession()
+    /// The Settings layout test presents a snapshot without starting a second machine.
+    var previewRSStatus: RSStatus?
+    var rsDisplayStatus: RSStatus? { isPreview ? previewRSStatus ?? session.rsStatus : session.rsStatus }
+    private(set) var isSwitchingRSBackend = false
     let preferences: AppPreferences
     #if NP2A_SPARKLE
     let updates: SoftwareUpdates?
@@ -152,7 +156,12 @@ final class AppModel {
     private(set) var resetTracker = ResetTracker()
     /// Counts the starts and resets of the machine, for views that show
     /// what the core derives at a reset (the calendar).
-    private(set) var resetCount = 0
+    private(set) var resetCount = 0 {
+        didSet { windows2000Changes.removeAll() }
+    }
+    /// Also show Reset Now under Machine when its Windows sheet only
+    /// changed a board or a drive. The reset tracker decides what is pending.
+    private(set) var windows2000Changes: Set<String> = []
     /// Access to the shared folder (Hostdrv) in effect: nil while it is not
     /// shared, or NP2A has no bookmark of the folder hdrvroot names.
     private(set) var sharedFolderAccess: BookmarkStore.FolderAccess?
@@ -176,6 +185,8 @@ final class AppModel {
     /// For Xcode previews or the self-test: nothing of the person's is read
     /// or written (no window size either).
     let isPreview: Bool
+    let windowsLaunch: RSWindows2000Launch?
+    @ObservationIgnored private var launchDisk: RSBootDiskLock?
     /// The machine type NP2A runs (AppPreferences.machineMode): the one the
     /// session, the settings, the drives and the state slots are of. It
     /// changes only through switchMachineType(to:).
@@ -189,7 +200,8 @@ final class AppModel {
     private(set) var isStartingAtLaunch = false
     /// Whether the machine-type controls take a choice.
     var machineTypeControlsEnabled: Bool {
-        MachineTypeSwitch.controlsEnabled(switchInProgress: isSwitchingMachineType || isStartingAtLaunch || isChangingSoundFont)
+        MachineTypeSwitch.controlsEnabled(switchInProgress: isSwitchingMachineType || isStartingAtLaunch
+                                          || isChangingSoundFont || isSwitchingRSBackend)
     }
     /// The gamepad, the system observers and the watch over the core's
     /// messages are set up (once, at the first machine that starts).
@@ -251,17 +263,27 @@ final class AppModel {
     /// write the app's own; machineType: the machine type such a model
     /// starts as (by default the PC-9821 one). The app's own model starts as
     /// the machine type the preferences name.
-    init(preview: Bool = false, library previewLibrary: EmulatorLibrary? = nil, machineType previewMachine: CoreKind? = nil) {
+    init(preview: Bool = false, library previewLibrary: EmulatorLibrary? = nil, machineType previewMachine: CoreKind? = nil,
+         windows: RSWindows2000Launch? = nil) {
         isPreview = preview
+        windowsLaunch = windows
         #if NP2A_SPARKLE
         updates = preview ? nil : SoftwareUpdates()
         #endif
-        if preview {
+        if preview || windows != nil {
             preferences = AppPreferences(store: MemoryPreferenceStore())
-            if let previewMachine {
+            if let windows {
+                preferences.machineMode = .pc9821
+                preferences.clickToCapture = false
+                preferences.seamlessMouse = windows.seamless
+                if windows.mouseWheel { preferences.wheelAction = .seamlessWheel }
+                preferences.isMuted = windows.audio == .off
+                preferences.doNotSaveSettings = true
+                preferences.resume = false
+            } else if let previewMachine {
                 preferences.machineMode = previewMachine
             }
-            library = previewLibrary ?? EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory
+            library = windows?.library ?? previewLibrary ?? EmulatorLibrary(baseDirectory: FileManager.default.temporaryDirectory
                 .appending(path: "NP2A-preview", directoryHint: .isDirectory))
             bookmarks = BookmarkStore(defaults: MemoryPreferenceStore(), keyPrefix: "NP2A-preview",
                                       machine: preferences.machineMode)
@@ -275,7 +297,7 @@ final class AppModel {
         }
         machineType = preferences.machineMode
         settingsEditor = MachineSettingsEditor(kind: preferences.machineMode)
-        ideTypes = MachineSettings(kind: preferences.machineMode).ideTypes
+        ideTypes = CoreCatalog(preferences.machineMode).appDefaults.ideTypes
         input = InputController(mapping: KeyMapping(layout: .ansi))
         gamepad = GamepadInput(mode: .joystick)
         renderer = try? MetalScreenRenderer(frameStore: session.frameStore)
@@ -304,8 +326,13 @@ final class AppModel {
     /// launch. A PC-9801 machine that does not start says so in an alert
     /// that offers the PC-9821 machine (the PC-9821 machine, as ever, shows
     /// the error in the window).
-    func start() async {
+    func start(holding disk: RSBootDiskLock? = nil) async {
         guard !session.isRunning, !isStartingAtLaunch else { return }
+        guard (windowsLaunch == nil) == (disk == nil) else {
+            startupError = RSWindows2000Launch.Failure.configuration.localizedDescription
+            return
+        }
+        launchDisk = disk
         // A switch must not start the other machine while this one starts
         // (startMachine is not re-entrant): the controls wait for it.
         isStartingAtLaunch = true
@@ -343,12 +370,13 @@ final class AppModel {
         // Resume: a state kept at the last quit is loaded once the machine
         // has started (not in previews or the self-test).
         let resumeFile = library.resumeFile(kind: kind)
-        let resuming = atLaunch && !isPreview && preferences.resume && resumeFile.exists
-        if atLaunch && !isPreview && !resuming {
+        let resuming = atLaunch && windowsLaunch == nil && !isPreview && preferences.resume && resumeFile.exists
+        if atLaunch && windowsLaunch == nil && !isPreview && !resuming {
             // (What a quit interrupted while saving, or a state not to use.)
             resumeFile.remove()
         }
-        var configuration = library.configuration(for: kind)
+        let boot = atLaunch ? windowsLaunch : nil
+        var configuration = boot?.configuration ?? library.configuration(for: kind, rsBackend: preferences.rsBackend)
         // Copy the font grant only when first use actually copies a font path.
         if configuration.initialSettings.contains(where: { $0.key == "fontfile" && !$0.value.isEmpty }) {
             bookmarks.copyFile(name: Self.fontFileBookmark, from: .pc9821)
@@ -370,11 +398,15 @@ final class AppModel {
         do {
             // Mount the boot floppy before the first frame. A resume must
             // also wait for the state before the BIOS can write to a disk.
-            try await session.start(configuration: configuration, kind: kind,
-                                    audio: AudioOutput.Options(volume: Float(preferences.volume),
-                                                               isMuted: preferences.isMuted),
-                                    paused: true)
+            var audio = AudioOutput.Options(volume: Float(preferences.volume), isMuted: preferences.isMuted)
+            if let windowsLaunch { audio.targetLatency = windowsLaunch.audioBuffer.seconds }
+            try await session.start(configuration: configuration, kind: kind, audio: audio, paused: true)
+            if let boot {
+                guard let launchDisk else { throw RSWindows2000Launch.Failure.configuration }
+                try await boot.attach(to: session, holding: launchDisk)
+            }
         } catch {
+            if boot != nil { await session.stop() }
             startupError = Self.describe(error)
             updateDockIcon()
             return false
@@ -414,7 +446,7 @@ final class AppModel {
         }
         await refreshDrives()
         await reloadSettings()
-        updateSharedFolderAccess()
+        await updateSharedFolderAccess()
         await reportSoundFontProblem()
         if resuming {
             guard await resume(from: resumeFile, resumeOnlyFloppies: resumeOnlyFloppies) else {
@@ -425,6 +457,7 @@ final class AppModel {
             recordReset()
         }
         try? await session.setSavesSettingsOnStop(!preferences.doNotSaveSettings)
+        if boot?.fastStart == true { speedMode = .untilInput }
         session.resume()
         if !servicesStarted {
             servicesStarted = true
@@ -577,7 +610,7 @@ final class AppModel {
         // Resume: the machine's state for the next launch, saved after any
         // reset under way. Previews and the self-test keep none.
         // (A machine that never started keeps the state it did not load.)
-        if !isPreview && !isStartingAtLaunch {
+        if windowsLaunch == nil && !isPreview && !isStartingAtLaunch {
             if !preferences.resume {
                 library.resumeFile(kind: machineType).remove()
             } else if session.isRunning {
@@ -587,6 +620,7 @@ final class AppModel {
             }
         }
         await session.stop()
+        launchDisk = nil
         bookmarks.endAllAccess()
         // The core freed the SoundFont as it stopped.
         soundFonts.endAccess()
@@ -646,7 +680,7 @@ final class AppModel {
             preferences.volume = min(1, max(0, preferences.volume + 0.02 * Double(steps)))
         case .mouseSpeed:
             preferences.mouseSpeed = min(4, max(0.25, preferences.mouseSpeed * pow(1.25, Double(steps))))
-        case .none, .cursorKeys, .rollKeys:
+        case .none, .seamlessWheel, .cursorKeys, .rollKeys:
             return
         }
         applyPreferences()
@@ -746,7 +780,7 @@ final class AppModel {
                 guard !keys.isEmpty else { break }
                 resetTracker.wrote(keys, before: before)
                 if keys.contains(where: Self.sharedFolderKeys.contains) {
-                    updateSharedFolderAccess()
+                    await updateSharedFolderAccess()
                 }
                 if keys.contains(where: DiskSlot.ideTypeKeys.contains) {
                     await refreshDrives()
@@ -756,8 +790,34 @@ final class AppModel {
         } catch {
             show(error)
             await reloadSettings()
-            updateSharedFolderAccess()
+            await updateSharedFolderAccess()
             return false
+        }
+    }
+
+    /// A sheet opened for an earlier configuration must not edit the current one.
+    func applyWindows2000(_ profile: RSWindows2000, selection: RSWindows2000.Selection) {
+        guard !isSwitchingRSBackend, settingsEditor.isLoaded, settingsEditor.settings == profile.original else { return }
+        let next = profile.configuration(selection)
+        windows2000Changes.formUnion(next.changes(from: profile.original).map(\.key))
+        settingsEditor.settings = next
+        if selection.restoreDefaults {
+            Task { await selectRSBackend(AppPreferences.defaults.rsBackend) }
+        }
+    }
+
+    /// Both the picker and Restore Defaults change execution immediately.
+    /// Save only an accepted choice, and only for the same machine.
+    func selectRSBackend(_ mode: RSBackend) async {
+        guard !isSwitchingRSBackend, preferences.rsBackend != mode, session.kind == .pc9821,
+              settingsEditor.isLoaded, settingsEditor.catalog.hasFeature(.rs) else { return }
+        isSwitchingRSBackend = true
+        defer { isSwitchingRSBackend = false }
+        do {
+            try await session.selectRSBackend(mode)
+            if session.kind == .pc9821 && settingsEditor.isLoaded { preferences.rsBackend = mode }
+        } catch {
+            if session.isRunning && session.kind == .pc9821 { show(error) }
         }
     }
 
@@ -1005,7 +1065,7 @@ final class AppModel {
     // MARK: Shared folder
 
     static let sharedFolderBookmark = "sharedFolder"
-    static let sharedFolderKeys: Set<String> = ["use_hdrv", "hdrvroot", "hdrv_acc"]
+    static let sharedFolderKeys = SettingsFile.sharedFolderKeys
 
     /// Chooses the folder the guest's Hostdrv driver shares (hdrvroot) and
     /// keeps access to it across launches. From the Settings window: the
@@ -1024,7 +1084,7 @@ final class AppModel {
             sharedFolderAccess = nil
             settingsEditor.settings[text: "hdrvroot"] = url.path(percentEncoded: false)
             // Also when hdrvroot names the folder already (chosen again).
-            updateSharedFolderAccess()
+            Task { await updateSharedFolderAccess() }
         }
     }
 
@@ -1034,7 +1094,27 @@ final class AppModel {
     /// off (use_hdrv) or hdrvroot names a folder NP2A has no bookmark of
     /// (one set in np2a.ini by hand). A bookmarked folder that is gone turns
     /// sharing off with a notice; one that moved is shared at its new path.
-    func updateSharedFolderAccess() {
+    func updateSharedFolderAccess() async {
+        openSharedFolderBookmark()
+        guard settingsEditor.catalog.has("usehdrvn") else { return }
+        let settings = settingsEditor.settings
+        let canRead = settings[bool: "usehdrvn"] && settings[number: "hdrv_acc"] == 1 &&
+                      sharedFolderAccess == .readOnly
+        let folder = canRead ? settings[text: "hdrvroot"] : nil
+        do {
+            let opened = try await session.setReadOnlyNTFolder(folder)
+            if !opened, let folder, folder == settingsEditor.settings[text: "hdrvroot"] {
+                sharedFolderAccess = nil
+                post(Notice(title: String(localized: "Shared Folder Not Found"),
+                            message: String(localized: "NP2A cannot open this folder. Choose it again."),
+                            isError: true, symbol: "folder.badge.questionmark"))
+            }
+        } catch {
+            if canRead { show(error) }
+        }
+    }
+
+    private func openSharedFolderBookmark() {
         let name = Self.sharedFolderBookmark
         let settings = settingsEditor.settings
         let root = settings[text: "hdrvroot"]
@@ -1171,7 +1251,7 @@ final class AppModel {
             preferences.machineMode = kind
         }
         hardDisks = [:]
-        ideTypes = MachineSettings(kind: kind).ideTypes
+        ideTypes = CoreCatalog(kind).appDefaults.ideTypes
         hardDiskProblems = [:]
         unopenedHardDisks = [:]
         hardDiskRemoved = false
@@ -1825,6 +1905,56 @@ final class AppModel {
         pasteTask = Task { await input.keyboard.type(text) }
     }
 
+    func showTextInstructions() {
+        presentAlert(Notice(title: String(localized: "Start NPCLIP in Windows"),
+                            message: String(localized: "Install the NT version of NPCLIP.INF in Windows 2000, restart Windows, then run NPCLIP.EXE. Choose the direction of each transfer in the Edit menu."),
+                            isError: false))
+    }
+
+    // Read the pasteboard only for an explicit send. Guest writes land in
+    // the private endpoint and cannot replace the Mac clipboard by themselves.
+    func sendClipboardText(_ endpoint: RSTextTransfer) {
+        guard isRunning, endpoint.ready, !endpoint.pending,
+              let text = NSPasteboard.general.string(forType: .string), !text.isEmpty else {
+            post(Notice(title: String(localized: "Copy some text on the Mac first"), message: "",
+                        isError: false, isWarning: true))
+            return
+        }
+        Task {
+            guard (try? await session.sendText(text, to: endpoint)) == true else {
+                post(Notice(title: String(localized: "Could Not Send Text"),
+                            message: String(localized: "Check NPCLIP or try a shorter selection."),
+                            isError: false, isWarning: true))
+                return
+            }
+            post(Notice(title: String(localized: "Text Sent to Windows"), message: "",
+                        isError: false, symbol: "doc.on.clipboard"))
+        }
+    }
+
+    func receiveClipboardText(_ endpoint: RSTextTransfer) {
+        let board = NSPasteboard.general
+        let previous = board.changeCount
+        Task {
+            guard let text = try? await session.receiveText(from: endpoint), !text.isEmpty,
+                  board.changeCount == previous else {
+                post(Notice(title: String(localized: "Clipboard Changed"),
+                            message: String(localized: "Copy the text in Windows again."),
+                            isError: false, isWarning: true))
+                return
+            }
+            board.prepareForNewContents(with: .currentHostOnly)
+            if board.setString(text, forType: .string) {
+                post(Notice(title: String(localized: "Text Copied from Windows"), message: "",
+                            isError: false, symbol: "doc.on.clipboard"))
+            } else {
+                post(Notice(title: String(localized: "Could Not Copy Text"),
+                            message: String(localized: "Copy the text in Windows again."),
+                            isError: false, isWarning: true))
+            }
+        }
+    }
+
     // MARK: Messages and errors
 
     private func floppyFailure(_ drive: Int) -> Notice {
@@ -1951,7 +2081,7 @@ final class AppModel {
             return notice(String(localized: "Could Not Load the State"),
                           String(localized: "The state was saved with a Sound Blaster 16 board, which this build does not include. The machine was reset."))
         case .other(let title, let text):
-            return Notice(title: title.isEmpty ? String(localized: "NP2A") : title, message: text,
+            return Notice(title: title.isEmpty ? String(localized: "NP2A-RS") : title, message: text,
                           isError: message.level == .error)
         }
     }
@@ -2039,6 +2169,8 @@ final class AppModel {
 
     static func describe(_ error: any Error) -> String {
         switch error {
+        case is RSSharedFolderBusy:
+            String(localized: "Close files on the Windows shared drive before saving.")
         case let error as EmulatorError:
             switch error {
             case .invalidArgument: String(localized: "The emulator rejected the request (invalid argument).")
@@ -2067,9 +2199,11 @@ final class AppModel {
 
     var windowTitle: String {
         if let name = session.floppies.first(where: { !$0.isEmpty })?.url?.deletingPathExtension().lastPathComponent {
-            return name
+            return "NP2A-RS — \(name)"
         }
-        return "NP2A"
+        let title = "NP2A-RS"
+        if let windowsLaunch { return "\(title) — \(windowsLaunch.image.deletingPathExtension().lastPathComponent)" }
+        return title
     }
 
     /// While the status bar is hidden (or in full screen): the notice, the

@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Compare the published PC-9821 with RS using the published test driver.
+Use local git objects and submodules only. No checkout or app data access.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import os
+from pathlib import Path
+import runpy
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+T = runpy.run_path(str(ROOT / "Scripts/test-rs-export"))
+X, run, require = T["X"], T["run"], T["require"]
+B = runpy.run_path(str(ROOT / "Scripts/benchmark-core"))
+RELEASE = X["BASE"]
+VERSION = X["VERSION"]
+
+
+def build(tmp):
+    # Both standalone and transfer tests must run against the pinned tree.
+    for module in ("NP2kai", "NeiroKit", "ymfm-fix"):
+        version = run(ROOT, "git", "rev-parse", f"{RELEASE}:Vendor/{module}")
+        require(version == run(ROOT / "Vendor" / module, "git", "rev-parse", "HEAD"),
+                "Different submodule for " + module)
+    tree = T["unpack"](tmp, None, revision=RELEASE)
+    old = runpy.run_path(str(tree / "Scripts/benchmark-core"))
+    require(run(tree, "Scripts/app-version", "--check").decode().strip() == VERSION,
+            "Review the release version and pinned commit")
+    # Both sides now ship the same IDE correction (0117). Compare untouched
+    # sources, including saved FLAGS and RAM, even in the legacy build.
+    bios = "Sources/NP2Core/patched/bios/sxsibios.c"
+    require((tree / bios).read_bytes() == (ROOT / bios).read_bytes(), "Different IDE BIOS")
+    print(f"Building v{VERSION}", flush=True)
+    release = old["build"](tmp / "release", False, False)
+    print("Building both RS branch configurations with the release driver", flush=True)
+    candidates = []
+    for name, enabled in (("legacy", False), ("rs", True)):
+        target = tmp / name
+        manifest = B["prepare_project"](target, False, rs=enabled)
+        candidates.append(B["build_probe"](target, manifest, False, old["TEST"]))
+    return old, release, candidates
+
+
+def check(tmp, options):
+    old, release, candidates = build(tmp)
+    cases = list(old["NP2A_CASES"]) + ["score", "video-check"]
+    systems = {}
+    for key, names in [("freedos", ["freedos"]), ("elks", ["elks"]), ("freedos_hdi", ["hdd", "scsi"])]:
+        disk = getattr(options, key)
+        if disk:
+            require(old["disk_hash"](disk) == old["SYSTEMS"][key], f"Wrong {key} image")
+            systems.update(dict.fromkeys(names, disk.resolve()))
+    # Use the unmodified release verifier, including its guest-specific CPU
+    # checks, both state directions, full traces and disk hashes. No exclusions.
+    comparisons = 0
+    for enabled, candidate in enumerate(candidates):
+        print(f"Checking NP2A_RS={enabled} against v{VERSION}", flush=True)
+        for core in old["CORES"] if options.all_cores else ("pc9821",):
+            selected = [n for n in cases if core == "pc9821" or n not in old["IA32_ONLY"]]
+            for kind, media in (("generated", {}), ("systems", systems)):
+                if kind == "systems" and not media:
+                    continue
+                folder = tmp / f"{core}-{enabled}-{kind}"
+                folder.mkdir()
+                args = argparse.Namespace(**vars(options))
+                args.cores, args.cases, args.systems = [core], selected, media
+                if not enabled or core != "pc9821":
+                    args.repeat = 0
+                old["compare_suite"]([release, candidate], folder, args)
+                comparisons += len(media or selected)
+    print(f"OK {comparisons} cases with the release driver, including both state directions", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--all-cores", action="store_true", help="also compare the PC-9801 80286 and V30")
+    parser.add_argument("--freedos", type=Path, help="FreeDOS(98) 20220123 2HD")
+    parser.add_argument("--freedos-hdi", type=Path, help="FreeDOS(98) 20220123 250 MB")
+    parser.add_argument("--elks", type=Path, help="ELKS 0.9.2 fd1232-pc98")
+    parser.add_argument("--stress", type=int, default=2000, help="release stress tests per group")
+    parser.add_argument("--repeat", type=int, default=0, help="time the release and RS in alternating pairs")
+    parser.add_argument("--frames", type=int, default=1200, help="base frames for timing only")
+    parser.add_argument("--show-samples", action="store_true")
+    parser.set_defaults(multiplier=8, rate=44100, video_waits=False)
+    options = parser.parse_args()
+    if options.stress < 0 or options.repeat < 0 or options.frames < 1:
+        parser.error("invalid count")
+    for name in list(os.environ):
+        if name.startswith(("NP2A_RS_", "NP2A_TEST_")):
+            del os.environ[name]
+    os.environ.update(NP2A_FMGEN="0", NP2A_MIDI="1", NP2A_SB16="1")
+    with tempfile.TemporaryDirectory(prefix="np2a-rs-release-") as tmp:
+        check(Path(tmp).resolve(), options)
+
+
+if __name__ == "__main__":
+    main()

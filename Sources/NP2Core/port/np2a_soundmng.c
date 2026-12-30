@@ -24,6 +24,9 @@
 #include <pccore.h>
 #include <sound/sound.h>
 #include <soundmng.h>
+#if defined(NP2A_RS)
+#include "../rs/rs_display.h"
+#endif
 
 /* Frames per sound_pcmlock() chunk: small, so that the queue is topped up in
    fine steps (about 5.8 ms at 44.1 kHz). */
@@ -96,8 +99,8 @@ void soundmng_reset(void)
  * (np2a_midi_bind_streams). They are registered here and nowhere else, after
  * the core's sources, so MIDI is always last in the core's table. The table
  * silently drops any stream beyond its size (STREAM_CBMAX in sound/sound.c):
- * 32 with Patches/NP2kai/0003, which every configuration fits (20 at most:
- * PX2 without fmgen in PC-9821 mode, with all three MIDI ports); upstream's
+ * 32 with Patches/NP2kai/0003, which every configuration fits (20 at most
+ * for PX2 without fmgen and all MIDI ports, plus one for RS-Mix). Upstream's
  * 16 left MIDI out on PX2 and on the 86 + 118 + SB16 without fmgen. Should a
  * combination of sound boards ever fill it, the stream that is dropped is
  * MIDI, on every path alike, never a source of the emulated machine (the
@@ -109,6 +112,9 @@ void np2a_sound_bind_host_streams(void)
 		return;
 	}
 	s_host_streams_bound = TRUE;
+#if defined(NP2A_RS)
+	rs_mix_bind();
+#endif
 	np2a_midi_bind_streams();
 }
 

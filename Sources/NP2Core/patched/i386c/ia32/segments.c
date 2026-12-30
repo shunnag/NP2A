@@ -27,6 +27,10 @@
 #include <i386c/ia32/cpu.h>
 #include <i386c/ia32/ia32.mcr>
 
+#if defined(NP2A_RS)
+#include <rs_real.h>
+#endif
+
 static void CPUCALL segdesc_set_default(int, UINT16, descriptor_t *);
 
 void CPUCALL
@@ -43,6 +47,14 @@ load_segreg(int idx, UINT16 selector, UINT16 *sregp, descriptor_t *sdp, int exc)
 		/* real-mode or vm86 mode */
 		*sregp = selector;
 		segdesc_set_default(idx, selector, &sel.desc);
+#if defined(NP2A_RS)
+		/* A real-mode write changes the base, not the effective data
+		 * limit left by the last protected-mode descriptor load. */
+		if (!CPU_STAT_PM && idx != CPU_CS_INDEX && sdp == &CPU_STAT_SREG(idx) &&
+		    SEG_IS_VALID(sdp) && rs_checked()) {
+			sel.desc.u.seg.limit = sdp->u.seg.limit;
+		}
+#endif
 		*sdp = sel.desc;
 		return;
 	}

@@ -1,0 +1,281 @@
+<!doctype html>
+<!-- Copyright (c) 2026 shunnag. MIT licence (see LICENSE). -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>Windows 2000 の起動コマンドを作る · NP2A-RS</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg:#f1f4f8; --paper:#fff; --ink:#162d45; --line:#cad7e2;
+  --sub:#405e77; --accent:#0659a4; --tint:#e9f3ff; --error:#ad3117;
+  font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+  background:var(--bg); color:var(--ink); accent-color:var(--accent);
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --bg:#101924; --paper:#1b2837; --ink:#e6eef8; --line:#44576b;
+    --sub:#b1c6dc; --accent:#97ceff; --tint:#223d56; --error:#ffb4a7;
+  }
+}
+* { box-sizing:border-box }
+body { max-width:940px; margin:auto; padding:clamp(16px,4vw,48px) }
+header { margin-bottom:22px }
+header b { font-size:.85rem; color:var(--accent); letter-spacing:.045em }
+h1 { margin:6px 0 8px; line-height:1.27; font-size:clamp(1.55rem,3.5vw,2.12rem); text-wrap:balance }
+p { margin:0; color:var(--sub); font-size:.92rem }
+main { background:var(--paper); border:1px solid var(--line); border-radius:18px; overflow:hidden }
+section { padding:clamp(16px,3.4vw,30px) }
+fieldset { margin:0; border:0; padding:0; min-width:0 }
+label,legend,summary { font-weight:600 }
+summary { cursor:pointer; color:var(--accent); font-size:.9rem }
+input,select,button,textarea { font:inherit; color:inherit }
+select,input[type=text] {
+  width:100%; margin-top:5px; border:1px solid var(--line); background:var(--paper);
+  border-radius:8px; padding:9px 12px; min-height:46px;
+}
+input[type=text] { font: .93rem/1.5 ui-monospace, Menlo, monospace }
+input[type=checkbox],input[type=radio] { width:18px; height:18px; flex:none; margin:0 }
+:focus-visible { outline:3px solid var(--accent); outline-offset:3px }
+.grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:15px; margin-block:20px }
+.line { display:flex; align-items:center; gap:10px; cursor:pointer; padding:5px 0; font-weight:500 }
+.hint { font-size:.86rem; margin-top:5px }
+details { margin-top:17px }
+details label { display:block; margin-top:14px }
+#options p + label { margin-top:10px }
+#options p { margin:0 0 0 28px; font-size:.86rem }
+#preview { border-top:1px solid var(--line); background:var(--tint) }
+.mode { display:flex; flex-wrap:wrap; gap:4px 28px }
+.mode label { font-weight:600 }
+textarea {
+  display:block; width:100%; padding:14px 16px; margin:12px 0;
+  border:1px solid transparent; border-radius:10px; resize:vertical;
+  background:#112236; color:#e5f4ff; font: .91rem/1.67 ui-monospace,Menlo,monospace;
+  white-space:pre-wrap; overflow-wrap:anywhere; overflow-x:hidden;
+}
+textarea::placeholder { color:#afc9e2 }
+.bar { display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px }
+button {
+  border:0; color:var(--paper); background:var(--accent); border-radius:9px;
+  padding:10px 19px; font-weight:600; min-height:44px; cursor:pointer;
+}
+button:disabled { opacity:.52; cursor:default }
+#status { flex:1 1 195px; font-size:.9rem }
+#error { color:var(--error); margin-top:6px; font-size:.88rem }
+#error:empty { display:none }
+#note { margin-top:12px; font-size:.86rem }
+footer { padding:16px 2px; font-size:.87rem; color:var(--sub) }
+@media (min-width:960px) {
+  body { max-width:1220px }
+  main { display:grid; grid-template-columns:1fr 1fr }
+  section { min-width:0; padding:26px }
+  #preview { border-top:0; border-left:1px solid var(--line) }
+  textarea { min-height:216px; margin:20px 0 }
+  .bar { align-items:center }
+  #note { margin-top:20px }
+}
+@media (max-width:560px) {
+  .grid { grid-template-columns:1fr; margin-block:15px; gap:12px }
+  .mode { gap:2px 16px }
+  input[type=text] { font-size:1rem }
+}
+</style>
+</head>
+<body>
+<header>
+  <b>NP2A-RS　/　PC-9821　·　2 CPU</b>
+  <h1>Windows 2000 の起動コマンドを作る</h1>
+  <p>普段の設定を引き継がず、指定した仮想HDDから起動します。Windowsのドライバに合わせて機器を選んでください。</p>
+</header>
+<noscript>コマンドを作るにはJavaScriptを有効にしてください。</noscript>
+<main>
+  <section aria-label="機器">
+    <label for="disk">仮想HDDのパス</label>
+    <input id="disk" type="text" value="" placeholder="~/Windows 2000.hdi" aria-describedby="path-help error" autocomplete="off" spellcheck="false" autocapitalize="off">
+    <p id="path-help" class="hint">Finderで停止中のHDIかNHDを選び、⌥⌘C でパスをコピーして貼り付けます。引用符は不要です。</p>
+    <div class="grid">
+      <label>画面
+        <select id="display">
+          <option value="xe10">Cirrus · Xe10</option>
+          <option value="npdisp">NPDISP</option>
+          <option value="off">増設ボードなし</option>
+        </select>
+      </label>
+      <label>音源
+        <select id="audio">
+          <option value="86">PC-9801-86</option>
+          <option value="wss">Mate-X · WSS</option>
+          <option value="sb16">Sound Blaster 16</option>
+          <option value="off">音源ボードなし</option>
+        </select>
+      </label>
+    </div>
+    <div id="options">
+      <label class="line"><input type="checkbox" id="fast" checked>最初のキーかクリックまで早送り</label>
+      <p>早送り中は音が出ません。</p>
+      <label class="line"><input type="checkbox" id="seamless" checked>シームレスマウスを使う</label>
+      <p>WindowsにNT用のドライバを入れていない場合は外します。</p>
+      <label class="line"><input type="checkbox" id="wheel">Windows にホイール入力を送る</label>
+      <p>試作ドライバ RSMOUSE を導入した複製でのみ選びます。</p>
+      <label class="line"><input type="checkbox" id="pci">PCIを使う</label>
+      <p>PCIで起動できるHDDの場合だけ選びます。</p>
+      <label for="voodoo2">Voodoo2（3D）</label>
+      <select id="voodoo2" disabled aria-describedby="voodoo2-help">
+        <option value="0">なし</option>
+        <option value="1">1枚・12 MB</option>
+        <option value="2">2枚・SLI</option>
+      </select>
+      <p id="voodoo2-help">PCIを使う場合に選べます。2D用の画面はそのまま使います。ドライバ対応は実験中です。</p>
+    </div>
+    <details>
+      <summary>CPU倍率と拡張メモリ</summary>
+      <div class="grid">
+        <label>基準クロック 2.4576 MHz
+          <select id="multiplier" aria-describedby="speed-help">
+            <option value="32">32倍（標準）</option>
+            <option value="48">48倍</option>
+            <option value="64">64倍</option>
+            <option value="128">128倍</option>
+            <option value="256">256倍</option>
+            <option value="512">512倍</option>
+            <option value="768">768倍</option>
+          </select>
+        </label>
+        <label>拡張メモリ
+          <select id="memory">
+            <option value="64">64 MB（標準）</option>
+            <option value="128">128 MB</option>
+            <option value="256">256 MB</option>
+            <option value="512">512 MB</option>
+            <option value="1024">1024 MB</option>
+          </select>
+        </label>
+      </div>
+      <p id="speed-help" class="hint"></p>
+    </details>
+    <details>
+      <summary>音が途切れるとき</summary>
+      <label for="buffer">Macの音声バッファ</label>
+      <select id="buffer" aria-describedby="buffer-help">
+        <option value="50">50 ms（標準）</option>
+        <option value="80">80 ms</option>
+        <option value="100">100 ms</option>
+      </select>
+      <p id="buffer-help" class="hint">ほかの作業中に音が途切れる場合は80 msを試してください。大きくすると音が出るまでの時間も長くなります。</p>
+    </details>
+    <details>
+      <summary>アプリの場所を変更する</summary>
+      <label for="app">NP2A-RS.app のパス</label>
+      <input id="app" type="text" value="/Applications/NP2A-RS.app" aria-describedby="error" autocomplete="off" spellcheck="false" autocapitalize="off">
+    </details>
+    <p id="error" role="alert"></p>
+  </section>
+  <section id="preview" aria-label="コマンド">
+    <fieldset class="mode">
+      <legend hidden>動作</legend>
+      <label class="line"><input type="radio" name="action" id="boot" checked>起動する</label>
+      <label class="line"><input type="radio" name="action" id="check">確認だけ</label>
+    </fieldset>
+    <textarea id="output" rows="4" readonly aria-label="ターミナルに貼り付けるコマンド" spellcheck="false" placeholder="仮想HDDのパスを入れると、ここにコマンドが表示されます。"></textarea>
+    <div class="bar">
+      <button type="button" id="copy" disabled>コマンドをコピー</button>
+      <p role="status" id="status"></p>
+    </div>
+    <p id="note"></p>
+  </section>
+</main>
+<footer>このページはディスクを開きません。入力内容の保存・送信やコマンドの実行も行いません。</footer>
+<script>
+"use strict";
+const field = id => document.getElementById(id);
+const output = field("output");
+const copy = field("copy");
+const statusText = field("status");
+
+// Quote every user-supplied character for zsh and bash. Expand only a
+// leading ~/ and keep HOME quoted, even when the account path has spaces.
+function quotePath(path) {
+  const home = path.startsWith("~/");
+  const literal = home ? path.slice(2) : path;
+  return (home ? '"$HOME"/' : "") + "'" + literal.replaceAll("'", "'\\''") + "'";
+}
+
+function valid(path, suffix) {
+  return /^(\/|~\/)/.test(path) && suffix.test(path) &&
+    !/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(path);
+}
+
+function update() {
+  field("wheel").disabled = !field("seamless").checked;
+  if (field("wheel").disabled) field("wheel").checked = false;
+  const multiplier = field("multiplier").value;
+  const memory = field("memory").value;
+  field("speed-help").textContent = (2.4576 * multiplier).toFixed(2) + " MHz。" +
+    (Number(multiplier) > 32 ? "高い倍率では映像や音声が実時間に追いつかない場合があります。" :
+                              "この起動だけに適用します。");
+  const disk = field("disk").value;
+  field("voodoo2").disabled = !field("pci").checked;
+  const app = field("app").value;
+  const check = field("check").checked;
+  const appOK = valid(app, /\/[^/]+\.app$/i);
+  const diskOK = valid(disk, /\/[^/]+\.(hdi|nhd)$/i);
+  field("app").setAttribute("aria-invalid", String(!appOK));
+  field("disk").setAttribute("aria-invalid", String(Boolean(disk) && !diskOK));
+  field("error").textContent = !appOK ? "アプリは / または ~/ で始まる .app のパスを指定してください。" :
+    disk && !diskOK ? "HDDは / または ~/ で始まる .hdi または .nhd のパスを指定してください。" : "";
+  field("note").textContent = check
+    ? "ディスクの形式、容量、アクセス権、ロックと機器構成を調べます。Windowsは起動しません。ロックを確認できるのはこの起動方法を使うアプリ同士です。初回に77が返る場合は、起動用コマンドでファイルへのアクセスを許可してください。"
+    : "WindowsはこのHDDに書き込みます。他のウインドウで同じHDDを使わず、終了時はWindowsをシャットダウンしてからアプリを閉じてください。";
+  output.value = "";
+  copy.disabled = true;
+  statusText.textContent = "";
+  if (!appOK || !diskOK) {
+    output.style.height = "auto";
+    return;
+  }
+
+  const args = ['--windows-2000 "$disk"', "--display", field("display").value, "--audio", field("audio").value];
+  if (multiplier !== "32") args.push("--cpu-multiplier", multiplier);
+  if (memory !== "64") args.push("--memory-mb", memory);
+  if (field("buffer").value !== "50") args.push("--audio-buffer-ms", field("buffer").value);
+  if (field("fast").checked) args.push("--fast-start");
+  if (!field("seamless").checked) args.push("--no-seamless");
+  if (field("wheel").checked) args.push("--rsmouse");
+  if (field("pci").checked) {
+    args.push("--pci");
+    if (field("voodoo2").value !== "0") args.push("--voodoo2", field("voodoo2").value);
+  }
+  if (check) args.push("--check");
+  const start = check ? '"$app/Contents/MacOS/NP2A-RS"' : 'open -n -a "$app" "$disk" --args';
+  const lines = ["  " + start, "    " + args[0], "    " + args.slice(1, 5).join(" ")];
+  if (args.length > 5) lines.push("    " + args.slice(5).join(" "));
+  // A subshell keeps the two shell variables local to the pasted command.
+  output.value = ["(", "  app=" + quotePath(app) + " &&", "  disk=" + quotePath(disk) + " &&",
+    lines.join(" \\\n"), ")"].join("\n");
+  output.style.height = "auto";
+  output.style.height = (output.scrollHeight + 4) + "px";
+  copy.disabled = false;
+  statusText.textContent = "内容を確認してターミナルに貼り付けてください。";
+}
+
+copy.addEventListener("click", async () => {
+  const text = output.value;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    if (output.value === text) statusText.textContent = "コピーしました。";
+  } catch {
+    if (output.value !== text) return;
+    output.focus();
+    output.select();
+    statusText.textContent = "⌘C で選択したコマンドをコピーしてください。";
+  }
+});
+document.addEventListener("input", update);
+window.addEventListener("resize", update);
+update();
+</script>
+</body>
+</html>

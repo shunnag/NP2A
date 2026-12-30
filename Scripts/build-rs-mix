@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Build an optional RS-Mix playback driver and its interactive tools for Windows 2000.
+Copyright (c) 2026 shunnag. MIT licence (see LICENSE).
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "Guest/Windows2000/Mix"
+MEDIA = runpy.run_path(str(ROOT / "Tests/RS/Win32/media.py"))
+
+
+def build(tmp, llvm):
+    tools = llvm / "bin"
+    sdk = llvm / "i686-w64-mingw32"
+    if not (sdk / "include/ddk/portcls.h").is_file():
+        raise SystemExit("Pass the root of LLVM-MinGW with the x86 DDK headers.")
+    flags = ["-march=i486", "-mno-sse", "-mno-mmx", "-fno-stack-protector", "-ffreestanding",
+             "-fno-builtin", "-O2", "-Wall", "-Wextra", "-Werror", "-D_WIN32_WINNT=0x0500",
+             "-DWINVER=0x0500", "-DNTDDI_VERSION=0x05000000", "-I", ROOT / "Sources/NP2Core/rs"]
+    link = [tools / "lld-link", "/machine:x86", "/nodefaultlib", "/fixed:no",
+            "/osversion:5.00", "/timestamp:0", "/release"]
+    files = {}
+
+    def binary(name, src, libraries, *, kernel=False):
+        obj = tmp / (name + ".obj")
+        out = tmp / name
+        if kernel:
+            # As in build-rs-mouse, keep both references to the Vista guard
+            # consistent in the WDM headers. No CRT, exceptions or static init.
+            compiler = [tools / "i686-w64-mingw32-clang++", "-std=c++17", "-isystem", sdk / "include/ddk",
+                        "-fno-exceptions", "-fno-rtti", "-fno-threadsafe-statics", "-fms-extensions",
+                        "-DNTDDI_WINVISTA=NTDDI_VISTA", "-DDECLSPEC_NOTHROW=", "-DDECLSPEC_NOVTABLE="]
+            mode = ["/subsystem:native,5.00", "/entry:DriverEntry@8", "/driver", "/align:512",
+                    tmp / "portcls.lib"]
+            allowed = {"portcls.sys", "ntoskrnl.exe", "hal.dll"}
+        else:
+            compiler = [tools / "i686-w64-mingw32-clang", "-std=c11"]
+            mode = ["/subsystem:windows,5.00", "/entry:start"]
+            allowed = {lib + ".dll" for lib in libraries}
+        subprocess.run([*compiler, *flags, "-c", SOURCE / src, "-o", obj], check=True)
+        if kernel:
+            symbols = subprocess.check_output([tools / "llvm-nm", obj], text=True)
+            if "GLOBAL__sub_I" in symbols or "__cxx_global_var_init" in symbols:
+                raise SystemExit("RS-Mix cannot use C++ global constructors")
+        subprocess.run([*link, *mode, "/out:" + str(out), obj,
+                        *(sdk / f"lib/lib{lib}.a" for lib in libraries)], check=True)
+        imports = subprocess.check_output([tools / "llvm-readobj", "--coff-imports", out], text=True)
+        deps = {n.lower() for n in re.findall(r"^\s+Name: (\S+)", imports, re.M)}
+        if not deps or not deps <= allowed or (kernel and "portcls.sys" not in deps):
+            raise SystemExit(f"{name}: unexpected dependencies {sorted(deps)}")
+        files[name] = out.read_bytes()
+
+    subprocess.run([tools / "llvm-dlltool", "-k", "-m", "i386", "-d", SOURCE / "portcls.def",
+                    "-l", tmp / "portcls.lib"], check=True)
+    binary("RSMIX.SYS", "rsmix.cpp", ("ntoskrnl", "hal", "ksguid"), kernel=True)
+    binary("RSAMIX.EXE", "setup.c", ("kernel32", "user32", "setupapi", "newdev"))
+    binary("RSATEST.EXE", "check.c", ("kernel32", "user32", "dsound"))
+    for name, src in (("RSMIX.INF", "rsmix.inf"), ("README.TXT", "readme-ja.txt")):
+        files[name] = (SOURCE / src).read_text().replace("\n", "\r\n").encode("cp932")
+    return files
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--llvm-mingw", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True, help="unused .hdm path")
+    args = p.parse_args()
+    if args.output.suffix.lower() != ".hdm" or args.output.exists() or args.output.is_symlink():
+        p.error("--output must be a new .hdm file")
+    with tempfile.TemporaryDirectory(prefix="rs-mix-") as tmp:
+        files = build(Path(tmp), args.llvm_mingw.resolve())
+        data = MEDIA["floppy"](files)
+        if MEDIA["read_disk"](data) != files:
+            raise SystemExit("RS-Mix disk verification failed")
+        for name, contents in files.items():
+            print(f"{name:12} {len(contents):6} bytes  {hashlib.sha256(contents).hexdigest()}")
+        with args.output.open("xb") as f:
+            f.write(data)
+        print(f"{args.output}  SHA-256 {hashlib.sha256(data).hexdigest()}")
+
+
+if __name__ == "__main__":
+    main()
