@@ -117,6 +117,9 @@ typedef struct {
     BOOL plain, alpha;
     DWORD sample_type, sample_base, fp;
     DWORD yuv; // source FOURCC for a plain packed 4:2:2 surface
+#ifdef RS_XPDM_GLIDE_8888
+    BOOL offscreen;
+#endif
 } Surface8;
 typedef struct { DWORD type, color, z_rows; } Samples8;
 #endif
@@ -278,7 +281,7 @@ typedef struct {
     DWORD glide_swap;
 #ifdef RS_XPDM_GLIDE_8888
     BOOL glide_chain32, glide_rgba, glide_z24, glide_prefog;
-    DWORD glide_control;
+    DWORD glide_control, glide_front_base, glide_aux, glide_aux_count;
 #endif
 #endif
     RS8Image images[RS8_HANDLES];

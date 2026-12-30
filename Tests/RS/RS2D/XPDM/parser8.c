@@ -488,6 +488,9 @@ int main(void)
     test_generate9();
     test_palettes9();
     test_blits9();
+#ifdef RS_XPDM_GLIDE_8888
+    test_aux9();
+#endif
 #endif
 #ifdef RS_XPDM_DDI8
     stream_draws();

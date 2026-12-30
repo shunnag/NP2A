@@ -23,6 +23,11 @@ static BOOL generate_packet9(const RS8AutoMip *q)
 }
 
 #ifdef RS_XPDM_DDI9
+static BYTE *glide_heap9(void)
+{
+    return primary ? (BYTE *)primary->bits : NULL;
+}
+
 static DWORD *map_table9(DWORD address)
 {
     if (!indexed_textures9() || !primary->bits ||
@@ -215,6 +220,9 @@ static void flip_target(DWORD nextBack, DWORD newFront, DWORD backHandle, DWORD 
     if (backHandle) owner->handle = backHandle;
 #ifdef RS_XPDM_GPU
     owner->glide_front = owner->glide_swap == (RS8_GLIDE_PAGE_TAG | 1);
+#ifdef RS_XPDM_DDI9
+    owner->glide_front_base = nextBack;
+#endif
     owner->glide_swap = 0;
     owner->reload_target = TRUE;
     keep_surface8(owner, owner->handle, r->base, r->pitch, r->draw.width, r->draw.height, FALSE);
@@ -524,8 +532,18 @@ static DWORD APIENTRY rs_extra(PDD_CREATESURFACEEXDATA d)
             } else if (flags & (DDSCAPS_3DDEVICE | DDSCAPS_FLIP)) {
                 DWORD format = local_format(primary, s);
                 if ((format != RS8_8888 && !rs8_float_bytes(format)) ||
-                    !(flags & (DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE)))
-                    keep_color9(owner, handle, g->fpVidMem, g->lPitch, g->wWidth, g->wHeight, format, FALSE);
+                    !(flags & (DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE))) {
+                    BOOL kept = keep_color9(owner, handle, g->fpVidMem, g->lPitch,
+                                            g->wWidth, g->wHeight, format, FALSE);
+#ifdef RS_XPDM_DDI9
+                    if (kept && format == RS8_X8888 &&
+                        !(flags & (DDSCAPS_FLIP | DDSCAPS_PRIMARYSURFACE | DDSCAPS_FRONTBUFFER |
+                                   DDSCAPS_BACKBUFFER | DDSCAPS_TEXTURE)))
+                        surface8(owner, handle)->offscreen = TRUE;
+#else
+                    (void)kept;
+#endif
+                }
             } else if (primary && primary->ddi9 && (flags & DDSCAPS_OFFSCREENPLAIN) && !(flags & DDSCAPS_TEXTURE)) {
                 DWORD format = local_format(primary, s);
 #ifdef RS_XPDM_DDI9

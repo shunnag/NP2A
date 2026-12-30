@@ -593,6 +593,7 @@ static void test_ps9(void)
         assert(PS9(0x10008, 47, token, 0x10008, 47, RS8_GLIDE_8888_TAG));
         assert(f.glide_rgba && f.packet.style.bias == token && alpha_target8(&f));
         assert(!f.alpha_target && target_version8(&f) == XPDM_VERSION);
+        f.glide_front_base = f.target.base;
         f.glide_front = TRUE;
         assert(target_version8(&f) == XPDM_VERSION_FRONT8888);
         f.packed_depth = SURFACE_D24S8;

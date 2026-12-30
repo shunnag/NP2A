@@ -10,6 +10,11 @@ static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
     if (t->version == XPDM_VERSION_AA || t->version == XPDM_VERSION_AA_D24S8) {
         assert(t->size == sizeof sampled && t->code == op);
         memcpy(&sampled, t, sizeof sampled);
+#ifdef RS_XPDM_GLIDE_8888
+    } else if (t->version == XPDM_VERSION_FRONT8888_D24S8) {
+        assert(f->glide_rgba && f->glide_front && t->base == f->glide_front_base &&
+               t->depth && t->z_pitch >= t->width * 4 && t->size == sizeof *t && t->code == op);
+#endif
     } else assert((t->version == XPDM_VERSION || (f->d24s8 && t->version == XPDM_VERSION_D24S8 &&
                    t->depth && t->z_pitch >= t->width * 4)) && t->size == sizeof *t && t->code == op);
     assert(targets_valid(t->base, t->width, t->height, t->pitch, t->depth, t->z_pitch, f->target.rgb565));
@@ -24,6 +29,100 @@ static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
     }
     return op != reject_exchange;
 }
+
+#ifdef RS_XPDM_GLIDE_8888
+static BYTE *aux_heap;
+static BYTE *glide_heap9(void) { return aux_heap; }
+
+// Model the device stream with different colour/depth strides and
+// a deliberately unaligned command page. Padding and the stencil byte are live.
+static void test_aux9(void)
+{
+    static Frame f;
+    const DWORD stage = FB_SIZE, depth = FB_SIZE + 256;
+    f.argb = f.d24s8 = f.glide_chain32 = f.glide_rgba = f.glide_z24 = TRUE;
+    assert(keep_color9(&f, 71, stage, 16, 3, 2, RS8_X8888, FALSE));
+    surface8(&f, 71)->offscreen = TRUE;
+    assert(keep_surface8(&f, 72, depth, 20, 3, 2, SURFACE_D24S8));
+    assert(select_target8(&f, 71, 72));
+    aux_heap = malloc(depth + 40);
+    assert(aux_heap);
+    DWORD *c = (DWORD *)(aux_heap + stage), *z = (DWORD *)(aux_heap + depth);
+    memset(c, 0x9c, 32);
+    for (unsigned i = 0; i < 10; ++i) z[i] = 0x23456700u + i * 0x070809;
+    DWORD error, get[] = {0x10008, 47, RS8_GLIDE_AUX_READ, 42, 1, RS8_GLIDE_AUX_READ, 0, 0};
+    DWORD put[] = {0x10008, 47, RS8_GLIDE_AUX_WRITE, 0x1002a, 1, RS8_GLIDE_AUX_WRITE, 0, 0, 0, 0, 3, 2};
+    BYTE unaligned[sizeof put + 1];
+    memcpy(unaligned + 1, put, sizeof put);
+#define GET_AUX() commands(&f, (BYTE *)get, sizeof get, NULL, &error)
+#define PUT_AUX() commands(&f, unaligned + 1, sizeof put, NULL, &error)
+    assert(GET_AUX() && f.reload_target && !f.dirty && f.glide_aux_count == 1 && !f.glide_aux);
+    for (unsigned i = 0; i < 8; ++i) {
+        assert(c[i] == (i % 4 == 3 ? 0x9c9c9c9c : z[i+i/4]));
+        c[i] = 0x41aeb5f3 + i * 0x030303;
+    }
+    DWORD before[10];
+    memcpy(before, z, sizeof before);
+    f.inside = TRUE;
+    assert(!PUT_AUX());
+    f.inside = FALSE;
+    f.glide_aux = RS8_GLIDE_AUX_WRITE;
+    struct StateBlock8 capture = {0};
+    f.recording = &capture;
+    assert(!glide_aux9(&f, (const BYTE *)(put+4), 1));
+    assert(state8(&f, 47, RS8_GLIDE_AUX_READ) && !f.glide_aux);
+    f.recording = NULL;
+    f.dirty = TRUE;
+    assert(!PUT_AUX());
+    f.dirty = FALSE;
+    surface8(&f, 71)->offscreen = FALSE;
+    assert(!PUT_AUX());
+    surface8(&f, 71)->offscreen = TRUE;
+    f.sampling.type = 2;
+    assert(!PUT_AUX());
+    f.sampling.type = 0;
+    f.packed_depth = SURFACE_D24X8;
+    assert(!PUT_AUX());
+    f.packed_depth = SURFACE_D24S8;
+    f.extra_bound = TRUE;
+    f.glide_aux = RS8_GLIDE_AUX_WRITE;
+    assert(!glide_aux9(&f, (BYTE *)(put+4), 1));
+    f.extra_bound = FALSE;
+    f.target.depth = surface8(&f, 72)->base = stage + 12;
+    assert(!PUT_AUX());
+    f.target.depth = surface8(&f, 72)->base = depth;
+    surface8(&f, 71)->pitch = 12;
+    assert(!PUT_AUX());
+    surface8(&f, 71)->pitch = 16;
+    f.target.zPitch = surface8(&f, 72)->pitch = 8;
+    assert(!PUT_AUX());
+    f.target.zPitch = surface8(&f, 72)->pitch = 20;
+    unaligned[sizeof put - 3] = 1;
+    assert(!PUT_AUX());
+    unaligned[sizeof put - 3] = 2;
+    assert(f.glide_aux_count == 1 && !memcmp(before, z, sizeof before));
+    f.glide_aux_count = 0xffff;
+    assert(PUT_AUX() && f.reload_target && !f.dirty && !f.glide_aux_count && !f.glide_aux);
+    for (unsigned i = 0; i < 10; ++i) {
+        DWORD expected = before[i];
+        if (i%5 < 3) expected = (c[i-i/5] & ~255u) | (expected & 255);
+        assert(z[i] == expected);
+    }
+    f.glide_front = TRUE;
+    f.glide_front_base = 0;
+    assert(keep_surface8(&f, 73, 0, 12, 3, 2, FALSE));
+    assert(select_target8(&f, 73, 72) && last_bind_version == XPDM_VERSION_FRONT8888_D24S8);
+    assert(target_version8(&f) == XPDM_VERSION_FRONT8888_D24S8);
+    assert(select_target8(&f, 71, 72) && last_bind_version == XPDM_VERSION_D24S8);
+    assert(target_version8(&f) == XPDM_VERSION_D24S8);
+    assert(select_target8(&f, 73, 72) && last_bind_version == XPDM_VERSION_FRONT8888_D24S8);
+    free(aux_heap);
+    aux_heap = NULL;
+#undef GET_AUX
+#undef PUT_AUX
+    puts("Glide 3: staged Z32 read/write, stencil retention and rejected transfers OK");
+}
+#endif
 
 static void test_targets8(void)
 {

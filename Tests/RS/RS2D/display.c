@@ -328,6 +328,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
 #ifdef RS_XPDM_DDI9
                 escape != RS8_GLIDE_8888_QUERY && escape != RS8_GLIDE_8888_ACTIVE &&
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
+                escape != RS8_GLIDE_AUX_QUERY &&
 #endif
                 escape != RS8_GLIDE_COMBINE_QUERY &&
                 escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY &&
@@ -343,7 +344,8 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     // Read-only discovery. Activation must arrive in the owner's
     // command stream, never through the shared desktop DC.
     if (escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
-        escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY) {
+        escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY ||
+        escape == RS8_GLIDE_AUX_QUERY) {
         BOOL ok = enabled && primary->front8888 && queue_supported(primary) &&
                   rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         if (escape == RS8_GLIDE_8888_ACTIVE)
@@ -355,6 +357,10 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
         } else if (escape == RS8_GLIDE_PREFOG_QUERY) {
             ok = ok && primary->glide_prefog;
             reply = RS8_GLIDE_PREFOG_REPLY;
+        } else if (escape == RS8_GLIDE_AUX_QUERY) {
+            ok = ok && owner && !owner->failed && owner->glide_rgba &&
+                 owner->glide_z24 && owner->packed_depth == SURFACE_D24S8;
+            if (ok) reply = RS8_GLIDE_AUX_REPLY | owner->glide_aux_count;
         }
         EngReleaseSemaphore(lock);
         return ok ? reply : 0;

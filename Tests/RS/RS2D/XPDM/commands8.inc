@@ -283,6 +283,49 @@ static DWORD address8(const void *p)
     return (DWORD)(ULONG_PTR)p;
 }
 
+#ifdef RS_XPDM_GLIDE_8888
+static BYTE *glide_heap9(void);
+
+// D24S8 itself is not lockable. The active device pairs its depth
+// surface with a temporary lockable XRGB target, outside a scene.
+// Neither the desktop escape nor the command supplies an address.
+static BOOL glide_aux9(Frame *f, const BYTE *p, DWORD n)
+{
+    const Render *r = &f->target;
+    DWORD w = r->draw.width, h = r->draw.height;
+    Surface8 *c = surface8(f, f->handle), *z = surface8(f, f->zHandle);
+    DWORD action = f->glide_aux;
+    f->glide_aux = 0;
+    if (!f->glide_rgba || !f->glide_z24 || !f->glide_chain32 || f->alpha_target ||
+        f->inside || f->dirty || f->failed || f->recording || f->pending_target ||
+        f->sampling.type || f->extra_bound || f->fp_bound || f->fp_target || r->rgb565 ||
+        f->packed_depth != SURFACE_D24S8 || !c || c->alpha || !c->offscreen || c->depth || c->plain ||
+        c->sample_type || c->fp || c->base != r->base || c->pitch != r->pitch ||
+        c->width != w || c->height != h || !z || z->depth != SURFACE_D24S8 ||
+        z->sample_type || z->base != r->depth || z->pitch != r->zPitch ||
+        z->width != w || z->height != h || !heap_valid(r->depth, w, h, r->zPitch, 4) ||
+        !r->base || !targets_valid(r->base, w, h, r->pitch, r->depth, r->zPitch, 0) ||
+        (action != RS8_GLIDE_AUX_READ && action != RS8_GLIDE_AUX_WRITE) ||
+        wide(p) != 1 || wide(p + 4) != action || n > 1 ||
+        (n && (wide(p + 16) || wide(p + 20) || wide(p + 24) != w || wide(p + 28) != h)))
+        return FALSE;
+    BYTE *heap = glide_heap9();
+    if (!heap) return FALSE;
+    for (DWORD y = 0; y < h; ++y) {
+        DWORD *row = (DWORD *)(heap + r->base + y * r->pitch);
+        DWORD *depth = (DWORD *)(heap + r->depth + y * r->zPitch);
+        if (action == RS8_GLIDE_AUX_READ) vertex_copy8(row, depth, w * 4);
+        // Raw LFB writes carry 24 depth bits, not a stencil mask.
+        else for (DWORD x = 0; x < w; ++x)
+            depth[x] = (row[x] & 0xffffff00u) | (depth[x] & 255);
+    }
+    if (action == RS8_GLIDE_AUX_READ) dirty_image9(f, f->handle, r->base);
+    f->reload_target = TRUE;
+    f->glide_aux_count = (f->glide_aux_count + 1) & 0xffff;
+    return TRUE;
+}
+#endif
+
 static BOOL state8(Frame *f, DWORD id, DWORD value)
 {
     RS8Style *s = &f->packet.style;
@@ -309,6 +352,14 @@ static BOOL state8(Frame *f, DWORD id, DWORD value)
     case 47:
 #ifdef RS_XPDM_GPU
 #ifdef RS_XPDM_GLIDE_8888
+        if (f->glide_rgba && f->glide_z24) {
+            // Like a flip, an auxiliary transfer is never state-block data.
+            if (value == RS8_GLIDE_AUX_READ || value == RS8_GLIDE_AUX_WRITE) {
+                if (!f->recording) f->glide_aux = value;
+                return TRUE;
+            }
+            if (!f->recording) f->glide_aux = 0;
+        }
         if (value == RS8_GLIDE_8888_TAG && f->glide_chain32 && !f->target.rgb565 &&
             !f->sampling.type && !f->fp_target && f->argb) {
             if (!f->recording) f->glide_rgba = f->glide_timing = f->glide_pages = TRUE;
@@ -1231,6 +1282,13 @@ static BOOL commands(Frame *f, const BYTE *data, DWORD length, const Vertices *v
             if (!allow(off, 16 + n * 16, length)) return FALSE;
 #ifdef RS_XPDM_GPU
             if (!resolve_target9(f)) return FALSE;
+#endif
+#ifdef RS_XPDM_GLIDE_8888
+            if (f->glide_aux) {
+                if (!glide_aux9(f, p, n)) return FALSE;
+                off += 16 + n * 16;
+                break;
+            }
 #endif
             q->clear = wide(p);
             q->background = wide(p + 4);

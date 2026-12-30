@@ -58,7 +58,8 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
         if (f->surfaces == RS8_TARGETS) return FALSE;
         p = f->surface + f->surfaces++;
     }
-    *p = (Surface8){key, base, pitch, width, height, depth, FALSE, rs8_float_alpha(fp), 0, 0, fp, 0};
+    *p = (Surface8){.key=key, .base=base, .pitch=pitch, .width=width, .height=height,
+                    .depth=depth, .alpha=rs8_float_alpha(fp), .fp=fp};
     return TRUE;
 }
 
@@ -143,11 +144,22 @@ static inline BOOL alpha_target8(const Frame *f)
     return f->alpha_target;
 }
 
+#ifdef RS_XPDM_GLIDE_8888
+// A private page rotation can leave the displayed page selected
+// across a temporary render-target switch. Only that address may
+// use the front-page packet. The host rechecks it against scanout.
+static DWORD glide_version9(const Frame *f, DWORD base, DWORD packed)
+{
+    if (f->glide_front && f->glide_rgba && base == f->glide_front_base)
+        return packed ? XPDM_VERSION_FRONT8888_D24S8 : XPDM_VERSION_FRONT8888;
+    return packed ? XPDM_VERSION_D24S8 : XPDM_VERSION;
+}
+#endif
+
 static DWORD target_version8(const Frame *f)
 {
 #ifdef RS_XPDM_GLIDE_8888
-    if (f->glide_front && f->glide_rgba)
-        return f->packed_depth ? XPDM_VERSION_FRONT8888_D24S8 : XPDM_VERSION_FRONT8888;
+    if (f->glide_rgba) return glide_version9(f, f->target.base, f->packed_depth);
 #endif
     if (f->glide_front) return XPDM_VERSION_FRONT565;
     return f->packed_depth ? XPDM_VERSION_D24S8 : XPDM_VERSION;
@@ -239,6 +251,9 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
     t = (XpdmTarget){packed ? XPDM_VERSION_D24S8 : XPDM_VERSION, sizeof t, XPDM_BIND,
                      target_format9(f, color->fp), color->base, color->pitch,
                      depth, pitch, color->width, color->height};
+#ifdef RS_XPDM_GLIDE_8888
+    if (f->glide_rgba) t.version = glide_version9(f, color->base, packed);
+#endif
     if (!exchange_target8(f, &t, s, FALSE)) return FALSE;
     f->sampling = s;
     f->handle = handle;
