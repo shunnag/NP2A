@@ -453,9 +453,11 @@ typedef struct {
     unsigned width, height;
     // Model draws use these clear fields for skin weights and an
     // optional table of additional world transforms.
+    // For fixed XYZ without skinning or tweening, viewport_order can
+    // instead request scaling before the vertex dot products.
     // Transformed Glide draws can reference 64 bytes here during
     // submission only. They never carry model-space blend weights.
-    union { unsigned clear; unsigned weights; unsigned fog_table; };
+    union { unsigned clear; unsigned weights; unsigned fog_table; unsigned viewport_order; };
     union { unsigned background; unsigned extra_world; unsigned tween_factor; };
     // RS8_OUTPUT stores channels inline. RS8_OUTPUT9 stores the guest
     // address of RS8Output9. In both cases the low four channel bits
@@ -478,7 +480,10 @@ typedef struct {
 // matrix indices. In that case n includes the packed index slot.
 enum {
     RS8_BETA_BYTES = 0x1000, RS8_BETA_COLOR = 0x8000,
-    RS8_INDEXED_WEIGHTS = 0x100, RS8_WORLD_COUNT = 256
+    RS8_INDEXED_WEIGHTS = 0x100, RS8_WORLD_COUNT = 256,
+    // This unused XYZ word can still hold a previous clear or XYZBn
+    // weight count on older drivers. Accept only this exact marker.
+    RS8_SCALE_MATRIX = 0x53434c45u
 };
 
 static inline unsigned rs8_index_format(unsigned fvf)

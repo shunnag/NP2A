@@ -255,7 +255,7 @@ static bool rs8_encode_mesh(const RS8MeshDraw *draw, unsigned count, const RS8Re
         unsigned offsets[RS8_MATERIALS] = {0};
         bool cached = rs8_prepare_alpha(command, draw, count, materials, offsets);
         // Replay if a required cached transform could not be allocated.
-        // A native draw here would change colour at edges or the mip level.
+        // A native draw here could change edge colours, mip levels or depth.
         for (unsigned i = 0; i < count; ++i)
             if (draw[i].count && draw[i].needs_cache && !(cached && offsets[i])) return false;
         bool cuts = cached && rs8_prepare_cuts(command, draw, count, materials, offsets);

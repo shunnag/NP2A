@@ -32,6 +32,7 @@ typedef struct {
     unsigned generate[RS8_PS20_COORDS], transform[RS8_PS20_COORDS], layers, sampled;
     uint64_t wrap;
     bool lit, normal_needed;
+    unsigned char folded;
     const RS8VS *program;
     RS8Skin *skin;
     const RS8Planes9 *planes;
@@ -44,7 +45,8 @@ typedef struct {
     float fog;
     // User clip planes have no indexed Metal path. In their absence
     // a generated corner can reuse this slot for its coverage position.
-    union { RS8Vec against, coverage; };
+    // A legacy vertex keeps the viewport spans here until clipping.
+    union { RS8Vec against, spans, coverage; };
 } RS8Clip;
 
 static RS8Vec rs8_vector(const void *p, unsigned bytes, float w)
@@ -79,6 +81,61 @@ static inline RS8Vec rs8_view_row(RS8Vec v, const RS8Matrix *view)
            + v.z * __builtin_convertvector(view->row[2], Wide)
            + v.w * __builtin_convertvector(view->row[3], Wide);
     return __builtin_convertvector(p, RS8Vec);
+}
+
+// Direct3D software T&L folds the lower-left corner into projection,
+// then multiplies world * (view * projection). For affine left factors,
+// the four columns sum their rounded products in different orders.
+// These orders are observable when a world translation nearly cancels
+// a view translation. Do not contract the additions into FMAs.
+static bool rs8_affine_matrix(const RS8Matrix *m)
+{
+    return m->row[0].w == 0.f && m->row[1].w == 0.f &&
+           m->row[2].w == 0.f && m->row[3].w == 1.f;
+}
+
+static RS8Matrix rs8_legacy_rows(const RS8Matrix *a, const RS8Matrix *b)
+{
+#pragma clang fp contract(off)
+    RS8Matrix result;
+    for (unsigned i = 0; i < 4; ++i) {
+        RS8Vec x = a->row[i].x * b->row[0];
+        RS8Vec y = a->row[i].y * b->row[1];
+        RS8Vec z = a->row[i].z * b->row[2];
+        RS8Vec w = b->row[3];
+        if (i == 0) {
+            result.row[i] = (RS8Vec){x.x + z.x + y.x, y.y + z.y + x.y,
+                                     x.z + z.z + y.z, x.w + z.w + y.w};
+        } else if (i < 3) {
+            result.row[i] = (RS8Vec){x.x + y.x + z.x, y.y + z.y + x.y,
+                                     x.z + y.z + z.z, y.w + z.w + x.w};
+        } else {
+            result.row[i] = (RS8Vec){z.x + w.x + x.x + y.x, y.y + w.y + z.y + x.y,
+                                     y.z + z.z + x.z + w.z, y.w + w.w + x.w + z.w};
+        }
+    }
+    return result;
+}
+
+static unsigned rs8_legacy_matrix(RS8Context *c, const RS8Matrix *world, const RS8Matrix *view)
+{
+    if (!rs8_affine_matrix(world) || !rs8_affine_matrix(view)) return 0;
+    RS8Matrix shifted = c->projection;
+    for (unsigned i = 0; i < 4; ++i) shifted.row[i].xy += shifted.row[i].ww;
+    RS8Matrix vp = rs8_legacy_rows(view, &shifted);
+    RS8Matrix wvp = rs8_legacy_rows(world, &vp);
+    for (unsigned i = 0; i < 4; ++i) if (!rs8_finite(wvp.row[i])) return 0;
+    bool scale = c->q->viewport_order == RS8_SCALE_MATRIX;
+    if (scale) {
+        const RS8Transform *t = c->t;
+        for (unsigned i = 0; i < 4; ++i) {
+            wvp.row[i].x *= .5f * t->width;
+            wvp.row[i].y *= -.5f * t->height;
+            if (!rs8_finite(wvp.row[i])) return 0;
+        }
+    }
+    c->projection = wvp;
+    return scale ? RS8_FOLD_SCALE : RS8_FOLD_SHIFT;
 }
 
 static inline float rs8_dot(RS8Vec a, RS8Vec b)
@@ -209,6 +266,10 @@ static bool rs8_camera_stages(RS8Context *c, const RS8Transform *t, const RS8Pac
     }
     unsigned sets = (q->fvf >> 8) & 15;
     unsigned fields = c->skin ? c->skin->fields : 0;
+    c->folded = 0;
+    if (rs8_legacy_profile && rs8_four_bit_grid && !fields && !c->planes &&
+        q->primitive >= RS8_SINGLE && q->primitive <= RS8_FAN)
+        c->folded = rs8_legacy_matrix(c, &world, &view);
     unsigned position = fields ? (4 + 2*fields) | c->skin->index_format : 2;
     if (sets > 8 || (q->fvf & 0xf00fu) != position ||
         (sets < 8 && (q->fvf >> (16 + sets * 2)))) return false;
@@ -497,8 +558,17 @@ static bool rs8_attributes(const RS8Context *c, const uint8_t *src, RS8Clip *o, 
 {
     const RS8Packet *q = c->q;
     const RS8Transform *t = c->t;
-    RS8Vec pos = rs8_weighted(c, src, rs8_vector(src, 12, 1), false);
-    o->p = rs8_clip_position(pos, c->projection.row);
+    RS8Vec input = rs8_vector(src, 12, 1);
+    RS8Vec pos = rs8_weighted(c, src, input, false);
+    if (c->folded) {
+        o->spans = rs8_legacy_spans(input, c->projection.row);
+        o->p = o->spans;
+        if (c->folded == RS8_FOLD_SCALE) {
+            o->p.x *= 2.f / t->width;
+            o->p.y *= -2.f / t->height;
+        }
+        o->p.xy -= o->p.ww;
+    } else o->p = rs8_clip_position(pos, c->projection.row);
     if (!rs8_finite(pos) || !rs8_finite(o->p)) return false;
     o->outside = rs8_outside(o->p);
     RS8Vec normal = (RS8Vec)0.f;
@@ -582,19 +652,22 @@ static bool rs8_transform(const RS8Context *c, const uint8_t *src, RS8Clip *o)
 // side, including off-centre viewports. Z and the eye plane never expand.
 static const float rs8_guard = 1.5f;
 
-// Match D3D8 software ProcessVertices on the IA-32 guest. Start
-// at the lower left, refine the reciprocal once and round each step.
-// Vertex shaders divide before scaling. D3D8 fixed function scales first.
-// The small origin bias is visible in viewports near (0, 0).
-// Keep meshSnapXY in sync.
-static inline float rs8_legacy_viewport(float p, float w, float inv_w, float scale, float base,
-                                        bool programmable)
+// With clipping enabled D3D8 and D3D9 software draws normalize the
+// lower-left span before scaling it. Without clipping the matrix has
+// already applied the viewport scale. Keep meshSnapXY in sync.
+static inline float rs8_legacy_viewport(float span, float w, float inv_w, float scale, float base)
 {
 #pragma clang fp contract(off)
-    float r = inv_w + inv_w - (inv_w * w) * inv_w;
-    float span = p + w;
-    float offset = programmable ? (span * r) * scale : (span * scale) * r;
-    return (base + 1.e-6f) + offset;
+    float r = rs8_legacy_reciprocal(w, inv_w);
+    return (base + 1.e-6f) + (span * r) * scale;
+}
+
+static inline float rs8_legacy_axis(const RS8Context *c, const RS8Clip *v, unsigned axis,
+                                      float inv_w, float scale, float base)
+{
+    float span = c->folded ? v->spans[axis] : v->p[axis] + v->p.w;
+    if (c->folded == RS8_FOLD_SCALE) scale = 1.f;
+    return rs8_legacy_viewport(span, v->p.w, inv_w, scale, base);
 }
 
 // Only for uncut triangles, after choosing the mip group's origin
@@ -607,8 +680,15 @@ static inline void rs8_legacy_positions(const RS8Context *c, const RS8Clip *clip
     for (unsigned i = 0; i < 3; ++i) {
         RS8Vec p = clip[i].p;
         float inv_w = 1.f / p.w;
-        v[i].x = rs8_legacy_viewport(p.x, p.w, inv_w, sx, t->x, c->program != NULL);
-        v[i].y = rs8_legacy_viewport(p.y, p.w, inv_w, sy, t->y + t->height, c->program != NULL);
+        v[i].x = rs8_legacy_axis(c, clip + i, 0, inv_w, sx, t->x);
+        v[i].y = rs8_legacy_axis(c, clip + i, 1, inv_w, sy, t->y + t->height);
+        if (c->folded) {
+            v[i].z = rs8_legacy_depth(p.z, p.w, inv_w, c->z0, c->z1);
+            if (c->q->style.fog != RS8_FOG_FACTOR) {
+                v[i].far_z = c->q->style.z == 1 && c->z0 == 0.f && c->z1 == 1.f && v[i].z >= .5f
+                           ? rs8_legacy_distance(p.z, p.w, inv_w) : 0.f;
+            }
+        }
     }
 }
 
@@ -634,7 +714,7 @@ static void rs8_coverage_vertex(RS8Clip *v, const RS8Context *c, bool four_bits)
         if (outside && !(fabsf(xy) <= 8192.f)) return;
         RS8MeshGrid grid = rs8_raster_grid(four_bits);
         float sample = rs8_legacy_profile && four_bits ?
-                       rs8_legacy_viewport(p[i], p.w, rw, scale, center - scale, c->program != NULL) : xy;
+                       rs8_legacy_axis(c, v, i, rw, scale, center - scale) : xy;
         float d = rs8_snap_xy(sample, grid) * grid.inverse - xy;
         float shift = d - fminf(grid.tolerance, fmaxf(-grid.tolerance, d));
         adjusted[i] = fmaf(shift * (1.f / scale), p.w, p[i]);

@@ -77,10 +77,11 @@
                                      constant RS8MeshState &c, thread float4 &eyePosition) {
         device const uint *p = raw + id * c.stride;
         device const float *v = reinterpret_cast<device const float *>(p);
-        float4 pos = rs8_camera_position(float4(v[0], v[1], v[2], 1.f), c.camera);
+        float4 model = float4(v[0], v[1], v[2], 1.f);
+        float4 pos = rs8_camera_position(model, c.camera);
         eyePosition = pos;
         MeshOutput out;
-        out.position = rs8_clip_position(pos, c.projection);
+        out.position = c.folded ? rs8_legacy_spans(model, c.projection) : rs8_clip_position(pos, c.projection);
         out.clipZ = float2(out.position.z, out.position.w - out.position.z);
         out.depthRange = c.guard.zw;
         out.material = c.material;
@@ -170,15 +171,24 @@
         return out;
     }
 
+    // Folded draws keep the original spans for meshSnapXY. Recover
+    // homogeneous coordinates only for clipping and mip group bounds.
+    template<class State> inline float4 meshClipPosition(float4 p, State &c) {
+        if (c.folded == RS8_FOLD_SCALE) p.xy *= c.guard.xy;
+        if (c.folded) p.xy -= p.ww;
+        return p;
+    }
+
     // Quantize coverage and interpolation together. The legacy viewport
     // uses the lower left of clip space. See rs8_legacy_viewport.
     inline float2 meshSnapXY(float2 xy, float4 p, float invW, float4 viewport, RS8MeshGrid grid,
-                             bool legacy, bool programmable) {
+                             bool legacy, uint folded) {
         if (!legacy || grid.step == 1) return round(xy * grid.scale);
-        float r = invW + invW - (invW * p.w) * invW;
+        float r = rs8_legacy_reciprocal(p.w, invW);
         float2 base = viewport.xy - viewport.zw + 1.e-6f;
-        float2 span = p.xy + p.ww;
-        float2 offset = programmable ? (span * r) * viewport.zw : (span * viewport.zw) * r;
+        float2 span = folded ? p.xy : p.xy + p.ww;
+        float2 offset = span * r;
+        if (folded != RS8_FOLD_SCALE) offset *= viewport.zw;
         return rint((base + offset) * grid.scale);
     }
 
@@ -188,7 +198,8 @@
     // all the way to the grid would move intersections during clipping.
     // In four-bit mode move all the way to the coarser grid, including
     // before clipping. Match rs8_coverage_vertex. Points are separate.
-    template<class State> inline float4 meshCoverage(float4 p, State &c) {
+    template<class State> inline float4 meshCoverage(float4 raw, State &c) {
+        float4 p = meshClipPosition(raw, c);
         bool2 inside = abs(p.xy) <= 1.5f * p.w;
         bool outside = !all(inside);
         RS8MeshGrid grid = c.raster.grid;
@@ -198,7 +209,8 @@
             float2 ndc = p.xy * invW;
             float2 xy = fma(ndc, c.viewport.zw, c.viewport.xy);
             if (outside && !all(abs(xy) <= 8192.f)) return p;
-            float2 d = meshSnapXY(xy, p, invW, c.viewport, grid, c.legacy_profile, c.programmable) * grid.inverse - xy;
+            float2 snap = meshSnapXY(xy, raw, invW, c.viewport, grid, c.legacy_profile, c.folded);
+            float2 d = snap * grid.inverse - xy;
             float2 shift = d - clamp(d, -grid.tolerance, grid.tolerance);
             float2 adjusted = fma(shift * c.guard.xy, float2(p.w), p.xy);
             if (!outside || all((abs(adjusted) <= 1.5f * p.w) == inside)) p.xy = adjusted;

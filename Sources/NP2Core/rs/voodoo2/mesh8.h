@@ -27,7 +27,8 @@ static void rs8_mesh_uniforms_from(RS8MeshState *u, unsigned material, const RS8
         .count = c->lit ? t->count : 0, .local_viewer = t->local_viewer,
         .normalize_normal = t->normalize,
         .specular_on = q->style.specular, .fog_mode = rs8_vertex_fog(q->style.fog) ? t->fog_mode : 0,
-        .range_fog = !!t->range_fog, .legacy_profile = rs8_legacy_profile, .sampled = c->sampled
+        .range_fog = !!t->range_fog, .legacy_profile = rs8_legacy_profile,
+        .folded = c->folded, .sampled = c->sampled
     };
     if (t->color_vertex) {
         unsigned source[] = {0, q->fvf & 64 ? 1u : 0u, q->fvf & 128 ? 2u : 0u};
@@ -186,7 +187,12 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     // Legacy sampling and colour at the pixel centre on shifted passes
     // need projected corners. Without the cache, project these faces
     // first and use the ordinary triangle queue.
-    bool needs_cache = !ps && rs8_fixed_sampling(target);
+    // The legacy transform rounds vertex Z before interpolation.
+    // The native rasterizer cannot recover that plane. With slope
+    // bias, project first and let the normal triangle path apply it.
+    bool rounded_z = c.folded && q->style.z == 1;
+    if (rounded_z && target->output.slope) return false;
+    bool needs_cache = rounded_z || (!ps && rs8_fixed_sampling(target));
     if (!needs_cache && !ps20 && target->aa && !(target->aa & RS8_AA_CENTER)) {
         if (binding) {
             for (unsigned i = 0; i < vs.count; ++i) {
@@ -243,7 +249,6 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
         *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
                            .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog == 1};
         u->legacy_profile = rs8_legacy_profile;
-        u->programmable = 1;
         u->sampled = rs8_mesh_program_coords(ps);
         rs8_mesh_draws[i].program = a->mesh_bytes + 1;
         memcpy(data + a->mesh_bytes, &vs, sizeof vs);

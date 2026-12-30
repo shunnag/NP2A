@@ -54,6 +54,14 @@ static void program_draws(void)
     assert(SEND(0x1002d, 5, 20, 0, 0x20000000, 0x40020000, 0x40040005, 0x40010007, UINT32_MAX));
     assert(SEND(0x1002f, 5) && f.stream.fvf == 0x142);
     assert(SEND(0x10031, 0, 1, 24) && SEND(0x10034, 4, 0, 1) && f.packet.op == RS8_MODEL);
+#ifdef RS_XPDM_GPU
+    // The same declaration is reused after each render-state change.
+    // A stale flag from the previous draw would change the next grid.
+    assert(SEND(0x10008, 136, 0) && SEND(0x10034, 4, 0, 1));
+    assert(f.packet.viewport_order == RS8_SCALE_MATRIX);
+    assert(SEND(0x10008, 136, 1) && SEND(0x10034, 4, 0, 1));
+    assert(!f.packet.viewport_order);
+#endif
     assert(!SEND(0x1002d, 7, 16, 0, 0x20000000, 0x40020000, 0x40040009, UINT32_MAX));
     assert(!SEND(0x1002f, 7));
     // Exercise an input ending at byte 256 and the first invalid DWORD.

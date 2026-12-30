@@ -369,14 +369,13 @@ static void model_grid_precision(void)
     }
     // Compare both directions on a 480-pixel viewport. Round each
     // operation independently, including the conversion to clip.w.
-    // D3D8 software processing, including a 611x467 viewport at (9,7).
+    // Check non-unit W and a 611x467 viewport at (9,7).
     const float w0 = 11.0635404587f;
-    assert(rs8_legacy_viewport(6.9226970673f, w0, 1.f / w0, 512.f, 0.f, true) == 832.36944580078125f);
-    assert(rs8_legacy_viewport(9.6598911285f, w0, 1.f / w0, -384.f, 768.f, true) == 48.71875f);
-    assert(rs8_legacy_viewport(6.9226970673f, w0, 1.f / w0, 305.5f, 9.f, true) == 505.657928466796875f);
-    assert(rs8_legacy_viewport(6.9226970673f, w0, 1.f / w0, 305.5f, 9.f, false) == 505.657958984375f);
-    assert(rs8_legacy_viewport(1.f, 1.f, 1.f, -6.5f, 14.f, true) == 1.0000009536743164f);
-    assert(rs8_legacy_viewport(-1.f, 1.f, 1.f, 5.5f, 3.f, true) == 3.0000009536743164f);
+    assert(rs8_legacy_viewport(6.9226970673f + w0, w0, 1.f / w0, 512.f, 0.f) == 832.36944580078125f);
+    assert(rs8_legacy_viewport(9.6598911285f + w0, w0, 1.f / w0, -384.f, 768.f) == 48.71875f);
+    assert(rs8_legacy_viewport(6.9226970673f + w0, w0, 1.f / w0, 305.5f, 9.f) == 505.657928466796875f);
+    assert(rs8_legacy_viewport(2.f, 1.f, 1.f, -6.5f, 14.f) == 1.0000009536743164f);
+    assert(rs8_legacy_viewport(0.f, 1.f, 1.f, 5.5f, 3.f) == 3.0000009536743164f);
     const float ws[] = {1.f, 0.125f, 11.0635404587f, 3.1415927f};
     unsigned under = 0, over = 0, equal = 0;
     for (unsigned j = 0; j < sizeof(ws) / sizeof(*ws); ++j) {
@@ -385,17 +384,14 @@ static void model_grid_precision(void)
         double r = (float)(2. * inv - (float)((float)(inv * w) * inv));
         for (int i = 0; i < 480*16; ++i) {
             double midpoint = (2*i + 1) / 32.;
-            for (unsigned mode = 0; mode < 4; ++mode) {
-                int sign = (mode & 1) ? 1 : -1;
-                bool programmable = mode >= 2;
+            for (int sign = -1; sign <= 1; sign += 2) {
                 double p = (float)((midpoint - 240.) * w / (240. * sign));
                 double span = (float)(p + w);
-                double offset = programmable ? (float)((float)(span * r) * (240. * sign))
-                                             : (float)((float)(span * (240. * sign)) * r);
+                double offset = (float)((float)(span * r) * (240. * sign));
                 double origin = sign > 0 ? 1.e-6f : 480.f;
                 float expected = (float)(origin + offset);
-                float sample = rs8_legacy_viewport((float)p, (float)w, 1.f / ws[j],
-                                                   sign*240.f, sign > 0 ? 0.f : 480.f, programmable);
+                float sample = rs8_legacy_viewport((float)p + ws[j], (float)w, 1.f / ws[j],
+                                                   sign*240.f, sign > 0 ? 0.f : 480.f);
                 assert(sample == expected);
                 float want = expected == midpoint ? i + (i & 1) : i + (expected > midpoint);
                 assert(rs8_snap_xy(sample, rs8_raster_grid(true)) == want);
@@ -610,6 +606,101 @@ static void model_camera_precision(RS8Model m)
     assert(rs8_camera(&c, t, q, NULL, NULL));
     assert(skin.camera[0].row[3].x == shift/2);
     assert(rs8_weighted(&c, (const BYTE *)vertex, pos, false).z == .5f + .75f*shift);
+}
+
+// Synthetic offset camera. Direct3D 8 and 9 software DrawPrimitiveUP
+// and DrawIndexedPrimitive agree at (9,7) in a 611x467 viewport. D3D8
+// fixed-function ProcessVertices differs by one or two ULPs on both axes.
+static void model_legacy_projection(void)
+{
+    const RS8Matrix world = {.row = {
+        {0.932642639f, -0.360048354f, 0.0232998934f, 0},
+        {0.205621123f, 0.477339804f, -0.854322374f, 0},
+        {0.296475381f, 0.801568389f, 0.519221008f, 0},
+        {479.259003f, -442.719757f, 598.223999f, 1}}};
+    const RS8Matrix view = {.row = {
+        {0.943608165f, 0.0547771677f, -0.32650125f, 0},
+        {0.16683805f, 0.773151577f, 0.6118837f, 0},
+        {0.28595221f, -0.631851315f, 0.720413208f, 0},
+        {-549.352661f, 693.953674f, -0.426803678f, 1}}};
+    const RS8Matrix projection = {.row = {
+        {1.19377995f, 0, 0, 0}, {0, 1.59170997f, 0, 0},
+        {0, 0, 1.0005002f, 1}, {0, 0, -0.0500250012f, 0}}};
+    RS8Transform t = {.x = 9, .y = 7, .width = 611, .height = 467,
+                      .near_z = 0x3e800000, .far_z = 0x3f400000};
+    memcpy(t.world, &world, sizeof world);
+    memcpy(t.view, &view, sizeof view);
+    memcpy(t.projection, &projection, sizeof projection);
+    RS8Packet q = {.width = 1024, .height = 768, .primitive = RS8_SINGLE, .stride = 12, .fvf = 2};
+    RS8Context c = {0};
+    rs8_configure_raster("legacy", NULL, NULL, NULL);
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && c.folded);
+    const float xyz[] = {-0.571193635f, 0.304113239f, -0.313505918f};
+    RS8Clip clip[3] = {0};
+    assert(rs8_transform(&c, (const uint8_t *)xyz, clip));
+    RS8Vec p = clip[0].p;
+    assert(p.x == -0.666615963f && p.y == 0.397341013f && p.z == 3.05227637f && p.w == 3.1007185f);
+    clip[1] = clip[2] = clip[0];
+    RS8Vertex v[3] = {0};
+    rs8_legacy_positions(&c, clip, v);
+    assert(v[0].x == 248.821289f && v[0].y == 210.578217f);
+    assert(v[0].z == 0.742188573f && v[0].far_z == 0.f);
+    assert(rs8_legacy_depth(41.f, 41.f, 1.f/41.f, 0.f, 1.f) == 1.f);
+    assert(rs8_legacy_distance(41.f, 41.f, 1.f/41.f) == 0.f);
+    assert(rs8_legacy_distance(42.f, 41.f, 1.f/41.f) == 0.f);
+    assert(rs8_legacy_distance(40.f, 41.f, 1.f/41.f) == (float)(1. - 40. * (1.f/41.f)));
+    q.style.fog = RS8_FOG_FACTOR;
+    v[0].fog = .25f;
+    rs8_legacy_positions(&c, clip, v);
+    assert(v[0].fog == .25f);
+    q.style.fog = 0;
+    q.viewport_order = RS8_SCALE_MATRIX;
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && c.folded == RS8_FOLD_SCALE);
+    assert(rs8_transform(&c, (const uint8_t *)xyz, clip));
+    clip[1] = clip[2] = clip[0];
+    rs8_legacy_positions(&c, clip, v);
+    assert(v[0].x == 248.821304f && v[0].y == 210.578186f);
+    assert(v[0].z == 0.742188573f);
+    // Older drivers can leave a previous clear or bone count here.
+    q.clear = 7;
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && c.folded == RS8_FOLD_SHIFT);
+    q.weights = RS8_INDEXED_WEIGHTS | 1;
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && c.folded == RS8_FOLD_SHIFT);
+
+    // Lighting still uses eye space. Do not compose a user clip
+    // transform, projective world or overflowing matrix in-place.
+    RS8Matrix camera = c.camera;
+    q.primitive = RS8_POINTS;
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && !c.folded);
+    q.primitive = RS8_LINES;
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && !c.folded);
+    q.primitive = RS8_SINGLE;
+    RS8Skin skin = {.fields = 1};
+    c.skin = &skin;
+    q.fvf = 6;
+    q.stride = 16;
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && !c.folded);
+    c.skin = NULL;
+    q.fvf = 2;
+    q.stride = 12;
+    RS8Planes9 planes = {0};
+    c.planes = &planes;
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && !c.folded);
+    assert(!memcmp(&c.projection, &projection, sizeof projection));
+    c.planes = NULL;
+    t.world[3] = 0x3f800000;
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && !c.folded);
+    t.world[3] = 0;
+    t.projection[0] = t.projection[3] = 0x7f7fffff;
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && !c.folded);
+    assert(!memcmp(&c.projection, t.projection, sizeof projection));
+    memcpy(t.projection, &projection, sizeof projection);
+    rs8_configure_raster("legacy", "8", NULL, NULL);
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && !c.folded);
+    rs8_configure_raster("standard", "4", NULL, NULL);
+    assert(rs8_camera(&c, &t, &q, NULL, NULL) && !c.folded);
+    assert(!memcmp(&c.camera, &camera, sizeof camera));
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
 }
 
 static void model_matrix_rounding(void)
@@ -904,6 +995,7 @@ static void model_test(ND2 *d, V2Card *pair, unsigned cards)
     model_legacy_mips();
     model_flat_order();
     model_matrix_rounding();
+    model_legacy_projection();
     model_projection_precision();
     model_camera_precision(model);
     model_flat_attributes();

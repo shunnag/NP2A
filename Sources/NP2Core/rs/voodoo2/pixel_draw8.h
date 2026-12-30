@@ -467,8 +467,6 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
     if (program) {
         if (!rs8_viewport(&ctx, &dual->model.tl, q) ||
             (!saved && !rs8_vs_open(d, &state->binding, q->stride, &vs, &vs20))) return false;
-        // Projection and guard-band endpoints must use the same operation
-        // order as an indexed VS draw, including replay from saved data.
         ctx.program = saved ? saved->program : &vs;
         batch->vs20 = !saved && vs.extended;
         if (ps->model20 == 2 && (!batch->vs20 ||

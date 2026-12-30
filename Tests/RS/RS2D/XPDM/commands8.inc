@@ -838,6 +838,10 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
         if (slots) {
             q->weights = weights | (indexed ? RS8_INDEXED_WEIGHTS : 0);
             q->extra_world = address8(f->extra_world);
+        } else if (!tween) {
+            // D3DRS_CLIPPING changes D3D software transform rounding.
+            // Older hosts ignore this word for plain XYZ.
+            q->viewport_order = f->clipping ? 0 : RS8_SCALE_MATRIX;
         }
 #else
         if (rs8_beta_slots(q->fvf) || f->vertex_blend || f->clip_mask) return FALSE;

@@ -1754,7 +1754,7 @@ static RS8View mesh_band_shader(ND2 *d, RS8Packet *q, const RS8Transform *t, flo
     return target.view[0];
 }
 
-enum BandTransform { BAND_UNIT, BAND_MATRIX, BAND_SHADER };
+enum BandTransform { BAND_UNIT, BAND_MATRIX, BAND_SHADER, BAND_SCALED, BAND_SCALED_DEPTH };
 static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool centred,
                             enum BandTransform transform)
 {
@@ -1780,6 +1780,12 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
         .style = {.cull = 1, .shade = projected ? 1 : 2, .stage = {.color = 1, .alpha = 1}}};
     Vertex *v = (Vertex *)input;
     uint16_t *ix = (uint16_t *)(input + 0x10000);
+    bool scaled = transform == BAND_SCALED || transform == BAND_SCALED_DEPTH;
+    if (scaled) q.viewport_order = RS8_SCALE_MATRIX;
+    if (transform == BAND_SCALED_DEPTH) {
+        q.style.z = q.style.write_z = 1;
+        q.style.compare_z = 8;
+    }
     memcpy(t.projection + 15, &clip_w, sizeof clip_w);
     for (unsigned i = 0; i < N; ++i) {
         for (unsigned k = 0; k < 4; ++k) {
@@ -1798,9 +1804,15 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
                 if (rs8_legacy_profile && rs8_four_bit_grid) {
                     // Integer centres are even on the 1/16-pixel grid.
                     double span = (float)((double)clip_w + (vertical ? -(double)u : (double)u));
-                    bool shader = transform == BAND_SHADER;
-                    double first = (float)(span * (shader ? reciprocal : .5 * W));
-                    double offset = (float)(first * (shader ? .5 * W : reciprocal));
+                    double first = (float)(span * reciprocal);
+                    double offset = (float)(first * (.5 * W));
+                    if (scaled) {
+                        // Multiply each coefficient, including the
+                        // translation, before transforming the input.
+                        double linear = (float)((vertical ? -u : u) * (.5 * W));
+                        double bias = (float)(clip_w * (.5 * W));
+                        offset = (float)((float)(linear + bias) * reciprocal);
+                    }
                     float edge = vertical ? (float)(W - offset) : (float)(offset + 1.e-6f);
                     previous[i] = edge > 4*i + 1./32.;
                 }
@@ -2066,6 +2078,87 @@ static void mesh_depth_grid(bool overlay, bool recovery)
     if (color || depth) fprintf(stderr, "D16 grid: %u color, %u depth, overlay=%u replay=%u\n",
                                 color, depth, overlay, recovery);
     assert(!color && !depth);
+    free(input);
+    free(d.gpu);
+    free(d.pixels);
+}
+
+// W and the corrected RHW are a measured pair. The residual uses
+// the uncorrected reciprocal instead. Use double precision for an
+// independent reference product and interpolation between residuals.
+static void mesh_legacy_depth(bool projected, bool recovery)
+{
+    enum { COLS = 16, ROWS = 8, N = COLS * ROWS, W = 16, H = 16 };
+    const float w = 0x1.774954p+1f;
+    const double rhw = 0x1.5d4232p-2;
+    assert((float)(1. / w) != rhw);
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Transform t = {.width = COLS*W, .height = ROWS*H, .far_z = 0x3f800000};
+    for (unsigned i = 0; i < 4; ++i)
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    memcpy(t.projection + 15, &w, sizeof w);
+    RS8Packet q = {.op = RS8_MODEL | RS8_D24S8, .version = RS8_VERSION_XRGB, .cards = 1,
+        .size = sizeof q, .width = t.width, .height = t.height,
+        .vertices = 0x100000, .bytes = 4*N*12, .indices = 0x110000,
+        .index_stride = 6, .primitive = RS8_SINGLE, .count = 2*N, .stride = 12, .fvf = 2,
+        .style = {.cull = 1, .shade = projected ? 1 : 2, .stage = {.color = 1, .alpha = 1},
+                  .z = 1, .write_z = 1, .compare_z = 8}};
+    float *v = (float *)input;
+    uint16_t *ix = (uint16_t *)(input + 0x10000);
+    double end[N][2];
+    for (unsigned i = 0; i < N; ++i) {
+        for (unsigned k = 0; k < 4; ++k) {
+            float z = w * (grid_depth(i, (k & 1)*W) * 0x1p-28f);
+            *v++ = w * ((i % COLS + (k & 1)) * (2.f/COLS) - 1.f);
+            *v++ = w * (1.f - (i / COLS + (k >> 1)) * (2.f/ROWS));
+            *v++ = z;
+            end[i][k & 1] = (float)(1. - (double)z * (float)(1. / w));
+        }
+        unsigned j = 4*i;
+        *ix++ = j; *ix++ = j+1; *ix++ = j+2;
+        *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
+    }
+    RS8View view = mesh_ramp_draw(&d, &q, &t, recovery);
+    unsigned errors = 0;
+    for (unsigned y = 0; y < t.height; ++y) for (unsigned x = 0; x < t.width; ++x) {
+        const double *z = end[(y/H)*COLS+x/W];
+        double depth = 1. - ((W-x%W)*z[0] + (x%W)*z[1]) / W;
+        unsigned want = (unsigned)(depth * 16777215. + .5);
+        errors += view.d24s8[y*view.stride+x] != (want << 8);
+    }
+    if (errors) fprintf(stderr, "Legacy D24: %u mismatches, projected=%u replay=%u\n",
+                        errors, projected, recovery);
+    assert(!errors);
+    // Now W varies over each face, with clip Z = W - 1. At (4,4) the
+    // first triangle has exact barycentrics (1/2,1/4,1/4). These pairs
+    // distinguish reciprocals, endpoint rounding and a second division.
+    const unsigned ws[2][4] = {{3,5,11,5}, {47,13,41,13}};
+    const unsigned expected[2] = {12760852, 16173795};
+    t.projection[11] = 0x3f800000;
+    t.projection[14] = 0xbf800000;
+    t.projection[15] = 0;
+    q.viewport_order = RS8_SCALE_MATRIX;
+    v = (float *)input;
+    ix = (uint16_t *)(input + 0x10000);
+    for (unsigned i = 0; i < N; ++i) {
+        for (unsigned k = 0; k < 4; ++k) {
+            float eye = ws[i & 1][k];
+            *v++ = eye * ((i % COLS + (k & 1)) * (2.f/COLS) - 1.f);
+            *v++ = eye * (1.f - (i / COLS + (k >> 1)) * (2.f/ROWS));
+            *v++ = eye;
+        }
+        unsigned j = 4*i;
+        *ix++ = j; *ix++ = j+1; *ix++ = j+2;
+        *ix++ = j+2; *ix++ = j+1; *ix++ = j+3;
+    }
+    view = mesh_ramp_draw(&d, &q, &t, recovery);
+    for (unsigned i = 0; i < N; ++i) {
+        unsigned y = (i / COLS)*H + 4, x = (i % COLS)*W + 4;
+        assert(view.d24s8[y*view.stride+x] == (expected[i & 1] << 8));
+    }
     free(input);
     free(d.gpu);
     free(d.pixels);

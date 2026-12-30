@@ -15,14 +15,16 @@
     // Negative coordinates are valid inside the 1.5 W guard band in
     // lighting8.h. Reserve a value outside every legal viewport.
     constant int invalidGrid = -0x40000000;
-    inline int2 alphaGrid(float4 p, constant RS8MeshState &c) {
+    inline int2 alphaGrid(float4 raw, constant RS8MeshState &c) {
+        float4 p = meshClipPosition(raw, c);
         // New vertices produced by clipping require separate rounding.
         if (!(p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0.f && p.z <= p.w &&
               all(abs(p.xy) <= 1.5f * p.w))) return int2(invalidGrid);
         float invW = 1.f / p.w;
         float2 ndc = p.xy * invW;
         float2 xy = fma(ndc, c.viewport.zw, c.viewport.xy);
-        return int2(meshSnapXY(xy, p, invW, c.viewport, c.raster.grid, c.legacy_profile, c.programmable)) * c.raster.grid.step;
+        float2 grid = meshSnapXY(xy, raw, invW, c.viewport, c.raster.grid, c.legacy_profile, c.folded);
+        return int2(grid) * c.raster.grid.step;
     }
     inline float2 alphaDepth(float4 p, float2 range) {
         float2 z = projectedDivide(float2(p.z, p.w - p.z), p.w);
@@ -36,7 +38,16 @@
     inline AlphaVertex alphaVertex(float4 p, float4 diffuse, float4 secondary, float2 u, float2 v,
                                     float2 t, constant RS8MeshState &c) {
         int2 grid = alphaGrid(p, c);
-        float2 z = grid.x == invalidGrid ? float2(0) : alphaDepth(p, c.guard.zw);
+        // Clipping restores all three depths with alphaDepth below.
+        // Full-range slopes can use the distance from the far plane.
+        float2 z = float2(0);
+        if (grid.x != invalidGrid) {
+            if (c.folded) {
+                float invW = gradientReciprocal(p.w);
+                z.x = rs8_legacy_depth(p.z, p.w, invW, c.guard.z, c.guard.w);
+                z.y = rs8_legacy_distance(p.z, p.w, invW);
+            } else z = alphaDepth(p, c.guard.zw);
+        }
         return {p, u, v, t, grid, uchar4(diffuse * 255.f + .5f),
                 uchar4(secondary * 255.f + .5f), z};
     }
@@ -399,7 +410,8 @@
         if (snappedZ && all(e >= 0)) {
             float3 d = float3(a.depth.x, b.depth.x, c.depth.x);
             bool farZ = m.s.z == 1 && m.s.fog != 2 && range.x == 0.f && range.y == 1.f &&
-                        all(d >= .5f) && (d.x != d.y || d.y != d.z);
+                        all(d >= .5f) && (d.x != d.y || d.y != d.z) &&
+                        (a.depth.y > 0.f || b.depth.y > 0.f || c.depth.y > 0.f);
             if (farZ) d = float3(a.depth.y, b.depth.y, c.depth.y);
             float plane = rs8_depth_plane(d.x, d.y, d.z, w.x, w.y, w.z);
             float dz = depthOffset(m);
@@ -493,10 +505,11 @@
             float2 base = float2(a.grid) * (1.f / 256.f);
             float2 x = base, y = float2(first.grid) * (1.f / 256.f), z = float2(last.grid) * (1.f / 256.f);
             if (!clipped && state[v.material].raster.grid.step > 1) {
-                float4 vp = state[v.material].viewport;
-                x = fma(a.position.xy * rhw.x, vp.zw, vp.xy);
-                y = fma(first.position.xy * rhw.y, vp.zw, vp.xy);
-                z = fma(last.position.xy * rhw.z, vp.zw, vp.xy);
+                device const RS8MeshState &s = state[v.material];
+                float4 vp = s.viewport;
+                x = fma(meshClipPosition(a.position, s).xy * rhw.x, vp.zw, vp.xy);
+                y = fma(meshClipPosition(first.position, s).xy * rhw.y, vp.zw, vp.xy);
+                z = fma(meshClipPosition(last.position, s).xy * rhw.z, vp.zw, vp.xy);
             }
             uint origin = rs8_legacy_origin(x, y, z, rs8_mip_extent(m.direct));
             step = rs8_coarse_steps(origin, uint(point.x) >> 8, uint(point.y) >> 8, base, rhw,

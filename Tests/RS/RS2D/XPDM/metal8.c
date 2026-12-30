@@ -1791,9 +1791,18 @@ int main(void)
         mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, BAND_UNIT);
     for (unsigned mask = 0; mask < 8; ++mask)
         mesh_band_edges(mask & 1, mask & 2, mask & 4, true, BAND_MATRIX);
+    for (unsigned mask = 0; mask < 8; ++mask) {
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, true, BAND_SCALED);
+        if ((mask & 2) || rs8_metal_alpha_supported())
+            mesh_band_edges(mask & 1, mask & 2, mask & 4, true, BAND_SCALED_DEPTH);
+    }
+    puts("RS-GPU legacy matrix-scaled viewport, with and without depth, exact on Metal and replay");
     for (unsigned mask = 0; mask < 16; ++mask)
         mesh_guard_grid(mask & 1, mask & 2, mask & 4, mask & 8);
     puts("RS-GPU legacy guard band, 262144 pixels exact on Metal and replay");
+    for (unsigned mask = 0; mask < 4; ++mask)
+        if ((mask & 1) || rs8_metal_alpha_supported()) mesh_legacy_depth(mask & 1, mask & 2);
+    puts("RS-GPU legacy D24 sloping planes, projected, indexed where supported and replay exact");
     rs8_configure_raster("legacy", "8", NULL, NULL);
     for (unsigned mask = 0; mask < 16; ++mask)
         mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, BAND_UNIT);
