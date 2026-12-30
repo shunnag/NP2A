@@ -115,7 +115,7 @@ static struct {
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
-    BOOL h5_active, rgba, rgba_mapped, wide_pixel;
+    BOOL h5_active, rgba, rgba_mapped, wide_pixel, prefog;
     RS8H5State h5;
     ND2Stipple stipple;
 #endif
@@ -491,6 +491,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
 #ifdef RS_GLIDE3
     g.rgba = rgba;
     g.wide_pixel = wide;
+    g.prefog = wide && display_query(RS8_GLIDE_PREFOG_QUERY) == RS8_GLIDE_PREFOG_REPLY;
     if (rgba && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
                  !enable_rgba())) {
         close_device();

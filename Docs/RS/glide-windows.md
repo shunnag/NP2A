@@ -228,8 +228,7 @@ Windows で `A:\RSGL3TST.EXE /rgba` を実行すると、640×480、800×600、
 と [Napalm の仕様書](https://www.bitsavers.org/components/3dfx/Voodoo45_Napalm_Spec_r1.13_199910.pdf)
 を参照しました。W の指数 4 ビット・仮数部 20 ビットと、符号付きバイアスを加えた後に
 範囲内に収める処理は暫定です。実機との一致は未確認です。
-32 ビット表示での補助バッファの直接転送や、霧をかける前の色を合成先の
-係数に使う指定には未対応です。
+32 ビット表示での補助バッファの直接転送には未対応です。
 
 `A:\RSGL3TST.EXE /pixel` は 640×480、800×600、1024×768 で動きます。
 最後の画面は横 8 列がステンシルの各演算、縦 3 段がステンシル不合格、深度不合格、
@@ -238,6 +237,34 @@ Windows で `A:\RSGL3TST.EXE /rgba` を実行すると、640×480、800×600、
 深度、霧、合成の個別検査を含めて 9 画面、1,573,683 画素を照合します。
 `Scripts/test-rs-app-win2000` の `--glide-fd 16100 --glide-api 3 --glide-pixel` で
 通常版の最終画面と描画数も確認できます。
+
+署名済み通常版 `d871ca01` では、CPU と Metal の両方で表示 9 回、
+534 三角形を処理し、拒否と再実行は 0 件でした。最終画面は両方とも
+786,432 画素が一致し、両者の PNG は全バイト同じでした。
+この比較はほかの検証と並行して消音で実行しています。音声不足は CPU が
+23 回、Metal が 36 回で、音声フレームの破棄は CPU が 0、Metal が
+9,438 でした。
+
+### Glide 3 の合成係数と霧
+
+[RS-GPU 0.8.96](windows2000-dx9.md#glide-3-の霧をかける前の色) 以降と
+対応する Mac 版で、合成先の係数に `GR_BLEND_PREFOG_COLOR` を使えます。
+合成元の色には霧がかかります。合成先に残っている色には、霧をかける前の
+合成元の色を掛けます。霧を使わない場合は `GR_BLEND_SRC_COLOR` と同じ結果です。
+
+`GR_BLEND_SAME_COLOR_EXT` と `GR_BLEND_ONE_MINUS_SAME_COLOR_EXT` は、
+合成元で指定すると合成元、合成先で指定すると合成先の色を参照します。
+[H5 の拡張定義](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/g3ext.h#L151)
+と [Napalm の仕様書](https://www.bitsavers.org/components/3dfx/Voodoo45_Napalm_Spec_r1.13_199910.pdf#page=109)
+を参照しました。
+
+`A:\RSGL3TST.EXE /prefog` は、霧なし、半分の濃さ、完全に覆う濃さの順で
+8 通りの合成を調べます。中央の段ではアルファへの書き込みを止めて、
+元のアルファを保持することも確かめます。左端の 2 列は上段だけ同じ色になります。
+補助バッファなしの 640×480 と、D24S8 付きの 800×600、1024×768 の
+計 1,573,632 画素を読み戻します。
+`Scripts/test-rs-app-win2000` では `--glide-fd 16100 --glide-api 3 --glide-prefog`
+で最終画面と描画数を確認できます。
 
 ## RGB565 への変換時のディザ
 

@@ -45,7 +45,9 @@ static DWORD blend_factor(unsigned value, BOOL source)
 #ifdef RS_GLIDE3
     case 3: return g.wide_pixel ? D3DBLEND_DESTALPHA : D3DBLEND_ONE;
     case 7: return g.wide_pixel ? D3DBLEND_INVDESTALPHA : D3DBLEND_ZERO;
-    case 15: return g.wide_pixel && source ? D3DBLEND_SRCALPHASAT : D3DBLEND_ZERO;
+    case 8: return !g.wide_pixel ? D3DBLEND_ZERO : source ? D3DBLEND_SRCCOLOR : D3DBLEND_DESTCOLOR;
+    case 9: return !g.wide_pixel ? D3DBLEND_ZERO : source ? D3DBLEND_INVSRCCOLOR : D3DBLEND_INVDESTCOLOR;
+    case 15: return !g.wide_pixel ? D3DBLEND_ZERO : source ? D3DBLEND_SRCALPHASAT : D3DBLEND_SRCCOLOR;
 #else
     case 3:
 #endif
@@ -292,8 +294,11 @@ static BOOL apply_state(void)
         const Pixel3 *p = &s->pixel;
         blend |= p->rgb_op || ((s->mask & 8) && (p->src != 4 || p->dst != 0 || p->alpha_op));
         R(BLENDOP, p->rgb_op + 1);
-        R(STENCILREF, rs8_glide_control(p->ref, s->bias, p->alpha_op + 1,
-                                       blend_factor(p->src, TRUE), blend_factor(p->dst, FALSE)));
+        DWORD control = rs8_glide_control(p->ref, s->bias, p->alpha_op + 1,
+                                          blend_factor(p->src, TRUE), blend_factor(p->dst, FALSE));
+        // Without fog, PREFOG_COLOR and SRCCOLOR are identical.
+        if (g.prefog && fog && s->mask && s->dst == 15) control |= RS8_GLIDE_PREFOG_BIT;
+        R(STENCILREF, control);
         R(STENCILENABLE, p->stencil);
         if (p->stencil) {
             R(STENCILFUNC, p->func + 1);

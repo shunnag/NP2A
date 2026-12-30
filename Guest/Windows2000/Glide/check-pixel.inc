@@ -1,6 +1,8 @@
 /* Verify the H5 output stages through Z EQUAL draws. The runtime
  * does not expose a lockable 24-bit depth/stencil surface.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
+#include "../../../Sources/NP2Core/rs/voodoo2/glide8.h"
+
 typedef void (WINAPI *FillExt3)(DWORD, BYTE, unsigned, BYTE);
 typedef void (WINAPI *FuncExt3)(unsigned, BYTE, BYTE);
 typedef void (WINAPI *WriteExt3)(BYTE);
@@ -12,13 +14,13 @@ static BOOL pixel_tile(unsigned i, DWORD expected)
     return rgba_pixel(BACK, LEFT + (i%8)*SIDE + 8, TOP + (i/8)*SIDE + 8, expected);
 }
 
-static void rectangle3(unsigned col, unsigned row, DWORD color)
+static void rectangle_z3(unsigned col, unsigned row, DWORD color, float z)
 {
     static Vertex2 v[4];
     for (unsigned i = 0; i < 4; ++i) {
         v[i].x = (float)((col + (i & 1)) * (width / 8));
         v[i].y = (float)((row + (i >> 1)) * (width / 4));
-        v[i].ooz = 0x345678;
+        v[i].ooz = z;
         v[i].oow = 1;
         v[i].r = (float)((color >> 16) & 255);
         v[i].g = (float)((color >> 8) & 255);
@@ -28,11 +30,45 @@ static void rectangle3(unsigned col, unsigned row, DWORD color)
     draw3(v, 0, color);
 }
 
+static void rectangle3(unsigned col, unsigned row, DWORD color)
+{
+    rectangle_z3(col, row, color, 0x345678);
+}
+
 static DWORD pixel_color(unsigned col, unsigned row)
 {
     static const DWORD ramp[8] = {0x64d7f0, 0x89f6c1, 0xdff68f, 0xffd777,
                                   0xff9469, 0xeb7fab, 0xbb91ff, 0x719bff};
     return ((0x80u + row * 32 + col) << 24) | (ramp[col] - row * 0x1a1a1a);
+}
+
+static BOOL check_chart(DWORD (*color)(unsigned, unsigned))
+{
+    unsigned height = width * 3 / 4;
+#ifdef RS_GLIDE_HOLD
+    if (width == 1024) SetCursor(NULL);
+#endif
+    grBufferSwap(0);
+    ++frames;
+    static DWORD rows[32][1025];
+    for (unsigned top = 0; top < height; top += 32) {
+        unsigned n = height - top < 32 ? height - top : 32;
+        for (unsigned j = 0; j < n; ++j) rows[j][width] = 0xbeea1015;
+        if (!grLfbReadRegion(FRONT, 0, top, width, n, sizeof rows[0], rows)) return FALSE;
+        for (unsigned j = 0; j < n; ++j) {
+            if (rows[j][width] != 0xbeea1015) return FALSE;
+            for (unsigned x = 0; x < width; ++x) {
+                DWORD expected = color(x / (width/8), (top+j) / (width/4));
+                if (rows[j][x] != expected) {
+                    failed_x = x; failed_y = top+j;
+                    wanted = expected; actual = rows[j][x];
+                    return FALSE;
+                }
+                ++samples;
+            }
+        }
+    }
+    return TRUE;
 }
 
 // Columns: KEEP, ZERO, REPLACE, saturating +/-1, INVERT, wrapping +/-1.
@@ -74,31 +110,55 @@ static BOOL stencil_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3
                 rectangle3(col, row, reject ? 0xffffffff : pixel_color(col, row));
         }
     }
-#ifdef RS_GLIDE_HOLD
-    if (width == 1024) SetCursor(NULL);
-#endif
-    grBufferSwap(0);
-    ++frames;
     step = "Stencil operations";
-    static DWORD rows[32][1025];
-    for (unsigned top = 0; top < height; top += 32) {
-        unsigned n = height - top < 32 ? height - top : 32;
-        for (unsigned j = 0; j < n; ++j) rows[j][width] = 0xbeea1015;
-        if (!grLfbReadRegion(FRONT, 0, top, width, n, sizeof rows[0], rows)) return FALSE;
-        for (unsigned j = 0; j < n; ++j) {
-            if (rows[j][width] != 0xbeea1015) return FALSE;
-            for (unsigned x = 0; x < width; ++x) {
-                DWORD expected = pixel_color(x / (width/8), (top+j) / (width/4));
-                if (rows[j][x] != expected) {
-                    failed_x = x; failed_y = top+j;
-                    wanted = expected; actual = rows[j][x];
-                    return FALSE;
-                }
-                ++samples;
-            }
+    return check_chart(pixel_color);
+}
+
+// PREFOG_COLOR on the destination uses the unmodified input even
+// under opaque fog. The ordinary COLOR factor must follow the tint.
+// Source and destination SAME_COLOR take their own RGB, not alpha.
+static DWORD fog_product(unsigned col, unsigned row)
+{
+    DWORD value = row == 1 ? 0x71000000 : 0x92000000;
+    for (unsigned bit = 0; bit < 24; bit += 8) {
+        int before = (0xdb6b8f >> bit) & 255, old = (0xdc9d68 >> bit) & 255;
+        int tint = (0x37affc >> bit) & 255;
+        int src = !row ? before : row == 1 ? (before + tint) >> 1 : tint;
+        int n;
+        switch (col) {
+        case 0: n = old * before; break;
+        case 1: n = old * src; break;
+        case 2: n = src * src; break;
+        case 3: n = src * (255 - src); break;
+        case 4: n = old * old; break;
+        case 5: n = old * (255 - old); break;
+        case 6: n = src * 255 - old * before; break;
+        default: n = src * (255 - 0x71) + old * before; break;
+        }
+        value |= (DWORD)(n <= 0 ? 0 : n >= 65025 ? 255 : (n + 127) / 255) << bit;
+    }
+    return value;
+}
+
+static BOOL prefog_chart(BlendExt3 blend)
+{
+    static const BYTE source[8] = {0, 0, 8, 9, 0, 0, 4, 15};
+    static const BYTE dest[8] = {15, 2, 0, 0, 8, 9, 15, 15};
+    step = "Pre-fog and same colour";
+    grColorCombine(1, 0, 0, 0, FALSE);
+    grAlphaCombine(1, 0, 0, 0, FALSE);
+    grColorMask(TRUE, TRUE);
+    grBufferClear(0xdc9d68, 0x71, 0);
+    grFogColorValue(0xff37affc);
+    for (unsigned row = 0; row < 3; ++row) {
+        grColorMask(TRUE, row != 1);
+        grFogMode(row ? 3 : 0);
+        for (unsigned col = 0; col < 8; ++col) {
+            blend(source[col], dest[col], col == 6, 4, 0, 0);
+            rectangle_z3(col, row, 0x92db6b8f, row == 1 ? 0x7f0000 : 0xff0000);
         }
     }
-    return TRUE;
+    return check_chart(fog_product);
 }
 
 static BOOL pixel_scene(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op, BlendExt3 blend)
@@ -224,11 +284,21 @@ static BOOL pixel_screens(HWND window)
         missing_extension = "32-bit stencil and alpha";
         return FALSE;
     }
+    if (prefog_test) {
+        HDC dc = GetDC(NULL);
+        int reply = dc ? ExtEscape(dc, RS8_GLIDE_PREFOG_QUERY, 0, NULL, 0, NULL) : 0;
+        if (dc) ReleaseDC(NULL, dc);
+        if (reply != RS8_GLIDE_PREFOG_REPLY) {
+            missing_extension = "Pre-fog destination colour";
+            return FALSE;
+        }
+    }
     for (unsigned i = 0; i < 3; ++i) {
         width = widths[i];
         step = "RGBA with D24S8";
-        unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, 1);
-        if (!context || !setup3(context) || !pixel_scene(clear, func, write, op, blend)) return FALSE;
+        unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, !prefog_test || i != 0);
+        if (!context || !setup3(context)) return FALSE;
+        if (prefog_test ? !prefog_chart(blend) : !pixel_scene(clear, func, write, op, blend)) return FALSE;
         if (i == 2) hold_screen();
         if (!grSstWinClose(context)) return FALSE;
     }
