@@ -9,7 +9,7 @@ static BYTE rgb[1024 * 768 * 4];
 static char info[160], step[64], msg[1024], src[MAX_PATH], tmp[MAX_PATH], path[MAX_PATH];
 static unsigned wrong, samples, glerror, W, H;
 static HMODULE glide;
-static BOOL created, wide_test, combine_test, s3tc_test, fxt1_test, ycbcr_test;
+static BOOL created, wide_test, combine_test, s3tc_test, fxt1_test, ycbcr_test, large_test;
 
 static void stage(const char *what)
 {
@@ -70,6 +70,17 @@ enum {
 static char report[448];
 static unsigned refcolor(unsigned i, unsigned x, unsigned y)
 {
+    if (large_test && i >= COUNT) {
+        if (i == 41) return ((x < W/2) == (y < H/2)) ? RED : 0;
+        if ((i >= 35 && i <= 37) || i == 39) {
+            if (x < 32 || x >= 96 || y < 32 || y >= 96) return BLUE;
+            return i == 36 ? RED : GREEN;
+        }
+        if (i <= 34 && ((i - COUNT) & 1) && x >= W/4 && x < 3*W/4 && y >= H/4 && y < 3*H/4)
+            return y < H/2 ? MAGENTA : WHITE;
+        if (y < H/2) return x < W/2 ? RED : GREEN;
+        return x < W/2 ? CYAN : YELLOW;
+    }
     if (ycbcr_test && i >= COUNT) {
         unsigned test = i-COUNT;
         if (test >= 6) {
@@ -340,6 +351,12 @@ static BOOL probe(HMODULE m, BOOL front)
     stage("GL_ARB_texture_mirrored_repeat");
     const GLubyte *ext = pglGetString(GL_EXTENSIONS);
     if (!has_extension(ext, "GL_ARB_texture_mirrored_repeat")) goto quit;
+    if (large_test) {
+        GLint limit = 0;
+        stage("GL_MAX_TEXTURE_SIZE 2048");
+        pglGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+        if (limit != 2048) goto quit;
+    }
     if (ycbcr_test) {
         stage("GL_MESA_ycbcr_texture");
         if (!has_extension(ext, "GL_MESA_ycbcr_texture") ||
@@ -365,7 +382,7 @@ static BOOL probe(HMODULE m, BOOL front)
     if (!has_extension(ext, "GL_ARB_multitexture")) goto quit;
     stage("GL_EXT_paletted_texture");
     if (!has_extension(ext, "GL_EXT_paletted_texture")) goto quit;
-    GLuint objects[2];
+    GLuint objects[2], large_object = 0;
     // Keep the system pointer visible over alternating pages until
     // the final swap. It must never contaminate the GL back buffer.
     SetCursorPos(110, 220);
@@ -383,7 +400,7 @@ static BOOL probe(HMODULE m, BOOL front)
         goto readback;
     }
     int len = 0;
-    unsigned count = COUNT + (ycbcr_test ? 8 : fxt1_test ? 10 : s3tc_test ? 12 : combine_test ? ENV_CASES : 0);
+    unsigned count = COUNT + (large_test ? 15 : ycbcr_test ? 8 : fxt1_test ? 10 : s3tc_test ? 12 : combine_test ? ENV_CASES : 0);
     for (unsigned pass = 0; pass < count; ++pass) {
         // Return to the original modulate and default texture for the
         // final swap, so both routes check the same on-screen image.
@@ -392,7 +409,9 @@ static BOOL probe(HMODULE m, BOOL front)
         pglColor3f(1, 1, 1);
         pglClearColor(0, 0, i == 19 ? 0 : 1, 1);
         pglClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        if (ycbcr_test && i >= COUNT) switch (i) {
+        if (large_test && i >= COUNT) switch (i) {
+#include "check-large.inc"
+        } else if (ycbcr_test && i >= COUNT) switch (i) {
 #include "check-ycbcr.inc"
         } else if (fxt1_test && i >= COUNT) switch (i) {
 #include "check-fxt1.inc"
@@ -795,6 +814,7 @@ void start(void)
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/s3tc")) s3tc_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/fxt1")) fxt1_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/ycbcr")) ycbcr_test = TRUE;
+        else if (*arg == ' ' && !lstrcmpiA(arg+1, "/large")) large_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/rgba")) wide_test = TRUE;
     WNDCLASSA wc = {.style = CS_OWNDC,
                     .lpfnWndProc = DefWindowProcA,

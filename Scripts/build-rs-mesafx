@@ -112,6 +112,87 @@ def extract(archive, dest):
       """ + code[end:])
     enable_packed_color(fx)
     enable_compression(fx)
+    enable_large_textures(fx)
+
+
+def patch(file, old, new, count=1):
+    code = file.read_text()
+    if code.count(old) != count:
+        raise SystemExit(f"Unexpected {file.name} near {old[:40]}")
+    file.write_text(code.replace(old, new))
+
+
+def enable_large_textures(fx):
+    """Use the continuous TEXUMA store when Glide reports large textures."""
+    # MesaFX classifies an unfamiliar board as a first-generation
+    # Voodoo. Its 2 MiB banks cannot hold even one 2048x512 RGBA8
+    # image. Keep the free list and coalescing mask in this context.
+    header = fx / "fxdrv.h"
+    slot = "   GLuint freeTexMem[FX_NUM_TMU];"
+    patch(header, slot, slot + "\n   GLuint rsUmaBytes, rsTexBoundMask;")
+    decl = "extern void fxSetupFXUnits(GLcontext *);"
+    patch(header, decl, decl + """
+extern GLboolean rs_uma_evict(fxMesaContext);
+extern GLboolean rs_uma_pair_fits(GLcontext *);""")
+    manager = fx / "fxtexman.c"
+    patch(manager, "static FxU32 texBoundMask;", "")
+    patch(manager, "texBoundMask", "fxMesa->rsTexBoundMask", 3)
+    patch(manager, "(fxMesa->type >= GR_SSTTYPE_Banshee)",
+          "(fxMesa->type >= GR_SSTTYPE_Banshee || fxMesa->rsUmaBytes)", 2)
+    # grTexMaxAddress gives the last aligned base, while this
+    # allocator uses a half-open range. Reclaim the final quantum
+    # only when GR_MEMORY_TMU independently confirms the endpoint.
+    query = "   end = grTexMaxAddress(tmu);"
+    patch(manager, query, query + """
+   if (fxMesa->HaveTexUma && FX_grGetInteger(GR_MAX_TEXTURE_SIZE) > 256) {
+      FxU32 bytes = FX_grGetInteger(GR_MEMORY_TMU);
+      if (bytes > 8 && bytes - 8 == end - start) end = start + bytes;
+      fxMesa->rsUmaBytes = end - start;
+   }""")
+    manager.write_text(manager.read_text() + """
+#if defined(FX)
+GLboolean rs_uma_evict(fxMesaContext fx)
+{
+   struct gl_texture_object *old = fxTMFindOldestObject(fx, FX_TMU0);
+   /* Name zero lives outside the list of named textures. */
+   if (!old) {
+      old = fx->glCtx->Shared->Default2D;
+      if (!old || !fxTMGetTexInfo(old) || !fxTMGetTexInfo(old)->isInTM)
+         old = fx->glCtx->Shared->Default1D;
+      if (!old || !fxTMGetTexInfo(old) || !fxTMGetTexInfo(old)->isInTM)
+         return GL_FALSE;
+   }
+   fxTMMoveOutTM(fx, old);
+   texSwaps++;
+   return GL_TRUE;
+}
+#endif
+""")
+
+    # Keep the legacy limit when the application disables UMA.
+    driver = fx / "fxdd.c"
+    size = "int textureSize = FX_grGetInteger(GR_MAX_TEXTURE_SIZE);"
+    patch(driver, size, size + """
+    if (fxMesa->type < GR_SSTTYPE_Banshee && !fxMesa->HaveTexUma && textureSize > 256)
+        textureSize = 256;""")
+    # The pipeline configures Glide units even in a software fallback.
+    # Both decisions need the same check before uploading either image.
+    edge = "   if (fxMesa->HaveCmbExt &&\n       (!rs_env_supported"
+    patch(driver, edge, """   if (!rs_uma_pair_fits(ctx))
+      return FX_FALLBACK_TEXTURE_MULTI;
+""" + edge)
+    setup = fx / "fxsetup.c"
+    shutil.copyfile(SOURCE / "texuma.inc", fx / "rs_uma.inc")
+    patch(setup, "   fxSetupTexture_NoLock(ctx);",
+          "   if (rs_uma_pair_fits(ctx)) fxSetupTexture_NoLock(ctx);")
+    setup.write_text(setup.read_text() + '\n#if defined(FX)\n#include "rs_uma.inc"\n#endif\n')
+
+    # The two NEAREST branches in sample_lambda_2d assume that
+    # raw memory has GL channel order. Packed Glide images need the
+    # same format-aware fetch as the non-lambda path.
+    sample = fx.parents[1] / "swrast/s_texture.c"
+    for packed in ("RGB888", "RGBA8888", "ARGB8888"):
+        patch(sample, f"            case MESA_FORMAT_{packed}:\n", "", 2)
 
 
 def enable_packed_color(fx):
@@ -179,12 +260,6 @@ static int rs_packed_format(void)
 def enable_compression(fx):
     """Use Mesa's block stores in place of stretching compressed bytes."""
     main = fx.parents[1] / "main"
-
-    def patch(file, old, new, count=1):
-        code = file.read_text()
-        if code.count(old) != count:
-            raise SystemExit(f"Unexpected {file.name} near {old[:40]}")
-        file.write_text(code.replace(old, new))
 
     header = fx / "fxdrv.h"
     patch(header, "#define FX_COMPRESS_S3TC_AS_FXT1_HACK 1",
@@ -315,10 +390,10 @@ rs_finish:
     if "fxt1_decode_1 (" not in code[start:] or "width / 8" not in code[start:]:
         raise SystemExit("Unexpected MesaFX FXT1 layout")
     fxt.write_text(code[:start] + '\n#include "mesa_fxt1.h"\n')
-    enable_ycbcr(fx, main, patch)
+    enable_ycbcr(fx, main)
 
 
-def enable_ycbcr(fx, main, patch):
+def enable_ycbcr(fx, main):
     """Keep input in UYVY order and bypass MesaFX's ordinary RGB rescaling."""
     tex = fx / "fxddtex.c"
     patch(tex, "   switch (internalFormat) {\n   case GL_COMPRESSED_RGB:",
@@ -488,6 +563,8 @@ def notices(root):
               "Source https://github.com/sezero/MesaFX-6.2/tree/" + REVISION,
               "The caller releases the WGL context instead of using _onexit.",
               "Read/write spans clip to flipped edges of half-open Y intervals.",
+              "Large textures use contiguous TEXUMA with format-aware software sampling.",
+              "Use /large on RS-GPU 0.8.101 or later to check transfers and texture pairs.",
               "WGL lists RGBA8 with D24S8 on supporting RS drivers. Test with /rgba.",
               "Texture environment equations use the NP2A-RS Glide 3 translator.",
               "S3TC image compression and software sampling use the NP2A-RS codec.",
