@@ -1357,6 +1357,73 @@ static void depth_rectangles(void)
     device.gpu = NULL;
 }
 
+// Texture inputs can exceed the largest scanout in either direction.
+// The destination and the legacy rectangle protocol keep their limits.
+static void texture_rectangles(unsigned bits)
+{
+    enum { A = ND2_DD_FIRST + 131072, B = ND2_DD_FIRST + 32768, SIZE = 256 };
+    unsigned bytes = bits/8;
+    ND2Rect q = {ND2_RECT_TEXTURE, sizeof q, ND2_RECT_POINT, bits, 2, 1, 4096 | (1<<16),
+                 {B, 32, 4, 3, 1, 1}, {A, 4096*bytes, 4096, 3, 0, 2}};
+    assert(!device.gpu && rectangle(q) == ND2_INVALID);
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu);
+    uint8_t *src = (uint8_t *)pixels + A, *dst = (uint8_t *)pixels + B;
+    uint8_t expected[SIZE];
+    for (unsigned i = 0; i < 3*4096*bytes; ++i) src[i] = (uint8_t)(i*17 + i/241);
+    memset(dst, 0x45, SIZE);
+    memset(expected, 0x45, SIZE);
+    memcpy(expected+32+bytes, src+(8192+1024)*bytes, bytes);
+    memcpy(expected+32+2*bytes, src+(8192+3072)*bytes, bytes);
+    assert(rectangle(q) == ND2_OK && !memcmp(dst, expected, SIZE));
+    q.source = (ND2Plane){A, 3*bytes, 3, 4096, 1, 4095};
+    q.operation = ND2_RECT_COPY;
+    memcpy(expected+32+bytes, src+(3*4095+1)*bytes, 2*bytes);
+    assert(rectangle(q) == ND2_OK && !memcmp(dst, expected, SIZE));
+    q.operation = ND2_RECT_LINEAR;
+    q.color = 2 | (1<<16);
+    q.width = 4;
+    q.target.x = 0;
+    assert(rectangle(q) == ND2_OK);
+    assert(!memcmp(dst+32, src+(3*4095+1)*bytes, bytes));
+    assert(!memcmp(dst+32+3*bytes, src+(3*4095+2)*bytes, bytes));
+
+    // Full-width RGBA32F. Keep the final texel exactly at heap end.
+    q.version = ND2_RECT_FLOAT_TEXTURE;
+    q.bits = 37;
+    q.width = q.height = 1;
+    q.operation = ND2_RECT_POINT;
+    q.target = (ND2Plane){B, 64, 4, 3, 1, 1};
+    q.source = (ND2Plane){ND2_DD_END-65536,65536,4096,1,4095,0};
+    q.color = 1 | (1<<16);
+    uint8_t *last = (uint8_t *)pixels+ND2_DD_END-16;
+    for (unsigned i = 0; i < 16; ++i) last[i] = (uint8_t)(i*13+1);
+    assert(rectangle(q) == ND2_OK && !memcmp(dst+80, last, 16));
+    memcpy(expected,dst,SIZE);
+    device.texture_epoch = 3;
+    device.written = 0;
+#define BAD_TEX(field, value) do { ND2Rect bad = q; bad.field = (value); \
+        assert(rectangle(bad) == ND2_INVALID); } while (0)
+    BAD_TEX(version, ND2_RECT_FLOAT); BAD_TEX(bits, 99);
+    BAD_TEX(operation, ND2_RECT_FILL); BAD_TEX(operation, ND2_RECT_PROBE);
+    BAD_TEX(source.base, 0); BAD_TEX(source.base, q.source.base + 16);
+    BAD_TEX(source.base, A + 1); BAD_TEX(source.base, B);
+    BAD_TEX(source.width, 4097); BAD_TEX(source.height, 4097);
+    BAD_TEX(source.height, 4096); BAD_TEX(source.pitch, 65520);
+    BAD_TEX(source.x, ~0u); BAD_TEX(color, 2 | (1<<16));
+    BAD_TEX(target.width, 4096); BAD_TEX(target.height, 769);
+    q.source.base = A;
+    BAD_TEX(source.pitch, 65552);
+    device.scan_base = A + 65520;
+    assert(rectangle(q) == ND2_INVALID);
+    device.scan_base = 0;
+#undef BAD_TEX
+    assert(device.texture_epoch == 3 && !device.written && !device.dirty);
+    assert(!memcmp(dst, expected, SIZE));
+    free(device.gpu);
+    device.gpu = NULL;
+}
+
 static void dd_rectangles(unsigned bits)
 {
     unsigned bytes = bits / 8;
@@ -1372,6 +1439,7 @@ static void dd_rectangles(unsigned bits)
     dd_stretch(bits, ND2_RECT_UYVY);
     fp_rectangles();
     depth_rectangles();
+    texture_rectangles(bits);
     device.written = 0;
     enum { ROW = 96, ROWS = 16, N = ROW * ROWS };
     uint8_t reference[N], before[N];

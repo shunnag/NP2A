@@ -728,22 +728,26 @@ bool nd2_request(ND2 *d, void *packet, unsigned bytes)
     return packet && fetch(d, d->state.address, packet, bytes);
 }
 
-static bool plane_bounds(const ND2 *d, const ND2Plane *p, const ND2Rect *r, unsigned w, unsigned h)
+static bool plane_bounds(const ND2 *d, const ND2Plane *p, const ND2Rect *r,
+                         unsigned w, unsigned h, bool texture)
 {
     bool fp = r->version == ND2_RECT_FLOAT;
     unsigned step = fp ? rs8_float_bytes(r->bits) : r->bits / 8;
-    if (fp && (!step || p->base < ND2_DD_FIRST)) return false;
-    if (!p->width || !p->height || p->width > 1024 || p->height > 768 ||
-        p->pitch < p->width * step || p->pitch > (fp ? 1024 * step : 4096) || ((p->pitch | p->base) & 3) ||
+    if (!step || ((fp || texture) && p->base < ND2_DD_FIRST)) return false;
+    unsigned pitch = texture ? RS8_TEXTURE_MAX * (step > 4 ? step : 4) : fp ? 1024 * step : 4096;
+    unsigned align = texture ? step - 1 : 3;
+    if (!p->width || !p->height || p->width > (texture ? RS8_TEXTURE_MAX : 1024) ||
+        p->height > (texture ? RS8_TEXTURE_MAX : 768) ||
+        p->pitch < p->width * step || p->pitch > pitch || ((p->pitch | p->base) & align) ||
         p->x >= p->width || p->y >= p->height || r->width > p->width - p->x ||
         r->height > p->height - p->y) return false;
     if (!p->base) return p->width == w && p->height == h && p->pitch == w * step;
     unsigned span = p->pitch * p->height;
-    if (p->base < ND2_DD_FIRST || p->base > ND2_DD_END - span) return false;
-    // Pending flips have already drained. The hidden floating target
+    if (p->base < ND2_DD_FIRST || span > ND2_DD_END || p->base > ND2_DD_END - span) return false;
+    // Pending flips have already drained. A hidden texture or floating target
     // can have a greater pixel size than the current scan page.
     unsigned visible = w*h*(d->state.active == ND2_RGB565 ? 2 : 4);
-    return !fp || p->base + span <= d->scan_base || p->base >= d->scan_base + visible;
+    return (!texture && !fp) || p->base + span <= d->scan_base || p->base >= d->scan_base + visible;
 }
 
 // Sample at destination pixel centres. Keep the exact fractional part
@@ -855,7 +859,7 @@ static bool depth_allocation(const ND2 *d, const ND2Plane *p, const ND2Rect *q,
                              unsigned w, unsigned h, unsigned *end)
 {
     if (p->base < ND2_DD_FIRST || p->width != q->width || p->height != q->height ||
-        !plane_bounds(d, p, q, w, h)) return false;
+        !plane_bounds(d, p, q, w, h, false)) return false;
     unsigned size = p->pitch * p->height * q->color;
     if (size > ND2_DD_END - p->base) return false;
     *end = p->base + size;
@@ -896,6 +900,12 @@ static unsigned dd_rectangle(ND2 *d)
     ND2Rect q;
     if (!nd2_request(d, &q, sizeof q) || q.size != sizeof q) return INVALID;
     if (q.version == ND2_RECT_DEPTH) return depth_copy(d, &q, w, h);
+    bool texture = q.version == ND2_RECT_TEXTURE || q.version == ND2_RECT_FLOAT_TEXTURE;
+    if (texture) {
+        if (!d->gpu || (q.operation != ND2_RECT_COPY && q.operation != ND2_RECT_POINT &&
+                        q.operation != ND2_RECT_LINEAR)) return INVALID;
+        q.version = q.version == ND2_RECT_FLOAT_TEXTURE ? ND2_RECT_FLOAT : ND2_RECT_VERSION;
+    }
     bool fp = q.version == ND2_RECT_FLOAT;
     bool yuv = nd2_rect_yuv(q.version);
     if (yuv) {
@@ -903,16 +913,16 @@ static unsigned dd_rectangle(ND2 *d)
     } else if (fp ? !d->gpu || !rs8_float_bytes(q.bits) : q.version != ND2_RECT_VERSION) return INVALID;
     if (q.operation == ND2_RECT_PROBE) return OK;
     if ((!fp && q.bits != (packed ? 16u : 32u)) || !q.width || !q.height ||
-        !plane_bounds(d, &q.target, &q, w, h)) return INVALID;
+        !plane_bounds(d, &q.target, &q, w, h, false)) return INVALID;
     ND2Plane dst = q.target, src = q.source;
     unsigned step = fp ? rs8_float_bytes(q.bits) : q.bits / 8, span = q.width * step;
     unsigned top = dst.base + dst.y * dst.pitch + dst.x * step;
     unsigned end = top + (q.height - 1) * dst.pitch + span;
     uint8_t *ram = (uint8_t *)d->pixels;
     if (q.operation == ND2_RECT_COPY) {
-        if (!plane_bounds(d, &src, &q, w, h)) return INVALID;
+        if (!plane_bounds(d, &src, &q, w, h, texture)) return INVALID;
         if (src.base == dst.base) {
-            if (src.pitch != dst.pitch || src.width != dst.width || src.height != dst.height)
+            if (texture || src.pitch != dst.pitch || src.width != dst.width || src.height != dst.height)
                 return INVALID;
         } else if (src.base < dst.base + dst.pitch * dst.height &&
                    dst.base < src.base + src.pitch * src.height) return INVALID;
@@ -930,7 +940,7 @@ static unsigned dd_rectangle(ND2 *d)
             if (src.base < ND2_DD_FIRST || (src.width & 1)) return INVALID;
             crop.bits = 16;
         }
-        if (!crop.width || !crop.height || !plane_bounds(d, &src, &crop, w, h) ||
+        if (!crop.width || !crop.height || !plane_bounds(d, &src, &crop, w, h, texture) ||
             (src.base < dst.base + dst.pitch * dst.height && dst.base < src.base + src.pitch * src.height))
             return INVALID;
         if (yuv && src.base < d->scan_base + w*h*step && d->scan_base < src.base + src.pitch*src.height)
