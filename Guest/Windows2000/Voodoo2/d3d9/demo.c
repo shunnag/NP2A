@@ -338,6 +338,7 @@ static BOOL check(unsigned pass)
 #include "centroid.inc"
 #include "resolve.inc"
 #include "viewport.inc"
+#include "zcopy.inc"
 
 static BOOL mode(IDirect3D9 *api)
 {
@@ -431,6 +432,7 @@ static BOOL mode(IDirect3D9 *api)
     } else {
         TRY("Reset", IDirect3DDevice9_Reset(dev, &pp));
     }
+    if (zcopy_test) return zcopy_mode();
     if (scanout && !check_scanout()) return FALSE;
     if (lockz && !check_lockz()) return FALSE;
     if (depth24 && !check_depth24()) return FALSE;
@@ -788,6 +790,12 @@ static BOOL run(IDirect3D9 *api)
         bits = i & 1 ? 32 : 16;
         if (!mode(api)) return FALSE;
     }
+    if (zcopy_test) {
+        if (frames != 60 || samples != 37963776) return fail("Incomplete depth copies");
+#ifdef RS9_HOLD_LAST
+        pump(TRUE);
+#endif
+    }
     return TRUE;
 }
 
@@ -976,6 +984,10 @@ void start(void)
             pixel_fog_test = TRUE;
             software = !lstrcmpiA(p+1, "/fogsw");
         }
+        if (!lstrcmpiA(p+1, "/zcopy") || !lstrcmpiA(p+1, "/zcopysw")) {
+            zcopy_test = TRUE;
+            software = !lstrcmpiA(p+1, "/zcopysw");
+        }
         if (!lstrcmpiA(p+1, "/lockz") || !lstrcmpiA(p+1, "/lockzsw")) {
             lockz = TRUE;
             software = !lstrcmpiA(p+1, "/lockzsw");
@@ -1094,7 +1106,10 @@ void start(void)
     if (window && GetForegroundWindow() == window) SetCursor(LoadCursorA(NULL, IDC_ARROW));
     if (window) DestroyWindow(window);
     if (mod) FreeLibrary(mod);
-    if (resolve_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u offscreen resolves, %u matching pixels\r\n"
+    if (zcopy_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, 48 MS copies, %u matching pixels\r\n"
+        "D16 lock, D16, D24X8, D24S8, D24X4S4, %s T&L, 5 resets", frames, samples,
+        software ? "software" : "hardware");
+    else if (resolve_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u offscreen resolves, %u matching pixels\r\n"
                                         "2x and 4x, 16 and 32 bit, ColorFill and StretchRect%s",
                                         aa_frames, samples, centroid_test ? ", ARGB, centroid PS2/3" : resolve_argb ? ", ARGB" : "");
     else if (sample_test || resolve_test) aa_message(message, 9, ok);

@@ -564,7 +564,7 @@ def main():
                          "Guest/Windows2000/Voodoo2/d3d9/instances.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/wide.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/projection.inc",
-                         "Guest/Windows2000/Voodoo2/d3d9/viewport.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/viewport.inc", "Guest/Windows2000/Voodoo2/d3d9/zcopy.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/output.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/multipass.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/stencil.inc",

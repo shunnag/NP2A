@@ -368,12 +368,14 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_video=False, glide_rgba=False, glide_pixel=False, glide_prefog=False, glide_aux32=False, glide_pipe32=False,
                  glide_uma=False, glide_big=False, glide_combine=False,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False, mesafx_s3tc=False, mesafx_fxt1=False, mesafx_ycbcr=False, mesafx_rgba=False, mesafx_large=False,
-                 d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
+                 d3d9=False, software=False, zcopy=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
                  aawin=False, aargb=False, chain=False, aatex=False, aas4=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, rgbpair=False, srgbtex=False, **probes):
     fprt = fprt or fpmrt
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
     require(not (fptex or fprt) or (d3d9 and not aa and not any(probes.values()) and not lockz and not pixel_fog),
             "Floating-point textures require the base Direct3D 9 test")
+    require(not zcopy or (d3d9 and not (glide or game_modes or aa or lockz or depth24 or fptex or fprt or any(probes.values()))),
+            "Depth copies require the standalone Direct3D 9 test")
     require(not resolve or (d3d9 and aa and not aawin), "Offscreen resolve requires full-screen Direct3D 9 AA")
     require(not resolve_alpha or resolve, "Multisample alpha requires offscreen resolve")
     require(not centroid or resolve_alpha, "Centroid probe includes offscreen alpha")
@@ -488,6 +490,11 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         if glide_scanout:
             # Six runs with a phase anchor and twelve clear-only swaps each.
             require(ends >= frames + 6 * 13, "Missing Glide presentation interval probe")
+    elif zcopy:
+        # One strip per presentation. Offscreen MSAA tests also draw
+        # twice per sample and perform an explicit resolve, without a flip.
+        frames, per_frame, calls = 60, 2, 1
+        require(ends == 66 and draws == 348 and not (metal and direct), "Incomplete depth copy sequence")
     elif d3d9:
         # Offscreen transfers count as guest frames but never issue RS8_END.
         frames = DX9_FRAMES + sum(n.values()) - n["surfaces"]
@@ -496,6 +503,10 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         frames, per_frame, calls = dx8_layout(boards)[2], 6 * 2 * 32, 12
     faces = frames * per_frame
     minimum_draws = frames * calls
+    if zcopy:
+        extra = 6 * 4 * (2 + 4) * 2
+        minimum_draws += extra
+        faces += 2 * extra
     if stats:
         # A constant chroma match used to skip the entire quad. During
         # measurement it must reach the rasterizer for coverage and Z.
@@ -1296,6 +1307,19 @@ def check_aa(image, d3d9, software, windowed=False, cutouts=False):
     print(f"Direct3D {9 if d3d9 else 8} HAL {where}2x/4x AA, {frames} frames, "
           f"{frames * 128**2:,} guest and {pixels:,} displayed pixels match")
 
+def check_zcopy_rows(rows, software):
+    # The last copy runs in reverse. Only the lower left quadrant
+    # passes both the depth and stencil comparisons.
+    blue = bytes((255, 0, 0)) * 512
+    ink = bytes((0, 255, 0) if software else (0, 0, 255)) * 512
+    top, bottom = blue + blue, ink + blue
+    count = 0
+    for y, row in enumerate(rows):
+        require(row == (top if y < 384 else bottom), f"Depth copy line {y} failed")
+        count += 1
+    require(count == 768, "Expected 768 depth copy rows")
+
+
 def check_d3d9_rows(rows, software):
     # The vertex shader reverses U and V. The pixel shader adds blue
     # or red so that both a missing and a spurious /sw are detected.
@@ -2039,6 +2063,9 @@ def playback(args, binary, path, profile=None):
         capture = result / f"frame-{args.frames:06d}.png"
         if args.game_modes:
             check_mode_image(capture, 9)
+        elif args.rsdx9_zcopy:
+            check_zcopy_rows(screen_rows(capture, 1024, 768), args.rsdx9_sw)
+            print("Direct3D 9: 60 depth copies, 48 multisample copies, 37,963,776 guest and 786,432 displayed pixels match")
         elif args.rsdx9_aa:
             check_aa(capture, True, args.rsdx9_sw, args.rsdx9_aawin, args.rsdx9_aatex)
             if args.rsdx9_aargb:
@@ -2071,7 +2098,7 @@ def playback(args, binary, path, profile=None):
                                args.rsdx9_volume, args.rsdx9_vs2x, args.rsdx9_ps2b, args.rsdx9_ps2a, args.rsdx9_psflow,
                                args.rsdx9_psdynamic, args.rsdx9_shared, args.rsdx9_inst, args.rsdx9_project,
                                args.rsdx9_vs30, args.rsdx9_ps30, args.rsdx9_hlsl)
-        check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw,
+        check_raster(path, 0, args.rsdx8_renderer, d3d9=True, software=args.rsdx9_sw, zcopy=args.rsdx9_zcopy,
                      lockz=args.rsdx9_lockz, depth24=args.rsdx9_d24x8, palette=args.rsdx9_palette,
                      tween=args.rsdx9_tween, texblend=args.rsdx9_texblend, texargs=args.rsdx9_texargs,
                      premod=args.rsdx9_premod,
@@ -2197,6 +2224,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-yuvtex", action="store_true", help="sample YUY2/UYVY textures (0.8.91)")
     p.add_argument("--rsdx9-yuv", action="store_true", help="test packed YUY2/UYVY StretchRect conversions (0.8.80)")
     p.add_argument("--rsdx9-viewport", action="store_true", help="check D3D9 viewport, depth range and scissor after Present (0.8.83)")
+    p.add_argument("--rsdx9-zcopy", action="store_true", help="check whole-surface depth and stencil copies, including 2x/4x (0.8.102)")
     p.add_argument("--rsdx9-bumpmip", action="store_true", help="test mip selection after bump mapping in 2, 3, 4 and 6 texture stages")
     p.add_argument("--rsdx9-sprite", action="store_true", help="test pre-transformed sprites with constant and per-vertex sizes")
     p.add_argument("--rsdx9-psmip", action="store_true", help="test ps_1_x dependent 2D and cube mip levels")
@@ -2492,7 +2520,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport", "fptex", "fprt", "fpmrt"):
+    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "srgbtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport", "zcopy", "fptex", "fprt", "fpmrt"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")

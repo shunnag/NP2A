@@ -115,6 +115,29 @@ def d3d9_pixels(software):
         else:
             raise AssertionError("incorrect D3D9 display accepted")
 
+    check = app["check_zcopy_rows"]
+    blue = bytes.fromhex("ff0000")
+    passed = bytes.fromhex("00ff00" if software else "0000ff")
+    rows = [blue * 1024] * 384 + [(passed * 512 + blue * 512)] * 384
+    check(rows, software)
+    for x, y in ((0, 0), (511, 383), (511, 384), (512, 384), (1023, 767)):
+        bad = rows.copy()
+        bad[y] = bytearray(bad[y])
+        bad[y][3*x] ^= 1
+        try:
+            check(bad, software)
+        except SystemExit as error:
+            assert f"line {y} " in str(error)
+        else:
+            raise AssertionError((x, y))
+    for invalid, mode in ((rows, not software), (rows[1:], software), (rows+[rows[-1]], software)):
+        try:
+            check(invalid, mode)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("incorrect depth copy display accepted")
+
 
 for sw in (False, True):
     # Construct the four tiles as runs rather than duplicating the
@@ -205,6 +228,19 @@ for sw in (False, True):
 
 with TemporaryDirectory() as folder:
     path = Path(folder)
+    for renderer in ("metal", "cpu"):
+        for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
+            gpu = renderer == "metal"
+            faces = 696 + df
+            (path / "log").write_text(f"RS8 ends={66+de} draws={348+dd} batches={348 if gpu else 0} "
+                                      f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
+                                      "replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, renderer, d3d9=True, zcopy=True)
+            except SystemExit as error:
+                assert (de or dd or df) and "Incomplete" in str(error)
+            else:
+                assert not (de or dd or df)
     for dx9, frames, draws, metal, direct in ((False, 24, 120, 648, 288), (True, 28, 136, 768, 328),
                                               (False, 24, 168, 936, 384), (True, 28, 192, 1104, 440),
                                               (True, 32, 148, 836, 356), (True, 34, 154, 870, 370),
@@ -1181,6 +1217,9 @@ with TemporaryDirectory() as folder:
                          "--rsdx9-d24x4s4", "--rsdx9-sw"])
     assert s4.rsdx9_mode == "d24x4s4" and s4.rsdx9_sw
     assert s4.rsdx9_twoside and s4.rsdx9_stencil and s4.rsdx9_ddi9 and not s4.rsdx9_address
+    zcopy = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                            "--rsdx9-zcopy", "--rsdx9-sw"])
+    assert zcopy.rsdx9_mode == "zcopy" and zcopy.rsdx9_sw and not zcopy.rsdx9_aa
     addr = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-address"])
     assert addr.rsdx9_mode == "address" and addr.rsdx9_twoside
     assert not addr.rsdx9_channels
@@ -1617,6 +1656,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-unorm"], b"--rsdx9-unorm requires"),
         (["--rsdx9-yuv"], b"--rsdx9-yuv requires"),
         (["--rsdx9-viewport"], b"--rsdx9-viewport requires"),
+        (["--rsdx9-zcopy"], b"--rsdx9-zcopy requires"),
         (["--rsdx9-bumpmip"], b"--rsdx9-bumpmip requires"),
         (["--rsdx9-sprite"], b"--rsdx9-sprite requires"),
         (["--rsdx9-wrap"], b"--rsdx9-wrap requires"),
@@ -1734,6 +1774,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-yuvtex", "--rsdx9-p8"], b"--rsdx9-yuvtex requires"),
         (["--rsdx9-yuv", "--rsdx9-p8"], b"--rsdx9-yuv requires"),
         (["--rsdx9-viewport", "--rsdx9-sprite"], b"--rsdx9-viewport requires"),
+        (["--rsdx9-zcopy", "--rsdx9-lockz"], b"--rsdx9-zcopy requires"),
         (["--rsdx9-bumpmip", "--rsdx9-sprite"], b"--rsdx9-bumpmip requires"),
         (["--rsdx9-sprite", "--rsdx9-psmip"], b"--rsdx9-sprite requires"),
         (["--rsdx9-wrap", "--rsdx9-wrapfallback"], b"--rsdx9-wrapfallback requires"),

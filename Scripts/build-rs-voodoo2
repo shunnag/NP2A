@@ -117,6 +117,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /linessw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /lockz  深度バッファの直接転送と比較（DDI 8 も可）\n"
                          "A:\\RSDX9.EXE /lockzsw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /zcopy  深度とステンシルの一括転送、2倍・4倍の各サンプル（DDI 9 版 0.8.102、ソフトウェア頂点処理は /zcopysw）\n"
                          "A:\\RSDX9.EXE /palette   頂点ごとに行列番号を選ぶ変形を検査（DDI 8 も可）\n"
                          "A:\\RSDX9.EXE /palettesw 同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /texargs 3入力の乗算加算、線形補間、一時保存を検査（ソフトウェア頂点処理は /texargssw）\n"
