@@ -51,10 +51,19 @@ static inline unsigned upper_output(Equation e, unsigned channel, int invert)
     return invert ? inverse_source(src) : src;
 }
 
-static inline void texture_pipe(TexturePipe *out, const TexOp *op, Combiner *c, int ps14, int tmu)
+static inline void split_filters(TexturePipe *pipe, unsigned split)
+{
+    // Interpolate the resident image. Synthesizing the missing level
+    // first would shift the centres used for bilinear filtering.
+    if (pipe->textures & USE_IMAGE) pipe->factors |= split & 1;
+    if (pipe->textures & USE_SECOND) pipe->factors |= split & 2;
+}
+
+static inline void texture_pipe(TexturePipe *out, const TexOp *op, Combiner *c, int ps14, int tmu,
+                                unsigned split)
 {
     if (!ps14 || !(c->inputs & USE_IMAGE) ||
-        (op[0].rgb == 1 && op[0].alpha == 1 && !(c->inputs & USE_LIGHT))) {
+        (!(split & 1) && op[0].rgb == 1 && op[0].alpha == 1 && !(c->inputs & USE_LIGHT))) {
         // No texture instructions to compile. Leave the unused equations alone.
         out->needs_low = 0;
         out->factors = 0;
@@ -82,6 +91,7 @@ static inline void texture_pipe(TexturePipe *out, const TexOp *op, Combiner *c, 
             uses_pair(pipe.high[j], SRC_DETAIL1)) pipe.factors |= 2;
     if (pipe.factors & 1) pipe.textures |= USE_IMAGE;
     if (pipe.factors & 2) pipe.textures |= USE_SECOND;
+    if (split) split_filters(&pipe, split);
     c->inputs = (c->inputs & ~USE_BOTH) | pipe.textures;
     *out = pipe;
 }

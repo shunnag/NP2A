@@ -2,8 +2,17 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 API(void, grTexDetailControl, unsigned, int, BYTE, float);
 
-static WORD detail_pixel(unsigned slot)
+static WORD detail_pixel(unsigned slot, unsigned x)
 {
+    if (slot >= 64) {
+        if (slot == 65 || slot == 67) {
+            static const WORD mix[] = {0xf800, 0xba00, 0x45e0, 0x07e0};
+            return mix[x < 3 ? x : 3];
+        }
+        if (slot == 69) return x ? 0x07e0 : 0x8400;
+        if (slot == 70) return x < 2 ? 0xf800 : 0x07e0;
+        return 31;
+    }
     // 8x8 over 32 pixels, repeated four times: absolute LOD 5.
     // The second row uses LOD offsets 0, .25, .5, 1, 1.5,
     // 2.75 and one full-chain pass each for the even and odd levels.
@@ -117,6 +126,26 @@ static BOOL detail_tiles(void)
     draw(62, ~0u, 0, 1, 1024, 0, FALSE);
     grTexSource(0, 16384, 3, &small);
     draw(63, ~0u, 0, 1, 1024, 0, FALSE);
+
+    // Rebind without touching the combiner or filter. The red and
+    // green columns of the 2x2 level must be interpolated at the
+    // original width, even when the requested 4x4 level is absent.
+    for (unsigned i = 0; i < 85; ++i)
+        texels[i] = i < 64 ? 0xffe0 : i < 80 ? 31 : i & 1 ? 0x07e0 : 0xf800;
+    for (unsigned mask = 1; mask <= 3; ++mask)
+        grTexDownloadMipMap(0, 32768 + mask*1024, mask, &map);
+    grTexCombine(0, 1, 0, 1, 0, FALSE, FALSE);
+    grTexFilterMode(0, 1, 1);
+    grTexClampMode(0, 1, 1);
+    grTexMipMapMode(0, 1, FALSE);
+    grTexLodBiasValue(0, .25f);
+    static const unsigned masks[8] = {3,2,1,2,1,2,2,3};
+    for (unsigned i = 0; i < 8; ++i) {
+        unsigned mask = masks[i];
+        grTexSource(0, 32768 + mask*1024, mask, &map);
+        if (i == 6) grTexFilterMode(0, 0, 0);
+        draw(64+i, ~0u, 0, 1, i == 4 ? 1024 : i == 5 ? 8192 : 2048, 0, FALSE);
+    }
     grGlideSetState(restore);
     return TRUE;
 }

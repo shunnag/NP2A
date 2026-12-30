@@ -80,12 +80,18 @@ static unsigned required_inputs(void)
 {
     if (!g.combine.inputs) {
         const State *s = &g.state;
+        unsigned split = 0;
+        if (g.glide_tmu) for (unsigned i = 0; i < 2; ++i) {
+            unsigned mask = s->image[i].layout.mask;
+            if (mask == 1 || mask == 2) split |= 1u << i;
+        }
 #ifdef RS_GLIDE3
         g.h5_active = g.glide_combine && h5_active(&s->h5);
         if (g.h5_active) {
             g.combine = (Combiner){.rgb={.add=SRC_RGB}, .alpha={.add=SRC_ALPHA}};
             g.combine.inputs = h5_prepare(&g.h5, &g.pipe, &s->h5, s->op, &s->rgb, &s->alpha,
                                           s->constant, s->texture_lighting, needs_alpha(s), s->key, s->chroma);
+            if (split) split_filters(&g.pipe, split);
             if ((s->fog & 255) == 1) g.combine.inputs |= USE_ALPHA;
             return g.combine.inputs;
         }
@@ -96,7 +102,7 @@ static unsigned required_inputs(void)
         if (s->chroma & CHROMA_ON)
             key_combine(&g.combine, s->rgb.other, s->constant, key_interval(s->key, s->chroma),
                         op->inverse_rgb, g.ps14);
-        texture_pipe(&g.pipe, op, &g.combine, g.ps14, g.glide_tmu);
+        texture_pipe(&g.pipe, op, &g.combine, g.ps14, g.glide_tmu, split);
         if ((s->fog & 255) == 1) g.combine.inputs |= USE_ALPHA;
     }
     return g.combine.inputs;

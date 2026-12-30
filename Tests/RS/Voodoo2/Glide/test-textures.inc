@@ -53,7 +53,10 @@ static unsigned test_pipe(const TexOp op[2], unsigned seed, unsigned key_test, i
     KeyRange range = key_interval(key, seed & 1 ? ((key ^ 0xffff00u) << 8) | RANGE_ON : KEY_ON);
     if (key_test) key_combine(&c, rgb.other, 0, range, op[0].inverse_rgb, 1);
     TexturePipe pipe;
-    texture_pipe(&pipe, op, &c, 1, tmu);
+        unsigned split = tmu ? seed >> 30 : 0;
+    texture_pipe(&pipe, op, &c, 1, tmu, split);
+    if ((split & 1) && (c.inputs & USE_IMAGE)) assert(pipe.factors & 1);
+    if ((split & 2) && (c.inputs & USE_SECOND)) assert(pipe.factors & 2);
     if (light && !full) assert(pipe.needs_low == NEED_OPACITY);
     if (!pipe.needs_low) return 0;
     GlideProgram p;

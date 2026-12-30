@@ -605,7 +605,7 @@ with TemporaryDirectory() as folder:
             else:
                 assert faces == total and draws >= minimum
     for mode in ("glide_detail", "glide_multibase", "glide_fog"):
-        required = 822 if mode == "glide_fog" else 798
+        required = {"glide_detail": 894, "glide_multibase": 798, "glide_fog": 822}[mode]
         for faces in (606, 702, required-2, required-1, required, required+1):
             (path / "log").write_text(f"RS8 ends=12 draws=216 batches=6 metal={faces} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")

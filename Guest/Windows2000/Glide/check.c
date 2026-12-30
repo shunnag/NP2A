@@ -747,7 +747,7 @@ static BOOL scene(void)
     if (lod_test && !lod_tiles()) return FALSE;
     if (detail_test) {
         if (!detail_tiles()) return FALSE;
-        height = 8 * SIDE;
+        height = H;
     }
     if (multibase_test) {
         if (!multibase_tiles()) return FALSE;
@@ -833,7 +833,7 @@ static BOOL scene(void)
             else if (aux_test && slot >= 40) wanted = aux_reference(slot, x);
             else if (pipe_test && slot >= 40) wanted = pipe_reference(slot, x);
             else if (lod_test && slot >= 40) wanted = lod_pixel(slot, LEFT + x, TOP + y);
-            else if (detail_test && slot >= 40) wanted = detail_pixel(slot);
+            else if (detail_test && slot >= 40) wanted = detail_pixel(slot, x % SIDE);
             else if (multibase_test && slot >= 40) wanted = multibase_pixel(slot);
             else if (fog_test && slot >= 40) wanted = fog_pixel(slot, x);
             else if (depth_test && slot >= 40) {

@@ -466,7 +466,11 @@ void WINAPI grTexSource(unsigned unit, unsigned address, unsigned mask, const Te
     }
     GLIDE_EVENT("src %x %x %d %d %d %d", address, mask, info->small, info->large, info->aspect, info->format);
     if (s->bound && address == s->address && same_layout(&s->layout, &l)) return;
-    invalidate_image();
+    // Switching between a complete and split chain can change
+    // the shader even if all sampler and combiner state is unchanged.
+    unsigned old = s->layout.mask;
+    if (g.glide_tmu && ((old == 1 || old == 2) != (mask != 3))) invalidate();
+    else invalidate_image();
     s->address = address;
     s->layout = l;
     texture_map(window, &s->map, &l, address, &s->bases);
