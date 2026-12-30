@@ -3,6 +3,24 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 typedef struct { int mode, refresh, colors, auxiliary; } Mode3;
 
+typedef struct { unsigned id; HMONITOR monitor; unsigned reserved; } Device3;
+_Static_assert(sizeof(Device3) == 12, "Win32 Glide device record");
+
+// H3 and H5 return the total count, even for a short or absent list.
+// The same HAL adapter backs the context before and after a mode set.
+unsigned WINAPI grDeviceQueryExt(Device3 *list, unsigned count)
+{
+    D3DCAPS8 caps;
+    HMONITOR monitor = NULL;
+    BOOL write = list && count;
+    if (!board_info(&caps, NULL, write ? &monitor : NULL)) return 0;
+    if (write) {
+        list->id = 0;
+        list->monitor = monitor;
+    }
+    return 1;
+}
+
 static void enable_mode3(unsigned mode, BOOL enabled)
 {
     if (mode == 6) { // GR_TEXTURE_UMA_EXT is also valid before opening a context.

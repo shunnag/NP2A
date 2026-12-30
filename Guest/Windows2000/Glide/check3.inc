@@ -108,9 +108,34 @@ static BOOL extensions3(void)
     return FALSE;
 }
 
+typedef struct { DWORD id; HMONITOR monitor; DWORD reserved; } DeviceRecord3;
+typedef unsigned (WINAPI *QueryDevices3)(DeviceRecord3 *, unsigned);
+
+static BOOL devices3(void)
+{
+    const char *before = step;
+    step = "Glide device and primary monitor";
+    QueryDevices3 query = (QueryDevices3)grGetProcAddress("grDeviceQueryExt");
+    if (!query || has_extension("SURFACE") || query(NULL, 0) != 1 || query(NULL, 1) != 1)
+        return FALSE;
+    DeviceRecord3 list[2] = {{7, NULL, 0x13579bdf}, {8, NULL, 0x2468ace0}};
+    if (query(list, 0) != 1 || list[0].id != 7 || list[0].monitor) return FALSE;
+    HMONITOR primary = MonitorFromPoint((POINT){0, 0}, MONITOR_DEFAULTTONULL);
+    if (!primary) return FALSE;
+    for (unsigned n = 1; n <= 2; ++n) {
+        list[0].id = 7;
+        list[0].monitor = NULL;
+        if (query(list, n) != 1 || list[0].id != 0 || list[0].monitor != primary ||
+            list[0].reserved != 0x13579bdf || list[1].id != 8 || list[1].monitor ||
+            list[1].reserved != 0x2468ace0) return FALSE;
+    }
+    step = before;
+    return TRUE;
+}
+
 static BOOL query3(void)
 {
-    if (!extensions3()) return FALSE;
+    if (!extensions3() || !devices3()) return FALSE;
     if (texchroma_test && (!grGetProcAddress("grTexChromaRangeExt") || !grGetProcAddress("grTexChromaModeExt"))) {
         step = "TEXCHROMA entry points";
         return FALSE;
@@ -168,7 +193,7 @@ static BOOL query3(void)
 
 static BOOL setup3(unsigned context)
 {
-    if (!extensions3()) return FALSE;
+    if (!extensions3() || !devices3()) return FALSE;
     int v[4];
     if (!grSelectContext(context) || grSelectContext(0) || grSstWinClose(context+1) ||
         grGet(0x26, sizeof v, v) != sizeof v || v[0] || v[1] || (unsigned)v[2] != width ||

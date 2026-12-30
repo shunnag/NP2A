@@ -39,6 +39,7 @@ EXPORTS
     _grDepthBufferMode@4
     _grDepthMask@4
     _grDepthRange@8
+    _grDeviceQueryExt@8
     _grDisable@4
     _grDisableAllEffects@0
     _grEnable@4

@@ -328,15 +328,21 @@ static BOOL supports_argb(IDirect3D8 *api)
                                                  0, D3DRTYPE_TEXTURE, D3DFMT_A8R8G8B8));
 }
 
-static BOOL board_caps(D3DCAPS8 *caps, BOOL *argb)
+static BOOL board_info(D3DCAPS8 *caps, BOOL *argb, HMONITOR *monitor)
 {
     IDirect3D8 *api = g.api ? g.api : Direct3DCreate8(D3D_SDK_VERSION);
     BOOL ok = api && SUCCEEDED(IDirect3D8_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, caps)) &&
               (caps->DevCaps & D3DDEVCAPS_HWRASTERIZATION) &&
               SUCCEEDED(IDirect3D8_CheckDeviceType(api, 0, D3DDEVTYPE_HAL, D3DFMT_R5G6B5, D3DFMT_R5G6B5, FALSE));
     if (argb) *argb = ok && supports_argb(api);
+    if (ok && monitor) *monitor = IDirect3D8_GetAdapterMonitor(api, 0);
     if (api && api != g.api) IDirect3D8_Release(api);
     return ok;
+}
+
+static BOOL board_caps(D3DCAPS8 *caps, BOOL *argb)
+{
+    return board_info(caps, argb, NULL);
 }
 
 BOOL WINAPI grSstQueryBoards(Board2 *boards)

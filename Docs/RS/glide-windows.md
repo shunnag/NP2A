@@ -1003,6 +1003,19 @@ Mac の音声出力が実時間に間に合うかの測定は別に行う必要�
 点・線・三角形、頂点色、クリップ、色合成、アルファテスト、パレットと部分転送を扱います。
 同一メモリ領域への上書き時は、変更前の描画を先に確定し、重なるキャッシュを無効にします。
 
+Glide 3 では `grGetProcAddress("grDeviceQueryExt")` で画面の対応を調べられます。
+[H3](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h3/glide3/src/gsfc.c#L799-L818)
+と [H5](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/gsfc.c#L1017-L1042)
+に合わせて、配列が `NULL` の場合や長さが 0 の場合も検出した総数を返します。
+16 ビット全画面を使える HAL があれば 1、なければ 0 です。配列に空きがある場合、
+先頭の [12 バイトのレコード](https://github.com/sezero/glide/blob/a07014523a3a927996ef3393e921175fdeb16592/glide3x/h5/glide3/src/gsfc.h#L85-L90)
+に Glide の番号 0 と Direct3D 8 のアダプター 0 の `HMONITOR` を書きます。
+予約欄と 2 件目以降は変更しません。`SURFACE` 拡張一式は通知していません。
+
+`RSGL3TST.EXE` は画面を開く前と開いた後で件数、書き込み範囲、Windows の
+主モニターとの一致を調べます。Windows 2000 で RS-GPU 0.8.94 と 0.8.109 を使い、
+`/rgba` の 640×480、800×600、1024×768 の各段階で確認しました。
+
 Glide 3 では `grVertexLayout` で頂点内の各属性のバイト位置を設定できます。
 ポインタの配列と一定間隔で並ぶ頂点、三角形ストリップとファンの継続に対応します。
 ウィンドウ座標とクリップ座標を切り替えられます。後者では同次座標で
