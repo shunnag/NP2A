@@ -93,8 +93,8 @@ void WINAPI grGlideGetState(void *out)
         saved.image[0].lfb[1] = (BYTE)s->lfb_depth;
         saved.image[0].lfb[2] = (BYTE)(s->lfb_depth >> 8);
 #ifdef RS_GLIDE3
-        // Unit 1 is used by the 2.1 ABI only. Earlier Glide 3 saves
-        // initialized these bytes to zero.
+        // Unit 1's spare bytes are shared with the separate 2.1 ABI.
+        // Earlier Glide 3 records initialized unused bytes to zero.
         if (g.rgba) saved.image[1].lfb[0] = (BYTE)(s->lfb_depth >> 16);
 #endif
     }
@@ -132,6 +132,7 @@ void WINAPI grGlideGetState(void *out)
     if (g.wide_pixel) {
         saved.magic ^= SAVED_PIXEL;
         saved.pixel = s->pixel;
+        saved.image[1].lfb[1] = s->lfb_stencil;
         bytes = sizeof saved;
     }
 #endif
@@ -150,6 +151,7 @@ void WINAPI grGlideSetState(const void *in)
     flags &= ~SAVED_RGBA;
     if (flags & SAVED_PIXEL) {
         if (!g.wide_pixel) return;
+        if (g.pp.EnableAutoDepthStencil) s.lfb_stencil = saved.image[1].lfb[1];
         Pixel3 *p = &s.pixel;
         memcpy(p, (const BYTE *)in + offsetof(SavedState, pixel), sizeof *p);
         if (p->stencil > !!g.pp.EnableAutoDepthStencil || !alpha_factor3(p->src) || !alpha_factor3(p->dst) ||

@@ -6,6 +6,7 @@
 typedef void (WINAPI *FillExt3)(DWORD, BYTE, unsigned, BYTE);
 typedef void (WINAPI *FuncExt3)(unsigned, BYTE, BYTE);
 typedef void (WINAPI *WriteExt3)(BYTE);
+typedef void (WINAPI *SampleMask3)(unsigned);
 typedef void (WINAPI *OpExt3)(unsigned, unsigned, unsigned);
 typedef void (WINAPI *BlendExt3)(unsigned, unsigned, unsigned, unsigned, unsigned, unsigned);
 
@@ -161,7 +162,8 @@ static BOOL prefog_chart(BlendExt3 blend)
     return check_chart(fog_product);
 }
 
-static BOOL pixel_scene(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op, BlendExt3 blend)
+static BOOL pixel_scene(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op, BlendExt3 blend,
+                        WriteExt3 constant)
 {
     const DWORD red = 0x8de21243, blue = 0x942277cd, old = 0x3417334e;
     int info[2];
@@ -188,6 +190,7 @@ static BOOL pixel_scene(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 o
     grDepthMask(TRUE);
     write(255);
     func(2, 0xac, 255);
+    constant(0x53);
     op(0, 0, 5);
     step = "Stencil clear";
     draw(0, red, 0x123456, 1, 0, 0, FALSE);
@@ -513,7 +516,7 @@ static BOOL pipe_blend(BlendExt3 blend)
 }
 
 static BOOL pipe_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op, BlendExt3 blend,
-                       BOOL depth)
+                       WriteExt3 constant, BOOL depth)
 {
     int pipe = 0;
     if (grGet(0x09, 4, &pipe) != 4 || !pipe) {
@@ -600,6 +603,7 @@ static BOOL pipe_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op
         }
         step = "ARGB fail masks";
         func(2, 0xf2, 255);
+        constant(0x3b);
         write(15);
         op(2, 5, 0);
         grDepthBufferFunction(1);
@@ -649,6 +653,33 @@ static BOOL pipe_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op
            rgba_pixel(FRONT, 5, 5, old);
 }
 
+// Change just the LFB stencil constant. Neither a T-buffer mask nor
+// the constant may replace the active stencil reference on this screen.
+static BOOL pixel_constants3(WriteExt3 constant, SampleMask3 samples, BOOL depth)
+{
+    BYTE other[sizeof saved];
+    step = "LFB stencil and sample mask";
+    saved[state_bytes] = other[state_bytes] = 0xa7;
+    constant(0x35);
+    grGlideGetState(saved);
+    constant(0xca);
+    grGlideGetState(other);
+    unsigned changes = 0;
+    for (unsigned j = 0; j < state_bytes; ++j) {
+        if (saved[j] == other[j]) continue;
+        if (saved[j] != 0x35 || other[j] != 0xca) return FALSE;
+        ++changes;
+    }
+    if (changes != (unsigned)depth) return FALSE;
+    grGlideSetState(saved);
+    samples(0xffffffffu);
+    samples(0);
+    grGlideGetState(other);
+    for (unsigned j = 0; j < state_bytes; ++j)
+        if (saved[j] != other[j]) return FALSE;
+    return saved[state_bytes] == 0xa7 && other[state_bytes] == 0xa7;
+}
+
 static BOOL pixel_screens(HWND window)
 {
     static const unsigned modes[] = {7, 8, 12};
@@ -659,7 +690,9 @@ static BOOL pixel_screens(HWND window)
     WriteExt3 write = (WriteExt3)grGetProcAddress("grStencilMaskExt");
     OpExt3 op = (OpExt3)grGetProcAddress("grStencilOpExt");
     BlendExt3 blend = (BlendExt3)grGetProcAddress("grAlphaBlendFunctionExt");
-    if (!open || !clear || !func || !write || !op || !blend) {
+    WriteExt3 constant = (WriteExt3)grGetProcAddress("grLfbConstantStencilExt");
+    SampleMask3 samples = (SampleMask3)grGetProcAddress("grTBufferWriteMaskExt");
+    if (!open || !clear || !func || !write || !op || !blend || !constant || !samples) {
         missing_extension = "32-bit stencil and alpha";
         return FALSE;
     }
@@ -675,8 +708,9 @@ static BOOL pixel_screens(HWND window)
     for (unsigned i = 0; i < 3; ++i) {
         width = widths[i];
         step = "RGBA with D24S8";
-        unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, !(prefog_test || pipe32_test) || i != 0);
-        if (!context || !setup3(context)) return FALSE;
+        BOOL depth = !(prefog_test || pipe32_test) || i != 0;
+        unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, depth);
+        if (!context || !setup3(context) || !pixel_constants3(constant, samples, depth)) return FALSE;
         if (aux32_test) {
             HDC dc = GetDC(NULL);
             int reply = dc ? ExtEscape(dc, RS8_GLIDE_AUX_QUERY, 0, NULL, 0, NULL) : 0;
@@ -692,9 +726,9 @@ static BOOL pixel_screens(HWND window)
             if (grLfbLock(READ_BUFFER, AUX_BUFFER, 255, 0, FALSE, &m) ||
                 grLfbLock(WRITE_BUFFER, AUX_BUFFER, 8, 0, FALSE, &m)) return FALSE;
         }
-        if (pipe32_test ? !pipe_chart(clear, func, write, op, blend, i != 0) :
+        if (pipe32_test ? !pipe_chart(clear, func, write, op, blend, constant, depth) :
             aux32_test ? !aux_chart(clear, func, write, op) :
-            prefog_test ? !prefog_chart(blend) : !pixel_scene(clear, func, write, op, blend)) return FALSE;
+            prefog_test ? !prefog_chart(blend) : !pixel_scene(clear, func, write, op, blend, constant)) return FALSE;
         if (i == 2) hold_screen();
         if (!grSstWinClose(context)) return FALSE;
     }

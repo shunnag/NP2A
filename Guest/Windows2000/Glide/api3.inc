@@ -299,7 +299,8 @@ FARPROC WINAPI grGetProcAddress(const char *name)
         return NULL;
     if ((!lstrcmpA(name, "grBufferClearExt") || !lstrcmpA(name, "grAlphaBlendFunctionExt") ||
          !lstrcmpA(name, "grStencilFuncExt") || !lstrcmpA(name, "grStencilMaskExt") ||
-         !lstrcmpA(name, "grStencilOpExt")) &&
+         !lstrcmpA(name, "grStencilOpExt") || !lstrcmpA(name, "grLfbConstantStencilExt") ||
+         !lstrcmpA(name, "grTBufferWriteMaskExt")) &&
         display_query(RS8_GLIDE_Z24_QUERY) != RS8_GLIDE_Z24_REPLY) return NULL;
     if ((!lstrcmpA(name, "grSstWinOpenExt") || !lstrcmpA(name, "grColorMaskExt")) &&
         display_query(RS8_GLIDE_8888_QUERY) != RS8_GLIDE_8888_REPLY) return NULL;

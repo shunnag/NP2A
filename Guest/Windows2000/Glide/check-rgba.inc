@@ -152,6 +152,10 @@ static BOOL rgba_screens(HWND window)
     OpenExt3 open = (OpenExt3)grGetProcAddress("grSstWinOpenExt");
     MaskExt3 mask = (MaskExt3)grGetProcAddress("grColorMaskExt");
     if (!open || !mask) { missing_extension = "32-bit colour pages"; return FALSE; }
+    step = "D24 extension availability";
+    BOOL stencil = grGetProcAddress("grStencilFuncExt") != NULL;
+    if ((grGetProcAddress("grLfbConstantStencilExt") != NULL) != stencil ||
+        (grGetProcAddress("grTBufferWriteMaskExt") != NULL) != stencil) return FALSE;
     for (unsigned i = 0; i < 3; ++i) {
         width = widths[i];
         step = "RGBA open";

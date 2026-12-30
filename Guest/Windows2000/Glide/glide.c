@@ -97,6 +97,7 @@ typedef struct {
     BOOL unified;
     GlideH5 h5;
     Pixel3 pixel;
+    BYTE lfb_stencil;
 #else
     unsigned delta_rgb;
 #endif

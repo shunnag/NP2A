@@ -66,6 +66,7 @@ EXPORTS
     _grGlideShutdown@0
     _grLfbConstantAlpha@4
     _grLfbConstantDepth@4
+    _grLfbConstantStencilExt@4
     _grLfbLock@24
     _grLfbReadRegion@28
     _grLfbUnlock@8
@@ -87,6 +88,7 @@ EXPORTS
     _grSstWinOpenExt@32
     _grStippleMode@4
     _grStipplePattern@4
+    _grTBufferWriteMaskExt@4
     _grSurfaceCalcTextureWHDExt@16
     _grTexCalcMemRequired@16
     _grTexClampMode@12

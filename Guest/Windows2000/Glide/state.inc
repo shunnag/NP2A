@@ -155,6 +155,13 @@ void WINAPI grAlphaTestReferenceValue(BYTE value)
 }
 
 #ifdef RS_GLIDE3
+void WINAPI grTBufferWriteMaskExt(unsigned mask)
+{
+    // H5 ignores the mask below four samples, even when it is zero.
+    // grSstWinOpenExt only accepts single-sample formats here.
+    (void)mask;
+}
+
 void WINAPI grStencilFuncExt(unsigned func, BYTE ref, BYTE mask)
 {
     if (!g.wide_pixel || !g.pp.EnableAutoDepthStencil || func > 7) return;

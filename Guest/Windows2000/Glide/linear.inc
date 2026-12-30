@@ -16,6 +16,16 @@ void WINAPI grLfbConstantDepth(unsigned depth)
     if (!g.locked) g.state.lfb_depth = depth & mask;
 }
 
+#ifdef RS_GLIDE3
+void WINAPI grLfbConstantStencilExt(BYTE value)
+{
+    // H5 keeps this LFB parameter separate from the reference used
+    // by stencil testing and REPLACE, including pipelined LFB writes.
+    if (g.wide_pixel && g.pp.EnableAutoDepthStencil && !g.locked)
+        g.state.lfb_stencil = value;
+}
+#endif
+
 static BOOL linear_supported(void)
 {
 #ifdef RS_GLIDE3
