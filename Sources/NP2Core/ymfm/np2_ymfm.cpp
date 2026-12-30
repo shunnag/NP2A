@@ -167,13 +167,13 @@ template<> inline int32_t fm_operator<opna_registers>::compute_volume(uint32_t p
 
 // All OPN slots still clock SSG-EG and phase modulation every tick.
 // Static sustain and fully released envelopes have no further steps.
-template<> inline void fm_operator<opna_registers>::clock(uint32_t env_counter, int32_t lfo_raw_pm) {
+template<> inline void fm_operator<opna_registers>::clock(uint32_t env_counter, int32_t lfo_raw_pm, bool reverb) {
 	if (m_regs.op_ssg_eg_enable(m_opoffs)) clock_ssg_eg_state();
 	else m_ssg_direction = 0;
-	if ((env_counter & 3) == 0 &&
+	if ((env_counter & 3) == 0 && !m_env_hold &&
 	    !(m_env_state == EG_SUSTAIN && !m_cache.eg_rate[EG_SUSTAIN]) &&
 	    !(m_env_state == EG_RELEASE && m_env_attenuation == 0x3ff))
-		clock_envelope(env_counter >> 2);
+		clock_envelope(env_counter >> 2, reverb);
 	clock_phase(lfo_raw_pm);
 }
 
@@ -181,7 +181,8 @@ template<> inline void fm_operator<opna_registers>::clock(uint32_t env_counter, 
 template<> inline void fm_channel<opna_registers>::clock(uint32_t counter, int32_t pm) {
 	m_feedback[0] = m_feedback[1];
 	m_feedback[1] = m_feedback_in;
-	for (auto *op : m_op) op->clock(counter, pm);
+	static_assert(!opna_registers::EG_HAS_CHANNEL_REVERB);
+	for (auto *op : m_op) op->clock(counter, pm, false);
 }
 
 // The eight OPN algorithms only use outputs of earlier slots. Keep the
@@ -471,12 +472,17 @@ public:
 #ifndef NP2_YMFM_REFERENCE
 		const uint64_t total = fm.pending(count);
 		using P = Preparation<Engine>;
-		// A write can change phase increments, and a CSM key-off may be
-		// pending at the next periodic refresh. Let ymfm clock either one.
+		// A write can change phase increments. A CSM key-on also needs
+		// the next clock to release the key. Let ymfm handle both.
 		const bool refresh = !P::stable(this->m_fm, total);
 		uint32_t quiet = 0;
 		unsigned live = 0;
-		if (resting && !refresh) {
+		// Test register 21h can reset every slot before each phase step.
+		// Neither a skipped slot nor a block of steady tones does that.
+		const bool phase_reset = this->m_fm.regs().phase_reset();
+		if (phase_reset) {
+			resting = false;
+		} else if (resting && !refresh) {
 			quiet = Engine::ALL_CHANNELS;
 		} else {
 			if (count >= 16 && !(this->m_fm.*P::dirty) && !(refresh && this->m_fm.regs().csm()))
@@ -532,7 +538,7 @@ public:
 #endif
 			for (uint32_t i = 0; i < count;) {
 #ifndef NP2_YMFM_REFERENCE
-				if (ticks >= live && total - ticks >= Block::minimum) {
+				if (!phase_reset && ticks >= live && total - ticks >= Block::minimum) {
 					const unsigned frames = fm.window(Block::span, count - i);
 					const unsigned n = uint32_t(fm.pending(frames));
 					if (Block::generate(this->m_fm, buffer, n, Engine::ALL_CHANNELS ^ quiet, play)) {

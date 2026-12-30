@@ -403,47 +403,85 @@ void wake(np2_ymfm_model model, unsigned rate) {
 	}
 }
 
-// A Timer A CSM key-on lasts until the next prepare() sweep. With TL
-// high, the channel can appear silent while a key-off is still pending.
-// Saving, loading, and render block size must not move this edge.
+// A CSM key-on lasts one FM clock. Timer A start and overflow trigger
+// the same pulse. Setting CSM while the timer runs does not trigger it.
+// Check both sides of the pending key-off before the periodic prepare() sweep.
 void csm_clock(np2_ymfm_model model) {
 	Capture record{__func__, names[model], 41600};
-	for (unsigned level : {127, 0}) {
-		auto start = [&] {
-			auto d = device(model, 41600);
-			auto write = writer(d.get());
-			program(write, 3, 7, level);
-			for (unsigned ch = 0; ch < 3; ++ch) write(0x28, ch);
-			write(0x27, 0x85);
-			np2_ymfm_timer_a(d.get());
-			render(d.get(), 96);
-			return d;
-		};
-		auto single = start(), bulk = start(), saved = start(), loaded = device(model, 41600);
-		auto capture = save(saved.get());
-		REQUIRE(np2_ymfm_load(loaded.get(), capture.data(), uint32_t(capture.size())));
-		for (auto n : {256u, 8192u}) {
-			auto expected = render(single.get(), n, normal, 1);
-			const bool audible = level == 0 && model != NP2_YMF288;
-			REQUIRE((*std::max_element(expected.begin(), expected.end()) > 7000) == audible);
-			if (n == 8192)
-				REQUIRE(std::all_of(expected.end() - 128, expected.end(), [](int32_t v) { return !v; }));
-			REQUIRE(expected == render(bulk.get(), n, normal, n));
-			REQUIRE(expected == render(saved.get(), n, normal, 211));
-			REQUIRE(expected == render(loaded.get(), n, normal, 256));
-			record(expected);
+	constexpr unsigned frames = 2048;
+	enum Trigger { start, late, overflow };
+	auto setup = [&](Trigger trigger, int attack, int level, unsigned pre = 0) {
+		auto d = device(model, 41600);
+		auto write = writer(d.get());
+		program(write, 3, 7, level);
+		for (unsigned ch = 0; ch < 3; ++ch) {
+			write(0x28, ch);
+			write(0x5c + ch, attack);
 		}
-		auto state = save(single.get());
-		for (auto *d : {bulk.get(), saved.get(), loaded.get()}) REQUIRE(state == save(d));
-		record(state);
-		for (auto *d : {single.get(), bulk.get(), saved.get(), loaded.get()}) writer(d)(0x4e, 0);
-		auto expected = render(single.get(), 1200, normal, 1);
-		REQUIRE(std::all_of(expected.begin(), expected.end(), [](int32_t v) { return !v; }));
-		for (auto *d : {bulk.get(), saved.get(), loaded.get()}) REQUIRE(expected == render(d, 1200));
+		if (pre) render(d.get(), pre);
+		if (trigger != start) write(0x27, 0x05);
+		write(0x27, 0x85);
+		if (trigger == overflow) np2_ymfm_timer_a(d.get());
+		return d;
+	};
+	auto silent = [](const Audio &out) {
+		return std::all_of(out.begin(), out.end(), [](int32_t value) { return !value; });
+	};
+	for (auto trigger : {start, late, overflow}) {
+		// The YM2608 envelope does not advance on the CSM clock.
+		// Only an instant attack sounds. YMF288 has no CSM.
+		// Use the measured attack settings at each divider position.
+		// AR 30 reaches the instant rate here after key scaling.
+		for (unsigned pre : {0, 1, 2})
+			for (int attack : {24, 28})
+				REQUIRE(silent(render(setup(trigger, attack, 0, pre).get(), 512)));
+		REQUIRE(silent(render(setup(trigger, 31, 127).get(), 512)));
+		auto single = setup(trigger, 31, 0);
+		auto expected = render(single.get(), frames, normal, 1);
+		const bool audible = trigger != late && model != NP2_YMF288;
+		if (audible) {
+			REQUIRE(*std::max_element(expected.begin(), expected.end()) > 5000);
+			REQUIRE(std::all_of(expected.begin() + 2 * 256, expected.end(), [](int32_t v) { return !v; }));
+		} else {
+			REQUIRE(silent(expected));
+		}
+		REQUIRE(expected == render(setup(trigger, 30, 0).get(), frames));
+		if (trigger == overflow) REQUIRE(expected == render(setup(start, 31, 0).get(), frames));
 		record(expected);
+		auto state = save(single.get());
+		for (unsigned prefix : {0, 1, 2, 96}) {
+			auto saved = setup(trigger, 31, 0);
+			auto first = render(saved.get(), prefix);
+			REQUIRE(std::equal(first.begin(), first.end(), expected.begin()));
+			auto capture = save(saved.get());
+			auto loaded = device(model, 41600);
+			REQUIRE(np2_ymfm_load(loaded.get(), capture.data(), uint32_t(capture.size())));
+			for (auto *d : {saved.get(), loaded.get()}) {
+				auto rest = render(d, frames - prefix, normal, d == saved.get() ? frames : 211);
+				REQUIRE(std::equal(rest.begin(), rest.end(), expected.begin() + 2 * prefix));
+				REQUIRE(state == save(d));
+			}
+		}
+		record(state);
 	}
 }
 
+// A held phase reset applies on every clock, including quiet channels.
+// Releasing it must resume from the same phase for single and block calls.
+void opn_test_mode(np2_ymfm_model model) {
+	Capture record{__func__, names[model], 41600};
+	auto a = device(model, 41600), b = device(model, 41600);
+	for (auto *d : {a.get(), b.get()}) program(writer(d), 1, 7);
+	for (unsigned value : {0, 8, 0}) {
+		for (auto *d : {a.get(), b.get()}) writer(d)(0x21, value);
+		for (unsigned frames : {31, 4097}) {
+			auto expected = render(a.get(), frames, normal, 1);
+			REQUIRE(expected == render(b.get(), frames, normal, frames));
+			REQUIRE(save(a.get()) == save(b.get()));
+			record(expected);
+		}
+	}
+}
 
 // At 41,600 Hz a block of 3,072 frames advances 4,096 /6 FM clocks.
 // Compare long blocks and single samples on both sides of prepare(), with
@@ -1328,6 +1366,16 @@ void opl_parity() {
 	program_opl(write, 0);
 	compare(256);
 	compare(4097);
+	// Phase reset, EG bypass and EG reset can affect even released slots.
+	for (unsigned channels : {0, 1}) {
+		program_opl(write, channels);
+		for (unsigned test : {4, 1, 0x10, 0x15, 0}) {
+			write(1, test);
+			compare(17);
+			compare(4097);
+		}
+	}
+	a.reset(); b.reset();
 	program_opl(write, 18);
 	for (unsigned i = 0; i < 16; ++i) {
 		for (unsigned c = 0; c < 18; ++c) {
@@ -1511,6 +1559,7 @@ int main(int argc, char **argv) {
 	for (auto model : chips) {
 		register_state(model);
 		csm_clock(model);
+		opn_test_mode(model);
 	}
 	ssg_eg();
 	for (unsigned rate : {11025, 22050, 44100, 48000, 88200, 96000}) {

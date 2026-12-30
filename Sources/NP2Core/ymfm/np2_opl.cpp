@@ -28,7 +28,7 @@ void fm_operator<opl3_registers>::clock_keystate(uint32_t key) {
 
 #ifndef NP2_YMFM_REFERENCE
 template<> inline int32_t fm_operator<opl3_registers>::compute_volume(uint32_t phase, uint32_t am) const {
-	if (m_env_attenuation > EG_QUIET) return 0;
+	if (m_env_attenuation > EG_QUIET && !m_regs.eg_bypass()) return 0;
 	const auto wave = m_cache.waveform[phase & (opl3_registers::WAVEFORM_LENGTH - 1)];
 	return np2sound::levels.at(wave, envelope_attenuation(am));
 }
@@ -69,7 +69,9 @@ static uint32_t released(ymfm::ymf262::fm_engine &fm) {
 
 void opl_generate(ymfm::ymf262 &chip, ymfm::ymf262::output_data *out, uint32_t ticks) {
 #ifndef NP2_YMFM_REFERENCE
-	if (ticks >= 16) {
+	// Test modes can play released slots or reset phases on every tick.
+	const auto &regs = (chip.*OplAccess::engine).regs();
+	if (ticks >= 16 && !regs.phase_reset() && !regs.eg_bypass() && !regs.eg_level_reset()) {
 		// Run normal preparation (including OPL3 operator remapping,
 		// retriggers, key changes) and drain the two feedback registers.
 		chip.generate(out, 3);

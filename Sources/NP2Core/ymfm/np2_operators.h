@@ -77,6 +77,7 @@ struct opdata_cache
 	uint32_t eg_sustain;              // sustain level, shifted up to envelope values
 	uint8_t eg_rate[EG_STATES];       // envelope rate, including KSR
 	uint8_t eg_shift = 0;             // envelope shift amount
+	bool eg_reverb = false;           // true to use the reverb rate once the channel switches to it
 };
 
 
@@ -114,29 +115,48 @@ public:
 	// the following constants are uncommon:
 	//          bool DYNAMIC_OPS: True if ops/channel can be changed at runtime (OPL3+)
 	//       bool EG_HAS_DEPRESS: True if the chip has a DP ("depress"?) envelope stage (OPLL)
-	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ/OPZ)
+	//        bool EG_HAS_REVERB: True if the chip has a faux reverb envelope stage (OPQ)
+	// bool EG_HAS_CHANNEL_REVERB: True if one operator switches its channel to the reverb rates (OPZ)
 	//           bool EG_HAS_SSG: True if the chip has SSG envelope support (OPN)
+	//        bool EG_CSM_ATTACK: True if the envelope can attack on the sample of a CSM key on (OPM)
 	//     bool EG_LOW_PRECISION: True if the envelope has 7 bits of 0.375dB and is cut off near 48dB (OPLL)
 	//   bool EG_HAS_KEYON_RESET: True if a key on starts the attack from 0x280 unless the attack rate is 63 (OPZ)
 	//      bool MODULATOR_DELAY: True if the modulator is delayed by 1 sample (OPL pre-OPL3)
+	//      bool EG_BYPASS_QUIET: True if eg_bypass() also plays operators whose envelope has run out (OPL)
+	//       bool EG_OUTPUT_GATE: True if an operator whose envelope has run out is shut off at the output, not in the operator (OPL pre-OPL3)
+	//     uint32_t CYMBAL_PHASE: The phase of the top cymbal within each half of the waveform (OPL3+ differs)
+	//  uint32_t MODE_WRITE_DELAY: Master clocks before a mode register write takes effect
 	//
 	static constexpr bool DYNAMIC_OPS = false;
 	static constexpr bool EG_HAS_DEPRESS = false;
 	static constexpr bool EG_HAS_REVERB = false;
+	static constexpr bool EG_HAS_CHANNEL_REVERB = false;
 	static constexpr bool EG_HAS_SSG = false;
+	static constexpr bool EG_CSM_ATTACK = false;
 	static constexpr bool EG_LOW_PRECISION = false;
 	static constexpr bool EG_HAS_KEYON_RESET = false;
 	static constexpr bool MODULATOR_DELAY = false;
+	static constexpr bool EG_BYPASS_QUIET = false;
+	static constexpr bool EG_OUTPUT_GATE = false;
+	static constexpr uint32_t CYMBAL_PHASE = 0x100;
+	static constexpr uint32_t MODE_WRITE_DELAY = 0;
 
 	// system-wide register defaults
 	uint32_t status_mask() const                     { return 0; } // OPL only
 	uint32_t irq_reset() const                       { return 0; } // OPL only
+	uint32_t phase_reset() const                     { return 0; } // unknown on OPQ/OPX
+	uint32_t eg_bypass() const                       { return 0; } // OPL/OPLL only
+	uint32_t eg_level_reset() const                  { return 0; } // OPL3+ only
+	uint32_t eg_timer_hold() const                   { return 0; } // OPLL only
 	uint32_t noise_enable() const                    { return 0; } // OPM only
+	uint32_t timer_b_prescale() const                { return 16; } // 32 on OPP
 	uint32_t rhythm_enable() const                   { return 0; } // OPL only
 
 	// per-operator register defaults
 	uint32_t op_ssg_eg_enable(uint32_t opoffs) const { return 0; } // OPN(A) only
 	uint32_t op_ssg_eg_mode(uint32_t opoffs) const   { return 0; } // OPN(A) only
+	uint32_t op_reverb_level(uint32_t) const         { return 0; } // OPZ only
+	uint32_t op_phase_sync(uint32_t opoffs) const    { return 0; } // OPLL only
 
 protected:
 	// helper to encode four operator numbers into a 32-bit value in the
@@ -208,8 +228,17 @@ public:
 	// prepare prior to clocking
 	bool prepare();
 
+	// is a CSM key on pending, to be keyed off at the next prepare?
+	bool csm_keyon_live() const { return bitfield(m_keyon_live, KEYON_CSM) != 0; }
+
 	// master clocking function
-	void clock(uint32_t env_counter, int32_t lfo_raw_pm);
+	void clock(uint32_t env_counter, int32_t lfo_raw_pm, bool reverb);
+
+	// return true if the next prepare will key us on
+	bool keyon_pending() const { return m_keyon_live != 0 && m_key_state == 0; }
+
+	// return true if we are far enough down to switch our channel to the reverb rates
+	bool reverb_reached() const { return m_env_state != EG_ATTACK && uint32_t(m_env_attenuation >> m_cache.eg_shift) >= m_regs.op_reverb_level(m_opoffs); }
 
 	// return the current phase value
 	uint32_t phase() const { return m_phase >> 10; }
@@ -217,11 +246,24 @@ public:
 	// compute operator volume
 	int32_t compute_volume(uint32_t phase, uint32_t am_offset) const;
 
+	// return true if the output of this operator is shut off while a test bit bypasses
+	// the envelope; it still modulates
+	bool output_off() const
+	{
+		return RegisterType::EG_OUTPUT_GATE && m_regs.eg_bypass() && m_env_state != EG_ATTACK && m_env_attenuation >= 0x3f0;
+	}
+
 	// compute volume for the OPM noise channel
 	int32_t compute_noise_volume(uint32_t am_offset) const;
 
 	// key state control
 	void keyonoff(uint32_t on, keyon_type type);
+
+	// return true if a key on has started the attack since the last call
+	bool take_attack_started() { return std::exchange(m_attack_started, false); }
+
+	// reset the phase from outside, for operators with op_phase_sync()
+	void reset_phase() { m_phase = 0; }
 
 	// return a reference to our registers
 	RegisterType &regs() const { return m_regs; }
@@ -242,7 +284,8 @@ private:
 	// clock phases
 	void clock_keystate(uint32_t keystate);
 	void clock_ssg_eg_state();
-	void clock_envelope(uint32_t env_counter);
+	void clock_envelope(uint32_t env_counter, bool reverb);
+	void clock_envelope_opll(uint32_t env_counter); // OPLL only (ymfm_opl.cpp)
 	void clock_phase(int32_t lfo_raw_pm);
 
 	// return effective attenuation of the envelope
@@ -267,6 +310,8 @@ private:
 	uint8_t m_ssg_direction;               // SSG-EG direction, flipped by the alternating modes (bit 0)
 	uint8_t m_key_state;                   // current key state: on or off (bit 0)
 	uint8_t m_keyon_live;                  // live key on state (bit 0 = direct, bit 1 = rhythm, bit 2 = CSM)
+	bool m_env_hold;                       // don't clock the envelope on this sample (set by each prepare, not saved)
+	bool m_attack_started;                 // attack started by a key on (used within the sample, so not saved)
 	opdata_cache m_cache;                  // cached values for performance
 	RegisterType &m_regs;                  // direct reference to registers
 	fm_engine_base<RegisterType> &m_owner; // reference to the owning engine
@@ -312,6 +357,15 @@ public:
 	// prepare prior to clocking
 	bool prepare();
 
+	// is a CSM key on pending on any operator?
+	bool csm_keyon_live() const
+	{
+		for (auto op : m_op)
+			if (op != nullptr && op->csm_keyon_live())
+				return true;
+		return false;
+	}
+
 	// master clocking function
 	void clock(uint32_t env_counter, int32_t lfo_raw_pm);
 
@@ -334,6 +388,9 @@ public:
 
 	// return a reference to our registers
 	RegisterType &regs() const { return m_regs; }
+
+	// return the current phase of one of our operators
+	uint32_t op_phase(uint32_t index) const { return m_op[index]->phase(); }
 
 	// simple getters for debugging
 	fm_operator<RegisterType> *debug_operator(uint32_t index) const { return m_op[index]; }
@@ -363,6 +420,7 @@ private:
 	uint32_t m_choffs;                     // channel offset in registers
 	int16_t m_feedback[2];                 // feedback memory for operator 1
 	mutable int16_t m_feedback_in;         // next input value for op 1 feedback (set in output)
+	uint8_t m_reverb;                      // reverb rates in use: operators 1+2 (bit 0), 3+4 (bit 1); OPZ only
 	std::array<fm_operator<RegisterType> *, 4> m_op; // up to 4 operators
 	RegisterType &m_regs;                  // direct reference to registers
 	fm_engine_base<RegisterType> &m_owner; // reference to the owning engine
@@ -470,6 +528,9 @@ protected:
 
 	// update the state of the given timer
 	void update_timer(uint32_t which, uint32_t enable, int32_t delta_clocks);
+
+	// key on the channels that CSM mode triggers
+	void csm_keyon();
 
 	// internal state
 	ymfm_interface &m_intf;          // reference to the system interface
