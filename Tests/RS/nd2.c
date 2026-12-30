@@ -1296,6 +1296,67 @@ static void fp_rectangles(void)
     device.gpu = NULL;
 }
 
+static void depth_rectangles(void)
+{
+    enum { A = ND2_DD_FIRST + 16384, B = A + 8192, W = 12, H = 7, SIZE = 4096 };
+    ND2Rect q = {ND2_RECT_DEPTH, sizeof q, ND2_RECT_COPY, 16, W, H, 1,
+                 {B, 64, W, H, 0, 0}, {A, 60, W, H, 0, 0}};
+    assert(!device.gpu && rectangle(q) == ND2_INVALID);
+    device.gpu = calloc(1, ND2_GPU_BYTES);
+    assert(device.gpu && nd2_features5(get(ND2_GPU_FEATURES5), ND2_DEPTH_COPY));
+    uint8_t *src = (uint8_t *)pixels + A, *dst = (uint8_t *)pixels + B;
+    uint8_t original[SIZE], expected[SIZE];
+    for (unsigned i = 0; i < SIZE; ++i) original[i] = (uint8_t)(i*19 + i/47);
+    memcpy(src, original, SIZE);
+    for (unsigned bits = 16; bits <= 32; bits += 16)
+        for (unsigned n = 1; n <= 4; n *= 2)
+            for (unsigned padding = 0; padding < 4; ++padding) {
+                unsigned width = W*(bits/8);
+                q.bits = bits;
+                q.color = n;
+                q.source.pitch = width + (padding & 1 ? 12 : 0);
+                q.target.pitch = width + (padding & 2 ? 4 : 0);
+                device.written = 0;
+                device.texture_epoch = 7;
+                memset(dst, 0x6d, SIZE);
+                memset(expected, 0x6d, SIZE);
+                for (unsigned y = 0; y < H*n; ++y)
+                    memcpy(expected + y*q.target.pitch, original + y*q.source.pitch, width);
+                assert(rectangle(q) == ND2_OK && !device.dirty && !device.texture_epoch);
+                assert(device.written == B + (H*n-1)*q.target.pitch + width);
+                assert(!memcmp(dst, expected, SIZE) && !memcmp(src, original, SIZE));
+            }
+
+    // A bad last plane must not even change the first row.
+    memset(dst, 0x81, SIZE);
+    memset(expected, 0x81, SIZE);
+    device.texture_epoch = 7;
+    device.written = 0;
+#define BAD_DEPTH(field, value) do { ND2Rect bad = q; bad.field = (value); \
+        assert(rectangle(bad) == ND2_INVALID); } while (0)
+    BAD_DEPTH(operation, ND2_RECT_FILL); BAD_DEPTH(operation, ND2_RECT_LINEAR);
+    BAD_DEPTH(operation, ND2_RECT_PROBE); BAD_DEPTH(bits, 24); BAD_DEPTH(bits, 0);
+    BAD_DEPTH(color, 0); BAD_DEPTH(color, 3); BAD_DEPTH(color, ~0u);
+    BAD_DEPTH(width, W-1); BAD_DEPTH(height, H-1);
+    BAD_DEPTH(target.x, 1); BAD_DEPTH(source.y, 1);
+    BAD_DEPTH(target.width, W+1); BAD_DEPTH(source.height, H+1);
+    BAD_DEPTH(target.base, 0); BAD_DEPTH(source.base, 0);
+    BAD_DEPTH(source.base, B); BAD_DEPTH(target.base, A + 3*H*q.source.pitch);
+    BAD_DEPTH(target.pitch, 4); BAD_DEPTH(source.pitch, 4097);
+    BAD_DEPTH(target.base, ND2_DD_END - 3*H*q.target.pitch);
+    BAD_DEPTH(source.base, ND2_DD_END - 4*H*q.source.pitch + 4);
+    device.scan_base = B + 3*H*q.target.pitch;
+    assert(rectangle(q) == ND2_INVALID);
+    device.scan_base = A + 3*H*q.source.pitch;
+    BAD_DEPTH(target.base, ND2_DD_END - 4*H*q.target.pitch);
+    device.scan_base = 0;
+#undef BAD_DEPTH
+    assert(device.texture_epoch == 7 && !device.written && !device.dirty);
+    assert(!memcmp(dst, expected, SIZE) && !memcmp(src, original, SIZE));
+    free(device.gpu);
+    device.gpu = NULL;
+}
+
 static void dd_rectangles(unsigned bits)
 {
     unsigned bytes = bits / 8;
@@ -1310,6 +1371,7 @@ static void dd_rectangles(unsigned bits)
     dd_stretch(bits, ND2_RECT_YUY2);
     dd_stretch(bits, ND2_RECT_UYVY);
     fp_rectangles();
+    depth_rectangles();
     device.written = 0;
     enum { ROW = 96, ROWS = 16, N = ROW * ROWS };
     uint8_t reference[N], before[N];
@@ -1932,6 +1994,9 @@ static void linear_argb(void)
     assert(nd2_features5(get(ND2_GPU_FEATURES5), ND2_GLIDE_LFB32));
     assert(nd2_features5(get(ND2_GPU_FEATURES5), ND2_D24X4S4));
     assert(nd2_features5(get(ND2_GPU_FEATURES5), ND2_GLIDE_BIG));
+    assert(nd2_features5(get(ND2_GPU_FEATURES5), ND2_DEPTH_COPY));
+    assert(!nd2_features5(ND2_FEATURE_TAG4 | ND2_DEPTH_COPY, ND2_DEPTH_COPY));
+    assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_BIG, ND2_DEPTH_COPY));
     assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_D24X4S4, ND2_GLIDE_BIG));
     assert(!nd2_features5(ND2_FEATURE_TAG4 | ND2_GLIDE_BIG, ND2_GLIDE_BIG));
     assert(!nd2_features5(ND2_FEATURE_TAG5 | ND2_GLIDE_LFB32, ND2_D24X4S4));

@@ -849,6 +849,42 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q, unsig
 }
 
 // DirectDraw's display and off-screen surfaces share one local heap.
+// A depth surface has one plane per sample, without a resolved
+// colour page. Validate the whole allocation before copying any row.
+static bool depth_allocation(const ND2 *d, const ND2Plane *p, const ND2Rect *q,
+                             unsigned w, unsigned h, unsigned *end)
+{
+    if (p->base < ND2_DD_FIRST || p->width != q->width || p->height != q->height ||
+        !plane_bounds(d, p, q, w, h)) return false;
+    unsigned size = p->pitch * p->height * q->color;
+    if (size > ND2_DD_END - p->base) return false;
+    *end = p->base + size;
+    unsigned visible = w*h*(d->state.active == ND2_RGB565 ? 2 : 4);
+    return *end <= d->scan_base || p->base >= d->scan_base + visible;
+}
+
+static unsigned depth_copy(ND2 *d, const ND2Rect *q, unsigned w, unsigned h)
+{
+    if (!d->gpu || q->operation != ND2_RECT_COPY || (q->bits != 16 && q->bits != 32) ||
+        (q->color != 1 && q->color != 2 && q->color != 4)) return INVALID;
+    ND2Plane src = q->source, dst = q->target;
+    unsigned fromEnd, toEnd;
+    if (!depth_allocation(d, &src, q, w, h, &fromEnd) ||
+        !depth_allocation(d, &dst, q, w, h, &toEnd) ||
+        (src.base < toEnd && dst.base < fromEnd)) return INVALID;
+    // Depth and stencil fields are opaque. Never copy the row padding.
+    unsigned rows = q->height * q->color, bytes = q->width * (q->bits / 8);
+    uint8_t *ram = (uint8_t *)d->pixels;
+    if (src.pitch == bytes && dst.pitch == bytes)
+        memcpy(ram + dst.base, ram + src.base, rows * bytes);
+    else for (unsigned y = 0; y < rows; ++y)
+        memcpy(ram + dst.base + y*dst.pitch, ram + src.base + y*src.pitch, bytes);
+    unsigned end = toEnd - dst.pitch + bytes;
+    if (end > d->written) d->written = end;
+    d->texture_epoch = 0;
+    return OK;
+}
+
 // Validate the whole request before writing. Distinct allocations must
 // not alias, but a scroll within a single surface is well-defined.
 static unsigned dd_rectangle(ND2 *d)
@@ -859,6 +895,7 @@ static unsigned dd_rectangle(ND2 *d)
     if (!nd2_paged(d->state.active) && (w != 1024 || h != 768)) return UNSUPPORTED;
     ND2Rect q;
     if (!nd2_request(d, &q, sizeof q) || q.size != sizeof q) return INVALID;
+    if (q.version == ND2_RECT_DEPTH) return depth_copy(d, &q, w, h);
     bool fp = q.version == ND2_RECT_FLOAT;
     bool yuv = nd2_rect_yuv(q.version);
     if (yuv) {
@@ -1159,7 +1196,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
                                           ND2_COORD_WRAP | ND2_COORD_WRAP_SM3 | ND2_GLIDE_COMBINE |
                                           ND2_FIXED8 | ND2_TEXTURE_422 | ND2_PACKED_RGB | ND2_SRGB_CHANNELS |
                                           ND2_FRONT_8888 | ND2_GLIDE_Z24 | ND2_GLIDE_PREFOG |
-                                          ND2_GLIDE_LFB32 | ND2_D24X4S4 | ND2_GLIDE_BIG : 0;
+                                          ND2_GLIDE_LFB32 | ND2_D24X4S4 | ND2_GLIDE_BIG |
+                                          ND2_DEPTH_COPY : 0;
     case ND2_GPU_FEATURES4:
         return d->gpu ? ND2_FEATURE_TAG4 | ND2_GLIDE_AUX_ALPHA | ND2_MATRIX_PALETTE |
                         ND2_VERTEX_TWEEN | ND2_TEXTURE_BLEND | ND2_TEXTURE_INPUTS |

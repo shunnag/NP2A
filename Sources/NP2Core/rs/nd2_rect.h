@@ -9,6 +9,9 @@ enum {
     // Local floating-point surfaces only. bits is an RS8 format ID,
     // and FILL carries the original D3DCOLOR independent of scanout.
     ND2_RECT_FLOAT = 0x10001,
+    // Local depth copy only. bits is 16 or 32 regardless of scanout.
+    // color is the number of consecutive sample planes (1, 2 or 4).
+    ND2_RECT_DEPTH = 0x10002,
     // Input FOURCC identifies a packed 4:2:2 source. The destination
     // remains RGB and bits always describes the output pixel.
     ND2_RECT_YUY2 = 0x32595559, ND2_RECT_UYVY = 0x59565955,
