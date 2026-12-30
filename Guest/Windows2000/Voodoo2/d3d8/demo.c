@@ -47,6 +47,11 @@ static const char *operation;
 static const DWORD exact_rgb[IMAGES] = {0x123456, 0xabcde1, 0x987654, 0x030507, 0x81d435, 0xfaf4f8};
 static BOOL exact_color, skin, state_test, keep_test;
 static BOOL buffered, small, transform, dual, effects, triple, compressed, software, large_map, color_only;
+#ifdef RS8_DDI9
+static BOOL dxt_tail;
+#else
+enum { dxt_tail = FALSE };
+#endif
 static HWND window;
 static IDirect3DDevice8 *dev;
 static IDirect3DTexture8 *images[IMAGES];
@@ -316,6 +321,8 @@ static BOOL tile(unsigned n, unsigned level, BOOL behind)
         p->color = 0xffffffff;
         float scale = level == 0 ? .5f : level == 1 ? 1.f : 2.f;
         if (dynamic_test) scale = 1.f;
+        // Across a 64-pixel tile this picks levels 7, 8 and 10 of the long axis.
+        if (dxt_tail) scale = !level ? 8.f : level == 1 ? 16.f : 64.f;
         if (edge_test) scale = level == 0 ? 1.f / 64 : level == 1 ? 32.f : 64.f;
         if (lod_test && !level) scale = .125f; // 128 texels / 64 pixels at 1/8 scale, LOD -2
         p->u = (aniso_test ? (aniso16 ? 8.f : 4.f) : scale) * x / SIDE;
@@ -503,6 +510,11 @@ static BOOL pixels(unsigned level)
         for (unsigned y = 0; y < 64; ++y) {
             const BYTE *row = (BYTE *)rect.pBits + (top(n) + y) * rect.Pitch;
             for (unsigned x = left(n); x < left(n) + 64; ++x) {
+                if (dxt_tail && !level && !transparent(n, level)) {
+                    // Both blocks of 8x2, and both rows of blocks of 2x8.
+                    unsigned along = n & 1 ? y : x - left(n);
+                    expected = colors[(n + ((along & 4) ? 3 : 0)) % IMAGES];
+                }
                 if (dynamic_test) {
                     BOOL inside = x - left(n) - 16 < 32 && y - 16 < 32;
                     expected = colors[(n + level + (inside ? 0 : 3)) % IMAGES];
@@ -818,6 +830,11 @@ void start(void)
     software = software || !lstrcmpiA(name, "swpolygon") || !lstrcmpiA(name, "swlines") || !lstrcmpiA(name, "swfog") || !lstrcmpiA(name, "swlockz") || !lstrcmpiA(name, "swdynamic");
     software = software || !lstrcmpiA(name, "swd24x8") || !lstrcmpiA(name, "swpalette") || !lstrcmpiA(name, "swtween");
     software = software || !lstrcmpiA(name, "swtexblend") || !lstrcmpiA(name, "swtexargs") || !lstrcmpiA(name, "swpremod");
+#ifdef RS8_DDI9
+    software = software || !lstrcmpiA(name, "swdxttail");
+    dxt_tail = !lstrcmpiA(name, "dxttail") || !lstrcmpiA(name, "swdxttail");
+    compressed |= dxt_tail;
+#endif
     mode = software ? name + 2 : name;
     channel_test = !lstrcmpiA(mode, "channels");
     lod_test = !lstrcmpiA(mode, "lod");
@@ -917,6 +934,7 @@ void start(void)
                       state_test ? "All, vertex, pixel and recorded state blocks" :
                       pixel_program ? (buffered ? "vs_1_1 + ps_1_1, VB/IB" : "vs_1_1 + ps_1_1, UP") :
                       programmable ? (buffered ? "vs_1_1, VB and IB" : "vs_1_1, user vertices") :
+                      dxt_tail ? "DXT1-5, rectangular levels 7, 8 and 10" :
                       compressed ? "DXT1-5, alpha test, 3 mip levels" :
                       buffered ? "System memory VB and IB with offsets" :
                       exact_color ? "X8R8G8B8 exact color and RGB565" :

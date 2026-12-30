@@ -1962,6 +1962,9 @@ with TemporaryDirectory() as folder:
     dynamic = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder,
                                "--rsdx8-dynamic", "--rsdx8-sw"])
     assert dynamic.rsdx8_mode == "dynamic" and dynamic.rsdx8_sw
+    tail = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder,
+                           "--rsdx8-dxttail", "--rsdx8-sw"])
+    assert tail.rsdx8_mode == "dxttail" and tail.rsdx8_sw
     scan8 = app["options"]([*base_args, "--rsdx8-fd", "13900", "--llvm-mingw", folder, "--rsdx8-scanout"])
     assert scan8.rsdx8_mode == "scanout"
     for version in ("3", "21"):
@@ -2197,6 +2200,7 @@ with TemporaryDirectory() as folder:
         (["--keys", "12500:return+4"], b"--keys requires"),
         (["--rsdx8-keep"], b"no Direct3D 8 scene"),
         (["--rsdx8-dynamic"], b"no Direct3D 8 scene"),
+        (["--rsdx8-dxttail"], b"no Direct3D 8 scene"),
         (["--rsdx8-aa"], b"no Direct3D 8 scene"),
         (["--rsdx8-chain"], b"no Direct3D 8 scene"),
         (["--rsdx8-modes"], b"no Direct3D 8 scene"),
