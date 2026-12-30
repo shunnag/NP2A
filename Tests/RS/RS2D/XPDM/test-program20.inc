@@ -128,13 +128,23 @@ static void vs_rounding(void)
 {
     enum { pos=0xc00f0000u, uv=0xe00f0000u, v=0x90e40000u, c=0xa0e40000u };
     const float hi = 1.f + 0x1p-13f, lo = 1.f - 0x1p-13f;
-    const struct { unsigned op; RS8Vec a, b; } cases[] = {
-        {4, {hi, 0, 0, 1}, {lo, 0, 0, 0}},
-        {8, {-1, hi, 0, 1}, {1, lo, 0, 0}},
-        {8, {hi, -1, 0, 1}, {lo, 1, 0, 0}},
-        {8, {0, -1, hi, 1}, {0, 1, lo, 0}},
-        {9, {0, 0, -1, hi}, {0, 0, 1, lo}},
-        {20, {0, 0, -1, hi}, {0, 0, 1, lo}}
+    const struct { unsigned op; RS8Vec a, b; float result; } cases[] = {
+        {4, {hi, 0, 0, 1}, {lo, 0, 0, 0}, 0},
+        {8, {-1, hi, 0, 1}, {1, lo, 0, 0}, 0},
+        {8, {hi, -1, 0, 1}, {lo, 1, 0, 0}, 0},
+        {8, {0, -1, hi, 1}, {0, 1, lo, 0}, 0},
+        {9, {0, 0, -1, hi}, {0, 0, 1, lo}, 0},
+        {20, {0, 0, -1, hi}, {0, 0, 1, lo}, 0},
+        // D3D8 ProcessVertices (vs_1_1, software) rounds after each
+        // addition. Pairwise sums and wider accumulation differ here.
+        {8,  {0x1p26f, -0x1p26f, 1, 2}, {1, 1, 1, 1}, 1},
+        {9,  {0x1p26f, -0x1p26f, 1, 2}, {1, 1, 1, 1}, 3},
+        {20, {0x1p26f, -0x1p26f, 1, 2}, {1, 1, 1, 1}, 3},
+        {8,  {0x1p26f, 1, -0x1p26f, 2}, {1, 1, 1, 1}, 0},
+        {9,  {0x1p26f, 1, -0x1p26f, 2}, {1, 1, 1, 1}, 2},
+        {20, {0x1p26f, 1, -0x1p26f, 2}, {1, 1, 1, 1}, 2},
+        {9,  {1, 2, -0x1p26f, 0x1p26f}, {1, 1, 1, 1}, 4},
+        {20, {1, 2, -0x1p26f, 0x1p26f}, {1, 1, 1, 1}, 4}
     };
     for (unsigned i = 0; i < sizeof cases / sizeof *cases; ++i) {
         unsigned op = cases[i].op;
@@ -145,7 +155,7 @@ static void vs_rounding(void)
         vs.c[1] = (RS8Vec)-1.f;
         assert(rs8_vs_compile(&vs, &fn, 16));
         assert(rs8_vs_run(&vs, (const uint8_t *)&cases[i].a, &clip, false));
-        assert(clip.uv.x == 0);
+        assert(clip.uv.x == cases[i].result);
 
         RS8VS20 s = {0};
         unsigned count = rs8_vs20_sources(op);
@@ -155,7 +165,7 @@ static void vs_rounding(void)
         assert(rs8_vs20_decode(&s.program, words, count+5, 1));
         RS8Vec r[RS8_VS_ADDR] = {0};
         r[RS8_VS_V] = cases[i].a;
-        assert(rs8_vs20_run(&s, r) && r[RS8_VS_UV].x == 0);
+        assert(rs8_vs20_run(&s, r) && r[RS8_VS_UV].x == cases[i].result);
     }
 }
 
