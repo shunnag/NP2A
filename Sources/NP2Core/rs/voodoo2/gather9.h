@@ -26,7 +26,7 @@ static bool rs8_gather_open(RS8Reader *r, const RS8Packet *q)
     RS8Gather *g = &r->gather;
     if (!request.gpu || !(q->vertices >> 31) || !rs8_vertex_range(q) ||
         !q->stride || q->stride > RS8_MAX_STRIDE || q->bytes % q->stride ||
-        !q->bytes || q->bytes / q->stride > RS8_MAX_VERTICES ||
+        !q->bytes || !rs8_index_span(q) ||
         !nd2_request(&request, g, sizeof *g)) {
         g->count = 0;
         return false;

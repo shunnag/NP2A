@@ -115,7 +115,7 @@ static inline bool nd2_features5(uint32_t value, uint32_t bits)
     return (value & 0xffff0000u) == ND2_FEATURE_TAG5 && (value & bits) == bits;
 }
 
-enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1, ND2_QUERY_TIME = 2 };
+enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1, ND2_QUERY_TIME = 2, ND2_INDEX32 = 4 };
 
 static inline bool nd2_features6(uint32_t value, uint32_t bits)
 {

@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.107の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.108の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1701,6 +1701,31 @@ DDI 9 で追加の頂点形式が使えるときに `D3DDEVCAPS2_VERTEXELEMENTSC
 Mac で取得した最終画面の 786,432 画素が一致し、描画拒否、再実行、フレーム落ちは 0 件でした。
 通常速度の消音試験で音声バッファ不足は、頂点処理をハードウェア、ソフトウェアの順に試して、
 Metal が 1 件と 5 件、CPU が 42 件と 73 件でした。
+
+### 0.8.108 の 32 ビットインデックス
+
+DDI 9 版のドライバと対応する Mac 版を組み合わせると、Direct3D 9 の
+[`MaxVertexIndex`](https://learn.microsoft.com/en-us/windows/win32/api/d3d9caps/ns-d3d9caps-d3dcaps9)
+は 262,143 になります。以前の Mac 版、以前のドライバ、DDI 8 版では 65,535 のままです。
+1 回に描けるプリミティブの上限は 65,535 個です。
+
+[Windows 側](../../Tests/RS/RS2D/XPDM/streams8.inc)は
+[`SETINDICES`](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_dp2setindices)
+で指定された 2 バイトまたは 4 バイトの幅でインデックスバッファを読みます。
+[Mac 側](../../Sources/NP2Core/rs/voodoo2/draw8.h)は、線と三角形が参照する頂点番号を
+32 ビットのまま指定範囲と照合します。離れた頂点を使う[メッシュ](../../Sources/NP2Core/rs/voodoo2/mesh8.h)では
+参照した順にデータを詰め、作業領域に入りきらない場合は通常の頂点変換に戻ります。
+
+[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/index32.inc)は
+`A:\RSDX9 /index32` と `A:\RSDX9 /index32sw` で実行できます。
+頂点番号 0・65,535・65,536・65,537 から四角形を描き、負の基準位置で 262,140～262,143 も試します。
+640×480 では三角形リスト、800×600 ではストリップ、1024×768 ではファンを使います。
+各解像度の 16 ビットと 32 ビットで計 24 画面を描き、デバイスを 5 回再設定します。
+Windows 2000 上ではハードウェア・ソフトウェア両方の頂点処理で各 393,216 画素が一致しました。
+
+通常版の検査には `--rsdx9-fd 16100 --rsdx9-index32` を指定し、
+ソフトウェア頂点処理には `--rsdx9-sw` も指定します。
+Mac 側では最後の画面の背景を含む 786,432 画素を調べます。
 
 ### 0.8.52 のインスタンス描画
 

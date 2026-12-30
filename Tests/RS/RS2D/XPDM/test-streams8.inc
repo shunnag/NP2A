@@ -174,6 +174,38 @@ static void stream_draws(void)
     assert(!TOKEN(0x10031, 0, vb, RS8_MAX_STRIDE + 1));
     assert(!TOKEN(0x10033, ib, 4));
     assert(pushes == before && TOKEN(0x10038, 0));
+#ifdef RS_XPDM_INDEX32
+    f.index32 = TRUE;
+    assert(TOKEN(0x10033, ib, 4));
+    assert(!TOKEN(0x10033, ib, 3));
+    assert(TOKEN(0x10035, 4, 0u - 70000, 70003, 25, 102, n));
+    assert(sent.vertices == va + 3*pitch && sent.bytes == 25*pitch);
+    assert(sent.indices == ia + 408 && sent.index_bytes == n*12 && sent.step == 12);
+    assert(q->start == 0u - 70003 && q->index_stride == 12);
+    assert(TOKEN(0x1003c, 4, 0u - 70000*pitch, 70003, 25, 409, n));
+    assert(sent.vertices == va + 3*pitch && sent.indices == ia + 409 && sent.index_bytes == n*12);
+    for (DWORD kind = 5; kind <= 6; ++kind) {
+        assert(TOKEN(0x10035, kind, 0, 7, 25, 12, n));
+        assert(sent.indices == ia+48 && sent.step == 4 && sent.index_bytes == (n+2)*4);
+    }
+    f.lines = TRUE;
+    assert(TOKEN(0x10035, 2, 0, 7, 25, 12, n));
+    assert(sent.indices == ia+48 && sent.step == 8 && sent.index_bytes == n*8);
+    assert(TOKEN(0x1003c, 3, 0, 7, 25, 13, n));
+    assert(sent.indices == ia+13 && sent.step == 4 && sent.index_bytes == (n+1)*4);
+    f.lines = FALSE;
+    DWORD high = RS8_INDEX32_VERTICES - 25;
+    assert(TOKEN(0x10035, 4, 0u - high, high, 25, 0, n));
+    assert(sent.vertices == va && sent.start == 0u - high);
+    unsigned wide_before = pushes;
+    assert(!TOKEN(0x10035, 4, 0u - high, high, 26, 0, n));
+    assert(!TOKEN(0x10035, 4, 0u - high - 1, high, 25, 0, n));
+    assert(!TOKEN(0x10035, 4, 0, 0, 25, 0x40000000u, n));
+    assert(!TOKEN(0x1003c, 4, 0, 0, 25, 2376 - n*12 + 1, n));
+    f.index32 = FALSE;
+    assert(!TOKEN(0x10035, 4, 0, 0, 25, 0, n) && pushes == wide_before);
+    assert(TOKEN(0x10033, ib, 2));
+#endif
     assert(TOKEN(0x10035, 4, 0, 0, 1, 1188 - n * 3, n));
     assert(TOKEN(0x10034, 4, 39936 / pitch - 3 * n, n));
     // Release of the previous allocation cannot remove its replacement.

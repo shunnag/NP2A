@@ -193,6 +193,35 @@ static uint16_t rs8_index16(const uint8_t *p)
     return n;
 }
 
+static unsigned rs8_index32(const uint8_t *p)
+{
+    uint32_t n;
+    memcpy(&n, p, 4);
+    return n;
+}
+
+// Each topology has a distinct stride for DWORD indices. In particular
+// an eight-byte triangle is still three WORDs and the old edge flags.
+static inline bool rs8_wide_indices(const RS8Packet *q)
+{
+    if (!q->indices) return false;
+    if (q->primitive == RS8_SINGLE) return q->index_stride == 12;
+    if (q->primitive == RS8_LINES || q->primitive == RS8_LINES_LAST) return q->index_stride == 8;
+    return q->index_stride == 4;
+}
+
+// The DP2 stream starts at MinIndex. Subtract that minimum by unsigned
+// addition. Reject positive biases for DWORDs so a large index cannot
+// wrap into the referenced span. WORDs also accept the old base offsets.
+static bool rs8_index_span(const RS8Packet *q)
+{
+    unsigned count = q->bytes / q->stride;
+    if (rs8_wide_indices(q))
+        return count <= RS8_INDEX32_VERTICES && 0u - q->start <= RS8_INDEX32_VERTICES - count;
+    return count <= RS8_MAX_VERTICES &&
+           (q->start <= 65535 || (q->indices && q->start >= 0u - 65535u));
+}
+
 // The runtime often reuses a large vertex buffer for many small draws.
 // Keep a translation only while the current CPU is in this synchronous
 // call. A vertex crossing a page must be copied from two validated pages.
@@ -498,8 +527,11 @@ static bool rs8_face(const RS8Packet *q, RS8Vertex *v, unsigned *budget, bool *k
 // Both transformed and object-space draws use the same DP2 order.
 static unsigned rs8_vertex_index(const RS8Packet *q, const uint8_t *ix, unsigned j, unsigned i)
 {
-    if (q->primitive == RS8_SINGLE)
-        return q->start + (ix ? rs8_index16(ix + q->index_stride * j + 2 * i) : 3 * j + i);
+    if (q->primitive == RS8_SINGLE) {
+        if (!ix) return q->start + 3*j + i;
+        const uint8_t *p = ix + q->index_stride * j;
+        return q->start + (q->index_stride == 12 ? rs8_index32(p + 4*i) : rs8_index16(p + 2*i));
+    }
     // Preserve the established order for smooth shading. Flat
     // shading takes the colour from the leading strip vertex or
     // the first outer fan vertex, even when clipping removes it.
@@ -508,24 +540,21 @@ static unsigned rs8_vertex_index(const RS8Packet *q, const uint8_t *ix, unsigned
         if (q->primitive == RS8_FAN) n = i == 2 ? 0 : j + 1 + i;
         else n = j + (i && (j & 1) ? 3 - i : i);
     } else n = q->primitive == RS8_FAN ? (i ? j + i : 0) : j + (i < 2 ? (i ^ (j & 1)) : 2);
-    return q->start + (ix ? rs8_index16(ix + 2 * n) : n);
+    if (!ix) return q->start + n;
+    return q->start + (q->index_stride == 4 ? rs8_index32(ix + 4*n) : rs8_index16(ix + 2*n));
 }
 
 static bool rs8_input(const ND2 *d, const RS8Packet *q, unsigned stride, unsigned *size)
 {
     bool list = q->primitive == RS8_SINGLE;
-    // An indexed DDI8 stream starts at the first pinned vertex. Its
-    // WORD indices are relative to a possibly earlier base. A negative
-    // bias is encoded modulo 2^32 and bounded by the largest WORD index.
-    // An index below the minimum will remain out of range after addition.
-    if (q->start > 65535 && (!q->indices || q->start < 0u - 65535u)) return false;
     if (stride != q->stride || !stride || stride > RS8_MAX_STRIDE || !d->page ||
-        !rs8_vertex_range(q) || q->bytes < stride || q->bytes % stride ||
-        q->bytes > RS8_MAX_VERTICES * stride ||
+        !rs8_vertex_range(q) || q->bytes < stride || q->bytes % stride || !rs8_index_span(q) ||
         q->count > RS8_MAX_PRIMITIVES || !q->count ||
-        q->primitive < RS8_SINGLE || q->primitive > RS8_FAN ||
-        (q->indices ? list ? q->index_stride != 6 && q->index_stride != 8 : q->index_stride != 2
-                    : q->index_stride != 0)) return false;
+        q->primitive < RS8_SINGLE || q->primitive > RS8_FAN) return false;
+    if (rs8_wide_indices(q)) {
+        if (!d->gpu) return false;
+    } else if (q->indices ? list ? q->index_stride != 6 && q->index_stride != 8 : q->index_stride != 2
+                          : q->index_stride != 0) return false;
     *size = q->index_stride * (q->count + (list ? 0 : 2));
     return *size <= RS8_MAX_INDICES;
 }

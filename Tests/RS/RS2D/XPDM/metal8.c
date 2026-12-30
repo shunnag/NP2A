@@ -1824,6 +1824,9 @@ int main(void)
     puts("RS-GPU D24S8 mask, alpha, wrap, saturation, discard and Z writes exact on Metal and replay");
     metal_eye_depth(false);
     metal_eye_depth(true);
+    for (unsigned mask = 0; mask < 8; ++mask)
+        mesh_index32(mask & 1, mask & 2, mask & 4);
+    puts("RS-GPU DWORD indices 0..262143, sparse VB and gather, 131072 pixels exact on Metal and replay");
     mesh_camera_edges(false, false);
     mesh_camera_edges(true, false);
     mesh_camera_edges(false, true);

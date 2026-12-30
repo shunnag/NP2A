@@ -144,14 +144,18 @@ def d3d9_pixels(software):
 
     # With an older guest command a /timestamp switch could be ignored.
     stamped = [row.replace(bytes.fromhex("403020"), bytes.fromhex("705030")) for row in rows]
-    check(stamped, software, timestamp=True)
-    for image, stamped_mode in ((rows, True), (stamped, False)):
-        try:
-            check(image, software, timestamp=stamped_mode)
-        except SystemExit:
-            pass
-        else:
-            raise AssertionError("incorrect timestamp background accepted")
+    wide = [row.replace(bytes.fromhex("403020"), bytes.fromhex("306050")) for row in rows]
+    for image, mode in ((rows, {}), (stamped, {"timestamp": True}), (wide, {"index32": True})):
+        check(image, software, **mode)
+        for other in (rows, stamped, wide):
+            if image is other:
+                continue
+            try:
+                check(other, software, **mode)
+            except SystemExit:
+                pass
+            else:
+                raise AssertionError("incorrect D3D9 background accepted")
 
     check = app["check_zcopy_rows"]
     blue = bytes.fromhex("ff0000")
@@ -364,12 +368,13 @@ with TemporaryDirectory() as folder:
             (path / "log").write_text(f"RS8 ends={24+de} draws={48+dd} batches={48 if gpu else 0} "
                                       f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
                                       "replays=0 replayed=0 refused=0\n")
-            try:
-                app["check_raster"](path, 0, renderer, d3d9=True, timestamp=True)
-            except SystemExit as error:
-                assert (de or dd or df) and "Incomplete" in str(error)
-            else:
-                assert not (de or dd or df)
+            for mode in ("timestamp", "index32"):
+                try:
+                    app["check_raster"](path, 0, renderer, d3d9=True, **{mode: True})
+                except SystemExit as error:
+                    assert (de or dd or df) and "Incomplete" in str(error)
+                else:
+                    assert not (de or dd or df)
     for renderer in ("metal", "cpu"):
         for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
             gpu = renderer == "metal"
@@ -1633,6 +1638,9 @@ with TemporaryDirectory() as folder:
     stamp = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                            "--rsdx9-timestamp", "--rsdx9-sw"])
     assert stamp.rsdx9_mode == "timestamp" and stamp.rsdx9_sw and not stamp.rsdx9_aa
+    wide = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                          "--rsdx9-index32", "--rsdx9-sw"])
+    assert wide.rsdx9_mode == "index32" and wide.rsdx9_sw and not wide.rsdx9_aa
     square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-square", "--rsdx9-sw"])
     assert square.rsdx9_mode == "square" and square.rsdx9_sw and not square.rsdx9_aa
@@ -2194,6 +2202,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx8-modes"], b"no Direct3D 8 scene"),
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
         (["--rsdx9-timestamp", "--rsdx9-square"], b"without other Direct3D 9 scenes"),
+        (["--rsdx9-timestamp", "--rsdx9-index32"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-square", "--rsdx9-rtmip"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),

@@ -683,7 +683,9 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     ND2Rect rect = {.version = ND2_RECT_VERSION, .size = sizeof rect, .operation = ND2_RECT_PROBE};
     p->ddi9 = shaders && packet8(p->registers, RS8_COMMAND, &probe) &&
               packet8(p->registers, ND2_RECT, &rect);
-    p->tall_targets = p->ddi9 && nd2_features6(p->registers[ND2_GPU_FEATURES6 / 4], ND2_TALL_TARGETS);
+    DWORD features6 = p->registers[ND2_GPU_FEATURES6 / 4];
+    p->tall_targets = p->ddi9 && nd2_features6(features6, ND2_TALL_TARGETS);
+    p->index32 = p->ddi9 && nd2_features6(features6, ND2_INDEX32);
     shaders = p->ddi9;
 #endif
     // Shader model 1.x uses the same DP2 create and draw packets on

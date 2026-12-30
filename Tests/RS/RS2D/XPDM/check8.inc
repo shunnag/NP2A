@@ -679,6 +679,84 @@ static void screen_sets8(void)
     free(m);
 }
 
+// Read the largest legal draw across page boundaries. The raw DWORDs
+// start unaligned and extend beyond the largest old WORD list.
+static void dword_indices(void)
+{
+    LongStream *m = calloc(1, sizeof *m);
+    assert(m);
+    uint16_t plane = 0;
+    ND2 d = {.context = m, .page = long_page, .gpu = &plane};
+    const float v[3][4] = {{0,0,0,1}, {8,0,0,1}, {8,8,0,1}};
+    memcpy(m->vertices, v, sizeof v);
+    RS8Layer next = {0};
+    unsigned size;
+    RS8Packet q = {.width = 8, .height = 8, .fvf = 4, .stride = 16,
+                   .vertices = 0x4000, .bytes = sizeof v, .count = RS8_MAX_PRIMITIVES,
+                   .indices = 0x10003, .index_stride = 12, .primitive = RS8_SINGLE,
+                   .style = {.cull = 1, .shade = 2}};
+    assert(rs8_input(&d, &q, 16, &size) && size == 12*65535);
+    m->last = (q.indices + size - 1) & ~(ND2_PAGE - 1u);
+    BYTE *end = m->index + 3 + size - 12;
+    uint32_t last[] = {0,1,2};
+    memcpy(end, last, sizeof last);
+    RS8Packet copy = q;
+    RS8Vertex *out = rs8_vertices(&d, &copy, &next, NULL, NULL);
+    assert(out && copy.count == 1 && out[1].x == 8 && out[2].y == 8);
+    free(out);
+    m->last -= ND2_PAGE;
+    assert(!rs8_vertices(&d, &q, &next, NULL, NULL));
+    m->last += ND2_PAGE;
+    last[2] = 65538;
+    memcpy(end, last, sizeof last);
+    assert(!rs8_vertices(&d, &q, &next, NULL, NULL));
+
+    // The unsigned subtraction is valid only for the declared minimum.
+    unsigned lo = RS8_INDEX32_VERTICES - 3;
+    uint32_t ib[] = {lo,lo+1,lo+2,lo};
+    q.count = 1;
+    q.start = 0u - lo;
+    memcpy(m->index + 3, ib, sizeof ib);
+    out = rs8_vertices(&d, &q, &next, NULL, NULL);
+    assert(out && q.count == 1 && out[1].x == 8 && out[2].y == 8);
+    free(out);
+    q.bytes += 16;
+    assert(!rs8_input(&d, &q, 16, &size));
+    q.bytes -= 16;
+    q.start = 1;
+    assert(!rs8_input(&d, &q, 16, &size));
+    q.start = 0u - lo;
+    ib[2] = lo - 1;
+    memcpy(m->index + 3, ib, sizeof ib);
+    assert(!rs8_vertices(&d, &q, &next, NULL, NULL));
+    ib[2] = UINT32_MAX;
+    memcpy(m->index + 3, ib, sizeof ib);
+    assert(!rs8_vertices(&d, &q, &next, NULL, NULL));
+    q.count = 2;
+    q.index_stride = 4;
+    ib[2] = lo + 2;
+    const BYTE *raw = m->index + 3;
+    memcpy(m->index + 3, ib, sizeof ib);
+    for (unsigned flat = 0; flat < 2; ++flat) {
+        q.style.shade = flat ? 1 : 2;
+        q.primitive = RS8_STRIP;
+        assert(rs8_input(&d, &q, 16, &size) && size == 16);
+        assert(rs8_vertex_index(&q, raw, 1, 0) == (flat ? 1u : 2u));
+        q.primitive = RS8_FAN;
+        assert(rs8_input(&d, &q, 16, &size) && size == 16);
+        assert(rs8_vertex_index(&q, raw, 1, 0) == (flat ? 2u : 0u));
+    }
+    q.primitive = RS8_LINE_STRIP;
+    assert(rs8_line_range(&q));
+    q.primitive = RS8_LINES_LAST;
+    assert(!rs8_line_range(&q));
+    q.index_stride = 8;
+    assert(rs8_line_range(&q));
+    q.start = 1;
+    assert(!rs8_line_range(&q));
+    free(m);
+}
+
 static void long_indices(void)
 {
     // All but the last triangle are degenerate. Check that the entire
@@ -1190,6 +1268,7 @@ static void stream_test(V2Card *pair, unsigned cards)
     screen_sets8();
 
     long_indices();
+    dword_indices();
     block_test();
     combiner_test();
     texture_blend_test();

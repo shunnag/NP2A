@@ -1206,7 +1206,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
     case ND2_GPU_FEATURES6: {
         unsigned bits = (nd2_tall_targets(d) ? ND2_TALL_TARGETS : 0) |
-                        (nd2_gpu_time(d) ? ND2_QUERY_TIME : 0);
+                        (nd2_gpu_time(d) ? ND2_QUERY_TIME : 0) |
+                        (d->gpu ? ND2_INDEX32 : 0);
         return bits ? ND2_FEATURE_TAG6 | bits : 0;
     }
     case ND2_GPU_FEATURES5: return d->gpu ? ND2_FEATURE_TAG5 | ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY |

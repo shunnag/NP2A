@@ -57,7 +57,11 @@ static BOOL stream_range8(Frame *f, DWORD key, DWORD offset, DWORD bytes, DWORD 
 static BOOL vertex_offset8(DWORD offset, DWORD base, DWORD minimum, DWORD stride, BOOL bytes,
                            BOOL indexed, DWORD *result)
 {
+#ifdef RS_XPDM_INDEX32
+    if (!stride || stride > RS8_MAX_STRIDE || minimum >= RS8_INDEX32_VERTICES) return FALSE;
+#else
     if (!stride || stride > RS8_MAX_STRIDE || minimum >= RS8_MAX_VERTICES) return FALSE;
+#endif
     DWORD bias = minimum * stride, unit = bytes ? 1 : stride;
     if (!allow(offset, bias, 0x7fffffffu)) return FALSE;
     bias += offset;
@@ -186,20 +190,34 @@ static BOOL draw_stream8(Frame *f, const Vertices *user, DWORD code, const BYTE 
     if (indexed) {
         DWORD offset = wide(p + 16), span = wide(p + 12);
         minimum = wide(p + 8);
+#ifdef RS_XPDM_INDEX32
+        DWORD width = f->stream.index_size;
+        if (!span || (width != 2 && !(width == 4 && f->index32)) ||
+            !allow(minimum, span, width == 4 ? RS8_INDEX32_VERTICES : RS8_MAX_VERTICES)) return FALSE;
+#else
+        const DWORD width = 2;
         if (!span || !allow(minimum, span, RS8_MAX_VERTICES) || f->stream.index_size != 2) return FALSE;
+#endif
         if (!bytes) {
-            if (offset > 0x7fffffffu) return FALSE;
-            offset *= 2;
+            if (offset > 0xffffffffu / width) return FALSE;
+            offset *= width;
         }
-        draw.index_bytes = vertices * 2;
+        draw.index_bytes = vertices * width;
         if (!stream_range8(f, f->stream.ib, offset, draw.index_bytes, &draw.indices)) return FALSE;
         draw.step = kind == 2 ? 4 : kind == 4 ? 6 : 2;
+#ifdef RS_XPDM_INDEX32
+        if (width == 4) draw.step *= 2;
+#endif
         // The host checks each original index against this exact span,
         // with no time gap between validating and consuming the copy.
         draw.start = 0u - minimum;
         vertices = span;
     }
+#ifdef RS_XPDM_INDEX32
+    if (!indexed && vertices > RS8_MAX_VERTICES) return FALSE;
+#else
     if (vertices > RS8_MAX_VERTICES) return FALSE;
+#endif
 #ifdef RS_XPDM_GPU
     // NT5 software VP expands the instances itself. It can deliver the
     // frequency setters *after* the resulting draws. With CLIPTLVERTS
@@ -325,7 +343,11 @@ static BOOL streams8(Frame *f, const Vertices *user, DWORD code, DWORD n,
 #endif
             break;
         case SET_INDICES:
-            if (value && wide(p + 4) != 2) return FALSE;
+            if (value && wide(p + 4) != 2
+#ifdef RS_XPDM_INDEX32
+                && !(wide(p + 4) == 4 && f->index32)
+#endif
+            ) return FALSE;
             f->stream.ib = value;
             f->stream.index_size = wide(p + 4);
             break;

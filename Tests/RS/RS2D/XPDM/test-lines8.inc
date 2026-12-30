@@ -207,27 +207,31 @@ static void line_draw(ND2 *d)
     memcpy(src, strip, sizeof strip);
     q->bytes = sizeof strip;
     q->count = 2;
-    q->primitive = RS8_LINE_STRIP;
     q->style.shade = 1;
     q->style.cull = 3;
     q->indices = 0x5301;
-    q->index_stride = 2;
-    q->start = 0u - 3;
-    unsigned short order[] = {3,4,6,5};
-    memcpy(m->pages[1]+0x301, order, sizeof order);
-    for (unsigned i = 0; i < 16; ++i) memset(plane+1024*i, 0, 64);
-    assert(point_issue(d, &call) == ND2_INVALID);
-    assert(!plane[1024*3+4]);
-    order[2] = 5;
-    memcpy(m->pages[1]+0x301, order, sizeof order);
-    assert(point_issue(d, &call) == ND2_OK);
-    for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x)
-        assert((plane[1024*y+x] & 0xffffff) == (y==3 && x>=2 && x<9 ? 0x123456 :
-                x==9 && y>=3 && y<11 ? 0x102030 : 0));
-    q->primitive = RS8_LINES;
-    assert(point_issue(d, &call) == ND2_INVALID);
-    q->index_stride = 4;
-    assert(point_issue(d, &call) == ND2_OK);
+    for (unsigned step = 2; step <= 4; step += 2) {
+        q->primitive = RS8_LINE_STRIP;
+        q->index_stride = step;
+        unsigned first = step == 4 ? RS8_INDEX32_VERTICES - 3 : 3;
+        q->start = 0u - first;
+        uint32_t order[] = {first, first+1, first+3, first+2};
+        for (unsigned i = 0; i < 4; ++i) memcpy(m->pages[1]+0x301+i*step, order+i, step);
+        for (unsigned i = 0; i < 16; ++i) memset(plane+1024*i, 0, 64);
+        assert(point_issue(d, &call) == ND2_INVALID);
+        assert(!plane[1024*3+4]);
+        order[2] = first+2;
+        memcpy(m->pages[1]+0x301+2*step, order+2, step);
+        assert(point_issue(d, &call) == ND2_OK);
+        for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x)
+            assert((plane[1024*y+x] & 0xffffff) == (y==3 && x>=2 && x<9 ? 0x123456 :
+                    x==9 && y>=3 && y<11 ? 0x102030 : 0));
+        q->primitive = RS8_LINES;
+        q->index_stride = 2;
+        assert(point_issue(d, &call) == ND2_INVALID);
+        q->index_stride = 2*step;
+        assert(point_issue(d, &call) == ND2_OK);
+    }
     q->start = q->indices = q->index_stride = 0;
     assert(point_issue(d, &call) == ND2_INVALID);
     q->count = 1;

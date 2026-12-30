@@ -55,10 +55,12 @@ enum {
     RS8_DXT1, RS8_DXT2, RS8_DXT3, RS8_DXT4, RS8_DXT5,
     // DP2 records use a 16-bit count, not a 16-bit byte length.
     // A list can carry three WORD indices and a WORD of edge flags
-    // per triangle. A vertex buffer may address indices 0..65535.
+    // per triangle. A DDI 9 list can instead carry three DWORDs.
+    // Keep the WORD span and the staged mesh limit independent of
+    // the largest addressable DWORD index.
     RS8_MAX_COMMAND = 1024 * 1024, RS8_MAX_PRIMITIVES = 65535,
     RS8_MAX_VERTICES = 65536, RS8_MAX_STRIDE = 256,
-    RS8_MAX_INDICES = RS8_MAX_PRIMITIVES * 8,
+    RS8_INDEX32_VERTICES = 262144, RS8_MAX_INDICES = RS8_MAX_PRIMITIVES * 12,
     RS8_LODS = 9, RS8_LARGE_LODS = 12, RS8_WIDE_LODS = 13,
     RS8_HANDLES = 4096, RS8_TEXTURE_MAX = 4096,
     RS8_TEXTURE_PITCH = 4 * RS8_TEXTURE_MAX

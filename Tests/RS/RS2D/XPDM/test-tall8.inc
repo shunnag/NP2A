@@ -16,7 +16,11 @@ static void check_tall_targets(ND2 *d)
                    .right=W, .bottom=H, .clear=3, .background=0xffff00ff, .clear_z=0x3f800000};
     XpdmTarget t = {XPDM_VERSION, sizeof t, 0, XPDM_XRGB, RGB, W*4, Z, W*2, W, H};
     assert(!d->gpu_capacity && !d->gpu_tall && !d->gpu_samples);
-    assert(!nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4));
+    assert(!nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_TALL_TARGETS));
+    assert(nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_INDEX32));
+    d->gpu = NULL;
+    assert(!nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_INDEX32));
+    d->gpu = old;
     assert(!nd2_features6(UINT32_MAX, ND2_TALL_TARGETS));
     assert(!nd2_features6(ND2_FEATURE_TAG5 | 65535u, ND2_TALL_TARGETS));
     assert(issue8(d, &q, RS8_CLEAR) == ND2_INVALID);

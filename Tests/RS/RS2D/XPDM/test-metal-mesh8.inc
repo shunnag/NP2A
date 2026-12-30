@@ -955,6 +955,57 @@ static RS8View mesh_ramp_draw(ND2 *d, RS8Packet *q, const RS8Transform *t, bool 
     return target.view[0];
 }
 
+// Only the first and last vertex pages are mapped. Each quad spans
+// both pages. The DWORD index list starts across a page boundary.
+static uint8_t *mesh_index32_page(void *ptr, uint32_t linear, bool write)
+{
+    assert(!write && !(linear & (ND2_PAGE - 1)));
+    uint8_t *input = ptr;
+    if (linear == 0x100000) return input;
+    if (linear == 0x4ff000) return input + ND2_PAGE;
+    if (linear == 0x600000 || linear == 0x601000) return input + 2*ND2_PAGE + (linear - 0x600000);
+    if (linear == 0x80000000) return input + 4*ND2_PAGE;
+    return NULL;
+}
+
+static void mesh_index32(bool gather, bool projected, bool replay)
+{
+    typedef struct { float x, y, z; uint32_t diffuse; } Vertex;
+    enum { N = 128, W = 4*N, H = 32, BYTES = RS8_INDEX32_VERTICES * sizeof(Vertex) };
+    _Static_assert(BYTES == 0x400000 && 2*N*sizeof(Vertex) == ND2_PAGE, "sparse vertex pages");
+    uint8_t *input = calloc(1, MESH8_DATA);
+    ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_index32_page, .context = input,
+             .gpu = calloc(1, ND2_GPU_BYTES)};
+    assert(input && d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op=RS8_MODEL, .version=RS8_VERSION_XRGB, .cards=1, .size=sizeof q,
+        .width=W, .height=H, .vertices=gather ? 0x80000000 : 0x100000, .bytes=BYTES,
+        .stride=sizeof(Vertex), .indices=0x600fff, .index_stride=12, .count=2*N,
+        .primitive=RS8_SINGLE, .fvf=0x42,
+        .style={.cull=1, .shade=projected ? 1 : 2, .stage={.color=1,.alpha=1}}};
+    RS8Transform t = {.width=W, .height=H, .far_z=0x3f800000};
+    for (unsigned i = 0; i < 4; ++i)
+        t.world[5*i] = t.view[5*i] = t.projection[5*i] = 0x3f800000;
+    RS8Gather layout = {.count=2, .source={{0x100000,BYTES,16},{0x100000,BYTES,16}},
+                        .field={{1,0,12},{0,12,4}}};
+    memcpy(input + 4*ND2_PAGE, &layout, sizeof layout);
+    for (unsigned i = 0; i < N; ++i) {
+        for (unsigned k = 0; k < 4; ++k) {
+            unsigned j = 2*i + (k&1) + (k&2)*N;
+            float x = (i + (k&1)) * (2.f/N) - 1;
+            ((Vertex *)input)[j] = (Vertex){x, k&2 ? -1 : 1, .25f, 0xff000000 | (i+1)*0x010101};
+        }
+        unsigned a = 2*i, b = RS8_INDEX32_VERTICES-2*N+a;
+        uint32_t ix[] = {a,a+1,b, b,a+1,b+1};
+        memcpy(input + 3*ND2_PAGE - 1 + i*sizeof ix, ix, sizeof ix);
+    }
+    RS8View v = mesh_ramp_draw(&d, &q, &t, replay);
+    for (unsigned y = 0; y < H; ++y) for (unsigned x = 0; x < W; ++x)
+        assert((v.xrgb[y*v.stride+x] & 0xffffff) == (x/4+1)*0x010101);
+    free(d.gpu);
+    free(d.pixels);
+    free(input);
+}
+
 // A 1/64 pixel shift decides which edge includes an integer centre.
 // Add the horizontal coordinate to -4096 before cancelling that offset.
 // The Z gradient is below one ULP of the intermediate translation.

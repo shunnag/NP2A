@@ -37,6 +37,7 @@ typedef struct {
 #define RS_XPDM_RT_LEVELS 1
 #define RS_XPDM_TALL_TARGETS 1
 #define RS_XPDM_TIME9 1
+#define RS_XPDM_INDEX32 1
 #define RS_XPDM_FIXED_COUNT RS8_PS20_COORDS
 #else
 #define RS_XPDM_FIXED_COUNT RS8_PS14_SAMPLERS
@@ -276,6 +277,9 @@ typedef struct {
     BOOL event_query, occlusion_query;
 #ifdef RS_XPDM_TIME9
     BOOL time_query;
+#endif
+#ifdef RS_XPDM_INDEX32
+    BOOL index32;
 #endif
     DWORD queries, issued, counting;
     unsigned long long samples;

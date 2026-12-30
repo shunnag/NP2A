@@ -212,6 +212,7 @@ def setup_files(work, llvm, headers, *, d3d8=False, hardware_tl=False, native_dd
                          "A:\\RSDX9.EXE /clipsw    同じ試験をソフトウェア頂点処理で実行\n"
                          "A:\\RSDX9.EXE /formats   9種類の頂点形式をシェーダー1.1と2.0で検査\n"
                          "A:\\RSDX9.EXE /formatssw 同じ試験をソフトウェア頂点処理で実行\n"
+                         "A:\\RSDX9.EXE /index32    32 ビットの頂点番号と負の基点を照合（DDI 9 版 0.8.108、ソフトウェア頂点処理は /index32sw）\n"
                          "A:\\RSDX9.EXE /timestamp  描画完了時刻、周波数、計測区間を照合（DDI 9 版 0.8.107、ソフトウェア頂点処理は /timestampsw）\n"
                          "A:\\RSDX9.EXE /event     シーンの内外で描画完了を確認し、分割応答も検査\n"
                          "A:\\RSDX9.EXE /eventsw   同じ試験をソフトウェア頂点処理で実行\n"

@@ -10,9 +10,8 @@ static bool rs8_line_range(const RS8Packet *q)
     bool list = q->primitive == RS8_LINES || q->primitive == RS8_LINES_LAST;
     if (!q->count || q->count > RS8_MAX_PRIMITIVES || !q->stride || q->stride > RS8_MAX_STRIDE ||
         !rs8_vertex_range(q) || !q->bytes || q->bytes % q->stride ||
-        q->bytes / q->stride > RS8_MAX_VERTICES) return false;
-    if (q->indices) return q->index_stride == (list ? 4u : 2u) &&
-        (q->start <= 65535 || q->start >= 0u - 65535u);
+        !rs8_index_span(q)) return false;
+    if (q->indices) return rs8_wide_indices(q) || q->index_stride == (list ? 4u : 2u);
     unsigned n = list ? 2*q->count : q->count+1;
     return !q->index_stride && n <= q->bytes / q->stride && q->start <= q->bytes / q->stride - n;
 }
@@ -214,6 +213,8 @@ static bool rs8_line_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PS
                             RS8Context *ctx, const RS8VS *vs, bool screen)
 {
     bool list = q->primitive == RS8_LINES || q->primitive == RS8_LINES_LAST;
+    bool wide = rs8_wide_indices(q);
+    if (wide && !d->gpu) return false;
     unsigned size = q->index_stride * (q->count + !list);
     uint8_t *ix = size ? malloc(size) : NULL;
     RS8Reader reader = {.d = d};
@@ -229,7 +230,7 @@ static bool rs8_line_source(ND2 *d, RS8Packet *q, RS8PSBatch *batch, const RS8PS
         RS8PSUV uv[2] = {0};
         for (unsigned i = 0; i < 2; ++i) {
             unsigned n = (list ? 2*j : j) + i;
-            unsigned index = q->start + (ix ? rs8_index16(ix + 2*n) : n);
+            unsigned index = q->start + (wide ? rs8_index32(ix + 4*n) : ix ? rs8_index16(ix + 2*n) : n);
             const uint8_t *src;
             uint8_t split[RS8_MAX_STRIDE];
             if (!rs8_source(q, &reader, index, &src, split)) goto done;

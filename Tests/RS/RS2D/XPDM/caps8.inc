@@ -264,6 +264,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             c.RasterCaps |= 0x01000000u; // D3DPRASTERCAPS_SCISSORTEST
             if (primary->multisample) c.RasterCaps |= 0x08000000u; // MULTISAMPLE_TOGGLE
             vertex_copy8(&out.common, &c, sizeof c);
+            if (primary->index32) out.common.MaxVertexIndex = RS8_INDEX32_VERTICES - 1;
             if (packed_rgb9()) out.common.MaxPixelShaderValue = 255;
             out.devCaps2 = 1; // D3DDEVCAPS2_STREAMOFFSET
             if (primary && primary->vertex_formats)

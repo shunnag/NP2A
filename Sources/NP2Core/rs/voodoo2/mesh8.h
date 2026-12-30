@@ -85,14 +85,15 @@ static bool rs8_mesh_indices(const RS8Packet *q, const uint8_t *ix, uint32_t *in
     return true;
 }
 
-// Compact sparse ranges in first-use order. A draw of N indices can
-// reference at most N vertices. The packed indices fit in a WORD and
-// cannot reach 0xffff here, even if the input references vertex 65535.
+// Compact sparse ranges and wide spans in first-use order. Keep the
+// staged vertex count within the existing transform and replay limits.
+// Dense WORD draws can still reference vertex 65535 directly.
 static bool rs8_mesh_snapshot(ND2 *d, uint8_t *dst, const RS8Packet *q, unsigned base,
                               unsigned *length, uint32_t *indices, uint16_t *remap)
 {
     unsigned available = *length / q->stride, words = 3*q->count;
-    if (available <= words) return rs8_copy_vertices(d, dst, q, base, *length);
+    if (available <= words && available <= RS8_MAX_VERTICES)
+        return rs8_copy_vertices(d, dst, q, base, *length);
     unsigned first = base / q->stride, count = 0;
     memset(remap, 0xff, available * sizeof *remap);
     RS8Reader reader = {.d = d};
@@ -100,6 +101,9 @@ static bool rs8_mesh_snapshot(ND2 *d, uint8_t *dst, const RS8Packet *q, unsigned
         unsigned index = indices[i];
         if (index >= available) return false;
         if (remap[index] == UINT16_MAX) {
+            // Leave the sentinel unused. Larger sets take the regular
+            // projection path, which retains full-width input indices.
+            if (count == UINT16_MAX) return false;
             const uint8_t *src;
             uint8_t *out = dst + count*q->stride;
             if (!rs8_source(q, &reader, first + index, &src, out)) return false;
@@ -206,15 +210,17 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     _Static_assert(RS8_MAX_VERTICES * RS8_ALPHA_PROGRAM_SLOTS <= RS8_ALPHA_LIMIT, "one transform");
     unsigned slots = ps ? RS8_ALPHA_PROGRAM_SLOTS : 1;
     unsigned bound = q->bytes / q->stride;
+    if (bound > RS8_MAX_VERTICES) bound = RS8_MAX_VERTICES;
+    unsigned reserve = (bound * q->stride + 15u) & ~15u;
     if (bound > words) bound = words;
-    if (a->mesh_bytes > RS8_MESH_BYTES - padded - extra - ((q->bytes + 15u) & ~15u) ||
+    if (a->mesh_bytes > RS8_MESH_BYTES - padded - extra - reserve ||
         a->mesh_slots > RS8_ALPHA_LIMIT - slots * bound ||
         a->mesh_primitives >= 1024u * 1024) rs8_flush();
     unsigned offset = a->mesh_bytes;
     uint8_t *data = rs8_mesh_arena.bytes;
     uint32_t *indices = (uint32_t *)(data + offset);
     // Once every index has been validated we can reuse its input space.
-    static union { uint8_t raw[RS8_MAX_INDICES]; uint16_t remap[RS8_MAX_VERTICES]; } ix;
+    static union { uint8_t raw[RS8_MAX_INDICES]; uint16_t remap[RS8_INDEX32_VERTICES]; } ix;
     unsigned base, length;
     if ((size && !rs8_read(d, ix.raw, q->indices, size)) ||
         !rs8_mesh_indices(q, size ? ix.raw : NULL, indices, &base, &length) ||
