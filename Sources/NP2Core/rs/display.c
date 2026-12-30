@@ -11,6 +11,7 @@
 #include <sound/sound.h>
 #include <statsave.h>
 #include <stdlib.h>
+#include <time.h>
 
 uint8_t rs_nd2_requested;
 ND2 rs_nd2;
@@ -55,6 +56,13 @@ static uint32_t mix_port(unsigned off, bool write, uint32_t value)
     return 0;
 }
 
+// Profiling time of the RS command stream, in nanoseconds of host
+// uptime. This clock never drives scanout, interrupts or guest timers.
+static uint64_t gpu_clock(void)
+{
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
 static uint64_t display_clock(uint32_t *hz, unsigned wait_ns)
 {
     *hz = pccore.realclock;
@@ -80,6 +88,10 @@ void rs_nd2_reset(void)
         rs_nd2.audio = mix_port;
         rs_nd2.display_clock = display_clock;
         rs_nd2.sync_status = rs_runtime.deterministic;
+        if (!rs_runtime.deterministic) {
+            rs_nd2.gpu_clock = gpu_clock;
+            rs_nd2.gpu_epoch = gpu_clock();
+        }
         const char *value = getenv("NP2A_RS_NPDISP_BLIT");
         rs_nd2.accelerate = !value || strcmp(value, "0") != 0;
         value = getenv("NP2A_RS_NPDISP_DDB");
@@ -497,6 +509,8 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
             if (bytes_gpu < old) memset((uint8_t *)rs_nd2.gpu + bytes_gpu, 0, old - bytes_gpu);
         }
         rs_nd2.gpu_samples = samples;
+        // A query spanning a restore must report a discontinuity.
+        if (rs_nd2.gpu_clock) rs_nd2.gpu_epoch = rs_nd2.gpu_clock();
         rs_nd2.gpu_tall = tall;
         rs_nd2.gpu_used = gpu;
         rs_nd2.state = header.state;

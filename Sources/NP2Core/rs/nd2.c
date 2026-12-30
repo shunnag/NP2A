@@ -1204,7 +1204,11 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_Z_FAIL: return d->counting_pixels ? d->stats.depth : 0;
     case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
-    case ND2_GPU_FEATURES6: return nd2_tall_targets(d) ? ND2_FEATURE_TAG6 | ND2_TALL_TARGETS : 0;
+    case ND2_GPU_FEATURES6: {
+        unsigned bits = (nd2_tall_targets(d) ? ND2_TALL_TARGETS : 0) |
+                        (nd2_gpu_time(d) ? ND2_QUERY_TIME : 0);
+        return bits ? ND2_FEATURE_TAG6 | bits : 0;
+    }
     case ND2_GPU_FEATURES5: return d->gpu ? ND2_FEATURE_TAG5 | ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY |
                                           ND2_COORD_WRAP | ND2_COORD_WRAP_SM3 | ND2_GLIDE_COMBINE |
                                           ND2_FIXED8 | ND2_TEXTURE_422 | ND2_PACKED_RGB | ND2_SRGB_CHANNELS |
@@ -1392,6 +1396,14 @@ uint32_t nd2_read(ND2 *d, uint32_t addr, unsigned n)
         ((off >= ND2_PIXELS_IN && off <= ND2_PIXELS_OUT) || off == ND2_STIPPLE_DATA)) {
         if (d->gpu_finish) d->gpu_finish();
         if (off == ND2_PIXELS_IN) ++d->stats_reads;
+    }
+    // Only aligned words read the timer. The driver fences at the
+    // command boundary and samples high/low/high. No latch to steal
+    // from a second CPU, and polling the time never drains a draw.
+    if (n == 4 && !(off & 3) && off >= ND2_STAMP_LO && off <= ND2_EPOCH_HI) {
+        if (!nd2_gpu_time(d)) return 0;
+        uint64_t t = off >= ND2_EPOCH_LO ? d->gpu_epoch : d->gpu_clock() - d->gpu_epoch;
+        return (uint32_t)((off == ND2_STAMP_HI || off == ND2_EPOCH_HI) ? t >> 32 : t);
     }
     if (n == 4 && off == ND2_GPU_WAIT && d->gpu && d->gpu_finish) {
         // A query can end inside a scene. Include staged draws without

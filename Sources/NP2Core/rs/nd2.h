@@ -45,6 +45,8 @@ enum {
     ND2_STIPPLE_CONTROL = 0xa4, ND2_STIPPLE_DATA = 0xa8,
     ND2_STIPPLE_TAG = 0x53335400,
     ND2_GPU_FEATURES5 = 0xac, ND2_GPU_FEATURES6 = 0xb0,
+    ND2_STAMP_LO = 0xb4, ND2_STAMP_HI = 0xb8,
+    ND2_EPOCH_LO = 0xbc, ND2_EPOCH_HI = 0xc0, ND2_STAMP_HZ = 1000000000,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
     ND2_GPU_ROWS = 768, ND2_GPU_WORDS = ND2_GPU_PITCH * ND2_GPU_ROWS, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS,
     // Single-sample targets can borrow part of the second sample allocation.
@@ -113,7 +115,7 @@ static inline bool nd2_features5(uint32_t value, uint32_t bits)
     return (value & 0xffff0000u) == ND2_FEATURE_TAG5 && (value & bits) == bits;
 }
 
-enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1 };
+enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1, ND2_QUERY_TIME = 2 };
 
 static inline bool nd2_features6(uint32_t value, uint32_t bits)
 {
@@ -221,6 +223,9 @@ typedef struct ND2 {
     unsigned gpu_capacity, gpu_samples;
     void (*gpu_warm)(void);
     void (*gpu_finish)(void);
+    // The host execution timeline stays outside the saved guest.
+    uint64_t (*gpu_clock)(void);
+    uint64_t gpu_epoch;
     ND2Fence *fence;
     bool gpu_used, gpu_tall;
     bool sync_status; // host test policy, outside ND2State
@@ -263,6 +268,11 @@ typedef struct ND2 {
     uint32_t stats_starts, stats_reads; // diagnostic totals, independent of guest resets
     uint32_t yuy2_blits, uyvy_blits, yuv_linear;
 } ND2;
+
+static inline bool nd2_gpu_time(const ND2 *d)
+{
+    return d->gpu && d->gpu_finish && d->gpu_clock && !d->sync_status;
+}
 
 static inline bool nd2_tall_targets(const ND2 *d)
 {

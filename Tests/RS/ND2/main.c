@@ -39,7 +39,7 @@ int main(int argc, char **argv)
     np2a_config config;
     api->config_init(&config);
     config.base_dir = argv[1];
-    config.deterministic = true;
+    config.deterministic = !strstr(argv[2], "-gpu4");
     REQUIRE(api->initialize(&config) == NP2A_OK);
     api->set_save_on_terminate(false);
     api->run_frame();

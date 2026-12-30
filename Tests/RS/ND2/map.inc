@@ -224,6 +224,25 @@ __attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int t
     unsigned words = tall ? ND2_GPU_MAX_WORDS : ND2_GPU_WORDS;
     VERIFY(rs_nd2.gpu && rs_nd2.gpu_capacity >= count);
     if (tall) VERIFY(!active && nd2_tall_targets(&rs_nd2));
+    static uint64_t epoch;
+    const uint32_t mask = CPU_ADRSMASK;
+    CPU_ADRSMASK = UINT32_MAX;
+    int timer = nd2_features6(memp_read32(ND2_CONTROL + ND2_GPU_FEATURES6), ND2_QUERY_TIME);
+    VERIFY(nd2_gpu_time(&rs_nd2) == !rs_runtime.deterministic);
+    VERIFY(timer == !rs_runtime.deterministic);
+    if (timer) {
+        uint64_t start = memp_read32(ND2_CONTROL + ND2_EPOCH_LO) |
+                         ((uint64_t)memp_read32(ND2_CONTROL + ND2_EPOCH_HI) << 32);
+        VERIFY(start && start == rs_nd2.gpu_epoch);
+        if (resume) VERIFY(start != epoch);
+        epoch = start;
+        VERIFY(rs_nd2.gpu_clock() >= start);
+        VERIFY(memp_read32(ND2_CONTROL + ND2_GPU_WAIT) == ND2_GPU_IDLE);
+    } else {
+        VERIFY(!memp_read32(ND2_CONTROL + ND2_STAMP_LO));
+        VERIFY(!memp_read32(ND2_CONTROL + ND2_EPOCH_LO));
+    }
+    CPU_ADRSMASK = mask;
     if (resume) {
         VERIFY(rs_nd2.gpu_used && rs_nd2.gpu_samples == active && rs_nd2.gpu_tall == !!tall);
     } else {

@@ -826,6 +826,47 @@ static void check_clear_planes(ND2 *d, RS8Packet q)
 #include "test-exchange8.inc"
 #include "test-samples8.inc"
 #include "test-tall8.inc"
+
+static unsigned stamp_reads8, stamp_fences8;
+static uint64_t fake_stamp8(void)
+{
+    ++stamp_reads8;
+    return UINT64_C(0x12345678fedcba98) + UINT64_C(0x23456789abcdef01);
+}
+
+static void time_fence8(void) { ++stamp_fences8; }
+
+static void check_gpu_time8(ND2 *d)
+{
+    unsigned port = ND2_CONTROL + ND2_STAMP_LO;
+    assert(d->gpu && !d->gpu_finish && !d->gpu_clock && !d->gpu_epoch);
+    assert(!nd2_read(d, port, 4));
+    d->gpu_clock = fake_stamp8;
+    d->gpu_epoch = UINT64_C(0x12345678fedcba98);
+    assert(!nd2_read(d, port, 4));
+    d->gpu_finish = time_fence8;
+    d->sync_status = true;
+    assert(!nd2_read(d, port, 4));
+    assert(!nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_QUERY_TIME));
+    d->sync_status = false;
+    assert(nd2_features6(nd2_read(d, ND2_CONTROL + ND2_GPU_FEATURES6, 4), ND2_QUERY_TIME));
+    for (unsigned i = 0; i < 16; ++i) {
+        assert(!nd2_read(d, port+i, 1));
+        if (i < 15) assert(!nd2_read(d, port+i, 2));
+        if ((i & 3) && i < 13) assert(!nd2_read(d, port+i, 4));
+    }
+    nd2_write(d, port, 4, 0);
+    assert(nd2_read(d, ND2_CONTROL + ND2_EPOCH_LO, 4) == 0xfedcba98u);
+    assert(nd2_read(d, ND2_CONTROL + ND2_EPOCH_HI, 4) == 0x12345678u);
+    assert(!stamp_reads8 && !stamp_fences8);
+    assert(nd2_read(d, port, 4) == 0xabcdef01u);
+    assert(nd2_read(d, port+4, 4) == 0x23456789u);
+    assert(stamp_reads8 == 2 && !stamp_fences8);
+    assert(nd2_read(d, ND2_CONTROL + ND2_GPU_WAIT, 4) == ND2_GPU_IDLE && stamp_fences8 == 1);
+    d->gpu_finish = NULL;
+    d->gpu_clock = NULL;
+    d->gpu_epoch = 0;
+}
 #include "test-depth9.inc"
 #include "test-glide-depth.inc"
 #include "test-pixel-fog.inc"
@@ -1063,6 +1104,7 @@ static void integrated_gpu(void)
     check_mrt9(&d);
     check_float_targets(&d);
     check_samples8(&d);
+    check_gpu_time8(&d);
     check_tall_targets(&d);
     q.cards = m.cards = 2;
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
