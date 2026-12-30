@@ -367,21 +367,42 @@ static void model_grid_precision(void)
         assert(rs8_snap_xy(tie, grid) == i + (i & 1));
         assert(rs8_snap_xy(nextafterf(tie, INFINITY), grid) == i+1);
     }
-    // A 480-pixel viewport can round to an apparent tie from
-    // either side. Check all possible midpoints against a double sum.
+    // Compare both directions on a 480-pixel viewport. Round each
+    // operation independently, including the conversion to clip.w.
+    // D3D8 software processing, including a 611x467 viewport at (9,7).
+    const float w0 = 11.0635404587f;
+    assert(rs8_legacy_viewport(6.9226970673f, w0, 1.f / w0, 512.f, 0.f, true) == 832.36944580078125f);
+    assert(rs8_legacy_viewport(9.6598911285f, w0, 1.f / w0, -384.f, 768.f, true) == 48.71875f);
+    assert(rs8_legacy_viewport(6.9226970673f, w0, 1.f / w0, 305.5f, 9.f, true) == 505.657928466796875f);
+    assert(rs8_legacy_viewport(6.9226970673f, w0, 1.f / w0, 305.5f, 9.f, false) == 505.657958984375f);
+    assert(rs8_legacy_viewport(1.f, 1.f, 1.f, -6.5f, 14.f, true) == 1.0000009536743164f);
+    assert(rs8_legacy_viewport(-1.f, 1.f, 1.f, 5.5f, 3.f, true) == 3.0000009536743164f);
+    const float ws[] = {1.f, 0.125f, 11.0635404587f, 3.1415927f};
     unsigned under = 0, over = 0, equal = 0;
-    for (int i = 0; i < 480*16; ++i) {
-        float midpoint = (2*i + 1) / 32.f;
-        float ndc = (midpoint - 240.f) / 240.f;
-        float xy = fmaf(ndc, 240.f, 240.f);
-        double exact = ndc * 240. + 240.;
-        float sample = rs8_viewport_tie(xy, ndc, 1.f, 240.f, 240.f);
-        float want = exact == midpoint ? i + (i & 1) : i + (exact > midpoint);
-        assert(rs8_snap_xy(sample, rs8_raster_grid(true)) == want);
-        if (xy == midpoint) {
-            under += exact < midpoint;
-            over += exact > midpoint;
-            equal += exact == midpoint;
+    for (unsigned j = 0; j < sizeof(ws) / sizeof(*ws); ++j) {
+        double w = ws[j];
+        double inv = (float)(1. / w);
+        double r = (float)(2. * inv - (float)((float)(inv * w) * inv));
+        for (int i = 0; i < 480*16; ++i) {
+            double midpoint = (2*i + 1) / 32.;
+            for (unsigned mode = 0; mode < 4; ++mode) {
+                int sign = (mode & 1) ? 1 : -1;
+                bool programmable = mode >= 2;
+                double p = (float)((midpoint - 240.) * w / (240. * sign));
+                double span = (float)(p + w);
+                double offset = programmable ? (float)((float)(span * r) * (240. * sign))
+                                             : (float)((float)(span * (240. * sign)) * r);
+                double origin = sign > 0 ? 1.e-6f : 480.f;
+                float expected = (float)(origin + offset);
+                float sample = rs8_legacy_viewport((float)p, (float)w, 1.f / ws[j],
+                                                   sign*240.f, sign > 0 ? 0.f : 480.f, programmable);
+                assert(sample == expected);
+                float want = expected == midpoint ? i + (i & 1) : i + (expected > midpoint);
+                assert(rs8_snap_xy(sample, rs8_raster_grid(true)) == want);
+                under += expected < midpoint;
+                over += expected > midpoint;
+                equal += expected == midpoint;
+            }
         }
     }
     assert(under && over && equal);

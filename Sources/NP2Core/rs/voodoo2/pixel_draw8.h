@@ -549,7 +549,7 @@ static bool rs8_ps_geometry(ND2 *d, RS8Packet *q, const RS8PSDraw *call,
                 face->v[k] = uv[shape.side][p];
             }
             bool keep;
-            if (!mask && !screen) rs8_viewport_ties(&ctx, clip[0], v);
+            if (!mask && !screen) rs8_legacy_positions(&ctx, clip[0], v);
             if (!rs8_order_corners(q, v, &batch->budget, &keep, face->v, index,
                                    rs8_four_bit_grid && !mask)) goto fail;
             if (!keep) continue;

@@ -170,18 +170,16 @@
         return out;
     }
 
-    // Reconstruct interpolation and coverage on the same side of a
-    // rounded viewport midpoint. See rs8_viewport_tie.
-    inline float2 meshSnapXY(float2 xy, float2 ndc, float4 viewport, RS8MeshGrid grid, bool legacy) {
-        float2 scaled = xy * grid.scale;
-        if (!legacy || grid.step == 1) return round(scaled);
-        float2 snapped = rint(scaled);
-        bool2 tie = abs(scaled - snapped) == .5f;
-        if (any(tie)) {
-            float2 tail = fma(ndc, viewport.zw, viewport.xy - xy);
-            snapped = select(snapped, scaled + copysign(float2(.5f), tail), tie & (tail != 0.f));
-        }
-        return snapped;
+    // Quantize coverage and interpolation together. The legacy viewport
+    // uses the lower left of clip space. See rs8_legacy_viewport.
+    inline float2 meshSnapXY(float2 xy, float4 p, float invW, float4 viewport, RS8MeshGrid grid,
+                             bool legacy, bool programmable) {
+        if (!legacy || grid.step == 1) return round(xy * grid.scale);
+        float r = invW + invW - (invW * p.w) * invW;
+        float2 base = viewport.xy - viewport.zw + 1.e-6f;
+        float2 span = p.xy + p.ww;
+        float2 offset = programmable ? (span * r) * viewport.zw : (span * viewport.zw) * r;
+        return rint((base + offset) * grid.scale);
     }
 
     // The hardware perspective divide can land on the other side of a
@@ -193,10 +191,11 @@
     template<class State> inline float4 meshCoverage(float4 p, State &c) {
         if (p.w >= 1.e-12f && p.w < 1.e18f && p.z >= 0.f && p.z <= p.w &&
             all(abs(p.xy) <= 1.5f * p.w)) {
-            float2 ndc = p.xy * (1.f / p.w);
+            float invW = 1.f / p.w;
+            float2 ndc = p.xy * invW;
             float2 xy = fma(ndc, c.viewport.zw, c.viewport.xy);
             RS8MeshGrid grid = c.raster.grid;
-            float2 d = meshSnapXY(xy, ndc, c.viewport, grid, c.legacy_profile) * grid.inverse - xy;
+            float2 d = meshSnapXY(xy, p, invW, c.viewport, grid, c.legacy_profile, c.programmable) * grid.inverse - xy;
             float2 shift = d - clamp(d, -grid.tolerance, grid.tolerance);
             p.xy = fma(shift * c.guard.xy, float2(p.w), p.xy);
         }

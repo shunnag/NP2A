@@ -243,6 +243,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
         *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
                            .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog == 1};
         u->legacy_profile = rs8_legacy_profile;
+        u->programmable = 1;
         u->sampled = rs8_mesh_program_coords(ps);
         rs8_mesh_draws[i].program = a->mesh_bytes + 1;
         memcpy(data + a->mesh_bytes, &vs, sizeof vs);

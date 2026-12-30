@@ -1784,22 +1784,24 @@ int main(void)
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
     for (unsigned mask = 0; mask < 16; ++mask)
-        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8);
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, false);
     puts("RS-GPU 1/16 edge ownership, D16 and texture coordinates, 1277952 samples exact");
     rs8_configure_raster("legacy", NULL, NULL, NULL);
     for (unsigned mask = 0; mask < 16; ++mask)
-        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8);
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, false);
+    for (unsigned mask = 0; mask < 8; ++mask)
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, true, true);
     rs8_configure_raster("legacy", "8", NULL, NULL);
     for (unsigned mask = 0; mask < 16; ++mask)
-        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8);
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, false);
     rs8_configure_raster(NULL, NULL, NULL, NULL);
-    puts("RS-GPU legacy 1/16 midpoint ties and 1/256 override, 2031616 samples exact");
+    puts("RS-GPU legacy 1/16 midpoint ties, perspective and 1/256 override, 2523136 samples exact");
     rs8_four_bit_grid = false;
     for (unsigned mask = 0; mask < 32; ++mask)
         mesh_subpixel_ramp(mask & 1, mask & 2, mask & 4, mask & 8, mask & 16);
     puts("RS-GPU subpixel ramps, 131072 D16 values + 131072 texture samples exact on Metal and replay");
     for (unsigned mask = 0; mask < 16; ++mask)
-        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8);
+        mesh_band_edges(mask & 1, mask & 2, mask & 4, mask & 8, false);
     puts("RS-GPU 1/256 edge ownership, 1015808 indexed and projected samples exact on Metal and replay");
     for (unsigned mask = 0; mask < 8; ++mask) mesh_constant_depth(mask & 1, mask & 2, mask & 4);
     for (unsigned overlay = 0; overlay < 2; ++overlay) {

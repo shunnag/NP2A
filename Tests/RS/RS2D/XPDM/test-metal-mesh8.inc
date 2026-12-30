@@ -1713,10 +1713,14 @@ static void mesh_target_alpha(void)
 // an integer centre. Each band has a distinct constant colour. With a
 // 480 pixel viewport, compute offsets relative to the centre so adding
 // 1 to NDC before scaling would place five edges on the wrong side.
-static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool centred)
+static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool centred, bool perspective)
 {
     typedef struct { float x, y, z; uint32_t color; } Vertex;
     const unsigned N = centred ? 120 : 128, W = 4*N, H = 128;
+    // Measured clip.w and RHW. At W=480, scaling before the divide
+    // changes the owner at 14 horizontal and 3 vertical boundaries.
+    float clip_w = perspective ? 0x1.620886p+3f : 1.f;
+    double reciprocal = perspective ? 0x1.72399ep-4 : 1.;
     bool previous[128];
     uint8_t *input = calloc(1, MESH8_DATA);
     ND2 d = {.pixels = calloc(1, XPDM_BYTES), .page = mesh_page, .context = input,
@@ -1732,6 +1736,7 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
         .style = {.cull = 1, .shade = projected ? 1 : 2, .stage = {.color = 1, .alpha = 1}}};
     Vertex *v = (Vertex *)input;
     uint16_t *ix = (uint16_t *)(input + 0x10000);
+    memcpy(t.projection + 15, &clip_w, sizeof clip_w);
     for (unsigned i = 0; i < N; ++i) {
         for (unsigned k = 0; k < 4; ++k) {
             unsigned j = i + (k & 1);
@@ -1740,13 +1745,19 @@ static void mesh_band_edges(bool vertical, bool projected, bool recovery, bool c
             float u = (4*j + shift*half_step)*(2.f/W) - 1, a = (k & 2) ? 1 : -1;
             if (centred)
                 u = (4*j - W*.5f + (j >= 30 && j < N)*half_step) / (W*.5f);
+            u *= clip_w;
+            a *= clip_w;
             if (!k) {
                 // The draw helper poisons the source buffer. Evaluate
                 // the boundary from the original float before submission.
                 previous[i] = centred ? i >= 30 : i % 7 >= 4;
                 if (rs8_legacy_profile && rs8_four_bit_grid) {
                     // Integer centres are even on the 1/16-pixel grid.
-                    previous[i] = (1. + (double)u) * (.5 * W) > 4*i + 1./32.;
+                    double span = (float)((double)clip_w + (vertical ? -(double)u : (double)u));
+                    double pixels = (float)(span * (.5 * W));
+                    double offset = (float)(pixels * reciprocal);
+                    float edge = vertical ? (float)(W - offset) : (float)(offset + 1.e-6f);
+                    previous[i] = edge > 4*i + 1./32.;
                 }
             }
             *v++ = (Vertex){vertical ? a : u, vertical ? -u : -a, .25f, 0xff000000 | (i+1)*0x010101};
