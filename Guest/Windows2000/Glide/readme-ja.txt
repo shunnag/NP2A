@@ -131,9 +131,15 @@ Glide 3 の /video は YUYV・UYVY・AYUV の並び、部分更新、1×1 の縮
 例  A:\RSGL3TST.EXE /video
 
 Glide 3 の /rgba は 32 ビット表示、色とアルファの個別マスク、直接転送を検査します。
-対応する Mac 版と RS-GPU 0.8.94 以降（DDI 9）が必要です。32 ビット表示は
-補助バッファなしの試験用です。GTA2 は従来どおり Glide 2 と 16 ビット表示を使います。
+対応する Mac 版と RS-GPU 0.8.94 以降（DDI 9）が必要です。
 例  A:\RSGL3TST.EXE /rgba
+
+Glide 3 の /pixel は 32 ビット表示に 24 ビット深度と 8 ビットステンシルを加えます。
+対応する Mac 版と RS-GPU 0.8.95 以降（DDI 9）が必要です。W の精度は暫定です。
+RGB とアルファの別々の合成や、ステンシルの 8 演算を 3 種類の条件で検査します。
+GTA2 は従来どおり Glide 2 と 16 ビット表示を使います。
+例  A:\RSGL3TST.EXE /pixel
+
 Glide 2 と 3 の /depth では画素ごとの Z と W、固定値での深度比較を検査します。
 対応する Mac 版と RS-GPU 0.8.14 以降が必要です。
 例  A:\RSGLTEST.EXE /depth

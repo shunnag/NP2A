@@ -19,6 +19,7 @@ typedef struct {
     TexChroma tex_chroma[2];
     ND2Stipple stipple;
     GlideH5 h5;
+    Pixel3 pixel;
 #endif
 } SavedState;
 
@@ -30,7 +31,9 @@ enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
        SAVED_ALPHA_SHIFT = 14, SAVED_ALPHA = 7u << SAVED_ALPHA_SHIFT };
 
 #ifdef RS_GLIDE3
-enum { STATE_MAGIC = 0x33544752, SAVED_RGBA = 1u << 9, SAVED_COMBINE = 1u << 10, SAVED_UMA = 1u << 11, SAVED_STIPPLE = 1u << 12, SAVED_TEXCHROMA = 1u << 13,
+_Static_assert(sizeof(SavedState) < 512, "Glide 3 state probe size");
+enum { STATE_MAGIC = 0x33544752, SAVED_PIXEL = 1u << 8, SAVED_RGBA = 1u << 9,
+       SAVED_COMBINE = 1u << 10, SAVED_UMA = 1u << 11, SAVED_STIPPLE = 1u << 12, SAVED_TEXCHROMA = 1u << 13,
        SAVED_FILTER = 1u << 21, SAVED_MIP_DITHER = 1u << 20,
        SAVED_AA_SHIFT = 17, SAVED_ORDERED = AA_ALL << SAVED_AA_SHIFT };
 #else
@@ -119,6 +122,11 @@ void WINAPI grGlideGetState(void *out)
     if (h5_active(&s->h5) || s->h5.constant[0] || s->h5.constant[1]) {
         saved.magic ^= SAVED_COMBINE;
         saved.h5 = s->h5;
+        bytes = offsetof(SavedState, pixel);
+    }
+    if (g.wide_pixel) {
+        saved.magic ^= SAVED_PIXEL;
+        saved.pixel = s->pixel;
         bytes = sizeof saved;
     }
 #endif
@@ -135,6 +143,15 @@ void WINAPI grGlideSetState(const void *in)
 #ifdef RS_GLIDE3
     if (!!(flags & SAVED_RGBA) != !!g.rgba) return;
     flags &= ~SAVED_RGBA;
+    if (flags & SAVED_PIXEL) {
+        if (!g.wide_pixel) return;
+        Pixel3 *p = &s.pixel;
+        memcpy(p, (const BYTE *)in + offsetof(SavedState, pixel), sizeof *p);
+        if (p->stencil > !!g.pp.EnableAutoDepthStencil || !alpha_factor3(p->src) || !alpha_factor3(p->dst) ||
+            p->rgb_op > 2 || p->alpha_op > 2 || (p->func | p->fail | p->zfail | p->pass) > 7 ||
+            (p->ref | p->read | p->write) > 255) return;
+        flags ^= SAVED_PIXEL;
+    } else if (g.rgba) s.pixel = (Pixel3){.src=4, .func=7, .read=255};
     if (flags & SAVED_UMA) {
         if (!g.ps14) return;
         s.unified = TRUE;
@@ -193,10 +210,14 @@ void WINAPI grGlideSetState(const void *in)
     if (flags & SAVED_LINEAR)
         s.lfb_depth = saved.image[0].lfb[1] | (saved.image[0].lfb[2] << 8);
     memcpy(&s, saved.fields, sizeof saved.fields);
+    int range = 32768;
+#ifdef RS_GLIDE3
+    if (g.wide_pixel) range = 0x800000;
+#endif
     if (s.width != g.state.width || s.height != g.state.height || s.order != g.state.order ||
         s.origin > 1 || s.left > s.width || s.right > s.width || s.top > s.height ||
         s.bottom > s.height || s.test > 7 || s.compare > 7 || s.depth > 4 ||
-        s.bias < -32768 || s.bias > 32767 || (s.front && !g.pages)) return;
+        s.bias < -range || s.bias >= range || (s.front && !g.pages)) return;
 #ifdef RS_GLIDE3
     if (s.mask > (g.rgba ? 15u : 1u) || s.transform.clip > 1 || !layout_fits3(&s.transform.layout, 65536)) return;
     if ((s.chroma & 0xfc) || ((s.chroma & RANGE_ON) && !g.glide_range)) return;

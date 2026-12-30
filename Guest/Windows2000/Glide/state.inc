@@ -154,9 +154,54 @@ void WINAPI grAlphaTestReferenceValue(BYTE value)
     set_state(&g.state.reference, value);
 }
 
+#ifdef RS_GLIDE3
+void WINAPI grStencilFuncExt(unsigned func, BYTE ref, BYTE mask)
+{
+    if (!g.wide_pixel || !g.pp.EnableAutoDepthStencil || func > 7) return;
+    set_state(&g.state.pixel.func, func);
+    set_state(&g.state.pixel.ref, ref);
+    set_state(&g.state.pixel.read, mask);
+}
+
+void WINAPI grStencilMaskExt(BYTE mask)
+{
+    if (g.wide_pixel && g.pp.EnableAutoDepthStencil) set_state(&g.state.pixel.write, mask);
+}
+
+void WINAPI grStencilOpExt(unsigned fail, unsigned zfail, unsigned pass)
+{
+    if (!g.wide_pixel || !g.pp.EnableAutoDepthStencil || (fail | zfail | pass) > 7) return;
+    set_state(&g.state.pixel.fail, fail);
+    set_state(&g.state.pixel.zfail, zfail);
+    set_state(&g.state.pixel.pass, pass);
+}
+
+static BOOL alpha_factor3(unsigned f)
+{
+    return f <= 7 && f != 2 && f != 6;
+}
+
+static void blend3(unsigned src, unsigned dst, unsigned rgb_op, unsigned asrc, unsigned adst, unsigned alpha_op)
+{
+    if (rgb_op > 2 || alpha_op > 2) return;
+    set_state(&g.state.pixel.src, alpha_factor3(asrc) ? asrc : 4);
+    set_state(&g.state.pixel.dst, alpha_factor3(adst) ? adst : 0);
+    set_state(&g.state.pixel.rgb_op, rgb_op);
+    set_state(&g.state.pixel.alpha_op, alpha_op);
+    set_state(&g.state.src, src);
+    set_state(&g.state.dst, dst);
+}
+#endif
+
 void WINAPI grAlphaBlendFunction(unsigned src, unsigned dest, unsigned asrc, unsigned adest)
 {
     GLIDE_EVENT("blend %u %u %u %u", src, dest, asrc, adest);
+#ifdef RS_GLIDE3
+    if (g.wide_pixel) {
+        blend3(src, dest, 0, asrc, adest, 0);
+        return;
+    }
+#endif
     // CVG accepts only ZERO and ONE on the two alpha multipliers.
     // Its defaults for unsupported selectors are ONE and ZERO.
     if (g.glide_alpha)
@@ -164,6 +209,15 @@ void WINAPI grAlphaBlendFunction(unsigned src, unsigned dest, unsigned asrc, uns
     set_state(&g.state.src, src);
     set_state(&g.state.dst, dest);
 }
+
+#ifdef RS_GLIDE3
+void WINAPI grAlphaBlendFunctionExt(unsigned src, unsigned dst, unsigned rgb_op,
+                                    unsigned asrc, unsigned adst, unsigned alpha_op)
+{
+    if (g.wide_pixel) blend3(src, dst, rgb_op, asrc, adst, alpha_op);
+    else if (!rgb_op && !alpha_op) grAlphaBlendFunction(src, dst, asrc, adst);
+}
+#endif
 
 void WINAPI grConstantColorValue(DWORD value) { set_state(&g.state.constant, pack_color(g.state.order, value)); }
 void WINAPI grChromakeyValue(DWORD key) { set_state(&g.state.key, pack_color(g.state.order, key) & 0xffffff); }
@@ -334,8 +388,15 @@ void WINAPI grDitherMode(unsigned mode)
     if (mode <= 2) set_state(&g.state.dither, mode);
 }
 
+#ifdef RS_GLIDE3
+void WINAPI grDepthBiasLevel(int bias)
+{
+    if (g.wide_pixel) bias = (int)(((unsigned)bias & 0xffffff) ^ 0x800000) - 0x800000;
+    else bias = (short)bias;
+#else
 void WINAPI grDepthBiasLevel(short bias)
 {
+#endif
     if (g.glide_depth && g.state.depth && g.state.bias != bias) invalidate();
     g.state.bias = bias;
 }

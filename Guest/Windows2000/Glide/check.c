@@ -40,7 +40,11 @@ API(void, grDepthBufferMode, unsigned);
 API(void, grDepthBufferFunction, unsigned);
 API(void, grDepthMask, BOOL);
 API(void, grColorMask, BOOL, BOOL);
+#ifdef RS_GLIDE3
+API(void, grDepthBiasLevel, int);
+#else
 API(void, grDepthBiasLevel, short);
+#endif
 API(void, grDrawTriangle, const void *, const void *, const void *);
 API(void, grColorCombine, unsigned, unsigned, unsigned, unsigned, BOOL);
 API(void, grAlphaCombine, unsigned, unsigned, unsigned, unsigned, BOOL);
@@ -82,7 +86,7 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, texchroma_test, uma_test, dxt_test, video_test;
 #ifdef RS_GLIDE3
-static BOOL fxt1_test, no_combine_test, rgba_test;
+static BOOL fxt1_test, no_combine_test, rgba_test, pixel_test;
 #endif
 #ifdef RS_GLIDE3
 static BOOL history_test;
@@ -433,6 +437,7 @@ static void hold_screen(void)
 #include "check-dxt.inc"
 #include "check-video.inc"
 #include "check-rgba.inc"
+#include "check-pixel.inc"
 #include "check-uma.inc"
 #include "check-h5.inc"
 #else
@@ -950,6 +955,7 @@ static BOOL test(HWND window)
     }
     grSstSelect(0);
 #ifdef RS_GLIDE3
+    if (pixel_test) return pixel_screens(window);
     if (rgba_test) return rgba_screens(window);
 #endif
     step = "3df files";
@@ -1058,6 +1064,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/video")) video_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/rgba")) rgba_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/pixel")) pixel_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/dxt")) dxt_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/fxt1")) fxt1_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/uma")) uma_test = TRUE;
@@ -1086,9 +1093,11 @@ void start(void)
     DestroyWindow(window);
     char message[256];
 #ifdef RS_GLIDE3
-    if (ok && rgba_test)
+    if (ok && pixel_test)
+        wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 D24S8 + blend", frames, samples);
+    else if (ok && rgba_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB8888", frames, samples);
-    else if (!ok && rgba_test && width)
+    else if (!ok && (rgba_test || pixel_test) && width)
         wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %08x, got %08x",
                   step, width, frames + 1, failed_x, failed_y, wanted, actual);
     else

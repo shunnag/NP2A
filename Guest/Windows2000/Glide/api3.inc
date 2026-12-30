@@ -24,6 +24,9 @@ static void enable_mode3(unsigned mode, BOOL enabled)
     case 2: // GR_ALLOW_MIPMAP_DITHER gates subsequent grTexMipMapMode calls.
         g.allow_mip_dither = enabled;
         break;
+    case 7: // GR_STENCIL_MODE_EXT
+        if (g.wide_pixel && g.pp.EnableAutoDepthStencil) set_state(&g.state.pixel.stencil, !!enabled);
+        break;
     case 5: // GR_VIDEO_SMOOTHING
         video_smoothing(enabled);
         break;
@@ -40,7 +43,9 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     unsigned n = 1;
     if (!out) return 0;
     switch (id) {
-    case 0x01: data[0] = g.dev && !g.pp.EnableAutoDepthStencil ? 0 : 16; break;
+    case 0x01:
+        data[0] = g.dev && !g.pp.EnableAutoDepthStencil ? 0 : g.rgba ? 32 : 16;
+        break;
     case 0x02:
         n = 4;
         if (g.rgba) data[0] = data[1] = data[2] = data[3] = 8;
@@ -131,8 +136,8 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
         data[2] = v->width;
         data[3] = v->height;
         break;
-    case 0x27: n = 2; data[1] = 65535; break;
-    case 0x28: n = 2; data[0] = 65535; break;
+    case 0x27: n = 2; data[1] = g.rgba ? 0xffffff : 65535; break;
+    case 0x28: n = 2; data[0] = g.rgba ? 0xffffff : 65535; break;
     default: return 0;
     }
     if (bytes != n * sizeof(int)) return 0;
@@ -274,6 +279,10 @@ void WINAPI grTexChromaRangeExt(unsigned unit, DWORD first, DWORD second, unsign
 FARPROC WINAPI grGetProcAddress(const char *name)
 {
     if (!name || *name != 'g') return NULL;
+    if ((!lstrcmpA(name, "grBufferClearExt") || !lstrcmpA(name, "grAlphaBlendFunctionExt") ||
+         !lstrcmpA(name, "grStencilFuncExt") || !lstrcmpA(name, "grStencilMaskExt") ||
+         !lstrcmpA(name, "grStencilOpExt")) &&
+        display_query(RS8_GLIDE_Z24_QUERY) != RS8_GLIDE_Z24_REPLY) return NULL;
     if ((!lstrcmpA(name, "grSstWinOpenExt") || !lstrcmpA(name, "grColorMaskExt")) &&
         display_query(RS8_GLIDE_8888_QUERY) != RS8_GLIDE_8888_REPLY) return NULL;
     if (!g.stipple_supported &&

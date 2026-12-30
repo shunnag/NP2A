@@ -42,7 +42,14 @@ static DWORD blend_factor(unsigned value, BOOL source)
     switch (value) {
     case 1: return D3DBLEND_SRCALPHA;
     case 2: return source ? D3DBLEND_DESTCOLOR : D3DBLEND_SRCCOLOR;
-    case 3: case 4: return D3DBLEND_ONE;
+#ifdef RS_GLIDE3
+    case 3: return g.wide_pixel ? D3DBLEND_DESTALPHA : D3DBLEND_ONE;
+    case 7: return g.wide_pixel ? D3DBLEND_INVDESTALPHA : D3DBLEND_ZERO;
+    case 15: return g.wide_pixel && source ? D3DBLEND_SRCALPHASAT : D3DBLEND_ZERO;
+#else
+    case 3:
+#endif
+    case 4: return D3DBLEND_ONE;
     case 5: return D3DBLEND_INVSRCALPHA;
     case 6: return source ? D3DBLEND_INVDESTCOLOR : D3DBLEND_INVSRCCOLOR;
     default: return D3DBLEND_ZERO;
@@ -61,7 +68,7 @@ static BOOL use_aux_alpha(const State *s)
 static BOOL needs_alpha(const State *s)
 {
 #ifdef RS_GLIDE3
-    if (g.rgba && (s->mask & 8)) return TRUE;
+    if (g.rgba && ((s->mask & 8) || s->src == 15)) return TRUE;
 #endif
     if (use_aux_alpha(s) && ((s->aux_alpha & 4) || s->src == 15)) return TRUE;
     return s->test != 7 || s->src == 1 || s->src == 5 || s->dst == 1 || s->dst == 5;
@@ -279,7 +286,26 @@ static BOOL apply_state(void)
     R(ALPHATESTENABLE, s->test != 7);
     R(ALPHAFUNC, s->test + 1);
     R(ALPHAREF, s->reference);
-    R(ALPHABLENDENABLE, !s->mask || s->src != 4 || s->dst != 0);
+    BOOL blend = !s->mask || s->src != 4 || s->dst != 0;
+#ifdef RS_GLIDE3
+    if (g.wide_pixel) {
+        const Pixel3 *p = &s->pixel;
+        blend |= p->rgb_op || ((s->mask & 8) && (p->src != 4 || p->dst != 0 || p->alpha_op));
+        R(BLENDOP, p->rgb_op + 1);
+        R(STENCILREF, rs8_glide_control(p->ref, s->bias, p->alpha_op + 1,
+                                       blend_factor(p->src, TRUE), blend_factor(p->dst, FALSE)));
+        R(STENCILENABLE, p->stencil);
+        if (p->stencil) {
+            R(STENCILFUNC, p->func + 1);
+            R(STENCILMASK, p->read);
+            R(STENCILWRITEMASK, p->write);
+            R(STENCILFAIL, p->fail + 1);
+            R(STENCILZFAIL, p->zfail + 1);
+            R(STENCILPASS, p->pass + 1);
+        }
+    }
+#endif
+    R(ALPHABLENDENABLE, blend);
     R(SRCBLEND, s->mask ? blend_factor(s->src, TRUE) : D3DBLEND_ZERO);
     R(DESTBLEND, s->mask ? blend_factor(s->dst, FALSE) : D3DBLEND_ONE);
     R(TEXTUREFACTOR, factor);
@@ -419,8 +445,12 @@ static GlideVertex project(const Vertex2 *v)
             // Keep the FBI plane linear across clipping and rasterization.
             // A power-of-two scale preserves integral Z exactly.
             float raw = w_buffer ? v->oow : v->ooz;
-            depth = !(raw >= -65536.f) ? (raw < 0.f ? -1.f : 0.f) :
-                    raw > 65536.f ? 1.f : raw * (1.f / 65536.f);
+            float range = 65536.f;
+#ifdef RS_GLIDE3
+            if (g.rgba) range = 16777216.f;
+#endif
+            depth = !(raw >= -range) ? (raw < 0.f ? -1.f : 0.f) :
+                    raw > range ? 1.f : raw / range;
         } else {
             float raw = (w_buffer ? depth_w(v->oow) : v->ooz) + s->bias;
             depth = !(raw > 0) ? 0 : raw >= 65535 ? 1 : raw * (1.f / 65535.f);
@@ -444,18 +474,24 @@ static GlideVertex project(const Vertex2 *v)
 #endif
             rgb = (component(v->r) << 16) | (component(v->g) << 8) | component(v->b);
     }
+    // Fog and the local-alpha selector use the high byte of the
+    // iterated Z integer. Keep the unscaled Z for the depth plane.
+    float local_z = v->ooz;
+#ifdef RS_GLIDE3
+    if (g.rgba) local_z *= 1.f / 256.f;
+#endif
     unsigned kind = s->fog & 255, fog = 0;
     float plane = 0;
     if (kind && g.glide_fog) {
-        float raw = kind == 1 ? v->a : kind == 2 ? v->oow : kind == 3 ? v->ooz : v->z;
+        float raw = kind == 1 ? v->a : kind == 2 ? v->oow : kind == 3 ? local_z : v->z;
         plane = !(raw >= -65536.f) ? 0.f : raw > 65536.f ? 65536.f : raw;
     } else if (kind) {
         fog = kind == 1 ? alpha : kind == 2 ? table_fog(s->fog_table, v->oow) :
-              kind == 3 ? component(v->ooz * (1.f / 257.f)) : table_fog(s->fog_table, v->z);
+              kind == 3 ? component(local_z * (1.f / 257.f)) : table_fog(s->fog_table, v->z);
     }
     unsigned z = 0;
-    if ((used & USE_DEPTH) && v->ooz > 0.f)
-        z = v->ooz >= 65535.f ? 255 : (unsigned)v->ooz >> 8;
+    if ((used & USE_DEPTH) && local_z > 0.f)
+        z = local_z >= 65535.f ? 255 : (unsigned)local_z >> 8;
     // Glide samples at half-integers. D3D8's first pixel is (0,0).
     float x = v->x - .5f;
     float y = (s->origin ? s->height - v->y : v->y) - .5f;

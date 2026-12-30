@@ -63,6 +63,13 @@ typedef struct {
 enum { DELTA0 = 1u << 31 };
 #endif
 
+#ifdef RS_GLIDE3
+typedef struct {
+    unsigned src, dst, rgb_op, alpha_op;
+    unsigned stencil, func, ref, read, write, fail, zfail, pass;
+} Pixel3;
+#endif
+
 typedef struct {
     unsigned width, height, order, origin, selected;
     unsigned left, top, right, bottom, cull;
@@ -88,6 +95,7 @@ typedef struct {
     TexChroma tex_chroma[2];
     BOOL unified;
     GlideH5 h5;
+    Pixel3 pixel;
 #else
     unsigned delta_rgb;
 #endif
@@ -107,7 +115,7 @@ static struct {
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
-    BOOL h5_active, rgba, rgba_mapped;
+    BOOL h5_active, rgba, rgba_mapped, wide_pixel;
     RS8H5State h5;
     ND2Stipple stipple;
 #endif
@@ -435,7 +443,8 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
 #ifdef RS_GLIDE3
     BOOL rgba = format == 5; // GR_PIXFMT_ARGB_8888
     if (format != 3 && !rgba) return FALSE;
-    if (rgba && (aux || display_query(RS8_GLIDE_8888_QUERY) != RS8_GLIDE_8888_REPLY)) return FALSE;
+    BOOL wide = rgba && display_query(RS8_GLIDE_Z24_QUERY) == RS8_GLIDE_Z24_REPLY;
+    if (rgba && ((aux && !wide) || display_query(RS8_GLIDE_8888_QUERY) != RS8_GLIDE_8888_REPLY)) return FALSE;
 #endif
     if (!window) window = GetActiveWindow();
     if (!window || !IsWindow(window)) return FALSE;
@@ -466,6 +475,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     if (rgba) {
         if (!pages || (colors == 3 && !triple)) { close_device(); return FALSE; }
         g.pp.BackBufferFormat = D3DFMT_X8R8G8B8;
+        if (aux) g.pp.AutoDepthStencilFormat = D3DFMT_D24S8;
     }
 #endif
     if (!g.api || !success(IDirect3D8_CreateDevice(g.api, 0, D3DDEVTYPE_HAL, window,
@@ -480,6 +490,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.glide_depth = aux && rs;
 #ifdef RS_GLIDE3
     g.rgba = rgba;
+    g.wide_pixel = wide;
     if (rgba && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
                  !enable_rgba())) {
         close_device();
@@ -521,6 +532,8 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
 #ifdef RS_GLIDE3
     if (rgba) {
         if (!g.pages) { close_device(); return FALSE; }
+        g.glide_alpha = FALSE;
+        g.state.pixel = (Pixel3){.src=4, .func=7, .read=255};
         g.state.mask = 15;
         g.state.dither = 0;
     }
@@ -609,6 +622,25 @@ BOOL WINAPI grSstControl(unsigned code)
 
 #include "scanout.inc"
 
+#ifdef RS_GLIDE3
+static void clear_rgba(DWORD color, BYTE alpha, unsigned depth, unsigned stencil, BOOL extended)
+{
+    State *s = &g.state;
+    DWORD flags = s->mask ? D3DCLEAR_TARGET : 0;
+    if (g.pp.EnableAutoDepthStencil) {
+        if (s->depth && s->write_z) flags |= D3DCLEAR_ZBUFFER;
+        if (extended && s->pixel.stencil && s->pixel.write) flags |= D3DCLEAR_STENCIL;
+    }
+    if (!flags || s->left >= s->right || s->top >= s->bottom) return;
+    D3DRECT r = {s->left, s->top, s->right, s->bottom};
+    DWORD value = (pack_color(s->order, color) & 0xffffff) | ((DWORD)alpha << 24);
+    if (!success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_COLORWRITEENABLE, s->mask))) return;
+    if ((flags & D3DCLEAR_STENCIL) &&
+        !success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_STENCILWRITEMASK, s->pixel.write))) return;
+    success(IDirect3DDevice8_Clear(g.dev, 1, &r, flags, value, (depth & 0xffffff) / 16777215.f, stencil & 255));
+}
+#endif
+
 void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
 {
     GLIDE_EVENT("clear %08lx %d %u", color, alpha, depth);
@@ -616,11 +648,7 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
     State *s = &g.state;
 #ifdef RS_GLIDE3
     if (g.rgba) {
-        if (!s->mask || s->left >= s->right || s->top >= s->bottom) return;
-        D3DRECT r = {s->left, s->top, s->right, s->bottom};
-        DWORD value = (pack_color(s->order, color) & 0xffffff) | ((DWORD)alpha << 24);
-        if (success(IDirect3DDevice8_SetRenderState(g.dev, D3DRS_COLORWRITEENABLE, s->mask)))
-            success(IDirect3DDevice8_Clear(g.dev, 1, &r, D3DCLEAR_TARGET, value, 1.f, 0));
+        clear_rgba(color, alpha, depth, 0, FALSE);
         return;
     }
 #endif
@@ -634,6 +662,15 @@ void WINAPI grBufferClear(DWORD color, BYTE alpha, unsigned depth)
     success(IDirect3DDevice8_Clear(g.dev, 1, &r, flags, pack_color(s->order, color),
                                   (depth & 65535) * (1.f / 65535.f), 0));
 }
+
+#ifdef RS_GLIDE3
+void WINAPI grBufferClearExt(DWORD color, BYTE alpha, unsigned depth, BYTE stencil)
+{
+    if (!g.wide_pixel) { grBufferClear(color, alpha, depth); return; }
+    if (end_scene() && available() && select_page(g.state.front))
+        clear_rgba(color, alpha, depth, stencil, TRUE);
+}
+#endif
 
 #include "state.inc"
 #ifndef RS_GLIDE3
