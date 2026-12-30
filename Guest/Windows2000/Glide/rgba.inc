@@ -68,9 +68,22 @@ static IDirect3DSurface8 *aux_snapshot(void)
     return NULL;
 }
 
-static DWORD aux_widen(WORD v)
+static void map_pair32(BOOL commit)
 {
-    return ((DWORD)v << 16) | (v & 0xff00u);
+    unsigned layout = g.lock_layout, format = g.lock_format;
+    for (unsigned y = 0; y < g.state.height; ++y) {
+        DWORD *color = (DWORD *)((BYTE *)g.rect.pBits + y * g.rect.Pitch);
+        DWORD *depth = (DWORD *)((BYTE *)g.rect_z.pBits + y * g.rect_z.Pitch);
+        uint32_t *row = linear.wide + mapped_offset(y);
+        for (unsigned x = 0; x < g.state.width; ++x) {
+            LfbPair32 p = {color[x], depth[x]};
+            if (commit) {
+                LfbPair32 v = lfb_pair32_decode(p, row[x], layout, format, g.state.lfb_alpha, TRUE);
+                if (v.color != p.color) color[x] = v.color;
+                if (v.depth != p.depth) depth[x] = v.depth;
+            } else row[x] = lfb_pair32_encode(p, layout, format);
+        }
+    }
 }
 
 static void map_aux(BOOL commit)
@@ -86,7 +99,7 @@ static void map_aux(BOOL commit)
                 WORD v = commit ? *out : (WORD)(video[x] >> 16);
                 if (layout & LFB_BYTES) v = __builtin_bswap16(v);
                 if (!commit) *out = v;
-                else if (v != video[x] >> 16) video[x] = aux_widen(v);
+                else if (v != video[x] >> 16) video[x] = lfb_depth24(v);
             } else {
                 uint32_t *out = linear.wide + offset + x;
                 if (!commit) *out = lfb_shuffle32(video[x], layout);

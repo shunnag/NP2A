@@ -75,7 +75,8 @@ static BOOL unlock_surface(void)
 #ifdef RS_GLIDE3
     else if (g.rgba) {
         if (g.lock_type == WRITE_BUFFER && g.rgba_mapped) {
-            if (g.lock_target == AUX_BUFFER) map_aux(TRUE);
+            if (g.locked_z) map_pair32(TRUE);
+            else if (g.lock_target == AUX_BUFFER) map_aux(TRUE);
             else map_rgba(TRUE);
         }
         g.rgba_mapped = FALSE;
@@ -83,14 +84,20 @@ static BOOL unlock_surface(void)
 #endif
     else if (g.lock_type == WRITE_BUFFER && (g.lock_origin || g.lock_format || g.lock_layout))
         map_linear(TRUE);
-    if (g.locked_z && !release_mapping(g.locked_z)) ok = FALSE;
 #ifdef RS_GLIDE3
-    if (g.rgba && g.lock_target == AUX_BUFFER && g.lock_type == WRITE_BUFFER) {
-        ok = success(IDirect3DSurface8_UnlockRect(g.locked)) && aux_transfer(g.locked, RS8_GLIDE_AUX_WRITE);
-        IDirect3DSurface8_Release(g.locked);
+    if (g.rgba && g.lock_type == WRITE_BUFFER && (g.lock_target == AUX_BUFFER || g.locked_z)) {
+        // No colour surface may remain locked when changing render targets.
+        IDirect3DSurface8 *stage = g.locked_z ? g.locked_z : g.locked;
+        if (g.locked_z && !release_mapping(g.locked)) ok = FALSE;
+        if (!success(IDirect3DSurface8_UnlockRect(stage))) ok = FALSE;
+        if (ok) ok = aux_transfer(stage, RS8_GLIDE_AUX_WRITE);
+        IDirect3DSurface8_Release(stage);
     } else
 #endif
-    if (!release_mapping(g.locked)) ok = FALSE;
+    {
+        if (g.locked_z && !release_mapping(g.locked_z)) ok = FALSE;
+        if (!release_mapping(g.locked)) ok = FALSE;
+    }
     g.locked = g.locked_z = NULL;
     g.rect = g.rect_z = (D3DLOCKED_RECT){0};
     if (!ok || g.lost) {
@@ -141,7 +148,7 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
 #else
     D3DFORMAT depth_format = g.rgba ? D3DFMT_D24S8 : D3DFMT_D16_LOCKABLE;
     if (format == LFB_Z32 && !g.rgba) return FALSE;
-    if (g.rgba && (lfb_combined(format) || pipeline)) return FALSE;
+    if (g.rgba && pipeline) return FALSE;
 #endif
     BOOL pair = lfb_combined(format) || (pipeline && buffer != AUX_BUFFER &&
                                         g.pp.EnableAutoDepthStencil &&
@@ -153,12 +160,28 @@ static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipe
         !end_scene() || !available() || (buffer != AUX_BUFFER && !select_page(buffer == FRONT)))
         return FALSE;
     D3DLOCKED_RECT color = {0}, depth = {0};
-    IDirect3DSurface8 *surface = acquire_mapping(buffer == AUX_BUFFER, mode, &color);
-    if (!surface) return FALSE;
-    IDirect3DSurface8 *second = pair ? acquire_mapping(TRUE, mode, &depth) : NULL;
-    if (pair && !second) {
-        release_mapping(surface);
-        return FALSE;
+    IDirect3DSurface8 *surface, *second;
+#ifdef RS_GLIDE3
+    if (g.rgba && pair) {
+        // Snapshot Z before locking colour. Taking the snapshot
+        // temporarily switches the device's active target.
+        second = acquire_mapping(TRUE, mode, &depth);
+        if (!second) return FALSE;
+        surface = acquire_mapping(FALSE, mode, &color);
+        if (!surface) {
+            release_mapping(second);
+            return FALSE;
+        }
+    } else
+#endif
+    {
+        surface = acquire_mapping(buffer == AUX_BUFFER, mode, &color);
+        if (!surface) return FALSE;
+        second = pair ? acquire_mapping(TRUE, mode, &depth) : NULL;
+        if (pair && !second) {
+            release_mapping(surface);
+            return FALSE;
+        }
     }
     g.locked = surface;
     g.locked_z = second;
@@ -202,7 +225,8 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
             g.lock_format = format;
             g.lock_layout = layout;
             g.rgba_mapped = TRUE;
-            if (aux) map_aux(FALSE);
+            if (g.locked_z) map_pair32(FALSE);
+            else if (aux) map_aux(FALSE);
             else map_rgba(FALSE);
             BOOL narrow = format < 4 || format == LFB_ZA16;
             out->pixels = narrow ? (void *)linear.narrow : (void *)linear.wide;
@@ -283,7 +307,17 @@ static BOOL write_region(unsigned buffer, unsigned x, unsigned y, unsigned forma
 #ifdef RS_GLIDE3
         if (g.rgba) {
             DWORD *dest = (DWORD *)out;
-            if (format == 5 && !layout) lfb_copy(dest + x, row, 2*w);
+            if (g.locked_z) {
+                DWORD *z = (DWORD *)((BYTE *)g.rect_z.pBits + (y + j) * g.rect_z.Pitch);
+                for (unsigned i = 0; i < w; ++i) {
+                    uint32_t v;
+                    __builtin_memcpy(&v, row + i*4, 4);
+                    LfbPair32 p = lfb_pair32_decode((LfbPair32){0}, v, layout, format,
+                                                   g.state.lfb_alpha, FALSE);
+                    dest[x+i] = p.color;
+                    z[x+i] = p.depth;
+                }
+            } else if (format == 5 && !layout) lfb_copy(dest + x, row, 2*w);
             else for (unsigned i = 0; i < w; ++i) {
                 DWORD v;
                 if (bytes == 4) __builtin_memcpy(&v, row + 4*i, 4);
@@ -291,7 +325,7 @@ static BOOL write_region(unsigned buffer, unsigned x, unsigned y, unsigned forma
                 unsigned target = (x + i) ^ (bytes == 2 ? swap : 0);
                 if (format == LFB_Z32) dest[target] = lfb_shuffle32(v, layout);
                 else if (format == LFB_ZA16)
-                    dest[target] = aux_widen(layout & LFB_BYTES ? __builtin_bswap16((WORD)v) : (WORD)v);
+                    dest[target] = lfb_depth24(layout & LFB_BYTES ? __builtin_bswap16((WORD)v) : (WORD)v);
                 else dest[target] = lfb_rgba_decode(v, layout, format, g.state.lfb_alpha);
             }
             continue;

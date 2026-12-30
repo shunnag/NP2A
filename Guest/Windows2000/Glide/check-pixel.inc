@@ -270,6 +270,58 @@ static BOOL pixel_scene(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 o
            stencil_chart(clear, func, write, op);
 }
 
+static BOOL paired_aux(unsigned height)
+{
+    // Three simultaneous colour/Z formats. The first source is
+    // bottom-up with a guard word, the others use different lane orders.
+    const DWORD pair[2][2] = {{0x0102001f, 0x77291510}, {0x8134f800, 0x77291510}};
+    const DWORD green = 0xc0072301;
+    const DWORD alpha[2] = {0x003f9bc2, 0xf800fedc};
+    step = "AUX 565+Z";
+    grLfbConstantAlpha(0x65);
+    if (!grLfbWriteRegion(BACK, 11, 8, 12, 1, 2, FALSE, -8, pair[1])) return FALSE;
+    step = "AUX 555+Z";
+    grLfbWriteColorFormat(3);
+    grLfbWriteColorSwizzle(TRUE, FALSE);
+    if (!grLfbWriteRegion(BACK, 12, 8, 13, 1, 1, FALSE, 4, &green)) return FALSE;
+    step = "AUX 1555+Z";
+    grLfbWriteColorFormat(2);
+    grLfbWriteColorSwizzle(FALSE, TRUE);
+    if (!grLfbWriteRegion(BACK, 13, 8, 14, 2, 1, FALSE, 8, alpha)) return FALSE;
+    grLfbWriteColorSwizzle(FALSE, FALSE);
+    grLfbWriteColorFormat(0);
+    step = "AUX paired lock";
+    Mapping2 m = {.size = sizeof m};
+    if (!grLfbLock(WRITE_BUFFER, BACK, 13, 1, FALSE, &m) ||
+        m.format != 13 || m.stride != width * 4 || m.origin != 1) return FALSE;
+    DWORD *line = (DWORD *)((BYTE *)m.pixels + (height-9) * m.stride);
+    if (line[11] != 0x81347c00 || line[12] != 0x012303e0 || line[13] != 0x9bc2001f ||
+        line[14] != 0xfedc7c00) return FALSE;
+    // Updating only Z must retain all eight bits of every colour
+    // channel. Updating only colour must not quantize Z to 16 bits.
+    line[15] = (line[15] & 65535) | 0x34560000;
+    line[16] = (line[16] & ~65535u) | 0x03e0;
+    if (!grLfbUnlock(WRITE_BUFFER, BACK)) return FALSE;
+    step = "AUX paired values";
+    const DWORD rgb[7] = {0x65ff0000, 0x6500ff00, 0xff0000ff, 0x00ff0000,
+                          0x41183549, 0x6500ff00, 0x41183549};
+    const DWORD z[7] = {0x813481a5, 0x012301a5, 0x9bc29ba5, 0xfedcfea5,
+                        0x345634a5, 0x123456a5, 0x123456a5};
+    DWORD data[2][8];
+    if (!grLfbReadRegion(AUX_BUFFER, 11, 8, 7, 2, sizeof data[0], data)) return FALSE;
+    for (unsigned x = 0; x < 7; ++x) {
+        if (!rgba_pixel(BACK, 11+x, 8, rgb[x])) return FALSE;
+        actual = data[0][x]; wanted = z[x];
+        if (actual != wanted) return FALSE;
+        ++samples;
+    }
+    actual = data[1][0]; wanted = 0x010201a5;
+    if (actual != wanted) return FALSE;
+    ++samples;
+    grLfbConstantAlpha(255);
+    return rgba_pixel(BACK, 11, 9, 0x650000ff);
+}
+
 static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
 {
     grColorCombine(1, 0, 0, 0, FALSE);
@@ -347,6 +399,7 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
         ++samples;
     }
     if (!rgba_pixel(BACK, 1, 2, 0x41183549)) return FALSE;
+    if (!paired_aux(height)) return FALSE;
     step = "AUX Z32 write";
     if (!grLfbLock(WRITE_BUFFER, AUX_BUFFER, 255, 1, FALSE, &m) ||
         m.format != 8 || m.stride < width * 4 || m.origin != 1) return FALSE;
@@ -376,6 +429,15 @@ static BOOL aux_chart(FillExt3 clear, FuncExt3 func, WriteExt3 write, OpExt3 op)
     grLfbWriteColorSwizzle(FALSE, FALSE);
     if (!grLfbReadRegion(AUX_BUFFER, 7, 7, 1, 1, 4, row)) return FALSE;
     wanted = 0xa96577a5; actual = row[0];
+    if (actual != wanted) return FALSE;
+    ++samples;
+    step = "AUX paired front";
+    if (!grLfbLock(WRITE_BUFFER, FRONT, 14, 0, FALSE, &m)) return FALSE;
+    DWORD *front = (DWORD *)((BYTE *)m.pixels + 7*m.stride);
+    front[7] = (front[7] & 65535) | 0xdb340000;
+    if (!grLfbUnlock(WRITE_BUFFER, FRONT) ||
+        !grLfbReadRegion(AUX_BUFFER, 7, 7, 1, 1, 4, row)) return FALSE;
+    wanted = 0xdb34dba5; actual = row[0];
     if (actual != wanted) return FALSE;
     ++samples;
     return rgba_pixel(FRONT, 7, 7, pixel_color(0, 0));
@@ -409,6 +471,15 @@ static BOOL pixel_screens(HWND window)
         step = "RGBA with D24S8";
         unsigned context = open(window, modes[i], 0, 0, 0, 5, i == 1 ? 3 : 2, !prefog_test || i != 0);
         if (!context || !setup3(context)) return FALSE;
+        if (aux32_test) {
+            HDC dc = GetDC(NULL);
+            int reply = dc ? ExtEscape(dc, RS8_GLIDE_AUX_QUERY, 0, NULL, 0, NULL) : 0;
+            if (dc) ReleaseDC(NULL, dc);
+            if (((unsigned)reply & 0xffff0000u) != RS8_GLIDE_AUX_REPLY) {
+                missing_extension = "Glide 3 Z32 transfer";
+                return FALSE;
+            }
+        }
         if (prefog_test && !i) {
             Mapping2 m = {.size = sizeof m};
             step = "No auxiliary surface";

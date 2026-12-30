@@ -57,6 +57,44 @@ static void check_channels(void)
 
 // Compare the host pixel input with the guest's independent direct
 // conversion. For packed writes, only the low word carries colour.
+// Each 16-bit half traverses every value. The paired write path
+// must not apply the lane swaps a second time to either half.
+static void check_pair32(void)
+{
+    const LfbPair32 old = {0x98765432u, 0x132547a9u};
+    for (unsigned layout = 0; layout < 16; ++layout) {
+        for (unsigned format = 12; format <= 14; ++format) {
+            ND2Lfb p = {.format = format, .layout = layout & 3, .alpha = 0x56};
+            uint32_t initial = lfb_pair32_encode(old, layout, format);
+            LfbPair32 out = lfb_pair32_decode(old, initial, layout, format, 0xcc, 1);
+            assert(out.color == old.color && out.depth == old.depth);
+            for (unsigned i = 0; i <= 65535; ++i) {
+                unsigned z = 65535 - i;
+                uint32_t both = i | (z << 16);
+                ND2LfbSample s = nd2_lfb_decode(&p, both);
+                uint32_t word = lfb_shuffle32(both, layout);
+                out = lfb_pair32_decode(old, word, layout, format, p.alpha, 0);
+                assert(out.color == (s.rgb | (s.alpha << 24)));
+                assert(s.z == z && out.depth == (z << 16 | (z / 256) * 256 | 0xa9));
+                uint32_t encoded = lfb_shuffle32(lfb_pair32_encode(out, layout, format), layout);
+                unsigned unused = format == 13 ? (layout & 2 ? 1u : 0x8000u) : 0;
+                assert(encoded == (both & ~unused));
+                uint32_t raw = lfb_shuffle32(initial, layout);
+                word = lfb_shuffle32((raw & 65535) | (z << 16), layout);
+                out = lfb_pair32_decode(old, word, layout, format, p.alpha, 1);
+                assert(out.color == old.color);
+                assert(out.depth == (z == old.depth >> 16 ? old.depth : lfb_depth24(z) | 0xa9u));
+                word = lfb_shuffle32((raw & ~65535u) | i, layout);
+                out = lfb_pair32_decode(old, word, layout, format, p.alpha, 1);
+                assert(out.depth == old.depth);
+                if (!((raw ^ i) & 65535 & ~unused)) assert(out.color == old.color);
+                else assert(out.color == (s.rgb | (s.alpha << 24)));
+            }
+        }
+    }
+    puts("Glide 3: simultaneous ARGB and Z24, stencil and independent half writes OK");
+}
+
 // Compare all 16-bit streams with the MMIO decoder. For the two
 // wider formats also check lane order and both byte/word swaps.
 static void check_rgba(void)
@@ -329,6 +367,7 @@ int main(void)
     check_mapping();
     check_channels();
     check_rgba();
+    check_pair32();
     check_pipeline();
     check_alpha();
     check_rows();

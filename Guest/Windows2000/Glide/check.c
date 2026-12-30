@@ -1103,7 +1103,7 @@ void start(void)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 D24S8 + blend", frames, samples);
     else if (ok && rgba_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB8888", frames, samples);
-    else if (!ok && (rgba_test || pixel_test || prefog_test || aux32_test) && width)
+    else if (!ok && (rgba_test || pixel_test || prefog_test || aux32_test) && width && !missing_extension)
         wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %08x, got %08x",
                   step, width, frames + 1, failed_x, failed_y, wanted, actual);
     else
