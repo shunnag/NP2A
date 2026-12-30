@@ -21,11 +21,26 @@ static void big_lod(unsigned slot, unsigned level)
     draw(slot, ~0u, 0, 1, (float)((SIDE / 8) << level), 0, FALSE);
 }
 
+static BOOL big_surface(void)
+{
+    typedef BOOL (WINAPI *Extent)(const Texture2 *, unsigned *, unsigned *, unsigned *);
+    Extent extent = (Extent)grGetProcAddress("grSurfaceCalcTextureWHDExt");
+    Texture2 square = {0, 11, 0, ARGB8888, NULL};
+    Texture2 short_chain = {6, 10, 3, RGB565, NULL};
+    Texture2 blocks = {0, 4, 3, ARGB_CMP_FXT1, NULL};
+    Texture2 bad = {8, 4, 0, A8, NULL};
+    unsigned w = 0, h = 0, d = 0;
+    return extent && extent(&square, &w, &h, &d) && w == 3072 && h == 2048 && d == 32 &&
+           extent(&short_chain, NULL, &h, &d) && h == 192 && d == 16 &&
+           extent(&blocks, &w, &h, &d) && w == 16 && h == 20 && d == 4 &&
+           !extent(&bad, &w, &h, &d) && w == 16 && h == 20 && d == 4;
+}
+
 static BOOL big_size(void)
 {
     int n;
     Texture2 t = {0, 11, 0, RGB565, NULL};
-    return grGet(0x0a, 4, &n) == 4 && n == 2048 &&
+    return big_surface() && grGet(0x0a, 4, &n) == 4 && n == 2048 &&
            grTexTextureMemRequired(3, &t) == 11184816 &&
            grTexCalcMemRequired(0, 11, 0, ARGB8888) == 22369632 &&
            !grTexCalcMemRequired(0, 12, 0, RGB565);

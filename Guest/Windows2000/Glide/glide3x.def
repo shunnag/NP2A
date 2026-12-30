@@ -87,6 +87,7 @@ EXPORTS
     _grSstWinOpenExt@32
     _grStippleMode@4
     _grStipplePattern@4
+    _grSurfaceCalcTextureWHDExt@16
     _grTexCalcMemRequired@16
     _grTexClampMode@12
     _grTexCombine@28

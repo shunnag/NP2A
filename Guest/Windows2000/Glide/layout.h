@@ -161,6 +161,39 @@ static inline unsigned mip_layout3(Layout *l, const Texture2 *info, unsigned mas
     return mip_layout(l, &desc, mask);
 }
 
+// Bounding rectangle of a complete Glide 3 tiled mip chain. Offsets
+// here are in texels. Neither packed upload lengths nor the 2x2 TMU
+// allocation minimum describe this surface. No device is required.
+static inline int surface_extent3(const Texture2 *info, unsigned *width, unsigned *height, unsigned *bits)
+{
+    if (!info || !bits) return 0;
+    int format = info->format;
+    // The H5 surface query also accepts P_8_6666 (code 6). That says
+    // nothing about the palette modes available for texture downloads.
+    Texture2 t = {info->small, info->large, info->aspect, format == 6 ? PAL8 : format, NULL};
+    Layout l;
+    if (packed_video(format) || dxt_kind(format) || !mip_layout3(&l, &t, 3)) return 0;
+
+    unsigned x = 0, y = 0, right = 0, bottom = 0;
+    for (unsigned i = 0; i < l.count; ++i) {
+        const Mip *m = l.level + i;
+        unsigned w = format == ARGB_CMP_FXT1 ? 2 * m->row : m->width;
+        unsigned h = m->rows;
+        if (right < x + w) right = x + w;
+        if (bottom < y + h) bottom = y + h;
+        // The next level starts to the right of these five levels,
+        // and underneath its predecessor at every other size.
+        switch (t.large - (int)i) {
+        case 11: case 9: case 8: case 6: case 5: x += w; break;
+        default: y += h; break;
+        }
+    }
+    if (width) *width = right;
+    if (height) *height = bottom;
+    *bits = format == ARGB_CMP_FXT1 ? 4 : color_bytes(t.format) * 8;
+    return 1;
+}
+
 // The hardware numbers levels from the largest supported edge. For a
 // 2048 chain that inverts the parity of the public LOG2 arguments.
 static inline unsigned mip_parity3(const Layout *l)

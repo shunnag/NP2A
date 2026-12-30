@@ -105,8 +105,57 @@ static void split(void)
     }
 }
 
+static void check_extents(void)
+{
+    // Build the bounding box from the tail back up to the root.
+    static const unsigned sizes[] = {8, 8, 8, 8, 8, 8, 8, 0, 16, 16, 16, 16, 16, 16, 16, 0, 0, 4, 32};
+    unsigned cases = 0;
+    for (int f = 0; f < (int)(sizeof sizes / sizeof *sizes); ++f) {
+        if (!sizes[f]) continue;
+        for (int a = -3; a <= 3; ++a)
+            for (int s = 0; s <= 11; ++s) {
+                unsigned w = 0, h = 0;
+                for (int l = s; l <= 11; ++l) {
+                    unsigned edge = 1u << l;
+                    unsigned wi = at_least(a < 0 ? edge >> -a : edge, f == ARGB_CMP_FXT1 ? 8 : 1);
+                    unsigned hi = at_least(a > 0 ? edge >> a : edge, f == ARGB_CMP_FXT1 ? 4 : 1);
+                    if (edge <= 16 || edge == 128 || edge == 1024) {
+                        w = at_least(w, wi);
+                        h += hi;
+                    } else {
+                        w += wi;
+                        h = at_least(h, hi);
+                    }
+                    Texture2 t = {s, l, a, f, NULL};
+                    unsigned x = 0, y = 0, d = 0;
+                    assert(surface_extent3(&t, &x, &y, &d));
+                    assert(x == w && y == h && d == sizes[f]);
+                    ++cases;
+                }
+            }
+    }
+    unsigned w = 1, h = 2, d = 3;
+    Texture2 bad[] = {
+        {-1, 2, 0, A8, NULL}, {0, 12, 0, A8, NULL}, {4, 3, 0, A8, NULL},
+        {0, 8, INT_MIN, A8, NULL}, {0, 8, 4, A8, NULL}, {0, 8, 0, -1, NULL},
+        {0, 8, 0, 7, NULL}, {0, 8, 0, 15, NULL}, {0, 8, 0, 16, NULL},
+        {0, 8, 0, ARGB_CMP_DXT1, NULL}, {0, 8, 0, YUYV_422, NULL},
+        {0, 8, 0, INT_MAX, NULL}
+    };
+    assert(!surface_extent3(NULL, &w, &h, &d));
+    for (unsigned i = 0; i < sizeof bad / sizeof *bad; ++i)
+        assert(!surface_extent3(&bad[i], &w, &h, &d));
+    Texture2 ok = {0, 11, 0, ARGB8888, NULL};
+    assert(!surface_extent3(&ok, &w, &h, NULL));
+    assert(w == 1 && h == 2 && d == 3);
+    assert(surface_extent3(&ok, NULL, NULL, &d) && d == 32);
+    assert(cases == 8736);
+    printf("Glide 3 tiled surfaces: %u extents\n", cases);
+}
+
 int main(void)
 {
+    check_extents();
     unsigned count = 0;
     int formats[] = {RGB565, PAL8, ARGB8888, YUYV_422, AYUV_444, ARGB_CMP_FXT1,
                      ARGB_CMP_DXT1, ARGB_CMP_DXT5};

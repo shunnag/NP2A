@@ -286,6 +286,11 @@ void WINAPI grTexChromaRangeExt(unsigned unit, DWORD first, DWORD second, unsign
     }
 }
 
+BOOL WINAPI grSurfaceCalcTextureWHDExt(const Texture2 *info, unsigned *w, unsigned *h, unsigned *bits)
+{
+    return surface_extent3(info, w, h, bits);
+}
+
 FARPROC WINAPI grGetProcAddress(const char *name)
 {
     if (!name || *name != 'g') return NULL;
