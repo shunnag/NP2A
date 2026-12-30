@@ -124,10 +124,23 @@ void WINAPI grDepthMask(BOOL enabled)
 
 void WINAPI grColorMask(BOOL rgb, BOOL alpha)
 {
+#ifdef RS_GLIDE3
+    if (g.rgba) {
+        set_state(&g.state.mask, (rgb ? 7u : 0u) | (alpha ? 8u : 0u));
+        return;
+    }
+#endif
     set_state(&g.state.mask, !!rgb);
     if (g.glide_alpha && !g.state.depth)
         set_state(&g.state.aux_alpha, (g.state.aux_alpha & 3) | (alpha ? 4 : 0));
 }
+
+#ifdef RS_GLIDE3
+void WINAPI grColorMaskExt(BOOL red, BOOL green, BOOL blue, BOOL alpha)
+{
+    if (g.rgba) set_state(&g.state.mask, !!red | (!!green << 1) | (!!blue << 2) | (!!alpha << 3));
+}
+#endif
 
 void WINAPI grAlphaTestFunction(unsigned mode)
 {

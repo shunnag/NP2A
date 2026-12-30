@@ -27,6 +27,9 @@ static unsigned mapped_offset(unsigned y)
 
 // Stage only one row in guest RAM. Unmodified rows need no write to
 // the video aperture. The ordinary top-down 565 lock is zero-copy.
+#ifdef RS_GLIDE3
+#include "rgba.inc"
+#endif
 static void map_linear(BOOL commit)
 {
     static LfbTable table;
@@ -69,6 +72,12 @@ static BOOL unlock_surface(void)
     if (!g.locked) return FALSE;
     BOOL ok = TRUE;
     if (g.linear_texture) ok = linear_end();
+#ifdef RS_GLIDE3
+    else if (g.rgba) {
+        if (g.lock_type == WRITE_BUFFER && g.rgba_mapped) map_rgba(TRUE);
+        g.rgba_mapped = FALSE;
+    }
+#endif
     else if (g.lock_type == WRITE_BUFFER && (g.lock_origin || g.lock_format || g.lock_layout))
         map_linear(TRUE);
     if (g.locked_z && !release_mapping(g.locked_z)) ok = FALSE;
@@ -92,7 +101,11 @@ static IDirect3DSurface8 *acquire_mapping(BOOL depth, unsigned mode, D3DLOCKED_R
         IDirect3DSurface8_Release(surface);
         return NULL;
     }
-    if (!view->pBits || view->Pitch < (int)(g.state.width * 2) || (view->Pitch & 1) ||
+    unsigned bytes = 2;
+#ifdef RS_GLIDE3
+    if (g.rgba) bytes = 4;
+#endif
+    if (!view->pBits || view->Pitch < (int)(g.state.width * bytes) || (view->Pitch & (bytes-1)) ||
         (unsigned)view->Pitch > 0x7fffffffu / g.state.height) {
         release_mapping(surface);
         return NULL;
@@ -106,6 +119,9 @@ static IDirect3DSurface8 *acquire_mapping(BOOL depth, unsigned mode, D3DLOCKED_R
 static BOOL begin_lfb(unsigned mode, unsigned buffer, unsigned format, BOOL pipeline)
 {
     unsigned w = g.state.width, h = g.state.height;
+#ifdef RS_GLIDE3
+    if (g.rgba && (buffer > BACK || lfb_combined(format) || pipeline)) return FALSE;
+#endif
     BOOL pair = lfb_combined(format) || (pipeline && buffer != AUX_BUFFER &&
                                         g.pp.EnableAutoDepthStencil &&
                                         (g.state.depth || g.state.write_z || use_aux_alpha(&g.state)));
@@ -140,7 +156,12 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
     unsigned mode = type & ~16u;
     pipeline = mode == WRITE_BUFFER && pipeline;
     if (!out || out->size < sizeof *out || origin > 1 || (pipeline && !linear_supported())) return FALSE;
-    if (mode == READ_BUFFER || format == 0xff) format = buffer == AUX_BUFFER ? LFB_ZA16 : 0;
+    if (mode == READ_BUFFER || format == 0xff) {
+        format = buffer == AUX_BUFFER ? LFB_ZA16 : 0;
+#ifdef RS_GLIDE3
+        if (g.rgba && buffer <= BACK) format = 5;
+#endif
+    }
     if (!begin_lfb(mode, buffer, format, pipeline)) return FALSE;
     if (pipeline) {
         if (linear_begin(format, origin, out, FALSE)) return TRUE;
@@ -148,6 +169,23 @@ BOOL WINAPI grLfbLock(unsigned type, unsigned buffer, unsigned format, unsigned 
         return FALSE;
     }
 #ifndef RS_GLIDE21
+#ifdef RS_GLIDE3
+    if (g.rgba) {
+        unsigned layout = mode == WRITE_BUFFER ? g.state.lfb : 0;
+        *out = (Mapping2){sizeof *out, g.rect.pBits, g.rect.Pitch, format, origin};
+        if (mode == WRITE_BUFFER) g.stats_incomplete = g.pixel_stats;
+        if (origin || format != 5 || layout) {
+            g.lock_origin = origin;
+            g.lock_format = format;
+            g.lock_layout = layout;
+            g.rgba_mapped = TRUE;
+            map_rgba(FALSE);
+            out->pixels = format < 4 ? (void *)linear.narrow : (void *)linear.wide;
+            out->stride = (format < 4 ? 2 : 4) * g.state.width;
+        }
+        return TRUE;
+    }
+#endif
     if (mode == WRITE_BUFFER && g.pixel_stats && !g.stats_incomplete) {
         if (linear_begin(format, origin, out, TRUE)) return TRUE;
         if (g.lost) {
@@ -214,6 +252,20 @@ static BOOL write_region(unsigned buffer, unsigned x, unsigned y, unsigned forma
     for (unsigned j = 0; j < h; ++j) {
         WORD *out = (WORD *)((BYTE *)g.rect.pBits + (y + j) * g.rect.Pitch);
         const BYTE *row = (const BYTE *)data + (int)j * pitch;
+#ifdef RS_GLIDE3
+        if (g.rgba) {
+            DWORD *dest = (DWORD *)out;
+            if (format == 5 && !layout) lfb_copy(dest + x, row, 2*w);
+            else for (unsigned i = 0; i < w; ++i) {
+                DWORD v;
+                if (bytes == 4) __builtin_memcpy(&v, row + 4*i, 4);
+                else { WORD t; __builtin_memcpy(&t, row + 2*i, 2); v = t; }
+                unsigned target = (x + i) ^ (bytes == 2 ? swap : 0);
+                dest[target] = lfb_rgba_decode(v, layout, format, g.state.lfb_alpha);
+            }
+            continue;
+        }
+#endif
         if (!format && !layout) lfb_copy(out + x, row, w);
         else if (format <= 2) {
             for (unsigned i = 0; i < w; ++i) {
@@ -282,9 +334,13 @@ BOOL WINAPI grLfbReadRegion(unsigned buffer, unsigned x, unsigned y, unsigned w,
                            unsigned pitch, void *data)
 {
     Mapping2 view = {.size = sizeof view};
-    if (!data || pitch > 0x7fffffffu || !rectangle_ok(x, y, w, h, pitch, 2) ||
+    unsigned bytes = 2;
+#ifdef RS_GLIDE3
+    if (g.rgba) bytes = 4;
+#endif
+    if (!data || pitch > 0x7fffffffu || !rectangle_ok(x, y, w, h, pitch, bytes) ||
         !grLfbLock(READ_BUFFER, buffer, 0, 0, FALSE, &view)) return FALSE;
     for (unsigned j = 0; j < h; ++j)
-        lfb_copy((BYTE *)data + j * pitch, (BYTE *)view.pixels + (y + j) * view.stride + x * 2, w);
+        lfb_copy((BYTE *)data + j * pitch, (BYTE *)view.pixels + (y + j) * view.stride + x * bytes, w * (bytes / 2));
     return grLfbUnlock(READ_BUFFER, buffer);
 }

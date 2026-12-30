@@ -14,6 +14,9 @@ void WINAPI grLfbConstantDepth(unsigned depth)
 
 static BOOL linear_supported(void)
 {
+#ifdef RS_GLIDE3
+    if (g.rgba) return FALSE;
+#endif
     return display_query(RS8_GLIDE_QUERY) == RS8_GLIDE_REPLY &&
            display_query(ND2_LFB_QUERY) == ND2_LFB_REPLY;
 }

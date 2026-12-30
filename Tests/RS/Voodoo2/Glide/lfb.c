@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "lfb.h"
+#include "rgba.h"
 #include "nd2_lfb_math.h"
 
 static void check_mapping(void)
@@ -56,6 +57,44 @@ static void check_channels(void)
 
 // Compare the host pixel input with the guest's independent direct
 // conversion. For packed writes, only the low word carries colour.
+// Compare all 16-bit streams with the MMIO decoder. For the two
+// wider formats also check lane order and both byte/word swaps.
+static void check_rgba(void)
+{
+    ND2Lfb p = {.alpha = 0x39};
+    assert(lfb_rgba_decode(0x0200, 0, 1, 0x39) == 0x39008400);
+    assert(lfb_rgba_decode(0x8200, 0, 2, 0x39) == 0xff008400);
+    for (unsigned layout = 0; layout < 16; ++layout) {
+        p.layout = layout & 3;
+        for (unsigned v = 0; v <= 65535; ++v) {
+            unsigned stream = layout & LFB_BYTES ? __builtin_bswap16((uint16_t)v) : v;
+            for (unsigned format = 0; format <= 2; ++format) {
+                p.format = format;
+                ND2LfbSample s = nd2_lfb_decode(&p, v);
+                unsigned value = s.rgb | (s.alpha << 24);
+                assert(lfb_rgba_decode(stream, layout, format, p.alpha) == value);
+                unsigned encoded = lfb_rgba_encode(value, layout, format);
+                if (format == 1) {
+                    unsigned unused = layout & 2 ? 1u : 0x8000u;
+                    if (layout & LFB_BYTES) unused = __builtin_bswap16((uint16_t)unused);
+                    assert(encoded == (stream & ~unused));
+                } else assert(encoded == stream);
+            }
+            unsigned word = v | ((65535u-v) << 16);
+            stream = lfb_shuffle32(word, layout);
+            for (unsigned format = 4; format <= 5; ++format) {
+                p.format = format;
+                ND2LfbSample s = nd2_lfb_decode(&p, word);
+                unsigned value = s.rgb | (s.alpha << 24);
+                assert(lfb_rgba_decode(stream, layout, format, p.alpha) == value);
+                unsigned significant = format == 5 ? ~0u : layout & 2 ? 0xffffff00u : 0xffffffu;
+                assert(lfb_rgba_encode(value, layout, format) == lfb_shuffle32(word & significant, layout));
+            }
+        }
+    }
+    puts("Glide 3: all 16 LFB layouts with 565, 555, 1555, 888 and 8888 on ARGB pages OK");
+}
+
 static void check_pipeline(void)
 {
     ND2Lfb p = {.alpha=73, .depth=3210, .src=4, .test=7};
@@ -289,6 +328,7 @@ int main(void)
     check_rle();
     check_mapping();
     check_channels();
+    check_rgba();
     check_pipeline();
     check_alpha();
     check_rows();

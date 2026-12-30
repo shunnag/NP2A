@@ -391,10 +391,10 @@ with TemporaryDirectory() as folder:
         else:
             raise AssertionError("inconsistent MesaFX trace accepted")
 
-    for flag, count in (("glide_dxt", 192), ("glide_video", 186)):
-        valid = (12, count, 702)
-        for ends, draws, faces in (valid, (12, count-1, 702), (11, count, 702),
-                                   (12, count, 701), (12, count, 703)):
+    for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
+                        ("glide_rgba", (18, 48, 144))):
+        e, d, f = valid
+        for ends, draws, faces in (valid, (e, d-1, f), (e-1, d, f), (e, d, f-1), (e, d, f+1)):
             (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=6 metal={faces} "
                                       "direct=0 replays=0 replayed=0 refused=0\n")
             try:
@@ -403,6 +403,24 @@ with TemporaryDirectory() as folder:
                 assert (ends, draws, faces) != valid
             else:
                 assert (ends, draws, faces) == valid
+
+    # The last Glide 3 page displays RGB and the complement in BGR order.
+    colours = ("4e3317 4e33f7 4eb917 4eb9f7 6a3317 6a33f7 6ab917 6ab9f7 "
+               "6ab9f7 6ab917 6a33f7 6a3317 4eb9f7 4eb917 4e33f7 4e3317").split()
+    rgba = [b"".join(bytes.fromhex(c) * 256 for c in colours[i:i+4])
+            for i in range(0, 16, 4) for _ in range(192)]
+    app["check_glide_rgba"](rgba)
+    for y, channel in ((0, 0), (383, 1), (767, 2)):
+        damaged = list(rgba)
+        row = bytearray(rgba[y])
+        row[-3 + channel] ^= 1
+        damaged[y] = row
+        try:
+            app["check_glide_rgba"](damaged)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("single-channel RGBA error went undetected")
 
     # The single-precision UV tile has three clipped triangles per
     # scene. Check both the old count and a one-face error as well.
@@ -1294,6 +1312,9 @@ with TemporaryDirectory() as folder:
     video = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                             "--glide-api", "3", "--glide-video"])
     assert video.glide_mode == "video" and not video.glide_dxt
+    rgba = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
+                           "--glide-api", "3", "--glide-rgba"])
+    assert rgba.glide_mode == "rgba" and not rgba.glide_video
     shared = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-uma"])
     assert shared.glide_mode == "uma" and not shared.glide_fxt1
@@ -1558,6 +1579,7 @@ with TemporaryDirectory() as folder:
         (["--glide-fxt1"], b"--glide-fxt1 requires"),
         (["--glide-dxt"], b"--glide-dxt requires"),
         (["--glide-video"], b"--glide-video requires"),
+        (["--glide-rgba"], b"--glide-rgba requires"),
         (["--glide-uma"], b"--glide-uma requires"),
         (["--glide-mesafx-ycbcr"], b"--glide-mesafx-ycbcr requires"),
         (["--glide-mesafx-ycbcr", "--glide-mesafx-fxt1"], b"not allowed"),

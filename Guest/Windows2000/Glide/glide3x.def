@@ -20,6 +20,7 @@ EXPORTS
     _grClipWindow@16
     _grColorCombine@20
     _grColorMask@8
+    _grColorMaskExt@16
     _grConstantColorValue@4
     _grConstantColorValueExt@8
     _grColorCombineExt@40
@@ -75,6 +76,7 @@ EXPORTS
     _grSstSelect@4
     _grSstWinClose@4
     _grSstWinOpen@28
+    _grSstWinOpenExt@32
     _grStippleMode@4
     _grStipplePattern@4
     _grTexCalcMemRequired@16

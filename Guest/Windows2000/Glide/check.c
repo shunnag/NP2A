@@ -82,7 +82,7 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, texchroma_test, uma_test, dxt_test, video_test;
 #ifdef RS_GLIDE3
-static BOOL fxt1_test, no_combine_test;
+static BOOL fxt1_test, no_combine_test, rgba_test;
 #endif
 #ifdef RS_GLIDE3
 static BOOL history_test;
@@ -414,6 +414,17 @@ static void mirror(void)
 #include "check-pipe.inc"
 #include "check-ncc.inc"
 #include "check-files.inc"
+
+static void hold_screen(void)
+{
+#ifdef RS_GLIDE_HOLD
+    MSG msg;
+    while (GetMessageA(&msg, NULL, 0, 0) > 0 && msg.message != WM_CLOSE &&
+           !(msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE))
+        DispatchMessageA(&msg);
+#endif
+}
+
 #ifdef RS_GLIDE3
 #include "check-palette.inc"
 #include "check-range.inc"
@@ -421,6 +432,7 @@ static void mirror(void)
 #include "check-fxt1.inc"
 #include "check-dxt.inc"
 #include "check-video.inc"
+#include "check-rgba.inc"
 #include "check-uma.inc"
 #include "check-h5.inc"
 #else
@@ -937,6 +949,9 @@ static BOOL test(HWND window)
         if (!check_callback()) return FALSE;
     }
     grSstSelect(0);
+#ifdef RS_GLIDE3
+    if (rgba_test) return rgba_screens(window);
+#endif
     step = "3df files";
     if (files_test && !load_samples()) return FALSE;
     step = "Fog table utilities";
@@ -998,14 +1013,7 @@ static BOOL test(HWND window)
             grGlideSetState(initial);
             ok = check_front();
         }
-#ifdef RS_GLIDE_HOLD
-        if (ok && i == 2) {
-            MSG msg;
-            while (GetMessageA(&msg, NULL, 0, 0) > 0 && msg.message != WM_CLOSE &&
-                   !(msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE))
-                DispatchMessageA(&msg);
-        }
-#endif
+        if (ok && i == 2) hold_screen();
 #ifdef RS_GLIDE3
         if (!grSstWinClose(context) || grSstWinClose(context) || grSelectContext(context)) return FALSE;
 #else
@@ -1049,6 +1057,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/range")) range_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/texchroma")) texchroma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/video")) video_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/rgba")) rgba_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/dxt")) dxt_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/fxt1")) fxt1_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/uma")) uma_test = TRUE;
@@ -1076,6 +1085,14 @@ void start(void)
     grGlideShutdown();
     DestroyWindow(window);
     char message[256];
+#ifdef RS_GLIDE3
+    if (ok && rgba_test)
+        wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB8888", frames, samples);
+    else if (!ok && rgba_test && width)
+        wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %08x, got %08x",
+                  step, width, frames + 1, failed_x, failed_y, wanted, actual);
+    else
+#endif
     if (ok) wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 RGB565", frames, samples);
 #ifdef RS_GLIDE3
     else if (missing_extension)

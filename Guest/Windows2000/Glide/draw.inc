@@ -60,6 +60,9 @@ static BOOL use_aux_alpha(const State *s)
 
 static BOOL needs_alpha(const State *s)
 {
+#ifdef RS_GLIDE3
+    if (g.rgba && (s->mask & 8)) return TRUE;
+#endif
     if (use_aux_alpha(s) && ((s->aux_alpha & 4) || s->src == 15)) return TRUE;
     return s->test != 7 || s->src == 1 || s->src == 5 || s->dst == 1 || s->dst == 5;
 }
@@ -236,8 +239,16 @@ static BOOL apply_state(void)
     R(CULLMODE, D3DCULL_NONE);
     // Even with ZERO/ONE blending, re-quantizing a protected pixel
     // can change it. Older devices without a write mask must truncate.
-    if (g.color_mask) R(COLORWRITEENABLE, s->mask ? 15 : 0);
-    R(DITHERENABLE, s->mask && s->dither);
+#ifdef RS_GLIDE3
+    if (g.rgba) {
+        R(COLORWRITEENABLE, s->mask);
+        R(DITHERENABLE, FALSE);
+    } else
+#endif
+    {
+        if (g.color_mask) R(COLORWRITEENABLE, s->mask ? 15 : 0);
+        R(DITHERENABLE, s->mask && s->dither);
+    }
     BOOL aux = use_aux_alpha(s);
     R(ZENABLE, aux || (g.pp.EnableAutoDepthStencil && s->depth));
     if (g.glide_mips) {

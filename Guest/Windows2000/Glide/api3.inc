@@ -41,7 +41,11 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     if (!out) return 0;
     switch (id) {
     case 0x01: data[0] = g.dev && !g.pp.EnableAutoDepthStencil ? 0 : 16; break;
-    case 0x02: n = 4; data[0] = data[2] = 5; data[1] = 6; break;
+    case 0x02:
+        n = 4;
+        if (g.rgba) data[0] = data[1] = data[2] = data[3] = 8;
+        else { data[0] = data[2] = 5; data[1] = 6; }
+        break;
     case 0x03: // GR_FIFO_FULLNESS
         if (bytes != 2 * sizeof(int) || !g.dev || g.lost) return 0;
         n = 2;
@@ -270,6 +274,8 @@ void WINAPI grTexChromaRangeExt(unsigned unit, DWORD first, DWORD second, unsign
 FARPROC WINAPI grGetProcAddress(const char *name)
 {
     if (!name || *name != 'g') return NULL;
+    if ((!lstrcmpA(name, "grSstWinOpenExt") || !lstrcmpA(name, "grColorMaskExt")) &&
+        display_query(RS8_GLIDE_8888_QUERY) != RS8_GLIDE_8888_REPLY) return NULL;
     if (!g.stipple_supported &&
         (!lstrcmpA(name, "grStippleMode") || !lstrcmpA(name, "grStipplePattern"))) return NULL;
     if ((!lstrcmpA(name, "grColorCombineExt") || !lstrcmpA(name, "grAlphaCombineExt") ||

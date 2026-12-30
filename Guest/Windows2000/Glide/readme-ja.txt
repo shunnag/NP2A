@@ -129,6 +129,11 @@ Glide 3 の /dxt は DXT1〜5 の色、アルファ、部分更新と縮小段�
 Glide 3 の /video は YUYV・UYVY・AYUV の並び、部分更新、1×1 の縮小段とアルファを検査します。
 幅 1 の YUYV と UYVY は行ごとに 4 バイトを指定します。色は BT.601 の映像用の値域です。
 例  A:\RSGL3TST.EXE /video
+
+Glide 3 の /rgba は 32 ビット表示、色とアルファの個別マスク、直接転送を検査します。
+対応する Mac 版と RS-GPU 0.8.94 以降（DDI 9）が必要です。32 ビット表示は
+補助バッファなしの試験用です。GTA2 は従来どおり Glide 2 と 16 ビット表示を使います。
+例  A:\RSGL3TST.EXE /rgba
 Glide 2 と 3 の /depth では画素ごとの Z と W、固定値での深度比較を検査します。
 対応する Mac 版と RS-GPU 0.8.14 以降が必要です。
 例  A:\RSGLTEST.EXE /depth

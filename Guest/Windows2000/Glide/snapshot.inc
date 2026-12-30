@@ -30,7 +30,7 @@ enum { SAVED_FRONT = 0x80000000u, SAVED_LFB_SHIFT = 27, SAVED_LINEAR = 1u << 26,
        SAVED_ALPHA_SHIFT = 14, SAVED_ALPHA = 7u << SAVED_ALPHA_SHIFT };
 
 #ifdef RS_GLIDE3
-enum { STATE_MAGIC = 0x33544752, SAVED_COMBINE = 1u << 10, SAVED_UMA = 1u << 11, SAVED_STIPPLE = 1u << 12, SAVED_TEXCHROMA = 1u << 13,
+enum { STATE_MAGIC = 0x33544752, SAVED_RGBA = 1u << 9, SAVED_COMBINE = 1u << 10, SAVED_UMA = 1u << 11, SAVED_STIPPLE = 1u << 12, SAVED_TEXCHROMA = 1u << 13,
        SAVED_FILTER = 1u << 21, SAVED_MIP_DITHER = 1u << 20,
        SAVED_AA_SHIFT = 17, SAVED_ORDERED = AA_ALL << SAVED_AA_SHIFT };
 #else
@@ -46,6 +46,7 @@ void WINAPI grGlideGetState(void *out)
     if (s->texture_lighting) flags |= SAVED_LIGHT;
     flags |= s->aux_alpha << SAVED_ALPHA_SHIFT;
 #ifdef RS_GLIDE3
+    if (g.rgba) flags |= SAVED_RGBA;
     if (s->unified) flags |= SAVED_UMA;
     if (g.video_filter) flags |= SAVED_FILTER;
     if (g.allow_mip_dither) flags |= SAVED_MIP_DITHER;
@@ -132,6 +133,8 @@ void WINAPI grGlideSetState(const void *in)
     unsigned flags = saved.magic ^ STATE_MAGIC;
     State s = {0};
 #ifdef RS_GLIDE3
+    if (!!(flags & SAVED_RGBA) != !!g.rgba) return;
+    flags &= ~SAVED_RGBA;
     if (flags & SAVED_UMA) {
         if (!g.ps14) return;
         s.unified = TRUE;
@@ -195,7 +198,7 @@ void WINAPI grGlideSetState(const void *in)
         s.bottom > s.height || s.test > 7 || s.compare > 7 || s.depth > 4 ||
         s.bias < -32768 || s.bias > 32767 || (s.front && !g.pages)) return;
 #ifdef RS_GLIDE3
-    if (s.transform.clip > 1 || !layout_fits3(&s.transform.layout, 65536)) return;
+    if (s.mask > (g.rgba ? 15u : 1u) || s.transform.clip > 1 || !layout_fits3(&s.transform.layout, 65536)) return;
     if ((s.chroma & 0xfc) || ((s.chroma & RANGE_ON) && !g.glide_range)) return;
 #else
     if (s.chroma > KEY_ON) return;
