@@ -330,7 +330,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_8888_QUERY && escape != RS8_GLIDE_8888_ACTIVE &&
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
                 escape != RS8_GLIDE_AUX_QUERY && escape != ND2_LFB_ARGB_QUERY &&
-                escape != RS8_GLIDE_S8Z24_QUERY &&
+                escape != RS8_GLIDE_S8Z24_QUERY && escape != RS8_GLIDE_BIG_QUERY &&
 #endif
                 escape != RS8_GLIDE_COMBINE_QUERY &&
                 escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY &&
@@ -486,6 +486,15 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     BOOL mip = enabled && primary->glide_mips && primary->sampler_lod;
     BOOL tmu = mip && primary->glide_tmu;
     BOOL combine = tmu && primary->glide_combine;
+#ifdef RS_XPDM_DDI9
+    // The regular D3D limit alone does not cover H5's TMU descriptor.
+    if (escape == RS8_GLIDE_BIG_QUERY) {
+        BOOL big = tmu && primary->registers &&
+                   nd2_features5(primary->registers[ND2_GPU_FEATURES5 / 4], ND2_GLIDE_BIG);
+        EngReleaseSemaphore(lock);
+        return big ? RS8_GLIDE_BIG_REPLY : 0;
+    }
+#endif
     BOOL fog = mip && primary->glide_fog;
     BOOL dither = mip && primary->glide_dither;
     BOOL alpha = mip && primary->glide_alpha;
