@@ -9,7 +9,7 @@ static BYTE rgb[1024 * 768 * 4];
 static char info[160], step[64], msg[1024], src[MAX_PATH], tmp[MAX_PATH], path[MAX_PATH];
 static unsigned wrong, samples, glerror, W, H;
 static HMODULE glide;
-static BOOL created, combine_test, s3tc_test, fxt1_test, ycbcr_test;
+static BOOL created, wide_test, combine_test, s3tc_test, fxt1_test, ycbcr_test;
 
 static void stage(const char *what)
 {
@@ -192,7 +192,7 @@ static BOOL enable_pointcast(void)
     return value && value[0] == '1' && !value[1];
 }
 
-static BOOL probe(HMODULE m)
+static BOOL probe(HMODULE m, BOOL front)
 {
 #define BIND(ret, name, ...)                                                                           \
     stage(#name);                                                                                      \
@@ -208,6 +208,14 @@ static BOOL probe(HMODULE m)
     stage(#fn);                                                                                        \
     __typeof__(&fn) p##fn = (void *)GetProcAddress(m, #fn);                                            \
     if (!p##fn) return FALSE
+    BIND(int, wglDescribePixelFormat, HDC, int, UINT, PIXELFORMATDESCRIPTOR *);
+    BIND(int, wglGetPixelFormat, HDC);
+    GL(glGetIntegerv);
+    GL(glClearDepth);
+    GL(glClearStencil);
+    GL(glStencilFunc);
+    GL(glStencilMask);
+    GL(glStencilOp);
     GL(glGetString);
     GL(glGetTexImage);
     GL(glGetTexLevelParameteriv);
@@ -289,8 +297,37 @@ static BOOL probe(HMODULE m)
                                  .cColorBits = 16,
                                  .cDepthBits = 16,
                                  .iLayerType = PFD_MAIN_PLANE};
+    int count_pfd = pwglDescribePixelFormat(dc, 1, 0, NULL);
+    stage("WGL table");
+    if (count_pfd != 2 && count_pfd != 4) goto quit;
+    PIXELFORMATDESCRIPTOR partial = {0};
+    if (pwglDescribePixelFormat(dc, 1, sizeof partial, NULL) != count_pfd ||
+        pwglDescribePixelFormat(dc, count_pfd + 1, sizeof partial, &partial) ||
+        pwglDescribePixelFormat(dc, 1, sizeof(WORD), &partial) != count_pfd ||
+        partial.nSize != sizeof(WORD) || partial.nVersion) goto quit;
+    for (int i = 1; i <= count_pfd; ++i) {
+        PIXELFORMATDESCRIPTOR f = {0};
+        if (pwglDescribePixelFormat(dc, i, sizeof f, &f) != count_pfd ||
+            !!(f.dwFlags & PFD_DOUBLEBUFFER) != !(i & 1) ||
+            f.cColorBits != (i < 3 ? 16 : 32) || f.cDepthBits != (i < 3 ? 16 : 24) ||
+            (i > 2 && (f.cAlphaBits != 8 || f.cStencilBits != 8))) goto quit;
+    }
+    if (wide_test) {
+        if (count_pfd != 4) {
+            stage("32/24/8 unavailable");
+            goto quit;
+        }
+        if (front) pfd.dwFlags &= ~PFD_DOUBLEBUFFER;
+        pfd.cColorBits = 32;
+        pfd.cAlphaBits = 8;
+        pfd.cDepthBits = 24;
+        pfd.cStencilBits = 8;
+    }
+    stage("Set pixel format");
     int fmt = pwglChoosePixelFormat(dc, &pfd);
-    if (!fmt || !pwglSetPixelFormat(dc, fmt, &pfd)) goto quit;
+    if (fmt != (front ? 3 : wide_test ? 4 : 2) || !pwglSetPixelFormat(dc, fmt, &pfd)) goto quit;
+    if (pwglSetPixelFormat(dc, count_pfd + 1, &pfd) ||
+        pwglSetPixelFormat(dc, 0, NULL) || pwglGetPixelFormat(dc) != fmt) goto quit;
     stage("Create context");
     rc = pwglCreateContext(dc);
     if (!rc) goto quit;
@@ -340,7 +377,11 @@ static BOOL probe(HMODULE m)
     pglOrtho(0, W, 0, H, -1, 1);
     pglMatrixMode(GL_MODELVIEW);
     pglDisable(GL_DITHER);
-    pglReadBuffer(GL_BACK);
+    pglReadBuffer(front ? GL_FRONT : GL_BACK);
+    if (wide_test) {
+#include "check-rgba.inc"
+        goto readback;
+    }
     int len = 0;
     unsigned count = COUNT + (ycbcr_test ? 8 : fxt1_test ? 10 : s3tc_test ? 12 : combine_test ? ENV_CASES : 0);
     for (unsigned pass = 0; pass < count; ++pass) {
@@ -725,9 +766,10 @@ static BOOL probe(HMODULE m)
         stage("Swap");
         if (!pwglSwapBuffers(dc)) goto quit;
     }
+readback:
     stage("Readback");
     ok = !wrong && !glerror;
-    if (ok && W == 1024) {
+    if (ok && !front && W == 1024) {
         MSG ev;
         while (GetMessageA(&ev, NULL, 0, 0) > 0 && ev.message != WM_CLOSE && ev.message != WM_KEYDOWN) {
             TranslateMessage(&ev);
@@ -753,6 +795,7 @@ void start(void)
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/s3tc")) s3tc_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/fxt1")) fxt1_test = TRUE;
         else if (*arg == ' ' && !lstrcmpiA(arg+1, "/ycbcr")) ycbcr_test = TRUE;
+        else if (*arg == ' ' && !lstrcmpiA(arg+1, "/rgba")) wide_test = TRUE;
     WNDCLASSA wc = {.style = CS_OWNDC,
                     .lpfnWndProc = DefWindowProcA,
                     .hInstance = GetModuleHandleA(NULL),
@@ -770,7 +813,9 @@ void start(void)
     for (unsigned i = 0; ok && i < 3; ++i) {
         W = dims[i][0];
         H = dims[i][1];
-        ok = probe(m);
+        // A single-buffer visual presents directly. Exercise it before
+        // the double-buffered visual, which holds the last swap.
+        ok = (!wide_test || probe(m, TRUE)) && probe(m, FALSE);
     }
     DWORD err = GetLastError();
     if (m && !FreeLibrary(m) && ok) {

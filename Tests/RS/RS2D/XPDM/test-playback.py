@@ -356,7 +356,7 @@ with TemporaryDirectory() as folder:
                               (True, (150, 117, 249, 117)), (False, (120, 99, 213, 9)),
                               (False, (126, 99, 213, 99)), (False, (114, 96, 207, 9)),
                               (False, (120, 96, 207, 96)), (False, (108, 87, 189, 9)),
-                              (False, (114, 87, 189, 87))):
+                              (False, (114, 87, 189, 87)), (False, (72, 36, 108, 36))):
         for i in range(4):
             for change in (0, -1, 1):
                 values = list(expected)
@@ -368,7 +368,8 @@ with TemporaryDirectory() as folder:
                 try:
                     app["check_raster"](path, 0, "metal", glide=True, mesafx=True,
                                         mesafx_combine=combine, mesafx_s3tc=expected[1] == 99,
-                                        mesafx_fxt1=expected[1] == 96, mesafx_ycbcr=expected[1] == 87)
+                                        mesafx_fxt1=expected[1] == 96, mesafx_ycbcr=expected[1] == 87,
+                                        mesafx_rgba=expected[1] == 36)
                 except SystemExit:
                     assert change
                 else:
@@ -1389,6 +1390,9 @@ with TemporaryDirectory() as folder:
     video_texture = app["options"]([*base_args, "--glide-fd", "16100", "--llvm-mingw", folder,
                                     "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-ycbcr"])
     assert video_texture.glide_mesafx_ycbcr and not video_texture.glide_mode
+    rgba = app["options"]([*base_args, "--glide-fd", "16100", "--llvm-mingw", folder,
+                           "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-rgba"])
+    assert rgba.glide_mesafx_rgba and not rgba.glide_mode
     for ext in ("combine", "nocombine"):
         h5 = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-" + ext])
@@ -1644,6 +1648,8 @@ with TemporaryDirectory() as folder:
         (["--glide-aux32"], b"--glide-aux32 requires"),
         (["--glide-pipe32"], b"--glide-pipe32 requires"),
         (["--glide-uma"], b"--glide-uma requires"),
+        (["--glide-mesafx-rgba"], b"--glide-mesafx-rgba requires"),
+        (["--glide-mesafx-rgba", "--glide-mesafx-combine"], b"not allowed"),
         (["--glide-mesafx-ycbcr"], b"--glide-mesafx-ycbcr requires"),
         (["--glide-mesafx-ycbcr", "--glide-mesafx-fxt1"], b"not allowed"),
         (["--glide-mesafx-fxt1"], b"--glide-mesafx-fxt1 requires"),

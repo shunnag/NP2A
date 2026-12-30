@@ -110,7 +110,70 @@ def extract(archive, dest):
          };
       }
       """ + code[end:])
+    enable_packed_color(fx)
     enable_compression(fx)
+
+
+def enable_packed_color(fx):
+    """Offer the 32-bit WGL formats only with the matching Glide and display driver."""
+    shutil.copyfile(ROOT / "Sources/NP2Core/rs/voodoo2/glide8.h", fx / "rs_glide8.h")
+    for name in ("fxwgl.c", "fxapi.c"):
+        path = fx / name
+        code = path.read_text()
+        hook = '#include "fxdrv.h"'
+        if code.count(hook) != 1:
+            raise SystemExit("Unexpected MesaFX WGL includes")
+        path.write_text(code.replace(hook, hook + """
+#include "rs_glide8.h"
+static int rs_packed_format(void)
+{
+   FxI32 value = 0;
+   return !getenv("MESA_FX_IGNORE_PIXEXT") &&
+          grGet(RS8_GLIDE_S8Z24_QUERY, sizeof value, &value) == sizeof value &&
+          value == RS8_GLIDE_S8Z24_REPLY;
+}
+"""))
+    wgl = fx / "fxwgl.c"
+    code = wgl.read_text()
+    # The two ARGB1555 descriptors between 565 and 8888 have no RS mode.
+    first = code.index("   /* 16bit ARGB1555 single buffer")
+    last = code.index("   /* 32bit ARGB8888 single buffer", first)
+    if code[first:last].count("FXMESA_COLORDEPTH, 15") != 2:
+        raise SystemExit("Unexpected MesaFX pixel format table")
+    code = code[:first] + code[last:]
+    start = code.index("\n{", code.index("static int pfd_tablen (void)")) + 2
+    end = code.index("\n}", start)
+    code = code[:start] + """
+   if (fxMesaSelectCurrentBoard(0) < 0) return 0;
+   return rs_packed_format() ? sizeof(pix) / sizeof(pix[0]) : 2;""" + code[end:]
+    # A NULL output requests a count. MesaFX otherwise dereferences it
+    # when nBytes is nonzero. Honour short and larger Windows structures.
+    start = code.index("   if (iPixelFormat < 1", code.index("\nwglDescribePixelFormat("))
+    end = code.index("\n}", start)
+    code = code[:start] + """   if (ppfd) {
+      PIXELFORMATDESCRIPTOR desc;
+      if (iPixelFormat < 1 || iPixelFormat > qt_valid_pix || nBytes < sizeof(desc.nSize))
+         return 0;
+      desc = pix[iPixelFormat - 1].pfd;
+      if (nBytes > sizeof desc) nBytes = sizeof desc;
+      desc.nSize = (WORD)nBytes;
+      memcpy(ppfd, &desc, nBytes);
+   }
+   return qt_valid_pix;""" + code[end:]
+    # The original setter could remember an out-of-range index, later
+    # used to select context attributes. Reject it even with a valid PFD.
+    start = code.index("   if (iPixelFormat < 1", code.index("\nwglSetPixelFormat("))
+    end = code.index("   curPFD = iPixelFormat;", start)
+    wgl.write_text(code[:start] + """   if (iPixelFormat < 1 || iPixelFormat > qt_valid_pix)
+      return FALSE;
+""" + code[end:])
+    api = fx / "fxapi.c"
+    code = api.read_text()
+    hook = 'fxMesa->HavePixExt = voodoo->HavePixExt && !getenv("MESA_FX_IGNORE_PIXEXT");'
+    if code.count(hook) != 1:
+        raise SystemExit("Unexpected MesaFX pixel extension check")
+    api.write_text(code.replace(hook, hook + """
+ if (colDepth == 32 && rs_packed_format()) fxMesa->HavePixExt = GL_TRUE;"""))
 
 
 def enable_compression(fx):
@@ -425,6 +488,7 @@ def notices(root):
               "Source https://github.com/sezero/MesaFX-6.2/tree/" + REVISION,
               "The caller releases the WGL context instead of using _onexit.",
               "Read/write spans clip to flipped edges of half-open Y intervals.",
+              "WGL lists RGBA8 with D24S8 on supporting RS drivers. Test with /rgba.",
               "Texture environment equations use the NP2A-RS Glide 3 translator.",
               "S3TC image compression and software sampling use the NP2A-RS codec.",
               "FXT1 uses Mesa quantization, partial tiles and the NP2A-RS decoder.",
