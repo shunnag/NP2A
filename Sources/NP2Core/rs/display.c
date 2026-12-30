@@ -158,6 +158,9 @@ _Static_assert(sizeof(ND2History) == 8, "review swap history record");
 #define STIPPLE_MODE 0x00800000u
 _Static_assert(sizeof(ND2Stipple) == 8, "review Glide stipple record");
 #define STATS_MODE 0x01000000u
+// Only a bound single-sample image taller than 768 changes the plane
+// offsets. Other states, including AA, keep the original image lengths.
+#define GPU_TALL_MODE 0x00400000u
 _Static_assert(sizeof(ND2PixelStats) == 20, "review pixel statistics record");
 
 static bool save_vram(STFLAGH file, uint32_t *sum)
@@ -206,6 +209,8 @@ bool rs_nd2_save(STFLAGH file)
         (!rs_nd2.gpu || !rs_nd2.display_clock ||
          !nd2_swap_valid(&header.state, rs_nd2.scan_base, rs_nd2.swap))) return false;
     unsigned samples = rs_nd2.gpu_samples;
+    bool tall = rs_nd2.gpu_tall;
+    if (tall && (!rs_nd2.gpu_used || samples || !nd2_tall_targets(&rs_nd2))) return false;
     if (samples && (!rs_nd2.gpu_used || samples > rs_nd2.gpu_capacity ||
                     (samples != 2 && samples != 4))) return false;
     if (rs_nd2.gpu_used) {
@@ -223,6 +228,7 @@ bool rs_nd2_save(STFLAGH file)
             !nd2_lfb_active_valid(&header.state, rs_nd2.scan_base, &rs_nd2.lfb)) return false;
         header.size |= LFB_IMAGE;
     }
+    if (tall) header.state.mode |= GPU_TALL_MODE;
     if (rs_nd2.recording_swaps) {
         if (!rs_nd2.gpu || !rs_nd2.display_clock || header.state.active != ND2_RGB565) return false;
         header.state.mode |= HISTORY_MODE;
@@ -257,7 +263,7 @@ bool rs_nd2_save(STFLAGH file)
     if (statflag_write(file, &header, sizeof(header)) ||
         (rs_nd2.written && statflag_write(file, rs_nd2.pixels, rs_nd2.written))) return false;
     if (rs_nd2.gpu_used) {
-        unsigned bytes = (samples ? samples : 1) * ND2_GPU_BYTES;
+        unsigned bytes = tall ? 8 * ND2_GPU_MAX_WORDS : (samples ? samples : 1) * ND2_GPU_BYTES;
         if (statflag_write(file, rs_nd2.gpu, bytes)) return false;
         crc = update_crc(crc, rs_nd2.gpu, bytes);
     }
@@ -265,7 +271,7 @@ bool rs_nd2_save(STFLAGH file)
         if (statflag_write(file, &mixer, sizeof mixer)) return false;
         crc = update_crc(crc, &mixer, sizeof mixer);
     }
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE);
     if (rs_nd2.vram && !save_vram(file, &crc)) return false;
     if (nd2_paged(header.state.active)) {
         if (pointer_bytes) {
@@ -321,6 +327,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     uint32_t crc;
     if (!rs_nd2.pixels || statflag_read(file, &header, sizeof(header))) return false;
     uint32_t sum = update_crc(UINT32_MAX, &header, sizeof(header));
+    bool tall = !!(header.state.mode & GPU_TALL_MODE);
     bool paged_pointer = !!(header.state.mode & POINTER_MODE);
     if (paged_pointer && (!nd2_paged(header.state.active) || !rs_nd2.gpu || !rs_nd2.pointer)) return false;
     bool recording = !!(header.state.mode & HISTORY_MODE);
@@ -336,15 +343,16 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
     if (!!(header.state.mode & SUBMIT_MODE) != rs_nd2.submit) return false;
     unsigned result = (header.state.mode & SUBMIT_RESULT) >> 28;
     if (result && !rs_nd2.submit) return false;
-    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE);
+    header.state.mode &= ~(VRAM_MODE | SUBMIT_MODE | SUBMIT_RESULT | FILTER_MODE | POINTER_MODE | HISTORY_MODE | STATS_MODE | STIPPLE_MODE | GPU_TALL_MODE);
     bool gpu = !!(header.size & GPU_IMAGE);
     bool audio = !!(header.size & MIX_IMAGE);
     bool linear = !!(header.size & LFB_IMAGE);
     unsigned aa = header.size & (GPU_AA2_IMAGE | GPU_AA4_IMAGE);
     unsigned samples = aa == GPU_AA2_IMAGE ? 2 : aa == GPU_AA4_IMAGE ? 4 : 0;
+    if (tall && (!gpu || aa || !nd2_tall_targets(&rs_nd2))) return false;
     if (aa && (!gpu || !samples || samples > rs_nd2.gpu_capacity)) return false;
     header.size &= ~(GPU_IMAGE | MIX_IMAGE | LFB_IMAGE | aa);
-    unsigned bytes_gpu = gpu ? (samples ? samples : 1) * ND2_GPU_BYTES : 0;
+    unsigned bytes_gpu = !gpu ? 0 : tall ? 8 * ND2_GPU_MAX_WORDS : (samples ? samples : 1) * ND2_GPU_BYTES;
     unsigned bytes_audio = audio ? sizeof mixer : 0;
     if ((gpu && !rs_nd2.gpu) || header.size > ND2_SIZE ||
         size < sizeof(header) + header.size + bytes_gpu + bytes_audio + sizeof(crc) ||
@@ -489,6 +497,7 @@ bool rs_nd2_load(STFLAGH file, unsigned size, bool restore)
             if (bytes_gpu < old) memset((uint8_t *)rs_nd2.gpu + bytes_gpu, 0, old - bytes_gpu);
         }
         rs_nd2.gpu_samples = samples;
+        rs_nd2.gpu_tall = tall;
         rs_nd2.gpu_used = gpu;
         rs_nd2.state = header.state;
         rs_nd2.smooth = smooth;

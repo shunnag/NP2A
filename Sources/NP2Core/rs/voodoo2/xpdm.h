@@ -30,17 +30,41 @@ typedef struct {
 } XpdmTarget;
 _Static_assert(sizeof(XpdmTarget) == 40, "NT5 render target layout");
 
+// Keep the published DDI8 guest's validators and code generation intact.
+// Only DDI9 and the host can negotiate taller render targets.
+#if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
+#define XPDM_VARIABLE_ROWS 1
+#endif
+
 // A floating colour surface stays in the local video heap. Only Z is
 // exchanged with the display planes. Validate its full extent first,
 // including the stride of the last row and any unused components.
+#ifdef XPDM_VARIABLE_ROWS
+static inline int xpdm_float_rows(unsigned base, unsigned pitch, unsigned w, unsigned h,
+                                  unsigned bytes, unsigned rows)
+#else
+#define xpdm_float_rows(b, p, w, h, n, rows) xpdm_float_surface(b, p, w, h, n)
 static inline int xpdm_float_surface(unsigned base, unsigned pitch, unsigned w, unsigned h,
                                      unsigned bytes)
+#endif
 {
+#ifndef XPDM_VARIABLE_ROWS
+    const unsigned rows = 768;
+#endif
     return (bytes == 2 || bytes == 4 || bytes == 8 || bytes == 16) &&
-           w && w <= 1024 && h && h <= 768 && base >= XPDM_HEAP && base <= XPDM_BYTES &&
+           w && w <= 1024 && h && h <= rows && rows <= 1024 &&
+           base >= XPDM_HEAP && base <= XPDM_BYTES &&
            !((base | pitch) & 3) && pitch >= w * bytes && pitch <= 1024 * bytes &&
            pitch * h <= XPDM_BYTES - base;
 }
+
+#ifdef XPDM_VARIABLE_ROWS
+static inline int xpdm_float_surface(unsigned base, unsigned pitch, unsigned w, unsigned h,
+                                     unsigned bytes)
+{
+    return xpdm_float_rows(base, pitch, w, h, bytes, 768);
+}
+#endif
 
 // The scan page still has one pixel per location. The hidden colour
 // samples remain in their allocation when the two scan pages exchange

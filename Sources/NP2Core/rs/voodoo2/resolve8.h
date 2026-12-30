@@ -54,7 +54,7 @@ static void rs8_transfer_samples(ND2 *d, XpdmSamples m, unsigned high)
     uint8_t *ram = (uint8_t *)d->pixels;
     uint8_t *color = (uint8_t *)d->gpu + (bytes == 4 ? ND2_GPU_WORDS * 4 : 0);
     unsigned zbytes = packed ? 4 : 2;
-    uint8_t *depth = packed ? (uint8_t *)rs8_packed_depth(d, bytes == 4) :
+    uint8_t *depth = packed ? (uint8_t *)rs8_packed_plane(d, bytes == 4, ND2_GPU_WORDS) :
                               (uint8_t *)(d->gpu + ND2_GPU_WORDS);
     for (unsigned y = 0; y < t->height; ++y) {
         uint8_t *row = color + y * ND2_GPU_PITCH * bytes;
@@ -77,6 +77,7 @@ static void rs8_transfer_samples(ND2 *d, XpdmSamples m, unsigned high)
         if (d->written < high) d->written = high;
     } else {
         d->gpu_samples = n;
+        d->gpu_tall = false;
         d->gpu_used = true;
     }
 }

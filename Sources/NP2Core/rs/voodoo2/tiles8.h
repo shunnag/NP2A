@@ -78,11 +78,11 @@ static bool rs8_bounds(const RS8Packet *q, const RS8Vertex *v, int radius, RS8Bo
         // for the sample shift. With the origin in this square the
         // reduced edge constant is bounded by 2048^2 * 256 (+1 for
         // an open edge). The variable part at any visible sample
-        // is at most 2048 * (1024+768) * 256. Even their sum fits
-        // a signed 32-bit int. Aliased lines keep the old padding
-        // because their raster candidates expand beyond the vertices.
+        // is at most 2048 * (1023+1023) * 256. Even their sum fits
+        // a signed 32-bit int. Aliased lines keep the same padding
+        // on both axes for candidates beyond the vertices.
         if (v[j].x < -512 || v[j].y < -512 || v[j].x > 1535 || v[j].y > 1535) return false;
-        if (line && (v[j].x < -256 || v[j].y < -256 || v[j].x > 1280 || v[j].y > 1024)) return false;
+        if (line && (v[j].x < -256 || v[j].y < -256 || v[j].x > 1280 || v[j].y > 1280)) return false;
         if (rs8_active(&q->image)) {
             if (v[j].rw < 0x1p-20f || v[j].rw > 0x1p20f) return false;
             // area * 2^-97 times the largest possible W ratio

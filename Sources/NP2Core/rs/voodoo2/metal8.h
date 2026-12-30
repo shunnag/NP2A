@@ -405,7 +405,7 @@ static void rs8_prepare(void)
         }
     }
     MTLTextureDescriptor *desc = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRG32Uint
-                                      width:1024 height:768 mipmapped:NO];
+                                      width:1024 height:RS8_ROWS mipmapped:NO];
     desc.storageMode = MTLStorageModeShared;
     desc.usage = MTLTextureUsageRenderTarget;
     rs8_target_image = [rs8_buffers[3] newTextureWithDescriptor:desc offset:0 bytesPerRow:1024 * 8];
@@ -617,7 +617,7 @@ static bool rs8_encode_faces(const RS8Region *r, uint32_t counters[RS8_METRICS],
         if ((r->tiled && r->tiled != 3 && r->tiled != 4) || !rs8_buffers[0] ||
             !r->faces || r->faces > RS8_GROUP || !r->width || !r->height ||
             r->width > 1024 || r->left > 1024 - r->width ||
-            r->height > 768 || r->top > 768 - r->height || (r->cards != 1 && r->cards != 2))
+            r->height > RS8_ROWS || r->top > RS8_ROWS - r->height || (r->cards != 1 && r->cards != 2))
             return false;
         if ((r->features & RS8_PIXEL_STATS) && r->cards != 1) return false;
         unsigned kind = rs8_variant(r);

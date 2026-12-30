@@ -44,9 +44,11 @@ enum {
     // while the fullscreen Glide pixel counters own an RGB565 target.
     ND2_STIPPLE_CONTROL = 0xa4, ND2_STIPPLE_DATA = 0xa8,
     ND2_STIPPLE_TAG = 0x53335400,
-    ND2_GPU_FEATURES5 = 0xac,
+    ND2_GPU_FEATURES5 = 0xac, ND2_GPU_FEATURES6 = 0xb0,
     ND2_GPU_V1 = 0x31554752, ND2_GPU_PITCH = 1024,
-    ND2_GPU_WORDS = ND2_GPU_PITCH * 768, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS
+    ND2_GPU_ROWS = 768, ND2_GPU_WORDS = ND2_GPU_PITCH * ND2_GPU_ROWS, ND2_GPU_BYTES = 8 * ND2_GPU_WORDS,
+    // Single-sample targets can borrow part of the second sample allocation.
+    ND2_GPU_MAX_ROWS = 1024, ND2_GPU_MAX_WORDS = ND2_GPU_PITCH * ND2_GPU_MAX_ROWS
 };
 
 // Newer RS-GPU capabilities can be read without submitting an unknown
@@ -109,6 +111,13 @@ enum { ND2_FEATURE_TAG5 = 0x52350000, ND2_CUBE_ANISOTROPY = 1, ND2_VOLUME_ANISOT
 static inline bool nd2_features5(uint32_t value, uint32_t bits)
 {
     return (value & 0xffff0000u) == ND2_FEATURE_TAG5 && (value & bits) == bits;
+}
+
+enum { ND2_FEATURE_TAG6 = 0x52360000, ND2_TALL_TARGETS = 1 };
+
+static inline bool nd2_features6(uint32_t value, uint32_t bits)
+{
+    return (value & 0xffff0000u) == ND2_FEATURE_TAG6 && (value & bits) == bits;
 }
 
 // The high word counts starts of active scanout modulo 65536. Lines
@@ -213,7 +222,8 @@ typedef struct ND2 {
     void (*gpu_warm)(void);
     void (*gpu_finish)(void);
     ND2Fence *fence;
-    bool gpu_used, sync_status; // host test policy, outside ND2State
+    bool gpu_used, gpu_tall;
+    bool sync_status; // host test policy, outside ND2State
     // Optional synchronous sink, borrowed for a single core call.
     uint64_t render_id; // zero unless this flip was counted by the timing sink
     void (*present)(void *, const uint32_t *, uint32_t, uint32_t, uint64_t);
@@ -253,6 +263,11 @@ typedef struct ND2 {
     uint32_t stats_starts, stats_reads; // diagnostic totals, independent of guest resets
     uint32_t yuy2_blits, uyvy_blits, yuv_linear;
 } ND2;
+
+static inline bool nd2_tall_targets(const ND2 *d)
+{
+    return d->gpu && d->gpu_capacity >= 2;
+}
 
 static inline void nd2_sync(ND2 *d)
 {

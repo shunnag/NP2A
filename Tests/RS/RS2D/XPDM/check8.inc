@@ -825,6 +825,7 @@ static void check_clear_planes(ND2 *d, RS8Packet q)
 
 #include "test-exchange8.inc"
 #include "test-samples8.inc"
+#include "test-tall8.inc"
 #include "test-depth9.inc"
 #include "test-glide-depth.inc"
 #include "test-pixel-fog.inc"
@@ -1062,6 +1063,7 @@ static void integrated_gpu(void)
     check_mrt9(&d);
     check_float_targets(&d);
     check_samples8(&d);
+    check_tall_targets(&d);
     q.cards = m.cards = 2;
     assert(issue8(&d, &q, RS8_CLEAR) == ND2_INVALID);
     nd2_destroy(&d);

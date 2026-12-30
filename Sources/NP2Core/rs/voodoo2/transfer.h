@@ -6,17 +6,23 @@
 #include "stream.h"
 #include "../nd2.h"
 _Static_assert((unsigned)XPDM_BYTES <= ND2_SIZE, "XPDM transport exceeds NPDISP memory");
-static bool valid_copy(const CopyRequest *q, unsigned first, unsigned end)
+static bool rs8_valid_surface(const CopyRequest *q, unsigned first, unsigned end, unsigned rows)
 {
     bool packed = q && q->code == XPDM_Z && q->version == XPDM_VERSION_D24S8 && q->cards == 1;
     return q && end <= XPDM_BYTES && (q->version == XPDM_VERSION || packed) && q->size == sizeof(*q) &&
            xpdm_copy_op(q->code) && (q->cards == 1 || q->cards == 2) && q->width &&
-           q->height && q->width <= 1024 && q->height <= 768 &&
+           q->height && q->width <= 1024 && q->height <= rows &&
            q->pitch >= q->width * (packed || q->code == XPDM_COPY || q->code == XPDM_XRGB ? 4 : 2) &&
            q->pitch <= 4096 &&
            !((q->base | q->pitch) & 3) && q->base >= first && q->base <= end &&
            q->pitch * q->height <= end - q->base;
 }
+// PCI boards and multisample transfers keep the original extent.
+static bool valid_copy(const CopyRequest *q, unsigned first, unsigned end)
+{
+    return rs8_valid_surface(q, first, end, ND2_GPU_ROWS);
+}
+
 static void rs8_write_row(uint32_t *out, const uint16_t *src, const CopyRequest *q)
 {
     if (q->code != XPDM_COPY) {
@@ -60,10 +66,27 @@ static bool pull_back(const V2Card *pair, unsigned cards, uint32_t *vram, unsign
 
 // One resident target uses at most eight bytes per pixel. For D24S8
 // use the four bytes opposite the colour plane. The legacy arrangement
-// [RGB565, D16, XRGB] and the size of the saved GPU image stay intact.
+// [RGB565, D16, XRGB] is identical for both plane lengths.
+static inline unsigned rs8_words(bool tall)
+{
+    return tall ? ND2_GPU_MAX_WORDS : ND2_GPU_WORDS;
+}
+
+static inline uint32_t *rs8_packed_plane(const ND2 *d, bool xrgb, unsigned words)
+{
+    return (uint32_t *)d->gpu + (xrgb ? 0 : words);
+}
+
 static inline uint32_t *rs8_packed_depth(const ND2 *d, bool xrgb)
 {
-    return (uint32_t *)d->gpu + (xrgb ? 0 : ND2_GPU_WORDS);
+    return rs8_packed_plane(d, xrgb, rs8_words(d->gpu_tall));
+}
+
+// An extended target must always be a hidden heap surface. No larger
+// scan page, PCI framebuffer, legacy allocation or AA plane is implied.
+static bool rs8_tall_surface(const ND2 *d, unsigned base)
+{
+    return base >= XPDM_HEAP && nd2_paged(d->state.active) && nd2_tall_targets(d);
 }
 
 #include "resolve8.h"
@@ -81,18 +104,21 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &t, sizeof t) || t.code != op) return ND2_INVALID;
     if (t.version == XPDM_VERSION_AA || t.version == XPDM_VERSION_AA_D24S8)
         return rs8_exchange_samples(d, op, &t, w, h);
-    if (t.size != sizeof t || (op == XPDM_STORE && d->gpu_samples)) return ND2_INVALID;
+    bool tall = t.height > ND2_GPU_ROWS;
+    if (t.size != sizeof t || (tall && !rs8_tall_surface(d, t.base)) ||
+        (op == XPDM_STORE && (d->gpu_samples || d->gpu_tall != tall))) return ND2_INVALID;
     bool packed = t.version == XPDM_VERSION_D24S8 || t.version == XPDM_VERSION_FRONT8888_D24S8;
     bool front32 = t.version == XPDM_VERSION_FRONT8888 || t.version == XPDM_VERSION_FRONT8888_D24S8;
     bool front = front32 || t.version == XPDM_VERSION_FRONT565;
+    if (front && tall) return ND2_INVALID;
     if (packed ? !t.depth : !front && t.version != XPDM_VERSION) return ND2_INVALID;
     unsigned bytes = d->state.active == ND2_RGB565 ? 2 : 4;
     unsigned step = rs8_float_bytes(t.format);
     if (step ? front : t.format != (bytes == 2 ? XPDM_565 : XPDM_XRGB)) return ND2_INVALID;
     if (!nd2_paged(d->state.active) && (w != 1024 || h != 768 || t.base < XPDM_HEAP)) return ND2_INVALID;
     CopyRequest surface = {XPDM_VERSION, sizeof surface, t.format, 1, t.base, t.pitch, t.width, t.height};
-    if (step ? !xpdm_float_surface(t.base, t.pitch, t.width, t.height, step) :
-               !valid_copy(&surface, 0, XPDM_BYTES)) return ND2_INVALID;
+    if (step ? !xpdm_float_rows(t.base, t.pitch, t.width, t.height, step, ND2_GPU_MAX_ROWS) :
+               !rs8_valid_surface(&surface, 0, XPDM_BYTES, ND2_GPU_MAX_ROWS)) return ND2_INVALID;
     if (front) {
         if (d->state.active != (front32 ? ND2_XRGB : ND2_RGB565) ||
             t.base != d->scan_base || t.width != w || t.height != h ||
@@ -105,16 +131,17 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
         surface.version = packed ? XPDM_VERSION_D24S8 : XPDM_VERSION;
         surface.base = t.depth;
         surface.pitch = t.z_pitch;
-        if (!valid_copy(&surface, XPDM_HEAP, XPDM_BYTES) ||
+        if (!rs8_valid_surface(&surface, XPDM_HEAP, XPDM_BYTES, ND2_GPU_MAX_ROWS) ||
             !xpdm_hidden(XPDM_Z, t.depth, t.z_pitch, t.width, t.height, w, h, d->scan_base, bytes))
             return ND2_INVALID;
         unsigned bottom = t.depth + t.z_pitch * t.height;
         if (t.depth < end && bottom > t.base) return ND2_INVALID;
         if (bottom > end) end = bottom;
     } else if (t.z_pitch) return ND2_INVALID;
-    uint8_t *color = bytes == 2 ? (uint8_t *)d->gpu : (uint8_t *)((uint32_t *)d->gpu + ND2_GPU_WORDS);
+    unsigned words = rs8_words(tall);
+    uint8_t *color = bytes == 2 ? (uint8_t *)d->gpu : (uint8_t *)((uint32_t *)d->gpu + words);
     unsigned zbytes = packed ? 4 : 2;
-    uint8_t *z = packed ? (uint8_t *)rs8_packed_depth(d, bytes == 4) : (uint8_t *)(d->gpu + ND2_GPU_WORDS);
+    uint8_t *z = packed ? (uint8_t *)rs8_packed_plane(d, bytes == 4, words) : (uint8_t *)(d->gpu + words);
     for (unsigned y = 0; y < t.height; ++y) {
         unsigned i = y * ND2_GPU_PITCH;
         uint8_t *row = (uint8_t *)d->pixels + t.base + y * t.pitch;
@@ -139,6 +166,7 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
     } else {
         d->gpu_used = true;
         d->gpu_samples = 0;
+        d->gpu_tall = tall;
     }
     return ND2_OK;
 }
@@ -146,13 +174,14 @@ static unsigned rs8_exchange(ND2 *d, uint32_t op)
 static void rs8_write_image(ND2 *d, CopyRequest q)
 {
     unsigned op = q.code;
-    const uint16_t *plane = d->gpu + (op == XPDM_Z ? ND2_GPU_WORDS : 0);
+    unsigned words = rs8_words(d->gpu_tall);
+    const uint16_t *plane = d->gpu + (op == XPDM_Z ? words : 0);
     for (unsigned y = 0; y < q.height; ++y) {
         uint32_t *out = d->pixels + (q.base + y * q.pitch) / 4;
         if (q.version == XPDM_VERSION_D24S8)
             memcpy(out, rs8_packed_depth(d, d->state.active != ND2_RGB565) + y * ND2_GPU_PITCH, 4 * q.width);
         else if (op == XPDM_XRGB)
-            memcpy(out, (uint32_t *)d->gpu + ND2_GPU_WORDS + y * ND2_GPU_PITCH, 4 * q.width);
+            memcpy(out, (uint32_t *)d->gpu + words + y * ND2_GPU_PITCH, 4 * q.width);
         else rs8_write_row(out, plane + y * ND2_GPU_PITCH, &q);
     }
 }
@@ -170,7 +199,9 @@ static unsigned v2_readback(ND2 *d, uint32_t op, const V2Card *pair, unsigned ca
     if (xpdm_target_op(op)) return !pair && cards == 1 ? rs8_exchange(d, op) : ND2_UNSUPPORTED;
     if ((!pair && !d->gpu) || !cards || !xpdm_copy_op(op)) return ND2_UNSUPPORTED;
     if (!nd2_geometry(d, &w, &h) || !nd2_request(d, &q, sizeof q) ||
-        q.code != op || !valid_copy(&q, 0, XPDM_BYTES)) return ND2_INVALID;
+        q.code != op || !rs8_valid_surface(&q, 0, XPDM_BYTES, ND2_GPU_MAX_ROWS)) return ND2_INVALID;
+    bool tall = q.height > ND2_GPU_ROWS;
+    if (tall != d->gpu_tall || (tall && (pair || !rs8_tall_surface(d, q.base)))) return ND2_INVALID;
     if (nd2_paged(d->state.active)) {
         unsigned bytes = d->state.active == ND2_RGB565 ? 2 : 4;
         if (!xpdm_hidden(op, q.base, q.pitch, q.width, q.height, w, h, d->scan_base, bytes))

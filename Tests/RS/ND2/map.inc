@@ -218,22 +218,25 @@ __attribute__((visibility("default"))) int nd2_lfb_test(int resume, int paired)
     return 1;
 }
 
-__attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int resume)
+__attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int tall, int resume)
 {
     unsigned active = count == 1 ? 0 : count;
+    unsigned words = tall ? ND2_GPU_MAX_WORDS : ND2_GPU_WORDS;
     VERIFY(rs_nd2.gpu && rs_nd2.gpu_capacity >= count);
+    if (tall) VERIFY(!active && nd2_tall_targets(&rs_nd2));
     if (resume) {
-        VERIFY(rs_nd2.gpu_used && rs_nd2.gpu_samples == active);
+        VERIFY(rs_nd2.gpu_used && rs_nd2.gpu_samples == active && rs_nd2.gpu_tall == !!tall);
     } else {
         rs_nd2.gpu_used = true;
         rs_nd2.gpu_samples = active;
+        rs_nd2.gpu_tall = !!tall;
     }
     // Distinguish every plane and its first and last colour/depth words.
     for (unsigned i = 0; i < count; ++i) {
         uint16_t *p = rs_nd2.gpu + i * (ND2_GPU_BYTES / 2);
         for (unsigned j = 0; j < 4; ++j) {
             uint16_t value = 0x2345 + 17 * i + 2 * j;
-            unsigned first = j * ND2_GPU_WORDS, last = first + ND2_GPU_WORDS - 1;
+            unsigned first = j * words, last = first + words - 1;
             if (resume) {
                 VERIFY(p[first] == value && p[last] == value + 1);
             } else {
@@ -242,9 +245,9 @@ __attribute__((visibility("default"))) int nd2_planes_test(unsigned count, int r
             }
         }
     }
-    if (resume) for (unsigned i = count; i < rs_nd2.gpu_capacity; ++i) {
-        uint16_t *p = rs_nd2.gpu + i * (ND2_GPU_BYTES / 2);
-        VERIFY(!p[0] && !p[ND2_GPU_BYTES / 2 - 1]);
+    if (resume) {
+        unsigned end = rs_nd2.gpu_capacity * (ND2_GPU_BYTES / 2);
+        for (unsigned i = 4 * words * count; i < end; ++i) VERIFY(!rs_nd2.gpu[i]);
     }
     return 1;
 }

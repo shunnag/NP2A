@@ -51,9 +51,9 @@ static bool rs8_multiple(RS8Multiple9 *m, const ND2 *d, const RS8Packet *q, cons
         }
         if (format) {
             unsigned size = rs8_float_bytes(format);
-            if (!size || !xpdm_float_surface(p.base, p.pitch, q->width, q->height, size)) return false;
+            if (!size || !xpdm_float_rows(p.base, p.pitch, q->width, q->height, size, ND2_GPU_MAX_ROWS)) return false;
             m->floating |= 1u << slot;
-        } else if (!valid_copy(&p, z ? XPDM_HEAP : 0, XPDM_BYTES)) return false;
+        } else if (!rs8_valid_surface(&p, z ? XPDM_HEAP : 0, XPDM_BYTES, ND2_GPU_MAX_ROWS)) return false;
         unsigned check = format ? XPDM_Z : p.code;
         if (!xpdm_hidden(check, p.base, p.pitch, q->width, q->height, w, h, d->scan_base, bytes) ||
             (d->swap.request && !xpdm_hidden(check, p.base, p.pitch, q->width, q->height,

@@ -129,6 +129,59 @@ static void quad(RS8Vertex v[6], float x, float y, float w, float h, float repea
     }
 }
 
+// Cover the last pixel of the last tile and both sides of the old
+// 768-row limit. Compare the complete allocation, including guard space.
+static void tall_plane(bool wide, bool packed, bool compute, bool replay)
+{
+    unsigned before = submissions, draws = rendered, saved = state;
+    enum { bytes = 2 * ND2_GPU_BYTES };
+    ND2 d = {.pixels=calloc(1,XPDM_BYTES), .gpu_capacity=2, .gpu_tall=true};
+    d.state.active = wide ? ND2_XRGB : ND2_RGB565;
+    RS8Packet q = {.version=wide ? RS8_VERSION_XRGB : RS8_VERSION, .cards=1,
+        .op=RS8_DRAW | (packed ? RS8_D24S8 : 0), .size=sizeof q,
+        .width=1024, .height=1024, .count=2, .primitive=RS8_SINGLE,
+        .style={.z=1, .compare_z=8, .write_z=1, .cull=1, .shade=2, .stage={.color=2,.alpha=2}}};
+    RS8Target ref, test;
+    uint16_t *cpu = d.gpu = malloc(bytes);
+    assert(cpu && d.pixels && rs8_target(&ref, NULL, 1, &d, &q));
+    d.gpu = malloc(bytes);
+    assert(d.gpu && rs8_target(&test, NULL, 1, &d, &q));
+    memset(cpu, 0x93, bytes);
+    memset(d.gpu, 0x93, bytes);
+    assert(!compute_only && !fail && !rs8_pending());
+    compute_only = compute;
+    for (unsigned i = 0; i < 67; ++i) {
+        RS8Vertex v[6];
+        float x = i ? i == 1 ? 1016 : (i * 71) % 1000 : 0;
+        float y = i ? i == 1 ? 1016 : i <= 3 ? 764 : 769 + (i * 23) % 240 : 0;
+        quad(v, x-.5f, y-.5f, 8, 8, 1);
+        for (unsigned k = 0; k < 6; ++k) {
+            v[k].z = .25f;
+            v[k].diffuse = 0xff1188ff;
+        }
+        rs8_triangle(&ref, v);
+        rs8_triangle(&ref, v+3);
+        assert(rs8_enqueue(&test, v));
+    }
+    assert(memcmp(cpu, d.gpu, bytes));
+    fail = replay;
+    failed = false;
+    rs8_flush();
+    fail = compute_only = false;
+    assert(failed == replay && submissions == before + 1 && !rs8_pending());
+    assert(rendered == draws + !compute && (!compute || last_shift == 4));
+    assert(!memcmp(cpu, d.gpu, bytes));
+    unsigned last = 1024*1024 - 1;
+    if (wide) assert((test.view[0].xrgb[last] & 0xffffff) == 0x1188ff);
+    else assert(test.view[0].color[last] != 0x9393);
+    if (packed) assert(test.view[0].d24s8[last] == 0x40000093);
+    else assert(test.view[0].depth[last] == 0x4000);
+    free(cpu);
+    free(d.gpu);
+    free(d.pixels);
+    state = saved;
+}
+
 static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
 
 // A stream of textured sprites can consist entirely of two-triangle
@@ -455,7 +508,7 @@ static void reject_large(RS8Target *test, RS8Packet *q, RS8Vertex *v)
     unsigned saved = q->count, refs = rs8_queue.refs;
     q->count = RS8_GROUP + 1;
     assert(!rs8_enqueue(test, v));
-    q->count = (RS8_REFS / RS8_TILES + 2) & ~1u;
+    q->count = (RS8_REFS / (RS8_COLUMNS * (q->height / 16)) + 2) & ~1u;
     assert(q->count <= saved);
     for (unsigned i = 0; i < q->count; i += 2) quad(v + 3*i, 0, 0, 1024, 768, 1);
     assert(!rs8_enqueue(test, v));
@@ -583,7 +636,7 @@ static void subpixel_tiles(void)
 }
 
 // Exercise the last legal bin entry without submitting half a billion
-// shaded fragments. The bottom third of the screen has empty lists.
+// shaded fragments. All remaining rows have empty lists.
 static void full_bins(uint32_t *bins, bool fine)
 {
     enum { rows = 32 };
@@ -1504,6 +1557,8 @@ int main(void)
         rs8_metal_close();
     }
     exercise(2, true);
+    for (unsigned i = 0; i < 16; ++i) tall_plane(i & 1, i & 2, i & 4, i & 8);
+    puts("RS-GPU 1024-square targets: render, tiled compute and replay match CPU through the last pixel");
     for (unsigned i = 0; i < 4; ++i) sprite_stream(i & 1, i & 2);
     puts("RS-GPU 191 sprite packets in one batch, 565 and XRGB, colour and depth exact including replay");
     for (unsigned i = 0; i < 4; ++i) check_layers(i);

@@ -736,8 +736,10 @@ static bool plane_bounds(const ND2 *d, const ND2Plane *p, const ND2Rect *r,
     if (!step || ((fp || texture) && p->base < ND2_DD_FIRST)) return false;
     unsigned pitch = texture ? RS8_TEXTURE_MAX * (step > 4 ? step : 4) : fp ? 1024 * step : 4096;
     unsigned align = texture ? step - 1 : 3;
+    unsigned rows = p->base >= ND2_DD_FIRST && nd2_paged(d->state.active) &&
+                    nd2_tall_targets(d) ? ND2_GPU_MAX_ROWS : ND2_GPU_ROWS;
     if (!p->width || !p->height || p->width > (texture ? RS8_TEXTURE_MAX : 1024) ||
-        p->height > (texture ? RS8_TEXTURE_MAX : 768) ||
+        p->height > (texture ? RS8_TEXTURE_MAX : rows) ||
         p->pitch < p->width * step || p->pitch > pitch || ((p->pitch | p->base) & align) ||
         p->x >= p->width || p->y >= p->height || r->width > p->width - p->x ||
         r->height > p->height - p->y) return false;
@@ -836,7 +838,7 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q, unsig
                 unsigned p = v, r = scale_pixel(a, s.second, bytes, q);
                 unsigned u = scale_pixel(b, s.first, bytes, q), z = scale_pixel(b, s.second, bytes, q);
                 v = 0;
-                // 255 * (2*1024) * (2*768) fits in a DWORD. Round once
+                // 255 * (2*1024) * (2*1024) fits in a DWORD. Round once
                 // per channel, in the source's native 565 or XRGB range.
                 for (unsigned k = 0; k < bits;) {
                     unsigned width = bits == 32 ? 8 : k == 5 ? 6 : 5, mask = (1u << width) - 1;
@@ -870,7 +872,7 @@ static bool depth_allocation(const ND2 *d, const ND2Plane *p, const ND2Rect *q,
 static unsigned depth_copy(ND2 *d, const ND2Rect *q, unsigned w, unsigned h)
 {
     if (!d->gpu || q->operation != ND2_RECT_COPY || (q->bits != 16 && q->bits != 32) ||
-        (q->color != 1 && q->color != 2 && q->color != 4)) return INVALID;
+        (q->color != 1 && (q->height > ND2_GPU_ROWS || (q->color != 2 && q->color != 4)))) return INVALID;
     ND2Plane src = q->source, dst = q->target;
     unsigned fromEnd, toEnd;
     if (!depth_allocation(d, &src, q, w, h, &fromEnd) ||
@@ -1202,6 +1204,7 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_Z_FAIL: return d->counting_pixels ? d->stats.depth : 0;
     case ND2_ALPHA_FAIL: return d->counting_pixels ? d->stats.alpha : 0;
     case ND2_PIXELS_OUT: return d->counting_pixels ? d->stats.output : 0;
+    case ND2_GPU_FEATURES6: return nd2_tall_targets(d) ? ND2_FEATURE_TAG6 | ND2_TALL_TARGETS : 0;
     case ND2_GPU_FEATURES5: return d->gpu ? ND2_FEATURE_TAG5 | ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY |
                                           ND2_COORD_WRAP | ND2_COORD_WRAP_SM3 | ND2_GLIDE_COMBINE |
                                           ND2_FIXED8 | ND2_TEXTURE_422 | ND2_PACKED_RGB | ND2_SRGB_CHANNELS |

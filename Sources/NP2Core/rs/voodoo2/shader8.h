@@ -15,7 +15,7 @@ _Static_assert(RS8_SKIP_LAST == 1u << 31, "Metal line endpoint");
 _Static_assert(RS8_565 == 1 && RS8_COLOR_ONLY == 15 && RS8_Q8W8V8U8 == 16 && RS8_V16U16 == 17, "Metal colour stage formats");
 _Static_assert(RS8_DXT1 == 10 && RS8_DXT5 == 14 && RS8_8888 == 6, "Metal texture formats");
 #define MSL8(...) @#__VA_ARGS__
-_Static_assert(RS8_WIDE_TARGET == 32 && RS8_WIDE_DEPTH == 256 && RS8_PIXELS == 786432, "Metal depth plane");
+_Static_assert(RS8_WIDE_TARGET == 32 && RS8_WIDE_DEPTH == 256 && RS8_PIXELS == 1048576, "Metal depth plane");
 static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     @"#pragma METAL fp contract(off)\n"
 #define RS8_BLOCK_CODE(...) MSL8(__VA_ARGS__)
@@ -854,7 +854,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         bool wide = (r.features & 32u) != 0;
         uint value = plane[offset], rgb = wide ? value : value & 65535;
         bool separateDepth = wide || (r.features & 256u);
-        uint depth = separateDepth ? plane[offset + 786432] : value >> 16;
+        uint depth = separateDepth ? plane[offset + 1048576] : value >> 16;
         uint pixels = 0, rejected = 0, alpha = 0, killed = 0, masked = 0;
         // The list for an 8x8 or 16x16 tile preserves draw order. The flat
         // path avoids a second indirection on full-screen layers.
@@ -901,7 +901,7 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         } else alpha += killed;
         if (separateDepth) {
             plane[offset] = rgb;
-            plane[offset + 786432] = depth;
+            plane[offset + 1048576] = depth;
         } else plane[offset] = (depth << 16) | rgb;
         uint board = xy.y & (r.cards - 1);
         for (uint i = 0; i < r.cards; ++i) {
