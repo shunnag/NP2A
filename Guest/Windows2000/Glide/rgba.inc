@@ -59,9 +59,13 @@ static BOOL aux_transfer(IDirect3DSurface8 *stage, DWORD action)
 static IDirect3DSurface8 *aux_snapshot(void)
 {
     IDirect3DSurface8 *stage = NULL;
+    // The default auxiliary surface can be larger than a texture
+    // colour target. Stage its entire allocation, map the active area.
+    unsigned w = g.tb.depth_on ? g.tb.aux.width : g.pp.BackBufferWidth;
+    unsigned h = g.tb.depth_on ? g.tb.aux.height : g.pp.BackBufferHeight;
     if (!g.wide_pixel || g.pp.AutoDepthStencilFormat != D3DFMT_D24S8 ||
         (display_query(RS8_GLIDE_AUX_QUERY) & 0xffff0000u) != RS8_GLIDE_AUX_REPLY ||
-        !success(IDirect3DDevice8_CreateRenderTarget(g.dev, g.state.width, g.state.height,
+        !success(IDirect3DDevice8_CreateRenderTarget(g.dev, w, h,
                  D3DFMT_X8R8G8B8, D3DMULTISAMPLE_NONE, TRUE, &stage)) || !stage) return NULL;
     if (aux_transfer(stage, RS8_GLIDE_AUX_READ)) return stage;
     IDirect3DSurface8_Release(stage);

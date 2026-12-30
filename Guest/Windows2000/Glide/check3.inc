@@ -81,6 +81,16 @@ static const char *missing_extension;
 
 static BOOL extensions3(void)
 {
+    if (buffer_test || no_buffer_test) {
+        static const char *const functions[] = {"grTextureBufferExt", "grTextureAuxBufferExt", "grAuxBufferExt"};
+        step = "TEXTUREBUFFER negotiation";
+        if (!!has_extension("TEXTUREBUFFER") != !!buffer_test) {
+            if (buffer_test) missing_extension = "TEXTUREBUFFER";
+            return FALSE;
+        }
+        for (unsigned j = 0; j < 3; ++j)
+            if (!!grGetProcAddress(functions[j]) != !!buffer_test) return FALSE;
+    }
     if (combine_test || no_combine_test) {
         static const char *const functions[] = {"grColorCombineExt", "grAlphaCombineExt",
             "grTexColorCombineExt", "grTexAlphaCombineExt", "grConstantColorValueExt"};

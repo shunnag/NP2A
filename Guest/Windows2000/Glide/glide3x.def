@@ -75,6 +75,9 @@ EXPORTS
     _grLoadGammaTable@16
     _grQueryResolutions@8
     _grRenderBuffer@4
+    _grTextureBufferExt@28
+    _grTextureAuxBufferExt@28
+    _grAuxBufferExt@4
     _grReset@4
     _grSelectContext@4
     _grSstOrigin@4

@@ -163,6 +163,12 @@ Glide 3 の /pipe32 は 32 ビット表示で画素処理を通す書き込み�
 対応する Mac 版と RS-GPU 0.8.98 以降（DDI 9）が必要です。
 例  A:\RSGL3TST.EXE /pipe32
 
+Glide 3 の /buffer は、2 枚のテクスチャに描いてから画面に貼ります。
+深度とステンシルの再利用、部分更新、クリップの復元も試します。
+対応する Mac 版と RS-GPU 0.8.105 以降（DDI 9）が必要です。
+それ以前のドライバでは /nobuffer で拡張が隠れていることを確認できます。
+例  A:\RSGL3TST.EXE /buffer
+
 Glide 2 と 3 の /depth では画素ごとの Z と W、固定値での深度比較を検査します。
 対応する Mac 版と RS-GPU 0.8.14 以降が必要です。
 例  A:\RSGLTEST.EXE /depth

@@ -88,6 +88,7 @@ static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, uma
 #ifdef RS_GLIDE3
 static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 static BOOL texchroma_test, dxt_test, video_test, history_test, mirror_test;
+static BOOL buffer_test, no_buffer_test;
 #endif
 static WORD pixels[H][W + 1], column[SIDE][SIDE + 1];
 static DWORD palette[256];
@@ -436,6 +437,7 @@ static void hold_screen(void)
 #include "check-video.inc"
 #include "check-rgba.inc"
 #include "check-pixel.inc"
+#include "check-buffer3.inc"
 #include "check-uma.inc"
 #include "check-big.inc"
 #include "check-h5.inc"
@@ -989,6 +991,7 @@ static BOOL test(HWND window)
         return FALSE;
     }
     if (pixel_test || prefog_test || aux32_test || pipe32_test) return pixel_screens(window);
+    if (buffer_test) return buffer_screens3(window);
     if (rgba_test) return rgba_screens(window);
 #endif
     step = "3df files";
@@ -1105,6 +1108,8 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/fxt1")) fxt1_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/uma")) uma_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/big")) big_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/buffer")) buffer_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nobuffer")) no_buffer_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/combine")) combine_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nocombine")) no_combine_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/stipple")) stipple_test = TRUE;
@@ -1130,7 +1135,9 @@ void start(void)
     DestroyWindow(window);
     char message[256];
 #ifdef RS_GLIDE3
-    if (ok && pipe32_test)
+    if (ok && buffer_test)
+        wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 texture buffers", frames, samples);
+    else if (ok && pipe32_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB pipeline", frames, samples);
     else if (ok && aux32_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 AUX Z32", frames, samples);
@@ -1140,7 +1147,7 @@ void start(void)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 D24S8 + blend", frames, samples);
     else if (ok && rgba_test)
         wsprintfA(message, "PASS  %u frames / %u pixels\r\n640, 800, 1024 ARGB8888", frames, samples);
-    else if (!ok && (rgba_test || pixel_test || prefog_test || aux32_test || pipe32_test) && width && !missing_extension)
+    else if (!ok && (buffer_test || rgba_test || pixel_test || prefog_test || aux32_test || pipe32_test) && width && !missing_extension)
         wsprintfA(message, "FAIL  %s / %u wide / frame %u\r\n(%u, %u) expected %08x, got %08x",
                   step, width, frames + 1, failed_x, failed_y, wanted, actual);
     else

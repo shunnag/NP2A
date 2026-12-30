@@ -229,16 +229,19 @@ const char *WINAPI grGetString(unsigned id)
 #define GLIDE_DISPLAY(extra) GLIDE_EXTENSIONS(extra), GLIDE_EXTENSIONS(" FOGCOORD" extra), \
                              GLIDE_EXTENSIONS(" TEXCHROMA TEXFMT" extra), \
                              GLIDE_EXTENSIONS(" FOGCOORD TEXCHROMA TEXFMT" extra)
+#define GLIDE_STORAGE(extra) GLIDE_DISPLAY(extra), GLIDE_DISPLAY(" GETGAMMA" extra), \
+                             GLIDE_DISPLAY(" TEXUMA" extra), GLIDE_DISPLAY(" GETGAMMA TEXUMA" extra)
+#define GLIDE_PATHS(extra) GLIDE_STORAGE(extra), GLIDE_STORAGE(" COMBINE" extra)
         static const char *const names[] = {
-            GLIDE_DISPLAY(""), GLIDE_DISPLAY(" GETGAMMA"),
-            GLIDE_DISPLAY(" TEXUMA"), GLIDE_DISPLAY(" GETGAMMA TEXUMA"),
-            GLIDE_DISPLAY(" COMBINE"), GLIDE_DISPLAY(" GETGAMMA COMBINE"),
-            GLIDE_DISPLAY(" TEXUMA COMBINE"), GLIDE_DISPLAY(" GETGAMMA TEXUMA COMBINE")
+            GLIDE_PATHS(""), GLIDE_PATHS(" TEXTUREBUFFER")
         };
+#undef GLIDE_PATHS
+#undef GLIDE_STORAGE
 #undef GLIDE_DISPLAY
 #undef GLIDE_EXTENSIONS
         return names[(mirror ? 1 : 0) | (range ? 2 : 0) | (fog ? 4 : 0) |
-                     (tex ? 8 : 0) | (gamma ? 16 : 0) | (dual ? 32 : 0) | (combine ? 64 : 0)];
+                     (tex ? 8 : 0) | (gamma ? 16 : 0) | (dual ? 32 : 0) | (combine ? 64 : 0) |
+                     ((g.dev ? g.tb.supported : has_texture_buffers3()) ? 128 : 0)];
     }
     case 0xa1: return "RS-GPU";
     case 0xa2: return "NP2A-RS Glide (Direct3D 8)";
@@ -286,6 +289,9 @@ void WINAPI grTexChromaRangeExt(unsigned unit, DWORD first, DWORD second, unsign
 FARPROC WINAPI grGetProcAddress(const char *name)
 {
     if (!name || *name != 'g') return NULL;
+    if ((!lstrcmpA(name, "grTextureBufferExt") || !lstrcmpA(name, "grTextureAuxBufferExt") ||
+         !lstrcmpA(name, "grAuxBufferExt")) && !(g.dev ? g.tb.supported : has_texture_buffers3()))
+        return NULL;
     if ((!lstrcmpA(name, "grBufferClearExt") || !lstrcmpA(name, "grAlphaBlendFunctionExt") ||
          !lstrcmpA(name, "grStencilFuncExt") || !lstrcmpA(name, "grStencilMaskExt") ||
          !lstrcmpA(name, "grStencilOpExt")) &&

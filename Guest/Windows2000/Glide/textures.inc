@@ -253,12 +253,11 @@ static IDirect3DTexture8 *get_image(unsigned unit)
     return image->tex;
 }
 
-static void write_texels(unsigned unit, unsigned addr, unsigned n, const void *p)
+static void changed_texels(unsigned unit, unsigned addr, unsigned end)
 {
-    TexSpan window = tmu_window(&g.state, unit);
-    if (!p || !texture_fits(window, addr, n)) return;
-    addr += window.start;
-    unsigned end = addr + n;
+#ifdef RS_GLIDE3
+    (void)unit;
+#endif
     // Even in split mode a write can hit a cached UMA image on the
     // other unit. Finish all draws using the old data before replacing it.
     for (unsigned i = 0; i < 2; ++i) {
@@ -278,7 +277,6 @@ static void write_texels(unsigned unit, unsigned addr, unsigned n, const void *p
             if (texture_overlap(&image->map, addr, end)) image->dirty = TRUE;
         }
     }
-    memcpy(texture_ram + addr, p, n);
 #ifdef RS_GLIDE3
     unsigned first = addr / TMU_PAGE;
     memset(written_pages + first, 1, (end - 1) / TMU_PAGE - first + 1);
@@ -289,6 +287,18 @@ static void write_texels(unsigned unit, unsigned addr, unsigned n, const void *p
         if (banks[i].written < used) banks[i].written = used;
     }
 #endif
+}
+
+static void write_texels(unsigned unit, unsigned addr, unsigned n, const void *p)
+{
+    TexSpan window = tmu_window(&g.state, unit);
+    if (!p || !texture_fits(window, addr, n)) return;
+    addr += window.start;
+#ifdef RS_GLIDE3
+    if (!buffer_write3(addr, addr + n)) return;
+#endif
+    changed_texels(unit, addr, addr + n);
+    memcpy(texture_ram + addr, p, n);
 }
 
 unsigned WINAPI grTexMinAddress(unsigned unit) { (void)unit; return 0; }

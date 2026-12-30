@@ -37,7 +37,7 @@ unsigned WINAPI grBufferNumPending(void) { return !!(display_sample() & RS8_GLID
 // one or two private Presents that rotate only DirectDraw's chain.
 // Keep track after each success, including a failure partway through.
 // The shared depth surface stays bound. Only a real swap advances g.page.
-static BOOL select_page(BOOL front)
+static BOOL select_display_page(BOOL front)
 {
     if (!g.dev || !g.pp.BackBufferCount || g.pp.BackBufferCount > 2 ||
         g.rotation > g.pp.BackBufferCount) return FALSE;
@@ -58,9 +58,24 @@ static BOOL select_page(BOOL front)
     return TRUE;
 }
 
+static BOOL select_page(BOOL front)
+{
+#ifdef RS_GLIDE3
+    if (g.tb.color_on || g.tb.depth_on)
+        return (!front || !g.tb.color_on) && select_display_page(front) && bind_buffers3();
+#endif
+    return select_display_page(front);
+}
+
 void WINAPI grRenderBuffer(unsigned buffer)
 {
     GLIDE_EVENT("render %u", buffer);
+#ifdef RS_GLIDE3
+    if (buffer == TEXTURE_BUFFER3 || g.tb.color_on || g.tb.depth_on) {
+        render_buffer3(buffer);
+        return;
+    }
+#endif
     if (buffer > BACK || !g.dev || g.locked || (buffer == FRONT && !g.pages) ||
         g.state.front == (buffer == FRONT)) return;
     if (end_scene()) g.state.front = buffer == FRONT;
@@ -71,6 +86,10 @@ static BOOL wait_pixels(void)
     // A read lock also orders a clear or a scene with no triangles.
     Mapping2 view = {.size = sizeof view};
     unsigned page = g.state.front ? FRONT : BACK;
+#ifdef RS_GLIDE3
+    if (g.tb.color_on) page = TEXTURE_BUFFER3;
+    else if (g.tb.depth_on) page = TEXTURE_AUX3;
+#endif
     return grLfbLock(READ_BUFFER, page, 0, 0, FALSE, &view) && grLfbUnlock(READ_BUFFER, page);
 }
 
@@ -167,7 +186,10 @@ void WINAPI grBufferSwap(int interval)
         return;
     }
 #endif
-    if (!select_page(FALSE)) return;
+#ifdef RS_GLIDE3
+    if (!store_buffers3()) return;
+#endif
+    if (!select_display_page(FALSE)) return;
     // Leave the normal one-blank path untouched. The private marker
     // travels with this context's Present even after a clear-only frame.
     if (g.timing && interval != 1) {

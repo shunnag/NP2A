@@ -17,6 +17,7 @@
 #include "lod.h"
 #ifdef RS_GLIDE3
 #include "vertex3.h"
+#include "buffer3.h"
 #include "h5combine.h"
 #include "texchroma.h"
 #include "fxt1.h"
@@ -116,6 +117,13 @@ static struct {
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
     BOOL h5_active, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged, big_textures;
+    struct {
+        BOOL supported, color_on, depth_on;
+        TextureBuffer3 image, aux;
+        IDirect3DSurface8 *saved, *saved_z, *color, *z;
+        D3DRECT clip, texture_clip;
+        unsigned origin, texture_origin, request, paused;
+    } tb;
     RS8H5State h5;
     ND2Stipple stipple;
 #endif
@@ -221,6 +229,15 @@ static BOOL valid_unit(unsigned unit) { return !unit || (unit == 1 && g.ps14); }
 static unsigned texture_units(void);
 #ifdef RS_GLIDE3
 static BOOL big_textures(void);
+static BOOL has_texture_buffers3(void);
+static BOOL bind_buffers3(void);
+static BOOL store_buffers3(void);
+static BOOL detach_buffers3(void);
+static void release_buffers3(void);
+static void render_buffer3(unsigned buffer);
+static BOOL buffer_write3(unsigned addr, unsigned end);
+static BOOL select_lfb3(unsigned *buffer);
+static void restore_lfb3(void);
 #endif
 
 #include "textures.inc"
@@ -253,7 +270,15 @@ static void close_device(void)
 #else
     release_aperture();
 #endif
-    if (end_scene() && g.rotation && !g.lost) select_page(FALSE);
+    BOOL ended = end_scene();
+#ifdef RS_GLIDE3
+    if (g.tb.saved) {
+        if (!g.lost) detach_buffers3();
+        else release_buffers3();
+    }
+    g.tb.color_on = g.tb.depth_on = FALSE;
+#endif
+    if (ended && g.rotation && !g.lost) select_page(FALSE);
     if (g.pixel_stats && !g.lost) display_query(RS8_GLIDE_STATS_OFF);
     free_images();
 #ifndef RS_GLIDE3
@@ -506,6 +531,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.glide_depth = aux && rs;
 #ifdef RS_GLIDE3
     g.rgba = rgba;
+    g.tb.supported = rs && has_texture_buffers3();
     g.wide_pixel = wide;
     g.prefog = wide && display_query(RS8_GLIDE_PREFOG_QUERY) == RS8_GLIDE_PREFOG_REPLY;
     if (rgba && (!rs || !got_caps || !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_COLORWRITEENABLE) ||
@@ -599,6 +625,9 @@ static BOOL available(void)
     if (hr == D3DERR_DEVICENOTRESET) {
         g.scene = FALSE;
         g.used = 0;
+#ifdef RS_GLIDE3
+        release_buffers3();
+#endif
 #ifdef RS_GLIDE21
         release_linear21();
 #endif
@@ -698,7 +727,9 @@ void WINAPI grBufferClearExt(DWORD color, BYTE alpha, unsigned depth, BYTE stenc
 #endif
 
 #include "state.inc"
-#ifndef RS_GLIDE3
+#ifdef RS_GLIDE3
+#include "buffer3.inc"
+#else
 #include "texmem.inc"
 #include "multipass.inc"
 #endif
