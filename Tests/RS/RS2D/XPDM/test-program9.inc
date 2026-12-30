@@ -748,6 +748,13 @@ static void test_ps9(void)
     assert(PS9(0x10019, (29 << 16) | 15, 1, 0x10008, 194, 1) && !f.has_srgb && !f.srgb_write);
     f.srgb = TRUE;
     assert(!PS9(0x10019, 13 << 16, 1 | RS8_SRGB_READ));
+    assert(!PS9(0x10019, 14 << 16, 4 | RS8_SRGB_CHANNELS_V));
+    f.srgb_channels = TRUE;
+    assert(PS9(0x10019, (29 << 16) | 15, 1, 0x10034, 4, 0, 1));
+    assert(page->stages[15].u == 0x54320104u && page->stages[15].v == 0x98670805u);
+    assert(PS9(0x10019, (29 << 16) | 15, 0, 0x10034, 4, 0, 1));
+    assert(page->stages[15].u == 0x54320004u && page->stages[15].v == 0x98670005u);
+    f.srgb_channels = FALSE;
     assert(PS9(0x10027, 0, 8, 0, 0x10019, (29 << 16) | 15, 1, 0x10008, 194, 1, 0x10027, 1, 8, 0));
     assert(PS9(0x10027, 3, 8, 0, 0x10034, 4, 0, 1));
     assert(page->stages[15].u == 0x54320104u && f.srgb_write && (f.packet.op & RS8_SRGB_WRITE));

@@ -87,6 +87,12 @@ static BOOL yuv_available9(void)
 }
 
 enum { RGBG_9 = 0x47424752, GRGB_9 = 0x42475247 };
+static BOOL srgb_channels9(void)
+{
+    return primary && primary->srgb_channels && primary->registers &&
+           nd2_features5(primary->registers[ND2_GPU_FEATURES5 / 4], ND2_SRGB_CHANNELS);
+}
+
 static BOOL packed_rgb9(void)
 {
     return primary && primary->packed_rgb && primary->registers &&

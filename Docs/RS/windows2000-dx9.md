@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.92の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.93の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -757,6 +757,41 @@ Windows では `A:\RSDX9.EXE /p8` または `/p8sw` を実行します。
 ゲストからは `CheckDeviceFormat` の `D3DUSAGE_QUERY_SRGBREAD` と `D3DUSAGE_QUERY_SRGBWRITE` で確認できます。Windows 2000の9.0cでは9Exの `POSTBLENDSRGBCONVERT` を前提にせず、[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/srgb.inc)が半透明の帯をクリア色に重ね、計算の順序を画素で検査します。例えば8ビット値128は読み込みだけなら55、書き込みだけなら188、両方を通すと128です。
 
 `A:\RSDX9.EXE /srgb` と `/srgbsw` で、頂点処理2通りとCPU・Metalの組み合わせごとに195画面、3,244,032画素が一致しました。通常版の試験には `--rsdx9-srgb` を使います。[CPUとMetal共通の表](../../Sources/NP2Core/rs/voodoo2/srgb8.h)は、256階調と丸め境界255個の両側、16ビット入力65,536通りを[倍精度の式と比較](../../Tests/RS/RS2D/XPDM/test-srgb8.inc)します。
+
+#### 追加の 17 形式での sRGB 読み取り
+
+RS-GPU 0.8.93（DDI 9）と対応する Mac 版では、次の形式でも
+`D3DSAMP_SRGBTEXTURE` を使えます。線形化するのは色と輝度で、
+アルファには元の値を使います。書き込み先の対応形式は従来どおりです。
+
+| 用途 | 形式 |
+| --- | --- |
+| 8・16 ビットのカラー | R3G3B2、A8R3G3B2、R5G6B5、X1R5G5B5、A1R5G5B5、X4R4G4B4、A4R4G4B4 |
+| 輝度 | L8、A4L4、A8L8、L16 |
+| 赤と青の並びが異なる形式 | A8B8G8R8、X8B8G8R8 |
+| 10・16 ビットの成分 | A2B10G10R10、A2R10G10B10、G16R16、A16B16G16R16 |
+
+[変換処理](../../Sources/NP2Core/rs/voodoo2/srgb8.h)では、少ないビット数で
+記録された色は元の段階数に戻し、10・16 ビットの色は 8 ビットに丸めずに変換します。
+テクセルごとに線形化してから補間します。
+[16 ビットの全 65,536 値](../../Tests/RS/RS2D/XPDM/test-srgb8.inc)で
+IEC 61966-2-1 の式と比較し、最大誤差が 16 ビットの 1 段階の 1/8 未満であることを確認しました。
+
+`A:\RSDX9.EXE /srgbtex` または `/srgbtexsw` で、
+[変換前、変換後、補間結果、アルファの 4 本の帯](../../Guest/Windows2000/Voodoo2/d3d9/linear_texels.inc)
+を比較できます。通常版の自動試験には `--rsdx9-fd 16100 --rsdx9-srgbtex` を指定し、
+必要に応じて `--rsdx9-sw` を加えます。
+
+Windows 2000 SP4 と DirectX 9.0c で、署名済み通常版 `b7ca1c9c` の
+CPU / Metal とハードウェア / ソフトウェア頂点処理の全 4 通りで確認しました。
+各回 5 回のリセットを含む 30 画面、491,520 画素のうち、追加した 17 形式の
+検査対象は 98,304 画素です。ゲスト内の比較と最後に表示した 1,024×768 の
+全画素が一致し、456 回の描画（912 三角形）に再実行や拒否はありませんでした。
+
+0.8.92 と新しい Mac 版、0.8.93 と対応前の Mac 版では、
+追加分の照会で `D3DERR_NOTAVAILABLE` が返りました。同じ Windows で続けて
+`/rgbpair` を実行し、両方とも 30 画面、491,520 画素が一致しました。
+DDI 8 用の FD は 0.7.50 のままで、全バイトが従来版と一致します。
 
 ### 0.8.17のフルスクリーンガンマ
 

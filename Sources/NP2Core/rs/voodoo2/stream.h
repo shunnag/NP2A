@@ -258,7 +258,14 @@ static inline void rs8_set_border(RS8Stage *s, unsigned argb)
 static inline void rs8_set_sampler(RS8Stage *s, unsigned argb, unsigned srgb)
 {
     s->u = (s->u & ~RS8_SRGB_READ) | (srgb ? RS8_SRGB_READ : 0);
+#if !defined(RS_XPDM_GUEST) || defined(RS_XPDM_DDI9)
+    // Clear the bit from a preceding draw before checking for BORDER.
+    s->v &= ~RS8_SRGB_CHANNELS_V;
     rs8_set_border(s, argb);
+    if (srgb == 2) s->v |= RS8_SRGB_CHANNELS_V;
+#else
+    rs8_set_border(s, argb);
+#endif
 }
 
 // The live DP2 stage can already carry an earlier bias. Rebuild its

@@ -29,6 +29,7 @@ typedef struct {
 #define RS_XPDM_WRAP_SM3 1
 #define RS_XPDM_FIXED8 1
 #define RS_XPDM_PACKED_RGB 1
+#define RS_XPDM_SRGB_CHANNELS 1
 #define RS_XPDM_FIXED_COUNT RS8_PS20_COORDS
 #else
 #define RS_XPDM_FIXED_COUNT RS8_PS14_SAMPLERS
@@ -253,7 +254,7 @@ typedef struct {
     RS8Stage sampler20[SAMPLERS9 - RS8_PS14_SAMPLERS];
     unsigned transform20[2], texture20[2][16];
 #ifdef RS_XPDM_FIXED8
-    BOOL fixed8, packed_rgb;
+    BOOL fixed8, packed_rgb, srgb_channels;
     RS8Cascade8 fixed;
 #endif
     BOOL scissor;

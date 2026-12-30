@@ -334,6 +334,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->ps20 = primary->ps20;
         owner->fixed8 = primary->fixed8;
         owner->packed_rgb = packed_rgb9();
+        owner->srgb_channels = srgb_channels9();
         owner->volume = primary->volume;
         owner->volume_anisotropy = primary->volume_anisotropy;
         owner->wrap_sm3 = primary->wrap_sm3;

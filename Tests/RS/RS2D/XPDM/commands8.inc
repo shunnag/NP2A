@@ -513,6 +513,9 @@ static BOOL stage8(Frame *f, const BYTE *p)
     case 29: // D3DTSS_SRGBTEXTURE (D3DSAMP_SRGBTEXTURE at the API)
         if (!f->srgb) return TRUE;
         if (v) f->has_srgb = TRUE;
+#ifdef RS_XPDM_SRGB_CHANNELS
+        if (f->srgb_channels && v) return scalar_state8(f, &f->linearize[stage], 2);
+#endif
         return scalar_state8(f, &f->linearize[stage], !!v);
 #endif
     case 16: return scalar_state8(f, &s->mag, v);
