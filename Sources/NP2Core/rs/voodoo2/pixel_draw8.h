@@ -340,6 +340,35 @@ static bool rs8_ps_screen(const RS8Context *ctx, const RS8Packet *q, const uint8
     return true;
 }
 
+// ps_1_1 through ps_1_3 can read a dependent texture using a single
+// level, including a reflection cube. Use a common policy for all
+// stages. Variable dependent reads still need their own derivatives.
+static void rs8_ps_sampling(const RS8Target *r, RS8PSState *ps)
+{
+    const RS8Packet *q = r->q;
+    if (!rs8_legacy_profile || (!rs8_legacy_mips && !rs8_legacy_filter) ||
+        q->op != RS8_PS_DRAW || !ps->program.count ||
+        r->chip || r->sprite || q->primitive == RS8_POINTS || rs8_is_line(q->primitive) ||
+        rs8_polygon_fill(q->primitive) || q->style.cull == RS8_SMOOTH_CULL ||
+        ps->model20 || ps->program.phase14 || ps->projection || ps->legacy_steps ||
+        ps->program.writes_depth) return;
+    bool linear = false, mip = false;
+    for (unsigned j = 0; j < RS8_PS_SAMPLERS; ++j) {
+        if (!(ps->program.samples & (1u << j))) continue;
+        const RS8PSMap *map = ps->map + j;
+        const RS8Stage *s = &map->stage;
+        if (map->depth || s->min != s->mag || s->min > 2 || (s->v & RS8_GLIDE_MIP_BITS)) return;
+        if (s->min == 2) linear = true;
+        if (map->face->levels > 1 && (s->mip & 3) > 1) {
+            if ((s->mip & 3) != 2 || (ps->cubes & (1u << j))) return;
+            mip = true;
+        }
+    }
+    unsigned sampling = mip && rs8_legacy_mips ? q->width | (q->height << 16) : 0;
+    if (linear && rs8_legacy_filter) sampling |= RS8_FILTER_5;
+    for (unsigned j = 0; j < RS8_PS_SAMPLERS; ++j) ps->map[j].sampling = sampling;
+}
+
 static bool rs8_ps_coords_for(const RS8PSState *ps, const RS8Vertex *v, RS8PSFace *face, bool smooth)
 {
     RS8Vertex tri[3];
@@ -359,7 +388,8 @@ static bool rs8_ps_coords_for(const RS8PSState *ps, const RS8Vertex *v, RS8PSFac
         }
         if (j < 4 && area && !ps->model20 && !ps->program.phase14 && (ps->program.samples & (1u << j))) {
             RS8Basis basis = rs8_basis(v, 1.f / area, smooth);
-            if (ps->map[j].depth && v[0].rw == v[1].rw && v[1].rw == v[2].rw) {
+            if ((ps->map[j].depth || rs8_mip_extent(ps->map[j].sampling)) &&
+                v[0].rw == v[1].rw && v[1].rw == v[2].rw) {
                 // Anisotropic volumes need both the LOD and the UVW stride at the fragment.
                 RS8Color gradient;
                 if (ps->map[j].stage.min <= 3)
@@ -798,6 +828,7 @@ static unsigned rs8_ps_draw(ND2 *d, RS8Target *r, RS8Packet *q)
         !(wide ? rs8_ps20_open(d, &call.pixel, &storage) : rs8_ps_open(d, &call, &storage, q->op)))
         return ND2_INVALID;
     if (q->style.z > 1 && state->program.writes_depth) return ND2_INVALID;
+    rs8_ps_sampling(r, state);
     if (state->model20 == 2) q->preserve_winding |= 1;
     if (wide && r->multiple) r->multiple->mask &= storage.outputs >> 1;
     if (!cascade) q->style.specular = 0;

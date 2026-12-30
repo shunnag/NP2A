@@ -314,18 +314,18 @@ static void model_snapped_attributes(void)
 
 static void model_raster_profile(void)
 {
-    assert(!rs8_legacy_vertex && !rs8_four_bit_grid && !rs8_legacy_mips && !rs8_legacy_filter);
+    assert(!rs8_legacy_profile && !rs8_four_bit_grid && !rs8_legacy_mips && !rs8_legacy_filter);
     rs8_configure_raster("legacy", NULL, "", NULL);
-    assert(rs8_legacy_vertex && rs8_four_bit_grid && rs8_legacy_mips && rs8_legacy_filter);
+    assert(rs8_legacy_profile && rs8_four_bit_grid && rs8_legacy_mips && rs8_legacy_filter);
     rs8_configure_raster("legacy", "8", "standard", NULL);
-    assert(rs8_legacy_vertex && !rs8_four_bit_grid && !rs8_legacy_mips && rs8_legacy_filter);
+    assert(rs8_legacy_profile && !rs8_four_bit_grid && !rs8_legacy_mips && rs8_legacy_filter);
     rs8_configure_raster("standard", "4", "legacy", "standard");
-    assert(!rs8_legacy_vertex && rs8_four_bit_grid && rs8_legacy_mips && !rs8_legacy_filter);
+    assert(!rs8_legacy_profile && rs8_four_bit_grid && rs8_legacy_mips && !rs8_legacy_filter);
     rs8_configure_raster("legacy!", NULL, NULL, NULL);
-    assert(!rs8_legacy_vertex && !rs8_four_bit_grid && !rs8_legacy_mips && !rs8_legacy_filter);
+    assert(!rs8_legacy_profile && !rs8_four_bit_grid && !rs8_legacy_mips && !rs8_legacy_filter);
     rs8_configure_raster("legacy", NULL, NULL, NULL);
     rs8_configure_raster(NULL, NULL, NULL, NULL);
-    assert(!rs8_legacy_vertex && !rs8_four_bit_grid && !rs8_legacy_mips && !rs8_legacy_filter);
+    assert(!rs8_legacy_profile && !rs8_four_bit_grid && !rs8_legacy_mips && !rs8_legacy_filter);
     for (unsigned i = 0; i < 256; ++i) {
         unsigned packed = i * 0x01010101u;
         RS8Color c = rs8_rgba(packed);

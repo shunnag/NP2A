@@ -10,8 +10,8 @@
 #define RS8_NEAREST_EVEN metal::rint
 #endif
 RS8_ADDRESS_CODE(
-// The fixed-function material packs a target extent for discrete
-// mip selection. Its high bit independently selects five-bit weights.
+// A fixed-function material or program sampler packs the target extent
+// for discrete mip selection. The high bit selects five-bit weights.
 // Generated sprite coordinates use the sentinel 1 and no extent.
 enum { RS8_FILTER_5 = 0x80000000u };
 static inline unsigned rs8_mip_extent(unsigned sampling)

@@ -8,7 +8,10 @@ typedef struct {
     RS8Image face[6];
     RS8Stage stage;
     float bump[6];
-    unsigned depth, address_w, border;
+    // Private host layout. The guest descriptor uses full words and is
+    // validated before conversion (up to 128 slices, wrap modes 1..5).
+    unsigned short depth, address_w;
+    unsigned border, sampling;
 } RS8PSMap;
 typedef struct {
     RS8PSProgram program;

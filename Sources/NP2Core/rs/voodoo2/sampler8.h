@@ -8,6 +8,8 @@ static bool rs8_program_map(ND2 *request, RS8PSMap *m, unsigned faces, bool volu
     const RS8Stage *s = &m->stage;
     if (!rs8_address_valid(s) || s->mag < 1 || s->mag > 2 ||
         s->min < 1 || s->min > RS8_MIN_LIMIT || !rs8_mip_valid(s)) return false;
+    _Static_assert(RS8_VOLUME_MAX <= 65535, "host sampler volume depth");
+    m->sampling = 0;
     if (volume) {
         RS8Volume v;
         if (faces != 1 || !nd2_request(request, &v, sizeof v) ||

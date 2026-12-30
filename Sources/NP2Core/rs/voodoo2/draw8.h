@@ -339,7 +339,7 @@ static inline void rs8_reverse(RS8Vertex *v, RS8PSUV *attr)
 // Chosen by the owner at reset, before any workers can receive draws.
 // The optional grid is only used for filled RS-GPU triangles.
 static bool rs8_four_bit_grid;
-static bool rs8_legacy_mips, rs8_legacy_filter, rs8_legacy_vertex;
+static bool rs8_legacy_mips, rs8_legacy_filter, rs8_legacy_profile;
 
 // Only ordinary fixed-function textures with no mip blending are
 // eligible. Select the mip footprint and bilinear weights independently.
@@ -382,7 +382,7 @@ static inline void rs8_configure_raster(const char *profile, const char *bits,
                                          const char *lod, const char *filter)
 {
     bool legacy = rs8_legacy_option(profile);
-    rs8_legacy_vertex = legacy;
+    rs8_legacy_profile = legacy;
     rs8_four_bit_grid = bits && *bits ? rs8_use_four_bits(bits) : legacy;
     rs8_legacy_mips = lod && *lod ? rs8_legacy_option(lod) : legacy;
     rs8_legacy_filter = filter && *filter ? rs8_legacy_option(filter) : legacy;
@@ -807,7 +807,7 @@ rs8_raster_sample(RS8Target *r, const RS8Vertex *vertices, const RS8PSState *ps,
                     rs8_active(&q->image) && s->stage.color != 1;
     RS8Basis basis = rs8_basis(v, inverse * RS8_UNIT_AREA, s->cull == RS8_SMOOTH_CULL);
     unsigned sampling = ps ? 0 : rs8_fixed_sampling(r);
-    unsigned extent = rs8_mip_extent(sampling);
+    unsigned extent = rs8_mip_extent(ps ? ps->map[0].sampling : sampling);
     bool five_bits = (sampling & RS8_FILTER_5) != 0;
     RS8UV anchor = {v[0].x, v[0].y};
     unsigned origin = extent && !affine ? rs8_legacy_origin(anchor, (RS8UV){v[1].x, v[1].y},

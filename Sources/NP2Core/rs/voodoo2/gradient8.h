@@ -182,7 +182,7 @@ static inline float rs8_legacy_length(RS8UV v)
     return GRAD_MAX(a, b) + GRAD_MIN(a, b) * (11.f / 32.f);
 }
 
-static inline float rs8_legacy_lod(RS8Color g, unsigned width, unsigned height)
+static inline float rs8_legacy_level(RS8Color g, unsigned width, unsigned height, int delayed)
 {
     GRAD_MATH
     RS8UV size = {(float)width, (float)height};
@@ -190,8 +190,18 @@ static inline float rs8_legacy_lod(RS8Color g, unsigned width, unsigned height)
     unsigned bits = GRAD_BITS(length);
     if (bits < 0x00800000u || bits > 0x7f800000u) return -0x1.fffffep127f;
     if (bits == 0x7f800000u) return 0x1.fffffep127f;
+    // For ps_1_x point mip selection, round the biased value. Raising
+    // the unrounded footprint by half of one step is equivalent at
+    // every half-integer transition. Min and mag filters must match.
+    if (delayed)
+        return (float)((int)(bits >> 23) - 127) + ((float)(bits & 0x7fffffu) * 0x1p-23f + 1.f / 64.f);
     unsigned fraction = ((bits & 0x7fffffu) + 0x20000u) >> 18;
     return (float)((int)(bits >> 23) - 127) + (float)fraction * (1.f / 32.f);
+}
+
+static inline float rs8_legacy_lod(RS8Color g, unsigned width, unsigned height)
+{
+    return rs8_legacy_level(g, width, height, 0);
 }
 
 // Find the minimum along one axis after clipping the other to the

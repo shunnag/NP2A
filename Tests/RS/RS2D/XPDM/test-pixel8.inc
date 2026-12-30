@@ -161,12 +161,53 @@ static void check_mip8(void)
     assert(fabs(rs8_footprint_lod(0x1.b335b2p+3f) - 1.8827835) < 1.e-7);
 }
 
+static void ps_sampling_modes(void)
+{
+    RS8Packet q = {.op = RS8_PS_DRAW, .width = 320, .height = 200, .primitive = RS8_SINGLE};
+    RS8Target target = {.q = &q};
+    RS8PSState base = {0};
+    RS8PSCode fn = {.size = 5, .code = {66, 0xb00f0000, 1, 0x800f0000, 0xb0e40000}};
+    assert(rs8_ps_decode(&base.program, &fn));
+    base.map[0].stage = (RS8Stage){.u=1, .v=1, .min=2, .mag=2, .mip=2};
+    base.map[0].face[0].levels = 2;
+    // Setting the individual fixed-function options leaves programs alone.
+    rs8_configure_raster(NULL, NULL, "legacy", "legacy");
+    rs8_ps_sampling(&target, &base);
+    assert(!base.map[0].sampling);
+    rs8_configure_raster("legacy", NULL, NULL, NULL);
+    for (unsigned k = 0; k < 13; ++k) {
+        RS8PSState ps = base;
+        RS8Stage *s = &ps.map[0].stage;
+        q.op = RS8_PS_DRAW;
+        q.primitive = RS8_SINGLE;
+        switch (k) {
+        case 0: s->mip = 3; break;
+        case 1: s->min = 4; break;
+        case 2: s->mag = 1; break;
+        case 3: s->v |= RS8_MIP_DITHER; break;
+        case 4: ps.projection = 3; break;
+        case 5: ps.legacy_steps = 2; break;
+        case 6: ps.map[0].depth = 2; break;
+        case 7: ps.cubes = 1; break;
+        case 8: ps.program.phase14 = 1; break;
+        case 9: ps.model20 = 1; break;
+        case 10: q.op = RS8_PS_CASCADE; break;
+        case 11: q.primitive = RS8_POINTS; break;
+        case 12: ps.program.writes_depth = 1; break;
+        }
+        rs8_ps_sampling(&target, &ps);
+        assert(!ps.map[0].sampling);
+    }
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
+}
+
 static void ps_math(void)
 {
     ps_math14();
     test_cube_lod8();
     test_volume_span8();
     check_mip8();
+    ps_sampling_modes();
     // Two encodings for -1, independent signs and RGBA order.
     RS8Color normal = rs8_delta(0x007f8180u, RS8_Q8W8V8U8);
     assert(normal.x == -1 && normal.y == -1 && normal.z == 1 && !normal.w);

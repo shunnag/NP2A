@@ -153,7 +153,7 @@ void rs_v2_reset(void)
             rs8_configure_raster(profile, bits, lod, filter);
             bool report = profile && *profile;
             if (report)
-                fprintf(stderr, "RS-GPU raster_profile=%s\n", rs8_legacy_vertex ? "legacy" : "standard");
+                fprintf(stderr, "RS-GPU raster_profile=%s\n", rs8_legacy_profile ? "legacy" : "standard");
             if (report || (lod && *lod))
                 fprintf(stderr, "RS-GPU mip_lod=%s\n", rs8_legacy_mips ? "legacy" : "standard");
             if (report || (filter && *filter))

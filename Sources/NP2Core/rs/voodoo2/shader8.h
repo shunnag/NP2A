@@ -263,7 +263,11 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
         RS8PSInstruction inst[44];
         uint writes_depth, phase14, address14, bump14;
     };
-    struct RS8PSMap { Image face[6]; Stage stage; float bump[6]; uint depth, address_w, border; };
+    struct RS8PSMap {
+        Image face[6]; Stage stage; float bump[6];
+        ushort depth, address_w;
+        uint border, sampling;
+    };
     struct RS8PSState {
         RS8PSProgram program;
         uint cubes, transform[2], model20;
@@ -354,7 +358,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
 #define PS_SPLAT(x) float4(x)
 #define PS_LIMIT(x, lo, hi) clamp(x, lo, hi)
 #define PS_ABS(x) abs(x)
-#define PS_FILTER(ram, m, i, uv, lod, g, b) filteredGrad(ram, (m)->face[i], (m)->stage, uv, lod, g, b)
+#define PS_FILTER(ram, m, i, uv, lod, g, b) \
+        filteredGrad(ram, (m)->face[i], (m)->stage, uv, lod, g, b, ((m)->sampling & RS8_FILTER_5) != 0)
 #define PS_FILTER_MIP(ram, m, uv, p) filterMip(ram, (m)->face[0], (m)->stage, uv, p)
 #define PS_SLICE(ram, m, uv, level, linear) fetchMip(ram, (m)->face[0], (m)->stage, uv, level, (linear) != 0)
 #define PS_RGBA rgba
@@ -437,6 +442,14 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
     inline uint3 edgeTail(int3 e, uint low) {
         uint3 lo = uint3(low, low >> 9, low >> 18) & 511u;
         return (uint3(e) & 255u) * 256u + lo;
+    }
+    template<class F>
+    inline float4 coarseSteps(F &f, uint2 xy, RS8Basis b, uint extent) {
+        auto &v = f.v;
+        float2 a(v[0].x, v[0].y), p(v[1].x, v[1].y), q(v[2].x, v[2].y);
+        uint origin = rs8_legacy_origin(a, p, q, extent);
+        return rs8_coarse_steps(origin, xy.x, xy.y, a, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
+                                b.x1, b.y1, b.x2, b.y2, b.inverse);
     }
     template<class F>
     inline float4 projectedSteps(F &f, float3 w, uint2 xy, RS8Basis b) {
@@ -574,7 +587,9 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
             bool wide = hasPS20 && ps->model20 && ps->model20 != RS8_FIXED_WIDE;
             float4 weights = float4(pixel, 0.f);
             float4 step = float4(0.f);
-            if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, pixel, xy, basis);
+            uint extent = rs8_mip_extent(ps->map[0].sampling);
+            if (!affine && extent) step = coarseSteps(f, xy, basis, extent);
+            else if (!affine || ps->program.phase14 || wide) step = projectedSteps(f, pixel, xy, basis);
             else step = rs8_affine_step(basis);
             if (!affine) weights *= float4(v[0].rw, v[1].rw, v[2].rw, 0.f);
             if (ps->program.phase14 || wide || ps->projection || ps->legacy_steps) {
@@ -630,12 +645,8 @@ static NSString *const rs8_program = @"#include <metal_stdlib>\n"
                 bool vary2 = !baseOnly && !tintARGB && varyingLod(m.third, m.t2);
                 if (vary0 || vary1 || vary2) {
                     bool legacy = !m.program && rs8_mip_extent(m.direct);
-                    if (legacy) {
-                        float2 a(v[0].x, v[0].y), b(v[1].x, v[1].y), c(v[2].x, v[2].y);
-                        uint origin = rs8_legacy_origin(a, b, c, rs8_mip_extent(m.direct));
-                        step = rs8_coarse_steps(origin, xy.x, xy.y, a, float4(v[0].rw, v[1].rw, v[2].rw, 0.f),
-                                                basis.x1, basis.y1, basis.x2, basis.y2, basis.inverse);
-                    } else step = projectedSteps(f, w, xy, basis);
+                    step = legacy ? coarseSteps(f, xy, basis, rs8_mip_extent(m.direct))
+                                  : projectedSteps(f, w, xy, basis);
                     if (vary0) lod = rs8_quad_lod(step, u0.xy, u1.xy, u2.xy, m.image.width, m.image.height, legacy);
                     if (vary1) lod1 = rs8_quad_lod(step, u0.zw, u1.zw, u2.zw, m.second.width, m.second.height, legacy);
                     if (vary2) lod2 = rs8_quad_lod(step, float2(v[0].u2, v[0].v2), float2(v[1].u2, v[1].v2),

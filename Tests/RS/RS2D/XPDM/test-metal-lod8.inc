@@ -437,8 +437,102 @@ static void filter_ramp(unsigned path, bool legacy, bool alpha, unsigned stages)
     free(d.gpu); free(d.pixels); free(input);
 }
 
+// A signed normal changes from +X to +Y at the first mip. Reflect
+// the eye (1,1/128,0) about each normal into +X and -X. A two-row
+// gradient in the cube checks dependent bilinear weights separately.
+static void reflection_mips(unsigned mode, unsigned span, unsigned path)
+{
+    enum { W=80, X=5, Y=3, SIDE=64, tex=0xb00f0000u, t0=0xb0e40000u };
+    ND2 d = {.pixels=calloc(1, XPDM_BYTES), .gpu=calloc(1, ND2_GPU_BYTES)};
+    assert(d.pixels && d.gpu && !rs8_pending());
+    RS8Packet q = {.op=RS8_PS_DRAW, .version=RS8_VERSION_XRGB, .size=sizeof q, .cards=1,
+        .primitive=RS8_SINGLE, .width=W, .height=W, .count=2,
+        .style={.cull=1, .shade=2, .stage={.color=1, .alpha=1}}};
+    RS8Target target;
+    assert(rs8_target(&target, NULL, 1, &d, &q));
+    RS8PSState ps = {.cubes=8};
+    RS8PSCode fn = {.size=14, .code={66,tex, 73,tex+1,t0, 73,tex+2,t0, 77,tex+3,t0, 1,0x800f0000,t0+3}};
+    assert(rs8_ps_decode(&ps.program, &fn));
+    RS8Stage *s = &ps.map[0].stage;
+    *s = (RS8Stage){.u=1, .v=1, .min=2, .mag=2, .mip=2};
+    rs8_set_levels(s, __builtin_bit_cast(unsigned, -.1f), 0);
+    RS8Image *im = ps.map[0].face;
+    *im = (RS8Image){.width=64, .height=2, .format=RS8_Q8W8V8U8};
+    assert(rs8_append_level(im, XPDM_HEAP, 256));
+    assert(rs8_append_level(im, XPDM_HEAP+512, 128));
+    uint32_t *data = d.pixels + XPDM_HEAP/4;
+    for (unsigned i=0; i<160; ++i) data[i] = i<128 ? 0x7f : 0x7f00;
+    ps.map[3].stage = (RS8Stage){.u=3, .v=3, .min=2, .mag=2, .mip=1};
+    for (unsigned side=0; side<6; ++side) {
+        RS8Image *face = ps.map[3].face+side;
+        *face = (RS8Image){.width=2, .height=2, .format=RS8_8888};
+        assert(rs8_append_level(face, XPDM_HEAP+640+side*16, 8));
+        for (unsigned i=0; i<4; ++i)
+            data[160+side*4+i] = (side==0 ? 0xffff0000 : side==1 ? 0xff0000ff : 0xff000000) |
+                                  (i<2 ? 0 : 0xff00);
+    }
+    assert(!rs8_legacy_steps(&ps));
+    bool mip = mode & 1, filter = mode & 2;
+    rs8_configure_raster("legacy", NULL, mip ? NULL : "standard", filter ? NULL : "standard");
+    rs8_ps_sampling(&target, &ps);
+    assert(rs8_mip_extent(ps.map[0].sampling) == (mip ? W | (W<<16) : 0));
+    assert(!!(ps.map[3].sampling & RS8_FILTER_5) == filter);
+    RS8Vertex v[6];
+    RS8PSFace extra[2] = {0};
+    uint32_t seed = state;
+    quad(v, X, Y, SIDE, SIDE, 1);
+    state = seed;
+    for (unsigned i=0; i<6; ++i) {
+        bool far = v[i].x != X;
+        v[i].rw = !span && far ? .125f : 1;
+        float u = far ? (span ? span/64.f : 4.f) : 0.f;
+        RS8PSUV *a = &extra[i/3].v[i%3];
+        a->t[0] = (RS8Color){u,.5f,0,1};
+        a->t[1] = (RS8Color){1,0,0,1};
+        a->t[2] = (RS8Color){0,1,0,1.f/128};
+        a->t[3] = (RS8Color){0,0,1,0};
+    }
+    for (unsigned i=0; i<2; ++i) assert(rs8_ps_coords(&ps, v+i*3, extra+i));
+    if (path) {
+        RS8PSBatch batch = {.position=v, .face=extra, .visible=2, .capacity=2};
+        RS8Stats before = rs8_stats;
+        assert(rs8_ps_enqueue(&target, &ps, &batch));
+        memset(data, 0xcc, 184*4);
+        memset(&ps, 0, sizeof ps);
+        failed = false;
+        fail = path==2;
+        rs8_flush();
+        assert(failed==fail && rs8_stats.replays==before.replays+fail && rs8_stats.refused==before.refused);
+        fail = false;
+    } else {
+        target.ram = (const uint8_t *)d.pixels;
+        for (unsigned i=0; i<2; ++i) rs8_raster(&target, v+i*3, &ps, extra+i);
+    }
+    rs8_configure_raster(NULL, NULL, NULL, NULL);
+    unsigned errors=0;
+    for (unsigned y=0; y<SIDE; ++y) for (unsigned x=0; x<SIDE; ++x) {
+        int k = mip ? (int)(x&~1u) : (int)((x+X)&~1u)-X;
+        double length = span ? span/64. : 2048. / ((64.-.875*k) * (64.-.875*(k+1)));
+        bool coarse = mip ? length >= 1.6-1./64 : length >= exp2(.6);
+        unsigned expected = (coarse ? 0xff : 0xff0000) | ((filter ? 128 : coarse ? 126 : 129) << 8);
+        unsigned got = target.view[0].xrgb[(Y+y)*ND2_GPU_PITCH+X+x] & 0xffffff;
+        if (got!=expected && !errors++)
+            fprintf(stderr,"reflection mode %u span %u path %u at %u,%u got %06x expected %06x\n",
+                    mode, span, path, x, y, got, expected);
+    }
+    assert(!errors);
+    free(d.gpu);
+    free(d.pixels);
+}
+
 static void check_discrete_mips(void)
 {
+    for (unsigned mode = 0; mode < 4; ++mode) for (unsigned path = 0; path < 3; ++path) {
+        reflection_mips(mode, 0, path);
+        reflection_mips(mode, 101, path);
+        reflection_mips(mode, 102, path);
+    }
+    puts("RS-GPU ps_1_1: 147456 reflection pixels, normal-map mips and dependent cube filtering exact");
     for (unsigned path = 0; path < 6; ++path) {
         for (unsigned mode = 0; mode < 4; ++mode) filter_ramp(path, mode & 1, mode & 2, 1);
         filter_ramp(path, true, false, 2);

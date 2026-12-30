@@ -27,7 +27,7 @@ static void rs8_mesh_uniforms_from(RS8MeshState *u, unsigned material, const RS8
         .count = c->lit ? t->count : 0, .local_viewer = t->local_viewer,
         .normalize_normal = t->normalize,
         .specular_on = q->style.specular, .fog_mode = q->style.fog == 1 ? t->fog_mode : 0,
-        .range_fog = !!t->range_fog, .truncate_colors = rs8_legacy_vertex, .sampled = c->sampled
+        .range_fog = !!t->range_fog, .truncate_colors = rs8_legacy_profile, .sampled = c->sampled
     };
     if (t->color_vertex) {
         unsigned source[] = {0, q->fvf & 64 ? 1u : 0u, q->fvf & 128 ? 2u : 0u};
@@ -157,7 +157,8 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     // shader version or number of fixed texture stages changes.
     // Texture projection needs the full coordinate and both neighbours
     // through the divide. Use the projected Metal path for these faces.
-    if (ps && (!binding || ps->projection)) return false;
+    // Coarse mip selection also requires all three projected corners.
+    if (ps && (!binding || ps->projection || rs8_mip_extent(ps->map[0].sampling))) return false;
     RS8Context c = {0};
     RS8VS vs;
     unsigned size, extra = binding ? sizeof vs : 0;
@@ -235,7 +236,7 @@ static bool rs8_mesh_batch(ND2 *d, const RS8Target *target, const RS8Transform *
     if (binding) {
         *u = (RS8MeshState){.stride = q->stride / 4, .material = i,
                            .wide = q->version == RS8_VERSION_XRGB, .fog_mode = q->style.fog == 1};
-        u->truncate_colors = rs8_legacy_vertex;
+        u->truncate_colors = rs8_legacy_profile;
         u->sampled = rs8_mesh_program_coords(ps);
         rs8_mesh_draws[i].program = a->mesh_bytes + 1;
         memcpy(data + a->mesh_bytes, &vs, sizeof vs);

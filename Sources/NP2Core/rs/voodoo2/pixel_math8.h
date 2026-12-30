@@ -18,7 +18,9 @@
 #define PS_SPLAT(x) ((RS8Color)(x))
 #define PS_LIMIT(x, lo, hi) __builtin_elementwise_max(PS_SPLAT(lo), __builtin_elementwise_min((x), PS_SPLAT(hi)))
 #define PS_ABS(x) fabsf(x)
-#define PS_FILTER(ram, m, i, uv, lod, g, b) rs8_filter_grad(ram, &(m)->face[i], &(m)->stage, uv, lod, g, b)
+#define PS_FILTER(ram, m, i, uv, lod, g, b) ((m)->sampling & RS8_FILTER_5 ? \
+        rs8_filter_texture(ram, &(m)->face[i], &(m)->stage, uv, (lod) + (b), true) : \
+        rs8_filter_grad(ram, &(m)->face[i], &(m)->stage, uv, lod, g, b))
 #define PS_FILTER_MIP(ram, m, uv, p) rs8_filter_mip(ram, &(m)->face[0], &(m)->stage, uv, p)
 #define PS_SLICE(ram, m, uv, level, linear) rs8_sample(ram, (m)->face, &(m)->stage, uv, level, linear)
 #define PS_RGBA rs8_rgba
