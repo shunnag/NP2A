@@ -224,6 +224,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "clip.inc"
 #include "formats.inc"
 #include "event.inc"
+#include "timestamp.inc"
 #include "occlusion.inc"
 #include "mrt.inc"
 #include "volume.inc"
@@ -448,6 +449,7 @@ static BOOL mode(IDirect3D9 *api)
     if ((texblend_test || texargs_test || premod_test) && !check_texblend()) return FALSE;
     if (pixel_fog_test && !check_pixel_fog()) return FALSE;
     if (line_test && !check_lines()) return FALSE;
+    if (timestamp_test && !create_stamps()) return FALSE;
     if (event_queries && !create_events()) return FALSE;
     if (occlusion && !create_visibility()) return FALSE;
     TRY("Lighting", IDirect3DDevice9_SetRenderState(dev, D3DRS_LIGHTING, FALSE));
@@ -605,7 +607,11 @@ static BOOL mode(IDirect3D9 *api)
         // Keep both faces strictly inside the clip volume. The legacy
         // software VP path can discard whole XYZRHW triangles at Z=1.
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
-        TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, 0xff203040, clear_z, 0x3c));
+        // A distinct background identifies a successful timestamp run
+        // even if an earlier demo ignores the command-line switch.
+        DWORD clear_color = timestamp_test ? 0xff305070 : 0xff203040;
+        TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, clear_color, clear_z, 0x3c));
+        if (timestamp_test && !start_stamps()) return FALSE;
         TRY("BeginScene", IDirect3DDevice9_BeginScene(dev));
         BOOL ok = pass == SPRITE_FIXED || pass == SPRITE_SIZE ? draw_sprites(pass == SPRITE_SIZE) :
                   pass >= FIXED_SHORT ? draw_fixed(pass) :
@@ -642,6 +648,7 @@ static BOOL mode(IDirect3D9 *api)
                   pass == DYNAMIC ? draw_dynamic() :
                   pass == FLAT ? draw_flat() : occlusion ? draw_visibility(pass) : draw(pass, FALSE) && draw(pass, TRUE);
         if (ok && event_queries && pass == FORMAT11) ok = wait_events(1);
+        if (ok && timestamp_test && pass == SCREEN) ok = stop_stamps();
         HRESULT end = IDirect3DDevice9_EndScene(dev);
         if ((generate && !keep_autogen(pass)) || (cubeaniso && pass == ANISOTROPIC)) release_autogen();
         if (pass >= MIP_PLANE) release_dependent();
@@ -652,6 +659,7 @@ static BOOL mode(IDirect3D9 *api)
         release_instances();
         if (!ok) return FALSE;
         TRY("EndScene", end);
+        if (timestamp_test && pass != SCREEN && !stop_stamps()) return FALSE;
         // Repeat without intervening state changes. The short ISSUEQUERY
         // stream forces the driver's continuation path on Windows 2000.
         if (event_queries && pass == FORMAT20 && (!wait_events(4) || !wait_events(4) || !wait_events(1)))
@@ -671,6 +679,7 @@ static BOOL mode(IDirect3D9 *api)
     }
     release_fp_targets();
     release_visibility();
+    release_stamps();
     release_events();
     return TRUE;
 }
@@ -853,6 +862,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/timestamp") || !lstrcmpiA(p+1, "/timestampsw")) {
+            timestamp_test = TRUE;
+            software = !lstrcmpiA(p+1, "/timestampsw");
+        }
         if (!lstrcmpiA(p+1, "/fpmrt") || !lstrcmpiA(p+1, "/fpmrtsw")) {
             fpmrt = fprt = fptex = TRUE;
             software = !lstrcmpiA(p+1, "/fpmrtsw");
@@ -1103,6 +1116,7 @@ void start(void)
     if (volume_shader) IDirect3DPixelShader9_Release(volume_shader);
     release_mrt();
     release_visibility();
+    release_stamps();
     release_events();
     release_surfaces();
     if (rtmip_cube) IDirect3DCubeTexture9_Release(rtmip_cube);
@@ -1159,6 +1173,9 @@ void start(void)
                                         "2x and 4x, 16 and 32 bit, ColorFill and StretchRect%s",
                                         aa_frames, samples, centroid_test ? ", ARGB, centroid PS2/3" : resolve_argb ? ", ARGB" : "");
     else if (sample_test || resolve_test) aa_message(message, 9, ok);
+    else if (timestamp_test && ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
+        "64-bit timestamps, event, 1 GHz, %s T&L, 5 resets", frames, samples,
+        software ? "software" : "hardware");
     else if (ok) wsprintfA(message, "Direct3D 9 HAL - %u frames, %u matching pixels\r\n"
                       "640 x 480, 800 x 600, 1024 x 768 / 16 and 32 bit\r\n"
                       "%s, %s T&L, %s + %s, 5 device resets%s",

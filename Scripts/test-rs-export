@@ -443,6 +443,7 @@ def main():
                          "Tests/RS/RS2D/XPDM/test-depth9.inc", "Sources/NP2Core/rs/voodoo2/depth9.h",
                          "Tests/RS/RS2D/XPDM/test-planes9.inc", "Guest/Windows2000/Voodoo2/d3d9/clip.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/formats.inc",
+                         "Guest/Windows2000/Voodoo2/d3d9/timestamp.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/event.inc", "Tests/RS/RS2D/XPDM/queries9.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/occlusion.inc",
                          "Guest/Windows2000/Voodoo2/d3d9/mrt.inc", "Sources/NP2Core/rs/voodoo2/mrt9.h",

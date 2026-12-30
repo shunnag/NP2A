@@ -142,6 +142,17 @@ def d3d9_pixels(software):
         else:
             raise AssertionError("incorrect D3D9 display accepted")
 
+    # With an older guest command a /timestamp switch could be ignored.
+    stamped = [row.replace(bytes.fromhex("403020"), bytes.fromhex("705030")) for row in rows]
+    check(stamped, software, timestamp=True)
+    for image, stamped_mode in ((rows, True), (stamped, False)):
+        try:
+            check(image, software, timestamp=stamped_mode)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("incorrect timestamp background accepted")
+
     check = app["check_zcopy_rows"]
     blue = bytes.fromhex("ff0000")
     passed = bytes.fromhex("00ff00" if software else "0000ff")
@@ -342,6 +353,19 @@ with TemporaryDirectory() as folder:
                                       "replays=0 replayed=0 refused=0\n")
             try:
                 app["check_raster"](path, 0, renderer, d3d9=True, zcopy=True)
+            except SystemExit as error:
+                assert (de or dd or df) and "Incomplete" in str(error)
+            else:
+                assert not (de or dd or df)
+    for renderer in ("metal", "cpu"):
+        for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
+            gpu = renderer == "metal"
+            faces = 96 + df
+            (path / "log").write_text(f"RS8 ends={24+de} draws={48+dd} batches={48 if gpu else 0} "
+                                      f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
+                                      "replays=0 replayed=0 refused=0\n")
+            try:
+                app["check_raster"](path, 0, renderer, d3d9=True, timestamp=True)
             except SystemExit as error:
                 assert (de or dd or df) and "Incomplete" in str(error)
             else:
@@ -1521,6 +1545,9 @@ with TemporaryDirectory() as folder:
     texcopy = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                               "--rsdx9-texcopy", "--rsdx9-sw"])
     assert texcopy.rsdx9_mode == "texcopy" and texcopy.rsdx9_sw and not texcopy.rsdx9_aa
+    stamp = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                           "--rsdx9-timestamp", "--rsdx9-sw"])
+    assert stamp.rsdx9_mode == "timestamp" and stamp.rsdx9_sw and not stamp.rsdx9_aa
     square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-square", "--rsdx9-sw"])
     assert square.rsdx9_mode == "square" and square.rsdx9_sw and not square.rsdx9_aa
@@ -1976,6 +2003,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-viewport"], b"--rsdx9-viewport requires"),
         (["--rsdx9-zcopy"], b"--rsdx9-zcopy requires"),
         (["--rsdx9-texcopy"], b"--rsdx9-texcopy requires"),
+        (["--rsdx9-timestamp"], b"--rsdx9-timestamp requires"),
         (["--rsdx9-square"], b"--rsdx9-square requires"),
         (["--rsdx9-rtmip"], b"--rsdx9-rtmip requires"),
         (["--rsdx9-bumpmip"], b"--rsdx9-bumpmip requires"),
@@ -2080,6 +2108,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx8-chain"], b"no Direct3D 8 scene"),
         (["--rsdx8-modes"], b"no Direct3D 8 scene"),
         (["--expect-size", "800x600"], b"--rsdx9-fd requires"),
+        (["--rsdx9-timestamp", "--rsdx9-square"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-square", "--rsdx9-rtmip"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),
