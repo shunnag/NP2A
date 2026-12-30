@@ -354,7 +354,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
                  glide_stats_api=0, glide_stipple=False, glide_pointcast=False, glide_fxt1=False, glide_dxt=False, glide_video=False, glide_uma=False, glide_combine=False,
                  glide_dither=False, glide_clip=False, glide_alpha=False, glide_mp=False, mesafx=False, mesafx_combine=False, mesafx_s3tc=False, mesafx_fxt1=False, mesafx_ycbcr=False,
                  d3d9=False, software=False, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, aa=False, resolve=False, resolve_alpha=False, centroid=False,
-                 aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, **probes):
+                 aawin=False, aargb=False, chain=False, aatex=False, fptex=False, fprt=False, fpmrt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, rgbpair=False, **probes):
     fprt = fprt or fpmrt
     require(d3d9 or not probes, "Direct3D 9 probe on another API")
     require(not (fptex or fprt) or (d3d9 and not aa and not any(probes.values()) and not lockz and not pixel_fog),
@@ -469,7 +469,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             minimum_draws += 3 * 5
         print(f"Glide {glide_stats_api}: {starts} counter starts and resets, {reads} snapshots")
     if yuv:
-        require(d3d9 and not (aa or fptex or fprt or unorm or snorm or cx or p8 or yuvtex or volnpot or cubenpot or cubeaniso or volaniso or volfallback or wrap or wrapfallback or wrap3 or wrap3fallback or fixed8 or fixed6 or psmip or sprite or bumpmip or viewport or any(probes.values())
+        require(d3d9 and not (aa or fptex or fprt or unorm or snorm or cx or p8 or yuvtex or rgbpair or volnpot or cubenpot or cubeaniso or volaniso or volfallback or wrap or wrapfallback or wrap3 or wrap3fallback or fixed8 or fixed6 or psmip or sprite or bumpmip or viewport or any(probes.values())
                               or lockz or depth24 or palette or tween or texblend or texargs or premod
                               or pixel_fog or lines or polygon or lineaa or game_modes),
                 "YUV requires the base Direct3D 9 test")
@@ -477,8 +477,8 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         # each 32-bit mode. No scene or triangle for these 12 frames.
         totals = re.findall(rb"^RS8 YUV yuy2=(\d+) uyvy=(\d+) linear=(\d+)$", (path / "log").read_bytes(), re.M)
         require(totals == [(b"27", b"27", b"24")], "Incomplete YUV conversion probe")
-    if unorm or snorm or cx or p8 or yuvtex or volnpot or cubenpot or cubeaniso or volaniso or volfallback or wrap or wrapfallback or wrap3 or wrap3fallback or fixed8 or fixed6 or psmip or sprite or bumpmip or viewport:
-        require(d3d9 and sum((unorm, snorm, cx, p8, yuvtex, volnpot, cubenpot, cubeaniso, volaniso, volfallback, wrap, wrapfallback, wrap3, wrap3fallback, fixed8, fixed6, psmip, sprite, bumpmip, viewport)) == 1 and not (aa or fptex or fprt or any(probes.values()) or lockz or pixel_fog
+    if unorm or snorm or cx or p8 or yuvtex or rgbpair or volnpot or cubenpot or cubeaniso or volaniso or volfallback or wrap or wrapfallback or wrap3 or wrap3fallback or fixed8 or fixed6 or psmip or sprite or bumpmip or viewport:
+        require(d3d9 and sum((unorm, snorm, cx, p8, yuvtex, rgbpair, volnpot, cubenpot, cubeaniso, volaniso, volfallback, wrap, wrapfallback, wrap3, wrap3fallback, fixed8, fixed6, psmip, sprite, bumpmip, viewport)) == 1 and not (aa or fptex or fprt or any(probes.values()) or lockz or pixel_fog
                 or depth24 or palette or tween or texblend or texargs or premod or lines or polygon or lineaa),
                 "Texture, sprite and viewport probes require the base Direct3D 9 test")
         if sprite:
@@ -517,7 +517,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
         else:
             # One RGB/alpha pair per format and pass. Indexed and
             # packed video formats each draw eight pairs per format.
-            passes, pairs = (1, 16) if p8 or yuvtex else (9, 1) if cx else (9, 2) if snorm else (8, 4)
+            passes, pairs = (1, 8) if rgbpair else (1, 16) if p8 or yuvtex else (9, 1) if cx else (9, 2) if snorm else (8, 4)
             strips = passes * pairs * 2
         if not sprite:
             draws_per_mode = strips
@@ -806,7 +806,7 @@ def check_raster(path, boards, renderer, *, glide=False, glide_key=False, glide_
             faces += (48 + 12) * 2
         require(ends == frames and draws == minimum_draws and not (metal and direct or replays or replayed),
                 "Incomplete multisample pass or fallback")
-    require((not (unorm or snorm or cx or p8 or yuvtex or yuv or volnpot or cubenpot or cubeaniso or volaniso or volfallback or wrap or wrapfallback or wrap3 or wrap3fallback or fixed8 or fixed6 or psmip or sprite or bumpmip or viewport or fpmrt or depth24 or palette or tween or texblend or texargs or premod) or (ends == frames and draws == minimum_draws)) and
+    require((not (unorm or snorm or cx or p8 or yuvtex or rgbpair or yuv or volnpot or cubenpot or cubeaniso or volaniso or volfallback or wrap or wrapfallback or wrap3 or wrap3fallback or fixed8 or fixed6 or psmip or sprite or bumpmip or viewport or fpmrt or depth24 or palette or tween or texblend or texargs or premod) or (ends == frames and draws == minimum_draws)) and
             ends >= frames and draws >= minimum_draws and metal + direct + replayed == faces and not refused,
             "Incomplete RS8 draw stream")
     if chain:
@@ -1190,11 +1190,11 @@ def check_d3d9_rows(rows, software):
     require(count == 768, "Expected 768 RSDX9 rows")
 
 
-def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, fptex=False, fprt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, **probes):
+def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween=False, texblend=False, texargs=False, premod=False, pixel_fog=False, lines=False, polygon=False, lineaa=False, fptex=False, fprt=False, unorm=False, snorm=False, cx=False, p8=False, yuv=False, volnpot=False, cubenpot=False, cubeaniso=False, volaniso=False, volfallback=False, wrap=False, wrapfallback=False, wrap3=False, wrap3fallback=False, fixed8=False, fixed6=False, psmip=False, sprite=False, bumpmip=False, viewport=False, yuvtex=False, rgbpair=False, **probes):
     check_d3d9_rows(screen_rows(image, 1024, 768), software)
     vp = "software" if software else "hardware"
     n = dx9_counts(probes)
-    frames = DX9_FRAMES + sum(n.values()) + 54 * (fptex or fprt or snorm or cx or cubenpot) + 48 * unorm + 6 * (p8 or yuvtex) + 12 * yuv + 90 * volnpot + 18 * (cubeaniso or psmip) + 36 * (volaniso or volfallback) + 12 * sprite + 24 * (bumpmip or wrap or wrapfallback or wrap3 or wrap3fallback or fixed8 or fixed6)
+    frames = DX9_FRAMES + sum(n.values()) + 54 * (fptex or fprt or snorm or cx or cubenpot) + 48 * unorm + 6 * (p8 or yuvtex or rgbpair) + 12 * yuv + 90 * volnpot + 18 * (cubeaniso or psmip) + 36 * (volaniso or volfallback) + 12 * sprite + 24 * (bumpmip or wrap or wrapfallback or wrap3 or wrap3fallback or fixed8 or fixed6)
     if bumpmip:
         print("Bump mips: 2, 3, 4 and 6 stages, 393,216 guest samples match")
     if sprite:
@@ -1218,6 +1218,8 @@ def check_d3d9(image, software, lockz=False, depth24=False, palette=False, tween
         print("NPOT volumes: 11x7x19 and 12x20x9, 21 formats, 1,474,560 guest samples match")
     if yuv:
         print("YUY2/UYVY: 54 conversions to RGB and ARGB, 24 filtered, 221,184 guest samples match")
+    if rgbpair:
+        print("RGBG/GRGB: fixed stages and PS 1.1, 1.4, 2.0 and 3.0, 98,304 guest samples match")
     if yuvtex:
         print("YUY2/UYVY textures: fixed stages, PS2, filtering, mips and updates, 98,304 guest samples match")
     if p8:
@@ -1922,7 +1924,7 @@ def playback(args, binary, path, profile=None):
                      premod=args.rsdx9_premod,
                      pixel_fog=args.rsdx9_fog, lines=args.rsdx9_lines, polygon=args.rsdx9_polygon, lineaa=args.rsdx9_lineaa,
                      unorm=args.rsdx9_unorm, snorm=args.rsdx9_snorm, cx=args.rsdx9_cx, p8=args.rsdx9_p8,
-                     yuv=args.rsdx9_yuv, yuvtex=args.rsdx9_yuvtex, volnpot=args.rsdx9_volnpot, cubenpot=args.rsdx9_cubenpot,
+                     yuv=args.rsdx9_yuv, yuvtex=args.rsdx9_yuvtex, rgbpair=args.rsdx9_rgbpair, volnpot=args.rsdx9_volnpot, cubenpot=args.rsdx9_cubenpot,
                      cubeaniso=args.rsdx9_cubeaniso, volaniso=args.rsdx9_volaniso,
                      volfallback=args.rsdx9_volfallback, psmip=args.rsdx9_psmip,
                      wrap=args.rsdx9_wrap, wrapfallback=args.rsdx9_wrapfallback,
@@ -1947,7 +1949,7 @@ def playback(args, binary, path, profile=None):
                      premod=args.rsdx9_premod,
                      pixel_fog=args.rsdx9_fog, lines=args.rsdx9_lines, polygon=args.rsdx9_polygon, lineaa=args.rsdx9_lineaa, aa=args.rsdx9_aa,
                      unorm=args.rsdx9_unorm, snorm=args.rsdx9_snorm, cx=args.rsdx9_cx, p8=args.rsdx9_p8,
-                     yuv=args.rsdx9_yuv, yuvtex=args.rsdx9_yuvtex, volnpot=args.rsdx9_volnpot, cubenpot=args.rsdx9_cubenpot,
+                     yuv=args.rsdx9_yuv, yuvtex=args.rsdx9_yuvtex, rgbpair=args.rsdx9_rgbpair, volnpot=args.rsdx9_volnpot, cubenpot=args.rsdx9_cubenpot,
                      cubeaniso=args.rsdx9_cubeaniso, volaniso=args.rsdx9_volaniso,
                      volfallback=args.rsdx9_volfallback, psmip=args.rsdx9_psmip,
                      wrap=args.rsdx9_wrap, wrapfallback=args.rsdx9_wrapfallback,
@@ -2058,6 +2060,7 @@ def options(argv=None, *, training=False):
     p.add_argument("--rsdx9-sw", action="store_true", help="use Direct3D 9 software vertex processing")
     p.add_argument("--rsdx9-fprt", action="store_true", help="test FP16/32 targets, readback and sampling (0.8.59)")
     p.add_argument("--rsdx9-fpmrt", action="store_true", help="test independent MRT bit depths and masks (0.8.60)")
+    p.add_argument("--rsdx9-rgbpair", action="store_true", help="sample RGBG/GRGB in the fixed pipeline and PS 1.1 to 3.0")
     p.add_argument("--rsdx9-yuvtex", action="store_true", help="sample YUY2/UYVY textures (0.8.91)")
     p.add_argument("--rsdx9-yuv", action="store_true", help="test packed YUY2/UYVY StretchRect conversions (0.8.80)")
     p.add_argument("--rsdx9-viewport", action="store_true", help="check D3D9 viewport, depth range and scissor after Present (0.8.83)")
@@ -2323,7 +2326,7 @@ def options(argv=None, *, training=False):
         if args.rsdx9_fd is None or args.rsdx9_mode:
             p.error("--rsdx9-raster requires --rsdx9-fd without the extended DDI 9 probes")
         args.rsdx9_mode = "raster"
-    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport", "fptex", "fprt", "fpmrt"):
+    for name in ("lockz", "d24x8", "palette", "tween", "texblend", "texargs", "premod", "fog", "lines", "polygon", "lineaa", "unorm", "snorm", "cx", "p8", "yuv", "yuvtex", "rgbpair", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport", "fptex", "fprt", "fpmrt"):
         if getattr(args, "rsdx9_" + name):
             if args.rsdx9_fd is None or args.rsdx9_mode:
                 p.error(f"--rsdx9-{name} requires --rsdx9-fd without other Direct3D 9 scenes")

@@ -284,10 +284,10 @@ static StoredChain9 byte_chain9(unsigned base, unsigned w, unsigned h, unsigned 
     }
 }
 
-static void test_422_rows9(void)
+static void test_pair_rows9(void)
 {
     enum { SYS = 0x100000, VID = FB_SIZE + 256 };
-    for (unsigned f = RS8_YUY2; f <= RS8_UYVY; ++f) {
+    for (unsigned f = RS8_YUY2; f <= RS8_GRGB; ++f) {
         RS8Image src = {.format=f,.width=5,.height=2,.levels=2,.offset={SYS,SYS+24},.pitch={12,4}};
         RS8Image dst = {.format=f,.width=5,.height=2,.levels=2,.offset={VID,VID+32},.pitch={16,4}};
         Upload9 row;
@@ -314,7 +314,7 @@ static void test_422_rows9(void)
 // first row and each smaller pitch in bytes until TEXBLT identifies it.
 static void test_float_rows9(Staging9 *entry)
 {
-    test_422_rows9();
+    test_pair_rows9();
     enum { SYS = 0x100000, VID = FB_SIZE + 256 };
     const unsigned formats[] = {RS8_ABGR16F, RS8_G32R32F, RS8_ABGR32F};
     for (unsigned i = 0; i < sizeof formats/sizeof *formats; ++i) {

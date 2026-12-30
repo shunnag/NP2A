@@ -86,6 +86,13 @@ static BOOL yuv_available9(void)
            nd2_features4(primary->registers[ND2_GPU_FEATURES4 / 4], ND2_YUV_BLIT);
 }
 
+enum { RGBG_9 = 0x47424752, GRGB_9 = 0x42475247 };
+static BOOL packed_rgb9(void)
+{
+    return primary && primary->packed_rgb && primary->registers &&
+           nd2_features5(primary->registers[ND2_GPU_FEATURES5 / 4], ND2_PACKED_RGB);
+}
+
 static BOOL texture_422_9(void)
 {
     return yuv_available9() &&
@@ -111,6 +118,8 @@ static DWORD format8(const DDPIXELFORMAT *p)
 #ifdef RS_XPDM_DDI9
     if ((p->dwFlags & ~DDPF_YUV) == DDPF_FOURCC && nd2_rect_yuv(p->dwFourCC) && texture_422_9())
         return p->dwFourCC == ND2_RECT_YUY2 ? RS8_YUY2 : RS8_UYVY;
+    if (p->dwFlags == DDPF_FOURCC && (p->dwFourCC == RGBG_9 || p->dwFourCC == GRGB_9) && packed_rgb9())
+        return p->dwFourCC == RGBG_9 ? RS8_RGBG : RS8_GRGB;
     // D3DFMT_R16F through A32B32G32R32F have numeric FOURCCs only.
     if (primary && primary->float_textures && p->dwFlags == DDPF_FOURCC &&
         p->dwFourCC - FIRST_FLOAT9 < FLOATS9)

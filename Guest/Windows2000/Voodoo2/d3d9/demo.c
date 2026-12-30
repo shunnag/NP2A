@@ -20,7 +20,7 @@ static D3DCAPS9 caps;
 static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
 static BOOL wrap_test, wrap_fallback, wrap_sm3;
 static BOOL output_ops, multipass, bias, stencil, rtt, separate_alpha, two_sided, address_modes;
-static BOOL channel_textures, video_texture, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
+static BOOL channel_textures, rgb_pair, video_texture, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
 static BOOL autogen, volume_formats, volnpot, cubenpot, cubeaniso, volaniso, volfallback, psmip, sprites, bumpmip, blocks, vs2x, ps2b, ps2a, psflow, psdynamic, shared, instances, wide_maps, projection, vs30, ps30, hlsl;
 static const char *operation;
 static HRESULT hr;
@@ -209,6 +209,7 @@ static BOOL draw(unsigned pass, BOOL far_plane)
 #include "fixed8.inc"
 #include "channels.inc"
 #include "p8.inc"
+#include "rgb_pair.inc"
 #include "video_texture.inc"
 
 #include "srgb.inc"
@@ -279,7 +280,7 @@ static BOOL check(unsigned pass)
             else if (pass == STENCIL_SWITCH) rgb = 0x00ffff;
             else if (pass == STENCIL_SIDES) rgb = side_colors[x/32] & 0xffffff;
             else if (pass == ADDRESSING) rgb = bands9[x/16].rgb;
-            else if (pass == CHANNELS) rgb = video_texture ? video_texel(x, y) : p8_test ? p8_color(x, y) : channel_color(x, y);
+            else if (pass == CHANNELS) rgb = rgb_pair ? rgb_expected(x, y) : video_texture ? video_texel(x, y) : p8_test ? p8_color(x, y) : channel_color(x, y);
             else if (pass == SRGB) rgb = srgb_color(x);
             else if (pass == SAMPLER_LOD) rgb = lod_color(x);
             else if (pass == ANISOTROPIC) rgb = cubeaniso ? cube_aniso_color(x,y) : aniso_color(x);
@@ -373,6 +374,13 @@ static BOOL mode(IDirect3D9 *api)
             D3DDEVTYPE_HAL, format, pp.BackBufferFormat));
         if (bits == 32) TRY("Convert YUV to ARGB", IDirect3D9_CheckDeviceFormatConversion(api, 0,
             D3DDEVTYPE_HAL, format, D3DFMT_A8R8G8B8));
+    }
+    if (rgb_pair) for (unsigned i = 0; i < 2; ++i) {
+        D3DFORMAT format = i ? D3DFMT_G8R8_G8B8 : D3DFMT_R8G8_B8G8;
+        TRY(i ? "GRGB texture" : "RGBG texture", IDirect3D9_CheckDeviceFormat(api, 0,
+            D3DDEVTYPE_HAL, pp.BackBufferFormat, 0, D3DRTYPE_TEXTURE, format));
+        TRY("RGB filter", IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL,
+            pp.BackBufferFormat, D3DUSAGE_QUERY_FILTER, D3DRTYPE_TEXTURE, format));
     }
     if (video_texture) for (unsigned i = 0; i < 2; ++i) {
         D3DFORMAT format = i ? D3DFMT_UYVY : D3DFMT_YUY2;
@@ -532,7 +540,7 @@ static BOOL mode(IDirect3D9 *api)
         FLAT, SCREEN, INDEXED, PROGRAM
     };
     static const unsigned p8_tests[] = {CHANNELS, FLAT, SCREEN, INDEXED, PROGRAM};
-    const unsigned *tests = fixed_units ? fixed_tests : wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : video_texture || p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
+    const unsigned *tests = fixed_units ? fixed_tests : wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : rgb_pair || video_texture || p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
     unsigned count = fixed_units ? sizeof fixed_tests / sizeof *fixed_tests :
                      wrap_test ? sizeof wrap_tests / sizeof *wrap_tests :
                      bumpmip ? sizeof bump_tests / sizeof *bump_tests :
@@ -542,10 +550,10 @@ static BOOL mode(IDirect3D9 *api)
                      cubeaniso ? sizeof cubeaniso_tests / sizeof *cubeaniso_tests :
                      cubenpot ? sizeof cubenpot_tests / sizeof *cubenpot_tests :
                      volnpot ? sizeof volnpot_tests / sizeof *volnpot_tests :
-                     video_texture || p8_test ? sizeof p8_tests / sizeof *p8_tests :
+                     rgb_pair || video_texture || p8_test ? sizeof p8_tests / sizeof *p8_tests :
                      unorm || snorm || cxv8u8 ? sizeof norm_tests / sizeof *norm_tests :
                      fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
-    unsigned first = fixed_units ? FIXED_SHORT : wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : video_texture || p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = fixed_units ? FIXED_SHORT : wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : rgb_pair || video_texture || p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -619,7 +627,7 @@ static BOOL mode(IDirect3D9 *api)
                   pass >= FORMAT11 ? draw_formats(pass == FORMAT20) :
                   pass >= CLIP_WORLD ? draw_clip(pass) :
                   pass == ANISOTROPIC ? (cubeaniso ? draw_cube_aniso() : draw_aniso()) : pass == SAMPLER_LOD ? draw_lod() :
-                  pass == SRGB ? draw_srgb() : pass == CHANNELS ? (video_texture ? draw_video() : p8_test ? draw_p8() : draw_channels()) :
+                  pass == SRGB ? draw_srgb() : pass == CHANNELS ? (rgb_pair ? draw_rgb_pairs() : video_texture ? draw_video() : p8_test ? draw_p8() : draw_channels()) :
                   pass == ADDRESSING ? draw_address() : output ? draw_output(pass) :
                   pixel ? draw_pixel20(pass) : odd ? draw_odd(pass) :
                   pass == FOG20 || pass == PAIR20 ? draw_fog20(pass == PAIR20) :
@@ -665,6 +673,8 @@ static BOOL run(IDirect3D9 *api)
 {
     static const unsigned widths[] = {640, 800, 1024};
     TRY("GetDeviceCaps", IDirect3D9_GetDeviceCaps(api, 0, D3DDEVTYPE_HAL, &caps));
+    if (rgb_pair && (caps.PixelShader1xMaxValue < 255.f ||
+                     caps.PixelShaderVersion < D3DPS_VERSION(3,0))) TRY("Packed RGB caps", D3DERR_NOTAVAILABLE);
     if (fpmrt && !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTINDEPENDENTBITDEPTHS))
         TRY("Mixed MRT caps", D3DERR_NOTAVAILABLE);
     if ((mrt || fpmrt) && (caps.NumSimultaneousRTs < 4 ||
@@ -876,6 +886,10 @@ void start(void)
             yuv_test = TRUE;
             software = !lstrcmpiA(p+1, "/yuvsw");
         }
+        if (!lstrcmpiA(p+1, "/rgbpair") || !lstrcmpiA(p+1, "/rgbpairsw")) {
+            rgb_pair = ps20 = TRUE;
+            software = !lstrcmpiA(p+1, "/rgbpairsw");
+        }
         if (!lstrcmpiA(p+1, "/yuvtex") || !lstrcmpiA(p+1, "/yuvtexsw")) {
             video_texture = ps20 = TRUE;
             software = !lstrcmpiA(p+1, "/yuvtexsw");
@@ -1045,6 +1059,7 @@ void start(void)
     if (ps2a_mips) IDirect3DTexture9_Release(ps2a_mips);
     for (unsigned k = 0; k < 4; ++k) if (shaders2a[k]) IDirect3DPixelShader9_Release(shaders2a[k]);
     for (unsigned k = 0; k < 3; ++k) if (shaders2b[k]) IDirect3DPixelShader9_Release(shaders2b[k]);
+    for (unsigned i = 0; i < 4; ++i) if (rgb_readers[i]) IDirect3DPixelShader9_Release(rgb_readers[i]);
     for (unsigned i = 0; i < 2; ++i) if (p8_reader[i]) IDirect3DPixelShader9_Release(p8_reader[i]);
     if (depth20) IDirect3DPixelShader9_Release(depth20);
     if (lookup20) IDirect3DPixelShader9_Release(lookup20);
@@ -1109,6 +1124,7 @@ void start(void)
                       cubenpot ? "\r\n13x13 cubes, generated mips and 12x12 DXT1-5 updates" :
                       volnpot ? "\r\n11x7x19 and 12x20x9 volumes, odd edges and DXT blocks" :
                       yuv_test ? "\r\nYUY2/UYVY to RGB and ARGB, point and linear" :
+                      rgb_pair ? "\r\nRGBG/GRGB, fixed, PS 1.1 to 3.0, linear and final mip" :
                       video_texture ? "\r\nYUY2/UYVY textures, point, linear, mips, rectangles and PS2" :
                        p8_test ? "\r\nP8/A8P8, palette switches, updates, alpha, filtering, mips and PS2" :
                       cxv8u8 ? "\r\nCxV8U8, signed UV, filtered normals, cube, volume and mips" :

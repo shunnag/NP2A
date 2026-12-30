@@ -923,7 +923,7 @@ static BOOL submit8(Frame *f, const Vertices *vp, DWORD n, DWORD kind, DWORD sta
     f->gather.count |= tween;
 #ifdef RS_XPDM_VOLUME_ANISO9
     unsigned saved_min[RS_XPDM_FIXED_COUNT];
-    BOOL linear_volume = f->extended && !f->volume_anisotropy && (f->pixel.cubes >> 16) &&
+    BOOL linear_volume = f->extended && !f->volume_anisotropy && (f->pixel.cubes & 0xff0000u) &&
                          (!f->active_ps || !f->active_ps->ps20);
     if (linear_volume) volume_stages9(f,saved_min,FALSE);
 #endif

@@ -67,6 +67,8 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
     unsigned indexed = formats_offered;
     BOOL yuv = enumerate && yuv_available9();
     if (yuv) formats_offered += 2;
+    unsigned video = formats_offered;
+    if (enumerate && packed_rgb9()) formats_offered += 2;
 #endif
     DWORD type = args[2], expected = args[3];
     if (expected < 4 * sizeof(DWORD)) return FALSE;
@@ -258,6 +260,7 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
             c.RasterCaps |= 0x01000000u; // D3DPRASTERCAPS_SCISSORTEST
             if (primary->multisample) c.RasterCaps |= 0x08000000u; // MULTISAMPLE_TOGGLE
             vertex_copy8(&out.common, &c, sizeof c);
+            if (packed_rgb9()) out.common.MaxPixelShaderValue = 255;
             out.devCaps2 = 1; // D3DDEVCAPS2_STREAMOFFSET
             if (primary && primary->vertex_formats)
                 out.devCaps2 |= 0x40; // D3DDEVCAPS2_VERTEXELEMENTSCANSHARESTREAMOFFSET
@@ -379,7 +382,10 @@ static BOOL query_caps8(PDD_GETDRIVERINFODATA d, const D3DNTHAL_D3DEXTENDEDCAPS 
         f.dwSize = sizeof f;
         f.dwFlags = DDPF_D3DFORMAT;
 #ifdef RS_XPDM_DDI9
-        if (format > indexed) {
+        if (format > video) {
+            f.dwFourCC = args[4] == video ? RGBG_9 : GRGB_9;
+            if (args[5] >= 0x900) f.dwOperations = D3DFORMAT_OP_TEXTURE;
+        } else if (format > indexed) {
             f.dwFourCC = args[4] == indexed ? ND2_RECT_YUY2 : ND2_RECT_UYVY;
             f.dwOperations = D3DFORMAT_OP_OFFSCREENPLAIN | D3DFORMAT_OP_CONVERT_TO_ARGB;
             if (texture_422_9() && args[5] >= 0x900) f.dwOperations |= D3DFORMAT_OP_TEXTURE;

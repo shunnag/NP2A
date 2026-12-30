@@ -325,6 +325,12 @@ static BOOL pixel_images8(Frame *f)
     if (full && f->glide_combine && !p->cubes &&
         rs8_h5_identify(f->packet.style.factor, p->constants[7]) &&
         rs8_h5_matches(full->code, full->size, f->active_ps->samples)) p->cubes = RS8_PS_H5;
+#ifdef RS_XPDM_PACKED_RGB
+    // D3D9 alone advertises PixelShader1xMaxValue = 255. Preserve
+    // legacy DX8 clamping even when both runtimes share the adapter.
+    if (f->active_ps && f->packed_rgb && f->split_constants && p->cubes != RS8_PS_H5)
+        p->cubes |= RS8_PS_RANGE_255;
+#endif
     // A software vertex pipeline can leave a projected coordinate in
     // XYZRHW. Carry the count even though its matrix is already applied.
     // ps_1_4 and ps_2_0 specify projection in their own instructions.

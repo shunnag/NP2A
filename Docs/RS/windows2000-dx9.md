@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.91の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.92の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -663,6 +663,43 @@ CPU のソフトウェア頂点処理で再確認し、54 回の変換（うち�
 続けてそれぞれ同じ Windows で `/yuv` を実行し、36 画面、614,400 画素の一致と、
 従来の 54 回の変換を確認しました。DDI 8 版は 0.7.50 のままで、
 同じツールを使って生成した FD 全体が変更前と一致します。
+
+### RGBG と GRGB のテクスチャ
+
+RS-GPU 0.8.92（DDI 9）と対応する Mac 版で、2 画素が赤と青を共有する
+[Direct3D 9 の 2 形式](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dformat)
+を 2D テクスチャとして利用できます。形式名は 16 ビットずつ上位バイトから書くので、
+Windows 2000 のメモリでの並びは次のようになります。
+
+| 形式 | FOURCC | アドレスの小さい順 |
+| --- | --- | --- |
+| `D3DFMT_R8G8_B8G8` | RGBG | G0, R, G1, B |
+| `D3DFMT_G8R8_G8B8` | GRGB | R, G0, B, G1 |
+
+固定機能では各成分が 0～1 です。ピクセルシェーダーでは RGB が 0～255、アルファが 1 です。
+[読み出し](../../Sources/NP2Core/rs/voodoo2/unorm8.h)で RGB を整数値のまま浮動小数点に変換し、
+補間中の端数を保ちます。幅 1 の縮小段でも 1 行に 4 バイトを使います。
+対応する Direct3D 9 では `PixelShader1xMaxValue` が 255 になり、
+`ps_1_x` で中間結果を ±255 まで保持します。従来の Direct3D 8 の範囲は ±8 のままです。
+
+`A:\RSDX9.EXE /rgbpair` または `/rgbpairsw` で試せます。通常版の試験では
+`--rsdx9-fd 16100 --rsdx9-rgbpair` を指定し、必要に応じて `--rsdx9-sw` を加えます。
+[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/rgb_pair.inc)は 8×1 から 1×1 の
+管理テクスチャを使い、固定機能とシェーダーモデル 1.1、1.4、2.0、3.0 で色を比較します。
+1.x ではテクスチャの値を一度一時レジスタに移してから正規化します。
+[2.0 の出力命令の制約](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx9-graphics-reference-asm-ps-registers-output-color)
+に合わせ、乗算結果は `mov` で出力レジスタに書き込みます。
+
+Windows 2000 SP4、DirectX 9.0c で、署名済み通常版 `bc5773d8` の
+CPU / Metal と、ハードウェア / ソフトウェア頂点処理の全 4 通りを確認しました。
+各回 5 回のリセットを含む 30 画面でゲスト側の 491,520 画素が期待値に一致し、
+最終表示の 1,024×768 全画素も一致しました。144 回の描画（288 三角形）に
+再実行や拒否はありませんでした。
+
+0.8.91 と新しい Mac 版、0.8.92 と対応前の Mac 版では、どちらも最初の能力照会で
+`D3DERR_NOTAVAILABLE` として試験を終了しました。続けて同じ Windows で
+`/yuvtex` を実行し、従来の 30 画面、491,520 画素が両方で一致しました。
+DDI 8 版は 0.7.50 のままで、同じツールで生成した FD 全体が変更前と一致します。
 
 ### P8 と A8P8 の色表
 

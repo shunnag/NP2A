@@ -278,7 +278,7 @@ with TemporaryDirectory() as folder:
         else:
             assert stream == base_log + counts
     for mode, target in (("unorm", (72, 432, 864)), ("snorm", (78, 264, 528)), ("cx", (78, 156, 312)),
-                         ("p8", (30, 240, 480)), ("yuvtex", (30, 240, 480)),
+                         ("p8", (30, 240, 480)), ("yuvtex", (30, 240, 480)), ("rgbpair", (30, 144, 288)),
                          ("volnpot", (114, 2358, 4716)), ("cubenpot", (78, 4584, 9168)),
                          ("wrap", (48, 144, 288)), ("wrapfallback", (48, 144, 288)),
                          ("wrap3", (48, 144, 288)), ("wrap3fallback", (48, 144, 288)),
@@ -289,7 +289,7 @@ with TemporaryDirectory() as folder:
                          ("fptex", (78, 720, 1440)), ("fprt", (114, 792, 1584)), ("fpmrt", (90, 792, 1584))):
         n, c, t = target
         wrong = [(n-1,c,t), (n,c-1,t), (n,c,t-2)]
-        if mode in ("unorm", "snorm", "cx", "p8", "yuvtex", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport"):
+        if mode in ("unorm", "snorm", "cx", "p8", "yuvtex", "rgbpair", "volnpot", "cubenpot", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6", "psmip", "sprite", "bumpmip", "viewport"):
             wrong.extend(((n+1,c,t), (n,c+1,t)))
         if mode == "fpmrt":
             wrong.append((114,c,t))  # /fprt with only individual surfaces
@@ -1169,7 +1169,7 @@ with TemporaryDirectory() as folder:
     assert yuv.rsdx9_mode == "yuv" and yuv.rsdx9_sw and not yuv.rsdx9_surfaces and not yuv.rsdx9_ddi9
     odd = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-volnpot", "--rsdx9-sw"])
     assert odd.rsdx9_mode == "volnpot" and odd.rsdx9_sw and not odd.rsdx9_volume and not odd.rsdx9_ddi9
-    for mode in ("yuvtex", "sprite", "psmip", "bumpmip", "viewport", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6"):
+    for mode in ("yuvtex", "rgbpair", "sprite", "psmip", "bumpmip", "viewport", "cubeaniso", "volaniso", "volfallback", "wrap", "wrapfallback", "wrap3", "wrap3fallback", "fixed8", "fixed6"):
         probe = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-" + mode])
         assert probe.rsdx9_mode == mode and not probe.rsdx9_aa
     cube = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder, "--rsdx9-cubenpot"])
@@ -1510,6 +1510,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-cubeaniso"], b"--rsdx9-cubeaniso requires"),
         (["--rsdx9-cubenpot"], b"--rsdx9-cubenpot requires"),
         (["--rsdx9-volnpot"], b"--rsdx9-volnpot requires"),
+        (["--rsdx9-rgbpair"], b"--rsdx9-rgbpair requires"),
         (["--rsdx9-yuvtex"], b"--rsdx9-yuvtex requires"),
         (["--rsdx9-p8"], b"--rsdx9-p8 requires"),
         (["--rsdx9-cx"], b"--rsdx9-cx requires"),
@@ -1593,6 +1594,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-fog", "--rsdx9-vs2x"], b"--rsdx9-fog requires"),
         (["--rsdx9-lockz", "--rsdx9-ddi9"], b"--rsdx9-lockz requires"),
         (["--rsdx9-unorm", "--rsdx9-channels"], b"--rsdx9-unorm requires"),
+        (["--rsdx9-rgbpair", "--rsdx9-yuvtex"], b"--rsdx9-rgbpair requires"),
         (["--rsdx9-yuvtex", "--rsdx9-yuv"], b"--rsdx9-yuvtex requires"),
         (["--rsdx9-yuvtex", "--rsdx9-p8"], b"--rsdx9-yuvtex requires"),
         (["--rsdx9-yuv", "--rsdx9-p8"], b"--rsdx9-yuv requires"),
