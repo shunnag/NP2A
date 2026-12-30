@@ -144,7 +144,8 @@ static BOOL rectangle9(const ND2Rect *q)
 {
     assert(q->size == sizeof *q && (q->version == ND2_RECT_VERSION || q->version == ND2_RECT_DEPTH ||
         q->version == ND2_RECT_FLOAT || q->version == ND2_RECT_TEXTURE ||
-        q->version == ND2_RECT_FLOAT_TEXTURE || nd2_rect_yuv(q->version)));
+        q->version == ND2_RECT_FLOAT_TEXTURE || q->version == ND2_RECT_OPAQUE ||
+        q->version == ND2_RECT_OPAQUE_TEXTURE || nd2_rect_yuv(q->version)));
     last_rect9 = *q;
     ++rect_count9;
     return TRUE;
@@ -370,6 +371,13 @@ static void test_texture_blits9(void)
         blit[12] = 0;
         tex->format = color == 1 ? RS8_8888 : RS8_X8888;
         assert(!TCOPY9());
+        f.opaque_blit = TRUE;
+        if (color) {
+            assert(TCOPY9() && last_rect9.version == ND2_RECT_OPAQUE &&
+                   last_rect9.operation == ND2_RECT_COPY && last_rect9.source.base == C);
+            rect_count9 = 0;
+        } else assert(!TCOPY9());
+        f.opaque_blit = FALSE;
         tex->format = format;
         tex->offset[2] = VRAM - 4;
         assert(!TCOPY9());
@@ -388,6 +396,15 @@ static void test_texture_blits9(void)
         blit[4] = 4096;
         assert(TCOPY9() && last_rect9.version == ND2_RECT_TEXTURE &&
                last_rect9.source.pitch == 4096*step && last_rect9.operation == ND2_RECT_POINT);
+        if (color) {
+            tex->format = color == 1 ? RS8_8888 : RS8_X8888;
+            assert(!TCOPY9());
+            f.opaque_blit = TRUE;
+            assert(TCOPY9() && last_rect9.version == ND2_RECT_OPAQUE_TEXTURE &&
+                   last_rect9.operation == ND2_RECT_POINT && last_rect9.source.width == 4096);
+            f.opaque_blit = FALSE;
+            tex->format = format;
+        }
         blit[4] = 4097;
         assert(!TCOPY9());
         blit[4] = 15;
@@ -488,6 +505,27 @@ static void test_blits9(void)
         Surface8 *small = surface8(&f, 12), *large = surface8(&f, 15);
         DWORD n = step == 2 ? 2 : 4;
         DWORD plane = 64*64*step, big = 640*480*step;
+        for (unsigned i = 0; i < 2; ++i) {
+            small->alpha = !i;
+            large->alpha = i;
+            f.argb = step == 4;
+            assert(!SEND9(blit));
+            f.opaque_blit = TRUE;
+            if (step == 4) {
+                assert(SEND9(blit) && last_rect9.version == ND2_RECT_OPAQUE &&
+                       last_rect9.operation == ND2_RECT_COPY);
+                blit[10]++;
+                blit[13] = 2;
+                assert(SEND9(blit) && last_rect9.version == ND2_RECT_OPAQUE &&
+                       last_rect9.operation == ND2_RECT_LINEAR);
+                blit[10]--;
+                blit[13] = 1;
+                f.argb = FALSE;
+                assert(!SEND9(blit));
+            } else assert(!SEND9(blit));
+            f.opaque_blit = FALSE;
+        }
+        small->alpha = large->alpha = FALSE;
         small->sample_type = n;
         small->sample_base = VID + 0x20000;
         large->sample_type = n;

@@ -15,6 +15,9 @@ enum {
     // Read from a local texture level. Only the source can exceed
     // scanout dimensions. The bits field follows VERSION or FLOAT.
     ND2_RECT_TEXTURE = 0x10003, ND2_RECT_FLOAT_TEXTURE = 0x10004,
+    // X8R8G8B8 <-> A8R8G8B8. Preserve RGB, set the high byte
+    // to 255. Only the texture variant relaxes the source dimensions.
+    ND2_RECT_OPAQUE = 0x10005, ND2_RECT_OPAQUE_TEXTURE = 0x10006,
     // Input FOURCC identifies a packed 4:2:2 source. The destination
     // remains RGB and bits always describes the output pixel.
     ND2_RECT_YUY2 = 0x32595559, ND2_RECT_UYVY = 0x59565955,

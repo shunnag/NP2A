@@ -146,10 +146,11 @@ def d3d9_pixels(software):
     stamped = [row.replace(bytes.fromhex("403020"), bytes.fromhex("705030")) for row in rows]
     wide = [row.replace(bytes.fromhex("403020"), bytes.fromhex("306050")) for row in rows]
     up = [row.replace(bytes.fromhex("403020"), bytes.fromhex("605030")) for row in rows]
+    xrgb = [row.replace(bytes.fromhex("403020"), bytes.fromhex("503060")) for row in rows]
     for image, mode in ((rows, {}), (stamped, {"timestamp": True}),
-                        (wide, {"index32": True}), (up, {"index32up": True})):
+                        (wide, {"index32": True}), (up, {"index32up": True}), (xrgb, {"xrgb": True})):
         check(image, software, **mode)
-        for other in (rows, stamped, wide, up):
+        for other in (rows, stamped, wide, up, xrgb):
             if image is other:
                 continue
             try:
@@ -370,7 +371,7 @@ with TemporaryDirectory() as folder:
             (path / "log").write_text(f"RS8 ends={24+de} draws={48+dd} batches={48 if gpu else 0} "
                                       f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
                                       "replays=0 replayed=0 refused=0\n")
-            for mode in ("timestamp", "index32"):
+            for mode in ("timestamp", "index32", "xrgb"):
                 try:
                     app["check_raster"](path, 0, renderer, d3d9=True, **{mode: True})
                 except SystemExit as error:
@@ -1646,6 +1647,9 @@ with TemporaryDirectory() as folder:
     up = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                         "--rsdx9-index32up", "--rsdx9-sw"])
     assert up.rsdx9_mode == "index32up" and up.rsdx9_sw and not up.rsdx9_index32
+    xrgb = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                          "--rsdx9-xrgb", "--rsdx9-sw"])
+    assert xrgb.rsdx9_mode == "xrgb" and xrgb.rsdx9_sw and not xrgb.rsdx9_aa
     square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-square", "--rsdx9-sw"])
     assert square.rsdx9_mode == "square" and square.rsdx9_sw and not square.rsdx9_aa
@@ -2213,6 +2217,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-timestamp", "--rsdx9-square"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-timestamp", "--rsdx9-index32"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-index32", "--rsdx9-index32up"], b"without other Direct3D 9 scenes"),
+        (["--rsdx9-index32", "--rsdx9-xrgb"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-square", "--rsdx9-rtmip"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-raster", "--rsdx9-scanout"], b"--rsdx9-raster requires"),
         (["--rsdx9-lockz", "--rsdx9-raster"], b"--rsdx9-lockz requires"),

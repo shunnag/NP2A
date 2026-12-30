@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.108の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.109の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -1701,6 +1701,33 @@ DDI 9 で追加の頂点形式が使えるときに `D3DDEVCAPS2_VERTEXELEMENTSC
 Mac で取得した最終画面の 786,432 画素が一致し、描画拒否、再実行、フレーム落ちは 0 件でした。
 通常速度の消音試験で音声バッファ不足は、頂点処理をハードウェア、ソフトウェアの順に試して、
 Metal が 1 件と 5 件、CPU が 42 件と 73 件でした。
+
+### 0.8.109 の XRGB と ARGB 間の部分転送
+
+32 ビットの表示モードで [`StretchRect`](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3ddevice9-stretchrect)
+を使い、`X8R8G8B8` と `A8R8G8B8` の間で画像を双方向に転送できます。
+等倍、最近傍、線形補間に対応します。XRGB の未使用バイトに以前の値が残っていても、
+ARGB に変換した画素のアルファは [定義のない成分の既定値](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dformat)
+に従って 1（255）になります。ARGB 同士ではアルファも補間します。
+
+Windows 2000 SP4 と DirectX 9.0c では、従来も
+[`CheckDeviceFormatConversion`](https://learn.microsoft.com/en-us/windows/win32/api/d3d9/nf-d3d9-idirect3d9-checkdeviceformatconversion)
+がこの組み合わせに成功を返していました。実際にはドライバが転送を拒否し、
+続く `GetRenderTargetData` で `D3DERR_DEVICELOST` が返る場合がありました。
+Mac 版だけ、またはドライバだけを更新しても同じ現象を確認しています。
+**両方を更新してください。** [Windows 側](../../Tests/RS/RS2D/XPDM/blits9.inc)は
+[Mac 側](../../Sources/NP2Core/rs/nd2.c)が `ND2_OPAQUE_BLIT` を通知したときだけ
+新しい転送命令を使います。同じ形式同士の転送や 16 ビット表示の手順は従来通りです。
+
+[試験プログラム](../../Guest/Windows2000/Voodoo2/d3d9/xrgb.inc)を
+`A:\RSDX9 /xrgb` または `A:\RSDX9 /xrgbsw` で実行します。
+3 種類の解像度で、描画先同士の 4 通りと 4096×16、16×4096 の
+動的テクスチャからの 2 通りを、各 3 種類のフィルタ設定で試します。
+全 54 回で転送先の 64×64 画素を読み戻し、境界を 1/4 と 3/4 の比率で補間した色、
+アルファ、転送範囲外の色を確認します。16 ビットと 32 ビットを交互に切り替える
+24 画面の検査を含め、頂点処理の方式ごとに 614,400 画素が一致しました。
+通常版では `--rsdx9-fd 16100 --rsdx9-xrgb` を指定します。
+ソフトウェア頂点処理には `--rsdx9-sw` も指定してください。
 
 ### 0.8.108 の 32 ビットインデックス
 

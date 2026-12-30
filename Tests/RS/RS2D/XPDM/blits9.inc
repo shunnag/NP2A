@@ -520,8 +520,21 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         q.color = (a.right-a.left) | ((a.bottom-a.top) << 16);
         return render_rect9(f, dst, src, &q);
     }
-    if (!src || src->depth || src->alpha != dst->alpha || src->fp != dst->fp || (src->fp && src->sample_type) ||
+    if (!src || src->depth ||
+#ifndef RS_XPDM_OPAQUE_BLIT
+        src->alpha != dst->alpha ||
+#endif
+        src->fp != dst->fp || (src->fp && src->sample_type) ||
         !crop9(&a, p+4, src->width, src->height)) return FALSE;
+#ifdef RS_XPDM_OPAQUE_BLIT
+    if (src->alpha != dst->alpha) {
+        // D3D9 accepts either RGB layout in a 32-bit StretchRect.
+        // X is padding, even if ColorFill left a non-opaque byte there.
+        if (!f->opaque_blit || !f->argb || f->target.rgb565 || src->fp || src->base == dst->base)
+            return FALSE;
+        q.version = q.version == ND2_RECT_TEXTURE ? ND2_RECT_OPAQUE_TEXTURE : ND2_RECT_OPAQUE;
+    }
+#endif
     unsigned sw = a.right-a.left, sh = a.bottom-a.top;
     q.source = plane9(src, a);
     q.operation = ND2_RECT_COPY;

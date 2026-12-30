@@ -813,7 +813,8 @@ static void fp_scale(uint8_t *dst, const uint8_t *a, const uint8_t *b, const ND2
     }
 }
 
-static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q, unsigned sw, unsigned sh)
+static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q,
+                       unsigned sw, unsigned sh, unsigned alpha_mask)
 {
     bool linear = q->operation == ND2_RECT_LINEAR;
     bool fp = q->version == ND2_RECT_FLOAT;
@@ -848,6 +849,7 @@ static void scale_rect(uint8_t *dst, const uint8_t *src, const ND2Rect *q, unsig
                     k += width;
                 }
             }
+            v |= alpha_mask;
             if (yuv && bytes == 2) v = ((v >> 8) & 0xf800) | ((v >> 5) & 0x7e0) | ((v >> 3) & 31);
             memcpy(out + x*bytes, &v, bytes);
         }
@@ -902,8 +904,11 @@ static unsigned dd_rectangle(ND2 *d)
     ND2Rect q;
     if (!nd2_request(d, &q, sizeof q) || q.size != sizeof q) return INVALID;
     if (q.version == ND2_RECT_DEPTH) return depth_copy(d, &q, w, h);
-    bool texture = q.version == ND2_RECT_TEXTURE || q.version == ND2_RECT_FLOAT_TEXTURE;
-    if (texture) {
+    bool texture = q.version == ND2_RECT_TEXTURE || q.version == ND2_RECT_FLOAT_TEXTURE ||
+                   q.version == ND2_RECT_OPAQUE_TEXTURE;
+    bool opaque = q.version == ND2_RECT_OPAQUE || q.version == ND2_RECT_OPAQUE_TEXTURE;
+    if (opaque && (q.bits != 32 || q.source.base == q.target.base)) return INVALID;
+    if (texture || opaque) {
         if (!d->gpu || (q.operation != ND2_RECT_COPY && q.operation != ND2_RECT_POINT &&
                         q.operation != ND2_RECT_LINEAR)) return INVALID;
         q.version = q.version == ND2_RECT_FLOAT_TEXTURE ? ND2_RECT_FLOAT : ND2_RECT_VERSION;
@@ -932,7 +937,12 @@ static unsigned dd_rectangle(ND2 *d)
         unsigned from = src.base + src.y * src.pitch + src.x * step;
         for (unsigned i = 0; i < q.height; ++i) {
             unsigned y = reverse ? q.height - i - 1 : i;
-            memmove(ram + top + y * dst.pitch, ram + from + y * src.pitch, span);
+            if (opaque) {
+                // Both rows are DWORD aligned and the allocations are disjoint.
+                const uint32_t *in = d->pixels + (from + y * src.pitch)/4;
+                uint32_t *out = d->pixels + (top + y * dst.pitch)/4;
+                for (unsigned x = 0; x < q.width; ++x) out[x] = in[x] | 0xff000000u;
+            } else memmove(ram + top + y * dst.pitch, ram + from + y * src.pitch, span);
         }
     } else if (q.operation == ND2_RECT_POINT || q.operation == ND2_RECT_LINEAR) {
         ND2Rect crop = q;
@@ -948,7 +958,7 @@ static unsigned dd_rectangle(ND2 *d)
         if (yuv && src.base < d->scan_base + w*h*step && d->scan_base < src.base + src.pitch*src.height)
             return INVALID;
         unsigned from = src.base + src.y * src.pitch + (yuv ? 0 : src.x * step);
-        scale_rect(ram + top, ram + from, &q, crop.width, crop.height);
+        scale_rect(ram + top, ram + from, &q, crop.width, crop.height, opaque ? 0xff000000u : 0);
         if (yuv) {
             if (q.version == ND2_RECT_YUY2) ++d->yuy2_blits;
             else ++d->uyvy_blits;
@@ -1207,7 +1217,8 @@ static uint32_t reg_read(const ND2 *d, unsigned offset)
     case ND2_GPU_FEATURES6: {
         unsigned bits = (nd2_tall_targets(d) ? ND2_TALL_TARGETS : 0) |
                         (nd2_gpu_time(d) ? ND2_QUERY_TIME : 0) |
-                        (d->gpu ? ND2_INDEX32 : 0);
+                        (d->gpu ? ND2_INDEX32 : 0) |
+                        (d->gpu && d->accelerate ? ND2_OPAQUE_BLIT : 0);
         return bits ? ND2_FEATURE_TAG6 | bits : 0;
     }
     case ND2_GPU_FEATURES5: return d->gpu ? ND2_FEATURE_TAG5 | ND2_CUBE_ANISOTROPY | ND2_VOLUME_ANISOTROPY |

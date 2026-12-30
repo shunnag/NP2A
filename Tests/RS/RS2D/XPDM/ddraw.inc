@@ -686,6 +686,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     DWORD features6 = p->registers[ND2_GPU_FEATURES6 / 4];
     p->tall_targets = p->ddi9 && nd2_features6(features6, ND2_TALL_TARGETS);
     p->index32 = p->ddi9 && nd2_features6(features6, ND2_INDEX32);
+    p->opaque_blit = p->ddi9 && nd2_features6(features6, ND2_OPAQUE_BLIT);
     shaders = p->ddi9;
 #endif
     // Shader model 1.x uses the same DP2 create and draw packets on

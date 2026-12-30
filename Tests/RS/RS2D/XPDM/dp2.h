@@ -38,6 +38,7 @@ typedef struct {
 #define RS_XPDM_TALL_TARGETS 1
 #define RS_XPDM_TIME9 1
 #define RS_XPDM_INDEX32 1
+#define RS_XPDM_OPAQUE_BLIT 1
 #define RS_XPDM_FIXED_COUNT RS8_PS20_COORDS
 #else
 #define RS_XPDM_FIXED_COUNT RS8_PS14_SAMPLERS
@@ -297,6 +298,9 @@ typedef struct {
     BOOL scissor;
     RS8Rect rect;
     BOOL yuv_blit;
+#ifdef RS_XPDM_OPAQUE_BLIT
+    BOOL opaque_blit;
+#endif
     DWORD surfaces;
     Surface8 surface[RS8_TARGETS];
 #ifdef RS_XPDM_PALETTE9

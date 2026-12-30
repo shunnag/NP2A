@@ -1120,8 +1120,10 @@ static unsigned reference_texel(const uint8_t *p, unsigned bytes)
     return color;
 }
 
-static void dd_stretch(unsigned bits, unsigned yuv)
+static void dd_stretch(unsigned bits, unsigned version)
 {
+    unsigned yuv = nd2_rect_yuv(version) ? version : 0;
+    bool opaque = version == ND2_RECT_OPAQUE || version == ND2_RECT_OPAQUE_TEXTURE;
     enum { IN = 84, OUT = 88, SIZE = 16 * OUT };
     unsigned bytes = bits / 8;
     uint8_t *heap = (uint8_t *)pixels + ND2_DD_FIRST;
@@ -1158,6 +1160,12 @@ static void dd_stretch(unsigned bits, unsigned yuv)
                  {ND2_DD_FIRST+sizeof src, OUT, 20, 16, 3, 1}, {ND2_DD_FIRST, IN, 19, 16, 2, 3}};
     device.texture_epoch = 123;
     assert(rectangle(q) == ND2_OK && device.texture_epoch == 123 && !device.dirty);
+    if (opaque) {
+        assert(bits == 32 && !device.gpu && !nd2_features6(get(ND2_GPU_FEATURES6), ND2_OPAQUE_BLIT));
+        device.gpu = calloc(1, ND2_GPU_BYTES);
+        assert(device.gpu && nd2_features6(get(ND2_GPU_FEATURES6), ND2_OPAQUE_BLIT));
+        q.version = version;
+    }
     if (yuv) {
         device.yuy2_blits = device.uyvy_blits = device.yuv_linear = 0;
         q.version = yuv;
@@ -1202,10 +1210,19 @@ static void dd_stretch(unsigned bits, unsigned yuv)
             }
             if (yuv && bits == 16)
                 value = ((value >> 19) & 31)*2048 + ((value >> 10) & 63)*32 + ((value >> 3) & 31);
+            if (opaque) value |= 0xff000000u;
             memcpy(expected+(y+1)*OUT+(x+3)*bytes, &value, bytes);
         }
         assert(rectangle(q) == ND2_OK && !device.dirty && !device.texture_epoch);
         assert(!memcmp(heap, src, sizeof src) && !memcmp(heap+sizeof src, expected, SIZE));
+        if (opaque && !linear && w == q.width && h == q.height) {
+            memset(heap + sizeof src, 0x5a, SIZE);
+            ND2Rect copy = q;
+            copy.operation = ND2_RECT_COPY;
+            copy.color = 0;
+            assert(rectangle(copy) == ND2_OK && !device.dirty);
+            assert(!memcmp(heap, src, sizeof src) && !memcmp(heap+sizeof src, expected, SIZE));
+        }
     }
     device.texture_epoch = 7;
 #define BAD_SCALE(field, bad) do { ND2Rect r = q; r.field = bad; assert(rectangle(r) == ND2_INVALID); } while (0)
@@ -1226,6 +1243,16 @@ static void dd_stretch(unsigned bits, unsigned yuv)
         assert(device.yuy2_blits == (yuv == ND2_RECT_YUY2 ? 2592u : 0u));
         assert(device.uyvy_blits == (yuv == ND2_RECT_UYVY ? 2592u : 0u) && device.yuv_linear == 1296);
         printf("YUV %.4s: 2592 scaled crops, padding and %u-bit conversion OK\n", (char *)&yuv, bits);
+    }
+    if (opaque) {
+        BAD_SCALE(operation, ND2_RECT_FILL); BAD_SCALE(operation, ND2_RECT_PROBE);
+        BAD_SCALE(bits, 16); BAD_SCALE(bits, 64);
+        q.operation = ND2_RECT_COPY;
+        BAD_SCALE(source.base, q.target.base);
+        BAD_SCALE(source.base, q.target.base + 4);
+        free(device.gpu);
+        device.gpu = NULL;
+        assert(rectangle(q) == ND2_INVALID);
     }
 #undef BAD_SCALE
     assert(device.texture_epoch == 7 && !memcmp(heap, src, sizeof src) &&
@@ -1388,6 +1415,16 @@ static void texture_rectangles(unsigned bits)
     assert(!memcmp(dst+32, src+(3*4095+1)*bytes, bytes));
     assert(!memcmp(dst+32+3*bytes, src+(3*4095+2)*bytes, bytes));
 
+    q.version = ND2_RECT_OPAQUE_TEXTURE;
+    assert(rectangle(q) == (bits == 32 ? ND2_OK : ND2_INVALID));
+    if (bits == 32) {
+        assert(dst[35] == 255 && dst[47] == 255);
+        assert(!memcmp(dst+32, src+(3*4095+1)*bytes, 3));
+        assert(!memcmp(dst+44, src+(3*4095+2)*bytes, 3));
+        q.version = ND2_RECT_OPAQUE;
+        assert(rectangle(q) == ND2_INVALID);
+    }
+
     // Full-width RGBA32F. Keep the final texel exactly at heap end.
     q.version = ND2_RECT_FLOAT_TEXTURE;
     q.bits = 37;
@@ -1437,6 +1474,10 @@ static void dd_rectangles(unsigned bits)
     dd_stretch(bits, 0);
     dd_stretch(bits, ND2_RECT_YUY2);
     dd_stretch(bits, ND2_RECT_UYVY);
+    if (bits == 32) {
+        dd_stretch(bits, ND2_RECT_OPAQUE);
+        dd_stretch(bits, ND2_RECT_OPAQUE_TEXTURE);
+    }
     fp_rectangles();
     depth_rectangles();
     texture_rectangles(bits);

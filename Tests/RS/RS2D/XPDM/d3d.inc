@@ -413,6 +413,7 @@ static DWORD APIENTRY rs_new(D3DNTHAL_CONTEXTCREATEDATA *d)
         owner->occlusion_query = primary->occlusion_query;
         owner->time_query = primary->time_query;
         owner->index32 = primary->index32;
+        owner->opaque_blit = primary->opaque_blit;
         owner->mrt = primary->mrt;
         owner->fp_targets = primary->fp_targets;
         owner->tall_targets = primary->tall_targets;
