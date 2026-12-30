@@ -250,6 +250,9 @@ void WINAPI grGlideSetState(const void *in)
         // Always reconstruct derived offsets from checked dimensions.
         Texture2 desc = {img->small, img->large, img->aspect, img->format, NULL};
         TextureSource *src = s.image + i;
+#ifdef RS_GLIDE3
+        if (desc.large >= BIG_MIP && !g.big_textures) return;
+#endif
         unsigned size = mip_layout(&src->layout, &desc, mask);
         TexSpan window = tmu_window(&s, i);
         if (!size || start >= window.bytes || (!extended && !texture_fits(window, start, size))) return;

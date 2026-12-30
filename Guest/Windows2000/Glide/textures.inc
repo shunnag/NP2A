@@ -25,10 +25,19 @@ typedef struct {
 #endif
     NccLookup ncc[2];
     Image slot[IMAGE_SLOTS];
-    unsigned count, victim, written;
+    unsigned count, victim;
+#ifndef RS_GLIDE3
+    unsigned written;
+#endif
 } TextureBank;
 static TextureBank banks[2];
 static BYTE texture_ram[2 * MEM_BYTES];
+#ifdef RS_GLIDE3
+// An upload near the top of the shared store must not force every
+// lower guest page into RAM when the context is closed.
+enum { TMU_PAGE = 4096 };
+static BYTE written_pages[sizeof texture_ram / TMU_PAGE];
+#endif
 
 static TexSpan tmu_window(const State *s, unsigned unit)
 {
@@ -65,14 +74,26 @@ static void free_images(void)
         TextureBank *tm = banks + unit;
         for (unsigned i = 0; i < tm->count; ++i)
             if (tm->slot[i].tex) IDirect3DTexture8_Release(tm->slot[i].tex);
-        // An untouched unit need never fault in four MiB of guest RAM.
+#ifdef RS_GLIDE3
+        unsigned first = unit * MEM_BYTES / TMU_PAGE;
+        for (unsigned j = first; j < first + MEM_BYTES / TMU_PAGE; ++j) {
+            if (!written_pages[j]) continue;
+            memset(texture_ram + j * TMU_PAGE, 0, TMU_PAGE);
+            written_pages[j] = 0;
+        }
+#else
         memset(texture_ram + unit * MEM_BYTES, 0, tm->written);
+#endif
         memset(tm->palette, 0, sizeof tm->palette);
 #ifdef RS_GLIDE3
         tm->palette6 = FALSE;
 #endif
         memset(tm->ncc, 0, sizeof tm->ncc);
+#ifdef RS_GLIDE3
+        tm->count = tm->victim = 0;
+#else
         tm->count = tm->victim = tm->written = 0;
+#endif
     }
 }
 
@@ -258,11 +279,16 @@ static void write_texels(unsigned unit, unsigned addr, unsigned n, const void *p
         }
     }
     memcpy(texture_ram + addr, p, n);
+#ifdef RS_GLIDE3
+    unsigned first = addr / TMU_PAGE;
+    memset(written_pages + first, 1, (end - 1) / TMU_PAGE - first + 1);
+#else
     for (unsigned i = addr / MEM_BYTES; i <= (end - 1) / MEM_BYTES; ++i) {
         unsigned used = end - i * MEM_BYTES;
         if (used > MEM_BYTES) used = MEM_BYTES;
         if (banks[i].written < used) banks[i].written = used;
     }
+#endif
 }
 
 unsigned WINAPI grTexMinAddress(unsigned unit) { (void)unit; return 0; }
@@ -271,15 +297,11 @@ unsigned WINAPI grTexMaxAddress(unsigned unit)
     return !unit || unit < texture_units() ? tmu_window(&g.state, unit).bytes - 8 : 0;
 }
 
-// Internally LOD zero denotes a 256-pixel edge. Glide 3 passes
-// log2(size) and log2(width / height) instead. The parity is unchanged.
 static unsigned api_layout(Layout *l, const Texture2 *info, unsigned mask)
 {
 #ifdef RS_GLIDE3
-    if (!info || (unsigned)info->large > 8 || (unsigned)info->small > 8 ||
-        info->aspect < -3 || info->aspect > 3) return 0;
-    Texture2 legacy = {8 - info->small, 8 - info->large, 3 - info->aspect, info->format, NULL};
-    return mip_layout(l, &legacy, mask);
+    if (info && info->large > 8 && !big_textures()) return 0;
+    return mip_layout3(l, info, mask);
 #else
     return mip_layout(l, info, mask);
 #endif
@@ -490,12 +512,26 @@ void WINAPI grTexMultibase(unsigned unit, BOOL enable)
 void WINAPI grTexMultibaseAddress(unsigned unit, unsigned range, unsigned address,
                                  unsigned mask, const Texture2 *info)
 {
-    if (!valid_unit(unit) || range > 3) return;
 #ifdef RS_GLIDE3
-    range = 3 - range;
+    if (!valid_unit(unit) || range > 7) return;
+    BOOL big = range >= 4;
+    if (big && !g.big_textures) return;
+    range = 3 - (range & 3);
+#else
+    if (!valid_unit(unit) || range > 3) return;
 #endif
     Layout l;
-    if (!api_layout(&l, info, mask) || !fragment_address(tmu_window(&g.state, unit), &l, range, address)) return;
+    if (!api_layout(&l, info, mask)) return;
+#ifdef RS_GLIDE3
+    // Big textures use the four base registers for 2048, 1024, 512
+    // and 256..1. A separate tail can be supplied before grTexSource.
+    if (big && l.large < BIG_MIP) {
+        if (range != 3) return;
+        l.large += BIG_MIP + 3;
+        l.small += BIG_MIP + 3;
+    } else if (big != (l.large >= BIG_MIP)) return;
+#endif
+    if (!fragment_address(tmu_window(&g.state, unit), &l, range, address)) return;
     TextureSource *s = g.state.image + unit;
     unsigned *reg = range ? &s->bases.next[range-1] : &s->address;
     unsigned value = range ? address + 1 : address;

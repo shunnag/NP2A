@@ -180,6 +180,9 @@ static unsigned tmu_word(const State *s, unsigned j)
     const Layout *l = &s->image[j].layout;
     const TexOp *op = s->op + j;
     unsigned mip = s->sampler[j].mip, mask = l->mask;
+#ifdef RS_GLIDE3
+    mask = mip_parity3(l);
+#endif
     int blend = (mip & 3) == MIP_BLEND;
     if (blend && mask == 3) {
         unsigned factor = (op->rf & 7) == 5 ? op->rf : op->af;
@@ -194,7 +197,11 @@ static unsigned tmu_word(const State *s, unsigned j)
         if (other) factor = low;
         if ((factor & 7) == 5) mask = (!!(factor & 8) ^ other) ? 2 : 1;
     }
+#ifdef RS_GLIDE3
+    return rs8_tmu_word(mip >> 8, l->large & (BIG_MIP - 1), mask, blend);
+#else
     return rs8_tmu_word(mip >> 8, l->large, mask, blend);
+#endif
 }
 
 static BOOL apply_texture(void)

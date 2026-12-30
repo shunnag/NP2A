@@ -86,7 +86,7 @@ static BOOL key_test, pair_test, depth_test, gamma_test, lod_test, scanout_test,
 static BOOL lfb_test, aux_test, pipe_test, triple_test, ncc_test, palette_test, pointcast_test;
 static BOOL combine_test, detail_test, multibase_test, fog_test, range_test, texchroma_test, uma_test, dxt_test, video_test;
 #ifdef RS_GLIDE3
-static BOOL fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
+static BOOL big_test, fxt1_test, no_combine_test, rgba_test, pixel_test, prefog_test, aux32_test, pipe32_test;
 #endif
 #ifdef RS_GLIDE3
 static BOOL history_test;
@@ -138,6 +138,9 @@ static void draw(unsigned at, DWORD rgba, float z, float q, float u, float v, BO
             float s = (i & 1) ? 128.f : -61440.f * 256.f;
             p[i].uv[0] = (Projected){s * p[i].oow, v * p[i].oow, 0};
         }
+#ifdef RS_GLIDE3
+        if (big_test && at >= 44) p[i].uv[0].s = (i & 1) ? u : 0;
+#endif
         if ((lod_test || detail_test || multibase_test || combine_test) && at >= 40) {
             p[i].uv[0].s = (i & 1) ? u : 0;
             p[i].uv[1] = (Projected){p[i].uv[0].s, 0, 1};
@@ -439,6 +442,7 @@ static void hold_screen(void)
 #include "check-rgba.inc"
 #include "check-pixel.inc"
 #include "check-uma.inc"
+#include "check-big.inc"
 #include "check-h5.inc"
 #else
 #include "check-legacy.inc"
@@ -703,6 +707,11 @@ static BOOL scene(void)
         if (!combine_tiles()) return FALSE;
         height = 8 * SIDE;
     }
+    if (big_test) {
+        step = "2048 textures";
+        if (!big_tiles()) return FALSE;
+        height = H;
+    }
     if (uma_test) {
         step = "Shared texture memory";
         if (!uma_tiles()) return FALSE;
@@ -842,7 +851,9 @@ static BOOL scene(void)
                 if ((slot == 43 && x % SIDE < 14) || (slot == 45 && x % SIDE < 16)) wanted = 0xf800;
             } else if (slot == 43 && (x % SIDE) < SIDE / 4) wanted = 0x001f;
             if (!detail_test && !multibase_test && !fog_test && !texchroma_test && !uma_test && !dxt_test && !video_test && !combine_test && slot == 54 && (x % SIDE) >= SIDE / 2) wanted = 0;
-#ifndef RS_GLIDE3
+#ifdef RS_GLIDE3
+            if (big_test && slot >= 40) wanted = big_pixel(slot);
+#else
             if (legacy_test && slot >= 40) wanted = legacy_reference(slot, x);
 #endif
             actual = pixels[y][x];
@@ -955,6 +966,10 @@ static BOOL test(HWND window)
     }
     grSstSelect(0);
 #ifdef RS_GLIDE3
+    if (big_test && !big_size()) {
+        step = "2048 texture limit";
+        return FALSE;
+    }
     if (pixel_test || prefog_test || aux32_test || pipe32_test) return pixel_screens(window);
     if (rgba_test) return rgba_screens(window);
 #endif
@@ -1071,6 +1086,7 @@ void start(void)
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/dxt")) dxt_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/fxt1")) fxt1_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/uma")) uma_test = TRUE;
+        if (*arg == ' ' && !lstrcmpiA(arg + 1, "/big")) big_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/combine")) combine_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/nocombine")) no_combine_test = TRUE;
         if (*arg == ' ' && !lstrcmpiA(arg + 1, "/stipple")) stipple_test = TRUE;

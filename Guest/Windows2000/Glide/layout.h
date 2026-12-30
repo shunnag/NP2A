@@ -2,6 +2,7 @@
  * Original declarations for the public 32-bit ABI. No vendor headers.
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
 #include "../../../Sources/NP2Core/rs/nd2_modes.h"
 
@@ -35,7 +36,11 @@ enum {
     RGB332 = 0, YIQ422, A8, I8, AI44, PAL8, ARGB8332 = 8, AYIQ8422, RGB565, ARGB1555, ARGB4444, AI88, AP88,
     ARGB_CMP_FXT1 = 0x11, ARGB8888 = 0x12, YUYV_422, UYVY_422, AYUV_444,
     ARGB_CMP_DXT1 = 0x16, ARGB_CMP_DXT2, ARGB_CMP_DXT3, ARGB_CMP_DXT4, ARGB_CMP_DXT5,
+#ifdef RS_GLIDE3
+    MEM_BYTES = 16 * 1024 * 1024, LOD_COUNT = 12, BIG_MIP = 16
+#else
     MEM_BYTES = 4 * 1024 * 1024, LOD_COUNT = 9
+#endif
 };
 
 typedef struct {
@@ -82,8 +87,15 @@ static inline unsigned dxt_kind(unsigned format)
 #define ABSENT_MIP UINT32_MAX
 static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned mask)
 {
+#ifdef RS_GLIDE3
+    // Retain legacy indices in states whose largest edge is at most 256.
+    // The big marker is valid only on a 2048, 1024 or 512 top level.
+    int limit = spec && spec->large >= BIG_MIP && spec->large <= BIG_MIP + 2 ? BIG_MIP + 12 : 9;
+#else
+    const int limit = LOD_COUNT;
+#endif
     if (!layout || !spec || spec->large < 0 || spec->large > spec->small ||
-        spec->small >= LOD_COUNT || (unsigned)spec->aspect > 6 || !mask || mask > 3) return 0;
+        spec->small >= limit || (unsigned)spec->aspect > 6 || !mask || mask > 3) return 0;
     unsigned unit = color_bytes(spec->format);
 #ifdef RS_GLIDE3
     unsigned dxt = dxt_kind(spec->format);
@@ -95,10 +107,20 @@ static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned
     unsigned x = a > 3 ? a - 3 : 0, y = a < 3 ? 3 - a : 0;
     unsigned count = 0, bytes = 0, packed = 0;
     for (int lod = spec->large; lod <= spec->small; ++lod) {
+#ifdef RS_GLIDE3
+        unsigned edge = 1u << (limit - 1 - lod);
+        unsigned w = edge >> x, h = edge >> y;
+#else
         unsigned w = 256u >> (x + lod), h = 256u >> (y + lod);
+#endif
         if (!w) w = 1;
         if (!h) h = 1;
+#ifdef RS_GLIDE3
+        // Glide 3 selects uploads by log2(edge), including the odd 2048 level.
+        unsigned selected = mask & (1u << ((limit - 1 - lod) & 1));
+#else
         unsigned selected = mask & (1u << (lod & 1));
+#endif
         unsigned row = w * unit, rows = h;
         unsigned footprint = (w < 2 ? 2 : w) * (h < 2 ? 2 : h) * unit;
 #ifdef RS_GLIDE3
@@ -128,6 +150,24 @@ static inline unsigned mip_layout(Layout *layout, const Texture2 *spec, unsigned
     layout->bytes = (bytes + 7) & ~7u;
     return layout->bytes;
 }
+
+#ifdef RS_GLIDE3
+static inline unsigned mip_layout3(Layout *l, const Texture2 *info, unsigned mask)
+{
+    if (!info || (unsigned)info->large > 11 || (unsigned)info->small > 11 ||
+        info->aspect < -3 || info->aspect > 3) return 0;
+    int base = info->large > 8 ? BIG_MIP + 11 : 8;
+    Texture2 desc = {base - info->small, base - info->large, 3 - info->aspect, info->format, NULL};
+    return mip_layout(l, &desc, mask);
+}
+
+// The hardware numbers levels from the largest supported edge. For a
+// 2048 chain that inverts the parity of the public LOG2 arguments.
+static inline unsigned mip_parity3(const Layout *l)
+{
+    return l->large >= BIG_MIP && l->mask != 3 ? 3u - l->mask : l->mask;
+}
+#endif
 
 static inline const Mip *sampled_mip(const Layout *layout, unsigned level)
 {

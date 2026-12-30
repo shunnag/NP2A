@@ -115,7 +115,7 @@ static struct {
     BOOL glide_depth, lod_supported, glide_mips, glide_tmu, glide_fog, glide_dither, glide_alpha, color_mask;
 #ifdef RS_GLIDE3
     BOOL glide_range, tex_chroma, stipple_supported, glide_combine;
-    BOOL h5_active, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged;
+    BOOL h5_active, rgba, rgba_mapped, wide_pixel, prefog, aux_detached, aux_staged, big_textures;
     RS8H5State h5;
     ND2Stipple stipple;
 #endif
@@ -219,6 +219,9 @@ static void invalidate_image(void)
 
 static BOOL valid_unit(unsigned unit) { return !unit || (unit == 1 && g.ps14); }
 static unsigned texture_units(void);
+#ifdef RS_GLIDE3
+static BOOL big_textures(void);
+#endif
 
 #include "textures.inc"
 #include "draw.inc"
@@ -351,6 +354,19 @@ static unsigned display_query(unsigned query)
 }
 
 #ifdef RS_GLIDE3
+static BOOL supports_big_textures(const D3DCAPS8 *caps)
+{
+    return caps->MaxTextureWidth >= 2048 && caps->MaxTextureHeight >= 2048 &&
+           display_query(RS8_GLIDE_BIG_QUERY) == RS8_GLIDE_BIG_REPLY;
+}
+
+static BOOL big_textures(void)
+{
+    if (g.dev) return g.big_textures;
+    D3DCAPS8 caps;
+    return board_caps(&caps, NULL) && supports_big_textures(&caps);
+}
+
 // The mode and word belong to this fullscreen device. The driver
 // takes a copy before updating the registers. A mode change alone
 // must never restart the shift register.
@@ -504,6 +520,7 @@ unsigned WINAPI grSstWinOpen(HWND window, unsigned mode, unsigned rate, unsigned
     g.glide_mips = has_glide_mips(rs, g.lod_supported);
     g.glide_tmu = g.glide_mips && g.ps14 && display_query(RS8_GLIDE_TMU_QUERY) == RS8_GLIDE_TMU_REPLY;
 #ifdef RS_GLIDE3
+    g.big_textures = g.glide_tmu && got_caps && supports_big_textures(&caps);
     g.glide_combine = g.glide_tmu && display_query(RS8_GLIDE_COMBINE_QUERY) == RS8_GLIDE_COMBINE_REPLY;
 #endif
     g.glide_fog = has_glide_fog(g.glide_mips, &caps);

@@ -396,7 +396,7 @@ with TemporaryDirectory() as folder:
     for flag, valid in (("glide_dxt", (12, 192, 702)), ("glide_video", (12, 186, 702)),
                         ("glide_rgba", (18, 48, 144)), ("glide_pixel", (45, 159, 534)),
                         ("glide_prefog", (6, 69, 144)), ("glide_aux32", (6, 3, 144)),
-                        ("glide_pipe32", (10, 2, 96))):
+                        ("glide_pipe32", (10, 2, 96)), ("glide_big", (12, 228, 894))):
         e, d, f = valid
         for ends, draws, faces in (valid, (e, d-1, f), (e-1, d, f), (e, d, f-1), (e, d, f+1)):
             (path / "log").write_text(f"RS8 ends={ends} draws={draws} batches=6 metal={faces} "
@@ -1386,6 +1386,14 @@ with TemporaryDirectory() as folder:
     shared = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                              "--glide-api", "3", "--glide-uma"])
     assert shared.glide_mode == "uma" and not shared.glide_fxt1
+    large = app["options"]([*base_args, "--glide-fd", "16100", "--llvm-mingw", folder,
+                            "--glide-api", "3", "--glide-big"])
+    assert large.glide_mode == "big" and not large.glide_uma
+    bad = subprocess.run([sys.executable, root / "Scripts/test-rs-app-win2000", *base_args,
+                          "--llvm-mingw", folder, "--glide-fd", "16100", "--glide-api", "3",
+                          "--glide-big", "--glide-uma"], capture_output=True,
+                         env={**os.environ, "LC_ALL": "C"})
+    assert bad.returncode == 2 and b"without other Glide probes" in bad.stderr
     env = app["options"]([*base_args, "--glide-fd", "13900", "--llvm-mingw", folder,
                           "--glide-api", "3", "--glide-mesafx", str(Path(__file__)), "--glide-mesafx-combine"])
     assert env.glide_mesafx_combine and not env.glide_mode and env.glide_mesafx.is_file()
@@ -1657,6 +1665,7 @@ with TemporaryDirectory() as folder:
         (["--glide-aux32"], b"--glide-aux32 requires"),
         (["--glide-pipe32"], b"--glide-pipe32 requires"),
         (["--glide-uma"], b"--glide-uma requires"),
+        (["--glide-big"], b"--glide-big requires"),
         (["--glide-mesafx-rgba"], b"--glide-mesafx-rgba requires"),
         (["--glide-mesafx-rgba", "--glide-mesafx-combine"], b"not allowed"),
         (["--glide-mesafx-ycbcr"], b"--glide-mesafx-ycbcr requires"),

@@ -104,9 +104,14 @@ Glide 3 の /palette は PALETTE6666 と通常の RGB パレットの切り替�
 例  A:\RSGL3TST.EXE /palette
 Glide 3 の /pointcast は TMU 別のパレットと NCC 変換表の更新、選択を検査します。
 例  A:\RSGL3TST.EXE /pointcast
-Glide 3 の /uma は TEXUMA による 8 MiB の共有と 4 MiB ずつの割り当てを
+Glide 3 の /uma は TEXUMA による 32 MiB の共有と 16 MiB ずつの割り当てを
 切り替え、部分転送、境界、個別のパレットと状態復元を検査します。
 例  A:\RSGL3TST.EXE /uma
+
+Glide 3 の /big は 2048x2048 の左上と中央、右下、12 段の縮小、偶数段と奇数段、
+共有した上位 16 MiB の分割配置と復元、細部の強調を調べます。6 画面、442368 画素です。
+対応する Mac 版と RS-GPU 0.8.101 以降が必要です。
+例  A:\RSGL3TST.EXE /big
 Glide 3 の /combine は COMBINE で符号付きの加算、乗算、倍率、反転、透明度、
 2 個の TMU と従来の命令の併用を検査します（6 画面、393216 画素）。
 対応する Mac 版と RS-GPU 0.7.50 または 0.8.89 以降が必要です。

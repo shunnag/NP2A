@@ -83,7 +83,7 @@ unsigned WINAPI grGet(unsigned id, unsigned bytes, int *out)
     // GR_MEMORY_UMA describes a unified framebuffer and texture
     // store. TEXUMA only joins the two texture address spaces.
     case 0x0e: case 0x10: case 0x23: break;
-    case 0x0a: data[0] = 256; break;
+    case 0x0a: data[0] = big_textures() ? 2048 : 256; break; // GR_MAX_TEXTURE_SIZE
     case 0x0b: data[0] = 3; break;
     case 0x0c: data[0] = 4 << 20; break;
     case 0x0d: data[0] = tmu_window(&g.state, 0).bytes; break;
