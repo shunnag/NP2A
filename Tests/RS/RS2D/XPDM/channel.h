@@ -68,12 +68,27 @@ static inline ULONG render_bytes(const Render *q)
     return RENDER_HEADER + (q->image ? MAPPED_BYTES(n) : WINDOW_BYTES(n));
 }
 
+#ifdef XPDM_VARIABLE_ROWS
+static inline int heap_rows_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG bytes, ULONG rows)
+#else
+#define heap_rows_valid(b, w, h, p, n, rows) heap_valid(b, w, h, p, n)
 static inline int heap_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG bytes)
+#endif
 {
-    return width && width <= XRES && height && height <= YRES && !((base | pitch) & 3) &&
+#ifndef XPDM_VARIABLE_ROWS
+    const ULONG rows = YRES;
+#endif
+    return width && width <= XRES && height && height <= rows && rows <= XRES && !((base | pitch) & 3) &&
            (bytes == 2 || bytes == 4) && bytes * width <= pitch && pitch <= STRIDE && base >= FB_SIZE &&
            base <= VRAM - pitch * height;
 }
+
+#ifdef XPDM_VARIABLE_ROWS
+static inline int heap_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG bytes)
+{
+    return heap_rows_valid(base, width, height, pitch, bytes, YRES);
+}
+#endif
 
 static inline int window_valid(ULONG base, ULONG width, ULONG height, ULONG pitch)
 {
@@ -82,14 +97,20 @@ static inline int window_valid(ULONG base, ULONG width, ULONG height, ULONG pitc
 
 // If a 16-bit depth buffer is attached, its rows must be wholly
 // separate from the colour surface and the Windows desktop.
+#ifdef XPDM_VARIABLE_ROWS
+static inline int targets_rows_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG depth,
+                                     ULONG zPitch, ULONG rgb565, ULONG rows)
+#else
+#define targets_rows_valid(b, w, h, p, d, z, n, rows) targets_valid(b, w, h, p, d, z, n)
 static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG depth, ULONG zPitch,
                                 ULONG rgb565)
+#endif
 {
     // A flipped chain may reuse byte zero for one complete back
     // buffer. The miniport and scanout validate the live page.
     if (rgb565 > 1) return 0;
     ULONG bytes = rgb565 ? 2 : 4;
-    if (base ? !heap_valid(base, width, height, pitch, bytes)
+    if (base ? !heap_rows_valid(base, width, height, pitch, bytes, rows)
              : (!width || width > XRES || !height || height > YRES || pitch != width * bytes || (pitch & 3)))
         return 0;
     if (!depth) return !zPitch;
@@ -98,6 +119,14 @@ static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pit
         return 0;
     return depth >= base + pitch * height || depth + zPitch * height <= base;
 }
+
+#ifdef XPDM_VARIABLE_ROWS
+static inline int targets_valid(ULONG base, ULONG width, ULONG height, ULONG pitch, ULONG depth, ULONG zPitch,
+                                ULONG rgb565)
+{
+    return targets_rows_valid(base, width, height, pitch, depth, zPitch, rgb565, YRES);
+}
+#endif
 
 // A level-zero RGB565 texture in the local video heap has one
 // canonical pitch. It must not intersect either destination.

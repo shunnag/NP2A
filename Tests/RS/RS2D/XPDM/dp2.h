@@ -35,6 +35,7 @@ typedef struct {
 #define RS_XPDM_DEPTH_COPY 1
 #define RS_XPDM_TEXTURE_BLIT 1
 #define RS_XPDM_RT_LEVELS 1
+#define RS_XPDM_TALL_TARGETS 1
 #define RS_XPDM_FIXED_COUNT RS8_PS20_COORDS
 #else
 #define RS_XPDM_FIXED_COUNT RS8_PS14_SAMPLERS
@@ -261,6 +262,9 @@ typedef struct {
     unsigned formats[RS8_TARGET_COUNT];
     DWORD fp_target;
     BOOL fp_targets, independent_bits, fp_bound;
+#ifdef RS_XPDM_TALL_TARGETS
+    BOOL tall_targets;
+#endif
     BOOL mrt, extra_bound;
     DWORD extra_handle[RS8_TARGET_COUNT - 1], extra_write[RS8_TARGET_COUNT - 1];
     BOOL user_clip, vertex_formats;

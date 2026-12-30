@@ -3,6 +3,16 @@
  * Copyright (c) 2026 shunnag. MIT licence (see LICENSE). */
 static BOOL exchange8(Frame *, DWORD, const XpdmTarget *);
 
+#ifdef RS_XPDM_TALL_TARGETS
+static unsigned target_rows9(const Frame *f)
+{
+    if (f->tall_targets) return XRES;
+    return YRES;
+}
+#else
+#define target_rows9(f) YRES
+#endif
+
 static unsigned sample_flags8(const Frame *f, BOOL clear)
 {
     DWORD type = f->sampling.type, n = xpdm_sample_count(type);
@@ -55,10 +65,13 @@ static BOOL keep_format9(Frame *f, DWORD key, DWORD base, DWORD pitch,
 #ifdef RS_XPDM_STENCIL4
     if (f->d24x4s4) last_depth = SURFACE_D24X4S4;
 #endif
-    if (fp ? !f->fp_targets || depth || !xpdm_float_surface(base, pitch, width, height, rs8_float_bytes(fp)) :
+#ifdef RS_XPDM_TALL_TARGETS
+    unsigned rows = target_rows9(f);
+#endif
+    if (fp ? !f->fp_targets || depth || !xpdm_float_rows(base, pitch, width, height, rs8_float_bytes(fp), rows) :
         depth ? (depth > last_depth || (depth != SURFACE_D16 && !f->d24s8) ||
-                 !heap_valid(base, width, height, pitch, depth == SURFACE_D16 ? 2 : 4)) :
-                !targets_valid(base, width, height, pitch, 0, 0, f->target.rgb565)) {
+                 !heap_rows_valid(base, width, height, pitch, depth == SURFACE_D16 ? 2 : 4, rows)) :
+                !targets_rows_valid(base, width, height, pitch, 0, 0, f->target.rgb565, rows)) {
         release_surface8(f, key, 0);
         return FALSE;
     }
@@ -85,12 +98,15 @@ static BOOL keep_surface8(Frame *f, DWORD key, DWORD base, DWORD pitch,
 
 static BOOL valid_target9(const Frame *f, const Surface8 *p, DWORD depth, DWORD pitch)
 {
+#ifdef RS_XPDM_TALL_TARGETS
+    unsigned rows = p->sample_type ? YRES : target_rows9(f);
+#endif
     if (!p->fp)
-        return targets_valid(p->base, p->width, p->height, p->pitch, depth, pitch, f->target.rgb565);
+        return targets_rows_valid(p->base, p->width, p->height, p->pitch, depth, pitch, f->target.rgb565, rows);
     if (!f->fp_targets || p->sample_type ||
-        !xpdm_float_surface(p->base, p->pitch, p->width, p->height, rs8_float_bytes(p->fp))) return FALSE;
+        !xpdm_float_rows(p->base, p->pitch, p->width, p->height, rs8_float_bytes(p->fp), rows)) return FALSE;
     if (!depth) return !pitch;
-    return heap_valid(depth, p->width, p->height, pitch, 2) &&
+    return heap_rows_valid(depth, p->width, p->height, pitch, 2, rows) &&
            (depth >= p->base + p->pitch*p->height || p->base >= depth + pitch*p->height);
 }
 
@@ -295,9 +311,13 @@ static BOOL select_target8(Frame *f, DWORD handle, DWORD zHandle)
         z->width < color->width || z->height < color->height))) return FALSE;
     DWORD depth = z ? z->base : 0, pitch = z ? z->pitch : 0;
     if (z && z->sample_type != color->sample_type) return FALSE;
+#ifdef RS_XPDM_TALL_TARGETS
+    if (z && z->height > (color->sample_type ? YRES : target_rows9(f))) return FALSE;
+#endif
     Samples8 s = {color->sample_type, color->sample_base, color->sample_type && z ? z->height : 0};
     DWORD packed = z && z->depth != SURFACE_D16 ? z->depth : 0;
-    if (packed && (!f->d24s8 || !heap_valid(depth, z->width, z->height, pitch, 4))) return FALSE;
+    if (packed && (!f->d24s8 || !heap_rows_valid(depth, z->width, z->height, pitch, 4, target_rows9(f))))
+        return FALSE;
     if (!valid_target9(f, color, depth, pitch)) return FALSE;
     if (r->base == color->base && r->pitch == color->pitch && r->depth == depth && r->zPitch == pitch &&
         f->packed_depth == packed && f->alpha_target == color->alpha && f->fp_target == color->fp &&

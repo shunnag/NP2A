@@ -36,6 +36,9 @@ typedef struct {
     BOOL wait_flip, pending_flip, user_clip, front565, vertex_formats, event_query, occlusion_query, mrt;
     BOOL multisample, texture4k, projected, sm3, lines, polygon_fill, smooth_lines, float_textures, fp_targets, independent_bits;
     BOOL wide_unorm, wide_snorm, cxv8u8, indexed_textures, yuv_blit, volume_npot, cube_npot;
+#ifdef RS_XPDM_DDI9
+    BOOL tall_targets;
+#endif
     ULONG last_blank;
     ULONG lfb_window;
 #endif
@@ -331,7 +334,7 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
                 escape != RS8_GLIDE_Z24_QUERY && escape != RS8_GLIDE_PREFOG_QUERY &&
                 escape != RS8_GLIDE_AUX_QUERY && escape != ND2_LFB_ARGB_QUERY &&
                 escape != RS8_GLIDE_S8Z24_QUERY && escape != RS8_GLIDE_BIG_QUERY &&
-                escape != RS8_GLIDE_BUFFER_QUERY &&
+                escape != RS8_GLIDE_BUFFER_QUERY && escape != RS8_GLIDE_TALL_QUERY &&
 #endif
                 escape != RS8_GLIDE_COMBINE_QUERY &&
                 escape != RS8_GLIDE_FOG_QUERY && escape != RS8_GLIDE_DITHER_QUERY &&
@@ -349,15 +352,17 @@ ULONG APIENTRY DrvEscape(SURFOBJ *so, ULONG escape, ULONG in_size, PVOID in, ULO
     if (escape == RS8_GLIDE_8888_QUERY || escape == RS8_GLIDE_8888_ACTIVE ||
         escape == RS8_GLIDE_Z24_QUERY || escape == RS8_GLIDE_PREFOG_QUERY ||
         escape == RS8_GLIDE_AUX_QUERY || escape == ND2_LFB_ARGB_QUERY ||
-        escape == RS8_GLIDE_S8Z24_QUERY || escape == RS8_GLIDE_BUFFER_QUERY) {
+        escape == RS8_GLIDE_S8Z24_QUERY || escape == RS8_GLIDE_BUFFER_QUERY ||
+        escape == RS8_GLIDE_TALL_QUERY) {
         BOOL ok = enabled && primary->front8888 && queue_supported(primary) &&
                   rs_beam_supported(primary->registers[ND2_RASTER_POSITION / 4]);
         if (escape == RS8_GLIDE_8888_ACTIVE)
             ok = ok && owner && !owner->failed && owner->glide_rgba;
         ULONG reply = RS8_GLIDE_8888_REPLY;
-        if (escape == RS8_GLIDE_BUFFER_QUERY) {
+        if (escape == RS8_GLIDE_BUFFER_QUERY || escape == RS8_GLIDE_TALL_QUERY) {
             ok = ok && primary->front565 && primary->glide_z24 && primary->glide_tmu;
-            reply = RS8_GLIDE_BUFFER_REPLY;
+            if (escape == RS8_GLIDE_TALL_QUERY) ok = ok && primary->tall_targets;
+            reply = escape == RS8_GLIDE_TALL_QUERY ? RS8_GLIDE_TALL_REPLY : RS8_GLIDE_BUFFER_REPLY;
         } else if (escape == RS8_GLIDE_Z24_QUERY) {
             ok = ok && primary->glide_z24;
             reply = RS8_GLIDE_Z24_REPLY;

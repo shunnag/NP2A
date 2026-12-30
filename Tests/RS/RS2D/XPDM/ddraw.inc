@@ -87,6 +87,18 @@ static BOOL texture_surface(const Display *p, PDD_SURFACE_LOCAL s)
     return p && p->bpp == 16 && g->wWidth == 256 && g->wHeight == 256;
 }
 #endif
+// Only independent heap surfaces may be taller than the reserved
+// desktop. Keep display chains and multisample planes at the old limit.
+#ifdef RS_XPDM_DDI9
+static unsigned surface_rows9(const Display *p)
+{
+    if (p && p->tall_targets) return XRES;
+    return YRES;
+}
+#else
+#define surface_rows9(p) YRES
+#endif
+
 static DWORD APIENTRY rs_can(PDD_CANCREATESURFACEDATA d)
 {
     const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
@@ -130,6 +142,9 @@ static BOOL sample_allocation8(const Display *p, PDD_SURFACE_LOCAL s, BOOL depth
     PDD_SURFACE_GLOBAL g = s->lpGbl;
     DWORD n = xpdm_sample_count(type);
     if (!p || !p->multisample || !n || !g || g->lPitch <= 0 ||
+#ifdef RS_XPDM_DDI9
+        g->wHeight > YRES ||
+#endif
         g->fpVidMem < XPDM_HEAP || g->fpVidMem >= VRAM) return FALSE;
     unsigned rows = (n + !depth) * g->wHeight;
     return g->dwBlockSizeY >= rows && rows <= (VRAM - g->fpVidMem) / (DWORD)g->lPitch;
@@ -145,8 +160,13 @@ static DWORD APIENTRY rs_create(PDD_CREATESURFACEDATA d)
         if (p->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_SYSTEMMEMORY)) continue;
         unsigned max_x = XRES, max_y = YRES;
 #ifdef RS_XPDM_TL
-        // No change to primary, depth or blit limits.
         if (p->ddsCaps.dwCaps & DDSCAPS_TEXTURE) max_x = max_y = image_limit8();
+#ifdef RS_XPDM_DDI9
+        else if (!(p->ddsCaps.dwCaps & (DDSCAPS_FLIP | DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER)) &&
+                 (p->ddsCaps.dwCaps & (DDSCAPS_ZBUFFER | DDSCAPS_3DDEVICE | DDSCAPS_OFFSCREENPLAIN)) &&
+                 !sample_type8(p))
+            max_y = surface_rows9(display);
+#endif
 #endif
         if (!g->wWidth || !g->wHeight || g->wWidth > max_x || g->wHeight > max_y) {
             d->ddRVal = DDERR_INVALIDPARAMS;
@@ -273,7 +293,8 @@ static PDD_SURFACE_GLOBAL video_surface(const Display *p, PDD_SURFACE_LOCAL s, c
         if (!(s->ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP))) return NULL;
         return g->lPitch == (LONG)p->pitch && g->wWidth == p->width && g->wHeight == p->height ? g : NULL;
     }
-    return heap_valid(g->fpVidMem, g->wWidth, g->wHeight, g->lPitch, p->bpp / 8) ? g : NULL;
+    return heap_rows_valid(g->fpVidMem, g->wWidth, g->wHeight, g->lPitch, p->bpp / 8,
+                           surface_rows9(p)) ? g : NULL;
 }
 static BYTE *pixel(Display *p, PDD_SURFACE_GLOBAL g, LONG x, LONG y)
 {
@@ -662,6 +683,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     ND2Rect rect = {.version = ND2_RECT_VERSION, .size = sizeof rect, .operation = ND2_RECT_PROBE};
     p->ddi9 = shaders && packet8(p->registers, RS8_COMMAND, &probe) &&
               packet8(p->registers, ND2_RECT, &rect);
+    p->tall_targets = p->ddi9 && nd2_features6(p->registers[ND2_GPU_FEATURES6 / 4], ND2_TALL_TARGETS);
     shaders = p->ddi9;
 #endif
     // Shader model 1.x uses the same DP2 create and draw packets on

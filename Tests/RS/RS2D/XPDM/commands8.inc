@@ -351,8 +351,8 @@ static BOOL glide_aux9(Frame *f, const BYTE *p, DWORD n)
         c->sample_type || c->fp || c->base != r->base || c->pitch != r->pitch ||
         c->width != w || c->height != h || !z || z->depth != SURFACE_D24S8 ||
         z->sample_type || z->base != r->depth || z->pitch != r->zPitch ||
-        z->width != w || z->height != h || !heap_valid(r->depth, w, h, r->zPitch, 4) ||
-        !r->base || !targets_valid(r->base, w, h, r->pitch, r->depth, r->zPitch, 0) ||
+        z->width != w || z->height != h || !heap_rows_valid(r->depth, w, h, r->zPitch, 4, target_rows9(f)) ||
+        !r->base || !targets_rows_valid(r->base, w, h, r->pitch, r->depth, r->zPitch, 0, target_rows9(f)) ||
         !glide_aux_action(action) ||
         wide(p) != 1 || wide(p + 4) != action || n > 1 ||
         (n && (wide(p + 16) || wide(p + 20) || wide(p + 24) != w || wide(p + 28) != h)))

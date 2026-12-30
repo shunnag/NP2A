@@ -492,6 +492,9 @@ int main(void)
     test_aux9();
     test_lfb9();
 #endif
+#ifdef RS_XPDM_TALL_TARGETS
+    test_tall_targets9();
+#endif
 #endif
 #ifdef RS_XPDM_DDI8
     stream_draws();

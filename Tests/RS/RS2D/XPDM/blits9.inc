@@ -352,10 +352,10 @@ static BOOL sync_surface9(Frame *f, DWORD src, DWORD dst)
 // D3D9 StretchRect can copy entire, equally sampled depth surfaces
 // outside a scene. Every sample plane follows the previous one at
 // the surface pitch. There is no separate resolved depth page.
-static BOOL depth_span9(const Surface8 *s, unsigned n, unsigned step)
+static BOOL depth_span9(const Surface8 *s, unsigned n, unsigned step, unsigned rows)
 {
     return !s->plain && !s->alpha && !s->yuv && !s->fp && !s->sample_base &&
-           heap_valid(s->base, s->width, s->height, s->pitch, step) &&
+           heap_rows_valid(s->base, s->width, s->height, s->pitch, step, rows) &&
            n * s->pitch * s->height <= VRAM - s->base;
 }
 
@@ -371,7 +371,8 @@ static BOOL depth_copy9(Frame *f, const Surface8 *dst, const BYTE *p)
         b.left || b.top || b.right != dst->width || b.bottom != dst->height) return FALSE;
     unsigned n = src->sample_type ? xpdm_sample_count(src->sample_type) : 1;
     unsigned step = src->depth == SURFACE_D16 ? 2 : 4;
-    if (!n || !depth_span9(src, n, step) || !depth_span9(dst, n, step) ||
+    unsigned rows = n == 1 ? target_rows9(f) : YRES;
+    if (!n || !depth_span9(src, n, step, rows) || !depth_span9(dst, n, step, rows) ||
         (src->base < dst->base + dst->pitch * dst->height * n &&
          dst->base < src->base + src->pitch * src->height * n)) return FALSE;
     ND2Rect q = {ND2_RECT_DEPTH, sizeof q, ND2_RECT_COPY, step * 8, dst->width, dst->height,
@@ -482,7 +483,7 @@ static BOOL blit9(Frame *f, DWORD op, const BYTE *p)
         unsigned step = dst->fp ? rs8_float_bytes(dst->fp) : q.bits/8, pitch = rs8_pitch_at(s, 0);
         if (s->format != (dst->fp ? dst->fp : step == 2 ? RS8_565 : dst->alpha ? RS8_8888 : RS8_X8888) ||
             s->levels != 1 ||
-            !s->width || s->width > XRES || !s->height || s->height > YRES ||
+            !s->width || s->width > XRES || !s->height || s->height > target_rows9(f) ||
             pitch < s->width*step || pitch > RS8_TEXTURE_PITCH ||
             !process_range(s->offset[0], 0, (s->height-1)*pitch + s->width*step) ||
             !crop9(&a, p+4, s->width, s->height) || a.right-a.left != w || a.bottom-a.top != h)

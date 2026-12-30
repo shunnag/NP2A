@@ -17,7 +17,8 @@ static BOOL exchange8(Frame *f, DWORD op, const XpdmTarget *t)
 #endif
     } else assert((t->version == XPDM_VERSION || (f->d24s8 && t->version == XPDM_VERSION_D24S8 &&
                    t->depth && t->z_pitch >= t->width * 4)) && t->size == sizeof *t && t->code == op);
-    assert(targets_valid(t->base, t->width, t->height, t->pitch, t->depth, t->z_pitch, f->target.rgb565));
+    assert(targets_rows_valid(t->base, t->width, t->height, t->pitch, t->depth, t->z_pitch,
+                              f->target.rgb565, target_rows9(f)));
     if (op == XPDM_STORE) {
         last_store_version = t->version;
         assert(f->target.base == t->base && f->target.depth == t->depth && f->dirty);
@@ -278,6 +279,42 @@ static void test_targets8(void)
     }
     puts("RS-GPU: target switches, larger shared Z, flips, handles and failed binds OK");
 }
+
+#ifdef RS_XPDM_TALL_TARGETS
+static void test_tall_targets9(void)
+{
+    static Frame f;
+    enum { color = FB_SIZE, depth = FB_SIZE + 4*1024*1024 };
+    f.fp_targets = f.argb = f.d24s8 = TRUE;
+    assert(!keep_surface8(&f, 10, color, 4096, 1024, 769, FALSE));
+    assert(!keep_surface8(&f, 11, depth, 4096, 1024, 1024, SURFACE_D24S8));
+    assert(!keep_color9(&f, 12, color, 16384, 1024, 1024, RS8_ABGR32F, FALSE));
+    f.tall_targets = TRUE;
+    assert(!keep_surface8(&f, 10, 0, 4096, 1024, 769, FALSE));
+    assert(!keep_surface8(&f, 10, color, 4096, 1024, 1025, FALSE));
+    assert(!keep_surface8(&f, 11, VRAM - 4096*1024 + 4, 4096, 1024, 1024, SURFACE_D24S8));
+    assert(keep_color9(&f, 10, color, 4096, 1024, 1024, RS8_8888, FALSE));
+    assert(keep_surface8(&f, 11, depth, 4096, 1024, 1024, SURFACE_D24S8));
+    assert(keep_surface8(&f, 12, depth, 2048, 1024, 1023, SURFACE_D16));
+    assert(keep_surface8(&f, 13, color, 4096, 1024, 768, FALSE));
+    assert(keep_color9(&f, 14, 6*FB_SIZE, 16384, 1024, 1024, RS8_ABGR32F, FALSE));
+    assert(valid_target9(&f, surface8(&f,14), depth, 2048));
+    DWORD first = binds;
+    assert(!select_target8(&f, 10, 12));
+    surface8(&f,10)->sample_type = surface8(&f,11)->sample_type = 2;
+    assert(!select_target8(&f, 10, 11) && binds == first);
+    surface8(&f,10)->sample_type = surface8(&f,11)->sample_type = 0;
+    assert(select_target8(&f, 10, 11) && binds == first+1);
+    assert(f.tl.width == 1024 && f.tl.height == 1024 && f.packet.bottom == 1024 &&
+           f.rect.bottom == 1024 && f.target.draw.height == 1024 && f.alpha_target && f.packed_depth);
+    f.dirty = TRUE;
+    assert(select_target8(&f, 13, 11) && f.tl.height == 768 && !f.alpha_target);
+    assert(select_target8(&f, 10, 11) && f.tl.height == 1024 && binds == first+3);
+    assert(!keep_color9(&f, 10, color, 4096, 1024, 1025, RS8_8888, FALSE));
+    assert(!surface8(&f,10));
+    puts("RS-GPU: negotiated 1024-square targets, depth pairing, viewport, AA and front-page limits OK");
+}
+#endif
 
 static void test_reload8(void)
 {

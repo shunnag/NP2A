@@ -62,6 +62,8 @@ enum {
     // stencil, unlike the depth-only Z32 linear write.
     RS8_GLIDE_BUFFER_QUERY = 0x52534772, RS8_GLIDE_BUFFER_REPLY = 0x47720001,
     RS8_GLIDE_AUX_LOAD = 0x475a5431,
+    // Separate query so 0.8.105 clients keep the same reply value.
+    RS8_GLIDE_TALL_QUERY = 0x52534774, RS8_GLIDE_TALL_REPLY = 0x47740001,
     RS8_GLIDE_CONTROL_TAG = 0x47000000, RS8_GLIDE_PREFOG_BIT = 0x08000000
 };
 
