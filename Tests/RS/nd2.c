@@ -1268,6 +1268,7 @@ static void fp_rectangles(void)
                  {B, row, 4, 4, 1, 1}, {A, row, 4, 4, 0, 0}};
     assert(!device.gpu && rectangle(q) == ND2_INVALID);
     assert(!nd2_features6(get(ND2_GPU_FEATURES6), ND2_UNORM_TARGETS));
+    assert(!nd2_features6(get(ND2_GPU_FEATURES6), ND2_VERTEX_CXV8U8));
     device.gpu = calloc(1, ND2_GPU_BYTES);
     assert(device.gpu);
     static const unsigned f16[] = {0xb800,0x3e00,0x3a00,0x3400};
@@ -1323,6 +1324,7 @@ static void fp_rectangles(void)
     // Wire codes 28..31 cover both 10:10:10:2 layouts, G16R16 and
     // A16B16G16R16. Test the native words, including their low bits.
     assert(nd2_features6(get(ND2_GPU_FEATURES6), ND2_UNORM_TARGETS));
+    assert(nd2_features6(get(ND2_GPU_FEATURES6), ND2_VERTEX_CXV8U8));
     for (unsigned f = 28; f <= 31; ++f) {
         unsigned n = f == 31 ? 8 : 4;
         const uint32_t mixed[4][2] = {

@@ -111,6 +111,7 @@ static void check_cxv8u8(void)
     RS8Stage s = {.u=3, .v=3, .mag=2, .min=2, .mip=3};
     RS8Image im = {.width=1, .height=1, .levels=1, .format=fmt, .pitch={2}, .offset={0}};
     RS8UV center = {.5f, .5f};
+    RS8PSMap lookup = {.face={im}, .stage=s};
     for (unsigned code = 0; code < 65536; ++code) {
         uint8_t v[3] = {0, code & 255, code >> 8};
         RS8Color c = rs8_filter(v + 1, &im, &s, center, 0.f);
@@ -118,9 +119,11 @@ static void check_cxv8u8(void)
         double z = sqrt(fmax(0., 1. - u*u - t*t));
         assert(fabs(c.x-u) < 0x1p-24 && fabs(c.y-t) < 0x1p-24 && c.w == 1.f);
         assert(fabs(c.z-z) < 0x1p-17);
+        RS8Color vtx = rs8_vs_filter(v + 1, &lookup, 0, center, 0.f, 0.f);
+        assert(vtx.x == c.x && vtx.y == c.y && vtx.z == c.z && vtx.w == c.w);
     }
 
-    // Either end alone has Z=0. At the midpoint Z must be 1.
+    // The pixel sampler restores Z after filtering the two endpoints.
     const uint8_t p[] = {127,0, 128,0, 129,0};
     im = (RS8Image){.width=2, .height=1, .levels=2, .format=fmt, .pitch={4,2}, .offset={0,4}};
     assert(rs8_image_valid(&im, 0, 6) && !rs8_image_valid(&im, 0, 5));
@@ -130,6 +133,21 @@ static void check_cxv8u8(void)
                        .depth=2, .stage=s, .address_w=3};
     RS8Color g = {1,0,0,0};
     assert(rs8_pack(rs8_ps_filter(p, &volume, 0, center, .5f, 0.f, g, 0.f)) == 0xff0000ff);
+
+    // Vertex filtering operates on decoded normals, including Z. Mix
+    // opposing endpoints across U, between mips and between slices.
+    lookup.face[0] = im;
+    assert(rs8_pack(rs8_vs_filter(p, &lookup, 0, center, 0.f, 0.f)) == 0xff000000);
+    assert(rs8_pack(rs8_vs_filter(p, &lookup, 0, (RS8UV){.25f,.5f}, 0.f, .5f)) == 0xff000000);
+    assert(rs8_pack(rs8_vs_filter(p, &volume, 0, center, .5f, 0.f)) == 0xff000000);
+    // Decode the selected cube face. Its top row points straight at
+    // the viewer and its bottom row runs along X.
+    const uint8_t texels[] = {0,0, 0,0, 127,0, 127,0};
+    lookup.face[4] = (RS8Image){.width=2, .height=2, .levels=1, .format=fmt, .pitch={4}};
+    RS8Color mid = rs8_vs_filter(texels, &lookup, 4, center, 0.f, 0.f);
+    assert(mid.x == .5f && mid.y == 0 && mid.z == .5f && mid.w == 1.f);
+    lookup.stage.min = lookup.stage.mag = 1;
+    assert(rs8_pack(rs8_vs_filter(texels, &lookup, 4, center, 0.f, 0.f)) == 0xffff0000);
     s.min = 3;
     rs8_set_anisotropy(&s, 2);
     assert(rs8_pack(rs8_filter_grad(p, &im, &s, center, 1.f, g, 0.f)) == 0xff0000ff);

@@ -791,6 +791,7 @@ BOOL APIENTRY DrvGetDirectDrawInfo(DHPDEV dh, DD_HALINFO *info, DWORD *n, VIDEOM
     p->unorm_targets = p->wide_unorm && p->fp_targets && nd2_features6(features6, ND2_UNORM_TARGETS);
     p->wide_snorm = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_WIDE_SNORM);
     p->cxv8u8 = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_CXV8U8);
+    p->vertex_cxv8u8 = p->cxv8u8 && p->sm3 && nd2_features6(features6, ND2_VERTEX_CXV8U8);
     p->indexed_textures = p->ddi9 && p->channel_textures && nd2_features4(features4, ND2_TEXTURE_PALETTE);
     p->yuv_blit = p->ddi9 && nd2_features4(features4, ND2_YUV_BLIT);
     p->volume_npot = p->volume && nd2_features4(features4, ND2_VOLUME_NPOT);

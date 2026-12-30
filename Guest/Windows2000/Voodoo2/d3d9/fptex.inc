@@ -60,8 +60,12 @@ static BOOL fp_rows(D3DFORMAT format, BYTE *base, int pitch, unsigned columns, u
     static const float fp32[2][4] = {{-.5f, 1.5f, .25f, .75f}, {1.5f, -.5f, .75f, -.25f}};
     static const WORD uv8[] = {0x7f80, 0x817f};
     static const DWORD uv16[] = {0x7fff8000, 0x80017fff};
-    unsigned n = cxv8u8 ? 2 : snorm ? (format == D3DFMT_Q16W16V16U16 ? 8 : 4) :
-                 unorm ? (format == D3DFMT_A16B16G16R16 ? 8 : 4) :
+    BOOL cx = format == D3DFMT_CxV8U8;
+    BOOL signed_norm = format == D3DFMT_A2W10V10U10 || format == D3DFMT_Q16W16V16U16;
+    BOOL unsigned_norm = format == D3DFMT_A2B10G10R10 || format == D3DFMT_A2R10G10B10 ||
+                         format == D3DFMT_G16R16 || format == D3DFMT_A16B16G16R16;
+    unsigned n = cx ? 2 : signed_norm ? (format == D3DFMT_Q16W16V16U16 ? 8 : 4) :
+                 unsigned_norm ? (format == D3DFMT_A16B16G16R16 ? 8 : 4) :
                  format == D3DFMT_V8U8 ? 2 : format == D3DFMT_V16U16 ? 4 :
                  format >= D3DFMT_R32F ? 4u << (format - D3DFMT_R32F) : 2u << (format - D3DFMT_R16F);
     if (!base || pitch < (int)(columns*n) || pitch > 0x1fffffff) return FALSE;
@@ -69,9 +73,9 @@ static BOOL fp_rows(D3DFORMAT format, BYTE *base, int pitch, unsigned columns, u
     for (unsigned y = 0; y < rows; ++y)
         for (unsigned j = 0; j < columns*n; ++j) base[y*pitch+j] = 0;
     if (active) for (unsigned x = 0; x < 2; ++x) {
-        unsigned long long pair = cxv8u8 ? (limits ? (x ? 0x30c0 : 0x8000) : (x ? 0x007f : 0x0081)) :
-                                  snorm ? snorm_pair(format, x, limits) : unorm ? unorm_pair(format, x) : 0;
-        const BYTE *src = unorm || snorm || cxv8u8 ? (const BYTE *)&pair :
+        unsigned long long pair = cx ? (limits ? (x ? 0x30c0 : 0x8000) : (x ? 0x007f : norm_vs ? 0x0000 : 0x0081)) :
+                                  signed_norm ? snorm_pair(format, x, limits) : unsigned_norm ? unorm_pair(format, x) : 0;
+        const BYTE *src = unsigned_norm || signed_norm || cx ? (const BYTE *)&pair :
                           format == D3DFMT_V8U8 ? (const BYTE *)&uv8[x] :
                           format == D3DFMT_V16U16 ? (const BYTE *)&uv16[x] :
                           format >= D3DFMT_R32F ? (const BYTE *)fp32[x] : (const BYTE *)fp16[x];
@@ -146,15 +150,50 @@ static BOOL fp_upload(D3DFORMAT format, unsigned pass, unsigned face)
     return ok || fail("FP texture pitch");
 }
 
+// Use the same scale and offset in both shader stages. Preserve the
+// full two-bit alpha and magnify the low bits of the other channels.
+static void fp_gain(D3DFORMAT format, unsigned pass, BOOL alpha, float *gain)
+{
+    gain[0] = .25f;
+    gain[1] = .375f;
+    switch (format) {
+    case D3DFMT_CxV8U8:
+        gain[0] = gain[1] = .5f;
+        break;
+    case D3DFMT_A2W10V10U10: case D3DFMT_Q16W16V16U16:
+        if (pass == FP_SIGNED) break;
+        gain[0] = format == D3DFMT_A2W10V10U10 ? (alpha ? 1.f : 128.f) : 8192.f;
+        gain[1] = format == D3DFMT_A2W10V10U10 && alpha ? 0.f : .5f;
+        break;
+    case D3DFMT_A2B10G10R10: case D3DFMT_A2R10G10B10:
+        gain[0] = alpha ? 1.f : 256.f;
+        gain[1] = 0;
+        break;
+    case D3DFMT_G16R16: case D3DFMT_A16B16G16R16:
+        gain[0] = 16384.f;
+        gain[1] = 0;
+        break;
+    default: break;
+    }
+}
+
 // Sample the same two texels with vs_3_0 at each corner. In software VP
 // the Direct3D runtime reads scratch textures and supplies the colours.
 static IDirect3DVertexShader9 *fp_vs[2];
-static BOOL fp_vertex(void)
+static BOOL fp_vertex(unsigned pass)
 {
     const DWORD sampler = D3DVERTEXTEXTURESAMPLER0;
     if (!vs30_bind_color()) return FALSE;
-    for (unsigned i = 0; i < 6; ++i) {
-        if (!fp_upload(D3DFMT_R16F + i, FP_VERTEX, i)) return FALSE;
+    BOOL linear = pass == FP_VERTEX_LINEAR;
+    unsigned rows = norm_vs ? NORM_CASES : 6;
+    if (norm_vs) {
+        DWORD mode = linear ? D3DTEXF_LINEAR : D3DTEXF_POINT;
+        TRY("VS min filter", IDirect3DDevice9_SetSamplerState(dev, sampler, D3DSAMP_MINFILTER, mode));
+        TRY("VS mag filter", IDirect3DDevice9_SetSamplerState(dev, sampler, D3DSAMP_MAGFILTER, mode));
+    }
+    for (unsigned i = 0; i < rows; ++i) {
+        D3DFORMAT format = norm_vs ? normalized_channel(i)->format : D3DFMT_R16F + i;
+        if (!fp_upload(format, FP_VERTEX, i)) return FALSE;
         TRY("FP VS texture", IDirect3DDevice9_SetTexture(dev, sampler, fp_image));
         for (unsigned col = 0; col < 4; ++col) {
             unsigned alpha = col >> 1;
@@ -172,12 +211,13 @@ static BOOL fp_vertex(void)
                 };
                 TRY("FP VS create", IDirect3DDevice9_CreateVertexShader(dev, code, &fp_vs[alpha]));
             }
-            const float constants[8] = {col & 1 ? .75f : .25f, .75f, 0, 0, .25f, .375f, 0, 0};
+            float constants[8] = {linear ? .5f : col & 1 ? .75f : .25f, .75f};
+            fp_gain(format, pass, alpha, constants + 4);
             TRY("FP VS bind", IDirect3DDevice9_SetVertexShader(dev, fp_vs[alpha]));
             TRY("FP VS parameters", IDirect3DDevice9_SetVertexShaderConstantF(dev, 10, constants, 2));
             float quad[4][4];
             for (unsigned j = 0; j < 4; ++j) {
-                unsigned row = ((i + (j >> 1))*SIDE + 5) / 6;
+                unsigned row = ((i + (j >> 1))*SIDE + rows-1) / rows;
                 quad[j][0] = (64.f*(col + (j&1)) - SIDE - 1.f) / width;
                 quad[j][1] = (SIDE + 1.f - 2.f*row) / height;
                 quad[j][2] = .25f;
@@ -195,7 +235,7 @@ static BOOL fp_vertex(void)
 
 static BOOL draw_fp(unsigned pass)
 {
-    if (pass == FP_VERTEX) return fp_vertex();
+    if (pass == FP_VERTEX || pass == FP_VERTEX_LINEAR) return fp_vertex(pass);
     BOOL linear = pass == FP_LINEAR;
     unsigned filter = linear ? D3DTEXF_LINEAR : D3DTEXF_POINT;
     unsigned rows = unorm || snorm || cxv8u8 ? channel_count() : pass == FP_SIGNED ? 2 : 6;
@@ -214,18 +254,10 @@ static BOOL draw_fp(unsigned pass)
         if (!fp_upload(format, pass, i)) return FALSE;
         TRY("FP sampler", IDirect3DDevice9_SetTexture(dev, 0, fp_image));
         for (unsigned alpha = 0; alpha < 2; ++alpha) {
-            if (cxv8u8) {
-                const float gain[] = {.5f, .5f, 0, 0};
-                TRY("CxV8U8 gain", IDirect3DDevice9_SetPixelShaderConstantF(dev, 1, gain, 1));
-            } else if (snorm) {
-                BOOL ten = format == D3DFMT_A2W10V10U10;
-                float gain[] = {ten ? (alpha ? 1.f : 128.f) : 8192.f, ten && alpha ? 0.f : .5f, 0, 0};
-                if (pass == FP_SIGNED) { gain[0] = .25f; gain[1] = .375f; }
-                TRY("SNORM gain", IDirect3DDevice9_SetPixelShaderConstantF(dev, 1, gain, 1));
-            } else if (unorm) {
-                BOOL ten = format == D3DFMT_A2B10G10R10 || format == D3DFMT_A2R10G10B10;
-                float gain[] = {ten ? (alpha ? 1.f : 256.f) : 16384.f, 0, 0, 0};
-                TRY("UNORM gain", IDirect3DDevice9_SetPixelShaderConstantF(dev, 1, gain, 1));
+            if (cxv8u8 || snorm || unorm) {
+                float gain[4] = {0};
+                fp_gain(format, pass, alpha, gain);
+                TRY("Normalized gain", IDirect3DDevice9_SetPixelShaderConstantF(dev, 1, gain, 1));
             }
             if (!fp_reader[2*kind+alpha]) {
                 // c0 maps signed/float samples to the display range.

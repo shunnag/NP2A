@@ -40,7 +40,7 @@ Scripts/build-rs-voodoo2 --rs-gpu-ddi9 \
     --output "$WORK/rs-ddi9.hdm"
 ```
 
-このFDには0.8.110の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
+このFDには0.8.111の表示ドライバ、対話式セットアップ、Direct3D 8と9の試験プログラムが入ります。Microsoftのランタイムは含みません。[RS-GPUの手順](rs-gpu.md#導入手順)に沿って `A:\RSSETUP.EXE` で更新し、FDを取り出してWindowsを終了します。画面をRS-GPU、Voodoo2を「なし」で起動します。以前のドライバで試す場合は更新前の複製に戻します。従来の `--rs-gpu` で作るFDにはDDI 8版の0.7.50が入ります。両方とも[Glideの細部強調と縮小画像の合成](glide-windows.md#細部の強調と2個のtmuでの合成)、[画素ごとの霧](glide-windows.md#距離に応じた霧)、[Glide 2.1 と 3 の表示時の平滑化](glide-windows.md#glide-21-と-3-の表示時の平滑化)、[RGB565 への変換時のディザ](glide-windows.md#rgb565-への変換時のディザ)、[補助バッファのアルファ値](glide-windows.md#補助バッファのアルファ値)、[Glide 3 の画面切り替え履歴](glide-windows.md#glide-3-で画面の切り替え履歴を読む)、[Glide の画素数の照会](glide-windows.md#glide-の画素数)に対応します。
 
 0.8.0は[Mac側に描画範囲の制限を問い合わせ](../../Tests/RS/RS2D/XPDM/ddraw.inc)、対応時に限り[DDI 9の機能を返します](../../Tests/RS/RS2D/XPDM/caps8.inc)。DirectX診断ツールの「ディスプレイ」で「DDI バージョン 9 またはそれ以上」を確認します。Mac側 `8e53e66` でDirect3D 7、8、9の立方体の回転を確認し、3つともテスト成功の表示に戻りました。同じ0.8.0の試作ディスクを旧版 `1ac6d3f` で起動すると、DDI 8の表示に戻り、後述の24画面の検査を通過しました。
 
@@ -401,11 +401,12 @@ RS-GPU 0.8.76（DDI 9）と対応する Mac 版で、
 Microsoft の資料は計算式を示していますが、補間との順序までは示していません。
 [当時の GeForce の解説](https://developer.download.nvidia.com/GPU_Programming_Guide/GPU_Programming_Guide.pdf#page=49)
 と [NV_texture_shader の符号付き HILO](https://registry.khronos.org/OpenGL/extensions/NV/NV_texture_shader.txt)
-を参考に、RS では各軸と縮小段の補間や異方性フィルタで U、V を求めてから
+を参考に、RS のピクセル処理では各軸と縮小段の補間や異方性フィルタで U、V を求めてから
 C を復元します。例えば `(-1, 0)` と `(1, 0)` の中点は `(0, 0, 1)` になります。
 当時のビデオカードとの画素比較は行っていません。
 
-2D、キューブ、立体テクスチャで読み出せます。描画先、頂点からの読み出し、
+2D、キューブ、立体テクスチャで読み出せます。0.8.111 の
+[頂点処理](#08111-の頂点テクスチャ)では、補間前に C を復元します。描画先、
 sRGB 変換、自動ミップ生成、固定機能のバンプマップとしては公開しません。
 [形式を照会するたびに](../../Tests/RS/RS2D/XPDM/images8.inc)
 Mac 側の対応も調べます。
@@ -1702,6 +1703,39 @@ DDI 9 で追加の頂点形式が使えるときに `D3DDEVCAPS2_VERTEXELEMENTSC
 Mac で取得した最終画面の 786,432 画素が一致し、描画拒否、再実行、フレーム落ちは 0 件でした。
 通常速度の消音試験で音声バッファ不足は、頂点処理をハードウェア、ソフトウェアの順に試して、
 Metal が 1 件と 5 件、CPU が 42 件と 73 件でした。
+
+### 0.8.111 の頂点テクスチャ
+
+DDI 9 版は、Shader Model 3.0 と各画像形式に対応する Mac 版で、
+[頂点テクスチャの照会](https://learn.microsoft.com/en-us/windows/win32/direct3d9/vertex-textures-in-vs-3-0)
+（`D3DUSAGE_QUERY_VERTEXTEXTURE`）に次の 7 形式を追加します。
+
+- [符号なし](#10-ビットと-16-ビットの正規化テクスチャ)の `A2B10G10R10`、`A2R10G10B10`、`G16R16`、`A16B16G16R16`
+- [符号付き](#10-ビットと-16-ビットの符号付きテクスチャ)の `A2W10V10U10`、`Q16W16V16U16`
+- 法線の第 3 成分を補間後に復元する [CxV8U8](#cxv8u8-の法線マップ)
+
+`A:\RSDX9.EXE /normvs` はハードウェア頂点処理、`/normvssw` は
+ソフトウェア頂点処理を選びます。[試験用の頂点シェーダー](../../Guest/Windows2000/Voodoo2/d3d9/fptex.inc)は
+`vs_3_0` の [texldl](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/texldl---vs)
+で 2×2 の画像の下段を読みます。左右のテクセルを個別に読む場合と、中央で線形補間する場合を
+比べます。色とアルファを別々に表示し、10・16 ビットの成分は下位の差が見えるように拡大します。
+Windows 2000 SP4 の DirectX 9.0c で `CxV8U8` の頂点テクスチャを調べました。
+ソフトウェア頂点処理では、U と V から Z を復元した後で、各成分を補間します。
+たとえば (0, 0, 1) と (1, 0, 0) の中点は (0.5, 0, 0.5) です。
+[Mac 側の頂点処理](../../Sources/NP2Core/rs/voodoo2/vertex_program20.h)もこの順序に合わせます。
+[ピクセル側](#cxv8u8-の法線マップ)では先に U と V を補間し、Z は約 0.866 になります。
+旧 Mac 版ではこの違いを扱えないため、頂点テクスチャとしての `CxV8U8` を公開しません。
+ほかの 6 形式でも個別に Mac 版が対応を通知した形式だけを公開します。
+
+検証用の Windows 2000 で頂点処理をハードウェアとソフトウェアに切り替え、
+それぞれ 36 フレームの結果を照合しました。Mac 側で同じ描画命令を CPU と
+Metal に渡した 72 組、計 37,767,168 画素で、色、深度、ステンシルが一致しました。
+0.8.110 時点の Mac 版に 0.8.111 のドライバを入れると、`CxV8U8` の
+頂点テクスチャは `D3DERR_NOTAVAILABLE` になり、続けて実行した通常の
+Direct3D 9 の試験では 24 フレーム、393,216 画素が一致しました。
+
+通常版の再生試験では `--rsdx9-fd` と `--rsdx9-normvs` を組み合わせ、
+ソフトウェア頂点処理には `--rsdx9-sw` も付けます。
 
 ### 0.8.110 の 10 ビットと 16 ビットの描画先
 

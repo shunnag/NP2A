@@ -125,7 +125,7 @@ static inline RS8Color rs8_compressed(const uint8_t *p, unsigned format, unsigne
 }
 
 static inline RS8Color rs8_tap(const uint8_t *p, const uint8_t *table, unsigned format, unsigned pitch,
-                               unsigned step, int x, int y, unsigned border, bool srgb)
+                               unsigned step, int x, int y, unsigned border, bool srgb, bool vertex_normal)
 {
     if (x < 0 || y < 0) return rs8_raw_rgb(format) ? rs8_byte_rgb(border) : rs8_rgba(border);
     if (table) {
@@ -143,6 +143,7 @@ static inline RS8Color rs8_tap(const uint8_t *p, const uint8_t *table, unsigned 
     }
     RS8Color c = step ? rs8_texel(p + x * step + y * pitch, format)
                       : rs8_compressed(p, format, pitch, x, y);
+    if (vertex_normal) return rs8_complete_sample(format, c);
     return srgb ? rs8_linear_texel(c, format) : c;
 }
 
@@ -155,18 +156,18 @@ static __attribute__((noinline)) RS8Color rs8_blocks(const uint8_t *p, unsigned 
     unsigned border = rs8_border(s->u, s->v);
     bool srgb = (s->u & RS8_SRGB_READ) != 0;
     int x0 = rs8_wrap(x, w, s->u), y0 = rs8_wrap(y, h, s->v);
-    RS8Color a = rs8_tap(p, NULL, f, stride, 0, x0, y0, border, srgb);
+    RS8Color a = rs8_tap(p, NULL, f, stride, 0, x0, y0, border, srgb, false);
     if (!linear) return a;
     int x1 = rs8_wrap(x + 1, w, s->u), y1 = rs8_wrap(y + 1, h, s->v);
     float sx = pos.x - (float)x, sy = pos.y - (float)y;
-    a += (rs8_tap(p, NULL, f, stride, 0, x1, y0, border, srgb) - a) * sx;
-    RS8Color b = rs8_tap(p, NULL, f, stride, 0, x0, y1, border, srgb);
-    b += (rs8_tap(p, NULL, f, stride, 0, x1, y1, border, srgb) - b) * sx;
+    a += (rs8_tap(p, NULL, f, stride, 0, x1, y0, border, srgb, false) - a) * sx;
+    RS8Color b = rs8_tap(p, NULL, f, stride, 0, x0, y1, border, srgb, false);
+    b += (rs8_tap(p, NULL, f, stride, 0, x1, y1, border, srgb, false) - b) * sx;
     return a + (b - a) * sy;
 }
 
 static inline RS8Color rs8_sample_at(const uint8_t *ram, const RS8Image *m, const RS8Stage *stage,
-                                     RS8UV uv, unsigned level, bool linear, bool five_bits)
+                                     RS8UV uv, unsigned level, bool linear, bool five_bits, bool vertex_normal)
 {
 #pragma clang fp contract(off)
     int w = (int)(m->width >> level), h = (int)(m->height >> level);
@@ -184,24 +185,24 @@ static inline RS8Color rs8_sample_at(const uint8_t *ram, const RS8Image *m, cons
     const uint8_t *table = rs8_index_bytes(m->format)
         ? ram + m->offset[0] + rs8_pitch_at(m, 0) * m->height : NULL;
     int x0 = rs8_wrap(x, w, stage->u), y0 = rs8_wrap(y, h, stage->v);
-    RS8Color top = rs8_tap(p, table, m->format, pitch, step, x0, y0, border, srgb);
+    RS8Color top = rs8_tap(p, table, m->format, pitch, step, x0, y0, border, srgb, vertex_normal);
     if (!linear) return top;
     int x1 = rs8_wrap(x + 1, w, stage->u), y1 = rs8_wrap(y + 1, h, stage->v);
     float sx = pos.x - (float)x, sy = pos.y - (float)y;
-    top += (rs8_tap(p, table, m->format, pitch, step, x1, y0, border, srgb) - top) * sx;
-    RS8Color bottom = rs8_tap(p, table, m->format, pitch, step, x0, y1, border, srgb);
-    bottom += (rs8_tap(p, table, m->format, pitch, step, x1, y1, border, srgb) - bottom) * sx;
+    top += (rs8_tap(p, table, m->format, pitch, step, x1, y0, border, srgb, vertex_normal) - top) * sx;
+    RS8Color bottom = rs8_tap(p, table, m->format, pitch, step, x0, y1, border, srgb, vertex_normal);
+    bottom += (rs8_tap(p, table, m->format, pitch, step, x1, y1, border, srgb, vertex_normal) - bottom) * sx;
     return top + (bottom - top) * sy;
 }
 
 static inline RS8Color rs8_sample(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
                                   RS8UV uv, unsigned level, bool linear)
 {
-    return rs8_sample_at(ram, m, s, uv, level, linear, false);
+    return rs8_sample_at(ram, m, s, uv, level, linear, false, false);
 }
 
 static inline RS8Color rs8_filter_levels(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
-                                         RS8UV uv, RS8Mip p, bool five_bits)
+                                         RS8UV uv, RS8Mip p, bool five_bits, bool vertex_normal)
 {
 #pragma clang fp contract(off)
     // At 2048 repeats of a 4096-wide texture the float texel offset
@@ -210,15 +211,15 @@ static inline RS8Color rs8_filter_levels(const uint8_t *ram, const RS8Image *m, 
     // keeps the integer conversion in range for far larger coordinates.
     if (fabsf(uv.x) >= 2048.f) uv.x = rs8_reduce(uv.x, s->u);
     if (fabsf(uv.y) >= 2048.f) uv.y = rs8_reduce(uv.y, s->v);
-    RS8Color a = rs8_sample_at(ram, m, s, uv, p.level, p.linear, five_bits);
+    RS8Color a = rs8_sample_at(ram, m, s, uv, p.level, p.linear, five_bits, vertex_normal);
     if (!p.fraction) return a;
-    return a + (rs8_sample_at(ram, m, s, uv, p.level + 1, p.linear, five_bits) - a) * p.fraction;
+    return a + (rs8_sample_at(ram, m, s, uv, p.level + 1, p.linear, five_bits, vertex_normal) - a) * p.fraction;
 }
 
 static inline RS8Color rs8_filter_mip(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
                                       RS8UV uv, RS8Mip p)
 {
-    return rs8_filter_levels(ram, m, s, uv, p, false);
+    return rs8_filter_levels(ram, m, s, uv, p, false, false);
 }
 
 static inline RS8Color rs8_filter_texture(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,
@@ -226,7 +227,7 @@ static inline RS8Color rs8_filter_texture(const uint8_t *ram, const RS8Image *m,
 {
     if (!m->levels) return (RS8Color)0.f;
     RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, m->levels - 1, lod);
-    return rs8_complete_sample(m->format, rs8_filter_levels(ram, m, s, uv, p, five_bits));
+    return rs8_complete_sample(m->format, rs8_filter_levels(ram, m, s, uv, p, five_bits, false));
 }
 
 static inline RS8Color rs8_filter(const uint8_t *ram, const RS8Image *m, const RS8Stage *s,

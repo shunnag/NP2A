@@ -37,6 +37,17 @@ static const TextureCase cx_case = {
     D3DFMT_CxV8U8, 2, 0x3040, 0xff8160c6, 0xff0000ff, 0xff0000ff, "CxV8U8"
 };
 
+enum { WIDE_CASES = sizeof wide_cases / sizeof *wide_cases,
+       SIGNED_CASES = sizeof snorm_cases / sizeof *snorm_cases,
+       NORM_CASES = WIDE_CASES + SIGNED_CASES + 1 };
+
+static const TextureCase *normalized_channel(unsigned i)
+{
+    if (i < WIDE_CASES) return &wide_cases[i];
+    if (i < WIDE_CASES + SIGNED_CASES) return &snorm_cases[i-WIDE_CASES];
+    return &cx_case;
+}
+
 // Both horizontal normals have Z = 0. Their equal mix points at
 // the viewer. The signed pass also samples an oblique normal.
 static unsigned cx_color(unsigned pass, unsigned x)
@@ -105,7 +116,7 @@ static unsigned long long unorm_pair(D3DFORMAT f, unsigned col)
 
 static unsigned unorm_color(unsigned pass, unsigned x, unsigned y)
 {
-    D3DFORMAT f = wide_cases[y*channel_count()/SIDE].format;
+    D3DFORMAT f = wide_cases[y*WIDE_CASES/SIDE].format;
     BOOL middle = pass == FP_LINEAR, right = (x & 32) != 0;
     unsigned r = middle ? 128 : right ? 191 : 64;
     unsigned g = middle ? 128 : right ? 64 : 191;
@@ -113,6 +124,20 @@ static unsigned unorm_color(unsigned pass, unsigned x, unsigned y)
     unsigned a = f == D3DFMT_G16R16 ? 255 : f == D3DFMT_A16B16G16R16 ? g :
                  middle ? 128 : right ? 170 : 85;
     return x < 64 ? (r << 16) | (g << 8) | b : 0x010101 * a;
+}
+
+static unsigned norm_vertex_color(unsigned pass, unsigned x, unsigned y)
+{
+    unsigned i = y*NORM_CASES / SIDE;
+    unsigned filter = pass == FP_VERTEX ? FP_POINT : FP_LINEAR;
+    if (i < WIDE_CASES) return unorm_color(filter, x, i*(SIDE / WIDE_CASES));
+    if (i < WIDE_CASES + SIGNED_CASES) return snorm_color(filter, x, (i-WIDE_CASES)*(SIDE / SIGNED_CASES));
+    // Join (0,0,1) and (1,0,0). A decoder which just sets Z to
+    // zero would pass point samples of two horizontal normals.
+    if (x >= 64) return 0xffffff;
+    // D3D9 SW vertex processing interpolates the decoded endpoints.
+    if (filter == FP_LINEAR) return 0xbf80bf;
+    return x >= 32 ? 0xff8080 : 0x8080ff;
 }
 
 static unsigned channel_color(unsigned x, unsigned y)

@@ -147,12 +147,13 @@ def d3d9_pixels(software):
     wide = [row.replace(bytes.fromhex("403020"), bytes.fromhex("306050")) for row in rows]
     up = [row.replace(bytes.fromhex("403020"), bytes.fromhex("605030")) for row in rows]
     xrgb = [row.replace(bytes.fromhex("403020"), bytes.fromhex("503060")) for row in rows]
+    normvs = [row.replace(bytes.fromhex("403020"), bytes.fromhex("506040")) for row in rows]
     unormrt = [row.replace(bytes.fromhex("403020"), bytes.fromhex("304070")) for row in rows]
     for image, mode in ((rows, {}), (stamped, {"timestamp": True}),
                         (wide, {"index32": True}), (up, {"index32up": True}), (xrgb, {"xrgb": True}),
-                        (unormrt, {"unormrt": True})):
+                        (unormrt, {"unormrt": True}), (normvs, {"normvs": True})):
         check(image, software, **mode)
-        for other in (rows, stamped, wide, up, xrgb, unormrt):
+        for other in (rows, stamped, wide, up, xrgb, unormrt, normvs):
             if image is other:
                 continue
             try:
@@ -380,19 +381,20 @@ with TemporaryDirectory() as folder:
                     assert (de or dd or df) and "Incomplete" in str(error)
                 else:
                     assert not (de or dd or df)
-    for renderer in ("metal", "cpu"):
-        for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
-            gpu = renderer == "metal"
-            faces = 192 + df
-            (path / "log").write_text(f"RS8 ends={30+de} draws={96+dd} batches={96 if gpu else 0} "
-                                      f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
-                                      "replays=0 replayed=0 refused=0\n")
-            try:
-                app["check_raster"](path, 0, renderer, d3d9=True, unormrt=True)
-            except SystemExit as error:
-                assert (de or dd or df) and "Incomplete" in str(error)
-            else:
-                assert not (de or dd or df)
+    for mode, ends, draws in (("unormrt", 30, 96), ("normvs", 36, 384)):
+        for renderer in ("metal", "cpu"):
+            for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
+                gpu = renderer == "metal"
+                faces = 2*draws + df
+                (path / "log").write_text(f"RS8 ends={ends+de} draws={draws+dd} batches={draws if gpu else 0} "
+                                          f"metal={faces if gpu else 0} direct={0 if gpu else faces} "
+                                          "replays=0 replayed=0 refused=0\n")
+                try:
+                    app["check_raster"](path, 0, renderer, d3d9=True, **{mode: True})
+                except SystemExit as error:
+                    assert (de or dd or df) and "Incomplete" in str(error)
+                else:
+                    assert not (de or dd or df)
     for renderer in ("metal", "cpu"):
         for de, dd, df in ((-1, 0, 0), (1, 0, 0), (0, -1, 0), (0, 1, 0), (0, 0, -2), (0, 0, 2), (0, 0, 0)):
             gpu = renderer == "metal"
@@ -1383,6 +1385,17 @@ with TemporaryDirectory() as folder:
                     assert "lookup count" in str(error) and (ps_count != pixels or v == 142)
                 else:
                     assert ps_count == pixels and v == (0 if sw else 144)
+        for dv, dp, da in ((0,0,0), (-1,0,0), (0,-1,0), (0,0,-1)):
+            vertices = (0 if sw else 336) - dv
+            shader_log.write_bytes(event(1)[:-1].replace(b"draws=12", b"draws=384") +
+                                   f" pixel_shaders={348+da} two_phase=0 shader_depth=0 six_samplers=0".encode() +
+                                   f" vs20_draws={vertices} ps20_draws={336+dp} object_draws=0\n".encode())
+            try:
+                app["check_shader_draws"](shader_log, software=sw, normvs=True)
+            except SystemExit as error:
+                assert "lookup count" in str(error) and (dv or dp or da)
+            else:
+                assert dv == dp == da == 0
         # Six modes. /ps30 includes fixed-function and pixel-only draws
         # alongside paired shaders and two extra offscreen MRT strips.
         for stage, pixels, vertex, ps in ((0, 264, 282, 180), (1, 288, 306, 204),
@@ -1667,6 +1680,9 @@ with TemporaryDirectory() as folder:
     assert xrgb.rsdx9_mode == "xrgb" and xrgb.rsdx9_sw and not xrgb.rsdx9_aa
     rt = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                         "--rsdx9-unormrt", "--rsdx9-sw"])
+    nv = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
+                        "--rsdx9-normvs", "--rsdx9-sw"])
+    assert nv.rsdx9_mode == "normvs" and nv.rsdx9_sw and not nv.rsdx9_aa
     assert rt.rsdx9_mode == "unormrt" and rt.rsdx9_sw and not rt.rsdx9_aa
     square = app["options"]([*base_args, "--rsdx9-fd", "13900", "--llvm-mingw", folder,
                             "--rsdx9-square", "--rsdx9-sw"])
@@ -2235,6 +2251,7 @@ with TemporaryDirectory() as folder:
         (["--rsdx9-timestamp", "--rsdx9-square"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-timestamp", "--rsdx9-index32"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-index32", "--rsdx9-index32up"], b"without other Direct3D 9 scenes"),
+        (["--rsdx9-unormrt", "--rsdx9-normvs"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-unormrt", "--rsdx9-unorm"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-index32", "--rsdx9-xrgb"], b"without other Direct3D 9 scenes"),
         (["--rsdx9-square", "--rsdx9-rtmip"], b"without other Direct3D 9 scenes"),

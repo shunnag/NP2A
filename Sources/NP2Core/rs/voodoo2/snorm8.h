@@ -17,7 +17,7 @@ static inline float rs8_signed_channel(unsigned word, unsigned sign, float scale
 }
 
 // CxV8U8 stores two signed normal coordinates. Keep the third
-// channel empty until after mip, anisotropic and volume filtering.
+// channel empty until the sampler chooses when to reconstruct Z.
 static inline RS8Color rs8_normal_uv(unsigned word)
 {
     RS8Color v = {rs8_signed_channel(word, 128, 1.f / 127),

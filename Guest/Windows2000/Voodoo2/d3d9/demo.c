@@ -17,7 +17,7 @@ static IDirect3DVertexShader9 *vs;
 static IDirect3DPixelShader9 *ps;
 static IDirect3DSurface9 *back;
 static D3DCAPS9 caps;
-static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt;
+static BOOL software, extended, surfaces, yuv_test, ps13, ps14, vs20, npot, ps20, fptex, fprt, fpmrt, norm_vs;
 static BOOL wrap_test, wrap_fallback, wrap_sm3;
 static BOOL output_ops, multipass, bias, stencil, stencil4, rtt, separate_alpha, two_sided, address_modes;
 static BOOL channel_textures, linear_textures, rgb_pair, video_texture, p8_test, unorm, snorm, cxv8u8, srgb, sampler_lod, aniso, planes, formats, event_queries, occlusion, mrt, volumes;
@@ -45,7 +45,7 @@ enum { SIDE = 128, MODES = 6, DYNAMIC = PASSES, SURFACE, SHADER13, SHADER14, SIX
        PS30_HIGH, PS30_DEF, PS30_POS, PS30_FACE, PS30_REVERSE, PS30_EXPLICIT, PS30_PAIR, PS30_INDEX,
        PS30_GOURAUD, PS30_SPECULAR, PS30_CLIP, PS30_NOCLIP, PS30_POINT, PS30_CENTER, PS30_BARE, PS30_SPRITE, PS30_PLAIN,
        HLSL_LIGHT, HLSL_TEXTURE, HLSL_POS, HLSL_REVERSE, HLSL_LOOP,
-       FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP,
+       FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_VERTEX_LINEAR, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP,
        SPRITE_FIXED, SPRITE_SIZE, MIP_PLANE, MIP_CUBE, MIP_RGB, BUMP_FIRST, BUMP_MIDDLE, BUMP_FOUR, BUMP_SIX,
        WRAP_SCREEN, WRAP_MODEL, WRAP_DUAL, WRAP_HIGH, FIXED_SHORT, FIXED_FULL, FIXED_MODEL, FIXED_TEMP };
 #define TRY(name, expression) do { operation = name; hr = (expression); if (FAILED(hr)) return FALSE; } while (0)
@@ -265,7 +265,7 @@ static BOOL check(unsigned pass)
             else if (pass == SPRITE_FIXED || pass == SPRITE_SIZE) rgb = colors[0][(y & 2) + ((x >> 1) & 1)];
             else if (pass == BUMP_MIDDLE || pass == BUMP_SIX) rgb = x < SIDE/2 ? 0x00ff00 : 0xff0000;
             else if (pass >= MIP_PLANE) rgb = x < SIDE/2 ? 0xff0000 : 0x00ff00;
-            else if (pass >= FP_SIGNED) rgb = cxv8u8 ? cx_color(pass, x) :
+            else if (pass >= FP_SIGNED) rgb = norm_vs ? norm_vertex_color(pass, x, y) : cxv8u8 ? cx_color(pass, x) :
                                         snorm ? snorm_color(pass, x, y) :
                                         unorm ? unorm_color(pass, x, y) : fp_color(pass, x, y);
             else if (pass >= HLSL_LIGHT) rgb = hlsl_color(pass, x, y);
@@ -368,6 +368,11 @@ static BOOL mode(IDirect3D9 *api)
                                 stencil4 ? D3DFMT_D24X4S4 : stencil ? D3DFMT_D24S8 : D3DFMT_D16;
     if (vs30 && !software) TRY("VS30 texture format", IDirect3D9_CheckDeviceFormat(api,0,D3DDEVTYPE_HAL,
         pp.BackBufferFormat,D3DUSAGE_QUERY_VERTEXTEXTURE,D3DRTYPE_TEXTURE,D3DFMT_A8R8G8B8));
+    if (norm_vs) for (unsigned i = 0; i < NORM_CASES; ++i) {
+        const TextureCase *c = normalized_channel(i);
+        TRY(c->name, IDirect3D9_CheckDeviceFormat(api, 0, D3DDEVTYPE_HAL, pp.BackBufferFormat,
+            D3DUSAGE_QUERY_VERTEXTEXTURE, D3DRTYPE_TEXTURE, c->format));
+    }
     if (fptex && !fp_formats(api, pp.BackBufferFormat)) return FALSE;
     if (srgb && !srgb_formats(api, pp.BackBufferFormat)) return FALSE;
     if (autogen && !check_autogen(api, pp.BackBufferFormat)) return FALSE;
@@ -537,6 +542,7 @@ static BOOL mode(IDirect3D9 *api)
                                      ODD, ODD_MIP, ODD_LOD, EVEN_MIP,
                                      FOG20, VERTEX20, SIX, SHADER14, SHADER13,
                                      DYNAMIC, FLAT, SCREEN, INDEXED, PROGRAM};
+    static const unsigned vertex_tests[] = {FP_VERTEX, FP_VERTEX_LINEAR, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned fp_tests[] = {FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_VERTEX, FP_CUBE, FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
     static const unsigned norm_tests[] = {CHANNELS, FP_SIGNED, FP_POINT, FP_LINEAR, FP_DYNAMIC, FP_CUBE,
                                           FP_VOLUME, FP_WIDE, FP_MIP, FLAT, SCREEN, INDEXED, PROGRAM};
@@ -563,7 +569,7 @@ static BOOL mode(IDirect3D9 *api)
         FLAT, SCREEN, INDEXED, PROGRAM
     };
     static const unsigned p8_tests[] = {CHANNELS, FLAT, SCREEN, INDEXED, PROGRAM};
-    const unsigned *tests = fixed_units ? fixed_tests : wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : linear_textures || rgb_pair || video_texture || p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : fptex ? fp_tests : all_tests;
+    const unsigned *tests = fixed_units ? fixed_tests : wrap_test ? wrap_tests : bumpmip ? bump_tests : sprites ? sprite_tests : psmip ? psmip_tests : volaniso ? volaniso_tests : cubeaniso ? cubeaniso_tests : cubenpot ? cubenpot_tests : volnpot ? volnpot_tests : linear_textures || rgb_pair || video_texture || p8_test ? p8_tests : unorm || snorm || cxv8u8 ? norm_tests : norm_vs ? vertex_tests : fptex ? fp_tests : all_tests;
     unsigned count = fixed_units ? sizeof fixed_tests / sizeof *fixed_tests :
                      wrap_test ? sizeof wrap_tests / sizeof *wrap_tests :
                      bumpmip ? sizeof bump_tests / sizeof *bump_tests :
@@ -575,8 +581,9 @@ static BOOL mode(IDirect3D9 *api)
                      volnpot ? sizeof volnpot_tests / sizeof *volnpot_tests :
                      linear_textures || rgb_pair || video_texture || p8_test ? sizeof p8_tests / sizeof *p8_tests :
                      unorm || snorm || cxv8u8 ? sizeof norm_tests / sizeof *norm_tests :
+                     norm_vs ? sizeof vertex_tests / sizeof *vertex_tests :
                      fptex ? sizeof fp_tests / sizeof *fp_tests : sizeof all_tests / sizeof *all_tests;
-    unsigned first = fixed_units ? FIXED_SHORT : wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : linear_textures || rgb_pair || video_texture || p8_test || unorm || snorm || cxv8u8 ? CHANNELS : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
+    unsigned first = fixed_units ? FIXED_SHORT : wrap_test ? WRAP_SCREEN : bumpmip ? BUMP_FIRST : sprites ? SPRITE_FIXED : psmip ? MIP_PLANE : volaniso ? VOL_DYNAMIC : cubeaniso ? ANISOTROPIC : cubenpot ? BLOCK_FIRST+3 : linear_textures || rgb_pair || video_texture || p8_test || unorm || snorm || cxv8u8 ? CHANNELS : norm_vs ? FP_VERTEX : fptex ? FP_SIGNED : hlsl ? HLSL_LIGHT : ps30 ? PS30_HIGH : vs30 ? VS30_MOVE : projection ? PROJ_Z : wide_maps ? WIDE_U : instances ? INSTANCE_ONCE : shared ? SHARED_TYPE : psdynamic ? PS_BRANCH : psflow ? PS_REPEAT : ps2a ? PS_MASK : ps2b ? PS_LONG : vs2x ? VS_BRANCH : blocks ? BLOCK_FIRST : volume_formats ? VFMT_FIRST : autogen ? AUTO_DYNAMIC :
                      volumes ? VOL_DYNAMIC : formats ? FORMAT11 : planes ? CLIP_WORLD :
                      aniso ? ANISOTROPIC : sampler_lod ? SAMPLER_LOD :
                       srgb ? SRGB : channel_textures ? CHANNELS : address_modes ? ADDRESSING :
@@ -623,7 +630,7 @@ static BOOL mode(IDirect3D9 *api)
         // software VP path can discard whole XYZRHW triangles at Z=1.
         float clear_z = shader ? .5f : pass == DYNAMIC ? .25f : pass == STENCIL_SIDES ? .75f : 1.f;
         // Detect an older demo that ignores a requested test switch.
-        DWORD clear_color = unorm_rt ? 0xff704030 : xrgb_test ? 0xff603050 : index32_up ? 0xff305060 : index32_test ? 0xff506030 :
+        DWORD clear_color = norm_vs ? 0xff406050 : unorm_rt ? 0xff704030 : xrgb_test ? 0xff603050 : index32_up ? 0xff305060 : index32_test ? 0xff506030 :
                             timestamp_test ? 0xff305070 : 0xff203040;
         TRY("Clear", IDirect3DDevice9_Clear(dev, 0, NULL, flags, clear_color, clear_z, 0x3c));
         if (timestamp_test && !start_stamps()) return FALSE;
@@ -713,8 +720,8 @@ static BOOL run(IDirect3D9 *api)
     if ((mrt || fpmrt || unorm_rt) && (caps.NumSimultaneousRTs < 4 ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_INDEPENDENTWRITEMASKS) ||
         !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_MRTPOSTPIXELSHADERBLENDING))) TRY("MRT caps", D3DERR_NOTAVAILABLE);
-    if (wrap_sm3 && (caps.VertexShaderVersion < D3DVS_VERSION(3,0) ||
-                     caps.PixelShaderVersion < D3DPS_VERSION(3,0))) TRY("Wrap SM3", D3DERR_NOTAVAILABLE);
+    if ((wrap_sm3 || norm_vs) && (caps.VertexShaderVersion < D3DVS_VERSION(3,0) ||
+                     caps.PixelShaderVersion < D3DPS_VERSION(3,0))) TRY("Shader model 3", D3DERR_NOTAVAILABLE);
     if ((vs30 || fptex) && caps.VertexShaderVersion < D3DVS_VERSION(3,0)) TRY("VS30 version", D3DERR_NOTAVAILABLE);
     if (ps30 && (!(caps.RasterCaps & D3DPRASTERCAPS_COLORPERSPECTIVE) ||
                  !(caps.PrimitiveMiscCaps & D3DPMISCCAPS_CLIPTLVERTS) ||
@@ -880,6 +887,10 @@ void start(void)
     };
     for (const char *p = GetCommandLineA(); *p; ++p) if (*p == ' ') {
         if (!lstrcmpiA(p+1, "/sw")) software = TRUE;
+        if (!lstrcmpiA(p+1, "/normvs") || !lstrcmpiA(p+1, "/normvssw")) {
+            norm_vs = TRUE;
+            software = !lstrcmpiA(p+1, "/normvssw");
+        }
         if (!lstrcmpiA(p+1, "/unormrt") || !lstrcmpiA(p+1, "/unormrtsw")) {
             unorm_rt = TRUE;
             software = !lstrcmpiA(p+1, "/unormrtsw");
@@ -1224,8 +1235,8 @@ void start(void)
                       frames + viewport_frames, samples + viewport_samples,
                       depth24 ? "D24X8" : lockz ? "D16 lock" : stencil4 ? "D24X4S4" : stencil ? "D24S8" : "D16",
                       software ? "software" : "hardware",
-                      wrap_sm3 ? "vs_3_0 TEXCOORD8-15" : vs30 || fptex ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
-                      wrap_sm3 ? "ps_3_0 v9.x and v2.w" : vs30 || fptex ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
+                      wrap_sm3 ? "vs_3_0 TEXCOORD8-15" : vs30 || fptex || norm_vs ? "vs_3_0 vertex lookup" : instances ? (software ? "vs_2/3 SW instances" : "vs_2_x instances") : shared ? "vs_2_x shared inputs" : vs2x ? "vs_1_1 to vs_2_x" : vs20 ? "vs_1_1 and vs_2_0" : "vs_1_1",
+                      wrap_sm3 ? "ps_3_0 v9.x and v2.w" : vs30 || fptex || norm_vs ? "ps_1_1 to ps_3_0" : psdynamic ? "ps_1_1 to ps_2_x varying" : psflow ? "ps_1_1 to ps_2_x static" : ps2a ? "ps_1_1 to ps_2_a/b" : ps2b ? "ps_1_1 to ps_2_b" : ps20 ? "ps_1_1 to ps_2_0" : ps14 ? "ps_1_1 to ps_1_4" :
                       ps13 ? "ps_1_1 to ps_1_3" : "ps_1_1",
                       viewport_test ? "\r\nViewport, scissor and depth range after Present" :
                       premod_test ? "\r\nPREMODULATE, 98304 samples" :
@@ -1259,6 +1270,7 @@ void start(void)
                       rgb_pair ? "\r\nRGBG/GRGB, fixed, PS 1.1 to 3.0, linear and final mip" :
                       video_texture ? "\r\nYUY2/UYVY textures, point, linear, mips, rectangles and PS2" :
                        p8_test ? "\r\nP8/A8P8, palette switches, updates, alpha, filtering, mips and PS2" :
+                      norm_vs ? "\r\n7 normalized vertex textures, point and linear" :
                       cxv8u8 ? "\r\nCxV8U8, signed UV, filtered normals, cube, volume and mips" :
                       snorm ? "\r\n10- and 16-bit SNORM, signs, alpha, cube, volume and mips" :
                       unorm ? "\r\n10- and 16-bit UNORM, low bits, cube, volume and mips" :

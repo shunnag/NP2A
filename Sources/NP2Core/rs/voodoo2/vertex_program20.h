@@ -68,6 +68,22 @@ static inline bool rs8_vs20_cond(const RS8VS20 *vs, unsigned selector)
     return ((vs->control.booleans >> (selector & 15)) & 1) != (selector >> 4);
 }
 
+// D3D9 software vertex processing decodes CxV8U8 per texel. Two
+// horizontal normals can cancel completely. The pixel sampler follows
+// the older HILO convention and reconstructs Z after filtering instead.
+static inline RS8Color rs8_vs_filter(const uint8_t *ram, const RS8PSMap *m, unsigned face,
+                                      RS8UV uv, float z, float lod)
+{
+    const RS8Image *im = &m->face[face];
+    if (im->format != RS8_CXV8U8)
+        return rs8_ps_filter(ram, m, face, uv, z, lod, (RS8Color)0, 0.f);
+    // Vertex samplers use explicit LOD and accept only point or linear.
+    const RS8Stage *s = &m->stage;
+    RS8Mip p = rs8_choose_mip(s->u, s->v, s->mip, s->min, s->mag, im->levels - 1, lod);
+    return m->depth ? rs8_volume_mip(ram, m, uv, z, p, 1)
+                    : rs8_filter_levels(ram, im, s, uv, p, false, true);
+}
+
 static inline RS8Vec rs8_vs20_math(const RS8VS20 *vs, const RS8VSInstruction *i,
                                    const RS8Vec *r, const int address[5])
 {
@@ -81,7 +97,7 @@ static inline RS8Vec rs8_vs20_math(const RS8VS20 *vs, const RS8VSInstruction *i,
         if (!rs8_finite(a)) return (RS8Vec)0;
         RS8UV uv = a.xy;
         unsigned face = vs->program.output.sampler[unit] == 3 ? rs8_ps_cube(a, &uv) : 0;
-        RS8Color texel = rs8_ps_filter(vs->ram, m, face, uv, a.z, a.w, (RS8Color)0, 0.f);
+        RS8Color texel = rs8_vs_filter(vs->ram, m, face, uv, a.z, a.w);
         return rs8_swizzle(texel, reg >> 16);
     }
     RS8Vec b = n >= 2 ? rs8_vs20_arg(vs, r, address, i->arg[1]) : (RS8Vec)0;
