@@ -126,7 +126,6 @@ def export(parts, work):
         # and table verifier need the full branch's Docs/RS data and
         # screenshots, which are not part of either opt-in code patch.
         paths.update(("Scripts/benchmark-core", "Scripts/benchmark-sound", "Scripts/test-core-vectors",
-                      "Scripts/test-core-clocks", "Docs/ja/performance.md", "Docs/en/performance.md",
                       "Scripts/export-core-patch",
                       "Scripts/report-rs", "Scripts/report-rs-gpu", "Scripts/lib/rs-report.html",
                       "Scripts/check-licenses", "Scripts/check-settings-map", "Docs/settings-map.tsv"))
